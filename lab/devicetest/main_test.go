@@ -39,7 +39,7 @@ func TestTheTP096ListingIsEverythingTheRunMayDo(t *testing.T) {
 		"budget 5m0s",
 		`capture: the physical interface (en7), filter "not (udp src port N) and ((ip6) or (udp dst port 9))", running until the run ends; its pcap is kept in the evidence`,
 		"step 1 stock\n  root read: pfctl -s Interfaces -v\n  root read: pfctl -a com.apple -s Anchors\n  root read: pfctl -s References\n",
-		"step 2 skip-on-lo\n  change:    ",
+		"step 2 skip-on-lo0\n  change:    ",
 		"  undo now:  the plan's newest change\n  root read: pfctl -s Interfaces -v\n  root read: pfctl -s rules\n",
 		"every change undone, newest first",
 	} {
@@ -47,7 +47,7 @@ func TestTheTP096ListingIsEverythingTheRunMayDo(t *testing.T) {
 			t.Errorf("the listing lacks %q:\n%s", want, got)
 		}
 	}
-	if runtime.GOOS == "darwin" && (!strings.Contains(got, `load pf's main ruleset: "set skip on lo", then /etc/pf.conf`) ||
+	if runtime.GOOS == "darwin" && (!strings.Contains(got, `load pf's main ruleset: "set skip on lo0", then /etc/pf.conf`) ||
 		!strings.Contains(got, "undo: while pf holds the rules, nat and skips this load set, unless the skip pf listed after it is gone: pfctl -f /etc/pf.conf")) {
 		t.Errorf("the change and its undo:\n%s", got)
 	}
@@ -89,30 +89,24 @@ func TestTheTP143ListingIsEverythingTheRunMayDo(t *testing.T) {
 	for _, want := range []string{
 		"TP-143: ",
 		"budget 5m0s",
-		"step 1 stock\n" + listings + "step 2 skip-on-lo\n  change:    ",
-		listings + undone + `If the error says "pf listed no skipped interface", type continue (lo0's step runs next). ` +
-			`If it says "pf still lists this run's skip", press Enter: lo0's load would be refused. Anything else: press Enter.` +
-			read + "step 3 skip-on-lo0\n  change:    ",
-		"    if it fails: lo0's load was refused or failed (lo's skip still listed, if lo's undo said so): press Enter. " +
-			"continue would record this step without lo0's skip and retry lo's undo (its NOTE.txt says so).\n" + listings,
-		listings + undone + "If this step's load was refused, this undo was lo's again: press Enter. " +
-			`If the error says "pf listed no skipped interface", press Enter: the run ends LEFT; reboot, then devicetest restore. Anything else: press Enter.` +
-			read + "then, and on Ctrl-C",
+		"step 1 stock\n" + listings + "step 2 skip-on-lo0\n  change:    ",
+		"    if it fails: lo0's load was refused or failed: press Enter.\n" + listings +
+			undone + "lo0's undo failed: press Enter, and follow what the restore says." + read + "then, and on Ctrl-C",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the listing lacks %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "capture:") {
-		t.Errorf("a capture listed:\n%s", got)
+	if strings.Contains(got, "capture:") || strings.Contains(got, "skip-on-lo\n") {
+		t.Errorf("a capture or a skip on lo listed:\n%s", got)
 	}
-	if runtime.GOOS == "darwin" && (strings.Count(got, `load pf's main ruleset: "set skip on lo", then /etc/pf.conf`) != 1 ||
-		strings.Count(got, `load pf's main ruleset: "set skip on lo0", then /etc/pf.conf`) != 1 ||
-		strings.Count(got, "    undo: while pf holds the rules") != 2) {
-		t.Errorf("the changes and their undos:\n%s", got)
+	if runtime.GOOS == "darwin" && (strings.Count(got, `load pf's main ruleset: "set skip on lo0", then /etc/pf.conf`) != 1 ||
+		strings.Contains(got, `"set skip on lo",`) ||
+		strings.Count(got, "    undo: while pf holds the rules") != 1) {
+		t.Errorf("the change and its undo:\n%s", got)
 	}
-	if n := strings.Count(got, "root read:"); n != 11 {
-		t.Errorf("%d root reads listed, want 11", n)
+	if n := strings.Count(got, "root read:"); n != 7 {
+		t.Errorf("%d root reads listed, want 7", n)
 	}
 }
 

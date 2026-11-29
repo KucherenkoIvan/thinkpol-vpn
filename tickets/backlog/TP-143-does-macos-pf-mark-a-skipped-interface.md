@@ -42,3 +42,4 @@ What RESIDUAL-RISKS.md says about a skipped interface on macOS is true. Either t
 - 2026-10-24 created in backlog (2026-10-24 macOS device run, step 20: before-M2 list)
 - 2026-10-24 docs: slotted in the pre-M2 phase (wave 3)
 - 2026-11-09 notes: device evidence comes from the M2 acceptance session (owner)
+- 2026-11-29 answered by TP-293 (device run on macOS 26, 2026-11-29): a skip on lo0 is listed as `lo0 (skip)` by `pfctl -s Interfaces -v` and `-vv`, even with pf disabled; a skip on lo (the group's name) marks no interface. The plan's `lo` step is dropped, its `lo0` step kept

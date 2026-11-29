@@ -9,8 +9,8 @@ size: S
 depends_on: []
 refs: [RR12, RR57]
 needs_human: macos
-owner: ""
-branch: ""
+owner: "agent-tp293"
+branch: "tp-293-plan-lo0"
 ---
 
 ## Goal
@@ -43,3 +43,4 @@ The TP-096 and TP-143 device-test plans load a skip that pf lists, so the harnes
 
 ## Log
 - 2026-11-29 created in backlog (device run on macOS 26: the plans' skip on lo can't be read; owner approved)
+- 2026-11-29 backlog → in-progress — owner: agent-tp293, branch: tp-293-plan-lo0
