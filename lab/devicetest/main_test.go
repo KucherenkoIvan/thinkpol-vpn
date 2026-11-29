@@ -47,13 +47,32 @@ func TestTheTP096ListingIsEverythingTheRunMayDo(t *testing.T) {
 			t.Errorf("the listing lacks %q:\n%s", want, got)
 		}
 	}
-	if runtime.GOOS == "darwin" && (!strings.Contains(got, `load pf's main ruleset: "set skip on lo0", then /etc/pf.conf`) ||
-		!strings.Contains(got, "undo: while pf holds the rules, nat and skips this load set, unless the skip pf listed after it is gone: pfctl -f /etc/pf.conf")) {
+	if c := changes(p); len(c) != 1 || c[0] != "pf-skip lo0" {
+		t.Errorf("the plan's changes: %q, want only a skip on lo0", c)
+	}
+	if runtime.GOOS == "darwin" && (strings.Count(got, "load pf's main ruleset: ") != 1 ||
+		strings.Count(got, `load pf's main ruleset: "set skip on lo0", then /etc/pf.conf`) != 1 ||
+		strings.Count(got, "undo: while pf holds the rules, nat and skips this load set, unless the skip pf listed after it is gone: pfctl -f /etc/pf.conf") != 1) {
 		t.Errorf("the change and its undo:\n%s", got)
 	}
 	if n := strings.Count(got, "root read:"); n != 9 {
 		t.Errorf("%d root reads listed, want 9", n)
 	}
+}
+
+// changes is each change of p, its kind and interface: what the plan
+// asks of the core on any host, where a listing of it says what the
+// core makes of it only on a Mac.
+func changes(p plan.Plan) []string {
+	var c []string
+	for _, st := range p.Steps {
+		for _, op := range st.Ops {
+			if op.Kind == plan.OpDo {
+				c = append(c, op.Change.Kind+" "+op.Change.Params["iface"])
+			}
+		}
+	}
+	return c
 }
 
 func TestTheFilterLetsThePositiveMarkerThroughAndNeverTheNegative(t *testing.T) {
@@ -99,6 +118,9 @@ func TestTheTP143ListingIsEverythingTheRunMayDo(t *testing.T) {
 	}
 	if strings.Contains(got, "capture:") || strings.Contains(got, "skip-on-lo\n") {
 		t.Errorf("a capture or a skip on lo listed:\n%s", got)
+	}
+	if c := changes(p); len(c) != 1 || c[0] != "pf-skip lo0" {
+		t.Errorf("the plan's changes: %q, want only a skip on lo0", c)
 	}
 	if runtime.GOOS == "darwin" && (strings.Count(got, `load pf's main ruleset: "set skip on lo0", then /etc/pf.conf`) != 1 ||
 		strings.Contains(got, `"set skip on lo",`) ||

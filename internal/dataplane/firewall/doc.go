@@ -656,9 +656,11 @@
 // passes decide IPv6 first, and what they pass is what the connected
 // shape passes, but link-local unicast and multicast, which the guard
 // passes whole. An interface pf skips is filtered by no rule: lo0 costs
-// nothing, any other carries everything past the kill switch. pfctl
-// lists a skipped interface as "<name> (skip)" (a device run on macOS 26,
-// 2026-11-29), but the kill switch doesn't read the listing (TP-293).
+// nothing, any other carries everything past the kill switch. In a
+// device run on macOS 26, 2026-11-29, pfctl listed a skip on an
+// interface's own name as "lo0 (skip)" and a skip on a group's name (lo)
+// as nothing; whether pf still skips the group's members wasn't
+// measured. The kill switch doesn't read the listing (TP-293).
 // With no pfctl at all it is unsupported. The device checks are in
 // TP-048's Notes.
 //

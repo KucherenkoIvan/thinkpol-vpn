@@ -34,7 +34,7 @@ const fakeHelperEnv = "TPDT_FAKE_HELPER"
 const fakeHelperDid = `2: load pf's main ruleset: "set skip on lo", then /etc/pf.conf: loaded /etc/pf.conf`
 
 // fakeHelper refuses every change, as the core refuses lo0's load while
-// lo's skip is still listed, and says every undo_last undid fakeHelperDid.
+// lo0's skip is already listed, and says every undo_last undid fakeHelperDid.
 func fakeHelper(in io.Reader, out io.Writer) {
 	enc := json.NewEncoder(out)
 	_ = enc.Encode(safety.Response{OK: true})
@@ -229,7 +229,7 @@ func TestAChangePassedOverLeavesANoteInItsStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := plan.Plan{Ticket: "TP-908", Budget: time.Minute, Steps: []plan.Step{{Name: "skip-on-lo0", Ops: []plan.Op{
-		plan.IfFailed(plan.Do(plan.PfSkip("lo0")), "Refused while lo's skip is listed: press Enter."),
+		plan.IfFailed(plan.Do(plan.PfSkip("lo0")), "Refused while lo0's skip is already listed: press Enter."),
 		plan.Read("pfctl", "-s", "Interfaces", "-v"),
 		plan.UndoLast(),
 	}}}}
@@ -243,7 +243,7 @@ func TestAChangePassedOverLeavesANoteInItsStep(t *testing.T) {
 	if n, err := s.r.steps(t.Context()); n != 1 || err != nil {
 		t.Fatalf("steps: %d, %v\n%s", n, err, s.term)
 	}
-	if !strings.Contains(s.term.String(), "Refused while lo's skip is listed: press Enter. Type continue to go on, or press Enter to restore and end the run:") {
+	if !strings.Contains(s.term.String(), "Refused while lo0's skip is already listed: press Enter. Type continue to go on, or press Enter to restore and end the run:") {
 		t.Errorf("the stop prompt:\n%s", s.term)
 	}
 	note := s.read(t, "steps/01-skip-on-lo0/NOTE.txt")
