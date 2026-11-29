@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: []
 refs: [RR2, R4, docs/design/api-overview-reference.md#status]
-owner: ""
-branch: ""
+owner: agent-tp-292
+branch: tp-292-dns-cause
 ---
 
 ## Goal
@@ -43,3 +43,4 @@ When DNS isn't protected, thinkpol says why, not only `dns_not_protected` ("the 
 
 ## Log
 - 2026-11-29 created in backlog (owner asked for it)
+- 2026-11-29 backlog → in-progress — owner: agent-tp-292, branch: tp-292-dns-cause
