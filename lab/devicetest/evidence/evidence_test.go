@@ -105,3 +105,27 @@ func TestAFailedWriteIsCountedAndSaid(t *testing.T) {
 		t.Errorf("notes.md unwritable: %v, failed %d", err, f.Failed())
 	}
 }
+
+// Choose records the choice a line made, never the line: the word, enter,
+// not the word, or the end of input.
+func TestChooseRecordsOnlyTheChoice(t *testing.T) {
+	f, err := Create(t.TempDir(), "TP-096", time.Now(), &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ typed, want string }{
+		{"yes\n", "yes"}, {"\n", "enter"}, {"  yes  \n", "yes"}, {"pa55word\n", "not yes"}, {"pa55word", "not yes"}, {"", "end of input"},
+	} {
+		got, err := f.Choose(bufio.NewReader(strings.NewReader(tc.typed)), "Type yes:", "yes")
+		if got != tc.want || (err != nil) != (tc.want == "end of input") {
+			t.Errorf("%q: %q, %v", tc.typed, got, err)
+		}
+	}
+	_ = f.Close()
+	for _, name := range []string{"harness.log", "notes.md"} {
+		b, _ := os.ReadFile(filepath.Join(f.Path, name))
+		if bytes.Contains(b, []byte("pa55word")) || bytes.Count(b, []byte(": not yes\n")) != 2 || !bytes.Contains(b, []byte(": end of input\n")) {
+			t.Errorf("%s:\n%s", name, b)
+		}
+	}
+}

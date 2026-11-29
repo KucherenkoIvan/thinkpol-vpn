@@ -162,9 +162,15 @@
 // that tcpdump is gone, says LEFT, and the reboot that ends it closes the
 // run (RESET-BY-REBOOT). And, on macOS, `set skip on <name>` loaded before
 // the stock rules, refused unless the rules loaded now are the baseline's,
-// they are among what /etc/pf.conf loads (`pfctl -n -v -f`, over a
-// baseline listing of at least one rule; a pf.conf edited and not loaded
-// yet leaves rules the baseline didn't have, LEFT, never a false CLEAN),
+// they are among what /etc/pf.conf loads, each as often (`pfctl -n -v -f
+// -` fed pf.conf's text, read once; pfctl prints a wildcard anchor
+// without the name the kernel lists, so each gets its name back from that
+// text, kind by kind in its order, and pfctl's nameless lines left over,
+// a loaded anchor's rules, match nothing: another app's anchor in the
+// main ruleset is refused; an inline anchor, or a wildcard rule pfctl
+// printed no line for, refuses; over a baseline listing of at least one
+// rule; a pf.conf edited and not loaded yet leaves rules the baseline
+// didn't have, LEFT, never a false CLEAN),
 // and nothing is skipped already; what its load left in pf's main rules,
 // nat rules and skipped interfaces is journaled. The kernel takes a name
 // ending in a letter as a prefix of names with a number after it (`lo`

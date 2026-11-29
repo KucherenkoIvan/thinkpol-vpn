@@ -62,15 +62,34 @@ func TestTheLastLineSaysIncompleteWhenEvidenceFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &runner{ev: ev, plan: plan.Plan{Ticket: "TP-900"}}
-	r.report(safety.Result{Verdict: safety.Clean, Run: "r1"}, nil, 0, "ok")
+	steps := newStepsRecord(1, []stepResult{{Name: "a", Done: true}})
+	r.report(safety.Result{Verdict: safety.Clean, Run: "r1"}, nil, steps, "ok")
 	if !strings.Contains(term.String(), "TP-900 recorded:") {
 		t.Errorf("all written:\n%s", term.String())
 	}
 	ev.WriteFile("plan.txt", nil)
 	ev.WriteFile("plan.txt", nil) // exists: fails
 	term.Reset()
-	r.report(safety.Result{Verdict: safety.Clean, Run: "r1"}, nil, 0, "ok")
+	r.report(safety.Result{Verdict: safety.Clean, Run: "r1"}, nil, steps, "ok")
 	if !strings.Contains(term.String(), "TP-900 INCOMPLETE (1 evidence files failed):") {
 		t.Errorf("one failed:\n%s", term.String())
+	}
+}
+
+// The last line's restore part says what was undone beside the verdict:
+// a CLEAN with nothing to undo shows the run changed nothing.
+func TestTheRestoreSaysWhatItUndid(t *testing.T) {
+	for _, tc := range []struct {
+		res  safety.Result
+		want string
+	}{
+		{safety.Result{Verdict: safety.Clean}, "nothing to undo"},
+		{safety.Result{Verdict: safety.Clean, Undone: []string{"a", "b"}}, "2 undone"},
+		{safety.Result{Verdict: safety.Left, Undone: []string{"a"}, GoneWithReboot: []string{"b"}, Failed: []string{"c"}},
+			"1 undone, 1 gone with the reboot, 1 failed to undo"},
+	} {
+		if got := restoreDid(tc.res); got != tc.want {
+			t.Errorf("%+v: %q", tc.res, got)
+		}
 	}
 }

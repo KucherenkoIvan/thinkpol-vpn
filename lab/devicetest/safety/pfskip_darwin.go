@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -19,7 +20,8 @@ import (
 // the change is refused unless the rules loaded now are the baseline's,
 // nothing is skipped (loading pf.conf would drop a skip someone else
 // loaded), and every rule the baseline had is one /etc/pf.conf loads
-// (`pfctl -n`). That checks the baseline's rules are among pf.conf's, not
+// (`pfctl -n`, its anchors named from pf.conf's text: stockRules). That
+// checks the baseline's rules are among pf.conf's, not
 // that they are all of them: a pf.conf edited and not loaded yet leaves
 // rules the baseline didn't have after the undo, LEFT, never a false
 // CLEAN. pf's limits, timeouts and debug level aren't checked: loading
@@ -74,21 +76,19 @@ var pfConfControls = []string{"pf-rules", "pf-nat", "pf-skip"}
 
 // pre refuses unless the loaded rules are the baseline's, nothing is
 // skipped, and the baseline's rules, of which there is at least one, are
-// among what /etc/pf.conf loads (`pfctl -n` parses it and loads nothing):
-// otherwise the undo would replace someone's rules or skips. An empty
-// listing would make that last check prove nothing. A spec naming what a
-// load set is refused: only apply learns that. The skips check sees
-// nothing on a Mac whose pfctl marks no skipped interface (the type's
-// doc).
+// among what /etc/pf.conf loads, each as often as it loads it
+// (stockRules: `pfctl -n` parses pf.conf's text, read once, and loads
+// nothing): otherwise the undo would replace someone's rules or skips. An
+// empty listing would make that last check prove nothing. A spec naming
+// what a load set is refused: only apply learns that. The skips check
+// sees nothing on a Mac whose pfctl marks no skipped interface (the
+// type's doc).
 func (a *pfSkipAction) pre(ctx context.Context, h *host) error {
 	if a.Loaded || a.Rules != nil || a.Nat != nil || a.Skips != nil || a.Failed != "" {
 		return errors.New("pf-skip names no loaded rules before it runs")
 	}
 	if h.baseline == nil {
 		return errors.New("no baseline")
-	}
-	if err := rootFile(pfConfPath); err != nil {
-		return err
 	}
 	for _, name := range pfConfControls {
 		now, err := h.readSurface(ctx, name)
@@ -105,19 +105,100 @@ func (a *pfSkipAction) pre(ctx context.Context, h *host) error {
 	if len(h.baseline.Lines["pf-rules"]) == 0 {
 		return errors.New("pf's main rules listed nothing at the baseline: whether they are among what pf.conf loads can't be checked")
 	}
-	argv := []string{pfctlPath, "-n", "-v", "-f", pfConfPath}
-	out := h.run(ctx, argv, nil)
-	h.saveOutput(fmt.Sprintf("actions/pf-skip-%d.stock-parse", time.Now().UnixNano()), argv, out)
+	conf, err := readPfConf()
+	if err != nil {
+		return err
+	}
+	argv := []string{pfctlPath, "-n", "-v", "-f", "-"}
+	out := h.run(ctx, argv, conf)
+	name := fmt.Sprintf("actions/pf-skip-%d.stock-parse", time.Now().UnixNano())
+	h.saveOutput(name, argv, out)
+	if h.evidence != nil {
+		if err := h.evidence.writeFile(name+".conf", conf); err != nil {
+			h.log("evidence: %v", err)
+		}
+	}
 	if err := checked(out); err != nil {
 		return fmt.Errorf("pfctl -n -f %s: %w", pfConfPath, err)
 	}
-	stock := listingLines(out.Stdout)
+	stock, err := stockRules(conf, listingLines(out.Stdout))
+	if err != nil {
+		return err
+	}
 	for _, l := range append(slices.Clone(h.baseline.Lines["pf-rules"]), h.baseline.Lines["pf-nat"]...) {
-		if !slices.Contains(stock, l) {
-			return fmt.Errorf("the loaded rule %q isn't one %s loads", l, pfConfPath)
+		i := slices.Index(stock, l)
+		if i < 0 {
+			return fmt.Errorf("the loaded rule %q isn't one %s loads (or not as often)", l, pfConfPath)
 		}
+		stock = slices.Delete(stock, i, i+1)
 	}
 	return nil
+}
+
+// readPfConf reads /etc/pf.conf's text, a regular file only root may
+// write. The core's tests read their own, so none reads the host's.
+var readPfConf = func() ([]byte, error) {
+	if err := rootFile(pfConfPath); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(pfConfPath)
+}
+
+// anchorKinds are the rules that call an anchor; pfctl prints each kind's
+// main-ruleset rules in pf.conf's order.
+const anchorKinds = `scrub-anchor|nat-anchor|rdr-anchor|binat-anchor|dummynet-anchor|anchor`
+
+// confWildcard is a rule of pf.conf's text calling a wildcard anchor by
+// name; parsedWildcard is one as `pfctl -n -v` prints it, the name left
+// out ("/*").
+var (
+	confWildcard   = regexp.MustCompile(`^(` + anchorKinds + `)\s+"([^"/*\s][^"*\s]*)/\*"`)
+	parsedWildcard = regexp.MustCompile(`^(` + anchorKinds + `) "/\*"(.*)$`)
+)
+
+// stockRules are the main-ruleset rules pf.conf (conf, its text) loads,
+// from what `pfctl -n -v` printed parsing it (parsed): pfctl prints a
+// wildcard anchor without its name, which the kernel lists, so each such
+// line gets the name back from pf.conf's text, kind by kind in pf.conf's
+// order, as pfctl prints the main ruleset before any loaded anchor's
+// rules. A nameless line left over is a loaded anchor's rule, never the
+// main ruleset's, and is dropped: another app's anchor in the main
+// ruleset matches nothing. What it can't line up refuses: a wildcard rule
+// of pf.conf's that printed no line, or an inline anchor's rules (pfctl
+// prints them in braces among the main ruleset's). A rule pf.conf names
+// in a way it doesn't read (a macro, a continued line, an include) keeps
+// pfctl's nameless line, so a loaded rule naming it is refused.
+func stockRules(conf []byte, parsed []string) ([]string, error) {
+	names := map[string][]string{}
+	continued := false
+	for _, l := range strings.Split(string(conf), "\n") {
+		l, _, _ = strings.Cut(l, "#")
+		l = strings.TrimSpace(l)
+		if m := confWildcard.FindStringSubmatch(l); m != nil && !continued {
+			names[m[1]] = append(names[m[1]], m[2])
+		}
+		continued = strings.HasSuffix(l, "\\")
+	}
+	rules := []string{}
+	for _, l := range parsed {
+		if l == "}" || strings.HasSuffix(l, "{") {
+			return nil, fmt.Errorf("pfctl -n printed an inline anchor's rules (%q): which rules are the main ruleset's can't be told", l)
+		}
+		m := parsedWildcard.FindStringSubmatch(l)
+		switch {
+		case m == nil:
+			rules = append(rules, l)
+		case len(names[m[1]]) > 0:
+			rules = append(rules, m[1]+` "`+names[m[1]][0]+`/*"`+m[2])
+			names[m[1]] = names[m[1]][1:]
+		}
+	}
+	for _, kind := range strings.Split(anchorKinds, "|") {
+		if left := names[kind]; len(left) > 0 {
+			return nil, fmt.Errorf("pf.conf's %s %q printed no rule in pfctl -n: its rules can't be lined up with pf.conf's text", kind, left[0]+"/*")
+		}
+	}
+	return rules, nil
 }
 
 // apply loads the skip and the stock rules, then journals what the load
@@ -133,7 +214,7 @@ func (a *pfSkipAction) apply(ctx context.Context, h *host, learnt func(json.RawM
 		}
 		return errors.Join(err, merr)
 	}
-	conf, err := os.ReadFile(pfConfPath)
+	conf, err := readPfConf()
 	if err != nil {
 		return fail(fmt.Errorf("reading %s failed, before any load: %w", pfConfPath, err))
 	}

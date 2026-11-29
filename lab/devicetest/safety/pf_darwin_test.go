@@ -36,13 +36,32 @@ type fakePf struct {
 	// reloadRules, when set, is what loading /etc/pf.conf loads: a
 	// pf.conf changed after it was last loaded.
 	reloadRules string
-	conf        string
-	calls       []string
+	// conf is pf.conf's text (readPfConf's, in the core's tests), and
+	// parsed what `pfctl -n -v` prints for it: given any other text, it
+	// fails.
+	conf   string
+	parsed string
+	calls  []string
 }
 
+// The core's tests read the stock pf.conf recorded on a Mac, never the
+// host's.
+func init() {
+	readPfConf = func() ([]byte, error) { return os.ReadFile(stockConfFile) }
+}
+
+const (
+	stockConfFile  = "testdata/stock/pf.conf"
+	stockParseFile = "testdata/stock/parse.out"
+	stockRulesFile = "testdata/stock/rules.out"
+	stockNatFile   = "testdata/stock/nat.out"
+)
+
 func newFakePf() *fakePf {
-	conf, _ := os.ReadFile(pfConfPath)
-	return &fakePf{ifaces: []string{"en0", "lo0", "utun3"}, rules: pfMainStock, debug: "Urgent", enabled: true, conf: string(conf)}
+	conf, _ := os.ReadFile(stockConfFile)
+	parsed, _ := os.ReadFile(stockParseFile)
+	return &fakePf{ifaces: []string{"en0", "lo0", "utun3"}, rules: pfMainStock, debug: "Urgent", enabled: true,
+		conf: string(conf), parsed: string(parsed)}
 }
 
 // skipped are the interfaces `set skip on name` flags, as the kernel
@@ -113,8 +132,11 @@ func (f *fakePf) run(_ context.Context, argv []string, stdin []byte) output {
 		return ok(f.airdrop)
 	case "-a " + firewall.GuardAnchor + " -s rules":
 		return output{Code: 1, Stderr: []byte("pfctl: DIOCGETRULES: Invalid argument\n")}
-	case "-n -v -f " + pfConfPath:
-		return ok(pfMainStock)
+	case "-n -v -f -":
+		if string(stdin) != f.conf {
+			return output{Code: 1, Stderr: []byte("pfctl: Syntax error in config file: pf rules not loaded\n")}
+		}
+		return ok(f.parsed)
 	case "-f -":
 		f.load(string(stdin))
 		return ok("")
