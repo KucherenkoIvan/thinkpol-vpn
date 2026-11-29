@@ -16,13 +16,15 @@ import (
 // pfSkipAction loads pf's main ruleset as `set skip on <Iface>` followed
 // by the stock rules (/etc/pf.conf, Apple's hook included). The kernel
 // takes a name ending in a letter as a prefix of interfaces named it plus
-// a number, so `set skip on lo` skips lo0. Its undo loads /etc/pf.conf, so
-// the change is refused unless the rules loaded now are the baseline's,
-// nothing is skipped (loading pf.conf would drop a skip someone else
-// loaded), and every rule the baseline had is one /etc/pf.conf loads
-// (`pfctl -n`, its anchors named from pf.conf's text: stockRules). That
-// checks the baseline's rules are among pf.conf's, not
-// that they are all of them: a pf.conf edited and not loaded yet leaves
+// a number, so `set skip on lo` skips lo0. Its undo loads pf.conf's text
+// again, the very bytes the precondition checked and the load used
+// (Conf), so the change is refused unless the rules loaded now are the
+// baseline's, nothing is skipped (loading pf.conf would drop a skip
+// someone else loaded), and every rule the baseline had is one that text
+// loads into the main ruleset (`pfctl -n`, its anchors named from the
+// text: stockRules, which refuses a pf.conf it can't line up for sure).
+// That checks the baseline's rules are among pf.conf's, not that they are
+// all of them: a pf.conf edited and not loaded yet leaves
 // rules the baseline didn't have after the undo, LEFT, never a false
 // CLEAN. pf's limits, timeouts and debug level aren't checked: loading
 // pf.conf resets them, so values another app set come out LEFT, never
@@ -33,6 +35,10 @@ import (
 // never flushes, disables or edits anything.
 type pfSkipAction struct {
 	Iface string `json:"iface"`
+	// Conf: /etc/pf.conf's text as pre read and checked it. apply loads
+	// exactly it after the skip and journals it with what the load left,
+	// so the undo reloads the same bytes, whatever the file holds by then.
+	Conf []byte `json:"conf,omitempty"`
 	// Loaded, Rules, Nat and Skips: what the run's load left in pf's main
 	// rules, nat rules and skipped interfaces, journaled once it has run
 	// (learnt). The undo reloads only while all three are still what pf
@@ -65,9 +71,9 @@ func (a *pfSkipAction) does() string {
 	return fmt.Sprintf("load pf's main ruleset: %q, then %s", a.line(), pfConfPath)
 }
 func (a *pfSkipAction) undoText() string {
-	return fmt.Sprintf("while pf holds the rules, nat and skips this load set, unless the skip pf listed after it is gone: pfctl -f %s, "+
-		"once more if only this run's skip still differs from the baseline, with no other skip listed; a skip pf never listed: pfctl -f %s once, then LEFT; never a flush",
-		pfConfPath, pfConfPath)
+	return fmt.Sprintf("while pf holds the rules, nat and skips this load set, unless the skip pf listed after it is gone: pfctl -f - fed %s, "+
+		"once more if only this run's skip still differs from the baseline, with no other skip listed; a skip pf never listed: that load once, then LEFT; never a flush",
+		checkedConf)
 }
 
 // pfConfControls are the surfaces loading /etc/pf.conf sets: the undo
@@ -76,16 +82,17 @@ var pfConfControls = []string{"pf-rules", "pf-nat", "pf-skip"}
 
 // pre refuses unless the loaded rules are the baseline's, nothing is
 // skipped, and the baseline's rules, of which there is at least one, are
-// among what /etc/pf.conf loads, each as often as it loads it
-// (stockRules: `pfctl -n` parses pf.conf's text, read once, and loads
-// nothing): otherwise the undo would replace someone's rules or skips. An
-// empty listing would make that last check prove nothing. A spec naming
-// what a load set is refused: only apply learns that. The skips check
-// sees nothing on a Mac whose pfctl marks no skipped interface (the
-// type's doc).
+// among what /etc/pf.conf loads into the main ruleset, each as often as
+// it loads it (stockRules: `pfctl -n` parses pf.conf's text, read once,
+// and loads nothing): otherwise the undo would replace someone's rules or
+// skips. An empty listing would make that last check prove nothing. The
+// text it checked is the action's Conf, all apply and the undo load. A
+// spec naming what a load set, or a text of its own, is refused: only pre
+// and apply learn those. The skips check sees nothing on a Mac whose
+// pfctl marks no skipped interface (the type's doc).
 func (a *pfSkipAction) pre(ctx context.Context, h *host) error {
-	if a.Loaded || a.Rules != nil || a.Nat != nil || a.Skips != nil || a.Failed != "" {
-		return errors.New("pf-skip names no loaded rules before it runs")
+	if a.Conf != nil || a.Loaded || a.Rules != nil || a.Nat != nil || a.Skips != nil || a.Failed != "" {
+		return errors.New("pf-skip names no pf.conf text or loaded rules before it runs")
 	}
 	if h.baseline == nil {
 		return errors.New("no baseline")
@@ -119,7 +126,7 @@ func (a *pfSkipAction) pre(ctx context.Context, h *host) error {
 		}
 	}
 	if err := checked(out); err != nil {
-		return fmt.Errorf("pfctl -n -f %s: %w", pfConfPath, err)
+		return fmt.Errorf("pfctl -n -v -f - fed %s's text: %w", pfConfPath, err)
 	}
 	stock, err := stockRules(conf, listingLines(out.Stdout))
 	if err != nil {
@@ -132,6 +139,7 @@ func (a *pfSkipAction) pre(ctx context.Context, h *host) error {
 		}
 		stock = slices.Delete(stock, i, i+1)
 	}
+	a.Conf = conf
 	return nil
 }
 
@@ -144,65 +152,117 @@ var readPfConf = func() ([]byte, error) {
 	return os.ReadFile(pfConfPath)
 }
 
-// anchorKinds are the rules that call an anchor; pfctl prints each kind's
-// main-ruleset rules in pf.conf's order.
-const anchorKinds = `scrub-anchor|nat-anchor|rdr-anchor|binat-anchor|dummynet-anchor|anchor`
+// checkedConf names what apply and the undo load: Conf, pf.conf's text as
+// the pre-check read and checked it, never the file as it is by then.
+const checkedConf = pfConfPath + " as checked"
 
-// confWildcard is a rule of pf.conf's text calling a wildcard anchor by
-// name; parsedWildcard is one as `pfctl -n -v` prints it, the name left
-// out ("/*").
+// confKinds are the wildcard anchor calls a pf.conf may hold, in the
+// order `pfctl -n -v` prints the main ruleset's (recorded on a Mac:
+// scrub, nat, rdr, filter, dummynet). binat-anchor isn't one: no
+// recording shows where pfctl prints it.
+var confKinds = []string{"scrub-anchor", "nat-anchor", "rdr-anchor", "anchor", "dummynet-anchor"}
+
+// confWildcard is a line of pf.conf calling a wildcard anchor by name
+// and nothing else; confLoad one loading an anchor's rules from a file;
+// parsedWildcard a wildcard anchor as `pfctl -n -v` prints it, the name
+// left out ("/*").
 var (
-	confWildcard   = regexp.MustCompile(`^(` + anchorKinds + `)\s+"([^"/*\s][^"*\s]*)/\*"`)
-	parsedWildcard = regexp.MustCompile(`^(` + anchorKinds + `) "/\*"(.*)$`)
+	confWildcard   = regexp.MustCompile(`^(scrub-anchor|nat-anchor|rdr-anchor|dummynet-anchor|anchor)[ \t]+"(` + anchorName + `)/\*"$`)
+	confLoad       = regexp.MustCompile(`^load[ \t]+anchor[ \t]+"` + anchorName + `"[ \t]+from[ \t]+"[^"\s]+"$`)
+	parsedWildcard = regexp.MustCompile(`^(scrub-anchor|nat-anchor|rdr-anchor|dummynet-anchor|anchor) "/\*"(.*)$`)
 )
 
+const anchorName = `[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*`
+
+// confAnchor is a wildcard anchor call of pf.conf's.
+type confAnchor struct{ kind, name string }
+
 // stockRules are the main-ruleset rules pf.conf (conf, its text) loads,
-// from what `pfctl -n -v` printed parsing it (parsed): pfctl prints a
-// wildcard anchor without its name, which the kernel lists, so each such
-// line gets the name back from pf.conf's text, kind by kind in pf.conf's
-// order, as pfctl prints the main ruleset before any loaded anchor's
-// rules. A nameless line left over is a loaded anchor's rule, never the
-// main ruleset's, and is dropped: another app's anchor in the main
-// ruleset matches nothing. What it can't line up refuses: a wildcard rule
-// of pf.conf's that printed no line, or an inline anchor's rules (pfctl
-// prints them in braces among the main ruleset's). A rule pf.conf names
-// in a way it doesn't read (a macro, a continued line, an include) keeps
-// pfctl's nameless line, so a loaded rule naming it is refused.
+// from what `pfctl -n -v` printed parsing it (parsed). pfctl prints a
+// wildcard anchor without the name the kernel lists, so the names come
+// back from the text, and only a pf.conf whose main ruleset the text
+// tells for sure is taken (confAnchors): wildcard anchor calls with no
+// options, `load anchor` lines, comments. pfctl prints its main ruleset
+// first, kind by kind (confKinds), each in the text's order, then the
+// rules of the files `load anchor` reads: so the first printed lines,
+// one per call, must be those calls' nameless lines, kind for kind, or
+// it refuses; each gets its call's name. Every line printed after them
+// is a loaded file's, never a main-ruleset rule, so a live main rule
+// matching one (another app's anchor, or a pass rule like one of the
+// file's) matches nothing pf.conf loads.
 func stockRules(conf []byte, parsed []string) ([]string, error) {
-	names := map[string][]string{}
-	continued := false
-	for _, l := range strings.Split(string(conf), "\n") {
-		l, _, _ = strings.Cut(l, "#")
-		l = strings.TrimSpace(l)
-		if m := confWildcard.FindStringSubmatch(l); m != nil && !continued {
-			names[m[1]] = append(names[m[1]], m[2])
-		}
-		continued = strings.HasSuffix(l, "\\")
+	calls, err := confAnchors(conf)
+	if err != nil {
+		return nil, err
 	}
-	rules := []string{}
-	for _, l := range parsed {
-		if l == "}" || strings.HasSuffix(l, "{") {
-			return nil, fmt.Errorf("pfctl -n printed an inline anchor's rules (%q): which rules are the main ruleset's can't be told", l)
-		}
-		m := parsedWildcard.FindStringSubmatch(l)
-		switch {
-		case m == nil:
-			rules = append(rules, l)
-		case len(names[m[1]]) > 0:
-			rules = append(rules, m[1]+` "`+names[m[1]][0]+`/*"`+m[2])
-			names[m[1]] = names[m[1]][1:]
+	var want []confAnchor
+	for _, kind := range confKinds {
+		for _, c := range calls {
+			if c.kind == kind {
+				want = append(want, c)
+			}
 		}
 	}
-	for _, kind := range strings.Split(anchorKinds, "|") {
-		if left := names[kind]; len(left) > 0 {
-			return nil, fmt.Errorf("pf.conf's %s %q printed no rule in pfctl -n: its rules can't be lined up with pf.conf's text", kind, left[0]+"/*")
+	if len(parsed) < len(want) {
+		return nil, fmt.Errorf("pfctl -n printed %d rules for pf.conf's %d anchor calls: its main ruleset can't be lined up with pf.conf's text", len(parsed), len(want))
+	}
+	rules := make([]string, 0, len(want))
+	for i, c := range want {
+		m := parsedWildcard.FindStringSubmatch(parsed[i])
+		if m == nil || m[1] != c.kind {
+			return nil, fmt.Errorf("pfctl -n printed %q where pf.conf's %s %q comes in its main ruleset: the main ruleset can't be lined up with pf.conf's text",
+				parsed[i], c.kind, c.name+"/*")
 		}
+		rules = append(rules, c.kind+` "`+c.name+`/*"`+m[2])
 	}
 	return rules, nil
 }
 
-// apply loads the skip and the stock rules, then journals what the load
-// left in pf's main rules, nat rules and skipped interfaces (learnt). If
+// confAnchors are pf.conf's wildcard anchor calls, in its order, read as
+// pfctl's lexer reads the text: a # outside quotes starts a comment, to
+// the end of the line. Anything it can't read for sure refuses: a
+// backslash anywhere (pfctl joins the lines at a backslash before a
+// newline, in a comment too), a quote left open at the end of a line,
+// and any line that isn't blank, a comment, `load anchor "<name>" from
+// "<path>"` or `<kind> "<name>/*"` alone (a macro, an include, a rule,
+// an option, a table, an inline anchor: what each loads into the main
+// ruleset, and where pfctl prints it, isn't read here).
+func confAnchors(conf []byte) ([]confAnchor, error) {
+	if i := strings.IndexByte(string(conf), '\\'); i >= 0 {
+		return nil, fmt.Errorf("pf.conf has a backslash (line %d): pfctl joins lines at one, comments included, which isn't read here", 1+strings.Count(string(conf[:i]), "\n"))
+	}
+	var calls []confAnchor
+	for n, l := range strings.Split(string(conf), "\n") {
+		quoted := false
+		for i, r := range l {
+			if r == '"' {
+				quoted = !quoted
+			}
+			if r == '#' && !quoted {
+				l = l[:i]
+				break
+			}
+		}
+		if quoted {
+			return nil, fmt.Errorf("pf.conf line %d leaves a quote open: %q", n+1, l)
+		}
+		l = strings.Trim(l, " \t")
+		m := confWildcard.FindStringSubmatch(l)
+		switch {
+		case l == "" || confLoad.MatchString(l):
+		case m != nil:
+			calls = append(calls, confAnchor{m[1], m[2]})
+		default:
+			return nil, fmt.Errorf("pf.conf line %d (%q) isn't a wildcard anchor call alone, a load anchor or a comment: "+
+				"which of pfctl -n's rules are the main ruleset's can't be told for sure", n+1, l)
+		}
+	}
+	return calls, nil
+}
+
+// apply loads the skip and the stock rules, pf.conf's text as pre checked
+// it (Conf), then journals that text and what the load left in pf's main
+// rules, nat rules and skipped interfaces (learnt). If
 // any of that can't be read or journaled, the undo never learns it, and
 // fails LEFT; when apply itself fails before that, it journals why
 // (Failed), and the LEFT says so.
@@ -214,12 +274,11 @@ func (a *pfSkipAction) apply(ctx context.Context, h *host, learnt func(json.RawM
 		}
 		return errors.Join(err, merr)
 	}
-	conf, err := readPfConf()
-	if err != nil {
-		return fail(fmt.Errorf("reading %s failed, before any load: %w", pfConfPath, err))
+	if a.Conf == nil {
+		return fail(errors.New("no pf.conf text the pre-check checked, before any load"))
 	}
 	argv := []string{pfctlPath, "-f", "-"}
-	out := h.run(ctx, argv, append([]byte(a.line()+"\n"), conf...))
+	out := h.run(ctx, argv, append([]byte(a.line()+"\n"), a.Conf...))
 	h.saveOutput(fmt.Sprintf("actions/pf-skip-%d.load", time.Now().UnixNano()), argv, out)
 	if err := checked(out); err != nil {
 		return fail(fmt.Errorf("the load failed: pfctl -f -: %w", err))
@@ -228,7 +287,7 @@ func (a *pfSkipAction) apply(ctx context.Context, h *host, learnt func(json.RawM
 	if err != nil {
 		return fail(fmt.Errorf("reading pf after the load failed: %w", err))
 	}
-	params, err := json.Marshal(pfSkipAction{Iface: a.Iface, Loaded: true, Rules: rules, Nat: nat, Skips: skips})
+	params, err := json.Marshal(pfSkipAction{Iface: a.Iface, Conf: a.Conf, Loaded: true, Rules: rules, Nat: nat, Skips: skips})
 	if err != nil {
 		return err
 	}
@@ -246,8 +305,9 @@ func (a *pfSkipAction) apply(ctx context.Context, h *host, learnt func(json.RawM
 // no longer (another app's load took it away: a reboot would make this a
 // later boot); so it fails LEFT, loading nothing, when the load's outcome
 // was never journaled (the load may have run: it failed, the helper died,
-// or reading pf after it failed). It reloads /etc/pf.conf only while pf's
-// main rules, nat rules and skipped interfaces are all still what the
+// or reading pf after it failed), and when the journal holds no checked
+// text (Conf) to reload. Each load is that text on pfctl's stdin, never
+// the file as it is by then. It reloads only while pf's main rules, nat rules and skipped interfaces are all still what the
 // run's load left: otherwise another app has loaded its own ruleset
 // since, perhaps with its own skips, and loading pf.conf would wipe it,
 // so it fails without loading. A skip pf never listed, even right after
@@ -302,6 +362,8 @@ func (a *pfSkipAction) undo(ctx context.Context, h *host, laterBoot bool) (strin
 			"so this run's ruleset can't be told from another app's, nor its skip shown gone: nothing loaded; %s", a.line(), why, nextPfUnproven)
 	case slices.Equal(skips, base) && !slices.Equal(a.Skips, base):
 		return "nothing to do: pf skips what it did at the baseline (the skip was gone already)", nil
+	case len(a.Conf) == 0:
+		return "", fmt.Errorf("the journal holds no pf.conf text the pre-check checked, so there is nothing to reload: nothing loaded; %s", nextPfUnproven)
 	}
 	rules, nat, _, err := h.pfLoaded(ctx)
 	if err != nil {
@@ -312,29 +374,29 @@ func (a *pfSkipAction) undo(ctx context.Context, h *host, laterBoot bool) (strin
 			"and loading %s would wipe it, so nothing was loaded: %s", skips, pfConfPath, nextPfOtherRuleset)
 	}
 	if slices.Equal(a.Skips, base) {
-		out := h.load(ctx)
+		out := h.load(ctx, a.Conf)
 		return "", fmt.Errorf("pf listed no skipped interface even right after this run's load of %q, so whether that skip is gone can't be read "+
-			"(loaded %s once: %v): %s", a.line(), pfConfPath, nilOr(checked(out), "ok"), nextPfUnproven)
+			"(loaded %s once: %v): %s", a.line(), checkedConf, nilOr(checked(out), "ok"), nextPfUnproven)
 	}
 	return a.reload(ctx, h, base)
 }
 
-// reload is the undo's loads of /etc/pf.conf, once and, when only the
+// reload is the undo's loads of Conf, once and, when only the
 // run's skip still differs and no other skip is listed, twice, and its
 // decision on the read after the last load (undo's doc).
 func (a *pfSkipAction) reload(ctx context.Context, h *host, base []string) (string, error) {
-	loads := []string{loadStatus(h.load(ctx))}
+	loads := []string{loadStatus(h.load(ctx, a.Conf))}
 	r := h.readControls(ctx)
 	if len(r.unreadable) == 0 && slices.Equal(r.differ, []string{"pf-skip"}) && a.ownSkipListed(r.skips, base) && a.noOtherSkip(r.skips, base) {
-		loads = append(loads, loadStatus(h.load(ctx)))
+		loads = append(loads, loadStatus(h.load(ctx, a.Conf)))
 		r = h.readControls(ctx)
 	}
 	did := fmt.Sprintf("%s (%s)", [...]string{"once", "twice"}[len(loads)-1], strings.Join(loads, ", then "))
 	switch {
 	case len(r.differ) == 0 && len(r.unreadable) == 0:
-		return "loaded " + pfConfPath, nil
+		return "loaded " + checkedConf, nil
 	case slices.Contains(r.unreadable, "pf-skip"):
-		return "", fmt.Errorf("after loading %s %s, %s: whether this run's skip is gone can't be told: %s", pfConfPath, did, r, nextPfUnproven)
+		return "", fmt.Errorf("after loading %s %s, %s: whether this run's skip is gone can't be told: %s", checkedConf, did, r, nextPfUnproven)
 	case a.ownSkipListed(r.skips, base):
 		next := nextPfReload
 		if slices.Contains(r.differ, "pf-rules") || slices.Contains(r.differ, "pf-nat") {
@@ -343,10 +405,10 @@ func (a *pfSkipAction) reload(ctx context.Context, h *host, base []string) (stri
 		return "", fmt.Errorf("%w %s; pf skips %v; %s: %s", errPfSurvivedReload, did, r.skips, r, next)
 	case slices.Contains(r.differ, "pf-skip"):
 		return "", fmt.Errorf("this run's skip %v is gone, but pf skips %v, loaded after the undo's load of %s %s: %s: %s",
-			a.Skips, r.skips, pfConfPath, did, r, nextPfOtherRuleset)
+			a.Skips, r.skips, checkedConf, did, r, nextPfOtherRuleset)
 	}
 	return "", fmt.Errorf("the skip is gone, but %s after loading %s %s: "+
-		"pf.conf may have changed since it was last loaded, or another app loaded a ruleset in between: %s", r, pfConfPath, did, nextPfReload)
+		"pf.conf may have changed before the run without being loaded, or another app loaded a ruleset in between: %s", r, checkedConf, did, nextPfReload)
 }
 
 // ownSkipListed says pf, skipping now, still lists a skip this run's load
@@ -361,10 +423,11 @@ func (a *pfSkipAction) noOtherSkip(now, base []string) bool {
 	return !slices.ContainsFunc(now, func(s string) bool { return !slices.Contains(base, s) && !slices.Contains(a.Skips, s) })
 }
 
-// load loads /etc/pf.conf, its output saved, and beats.
-func (h *host) load(ctx context.Context) output {
-	argv := []string{pfctlPath, "-f", pfConfPath}
-	out := h.run(ctx, argv, nil)
+// load loads conf, pf.conf's text as the pre-check read it (never the
+// file as it is now), its output saved, and beats.
+func (h *host) load(ctx context.Context, conf []byte) output {
+	argv := []string{pfctlPath, "-f", "-"}
+	out := h.run(ctx, argv, conf)
 	h.saveOutput(fmt.Sprintf("actions/pf-skip-%d.restore", time.Now().UnixNano()), argv, out)
 	h.beat()
 	return out
