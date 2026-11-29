@@ -679,7 +679,7 @@ func (s *dynamicStore) Problem() error {
 	// Every cause, not the first: each is one a person may fix.
 	var errs []error
 	switch {
-	case isUnprotected(s.err):
+	case errors.Is(s.err, ErrUnprotected): // its causes, not wrapped twice
 		errs = append(errs, s.err)
 	case s.err != nil:
 		errs = append(errs, fmt.Errorf("%w: %w", ErrUnprotected, s.err))

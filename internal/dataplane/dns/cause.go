@@ -94,7 +94,3 @@ func domainList(domains []string) string {
 	}
 	return fmt.Sprintf("%s and %d more", strings.Join(domains[:shown], ", "), len(domains)-shown)
 }
-
-// isUnprotected is errors.Is(err, ErrUnprotected), for a cause that
-// mustn't be wrapped in ErrUnprotected twice.
-func isUnprotected(err error) bool { return errors.Is(err, ErrUnprotected) }
