@@ -53,6 +53,39 @@ func TestPointingFailedKeepsTheCausesItWraps(t *testing.T) {
 	}
 }
 
+// A failed Update beside the OS configuration's own Problem names every
+// cause as PointingFailed and the Problem would, and says the failure
+// once when the Problem holds it already.
+func TestPointingFailedBesideSaysTheFailureOnce(t *testing.T) {
+	byHand := unprotectedf("DNS set by hand on %q", "Wi-Fi")
+	stale := fmt.Errorf("%w: the last read failed", ErrUpstreamsStale)
+	named := unprotected("overriding the DNS on a network service failed", errors.New("scutil: store full"))
+	plain := errors.New("scutil: no answer")
+	pointing := "pointing the system's DNS at the node failed"
+	for _, c := range []struct {
+		name         string
+		err, problem error
+		want         []string
+	}{
+		{"named, held", named, errors.Join(named, byHand, stale), []string{"overriding the DNS on a network service failed", `DNS set by hand on "Wi-Fi"`}},
+		{"plain, held", plain, errors.Join(fmt.Errorf("%w: %w", ErrUnprotected, plain), byHand), []string{pointing, CauseUnnamed, `DNS set by hand on "Wi-Fi"`}},
+		{"named, apart", named, errors.Join(byHand, stale), []string{"overriding the DNS on a network service failed", `DNS set by hand on "Wi-Fi"`}},
+		{"plain, apart", plain, stale, []string{pointing}},
+		{"no problem", plain, nil, []string{pointing}},
+	} {
+		p := PointingFailedBeside(c.err, c.problem)
+		if got := Causes(p); !slices.Equal(got, c.want) {
+			t.Errorf("%s: causes %q, want %q", c.name, got, c.want)
+		}
+		if n := strings.Count(p.Error(), c.err.Error()); n != 1 {
+			t.Errorf("%s: the failure told %d times: %v", c.name, n, p)
+		}
+		if c.problem != nil && errors.Is(c.problem, ErrUpstreamsStale) && !errors.Is(p, ErrUpstreamsStale) {
+			t.Errorf("%s: stale upstreams lost: %v", c.name, p)
+		}
+	}
+}
+
 func TestDomainListCutsALongList(t *testing.T) {
 	for _, c := range []struct {
 		in   []string

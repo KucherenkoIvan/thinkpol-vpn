@@ -99,7 +99,17 @@ var errNoPrimary = errors.New("dns: no primary network service")
 // own configuration.
 func SetSystem(c SystemConfig) (System, error) {
 	sc := scutil{path: scutilPath}
-	return setDynamicStore(sc, c, sc.watch, checkEvery)
+	return setSystem(sc, c, sc.watch, checkEvery)
+}
+
+// setSystem is SetSystem over st: on failure the System is nil, not a nil
+// *dynamicStore inside a non-nil System.
+func setSystem(st store, c SystemConfig, notify storeWatch, every time.Duration) (System, error) {
+	s, err := setDynamicStore(st, c, notify, every)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 // RestoreSystem puts back what a node that died while connected left
@@ -368,14 +378,18 @@ func (s *dynamicStore) apply() error {
 	}
 	s.manual = manual
 	writes, errs := s.pendingWrites(targets)
+	backedUp := true
 	if len(writes) > 0 {
 		if err := writeBackup(s.st, s.backup); err != nil {
-			return errors.Join(append(errs, unprotected("keeping the system's DNS configuration failed, so nothing was overridden",
-				fmt.Errorf("dns: keeping the system's configuration: %w", err)))...)
+			backedUp = false
+			errs = append(errs, unprotected("keeping the system's DNS configuration failed, so nothing was overridden",
+				fmt.Errorf("dns: keeping the system's configuration: %w", err)))
 		}
 	}
-	errs = append(errs, s.writeOverrides(writes)...)
-	errs = append(errs, s.putBackGone(targets)...)
+	if backedUp {
+		errs = append(errs, s.writeOverrides(writes)...)
+		errs = append(errs, s.putBackGone(targets)...)
+	}
 	if others, err := s.otherResolvers(); err != nil {
 		errs = append(errs, err)
 	} else {

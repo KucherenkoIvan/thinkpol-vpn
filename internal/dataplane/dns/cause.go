@@ -48,6 +48,20 @@ func PointingFailed(err error) error {
 	return unprotected("pointing the system's DNS at the node failed", err)
 }
 
+// PointingFailedBeside is PointingFailed(err) beside problem, what the OS
+// configuration says of itself after an Update failed with err; problem
+// may hold err already (macOS keeps it), and then its text is there once.
+func PointingFailedBeside(err, problem error) error {
+	if !errors.Is(problem, err) {
+		return errors.Join(PointingFailed(err), problem)
+	}
+	var named *unprotectedError
+	if errors.As(err, &named) {
+		return problem // with err's causes
+	}
+	return errors.Join(PointingFailed(nil), problem)
+}
+
 // CauseUnnamed is the cause of an unprotected problem none of whose parts
 // names one: an OS adapter's failure it didn't expect.
 const CauseUnnamed = "unexpected, the service's log says more"

@@ -1232,6 +1232,10 @@ func TestAFailedBackupIsNamedBesideANamedCause(t *testing.T) {
 	_ = f.remove("State:/Network/Service/D/DNS")
 	f.getErrs = map[string]error{"State:/Network/Service/B/DNS": errors.New("scutil: no answer")}
 	f.setErrs = map[string]error{backupKey: errors.New("scutil: store full")}
+	// Other resolvers still apply while nothing is overridden.
+	if err := os.WriteFile(filepath.Join(resolverDir, "example.test"), []byte("nameserver 192.0.2.53\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	s, err := setDynamicStore(f, nodeConfig, nil, time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -1240,6 +1244,7 @@ func TestAFailedBackupIsNamedBesideANamedCause(t *testing.T) {
 	want := []string{
 		"the DNS on a network service couldn't be read",
 		"keeping the system's DNS configuration failed, so nothing was overridden",
+		"another resolver takes names under example.test (/etc/resolver)",
 	}
 	if got := Causes(s.Problem()); !slices.Equal(got, want) {
 		t.Errorf("causes: %q, want %q", got, want)
@@ -1273,5 +1278,40 @@ func TestAFailedNameReadKeepsTheLastName(t *testing.T) {
 	s.check()
 	if got := Causes(s.Problem()); !slices.Equal(got, []string{"DNS set by hand on a network service"}) {
 		t.Errorf("causes once the name is gone: %q", got)
+	}
+}
+
+// A SetSystem that fails hands back no System at all: a nil
+// *dynamicStore inside one would pass a caller's nil check and panic on
+// its first call.
+func TestAFailedSetSystemIsANilSystem(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mac  func(t *testing.T) *fakeStore
+		cfg  SystemConfig
+	}{
+		{"no resolver address", aMac, SystemConfig{}},
+		{"no active service", func(t *testing.T) *fakeStore {
+			f := aMac(t)
+			_ = f.remove("State:/Network/Service/" + wifiService + "/IPv4")
+			_ = f.remove("State:/Network/Service/B/IPv4")
+			return f
+		}, nodeConfig},
+		{"the store can't be read", func(t *testing.T) *fakeStore {
+			f := aMac(t)
+			f.keysErrs = map[string]error{serviceStatePattern: errors.New("scutil: no answer")}
+			return f
+		}, nodeConfig},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sys, err := setSystem(tc.mac(t), tc.cfg, nil, time.Hour)
+			if err == nil {
+				_ = sys.Restore()
+				t.Fatal("set, want a failure")
+			}
+			if sys != nil {
+				t.Errorf("a failed set returned %#v, want a nil System", sys)
+			}
+		})
 	}
 }

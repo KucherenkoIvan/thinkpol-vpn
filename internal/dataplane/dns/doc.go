@@ -462,14 +462,18 @@
 // `systemd-resolved link eth1 has domain ~example.net` per link (global
 // apart), `rewriting /etc/resolv.conf failed`, another program's
 // resolv.conf; anywhere, `pointing the system's DNS at the node failed`.
-// A cause holds no DNS server's address, only a service or link name,
-// verbatim (sanitized where it leaves the service), and match domains
-// (the first three, each cut to 64 bytes, then how many more; a reverse
-// zone names a range, not a server); the detail for the log may say more
+// A cause holds no DNS server's address, only a service name (quoted,
+// as Go quotes strings) or a link name, sanitized where they leave the
+// service, and match domains (the first three, each cut to 64 bytes, then
+// how many more; a reverse zone names a range, not a server); the detail
+// for the log may say more
 // (on Linux, every domain). A check that fails part way names that
 // failure, not what an earlier check found, and a service whose name
 // can't be read for a check keeps the name read before. An unprotected
-// part that names none adds [CauseUnnamed], beside the named ones.
+// part that names none adds [CauseUnnamed], beside the named ones. An
+// Update that fails is reported beside what the configuration still says
+// of itself ([PointingFailedBeside]), so [ErrUpstreamsStale]
+// (`dns_upstreams_stale`) may stand beside a failed Update's causes.
 //
 // # Nothing is logged about a query
 //
