@@ -451,6 +451,22 @@
 // `thinkpol connect` returns an error saying so while the tunnel stays
 // up.
 //
+// A problem names its causes, and [Causes] reads them: short texts for a
+// person, each one thing to fix, which the status shows beside
+// `dns_not_protected` and `connect` after its error. Every cause that
+// applies is named, not the first. On macOS: `DNS set by hand on
+// "Wi-Fi"` (a service by its name in the network settings, else "a
+// network service"), `another resolver takes names under corp.example
+// ("Corp VPN")` or `... every name (...)` per source, /etc/resolver
+// files as one, `the DNS override on "Wi-Fi" didn't hold`; on Linux:
+// `systemd-resolved link eth1 has domain ~example.net` per link (global
+// apart), `rewriting /etc/resolv.conf failed`, another program's
+// resolv.conf; anywhere, `pointing the system's DNS at the node failed`.
+// A cause holds no DNS server's address, only a service or link name and
+// match domains (the first three, then how many more); the detail for
+// the log may say more. An unprotected problem that names none gets
+// [CauseUnnamed].
+//
 // # Nothing is logged about a query
 //
 // Names and answers never reach a log or the disk (docs/design/security.md "Node
