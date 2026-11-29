@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // unprotectedError is an [ErrUnprotected] part of a Problem that names its
@@ -112,12 +113,33 @@ func addCause(out *[]string, cause string) {
 	*out = append(*out, cause)
 }
 
-// domainList names domains for a cause: the first few, then how many
-// more, so a long /etc/resolver doesn't make a status line of its own.
+// domainList names domains for a cause: the first few, each cut to
+// domainShown bytes, then how many more, so a long /etc/resolver or a
+// long name doesn't make a status line of its own.
 func domainList(domains []string) string {
 	const shown = 3
-	if len(domains) <= shown {
-		return strings.Join(domains, ", ")
+	list := make([]string, 0, shown)
+	for _, d := range domains[:min(len(domains), shown)] {
+		list = append(list, shortDomain(d))
 	}
-	return fmt.Sprintf("%s and %d more", strings.Join(domains[:shown], ", "), len(domains)-shown)
+	if len(domains) <= shown {
+		return strings.Join(list, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(list, ", "), len(domains)-shown)
+}
+
+// domainShown is the most of a domain a cause shows, in bytes.
+const domainShown = 64
+
+// shortDomain is d cut to domainShown bytes on a rune boundary, marked
+// with "…" when cut.
+func shortDomain(d string) string {
+	if len(d) <= domainShown {
+		return d
+	}
+	cut := domainShown
+	for cut > 0 && !utf8.RuneStart(d[cut]) {
+		cut--
+	}
+	return d[:cut] + "…"
 }

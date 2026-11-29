@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -291,10 +292,11 @@ func otherLinkDomains(index int32, domains []resolvedLinkDomain, servers []resol
 	var errs []error
 	for _, l := range links {
 		names := byLink[l]
-		what := "domain " + names[0]
+		what := "domain "
 		if len(names) > 1 {
-			what = "domains " + domainList(names)
+			what = "domains "
 		}
+		what += domainList(names)
 		where := "has global " + what
 		if l != 0 {
 			link := fmt.Sprintf("link %d", l)
@@ -303,7 +305,8 @@ func otherLinkDomains(index int32, domains []resolvedLinkDomain, servers []resol
 			}
 			where = link + " has " + what
 		}
-		errs = append(errs, unprotected("systemd-resolved "+where, nil))
+		// The cause may cut the list short: the log has all of it.
+		errs = append(errs, unprotected("systemd-resolved "+where, fmt.Errorf("link %d: %s", l, strings.Join(names, ", "))))
 	}
 	return errors.Join(errs...)
 }

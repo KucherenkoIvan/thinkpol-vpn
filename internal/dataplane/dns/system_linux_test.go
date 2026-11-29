@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -231,5 +232,24 @@ func TestResolvedOtherLinksAreNamedPerLink(t *testing.T) {
 	}
 	if err := otherLinkDomains(overlay, domains[:1], servers, func(int32) string { return "" }); err != nil {
 		t.Errorf("the overlay link's own domain: %v", err)
+	}
+}
+
+// A cause cuts a long list of a link's domains short; the problem's
+// detail, for the log, keeps every one.
+func TestResolvedLogKeepsEveryDomain(t *testing.T) {
+	const overlay = 9
+	var domains []resolvedLinkDomain
+	for _, d := range []string{"a.example.net", "b.example.net", "c.example.net", "d.example.net", "e.example.net"} {
+		domains = append(domains, resolvedLinkDomain{3, d, true})
+	}
+	servers := []resolvedLinkAddr{{3, 2, []byte{192, 0, 2, 53}}}
+	err := otherLinkDomains(overlay, domains, servers, func(int32) string { return "eth1" })
+	want := []string{"systemd-resolved link eth1 has domains ~a.example.net, ~b.example.net, ~c.example.net and 2 more"}
+	if got := Causes(err); !slices.Equal(got, want) {
+		t.Errorf("causes %q, want %q", got, want)
+	}
+	if !strings.Contains(err.Error(), "~d.example.net, ~e.example.net") {
+		t.Errorf("the log loses domains: %v", err)
 	}
 }

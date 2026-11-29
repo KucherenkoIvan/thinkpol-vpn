@@ -165,13 +165,18 @@ func IsPermission(err error) bool {
 // startFailed is a start failure's refusal at step.
 func startFailed(step dataplane.Step) Error { return ErrStartFailed.withDetail(string(step)) }
 
-// dnsUnprotected is the refusal for causes: ErrDNSUnprotected with them
-// as its detail, alone when there are none.
+// dnsUnprotected is the refusal for causes: ErrDNSUnprotected with them,
+// sanitized (they hold names the OS was given), as its detail, alone when
+// there are none.
 func dnsUnprotected(causes []string) Error {
 	if len(causes) == 0 {
 		return ErrDNSUnprotected
 	}
-	return ErrDNSUnprotected.withDetail(strings.Join(causes, "; "))
+	clean := make([]string, len(causes))
+	for i, c := range causes {
+		clean[i] = agent.Sanitize(c)
+	}
+	return ErrDNSUnprotected.withDetail(strings.Join(clean, "; "))
 }
 
 // killSwitchNotEnforced is the refusal for reason.

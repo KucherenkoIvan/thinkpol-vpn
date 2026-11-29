@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -60,6 +61,8 @@ func TestDomainListCutsALongList(t *testing.T) {
 		{[]string{"a.example"}, "a.example"},
 		{[]string{"a.example", "b.example", "c.example"}, "a.example, b.example, c.example"},
 		{[]string{"a.example", "b.example", "c.example", "d.example"}, "a.example, b.example, c.example and 1 more"},
+		{[]string{strings.Repeat("a", 63) + "é.example"}, strings.Repeat("a", 63) + "…"},
+		{[]string{strings.Repeat("b", 64), strings.Repeat("c", 70)}, strings.Repeat("b", 64) + ", " + strings.Repeat("c", 64) + "…"},
 	} {
 		if got := domainList(c.in); got != c.want {
 			t.Errorf("domainList(%q) = %q, want %q", c.in, got, c.want)

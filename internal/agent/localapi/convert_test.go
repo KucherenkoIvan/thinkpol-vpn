@@ -293,3 +293,13 @@ func TestDNSCausesReachStatusDiagAndCLI(t *testing.T) {
 		t.Errorf("causes while protected: %q", got)
 	}
 }
+
+// The Connect refusal's causes leave the service sanitized, as the
+// status's do: a service name may hold anything.
+func TestTheDNSRefusalsCausesAreSanitized(t *testing.T) {
+	got := dnsUnprotected([]string{`DNS set by hand on "Wi-Fi"`, "DNS set by hand on \"Evil\x1b[2J\""})
+	want := ErrDNSUnprotected.withDetail(`DNS set by hand on "Wi-Fi"; DNS set by hand on "Evil\x1b[2J"`)
+	if got != want {
+		t.Errorf("refusal %q, want %q", got.Code(), want.Code())
+	}
+}

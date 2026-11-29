@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"sync"
@@ -127,6 +128,10 @@ func (g *dnsGuard) problem() error {
 	switch {
 	case !g.on:
 		return nil
+	case g.err != nil && g.sys != nil:
+		// An Update that failed may have failed in part: what the OS
+		// configuration says still holds beside it.
+		return errors.Join(g.err, g.sys.Problem())
 	case g.err != nil:
 		return g.err
 	case g.sys != nil:

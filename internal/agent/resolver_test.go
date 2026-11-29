@@ -1045,3 +1045,24 @@ func TestTheOSNamingNoServerIsNoUpstream(t *testing.T) {
 		t.Errorf("the OS names one again: health %+v", st.Health())
 	}
 }
+
+// While an Update of the OS configuration fails, what the configuration
+// itself says still reaches the status beside the failure: an Update may
+// fail in part, and the causes it found stay true.
+func TestAFailedUpdateKeepsTheSystemsOwnCauses(t *testing.T) {
+	sys := &fakeSystem{problem: errors.Join(
+		fmt.Errorf("%w: another resolver", dns.ErrUnprotected),
+		fmt.Errorf("%w: the last read failed", dns.ErrUpstreamsStale),
+	)}
+	g := &dnsGuard{}
+	// What pointSystem keeps when sys.Update fails.
+	g.set(true, sys, dns.PointingFailed(errors.New("scutil: no answer")))
+	p := g.problem()
+	want := []string{"pointing the system's DNS at the node failed", dns.CauseUnnamed}
+	if got := dns.Causes(p); !slices.Equal(got, want) {
+		t.Errorf("causes %q, want %q", got, want)
+	}
+	if !errors.Is(p, dns.ErrUpstreamsStale) {
+		t.Errorf("the system's stale upstreams are lost: %v", p)
+	}
+}

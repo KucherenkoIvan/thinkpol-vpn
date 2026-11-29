@@ -29,6 +29,8 @@ type fakeStore struct {
 	// dropSets are keys whose sets the store takes without error and
 	// without holding them.
 	dropSets map[string]bool
+	// setErrs fails set for its keys.
+	setErrs map[string]error
 }
 
 func (f *fakeStore) keys(pattern string) ([]string, error) {
@@ -64,6 +66,9 @@ func (f *fakeStore) set(key string, d dict) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.setErrs[key]; err != nil {
+		return err
+	}
 	if f.dropSets[key] {
 		return nil
 	}
@@ -1155,5 +1160,118 @@ func TestAnOverrideThatDoesNotHoldNamesTheService(t *testing.T) {
 	defer func() { _ = s.Restore() }()
 	if got := Causes(s.Problem()); !slices.Equal(got, []string{`the DNS override on "Wi-Fi" didn't hold`}) {
 		t.Errorf("causes: %q", got)
+	}
+}
+
+// A check that can't read the services forgets what the previous one
+// found: no service it no longer sees is named as set by hand, and no
+// resolver it no longer reads as another's.
+func TestAFailedCheckDoesNotNameThePreviousChecksServices(t *testing.T) {
+	f := aMac(t)
+	name := newDict()
+	name.strs["UserDefinedName"] = "Ethernet"
+	f.put("Setup:/Network/Service/B", name)
+	s, err := setDynamicStore(f, nodeConfig, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Restore() }()
+	want := []string{
+		"another resolver takes names under corp.example (a network service)",
+		`DNS set by hand on "Ethernet"`,
+	}
+	if got := Causes(s.Problem()); !slices.Equal(got, want) {
+		t.Fatalf("causes before: %q, want %q", got, want)
+	}
+	for _, tc := range []struct {
+		name  string
+		fail  func()
+		cause string
+	}{
+		{"targets", func() { f.keysErrs = map[string]error{serviceStatePattern: errors.New("scutil: no answer")} },
+			"the system's network services couldn't be read"},
+		{"no active service", func() {
+			f.keysErrs = nil
+			_ = f.remove("State:/Network/Service/" + wifiService + "/IPv4")
+			_ = f.remove("State:/Network/Service/B/IPv4")
+		}, "no active network service to point at the node"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.fail()
+			s.check()
+			if got := Causes(s.Problem()); !slices.Equal(got, []string{tc.cause}) {
+				t.Errorf("causes: %q, want only %q", got, tc.cause)
+			}
+		})
+	}
+}
+
+// A failed read of the other resolvers leaves only its own cause, not the
+// other resolvers the previous check found.
+func TestAFailedReadOfOtherResolversForgetsThePreviousOnes(t *testing.T) {
+	f := aMac(t)
+	_ = f.remove("Setup:/Network/Service/B/DNS")
+	s, err := setDynamicStore(f, nodeConfig, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Restore() }()
+	f.keysErrs = map[string]error{serviceDNSPattern: errors.New("scutil: no answer")}
+	s.check()
+	want := []string{"the network services' DNS couldn't be read"}
+	if got := Causes(s.Problem()); !slices.Equal(got, want) {
+		t.Errorf("causes: %q, want %q", got, want)
+	}
+}
+
+// A backup that can't be written is named beside another named cause:
+// nothing was overridden, and status says so.
+func TestAFailedBackupIsNamedBesideANamedCause(t *testing.T) {
+	f := aMac(t)
+	_ = f.remove("Setup:/Network/Service/B/DNS")
+	_ = f.remove("State:/Network/Service/D/DNS")
+	f.getErrs = map[string]error{"State:/Network/Service/B/DNS": errors.New("scutil: no answer")}
+	f.setErrs = map[string]error{backupKey: errors.New("scutil: store full")}
+	s, err := setDynamicStore(f, nodeConfig, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Restore() }()
+	want := []string{
+		"the DNS on a network service couldn't be read",
+		"keeping the system's DNS configuration failed, so nothing was overridden",
+	}
+	if got := Causes(s.Problem()); !slices.Equal(got, want) {
+		t.Errorf("causes: %q, want %q", got, want)
+	}
+}
+
+// A service's name that fails to read for one check keeps the name read
+// before; one that is gone for good is no longer named.
+func TestAFailedNameReadKeepsTheLastName(t *testing.T) {
+	f := aMac(t)
+	_ = f.remove("State:/Network/Service/D/DNS")
+	name := newDict()
+	name.strs["UserDefinedName"] = "Ethernet"
+	f.put("Setup:/Network/Service/B", name)
+	s, err := setDynamicStore(f, nodeConfig, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Restore() }()
+	named := []string{`DNS set by hand on "Ethernet"`}
+	if got := Causes(s.Problem()); !slices.Equal(got, named) {
+		t.Fatalf("causes: %q, want %q", got, named)
+	}
+	f.getErrs = map[string]error{"Setup:/Network/Service/B": errors.New("scutil: no answer")}
+	s.check()
+	if got := Causes(s.Problem()); !slices.Equal(got, named) {
+		t.Errorf("causes after a failed name read: %q, want %q", got, named)
+	}
+	f.getErrs = nil
+	_ = f.remove("Setup:/Network/Service/B")
+	s.check()
+	if got := Causes(s.Problem()); !slices.Equal(got, []string{"DNS set by hand on a network service"}) {
+		t.Errorf("causes once the name is gone: %q", got)
 	}
 }

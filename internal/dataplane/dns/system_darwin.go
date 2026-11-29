@@ -200,7 +200,9 @@ type dynamicStore struct {
 	others []otherResolver
 	// manual names the active services whose DNS was set by hand
 	// (Setup:), which can't be overridden (serviceLabel).
-	manual  []string
+	manual []string
+	// labels are the services' last good names (serviceLabel), by id.
+	labels  map[string]string
 	stopped bool
 	stop    chan struct{}
 	done    chan struct{}
@@ -354,6 +356,9 @@ func restoreKeys(backup map[string]original) []string {
 // and puts back the targets that are gone from the list. Called with mu
 // held.
 func (s *dynamicStore) apply() error {
+	// What a failed step couldn't read is unknown, not as it was: an
+	// early return mustn't report the previous check's services.
+	s.manual, s.others = nil, nil
 	targets, manual, err := s.targets()
 	if err != nil {
 		return unprotected("the system's network services couldn't be read", fmt.Errorf("dns: reading the system's network services: %w", err))
@@ -365,7 +370,8 @@ func (s *dynamicStore) apply() error {
 	writes, errs := s.pendingWrites(targets)
 	if len(writes) > 0 {
 		if err := writeBackup(s.st, s.backup); err != nil {
-			return errors.Join(append(errs, fmt.Errorf("dns: keeping the system's configuration: %w", err))...)
+			return errors.Join(append(errs, unprotected("keeping the system's DNS configuration failed, so nothing was overridden",
+				fmt.Errorf("dns: keeping the system's configuration: %w", err)))...)
 		}
 	}
 	errs = append(errs, s.writeOverrides(writes)...)
@@ -563,13 +569,28 @@ func otherResolverCauses(others []otherResolver) []error {
 
 // serviceLabel names service id for a person: its name in the network
 // settings, quoted ("Wi-Fi"), else "a network service". Never a server
-// address.
+// address. A failed read keeps the last name read, so one bad scutil
+// answer doesn't change the causes for a check; services without a name
+// share one label, and so one cause. mu held.
 func (s *dynamicStore) serviceLabel(id string) string {
+	const unnamed = "a network service"
 	d, ok, err := s.st.get("Setup:/Network/Service/" + id)
-	if err != nil || !ok || d.strs["UserDefinedName"] == "" {
-		return "a network service"
+	if err != nil {
+		if l, kept := s.labels[id]; kept {
+			return l
+		}
+		return unnamed
 	}
-	return strconv.Quote(d.strs["UserDefinedName"])
+	if !ok || d.strs["UserDefinedName"] == "" {
+		delete(s.labels, id)
+		return unnamed
+	}
+	if s.labels == nil {
+		s.labels = map[string]string{}
+	}
+	l := strconv.Quote(d.strs["UserDefinedName"])
+	s.labels[id] = l
+	return l
 }
 
 // keyLabel names a DNS key's service (serviceLabel), or the node's own.
