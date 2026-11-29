@@ -123,9 +123,95 @@ type runRecord struct {
 	Started      time.Time      `json:"started"`
 	Ended        time.Time      `json:"ended"`
 	SelfTest     string         `json:"selftest"`
-	Steps        int            `json:"steps_recorded"`
+	Steps        stepsRecord    `json:"steps"`
 	Stopped      string         `json:"stopped,omitempty"`
 	Restore      *safety.Result `json:"restore,omitempty"`
+}
+
+// stepResult is what one step did: how many changes it lists and how
+// many were made, the operations that failed (each passed over, or the
+// last one, which ended the run), and whether every operation ran.
+type stepResult struct {
+	Name    string   `json:"name"`
+	Changes int      `json:"changes"`
+	Made    int      `json:"made"`
+	Failed  []string `json:"failed,omitempty"`
+	Done    bool     `json:"done"`
+	Outcome string   `json:"outcome"`
+}
+
+// What a step came to (stepResult.Outcome). Only changed and read-only
+// steps did what the plan lists.
+const (
+	stepChanged         = "changed"
+	stepReadOnly        = "read only"
+	stepRefusedOrFailed = "refused or failed"
+	stepCutShort        = "cut short"
+)
+
+// outcome is what the step came to: refused or failed when any of its
+// operations failed (a change refused counts here, never as made), else
+// cut short when not every operation ran, else changed when it lists a
+// change, else read only.
+func (s stepResult) outcome() string {
+	switch {
+	case len(s.Failed) > 0:
+		return stepRefusedOrFailed
+	case !s.Done:
+		return stepCutShort
+	case s.Changes > 0:
+		return stepChanged
+	}
+	return stepReadOnly
+}
+
+// stepsRecord is run.json's account of the steps: how many the plan has,
+// how many ran, how many came to each outcome, and each step's result.
+type stepsRecord struct {
+	Planned         int          `json:"planned"`
+	Ran             int          `json:"ran"`
+	Changed         int          `json:"changed"`
+	ReadOnly        int          `json:"read_only"`
+	RefusedOrFailed int          `json:"refused_or_failed"`
+	CutShort        int          `json:"cut_short"`
+	Each            []stepResult `json:"each"`
+}
+
+func newStepsRecord(planned int, each []stepResult) stepsRecord {
+	rec := stepsRecord{Planned: planned, Ran: len(each), Each: []stepResult{}}
+	for _, s := range each {
+		s.Outcome = s.outcome()
+		switch s.Outcome {
+		case stepChanged:
+			rec.Changed++
+		case stepReadOnly:
+			rec.ReadOnly++
+		case stepRefusedOrFailed:
+			rec.RefusedOrFailed++
+		case stepCutShort:
+			rec.CutShort++
+		}
+		rec.Each = append(rec.Each, s)
+	}
+	return rec
+}
+
+// asPlanned says every step of the plan ran and did what it lists.
+func (s stepsRecord) asPlanned() bool {
+	return s.Ran == s.Planned && s.RefusedOrFailed == 0 && s.CutShort == 0
+}
+
+// String is the account for the last line: never a word that reads as a
+// pass, and a step whose change wasn't made never counted as changed.
+func (s stepsRecord) String() string {
+	b := fmt.Sprintf("%d of %d steps ran: %d changed, %d read only, %d refused or failed", s.Ran, s.Planned, s.Changed, s.ReadOnly, s.RefusedOrFailed)
+	if s.RefusedOrFailed > 0 {
+		b += " (what they recorded is without what failed)"
+	}
+	if s.CutShort > 0 {
+		b += fmt.Sprintf(", %d cut short", s.CutShort)
+	}
+	return b
 }
 
 func (r *runner) run(ctx context.Context, base string) error {
@@ -139,7 +225,7 @@ func (r *runner) run(ctx context.Context, base string) error {
 	defer func() { _ = ev.Close() }()
 	r.ev = ev
 	ev.WriteFile("plan.txt", []byte(list))
-	answer, err := ev.Ask(r.in, "Type yes to run it (sudo asks for your password next):")
+	answer, err := ev.Choose(r.in, "Type yes to run it (sudo asks for your password next):", "yes")
 	if err != nil || answer != "yes" {
 		ev.Logf("not run: nothing changed")
 		return err
@@ -151,18 +237,19 @@ func (r *runner) run(ctx context.Context, base string) error {
 	}
 	r.watchSignals()
 	ev.Logf("the helper is up: from now on Ctrl-C stops the run after the operation running now, then restores")
-	steps, err := 0, r.selfTest(ctx)
+	var each []stepResult
+	err = r.selfTest(ctx)
 	rec.SelfTest = "ok"
 	if err != nil {
 		rec.SelfTest = err.Error()
 		ev.Logf("SELF-TEST FAILED: %v; restoring (nothing of the plan's ran)", err)
 	} else {
-		steps, err = r.steps(ctx)
+		each, err = r.steps(ctx)
 	}
 	if err != nil {
 		rec.Stopped = err.Error()
 	}
-	rec.Steps = steps
+	rec.Steps = newStepsRecord(len(r.plan.Steps), each)
 	if restoreWaitNote != "" {
 		ev.Logf("restoring: %s", restoreWaitNote)
 	}
@@ -172,8 +259,8 @@ func (r *runner) run(ctx context.Context, base string) error {
 	}
 	rec.Restore, rec.Ended = res, time.Now().UTC()
 	ev.WriteJSON("run.json", rec)
-	r.report(*res, rerr, steps, rec.SelfTest)
-	if err != nil || rerr != nil || res.Verdict != safety.Clean {
+	r.report(*res, rerr, rec.Steps, rec.SelfTest)
+	if err != nil || rerr != nil || res.Verdict != safety.Clean || !rec.Steps.asPlanned() {
 		return errReported
 	}
 	return nil
@@ -285,31 +372,40 @@ func (r *runner) watchSignals() {
 
 var errStopped = errors.New("stopped by the owner")
 
-// steps runs the plan's steps; it returns how many were recorded. A
-// Ctrl-C during a step ends the run before the next one starts.
-func (r *runner) steps(ctx context.Context) (int, error) {
+// steps runs the plan's steps; it returns what each step that started
+// did. A Ctrl-C during a step ends the run before the next one starts.
+func (r *runner) steps(ctx context.Context) ([]stepResult, error) {
+	var each []stepResult
 	for i, st := range r.plan.Steps {
 		if r.stopped.Load() {
-			return i, errStopped
+			return each, errStopped
 		}
 		dir := fmt.Sprintf("steps/%02d-%s", i+1, st.Name)
 		r.ev.Logf("step %d %s", i+1, st.Name)
 		r.ev.AppendJSONL("captures/markers.jsonl", map[string]any{"time": time.Now().UTC(), "step": st.Name, "event": "start"})
-		err := r.step(ctx, dir, st)
+		res, err := r.step(ctx, dir, st)
+		each = append(each, res)
 		r.ev.AppendJSONL("captures/markers.jsonl", map[string]any{"time": time.Now().UTC(), "step": st.Name, "event": "end"})
 		r.saveDiag(ctx, dir)
 		if err != nil {
-			return i, err
+			return each, err
 		}
 	}
-	return len(r.plan.Steps), nil
+	return each, nil
 }
 
-// step runs one step's operations. When one fails, the run stops to ask:
-// continue, or restore and end. A change that failed and was passed over
-// leaves a NOTE.txt in the step's folder: what follows it there was
-// recorded without it, and the step's undo acted on an earlier change.
-func (r *runner) step(ctx context.Context, dir string, st plan.Step) error {
+// step runs one step's operations, and says what it did. When one fails,
+// the run stops to ask: continue, or restore and end. A change that
+// failed and was passed over leaves a NOTE.txt in the step's folder: what
+// follows it there was recorded without it, and the step's undo acted on
+// an earlier change.
+func (r *runner) step(ctx context.Context, dir string, st plan.Step) (stepResult, error) {
+	res := stepResult{Name: st.Name}
+	for _, op := range st.Ops {
+		if op.Kind == plan.OpDo {
+			res.Changes++
+		}
+	}
 	var note []string
 	defer func() {
 		if len(note) > 0 {
@@ -318,9 +414,12 @@ func (r *runner) step(ctx context.Context, dir string, st plan.Step) error {
 	}()
 	for j, op := range st.Ops {
 		if r.stopped.Load() {
-			return errStopped
+			return res, errStopped
 		}
 		err := r.op(ctx, dir, j+1, op)
+		if err == nil && op.Kind == plan.OpDo {
+			res.Made++
+		}
 		if op.Kind == plan.OpUndoLast && len(note) > 0 {
 			note = append(note, fmt.Sprintf("Operation %d, the undo, acted on the newest change still made (not this step's, which failed): %s", j+1, r.lastUndo))
 		}
@@ -328,20 +427,22 @@ func (r *runner) step(ctx context.Context, dir string, st plan.Step) error {
 			continue
 		}
 		r.ev.Logf("STOP: %s failed: %v", describeOp(op), err)
+		res.Failed = append(res.Failed, fmt.Sprintf("operation %d (%s): %v", j+1, describeOp(op), err))
 		what := "The plan doesn't say what to do now."
 		if op.IfFailed != "" {
 			what = op.IfFailed
 		}
-		answer, _ := r.ev.Ask(r.in, what+" Type continue to go on, or press Enter to restore and end the run:")
+		answer, _ := r.ev.Choose(r.in, what+" Type continue to go on, or press Enter to restore and end the run:", "continue")
 		if answer != "continue" {
-			return fmt.Errorf("%s: %w", describeOp(op), err)
+			return res, fmt.Errorf("%s: %w", describeOp(op), err)
 		}
 		if op.Kind == plan.OpDo {
 			note = append(note, fmt.Sprintf("Operation %d, this step's change (%s), failed and was passed over (continue): %v. "+
 				"What this folder holds after it was recorded without it.", j+1, describeOp(op), err))
 		}
 	}
-	return nil
+	res.Done = true
+	return res, nil
 }
 
 func (r *runner) op(ctx context.Context, dir string, n int, op plan.Op) error {
@@ -419,7 +520,7 @@ func (r *runner) saveDiag(ctx context.Context, dir string) {
 	r.ev.WriteFile(dir+"/diag.json", out)
 }
 
-func (r *runner) report(res safety.Result, err error, steps int, selfTest string) {
+func (r *runner) report(res safety.Result, err error, steps stepsRecord, selfTest string) {
 	b, _ := json.MarshalIndent(res, "", "  ")
 	r.ev.Logf("restore by %s:\n%s", res.By, b)
 	if err != nil {
@@ -431,12 +532,43 @@ func (r *runner) report(res safety.Result, err error, steps int, selfTest string
 	if selfTest != "ok" {
 		selfTest = "FAILED"
 	}
-	recorded := "recorded"
-	if n := r.ev.Failed(); n > 0 {
-		recorded = fmt.Sprintf("INCOMPLETE (%d evidence files failed)", n)
+	var short []string
+	if steps.RefusedOrFailed > 0 {
+		short = append(short, fmt.Sprintf("%d steps refused or failed", steps.RefusedOrFailed))
 	}
-	r.ev.Logf("devicetest %s %s: %d of %d steps, selftest %s, restore %s -> %s",
-		r.plan.Ticket, recorded, steps, len(r.plan.Steps), selfTest, res.Verdict, r.ev.Path)
+	if steps.CutShort > 0 {
+		short = append(short, fmt.Sprintf("%d steps cut short", steps.CutShort))
+	}
+	if steps.Ran < steps.Planned {
+		short = append(short, fmt.Sprintf("%d steps never ran", steps.Planned-steps.Ran))
+	}
+	if n := r.ev.Failed(); n > 0 {
+		short = append(short, fmt.Sprintf("%d evidence files failed", n))
+	}
+	recorded := "recorded"
+	if len(short) > 0 {
+		recorded = fmt.Sprintf("INCOMPLETE (%s)", strings.Join(short, ", "))
+	}
+	r.ev.Logf("devicetest %s %s: %s; selftest %s; restore %s (%s) -> %s",
+		r.plan.Ticket, recorded, steps, selfTest, res.Verdict, restoreDid(res), r.ev.Path)
+}
+
+// restoreDid says what the restore undid, apart from its verdict: a CLEAN
+// with nothing to undo shows the run changed nothing.
+func restoreDid(res safety.Result) string {
+	var did []string
+	for _, c := range []struct {
+		n    int
+		what string
+	}{{len(res.Undone), "undone"}, {len(res.GoneWithReboot), "gone with the reboot"}, {len(res.Failed), "failed to undo"}} {
+		if c.n > 0 {
+			did = append(did, fmt.Sprintf("%d %s", c.n, c.what))
+		}
+	}
+	if len(did) == 0 {
+		return "nothing to undo"
+	}
+	return strings.Join(did, ", ")
 }
 
 // cmdRestore restores the run pending a restore from its journal, as

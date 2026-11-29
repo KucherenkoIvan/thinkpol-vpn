@@ -1,0 +1,7 @@
+scrub-anchor "/*" all fragment reassemble
+nat-anchor "/*" all
+rdr-anchor "/*" all
+anchor "/*" all
+dummynet-anchor "/*" all
+anchor "/*" all
+anchor "/*" all

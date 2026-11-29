@@ -48,8 +48,13 @@
 //   - evidence, never verdicts: ~/thinkpol-evidence/<date>-<ticket>/
 //     (-2, -3 for later runs that day), refused inside a git checkout:
 //     plan.txt; harness.log (the one terminal's transcript, every line
-//     timestamped) and notes.md (what the owner typed); run.json (the
+//     timestamped) and notes.md (each ask's note as typed; at a prompt
+//     for a word, yes or continue, only the choice it took: yes,
+//     continue, enter, not yes, not continue or end of input, never what
+//     was typed, which may be a password typed early); run.json (the
 //     listing's and the core's hashes, the tool's commit, the self-test,
+//     the steps: how many the plan has and ran, how many changed, were
+//     read only, refused or failed, or cut short, and each one's result;
 //     the restore); selftest/ (selftest.json, the capture's copy and its
 //     decode); captures/ (the pcap, tcpdump's stderr, markers.jsonl with
 //     the markers and each step's start and end); steps/NN-name/ (each
@@ -65,14 +70,23 @@
 //   - nothing that acts at boot: reboot tests print a recovery sheet for
 //     the owner instead.
 //
-// "recorded" in the last line means every evidence file the user side
+// The last line counts the steps apart from the restore's verdict: how
+// many ran of the plan's, how many made every change they list
+// (changed), listed none (read only), had an operation refused or failed
+// (a change the core refused counts here, even when the owner went on
+// past it: what the step recorded is without it), or were cut short; then
+// the self-test, and the verdict with what the restore undid ("nothing to
+// undo" when the run changed nothing). "recorded" there means every step
+// ran and did what the plan lists and every evidence file the user side
 // wrote was written, never that anything passed: an agent judges the
-// folder against the ticket's checklist afterwards. Any write that failed
-// is named in harness.log, and the last line says "INCOMPLETE (N evidence
-// files failed)" instead; the root side's own failed writes are said in
-// the helper's log on the terminal. A run whose helper gave no result
-// waits up to 2 minutes for its dead-man's, and says UNKNOWN (run
-// devicetest restore) when none comes.
+// folder against the ticket's checklist afterwards. Otherwise it says
+// "INCOMPLETE (...)" with why: steps refused or failed, cut short or
+// never run, evidence files that failed (each named in harness.log). A
+// run whose steps didn't all run and do what the plan lists exits 1. The
+// root side's own failed writes are said in the helper's log on the
+// terminal. A run whose helper gave no result waits up to 2 minutes for
+// its dead-man's, and says UNKNOWN (run devicetest restore) when none
+// comes.
 //
 // # How a plan is written
 //
