@@ -1304,7 +1304,11 @@ func TestAFailedSetSystemIsANilSystem(t *testing.T) {
 		}, nodeConfig},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sys, err := setSystem(tc.mac(t), tc.cfg, nil, time.Hour)
+			f := tc.mac(t)
+			saved := systemStore
+			systemStore = func() (store, storeWatch) { return f, nil }
+			t.Cleanup(func() { systemStore = saved })
+			sys, err := SetSystem(tc.cfg)
 			if err == nil {
 				_ = sys.Restore()
 				t.Fatal("set, want a failure")

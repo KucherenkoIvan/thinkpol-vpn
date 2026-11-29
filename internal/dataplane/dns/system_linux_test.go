@@ -253,3 +253,37 @@ func TestResolvedLogKeepsEveryDomain(t *testing.T) {
 		t.Errorf("the log loses domains: %v", err)
 	}
 }
+
+// An Update whose resolv.conf rewrite fails tells that failure once:
+// systems joins its parts' errors, and resolv.conf's Problem holds the
+// same error as its rewriting cause.
+func TestAFailedUpdateSaysItsFailureOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "resolv.conf")
+	if err := os.WriteFile(path, []byte(isp), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := setResolvConfTimed(path, "", testSystem, resolvConfTimes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Restore() })
+	failure := errors.New("no space left on the test's device")
+	r.mu.Lock()
+	r.rewrite = func(string, resolvConfFile, []byte, bool) error { return failure }
+	r.mu.Unlock()
+	sys := systems{r}
+	next := testSystem
+	next.Search = []string{"other.internal"}
+	uerr := sys.Update(next)
+	if !errors.Is(uerr, failure) {
+		t.Fatalf("update: %v, want the rewrite's failure", uerr)
+	}
+	p := PointingFailedBeside(uerr, sys.Problem())
+	if n := strings.Count(p.Error(), failure.Error()); n != 1 {
+		t.Errorf("the failure told %d times: %v", n, p)
+	}
+	want := []string{"pointing the system's DNS at the node failed", "rewriting " + path + " failed"}
+	if got := Causes(p); !slices.Equal(got, want) {
+		t.Errorf("causes %q, want %q", got, want)
+	}
+}

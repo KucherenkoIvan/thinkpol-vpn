@@ -96,20 +96,22 @@ var errNoPrimary = errors.New("dns: no primary network service")
 
 // SetSystem points the OS resolver at c.Servers, searching c.Search
 // only, until Restore; it keeps doing so as the system republishes its
-// own configuration.
-func SetSystem(c SystemConfig) (System, error) {
-	sc := scutil{path: scutilPath}
-	return setSystem(sc, c, sc.watch, checkEvery)
-}
-
-// setSystem is SetSystem over st: on failure the System is nil, not a nil
+// own configuration. On failure the System is nil, not a nil
 // *dynamicStore inside a non-nil System.
-func setSystem(st store, c SystemConfig, notify storeWatch, every time.Duration) (System, error) {
-	s, err := setDynamicStore(st, c, notify, every)
+func SetSystem(c SystemConfig) (System, error) {
+	st, notify := systemStore()
+	s, err := setDynamicStore(st, c, notify, checkEvery)
 	if err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+// systemStore is the store SetSystem changes and its watch; tests swap
+// in a fake so that no test runs the real scutil.
+var systemStore = func() (store, storeWatch) {
+	sc := scutil{path: scutilPath}
+	return sc, sc.watch
 }
 
 // RestoreSystem puts back what a node that died while connected left

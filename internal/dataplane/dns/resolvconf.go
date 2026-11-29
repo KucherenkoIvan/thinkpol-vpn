@@ -935,7 +935,7 @@ func (r *resolvConf) Problem() error {
 	defer r.mu.Unlock()
 	var errs []error
 	if r.err != nil {
-		errs = append(errs, unprotected("rewriting "+r.path+" failed", fmt.Errorf("rewriting %s: %v", r.path, r.err)))
+		errs = append(errs, unprotected("rewriting "+r.path+" failed", fmt.Errorf("rewriting %s: %w", r.path, r.err)))
 	}
 	switch {
 	case r.foreign != nil:

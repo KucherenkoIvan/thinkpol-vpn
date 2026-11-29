@@ -50,10 +50,26 @@ func PointingFailed(err error) error {
 
 // PointingFailedBeside is PointingFailed(err) beside problem, what the OS
 // configuration says of itself after an Update failed with err; problem
-// may hold err already (macOS keeps it), and then its text is there once.
+// may hold err already (macOS keeps it, as Linux's resolv.conf does), and
+// then its text is there once. An err joined from several parts' failures
+// (Linux) is told part by part: only the parts problem doesn't hold.
 func PointingFailedBeside(err, problem error) error {
-	if !errors.Is(problem, err) {
-		return errors.Join(PointingFailed(err), problem)
+	parts := []error{err}
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		parts = j.Unwrap()
+	}
+	var untold []error
+	for _, p := range parts {
+		if !errors.Is(problem, p) {
+			untold = append(untold, p)
+		}
+	}
+	switch len(untold) {
+	case 0:
+	case 1:
+		return errors.Join(PointingFailed(untold[0]), problem)
+	default:
+		return errors.Join(PointingFailed(errors.Join(untold...)), problem)
 	}
 	var named *unprotectedError
 	if errors.As(err, &named) {
