@@ -20,6 +20,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/devmap"
 )
@@ -442,5 +443,25 @@ func TestDiagWithoutAnAgentExitsBySysexits(t *testing.T) {
 				t.Errorf("snapshot %q, %v; want agent %q", snapshot, err, row.agent)
 			}
 		})
+	}
+}
+
+// connect names why DNS isn't protected after the refusal's text, keeps
+// its code and exits 1, and prints the status with the causes beside the
+// problem.
+func TestConnectNamesWhyDNSIsNotProtected(t *testing.T) {
+	st := connectedDevice(t).st
+	st.DNSUnprotected = true
+	st.DNSCauses = []string{"pointing the system's DNS at the node failed"}
+	socket := serveStatus(t, &exitNode{st: st, err: fmt.Errorf("%w: %w", agent.ErrDNSUnprotected, dns.PointingFailed(errors.New("detail for the log only")))})
+	code, stdout, stderr := runCLI(t, "connect", "-socket", socket)
+	if code != exitFailure {
+		t.Errorf("exit %d, want %d", code, exitFailure)
+	}
+	if want := "the tunnel stays up (pointing the system's DNS at the node failed) [dns_not_protected]\n"; !strings.HasSuffix(stderr, want) || strings.Contains(stderr, "detail for the log only") {
+		t.Errorf("stderr %q, want it to end %q", stderr, want)
+	}
+	if want := "dns_not_protected (pointing the system's DNS at the node failed)"; !strings.Contains(stdout, want) {
+		t.Errorf("no %q in the status:\n%s", want, stdout)
 	}
 }

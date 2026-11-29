@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"fmt"
 	"net/netip"
 	"slices"
 	"sync"
@@ -103,7 +102,7 @@ type dnsGuard struct {
 	mu  sync.Mutex
 	on  bool // the OS should resolve through the node now
 	sys dns.System
-	err error // pointing the OS failed
+	err error // pointing the OS failed (SetSystemDNS's or Update's error)
 }
 
 func (g *dnsGuard) set(on bool, sys dns.System, err error) {
@@ -128,8 +127,12 @@ func (g *dnsGuard) problem() error {
 	switch {
 	case !g.on:
 		return nil
+	case g.err != nil && g.sys != nil:
+		// An Update that failed may have failed in part: what the OS
+		// configuration says still holds beside it.
+		return dns.PointingFailedBeside(g.err, g.sys.Problem())
 	case g.err != nil:
-		return g.err
+		return dns.PointingFailed(g.err)
 	case g.sys != nil:
 		return g.sys.Problem()
 	}
@@ -192,11 +195,13 @@ func (r *runner) pointSystem() {
 	var err error
 	if sys != nil {
 		err = sys.Update(want)
-	} else {
-		sys, err = r.dp.Device.SetSystemDNS(want)
+	} else if sys, err = r.dp.Device.SetSystemDNS(want); err != nil {
+		// Nothing was pointed, so there is nothing to update, check or
+		// restore; and a failed set may hand back a typed nil.
+		sys = nil
 	}
 	if err != nil {
-		r.guard.set(true, sys, fmt.Errorf("%w: %v", dns.ErrUnprotected, err))
+		r.guard.set(true, sys, err)
 		r.dnsRetryAt = time.Now().Add(r.dp.tuning.retryAfter)
 		r.dp.Log.Error("DNS: the system doesn't resolve through the node: names may leave outside the tunnel; retrying",
 			"in", r.dp.tuning.retryAfter, "err", err)

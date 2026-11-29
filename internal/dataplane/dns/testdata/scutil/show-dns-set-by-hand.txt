@@ -1,0 +1,39 @@
+# scutil `show` answers of a Mac whose Wi-Fi has DNS servers set by hand,
+# built in the shape scutil prints them (documentation addresses, a made-up
+# service id). Each answer follows a "### <key>" line.
+### State:/Network/Global/IPv4
+<dictionary> {
+  PrimaryInterface : en0
+  PrimaryService : 00000000-0000-4000-8000-0000000000F1
+  Router : 192.0.2.1
+}
+### State:/Network/Service/00000000-0000-4000-8000-0000000000F1/IPv4
+<dictionary> {
+  Addresses : <array> {
+    0 : 192.0.2.20
+  }
+  ConfirmedInterfaceName : en0
+  InterfaceName : en0
+  Router : 192.0.2.1
+  SubnetMasks : <array> {
+    0 : 255.255.255.0
+  }
+}
+### State:/Network/Service/00000000-0000-4000-8000-0000000000F1/DNS
+<dictionary> {
+  DomainName : example.net
+  ServerAddresses : <array> {
+    0 : 192.0.2.1
+  }
+}
+### Setup:/Network/Service/00000000-0000-4000-8000-0000000000F1/DNS
+<dictionary> {
+  ServerAddresses : <array> {
+    0 : 198.51.100.53
+    1 : 203.0.113.53
+  }
+}
+### Setup:/Network/Service/00000000-0000-4000-8000-0000000000F1
+<dictionary> {
+  UserDefinedName : Wi-Fi
+}

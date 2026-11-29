@@ -615,6 +615,10 @@ message Health {
   // What is wrong, worst first, from a fixed vocabulary (e.g.
   // "disconnected", "no_link_up", "apply_failed", "worker_down").
   repeated string problems = 2;
+  // Why "dns_not_protected", while it is a problem: short causes for a
+  // person (e.g. `DNS set by hand on "Wi-Fi"`), naming no server address,
+  // only a network service or link and match domains. Empty otherwise.
+  repeated string dns_causes = 3;
 }
 
 enum HealthLevel {

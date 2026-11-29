@@ -26,6 +26,11 @@ type fakeStore struct {
 	// keysErrs fails keys for its patterns; getErrs fails get for its keys.
 	keysErrs map[string]error
 	getErrs  map[string]error
+	// dropSets are keys whose sets the store takes without error and
+	// without holding them.
+	dropSets map[string]bool
+	// setErrs fails set for its keys.
+	setErrs map[string]error
 }
 
 func (f *fakeStore) keys(pattern string) ([]string, error) {
@@ -61,6 +66,12 @@ func (f *fakeStore) set(key string, d dict) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.setErrs[key]; err != nil {
+		return err
+	}
+	if f.dropSets[key] {
+		return nil
+	}
 	f.kv[key] = clone(d)
 	f.sets++
 	f.setsLog = append(f.setsLog, "set "+key)
@@ -233,8 +244,11 @@ func TestEveryActiveServiceResolvesThroughTheNodeUntilRestore(t *testing.T) {
 		}
 	}
 	// The other VPN's domain still goes to its resolver: not protected.
-	if err := s.Problem(); !errors.Is(err, ErrUnprotected) || !strings.Contains(err.Error(), "1 domains") {
-		t.Errorf("problem: %v", err)
+	if got := Causes(s.Problem()); !slices.Equal(got, []string{
+		"another resolver takes names under corp.example (a network service)",
+		"DNS set by hand on a network service",
+	}) {
+		t.Errorf("causes: %q", got)
 	}
 	// The OS's own resolvers are the originals, not the node's.
 	if got, err := systemUpstreams(f, nil); err != nil || fmt.Sprint(got) != "[192.168.1.1]" {
@@ -494,8 +508,8 @@ func TestDNSSetByHandIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Restore() }()
-	if err := s.Problem(); !errors.Is(err, ErrUnprotected) || !strings.Contains(err.Error(), "1 network services have DNS set by hand") {
-		t.Errorf("problem: %v", err)
+	if got := Causes(s.Problem()); !slices.Equal(got, []string{"DNS set by hand on a network service"}) {
+		t.Errorf("causes: %q", got)
 	}
 	_ = f.remove("Setup:/Network/Service/B/DNS")
 	s.check()
@@ -775,7 +789,7 @@ func TestStaleUpstreamsAreReportedAlongsideUnprotected(t *testing.T) {
 	if !errors.Is(p, ErrUnprotected) || !errors.Is(p, ErrUpstreamsStale) || !Unprotected(p) {
 		t.Errorf("problem: %v", p)
 	}
-	if !strings.Contains(p.Error(), "1 domains") || !strings.Contains(p.Error(), "failed at the last check") {
+	if !strings.Contains(p.Error(), "names under corp.example") || !strings.Contains(p.Error(), "failed at the last check") {
 		t.Errorf("problem doesn't name both: %v", p)
 	}
 }
@@ -1037,5 +1051,271 @@ func TestTheStoresFirstGoodReadIsToldThoughTheNextFails(t *testing.T) {
 	u.wait(t)
 	if told := u.all(); len(told) != 1 || fmt.Sprint(told[0]) != "[192.168.1.1]" {
 		t.Errorf("told %v, want the Wi-Fi servers read at setup", told)
+	}
+}
+
+// showFixture is a store holding the scutil `show` answers in
+// testdata/scutil/name, each after a "### <key>" line, read with
+// parseShow as scutil's own answers are.
+func showFixture(t *testing.T, name string) *fakeStore {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "scutil", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeStore{kv: map[string]dict{}}
+	var key string
+	var answer []string
+	flush := func() {
+		if key == "" {
+			return
+		}
+		d, ok, err := parseShow(strings.Join(answer, "\n"))
+		if err != nil || !ok {
+			t.Fatalf("%s: %v %v", key, ok, err)
+		}
+		f.put(key, d)
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		switch {
+		case strings.HasPrefix(line, "### "):
+			flush()
+			key, answer = strings.TrimPrefix(line, "### "), nil
+		case key != "":
+			answer = append(answer, line)
+		}
+	}
+	flush()
+	return f
+}
+
+// A Wi-Fi with DNS set by hand is named by its service's name, and the
+// servers set by hand are named nowhere in the causes.
+func TestDNSSetByHandNamesTheService(t *testing.T) {
+	resolverDir = t.TempDir()
+	f := showFixture(t, "show-dns-set-by-hand.txt")
+	s, err := setDynamicStore(f, nodeConfig, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Restore() }()
+	got := Causes(s.Problem())
+	if !slices.Equal(got, []string{`DNS set by hand on "Wi-Fi"`}) {
+		t.Errorf("causes: %q", got)
+	}
+	for _, c := range got {
+		for _, addr := range []string{"198.51.100.53", "203.0.113.53", "192.0.2.1"} {
+			if strings.Contains(c, addr) {
+				t.Errorf("cause %q names a server address", c)
+			}
+		}
+	}
+}
+
+// Other resolvers are named by where they are set, every name apart from
+// domains, and a long list of domains cut short.
+func TestOtherResolversAreNamedBySource(t *testing.T) {
+	f := aMac(t)
+	_ = f.remove("Setup:/Network/Service/B/DNS")
+	vpn := dnsDict([]string{"10.1.1.1"}, nil)
+	vpn.arrays["SupplementalMatchDomains"] = []string{"corp.example.net", ""}
+	f.put("State:/Network/Service/D/DNS", vpn)
+	name := newDict()
+	name.strs["UserDefinedName"] = "Corp VPN"
+	f.put("Setup:/Network/Service/D", name)
+	for _, dom := range []string{"e.example.net", "a.example.net", "d.example.net", "b.example.net", "c.example.net"} {
+		if err := os.WriteFile(filepath.Join(resolverDir, dom), []byte("nameserver 192.0.2.53\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := setDynamicStore(f, nodeConfig, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Restore() }()
+	want := []string{
+		`another resolver takes every name ("Corp VPN")`,
+		`another resolver takes names under corp.example.net ("Corp VPN")`,
+		"another resolver takes names under a.example.net, b.example.net, c.example.net and 2 more (/etc/resolver)",
+	}
+	if got := Causes(s.Problem()); !slices.Equal(got, want) {
+		t.Errorf("causes:\n got %q\nwant %q", got, want)
+	}
+}
+
+// An override the store takes without holding it is named by its
+// service.
+func TestAnOverrideThatDoesNotHoldNamesTheService(t *testing.T) {
+	f := aMac(t)
+	_ = f.remove("Setup:/Network/Service/B/DNS")
+	_ = f.remove("State:/Network/Service/D/DNS")
+	name := newDict()
+	name.strs["UserDefinedName"] = "Wi-Fi"
+	f.put("Setup:/Network/Service/"+wifiService, name)
+	f.dropSets = map[string]bool{"State:/Network/Service/" + wifiService + "/DNS": true}
+	s, err := setDynamicStore(f, nodeConfig, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Restore() }()
+	if got := Causes(s.Problem()); !slices.Equal(got, []string{`the DNS override on "Wi-Fi" didn't hold`}) {
+		t.Errorf("causes: %q", got)
+	}
+}
+
+// A check that can't read the services forgets what the previous one
+// found: no service it no longer sees is named as set by hand, and no
+// resolver it no longer reads as another's.
+func TestAFailedCheckDoesNotNameThePreviousChecksServices(t *testing.T) {
+	f := aMac(t)
+	name := newDict()
+	name.strs["UserDefinedName"] = "Ethernet"
+	f.put("Setup:/Network/Service/B", name)
+	s, err := setDynamicStore(f, nodeConfig, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Restore() }()
+	want := []string{
+		"another resolver takes names under corp.example (a network service)",
+		`DNS set by hand on "Ethernet"`,
+	}
+	if got := Causes(s.Problem()); !slices.Equal(got, want) {
+		t.Fatalf("causes before: %q, want %q", got, want)
+	}
+	for _, tc := range []struct {
+		name  string
+		fail  func()
+		cause string
+	}{
+		{"targets", func() { f.keysErrs = map[string]error{serviceStatePattern: errors.New("scutil: no answer")} },
+			"the system's network services couldn't be read"},
+		{"no active service", func() {
+			f.keysErrs = nil
+			_ = f.remove("State:/Network/Service/" + wifiService + "/IPv4")
+			_ = f.remove("State:/Network/Service/B/IPv4")
+		}, "no active network service to point at the node"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.fail()
+			s.check()
+			if got := Causes(s.Problem()); !slices.Equal(got, []string{tc.cause}) {
+				t.Errorf("causes: %q, want only %q", got, tc.cause)
+			}
+		})
+	}
+}
+
+// A failed read of the other resolvers leaves only its own cause, not the
+// other resolvers the previous check found.
+func TestAFailedReadOfOtherResolversForgetsThePreviousOnes(t *testing.T) {
+	f := aMac(t)
+	_ = f.remove("Setup:/Network/Service/B/DNS")
+	s, err := setDynamicStore(f, nodeConfig, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Restore() }()
+	f.keysErrs = map[string]error{serviceDNSPattern: errors.New("scutil: no answer")}
+	s.check()
+	want := []string{"the network services' DNS couldn't be read"}
+	if got := Causes(s.Problem()); !slices.Equal(got, want) {
+		t.Errorf("causes: %q, want %q", got, want)
+	}
+}
+
+// A backup that can't be written is named beside another named cause:
+// nothing was overridden, and status says so.
+func TestAFailedBackupIsNamedBesideANamedCause(t *testing.T) {
+	f := aMac(t)
+	_ = f.remove("Setup:/Network/Service/B/DNS")
+	_ = f.remove("State:/Network/Service/D/DNS")
+	f.getErrs = map[string]error{"State:/Network/Service/B/DNS": errors.New("scutil: no answer")}
+	f.setErrs = map[string]error{backupKey: errors.New("scutil: store full")}
+	// Other resolvers still apply while nothing is overridden.
+	if err := os.WriteFile(filepath.Join(resolverDir, "example.test"), []byte("nameserver 192.0.2.53\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := setDynamicStore(f, nodeConfig, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Restore() }()
+	want := []string{
+		"the DNS on a network service couldn't be read",
+		"keeping the system's DNS configuration failed, so nothing was overridden",
+		"another resolver takes names under example.test (/etc/resolver)",
+	}
+	if got := Causes(s.Problem()); !slices.Equal(got, want) {
+		t.Errorf("causes: %q, want %q", got, want)
+	}
+}
+
+// A service's name that fails to read for one check keeps the name read
+// before; one that is gone for good is no longer named.
+func TestAFailedNameReadKeepsTheLastName(t *testing.T) {
+	f := aMac(t)
+	_ = f.remove("State:/Network/Service/D/DNS")
+	name := newDict()
+	name.strs["UserDefinedName"] = "Ethernet"
+	f.put("Setup:/Network/Service/B", name)
+	s, err := setDynamicStore(f, nodeConfig, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Restore() }()
+	named := []string{`DNS set by hand on "Ethernet"`}
+	if got := Causes(s.Problem()); !slices.Equal(got, named) {
+		t.Fatalf("causes: %q, want %q", got, named)
+	}
+	f.getErrs = map[string]error{"Setup:/Network/Service/B": errors.New("scutil: no answer")}
+	s.check()
+	if got := Causes(s.Problem()); !slices.Equal(got, named) {
+		t.Errorf("causes after a failed name read: %q, want %q", got, named)
+	}
+	f.getErrs = nil
+	_ = f.remove("Setup:/Network/Service/B")
+	s.check()
+	if got := Causes(s.Problem()); !slices.Equal(got, []string{"DNS set by hand on a network service"}) {
+		t.Errorf("causes once the name is gone: %q", got)
+	}
+}
+
+// A SetSystem that fails hands back no System at all: a nil
+// *dynamicStore inside one would pass a caller's nil check and panic on
+// its first call.
+func TestAFailedSetSystemIsANilSystem(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mac  func(t *testing.T) *fakeStore
+		cfg  SystemConfig
+	}{
+		{"no resolver address", aMac, SystemConfig{}},
+		{"no active service", func(t *testing.T) *fakeStore {
+			f := aMac(t)
+			_ = f.remove("State:/Network/Service/" + wifiService + "/IPv4")
+			_ = f.remove("State:/Network/Service/B/IPv4")
+			return f
+		}, nodeConfig},
+		{"the store can't be read", func(t *testing.T) *fakeStore {
+			f := aMac(t)
+			f.keysErrs = map[string]error{serviceStatePattern: errors.New("scutil: no answer")}
+			return f
+		}, nodeConfig},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := tc.mac(t)
+			saved := systemStore
+			systemStore = func() (store, storeWatch) { return f, nil }
+			t.Cleanup(func() { systemStore = saved })
+			sys, err := SetSystem(tc.cfg)
+			if err == nil {
+				_ = sys.Restore()
+				t.Fatal("set, want a failure")
+			}
+			if sys != nil {
+				t.Errorf("a failed set returned %#v, want a nil System", sys)
+			}
+		})
 	}
 }

@@ -714,7 +714,7 @@ func (r *runner) connect(ctx context.Context, connect bool) error {
 	}
 	if connect && r.conn.state == connConnected {
 		if err := r.guard.problem(); dns.Unprotected(err) {
-			return fmt.Errorf("%w: %v", ErrDNSUnprotected, err)
+			return fmt.Errorf("%w: %w", ErrDNSUnprotected, err)
 		}
 	}
 	return nil

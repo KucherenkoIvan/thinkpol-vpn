@@ -25,7 +25,7 @@ func statusProto(st agent.Status) *localapiv1.Status {
 		Removed:    st.Removed,
 		Connection: connectionProto(st.Connection),
 		Retrying:   st.Retrying,
-		Health:     &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems)},
+		Health:     &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st)},
 		RulePreset: st.RulePreset, RulesEnforced: st.RulesEnforced, RulePresetUnavailable: st.PresetUnavailable,
 		ConnectOnBoot: st.ConnectOnBoot, LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
 	}
@@ -220,6 +220,19 @@ func connectionProto(c agent.Connection) localapiv1.Connection {
 		return localapiv1.Connection_CONNECTION_SERVING
 	}
 	return localapiv1.Connection_CONNECTION_UNSPECIFIED
+}
+
+// dnsCauses are st's DNS causes, sanitized, while its health says
+// dns_not_protected.
+func dnsCauses(st agent.Status) []string {
+	if !st.DNSUnprotected || st.DataPlane == nil {
+		return nil
+	}
+	out := make([]string, 0, len(st.DNSCauses))
+	for _, c := range st.DNSCauses {
+		out = append(out, agent.Sanitize(c))
+	}
+	return out
 }
 
 func healthProto(l agent.HealthLevel) localapiv1.HealthLevel {
