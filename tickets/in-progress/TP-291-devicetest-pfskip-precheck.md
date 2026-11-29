@@ -9,8 +9,8 @@ size: M
 depends_on: []
 refs: []
 needs_human: macos
-owner: ""
-branch: ""
+owner: "agent-tp-291"
+branch: "tp-291-devicetest-pfskip"
 ---
 
 ## Goal
@@ -39,3 +39,4 @@ The device-test harness (lab/devicetest, TP-082) loads `set skip on <if>` plus /
 
 ## Log
 - 2026-11-29 created in backlog (found in a device run on a Mac)
+- 2026-11-29 backlog → in-progress — owner: agent-tp-291, branch: tp-291-devicetest-pfskip
