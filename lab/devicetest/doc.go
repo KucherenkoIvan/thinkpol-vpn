@@ -81,10 +81,12 @@
 // wrote was written, never that anything passed: an agent judges the
 // folder against the ticket's checklist afterwards. Otherwise it says
 // "INCOMPLETE (...)" with why: steps refused or failed, cut short or
-// never run, evidence files that failed (each named in harness.log); the root side's own failed writes are said in
-// the helper's log on the terminal. A run whose helper gave no result
-// waits up to 2 minutes for its dead-man's, and says UNKNOWN (run
-// devicetest restore) when none comes.
+// never run, evidence files that failed (each named in harness.log). A
+// run whose steps didn't all run and do what the plan lists exits 1. The
+// root side's own failed writes are said in the helper's log on the
+// terminal. A run whose helper gave no result waits up to 2 minutes for
+// its dead-man's, and says UNKNOWN (run devicetest restore) when none
+// comes.
 //
 // # How a plan is written
 //

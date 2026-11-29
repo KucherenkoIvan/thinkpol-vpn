@@ -280,7 +280,10 @@ func fakeRun(t *testing.T, p plan.Plan, typed string) (string, runRecord, string
 			return cmd, nil
 		}}
 	base := t.TempDir()
-	_ = r.run(t.Context(), base)
+	if err := r.run(t.Context(), base); (err == nil) != (strings.Contains(term.String(), " recorded: ") ||
+		strings.Contains(term.String(), "not run: nothing changed")) {
+		t.Errorf("run: %v\n%s", err, term.String())
+	}
 	m, _ := filepath.Glob(filepath.Join(base, "*-"+p.Ticket))
 	if len(m) != 1 {
 		t.Fatalf("evidence folders %v\n%s", m, term.String())

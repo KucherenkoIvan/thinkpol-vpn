@@ -260,7 +260,7 @@ func (r *runner) run(ctx context.Context, base string) error {
 	rec.Restore, rec.Ended = res, time.Now().UTC()
 	ev.WriteJSON("run.json", rec)
 	r.report(*res, rerr, rec.Steps, rec.SelfTest)
-	if err != nil || rerr != nil || res.Verdict != safety.Clean {
+	if err != nil || rerr != nil || res.Verdict != safety.Clean || !rec.Steps.asPlanned() {
 		return errReported
 	}
 	return nil
