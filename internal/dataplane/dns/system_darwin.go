@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -83,6 +85,10 @@ var (
 	serviceKey      = regexp.MustCompile(`^(State|Setup):/Network/Service/([^/]+)/(IPv4|IPv6|DNS)$`)
 	resolverDir     = "/etc/resolver"
 )
+
+// resolverFiles names resolverDir's resolvers in a cause, whatever
+// directory a test reads.
+const resolverFiles = "/etc/resolver"
 
 // errNoPrimary is the absence of a primary network service (offline): an
 // empty answer, not a failed read.
@@ -191,10 +197,10 @@ type dynamicStore struct {
 	cfg    SystemConfig
 	backup map[string]original
 	err    error // the last check's failure
-	others []string
-	// manual counts the active services whose DNS was set by hand
-	// (Setup:), which can't be overridden.
-	manual  int
+	others []otherResolver
+	// manual names the active services whose DNS was set by hand
+	// (Setup:), which can't be overridden (serviceLabel).
+	manual  []string
 	stopped bool
 	stop    chan struct{}
 	done    chan struct{}
@@ -297,16 +303,16 @@ func (s *dynamicStore) override() dict {
 
 // targets are the DNS keys to write: every active service's State key,
 // then the node's own service's (published last so a crash mid-apply
-// never leaves only the supplemental resolver); manual counts the active
+// never leaves only the supplemental resolver); manual names the active
 // services whose DNS was set by hand.
-func (s *dynamicStore) targets() (out []string, manual int, err error) {
+func (s *dynamicStore) targets() (out, manual []string, err error) {
 	keys, err := s.st.keys(serviceStatePattern)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	setup, err := s.st.keys(serviceSetupDNSPattern)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	active := map[string]bool{}
 	for _, k := range keys {
@@ -315,12 +321,12 @@ func (s *dynamicStore) targets() (out []string, manual int, err error) {
 		}
 	}
 	if len(active) == 0 {
-		return nil, 0, nil
+		return nil, nil, nil
 	}
 	for _, id := range sortedKeys(active) {
 		out = append(out, "State:/Network/Service/"+id+"/DNS")
 		if slices.Contains(setup, "Setup:/Network/Service/"+id+"/DNS") {
-			manual++
+			manual = append(manual, s.serviceLabel(id))
 		}
 	}
 	out = append(out, resolverKey)
@@ -350,10 +356,10 @@ func restoreKeys(backup map[string]original) []string {
 func (s *dynamicStore) apply() error {
 	targets, manual, err := s.targets()
 	if err != nil {
-		return fmt.Errorf("dns: reading the system's network services: %w", err)
+		return unprotected("the system's network services couldn't be read", fmt.Errorf("dns: reading the system's network services: %w", err))
 	}
 	if len(targets) == 0 {
-		return errors.New("dns: no active network service to point at the resolver")
+		return unprotected("no active network service to point at the node", nil)
 	}
 	s.manual = manual
 	writes, errs := s.pendingWrites(targets)
@@ -391,7 +397,7 @@ func (s *dynamicStore) pendingWrites(targets []string) (writes []pendingWrite, e
 		}
 		have, present, err := s.st.get(k)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("dns: reading %s: %w", k, err))
+			errs = append(errs, unprotected("the DNS on "+s.keyLabel(k)+" couldn't be read", fmt.Errorf("dns: reading %s: %w", k, err)))
 			continue
 		}
 		if present && isOverride(have) {
@@ -417,17 +423,17 @@ func (s *dynamicStore) pendingWrites(targets []string) (writes []pendingWrite, e
 func (s *dynamicStore) writeOverrides(writes []pendingWrite) (errs []error) {
 	for _, w := range writes {
 		if err := s.st.set(w.key, w.want); err != nil {
-			errs = append(errs, fmt.Errorf("dns: overriding %s: %w", w.key, err))
+			errs = append(errs, unprotected("overriding the DNS on "+s.keyLabel(w.key)+" failed", fmt.Errorf("dns: overriding %s: %w", w.key, err)))
 			continue
 		}
 		// Read back: a write the store took differently is no override.
 		got, ok, err := s.st.get(w.key)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("dns: reading back %s: %w", w.key, err))
+			errs = append(errs, unprotected("the DNS override on "+s.keyLabel(w.key)+" couldn't be read back", fmt.Errorf("dns: reading back %s: %w", w.key, err)))
 			continue
 		}
 		if !ok || !isOverride(got) {
-			errs = append(errs, fmt.Errorf("dns: %s doesn't hold the override after setting it", w.key))
+			errs = append(errs, unprotected("the DNS override on "+s.keyLabel(w.key)+" didn't hold", fmt.Errorf("dns: %s doesn't hold the override after setting it", w.key)))
 		}
 	}
 	return errs
@@ -475,15 +481,23 @@ func (s *dynamicStore) putBack(k string) error {
 	return nil
 }
 
+// otherResolver is a domain other software sends to a resolver of its
+// own, and where that resolver is set: a service's label (serviceLabel)
+// or resolverFiles. An empty domain is every name: another default
+// resolver.
+type otherResolver struct {
+	domain, source string
+}
+
 // otherResolvers are the domains other software sends to resolvers of
 // its own: supplemental match domains of services that aren't overridden
 // (another VPN's split DNS) and /etc/resolver files. A failed read is an
 // error, not an empty answer: what can't be read may hold a resolver.
-func (s *dynamicStore) otherResolvers() ([]string, error) {
-	var out []string
+func (s *dynamicStore) otherResolvers() ([]otherResolver, error) {
+	var out []otherResolver
 	keys, err := s.st.keys(serviceDNSPattern)
 	if err != nil {
-		return nil, fmt.Errorf("dns: listing the network services' DNS states: %w", err)
+		return nil, unprotected("the network services' DNS couldn't be read", fmt.Errorf("dns: listing the network services' DNS states: %w", err))
 	}
 	for _, k := range keys {
 		if _, ours := s.backup[k]; ours {
@@ -491,32 +505,82 @@ func (s *dynamicStore) otherResolvers() ([]string, error) {
 		}
 		d, ok, err := s.st.get(k)
 		if err != nil {
-			return nil, fmt.Errorf("dns: reading %s: %w", k, err)
+			return nil, unprotected("the network services' DNS couldn't be read", fmt.Errorf("dns: reading %s: %w", k, err))
 		}
 		if !ok || isOverride(d) {
 			continue
 		}
+		var source string
 		for _, dom := range d.array("SupplementalMatchDomains") {
-			if dom == "" {
-				dom = "(every name: another default resolver)"
+			if source == "" {
+				source = s.keyLabel(k)
 			}
-			out = append(out, dom)
+			out = append(out, otherResolver{dom, source})
 		}
 	}
 	entries, err := os.ReadDir(resolverDir)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("dns: reading %s: %w", resolverDir, err)
+			return nil, unprotected(resolverDir+" couldn't be read", fmt.Errorf("dns: reading %s: %w", resolverDir, err))
 		}
 	} else {
 		for _, e := range entries {
 			if !strings.HasPrefix(e.Name(), ".") {
-				out = append(out, e.Name())
+				out = append(out, otherResolver{e.Name(), resolverFiles})
 			}
 		}
 	}
-	slices.Sort(out)
+	slices.SortFunc(out, func(a, b otherResolver) int {
+		return cmp.Or(strings.Compare(a.source, b.source), strings.Compare(a.domain, b.domain))
+	})
 	return slices.Compact(out), nil
+}
+
+// otherResolverCauses are others' causes: per source, every name if it
+// takes them all, else its domains.
+func otherResolverCauses(others []otherResolver) []error {
+	var errs []error
+	for i := 0; i < len(others); {
+		src := others[i].source
+		var domains []string
+		every := false
+		for ; i < len(others) && others[i].source == src; i++ {
+			if others[i].domain == "" {
+				every = true
+			} else {
+				domains = append(domains, others[i].domain)
+			}
+		}
+		if every {
+			errs = append(errs, unprotectedf("another resolver takes every name (%s)", src))
+		}
+		if len(domains) > 0 {
+			errs = append(errs, unprotectedf("another resolver takes names under %s (%s)", domainList(domains), src))
+		}
+	}
+	return errs
+}
+
+// serviceLabel names service id for a person: its name in the network
+// settings, quoted ("Wi-Fi"), else "a network service". Never a server
+// address.
+func (s *dynamicStore) serviceLabel(id string) string {
+	d, ok, err := s.st.get("Setup:/Network/Service/" + id)
+	if err != nil || !ok || d.strs["UserDefinedName"] == "" {
+		return "a network service"
+	}
+	return strconv.Quote(d.strs["UserDefinedName"])
+}
+
+// keyLabel names a DNS key's service (serviceLabel), or the node's own.
+func (s *dynamicStore) keyLabel(key string) string {
+	if key == resolverKey {
+		return "the node's own resolver entry"
+	}
+	if m := serviceKey.FindStringSubmatch(key); m != nil {
+		return s.serviceLabel(m[2])
+	}
+	return "a network service"
 }
 
 // primaryOriginal is the primary service's servers as the system has
@@ -612,14 +676,19 @@ func (s *dynamicStore) Update(c SystemConfig) error {
 func (s *dynamicStore) Problem() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Every cause, not the first: each is one a person may fix.
 	var errs []error
 	switch {
+	case isUnprotected(s.err):
+		errs = append(errs, s.err)
 	case s.err != nil:
-		errs = append(errs, fmt.Errorf("%w: %v", ErrUnprotected, s.err))
-	case len(s.others) > 0:
-		errs = append(errs, fmt.Errorf("%w: other resolvers take the names under %d domains", ErrUnprotected, len(s.others)))
-	case s.manual > 0:
-		errs = append(errs, fmt.Errorf("%w: %d network services have DNS set by hand, which stays their resolver (asked after the node's, and for questions scoped to their interface)", ErrUnprotected, s.manual))
+		errs = append(errs, fmt.Errorf("%w: %w", ErrUnprotected, s.err))
+	}
+	errs = append(errs, otherResolverCauses(s.others)...)
+	for _, name := range s.manual {
+		// Set by hand, it stays the service's resolver: asked after the
+		// node's, and for questions scoped to its interface.
+		errs = append(errs, unprotectedf("DNS set by hand on %s", name))
 	}
 	// Not instead of the unprotected cause above but with it:
 	// Unprotected sorts a joined problem back out.

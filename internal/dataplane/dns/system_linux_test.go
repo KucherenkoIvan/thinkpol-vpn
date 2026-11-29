@@ -204,3 +204,32 @@ func TestResolvedAnEmptyUplinkFileIsAFailedRead(t *testing.T) {
 		t.Errorf("problem after a good read: %v", p)
 	}
 }
+
+// systemd-resolved's domains past the overlay link are named per link,
+// by its name (its index when it has none), and global apart; a domain
+// without servers, and the overlay link's own, take no names from it.
+func TestResolvedOtherLinksAreNamedPerLink(t *testing.T) {
+	const overlay = 9
+	names := map[int32]string{3: "eth1"}
+	domains := []resolvedLinkDomain{
+		{overlay, ".", true},
+		{3, "example.net", true},
+		{3, "lan.example.net", false},
+		{0, "global.example.net", true},
+		{5, "nowhere.example.net", true}, // no servers on link 5
+		{7, ".", true},
+	}
+	servers := []resolvedLinkAddr{{overlay, 2, []byte{100, 64, 0, 7}}, {3, 2, []byte{192, 0, 2, 53}}, {0, 2, []byte{192, 0, 2, 54}}, {7, 2, []byte{192, 0, 2, 55}}}
+	err := otherLinkDomains(overlay, domains, servers, func(i int32) string { return names[i] })
+	want := []string{
+		"systemd-resolved has global domain ~global.example.net",
+		"systemd-resolved link eth1 has domains ~example.net, lan.example.net",
+		"systemd-resolved link 7 has domain ~.",
+	}
+	if got := Causes(err); !slices.Equal(got, want) {
+		t.Errorf("causes:\n got %q\nwant %q", got, want)
+	}
+	if err := otherLinkDomains(overlay, domains[:1], servers, func(int32) string { return "" }); err != nil {
+		t.Errorf("the overlay link's own domain: %v", err)
+	}
+}

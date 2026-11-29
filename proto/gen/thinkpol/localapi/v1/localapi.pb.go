@@ -3781,7 +3781,11 @@ type Health struct {
 	Level HealthLevel            `protobuf:"varint,1,opt,name=level,proto3,enum=thinkpol.localapi.v1.HealthLevel" json:"level,omitempty"`
 	// What is wrong, worst first, from a fixed vocabulary (e.g.
 	// "disconnected", "no_link_up", "apply_failed", "worker_down").
-	Problems      []string `protobuf:"bytes,2,rep,name=problems,proto3" json:"problems,omitempty"`
+	Problems []string `protobuf:"bytes,2,rep,name=problems,proto3" json:"problems,omitempty"`
+	// Why "dns_not_protected", while it is a problem: short causes for a
+	// person (e.g. `DNS set by hand on "Wi-Fi"`), naming no server address,
+	// only a network service or link and match domains. Empty otherwise.
+	DnsCauses     []string `protobuf:"bytes,3,rep,name=dns_causes,json=dnsCauses,proto3" json:"dns_causes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3826,6 +3830,13 @@ func (x *Health) GetLevel() HealthLevel {
 func (x *Health) GetProblems() []string {
 	if x != nil {
 		return x.Problems
+	}
+	return nil
+}
+
+func (x *Health) GetDnsCauses() []string {
+	if x != nil {
+		return x.DnsCauses
 	}
 	return nil
 }
@@ -4946,10 +4957,12 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x04ipv6\x18\x03 \x01(\bR\x04ipv6\x12 \n" +
 	"\vforwarding4\x18\x04 \x01(\bR\vforwarding4\x12 \n" +
 	"\vforwarding6\x18\x05 \x01(\bR\vforwarding6\x12\x14\n" +
-	"\x05error\x18\x06 \x01(\tR\x05error\"]\n" +
+	"\x05error\x18\x06 \x01(\tR\x05error\"|\n" +
 	"\x06Health\x127\n" +
 	"\x05level\x18\x01 \x01(\x0e2!.thinkpol.localapi.v1.HealthLevelR\x05level\x12\x1a\n" +
-	"\bproblems\x18\x02 \x03(\tR\bproblems\"\x9a\x04\n" +
+	"\bproblems\x18\x02 \x03(\tR\bproblems\x12\x1d\n" +
+	"\n" +
+	"dns_causes\x18\x03 \x03(\tR\tdnsCauses\"\x9a\x04\n" +
 	"\tDataPlane\x12\x10\n" +
 	"\x03mtu\x18\x01 \x01(\rR\x03mtu\x12\x12\n" +
 	"\x04ipv6\x18\x02 \x01(\bR\x04ipv6\x12\x19\n" +

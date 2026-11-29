@@ -130,6 +130,9 @@ type resolved struct {
 	// uplinkFile is resolved's uplink resolv.conf (a field so tests can
 	// point it at a temporary file).
 	uplinkFile string
+	// linkName names a link by its index, "" when it can't (a field so
+	// tests name links of their own).
+	linkName func(index int32) string
 
 	mu      sync.Mutex
 	cfg     SystemConfig
@@ -185,7 +188,7 @@ func setResolved(conn *dbus.Conn, c SystemConfig, uplink bool) (*resolved, error
 // newResolved builds the link's configuration with cfg set: the read at
 // setup filters by cfg.Servers and tells cfg.Upstreams.
 func newResolved(conn *dbus.Conn, index int32, c SystemConfig, uplink bool, uplinkFile string) *resolved {
-	return &resolved{conn: conn, index: index, uplink: uplink, uplinkFile: uplinkFile,
+	return &resolved{conn: conn, index: index, uplink: uplink, uplinkFile: uplinkFile, linkName: interfaceName,
 		cfg: c, stop: make(chan struct{}), stopped: make(chan struct{}), untold: uplink && startsUntold(c)}
 }
 
@@ -255,32 +258,63 @@ func (r *resolved) check() error {
 			err = v.Store(p.to)
 		}
 		if err != nil {
-			return fmt.Errorf("%w: reading systemd-resolved's %s: %v", ErrUnprotected, p.name, err)
+			return unprotected("systemd-resolved couldn't be read", fmt.Errorf("reading systemd-resolved's %s: %v", p.name, err))
 		}
 	}
+	return otherLinkDomains(r.index, domains, servers, r.linkName)
+}
+
+// otherLinkDomains are the domains on links other than index, or global
+// (index 0), that have servers to send their names to: a cause per link,
+// named by linkName (its index when that names none).
+func otherLinkDomains(index int32, domains []resolvedLinkDomain, servers []resolvedLinkAddr, linkName func(int32) string) error {
 	served := map[int32]bool{}
 	for _, s := range servers {
 		served[s.Ifindex] = true
 	}
-	var others []string
+	byLink := map[int32][]string{}
+	var links []int32
 	for _, d := range domains {
-		if d.Ifindex == r.index || !served[d.Ifindex] {
+		if d.Ifindex == index || !served[d.Ifindex] {
 			continue
 		}
 		name := d.Domain
 		if d.RoutingOnly {
 			name = "~" + name
 		}
-		where := fmt.Sprintf("link %d", d.Ifindex)
-		if d.Ifindex == 0 {
-			where = "global"
+		if _, seen := byLink[d.Ifindex]; !seen {
+			links = append(links, d.Ifindex)
 		}
-		others = append(others, where+" "+name)
+		byLink[d.Ifindex] = append(byLink[d.Ifindex], name)
 	}
-	if len(others) > 0 {
-		return fmt.Errorf("%w: systemd-resolved routes some names elsewhere (%v)", ErrUnprotected, others)
+	slices.Sort(links)
+	var errs []error
+	for _, l := range links {
+		names := byLink[l]
+		what := "domain " + names[0]
+		if len(names) > 1 {
+			what = "domains " + domainList(names)
+		}
+		where := "has global " + what
+		if l != 0 {
+			link := fmt.Sprintf("link %d", l)
+			if n := linkName(l); n != "" {
+				link = "link " + n
+			}
+			where = link + " has " + what
+		}
+		errs = append(errs, unprotected("systemd-resolved "+where, nil))
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+// interfaceName is the name of the interface at index, "" if none.
+func interfaceName(index int32) string {
+	ifc, err := net.InterfaceByIndex(int(index))
+	if err != nil {
+		return ""
+	}
+	return ifc.Name
 }
 
 // read is a read of the uplink file through readUplink: a missing,

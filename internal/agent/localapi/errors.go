@@ -64,7 +64,10 @@ var (
 	// it, but laying out the rest of it failed; retried.
 	ErrPresetIncomplete = Error{code: "rule_preset_incomplete"}
 	ErrUnknownPreset    = Error{code: "unknown_rule_preset"}
-	ErrDNSUnprotected   = Error{code: "dns_not_protected"}
+	// ErrDNSUnprotected is Connect bringing the device up while its OS
+	// may resolve names outside the node, sent with the causes
+	// (dns.Causes, joined by "; ") as the detail when it names any.
+	ErrDNSUnprotected = Error{code: "dns_not_protected"}
 	// ErrStartFailed is a data plane that failed to start on Connect, sent
 	// with its step as the detail (`start_failed:<step>`); the failure
 	// itself stays in the service's log.
@@ -133,12 +136,17 @@ func Refusals() []Error {
 }
 
 // refusalMsg is what a client tells a person of e, sent with detail if
-// it has one.
+// it has one. A refusal whose message has no place for a detail takes
+// one it was sent with after it, in parentheses ([ErrDNSUnprotected]'s
+// causes): optional, so a server that sends none reads as before.
 func refusalMsg(e Error, detail string) string {
 	for _, r := range refusals {
 		if r.err == e {
-			if r.detailed {
+			switch {
+			case r.detailed:
 				return fmt.Sprintf(r.msg, agent.Sanitize(detail))
+			case detail != "":
+				return r.msg + " (" + agent.Sanitize(detail) + ")"
 			}
 			return r.msg
 		}
@@ -156,6 +164,15 @@ func IsPermission(err error) bool {
 
 // startFailed is a start failure's refusal at step.
 func startFailed(step dataplane.Step) Error { return ErrStartFailed.withDetail(string(step)) }
+
+// dnsUnprotected is the refusal for causes: ErrDNSUnprotected with them
+// as its detail, alone when there are none.
+func dnsUnprotected(causes []string) Error {
+	if len(causes) == 0 {
+		return ErrDNSUnprotected
+	}
+	return ErrDNSUnprotected.withDetail(strings.Join(causes, "; "))
+}
 
 // killSwitchNotEnforced is the refusal for reason.
 func killSwitchNotEnforced(reason agent.KillSwitchError) Error {

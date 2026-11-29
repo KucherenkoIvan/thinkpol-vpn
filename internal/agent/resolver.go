@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"fmt"
 	"net/netip"
 	"slices"
 	"sync"
@@ -196,7 +195,7 @@ func (r *runner) pointSystem() {
 		sys, err = r.dp.Device.SetSystemDNS(want)
 	}
 	if err != nil {
-		r.guard.set(true, sys, fmt.Errorf("%w: %v", dns.ErrUnprotected, err))
+		r.guard.set(true, sys, dns.PointingFailed(err))
 		r.dnsRetryAt = time.Now().Add(r.dp.tuning.retryAfter)
 		r.dp.Log.Error("DNS: the system doesn't resolve through the node: names may leave outside the tunnel; retrying",
 			"in", r.dp.tuning.retryAfter, "err", err)

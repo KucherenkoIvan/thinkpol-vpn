@@ -28,7 +28,7 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 	line("state:\t%s", displayName(st.GetConnection()))
 	health := displayName(st.GetHealth().GetLevel())
 	if p := st.GetHealth().GetProblems(); len(p) > 0 {
-		health += ": " + strings.Join(p, ", ")
+		health += ": " + strings.Join(problemsWithCauses(p, st.GetHealth().GetDnsCauses()), ", ")
 	}
 	line("health:\t%s", health)
 	space := st.GetSpaceId()
@@ -236,6 +236,21 @@ func WriteLogLines(w io.Writer, lines []string, missed uint64) error {
 		}
 	}
 	return nil
+}
+
+// problemsWithCauses are problems with dns_not_protected followed by its
+// causes in parentheses, when the status names any.
+func problemsWithCauses(problems, dnsCauses []string) []string {
+	if len(dnsCauses) == 0 {
+		return problems
+	}
+	out := slices.Clone(problems)
+	for i, p := range out {
+		if p == string(agent.ProblemDNSUnprotected) {
+			out[i] = p + " (" + strings.Join(dnsCauses, "; ") + ")"
+		}
+	}
+	return out
 }
 
 // displayName is e's name as WriteStatus prints it, the JSON's

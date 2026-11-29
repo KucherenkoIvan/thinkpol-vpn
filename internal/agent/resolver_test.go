@@ -460,14 +460,24 @@ func TestUnprotectedDNSIsReportedAndRetried(t *testing.T) {
 	if !errors.Is(err, ErrDNSUnprotected) {
 		t.Fatalf("Connect: %v, want ErrDNSUnprotected", err)
 	}
+	pointing := []string{"pointing the system's DNS at the node failed"}
+	if got := dns.Causes(err); !slices.Equal(got, pointing) {
+		t.Errorf("Connect's causes %q, want %q", got, pointing)
+	}
 	st := b.connection(t, Connected)
 	if !st.DNSUnprotected || !slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
 		t.Errorf("status %+v, health %+v", st, st.Health())
+	}
+	if !slices.Equal(st.DNSCauses, pointing) {
+		t.Errorf("status causes %q, want %q", st.DNSCauses, pointing)
 	}
 	b.events.are(t, Event{EventConnected, 1}, Event{EventDNSUnprotected, 1})
 	// The retry points it.
 	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
 	eventually(t, func() bool { return !b.node.Status().DNSUnprotected })
+	if st := b.node.Status(); st.DNSCauses != nil {
+		t.Errorf("causes once protected: %q", st.DNSCauses)
+	}
 	if err := b.node.Connect(context.Background()); err != nil {
 		t.Errorf("Connect once protected: %v", err)
 	}
@@ -580,6 +590,9 @@ func TestAnUntaggedProblemIsUnprotected(t *testing.T) {
 	}
 	if st := b.node.Status(); !st.DNSUnprotected || st.DNSUpstreamsStale || !slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
 		t.Errorf("status %+v, health %+v", st, st.Health())
+	}
+	if st := b.node.Status(); !slices.Equal(st.DNSCauses, []string{dns.CauseUnnamed}) {
+		t.Errorf("an untagged problem's causes: %q", st.DNSCauses)
 	}
 }
 
