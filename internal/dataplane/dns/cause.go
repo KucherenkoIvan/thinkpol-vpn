@@ -52,37 +52,64 @@ func PointingFailed(err error) error {
 const CauseUnnamed = "unexpected, the service's log says more"
 
 // Causes are the causes an unprotected Problem names, in its order,
-// each once; CauseUnnamed alone when it names none. Nil when the problem
-// isn't unprotected ([Unprotected]).
+// each once, with CauseUnnamed for an unprotected part that names none
+// (alone when no part names one). Nil when the problem isn't unprotected
+// ([Unprotected]).
 func Causes(problem error) []string {
 	if !Unprotected(problem) {
 		return nil
 	}
 	var out []string
-	collectCauses(problem, &out)
-	if len(out) == 0 {
-		return []string{CauseUnnamed}
+	if !collectCauses(problem, &out) {
+		addCause(&out, CauseUnnamed)
 	}
 	return out
 }
 
-func collectCauses(err error, out *[]string) {
+// collectCauses adds err's causes to out, reporting whether it named any.
+// Of several parts, an unprotected one that names none adds CauseUnnamed:
+// a named part beside it doesn't hide it. A part that wraps nothing is a
+// prefix (`fmt.Errorf("%w: %w", ErrX, problem)`), not a cause.
+func collectCauses(err error, out *[]string) bool {
 	switch e := err.(type) {
 	case nil:
 	case *unprotectedError:
-		for _, c := range *out {
-			if c == e.cause {
-				return
+		addCause(out, e.cause)
+		return true
+	case interface{ Unwrap() []error }:
+		named := false
+		for _, part := range e.Unwrap() {
+			if collectCauses(part, out) {
+				named = true
+				continue
+			}
+			if wraps(part) && Unprotected(part) {
+				addCause(out, CauseUnnamed)
+				named = true
 			}
 		}
-		*out = append(*out, e.cause)
-	case interface{ Unwrap() []error }:
-		for _, part := range e.Unwrap() {
-			collectCauses(part, out)
-		}
+		return named
 	case interface{ Unwrap() error }:
-		collectCauses(e.Unwrap(), out)
+		return collectCauses(e.Unwrap(), out)
 	}
+	return false
+}
+
+func wraps(err error) bool {
+	switch err.(type) {
+	case interface{ Unwrap() []error }, interface{ Unwrap() error }:
+		return true
+	}
+	return false
+}
+
+func addCause(out *[]string, cause string) {
+	for _, c := range *out {
+		if c == cause {
+			return
+		}
+	}
+	*out = append(*out, cause)
 }
 
 // domainList names domains for a cause: the first few, then how many

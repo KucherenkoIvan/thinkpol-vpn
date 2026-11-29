@@ -27,6 +27,9 @@ func TestCausesReadsEveryNamedCause(t *testing.T) {
 		{"wrapped and repeated", fmt.Errorf("%w: %w", ErrUnprotected, errors.Join(byHand, fmt.Errorf("again: %w", byHand))),
 			[]string{`DNS set by hand on "Wi-Fi"`}},
 		{"unnamed", fmt.Errorf("%w: something", ErrUnprotected), []string{CauseUnnamed}},
+		{"unnamed beside named", errors.Join(byHand, fmt.Errorf("dns: keeping the configuration: %w", errors.New("disk full")), stale),
+			[]string{`DNS set by hand on "Wi-Fi"`, CauseUnnamed}},
+		{"behind a prefix", fmt.Errorf("%w: %w", errors.New("agent: connected, but"), byHand), []string{`DNS set by hand on "Wi-Fi"`}},
 		{"untagged", errors.New("an adapter's own failure"), []string{CauseUnnamed}},
 	}
 	for _, c := range cases {

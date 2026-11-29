@@ -464,8 +464,8 @@
 // resolv.conf; anywhere, `pointing the system's DNS at the node failed`.
 // A cause holds no DNS server's address, only a service or link name and
 // match domains (the first three, then how many more); the detail for
-// the log may say more. An unprotected problem that names none gets
-// [CauseUnnamed].
+// the log may say more. An unprotected part that names none adds
+// [CauseUnnamed], beside the named ones.
 //
 // # Nothing is logged about a query
 //
