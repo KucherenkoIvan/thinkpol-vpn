@@ -91,21 +91,16 @@ func TestRelayInAPlainContainer(t *testing.T) {
 	if eff, _ := strconv.ParseUint(w["CapEff"], 16, 64); eff != uint64(1)<<12 || w["NoNewPrivs"] != "1" || strings.TrimSpace(w["Groups"]) != "" {
 		t.Errorf("worker CapEff %s, NoNewPrivs %s, Groups %q: want NET_ADMIN only, no new privileges, no groups", w["CapEff"], w["NoNewPrivs"], w["Groups"])
 	}
-	// Another user's /proc/<pid>/ns can't be read without SYS_PTRACE: the
-	// worker's own namespaces show instead as its TUN among the
-	// container's links and a single NSpid (no PID namespace of its own).
+	// The agent's /proc/<pid>/ns links don't read from an exec'd shell in
+	// this container (it has no SYS_PTRACE): the worker's namespaces show
+	// instead as its TUN among the container's links and a single NSpid
+	// (no PID namespace of its own).
 	if nspid := strings.Fields(w["NSpid"]); len(nspid) != 1 {
 		t.Errorf("worker NSpid %q: a PID namespace of its own", w["NSpid"])
 	}
 	links := server.MustExec(t, "ip", "-o", "link", "show")
 	if !strings.Contains(links, ": thinkpol0:") || strings.Contains(links, "tp-space") {
 		t.Errorf("want the worker's TUN in the container's namespace and no veth:\n%s", links)
-	}
-	supervisorPID := strings.TrimSpace(server.MustExec(t, "pgrep", "-f", "^thinkpol up"))
-	for _, ns := range []string{"net", "mnt", "pid", "user"} {
-		if got, want := server.MustExec(t, "readlink", "/proc/"+supervisorPID+"/ns/"+ns), server.MustExec(t, "readlink", "/proc/1/ns/"+ns); got != want {
-			t.Errorf("the supervisor's %s namespace %s isn't the container's %s", ns, got, want)
-		}
 	}
 	server.MustExec(t, "nft", "list", "chain", "inet", "thinkpol-supervisor", "worker_out")
 }
