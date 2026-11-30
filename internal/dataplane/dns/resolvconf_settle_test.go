@@ -435,8 +435,8 @@ func TestResolvConfProblemReportsAWriteThatDoesNotSettle(t *testing.T) {
 		step := time.Now()
 		overwriteInPlace(t, path, fmt.Sprintf("nameserver 192.0.2.%d\n", 10+i))
 		seenSettling(t, r, path, step)
-		if p := r.Problem(); !Unprotected(p) {
-			t.Errorf("problem %v while the write goes on (file %d), want unprotected", p, i+1)
+		if p := r.Problem(); !slices.Equal(Causes(p), []string{"another program's " + path + " is taken back once its write settles"}) {
+			t.Errorf("problem %v while the write goes on (file %d), want unprotected by another program's file", p, i+1)
 		}
 	}
 	step := time.Now()
@@ -1276,7 +1276,7 @@ func TestResolvConfADeferredUpdateThatFailsShowsInProblem(t *testing.T) {
 	for {
 		p := r.Problem()
 		logged := strings.Contains(log.String(), "taking back resolv.conf failed")
-		if Unprotected(p) && strings.Contains(p.Error(), "rewriting") && logged {
+		if slices.Contains(Causes(p), "rewriting "+path+" failed") && logged {
 			return
 		}
 		if time.Now().After(deadline) {

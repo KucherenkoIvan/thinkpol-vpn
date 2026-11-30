@@ -30,6 +30,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
@@ -334,6 +335,15 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	s.node.mu.Unlock()
 	if _, err := c.Connect(ctx); !errors.Is(err, ErrServerMode) {
 		t.Fatalf("got %v, want ErrServerMode", err)
+	}
+	// Connected with DNS not protected: the causes after the message, the
+	// failure's own detail nowhere.
+	s.node.mu.Lock()
+	s.node.connectErr = fmt.Errorf("%w: %w", agent.ErrDNSUnprotected, dns.PointingFailed(errors.New("detail 192.0.2.1 for the log only")))
+	s.node.mu.Unlock()
+	_, err = c.Connect(ctx)
+	if want := refusalMsg(ErrDNSUnprotected, "") + " (pointing the system's DNS at the node failed)"; !errors.Is(err, ErrDNSUnprotected) || err.Error() != want {
+		t.Fatalf("got %v, want ErrDNSUnprotected saying %q", err, want)
 	}
 
 	// A toggle kept while the kill switch isn't enforced is refused with

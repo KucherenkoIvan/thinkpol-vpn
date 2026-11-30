@@ -935,13 +935,15 @@ func (r *resolvConf) Problem() error {
 	defer r.mu.Unlock()
 	var errs []error
 	if r.err != nil {
-		errs = append(errs, fmt.Errorf("%w: rewriting %s: %v", ErrUnprotected, r.path, r.err))
+		errs = append(errs, unprotected("rewriting "+r.path+" failed", fmt.Errorf("rewriting %s: %w", r.path, r.err)))
 	}
 	switch {
 	case r.foreign != nil:
-		errs = append(errs, fmt.Errorf("%w: another program's file has been at %s for %v; taken back once its write settles", ErrUnprotected, r.path, time.Since(r.foreign.began).Round(time.Millisecond)))
+		errs = append(errs, unprotected("another program's "+r.path+" is taken back once its write settles",
+			fmt.Errorf("another program's file has been at %s for %v", r.path, time.Since(r.foreign.began).Round(time.Millisecond))))
 	case time.Now().Before(r.heldUntil):
-		errs = append(errs, fmt.Errorf("%w: another program wrote %s %v ago; taken back, it may write it again", ErrUnprotected, r.path, (r.timing.hold-time.Until(r.heldUntil)).Round(time.Millisecond)))
+		errs = append(errs, unprotected("another program wrote "+r.path+" moments ago; taken back, it may write it again",
+			fmt.Errorf("another program wrote %s %v ago", r.path, (r.timing.hold-time.Until(r.heldUntil)).Round(time.Millisecond))))
 	}
 	if err := staleUpstreams(r.untold || r.owed); err != nil {
 		errs = append(errs, err)

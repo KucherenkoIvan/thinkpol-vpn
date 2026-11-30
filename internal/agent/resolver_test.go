@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -460,14 +461,24 @@ func TestUnprotectedDNSIsReportedAndRetried(t *testing.T) {
 	if !errors.Is(err, ErrDNSUnprotected) {
 		t.Fatalf("Connect: %v, want ErrDNSUnprotected", err)
 	}
+	pointing := []string{"pointing the system's DNS at the node failed"}
+	if got := dns.Causes(err); !slices.Equal(got, pointing) {
+		t.Errorf("Connect's causes %q, want %q", got, pointing)
+	}
 	st := b.connection(t, Connected)
 	if !st.DNSUnprotected || !slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
 		t.Errorf("status %+v, health %+v", st, st.Health())
+	}
+	if !slices.Equal(st.DNSCauses, pointing) {
+		t.Errorf("status causes %q, want %q", st.DNSCauses, pointing)
 	}
 	b.events.are(t, Event{EventConnected, 1}, Event{EventDNSUnprotected, 1})
 	// The retry points it.
 	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
 	eventually(t, func() bool { return !b.node.Status().DNSUnprotected })
+	if st := b.node.Status(); st.DNSCauses != nil {
+		t.Errorf("causes once protected: %q", st.DNSCauses)
+	}
 	if err := b.node.Connect(context.Background()); err != nil {
 		t.Errorf("Connect once protected: %v", err)
 	}
@@ -482,6 +493,46 @@ func TestUnprotectedDNSIsReportedAndRetried(t *testing.T) {
 	}
 	b.maps <- s.build(t, 2)
 	b.events.are(t, Event{EventConnected, 1}, Event{EventDNSUnprotected, 1}, Event{EventDNSUnprotected, 2})
+}
+
+// A failed set that hands back a typed nil (a nil pointer inside a
+// non-nil dns.System) is no configuration: the status, Connect and the
+// retry never call it.
+func TestAFailedSetsTypedNilSystemIsNeverCalled(t *testing.T) {
+	s := newTestSpace(t)
+	_, reg := memoryRegistry(t)
+	startNode(t, reg, s.a, s.verified(t, 1))
+	sys := &fakeSystem{}
+	var failed atomic.Bool
+	b := startDevice(t, s, reg, false, deviceOpt{
+		prepare: func(c *Config, p *Platform) {
+			c.DNS = true
+			p.SetSystemDNS = func(c dns.SystemConfig) (dns.System, error) {
+				if failed.CompareAndSwap(false, true) {
+					var none *fakeSystem
+					return none, errors.New("dns: no primary network service")
+				}
+				return sys.Set(c)
+			}
+			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
+		},
+		tuning: func(t *tuning) { t.dnsPort = 5353 },
+	})
+	err := b.node.Connect(context.Background())
+	if !errors.Is(err, ErrDNSUnprotected) {
+		t.Fatalf("Connect: %v, want ErrDNSUnprotected", err)
+	}
+	pointing := []string{"pointing the system's DNS at the node failed"}
+	if got := dns.Causes(err); !slices.Equal(got, pointing) {
+		t.Errorf("Connect's causes %q, want %q", got, pointing)
+	}
+	st := b.connection(t, Connected)
+	if !st.DNSUnprotected || !slices.Equal(st.DNSCauses, pointing) {
+		t.Errorf("status unprotected %v, causes %q, want %q", st.DNSUnprotected, st.DNSCauses, pointing)
+	}
+	// The retry sets it afresh.
+	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
+	eventually(t, func() bool { return !b.node.Status().DNSUnprotected })
 }
 
 // A device that couldn't read the system's resolvers before pointing the
@@ -580,6 +631,9 @@ func TestAnUntaggedProblemIsUnprotected(t *testing.T) {
 	}
 	if st := b.node.Status(); !st.DNSUnprotected || st.DNSUpstreamsStale || !slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
 		t.Errorf("status %+v, health %+v", st, st.Health())
+	}
+	if st := b.node.Status(); !slices.Equal(st.DNSCauses, []string{dns.CauseUnnamed}) {
+		t.Errorf("an untagged problem's causes: %q", st.DNSCauses)
 	}
 }
 
@@ -1030,5 +1084,26 @@ func TestTheOSNamingNoServerIsNoUpstream(t *testing.T) {
 	sys.mu.Unlock()
 	if st := b.node.Status(); st.DNSNoUpstream {
 		t.Errorf("the OS names one again: health %+v", st.Health())
+	}
+}
+
+// While an Update of the OS configuration fails, what the configuration
+// itself says still reaches the status beside the failure: an Update may
+// fail in part, and the causes it found stay true.
+func TestAFailedUpdateKeepsTheSystemsOwnCauses(t *testing.T) {
+	sys := &fakeSystem{problem: errors.Join(
+		fmt.Errorf("%w: another resolver", dns.ErrUnprotected),
+		fmt.Errorf("%w: the last read failed", dns.ErrUpstreamsStale),
+	)}
+	g := &dnsGuard{}
+	// What pointSystem keeps when sys.Update fails.
+	g.set(true, sys, errors.New("scutil: no answer"))
+	p := g.problem()
+	want := []string{"pointing the system's DNS at the node failed", dns.CauseUnnamed}
+	if got := dns.Causes(p); !slices.Equal(got, want) {
+		t.Errorf("causes %q, want %q", got, want)
+	}
+	if !errors.Is(p, dns.ErrUpstreamsStale) {
+		t.Errorf("the system's stale upstreams are lost: %v", p)
 	}
 }

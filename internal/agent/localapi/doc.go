@@ -351,7 +351,11 @@
 // vocabularies: refusals are [Error] values (go-kernel ddd.DomainError
 // values that grpckit's interceptor sends by their code), and a failed
 // Connect names only its step (`start_failed:<step>`), the detail going to
-// the node's log. A worker's last exit is shown as the supervisor recorded
+// the node's log. One refusal carries text the OS supplied: Connect's
+// `dns_not_protected:<causes>` (and the status's `health.dns_causes`)
+// names the services or links and the match domains the OS's resolver
+// configuration holds, as the OS names them, never a server's address;
+// the group's members see it, as they see the status. A worker's last exit is shown as the supervisor recorded
 // it, sanitized. Strings that come from the map or a transport are
 // sanitized before they leave ([agent.Sanitize]), and clients sanitize
 // every string they receive before showing it ([Client]): worker output
