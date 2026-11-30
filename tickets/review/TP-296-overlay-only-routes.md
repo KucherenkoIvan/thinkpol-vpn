@@ -8,7 +8,7 @@ repo: thinkpol-vpn
 size: M
 needs_human: macos
 depends_on: []
-refs: [R2, RR22, docs/design/routing.md#route-table, docs/design/configuration.md#node-level]
+refs: [R2, RR22, RR68, docs/design/routing.md#overlay-only-routes, docs/design/configuration.md#node-level]
 owner: "agent-tp-296"
 branch: "tp-296-overlay-routes"
 ---
@@ -29,15 +29,15 @@ A device can join a space for overlay traffic only, reaching other nodes at thei
 - Per-space routes settings on a node serving several spaces.
 
 ## Acceptance
-- [ ] `routes` in node.json, `-routes`, `THINKPOL_ROUTES`: `"all"` and `"overlay"` accepted, anything else refused (exit 78), and `"overlay"` refused on a server (exit 78); tests
-- [ ] macOS overlay-only layout: unit tests on the darwin layout with a fake routing table holding another VPN's 0/1 + 128/1 and its /16: they stay untouched and ahead, the overlay network goes into the TUN with its reject route behind, nothing else of ours is laid
-- [ ] Linux overlay-only layout: unit tests (rule 5299 and the overlay routes only, no rule 5301) and a lab test: a container node in overlay mode with a stand-in "other VPN" route that keeps carrying non-overlay traffic while the overlay ping works
-- [ ] status says the map's rules don't apply in overlay mode; the log says so once at start
-- [ ] kill switch: turning it on is refused in overlay mode with a clear message; a stored "on" is reported, not applied; tests
-- [ ] the IPv6 guard isn't loaded in overlay mode, and a crashed run's guard is removed; tests
-- [ ] health (`route_table_not_enforced`, `overlay_routes_ahead`, `policy_rules_ahead`) and DNS checked for overlay mode, decisions in Notes
-- [ ] docs: configuration.md, api-overview(-reference).md, routetable doc.go, the firewall doc, a RESIDUAL-RISKS row
-- [ ] `make lint`, `make test`, and the routetable/dataplane lab tests pass
+- [x] `routes` in node.json, `-routes`, `THINKPOL_ROUTES`: `"all"` and `"overlay"` accepted, anything else refused (exit 78), and `"overlay"` refused on a server (exit 78); tests
+- [x] macOS overlay-only layout: unit tests on the darwin layout with a fake routing table holding another VPN's 0/1 + 128/1 and its /16: they stay untouched and ahead, the overlay network goes into the TUN with its reject route behind, nothing else of ours is laid
+- [x] Linux overlay-only layout: unit tests (rule 5299 and the overlay routes only, no rule 5301) and a lab test: a container node in overlay mode with a stand-in "other VPN" route that keeps carrying non-overlay traffic while the overlay ping works
+- [x] status says the map's rules don't apply in overlay mode; the log says so once at start
+- [x] kill switch: turning it on is refused in overlay mode with a clear message; a stored "on" is reported, not applied; tests
+- [x] the IPv6 guard isn't loaded in overlay mode, and a crashed run's guard is removed; tests
+- [x] health (`route_table_not_enforced`, `overlay_routes_ahead`, `policy_rules_ahead`) and DNS checked for overlay mode, decisions in Notes
+- [x] docs: configuration.md, api-overview(-reference).md, routetable doc.go, the firewall doc, a RESIDUAL-RISKS row
+- [x] `make lint`, `make test`, and the routetable/dataplane lab tests pass
 - [ ] device: on a Mac with another mesh VPN's exit node on, an overlay ping to another node works and the other VPN's exit still carries internet traffic (recorded at the owner's mesh setup)
 
 ## Notes
@@ -66,3 +66,9 @@ A device can join a space for overlay traffic only, reaching other nodes at thei
 ## Log
 - 2026-12-01 created in backlog (owner's request: overlay-only routing beside another VPN)
 - 2026-12-01 backlog → in-progress — owner: agent-tp-296, branch: tp-296-overlay-routes
+- 2026-12-01 implemented on tp-296-overlay-routes: node setting routes (all | overlay); routetable Want.OverlayOnly (Linux OverlayRouting: rules 5298 + 5299 and the overlay's routes; macOS: the overlay's rejects and shadows inside the overlay); the guard removed and not watched again; the kill switch refused/never applied; Transports(false) and no upstream Control; Status.routes; docs and RR68
+- 2026-12-01 tests: routetable overlayonly_test.go (another VPN's 0/1, 128/1, ::/1, 8000::/1 and /16 left alone and ahead on the darwin layout; shadows inside the overlay; Linux layout; ahead counting; Equal; guard removal, its retry and no re-watch; unsupported guard), agent overlayroutes_test.go (a device in overlay mode end to end on fakes; kill switch refusal and report; preset health; upstream Control), settings/config/up/localapi/render tests, lab TestOverlayRoutesLeaveTheRestToAnotherVPN (a dummy link with both families' split defaults stands in for the other VPN)
+- 2026-12-01 mutations, each killed: m1 the full split layout in overlay mode; m2 foreign routes outside the overlay shadowed; m2b on-link subnets outside shadowed; m3 no overlay rejects; m4 Linux full policy routing in overlay mode; m4b rule 5301 added to OverlayRouting; m5 Equal ignores the mode; m6 laid keeps Direct/Bypass/Upstreams; m7 the guard applied in overlay mode; m8 the removal repeated; m9 an unsupported guard's removal a failure; m10 a failed removal not reported; m11 (Linux) ahead counted against 5301; m12 the removed guard watched again; a1 the kill switch active in overlay mode; a2 SetKillSwitch(on) not refused; a3 a stored on reads enforced; a4 notApplied ignores overlay; a5 Wants not overlay-only; a6 links marked; a7 no start log; a8/a8b/a8c preset problems raised; a9 status routes unset; a10 upstreams bound; c1 a server accepts overlay; c2 the node file's routes unchecked; c3 not taken; c4 a bad value accepted; l1 the refusal not mapped; l2 the kill switch text; l3 the routes line; l4 routes not in the proto; lab: the Linux dispatch removed (TestOverlayRoutesLeaveTheRestToAnotherVPN fails: no neighbor up)
+- 2026-12-01 checks on 1cf0b386: make lint (Mac) exit 0; go test of the touched packages (Mac) exit 0; GOOS=linux go vet ./... exit 0; make test (Linux, a lab run's host) passed, no FAIL; make lab-gotest PKG=./lab RUN=TestOverlayRoutesLeaveTheRestToAnotherVPN|TestRouteTableSendsOnlyDirectAroundTheTunnel|TestNoIPv6LeavesAroundTheTunnel|TestKillSwitchUnderSystemd|TestDiagShowsWhatTheHostHolds ok (the systemd kill switch test passed in 0 s, likely a long-stream skip); PKG=./internal/dataplane/routetable/... 60 passed; PKG=./internal/agent/... 7 packages ok
+- 2026-12-01 not verified: the macOS behaviour on a device (the device box; checklist in Notes); the routes' effect on the direct DNS upstreams with another VPN's resolver on a Mac
+- 2026-12-01 in-progress → review
