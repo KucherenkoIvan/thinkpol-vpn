@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -121,21 +122,56 @@ func (f *Folder) Logf(format string, a ...any) {
 	}
 }
 
-// Ask prints question after the time and reads a line of answer; both go
-// into the transcript and notes.md.
+// Ask prints question after the time and reads a line of answer, the
+// owner's note: both go into the transcript and notes.md. A prompt for a
+// fixed word is Choose's.
 func (f *Folder) Ask(in *bufio.Reader, question string) (string, error) {
-	f.mu.Lock()
-	_, _ = fmt.Fprintf(f.out, "%s %s ", time.Now().Format("15:04:05"), question)
-	f.mu.Unlock()
-	answer, err := in.ReadString('\n')
-	answer = strings.TrimSpace(answer)
-	f.Logf("asked: %s answered: %q", question, answer)
-	note := fmt.Sprintf("- %s %s: %q\n", time.Now().UTC().Format(time.RFC3339), question, answer)
-	f.counted("notes.md", f.appendFile("notes.md", []byte(note)))
+	answer, err := f.read(in, question)
+	f.record(question, strconv.Quote(answer))
 	if err != nil && answer == "" {
 		return "", err
 	}
 	return answer, nil
+}
+
+// Choose prints question after the time and reads a line: word when that
+// is what was typed, "enter" for an empty line, "not <word>" for anything
+// else, and "end of input" when the input ended with nothing typed (with
+// the error). Only that goes into the transcript and notes.md, never what
+// was typed: at a prompt for a word, the owner may type a password early.
+func (f *Folder) Choose(in *bufio.Reader, question, word string) (string, error) {
+	answer, err := f.read(in, question)
+	choice := "not " + word
+	switch {
+	case answer == word:
+		choice = word
+	case answer == "" && err != nil:
+		choice = "end of input"
+	case answer == "":
+		choice = "enter"
+	}
+	f.record(question, choice)
+	if choice == "end of input" {
+		return choice, err
+	}
+	return choice, nil
+}
+
+// read prints question after the time and reads a line of answer.
+func (f *Folder) read(in *bufio.Reader, question string) (string, error) {
+	f.mu.Lock()
+	_, _ = fmt.Fprintf(f.out, "%s %s ", time.Now().Format("15:04:05"), question)
+	f.mu.Unlock()
+	answer, err := in.ReadString('\n')
+	return strings.TrimSpace(answer), err
+}
+
+// record writes question and what answered it into the transcript and
+// notes.md.
+func (f *Folder) record(question, answered string) {
+	f.Logf("asked: %s answered: %s", question, answered)
+	note := fmt.Sprintf("- %s %s: %s\n", time.Now().UTC().Format(time.RFC3339), question, answered)
+	f.counted("notes.md", f.appendFile("notes.md", []byte(note)))
 }
 
 // WriteFile writes rel (its directories made), which must not exist. A

@@ -124,7 +124,7 @@ func TestAWholeRunRecordsItsEvidenceAndRestoresClean(t *testing.T) {
 			plan.Read("ip", "-o", "link", "show"),
 		}}}}
 	got := runAsRoot(t, p, iface)
-	if got.err != nil || got.record.SelfTest != "ok" || got.record.Steps != 1 {
+	if got.err != nil || got.record.SelfTest != "ok" || !got.record.Steps.asPlanned() || got.record.Steps.Changed != 1 {
 		t.Fatalf("run: %v %+v\n%s", got.err, got.record, got.term)
 	}
 	var st struct {
@@ -147,7 +147,8 @@ func TestAWholeRunRecordsItsEvidenceAndRestoresClean(t *testing.T) {
 	if m, _ := filepath.Glob(filepath.Join(got.path, "journal", "journal-*.jsonl")); len(m) != 1 {
 		t.Errorf("journal copies %v", m)
 	}
-	if !strings.Contains(got.term, "devicetest TP-900 recorded: 1 of 1 steps, selftest ok, restore CLEAN") {
+	if !regexp.MustCompile(`devicetest TP-900 recorded: 1 of 1 steps ran: 1 changed, 0 read only, 0 refused or failed; selftest ok; ` +
+		`restore CLEAN \(\d+ undone\)`).MatchString(got.term) {
 		t.Errorf("the last line:\n%s", got.term)
 	}
 }
@@ -164,7 +165,7 @@ func TestAnAskWaitsForTheOwnerAndKeepsTheNote(t *testing.T) {
 			plan.Read("ip", "route", "show"),
 		}}}}
 	got := runAsRootTyping(t, p, iface, "yes\nwifi off at 10:02, a second try\n")
-	if got.err != nil || got.record.Steps != 1 {
+	if got.err != nil || !got.record.Steps.asPlanned() || got.record.Steps.ReadOnly != 1 {
 		t.Fatalf("run: %v %+v\n%s", got.err, got.record, got.term)
 	}
 	if !regexp.MustCompile(`(?m)^\d\d:\d\d:\d\d Turn Wi-Fi off\. Then type your note, if any, and press Enter \(budget: \dm\d+s left\): `).MatchString(got.term) {
@@ -205,7 +206,7 @@ func TestAnAskAfterTheHelperDiedSaysTheCaptureStopped(t *testing.T) {
 		// The launch script execs the helper: its pid is the helper's.
 		return &typing{lines: []string{"yes\n", "connected\n", "a name\n"}, before: map[int]func(){1: func() { _ = r.c.cmd.Process.Kill() }}}
 	})
-	if got.record.SelfTest != "ok" || got.record.Steps != 2 || got.record.Restore == nil || !strings.HasPrefix(got.record.Restore.By, "the dead-man") {
+	if got.record.SelfTest != "ok" || got.record.Steps.Ran != 2 || got.record.Restore == nil || !strings.HasPrefix(got.record.Restore.By, "the dead-man") {
 		t.Fatalf("run: %v %+v\n%s", got.err, got.record, got.term)
 	}
 	stopped := `THE CAPTURE STOPPED at \d\d:\d\d:\d\d: the helper doesn't answer \(the helper: [^)]+\): its dead-man restores the run; what you do now isn't recorded`
@@ -256,7 +257,7 @@ func TestABrokenCaptureStopsTheRunWithin10s(t *testing.T) {
 
 func assertStoppedBySelfTest(t *testing.T, got labRun, why string, tries int) {
 	t.Helper()
-	if got.err == nil || got.record.SelfTest == "ok" || !strings.Contains(got.record.SelfTest, why) || got.record.Steps != 0 {
+	if got.err == nil || got.record.SelfTest == "ok" || !strings.Contains(got.record.SelfTest, why) || got.record.Steps.Ran != 0 {
 		t.Fatalf("run: %v %+v\n%s", got.err, got.record, got.term)
 	}
 	b, _ := os.ReadFile(filepath.Join(got.path, "selftest", "selftest.json"))

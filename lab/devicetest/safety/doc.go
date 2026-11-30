@@ -54,8 +54,9 @@
 //     in a process group of its own (every command the core runs is). Only
 //     three of those change pf: the load of the run's skip, whose outcome
 //     isn't journaled yet, which the undo then never takes for gone (LEFT,
-//     closed by a reboot); a load of /etc/pf.conf, the undo's own, the
-//     same load the dead-man's undo makes while the skip is still there;
+//     closed by a reboot); a load of pf.conf's checked text, the undo's
+//     own, the same load the dead-man's undo makes while the skip is
+//     still there;
 //     or the restore's `pfctl -e`, which turns pf on only when the
 //     baseline had it on, what the dead-man's own restore puts back too.
 //     So no orphan turns into a false CLEAN. Its budget
@@ -162,11 +163,29 @@
 // that tcpdump is gone, says LEFT, and the reboot that ends it closes the
 // run (RESET-BY-REBOOT). And, on macOS, `set skip on <name>` loaded before
 // the stock rules, refused unless the rules loaded now are the baseline's,
-// they are among what /etc/pf.conf loads (`pfctl -n -v -f`, over a
-// baseline listing of at least one rule; a pf.conf edited and not loaded
-// yet leaves rules the baseline didn't have, LEFT, never a false CLEAN),
-// and nothing is skipped already; what its load left in pf's main rules,
-// nat rules and skipped interfaces is journaled. The kernel takes a name
+// they are among what /etc/pf.conf loads into the main ruleset, each as
+// often (`pfctl -n -v -f -` fed pf.conf's text, read once; pfctl prints a
+// wildcard anchor without the name the kernel lists, so the names come
+// back from that text, and only a pf.conf the core reads for sure is
+// taken: wildcard anchor calls with nothing after the name, `load anchor`
+// lines and comments, no backslash anywhere (pfctl joins lines at one,
+// comments included), no open quote; a macro, an include, a rule, an
+// option, an anchor with options, a binat anchor or an inline anchor
+// refuses. pfctl prints the main ruleset first, kind by kind (scrub, nat,
+// rdr, filter, dummynet), each in the text's order, then the rules of the
+// files `load anchor` reads: the first printed lines, one per call, must
+// be those calls' nameless lines, kind for kind, or it refuses, and every
+// line after them is a loaded file's and matches no main rule, so another
+// app's anchor, or a rule like one of a loaded file's, in the main
+// ruleset is refused; over a baseline listing of at least one rule; a
+// pf.conf edited and not loaded yet leaves rules the baseline didn't
+// have, LEFT, never a false CLEAN),
+// and nothing is skipped already. The load is the skip followed by
+// exactly the text the precondition checked, on pfctl's stdin; that text
+// and what the load left in pf's main rules, nat rules and skipped
+// interfaces are journaled, and every load the undo makes is that
+// journaled text again, never the file as it is by then (a journal
+// without it is LEFT, nothing loaded). The kernel takes a name
 // ending in a letter as a prefix of names with a number after it (`lo`
 // skips lo0), so its undo goes by the skipped interfaces against the
 // baseline, never by the name. In the run's boot: a load whose outcome
@@ -175,7 +194,7 @@
 // another app's (the LEFT names why, when the load itself failed); a skip
 // pf listed after the load and no longer lists leaves nothing to do
 // (another app's load took it: in the run's boot, no reboot came
-// between). Otherwise it loads /etc/pf.conf once, and a second time only
+// between). Otherwise it loads the checked text once, and a second time only
 // when the skip alone still differs from the baseline, is still the run's
 // and no other skip is listed beside it, deciding on the read after the
 // last load (REBOOT while pf lists the run's skip; LEFT for skips another
@@ -185,14 +204,14 @@
 // app's ruleset loaded since (a kill switch, with skips of its own) is
 // never wiped, and the undo fails LEFT instead. A skip pf never listed,
 // even right after the load (a Mac whose `pfctl -s Interfaces -v` marks
-// nothing), can't be shown gone: it loads /etc/pf.conf once and fails
+// nothing), can't be shown gone: it loads the checked text once and fails
 // LEFT, and the reboot that clears it closes the run. In a later boot it
 // loads nothing and fails unless the skipped interfaces are the
 // baseline's. A read of pf before any load that fails names each surface
 // and loads nothing. What it can't tell from its own load (pf keeps no
 // owner for a ruleset or a skip): another app's that left exactly the
 // same rules, nat and skips, or one landing between the undo's check and
-// its reload, is replaced by /etc/pf.conf's, and the comparison can say
+// its reload, is replaced by pf.conf's, and the comparison can say
 // CLEAN without it; another app's skip on the run's interface, with rules
 // or nat of its own, loaded after the undo's load, reads as the run's
 // skip surviving, REBOOT, and if the restore after the reboot still lists
@@ -205,7 +224,7 @@
 // and "the skip is gone". A ruleset another app loaded before the run
 // that is the stock rules plus a skip of its own passes the precondition,
 // so the run's own load goes over it; one loaded after the run's looks
-// like the run's, so the undo loads /etc/pf.conf once over it. The
+// like the run's, so the undo loads pf.conf's text once over it. The
 // comparison shows neither loss; on such a Mac every pf-skip run ends
 // LEFT, never CLEAN, and a later boot closes it RESET-BY-REBOOT (its
 // skips always look like the baseline's).

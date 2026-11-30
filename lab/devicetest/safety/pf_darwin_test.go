@@ -17,8 +17,8 @@ import (
 // stdin applies its `set skip on X` lines as the kernel does (a name
 // ending in a letter is a prefix of names with a number after it, so `lo`
 // skips lo0) and its other lines as the main rules; /etc/pf.conf's text
-// (what the core appends) loads the stock rules. Loading /etc/pf.conf puts
-// back its state, nothing skipped (unless sticky: a skip no reload
+// (what the core appends) loads the stock rules. The undo's load of that
+// text alone (reloadCall) puts back its state, nothing skipped (unless sticky: a skip no reload
 // clears), no nat rules. unlisted: `-s Interfaces -v` lists bare names,
 // skipped or not, as a Mac did in the 2026-10-24 device run. calls
 // records what ran.
@@ -33,16 +33,35 @@ type fakePf struct {
 	airdrop  string
 	debug    string
 	enabled  bool
-	// reloadRules, when set, is what loading /etc/pf.conf loads: a
-	// pf.conf changed after it was last loaded.
+	// reloadRules, when set, is what the undo's load of pf.conf's text
+	// loads: a pf.conf changed before the run and not loaded since.
 	reloadRules string
-	conf        string
-	calls       []string
+	// conf is pf.conf's text (readPfConf's, in the core's tests), and
+	// parsed what `pfctl -n -v` prints for it: given any other text, it
+	// fails.
+	conf   string
+	parsed string
+	calls  []string
 }
 
+// The core's tests read the stock pf.conf recorded on a Mac, never the
+// host's.
+func init() {
+	readPfConf = func() ([]byte, error) { return os.ReadFile(stockConfFile) }
+}
+
+const (
+	stockConfFile  = "testdata/stock/pf.conf"
+	stockParseFile = "testdata/stock/parse.out"
+	stockRulesFile = "testdata/stock/rules.out"
+	stockNatFile   = "testdata/stock/nat.out"
+)
+
 func newFakePf() *fakePf {
-	conf, _ := os.ReadFile(pfConfPath)
-	return &fakePf{ifaces: []string{"en0", "lo0", "utun3"}, rules: pfMainStock, debug: "Urgent", enabled: true, conf: string(conf)}
+	conf, _ := os.ReadFile(stockConfFile)
+	parsed, _ := os.ReadFile(stockParseFile)
+	return &fakePf{ifaces: []string{"en0", "lo0", "utun3"}, rules: pfMainStock, debug: "Urgent", enabled: true,
+		conf: string(conf), parsed: string(parsed)}
 }
 
 // skipped are the interfaces `set skip on name` flags, as the kernel
@@ -83,6 +102,9 @@ func (f *fakePf) run(_ context.Context, argv []string, stdin []byte) output {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	args := strings.Join(argv[1:], " ")
+	if f.isReload(argv, stdin) {
+		args = reloadCall
+	}
 	f.calls = append(f.calls, args)
 	ok := func(s string) output { return output{Stdout: []byte(s)} }
 	switch args {
@@ -113,12 +135,12 @@ func (f *fakePf) run(_ context.Context, argv []string, stdin []byte) output {
 		return ok(f.airdrop)
 	case "-a " + firewall.GuardAnchor + " -s rules":
 		return output{Code: 1, Stderr: []byte("pfctl: DIOCGETRULES: Invalid argument\n")}
-	case "-n -v -f " + pfConfPath:
-		return ok(pfMainStock)
-	case "-f -":
-		f.load(string(stdin))
-		return ok("")
-	case "-f " + pfConfPath:
+	case "-n -v -f -":
+		if string(stdin) != f.conf {
+			return output{Code: 1, Stderr: []byte("pfctl: Syntax error in config file: pf rules not loaded\n")}
+		}
+		return ok(f.parsed)
+	case reloadCall:
 		if !f.sticky {
 			f.skip = nil
 		}
@@ -127,11 +149,24 @@ func (f *fakePf) run(_ context.Context, argv []string, stdin []byte) output {
 			f.rules = f.reloadRules
 		}
 		return ok("")
+	case "-f -":
+		f.load(string(stdin))
+		return ok("")
 	case "-e":
 		f.enabled = true
 		return ok("pf enabled\n")
 	}
 	return ok("") // the Application Firewall anchor, dummynet, references, anchors, scutil --dns
+}
+
+// reloadCall is how calls records the undo's load of pf.conf's checked
+// text: `pfctl -f -` fed exactly conf, nothing before it.
+const reloadCall = "-f - (pf.conf's checked text)"
+
+// isReload says argv and stdin are the undo's load of pf.conf's text
+// (conf), not the run's load of the skip before it or another app's.
+func (f *fakePf) isReload(argv []string, stdin []byte) bool {
+	return strings.Join(argv[1:], " ") == "-f -" && f.conf != "" && string(stdin) == f.conf
 }
 
 func (f *fakePf) ran(args string) bool {
@@ -191,7 +226,7 @@ func journalSkipLoaded(t *testing.T, j *journal, base *snapshot) {
 	a := &pfSkipAction{Iface: "lo"}
 	seq, err := j.intent(a, mustJSON(a))
 	if err == nil {
-		loaded := pfSkipAction{Iface: "lo", Loaded: true, Rules: base.Lines["pf-rules"], Nat: base.Lines["pf-nat"], Skips: []string{"lo0"}}
+		loaded := pfSkipAction{Iface: "lo", Conf: []byte(readStock(t, stockConfFile)), Loaded: true, Rules: base.Lines["pf-rules"], Nat: base.Lines["pf-nat"], Skips: []string{"lo0"}}
 		err = j.mark(seq, stateApplied, mustJSON(loaded), nil)
 	}
 	if err != nil {
@@ -218,7 +253,7 @@ func TestAPfSkipUndoSaysWhatItDid(t *testing.T) {
 			pf.skip = pf.skipped("lo")
 		}
 		res := (&engine{h: h, j: j, armed: refuseChanges}).restore(t.Context(), "test")
-		if res.Verdict != Clean || len(res.Undone) != 1 || !strings.Contains(res.Undone[0], tc.says) || pf.ran("-f "+pfConfPath) != tc.skipped {
+		if res.Verdict != Clean || len(res.Undone) != 1 || !strings.Contains(res.Undone[0], tc.says) || pf.ran(reloadCall) != tc.skipped {
 			t.Errorf("%s: %+v (%v)", tc.name, res, pf.calls)
 		}
 	}
@@ -293,8 +328,8 @@ func TestAPfSkipRunIsLeftInItsOwnBootAndResetByALaterOne(t *testing.T) {
 			if err != nil || res.Verdict != tc.want {
 				t.Fatalf("restore: %+v %v", res, err)
 			}
-			if pf.ran("-f "+pfConfPath) != tc.loaded || (f.pointer(leftFile) == "") != (tc.want == ResetByReboot) {
-				t.Errorf("pf.conf loaded %v, left %q: %v", pf.ran("-f "+pfConfPath), f.pointer(leftFile), pf.calls)
+			if pf.ran(reloadCall) != tc.loaded || (f.pointer(leftFile) == "") != (tc.want == ResetByReboot) {
+				t.Errorf("pf.conf loaded %v, left %q: %v", pf.ran(reloadCall), f.pointer(leftFile), pf.calls)
 			}
 			if tc.want == Left && tc.boot == "" &&
 				(len(res.Left) != 1 || res.Left[0].Surface != "pf-anchor-200.AirDrop" || !strings.Contains(res.Left[0].Next, "reboot")) {
@@ -339,7 +374,7 @@ func TestThePfSkipUndoNeverWipesAnotherAppsRuleset(t *testing.T) {
 	pf.run(t.Context(), []string{pfctlPath, "-f", "-"}, []byte("set skip on lo0\nblock drop out all\npass out quick on utun3 all\n"))
 	pf.calls = nil
 	res := e.restore(t.Context(), "test")
-	if res.Verdict != Left || pf.ran("-f "+pfConfPath) || !strings.Contains(strings.Join(res.Failed, " "), "another ruleset was loaded since") {
+	if res.Verdict != Left || pf.ran(reloadCall) || !strings.Contains(strings.Join(res.Failed, " "), "another ruleset was loaded since") {
 		t.Errorf("restore: %+v (%v)", res, pf.calls)
 	}
 	if !strings.Contains(pf.rules, "pass out quick on utun3 all") {
@@ -414,7 +449,7 @@ func TestASkipGoneButRulesDifferAfterTheLoadsIsLeft(t *testing.T) {
 	res := e.restore(t.Context(), "test")
 	failed := strings.Join(res.Failed, " ")
 	if res.Verdict != Left || len(pf.skip) != 0 ||
-		!strings.Contains(failed, "the skip is gone, but [pf-rules] differ from the baseline after loading /etc/pf.conf once (ok)") ||
+		!strings.Contains(failed, "the skip is gone, but [pf-rules] differ from the baseline after loading /etc/pf.conf as checked once (ok)") ||
 		!strings.Contains(failed, nextPfReload) {
 		t.Errorf("%+v", res)
 	}
@@ -445,7 +480,7 @@ func TestThePfSkipUndoNeverWipesAnotherAppsSkip(t *testing.T) {
 	pf.run(t.Context(), []string{pfctlPath, "-f", "-"}, []byte("set skip on lo\nset skip on utun3\n"+pf.conf))
 	pf.calls = nil
 	res := e.restore(t.Context(), "test")
-	if res.Verdict != Left || pf.ran("-f "+pfConfPath) || !strings.Contains(strings.Join(res.Failed, " "), "another ruleset was loaded since") {
+	if res.Verdict != Left || pf.ran(reloadCall) || !strings.Contains(strings.Join(res.Failed, " "), "another ruleset was loaded since") {
 		t.Errorf("restore: %+v (%v)", res, pf.calls)
 	}
 	if !slices.Equal(pf.skip, []string{"lo0", "utun3"}) {
@@ -461,7 +496,7 @@ func TestThePfSkipUndoNeverWipesAnotherAppsNat(t *testing.T) {
 	pf.nat = "nat on en0 inet from 192.0.2.0/24 to any -> (en0)\n"
 	pf.calls = nil
 	res := e.restore(t.Context(), "test")
-	if res.Verdict != Left || pf.ran("-f "+pfConfPath) || !strings.Contains(strings.Join(res.Failed, " "), "another ruleset was loaded since") {
+	if res.Verdict != Left || pf.ran(reloadCall) || !strings.Contains(strings.Join(res.Failed, " "), "another ruleset was loaded since") {
 		t.Errorf("restore: %+v (%v)", res, pf.calls)
 	}
 	if pf.nat == "" {
@@ -492,7 +527,7 @@ func TestALoadNeverJournaledIsLeftAndNothingLoaded(t *testing.T) {
 			pf.skip = pf.skipped("lo")
 		}
 		res := (&engine{h: h, j: j, armed: refuseChanges}).restore(t.Context(), "test")
-		if res.Verdict != Left || pf.ran("-f "+pfConfPath) || !strings.Contains(strings.Join(res.Failed, " "), "never journaled") {
+		if res.Verdict != Left || pf.ran(reloadCall) || !strings.Contains(strings.Join(res.Failed, " "), "never journaled") {
 			t.Errorf("%s: %+v (%v)", tc.name, res, pf.calls)
 		}
 	}
@@ -510,13 +545,13 @@ func TestALoadNeverJournaledIsLeftAndNothingLoaded(t *testing.T) {
 		return pf.run(ctx, argv, stdin)
 	}
 	e := &engine{h: h, j: j, armed: isArmed}
-	if _, err := e.do(t.Context(), skipSpec("lo")); err == nil || !strings.Contains(err.Error(), "never journaled") || pf.ran("-f "+pfConfPath) {
+	if _, err := e.do(t.Context(), skipSpec("lo")); err == nil || !strings.Contains(err.Error(), "never journaled") || pf.ran(reloadCall) {
 		t.Errorf("reading pf after the load failed: %v (%v)", err, pf.calls)
 	}
 	// The restore's LEFT names that cause, not a stopped helper.
 	res := e.restore(t.Context(), "test")
 	failed := strings.Join(res.Failed, " ")
-	if res.Verdict != Left || pf.ran("-f "+pfConfPath) ||
+	if res.Verdict != Left || pf.ran(reloadCall) ||
 		!strings.Contains(failed, "never journaled (reading pf after the load failed: ") ||
 		!strings.Contains(failed, "DIOCGETRULES: Device busy") || strings.Contains(failed, "helper stopped") {
 		t.Errorf("restore after reading pf failed: %+v (%v)", res, pf.calls)
@@ -532,7 +567,7 @@ func TestASkipPfNeverListsIsLeftNeverClean(t *testing.T) {
 	pf.unlisted = true
 	e := skipRun(t, pf)
 	pf.calls = nil
-	if _, err := e.undoLast(t.Context()); err == nil || !strings.Contains(err.Error(), "listed no skipped interface") || !pf.ran("-f "+pfConfPath) {
+	if _, err := e.undoLast(t.Context()); err == nil || !strings.Contains(err.Error(), "listed no skipped interface") || !pf.ran(reloadCall) {
 		t.Errorf("UndoLast: %v (%v)", err, pf.calls)
 	}
 	if res := e.restore(t.Context(), "test"); res.Verdict != Left {
@@ -549,12 +584,12 @@ func TestTheReadAfterTheSecondLoadDecides(t *testing.T) {
 	pf.sticky = true
 	loads, listed := 0, 0
 	e.h.exec = func(ctx context.Context, argv []string, stdin []byte) output {
-		switch strings.Join(argv[1:], " ") {
-		case "-f " + pfConfPath:
+		switch args := strings.Join(argv[1:], " "); {
+		case pf.isReload(argv, stdin):
 			if loads++; loads == 2 {
 				pf.sticky = false
 			}
-		case "-s Interfaces -v":
+		case args == "-s Interfaces -v":
 			if loads == 2 {
 				if listed++; listed == 1 {
 					return output{Stdout: []byte("en0\nlo0 (skip)\nutun3\n")}
@@ -587,7 +622,7 @@ func TestTheUndoLoadsASecondTimeOnlyForTheSkipAlone(t *testing.T) {
 	loads := 0
 	e.h.exec = func(ctx context.Context, argv []string, stdin []byte) output {
 		out := pf.run(ctx, argv, stdin)
-		if strings.Join(argv[1:], " ") == "-f "+pfConfPath {
+		if pf.isReload(argv, stdin) {
 			if loads++; loads == 1 {
 				pf.run(ctx, []string{pfctlPath, "-f", "-"}, []byte("block drop out all\npass out quick on utun3 all\n"))
 			}
@@ -608,7 +643,7 @@ func TestTheUndoLoadsASecondTimeOnlyForTheSkipAlone(t *testing.T) {
 	loads = 0
 	e.h.exec = func(ctx context.Context, argv []string, stdin []byte) output {
 		out := pf.run(ctx, argv, stdin)
-		if strings.Join(argv[1:], " ") == "-f "+pfConfPath {
+		if pf.isReload(argv, stdin) {
 			if loads++; loads == 1 {
 				pf.run(ctx, []string{pfctlPath, "-f", "-"}, []byte("set skip on utun3\nblock drop out all\npass out quick on utun3 all\n"))
 			}
@@ -632,7 +667,7 @@ func TestTheUndoLoadsASecondTimeOnlyForTheSkipAlone(t *testing.T) {
 	loads = 0
 	e.h.exec = func(ctx context.Context, argv []string, stdin []byte) output {
 		out := pf.run(ctx, argv, stdin)
-		if strings.Join(argv[1:], " ") == "-f "+pfConfPath {
+		if pf.isReload(argv, stdin) {
 			if loads++; loads == 1 {
 				pf.run(ctx, []string{pfctlPath, "-f", "-"}, []byte("set skip on utun3\n"+pf.conf))
 			}
@@ -655,7 +690,7 @@ func TestTheUndoLoadsASecondTimeOnlyForTheSkipAlone(t *testing.T) {
 	appNat := "nat on en0 from 192.0.2.0/24 to any -> (en0)\n"
 	e.h.exec = func(ctx context.Context, argv []string, stdin []byte) output {
 		out := pf.run(ctx, argv, stdin)
-		if strings.Join(argv[1:], " ") == "-f "+pfConfPath {
+		if pf.isReload(argv, stdin) {
 			if loads++; loads == 1 {
 				pf.mu.Lock()
 				pf.nat = appNat
@@ -683,7 +718,7 @@ func TestTheUndoLoadsASecondTimeOnlyForTheSkipAlone(t *testing.T) {
 	e = skipRun(t, pf)
 	pf.sticky, loads = true, 0
 	e.h.exec = func(ctx context.Context, argv []string, stdin []byte) output {
-		if strings.Join(argv[1:], " ") != "-f "+pfConfPath {
+		if !pf.isReload(argv, stdin) {
 			return pf.run(ctx, argv, stdin)
 		}
 		if loads++; loads == 2 {
@@ -711,7 +746,7 @@ func TestTheUndoLoadsASecondTimeOnlyForTheSkipAlone(t *testing.T) {
 	pf.sticky, loads = true, 0
 	e.h.exec = func(ctx context.Context, argv []string, stdin []byte) output {
 		out := pf.run(ctx, argv, stdin)
-		if strings.Join(argv[1:], " ") == "-f "+pfConfPath {
+		if pf.isReload(argv, stdin) {
 			loads++
 			pf.sticky = false
 		}
@@ -745,7 +780,7 @@ func TestWhatCantBeReadAfterTheUndosLoadIsNamedApart(t *testing.T) {
 		loads := 0
 		e.h.exec = func(ctx context.Context, argv []string, stdin []byte) output {
 			args := strings.Join(argv[1:], " ")
-			if args == "-f "+pfConfPath {
+			if pf.isReload(argv, stdin) {
 				loads++
 			}
 			if args == tc.unreadable && loads > 0 {
@@ -784,7 +819,7 @@ func TestTheUndosReadsBeforeAnyLoadNameEachSurface(t *testing.T) {
 			return pf.run(ctx, argv, stdin)
 		}
 		res := e.restore(t.Context(), "test")
-		if res.Verdict != Left || pf.ran("-f "+pfConfPath) || !strings.Contains(strings.Join(res.Failed, " "), tc.want) {
+		if res.Verdict != Left || pf.ran(reloadCall) || !strings.Contains(strings.Join(res.Failed, " "), tc.want) {
 			t.Errorf("%s: %+v (%v)", tc.name, res, pf.calls)
 		}
 	}
@@ -803,7 +838,7 @@ func TestTheUndosReadsBeforeAnyLoadNameEachSurface(t *testing.T) {
 		return pf.run(ctx, argv, stdin)
 	}
 	res := (&engine{h: h, j: j, armed: refuseChanges}).restore(t.Context(), "test")
-	if res.Verdict != Left || pf.ran("-f "+pfConfPath) || !strings.Contains(strings.Join(res.Failed, " "),
+	if res.Verdict != Left || pf.ran(reloadCall) || !strings.Contains(strings.Join(res.Failed, " "),
 		"pf can't be read before any load (pf-skip: exit 1: pfctl: Device busy), in a later boot than the run's: nothing loaded; reboot, or devicetest restore -forget") {
 		t.Errorf("a later boot: %+v (%v)", res, pf.calls)
 	}
@@ -819,7 +854,7 @@ func TestTheUndoSaysWhetherEachLoadFailed(t *testing.T) {
 	e := skipRun(t, pf)
 	loads := 0
 	e.h.exec = func(ctx context.Context, argv []string, stdin []byte) output {
-		if strings.Join(argv[1:], " ") == "-f "+pfConfPath {
+		if pf.isReload(argv, stdin) {
 			loads++
 			return busy
 		}
@@ -836,14 +871,14 @@ func TestTheUndoSaysWhetherEachLoadFailed(t *testing.T) {
 	pf.reloadRules = pfMainStock + "pass in quick on en0 proto tcp to any port 22\n"
 	e.h.exec = func(ctx context.Context, argv []string, stdin []byte) output {
 		out := pf.run(ctx, argv, stdin)
-		if strings.Join(argv[1:], " ") == "-f "+pfConfPath {
+		if pf.isReload(argv, stdin) {
 			return busy
 		}
 		return out
 	}
 	res = e.restore(t.Context(), "test")
 	if res.Verdict != Left || !strings.Contains(strings.Join(res.Failed, " "),
-		"[pf-rules] differ from the baseline after loading /etc/pf.conf once (failed: exit 1: pfctl: DIOCXCOMMIT: Device busy)") {
+		"[pf-rules] differ from the baseline after loading /etc/pf.conf as checked once (failed: exit 1: pfctl: DIOCXCOMMIT: Device busy)") {
 		t.Errorf("a failed load that loaded: %+v", res)
 	}
 }
@@ -870,7 +905,7 @@ func TestAFailedLoadIsLeftNamingItsCause(t *testing.T) {
 	}
 	res := e.restore(t.Context(), "test")
 	failed := strings.Join(res.Failed, " ")
-	if res.Verdict != Left || pf.ran("-f "+pfConfPath) ||
+	if res.Verdict != Left || pf.ran(reloadCall) ||
 		!strings.Contains(failed, "never journaled (the load failed: pfctl -f -: exit 1: pfctl: DIOCXCOMMIT: Device busy)") ||
 		strings.Contains(failed, "helper stopped") {
 		t.Errorf("restore: %+v (%v)", res, pf.calls)
@@ -898,15 +933,15 @@ func TestASkipPfNeverListsIsResetByTheReboot(t *testing.T) {
 	if err != nil || res.Verdict != ResetByReboot || f.pointer(leftFile) != "" {
 		t.Fatalf("restore after the reboot: %+v %v, left %q", res, err, f.pointer(leftFile))
 	}
-	if pf.ran("-f "+pfConfPath) || pf.ran("-f -") || len(res.GoneWithReboot) != 1 {
+	if pf.ran(reloadCall) || pf.ran("-f -") || len(res.GoneWithReboot) != 1 {
 		t.Errorf("after the reboot: %+v (%v)", res, pf.calls)
 	}
 }
 
-// A spec naming what only apply learns (a load's outcome, or why it
-// failed) is refused before anything loads.
+// A spec naming what only pre and apply learn (pf.conf's text, a load's
+// outcome, or why it failed) is refused before anything loads.
 func TestASpecNamingALoadsOutcomeIsRefused(t *testing.T) {
-	for _, a := range []pfSkipAction{{Iface: "lo", Loaded: true}, {Iface: "lo", Failed: "the load failed"}} {
+	for _, a := range []pfSkipAction{{Iface: "lo", Loaded: true}, {Iface: "lo", Failed: "the load failed"}, {Iface: "lo", Conf: []byte("pass all\n")}} {
 		pf := newFakePf()
 		h := pfHost(t, pf, "boot-a", "boot-a")
 		j, err := createJournal(h.runDir, "r", "boot-a")
@@ -914,7 +949,7 @@ func TestASpecNamingALoadsOutcomeIsRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = (&engine{h: h, j: j, armed: isArmed}).do(t.Context(), Spec{Kind: kindPfSkip, Params: mustJSON(a)})
-		if err == nil || !strings.Contains(err.Error(), "names no loaded rules") || pf.ran("-f -") {
+		if err == nil || !strings.Contains(err.Error(), "names no pf.conf text or loaded rules") || pf.ran("-f -") {
 			t.Errorf("%+v: %v (%v)", a, err, pf.calls)
 		}
 	}
