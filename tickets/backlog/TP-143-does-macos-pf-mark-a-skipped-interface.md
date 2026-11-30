@@ -27,7 +27,7 @@ What RESIDUAL-RISKS.md says about a skipped interface on macOS is true. Either t
 - The native-IPv6 leak paths: TP-096.
 
 ## Acceptance
-- [ ] TP-144's run records `pfctl -s Interfaces -v` after `set skip on lo` and after `set skip on lo0`, written into Notes
+- [x] TP-144's run records `pfctl -s Interfaces -v` after `set skip on lo` and after `set skip on lo0`, written into Notes
 - [ ] either: a skip is read and reported on a recorded listing (a unit test on the sanitized fixture), or RR12 and `firewall/doc.go` say the skip isn't seen
 - [ ] `make lint`, `make test` pass
 
@@ -38,8 +38,16 @@ What RESIDUAL-RISKS.md says about a skipped interface on macOS is true. Either t
 - Depends on TP-144 for the `lo0` run.
 - Owner, 2026-11-09: the device evidence comes from the Mac session in the M2 acceptance run (TP-029); a defect found there is fixed before M2 closes, possibly with a second short session.
 
+- **Device results (TP-144; macOS 26; each sitting judged by two reviewers).**
+  - After `set skip on lo`: the 2026-11-29 follow-up Mac sitting, the TP-143 run: `pfctl -s Interfaces -v` lists no `(skip)` line; no interface is marked, lo0 included.
+  - After `set skip on lo0`: the same run and the 2026-11-30 Mac sitting, the TP-143 run: the listing shows `lo0 (skip)` (and `-vv` too), with pf disabled; after the undo's reload of /etc/pf.conf no `(skip)` is listed, and the 2026-11-30 run restored CLEAN with no reboot.
+  - The first 2026-11-29 sitting recorded no skip: the harness's pre-check refused both loads (fixed by TP-291).
+  - So pfctl marks a skip on an interface's own name, and the guard's `SkippedNames` can read it; a skip on a group's name lists nothing, and whether pf still skips the group's members wasn't measured.
+
 ## Log
 - 2026-10-24 created in backlog (2026-10-24 macOS device run, step 20: before-M2 list)
 - 2026-10-24 docs: slotted in the pre-M2 phase (wave 3)
 - 2026-11-09 notes: device evidence comes from the M2 acceptance session (owner)
 - 2026-11-29 answered by TP-293 (device run on macOS 26, 2026-11-29): a skip on lo0 is listed as `lo0 (skip)` by `pfctl -s Interfaces -v` and `-vv`, even with pf disabled; a skip on lo (the group's name) marks no interface. The plan's `lo` step is dropped, its `lo0` step kept
+- 2026-12-01 device results from TP-144 (the 2026-11-29 follow-up and 2026-11-30 Mac sittings, the TP-143 runs) written into Notes; box 1 ticked
+- 2026-12-01 box 2 stays open: rewrite has `SkippedNames` tests on hand-written listings only (testdata/pfctl/interfaces-v.txt), none on a recorded listing with a skip; needs a unit test on the sanitized `lo0 (skip)` listing recorded on a Mac (and RR12 naming the group-name case, as RR57 does); box 3 follows that change

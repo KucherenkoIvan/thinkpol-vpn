@@ -40,3 +40,4 @@ M2's "done when": the matrix shows `udp` getting caught and `reality` passing.
 - 2026-11-12 depends on TP-204 (captive-portal pause, owner 2026-11-09)
 - 2026-11-12 depends_on: TP-204 removed (dropped, owner 2026-11-12)
 - 2026-11-19 M2 wording: reality's active prober cell is not judged by design (owner, 2026-11-19: a; TP-264)
+- 2026-12-01 the M2 device sittings on a Mac (2026-11-29, its follow-up, 2026-11-30) support neither box: both (`lab/RESULTS.md` with the M2 matrix, the rhythm probe's length) still need the full lab; they support the Notes' device parts: reality on the Mac, TP-085's DNS capture, the macOS kill switch (TP-048 rows 6 and 12 still open), TP-144's checklist
