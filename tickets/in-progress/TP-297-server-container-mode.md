@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: []
 refs: [N7, RR38, docs/design/server-agent.md#server-agent-one-worker-per-space, docs/design/configuration.md#node-level]
-owner: ""
-branch: ""
+owner: agent-tp297
+branch: tp-297-container-mode
 ---
 
 ## Goal
@@ -41,3 +41,4 @@ A relay runs in a plain Docker container: Docker's default AppArmor and seccomp 
 
 ## Log
 - 2026-12-01 created in backlog (a relay in a plain container; owner)
+- 2026-12-01 backlog → in-progress — owner: agent-tp297, branch: tp-297-container-mode
