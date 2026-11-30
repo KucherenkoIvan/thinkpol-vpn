@@ -46,6 +46,22 @@
 //
 // The supervisor's exec has already cleared its supplementary groups.
 //
+// # Container mode
+//
+// With Init.Container the worker was started in the container's own
+// namespaces, as the slot's unprivileged user and group, and sandboxes
+// itself with what needs no SYS_ADMIN (sandboxInContainer): it checks its
+// real, effective and saved uid and gid are Init's and it has no
+// supplementary groups, sets RLIMIT_NPROC (PidsMax), no_new_privs and the
+// parent-death signal on every thread, clears its ambient and inheritable
+// capabilities and keeps, permitted and effective, only those of
+// NET_ADMIN, NET_RAW and NET_BIND_SERVICE it was started with (NET_ADMIN
+// required), then reads that back. No pivot_root and no hostname: its
+// root, /proc and /run are the container's (netcfg's lock directory is
+// shared with the supervisor, which lets it in). Its bounding set stays
+// the container's: dropping from it takes SETPCAP, and under no_new_privs,
+// as a user that isn't root, no exec raises a capability anyway.
+//
 // # Shared listeners
 //
 // The supervisor owns the node's public listeners. It tells the worker

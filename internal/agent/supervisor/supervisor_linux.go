@@ -31,6 +31,10 @@ type Supervisor struct {
 	opts    Options
 	log     *slog.Logger
 	cgroups *cgroupParent // nil when cgroup v2 isn't usable (rlimits only)
+	// container is container mode (Options.Isolation); workerCaps are the
+	// capabilities its worker carries (containerWorkerCaps).
+	container  bool
+	workerCaps []uintptr
 	// root is held for the supervisor's life: one supervisor per node
 	// (netcfg.ErrBusy for a second), and where root-namespace routes go
 	// when one is needed.
@@ -74,12 +78,24 @@ func New(opts Options) (*Supervisor, error) {
 	if opts.NewRoot == nil {
 		return nil, errors.New("supervisor: no NewRoot")
 	}
+	container := opts.Isolation == IsolationContainer
+	var workerCaps []uintptr
+	if container {
+		permitted, err := permittedCaps()
+		if err == nil {
+			err = checkContainerCaps(permitted)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("supervisor: %w", err)
+		}
+		workerCaps = containerWorkerCaps(permitted)
+	}
 	root, err := opts.NewRoot()
 	if err != nil {
 		return nil, fmt.Errorf("supervisor: %w", err)
 	}
 	s := &Supervisor{
-		opts: opts, log: opts.Log, root: root,
+		opts: opts, log: opts.Log, root: root, container: container, workerCaps: workerCaps,
 		shared:  newShared(opts.Transports, opts.FairShare, opts.Log, opts.now),
 		workers: map[netmap.SpaceID]*worker{}, slots: map[int]bool{},
 		forwarding: rootForwarding{sys: opts.sysctls},
@@ -89,6 +105,10 @@ func New(opts Options) (*Supervisor, error) {
 	s.shared.answerTimeout = opts.StopTimeout
 	// A predecessor's forwarding, if it died without restoring it: still
 	// the supervisor's to confine and put back, even if this start fails.
+	// A container's is never recorded (containerForwarding).
+	if container {
+		return s.startInContainer()
+	}
 	if err := s.forwarding.load(opts.RuntimeDir); err != nil {
 		s.log.Warn("reading what a predecessor changed in the forwarding sysctls", "err", err)
 	}
@@ -121,6 +141,35 @@ func New(opts Options) (*Supervisor, error) {
 	} else {
 		s.cgroups = cg
 	}
+	return s, nil
+}
+
+// startInContainer is New's rest in container mode: no veths, forwarding
+// record or cgroups (the container's own cgroup is the space's), the
+// container's sysctls checked, the lock directory shared with the worker,
+// and the container's table in place.
+func (s *Supervisor) startInContainer() (*Supervisor, error) {
+	fail := func(err error) (*Supervisor, error) {
+		if err := removeIsolation(); err != nil {
+			s.log.Error("removing the container's table", "err", err)
+		}
+		_ = s.root.Close()
+		return nil, fmt.Errorf("supervisor: %w", err)
+	}
+	if err := s.root.Apply(context.Background(), netcfg.Config{}); err != nil {
+		return fail(err)
+	}
+	if err := containerBaseline(s.opts.sysctls); err != nil {
+		return fail(err)
+	}
+	if err := shareLockDir(); err != nil {
+		return fail(fmt.Errorf("the configurators' lock directory: %w", err))
+	}
+	s.refreshUplink()
+	if err := s.installIsolation(); err != nil {
+		return fail(err)
+	}
+	go s.watchRoutes()
 	return s, nil
 }
 
@@ -206,6 +255,9 @@ func (s *Supervisor) leaveSpaces(want map[netmap.SpaceID]Space) ([]*worker, erro
 	if s.closed {
 		return nil, errors.New("supervisor: closed")
 	}
+	if s.container && len(want) > 1 {
+		return nil, fmt.Errorf("%w: %d asked", ErrOneSpace, len(want))
+	}
 	if len(want) > s.opts.slots() {
 		return nil, fmt.Errorf("supervisor: %d spaces, room for %d", len(want), s.opts.slots())
 	}
@@ -286,8 +338,12 @@ func validateSpaces(spaces []Space) (map[netmap.SpaceID]Space, error) {
 // applyTables rebuilds the root namespace's tables and forwarding for what
 // the supervisor serves now; then each space whose egress differs from
 // before has its namespace's table rewritten (by its run loop) and its old
-// flows flushed. The caller holds setMu.
+// flows flushed. In container mode, the container's table and forwarding.
+// The caller holds setMu.
 func (s *Supervisor) applyTables(before map[*worker]spaceEgress) error {
+	if s.container {
+		return s.applyContainer()
+	}
 	s.mu.Lock()
 	st := s.tableState()
 	want := forwardingWanted(st)
@@ -298,7 +354,12 @@ func (s *Supervisor) applyTables(before map[*worker]spaceEgress) error {
 		return err
 	}
 	if err := s.forwarding.ensure(want); err != nil {
-		s.log.Warn("forwarding sysctls: egress may be off", "err", err)
+		attrs := []any{"err", err}
+		if errors.Is(err, unix.EROFS) {
+			attrs = append(attrs, "fix", "/proc/sys is read-only: start the container with --sysctl "+
+				dotted(forwardingKeys[0])+"=1 --sysctl "+dotted(forwardingKeys[1])+"=1")
+		}
+		s.log.Warn("forwarding sysctls: egress may be off", attrs...)
 	}
 	for w, e := range after {
 		if old, ok := before[w]; ok && old != e {
@@ -666,4 +727,23 @@ func (s *Supervisor) putBackForwarding() error {
 		return errors.Join(err, fmt.Errorf("forwarding still on (IPv4, IPv6: %v): the isolation tables stay", on))
 	}
 	return errors.Join(err, removeIsolation())
+}
+
+// applyContainer rebuilds the container's table for what the supervisor
+// serves now, once the container forwards the families the space has
+// egress in (or fails, naming the sysctl). Every packet the space
+// forwards meets the table, so old flows need no flush.
+func (s *Supervisor) applyContainer() error {
+	s.mu.Lock()
+	st, slots := s.containerState(), len(s.workers)
+	s.mu.Unlock()
+	if f := s.opts.failIsolation; f != nil {
+		if err := f.fail(slots); err != nil {
+			return err
+		}
+	}
+	if err := containerForwarding(s.opts.sysctls, st.egress); err != nil {
+		return fmt.Errorf("supervisor: %w", err)
+	}
+	return buildContainerTable(st)
 }

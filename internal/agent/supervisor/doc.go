@@ -1,8 +1,9 @@
 // Package supervisor runs on server nodes: one worker process per space,
 // each in its own user, network, mount, PID, IPC, UTS and cgroup namespaces
 // (see package worker), wired to the root namespace by a veth pair,
-// restarted with backoff when it dies, and never outliving the supervisor.
-// It also owns the node's public listeners for every space at once, and the
+// restarted with backoff when it dies, and never outliving the supervisor
+// (in container mode, one worker in the container's own namespaces: see
+// "Container mode"). It also owns the node's public listeners for every space at once, and the
 // root namespace's firewall that keeps the spaces apart and lets their
 // egress out. See docs/design/server-agent.md "Server agent: one worker per space".
 //
@@ -255,6 +256,62 @@
 // routes its configurator recorded, puts back the forwarding its record
 // names, then removes its tables, which stay, as on Close, while that
 // forwarding can't be turned off or the record can't be read.
+//
+// # Container mode
+//
+// With [Options.Isolation] [IsolationContainer] the container the server
+// runs in is its one space's isolation (docs/design/server-agent.md
+// "Container mode"), and nothing above that needs SYS_ADMIN happens: no
+// namespaces, veth, transit addresses, cgroups, root forwarding record or
+// arp table. New refuses to start without NET_ADMIN, SETUID, SETGID and
+// KILL in its permitted set, naming the --cap-add flags (KILL: the worker
+// is another user, and a supervisor without it couldn't kill one that
+// doesn't stop); SetSpaces refuses a second space ([ErrOneSpace]).
+//
+// The worker is fork+exec'd in the supervisor's own namespaces, as the
+// slot's user and group ([DefaultUIDBase]) with no supplementary groups,
+// carrying as ambient capabilities only those of NET_ADMIN, NET_RAW and
+// NET_BIND_SERVICE the container gives the supervisor, with Setsid and the
+// parent-death signal as in namespaces mode; Init tells it so
+// (ipc.Init.Container) and it sandboxes itself without namespaces (package
+// worker). Its /proc entries are another user's, closed to a supervisor
+// without SYS_PTRACE, so its namespace isn't opened: it is the
+// supervisor's. netcfg.LockDir is made sticky and writable but not
+// readable by others (1733), its parent searchable (0711), so the worker
+// takes its own configurator's lock there but can't list or replace
+// root's.
+//
+// The container's table (TableName, family inet, in the supervisor's own
+// namespace; container_linux.go has it in nft syntax) stands in for the
+// root's and the space's: what the space forwards, from its TUN and
+// WireGuard devices (the only interfaces of type "none" in a container),
+// goes through the flow cap, the refused destinations less
+// [Options.EgressAllowed], and out of the uplink only in the families its
+// grant and the uplink allow (a family granted and not carried refused
+// with ICMP "no route"), masqueraded within [MasqueradePorts]; only
+// replies come back in. Every packet out meets those rules, not only a
+// flow's first, so a grant taken back needs no conntrack flush. The
+// worker's own sockets (meta skuid) reach lo and its own devices, and the
+// uplink only for its dials and its egress, under the same cap and
+// refusals; every other interface is refused. The worker holds NET_ADMIN
+// in that namespace, so the table binds a worker that follows its map,
+// not one taken over (RESIDUAL-RISKS.md RR68).
+//
+// The container's /proc/sys is read-only. New checks that reverse-path
+// filtering isn't strict (all and default at 0 or 2), and every rebuild
+// that the families the space has egress in are forwarded; a sysctl that
+// already holds what is needed is left alone, one that doesn't is
+// written, and one that can't be is an error naming the sysctl and the
+// docker run --sysctl that sets it. Nothing is recorded or put back: the
+// namespace goes with the container. accept_ra is moot there: Docker
+// gives a container its addresses and routes, not router advertisements,
+// and there is no veth end.
+//
+// In namespaces mode a /proc/sys that refuses a write is tolerated where
+// the value already holds: the root end's accept_ra 0 otherwise fails the
+// worker's start, naming net.ipv6.conf.default.accept_ra (a new veth
+// takes the default's value), and forwarding the supervisor can't turn on
+// is a warning naming the --sysctl for each family.
 //
 // # Shared listeners
 //

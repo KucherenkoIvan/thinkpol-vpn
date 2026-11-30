@@ -118,6 +118,8 @@ func TestPrepareChecksTheConfig(t *testing.T) {
 	}{
 		{func(c *Config) { c.Mode = "client" }, `mode "client"`},
 		{func(c *Config) { c.Mode = "auto" }, `mode "auto" is gone`},
+		{func(c *Config) { c.Isolation = "chroot" }, `isolation "chroot": want namespaces or container`},
+		{func(c *Config) { c.Mode, c.Isolation = ModeDevice, "container" }, `isolation "container" is a server's`},
 		{func(c *Config) { c.LogLevel = "loud" }, `log level "loud"`},
 		{func(c *Config) { c.Interface = "a/b" }, `interface name "a/b"`},
 		{func(c *Config) { c.Interface = "much-too-long-name" }, "1 to 15"},
@@ -147,7 +149,7 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Mode: ModeDevice, LogLevel: "info", MapPoll: 5 * time.Second, Connect: true, APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true}
+	want := Config{Mode: ModeDevice, Isolation: "namespaces", LogLevel: "info", MapPoll: 5 * time.Second, Connect: true, APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true}
 	if cfg != want {
 		t.Fatalf("defaults %+v", cfg)
 	}

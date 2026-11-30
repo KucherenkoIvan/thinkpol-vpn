@@ -20,7 +20,7 @@ The signed map, as designed. Each node opens only its own section (S1). Nothing 
 
 Operator settings, in one file (owner, 2026-11-07):
 
-- the mode, the interface, the link MTU, the DNS upstream;
+- the mode, a server's isolation, the interface, the link MTU, the DNS upstream;
 - the capability ceiling of TP-183 (after the MVP);
 - the kill switch's defaults.
 
@@ -29,6 +29,7 @@ The file is root-owned, 0600, in the 0700 state directory; `up` refuses (exit 78
 | Key | Type | Flag | Default |
 |---|---|---|---|
 | `mode` | `"device"` or `"server"`; never the map's node kind (TP-111). A device runs no server's section: one whose map makes it a server carries nothing and leaves the host alone (`mode_mismatch`) | `-mode` | `"device"` |
+| `isolation` | `"namespaces"` or `"container"`: a server's. `"container"` takes the container the server runs in as its one space's isolation, needing no SYS_ADMIN ([container mode](server-agent.md#container-mode)); refused outside server mode | `-isolation` | `"namespaces"` |
 | `interface` | string, a TUN name | `-interface` | the platform's |
 | `link_mtu` | whole number, 576 to 65535; 0 is the default | `-link-mtu` | 1500 |
 | `log_level` | `"debug"`, `"info"`, `"warn"` or `"error"` | `-log-level` | `"info"` |

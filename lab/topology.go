@@ -49,7 +49,26 @@ type NodeSpec struct {
 	// the Docker VM's. systemd-resolved, systemd-networkd and nginx are
 	// masked.
 	Systemd bool
+	// Confined runs the node as a server's container is run in container
+	// mode (docs/runbook-pre-controller.md "Running a relay in a
+	// container"): every capability dropped but ConfinedCaps, no new
+	// privileges, Docker's default AppArmor and seccomp profiles, a
+	// read-only root and /proc/sys, /dev/net/tun, and tmpfs at
+	// ConfinedTmpfs for what a read-only root can't hold (in production
+	// /var/lib/thinkpol is a volume). The lab seals it without the
+	// writes its root and /proc/sys refuse: its /etc/hosts and
+	// /etc/resolv.conf stay Docker's, and /proc/sys/net read-only.
+	Confined bool
 }
+
+// ConfinedCaps are the capabilities a confined node (NodeSpec.Confined)
+// gets, every other one dropped: what a server in container mode needs
+// (the supervisor's containerCaps says what each is for). The runbook's
+// run line names the same (TestTheRunbookRunsWhatTheLabProves).
+var ConfinedCaps = []string{"NET_ADMIN", "SETUID", "SETGID", "KILL"}
+
+// ConfinedTmpfs are a confined node's writable directories.
+var ConfinedTmpfs = []string{"/run", "/tmp", "/var/lib/thinkpol"}
 
 // Names used by Standard.
 const (
@@ -189,6 +208,9 @@ func (t Topology) Validate() error {
 		}
 		if len(n.Networks) == 0 {
 			return fmt.Errorf("lab topology: node %q is on no network", n.Name)
+		}
+		if n.Confined && (n.Systemd || n.Privileged || n.Forward) {
+			return fmt.Errorf("lab topology: node %q is confined, which runs no systemd, no privileges and no forwarding sysctls", n.Name)
 		}
 		if n.Systemd && len(n.Command) > 0 {
 			return fmt.Errorf("lab topology: node %q runs systemd, which takes the place of its command", n.Name)

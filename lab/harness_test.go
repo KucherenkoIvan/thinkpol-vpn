@@ -562,3 +562,86 @@ func TestDownRefusesProjectsWithoutThePrefix(t *testing.T) {
 		}
 	}
 }
+
+// TestTheRunbookRunsWhatTheLabProves: the runbook's run line for a relay
+// in a container gives the container exactly what a confined node gets
+// (NodeSpec.Confined, the node TestRelayInAPlainContainer runs the relay
+// in), and the compose file renders a confined node so.
+func TestTheRunbookRunsWhatTheLabProves(t *testing.T) {
+	root, err := Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := os.ReadFile(filepath.Join(root, "docs", "runbook-pre-controller.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(doc), "\n## Running a relay in a container\n")
+	_, block, ok2 := strings.Cut(section, "```sh\n")
+	block, _, ok3 := strings.Cut(block, "```")
+	if !ok || !ok2 || !ok3 {
+		t.Fatal("no run line under \"Running a relay in a container\"")
+	}
+	args := strings.Fields(strings.ReplaceAll(block, "\\\n", " "))
+	flags := map[string][]string{}
+	for i := 0; i < len(args); i++ {
+		if a := args[i]; strings.HasPrefix(a, "--") {
+			switch a {
+			case "--read-only":
+				flags[a] = append(flags[a], "")
+			default:
+				if i+1 < len(args) {
+					flags[a] = append(flags[a], args[i+1])
+					i++
+				}
+			}
+		}
+	}
+	caps := slices.Sorted(slices.Values(flags["--cap-add"]))
+	if want := slices.Sorted(slices.Values(ConfinedCaps)); !slices.Equal(caps, want) {
+		t.Errorf("the run line adds %v, the lab proves %v", caps, want)
+	}
+	for flag, want := range map[string][]string{
+		"--cap-drop":     {"ALL"},
+		"--device":       {"/dev/net/tun"},
+		"--read-only":    {""},
+		"--security-opt": {"no-new-privileges"},
+	} {
+		if !slices.Equal(flags[flag], want) {
+			t.Errorf("the run line has %s %v, want %v", flag, flags[flag], want)
+		}
+	}
+	for _, dir := range ConfinedTmpfs {
+		if dir != "/var/lib/thinkpol" && !slices.Contains(flags["--tmpfs"], dir) {
+			t.Errorf("the run line has no --tmpfs %s", dir)
+		}
+	}
+	for _, banned := range []string{"--privileged", "SYS_ADMIN", "apparmor", "seccomp", "--network"} {
+		if strings.Contains(block, banned) {
+			t.Errorf("the run line has %s", banned)
+		}
+	}
+
+	topo := Standard().With(NodeSpec{Name: Server1, Networks: []string{NetServers}, Gateway: Router, Confined: true})
+	subnets, err := allocateSubnets(topo.Networks, netip.MustParsePrefix("172.16.0.0/16"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := renderCompose("tplab-a", topo, image{ref: "thinkpol-lab:test", platform: "linux/arm64"}, "/checkout", "/checkout/lab/bin/run-x", subnets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f composeFile
+	if err := json.Unmarshal(out, &f); err != nil {
+		t.Fatal(err)
+	}
+	svc := f.Services[Server1]
+	if !slices.Equal(svc.CapDrop, []string{"ALL"}) || !slices.Equal(svc.CapAdd, ConfinedCaps) || !svc.ReadOnly ||
+		!slices.Equal(svc.SecurityOpt, []string{"no-new-privileges:true"}) || !slices.Equal(svc.Devices, []string{"/dev/net/tun"}) ||
+		svc.Privileged || len(svc.Sysctls) != 0 || !slices.Equal(svc.Tmpfs, ConfinedTmpfs) {
+		t.Errorf("a confined node renders as %+v", svc)
+	}
+	if err := Standard().With(NodeSpec{Name: Server1, Networks: []string{NetServers}, Gateway: Router, Confined: true, Forward: true}).Validate(); err == nil {
+		t.Error("a confined node with forwarding sysctls is valid")
+	}
+}

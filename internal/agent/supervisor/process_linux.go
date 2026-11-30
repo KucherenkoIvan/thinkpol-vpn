@@ -79,11 +79,16 @@ func (s *Supervisor) run(w *worker, log *slog.Logger) error {
 	// pid can't have been recycled under it.
 	defer func() {
 		p.kill()
-		_ = p.netns.Close()
+		if p.netns != nil {
+			_ = p.netns.Close()
+		}
 	}()
 	log = s.markStarted(w, p, log)
 
-	wired, err := s.wire(w, p.netns)
+	var wired *wiring
+	if !s.container {
+		wired, err = s.wire(w, p.netns)
+	}
 	defer func() {
 		if err := wired.unwire(); err != nil {
 			log.Error("unwiring the worker's namespace", "err", err)
@@ -120,6 +125,10 @@ func (s *Supervisor) startWorker(w *worker, child [2]*os.File) (*process, error)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.ExtraFiles = child[:] // ControlFD, DataFD
 	cmd.WaitDelay = time.Second
+	if s.container {
+		cmd.SysProcAttr = containerSysProcAttr(w.uid, s.workerCaps)
+		return startChild(cmd, child, false)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		// A new user namespace first, with every other namespace created
 		// inside it, so the worker's capabilities (NET_ADMIN and the rest)
@@ -149,7 +158,27 @@ func (s *Supervisor) startWorker(w *worker, child [2]*os.File) (*process, error)
 		cmd.SysProcAttr.UseCgroupFD = true
 		cmd.SysProcAttr.CgroupFD = w.cg.fd()
 	}
-	p, err := start(cmd)
+	return startChild(cmd, child, true)
+}
+
+// containerSysProcAttr starts a worker in container mode: in the
+// container's own namespaces, as its slot's unprivileged user and group
+// with no supplementary groups (SETUID, SETGID), carrying caps as ambient
+// capabilities (Go keeps them across the uid change, PR_SET_KEEPCAPS),
+// in a session of its own and killed with the supervisor's thread.
+func containerSysProcAttr(uid uint32, caps []uintptr) *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{
+		Credential:  &syscall.Credential{Uid: uid, Gid: uid, Groups: []uint32{}},
+		AmbientCaps: caps,
+		Setsid:      true,
+		Pdeathsig:   syscall.SIGKILL,
+	}
+}
+
+// startChild starts cmd and closes the pair's child ends; openNS holds the
+// child's network namespace open (namespaces mode).
+func startChild(cmd *exec.Cmd, child [2]*os.File, openNS bool) (*process, error) {
+	p, err := start(cmd, openNS)
 	for _, f := range child {
 		_ = f.Close()
 	}
@@ -189,8 +218,10 @@ func (s *Supervisor) awaitExit(p *process) bool {
 
 // process is a started worker process with its network namespace held open.
 type process struct {
-	cmd   *exec.Cmd
-	pid   int
+	cmd *exec.Cmd
+	pid int
+	// netns is nil in container mode: the worker's namespace is the
+	// supervisor's own.
 	netns *os.File
 	gone  chan struct{} // closed once reaped
 	err   error         // Wait's result, set before gone closes
@@ -216,9 +247,11 @@ func startLocked(cmd *exec.Cmd) error {
 // start starts cmd from a goroutine locked to its OS thread for the
 // process's whole life (the parent-death signal fires when the thread that
 // forked the child exits, and Go ends a thread whose goroutine exits while
-// locked), and opens the child's network namespace before Wait can reap it,
-// so the pid can't be recycled under the open.
-func start(cmd *exec.Cmd) (*process, error) {
+// locked), and, with openNS, opens the child's network namespace before
+// Wait can reap it, so the pid can't be recycled under the open. A
+// container-mode worker shares the supervisor's namespace, and as another
+// user its /proc entries are closed to a supervisor without SYS_PTRACE.
+func start(cmd *exec.Cmd, openNS bool) (*process, error) {
 	p := &process{cmd: cmd, gone: make(chan struct{})}
 	started := make(chan error, 1)
 	go func() {
@@ -231,7 +264,9 @@ func start(cmd *exec.Cmd) (*process, error) {
 			return
 		}
 		p.pid = cmd.Process.Pid
-		p.netns, p.err = os.Open(fmt.Sprintf("/proc/%d/ns/net", p.pid))
+		if openNS {
+			p.netns, p.err = os.Open(fmt.Sprintf("/proc/%d/ns/net", p.pid))
+		}
 		started <- p.err
 		if p.err != nil {
 			_ = cmd.Process.Kill()

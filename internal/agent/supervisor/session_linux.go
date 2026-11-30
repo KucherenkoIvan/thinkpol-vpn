@@ -54,7 +54,7 @@ func newSession(sup *Supervisor, w *worker, p *process, control, data *ipc.Conn,
 // ready, the ready timeout ends it after; a worker being stopped while not
 // yet ready is simply torn down (stopped, no error).
 func (sn *session) awaitReady() (stopped bool, err error) {
-	init, err := ipc.InitMessage(ipc.Init{
+	init := ipc.Init{
 		Space:     sn.w.space.String(),
 		Interface: SpaceInterface,
 		Addrs:     sn.w.transit.space[:],
@@ -62,11 +62,15 @@ func (sn *session) awaitReady() (stopped bool, err error) {
 		UID:       sn.w.uid,
 		GID:       sn.w.uid,
 		PidsMax:   sn.sup.opts.PidsMax,
-	})
+	}
+	if sn.sup.container {
+		init.Interface, init.Addrs, init.Gateways, init.Container = "", nil, nil, true
+	}
+	m, err := ipc.InitMessage(init)
 	if err != nil {
 		return false, err
 	}
-	if err := sn.control.Send(init); err != nil {
+	if err := sn.control.Send(m); err != nil {
 		return false, err
 	}
 	go readControl(sn.control, sn.ready, sn.gone, func(ids []uint32) error {
@@ -192,7 +196,11 @@ func (sn *session) serve() error {
 		case <-sn.w.egressChanged:
 			// The root namespace's tables already follow the new egress,
 			// whatever this one does; a failure is retried with the next
-			// change, or in a fresh namespace.
+			// change, or in a fresh namespace. A container's table is the
+			// supervisor's alone (applyContainer).
+			if sn.sup.container {
+				continue
+			}
 			if err := applySpaceTable(sn.p.netns, sn.w.transit, sn.sup.currentSpaceEgress(sn.w)); err != nil {
 				sn.log.Error("the space's egress table", "err", err)
 			}

@@ -31,7 +31,9 @@ For example, a server whose network has a smaller MTU, logging at debug:
 {"mode": "server", "link_mtu": 1400, "log_level": "debug"}
 ```
 
-The keys are `mode`, `interface`, `link_mtu`, `log_level`, `map_poll`,
+The keys are `mode`, `isolation` (a server's: `"namespaces"`, the
+default, or `"container"`, see "Running a relay in a container"),
+`interface`, `link_mtu`, `log_level`, `map_poll`,
 `dns`, `dns_upstream` and `egress_allowed` (the last two are lists of
 strings); docs/design/configuration.md "Node level" has their types and
 defaults. **A server needs `"mode": "server"`**: a node runs as a device
@@ -90,6 +92,65 @@ while an agent you started by hand holds the host lock: stop it first. Package `
 When systemd captures the agent's stderr, journald stores it on disk;
 keeping the journal volatile is part of provisioning (TP-038), not of this
 runbook.
+
+## Running a relay in a container
+
+A server can run in a plain Docker container in container mode
+(`"isolation": "container"`, docs/design/server-agent.md "Container
+mode"): the container is its one space's isolation, so it needs no
+SYS_ADMIN, no AppArmor or seccomp exception and no writable /proc/sys. One
+container serves one space; a second space is another container. The
+image holds the `thinkpol` binary at `/usr/local/bin/thinkpol`, mode 0755
+(the worker runs it as another user); the state directory is a volume
+holding `node.key`, `space.pub` and `map.bin` as on any node, root's,
+0700. This is the run line the lab proves (lab test
+`TestRelayInAPlainContainer`), for a relay with a `reality` listener on
+port 443:
+
+```sh
+docker run -d --name thinkpol-relay --restart unless-stopped \
+  --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --cap-add KILL \
+  --device /dev/net/tun \
+  --read-only --tmpfs /run --tmpfs /tmp \
+  --security-opt no-new-privileges \
+  -v thinkpol-state:/var/lib/thinkpol \
+  -p 443:443/tcp \
+  -e THINKPOL_MODE=server -e THINKPOL_ISOLATION=container \
+  thinkpol thinkpol up
+```
+
+What each capability is for, and nothing else is needed:
+
+| Capability | For |
+|---|---|
+| `NET_ADMIN` | the supervisor's nftables table and routes; the worker's TUN, routes and tables |
+| `SETUID`, `SETGID` | starting the worker as its own unprivileged user (uid and gid 2000300000) with no supplementary groups, so it can't read root's files in the container, the state directory included |
+| `KILL` | stopping a worker, another user's process, that doesn't stop when asked |
+
+Docker's default AppArmor and seccomp profiles stay on: don't add
+`--privileged`, `apparmor=unconfined` or a seccomp profile. Docker gives a
+container on its own network `net.ipv4.ip_unprivileged_port_start=0`, so
+the listener on 443 and the worker's resolver on 53 need no
+NET_BIND_SERVICE. Use a Docker network of the container's own (the
+default bridge or a user-defined one), never `--network host`: the
+container's network namespace is what keeps the space from the host's.
+
+**An exit** (a space whose map grants egress) also needs the container's
+namespace to forward, which a read-only /proc/sys can't be told at run
+time: add `--sysctl net.ipv4.ip_forward=1`, and for IPv6
+`--sysctl net.ipv6.conf.all.forwarding=1` on a Docker network with IPv6.
+Without them the server stops at the first map that grants egress, naming
+the sysctl to set. It also refuses to start while reverse-path filtering
+is strict (`net.ipv4.conf.all.rp_filter` or `default.rp_filter` at 1),
+naming `--sysctl net.ipv4.conf.all.rp_filter=2`; Docker's default (0) is
+fine. In container mode the supervisor only reads these: a sysctl that
+already holds what it needs is left alone.
+
+`docker exec thinkpol-relay thinkpol status` shows the relay as on any
+server (one worker, no veth); `docker logs thinkpol-relay` its log. To
+update the binary, build a new image and recreate the container: the
+volume keeps the state. A map rotation copies `map.bin` into the volume
+the same way as onto a server (staged, then renamed over the old one).
 
 ## Rotating and distributing the map
 

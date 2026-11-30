@@ -200,6 +200,9 @@ func (s *Supervisor) applyIsolation(st tableState) error {
 
 // installIsolation sets up the tables with no slots yet.
 func (s *Supervisor) installIsolation() error {
+	if s.container {
+		return s.applyContainer()
+	}
 	s.mu.Lock()
 	st := s.tableState()
 	s.mu.Unlock()

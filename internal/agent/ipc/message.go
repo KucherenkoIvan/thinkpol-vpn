@@ -12,7 +12,7 @@ import (
 // Version is the protocol version carried in Init; a worker refuses an Init
 // whose version differs, so a half-replaced binary can't mismatch its
 // supervisor. Bump it on any wire change here.
-const Version = 6
+const Version = 7
 
 // ErrFull is returned by TrySend when the socket's send buffer is full, so
 // the message was not sent; the caller drops it.
@@ -105,6 +105,11 @@ type Init struct {
 	// PidsMax, when nonzero, caps the worker's processes through its own
 	// RLIMIT_NPROC, a fallback where the supervisor's cgroup couldn't.
 	PidsMax int64 `json:"pids_max"`
+	// Container is container mode: the worker runs in the container's own
+	// namespaces, started as host user and group UID and GID (no
+	// mapping), with no veth (Interface, Addrs and Gateways empty), and
+	// sandboxes itself without namespaces of its own.
+	Container bool `json:"container"`
 }
 
 // InitMessage encodes init with the current protocol version.

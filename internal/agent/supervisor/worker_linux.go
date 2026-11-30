@@ -71,6 +71,11 @@ func (s *Supervisor) newWorker(sp Space, slot int) *worker {
 		listenersChanged: make(chan struct{}, 1),
 		egressChanged:    make(chan struct{}, 1),
 	}
+	if s.container {
+		// No veth pair, no transit addresses: the container's namespace is
+		// the space's.
+		w.link, w.transit = "", transit{}
+	}
 	if s.cgroups != nil {
 		cg, err := s.cgroups.child(w.link, s.opts.MemoryMax, s.opts.PidsMax)
 		if err != nil {

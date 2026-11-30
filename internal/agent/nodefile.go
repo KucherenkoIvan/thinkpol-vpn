@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 )
 
 // NodeFile, in the state directory, is the operator's settings for this
@@ -30,6 +32,7 @@ const nodeFileLimit = 64 << 10
 // are not in it.
 type NodeSettings struct {
 	Mode          *Mode     `json:"mode"`
+	Isolation     *string   `json:"isolation"`
 	Interface     *string   `json:"interface"`
 	LinkMTU       *int      `json:"link_mtu"`
 	LogLevel      *string   `json:"log_level"`
@@ -79,6 +82,9 @@ func ApplyNodeFile(cfg *Config, flags *flag.FlagSet) error {
 	}
 	if s.Mode != nil && !given("Mode") {
 		cfg.Mode = *s.Mode
+	}
+	if s.Isolation != nil && !given("Isolation") {
+		cfg.Isolation = supervisor.Isolation(*s.Isolation)
 	}
 	if s.Interface != nil && !given("Interface") {
 		cfg.Interface = *s.Interface
@@ -175,6 +181,13 @@ func (s NodeSettings) check() error {
 	}
 	if s.Mode != nil {
 		bad("mode", checkMode(*s.Mode))
+	}
+	if s.Isolation != nil {
+		_, err := supervisor.ParseIsolation(*s.Isolation)
+		if err == nil && *s.Isolation == "" {
+			err = errors.New(`"": want namespaces or container, or leave the key out`)
+		}
+		bad("isolation", err)
 	}
 	if s.Interface != nil {
 		bad("interface", checkInterfaceName(*s.Interface))

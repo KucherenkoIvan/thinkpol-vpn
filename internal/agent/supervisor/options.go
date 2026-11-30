@@ -151,9 +151,42 @@ var MasqueradePorts = [2]uint16{32768, 60999}
 // sysctls' own lifetime.
 const DefaultRuntimeDir = "/run/thinkpol"
 
+// Isolation is what keeps a space's worker apart from the node:
+// namespaces of its own, or the container the whole server runs in.
+type Isolation string
+
+const (
+	// IsolationNamespaces, the default, runs each space's worker in its own
+	// user, network, mount, PID, IPC, UTS and cgroup namespaces, wired to
+	// the root namespace by a veth pair. It needs SYS_ADMIN.
+	IsolationNamespaces Isolation = "namespaces"
+	// IsolationContainer takes the container the server runs in as the
+	// space's isolation: one space, its worker in the container's own
+	// namespaces as an unprivileged user, so the container needs no
+	// SYS_ADMIN (docs/design/server-agent.md "Container mode").
+	IsolationContainer Isolation = "container"
+)
+
+// ErrOneSpace is SetSpaces given more than one space in container mode.
+var ErrOneSpace = errors.New("supervisor: container isolation serves one space: run a container per space")
+
+// ParseIsolation checks an isolation's name; empty is the default.
+func ParseIsolation(s string) (Isolation, error) {
+	switch i := Isolation(s); i {
+	case "":
+		return IsolationNamespaces, nil
+	case IsolationNamespaces, IsolationContainer:
+		return i, nil
+	}
+	return "", fmt.Errorf("isolation %q: want %s or %s", s, IsolationNamespaces, IsolationContainer)
+}
+
 // Options configures a supervisor. Zero values take the defaults; NewRoot
 // has none.
 type Options struct {
+	// Isolation is how the workers are kept apart (IsolationNamespaces).
+	// IsolationContainer serves one space.
+	Isolation Isolation
 	// Command starts a worker; the supervisor appends "-space <id>".
 	// Default: the running binary's `worker` command (/proc/self/exe).
 	Command []string
@@ -299,6 +332,11 @@ func (b Backoff) next(prev, ran time.Duration) time.Duration {
 }
 
 func (o Options) withDefaults() (Options, error) {
+	isolation, err := ParseIsolation(string(o.Isolation))
+	if err != nil {
+		return o, fmt.Errorf("supervisor: %w", err)
+	}
+	o.Isolation = isolation
 	if o.TransitIPv4 == (netip.Prefix{}) {
 		o.TransitIPv4 = DefaultTransitIPv4
 	}
@@ -365,8 +403,12 @@ func (o Options) withDefaults() (Options, error) {
 // a conntrack zone's 16 bits.
 const maxSlots = 60000
 
-// slots is how many workers the transit prefixes have room for.
+// slots is how many workers the transit prefixes have room for; one in
+// container mode.
 func (o Options) slots() int {
+	if o.Isolation == IsolationContainer {
+		return 1
+	}
 	return min(1<<min(30-o.TransitIPv4.Bits(), 30), 1<<min(64-o.TransitIPv6.Bits(), 30), maxSlots)
 }
 
