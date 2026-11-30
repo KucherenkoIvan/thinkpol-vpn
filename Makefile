@@ -39,7 +39,7 @@ NOCGO_PKGS := ./internal/dataplane/... ./internal/netmap/... ./internal/lists/..
 DESKTOP_ONLY_RE := /internal/dataplane/(tun|egress|firewall)(/|$$)
 
 # The branch the protobuf schemas must stay wire-compatible with.
-BUF_BREAKING_AGAINST ?= rewrite
+BUF_BREAKING_AGAINST ?= master
 
 # cgo is off unless a target turns it on (test-race).
 export CGO_ENABLED := 0
