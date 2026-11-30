@@ -57,6 +57,9 @@ type fakePF struct {
 	skip []string
 	// noInterfaces: -s Interfaces -v lists nothing at all.
 	noInterfaces bool
+	// interfaces, if set, is what -s Interfaces -v prints, verbatim, in
+	// place of the listing skip makes.
+	interfaces []byte
 	// hits are packets each rule of the guard's anchor matched, by index,
 	// as `-s rules -v` counts them.
 	hits map[int]uint64
@@ -303,6 +306,10 @@ func (f *fakePF) run(ctx context.Context, stdin []byte, args ...string) (pfOutpu
 		}
 	case slices.Equal(args, []string{"-s", "Interfaces", "-v"}) && anchor == "":
 		if f.noInterfaces {
+			break
+		}
+		if f.interfaces != nil {
+			b.Write(f.interfaces)
 			break
 		}
 		for _, name := range slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(fakeInterfaces), f.skip...)))) {

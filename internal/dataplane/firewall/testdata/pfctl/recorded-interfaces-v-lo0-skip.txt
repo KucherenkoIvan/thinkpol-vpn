@@ -1,0 +1,19 @@
+ALL
+anpi0
+anpi1
+ap1
+awdl0
+bridge0
+en0
+en1
+en2
+en3
+en4
+gif0
+llw0
+lo0 (skip)
+stf0
+utun0
+utun1
+utun2
+utun3
