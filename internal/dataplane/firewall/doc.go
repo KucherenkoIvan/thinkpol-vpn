@@ -658,17 +658,18 @@
 // anchor passes them), any other carries everything past the kill
 // switch. So last, every Apply that loads (or finds its anchor intact),
 // enables pf and kills the refused states cleanly reads `pfctl -s
-// Interfaces -v` as the guard does (SkippedNames) and fails, wrapping
-// [ErrKillSwitchInPlace], while pf skips any name but lo0 and,
-// connected, the TUN, naming them: the agent's status then says the kill
-// switch isn't enforced (`kill_switch_not_enforced`) and its log names
-// the interfaces, until an Apply finds the skip gone (the agent applies
-// again at its 10 s tick). It never edits pf.conf or the main ruleset:
+// Interfaces -v` as the guard does (SkippedNames) and fails with
+// [ErrKillSwitchSkipped] (which wraps [ErrKillSwitchInPlace]) while pf
+// skips any name but lo0 and, connected, the TUN, naming them: the
+// agent's status then says the kill switch isn't enforced
+// (`kill_switch_not_enforced`) and its log names the interfaces, until
+// an Apply finds the skip gone (the agent applies again no sooner than
+// 5 s after, at worst about 15 s). It never edits pf.conf or the main ruleset:
 // the skip is someone else's. A Mac's listing names lo0, skipped or not
 // (one recorded on a Mac lists it among its interfaces; a device run on
 // macOS 26, 2026-11-29, listed a skip on it as "lo0 (skip)", even with
 // pf disabled), so a listing without lo0 fails Apply, in place, as one
-// pfctl refuses does and as the read-backs do. A name listed skipped
+// pfctl refuses does (both [ErrKillSwitchSkipped] too). A name listed skipped
 // counts whether an interface has it or not: a Mac wasn't measured for a
 // name no interface has, and counting it over-reports, the safe side. A
 // skip on a group's name (`set skip on lo`) listed nothing on that Mac,

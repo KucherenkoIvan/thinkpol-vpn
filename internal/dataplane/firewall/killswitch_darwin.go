@@ -53,11 +53,10 @@ const KillSwitchPlace = "the pf anchor " + KillSwitchAnchor + ", its pf referenc
 // kills states again only when the text loaded changed (or pf was found
 // stale), as a good load does. Last, once the load (or the anchor found
 // intact), pf's enabling and the kill went cleanly, it reads the names pf
-// skips (checkSkipped): one but lo0 and, connected, the TUN fails Apply,
-// wrapping [ErrKillSwitchInPlace]. Unlike the guard it
-// doesn't look for the other ways past its anchor (quick passes above
-// the hook, earlier anchors): the guard's anchor sorts before it on
-// purpose.
+// skips (checkSkipped): one but lo0 and, connected, the TUN fails Apply
+// with [ErrKillSwitchSkipped] (in place). Unlike the guard it doesn't
+// look for the other ways past its anchor (quick passes above the hook,
+// earlier anchors): the guard's anchor sorts before it on purpose.
 type KillSwitch struct {
 	mu sync.Mutex
 	pfEnabler

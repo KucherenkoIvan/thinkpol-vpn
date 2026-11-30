@@ -498,10 +498,11 @@ const (
 	ProblemGuardUnsupported Problem = "ipv6_guard_unsupported"
 	// ProblemKillSwitch: a device's kill switch isn't as meant: putting
 	// it in place or removing it failed, or it is in place but not whole
-	// (on macOS pf skips an interface, which the log names). Retried: at
-	// the 10 s re-apply tick when the rules are in place all the same,
-	// else at the node's next event or tick. While it should be in,
-	// traffic may leave around the tunnel when it is down.
+	// (on macOS pf skips an interface, which the log names). Retried at
+	// the node's next event or tick; a pf skip at the first one at least
+	// half the 10 s re-apply period after the attempt, at worst about
+	// 15 s later. While it should be in, traffic may leave around the
+	// tunnel when it is down.
 	ProblemKillSwitch Problem = "kill_switch_not_enforced"
 	// ProblemKillSwitchUnsupported: the OS can't hold the kill switch
 	// (Linux: no nf_tables; macOS: no pfctl) while it should be in.
