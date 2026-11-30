@@ -54,9 +54,12 @@ const KillSwitchPlace = "the pf anchor " + KillSwitchAnchor + ", its pf referenc
 // stale), as a good load does. Last, once the load (or the anchor found
 // intact), pf's enabling and the kill went cleanly, it reads the names pf
 // skips (checkSkipped): one but lo0 and, connected, the TUN fails Apply
-// with [ErrKillSwitchSkipped] (in place). Unlike the guard it doesn't
-// look for the other ways past its anchor (quick passes above the hook,
-// earlier anchors): the guard's anchor sorts before it on purpose.
+// with [ErrKillSwitchSkipped] (in place); while pf's reference is still
+// owed (a release that failed, a token unread), with the plain
+// [ErrKillSwitchInPlace] instead, so the next pass retries the release.
+// Unlike the guard it doesn't look for the other ways past its anchor
+// (quick passes above the hook, earlier anchors): the guard's anchor
+// sorts before it on purpose.
 type KillSwitch struct {
 	mu sync.Mutex
 	pfEnabler
