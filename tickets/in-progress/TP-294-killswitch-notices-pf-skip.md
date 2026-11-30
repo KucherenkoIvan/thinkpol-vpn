@@ -9,8 +9,8 @@ size: S
 depends_on: []
 refs: [D4, R2, RR57]
 needs_human: macos
-owner: ""
-branch: ""
+owner: "agent-tp-294"
+branch: "tp-294-killswitch-skip"
 ---
 
 ## Goal
@@ -43,3 +43,4 @@ A pf skip on any interface but lo0 and the kill switch's utun (`set skip on en0`
 
 ## Log
 - 2026-11-30 created in backlog (device run on macOS 26: pfctl lists a skip on an interface's own name; owner approved as M2 work)
+- 2026-11-30 backlog → in-progress — owner: agent-tp-294, branch: tp-294-killswitch-skip
