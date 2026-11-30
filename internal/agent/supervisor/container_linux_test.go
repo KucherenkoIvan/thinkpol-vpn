@@ -102,7 +102,7 @@ func TestContainerWorkerHasNoNamespaces(t *testing.T) {
 
 	table := nftTable(t)
 	for _, want := range []string{
-		"chain space_out", "chain worker_out", "iiftype none", fmt.Sprintf("skuid %d", w.UID),
+		"chain space_out", "chain worker_out", "meta iiftype 65534 goto space_out", fmt.Sprintf("skuid %d", w.UID),
 		"169.254.0.0/16 counter packets 0 bytes 0 drop", `oifname "lo" meta nfproto ipv4 accept`,
 		"ip daddr 192.0.2.7 tcp dport 443 accept", "masquerade to :32768-60999",
 	} {
