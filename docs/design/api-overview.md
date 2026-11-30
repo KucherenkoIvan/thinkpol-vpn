@@ -8,10 +8,10 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 
 **What exists** (updated 2026-11-22; the findings below are the 2026-10-28 snapshot's).
 
-- **One binary, `thinkpol`, with 22 visible commands and two hidden ones.** There are four groups:
+- **One binary, `thinkpol`, with 23 visible commands and two hidden ones.** There are four groups:
   - the node: `up`, `rollback`;
   - local API clients: `status`, `connect`, `disconnect`, `spaces`, `rules preset`, `connect-on-boot`, `kill-switch`, `allow-lan`, `logs`, `diag`;
-  - the service: `service install|uninstall`;
+  - the service: `service install|uninstall|update`;
   - development tooling: `dev keygen|map|lists …`.
   
   Plus `version`, the hidden `worker`, and the hidden `service connect-on-boot`, kept only to refuse with a message (TP-166).
@@ -147,7 +147,9 @@ A server's worker gets a private tmpfs mounted at `/run/thinkpol` inside its san
 
 | File | Written by | Mode | Read by |
 |---|---|---|---|
-| `/usr/local/bin/thinkpol` | `service install` | 0755 root | the service manager |
+| `/usr/local/bin/thinkpol` | `service install`, `service update` (through the new binary's `service install`) | 0755 root | the service manager |
+| `/usr/local/bin/thinkpol.previous` | `service update`: the binary its last update or rollback replaced, once the agent is back (TP-298) | the installed binary's (0755) root | `service update -rollback`, which installs it and keeps the binary it replaces here |
+| `/usr/local/bin/.thinkpol.update`, `.thinkpol.kept` | `service update`, while it runs: the binary being installed and the one it replaces | 0755 root | `service update`; removed when it ends (one killed mid-update leaves them, and the next update writes over them) |
 | `/etc/systemd/system/thinkpol.service` | `service install`, `service connect-on-boot` | 0644 | systemd; `service connect-on-boot` refuses one that isn't byte for byte what install writes; `service install` warns and writes it over; `service uninstall` removes it without comparing |
 | `/Library/LaunchDaemons/org.thinkpol.agent.plist` (macOS) | same | 0644 | launchd; `service *`, the same way |
 | `/etc/systemd/system/thinkpol.service.d/*.conf` (Linux) | no thinkpol command: only an operator, by hand | — | systemd only. thinkpol never reads, reports or removes drop-ins (F1) |

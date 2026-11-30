@@ -79,6 +79,36 @@
 // setting went: the device file, off until a member turns it on. The
 // setting it carried is not carried over.
 //
+// # What update does
+//
+// `thinkpol service update <binary>` ([Updater]) replaces the installed
+// binary with another, as root, and puts it back unless the agent comes
+// back as it was. It refuses, changing nothing, without an installed
+// service (the definition and [BinaryPath], a regular file in a trusted
+// directory). It copies the new binary beside the installed one
+// (stagedPath, root's 0755) so that what it checks is what it installs,
+// and refuses one whose `version` doesn't run (within versionTimeout),
+// isn't thinkpol's, names another platform than the installed binary's
+// `version` (this process's, when that one doesn't answer), or is byte
+// for byte the installed binary, unless forced. It reads the agent's
+// state through the local API ([AgentState]), keeps a copy of the
+// installed binary (keptPath, its mode), and runs the new binary's own
+// `service install` without SUDO_USER: each binary installs itself with
+// its own definition, so a definition that changed between versions is
+// written by the version that runs under it, an update and a rollback
+// alike. Then it waits, up to [UpdateWait] (`-wait`), until the agent is
+// back as it was and stays so for [UpdateSettle]: the same mode, a
+// device's connection as it was (connecting may come back connected), a
+// server serving with every worker that was ready ready, and the new
+// version (an agent too old to report one is taken for any). An agent
+// that didn't answer before is waited on only until it answers. Once it
+// holds, the kept copy becomes [PreviousPath]; if not, the kept copy's
+// `service install` puts it back, with the same wait, PreviousPath stays
+// as it was, and update fails saying what failed and that it rolled back.
+// `-rollback` is the same with PreviousPath as the new binary, the
+// installed one becoming the previous, so it toggles. Neither touches the
+// node file, the device file, the state directory, the map or the keys.
+//
 // # The definitions
 //
 // Both run `thinkpol up -service` and set nothing else: the node's
@@ -228,7 +258,11 @@
 // leaving nothing, before and after a reboot; and a server under systemd
 // (lab TestServiceUninstallAfterAServerCrash): killed while it serves a
 // space's egress, uninstalled at once, leaving none of its supervisor's
-// forwarding, tables, veths or routes. launchd is tested as files
+// forwarding, tables, veths or routes. The device's lab test also
+// updates the running, connected agent with `service update`: to another
+// build (back connected, the replaced binary kept as the previous), to a
+// build whose agent never starts (rolled back, connected again, the
+// previous unchanged), and back with -rollback. launchd is tested as files
 // and with a fake launchctl here (plutil reads a device's plist, its
 // StandardErrorPath included); the install, reboot and uninstall on a
 // Mac are the owner's device steps (TP-046's checklist), and a crash's

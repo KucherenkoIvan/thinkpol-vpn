@@ -184,17 +184,22 @@ has until you rotate a new one.
 ## Updating a binary over SSH
 
 Signed updates distributed through the network arrive with the controller
-(TP-044). Until then, updates are hand-carried:
+(TP-044). Until then, updates are hand-carried, one node at a time, with
+`thinkpol service update` (macOS and Linux, as root). It checks the new
+binary runs on the node, keeps the installed one, installs the new one and
+restarts the agent, waits up to a minute (`-wait`) for the agent to be
+back as it was (a device connected if it was, a server serving with its
+workers ready), and puts the installed binary back if it isn't. It never
+touches `node.json`, `device.json`, the keys or the map. A relay that runs
+in a container is updated by replacing its image instead (TP-297).
 
 1. Build or download the binary for the node's platform (`make build` from
    the revision you trust; verify a release's checksum with whatever
-   accompanied it). Stage it in a directory made on the node and check it
-   runs there before installing:
+   accompanied it), and copy it to a directory made on the node:
 
    ```sh
    staging=$(ssh root@<node> mktemp -d)
    scp bin/thinkpol root@<node>:"$staging/thinkpol"
-   ssh root@<node> "\"$staging/thinkpol\" version"
    ```
 
    A binary from before TP-111 picked a server's mode by its kind in the
@@ -214,18 +219,36 @@ Signed updates distributed through the network arrive with the controller
    shows `mode_mismatch`, and `service install` warns that the map makes
    it a server while node.json sets no mode.
 
-2. Install the staged binary as the service: it copies itself over
-   `/usr/local/bin/thinkpol` with a rename (an agent restarted mid-copy
-   never runs a half-written file) and restarts the agent:
+2. Update. The installed binary runs the update (a binary from before
+   TP-298 has no `service update`: run the staged one's,
+   `"$staging/thinkpol" service update "$staging/thinkpol"`, the first
+   time):
 
    ```sh
-   ssh root@<node> "\"$staging/thinkpol\" service install && rm -rf \"$staging\""
+   ssh root@<node> "thinkpol service update \"$staging/thinkpol\" && rm -rf \"$staging\""
    ```
 
-3. `ssh root@<node> thinkpol status`: serving again, workers ready.
+   It prints the versions, old → new, and `update done` once the agent is
+   back. Exit 1 with `rolled back` means the new agent didn't come back
+   within the wait: the old binary runs again and the message says what
+   failed; the staging directory stays, to look at. It refuses, changing
+   nothing, a binary that doesn't run on the node, one built for another
+   platform, and the installed binary itself (`-force` installs it again).
 
-The restart is the whole outage: keys and map are on disk, and the agent
-refuses to start twice on one host, so a stray manual run changes nothing.
+3. `ssh root@<node> thinkpol status`: the `version` line is the new one;
+   a server is serving, its workers ready.
+
+To go back to the binary the last update replaced
+(`/usr/local/bin/thinkpol.previous`), with the same wait:
+
+```sh
+ssh root@<node> thinkpol service update -rollback
+```
+
+A second `-rollback` undoes the first. The restart is the whole outage:
+keys and map are on disk, and the agent refuses to start twice on one
+host, so a stray manual run changes nothing. On a device the restart's
+stop fails closed like a crash (docs/design/security.md, "Kill switch").
 
 ## Clocks
 

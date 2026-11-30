@@ -45,6 +45,7 @@ commands:
   service connect-on-boot  show or set whether the service connects this device at boot (off by default); setting it needs root
   service install          run this node as a service (systemd, launchd), started at boot; as root
   service uninstall        stop the service and remove it and its binary (its group and the node's keys and map stay); as root
+  service update           install another thinkpol binary as the service's, keeping the installed one, and put it back unless the agent comes back as it was; as root
   spaces                   list the spaces this node is enrolled in
   status                   show the running node's state: connection, space, health, peers
   up                       run this node from the keys and map in its state directory (environment: THINKPOL_*)
@@ -69,6 +70,7 @@ Signals. `up` owns SIGINT and SIGTERM: the go-kernel app shuts down gracefully, 
 | `rollback` | the host | root | one line per part | not yet (TP-181) |
 | `service install` | the service manager | root | a few lines | no |
 | `service uninstall` | the service manager | root | a few lines | no |
+| `service update` | the binary to install, the service manager, `GetStatus` | root | a few lines | no |
 | `service connect-on-boot` | the service definition | anyone to show it, root to set it | one line | no |
 | `dev keygen node`, `dev keygen space` | files | anyone | file list | no |
 | `dev map build`, `dev map rotate`, `dev map inspect`, `dev map spec` | files | anyone | text | no |
@@ -83,6 +85,8 @@ Prints the version, the Go version and the platform. The version comes from `-ld
 $ thinkpol version
 thinkpol dev go1.26.10 linux/arm64
 ```
+
+It is the binary you run's. The running agent's, the installed binary's, is `status`'s `version` line (`agent_version` in `-json`).
 
 Errors: an extra argument is a usage error (exit 2).
 
@@ -182,6 +186,7 @@ state:            disconnected
 health:           down: disconnected
 space:            740e402e696b17850eebc1d43a451bd1, map version 1793188210
 mode:             device
+version:          v0.2.0
 rule preset:      space (applies once connected)
 connect-on-boot:  off
 ```
@@ -194,6 +199,7 @@ state:            connected
 health:           ok
 space:            740e402e696b17850eebc1d43a451bd1, map version 1793188210
 mode:             device
+version:          v0.2.0
 rule preset:      space
 connect-on-boot:  off
 interface:        tun0
@@ -585,6 +591,52 @@ the service is stopped, but its definition (/etc/systemd/system/thinkpol.service
 
 It exits 1. With neither the definition nor the binary on disk there is nothing for `-force` to keep, so the failure is the `warning: left on the host` line and it exits 0, as with nothing installed. Other errors: not root, and an agent run by hand holding the lock, with the same messages as install.
 
+### `service update`
+
+Replaces the installed binary with another, as root (TP-298), and puts it back unless the agent comes back as it was. Synopsis: `thinkpol service update [-force] [-wait d] <new binary>`, or `thinkpol service update -rollback [-wait d]`.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-force` | false | install the binary even if it is the installed one |
+| `-wait` | `1m` | how long to wait for the agent to be back as it was before putting the replaced binary back |
+| `-rollback` | false | put back the binary the last update or rollback replaced, `/usr/local/bin/thinkpol.previous` |
+
+It:
+
+- refuses unless the service is installed (its definition and `/usr/local/bin/thinkpol`, in a directory only root can change);
+- copies the new binary beside the installed one (`/usr/local/bin/.thinkpol.update`, root's 0755), so what it checks is what it installs, and runs its `version` (10 s at most): it refuses one that doesn't run, isn't thinkpol's, is built for another platform than the installed binary (this host's, when that one doesn't say), or is byte for byte the installed one (unless `-force`);
+- reads the agent's state through the local API: its mode, its connection, the spaces whose worker is ready (an agent that doesn't answer is waited on only until it answers, and the update says so);
+- keeps a copy of the installed binary (`/usr/local/bin/.thinkpol.kept`, its mode), and runs the new binary's `service install`, without `SUDO_USER` (no one is added to the group): it copies itself over `/usr/local/bin/thinkpol` with a rename, writes its own definition, and restarts the agent, as `service install` does;
+- waits, up to `-wait`, until the local API answers with the agent back as it was and it stays so for 3 s: a device connected if it was, disconnected if it was (one that was connecting, connected or connecting), a server serving if it served with every space's worker ready that was, the same mode, and the new version (an agent that doesn't report its version, one older than TP-298, is taken for any). An agent under the service answers about a second after its start and a device is connected seconds later (its data plane is local, no handshake is waited on); a failing start is retried every 5 s, so a minute is about ten starts;
+- once it holds, the kept binary becomes `/usr/local/bin/thinkpol.previous` (an older previous is replaced);
+- if it doesn't, it runs the kept binary's `service install`, waits the same way, removes the kept copy, keeps the previous as it was, and exits 1 saying what failed and that it rolled back (or that putting the binary back failed too, and how).
+
+`-rollback` does the same with `/usr/local/bin/thinkpol.previous` as the new binary, the installed one becoming the previous, so a second rollback undoes the first; a previous that doesn't run, or is the installed binary, is refused. Neither touches `node.json`, `device.json`, the state directory, the map or the keys: a binary that wants a newer `device.json` than an older one reads is the configuration's concern ([configuration.md](configuration.md)).
+
+```
+$ sudo thinkpol service update ./thinkpol
+update: v0.2.0 → v0.3.0
+  installed and started /etc/systemd/system/thinkpol.service
+update done: the agent runs v0.3.0, back as it was; /usr/local/bin/thinkpol.previous is the replaced binary (thinkpol service update -rollback)
+$ sudo thinkpol service update -rollback
+rollback: v0.3.0 → v0.2.0
+  installed and started /etc/systemd/system/thinkpol.service
+rollback done: the agent runs v0.2.0, back as it was; /usr/local/bin/thinkpol.previous is the replaced binary (thinkpol service update -rollback)
+```
+
+Two builds of one version (a `-dirty` one) print `v0.3.0 → v0.3.0 (another build)`. A new binary whose agent never comes back:
+
+```
+$ sudo thinkpol service update ./thinkpol
+update: v0.2.0 → v0.3.0
+  installed and started /etc/systemd/system/thinkpol.service
+update failed: the agent wasn't back as it was within 1m0s: its local API doesn't answer: the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock); putting v0.2.0 back
+  installed and started /etc/systemd/system/thinkpol.service
+thinkpol service update: update to v0.3.0 failed: the agent wasn't back as it was within 1m0s: …; rolled back: the binary it replaced runs again, back as it was
+```
+
+Errors (exit 1 unless said): not root (77), a missing binary (66), bad arguments (64), `the service is not installed (no /etc/systemd/system/thinkpol.service): thinkpol service install installs it`, `the new binary doesn't run here: …`, `the new binary is built for linux/arm64, the service runs linux/amd64`, `it is the installed binary (v0.3.0): nothing to update; -force installs it again`, `there is no previous binary to roll back to (/usr/local/bin/thinkpol.previous): only an update keeps one`. A relay that runs in a container is updated by replacing its image instead (TP-297).
+
 ### `service connect-on-boot`
 
 With no argument it shows the installed service's setting. With `on` or `off`, as root, it rewrites the definition and reloads the manager. The running agent isn't restarted: the setting counts from the next boot. A device keeps its last connect or disconnect for the rest of a boot, in the [connect record](api-overview.md#on-disk-state). Synopsis: `thinkpol service connect-on-boot [on|off]`. It has no flags.
@@ -829,6 +881,7 @@ Refusals travel as go-kernel domain error codes over gRPC status codes. The clie
 - `workers`, `public_listeners`, `uplink`: on a server;
 - `rule_preset`, `rules_enforced`, `rule_preset_unavailable`, `connect_on_boot`: a device's toggles (TP-048 adds the kill switch and allow-LAN here); `rules_enforced` is set only while the data plane's router enforces `rule_preset` (unset while disconnected, and while the router still enforces the preset it had; a router that enforces it while the rest of its layout is retried leaves it set, with the problem `rule_preset_incomplete`);
 - `maps_refused`, `last_run_crashed`, `last_run_unreadable`;
+- `agent_version`: the running agent's `thinkpol version` (TP-298), empty from an older agent;
 - no `schema_version` on the wire: the CLI's JSON adds its own (the localapi package doc's "JSON").
 
 `data_plane` also has `interface`, the TUN's name.

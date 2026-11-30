@@ -302,6 +302,7 @@ func TestBackAsItWasIsTheMembersState(t *testing.T) {
 		{AgentState{Mode: agent.ModeDevice, Connection: agent.Disconnected}, AgentState{Mode: agent.ModeDevice, Connection: agent.Connected}, true, false},
 		{AgentState{Mode: agent.ModeDevice, Connection: agent.Connecting}, AgentState{Mode: agent.ModeDevice, Connection: agent.Connected}, true, true},
 		{AgentState{Mode: agent.ModeDevice, Connection: agent.Connected}, AgentState{Mode: agent.ModeServer, Connection: agent.Serving}, true, false},
+		{AgentState{Mode: agent.ModeDevice, Connection: agent.Connecting}, AgentState{Mode: agent.ModeServer, Connection: agent.Connecting}, true, false},
 		{AgentState{Mode: agent.ModeServer, Connection: agent.Serving, ReadySpaces: []string{"a", "b"}},
 			AgentState{Mode: agent.ModeServer, Connection: agent.Serving, ReadySpaces: []string{"b"}}, true, false},
 		{AgentState{}, AgentState{Mode: agent.ModeDevice, Connection: agent.Disconnected}, false, true},

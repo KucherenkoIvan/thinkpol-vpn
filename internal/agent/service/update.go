@@ -31,13 +31,11 @@ const (
 	// second after the start, a device is connected a few seconds after
 	// (its data plane is local: no handshake is waited on), a server's
 	// workers are ready within seconds; a start that fails is retried
-	// every RestartAfterSeconds. A minute is ten such starts.
+	// every RestartAfterSeconds: a minute is about ten such starts.
 	UpdateWait = time.Minute
 	// UpdateSettle is how long the agent must stay back before the update
 	// holds: one that crashes right after it is up isn't taken.
 	UpdateSettle = 3 * time.Second
-	// updatePoll is how often the wait reads the agent.
-	updatePoll = 500 * time.Millisecond
 	// versionTimeout bounds `<binary> version`; installTimeout `<binary>
 	// service install`, whose stop alone may take StopTimeoutSeconds.
 	versionTimeout = 10 * time.Second

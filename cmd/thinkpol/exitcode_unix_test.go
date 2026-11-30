@@ -286,6 +286,11 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 			exitRow{name: "service update: permission denied", args: []string{"service", "update", missing}, code: exitNoPerm, stderr: "as root"},
 		)
 	}
+	// Root (a lab node, no service installed): a binary that isn't there
+	// is refused before anything is read or changed.
+	if root && runtime.GOOS == "linux" {
+		rows = append(rows, exitRow{name: "service update: missing binary", args: []string{"service", "update", missing}, code: exitNoInput})
+	}
 
 	tested, changes, outcomes := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, r := range rows {
