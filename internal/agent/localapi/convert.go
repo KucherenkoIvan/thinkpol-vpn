@@ -209,6 +209,29 @@ func modeProto(m agent.Mode) localapiv1.Mode {
 	return localapiv1.Mode_MODE_UNSPECIFIED
 }
 
+// ModeOf is the mode m on the wire names: a device unless it says
+// server.
+func ModeOf(m localapiv1.Mode) agent.Mode {
+	if m == localapiv1.Mode_MODE_SERVER {
+		return agent.ModeServer
+	}
+	return agent.ModeDevice
+}
+
+// ConnectionOf is the connection c on the wire names: disconnected unless
+// it says otherwise.
+func ConnectionOf(c localapiv1.Connection) agent.Connection {
+	switch c {
+	case localapiv1.Connection_CONNECTION_CONNECTING:
+		return agent.Connecting
+	case localapiv1.Connection_CONNECTION_CONNECTED:
+		return agent.Connected
+	case localapiv1.Connection_CONNECTION_SERVING:
+		return agent.Serving
+	}
+	return agent.Disconnected
+}
+
 func connectionProto(c agent.Connection) localapiv1.Connection {
 	switch c {
 	case agent.Disconnected:

@@ -52,6 +52,10 @@ func TestExitCodeMapsEachFailure(t *testing.T) {
 		{wrap(localapi.ErrPresetUnavailable), exitFailure},
 		{wrap(localapi.ErrStartFailed), exitFailure},
 		{wrap(localapi.ErrKillSwitchNotEnforced), exitFailure},
+		{wrap(service.ErrUpdateRunning), exitTempFail},
+		{wrap(service.ErrNotBack), exitUnavailable},
+		// A failed update that rolled back, the node as it was: 1.
+		{errors.New("update to v2 failed: ...; rolled back"), exitFailure},
 	} {
 		if got := exitCode(c.err); got != c.code {
 			t.Errorf("%v: exit %d, want %d", c.err, got, c.code)

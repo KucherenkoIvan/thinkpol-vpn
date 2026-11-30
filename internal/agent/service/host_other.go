@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 )
@@ -16,7 +17,7 @@ func HostInstaller(io.Writer, agent.Platform) (Installer, error) {
 }
 
 // HostUpdater refuses on this OS.
-func HostUpdater(io.Writer, func(context.Context) (AgentState, error)) (Updater, error) {
+func HostUpdater(io.Writer, func(context.Context) (AgentState, error), time.Duration) (Updater, error) {
 	return Updater{}, errors.ErrUnsupported
 }
 

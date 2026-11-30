@@ -3,25 +3,30 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
-	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
 func init() {
 	register(command{
 		path:    "service update",
-		args:    "[-force] [-wait d] <new binary> | -rollback",
+		args:    "[-force] [-wait d] <new binary> | -rollback [-wait d]",
 		summary: "install another thinkpol binary as the service's, keeping the installed one, and put it back unless the agent comes back as it was; as root",
 		run:     runServiceUpdate,
+		// The first SIGINT or SIGTERM ends the wait and puts the replaced
+		// binary back; later ones don't kill that halfway.
+		ownsSignals: true,
 	})
 }
 
-func runServiceUpdate(ctx context.Context, e env, args []string) error {
+func runServiceUpdate(_ context.Context, e env, args []string) error {
 	fs := flag.NewFlagSet("service update", flag.ContinueOnError)
 	rollback := fs.Bool("rollback", false, "put back the binary the last update or rollback replaced ("+service.PreviousPath+")")
 	force := fs.Bool("force", false, "install the binary even if it is the installed one")
@@ -29,60 +34,60 @@ func runServiceUpdate(ctx context.Context, e env, args []string) error {
 	if err := parseFlags(fs, e, args); err != nil {
 		return err
 	}
-	if *rollback && (fs.NArg() != 0 || *force) || !*rollback && fs.NArg() != 1 || *wait <= 0 {
+	switch {
+	case *wait <= 0,
+		*rollback && (fs.NArg() != 0 || *force),
+		!*rollback && fs.NArg() != 1:
 		return errUsage
 	}
 	if err := service.CheckRoot(); err != nil {
 		return err
 	}
-	up, err := service.HostUpdater(e.stdout, readAgentState)
+	ctx, stop := updateSignals(e)
+	defer stop()
+	readAgent := func(ctx context.Context) (service.AgentState, error) {
+		return localapi.ReadAgentState(ctx, agent.DefaultAPISocket())
+	}
+	up, err := service.HostUpdater(e.stdout, readAgent, *wait)
 	if err != nil {
 		return err
 	}
-	up.Wait = *wait
 	if *rollback {
 		return up.Rollback(ctx)
 	}
 	path, err := filepath.Abs(fs.Arg(0))
-	if err != nil {
-		return err
+	if err == nil {
+		path, err = filepath.EvalSymlinks(path)
 	}
-	if _, err := os.Stat(path); err != nil {
-		return inputError{err}
+	if err != nil {
+		return input(err)
 	}
 	return up.Update(ctx, path, *force)
 }
 
-// readAgentState is the running agent's state as an update compares it,
-// read from the local API at its default socket.
-func readAgentState(ctx context.Context) (service.AgentState, error) {
-	c, err := localapi.Dial(agent.DefaultAPISocket())
-	if err != nil {
-		return service.AgentState{}, err
-	}
-	defer func() { _ = c.Close() }()
-	st, err := c.Status(ctx)
-	if err != nil {
-		return service.AgentState{}, err
-	}
-	out := service.AgentState{Version: st.GetAgentVersion(), Mode: agent.ModeDevice}
-	if st.GetMode() == localapiv1.Mode_MODE_SERVER {
-		out.Mode = agent.ModeServer
-	}
-	switch st.GetConnection() {
-	case localapiv1.Connection_CONNECTION_CONNECTING:
-		out.Connection = agent.Connecting
-	case localapiv1.Connection_CONNECTION_CONNECTED:
-		out.Connection = agent.Connected
-	case localapiv1.Connection_CONNECTION_SERVING:
-		out.Connection = agent.Serving
-	default:
-		out.Connection = agent.Disconnected
-	}
-	for _, w := range st.GetWorkers() {
-		if w.GetReady() {
-			out.ReadySpaces = append(out.ReadySpaces, w.GetSpaceId())
+// updateSignals is a context cancelled by the first SIGINT or SIGTERM;
+// later ones are only told. SIGHUP (the terminal or the ssh session gone)
+// and SIGPIPE (its output with it) are ignored, by the update and the
+// binaries it runs.
+func updateSignals(e env) (context.Context, func()) {
+	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
+	ctx, cancel := context.WithCancel(context.Background())
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case s := <-sigs:
+				if ctx.Err() == nil {
+					cancel()
+					continue
+				}
+				_, _ = fmt.Fprintf(e.stderr, "%v: the update is putting the replaced binary back and ends by itself\n", s)
+			}
 		}
-	}
-	return out, nil
+	}()
+	return ctx, func() { signal.Stop(sigs); close(done); cancel() }
 }

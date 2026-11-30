@@ -401,12 +401,16 @@ func (in Installer) writeDefinition(d Definition) error {
 // refuses one others can change: whoever could replace the binary would
 // run as root. Install checks it before changing anything else.
 func (in Installer) binaryDirTrusted() error {
-	dir := filepath.Dir(in.path(BinaryPath))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(in.path(BinaryPath)), 0o755); err != nil {
 		return err
 	}
-	if err := checkTrusted(dir); err != nil {
-		return fmt.Errorf("the service's binary would be in a directory others can change: %w", err)
+	return in.checkBinaryDir()
+}
+
+// checkBinaryDir refuses BinaryPath's directory if others can change it.
+func (in Installer) checkBinaryDir() error {
+	if err := checkTrusted(filepath.Dir(in.path(BinaryPath))); err != nil {
+		return fmt.Errorf("the service's binary is in a directory others can change: %w", err)
 	}
 	return nil
 }
