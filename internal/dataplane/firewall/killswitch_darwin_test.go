@@ -400,51 +400,74 @@ func TestKillSwitchKillsOncePerLoadItCantReadBack(t *testing.T) {
 // pf evaluates no rule for an interface `set skip on` names, the kill
 // switch's anchor's neither: while pf skips one but lo0 and the TUN
 // (which the anchor passes anyway), Apply fails naming it, the rules in
-// place all the same (ErrKillSwitchInPlace), and pf.conf is left alone.
-// No skip listed, an empty listing included, is no skip; a listing pfctl
-// refuses fails Apply as any other read does.
+// place and the refused states killed all the same (ErrKillSwitchInPlace),
+// and pf.conf is left alone. Applied again, the skip is reported again
+// with no reload and no kill. No skip listed is no skip; a listing pfctl
+// refuses, or one without lo0 (an empty one included), fails Apply as
+// any other read does.
 func TestKillSwitchReportsASkippedInterface(t *testing.T) {
 	for _, c := range []struct {
-		name    string
-		rules   func(*testing.T) KillSwitchRules
-		skip    []string
-		empty   bool
-		failing bool
-		want    []string // the names Apply's error says; nil: no error
+		name  string
+		rules func(*testing.T) KillSwitchRules
+		skip  []string
+		empty bool
+		// failing: what Apply's error says of the listing; want: the
+		// names it says pf skips; neither: no error.
+		failing string
+		want    []string
 	}{
 		{name: "en0 skipped", rules: downRules, skip: []string{"en0", "lo0"}, want: []string{"en0"}},
 		{name: "en0 and en1 skipped, connected", rules: upRules, skip: []string{"en1", "en0", "utun7"}, want: []string{"en0", "en1"}},
 		{name: "a utun skipped while down: no TUN of its own", rules: downRules, skip: []string{"utun7"}, want: []string{"utun7"}},
+		{name: "a utun the TUN's name prefixes", rules: upRules, skip: []string{"utun7", "utun70"}, want: []string{"utun70"}},
 		{name: "lo0 skipped", rules: downRules, skip: []string{"lo0"}},
 		{name: "lo0 and the TUN skipped", rules: upRules, skip: []string{"lo0", "utun7"}},
 		{name: "nothing skipped", rules: upRules},
-		{name: "an empty listing", rules: downRules, empty: true},
-		{name: "the listing refused", rules: downRules, failing: true},
+		{name: "an empty listing", rules: downRules, empty: true, failing: "lists no lo0"},
+		{name: "the listing refused", rules: downRules, failing: "-s Interfaces -v"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
 			r.pf.skip, r.pf.noInterfaces = c.skip, c.empty
-			if c.failing {
+			if c.failing != "" && !c.empty {
 				r.pf.failOn("-s Interfaces -v", errors.New("DIOCGETIFACES: Operation not permitted"))
 			}
+			// Refused by both shapes: connected, a flow through the TUN.
+			foreign := fakeState{"tcp", netip.AddrPortFrom(ownV4, 50000), netip.MustParseAddrPort("203.0.113.7:443"), true}
+			r.pf.states = []fakeState{foreign}
 			main := slices.Clone(r.pf.main)
-			err := r.killSwitch().Apply(context.Background(), c.rules(t))
-			switch {
-			case c.failing:
-				if err == nil || !errors.Is(err, ErrKillSwitchInPlace) || errors.Is(err, ErrKillSwitchUnsupported) || !strings.Contains(err.Error(), "Interfaces") {
-					t.Fatalf("Apply: %v, want an ordinary failure, in place, saying the listing failed", err)
+			k := r.killSwitch()
+			check := func(err error) {
+				t.Helper()
+				switch {
+				case c.failing != "":
+					if err == nil || !errors.Is(err, ErrKillSwitchInPlace) || errors.Is(err, ErrKillSwitchUnsupported) || !strings.Contains(err.Error(), c.failing) {
+						t.Fatalf("Apply: %v, want an ordinary failure, in place, saying %q", err, c.failing)
+					}
+				case c.want == nil:
+					if err != nil {
+						t.Fatalf("Apply: %v, want none", err)
+					}
+				default:
+					if err == nil || !errors.Is(err, ErrKillSwitchInPlace) || errors.Is(err, ErrKillSwitchUnsupported) {
+						t.Fatalf("Apply: %v, want an ordinary failure, in place", err)
+					}
+					if !strings.Contains(err.Error(), "pf skips "+strings.Join(c.want, ", ")+" (`set skip on`)") {
+						t.Errorf("Apply: %v, want it to name %v alone", err, c.want)
+					}
 				}
-			case c.want == nil:
-				if err != nil {
-					t.Fatalf("Apply: %v, want none", err)
-				}
-			default:
-				if err == nil || !errors.Is(err, ErrKillSwitchInPlace) || errors.Is(err, ErrKillSwitchUnsupported) {
-					t.Fatalf("Apply: %v, want an ordinary failure, in place", err)
-				}
-				if !strings.Contains(err.Error(), "pf skips "+strings.Join(c.want, ", ")+" (`set skip on`)") {
-					t.Errorf("Apply: %v, want it to name %v alone", err, c.want)
-				}
+			}
+			check(k.Apply(context.Background(), c.rules(t)))
+			if left := r.pf.stateList(); len(left) != 0 {
+				t.Errorf("states left %v, want the refused one killed", left)
+			}
+			r.pf.set(func(f *fakePF) { f.states = []fakeState{foreign} })
+			r.pf.forget()
+			for range 2 {
+				check(k.Apply(context.Background(), c.rules(t)))
+			}
+			if n, loads := r.pf.ran("-k"), r.pf.ran("-f -"); n != 0 || loads != 0 {
+				t.Errorf("applied again: %d kills, %d loads, want none", n, loads)
 			}
 			if r.pf.anchors[KillSwitchAnchor] == nil || !r.pf.isOn() {
 				t.Errorf("anchor %v, pf on %v: want the rules in place", r.pf.anchors[KillSwitchAnchor], r.pf.isOn())
@@ -453,6 +476,27 @@ func TestKillSwitchReportsASkippedInterface(t *testing.T) {
 				t.Errorf("the main ruleset changed: %q", r.pf.main)
 			}
 		})
+	}
+}
+
+// The skips are read last, once pf is on and the refused states are
+// killed: a failure of either is what Apply returns, a skip listed or
+// not.
+func TestKillSwitchReadsTheSkipsOnlyAfterEnablingAndKilling(t *testing.T) {
+	for _, key := range []string{"-E", "-k"} {
+		for _, skip := range [][]string{nil, {"en0"}} {
+			r := newRig(t)
+			r.pf.skip = skip
+			r.pf.states = []fakeState{{"tcp", netip.AddrPortFrom(ownV4, 50000), netip.MustParseAddrPort("203.0.113.7:443"), true}}
+			r.pf.failOn(key, errors.New("DIOCBUSY: the device is busy"))
+			err := r.killSwitch().Apply(context.Background(), downRules(t))
+			if err == nil || !strings.Contains(err.Error(), "DIOCBUSY") || strings.Contains(err.Error(), "pf skips") {
+				t.Errorf("%s failing, %v skipped: Apply %v, want that failure alone", key, skip, err)
+			}
+			if r.pf.ran("-s Interfaces -v") != 0 {
+				t.Errorf("%s failing, %v skipped: the skips were read", key, skip)
+			}
+		}
 	}
 }
 

@@ -171,13 +171,22 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 // checkBypass does, and fails, wrapping ErrKillSwitchInPlace, when pf
 // skips any but lo0 and tun: pf evaluates no rule for its packets, so
 // they all pass the anchor in place. A listing pfctl refuses fails it
-// too. It only reports: a skip is someone else's pf.conf.
+// too, and so does one without lo0, which every Mac has and pfctl lists,
+// skipped or not: it isn't a listing that shows no skip. It only
+// reports: a skip is someone else's pf.conf.
 func (k *KillSwitch) checkSkipped(ctx context.Context, tun string) error {
 	out, err := k.pf.run(ctx, nil, "-s", "Interfaces", "-v")
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, err)
 	}
 	skipped, err := SkippedNames(out.stdout)
+	listsLo0 := slices.ContainsFunc(lines(out.stdout), func(l string) bool {
+		f := strings.Fields(l)
+		return len(f) > 0 && f[0] == "lo0"
+	})
+	if err == nil && !listsLo0 {
+		err = errors.New("firewall: pfctl -s Interfaces -v lists no lo0")
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, err)
 	}

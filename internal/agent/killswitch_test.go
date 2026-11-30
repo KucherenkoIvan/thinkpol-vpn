@@ -413,6 +413,105 @@ func TestAFailingKillSwitchIsReportedAndRetried(t *testing.T) {
 	eventually(t, func() bool { return b.node.Status().KillSwitch.Enforced })
 }
 
+// pfSkip is the error the macOS kill switch returns while pf skips name
+// (firewall.KillSwitch.Apply): the rules in place, passed around.
+func pfSkip(name string) error {
+	return fmt.Errorf("%w: firewall: pf skips %s (`set skip on`), so the kill switch never sees its packets", firewall.ErrKillSwitchInPlace, name)
+}
+
+// A kill switch pf passes around (macOS: an interface it skips) is
+// reported as any failed apply: not enforced, apply_failed, the health's
+// kill_switch_not_enforced and a warning naming the interface; the
+// connect succeeds all the same, and a re-apply tick finds the skip gone.
+func TestAKillSwitchPfSkipsIsReported(t *testing.T) {
+	s := newTestSpace(t)
+	_, reg := memoryRegistry(t)
+	startNode(t, reg, s.a, s.verified(t, 1))
+	host := &memKillSwitches{}
+	host.failWith(pfSkip("en0"))
+	b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.KillSwitch = true }),
+		deviceOpt{prepare: func(_ *Config, p *Platform) { p.KillSwitchReapply = 200 * time.Millisecond }})
+	b.connection(t, Connected)
+	eventually(t, func() bool {
+		st := b.node.Status().KillSwitch
+		return st.Active && !st.Enforced && st.Error == KillSwitchApplyFailed
+	})
+	if h := b.node.Status().Health(); !slices.Contains(h.Problems, ProblemKillSwitch) {
+		t.Errorf("health %+v, want %s", h, ProblemKillSwitch)
+	}
+	if !logMatches(b.log.String(), `level=WARN msg="kill switch not enforced, retrying" .*err=".*pf skips en0 `) {
+		t.Errorf("no warning naming en0:\n%s", b.log.String())
+	}
+	host.failWith(nil)
+	eventually(t, func() bool { return b.node.Status().KillSwitch.Enforced })
+	inPlace(t, host, "connected")
+}
+
+// skippedKillSwitch counts its Applies; while skip names an interface
+// each one leaves the rules in place and fails as the macOS kill switch
+// does on a pf skip, and while fail is set each fails leaving what was.
+type skippedKillSwitch struct {
+	applies int
+	skip    string
+	fail    error
+}
+
+func (s *skippedKillSwitch) Apply(context.Context, firewall.KillSwitchRules) error {
+	s.applies++
+	switch {
+	case s.fail != nil:
+		return s.fail
+	case s.skip != "":
+		return pfSkip(s.skip)
+	}
+	return nil
+}
+
+func (s *skippedKillSwitch) Close() error { return nil }
+
+// A failure that left the rules in place (a pf skip) is applied again at
+// the re-apply tick, not at every event in between: each Apply costs
+// pfctl runs, and the skip is someone else's setting. The status stays
+// apply_failed in between and the warning is logged once; the tick after
+// the skip went finds it gone; other rules asked are applied at once.
+// Any other failure is retried at every event, as before.
+func TestAKillSwitchInPlaceButFailingIsRetriedAtTheTick(t *testing.T) {
+	const every = 10 * time.Second
+	ks := &skippedKillSwitch{skip: "en0"}
+	clock := time.Unix(1_000_000, 0)
+	var log strings.Builder
+	k := killSwitchKeeper{newKS: func() KillSwitch { return ks }, every: every, log: slog.New(slog.NewTextHandler(&log, nil)), now: func() time.Time { return clock }}
+	r := firewall.KillSwitchRules{Mark: routetable.Mark, Allow: mustSet(t, "203.0.113.50/32")}
+	step := func(at time.Duration, rules firewall.KillSwitchRules, applies int, enforced bool) {
+		t.Helper()
+		clock = time.Unix(1_000_000, 0).Add(at)
+		k.keep(context.Background(), true, rules)
+		if ks.applies != applies {
+			t.Fatalf("at %v: %d applies, want %d", at, ks.applies, applies)
+		}
+		if st := k.status(killSwitchSettings{on: true}, true); st.Enforced != enforced || !enforced && st.Error != KillSwitchApplyFailed {
+			t.Fatalf("at %v: status %+v, want enforced %v", at, st, enforced)
+		}
+	}
+	step(50*time.Millisecond, r, 1, false)
+	step(every/4, r, 1, false) // events between ticks
+	step(every/2-time.Millisecond, r, 1, false)
+	step(every+time.Millisecond, r, 2, false) // the tick
+	step(every+every/4, r, 2, false)
+	if n := strings.Count(log.String(), "pf skips en0"); n != 1 {
+		t.Errorf("the skip warned %d times, want once:\n%s", n, log.String())
+	}
+	r2 := firewall.KillSwitchRules{Mark: routetable.Mark, Allow: mustSet(t, "203.0.113.51/32")}
+	step(every+every/3, r2, 3, false) // other rules: at once
+	ks.skip = ""
+	step(every+every/2, r2, 3, false)           // gone, not yet seen
+	step(2*every+time.Millisecond, r2, 4, true) // seen at the tick
+	ks.fail = errors.New("pfctl: the load failed")
+	step(3*every, r2, 5, false)
+	step(3*every+every/4, r2, 6, false) // retried at every event
+	step(3*every+every/3, r2, 7, false)
+}
+
 // A toggle answers for the kill switch it leaves: one not as meant
 // (applying or removing it failed) is a KillSwitchNotEnforcedError with
 // Status's reason, the toggle stored all the same; a node that stopped

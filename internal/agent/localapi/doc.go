@@ -45,7 +45,9 @@
 // its device file, and return once the node acted on them: the kill
 // switch put in place, changed or removed as the toggles and the crash
 // posture say, or the attempt failed (Status.kill_switch says which:
-// kill_switch_enforced false and the error's code). A toggle kept while
+// kill_switch_enforced false and the error's code; apply_failed also
+// covers a kill switch in place that pf passes around on macOS, an
+// interface it skips, which the agent's log names). A toggle kept while
 // the kill switch is then not as meant is refused as
 // kill_switch_not_enforced:<reason> (the client's
 // [ErrKillSwitchNotEnforced]), so no client takes it for done. A node

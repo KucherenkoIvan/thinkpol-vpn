@@ -44,7 +44,9 @@ type KillSwitchStatus struct {
 type KillSwitchError string
 
 const (
-	// KillSwitchApplyFailed: putting it in place failed; retried.
+	// KillSwitchApplyFailed: putting it in place failed, or it is in
+	// place but not whole (firewall.ErrKillSwitchInPlace: on macOS pf
+	// skips an interface, which the log names); retried.
 	KillSwitchApplyFailed KillSwitchError = "apply_failed"
 	// KillSwitchRemoveFailed: removing it failed; retried.
 	KillSwitchRemoveFailed KillSwitchError = "remove_failed"
@@ -204,6 +206,11 @@ type killSwitchKeeper struct {
 	// re-applied at the next call); removed says Close succeeded since.
 	applied *firewall.KillSwitchRules
 	removed bool
+	// held is what the last Apply put in place, without error or with
+	// one wrapping firewall.ErrKillSwitchInPlace (a pf skip, say, which
+	// lasts as long as someone else's setting does): applied again only
+	// at reapplyAt. Nil: nothing, or applied again at the next call.
+	held *firewall.KillSwitchRules
 	// inPlace: rules are in place, as far as it knows: an Apply put them
 	// there, with an error or not (firewall.ErrKillSwitchInPlace), and no
 	// Close succeeded since. Any other failure leaves what was there.
@@ -218,7 +225,9 @@ type killSwitchKeeper struct {
 
 // keep puts r in place (want), or removes what any run left (!want).
 // Applying what is in place again is due at the next re-apply tick
-// (every), or after a failure.
+// (every), or after a failure that left it as it was; after one that
+// put it in place all the same (firewall.ErrKillSwitchInPlace), at the
+// next tick too.
 func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillSwitchRules) {
 	if k.newKS == nil {
 		return
@@ -235,7 +244,7 @@ func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillS
 		if ks == nil {
 			ks = k.newKS()
 		}
-		k.ks, k.applied = nil, nil
+		k.ks, k.applied, k.held = nil, nil, nil
 		if ks == nil {
 			k.removed, k.failed, k.inPlace = true, nil, false
 			return
@@ -249,7 +258,7 @@ func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillS
 		k.log.Info("kill switch removed")
 		return
 	}
-	if k.applied != nil && k.applied.Equal(r) && k.failed == nil && now.Before(k.reapplyAt) {
+	if k.held != nil && k.held.Equal(r) && now.Before(k.reapplyAt) {
 		return
 	}
 	every := k.every
@@ -268,18 +277,19 @@ func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillS
 		d.SetDirectTimeout(directTimeout(every))
 	}
 	first := k.applied == nil || !k.applied.Equal(r)
+	// Half a period: the ticker's next tick comes a period after the one
+	// handled here, which is earlier than a period after now; due at a
+	// whole period, every other tick would be skipped (20 s, not 10 s).
+	k.reapplyAt = now.Add(every / 2)
 	if err := k.ks.Apply(ctx, r); err != nil {
-		k.applied = nil
+		k.applied, k.held = nil, nil
 		if errors.Is(err, firewall.ErrKillSwitchInPlace) {
-			k.inPlace, k.removed = true, false
+			k.inPlace, k.removed, k.held = true, false, &r
 		}
 		k.fail(err)
 		return
 	}
-	// Half a period: the ticker's next tick comes a period after the one
-	// handled here, which is earlier than a period after now; due at a
-	// whole period, every other tick would be skipped (20 s, not 10 s).
-	k.applied, k.removed, k.inPlace, k.failed, k.reapplyAt = &r, false, true, nil, now.Add(every/2)
+	k.applied, k.held, k.removed, k.inPlace, k.failed = &r, &r, false, true, nil
 	if first {
 		k.log.Info("kill switch in place", "tunnel", onOff(r.TUN != ""), "allowed_ranges", len(r.Allow.Ranges()))
 	}

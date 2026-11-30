@@ -420,7 +420,10 @@
 // closed) or `service uninstall`. A mode mismatch leaves a previous run's kill switch alone
 // (above); until the node applies it, the status says it isn't applied
 // yet (`not_applied`, which the health leaves to the start). A failure is
-// logged, retried at the next turn or within 10 s, and in the status
+// logged, retried at the next turn or within 10 s (one that left the
+// rules in place all the same, [firewall.ErrKillSwitchInPlace], such as
+// a pf skip on macOS, only at the next tick, the same rules asked), and
+// in the status
 // ([KillSwitchStatus], health `kill_switch_not_enforced`, or
 // `kill_switch_unsupported` where the OS can't hold it); it never fails a
 // connect. A server has none, and removes at its start what a device run
