@@ -121,8 +121,11 @@ func (h *updateHost) running() bool {
 	return h.unitRunning != nil
 }
 
+// errRefused is the fake agent's local API not answering.
+var errRefused = errors.New("connection refused")
+
 func (h *updateHost) agent(context.Context) (AgentState, error) {
-	refused := errors.New("connection refused")
+	refused := errRefused
 	if !h.running() {
 		return AgentState{}, refused
 	}
@@ -202,7 +205,7 @@ func TestAnUpdateToABinaryThatWorksHolds(t *testing.T) {
 				t.Fatalf("the agent: %+v, %v", st, err)
 			}
 			h.noStaging()
-			if !strings.Contains(h.out.String(), "update: v1 → v2\n") || !strings.Contains(h.out.String(), "update done") {
+			if !strings.Contains(h.out.String(), "update: v1 → v2\n") || !strings.Contains(h.out.String(), "update done: the agent runs v2, back") {
 				t.Fatalf("said:\n%s", h.out)
 			}
 		})
@@ -226,6 +229,11 @@ func TestAFailedUpdatePutsTheInstalledBinaryBack(t *testing.T) {
 					err := h.up.Update(context.Background(), h.candidate("v2", v2), false)
 					if err == nil || !strings.Contains(err.Error(), "rolled back") || !strings.Contains(err.Error(), "wasn't back as it was") {
 						t.Fatalf("got %v, want a rollback\n%s", err, h.out)
+					}
+					// The agent's error is told, not wrapped: the CLI's exit
+					// status is the update's failure, not the service down.
+					if errors.Is(err, errRefused) {
+						t.Fatalf("the rollback's error wraps the agent's: %v", err)
 					}
 					bin, prev := h.installed()
 					if !bytes.Equal(bin, v1) || !bytes.Equal(prev, older) {

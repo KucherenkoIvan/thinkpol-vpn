@@ -199,13 +199,13 @@ func (u Updater) replace(ctx context.Context, what string, installed binaryVersi
 	if ierr != nil {
 		from = "the installed binary (its version: " + ierr.Error() + ")"
 	}
-	to := next.version
+	to, note := next.version, ""
 	if same {
-		to += " (the same binary)"
+		note = " (the same binary)"
 	} else if ierr == nil && next.version == installed.version {
-		to += " (another build)"
+		note = " (another build)"
 	}
-	u.say("%s: %s → %s", what, from, to)
+	u.say("%s: %s → %s%s", what, from, to, note)
 	failed := u.install(ctx, stagedPath)
 	if failed == nil {
 		failed = u.waitBack(ctx, before, berr, next.version)
@@ -219,13 +219,16 @@ func (u Updater) replace(ctx context.Context, what string, installed binaryVersi
 	}
 	u.say("%s failed: %v; putting %s back", what, failed, from)
 	defer u.remove(keptPath)
+	// The failures are told, not wrapped: a local API refusal in one
+	// (the service down) would decide the exit status, which is the
+	// update's failure.
 	if err := u.install(ctx, keptPath); err != nil {
-		return fmt.Errorf("%s to %s failed: %w; putting the binary it replaced back failed too: %w", what, to, failed, err)
+		return fmt.Errorf("%s to %s failed: %v; putting the binary it replaced back failed too: %v", what, to, failed, err)
 	}
 	if err := u.waitBack(ctx, before, berr, installed.version); err != nil {
-		return fmt.Errorf("%s to %s failed: %w; the binary it replaced is installed again, but its agent isn't back either: %w", what, to, failed, err)
+		return fmt.Errorf("%s to %s failed: %v; the binary it replaced is installed again, but its agent isn't back either: %v", what, to, failed, err)
 	}
-	return fmt.Errorf("%s to %s failed: %w; rolled back: the binary it replaced runs again, back as it was", what, to, failed)
+	return fmt.Errorf("%s to %s failed: %v; rolled back: the binary it replaced runs again, back as it was", what, to, failed)
 }
 
 // checkInstalled refuses without an installed service: its definition

@@ -185,20 +185,20 @@ func TestServiceUnderSystemd(t *testing.T) {
 	// connected agent (TP-298). Another build (the same binary with a byte
 	// appended) comes back connected; the replaced binary is kept beside
 	// it, root's 0755.
-	update := func(args ...string) (string, error) {
+	update := func(args ...string) (string, int) {
 		t.Helper()
 		start := time.Now()
-		res, err := execResult(dev, 3*time.Minute, append([]string{"/usr/local/bin/thinkpol", "service", "update"}, args...)...)
+		res, _ := execResult(dev, 3*time.Minute, append([]string{"/usr/local/bin/thinkpol", "service", "update"}, args...)...)
 		t.Logf("service update %v (%s, exit %d):\n%s%s", args, time.Since(start).Round(100*time.Millisecond), res.ExitCode, res.Stdout, res.Stderr)
-		return res.Stdout + res.Stderr, err
+		return res.Stdout + res.Stderr, res.ExitCode
 	}
 	same := func(a, b string) bool {
 		_, err := execResult(dev, execTimeout, "cmp", "-s", a, b)
 		return err == nil
 	}
 	dev.MustExec(t, "sh", "-c", "cp /opt/thinkpol/bin/thinkpol /root/thinkpol-next && printf '\\n' >>/root/thinkpol-next")
-	if out, err := update("/root/thinkpol-next"); err != nil || !strings.Contains(out, "(another build)") || !strings.Contains(out, "update done") {
-		t.Fatalf("an update to another build: %v", err)
+	if out, code := update("/root/thinkpol-next"); code != 0 || !strings.Contains(out, "(another build)") || !strings.Contains(out, "update done") {
+		t.Fatalf("an update to another build: exit %d", code)
 	}
 	if !same("/usr/local/bin/thinkpol", "/root/thinkpol-next") || !same("/usr/local/bin/thinkpol.previous", "/opt/thinkpol/bin/thinkpol") {
 		t.Fatal("after the update: the new build isn't installed, or the replaced one isn't the previous")
@@ -220,8 +220,8 @@ service) cp "$0" /usr/local/bin/.thinkpol.lab && chmod 755 /usr/local/bin/.think
 esac
 `))
 	dev.MustExec(t, "chmod", "755", "/root/thinkpol-broken")
-	if out, err := update("-wait", "10s", "/root/thinkpol-broken"); err == nil || !strings.Contains(out, "rolled back") {
-		t.Fatalf("an update to a build that won't start: %v", err)
+	if out, code := update("-wait", "10s", "/root/thinkpol-broken"); code != 1 || !strings.Contains(out, "rolled back") {
+		t.Fatalf("an update to a build that won't start: exit %d, want 1, rolled back", code)
 	}
 	if !same("/usr/local/bin/thinkpol", "/root/thinkpol-next") || !same("/usr/local/bin/thinkpol.previous", "/opt/thinkpol/bin/thinkpol") {
 		t.Fatal("after the failed update: the build it replaced isn't installed again, or the previous changed")
@@ -229,8 +229,8 @@ esac
 	state("connected")
 	ping(t, dev, s4)
 	// -rollback puts the previous back, the replaced one the previous now.
-	if _, err := update("-rollback"); err != nil {
-		t.Fatalf("rollback: %v", err)
+	if _, code := update("-rollback"); code != 0 {
+		t.Fatalf("rollback: exit %d", code)
 	}
 	if !same("/usr/local/bin/thinkpol", "/opt/thinkpol/bin/thinkpol") || !same("/usr/local/bin/thinkpol.previous", "/root/thinkpol-next") {
 		t.Fatal("after the rollback: the binaries didn't swap")
