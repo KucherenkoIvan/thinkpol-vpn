@@ -43,6 +43,25 @@ A device can join a space for overlay traffic only, reaching other nodes at thei
 ## Notes
 - Background: the route table's doc (`internal/dataplane/routetable/doc.go`, "macOS: split routes", "Linux: policy routing") and RR22 (foreign routes on macOS).
 - Filed from the owner's request of 2026-12-01 (option A: an explicit opt-in).
+- **Design as built** (docs/design/routing.md "Overlay-only routes"; RR68):
+  - `routes` is `Config.Routes` (`agent.RoutesAll`, `agent.RoutesOverlay`); the node file's key is checked strictly; `Validate` refuses another value and `"overlay"` with `mode` server (`ConfigError`, exit 78). An empty value (a Config built in Go, not loaded) reads as `"all"`.
+  - The route table gets `routetable.Want.OverlayOnly`, from the agent's adapter (`routeTable.overlayOnly`); the engine doesn't know. `Want.laid` drops Direct, Bypass and Upstreams, so they lay nothing out and `Want.Equal` ignores them (no re-apply when the rules change).
+  - Linux (`OverlayRouting`): rule 5298, rule 5299 and the table's overlay routes with their unreachable routes. **Rule 5298 stays**: without it a route given with its device whose gateway lies inside the overlay's range would meet rule 5299 and the TUN. No rule 5300 (nothing to come before) and no 5301.
+  - macOS (`splitRoutes`): only the overlay's reject routes, plus the shadows of foreign routes and untrusted on-link subnets lying inside the overlay; nothing outside the overlay is shadowed.
+  - Links and DNS upstreams: `Transports(false)` and no resolver Control in overlay mode, so they follow the OS's routing (another VPN's). On macOS a bound socket would reach nothing the other VPN's routes cover.
+  - IPv6 guard: the Enforcer removes it (`Guard.Close`, a crashed run's included) once the routes in place are overlay-only, and applies none. It removes it once, retries a failure every RetryAfter (`guard_failed` meanwhile), and takes `ErrGuardUnsupported` as nothing to remove.
+  - Kill switch: never active in overlay mode, the crash posture included, so a crashed run's kill switch is removed at the start. `SetKillSwitch(on)` is refused with `agent.ErrKillSwitchOverlayRoutes` and stores nothing (local API `kill_switch_overlay_routes`, FailedPrecondition, exit 1); off is taken. A stored "on" (the device file's or the node's `kill_switch`) reads `enforced` false, `error` `overlay_routes`, health `kill_switch_not_enforced` (degraded).
+  - Status vocabulary: a field rather than a health problem, since the mode is a choice and not a fault: `Status.Routes` (proto `routes = 20`, empty on a server; an added field, so the schema version stays). The text view prints `routes: overlay only (...)`, and the preset line says `(doesn't apply: ...)`. The preset's own problems (`rule_preset_unavailable`, `_not_enforced`, `_incomplete`) aren't raised in overlay mode. The start logs one info line saying what doesn't apply.
+  - Health: `route_table_not_enforced` keeps its meaning (the overlay's routes; TUN down). `overlay_routes_ahead` is unchanged (foreign host routes inside the overlay, macOS). `policy_rules_ahead` counts on Linux the foreign rules ahead of 5299 instead of 5301 (another VPN's rules usually count: the TUN's own subnet route in main still serves the overlay where they look main up), and on macOS nothing.
+  - DNS: `dns: true` stays allowed and the default: the node's resolver answers the overlay's names. If another VPN wins the OS's resolver, `dns_not_protected` says so. `dns: false` leaves DNS to the other VPN.
+  - The diag's `routes` (host part, the routing table) and the status's `routes` (the setting) are different objects' fields.
+- **Device checklist** (owner, at the mesh setup): on a Mac with another mesh VPN's exit node on, put `"routes": "overlay"` in node.json and restart the service. Then check:
+  1. `thinkpol status` shows `routes: overlay only` and is healthy.
+  2. `ping` reaches another node's overlay address.
+  3. `route -n get 1.1.1.1` and `route -n get -inet6 2606:4700::1111` show the other VPN's utun.
+  4. `netstat -rn` shows no thinkpol routes but the overlay's `reject` route(s) and its two halves.
+  5. `thinkpol kill-switch on` is refused (`kill_switch_overlay_routes`).
+  6. `sudo pfctl -a com.apple/000.thinkpol -sr` is empty (no IPv6 guard).
 
 ## Log
 - 2026-12-01 created in backlog (owner's request: overlay-only routing beside another VPN)
