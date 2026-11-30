@@ -9,8 +9,8 @@ size: S
 needs_human: macos
 depends_on: [TP-144]
 refs: [RR12, D6, docs/design/security.md#ipv6]
-owner: ""
-branch: ""
+owner: agent-tp-143
+branch: tp-143-recorded-skip
 ---
 
 ## Goal
@@ -51,3 +51,4 @@ What RESIDUAL-RISKS.md says about a skipped interface on macOS is true. Either t
 - 2026-11-29 answered by TP-293 (device run on macOS 26, 2026-11-29): a skip on lo0 is listed as `lo0 (skip)` by `pfctl -s Interfaces -v` and `-vv`, even with pf disabled; a skip on lo (the group's name) marks no interface. The plan's `lo` step is dropped, its `lo0` step kept
 - 2026-12-01 device results from TP-144 (the 2026-11-29 follow-up and 2026-11-30 Mac sittings, the TP-143 runs) written into Notes; box 1 ticked
 - 2026-12-01 box 2 stays open: rewrite has `SkippedNames` tests on hand-written listings only (testdata/pfctl/interfaces-v.txt), none on a recorded listing with a skip; needs a unit test on the sanitized `lo0 (skip)` listing recorded on a Mac (and RR12 naming the group-name case, as RR57 does); box 3 follows that change
+- 2026-12-01 backlog → in-progress — owner: agent-tp-143, branch: tp-143-recorded-skip
