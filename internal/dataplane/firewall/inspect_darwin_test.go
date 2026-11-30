@@ -19,8 +19,9 @@ import (
 // recorded on a Mac (macOS 26) after `set skip on lo0`), byte for byte
 // but for what would identify it: References' tokens are other values
 // of the same width, and the exempt table keeps its layout with
-// documentation prefixes in place of the real ones. The missing anchor's and the missing table's answers
-// were read with stdout and stderr together, ALTQ chatter filtered out;
+// documentation prefixes in place of the real ones. The missing anchor's
+// and the missing table's answers were read with stdout and stderr
+// together, ALTQ chatter filtered out;
 // every other listing is stdout alone (the ALTQ chatter came on stderr).
 // The rest are built for what no device has printed: a rule per kind the
 // guard can load (an upstream's included), skipped interfaces, a bypassed
