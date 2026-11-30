@@ -396,3 +396,85 @@ func TestKillSwitchKillsOncePerLoadItCantReadBack(t *testing.T) {
 		t.Errorf("another text loaded: states left %v", r.pf.stateList())
 	}
 }
+
+// pf evaluates no rule for an interface `set skip on` names, the kill
+// switch's anchor's neither: while pf skips one but lo0 and the TUN
+// (which the anchor passes anyway), Apply fails naming it, the rules in
+// place all the same (ErrKillSwitchInPlace), and pf.conf is left alone.
+// No skip listed, an empty listing included, is no skip; a listing pfctl
+// refuses fails Apply as any other read does.
+func TestKillSwitchReportsASkippedInterface(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		rules   func(*testing.T) KillSwitchRules
+		skip    []string
+		empty   bool
+		failing bool
+		want    []string // the names Apply's error says; nil: no error
+	}{
+		{name: "en0 skipped", rules: downRules, skip: []string{"en0", "lo0"}, want: []string{"en0"}},
+		{name: "en0 and en1 skipped, connected", rules: upRules, skip: []string{"en1", "en0", "utun7"}, want: []string{"en0", "en1"}},
+		{name: "a utun skipped while down: no TUN of its own", rules: downRules, skip: []string{"utun7"}, want: []string{"utun7"}},
+		{name: "lo0 skipped", rules: downRules, skip: []string{"lo0"}},
+		{name: "lo0 and the TUN skipped", rules: upRules, skip: []string{"lo0", "utun7"}},
+		{name: "nothing skipped", rules: upRules},
+		{name: "an empty listing", rules: downRules, empty: true},
+		{name: "the listing refused", rules: downRules, failing: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.pf.skip, r.pf.noInterfaces = c.skip, c.empty
+			if c.failing {
+				r.pf.failOn("-s Interfaces -v", errors.New("DIOCGETIFACES: Operation not permitted"))
+			}
+			main := slices.Clone(r.pf.main)
+			err := r.killSwitch().Apply(context.Background(), c.rules(t))
+			switch {
+			case c.failing:
+				if err == nil || !errors.Is(err, ErrKillSwitchInPlace) || errors.Is(err, ErrKillSwitchUnsupported) || !strings.Contains(err.Error(), "Interfaces") {
+					t.Fatalf("Apply: %v, want an ordinary failure, in place, saying the listing failed", err)
+				}
+			case c.want == nil:
+				if err != nil {
+					t.Fatalf("Apply: %v, want none", err)
+				}
+			default:
+				if err == nil || !errors.Is(err, ErrKillSwitchInPlace) || errors.Is(err, ErrKillSwitchUnsupported) {
+					t.Fatalf("Apply: %v, want an ordinary failure, in place", err)
+				}
+				if !strings.Contains(err.Error(), "pf skips "+strings.Join(c.want, ", ")+" (`set skip on`)") {
+					t.Errorf("Apply: %v, want it to name %v alone", err, c.want)
+				}
+			}
+			if r.pf.anchors[KillSwitchAnchor] == nil || !r.pf.isOn() {
+				t.Errorf("anchor %v, pf on %v: want the rules in place", r.pf.anchors[KillSwitchAnchor], r.pf.isOn())
+			}
+			if !slices.Equal(r.pf.main, main) || r.pf.ran("-f /etc/pf.conf") != 0 {
+				t.Errorf("the main ruleset changed: %q", r.pf.main)
+			}
+		})
+	}
+}
+
+// Every Apply reads the listing again: a skip that comes is reported at
+// the next Apply, one that goes clears it, and neither reloads the
+// anchor.
+func TestKillSwitchReadsTheSkipsAtEveryApply(t *testing.T) {
+	r := newRig(t)
+	k := r.killSwitch()
+	if err := k.Apply(context.Background(), upRules(t)); err != nil {
+		t.Fatal(err)
+	}
+	loads := r.pf.ran("-f -")
+	r.pf.set(func(f *fakePF) { f.skip = []string{"en0"} })
+	if err := k.Apply(context.Background(), upRules(t)); !errors.Is(err, ErrKillSwitchInPlace) || !strings.Contains(err.Error(), "en0") {
+		t.Fatalf("Apply with en0 skipped: %v, want it named", err)
+	}
+	r.pf.set(func(f *fakePF) { f.skip = nil })
+	if err := k.Apply(context.Background(), upRules(t)); err != nil {
+		t.Fatalf("Apply with the skip gone: %v", err)
+	}
+	if r.pf.ran("-f -") != loads {
+		t.Error("a skip coming or going reloaded the anchor")
+	}
+}

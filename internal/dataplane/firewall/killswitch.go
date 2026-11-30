@@ -83,8 +83,10 @@ var ErrKillSwitchUnsupported = errors.New("firewall: the OS can't hold the kill 
 // ErrKillSwitchInPlace marks an Apply error after which the rules are in
 // place all the same, enforced but not as asked in full: on Linux the
 // bridges couldn't be listed (none passes), on macOS pf took the load and
-// is on but its read-back failed. Any other Apply error leaves what was
-// in place before (one transaction).
+// is on but its read-back failed, or pf skips an interface (`set skip
+// on`) other than lo0 and the TUN, whose packets no rule sees, or its
+// listing of them failed. Any other Apply error leaves what was in place
+// before (one transaction).
 var ErrKillSwitchInPlace = errors.New("firewall: the kill switch is in place, but")
 
 // errKillSwitchClosed: the kill switch was closed. Shared by the Linux and

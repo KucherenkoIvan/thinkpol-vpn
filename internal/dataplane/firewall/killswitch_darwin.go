@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,9 +51,12 @@ const KillSwitchPlace = "the pf anchor " + KillSwitchAnchor + ", its pf referenc
 // they would be evaluated not at all; Apply then returns an error
 // wrapping [ErrKillSwitchInPlace], loads again at the next Apply, and
 // kills states again only when the text loaded changed (or pf was found
-// stale), as a good load does. Unlike the guard it doesn't look for what passes before
-// its anchor (quick passes above the hook, earlier anchors, skipped
-// interfaces): the guard's anchor sorts before it on purpose.
+// stale), as a good load does. Last, with the anchor in place and pf on,
+// it reads the names pf skips (checkSkipped): one but lo0 and the TUN
+// fails Apply, wrapping [ErrKillSwitchInPlace]. Unlike the guard it
+// doesn't look for the other ways past its anchor (quick passes above
+// the hook, earlier anchors): the guard's anchor sorts before it on
+// purpose.
 type KillSwitch struct {
 	mu sync.Mutex
 	pfEnabler
@@ -157,7 +161,31 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 			k.killStates = false
 		}
 	}
+	if err == nil {
+		err = k.checkSkipped(ctx, r.TUN)
+	}
 	return errors.Join(err, after)
+}
+
+// checkSkipped reads the names pf skips (`set skip on`), as the guard's
+// checkBypass does, and fails, wrapping ErrKillSwitchInPlace, when pf
+// skips any but lo0 and tun: pf evaluates no rule for its packets, so
+// they all pass the anchor in place. A listing pfctl refuses fails it
+// too. It only reports: a skip is someone else's pf.conf.
+func (k *KillSwitch) checkSkipped(ctx context.Context, tun string) error {
+	out, err := k.pf.run(ctx, nil, "-s", "Interfaces", "-v")
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, err)
+	}
+	skipped, err := SkippedNames(out.stdout)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, err)
+	}
+	skipped = slices.DeleteFunc(skipped, func(n string) bool { return n == "lo0" || n == tun })
+	if len(skipped) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: firewall: pf skips %s (`set skip on`), so the kill switch never sees its packets", ErrKillSwitchInPlace, strings.Join(skipped, ", "))
 }
 
 // load loads r's anchor and reads it back: the rules checked for their
