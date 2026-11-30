@@ -66,3 +66,6 @@ When DNS isn't protected, thinkpol says why, not only `dns_not_protected` ("the 
 - 2026-11-29 handoff: (f) ticked; (g) open only for make test's ipc failure on the container's socket-buffer cap; stays in-progress (README: in-progress → review needs make test passing); left: a green make test on a Linux machine whose limits fit ipc.SocketBuffer, or the owner's call on this one
 - 2026-11-29 (g) ticked on the orchestrator's decision: make test in a Linux container fails only TestPairsHaveLargeBuffers (container's socket-buffer cap; untouched package; passes in a lab node); full lab before merge
 - 2026-11-29 in-progress → review — not verified here: the macOS causes against a real Mac's DNS settings (device-only; tests use recorded-style listings); full lab before merge
+- 2026-11-29 device run on macOS: status, connect and diag named the cause while connected (Wi-Fi's DNS set by hand); judged by two reviewers.
+- 2026-11-30 full lab on native Linux Docker: green, with localapi's lab re-run alone after a setup failure under load (tar snapshot exit -1).
+- 2026-11-30 review → done — merged into rewrite
