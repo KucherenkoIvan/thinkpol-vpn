@@ -21,8 +21,8 @@ import (
 // of the same width, and the exempt table keeps its layout with
 // documentation prefixes in place of the real ones. The missing anchor's
 // and the missing table's answers were read with stdout and stderr
-// together, ALTQ chatter filtered out;
-// every other listing is stdout alone (the ALTQ chatter came on stderr).
+// together, ALTQ chatter filtered out; every other listing is stdout
+// alone (the ALTQ chatter came on stderr).
 // The rest are built for what no device has printed: a rule per kind the
 // guard can load (an upstream's included), skipped interfaces, a bypassed
 // main ruleset, References in other layouts, listings cut or out of

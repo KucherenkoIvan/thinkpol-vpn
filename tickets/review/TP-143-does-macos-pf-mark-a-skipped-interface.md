@@ -28,8 +28,8 @@ What RESIDUAL-RISKS.md says about a skipped interface on macOS is true. Either t
 
 ## Acceptance
 - [x] TP-144's run records `pfctl -s Interfaces -v` after `set skip on lo` and after `set skip on lo0`, written into Notes
-- [ ] either: a skip is read and reported on a recorded listing (a unit test on the sanitized fixture), or RR12 and `firewall/doc.go` say the skip isn't seen
-- [ ] `make lint`, `make test` pass
+- [x] either: a skip is read and reported on a recorded listing (a unit test on the sanitized fixture), or RR12 and `firewall/doc.go` say the skip isn't seen
+- [x] `make lint`, `make test` pass
 
 ## Notes
 - **Order (owner, 2026-10-24).** In the before-M2 list (wave 3): done before the M2 lanes start. RR12 is a published safety claim, and TP-048's kill switch is built on the same pf reads.
@@ -52,3 +52,7 @@ What RESIDUAL-RISKS.md says about a skipped interface on macOS is true. Either t
 - 2026-12-01 device results from TP-144 (the 2026-11-29 follow-up and 2026-11-30 Mac sittings, the TP-143 runs) written into Notes; box 1 ticked
 - 2026-12-01 box 2 stays open: rewrite has `SkippedNames` tests on hand-written listings only (testdata/pfctl/interfaces-v.txt), none on a recorded listing with a skip; needs a unit test on the sanitized `lo0 (skip)` listing recorded on a Mac (and RR12 naming the group-name case, as RR57 does); box 3 follows that change
 - 2026-12-01 backlog → in-progress — owner: agent-tp-143, branch: tp-143-recorded-skip
+- 2026-12-01 box 2: testdata/pfctl/recorded-interfaces-v-lo0-skip.txt (`pfctl -s Interfaces -v` after `set skip on lo0`, recorded on a Mac, macOS 26); TestTheRecordedListingsParse reads it as lo0 alone (SkippedNames), TestTheRecordedLo0SkipIsAllowed feeds it verbatim to the guard (readBypass, Apply) and the kill switch (Apply, checkSkipped): lo0 alone allowed, the same listing with en0 marked fails both naming en0; RR12 and doc.go say what was measured and cite RR57
+- 2026-12-01 mutations, each failing the new tests, then restored: SkippedNames taking every line as skipped (ignoring the `(skip)` suffix); checkSkipped not exempting lo0; the guard's checkBypass not exempting lo0; the fake ignoring the verbatim listing
+- 2026-12-01 box 3: Mac `make lint` exit 0; Mac `make test` exit 2, lab/labctl alone failing (TestGotestSkipAndTimes, TestGotestRunsNodelessPackagesOnTheHost: the known macOS failures, TP-286), firewall ok; `make test` on Linux exit 0
+- 2026-12-01 in-progress → review
