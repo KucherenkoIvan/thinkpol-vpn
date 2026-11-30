@@ -94,9 +94,11 @@ var ErrKillSwitchInPlace = errors.New("firewall: the kill switch is in place, bu
 // ErrKillSwitchSkipped marks, among the errors wrapping
 // ErrKillSwitchInPlace (errors.Is finds both, and the text is the same),
 // those of pf's skips (macOS only): pf skips an interface but lo0 and the
-// TUN, or its listing of them failed or lists no lo0. They last as long
-// as someone else's setting does; any other in-place error may clear at
-// the next Apply.
+// TUN, or its listing of them failed or lists no lo0, with nothing else
+// failing (a skip found while pf's reference is still to be released or
+// read is ErrKillSwitchInPlace alone). They last as long as someone
+// else's setting does; any other in-place error may clear at the next
+// Apply.
 var ErrKillSwitchSkipped = fmt.Errorf("%w", ErrKillSwitchInPlace)
 
 // errKillSwitchClosed: the kill switch was closed. Shared by the Linux and

@@ -230,8 +230,9 @@ type killSwitchKeeper struct {
 // Applying what is in place again waits for the first call at least
 // half a period (every) after the last Apply, after a success or a pf
 // skip (firewall.ErrKillSwitchSkipped); after any other failure it is
-// the next call's. due skips the wait, and the removal's too: the stop's
-// call and a toggle's apply or remove for real.
+// the next call's. due skips the wait: the stop's call and a toggle's
+// apply for real. A removal that succeeded isn't repeated, due or not;
+// one that failed is retried at every call.
 func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillSwitchRules, due bool) {
 	if k.newKS == nil {
 		return
@@ -241,7 +242,9 @@ func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillS
 		now = k.now()
 	}
 	if !want {
-		if k.removed && k.failed == nil && !due {
+		// Due or not: a stop or toggle while off mustn't run a fresh
+		// Close (macOS: pfctl under context.Background) every time.
+		if k.removed && k.failed == nil {
 			return
 		}
 		ks := k.ks

@@ -500,9 +500,9 @@ func TestAStopAndAToggleApplyAHeldKillSwitch(t *testing.T) {
 // each one leaves the rules in place and fails as the macOS kill switch
 // does on a pf skip, and while fail is set each fails leaving what was.
 type skippedKillSwitch struct {
-	applies int
-	skip    string
-	fail    error
+	applies, closes int
+	skip            string
+	fail            error
 }
 
 func (s *skippedKillSwitch) Apply(context.Context, firewall.KillSwitchRules) error {
@@ -516,7 +516,7 @@ func (s *skippedKillSwitch) Apply(context.Context, firewall.KillSwitchRules) err
 	return nil
 }
 
-func (s *skippedKillSwitch) Close() error { return nil }
+func (s *skippedKillSwitch) Close() error { s.closes++; return nil }
 
 // A pf skip (the rules in place, passed around) is applied again at the
 // re-apply tick, not at every event in between: each Apply costs pfctl
@@ -580,6 +580,30 @@ func TestAKillSwitchInPlaceButFailingIsRetriedAtTheTick(t *testing.T) {
 		t.Fatalf("off: status %+v, want enforced", st)
 	}
 	step(5*every+every/2, r2, 12, false) // on again, the same rules, within the hold
+}
+
+// A kill switch removed stays removed without another Close, at a due
+// call too (every stop and toggle while off): the macOS Close runs pfctl
+// under context.Background, and a hung one would hold the stop.
+func TestARemovedKillSwitchIsClosedOnce(t *testing.T) {
+	ks := &skippedKillSwitch{}
+	k := killSwitchKeeper{newKS: func() KillSwitch { return ks }, log: slog.New(slog.DiscardHandler)}
+	r := firewall.KillSwitchRules{Mark: routetable.Mark, Allow: mustSet(t, "203.0.113.50/32")}
+	k.keep(context.Background(), true, r, false)
+	for i, due := range []bool{false, true, false, true, true} {
+		k.keep(context.Background(), false, r, due)
+		if ks.closes != 1 {
+			t.Fatalf("off %d (due %v): %d Closes, want 1", i, due, ks.closes)
+		}
+		if st := k.status(killSwitchSettings{}, false); !st.Enforced {
+			t.Fatalf("off %d: status %+v, want enforced", i, st)
+		}
+	}
+	k.keep(context.Background(), true, r, true)
+	k.keep(context.Background(), false, r, true)
+	if ks.applies != 2 || ks.closes != 2 {
+		t.Fatalf("on and off again: %d applies, %d Closes, want 2 and 2", ks.applies, ks.closes)
+	}
 }
 
 // A toggle answers for the kill switch it leaves: one not as meant

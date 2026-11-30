@@ -669,7 +669,9 @@
 // (one recorded on a Mac lists it among its interfaces; a device run on
 // macOS 26, 2026-11-29, listed a skip on it as "lo0 (skip)", even with
 // pf disabled), so a listing without lo0 fails Apply, in place, as one
-// pfctl refuses does (both [ErrKillSwitchSkipped] too). A name listed skipped
+// pfctl refuses does (both [ErrKillSwitchSkipped] too, unless pf's
+// reference is still to be released or read: then [ErrKillSwitchInPlace]
+// alone, retried at once). A name listed skipped
 // counts whether an interface has it or not: a Mac wasn't measured for a
 // name no interface has, and counting it over-reports, the safe side. A
 // skip on a group's name (`set skip on lo`) listed nothing on that Mac,

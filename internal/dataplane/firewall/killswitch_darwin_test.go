@@ -536,3 +536,22 @@ func TestKillSwitchReadsTheSkipsAtEveryApply(t *testing.T) {
 		t.Error("a skip coming or going reloaded the anchor")
 	}
 }
+
+// A skip found while pf's reference is still owed (a release that failed,
+// a token unread: enable's after) is an in-place failure, not of the
+// skips: the agent holds a skip's retry for half a period, and the next
+// Apply is what releases or reads the reference. With the reference
+// read, the same skip is of the skips again.
+func TestKillSwitchASkipWithAReferenceOwedIsNotHeld(t *testing.T) {
+	r := newRig(t)
+	r.pf.noToken, r.pf.oddReferences, r.pf.skip = true, true, []string{"en0"}
+	k := r.killSwitch()
+	err := k.Apply(context.Background(), upRules(t))
+	if !errors.Is(err, ErrKillSwitchInPlace) || errors.Is(err, ErrKillSwitchSkipped) || !errors.Is(err, errUnreadToken) || !strings.Contains(err.Error(), "pf skips en0") {
+		t.Fatalf("Apply: %v, want in place, not of the skips, naming en0 and the unread token", err)
+	}
+	r.pf.set(func(f *fakePF) { f.oddReferences = false })
+	if err := k.Apply(context.Background(), upRules(t)); !errors.Is(err, ErrKillSwitchSkipped) || errors.Is(err, errUnreadToken) || !strings.Contains(err.Error(), "pf skips en0") {
+		t.Fatalf("Apply with the token read: %v, want of the skips, naming en0", err)
+	}
+}
