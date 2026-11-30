@@ -188,8 +188,8 @@ func TestTheTP294PlanSkipsAQuietInterfaceAndWaitsBeforeEachDiag(t *testing.T) {
 		t.Fatalf("the plan's changes: %q, want one skip", skipped)
 	}
 	iface := strings.TrimPrefix(skipped[0], "pf-skip ")
-	if iface == skipped[0] || iface == "lo0" || strings.HasPrefix(iface, "utun") || strings.HasPrefix(iface, "en") || iface == plan.Physical {
-		t.Fatalf("the plan's change: %q, want a skip on an interface that carries nothing", skipped[0])
+	if iface != "stf0" {
+		t.Fatalf("the plan's change: %q, want a skip on stf0, the interface every Mac has that carries nothing", skipped[0])
 	}
 	ifs, anchors := "pfctl -s Interfaces -v", "pfctl -a com.apple -s Anchors"
 	want := []step{

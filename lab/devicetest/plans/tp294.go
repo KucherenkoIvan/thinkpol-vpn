@@ -30,11 +30,13 @@ func tp294() plan.Plan {
 	return plan.Plan{
 		Ticket: "TP-294",
 		Title:  "the kill switch notices a pf skip on " + tp294Iface + ", then its undo (thinkpol connected, kill switch on)",
-		Budget: 5 * time.Minute,
+		// The restore's settle runs 90 s with the agent running, on top of
+		// two 20 s waits and a diag after each step.
+		Budget: 10 * time.Minute,
 		Steps: []plan.Step{
 			{Name: "baseline", Ops: []plan.Op{
 				listing, anchors,
-				plan.Read("ifconfig", tp294Iface),
+				plan.IfFailed(plan.Read("ifconfig", tp294Iface), "No "+tp294Iface+" on this Mac: the run stops here, press Enter."),
 				plan.Read("netstat", "-rn", "-f", "inet"),
 				plan.Read("netstat", "-rn", "-f", "inet6"),
 			}},
