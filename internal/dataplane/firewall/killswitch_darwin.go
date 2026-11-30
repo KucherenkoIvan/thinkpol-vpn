@@ -169,16 +169,16 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 }
 
 // checkSkipped reads the names pf skips (`set skip on`), as the guard's
-// checkBypass does, and fails, wrapping ErrKillSwitchInPlace, when pf
-// skips any but lo0 and tun: pf evaluates no rule for its packets, so
-// they all pass the anchor in place. A listing pfctl refuses fails it
+// checkBypass does, and fails with ErrKillSwitchSkipped (the only error
+// that wraps it) when pf skips any but lo0 and tun: pf evaluates no rule
+// for its packets, so they all pass the anchor in place. A listing pfctl refuses fails it
 // too, and so does one without lo0, which every Mac has and pfctl lists,
 // skipped or not: it isn't a listing that shows no skip. It only
 // reports: a skip is someone else's pf.conf.
 func (k *KillSwitch) checkSkipped(ctx context.Context, tun string) error {
 	out, err := k.pf.run(ctx, nil, "-s", "Interfaces", "-v")
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, err)
+		return fmt.Errorf("%w: %w", ErrKillSwitchSkipped, err)
 	}
 	skipped, err := SkippedNames(out.stdout)
 	listsLo0 := slices.ContainsFunc(lines(out.stdout), func(l string) bool {
@@ -189,13 +189,13 @@ func (k *KillSwitch) checkSkipped(ctx context.Context, tun string) error {
 		err = errors.New("firewall: pfctl -s Interfaces -v lists no lo0")
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, err)
+		return fmt.Errorf("%w: %w", ErrKillSwitchSkipped, err)
 	}
 	skipped = slices.DeleteFunc(skipped, func(n string) bool { return n == "lo0" || n == tun })
 	if len(skipped) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: firewall: pf skips %s (`set skip on`), so the kill switch never sees its packets", ErrKillSwitchInPlace, strings.Join(skipped, ", "))
+	return fmt.Errorf("%w: firewall: pf skips %s (`set skip on`), so the kill switch never sees its packets", ErrKillSwitchSkipped, strings.Join(skipped, ", "))
 }
 
 // load loads r's anchor and reads it back: the rules checked for their

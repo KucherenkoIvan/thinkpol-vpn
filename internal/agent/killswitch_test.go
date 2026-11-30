@@ -416,7 +416,7 @@ func TestAFailingKillSwitchIsReportedAndRetried(t *testing.T) {
 // pfSkip is the error the macOS kill switch returns while pf skips name
 // (firewall.KillSwitch.Apply): the rules in place, passed around.
 func pfSkip(name string) error {
-	return fmt.Errorf("%w: firewall: pf skips %s (`set skip on`), so the kill switch never sees its packets", firewall.ErrKillSwitchInPlace, name)
+	return fmt.Errorf("%w: firewall: pf skips %s (`set skip on`), so the kill switch never sees its packets", firewall.ErrKillSwitchSkipped, name)
 }
 
 // A kill switch pf passes around (macOS: an interface it skips) is
@@ -447,6 +447,55 @@ func TestAKillSwitchPfSkipsIsReported(t *testing.T) {
 	inPlace(t, host, "connected")
 }
 
+// While a pf skip holds the kill switch's re-apply back (half a period,
+// 5 s by default), the node's stop applies it all the same, whether it
+// runs its section or waits for one (removed); so does a toggle, which
+// then answers for what it found.
+func TestAStopAndAToggleApplyAHeldKillSwitch(t *testing.T) {
+	for _, removed := range []bool{false, true} {
+		start := func(t *testing.T) (*deviceNode, *memKillSwitches) {
+			t.Helper()
+			s := newTestSpace(t)
+			_, reg := memoryRegistry(t)
+			host := &memKillSwitches{}
+			host.failWith(pfSkip("en0"))
+			opts := []deviceOpt{withKillSwitch(host, func(c *Config) { c.KillSwitch = true })}
+			if removed {
+				opts = append(opts, deviceOpt{prepare: func(c *Config, _ *Platform) {
+					writeFile(t, filepath.Join(c.StateDir, MapFileName), s.buildWithout(t, 1, s.b), 0o644)
+				}})
+			}
+			b := startDevice(t, s, reg, false, opts...)
+			eventually(t, func() bool {
+				st := b.node.Status()
+				return st.Removed == removed && st.KillSwitch.Active && st.KillSwitch.Error == KillSwitchApplyFailed
+			})
+			return b, host
+		}
+		t.Run(fmt.Sprintf("removed %v: stop", removed), func(t *testing.T) {
+			b, host := start(t)
+			before := host.count()
+			b.stop()
+			select {
+			case <-b.done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the node didn't stop")
+			}
+			b.done <- nil // for the cleanup
+			if n := host.count(); n != before+1 {
+				t.Errorf("the stop applied %d times, want once", n-before)
+			}
+		})
+		t.Run(fmt.Sprintf("removed %v: toggle", removed), func(t *testing.T) {
+			b, host := start(t)
+			host.failWith(nil)
+			if err := b.node.SetKillSwitch(context.Background(), true); err != nil {
+				t.Fatalf("on again with the skip gone: %v", err)
+			}
+		})
+	}
+}
+
 // skippedKillSwitch counts its Applies; while skip names an interface
 // each one leaves the rules in place and fails as the macOS kill switch
 // does on a pf skip, and while fail is set each fails leaving what was.
@@ -469,12 +518,15 @@ func (s *skippedKillSwitch) Apply(context.Context, firewall.KillSwitchRules) err
 
 func (s *skippedKillSwitch) Close() error { return nil }
 
-// A failure that left the rules in place (a pf skip) is applied again at
-// the re-apply tick, not at every event in between: each Apply costs
-// pfctl runs, and the skip is someone else's setting. The status stays
+// A pf skip (the rules in place, passed around) is applied again at the
+// re-apply tick, not at every event in between: each Apply costs pfctl
+// runs, and the skip is someone else's setting. The status stays
 // apply_failed in between and the warning is logged once; the tick after
 // the skip went finds it gone; other rules asked are applied at once.
-// Any other failure is retried at every event, as before.
+// Any other failure, one that left the rules in place included (a
+// read-back and the state kill that failed), is retried at every event,
+// as before. A due call (the stop's, a toggle's) applies at once, and so
+// does an on after an off.
 func TestAKillSwitchInPlaceButFailingIsRetriedAtTheTick(t *testing.T) {
 	const every = 10 * time.Second
 	ks := &skippedKillSwitch{skip: "en0"}
@@ -482,16 +534,20 @@ func TestAKillSwitchInPlaceButFailingIsRetriedAtTheTick(t *testing.T) {
 	var log strings.Builder
 	k := killSwitchKeeper{newKS: func() KillSwitch { return ks }, every: every, log: slog.New(slog.NewTextHandler(&log, nil)), now: func() time.Time { return clock }}
 	r := firewall.KillSwitchRules{Mark: routetable.Mark, Allow: mustSet(t, "203.0.113.50/32")}
-	step := func(at time.Duration, rules firewall.KillSwitchRules, applies int, enforced bool) {
+	stepDue := func(at time.Duration, rules firewall.KillSwitchRules, applies int, enforced, due bool) {
 		t.Helper()
 		clock = time.Unix(1_000_000, 0).Add(at)
-		k.keep(context.Background(), true, rules)
+		k.keep(context.Background(), true, rules, due)
 		if ks.applies != applies {
 			t.Fatalf("at %v: %d applies, want %d", at, ks.applies, applies)
 		}
 		if st := k.status(killSwitchSettings{on: true}, true); st.Enforced != enforced || !enforced && st.Error != KillSwitchApplyFailed {
 			t.Fatalf("at %v: status %+v, want enforced %v", at, st, enforced)
 		}
+	}
+	step := func(at time.Duration, rules firewall.KillSwitchRules, applies int, enforced bool) {
+		t.Helper()
+		stepDue(at, rules, applies, enforced, false)
 	}
 	step(50*time.Millisecond, r, 1, false)
 	step(every/4, r, 1, false) // events between ticks
@@ -510,6 +566,20 @@ func TestAKillSwitchInPlaceButFailingIsRetriedAtTheTick(t *testing.T) {
 	step(3*every, r2, 5, false)
 	step(3*every+every/4, r2, 6, false) // retried at every event
 	step(3*every+every/3, r2, 7, false)
+	ks.fail = fmt.Errorf("%w: firewall: list the kill switch's table: pfctl failed; DIOCBUSY: the device is busy", firewall.ErrKillSwitchInPlace)
+	step(4*every, r2, 8, false)
+	step(4*every+every/4, r2, 9, false) // in place, no skip: at every event too
+
+	ks.fail, ks.skip = nil, "en0"
+	step(5*every, r2, 10, false)
+	step(5*every+every/8, r2, 10, false)          // held
+	stepDue(5*every+every/4, r2, 11, false, true) // the stop's or a toggle's
+	clock = time.Unix(1_000_000, 0).Add(5*every + every/3)
+	k.keep(context.Background(), false, r2, false) // off
+	if st := k.status(killSwitchSettings{}, false); !st.Enforced {
+		t.Fatalf("off: status %+v, want enforced", st)
+	}
+	step(5*every+every/2, r2, 12, false) // on again, the same rules, within the hold
 }
 
 // A toggle answers for the kill switch it leaves: one not as meant
@@ -726,12 +796,12 @@ func TestTheKillSwitchIsReappliedAtEveryTick(t *testing.T) {
 		for i := range 6 {
 			// The node loop handles a tick late, by more or less each time.
 			clock = tick.Add(time.Duration(50-49*(i%2)) * time.Millisecond)
-			k.keep(context.Background(), true, r)
+			k.keep(context.Background(), true, r, false)
 			if ks.applies != i+1 {
 				t.Fatalf("every %v, tick %d: %d applies, want %d", every, i, ks.applies, i+1)
 			}
 			clock = tick.Add(every / 4) // another event between ticks
-			k.keep(context.Background(), true, r)
+			k.keep(context.Background(), true, r, false)
 			if ks.applies != i+1 {
 				t.Fatalf("every %v: an event %v after tick %d applied it again", every, every/4, i)
 			}
@@ -763,7 +833,7 @@ func TestTheKillSwitchDirectTimeoutIsThreePeriods(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		n.ks.keep(context.Background(), true, firewall.KillSwitchRules{Mark: routetable.Mark, Allow: mustSet(t, "203.0.113.50/32")})
+		n.ks.keep(context.Background(), true, firewall.KillSwitchRules{Mark: routetable.Mark, Allow: mustSet(t, "203.0.113.50/32")}, false)
 		if ks.applies != 1 || ks.firstApplied != want {
 			t.Errorf("the period set to %v: %d applies, direct timeout %v at the first, want %v", set, ks.applies, ks.firstApplied, want)
 		}
@@ -772,8 +842,8 @@ func TestTheKillSwitchDirectTimeoutIsThreePeriods(t *testing.T) {
 	// previous run's; the next want applies that one, timeout and all.
 	ks := &countingKillSwitch{closeErr: errors.New("nft: busy")}
 	k := killSwitchKeeper{newKS: func() KillSwitch { return ks }, every: 2 * time.Second, log: slog.New(slog.DiscardHandler)}
-	k.keep(context.Background(), false, firewall.KillSwitchRules{})
-	k.keep(context.Background(), true, firewall.KillSwitchRules{Mark: routetable.Mark, Allow: mustSet(t, "203.0.113.50/32")})
+	k.keep(context.Background(), false, firewall.KillSwitchRules{}, false)
+	k.keep(context.Background(), true, firewall.KillSwitchRules{Mark: routetable.Mark, Allow: mustSet(t, "203.0.113.50/32")}, false)
 	if ks.applies != 1 || ks.firstApplied != 6*time.Second {
 		t.Errorf("after a failed removal: %d applies, direct timeout %v at the first, want 6s", ks.applies, ks.firstApplied)
 	}
@@ -833,7 +903,7 @@ func TestAStopWarnsWhileRulesAreInPlace(t *testing.T) {
 		var log strings.Builder
 		k := killSwitchKeeper{newKS: func() KillSwitch { return c.ks }, log: slog.New(slog.NewTextHandler(&log, nil))}
 		for _, want := range c.steps {
-			k.keep(context.Background(), want, r)
+			k.keep(context.Background(), want, r, false)
 		}
 		if errors.Is(k.failed, firewall.ErrKillSwitchInPlace) {
 			if st := k.status(killSwitchSettings{on: true}, true); st.Enforced || st.Error != KillSwitchApplyFailed {

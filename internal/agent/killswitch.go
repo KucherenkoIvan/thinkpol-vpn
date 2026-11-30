@@ -129,6 +129,9 @@ type killSwitchView struct {
 	tun       string
 	// entries are the endpoints of the device's links in its section.
 	entries []netip.AddrPort
+	// due: put it as meant now, past the re-apply gate (killSwitchKeeper
+	// keep): the node stops, or a toggle asks.
+	due bool
 }
 
 // active is whether the rules are meant to be in place.
@@ -207,9 +210,9 @@ type killSwitchKeeper struct {
 	applied *firewall.KillSwitchRules
 	removed bool
 	// held is what the last Apply put in place, without error or with
-	// one wrapping firewall.ErrKillSwitchInPlace (a pf skip, say, which
-	// lasts as long as someone else's setting does): applied again only
-	// at reapplyAt. Nil: nothing, or applied again at the next call.
+	// firewall.ErrKillSwitchSkipped (a pf skip, which lasts as long as
+	// someone else's setting does): applied again only at reapplyAt.
+	// Nil: nothing, or applied again at the next call.
 	held *firewall.KillSwitchRules
 	// inPlace: rules are in place, as far as it knows: an Apply put them
 	// there, with an error or not (firewall.ErrKillSwitchInPlace), and no
@@ -224,11 +227,12 @@ type killSwitchKeeper struct {
 }
 
 // keep puts r in place (want), or removes what any run left (!want).
-// Applying what is in place again is due at the next re-apply tick
-// (every), or after a failure that left it as it was; after one that
-// put it in place all the same (firewall.ErrKillSwitchInPlace), at the
-// next tick too.
-func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillSwitchRules) {
+// Applying what is in place again waits for the first call at least
+// half a period (every) after the last Apply, after a success or a pf
+// skip (firewall.ErrKillSwitchSkipped); after any other failure it is
+// the next call's. due skips the wait, and the removal's too: the stop's
+// call and a toggle's apply or remove for real.
+func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillSwitchRules, due bool) {
 	if k.newKS == nil {
 		return
 	}
@@ -237,7 +241,7 @@ func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillS
 		now = k.now()
 	}
 	if !want {
-		if k.removed && k.failed == nil {
+		if k.removed && k.failed == nil && !due {
 			return
 		}
 		ks := k.ks
@@ -258,7 +262,7 @@ func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillS
 		k.log.Info("kill switch removed")
 		return
 	}
-	if k.held != nil && k.held.Equal(r) && now.Before(k.reapplyAt) {
+	if k.held != nil && k.held.Equal(r) && now.Before(k.reapplyAt) && !due {
 		return
 	}
 	every := k.every
@@ -284,7 +288,10 @@ func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillS
 	if err := k.ks.Apply(ctx, r); err != nil {
 		k.applied, k.held = nil, nil
 		if errors.Is(err, firewall.ErrKillSwitchInPlace) {
-			k.inPlace, k.removed, k.held = true, false, &r
+			k.inPlace, k.removed = true, false
+		}
+		if errors.Is(err, firewall.ErrKillSwitchSkipped) {
+			k.held = &r
 		}
 		k.fail(err)
 		return
@@ -347,7 +354,7 @@ func (n *Node) killSwitchSettings() killSwitchSettings {
 func (n *Node) enforceKillSwitch(ctx context.Context, v killSwitchView) {
 	s := n.killSwitchSettings()
 	active := s.active(v.meantUp)
-	n.ks.keep(ctx, active, s.rules(v))
+	n.ks.keep(ctx, active, s.rules(v), v.due)
 	st := n.ks.status(s, active)
 	n.report.set(func(p *report) { p.killSwitch = st })
 }

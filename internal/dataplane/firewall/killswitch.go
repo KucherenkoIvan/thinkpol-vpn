@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"time"
@@ -83,11 +84,20 @@ var ErrKillSwitchUnsupported = errors.New("firewall: the OS can't hold the kill 
 // ErrKillSwitchInPlace marks an Apply error after which the rules are in
 // place all the same, enforced but not as asked in full: on Linux the
 // bridges couldn't be listed (none passes), on macOS pf took the load and
-// is on but its read-back failed, or pf skips an interface (`set skip
-// on`) other than lo0 and the TUN, whose packets then pass the rules
-// unseen, or its listing of them failed. Any other Apply error leaves
-// what was in place before (one transaction).
+// is on but its read-back failed (and the states it refuses may be left
+// unkilled), or pf skips an interface (`set skip on`) other than lo0 and
+// the TUN, whose packets then pass the rules unseen, or its listing of
+// them failed (ErrKillSwitchSkipped, for the last two). Any other Apply
+// error leaves what was in place before (one transaction).
 var ErrKillSwitchInPlace = errors.New("firewall: the kill switch is in place, but")
+
+// ErrKillSwitchSkipped marks, among the errors wrapping
+// ErrKillSwitchInPlace (errors.Is finds both, and the text is the same),
+// those of pf's skips (macOS only): pf skips an interface but lo0 and the
+// TUN, or its listing of them failed or lists no lo0. They last as long
+// as someone else's setting does; any other in-place error may clear at
+// the next Apply.
+var ErrKillSwitchSkipped = fmt.Errorf("%w", ErrKillSwitchInPlace)
 
 // errKillSwitchClosed: the kill switch was closed. Shared by the Linux and
 // macOS kill switches; Windows has none yet (TP-076).
