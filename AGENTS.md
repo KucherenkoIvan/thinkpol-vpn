@@ -18,9 +18,9 @@ Your task's prompt may override the workflow and conventions below, never the ha
 
 ## Workflow
 
-- **Tickets.** Work comes from the board in [tickets/](tickets/README.md); follow its rules for moving tickets exactly, and the rules for running the board in [ORCHESTRATION.md](tickets/ORCHESTRATION.md#decisions-2026-10-10). One ticket, one branch (`<id-lowercase>-<slug>`), cut from `rewrite` and merged back into it only after review.
-- **Worktrees.** Each ticket branch gets its own worktree at `../.worktrees/<repo>/<branch>`, relative to the main checkout. Don't work in the main checkout: it is reserved for board ops and serial merges into `rewrite`.
-- **Push.** Ticket branches and `rewrite` live on `origin`; push a ticket branch as soon as it exists and after every commit.
+- **Tickets.** Work comes from the board in [tickets/](tickets/README.md); follow its rules for moving tickets exactly, and the rules for running the board in [ORCHESTRATION.md](tickets/ORCHESTRATION.md#decisions-2026-10-10). One ticket, one branch (`<id-lowercase>-<slug>`), cut from `master` and merged back into it only after review.
+- **Worktrees.** Each ticket branch gets its own worktree at `../.worktrees/<repo>/<branch>`, relative to the main checkout. Don't work in the main checkout: it is reserved for board ops and serial merges into `master`.
+- **Push.** Ticket branches and `master` live on `origin`; push a ticket branch as soon as it exists and after every commit.
 - **Commits.** Conventional commits (`feat:`, `fix:`, `chore:`, `docs:`, `test:`, `refactor:`).
 - **go-kernel** is the control plane's kernel and is public: no `GOPRIVATE` or SSH setup. Its own rules apply to `KRN-` tickets, which are worked in go-kernel's repo.
 - **Shared memory.** If a `recall` MCP server is available, start by calling `pack` with the keywords `project:thinkpol-vpn`, `start-here` and your ticket id. Store durable findings (gotchas, root causes, decisions and why) as you learn them, one small topic each. Never store secrets or anything rule 7 forbids.
