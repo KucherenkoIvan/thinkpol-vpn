@@ -245,9 +245,9 @@ func TestOverlayOnlyWantsEqualWhatever(t *testing.T) {
 	if !a.Equal(b) {
 		t.Error("overlay-only wants differing only in what they don't lay out compare unequal")
 	}
-	c := a
+	c := b
 	c.OverlayOnly = false
-	if a.Equal(c) || c.Equal(a) {
+	if b.Equal(c) || c.Equal(b) {
 		t.Error("an overlay-only want equals an all-routes one")
 	}
 	b.Overlay = spaceNet[:1]

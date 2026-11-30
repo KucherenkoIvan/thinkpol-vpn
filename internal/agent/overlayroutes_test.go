@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
@@ -135,6 +136,27 @@ func TestUpstreamSocketsFollowTheRoutes(t *testing.T) {
 	for name, dp := range map[string]*DataPlane{"overlay only": {RouteTable: true, OverlayOnly: true}, "no route table": {}} {
 		if dp.upstreamControl() != nil {
 			t.Errorf("%s: the upstreams' sockets get a Control", name)
+		}
+	}
+}
+
+// With overlay-only routes the rule preset routes nothing: its problems
+// aren't the device's. With all routes they are.
+func TestThePresetsProblemsWaitForAllRoutes(t *testing.T) {
+	st := Status{Mode: ModeDevice, Connection: Connected, DataPlane: &dataplane.Status{},
+		RulePreset: "everything", PresetUnavailable: true, RulesIncomplete: true}
+	presetProblems := []Problem{ProblemPresetUnavailable, ProblemPresetNotEnforced, ProblemPresetIncomplete}
+	st.Routes = RoutesAll
+	if h := st.Health(); !slices.ContainsFunc(presetProblems, func(p Problem) bool { return slices.Contains(h.Problems, p) }) {
+		t.Fatalf("all routes: %+v, want the preset's problems", h)
+	}
+	for _, p := range presetProblems {
+		st := st
+		st.Routes = RoutesOverlay
+		st.PresetUnavailable, st.RulesIncomplete = p == ProblemPresetUnavailable, p == ProblemPresetIncomplete
+		st.RulesEnforced = p != ProblemPresetNotEnforced
+		if h := st.Health(); slices.Contains(h.Problems, p) {
+			t.Errorf("overlay only: %+v raises %s", h, p)
 		}
 	}
 }
