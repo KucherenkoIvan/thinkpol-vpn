@@ -9,8 +9,8 @@ size: M
 needs_human: macos
 depends_on: []
 refs: [R2, RR22, docs/design/routing.md#route-table, docs/design/configuration.md#node-level]
-owner: ""
-branch: ""
+owner: "agent-tp-296"
+branch: "tp-296-overlay-routes"
 ---
 
 ## Goal
@@ -46,3 +46,4 @@ A device can join a space for overlay traffic only, reaching other nodes at thei
 
 ## Log
 - 2026-12-01 created in backlog (owner's request: overlay-only routing beside another VPN)
+- 2026-12-01 backlog → in-progress — owner: agent-tp-296, branch: tp-296-overlay-routes
