@@ -215,10 +215,11 @@
 //   - an interface pf skips (`set skip on`) but lo0 and the utun, which
 //     the anchor passes anyway: pf evaluates no rule for its packets, and
 //     `-s rules` doesn't show it; `pfctl -s Interfaces -v` lists it as
-//     "<name> (skip)". The guard counts every name listed so, on purpose:
-//     whether pf lists a name no interface has (`set skip on lo`, a
-//     group), or marks the interfaces it prefixes (lo0), is for TP-096 to
-//     check on a Mac;
+//     "<name> (skip)". The guard counts every name listed so, on purpose.
+//     In a device run on macOS 26, 2026-11-29, a skip on lo0 was listed as
+//     "lo0 (skip)", even with pf disabled, and a skip on lo (the group's
+//     name) marked no interface: whether pf skips lo0's packets then, the
+//     listing doesn't say, and the guard can't see it (TP-293);
 //   - an anchor under com.apple whose name sorts before the guard's
 //     (`pfctl -a com.apple -s Anchors`): pf keeps anchors sorted by path,
 //     so it runs first, and a quick pass in it ends evaluation there. Its
@@ -655,9 +656,13 @@
 // passes decide IPv6 first, and what they pass is what the connected
 // shape passes, but link-local unicast and multicast, which the guard
 // passes whole. An interface pf skips is filtered by no rule: lo0 costs
-// nothing, any other carries everything past the kill switch, and pfctl
-// never showed the skip on a device (TP-143), so it isn't read. With no
-// pfctl at all it is unsupported. The device checks are in TP-048's Notes.
+// nothing, any other carries everything past the kill switch. In a
+// device run on macOS 26, 2026-11-29, pfctl listed a skip on an
+// interface's own name as "lo0 (skip)" and a skip on a group's name (lo)
+// as nothing; whether pf still skips the group's members wasn't
+// measured. The kill switch doesn't read the listing (TP-293).
+// With no pfctl at all it is unsupported. The device checks are in
+// TP-048's Notes.
 //
 // # The kill switch: reading it back
 //

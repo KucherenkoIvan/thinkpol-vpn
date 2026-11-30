@@ -95,7 +95,7 @@
 // It is written with lab/devicetest/plan: one capture, and steps, each a
 // list of root reads (plan.Read("pfctl", "-s", "Interfaces", "-v")),
 // changes (plan.Do with one of the core's kinds, e.g.
-// plan.Do(plan.PfSkip("lo"))), plan.UndoLast, which undoes the plan's
+// plan.Do(plan.PfSkip("lo0"))), plan.UndoLast, which undoes the plan's
 // own newest change, and asks (plan.Ask("Turn Wi-Fi off.")): what the
 // owner does by hand, a timestamped prompt on the one terminal that waits
 // for Enter and keeps the note typed before it. The dead-man's budget
