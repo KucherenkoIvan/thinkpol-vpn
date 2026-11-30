@@ -240,6 +240,9 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		exitRow{name: "service install: bad arguments", args: []string{"service", "install", "now"}, code: exitUsage},
 		exitRow{name: "service install: a removed flag", args: []string{"service", "install", "-connect-on-boot", "on"}, code: exitUsage, stderr: `thinkpol connect-on-boot \[on\|off\]`},
 		exitRow{name: "service uninstall: bad arguments", args: []string{"service", "uninstall", "now"}, code: exitUsage},
+		exitRow{name: "service update: no binary", args: []string{"service", "update"}, code: exitUsage},
+		exitRow{name: "service update: a binary and -rollback", args: []string{"service", "update", "-rollback", "now"}, code: exitUsage},
+		exitRow{name: "service update: no wait", args: []string{"service", "update", "-wait", "0s", "now"}, code: exitUsage},
 		exitRow{name: "service connect-on-boot: removed", args: []string{"service", "connect-on-boot", "on"}, code: exitUsage, stderr: `thinkpol connect-on-boot \[on\|off\]`},
 		exitRow{name: "dev keygen space: success", args: []string{"dev", "keygen", "space", "-out", filepath.Join(dir, "keys")}, code: exitOK},
 		exitRow{name: "dev keygen space: bad arguments", args: []string{"dev", "keygen", "space", "now"}, code: exitUsage},
@@ -280,6 +283,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 			exitRow{name: "rollback: permission denied", args: []string{"rollback"}, code: exitNoPerm, stderr: "as root"},
 			exitRow{name: "service install: permission denied", args: []string{"service", "install"}, code: exitNoPerm, stderr: "as root"},
 			exitRow{name: "service uninstall: permission denied", args: []string{"service", "uninstall"}, code: exitNoPerm, stderr: "as root"},
+			exitRow{name: "service update: permission denied", args: []string{"service", "update", missing}, code: exitNoPerm, stderr: "as root"},
 		)
 	}
 

@@ -12,11 +12,11 @@ import (
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-// statusProto is st on the wire. It copies only what agent.Status holds,
+// statusProto is st on the wire, from an agent of version. It copies only what agent.Status holds,
 // which is free of public addresses, keys and secrets by construction.
 // Names that come from the map or a transport (egresses, devices,
 // transports) are sanitized here too, besides by every client.
-func statusProto(st agent.Status) *localapiv1.Status {
+func statusProto(st agent.Status, version string) *localapiv1.Status {
 	h := st.Health()
 	out := &localapiv1.Status{
 		Mode:       modeProto(st.Mode),
@@ -28,6 +28,7 @@ func statusProto(st agent.Status) *localapiv1.Status {
 		Health:     &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st)},
 		RulePreset: st.RulePreset, RulesEnforced: st.RulesEnforced, RulePresetUnavailable: st.PresetUnavailable,
 		ConnectOnBoot: st.ConnectOnBoot, LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
+		AgentVersion: version,
 	}
 	if st.Mode != agent.ModeServer {
 		k := st.KillSwitch

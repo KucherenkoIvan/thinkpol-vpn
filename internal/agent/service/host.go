@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -47,6 +48,38 @@ func HostInstaller(out io.Writer, plat agent.Platform) (Installer, error) {
 		RuntimeDirs: []string{agent.HostLockDir(), filepath.Dir(agent.DefaultAPISocket())},
 		Out:         out,
 	}, nil
+}
+
+// HostUpdater is the Updater for this host: its service manager, the
+// binaries run as root with the tools' environment (no SUDO_USER, so an
+// install adds no one to the group), and agent, the running agent's state
+// through the local API.
+func HostUpdater(out io.Writer, agent func(context.Context) (AgentState, error)) (Updater, error) {
+	return Updater{
+		Root:     "/",
+		System:   hostSystem(),
+		Binary:   runBinary,
+		Agent:    agent,
+		Platform: runtime.GOOS + "/" + runtime.GOARCH,
+		Wait:     UpdateWait,
+		Settle:   UpdateSettle,
+		Poll:     updatePoll,
+		Out:      out,
+	}, nil
+}
+
+// runBinary runs a thinkpol binary, as runTool runs a tool.
+func runBinary(ctx context.Context, path string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Env = []string{"PATH=" + strings.Join(toolDirs, ":"), "LANG=C", "LC_ALL=C"}
+	// A child it started that keeps the output open doesn't hold the
+	// update past ctx.
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("%s %s: %w: %s", path, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
 }
 
 // CheckRoot refuses unless the process runs as root: the service is
