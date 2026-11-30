@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/vishvananda/netlink"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/egress"
@@ -52,7 +54,7 @@ func TestContainerWorkerHasNoNamespaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := waitReady(t, s, a)[0]
-	_, lines := probeDone(t, s, a)
+	v, lines := probeDone(t, s, a)
 	if w.Link != "" || len(spaceLinks(t)) != 0 {
 		t.Errorf("a veth in container mode: link %q, links %v", w.Link, spaceLinks(t))
 	}
@@ -77,11 +79,21 @@ func TestContainerWorkerHasNoNamespaces(t *testing.T) {
 	if st["CapInh"] != "0000000000000000" || st["CapAmb"] != "0000000000000000" {
 		t.Errorf("worker CapInh %s CapAmb %s", st["CapInh"], st["CapAmb"])
 	}
-	for _, kind := range []string{"net", "mnt", "pid", "user", "ipc", "uts"} {
-		own, _ := os.Readlink("/proc/self/ns/" + kind)
-		if got := procLink(t, w.PID, kind); got != own {
-			t.Errorf("worker %s namespace %s, want the supervisor's %s", kind, got, own)
+	// Another user's /proc/<pid>/ns is closed without SYS_PTRACE: what the
+	// worker sees shows its namespaces are the supervisor's (its links,
+	// its root), and its status a PID namespace of none of its own.
+	var links []string
+	if ls, err := dump(netlink.LinkList); err == nil {
+		for _, l := range ls {
+			links = append(links, l.Attrs().Name)
 		}
+	}
+	slices.Sort(links)
+	if v["links"] != strings.Join(links, ",") || v["root"] != dirList("/") {
+		t.Errorf("the worker sees links %q and root %q, the supervisor %q and %q", v["links"], v["root"], strings.Join(links, ","), dirList("/"))
+	}
+	if nspid := strings.Fields(st["NSpid"]); len(nspid) != 1 {
+		t.Errorf("worker NSpid %q: a PID namespace of its own", st["NSpid"])
 	}
 	joined := strings.Join(lines, "\n")
 	if !strings.Contains(joined, "can netadmin") || !strings.Contains(joined, "cannot mount") {
