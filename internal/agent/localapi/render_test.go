@@ -26,6 +26,10 @@ func TestTheRulePresetLineSaysWhetherItIsEnforced(t *testing.T) {
 			"rule preset:\teverything (in place; laying out the rest of it failed, retrying)\n"},
 		{"unavailable", &localapiv1.Status{RulePreset: "everything", RulesEnforced: true, RulePresetUnavailable: true, DataPlane: &localapiv1.DataPlane{}},
 			"rule preset:\teverything (unavailable in this space: failing closed)\n"},
+		{"overlay only", &localapiv1.Status{RulePreset: "everything", RulePresetUnavailable: true, DataPlane: &localapiv1.DataPlane{}, Routes: "overlay"},
+			"rule preset:\teverything (doesn't apply: this device routes the overlay alone)\n" +
+				"routes:\toverlay only (everything else follows the system's routing; no kill switch or IPv6 guard)\n"},
+		{"all routes", &localapiv1.Status{RulePreset: "space", RulesEnforced: true, DataPlane: &localapiv1.DataPlane{}, Routes: "all"}, "rule preset:\tspace\n"},
 	} {
 		var b strings.Builder
 		line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }

@@ -27,20 +27,29 @@ type Layout struct {
 	OverlayAhead int
 }
 
-// LayoutOf lays w out against s, once per apply.
+// LayoutOf lays w out against s, once per apply. An overlay-only Want
+// counts what comes before the overlay's own lookup: on Linux the foreign
+// rules ahead of rule 5299, on macOS the foreign host routes inside the
+// overlay (OverlayAhead); nothing else of the OS's routing is the
+// tunnel's.
 func LayoutOf(w Want, s netcfg.Survey) Layout {
+	w = w.laid()
 	if runtime.GOOS == "darwin" {
 		cfg, ahead, overlayAhead := splitRoutes(w, s)
 		return Layout{Config: cfg, Ahead: ahead, OverlayAhead: overlayAhead}
 	}
-	return Layout{Config: PolicyRouting(w, s), Ahead: rulesAhead(s)}
+	ahead := PriorityTunnel
+	if w.OverlayOnly {
+		ahead = PriorityOverlay
+	}
+	return Layout{Config: PolicyRouting(w, s), Ahead: rulesAhead(s, ahead)}
 }
 
-// rulesAhead counts the foreign policy rules ahead of the tunnel's.
-func rulesAhead(s netcfg.Survey) int {
+// rulesAhead counts the foreign policy rules ahead of priority ours.
+func rulesAhead(s netcfg.Survey, ours int) int {
 	n := 0
 	for _, p := range s.ForeignRules {
-		if p < PriorityTunnel {
+		if p < ours {
 			n++
 		}
 	}
@@ -79,8 +88,15 @@ func rulesAhead(s netcfg.Survey) int {
 // so the layout never conflicts with what is there. Direct prefixes inside an
 // on-link subnet, and link-local, multicast and loopback ones, are left to
 // the OS's own routes.
+//
+// An overlay-only Want (Want.OverlayOnly) lays out only the overlay's
+// reject routes, behind the overlay configurator's halves into the TUN,
+// and shadows the foreign routes and untrusted on-link subnets inside
+// the overlay's networks: no split routes, direct, endpoint or upstream
+// routes, and no IPv6 reject routes. Everything outside the overlay
+// follows the OS's routing, another VPN's split routes included.
 func SplitRoutes(w Want, s netcfg.Survey) netcfg.Config {
-	cfg, _, _ := splitRoutes(w, s)
+	cfg, _, _ := splitRoutes(w.laid(), s)
 	return cfg
 }
 
@@ -114,9 +130,13 @@ func family(p netip.Prefix) netcfg.Family { return netcfg.FamilyOf(p.Addr()) }
 
 func splitRoutes(w Want, s netcfg.Survey) (cfg netcfg.Config, ahead, overlayAhead int) {
 	l := newSplitLayout(w, s)
-	l.tunnelRoutes()
-	l.directRoutes()
-	l.upstreamRoutes()
+	if w.OverlayOnly {
+		l.overlayRejects()
+	} else {
+		l.tunnelRoutes()
+		l.directRoutes()
+		l.upstreamRoutes()
+	}
 	l.shadowForeign()
 	slices.SortStableFunc(l.cfg.Routes, func(a, b netcfg.Route) int {
 		if fa, fb := family(a.Dst), family(b.Dst); fa != fb {
@@ -296,10 +316,14 @@ func (l *splitLayout) tunnelRoutes() {
 			// missing.
 		}
 	}
-	// Each overlay network is rejected behind the overlay configurator's
-	// halves into the TUN: when the TUN is gone (a crash takes its routes
-	// along) overlay traffic, the DNS the OS was pointed at included, is
-	// dropped instead of following the physical default route.
+	l.overlayRejects()
+}
+
+// overlayRejects reject each overlay network behind the overlay
+// configurator's halves into the TUN: when the TUN is gone (a crash takes
+// its routes along) overlay traffic, the DNS the OS was pointed at
+// included, is dropped instead of following the physical default route.
+func (l *splitLayout) overlayRejects() {
 	for _, p := range l.overlay {
 		if l.free(p) {
 			l.add(reject(p))
@@ -318,7 +342,7 @@ func (l *splitLayout) directRoutes() {
 		}
 		for _, p := range ps {
 			gw, ok := l.gateways[family(p)]
-			if !ok || l.taken[p] || within(p, osScoped) || insideOnLink(p, l.s.OnLink) {
+			if !ok || l.taken[p] || within(p, osScoped) || inside(p, l.s.OnLink) {
 				continue
 			}
 			l.add(netcfg.Route{Dst: p, Gateway: gw.Gateway, Interface: gw.Interface})
@@ -343,7 +367,7 @@ func (l *splitLayout) upstreamRoutes() {
 		gw, ok := l.gateways[family(p)]
 		switch {
 		case !ok || !gw.Gateway.IsValid() || gw.Interface == "":
-		case within(p, osScoped) || overlaps(p, l.overlay) || insideOnLink(p, l.s.OnLink):
+		case within(p, osScoped) || overlaps(p, l.overlay) || inside(p, l.s.OnLink):
 		case heldScoped[netcfg.Route{Dst: p, Scope: gw.Interface}]:
 		default:
 			l.cfg.Routes = append(l.cfg.Routes, netcfg.Route{Dst: p, Gateway: gw.Gateway, Interface: gw.Interface, Scope: gw.Interface})
@@ -352,19 +376,23 @@ func (l *splitLayout) upstreamRoutes() {
 }
 
 // shadowForeign shadows every on-link subnet that isn't trusted and every
-// foreign route.
+// foreign route; for an overlay-only Want only those inside the overlay's
+// networks, the rest of the OS's routing being none of the tunnel's.
 func (l *splitLayout) shadowForeign() {
 	for _, p := range l.s.OnLink {
 		if p.Bits() == p.Addr().BitLen() || p.Bits() == 0 {
 			continue // an address's own entry, a broadcast entry
 		}
-		if TrustedOnLink(p, l.direct) && !overlaps(p, l.overlay) {
+		if TrustedOnLink(p, l.direct) && !overlaps(p, l.overlay) || l.w.OverlayOnly && !inside(p, l.overlay) {
 			continue
 		}
 		l.shadow(p)
 	}
 	for _, r := range l.s.Routes {
 		if r.Interface == l.w.TUN || r.Dst.Bits() == 0 || r.Type != netcfg.RouteUnicast {
+			continue
+		}
+		if l.w.OverlayOnly && !inside(r.Dst, l.overlay) {
 			continue
 		}
 		l.shadow(r.Dst)
@@ -410,10 +438,11 @@ func (l *splitLayout) place(c, q netip.Prefix) {
 	}
 }
 
-// insideOnLink reports whether p lies inside, and is smaller than, one of
-// the on-link subnets: their routes reach it already.
-func insideOnLink(p netip.Prefix, onLink []netip.Prefix) bool {
-	for _, l := range onLink {
+// inside reports whether p lies inside, and is smaller than, one of
+// among: inside an on-link subnet, its route reaches p already; inside an
+// overlay network, the overlay configurator's halves don't outrank it.
+func inside(p netip.Prefix, among []netip.Prefix) bool {
+	for _, l := range among {
 		if l.Bits() < p.Bits() && l.Contains(p.Addr()) {
 			return true
 		}

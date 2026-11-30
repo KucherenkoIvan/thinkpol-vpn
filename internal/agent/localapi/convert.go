@@ -27,7 +27,7 @@ func statusProto(st agent.Status) *localapiv1.Status {
 		Retrying:   st.Retrying,
 		Health:     &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st)},
 		RulePreset: st.RulePreset, RulesEnforced: st.RulesEnforced, RulePresetUnavailable: st.PresetUnavailable,
-		ConnectOnBoot: st.ConnectOnBoot, LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
+		ConnectOnBoot: st.ConnectOnBoot, Routes: string(st.Routes), LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
 	}
 	if st.Mode != agent.ModeServer {
 		k := st.KillSwitch

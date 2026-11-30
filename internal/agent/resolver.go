@@ -59,7 +59,7 @@ func (r *runner) newResolver() *dns.Server {
 	if r.follow.section.Node.Kind == netmap.NodeDevice {
 		o.TunnelControl = dns.BindToInterface(r.tun)
 	}
-	if r.dp.RouteTable {
+	if r.dp.RouteTable && !r.dp.OverlayOnly {
 		// The direct upstream's queries carry the links' mark, so they
 		// leave around the tunnel whatever the route table holds. On
 		// macOS they are bound to the physical interface instead, which

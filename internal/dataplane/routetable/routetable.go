@@ -76,11 +76,26 @@ type Want struct {
 	// The guard exempts them too (GuardFor), for an OS without marks: to
 	// their port, so they carry it.
 	Upstreams []netip.AddrPort
+	// OverlayOnly lays out the overlay's networks alone (the node's
+	// `routes` setting, "overlay"): everything else, the links and the
+	// upstreams included, follows the OS's own routing, so Direct, Bypass
+	// and Upstreams lay nothing out. No leak guard goes with it.
+	OverlayOnly bool
+}
+
+// laid is w as far as it lays routes out: an overlay-only Want without
+// what it ignores.
+func (w Want) laid() Want {
+	if w.OverlayOnly {
+		w.Direct, w.Bypass, w.Upstreams = nil, nil, nil
+	}
+	return w
 }
 
 // Equal reports whether w and o put the same routes in place.
 func (w Want) Equal(o Want) bool {
-	return w.TUN == o.TUN && w.IPv6 == o.IPv6 && w.Direct.Equal(o.Direct) &&
+	w, o = w.laid(), o.laid()
+	return w.TUN == o.TUN && w.IPv6 == o.IPv6 && w.OverlayOnly == o.OverlayOnly && w.Direct.Equal(o.Direct) &&
 		slices.Equal(bypass(w.Bypass), bypass(o.Bypass)) && slices.Equal(prefixes(w.Overlay), prefixes(o.Overlay)) &&
 		slices.Equal(upstreams(w.Upstreams), upstreams(o.Upstreams))
 }
@@ -193,7 +208,12 @@ func overlaps(p netip.Prefix, among []netip.Prefix) bool {
 // the gateway. Everything else meets the TUN's default or, when the TUN
 // can't take it, the unreachable one: it never falls through to the main
 // table.
+//
+// An overlay-only Want is the overlay's lookup alone (OverlayRouting).
 func PolicyRouting(w Want, s netcfg.Survey) netcfg.Config {
+	if w.OverlayOnly {
+		return OverlayRouting(w, s)
+	}
 	var cfg netcfg.Config
 	overlay := prefixes(w.Overlay)
 	var onLink []netip.Prefix
@@ -261,6 +281,44 @@ func PolicyRouting(w Want, s netcfg.Survey) netcfg.Config {
 	return cfg
 }
 
+// OverlayRouting is an overlay-only Want (Want.OverlayOnly) as netcfg
+// configuration for Linux, for each family:
+//
+//	rule 5298: oif <every link but the TUN and lo> lookup main suppress_prefixlength 0
+//	rule 5299: to <overlay network> lookup 0x7470
+//	table 0x7470: <overlay network> dev <TUN>    (IPv6 only while the TUN carries it)
+//	              unreachable <overlay network> metric 2048
+//
+// Nothing else: no rule 5301, so everything outside the overlay, the
+// links and what the rules send anywhere included, follows the main
+// table and whatever other software put ahead of it. Rule 5298 stays for
+// the gateway of a route given with its device that lies inside the
+// overlay's range, which rule 5299 would otherwise send to the TUN.
+func OverlayRouting(w Want, s netcfg.Survey) netcfg.Config {
+	var cfg netcfg.Config
+	overlay := prefixes(w.Overlay)
+	up := TUNUp(w, s)
+	for _, f := range []netcfg.Family{netcfg.IPv4, netcfg.IPv6} {
+		for _, l := range s.Links {
+			if l.Name != w.TUN && l.Name != "lo" {
+				cfg.Rules = append(cfg.Rules, netcfg.Rule{Family: f, Priority: PriorityLinks, Oif: l.Name, SuppressDefaultRoutes: true})
+			}
+		}
+		for _, p := range overlay {
+			if netcfg.FamilyOf(p.Addr()) == f {
+				cfg.Rules = append(cfg.Rules, netcfg.Rule{Family: f, Priority: PriorityOverlay, Dst: p, Table: Table})
+			}
+		}
+	}
+	for _, p := range overlay {
+		if up && (p.Addr().Is4() || w.IPv6) {
+			cfg.Routes = append(cfg.Routes, netcfg.Route{Dst: p, Interface: w.TUN, Table: Table})
+		}
+		cfg.Routes = append(cfg.Routes, netcfg.Route{Dst: p, Type: netcfg.RouteUnreachable, Metric: unreachableMetric, Table: Table})
+	}
+	return cfg
+}
+
 // Enforcer keeps Want in place through a netcfg configurator of
 // OwnerRouteTable: it applies each Want it is given, and applies it again
 // when Watch reports a change (an interface going down or up, its
@@ -309,6 +367,9 @@ type Enforcer struct {
 	// guardFailing: the guard's last Apply failed (retried every
 	// RetryAfter); guardUnsupported: the OS can't hold it (terminal).
 	guardFailing, guardUnsupported bool
+	// guardRemoved: removeGuard took the guard away (overlay-only
+	// routes); applying one again clears it.
+	guardRemoved bool
 
 	status Status
 
@@ -333,9 +394,11 @@ type Status struct {
 	// GuardEnforced says the leak guard is in place for the routes in
 	// place and the last Want (guardFor: what both exempt; the last
 	// Want's own once its routes are in): false without a Guard, before
-	// the first Enforce, and while applying it fails.
+	// the first Enforce, while applying it fails, and with overlay-only
+	// routes, which have none.
 	GuardEnforced bool
-	// GuardError says what is wrong with the guard: ErrorGuard or
+	// GuardError says what is wrong with the guard: ErrorGuard (applying
+	// it, or removing it for overlay-only routes, failed) or
 	// ErrorGuardUnsupported; empty otherwise (no Guard included).
 	GuardError ErrorCode
 	// Routes is how many routes the last applied Want put in Table.
@@ -529,7 +592,7 @@ func (e *Enforcer) apply(ctx context.Context, w Want, again bool) error {
 	// the agent's start, whose Close removes any guard, a crashed run's
 	// too (TP-157). One here would only reset IPv6 flows on each retry.
 	if held != nil {
-		e.applyGuard(ctx, guardFor(*held, w))
+		e.guardStep(ctx, *held, w)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -622,6 +685,44 @@ func (e *Enforcer) noteCorrupt(s netcfg.Survey) {
 	e.corruptWarned = seen
 }
 
+// guardStep has the guard follow the routes in place (held) and the
+// rules (want): guardFor of them, or, once the routes in place are
+// overlay-only, no guard at all (removeGuard).
+func (e *Enforcer) guardStep(ctx context.Context, held, want Want) {
+	if held.OverlayOnly {
+		e.removeGuard()
+		return
+	}
+	e.applyGuard(ctx, guardFor(held, want))
+}
+
+// removeGuard takes the guard away, a crashed run's included, for routes
+// that leave everything but the overlay to the OS: IPv6 is meant to go
+// around the tunnel. Once it worked it isn't repeated; a failure is
+// retried every RetryAfter (Status.GuardError ErrorGuard meanwhile). An
+// OS that can't hold the guard has none to remove.
+func (e *Enforcer) removeGuard() {
+	if e.guard == nil {
+		return
+	}
+	e.mu.Lock()
+	removed := e.guardRemoved
+	e.mu.Unlock()
+	if removed {
+		return
+	}
+	err := e.guard.Close()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.status.GuardEnforced = false
+	if err != nil && !errors.Is(err, ErrGuardUnsupported) {
+		e.warnRetry(&e.guardWarn, "route table: removing the leak guard for overlay-only routes failed, retrying", err)
+		e.guardFailing, e.status.GuardError = true, ErrorGuard
+		return
+	}
+	e.guardRemoved, e.guardFailing, e.status.GuardError = true, false, ""
+}
+
 // applyGuard puts guard x in place and says how that went in the
 // status; nothing once the OS turned out unable to hold it.
 func (e *Enforcer) applyGuard(ctx context.Context, x Exempt) {
@@ -639,7 +740,7 @@ func (e *Enforcer) applyGuard(ctx context.Context, x Exempt) {
 	defer e.mu.Unlock()
 	switch {
 	case err == nil:
-		e.guardFailing, e.status.GuardEnforced, e.status.GuardError = false, true, ""
+		e.guardFailing, e.guardRemoved, e.status.GuardEnforced, e.status.GuardError = false, false, true, ""
 		e.logCleared(&e.guardWarn, "route table: the leak guard is in place again")
 	case errors.Is(err, ErrGuardUnsupported):
 		e.guardFailing, e.guardUnsupported = false, true
@@ -886,7 +987,7 @@ func (e *Enforcer) reapplyGuard(ctx context.Context) {
 	if held == nil || want == nil || ctx.Err() != nil {
 		return // no routes in place yet: nothing to guard
 	}
-	e.applyGuard(ctx, guardFor(*held, *want))
+	e.guardStep(ctx, *held, *want)
 	e.mu.Lock()
 	e.status.Reapplies++
 	e.mu.Unlock()

@@ -99,6 +99,9 @@ func (n *fakeNode) SetKillSwitch(_ context.Context, on bool) error {
 	if n.st.Mode == agent.ModeServer {
 		return agent.ErrServerMode
 	}
+	if on && n.st.Routes == agent.RoutesOverlay {
+		return agent.ErrKillSwitchOverlayRoutes
+	}
 	n.st.KillSwitch.On, n.st.KillSwitch.Active, n.st.KillSwitch.Enforced = on, on, n.toggleErr == nil
 	return n.toggleErr
 }
@@ -355,6 +358,13 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		if _, err := set(ctx, true); !errors.Is(err, ErrKillSwitchNotEnforced) || !strings.Contains(err.Error(), "apply_failed") {
 			t.Errorf("%s on, not enforced: %v, want ErrKillSwitchNotEnforced with its reason", name, err)
 		}
+	}
+	// Turning it on with overlay-only routes is refused by its own code.
+	s.node.mu.Lock()
+	s.node.toggleErr, s.node.st.Routes = nil, agent.RoutesOverlay
+	s.node.mu.Unlock()
+	if _, err := c.SetKillSwitch(ctx, true); !errors.Is(err, ErrKillSwitchOverlayRoutes) || !strings.Contains(err.Error(), "overlay alone") {
+		t.Errorf("kill switch on, overlay routes: %v, want ErrKillSwitchOverlayRoutes", err)
 	}
 }
 

@@ -123,6 +123,10 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 		mismatch: modeMismatch(cfg.Mode, st), preset: n.device.Rules.Preset.String(), connectOnBoot: n.device.ConnectOnBoot}
 	if cfg.Mode != ModeServer {
 		n.report.killSwitch = n.killSwitchSettings().notApplied()
+		n.report.routes = cfg.Routes
+		if n.report.routes == "" {
+			n.report.routes = RoutesAll
+		}
 	}
 	return n, nil
 }
@@ -570,7 +574,9 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 		unlock()
 		return nil, err
 	}
-	reg, err := n.plat.Transports(true)
+	// Overlay-only routes leave the links to the OS's routing, another
+	// VPN's included: nothing would route them into the TUN.
+	reg, err := n.plat.Transports(!n.cfg.overlayRoutes())
 	if err != nil {
 		unlock()
 		return nil, err
@@ -593,6 +599,10 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	n.logs.Info("starting", "mode", n.Mode(), "space", h.SpaceID, "node", n.state.Keys.ID, "version", h.Version, "map", n.state.MapPath)
 	if n.bootChoice && n.Mode() != ModeServer {
 		n.remember(!n.conn.disconnected())
+	}
+	if n.Mode() != ModeServer && n.cfg.overlayRoutes() {
+		n.logs.Info("routes: overlay only: the route table takes the overlay's addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the rule preset don't apply, and there is no kill switch or IPv6 leak guard",
+			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
 	// A server's section in device mode (a server whose node file lost
 	// its mode) leaves the host alone: nothing is put back or taken over
@@ -629,6 +639,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		DNS:          n.cfg.DNS,
 		DNSUpstreams: n.dnsUpstreams,
 		RouteTable:   true,
+		OverlayOnly:  n.cfg.overlayRoutes(),
 		Namespace:    n.plat.WorkerHost,
 		Device:       &n.plat.DeviceHost,
 

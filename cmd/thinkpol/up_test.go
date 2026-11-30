@@ -139,7 +139,7 @@ func TestUpAppliesThePlatformDefaults(t *testing.T) {
 	}
 	agent.ApplyOSDefaults(&cfg)
 	want := agent.Config{StateDir: agent.DefaultStateDir, Mode: agent.ModeDevice, LogLevel: "info", MapPoll: 5 * time.Second,
-		Connect: true, APISocket: agent.DefaultAPISocket(), APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true}
+		Connect: true, APISocket: agent.DefaultAPISocket(), APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true, Routes: agent.RoutesAll}
 	if cfg != want {
 		t.Fatalf("defaults %+v", cfg)
 	}
@@ -271,6 +271,7 @@ func TestUpRefusesABadNodeFile(t *testing.T) {
 		"duplicate key":              {`{"mode": "device", "mode": "server"}`, nil, `key "mode" given twice`},
 		"invalid JSON":               {`{"mode": "device",}`, nil, "invalid JSON"},
 		"an upstream that isn't one": {`{"dns_upstream": ["192.0.2.53:0"]}`, nil, `key "dns_upstream": DNS upstream "192.0.2.53:0"`},
+		"bad routes":                 {`{"routes": "direct"}`, nil, `key "routes": routes "direct"`},
 	} {
 		if err := os.WriteFile(filepath.Join(state, agent.NodeFile), []byte(tc.file), 0o600); err != nil {
 			t.Fatal(err)
@@ -301,6 +302,8 @@ func TestUpRefusesABadEnvironment(t *testing.T) {
 		"an MTU out of range":                         {map[string]string{"THINKPOL_LINK_MTU": "100"}, nil, "link MTU 100"},
 		"a bool that isn't one":                       {map[string]string{"THINKPOL_DNS": "yes"}, nil, "yes"},
 		"a device disconnected without the local API": {nil, []string{"-connect=false", "-api-socket", ""}, "needs the local API"},
+		"bad routes":                                  {map[string]string{"THINKPOL_ROUTES": "direct"}, []string{"-api-socket", "api.sock"}, `routes "direct": want all or overlay`},
+		"overlay routes on a server":                  {map[string]string{"THINKPOL_MODE": "server"}, []string{"-routes", "overlay", "-api-socket", "api.sock"}, `routes "overlay": a device's setting`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for k, v := range tc.env {

@@ -40,7 +40,8 @@ type NodeSettings struct {
 	KillSwitch    *bool     `json:"kill_switch"`
 	AllowLAN      *bool     `json:"allow_lan"`
 	// FailClosedAfterCrash is the crash posture's opt-out (false).
-	FailClosedAfterCrash *bool `json:"fail_closed_after_crash"`
+	FailClosedAfterCrash *bool   `json:"fail_closed_after_crash"`
+	Routes               *Routes `json:"routes"`
 }
 
 // ConfigError is a configuration `thinkpol up` can't run with: the node
@@ -110,6 +111,9 @@ func ApplyNodeFile(cfg *Config, flags *flag.FlagSet) error {
 	if s.FailClosedAfterCrash != nil && !given("FailClosedAfterCrash") {
 		cfg.FailClosedAfterCrash = *s.FailClosedAfterCrash
 	}
+	if s.Routes != nil && !given("Routes") {
+		cfg.Routes = *s.Routes
+	}
 	return nil
 }
 
@@ -178,6 +182,9 @@ func (s NodeSettings) check() error {
 	}
 	if s.Interface != nil {
 		bad("interface", checkInterfaceName(*s.Interface))
+	}
+	if s.Routes != nil {
+		bad("routes", checkRoutes(*s.Routes))
 	}
 	if s.LinkMTU != nil {
 		bad("link_mtu", checkLinkMTU(*s.LinkMTU))

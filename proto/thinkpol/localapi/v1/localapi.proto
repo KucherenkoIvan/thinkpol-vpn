@@ -558,6 +558,12 @@ message Status {
   bool last_run_unreadable = 18;
   // A device's kill switch.
   KillSwitch kill_switch = 19;
+  // What a device's route table takes into the tunnel, its node's
+  // setting: "all" (everything but what the rules send direct) or
+  // "overlay" (the overlay's addresses alone, beside another VPN: the
+  // rules, chains and rule preset don't apply, and there is no kill
+  // switch or IPv6 leak guard). Empty on a server.
+  string routes = 20;
 }
 
 // KillSwitch is a device's kill switch.
@@ -571,9 +577,11 @@ message KillSwitch {
   // preset (the crash posture).
   bool active = 3;
   // The host holds what is meant (in place, or rightly not); error says
-  // why not: "apply_failed", "remove_failed", "unsupported", or
+  // why not: "apply_failed", "remove_failed", "unsupported",
   // "not_applied" (the agent hasn't put it as meant yet: it is starting,
-  // or leaves the host alone while its map makes it a server).
+  // or leaves the host alone while its map makes it a server), or
+  // "overlay_routes" (it is on, but the device routes the overlay alone,
+  // where it is never applied).
   bool enforced = 4;
   string error = 5;
 }

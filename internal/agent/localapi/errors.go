@@ -76,6 +76,10 @@ var (
 	// acted on while the kill switch is left not as meant, sent with the
 	// reason (agent.KillSwitchError) as the detail.
 	ErrKillSwitchNotEnforced = Error{code: "kill_switch_not_enforced"}
+	// ErrKillSwitchOverlayRoutes is turning the kill switch on while the
+	// node routes the overlay alone (node.json routes "overlay"): refused,
+	// nothing stored.
+	ErrKillSwitchOverlayRoutes = Error{code: "kill_switch_overlay_routes"}
 	// ErrServiceDown is nothing listening at the local API's socket: what
 	// the client finds when it dials, never sent by the server.
 	ErrServiceDown = Error{code: "service_down"}
@@ -119,6 +123,7 @@ var refusals = []struct {
 	{ErrDNSUnprotected, codes.FailedPrecondition, "connected, but DNS is not protected: the system may resolve names outside the tunnel; the tunnel stays up", false},
 	{ErrStartFailed, codes.FailedPrecondition, "starting the data plane failed at step %q", true},
 	{ErrKillSwitchNotEnforced, codes.FailedPrecondition, "the setting is kept, but the kill switch is not enforced: %s", true},
+	{ErrKillSwitchOverlayRoutes, codes.FailedPrecondition, "this device routes the overlay alone (node.json routes \"overlay\"): a kill switch would refuse everything outside it, so it can't be turned on", false},
 	{ErrServiceDown, codes.Unavailable, "the thinkpol service is not running", false},
 	{ErrServiceNotAnswering, codes.Unavailable, "the thinkpol service is not answering", false},
 	{ErrServiceRestarted, codes.Unavailable, "the thinkpol service came up while diag read the host", false},

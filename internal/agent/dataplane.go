@@ -61,6 +61,11 @@ type DataPlane struct {
 	// but direct destinations and link endpoints into the TUN (a device;
 	// the transports' sockets must be marked, Transports(true)).
 	RouteTable bool
+	// OverlayOnly has the route table take the overlay alone
+	// (routetable.Want.OverlayOnly, the node's routes "overlay"): the
+	// links' and the direct upstreams' sockets then aren't marked or
+	// bound either (Transports(false)).
+	OverlayOnly bool
 	// Blobs, if set, holds and fetches the blobs the map names (lists):
 	// RunDataPlane runs it, and gives it each map's plan once the map is
 	// applied. ServeBlobs (a server's worker) also serves them, and holds
@@ -386,7 +391,7 @@ func (r *runner) openPorts(undo *undoStack) (startPorts, error) {
 		if err != nil {
 			return p, &StartError{Step: dataplane.StepRouteTable, Err: err}
 		}
-		routes := newRouteTable(rt)
+		routes := newRouteTable(rt, r.dp.OverlayOnly)
 		p.routes = routes
 		undo.push(func() { _ = routes.Close() })
 	}

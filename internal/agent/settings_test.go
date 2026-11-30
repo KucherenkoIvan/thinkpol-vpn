@@ -59,7 +59,10 @@ func TestTheNodeFileIsStrictJSON(t *testing.T) {
 		{"no settings", "{}", ""},
 		{"every key", `{"mode": "device", "interface": "tp0", "link_mtu": 1400, "log_level": "debug", "map_poll": "2s",
 			"dns": false, "dns_upstream": ["192.0.2.53", "[2001:db8::53]:5353"], "egress_allowed": ["10.0.0.0/8"],
-			"kill_switch": true, "allow_lan": true, "fail_closed_after_crash": false}`, ""},
+			"kill_switch": true, "allow_lan": true, "fail_closed_after_crash": false, "routes": "overlay"}`, ""},
+		{"routes all", `{"routes": "all"}`, ""},
+		{"bad routes", `{"routes": "direct"}`, `key "routes": routes "direct": want all or overlay`},
+		{"empty routes", `{"routes": ""}`, `key "routes": routes "": want all or overlay`},
 		{"empty file", "", "empty: write {}"},
 		{"blank file", " \n\t\n", "empty: write {}"},
 		{"invalid JSON", `{"mode": }`, "invalid JSON"},
@@ -231,6 +234,14 @@ func TestNodeSettingsPrecedence(t *testing.T) {
 			func(c Config) bool {
 				return c.DNSUpstream == "192.0.2.53,192.0.2.54:5353" && c.EgressAllowed == "10.0.0.0/8,2001:db8::/32"
 			}},
+		{"routes from the file", `{"routes": "overlay"}`, nil, nil,
+			func(c Config) bool { return c.Routes == RoutesOverlay }},
+		{"routes: the default", `{}`, nil, nil,
+			func(c Config) bool { return c.Routes == RoutesAll }},
+		{"routes: the environment over the file", `{"routes": "overlay"}`, map[string]string{"THINKPOL_ROUTES": "all"}, nil,
+			func(c Config) bool { return c.Routes == RoutesAll }},
+		{"routes: a flag over the environment", `{}`, map[string]string{"THINKPOL_ROUTES": "all"}, []string{"-routes", "overlay"},
+			func(c Config) bool { return c.Routes == RoutesOverlay }},
 		{"a list from the environment", `{"dns_upstream": ["192.0.2.53"]}`, map[string]string{"THINKPOL_DNS_UPSTREAM": "192.0.2.1"}, nil,
 			func(c Config) bool { return c.DNSUpstream == "192.0.2.1" }},
 	} {

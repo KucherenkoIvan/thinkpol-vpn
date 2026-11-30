@@ -203,6 +203,8 @@ func nodeError(err error) error {
 	switch {
 	case errors.Is(err, agent.ErrServerMode):
 		return ErrServerMode
+	case errors.Is(err, agent.ErrKillSwitchOverlayRoutes):
+		return ErrKillSwitchOverlayRoutes
 	case errors.Is(err, agent.ErrNotRunning):
 		return ErrNotRunning
 	case errors.Is(err, agent.ErrUnknownPreset):

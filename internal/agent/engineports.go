@@ -35,6 +35,8 @@ func (o overlayInterface) Close() error { return o.c.Close() }
 // exemption), set by SetDirectUpstreams.
 type routeTable struct {
 	rt RouteEnforcer
+	// overlayOnly: every Want takes the overlay alone.
+	overlayOnly bool
 
 	// mu orders Enforce, SetDirectUpstreams and Close: every Enforce
 	// carries the upstreams of its time.
@@ -50,7 +52,9 @@ type routeTable struct {
 // errRouteTableClosed is SetDirectUpstreams's error after Close.
 var errRouteTableClosed = errors.New("route table closed")
 
-func newRouteTable(rt RouteEnforcer) *routeTable { return &routeTable{rt: rt} }
+func newRouteTable(rt RouteEnforcer, overlayOnly bool) *routeTable {
+	return &routeTable{rt: rt, overlayOnly: overlayOnly}
+}
 
 func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) error {
 	t.mu.Lock()
@@ -65,7 +69,7 @@ func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) er
 func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	return routetable.Want{
 		TUN: w.TUN, Overlay: w.Overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
-		Upstreams: t.upstreams,
+		Upstreams: t.upstreams, OverlayOnly: t.overlayOnly,
 	}
 }
 
