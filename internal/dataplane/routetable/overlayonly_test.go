@@ -122,7 +122,7 @@ func TestOverlayOnlySplitRoutesStillShadowTheOverlay(t *testing.T) {
 	s.Routes = append(s.Routes,
 		netcfg.Route{Dst: pfx("100.64.5.0/26"), Gateway: netip.MustParseAddr("192.168.1.1"), Interface: "en0"}, // a DHCP classless route
 		netcfg.Route{Dst: pfx("100.64.5.77/32"), Gateway: netip.MustParseAddr("192.168.1.1"), Interface: "en0"},
-		netcfg.Route{Dst: pfx("198.18.0.0/15"), Gateway: netip.MustParseAddr("192.168.1.1"), Interface: "en0"}, // outside: left alone
+		netcfg.Route{Dst: pfx("192.0.2.0/24"), Gateway: netip.MustParseAddr("192.168.1.1"), Interface: "en0"}, // outside: left alone
 	)
 	s.OnLink = append(s.OnLink, pfx("100.64.5.128/28"), pfx("203.0.113.0/24"))
 	w := overlayOnly(t, "utun7")
@@ -139,7 +139,7 @@ func TestOverlayOnlySplitRoutesStillShadowTheOverlay(t *testing.T) {
 			t.Errorf("%s goes to %s, want utun7", a, to)
 		}
 	}
-	for _, a := range []string{"198.18.0.1", "203.0.113.9"} {
+	for _, a := range []string{"192.0.2.1", "203.0.113.9"} {
 		if to := via(s, cfg, "utun7", netip.MustParseAddr(a)); to == "utun7" {
 			t.Errorf("%s, outside the overlay, goes into the TUN", a)
 		}
