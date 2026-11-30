@@ -216,12 +216,16 @@
 //     the anchor passes anyway: pf evaluates no rule for its packets, and
 //     `-s rules` doesn't show it; `pfctl -s Interfaces -v` lists it as
 //     "<name> (skip)" (a device run on macOS 26, 2026-11-29, listed a
-//     skip on lo0 so, even with pf disabled). The guard counts every name
-//     listed so, on purpose, as the kill switch does (below): a name no
+//     skip on lo0 so, even with pf disabled). The stdout of
+//     `pfctl -s Interfaces -v` recorded on a Mac (macOS 26) on 2026-11-30
+//     after `set skip on lo0`, unedited, is
+//     testdata/pfctl/recorded-interfaces-v-lo0-skip.txt: the guard reads
+//     it as lo0 alone and allows it. The guard counts every name listed
+//     so, on purpose, as the kill switch does (below): a name no
 //     interface has included, which a Mac wasn't measured for. A skip on
-//     a group's name (`set skip on lo`) listed nothing on that Mac, so
-//     neither sees it; whether pf still skips the group's members is
-//     unmeasured (TP-293);
+//     a group's name (`set skip on lo`) marked no interface on that Mac,
+//     so neither sees it; whether pf still skips the group's members is
+//     unmeasured (TP-293; RESIDUAL-RISKS.md RR12);
 //   - an anchor under com.apple whose name sorts before the guard's
 //     (`pfctl -a com.apple -s Anchors`): pf keeps anchors sorted by path,
 //     so it runs first, and a quick pass in it ends evaluation there. Its

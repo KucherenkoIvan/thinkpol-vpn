@@ -15,12 +15,15 @@ import (
 
 // The fixtures in testdata/pfctl are pfctl's listings as the guard reads
 // them; no test here runs pfctl. Those named recorded-* are a Mac's
-// (the 2026-10-24 device run), byte for byte but for what would
-// identify it: References' tokens are other values of the same width, and
-// the exempt table keeps its layout with documentation prefixes in place
-// of the real ones. The missing anchor's and the missing table's answers
-// were read with stdout and stderr together, ALTQ chatter filtered out;
-// every other listing is stdout alone (the ALTQ chatter came on stderr).
+// (the 2026-10-24 device run; recorded-interfaces-v-lo0-skip.txt is the
+// 2026-11-30 one on macOS 26, the stdout of `pfctl -s Interfaces -v`
+// after `set skip on lo0`, unedited), byte for byte but for what would
+// identify it: References' tokens are other values
+// of the same width, and the exempt table keeps its layout with
+// documentation prefixes in place of the real ones. The missing anchor's
+// and the missing table's answers were read with stdout and stderr
+// together, ALTQ chatter filtered out; every other listing is stdout
+// alone (the ALTQ chatter came on stderr).
 // The rest are built for what no device has printed: a rule per kind the
 // guard can load (an upstream's included), skipped interfaces, a bypassed
 // main ruleset, References in other layouts, listings cut or out of
@@ -195,6 +198,9 @@ func TestTheRecordedListingsParse(t *testing.T) {
 	if got, err := SkippedNames(fixture(t, "recorded-interfaces-v.txt")); err != nil || len(got) != 0 {
 		t.Errorf("skipped %q, %v", got, err)
 	}
+	if got, err := SkippedNames(fixture(t, "recorded-interfaces-v-lo0-skip.txt")); err != nil || !slices.Equal(got, []string{"lo0"}) {
+		t.Errorf("skipped after `set skip on lo0`: %q, %v, want lo0 alone", got, err)
+	}
 
 	refs, understood := parseReferences(pfOutput{stdout: fixture(t, "recorded-references.txt")})
 	if !understood || !slices.Equal(refs, []pfReference{{32755, 10000000000000000008}, {659, 10000000000000000015}}) {
@@ -202,6 +208,51 @@ func TestTheRecordedListingsParse(t *testing.T) {
 	}
 	if refs, understood := parseReferences(pfOutput{stdout: fixture(t, "recorded-references-none.txt")}); !understood || len(refs) != 0 {
 		t.Errorf("no references: %+v, %v", refs, understood)
+	}
+}
+
+// A Mac lists `set skip on lo0` as "lo0 (skip)"
+// (recorded-interfaces-v-lo0-skip.txt), and the guard and the kill switch
+// both read the listing as it is: that skip alone, which they allow, since
+// lo0's packets pass their anchors anyway; the same listing with en0
+// marked too fails both, naming en0.
+func TestTheRecordedSkipListingIsReadAsListed(t *testing.T) {
+	listing := fixture(t, "recorded-interfaces-v-lo0-skip.txt")
+	withEn0 := []byte(strings.Replace(string(listing), "\nen0\n", "\nen0 (skip)\n", 1))
+	for _, c := range []struct {
+		name    string
+		listing []byte
+		want    []string
+		allowed bool
+	}{
+		{"lo0 skipped is allowed", listing, []string{"lo0"}, true},
+		{"en0 skipped too fails", withEn0, []string{"en0", "lo0"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.pf.interfaces = c.listing
+			g := r.guard()
+			b, err := g.readBypass(context.Background())
+			if err != nil || !slices.Equal(b.skipped, c.want) || len(b.before) != 0 {
+				t.Fatalf("readBypass: %+v, %v, want skipped %q alone", b, err, c.want)
+			}
+			err = g.Apply(context.Background(), exempt(t))
+			if c.allowed && err != nil {
+				t.Errorf("guard Apply: %v, want none", err)
+			}
+			if !c.allowed && (err == nil || !strings.Contains(err.Error(), "pf skips en0 (`set skip on`)")) {
+				t.Errorf("guard Apply: %v, want it to name en0 alone", err)
+			}
+
+			k := r.killSwitch()
+			err = k.Apply(context.Background(), downRules(t))
+			if c.allowed && err != nil {
+				t.Errorf("kill switch Apply: %v, want none", err)
+			}
+			if !c.allowed && (!errors.Is(err, ErrKillSwitchSkipped) || !strings.Contains(err.Error(), "pf skips en0 (`set skip on`)")) {
+				t.Errorf("kill switch Apply: %v, want it to name en0 alone", err)
+			}
+		})
 	}
 }
 
