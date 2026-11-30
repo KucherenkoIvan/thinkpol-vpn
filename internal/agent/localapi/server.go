@@ -15,6 +15,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
@@ -213,7 +214,7 @@ func nodeError(err error) error {
 	case errors.Is(err, agent.ErrPresetUnavailable):
 		return ErrPresetUnavailable
 	case errors.Is(err, agent.ErrDNSUnprotected):
-		return ErrDNSUnprotected
+		return dnsUnprotected(dns.Causes(err))
 	case errors.As(err, &se):
 		return startFailed(se.Step)
 	case errors.As(err, &ne):

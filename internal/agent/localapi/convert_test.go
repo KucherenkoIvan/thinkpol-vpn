@@ -253,3 +253,53 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 		}
 	}
 }
+
+// The DNS causes reach the status, sanitized, beside dns_not_protected in
+// the text and as health.dns_causes in the JSON, and diag's status; none
+// while DNS is protected.
+func TestDNSCausesReachStatusDiagAndCLI(t *testing.T) {
+	causes := []string{`DNS set by hand on "Wi-Fi"`, "another resolver takes names under example.net (/etc/resolver)", `systemd-resolved link eth1\x1b has domain ~example.net`}
+	st := agent.Status{Connection: agent.Connected, DataPlane: &dataplane.Status{}, DNSUnprotected: true,
+		DNSCauses: []string{causes[0], causes[1], "systemd-resolved link eth1\x1b has domain ~example.net"}}
+	out := statusProto(st)
+	if got := out.GetHealth().GetDnsCauses(); !slices.Equal(got, causes) {
+		t.Errorf("dns_causes %q, want %q", got, causes)
+	}
+	var text bytes.Buffer
+	if err := WriteStatus(&text, out, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	want := "degraded: dns_not_protected (" + strings.Join(causes, "; ") + ")\n"
+	if !strings.Contains(text.String(), want) {
+		t.Errorf("no %q in\n%s", want, text.String())
+	}
+	var js bytes.Buffer
+	if err := WriteJSON(&js, out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(js.String(), `"dns_causes": [`) || !strings.Contains(js.String(), `DNS set by hand on \"Wi-Fi\"`) {
+		t.Errorf("JSON without the causes:\n%s", js.String())
+	}
+	var diag bytes.Buffer
+	if err := WriteDiagnostics(&diag, diagnosticsProto(agent.Diagnostics{Status: st}, time.Now(), "test")); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(diag.String(), `DNS set by hand on \"Wi-Fi\"`) {
+		t.Errorf("diag without the causes:\n%s", diag.String())
+	}
+
+	st.DNSUnprotected = false
+	if got := statusProto(st).GetHealth().GetDnsCauses(); len(got) != 0 {
+		t.Errorf("causes while protected: %q", got)
+	}
+}
+
+// The Connect refusal's causes leave the service sanitized, as the
+// status's do: a service name may hold anything.
+func TestTheDNSRefusalsCausesAreSanitized(t *testing.T) {
+	got := dnsUnprotected([]string{`DNS set by hand on "Wi-Fi"`, "DNS set by hand on \"Evil\x1b[2J\""})
+	want := ErrDNSUnprotected.withDetail(`DNS set by hand on "Wi-Fi"; DNS set by hand on "Evil\x1b[2J"`)
+	if got != want {
+		t.Errorf("refusal %q, want %q", got.Code(), want.Code())
+	}
+}

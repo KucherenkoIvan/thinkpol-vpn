@@ -77,6 +77,10 @@ type Status struct {
 	// link's domains in systemd-resolved): names may leave outside the
 	// tunnel.
 	DNSUnprotected bool
+	// DNSCauses are why, while DNSUnprotected (dns.Causes): short, for
+	// people, naming no server address, only a service or link and match
+	// domains.
+	DNSCauses []string
 	// DNSUpstreamsStale is set while the last read of a connected
 	// device's OS's own resolvers failed: the direct upstreams are the
 	// ones read before, so `direct` names may not resolve. The OS still
@@ -352,6 +356,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		}
 		// Read once: both flags come from the same Problem.
 		s.DNSUnprotected = dns.Unprotected(problem)
+		s.DNSCauses = dns.Causes(problem)
 		s.DNSUpstreamsStale = errors.Is(problem, dns.ErrUpstreamsStale)
 		// Unknown upstreams (stale) aren't absent ones: one cause, one code.
 		s.DNSNoUpstream = !s.DNSUpstreamsStale &&
