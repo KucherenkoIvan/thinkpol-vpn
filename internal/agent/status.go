@@ -496,9 +496,13 @@ const (
 	// ruleset): the device connects, but IPv6 from interface-bound
 	// sockets isn't confined.
 	ProblemGuardUnsupported Problem = "ipv6_guard_unsupported"
-	// ProblemKillSwitch: a device's kill switch isn't as meant (putting
-	// it in place or removing it failed; retried every 10 s): while it
-	// should be in, traffic may leave around the tunnel when it is down.
+	// ProblemKillSwitch: a device's kill switch isn't as meant: putting
+	// it in place or removing it failed, or it is in place but not whole
+	// (on macOS pf skips an interface, which the log names). Retried at
+	// the node's next event or tick; a pf skip at the first one at least
+	// half the 10 s re-apply period after the attempt, at worst about
+	// 15 s later. While it should be in, traffic may leave around the
+	// tunnel when it is down.
 	ProblemKillSwitch Problem = "kill_switch_not_enforced"
 	// ProblemKillSwitchUnsupported: the OS can't hold the kill switch
 	// (Linux: no nf_tables; macOS: no pfctl) while it should be in.
