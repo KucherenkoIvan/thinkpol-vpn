@@ -470,25 +470,26 @@ func (r *runner) shutdown() {
 	// fails to start leaks nothing). The node's context is done.
 	ctx, cancel := context.WithTimeout(context.Background(), killSwitchStopTimeout)
 	defer cancel()
-	r.keepKillSwitch(ctx, meantUp)
+	r.keepKillSwitch(ctx, meantUp, true)
 	r.publish()
 }
 
-// enforceKillSwitch keeps the kill switch for the runner's state.
-func (r *runner) enforceKillSwitch(ctx context.Context) {
+// enforceKillSwitch keeps the kill switch for the runner's state; due as
+// killSwitchView's.
+func (r *runner) enforceKillSwitch(ctx context.Context, due bool) {
 	if r.dp.killSwitch != nil {
-		r.keepKillSwitch(ctx, !r.conn.disconnected())
+		r.keepKillSwitch(ctx, !r.conn.disconnected(), due)
 	}
 }
 
 // keepKillSwitch has the node keep its kill switch (a device's; a worker
 // has none) for meantUp, the entries of its section, and, while the data
-// plane is up, the route table's exemptions.
-func (r *runner) keepKillSwitch(ctx context.Context, meantUp bool) {
+// plane is up, the route table's exemptions; due as killSwitchView's.
+func (r *runner) keepKillSwitch(ctx context.Context, meantUp, due bool) {
 	if r.dp.killSwitch == nil {
 		return
 	}
-	v := killSwitchView{meantUp: meantUp, tun: r.tun}
+	v := killSwitchView{meantUp: meantUp, tun: r.tun, due: due}
 	if !r.follow.out() {
 		v.entries = entries(r.follow.section)
 	}
@@ -518,7 +519,7 @@ func (r *runner) loop(ctx context.Context) error {
 			r.listeners.reconcile(ctx, r.dp.Inbound.Listeners(r.follow.section))
 			ended = r.listeners.ended
 		}
-		r.enforceKillSwitch(ctx)
+		r.enforceKillSwitch(ctx, false)
 		r.publish()
 		if at, ok := r.nextRetry(); ok {
 			retry.Reset(time.Until(at))
@@ -544,7 +545,7 @@ func (r *runner) loop(ctx context.Context) error {
 			r.logStatus()
 		case <-reapply.C:
 		case done := <-r.dp.killSwitchRequests:
-			r.enforceKillSwitch(ctx)
+			r.enforceKillSwitch(ctx, true)
 			r.publish()
 			close(done)
 		case req := <-r.dp.requests:
@@ -577,7 +578,7 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	// layoutFailed goes with the preset: publish would leave a moment
 	// showing this preset with the previous one's layout failure.
 	r.dp.report.set(func(p *report) { p.preset, p.switching, p.layoutFailed = l.Preset.String(), "", r.rulesPending })
-	r.enforceKillSwitch(ctx)
+	r.enforceKillSwitch(ctx, false)
 	r.publish()
 	return err
 }
@@ -662,7 +663,7 @@ func (r *runner) request(ctx context.Context, req connectRequest) {
 	err := r.connect(ctx, req.connect)
 	// The kill switch follows before the reply, which carries the status:
 	// a reply ahead of it would show the switch from before the change.
-	r.enforceKillSwitch(ctx)
+	r.enforceKillSwitch(ctx, false)
 	r.publish()
 	req.done <- err
 }

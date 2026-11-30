@@ -719,7 +719,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 			p.version, p.removed, p.mismatch, p.conn = f.cur.Header().Version, f.removed, f.mismatch, n.conn.state
 		})
 	}
-	keepKillSwitch := func(ctx context.Context, meantUp bool) { n.keepRemovedKillSwitch(ctx, f.mismatch, meantUp) }
+	keepKillSwitch := func(ctx context.Context, meantUp, due bool) { n.keepRemovedKillSwitch(ctx, f.mismatch, meantUp, due) }
 	reapply := time.NewTicker(n.plat.reapplyEvery())
 	defer reapply.Stop()
 	publish()
@@ -736,14 +736,14 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 			// The node returns: its connection is down; its kill switch
 			// stays as a crash would leave it (runner.shutdown).
 			stopCtx, cancel := context.WithTimeout(context.Background(), killSwitchStopTimeout)
-			keepKillSwitch(stopCtx, n.dropConnection())
+			keepKillSwitch(stopCtx, n.dropConnection(), true)
 			cancel()
 			publish()
 			return false
 		case <-reapply.C:
-			keepKillSwitch(ctx, !n.conn.disconnected())
+			keepKillSwitch(ctx, !n.conn.disconnected(), false)
 		case done := <-n.killSwitchRequests:
-			keepKillSwitch(ctx, !n.conn.disconnected())
+			keepKillSwitch(ctx, !n.conn.disconnected(), true)
 			publish()
 			close(done)
 		case req := <-n.rulesRequests:
@@ -759,7 +759,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 				err = n.conn.disconnect()
 			}
 			logRefused(n.logs.Logger, err)
-			keepKillSwitch(ctx, !n.conn.disconnected())
+			keepKillSwitch(ctx, !n.conn.disconnected(), false)
 			publish()
 			req.done <- err
 		case env, ok := <-maps:
@@ -799,7 +799,7 @@ func (n *Node) takeWaitingMap(ctx context.Context, f *mapFollower, env []byte) (
 	wasMismatch := f.mismatch
 	taken, _, back = f.take(env)
 	if taken && f.out() && f.mismatch != wasMismatch {
-		n.keepRemovedKillSwitch(ctx, f.mismatch, !n.conn.disconnected())
+		n.keepRemovedKillSwitch(ctx, f.mismatch, !n.conn.disconnected(), false)
 	}
 	return taken, back
 }
@@ -809,7 +809,7 @@ func (n *Node) takeWaitingMap(ctx context.Context, f *mapFollower, env []byte) (
 // status the reply leaves has both.
 func (n *Node) takeWaitingRules(ctx context.Context, req rulesRequest, mismatch bool) {
 	err := n.takeIdle(req)
-	n.keepRemovedKillSwitch(ctx, mismatch, !n.conn.disconnected())
+	n.keepRemovedKillSwitch(ctx, mismatch, !n.conn.disconnected(), false)
 	req.done <- err
 }
 
@@ -817,15 +817,16 @@ func (n *Node) takeWaitingRules(ctx context.Context, req rulesRequest, mismatch 
 // section (awaitSection): removed, it lets out no entry, as the device has
 // none; made a server by its map (mismatch), the host is left alone, and
 // the status says not_applied, whatever an earlier enforce left in it: a
-// toggle set meanwhile changes nothing on the host.
-func (n *Node) keepRemovedKillSwitch(ctx context.Context, mismatch, meantUp bool) {
+// toggle set meanwhile changes nothing on the host. due as
+// killSwitchView's.
+func (n *Node) keepRemovedKillSwitch(ctx context.Context, mismatch, meantUp, due bool) {
 	switch {
 	case n.Mode() != ModeDevice:
 	case mismatch:
 		st := n.killSwitchSettings().notApplied()
 		n.report.set(func(p *report) { p.killSwitch = st })
 	default:
-		n.enforceKillSwitch(ctx, killSwitchView{meantUp: meantUp})
+		n.enforceKillSwitch(ctx, killSwitchView{meantUp: meantUp, due: due})
 	}
 }
 

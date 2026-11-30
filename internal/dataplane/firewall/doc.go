@@ -215,11 +215,13 @@
 //   - an interface pf skips (`set skip on`) but lo0 and the utun, which
 //     the anchor passes anyway: pf evaluates no rule for its packets, and
 //     `-s rules` doesn't show it; `pfctl -s Interfaces -v` lists it as
-//     "<name> (skip)". The guard counts every name listed so, on purpose.
-//     In a device run on macOS 26, 2026-11-29, a skip on lo0 was listed as
-//     "lo0 (skip)", even with pf disabled, and a skip on lo (the group's
-//     name) marked no interface: whether pf skips lo0's packets then, the
-//     listing doesn't say, and the guard can't see it (TP-293);
+//     "<name> (skip)" (a device run on macOS 26, 2026-11-29, listed a
+//     skip on lo0 so, even with pf disabled). The guard counts every name
+//     listed so, on purpose, as the kill switch does (below): a name no
+//     interface has included, which a Mac wasn't measured for. A skip on
+//     a group's name (`set skip on lo`) listed nothing on that Mac, so
+//     neither sees it; whether pf still skips the group's members is
+//     unmeasured (TP-293);
 //   - an anchor under com.apple whose name sorts before the guard's
 //     (`pfctl -a com.apple -s Anchors`): pf keeps anchors sorted by path,
 //     so it runs first, and a quick pass in it ends evaluation there. Its
@@ -651,18 +653,35 @@
 // pf-killswitch.token next to the guard's record, released by Close
 // under the guard's rules: the reference machinery is shared), and after
 // a load or pf found off kills the states, of either family, whose other
-// end isn't in its table. It doesn't look for what passes before its
-// anchor (RESIDUAL-RISKS.md RR57): while the guard is in place, its quick
-// passes decide IPv6 first, and what they pass is what the connected
-// shape passes, but link-local unicast and multicast, which the guard
-// passes whole. An interface pf skips is filtered by no rule: lo0 costs
-// nothing, any other carries everything past the kill switch. In a
-// device run on macOS 26, 2026-11-29, pfctl listed a skip on an
-// interface's own name as "lo0 (skip)" and a skip on a group's name (lo)
-// as nothing; whether pf still skips the group's members wasn't
-// measured. The kill switch doesn't read the listing (TP-293).
-// With no pfctl at all it is unsupported. The device checks are in
-// TP-048's Notes.
+// end isn't in its table. An interface pf skips (`set skip on`) is
+// filtered by no rule: lo0 and, connected, the TUN cost nothing (the
+// anchor passes them), any other carries everything past the kill
+// switch. So last, every Apply that loads (or finds its anchor intact),
+// enables pf and kills the refused states cleanly reads `pfctl -s
+// Interfaces -v` as the guard does (SkippedNames) and fails with
+// [ErrKillSwitchSkipped] (which wraps [ErrKillSwitchInPlace]) while pf
+// skips any name but lo0 and, connected, the TUN, naming them: the
+// agent's status then says the kill switch isn't enforced
+// (`kill_switch_not_enforced`) and its log names the interfaces, until
+// an Apply finds the skip gone (the agent applies again no sooner than
+// 5 s after, at worst about 15 s). It never edits pf.conf or the main ruleset:
+// the skip is someone else's. A Mac's listing names lo0, skipped or not
+// (one recorded on a Mac lists it among its interfaces; a device run on
+// macOS 26, 2026-11-29, listed a skip on it as "lo0 (skip)", even with
+// pf disabled), so a listing without lo0 fails Apply, in place, as one
+// pfctl refuses does (both [ErrKillSwitchSkipped] too, unless pf's
+// reference is still to be released or read: then [ErrKillSwitchInPlace]
+// alone, retried at once). A name listed skipped
+// counts whether an interface has it or not: a Mac wasn't measured for a
+// name no interface has, and counting it over-reports, the safe side. A
+// skip on a group's name (`set skip on lo`) listed nothing on that Mac,
+// so it isn't seen; whether pf still skips the group's members is
+// unmeasured (TP-293). It doesn't look for the other ways past its
+// anchor (RESIDUAL-RISKS.md RR57):
+// while the guard is in place, its quick passes decide IPv6 first, and
+// what they pass is what the connected shape passes, but link-local
+// unicast and multicast, which the guard passes whole. With no pfctl at
+// all it is unsupported. The device checks are in TP-048's Notes.
 //
 // # The kill switch: reading it back
 //

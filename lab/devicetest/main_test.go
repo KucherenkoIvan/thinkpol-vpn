@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -159,5 +160,66 @@ func TestTheTP085ListingIsEverythingTheRunMayDo(t *testing.T) {
 	}
 	if strings.Contains(got, "change:") || strings.Count(got, "root read:") != 2 || strings.Count(got, "ask you:") != 5 {
 		t.Errorf("want no change, 2 root reads, 5 asks:\n%s", got)
+	}
+}
+
+// TP-294's plan skips one interface that carries nothing (never lo0,
+// whose skip the kill switch exempts, a utun, thinkpol's TUN among them,
+// or the uplink), and only after a baseline of its address and routes.
+// The skip is listed, then held for a wait that ends its step, so that
+// step's `thinkpol diag` is taken while it is skipped; the undo's step
+// lists again and waits again before its own diag.
+func TestTheTP294PlanSkipsAQuietInterfaceAndWaitsBeforeEachDiag(t *testing.T) {
+	p, ok := plan.Lookup(allPlans(), "tp-294")
+	if !ok {
+		t.Fatal("no TP-294 plan")
+	}
+	if p.Capture.Iface != "" {
+		t.Errorf("a capture on %q: the skipped interface has no address for the self-test's marker", p.Capture.Iface)
+	}
+	type step struct{ name, ops string }
+	var got []step
+	var skipped []string
+	for _, st := range p.Steps {
+		var ops []string
+		for _, op := range st.Ops {
+			switch op.Kind {
+			case plan.OpRead:
+				ops = append(ops, strings.Join(op.Argv, " "))
+			case plan.OpDo:
+				skipped = append(skipped, op.Change.Kind+" "+op.Change.Params["iface"])
+				ops = append(ops, "do "+op.Change.Kind+" "+op.Change.Params["iface"])
+			case plan.OpUndoLast:
+				ops = append(ops, "undo")
+			case plan.OpAsk:
+				if !strings.Contains(op.Text, "20 s") {
+					t.Errorf("step %s: an ask %q that doesn't say how long to wait", st.Name, op.Text)
+				}
+				ops = append(ops, "wait")
+			}
+		}
+		got = append(got, step{st.Name, strings.Join(ops, "; ")})
+	}
+	if len(skipped) != 1 {
+		t.Fatalf("the plan's changes: %q, want one skip", skipped)
+	}
+	iface := strings.TrimPrefix(skipped[0], "pf-skip ")
+	if iface != "stf0" {
+		t.Fatalf("the plan's change: %q, want a skip on stf0, the interface every Mac has that carries nothing", skipped[0])
+	}
+	ifs, anchors := "pfctl -s Interfaces -v", "pfctl -a com.apple -s Anchors"
+	want := []step{
+		{"baseline", strings.Join([]string{ifs, anchors, "ifconfig " + iface, "netstat -rn -f inet", "netstat -rn -f inet6"}, "; ")},
+		{"skip-on-" + iface, strings.Join([]string{"do pf-skip " + iface, ifs, anchors, "wait"}, "; ")},
+		{"undone", strings.Join([]string{"undo", ifs, anchors, "wait"}, "; ")},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the plan's steps:\n%q\nwant\n%q", got, want)
+	}
+	if runtime.GOOS == "darwin" {
+		l := listing(p, "en7")
+		if strings.Count(l, `load pf's main ruleset: "set skip on `+iface+`", then /etc/pf.conf`) != 1 || strings.Count(l, "    undo: while pf holds the rules") != 1 || strings.Contains(l, "pf-skip, refused") {
+			t.Errorf("the change and its undo:\n%s", l)
+		}
 	}
 }
