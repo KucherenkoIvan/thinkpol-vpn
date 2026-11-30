@@ -46,3 +46,4 @@ Device checks that need a real macOS or Windows network stack run in throwaway v
 ## Log
 - 2026-10-16 created in backlog (owner approved VM device labs)
 - 2026-10-16 cancelled by the owner (real devices for macOS and Windows)
+- 2026-12-01 closed: cancelled by the owner 2026-10-16 (real devices instead); blocked → done
