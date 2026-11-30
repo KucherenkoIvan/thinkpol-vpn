@@ -9,8 +9,8 @@ size: M
 needs_human: macos
 depends_on: []
 refs: [D2, A9]
-owner: ""
-branch: ""
+owner: agent-tp298
+branch: tp-298-service-update
 ---
 
 ## Goal
@@ -47,3 +47,4 @@ An operator who set up a small mesh (a Mac, a Linux host, a relay) updates each 
 
 ## Log
 - 2026-12-01 filed in backlog
+- 2026-12-01 backlog → in-progress — owner: agent-tp298, branch: tp-298-service-update
