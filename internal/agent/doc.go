@@ -68,6 +68,7 @@
 //	kill_switch     a device's kill switch until a member sets it, true or false (-kill-switch)
 //	allow_lan       whether the kill switch lets the LAN out, until a member sets it (-allow-lan)
 //	fail_closed_after_crash  the crash posture, true (the default) or false to opt out (-fail-closed-after-crash)
+//	routes          "all" (the default) or "overlay": a device's route table takes the overlay alone (-routes)
 //
 // What says where the node's files are (-state, -map, -api-socket,
 // -api-group) or how it is run (-service, -connect) is not in it. The file
@@ -370,7 +371,12 @@
 // the toggle off, under the "everything" and "all but domestic" presets
 // while the connection is meant up (connecting, connected, retrying,
 // removed), unless the node file opts out (fail_closed_after_crash): the
-// crash posture, so a crash leaves it. Otherwise it is removed. Its rules
+// crash posture, so a crash leaves it. Otherwise it is removed, and
+// always on a device whose node routes the overlay alone (routes
+// "overlay", [RoutesOverlay]): there it would refuse everything outside
+// the overlay, which the OS routes (another VPN), so [Node.SetKillSwitch]
+// refuses to turn it on ([ErrKillSwitchOverlayRoutes]) and a stored "on"
+// reads [KillSwitchOverlayRoutes], never applied. Its rules
 // ([firewall.KillSwitchRules]) are the down shape (the endpoints of the
 // links in the device's section, none while removed, and with allow-LAN
 // the LAN, but DNS to it: NoDNS, the LAN, an entry on it included (on

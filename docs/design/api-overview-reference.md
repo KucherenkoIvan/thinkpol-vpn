@@ -318,6 +318,7 @@ Other lines appear when they apply:
   "connect_on_boot": false,
   "last_run_crashed": false,
   "last_run_unreadable": false,
+  "routes": "all",
   "schema_version": 2
 }
 ```
@@ -829,6 +830,7 @@ Refusals travel as go-kernel domain error codes over gRPC status codes. The clie
 - `workers`, `public_listeners`, `uplink`: on a server;
 - `rule_preset`, `rules_enforced`, `rule_preset_unavailable`, `connect_on_boot`: a device's toggles (TP-048 adds the kill switch and allow-LAN here); `rules_enforced` is set only while the data plane's router enforces `rule_preset` (unset while disconnected, and while the router still enforces the preset it had; a router that enforces it while the rest of its layout is retried leaves it set, with the problem `rule_preset_incomplete`);
 - `maps_refused`, `last_run_crashed`, `last_run_unreadable`;
+- `routes`: a device's node setting, `all` or `overlay` (TP-296: the route table takes the overlay alone, the rules and the rule preset route nothing, and there is no kill switch or IPv6 leak guard); empty on a server;
 - no `schema_version` on the wire: the CLI's JSON adds its own (the localapi package doc's "JSON").
 
 `data_plane` also has `interface`, the TUN's name.

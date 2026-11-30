@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
@@ -59,16 +60,24 @@ func (r *runner) newResolver() *dns.Server {
 	if r.follow.section.Node.Kind == netmap.NodeDevice {
 		o.TunnelControl = dns.BindToInterface(r.tun)
 	}
-	if r.dp.RouteTable && !r.dp.OverlayOnly {
-		// The direct upstream's queries carry the links' mark, so they
-		// leave around the tunnel whatever the route table holds. On
-		// macOS they are bound to the physical interface instead, which
-		// reaches only what a route on it reaches: the route table gives
-		// each upstream a route scoped to it, and the leak guard exempts
-		// them (routeTable.SetDirectUpstreams, the one source of both).
-		o.Control = routetable.SocketControl()
-	}
+	o.Control = r.dp.upstreamControl()
 	return dns.New(o)
+}
+
+// upstreamControl is the direct upstreams' sockets' Control: with a route
+// table their queries carry the links' mark, so they leave around the
+// tunnel whatever the table holds. On macOS they are bound to the
+// physical interface instead, which reaches only what a route on it
+// reaches: the route table gives each upstream a route scoped to it, and
+// the leak guard exempts them (routeTable.SetDirectUpstreams, the one
+// source of both). None without a route table, or with overlay-only
+// routes, which leave them to the OS's routing (bound, they would reach
+// nothing another VPN's routes cover).
+func (dp *DataPlane) upstreamControl() func(network, address string, c syscall.RawConn) error {
+	if !dp.RouteTable || dp.OverlayOnly {
+		return nil
+	}
+	return routetable.SocketControl()
 }
 
 // setUpstreams gives the data plane a later config's upstream list: a

@@ -87,6 +87,34 @@
 // ([Status.RulesAhead]; health `policy_rules_ahead`): they may route
 // around the tunnel.
 //
+// # Overlay-only routes
+//
+// A Want with OverlayOnly (the node's `routes` "overlay": a device beside
+// another VPN that keeps everything else; docs/design/routing.md
+// "Overlay-only routes") lays out the overlay's lookup alone, and
+// ignores Direct, Bypass and Upstreams ([Want.Equal] too):
+//
+//   - Linux ([OverlayRouting]): rule 5298 (still needed: a route given
+//     with its device whose gateway lies inside the overlay's range
+//     would otherwise meet rule 5299), rule 5299, and in [Table] the
+//     overlay's routes into the TUN with an unreachable route behind
+//     each. No rule 5300 or 5301: everything else follows main and
+//     whatever other software put ahead of it. [Layout.Ahead] counts
+//     the foreign rules ahead of rule 5299.
+//   - macOS ([SplitRoutes]): the reject route behind each overlay
+//     network, and the shadows of foreign routes and untrusted on-link
+//     subnets inside the overlay's networks (a host route there still
+//     counts as [Layout.OverlayAhead]); no split, IPv6 reject, direct,
+//     endpoint or upstream routes, and nothing outside the overlay is
+//     shadowed or counted ahead.
+//
+// The links' and the upstreams' sockets then get no [SocketControl] (the
+// agent's choice): they follow the OS's routing like everything else
+// outside the overlay. There is no leak guard: once the routes in place
+// are overlay-only, the Enforcer removes the guard (a crashed run's
+// included; [Guard.Close], retried every [RetryAfter] while it fails,
+// [ErrorGuard] meanwhile) and applies none.
+//
 // # The links' sockets
 //
 // The transports' sockets carry the mark on Linux ([SocketControl]:

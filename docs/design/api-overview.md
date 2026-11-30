@@ -226,6 +226,16 @@ The node file `node.json` and the device file `device.json` exist, `rules.local`
 
 There is no captive-portal pause (owner, 2026-11-12): behind a portal the member turns the kill switch off and back on, and the tray makes the off state unmissable (TP-049; RR17). Exit codes: [TP-167](#tp-167-exit-codes-and-the-setting-shape).
 
+### TP-296: overlay-only routes
+
+| Surface | Behaviour |
+|---|---|
+| `node.json` `routes`, flag `-routes`, `THINKPOL_ROUTES` | `"all"` (the default) or `"overlay"`: the device's route table takes the overlay's addresses alone, and everything else follows the OS's routing, another VPN's included ([routing](routing.md#overlay-only-routes)). Another value exits 78; so does `"overlay"` on a server (`routes "overlay": a device's setting; ...`) |
+| `status`, `Status.routes` | a device's `routes` (`all` or `overlay`; empty on a server). The text view adds `routes: overlay only (everything else follows the system's routing; no kill switch or IPv6 guard)`, and the rule preset line says `(doesn't apply: this device routes the overlay alone)`; the preset's own problems (`rule_preset_*`) aren't raised |
+| `thinkpol kill-switch on`, local API `SetKillSwitch` | refused while `routes` is `"overlay"`, nothing stored: `kill_switch_overlay_routes` (FailedPrecondition; exit 1). `off` is taken |
+| `Status.kill_switch` | a stored "on" (the device file's, or the node's `kill_switch`) is never applied: `enforced` false, `error` `overlay_routes`, text `(not applied: this device routes the overlay alone; turn it off)`, health `kill_switch_not_enforced` (degraded) |
+| log | the start says once that the routes are overlay only and what doesn't apply |
+
 ### TP-141: a device's crash trace
 
 | Surface | Behaviour |
@@ -253,7 +263,7 @@ Every command exits by BSD `sysexits.h` ([verdict](#exit-codes-f4)). One table m
 | Exit | When | What maps to it |
 |---|---|---|
 | 0 | the requested state was reached | success; `-h`, `help`; root's `diag` with no agent running, the host read without it (the snapshot is all there is to take) |
-| 1 | not reached, or reached in part; a change made through the local API prints the status as it is now, then the error | `dns_not_protected` (connected, the tunnel stays up), `kill_switch_not_enforced` (a kill switch or allow-LAN toggle kept while the kill switch isn't as meant: `apply_failed`, `remove_failed`, `unsupported`, `not_applied`; the node retries), `rule_preset_unavailable` (kept, enforced failing closed), `rule_preset_not_enforced` (kept, the router keeps the preset it had; retried), `rule_preset_incomplete` (kept and in place, the rest of its layout retried), `server_mode`, `start_failed`, `membership_check_failed` (asking the OS for the caller's group failed: retrying won't help until it is fixed), and anything not named below, a missing output directory included |
+| 1 | not reached, or reached in part; a change made through the local API prints the status as it is now, then the error | `dns_not_protected` (connected, the tunnel stays up), `kill_switch_overlay_routes` (the kill switch turned on while the node routes the overlay alone: refused, nothing stored), `kill_switch_not_enforced` (a kill switch or allow-LAN toggle kept while the kill switch isn't as meant: `apply_failed`, `remove_failed`, `unsupported`, `not_applied`; the node retries), `rule_preset_unavailable` (kept, enforced failing closed), `rule_preset_not_enforced` (kept, the router keeps the preset it had; retried), `rule_preset_incomplete` (kept and in place, the rest of its layout retried), `server_mode`, `start_failed`, `membership_check_failed` (asking the OS for the caller's group failed: retrying won't help until it is fixed), and anything not named below, a missing output directory included |
 | 64 | bad arguments | no command, an unknown command or group, a bad flag (where Go's `flag` exits 2), wrong arguments, a removed form (`service connect-on-boot`, `service install -connect-on-boot`), `unknown_rule_preset` |
 | 66 | a named input is missing | `ENOENT` on an input the command line names or defaults (`inputError`): `up`'s state directory, its map, key or trust file, a spec, a key directory, a lists source, the map `dev map rotate` replaces, `dev map inspect`'s map and keys |
 | 69 | the service isn't running | `service_down` (nothing listens at the socket), `not_running` (the service answers, its node doesn't run; a kill switch toggle or a rule preset is kept for its next start); root's `diag` with the host read but short of the agent's snapshot: `service_not_answering` (something holds the socket and gives no snapshot within a minute), `service_restarted_during_read` (an agent answers once the host was read) |

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -121,5 +122,19 @@ func TestAnOverlayOnlyDevicesKillSwitchReadsNotAppliedFromTheStart(t *testing.T)
 	}
 	if k := n.Status().KillSwitch; k.Error != KillSwitchNotApplied {
 		t.Errorf("kill switch off: %+v, want not_applied", k)
+	}
+}
+
+// The direct upstreams' sockets are marked (Linux) or bound (macOS) past
+// the route table, but not with overlay-only routes, which leave them to
+// the OS's routing.
+func TestUpstreamSocketsFollowTheRoutes(t *testing.T) {
+	if (&DataPlane{RouteTable: true}).upstreamControl() == nil && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
+		t.Error("route table, all routes: the upstreams' sockets get no Control")
+	}
+	for name, dp := range map[string]*DataPlane{"overlay only": {RouteTable: true, OverlayOnly: true}, "no route table": {}} {
+		if dp.upstreamControl() != nil {
+			t.Errorf("%s: the upstreams' sockets get a Control", name)
+		}
 	}
 }
