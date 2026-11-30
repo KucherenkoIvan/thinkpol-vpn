@@ -410,7 +410,7 @@ func TestKillSwitchReportsASkippedInterface(t *testing.T) {
 		name  string
 		rules func(*testing.T) KillSwitchRules
 		skip  []string
-		empty bool
+		empty bool // the listing lists nothing, lo0 included
 		// failing: what Apply's error says of the listing; want: the
 		// names it says pf skips; neither: no error.
 		failing string

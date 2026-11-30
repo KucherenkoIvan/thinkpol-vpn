@@ -215,10 +215,13 @@
 //   - an interface pf skips (`set skip on`) but lo0 and the utun, which
 //     the anchor passes anyway: pf evaluates no rule for its packets, and
 //     `-s rules` doesn't show it; `pfctl -s Interfaces -v` lists it as
-//     "<name> (skip)". The guard counts every name listed so, on purpose:
-//     whether pf lists a name no interface has (`set skip on lo`, a
-//     group), or marks the interfaces it prefixes (lo0), is for TP-096 to
-//     check on a Mac;
+//     "<name> (skip)" (a device run on macOS 26, 2026-11-29, listed a
+//     skip on lo0 so, even with pf disabled). The guard counts every name
+//     listed so, on purpose, as the kill switch does (below): a name no
+//     interface has included, which a Mac wasn't measured for. A skip on
+//     a group's name (`set skip on lo`) listed nothing on that Mac, so
+//     neither sees it; whether pf still skips the group's members is for
+//     TP-096 to check;
 //   - an anchor under com.apple whose name sorts before the guard's
 //     (`pfctl -a com.apple -s Anchors`): pf keeps anchors sorted by path,
 //     so it runs first, and a quick pass in it ends evaluation there. Its
@@ -651,21 +654,27 @@
 // under the guard's rules: the reference machinery is shared), and after
 // a load or pf found off kills the states, of either family, whose other
 // end isn't in its table. An interface pf skips (`set skip on`) is
-// filtered by no rule: lo0 and the utun cost nothing (the anchor passes
-// them), any other carries everything past the kill switch. So last,
-// with the anchor in place and pf on, every Apply reads `pfctl -s
+// filtered by no rule: lo0 and, connected, the TUN cost nothing (the
+// anchor passes them), any other carries everything past the kill
+// switch. So last, every Apply that loads (or finds its anchor intact),
+// enables pf and kills the refused states cleanly reads `pfctl -s
 // Interfaces -v` as the guard does (SkippedNames) and fails, wrapping
-// [ErrKillSwitchInPlace], while pf skips any name but lo0 and the TUN,
-// naming them: the agent's status then says the kill switch isn't
-// enforced (`kill_switch_not_enforced`) and its log names the
-// interfaces, until an Apply finds the skip gone. It never edits pf.conf
-// or the main ruleset: the skip is someone else's. An empty listing is
-// no skip (a device run on macOS 26, 2026-11-29, listed a skip on lo0 as
-// "lo0 (skip)", even with pf disabled); a listing pfctl refuses fails
-// Apply, in place, as the read-backs do. A skip on a group's name (lo)
-// marks no interface in that listing, and whether pf still skips the
-// group's members wasn't measured: it isn't seen (TP-294). It doesn't
-// look for the other ways past its anchor (RESIDUAL-RISKS.md RR57):
+// [ErrKillSwitchInPlace], while pf skips any name but lo0 and,
+// connected, the TUN, naming them: the agent's status then says the kill
+// switch isn't enforced (`kill_switch_not_enforced`) and its log names
+// the interfaces, until an Apply finds the skip gone (the agent applies
+// again at its 10 s tick). It never edits pf.conf or the main ruleset:
+// the skip is someone else's. A Mac's listing names lo0, skipped or not
+// (one recorded on a Mac lists it among its interfaces; a device run on
+// macOS 26, 2026-11-29, listed a skip on it as "lo0 (skip)", even with
+// pf disabled), so a listing without lo0 fails Apply, in place, as one
+// pfctl refuses does and as the read-backs do. A name listed skipped
+// counts whether an interface has it or not: a Mac wasn't measured for a
+// name no interface has, and counting it over-reports, the safe side. A
+// skip on a group's name (`set skip on lo`) listed nothing on that Mac,
+// so it isn't seen; whether pf still skips the group's members is
+// unmeasured (TP-096). It doesn't look for the other ways past its
+// anchor (RESIDUAL-RISKS.md RR57):
 // while the guard is in place, its quick passes decide IPv6 first, and
 // what they pass is what the connected shape passes, but link-local
 // unicast and multicast, which the guard passes whole. With no pfctl at

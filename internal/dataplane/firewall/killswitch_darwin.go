@@ -51,9 +51,10 @@ const KillSwitchPlace = "the pf anchor " + KillSwitchAnchor + ", its pf referenc
 // they would be evaluated not at all; Apply then returns an error
 // wrapping [ErrKillSwitchInPlace], loads again at the next Apply, and
 // kills states again only when the text loaded changed (or pf was found
-// stale), as a good load does. Last, with the anchor in place and pf on,
-// it reads the names pf skips (checkSkipped): one but lo0 and the TUN
-// fails Apply, wrapping [ErrKillSwitchInPlace]. Unlike the guard it
+// stale), as a good load does. Last, once the load (or the anchor found
+// intact), pf's enabling and the kill went cleanly, it reads the names pf
+// skips (checkSkipped): one but lo0 and, connected, the TUN fails Apply,
+// wrapping [ErrKillSwitchInPlace]. Unlike the guard it
 // doesn't look for the other ways past its anchor (quick passes above
 // the hook, earlier anchors): the guard's anchor sorts before it on
 // purpose.

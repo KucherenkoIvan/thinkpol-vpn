@@ -51,8 +51,9 @@ type fakePF struct {
 	// loadHook, if set, changes what a load puts in place.
 	loadHook func(*fakeAnchor)
 	// skip: the names `set skip on` gave, listed by -s Interfaces whether
-	// an interface has the name or not (pfctl's source; a Mac lists a
-	// skip on lo0 so, TP-293).
+	// an interface has the name or not, as pfctl's source does (a device
+	// run on macOS 26 listed a skip on lo0 as "lo0 (skip)"; a name no
+	// interface has is unmeasured).
 	skip []string
 	// noInterfaces: -s Interfaces -v lists nothing at all.
 	noInterfaces bool
