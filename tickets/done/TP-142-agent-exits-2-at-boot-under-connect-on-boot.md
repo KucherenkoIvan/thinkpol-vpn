@@ -40,9 +40,12 @@ The crash on the agent's first start at boot, with connect-on-boot on, is found 
 
 - **Device result (TP-144; the first 2026-11-29 Mac sitting, the TP-142 reboot, macOS 26; judged by two reviewers).** No crash: launchctl `runs = 1`, last exit code `(never exited)`, diag's last run has no lines; the node came back connected with connect-on-boot on, and browsing worked. The Wi-Fi link was recorded active before and after the reboot, and the agent's first log line came about 3 s before Wi-Fi had its IPv4 address (timing inferred from the boot log), close to the 2026-10-24 condition, yet no crash. The crash trace works (the same sitting's TP-141 check). So there is no trace to name a cause from; per Scope, the owner decides whether to keep this ticket open for a later device run or close it.
 
+- **Closed as not reproduced (owner, 2026-12-01).** The connect-on-boot reboot on 2026-11-29 ran with `runs = 1` and no crash, so there is no trace to find a cause in. The cause, test and lint boxes stay unticked. Reopen with a new ticket if the agent exits 2 at boot again, with the crash trace.
+
 ## Log
 - 2026-10-24 created in backlog (2026-10-24 macOS device run, connect-on-boot reboot: before-M2 list)
 - 2026-10-24 docs: slotted in the pre-M2 phase (wave 3)
 - 2026-11-09 notes: device evidence comes from the M2 acceptance session (owner)
 - 2026-12-01 device result from TP-144 (the first 2026-11-29 Mac sitting, the TP-142 reboot): `runs = 1`, no crash, written into Notes; device box ticked
 - 2026-12-01 the cause, test and lint boxes stay open: with no crash there is no trace to name a cause from; needs the owner's call (keep open for a later device run, or close as not reproduced)
+- 2026-12-01 backlog → done — closed as not reproduced (owner, 2026-12-01): reopen with a new ticket if the agent exits 2 at boot again, with the crash trace

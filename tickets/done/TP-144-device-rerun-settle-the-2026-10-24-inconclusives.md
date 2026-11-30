@@ -38,9 +38,9 @@ One short owner session on the Mac produces the evidence TP-142 and TP-143 need:
 - The device kit itself stays outside the repo; this ticket records its results, not its code.
 
 ## Acceptance
-- [ ] the kit prerequisites are in place and the runbook follows the format above
+- [x] the kit prerequisites are met by the devicetest harness: it records the link before and after the reboot; the 2026-10-24 kit they were written for is replaced (owner, 2026-12-01)
 - [x] each checklist item has a result in Notes (PASS, FAIL or a reason), with its evidence named by step
-- [ ] the results are copied into TP-142 and TP-143, and new findings are filed and named in the Log
+- [x] the results are copied into TP-142 and TP-143, and new findings are filed and named in the Log
 
 ## Notes
 - **Order (owner, 2026-10-24).** In the before-M2 list (wave 2): done before the M2 lanes start. The phase rule says macOS refactors end with a clean device run, and the 2026-10-24 run came back with two FAILs and several INCONCLUSIVEs.
@@ -60,6 +60,7 @@ One short owner session on the Mac produces the evidence TP-142 and TP-143 need:
   - The Wi-Fi link before and after that reboot: PASS. The same reboot: the Wi-Fi interface recorded active before and after, on the same network, with the default route through it after. The agent's first log line came about 3 s before Wi-Fi had its IPv4 address (read from the boot log, timing inferred), close to the 2026-10-24 condition.
   - The crash trace after it: empty, as expected with no crash: diag's last run has no lines. The trace itself works: the same sitting's TP-141 check (a SIGQUIT under the service) showed it in status and diag, and a clean restart cleared it.
 - **Box 1 (kit prerequisites).** The kit lives outside the repo. The reboot step recorded the link state before and after, but the judged evidence shows neither a link-state record with every snapshot nor the corrected Expect lines (the 2026-11-29 judges found an Expect gap instead: `dns_not_protected` on a Mac with DNS set by hand, now TP-292), and no judge assessed the runbook's format. So the box stays open.
+- **Box 1 (owner, 2026-12-01).** Met by the devicetest harness, which records the link before and after the reboot; the 2026-10-24 kit the prerequisites were written for is replaced.
 
 ## Log
 - 2026-10-24 created in backlog (2026-10-24 macOS device run and code-health review: before-M2 list)
@@ -69,3 +70,6 @@ One short owner session on the Mac produces the evidence TP-142 and TP-143 need:
 - 2026-12-01 results of the M2 device sittings (2026-11-29, its follow-up, 2026-11-30) written into Notes, box 2 ticked; copied into TP-142 and TP-143
 - 2026-12-01 findings from those sittings already filed: TP-291 (the harness's skip pre-check), TP-292 (`dns_not_protected` names its cause), TP-293 (the plans skip lo0), TP-294 (the kill switch notices a skip); the others aren't filed yet, so box 3 stays open
 - 2026-12-01 box 1 stays open: the judged evidence doesn't show the link-state record with every snapshot or the corrected Expect lines (Notes); stays in backlog
+- 2026-12-01 box 1 reworded and ticked: the devicetest harness meets the kit prerequisites (owner, 2026-12-01)
+- 2026-12-01 the remaining findings of the M2 device sittings filed as TP-295; box 3 ticked
+- 2026-12-01 backlog → done — every box ticked
