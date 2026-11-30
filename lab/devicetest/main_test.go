@@ -48,7 +48,7 @@ func TestTheTP096ListingIsEverythingTheRunMayDo(t *testing.T) {
 		}
 	}
 	if runtime.GOOS == "darwin" && (!strings.Contains(got, `load pf's main ruleset: "set skip on lo", then /etc/pf.conf`) ||
-		!strings.Contains(got, "undo: while pf holds the rules, nat and skips this load set, unless the skip pf listed after it is gone: pfctl -f /etc/pf.conf")) {
+		!strings.Contains(got, "undo: while pf holds the rules, nat and skips this load set, unless the skip pf listed after it is gone: pfctl -f - fed /etc/pf.conf as checked")) {
 		t.Errorf("the change and its undo:\n%s", got)
 	}
 	if n := strings.Count(got, "root read:"); n != 9 {
