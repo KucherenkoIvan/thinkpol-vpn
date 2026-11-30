@@ -289,6 +289,24 @@ func TestOverlayOnlyRoutesRemoveTheGuard(t *testing.T) {
 	if st := e.Status(); st.GuardEnforced || st.GuardError != "" || closes() != n || g.count() != 0 {
 		t.Errorf("after the removal: status %+v, %d closes (want %d), %d guard applies (want none)", st, closes(), n, g.count())
 	}
+	// Nor is the removed guard watched again: a watcher started after it
+	// (each Enforce restarts it) doesn't subscribe to it.
+	subscriptions := func() int {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return len(g.subscribed)
+	}
+	before := subscriptions()
+	w := overlayOnly(t, "thinkpol0")
+	w.Overlay = spaceNet[:1]
+	if err := e.Enforce(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	reapplies := e.Status().Reapplies
+	eventually(t, "the check after the Enforce", func() bool { return e.Status().Reapplies > reapplies })
+	if n := subscriptions(); n != before {
+		t.Errorf("the removed guard was watched %d more times", n-before)
+	}
 }
 
 // An OS that can't hold the guard has none to remove: that is no failure.

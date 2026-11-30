@@ -38,12 +38,18 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		defer cancel()
 		_, _ = dev.Exec(ctx, "ip", "link", "del", otherVPN) // its routes go with it
 	})
+	// A dummy link drops what it is given, where a real VPN would carry
+	// the links to server-1 through its own tunnel: host routes via the
+	// router stand in for that.
+	link4, link6 := server.IPv4(lab.NetServers), server.IPv6(lab.NetServers)
 	dev.MustExec(t, "sh", "-ec", `ip link add `+otherVPN+` type dummy
 		ip link set `+otherVPN+` up
 		ip route add 0.0.0.0/1 dev `+otherVPN+`
 		ip route add 128.0.0.0/1 dev `+otherVPN+`
 		ip -6 route add ::/1 dev `+otherVPN+`
-		ip -6 route add 8000::/1 dev `+otherVPN)
+		ip -6 route add 8000::/1 dev `+otherVPN+`
+		ip route add `+link4.String()+` via `+router.IPv4(lab.NetDevices).String()+`
+		ip -6 route add `+link6.String()+` via `+router.IPv6(lab.NetDevices).String())
 	otherRoutes := func() string {
 		t.Helper()
 		return dev.MustExec(t, "sh", "-c", "ip route show dev "+otherVPN+"; ip -6 route show dev "+otherVPN+" | grep -v fe80")
@@ -62,11 +68,10 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	ping(t, dev, s4)
 	ping(t, dev, s6)
 
-	link4, link6 := server.IPv4(lab.NetServers), server.IPv6(lab.NetServers)
 	for dst, want := range map[string]string{
 		s4.String(): "thinkpol0", s6.String(): "thinkpol0",
 		"203.0.113.7": otherVPN, "2001:db8:ab::7": otherVPN, "198.51.100.7": otherVPN,
-		// The links follow main: here the servers' on-link subnet.
+		// The links follow main, unmarked: here the stand-in's routes.
 		link4.String(): "eth", link6.String(): "eth",
 	} {
 		got, err := routeDev(dev, execTimeout, dst)

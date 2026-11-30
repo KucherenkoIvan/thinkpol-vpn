@@ -881,12 +881,13 @@ func (e *Enforcer) subscribe(ctx context.Context, w *watches) {
 }
 
 // subscribeGuard watches the guard's changes, if there is a guard the OS
-// supports, or retries in RetryAfter.
+// supports and it wasn't removed (overlay-only routes), or retries in
+// RetryAfter.
 func (e *Enforcer) subscribeGuard(ctx context.Context, w *watches) {
 	e.mu.Lock()
-	unsupported := e.guardUnsupported
+	unsupported, removed := e.guardUnsupported, e.guardRemoved
 	e.mu.Unlock()
-	if e.guard == nil || unsupported {
+	if e.guard == nil || unsupported || removed {
 		w.gch, w.regwatch = nil, nil
 		return
 	}
