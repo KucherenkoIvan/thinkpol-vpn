@@ -15,9 +15,10 @@ import (
 
 // The fixtures in testdata/pfctl are pfctl's listings as the guard reads
 // them; no test here runs pfctl. Those named recorded-* are a Mac's
-// (the 2026-10-24 device run; recorded-interfaces-v-lo0-skip.txt was
-// recorded on a Mac (macOS 26) after `set skip on lo0`), byte for byte
-// but for what would identify it: References' tokens are other values
+// (the 2026-10-24 device run; recorded-interfaces-v-lo0-skip.txt is the
+// 2026-11-30 one on macOS 26, the stdout of `pfctl -s Interfaces -v`
+// after `set skip on lo0`, unedited), byte for byte but for what would
+// identify it: References' tokens are other values
 // of the same width, and the exempt table keeps its layout with
 // documentation prefixes in place of the real ones. The missing anchor's
 // and the missing table's answers were read with stdout and stderr
@@ -212,22 +213,22 @@ func TestTheRecordedListingsParse(t *testing.T) {
 
 // A Mac lists `set skip on lo0` as "lo0 (skip)"
 // (recorded-interfaces-v-lo0-skip.txt), and the guard and the kill switch
-// both read it as that skip alone, which they allow: lo0's packets pass
-// their anchors anyway. The same listing with en0 marked too fails both,
-// so the listing is what they read.
-func TestTheRecordedLo0SkipIsAllowed(t *testing.T) {
+// both read the listing as it is: that skip alone, which they allow, since
+// lo0's packets pass their anchors anyway; the same listing with en0
+// marked too fails both, naming en0.
+func TestTheRecordedSkipListingIsReadAsListed(t *testing.T) {
 	listing := fixture(t, "recorded-interfaces-v-lo0-skip.txt")
 	withEn0 := []byte(strings.Replace(string(listing), "\nen0\n", "\nen0 (skip)\n", 1))
 	for _, c := range []struct {
 		name    string
 		listing []byte
 		want    []string
+		allowed bool
 	}{
-		{"lo0 skipped", listing, []string{"lo0"}},
-		{"en0 skipped too", withEn0, []string{"en0", "lo0"}},
+		{"lo0 skipped is allowed", listing, []string{"lo0"}, true},
+		{"en0 skipped too fails", withEn0, []string{"en0", "lo0"}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			allowed := len(c.want) == 1
 			r := newRig(t)
 			r.pf.interfaces = c.listing
 			g := r.guard()
@@ -236,19 +237,19 @@ func TestTheRecordedLo0SkipIsAllowed(t *testing.T) {
 				t.Fatalf("readBypass: %+v, %v, want skipped %q alone", b, err, c.want)
 			}
 			err = g.Apply(context.Background(), exempt(t))
-			if allowed && err != nil {
+			if c.allowed && err != nil {
 				t.Errorf("guard Apply: %v, want none", err)
 			}
-			if !allowed && (err == nil || !strings.Contains(err.Error(), "pf skips en0 (`set skip on`)")) {
+			if !c.allowed && (err == nil || !strings.Contains(err.Error(), "pf skips en0 (`set skip on`)")) {
 				t.Errorf("guard Apply: %v, want it to name en0 alone", err)
 			}
 
 			k := r.killSwitch()
 			err = k.Apply(context.Background(), downRules(t))
-			if allowed && err != nil {
+			if c.allowed && err != nil {
 				t.Errorf("kill switch Apply: %v, want none", err)
 			}
-			if !allowed && (!errors.Is(err, ErrKillSwitchSkipped) || !strings.Contains(err.Error(), "pf skips en0 (`set skip on`)")) {
+			if !c.allowed && (!errors.Is(err, ErrKillSwitchSkipped) || !strings.Contains(err.Error(), "pf skips en0 (`set skip on`)")) {
 				t.Errorf("kill switch Apply: %v, want it to name en0 alone", err)
 			}
 		})

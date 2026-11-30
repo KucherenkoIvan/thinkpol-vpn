@@ -29,7 +29,7 @@ What RESIDUAL-RISKS.md says about a skipped interface on macOS is true. Either t
 ## Acceptance
 - [x] TP-144's run records `pfctl -s Interfaces -v` after `set skip on lo` and after `set skip on lo0`, written into Notes
 - [x] either: a skip is read and reported on a recorded listing (a unit test on the sanitized fixture), or RR12 and `firewall/doc.go` say the skip isn't seen
-- [x] `make lint`, `make test` pass
+- [x] `make lint`, `make test` pass (Mac: lab/labctl's known TP-286 failures only; these darwin tests pass)
 
 ## Notes
 - **Order (owner, 2026-10-24).** In the before-M2 list (wave 3): done before the M2 lanes start. RR12 is a published safety claim, and TP-048's kill switch is built on the same pf reads.
@@ -56,3 +56,4 @@ What RESIDUAL-RISKS.md says about a skipped interface on macOS is true. Either t
 - 2026-12-01 mutations, each failing the new tests, then restored: SkippedNames taking every line as skipped (ignoring the `(skip)` suffix); checkSkipped not exempting lo0; the guard's checkBypass not exempting lo0; the fake ignoring the verbatim listing
 - 2026-12-01 box 3: Mac `make lint` exit 0; Mac `make test` exit 2, lab/labctl alone failing (TestGotestSkipAndTimes, TestGotestRunsNodelessPackagesOnTheHost: the known macOS failures, TP-286), firewall ok; `make test` on Linux exit 0
 - 2026-12-01 in-progress → review
+- 2026-12-01 review r1 fixes: RR12's When column says what was measured (a skip on lo0 listed even with pf disabled, on a Mac for lo0 only; any other interface unverified; a skip on `lo`, a group's name, marked no interface; its members' skip unmeasured), its Ticket column cites TP-293; doc.go cites RR12 and dates the fixture (2026-11-30, macOS 26, stdout of `pfctl -s Interfaces -v`, unedited), as the fixture comment does; the test is TestTheRecordedSkipListingIsReadAsListed with an `allowed` column; mutation re-run: the guard's checkBypass not exempting lo0 fails both subtests; Mac `go test ./internal/dataplane/firewall/...` exit 0, `make lint` exit 0, `GOOS=linux go vet ./...` exit 0
