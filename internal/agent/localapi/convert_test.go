@@ -355,8 +355,8 @@ func TestRedialsAndResentShareReachStatusAndCLI(t *testing.T) {
 		t.Errorf("redials tried %d, moved %d, kept %d; want 3, 1, 2", n.GetRedialsTried(), n.GetRedialsMoved(), n.GetRedialsKept())
 	}
 	ls := n.GetLinks()
-	if ls[0].ResentShare == nil || ls[0].GetResentShare() != 0.0531 || ls[1].ResentShare != nil {
-		t.Errorf("resent shares %v and %v, want 0.0531 and unset", ls[0].ResentShare, ls[1].ResentShare)
+	if ls[0].GetResentShare() == nil || ls[0].GetResentShare().GetValue() != 0.0531 || ls[1].GetResentShare() != nil {
+		t.Errorf("resent shares %v and %v, want 0.0531 and unset", ls[0].GetResentShare(), ls[1].GetResentShare())
 	}
 	var text bytes.Buffer
 	if err := WriteStatus(&text, out, time.Now()); err != nil {

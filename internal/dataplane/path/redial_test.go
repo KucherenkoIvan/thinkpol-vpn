@@ -200,6 +200,25 @@ func (f *fabric) redialsOf(at, of string) (path.RedialCounts, float64) {
 	return s.Redials, share
 }
 
+// activeIsOldest reports whether s's active link is up and its oldest.
+func activeIsOldest(s path.NeighborStatus) bool {
+	var active *path.LinkStatus
+	for i := range s.Links {
+		if s.Links[i].Active {
+			active = &s.Links[i]
+		}
+	}
+	if active == nil || !active.Up {
+		return false
+	}
+	for _, l := range s.Links {
+		if l.Up && l.UpFor > active.UpFor {
+			return false
+		}
+	}
+	return true
+}
+
 // A link whose outer connection keeps resending 5 % moves to a fresh
 // connection to the same endpoint that resends none, make before break:
 // both ends send on the new connection while the old one is still open,
@@ -265,7 +284,16 @@ func TestALossyLinkKeepsItsConnectionWhenTheFreshOneIsNoBetter(t *testing.T) {
 			ab, ba := startFlow(t, a, b, toB), startFlow(t, b, a, got.ep)
 			ab.mark()
 			ba.mark()
-			eventually(t, "the redial counts as kept, and the fresh connection closed at both ends", func() bool {
+			eventually(t, "the redial counts as kept", func() bool {
+				c, _ := f.redialsOf(dialer, other)
+				return c.Kept == 1
+			})
+			// The old connection takes the traffic back before the fresh
+			// one closes, not once it has.
+			if s, _ := f.neighbor(dialer, other); !activeIsOldest(s) {
+				t.Fatalf("links %+v when the try was kept, want the first connection active", s.Links)
+			}
+			eventually(t, "the fresh connection closed at both ends", func() bool {
 				_, here := f.links(dialer, other)
 				_, there := f.links(other, dialer)
 				c, _ := f.redialsOf(dialer, other)

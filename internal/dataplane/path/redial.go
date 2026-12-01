@@ -282,18 +282,21 @@ func (n *Node) redialLossy(ctx context.Context, eps []Endpoint, l *link, i int, 
 		c.close(notNeeded, nil)
 		return l, true
 	}
+	if !moved {
+		l.nb.promote(l, c)
+		c.retire("its outer connection was no cleaner")
+	} else {
+		l.retire("traffic moved to a cleaner connection")
+	}
 	rd.done(started, moved)
 	attrs := append(c.logAttrs(n.now()), "from_local_port", l.localPort, "resent", share, "redials", rd.tried.Load())
 	if judged {
 		attrs = append(attrs, "candidate_resent", cshare)
 	}
 	if !moved {
-		l.nb.promote(l, c)
-		c.retire("its outer connection was no cleaner")
 		n.opts.Log.Info("link kept: a fresh connection to its endpoint resent as much", attrs...)
 		return l, false
 	}
-	l.retire("traffic moved to a cleaner connection")
 	n.opts.Log.Info("link moved to a fresh connection: its outer connection kept losing packets", attrs...)
 	return c, false
 }

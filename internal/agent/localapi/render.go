@@ -165,8 +165,8 @@ func writeNeighbors(line func(string, ...any), ns []*localapiv1.Neighbor) {
 			if l.GetUp() {
 				flags = append(flags, "up")
 			}
-			if l.ResentShare != nil {
-				flags = append(flags, fmt.Sprintf("resent %.1f%%", 100*l.GetResentShare()))
+			if r := l.GetResentShare(); r != nil {
+				flags = append(flags, fmt.Sprintf("resent %.1f%%", 100*r.GetValue()))
 			}
 			links = append(links, l.GetTransport()+" ("+strings.Join(flags, " ")+")")
 		}

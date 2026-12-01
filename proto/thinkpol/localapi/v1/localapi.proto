@@ -14,6 +14,7 @@ package thinkpol.localapi.v1;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
+import "google/protobuf/wrappers.proto";
 
 service LocalService {
   // GetStatus reports the node's state.
@@ -740,8 +741,8 @@ message Link {
   uint64 queue_expired = 14;
   // The share of the bytes its outer connection sent that were resent,
   // over the latest window judged; unset before one, and on transports
-  // with no counters to read (udp, or an OS that gives none).
-  optional double resent_share = 15;
+  // with no counters to read (udp, or an OS that gives none): null.
+  google.protobuf.DoubleValue resent_share = 15;
 }
 
 // One WireGuard device's egress from the router; its counts are packets.

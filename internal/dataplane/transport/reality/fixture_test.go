@@ -440,6 +440,7 @@ func harness(t *testing.T, tr *Transport, s transport.Shaping) transporttest.Har
 		Shaping:     s,
 		Refused:     refused,
 		Transport:   tr,
+		KeepsTwo:    true,
 	}
 }
 

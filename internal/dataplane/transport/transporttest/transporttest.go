@@ -62,6 +62,10 @@ type Harness struct {
 	// Transport, if set, is the adapter: the suite checks its
 	// CheckEndpoint, CheckInbound and Overhead too.
 	Transport transport.Transport
+	// KeepsTwo says the listener keeps a credential's two newest links
+	// (stream transports): a redial must not supersede the link before
+	// it.
+	KeepsTwo bool
 }
 
 // Endpoint is where and how dialers reach a listener the harness started.
@@ -780,6 +784,9 @@ func testRedial(t *testing.T, h Harness) {
 		server = watch(t, r.l)
 		server.expect([]byte("redialed"))
 		if oldServer.closedWithin(quiet) {
+			if h.KeepsTwo {
+				t.Fatal("the redial superseded the link before it; the listener keeps a credential's two newest")
+			}
 			oldServer.expectClosed(transport.ErrSuperseded)
 			break
 		}

@@ -33,6 +33,7 @@ func TestConformance(t *testing.T) {
 				},
 				Dialer:    network.Dialer(),
 				Transport: network,
+				KeepsTwo:  sem == memory.Stream,
 				Refused: []transport.Shaping{
 					{Padding: transporttest.Buckets(1280)},
 					{Padding: transport.Padding{Mode: transport.PadRandom, Max: 16}},

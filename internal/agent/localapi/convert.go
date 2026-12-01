@@ -5,6 +5,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
@@ -103,7 +104,7 @@ func dataPlaneProto(dp *dataplane.Status, listeners int, iface string) *localapi
 				WgControlQueueFull: l.WGControlQueueFull, QueueExpired: l.QueueExpired,
 			}
 			if l.Resent {
-				lp.ResentShare = &l.ResentShare
+				lp.ResentShare = wrapperspb.Double(l.ResentShare)
 			}
 			np.Links = append(np.Links, lp)
 		}
