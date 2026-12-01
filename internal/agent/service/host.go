@@ -21,8 +21,13 @@ import (
 // runs as root.
 var toolDirs = []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin"}
 
-// updatePoll is how often an update's wait reads the agent.
-const updatePoll = 500 * time.Millisecond
+const (
+	// updatePoll is how often an update's wait reads the agent.
+	updatePoll = 500 * time.Millisecond
+	// updateSettle is how long the agent must stay back before the update
+	// holds: one that crashes right after it is up isn't taken.
+	updateSettle = 3 * time.Second
+)
 
 // toolTimeout bounds one tool's run; stopping the agent can take
 // StopTimeoutSeconds.
