@@ -101,6 +101,11 @@ func TestExitInAPlainContainer(t *testing.T) {
 	waitStatus(t, s2, mapApplied(version))
 	waitStatus(t, devA, mapApplied(version))
 
+	t.Cleanup(func() {
+		if t.Failed() {
+			logNetState(t, s2)
+		}
+	})
 	web := inet.Capture(t, "tcp port 80")
 	url := "http://" + inet4.String() + "/"
 	lab.Eventually(t, 60*time.Second, func() error {
@@ -125,6 +130,21 @@ func TestExitInAPlainContainer(t *testing.T) {
 		t.Errorf("the container's table doesn't forward the exit's IPv4 egress (%s):\n%s", want, accept)
 	}
 	checkContainerWorker(t, s2)
+}
+
+// logNetState logs what node n's network does: its tables with their
+// counters, links, addresses, routes and rules, forwarding sysctls and IP
+// counters.
+func logNetState(t *testing.T, n *lab.Node) {
+	t.Helper()
+	for _, cmd := range [][]string{
+		{"nft", "list", "ruleset"}, {"ip", "-d", "link"}, {"ip", "addr"}, {"ip", "route", "show", "table", "all"},
+		{"ip", "rule"}, {"sh", "-c", "grep -H . /proc/sys/net/ipv4/conf/*/forwarding /proc/sys/net/ipv4/conf/*/rp_filter"},
+		{"cat", "/proc/net/snmp"},
+	} {
+		res, err := execResult(n, execTimeout, cmd...)
+		t.Logf("%s: %v %v:\n%s%s", n.Name, cmd, err, res.Stdout, res.Stderr)
+	}
 }
 
 // checkConfined checks a confined node's container is what the run line
