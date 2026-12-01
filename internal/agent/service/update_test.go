@@ -383,37 +383,70 @@ func TestAnUpdateKeepsADisconnectedDeviceDisconnected(t *testing.T) {
 	}
 }
 
-func TestBackAsItWasIsTheMembersState(t *testing.T) {
-	device := func(c agent.Connection) AgentState { return AgentState{Mode: agent.ModeDevice, Connection: c} }
-	for name, tc := range map[string]struct {
-		before, now AgentState
-		known       bool
-		installed   bool
-		back        bool
-	}{
-		"disconnected comes back connected": {before: device(agent.Disconnected), now: device(agent.Connected), known: true},
-		"connecting comes back connected":   {before: device(agent.Connecting), now: device(agent.Connected), known: true, back: true},
-		"a device comes back a server": {before: device(agent.Connected), now: AgentState{Mode: agent.ModeServer, Connection: agent.Serving},
-			known: true},
-		"connecting comes back a server connecting": {before: device(agent.Connecting), now: AgentState{Mode: agent.ModeServer, Connection: agent.Connecting},
-			known: true},
-		"a ready worker isn't ready again": {before: AgentState{Mode: agent.ModeServer, Connection: agent.Serving, ReadySpaces: []string{"a", "b"}},
-			now: AgentState{Mode: agent.ModeServer, Connection: agent.Serving, ReadySpaces: []string{"b"}}, known: true},
-		"unknown before, answering":       {now: device(agent.Disconnected), back: true},
-		"unknown before, another version": {now: AgentState{Mode: agent.ModeDevice, Version: "v0"}},
-		"crashed since the install": {before: device(agent.Connected), now: AgentState{Mode: agent.ModeDevice, Connection: agent.Connected, Crashed: true},
-			known: true, installed: true},
-		"crashed, and had before, not reinstalled": {before: AgentState{Mode: agent.ModeDevice, Connection: agent.Connected, Crashed: true},
-			now: AgentState{Mode: agent.ModeDevice, Connection: agent.Connected, Crashed: true}, known: true, back: true},
-		"crashed, not before, not reinstalled": {before: device(agent.Connected),
-			now: AgentState{Mode: agent.ModeDevice, Connection: agent.Connected, Crashed: true}, known: true},
-	} {
+// backCase is one row of notBackReason's tests: the agent before (known:
+// read), now, and whether the binary was installed for this wait.
+type backCase struct {
+	before, now AgentState
+	known       bool
+	installed   bool
+	back        bool
+}
+
+func checkBack(t *testing.T, cases map[string]backCase) {
+	t.Helper()
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			if err := notBackReason(tc.before, tc.known, tc.now, "v2", tc.installed); (err == nil) != tc.back {
 				t.Errorf("before %+v (known %v), now %+v: %v, want back %v", tc.before, tc.known, tc.now, err, tc.back)
 			}
 		})
 	}
+}
+
+func device(c agent.Connection) AgentState { return AgentState{Mode: agent.ModeDevice, Connection: c} }
+
+// A device is back as the member left it: connected or disconnected as it
+// was, connecting may come back connected; never as a server.
+func TestBackAsItWasIsTheDevicesConnection(t *testing.T) {
+	checkBack(t, map[string]backCase{
+		"connected comes back connected":       {before: device(agent.Connected), now: device(agent.Connected), known: true, back: true},
+		"disconnected comes back disconnected": {before: device(agent.Disconnected), now: device(agent.Disconnected), known: true, back: true},
+		"disconnected comes back connected":    {before: device(agent.Disconnected), now: device(agent.Connected), known: true},
+		"connected comes back connecting":      {before: device(agent.Connected), now: device(agent.Connecting), known: true},
+		"connecting comes back connected":      {before: device(agent.Connecting), now: device(agent.Connected), known: true, back: true},
+		"a device comes back a server": {before: device(agent.Connected), now: AgentState{Mode: agent.ModeServer, Connection: agent.Serving},
+			known: true},
+		"connecting comes back a server connecting": {before: device(agent.Connecting), now: AgentState{Mode: agent.ModeServer, Connection: agent.Connecting},
+			known: true},
+	})
+}
+
+// A server is back serving with every worker that was ready ready again.
+func TestBackAsItWasIsTheServersReadyWorkers(t *testing.T) {
+	server := func(ready ...string) AgentState {
+		return AgentState{Mode: agent.ModeServer, Connection: agent.Serving, ReadySpaces: ready}
+	}
+	checkBack(t, map[string]backCase{
+		"every ready worker ready again":   {before: server("a", "b"), now: server("b", "a"), known: true, back: true},
+		"a ready worker isn't ready again": {before: server("a", "b"), now: server("b"), known: true},
+		"one more worker ready":            {before: server("a"), now: server("a", "b"), known: true, back: true},
+	})
+}
+
+// An agent that wasn't read before is back once it answers, running the
+// new version (any, if it doesn't say); one that crashed since the binary
+// was installed, or since before, isn't.
+func TestBackAsItWasIsTheVersionAndNoCrash(t *testing.T) {
+	crashed := AgentState{Mode: agent.ModeDevice, Connection: agent.Connected, Crashed: true}
+	checkBack(t, map[string]backCase{
+		"unknown before, answering":              {now: device(agent.Disconnected), back: true},
+		"unknown before, another version":        {now: AgentState{Mode: agent.ModeDevice, Version: "v0"}},
+		"another version":                        {before: device(agent.Connected), now: AgentState{Mode: agent.ModeDevice, Connection: agent.Connected, Version: "v1"}, known: true},
+		"no version reported":                    {before: device(agent.Connected), now: device(agent.Connected), known: true, back: true},
+		"crashed since the install":              {before: device(agent.Connected), now: crashed, known: true, installed: true},
+		"crashed, and had before, not installed": {before: crashed, now: crashed, known: true, back: true},
+		"crashed, not before, not installed":     {before: device(agent.Connected), now: crashed, known: true},
+	})
 }
 
 // An agent that didn't answer before the update is waited on only until

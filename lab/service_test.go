@@ -182,9 +182,10 @@ func TestServiceUnderSystemd(t *testing.T) {
 	ping(t, dev, s4)
 
 	// The runbook's binary update, `service update`, over the running,
-	// connected agent (TP-298). Another build (the same binary with a byte
-	// appended) comes back connected; the replaced binary is kept beside
-	// it, root's 0755.
+	// connected agent (TP-298). Another version (the lab's build with its
+	// version string replaced, so the wait checks the agent runs the new
+	// one) comes back connected; the replaced binary is kept beside it,
+	// root's 0755.
 	update := func(args ...string) (string, int) {
 		t.Helper()
 		start := time.Now()
@@ -192,13 +193,21 @@ func TestServiceUnderSystemd(t *testing.T) {
 		t.Logf("service update %v (%s, exit %d):\n%s%s", args, time.Since(start).Round(100*time.Millisecond), res.ExitCode, res.Stdout, res.Stderr)
 		return res.Stdout + res.Stderr, res.ExitCode
 	}
+	// The status shows the running agent's version, the installed one's.
+	statusVersion := func(want string) {
+		t.Helper()
+		if res, err := execResult(dev, execTimeout, asAlice("status")...); err != nil || !regexp.MustCompile(`(?m)^version: +`+regexp.QuoteMeta(want)+`$`).MatchString(res.Stdout) {
+			t.Fatalf("status: %v, want version %s\n%s%s", err, want, res.Stdout, res.Stderr)
+		}
+	}
 	same := func(a, b string) bool {
 		_, err := execResult(dev, execTimeout, "cmp", "-s", a, b)
 		return err == nil
 	}
-	dev.MustExec(t, "sh", "-c", "cp /opt/thinkpol/bin/thinkpol /root/thinkpol-next && printf '\\n' >>/root/thinkpol-next")
-	if out, code := update("/root/thinkpol-next"); code != 0 || !strings.Contains(out, "(another build)") || !strings.Contains(out, "update done") {
-		t.Fatalf("an update to another build: exit %d", code)
+	next := strings.Replace(lab.ThinkpolVersion, "1", "2", 1)
+	dev.MustExec(t, "sh", "-c", "sed 's/"+lab.ThinkpolVersion+"/"+next+"/g' /opt/thinkpol/bin/thinkpol >/root/thinkpol-next && chmod 755 /root/thinkpol-next")
+	if out, code := update("/root/thinkpol-next"); code != 0 || !strings.Contains(out, "update: "+lab.ThinkpolVersion+" → "+next+"\n") || !strings.Contains(out, "update done") {
+		t.Fatalf("an update to another version: exit %d", code)
 	}
 	if !same("/usr/local/bin/thinkpol", "/root/thinkpol-next") || !same("/usr/local/bin/thinkpol.previous", "/opt/thinkpol/bin/thinkpol") {
 		t.Fatal("after the update: the new build isn't installed, or the replaced one isn't the previous")
@@ -208,6 +217,7 @@ func TestServiceUnderSystemd(t *testing.T) {
 	}
 	state("connected")
 	ping(t, dev, s4)
+	statusVersion(next)
 	// A build that answers `version` but whose agent never starts: the
 	// update waits, puts the installed build back, and exits 1; the agent
 	// is back connected, the previous binary as it was. The build installs
@@ -235,18 +245,13 @@ esac
 	if !same("/usr/local/bin/thinkpol", "/opt/thinkpol/bin/thinkpol") || !same("/usr/local/bin/thinkpol.previous", "/root/thinkpol-next") {
 		t.Fatal("after the rollback: the binaries didn't swap")
 	}
-	for _, p := range []string{"/usr/local/bin/.thinkpol.update", "/usr/local/bin/.thinkpol.kept"} {
-		if res, err := execResult(dev, execTimeout, "test", "!", "-e", p); err != nil {
-			t.Errorf("%s is left: %v %s", p, err, res.Stderr)
-		}
+	// Of the update's own files only its lock stays, recording no run.
+	if got := dev.MustExec(t, "sh", "-c", "ls -A /usr/local/bin | grep thinkpol; wc -c </usr/local/bin/.thinkpol.update.lock"); got != ".thinkpol.update.lock\nthinkpol\nthinkpol.previous\n0\n" {
+		t.Errorf("/usr/local/bin after the rollback, and its lock's size:\n%s", got)
 	}
 	state("connected")
 	ping(t, dev, s4)
-	// The status shows the running agent's version, the installed one's.
-	version := strings.Fields(dev.MustExec(t, "/opt/thinkpol/bin/thinkpol", "version"))[1]
-	if res, err := execResult(dev, execTimeout, asAlice("status")...); err != nil || !regexp.MustCompile(`(?m)^version: +`+regexp.QuoteMeta(version)+`$`).MatchString(res.Stdout) {
-		t.Fatalf("status: %v, want version %s\n%s%s", err, version, res.Stdout, res.Stderr)
-	}
+	statusVersion(lab.ThinkpolVersion)
 
 	// A crash: systemd restarts the agent, connected as alice left it.
 	restarts := func() string {

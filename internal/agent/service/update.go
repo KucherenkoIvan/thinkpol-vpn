@@ -305,7 +305,9 @@ func (u Updater) replace(ctx context.Context, j *journal, o op, installed, next 
 // keepReplaced records the run, then moves PreviousPath aside and links
 // the installed binary in its place.
 func (u Updater) keepReplaced(j *journal, o op, hadPrevious bool) error {
-	if err := j.write(entry{op: o, hadPrevious: hadPrevious}); err != nil {
+	// The directory is synced too: a journal made by this run must be on
+	// disk before the renames it records are.
+	if err := errors.Join(j.write(entry{op: o, hadPrevious: hadPrevious}), u.syncDir()); err != nil {
 		return fmt.Errorf("recording the %s in %s: %w", o, journalPath, err)
 	}
 	u.stepped("journal")
