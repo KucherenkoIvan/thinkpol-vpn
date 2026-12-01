@@ -12,61 +12,50 @@ type packetQueue interface {
 	expire(q queued)     // drops a packet that waited too long
 }
 
-// aqm drops packets that waited too long in a link's queue, at dequeue:
-// a full queue tail-drops only once it is full, by which time a slow link
-// holds seconds of packets. Only the link's writer uses it.
-type aqm struct {
-	maxWait int64 // fixed cap: drop what waited longer; 0: none
-	codel   bool  // CoDel (RFC 8289) instead of the fixed cap
+// CoDel's parameters (RFC 8289's defaults): a packet's wait above
+// codelTarget for codelInterval starts the drops.
+const (
+	codelTarget   = int64(5 * time.Millisecond)
+	codelInterval = int64(100 * time.Millisecond)
+)
 
-	// CoDel's state.
-	target, interval     int64
+// aqm is CoDel (RFC 8289) on a link's packet queue, at dequeue: a queue
+// that only tail-drops drops once it is full, by which time a slow link
+// holds seconds of packets, while CoDel keeps the standing wait near its
+// target at any rate. Only the link's writer uses it.
+type aqm struct {
+	off                  bool // tail drop only (THINKPOL_LAB_PATH_QUEUE)
 	firstAbove, dropNext int64
 	count, lastCount     uint32
 	dropping             bool
-}
-
-// dequeue takes q, just taken off q's queue at now, and returns the
-// packet to write: q, or one behind it once q was dropped; false once
-// every packet waiting was.
-func (a *aqm) dequeue(now int64, q queued, pq packetQueue) (queued, bool) {
-	if a.codel {
-		return a.codelDequeue(now, q, pq)
-	}
-	if a.maxWait <= 0 {
-		return q, true
-	}
-	for now-q.at > a.maxWait {
-		pq.expire(q)
-		var ok bool
-		if q, ok = pq.pop(); !ok {
-			return queued{}, false
-		}
-	}
-	return q, true
 }
 
 // okToDrop is RFC 8289's ok_to_drop: q's wait has been above target for
 // an interval. The last packet waiting is never dropped (the RFC's "less
 // than a packet's worth queued").
 func (a *aqm) okToDrop(now int64, q queued, pq packetQueue) bool {
-	if now-q.at < a.target || !pq.more() {
+	if now-q.at < codelTarget || !pq.more() {
 		a.firstAbove = 0
 		return false
 	}
 	if a.firstAbove == 0 {
-		a.firstAbove = now + a.interval
+		a.firstAbove = now + codelInterval
 		return false
 	}
 	return now >= a.firstAbove
 }
 
 func (a *aqm) controlLaw(t int64) int64 {
-	return t + int64(float64(a.interval)/math.Sqrt(float64(a.count)))
+	return t + int64(float64(codelInterval)/math.Sqrt(float64(a.count)))
 }
 
-// codelDequeue is RFC 8289's dequeue.
-func (a *aqm) codelDequeue(now int64, q queued, pq packetQueue) (queued, bool) {
+// dequeue is RFC 8289's: it takes q, just taken off pq at now, and
+// returns the packet to write, q or one behind it once q was dropped;
+// false once every packet waiting was.
+func (a *aqm) dequeue(now int64, q queued, pq packetQueue) (queued, bool) {
+	if a.off {
+		return q, true
+	}
 	ok := a.okToDrop(now, q, pq)
 	if a.dropping {
 		if !ok {
@@ -96,7 +85,7 @@ func (a *aqm) codelDequeue(now int64, q queued, pq packetQueue) (queued, bool) {
 	pq.expire(q)
 	a.dropping = true
 	delta := a.count - a.lastCount
-	if delta > 1 && now-a.dropNext < 16*a.interval {
+	if delta > 1 && now-a.dropNext < 16*codelInterval {
 		a.count = delta
 	} else {
 		a.count = 1
@@ -111,10 +100,3 @@ func (a *aqm) codelDequeue(now int64, q queued, pq packetQueue) (queued, bool) {
 	a.okToDrop(now, next, pq)
 	return next, true
 }
-
-// Defaults for the queue's AQM.
-const (
-	defaultQueueMaxWait = 150 * time.Millisecond
-	codelTarget         = 5 * time.Millisecond
-	codelInterval       = 100 * time.Millisecond
-)

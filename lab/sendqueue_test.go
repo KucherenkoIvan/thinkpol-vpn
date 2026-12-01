@@ -22,10 +22,20 @@ import (
 const sendQueueRTT = 100 * time.Millisecond
 
 // sendQueueLoadedRTT bounds the overlay's median round trip under a
-// saturating TCP upload at 2 Mbit/s and sendQueueRTT: the path's round
-// trip, the queue's time bound (150 ms), and what the outer TCP's kernel
-// buffer and the router's queue hold.
-const sendQueueLoadedRTT = 600 * time.Millisecond
+// saturating TCP upload at 2 Mbit/s and sendQueueRTT, with the outer
+// TCP's send buffer at sendQueueWmem: the path's round trip, the router's
+// queue (up to 100 ms), and the link queue's. Measured (TP-302's Notes):
+// 135–150 ms with CoDel, 750 ms with the tail-drop queue of 256 packets,
+// 450–460 ms with one of 64.
+const sendQueueLoadedRTT = 400 * time.Millisecond
+
+// sendQueueWmem caps device-a's TCP send buffers in the asserting cell.
+// Left to grow, the outer TCP's unsent bytes reach 100–400 KB at 2–5
+// Mbit/s (0.4–0.8 s), more than the link queue holds and more than
+// WireGuard's handshake retry at the lab's timer scale (0.5 s): the
+// handshakes would then fail with any link queue. The cap stands in for
+// TCP_NOTSENT_LOWAT, which is a separate change.
+const sendQueueWmem = "65536"
 
 // TestSendQueueUnderSaturation (TP-302): device-a uploads over its one
 // reality link to server-1 as fast as TCP goes, through a router that
@@ -33,12 +43,16 @@ const sendQueueLoadedRTT = 600 * time.Millisecond
 // server-1 across the overlay and WireGuard rekeys (every 12 s at the
 // lab's timer scale). WireGuard's handshakes must keep completing, and the
 // pings' median round trip must stay under sendQueueLoadedRTT: a link
-// queue that holds seconds of packets fails both.
+// queue that holds seconds of packets fails both
+// (THINKPOL_LAB_TP302_POLICY=taildrop runs the cell with the queue as it
+// was before TP-302).
 //
 // THINKPOL_LAB_TP302_SWEEP=1 measures instead: every cell of
 // THINKPOL_LAB_TP302_RATES (Mbit/s, default 2,5,20,100) and
-// THINKPOL_LAB_TP302_POLICIES (THINKPOL_LAB_PATH_QUEUE values, default
-// master,fifo64,cap150ms,codel), the table to the log, nothing judged.
+// THINKPOL_LAB_TP302_POLICIES (THINKPOL_LAB_PATH_QUEUE values, "default"
+// for none; default taildrop,taildrop64,default), the outer TCP's send
+// buffer capped at THINKPOL_LAB_TP302_WMEM bytes if set, the table to the
+// log, nothing judged.
 func TestSendQueueUnderSaturation(t *testing.T) {
 	t.Parallel()
 	// server-1 in container mode: its worker's overlay address is in the
@@ -54,7 +68,12 @@ func TestSendQueueUnderSaturation(t *testing.T) {
 			}
 		}
 	}
-	if w := os.Getenv("THINKPOL_LAB_TP302_WMEM"); w != "" {
+	sweep := os.Getenv("THINKPOL_LAB_TP302_SWEEP") != ""
+	w := os.Getenv("THINKPOL_LAB_TP302_WMEM")
+	if !sweep {
+		w = sendQueueWmem
+	}
+	if w != "" {
 		// The outer TCP's send buffer, capped in device-a's namespace.
 		dev.MustExec(t, "sysctl", "-w", "net.ipv4.tcp_wmem=4096 16384 "+w)
 	}
@@ -80,7 +99,7 @@ func TestSendQueueUnderSaturation(t *testing.T) {
 		// under a live link ends slow start early).
 		shapeLink(t, router, ifaces, rate, sendQueueRTT)
 		var env []string
-		if policy != "" {
+		if policy != "" && policy != "default" {
 			env = []string{"THINKPOL_LAB_PATH_QUEUE=" + policy}
 		}
 		up := dev.Start(t, upCommand(dev, env)...)
@@ -96,8 +115,8 @@ func TestSendQueueUnderSaturation(t *testing.T) {
 		return c
 	}
 
-	if os.Getenv("THINKPOL_LAB_TP302_SWEEP") == "" {
-		c := cell(2, "", 30*time.Second)
+	if !sweep {
+		c := cell(2, os.Getenv("THINKPOL_LAB_TP302_POLICY"), 30*time.Second)
 		t.Logf("TP302 %s", c)
 		if c.handshakes < 2 {
 			t.Errorf("%d WireGuard handshakes completed in %v of saturation, want 2 or more (a rekey every %v)", c.handshakes, c.dur, rekeyAfter())
@@ -118,7 +137,7 @@ func TestSendQueueUnderSaturation(t *testing.T) {
 			rates = append(rates, r)
 		}
 	}
-	policies := []string{"master", "fifo64", "cap150ms", "codel"}
+	policies := []string{"taildrop", "taildrop64", "default"}
 	if s := os.Getenv("THINKPOL_LAB_TP302_POLICIES"); s != "" {
 		policies = strings.Split(s, ",")
 	}

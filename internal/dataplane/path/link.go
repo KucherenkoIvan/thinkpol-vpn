@@ -198,7 +198,7 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 		queue:     make(chan queued, n.opts.QueueLen),
 		handshake: make(chan *[]byte, handshakeLane),
 		control:   make(chan *[]byte, maxProbes+1),
-		aqm:       n.opts.newAQM(),
+		aqm:       aqm{off: n.opts.tailDrop},
 		done:      make(chan struct{}), created: now,
 		probes:    make(map[uint64]int64),
 		localPort: portOf(tl.LocalAddr()),
@@ -394,7 +394,7 @@ const handshakeBurst = 4
 // handshake messages and keepalives go ahead of packets. A closed link or
 // a full queue drops it.
 func (l *link) send(b *[]byte) bool {
-	if l.node.opts.handshakeLane && handshakeFrame(*b) {
+	if !l.node.opts.tailDrop && handshakeFrame(*b) {
 		return l.enqueue(l.handshake, b, &l.handshakeQueueFull, &l.node.counters.handshakeQueueFull)
 	}
 	if !l.closed() {

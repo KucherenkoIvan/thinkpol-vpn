@@ -25,7 +25,7 @@ func queueLink(t *testing.T, tune func(*Options)) (*link, *lclock) {
 		queue:     make(chan queued, n.opts.QueueLen),
 		handshake: make(chan *[]byte, handshakeLane),
 		control:   make(chan *[]byte, maxProbes+1),
-		aqm:       n.opts.newAQM(),
+		aqm:       aqm{off: n.opts.tailDrop},
 		done:      make(chan struct{}),
 	}, c
 }
@@ -206,66 +206,114 @@ func TestHandshakeFloodStarvesNeither(t *testing.T) {
 	}
 }
 
-func TestPacketsPastMaxWaitAreDropped(t *testing.T) {
-	l, c := queueLink(t, func(o *Options) { o.QueueLen = 8; o.QueueMaxWait = 150 * time.Millisecond })
-	for i := range 3 {
-		l.send(wgFrame(wgData, dataSize, byte(i)))
+// step takes the next frame as the writer would, after the clock moves by
+// d, and returns its tag and how many packets CoDel has dropped so far.
+func step(t *testing.T, l *link, c *lclock, d time.Duration) (byte, uint64) {
+	t.Helper()
+	c.add(d)
+	if len(l.queue) == 0 {
+		t.Fatal("nothing queued")
 	}
-	c.add(100 * time.Millisecond)
-	l.send(wgFrame(wgData, dataSize, 3))
-	l.send(wgFrame(wgInitiation, initiationSize, 4))
-	c.add(51 * time.Millisecond)
-	l.send(wgFrame(wgData, dataSize, 5))
-	// 0-2 waited 151 ms, 3 waited 51; the handshake lane has no bound.
-	got := drain(l)
-	want := []what{{wgInitiation, initiationSize, 4}, {wgData, dataSize, 3}, {wgData, dataSize, 5}}
-	if !equalWhat(got, want) {
-		t.Fatalf("written %v, want %v", got, want)
-	}
-	if n := l.node.Counters(); n.QueueExpired != 3 || l.queueExpired.Load() != 3 || n.QueueFull != 0 {
-		t.Fatalf("QueueExpired %d (link %d), QueueFull %d; want 3, 3, 0", n.QueueExpired, l.queueExpired.Load(), n.QueueFull)
-	}
+	b, _ := l.next()
+	defer putBuf(b)
+	return whatOf(b).tag, l.node.Counters().QueueExpired
+}
 
-	// At the bound exactly, a packet goes (a fresh one behind it, so a
-	// wrong drop can't leave the writer waiting).
-	l.send(wgFrame(wgData, dataSize, 6))
-	c.add(150 * time.Millisecond)
-	l.send(wgFrame(wgData, dataSize, 66))
-	if got := drain(l); !equalWhat(got, []what{{wgData, dataSize, 6}, {wgData, dataSize, 66}}) {
-		t.Fatalf("a packet that waited the bound exactly: written %v", got)
+func queueData(l *link, tags ...byte) {
+	for _, tag := range tags {
+		l.send(wgFrame(wgData, dataSize, tag))
 	}
-	// A stale packet ahead of a fresh one.
-	l.send(wgFrame(wgData, dataSize, 7))
-	c.add(time.Second)
-	l.send(wgFrame(wgData, dataSize, 8))
-	if got := drain(l); !equalWhat(got, []what{{wgData, dataSize, 8}}) {
-		t.Fatalf("written %v, want only the fresh packet", got)
-	}
-	// Every packet waiting expired: the writer waits for the next.
-	l.send(wgFrame(wgData, dataSize, 9))
-	c.add(time.Second)
-	out := make(chan what, 1)
-	go func() {
-		b, _ := l.next()
-		out <- whatOf(b)
-	}()
-	time.Sleep(20 * time.Millisecond)
-	select {
-	case w := <-out:
-		t.Fatalf("wrote %v, an expired packet", w)
-	default:
-	}
-	l.send(wgFrame(wgData, dataSize, 10))
-	select {
-	case w := <-out:
-		if w != (what{wgData, dataSize, 10}) {
-			t.Fatalf("wrote %v, want the packet queued after", w)
+}
+
+// CoDel (RFC 8289): packets that wait over 5 ms for 100 ms start the
+// drops, at dequeue, each next one sooner (100 ms / sqrt(count)).
+func TestCoDelDropsAStandingQueue(t *testing.T) {
+	l, c := queueLink(t, func(o *Options) { o.QueueLen = 64 })
+	queueData(l, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+	for i, s := range []struct {
+		d       time.Duration
+		tag     byte
+		dropped uint64
+	}{
+		{4 * time.Millisecond, 0, 0},   // under the target
+		{6 * time.Millisecond, 1, 0},   // over it: the interval starts
+		{0, 2, 0},                      // within the interval
+		{100 * time.Millisecond, 4, 1}, // an interval over the target: 3 dropped
+		{0, 5, 1},                      // the next drop is an interval later
+		{100 * time.Millisecond, 7, 2}, // 6 dropped; the next 100/sqrt(2) ms later
+		{70 * time.Millisecond, 8, 2},  // not yet
+		{time.Millisecond, 10, 3},      // 9 dropped
+	} {
+		tag, dropped := step(t, l, c, s.d)
+		if tag != s.tag || dropped != s.dropped {
+			t.Fatalf("step %d (+%v): wrote %d with %d dropped, want %d with %d", i, s.d, tag, dropped, s.tag, s.dropped)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the packet queued after an expired one wasn't written")
 	}
-	if n := l.node.Counters().QueueExpired; n != 5 {
-		t.Fatalf("QueueExpired %d, want 5", n)
+	if n := l.queueExpired.Load(); n != 3 || l.node.Counters().QueueFull != 0 {
+		t.Fatalf("the link's QueueExpired %d, QueueFull %d; want 3, 0", n, l.node.Counters().QueueFull)
+	}
+}
+
+// A packet under the target ends the drops; a new standing queue must
+// last an interval again before the next.
+func TestCoDelStopsUnderTheTarget(t *testing.T) {
+	l, c := queueLink(t, func(o *Options) { o.QueueLen = 64 })
+	queueData(l, 0, 1, 2, 3, 4)
+	for i, s := range []struct {
+		d       time.Duration
+		queue   []byte // queued before the step
+		tag     byte
+		dropped uint64
+	}{
+		{200 * time.Millisecond, nil, 0, 0},                 // over the target: the interval starts
+		{100 * time.Millisecond, nil, 2, 1},                 // 1 dropped, the next due in 100 ms
+		{0, nil, 3, 1},                                      //
+		{0, []byte{10, 11}, 4, 1},                           //
+		{0, nil, 10, 1},                                     // fresh, under the target: the drops end
+		{0, nil, 11, 1},                                     //
+		{100 * time.Millisecond, []byte{12, 13, 14}, 12, 1}, // when the next drop was due: none, the interval starts over
+		{100 * time.Millisecond, nil, 14, 2},                // an interval over: 13 dropped
+	} {
+		queueData(l, s.queue...)
+		tag, dropped := step(t, l, c, s.d)
+		if tag != s.tag || dropped != s.dropped {
+			t.Fatalf("step %d (+%v): wrote %d with %d dropped, want %d with %d", i, s.d, tag, dropped, s.tag, s.dropped)
+		}
+	}
+}
+
+// The last packet waiting is never dropped, however long it waited.
+func TestCoDelKeepsTheLastPacket(t *testing.T) {
+	l, c := queueLink(t, nil)
+	queueData(l, 0, 1)
+	if tag, _ := step(t, l, c, 50*time.Millisecond); tag != 0 {
+		t.Fatalf("wrote %d first", tag)
+	}
+	if tag, dropped := step(t, l, c, time.Second); tag != 1 || dropped != 0 {
+		t.Fatalf("wrote %d with %d dropped, want the last packet with none", tag, dropped)
+	}
+}
+
+// With THINKPOL_LAB_PATH_QUEUE=taildrop the link queue is as it was
+// before: one queue for every packet frame, dropping only when full.
+func TestLabTailDropQueue(t *testing.T) {
+	t.Setenv(labQueueVariable, "taildrop3")
+	l, c := queueLink(t, func(o *Options) { o.QueueLen = 0 })
+	queueData(l, 0, 1)
+	l.send(wgFrame(wgInitiation, initiationSize, 2))
+	if l.send(wgFrame(wgInitiation, initiationSize, 3)) {
+		t.Fatal("a fourth frame went into a queue of 3")
+	}
+	var got []byte
+	for _, d := range []time.Duration{time.Second, time.Second, time.Second} {
+		tag, dropped := step(t, l, c, d)
+		if dropped != 0 {
+			t.Fatalf("%d dropped for waiting", dropped)
+		}
+		got = append(got, tag)
+	}
+	if string(got) != string([]byte{0, 1, 2}) {
+		t.Fatalf("wrote %v, want 0 1 2 in queue order", got)
 	}
 }
 
