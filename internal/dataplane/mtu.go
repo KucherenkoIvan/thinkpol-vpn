@@ -4,63 +4,61 @@ import (
 	"time"
 )
 
-// DefaultMTURaiseHold is how long the links that are up must allow a larger
-// overlay MTU before the engine raises it (EngineConfig.MTURaiseHold).
+// DefaultMTURaiseHold is how long the links that carry traffic must allow
+// a larger overlay MTU before the engine raises it (EngineConfig.MTURaiseHold).
 const DefaultMTURaiseHold = 10 * time.Second
 
-// upLinksMTU is the smallest budget of the links that are up; false while
-// none of the section's links is.
-func (e *Engine) upLinksMTU() (int, bool) {
-	mtu, ok := 0, false
-	for _, nb := range e.node.Neighbors() {
-		for _, l := range nb.Links {
-			if !l.Up {
-				continue
-			}
-			if m, known := e.budgets.of(nb.Node, l); known && (!ok || m < mtu) {
-				mtu, ok = m, true
-			}
-		}
-	}
-	return mtu, ok
-}
+// StepMTU names, in logs, a re-apply of the last section at a new overlay
+// MTU (followLinks). It is not an Apply: LastApply and
+// Status.LastApplyError keep the last Apply's.
+const StepMTU Step = "mtu"
 
-// overlayMTUOf is the overlay MTU to run a section with: the smallest
-// budget of its links that are up, else b.Initial.
-func (e *Engine) overlayMTUOf(b LinkBudgets) int {
-	prev := e.budgets
-	e.budgets = b
-	m, ok := e.upLinksMTU()
-	e.budgets = prev
+// A re-apply at a new MTU that failed is tried again after a backoff in
+// this range.
+const (
+	mtuRetryMin = time.Second
+	mtuRetryMax = 30 * time.Second
+)
+
+// mapMTU is the overlay MTU an Apply runs its section at, b its links'
+// budgets: the smallest budget of the links that carry traffic, else
+// b.Initial, and never above the MTU running now (raising is
+// followLinks', after its hold).
+func (e *Engine) mapMTU(b LinkBudgets) int {
+	m, ok := b.upMTU(e.node.Neighbors())
 	if !ok {
-		return b.Initial
+		m = b.Initial()
+	}
+	if e.mtu > 0 {
+		m = min(m, e.mtu)
 	}
 	return m
 }
 
-// followLinks keeps the overlay MTU at what the links that are up allow
-// (docs/design/transports.md "MTU"): it lowers it as soon as a link with a
-// smaller budget comes up, since what the overlay sends past that budget
+// followLinks keeps the overlay MTU at what the links that carry traffic
+// allow (docs/design/transports.md "MTU"): it lowers it as soon as such a
+// link has a smaller budget, since what the overlay sends past that budget
 // is lost; it raises it only once a larger one has held for the raise
 // hold, so a link that flaps changes it at most once per hold; and with no
-// link up it leaves it alone. A change applies the last section again at
-// the new MTU, which turns the overlay's IPv6 off below 1280 and back on
-// above it. It stops with Close.
+// link carrying traffic it leaves it alone. A change applies the last
+// section again at the new MTU (reapplyLocked), which turns the overlay's
+// IPv6 off below 1280 and back on above it; one that fails is tried again
+// after a backoff, so the overlay doesn't keep a larger MTU than its links
+// carry. It stops with Close.
 func (e *Engine) followLinks() {
 	defer close(e.linksFollowed)
-	var raise *time.Timer
-	var raiseC <-chan time.Time
+	raise, retry := stoppedTimer(), stoppedTimer()
+	defer raise.Stop()
+	defer retry.Stop()
 	var raiseSince time.Time
+	failed, backoff := false, mtuRetryMin
 	for {
 		select {
 		case <-e.ctx.Done():
-			if raise != nil {
-				raise.Stop()
-			}
 			return
 		case <-e.linkEvents:
-		case <-raiseC:
-			raiseC = nil
+		case <-raise.C:
+		case <-retry.C:
 		}
 		e.serial.Lock()
 		e.mu.Lock()
@@ -69,35 +67,53 @@ func (e *Engine) followLinks() {
 			e.serial.Unlock()
 			continue
 		}
-		target, ok := e.upLinksMTU()
+		target, ok := e.budgets.upMTU(e.node.Neighbors())
 		now := time.Now()
-		apply := false
+		want := e.mtu
 		switch {
 		case !ok || target == e.mtu:
 			raiseSince = time.Time{}
 		case target < e.mtu:
-			raiseSince, apply = time.Time{}, true
-		case raiseSince.IsZero():
-			raiseSince = now
-			fallthrough
+			raiseSince, want = time.Time{}, target
 		default:
+			if raiseSince.IsZero() {
+				raiseSince = now
+			}
 			if left := e.cfg.MTURaiseHold - now.Sub(raiseSince); left > 0 {
-				if raise == nil {
-					raise = time.NewTimer(left)
-				} else {
-					raise.Reset(left)
-				}
-				raiseC = raise.C
+				raise.Reset(left)
 			} else {
-				raiseSince, apply = time.Time{}, true
+				raiseSince, want = time.Time{}, target
 			}
 		}
-		if apply {
+		if want != e.mtu || failed {
 			from := e.mtu
-			err := e.applyTraced(e.ctx, *e.section)
-			e.logger().Info("overlay MTU follows the links up", "from", from, "to", e.mtu, "want", target, "ok", err == nil)
+			if step, err := e.reapplyLocked(want); err != nil {
+				failed = true
+				retry.Reset(backoff)
+				e.logger().Warn("overlay MTU re-apply failed", "step", StepMTU, "failed_at", step, "from", from, "to", want,
+					"retry_in", backoff, "err", err)
+				backoff = min(2*backoff, mtuRetryMax)
+			} else {
+				failed, backoff = false, mtuRetryMin
+				e.logger().Info("overlay MTU follows the links that carry traffic", "from", from, "to", e.mtu)
+			}
 		}
 		e.mu.Unlock()
 		e.serial.Unlock()
 	}
+}
+
+// reapplyLocked applies the last section again at overlay MTU mtu, with
+// the engine locked, outside any Apply's trace.
+func (e *Engine) reapplyLocked(mtu int) (Step, error) {
+	step, err := e.apply(e.ctx, *e.section, mtu)
+	e.updateDNS()
+	return step, err
+}
+
+// stoppedTimer is a timer that hasn't been started.
+func stoppedTimer() *time.Timer {
+	t := time.NewTimer(time.Hour)
+	t.Stop()
+	return t
 }

@@ -14,6 +14,10 @@ import (
 type PathConfig struct {
 	Table path.Table
 	Peers []path.Peer
+	// LinkMTU is the map's network MTU of the dialed links' endpoints that
+	// set one, by adjacent node, then by endpoint in Table's order (0:
+	// none); nil for a link with none set.
+	LinkMTU map[path.NodeID][]int
 	// Skipped says what was left out of the section, and why.
 	Skipped []SkipDetail
 }
@@ -59,6 +63,8 @@ func (b *pathConfigBuilder) links(links []netmap.Link, reg *transport.Registry) 
 			continue
 		}
 		link := path.Link{Node: path.NodeID(l.Peer)}
+		var mtus []int
+		set := false
 		for i, e := range l.Endpoints {
 			ep, reason, err := pathEndpoint(e, reg)
 			if err != nil {
@@ -66,10 +72,18 @@ func (b *pathConfigBuilder) links(links []netmap.Link, reg *transport.Registry) 
 				continue
 			}
 			link.Endpoints = append(link.Endpoints, ep)
+			mtus = append(mtus, int(min(e.LinkMTU, math.MaxInt32)))
+			set = set || e.LinkMTU > 0
 		}
 		if len(link.Endpoints) == 0 {
 			b.skip(l.Peer, ItemLink, ReasonNoEndpoint, nil)
 			continue
+		}
+		if set {
+			if b.c.LinkMTU == nil {
+				b.c.LinkMTU = make(map[path.NodeID][]int)
+			}
+			b.c.LinkMTU[link.Node] = mtus
 		}
 		b.adjacent[l.Peer] = true
 		b.c.Table.Links = append(b.c.Table.Links, link)
@@ -142,7 +156,6 @@ func pathEndpoint(e netmap.Endpoint, reg *transport.Registry) (path.Endpoint, Re
 		Dialer:    tr.Dialer(),
 		Address:   e.Address.String(),
 		Config:    transport.DialConfig{Credential: e.Credential, Settings: e.Settings, Shaping: shaping},
-		LinkMTU:   int(min(e.LinkMTU, math.MaxInt32)),
 	}
 	if err := tr.CheckEndpoint(ep.Address, ep.Config); err != nil {
 		return path.Endpoint{}, ReasonRefused, err

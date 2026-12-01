@@ -26,11 +26,12 @@ import (
 // neighbor is an adjacent node and its open links: the one this node dials,
 // and any it accepted.
 type neighbor struct {
+	node    *Node
 	id      NodeID
 	follows bool // this node's id is the higher: it sends where answers come from
 	mu      sync.Mutex
 	links   []*link
-	active  *link // the link pick chose last
+	active  *link // the link pick chose last (setActiveLocked)
 	// pinned is a link this follower moved its traffic to (promote): it
 	// sends there until the leader's packets come on it too.
 	pinned *link
@@ -69,6 +70,15 @@ func (nb *neighbor) remove(l *link) {
 	}
 }
 
+// setActiveLocked makes l the link the neighbor sends on, and tells
+// Options.OnLinks if that changed.
+func (nb *neighbor) setActiveLocked(l *link) {
+	if nb.active != l {
+		nb.active = l
+		nb.node.linksChanged()
+	}
+}
+
 // promote moves the neighbor's traffic to l, which takes over from prev:
 // l becomes active, and a follower sends on it until the leader's packets
 // come on it too (pinned), so both ends move before prev closes (the
@@ -76,7 +86,7 @@ func (nb *neighbor) remove(l *link) {
 func (nb *neighbor) promote(l, prev *link) {
 	nb.mu.Lock()
 	defer nb.mu.Unlock()
-	nb.active = l
+	nb.setActiveLocked(l)
 	if nb.follows {
 		nb.pinned = l
 	}
@@ -106,14 +116,15 @@ func (nb *neighbor) upSince(l *link) int64 {
 // follower moved to a link it dialed: promote, or a redial); the follower
 // sends on a link it pinned while that is up, else where the leader's
 // latest packet came from, while that link is up (not where its latest
-// answer came from: an idle link's probe reply would draw it there). Else
-// the up link answered last, which becomes active; else any link.
+// answer came from: an idle link's probe reply would draw it there), else
+// on its active link while that is up. Else the up link answered last,
+// which becomes active; else any link.
 func (nb *neighbor) pick() (*link, bool) {
 	nb.mu.Lock()
 	defer nb.mu.Unlock()
 	if !nb.follows {
 		if r, a := nb.lastRecv.Load(), nb.active; r != nil && r != a && !r.dialed && r.up() && (a == nil || r.created > a.created) {
-			nb.active = r
+			nb.setActiveLocked(r)
 		}
 		if a := nb.active; a != nil && a.up() {
 			return a, true
@@ -124,14 +135,17 @@ func (nb *neighbor) pick() (*link, bool) {
 			if nb.lastRecv.Load() == p {
 				nb.pinned = nil
 			}
-			nb.active = p
+			nb.setActiveLocked(p)
 			return p, true
 		}
 		nb.pinned = nil
 	}
 	if r := nb.lastRecv.Load(); r != nil && r.up() && nb.follows {
-		nb.active = r
+		nb.setActiveLocked(r)
 		return r, true
+	}
+	if a := nb.active; a != nil && a.up() {
+		return a, true
 	}
 	var best *link
 	var bestAnswer int64
@@ -141,7 +155,7 @@ func (nb *neighbor) pick() (*link, bool) {
 		}
 	}
 	if best != nil {
-		nb.active = best
+		nb.setActiveLocked(best)
 		return best, true
 	}
 	if nb.active != nil {
@@ -272,7 +286,7 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 	n.nmu.Lock()
 	l.nb = n.neighbors[id]
 	if l.nb == nil {
-		l.nb = &neighbor{id: id, follows: bytes.Compare(n.id[:], id[:]) > 0}
+		l.nb = &neighbor{node: n, id: id, follows: bytes.Compare(n.id[:], id[:]) > 0}
 		n.neighbors[id] = l.nb
 	}
 	l.nb.add(l)

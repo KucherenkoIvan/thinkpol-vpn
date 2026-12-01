@@ -72,9 +72,9 @@ type Options struct {
 	// before traffic moves to it (default 3 s).
 	PreferRetry Range
 	PreferProof time.Duration
-	// OnLinks, if set, is called each time a link comes up or closes, on
-	// the goroutine that saw it: it must neither block nor call into the
-	// node.
+	// OnLinks, if set, is called each time a link comes up or closes, or
+	// a neighbor's traffic moves to another link, on the goroutine that
+	// saw it: it must neither block nor call into the node.
 	OnLinks func()
 	// HopLimit is what this node's packets start with and the most a
 	// packet it relays may keep (default DefaultHopLimit).
@@ -204,10 +204,6 @@ type Endpoint struct {
 	Dialer    transport.Dialer
 	Address   string
 	Config    transport.DialConfig
-	// LinkMTU is the MTU of the network under the link as the map says
-	// it, 0 if it doesn't: the engine budgets the overlay with it, the
-	// path layer doesn't use it.
-	LinkMTU int
 }
 
 // Route sends packets for Destination through one of NextHops, adjacent
@@ -283,7 +279,8 @@ func (n *Node) now() int64 { return max(int64(n.opts.Now().Sub(n.start)), 0) + 1
 
 func (n *Node) wall(t int64) time.Time { return n.start.Add(time.Duration(t - 1)) }
 
-// linksChanged tells Options.OnLinks that a link came up or closed.
+// linksChanged tells Options.OnLinks that a link came up or closed, or
+// traffic moved to another.
 func (n *Node) linksChanged() {
 	if n.opts.OnLinks != nil {
 		n.opts.OnLinks()

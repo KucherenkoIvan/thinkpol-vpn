@@ -66,8 +66,9 @@ type EngineConfig struct {
 	// link. 0 leaves each link the map's, or its transport's default
 	// (LinkBudgets).
 	LinkMTU int
-	// MTURaiseHold is how long the links that are up must allow a larger
-	// overlay MTU before it is raised (default DefaultMTURaiseHold).
+	// MTURaiseHold is how long the links that carry traffic must allow a
+	// larger overlay MTU before it is raised (default
+	// DefaultMTURaiseHold).
 	MTURaiseHold time.Duration
 	// Path tunes the path layer; its Space is set from Space.
 	Path path.Options
@@ -149,7 +150,8 @@ type Engine struct {
 	// interfaceWatched is closed when the interface's watcher has stopped
 	// (nil without an Interface).
 	interfaceWatched chan struct{}
-	// linkEvents wakes followLinks when a link comes up or closes;
+	// linkEvents wakes followLinks when a link comes up or closes, traffic
+	// moves to another link, or an Apply ran;
 	// linksFollowed is closed once it has stopped.
 	linkEvents    chan struct{}
 	linksFollowed chan struct{}
@@ -164,8 +166,9 @@ type Engine struct {
 	inbound map[string]*transport.PeerTable
 	links   map[string][]transport.PeerLink // last applied, by transport
 
-	// section is the last section applied, which followLinks applies
-	// again at a new MTU; budgets are its links' (LinkBudgets).
+	// section is the last section an Apply applied whole (nil after one
+	// failed), which followLinks applies again at a new MTU; budgets are
+	// the links' of the section applied last (LinkBudgets).
 	section *netmap.Section
 	budgets LinkBudgets
 
@@ -328,17 +331,22 @@ func (e *Engine) Apply(ctx context.Context, s netmap.Section) error {
 	if e.closed {
 		return ErrEngineClosed
 	}
-	return e.applyTraced(ctx, s)
+	return e.applyLocked(ctx, s)
 }
 
-// applyTraced is Apply with the engine locked.
-func (e *Engine) applyTraced(ctx context.Context, s netmap.Section) error {
+// applyLocked is Apply with the engine locked. Only a section that applied
+// whole is kept for followLinks: re-applying an older one would bring back
+// what the failed one revoked, so after a failure the MTU waits for the
+// next Apply.
+func (e *Engine) applyLocked(ctx context.Context, s netmap.Section) error {
 	e.tracing = newApplyTrace(time.Now())
-	step, err := e.apply(ctx, s)
-	e.lastErr = ""
+	step, err := e.apply(ctx, s, 0)
+	e.lastErr, e.section = "", nil
 	if err != nil {
 		e.lastErr = step
 		e.debug("apply failed", "step", step, "err", err)
+	} else {
+		e.section = &s
 	}
 	tr := e.tracing.done(e.lastErr)
 	e.tracing, e.lastApply = nil, &tr
@@ -362,19 +370,19 @@ func (e *Engine) lastApplyLocked() (ApplyTrace, bool) {
 	return tr, true
 }
 
-func (e *Engine) apply(ctx context.Context, s netmap.Section) (Step, error) {
+// apply carries s at overlay MTU mtu; 0 for mapMTU's.
+func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, error) {
 	if s.Node.ID != e.cfg.ID {
 		err := fmt.Errorf("dataplane: section of node %s, not %s", s.Node.ID, e.cfg.ID)
 		e.tracing.mark(StepSection, err)
 		return StepSection, err
 	}
-	e.section = &s
 	e.kind, e.egress, e.spaceName, e.ownName = s.Node.Kind, s.Node.AllowEgress, s.SpaceName, s.Node.Name
 	e.peerNames = make(map[netmap.NodeID]string, len(s.Peers))
 	for _, p := range s.Peers {
 		e.peerNames[p.ID] = p.Name
 	}
-	pc, in, oc, ocErr := e.configsOf(s)
+	pc, in, oc, ocErr := e.configsOf(s, mtu)
 	e.links = in.Links
 	for name, table := range e.inbound {
 		table.Set(in.Links[name])
@@ -400,13 +408,21 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section) (Step, error) {
 }
 
 // configsOf is what s asks of the path layer, the listeners and the
-// overlay (its error: the section can't run here); what they skip is
-// recorded, and logged at debug level.
-func (e *Engine) configsOf(s netmap.Section) (PathConfig, InboundConfig, OverlayConfig, error) {
+// overlay at overlay MTU mtu (0: mapMTU's, and followLinks is woken to
+// raise it later if the links allow more), and the overlay's error (the
+// section can't run here); what they skip is recorded, and logged at debug
+// level.
+func (e *Engine) configsOf(s netmap.Section, mtu int) (PathConfig, InboundConfig, OverlayConfig, error) {
 	pc := PathConfigFrom(s, e.cfg.Registry)
-	in := InboundFrom(s, e.cfg.Registry, e.cfg.Space)
-	b := linkBudgetsOf(&pc, &in, e.cfg.Registry, e.cfg.LinkMTU)
-	mtu := e.overlayMTUOf(b)
+	in, b := AcceptedInbound(s, e.cfg.Registry, e.cfg.Space, e.cfg.LinkMTU)
+	b.budgetAndDropTooSmall(&pc, nil)
+	if mtu == 0 {
+		mtu = e.mapMTU(b)
+		select {
+		case e.linkEvents <- struct{}{}:
+		default:
+		}
+	}
 	e.budgets = b
 	oc, ocErr := OverlayConfigFrom(s, e.cfg.WireGuardKey.Public(), mtu)
 	details := slices.Concat(pc.Skipped, in.Skipped, oc.Skipped)

@@ -7,7 +7,9 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
@@ -70,5 +72,24 @@ func FailRouterTablesForTest(e *Engine, fail *atomic.Bool) {
 	}
 }
 
-// LinkBudgetsOf is linkBudgetsOf.
-var LinkBudgetsOf = linkBudgetsOf
+// LinkBudgetsOf budgets the links of pc and in as the engine does, on a
+// node whose own link MTU setting is nodeMTU, and drops the ones too small.
+func LinkBudgetsOf(pc *PathConfig, in *InboundConfig, reg *transport.Registry, nodeMTU int) LinkBudgets {
+	b := newLinkBudgets(reg, nodeMTU)
+	b.budgetAndDropTooSmall(pc, in)
+	return b
+}
+
+// OverlayMTU is the overlay MTU a node starts with, before any of its
+// links carries traffic.
+func OverlayMTU(pc *PathConfig, in *InboundConfig, reg *transport.Registry, nodeMTU int) int {
+	return LinkBudgetsOf(pc, in, reg, nodeMTU).Initial()
+}
+
+// Budget is LinkBudgets.budget.
+func (b LinkBudgets) Budget(name string, s transport.Shaping, fromMap int) (int, bool) {
+	return b.budget(name, s, fromMap)
+}
+
+// UpMTU is LinkBudgets.upMTU.
+func (b LinkBudgets) UpMTU(nbs []path.NeighborStatus) (int, bool) { return b.upMTU(nbs) }
