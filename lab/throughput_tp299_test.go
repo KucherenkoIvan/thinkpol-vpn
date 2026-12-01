@@ -44,6 +44,7 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 			}
 		}
 	}
+	tcpSampleRelay = server
 	space := newM0SpaceOn(t, router, server, lab.NetRelay)
 	space.spec = "/src/lab/maps/reality.yaml"
 	space.env = append(space.env, "CAMOUFLAGE_IPV4="+camouflage[0].Addr().String())
@@ -121,7 +122,7 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 				cpu := float64(cpuTicks(devA)-before) / 100 / time.Since(start).Seconds()
 				cells = append(cells, fmt.Sprintf("%s=%s cpu_a=%.0f%%", name, res, 100*cpu))
 			}
-			measure("tcp1_ab", func() string { return tcpRun(t, devA, devB, b4, 1, false) })
+			measure("tcp1_ab", func() string { return tcpRun(t, devA, devB, b4, 1, true) })
 			measure("tcp1_ba", func() string { return tcpRun(t, devB, devA, a4, 1, false) })
 			measure("udp20e6_ab", func() string { return udpRun(t, devA, devB, b4, "20e6") })
 			measure("udp20e6_ba", func() string { return udpRun(t, devB, devA, a4, "20e6") })
@@ -210,7 +211,11 @@ func udpRun(t *testing.T, from, to *lab.Node, addr netip.Addr, rate string) stri
 	return result(recv.Output())
 }
 
+// tcpSampleRelay, when set, is also sampled (its outer TCP) by tcpRun.
+var tcpSampleRelay *lab.Node
+
 func tcpRun(t *testing.T, from, to *lab.Node, addr netip.Addr, streams int, sample bool) string {
+	relay := tcpSampleRelay
 	t.Helper()
 	p := fmt.Sprint(streams)
 	recv := to.Start(t, "labperf", "recv", "-proto", "tcp", "-addr", addr.String()+":9201", "-P", p)
@@ -221,7 +226,12 @@ func tcpRun(t *testing.T, from, to *lab.Node, addr netip.Addr, streams int, samp
 			time.Sleep(3 * time.Second)
 			loaded := pingAvg(t, from, addr)
 			res, _ := execResult(from, 10*time.Second, "ss", "-tinm", "( sport = :443 or dport = :443 )")
-			ssc <- "overlay ping under load: " + loaded + "\n" + res.Stdout
+			out := "overlay ping under load: " + loaded + "\n" + res.Stdout
+			if relay != nil {
+				rr, _ := execResult(relay, 10*time.Second, "ss", "-tinm", "( sport = :443 or dport = :443 )")
+				out += "relay:\n" + rr.Stdout
+			}
+			ssc <- out
 		}()
 	}
 	snd, err := execResult(from, 90*time.Second, "labperf", "send", "-proto", "tcp", "-addr", addr.String()+":9201", "-P", p, "-t", "10s")
