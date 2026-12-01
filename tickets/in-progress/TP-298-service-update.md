@@ -73,3 +73,4 @@ An operator who set up a small mesh (a Mac, a Linux host, a relay) updates each 
 - 2026-12-01 checks: Mac `make lint` 0, `GOOS=linux go vet ./...` 0, `go test` of service, localapi, cmd/thinkpol 0; Linux `make test` 0 (the first run failed once in internal/dataplane/path TestMidChainRelayFailsOverOnItsOwnLinks under load, untouched here, passed -count=3 alone and on the rerun); lab `make lab-gotest PKG=./lab RUN=^TestServiceUnderSystemd$` 0, `make lab-gotest PKG=./cmd/thinkpol RUN=^TestEveryCommandExitsBySysexits$` 0
 - 2026-12-01 not verified here: launchd for real (faked launchctl only) and a real update on a Mac and a Linux host: the device box
 - 2026-12-01 in-progress → review — every box but the device one checked; the device box waits on the owner's next mesh update (needs_human: macos)
+- 2026-12-01 review → in-progress — round-1 fixes (B1–B2, S1–S8, N1–N3), owner: agent-tp298, branch: tp-298-service-update
