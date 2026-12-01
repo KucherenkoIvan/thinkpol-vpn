@@ -2,5 +2,6 @@
 
 package lab_test
 
-// capBits needs Linux's capability numbers; the lab runs on Linux.
-func capBits(...string) uint64 { panic("capBits: Linux only") }
+// capBits needs Linux's capability numbers; the lab runs its tests on
+// Linux only, so here it has no set to give.
+func capBits(...string) uint64 { return 0 }
