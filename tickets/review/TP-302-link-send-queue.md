@@ -98,15 +98,15 @@ TP-300 (udp MTU) changes path/link.go too. Whichever merges second keeps this ti
 
 ## Review findings
 Round 1 (dc39f121): four reviews, merge after fixes.
-- [ ] S1 the legacy queue is an explicit option (path.Options.LegacyQueue) set by the composition root, not read from the environment in the library; it never overrides QueueLen; bad values refused
-- [ ] S2 the lane renamed wgControl (WGControlQueueFull, path.wg_control_queue_full): it carries keepalives too
-- [ ] S3 per-link CoDel and lane drops on LinkStatus and the local API's Link; QueueFull's comment corrected
-- [ ] S4 overlay.md and doc.go say the handshake and delay benefit needs a small outer unsent buffer; the goodput cost at 5 Mbit/s; one run per cell; acceptance reworded
-- [ ] S5 the capped lab cell renamed and documented as a check of the queue alone; an asserting cell on default buffers at 2 Mbit/s the change meets and master fails; iperf3's start polled
-- [ ] S6 the 100 Mbit/s cells re-run 3 times per policy
-- [ ] S7 dequeue without dead branches; no off flag in CoDel; the type named codel; one queue construction for addLink and the tests
-- [ ] S8 CoDel's re-entry branch tested
-- [ ] N1–N4 nits
+- [x] S1 the legacy queue is an explicit option (path.Options.LegacyQueue) set by the composition root, not read from the environment in the library; it never overrides QueueLen; bad values refused
+- [x] S2 the lane renamed wgControl (WGControlQueueFull, path.wg_control_queue_full): it carries keepalives too
+- [x] S3 per-link CoDel and lane drops on LinkStatus and the local API's Link; QueueFull's comment corrected
+- [x] S4 overlay.md and doc.go say the handshake and delay benefit needs a small outer unsent buffer; the goodput cost at 5 Mbit/s; one run per cell; acceptance reworded
+- [x] S5 the capped lab cell renamed and documented as a check of the queue alone; an asserting cell on default buffers at 2 Mbit/s the change meets and master fails; iperf3's start polled
+- [x] S6 the 100 Mbit/s cells re-run 3 times per policy
+- [x] S7 dequeue without dead branches; no off flag in CoDel; the type named codel; one queue construction for addLink and the tests
+- [x] S8 CoDel's re-entry branch tested
+- [x] N1–N4 nits
 
 ## Log
 - 2026-12-01 created in backlog
@@ -119,3 +119,8 @@ Round 1 (dc39f121): four reviews, merge after fixes.
 - 2026-12-02 not verified: real WireGuard timers (the lab runs them ÷10, where the outer TCP's unsent buffer alone blocks handshakes at 2–5 Mbit/s); a real device; the udp transport (reality only)
 - 2026-12-02 in-progress → review
 - 2026-12-02 review → in-progress — round-1 fixes (Review findings)
+- 2026-12-02 round 1 (a65114ed, 4dbd9894, 4a5a5a15): S1 path.Options.LegacyQueue set by cmd/thinkpol (up, worker) through agent.WorkerHost.PathLegacyQueue from THINKPOL_LAB_PATH_LEGACY_QUEUE in a lab node only, out of range refused there, with QueueLen or negative refused by path, doc.go "Send queue"; S2 the WireGuard control lane, path.wg_control_queue_full; S3 LinkStatus and the local API's Link carry queue_full, wg_control_queue_full (13), queue_expired (14), QueueFull's comment corrected, buf breaking against master passes; S4 doc.go and overlay.md: the benefit needs a small outer unsent buffer, the default-buffer numbers, the 5 Mbit/s goodput cost, one run per cell where so; acceptance box reworded; S5 TestSendQueueBelowCappedOuterBuffer (the capped cell), TestSendQueueUnderSaturation (default buffers, median ≤ 1.2 s and ≤ 400 retransmits), TestSendQueueSweep, iperf3 waited for with waitListeners; S6 the 100 Mbit/s cells re-run 3 times per policy: no difference (Notes); S7 codel.go: codel, no off flag, dequeue returns the packet (a drop always leaves one), lanes/newLanes shared by addLink and the tests; S8 TestCoDelReentersAtItsLastRate; N1 one enqueue for every lane, wgControlFrame and keepalive in frame.go (writePacket uses keepalive), queuedFrame, the firstAbove-only call commented; N2 tests renamed (TestLegacyQueueIsOneTailDropQueue), slices.Equal, tables, the step goroutine gone (next can't block with a packet queued), CoDel's units commented; N3 next's doc, the Jitter/BatchWindow line (admit, doc.go)
+- 2026-12-02 lab runs (a65114ed): TestSendQueueUnderSaturation 3 runs with this change, pass, and 3 with THINKPOL_LAB_TP302_POLICY=taildrop, each failing the 1 s bound it then had (exit 2, as intended); TestSendQueueSweep at 100 Mbit/s, taildrop and default, 3 runs (numbers in Notes)
+- 2026-12-02 mutations, round 1 (each applied, the tests run, then restored; all killed): the WireGuard control lane removed, CoDel kept (TestWGControlGoesAheadOfAFullQueue, …LaneIsCappedAndCountedApart, …FloodStarvesNeither, TestLinkStatusCountsItsDrops: unit tests catch it; the lab cells don't isolate it); keepalives not in the lane (…GoesAheadOfAFullQueue); no burst limit (…FloodStarvesNeither, …GoesAheadOfAFullQueue); lane drops counted as queue_full (…LaneIsCappedAndCountedApart, TestLinkStatusCountsItsDrops); expired drops not counted (every CoDel test, TestLinkStatusCountsItsDrops); the last packet droppable (TestCoDelKeepsTheLastPacket and others hang: pop blocks on an empty queue; killed by the test timeout); drops not ended under the target (TestCoDelStopsUnderTheTarget, …ReentersAtItsLastRate); control law without the square root (TestCoDelDropsAStandingQueue); re-entry with count always restarting (delta > 1 → > 100: …ReentersAtItsLastRate/soon); re-entry without the 16-interval limit (…/late); legacy queue still using the lane, still running CoDel, at QueueLen's length (TestLegacyQueueIsOneTailDropQueue each); the legacy option overriding QueueLen, i.e. both accepted (TestLegacyQueueOptionsRefused), and negative accepted (same); per-link counters not surfaced in path (TestLinkStatusCountsItsDrops) and in the local API (TestLinkDropsReachTheStatus); the lab knob read outside a lab node, bad values ignored (TestLabPathLegacyQueue each); the env var read in the library again, os.Getenv of THINKPOL_LAB_PATH_LEGACY_QUEUE in withDefaults (lab.TestNodelessPackagesNeedNoNode). Lab: the uncapped product cell against the legacy queue fails, 3 of 3 (above)
+- 2026-12-02 checks on 4a5a5a15 (this commit adds only the ticket): Mac (cpu-slot) go test ./internal/dataplane/path/... ./internal/agent/localapi/... ./cmd/thinkpol/ 0, GOOS=linux go vet ./... 0, make proto-check 0, make lint 0; lab runner make test 0
+- 2026-12-02 in-progress → review
