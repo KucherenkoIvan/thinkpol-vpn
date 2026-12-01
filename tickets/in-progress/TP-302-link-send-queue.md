@@ -89,6 +89,18 @@ The default run (no sweep): 2 Mbit/s, the outer buffer capped at 64 KB (without 
 ### Follow-up, not filed
 - The outer TCP's unsent buffer is the larger part of the delay under load at 2–20 Mbit/s (0.4–0.8 s, up to 1.2 MB). TCP_NOTSENT_LOWAT, on hold, is the change that reaches it; the 64 KB send-buffer cells above preview its effect (median 135–150 ms with this change).
 
+## Review findings
+Round 1 (dc39f121): four reviews, merge after fixes.
+- [ ] S1 the legacy queue is an explicit option (path.Options.LegacyQueue) set by the composition root, not read from the environment in the library; it never overrides QueueLen; bad values refused
+- [ ] S2 the lane renamed wgControl (WGControlQueueFull, path.wg_control_queue_full): it carries keepalives too
+- [ ] S3 per-link CoDel and lane drops on LinkStatus and the local API's Link; QueueFull's comment corrected
+- [ ] S4 overlay.md and doc.go say the handshake and delay benefit needs a small outer unsent buffer; the goodput cost at 5 Mbit/s; one run per cell; acceptance reworded
+- [ ] S5 the capped lab cell renamed and documented as a check of the queue alone; an asserting cell on default buffers at 2 Mbit/s the change meets and master fails; iperf3's start polled
+- [ ] S6 the 100 Mbit/s cells re-run 3 times per policy
+- [ ] S7 dequeue without dead branches; no off flag in CoDel; the type named codel; one queue construction for addLink and the tests
+- [ ] S8 CoDel's re-entry branch tested
+- [ ] N1–N4 nits
+
 ## Log
 - 2026-12-01 created in backlog
 - 2026-12-01 backlog → in-progress — owner: agent-tp302, branch: tp-302-send-queue
@@ -99,3 +111,4 @@ The default run (no sweep): 2 Mbit/s, the outer buffer capped at 64 KB (without 
 - 2026-12-02 checks on 6c00804a: Mac (cpu-slot) go test ./internal/dataplane/path/... ./internal/agent/localapi/... 0, GOOS=linux go vet ./... 0, make lint 0; lab runner make test 0; lab-gotest TestSendQueueUnderSaturation pass (62 s), and with THINKPOL_LAB_TP302_POLICY=taildrop fails both assertions (exit 2, as intended)
 - 2026-12-02 not verified: real WireGuard timers (the lab runs them ÷10, where the outer TCP's unsent buffer alone blocks handshakes at 2–5 Mbit/s); a real device; the udp transport (reality only)
 - 2026-12-02 in-progress → review
+- 2026-12-02 review → in-progress — round-1 fixes (Review findings)
