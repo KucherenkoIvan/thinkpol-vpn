@@ -56,3 +56,4 @@ Measured on 2026-12-01 on a real mesh, a device on a home network and a relay on
 - 2026-12-02 mutation survived: hand-back promote skipped on a kept try (redial.go): the in-memory transport closes the retiring candidate within a millisecond, before the test's 2 ms poll sees the active link; on reality it saves the leader's packets of one round trip, so it stays
 - 2026-12-02 not verified: macOS counters on a real lossy path (unit test on loopback only; whether tcpi_txbytes includes retransmits is assumed), a device run; Windows reads none (SIO_TCP_INFO not wired)
 - 2026-12-02 in-progress → review
+- 2026-12-02 review → in-progress — fix round 1 (B1–B3, S1–S7, N1–N2)
