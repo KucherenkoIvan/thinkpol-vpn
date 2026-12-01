@@ -23,7 +23,7 @@ type prof1202Variant struct {
 	spec    string // the map
 	knobs   string // /tmp/prof1202.knobs on every node
 	linkMTU int
-	cpus    string // the relay's docker --cpus; "0" lifts it
+	cpus    string // the relay's docker --cpus; "6" is every core of the lab machine
 }
 
 var prof1202Variants = map[string]prof1202Variant{
@@ -32,10 +32,10 @@ var prof1202Variants = map[string]prof1202Variant{
 	"q64":      {name: "q64", spec: "/src/lab/maps/reality.yaml", knobs: "queuelen=64", cpus: "2"},
 	"coalesce": {name: "coalesce", spec: "/src/lab/maps/reality.yaml", knobs: "coalesce=16384", cpus: "2"},
 	"mtu":      {name: "mtu", spec: "/src/lab/maps/reality.yaml", linkMTU: 9000, cpus: "2"},
-	"cpus":     {name: "cpus", spec: "/src/lab/maps/reality.yaml", cpus: "0"},
+	"cpus":     {name: "cpus", spec: "/src/lab/maps/reality.yaml", cpus: "6"},
 	"cpus1":    {name: "cpus1", spec: "/src/lab/maps/reality.yaml", cpus: "1"},
 	"udpmtu":   {name: "udpmtu", spec: "/src/lab/maps/m0.yaml", linkMTU: 9000, cpus: "2"},
-	"best":     {name: "best", spec: "/src/lab/maps/reality.yaml", knobs: "coalesce=16384", cpus: "0"},
+	"best":     {name: "best", spec: "/src/lab/maps/reality.yaml", knobs: "coalesce=16384", cpus: "6"},
 }
 
 // TestTunnelOverhead1202 (research, never merged) measures device-a →
