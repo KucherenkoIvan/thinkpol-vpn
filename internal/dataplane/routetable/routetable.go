@@ -291,12 +291,22 @@ func PolicyRouting(w Want, s netcfg.Survey) netcfg.Config {
 //	rule 5299: lookup 0x7470
 //	table 0x7470: <node address>/32 dev <TUN>   (/128: only while the TUN carries IPv6)
 //	              unreachable <node address>/32 metric 2048
+//	table main:   the same two routes per node address
 //
 // A lookup that finds no node address in the table goes on to the rules
 // after it and main, so everything else follows the OS's routing and
 // whatever other software put ahead of it: another VPN's subnet inside
 // the space's network too. A node address meets the TUN or, while the TUN
-// is down or gone, its unreachable route: never main's.
+// is down or gone, its unreachable route: never main's other routes.
+//
+// The copies in main are for another VPN's rules ahead of 5299 that look
+// main up first and then their own table with a default in it (NetBird's
+// `lookup main suppress_prefixlength 0` and `not fwmark … lookup <its
+// table>`, wg-quick's pair): main's host routes answer for the node
+// addresses before that default does. A node address main holds a route
+// of no owner's for (s.Held) gets no copy: the kernel refuses a second
+// route with its destination and metric, and that route answers there
+// anyway.
 func nodeRouting(w Want, s netcfg.Survey) netcfg.Config {
 	var cfg netcfg.Config
 	for _, f := range []netcfg.Family{netcfg.IPv4, netcfg.IPv6} {
@@ -305,10 +315,16 @@ func nodeRouting(w Want, s netcfg.Survey) netcfg.Config {
 	up := TUNUp(w, s)
 	for _, a := range bypass(w.Nodes) {
 		p := netip.PrefixFrom(a, a.BitLen())
-		if up && (a.Is4() || w.IPv6) {
-			cfg.Routes = append(cfg.Routes, netcfg.Route{Dst: p, Interface: w.TUN, Table: Table})
+		tables := []int{Table, 0}
+		if slices.Contains(s.Held, p) {
+			tables = tables[:1]
 		}
-		cfg.Routes = append(cfg.Routes, netcfg.Route{Dst: p, Type: netcfg.RouteUnreachable, Metric: unreachableMetric, Table: Table})
+		for _, t := range tables {
+			if up && (a.Is4() || w.IPv6) {
+				cfg.Routes = append(cfg.Routes, netcfg.Route{Dst: p, Interface: w.TUN, Table: t})
+			}
+			cfg.Routes = append(cfg.Routes, netcfg.Route{Dst: p, Type: netcfg.RouteUnreachable, Metric: unreachableMetric, Table: t})
+		}
 	}
 	return cfg
 }

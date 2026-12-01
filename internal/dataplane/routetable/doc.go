@@ -104,11 +104,17 @@
 //     [Table], which holds a route into the TUN per node address (IPv6
 //     only while the TUN carries it) with an unreachable route behind
 //     each. A lookup that finds no node address goes on to the rules
-//     after it and main; no rule 5298, 5300 or 5301. A dead TUN, a crash
-//     included, leaves the unreachable routes: the node addresses are
-//     dropped, never sent to main. [Layout.Ahead] counts the foreign rules
-//     ahead of rule 5299: another VPN's rules there (wg-quick's, for
-//     one) take the node addresses before the tunnel does.
+//     after it and main; no rule 5298, 5300 or 5301. Main holds the same
+//     two routes per node address, for another VPN's rules ahead of 5299
+//     that look main up before their own table's default (NetBird's
+//     `lookup main suppress_prefixlength 0`, wg-quick's): main's host
+//     routes answer first. A node address main already holds a foreign
+//     host route for ([netcfg.Survey.Held]) gets no copy there. A dead
+//     TUN, a crash included, leaves the unreachable routes in both: the
+//     node addresses are dropped, never sent to main's other routes.
+//     [Layout.Ahead] counts the foreign rules ahead of rule 5299: a rule
+//     there that looks up another table first still takes the node
+//     addresses before the tunnel does.
 //   - macOS ([nodeRoutes]): a host route per node address into the utun,
 //     or a reject route while the utun is down or doesn't carry the
 //     family. A host route outranks every foreign route containing the

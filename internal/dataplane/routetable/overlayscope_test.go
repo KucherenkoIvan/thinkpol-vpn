@@ -161,9 +161,10 @@ func TestOverlayScopeOnMacOSRejectsTheNodesWhileTheTUNIsDown(t *testing.T) {
 }
 
 // Overlay scope on Linux: one lookup of the tunnel's table, which holds
-// the node addresses alone, each with its unreachable route behind. No
-// other rule: everything else, the other VPN's subnet around the nodes
-// included, goes on to main.
+// the node addresses alone, each with its unreachable route behind, and
+// the same two routes per node address in main. No other rule:
+// everything else, the other VPN's subnet around the nodes included,
+// goes on to main.
 func TestOverlayScopeOnLinuxLooksUpTheNodeAddressesAlone(t *testing.T) {
 	w := overlayScope(t, "thinkpol0")
 	s := up("192.168.1.0/24", "fe80::/64")
@@ -173,8 +174,11 @@ func TestOverlayScopeOnLinuxLooksUpTheNodeAddressesAlone(t *testing.T) {
 	}
 	wantRoutes := []string{
 		"100.64.5.9/32 dev thinkpol0 table 29808", "unreachable 100.64.5.9/32 metric 2048 table 29808",
+		"100.64.5.9/32 dev thinkpol0", "unreachable 100.64.5.9/32 metric 2048",
 		"100.64.5.10/32 dev thinkpol0 table 29808", "unreachable 100.64.5.10/32 metric 2048 table 29808",
+		"100.64.5.10/32 dev thinkpol0", "unreachable 100.64.5.10/32 metric 2048",
 		"fd12:3456:789a::9/128 dev thinkpol0 table 29808", "unreachable fd12:3456:789a::9/128 metric 2048 table 29808",
+		"fd12:3456:789a::9/128 dev thinkpol0", "unreachable fd12:3456:789a::9/128 metric 2048",
 	}
 	if got := routeStrings(cfg); !slices.Equal(got, wantRoutes) {
 		t.Errorf("routes:\n got %q\nwant %q", got, wantRoutes)
@@ -188,21 +192,90 @@ func TestOverlayScopeOnLinuxLooksUpTheNodeAddressesAlone(t *testing.T) {
 			t.Errorf("LayoutOf: %q", got)
 		}
 	}
-	// A dead TUN leaves every node address its unreachable route, one a
-	// foreign route in main holds exactly too; without IPv6 in the TUN,
-	// the IPv6 ones.
+	// A dead TUN leaves every node address its unreachable routes. A
+	// node address a foreign route in main holds exactly gets none there
+	// (the kernel would refuse it), only the tunnel table's; without IPv6
+	// in the TUN, the IPv6 ones.
 	down := tunDown(s, "thinkpol0")
-	down.Routes = []netcfg.Route{{Dst: pfx("100.64.5.10/32"), Gateway: netip.MustParseAddr("192.168.1.1"), Interface: "eth0"}}
 	down.Held = []netip.Prefix{pfx("100.64.5.10/32")}
-	want := []string{"unreachable 100.64.5.9/32 metric 2048 table 29808", "unreachable 100.64.5.10/32 metric 2048 table 29808",
-		"unreachable fd12:3456:789a::9/128 metric 2048 table 29808"}
+	want := []string{
+		"unreachable 100.64.5.9/32 metric 2048 table 29808", "unreachable 100.64.5.9/32 metric 2048",
+		"unreachable 100.64.5.10/32 metric 2048 table 29808",
+		"unreachable fd12:3456:789a::9/128 metric 2048 table 29808", "unreachable fd12:3456:789a::9/128 metric 2048",
+	}
 	if got := routeStrings(routetable.NodeRouting(w, down)); !slices.Equal(got, want) {
 		t.Errorf("TUN down: %q, want %q", got, want)
 	}
 	w.IPv6 = false
-	if got := routeStrings(routetable.NodeRouting(w, s)); slices.Contains(got, "fd12:3456:789a::9/128 dev thinkpol0 table 29808") ||
-		!slices.Contains(got, "unreachable fd12:3456:789a::9/128 metric 2048 table 29808") {
-		t.Errorf("IPv6 off: %q", got)
+	got := routeStrings(routetable.NodeRouting(w, s))
+	for _, r := range []string{"fd12:3456:789a::9/128 dev thinkpol0 table 29808", "fd12:3456:789a::9/128 dev thinkpol0"} {
+		if slices.Contains(got, r) {
+			t.Errorf("IPv6 off: %q has %s", got, r)
+		}
+	}
+	for _, r := range []string{"unreachable fd12:3456:789a::9/128 metric 2048 table 29808", "unreachable fd12:3456:789a::9/128 metric 2048"} {
+		if !slices.Contains(got, r) {
+			t.Errorf("IPv6 off: %q lacks %s", got, r)
+		}
+	}
+}
+
+// mainFirst is where a looks up under another VPN's rules ahead of 5299,
+// NetBird's: `lookup main suppress_prefixlength 0`, then its own table,
+// whose default goes into its TUN (othervpn0). main holds that VPN's /16
+// around the node addresses and cfg's routes in main; the most specific
+// route there, the lowest metric among equals, answers unless it is a
+// default.
+func mainFirst(cfg netcfg.Config, a netip.Addr) string {
+	best, bits, metric := "", 0, 0
+	consider := func(dst netip.Prefix, to string, m int) {
+		if !dst.Contains(a) || dst.Bits() == 0 {
+			return
+		}
+		if dst.Bits() > bits || dst.Bits() == bits && m < metric {
+			best, bits, metric = to, dst.Bits(), m
+		}
+	}
+	consider(pfx("100.64.0.0/16"), "othervpn0", 0)
+	for _, r := range cfg.Routes {
+		if r.Table != 0 {
+			continue
+		}
+		to := r.Interface
+		if r.Type == netcfg.RouteUnreachable {
+			to = "unreachable"
+		}
+		consider(r.Dst, to, r.Metric)
+	}
+	if best == "" {
+		return "othervpn0" // its table's default
+	}
+	return best
+}
+
+// Beside another VPN whose rules look main up before 5299 and then its
+// own table with a default in it (NetBird with an exit node), the node
+// addresses still go into the TUN, or are dropped while it is down; its
+// subnet around them and everything else stay its own.
+func TestOverlayScopeOnLinuxAnswersAheadOfAnotherVPNsRules(t *testing.T) {
+	w := overlayScope(t, "thinkpol0")
+	s := up("192.168.1.0/24")
+	s.ForeignRules = []int{105, 110}
+	for name, c := range map[string]struct {
+		s    netcfg.Survey
+		node string
+	}{"up": {s, "thinkpol0"}, "down": {tunDown(s, "thinkpol0"), "unreachable"}} {
+		cfg := routetable.NodeRouting(w, c.s)
+		for _, a := range nodeAddrs {
+			if got := mainFirst(cfg, a); got != c.node {
+				t.Errorf("TUN %s: %s goes to %s, want %s", name, a, got, c.node)
+			}
+		}
+		for _, a := range []string{"100.64.0.9", "100.64.200.1", "100.80.0.1", "192.0.2.1", "2001:db8::1"} {
+			if got := mainFirst(cfg, netip.MustParseAddr(a)); got != "othervpn0" {
+				t.Errorf("TUN %s: %s goes to %s, want othervpn0", name, a, got)
+			}
+		}
 	}
 }
 
