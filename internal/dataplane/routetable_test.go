@@ -347,4 +347,14 @@ func TestRouteTableGetsTheMapsNodes(t *testing.T) {
 	if got, want := last(), []netip.Addr{s.v4, s.v6}; !slices.Equal(got, want) {
 		t.Errorf("after device-b left: nodes %v, want %v", got, want)
 	}
+	// A peer that claims device-a's own address (skipped by the overlay)
+	// gets no route for it.
+	claimant := all[1]
+	claimant.ID, claimant.WireGuardKey = netmap.NodeID{0, 0, 0, 0, 0, 0, 0, 9}, netmap.GenerateWireGuardKey().Public()
+	claimant.Addresses = []netip.Addr{a.v4}
+	a.section.Peers = append(all[:1:1], claimant)
+	a.apply(t)
+	if got, want := last(), []netip.Addr{s.v4, s.v6}; !slices.Equal(got, want) {
+		t.Errorf("a peer claiming device-a's address: nodes %v, want %v", got, want)
+	}
 }
