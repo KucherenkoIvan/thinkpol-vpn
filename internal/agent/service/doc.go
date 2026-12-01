@@ -91,8 +91,10 @@
 // It refuses, changing nothing, without an installed service (the
 // definition and [BinaryPath], a regular file only root can change, in a
 // trusted directory) and while another update or rollback runs: the
-// journal (journalPath, root's 0600) is flock'ed for the whole run and is
-// also the record of the run in flight. It copies the new binary, read
+// journal (journalPath, root's 0600) is flock'ed for the whole run, and
+// by every binary the run starts, which inherits it, for as long as that
+// one runs (an install killed with nothing else outlives the update); it
+// is also the record of the run in flight. It copies the new binary, read
 // only if it is a regular file, beside the installed one (stagedPattern,
 // a name of its own, root's 0700) so that what it checks is what it
 // installs, and refuses one whose `version` doesn't run (within
@@ -117,10 +119,11 @@
 // every worker that was ready ready, the new version (an agent too old to
 // report one is taken for any), and no crash since the install. An agent
 // that didn't answer before is waited on only until it answers. Once it
-// holds, the aside copy goes and the record is cleared. If not (or the
-// first SIGINT or SIGTERM ends the wait), the replaced binary's own
-// `service install` runs from PreviousPath, under a context that isn't
-// cancelled, with the same wait; once the installed binary is the
+// holds, the record is marked held, the aside copy goes and the record is
+// cleared; a failure there is a warning, not the update's: it held. If
+// not (or the first SIGINT or SIGTERM ends the wait), the replaced
+// binary's own `service install` runs from PreviousPath, under a context
+// that isn't cancelled, with the same wait; once the installed binary is the
 // replaced one again, the aside copy goes back as PreviousPath and the
 // record is cleared. A new binary whose install refused before it
 // replaced the installed one is only waited on. Until the replaced binary
@@ -128,10 +131,11 @@
 // [ErrNotBack] names it.
 //
 // The next update or rollback settles a run that was killed outright,
-// under the lock, by its record and the disk (Updater.recoverFrom): with
-// the installed binary still (or again) the replaced one, PreviousPath is
-// put back as it was; with the killed run's binary installed, an update
-// refuses, naming both, and a rollback puts the replaced one back.
+// under the lock, by its record and the disk (Updater.recoverFrom): one
+// that held is cleared; with the installed binary still (or again) the
+// replaced one, PreviousPath is put back as it was; with the killed run's
+// binary installed, an update refuses, naming both, and a rollback puts
+// the replaced one back.
 //
 // `-rollback` is the same with PreviousPath as the new binary (installed
 // from asidePath once the installed one is linked in its place), the

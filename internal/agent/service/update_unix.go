@@ -13,7 +13,11 @@ import (
 // path, failing with ErrUpdateRunning while another update holds it. The
 // lock is the open file's: it goes with the process, however it ends.
 func openJournal(path string) (*journal, error) {
+	unsafe := fmt.Errorf("%s isn't a file only root can read and change: move it away", journalPath)
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, unsafe // a symlink
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -23,7 +27,7 @@ func openJournal(path string) (*journal, error) {
 		return fail(err)
 	}
 	if !ownedSafely(fi) || fi.Mode().Perm()&0o077 != 0 {
-		return fail(fmt.Errorf("%s isn't a file only root can read and change: move it away", journalPath))
+		return fail(unsafe)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {

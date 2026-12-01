@@ -82,8 +82,10 @@ type Updater struct {
 	Installer Installer
 	// RunBinary runs a thinkpol binary (by its full path) with args, as
 	// root, and returns what it printed; a non-zero exit is an error that
-	// carries it.
-	RunBinary func(ctx context.Context, path string, args ...string) (string, error)
+	// carries it. lock is the update's locked journal, which the child
+	// inherits: another update stays out until the child ends, even if
+	// this one is killed first.
+	RunBinary func(ctx context.Context, lock *os.File, path string, args ...string) (string, error)
 	// ReadAgent reads the running agent's state through the local API.
 	ReadAgent func(ctx context.Context) (AgentState, error)
 	// Platform is this host's GOOS/GOARCH, as `thinkpol version` prints
@@ -96,6 +98,8 @@ type Updater struct {
 	// step, when set (tests), is called after each step that changes the
 	// disk, with its name: a test stops the update there as a crash would.
 	step func(name string)
+	// lock is the run's journal file once begin has locked it.
+	lock *os.File
 }
 
 type op string
@@ -136,7 +140,7 @@ func (v binaryVersion) String() string {
 func (u Updater) versionOf(ctx context.Context, path string) binaryVersion {
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
-	out, err := u.RunBinary(ctx, u.path(path), "version")
+	out, err := u.RunBinary(ctx, u.lock, u.path(path), "version")
 	if err != nil {
 		return binaryVersion{err: err}
 	}
@@ -162,6 +166,7 @@ func (u Updater) Update(ctx context.Context, candidate string, force bool) error
 		return err
 	}
 	defer j.close()
+	u.lock = j.f
 	staged, err := u.stage(candidate)
 	if err != nil {
 		return fmt.Errorf("copying the new binary beside the installed one: %w", err)
@@ -199,6 +204,7 @@ func (u Updater) Rollback(ctx context.Context) error {
 		return err
 	}
 	defer j.close()
+	u.lock = j.f
 	fi, err := os.Lstat(u.path(PreviousPath))
 	if errors.Is(err, os.ErrNotExist) {
 		return errNoPrevious
@@ -288,15 +294,28 @@ func (u Updater) replace(ctx context.Context, j *journal, o op, installed, next 
 	if failed != nil {
 		return u.putBack(ctx, j, o, before, berr, installed, next, failed)
 	}
-	if err := u.removeAndSync(asidePath); err != nil {
-		return fmt.Errorf("the %s holds, but %w", o, err)
-	}
-	u.stepped("held")
-	if err := j.write(entry{}); err != nil {
-		return fmt.Errorf("the %s holds, but clearing its record %s failed: %w", o, journalPath, err)
-	}
+	u.drop(j, o, hadPrevious)
 	u.say("%s done: the agent runs %s, back as it was; %s is the replaced binary (thinkpol service update -rollback)", o, next.version, PreviousPath)
 	return nil
+}
+
+// drop ends a run that held: the record marked held (the next run then
+// clears it rather than take it for one that never saw its agent back),
+// the aside copy removed, the record cleared. What fails here is told, not
+// returned: the update holds all the same, and the next run finishes it.
+func (u Updater) drop(j *journal, o op, hadPrevious bool) {
+	if err := j.write(entry{op: o, hadPrevious: hadPrevious, held: true}); err != nil {
+		u.say("warning: the %s holds, but recording so in %s failed: %v", o, journalPath, err)
+	}
+	u.stepped("held")
+	if err := u.removeAndSync(asidePath); err != nil {
+		u.say("warning: the %s holds, but %v: %s and the record in %s stay (the next update or rollback removes them)", o, err, asidePath, journalPath)
+		return
+	}
+	u.stepped("dropped")
+	if err := j.write(entry{}); err != nil {
+		u.say("warning: the %s holds, but clearing its record in %s failed: %v (the next update or rollback clears it)", o, journalPath, err)
+	}
 }
 
 // keepReplaced records the run, then moves PreviousPath aside and links
@@ -418,8 +437,10 @@ func (u Updater) restorePrevious(j *journal) error {
 // recoverFrom settles what an update or rollback that didn't finish (the
 // process killed, the power gone) left, by its record and the disk:
 //
-//   - nothing moved yet, or it had held (the aside copy gone): its record
-//     is cleared;
+//   - it had held (its record says so): the aside copy is removed and the
+//     record cleared;
+//   - nothing moved yet, or it had put the older previous back (the aside
+//     copy gone): its record is cleared;
 //   - the installed binary is still the one it replaced (or is it again):
 //     PreviousPath is put back as it was;
 //   - it installed its binary but never saw the agent back: an update
@@ -439,6 +460,12 @@ func (u Updater) recoverFrom(j *journal, o op) error {
 	}
 	if e.op == "" {
 		return nil
+	}
+	if e.held {
+		if err := u.removeAndSync(asidePath); err != nil {
+			return err
+		}
+		return j.write(entry{})
 	}
 	if e.hadPrevious && !u.exists(asidePath) {
 		return j.write(entry{})
@@ -493,7 +520,7 @@ func (u Updater) checkInstalled() error {
 func (u Updater) install(ctx context.Context, p string) error {
 	ctx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
-	out, err := u.RunBinary(ctx, u.path(p), "service", "install")
+	out, err := u.RunBinary(ctx, u.lock, u.path(p), "service", "install")
 	if s := strings.TrimSpace(out); s != "" && err == nil {
 		u.say("  %s", strings.ReplaceAll(s, "\n", "\n  "))
 	}
@@ -645,10 +672,12 @@ func (u Updater) remove(p string) {
 }
 
 // entry is the journal's record of the update or rollback in flight: its
-// op ("" for none) and whether PreviousPath existed when it began.
+// op ("" for none), whether PreviousPath existed when it began, and
+// whether its agent was seen back (held).
 type entry struct {
 	op          op
 	hadPrevious bool
+	held        bool
 }
 
 func (e entry) String() string {
@@ -659,6 +688,9 @@ func (e entry) String() string {
 	if e.hadPrevious {
 		prev = "previous"
 	}
+	if e.held {
+		prev += " held"
+	}
 	return string(e.op) + " " + prev + "\n"
 }
 
@@ -667,8 +699,8 @@ func parseEntry(data []byte) (entry, error) {
 		return entry{}, nil
 	}
 	f := strings.Fields(string(data))
-	if len(f) == 2 && (f[0] == string(opUpdate) || f[0] == string(opRollback)) && (f[1] == "previous" || f[1] == "none") {
-		return entry{op: op(f[0]), hadPrevious: f[1] == "previous"}, nil
+	if (len(f) == 2 || len(f) == 3 && f[2] == "held") && (f[0] == string(opUpdate) || f[0] == string(opRollback)) && (f[1] == "previous" || f[1] == "none") {
+		return entry{op: op(f[0]), hadPrevious: f[1] == "previous", held: len(f) == 3}, nil
 	}
 	return entry{}, fmt.Errorf("%s holds %q, not an update's record: move it away once %s and %s are as they should be", journalPath, data, BinaryPath, PreviousPath)
 }

@@ -79,10 +79,18 @@ func HostUpdater(out io.Writer, readAgent func(context.Context) (AgentState, err
 // runBinary runs a thinkpol binary, as runTool runs a tool, in a process
 // group of its own: a Ctrl-C at the terminal reaches the update, which
 // decides what to do, not an install halfway through its stop and start.
-func runBinary(ctx context.Context, path string, args ...string) (string, error) {
+// lock, the update's locked journal, is the child's fd 3: the flock is
+// the open file's, so the child holds it for as long as it lives, past
+// an update killed meanwhile. The tools the child runs inherit it too
+// (an inherited descriptor isn't close-on-exec); the agent the service
+// manager starts doesn't (it is launchd's or systemd's child).
+func runBinary(ctx context.Context, lock *os.File, path string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Env = []string{"PATH=" + strings.Join(toolDirs, ":"), "LANG=C", "LC_ALL=C"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if lock != nil {
+		cmd.ExtraFiles = []*os.File{lock}
+	}
 	// A child it started that keeps the output open doesn't hold the
 	// update past ctx.
 	cmd.WaitDelay = 5 * time.Second

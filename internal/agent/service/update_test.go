@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -75,7 +76,10 @@ func newUpdateHost(t *testing.T, sys System, installed []byte) *updateHost {
 	h := &updateHost{fakeHost: newFakeHost(t), sys: sys, out: &bytes.Buffer{}, mode: agent.ModeDevice, connected: true}
 	h.up = Updater{
 		Installer: Installer{Root: h.root, System: sys, CrashTrace: testCrashTrace, Out: h.out},
-		RunBinary: h.binary, ReadAgent: h.agent, Platform: "linux/amd64",
+		RunBinary: func(ctx context.Context, _ *os.File, path string, args ...string) (string, error) {
+			return h.binary(ctx, path, args...)
+		},
+		ReadAgent: h.agent, Platform: "linux/amd64",
 		Wait: 400 * time.Millisecond, Settle: 30 * time.Millisecond, Poll: 2 * time.Millisecond,
 	}
 	first := h.candidate("first", installed)
@@ -690,7 +694,7 @@ func TestAnInterruptedRunIsSettledByTheNext(t *testing.T) {
 		installed bool
 	}
 	rows := map[string]row{}
-	for _, step := range []string{"journal", "aside", "linked", "installed", "held"} {
+	for _, step := range []string{"journal", "aside", "linked", "installed", "held", "dropped"} {
 		rows["update/"+step] = row{previous: v0, next: v2, step: step, installed: step == "installed"}
 		rows["rollback/"+step] = row{rollback: true, previous: v1, step: step, installed: step == "installed"}
 	}
@@ -698,11 +702,10 @@ func TestAnInterruptedRunIsSettledByTheNext(t *testing.T) {
 		rows["failed update/"+step] = row{previous: v0, next: broken, step: step}
 		rows["failed rollback/"+step] = row{rollback: true, previous: fakeBinary("v1", "linux/amd64", "wont-start"), step: step}
 	}
-	// With no older previous to drop, a run stopped after the wait but
-	// before its record is cleared can't be told from one stopped before
-	// the wait: it is taken as not seen back.
-	for _, step := range []string{"journal", "linked", "installed", "held"} {
-		rows["update, no previous/"+step] = row{next: v2, step: step, installed: step == "installed" || step == "held"}
+	// With no older previous to drop, only the record's held marker tells
+	// a run stopped after the wait from one stopped before it.
+	for _, step := range []string{"journal", "linked", "installed", "held", "dropped"} {
+		rows["update, no previous/"+step] = row{next: v2, step: step, installed: step == "installed"}
 	}
 	for _, step := range []string{"put back", "restored"} {
 		rows["failed update, no previous/"+step] = row{next: broken, step: step}
@@ -755,7 +758,7 @@ func TestAnInterruptedRunIsSettledByTheNext(t *testing.T) {
 			// installed (the new one if it had held, else the old) and its
 			// previous are as they were, the failed update undone.
 			want, previous := old, r.previous
-			if r.step == "held" {
+			if r.step == "held" || r.step == "dropped" {
 				want, previous = next, old
 			}
 			h.expect(want, previous)
@@ -872,11 +875,178 @@ func TestRunBinaryRunsInItsOwnProcessGroup(t *testing.T) {
 	if _, err := os.Stat("/bin/ps"); err != nil {
 		t.Skip("no /bin/ps")
 	}
-	out, err := runBinary(context.Background(), "/bin/sh", "-c", "/bin/ps -o pgid= -p $$")
+	out, err := runBinary(context.Background(), nil, "/bin/sh", "-c", "/bin/ps -o pgid= -p $$")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.TrimSpace(out); got == strconv.Itoa(syscall.Getpgrp()) {
 		t.Fatalf("the child's process group %s is the test's", got)
 	}
+}
+
+// An update that held is cleared by the next run, not taken for one that
+// never saw its agent back, wherever it was stopped after it held: with
+// the aside copy still there or not, with an older previous or none.
+func TestARunStoppedAfterItHeldIsClearedNotTakenForInterrupted(t *testing.T) {
+	v0, v1 := fakeBinary("v0", "linux/amd64", "works"), fakeBinary("v1", "linux/amd64", "works")
+	v2, v3 := fakeBinary("v2", "linux/amd64", "works"), fakeBinary("v3", "linux/amd64", "works")
+	for _, previous := range [][]byte{nil, v0} {
+		for _, step := range []string{"held", "dropped"} {
+			t.Run(fmt.Sprintf("previous %q/%s", previous, step), func(t *testing.T) {
+				h := newUpdateHost(t, Systemd{}, v1)
+				if previous != nil {
+					h.write(PreviousPath, previous)
+				}
+				h.crashAt(step)
+				h.crashed(func() error { return h.up.Update(context.Background(), h.candidate("v2", v2), false) })
+				h.out.Reset()
+				if err := h.up.Update(context.Background(), h.candidate("v3", v3), false); err != nil {
+					t.Fatalf("the next update: %v\n%s", err, h.out)
+				}
+				if strings.Contains(h.out.String(), "interrupted") {
+					t.Fatalf("took the run that held for an interrupted one:\n%s", h.out)
+				}
+				h.expect(v3, v2)
+				h.noStaging()
+			})
+		}
+	}
+}
+
+// An update that held but couldn't remove the aside copy holds (exit 0),
+// saying what stays; the next run removes it.
+func TestAnUpdateThatHeldButCantCleanUpHolds(t *testing.T) {
+	v0, v1 := fakeBinary("v0", "linux/amd64", "works"), fakeBinary("v1", "linux/amd64", "works")
+	v2, v3 := fakeBinary("v2", "linux/amd64", "works"), fakeBinary("v3", "linux/amd64", "works")
+	h := newUpdateHost(t, Systemd{}, v1)
+	h.write(PreviousPath, v0)
+	aside := filepath.Join(h.root, asidePath)
+	h.up.step = func(name string) {
+		if name == "held" {
+			// A directory that isn't empty: removing it fails.
+			if err := errors.Join(os.Remove(aside), os.MkdirAll(filepath.Join(aside, "x"), 0o700)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := h.up.Update(context.Background(), h.candidate("v2", v2), false); err != nil {
+		t.Fatalf("an update that held: %v\n%s", err, h.out)
+	}
+	h.up.step = nil
+	if out := h.out.String(); !strings.Contains(out, "warning") || !strings.Contains(out, asidePath) || !strings.Contains(out, "update done") {
+		t.Fatalf("said:\n%s", out)
+	}
+	h.expect(v2, v1)
+	if j, _, _ := h.file(journalPath); string(j) != "update previous held\n" {
+		t.Fatalf("%s records %q", journalPath, j)
+	}
+	if err := os.RemoveAll(aside); err != nil {
+		t.Fatal(err)
+	}
+	h.out.Reset()
+	if err := h.up.Update(context.Background(), h.candidate("v3", v3), false); err != nil {
+		t.Fatalf("the next update: %v\n%s", err, h.out)
+	}
+	h.expect(v3, v2)
+	h.noStaging()
+}
+
+// A rollback after a run interrupted with its binary installed drops that
+// run's aside copy and record first, even when it then refuses.
+func TestARollbackSettlesAnInterruptedRunBeforeItRefuses(t *testing.T) {
+	v0, v1 := fakeBinary("v0", "linux/amd64", "works"), fakeBinary("v1", "linux/amd64", "works")
+	h := newUpdateHost(t, Systemd{}, v1)
+	h.write(PreviousPath, v0)
+	h.crashAt("installed")
+	v2 := fakeBinary("v2", "linux/amd64", "works")
+	h.crashed(func() error { return h.up.Update(context.Background(), h.candidate("v2", v2), false) })
+	if err := os.Chmod(filepath.Join(h.root, PreviousPath), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.up.Rollback(context.Background()); err == nil || !strings.Contains(err.Error(), "only root can change") {
+		t.Fatalf("got %v, want the refusal\n%s", err, h.out)
+	}
+	h.expect(v2, v1)
+	h.noStaging()
+}
+
+// A lock file that is a symlink is refused as one others could change.
+func TestASymlinkedLockIsRefused(t *testing.T) {
+	v1 := fakeBinary("v1", "linux/amd64", "works")
+	h := newUpdateHost(t, Systemd{}, v1)
+	target := filepath.Join(h.root, "elsewhere")
+	if err := errors.Join(os.WriteFile(target, nil, 0o600), os.Symlink(target, filepath.Join(h.root, journalPath))); err != nil {
+		t.Fatal(err)
+	}
+	err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
+	if err == nil || !strings.Contains(err.Error(), journalPath+" isn't a file only root can read and change: move it away") {
+		t.Fatalf("got %v", err)
+	}
+	h.expect(v1, nil)
+}
+
+// TestHelperHoldsTheLock is the child of TestAKilledUpdatesChildHoldsTheLock
+// when run with "hold <marker>": it says it started and lives until killed.
+// Run as a test, it does nothing.
+func TestHelperHoldsTheLock(t *testing.T) {
+	args := flag.Args()
+	if len(args) != 2 || args[0] != "hold" {
+		return
+	}
+	if err := os.WriteFile(args[1], nil, 0o600); err != nil {
+		os.Exit(2)
+	}
+	time.Sleep(time.Minute)
+	os.Exit(0)
+}
+
+// A child an update started holds the lock for as long as it lives, past
+// the update killed meanwhile (crash matrix, killed during an install):
+// the next run exits 75 until the child ends, and then goes on.
+func TestAKilledUpdatesChildHoldsTheLock(t *testing.T) {
+	v1, v2 := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v2", "linux/amd64", "works")
+	h := newUpdateHost(t, Systemd{}, v1)
+	marker := filepath.Join(t.TempDir(), "started")
+	child, kill := context.WithCancel(context.Background())
+	defer kill()
+	ended := make(chan error, 1)
+	fake := h.up.RunBinary
+	h.up.RunBinary = func(ctx context.Context, lock *os.File, path string, args ...string) (string, error) {
+		if strings.Join(args, " ") != "service install" {
+			return fake(ctx, lock, path, args...)
+		}
+		// The install: a real child, given what the update gives one; the
+		// update is killed while it runs (its descriptor closed).
+		go func() {
+			_, err := runBinary(child, lock, os.Args[0], "-test.run=^TestHelperHoldsTheLock$", "hold", marker)
+			ended <- err
+		}()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(marker); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the child didn't start")
+			}
+		}
+		panic(crash{})
+	}
+	h.crashed(func() error { return h.up.Update(context.Background(), h.candidate("v2", v2), false) })
+	h.up.RunBinary = fake
+	for name, run := range map[string]func() error{
+		"update":   func() error { return h.up.Update(context.Background(), h.candidate("v2", v2), false) },
+		"rollback": func() error { return h.up.Rollback(context.Background()) },
+	} {
+		if err := run(); !errors.Is(err, ErrUpdateRunning) {
+			t.Fatalf("%s while the child lives: got %v, want ErrUpdateRunning (exit 75)\n%s", name, err, h.out)
+		}
+	}
+	h.expect(v1, v1)
+	kill()
+	<-ended
+	if err := h.up.Update(context.Background(), h.candidate("v2", v2), false); err != nil {
+		t.Fatalf("the update once the child ended: %v\n%s", err, h.out)
+	}
+	h.expect(v2, v1)
+	h.noStaging()
 }
