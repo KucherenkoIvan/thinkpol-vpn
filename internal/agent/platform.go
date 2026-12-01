@@ -43,6 +43,12 @@ type WorkerHost struct {
 	// BlobNet is the blob services' network; zero is the node's own
 	// sockets.
 	BlobNet blobs.Net
+	// PathLegacyQueue is the path layer's path.Options.LegacyQueue: zero,
+	// what production runs, is the WireGuard control lane and CoDel. The
+	// lab's send-queue test sets it for its baseline through the
+	// composition root (cmd/thinkpol). A server's workers don't see it:
+	// their environment is the supervisor's, which doesn't carry it.
+	PathLegacyQueue int
 }
 
 // DeviceHost is what only a device's data plane uses of the host: the

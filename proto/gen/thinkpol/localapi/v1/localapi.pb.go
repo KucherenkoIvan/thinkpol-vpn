@@ -4260,17 +4260,24 @@ type Link struct {
 	// the neighbor dialed.
 	Endpoint int32 `protobuf:"varint,3,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
 	// The link the neighbor's traffic goes out on.
-	Active        bool                 `protobuf:"varint,4,opt,name=active,proto3" json:"active,omitempty"`
-	Up            bool                 `protobuf:"varint,5,opt,name=up,proto3" json:"up,omitempty"`
-	UpFor         *durationpb.Duration `protobuf:"bytes,6,opt,name=up_for,json=upFor,proto3" json:"up_for,omitempty"`
-	Rtt           *durationpb.Duration `protobuf:"bytes,7,opt,name=rtt,proto3" json:"rtt,omitempty"`
-	PacketsIn     uint64               `protobuf:"varint,8,opt,name=packets_in,json=packetsIn,proto3" json:"packets_in,omitempty"`
-	PacketsOut    uint64               `protobuf:"varint,9,opt,name=packets_out,json=packetsOut,proto3" json:"packets_out,omitempty"`
-	BytesIn       uint64               `protobuf:"varint,10,opt,name=bytes_in,json=bytesIn,proto3" json:"bytes_in,omitempty"`
-	BytesOut      uint64               `protobuf:"varint,11,opt,name=bytes_out,json=bytesOut,proto3" json:"bytes_out,omitempty"`
-	QueueFull     uint64               `protobuf:"varint,12,opt,name=queue_full,json=queueFull,proto3" json:"queue_full,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Active     bool                 `protobuf:"varint,4,opt,name=active,proto3" json:"active,omitempty"`
+	Up         bool                 `protobuf:"varint,5,opt,name=up,proto3" json:"up,omitempty"`
+	UpFor      *durationpb.Duration `protobuf:"bytes,6,opt,name=up_for,json=upFor,proto3" json:"up_for,omitempty"`
+	Rtt        *durationpb.Duration `protobuf:"bytes,7,opt,name=rtt,proto3" json:"rtt,omitempty"`
+	PacketsIn  uint64               `protobuf:"varint,8,opt,name=packets_in,json=packetsIn,proto3" json:"packets_in,omitempty"`
+	PacketsOut uint64               `protobuf:"varint,9,opt,name=packets_out,json=packetsOut,proto3" json:"packets_out,omitempty"`
+	BytesIn    uint64               `protobuf:"varint,10,opt,name=bytes_in,json=bytesIn,proto3" json:"bytes_in,omitempty"`
+	BytesOut   uint64               `protobuf:"varint,11,opt,name=bytes_out,json=bytesOut,proto3" json:"bytes_out,omitempty"`
+	// Frames this link dropped: its packet or control lane was full
+	// (queue_full), its lane for WireGuard handshake messages and keepalives
+	// was (wg_control_queue_full), or CoDel dropped a packet that waited too
+	// long (queue_expired). The node's totals are the counters
+	// path.queue_full, path.wg_control_queue_full and path.queue_expired.
+	QueueFull          uint64 `protobuf:"varint,12,opt,name=queue_full,json=queueFull,proto3" json:"queue_full,omitempty"`
+	WgControlQueueFull uint64 `protobuf:"varint,13,opt,name=wg_control_queue_full,json=wgControlQueueFull,proto3" json:"wg_control_queue_full,omitempty"`
+	QueueExpired       uint64 `protobuf:"varint,14,opt,name=queue_expired,json=queueExpired,proto3" json:"queue_expired,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Link) Reset() {
@@ -4383,6 +4390,20 @@ func (x *Link) GetBytesOut() uint64 {
 func (x *Link) GetQueueFull() uint64 {
 	if x != nil {
 		return x.QueueFull
+	}
+	return 0
+}
+
+func (x *Link) GetWgControlQueueFull() uint64 {
+	if x != nil {
+		return x.WgControlQueueFull
+	}
+	return 0
+}
+
+func (x *Link) GetQueueExpired() uint64 {
+	if x != nil {
+		return x.QueueExpired
 	}
 	return 0
 }
@@ -5074,7 +5095,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x03rtt\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\x03rtt\x12\x16\n" +
 	"\x06dialed\x18\x05 \x01(\bR\x06dialed\x120\n" +
 	"\x05links\x18\x06 \x03(\v2\x1a.thinkpol.localapi.v1.LinkR\x05links\x125\n" +
-	"\bup_since\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aupSince\"\xf6\x02\n" +
+	"\bup_since\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aupSince\"\xce\x03\n" +
 	"\x04Link\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x16\n" +
 	"\x06dialed\x18\x02 \x01(\bR\x06dialed\x12\x1a\n" +
@@ -5091,7 +5112,9 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	" \x01(\x04R\abytesIn\x12\x1b\n" +
 	"\tbytes_out\x18\v \x01(\x04R\bbytesOut\x12\x1d\n" +
 	"\n" +
-	"queue_full\x18\f \x01(\x04R\tqueueFull\"\xd5\x01\n" +
+	"queue_full\x18\f \x01(\x04R\tqueueFull\x121\n" +
+	"\x15wg_control_queue_full\x18\r \x01(\x04R\x12wgControlQueueFull\x12#\n" +
+	"\rqueue_expired\x18\x0e \x01(\x04R\fqueueExpired\"\xd5\x01\n" +
 	"\x06Egress\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03mtu\x18\x02 \x01(\rR\x03mtu\x12\x16\n" +

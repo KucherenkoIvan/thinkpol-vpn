@@ -435,6 +435,9 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 	if r.dp.Device != nil {
 		cfg.MTURaiseHold = r.dp.Device.mtuRaiseHold()
 	}
+	if n := r.dp.Namespace.PathLegacyQueue; n > 0 {
+		cfg.Path.LegacyQueue = n
+	}
 	if p.ifc != nil {
 		cfg.Interface = overlayInterface{c: p.ifc, scope: r.dp.RouteScope}
 	}

@@ -298,7 +298,9 @@ Other lines appear when they apply:
             "packets_out": "5",
             "bytes_in": "412",
             "bytes_out": "530",
-            "queue_full": "0"
+            "queue_full": "0",
+            "wg_control_queue_full": "0",
+            "queue_expired": "0"
           }
         ],
         "up_since": "2026-10-28T11:50:13.100Z"

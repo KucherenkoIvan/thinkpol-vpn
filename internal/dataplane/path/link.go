@@ -191,6 +191,7 @@ func (nb *neighbor) status(now int64) []LinkStatus {
 			Up: l.up(), RTT: time.Duration(l.rtt.Load()),
 			PacketsIn: l.packetsIn.Load(), PacketsOut: l.packetsOut.Load(),
 			BytesIn: l.bytesIn.Load(), BytesOut: l.bytesOut.Load(), QueueFull: l.queueFull.Load(),
+			WGControlQueueFull: l.wgControlQueueFull.Load(), QueueExpired: l.queueExpired.Load(),
 		}
 		if s.Up {
 			s.UpFor = time.Duration(now - l.upSince.Load())
@@ -212,8 +213,7 @@ type link struct {
 	dialed    bool
 	transport string
 	endpoint  int
-	queue     chan *[]byte // packets
-	control   chan *[]byte // probes and replies, sent first
+	lanes
 
 	done      chan struct{}
 	closeOnce sync.Once
@@ -241,6 +241,7 @@ type link struct {
 	probes map[uint64]int64 // token → when sent
 
 	packetsIn, packetsOut, bytesIn, bytesOut, queueFull atomic.Uint64
+	wgControlQueueFull, queueExpired                    atomic.Uint64
 	readFailures, writeFailures, tooLong                atomic.Uint64
 
 	// For logs: the socket's local port, and the far end's address as
@@ -267,9 +268,8 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 	}
 	l := &link{
 		tl: tl, node: n, dialed: dialed, transport: transportName, endpoint: endpoint,
-		queue:   make(chan *[]byte, n.opts.QueueLen),
-		control: make(chan *[]byte, maxProbes+1),
-		done:    make(chan struct{}), upCh: make(chan struct{}), created: now,
+		lanes: newLanes(n.opts),
+		done:  make(chan struct{}), upCh: make(chan struct{}), created: now,
 		probes:    make(map[uint64]int64),
 		localPort: portOf(tl.LocalAddr()),
 		// The far end's shaping isn't known here: it is taken to be this
@@ -464,40 +464,147 @@ func RedactError(err error) string {
 	return redact(err)
 }
 
-// send queues a packet frame and owns b from then on. A closed link or a
-// full queue drops it.
-func (l *link) send(b *[]byte) bool { return l.enqueue(l.queue, b) }
+// queuedFrame is a frame in one of a link's lanes, and when it was queued.
+type queuedFrame struct {
+	b  *[]byte
+	at int64
+}
+
+// lanes is a link's send queue: three lanes its writer serves in order
+// (next).
+type lanes struct {
+	control   chan queuedFrame // probes, replies and close notices
+	wgControl chan queuedFrame // WireGuard handshake messages and keepalives
+	queue     chan queuedFrame // packets
+
+	// Only the writer touches these.
+	wgControlRun int // WireGuard control frames written in a row while packets waited
+	codel        codel
+}
+
+// newLanes makes a link's lanes for a node's options: with LegacyQueue,
+// only the packet lane is used, at that length.
+func newLanes(o Options) lanes {
+	n := o.QueueLen
+	if o.LegacyQueue > 0 {
+		n = o.LegacyQueue
+	}
+	return lanes{
+		control:   make(chan queuedFrame, maxProbes+1),
+		wgControl: make(chan queuedFrame, wgControlLane),
+		queue:     make(chan queuedFrame, n),
+	}
+}
+
+// wgControlLane is how many WireGuard handshake messages and keepalives
+// wait for one link. WireGuard sends an initiation per peer at most every
+// REKEY_TIMEOUT (5 s), a response per initiation, cookie replies under
+// load only and a keepalive per peer at most every 10 s: a relay's lane
+// serves many peers.
+const wgControlLane = 32
+
+// wgControlBurst is how many WireGuard control frames the writer takes in
+// a row while packets wait: a flood of them (anything can be shaped like
+// one) slows packets down, and never stops them.
+const wgControlBurst = 4
+
+// send queues a packet frame and owns b from then on. WireGuard's
+// handshake messages and keepalives go ahead of packets. A closed link or
+// a full lane drops it.
+func (l *link) send(b *[]byte) bool {
+	if l.node.opts.LegacyQueue == 0 && wgControlFrame(*b) {
+		return l.enqueue(l.wgControl, b, &l.wgControlQueueFull, &l.node.counters.wgControlQueueFull)
+	}
+	return l.enqueue(l.queue, b, &l.queueFull, &l.node.counters.queueFull)
+}
 
 // sendControl queues a probe or a reply ahead of packets, so a busy link
 // still proves itself.
-func (l *link) sendControl(b *[]byte) bool { return l.enqueue(l.control, b) }
+func (l *link) sendControl(b *[]byte) bool {
+	return l.enqueue(l.control, b, &l.queueFull, &l.node.counters.queueFull)
+}
 
-func (l *link) enqueue(q chan *[]byte, b *[]byte) bool {
+func (l *link) enqueue(q chan queuedFrame, b *[]byte, linkFull, nodeFull *atomic.Uint64) bool {
 	if !l.closed() {
 		select {
-		case q <- b:
+		case q <- queuedFrame{b: b, at: l.node.now()}:
 			return true
 		default:
-			l.queueFull.Add(1)
-			l.node.counters.queueFull.Add(1)
+			linkFull.Add(1)
+			nodeFull.Add(1)
 		}
 	}
 	putBuf(b)
 	return false
 }
 
+// next waits for the frame to write next: a control frame first, then a
+// WireGuard control frame (but a packet after every wgControlBurst of
+// them while packets wait), then a packet CoDel lets through. Whatever
+// waits is taken before a closed link ends the wait: false once the link
+// is closed and every lane was empty.
+func (l *link) next() (*[]byte, bool) {
+	select {
+	case q := <-l.control:
+		return q.b, true
+	default:
+	}
+	if l.wgControlRun < wgControlBurst || len(l.queue) == 0 {
+		select {
+		case q := <-l.wgControl:
+			l.wgControlRun++
+			return q.b, true
+		default:
+		}
+	}
+	select {
+	case q := <-l.queue:
+		return l.admit(q), true
+	default:
+	}
+	select {
+	case <-l.done:
+		return nil, false
+	case q := <-l.control:
+		return q.b, true
+	case q := <-l.wgControl:
+		l.wgControlRun++
+		return q.b, true
+	case q := <-l.queue:
+		return l.admit(q), true
+	}
+}
+
+// admit takes q, just off the head of the packet lane, and returns the
+// packet to write: q's, or one behind it once CoDel dropped q. The time
+// CoDel measures runs from send to here: a transport that holds the
+// writer (Jitter, BatchWindow) counts as waiting in the queue.
+func (l *link) admit(q queuedFrame) *[]byte {
+	l.wgControlRun = 0
+	if l.node.opts.LegacyQueue > 0 {
+		return q.b
+	}
+	return l.codel.dequeue(l.node.now(), q, l).b
+}
+
+// pop takes the next packet off the queue (packetQueue).
+func (l *link) pop() queuedFrame { return <-l.queue }
+
+// more reports whether packets wait in the queue.
+func (l *link) more() bool { return len(l.queue) > 0 }
+
+// expire drops a packet that waited too long.
+func (l *link) expire(q queuedFrame) {
+	putBuf(q.b)
+	l.queueExpired.Add(1)
+	l.node.counters.queueExpired.Add(1)
+}
+
 func (l *link) writeLoop() {
 	for {
-		var b *[]byte
-		select {
-		case b = <-l.control:
-		default:
-			select {
-			case <-l.done:
-				return
-			case b = <-l.control:
-			case b = <-l.queue:
-			}
+		b, ok := l.next()
+		if !ok {
+			return
 		}
 		f := *b
 		var err error
@@ -611,7 +718,7 @@ func (l *link) writePacket(f []byte) ([]byte, error) {
 		f = toV1(f)
 		return f, l.tl.WritePacket(f)
 	}
-	l.written(seq, w, len(f)-HeaderSize != keepaliveSize, err)
+	l.written(seq, w, !keepalive(f[HeaderSize:]), err)
 	return f, err
 }
 

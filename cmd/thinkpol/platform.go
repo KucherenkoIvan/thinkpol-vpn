@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
@@ -54,6 +56,15 @@ func platform() agent.Platform {
 	}
 }
 
+// runPlatform is platform with the lab's path queue
+// (labPathLegacyQueue): what up and worker run a data plane with.
+func runPlatform() (agent.Platform, error) {
+	p := platform()
+	n, err := labPathLegacyQueue(os.Getenv)
+	p.PathLegacyQueue = n
+	return p, err
+}
+
 // newRouteTable takes route-table enforcement, with its leak guard
 // (nil: none), in the route table's own argument order.
 func newRouteTable(log *slog.Logger, guard routetable.Guard) (agent.RouteEnforcer, error) {
@@ -92,4 +103,23 @@ func labKillSwitchReapply(getenv func(string) string) time.Duration {
 		return 0
 	}
 	return d
+}
+
+// labPathLegacyQueue is the path layer's legacy link queue in a lab node
+// (THINKPOL_LAB=1): THINKPOL_LAB_PATH_LEGACY_QUEUE, a number of packets
+// from 1 to 65536, which the lab's send-queue test sets for its baseline,
+// the queue as it was before the WireGuard control lane and CoDel
+// (path.Options.LegacyQueue). Zero, the product's queue, anywhere else or
+// unset; in a lab node any other value is refused, so a baseline never
+// silently runs the product's queue.
+func labPathLegacyQueue(getenv func(string) string) (int, error) {
+	v := getenv("THINKPOL_LAB_PATH_LEGACY_QUEUE")
+	if getenv("THINKPOL_LAB") != "1" || v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 1<<16 {
+		return 0, fmt.Errorf("THINKPOL_LAB_PATH_LEGACY_QUEUE=%q: want a number of packets from 1 to 65536", v)
+	}
+	return n, nil
 }

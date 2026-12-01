@@ -27,6 +27,11 @@ RUN apt-get update \
       nginx=1.22.1-9+deb12u11 netcat-openbsd socat \
       dbus-daemon systemd-resolved \
  && rm -rf /var/lib/apt/lists/*
+# iperf3: the send queue's throughput cells (TP-302). Noninteractive: its
+# package asks whether to run a daemon (no).
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends iperf3 \
+ && rm -rf /var/lib/apt/lists/*
 # The lab CA, made when the image is built and private to it, and the
 # camouflage site's certificate it signs (lab.StartCamouflage): every node
 # trusts the CA as a system root, so a reality listener's certificate
