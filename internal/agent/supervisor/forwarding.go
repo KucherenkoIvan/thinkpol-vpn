@@ -26,6 +26,9 @@ type netSysctls interface {
 	// ReadOnly reports whether the network sysctls (net/) are mounted
 	// read-only, as in a container that isn't privileged.
 	ReadOnly() (bool, error)
+	// Mode is a sysctl's file mode, which the kernel sets per network
+	// namespace for some.
+	Mode(key string) (fs.FileMode, error)
 }
 
 // procSysFS is the real sysctls: /proc/sys.
@@ -47,6 +50,14 @@ func (sys procSysFS) Write(key, value string) error {
 		return fmt.Errorf("sysctl %s: %w", key, err)
 	}
 	return nil
+}
+
+func (sys procSysFS) Mode(key string) (fs.FileMode, error) {
+	fi, err := os.Stat(filepath.Join(sys.root, key))
+	if err != nil {
+		return 0, fmt.Errorf("sysctl %s: %w", key, err)
+	}
+	return fi.Mode(), nil
 }
 
 func (sys procSysFS) Glob(pattern string) ([]string, error) {

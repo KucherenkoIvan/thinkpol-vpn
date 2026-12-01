@@ -152,18 +152,34 @@ func checkContainerForwarding(sys netSysctls, egress [2]bool) error {
 	return errors.Join(errs...)
 }
 
-// initNetnsOnly is a sysctl the kernel registers in the initial network
-// namespace alone (net.core's socket buffer limits aren't per namespace;
-// Docker refuses --sysctl for them for that reason): readable, the
-// process shares the host's network namespace.
-const initNetnsOnly = "net/core/rmem_max"
+// The initial network namespace, told apart from any other by the kernel
+// itself: initNetnsOnly is a device-wide sysctl registered there alone,
+// and initNetnsWritable is the host's conntrack limit, made read-only
+// (0444) in every other namespace. Either tells it; where neither is
+// there (no conntrack module, a kernel that moved the first) the
+// namespace can't be told, and the read-only /proc/sys/net check stands
+// alone.
+const (
+	initNetnsOnly     = "net/core/netdev_max_backlog"
+	initNetnsWritable = "net/netfilter/nf_conntrack_max"
+)
+
+// inInitialNetns reports whether sys are the initial network
+// namespace's.
+func inInitialNetns(sys netSysctls) bool {
+	if _, err := sys.Read(initNetnsOnly); err == nil {
+		return true
+	}
+	m, err := sys.Mode(initNetnsWritable)
+	return err == nil && m.Perm()&0o200 != 0
+}
 
 // checkConfined refuses container mode where it could change a host's
 // network rather than a container's: where /proc/sys/net is writable (a
 // host, or a privileged container), or in the initial network namespace
-// (docker run --network host), told by initNetnsOnly. The first is what
-// Docker gives every container that isn't privileged; the second holds
-// whatever mounts /proc.
+// (docker run --network host, inInitialNetns). The first is what Docker
+// gives every container that isn't privileged; the second holds whatever
+// mounts /proc.
 func checkConfined(sys netSysctls) error {
 	ro, err := sys.ReadOnly()
 	if err != nil {
@@ -173,7 +189,7 @@ func checkConfined(sys netSysctls) error {
 		return errors.New("container isolation refuses to run where /proc/sys/net is writable (a host, or a privileged container): " +
 			"run it in a container started as docs/runbook-pre-controller.md says, or leave isolation at namespaces")
 	}
-	if _, err := sys.Read(initNetnsOnly); err == nil {
+	if inInitialNetns(sys) {
 		return errors.New("container isolation refuses to run in the host's network namespace (docker run --network host): " +
 			"give the container a Docker network of its own")
 	}
