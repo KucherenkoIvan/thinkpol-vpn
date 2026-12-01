@@ -159,6 +159,8 @@ var dataPlaneCounters = []struct {
 	{"path.no_path", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.NoPath }},
 	{"path.unknown_peer", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.UnknownPeer }},
 	{"path.queue_full", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.QueueFull }},
+	{"path.handshake_queue_full", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.HandshakeQueueFull }},
+	{"path.queue_expired", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.QueueExpired }},
 	{"path.malformed", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.Malformed }},
 	{"path.other_space", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.OtherSpace }},
 	{"path.too_large", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.TooLarge }},

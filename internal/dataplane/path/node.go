@@ -9,8 +9,10 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -72,6 +74,10 @@ type Options struct {
 	// QueueLen is each link's send queue, in packets (default 256). A full
 	// queue drops.
 	QueueLen int
+	// QueueMaxWait is the longest a packet may wait in a link's send
+	// queue: one that waited longer is dropped when its turn comes
+	// (default 150 ms; negative: no bound).
+	QueueMaxWait time.Duration
 	// Selector picks first hops for peers and next hops for routes that
 	// don't bring their own (default Failover with a 20 s hold-down).
 	Selector Selector
@@ -91,6 +97,41 @@ type Options struct {
 	// afterFunc starts the links' deadline timers (tests run them on a
 	// fake clock).
 	afterFunc func(time.Duration, func()) timer
+
+	// TP-302 measurement only (THINKPOL_LAB_PATH_QUEUE): the queue's
+	// policy.
+	handshakeLane bool
+	queueCoDel    bool
+}
+
+// newAQM is a link's queue AQM.
+func (o *Options) newAQM() aqm {
+	if o.queueCoDel {
+		return aqm{codel: true, target: int64(codelTarget), interval: int64(codelInterval)}
+	}
+	return aqm{maxWait: int64(o.QueueMaxWait)}
+}
+
+// labQueuePolicy sets the queue's policy from THINKPOL_LAB_PATH_QUEUE, a
+// TP-302 measurement: "master" (no handshake lane, no AQM), "fifo64"
+// (that and 64 packets), "cap150ms" (the fixed cap, the lane), "codel"
+// (CoDel, the lane); empty keeps the defaults.
+func (o *Options) labQueuePolicy(v string) {
+	o.handshakeLane = true
+	switch v {
+	case "master":
+		o.handshakeLane, o.QueueLen, o.QueueMaxWait = false, 256, -1
+	case "fifo64":
+		o.handshakeLane, o.QueueLen, o.QueueMaxWait = false, 64, -1
+	case "fifo32":
+		o.handshakeLane, o.QueueLen, o.QueueMaxWait = false, 32, -1
+	case "codel":
+		o.queueCoDel = true
+	default:
+		if d, err := time.ParseDuration(strings.TrimPrefix(v, "cap")); err == nil && strings.HasPrefix(v, "cap") {
+			o.QueueMaxWait = d
+		}
+	}
 }
 
 // timer is the part of *time.Timer a link's deadline needs.
@@ -132,8 +173,12 @@ func (o Options) withDefaults() (Options, error) {
 	if o.HopLimit == 0 {
 		o.HopLimit = DefaultHopLimit
 	}
+	o.labQueuePolicy(os.Getenv("THINKPOL_LAB_PATH_QUEUE"))
 	if o.QueueLen <= 0 {
 		o.QueueLen = 256
+	}
+	if o.QueueMaxWait == 0 {
+		o.QueueMaxWait = defaultQueueMaxWait
 	}
 	if o.Selector == nil {
 		o.Selector = Failover{HoldDown: 20 * time.Second}
@@ -694,8 +739,14 @@ type Counters struct {
 	NoPath      uint64 // no link to any next or first hop
 	UnknownPeer uint64 // for this node, from a node no Bind has as a peer
 	QueueFull   uint64 // a link's send queue or a Bind's receive queue was full
-	Malformed   uint64 // not a frame this node understands, or too long for WireGuard
-	OtherSpace  uint64 // links refused: their listener put them in another space
+	// HandshakeQueueFull: a link's lane for WireGuard handshake messages
+	// and keepalives was full.
+	HandshakeQueueFull uint64
+	// QueueExpired: waited in a link's send queue past the bound
+	// (Options.QueueMaxWait).
+	QueueExpired uint64
+	Malformed    uint64 // not a frame this node understands, or too long for WireGuard
+	OtherSpace   uint64 // links refused: their listener put them in another space
 	// TooLarge: longer than a WireGuard message may be, or than the
 	// network under a link carries (its transport said so), sent or
 	// relayed. Overlay MTUs above what the links carry show up here.
@@ -712,6 +763,7 @@ type counters struct {
 	sent, delivered, forwarded                      atomic.Uint64
 	noRoute, spoofed, hopLimit, noPath, unknownPeer atomic.Uint64
 	queueFull, malformed, otherSpace                atomic.Uint64
+	handshakeQueueFull, queueExpired                atomic.Uint64
 	tooLarge, writeFailed, readFailed               atomic.Uint64
 	controlSent, controlReceived                    atomic.Uint64
 }
@@ -723,6 +775,7 @@ func (n *Node) Counters() Counters {
 		Sent: c.sent.Load(), Delivered: c.delivered.Load(), Forwarded: c.forwarded.Load(),
 		NoRoute: c.noRoute.Load(), Spoofed: c.spoofed.Load(), HopLimit: c.hopLimit.Load(), NoPath: c.noPath.Load(),
 		UnknownPeer: c.unknownPeer.Load(), QueueFull: c.queueFull.Load(), Malformed: c.malformed.Load(),
+		HandshakeQueueFull: c.handshakeQueueFull.Load(), QueueExpired: c.queueExpired.Load(),
 		OtherSpace: c.otherSpace.Load(), TooLarge: c.tooLarge.Load(), WriteFailed: c.writeFailed.Load(),
 		ReadFailed: c.readFailed.Load(), ControlSent: c.controlSent.Load(), ControlReceived: c.controlReceived.Load(),
 	}

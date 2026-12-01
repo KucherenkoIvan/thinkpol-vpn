@@ -135,8 +135,13 @@ type link struct {
 	dialed    bool
 	transport string
 	endpoint  int
-	queue     chan *[]byte // packets
+	queue     chan queued  // packets
+	handshake chan *[]byte // WireGuard handshake messages and keepalives, after control
 	control   chan *[]byte // probes and replies, sent first
+
+	// Only the writer touches these.
+	handshakeRun int // handshake frames written in a row while packets waited
+	aqm          aqm
 
 	done      chan struct{}
 	closeOnce sync.Once
@@ -163,6 +168,7 @@ type link struct {
 	probes map[uint64]int64 // token → when sent
 
 	packetsIn, packetsOut, bytesIn, bytesOut, queueFull atomic.Uint64
+	handshakeQueueFull, queueExpired                    atomic.Uint64
 	readFailures, writeFailures                         atomic.Uint64
 
 	// For logs: the socket's local port, and the far end's address as
@@ -189,9 +195,11 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 	}
 	l := &link{
 		tl: tl, node: n, dialed: dialed, transport: transportName, endpoint: endpoint,
-		queue:   make(chan *[]byte, n.opts.QueueLen),
-		control: make(chan *[]byte, maxProbes+1),
-		done:    make(chan struct{}), created: now,
+		queue:     make(chan queued, n.opts.QueueLen),
+		handshake: make(chan *[]byte, handshakeLane),
+		control:   make(chan *[]byte, maxProbes+1),
+		aqm:       n.opts.newAQM(),
+		done:      make(chan struct{}), created: now,
 		probes:    make(map[uint64]int64),
 		localPort: portOf(tl.LocalAddr()),
 		// The far end's shaping isn't known here: it is taken to be this
@@ -364,18 +372,34 @@ func RedactError(err error) string {
 	return redact(err)
 }
 
-// send queues a packet frame and owns b from then on. A closed link or a
-// full queue drops it.
-func (l *link) send(b *[]byte) bool { return l.enqueue(l.queue, b) }
+// queued is a packet frame in a link's queue, and when it was queued.
+type queued struct {
+	b  *[]byte
+	at int64
+}
 
-// sendControl queues a probe or a reply ahead of packets, so a busy link
-// still proves itself.
-func (l *link) sendControl(b *[]byte) bool { return l.enqueue(l.control, b) }
+// handshakeLane is how many WireGuard handshake messages and keepalives
+// wait for one link. WireGuard sends an initiation per peer at most every
+// REKEY_TIMEOUT (5 s), a response per initiation, cookie replies under
+// load only and a keepalive per peer at most every 10 s: a relay's lane
+// serves many peers.
+const handshakeLane = 32
 
-func (l *link) enqueue(q chan *[]byte, b *[]byte) bool {
+// handshakeBurst is how many handshake frames the writer takes in a row
+// while packets wait: a flood of them (anything can be shaped like one)
+// slows packets down, and never stops them.
+const handshakeBurst = 4
+
+// send queues a packet frame and owns b from then on. WireGuard's
+// handshake messages and keepalives go ahead of packets. A closed link or
+// a full queue drops it.
+func (l *link) send(b *[]byte) bool {
+	if l.node.opts.handshakeLane && handshakeFrame(*b) {
+		return l.enqueue(l.handshake, b, &l.handshakeQueueFull, &l.node.counters.handshakeQueueFull)
+	}
 	if !l.closed() {
 		select {
-		case q <- b:
+		case l.queue <- queued{b: b, at: l.node.now()}:
 			return true
 		default:
 			l.queueFull.Add(1)
@@ -386,18 +410,123 @@ func (l *link) enqueue(q chan *[]byte, b *[]byte) bool {
 	return false
 }
 
+// handshakeFrame reports whether f is a packet frame carrying a WireGuard
+// handshake message (initiation, response, cookie reply) or a keepalive:
+// a data message of keepaliveSize bytes, which nothing else is (any IP
+// packet pads to more).
+func handshakeFrame(f []byte) bool {
+	_, off, ok := parsePacket(f)
+	if !ok {
+		return false
+	}
+	switch m := f[off:]; wgType(m) {
+	case wgInitiation, wgResponse, wgCookie:
+		return true
+	case wgData:
+		return len(m) == keepaliveSize
+	}
+	return false
+}
+
+// sendControl queues a probe or a reply ahead of packets, so a busy link
+// still proves itself.
+func (l *link) sendControl(b *[]byte) bool {
+	return l.enqueue(l.control, b, &l.queueFull, &l.node.counters.queueFull)
+}
+
+func (l *link) enqueue(q chan *[]byte, b *[]byte, linkFull, nodeFull *atomic.Uint64) bool {
+	if !l.closed() {
+		select {
+		case q <- b:
+			return true
+		default:
+			linkFull.Add(1)
+			nodeFull.Add(1)
+		}
+	}
+	putBuf(b)
+	return false
+}
+
+// next waits for the frame to write next: control frames first, then
+// handshake frames (but a packet after every handshakeBurst of them while
+// packets wait), then packets the AQM lets through. False once the link
+// is done and no control frame is left.
+func (l *link) next() (*[]byte, bool) {
+	for {
+		select {
+		case b := <-l.control:
+			return b, true
+		default:
+		}
+		if l.handshakeRun < handshakeBurst || len(l.queue) == 0 {
+			select {
+			case b := <-l.handshake:
+				l.handshakeRun++
+				return b, true
+			default:
+			}
+		}
+		select {
+		case q := <-l.queue:
+			if b := l.admit(q); b != nil {
+				return b, true
+			}
+			continue
+		default:
+		}
+		select {
+		case <-l.done:
+			return nil, false
+		case b := <-l.control:
+			return b, true
+		case b := <-l.handshake:
+			l.handshakeRun++
+			return b, true
+		case q := <-l.queue:
+			if b := l.admit(q); b != nil {
+				return b, true
+			}
+		}
+	}
+}
+
+// admit takes q, just off the head of the queue, and returns the packet
+// to write: q's or one behind it, or nil once the AQM dropped them all.
+func (l *link) admit(q queued) *[]byte {
+	l.handshakeRun = 0
+	q, ok := l.aqm.dequeue(l.node.now(), q, l)
+	if !ok {
+		return nil
+	}
+	return q.b
+}
+
+// pop takes the next packet off the queue, without waiting.
+func (l *link) pop() (queued, bool) {
+	select {
+	case q := <-l.queue:
+		return q, true
+	default:
+		return queued{}, false
+	}
+}
+
+// more reports whether packets wait in the queue.
+func (l *link) more() bool { return len(l.queue) > 0 }
+
+// expire drops a packet that waited too long.
+func (l *link) expire(q queued) {
+	putBuf(q.b)
+	l.queueExpired.Add(1)
+	l.node.counters.queueExpired.Add(1)
+}
+
 func (l *link) writeLoop() {
 	for {
-		var b *[]byte
-		select {
-		case b = <-l.control:
-		default:
-			select {
-			case <-l.done:
-				return
-			case b = <-l.control:
-			case b = <-l.queue:
-			}
+		b, ok := l.next()
+		if !ok {
+			return
 		}
 		f := *b
 		var err error
