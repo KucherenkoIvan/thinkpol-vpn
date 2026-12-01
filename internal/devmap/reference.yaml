@@ -84,7 +84,9 @@ nodes:
     # network must carry whole), in IPv6 terms: the largest IPv6 packet it
     # carries, which is the IPv4 path MTU a ping measures (payload + 28)
     # plus 20. A link takes the smaller of its two ends', and both ends
-    # budget on it. 756 to 65535; here an IPv4 path of 1400.
+    # budget on it. It is the path MTU for datagram transports (udp) only:
+    # reality's packets TCP segments to fit, and it ignores link_mtu.
+    # 756 to 65535; here an IPv4 path of 1400.
     link_mtu: 1420
 
   - name: server-2

@@ -30,6 +30,9 @@ const (
 	// raiseHold is device-a's overlay MTU raise hold, shortened from
 	// 10 s through THINKPOL_LAB_MTU_RAISE_HOLD.
 	raiseHold = 2 * time.Second
+	// keepBound: the udp link, kept open idle while the move is young,
+	// closes 30 s (10 times the 3 s proof) after the move, plus slack.
+	keepBound = 40 * time.Second
 )
 
 // TestALinkReturnsToRealityAfterFallingBackToUDP: device-a's link to
@@ -37,8 +40,9 @@ const (
 // blocked at the router it falls back to udp and the overlay MTU drops to
 // udp's 1280; once reality is unblocked the link moves back to it, make
 // before break, within returnBound and without a gap in a ping flow
-// longer than gapBound; the udp link closes, and the overlay MTU goes back
-// to reality's 1370 within raiseBound of the move.
+// longer than gapBound; the overlay MTU goes back to reality's 1370 within
+// raiseBound of the move, while the udp link is still open, and the udp
+// link closes within keepBound of the move.
 func TestALinkReturnsToRealityAfterFallingBackToUDP(t *testing.T) {
 	t.Parallel()
 	l := censorPool.Acquire(t)
@@ -73,15 +77,16 @@ nft add rule inet tp300 blocked ip saddr %[1]s tcp sport 443 drop`, server4))
 	waitStatusFor(t, dev, returnBound+10*time.Second, nil, activeLink("reality"))
 	moved := time.Now()
 	back := moved.Sub(unblocked)
-	st := waitStatusFor(t, dev, 10*time.Second, nil, linksTo(1))
 	waitStatusFor(t, dev, raiseBound+10*time.Second, nil, overlayMTU(1370))
 	raised := time.Since(moved)
+	st := waitStatusFor(t, dev, keepBound+10*time.Second, nil, linksTo(1))
+	closed := time.Since(moved)
 	if err := flow.Stop(); err != nil {
 		t.Logf("ping: %v", err)
 	}
 	gap := longestReplyGap(flow.Output(), unblocked, unblocked.Add(back+2*time.Second))
-	t.Logf("back on reality %v after the unblock; the longest gap between ping replies across the move %v; MTU back up %v after the move; links %+v",
-		back.Round(time.Millisecond), gap.Round(time.Millisecond), raised.Round(time.Millisecond), st.DataPlane.Neighbors)
+	t.Logf("back on reality %v after the unblock; the longest gap between ping replies across the move %v; MTU back up %v and the udp link closed %v after the move; links %+v",
+		back.Round(time.Millisecond), gap.Round(time.Millisecond), raised.Round(time.Millisecond), closed.Round(time.Millisecond), st.DataPlane.Neighbors)
 	if back > returnBound {
 		t.Errorf("back on reality %v after the unblock, want within %v", back, returnBound)
 	}
@@ -90,6 +95,9 @@ nft add rule inet tp300 blocked ip saddr %[1]s tcp sport 443 drop`, server4))
 	}
 	if raised > raiseBound {
 		t.Errorf("overlay MTU back up %v after the move, want within %v", raised, raiseBound)
+	}
+	if closed > keepBound {
+		t.Errorf("the udp link closed %v after the move, want within %v", closed, keepBound)
 	}
 	ping(t, dev, s4)
 }

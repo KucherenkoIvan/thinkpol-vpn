@@ -36,11 +36,13 @@
 // # The overlay's MTU
 //
 // Each link's budget ([LinkBudgets]) is what it leaves after the
-// transport, the path header and WireGuard, on the network MTU under it:
-// the map's for the link, capped by the node's own setting
-// ([EngineConfig.LinkMTU]), else the transport's default
-// (transport.LinkMTUDefaulter: 1460 for udp), else [DefaultLinkMTU]. A
-// link MTU is in IPv6 terms, the largest IPv6 packet the network carries:
+// transport, the path header and WireGuard, on the network MTU under it.
+// For a datagram transport that is the map's for the link, capped by the
+// node's own setting ([EngineConfig.LinkMTU]), else the transport's
+// default (transport.LinkMTUDefaulter: 1460 for udp), else
+// [DefaultLinkMTU]; a stream transport (reality), whose packets TCP
+// segments to fit the path, is always budgeted on [DefaultLinkMTU], so a
+// link MTU never lowers it. A link MTU is in IPv6 terms, the largest IPv6 packet the network carries:
 // links are budgeted as IPv6 whatever their endpoint's family, so the two
 // ends agree (1280 for unshaped udp, 1370 for reality), and an IPv4 path
 // MTU, as a ping measures it, is 20 less than the link MTU that fits it.

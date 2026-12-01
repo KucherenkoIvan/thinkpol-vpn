@@ -24,12 +24,11 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// namespace creates a network namespace for the test and returns its name.
-
 // labRaiseHold is the lab engines' overlay MTU raise hold, short so a
 // test waits little for a raise.
 const labRaiseHold = 200 * time.Millisecond
 
+// namespace creates a network namespace for the test and returns its name.
 func namespace(t *testing.T, prefix string) string {
 	t.Helper()
 	b := make([]byte, 3)

@@ -13,7 +13,8 @@ import (
 
 const (
 	// DefaultLinkMTU is the MTU assumed for the network under a link of a
-	// transport without a default of its own (transport.LinkMTUDefaulter).
+	// stream transport, and of a datagram transport without a default of
+	// its own (transport.LinkMTUDefaulter).
 	DefaultLinkMTU = 1500
 	// MinOverlayMTU is the smallest overlay MTU a node runs with: every
 	// IPv4 host must take 576-byte packets.
@@ -145,13 +146,18 @@ func (b LinkBudgets) upMTU(nbs []path.NeighborStatus) (int, bool) {
 }
 
 // networkMTU is the network MTU, IP header included, a link of t is
-// budgeted on: the map's for the link (fromMap) and the node's own
+// budgeted on. For a datagram transport, whose packets the network must
+// carry whole, it is the map's for the link (fromMap) and the node's own
 // (EngineConfig.LinkMTU), the smaller where both are set; else the
 // transport's default (transport.LinkMTUDefaulter); else DefaultLinkMTU.
 // It is in IPv6 terms (the docs' link_mtu): the largest IPv6 packet the
 // network carries, which is 20 bytes more than the IPv4 path MTU a ping
-// measures on it.
+// measures on it. A stream transport's packets TCP segments to fit the
+// path, so neither setting applies to it: DefaultLinkMTU.
 func networkMTU(t transport.Transport, fromMap, node int) int {
+	if t.Network() != "udp" {
+		return DefaultLinkMTU
+	}
 	switch {
 	case fromMap > 0 && node > 0:
 		return min(fromMap, node)

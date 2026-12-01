@@ -61,10 +61,12 @@ type node struct {
 	forward bool                                // for EngineConfig.Forward
 	routes  dataplane.RouteTable                // for EngineConfig.RouteTable
 	standIn func(netmap.BlobKind, string) (netmap.BlobRef, []byte, bool)
-	dns     dataplane.Resolver // for EngineConfig.DNS
-	clock   func() time.Time   // for path.Options.Now; nil: the real one
-	mtuHold time.Duration      // for EngineConfig.MTURaiseHold
-	ifc     *fakeInterface     // for EngineConfig.Interface; nil: none
+	dns     dataplane.Resolver    // for EngineConfig.DNS
+	clock   func() time.Time      // for path.Options.Now; nil: the real one
+	mtuHold time.Duration         // for EngineConfig.MTURaiseHold
+	ifc     *fakeInterface        // for EngineConfig.Interface; nil: none
+	more    []transport.Transport // registered beside the network
+	paths   func(*path.Options)   // changes fastPaths for the node
 	engine  *dataplane.Engine
 	stack   *stack
 }
@@ -114,13 +116,16 @@ func route(relay, dst, next *node) {
 // start runs the node's engine on net and applies its section.
 func (nd *node) start(t *testing.T, net *memory.Network) {
 	t.Helper()
-	reg, err := transport.NewRegistry(net)
+	reg, err := transport.NewRegistry(append([]transport.Transport{net}, nd.more...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ch := tuntest.NewChannelTUN()
 	paths := fastPaths
 	paths.Now = nd.clock
+	if nd.paths != nil {
+		nd.paths(&paths)
+	}
 	cfg := dataplane.EngineConfig{
 		ID: nd.id, Space: testSpace, WireGuardKey: nd.key, Registry: reg, TUN: ch.TUN(), Path: paths, Blobs: nd.blobs, StandIn: nd.standIn, DNS: nd.dns,
 		Forward:      nd.forward,

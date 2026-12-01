@@ -112,8 +112,10 @@ func (nb *neighbor) upSince(l *link) int64 {
 
 // pick returns the link to send on, and whether it is up. The leader
 // (the lower node id) keeps its active link while it is up, but moves to a
-// newer link it accepted once the follower's packets come on it (the
-// follower moved to a link it dialed: promote, or a redial); the follower
+// link it accepted once the follower's packets come on it if that link is
+// newer (the follower moved to a link it dialed: promote, or a redial) or
+// the active one is in doubt (the follower took the traffic back to its
+// fallback: handOver); the follower
 // sends on a link it pinned while that is up, else where the leader's
 // latest packet came from, while that link is up (not where its latest
 // answer came from: an idle link's probe reply would draw it there), else
@@ -123,7 +125,7 @@ func (nb *neighbor) pick() (*link, bool) {
 	nb.mu.Lock()
 	defer nb.mu.Unlock()
 	if !nb.follows {
-		if r, a := nb.lastRecv.Load(), nb.active; r != nil && r != a && !r.dialed && r.up() && (a == nil || r.created > a.created) {
+		if r, a := nb.lastRecv.Load(), nb.active; r != nil && r != a && !r.dialed && r.up() && (a == nil || r.created > a.created || a.doubted()) {
 			nb.setActiveLocked(r)
 		}
 		if a := nb.active; a != nil && a.up() {
@@ -300,6 +302,14 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 }
 
 func (l *link) up() bool { return l.upSince.Load() != 0 && !l.closed() }
+
+// doubted reports whether the link is suspect (past a deadline for an
+// answer, or hinted while silent) or dead and closing.
+func (l *link) doubted() bool {
+	l.lmu.Lock()
+	defer l.lmu.Unlock()
+	return l.lv.probing || l.lv.closeAt != 0
+}
 
 // logAttrs describe the link in logs: whose it is, how it came, what it
 // carried. No network address: like Status, logs may leave the device. The

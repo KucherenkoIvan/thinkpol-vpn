@@ -21,18 +21,21 @@ const (
 )
 
 // mapMTU is the overlay MTU an Apply runs its section at, b its links'
-// budgets: the smallest budget of the links that carry traffic, else
-// b.Initial, and never above the MTU running now (raising is
-// followLinks', after its hold).
+// budgets: the smallest budget of the links that carry traffic, never
+// above the MTU running now (raising is followLinks', after its hold);
+// with no link carrying traffic, the MTU running now, or b.Initial before
+// there is one.
 func (e *Engine) mapMTU(b LinkBudgets) int {
 	m, ok := b.upMTU(e.node.Neighbors())
-	if !ok {
-		m = b.Initial()
+	switch {
+	case e.mtu == 0 && !ok:
+		return b.Initial()
+	case !ok:
+		return e.mtu
+	case e.mtu == 0:
+		return m
 	}
-	if e.mtu > 0 {
-		m = min(m, e.mtu)
-	}
-	return m
+	return min(m, e.mtu)
 }
 
 // followLinks keeps the overlay MTU at what the links that carry traffic
@@ -44,7 +47,8 @@ func (e *Engine) mapMTU(b LinkBudgets) int {
 // section again at the new MTU (reapplyLocked), which turns the overlay's
 // IPv6 off below 1280 and back on above it; one that fails is tried again
 // after a backoff, so the overlay doesn't keep a larger MTU than its links
-// carry. It stops with Close.
+// carry. After an Apply that failed it only lowers the MTU. It stops with
+// Close.
 func (e *Engine) followLinks() {
 	defer close(e.linksFollowed)
 	raise, retry := stoppedTimer(), stoppedTimer()
@@ -75,6 +79,8 @@ func (e *Engine) followLinks() {
 			raiseSince = time.Time{}
 		case target < e.mtu:
 			raiseSince, want = time.Time{}, target
+		case !e.whole:
+			raiseSince = time.Time{}
 		default:
 			if raiseSince.IsZero() {
 				raiseSince = now
@@ -85,7 +91,7 @@ func (e *Engine) followLinks() {
 				raiseSince, want = time.Time{}, target
 			}
 		}
-		if want != e.mtu || failed {
+		if want != e.mtu || failed && e.whole {
 			from := e.mtu
 			if step, err := e.reapplyLocked(want); err != nil {
 				failed = true

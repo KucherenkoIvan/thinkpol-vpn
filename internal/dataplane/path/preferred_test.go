@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -277,13 +278,23 @@ func TestALinkReturnsToItsPreferredEndpoint(t *testing.T) {
 	}
 }
 
-// If the new link dies while the fallback waits out its grace, the
-// fallback, still open, takes the traffic back: it is never closed.
+// If the new link dies while the fallback is kept open, the fallback
+// takes the traffic back: it is never closed. Both ends go back to it at
+// once, even when the dialer follows and the leader's end of the dead
+// link is still open: the leader follows as soon as that end is suspect,
+// not once it closes.
 func TestALinkKeepsItsFallbackWhenTheNewLinkDiesDuringTheMove(t *testing.T) {
 	for _, dialer := range []string{"A", "B"} {
 		t.Run(dialer+" dials", func(t *testing.T) {
 			eachSemantics(t, func(t *testing.T, f *fabric) {
 				f = preferFabric(f)
+				// T = 2·150 + R ms: a link turns suspect within S + R
+				// (100 ms) of its last answer and closes over 300 ms later.
+				// No redial of the first endpoint after the strike within
+				// the test, whose link would replace the dead one at the
+				// far end's listener.
+				f.opts.ControlHold = 150 * time.Millisecond
+				f.opts.PreferRetry.Max = 10 * time.Second
 				f.add("A", "B")
 				other := map[string]string{"A": "B", "B": "A"}[dialer]
 				f.dialEndpoints(dialer, other, "first", "second")
@@ -294,22 +305,28 @@ func TestALinkKeepsItsFallbackWhenTheNewLinkDiesDuringTheMove(t *testing.T) {
 				keepSending(t, a, b, toB, "on the fallback")
 				keepSending(t, b, a, got.ep, "back on the fallback")
 				ab, ba := startFlow(t, a, b, toB), startFlow(t, b, a, got.ep)
+				ab.mark()
+				ba.mark()
+				eventually(t, "both flows arrive", func() bool { return ab.flowing() && ba.flowing() })
 
 				fallbackSince := time.Now()
 				f.silence(dialer, other+"/0", false)
-				eventually(t, "the link moves to the first endpoint", func() bool {
+				eventually(t, "both ends move to the link on the first endpoint", func() bool {
 					active, _ := f.links(dialer, other)
-					return active == 0
+					return active == 0 && f.activeIsNewest(other, dialer)
 				})
+				// The dialer's end dies with no word to the far end, whose
+				// end stays open on a datagram transport until its
+				// liveness rules close it: a leader that keeps sending
+				// there loses what it sends until then.
+				f.cut(dialer, other+"/0")
 				f.silence(dialer, other+"/0", true)
 				eventually(t, "the fallback carries the traffic again", func() bool {
 					active, _ := f.links(dialer, other)
 					return active == 1
 				})
-				ab.mark()
-				ba.mark()
-				// Past the grace, when a fallback that was let go would
-				// have closed.
+				// Past the 1 s keep window, when a fallback that was let go
+				// would have closed.
 				time.Sleep(1200 * time.Millisecond)
 				e := time.Since(fallbackSince)
 				s, _ := f.neighbor(dialer, other)
@@ -323,9 +340,11 @@ func TestALinkKeepsItsFallbackWhenTheNewLinkDiesDuringTheMove(t *testing.T) {
 				}
 				ab.stop()
 				ba.stop()
+				// Measured from before the move.
 				if g, h := ab.longestGap(), ba.longestGap(); g > 150*time.Millisecond || h > 150*time.Millisecond {
-					t.Fatalf("traffic stopped for %v (A to B) and %v (B to A) on the fallback, want under 150 ms", g, h)
+					t.Fatalf("traffic stopped for %v (A to B) and %v (B to A) across the move and back, want under 150 ms", g, h)
 				}
+				t.Logf("longest gaps across the move and back: %v A to B, %v B to A", ab.longestGap(), ba.longestGap())
 			})
 		})
 	}
@@ -412,8 +431,9 @@ func TestAPreferredEndpointMustStayUpBeforeTrafficMoves(t *testing.T) {
 }
 
 // A link that moved to the first endpoint and died soon after (as when a
-// censor lets probes through but kills bulk traffic) is replaced through
-// the fallback, and the next return waits out a penalty of
+// censor lets probes through but kills bulk traffic) hands the traffic
+// back to the fallback, which stays open, idle, while the move is young
+// (10·PreferProof), and the next return waits out a penalty of
 // PreferRetry.Max instead of PreferRetry.Min, so the link doesn't swing
 // between the two.
 func TestAMoveThatDiesYoungDelaysTheNextReturn(t *testing.T) {
@@ -423,21 +443,26 @@ func TestAMoveThatDiesYoungDelaysTheNextReturn(t *testing.T) {
 		f.add("A", "B")
 		f.dialEndpoints("A", "B", "first", "second")
 		f.fallBack("A", "B")
+		fallbackSince := time.Now()
 		f.silence("A", "B/0", false)
-		eventually(t, "the link moves to the first endpoint, the fallback closed", func() bool {
-			active, count := f.links("A", "B")
-			return active == 0 && count == 1
+		eventually(t, "the link moves to the first endpoint", func() bool {
+			active, _ := f.links("A", "B")
+			return active == 0
 		})
+		// Past a second, still young.
+		time.Sleep(1200 * time.Millisecond)
+		if active, count := f.links("A", "B"); active != 0 || count != 2 {
+			t.Fatalf("A's links to B 1.2 s after the move: %d, the active one on endpoint %d; want two, the moved one active and the fallback kept", count, active)
+		}
 		f.silence("A", "B/0", true)
-		eventually(t, "the moved link closes", func() bool {
-			s, _ := f.neighbor("A", "B")
-			for _, l := range s.Links {
-				if l.Endpoint == 0 {
-					return false
-				}
-			}
-			return true
+		eventually(t, "the moved link closes and the fallback carries the traffic", func() bool {
+			active, count := f.links("A", "B")
+			return active == 1 && count == 1
 		})
+		e := time.Since(fallbackSince)
+		if s, _ := f.neighbor("A", "B"); s.Links[0].UpFor < e {
+			t.Fatalf("A's link on the fallback has been up for %v, want the one kept since before the move (%v)", s.Links[0].UpFor, e)
+		}
 		f.silence("A", "B/0", false)
 		died := time.Now()
 		eventually(t, "the link is back on the first endpoint", func() bool {
@@ -448,6 +473,92 @@ func TestAMoveThatDiesYoungDelaysTheNextReturn(t *testing.T) {
 		if back := time.Since(died); back < 900*time.Millisecond {
 			t.Fatalf("back on the first endpoint %v after the moved link died young, want at least 900 ms", back)
 		}
+	})
+}
+
+// blackholeDialer dials through d. Once blackholed, started gets a value
+// as each dial starts, and with blocks set a dial never returns a link:
+// it waits for its context, as a TCP dial does whose SYNs are dropped.
+type blackholeDialer struct {
+	d          transport.Dialer
+	blocks     bool
+	blackholed atomic.Bool
+	started    chan struct{}
+}
+
+func (b *blackholeDialer) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
+	if !b.blackholed.Load() {
+		return b.d.Dial(ctx, endpoint, cfg)
+	}
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	if !b.blocks {
+		return b.d.Dial(ctx, endpoint, cfg)
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A fallback that dies while a background dial of the first endpoint
+// waits for an answer that never comes (the dial itself hangs, or its
+// link is never answered) is redialed at once: the outage is no longer
+// than a plain redial's (the first endpoint's dial timeout, then the
+// fallback), not that plus what the background dial had left.
+func TestAFallbackThatDiesDuringABlackholedDialIsRedialedAtOnce(t *testing.T) {
+	for _, blocks := range []bool{true, false} {
+		t.Run(map[bool]string{true: "the dial hangs", false: "no answer"}[blocks], func(t *testing.T) {
+			testRedialDuringABlackholedDial(t, blocks)
+		})
+	}
+}
+
+func testRedialDuringABlackholedDial(t *testing.T, blocks bool) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
+		f.opts.PreferRetry = path.Range{Min: 20 * time.Millisecond, Max: 20 * time.Millisecond}
+		f.opts.DialTimeout = 2 * time.Second
+		f.add("A", "B")
+		hole := &blackholeDialer{d: silenceable{f: f, from: "A", to: "B/0"}, blocks: blocks, started: make(chan struct{}, 1)}
+		f.dialEndpointsWith("A", "B", map[int]transport.Dialer{0: hole}, "first", "second")
+		hole.blackholed.Store(true)
+		f.silence("A", "B/0", true)
+		eventually(t, "the link falls back to the second endpoint", func() bool {
+			active, _ := f.links("A", "B")
+			return active == 1
+		})
+		select { // drop one the dial loop may have left
+		case <-hole.started:
+		default:
+		}
+		select {
+		case <-hole.started:
+		case <-time.After(wait):
+			t.Fatal("no background dial of the first endpoint")
+		}
+		f.silence("A", "B/1", true)
+		eventually(t, "the fallback closes", func() bool {
+			s, _ := f.neighbor("A", "B")
+			for _, l := range s.Links {
+				if l.Endpoint == 1 {
+					return false
+				}
+			}
+			return true
+		})
+		closed := time.Now()
+		f.silence("A", "B/1", false)
+		eventually(t, "the link is up on the second endpoint again", func() bool {
+			return f.isUp("A", "B")
+		})
+		// The redial's own wait on the first endpoint (2 s), its backoff
+		// and the second endpoint's answer; a background dial left to run
+		// out first adds up to 2 s more.
+		out := time.Since(closed)
+		if out > 2500*time.Millisecond {
+			t.Fatalf("up again %v after the fallback closed, want under 2.5 s", out)
+		}
+		t.Logf("up again %v after the fallback closed", out)
 	})
 }
 
@@ -475,7 +586,9 @@ func (d *countingDialer) times() []time.Time {
 // match a device by the period of its attempts.
 func TestPreferredEndpointAttemptsAreJittered(t *testing.T) {
 	f := newFabric(t, memory.Datagram)
-	f.opts.PreferRetry = path.Range{Min: 40 * time.Millisecond, Max: 40 * time.Millisecond}
+	// Waits of 75–125 ms: 15 of them spread less than 20 ms once in about
+	// 25 000 runs; a timer never fires early, so none is under 75 ms.
+	f.opts.PreferRetry = path.Range{Min: 100 * time.Millisecond, Max: 100 * time.Millisecond}
 	f.add("A", "B")
 	refuser := &countingDialer{}
 	f.dialEndpointsWith("A", "B", map[int]transport.Dialer{0: refuser}, "first", "second")
@@ -488,10 +601,10 @@ func TestPreferredEndpointAttemptsAreJittered(t *testing.T) {
 		d := at[i].Sub(at[i-1])
 		shortest, longest = min(shortest, d), max(longest, d)
 	}
-	if shortest < 25*time.Millisecond {
-		t.Errorf("attempts %v apart, want at least 30 ms (40 ms less a quarter)", shortest)
+	if shortest < 75*time.Millisecond {
+		t.Errorf("attempts %v apart, want at least 75 ms (100 ms less a quarter)", shortest)
 	}
-	if longest-shortest < 8*time.Millisecond {
-		t.Errorf("attempts %v to %v apart: no jitter", shortest, longest)
+	if longest-shortest < 20*time.Millisecond {
+		t.Errorf("attempts %v to %v apart, want them spread over at least 20 ms of the 50 ms the jitter allows", shortest, longest)
 	}
 }

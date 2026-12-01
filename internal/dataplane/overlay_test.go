@@ -188,6 +188,27 @@ func TestALinkOnProbationDoesNotLowerTheOverlayMTU(t *testing.T) {
 	}
 }
 
+// A link MTU, the map's or the node's, is the path MTU of datagram
+// transports: it lowers a udp link's budget, never a stream transport's,
+// whose packets TCP segments to fit (reality's stays 1500 − 130).
+func TestALinkMTUBindsDatagramTransportsOnly(t *testing.T) {
+	reg, err := transport.NewRegistry(udp.New(udp.Options{}), reality.New(reality.Options{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := dataplane.LinkBudgetsOf(&dataplane.PathConfig{}, &dataplane.InboundConfig{}, reg, 0)
+	capped := dataplane.LinkBudgetsOf(&dataplane.PathConfig{}, &dataplane.InboundConfig{}, reg, 1300)
+	want, _ := full.Budget("reality", transport.Shaping{}, 0)
+	for name, b := range map[string]dataplane.LinkBudgets{"the map's": full, "the node's": capped} {
+		if m, _ := b.Budget("reality", transport.Shaping{}, 1300); m != want {
+			t.Errorf("reality under %s link MTU 1300: %d for the overlay, want %d as without one", name, m, want)
+		}
+		if m, _ := b.Budget("udp", transport.Shaping{}, 1300); m != 1300-180 {
+			t.Errorf("udp under %s link MTU 1300: %d for the overlay, want %d", name, m, 1300-180)
+		}
+	}
+}
+
 // MinLinkMTU is the smallest link MTU that leaves MinOverlayMTU on an
 // unshaped link of every built-in transport, and udp, the one with the
 // most overhead, has no byte to spare at it.

@@ -166,10 +166,12 @@ type Engine struct {
 	inbound map[string]*transport.PeerTable
 	links   map[string][]transport.PeerLink // last applied, by transport
 
-	// section is the last section an Apply applied whole (nil after one
-	// failed), which followLinks applies again at a new MTU; budgets are
-	// the links' of the section applied last (LinkBudgets).
+	// section is the last section an Apply ran, which followLinks applies
+	// again at a new MTU, and whole whether it applied whole: after one
+	// that failed, followLinks only lowers the MTU. budgets are the links'
+	// of the section applied last (LinkBudgets).
 	section *netmap.Section
+	whole   bool
 	budgets LinkBudgets
 
 	// What runs now, for the router table and Status.
@@ -334,19 +336,18 @@ func (e *Engine) Apply(ctx context.Context, s netmap.Section) error {
 	return e.applyLocked(ctx, s)
 }
 
-// applyLocked is Apply with the engine locked. Only a section that applied
-// whole is kept for followLinks: re-applying an older one would bring back
-// what the failed one revoked, so after a failure the MTU waits for the
-// next Apply.
+// applyLocked is Apply with the engine locked. The section is kept for
+// followLinks even when it failed: re-applying an older one would bring
+// back what the failed one revoked. After a failure followLinks only
+// lowers the MTU (what the overlay sends past a link's budget is lost);
+// raising waits for an Apply that applies whole.
 func (e *Engine) applyLocked(ctx context.Context, s netmap.Section) error {
 	e.tracing = newApplyTrace(time.Now())
 	step, err := e.apply(ctx, s, 0)
-	e.lastErr, e.section = "", nil
+	e.lastErr, e.section, e.whole = "", &s, err == nil
 	if err != nil {
 		e.lastErr = step
 		e.debug("apply failed", "step", step, "err", err)
-	} else {
-		e.section = &s
 	}
 	tr := e.tracing.done(e.lastErr)
 	e.tracing, e.lastApply = nil, &tr

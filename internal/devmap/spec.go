@@ -97,7 +97,7 @@ type Node struct {
 	// terms (the largest IPv6 packet it carries: an IPv4 path MTU plus
 	// 20); 0 when not written. A link takes the smaller of its two ends'
 	// (Plan), which binds both, and links of neither keep their
-	// transport's default.
+	// transport's default. Only datagram transports (udp) budget on it.
 	LinkMTU int
 	Pos     Pos
 }

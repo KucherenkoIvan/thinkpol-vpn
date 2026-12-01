@@ -10,13 +10,12 @@ import (
 // A dialed link on a fallback endpoint returns to an earlier one (the
 // package doc, "Liveness"): hold keeps the link and runs prefer beside it,
 // which dials the earlier endpoints in the background; a link of theirs
-// that proves itself takes the traffic, and the fallback closes once the
-// far end has followed (handOver).
+// that proves itself takes the traffic, and the fallback stays open, idle,
+// until the move is no longer young (handOver).
 
-// handoverGrace is how long a link that traffic moved off stays open: what
-// the far end sent on it before it followed is still read, and the link
-// takes the traffic back if its successor dies first.
-const handoverGrace = time.Second
+// maxKeep caps how long a fallback stays open after traffic moved off it
+// (keepFallback).
+const maxKeep = 30 * time.Second
 
 // youngFor is how long, in units of Options.PreferProof, a link that took
 // over from a fallback must live for the move to count as a success; one
@@ -39,9 +38,11 @@ const (
 // returns is what a dial loop remembers of its links' returns to an
 // earlier endpoint: how many moved links in a row died young (youngFor).
 // A censor that lets an endpoint's probes through but kills its bulk
-// traffic makes each move die young: every strike doubles the wait before
-// the next attempt, and the link that died is replaced through the
-// endpoint it had replaced, so the link settles on the fallback.
+// traffic makes each move die young: the fallback, still open, takes the
+// traffic back (handOver), and each strike after the first doubles the
+// wait before the next attempt, from PreferRetry.Max; a link that died
+// young with the fallback gone is replaced through the fallback's
+// endpoint. So the link settles on the fallback.
 type returns struct {
 	strikes int
 }
@@ -128,7 +129,7 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 		}
 		select {
 		case <-l.done:
-			if p := run.orphan(); p.link != nil {
+			if p := run.orphaned(); p.link != nil {
 				n.opts.Log.Info("link moved to a preferred endpoint early: the link it was to replace closed",
 					append(p.link.logAttrs(n.now()), "from_transport", l.transport, "from_endpoint", l.endpoint)...)
 				l.nb.promote(p.link, l)
@@ -145,6 +146,7 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 			return holdStopped, 0
 		case p := <-run.found():
 			run.taken = true
+			run.cancel()
 			switch n.handOver(ctx, l, p.link) {
 			case handedOver:
 				movedAt, from, l, i = n.now(), i, p.link, p.endpoint
@@ -162,16 +164,17 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 // preferRun is one prefer running beside a held link. A nil one runs
 // nothing.
 type preferRun struct {
-	cancel   context.CancelFunc
-	orphaned chan struct{}
-	result   chan promotion // prefer's one result
-	taken    bool           // result was received
+	cancel context.CancelFunc
+	orphan context.CancelFunc // ends prefer's orphaned context
+	result chan promotion     // prefer's one result
+	taken  bool               // result was received
 }
 
 func (n *Node) startPrefer(ctx context.Context, id NodeID, eps []Endpoint, js []int, wait time.Duration) *preferRun {
 	pctx, cancel := context.WithCancel(ctx)
-	run := &preferRun{cancel: cancel, orphaned: make(chan struct{}), result: make(chan promotion, 1)}
-	if !n.spawn(func() { run.result <- n.prefer(pctx, run.orphaned, id, eps, js, wait) }) {
+	orphaned, orphan := context.WithCancel(pctx)
+	run := &preferRun{cancel: cancel, orphan: orphan, result: make(chan promotion, 1)}
+	if !n.spawn(func() { run.result <- n.prefer(pctx, orphaned, id, eps, js, wait) }) {
 		cancel()
 		return nil
 	}
@@ -186,14 +189,15 @@ func (run *preferRun) found() <-chan promotion {
 	return run.result
 }
 
-// orphan tells prefer that the link it would replace closed, and returns
-// its candidate if one was up: prefer hands that over without the rest of
-// its proof, and dials nothing more.
-func (run *preferRun) orphan() promotion {
+// orphaned tells prefer that the link it would replace closed, and
+// returns its candidate if one was up: prefer hands that over without the
+// rest of its proof, and gives up a dial still waiting for an answer, so
+// the link is redialed no later than if prefer hadn't run.
+func (run *preferRun) orphaned() promotion {
 	if run == nil || run.taken {
 		return promotion{}
 	}
-	close(run.orphaned)
+	run.orphan()
 	run.taken = true
 	p := <-run.result
 	run.cancel()
@@ -215,17 +219,14 @@ func (run *preferRun) stop() {
 // prefer dials the endpoints js of eps in priority order, a round after
 // each wait (the first given, then doubling within Options.PreferRetry,
 // each spread by jitter), until one's link stays up for
-// Options.PreferProof, and returns it. Once orphaned is closed it returns
-// a candidate that is up at once, and starts no other dial. It returns
-// none once ctx ends.
-func (n *Node) prefer(ctx context.Context, orphaned <-chan struct{}, id NodeID, eps []Endpoint, js []int, wait time.Duration) promotion {
+// Options.PreferProof, and returns it. Once orphaned (a child of ctx)
+// ends, it returns a candidate that is up at once, gives up a dial that
+// isn't, and starts no other. It returns none once ctx ends.
+func (n *Node) prefer(ctx, orphaned context.Context, id NodeID, eps []Endpoint, js []int, wait time.Duration) promotion {
 	for {
 		t := time.NewTimer(jitter(wait))
 		select {
-		case <-ctx.Done():
-			t.Stop()
-			return promotion{}
-		case <-orphaned:
+		case <-orphaned.Done():
 			t.Stop()
 			return promotion{}
 		case <-t.C:
@@ -234,12 +235,7 @@ func (n *Node) prefer(ctx context.Context, orphaned <-chan struct{}, id NodeID, 
 			if l := n.tryPreferred(ctx, orphaned, id, eps[j], j); l != nil {
 				return promotion{l, j}
 			}
-			select {
-			case <-orphaned:
-				return promotion{}
-			default:
-			}
-			if ctx.Err() != nil {
+			if orphaned.Err() != nil {
 				return promotion{}
 			}
 		}
@@ -248,11 +244,11 @@ func (n *Node) prefer(ctx context.Context, orphaned <-chan struct{}, id NodeID, 
 }
 
 // tryPreferred dials ep, endpoint j of id's link, and returns its link once
-// it has been up for Options.PreferProof, or once orphaned is closed; nil
-// if it didn't come up within DialTimeout, closed, or ctx ended (it is
-// closed then).
-func (n *Node) tryPreferred(ctx context.Context, orphaned <-chan struct{}, id NodeID, ep Endpoint, j int) *link {
-	tl, err := n.dialEndpoint(ctx, ep)
+// it has been up for Options.PreferProof, or once orphaned ends while it
+// is up; nil if it didn't come up within DialTimeout or before orphaned
+// ended, closed, or ctx ended (it is closed then).
+func (n *Node) tryPreferred(ctx, orphaned context.Context, id NodeID, ep Endpoint, j int) *link {
+	tl, err := n.dialEndpoint(orphaned, ep)
 	if err != nil {
 		n.opts.Log.Debug("preferred endpoint dial failed", "neighbor", id, "transport", ep.Transport, "endpoint", j, "err", redact(err))
 		return nil
@@ -267,7 +263,10 @@ func (n *Node) tryPreferred(ctx context.Context, orphaned <-chan struct{}, id No
 		return nil
 	case <-l.done:
 		return nil
-	case <-ctx.Done():
+	case <-orphaned.Done():
+		if ctx.Err() == nil && l.up() {
+			return l
+		}
 		l.close(notNeeded, nil)
 		return nil
 	}
@@ -275,11 +274,12 @@ func (n *Node) tryPreferred(ctx context.Context, orphaned <-chan struct{}, id No
 	defer proof.Stop()
 	select {
 	case <-proof.C:
-	case <-orphaned:
+	case <-orphaned.Done():
+		if ctx.Err() != nil {
+			l.close(notNeeded, nil)
+			return nil
+		}
 	case <-l.done:
-		return nil
-	case <-ctx.Done():
-		l.close(notNeeded, nil)
 		return nil
 	}
 	if l.closed() {
@@ -293,19 +293,27 @@ type handover int
 
 const (
 	handedOver      handover = iota // the old link is retired or died: nl carries on
-	handedBack                      // nl died first: the old link carries on
+	handedBack                      // nl died young: the old link carries on
 	handoverStopped                 // ctx ended first: nothing was closed
 )
 
+// keepFallback is how long a link that traffic moved off stays open: while
+// the move is young (youngFor), capped at maxKeep.
+func (n *Node) keepFallback() time.Duration {
+	return min(youngFor*n.opts.PreferProof, maxKeep)
+}
+
 // handOver moves the neighbor's traffic from old to its successor nl,
-// make before break: both ends send on nl at once (neighbor.promote), and
-// old closes handoverGrace later, with a close notice. If nl closes first,
-// old, still open, takes the traffic back.
+// make before break: both ends send on nl at once (neighbor.promote).
+// old stays open, idle but probed, so what the far end sent on it before
+// it followed is still read, and closes keepFallback later, with a close
+// notice. If nl closes first, old takes the traffic back: a move that dies
+// young costs a hand-back, not a dead link.
 func (n *Node) handOver(ctx context.Context, old, nl *link) handover {
 	nb := nl.nb
 	nb.promote(nl, old)
 	n.opts.Log.Info("link moved to a preferred endpoint", append(nl.logAttrs(n.now()), "from_transport", old.transport, "from_endpoint", old.endpoint)...)
-	t := time.NewTimer(handoverGrace)
+	t := time.NewTimer(n.keepFallback())
 	defer t.Stop()
 	select {
 	case <-t.C:
@@ -315,7 +323,7 @@ func (n *Node) handOver(ctx context.Context, old, nl *link) handover {
 		return handedOver
 	case <-nl.done:
 		nb.promote(old, nl)
-		n.opts.Log.Info("link kept: its successor on a preferred endpoint closed during the move",
+		n.opts.Log.Info("link kept: its successor on a preferred endpoint closed young",
 			append(old.logAttrs(n.now()), "to_transport", nl.transport, "to_endpoint", nl.endpoint)...)
 		return handedBack
 	case <-ctx.Done():
