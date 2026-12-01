@@ -253,7 +253,7 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		t.Errorf("before device-b leaves, main holds no route for it:\n%s\n%s", v4, v6)
 	}
 	// device-b leaves the space: its routes go, from main too.
-	space.builder.MustExec(t, "sh", "-ec", `sed -e '/name: device-b/,+1d' -e '/device-b\]/d' /src/lab/maps/m0.yaml > /tmp/m0/m0-no-b.yaml`)
+	space.builder.MustExec(t, "sh", "-ec", `sed -e '/name: device-b/,+1d' -e '/\[.*device-b/d' /src/lab/maps/m0.yaml > /tmp/m0/m0-no-b.yaml`)
 	space.spec = "/tmp/m0/m0-no-b.yaml"
 	envelope2, v2 := space.build(t)
 	putMap(t, server, envelope2)

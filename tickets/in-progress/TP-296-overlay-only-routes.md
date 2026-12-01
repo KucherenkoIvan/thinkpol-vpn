@@ -93,3 +93,4 @@ Round 1 (9d3fe6bb).
 - 2026-12-01 checks on 8bed5f29 (merge of master ef909a5a, then the ticket): go test of the touched packages (Mac) exit 0, 85 s; make lint (Mac) exit 0, 40 s; GOOS=linux go vet ./... exit 0; buf breaking against origin/master exit 0; make test (a lab run's Linux host) exit 0, 83 s, 46 packages ok; make lab-gotest PKG=./lab RUN='^TestOverlayRoutesLeaveTheRestToAnotherVPN$' exit 0 (27.9 s); RUN='^TestKillSwitchUnderSystemd$' exit 0, its own run, four parallel subtests 75–83 s (the parent's 0.00 s is its time without them); RUN='^(TestRouteTableSendsOnlyDirectAroundTheTunnel|TestNoIPv6LeavesAroundTheTunnel)$' exit 0 (70.2 s, 40.8 s)
 - 2026-12-01 not verified: the macOS behaviour on a device (the device box; checklist in Notes)
 - 2026-12-01 in-progress → review
+- 2026-12-01 review → in-progress (round 2: S1–S3, N7) — owner: agent-tp-296, branch: tp-296-overlay-routes
