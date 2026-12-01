@@ -126,6 +126,12 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 			table = append(table, line)
 		}
 	}
+	t.Logf("TP299 device-a status:\n%s", devA.MustExec(t, "thinkpol", "status", "-json"))
+	if d, err := time.ParseDuration(os.Getenv("THINKPOL_LAB_TP299_HOLD")); err == nil {
+		// Diagnosis by hand: docker exec into the lab's nodes meanwhile.
+		t.Logf("TP299 holding the lab for %v", d)
+		time.Sleep(d)
+	}
 	netem(t, router, ifaces, 0, "")
 	t.Logf("TP299 table:\n%s", strings.Join(table, "\n"))
 }
