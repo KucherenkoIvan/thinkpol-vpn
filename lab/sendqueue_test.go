@@ -248,6 +248,8 @@ type sendQueueCell struct {
 	handshakes  int           // completed during the upload
 	hsExtra     time.Duration // the longest gap between handshakes, less rekeyAfter
 	counters    map[string]uint64
+	redials     string  // device-a's loss-driven redials (TP-303) after the upload
+	resent      float64 // its outer connection's latest judged resent share
 }
 
 func (c sendQueueCell) String() string {
@@ -259,9 +261,9 @@ func (c sendQueueCell) String() string {
 	if policy == "" {
 		policy = "default"
 	}
-	return fmt.Sprintf("rate=%gMbit policy=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB | handshakes=%d extra=%v | %s",
+	return fmt.Sprintf("rate=%gMbit policy=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
 		c.rate, policy, c.goodput, c.retransmits, c.pingMedian.Round(time.Millisecond), c.pingP95.Round(time.Millisecond), 100*c.pingLoss,
-		c.notsent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "))
+		c.notsent, 100*c.resent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "), c.redials)
 }
 
 var (
@@ -373,6 +375,17 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 	c.counters = map[string]uint64{}
 	for _, k := range []string{"path.queue_full", "path.queue_expired", "path.wg_control_queue_full"} {
 		c.counters[k] = after[k] - before[k]
+	}
+	// The outer TCP's own loss at the bottleneck, and whether it made
+	// device-a try a fresh connection (TP-303): logged, not judged.
+	if st, err := readStatus(dev, 10*time.Second); err == nil && st.DataPlane != nil && len(st.DataPlane.Neighbors) == 1 {
+		n := st.DataPlane.Neighbors[0]
+		c.redials = fmt.Sprintf("tried %s, moved %s, kept %s", n.RedialsTried, n.RedialsMoved, n.RedialsKept)
+		for _, l := range n.Links {
+			if l.Active && l.ResentShare != nil {
+				c.resent = *l.ResentShare
+			}
+		}
 	}
 	return c
 }
