@@ -35,18 +35,24 @@
 //
 // # The overlay's MTU
 //
-// The overlay's MTU ([OverlayMTU]) is what the node's links leave after
-// the transport, the path header and WireGuard. Links are budgeted as
-// IPv6 whatever their endpoint's family, so nodes agree as long as their
-// links do: 1320 for unshaped udp over a link MTU of 1500
-// ([DefaultLinkMTU]). The overlay MTU is meant to be space-wide, computed
-// by the map builder from every link's budget (TP-030); until then each
-// node uses the floor of its own links, and a relay drops and counts the
-// packets too long for its next link (path.Counters.TooLarge). A link that
-// leaves less than [MinOverlayMTU] is skipped rather than holding the node
-// back. Where the MTU is below IPv6's minimum of 1280 ([MinIPv6MTU]), the
-// overlay carries IPv4 only and the node's status says so
-// (Status.IPv6Off).
+// Each link's budget ([LinkBudgets]) is what it leaves after the
+// transport, the path header and WireGuard, on the network MTU under it:
+// the map's for the link, capped by the node's own setting
+// ([EngineConfig.LinkMTU]), else the transport's default
+// (transport.LinkMTUDefaulter: 1460 for udp), else [DefaultLinkMTU]. Links
+// are budgeted as IPv6 whatever their endpoint's family, so the two ends
+// agree: 1280 for unshaped udp, 1370 for reality. The engine runs the
+// overlay at the smallest budget of the links that are up, starting from
+// [OverlayMTU] (the links' first endpoints and the links it accepts): a
+// smaller budget applies as soon as its link is up, a larger one once it
+// has held for [EngineConfig.MTURaiseHold], and with no link up the MTU
+// stays. A change applies the last section again at the new MTU. A relay
+// drops and counts the packets too long for its next link
+// (path.Counters.TooLarge), as a link does what its transport refuses. A
+// link that leaves less than [MinOverlayMTU] is skipped rather than
+// holding the node back. Where the MTU is below IPv6's minimum of 1280
+// ([MinIPv6MTU]), the overlay carries IPv4 only and the node's status
+// says so (Status.IPv6Off).
 //
 // # The overlay interface after a link event
 //

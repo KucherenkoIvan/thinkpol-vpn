@@ -164,7 +164,7 @@ type link struct {
 	probes map[uint64]int64 // token → when sent
 
 	packetsIn, packetsOut, bytesIn, bytesOut, queueFull atomic.Uint64
-	readFailures, writeFailures                         atomic.Uint64
+	readFailures, writeFailures, tooLong                atomic.Uint64
 
 	// For logs: the socket's local port, and the far end's address as
 	// last seen (the watcher's alone) with its tag (remoteTag).
@@ -300,6 +300,19 @@ func (l *link) failed(op string, count *atomic.Uint64, err error) {
 	l.node.opts.Log.Log(context.Background(), level, "link "+op+" failed", append(l.logAttrs(0), "err", redact(err))...)
 }
 
+// refusedTooLong logs a frame of size bytes the transport refused as too
+// long for the link: the first of a link at warning level, since what the
+// overlay sends at that size is lost until the link's network MTU is set
+// lower (the map's link_mtu, or the node's), the rest at debug.
+func (l *link) refusedTooLong(size int, err error) {
+	level := slog.LevelDebug
+	if l.tooLong.Add(1) == 1 {
+		level = slog.LevelWarn
+	}
+	l.node.opts.Log.Log(context.Background(), level, "link refused a packet as too long for its network",
+		append(l.logAttrs(0), "frame_bytes", size, "err", redact(err))...)
+}
+
 // watchRemote logs the far end's address changing under the link (a NAT
 // rebind the listener follows), by its tag. Only the node's watcher calls
 // it.
@@ -424,6 +437,7 @@ func (l *link) writeLoop() {
 			return
 		case errors.Is(err, transport.ErrPacketTooLong) || errors.Is(err, transport.ErrPacketSize):
 			l.node.counters.tooLarge.Add(1)
+			l.refusedTooLong(size, err)
 		default:
 			l.node.counters.writeFailed.Add(1)
 			l.failed("write", &l.writeFailures, err)

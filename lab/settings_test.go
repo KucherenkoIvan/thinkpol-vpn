@@ -14,7 +14,8 @@ import (
 // file alone, then with the same key in the environment, then as a flag
 // too: each source wins over the next (docs/design/configuration.md
 // "Precedence and narrowing"), and `thinkpol status` shows the result.
-// The key is link_mtu, which the overlay's MTU follows one for one.
+// The key is link_mtu, which the overlay's MTU follows one for one
+// (unset, a udp link assumes 1460).
 func TestTheNodeFileSetsUp(t *testing.T) {
 	t.Parallel()
 	l := tunnelPool.Acquire(t)
@@ -47,10 +48,11 @@ func TestTheNodeFileSetsUp(t *testing.T) {
 	fromFile := overlayMTU(nil)
 	fromEnv := overlayMTU([]string{"THINKPOL_LINK_MTU=1300"})
 	fromFlag := overlayMTU([]string{"THINKPOL_LINK_MTU=1300"}, "-link-mtu", "1200")
-	t.Logf("overlay MTU: %d by default (link MTU 1500), %d from the file (1400), %d from the environment (1300), %d from the flag (1200)",
+	t.Logf("overlay MTU: %d by default (udp's link MTU of 1460), %d from the file (1400), %d from the environment (1300), %d from the flag (1200)",
 		byDefault, fromFile, fromEnv, fromFlag)
-	if byDefault-fromFile != 100 || fromFile-fromEnv != 100 || fromEnv-fromFlag != 100 {
-		t.Fatalf("overlay MTU %d by default, %d from the file, %d from the environment, %d from the flag: want 100 apart each",
+	// An unshaped udp link leaves the overlay its link MTU less 180.
+	if byDefault != 1280 || fromFile != 1400-180 || fromEnv != 1300-180 || fromFlag != 1200-180 {
+		t.Fatalf("overlay MTU %d by default, %d from the file, %d from the environment, %d from the flag: want 1280, 1220, 1120, 1020",
 			byDefault, fromFile, fromEnv, fromFlag)
 	}
 

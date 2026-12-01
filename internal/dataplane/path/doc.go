@@ -78,7 +78,13 @@
 // With no answer within T = 2·[Options.ControlHold] + D + R it closes,
 // sending a close notice the far end obeys, and a dialed link is redialed
 // through its endpoints in priority order with a backoff
-// ([Options.RedialMin], [Options.RedialMax]). So a link dying under
+// ([Options.RedialMin], [Options.RedialMax]). A dialed link up on a
+// fallback endpoint dials the earlier endpoints of other transports in the
+// background ([Options.PreferRetry]); the first whose link stays up for
+// [Options.PreferProof] becomes the neighbor's active link, and the
+// fallback closes a second later with a close notice, so traffic moves
+// before the old link goes. Endpoints of its own transport aren't dialed
+// beside it: a listener keeps one link per credential. So a link dying under
 // traffic is found within S + R + T of its last answer, 2.0–4.5 s
 // unshaped. Packets moving to another of a neighbor's links, or a peer's
 // to another first hop, make a link silent for R suspect at once.
