@@ -31,6 +31,7 @@ import (
 //
 //	table inet thinkpol-supervisor {
 //	  chain forward { hook forward priority filter; policy drop;
+//	    meta iiftype none meta mark set meta mark | spaceMark
 //	    meta iiftype none goto space_out
 //	    meta oiftype none ct state established,related accept }
 //	  chain space_out {
@@ -62,13 +63,15 @@ import (
 //	    per dial: daddr A meta l4proto <proto> th dport P accept
 //	    drop }
 //	  chain postrouting { type nat hook postrouting priority srcnat;
-//	    meta iiftype none oifname <uplink> masquerade to :MasqueradePorts }
+//	    meta mark & spaceMark != 0 oifname <uplink> masquerade to :MasqueradePorts }
 //	}
 //
 // The space's interfaces are the worker's TUN and WireGuard devices, the
 // only ones of type "none" (ARPHRD_NONE) in a container: Docker's are
 // Ethernet (veth) and loopback, so the table needs no interface name of
-// the worker's. Every packet the space forwards out (not only a flow's
+// the worker's. Postrouting has no input interface to match, so the
+// forward chain marks the space's packets (spaceMark, one bit of the
+// packet mark) for the masquerade. Every packet the space forwards out (not only a flow's
 // first) goes through space_out, so a grant taken back stops its flows at
 // once, with no conntrack flush. The input chain holds the container's
 // own interfaces to the strong host model: a packet that comes in on one
@@ -336,6 +339,7 @@ func buildContainerTable(st containerState) error {
 		c.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: exprs})
 	}
 
+	add(forward, all(ifType(expr.MetaKeyIIFTYPE), setMarkBit(spaceMark))...)
 	add(forward, all(ifType(expr.MetaKeyIIFTYPE), jump(spaceOut))...)
 	add(forward, all(ifType(expr.MetaKeyOIFTYPE), ctState(expr.CtStateBitESTABLISHED|expr.CtStateBitRELATED), accept())...)
 	addFlowCap(add, spaceOut, st.maxFlows)
@@ -377,7 +381,7 @@ func buildContainerTable(st containerState) error {
 	add(workerAccept, drop(nil)...)
 
 	if st.uplink != "" {
-		add(nat, all(ifType(expr.MetaKeyIIFTYPE), linkExact(expr.MetaKeyOIFNAME, st.uplink), []expr.Any{
+		add(nat, all(markBit(spaceMark), linkExact(expr.MetaKeyOIFNAME, st.uplink), []expr.Any{
 			&expr.Counter{},
 			&expr.Immediate{Register: 2, Data: binaryutil.BigEndian.PutUint16(MasqueradePorts[0])},
 			&expr.Immediate{Register: 3, Data: binaryutil.BigEndian.PutUint16(MasqueradePorts[1])},
@@ -398,9 +402,32 @@ func addFlowCap(add func(*nftables.Chain, ...expr.Any), chain *nftables.Chain, m
 	}
 }
 
+// spaceMark is the packet mark bit the container's forward chain sets on
+// what the space forwards, for its masquerade.
+const spaceMark = 1 << 30
+
+// setMarkBit is "meta mark set meta mark | bit".
+func setMarkBit(bit uint32) []expr.Any {
+	return []expr.Any{
+		&expr.Meta{Key: expr.MetaKeyMARK, Register: 1},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4,
+			Mask: binaryutil.NativeEndian.PutUint32(^bit), Xor: binaryutil.NativeEndian.PutUint32(bit)},
+		&expr.Meta{Key: expr.MetaKeyMARK, SourceRegister: true, Register: 1},
+	}
+}
+
+// markBit is "meta mark & bit != 0".
+func markBit(bit uint32) []expr.Any {
+	return []expr.Any{
+		&expr.Meta{Key: expr.MetaKeyMARK, Register: 1},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4, Mask: binaryutil.NativeEndian.PutUint32(bit), Xor: make([]byte, 4)},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: make([]byte, 4)},
+	}
+}
+
 // ifType is "meta iiftype|oiftype none": the worker's TUN and WireGuard
-// devices (ARPHRD_NONE). A packet without that interface (a locally made
-// one at postrouting) doesn't match.
+// devices (ARPHRD_NONE). A packet without that interface doesn't match
+// (none has an input interface at postrouting).
 func ifType(key expr.MetaKey) []expr.Any {
 	return []expr.Any{
 		&expr.Meta{Key: key, Register: 1},
