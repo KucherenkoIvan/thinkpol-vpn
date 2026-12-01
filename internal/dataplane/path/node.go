@@ -69,9 +69,16 @@ type Options struct {
 	// HopLimit is what this node's packets start with and the most a
 	// packet it relays may keep (default DefaultHopLimit).
 	HopLimit uint8
-	// QueueLen is each link's send queue, in packets (default 256). A full
-	// queue drops.
+	// QueueLen is each link's packet queue, in packets (default 256). A
+	// full queue drops, and CoDel drops packets that wait too long before
+	// it fills (the package doc, "Send queue").
 	QueueLen int
+	// LegacyQueue, above 0, is the lab's baseline only: each link sends
+	// every packet frame through one queue of LegacyQueue packets that
+	// drops only when full, with no WireGuard control lane and no CoDel
+	// (the package doc, "Send queue"). Production leaves it 0. Negative,
+	// or set with QueueLen, is refused.
+	LegacyQueue int
 	// Selector picks first hops for peers and next hops for routes that
 	// don't bring their own (default Failover with a 20 s hold-down).
 	Selector Selector
@@ -91,6 +98,16 @@ type Options struct {
 	// afterFunc starts the links' deadline timers (tests run them on a
 	// fake clock).
 	afterFunc func(time.Duration, func()) timer
+}
+
+func (o Options) checkLegacyQueue() error {
+	switch {
+	case o.LegacyQueue < 0:
+		return fmt.Errorf("path: LegacyQueue %d, want 0 (off) or a number of packets", o.LegacyQueue)
+	case o.LegacyQueue > 0 && o.QueueLen > 0:
+		return fmt.Errorf("path: LegacyQueue %d and QueueLen %d both set; the legacy queue's length is LegacyQueue", o.LegacyQueue, o.QueueLen)
+	}
+	return nil
 }
 
 // timer is the part of *time.Timer a link's deadline needs.
@@ -132,6 +149,7 @@ func (o Options) withDefaults() (Options, error) {
 	if o.HopLimit == 0 {
 		o.HopLimit = DefaultHopLimit
 	}
+	legacyErr := o.checkLegacyQueue() // before QueueLen's default
 	if o.QueueLen <= 0 {
 		o.QueueLen = 256
 	}
@@ -144,7 +162,7 @@ func (o Options) withDefaults() (Options, error) {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	errs := []error{o.Burst.check("Burst"), o.Response.check("Response"), o.IdleDefault.check("IdleDefault")}
+	errs := []error{o.Burst.check("Burst"), legacyErr, o.Response.check("Response"), o.IdleDefault.check("IdleDefault")}
 	for name, r := range o.Idle {
 		errs = append(errs, r.check("Idle["+name+"]"))
 		if r.Min <= o.Burst.Max {
@@ -693,9 +711,17 @@ type Counters struct {
 	HopLimit    uint64 // would have reached the next node with no hops left
 	NoPath      uint64 // no link to any next or first hop
 	UnknownPeer uint64 // for this node, from a node no Bind has as a peer
-	QueueFull   uint64 // a link's send queue or a Bind's receive queue was full
-	Malformed   uint64 // not a frame this node understands, or too long for WireGuard
-	OtherSpace  uint64 // links refused: their listener put them in another space
+	// QueueFull: a link's packet or control lane was full, or a Bind's
+	// receive queue; a full WireGuard control lane is WGControlQueueFull.
+	QueueFull uint64
+	// WGControlQueueFull: a link's lane for WireGuard handshake messages
+	// and keepalives was full.
+	WGControlQueueFull uint64
+	// QueueExpired: dropped by a link's send queue's CoDel, for waiting
+	// too long (path's doc, "Send queue").
+	QueueExpired uint64
+	Malformed    uint64 // not a frame this node understands, or too long for WireGuard
+	OtherSpace   uint64 // links refused: their listener put them in another space
 	// TooLarge: longer than a WireGuard message may be, or than the
 	// network under a link carries (its transport said so), sent or
 	// relayed. Overlay MTUs above what the links carry show up here.
@@ -712,6 +738,7 @@ type counters struct {
 	sent, delivered, forwarded                      atomic.Uint64
 	noRoute, spoofed, hopLimit, noPath, unknownPeer atomic.Uint64
 	queueFull, malformed, otherSpace                atomic.Uint64
+	wgControlQueueFull, queueExpired                atomic.Uint64
 	tooLarge, writeFailed, readFailed               atomic.Uint64
 	controlSent, controlReceived                    atomic.Uint64
 }
@@ -723,6 +750,7 @@ func (n *Node) Counters() Counters {
 		Sent: c.sent.Load(), Delivered: c.delivered.Load(), Forwarded: c.forwarded.Load(),
 		NoRoute: c.noRoute.Load(), Spoofed: c.spoofed.Load(), HopLimit: c.hopLimit.Load(), NoPath: c.noPath.Load(),
 		UnknownPeer: c.unknownPeer.Load(), QueueFull: c.queueFull.Load(), Malformed: c.malformed.Load(),
+		WGControlQueueFull: c.wgControlQueueFull.Load(), QueueExpired: c.queueExpired.Load(),
 		OtherSpace: c.otherSpace.Load(), TooLarge: c.tooLarge.Load(), WriteFailed: c.writeFailed.Load(),
 		ReadFailed: c.readFailed.Load(), ControlSent: c.controlSent.Load(), ControlReceived: c.controlReceived.Load(),
 	}
@@ -760,7 +788,11 @@ type LinkStatus struct {
 	PacketsOut uint64
 	BytesIn    uint64
 	BytesOut   uint64
-	QueueFull  uint64
+	// QueueFull, WGControlQueueFull and QueueExpired are this link's
+	// share of Counters' (a Bind's receive queue isn't a link's).
+	QueueFull          uint64
+	WGControlQueueFull uint64
+	QueueExpired       uint64
 }
 
 // Neighbors reports every adjacent node the node knows of: each one it

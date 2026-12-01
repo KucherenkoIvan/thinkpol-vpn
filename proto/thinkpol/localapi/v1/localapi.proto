@@ -723,7 +723,14 @@ message Link {
   uint64 packets_out = 9;
   uint64 bytes_in = 10;
   uint64 bytes_out = 11;
+  // Frames this link dropped: its packet or control lane was full
+  // (queue_full), its lane for WireGuard handshake messages and keepalives
+  // was (wg_control_queue_full), or CoDel dropped a packet that waited too
+  // long (queue_expired). The node's totals are the counters
+  // path.queue_full, path.wg_control_queue_full and path.queue_expired.
   uint64 queue_full = 12;
+  uint64 wg_control_queue_full = 13;
+  uint64 queue_expired = 14;
 }
 
 // One WireGuard device's egress from the router; its counts are packets.

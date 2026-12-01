@@ -271,6 +271,23 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 	}
 }
 
+// A link's own drops, by lane, reach its Link: the node's totals alone
+// don't say which link a congested path is.
+func TestLinkDropsReachTheStatus(t *testing.T) {
+	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
+		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Links: []path.LinkStatus{
+			{Transport: "reality", QueueFull: 3, WGControlQueueFull: 5, QueueExpired: 7},
+		}}},
+	}}
+	ls := statusProto(st, "").GetDataPlane().GetNeighbors()[0].GetLinks()
+	if len(ls) != 1 {
+		t.Fatalf("links %v, want 1", ls)
+	}
+	if l := ls[0]; l.GetQueueFull() != 3 || l.GetWgControlQueueFull() != 5 || l.GetQueueExpired() != 7 {
+		t.Errorf("queue_full %d, wg_control_queue_full %d, queue_expired %d; want 3, 5, 7", l.GetQueueFull(), l.GetWgControlQueueFull(), l.GetQueueExpired())
+	}
+}
+
 // The DNS causes reach the status, sanitized, beside dns_not_protected in
 // the text and as health.dns_causes in the JSON, and diag's status; none
 // while DNS is protected.

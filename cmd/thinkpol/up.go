@@ -59,7 +59,11 @@ func runUp(ctx context.Context, e env, args []string) error {
 	// node's log too.
 	slog.SetDefault(logs.Logger)
 	localapi.RouteGRPCLog(logs.Logger)
-	node, err := agent.Prepare(cfg, logs, platform())
+	plat, err := runPlatform()
+	if err != nil {
+		return err
+	}
+	node, err := agent.Prepare(cfg, logs, plat)
 	if err != nil {
 		// Prepare reads the state directory and the map first: up's
 		// named inputs.

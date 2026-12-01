@@ -190,6 +190,28 @@ func wgType(m []byte) byte {
 	return 0
 }
 
+// keepalive reports whether m, a packet frame's message, is a WireGuard
+// keepalive: told by length alone (keepaliveSize), which no data message
+// carrying an IP packet has.
+func keepalive(m []byte) bool { return len(m) == keepaliveSize }
+
+// wgControlFrame reports whether f is a packet frame (either format)
+// carrying a WireGuard handshake message (initiation, response, cookie
+// reply) or a keepalive.
+func wgControlFrame(f []byte) bool {
+	_, off, ok := parsePacket(f)
+	if !ok {
+		return false
+	}
+	switch m := f[off:]; wgType(m) {
+	case wgInitiation, wgResponse, wgCookie:
+		return true
+	case wgData:
+		return keepalive(m)
+	}
+	return false
+}
+
 // MessageBudget is the largest WireGuard message a link of t with shaping
 // s carries in units of at most maxUnit bytes (for a datagram transport,
 // the path MTU less the IP and UDP headers): transport.MaxPacket less
