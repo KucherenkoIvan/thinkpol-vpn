@@ -17,6 +17,10 @@ import (
 // if it resends measurably less; otherwise the old link takes the traffic
 // back. Liveness closes a silent link; loss only replaces a working one.
 
+// DefaultLossRedialGap is the wait after a loss-driven redial
+// (Options.LossRedialGap).
+const DefaultLossRedialGap = 2 * time.Minute
+
 // lossTuning is the loss rule's numbers (docs/design/path-liveness.md,
 // "Loss"); the zero value means the defaults, and tests shorten them.
 type lossTuning struct {
@@ -47,7 +51,7 @@ type lossTuning struct {
 func (t lossTuning) withDefaults() lossTuning {
 	d := lossTuning{
 		threshold: 0.02, window: 512 << 10, windowAge: time.Minute, windows: 2, sample: 2 * time.Second,
-		trial: maxKeep, gap: 2 * time.Minute, uniform: 3, uniformWait: time.Hour, perHour: 4,
+		trial: maxKeep, gap: DefaultLossRedialGap, uniform: 3, uniformWait: time.Hour, perHour: 4,
 	}
 	if t.threshold > 0 {
 		d.threshold = t.threshold

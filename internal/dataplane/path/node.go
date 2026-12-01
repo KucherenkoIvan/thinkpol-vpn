@@ -72,6 +72,11 @@ type Options struct {
 	// before traffic moves to it (default 3 s).
 	PreferRetry Range
 	PreferProof time.Duration
+	// LossRedialGap is the wait after a loss-driven redial (the package
+	// doc, "Loss"; default DefaultLossRedialGap), doubled for each try in a row whose
+	// fresh connection was no better, until the hour's wait after three.
+	// The lab shortens it to see that rule out.
+	LossRedialGap time.Duration
 	// OnLinks, if set, is called each time a link comes up or closes, or
 	// a neighbor's traffic moves to another link, on the goroutine that
 	// saw it: it must neither block nor call into the node.
@@ -156,6 +161,9 @@ func (o Options) withDefaults() (Options, error) {
 	defRange(&o.PreferRetry, Range{2 * time.Second, time.Minute})
 	def(&o.PreferProof, 3*time.Second)
 	def(&o.watchEvery, 500*time.Millisecond)
+	if o.LossRedialGap > 0 {
+		o.loss.gap = o.LossRedialGap
+	}
 	o.loss = o.loss.withDefaults()
 	if o.afterFunc == nil {
 		o.afterFunc = func(d time.Duration, f func()) timer { return time.AfterFunc(d, f) }

@@ -19,6 +19,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
@@ -236,6 +237,21 @@ func TestDeviceHostMTURaiseHold(t *testing.T) {
 	} {
 		if d := (DeviceHost{MTURaiseHold: set}).mtuRaiseHold(); d != want {
 			t.Errorf("the hold set to %v: %v, want %v", set, d, want)
+		}
+	}
+}
+
+// A device's wait after a loss-driven redial is the path layer's default
+// (0) unless a shorter one is set (the lab's).
+func TestDeviceHostLossRedialGap(t *testing.T) {
+	for set, want := range map[time.Duration]time.Duration{
+		0:                         0,
+		5 * time.Second:           5 * time.Second,
+		path.DefaultLossRedialGap: 0,
+		time.Hour:                 0,
+	} {
+		if d := (DeviceHost{LossRedialGap: set}).lossRedialGap(); d != want {
+			t.Errorf("the gap set to %v: %v, want %v", set, d, want)
 		}
 	}
 }

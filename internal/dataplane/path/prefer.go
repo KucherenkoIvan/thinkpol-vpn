@@ -78,9 +78,10 @@ func jitter(d time.Duration) time.Duration {
 // preferred are the endpoints of eps before i that a link on endpoint i
 // may return to, in priority order. Endpoints of its own transport don't
 // count: they may share the far end's listener and the link's credential,
-// and a listener keeps one link per credential (a new one supersedes the
-// old, or the old follows the new sender), so the two would fight over one
-// far end.
+// and a listener keeps at most two links per credential (a third
+// supersedes the oldest; a datagram listener keeps one, which follows the
+// new sender), the second taken by a loss-driven redial (redial.go), so
+// they would fight over one far end.
 func preferred(eps []Endpoint, i int) []int {
 	var js []int
 	for j, e := range eps[:i] {

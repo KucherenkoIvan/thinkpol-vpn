@@ -64,6 +64,6 @@ func NewRedials(gap, uniformWait time.Duration, uniform, perHour int) *redials {
 }
 
 func (r *redials) Judged(share float64, now int64) bool { return r.judged(share, now) }
-func (r *redials) Done(now int64, moved bool)          { r.done(now, moved) }
-func (r *redials) NotBefore() int64                    { return r.notBefore }
-func (r *redials) Counts() RedialCounts                { return r.counts() }
+func (r *redials) Done(now int64, moved bool)           { r.done(now, moved) }
+func (r *redials) NotBefore() int64                     { return r.notBefore }
+func (r *redials) Counts() RedialCounts                 { return r.counts() }

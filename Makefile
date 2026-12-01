@@ -154,7 +154,7 @@ LAB_BUDGET ?= 15m
 # lab.LongTest or lab.SplitStreams (TestLongTestsNamed checks it). Today
 # the censor matrix, whose held cells are the long stream's (lab/README.md,
 # "Streams"), and path liveness's lab tests (lab/liveness_test.go).
-LAB_LONG_TESTS := ^(TestCensorMatrix|TestIdleLinksProbeAtRandom|TestLinksUnderTraffic)$$
+LAB_LONG_TESTS := ^(TestCensorMatrix|TestIdleLinksProbeAtRandom|TestLinksUnderTraffic|TestUniformLossDoesNotChurn)$$
 # The long stream's tests running at once, under LAB_SLOTS: it shares the
 # slot cap with the default stream, which must keep enough of its slots to
 # stay within LAB_BUDGET while the long stream's labs hold theirs for minutes.
