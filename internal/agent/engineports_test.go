@@ -18,7 +18,7 @@ import (
 // they don't, and carried by every Enforce after.
 func TestDirectUpstreamsReachTheRouteTable(t *testing.T) {
 	table := &wantsTable{}
-	rt := newRouteTable(table)
+	rt := newRouteTable(table, routetable.RouteScopeAll)
 	ctx := context.Background()
 	calls := func() []routetable.Want {
 		table.mu.Lock()

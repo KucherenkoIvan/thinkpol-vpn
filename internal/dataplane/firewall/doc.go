@@ -47,7 +47,11 @@
 //
 // When the guard goes in, how it is kept for routes whose re-apply fails,
 // and when it is removed (under the route table's owner lock, also by
-// [routetable.Clear] after a crash) is the [routetable.Enforcer]'s.
+// [routetable.Clear] after a crash) is the [routetable.Enforcer]'s. A
+// device that routes the other nodes' overlay addresses alone (the node's
+// `routes` "overlay", [routetable.RouteScopeOverlay]) has no guard: its
+// IPv6 is meant to go around the tunnel. The agent opens its route table
+// without one and removes a crashed run's at the start.
 //
 // The guard has a status of its own, apart from the routes': its failure
 // never fails the routes or a connect. An ordinary failure is retried
@@ -541,12 +545,13 @@
 // port 53 or 853 (RESIDUAL-RISKS.md RR62).
 // Everything else is refused (a reset, an ICMP error).
 // What is allowed, and when it is in place, is the agent's choice (the
-// agent package doc, "The kill switch"); the firewall applies it, checks
-// it is whole, and removes it. It is an owner of its own, apart from the
-// guard: the guard is the connection's and goes on a disconnect, the kill
-// switch may stay. Its table or anchor outlives the process on purpose: a
-// crash or a stop leaves it in place, and a fresh kill switch's Close
-// removes whatever a run left.
+// agent package doc, "The kill switch"; on a device that routes the
+// overlay alone, never: it would refuse everything outside the overlay);
+// the firewall applies it, checks it is whole, and removes it. It is an
+// owner of its own, apart from the guard: the guard is the connection's
+// and goes on a disconnect, the kill switch may stay. Its table or
+// anchor outlives the process on purpose: a crash or a stop leaves it in
+// place, and a fresh kill switch's Close removes whatever a run left.
 //
 // On Linux it is the table `inet thinkpol-killswitch` ([KillSwitchTable]),
 // built, replaced and compared the way the guard's is (one transaction;

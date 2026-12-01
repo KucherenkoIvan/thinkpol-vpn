@@ -56,6 +56,11 @@ const (
 	// hasn't started, or waits as a server's section in device mode,
 	// leaving the host as it is).
 	KillSwitchNotApplied KillSwitchError = "not_applied"
+	// KillSwitchOverlayRoutes: it is on (the device file's toggle), but
+	// the node routes the overlay alone (Config.RouteScope "overlay"),
+	// where it is never applied: it would refuse everything outside the
+	// overlay.
+	KillSwitchOverlayRoutes KillSwitchError = "overlay_routes"
 )
 
 // killSwitchReapply is how often the kill switch in place is applied
@@ -109,6 +114,10 @@ var crashPresets = []rules.Preset{rules.PresetEverything, rules.PresetAllButDome
 type killSwitchSettings struct {
 	on, allowLAN, failClosed bool
 	preset                   rules.Preset
+	// routeScope is the node's (Config.RouteScope): with
+	// RouteScopeOverlay the kill switch is never meant, the crash
+	// posture included.
+	routeScope routetable.RouteScope
 	// marked: the links' sockets pass the kill switch by their mark
 	// (Linux), before its DNS refusals; else (macOS) DNS to an entry
 	// that serves its transport on a DNS port must be let through.
@@ -136,7 +145,13 @@ type killSwitchView struct {
 
 // active is whether the rules are meant to be in place.
 func (s killSwitchSettings) active(meantUp bool) bool {
-	return s.on || s.failClosed && meantUp && slices.Contains(crashPresets, s.preset)
+	return s.routeScope != routetable.RouteScopeOverlay && (s.on || s.failClosed && meantUp && slices.Contains(crashPresets, s.preset))
+}
+
+// refused is whether the toggle is on where the route scope refuses a
+// kill switch (KillSwitchOverlayRoutes).
+func (s killSwitchSettings) refused() bool {
+	return s.on && s.routeScope == routetable.RouteScopeOverlay
 }
 
 // rules are the kill switch's rules for v: the down shape (the entries)
@@ -319,6 +334,8 @@ func (k *killSwitchKeeper) fail(err error) {
 func (k *killSwitchKeeper) status(s killSwitchSettings, active bool) KillSwitchStatus {
 	st := KillSwitchStatus{On: s.on, AllowLAN: s.allowLAN, Active: active, Enforced: k.failed == nil}
 	switch {
+	case k.failed == nil && s.refused():
+		st.Enforced, st.Error = false, KillSwitchOverlayRoutes
 	case k.failed == nil:
 	case errors.Is(k.failed, firewall.ErrKillSwitchUnsupported):
 		st.Error = KillSwitchUnsupported
@@ -333,6 +350,9 @@ func (k *killSwitchKeeper) status(s killSwitchSettings, active bool) KillSwitchS
 // notApplied is the status of a kill switch the node hasn't put as meant
 // (KillSwitchNotApplied).
 func (s killSwitchSettings) notApplied() KillSwitchStatus {
+	if s.refused() {
+		return KillSwitchStatus{On: s.on, AllowLAN: s.allowLAN, Error: KillSwitchOverlayRoutes}
+	}
 	return KillSwitchStatus{On: s.on, AllowLAN: s.allowLAN, Error: KillSwitchNotApplied}
 }
 
@@ -341,7 +361,8 @@ func (s killSwitchSettings) notApplied() KillSwitchStatus {
 func (n *Node) killSwitchSettings() killSwitchSettings {
 	n.settingsMu.Lock()
 	defer n.settingsMu.Unlock()
-	s := killSwitchSettings{on: n.cfg.KillSwitch, allowLAN: n.cfg.AllowLAN, failClosed: n.cfg.FailClosedAfterCrash, preset: n.device.Rules.Preset, marked: linksMarked}
+	s := killSwitchSettings{on: n.cfg.KillSwitch, allowLAN: n.cfg.AllowLAN, failClosed: n.cfg.FailClosedAfterCrash, preset: n.device.Rules.Preset, marked: linksMarked,
+		routeScope: n.cfg.RouteScope}
 	if v := n.device.KillSwitch; v != nil {
 		s.on = *v
 	}
@@ -378,13 +399,23 @@ func (e *KillSwitchNotEnforcedError) Error() string {
 
 func (e *KillSwitchNotEnforcedError) Is(target error) bool { return target == ErrKillSwitchNotEnforced }
 
+// ErrKillSwitchOverlayRoutes is turning the kill switch on while the
+// node routes the overlay alone (Config.RouteScope "overlay"): refused, and
+// nothing stored. It would refuse everything outside the overlay, which
+// such a device leaves to the OS (another VPN).
+var ErrKillSwitchOverlayRoutes = errors.New("agent: the kill switch can't be on while the node routes the overlay alone")
+
 // SetKillSwitch sets a device's kill switch toggle, stored in DeviceFile
 // (only the service writes it), and returns once the node acted on it
 // (Status shows what it did): nil only when the kill switch is then as
 // meant, a *KillSwitchNotEnforcedError when it isn't. ErrServerMode on a
-// server; ErrNotRunning on a node that stopped, which takes the stored
-// toggle at its next start.
+// server; ErrKillSwitchOverlayRoutes to turn it on with overlay-only
+// routes (turning it off is taken); ErrNotRunning on a node that stopped,
+// which takes the stored toggle at its next start.
 func (n *Node) SetKillSwitch(ctx context.Context, on bool) error {
+	if on && n.cfg.RouteScope == routetable.RouteScopeOverlay {
+		return ErrKillSwitchOverlayRoutes
+	}
 	return n.setToggle(ctx, func(s *DeviceSettings) { s.KillSwitch = &on }, "kill switch set", "kill_switch", on)
 }
 

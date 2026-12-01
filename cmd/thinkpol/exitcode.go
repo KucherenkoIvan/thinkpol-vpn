@@ -69,6 +69,9 @@ var refusalExits = map[string]int{
 	localapi.ErrServiceRestarted.Code():      exitUnavailable,
 	localapi.ErrStartFailed.Code():           exitFailure,
 	localapi.ErrKillSwitchNotEnforced.Code(): exitFailure,
+	// The node's setting refuses it: exit 1 like server_mode, not 78
+	// (the call, not the CLI's configuration, is what can't be done).
+	localapi.ErrKillSwitchOverlayRoutes.Code(): exitFailure,
 }
 
 // exitCode is the code a command that returned err exits with: 0 for

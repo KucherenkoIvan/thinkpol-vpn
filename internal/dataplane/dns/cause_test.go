@@ -102,3 +102,37 @@ func TestDomainListCutsALongList(t *testing.T) {
 		}
 	}
 }
+
+// UpstreamsOnly keeps what a problem says of the direct upstreams and
+// drops every unprotected part, an untagged one too.
+func TestUpstreamsOnlyKeepsTheUpstreamsParts(t *testing.T) {
+	stale := fmt.Errorf("%w: reading the primary service's DNS servers failed", ErrUpstreamsStale)
+	other := unprotectedf("another resolver takes every name (%s)", "a network service")
+	for _, c := range []struct {
+		name    string
+		problem error
+		want    []error
+	}{
+		{"nil", nil, nil},
+		{"unprotected", other, nil},
+		{"untagged", errors.New("the store is unreadable"), nil},
+		{"stale", stale, []error{stale}},
+		{"both", errors.Join(other, stale, ErrNoSystemUpstream), []error{stale, ErrNoSystemUpstream}},
+	} {
+		got := UpstreamsOnly(c.problem)
+		if len(c.want) == 0 {
+			if got != nil {
+				t.Errorf("%s: %v, want nil", c.name, got)
+			}
+			continue
+		}
+		if Unprotected(got) {
+			t.Errorf("%s: %v is unprotected", c.name, got)
+		}
+		for _, w := range c.want {
+			if !errors.Is(got, w) {
+				t.Errorf("%s: %v lacks %v", c.name, got, w)
+			}
+		}
+	}
+}

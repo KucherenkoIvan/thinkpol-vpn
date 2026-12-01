@@ -37,6 +37,8 @@ type testSpace struct {
 	// be a, with serverEgress set.
 	deviceChains []netmap.Chain
 	serverEgress bool
+	// deviceSpaceName is b's section's space name: its resolver's zone.
+	deviceSpaceName string
 }
 
 var (
@@ -87,6 +89,7 @@ func (s *testSpace) sections() (a, b netmap.Section) {
 	b.Blobs = s.deviceBlobs
 	b.Rules = s.deviceRules
 	b.Chains = s.deviceChains
+	b.SpaceName = s.deviceSpaceName
 	a.Node.AllowEgress = s.serverEgress
 	return a, b
 }

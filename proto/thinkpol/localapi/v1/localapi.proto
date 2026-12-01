@@ -561,6 +561,9 @@ message Status {
   // The running agent's version, as `thinkpol version` prints it: after
   // `thinkpol service update`, the installed binary's.
   string agent_version = 20;
+  // What a device's route table takes into the tunnel, its node's
+  // `routes` setting; unspecified on a server.
+  RouteScope route_scope = 21;
 }
 
 // KillSwitch is a device's kill switch.
@@ -574,9 +577,11 @@ message KillSwitch {
   // preset (the crash posture).
   bool active = 3;
   // The host holds what is meant (in place, or rightly not); error says
-  // why not: "apply_failed", "remove_failed", "unsupported", or
+  // why not: "apply_failed", "remove_failed", "unsupported",
   // "not_applied" (the agent hasn't put it as meant yet: it is starting,
-  // or leaves the host alone while its map makes it a server).
+  // or leaves the host alone while its map makes it a server), or
+  // "overlay_routes" (it is on, but the device routes the overlay alone,
+  // where it is never applied).
   bool enforced = 4;
   string error = 5;
 }
@@ -595,6 +600,18 @@ message Uplink {
   // Why there is no uplink, a code: "no_default_route",
   // "uplink_unusable", "uplink_unknown", "unsupported".
   string error = 6;
+}
+
+// RouteScope is what a device's route table takes into the tunnel.
+enum RouteScope {
+  ROUTE_SCOPE_UNSPECIFIED = 0; // a server
+  // Everything but what the rules send direct (the default).
+  ROUTE_SCOPE_ALL = 1;
+  // The other nodes' overlay addresses alone, beside another VPN that
+  // keeps everything else: the rules, chains and rule preset don't
+  // apply, names outside the space resolve direct, and there is no kill
+  // switch or IPv6 leak guard.
+  ROUTE_SCOPE_OVERLAY = 2;
 }
 
 enum Mode {

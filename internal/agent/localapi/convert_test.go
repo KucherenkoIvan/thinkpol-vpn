@@ -18,7 +18,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
 // bytesTUN reports writes as Linux's TUN does: in bytes, not packets.
@@ -214,11 +216,26 @@ func TestKillSwitchText(t *testing.T) {
 		{agent.KillSwitchStatus{On: true, Error: agent.KillSwitchNotApplied}, "on, allow-LAN off (not applied yet)"},
 		{agent.KillSwitchStatus{On: true, Active: true, Error: agent.KillSwitchApplyFailed}, "on, allow-LAN off (not enforced: apply_failed, retrying)"},
 		{agent.KillSwitchStatus{On: true, AllowLAN: true, Active: true, Enforced: true}, "on, allow-LAN on (in place)"},
+		{agent.KillSwitchStatus{On: true, Error: agent.KillSwitchOverlayRoutes}, "on, allow-LAN off (not applied: this device routes the overlay alone; turn it off)"},
 	} {
 		got := KillSwitchText(statusProto(agent.Status{Mode: agent.ModeDevice, KillSwitch: c.k}, "").GetKillSwitch())
 		if got != c.want {
 			t.Errorf("%+v: %q, want %q", c.k, got, c.want)
 		}
+	}
+}
+
+// A device's route scope reaches the status; a server has none.
+func TestTheRouteScopeReachesTheStatus(t *testing.T) {
+	for scope, want := range map[routetable.RouteScope]localapiv1.RouteScope{
+		routetable.RouteScopeAll: localapiv1.RouteScope_ROUTE_SCOPE_ALL, routetable.RouteScopeOverlay: localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY,
+	} {
+		if got := statusProto(agent.Status{Mode: agent.ModeDevice, RouteScope: scope}, "").GetRouteScope(); got != want {
+			t.Errorf("device, %s: %v, want %v", scope, got, want)
+		}
+	}
+	if got := statusProto(agent.Status{Mode: agent.ModeServer}, "").GetRouteScope(); got != localapiv1.RouteScope_ROUTE_SCOPE_UNSPECIFIED {
+		t.Errorf("server: %v, want unspecified", got)
 	}
 }
 

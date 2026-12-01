@@ -158,6 +158,15 @@
 // lock: one agent per host), puts back what a node that crashed or a
 // machine that went down while connected left behind.
 //
+// A [SystemConfig.Supplemental] configuration (a device whose routes
+// are "overlay", beside another VPN) sends the names under Search alone
+// to the node: macOS gets the node's own service with those match
+// domains, never the default resolver and no other service overridden;
+// Linux gets them as routing-only domains on the TUN in systemd-resolved,
+// not its default route, and resolv.conf is left alone (nothing is set
+// without resolved). Every other name stays with the OS's own resolvers,
+// so other resolvers are no problem then.
+//
 // While the node runs, the OS searches only the space's zone
 // ([SystemConfig.Search]): a name that fails is never retried under the
 // OS's own search domains, which the rules may send elsewhere, at the

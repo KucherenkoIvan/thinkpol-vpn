@@ -56,7 +56,10 @@
 // not_running; a device that waits on a map making it a server (mode
 // mismatch, at its start or after waiting removed from its space) stores
 // them and leaves the host alone, refused as
-// kill_switch_not_enforced:not_applied.
+// kill_switch_not_enforced:not_applied. Turning the kill switch on while
+// the node routes the overlay alone (agent.Config.RouteScope "overlay") is
+// refused as kill_switch_overlay_routes, nothing stored; a stored "on"
+// there reads kill_switch error overlay_routes, never applied.
 // GetStatus
 // shows the toggles and whether the kill switch is in place as meant.
 //

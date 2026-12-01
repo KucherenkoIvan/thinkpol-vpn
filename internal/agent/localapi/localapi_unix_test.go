@@ -32,6 +32,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
@@ -98,6 +99,9 @@ func (n *fakeNode) SetKillSwitch(_ context.Context, on bool) error {
 	defer n.mu.Unlock()
 	if n.st.Mode == agent.ModeServer {
 		return agent.ErrServerMode
+	}
+	if on && n.st.RouteScope == routetable.RouteScopeOverlay {
+		return agent.ErrKillSwitchOverlayRoutes
 	}
 	n.st.KillSwitch.On, n.st.KillSwitch.Active, n.st.KillSwitch.Enforced = on, on, n.toggleErr == nil
 	return n.toggleErr
@@ -360,6 +364,13 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		if _, err := set(ctx, true); !errors.Is(err, ErrKillSwitchNotEnforced) || !strings.Contains(err.Error(), "apply_failed") {
 			t.Errorf("%s on, not enforced: %v, want ErrKillSwitchNotEnforced with its reason", name, err)
 		}
+	}
+	// Turning it on with overlay-only routes is refused by its own code.
+	s.node.mu.Lock()
+	s.node.toggleErr, s.node.st.RouteScope = nil, routetable.RouteScopeOverlay
+	s.node.mu.Unlock()
+	if _, err := c.SetKillSwitch(ctx, true); !errors.Is(err, ErrKillSwitchOverlayRoutes) || !strings.Contains(err.Error(), "overlay alone") {
+		t.Errorf("kill switch on, overlay routes: %v, want ErrKillSwitchOverlayRoutes", err)
 	}
 }
 

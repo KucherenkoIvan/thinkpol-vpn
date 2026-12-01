@@ -8,6 +8,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
@@ -27,7 +28,7 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		Retrying:   st.Retrying,
 		Health:     &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st)},
 		RulePreset: st.RulePreset, RulesEnforced: st.RulesEnforced, RulePresetUnavailable: st.PresetUnavailable,
-		ConnectOnBoot: st.ConnectOnBoot, LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
+		ConnectOnBoot: st.ConnectOnBoot, RouteScope: routeScopeProto(st.RouteScope), LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
 		AgentVersion: version,
 	}
 	if st.Mode != agent.ModeServer {
@@ -207,6 +208,16 @@ func modeProto(m agent.Mode) localapiv1.Mode {
 		return localapiv1.Mode_MODE_SERVER
 	}
 	return localapiv1.Mode_MODE_UNSPECIFIED
+}
+
+func routeScopeProto(r routetable.RouteScope) localapiv1.RouteScope {
+	switch r {
+	case routetable.RouteScopeAll:
+		return localapiv1.RouteScope_ROUTE_SCOPE_ALL
+	case routetable.RouteScopeOverlay:
+		return localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY
+	}
+	return localapiv1.RouteScope_ROUTE_SCOPE_UNSPECIFIED
 }
 
 // ModeOf is the mode m on the wire names: a device unless it says

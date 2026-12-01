@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
 // NodeFile, in the state directory, is the operator's settings for this
@@ -43,7 +44,8 @@ type NodeSettings struct {
 	KillSwitch    *bool                 `json:"kill_switch"`
 	AllowLAN      *bool                 `json:"allow_lan"`
 	// FailClosedAfterCrash is the crash posture's opt-out (false).
-	FailClosedAfterCrash *bool `json:"fail_closed_after_crash"`
+	FailClosedAfterCrash *bool                  `json:"fail_closed_after_crash"`
+	RouteScope           *routetable.RouteScope `json:"routes"`
 }
 
 // ConfigError is a configuration `thinkpol up` can't run with: the node
@@ -115,6 +117,9 @@ func ApplyNodeFile(cfg *Config, flags *flag.FlagSet) error {
 	}
 	if s.FailClosedAfterCrash != nil && !given("FailClosedAfterCrash") {
 		cfg.FailClosedAfterCrash = *s.FailClosedAfterCrash
+	}
+	if s.RouteScope != nil && !given("RouteScope") {
+		cfg.RouteScope = *s.RouteScope
 	}
 	return nil
 }
@@ -188,6 +193,9 @@ func (s NodeSettings) check() error {
 	}
 	if s.Interface != nil {
 		bad("interface", checkInterfaceName(*s.Interface))
+	}
+	if s.RouteScope != nil {
+		bad("routes", checkRouteScope(*s.RouteScope))
 	}
 	if s.LinkMTU != nil {
 		bad("link_mtu", checkLinkMTU(*s.LinkMTU))

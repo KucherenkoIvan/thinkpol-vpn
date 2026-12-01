@@ -16,6 +16,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/tun"
@@ -61,6 +62,13 @@ type DataPlane struct {
 	// but direct destinations and link endpoints into the TUN (a device;
 	// the transports' sockets must be marked, Transports(true)).
 	RouteTable bool
+	// RouteScope is what the route table takes into the TUN (the node's
+	// Config.RouteScope). With routetable.RouteScopeOverlay it gets the
+	// other nodes' overlay addresses alone and no leak guard, the TUN's
+	// own addresses are host routes, every name outside the space
+	// resolves direct, and the links' and the direct upstreams' sockets
+	// aren't marked or bound (Transports(false)).
+	RouteScope routetable.RouteScope
 	// Blobs, if set, holds and fetches the blobs the map names (lists):
 	// RunDataPlane runs it, and gives it each map's plan once the map is
 	// applied. ServeBlobs (a server's worker) also serves them, and holds
@@ -177,7 +185,7 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 		return err
 	}
 	r := &runner{
-		dp: dp, maps: dp.Maps, conn: dp.conn, guard: &dnsGuard{}, tun: dp.Interface,
+		dp: dp, maps: dp.Maps, conn: dp.conn, guard: &dnsGuard{supplemental: dp.RouteScope == routetable.RouteScopeOverlay}, tun: dp.Interface,
 		follow: mapFollower{
 			log: dp.Log, keys: dp.Keys, report: dp.report, cur: dp.Map, section: section,
 			removedMsg: "the data plane stops until a map includes it again",
@@ -382,11 +390,25 @@ func (r *runner) openPorts(undo *undoStack) (startPorts, error) {
 		r.tun = name
 	}
 	if r.dp.RouteTable {
-		rt, err := r.dp.Device.NewRouteTable(r.dp.Log, r.dp.Device.NewGuard())
+		// The guard is chosen here, once: none for the node addresses
+		// alone, whose device's IPv6 goes around the tunnel.
+		guard, stale := r.dp.Device.NewGuard(), routetable.Guard(nil)
+		if r.dp.RouteScope == routetable.RouteScopeOverlay {
+			guard, stale = nil, guard
+		}
+		rt, err := r.dp.Device.NewRouteTable(r.dp.Log, guard)
 		if err != nil {
 			return p, &StartError{Step: dataplane.StepRouteTable, Err: err}
 		}
-		routes := newRouteTable(rt)
+		// A start that connects takes a crashed run's routing over
+		// without clearing it: its guard goes here, under the route
+		// table's owner lock.
+		if stale != nil {
+			if err := stale.Close(); err != nil && !errors.Is(err, routetable.ErrGuardUnsupported) {
+				r.dp.Log.Warn("removing a previous run's IPv6 leak guard failed", "err", err)
+			}
+		}
+		routes := newRouteTable(rt, r.dp.RouteScope)
 		p.routes = routes
 		undo.push(func() { _ = routes.Close() })
 	}
@@ -411,13 +433,13 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		TableFault:   r.dp.tuning.tableFault,
 	}
 	if p.ifc != nil {
-		cfg.Interface = overlayInterface{p.ifc}
+		cfg.Interface = overlayInterface{c: p.ifc, scope: r.dp.RouteScope}
 	}
 	if p.routes != nil {
 		cfg.RouteTable = p.routes
 	}
 	if resolver != nil {
-		cfg.DNS = dnsResolver{resolver, r.dp.tuning.dnsListen}
+		cfg.DNS = dnsResolver{s: resolver, listen: r.dp.tuning.dnsListen, scope: r.dp.RouteScope}
 	}
 	if b := r.dp.Blobs; b != nil {
 		// The rules' lists: the current map's once held, the previous

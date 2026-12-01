@@ -104,21 +104,24 @@ func (a *markAsks) got() []bool {
 }
 
 // A device's sockets and the supervisor's (the root namespace's) are
-// marked past the route table; a worker's, in its namespace, are not.
+// marked past the route table; a worker's, in its namespace, are not,
+// nor a device's that routes the overlay alone (the OS routes its links).
 func TestTransportsMarkSocketsPerMode(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	for _, tc := range []struct {
-		name string
-		keys NodeKeys
-		mode Mode
-	}{{"device", s.b, ModeDevice}, {"supervisor", s.a, ModeServer}} {
+		name  string
+		keys  NodeKeys
+		mode  Mode
+		scope routetable.RouteScope
+		mark  bool
+	}{{"device", s.b, ModeDevice, routetable.RouteScopeAll, true}, {"supervisor", s.a, ModeServer, routetable.RouteScopeAll, true}, {"device, overlay only", s.b, ModeDevice, routetable.RouteScopeOverlay, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			var asks markAsks
 			plat := testPlatform()
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.stateDir(t, tc.keys, 1))
-			cfg.Mode = tc.mode
+			cfg.Mode, cfg.RouteScope = tc.mode, tc.scope
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {
 				t.Fatal(err)
@@ -131,7 +134,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			if got := asks.got(); !slices.Equal(got, []bool{true}) {
+			if got := asks.got(); !slices.Equal(got, []bool{tc.mark}) {
 				t.Errorf("markSockets asked %v", got)
 			}
 		})

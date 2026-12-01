@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
@@ -59,16 +60,24 @@ func (r *runner) newResolver() *dns.Server {
 	if r.follow.section.Node.Kind == netmap.NodeDevice {
 		o.TunnelControl = dns.BindToInterface(r.tun)
 	}
-	if r.dp.RouteTable {
-		// The direct upstream's queries carry the links' mark, so they
-		// leave around the tunnel whatever the route table holds. On
-		// macOS they are bound to the physical interface instead, which
-		// reaches only what a route on it reaches: the route table gives
-		// each upstream a route scoped to it, and the leak guard exempts
-		// them (routeTable.SetDirectUpstreams, the one source of both).
-		o.Control = routetable.SocketControl()
-	}
+	o.Control = r.dp.upstreamControl()
 	return dns.New(o)
+}
+
+// upstreamControl is the direct upstreams' sockets' Control: with a route
+// table their queries carry the links' mark, so they leave around the
+// tunnel whatever the table holds. On macOS they are bound to the
+// physical interface instead, which reaches only what a route on it
+// reaches: the route table gives each upstream a route scoped to it, and
+// the leak guard exempts them (routeTable.SetDirectUpstreams, the one
+// source of both). None without a route table, or with overlay-only
+// routes, which leave them to the OS's routing (bound, they would reach
+// nothing another VPN's routes cover).
+func (dp *DataPlane) upstreamControl() func(network, address string, c syscall.RawConn) error {
+	if !dp.RouteTable || dp.RouteScope == routetable.RouteScopeOverlay {
+		return nil
+	}
+	return routetable.SocketControl()
 }
 
 // setUpstreams gives the data plane a later config's upstream list: a
@@ -99,6 +108,12 @@ func (r *runner) noUpstream() func() bool {
 // resolve through the node, and why it may not: read by the status from
 // any goroutine.
 type dnsGuard struct {
+	// supplemental: the OS gets the node's resolver for the space's names
+	// alone (routes "overlay"), every other name staying the OS's own; no
+	// name is meant to resolve through the node only, so none is
+	// unprotected.
+	supplemental bool
+
 	mu  sync.Mutex
 	on  bool // the OS should resolve through the node now
 	sys dns.System
@@ -120,8 +135,16 @@ func (g *dnsGuard) system() dns.System {
 // problem says why the OS may resolve names outside the node while it
 // should not (or that the direct upstreams may be stale,
 // dns.ErrUpstreamsStale, which isn't unprotected); nil when neither, or
-// when it isn't meant to.
+// when it isn't meant to. Supplemental, only the upstreams' part.
 func (g *dnsGuard) problem() error {
+	p := g.systemProblem()
+	if g.supplemental {
+		return dns.UpstreamsOnly(p)
+	}
+	return p
+}
+
+func (g *dnsGuard) systemProblem() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	switch {
@@ -140,10 +163,11 @@ func (g *dnsGuard) problem() error {
 }
 
 // systemConfig is how a device's OS should resolve now: through the
-// resolver on its overlay addresses, short names in the space's zone.
-// Unless upstreams are configured, the resolver follows the OS's own
-// resolvers when another program changes them. A worker (no Device)
-// leaves the OS alone whatever its section's kind.
+// resolver on its overlay addresses, short names in the space's zone;
+// with routes "overlay", the space's names alone (Supplemental), and
+// nothing without a zone. Unless upstreams are configured, the resolver
+// follows the OS's own resolvers when another program changes them. A
+// worker (no Device) leaves the OS alone whatever its section's kind.
 func (r *runner) systemConfig() (dns.SystemConfig, bool) {
 	if r.dp.Device == nil || r.resolver == nil || r.follow.section.Node.Kind != netmap.NodeDevice {
 		return dns.SystemConfig{}, false
@@ -154,6 +178,12 @@ func (r *runner) systemConfig() (dns.SystemConfig, bool) {
 	}
 	if netmap.CheckLabel(r.follow.section.SpaceName) == nil {
 		c.Search = []string{r.follow.section.SpaceName + ".internal"}
+	}
+	if r.guard.supplemental {
+		if len(c.Search) == 0 {
+			return dns.SystemConfig{}, false
+		}
+		c.Supplemental = true
 	}
 	if len(r.dp.DNSUpstreams) == 0 {
 		srv, own, log := r.resolver, []netip.Addr{r.follow.section.Node.IPv4, r.follow.section.Node.IPv6}, r.dp.Log
@@ -203,12 +233,24 @@ func (r *runner) pointSystem() {
 	if err != nil {
 		r.guard.set(true, sys, err)
 		r.dnsRetryAt = time.Now().Add(r.dp.tuning.retryAfter)
+		if want.Supplemental {
+			r.dp.Log.Warn("DNS: publishing the node's resolver for the space's names failed: they may not resolve; retrying",
+				"in", r.dp.tuning.retryAfter, "err", err)
+			return
+		}
 		r.dp.Log.Error("DNS: the system doesn't resolve through the node: names may leave outside the tunnel; retrying",
 			"in", r.dp.tuning.retryAfter, "err", err)
 		return
 	}
 	r.guard.set(true, sys, nil)
 	r.systemCfg, r.dnsRetryAt = want, time.Time{}
+	if want.Supplemental {
+		r.dp.Log.Info("DNS: the system asks the node for the space's names alone", "domains", want.Search, "servers", want.Servers)
+		if p := r.guard.problem(); p != nil {
+			r.dp.Log.Info("DNS: the direct upstreams may be stale", "err", p)
+		}
+		return
+	}
 	if p := sys.Problem(); p != nil {
 		switch {
 		case dns.Deferred(sys):
@@ -238,7 +280,8 @@ func (r *runner) restoreSystem() {
 }
 
 func sameSystem(a, b dns.SystemConfig) bool {
-	return a.Interface == b.Interface && slices.Equal(a.Servers, b.Servers) && slices.Equal(a.Search, b.Search)
+	return a.Interface == b.Interface && slices.Equal(a.Servers, b.Servers) && slices.Equal(a.Search, b.Search) &&
+		a.Supplemental == b.Supplemental
 }
 
 // defaultWorkerUpstreams are the upstreams an exit's resolver asks when
