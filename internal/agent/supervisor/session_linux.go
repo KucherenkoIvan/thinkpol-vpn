@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/netip"
 	"os"
 	"time"
 
@@ -19,9 +18,12 @@ import (
 // session is one worker process and its sockets, from the Init message to
 // the event loop that keeps it current.
 type session struct {
-	sup     *Supervisor
-	w       *worker
-	p       *process
+	sup *Supervisor
+	w   *worker
+	p   *process
+	// wired is the process's wiring (isolator.wire), nil where there is
+	// none.
+	wired   *wiring
 	control *ipc.Conn
 	data    *ipc.Conn
 	// ws is the process's sockets as the shared listeners route to them,
@@ -39,9 +41,9 @@ type session struct {
 
 // newSession starts a session for the worker's process p, its sockets
 // open.
-func newSession(sup *Supervisor, w *worker, p *process, control, data *ipc.Conn, log *slog.Logger) *session {
+func newSession(sup *Supervisor, w *worker, p *process, wired *wiring, control, data *ipc.Conn, log *slog.Logger) *session {
 	return &session{
-		sup: sup, w: w, p: p, control: control, data: data, log: log,
+		sup: sup, w: w, p: p, wired: wired, control: control, data: data, log: log,
 		ws:    &workerSockets{data: data, control: control},
 		ready: make(chan error, 1), gone: make(chan error, 1),
 		answered: make(chan struct{}, 1), sentSeeds: map[[32]byte]bool{},
@@ -54,19 +56,7 @@ func newSession(sup *Supervisor, w *worker, p *process, control, data *ipc.Conn,
 // ready, the ready timeout ends it after; a worker being stopped while not
 // yet ready is simply torn down (stopped, no error).
 func (sn *session) awaitReady() (stopped bool, err error) {
-	init := ipc.Init{
-		Space:     sn.w.space.String(),
-		Interface: SpaceInterface,
-		Addrs:     sn.w.transit.space[:],
-		Gateways:  []netip.Addr{sn.w.transit.root[0].Addr(), sn.w.transit.root[1].Addr()},
-		UID:       sn.w.uid,
-		GID:       sn.w.uid,
-		PidsMax:   sn.sup.opts.PidsMax,
-	}
-	if sn.sup.container {
-		init.Interface, init.Addrs, init.Gateways, init.Container = "", nil, nil, true
-	}
-	m, err := ipc.InitMessage(init)
+	m, err := ipc.InitMessage(sn.sup.iso.initFor(sn.w))
 	if err != nil {
 		return false, err
 	}
@@ -196,12 +186,8 @@ func (sn *session) serve() error {
 		case <-sn.w.egressChanged:
 			// The root namespace's tables already follow the new egress,
 			// whatever this one does; a failure is retried with the next
-			// change, or in a fresh namespace. A container's table is the
-			// supervisor's alone (applyContainer).
-			if sn.sup.container {
-				continue
-			}
-			if err := applySpaceTable(sn.p.netns, sn.w.transit, sn.sup.currentSpaceEgress(sn.w)); err != nil {
+			// change, or in a fresh namespace.
+			if err := sn.wired.followEgress(sn.sup.currentSpaceEgress(sn.w)); err != nil {
 				sn.log.Error("the space's egress table", "err", err)
 			}
 		case <-sn.w.ctx.Done():

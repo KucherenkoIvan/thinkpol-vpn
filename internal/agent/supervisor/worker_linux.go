@@ -54,8 +54,6 @@ func (s *Supervisor) newWorker(sp Space, slot int) *worker {
 	w := &worker{
 		space:   sp.ID,
 		slot:    slot,
-		link:    linkName(slot),
-		transit: s.opts.transit(slot),
 		uid:     s.opts.UIDBase + uint32(slot),
 		egress:  sp.Egress,
 		dials:   slices.Clone(sp.Dials),
@@ -71,19 +69,7 @@ func (s *Supervisor) newWorker(sp Space, slot int) *worker {
 		listenersChanged: make(chan struct{}, 1),
 		egressChanged:    make(chan struct{}, 1),
 	}
-	if s.container {
-		// No veth pair, no transit addresses: the container's namespace is
-		// the space's.
-		w.link, w.transit = "", transit{}
-	}
-	if s.cgroups != nil {
-		cg, err := s.cgroups.child(w.link, s.opts.MemoryMax, s.opts.PidsMax)
-		if err != nil {
-			s.log.Warn("creating a worker's cgroup", "space", w.space.String(), "err", err)
-		} else {
-			w.cg = cg
-		}
-	}
+	s.iso.place(w)
 	return w
 }
 

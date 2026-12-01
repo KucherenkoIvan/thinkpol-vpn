@@ -137,9 +137,6 @@ func snat(a netip.Addr) []expr.Any {
 // started, so a changed egress (or a reused slot) carries none of its old
 // flows on.
 func flushFlows(t transit) error {
-	if !t.space[0].IsValid() {
-		return nil // container mode: no transit addresses
-	}
 	var errs []error
 	for _, p := range t.space {
 		f := &netlink.ConntrackFilter{}

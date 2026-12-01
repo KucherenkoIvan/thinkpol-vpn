@@ -3,18 +3,23 @@
 package supervisor
 
 import (
+	"context"
 	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/binaryutil"
 	"github.com/google/nftables/expr"
 	"golang.org/x/sys/unix"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
 // Container mode (Options.Isolation IsolationContainer): the container the
@@ -38,6 +43,9 @@ import (
 //	    per family granted that the uplink doesn't carry:
 //	      meta nfproto <family> reject with icmpx no-route
 //	    drop }
+//	  chain input { hook input priority filter;
+//	    meta iiftype != none iifname != lo meta pkttype host
+//	      fib daddr . iif type != local drop }
 //	  chain output { hook output priority filter;
 //	    meta skuid <the worker's uid> goto worker_out }
 //	  chain worker_out {
@@ -62,9 +70,137 @@ import (
 // Ethernet (veth) and loopback, so the table needs no interface name of
 // the worker's. Every packet the space forwards out (not only a flow's
 // first) goes through space_out, so a grant taken back stops its flows at
-// once, with no conntrack flush. The worker holds NET_ADMIN in the same
-// namespace, so unlike the root namespace's tables this one binds a worker
-// that follows its map, not one taken over (RESIDUAL-RISKS.md RR68).
+// once, with no conntrack flush. The input chain holds the container's
+// own interfaces to the strong host model: a packet that comes in on one
+// (a neighbour on the Docker network) reaches only that interface's own
+// addresses, never an overlay address on the worker's devices, which
+// Linux would otherwise accept on any interface. The worker holds
+// NET_ADMIN in the same namespace, so unlike the root namespace's tables
+// this one binds a worker that follows its map, not one taken over
+// (RESIDUAL-RISKS.md RR68).
+
+// containerIsolation runs the one space's worker in the container's own
+// namespaces as an unprivileged user, kept by the container's table.
+type containerIsolation struct {
+	s *Supervisor
+	// workerCaps are the capabilities the worker carries
+	// (containerWorkerCaps).
+	workerCaps []uintptr
+}
+
+// checkContainer is what container mode checks before it touches
+// anything: that it runs confined (checkConfined), holds the capabilities
+// it needs, and finds every sysctl it could ever need already set. It
+// returns the capabilities the worker carries.
+func checkContainer(sys netSysctls) ([]uintptr, error) {
+	if err := checkConfined(sys); err != nil {
+		return nil, err
+	}
+	permitted, err := permittedCaps()
+	if err == nil {
+		err = checkContainerCaps(permitted)
+	}
+	if err != nil {
+		return nil, err
+	}
+	workerCaps := containerWorkerCaps(permitted)
+	if err := checkContainerSysctls(sys, slices.Contains(workerCaps, unix.CAP_NET_BIND_SERVICE)); err != nil {
+		return nil, err
+	}
+	return workerCaps, nil
+}
+
+// start shares the lock directory with the worker and puts the
+// container's table in place: no veths, forwarding record or cgroups (the
+// container's own cgroup is the space's), and no sysctl written.
+func (c *containerIsolation) start() error {
+	s := c.s
+	fail := func(err error) error {
+		if err := removeIsolation(); err != nil {
+			s.log.Error("removing the container's table", "err", err)
+		}
+		return err
+	}
+	if err := s.root.Apply(context.Background(), netcfg.Config{}); err != nil {
+		return fail(err)
+	}
+	if err := shareLockDir(); err != nil {
+		return fail(fmt.Errorf("the configurators' lock directory: %w", err))
+	}
+	s.refreshUplink()
+	if err := c.apply(nil); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+// place: no veth pair, no transit addresses, no cgroup: the container's
+// namespaces and cgroup are the space's.
+func (c *containerIsolation) place(*worker) {}
+
+// checkSpaces refuses a second space, and a space whose egress the
+// container doesn't forward (checkContainerForwarding): refused here, the
+// map changes nothing, neither the inbound credentials nor the worker's
+// config nor the grant the table is built from.
+func (c *containerIsolation) checkSpaces(want map[netmap.SpaceID]Space) error {
+	if len(want) > 1 {
+		return fmt.Errorf("%w (%d asked)", ErrOneSpace, len(want))
+	}
+	for id, sp := range want {
+		if err := checkContainerForwarding(c.s.opts.sysctls, c.s.effective(sp.Egress)); err != nil {
+			return fmt.Errorf("supervisor: space %s: %w", id, err)
+		}
+	}
+	return nil
+}
+
+// sysProcAttr starts the worker in the container's own namespaces, as its
+// unprivileged user and group with no supplementary groups (SETUID,
+// SETGID), carrying workerCaps as ambient capabilities (Go keeps them
+// across the uid change, PR_SET_KEEPCAPS).
+func (c *containerIsolation) sysProcAttr(w *worker) *syscall.SysProcAttr {
+	a := workerProcAttr()
+	a.Credential = &syscall.Credential{Uid: w.uid, Gid: w.uid, Groups: []uint32{}}
+	a.AmbientCaps = c.workerCaps
+	return a
+}
+
+// holdsNS: the worker's namespace is the supervisor's own, and as another
+// user its /proc entries are closed to a supervisor without SYS_PTRACE.
+func (c *containerIsolation) holdsNS() bool { return false }
+
+func (c *containerIsolation) wire(*worker, *process) (*wiring, error) { return nil, nil }
+
+func (c *containerIsolation) initFor(w *worker) ipc.Init {
+	return ipc.Init{Space: w.space.String(), UID: w.uid, GID: w.uid, PidsMax: c.s.opts.PidsMax, Container: true}
+}
+
+// apply rebuilds the container's table for what the supervisor serves
+// now, once the container forwards the families the space has egress in.
+// Every packet the space forwards meets the table, so old flows need no
+// flush.
+func (c *containerIsolation) apply(map[*worker]spaceEgress) error {
+	s := c.s
+	s.mu.Lock()
+	st, err := s.containerState()
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if f := s.opts.failIsolation; f != nil {
+		if err := f.fail(st.workers); err != nil {
+			return err
+		}
+	}
+	if err := checkContainerForwarding(s.opts.sysctls, st.egress); err != nil {
+		return err
+	}
+	return buildContainerTable(st)
+}
+
+func (c *containerIsolation) release(*worker) {}
+
+func (c *containerIsolation) close() error { return removeIsolation() }
 
 // containerCaps are the capabilities the supervisor needs in container
 // mode, each with what for: NET_ADMIN for its table and routes (and the
@@ -148,6 +284,8 @@ type containerState struct {
 	uplink string
 	// uid is the worker's user.
 	uid uint32
+	// workers is how many there are: none, or the one.
+	workers int
 	// egress are the families the space may send to the internet (granted
 	// and carried); granted those it was granted, carried or not.
 	egress, granted [2]bool
@@ -157,14 +295,20 @@ type containerState struct {
 }
 
 // containerState snapshots what the table needs; the caller holds s.mu.
-func (s *Supervisor) containerState() containerState {
-	st := containerState{uplink: s.uplink.Name, uid: s.opts.UIDBase, maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed}
+// Container mode serves one space (checkSpaces), whose worker is in slot
+// 0 and so runs as UIDBase: the table names that user whether or not the
+// worker runs yet.
+func (s *Supervisor) containerState() (containerState, error) {
+	st := containerState{uplink: s.uplink.Name, uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed}
+	if st.workers > 1 {
+		return st, fmt.Errorf("container isolation with %d workers", st.workers)
+	}
 	for _, w := range s.workers {
 		grant, dials := w.egressRules()
-		st.uid, st.egress, st.dials = w.uid, s.effective(grant), dials
+		st.egress, st.dials = s.effective(grant), dials
 		st.granted = [2]bool{grant.IPv4, grant.IPv6}
 	}
-	return st
+	return st, nil
 }
 
 // buildContainerTable installs the container's table for st in one flush.
@@ -184,6 +328,7 @@ func buildContainerTable(st containerState) error {
 	regular := func(name string) *nftables.Chain { return c.AddChain(&nftables.Chain{Name: name, Table: table}) }
 	forward := base("forward", nftables.ChainTypeFilter, nftables.ChainHookForward, nftables.ChainPriorityFilter, &policyDrop)
 	spaceOut, spaceAccept := regular("space_out"), regular("space_accept")
+	input := base("input", nftables.ChainTypeFilter, nftables.ChainHookInput, nftables.ChainPriorityFilter, &policyAccept)
 	output := base("output", nftables.ChainTypeFilter, nftables.ChainHookOutput, nftables.ChainPriorityFilter, &policyAccept)
 	workerOut, workerAccept := regular("worker_out"), regular("worker_accept")
 	nat := base("postrouting", nftables.ChainTypeNAT, nftables.ChainHookPostrouting, nftables.ChainPriorityNATSource, &policyAccept)
@@ -193,7 +338,8 @@ func buildContainerTable(st containerState) error {
 
 	add(forward, all(ifType(expr.MetaKeyIIFTYPE), jump(spaceOut))...)
 	add(forward, all(ifType(expr.MetaKeyOIFTYPE), ctState(expr.CtStateBitESTABLISHED|expr.CtStateBitRELATED), accept())...)
-	addRefusals(add, spaceOut, spaceAccept, st)
+	addFlowCap(add, spaceOut, st.maxFlows)
+	addRefusals(add, spaceOut, spaceAccept, st.egressAllowed, egressBlocked)
 	if st.uplink != "" {
 		for i, fam := range []byte{unix.NFPROTO_IPV4, unix.NFPROTO_IPV6} {
 			switch {
@@ -207,6 +353,8 @@ func buildContainerTable(st containerState) error {
 	}
 	add(spaceAccept, drop(nil)...)
 
+	add(input, drop(all(ifTypeNot(expr.MetaKeyIIFTYPE), linkNot(expr.MetaKeyIIFNAME, "lo"), pktTypeHost(), notLocalToIIF()))...)
+
 	add(output, all(skuid(st.uid), jump(workerOut))...)
 	add(workerOut, all(linkExact(expr.MetaKeyOIFNAME, "lo"), accept())...)
 	add(workerOut, all(ifType(expr.MetaKeyOIFTYPE), accept())...)
@@ -215,7 +363,8 @@ func buildContainerTable(st containerState) error {
 	} else {
 		add(workerOut, drop(linkNot(expr.MetaKeyOIFNAME, st.uplink))...)
 		add(workerOut, all(ctState(expr.CtStateBitESTABLISHED|expr.CtStateBitRELATED), accept())...)
-		addRefusals(add, workerOut, workerAccept, st)
+		addFlowCap(add, workerOut, st.maxFlows)
+		addRefusals(add, workerOut, workerAccept, st.egressAllowed, egressBlocked)
 		for i, fam := range []byte{unix.NFPROTO_IPV4, unix.NFPROTO_IPV6} {
 			if st.egress[i] {
 				add(workerAccept, all(nfprotoIs(fam), accept())...)
@@ -240,21 +389,12 @@ func buildContainerTable(st containerState) error {
 	return nil
 }
 
-// addRefusals fills a refusal chain (space_out, worker_out): the flow cap,
-// then the destinations no space reaches, less what EgressAllowed names,
-// then on to the accepting chain.
-func addRefusals(add func(*nftables.Chain, ...expr.Any), out, accepting *nftables.Chain, st containerState) {
-	if st.maxFlows > 0 {
-		add(out, drop(all(ctState(expr.CtStateBitNEW),
-			[]expr.Any{&expr.Connlimit{Count: uint32(st.maxFlows), Flags: connlimitOver}}))...)
+// addFlowCap drops a chain's new flows over maxFlows (0: no cap).
+func addFlowCap(add func(*nftables.Chain, ...expr.Any), chain *nftables.Chain, maxFlows int) {
+	if maxFlows > 0 {
+		add(chain, drop(all(ctState(expr.CtStateBitNEW),
+			[]expr.Any{&expr.Connlimit{Count: uint32(maxFlows), Flags: connlimitOver}}))...)
 	}
-	for _, p := range st.egressAllowed {
-		add(out, all(daddrIn(p), jump(accepting))...)
-	}
-	for _, p := range egressBlocked {
-		add(out, drop(daddrIn(p))...)
-	}
-	add(out, jump(accepting)...)
 }
 
 // ifType is "meta iiftype|oiftype none": the worker's TUN and WireGuard
@@ -264,6 +404,32 @@ func ifType(key expr.MetaKey) []expr.Any {
 	return []expr.Any{
 		&expr.Meta{Key: key, Register: 1},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.NativeEndian.PutUint16(unix.ARPHRD_NONE)},
+	}
+}
+
+// ifTypeNot is "meta iiftype|oiftype != none".
+func ifTypeNot(key expr.MetaKey) []expr.Any {
+	return []expr.Any{
+		&expr.Meta{Key: key, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: binaryutil.NativeEndian.PutUint16(unix.ARPHRD_NONE)},
+	}
+}
+
+// pktTypeHost is "meta pkttype host": a frame sent to this host's own
+// link address, not a broadcast or multicast (ARP, neighbour discovery).
+func pktTypeHost() []expr.Any {
+	return []expr.Any{
+		&expr.Meta{Key: expr.MetaKeyPKTTYPE, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.PACKET_HOST}},
+	}
+}
+
+// notLocalToIIF is "fib daddr . iif type != local": the destination
+// isn't an address of the interface the packet came in on.
+func notLocalToIIF() []expr.Any {
+	return []expr.Any{
+		&expr.Fib{Register: 1, FlagDADDR: true, FlagIIF: true, ResultADDRTYPE: true},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(unix.RTN_LOCAL)},
 	}
 }
 

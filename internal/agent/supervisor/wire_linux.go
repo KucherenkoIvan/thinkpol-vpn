@@ -25,6 +25,10 @@ import (
 type wiring struct {
 	link  string
 	space netcfg.Configurator
+	// ns and transit are the space's namespace and addresses, for its
+	// egress table (followEgress).
+	ns      *os.File
+	transit transit
 }
 
 // wire creates w's veth pair with one end in the namespace ns, addresses
@@ -35,7 +39,7 @@ type wiring struct {
 // the supervisor's and the worker's own configurator (overlay) can't take
 // them.
 func (s *Supervisor) wire(w *worker, ns *os.File) (*wiring, error) {
-	wd := &wiring{}
+	wd := &wiring{ns: ns, transit: w.transit}
 	// A slot is reused after a space leaves, and a crashed incarnation's
 	// cleanup may have raced; delete any leftover of the name, of any link
 	// type, before adding.
@@ -140,6 +144,16 @@ func (s *Supervisor) addNeighbours(w *worker, ns *os.File, rootLink netlink.Link
 		}
 	}
 	return nil
+}
+
+// followEgress rewrites the space's own egress table for e. A nil wiring
+// (container mode) has none: the container's table is the supervisor's,
+// rebuilt by its apply.
+func (wd *wiring) followEgress(e spaceEgress) error {
+	if wd == nil {
+		return nil
+	}
+	return applySpaceTable(wd.ns, wd.transit, e)
 }
 
 // unwire undoes wire: it releases the space end's configurator (the

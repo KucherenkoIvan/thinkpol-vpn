@@ -3,14 +3,18 @@
 package supervisor_test
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vishvananda/netlink"
 
@@ -20,12 +24,13 @@ import (
 )
 
 // containerOptions are options in container mode, the uplink lo so the
-// table has one to name.
-func containerOptions(env []string) supervisor.Options {
+// table has one to name, with a container's sysctls as the run line sets
+// them.
+func containerOptions(env []string) (supervisor.Options, supervisor.ContainerSysctls) {
 	o := options(env)
 	o.Isolation = supervisor.IsolationContainer
 	o.Uplink = func() (egress.Uplink, error) { return egress.Uplink{Name: "lo", IPv4: true}, nil }
-	return o
+	return supervisor.WithContainerSysctls(o)
 }
 
 // TestContainerWorkerHasNoNamespaces: in container mode the worker runs in
@@ -36,7 +41,7 @@ func containerOptions(env []string) supervisor.Options {
 func TestContainerWorkerHasNoNamespaces(t *testing.T) {
 	needsLab(t)
 	a := netmap.NewSpaceID()
-	opts := containerOptions([]string{envProbe + "=1"})
+	opts, sys := containerOptions([]string{envProbe + "=1"})
 	s, err := supervisor.New(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +110,7 @@ func TestContainerWorkerHasNoNamespaces(t *testing.T) {
 		"chain space_out", "chain worker_out", "meta iiftype 65534 goto space_out", fmt.Sprintf("skuid %d", w.UID),
 		"169.254.0.0/16 counter packets 0 bytes 0 drop", `oifname "lo" meta nfproto ipv4 accept`,
 		"ip daddr 192.0.2.7 tcp dport 443 accept", "masquerade to :32768-60999",
+		"chain input", "iiftype != 65534", `iifname != "lo"`, "pkttype host", "fib daddr . iif type != local",
 	} {
 		if !strings.Contains(table, want) {
 			t.Errorf("the container's table has no %q:\n%s", want, table)
@@ -132,6 +138,158 @@ func TestContainerWorkerHasNoNamespaces(t *testing.T) {
 	if alive(w.PID) {
 		t.Error("the worker outlived Close")
 	}
+	if written := sys.Written(); len(written) != 0 {
+		t.Errorf("container mode wrote sysctls: %v", written)
+	}
+}
+
+// TestContainerModeRefusesToStartOnAHost: where /proc/sys/net is writable
+// (the lab's node, as a host or a privileged container) container mode
+// refuses at New, before it touches anything: no table, no lock held.
+func TestContainerModeRefusesToStartOnAHost(t *testing.T) {
+	needsLab(t)
+	o := options(nil)
+	o.Isolation = supervisor.IsolationContainer
+	s, err := supervisor.New(o)
+	if err == nil {
+		_ = s.Close()
+		t.Fatal("container mode started where /proc/sys/net is writable")
+	}
+	if !strings.Contains(err.Error(), "/proc/sys/net is writable") {
+		t.Errorf("refused for %v, want the writable /proc/sys/net named", err)
+	}
+	if hasTable(t, supervisor.TableName) {
+		t.Error("a refused start installed the table")
+	}
+	s, err = supervisor.New(options(nil))
+	if err != nil {
+		t.Fatalf("namespaces mode after the refusal: %v", err)
+	}
+	_ = s.Close()
+}
+
+// TestContainerRefusesAMapItCantForward: a map granting egress in a
+// family the container doesn't forward is refused before it changes
+// anything: the worker never gets its config, the table never its grant,
+// and nothing is written.
+func TestContainerRefusesAMapItCantForward(t *testing.T) {
+	needsLab(t)
+	a := netmap.NewSpaceID()
+	opts, sys := containerOptions([]string{envProbe + "=1"})
+	s, err := supervisor.New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if err := s.SetSpaces([]supervisor.Space{{ID: a, Config: []byte("served")}}); err != nil {
+		t.Fatal(err)
+	}
+	waitReady(t, s, a)
+	awaitConfigHash(t, s, a, []byte("served"))
+
+	// Only something outside the container could turn it off; the start
+	// checked it.
+	sys.Set("net/ipv4/ip_forward", "0")
+	refused := []byte("refused")
+	err = s.SetSpaces([]supervisor.Space{{ID: a, Config: refused, Egress: supervisor.EgressGrant{IPv4: true}}})
+	if err == nil || !strings.Contains(err.Error(), "--sysctl net.ipv4.ip_forward=1") {
+		t.Fatalf("a map needing IPv4 forwarding the container lacks: %v", err)
+	}
+	if table := nftTable(t); strings.Contains(table, "nfproto ipv4 accept") {
+		t.Errorf("the refused grant reached the table:\n%s", table)
+	}
+	// Configs arrive in order: the next one comes, the refused one never.
+	later := []byte("later")
+	if err := s.SetSpaces([]supervisor.Space{{ID: a, Config: later}}); err != nil {
+		t.Fatal(err)
+	}
+	awaitConfigHash(t, s, a, later)
+	refusedLine := fmt.Sprintf("config sha256=%x", sha256.Sum256(refused))
+	for _, l := range probeLines(s, a) {
+		if strings.HasPrefix(l, refusedLine) {
+			t.Errorf("the worker got the refused map's config: %q", l)
+		}
+	}
+	if written := sys.Written(); len(written) != 0 {
+		t.Errorf("container mode wrote sysctls: %v", written)
+	}
+}
+
+// TestContainerTableKeepsNeighboursOffOverlayAddresses: a packet that
+// comes in on one of the container's interfaces (a neighbour on its
+// Docker network) for an address on another (the worker's TUN, an
+// overlay address) is dropped; one for the interface's own address
+// arrives.
+func TestContainerTableKeepsNeighboursOffOverlayAddresses(t *testing.T) {
+	needsLab(t)
+	opts, _ := containerOptions(nil)
+	s, err := supervisor.New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	peer := "tpt-peer-" + strconv.Itoa(os.Getpid())
+	ip := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("ip", args...).CombinedOutput(); err != nil {
+			t.Fatalf("ip %v: %v: %s", args, err, out)
+		}
+	}
+	ip("netns", "add", peer)
+	t.Cleanup(func() { _ = exec.Command("ip", "netns", "del", peer).Run() })
+	ip("tuntap", "add", "dev", "tpt-tun0", "mode", "tun")
+	t.Cleanup(func() { _ = exec.Command("ip", "link", "del", "tpt-tun0").Run() })
+	ip("addr", "add", "100.64.0.9/32", "dev", "tpt-tun0")
+	ip("link", "set", "tpt-tun0", "up")
+	ip("link", "add", "tpt-a", "type", "veth", "peer", "name", "tpt-b", "netns", peer)
+	t.Cleanup(func() { _ = exec.Command("ip", "link", "del", "tpt-a").Run() })
+	ip("addr", "add", "192.0.2.1/30", "dev", "tpt-a")
+	ip("link", "set", "tpt-a", "up")
+	ip("-n", peer, "addr", "add", "192.0.2.2/30", "dev", "tpt-b")
+	ip("-n", peer, "link", "set", "tpt-b", "up")
+	ip("-n", peer, "route", "add", "100.64.0.9/32", "via", "192.0.2.1")
+
+	overlay, own := netip.MustParseAddr("100.64.0.9"), netip.MustParseAddr("192.0.2.1")
+	got := map[netip.Addr]chan string{}
+	for _, a := range []netip.Addr{overlay, own} {
+		pc, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(a, 9101)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = pc.Close() })
+		ch := make(chan string, 8)
+		got[a] = ch
+		go func() {
+			buf := make([]byte, 64)
+			for {
+				n, err := pc.Read(buf)
+				if err != nil {
+					return
+				}
+				ch <- string(buf[:n])
+			}
+		}()
+	}
+	send := func(to netip.Addr) {
+		cmd := exec.Command("ip", "netns", "exec", peer, "nc", "-u", "-w1", to.String(), "9101")
+		cmd.Stdin = strings.NewReader("from a neighbour\n")
+		_ = cmd.Run()
+	}
+	eventually(t, 10*time.Second, "the interface's own address answers", func() error {
+		send(overlay)
+		send(own)
+		select {
+		case <-got[own]:
+			return nil
+		case <-time.After(200 * time.Millisecond):
+			return errors.New("nothing arrived")
+		}
+	})
+	select {
+	case m := <-got[overlay]:
+		t.Fatalf("a neighbour reached the overlay address: %q", m)
+	case <-time.After(500 * time.Millisecond):
+	}
 }
 
 // TestContainerSpaceGrantsShapeTheTable: the families a space may egress
@@ -140,7 +298,8 @@ func TestContainerWorkerHasNoNamespaces(t *testing.T) {
 func TestContainerSpaceGrantsShapeTheTable(t *testing.T) {
 	needsLab(t)
 	a := netmap.NewSpaceID()
-	s, err := supervisor.New(containerOptions(nil))
+	opts, _ := containerOptions(nil)
+	s, err := supervisor.New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}

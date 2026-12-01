@@ -223,10 +223,13 @@ func (c Config) Validate() error {
 }
 
 // checkIsolation: container isolation is a server's only (a device runs no
-// worker).
+// worker). Empty is the default (a Config built in code; the supervisor
+// takes it as namespaces).
 func checkIsolation(i supervisor.Isolation, m Mode) error {
-	i, err := supervisor.ParseIsolation(string(i))
-	if err != nil {
+	if i == "" {
+		return nil
+	}
+	if _, err := supervisor.ParseIsolation(string(i)); err != nil {
 		return err
 	}
 	if i == supervisor.IsolationContainer && m != ModeServer {

@@ -55,3 +55,4 @@ A relay runs in a plain Docker container: Docker's default AppArmor and seccomp 
 - 2026-12-01 checks on 8786af8e (origin/master merged; nothing new on it): make test 0, make lab-gotest PKG=./internal/agent/supervisor/... 0, make lab-gotest PKG=./lab RUN=TestRelayInAPlainContainer|TestUpRunsTheM0Space|TestM0|TestIngressOffAdmitsOnlyServers|TestEgressThroughAnExit|TestServiceUninstallAfterAServerCrash 0, make lab-harness 0; on the Mac make lint 0, GOOS=linux go vet ./... 0
 - 2026-12-01 in-progress → review
 - 2026-12-01 merged origin/master (5e778e76: the integration branch is master; docs and the buf baseline only, no Go code): make lint 0 again; the runs above stand on the code unchanged
+- 2026-12-01 review → in-progress (round-1 review fixes)

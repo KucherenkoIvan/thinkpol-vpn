@@ -81,7 +81,7 @@ func TestTheNodeFileIsStrictJSON(t *testing.T) {
 		{"null in a list", `{"dns_upstream": [null]}`, `key "dns_upstream": null in a list`},
 		{"a bad mode", `{"mode": "exit"}`, `key "mode": mode "exit"`},
 		{"a bad isolation", `{"isolation": "chroot"}`, `key "isolation": isolation "chroot": want namespaces or container`},
-		{"an empty isolation", `{"isolation": ""}`, `key "isolation": "": want namespaces or container`},
+		{"an empty isolation", `{"isolation": ""}`, `key "isolation": isolation "": want namespaces or container`},
 		{"a bad interface", `{"interface": "a/b"}`, `key "interface": interface name "a/b"`},
 		{"a link MTU too small", `{"link_mtu": 100}`, `key "link_mtu": link MTU 100`},
 		{"a bad log level", `{"log_level": "loud"}`, `key "log_level"`},

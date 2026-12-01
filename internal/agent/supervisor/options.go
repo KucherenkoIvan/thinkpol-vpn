@@ -170,11 +170,9 @@ const (
 // ErrOneSpace is SetSpaces given more than one space in container mode.
 var ErrOneSpace = errors.New("supervisor: container isolation serves one space: run a container per space")
 
-// ParseIsolation checks an isolation's name; empty is the default.
+// ParseIsolation checks an isolation's name.
 func ParseIsolation(s string) (Isolation, error) {
 	switch i := Isolation(s); i {
-	case "":
-		return IsolationNamespaces, nil
 	case IsolationNamespaces, IsolationContainer:
 		return i, nil
 	}
@@ -184,8 +182,8 @@ func ParseIsolation(s string) (Isolation, error) {
 // Options configures a supervisor. Zero values take the defaults; NewRoot
 // has none.
 type Options struct {
-	// Isolation is how the workers are kept apart (IsolationNamespaces).
-	// IsolationContainer serves one space.
+	// Isolation is how the workers are kept apart (IsolationNamespaces
+	// when empty). IsolationContainer serves one space.
 	Isolation Isolation
 	// Command starts a worker; the supervisor appends "-space <id>".
 	// Default: the running binary's `worker` command (/proc/self/exe).
@@ -332,11 +330,12 @@ func (b Backoff) next(prev, ran time.Duration) time.Duration {
 }
 
 func (o Options) withDefaults() (Options, error) {
-	isolation, err := ParseIsolation(string(o.Isolation))
-	if err != nil {
+	if o.Isolation == "" {
+		o.Isolation = IsolationNamespaces
+	}
+	if _, err := ParseIsolation(string(o.Isolation)); err != nil {
 		return o, fmt.Errorf("supervisor: %w", err)
 	}
-	o.Isolation = isolation
 	if o.TransitIPv4 == (netip.Prefix{}) {
 		o.TransitIPv4 = DefaultTransitIPv4
 	}
@@ -403,12 +402,9 @@ func (o Options) withDefaults() (Options, error) {
 // a conntrack zone's 16 bits.
 const maxSlots = 60000
 
-// slots is how many workers the transit prefixes have room for; one in
-// container mode.
+// slots is how many workers the transit prefixes have room for
+// (namespaces mode; container mode serves one).
 func (o Options) slots() int {
-	if o.Isolation == IsolationContainer {
-		return 1
-	}
 	return min(1<<min(30-o.TransitIPv4.Bits(), 30), 1<<min(64-o.TransitIPv6.Bits(), 30), maxSlots)
 }
 

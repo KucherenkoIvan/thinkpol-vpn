@@ -200,9 +200,6 @@ func (s *Supervisor) applyIsolation(st tableState) error {
 
 // installIsolation sets up the tables with no slots yet.
 func (s *Supervisor) installIsolation() error {
-	if s.container {
-		return s.applyContainer()
-	}
 	s.mu.Lock()
 	st := s.tableState()
 	s.mu.Unlock()
@@ -339,13 +336,21 @@ func (r *rules) addSpaceOut(st tableState) {
 				[]expr.Any{&expr.Connlimit{Count: uint32(st.maxFlows), Flags: connlimitOver}}))...)
 		}
 	}
-	for _, p := range st.egressAllowed {
-		r.add(r.spaceOut, all(daddrIn(p), jump(r.spaceAccept))...)
+	addRefusals(r.add, r.spaceOut, r.spaceAccept, st.egressAllowed, slices.Concat(egressBlocked, []netip.Prefix{st.transit4, st.transit6}))
+}
+
+// addRefusals ends a refusal chain (the root namespace's space_out, the
+// container's space_out and worker_out): what allowed names goes on to
+// accepting, what blocked names is dropped, and the rest goes on to
+// accepting. allowed comes first: it is what blocked must let through.
+func addRefusals(add func(*nftables.Chain, ...expr.Any), out, accepting *nftables.Chain, allowed, blocked []netip.Prefix) {
+	for _, p := range allowed {
+		add(out, all(daddrIn(p), jump(accepting))...)
 	}
-	for _, p := range slices.Concat(egressBlocked, []netip.Prefix{st.transit4, st.transit6}) {
-		r.add(r.spaceOut, drop(daddrIn(p))...)
+	for _, p := range blocked {
+		add(out, drop(daddrIn(p))...)
 	}
-	r.add(r.spaceOut, jump(r.spaceAccept)...)
+	add(out, jump(accepting)...)
 }
 
 // addSpaceAccept opens, out of the uplink, each slot's egress and its
