@@ -29,6 +29,12 @@ const sendQueueRTT = 100 * time.Millisecond
 // 450–460 ms with one of 64.
 const sendQueueLoadedRTT = 400 * time.Millisecond
 
+// sendQueueHandshakeLate bounds how long after falling due (rekeyAfter
+// after the last) each handshake completes in the asserting cell: the
+// path's round trip and the outer TCP's buffer. Measured: 150–190 ms with
+// the handshake lane, 450 ms to 3.4 s through a tail-drop queue.
+const sendQueueHandshakeLate = 300 * time.Millisecond
+
 // sendQueueWmem caps device-a's TCP send buffers in the asserting cell.
 // Left to grow, the outer TCP's unsent bytes reach 100–400 KB at 2–5
 // Mbit/s (0.4–0.8 s), more than the link queue holds and more than
@@ -41,9 +47,10 @@ const sendQueueWmem = "65536"
 // reality link to server-1 as fast as TCP goes, through a router that
 // shapes the link to 2 Mbit/s with a 100 ms round trip, while it pings
 // server-1 across the overlay and WireGuard rekeys (every 12 s at the
-// lab's timer scale). WireGuard's handshakes must keep completing, and the
-// pings' median round trip must stay under sendQueueLoadedRTT: a link
-// queue that holds seconds of packets fails both
+// lab's timer scale). WireGuard's handshakes must keep completing on time
+// (sendQueueHandshakeLate), and the pings' median round trip must stay
+// under sendQueueLoadedRTT: a link queue that holds seconds of packets
+// fails both
 // (THINKPOL_LAB_TP302_POLICY=taildrop runs the cell with the queue as it
 // was before TP-302).
 //
@@ -120,6 +127,9 @@ func TestSendQueueUnderSaturation(t *testing.T) {
 		t.Logf("TP302 %s", c)
 		if c.handshakes < 2 {
 			t.Errorf("%d WireGuard handshakes completed in %v of saturation, want 2 or more (a rekey every %v)", c.handshakes, c.dur, rekeyAfter())
+		}
+		if c.hsExtra > sendQueueHandshakeLate {
+			t.Errorf("a handshake completed %v after it fell due, want within %v", c.hsExtra, sendQueueHandshakeLate)
 		}
 		if c.pingMedian <= 0 || c.pingMedian > sendQueueLoadedRTT {
 			t.Errorf("median overlay round trip under load %v, want at most %v", c.pingMedian, sendQueueLoadedRTT)
