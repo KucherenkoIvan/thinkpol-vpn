@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: []
 refs: [PRD#non-functional-requirements, docs/design/overlay.md#data-plane-every-node-one-binary]
-owner: ""
-branch: ""
+owner: agent-tp299
+branch: tp-299-link-throughput
 ---
 
 ## Goal
@@ -45,3 +45,4 @@ Measured on 2026-12-01 on a real mesh: a relay on a remote VPS, two devices on a
 
 ## Log
 - 2026-12-01 created in backlog (owner: "debug the connection issue")
+- 2026-12-01 backlog → in-progress — owner: agent-tp299, branch: tp-299-link-throughput
