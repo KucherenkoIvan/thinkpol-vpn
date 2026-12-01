@@ -5,6 +5,7 @@ package lab_test
 import (
 	"fmt"
 	"net/netip"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -246,5 +247,29 @@ func transfer(t *testing.T, from, to *lab.Node, addr fmt.Stringer) {
 	}
 	if got := strings.Fields(to.MustExec(t, "sha256sum", "/tmp/got"))[0]; got != sent {
 		t.Fatalf("%s -> %s over %s: received %s, sent %s", from.Name, to.Name, addr, got, sent)
+	}
+}
+
+// TestContainerModeTellsTheHostsNetns checks container mode's tell for the
+// host's network namespace (supervisor.InInitialNetns) against the lab's
+// real kernel, read-only: no supervisor starts, nothing is written. The
+// test process runs in the host's namespace, as docker run --network host
+// would put the server, and it answers "host"; the confined node and a
+// lab node, containers with networks of their own, answer "not host".
+func TestContainerModeTellsTheHostsNetns(t *testing.T) {
+	t.Parallel()
+	t.Run("host", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skipf("the tests run on %s, not on the lab's kernel", runtime.GOOS)
+		}
+		if !supervisor.InInitialNetns() {
+			t.Fatal("the host's network namespace is told as not the host's")
+		}
+	})
+	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.Server1, lab.DeviceA))
+	for _, name := range []string{lab.Server1, lab.DeviceA} {
+		if got := strings.TrimSpace(l.Node(name).MustExec(t, "thinkpol", "dev", "netns")); got != "not host" {
+			t.Errorf("%s, a container with a network of its own: thinkpol dev netns says %q, want \"not host\"", name, got)
+		}
 	}
 }

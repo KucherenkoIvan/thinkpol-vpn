@@ -105,8 +105,21 @@ image holds the `thinkpol` binary at `/usr/local/bin/thinkpol`, mode 0755
 holding `node.key`, `space.pub` and `map.bin` as on any node, root's,
 0700. This is the run line the lab proves (lab tests
 `TestRelayInAPlainContainer` and `TestExitInAPlainContainer`), for a relay
-or an exit with a `reality` listener on port 443. First a Docker network
-for this container alone (add `--ipv6` and an IPv6 subnet for IPv6):
+or an exit with a `reality` listener.
+
+It is for Docker or Podman (the lab runs Docker; Podman takes the same
+flags but is untested). Under LXC (`proc:mixed`) or systemd-nspawn with a
+private network, /proc/sys/net is writable and the server refuses to start.
+
+**Pick the port first.** Choose a TCP port P that is free on the host
+(443 below is only an example: on a box where something else already
+listens on 443, pick another). The map's `reality` listener for this
+node must be on P, and the container publishes P on the host as P
+(`-p P:P/tcp`): devices dial the host's address on P, so the two sides
+of `-p` and the listener's port are the same number.
+
+First a Docker network for this container alone (add `--ipv6` and an
+IPv6 subnet for IPv6):
 
 ```sh
 docker network create thinkpol-relay
@@ -139,6 +152,12 @@ What each capability is for, and nothing else is needed:
 | `SETUID`, `SETGID` | starting the worker as its own unprivileged user (uid and gid 2000300000) with no supplementary groups, so it can't read root's files in the container, the state directory included |
 | `KILL` | stopping a worker, another user's process, that doesn't stop when asked |
 
+`-p 443:443/tcp` is P = 443; use your P on both sides. On a host booted
+with `ipv6.disable=1`, Docker refuses `--sysctl
+net.ipv6.conf.all.forwarding=1` (there is no such sysctl): drop that flag
+there; the server takes IPv6 forwarding being absent as a kernel without
+IPv6.
+
 Docker's default AppArmor and seccomp profiles stay on: don't add
 `--privileged`, `apparmor=unconfined` or a seccomp profile, or share any
 of the host's namespaces (`--pid host`, `--userns host` and the like).
@@ -158,7 +177,7 @@ could need, whatever the map says, and stops naming the `--sysctl` that
 sets one that is wrong: loose reverse-path filtering (0 or 2),
 forwarding in both families (a relay forwards nothing, but a later map
 may make the node an exit), and `ip_unprivileged_port_start` 0 so the
-listener on 443 and the worker's resolver on 53 need no NET_BIND_SERVICE
+listener on P (if below 1024) and the worker's resolver on 53 need no NET_BIND_SERVICE
 (Docker's default on a network of the container's own; with
 `--cap-add NET_BIND_SERVICE` it isn't checked). Forwarding is safe on: the
 server's table forwards only what the space's map grants. A map that

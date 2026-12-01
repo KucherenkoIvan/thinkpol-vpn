@@ -152,27 +152,30 @@ func checkContainerForwarding(sys netSysctls, egress [2]bool) error {
 	return errors.Join(errs...)
 }
 
-// The initial network namespace, told apart from any other by the kernel
-// itself: initNetnsOnly is a device-wide sysctl registered there alone,
-// and initNetnsWritable is the host's conntrack limit, made read-only
-// (0444) in every other namespace. Either tells it; where neither is
-// there (no conntrack module, a kernel that moved the first) the
-// namespace can't be told, and the read-only /proc/sys/net check stands
-// alone.
-const (
-	initNetnsOnly     = "net/core/netdev_max_backlog"
-	initNetnsWritable = "net/netfilter/nf_conntrack_max"
-)
+// initNetnsOnly are device-wide sysctls the kernel registers in the
+// initial network namespace alone (net_core_table, not the per-namespace
+// netns_core_table): no other namespace has them. It takes both to call a
+// namespace the host's, so a kernel that makes one of them per namespace
+// (as kernel 7.0 did net.core.rmem_max) doesn't refuse every container;
+// a kernel without either can't be told, and the read-only /proc/sys/net
+// check stands alone. Checked on kernel 7.0; a 5.10 kernel is untested.
+var initNetnsOnly = [...]string{"net/core/netdev_max_backlog", "net/core/netdev_budget"}
 
 // inInitialNetns reports whether sys are the initial network
-// namespace's.
+// namespace's: every initNetnsOnly key is there.
 func inInitialNetns(sys netSysctls) bool {
-	if _, err := sys.Read(initNetnsOnly); err == nil {
-		return true
+	for _, key := range initNetnsOnly {
+		if _, err := sys.Read(key); err != nil {
+			return false
+		}
 	}
-	m, err := sys.Mode(initNetnsWritable)
-	return err == nil && m.Perm()&0o200 != 0
+	return true
 }
+
+// InInitialNetns reports whether the calling process is in the host's
+// network namespace, as container mode tells it: what thinkpol dev netns
+// prints, for the lab to check the tell against a real kernel.
+func InInitialNetns() bool { return inInitialNetns(procSysFS{root: "/proc/sys"}) }
 
 // checkConfined refuses container mode where it could change a host's
 // network rather than a container's: where /proc/sys/net is writable (a

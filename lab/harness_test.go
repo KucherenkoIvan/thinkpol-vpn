@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -574,10 +575,33 @@ type runLine struct {
 
 // valueless are the docker run flags the runbook may use that take no
 // value.
-var valueless = map[string]bool{"-d": true, "--detach": true, "--read-only": true, "--rm": true, "--init": true, "--privileged": true}
+var valueless = map[string]bool{
+	"-d": true, "--detach": true, "-i": true, "--interactive": true, "-t": true, "--tty": true,
+	"--read-only": true, "--rm": true, "--init": true, "--privileged": true,
+}
 
 // aliases are docker run's other names for a flag, by the name checked.
-var aliases = map[string]string{"--net": "--network", "-m": "--memory", "--publish": "-p", "--volume": "-v", "--env": "-e"}
+var aliases = map[string]string{
+	"--net": "--network", "-m": "--memory", "--publish": "-p", "--volume": "-v", "--env": "-e",
+	"--detach": "-d", "--interactive": "-i", "--tty": "-t",
+}
+
+// shortGroup splits a group of single-letter flags (-it, -dit) into its
+// flags; ok is false for anything else. A group with a flag that takes a
+// value is an error: what follows it would be misread.
+func shortGroup(a string) (flags []string, ok bool, err error) {
+	if len(a) < 3 || a[0] != '-' || a[1] == '-' || strings.Contains(a, "=") {
+		return nil, false, nil
+	}
+	for _, c := range a[1:] {
+		f := "-" + string(c)
+		if !valueless[f] {
+			return nil, false, fmt.Errorf("%s groups %s, which takes a value: write it on its own", a, f)
+		}
+		flags = append(flags, f)
+	}
+	return flags, true, nil
+}
 
 // parseRunLine parses a "docker run ..." shell line, continuations
 // joined.
@@ -592,6 +616,16 @@ func parseRunLine(line string) (runLine, error) {
 		if !strings.HasPrefix(a, "-") {
 			rl.rest = args[i:]
 			break
+		}
+		group, ok, err := shortGroup(a)
+		if err != nil {
+			return runLine{}, err
+		}
+		if ok {
+			for _, f := range group {
+				rl.flags[f] = append(rl.flags[f], "")
+			}
+			continue
 		}
 		name, value, hasValue := strings.Cut(a, "=")
 		if alias, ok := aliases[name]; ok {
@@ -617,6 +651,17 @@ func TestParseRunLine(t *testing.T) {
 	want := map[string][]string{"-d": {""}, "--cap-add": {"NET_ADMIN", "KILL"}, "--network": {"host"}, "--pid": {"host"}, "--read-only": {""}, "--memory": {"64m"}}
 	if !reflect.DeepEqual(rl.flags, want) || !slices.Equal(rl.rest, []string{"img", "cmd", "-x"}) {
 		t.Fatalf("parsed %v %v", rl.flags, rl.rest)
+	}
+	rl, err = parseRunLine("docker run -it -i --tty -v a:/b img")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = map[string][]string{"-i": {"", ""}, "-t": {"", ""}, "-v": {"a:/b"}}
+	if !reflect.DeepEqual(rl.flags, want) || !slices.Equal(rl.rest, []string{"img"}) {
+		t.Fatalf("parsed %v %v", rl.flags, rl.rest)
+	}
+	if rl, err := parseRunLine("docker run -dp 443:443/tcp img"); err == nil {
+		t.Fatalf("-dp parsed as %v %v", rl.flags, rl.rest)
 	}
 }
 
@@ -680,8 +725,21 @@ func TestTheRunbookRunsWhatTheLabProves(t *testing.T) {
 			t.Errorf("the run line has no --tmpfs %s", dir)
 		}
 	}
-	if !slices.Contains(flags["-p"], "443:443/tcp") {
-		t.Errorf("the run line publishes %v, not 443/tcp", flags["-p"])
+	// One published port, the reality listener's: the same number on the
+	// host as in the container, since devices dial the host's (the runbook
+	// says pick P; 443 is its example).
+	if p := flags["-p"]; len(p) != 1 || !samePortTCP(p[0]) {
+		t.Errorf("the run line publishes %v: want one P:P/tcp", p)
+	}
+	// The state volume, and nothing else of the host's: no other volume,
+	// bind mount (the Docker socket, /) or another container's volumes.
+	if v := flags["-v"]; !slices.Equal(v, []string{"thinkpol-state:/var/lib/thinkpol"}) {
+		t.Errorf("the run line mounts %v: want only -v thinkpol-state:/var/lib/thinkpol", v)
+	}
+	for _, mount := range []string{"--mount", "--volumes-from"} {
+		if len(flags[mount]) != 0 {
+			t.Errorf("the run line has %s %v", mount, flags[mount])
+		}
 	}
 	// A network of the container's own, which the runbook creates: never
 	// the host's, none, another container's, or the default bridge shared
@@ -737,6 +795,27 @@ func TestTheRunbookRunsWhatTheLabProves(t *testing.T) {
 	} {
 		if err := topo.With(bad).Validate(); err == nil {
 			t.Errorf("%+v beside a confined node is valid", bad)
+		}
+	}
+}
+
+// samePortTCP reports whether a -p value publishes one TCP port as itself
+// (N:N/tcp).
+func samePortTCP(p string) bool {
+	ports, ok := strings.CutSuffix(p, "/tcp")
+	host, ctr, two := strings.Cut(ports, ":")
+	n, err := strconv.Atoi(host)
+	return ok && two && err == nil && n > 0 && n < 65536 && host == ctr && host == strconv.Itoa(n)
+}
+
+func TestSamePortTCP(t *testing.T) {
+	for p, want := range map[string]bool{
+		"443:443/tcp": true, "8443:8443/tcp": true,
+		"443:8443/tcp": false, "443/tcp": false, "443:443": false, "443:443/udp": false,
+		"0:0/tcp": false, "65536:65536/tcp": false, "0443:0443/tcp": false, "192.0.2.1:443:443/tcp": false,
+	} {
+		if got := samePortTCP(p); got != want {
+			t.Errorf("samePortTCP(%q) = %v, want %v", p, got, want)
 		}
 	}
 }

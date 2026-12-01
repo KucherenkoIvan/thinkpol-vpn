@@ -299,14 +299,18 @@ type containerState struct {
 
 // containerState snapshots what the table needs; the caller holds s.mu.
 // Container mode serves one space (checkSpaces), whose worker is in slot
-// 0 and so runs as UIDBase: the table names that user whether or not the
-// worker runs yet.
+// 0 and so runs as UIDBase: the table names that user before the worker
+// runs, and the worker's own uid once it does, refusing any other.
 func (s *Supervisor) containerState() (containerState, error) {
 	st := containerState{uplink: s.uplink.Name, uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed}
 	if st.workers > 1 {
 		return st, fmt.Errorf("container isolation with %d workers", st.workers)
 	}
 	for _, w := range s.workers {
+		if w.uid != s.opts.UIDBase {
+			return st, fmt.Errorf("container isolation: the worker runs as uid %d, not %d", w.uid, s.opts.UIDBase)
+		}
+		st.uid = w.uid
 		grant, dials := w.egressRules()
 		st.egress, st.dials = s.effective(grant), dials
 		st.granted = [2]bool{grant.IPv4, grant.IPv6}

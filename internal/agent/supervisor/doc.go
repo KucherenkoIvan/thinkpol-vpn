@@ -273,8 +273,10 @@
 // where /proc/sys/net is writable (statfs: a host, or a privileged
 // container, where what it set could be a host's) and in the host's
 // network namespace (docker run --network host), told by
-// net.core.rmem_max, a sysctl the kernel registers in the initial network
-// namespace alone. It refuses without NET_ADMIN, SETUID, SETGID and KILL
+// net.core.netdev_max_backlog and net.core.netdev_budget together,
+// device-wide sysctls the kernel registers in the initial network
+// namespace alone (both, so a kernel making one per namespace doesn't
+// refuse every container). It refuses without NET_ADMIN, SETUID, SETGID and KILL
 // in its permitted set, naming the --cap-add flags (KILL: the worker is
 // another user, and a supervisor without it couldn't kill one that doesn't
 // stop). SetSpaces refuses a second space ([ErrOneSpace]).

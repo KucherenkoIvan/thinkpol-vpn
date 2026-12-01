@@ -47,7 +47,6 @@ type containerSys struct {
 
 	mu     sync.Mutex
 	kv     map[string]string
-	modes  map[string]fs.FileMode
 	writes []string
 }
 
@@ -77,19 +76,6 @@ func (c *containerSys) Write(key, value string) error {
 	}
 	c.kv[key] = value
 	return nil
-}
-
-func (c *containerSys) Mode(key string) (fs.FileMode, error) {
-	c.mu.Lock()
-	m, ok := c.modes[key]
-	c.mu.Unlock()
-	switch {
-	case ok:
-		return m, nil
-	case c.base != nil:
-		return c.base.Mode(key)
-	}
-	return 0, fmt.Errorf("sysctl %s: %w", key, fs.ErrNotExist)
 }
 
 func (c *containerSys) Glob(string) ([]string, error) { return nil, nil }
@@ -252,30 +238,31 @@ func TestContainerForwardingIsCheckedPerFamily(t *testing.T) {
 }
 
 // TestContainerModeRefusesAHost: container mode runs only where
-// /proc/sys/net is read-only and the network namespace isn't the host's.
+// /proc/sys/net is read-only and the network namespace isn't the host's,
+// which takes every initNetnsOnly key there: one alone is a kernel that
+// made it per namespace.
 func TestContainerModeRefusesAHost(t *testing.T) {
 	for _, tc := range []struct {
-		name          string
-		writable      bool
-		initNet       bool
-		conntrackMode fs.FileMode
-		says          string // empty: allowed
+		name     string
+		writable bool
+		initOnly []string
+		says     string // empty: allowed
 	}{
 		{name: "a container", says: ""},
 		{name: "a host, or a privileged container", writable: true, says: "/proc/sys/net is writable"},
-		{name: "a host's network namespace (--network host)", initNet: true, says: "--network host"},
-		{name: "a host's network namespace, told by conntrack's limit", conntrackMode: 0o644, says: "--network host"},
-		{name: "a container's conntrack limit", conntrackMode: 0o444},
+		{name: "a host's network namespace (--network host)", initOnly: initNetnsOnly[:], says: "--network host"},
+		{name: "a container where the backlog is per namespace", initOnly: initNetnsOnly[:1]},
+		{name: "a container where the budget is per namespace", initOnly: initNetnsOnly[1:]},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sys := newContainerSys(runLineSysctls)
 			sys.writable = tc.writable
-			if tc.initNet {
-				sys.set(initNetnsOnly, "1000")
+			for _, key := range tc.initOnly {
+				sys.set(key, "1000")
 			}
-			if tc.conntrackMode != 0 {
-				sys.modes = map[string]fs.FileMode{initNetnsWritable: tc.conntrackMode}
-			}
+			// The conntrack limit is writable in a 5.10 container's
+			// namespace: it tells nothing.
+			sys.set("net/netfilter/nf_conntrack_max", "262144")
 			err := checkConfined(sys)
 			if tc.says == "" {
 				if err != nil {
