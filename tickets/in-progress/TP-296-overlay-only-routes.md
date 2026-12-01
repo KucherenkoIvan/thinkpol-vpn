@@ -63,6 +63,21 @@ A device can join a space for overlay traffic only, reaching other nodes at thei
   5. `thinkpol kill-switch on` is refused (`kill_switch_overlay_routes`).
   6. `sudo pfctl -a com.apple/000.thinkpol -sr` is empty (no IPv6 guard).
 
+## Review findings
+Round 1 (9d3fe6bb).
+- [ ] B1 overlay mode routes the space's node addresses alone (each node's /32 and /128 into the TUN, a reject behind each), never the whole network: another VPN's subnet inside the space's network keeps its traffic; the set follows map updates
+- [ ] B2 overlay mode with `dns: true`: every name outside the overlay resolves direct, whatever the space's rules or preset; no exit problem (`exit_no_handshake`) is raised; tests
+- [ ] B3 dead TUN: the node addresses never leak through a foreign route that equals or contains them; a reject per node address while the TUN is down; a foreign route holding a node address exactly is reported (`overlay_routes_ahead`); foreign routes never deleted; tests
+- [ ] S1 one type and name from the config down (RouteScope); the guard chosen once in the agent (none in overlay mode), the guard state machine and `laid` gone; one guard around the preset's and exits' problems
+- [ ] S2 `kill_switch: true` with `routes: "overlay"` refused (exit 78); a stored "on" reads on, not enforced, with the reason; dead server-mode re-checks dropped
+- [ ] S3 an empty `routes` refused by Validate
+- [ ] S4 proto `enum RouteScope route_scope`
+- [ ] S5 RESIDUAL-RISKS row and routing.md: on Linux the overlay isn't protected when another VPN's rules sit ahead (reported as `policy_rules_ahead`)
+- [ ] S6 style: unexported Linux layout, t.Helper, behaviour test names, firewall doc wrap
+- [ ] S7 evidence on the final head with real exit codes; the lab links assertion fails on the mark; lab coverage of the other VPN's subnet inside the space's network, a dead TUN, links through the other VPN
+- [ ] N1 nits (empty if, wording, constants, test name)
+- [ ] N2 api-overview's allow-LAN reason; the darwin fixture's other-VPN subnet overlaps the space
+
 ## Log
 - 2026-12-01 created in backlog (owner's request: overlay-only routing beside another VPN)
 - 2026-12-01 backlog → in-progress — owner: agent-tp-296, branch: tp-296-overlay-routes
@@ -72,3 +87,5 @@ A device can join a space for overlay traffic only, reaching other nodes at thei
 - 2026-12-01 checks on 1cf0b386: make lint (Mac) exit 0; go test of the touched packages (Mac) exit 0; GOOS=linux go vet ./... exit 0; make test (Linux, a lab run's host) passed, no FAIL; make lab-gotest PKG=./lab RUN=TestOverlayRoutesLeaveTheRestToAnotherVPN|TestRouteTableSendsOnlyDirectAroundTheTunnel|TestNoIPv6LeavesAroundTheTunnel|TestKillSwitchUnderSystemd|TestDiagShowsWhatTheHostHolds ok (the systemd kill switch test passed in 0 s, likely a long-stream skip); PKG=./internal/dataplane/routetable/... 60 passed; PKG=./internal/agent/... 7 packages ok
 - 2026-12-01 not verified: the macOS behaviour on a device (the device box; checklist in Notes); the routes' effect on the direct DNS upstreams with another VPN's resolver on a Mac
 - 2026-12-01 in-progress → review
+- 2026-12-01 review → has-errors (round 1: B1–B3, S1–S7, N1–N2)
+- 2026-12-01 has-errors → in-progress — owner: agent-tp-296, branch: tp-296-overlay-routes
