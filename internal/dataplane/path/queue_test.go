@@ -214,9 +214,19 @@ func step(t *testing.T, l *link, c *lclock, d time.Duration) (byte, uint64) {
 	if len(l.queue) == 0 {
 		t.Fatal("nothing queued")
 	}
-	b, _ := l.next()
-	defer putBuf(b)
-	return whatOf(b).tag, l.node.Counters().QueueExpired
+	out := make(chan *[]byte, 1)
+	go func() {
+		b, _ := l.next()
+		out <- b
+	}()
+	select {
+	case b := <-out:
+		defer putBuf(b)
+		return whatOf(b).tag, l.node.Counters().QueueExpired
+	case <-time.After(5 * time.Second):
+		t.Fatalf("nothing written: every packet queued was dropped (%d)", l.node.Counters().QueueExpired)
+		return 0, 0
+	}
 }
 
 func queueData(l *link, tags ...byte) {
@@ -229,7 +239,7 @@ func queueData(l *link, tags ...byte) {
 // drops, at dequeue, each next one sooner (100 ms / sqrt(count)).
 func TestCoDelDropsAStandingQueue(t *testing.T) {
 	l, c := queueLink(t, func(o *Options) { o.QueueLen = 64 })
-	queueData(l, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+	queueData(l, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
 	for i, s := range []struct {
 		d       time.Duration
 		tag     byte
@@ -238,11 +248,12 @@ func TestCoDelDropsAStandingQueue(t *testing.T) {
 		{4 * time.Millisecond, 0, 0},   // under the target
 		{6 * time.Millisecond, 1, 0},   // over it: the interval starts
 		{0, 2, 0},                      // within the interval
-		{100 * time.Millisecond, 4, 1}, // an interval over the target: 3 dropped
-		{0, 5, 1},                      // the next drop is an interval later
-		{100 * time.Millisecond, 7, 2}, // 6 dropped; the next 100/sqrt(2) ms later
-		{70 * time.Millisecond, 8, 2},  // not yet
-		{time.Millisecond, 10, 3},      // 9 dropped
+		{60 * time.Millisecond, 3, 0},  // still within it
+		{40 * time.Millisecond, 5, 1},  // an interval over the target: 4 dropped
+		{0, 6, 1},                      // the next drop is an interval later
+		{100 * time.Millisecond, 8, 2}, // 7 dropped; the next 100/sqrt(2) ms later
+		{70 * time.Millisecond, 9, 2},  // not yet
+		{time.Millisecond, 11, 3},      // 10 dropped
 	} {
 		tag, dropped := step(t, l, c, s.d)
 		if tag != s.tag || dropped != s.dropped {
