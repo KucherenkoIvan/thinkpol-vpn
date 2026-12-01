@@ -378,6 +378,7 @@ func buildContainerTable(st containerState) error {
 
 	if st.uplink != "" {
 		add(nat, all(ifType(expr.MetaKeyIIFTYPE), linkExact(expr.MetaKeyOIFNAME, st.uplink), []expr.Any{
+			&expr.Counter{},
 			&expr.Immediate{Register: 2, Data: binaryutil.BigEndian.PutUint16(MasqueradePorts[0])},
 			&expr.Immediate{Register: 3, Data: binaryutil.BigEndian.PutUint16(MasqueradePorts[1])},
 			&expr.Masq{ToPorts: true, RegProtoMin: 2, RegProtoMax: 3},
