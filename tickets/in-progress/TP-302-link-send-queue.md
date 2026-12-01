@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: []
 refs: [PRD#non-functional-requirements, docs/design/overlay.md#data-plane-every-node-one-binary]
-owner: ""
-branch: ""
+owner: "agent-tp302"
+branch: "tp-302-send-queue"
 ---
 
 ## Goal
@@ -39,3 +39,4 @@ A saturated link keeps WireGuard's handshakes moving and keeps the time a packet
 
 ## Log
 - 2026-12-01 created in backlog
+- 2026-12-01 backlog → in-progress — owner: agent-tp302, branch: tp-302-send-queue
