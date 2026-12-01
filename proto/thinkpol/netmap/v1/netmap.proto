@@ -254,6 +254,9 @@ message Endpoint {
   // How this node shapes what it sends on the link: an encoded
   // thinkpol.transport.v1.Shaping; empty for none.
   bytes shaping = 5;
+  // The MTU of the network under the link, IP header included, when the
+  // map knows it; 0 for the transport's default.
+  uint32 link_mtu = 6;
 }
 
 message InboundLink {
@@ -270,6 +273,8 @@ message InboundLink {
   // How this node shapes what it sends on the link: an encoded
   // thinkpol.transport.v1.Shaping; empty for none.
   bytes shaping = 6;
+  // The MTU of the network under the link, as on an Endpoint.
+  uint32 link_mtu = 7;
 }
 
 // Route sends relayed packets for one destination to adjacent next hops.

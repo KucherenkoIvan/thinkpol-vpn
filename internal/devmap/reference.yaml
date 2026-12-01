@@ -79,6 +79,11 @@ nodes:
     # no device's section gets its address. egress: internet traffic may
     # leave the space from it. With both off it only relays.
     ingress: true
+    # Optional, on any node: the MTU of the network under its links, IP
+    # header included, when it is known to be below the default (1460 for
+    # udp, whose packets that network must carry whole). A link takes the
+    # smaller of its two ends'.
+    link_mtu: 1440
 
   - name: server-2
     kind: server

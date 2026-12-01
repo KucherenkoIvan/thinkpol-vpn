@@ -69,3 +69,6 @@ func FailRouterTablesForTest(e *Engine, fail *atomic.Bool) {
 		return rules(egresses)
 	}
 }
+
+// LinkBudgetsOf is linkBudgetsOf.
+var LinkBudgetsOf = linkBudgetsOf

@@ -46,8 +46,13 @@ func TestOverlayMTU(t *testing.T) {
 		pc, in := dataplane.PathConfigFrom(s, reg), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
 		return dataplane.OverlayMTU(&pc, &in, reg, linkMTU)
 	}
-	// 1500 − 48 − 74 (udp) − 26 (path) − 32.
-	if got := mtu(section(nil, nil), 0); got != 1320 {
+	// udp's default network MTU, 1460 − 48 − 74 (udp) − 26 (path) − 32:
+	// IPv6's minimum.
+	if got := mtu(section(nil, nil), 0); got != 1280 {
+		t.Fatalf("unshaped udp on its default: %d, want 1280", got)
+	}
+	// The node's own setting replaces the default: 1500 − 180.
+	if got := mtu(section(nil, nil), 1500); got != 1320 {
 		t.Fatalf("unshaped udp over 1500: %d, want 1320", got)
 	}
 	// Jumbo links: as much as the path layer carries.
@@ -61,8 +66,31 @@ func TestOverlayMTU(t *testing.T) {
 			t.Fatalf("%s link shaped: %d, want %d", name, got, want)
 		}
 	}
-	if got := mtu(netmap.Section{Node: netmap.NodeSettings{ID: nid(1)}}, 0); got != 1320 {
-		t.Fatalf("no links: %d, want udp's 1320", got)
+	if got := mtu(netmap.Section{Node: netmap.NodeSettings{ID: nid(1)}}, 0); got != 1280 {
+		t.Fatalf("no links: %d, want udp's 1280", got)
+	}
+
+	// The map's MTU for a link, dialed or accepted, replaces the default,
+	// and the node's own caps it.
+	fromMap := func(dialed, accepted uint32) netmap.Section {
+		s := section(nil, nil)
+		s.Links[0].Endpoints[0].LinkMTU, s.Inbound[0].LinkMTU = dialed, accepted
+		return s
+	}
+	for _, c := range []struct {
+		name             string
+		dialed, accepted uint32
+		node, want       int
+	}{
+		{"dialed link 1400", 1400, 0, 0, 1220},
+		{"accepted link 1400", 0, 1400, 0, 1220},
+		{"both links 1500", 1500, 1500, 0, 1320},
+		{"node 1450 below the map's 1500", 1500, 1500, 1450, 1270},
+		{"map 1400 below the node's 1450", 1400, 1500, 1450, 1220},
+	} {
+		if got := mtu(fromMap(c.dialed, c.accepted), c.node); got != c.want {
+			t.Fatalf("%s: %d, want %d", c.name, got, c.want)
+		}
 	}
 
 	// A link that leaves less than the minimum is dropped, not the section.
@@ -72,13 +100,37 @@ func TestOverlayMTU(t *testing.T) {
 	}
 	for name, s := range map[string]netmap.Section{"dialed": section(tiny, nil), "accepted": section(nil, tiny)} {
 		pc, in := dataplane.PathConfigFrom(s, reg), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
-		if got := dataplane.OverlayMTU(&pc, &in, reg, 0); got != 1320 {
-			t.Fatalf("%s link too small: MTU %d, want the other link's 1320", name, got)
+		if got := dataplane.OverlayMTU(&pc, &in, reg, 0); got != 1280 {
+			t.Fatalf("%s link too small: MTU %d, want the other link's 1280", name, got)
 		}
 		skipped := append(pc.Skipped, in.Skipped...)
 		if len(pc.Table.Links)+len(in.Links["udp"]) != 1 || len(skipped) == 0 || skipped[0].Reason != dataplane.ReasonMTUTooSmall {
 			t.Fatalf("%s link too small: links %d + %d, skipped %v", name, len(pc.Table.Links), len(in.Links["udp"]), skipped)
 		}
+	}
+}
+
+// A node starts at the budget of its links' first endpoints: a fallback
+// endpoint with a smaller one lowers the overlay only once its link is up
+// (the engine's rule), and LinkBudgets has each endpoint's for that.
+func TestOverlayMTUStartsFromTheFirstEndpoints(t *testing.T) {
+	reg, err := transport.NewRegistry(udp.New(udp.Options{}), memory.NewNetwork(memory.Datagram))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := bytes.Repeat([]byte{7}, udp.MinSecretSize)
+	s := netmap.Section{
+		Node: netmap.NodeSettings{ID: nid(1)},
+		Links: []netmap.Link{{Peer: nid(2), Endpoints: []netmap.Endpoint{
+			{Transport: memory.Name, Address: netip.MustParseAddrPort("192.0.2.2:443"), Credential: []byte("m")},
+			{Transport: "udp", Address: netip.MustParseAddrPort("192.0.2.2:4500"), Credential: secret},
+		}}},
+	}
+	pc, in := dataplane.PathConfigFrom(s, reg), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
+	b := dataplane.LinkBudgetsOf(&pc, &in, reg, 0)
+	// memory adds nothing: 1500 − 48 − 26 − 32.
+	if want := []int{1394, 1280}; b.Initial != 1394 || !slices.Equal(b.Dialed[path.NodeID(nid(2))], want) {
+		t.Fatalf("initial %d, endpoints %v; want 1394 and %v", b.Initial, b.Dialed[path.NodeID(nid(2))], want)
 	}
 }
 

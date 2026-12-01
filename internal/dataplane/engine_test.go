@@ -63,6 +63,7 @@ type node struct {
 	standIn func(netmap.BlobKind, string) (netmap.BlobRef, []byte, bool)
 	dns     dataplane.Resolver // for EngineConfig.DNS
 	clock   func() time.Time   // for path.Options.Now; nil: the real one
+	mtuHold time.Duration      // for EngineConfig.MTURaiseHold
 	engine  *dataplane.Engine
 	stack   *stack
 }
@@ -121,8 +122,9 @@ func (nd *node) start(t *testing.T, net *memory.Network) {
 	paths.Now = nd.clock
 	e, err := dataplane.NewEngine(dataplane.EngineConfig{
 		ID: nd.id, Space: testSpace, WireGuardKey: nd.key, Registry: reg, TUN: ch.TUN(), Path: paths, Blobs: nd.blobs, StandIn: nd.standIn, DNS: nd.dns,
-		Forward:    nd.forward,
-		RouteTable: nd.routes,
+		Forward:      nd.forward,
+		RouteTable:   nd.routes,
+		MTURaiseHold: nd.mtuHold,
 	})
 	if err != nil {
 		t.Fatal(err)

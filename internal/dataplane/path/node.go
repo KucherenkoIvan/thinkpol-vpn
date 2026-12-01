@@ -66,6 +66,16 @@ type Options struct {
 	// RedialMin and RedialMax bound the backoff between dials of one
 	// adjacent node (defaults 250 ms and 5 s); RedialMax ≥ RedialMin.
 	RedialMin, RedialMax time.Duration
+	// PreferRetry is the backoff's range between attempts to move a link
+	// on a fallback endpoint back to an earlier one (default 2 s–60 s),
+	// and PreferProof how long the earlier endpoint's link must stay up
+	// before traffic moves to it (default 3 s).
+	PreferRetry Range
+	PreferProof time.Duration
+	// OnLinks, if set, is called each time a link comes up or closes, on
+	// the goroutine that saw it: it must neither block nor call into the
+	// node.
+	OnLinks func()
 	// HopLimit is what this node's packets start with and the most a
 	// packet it relays may keep (default DefaultHopLimit).
 	HopLimit uint8
@@ -125,6 +135,8 @@ func (o Options) withDefaults() (Options, error) {
 	def(&o.FollowFor, o.DialTimeout)
 	def(&o.RedialMin, 250*time.Millisecond)
 	def(&o.RedialMax, max(5*time.Second, o.RedialMin))
+	defRange(&o.PreferRetry, Range{2 * time.Second, time.Minute})
+	def(&o.PreferProof, 3*time.Second)
 	def(&o.watchEvery, 500*time.Millisecond)
 	if o.afterFunc == nil {
 		o.afterFunc = func(d time.Duration, f func()) timer { return time.AfterFunc(d, f) }
@@ -144,7 +156,7 @@ func (o Options) withDefaults() (Options, error) {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	errs := []error{o.Burst.check("Burst"), o.Response.check("Response"), o.IdleDefault.check("IdleDefault")}
+	errs := []error{o.Burst.check("Burst"), o.Response.check("Response"), o.IdleDefault.check("IdleDefault"), o.PreferRetry.check("PreferRetry")}
 	for name, r := range o.Idle {
 		errs = append(errs, r.check("Idle["+name+"]"))
 		if r.Min <= o.Burst.Max {
@@ -176,8 +188,11 @@ type Table struct {
 type Link struct {
 	Node NodeID
 	// Endpoints are the ways to reach it, in priority order. The order
-	// applies when dialing: a link carries on through the endpoint it got,
-	// and the first endpoint is tried again only once that link dies.
+	// applies when dialing: a link carries on through the endpoint it got;
+	// while that is a fallback, earlier endpoints of other transports are
+	// dialed in the background and traffic moves to the first whose link
+	// stays up for Options.PreferProof (make before break), and once a
+	// link dies the first endpoint is tried again.
 	Endpoints []Endpoint
 }
 
@@ -189,6 +204,10 @@ type Endpoint struct {
 	Dialer    transport.Dialer
 	Address   string
 	Config    transport.DialConfig
+	// LinkMTU is the MTU of the network under the link as the map says
+	// it, 0 if it doesn't: the engine budgets the overlay with it, the
+	// path layer doesn't use it.
+	LinkMTU int
 }
 
 // Route sends packets for Destination through one of NextHops, adjacent
@@ -263,6 +282,13 @@ func (n *Node) ID() NodeID { return n.id }
 func (n *Node) now() int64 { return max(int64(n.opts.Now().Sub(n.start)), 0) + 1 }
 
 func (n *Node) wall(t int64) time.Time { return n.start.Add(time.Duration(t - 1)) }
+
+// linksChanged tells Options.OnLinks that a link came up or closed.
+func (n *Node) linksChanged() {
+	if n.opts.OnLinks != nil {
+		n.opts.OnLinks()
+	}
+}
 
 // spawn runs f on a goroutine Close waits for, unless the node is closed.
 func (n *Node) spawn(f func()) bool {

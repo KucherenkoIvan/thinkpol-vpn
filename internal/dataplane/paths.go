@@ -2,6 +2,7 @@ package dataplane
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -141,6 +142,7 @@ func pathEndpoint(e netmap.Endpoint, reg *transport.Registry) (path.Endpoint, Re
 		Dialer:    tr.Dialer(),
 		Address:   e.Address.String(),
 		Config:    transport.DialConfig{Credential: e.Credential, Settings: e.Settings, Shaping: shaping},
+		LinkMTU:   int(min(e.LinkMTU, math.MaxInt32)),
 	}
 	if err := tr.CheckEndpoint(ep.Address, ep.Config); err != nil {
 		return path.Endpoint{}, ReasonRefused, err
