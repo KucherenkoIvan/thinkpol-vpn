@@ -98,3 +98,4 @@ Not testable here: power loss as such (a lost page cache rather than a stopped p
 - 2026-12-01 checks on 458a32a4 (origin/master 5e778e76 in): Mac `make lint` 0, `GOOS=linux go vet ./...` 0, `GOOS=linux go vet -tags lab ./lab/...` 0, `go test` of service, localapi, cmd/thinkpol, lab 0; Linux `make test` 0; lab `make lab-gotest PKG=./lab RUN=^TestServiceUnderSystemd$` 0, `make lab-gotest PKG=./cmd/thinkpol RUN=^TestEveryCommandExitsBySysexits$` 0
 - 2026-12-01 not verified here: launchd for real, power loss as such, and a real update on a Mac and a Linux host: the device box
 - 2026-12-01 in-progress → review — round-1 fixes done; the device box waits on the owner's next mesh update (needs_human: macos)
+- 2026-12-01 review → in-progress — round-2 fixes (B1, S2, S3, N4, N5), owner: agent-tp298, branch: tp-298-service-update
