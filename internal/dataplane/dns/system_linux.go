@@ -45,13 +45,10 @@ func SetSystem(c SystemConfig) (System, error) {
 		}
 		parts = append(parts, r)
 	}
-	if c.Supplemental {
-		if len(parts) == 0 && c.Log != nil {
-			c.Log.Warn("DNS: systemd-resolved isn't running, so the system sends no names to the node: the space's names resolve only by asking its resolver directly", "domains", c.Search)
-		}
-		return parts, nil
+	if c.Supplemental && len(parts) == 0 && c.Log != nil {
+		c.Log.Warn("DNS: systemd-resolved isn't running, so the system sends no names to the node: the space's names resolve only by asking its resolver directly", "domains", c.Search)
 	}
-	if !stub || len(parts) == 0 {
+	if rewritesResolvConf(c, stub, len(parts) > 0) {
 		rc, err := setResolvConfTimed(etcResolvConf, resolvedUplink, c, resolvConfTimes)
 		if err != nil {
 			_ = parts.Restore()
@@ -60,6 +57,13 @@ func SetSystem(c SystemConfig) (System, error) {
 		parts = append(parts, rc)
 	}
 	return parts, nil
+}
+
+// rewritesResolvConf says whether SetSystem rewrites /etc/resolv.conf:
+// unless it sends everything to resolved's stub (stub) and resolved runs,
+// and never for a Supplemental configuration, which is resolved's alone.
+func rewritesResolvConf(c SystemConfig, stub, resolved bool) bool {
+	return !c.Supplemental && (!stub || !resolved)
 }
 
 // RestoreSystem puts back a resolv.conf the node left managed (it crashed,

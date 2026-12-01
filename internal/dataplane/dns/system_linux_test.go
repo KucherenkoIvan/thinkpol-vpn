@@ -291,7 +291,8 @@ func TestAFailedUpdateSaysItsFailureOnce(t *testing.T) {
 // In systemd-resolved a Supplemental configuration is the space's domain
 // as the link's routing-only domain, and not the default route: every
 // other name stays with the other links. Their domains are no problem
-// then, and a Supplemental configuration needs its domains.
+// then, resolv.conf is never rewritten, and a Supplemental configuration
+// needs its domains.
 func TestResolvedSupplementalRoutesTheSpacesDomainAlone(t *testing.T) {
 	c := testSystem
 	c.Search = []string{"home.internal"}
@@ -310,6 +311,18 @@ func TestResolvedSupplementalRoutesTheSpacesDomainAlone(t *testing.T) {
 	r.mu.Unlock()
 	if p != nil {
 		t.Errorf("supplemental: %v", p)
+	}
+	for _, stub := range []bool{false, true} {
+		for _, resolved := range []bool{false, true} {
+			if rewritesResolvConf(c, stub, resolved) {
+				t.Errorf("supplemental, stub %v, resolved running %v: resolv.conf rewritten", stub, resolved)
+			}
+		}
+	}
+	all := c
+	all.Supplemental = false
+	if !rewritesResolvConf(all, false, true) || !rewritesResolvConf(all, true, false) || rewritesResolvConf(all, true, true) {
+		t.Error("all names: resolv.conf rewritten other than unless resolved's stub serves it")
 	}
 	c.Search = nil
 	if _, err := SetSystem(c); err == nil {
