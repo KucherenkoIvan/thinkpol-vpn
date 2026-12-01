@@ -9,7 +9,7 @@ tickets/
   blocked/       can't move until something outside the ticket happens (usually a decision)
   review/        implementation finished, acceptance criteria met, waiting for review
   has-errors/    review or verification found problems, listed in the ticket
-  done/          reviewed and merged into the `rewrite` branch
+  done/          reviewed and merged into the `master` branch
 ```
 
 `python3 tickets/board.py` prints the board, the tickets that need a human, and the tickets that are ready to start. `--next-id` prints the next free TP id, counting ids that exist only on local or remote branches (`--next-id KRN` does the same for the separate KRN series); `--check` validates frontmatter and dependencies; `--waves` groups unfinished tickets by what can run in parallel; `--streams` groups open tickets by stream, then milestone. Suggestions for running several tickets at once are in [ORCHESTRATION.md](ORCHESTRATION.md).
@@ -70,7 +70,7 @@ Always `git mv`, and append a line to `## Log` in the same commit:
 |---|---|
 | backlog → in-progress | every `depends_on` ticket is in `done/`; `owner` and `branch` are set |
 | in-progress → review | every acceptance box is checked, each with evidence produced in the ticket's branch, except boxes that depend on a `needs_human` checklist: they stay unchecked, with the checklist in `## Notes`; the Log says what couldn't be verified (device-only behaviour, platform assumptions); `make lint` and `make test` pass (and the lab checks the ticket names) |
-| review → done | review found nothing blocking, every box is checked (a box that waits on a device run may stay open only if the owner agreed to merge before the run; the Log says so), and the branch is merged into `rewrite` |
+| review → done | review found nothing blocking, every box is checked (a box that waits on a device run may stay open only if the owner agreed to merge before the run; the Log says so), and the branch is merged into `master` |
 | review → has-errors | review found problems; they are written into a `## Review findings` section as checkboxes |
 | has-errors → in-progress | someone picks the findings up; every finding is checked before review again |
 | any → blocked | a `## Blocked by` section says exactly what is missing and who can provide it |
@@ -82,7 +82,7 @@ Waiting for a dependency is **not** blocked: such tickets stay in `backlog/` and
 
 ## Branches
 
-One branch per ticket, named `<id-lowercase>-<slug>` (e.g. `tp-005-udp-transport`), cut from `rewrite` and merged back into `rewrite`. `KRN-` tickets branch from go-kernel's `master` and follow go-kernel's own rules (docs completeness, tagged releases); the ticket here records the released tag in `## Notes`.
+One branch per ticket, named `<id-lowercase>-<slug>` (e.g. `tp-005-udp-transport`), cut from `master` and merged back into `master`. `KRN-` tickets branch from go-kernel's `master` and follow go-kernel's own rules (docs completeness, tagged releases); the ticket here records the released tag in `## Notes`.
 
 ## Splitting an epic
 

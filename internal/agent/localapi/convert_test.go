@@ -79,7 +79,7 @@ func TestDeliveredPacketsReachTheStatus(t *testing.T) {
 
 	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected,
 		DataPlane: &dataplane.Status{Router: r.Counters(), Egresses: r.Egresses()}}
-	out := statusProto(st)
+	out := statusProto(st, "")
 	dp := out.GetDataPlane()
 	if got := dp.GetCounters()["router.delivered"]; got != 10 {
 		t.Errorf("router.delivered %d, want 10 packets", got)
@@ -108,7 +108,7 @@ func TestWorkerLastExitReachesStatusAndCLI(t *testing.T) {
 			Space: netmap.SpaceID{0xab}, Ready: false, Starts: 1, LastExit: supervisor.ExitSpawnFailed,
 		}},
 	}
-	out := statusProto(st)
+	out := statusProto(st, "")
 	if got := out.GetWorkers()[0].GetLastExit(); got != "spawn_failed" {
 		t.Fatalf("last_exit %q", got)
 	}
@@ -161,7 +161,7 @@ func TestEveryCounterHasAName(t *testing.T) {
 // The maps a node refused reach the status and the CLI; none, no line.
 func TestMapsRefusedReachStatusAndCLI(t *testing.T) {
 	for _, n := range []uint64{0, 3} {
-		out := statusProto(agent.Status{Connection: agent.Connected, MapsRefused: n})
+		out := statusProto(agent.Status{Connection: agent.Connected, MapsRefused: n}, "")
 		if out.GetMapsRefused() != n {
 			t.Errorf("maps_refused %d, want %d", out.GetMapsRefused(), n)
 		}
@@ -193,7 +193,7 @@ func TestACorruptRecordReachesStatusAndCLI(t *testing.T) {
 		if tc.routes == 0 { // it failed before its first apply
 			rt.Enforced, rt.Error = false, dataplane.RouteTableApplyFailed
 		}
-		out := statusProto(agent.Status{Connection: agent.Connected, DataPlane: &dataplane.Status{RouteTable: rt}})
+		out := statusProto(agent.Status{Connection: agent.Connected, DataPlane: &dataplane.Status{RouteTable: rt}}, "")
 		var text bytes.Buffer
 		if err := WriteStatus(&text, out, time.Now()); err != nil {
 			t.Fatal(err)
@@ -218,7 +218,7 @@ func TestKillSwitchText(t *testing.T) {
 		{agent.KillSwitchStatus{On: true, AllowLAN: true, Active: true, Enforced: true}, "on, allow-LAN on (in place)"},
 		{agent.KillSwitchStatus{On: true, Error: agent.KillSwitchOverlayRoutes}, "on, allow-LAN off (not applied: this device routes the overlay alone; turn it off)"},
 	} {
-		got := KillSwitchText(statusProto(agent.Status{Mode: agent.ModeDevice, KillSwitch: c.k}).GetKillSwitch())
+		got := KillSwitchText(statusProto(agent.Status{Mode: agent.ModeDevice, KillSwitch: c.k}, "").GetKillSwitch())
 		if got != c.want {
 			t.Errorf("%+v: %q, want %q", c.k, got, c.want)
 		}
@@ -230,11 +230,11 @@ func TestTheRouteScopeReachesTheStatus(t *testing.T) {
 	for scope, want := range map[routetable.RouteScope]localapiv1.RouteScope{
 		routetable.RouteScopeAll: localapiv1.RouteScope_ROUTE_SCOPE_ALL, routetable.RouteScopeOverlay: localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY,
 	} {
-		if got := statusProto(agent.Status{Mode: agent.ModeDevice, RouteScope: scope}).GetRouteScope(); got != want {
+		if got := statusProto(agent.Status{Mode: agent.ModeDevice, RouteScope: scope}, "").GetRouteScope(); got != want {
 			t.Errorf("device, %s: %v, want %v", scope, got, want)
 		}
 	}
-	if got := statusProto(agent.Status{Mode: agent.ModeServer}).GetRouteScope(); got != localapiv1.RouteScope_ROUTE_SCOPE_UNSPECIFIED {
+	if got := statusProto(agent.Status{Mode: agent.ModeServer}, "").GetRouteScope(); got != localapiv1.RouteScope_ROUTE_SCOPE_UNSPECIFIED {
 		t.Errorf("server: %v, want unspecified", got)
 	}
 }
@@ -249,7 +249,7 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 			{Node: path.NodeID{2}},
 		},
 	}}
-	out := statusProto(st)
+	out := statusProto(st, "")
 	ns := out.GetDataPlane().GetNeighbors()
 	if len(ns) != 2 {
 		t.Fatalf("neighbors %v, want 2", ns)
@@ -278,7 +278,7 @@ func TestDNSCausesReachStatusDiagAndCLI(t *testing.T) {
 	causes := []string{`DNS set by hand on "Wi-Fi"`, "another resolver takes names under example.net (/etc/resolver)", `systemd-resolved link eth1\x1b has domain ~example.net`}
 	st := agent.Status{Connection: agent.Connected, DataPlane: &dataplane.Status{}, DNSUnprotected: true,
 		DNSCauses: []string{causes[0], causes[1], "systemd-resolved link eth1\x1b has domain ~example.net"}}
-	out := statusProto(st)
+	out := statusProto(st, "")
 	if got := out.GetHealth().GetDnsCauses(); !slices.Equal(got, causes) {
 		t.Errorf("dns_causes %q, want %q", got, causes)
 	}
@@ -306,7 +306,7 @@ func TestDNSCausesReachStatusDiagAndCLI(t *testing.T) {
 	}
 
 	st.DNSUnprotected = false
-	if got := statusProto(st).GetHealth().GetDnsCauses(); len(got) != 0 {
+	if got := statusProto(st, "").GetHealth().GetDnsCauses(); len(got) != 0 {
 		t.Errorf("causes while protected: %q", got)
 	}
 }

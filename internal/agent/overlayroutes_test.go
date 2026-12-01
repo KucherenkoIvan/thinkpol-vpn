@@ -45,7 +45,9 @@ func (c *addrsConfigurator) Watch(ctx context.Context) (<-chan struct{}, error) 
 	return make(chan struct{}), nil
 }
 
-func (c *addrsConfigurator) Survey(context.Context) (netcfg.Survey, error) { return netcfg.Survey{}, nil }
+func (c *addrsConfigurator) Survey(context.Context) (netcfg.Survey, error) {
+	return netcfg.Survey{}, nil
+}
 
 func (c *addrsConfigurator) Close() error { return nil }
 

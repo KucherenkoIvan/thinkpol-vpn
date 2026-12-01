@@ -13,11 +13,11 @@ import (
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-// statusProto is st on the wire. It copies only what agent.Status holds,
+// statusProto is st on the wire, from an agent of version. It copies only what agent.Status holds,
 // which is free of public addresses, keys and secrets by construction.
 // Names that come from the map or a transport (egresses, devices,
 // transports) are sanitized here too, besides by every client.
-func statusProto(st agent.Status) *localapiv1.Status {
+func statusProto(st agent.Status, version string) *localapiv1.Status {
 	h := st.Health()
 	out := &localapiv1.Status{
 		Mode:       modeProto(st.Mode),
@@ -29,6 +29,7 @@ func statusProto(st agent.Status) *localapiv1.Status {
 		Health:     &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st)},
 		RulePreset: st.RulePreset, RulesEnforced: st.RulesEnforced, RulePresetUnavailable: st.PresetUnavailable,
 		ConnectOnBoot: st.ConnectOnBoot, RouteScope: routeScopeProto(st.RouteScope), LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
+		AgentVersion: version,
 	}
 	if st.Mode != agent.ModeServer {
 		k := st.KillSwitch
@@ -217,6 +218,29 @@ func routeScopeProto(r routetable.RouteScope) localapiv1.RouteScope {
 		return localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY
 	}
 	return localapiv1.RouteScope_ROUTE_SCOPE_UNSPECIFIED
+}
+
+// ModeOf is the mode m on the wire names: a device unless it says
+// server.
+func ModeOf(m localapiv1.Mode) agent.Mode {
+	if m == localapiv1.Mode_MODE_SERVER {
+		return agent.ModeServer
+	}
+	return agent.ModeDevice
+}
+
+// ConnectionOf is the connection c on the wire names: disconnected unless
+// it says otherwise.
+func ConnectionOf(c localapiv1.Connection) agent.Connection {
+	switch c {
+	case localapiv1.Connection_CONNECTION_CONNECTING:
+		return agent.Connecting
+	case localapiv1.Connection_CONNECTION_CONNECTED:
+		return agent.Connected
+	case localapiv1.Connection_CONNECTION_SERVING:
+		return agent.Serving
+	}
+	return agent.Disconnected
 }
 
 func connectionProto(c agent.Connection) localapiv1.Connection {

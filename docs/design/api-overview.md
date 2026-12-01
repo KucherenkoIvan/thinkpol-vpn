@@ -8,10 +8,10 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 
 **What exists** (updated 2026-11-22; the findings below are the 2026-10-28 snapshot's).
 
-- **One binary, `thinkpol`, with 22 visible commands and two hidden ones.** There are four groups:
+- **One binary, `thinkpol`, with 23 visible commands and two hidden ones.** There are four groups:
   - the node: `up`, `rollback`;
   - local API clients: `status`, `connect`, `disconnect`, `spaces`, `rules preset`, `connect-on-boot`, `kill-switch`, `allow-lan`, `logs`, `diag`;
-  - the service: `service install|uninstall`;
+  - the service: `service install|uninstall|update`;
   - development tooling: `dev keygen|map|lists …`.
   
   Plus `version`, the hidden `worker`, and the hidden `service connect-on-boot`, kept only to refuse with a message (TP-166).
@@ -147,7 +147,10 @@ A server's worker gets a private tmpfs mounted at `/run/thinkpol` inside its san
 
 | File | Written by | Mode | Read by |
 |---|---|---|---|
-| `/usr/local/bin/thinkpol` | `service install` | 0755 root | the service manager |
+| `/usr/local/bin/thinkpol` | `service install`, `service update` (through the new binary's `service install`) | 0755 root | the service manager |
+| `/usr/local/bin/thinkpol.previous` | `service update`: the binary its last update or rollback replaced, kept (a hard link of the installed file) before anything is installed (TP-298) | the installed binary's file: root's, only root can write (0755 as `service install` writes it) | `service update -rollback`, which installs it and keeps the binary it replaces here |
+| `/usr/local/bin/.thinkpol.update.lock` | `service update`: its lock (`flock`, exit 75 while held, by the run and by every binary it runs, which inherit it: an install outlives a killed run with the lock) and the record of the run in flight, empty when none; a symlink there is refused | 0600 root | `service update`, which settles a killed run from it; stays |
+| `/usr/local/bin/.thinkpol.staged-*`, `.thinkpol.previous.aside` | `service update`, while it runs: the binary being installed (a name of its own), and the older previous while the replaced one is linked in its place | 0700 root; the older previous's | `service update`; removed when it ends, and by the next run after one killed midway |
 | `/etc/systemd/system/thinkpol.service` | `service install`, `service connect-on-boot` | 0644 | systemd; `service connect-on-boot` refuses one that isn't byte for byte what install writes; `service install` warns and writes it over; `service uninstall` removes it without comparing |
 | `/Library/LaunchDaemons/org.thinkpol.agent.plist` (macOS) | same | 0644 | launchd; `service *`, the same way |
 | `/etc/systemd/system/thinkpol.service.d/*.conf` (Linux) | no thinkpol command: only an operator, by hand | — | systemd only. thinkpol never reads, reports or removes drop-ins (F1) |
@@ -262,12 +265,12 @@ Every command exits by BSD `sysexits.h` ([verdict](#exit-codes-f4)). One table m
 
 | Exit | When | What maps to it |
 |---|---|---|
-| 0 | the requested state was reached | success; `-h`, `help`; root's `diag` with no agent running, the host read without it (the snapshot is all there is to take) |
-| 1 | not reached, or reached in part; a change made through the local API prints the status as it is now, then the error | `dns_not_protected` (connected, the tunnel stays up), `kill_switch_overlay_routes` (the kill switch turned on while the node routes the overlay alone: refused, nothing stored), `kill_switch_not_enforced` (a kill switch or allow-LAN toggle kept while the kill switch isn't as meant: `apply_failed`, `remove_failed`, `unsupported`, `not_applied`, the node retries; `overlay_routes`, the node routes the overlay alone, where a stored kill switch is never applied), `rule_preset_unavailable` (kept, enforced failing closed), `rule_preset_not_enforced` (kept, the router keeps the preset it had; retried), `rule_preset_incomplete` (kept and in place, the rest of its layout retried), `server_mode`, `start_failed`, `membership_check_failed` (asking the OS for the caller's group failed: retrying won't help until it is fixed), and anything not named below, a missing output directory included |
+| 0 | the requested state was reached | success; `-h`, `help`; root's `diag` with no agent running, the host read without it (the snapshot is all there is to take); a `service update` that held but couldn't remove its aside copy or clear its record (a warning names what stays; the next run removes it) |
+| 1 | not reached, or reached in part; a change made through the local API prints the status as it is now, then the error | `dns_not_protected` (connected, the tunnel stays up), `kill_switch_overlay_routes` (the kill switch turned on while the node routes the overlay alone: refused, nothing stored), `kill_switch_not_enforced` (a kill switch or allow-LAN toggle kept while the kill switch isn't as meant: `apply_failed`, `remove_failed`, `unsupported`, `not_applied`, the node retries; `overlay_routes`, the node routes the overlay alone, where a stored kill switch is never applied), `rule_preset_unavailable` (kept, enforced failing closed), `rule_preset_not_enforced` (kept, the router keeps the preset it had; retried), `rule_preset_incomplete` (kept and in place, the rest of its layout retried), `server_mode`, `start_failed`, `membership_check_failed` (asking the OS for the caller's group failed: retrying won't help until it is fixed), a `service update` that rolled back (the node as it was) or refused before it changed anything, and anything not named below, a missing output directory included |
 | 64 | bad arguments | no command, an unknown command or group, a bad flag (where Go's `flag` exits 2), wrong arguments, a removed form (`service connect-on-boot`, `service install -connect-on-boot`), `unknown_rule_preset` |
 | 66 | a named input is missing | `ENOENT` on an input the command line names or defaults (`inputError`): `up`'s state directory, its map, key or trust file, a spec, a key directory, a lists source, the map `dev map rotate` replaces, `dev map inspect`'s map and keys |
-| 69 | the service isn't running | `service_down` (nothing listens at the socket), `not_running` (the service answers, its node doesn't run; a kill switch toggle or a rule preset is kept for its next start); root's `diag` with the host read but short of the agent's snapshot: `service_not_answering` (something holds the socket and gives no snapshot within a minute), `service_restarted_during_read` (an agent answers once the host was read) |
-| 75 | busy, try again | another agent holds the host (`up`, `rollback`: while the installed service runs, retrying doesn't clear it); `membership_unknown` (the OS didn't say in time whether the caller is in the group) |
+| 69 | the service isn't running | `service update` that failed and couldn't put the node back as it was (the replaced binary's install failed, or its agent isn't back either: the message says where the replaced binary is); `service_down` (nothing listens at the socket), `not_running` (the service answers, its node doesn't run; a kill switch toggle or a rule preset is kept for its next start); root's `diag` with the host read but short of the agent's snapshot: `service_not_answering` (something holds the socket and gives no snapshot within a minute), `service_restarted_during_read` (an agent answers once the host was read) |
+| 75 | busy, try again | another agent holds the host (`up`, `rollback`: while the installed service runs, retrying doesn't clear it); another `service update` runs; `membership_unknown` (the OS didn't say in time whether the caller is in the group) |
 | 77 | permission denied | `permission_denied`, `root_only`; `rollback` and `service install`, `service uninstall` not run as root, and `diag` with no agent answering not run as root, which reads the host itself (`agent.NeedsRootError`, `agent.ErrDiagNeedsRoot`); a named input the caller may not read (`up`'s state directory as a member). An `EACCES` deep in a command is 1 |
 | 78 | bad configuration | a node file, environment or flag value `up` can't run with (`agent.ConfigError`) |
 
@@ -540,7 +543,7 @@ BSD `sysexits.h`. Anything short of the requested state is not 0.
 | 1 | — | failure: not reached, even when it failed closed; the status is still printed |
 | 64 | EX_USAGE | bad arguments; Go's flag default of 2 maps to 64 |
 | 66 | EX_NOINPUT | a named input, such as a map or a file, is missing |
-| 69 | EX_UNAVAILABLE | the service isn't running |
+| 69 | EX_UNAVAILABLE | the service isn't running (or, after a failed `service update`, isn't back as it was) |
 | 75 | EX_TEMPFAIL | busy, try again (e.g. the host lock is held) |
 | 77 | EX_NOPERM | permission denied |
 | 78 | EX_CONFIG | bad configuration |

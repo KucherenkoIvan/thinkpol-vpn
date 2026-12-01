@@ -93,6 +93,8 @@ The levels then combine by narrowing:
 | node file settings | node | at the next start of `up` (TP-166: none is reloaded while running; SIGHUP re-reads only the map) |
 | capability ceiling lowered under a running map | node | refused and reported, as TP-183 handles a map asking for more |
 
+A binary update (`thinkpol service update`, TP-298) changes no setting: it replaces `/usr/local/bin/thinkpol`, keeps the replaced binary at `/usr/local/bin/thinkpol.previous` for `-rollback`, and restarts the agent, which reads the node file and `device.json` as any start does. It never writes `node.json`, `device.json`, the state directory, the map or the keys, so a rollback to a binary that refuses a newer `device.json` still needs the file fixed as above ([api-overview-reference.md](api-overview-reference.md#service-update)).
+
 ## Node groups (proposal)
 
 **Proposal, not confirmed by the owner.** Node groups are planned, with hop groups and the controller, and may carry settings too. The orchestrator's recommendation: groups are a controller-side abstraction. Settings resolve as space defaults, then the group, then the node, and the result is compiled into each node's part of the map. Nodes never see groups, only resolved values (S1). The proposal waits for the owner's answer (TP-035).

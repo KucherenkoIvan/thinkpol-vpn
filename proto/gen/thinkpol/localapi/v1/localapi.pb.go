@@ -3487,9 +3487,12 @@ type Status struct {
 	LastRunUnreadable bool `protobuf:"varint,18,opt,name=last_run_unreadable,json=lastRunUnreadable,proto3" json:"last_run_unreadable,omitempty"`
 	// A device's kill switch.
 	KillSwitch *KillSwitch `protobuf:"bytes,19,opt,name=kill_switch,json=killSwitch,proto3" json:"kill_switch,omitempty"`
+	// The running agent's version, as `thinkpol version` prints it: after
+	// `thinkpol service update`, the installed binary's.
+	AgentVersion string `protobuf:"bytes,20,opt,name=agent_version,json=agentVersion,proto3" json:"agent_version,omitempty"`
 	// What a device's route table takes into the tunnel, its node's
 	// `routes` setting; unspecified on a server.
-	RouteScope    RouteScope `protobuf:"varint,20,opt,name=route_scope,json=routeScope,proto3,enum=thinkpol.localapi.v1.RouteScope" json:"route_scope,omitempty"`
+	RouteScope    RouteScope `protobuf:"varint,21,opt,name=route_scope,json=routeScope,proto3,enum=thinkpol.localapi.v1.RouteScope" json:"route_scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3655,6 +3658,13 @@ func (x *Status) GetKillSwitch() *KillSwitch {
 		return x.KillSwitch
 	}
 	return nil
+}
+
+func (x *Status) GetAgentVersion() string {
+	if x != nil {
+		return x.AgentVersion
+	}
+	return ""
 }
 
 func (x *Status) GetRouteScope() RouteScope {
@@ -4983,7 +4993,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	" \x01(\bR\vnodeWritten\"/\n" +
 	"\x05Space\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
-	"\x06active\x18\x02 \x01(\bR\x06active\"\xcc\a\n" +
+	"\x06active\x18\x02 \x01(\bR\x06active\"\xf1\a\n" +
 	"\x06Status\x12.\n" +
 	"\x04mode\x18\x01 \x01(\x0e2\x1a.thinkpol.localapi.v1.ModeR\x04mode\x12\x19\n" +
 	"\bspace_id\x18\x02 \x01(\tR\aspaceId\x12\x1f\n" +
@@ -5010,8 +5020,9 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x10last_run_crashed\x18\x11 \x01(\bR\x0elastRunCrashed\x12.\n" +
 	"\x13last_run_unreadable\x18\x12 \x01(\bR\x11lastRunUnreadable\x12A\n" +
 	"\vkill_switch\x18\x13 \x01(\v2 .thinkpol.localapi.v1.KillSwitchR\n" +
-	"killSwitch\x12A\n" +
-	"\vroute_scope\x18\x14 \x01(\x0e2 .thinkpol.localapi.v1.RouteScopeR\n" +
+	"killSwitch\x12#\n" +
+	"\ragent_version\x18\x14 \x01(\tR\fagentVersion\x12A\n" +
+	"\vroute_scope\x18\x15 \x01(\x0e2 .thinkpol.localapi.v1.RouteScopeR\n" +
 	"routeScope\"\x83\x01\n" +
 	"\n" +
 	"KillSwitch\x12\x0e\n" +

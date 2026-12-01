@@ -220,14 +220,19 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		st.GetSpaceId() != (netmap.SpaceID{0xab, 1}).String() || st.GetHealth().GetLevel() != localapiv1.HealthLevel_HEALTH_LEVEL_DOWN {
 		t.Fatalf("status %v", st)
 	}
-	if st, err = c.Connect(ctx); err != nil || st.GetConnection() != localapiv1.Connection_CONNECTION_CONNECTED || st.GetDataPlane().GetMtu() != 1328 {
+	// The agent's version: the installed binary's, after an update.
+	if st.GetAgentVersion() != testVersion {
+		t.Fatalf("agent version %q, want %q", st.GetAgentVersion(), testVersion)
+	}
+	if st, err = c.Connect(ctx); err != nil || st.GetConnection() != localapiv1.Connection_CONNECTION_CONNECTED || st.GetDataPlane().GetMtu() != 1328 ||
+		st.GetAgentVersion() != testVersion {
 		t.Fatalf("connect: %v, %v", st, err)
 	}
 	var out bytes.Buffer
 	if err := WriteStatus(&out, st, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`state: +connected`, `health: +ok`, "map version 7", "mtu 1328, ipv6 on", `overlay \(mtu 1328\)`} {
+	for _, want := range []string{`state: +connected`, `health: +ok`, "map version 7", "mtu 1328, ipv6 on", `overlay \(mtu 1328\)`, `version: +` + regexp.QuoteMeta(testVersion)} {
 		if !regexp.MustCompile(want).MatchString(out.String()) {
 			t.Errorf("no %q in\n%s", want, out.String())
 		}

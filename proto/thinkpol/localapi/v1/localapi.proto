@@ -558,9 +558,12 @@ message Status {
   bool last_run_unreadable = 18;
   // A device's kill switch.
   KillSwitch kill_switch = 19;
+  // The running agent's version, as `thinkpol version` prints it: after
+  // `thinkpol service update`, the installed binary's.
+  string agent_version = 20;
   // What a device's route table takes into the tunnel, its node's
   // `routes` setting; unspecified on a server.
-  RouteScope route_scope = 20;
+  RouteScope route_scope = 21;
 }
 
 // KillSwitch is a device's kill switch.
