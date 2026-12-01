@@ -59,9 +59,9 @@ func TestALinkReturnsToRealityAfterFallingBackToUDP(t *testing.T) {
 	// connections to the camouflage site go on.
 	server4 := server.IPv4(lab.NetServers)
 	router.MustExec(t, "sh", "-ec", fmt.Sprintf(`nft add table inet tp300
-nft add chain inet tp300 fwd '{ type filter hook forward priority 0; }'
-nft add rule inet tp300 fwd ip daddr %[1]s tcp dport 443 drop
-nft add rule inet tp300 fwd ip saddr %[1]s tcp sport 443 drop`, server4))
+nft add chain inet tp300 blocked '{ type filter hook forward priority 0; }'
+nft add rule inet tp300 blocked ip daddr %[1]s tcp dport 443 drop
+nft add rule inet tp300 blocked ip saddr %[1]s tcp sport 443 drop`, server4))
 	waitStatusFor(t, dev, 60*time.Second, nil, activeLink("udp"), overlayMTU(1280))
 
 	router.MustExec(t, "nft", "delete", "table", "inet", "tp300")
