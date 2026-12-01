@@ -45,32 +45,7 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 		}
 	}
 	tcpSampleRelay = server
-	space := newM0SpaceOn(t, router, server, lab.NetRelay)
-	space.spec = "/src/lab/maps/reality.yaml"
-	space.env = append(space.env, "CAMOUFLAGE_IPV4="+camouflage[0].Addr().String())
-	envelope, version := space.build(t)
-	for name, n := range map[string]*lab.Node{"server-1": server, "device-a": devA, "device-b": devB} {
-		space.install(t, n, name, envelope)
-	}
-	server.WriteFile(t, stateDir+"/node.json", []byte(containerNodeFile))
-	server.MustExec(t, "chmod", "600", stateDir+"/node.json")
-	up := startUp(t, server)
-	waitStatus(t, server, inMode("server"), mapApplied(version))
-	waitLog(t, up, workerApplied(version))
-	startUp(t, devA)
-	startUp(t, devB)
-	waitStatus(t, devA, mapApplied(version))
-	waitStatus(t, devB, mapApplied(version))
-	s4, _ := space.overlay(1)
-	a4, _ := space.overlay(2)
-	b4, _ := space.overlay(3)
-	ping(t, devA, b4)
-	ping(t, devB, a4)
-
 	ifaces := []string{router.Interface(lab.NetDevices), router.Interface(lab.NetRelay), router.Interface(lab.NetWorld)}
-	relayUnderlay := server.IPv4(lab.NetRelay)
-	_, relayReachable := execResult(devA, 5*time.Second, "ping", "-c", "1", "-W", "2", s4.String())
-
 	type row struct {
 		rtt  time.Duration
 		loss string
@@ -98,14 +73,51 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 			rows = append(rows, row{d, loss, j})
 		}
 	}
+	// The first row's impairment goes on before the agents start, so the
+	// links' outer TCP sees the delay from its first segment. Switched on
+	// under live links (THINKPOL_LAB_TP299_LATE), the RTT jump ends
+	// cubic's slow start early (HyStart): ssthresh stays tiny and the
+	// links take tens of seconds to grow, which the first cells measure.
+	applied := -1
+	if os.Getenv("THINKPOL_LAB_TP299_LATE") == "" && len(rows) > 0 {
+		netem(t, router, ifaces, rows[0].rtt/2, rows[0].jitter, rows[0].loss)
+		applied = 0
+	}
+	space := newM0SpaceOn(t, router, server, lab.NetRelay)
+	space.spec = "/src/lab/maps/reality.yaml"
+	space.env = append(space.env, "CAMOUFLAGE_IPV4="+camouflage[0].Addr().String())
+	envelope, version := space.build(t)
+	for name, n := range map[string]*lab.Node{"server-1": server, "device-a": devA, "device-b": devB} {
+		space.install(t, n, name, envelope)
+	}
+	server.WriteFile(t, stateDir+"/node.json", []byte(containerNodeFile))
+	server.MustExec(t, "chmod", "600", stateDir+"/node.json")
+	up := startUp(t, server)
+	waitStatus(t, server, inMode("server"), mapApplied(version))
+	waitLog(t, up, workerApplied(version))
+	startUp(t, devA)
+	startUp(t, devB)
+	waitStatus(t, devA, mapApplied(version))
+	waitStatus(t, devB, mapApplied(version))
+	s4, _ := space.overlay(1)
+	a4, _ := space.overlay(2)
+	b4, _ := space.overlay(3)
+	ping(t, devA, b4)
+	ping(t, devB, a4)
+
+	relayUnderlay := server.IPv4(lab.NetRelay)
+	_, relayReachable := execResult(devA, 5*time.Second, "ping", "-c", "1", "-W", "2", s4.String())
+
 	modes := []string{"on", "off"}
 	if s := os.Getenv("THINKPOL_LAB_TP299_MODES"); s != "" {
 		modes = strings.Split(s, ",")
 	}
 	t.Logf("TP299 tun offloads as created: device-a %s, device-b %s", offloads(t, devA, ""), offloads(t, devB, ""))
 	var table []string
-	for _, r := range rows {
-		netem(t, router, ifaces, r.rtt/2, r.jitter, r.loss)
+	for i, r := range rows {
+		if i != applied {
+			netem(t, router, ifaces, r.rtt/2, r.jitter, r.loss)
+		}
 		for _, mode := range modes {
 			// The devices' TUNs: "on" leaves them as created (and puts
 			// them back), "off" is ethtool -K tso off gso off gro off sg off.
