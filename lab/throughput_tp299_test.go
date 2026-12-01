@@ -73,17 +73,28 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 	type row struct {
 		rtt  time.Duration
 		loss string
+		// jitter is netem's delay jitter on each interface: it reorders
+		// the underlay's packets.
+		jitter time.Duration
 	}
-	rows := []row{{0, ""}, {25 * time.Millisecond, ""}, {50 * time.Millisecond, ""}, {100 * time.Millisecond, ""}, {50 * time.Millisecond, "0.5%"}}
+	rows := []row{{rtt: 0}, {rtt: 25 * time.Millisecond}, {rtt: 50 * time.Millisecond}, {rtt: 100 * time.Millisecond}, {rtt: 50 * time.Millisecond, loss: "0.5%"}}
 	if s := os.Getenv("THINKPOL_LAB_TP299_ROWS"); s != "" {
 		rows = nil
 		for _, f := range strings.Split(s, ",") {
-			rtt, loss, _ := strings.Cut(f, "/")
+			rtt, rest, _ := strings.Cut(f, "/")
+			loss, jitter, _ := strings.Cut(rest, "/")
+			var j time.Duration
+			if jitter != "" {
+				var err error
+				if j, err = time.ParseDuration(jitter); err != nil {
+					t.Fatal(err)
+				}
+			}
 			d, err := time.ParseDuration(rtt)
 			if err != nil {
 				t.Fatal(err)
 			}
-			rows = append(rows, row{d, loss})
+			rows = append(rows, row{d, loss, j})
 		}
 	}
 	modes := []string{"on", "off"}
@@ -93,7 +104,7 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 	t.Logf("TP299 tun offloads as created: device-a %s, device-b %s", offloads(t, devA, ""), offloads(t, devB, ""))
 	var table []string
 	for _, r := range rows {
-		netem(t, router, ifaces, r.rtt/2, r.loss)
+		netem(t, router, ifaces, r.rtt/2, r.jitter, r.loss)
 		for _, mode := range modes {
 			// The devices' TUNs: "on" leaves them as created (and puts
 			// them back), "off" is ethtool -K tso off gso off gro off sg off.
@@ -101,7 +112,7 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 				offloads(t, devA, mode)
 				offloads(t, devB, mode)
 			}
-			label := fmt.Sprintf("rtt=%v loss=%s tun=%s", r.rtt, r.loss, mode)
+			label := fmt.Sprintf("rtt=%v loss=%s jitter=%v tun=%s", r.rtt, r.loss, r.jitter, mode)
 			cells := []string{label, "link_ping=" + pingAvg(t, devA, relayUnderlay), "overlay_ping=" + pingAvg(t, devA, b4)}
 			measure := func(name string, f func() string) {
 				before := cpuTicks(devA)
@@ -132,13 +143,13 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 		t.Logf("TP299 holding the lab for %v", d)
 		time.Sleep(d)
 	}
-	netem(t, router, ifaces, 0, "")
+	netem(t, router, ifaces, 0, 0, "")
 	t.Logf("TP299 table:\n%s", strings.Join(table, "\n"))
 }
 
 // netem sets (or, at zero delay and no loss, clears) the delay and loss
 // leaving the router on each interface.
-func netem(t *testing.T, router *lab.Node, ifaces []string, delay time.Duration, loss string) {
+func netem(t *testing.T, router *lab.Node, ifaces []string, delay, jitter time.Duration, loss string) {
 	t.Helper()
 	var b strings.Builder
 	for _, i := range ifaces {
@@ -147,6 +158,9 @@ func netem(t *testing.T, router *lab.Node, ifaces []string, delay time.Duration,
 			continue
 		}
 		fmt.Fprintf(&b, "qdisc add dev %s root netem limit 100000 delay %dms", i, delay.Milliseconds())
+		if jitter > 0 {
+			fmt.Fprintf(&b, " %dms", jitter.Milliseconds())
+		}
 		if loss != "" {
 			b.WriteString(" loss " + loss)
 		}
