@@ -541,7 +541,10 @@
 //     with the overlay resolver's addresses and the space's zone, the
 //     original kept inside the file and put back when the device
 //     disconnects or stops; on macOS overrides in configd's in-memory
-//     store, the originals kept there.
+//     store, the originals kept there. With routes "overlay" only a
+//     resolver for the space's names: resolved's routing-only domain on
+//     the TUN, or the node's own service in configd's store; nothing else
+//     is overridden, and no dns_not_protected is raised.
 //   - On a server, the supervisor's nftables tables and the forwarding it
 //     turned on, recorded in /run/thinkpol (package supervisor).
 package agent

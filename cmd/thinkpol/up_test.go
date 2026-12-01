@@ -305,6 +305,7 @@ func TestUpRefusesABadEnvironment(t *testing.T) {
 		"a device disconnected without the local API": {nil, []string{"-connect=false", "-api-socket", ""}, "needs the local API"},
 		"bad routes":                                  {map[string]string{"THINKPOL_ROUTES": "direct"}, []string{"-api-socket", "api.sock"}, `routes "direct": want all or overlay`},
 		"overlay routes on a server":                  {map[string]string{"THINKPOL_MODE": "server"}, []string{"-routes", "overlay", "-api-socket", "api.sock"}, `routes "overlay": a device's setting`},
+		"the kill switch with overlay routes":         {map[string]string{"THINKPOL_KILL_SWITCH": "true"}, []string{"-routes", "overlay", "-api-socket", "api.sock"}, `kill switch on with routes "overlay"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for k, v := range tc.env {
