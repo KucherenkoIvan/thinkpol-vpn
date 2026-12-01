@@ -35,6 +35,7 @@ var prof1202Variants = map[string]prof1202Variant{
 	"cpus":     {name: "cpus", spec: "/src/lab/maps/reality.yaml", cpus: "6"},
 	"cpus1":    {name: "cpus1", spec: "/src/lab/maps/reality.yaml", cpus: "1"},
 	"udpmtu":   {name: "udpmtu", spec: "/src/lab/maps/m0.yaml", linkMTU: 9000, cpus: "2"},
+	"cmtu":     {name: "cmtu", spec: "/src/lab/maps/reality.yaml", knobs: "coalesce=16384", linkMTU: 9000, cpus: "2"},
 	"best":     {name: "best", spec: "/src/lab/maps/reality.yaml", knobs: "coalesce=16384", cpus: "6"},
 }
 
