@@ -4,7 +4,6 @@ package lab_test
 
 import (
 	"context"
-	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,11 +14,11 @@ import (
 )
 
 // otherVPN is the stand-in for another VPN's full tunnel on device-a: a
-// kernel WireGuard link to server-1, over server-1's IPv6 address (pinned
-// to the physical route, as a VPN pins its server's). It carries both
-// families' split defaults (an exit node's), so the IPv4 link to
-// server-1 goes through it, and its own /16 inside the space's network
-// (100.64.0.0/10), which holds the node addresses and their neighbours.
+// kernel WireGuard link to the router, which forwards what comes out of
+// it. It carries both families' split defaults (an exit node's), so the
+// links to server-1 go through it, and its own /16 inside the space's
+// network (100.64.0.0/10), which holds the node addresses and their
+// neighbours.
 const (
 	otherVPN     = "othervpn0"
 	otherVPNPort = "51999"
@@ -54,23 +53,22 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		defer cancel()
 		_, _ = dev.Exec(ctx, "ip", "link", "del", otherVPN) // its routes go with it
 		_, _ = dev.Exec(ctx, "nft", "delete", "table", "inet", markCounter)
-		_, _ = server.Exec(ctx, "ip", "link", "del", otherVPN)
+		_, _ = router.Exec(ctx, "ip", "link", "del", otherVPN)
 	})
 	link4, link6 := server.IPv4(lab.NetServers), server.IPv6(lab.NetServers)
 	keys := map[*lab.Node]string{}
-	for _, n := range []*lab.Node{dev, server} {
+	for _, n := range []*lab.Node{dev, router} {
 		n.MustExec(t, "sh", "-ec", "umask 077 && wg genkey > /tmp/othervpn.key")
 		keys[n] = strings.TrimSpace(n.MustExec(t, "sh", "-ec", "wg pubkey < /tmp/othervpn.key"))
 	}
 	// wg's own fopen of the key file is refused in a lab node: a pipe.
-	server.MustExec(t, "bash", "-ec", `ip link add `+otherVPN+` type wireguard
+	router.MustExec(t, "bash", "-ec", `ip link add `+otherVPN+` type wireguard
 		wg set `+otherVPN+` private-key <(cat /tmp/othervpn.key) listen-port `+otherVPNPort+` peer `+keys[dev]+` allowed-ips 10.97.0.2/32,fd97::2/128
 		ip addr add 10.97.0.1/24 dev `+otherVPN+`
 		ip addr add fd97::1/64 dev `+otherVPN+`
 		ip link set `+otherVPN+` up`)
-	dev.MustExec(t, "bash", "-ec", `ip -6 route add `+link6.String()+`/128 via `+router.IPv6(lab.NetDevices).String()+`
-		ip link add `+otherVPN+` type wireguard
-		wg set `+otherVPN+` private-key <(cat /tmp/othervpn.key) peer `+keys[server]+` allowed-ips 0.0.0.0/0,::/0 endpoint [`+link6.String()+`]:`+otherVPNPort+`
+	dev.MustExec(t, "bash", "-ec", `ip link add `+otherVPN+` type wireguard
+		wg set `+otherVPN+` private-key <(cat /tmp/othervpn.key) peer `+keys[router]+` allowed-ips 0.0.0.0/0,::/0 endpoint `+router.IPv4(lab.NetDevices).String()+`:`+otherVPNPort+`
 		ip addr add 10.97.0.2/24 dev `+otherVPN+`
 		ip addr add fd97::2/64 dev `+otherVPN+`
 		ip link set `+otherVPN+` up
@@ -86,7 +84,7 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	dev.MustExec(t, "ip", "route", "add", b4.String()+"/32", "dev", otherVPN)
 	// The stand-in carries: server-1 answers through it.
 	ping(t, dev, link4)
-	ping(t, dev, netip.MustParseAddr("10.97.0.1"))
+	ping(t, dev, link6)
 	otherRoutes := func() string {
 		t.Helper()
 		return dev.MustExec(t, "sh", "-c", "ip route show dev "+otherVPN+"; ip -6 route show dev "+otherVPN+" | grep -v fe80")
@@ -151,7 +149,7 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		"100.64.0.9": otherVPN, "100.64.200.1": otherVPN, // the other VPN's subnet, around the node addresses
 		"100.80.0.1":  otherVPN,                             // the space's network, no node: the OS's routing (the exit)
 		"203.0.113.7": otherVPN, "2001:db8:ab::7": otherVPN, // the other VPN's exit
-		link4.String(): otherVPN, link6.String(): "eth", // the links, unmarked: the IPv4 one through the other VPN, the IPv6 one its pinned underlay
+		link4.String(): otherVPN, link6.String(): otherVPN, // the links, unmarked
 	})
 	tx = sent()
 	if _, _, err := pingAnswers(dev, pingNoReplyOrRoute, "-c", "2", "-W", "1", "100.64.0.9"); err != nil {
