@@ -166,7 +166,8 @@ type sendQueueCell struct {
 	pingMedian  time.Duration
 	pingP95     time.Duration
 	pingLoss    float64
-	handshakes  int           // completed during the upload
+	notsent     int // bytes device-a's outer TCP held unsent, mid-upload
+	handshakes  int // completed during the upload
 	hsExtra     time.Duration // the longest gap between handshakes, less rekeyAfter
 	counters    map[string]uint64
 }
@@ -180,12 +181,15 @@ func (c sendQueueCell) String() string {
 	if policy == "" {
 		policy = "default"
 	}
-	return fmt.Sprintf("rate=%gMbit policy=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | handshakes=%d extra=%v | %s",
+	return fmt.Sprintf("rate=%gMbit policy=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB | handshakes=%d extra=%v | %s",
 		c.rate, policy, c.goodput, c.retransmits, c.pingMedian.Round(time.Millisecond), c.pingP95.Round(time.Millisecond), 100*c.pingLoss,
-		c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "))
+		c.notsent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "))
 }
 
-var pingTime = regexp.MustCompile(`time=([0-9.]+) ms`)
+var (
+	pingTime  = regexp.MustCompile(`time=([0-9.]+) ms`)
+	notsentRe = regexp.MustCompile(`notsent:([0-9]+)`)
+)
 
 func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duration) sendQueueCell {
 	t.Helper()
@@ -198,7 +202,15 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 	var pingOut string
 	var handshakes []time.Time
 	stop := make(chan struct{})
-	wg.Add(2)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		time.Sleep(d / 2)
+		res, _ := execResult(dev, 10*time.Second, "ss", "-tin", "( dport = :443 )")
+		if m := notsentRe.FindStringSubmatch(res.Stdout); m != nil {
+			c.notsent, _ = strconv.Atoi(m[1])
+		}
+	}()
 	go func() {
 		defer wg.Done()
 		// The upload's first seconds fill the queue first.
