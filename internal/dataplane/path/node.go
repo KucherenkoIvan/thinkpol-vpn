@@ -29,6 +29,9 @@ func (r Range) check(name string) error {
 }
 
 // Options tune liveness, failover and queues. The zero value of a field
+// DefaultDialTimeout is Options.DialTimeout's default.
+const DefaultDialTimeout = 6 * time.Second
+
 // means its default. The liveness terms are docs/design/path-liveness.md's.
 type Options struct {
 	// Burst is S's range (default 500 ms–1.5 s), drawn at each answer: a
@@ -52,7 +55,7 @@ type Options struct {
 	// T = 2·ControlHold + D + R for an answer before it is closed.
 	ControlHold time.Duration
 	// DialTimeout is how long a dial, and a link that was never answered,
-	// may take (default 6 s). Neighbors lists a dialed node that never
+	// may take (default DefaultDialTimeout). Neighbors lists a dialed node that never
 	// gave a link as down once it has passed.
 	DialTimeout time.Duration
 	// Rand, if set, is where every link's draws (S, I, its first seq) come
@@ -72,11 +75,9 @@ type Options struct {
 	// before traffic moves to it (default 3 s).
 	PreferRetry Range
 	PreferProof time.Duration
-	// LossRedialGap is the wait after a loss-driven redial (the package
-	// doc, "Loss"; default DefaultLossRedialGap), doubled for each try in a row whose
-	// fresh connection was no better, until the hour's wait after three.
-	// The lab shortens it to see that rule out.
-	LossRedialGap time.Duration
+	// LossRedial is the loss rule's operator settings (the package doc,
+	// "Loss").
+	LossRedial LossRedial
 	// OnLinks, if set, is called each time a link comes up or closes, or
 	// a neighbor's traffic moves to another link, on the goroutine that
 	// saw it: it must neither block nor call into the node.
@@ -154,17 +155,14 @@ func (o Options) withDefaults() (Options, error) {
 	maps.Copy(idle, o.Idle)
 	o.Idle = idle
 	def(&o.ControlHold, transport.MaxControlHold)
-	def(&o.DialTimeout, 6*time.Second)
+	def(&o.DialTimeout, DefaultDialTimeout)
 	def(&o.FollowFor, o.DialTimeout)
 	def(&o.RedialMin, 250*time.Millisecond)
 	def(&o.RedialMax, max(5*time.Second, o.RedialMin))
 	defRange(&o.PreferRetry, Range{2 * time.Second, time.Minute})
 	def(&o.PreferProof, 3*time.Second)
 	def(&o.watchEvery, 500*time.Millisecond)
-	if o.LossRedialGap > 0 {
-		o.loss.gap = o.LossRedialGap
-	}
-	o.loss = o.loss.withDefaults()
+	o.loss = o.loss.withOperator(o.LossRedial).withDefaults()
 	if o.afterFunc == nil {
 		o.afterFunc = func(d time.Duration, f func()) timer { return time.AfterFunc(d, f) }
 	}
@@ -524,7 +522,8 @@ func (n *Node) candidate(h NodeID, now int64) Candidate {
 	return c
 }
 
-// watch logs links' far ends moving and now and then forgets adjacent
+// watch logs links' far ends moving, retires accepted links a far end's
+// redial left behind (retireShadows), and now and then forgets adjacent
 // nodes no longer used. Liveness runs on each link's own timer.
 func (n *Node) watch() {
 	tick := time.NewTicker(n.opts.watchEvery)
@@ -553,6 +552,7 @@ func (n *Node) watch() {
 			for _, l := range nb.all() {
 				l.watchRemote()
 			}
+			nb.retireShadows(now, n.opts.loss.shadow)
 		}
 	}
 }
@@ -830,10 +830,11 @@ type LinkStatus struct {
 	QueueExpired       uint64
 	// ResentShare is the share of the bytes its outer connection sent
 	// that were resent, over the latest window judged (the package doc,
-	// "Loss"); Resent is false before one, and on transports with no
+	// "Loss"; a candidate's, the mean of the windows it was judged on);
+	// ResentMeasured is false before one, and on transports with no
 	// counters to read.
-	ResentShare float64
-	Resent      bool
+	ResentShare    float64
+	ResentMeasured bool
 }
 
 // Neighbors reports every adjacent node the node knows of: each one it

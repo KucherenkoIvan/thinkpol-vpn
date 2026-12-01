@@ -9,8 +9,10 @@
 // end leaves the other open. Stream: writes block until the reader takes
 // the packet (backpressure), nothing is lost or reordered, closing either
 // end closes both, and a credential keeps its two newest links, as
-// reality's listener does (a redial supersedes the one before the last). With both, closing a listener closes the dialers'
-// ends too: there is no wire for a restarted listener to pick them up from.
+// reality's listener does (a redial supersedes the one before the last);
+// Latency puts a wire between the ends. With both, closing a listener
+// closes the dialers' ends too: there is no wire for a restarted
+// listener to pick them up from.
 package memory
 
 import (
@@ -20,8 +22,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
@@ -63,7 +67,7 @@ type Network struct {
 	mu        sync.Mutex
 	listeners map[string]*Listener
 	dials     atomic.Uint64
-	ends      atomic.Uint64
+	latency   time.Duration
 }
 
 var _ transport.Transport = (*Network)(nil)
@@ -77,6 +81,14 @@ type Option func(*Network)
 // 0.
 func AcceptShaping() Option {
 	return func(n *Network) { n.shaping = transport.AllShaping }
+}
+
+// Latency makes a stream network's links carry every packet, and a
+// close, d on its way, as a wire would: what an end wrote before it
+// closed still reaches the other, which closes after it, and what was on
+// its way to an end that closed is lost. A datagram network ignores it.
+func Latency(d time.Duration) Option {
+	return func(n *Network) { n.latency = d }
 }
 
 // NewNetwork returns an empty network whose links behave as sem says.
@@ -135,7 +147,6 @@ func (n *Network) Listen(_ context.Context, cfg transport.ListenConfig, admissio
 	l := &Listener{
 		net: n, addr: Addr(cfg.Address), peers: admission.Peers, camo: transport.OrDrop(admission.Camouflage),
 		accept: transport.NewInbox[*end](acceptQueue),
-		live:   make(map[*end]transport.PeerLink),
 	}
 	links, changed := admission.Peers.Snapshot()
 	l.links = links
@@ -176,7 +187,7 @@ type Listener struct {
 
 	mu    sync.Mutex
 	links []transport.PeerLink
-	live  map[*end]transport.PeerLink // accepted, open server ends
+	live  []liveEnd // accepted, open server ends, oldest first
 
 	closeOnce sync.Once
 }
@@ -185,7 +196,6 @@ func (l *Listener) connect(ctx context.Context, local Addr, cred []byte) (transp
 	sem := l.net.sem
 	client := newEnd(sem, local, l.addr)
 	server := newEnd(sem, l.addr, local)
-	server.seq = l.net.ends.Add(1)
 	l.mu.Lock()
 	if l.accept.Closed() {
 		l.mu.Unlock()
@@ -203,16 +213,17 @@ func (l *Listener) connect(ctx context.Context, local Addr, cred []byte) (transp
 	client.other, server.other = server, client
 	server.onClose = func() {
 		l.mu.Lock()
-		delete(l.live, server)
+		l.live = slices.DeleteFunc(l.live, func(le liveEnd) bool { return le.e == server })
 		l.mu.Unlock()
 	}
-	for e := range l.live {
-		if e.in.Closed() { // closed from the dialer's side
-			delete(l.live, e)
-		}
-	}
-	l.live[server] = pl
+	// Ends closed from the dialer's side go.
+	l.live = slices.DeleteFunc(l.live, func(le liveEnd) bool { return le.e.in.Closed() })
+	l.live = append(l.live, liveEnd{server, pl})
 	l.mu.Unlock()
+	if sem == Stream && l.net.latency > 0 {
+		client.startWire(l.net.latency)
+		server.startWire(l.net.latency)
+	}
 
 	select {
 	case <-l.accept.Done():
@@ -223,19 +234,24 @@ func (l *Listener) connect(ctx context.Context, local Addr, cred []byte) (transp
 		// The older links go only once the newer one is in; a stream
 		// network keeps the newest of them too.
 		l.mu.Lock()
-		var keep *end
+		keep := 1
 		if l.net.sem == Stream {
-			for e, other := range l.live {
-				if e != server && same(other, pl) && (keep == nil || e.seq > keep.seq) {
-					keep = e
-				}
-			}
+			keep = 2
 		}
-		for e, other := range l.live {
-			if e != server && e != keep && same(other, pl) {
-				e.shut(transport.ErrSuperseded)
-				delete(l.live, e)
+		var superseded []*end
+		for i := len(l.live) - 1; i >= 0; i-- {
+			if !same(l.live[i].pl, pl) {
+				continue
 			}
+			if keep > 0 {
+				keep--
+				continue
+			}
+			superseded = append(superseded, l.live[i].e)
+		}
+		l.live = slices.DeleteFunc(l.live, func(le liveEnd) bool { return slices.Contains(superseded, le.e) })
+		for _, e := range superseded {
+			e.shut(transport.ErrSuperseded)
 		}
 		l.mu.Unlock()
 		if !l.accept.Closed() {
@@ -272,19 +288,22 @@ func (l *Listener) watchPeers(changed <-chan struct{}) {
 		links, changed = l.peers.Snapshot()
 		l.mu.Lock()
 		l.links = links
-		for e, pl := range l.live {
-			cur, refused, ok := l.net.lookup(links, pl.Verifier)
+		kept := l.live[:0]
+		for _, le := range l.live {
+			cur, refused, ok := l.net.lookup(links, le.pl.Verifier)
 			switch {
-			case ok && same(cur, pl) && refused == nil:
-				l.live[e] = cur // same credential: new settings apply
+			case ok && same(cur, le.pl) && refused == nil:
+				le.pl = cur // same credential: new settings apply
+				kept = append(kept, le)
 				continue
-			case ok && same(cur, pl):
-				e.shut(fmt.Errorf("%w: %w", transport.ErrSettingsRefused, refused))
+			case ok && same(cur, le.pl):
+				le.e.shut(fmt.Errorf("%w: %w", transport.ErrSettingsRefused, refused))
 			default:
-				e.shut(transport.ErrRevoked)
+				le.e.shut(transport.ErrRevoked)
 			}
-			delete(l.live, e)
 		}
+		clear(l.live[len(kept):])
+		l.live = kept
 		l.mu.Unlock()
 	}
 }
@@ -308,11 +327,11 @@ func (l *Listener) Close() error {
 	l.closeOnce.Do(func() {
 		l.accept.Close(nil)
 		l.mu.Lock()
-		for e := range l.live {
-			e.shut(nil)
-			e.other.shut(nil)
+		for _, le := range l.live {
+			le.e.shut(nil)
+			le.e.other.shut(nil)
 		}
-		clear(l.live)
+		l.live = nil
 		l.mu.Unlock()
 		l.net.mu.Lock()
 		delete(l.net.listeners, string(l.addr))
@@ -329,9 +348,70 @@ type end struct {
 	other         *end         // nil for a dialer the listener didn't accept
 	camo          func([]byte) // where such a dialer's packets go
 	onClose       func()
-	seq           uint64 // the Network's count of ends when this one was made
+	latency       time.Duration
+	wire          chan wired // to other, with Latency; nil without
 
 	in *transport.Inbox[[]byte]
+}
+
+// liveEnd is an accepted end and the peer link it was accepted for.
+type liveEnd struct {
+	e  *end
+	pl transport.PeerLink
+}
+
+// wired is a packet, or a close, on its way to the other end.
+type wired struct {
+	p       []byte
+	due     time.Time
+	closing bool
+}
+
+// startWire makes e's packets and close reach the other end d after they
+// were written.
+func (e *end) startWire(d time.Duration) {
+	e.latency, e.wire = d, make(chan wired, linkQueue)
+	go e.carry()
+}
+
+// carry delivers what is on e's wire when it is due, until it delivers
+// the close or the other end closes.
+func (e *end) carry() {
+	gone := e.other.in.Done()
+	for {
+		var w wired
+		select {
+		case w = <-e.wire:
+		case <-gone:
+			return
+		}
+		if d := time.Until(w.due); d > 0 {
+			t := time.NewTimer(d)
+			select {
+			case <-t.C:
+			case <-gone:
+				t.Stop()
+				return
+			}
+		}
+		if w.closing {
+			// A close read before the data it follows would drop it.
+			for drain := time.Now().Add(time.Second); e.other.in.Len() > 0 && time.Now().Before(drain); {
+				select {
+				case <-gone:
+					return
+				case <-time.After(time.Millisecond):
+				}
+			}
+			e.other.shut(nil)
+			return
+		}
+		select {
+		case e.other.in.Queue() <- w.p:
+		case <-gone:
+			return
+		}
+	}
 }
 
 func newEnd(sem Semantics, local, remote Addr) *end {
@@ -355,6 +435,12 @@ func (e *end) WritePacket(p []byte) error {
 	switch {
 	case e.other == nil:
 		e.camo(c)
+	case e.wire != nil:
+		select {
+		case e.wire <- wired{p: c, due: time.Now().Add(e.latency)}:
+		case <-e.in.Done():
+			return e.in.Err()
+		}
 	case e.sem == Stream:
 		select {
 		case e.other.in.Queue() <- c:
@@ -381,9 +467,22 @@ func (e *end) Close() error {
 func (e *end) shut(reason error) {
 	// Only the first closer propagates: the other end's shut comes back
 	// here, and its Inbox turns the second Close away.
-	if e.in.Close(reason) && e.sem == Stream && e.other != nil {
-		e.other.shut(nil)
+	if !e.in.Close(reason) || e.sem != Stream || e.other == nil {
+		return
 	}
+	if e.wire == nil {
+		e.other.shut(nil)
+		return
+	}
+	// The close follows what was written before it, without blocking a
+	// closer that holds the listener's lock.
+	w := wired{due: time.Now().Add(e.latency), closing: true}
+	go func() {
+		select {
+		case e.wire <- w:
+		case <-e.other.in.Done():
+		}
+	}()
 }
 
 func (e *end) LocalAddr() net.Addr  { return e.local }

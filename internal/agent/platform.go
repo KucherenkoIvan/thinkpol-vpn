@@ -16,7 +16,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
@@ -38,9 +37,8 @@ type WorkerHost struct {
 	NewConfigurator func(o netcfg.Owner) (netcfg.Configurator, error)
 	// NewTUN creates the overlay's TUN.
 	NewTUN func(name string, mtu int) (wgtun.Device, error)
-	// Transports builds the node's transport registry; markSockets marks
-	// its sockets past the route table (routetable.SocketControl).
-	Transports func(markSockets bool) (*transport.Registry, error)
+	// Transports builds the node's transport registry.
+	Transports func(TransportOptions) (*transport.Registry, error)
 	// BlobNet is the blob services' network; zero is the node's own
 	// sockets.
 	BlobNet blobs.Net
@@ -87,21 +85,6 @@ type DeviceHost struct {
 	// return-to-a-preferred-endpoint test shortens it through the
 	// composition root (cmd/thinkpol).
 	MTURaiseHold time.Duration
-	// LossRedialGap replaces the path layer's wait after a loss-driven
-	// redial (path.Options.LossRedialGap) when set and shorter than its
-	// default (path.DefaultLossRedialGap); zero, what production runs, is the default. The lab's
-	// uniform-loss test shortens it through the composition root
-	// (cmd/thinkpol) to see the tries stop within minutes.
-	LossRedialGap time.Duration
-}
-
-// lossRedialGap is the path layer's wait after a loss-driven redial:
-// LossRedialGap if it is shorter than the default, else 0, the default.
-func (h DeviceHost) lossRedialGap() time.Duration {
-	if h.LossRedialGap > 0 && h.LossRedialGap < path.DefaultLossRedialGap {
-		return h.LossRedialGap
-	}
-	return 0
 }
 
 // mtuRaiseHold is the engine's MTU raise hold.

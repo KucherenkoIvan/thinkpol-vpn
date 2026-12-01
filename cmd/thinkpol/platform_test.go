@@ -90,29 +90,3 @@ func TestLabPathLegacyQueue(t *testing.T) {
 		}
 	}
 }
-
-// TestLabLossRedialGap: the wait after a loss-driven redial is shortened
-// only in a lab node, only to a duration from 1 s to under the default.
-func TestLabLossRedialGap(t *testing.T) {
-	for _, c := range []struct {
-		lab, gap string
-		want     time.Duration
-	}{
-		{"1", "5s", 5 * time.Second},
-		{"1", "1s", time.Second},
-		{"", "5s", 0},
-		{"1", "", 0},
-		{"1", "soon", 0},
-		{"1", "500ms", 0},
-		{"1", "2m", 0},
-		{"1", "1h", 0},
-	} {
-		env := map[string]string{"THINKPOL_LAB": c.lab, "THINKPOL_LAB_LOSS_REDIAL_GAP": c.gap}
-		if got := labLossRedialGap(func(k string) string { return env[k] }); got != c.want {
-			t.Errorf("THINKPOL_LAB=%q THINKPOL_LAB_LOSS_REDIAL_GAP=%q: %v, want %v", c.lab, c.gap, got, c.want)
-		}
-	}
-	if d := platform().LossRedialGap; d != 0 {
-		t.Errorf("outside the lab the platform's gap is %v, want the default", d)
-	}
-}

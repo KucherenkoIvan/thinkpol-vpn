@@ -48,6 +48,9 @@ type DataPlane struct {
 	// LinkMTU is the MTU of the network under the links, capping what the
 	// map says of each (dataplane.EngineConfig.LinkMTU); 0 for none.
 	LinkMTU int
+	// LossRedial is the path layer's loss rule (path.Options.LossRedial):
+	// the node's redial_* settings.
+	LossRedial path.LossRedial
 	// Log gets the data plane's events. It may quote the map at debug
 	// level: keep it local (stderr and the in-memory ring).
 	Log *slog.Logger
@@ -434,8 +437,8 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 	}
 	if r.dp.Device != nil {
 		cfg.MTURaiseHold = r.dp.Device.mtuRaiseHold()
-		cfg.Path.LossRedialGap = r.dp.Device.lossRedialGap()
 	}
+	cfg.Path.LossRedial = r.dp.LossRedial
 	if n := r.dp.Namespace.PathLegacyQueue; n > 0 {
 		cfg.Path.LegacyQueue = n
 	}

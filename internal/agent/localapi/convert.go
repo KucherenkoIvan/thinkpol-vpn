@@ -103,7 +103,7 @@ func dataPlaneProto(dp *dataplane.Status, listeners int, iface string) *localapi
 				BytesIn: l.BytesIn, BytesOut: l.BytesOut, QueueFull: l.QueueFull,
 				WgControlQueueFull: l.WGControlQueueFull, QueueExpired: l.QueueExpired,
 			}
-			if l.Resent {
+			if l.ResentMeasured {
 				lp.ResentShare = wrapperspb.Double(l.ResentShare)
 			}
 			np.Links = append(np.Links, lp)

@@ -13,7 +13,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/tun"
 )
@@ -21,9 +20,8 @@ import (
 // platform builds what a node needs of its host, per OS: one data plane's
 // Host, and what touches the host outside one. Wiring only: every field
 // is a reference to an existing function, but for the kill switch's
-// re-apply period, the overlay MTU's raise hold and the wait after a
-// loss-driven redial in a lab node (labKillSwitchReapply,
-// labMTURaiseHold, labLossRedialGap).
+// re-apply period and the overlay MTU's raise hold in a lab node
+// (labKillSwitchReapply, labMTURaiseHold).
 func platform() agent.Platform {
 	return agent.Platform{
 		Host: agent.Host{
@@ -42,7 +40,6 @@ func platform() agent.Platform {
 				NewKillSwitch:     newKillSwitch,
 				KillSwitchReapply: labKillSwitchReapply(os.Getenv),
 				MTURaiseHold:      labMTURaiseHold(os.Getenv),
-				LossRedialGap:     labLossRedialGap(os.Getenv),
 			},
 		},
 		LockHost:      agent.HostLock,
@@ -85,22 +82,6 @@ func labMTURaiseHold(getenv func(string) string) time.Duration {
 	}
 	d, err := time.ParseDuration(getenv("THINKPOL_LAB_MTU_RAISE_HOLD"))
 	if err != nil || d < 100*time.Millisecond || d >= dataplane.DefaultMTURaiseHold {
-		return 0
-	}
-	return d
-}
-
-// labLossRedialGap is the path layer's wait after a loss-driven redial in
-// a lab node (THINKPOL_LAB=1): THINKPOL_LAB_LOSS_REDIAL_GAP, a duration
-// from 1 s to under path.DefaultLossRedialGap, which the lab's
-// uniform-loss test sets to see the tries stop within minutes. Zero, the
-// default, anywhere else and for any other value.
-func labLossRedialGap(getenv func(string) string) time.Duration {
-	if getenv("THINKPOL_LAB") != "1" {
-		return 0
-	}
-	d, err := time.ParseDuration(getenv("THINKPOL_LAB_LOSS_REDIAL_GAP"))
-	if err != nil || d < time.Second || d >= path.DefaultLossRedialGap {
 		return 0
 	}
 	return d

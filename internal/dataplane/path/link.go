@@ -197,7 +197,7 @@ func (nb *neighbor) status(now int64) []LinkStatus {
 			s.UpFor = time.Duration(now - l.upSince.Load())
 		}
 		if ppm := l.resentPPM.Load(); ppm != unmeasured {
-			s.ResentShare, s.Resent = float64(ppm)/1e6, true
+			s.ResentShare, s.ResentMeasured = float64(ppm)/1e6, true
 		}
 		out = append(out, s)
 	}
@@ -250,6 +250,10 @@ type link struct {
 	packetsIn, packetsOut, bytesIn, bytesOut, queueFull atomic.Uint64
 	wgControlQueueFull, queueExpired                    atomic.Uint64
 	readFailures, writeFailures, tooLong                atomic.Uint64
+
+	// dataOut counts the packets written but probes, replies and close
+	// notices: what opens the loss watch's sampling (lossWatch.sample).
+	dataOut atomic.Uint64
 
 	// For logs: the socket's local port, and the far end's address as
 	// last seen (the watcher's alone) with its tag (remoteTag).
@@ -631,6 +635,8 @@ func (l *link) writeLoop() {
 			l.bytesOut.Add(uint64(size))
 			if control {
 				l.node.counters.controlSent.Add(1)
+			} else {
+				l.dataOut.Add(1)
 			}
 		case errors.Is(err, net.ErrClosed):
 			l.close("the transport closed it", err)

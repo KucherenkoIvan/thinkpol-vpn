@@ -345,7 +345,7 @@ func TestRedialsAndResentShareReachStatusAndCLI(t *testing.T) {
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Up: true, Dialed: true,
 			Redials: path.RedialCounts{Tried: 3, Moved: 1, Kept: 2},
 			Links: []path.LinkStatus{
-				{Transport: "reality", Dialed: true, Active: true, Up: true, ResentShare: 0.0531, Resent: true},
+				{Transport: "reality", Dialed: true, Active: true, Up: true, ResentShare: 0.0531, ResentMeasured: true},
 				{Transport: "udp", Dialed: true},
 			}}},
 	}}

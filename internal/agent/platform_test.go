@@ -19,7 +19,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
@@ -83,32 +82,33 @@ func testPlatform() Platform {
 	}
 }
 
-// markAsks records the markSockets of each Transports call.
+// markAsks records the options of each Transports call.
 type markAsks struct {
-	mu    sync.Mutex
-	marks []bool
+	mu   sync.Mutex
+	asks []TransportOptions
 }
 
 // transports is a Host's Transports giving reg, recording what it was
 // asked for.
-func (a *markAsks) transports(reg *transport.Registry) func(bool) (*transport.Registry, error) {
-	return func(markSockets bool) (*transport.Registry, error) {
+func (a *markAsks) transports(reg *transport.Registry) func(TransportOptions) (*transport.Registry, error) {
+	return func(o TransportOptions) (*transport.Registry, error) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		a.marks = append(a.marks, markSockets)
+		a.asks = append(a.asks, o)
 		return reg, nil
 	}
 }
 
-func (a *markAsks) got() []bool {
+func (a *markAsks) got() []TransportOptions {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return slices.Clone(a.marks)
+	return slices.Clone(a.asks)
 }
 
 // A device's sockets and the supervisor's (the root namespace's) are
 // marked past the route table; a worker's, in its namespace, are not,
 // nor a device's that routes the overlay alone (the OS routes its links).
+// Each gets the node's connect timeout, a worker through its config.
 func TestTransportsMarkSocketsPerMode(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
@@ -124,7 +124,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			plat := testPlatform()
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.stateDir(t, tc.keys, 1))
-			cfg.Mode, cfg.RouteScope = tc.mode, tc.scope
+			cfg.Mode, cfg.RouteScope, cfg.ConnectTimeout = tc.mode, tc.scope, 3*time.Second
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {
 				t.Fatal(err)
@@ -137,8 +137,8 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			if got := asks.got(); !slices.Equal(got, []bool{tc.mark}) {
-				t.Errorf("markSockets asked %v", got)
+			if got := asks.got(); !slices.Equal(got, []TransportOptions{{MarkSockets: tc.mark, ConnectTimeout: 3 * time.Second}}) {
+				t.Errorf("transports asked %+v", got)
 			}
 		})
 	}
@@ -149,7 +149,11 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		base := w.dataPlane(reg, NodeKeys{}, nil)
 		base.Namespace.Transports = asks.transports(reg)
 		sess := newFakeSession(s.id)
-		sess.config <- s.workerConfig(t, s.a, 1)
+		wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1), ConnectTimeout: 3 * time.Second}.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess.config <- wc
 		done := make(chan error, 1)
 		go func() { done <- serveSpace(base.Log, base)(w.ctx, sess.Session) }()
 		w.applied(t, 1)
@@ -157,8 +161,8 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		if got := asks.got(); !slices.Equal(got, []bool{false}) {
-			t.Errorf("markSockets asked %v", got)
+		if got := asks.got(); !slices.Equal(got, []TransportOptions{{ConnectTimeout: 3 * time.Second}}) {
+			t.Errorf("transports asked %+v", got)
 		}
 	})
 }
@@ -237,21 +241,6 @@ func TestDeviceHostMTURaiseHold(t *testing.T) {
 	} {
 		if d := (DeviceHost{MTURaiseHold: set}).mtuRaiseHold(); d != want {
 			t.Errorf("the hold set to %v: %v, want %v", set, d, want)
-		}
-	}
-}
-
-// A device's wait after a loss-driven redial is the path layer's default
-// (0) unless a shorter one is set (the lab's).
-func TestDeviceHostLossRedialGap(t *testing.T) {
-	for set, want := range map[time.Duration]time.Duration{
-		0:                         0,
-		5 * time.Second:           5 * time.Second,
-		path.DefaultLossRedialGap: 0,
-		time.Hour:                 0,
-	} {
-		if d := (DeviceHost{LossRedialGap: set}).lossRedialGap(); d != want {
-			t.Errorf("the gap set to %v: %v, want %v", set, d, want)
 		}
 	}
 }

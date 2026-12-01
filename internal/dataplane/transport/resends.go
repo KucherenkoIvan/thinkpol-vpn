@@ -11,6 +11,12 @@ type Resends struct {
 // ResendReader is a Link whose outer connection's send counters the OS
 // gives (TCPResends). Datagram links have none: nothing is retransmitted
 // under them.
+//
+// The path layer redials such a link make before break when it keeps
+// resending, so a transport whose links are ResendReaders must have its
+// listener keep a credential's two newest links: the redial's must not
+// supersede the link it is to replace before the traffic moved
+// (transporttest's Harness.KeepsTwo).
 type ResendReader interface {
 	// Resends reads the counters; false where the OS gives none, or
 	// the link is closed.

@@ -29,7 +29,7 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 		return nil, err
 	}
 	d := net.Dialer{Control: t.control}
-	tcp, err := connect(ctx, d.DialContext, dt.addr.String(), connectAttempt)
+	tcp, err := connect(ctx, d.DialContext, dt.addr.String(), t.connect)
 	if err != nil {
 		return nil, fmt.Errorf("reality: %w", err)
 	}
@@ -41,12 +41,13 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 	return newLink(tlsConn, tcp, cfg.Shaping, t.sent, nil), nil
 }
 
-// connectAttempt bounds one TCP connect. The kernel retries an unanswered
-// SYN on the same 5-tuple (after 1 s, then 2 s more), and on a path that
-// blackholes some 5-tuples the retry shares the first one's fate, while a
-// fresh socket, from a new source port, is a fresh draw: 2 s leaves a SYN
-// lost once its retry plus a round trip of up to a second.
-const connectAttempt = 2 * time.Second
+// DefaultConnectTimeout bounds one TCP connect (Options.ConnectTimeout).
+// The kernel retries an unanswered SYN on the same 5-tuple (after 1 s,
+// then 2 s more), and on a path that blackholes some 5-tuples the retry
+// shares the first one's fate, while a fresh socket, from a new source
+// port, is a fresh draw: 2 s leaves a SYN lost once its retry plus a
+// round trip of up to a second.
+const DefaultConnectTimeout = 2 * time.Second
 
 // connect dials addr over TCP with dial, each attempt on a fresh socket
 // given at most attempt, until one connects, one fails for another

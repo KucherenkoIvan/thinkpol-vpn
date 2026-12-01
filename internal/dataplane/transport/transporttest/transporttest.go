@@ -64,7 +64,7 @@ type Harness struct {
 	Transport transport.Transport
 	// KeepsTwo says the listener keeps a credential's two newest links
 	// (stream transports): a redial must not supersede the link before
-	// it.
+	// it. A transport whose links are ResendReaders must keep two.
 	KeepsTwo bool
 }
 
@@ -748,6 +748,9 @@ func testRedial(t *testing.T, h Harness) {
 	e := newEnv(t, h, pl)
 	_, oldServer := e.connect(pl)
 	client := e.dial(pl)
+	if _, ok := client.Link.(transport.ResendReader); ok && !h.KeepsTwo {
+		t.Fatal("the links are ResendReaders, but the listener doesn't keep a credential's two newest (KeepsTwo): a loss-driven redial would supersede the link it replaces")
+	}
 	client.write([]byte("redialed"))
 
 	ctx, cancel := context.WithCancel(context.Background())

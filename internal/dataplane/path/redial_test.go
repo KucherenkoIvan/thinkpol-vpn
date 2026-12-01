@@ -2,9 +2,13 @@ package path_test
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.zx2c4.com/wireguard/conn"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -47,30 +51,86 @@ func TestLossMeterJudgesWindowsOfBytesSent(t *testing.T) {
 	}
 }
 
-// A link is redialed only after two lossy windows in a row (2 % or more
-// resent); a clean window in between starts the count over.
+// A link is redialed only after two lossy windows in a row (4 % or more
+// resent); a clean window in between starts the count over. With
+// redials off, a lossy link is still judged but never redialed.
 func TestARedialNeedsTwoLossyWindowsInARow(t *testing.T) {
-	r := path.NewRedials(time.Minute, time.Hour, 3, 4)
+	r := path.NewRedials(time.Minute, time.Hour, 3, 4, false)
 	for i, c := range []struct {
 		share float64
 		want  bool
-	}{{0.05, false}, {0.01, false}, {0.05, false}, {0.0199, false}, {0.02, false}, {0.03, true}} {
-		if got := r.Judged(c.share, int64(i+1)*sec); got != c.want {
+	}{{0.05, false}, {0.01, false}, {0.05, false}, {0.0399, false}, {0.04, false}, {0.06, true}} {
+		if got := r.ShouldTry(c.share, int64(i+1)*sec); got != c.want {
 			t.Fatalf("window %d at %v: redial %t, want %t", i, c.share, got, c.want)
+		}
+	}
+	off := path.NewRedials(time.Minute, time.Hour, 3, 4, true)
+	for i := range 10 {
+		if off.ShouldTry(0.5, int64(i+1)*sec) {
+			t.Fatalf("window %d: a redial with redials off", i)
 		}
 	}
 }
 
-// After a try, the next waits: the gap after a move, doubled for each try
-// in a row whose candidate was no better, and an hour once three in a
-// row were (fresh connections are as lossy as the old: the path's loss,
-// not the connection's), each wait spread ±25 %; a move starts the
-// doubling over.
+// A candidate is judged against the mean of the lossy windows that
+// started the try, not the last one alone: a run picks its last window
+// from the high draws.
+func TestTheBaselineIsTheMeanOfTheLossyRun(t *testing.T) {
+	r := path.NewRedials(time.Minute, time.Hour, 3, 4, false)
+	r.ShouldTry(0.20, sec)
+	r.ShouldTry(0.01, 2*sec)
+	r.ShouldTry(0.10, 3*sec)
+	if !r.ShouldTry(0.05, 4*sec) {
+		t.Fatal("no redial after two lossy windows")
+	}
+	if b := r.Baseline(); b < 0.0749 || b > 0.0751 {
+		t.Fatalf("baseline %v, want 0.075: the mean of the run's 10 %% and 5 %%", b)
+	}
+}
+
+// A judge skips the candidate's first window (its slow start) and decides
+// on the mean of the next two: it keeps a candidate under 4 % and at most
+// half the baseline, and nothing else.
+func TestAJudgeSkipsTheFirstWindowAndKeepsOnlyAClearlyCleanerCandidate(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		base    float64
+		windows []float64
+		keep    bool
+	}{
+		{"a lossy slow start, then clean", 0.06, []float64{0.20, 0.01, 0.02}, true},
+		{"clean on the mean of two", 0.06, []float64{0, 0, 0.05}, true},
+		{"over half the baseline", 0.06, []float64{0, 0.035, 0.035}, false},
+		{"over the threshold", 0.5, []float64{0, 0.045, 0.045}, false},
+	} {
+		j := path.NewJudge(c.base)
+		for i, share := range c.windows {
+			done, keep := j.Take(share)
+			if last := i == len(c.windows)-1; done != last {
+				t.Fatalf("%s: window %d decided %t, want %t", c.name, i, done, last)
+			}
+			if done && keep != c.keep {
+				t.Fatalf("%s: kept %t, want %t", c.name, keep, c.keep)
+			}
+		}
+		if want := map[bool]any{true: path.Better, false: path.NoBetter}[c.keep]; j.Verdict() != want {
+			t.Fatalf("%s: verdict %v, want %v", c.name, j.Verdict(), want)
+		}
+	}
+}
+
+// After a try, the next waits: the gap after a better candidate, doubled
+// for each try in a row whose candidate was no better, and an hour once
+// three in a row were (fresh connections are as lossy as the old: the
+// path's loss, not the connection's), each wait spread ±25 %; a better
+// one starts the doubling over. A candidate that carried the traffic
+// unjudged counts no better; a try whose old link closed first counts
+// nothing.
 func TestRedialsBackOffAndStopOnUniformLoss(t *testing.T) {
 	gap := time.Minute
-	r := path.NewRedials(gap, time.Hour, 3, 100)
+	r := path.NewRedials(gap, time.Hour, 3, 100, false)
 	now := int64(1)
-	lossy := func() bool { r.Judged(0.05, now); return r.Judged(0.05, now) }
+	lossy := func() bool { r.ShouldTry(0.05, now); return r.ShouldTry(0.05, now) }
 	within := func(what string, want time.Duration) {
 		t.Helper()
 		got := time.Duration(r.NotBefore() - now)
@@ -88,31 +148,62 @@ func TestRedialsBackOffAndStopOnUniformLoss(t *testing.T) {
 	if !lossy() {
 		t.Fatal("no first redial")
 	}
-	r.Done(now, true)
-	within("after a move", gap)
-	r.Done(now, false)
-	within("after one failed try", 2*gap)
-	r.Done(now, false)
-	within("after two in a row", 4*gap)
-	r.Done(now, false)
+	r.Done(now, path.Better, true)
+	within("after a better one", gap)
+	r.Done(now, path.NoBetter, false)
+	within("after one no better", 2*gap)
+	before := r.NotBefore()
+	r.Done(now, path.NotATry, true)
+	if r.NotBefore() != before {
+		t.Fatal("a try whose old link closed first changed the wait")
+	}
+	r.Done(now, path.NoBetter, true) // carried the traffic, unjudged
+	within("after two in a row, one unjudged", 4*gap)
+	r.Done(now, path.NoBetter, false)
 	within("after three in a row", time.Hour)
-	r.Done(now, true)
-	within("after a move again", gap)
-	if c := r.Counts(); c != (path.RedialCounts{Tried: 5, Moved: 2, Kept: 3}) {
-		t.Fatalf("counts %+v, want 5 tried, 2 moved, 3 kept", c)
+	r.Done(now, path.Better, true)
+	within("after a better one again", gap)
+	if c := r.Counts(); c != (path.RedialCounts{Tried: 5, Moved: 3, Kept: 2}) {
+		t.Fatalf("counts %+v, want 5 tried, 3 moved, 2 kept", c)
 	}
 }
 
-// At most perHour tries start in any hour, however short the waits.
+// Three tries in a row whose candidates carried the traffic unjudged (too
+// little of it within the trial) are three no-better tries: the hour's
+// wait follows.
+func TestUnjudgedTriesStopAfterThree(t *testing.T) {
+	r := path.NewRedials(time.Minute, time.Hour, 3, 100, false)
+	now := int64(1)
+	for i := range 3 {
+		r.ShouldTry(0.05, now)
+		if !r.ShouldTry(0.05, now) {
+			t.Fatalf("no try %d", i+1)
+		}
+		r.Done(now, path.NoBetter, true)
+		if i < 2 {
+			now = r.NotBefore()
+		}
+	}
+	if got := time.Duration(r.NotBefore() - now); got < 45*time.Minute {
+		t.Fatalf("next try in %v after three unjudged ones, want the hour's wait", got)
+	}
+	if c := r.Counts(); c != (path.RedialCounts{Tried: 3, Moved: 3}) {
+		t.Fatalf("counts %+v, want 3 tried, 3 moved", c)
+	}
+}
+
+// At most perHour tries start in any hour, however short the waits; a
+// try whose old link closed first doesn't count.
 func TestRedialsPerHourAreCapped(t *testing.T) {
-	r := path.NewRedials(time.Millisecond, time.Millisecond, 100, 4)
+	r := path.NewRedials(time.Millisecond, time.Millisecond, 100, 4, false)
 	now := int64(1)
 	var tries []int64
 	for now < 2*int64(time.Hour) {
-		r.Judged(0.05, now)
-		if r.Judged(0.05, now) {
+		r.ShouldTry(0.05, now)
+		if r.ShouldTry(0.05, now) {
 			tries = append(tries, now)
-			r.Done(now, false)
+			r.Done(now, path.NoBetter, false)
+			r.Done(now, path.NotATry, false)
 		}
 		now += int64(time.Minute)
 	}
@@ -169,13 +260,23 @@ func (l *lossyLink) Resends() (transport.Resends, bool) {
 }
 
 // lossFabric is a stream fabric (a credential keeps two links, as
-// reality's listener does) with the loss rule judging 2 KiB windows every
-// 10 ms, candidates within 1 s, and waits of 200 ms after a try.
-func lossFabric(t *testing.T, uniform, perHour int) *fabric {
+// reality's listener does), its links carrying each packet latency on its
+// way, with the loss rule judging 2 KiB windows every 10 ms, candidates
+// within 1 s, waits of 200 ms after a try, and accepted links left behind
+// retired after 2 s.
+func lossFabric(t *testing.T, latency time.Duration, uniform, perHour int) *fabric {
 	f := newFabric(t, memory.Stream)
+	if latency > 0 {
+		f.tr = memory.NewNetwork(memory.Stream, memory.Latency(latency))
+	}
 	f.opts.PreferProof = 50 * time.Millisecond
-	f.opts = path.LossRule(f.opts, 2<<10, 10*time.Millisecond, time.Second, 200*time.Millisecond, uniform, perHour)
+	f.opts = lossRule(uniform, perHour).Apply(f.opts)
 	return f
+}
+
+func lossRule(uniform, perHour int) path.LossRule {
+	return path.LossRule{Window: 2 << 10, Sample: 10 * time.Millisecond, Trial: time.Second, Gap: 200 * time.Millisecond,
+		Uniform: uniform, PerHour: perHour, Shadow: 2 * time.Second}
 }
 
 // dialLossy makes dialer keep a link to other over one endpoint whose
@@ -194,7 +295,7 @@ func (f *fabric) redialsOf(at, of string) (path.RedialCounts, float64) {
 	s, _ := f.neighbor(at, of)
 	share := -1.0
 	for _, l := range s.Links {
-		if l.Active && l.Resent {
+		if l.Active && l.ResentMeasured {
 			share = l.ResentShare
 		}
 	}
@@ -229,7 +330,7 @@ func TestALossyLinkMovesToACleanerConnection(t *testing.T) {
 	for _, dialer := range []string{"A", "B"} { // A has the lower id: A leads
 		t.Run(dialer+" dials", func(t *testing.T) {
 			t.Parallel()
-			f := lossFabric(t, 3, 4)
+			f := lossFabric(t, 0, 3, 4)
 			f.add("A", "B")
 			other := map[string]string{"A": "B", "B": "A"}[dialer]
 			dials := f.dialLossy(dialer, other, 0.05, 0)
@@ -274,7 +375,7 @@ func TestALossyLinkKeepsItsConnectionWhenTheFreshOneIsNoBetter(t *testing.T) {
 	for _, dialer := range []string{"A", "B"} {
 		t.Run(dialer+" dials", func(t *testing.T) {
 			t.Parallel()
-			f := lossFabric(t, 3, 1)
+			f := lossFabric(t, 0, 3, 1)
 			f.add("A", "B")
 			other := map[string]string{"A": "B", "B": "A"}[dialer]
 			dials := f.dialLossy(dialer, other, 0.05, 0.04)
@@ -323,7 +424,7 @@ func TestALossyLinkKeepsItsConnectionWhenTheFreshOneIsNoBetter(t *testing.T) {
 // and then stops for an hour: no churn.
 func TestUniformLossStopsTheRedialsAfterThreeTries(t *testing.T) {
 	t.Parallel()
-	f := lossFabric(t, 3, 100)
+	f := lossFabric(t, 0, 3, 100)
 	f.add("A", "B")
 	dials := f.dialLossy("A", "B", 0.05)
 	a, b := f.bind("A", peer("B", "B")), f.bind("B", peer("A", "A"))
@@ -349,10 +450,14 @@ func TestUniformLossStopsTheRedialsAfterThreeTries(t *testing.T) {
 }
 
 // A link with no counters to read (a datagram transport) is never judged
-// and never redialed; nor is a lossy link that carries no traffic.
+// and never redialed; nor is a lossy link that sends no data: its probes
+// and replies, which would fill windows of 128 bytes, don't count.
 func TestOnlyALinkThatSendsIsJudged(t *testing.T) {
 	t.Parallel()
-	f := lossFabric(t, 3, 4)
+	f := lossFabric(t, 0, 3, 4)
+	rule := lossRule(3, 4)
+	rule.Window = 128
+	f.opts = rule.Apply(f.opts)
 	f.add("A", "B", "C")
 	f.dialEndpoints("A", "B", "udp")
 	dials := f.dialLossy("A", "C", 0.5)
@@ -360,13 +465,263 @@ func TestOnlyALinkThatSendsIsJudged(t *testing.T) {
 	b, c := f.bind("B", peer("A", "A")), f.bind("C", peer("A", "A"))
 	keepSending(t, a, b, a.endpoint(t, "B"), "to B")
 	keepSending(t, a, c, a.endpoint(t, "C"), "to C")
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(1500 * time.Millisecond)
 	for _, of := range []string{"B", "C"} {
-		if cnt, share := f.redialsOf("A", of); cnt != (path.RedialCounts{}) || share != -1 {
-			t.Fatalf("link to %s: redials %+v, resent %v; want none, unmeasured", of, cnt, share)
+		if cnt, _ := f.redialsOf("A", of); cnt != (path.RedialCounts{}) {
+			t.Fatalf("link to %s: redials %+v, want none", of, cnt)
 		}
+	}
+	if _, share := f.redialsOf("A", "B"); share != -1 {
+		t.Fatalf("the datagram link judged at %v", share)
 	}
 	if n := dials.Load(); n != 1 {
 		t.Fatalf("%d dials of the idle lossy link, want 1", n)
+	}
+}
+
+// seqFlow sends numbered messages from from to ep every 2 ms until
+// stopped; missing lists the numbers that never reached to.
+type seqFlow struct {
+	tag  string
+	hush chan struct{} // stops the sender
+	quit chan struct{}
+	wg   sync.WaitGroup
+	mu   sync.Mutex
+	sent int
+	got  map[int]bool
+}
+
+func startSeqFlow(t *testing.T, tag string, from, to *rawBind, ep conn.Endpoint) *seqFlow {
+	fl := &seqFlow{tag: tag, hush: make(chan struct{}), quit: make(chan struct{}), got: map[int]bool{}}
+	fl.wg.Add(2)
+	go func() {
+		defer fl.wg.Done()
+		tick := time.NewTicker(2 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-fl.hush:
+				return
+			case <-tick.C:
+				fl.mu.Lock()
+				n := fl.sent
+				fl.sent++
+				fl.mu.Unlock()
+				_ = from.Send([][]byte{wgMsg(fmt.Sprintf("%s%d", tag, n))}, ep)
+			}
+		}
+	}()
+	go func() {
+		defer fl.wg.Done()
+		for {
+			select {
+			case <-fl.quit:
+				return
+			case r := <-to.got:
+				var n int
+				if _, err := fmt.Sscanf(tagOf(r.msg), tag+"%d", &n); err != nil {
+					continue
+				}
+				fl.mu.Lock()
+				fl.got[n] = true
+				fl.mu.Unlock()
+			}
+		}
+	}()
+	t.Cleanup(fl.stop)
+	return fl
+}
+
+// stopSending stops the sender and gives what it sent time to arrive.
+func (fl *seqFlow) stopSending(after time.Duration) {
+	fl.hushOnce()
+	fl.mu.Lock()
+	sent := fl.sent
+	fl.mu.Unlock()
+	deadline := time.Now().Add(after)
+	for time.Now().Before(deadline) {
+		fl.mu.Lock()
+		all := len(fl.got) >= sent
+		fl.mu.Unlock()
+		if all {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	fl.stop()
+}
+
+func (fl *seqFlow) hushOnce() {
+	select {
+	case <-fl.hush:
+	default:
+		close(fl.hush)
+	}
+}
+
+func (fl *seqFlow) stop() {
+	fl.hushOnce()
+	select {
+	case <-fl.quit:
+	default:
+		close(fl.quit)
+	}
+	fl.wg.Wait()
+}
+
+func (fl *seqFlow) missing() (missing []int, sent int) {
+	fl.mu.Lock()
+	defer fl.mu.Unlock()
+	for n := range fl.sent {
+		if !fl.got[n] {
+			missing = append(missing, n)
+		}
+	}
+	return missing, fl.sent
+}
+
+// Across a try, a move and a hand-back alike, on links whose packets take
+// 5 ms on their way, no packet of either end is lost: the link that loses
+// stays open, reading, until the far end's packets come on the one that
+// won. Whichever end dials.
+func TestNoPacketIsLostAcrossATry(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		shares []float64
+		want   path.RedialCounts
+	}{
+		{"moved", []float64{0.05, 0}, path.RedialCounts{Tried: 1, Moved: 1}},
+		{"handed back", []float64{0.05, 0.05}, path.RedialCounts{Tried: 1, Kept: 1}},
+	} {
+		for _, dialer := range []string{"A", "B"} {
+			t.Run(c.name+", "+dialer+" dials", func(t *testing.T) {
+				t.Parallel()
+				f := lossFabric(t, 5*time.Millisecond, 3, 1)
+				f.add("A", "B")
+				other := map[string]string{"A": "B", "B": "A"}[dialer]
+				f.dialLossy(dialer, other, c.shares...)
+				a, b := f.bind("A", peer("B", "B")), f.bind("B", peer("A", "A"))
+				toB := a.endpoint(t, "B")
+				got := keepSending(t, a, b, toB, "hello")
+				ab, ba := startSeqFlow(t, "ab", a, b, toB), startSeqFlow(t, "ba", b, a, got.ep)
+				eventually(t, "the try ended and its loser closed at both ends", func() bool {
+					rc, _ := f.redialsOf(dialer, other)
+					_, here := f.links(dialer, other)
+					_, there := f.links(other, dialer)
+					return rc == c.want && here == 1 && there == 1
+				})
+				ab.stopSending(time.Second)
+				ba.stopSending(time.Second)
+				for _, fl := range []*seqFlow{ab, ba} {
+					if m, sent := fl.missing(); len(m) > 0 {
+						t.Fatalf("%s: %d of %d packets lost across the try: %v", fl.tag, len(m), sent, m)
+					}
+				}
+			})
+		}
+	}
+}
+
+// When every candidate carries the traffic to its trial's end unjudged
+// (the trial too short for its windows), each try counts no better: three
+// tries, each moving the traffic, then the hour's wait.
+func TestUnjudgedCandidatesStillStopTheTriesAfterThree(t *testing.T) {
+	t.Parallel()
+	f := lossFabric(t, 0, 3, 100)
+	rule := lossRule(3, 100)
+	rule.Trial = 60 * time.Millisecond
+	f.opts = rule.Apply(f.opts)
+	f.add("A", "B")
+	dials := f.dialLossy("A", "B", 0.05)
+	a, b := f.bind("A", peer("B", "B")), f.bind("B", peer("A", "A"))
+	toB := a.endpoint(t, "B")
+	got := keepSending(t, a, b, toB, "hello")
+	startFlow(t, a, b, toB)
+	startFlow(t, b, a, got.ep)
+	eventually(t, "three tries, each moving the traffic", func() bool {
+		c, _ := f.redialsOf("A", "B")
+		return c == path.RedialCounts{Tried: 3, Moved: 3}
+	})
+	// The waits after the three were 200, 400 and 800 ms: a fourth would
+	// come within 1.6 s; the hour's wait holds it off.
+	time.Sleep(2 * time.Second)
+	if c, _ := f.redialsOf("A", "B"); c != (path.RedialCounts{Tried: 3, Moved: 3}) {
+		t.Fatalf("redials %+v; want 3 tried and moved", c)
+	}
+	if n := dials.Load(); n != 4 {
+		t.Fatalf("%d dials, want 4: the first and three tries", n)
+	}
+}
+
+// A second link of the same credential that a node keeps beside the far
+// end's own (a stream listener keeps two per credential, for redials) is
+// retired once the newer has been up past a try's length, the far end's
+// own link kept: the one this node sends on.
+func TestAShadowLinkIsRetired(t *testing.T) {
+	t.Parallel()
+	f := lossFabric(t, 0, 3, 4)
+	f.add("A", "B")
+	f.dialLossy("A", "B", 0)
+	a, b := f.bind("A", peer("B", "B")), f.bind("B", peer("A", "A"))
+	toB := a.endpoint(t, "B")
+	got := keepSending(t, a, b, toB, "hello")
+	ab, ba := startFlow(t, a, b, toB), startFlow(t, b, a, got.ep)
+
+	// The shadow holds A's credential and answers probes, but sends no
+	// data.
+	shadow, err := path.NewNode(id("A"), f.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = shadow.Close() }()
+	shadow.Update(path.Table{Links: []path.Link{{Node: id("B"), Endpoints: []path.Endpoint{{
+		Transport: "reality", Dialer: f.tr, Address: "B/0", Config: transport.DialConfig{Credential: []byte("secret A>B/0")},
+	}}}}})
+	eventually(t, "B holds two links of A's credential", func() bool {
+		_, n := f.links("B", "A")
+		return n == 2
+	})
+	start := time.Now()
+	eventually(t, "B retires the shadow", func() bool {
+		s, _ := f.neighbor("B", "A")
+		return len(s.Links) == 1 && s.Links[0].UpFor > time.Since(start)
+	})
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("the shadow retired after %v, want within the 2 s rule and a watch", d)
+	}
+	ab.stop()
+	ba.stop()
+	keepSending(t, a, b, toB, "A's own link carries on")
+}
+
+// A try stops a return to a preferred endpoint that is still dialing:
+// no third link opens beside the lossy one and its candidate, and the
+// return follows once the try is over.
+func TestATryAndAReturnTakeTurns(t *testing.T) {
+	t.Parallel()
+	f := lossFabric(t, 0, 3, 4)
+	f.opts.PreferRetry = path.Range{Min: 20 * time.Millisecond, Max: 50 * time.Millisecond}
+	f.add("A", "B")
+	f.silence("A", "B/0", true)
+	dials := new(atomic.Int64)
+	f.dialEndpointsWith("A", "B", map[int]transport.Dialer{1: lossyDialer{tr: f.tr, shares: []float64{0.05, 0}, dials: dials}}, "udp", "reality")
+	a, b := f.bind("A", peer("B", "B")), f.bind("B", peer("A", "A"))
+	toB := a.endpoint(t, "B")
+	got := keepSending(t, a, b, toB, "hello")
+	startFlow(t, a, b, toB)
+	startFlow(t, b, a, got.ep)
+	eventually(t, "a try on the fallback", func() bool { return dials.Load() == 2 })
+	f.silence("A", "B/0", false)
+	most := 0
+	eventually(t, "the link back on its preferred endpoint, alone", func() bool {
+		active, n := f.links("A", "B")
+		most = max(most, n)
+		return active == 0 && n == 1
+	})
+	if most > 2 {
+		t.Fatalf("%d links open at once, want at most the lossy one and one candidate", most)
+	}
+	if c, _ := f.redialsOf("A", "B"); c.Tried != 1 {
+		t.Fatalf("redials %+v, want the one try", c)
 	}
 }

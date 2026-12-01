@@ -107,11 +107,12 @@ const notNeeded = "no longer needed (dialing stopped)"
 // the background (prefer); once one's link proves itself, traffic moves to
 // it make before break (handOver) and hold keeps that link instead. If
 // the fallback dies while a candidate is up but still on probation, the
-// candidate takes over at once. While the link it holds carries traffic,
-// its outer connection's loss is judged (watchLoss), and a lossy one is
+// candidate takes over at once. While the link it holds sends data, its
+// outer connection's loss is judged (watchLoss), and a lossy one is
 // replaced by a fresh connection to the same endpoint if that resends
-// less (redialLossy), within rd's waits and cap; a return to a preferred
-// endpoint found meanwhile waits until that ends. When a held link dies,
+// clearly less (redialLossy), within rd's waits and cap. A try stops
+// prefer first, closing a candidate it may have up without a strike, and
+// prefer starts over once the try ends. When a held link dies,
 // hold returns the endpoint to dial next: the first, or, after a moved
 // link died young, the one it replaced.
 func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *returns, rd *redials) (holdOutcome, int) {
@@ -127,7 +128,7 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 	// if it didn't.
 	var movedAt int64
 	from := 0
-	rd.held()
+	rd.reset()
 	watch := n.watchLoss(l)
 	defer func() { watch.stop() }()
 	for {
@@ -158,7 +159,7 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 			case p := <-run.found():
 				run.taken = true
 				run.cancel()
-				switch n.handOver(ctx, l, p.link) {
+				switch n.handOver(ctx, l, p.link, nil) {
 				case handedOver:
 					movedAt, from, l, i = n.now(), i, p.link, p.endpoint
 					watch = n.rewatch(watch, l, rd)
@@ -172,19 +173,23 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 				break held
 			case <-watch.c():
 				share, ok := watch.sample(n, l)
-				if !ok || !rd.judged(share, n.now()) {
+				if !ok || !rd.shouldTry(share, n.now()) {
 					continue
 				}
-				c, stopped := n.redialLossy(ctx, eps, l, i, rd, share)
+				// One hand-over at a time: a return's candidate is closed
+				// (no strike), and its prefer starts over once the try
+				// ends.
+				run.stop()
+				c, stopped := n.redialLossy(ctx, eps, l, i, rd)
 				if stopped {
-					run.stop()
 					l.close("no longer dialed (the table changed, or the node stopped)", nil)
 					return holdStopped, 0
 				}
 				if c != l {
 					l = c
-					watch = n.rewatch(watch, l, rd)
 				}
+				watch = n.rewatch(watch, l, rd)
+				break held
 			}
 		}
 	}
@@ -193,7 +198,7 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 // rewatch stops w and watches l, which hold took on, afresh.
 func (n *Node) rewatch(w *lossWatch, l *link, rd *redials) *lossWatch {
 	w.stop()
-	rd.held()
+	rd.reset()
 	return n.watchLoss(l)
 }
 
@@ -329,7 +334,7 @@ type handover int
 
 const (
 	handedOver      handover = iota // the old link is retired or died: nl carries on
-	handedBack                      // nl died young: the old link carries on
+	handedBack                      // nl died young, or its judge kept the old link: that carries on
 	handoverStopped                 // ctx ended first: nothing was closed
 )
 
@@ -339,30 +344,119 @@ func (n *Node) keepFallback() time.Duration {
 	return min(youngFor*n.opts.PreferProof, maxKeep)
 }
 
+// settleEvery is how often a hand-over looks for the far end's packets on
+// the link that won (settle).
+const settleEvery = 20 * time.Millisecond
+
 // handOver moves the neighbor's traffic from old to its successor nl,
 // make before break: both ends send on nl at once (neighbor.promote).
 // old stays open, idle but probed, so what the far end sent on it before
-// it followed is still read, and closes keepFallback later, with a close
-// notice. If nl closes first, old takes the traffic back: a move that dies
-// young costs a hand-back, not a dead link.
-func (n *Node) handOver(ctx context.Context, old, nl *link) handover {
+// it followed is still read. If nl closes first, old takes the traffic
+// back: a move that dies young costs a hand-back, not a dead link.
+//
+// With no judge (a return to a preferred endpoint), old closes
+// keepFallback after the move, with a close notice. With one (a
+// loss-driven redial), old stays open until j decides: if nl carries on,
+// or j's trial ends undecided, old is retired once settled (settle);
+// if not, old takes the traffic back and nl is retired once settled.
+// j's verdict is notATry if old closed first.
+func (n *Node) handOver(ctx context.Context, old, nl *link, j *judge) handover {
 	nb := nl.nb
 	nb.promote(nl, old)
-	n.opts.Log.Info("link moved to a preferred endpoint", append(nl.logAttrs(n.now()), "from_transport", old.transport, "from_endpoint", old.endpoint)...)
-	t := time.NewTimer(n.keepFallback())
-	defer t.Stop()
-	select {
-	case <-t.C:
-		old.retire("traffic moved to a preferred endpoint")
-		return handedOver
-	case <-old.done:
-		return handedOver
-	case <-nl.done:
-		nb.promote(old, nl)
-		n.opts.Log.Info("link kept: its successor on a preferred endpoint closed young",
-			append(old.logAttrs(n.now()), "to_transport", nl.transport, "to_endpoint", nl.endpoint)...)
-		return handedBack
-	case <-ctx.Done():
+	movedAt := n.now()
+	var keep <-chan time.Time
+	if j == nil {
+		n.opts.Log.Info("link moved to a preferred endpoint", append(nl.logAttrs(n.now()), "from_transport", old.transport, "from_endpoint", old.endpoint)...)
+		t := time.NewTimer(n.keepFallback())
+		defer t.Stop()
+		keep = t.C
+	} else {
+		n.opts.Log.Debug("traffic on trial on a fresh connection", append(nl.logAttrs(n.now()), "from_local_port", old.localPort)...)
+	}
+	for {
+		select {
+		case <-keep:
+			old.retire("traffic moved to a preferred endpoint")
+			return handedOver
+		case <-old.done:
+			if j != nil {
+				j.verdict = notATry
+			}
+			return handedOver
+		case <-nl.done:
+			nb.promote(old, nl)
+			if j != nil {
+				j.verdict = noBetter
+				return handedBack
+			}
+			n.opts.Log.Info("link kept: its successor on a preferred endpoint closed young",
+				append(old.logAttrs(n.now()), "to_transport", nl.transport, "to_endpoint", nl.endpoint)...)
+			return handedBack
+		case <-ctx.Done():
+			return handoverStopped
+		case <-j.ended():
+			j.verdict = noBetter
+			return n.settled(n.settle(ctx, nl, old, movedAt, "traffic moved to a fresh connection"), nl)
+		case <-j.tick():
+			done, keepNew := j.sample()
+			switch {
+			case !done:
+				continue
+			case keepNew:
+				return n.settled(n.settle(ctx, nl, old, movedAt, "traffic moved to a cleaner connection"), nl)
+			}
+			nb.promote(old, nl)
+			return n.settled(n.settle(ctx, old, nl, n.now(), "its outer connection was no cleaner"), nl)
+		}
+	}
+}
+
+// settled is how a hand-over to nl ended once settle left carrier
+// carrying the traffic (nil: ctx ended).
+func (n *Node) settled(carrier, nl *link) handover {
+	switch carrier {
+	case nil:
 		return handoverStopped
+	case nl:
+		return handedOver
+	}
+	return handedBack
+}
+
+// settle keeps loser open, idle, after the traffic moved to winner at
+// since, until the far end is seen sending on winner (its packets' last
+// link) and twice winner's round trip more has passed, for what it sent
+// on loser before, or until keepFallback after since; then it retires
+// loser for why. It returns the link that carries on: winner, or, if
+// winner closes first, loser, which takes the traffic back; winner if
+// loser closes first; nil if ctx ends.
+func (n *Node) settle(ctx context.Context, winner, loser *link, since int64, why string) *link {
+	nb := winner.nb
+	deadline := since + int64(n.keepFallback())
+	var seenAt int64
+	tick := time.NewTicker(settleEvery)
+	defer tick.Stop()
+	for {
+		now := n.now()
+		if seenAt == 0 && nb.lastRecv.Load() == winner {
+			seenAt = now
+		}
+		if now >= deadline || seenAt != 0 && now-seenAt >= max(2*winner.rtt.Load(), int64(settleEvery)) {
+			loser.retire(why)
+			return winner
+		}
+		select {
+		case <-tick.C:
+		case <-loser.done:
+			return winner
+		case <-winner.done:
+			if loser.closed() {
+				return winner
+			}
+			nb.promote(loser, winner)
+			return loser
+		case <-ctx.Done():
+			return nil
+		}
 	}
 }
