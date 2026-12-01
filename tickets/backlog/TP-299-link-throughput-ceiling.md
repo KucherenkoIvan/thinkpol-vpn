@@ -42,7 +42,7 @@ Measured on 2026-12-01 on a real mesh: a relay on a remote VPS, two devices on a
 - Hypothesis (unverified): a fixed amount in flight per link or per relay forward, about 64 KiB (64 KiB / 95 ms ≈ 5.5 Mbit/s).
 
 ## Notes
-- Follow-ups: TP-300 (the udp transport's overlay MTU blackholes full-size packets), TP-301 (route-table re-applies on devices), TP-303 (redial a link whose outer connection keeps losing packets).
+- Follow-ups: TP-300 (the udp transport's overlay MTU blackholes full-size packets), TP-301 (route-table re-applies on devices), TP-303 (redial a link whose outer connection keeps losing packets), TP-304 (write queued frames to a stream transport in one record), TP-305 (bound the outer stream's unsent buffer).
 
 ## Log
 - 2026-12-01 created in backlog (owner: "debug the connection issue")
