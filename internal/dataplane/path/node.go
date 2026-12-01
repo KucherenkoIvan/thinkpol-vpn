@@ -72,8 +72,9 @@ type Options struct {
 	// HopLimit is what this node's packets start with and the most a
 	// packet it relays may keep (default DefaultHopLimit).
 	HopLimit uint8
-	// QueueLen is each link's send queue, in packets (default 256). A full
-	// queue drops.
+	// QueueLen is each link's packet queue, in packets (default 256). A
+	// full queue drops, and CoDel drops packets that wait too long before
+	// it fills (the package doc, "Send queue").
 	QueueLen int
 	// Selector picks first hops for peers and next hops for routes that
 	// don't bring their own (default Failover with a 20 s hold-down).

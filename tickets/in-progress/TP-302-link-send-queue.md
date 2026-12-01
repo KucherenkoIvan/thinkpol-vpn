@@ -37,6 +37,58 @@ A saturated link keeps WireGuard's handshakes moving and keeps the time a packet
 ## Notes
 - Field evidence: about 49k `path.queue_full` drops on one congested link.
 
+### Design
+- **Lanes** (internal/dataplane/path/link.go `send`, `next`): probes, replies and close notices first; then WireGuard's handshake messages and keepalives (32 entries); then packets (QueueLen, 256). The writer takes at most 4 handshake frames in a row while packets wait: anything can be shaped like a handshake message, so a flood of them slows packets to a fifth and never stops them, and never delays a probe (unit test). Relayed frames are classified too, V1 frames included: a relay's lane carries other peers' handshakes.
+- **Keepalives: in the lane.** Cheap to tell apart: a WireGuard keepalive is a data message of exactly 32 bytes (empty plaintext, header and tag), and every data message that carries an IP packet is at least 64 (the plaintext pads to 16). They are rate-limited by WireGuard (at most one per peer per 10 s), tiny, and their loss makes a peer that got data but sees no reply start a new handshake 15 s later; in the lane they cost nothing.
+- **Time in queue: CoDel** (`aqm.go`, RFC 8289's dequeue, target 5 ms, interval 100 ms, the last packet waiting never dropped), counted as `path.queue_expired` (Counters.QueueExpired); tail drops stay `path.queue_full`, now packets and probes only; a full handshake lane is `path.handshake_queue_full`. Chosen over a fixed cap from the sweep below: lower median round trip under load than the 150 ms cap in all six 2–5 Mbit/s pairs (713/740/594/630 ms against 774/772/762/771 with today's kernel buffers; 148/135 against 216/185 with the outer buffer capped), equal goodput at 2 Mbit/s, about 8% less at 5 Mbit/s with today's kernel buffers (3.90/3.93 against 4.23/4.23); it needs no rate to tune, where a fixed cap above the queue's own drain time is a no-op (150 ms is more than 256 packets take above about 20 Mbit/s). 100 Mbit/s cells were too noisy to rank (goodput 37–77 Mbit/s for one policy across runs).
+- **Lab knob:** `THINKPOL_LAB_PATH_QUEUE=taildrop[n]` runs a node's link queue as before TP-302 (one tail-drop queue of n packets, default 256, no lane, no CoDel): the sweep's baseline and the lab test's mutation check. Read once per node from the environment (path.Options.withDefaults).
+
+### Lab measurements
+`TestSendQueueUnderSaturation` (lab/sendqueue_test.go): device-a's one reality link to server-1 (container mode), the router's netem shaping both directions to the rate with 50 ms each way (100 ms round trip) and a queue of 100 ms; 25 s of iperf3 TCP device-a → server-1 across the overlay, pings every 200 ms from the 3rd s, WireGuard's timers at the lab's ÷10 (a rekey due every 12 s). Goodput is the receiver's; retrans the inner TCP's; "late" is how long after falling due (12 s after the previous) the latest handshake completed, the time to complete one; "notsent" the outer TCP's unsent bytes mid-run (`ss`). One run per cell.
+
+Today's kernel buffers, final code (2f5e7c7d; `THINKPOL_LAB_TP302_SWEEP=1`). taildrop = master's queue, taildrop64 = QueueLen 64 alone, default = this change:
+
+| Mbit/s | Queue | Goodput | Retrans | Ping median / p95 | Ping loss | Late | Outer notsent | queue_full / expired / handshake_full |
+|---|---|---|---|---|---|---|---|---|
+| 2 | taildrop | 1.46 | 600 | 1357 / 2261 ms | 12% | 8.2 s | 155 KB | 255 / 0 / 0 |
+| 2 | taildrop64 | 1.59 | 242 | 806 / 1075 ms | 7% | 7.0 s | 106 KB | 86 / 0 / 0 |
+| 2 | default | 1.60 | 192 | 720 / 1098 ms | 7% | 6.9 s | 112 KB | 0 / 57 / 0 |
+| 5 | taildrop | 3.98 | 494 | 629 / 1240 ms | 6% | 6.8 s | 392 KB | 154 / 0 / 0 |
+| 5 | taildrop64 | 3.90 | 542 | 597 / 979 ms | 5% | 7.2 s | 211 KB | 238 / 0 / 0 |
+| 5 | default | 3.90 | 339 | 613 / 1076 ms | 5% | 7.2 s | 451 KB | 0 / 49 / 0 |
+| 20 | taildrop | 15.92 | 1223 | 494 / 744 ms | 4% | 6.7 s | 1238 KB | 182 / 0 / 0 |
+| 20 | taildrop64 | 16.35 | 189 | 132 / 156 ms | 0% | 0.15 s | 1 KB | 189 / 0 / 0 |
+| 20 | default | 15.64 | 1226 | 492 / 723 ms | 3% | 6.7 s | 1242 KB | 180 / 0 / 0 |
+| 100 | taildrop | 76.25 | 1597 | 103 / 133 ms | 0% | 0.11 s | 0 | 1597 / 0 / 0 |
+| 100 | taildrop64 | 51.35 | 819 | 101 / 123 ms | 0% | 0.13 s | 0 | 1321 / 0 / 0 |
+| 100 | default | 76.61 | 1035 | 136 / 183 ms | 0% | 0.17 s | 6 KB | 1035 / 0 / 0 |
+
+- At 2–20 Mbit/s **the outer TCP's unsent buffer dominates**: 0.1–1.2 MB, 0.4–0.8 s at the rate, under any link queue. Each handshake then waits behind it longer than WireGuard's retry at the lab's timer scale (REKEY_TIMEOUT 0.5 s): every retry is answered too late, and the handshake completes only after the session expires (REJECT_AFTER_TIME, 18 s) and the buffers drain, hence "late" ≈ 7 s for every queue (inferred from the timing: 12 s + 18 s − 12 s plus the drain; not traced). With real timers (5 s retry) that buffer alone wouldn't stop a handshake. The change still halves the inner TCP's retransmits and cuts the median round trip by 0.6 s at 2 Mbit/s; the 20 Mbit/s taildrop64 cell is a run whose outer buffer stayed empty (1 KB), not the queue.
+- 100 Mbit/s: tail drops dominate under every queue (256 packets take 30 ms there, CoDel's 100 ms interval hardly starts); a 64-packet queue cost a third of the goodput.
+
+With the outer TCP's send buffer capped at 64 KB in device-a's namespace (`THINKPOL_LAB_TP302_WMEM=65536`, 66b9af7d; standing in for TCP_NOTSENT_LOWAT, which caps goodput at about 1.4 Mbit/s here), the link queue's own effect shows (policy names as run then: master = taildrop, fifo64 = taildrop64, cap150ms = the fixed cap with the lane, codel = this change):
+
+| Mbit/s | Queue | Goodput | Retrans | Ping median / p95 | Late | queue_full / expired |
+|---|---|---|---|---|---|---|
+| 2 | master | 1.32 | 4 | 748 / 1996 ms | 3.4 s | 4 / 0 |
+| 2 | fifo64 | 1.32 | 17 | 462 / 593 ms | 0.50 s | 18 / 0 |
+| 2 | cap150ms | 1.31 | 47 | 216 / 253 ms | 0.19 s | 0 / 47 |
+| 2 | codel | 1.36 | 34 | 148 / 178 ms | 0.16 s | 0 / 36 |
+| 5 | master | 1.40 | 157 | 609 / 1897 ms | 1.4 s | 159 / 0 |
+| 5 | fifo64 | 1.41 | 24 | 448 / 563 ms | 0.46 s | 25 / 0 |
+| 5 | cap150ms | 1.40 | 48 | 185 / 222 ms | 0.15 s | 0 / 54 |
+| 5 | codel | 1.51 | 31 | 135 / 182 ms | 0.16 s | 0 / 32 |
+
+Fixed cap against CoDel with today's buffers (5d988f87 and 95eddadb, one run each; cap100ms at 2 Mbit/s: 773 ms median, 247 retrans, at 5: 662 ms, 512): 2 Mbit/s cap150ms 774 and 772 ms against codel 713 and 740; 5 Mbit/s 762 and 771 against 594 and 630, goodput 4.23 and 4.23 against 3.90 and 3.93; 20 Mbit/s 557 against 492; 100 Mbit/s goodput 77.2 and 42.1 against 49.9 and 49.0.
+
+- `path.handshake_queue_full` stayed 0 in every cell: the lane never filled. Handshake drops on master aren't countable (they were plain `queue_full`).
+
+### The lab test's assertion
+The default run (no sweep): 2 Mbit/s, the outer buffer capped at 64 KB (without the cap the handshakes fail at the lab's timer scale under any queue, above), 30 s; asserts at least 2 handshakes, each within 300 ms of falling due, and a median round trip under load of at most 400 ms. On 2f5e7c7d: this change 2 handshakes, late 173 ms, median 149 ms, pass (and 158 ms, 156 ms late on 97717af1); `THINKPOL_LAB_TP302_POLICY=taildrop` (the queue as before) late 4.1 s, median 702 ms, fails both (and 729 ms, 495 ms late on 97717af1).
+
+### Follow-up, not filed
+- The outer TCP's unsent buffer is the larger part of the delay under load at 2–20 Mbit/s (0.4–0.8 s, up to 1.2 MB). TCP_NOTSENT_LOWAT, on hold, is the change that reaches it; the 64 KB send-buffer cells above preview its effect (median 135–150 ms with this change).
+
 ## Log
 - 2026-12-01 created in backlog
 - 2026-12-01 backlog → in-progress — owner: agent-tp302, branch: tp-302-send-queue
