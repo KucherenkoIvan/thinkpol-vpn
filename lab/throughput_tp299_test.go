@@ -57,7 +57,9 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 	ping(t, devA, b4)
 	ping(t, devB, a4)
 
-	ifaces := []string{router.Interface(lab.NetDevices), router.Interface(lab.NetRelay)}
+	ifaces := []string{router.Interface(lab.NetDevices), router.Interface(lab.NetRelay), router.Interface(lab.NetWorld)}
+	world := l.Node(lab.Camouflage)
+	worldAddr := world.IPv4(lab.NetWorld)
 	relayUnderlay := server.IPv4(lab.NetRelay)
 	_, relayReachable := execResult(devA, 5*time.Second, "ping", "-c", "1", "-W", "2", s4.String())
 
@@ -95,6 +97,9 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 		} else {
 			cells = append(cells, "relay=unreachable")
 		}
+		// The same path without thinkpol: device-a and the camouflage node,
+		// across the router with the same netem, plain TCP.
+		cells = append(cells, "plain_a_to_world="+tcpRun(t, devA, world, worldAddr, 1, false), "plain_world_to_a="+tcpRun(t, world, devA, devA.IPv4(lab.NetDevices), 1, false))
 		cells = append(cells, "devA_counters="+counters(devA), "server_counters="+counters(server))
 		line := strings.Join(cells, " | ")
 		t.Logf("TP299 %s", line)
