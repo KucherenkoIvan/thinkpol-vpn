@@ -62,14 +62,15 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		n.MustExec(t, "sh", "-ec", "umask 077 && wg genkey > /tmp/othervpn.key")
 		keys[n] = strings.TrimSpace(n.MustExec(t, "sh", "-ec", "wg pubkey < /tmp/othervpn.key"))
 	}
-	server.MustExec(t, "sh", "-ec", `ip link add `+otherVPN+` type wireguard
-		wg set `+otherVPN+` private-key /tmp/othervpn.key listen-port `+otherVPNPort+` peer `+keys[dev]+` allowed-ips 10.97.0.2/32,fd97::2/128
+	// wg's own fopen of the key file is refused in a lab node: a pipe.
+	server.MustExec(t, "bash", "-ec", `ip link add `+otherVPN+` type wireguard
+		wg set `+otherVPN+` private-key <(cat /tmp/othervpn.key) listen-port `+otherVPNPort+` peer `+keys[dev]+` allowed-ips 10.97.0.2/32,fd97::2/128
 		ip addr add 10.97.0.1/24 dev `+otherVPN+`
 		ip addr add fd97::1/64 dev `+otherVPN+`
 		ip link set `+otherVPN+` up`)
-	dev.MustExec(t, "sh", "-ec", `ip -6 route add `+link6.String()+`/128 via `+router.IPv6(lab.NetDevices).String()+`
+	dev.MustExec(t, "bash", "-ec", `ip -6 route add `+link6.String()+`/128 via `+router.IPv6(lab.NetDevices).String()+`
 		ip link add `+otherVPN+` type wireguard
-		wg set `+otherVPN+` private-key /tmp/othervpn.key peer `+keys[server]+` allowed-ips 0.0.0.0/0,::/0 endpoint [`+link6.String()+`]:`+otherVPNPort+`
+		wg set `+otherVPN+` private-key <(cat /tmp/othervpn.key) peer `+keys[server]+` allowed-ips 0.0.0.0/0,::/0 endpoint [`+link6.String()+`]:`+otherVPNPort+`
 		ip addr add 10.97.0.2/24 dev `+otherVPN+`
 		ip addr add fd97::2/64 dev `+otherVPN+`
 		ip link set `+otherVPN+` up
