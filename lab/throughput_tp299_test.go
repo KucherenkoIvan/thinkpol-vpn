@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -217,7 +218,7 @@ func udpRun(t *testing.T, from, to *lab.Node, addr netip.Addr, rate string) stri
 	select {
 	case <-recv.Done():
 	case <-time.After(30 * time.Second):
-		recv.Stop()
+		_ = recv.Stop()
 		return "recv hung"
 	}
 	return result(recv.Output())
@@ -248,13 +249,13 @@ func tcpRun(t *testing.T, from, to *lab.Node, addr netip.Addr, streams int, samp
 	}
 	snd, err := execResult(from, 90*time.Second, "labperf", "send", "-proto", "tcp", "-addr", addr.String()+":9201", "-P", p, "-t", "10s")
 	if err != nil {
-		recv.Stop()
+		_ = recv.Stop()
 		return fmt.Sprintf("send failed: %v %s", err, snd.Stderr)
 	}
 	select {
 	case <-recv.Done():
 	case <-time.After(60 * time.Second):
-		recv.Stop()
+		_ = recv.Stop()
 		return "recv hung"
 	}
 	out := result(recv.Output()) + " " + result(snd.Stdout)
@@ -289,9 +290,8 @@ func cpuTicks(n *lab.Node) int64 {
 		if !ok || len(f) < 13 {
 			continue
 		}
-		var u, s int64
-		fmt.Sscan(f[11], &u)
-		fmt.Sscan(f[12], &s)
+		u, _ := strconv.ParseInt(f[11], 10, 64)
+		s, _ := strconv.ParseInt(f[12], 10, 64)
 		total += u + s
 	}
 	return total
