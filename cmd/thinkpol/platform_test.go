@@ -35,3 +35,31 @@ func TestLabKillSwitchReapply(t *testing.T) {
 		t.Errorf("outside the lab the platform's period is %v, want the default", d)
 	}
 }
+
+// TestLabPathLegacyQueue: the path layer's legacy queue only in a lab
+// node, only for a number of packets in range; anything else set there is
+// refused rather than run as the product's queue.
+func TestLabPathLegacyQueue(t *testing.T) {
+	for _, c := range []struct {
+		lab, queue string
+		want       int
+		err        bool
+	}{
+		{"1", "256", 256, false},
+		{"1", "1", 1, false},
+		{"1", "65536", 65536, false},
+		{"1", "", 0, false},
+		{"", "256", 0, false},
+		{"0", "256", 0, false},
+		{"1", "0", 0, true},
+		{"1", "-3", 0, true},
+		{"1", "65537", 0, true},
+		{"1", "taildrop", 0, true},
+	} {
+		env := map[string]string{"THINKPOL_LAB": c.lab, "THINKPOL_LAB_PATH_LEGACY_QUEUE": c.queue}
+		got, err := labPathLegacyQueue(func(k string) string { return env[k] })
+		if got != c.want || (err != nil) != c.err {
+			t.Errorf("THINKPOL_LAB=%q THINKPOL_LAB_PATH_LEGACY_QUEUE=%q: %d, %v; want %d, error %t", c.lab, c.queue, got, err, c.want, c.err)
+		}
+	}
+}

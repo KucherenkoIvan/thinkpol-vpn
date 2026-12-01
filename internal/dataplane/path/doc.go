@@ -41,27 +41,42 @@
 // # Send queue
 //
 // One writer per link writes its frames in three lanes: probes, replies
-// and close notices first (liveness's own, up to maxProbes+1); then
-// WireGuard's handshake messages (initiation, response, cookie reply) and
-// keepalives (data messages of keepaliveSize bytes, which no IP packet
-// is), told by their type and length, the node's own and relayed alike,
-// up to handshakeLane, but a packet after every handshakeBurst of them
-// while packets wait, since anything can be shaped like one; then
-// packets, up to [Options.QueueLen]. A full lane drops what comes next:
-// [Counters] QueueFull (probes and packets; the local API's
+// and close notices first (liveness's own, up to maxProbes+1); then the
+// WireGuard control lane: handshake messages (initiation, response,
+// cookie reply) and keepalives (data messages of keepaliveSize bytes,
+// which no IP packet is), told by their type and length, the node's own
+// and relayed alike, up to wgControlLane, but a packet after every
+// wgControlBurst of them while packets wait, since anything can be shaped
+// like one; then packets, up to [Options.QueueLen]. A full lane drops what
+// comes next: [Counters] QueueFull (probes and packets; the local API's
 // path.queue_full, with a Bind's full receive queue) and
-// HandshakeQueueFull (path.handshake_queue_full).
+// WGControlQueueFull (path.wg_control_queue_full); each link's own are on
+// its [LinkStatus].
 //
 // The packet lane runs CoDel (RFC 8289) at dequeue: once packets have
 // waited more than 5 ms for 100 ms, it drops the packet at the head, and
 // the next ones sooner (100 ms / √count) until a packet waited less, or
 // is the last one waiting; QueueExpired (path.queue_expired) counts them.
-// A queue that only tail-drops holds QueueLen packets before its first
-// drop: 1.4 s at 2 Mbit/s, which inner TCP sees as delay and then as a
-// burst of losses. What CoDel can't reach is the outer TCP's own send
-// buffer below the writer (a reality link's unsent bytes): the lab
-// measured 0.1–1.2 MB unsent under a saturating upload at 2–20 Mbit/s
-// (TP-302).
+// The wait runs from send to the writer taking the packet, so a transport
+// that holds the writer (Jitter, BatchWindow) counts as queue. A queue
+// that only tail-drops holds QueueLen packets before its first drop: 1.4 s
+// at 2 Mbit/s, which inner TCP sees as delay and then as a burst of
+// losses.
+//
+// What the lanes can't reach is the outer TCP's own send buffer below the
+// writer (a reality link's unsent bytes): under a saturating upload at
+// 2–20 Mbit/s the lab measured 0.1–1.2 MB unsent, 0.4–0.8 s at the rate,
+// whatever the link queue. So the handshake lane and CoDel keep handshakes
+// on time and the round trip near the path's only where that buffer stays
+// small (TCP_NOTSENT_LOWAT, a separate change); with the kernel's default
+// buffers they cut the round trip under load at 2 Mbit/s (median 0.7 s
+// against 1.4 s, one run per cell) and halve the inner retransmits, but
+// handshakes still wait behind the outer buffer, and at 5 Mbit/s goodput
+// was about 8% lower.
+//
+// [Options.LegacyQueue] is the lab's baseline only: one tail-drop queue
+// for every packet frame, no WireGuard control lane, no CoDel, as before
+// this queue; production never sets it.
 //
 // Each relay's map section holds a forwarding table ([Table.Routes]): per
 // destination, the adjacent next hops, several for a hop group in the

@@ -1,6 +1,8 @@
 package path
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -20,14 +22,7 @@ func queueLink(t *testing.T, tune func(*Options)) (*link, *lclock) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = n.Close() })
-	return &link{
-		node: n, nb: &neighbor{id: NodeID{2}},
-		queue:     make(chan queued, n.opts.QueueLen),
-		handshake: make(chan *[]byte, handshakeLane),
-		control:   make(chan *[]byte, maxProbes+1),
-		aqm:       aqm{off: n.opts.tailDrop},
-		done:      make(chan struct{}),
-	}, c
+	return &link{node: n, nb: &neighbor{id: NodeID{2}}, lanes: newLanes(n.opts), done: make(chan struct{})}, c
 }
 
 // Sizes of WireGuard's messages: a data message's is 32 bytes over its
@@ -40,8 +35,8 @@ const (
 )
 
 // wgFrame queues nothing: it is a packet frame from node 1 to node 2 whose
-// message has type typ and n bytes, its first payload byte tag (to tell
-// frames apart).
+// message has type typ and n bytes, its last byte tag (to tell frames
+// apart).
 func wgFrame(typ byte, n int, tag byte) *[]byte {
 	b := getBuf()
 	f := (*b)[:HeaderSize+n]
@@ -83,10 +78,7 @@ func whatOf(b *[]byte) what {
 // drain takes every frame the writer would write, in order.
 func drain(l *link) []what {
 	var out []what
-	for {
-		if len(l.control) == 0 && len(l.handshake) == 0 && len(l.queue) == 0 {
-			return out
-		}
+	for len(l.control) > 0 || len(l.wgControl) > 0 || len(l.queue) > 0 {
 		b, ok := l.next()
 		if !ok {
 			return out
@@ -94,9 +86,10 @@ func drain(l *link) []what {
 		out = append(out, whatOf(b))
 		putBuf(b)
 	}
+	return out
 }
 
-func TestHandshakesGoAheadOfAFullQueue(t *testing.T) {
+func TestWGControlGoesAheadOfAFullQueue(t *testing.T) {
 	l, _ := queueLink(t, nil)
 	for i := range 4 {
 		if !l.send(wgFrame(wgData, dataSize, byte(i))) {
@@ -111,7 +104,7 @@ func TestHandshakesGoAheadOfAFullQueue(t *testing.T) {
 		size int
 	}{{wgInitiation, initiationSize}, {wgResponse, responseSize}, {wgCookie, cookieSize}, {wgData, keepaliveSize}} {
 		if !l.send(wgFrame(m.typ, m.size, byte(10+i))) {
-			t.Fatalf("handshake message type %d (%d bytes) dropped with the packet queue full", m.typ, m.size)
+			t.Fatalf("WireGuard message type %d (%d bytes) dropped with the packet queue full", m.typ, m.size)
 		}
 	}
 	// A V1 initiation, as a relay forwards an older node's.
@@ -126,46 +119,46 @@ func TestHandshakesGoAheadOfAFullQueue(t *testing.T) {
 		t.Fatal("probe refused")
 	}
 	c := l.node.Counters()
-	if c.QueueFull != 1 || c.HandshakeQueueFull != 0 || l.queueFull.Load() != 1 {
-		t.Fatalf("QueueFull %d (link %d), HandshakeQueueFull %d; want 1, 1, 0", c.QueueFull, l.queueFull.Load(), c.HandshakeQueueFull)
+	if c.QueueFull != 1 || c.WGControlQueueFull != 0 || l.queueFull.Load() != 1 {
+		t.Fatalf("QueueFull %d (link %d), WGControlQueueFull %d; want 1, 1, 0", c.QueueFull, l.queueFull.Load(), c.WGControlQueueFull)
 	}
 
 	got := drain(l)
 	want := []what{
 		{kind: -1, tag: 20},
 		{wgInitiation, initiationSize, 10}, {wgResponse, responseSize, 11}, {wgCookie, cookieSize, 12}, {wgData, keepaliveSize, 13},
-		{wgData, dataSize, 0}, // a packet after handshakeBurst handshake frames
+		{wgData, dataSize, 0}, // a packet after wgControlBurst WireGuard control frames
 		{wgInitiation, initiationSize, 14},
 		{wgData, dataSize, 1}, {wgData, dataSize, 2}, {wgData, dataSize, 3},
 	}
-	if !equalWhat(got, want) {
+	if !slices.Equal(got, want) {
 		t.Fatalf("written in the order\n%v\nwant\n%v", got, want)
 	}
 }
 
-func TestHandshakeLaneIsCappedAndCountedApart(t *testing.T) {
+func TestWGControlLaneIsCappedAndCountedApart(t *testing.T) {
 	l, _ := queueLink(t, nil)
-	for i := range handshakeLane {
+	for i := range wgControlLane {
 		if !l.send(wgFrame(wgInitiation, initiationSize, byte(i))) {
 			t.Fatalf("initiation %d refused by a lane with room", i)
 		}
 	}
 	if l.send(wgFrame(wgInitiation, initiationSize, 99)) {
-		t.Fatalf("initiation %d went into a lane of %d", handshakeLane+1, handshakeLane)
+		t.Fatalf("initiation %d went into a lane of %d", wgControlLane+1, wgControlLane)
 	}
-	// Packets that look like handshakes but aren't stay packets.
-	for i, size := range []int{initiationSize + 16, keepaliveSize + 16} {
-		typ := byte(wgInitiation)
-		if i == 1 {
-			typ = wgData
-		}
-		if !l.send(wgFrame(typ, size, byte(50+i))) {
-			t.Fatalf("a %d-byte message of type %d didn't go into the packet queue", size, typ)
+	// Packets that look like WireGuard control messages but aren't stay
+	// packets.
+	for _, m := range []struct {
+		typ  byte
+		size int
+	}{{wgInitiation, initiationSize + 16}, {wgData, keepaliveSize + 16}} {
+		if !l.send(wgFrame(m.typ, m.size, 50)) {
+			t.Fatalf("a %d-byte message of type %d didn't go into the packet queue", m.size, m.typ)
 		}
 	}
 	c := l.node.Counters()
-	if c.HandshakeQueueFull != 1 || l.handshakeQueueFull.Load() != 1 || c.QueueFull != 0 {
-		t.Fatalf("HandshakeQueueFull %d (link %d), QueueFull %d; want 1, 1, 0", c.HandshakeQueueFull, l.handshakeQueueFull.Load(), c.QueueFull)
+	if c.WGControlQueueFull != 1 || l.wgControlQueueFull.Load() != 1 || c.QueueFull != 0 {
+		t.Fatalf("WGControlQueueFull %d (link %d), QueueFull %d; want 1, 1, 0", c.WGControlQueueFull, l.wgControlQueueFull.Load(), c.QueueFull)
 	}
 	if len(l.queue) != 2 {
 		t.Fatalf("%d in the packet queue, want 2", len(l.queue))
@@ -174,16 +167,16 @@ func TestHandshakeLaneIsCappedAndCountedApart(t *testing.T) {
 
 // A flood of initiations (anything can be shaped like one) neither holds
 // back a probe nor stops packets.
-func TestHandshakeFloodStarvesNeither(t *testing.T) {
+func TestWGControlFloodStarvesNeither(t *testing.T) {
 	l, _ := queueLink(t, func(o *Options) { o.QueueLen = 8 })
-	for i := range handshakeLane {
+	for i := range wgControlLane {
 		l.send(wgFrame(wgInitiation, initiationSize, byte(i)))
 	}
 	for i := range 3 {
 		l.send(wgFrame(wgData, dataSize, byte(100+i)))
 	}
 	var got []what
-	for i := 0; len(l.handshake) > 0 || len(l.queue) > 0; i++ {
+	for i := 0; len(l.wgControl) > 0 || len(l.queue) > 0; i++ {
 		if i == 2 {
 			l.sendControl(probeFrame(200))
 		}
@@ -200,32 +193,36 @@ func TestHandshakeFloodStarvesNeither(t *testing.T) {
 			packetsAt = append(packetsAt, i)
 		}
 	}
-	// The probe, then 4 handshake frames before each packet.
-	if want := []int{5, 10, 15}; !equalInts(packetsAt, want) {
+	// The probe, then 4 WireGuard control frames before each packet.
+	if want := []int{5, 10, 15}; !slices.Equal(packetsAt, want) {
 		t.Fatalf("packets written at %v, want %v: %v", packetsAt, want, got)
 	}
 }
 
-// step takes the next frame as the writer would, after the clock moves by
-// d, and returns its tag and how many packets CoDel has dropped so far.
-func step(t *testing.T, l *link, c *lclock, d time.Duration) (byte, uint64) {
+// codelStep is one frame the writer takes: queue's packets are queued,
+// then the clock moves by d; the writer must write the packet tagged tag,
+// with dropped packets dropped by CoDel so far.
+type codelStep struct {
+	queue   []byte
+	d       time.Duration
+	tag     byte
+	dropped uint64
+}
+
+func runCodel(t *testing.T, l *link, c *lclock, steps []codelStep) {
 	t.Helper()
-	c.add(d)
-	if len(l.queue) == 0 {
-		t.Fatal("nothing queued")
-	}
-	out := make(chan *[]byte, 1)
-	go func() {
+	for i, s := range steps {
+		queueData(l, s.queue...)
+		c.add(s.d)
+		if len(l.queue) == 0 {
+			t.Fatalf("step %d: nothing queued", i)
+		}
 		b, _ := l.next()
-		out <- b
-	}()
-	select {
-	case b := <-out:
-		defer putBuf(b)
-		return whatOf(b).tag, l.node.Counters().QueueExpired
-	case <-time.After(5 * time.Second):
-		t.Fatalf("nothing written: every packet queued was dropped (%d)", l.node.Counters().QueueExpired)
-		return 0, 0
+		tag, dropped := whatOf(b).tag, l.node.Counters().QueueExpired
+		putBuf(b)
+		if tag != s.tag || dropped != s.dropped {
+			t.Fatalf("step %d (+%v): wrote %d with %d dropped, want %d with %d", i, s.d, tag, dropped, s.tag, s.dropped)
+		}
 	}
 }
 
@@ -239,27 +236,17 @@ func queueData(l *link, tags ...byte) {
 // drops, at dequeue, each next one sooner (100 ms / sqrt(count)).
 func TestCoDelDropsAStandingQueue(t *testing.T) {
 	l, c := queueLink(t, func(o *Options) { o.QueueLen = 64 })
-	queueData(l, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
-	for i, s := range []struct {
-		d       time.Duration
-		tag     byte
-		dropped uint64
-	}{
-		{4 * time.Millisecond, 0, 0},   // under the target
-		{6 * time.Millisecond, 1, 0},   // over it: the interval starts
-		{0, 2, 0},                      // within the interval
-		{60 * time.Millisecond, 3, 0},  // still within it
-		{40 * time.Millisecond, 5, 1},  // an interval over the target: 4 dropped
-		{0, 6, 1},                      // the next drop is an interval later
-		{100 * time.Millisecond, 8, 2}, // 7 dropped; the next 100/sqrt(2) ms later
-		{70 * time.Millisecond, 9, 2},  // not yet
-		{time.Millisecond, 11, 3},      // 10 dropped
-	} {
-		tag, dropped := step(t, l, c, s.d)
-		if tag != s.tag || dropped != s.dropped {
-			t.Fatalf("step %d (+%v): wrote %d with %d dropped, want %d with %d", i, s.d, tag, dropped, s.tag, s.dropped)
-		}
-	}
+	runCodel(t, l, c, []codelStep{
+		{[]byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, 4 * time.Millisecond, 0, 0}, // under the target
+		{nil, 6 * time.Millisecond, 1, 0},                                              // over it: the interval starts
+		{nil, 0, 2, 0},                                                                 // within the interval
+		{nil, 60 * time.Millisecond, 3, 0},                                             // still within it
+		{nil, 40 * time.Millisecond, 5, 1},                                             // an interval over the target: 4 dropped
+		{nil, 0, 6, 1},                                                                 // the next drop is an interval later
+		{nil, 100 * time.Millisecond, 8, 2},                                            // 7 dropped; the next 100/sqrt(2) ms later
+		{nil, 70 * time.Millisecond, 9, 2},                                             // not yet
+		{nil, time.Millisecond, 11, 3},                                                 // 10 dropped
+	})
 	if n := l.queueExpired.Load(); n != 3 || l.node.Counters().QueueFull != 0 {
 		t.Fatalf("the link's QueueExpired %d, QueueFull %d; want 3, 0", n, l.node.Counters().QueueFull)
 	}
@@ -269,85 +256,99 @@ func TestCoDelDropsAStandingQueue(t *testing.T) {
 // last an interval again before the next.
 func TestCoDelStopsUnderTheTarget(t *testing.T) {
 	l, c := queueLink(t, func(o *Options) { o.QueueLen = 64 })
-	queueData(l, 0, 1, 2, 3, 4)
-	for i, s := range []struct {
-		d       time.Duration
-		queue   []byte // queued before the step
-		tag     byte
-		dropped uint64
+	runCodel(t, l, c, []codelStep{
+		{[]byte{0, 1, 2, 3, 4}, 200 * time.Millisecond, 0, 0}, // over the target: the interval starts
+		{nil, 100 * time.Millisecond, 2, 1},                   // 1 dropped, the next due in 100 ms
+		{nil, 0, 3, 1},
+		{[]byte{10, 11}, 0, 4, 1},
+		{nil, 0, 10, 1}, // fresh, under the target: the drops end
+		{nil, 0, 11, 1},
+		{[]byte{12, 13, 14}, 100 * time.Millisecond, 12, 1}, // when the next drop was due: none, the interval starts over
+		{nil, 100 * time.Millisecond, 14, 2},                // an interval over: 13 dropped
+	})
+}
+
+// Back in a dropping state within 16 intervals of the last one's next
+// drop, CoDel resumes at the rate that one reached (count less what it
+// started with); later, it starts over at an interval.
+func TestCoDelReentersAtItsLastRate(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		gap  time.Duration
+		last codelStep
 	}{
-		{200 * time.Millisecond, nil, 0, 0},                 // over the target: the interval starts
-		{100 * time.Millisecond, nil, 2, 1},                 // 1 dropped, the next due in 100 ms
-		{0, nil, 3, 1},                                      //
-		{0, []byte{10, 11}, 4, 1},                           //
-		{0, nil, 10, 1},                                     // fresh, under the target: the drops end
-		{0, nil, 11, 1},                                     //
-		{100 * time.Millisecond, []byte{12, 13, 14}, 12, 1}, // when the next drop was due: none, the interval starts over
-		{100 * time.Millisecond, nil, 14, 2},                // an interval over: 13 dropped
+		// count resumes at 2: the next drop 100/sqrt(2) ms after.
+		{"soon", 0, codelStep{nil, 71 * time.Millisecond, 34, 5}},
+		// count starts over at 1: the next drop 100 ms after.
+		{"late", 2 * time.Second, codelStep{nil, 71 * time.Millisecond, 33, 4}},
 	} {
-		queueData(l, s.queue...)
-		tag, dropped := step(t, l, c, s.d)
-		if tag != s.tag || dropped != s.dropped {
-			t.Fatalf("step %d (+%v): wrote %d with %d dropped, want %d with %d", i, s.d, tag, dropped, s.tag, s.dropped)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			l, clock := queueLink(t, func(o *Options) { o.QueueLen = 64 })
+			// A dropping state of 3 drops, then a packet under the target
+			// ends it with the queue empty.
+			runCodel(t, l, clock, []codelStep{
+				{[]byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, 6 * time.Millisecond, 0, 0},
+				{nil, 100 * time.Millisecond, 2, 1},
+				{nil, 100 * time.Millisecond, 4, 2},
+				{nil, 71 * time.Millisecond, 6, 3},
+				{[]byte{20}, 0, 7, 3},
+				{nil, 0, 8, 3},
+				{nil, 0, 9, 3},
+				{nil, 0, 20, 3},
+			})
+			clock.add(c.gap)
+			runCodel(t, l, clock, []codelStep{
+				{[]byte{30, 31, 32, 33, 34, 35}, 6 * time.Millisecond, 30, 3},
+				{nil, 100 * time.Millisecond, 32, 4}, // back in a dropping state: 31 dropped
+				c.last,
+			})
+		})
 	}
 }
 
 // The last packet waiting is never dropped, however long it waited.
 func TestCoDelKeepsTheLastPacket(t *testing.T) {
 	l, c := queueLink(t, nil)
-	queueData(l, 0, 1)
-	if tag, _ := step(t, l, c, 50*time.Millisecond); tag != 0 {
-		t.Fatalf("wrote %d first", tag)
-	}
-	if tag, dropped := step(t, l, c, time.Second); tag != 1 || dropped != 0 {
-		t.Fatalf("wrote %d with %d dropped, want the last packet with none", tag, dropped)
-	}
+	runCodel(t, l, c, []codelStep{
+		{[]byte{0, 1}, 50 * time.Millisecond, 0, 0},
+		{nil, time.Second, 1, 0},
+	})
 }
 
-// With THINKPOL_PATH_TAILDROP=n the link queue is as it was
-// before: one queue for every packet frame, dropping only when full.
-func TestLabTailDropQueue(t *testing.T) {
-	t.Setenv(tailDropVariable, "3")
-	l, c := queueLink(t, func(o *Options) { o.QueueLen = 0 })
+// With LegacyQueue, a link's queue is the lab's baseline: one queue of
+// LegacyQueue for every packet frame, dropping only when full.
+func TestLegacyQueueIsOneTailDropQueue(t *testing.T) {
+	l, c := queueLink(t, func(o *Options) { o.QueueLen, o.LegacyQueue = 0, 3 })
 	queueData(l, 0, 1)
 	l.send(wgFrame(wgInitiation, initiationSize, 2))
 	if l.send(wgFrame(wgInitiation, initiationSize, 3)) {
 		t.Fatal("a fourth frame went into a queue of 3")
 	}
-	var got []byte
-	for _, d := range []time.Duration{time.Second, time.Second, time.Second} {
-		tag, dropped := step(t, l, c, d)
-		if dropped != 0 {
-			t.Fatalf("%d dropped for waiting", dropped)
-		}
-		got = append(got, tag)
+	if n := l.node.Counters().QueueFull; n != 1 {
+		t.Fatalf("QueueFull %d, want 1", n)
 	}
-	if string(got) != string([]byte{0, 1, 2}) {
-		t.Fatalf("wrote %v, want 0 1 2 in queue order", got)
-	}
+	runCodel(t, l, c, []codelStep{
+		{nil, time.Second, 0, 0},
+		{nil, time.Second, 1, 0},
+		{nil, time.Second, 2, 0},
+	})
 }
 
-func equalWhat(a, b []what) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
+// LegacyQueue never overrides QueueLen: set together, or negative, the
+// node refuses them.
+func TestLegacyQueueOptionsRefused(t *testing.T) {
+	for _, c := range []struct {
+		legacy, queueLen int
+		err              string
+	}{
+		{3, 4, "both set"},
+		{-1, 0, "LegacyQueue -1"},
+		{3, 0, ""},
+		{0, 4, ""},
+	} {
+		_, err := Options{LegacyQueue: c.legacy, QueueLen: c.queueLen}.withDefaults()
+		if c.err == "" && err != nil || c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)) {
+			t.Errorf("LegacyQueue %d, QueueLen %d: %v, want an error with %q", c.legacy, c.queueLen, err, c.err)
 		}
 	}
-	return true
-}
-
-func equalInts(a, b []int) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }

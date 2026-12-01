@@ -99,6 +99,7 @@ func dataPlaneProto(dp *dataplane.Status, listeners int, iface string) *localapi
 				Transport: agent.Sanitize(l.Transport), Dialed: l.Dialed, Endpoint: int32(l.Endpoint), Active: l.Active, Up: l.Up,
 				UpFor: duration(l.UpFor), Rtt: duration(l.RTT), PacketsIn: l.PacketsIn, PacketsOut: l.PacketsOut,
 				BytesIn: l.BytesIn, BytesOut: l.BytesOut, QueueFull: l.QueueFull,
+				WgControlQueueFull: l.WGControlQueueFull, QueueExpired: l.QueueExpired,
 			})
 		}
 		out.Neighbors = append(out.Neighbors, np)
@@ -159,7 +160,7 @@ var dataPlaneCounters = []struct {
 	{"path.no_path", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.NoPath }},
 	{"path.unknown_peer", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.UnknownPeer }},
 	{"path.queue_full", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.QueueFull }},
-	{"path.handshake_queue_full", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.HandshakeQueueFull }},
+	{"path.wg_control_queue_full", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.WGControlQueueFull }},
 	{"path.queue_expired", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.QueueExpired }},
 	{"path.malformed", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.Malformed }},
 	{"path.other_space", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.OtherSpace }},
