@@ -66,13 +66,13 @@
 // What the lanes can't reach is the outer TCP's own send buffer below the
 // writer (a reality link's unsent bytes): under a saturating upload at
 // 2–20 Mbit/s the lab measured 0.1–1.2 MB unsent, 0.4–0.8 s at the rate,
-// whatever the link queue. So the handshake lane and CoDel keep handshakes
-// on time and the round trip near the path's only where that buffer stays
-// small (TCP_NOTSENT_LOWAT, a separate change). With the kernel's
-// default buffers, at 2 Mbit/s they halve the median round trip under
-// load (0.73–0.79 s against 1.58–1.68 s, 3 runs each) and cut the inner
-// TCP's retransmits to a third, but handshakes still wait behind the
-// outer buffer; at 5 Mbit/s goodput was about 8% lower (one run per
+// whatever the link queue. So the WireGuard control lane and CoDel keep
+// handshakes on time and the round trip near the path's only where that
+// buffer stays small (TCP_NOTSENT_LOWAT, a separate change). With the
+// kernel's default buffers, at 2 Mbit/s they halve the median round trip
+// under load (0.73–0.79 s against 1.58–1.68 s, 3 runs each) and cut the
+// inner TCP's retransmits to a third, but handshakes still wait behind
+// the outer buffer; at 5 Mbit/s goodput was about 8% lower (one run per
 // cell).
 //
 // [Options.LegacyQueue] is the lab's baseline only: one tail-drop queue
