@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/prof1202"
 )
 
 // neighbor is an adjacent node and its open links: the one this node dials,
@@ -161,6 +162,11 @@ type link struct {
 
 	pmu    sync.Mutex
 	probes map[uint64]int64 // token → when sent
+
+	// prof1202 coalescing scratch, the writer's alone.
+	batchTail   *[]byte
+	batchFrames [][]byte
+	batchSeqs   []uint32
 
 	packetsIn, packetsOut, bytesIn, bytesOut, queueFull atomic.Uint64
 	readFailures, writeFailures                         atomic.Uint64
@@ -386,17 +392,101 @@ func (l *link) enqueue(q chan *[]byte, b *[]byte) bool {
 	return false
 }
 
+// batchWriter is a link that writes several packets at once (prof1202).
+type batchWriter interface{ WritePackets(ps [][]byte) error }
+
+// coalesceMax is the prof1202 knob "coalesce": bytes of queued packets
+// written in one go; 0 is off.
+var coalesceMax = prof1202.Int("coalesce", 0)
+
+// writeBatch writes b and whatever more is queued, up to coalesceMax
+// bytes, with one WritePackets; ok false when it couldn't (b untouched).
+func (l *link) writeBatch(bw batchWriter, b *[]byte) (ok bool, n, size int, err error) {
+	if (*b)[0] != kindPacket {
+		return false, 0, 0, nil
+	}
+	bufs := []*[]byte{b}
+	total := len(*b)
+drain:
+	for total < coalesceMax {
+		select {
+		case nb := <-l.queue:
+			if (*nb)[0] != kindPacket {
+				// Rare (V1 frames): write it on its own afterwards.
+				l.batchTail = nb
+				break drain
+			}
+			bufs = append(bufs, nb)
+			total += len(*nb)
+		default:
+			break drain
+		}
+	}
+	l.lmu.Lock()
+	if !l.lv.acks {
+		l.lmu.Unlock()
+		for _, x := range bufs {
+			if _, e := l.writePacket(*x); e != nil {
+				err = e
+			}
+			putBuf(x)
+		}
+		return true, len(bufs), total, err
+	}
+	fs := l.batchFrames[:0]
+	seqs := l.batchSeqs[:0]
+	for _, x := range bufs {
+		fs = append(fs, *x)
+		seqs = append(seqs, l.stampLocked(*x, headerSizeV1))
+	}
+	l.lmu.Unlock()
+	w := l.node.now()
+	err = bw.WritePackets(fs)
+	for i, f := range fs {
+		l.written(seqs[i], w, len(f)-HeaderSize != keepaliveSize, err)
+	}
+	for _, x := range bufs {
+		putBuf(x)
+	}
+	l.batchFrames, l.batchSeqs = fs[:0], seqs[:0]
+	return true, len(bufs), total, err
+}
+
 func (l *link) writeLoop() {
+	bw, _ := l.tl.(batchWriter)
+	if coalesceMax <= 0 {
+		bw = nil
+	}
 	for {
 		var b *[]byte
-		select {
-		case b = <-l.control:
-		default:
+		if l.batchTail != nil {
+			b, l.batchTail = l.batchTail, nil
+		} else {
 			select {
-			case <-l.done:
-				return
 			case b = <-l.control:
-			case b = <-l.queue:
+			default:
+				select {
+				case <-l.done:
+					return
+				case b = <-l.control:
+				case b = <-l.queue:
+				}
+			}
+		}
+		if bw != nil {
+			if ok, n, size, err := l.writeBatch(bw, b); ok {
+				switch {
+				case err == nil:
+					l.packetsOut.Add(uint64(n))
+					l.bytesOut.Add(uint64(size))
+				case errors.Is(err, net.ErrClosed):
+					l.close("the transport closed it", err)
+					return
+				default:
+					l.node.counters.writeFailed.Add(1)
+					l.failed("write", &l.writeFailures, err)
+				}
+				continue
 			}
 		}
 		f := *b

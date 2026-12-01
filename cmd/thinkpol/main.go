@@ -16,10 +16,15 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/prof1202"
 )
 
 func main() {
 	args := os.Args[1:]
+	if len(args) > 0 && (args[0] == "up" || args[0] == "worker") {
+		prof1202.Watch(args[0])
+	}
 	e := env{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}
 	// A service command runs under app.RunWith, which owns SIGINT/SIGTERM:
 	// a second handler would swallow the signal that force-quits a hung

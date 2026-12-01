@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 )
@@ -91,6 +92,7 @@ type composeService struct {
 	CapAdd      []string            `json:"cap_add"`
 	MemLimit    string              `json:"mem_limit,omitempty"`
 	PidsLimit   int                 `json:"pids_limit,omitempty"`
+	Cpus        string              `json:"cpus,omitempty"`
 	SecurityOpt []string            `json:"security_opt"`
 	DNS         []string            `json:"dns"`
 	Devices     []string            `json:"devices"`
@@ -226,6 +228,8 @@ func confine(svc *composeService) {
 	svc.ReadOnly, svc.Tmpfs = true, slices.Clone(ConfinedTmpfs)
 	svc.Sysctls = maps.Clone(ConfinedSysctls)
 	svc.MemLimit, svc.PidsLimit = ConfinedMemory, ConfinedPids
+	// prof1202 research: the run line's --cpus.
+	svc.Cpus = os.Getenv("THINKPOL_LAB_CONFINED_CPUS")
 }
 
 // sealWait is the $0 of a node's command while it waits for the seal,

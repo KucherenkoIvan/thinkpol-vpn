@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/prof1202"
 )
 
 // Range is a span of durations a node draws from: Min up to Max.
@@ -134,6 +135,9 @@ func (o Options) withDefaults() (Options, error) {
 	}
 	if o.QueueLen <= 0 {
 		o.QueueLen = 256
+	}
+	if q := prof1202.Int("queuelen", 0); q > 0 {
+		o.QueueLen = q
 	}
 	if o.Selector == nil {
 		o.Selector = Failover{HoldDown: 20 * time.Second}

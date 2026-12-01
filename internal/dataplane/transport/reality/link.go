@@ -122,6 +122,39 @@ func (l *link) WritePacket(p []byte) error {
 	return nil
 }
 
+// WritePackets writes ps in one tls.Write (prof1202 research): a unit per
+// packet, as WritePacket would, back to back.
+func (l *link) WritePackets(ps [][]byte) error {
+	for _, p := range ps {
+		if err := transport.CheckPacketSize(p); err != nil {
+			return err
+		}
+	}
+	l.wmu.Lock()
+	defer l.wmu.Unlock()
+	if l.isClosed() {
+		return l.closedErr()
+	}
+	pad := l.shaping.Load().Padding
+	l.wbuf = l.wbuf[:0]
+	sum := 0
+	for _, p := range ps {
+		l.wbuf = appendUnit(l.wbuf, p, pad)
+		sum += len(p)
+	}
+	if _, err := l.tls.Write(l.wbuf); err != nil {
+		if !l.isClosed() {
+			l.close(err)
+		}
+		return l.closedErr()
+	}
+	if l.meter != nil {
+		records := (len(l.wbuf) + maxPlaintext - 1) / maxPlaintext
+		l.meter.Sent(len(ps), sum, len(l.wbuf)-sum-frameHeader*len(ps), len(l.wbuf)+records*recordOverhead)
+	}
+	return nil
+}
+
 func (l *link) Close() error {
 	l.close(nil)
 	return nil
