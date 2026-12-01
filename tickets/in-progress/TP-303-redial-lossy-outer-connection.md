@@ -28,10 +28,10 @@ A `reality` link whose outer TCP connection keeps losing packets moves to a fres
 - `udp` links: no outer TCP connection to read.
 
 ## Acceptance
-- [ ] a lab test where one outer connection gets per-flow loss (netem/tc on that 5-tuple only), and the link moves to a clean connection within a time stated in the design
-- [ ] no flapping under uniform loss: with the same loss on every flow, the link redials at most the cap's number of times and then stays
-- [ ] counters for redials (tried, moved, kept) and one log line per redial with the two connections' resent shares
-- [ ] the design written, with the threshold, window, backoff and cap and their reasons
+- [x] a lab test where one outer connection gets per-flow loss (netem/tc on that 5-tuple only), and the link moves to a clean connection within a time stated in the design
+- [x] no flapping under uniform loss: with the same loss on every flow, the link redials at most the cap's number of times and then stays
+- [x] counters for redials (tried, moved, kept) and one log line per redial with the two connections' resent shares
+- [x] the design written, with the threshold, window, backoff and cap and their reasons
 
 ## Context
 Measured on 2026-12-01 on a real mesh, a device on a home network and a relay on a remote VPS. On one network path to the relay, some outer connections lost 5–10% of their packets for their whole life (cwnd 9–17, 12–15 RTOs, 5–6% of bytes resent, about 1 Mbit/s), while a fresh connection minutes later was clean (cwnd 48 → 200, 4 KB resent in 9 MB, 16–34 Mbit/s). Plain TCP and ICMP to the same host showed the same per-connection fate, so the loss belongs to the path, per 5-tuple, not to thinkpol. One bad connection stayed bad for 1 h 22 min.
@@ -39,6 +39,11 @@ Measured on 2026-12-01 on a real mesh, a device on a home network and a relay on
 ## Notes
 - Depends on make-before-break link replacement: TP-300 built it for a link's return to its preferred endpoint (internal/dataplane/path/prefer.go).
 - Built after a sweep confirms the pattern (per-5-tuple loss that a fresh connection escapes).
+- Built (2026-12-02): internal/dataplane/path/redial.go (the rule), prefer.go hold (runs it in the dial loop beside prefer), transport/resends*.go (TCP_INFO on Linux, TCP_CONNECTION_INFO on macOS, none elsewhere), reality's dialer (2 s per TCP connect attempt, then a fresh socket) and listener (a credential keeps its two newest links; a third supersedes the oldest), memory's stream network likewise. Design: docs/design/path-liveness.md "Loss"; RR73; path's doc "Loss".
+- Rule: 512 KiB windows sampled every 2 s while the link sends; two in a row resending 2 % or more → dial a fresh connection to the same endpoint, prove it 3 s, move the traffic to it make before break, judge its first window within 30 s; it stays if under 2 % and at most half the old share (or too little traffic to judge, or the old one closed), else the old one takes the traffic back. Waits 2 min after a try, doubled per no-better try in a row, 1 h after three; ±25 %; at most 4 tries an hour.
+- The dial path before this: one connect under the whole 6 s DialTimeout, so a blackholed SYN cost the full 6 s (the kernel's retries reuse the 5-tuple), then the dial loop's backoff.
+- `udp` links aren't judged: nothing is retransmitted under them, liveness covers them. Windows isn't read (SIO_TCP_INFO not wired). Only the dialer judges: loss that only the server's sending sees isn't (RR73).
+- Lab (heads 0740376e and a0fe3327, one run each): per-connection 6 % netem loss moved in 13.1 s and 13.2 s (two runs; bound 40 s), second connection 6.2 s after the loss, longest ping gap across the move 26 ms and 226 ms (bound 1 s), 1 try, moved. Uniform 6 % loss: 3 tries in 50.2 s and 52.1 s, all kept, none in the next 60 s, link up throughout, judged at 5.1–6.6 %. TP-302 send-queue lab at 1/2/5 Mbit/s (head 39839190): a saturating upload alone resent 1.62 % / 0.60–1.66 % / 0 %, no try.
 
 ## Log
 - 2026-12-01 created in backlog (owner: measurement follow-up)
