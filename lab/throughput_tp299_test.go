@@ -27,6 +27,13 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Camouflage))
 	router, server, devA, devB := l.Node(lab.Router), l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB)
 
+	if os.Getenv("THINKPOL_LAB_TP299_NOWSCALE") != "" {
+		// A hop without window scaling: the router strips the option
+		// from every SYN it forwards, so both ends advertise at most
+		// 64 KiB.
+		router.WriteFile(t, "/tmp/tp299-nowscale.nft", []byte("table inet tp299 {\n\tchain fwd {\n\t\ttype filter hook forward priority -300; policy accept;\n\t\ttcp flags syn reset tcp option window\n\t}\n}\n"))
+		router.MustExec(t, "nft", "-f", "/tmp/tp299-nowscale.nft")
+	}
 	camouflage := lab.StartCamouflage(t, l)
 	space := newM0SpaceOn(t, router, server, lab.NetRelay)
 	space.spec = "/src/lab/maps/reality.yaml"
@@ -165,9 +172,10 @@ func tcpRun(t *testing.T, from, to *lab.Node, addr netip.Addr, streams int, samp
 	ssc := make(chan string, 1)
 	if sample {
 		go func() {
-			time.Sleep(5 * time.Second)
+			time.Sleep(3 * time.Second)
+			loaded := pingAvg(t, from, addr)
 			res, _ := execResult(from, 10*time.Second, "ss", "-tinm", "( sport = :443 or dport = :443 )")
-			ssc <- res.Stdout
+			ssc <- "overlay ping under load: " + loaded + "\n" + res.Stdout
 		}()
 	}
 	snd, err := execResult(from, 90*time.Second, "labperf", "send", "-proto", "tcp", "-addr", addr.String()+":9201", "-P", p, "-t", "10s")
