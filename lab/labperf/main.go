@@ -20,7 +20,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		log.Fatal("usage: labperf recv|send [flags]")
+		log.Fatal("usage: labperf recv|send|offload [flags]")
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
 	proto := fs.String("proto", "tcp", "tcp or udp")
@@ -30,7 +30,15 @@ func main() {
 	rate := fs.Float64("rate", 5e6, "send udp: offered rate, bit/s")
 	size := fs.Int("size", 1000, "send udp: datagram payload size")
 	idle := fs.Duration("idle", 3*time.Second, "recv udp: quiet that ends the run")
+	dev := fs.String("dev", "", "offload: the interface")
+	set := fs.String("set", "", "offload: on or off (tso, gso, gro and sg); empty prints them")
 	_ = fs.Parse(os.Args[2:])
+	if os.Args[1] == "offload" {
+		if err := offload(*dev, *set); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	var err error
 	switch os.Args[1] + "/" + *proto {
 	case "recv/tcp":

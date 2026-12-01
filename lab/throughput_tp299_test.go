@@ -67,8 +67,6 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 	ping(t, devB, a4)
 
 	ifaces := []string{router.Interface(lab.NetDevices), router.Interface(lab.NetRelay), router.Interface(lab.NetWorld)}
-	world := l.Node(lab.Camouflage)
-	worldAddr := world.IPv4(lab.NetWorld)
 	relayUnderlay := server.IPv4(lab.NetRelay)
 	_, relayReachable := execResult(devA, 5*time.Second, "ping", "-c", "1", "-W", "2", s4.String())
 
@@ -88,31 +86,45 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 			rows = append(rows, row{d, loss})
 		}
 	}
+	modes := []string{"on", "off"}
+	if s := os.Getenv("THINKPOL_LAB_TP299_MODES"); s != "" {
+		modes = strings.Split(s, ",")
+	}
+	t.Logf("TP299 tun offloads as created: device-a %s, device-b %s", offloads(t, devA, ""), offloads(t, devB, ""))
 	var table []string
 	for _, r := range rows {
 		netem(t, router, ifaces, r.rtt/2, r.loss)
-		label := fmt.Sprintf("rtt=%v loss=%s", r.rtt, r.loss)
-		linkRTT := pingAvg(t, devA, relayUnderlay)
-		overlayRTT := pingAvg(t, devA, b4)
-		cells := []string{label, "link_ping=" + linkRTT, "overlay_ping=" + overlayRTT}
-		for _, rate := range []string{"5e6", "20e6", "50e6"} {
-			cells = append(cells, "udp"+rate+"="+udpRun(t, devA, devB, b4, rate))
+		for _, mode := range modes {
+			// The devices' TUNs: "on" leaves them as created (and puts
+			// them back), "off" is ethtool -K tso off gso off gro off sg off.
+			if mode == "on" || mode == "off" {
+				offloads(t, devA, mode)
+				offloads(t, devB, mode)
+			}
+			label := fmt.Sprintf("rtt=%v loss=%s tun=%s", r.rtt, r.loss, mode)
+			cells := []string{label, "link_ping=" + pingAvg(t, devA, relayUnderlay), "overlay_ping=" + pingAvg(t, devA, b4)}
+			measure := func(name string, f func() string) {
+				before := cpuTicks(devA)
+				start := time.Now()
+				res := f()
+				cpu := float64(cpuTicks(devA)-before) / 100 / time.Since(start).Seconds()
+				cells = append(cells, fmt.Sprintf("%s=%s cpu_a=%.0f%%", name, res, 100*cpu))
+			}
+			measure("tcp1_ab", func() string { return tcpRun(t, devA, devB, b4, 1, false) })
+			measure("tcp1_ba", func() string { return tcpRun(t, devB, devA, a4, 1, false) })
+			measure("udp20e6_ab", func() string { return udpRun(t, devA, devB, b4, "20e6") })
+			measure("udp20e6_ba", func() string { return udpRun(t, devB, devA, a4, "20e6") })
+			if relayReachable == nil {
+				measure("tcp1_a_to_relay", func() string { return tcpRun(t, devA, server, s4, 1, false) })
+				measure("tcp1_relay_to_a", func() string { return tcpRun(t, server, devA, a4, 1, false) })
+			} else {
+				cells = append(cells, "relay=unreachable")
+			}
+			cells = append(cells, "devA_rss_peak="+peakRSS(devA), "devA_counters="+counters(devA), "devB_counters="+counters(devB), "server_counters="+counters(server))
+			line := strings.Join(cells, " | ")
+			t.Logf("TP299 %s", line)
+			table = append(table, line)
 		}
-		cells = append(cells, "tcp1="+tcpRun(t, devA, devB, b4, 1, true))
-		cells = append(cells, "tcp4="+tcpRun(t, devA, devB, b4, 4, false))
-		cells = append(cells, "tcp1_ba="+tcpRun(t, devB, devA, a4, 1, false))
-		if relayReachable == nil {
-			cells = append(cells, "tcp1_a_to_relay="+tcpRun(t, devA, server, s4, 1, false), "tcp1_relay_to_a="+tcpRun(t, server, devA, a4, 1, false), "udp20e6_a_to_relay="+udpRun(t, devA, server, s4, "20e6"))
-		} else {
-			cells = append(cells, "relay=unreachable")
-		}
-		// The same path without thinkpol: device-a and the camouflage node,
-		// across the router with the same netem, plain TCP.
-		cells = append(cells, "plain_a_to_world="+tcpRun(t, devA, world, worldAddr, 1, false), "plain_world_to_a="+tcpRun(t, world, devA, devA.IPv4(lab.NetDevices), 1, false))
-		cells = append(cells, "devA_counters="+counters(devA), "server_counters="+counters(server))
-		line := strings.Join(cells, " | ")
-		t.Logf("TP299 %s", line)
-		table = append(table, line)
 	}
 	netem(t, router, ifaces, 0, "")
 	t.Logf("TP299 table:\n%s", strings.Join(table, "\n"))
@@ -210,7 +222,44 @@ func tcpRun(t *testing.T, from, to *lab.Node, addr netip.Addr, streams int, samp
 	return out
 }
 
-var counterRe = regexp.MustCompile(`"[a-z_.]*(queue_full|dropped|too_large)[a-z_.]*":\s*[0-9]+`)
+var counterRe = regexp.MustCompile(`"(router|path)\.(queue_full|too_large|read_errors|write_failed|malformed|no_route)":\s*"?[0-9]+"?`)
+
+// offloads sets a device's TUN offloads on or off (empty: leaves them) and
+// returns them as labperf offload prints them.
+func offloads(t *testing.T, n *lab.Node, set string) string {
+	t.Helper()
+	args := []string{"labperf", "offload", "-dev", "thinkpol0"}
+	if set != "" {
+		args = append(args, "-set", set)
+	}
+	return result(n.MustExec(t, args...))
+}
+
+// cpuTicks is the CPU time, in clock ticks, of every thinkpol process on n.
+func cpuTicks(n *lab.Node) int64 {
+	res, _ := execResult(n, 10*time.Second, "sh", "-c", "for p in $(pidof thinkpol); do cat /proc/$p/stat; done")
+	var total int64
+	for _, line := range strings.Split(strings.TrimSpace(res.Stdout), "\n") {
+		// Fields after the command's closing parenthesis: utime and
+		// stime are the 12th and 13th.
+		_, rest, ok := strings.Cut(line, ") ")
+		f := strings.Fields(rest)
+		if !ok || len(f) < 13 {
+			continue
+		}
+		var u, s int64
+		fmt.Sscan(f[11], &u)
+		fmt.Sscan(f[12], &s)
+		total += u + s
+	}
+	return total
+}
+
+// peakRSS is the VmHWM of every thinkpol process on n.
+func peakRSS(n *lab.Node) string {
+	res, _ := execResult(n, 10*time.Second, "sh", "-c", "for p in $(pidof thinkpol); do grep VmHWM /proc/$p/status; done")
+	return strings.Join(strings.Fields(res.Stdout), " ")
+}
 
 func counters(n *lab.Node) string {
 	res, _ := execResult(n, 10*time.Second, "thinkpol", "status", "-json")
