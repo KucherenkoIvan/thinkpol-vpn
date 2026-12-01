@@ -305,10 +305,10 @@ func TestCoDelKeepsTheLastPacket(t *testing.T) {
 	}
 }
 
-// With THINKPOL_LAB_PATH_QUEUE=taildrop the link queue is as it was
+// With THINKPOL_PATH_TAILDROP=n the link queue is as it was
 // before: one queue for every packet frame, dropping only when full.
 func TestLabTailDropQueue(t *testing.T) {
-	t.Setenv(labQueueVariable, "taildrop3")
+	t.Setenv(tailDropVariable, "3")
 	l, c := queueLink(t, func(o *Options) { o.QueueLen = 0 })
 	queueData(l, 0, 1)
 	l.send(wgFrame(wgInitiation, initiationSize, 2))

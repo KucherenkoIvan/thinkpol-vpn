@@ -24,7 +24,7 @@ const (
 // holds seconds of packets, while CoDel keeps the standing wait near its
 // target at any rate. Only the link's writer uses it.
 type aqm struct {
-	off                  bool // tail drop only (THINKPOL_LAB_PATH_QUEUE)
+	off                  bool // tail drop only (tailDropVariable)
 	firstAbove, dropNext int64
 	count, lastCount     uint32
 	dropping             bool

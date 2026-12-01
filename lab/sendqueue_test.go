@@ -56,8 +56,9 @@ const sendQueueWmem = "65536"
 //
 // THINKPOL_LAB_TP302_SWEEP=1 measures instead: every cell of
 // THINKPOL_LAB_TP302_RATES (Mbit/s, default 2,5,20,100) and
-// THINKPOL_LAB_TP302_POLICIES (THINKPOL_LAB_PATH_QUEUE values, "default"
-// for none; default taildrop,taildrop64,default), the outer TCP's send
+// THINKPOL_LAB_TP302_POLICIES ("taildrop" for the queue as before, of
+// 256 packets, "taildrop<n>" of n, "default" for this one; default
+// taildrop,taildrop64,default), the outer TCP's send
 // buffer capped at THINKPOL_LAB_TP302_WMEM bytes if set, the table to the
 // log, nothing judged.
 func TestSendQueueUnderSaturation(t *testing.T) {
@@ -107,7 +108,11 @@ func TestSendQueueUnderSaturation(t *testing.T) {
 		shapeLink(t, router, ifaces, rate, sendQueueRTT)
 		var env []string
 		if policy != "" && policy != "default" {
-			env = []string{"THINKPOL_LAB_PATH_QUEUE=" + policy}
+			n := strings.TrimPrefix(policy, "taildrop")
+			if n == "" {
+				n = "256"
+			}
+			env = []string{"THINKPOL_PATH_TAILDROP=" + n}
 		}
 		up := dev.Start(t, upCommand(dev, env)...)
 		defer func() { _ = up.Stop() }()

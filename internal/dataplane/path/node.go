@@ -13,7 +13,6 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -97,24 +96,20 @@ type Options struct {
 	afterFunc func(time.Duration, func()) timer
 
 	// tailDrop: the link queue as it was before TP-302, one queue for
-	// every packet frame that only drops when full (labQueue).
+	// every packet frame that only drops when full (tailDropVariable).
 	tailDrop bool
 }
 
-// labQueueVariable names the lab's way to run a node with the link queue
-// as it was before TP-302: "taildrop", or "taildrop<n>" with n packets.
-// The lab compares the two under load (lab/sendqueue_test.go).
-const labQueueVariable = "THINKPOL_LAB_PATH_QUEUE"
+// tailDropVariable, set to a number of packets, runs a node's link queue
+// as it was before TP-302: one queue of that many packets for every
+// packet frame, dropping only when full; no handshake lane, no CoDel. The
+// lab compares the two under load (lab/sendqueue_test.go).
+const tailDropVariable = "THINKPOL_PATH_TAILDROP"
 
-// labQueue applies v, labQueueVariable's value.
-func (o *Options) labQueue(v string) {
-	n, ok := strings.CutPrefix(v, "taildrop")
-	if !ok {
-		return
-	}
-	o.tailDrop = true
-	if q, err := strconv.Atoi(n); err == nil && q > 0 {
-		o.QueueLen = q
+// tailDropFrom applies v, tailDropVariable's value.
+func (o *Options) tailDropFrom(v string) {
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		o.tailDrop, o.QueueLen = true, n
 	}
 }
 
@@ -157,7 +152,7 @@ func (o Options) withDefaults() (Options, error) {
 	if o.HopLimit == 0 {
 		o.HopLimit = DefaultHopLimit
 	}
-	o.labQueue(os.Getenv(labQueueVariable))
+	o.tailDropFrom(os.Getenv(tailDropVariable))
 	if o.QueueLen <= 0 {
 		o.QueueLen = 256
 	}
