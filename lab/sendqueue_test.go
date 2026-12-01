@@ -38,11 +38,17 @@ const sendQueueHandshakeLate = 300 * time.Millisecond
 // sendQueueWmem caps device-a's TCP send buffers in the capped cell.
 const sendQueueWmem = "65536"
 
-// sendQueueDefaultRTT bounds the overlay's median round trip under the
-// same upload with the kernel's default buffers, where the outer TCP's
-// unsent bytes (100–150 KB at 2 Mbit/s) add their own 0.4–0.6 s whatever
-// the link queue. Measured (TP-302's Notes, 3 runs each): TODO.
-const sendQueueDefaultRTT = time.Second
+// sendQueueDefaultRTT and sendQueueDefaultRetrans bound the overlay's
+// median round trip and the inner TCP's retransmits under the same upload
+// with the kernel's default buffers, where the outer TCP's unsent bytes
+// (100–150 KB at 2 Mbit/s) add their own 0.4–0.6 s whatever the link
+// queue. Measured (TP-302's Notes, 3 runs each): 734–794 ms and 182–194
+// with CoDel, 1.58–1.68 s and 609–636 with the legacy queue of 256
+// packets; the bounds sit about halfway.
+const (
+	sendQueueDefaultRTT     = 1200 * time.Millisecond
+	sendQueueDefaultRetrans = 400
+)
 
 // TestSendQueueBelowCappedOuterBuffer (TP-302) checks the link queue on
 // its own: device-a uploads over its one reality link to server-1 as fast
@@ -76,10 +82,12 @@ func TestSendQueueBelowCappedOuterBuffer(t *testing.T) {
 
 // TestSendQueueUnderSaturation (TP-302) is the same upload with what the
 // product runs: the kernel's default buffers. The pings' median round
-// trip must stay under sendQueueDefaultRTT, which the legacy queue of 256
-// packets fails (THINKPOL_LAB_TP302_POLICY=taildrop). Handshakes are only
-// logged: here they wait behind the outer TCP's unsent bytes, longer than
-// WireGuard's retry at the lab's timer scale, under any link queue.
+// trip must stay under sendQueueDefaultRTT and the inner TCP's
+// retransmits under sendQueueDefaultRetrans, both of which the legacy
+// queue of 256 packets fails (THINKPOL_LAB_TP302_POLICY=taildrop).
+// Handshakes are only logged: here they wait behind the outer TCP's
+// unsent bytes, longer than WireGuard's retry at the lab's timer scale,
+// under any link queue.
 func TestSendQueueUnderSaturation(t *testing.T) {
 	t.Parallel()
 	cell := startSendQueueLab(t, "")
@@ -87,6 +95,9 @@ func TestSendQueueUnderSaturation(t *testing.T) {
 	t.Logf("TP302 %s", c)
 	if c.pingMedian <= 0 || c.pingMedian > sendQueueDefaultRTT {
 		t.Errorf("median overlay round trip under load %v, want at most %v", c.pingMedian, sendQueueDefaultRTT)
+	}
+	if c.goodput <= 0 || c.retransmits > sendQueueDefaultRetrans {
+		t.Errorf("inner TCP: %d retransmits at %.2f Mbit/s, want at most %d (and a measured upload)", c.retransmits, c.goodput, sendQueueDefaultRetrans)
 	}
 }
 

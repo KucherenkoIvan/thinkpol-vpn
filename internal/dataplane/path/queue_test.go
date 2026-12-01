@@ -199,6 +199,29 @@ func TestWGControlFloodStarvesNeither(t *testing.T) {
 	}
 }
 
+// Each lane's drops are the link's own on its status, beside the node's
+// totals.
+func TestLinkStatusCountsItsDrops(t *testing.T) {
+	l, c := queueLink(t, func(o *Options) { o.QueueLen = 3 })
+	l.nb.links = []*link{l}
+	queueData(l, 0, 1, 2, 3) // 3 dropped: the queue is full
+	for i := range wgControlLane + 1 {
+		l.send(wgFrame(wgInitiation, initiationSize, byte(i)))
+	}
+	for len(l.wgControl) > 0 {
+		putBuf((<-l.wgControl).b)
+	}
+	c.add(time.Second)
+	runCodel(t, l, c, []codelStep{
+		{nil, 0, 0, 0}, // over the target: the interval starts
+		{nil, 200 * time.Millisecond, 2, 1},
+	})
+	got := l.nb.status(l.node.now())
+	if len(got) != 1 || got[0].QueueFull != 1 || got[0].WGControlQueueFull != 1 || got[0].QueueExpired != 1 {
+		t.Fatalf("link status %+v, want QueueFull, WGControlQueueFull and QueueExpired 1 each", got)
+	}
+}
+
 // codelStep is one frame the writer takes: queue's packets are queued,
 // then the clock moves by d; the writer must write the packet tagged tag,
 // with dropped packets dropped by CoDel so far.
