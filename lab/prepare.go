@@ -99,6 +99,9 @@ func buildTools(ctx context.Context, root string, t target, dir string) error {
 		// code leaves its binary, an input of the tests that stat it, as
 		// it was.
 		args := []string{"build", "-trimpath", "-buildvcs=false"}
+		if tool.name == "thinkpol" {
+			args = append(args, "-ldflags=-X main.version="+ThinkpolVersion)
+		}
 		if tool.scaled && modfile != "" {
 			args = append(args, "-modfile", modfile)
 		}
@@ -108,6 +111,11 @@ func buildTools(ctx context.Context, root string, t target, dir string) error {
 	}
 	return nil
 }
+
+// ThinkpolVersion is what the lab's thinkpol build says it is (`thinkpol
+// version`, the status's agent_version): a test makes another version of
+// it by replacing these bytes in a copy with as many others.
+const ThinkpolVersion = "lab-build-1"
 
 // target is the platform lab containers run on.
 type target struct {

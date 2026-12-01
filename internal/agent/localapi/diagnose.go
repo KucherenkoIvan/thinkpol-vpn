@@ -58,7 +58,7 @@ func diagnosticsProto(d agent.Diagnostics, now time.Time, version string) *local
 		LastRun:          &localapiv1.DiagLastRun{Unreadable: d.LastRun.Unreadable, Lines: traceLines(d.LastRun.Trace), Truncated: d.LastRun.Truncated},
 	}
 	if d.StatusUnreadable == "" {
-		out.Status = statusProto(d.Status)
+		out.Status = statusProto(d.Status, version)
 	}
 	return out
 }
