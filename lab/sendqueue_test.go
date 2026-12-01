@@ -166,8 +166,8 @@ type sendQueueCell struct {
 	pingMedian  time.Duration
 	pingP95     time.Duration
 	pingLoss    float64
-	notsent     int // bytes device-a's outer TCP held unsent, mid-upload
-	handshakes  int // completed during the upload
+	notsent     int           // bytes device-a's outer TCP held unsent, mid-upload
+	handshakes  int           // completed during the upload
 	hsExtra     time.Duration // the longest gap between handshakes, less rekeyAfter
 	counters    map[string]uint64
 }
