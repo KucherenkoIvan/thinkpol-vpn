@@ -26,13 +26,13 @@ A saturated link keeps WireGuard's handshakes moving and keeps the time a packet
 - The reality link's throughput ceiling: TP-299.
 
 ## Acceptance
-- [ ] handshake messages bypass the data queue through a capped lane with its own drop counter; probes still go first (unit test)
-- [ ] the keepalive decision is written in Notes, with the reason
-- [ ] packets that waited past the bound are dropped at dequeue and counted apart from tail drops (unit test); the status and API docs name the counters
-- [ ] the numbers table (master, smaller QueueLen alone, the change) is in Notes, and the chosen time bound is justified by it
-- [ ] a lab test asserts that handshakes complete under saturation and that the round trip under load stays under a stated bound
-- [ ] every new test is mutation-checked, the mutations listed in the Log
-- [ ] `make lint` and `make test` pass
+- [x] handshake messages bypass the data queue through a capped lane with its own drop counter; probes still go first (unit test)
+- [x] the keepalive decision is written in Notes, with the reason
+- [x] packets that waited past the bound are dropped at dequeue and counted apart from tail drops (unit test); the status and API docs name the counters (the counters are named in internal/dataplane/path/doc.go "Send queue" and path.Counters; the local API's counters map carries them, its proto comment lists examples only)
+- [x] the numbers table (master, smaller QueueLen alone, the change) is in Notes, and the chosen time bound is justified by it
+- [x] a lab test asserts that handshakes complete under saturation and that the round trip under load stays under a stated bound
+- [x] every new test is mutation-checked, the mutations listed in the Log
+- [x] `make lint` and `make test` pass
 
 ## Notes
 - Field evidence: about 49k `path.queue_full` drops on one congested link.
@@ -84,7 +84,7 @@ Fixed cap against CoDel with today's buffers (5d988f87 and 95eddadb, one run eac
 - `path.handshake_queue_full` stayed 0 in every cell: the lane never filled. Handshake drops on master aren't countable (they were plain `queue_full`).
 
 ### The lab test's assertion
-The default run (no sweep): 2 Mbit/s, the outer buffer capped at 64 KB (without the cap the handshakes fail at the lab's timer scale under any queue, above), 30 s; asserts at least 2 handshakes, each within 300 ms of falling due, and a median round trip under load of at most 400 ms. On 2f5e7c7d: this change 2 handshakes, late 173 ms, median 149 ms, pass (and 158 ms, 156 ms late on 97717af1); `THINKPOL_LAB_TP302_POLICY=taildrop` (the queue as before) late 4.1 s, median 702 ms, fails both (and 729 ms, 495 ms late on 97717af1).
+The default run (no sweep): 2 Mbit/s, the outer buffer capped at 64 KB (without the cap the handshakes fail at the lab's timer scale under any queue, above), 30 s; asserts at least 2 handshakes, each within 300 ms of falling due, and a median round trip under load of at most 400 ms. On 6c00804a (the head before review): this change 2 handshakes, late 177 ms, median 155 ms, pass; taildrop late 468 ms, median 745 ms, fails both. On 2f5e7c7d: this change 2 handshakes, late 173 ms, median 149 ms, pass (and 158 ms, 156 ms late on 97717af1); `THINKPOL_LAB_TP302_POLICY=taildrop` (the queue as before) late 4.1 s, median 702 ms, fails both (and 729 ms, 495 ms late on 97717af1).
 
 ### Follow-up, not filed
 - The outer TCP's unsent buffer is the larger part of the delay under load at 2–20 Mbit/s (0.4–0.8 s, up to 1.2 MB). TCP_NOTSENT_LOWAT, on hold, is the change that reaches it; the 64 KB send-buffer cells above preview its effect (median 135–150 ms with this change).
@@ -95,3 +95,7 @@ The default run (no sweep): 2 Mbit/s, the outer buffer capped at 64 KB (without 
 - 2026-12-01 built: handshake lane (initiation, response, cookie reply, keepalive) after probes and before packets, 4 in a row at most while packets wait; CoDel on the packet queue; counters path.handshake_queue_full and path.queue_expired; path.queue_full keeps its meaning for packets and probes; lab knob THINKPOL_LAB_PATH_QUEUE=taildrop[n]; iperf3 in the lab image; lab test TestSendQueueUnderSaturation with its sweep
 - 2026-12-01 lab sweeps (one run per cell): 95eddadb rates 2,5 and 20,100 with master, fifo64, cap150ms, codel; 5d988f87 rates 2,5,100 with master, cap100ms, cap150ms, codel; 66b9af7d rates 2,5 with the outer send buffer at 64 KB; 2f5e7c7d the final sweep (taildrop, taildrop64, default at 2,5,20,100) and the asserting cell, pass, and with taildrop, fail
 - 2026-12-01 mutations, unit (each applied, the tests run, then restored; all killed): no lane (3 lane tests fail); keepalives not in the lane (TestHandshakesGoAheadOfAFullQueue); no burst limit (…FullQueue, TestHandshakeFloodStarvesNeither); handshake lane before control (same two); lane drops counted as queue_full (TestHandshakeLaneIsCappedAndCountedApart); expired drops not counted (both CoDel drop tests); CoDel target 20 ms, interval halved, control law without the square root (TestCoDelDropsAStandingQueue); the last packet droppable (TestCoDelKeepsTheLastPacket); drops not ended under the target (TestCoDelStopsUnderTheTarget); the taildrop knob ignored by the lane, and by CoDel (TestLabTailDropQueue). Lab: the queue as before (THINKPOL_LAB_TP302_POLICY=taildrop) fails both assertions, twice (97717af1, 2f5e7c7d)
+- 2026-12-02 the tail-drop knob renamed THINKPOL_PATH_TAILDROP=<n> (was THINKPOL_LAB_PATH_QUEUE=taildrop[n], same code path): any THINKPOL_LAB in package code marks its tests as needing a node (make test's TestNodelessPackagesNeedNoNode failed on c83a59bb); its two mutations re-run, killed
+- 2026-12-02 checks on 6c00804a: Mac (cpu-slot) go test ./internal/dataplane/path/... ./internal/agent/localapi/... 0, GOOS=linux go vet ./... 0, make lint 0; lab runner make test 0; lab-gotest TestSendQueueUnderSaturation pass (62 s), and with THINKPOL_LAB_TP302_POLICY=taildrop fails both assertions (exit 2, as intended)
+- 2026-12-02 not verified: real WireGuard timers (the lab runs them ÷10, where the outer TCP's unsent buffer alone blocks handshakes at 2–5 Mbit/s); a real device; the udp transport (reality only)
+- 2026-12-02 in-progress → review
