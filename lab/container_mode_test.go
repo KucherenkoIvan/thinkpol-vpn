@@ -101,13 +101,20 @@ func TestExitInAPlainContainer(t *testing.T) {
 	waitStatus(t, s2, mapApplied(version))
 	waitStatus(t, devA, mapApplied(version))
 
-	t.Cleanup(func() {
-		if t.Failed() {
-			logNetState(t, s2)
-		}
-	})
-	web := inet.Capture(t, "tcp port 80")
 	url := "http://" + inet4.String() + "/"
+	web := inet.Capture(t, "tcp port 80")
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		logNetState(t, s2)
+		for _, p := range web.Stop() {
+			t.Logf("the internet saw %s -> %s:%d (outgoing %v)", p.Src, p.Dst, p.DstPort, p.Outgoing)
+		}
+		res, err := execResult(s2, execTimeout, "curl", "-sS", "--max-time", "3", url)
+		t.Logf("server-2's own curl: %v %s%s", err, res.Stdout, res.Stderr)
+		logNetState(t, inet)
+	})
 	lab.Eventually(t, 60*time.Second, func() error {
 		connected, out, err := curlFrom(devA, 3*time.Second, url)
 		if err != nil || !connected || strings.TrimSpace(out) != "egress-ok" {
