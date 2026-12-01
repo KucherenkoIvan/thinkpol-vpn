@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-300]
 refs: [docs/design/path-liveness.md#busy-links, docs/design/transports.md#transports, docs/design/overlay.md#data-plane-every-node-one-binary]
-owner: ""
-branch: ""
+owner: "agent-transport"
+branch: "tp-303-redial-lossy"
 ---
 
 ## Goal
@@ -43,3 +43,4 @@ Measured on 2026-12-01 on a real mesh, a device on a home network and a relay on
 ## Log
 - 2026-12-01 created in backlog (owner: measurement follow-up)
 - 2026-12-02 depends_on: [TP-300], whose return to the preferred endpoint brought make-before-break link replacement; Notes updated
+- 2026-12-02 backlog → in-progress — owner: agent-transport, branch: tp-303-redial-lossy
