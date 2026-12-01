@@ -50,6 +50,26 @@ Measured on 2026-12-01: a Linux device on a home network, linked to a relay on a
 - Return to the preferred endpoint (internal/dataplane/path/link.go `hold`, `prefer`): while a dialed link is up on a fallback endpoint, earlier endpoints of other transports are dialed in the background, a round every 2 s doubling to 60 s (`Options.PreferRetry`); the first whose link stays up 3 s (`Options.PreferProof`) becomes the neighbor's active link, and the fallback closes 1 s later with a close notice (make before break). Endpoints of the link's own transport are not raced: a listener keeps one link per credential (udp follows the newest sender, reality supersedes), so the two links would fight over one far end.
 - The failover hold-down (path.Failover, 20 s) is between hops, not endpoints, and is unchanged.
 
+## Review findings
+Round 1 reviews (correctness, cross-family, design, style) at 966930b1; one blocker, all accepted.
+
+- [ ] B1 Make before break never loses the working link: if the successor closes during the retire window, the retire is cancelled, the fallback becomes active again and is held; if the fallback dies while a preferred candidate is up in its test window, the candidate is promoted instead of closed. Tests for both windows.
+- [ ] S1 Only links that carry traffic count for the overlay MTU (the active link, or one past its proof); a candidate under test never lowers it. Test: a udp-first map with udp dying every round leaves the MTU alone.
+- [ ] S2 Real make before break when the dialer follows: the handover is pinned so data moves to the new link before the old one closes; a test asserts that data, not just the gap, moved before the retire, and names the assertion that catches break before make.
+- [ ] S3 Background dials wait a random jitter each time; a RESIDUAL-RISKS row for a device that keeps retrying a preferred endpoint a censor blocked; path-liveness.md mentions it.
+- [ ] S4 An endpoint whose promoted link died soon after the move is penalized (backoff), so a censor that passes probes but kills bulk can't make the link oscillate.
+- [ ] S5 link_mtu is defined in the terms the operator means and documented; values that leave the overlay below MinOverlayMTU are rejected at spec and config time; reference.yaml's example fixed; node.json link_mtu caps only this node while the spec value binds both ends; configuration.md's default corrected; RR70 wording.
+- [ ] S6 Acceptance "no silent blackhole" reworded: a packet the transport refuses is reported; drops on the path stay silent until path MTU discovery (RR70).
+- [ ] S7 Only the link follower raises the MTU (with its hold); a map Apply takes min(new, current) and nudges the follower.
+- [ ] S8 An MTU re-apply is not a map apply: its own trace step, LastApply and the last error untouched; the last section is recorded only once it applied; a failed re-apply is retried with backoff.
+- [ ] S9 The "overlay MTU space-wide" note stays in internal/dataplane/doc.go, and an RR row says what mixed per-device MTUs lose (relayed non-TCP packets above the smaller MTU; chains with udp between servers).
+- [ ] S10 Lab time: the stall gets a short timeout and the raise hold is settable for the lab; the new tests don't push the default stream further over budget.
+- [ ] S11 Structure: a pure LinkBudgets method for the up links' MTU; budgetAndDropTooSmall; AcceptedInbound returns (InboundConfig, LinkBudgets) and the engine calls it; OverlayMTU test-only; a link's map MTU stored once in dataplane (PathConfig.LinkMTU); neighbor.promote; the prefer code in path/prefer.go; the re-apply error logged as a warning; applyTraced → applyLocked.
+- [ ] N1 preferred() indexes; plain selects in tryPreferred; hold's explicit result; a min expression in devmap/plan.go.
+- [ ] N2 Stale test comment, sleeps → eventually, unused parameter.
+- [ ] N3 A constraining link_mtu reaches an old reader only as an ignored field: noted.
+- [ ] N4 An endpoint move resets UpFor (Failover's hold-down restarts): noted or fixed; the test comment that claimed checks it didn't do fixed.
+
 ## Log
 - 2026-12-01 created in backlog
 - 2026-12-01 backlog → in-progress — owner: agent-transport, branch: tp-300-udp-mtu
@@ -62,3 +82,4 @@ Measured on 2026-12-01: a Linux device on a home network, linked to a relay on a
 - 2026-12-01 out of scope: path TestAReattachedFarEndIsAckedAfresh flakes on master too (6 of 200 runs); TP-302 changes the same link write loop
 - 2026-12-01 deferred: path MTU discovery (full-size probes, or DF on udp sockets with the kernel's learned path MTU lowering a link's budget), RR70
 - 2026-12-01 in-progress → review
+- 2026-12-02 review → in-progress, owner: agent-transport (fix round 1: Review findings B1, S1–S11, N1–N4)
