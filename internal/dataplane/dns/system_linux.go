@@ -25,10 +25,16 @@ const (
 // systemd-resolved runs, the TUN becomes its link for every name (over
 // D-Bus); unless /etc/resolv.conf sends everything to resolved's stub, it
 // is rewritten too, and watched, and rewritten again if another program
-// replaces it.
+// replaces it. A Supplemental configuration is resolved's alone: the
+// TUN's routing-only domains (none of resolved's default route), and
+// resolv.conf left as it is; without resolved there is nothing to set,
+// and it says so in c.Log.
 func SetSystem(c SystemConfig) (System, error) {
 	if len(c.Servers) == 0 {
 		return nil, errors.New("dns: no resolver address to point the system at")
+	}
+	if err := checkSupplemental(c); err != nil {
+		return nil, err
 	}
 	var parts systems
 	stub := usesResolvedStub()
@@ -38,6 +44,12 @@ func SetSystem(c SystemConfig) (System, error) {
 			return nil, err
 		}
 		parts = append(parts, r)
+	}
+	if c.Supplemental {
+		if len(parts) == 0 && c.Log != nil {
+			c.Log.Warn("DNS: systemd-resolved isn't running, so the system sends no names to the node: the space's names resolve only by asking its resolver directly", "domains", c.Search)
+		}
+		return parts, nil
 	}
 	if !stub || len(parts) == 0 {
 		rc, err := setResolvConfTimed(etcResolvConf, resolvedUplink, c, resolvConfTimes)
@@ -196,8 +208,12 @@ func newResolved(conn *dbus.Conn, index int32, c SystemConfig, uplink bool, upli
 // Update configures the link: the resolver's addresses, every name
 // ("~.") plus the search domains, the default route; nothing resolved
 // would add on its own (LLMNR, mDNS, its own DNS-over-TLS or DNSSEC
-// checks, which the node's resolver doesn't answer).
+// checks, which the node's resolver doesn't answer). Supplemental: the
+// search domains as routing-only domains, and not the default route.
 func (r *resolved) Update(c SystemConfig) error {
+	if err := checkSupplemental(c); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cfg = c
@@ -209,17 +225,14 @@ func (r *resolved) Update(c SystemConfig) error {
 		}
 		addrs = append(addrs, resolvedAddr{family, a.AsSlice()})
 	}
-	domains := []resolvedDomain{{".", true}}
-	for _, d := range c.Search {
-		domains = append(domains, resolvedDomain{d, false})
-	}
+	domains, defaultRoute := linkDomains(c)
 	steps := []struct {
 		method string
 		arg    any
 	}{
 		{"SetLinkDNS", addrs},
 		{"SetLinkDomains", domains},
-		{"SetLinkDefaultRoute", true},
+		{"SetLinkDefaultRoute", defaultRoute},
 		{"SetLinkLLMNR", "no"},
 		{"SetLinkMulticastDNS", "no"},
 		{"SetLinkDNSOverTLS", "no"},
@@ -230,8 +243,36 @@ func (r *resolved) Update(c SystemConfig) error {
 			return fmt.Errorf("dns: systemd-resolved %s: %w", s.method, err)
 		}
 	}
-	r.problem = r.check()
+	r.problem = r.problemNow()
 	return nil
+}
+
+// problemNow is check's answer, or nil for a Supplemental configuration:
+// the other links' domains are meant to keep their names. Called with
+// r.mu held.
+func (r *resolved) problemNow() error {
+	if r.cfg.Supplemental {
+		return nil
+	}
+	return r.check()
+}
+
+// linkDomains are the link's domains in resolved and whether it is
+// resolved's default route: every name ("~.") and the search domains, or,
+// Supplemental, the search domains alone, routing-only.
+func linkDomains(c SystemConfig) ([]resolvedDomain, bool) {
+	if c.Supplemental {
+		var domains []resolvedDomain
+		for _, d := range c.Search {
+			domains = append(domains, resolvedDomain{d, true})
+		}
+		return domains, false
+	}
+	domains := []resolvedDomain{{".", true}}
+	for _, d := range c.Search {
+		domains = append(domains, resolvedDomain{d, false})
+	}
+	return domains, true
 }
 
 func (r *resolved) call(method string, args ...any) error {
@@ -392,7 +433,7 @@ func (r *resolved) watch(first func()) {
 		case <-t.C:
 		}
 		r.mu.Lock()
-		r.problem = r.check()
+		r.problem = r.problemNow()
 		tell := r.apply()
 		r.mu.Unlock()
 		if tell != nil {

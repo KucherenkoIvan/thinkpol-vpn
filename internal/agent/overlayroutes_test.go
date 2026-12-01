@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -318,4 +319,57 @@ func TestAnOverlayScopeRaisesNoProblemOfTheRules(t *testing.T) {
 	if h.Level == HealthDown {
 		t.Errorf("overlay scope: %+v, down for an exit it doesn't use", h)
 	}
+}
+
+// With routes "overlay" and dns on, the OS gets the node's resolver for
+// the space's names alone (Supplemental): another VPN's resolvers keep
+// every other name, so what the OS configuration reports of them (and a
+// failure to publish the node's) is no unprotected DNS: no status flag,
+// no event, no refused Connect. Stale upstreams are still told.
+func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
+	s := newTestSpace(t)
+	s.deviceSpaceName = "home"
+	_, reg := memoryRegistry(t)
+	startNode(t, reg, s.a, s.verified(t, 1))
+	sys := &fakeSystem{failSets: 1}
+	withDNS := deviceOpt{
+		prepare: func(c *Config, p *Platform) {
+			c.DNS = true
+			p.SetSystemDNS = sys.Set
+			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
+		},
+		tuning: func(t *tuning) { t.dnsPort = 5353 },
+	}
+	b := startDevice(t, s, reg, false, newOverlayScope().opt(), withDNS)
+	if err := b.node.Connect(context.Background()); err != nil {
+		t.Fatalf("Connect with the resolver not published yet: %v", err)
+	}
+	if st := b.connection(t, Connected); st.DNSUnprotected || slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
+		t.Errorf("not published yet: status %+v, health %+v", st, st.Health())
+	}
+	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
+	sys.mu.Lock()
+	got := sys.set[0]
+	sys.mu.Unlock()
+	if !got.Supplemental || !slices.Equal(got.Search, []string{"home.internal"}) {
+		t.Errorf("the system was given %+v, want a supplemental resolver for the space's domain", got)
+	}
+
+	sys.mu.Lock()
+	sys.problem = errors.Join(fmt.Errorf("%w: another resolver takes every name", dns.ErrUnprotected),
+		fmt.Errorf("%w: reading the primary service's DNS servers failed", dns.ErrUpstreamsStale))
+	sys.mu.Unlock()
+	st := b.node.Status()
+	if st.DNSUnprotected || st.DNSCauses != nil || slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
+		t.Errorf("another VPN's resolver: status unprotected %v, causes %q, health %+v", st.DNSUnprotected, st.DNSCauses, st.Health())
+	}
+	if !st.DNSUpstreamsStale {
+		t.Errorf("stale upstreams not told: %+v", st)
+	}
+	if err := b.node.Connect(context.Background()); err != nil {
+		t.Errorf("Connect beside another VPN's resolver: %v", err)
+	}
+	b.maps <- s.build(t, 2)
+	b.applied(t, 2)
+	b.events.are(t, Event{EventConnected, 1})
 }

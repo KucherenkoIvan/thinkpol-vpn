@@ -28,6 +28,15 @@ type SystemConfig struct {
 	// OS's own search domains are left out while the node runs, so a
 	// name is never retried under a domain the rules send elsewhere.
 	Search []string
+	// Supplemental sends the names under Search alone to Servers, beside
+	// the OS's own resolvers, which keep every other name (a device whose
+	// routes are "overlay", beside another VPN that may own them): macOS
+	// a resolver of the node's own service for those domains, never the
+	// default and no other service's DNS changed; Linux routing-only
+	// domains on Interface in systemd-resolved, not its default route,
+	// and resolv.conf left alone (without resolved nothing is set). No
+	// other resolver is reported (Problem): it is meant to stay.
+	Supplemental bool
 	// Upstreams, if set, is told the resolvers the OS would use on its
 	// own whenever another program changes them while the node runs (a
 	// DHCP client rewriting resolv.conf, resolved's uplink servers). It
@@ -144,6 +153,30 @@ func Unprotected(problem error) bool {
 		}
 	}
 	return !errors.Is(problem, ErrUpstreamsStale) && !errors.Is(problem, ErrNoSystemUpstream)
+}
+
+// UpstreamsOnly is what of problem concerns the direct upstreams alone:
+// its parts that Unprotected doesn't count (ErrUpstreamsStale,
+// ErrNoSystemUpstream), nil when there are none. It is a Supplemental
+// configuration's problem, where names resolving outside the node are
+// meant and a failure to publish its resolver leaks none.
+func UpstreamsOnly(problem error) error {
+	if problem == nil {
+		return nil
+	}
+	if j, ok := problem.(interface{ Unwrap() []error }); ok {
+		var keep []error
+		for _, part := range j.Unwrap() {
+			if p := UpstreamsOnly(part); p != nil {
+				keep = append(keep, p)
+			}
+		}
+		return errors.Join(keep...)
+	}
+	if Unprotected(problem) {
+		return nil
+	}
+	return problem
 }
 
 // A resolv.conf the node manages starts with resolvConfHeader and keeps

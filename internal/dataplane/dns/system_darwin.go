@@ -48,6 +48,13 @@ import (
 // system publish its own again. Supplemental resolvers other software adds
 // (another VPN's per-domain DNS or its own default, /etc/resolver files)
 // still take the names under their domains: Problem says so too.
+//
+// A Supplemental configuration publishes the node's own service alone,
+// its match domains the space's (SystemConfig.Search) instead of the
+// empty one: configd asks it for those names only, and every other name
+// goes to the resolvers the services published, another VPN's default
+// among them. No service's key is overridden, and other resolvers are
+// not reported.
 const (
 	backupKey  = "State:/Network/thinkpol/DNS"
 	backupProp = "Originals"
@@ -240,6 +247,9 @@ func setDynamicStore(st store, c SystemConfig, notify storeWatch, every time.Dur
 	if len(c.Servers) == 0 {
 		return nil, errors.New("dns: no resolver address to point the system at")
 	}
+	if err := checkSupplemental(c); err != nil {
+		return nil, err
+	}
 	backup, err := readBackup(st)
 	if err != nil {
 		return nil, err
@@ -289,13 +299,17 @@ func setDynamicStore(st store, c SystemConfig, notify storeWatch, every time.Dur
 }
 
 // resolver is the node's own service's DNS dictionary: an unscoped
-// default resolver, asked first.
+// default resolver, asked first; Supplemental, a resolver for the
+// space's domains alone.
 func (s *dynamicStore) resolver() dict {
 	d := newDict()
 	for _, a := range s.cfg.Servers {
 		d.arrays["ServerAddresses"] = append(d.arrays["ServerAddresses"], a.WithZone("").String())
 	}
 	d.arrays["SupplementalMatchDomains"] = []string{""}
+	if s.cfg.Supplemental {
+		d.arrays["SupplementalMatchDomains"] = slices.Clone(s.cfg.Search)
+	}
 	d.strs["SearchOrder"] = resolverOrder
 	d.strs[overrideProp] = "1"
 	return d
@@ -318,8 +332,12 @@ func (s *dynamicStore) override() dict {
 // targets are the DNS keys to write: every active service's State key,
 // then the node's own service's (published last so a crash mid-apply
 // never leaves only the supplemental resolver); manual names the active
-// services whose DNS was set by hand.
+// services whose DNS was set by hand. Supplemental: the node's own
+// service's alone.
 func (s *dynamicStore) targets() (out, manual []string, err error) {
+	if s.cfg.Supplemental {
+		return []string{resolverKey}, nil, nil
+	}
 	keys, err := s.st.keys(serviceStatePattern)
 	if err != nil {
 		return nil, nil, err
@@ -391,6 +409,9 @@ func (s *dynamicStore) apply() error {
 	if backedUp {
 		errs = append(errs, s.writeOverrides(writes)...)
 		errs = append(errs, s.putBackGone(targets)...)
+	}
+	if s.cfg.Supplemental {
+		return errors.Join(errs...)
 	}
 	if others, err := s.otherResolvers(); err != nil {
 		errs = append(errs, err)
@@ -702,6 +723,9 @@ func (s *dynamicStore) check() {
 func (s *dynamicStore) Update(c SystemConfig) error {
 	if len(c.Servers) == 0 {
 		return errors.New("dns: no resolver address to point the system at")
+	}
+	if err := checkSupplemental(c); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

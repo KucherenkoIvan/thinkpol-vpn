@@ -1319,3 +1319,54 @@ func TestAFailedSetSystemIsANilSystem(t *testing.T) {
 		})
 	}
 }
+
+// A Supplemental configuration (a device whose routes are "overlay")
+// publishes the node's own service alone, a resolver for the space's
+// domain: never the default (no empty match domain), no service's DNS
+// overridden, and another VPN's resolvers (its default one too) are no
+// problem. Restore leaves the store as it was.
+func TestASupplementalResolverAnswersTheSpacesNamesAlone(t *testing.T) {
+	f := aMac(t)
+	other := dnsDict([]string{"10.2.2.2"}, map[string]string{"SearchOrder": "50000"})
+	other.arrays["SupplementalMatchDomains"] = []string{""}
+	f.put("State:/Network/Service/E/DNS", other)
+	f.put("State:/Network/Service/E/IPv4", newDict())
+	before := f.dump()
+	c := nodeConfig
+	c.Supplemental = true
+	s, err := setDynamicStore(f, c, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, ok, _ := f.get(resolverKey)
+	if !ok || !isOverride(d) || !slices.Equal(d.array("SupplementalMatchDomains"), []string{"home.internal"}) ||
+		!slices.Equal(d.array("ServerAddresses"), []string{"100.64.0.7", "fd12:3456:789a::7"}) {
+		t.Errorf("the node's service: %+v, ok %v; want a resolver for home.internal alone", d, ok)
+	}
+	for _, k := range []string{"State:/Network/Service/" + wifiService + "/DNS", "State:/Network/Service/B/DNS",
+		"State:/Network/Service/D/DNS", "State:/Network/Service/E/DNS"} {
+		if d, _, _ := f.get(k); isOverride(d) {
+			t.Errorf("%s overridden", k)
+		}
+	}
+	if err := s.Problem(); err != nil {
+		t.Errorf("another VPN's resolvers and DNS set by hand: %v", err)
+	}
+	s.check()
+	if err := s.Problem(); err != nil {
+		t.Errorf("after a check: %v", err)
+	}
+	if got, err := systemUpstreams(f, nil); err != nil || fmt.Sprint(got) != "[192.168.1.1]" {
+		t.Errorf("upstreams: %v, %v", got, err)
+	}
+	if err := s.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.dump(); got != before {
+		t.Errorf("after Restore:\n%s\nwant:\n%s", got, before)
+	}
+	c.Search = nil
+	if _, err := setDynamicStore(f, c, nil, time.Hour); err == nil {
+		t.Error("a supplemental resolver without a domain was published")
+	}
+}

@@ -287,3 +287,32 @@ func TestAFailedUpdateSaysItsFailureOnce(t *testing.T) {
 		t.Errorf("causes %q, want %q", got, want)
 	}
 }
+
+// In systemd-resolved a Supplemental configuration is the space's domain
+// as the link's routing-only domain, and not the default route: every
+// other name stays with the other links. Their domains are no problem
+// then, and a Supplemental configuration needs its domains.
+func TestResolvedSupplementalRoutesTheSpacesDomainAlone(t *testing.T) {
+	c := testSystem
+	c.Search = []string{"home.internal"}
+	domains, defaultRoute := linkDomains(c)
+	if !defaultRoute || !slices.Equal(domains, []resolvedDomain{{".", true}, {"home.internal", false}}) {
+		t.Errorf("all names: %v, default route %v", domains, defaultRoute)
+	}
+	c.Supplemental = true
+	domains, defaultRoute = linkDomains(c)
+	if defaultRoute || !slices.Equal(domains, []resolvedDomain{{"home.internal", true}}) {
+		t.Errorf("supplemental: %v, default route %v", domains, defaultRoute)
+	}
+	r := newTestResolved(c, false, "")
+	r.mu.Lock()
+	p := r.problemNow() // without D-Bus: check is never reached
+	r.mu.Unlock()
+	if p != nil {
+		t.Errorf("supplemental: %v", p)
+	}
+	c.Search = nil
+	if _, err := SetSystem(c); err == nil {
+		t.Error("a supplemental resolver without a domain was set")
+	}
+}

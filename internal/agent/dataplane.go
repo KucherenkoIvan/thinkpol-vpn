@@ -185,7 +185,7 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 		return err
 	}
 	r := &runner{
-		dp: dp, maps: dp.Maps, conn: dp.conn, guard: &dnsGuard{}, tun: dp.Interface,
+		dp: dp, maps: dp.Maps, conn: dp.conn, guard: &dnsGuard{supplemental: dp.RouteScope == routetable.RouteScopeOverlay}, tun: dp.Interface,
 		follow: mapFollower{
 			log: dp.Log, keys: dp.Keys, report: dp.report, cur: dp.Map, section: section,
 			removedMsg: "the data plane stops until a map includes it again",
