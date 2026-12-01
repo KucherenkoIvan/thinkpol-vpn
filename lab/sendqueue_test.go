@@ -41,29 +41,34 @@ const sendQueueLoadedRTT = 600 * time.Millisecond
 // master,fifo64,cap150ms,codel), the table to the log, nothing judged.
 func TestSendQueueUnderSaturation(t *testing.T) {
 	t.Parallel()
-	l := lab.Start(t, lab.Upstream().Only(lab.Router, lab.DeviceA, lab.Server1, lab.Camouflage))
+	// server-1 in container mode: its worker's overlay address is in the
+	// container, where iperf3 can listen on it.
+	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.Server1, lab.Camouflage))
 	router, dev, server := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1)
 	// One segment per skb on the senders, so the router's netem queues
 	// and drops packets as a real path does, not GSO super-packets.
 	for _, n := range []*lab.Node{dev, server} {
-		for _, nw := range []string{lab.NetDevices, lab.NetServers} {
+		for _, nw := range []string{lab.NetDevices, lab.NetRelay} {
 			if i := n.Interface(nw); i != "" {
 				n.MustExec(t, "ip", "link", "set", "dev", i, "gso_max_segs", "1")
 			}
 		}
 	}
-	ifaces := []string{router.Interface(lab.NetDevices), router.Interface(lab.NetServers)}
+	ifaces := []string{router.Interface(lab.NetDevices), router.Interface(lab.NetRelay)}
 	camouflage := lab.StartCamouflage(t, l)
-	space := newM0Space(t, router, server)
+	space := newM0SpaceOn(t, router, server, lab.NetRelay)
 	space.spec = "/src/lab/maps/reality.yaml"
 	space.env = append(space.env, "CAMOUFLAGE_IPV4="+camouflage[0].Addr().String())
 	envelope, version := space.build(t)
 	space.install(t, dev, "device-a", envelope)
 	space.install(t, server, "server-1", envelope)
-	startUp(t, server)
-	waitStatus(t, server, mapApplied(version))
+	server.WriteFile(t, stateDir+"/node.json", []byte(containerNodeFile))
+	server.MustExec(t, "chmod", "600", stateDir+"/node.json")
+	serverUp := startUp(t, server)
+	waitStatus(t, server, inMode("server"), mapApplied(version))
+	waitLog(t, serverUp, workerApplied(version))
 	target, _ := space.overlay(1)
-	server.Start(t, "iperf3", "-s", "-B", target.String())
+	var iperf *lab.Process
 
 	cell := func(rate float64, policy string, d time.Duration) sendQueueCell {
 		// The shaping goes on before device-a's agent starts, so its
@@ -78,6 +83,10 @@ func TestSendQueueUnderSaturation(t *testing.T) {
 		defer func() { _ = up.Stop() }()
 		waitStatus(t, dev, mapApplied(version), linkUp)
 		ping(t, dev, target)
+		if iperf == nil {
+			iperf = server.Start(t, "iperf3", "-s", "-B", target.String())
+			time.Sleep(time.Second)
+		}
 		c := measureSendQueue(t, dev, target.String(), d)
 		c.rate, c.policy = rate, policy
 		return c
