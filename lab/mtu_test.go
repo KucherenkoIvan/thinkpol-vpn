@@ -58,12 +58,18 @@ nft add rule inet tp300 out icmpv6 type packet-too-big drop`, router.Interface(l
 			}
 			ping(t, dev, s4) // small packets cross either way
 
-			res, err := execResult(dev, 30*time.Second, "ping", "-M", "do", "-s", fmt.Sprint(c.mtu-28), "-c", "3", "-i", "0.5", "-W", "2", s4.String())
+			res, err := execResult(dev, 30*time.Second, "ping", "-M", "do", "-s", fmt.Sprint(c.mtu-28), "-c", "3", "-i", "0.3", "-W", "1", s4.String())
 			if crossed := err == nil; crossed != c.cross {
 				t.Errorf("a %d-byte ping with DF set: crossed %v, want %v\n%s%s", c.mtu, crossed, c.cross, res.Stdout, res.Stderr)
 			}
-			if got := upload(t, server, dev, s4, 1_000_000, 30*time.Second); (got == 1_000_000) != c.cross {
-				t.Errorf("a 1 MB TCP upload: %d bytes arrived within 30 s, want all: %v", got, c.cross)
+			// The upload that must stall gets 5 s: a working link moves 1 MB in
+			// well under one.
+			timeout := 30 * time.Second
+			if !c.cross {
+				timeout = 5 * time.Second
+			}
+			if got := upload(t, server, dev, s4, 1_000_000, timeout); (got == 1_000_000) != c.cross {
+				t.Errorf("a 1 MB TCP upload: %d bytes arrived within %v, want all: %v", got, timeout, c.cross)
 			}
 			if err := d.Stop(); err != nil {
 				t.Logf("device-a: %v", err)

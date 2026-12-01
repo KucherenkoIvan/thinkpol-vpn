@@ -11,6 +11,7 @@ import (
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -73,6 +74,20 @@ type DeviceHost struct {
 	// composition root (cmd/thinkpol) to run the tick, and the direct
 	// destinations' timeout of three ticks (directTimeout), in seconds.
 	KillSwitchReapply time.Duration
+	// MTURaiseHold replaces dataplane.DefaultMTURaiseHold, how long the
+	// links must allow a larger overlay MTU before it is raised, when set
+	// and shorter; zero, what production runs, is the default. The lab's
+	// return-to-a-preferred-endpoint test shortens it through the
+	// composition root (cmd/thinkpol).
+	MTURaiseHold time.Duration
+}
+
+// mtuRaiseHold is the engine's MTU raise hold.
+func (h DeviceHost) mtuRaiseHold() time.Duration {
+	if h.MTURaiseHold > 0 && h.MTURaiseHold < dataplane.DefaultMTURaiseHold {
+		return h.MTURaiseHold
+	}
+	return dataplane.DefaultMTURaiseHold
 }
 
 // reapplyEvery is how often the kill switch in place is applied again.
