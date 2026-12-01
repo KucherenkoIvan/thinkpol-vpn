@@ -18,7 +18,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
 // bytesTUN reports writes as Linux's TUN does: in bytes, not packets.
@@ -223,13 +225,17 @@ func TestKillSwitchText(t *testing.T) {
 	}
 }
 
-// A device's routes reach the status; a server has none.
-func TestRoutesReachTheStatus(t *testing.T) {
-	if got := statusProto(agent.Status{Mode: agent.ModeDevice, Routes: agent.RoutesOverlay}).GetRoutes(); got != "overlay" {
-		t.Errorf("device: %q, want overlay", got)
+// A device's route scope reaches the status; a server has none.
+func TestTheRouteScopeReachesTheStatus(t *testing.T) {
+	for scope, want := range map[routetable.RouteScope]localapiv1.RouteScope{
+		routetable.RouteScopeAll: localapiv1.RouteScope_ROUTE_SCOPE_ALL, routetable.RouteScopeOverlay: localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY,
+	} {
+		if got := statusProto(agent.Status{Mode: agent.ModeDevice, RouteScope: scope}).GetRouteScope(); got != want {
+			t.Errorf("device, %s: %v, want %v", scope, got, want)
+		}
 	}
-	if got := statusProto(agent.Status{Mode: agent.ModeServer}).GetRoutes(); got != "" {
-		t.Errorf("server: %q, want none", got)
+	if got := statusProto(agent.Status{Mode: agent.ModeServer}).GetRouteScope(); got != localapiv1.RouteScope_ROUTE_SCOPE_UNSPECIFIED {
+		t.Errorf("server: %v, want unspecified", got)
 	}
 }
 

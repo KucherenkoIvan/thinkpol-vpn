@@ -293,7 +293,7 @@ func byteCount(n uint64) string {
 func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 	if p := st.GetRulePreset(); p != "" {
 		switch {
-		case st.GetRoutes() == string(agent.RoutesOverlay):
+		case st.GetRouteScope() == localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY:
 			p += " (doesn't apply: this device routes the overlay alone)"
 		case st.GetRulePresetUnavailable():
 			p += " (unavailable in this space: failing closed)"
@@ -306,8 +306,8 @@ func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 		}
 		line("rule preset:\t%s", p)
 	}
-	if st.GetRoutes() == string(agent.RoutesOverlay) {
-		line("routes:\toverlay only (everything else follows the system's routing; no kill switch or IPv6 guard)")
+	if st.GetRouteScope() == localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY {
+		line("routes:\toverlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; no kill switch or IPv6 guard)")
 	}
 	if st.GetMode() != localapiv1.Mode_MODE_SERVER {
 		line("connect-on-boot:\t%s", onOff(st.GetConnectOnBoot()))
@@ -327,7 +327,7 @@ func KillSwitchText(k *localapiv1.KillSwitch) string {
 		s += ", allow-LAN off"
 	}
 	switch {
-	case k.GetError() == "not_applied":
+	case k.GetError() == string(agent.KillSwitchNotApplied):
 		s += " (not applied yet)"
 	case k.GetError() == string(agent.KillSwitchOverlayRoutes):
 		s += " (not applied: this device routes the overlay alone; turn it off)"

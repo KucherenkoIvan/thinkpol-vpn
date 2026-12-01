@@ -74,7 +74,7 @@ func (r *runner) newResolver() *dns.Server {
 // routes, which leave them to the OS's routing (bound, they would reach
 // nothing another VPN's routes cover).
 func (dp *DataPlane) upstreamControl() func(network, address string, c syscall.RawConn) error {
-	if !dp.RouteTable || dp.OverlayOnly {
+	if !dp.RouteTable || dp.RouteScope == routetable.RouteScopeOverlay {
 		return nil
 	}
 	return routetable.SocketControl()

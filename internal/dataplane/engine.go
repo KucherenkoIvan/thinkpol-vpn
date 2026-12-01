@@ -192,6 +192,9 @@ type Engine struct {
 
 	// Route-table mode: the links' endpoints.
 	endpoints []netip.Addr
+	// nodes are the other nodes' overlay addresses (nodesOf), for the
+	// route table.
+	nodes     []netip.Addr
 	nameRules *rules.Names // the rules compiled for DNS names
 
 	// What the resolver needs of the last section: the node's kind and
@@ -353,7 +356,7 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section) (Step, error) {
 	e.tracing.mark(StepRules, nil)
 	return e.routes.around(ctx, e.ruleTable.Direct(), func() (Step, error) {
 		e.overlay, e.paths = &oc, pc.Peers
-		e.endpoints = endpointsOf(pc)
+		e.endpoints, e.nodes = endpointsOf(pc), nodesOf(s, oc)
 		return e.carry(ctx, s.Node, oc)
 	}, e.routeTableWant, e.tracing)
 }

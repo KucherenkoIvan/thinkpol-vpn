@@ -110,18 +110,18 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	for _, tc := range []struct {
-		name   string
-		keys   NodeKeys
-		mode   Mode
-		routes Routes
-		mark   bool
-	}{{"device", s.b, ModeDevice, RoutesAll, true}, {"supervisor", s.a, ModeServer, RoutesAll, true}, {"device, overlay only", s.b, ModeDevice, RoutesOverlay, false}} {
+		name  string
+		keys  NodeKeys
+		mode  Mode
+		scope routetable.RouteScope
+		mark  bool
+	}{{"device", s.b, ModeDevice, routetable.RouteScopeAll, true}, {"supervisor", s.a, ModeServer, routetable.RouteScopeAll, true}, {"device, overlay only", s.b, ModeDevice, routetable.RouteScopeOverlay, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			var asks markAsks
 			plat := testPlatform()
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.stateDir(t, tc.keys, 1))
-			cfg.Mode, cfg.Routes = tc.mode, tc.routes
+			cfg.Mode, cfg.RouteScope = tc.mode, tc.scope
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {
 				t.Fatal(err)

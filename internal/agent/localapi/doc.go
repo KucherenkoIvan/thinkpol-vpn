@@ -57,7 +57,7 @@
 // mismatch, at its start or after waiting removed from its space) stores
 // them and leaves the host alone, refused as
 // kill_switch_not_enforced:not_applied. Turning the kill switch on while
-// the node routes the overlay alone (agent.Config.Routes "overlay") is
+// the node routes the overlay alone (agent.Config.RouteScope "overlay") is
 // refused as kill_switch_overlay_routes, nothing stored; a stored "on"
 // there reads kill_switch error overlay_routes, never applied.
 // GetStatus

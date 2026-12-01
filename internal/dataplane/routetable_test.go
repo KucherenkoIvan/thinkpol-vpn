@@ -314,3 +314,37 @@ func TestAMixedChangeShrinksToWhatBothHold(t *testing.T) {
 		t.Errorf("the shrink enforced %v, want what the old %v and the new %v both hold", shrunk.Prefixes(), old.Prefixes(), final.Prefixes())
 	}
 }
+
+// The route table gets the other nodes' overlay addresses from the map
+// (a device that routes the overlay alone takes those into the TUN): a
+// map update that adds a node adds its addresses, one that drops a node
+// drops them; the node's own never.
+func TestRouteTableGetsTheMapsNodes(t *testing.T) {
+	net := memory.NewNetwork(memory.Datagram)
+	a, s, b := m0()
+	all := slices.Clone(a.section.Peers)
+	a.section.Peers = a.section.Peers[:1] // server-1 only
+	rt := &fakeRouteTable{}
+	a.routes = rt
+	s.start(t, net)
+	a.start(t, net)
+	last := func() []netip.Addr {
+		t.Helper()
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return rt.calls[len(rt.calls)-1].Nodes
+	}
+	if got, want := last(), []netip.Addr{s.v4, s.v6}; !slices.Equal(got, want) {
+		t.Fatalf("nodes %v, want server-1's %v", got, want)
+	}
+	a.section.Peers = all
+	a.apply(t)
+	if got, want := last(), []netip.Addr{s.v4, b.v4, s.v6, b.v6}; !slices.Equal(got, want) {
+		t.Errorf("after device-b joined: nodes %v, want %v", got, want)
+	}
+	a.section.Peers = all[:1]
+	a.apply(t)
+	if got, want := last(), []netip.Addr{s.v4, s.v6}; !slices.Equal(got, want) {
+		t.Errorf("after device-b left: nodes %v, want %v", got, want)
+	}
+}

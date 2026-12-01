@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/devmap"
 )
@@ -139,7 +140,7 @@ func TestUpAppliesThePlatformDefaults(t *testing.T) {
 	}
 	agent.ApplyOSDefaults(&cfg)
 	want := agent.Config{StateDir: agent.DefaultStateDir, Mode: agent.ModeDevice, LogLevel: "info", MapPoll: 5 * time.Second,
-		Connect: true, APISocket: agent.DefaultAPISocket(), APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true, Routes: agent.RoutesAll}
+		Connect: true, APISocket: agent.DefaultAPISocket(), APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true, RouteScope: routetable.RouteScopeAll}
 	if cfg != want {
 		t.Fatalf("defaults %+v", cfg)
 	}

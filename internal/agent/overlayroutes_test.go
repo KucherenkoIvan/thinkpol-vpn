@@ -4,65 +4,168 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 )
 
-// withOverlayRoutes runs device b with the node's routes "overlay", on
-// table.
-func withOverlayRoutes(table *wantsTable) deviceOpt {
+// addrsConfigurator is an overlay configurator that keeps the TUN's
+// addresses of each Apply.
+type addrsConfigurator struct {
+	mu      sync.Mutex
+	applied [][]netip.Prefix
+}
+
+func (c *addrsConfigurator) Apply(_ context.Context, cfg netcfg.Config) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, ifc := range cfg.Interfaces {
+		c.applied = append(c.applied, slices.Clone(ifc.Addrs))
+	}
+	return nil
+}
+
+func (c *addrsConfigurator) DefaultRoute(context.Context, netcfg.Family) (netcfg.Route, error) {
+	return netcfg.Route{}, errors.New("no default route here")
+}
+
+func (c *addrsConfigurator) Watch(ctx context.Context) (<-chan struct{}, error) {
+	return make(chan struct{}), nil
+}
+
+func (c *addrsConfigurator) Survey(context.Context) (netcfg.Survey, error) { return netcfg.Survey{}, nil }
+
+func (c *addrsConfigurator) Close() error { return nil }
+
+func (c *addrsConfigurator) last() []netip.Prefix {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.applied) == 0 {
+		return nil
+	}
+	return c.applied[len(c.applied)-1]
+}
+
+// closedGuard is a leak guard that counts its removals (Close).
+type closedGuard struct {
+	routetable.Guard
+	mu     sync.Mutex
+	closes int
+}
+
+func (g *closedGuard) Close() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.closes++
+	return nil
+}
+
+func (g *closedGuard) count() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.closes
+}
+
+// overlayScope is device b's view of its route table, TUN configurator
+// and leak guard, with the node's routes "overlay".
+type overlayScope struct {
+	table *wantsTable
+	ifc   *addrsConfigurator
+	// stale is the host's guard (a crashed run's); given is the guard
+	// the route table was opened with.
+	stale  *closedGuard
+	mu     sync.Mutex
+	given  []routetable.Guard
+	opened int
+}
+
+func (o *overlayScope) opt() deviceOpt {
 	return deviceOpt{prepare: func(c *Config, p *Platform) {
-		c.Routes = RoutesOverlay
-		p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return table, nil }
+		c.RouteScope = routetable.RouteScopeOverlay
+		p.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) { return o.ifc, nil }
+		p.NewGuard = func() routetable.Guard { return o.stale }
+		p.NewRouteTable = func(_ *slog.Logger, g routetable.Guard) (RouteEnforcer, error) {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			o.given, o.opened = append(o.given, g), o.opened+1
+			return o.table, nil
+		}
 	}}
 }
 
-// A device that routes the overlay alone: its route table takes every
-// Want overlay-only, the overlay works, no kill switch goes in (a crashed
-// run's is removed, the crash posture holds nothing), a stored "on" is
-// reported as not applied, the rule preset raises no problem, and the
-// status and the log say what the mode leaves out.
-func TestADeviceWithOverlayRoutes(t *testing.T) {
+func newOverlayScope() *overlayScope {
+	return &overlayScope{table: &wantsTable{}, ifc: &addrsConfigurator{}, stale: &closedGuard{}}
+}
+
+// A device that routes the overlay alone: the route table gets the
+// other nodes' addresses and nothing else, the TUN's own addresses are
+// host routes, the overlay works, there is no leak guard (a crashed
+// run's is removed) and no kill switch (a crashed run's is removed, the
+// crash posture holds nothing, a stored "on" reads refused), the rule
+// preset raises no problem, and the status and the log say what the mode
+// leaves out.
+func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
 	host := &memKillSwitches{}
 	host.put(&firewall.KillSwitchRules{TUN: "thinkpol0", Mark: routetable.Mark, Allow: mustSet(t, "192.0.2.0/24")})
-	table := &wantsTable{}
-	b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.KillSwitch = true }),
-		withPreset(rules.PresetEverything), withOverlayRoutes(table))
-	st := b.connection(t, Connected)
-	a4, _ := overlay(1)
-	b4, _ := overlay(2)
+	scope := newOverlayScope()
+	storedOn := deviceOpt{prepare: func(c *Config, _ *Platform) {
+		writeFile(t, filepath.Join(c.StateDir, DeviceFile), []byte(`{"kill_switch": true}`+"\n"), 0o600)
+	}}
+	b := startDevice(t, s, reg, true, storedOn, withKillSwitch(host, nil), withPreset(rules.PresetEverything), scope.opt())
+	b.connection(t, Connected)
+	a4, a6 := overlay(1)
+	b4, b6 := overlay(2)
 	b.ping(t, b4, a4)
 
-	table.mu.Lock()
-	wants := slices.Clone(table.wants)
-	table.mu.Unlock()
+	scope.table.mu.Lock()
+	wants := slices.Clone(scope.table.wants)
+	scope.table.mu.Unlock()
 	if len(wants) == 0 {
 		t.Fatal("the route table was never given a Want")
 	}
 	for _, w := range wants {
-		if !w.OverlayOnly {
-			t.Errorf("a Want not overlay-only: %+v", w)
+		if w.RouteScope != routetable.RouteScopeOverlay || len(w.Overlay) > 0 || w.Direct != nil || len(w.Bypass) > 0 || len(w.Upstreams) > 0 {
+			t.Errorf("a Want with more than the node addresses: %+v", w)
 		}
 	}
-	inPlace(t, host, "none")
-	st = b.node.Status()
-	if k := st.KillSwitch; !k.On || k.Active || k.Enforced || k.Error != KillSwitchOverlayRoutes {
-		t.Errorf("kill switch %+v, want on, not active, not applied (overlay_routes)", k)
+	if got := wants[len(wants)-1].Nodes; !slices.Equal(got, []netip.Addr{a4, a6}) {
+		t.Errorf("nodes %v, want the server's %v", got, []netip.Addr{a4, a6})
 	}
-	if st.Routes != RoutesOverlay {
-		t.Errorf("routes %q", st.Routes)
+	if got, want := scope.ifc.last(), []netip.Prefix{netip.PrefixFrom(b4, 32), netip.PrefixFrom(b6, 128)}; !slices.Equal(got, want) {
+		t.Errorf("the TUN's addresses %v, want host routes %v", got, want)
+	}
+	scope.mu.Lock()
+	given := slices.Clone(scope.given)
+	scope.mu.Unlock()
+	if len(given) == 0 || slices.ContainsFunc(given, func(g routetable.Guard) bool { return g != nil }) {
+		t.Errorf("the route table was opened with guards %v, want none", given)
+	}
+	if n := scope.stale.count(); n != len(given) {
+		t.Errorf("a crashed run's guard removed %d times for %d starts", n, len(given))
+	}
+
+	inPlace(t, host, "none")
+	st := b.node.Status()
+	if k := st.KillSwitch; !k.On || k.Active || k.Enforced || k.Error != KillSwitchOverlayRoutes {
+		t.Errorf("kill switch %+v, want on, not active, not enforced (overlay_routes)", k)
+	}
+	if st.RouteScope != routetable.RouteScopeOverlay {
+		t.Errorf("route scope %q", st.RouteScope)
 	}
 	h := st.Health()
 	if !slices.Contains(h.Problems, ProblemKillSwitch) {
@@ -80,11 +183,16 @@ func TestADeviceWithOverlayRoutes(t *testing.T) {
 	// Turning it on is refused, and nothing is stored; off is taken, and
 	// clears the report.
 	ctx := context.Background()
+	file := filepath.Join(b.node.cfg.StateDir, DeviceFile)
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, ErrKillSwitchOverlayRoutes) {
 		t.Errorf("SetKillSwitch(on): %v, want ErrKillSwitchOverlayRoutes", err)
 	}
-	if _, err := os.Stat(filepath.Join(b.node.cfg.StateDir, DeviceFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a refused toggle wrote the device file: %v", err)
+	if after, err := os.ReadFile(file); err != nil || string(after) != string(before) {
+		t.Errorf("a refused toggle changed the device file: %q (%v), was %q", after, err, before)
 	}
 	if err := b.node.SetKillSwitch(ctx, false); err != nil {
 		t.Fatalf("SetKillSwitch(off): %v", err)
@@ -104,20 +212,21 @@ func TestADeviceWithOverlayRoutes(t *testing.T) {
 	}
 }
 
-// Before the node acts, the stored "on" already reads as never applied
-// here, not as pending.
-func TestAnOverlayOnlyDevicesKillSwitchReadsNotAppliedFromTheStart(t *testing.T) {
+// Before the node acts, a stored "on" already reads refused by the route
+// scope, not pending.
+func TestAnOverlayScopeDevicesStoredKillSwitchReadsRefusedFromTheStart(t *testing.T) {
 	s := newTestSpace(t)
 	cfg := testConfig(s.stateDir(t, s.b, 1))
-	cfg.Routes, cfg.KillSwitch = RoutesOverlay, true
+	cfg.RouteScope = routetable.RouteScopeOverlay
+	writeFile(t, filepath.Join(cfg.StateDir, DeviceFile), []byte(`{"kill_switch": true}`+"\n"), 0o600)
 	n, err := Prepare(cfg, Logs{}, testPlatform())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k := n.Status().KillSwitch; k.Error != KillSwitchOverlayRoutes {
-		t.Errorf("kill switch %+v, want overlay_routes", k)
+	if k := n.Status().KillSwitch; !k.On || k.Enforced || k.Error != KillSwitchOverlayRoutes {
+		t.Errorf("kill switch %+v, want on, not enforced, overlay_routes", k)
 	}
-	cfg.KillSwitch = false
+	writeFile(t, filepath.Join(cfg.StateDir, DeviceFile), []byte(`{"kill_switch": false}`+"\n"), 0o600)
 	if n, err = Prepare(cfg, Logs{}, testPlatform()); err != nil {
 		t.Fatal(err)
 	}
@@ -127,36 +236,84 @@ func TestAnOverlayOnlyDevicesKillSwitchReadsNotAppliedFromTheStart(t *testing.T)
 }
 
 // The direct upstreams' sockets are marked (Linux) or bound (macOS) past
-// the route table, but not with overlay-only routes, which leave them to
-// the OS's routing.
-func TestUpstreamSocketsFollowTheRoutes(t *testing.T) {
-	if (&DataPlane{RouteTable: true}).upstreamControl() == nil && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
+// the route table, but not with the node addresses alone, which leave
+// them to the OS's routing.
+func TestUpstreamSocketsFollowTheRouteScope(t *testing.T) {
+	if (&DataPlane{RouteTable: true, RouteScope: routetable.RouteScopeAll}).upstreamControl() == nil && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
 		t.Error("route table, all routes: the upstreams' sockets get no Control")
 	}
-	for name, dp := range map[string]*DataPlane{"overlay only": {RouteTable: true, OverlayOnly: true}, "no route table": {}} {
+	for name, dp := range map[string]*DataPlane{
+		"overlay scope":  {RouteTable: true, RouteScope: routetable.RouteScopeOverlay},
+		"no route table": {RouteScope: routetable.RouteScopeAll},
+	} {
 		if dp.upstreamControl() != nil {
 			t.Errorf("%s: the upstreams' sockets get a Control", name)
 		}
 	}
 }
 
-// With overlay-only routes the rule preset routes nothing: its problems
-// aren't the device's. With all routes they are.
-func TestThePresetsProblemsWaitForAllRoutes(t *testing.T) {
-	st := Status{Mode: ModeDevice, Connection: Connected, DataPlane: &dataplane.Status{},
-		RulePreset: "everything", PresetUnavailable: true, RulesIncomplete: true}
-	presetProblems := []Problem{ProblemPresetUnavailable, ProblemPresetNotEnforced, ProblemPresetIncomplete}
-	st.Routes = RoutesAll
-	if h := st.Health(); !slices.ContainsFunc(presetProblems, func(p Problem) bool { return slices.Contains(h.Problems, p) }) {
-		t.Fatalf("all routes: %+v, want the preset's problems", h)
+// resolveVia is where d sends name's query: dns.Config's nil Route is
+// every name direct.
+func resolveVia(d dns.Config, name string) dns.RouteKind {
+	if d.Route == nil {
+		return dns.RouteDirect
 	}
-	for _, p := range presetProblems {
-		st := st
-		st.Routes = RoutesOverlay
-		st.PresetUnavailable, st.RulesIncomplete = p == ProblemPresetUnavailable, p == ProblemPresetIncomplete
-		st.RulesEnforced = p != ProblemPresetNotEnforced
-		if h := st.Health(); slices.Contains(h.Problems, p) {
-			t.Errorf("overlay only: %+v raises %s", h, p)
+	return d.Route(name).Kind
+}
+
+// With the node addresses alone every name outside the space resolves
+// direct, whatever the rules say (a chain's, a blocked one): they route
+// nothing there. With all routes the rules decide.
+func TestAnOverlayScopeResolvesEveryOtherNameDirect(t *testing.T) {
+	via := []netip.Addr{netip.MustParseAddr("100.64.0.1")}
+	routes := map[string]dataplane.NameRoute{
+		"chain.example": {Kind: dataplane.ResolveTunnel, Via: via},
+		"block.example": {Kind: dataplane.ResolveBlock},
+	}
+	c := dataplane.ResolverConfig{Zone: "space.internal",
+		Route:     func(name string) dataplane.NameRoute { return routes[name] },
+		RouteAddr: func(netip.Addr) dataplane.NameRoute { return dataplane.NameRoute{Kind: dataplane.ResolveBlock} },
+	}
+	all := dnsResolver{scope: routetable.RouteScopeAll}.config(c)
+	if resolveVia(all, "chain.example") != dns.RouteTunnel || resolveVia(all, "block.example") != dns.RouteBlock {
+		t.Fatal("all routes: the rules' routes don't reach the resolver")
+	}
+	d := dnsResolver{scope: routetable.RouteScopeOverlay}.config(c)
+	for _, name := range []string{"chain.example", "block.example", "other.example"} {
+		if got := resolveVia(d, name); got != dns.RouteDirect {
+			t.Errorf("overlay scope: %s resolves %v, want direct", name, got)
 		}
+	}
+	if d.RouteAddr != nil && d.RouteAddr(netip.MustParseAddr("192.0.2.1")).Kind != dns.RouteDirect {
+		t.Error("overlay scope: an address's reverse name isn't direct")
+	}
+	if d.Zone != "space.internal" {
+		t.Errorf("overlay scope: zone %q, want the space's names still answered", d.Zone)
+	}
+}
+
+// With the node addresses alone neither the exits nor the rule preset
+// route anything: none of their problems is the device's. With all
+// routes they are.
+func TestAnOverlayScopeRaisesNoProblemOfTheRules(t *testing.T) {
+	st := Status{Mode: ModeDevice, Connection: Connected, DataPlane: &dataplane.Status{},
+		RulePreset: "everything", PresetUnavailable: true, RulesIncomplete: true, DefaultExitUnanswered: true}
+	rulesProblems := []Problem{ProblemExitNoHandshake, ProblemPresetUnavailable, ProblemPresetNotEnforced, ProblemPresetIncomplete}
+	st.RouteScope = routetable.RouteScopeAll
+	h := st.Health()
+	for _, p := range rulesProblems {
+		if !slices.Contains(h.Problems, p) {
+			t.Errorf("all routes: %+v, want %s", h, p)
+		}
+	}
+	st.RouteScope = routetable.RouteScopeOverlay
+	h = st.Health()
+	for _, p := range rulesProblems {
+		if slices.Contains(h.Problems, p) {
+			t.Errorf("overlay scope: %+v raises %s", h, p)
+		}
+	}
+	if h.Level == HealthDown {
+		t.Errorf("overlay scope: %+v, down for an exit it doesn't use", h)
 	}
 }

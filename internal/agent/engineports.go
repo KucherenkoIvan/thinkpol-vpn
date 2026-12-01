@@ -19,11 +19,24 @@ import (
 // engine.
 
 // overlayInterface is netcfg's configurator of the overlay as the
-// engine's interface port.
-type overlayInterface struct{ c netcfg.Configurator }
+// engine's interface port. With routetable.RouteScopeOverlay the TUN's
+// addresses are host routes (/32, /128): no network of theirs is routed
+// into it (on macOS the utun's halves, on Linux the kernel's prefix
+// route), only the route table's node addresses.
+type overlayInterface struct {
+	c     netcfg.Configurator
+	scope routetable.RouteScope
+}
 
 func (o overlayInterface) Apply(ctx context.Context, c dataplane.InterfaceConfig) error {
-	ifc := netcfg.Interface{Name: c.Name, Addrs: c.Addrs, MTU: c.MTU, Up: c.Up}
+	addrs := c.Addrs
+	if o.scope == routetable.RouteScopeOverlay {
+		addrs = make([]netip.Prefix, len(c.Addrs))
+		for i, p := range c.Addrs {
+			addrs[i] = netip.PrefixFrom(p.Addr(), p.Addr().BitLen())
+		}
+	}
+	ifc := netcfg.Interface{Name: c.Name, Addrs: addrs, MTU: c.MTU, Up: c.Up}
 	return o.c.Apply(ctx, netcfg.Config{Interfaces: []netcfg.Interface{ifc}})
 }
 
@@ -34,9 +47,8 @@ func (o overlayInterface) Close() error { return o.c.Close() }
 // (routetable.Want.Upstreams: macOS's scoped routes, and the leak guard's
 // exemption), set by SetDirectUpstreams.
 type routeTable struct {
-	rt RouteEnforcer
-	// overlayOnly: every Want takes the overlay alone.
-	overlayOnly bool
+	rt    RouteEnforcer
+	scope routetable.RouteScope
 
 	// mu orders Enforce, SetDirectUpstreams and Close: every Enforce
 	// carries the upstreams of its time.
@@ -52,8 +64,8 @@ type routeTable struct {
 // errRouteTableClosed is SetDirectUpstreams's error after Close.
 var errRouteTableClosed = errors.New("route table closed")
 
-func newRouteTable(rt RouteEnforcer, overlayOnly bool) *routeTable {
-	return &routeTable{rt: rt, overlayOnly: overlayOnly}
+func newRouteTable(rt RouteEnforcer, scope routetable.RouteScope) *routeTable {
+	return &routeTable{rt: rt, scope: scope}
 }
 
 func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) error {
@@ -61,15 +73,20 @@ func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) er
 	defer t.mu.Unlock()
 	// Kept for SetDirectUpstreams, whose callers run on other goroutines:
 	// a copy of the engine's slices.
-	w.Overlay, w.Bypass = slices.Clone(w.Overlay), slices.Clone(w.Bypass)
+	w.Overlay, w.Bypass, w.Nodes = slices.Clone(w.Overlay), slices.Clone(w.Bypass), slices.Clone(w.Nodes)
 	t.want, t.exempted = &w, nil // the route table keeps trying it
 	return t.rt.Enforce(ctx, t.wantOf(w))
 }
 
+// wantOf is the route table's Want for w: with RouteScopeOverlay the
+// node addresses alone, none of what only routing everything needs.
 func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
+	if t.scope == routetable.RouteScopeOverlay {
+		return routetable.Want{RouteScope: t.scope, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6}
+	}
 	return routetable.Want{
 		TUN: w.TUN, Overlay: w.Overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
-		Upstreams: t.upstreams, OverlayOnly: t.overlayOnly,
+		Upstreams: t.upstreams,
 	}
 }
 
@@ -157,19 +174,28 @@ func (t *routeTable) Close() error {
 
 // dnsResolver is the node's resolver as the engine's Resolver; listen, if
 // valid, replaces where it listens and whom it answers (DataPlane's
-// tuning.dnsListen).
+// tuning.dnsListen). With routetable.RouteScopeOverlay every name outside
+// the space resolves direct, whatever the rules say: they route nothing
+// there, so a name they send to an exit or block would only fail.
 type dnsResolver struct {
 	s      *dns.Server
 	listen netip.Addr
+	scope  routetable.RouteScope
 }
 
-func (r dnsResolver) Update(c dataplane.ResolverConfig) {
+func (r dnsResolver) Update(c dataplane.ResolverConfig) { r.s.Update(r.config(c)) }
+
+// config is the resolver's configuration for the engine's c.
+func (r dnsResolver) config(c dataplane.ResolverConfig) dns.Config {
+	if r.scope == routetable.RouteScopeOverlay {
+		c.Route, c.RouteAddr = nil, nil // nil: direct
+	}
 	d := dnsConfig(c)
 	if r.listen.IsValid() && len(d.Listen) > 0 {
 		d.Listen = []netip.Addr{r.listen}
 		d.Clients = []netip.Prefix{netip.PrefixFrom(r.listen, r.listen.BitLen())}
 	}
-	r.s.Update(d)
+	return d
 }
 
 func dnsConfig(c dataplane.ResolverConfig) dns.Config {

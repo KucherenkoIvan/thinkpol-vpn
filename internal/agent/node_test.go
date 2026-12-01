@@ -12,13 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
 func testConfig(dir string) Config {
 	return Config{StateDir: dir, Mode: ModeDevice, LogLevel: "info", Interface: "thinkpol0", LinkMTU: 1500, MapPoll: time.Second,
-		Connect: true, APISocket: "/run/thinkpol-api/api.sock"}
+		Connect: true, APISocket: "/run/thinkpol-api/api.sock", RouteScope: routetable.RouteScopeAll}
 }
 
 // serverConfig is testConfig for a server: a's section runs in server
@@ -126,8 +127,10 @@ func TestPrepareChecksTheConfig(t *testing.T) {
 		{func(c *Config) { c.StateDir = "" }, "no state directory"},
 		{func(c *Config) { c.APISocket = "api.sock" }, "absolute path"},
 		{func(c *Config) { c.MapFile = filepath.Join(dir, "none") }, "none"},
-		{func(c *Config) { c.Routes = "direct" }, `routes "direct": want all or overlay`},
-		{func(c *Config) { c.Mode, c.Routes = ModeServer, RoutesOverlay }, `routes "overlay": a device's setting`},
+		{func(c *Config) { c.RouteScope = "direct" }, `routes "direct": want all or overlay`},
+		{func(c *Config) { c.RouteScope = "" }, `routes "": want all or overlay`},
+		{func(c *Config) { c.Mode, c.RouteScope = ModeServer, routetable.RouteScopeOverlay }, `routes "overlay": a device's setting`},
+		{func(c *Config) { c.KillSwitch, c.RouteScope = true, routetable.RouteScopeOverlay }, `kill switch on with routes "overlay"`},
 	} {
 		cfg := testConfig(dir)
 		tc.change(&cfg)
@@ -149,7 +152,7 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Mode: ModeDevice, LogLevel: "info", MapPoll: 5 * time.Second, Connect: true, APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true, Routes: RoutesAll}
+	want := Config{Mode: ModeDevice, LogLevel: "info", MapPoll: 5 * time.Second, Connect: true, APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true, RouteScope: routetable.RouteScopeAll}
 	if cfg != want {
 		t.Fatalf("defaults %+v", cfg)
 	}

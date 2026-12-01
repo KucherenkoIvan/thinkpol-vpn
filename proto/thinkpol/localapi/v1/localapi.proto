@@ -559,11 +559,8 @@ message Status {
   // A device's kill switch.
   KillSwitch kill_switch = 19;
   // What a device's route table takes into the tunnel, its node's
-  // setting: "all" (everything but what the rules send direct) or
-  // "overlay" (the overlay's addresses alone, beside another VPN: the
-  // rules, chains and rule preset don't apply, and there is no kill
-  // switch or IPv6 leak guard). Empty on a server.
-  string routes = 20;
+  // `routes` setting; unspecified on a server.
+  RouteScope route_scope = 20;
 }
 
 // KillSwitch is a device's kill switch.
@@ -600,6 +597,18 @@ message Uplink {
   // Why there is no uplink, a code: "no_default_route",
   // "uplink_unusable", "uplink_unknown", "unsupported".
   string error = 6;
+}
+
+// RouteScope is what a device's route table takes into the tunnel.
+enum RouteScope {
+  ROUTE_SCOPE_UNSPECIFIED = 0; // a server
+  // Everything but what the rules send direct (the default).
+  ROUTE_SCOPE_ALL = 1;
+  // The other nodes' overlay addresses alone, beside another VPN that
+  // keeps everything else: the rules, chains and rule preset don't
+  // apply, names outside the space resolve direct, and there is no kill
+  // switch or IPv6 leak guard.
+  ROUTE_SCOPE_OVERLAY = 2;
 }
 
 enum Mode {

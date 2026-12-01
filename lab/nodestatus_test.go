@@ -76,7 +76,7 @@ type nodeStatus struct {
 		Ready   bool   `json:"ready"`
 	} `json:"workers"`
 	RulePreset     string `json:"rule_preset"`
-	Routes         string `json:"routes"`
+	RouteScope     string `json:"route_scope"`
 	LastRunCrashed bool   `json:"last_run_crashed"`
 	RulesEnforced  bool   `json:"rules_enforced"`
 	Uplink         *struct {

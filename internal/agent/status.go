@@ -9,6 +9,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
@@ -66,10 +67,11 @@ type Status struct {
 	// KillSwitch is a device's kill switch: its toggles and whether it is
 	// in place as meant.
 	KillSwitch KillSwitchStatus
-	// Routes is what a device's route table takes into the tunnel, its
-	// node's setting (Config.Routes); empty on a server. With
-	// RoutesOverlay the rules, chains and rule preset don't apply.
-	Routes Routes
+	// RouteScope is what a device's route table takes into the tunnel,
+	// its node's setting (Config.RouteScope); empty on a server. With
+	// routetable.RouteScopeOverlay the rules, chains and rule preset
+	// don't apply.
+	RouteScope routetable.RouteScope
 	// LastRunCrashed: the previous run under a device's service left a
 	// trace on its stderr (LastRun.Crashed); Diagnostics has it.
 	LastRunCrashed bool
@@ -247,8 +249,8 @@ type report struct {
 	layoutFailed bool
 	// killSwitch is a device's kill switch (Status.KillSwitch).
 	killSwitch KillSwitchStatus
-	// routes is a device's Config.Routes (Status.Routes).
-	routes Routes
+	// routeScope is a device's Config.RouteScope (Status.RouteScope).
+	routeScope routetable.RouteScope
 	// lastRun is what the previous run left in the crash trace file
 	// (Node.KeepLastRun).
 	lastRun LastRun
@@ -319,7 +321,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != ""}
 	if p.mode != ModeServer {
 		s.RulePreset, s.ConnectOnBoot = p.preset, p.connectOnBoot
-		s.KillSwitch, s.Routes = p.killSwitch, p.routes
+		s.KillSwitch, s.RouteScope = p.killSwitch, p.routeScope
 	}
 	switch {
 	case p.mode == ModeServer && !p.serverRunning:
@@ -641,25 +643,17 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 	case up < len(dp.Neighbors):
 		add(HealthDegraded, ProblemNeighborDown)
 	}
-	switch {
-	case s.DefaultExitUnanswered:
-		add(HealthDown, ProblemExitNoHandshake)
-	case s.ExitsUnanswered > 0:
-		add(HealthDegraded, ProblemExitNoHandshake)
+	// The node addresses alone route nothing to an exit or by the
+	// preset: none of their problems is the device's.
+	routesAll := s.RouteScope != routetable.RouteScopeOverlay
+	if routesAll {
+		s.exitProblems(add)
 	}
 	if len(dp.Skipped) > 0 {
 		add(HealthDegraded, ProblemSkipped)
 	}
-	// With overlay-only routes the preset routes nothing: no problem of
-	// its own is one of the device's.
-	if s.PresetUnavailable && s.Routes != RoutesOverlay {
-		add(HealthDegraded, ProblemPresetUnavailable)
-	}
-	if !s.RulesEnforced && s.RulePreset != "" && s.Routes != RoutesOverlay {
-		add(HealthDegraded, ProblemPresetNotEnforced)
-	}
-	if s.RulesIncomplete && s.Routes != RoutesOverlay {
-		add(HealthDegraded, ProblemPresetIncomplete)
+	if routesAll {
+		s.presetProblems(add)
 	}
 	routeTableProblems(dp.RouteTable, add)
 	if s.DNSUnprotected {
@@ -670,6 +664,29 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 	}
 	if s.DNSNoUpstream {
 		add(HealthDegraded, ProblemDNSNoUpstream)
+	}
+}
+
+// exitProblems adds the problems of the exits the rules route to.
+func (s Status) exitProblems(add func(HealthLevel, Problem)) {
+	switch {
+	case s.DefaultExitUnanswered:
+		add(HealthDown, ProblemExitNoHandshake)
+	case s.ExitsUnanswered > 0:
+		add(HealthDegraded, ProblemExitNoHandshake)
+	}
+}
+
+// presetProblems adds the rule preset's problems.
+func (s Status) presetProblems(add func(HealthLevel, Problem)) {
+	if s.PresetUnavailable {
+		add(HealthDegraded, ProblemPresetUnavailable)
+	}
+	if !s.RulesEnforced && s.RulePreset != "" {
+		add(HealthDegraded, ProblemPresetNotEnforced)
+	}
+	if s.RulesIncomplete {
+		add(HealthDegraded, ProblemPresetIncomplete)
 	}
 }
 

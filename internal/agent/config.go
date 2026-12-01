@@ -13,6 +13,7 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/config"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
 // Mode is how a node runs its data plane.
@@ -25,19 +26,6 @@ const (
 	// ModeServer runs a supervisor that owns the public listeners and one
 	// sandboxed worker per space (docs/design/server-agent.md "Server agent").
 	ModeServer Mode = "server"
-)
-
-// Routes is what a device's route table takes into the tunnel.
-type Routes string
-
-const (
-	// RoutesAll, the default: everything, but what the rules send
-	// direct (routetable's split routes; Linux's policy rules).
-	RoutesAll Routes = "all"
-	// RoutesOverlay: the overlay's networks alone, beside another VPN
-	// that keeps the rest; the rules, chains and presets don't apply,
-	// and there is no kill switch or IPv6 leak guard (a device's only).
-	RoutesOverlay Routes = "overlay"
 )
 
 // Config is what `thinkpol up` runs with: the flags, then the environment,
@@ -102,9 +90,13 @@ type Config struct {
 	// (PRD D4: off).
 	KillSwitch bool `env:"THINKPOL_KILL_SWITCH" flag:"kill-switch" help:"a device's kill switch until a member sets it (thinkpol kill-switch): nothing but the entries leaves while the tunnel is down"`
 	AllowLAN   bool `env:"THINKPOL_ALLOW_LAN" flag:"allow-lan" help:"whether a device's kill switch lets the LAN out, until a member sets it (thinkpol allow-lan)"`
-	// Routes is what a device takes into the tunnel: all (the default)
-	// or the overlay alone (RoutesOverlay). A server refuses overlay.
-	Routes Routes `env:"THINKPOL_ROUTES" default:"all" flag:"routes" help:"a device's routes into the tunnel: all (everything but what its rules send direct), or overlay (the overlay's addresses alone, beside another VPN; no rules, kill switch or IPv6 guard)"`
+	// RouteScope is what a device takes into the tunnel: everything
+	// (routetable.RouteScopeAll, the default) or the other nodes' overlay
+	// addresses alone (routetable.RouteScopeOverlay), where the rules,
+	// chains and rule preset don't apply and there is no kill switch or
+	// IPv6 leak guard. A server, and a kill switch set here, refuse
+	// overlay.
+	RouteScope routetable.RouteScope `env:"THINKPOL_ROUTES" default:"all" flag:"routes" help:"a device's routes into the tunnel: all (everything but what its rules send direct), or overlay (the other nodes' overlay addresses alone, beside another VPN; no rules, kill switch or IPv6 guard)"`
 	// FailClosedAfterCrash keeps the kill switch's rules in place after a
 	// crash under the "everything" and "all but domestic" presets with the
 	// toggle off (PRD D4, "Crash posture"); false is the opt-out.
@@ -226,12 +218,12 @@ func (c Config) Validate() error {
 		errs = append(errs, err)
 	}
 	errs = append(errs, checkMapPoll(c.MapPoll))
-	if c.Routes == "" {
-		// A Config built without LoadConfig: the default.
-	} else if err := checkRoutes(c.Routes); err != nil {
-		errs = append(errs, err)
-	} else if c.Mode == ModeServer && c.Routes == RoutesOverlay {
-		errs = append(errs, fmt.Errorf("routes %q: a device's setting; a server routes nothing into a TUN of its own", c.Routes))
+	errs = append(errs, checkRouteScope(c.RouteScope))
+	if c.RouteScope == routetable.RouteScopeOverlay && c.Mode == ModeServer {
+		errs = append(errs, fmt.Errorf("routes %q: a device's setting; a server routes nothing into a TUN of its own", c.RouteScope))
+	}
+	if c.RouteScope == routetable.RouteScopeOverlay && c.KillSwitch {
+		errs = append(errs, fmt.Errorf("kill switch on with routes %q: it would refuse everything outside the overlay, which this device leaves to the system's routing", c.RouteScope))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return &ConfigError{err}
@@ -249,16 +241,13 @@ func checkMode(m Mode) error {
 	return fmt.Errorf("mode %q: want %s or %s", m, ModeDevice, ModeServer)
 }
 
-func checkRoutes(r Routes) error {
+func checkRouteScope(r routetable.RouteScope) error {
 	switch r {
-	case RoutesAll, RoutesOverlay:
+	case routetable.RouteScopeAll, routetable.RouteScopeOverlay:
 		return nil
 	}
-	return fmt.Errorf("routes %q: want %s or %s", r, RoutesAll, RoutesOverlay)
+	return fmt.Errorf("routes %q: want %s or %s", r, routetable.RouteScopeAll, routetable.RouteScopeOverlay)
 }
-
-// overlayRoutes is whether the node's device routes the overlay alone.
-func (c Config) overlayRoutes() bool { return c.Routes == RoutesOverlay }
 
 // checkLinkMTU: below 576 plus a link's overhead nothing fits.
 func checkLinkMTU(mtu int) error {

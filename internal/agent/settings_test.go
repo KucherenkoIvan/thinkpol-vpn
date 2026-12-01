@@ -15,6 +15,7 @@ import (
 
 	"github.com/KucherenkoIvan/go-kernel/config"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
@@ -235,13 +236,13 @@ func TestNodeSettingsPrecedence(t *testing.T) {
 				return c.DNSUpstream == "192.0.2.53,192.0.2.54:5353" && c.EgressAllowed == "10.0.0.0/8,2001:db8::/32"
 			}},
 		{"routes from the file", `{"routes": "overlay"}`, nil, nil,
-			func(c Config) bool { return c.Routes == RoutesOverlay }},
+			func(c Config) bool { return c.RouteScope == routetable.RouteScopeOverlay }},
 		{"routes: the default", `{}`, nil, nil,
-			func(c Config) bool { return c.Routes == RoutesAll }},
+			func(c Config) bool { return c.RouteScope == routetable.RouteScopeAll }},
 		{"routes: the environment over the file", `{"routes": "overlay"}`, map[string]string{"THINKPOL_ROUTES": "all"}, nil,
-			func(c Config) bool { return c.Routes == RoutesAll }},
+			func(c Config) bool { return c.RouteScope == routetable.RouteScopeAll }},
 		{"routes: a flag over the environment", `{}`, map[string]string{"THINKPOL_ROUTES": "all"}, []string{"-routes", "overlay"},
-			func(c Config) bool { return c.Routes == RoutesOverlay }},
+			func(c Config) bool { return c.RouteScope == routetable.RouteScopeOverlay }},
 		{"a list from the environment", `{"dns_upstream": ["192.0.2.53"]}`, map[string]string{"THINKPOL_DNS_UPSTREAM": "192.0.2.1"}, nil,
 			func(c Config) bool { return c.DNSUpstream == "192.0.2.1" }},
 	} {

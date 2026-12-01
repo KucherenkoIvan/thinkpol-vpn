@@ -20,6 +20,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
@@ -123,10 +124,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 		mismatch: modeMismatch(cfg.Mode, st), preset: n.device.Rules.Preset.String(), connectOnBoot: n.device.ConnectOnBoot}
 	if cfg.Mode != ModeServer {
 		n.report.killSwitch = n.killSwitchSettings().notApplied()
-		n.report.routes = cfg.Routes
-		if n.report.routes == "" {
-			n.report.routes = RoutesAll
-		}
+		n.report.routeScope = cfg.RouteScope
 	}
 	return n, nil
 }
@@ -576,7 +574,7 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	}
 	// Overlay-only routes leave the links to the OS's routing, another
 	// VPN's included: nothing would route them into the TUN.
-	reg, err := n.plat.Transports(!n.cfg.overlayRoutes())
+	reg, err := n.plat.Transports(n.cfg.RouteScope != routetable.RouteScopeOverlay)
 	if err != nil {
 		unlock()
 		return nil, err
@@ -600,8 +598,8 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	if n.bootChoice && n.Mode() != ModeServer {
 		n.remember(!n.conn.disconnected())
 	}
-	if n.Mode() != ModeServer && n.cfg.overlayRoutes() {
-		n.logs.Info("routes: overlay only: the route table takes the overlay's addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the rule preset don't apply, and there is no kill switch or IPv6 leak guard",
+	if n.cfg.RouteScope == routetable.RouteScopeOverlay {
+		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the rule preset don't apply, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard",
 			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
 	// A server's section in device mode (a server whose node file lost
@@ -639,7 +637,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		DNS:          n.cfg.DNS,
 		DNSUpstreams: n.dnsUpstreams,
 		RouteTable:   true,
-		OverlayOnly:  n.cfg.overlayRoutes(),
+		RouteScope:   n.cfg.RouteScope,
 		Namespace:    n.plat.WorkerHost,
 		Device:       &n.plat.DeviceHost,
 

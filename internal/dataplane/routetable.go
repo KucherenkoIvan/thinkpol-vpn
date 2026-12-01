@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
 // RouteTable enforces the rules in the OS routing table (route-table
@@ -38,6 +39,10 @@ type RouteTableWant struct {
 	// IPv6 says the TUN carries IPv6. Without it IPv6 is unreachable but
 	// for direct destinations and endpoints.
 	IPv6 bool
+	// Nodes are the other nodes' overlay addresses the map gives, inside
+	// the overlay's networks: what a device that routes the overlay
+	// alone takes into the TUN (the agent's choice).
+	Nodes []netip.Addr
 }
 
 // RouteTableStatus is how route-table enforcement stands: numbers and
@@ -210,7 +215,25 @@ func (e *Engine) routeTableWant() RouteTableWant {
 		Direct:  e.ruleTable.Direct(),
 		Bypass:  e.endpoints,
 		IPv6:    e.mtu > 0 && e.ipv6Off == nil,
+		Nodes:   e.nodes,
 	}
+}
+
+// nodesOf are the overlay addresses s gives its peers inside oc's
+// networks, but oc's own, sorted: every peer's, skipped ones too (the
+// router drops what it can't carry), IPv6 ones whether or not the
+// overlay carries IPv6.
+func nodesOf(s netmap.Section, oc OverlayConfig) []netip.Addr {
+	var out []netip.Addr
+	for _, p := range s.Peers {
+		for _, a := range p.Addresses {
+			if a.IsValid() && a.Zone() == "" && !a.Is4In6() && oc.inOverlay(a) && a != s.Node.IPv4 && a != s.Node.IPv6 {
+				out = append(out, a)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b netip.Addr) int { return a.Compare(b) })
+	return slices.Compact(out)
 }
 
 // warn logs msg, and err (which may quote the map) at debug level only.

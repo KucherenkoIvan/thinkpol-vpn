@@ -89,31 +89,40 @@
 //
 // # Overlay-only routes
 //
-// A Want with OverlayOnly (the node's `routes` "overlay": a device beside
-// another VPN that keeps everything else; docs/design/routing.md
-// "Overlay-only routes") lays out the overlay's lookup alone, and
-// ignores Direct, Bypass and Upstreams ([Want.Equal] too):
+// A Want with [RouteScopeOverlay] (the node's `routes` "overlay": a
+// device beside another VPN that keeps everything else;
+// docs/design/routing.md "Overlay-only routes") routes the other nodes'
+// overlay addresses alone ([Want.Nodes], from the map, following its
+// updates), never the space's whole network: another VPN's subnet inside
+// it (a mesh VPN's /16 inside 100.64.0.0/10) keeps its traffic. The
+// overlay's networks, the direct set, the endpoints and the upstreams
+// lay nothing out, and the TUN's own addresses are host routes (the
+// agent's overlay adapter), so the overlay configurator routes no
+// network into it either.
 //
-//   - Linux ([OverlayRouting]): rule 5298 (still needed: a route given
-//     with its device whose gateway lies inside the overlay's range
-//     would otherwise meet rule 5299), rule 5299, and in [Table] the
-//     overlay's routes into the TUN with an unreachable route behind
-//     each. No rule 5300 or 5301: everything else follows main and
-//     whatever other software put ahead of it. [Layout.Ahead] counts
-//     the foreign rules ahead of rule 5299.
-//   - macOS ([SplitRoutes]): the reject route behind each overlay
-//     network, and the shadows of foreign routes and untrusted on-link
-//     subnets inside the overlay's networks (a host route there still
-//     counts as [Layout.OverlayAhead]); no split, IPv6 reject, direct,
-//     endpoint or upstream routes, and nothing outside the overlay is
-//     shadowed or counted ahead.
+//   - Linux ([nodeRouting]): rule 5299 alone, an unconditional lookup of
+//     [Table], which holds a route into the TUN per node address (IPv6
+//     only while the TUN carries it) with an unreachable route behind
+//     each. A lookup that finds no node address goes on to the rules
+//     after it and main; no rule 5298, 5300 or 5301. A dead TUN, a crash
+//     included, leaves the unreachable routes: the node addresses are
+//     dropped, never sent to main. [Layout.Ahead] counts the foreign rules
+//     ahead of rule 5299: another VPN's rules there (wg-quick's, for
+//     one) take the node addresses before the tunnel does.
+//   - macOS ([nodeRoutes]): a host route per node address into the utun,
+//     or a reject route while the utun is down or doesn't carry the
+//     family. A host route outranks every foreign route containing the
+//     address, so nothing is shadowed. The kernel holds one route per
+//     destination: the reject can't sit behind the utun's route, so the
+//     watcher's re-apply changes one into the other, and a crash, which
+//     takes the utun's routes along, leaves the node addresses to the
+//     OS's routing until the next start. A foreign route holding a node
+//     address itself is left alone and counted ([Layout.OverlayAhead],
+//     health `overlay_routes_ahead`).
 //
-// The links' and the upstreams' sockets then get no [SocketControl] (the
-// agent's choice): they follow the OS's routing like everything else
-// outside the overlay. There is no leak guard: once the routes in place
-// are overlay-only, the Enforcer removes the guard (a crashed run's
-// included; [Guard.Close], retried every [RetryAfter] while it fails,
-// [ErrorGuard] meanwhile) and applies none.
+// The links' and the upstreams' sockets then get no [SocketControl] and
+// the Enforcer no [Guard] (the agent's choice): they follow the OS's
+// routing like everything else outside the overlay, IPv6 included.
 //
 // # The links' sockets
 //
