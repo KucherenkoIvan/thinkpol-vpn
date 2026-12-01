@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 )
 
 // NodeFile, in the state directory, is the operator's settings for this
@@ -29,16 +31,17 @@ const nodeFileLimit = 64 << 10
 // -map, -api-socket, -api-group) or how it is run (-service, -connect)
 // are not in it.
 type NodeSettings struct {
-	Mode          *Mode     `json:"mode"`
-	Interface     *string   `json:"interface"`
-	LinkMTU       *int      `json:"link_mtu"`
-	LogLevel      *string   `json:"log_level"`
-	MapPoll       *string   `json:"map_poll"`
-	DNS           *bool     `json:"dns"`
-	DNSUpstream   *[]string `json:"dns_upstream"`
-	EgressAllowed *[]string `json:"egress_allowed"`
-	KillSwitch    *bool     `json:"kill_switch"`
-	AllowLAN      *bool     `json:"allow_lan"`
+	Mode          *Mode                 `json:"mode"`
+	Isolation     *supervisor.Isolation `json:"isolation"`
+	Interface     *string               `json:"interface"`
+	LinkMTU       *int                  `json:"link_mtu"`
+	LogLevel      *string               `json:"log_level"`
+	MapPoll       *string               `json:"map_poll"`
+	DNS           *bool                 `json:"dns"`
+	DNSUpstream   *[]string             `json:"dns_upstream"`
+	EgressAllowed *[]string             `json:"egress_allowed"`
+	KillSwitch    *bool                 `json:"kill_switch"`
+	AllowLAN      *bool                 `json:"allow_lan"`
 	// FailClosedAfterCrash is the crash posture's opt-out (false).
 	FailClosedAfterCrash *bool `json:"fail_closed_after_crash"`
 }
@@ -79,6 +82,9 @@ func ApplyNodeFile(cfg *Config, flags *flag.FlagSet) error {
 	}
 	if s.Mode != nil && !given("Mode") {
 		cfg.Mode = *s.Mode
+	}
+	if s.Isolation != nil && !given("Isolation") {
+		cfg.Isolation = *s.Isolation
 	}
 	if s.Interface != nil && !given("Interface") {
 		cfg.Interface = *s.Interface
@@ -175,6 +181,10 @@ func (s NodeSettings) check() error {
 	}
 	if s.Mode != nil {
 		bad("mode", checkMode(*s.Mode))
+	}
+	if s.Isolation != nil {
+		_, err := supervisor.ParseIsolation(string(*s.Isolation))
+		bad("isolation", err)
 	}
 	if s.Interface != nil {
 		bad("interface", checkInterfaceName(*s.Interface))

@@ -15,6 +15,7 @@ import (
 
 	"github.com/KucherenkoIvan/go-kernel/config"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
@@ -57,7 +58,7 @@ func TestTheNodeFileIsStrictJSON(t *testing.T) {
 	}{
 		{"no file", "-", ""},
 		{"no settings", "{}", ""},
-		{"every key", `{"mode": "device", "interface": "tp0", "link_mtu": 1400, "log_level": "debug", "map_poll": "2s",
+		{"every key", `{"mode": "device", "isolation": "namespaces", "interface": "tp0", "link_mtu": 1400, "log_level": "debug", "map_poll": "2s",
 			"dns": false, "dns_upstream": ["192.0.2.53", "[2001:db8::53]:5353"], "egress_allowed": ["10.0.0.0/8"],
 			"kill_switch": true, "allow_lan": true, "fail_closed_after_crash": false}`, ""},
 		{"empty file", "", "empty: write {}"},
@@ -79,6 +80,8 @@ func TestTheNodeFileIsStrictJSON(t *testing.T) {
 		{"null", `{"link_mtu": null}`, `key "link_mtu": null: leave the key out for the default`},
 		{"null in a list", `{"dns_upstream": [null]}`, `key "dns_upstream": null in a list`},
 		{"a bad mode", `{"mode": "exit"}`, `key "mode": mode "exit"`},
+		{"a bad isolation", `{"isolation": "chroot"}`, `key "isolation": isolation "chroot": want namespaces or container`},
+		{"an empty isolation", `{"isolation": ""}`, `key "isolation": isolation "": want namespaces or container`},
 		{"a bad interface", `{"interface": "a/b"}`, `key "interface": interface name "a/b"`},
 		{"a link MTU too small", `{"link_mtu": 100}`, `key "link_mtu": link MTU 100`},
 		{"a bad log level", `{"log_level": "loud"}`, `key "log_level"`},
@@ -207,8 +210,15 @@ func TestNodeSettingsPrecedence(t *testing.T) {
 	}{
 		{"the default", `{}`, nil, nil,
 			func(c Config) bool {
-				return c.LinkMTU == 0 && c.Mode == ModeDevice && c.DNS && c.MapPoll == 5*time.Second
+				return c.LinkMTU == 0 && c.Mode == ModeDevice && c.DNS && c.MapPoll == 5*time.Second &&
+					c.Isolation == supervisor.IsolationNamespaces
 			}},
+		{"isolation from the file", `{"mode": "server", "isolation": "container"}`, nil, nil,
+			func(c Config) bool { return c.Isolation == supervisor.IsolationContainer }},
+		{"an isolation flag over the file", `{"mode": "server", "isolation": "container"}`, nil, []string{"-isolation", "namespaces"},
+			func(c Config) bool { return c.Isolation == supervisor.IsolationNamespaces }},
+		{"the isolation variable over the file", `{"mode": "server"}`, map[string]string{"THINKPOL_ISOLATION": "container"}, nil,
+			func(c Config) bool { return c.Isolation == supervisor.IsolationContainer }},
 		{"the file over the default", `{"link_mtu": 1400, "mode": "server", "dns": false, "map_poll": "2s"}`, nil, nil,
 			func(c Config) bool {
 				return c.LinkMTU == 1400 && c.Mode == ModeServer && !c.DNS && c.MapPoll == 2*time.Second

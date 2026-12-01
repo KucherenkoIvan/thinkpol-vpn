@@ -25,6 +25,10 @@ import (
 type wiring struct {
 	link  string
 	space netcfg.Configurator
+	// ns and transit are the space's namespace and addresses, for its
+	// egress table (followEgress).
+	ns      *os.File
+	transit transit
 }
 
 // wire creates w's veth pair with one end in the namespace ns, addresses
@@ -35,7 +39,7 @@ type wiring struct {
 // the supervisor's and the worker's own configurator (overlay) can't take
 // them.
 func (s *Supervisor) wire(w *worker, ns *os.File) (*wiring, error) {
-	wd := &wiring{}
+	wd := &wiring{ns: ns, transit: w.transit}
 	// A slot is reused after a space leaves, and a crashed incarnation's
 	// cleanup may have raced; delete any leftover of the name, of any link
 	// type, before adding.
@@ -57,8 +61,11 @@ func (s *Supervisor) wire(w *worker, ns *os.File) (*wiring, error) {
 	}
 	// The root end takes no router advertisements from the space: it has
 	// permanent neighbours and its own routes, and with IPv6 forwarding on
-	// accept_ra 1 would be ignored anyway, but 2 would not.
-	if err := s.opts.sysctls.Write("net/ipv6/conf/"+w.link+"/accept_ra", "0"); err != nil {
+	// accept_ra 1 would be ignored anyway, but 2 would not. Where
+	// /proc/sys is read-only (a container) the end has the default's
+	// value, so the hint names that.
+	if err := ensureSysctl(s.opts.sysctls, "net/ipv6/conf/"+w.link+"/accept_ra", "0", "net/ipv6/conf/default/accept_ra",
+		func(v string) bool { return v == "0" }); err != nil {
 		return wd, err
 	}
 	for _, p := range w.transit.root {
@@ -137,6 +144,16 @@ func (s *Supervisor) addNeighbours(w *worker, ns *os.File, rootLink netlink.Link
 		}
 	}
 	return nil
+}
+
+// followEgress rewrites the space's own egress table for e. A nil wiring
+// (container mode) has none: the container's table is the supervisor's,
+// rebuilt by its apply.
+func (wd *wiring) followEgress(e spaceEgress) error {
+	if wd == nil {
+		return nil
+	}
+	return applySpaceTable(wd.ns, wd.transit, e)
 }
 
 // unwire undoes wire: it releases the space end's configurator (the

@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -79,11 +78,13 @@ func (s *Supervisor) run(w *worker, log *slog.Logger) error {
 	// pid can't have been recycled under it.
 	defer func() {
 		p.kill()
-		_ = p.netns.Close()
+		if p.netns != nil {
+			_ = p.netns.Close()
+		}
 	}()
 	log = s.markStarted(w, p, log)
 
-	wired, err := s.wire(w, p.netns)
+	wired, err := s.iso.wire(w, p)
 	defer func() {
 		if err := wired.unwire(); err != nil {
 			log.Error("unwiring the worker's namespace", "err", err)
@@ -93,7 +94,7 @@ func (s *Supervisor) run(w *worker, log *slog.Logger) error {
 		return exitWith(ExitSpawnFailed, fmt.Errorf("wire the namespace: %w", err))
 	}
 
-	sn := newSession(s, w, p, ends.Control, ends.Data, log)
+	sn := newSession(s, w, p, wired, ends.Control, ends.Data, log)
 	if stopped, err := sn.awaitReady(); stopped || err != nil {
 		return exitWith(ExitNotReady, err)
 	}
@@ -102,8 +103,8 @@ func (s *Supervisor) run(w *worker, log *slog.Logger) error {
 
 // startWorker builds the worker's command for its space and starts it: the
 // command is the supervisor's own with -space appended, the pair's child
-// fds are its ControlFD and DataFD. The worker is fork+exec'd (not cloned)
-// into a new user namespace with every other namespace created inside it.
+// fds are its ControlFD and DataFD. The worker is fork+exec'd (not cloned),
+// as the isolator says (sysProcAttr).
 func (s *Supervisor) startWorker(w *worker, child [2]*os.File) (*process, error) {
 	cmd := exec.Command(s.opts.Command[0], append(slices.Clone(s.opts.Command[1:]), "-space", w.space.String())...)
 	if cmd.Path == selfExe {
@@ -120,36 +121,12 @@ func (s *Supervisor) startWorker(w *worker, child [2]*os.File) (*process, error)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.ExtraFiles = child[:] // ControlFD, DataFD
 	cmd.WaitDelay = time.Second
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		// A new user namespace first, with every other namespace created
-		// inside it, so the worker's capabilities (NET_ADMIN and the rest)
-		// apply only to its own namespaces: it maps to an unprivileged host
-		// uid and has no power over the root namespace's links.
-		Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS | syscall.CLONE_NEWPID |
-			syscall.CLONE_NEWNET | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS | unix.CLONE_NEWCGROUP,
-		UidMappings:                []syscall.SysProcIDMap{{ContainerID: 0, HostID: int(w.uid), Size: 1}},
-		GidMappings:                []syscall.SysProcIDMap{{ContainerID: 0, HostID: int(w.uid), Size: 1}},
-		GidMappingsEnableSetgroups: true,
-		// The child inherits host uid 0, which the map above doesn't cover, so
-		// without this it would be the overflow "nobody" uid inside its
-		// namespace. Becoming uid 0 there (host w.uid) makes it the namespace
-		// root that owns its mounts and interfaces; an empty Groups clears the
-		// supplementary groups it would otherwise inherit.
-		Credential: &syscall.Credential{Uid: 0, Gid: 0, Groups: []uint32{}},
-		// Ambient capabilities survive the exec; a process that is uid 0 in a
-		// new user namespace (mapped to an unprivileged host uid) would
-		// otherwise lose all capabilities, because the kernel's "root keeps
-		// caps across exec" shortcut checks the global root uid. These apply
-		// only inside the worker's own namespaces.
-		AmbientCaps: workerAmbientCaps,
-		Setsid:      true,
-		Pdeathsig:   syscall.SIGKILL,
+	cmd.SysProcAttr = s.iso.sysProcAttr(w)
+	startCmd := start
+	if s.iso.holdsNS() {
+		startCmd = startHoldingNS
 	}
-	if w.cg != nil {
-		cmd.SysProcAttr.UseCgroupFD = true
-		cmd.SysProcAttr.CgroupFD = w.cg.fd()
-	}
-	p, err := start(cmd)
+	p, err := startCmd(cmd)
 	for _, f := range child {
 		_ = f.Close()
 	}
@@ -187,10 +164,13 @@ func (s *Supervisor) awaitExit(p *process) bool {
 	}
 }
 
-// process is a started worker process with its network namespace held open.
+// process is a started worker process, with its network namespace held
+// open in namespaces mode.
 type process struct {
-	cmd   *exec.Cmd
-	pid   int
+	cmd *exec.Cmd
+	pid int
+	// netns is the process's network namespace (startHoldingNS), nil
+	// where it is the supervisor's own (start).
 	netns *os.File
 	gone  chan struct{} // closed once reaped
 	err   error         // Wait's result, set before gone closes
@@ -214,11 +194,22 @@ func startLocked(cmd *exec.Cmd) error {
 }
 
 // start starts cmd from a goroutine locked to its OS thread for the
-// process's whole life (the parent-death signal fires when the thread that
+// process's whole life: the parent-death signal fires when the thread that
 // forked the child exits, and Go ends a thread whose goroutine exits while
-// locked), and opens the child's network namespace before Wait can reap it,
-// so the pid can't be recycled under the open.
-func start(cmd *exec.Cmd) (*process, error) {
+// locked.
+func start(cmd *exec.Cmd) (*process, error) { return startOpening(cmd, nil) }
+
+// startHoldingNS is start, opening the child's network namespace before
+// Wait can reap it, so the pid can't be recycled under the open.
+func startHoldingNS(cmd *exec.Cmd) (*process, error) {
+	return startOpening(cmd, func(pid int) (*os.File, error) {
+		return os.Open(fmt.Sprintf("/proc/%d/ns/net", pid))
+	})
+}
+
+// startOpening is start, with openNS, if set, run on the child before
+// Wait can reap it.
+func startOpening(cmd *exec.Cmd, openNS func(pid int) (*os.File, error)) (*process, error) {
 	p := &process{cmd: cmd, gone: make(chan struct{})}
 	started := make(chan error, 1)
 	go func() {
@@ -231,7 +222,9 @@ func start(cmd *exec.Cmd) (*process, error) {
 			return
 		}
 		p.pid = cmd.Process.Pid
-		p.netns, p.err = os.Open(fmt.Sprintf("/proc/%d/ns/net", p.pid))
+		if openNS != nil {
+			p.netns, p.err = openNS(p.pid)
+		}
 		started <- p.err
 		if p.err != nil {
 			_ = cmd.Process.Kill()
