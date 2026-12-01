@@ -245,6 +245,7 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	if err := all.Stop(); err != nil {
 		t.Errorf("device-a, routes all: %v", err)
 	}
+	allMarked := marked() // routes "all" marks its links' packets
 
 	up = startUp(t, dev, "-map-poll", "1s", "-routes", "overlay")
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced, linkUp)
@@ -279,8 +280,8 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	} else if v4 != "" || v6 != "" {
 		t.Errorf("route-table routes left after the stop:\n%s\n%s", v4, v6)
 	}
-	if n := marked(); n != 0 {
-		t.Errorf("%d packets left with the links' mark", n)
+	if n := marked(); n != allMarked {
+		t.Errorf("%d packets left with the links' mark", n-allMarked)
 	}
 	if err := srv.Stop(); err != nil {
 		t.Errorf("server-1: %v", err)
