@@ -54,6 +54,10 @@ func TestSendQueueUnderSaturation(t *testing.T) {
 			}
 		}
 	}
+	if w := os.Getenv("THINKPOL_LAB_TP302_WMEM"); w != "" {
+		// The outer TCP's send buffer, capped in device-a's namespace.
+		dev.MustExec(t, "sysctl", "-w", "net.ipv4.tcp_wmem=4096 16384 "+w)
+	}
 	ifaces := []string{router.Interface(lab.NetDevices), router.Interface(lab.NetRelay)}
 	camouflage := lab.StartCamouflage(t, l)
 	space := newM0SpaceOn(t, router, server, lab.NetRelay)
