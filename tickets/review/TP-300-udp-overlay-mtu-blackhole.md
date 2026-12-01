@@ -27,12 +27,12 @@ Overlay packets of the advertised MTU reach the other end on every transport, so
 - The reality link's throughput ceiling: TP-299.
 
 ## Acceptance
-- [ ] the overlay MTU matches what the real path carries (by discovery or a safe default plus a per-link setting, as the design decides)
-- [ ] no silent blackhole: an oversize packet is reported or fragmented, and a test shows it
-- [ ] a reality-only path keeps its MTU when udp is only a fallback endpoint, or Notes explain why that isn't feasible
-- [ ] a lab test with a 1450-byte underlay MTU fails on master before the fix and passes after it
-- [ ] a link on a fallback endpoint returns to the preferred endpoint once it is reachable again, make-before-break, and a lab test shows it within a stated time and traffic-gap bound
-- [ ] the overlay MTU follows the links that are up, and the design says how a change while connected is applied without flapping
+- [x] the overlay MTU matches what the real path carries (by discovery or a safe default plus a per-link setting, as the design decides)
+- [x] no silent blackhole: an oversize packet is reported or fragmented, and a test shows it
+- [x] a reality-only path keeps its MTU when udp is only a fallback endpoint, or Notes explain why that isn't feasible
+- [x] a lab test with a 1450-byte underlay MTU fails on master before the fix and passes after it
+- [x] a link on a fallback endpoint returns to the preferred endpoint once it is reachable again, make-before-break, and a lab test shows it within a stated time and traffic-gap bound
+- [x] the overlay MTU follows the links that are up, and the design says how a change while connected is applied without flapping
 
 ## Context
 Measured on 2026-12-01: a Linux device on a home network, linked to a relay on a remote VPS.
@@ -53,3 +53,12 @@ Measured on 2026-12-01: a Linux device on a home network, linked to a relay on a
 ## Log
 - 2026-12-01 created in backlog
 - 2026-12-01 backlog → in-progress — owner: agent-transport, branch: tp-300-udp-mtu
+- 2026-12-01 cause confirmed in code and in the lab: on master's budget (udp default forced back to 1500, the lab test told to expect 1320) TestTCPCrossesAUDPLinkOnAnMTU1450Underlay fails: the 1320-byte DF ping is lost and a 1 MB TCP upload delivers 0 bytes; the test also runs that budget as its control half (-link-mtu 1500 on both ends)
+- 2026-12-01 fixes: udp default link MTU 1460 (overlay 1280), link_mtu per link in the map and the spec, overlay MTU from the links that are up (lower at once, raise after 10 s, re-apply), oversize warning per link, return to the preferred endpoint make before break; design in docs/design/transports.md "MTU" and overlay.md, RR70 for what path MTU discovery would still find
+- 2026-12-01 new tests: path TestALinkReturnsToItsPreferredEndpoint, TestALinkDoesNotRaceAnEndpointOfItsOwnTransport, TestAPreferredEndpointMustStayUpBeforeTrafficMoves, TestOversizePacketsAreCounted (warning); dataplane TestTheOverlayMTUFollowsTheLinksUp, TestOverlayMTUStartsFromTheFirstEndpoints, TestOverlayMTU (map and node link MTU cases); devmap TestLinksTakeTheSmallerLinkMTUOfTheirEnds, spec errors for link_mtu; netmap round trip carries link_mtu; lab TestTCPCrossesAUDPLinkOnAnMTU1450Underlay, TestALinkReturnsToRealityAfterFallingBackToUDP
+- 2026-12-01 mutations, each caught by its test (unit, on the Mac): preferable always false; preferable and prefer ignore the transport; no proof before the move; the fallback never retired; break before make (fallback closed before the move); start from every endpoint; the map's link MTU ignored; the node's setting not capping the map's; udp default back to 1500; raise without the hold; never lower while connected; the follower never woken; the writer drops link_mtu; the reader drops an inbound link's link_mtu; a link takes the larger link_mtu; the spec takes any link_mtu; a refused long packet not logged; an inbound link's map MTU ignored. Lab (on the Mac): no return to the preferred endpoint fails TestALinkReturnsToRealityAfterFallingBackToUDP (no active reality link within 40 s); udp default 1500 fails TestTCPCrossesAUDPLinkOnAnMTU1450Underlay (MTU 1320, and with the expectation moved, the crossing assertions)
+- 2026-12-01 lab runs at ee828e6c: TestALinkReturnsToRealityAfterFallingBackToUDP back on reality 4.8 s and 5.8 s after the unblock (bound 30 s), longest gap between 200 ms pings across the move 209 ms and 210 ms (bound 1 s), MTU back to 1370 9.8–10.0 s after the udp link closed (bound 20 s); TestTCPCrossesAUDPLinkOnAnMTU1450Underlay, TestM0, TestTheNodeFileSetsUp (now 1280 by default), TestLinksUnderTraffic, TestUpRunsTheM0Space pass; lab-gotest ./internal/dataplane/... passes (engine on real TUNs at 1280)
+- 2026-12-01 checks: Mac make lint 0, GOOS=linux go vet ./... 0, go test of the touched packages 0; make test 0; full make lab-test: every test passed, exit 2 only for the default stream's wall time (19m34s over its 15 m budget, another ticket's lab sharing the machine), reality / active prober not judged
+- 2026-12-01 out of scope: path TestAReattachedFarEndIsAckedAfresh flakes on master too (6 of 200 runs); TP-302 changes the same link write loop
+- 2026-12-01 deferred: path MTU discovery (full-size probes, or DF on udp sockets with the kernel's learned path MTU lowering a link's budget), RR70
+- 2026-12-01 in-progress → review
