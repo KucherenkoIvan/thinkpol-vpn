@@ -558,6 +558,9 @@ message Status {
   bool last_run_unreadable = 18;
   // A device's kill switch.
   KillSwitch kill_switch = 19;
+  // The running agent's version, as `thinkpol version` prints it: after
+  // `thinkpol service update`, the installed binary's.
+  string agent_version = 20;
 }
 
 // KillSwitch is a device's kill switch.

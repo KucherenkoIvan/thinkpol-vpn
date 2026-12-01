@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
@@ -18,6 +20,14 @@ import (
 // toolDirs are where the host's tools are looked up, never $PATH: install
 // runs as root.
 var toolDirs = []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin"}
+
+const (
+	// updatePoll is how often an update's wait reads the agent.
+	updatePoll = 500 * time.Millisecond
+	// updateSettle is how long the agent must stay back before the update
+	// holds: one that crashes right after it is up isn't taken.
+	updateSettle = 3 * time.Second
+)
 
 // toolTimeout bounds one tool's run; stopping the agent can take
 // StopTimeoutSeconds.
@@ -47,6 +57,48 @@ func HostInstaller(out io.Writer, plat agent.Platform) (Installer, error) {
 		RuntimeDirs: []string{agent.HostLockDir(), filepath.Dir(agent.DefaultAPISocket())},
 		Out:         out,
 	}, nil
+}
+
+// HostUpdater is the Updater for this host: its service manager, the
+// binaries run as root with the tools' environment (no SUDO_USER, so an
+// install adds no one to the group), readAgent, the running agent's
+// state through the local API, and wait, how long the agent is waited
+// on.
+func HostUpdater(out io.Writer, readAgent func(context.Context) (AgentState, error), wait time.Duration) (Updater, error) {
+	return Updater{
+		Installer: Installer{Root: "/", System: hostSystem(), CrashTrace: agent.CrashTracePath(), Out: out},
+		RunBinary: runBinary,
+		ReadAgent: readAgent,
+		Platform:  runtime.GOOS + "/" + runtime.GOARCH,
+		Wait:      wait,
+		Settle:    updateSettle,
+		Poll:      updatePoll,
+	}, nil
+}
+
+// runBinary runs a thinkpol binary, as runTool runs a tool, in a process
+// group of its own: a Ctrl-C at the terminal reaches the update, which
+// decides what to do, not an install halfway through its stop and start.
+// lock, the update's locked journal, is the child's fd 3: the flock is
+// the open file's, so the child holds it for as long as it lives, past
+// an update killed meanwhile. The tools the child runs inherit it too
+// (an inherited descriptor isn't close-on-exec); the agent the service
+// manager starts doesn't (it is launchd's or systemd's child).
+func runBinary(ctx context.Context, lock *os.File, path string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Env = []string{"PATH=" + strings.Join(toolDirs, ":"), "LANG=C", "LC_ALL=C"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if lock != nil {
+		cmd.ExtraFiles = []*os.File{lock}
+	}
+	// A child it started that keeps the output open doesn't hold the
+	// update past ctx.
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("%s %s: %w: %s", path, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
 }
 
 // CheckRoot refuses unless the process runs as root: the service is

@@ -40,6 +40,9 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 		line("maps refused:\t%d since the node started (the service's log says why)", n)
 	}
 	line("mode:\t%s", displayName(st.GetMode()))
+	if v := st.GetAgentVersion(); v != "" {
+		line("version:\t%s", v)
+	}
 	writeDeviceSettings(line, st)
 	if st.GetLastRunCrashed() {
 		line("last run:\tcrashed, or exited with an error (thinkpol diag shows its trace, as root)")
