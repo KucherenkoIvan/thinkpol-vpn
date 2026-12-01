@@ -26,11 +26,19 @@ import (
 // neighbor is an adjacent node and its open links: the one this node dials,
 // and any it accepted.
 type neighbor struct {
+	node    *Node
 	id      NodeID
 	follows bool // this node's id is the higher: it sends where answers come from
 	mu      sync.Mutex
 	links   []*link
-	active  *link // the link pick chose last
+	active  *link // the link pick chose last (setActiveLocked)
+	// pinned is a link this follower moved its traffic to (promote): it
+	// sends there until the leader's packets come on it too.
+	pinned *link
+	// carried is a link that took over from another while that was up, and
+	// carriedSince when the neighbor has been up since, without a gap.
+	carried      *link
+	carriedSince int64
 
 	lastRecv atomic.Pointer[link] // the link the neighbor's latest packet came on
 }
@@ -54,23 +62,92 @@ func (nb *neighbor) remove(l *link) {
 	if nb.active == l {
 		nb.active = nil
 	}
+	if nb.pinned == l {
+		nb.pinned = nil
+	}
+	if nb.carried == l {
+		nb.carried = nil
+	}
+}
+
+// setActiveLocked makes l the link the neighbor sends on, and tells
+// Options.OnLinks if that changed.
+func (nb *neighbor) setActiveLocked(l *link) {
+	if nb.active != l {
+		nb.active = l
+		nb.node.linksChanged()
+	}
+}
+
+// promote moves the neighbor's traffic to l, which takes over from prev:
+// l becomes active, and a follower sends on it until the leader's packets
+// come on it too (pinned), so both ends move before prev closes (the
+// leader follows: pick). The neighbor counts as up since prev came up, if it did.
+func (nb *neighbor) promote(l, prev *link) {
+	nb.mu.Lock()
+	defer nb.mu.Unlock()
+	nb.setActiveLocked(l)
+	if nb.follows {
+		nb.pinned = l
+	}
+	since := prev.upSince.Load()
+	if nb.carried == prev {
+		since = min(since, nb.carriedSince)
+	}
+	if since != 0 {
+		nb.carried, nb.carriedSince = l, since
+	}
+}
+
+// upSince is since when the neighbor has been up on l, which is up.
+func (nb *neighbor) upSince(l *link) int64 {
+	since := l.upSince.Load()
+	nb.mu.Lock()
+	defer nb.mu.Unlock()
+	if nb.carried == l {
+		since = min(since, nb.carriedSince)
+	}
+	return since
 }
 
 // pick returns the link to send on, and whether it is up. The leader
-// (the lower node id) keeps its active link while it is up; the follower
-// sends where the leader's latest packet came from, while that link is
-// up (not where its latest answer came from: an idle link's probe reply
-// would draw it there). Else the up link answered last, which becomes
-// active; else any link.
+// (the lower node id) keeps its active link while it is up, but moves to a
+// link it accepted once the follower's packets come on it if that link is
+// newer (the follower moved to a link it dialed: promote, or a redial) or
+// the active one is in doubt (the follower took the traffic back to its
+// fallback: handOver); the follower
+// sends on a link it pinned while that is up, else where the leader's
+// latest packet came from, while that link is up (not where its latest
+// answer came from: an idle link's probe reply would draw it there), else
+// on its active link while that is up. Else the up link answered last,
+// which becomes active; else any link.
 func (nb *neighbor) pick() (*link, bool) {
 	nb.mu.Lock()
 	defer nb.mu.Unlock()
-	if a := nb.active; a != nil && a.up() && !nb.follows {
-		return a, true
+	if !nb.follows {
+		if r, a := nb.lastRecv.Load(), nb.active; r != nil && r != a && !r.dialed && r.up() && (a == nil || r.created > a.created || a.doubted()) {
+			nb.setActiveLocked(r)
+		}
+		if a := nb.active; a != nil && a.up() {
+			return a, true
+		}
+	}
+	if p := nb.pinned; p != nil && nb.follows {
+		if p.up() {
+			if nb.lastRecv.Load() == p {
+				nb.pinned = nil
+			}
+			nb.setActiveLocked(p)
+			return p, true
+		}
+		nb.pinned = nil
 	}
 	if r := nb.lastRecv.Load(); r != nil && r.up() && nb.follows {
-		nb.active = r
+		nb.setActiveLocked(r)
 		return r, true
+	}
+	if a := nb.active; a != nil && a.up() {
+		return a, true
 	}
 	var best *link
 	var bestAnswer int64
@@ -80,7 +157,7 @@ func (nb *neighbor) pick() (*link, bool) {
 		}
 	}
 	if best != nil {
-		nb.active = best
+		nb.setActiveLocked(best)
 		return best, true
 	}
 	if nb.active != nil {
@@ -99,7 +176,7 @@ func (nb *neighbor) describe(c *Candidate, now int64) {
 	if l != nil {
 		c.RTT = time.Duration(l.rtt.Load())
 		if up {
-			c.UpFor = time.Duration(now - l.upSince.Load())
+			c.UpFor = time.Duration(now - nb.upSince(l))
 		}
 	}
 }
@@ -140,6 +217,7 @@ type link struct {
 
 	done      chan struct{}
 	closeOnce sync.Once
+	upCh      chan struct{} // closed when the link comes up
 
 	// Node times in nanoseconds; zero is never. A link is up once it was
 	// answered (liveness.go), until it closes.
@@ -164,7 +242,7 @@ type link struct {
 
 	packetsIn, packetsOut, bytesIn, bytesOut, queueFull atomic.Uint64
 	wgControlQueueFull, queueExpired                    atomic.Uint64
-	readFailures, writeFailures                         atomic.Uint64
+	readFailures, writeFailures, tooLong                atomic.Uint64
 
 	// For logs: the socket's local port, and the far end's address as
 	// last seen (the watcher's alone) with its tag (remoteTag).
@@ -191,7 +269,7 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 	l := &link{
 		tl: tl, node: n, dialed: dialed, transport: transportName, endpoint: endpoint,
 		lanes: newLanes(n.opts),
-		done:  make(chan struct{}), created: now,
+		done:  make(chan struct{}), upCh: make(chan struct{}), created: now,
 		probes:    make(map[uint64]int64),
 		localPort: portOf(tl.LocalAddr()),
 		// The far end's shaping isn't known here: it is taken to be this
@@ -210,7 +288,7 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 	n.nmu.Lock()
 	l.nb = n.neighbors[id]
 	if l.nb == nil {
-		l.nb = &neighbor{id: id, follows: bytes.Compare(n.id[:], id[:]) > 0}
+		l.nb = &neighbor{node: n, id: id, follows: bytes.Compare(n.id[:], id[:]) > 0}
 		n.neighbors[id] = l.nb
 	}
 	l.nb.add(l)
@@ -224,6 +302,14 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 }
 
 func (l *link) up() bool { return l.upSince.Load() != 0 && !l.closed() }
+
+// doubted reports whether the link is suspect (past a deadline for an
+// answer, or hinted while silent) or dead and closing.
+func (l *link) doubted() bool {
+	l.lmu.Lock()
+	defer l.lmu.Unlock()
+	return l.lv.probing || l.lv.closeAt != 0
+}
 
 // logAttrs describe the link in logs: whose it is, how it came, what it
 // carried. No network address: like Status, logs may leave the device. The
@@ -272,6 +358,7 @@ func (l *link) close(why string, err error) {
 		l.lmu.Unlock()
 		_ = l.tl.Close()
 		l.nb.remove(l)
+		defer l.node.linksChanged()
 		now := l.node.now()
 		attrs := append([]any{"reason", why}, l.logAttrs(now)...)
 		if err != nil {
@@ -296,6 +383,19 @@ func (l *link) failed(op string, count *atomic.Uint64, err error) {
 		level = slog.LevelInfo
 	}
 	l.node.opts.Log.Log(context.Background(), level, "link "+op+" failed", append(l.logAttrs(0), "err", redact(err))...)
+}
+
+// refusedTooLong logs a frame of size bytes the transport refused as too
+// long for the link: the first of a link at warning level, since what the
+// overlay sends at that size is lost until the link's network MTU is set
+// lower (the map's link_mtu, or the node's), the rest at debug.
+func (l *link) refusedTooLong(size int, err error) {
+	level := slog.LevelDebug
+	if l.tooLong.Add(1) == 1 {
+		level = slog.LevelWarn
+	}
+	l.node.opts.Log.Log(context.Background(), level, "link refused a packet as too long for its network",
+		append(l.logAttrs(0), "frame_bytes", size, "err", redact(err))...)
 }
 
 // watchRemote logs the far end's address changing under the link (a NAT
@@ -529,6 +629,7 @@ func (l *link) writeLoop() {
 			return
 		case errors.Is(err, transport.ErrPacketTooLong) || errors.Is(err, transport.ErrPacketSize):
 			l.node.counters.tooLarge.Add(1)
+			l.refusedTooLong(size, err)
 		default:
 			l.node.counters.writeFailed.Add(1)
 			l.failed("write", &l.writeFailures, err)
@@ -719,36 +820,33 @@ type dialLoop struct {
 func (d *dialLoop) stop() { d.cancel() }
 
 // startDial dials id's endpoints in priority order until one gives a link,
-// keeps that link until it dies, and starts over from the first endpoint.
-// A link that was never proven counts as a failed dial: the next attempt
-// tries the next endpoint, after a backoff.
+// keeps that link until it dies (hold), and starts over from the first
+// endpoint, or from the one hold names. A link that was never proven
+// counts as a failed dial: the next attempt tries the next endpoint, after
+// a backoff.
 func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
 	ctx, cancel := context.WithCancel(n.ctx)
 	d := &dialLoop{endpoints: eps, cancel: cancel, started: n.now()}
 	n.spawn(func() {
 		backoff, next, failures := n.opts.RedialMin, 0, 0
+		var r returns
 		for ctx.Err() == nil {
 			ep := eps[next]
-			dctx, dcancel := context.WithTimeout(ctx, n.opts.DialTimeout)
-			tl, err := ep.Dialer.Dial(dctx, ep.Address, ep.Config)
-			dcancel()
+			tl, err := n.dialEndpoint(ctx, ep)
 			heard := false
 			if err == nil {
 				l := n.addLink(id, tl, true, ep.Transport, next, ep.Config.Shaping)
-				select {
-				case <-l.done:
-				case <-ctx.Done():
-					l.close("no longer dialed (the table changed, or the node stopped)", nil)
+				switch outcome, resume := n.hold(ctx, eps, l, next, &r); outcome {
+				case holdStopped:
 					return
-				}
-				heard = l.upSince.Load() != 0
-				if !heard {
+				case holdDied:
+					heard = true
+					backoff, next, failures = n.opts.RedialMin, resume, 0
+				case holdNeverUp:
 					err = fmt.Errorf("no answer within %v", n.opts.DialTimeout)
 				}
 			}
-			if heard {
-				backoff, next, failures = n.opts.RedialMin, 0, 0
-			} else {
+			if !heard {
 				if ctx.Err() != nil {
 					return
 				}
@@ -774,4 +872,10 @@ func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
 		}
 	})
 	return d
+}
+
+func (n *Node) dialEndpoint(ctx context.Context, ep Endpoint) (transport.Link, error) {
+	dctx, cancel := context.WithTimeout(ctx, n.opts.DialTimeout)
+	defer cancel()
+	return ep.Dialer.Dial(dctx, ep.Address, ep.Config)
 }

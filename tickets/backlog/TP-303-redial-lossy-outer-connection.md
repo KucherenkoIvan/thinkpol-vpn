@@ -6,7 +6,7 @@ area: dataplane/transport
 stream: transports
 repo: thinkpol-vpn
 size: M
-depends_on: []
+depends_on: [TP-300]
 refs: [docs/design/path-liveness.md#busy-links, docs/design/transports.md#transports, docs/design/overlay.md#data-plane-every-node-one-binary]
 owner: ""
 branch: ""
@@ -37,8 +37,9 @@ A `reality` link whose outer TCP connection keeps losing packets moves to a fres
 Measured on 2026-12-01 on a real mesh, a device on a home network and a relay on a remote VPS. On one network path to the relay, some outer connections lost 5–10% of their packets for their whole life (cwnd 9–17, 12–15 RTOs, 5–6% of bytes resent, about 1 Mbit/s), while a fresh connection minutes later was clean (cwnd 48 → 200, 4 KB resent in 9 MB, 16–34 Mbit/s). Plain TCP and ICMP to the same host showed the same per-connection fate, so the loss belongs to the path, per 5-tuple, not to thinkpol. One bad connection stayed bad for 1 h 22 min.
 
 ## Notes
-- Depends on make-before-break link replacement. The brief that filed this named TP-300 for that machinery, but TP-300 is the udp overlay MTU ticket; no make-before-break ticket exists yet, so this one builds it unless another lands first.
+- Depends on make-before-break link replacement: TP-300 built it for a link's return to its preferred endpoint (internal/dataplane/path/prefer.go).
 - Built after a sweep confirms the pattern (per-5-tuple loss that a fresh connection escapes).
 
 ## Log
 - 2026-12-01 created in backlog (owner: measurement follow-up)
+- 2026-12-02 depends_on: [TP-300], whose return to the preferred endpoint brought make-before-break link replacement; Notes updated

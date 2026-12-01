@@ -119,7 +119,31 @@
 // With no answer within T = 2·[Options.ControlHold] + D + R it closes,
 // sending a close notice the far end obeys, and a dialed link is redialed
 // through its endpoints in priority order with a backoff
-// ([Options.RedialMin], [Options.RedialMax]). So a link dying under
+// ([Options.RedialMin], [Options.RedialMax]). A dialed link up on a
+// fallback endpoint dials the earlier endpoints of other transports in the
+// background (prefer.go), a round after each wait in
+// [Options.PreferRetry], spread ±25 %; endpoints of its own transport
+// aren't dialed beside it, since a listener keeps one link per
+// credential. The first whose link stays up for [Options.PreferProof]
+// takes the traffic, make before break: both ends send on it while the
+// fallback is still open (a follower that dialed it sends there until the
+// leader's packets follow, and the leader follows a link it accepted once
+// the follower's packets come on it, if that link is newer or its own is
+// suspect), and the fallback stays open, idle but probed, while the move
+// is young (10·PreferProof, at most 30 s), then closes with a close
+// notice: for that window the node holds two links to the neighbor. If
+// the new link dies young, the fallback takes the traffic back, and the
+// move is a strike: the next return waits PreferRetry.Max, doubled for
+// each further strike in a row (up to 16·PreferRetry.Max), so a censor
+// that passes probes and kills bulk traffic can't make a link swing
+// between the two (RESIDUAL-RISKS.md RR71 says what the attempts show);
+// one that dies young with the fallback gone is replaced through the
+// fallback's endpoint. If the fallback dies while a link is on probation,
+// that link takes over at once; while a background dial still waits for
+// an answer, that dial is given up, so the link is redialed no later than
+// without one. The neighbor counts as up from the fallback's first answer
+// on.
+// So a link dying under
 // traffic is found within S + R + T of its last answer, 2.0–4.5 s
 // unshaped. Packets moving to another of a neighbor's links, or a peer's
 // to another first hop, make a link silent for R suspect at once.

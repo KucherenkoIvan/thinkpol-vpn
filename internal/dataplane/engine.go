@@ -61,9 +61,15 @@ type EngineConfig struct {
 	// tests, and platforms where the OS configures the TUN it hands over
 	// (Android's VpnService, Apple's NetworkExtension).
 	Interface InterfaceConfigurator
-	// LinkMTU is the MTU of the network under every link; 0 means
-	// DefaultLinkMTU.
+	// LinkMTU is the MTU of the network under the node's links, IP header
+	// included, when the node knows it: it caps what the map says of each
+	// link. 0 leaves each link the map's, or its transport's default
+	// (LinkBudgets).
 	LinkMTU int
+	// MTURaiseHold is how long the links that carry traffic must allow a
+	// larger overlay MTU before it is raised (default
+	// DefaultMTURaiseHold).
+	MTURaiseHold time.Duration
 	// Path tunes the path layer; its Space is set from Space.
 	Path path.Options
 	// Log gets WireGuard's errors and handshake timeouts, the links' lives
@@ -144,6 +150,11 @@ type Engine struct {
 	// interfaceWatched is closed when the interface's watcher has stopped
 	// (nil without an Interface).
 	interfaceWatched chan struct{}
+	// linkEvents wakes followLinks when a link comes up or closes, traffic
+	// moves to another link, or an Apply ran;
+	// linksFollowed is closed once it has stopped.
+	linkEvents    chan struct{}
+	linksFollowed chan struct{}
 
 	mu     sync.Mutex
 	closed bool
@@ -154,6 +165,14 @@ type Engine struct {
 	routes  osRoutes
 	inbound map[string]*transport.PeerTable
 	links   map[string][]transport.PeerLink // last applied, by transport
+
+	// section is the last section an Apply ran, which followLinks applies
+	// again at a new MTU, and whole whether it applied whole: after one
+	// that failed, followLinks only lowers the MTU. budgets are the links'
+	// of the section applied last (LinkBudgets).
+	section *netmap.Section
+	whole   bool
+	budgets LinkBudgets
 
 	// What runs now, for the router table and Status.
 	mtu      int
@@ -224,10 +243,24 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("dataplane: TUN name: %w", err)
 	}
+	if cfg.MTURaiseHold <= 0 {
+		cfg.MTURaiseHold = DefaultMTURaiseHold
+	}
+	linkEvents := make(chan struct{}, 1)
 	opts := cfg.Path
 	opts.Space = cfg.Space
 	if opts.Log == nil {
 		opts.Log = cfg.Log
+	}
+	onLinks := opts.OnLinks
+	opts.OnLinks = func() {
+		select {
+		case linkEvents <- struct{}{}:
+		default:
+		}
+		if onLinks != nil {
+			onLinks()
+		}
 	}
 	node, err := path.NewNode(path.NodeID(cfg.ID), opts)
 	if err != nil {
@@ -243,6 +276,9 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		ownRules:  cfg.Rules,
 		geoipSets: make(map[[32]byte]*lists.Set),
 		ifcTiming: defaultInterfaceTiming,
+
+		linkEvents:    linkEvents,
+		linksFollowed: make(chan struct{}),
 	}
 	e.assign, e.rules = e.layout, e.ruleRoutes
 	e.devices = deviceSet{key: cfg.WireGuardKey, router: e.router, node: node, log: cfg.Log, byName: map[string]*egressDevice{}}
@@ -252,6 +288,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		e.interfaceWatched = make(chan struct{})
 		go e.watchInterface()
 	}
+	go e.followLinks()
 	return e, nil
 }
 
@@ -296,9 +333,18 @@ func (e *Engine) Apply(ctx context.Context, s netmap.Section) error {
 	if e.closed {
 		return ErrEngineClosed
 	}
+	return e.applyLocked(ctx, s)
+}
+
+// applyLocked is Apply with the engine locked. The section is kept for
+// followLinks even when it failed: re-applying an older one would bring
+// back what the failed one revoked. After a failure followLinks only
+// lowers the MTU (what the overlay sends past a link's budget is lost);
+// raising waits for an Apply that applies whole.
+func (e *Engine) applyLocked(ctx context.Context, s netmap.Section) error {
 	e.tracing = newApplyTrace(time.Now())
-	step, err := e.apply(ctx, s)
-	e.lastErr = ""
+	step, err := e.apply(ctx, s, 0)
+	e.lastErr, e.section, e.whole = "", &s, err == nil
 	if err != nil {
 		e.lastErr = step
 		e.debug("apply failed", "step", step, "err", err)
@@ -325,7 +371,8 @@ func (e *Engine) lastApplyLocked() (ApplyTrace, bool) {
 	return tr, true
 }
 
-func (e *Engine) apply(ctx context.Context, s netmap.Section) (Step, error) {
+// apply carries s at overlay MTU mtu; 0 for mapMTU's.
+func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, error) {
 	if s.Node.ID != e.cfg.ID {
 		err := fmt.Errorf("dataplane: section of node %s, not %s", s.Node.ID, e.cfg.ID)
 		e.tracing.mark(StepSection, err)
@@ -336,7 +383,7 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section) (Step, error) {
 	for _, p := range s.Peers {
 		e.peerNames[p.ID] = p.Name
 	}
-	pc, in, oc, ocErr := e.configsOf(s)
+	pc, in, oc, ocErr := e.configsOf(s, mtu)
 	e.links = in.Links
 	for name, table := range e.inbound {
 		table.Set(in.Links[name])
@@ -362,12 +409,22 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section) (Step, error) {
 }
 
 // configsOf is what s asks of the path layer, the listeners and the
-// overlay (its error: the section can't run here); what they skip is
-// recorded, and logged at debug level.
-func (e *Engine) configsOf(s netmap.Section) (PathConfig, InboundConfig, OverlayConfig, error) {
+// overlay at overlay MTU mtu (0: mapMTU's, and followLinks is woken to
+// raise it later if the links allow more), and the overlay's error (the
+// section can't run here); what they skip is recorded, and logged at debug
+// level.
+func (e *Engine) configsOf(s netmap.Section, mtu int) (PathConfig, InboundConfig, OverlayConfig, error) {
 	pc := PathConfigFrom(s, e.cfg.Registry)
-	in := AcceptedInbound(s, e.cfg.Registry, e.cfg.Space, e.cfg.LinkMTU)
-	mtu := OverlayMTU(&pc, &in, e.cfg.Registry, e.cfg.LinkMTU)
+	in, b := AcceptedInbound(s, e.cfg.Registry, e.cfg.Space, e.cfg.LinkMTU)
+	b.budgetAndDropTooSmall(&pc, nil)
+	if mtu == 0 {
+		mtu = e.mapMTU(b)
+		select {
+		case e.linkEvents <- struct{}{}:
+		default:
+		}
+	}
+	e.budgets = b
 	oc, ocErr := OverlayConfigFrom(s, e.cfg.WireGuardKey.Public(), mtu)
 	details := slices.Concat(pc.Skipped, in.Skipped, oc.Skipped)
 	for _, d := range details {
@@ -621,6 +678,7 @@ func (e *Engine) Close() error {
 	if e.interfaceWatched != nil {
 		<-e.interfaceWatched
 	}
+	<-e.linksFollowed
 	e.serial.Lock()
 	defer e.serial.Unlock()
 	e.mu.Lock()

@@ -125,6 +125,7 @@ func TestPrepareChecksTheConfig(t *testing.T) {
 		{func(c *Config) { c.Interface = "a/b" }, `interface name "a/b"`},
 		{func(c *Config) { c.Interface = "much-too-long-name" }, "1 to 15"},
 		{func(c *Config) { c.LinkMTU = 100 }, "link MTU 100"},
+		{func(c *Config) { c.LinkMTU = 755 }, "link MTU 755: want 756 to 65535"},
 		{func(c *Config) { c.MapPoll = 0 }, "map poll interval"},
 		{func(c *Config) { c.StateDir = "" }, "no state directory"},
 		{func(c *Config) { c.APISocket = "api.sock" }, "absolute path"},

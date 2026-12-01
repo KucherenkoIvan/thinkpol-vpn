@@ -2,6 +2,7 @@ package dataplane
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
@@ -12,6 +13,9 @@ import (
 type InboundConfig struct {
 	// Links are keyed by transport name.
 	Links map[string][]transport.PeerLink
+	// LinkMTU is the map's network MTU of the links that set one, by
+	// transport name, then peer.
+	LinkMTU map[string]map[transport.NodeID]int
 	// Skipped says what was left out of the section, and why.
 	Skipped []SkipDetail
 }
@@ -36,6 +40,15 @@ func InboundFrom(s netmap.Section, reg *transport.Registry, space transport.Spac
 			continue
 		}
 		c.Links[in.Transport] = append(c.Links[in.Transport], pl)
+		if in.LinkMTU > 0 {
+			if c.LinkMTU == nil {
+				c.LinkMTU = make(map[string]map[transport.NodeID]int)
+			}
+			if c.LinkMTU[in.Transport] == nil {
+				c.LinkMTU[in.Transport] = make(map[transport.NodeID]int)
+			}
+			c.LinkMTU[in.Transport][pl.Peer.Node] = int(min(in.LinkMTU, math.MaxInt32))
+		}
 	}
 	return c
 }
@@ -69,9 +82,11 @@ func peerLink(in netmap.InboundLink, reg *transport.Registry, space transport.Sp
 // server's supervisor authenticates its shared listeners against each
 // space's AcceptedInbound, so the two can't disagree. It is InboundFrom
 // (which applies the node's ingress setting) less the links too small for
-// the overlay over linkMTU (OverlayMTU's rule; 0 means DefaultLinkMTU).
-func AcceptedInbound(s netmap.Section, reg *transport.Registry, space transport.SpaceID, linkMTU int) InboundConfig {
+// the overlay (LinkBudgets' rule, linkMTU the node's own setting, 0 for
+// none), with the budgets of the links kept.
+func AcceptedInbound(s netmap.Section, reg *transport.Registry, space transport.SpaceID, linkMTU int) (InboundConfig, LinkBudgets) {
 	in := InboundFrom(s, reg, space)
-	OverlayMTU(&PathConfig{}, &in, reg, linkMTU)
-	return in
+	b := newLinkBudgets(reg, linkMTU)
+	b.budgetAndDropTooSmall(nil, &in)
+	return in, b
 }

@@ -24,6 +24,10 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
+// labRaiseHold is the lab engines' overlay MTU raise hold, short so a
+// test waits little for a raise.
+const labRaiseHold = 200 * time.Millisecond
+
 // namespace creates a network namespace for the test and returns its name.
 func namespace(t *testing.T, prefix string) string {
 	t.Helper()
@@ -160,6 +164,7 @@ func (nd *labNode) start(t *testing.T, reg *transport.Registry, tr *udp.Transpor
 	}
 	e, err := dataplane.NewEngine(dataplane.EngineConfig{
 		ID: nd.id, Space: testSpace, WireGuardKey: nd.key, Registry: reg, TUN: dev, Interface: overlayInterface{cfg}, Path: fastPaths,
+		MTURaiseHold: labRaiseHold,
 	})
 	if err != nil {
 		// Still the caller's.
@@ -262,8 +267,8 @@ func TestNamespacesPingOverTheOverlay(t *testing.T) {
 		if err != nil || !strings.Contains(string(out), nd.v4.String()+"/16") || !strings.Contains(string(out), nd.v6.String()+"/48") {
 			t.Fatalf("%s: TUN addresses: %v\n%s", nd.name, err, out)
 		}
-		if out, err := inNamespace(nd.ns, "ip", "-o", "link", "show", "dev", tun.DefaultName); err != nil || !strings.Contains(string(out), "mtu 1320") {
-			t.Fatalf("%s: TUN link, want MTU 1320: %v\n%s", nd.name, err, out)
+		if out, err := inNamespace(nd.ns, "ip", "-o", "link", "show", "dev", tun.DefaultName); err != nil || !strings.Contains(string(out), "mtu 1280") {
+			t.Fatalf("%s: TUN link, want MTU 1280: %v\n%s", nd.name, err, out)
 		}
 	}
 
@@ -280,8 +285,10 @@ func TestNamespacesPingOverTheOverlay(t *testing.T) {
 	}
 
 	// Links shaped down to less than IPv6's minimum turn IPv6 off on
-	// device-a, and back on when the shaping goes. Linux drops an
-	// interface's IPv6 addresses below 1280; Apply puts them back.
+	// device-a, and back on when the shaping goes: the Apply lowers the
+	// MTU at once, and the links' follower raises it again once the raise
+	// hold has passed. Linux drops an interface's IPv6 addresses below
+	// 1280; the re-apply puts them back.
 	shaped, err := transport.Shaping{Padding: transporttest.Buckets(1000, 8000)}.Marshal()
 	if err != nil {
 		t.Fatal(err)
@@ -305,9 +312,10 @@ func TestNamespacesPingOverTheOverlay(t *testing.T) {
 	if err := nodes[a].engine.Apply(context.Background(), a.section); err != nil {
 		t.Fatal(err)
 	}
-	if st := nodes[a].engine.Status(); !st.IPv6 || st.MTU != 1320 {
-		t.Fatalf("unshaped again: status %+v", st)
-	}
+	eventually(t, "device-a's overlay back at 1280 with IPv6", func() bool {
+		st := nodes[a].engine.Status()
+		return st.IPv6 && st.MTU == 1280
+	})
 	nodes[a].ping(t, b.v6)
 	nodes[b].ping(t, a.v6)
 
@@ -366,11 +374,11 @@ func TestTheOverlayComesBackAfterALinkBounce(t *testing.T) {
 	// put the address back before the MTU was changed, and the one that
 	// fixes the MTU comes only after the re-apply cooldown.
 	back := func() bool {
-		return strings.Contains(addrs(), a.v6.String()+"/48") && strings.Contains(link(), "mtu 1320")
+		return strings.Contains(addrs(), a.v6.String()+"/48") && strings.Contains(link(), "mtu 1280")
 	}
 	for deadline := time.Now().Add(wait); !back(); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("TUN not back after the bounce, want its IPv6 address and MTU 1320:\n%s%s", addrs(), link())
+			t.Fatalf("TUN not back after the bounce, want its IPv6 address and MTU 1280:\n%s%s", addrs(), link())
 		}
 	}
 	a.ping(t, s.v4)

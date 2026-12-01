@@ -94,7 +94,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | ID | Requirement | Pri | M |
 |---|---|---|---|
 | N1 | Every node in a space gets an overlay IPv4 address and a per-space random IPv6 (ULA) address | must | M0 |
-| N2 | Any device reaches any other device in its space, through a relay when no direct path exists | must | M0 |
+| N2 | Any device reaches any other device in its space, through a relay when no direct path exists, but for the rows of [RESIDUAL-RISKS.md](RESIDUAL-RISKS.md) whose Breaks column names N2 | must | M0 |
 | N3 | Overlay names resolve: `<device>.<space>.internal` | must | M1 |
 | N4 | Direct device-to-device paths via hole punching, relay as fallback; a space-level setting | later | — |
 | N5 | A server node serves several spaces; each gets its own isolated network stack on the node (addresses, routes, firewall, NAT, keys); no traffic or route crosses spaces | must | M4; the agent is structured for it from M0 |
@@ -111,7 +111,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | R2 | Ordered rules with actions `direct`, `chain:<name>`, `block`; matchers `default`, `cidr`, `geoip` | must | M1 |
 | R3 | Space-wide default rules plus per-device overrides; presets "everything" and "all but domestic" | must | M1 (presets per device); M4 (per-device custom rules, set by the controller) |
 | R4 | DNS follows the rules: `direct` domains go to a domestic resolver, everything else through the tunnel; no DNS leaks, but for the rows of [RESIDUAL-RISKS.md](RESIDUAL-RISKS.md) whose Breaks column names R4 | must | M1 (Linux lab; macOS: no DNS leak proven yet, TP-085) |
-| R5 | Chains of two or more hops; hops can be hop groups | must | M3 |
+| R5 | Chains of two or more hops; hops can be hop groups, but for the rows of [RESIDUAL-RISKS.md](RESIDUAL-RISKS.md) whose Breaks column names R5 | must | M3 |
 | R6 | Hop group policies `failover`, `lowest-latency`, `spread` | must: failover; should: others | M3 |
 | R7 | Switching entries keeps the exit, so open connections survive | must | M3 |
 | R8 | Domain matchers (`domain`, `domain-suffix`, `geosite`) enforced in userspace mode | later | — |

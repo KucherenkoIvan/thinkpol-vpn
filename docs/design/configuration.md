@@ -31,7 +31,7 @@ The file is root-owned, 0600, in the 0700 state directory; `up` refuses (exit 78
 | `mode` | `"device"` or `"server"`; never the map's node kind (TP-111). A device runs no server's section: one whose map makes it a server carries nothing and leaves the host alone (`mode_mismatch`) | `-mode` | `"device"` |
 | `isolation` | `"namespaces"` or `"container"`: a server's. `"container"` takes the container the server runs in as its one space's isolation, needing no SYS_ADMIN ([container mode](server-agent.md#container-mode)); refused outside server mode, and at the start where `/proc/sys/net` is writable or the network namespace is the host's | `-isolation` | `"namespaces"` |
 | `interface` | string, a TUN name | `-interface` | the platform's |
-| `link_mtu` | whole number, 576 to 65535; 0 is the default | `-link-mtu` | 1500 |
+| `link_mtu` | whole number, 756 to 65535; 0 is the default. The MTU of the network under the node's links in IPv6 terms (an IPv4 path MTU plus 20; [transports](transports.md), "MTU"): it caps this node's budget for every datagram (`udp`) link, so only what this node sends; the spec's `link_mtu` binds both ends of a link. Stream transports (`reality`) ignore it: TCP segments their packets to fit the path | `-link-mtu` | the map's for each link, else the transport's: 1460 `udp`; stream transports always 1500 |
 | `log_level` | `"debug"`, `"info"`, `"warn"` or `"error"` | `-log-level` | `"info"` |
 | `map_poll` | duration string, at least `"100ms"` | `-map-poll` | `"5s"` |
 | `dns` | true or false | `-dns` | true |

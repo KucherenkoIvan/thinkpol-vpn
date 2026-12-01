@@ -12,7 +12,9 @@ import (
 )
 
 const (
-	// DefaultLinkMTU is the MTU assumed for the network under every link.
+	// DefaultLinkMTU is the MTU assumed for the network under a link of a
+	// stream transport, and of a datagram transport without a default of
+	// its own (transport.LinkMTUDefaulter).
 	DefaultLinkMTU = 1500
 	// MinOverlayMTU is the smallest overlay MTU a node runs with: every
 	// IPv4 host must take 576-byte packets.
@@ -20,6 +22,11 @@ const (
 	// MinIPv6MTU is IPv6's minimum link MTU; below it the overlay carries
 	// IPv4 only.
 	MinIPv6MTU = 1280
+	// MinLinkMTU is the smallest link MTU a node or the map may set: the
+	// one that leaves MinOverlayMTU on an unshaped udp link, the built-in
+	// transport with the most overhead (overlay_test.go checks it). A
+	// shaped link needs more; one that doesn't get it is skipped.
+	MinLinkMTU = 756
 	// linkHeaders is what a link's own packets carry under the transport:
 	// an IPv6 header (the larger family, whatever the endpoint's) and UDP.
 	linkHeaders = 40 + 8
@@ -54,83 +61,199 @@ func ipv6OffCode(err error) IPv6Off {
 	return IPv6OffOther
 }
 
-// OverlayMTU is the TUN MTU a node's links allow: the smallest WireGuard
-// message budget (path.MessageBudget) over every endpoint it dials and every
-// link it accepts, each with its own transport and shaping, less WireGuard's
-// overhead, on a network of linkMTU under each link (0 means
-// DefaultLinkMTU). Links are budgeted as IPv6 whatever the family of their
-// endpoint, so nodes agree as long as their links do: 1320 for unshaped udp
-// over 1500. This is the node's own floor: the space-wide overlay MTU is
-// the map builder's (TP-030), and a relay drops and counts what is too long
-// for its next link (path.Counters.TooLarge).
-//
-// A link that leaves less than MinOverlayMTU is dropped from pc and in
-// (skipped as ReasonMTUTooSmall) rather than holding the node back: the
-// rest of the section still applies, revocations included. With no link
-// left, the registry's transports, unshaped, give the budget.
-func OverlayMTU(pc *PathConfig, in *InboundConfig, reg *transport.Registry, linkMTU int) int {
-	if linkMTU <= 0 {
-		linkMTU = DefaultLinkMTU
-	}
-	unit := linkMTU - linkHeaders
-	overlay := func(name string, s transport.Shaping) (int, bool) {
-		t, ok := reg.Get(name)
-		if !ok {
-			return 0, false
-		}
-		return path.MessageBudget(t, s, unit) - wg.Overhead, true
-	}
+// LinkBudgets are the overlay MTUs a node's links allow: each link's
+// WireGuard message budget (path.MessageBudget), with its own transport
+// and shaping, on the network MTU under it (networkMTU), less WireGuard's
+// overhead. Links are budgeted as IPv6 whatever the family of their
+// endpoint, so the two ends of a link agree: 1280 for unshaped udp on its
+// default of 1460, 1370 for reality on 1500. The engine runs the overlay
+// at the smallest budget of the links that carry traffic (upMTU;
+// docs/design/transports.md "MTU"); a relay drops and counts what is too
+// long for its next link (path.Counters.TooLarge).
+type LinkBudgets struct {
+	// Dialed are by adjacent node, then by endpoint, in the path table's
+	// order.
+	Dialed map[path.NodeID][]int
+	// Accepted are by transport, then by adjacent node.
+	Accepted map[string]map[path.NodeID]int
+
+	reg     *transport.Registry
+	nodeMTU int // EngineConfig.LinkMTU
+}
+
+func newLinkBudgets(reg *transport.Registry, nodeMTU int) LinkBudgets {
+	return LinkBudgets{Dialed: make(map[path.NodeID][]int), Accepted: make(map[string]map[path.NodeID]int), reg: reg, nodeMTU: nodeMTU}
+}
+
+// Initial is the overlay MTU while no link carries traffic: the smallest
+// budget of the first endpoint of every link dialed and of every link
+// accepted; with neither, of the registry's transports, unshaped.
+func (b LinkBudgets) Initial() int {
 	mtu := -1
 	use := func(m int) {
 		if mtu < 0 || m < mtu {
 			mtu = m
 		}
 	}
+	for _, eps := range b.Dialed {
+		use(eps[0])
+	}
+	for _, byNode := range b.Accepted {
+		for _, m := range byNode {
+			use(m)
+		}
+	}
+	if mtu < 0 {
+		for _, name := range b.reg.Names() {
+			m, _ := b.budget(name, transport.Shaping{}, 0)
+			use(m)
+		}
+	}
+	return mtu
+}
 
+// of is the budget of an adjacent node's link; false for a link the
+// section doesn't have (any more).
+func (b LinkBudgets) of(node path.NodeID, l path.LinkStatus) (int, bool) {
+	if l.Dialed {
+		eps := b.Dialed[node]
+		if l.Endpoint < 0 || l.Endpoint >= len(eps) {
+			return 0, false
+		}
+		return eps[l.Endpoint], true
+	}
+	m, ok := b.Accepted[l.Transport][node]
+	return m, ok
+}
+
+// upMTU is the smallest budget of the links in nbs that carry traffic:
+// each neighbor's active link, while it is up. A link on probation (a
+// return to a preferred endpoint, not yet moved to) carries none, and
+// doesn't count. False while no link of the section carries traffic.
+func (b LinkBudgets) upMTU(nbs []path.NeighborStatus) (int, bool) {
+	mtu, ok := 0, false
+	for _, nb := range nbs {
+		for _, l := range nb.Links {
+			if !l.Up || !l.Active {
+				continue
+			}
+			if m, known := b.of(nb.Node, l); known && (!ok || m < mtu) {
+				mtu, ok = m, true
+			}
+		}
+	}
+	return mtu, ok
+}
+
+// networkMTU is the network MTU, IP header included, a link of t is
+// budgeted on. For a datagram transport, whose packets the network must
+// carry whole, it is the map's for the link (fromMap) and the node's own
+// (EngineConfig.LinkMTU), the smaller where both are set; else the
+// transport's default (transport.LinkMTUDefaulter); else DefaultLinkMTU.
+// It is in IPv6 terms (the docs' link_mtu): the largest IPv6 packet the
+// network carries, which is 20 bytes more than the IPv4 path MTU a ping
+// measures on it. A stream transport's packets TCP segments to fit the
+// path, so neither setting applies to it: DefaultLinkMTU.
+func networkMTU(t transport.Transport, fromMap, node int) int {
+	if t.Network() != "udp" {
+		return DefaultLinkMTU
+	}
+	switch {
+	case fromMap > 0 && node > 0:
+		return min(fromMap, node)
+	case fromMap > 0:
+		return fromMap
+	case node > 0:
+		return node
+	}
+	if d, ok := t.(transport.LinkMTUDefaulter); ok {
+		return d.DefaultLinkMTU()
+	}
+	return DefaultLinkMTU
+}
+
+// budget is the overlay MTU a link of transport name with shaping s leaves
+// on the map's network MTU fromMap (0: none); false for a transport the
+// registry doesn't have.
+func (b LinkBudgets) budget(name string, s transport.Shaping, fromMap int) (int, bool) {
+	t, ok := b.reg.Get(name)
+	if !ok {
+		return 0, false
+	}
+	return path.MessageBudget(t, s, networkMTU(t, fromMap, b.nodeMTU)-linkHeaders) - wg.Overhead, true
+}
+
+// budgetAndDropTooSmall budgets the links of pc and in (either may be
+// nil). An endpoint or an accepted link that leaves less than
+// MinOverlayMTU is dropped from pc or in (skipped as ReasonMTUTooSmall)
+// rather than holding the node back: the rest of the section still
+// applies, revocations included.
+func (b *LinkBudgets) budgetAndDropTooSmall(pc *PathConfig, in *InboundConfig) {
+	if pc != nil {
+		b.budgetDialed(pc)
+	}
+	if in != nil {
+		b.budgetAccepted(in)
+	}
+}
+
+func (b *LinkBudgets) budgetDialed(pc *PathConfig) {
 	links := pc.Table.Links[:0]
 	for _, l := range pc.Table.Links {
+		mtus := pc.LinkMTU[l.Node]
 		eps := l.Endpoints[:0]
-		for _, e := range l.Endpoints {
-			m, ok := overlay(e.Transport, e.Config.Shaping)
+		var kept, budgets []int
+		for i, e := range l.Endpoints {
+			fromMap := 0
+			if i < len(mtus) {
+				fromMap = mtus[i]
+			}
+			m, ok := b.budget(e.Transport, e.Config.Shaping, fromMap)
 			if !ok || m < MinOverlayMTU {
 				pc.Skipped = append(pc.Skipped, skipOf(netmap.NodeID(l.Node), ItemEndpoint, ReasonMTUTooSmall,
 					fmt.Errorf("%s endpoint leaves %d bytes for the overlay", e.Transport, m)))
 				continue
 			}
-			use(m)
 			eps = append(eps, e)
+			kept = append(kept, fromMap)
+			budgets = append(budgets, m)
 		}
 		if len(eps) == 0 {
 			pc.Skipped = append(pc.Skipped, skipOf(netmap.NodeID(l.Node), ItemLink, ReasonMTUTooSmall, nil))
+			delete(pc.LinkMTU, l.Node)
 			continue
 		}
 		l.Endpoints = eps
+		if mtus != nil {
+			pc.LinkMTU[l.Node] = kept
+		}
 		links = append(links, l)
+		b.Dialed[l.Node] = budgets
 	}
 	pc.Table.Links = links
+}
 
+func (b *LinkBudgets) budgetAccepted(in *InboundConfig) {
 	for name, pls := range in.Links {
 		kept := pls[:0]
 		for _, pl := range pls {
-			m, ok := overlay(name, pl.Shaping)
+			node := path.NodeID(pl.Peer.Node)
+			m, ok := b.budget(name, pl.Shaping, in.LinkMTU[name][pl.Peer.Node])
 			if !ok || m < MinOverlayMTU {
 				in.Skipped = append(in.Skipped, skipOf(netmap.NodeID(pl.Peer.Node), ItemInbound, ReasonMTUTooSmall,
 					fmt.Errorf("%s link leaves %d bytes for the overlay", name, m)))
 				continue
 			}
-			use(m)
+			if b.Accepted[name] == nil {
+				b.Accepted[name] = make(map[path.NodeID]int)
+			}
+			if prev, dup := b.Accepted[name][node]; !dup || m < prev {
+				b.Accepted[name][node] = m
+			}
 			kept = append(kept, pl)
 		}
 		in.Links[name] = kept
 	}
-
-	if mtu < 0 {
-		for _, name := range reg.Names() {
-			m, _ := overlay(name, transport.Shaping{})
-			use(m)
-		}
-	}
-	return mtu
 }
 
 // OverlayConfig is what the overlay takes from a node's section.

@@ -61,7 +61,7 @@ There is no node config file. `up` reads the environment (`agent.LoadConfig`, wi
 | `THINKPOL_MODE` | `-mode` | `device` (`auto` until TP-111) | flag help; `agent` doc; configuration.md; runbook; RESIDUAL-RISKS.md RR42 (as server mode) |
 | `THINKPOL_LOG_LEVEL` | `-log-level` | `info` | flag help; `agent` doc |
 | `THINKPOL_INTERFACE` | `-interface` | platform default | flag help only |
-| `THINKPOL_LINK_MTU` | `-link-mtu` | `0` (1500) | flag help only |
+| `THINKPOL_LINK_MTU` | `-link-mtu` | `0` (the map's, else 1460 `udp`, 1500 stream) | flag help only |
 | `THINKPOL_MAP_POLL` | `-map-poll` | `5s` | flag help; runbook; `agent` doc (as `-map-poll`) |
 | `THINKPOL_CONNECT` | `-connect` | `true` | flag help; `agent` doc; `localapi` doc (as `-connect`) |
 | `THINKPOL_CONNECT_ON_BOOT` | `-connect-on-boot` | empty (the service sets `on` or `off`) | flag help; `agent`, `service` docs |
@@ -93,6 +93,7 @@ These are not user-facing. They are read by the lab tooling and by tests, and by
 | Variable | Read by | Effect |
 |---|---|---|
 | `THINKPOL_LAB` | tests, `thinkpol` | set in lab nodes; tests that need root or namespaces skip without it; `thinkpol` reads the next one only with it set to 1 |
+| `THINKPOL_LAB_MTU_RAISE_HOLD` | `thinkpol`, in a lab node only | a device's overlay MTU raise hold, 100 ms to under 10 s; anything else is the default (10 s) |
 | `THINKPOL_LAB_KILL_SWITCH_REAPPLY` | `thinkpol`, in a lab node only | the kill switch's re-apply period, 1 s to under 10 s, its direct destinations expiring after three periods; anything else is the defaults (10 s, 30 s) |
 | `THINKPOL_LAB_PROJECT` | lab | replaces the checkout part of Compose project names |
 | `THINKPOL_LAB_RUN` | lab, Makefile | the run id in test and gotest labs' names; `make lab-test` sets one |

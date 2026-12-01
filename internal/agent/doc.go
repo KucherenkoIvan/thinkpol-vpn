@@ -59,7 +59,9 @@
 //
 //	mode            "device" (the default) or "server" (-mode)
 //	interface       the TUN's name (-interface)
-//	link_mtu        the MTU under the links, 576 to 65535; 0: 1500 (-link-mtu)
+//	link_mtu        the MTU under the links in IPv6 terms, 756 to 65535; caps
+//	                what this node sends; 0: the map's or the transports'
+//	                defaults (-link-mtu)
 //	log_level       "debug", "info", "warn" or "error" (-log-level)
 //	map_poll        how often to check the map file, a duration like "5s" (-map-poll)
 //	dns             whether a device runs its resolver, true or false (-dns)

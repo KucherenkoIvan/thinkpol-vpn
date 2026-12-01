@@ -95,6 +95,13 @@ type neighborStatus struct {
 	Up     bool   `json:"up"`
 	// UpSince is zero while down (`null`).
 	UpSince time.Time `json:"up_since"`
+	Links   []struct {
+		Transport string `json:"transport"`
+		Dialed    bool   `json:"dialed"`
+		Endpoint  int    `json:"endpoint"`
+		Active    bool   `json:"active"`
+		Up        bool   `json:"up"`
+	} `json:"links"`
 }
 
 // errSchemaVersion: the status is of a schema the lab doesn't read; no

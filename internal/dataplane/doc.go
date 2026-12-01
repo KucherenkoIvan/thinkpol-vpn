@@ -35,18 +35,42 @@
 //
 // # The overlay's MTU
 //
-// The overlay's MTU ([OverlayMTU]) is what the node's links leave after
-// the transport, the path header and WireGuard. Links are budgeted as
-// IPv6 whatever their endpoint's family, so nodes agree as long as their
-// links do: 1320 for unshaped udp over a link MTU of 1500
-// ([DefaultLinkMTU]). The overlay MTU is meant to be space-wide, computed
-// by the map builder from every link's budget (TP-030); until then each
-// node uses the floor of its own links, and a relay drops and counts the
-// packets too long for its next link (path.Counters.TooLarge). A link that
-// leaves less than [MinOverlayMTU] is skipped rather than holding the node
-// back. Where the MTU is below IPv6's minimum of 1280 ([MinIPv6MTU]), the
-// overlay carries IPv4 only and the node's status says so
-// (Status.IPv6Off).
+// Each link's budget ([LinkBudgets]) is what it leaves after the
+// transport, the path header and WireGuard, on the network MTU under it.
+// For a datagram transport that is the map's for the link, capped by the
+// node's own setting ([EngineConfig.LinkMTU]), else the transport's
+// default (transport.LinkMTUDefaulter: 1460 for udp), else
+// [DefaultLinkMTU]; a stream transport (reality), whose packets TCP
+// segments to fit the path, is always budgeted on [DefaultLinkMTU], so a
+// link MTU never lowers it. A link MTU is in IPv6 terms, the largest IPv6 packet the network carries:
+// links are budgeted as IPv6 whatever their endpoint's family, so the two
+// ends agree (1280 for unshaped udp, 1370 for reality), and an IPv4 path
+// MTU, as a ping measures it, is 20 less than the link MTU that fits it.
+// No link MTU below [MinLinkMTU] is accepted. The engine runs the overlay
+// at the smallest budget of the links that carry traffic (each adjacent
+// node's active link: one on probation for a return to a preferred
+// endpoint doesn't count), starting from [LinkBudgets.Initial] (the
+// links' first endpoints and the links it accepts): a smaller budget
+// applies as soon as traffic moves to its link, a larger one only once it
+// has held for [EngineConfig.MTURaiseHold], and with no link carrying
+// traffic the MTU stays. An Apply never raises it; a change applies the
+// last section that applied whole again at the new MTU ([StepMTU] in
+// logs, not an Apply), retried with a backoff if it fails. A relay drops
+// and counts the packets too long for its next link
+// (path.Counters.TooLarge), as a link does what its transport refuses. A
+// link that leaves less than [MinOverlayMTU] is skipped rather than
+// holding the node back. Where the MTU is below IPv6's minimum of 1280
+// ([MinIPv6MTU]), the overlay carries IPv4 only and the node's status
+// says so (Status.IPv6Off).
+//
+// The overlay MTU is meant to be space-wide, computed by the map builder
+// from every link's budget (TP-030); until then each node runs its own, so
+// nodes on links of different budgets differ (a device on reality at
+// 1370, its peer on udp at 1280), and a relay drops what is too long for
+// its next link: a relayed non-TCP packet above the smaller MTU is lost
+// (TCP fits each end's MSS to its own MTU), and on a chain whose servers
+// are linked over udp, so is full-size TCP from a device on reality
+// (RESIDUAL-RISKS.md RR72).
 //
 // # The overlay interface after a link event
 //
