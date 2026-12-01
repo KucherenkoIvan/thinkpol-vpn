@@ -465,7 +465,7 @@ func TestOnlyALinkThatSendsIsJudged(t *testing.T) {
 	b, c := f.bind("B", peer("A", "A")), f.bind("C", peer("A", "A"))
 	keepSending(t, a, b, a.endpoint(t, "B"), "to B")
 	keepSending(t, a, c, a.endpoint(t, "C"), "to C")
-	time.Sleep(1500 * time.Millisecond)
+	time.Sleep(3 * time.Second)
 	for _, of := range []string{"B", "C"} {
 		if cnt, _ := f.redialsOf("A", of); cnt != (path.RedialCounts{}) {
 			t.Fatalf("link to %s: redials %+v, want none", of, cnt)
@@ -661,7 +661,7 @@ func TestAShadowLinkIsRetired(t *testing.T) {
 	t.Parallel()
 	f := lossFabric(t, 0, 3, 4)
 	f.add("A", "B")
-	f.dialLossy("A", "B", 0)
+	dials := f.dialLossy("A", "B", 0)
 	a, b := f.bind("A", peer("B", "B")), f.bind("B", peer("A", "A"))
 	toB := a.endpoint(t, "B")
 	got := keepSending(t, a, b, toB, "hello")
@@ -682,9 +682,13 @@ func TestAShadowLinkIsRetired(t *testing.T) {
 		return n == 2
 	})
 	start := time.Now()
+	var own time.Duration // A's own link's age at start: the older
+	if s, _ := f.neighbor("B", "A"); len(s.Links) == 2 {
+		own = max(s.Links[0].UpFor, s.Links[1].UpFor)
+	}
 	eventually(t, "B retires the shadow", func() bool {
 		s, _ := f.neighbor("B", "A")
-		return len(s.Links) == 1 && s.Links[0].UpFor > time.Since(start)
+		return len(s.Links) == 1 && s.Links[0].UpFor > own+time.Since(start)-100*time.Millisecond
 	})
 	if d := time.Since(start); d > 3*time.Second {
 		t.Fatalf("the shadow retired after %v, want within the 2 s rule and a watch", d)
@@ -692,6 +696,9 @@ func TestAShadowLinkIsRetired(t *testing.T) {
 	ab.stop()
 	ba.stop()
 	keepSending(t, a, b, toB, "A's own link carries on")
+	if n := dials.Load(); n != 1 {
+		t.Fatalf("A dialed %d times, want once: its own link was never closed", n)
+	}
 }
 
 // A try stops a return to a preferred endpoint that is still dialing:
@@ -723,5 +730,41 @@ func TestATryAndAReturnTakeTurns(t *testing.T) {
 	}
 	if c, _ := f.redialsOf("A", "B"); c.Tried != 1 {
 		t.Fatalf("redials %+v, want the one try", c)
+	}
+}
+
+// The operator's settings replace the loss rule's defaults; zero ones
+// leave them.
+func TestTheOperatorsLossSettingsApply(t *testing.T) {
+	off, threshold, gap, perHour := path.EffectiveLoss(path.Options{})
+	if off || threshold != path.DefaultLossThreshold || gap != path.DefaultLossRedialMinWait || perHour != path.DefaultLossRedialsPerHour {
+		t.Fatalf("defaults: off %t, threshold %v, gap %v, %d an hour", off, threshold, gap, perHour)
+	}
+	off, threshold, gap, perHour = path.EffectiveLoss(path.Options{LossRedial: path.LossRedial{Off: true, Threshold: 0.025, MinWait: 5 * time.Minute, MaxPerHour: 2}})
+	if !off || threshold != 0.025 || gap != 5*time.Minute || perHour != 2 {
+		t.Fatalf("set: off %t, threshold %v, gap %v, %d an hour", off, threshold, gap, perHour)
+	}
+}
+
+// With redials off, a lossy link is judged and shows its share, but is
+// never redialed.
+func TestRedialsOffStillMeasure(t *testing.T) {
+	t.Parallel()
+	f := lossFabric(t, 0, 3, 4)
+	f.opts.LossRedial.Off = true
+	f.add("A", "B")
+	dials := f.dialLossy("A", "B", 0.05)
+	a, b := f.bind("A", peer("B", "B")), f.bind("B", peer("A", "A"))
+	toB := a.endpoint(t, "B")
+	got := keepSending(t, a, b, toB, "hello")
+	startFlow(t, a, b, toB)
+	startFlow(t, b, a, got.ep)
+	eventually(t, "the link judged lossy", func() bool {
+		_, share := f.redialsOf("A", "B")
+		return share > 0.049
+	})
+	time.Sleep(time.Second)
+	if c, _ := f.redialsOf("A", "B"); c != (path.RedialCounts{}) || dials.Load() != 1 {
+		t.Fatalf("redials %+v, %d dials; want none, 1", c, dials.Load())
 	}
 }

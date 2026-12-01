@@ -103,3 +103,13 @@ func (j *judge) Take(share float64) (done, keepNew bool) { return j.take(share) 
 
 // Verdict is the judge's outcome so far.
 func (j *judge) Verdict() tryOutcome { return j.verdict }
+
+// EffectiveLoss is the loss rule o runs with: its operator settings over
+// the defaults.
+func EffectiveLoss(o Options) (off bool, threshold float64, gap time.Duration, perHour int) {
+	o, err := o.withDefaults()
+	if err != nil {
+		panic(err)
+	}
+	return o.loss.off, o.loss.threshold, o.loss.gap, o.loss.perHour
+}

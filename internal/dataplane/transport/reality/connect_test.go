@@ -61,3 +61,35 @@ func TestConnectRetriesABlackholedSYNOnAFreshSocket(t *testing.T) {
 		}
 	})
 }
+
+// TestADialsConnectsAreBoundByTheConnectTimeout: a connect that outlasts
+// Options.ConnectTimeout gives way to a fresh socket; by default a
+// connect has DefaultConnectTimeout.
+func TestADialsConnectsAreBoundByTheConnectTimeout(t *testing.T) {
+	if got := New(Options{}).ConnectTimeout(); got != DefaultConnectTimeout {
+		t.Fatalf("default connect timeout %v, want %v", got, DefaultConnectTimeout)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	var calls atomic.Int64
+	// The first socket stalls past the bound before it connects, as an
+	// unanswered SYN would.
+	stall := func(string, string, syscall.RawConn) error {
+		if calls.Add(1) == 1 {
+			time.Sleep(150 * time.Millisecond)
+		}
+		return nil
+	}
+	tr := New(Options{ConnectTimeout: 50 * time.Millisecond, Control: stall})
+	c, err := tr.dialTCP(context.Background(), ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	_ = c.Close()
+	if n := calls.Load(); n != 2 {
+		t.Fatalf("%d sockets, want 2: the stalled one, then a fresh one", n)
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
 // testHost is the host's adapters as tests see them: fakes that touch
@@ -241,6 +242,24 @@ func TestDeviceHostMTURaiseHold(t *testing.T) {
 	} {
 		if d := (DeviceHost{MTURaiseHold: set}).mtuRaiseHold(); d != want {
 			t.Errorf("the hold set to %v: %v, want %v", set, d, want)
+		}
+	}
+}
+
+// The node's connect timeout reaches the reality transport; zero is its
+// default.
+func TestTransportsTakeTheConnectTimeout(t *testing.T) {
+	for set, want := range map[time.Duration]time.Duration{0: reality.DefaultConnectTimeout, 3 * time.Second: 3 * time.Second} {
+		reg, err := Transports(TransportOptions{ConnectTimeout: set})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr, ok := reg.Get(reality.Name)
+		if !ok {
+			t.Fatal("no reality transport")
+		}
+		if got := tr.(*reality.Transport).ConnectTimeout(); got != want {
+			t.Errorf("connect timeout %v set: %v, want %v", set, got, want)
 		}
 	}
 }
