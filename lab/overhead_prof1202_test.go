@@ -92,6 +92,8 @@ func TestTunnelOverhead1202(t *testing.T) {
 		devB.MustExec(t, "ip", "link", "del", "wgk")
 	}
 
+	space := newM0SpaceOn(t, router, server, lab.NetRelay)
+	space.env = append(space.env, "CAMOUFLAGE_IPV4="+camouflage[0].Addr().String())
 	for _, vn := range strings.Split(sel, ",") {
 		if vn == "none" {
 			continue
@@ -108,9 +110,7 @@ func TestTunnelOverhead1202(t *testing.T) {
 			n.WriteFile(t, "/tmp/prof1202.knobs", []byte(v.knobs+"\n"))
 			_, _ = execResult(n, 10*time.Second, "sh", "-c", "rm -f /tmp/prof1202-*.pprof")
 		}
-		space := newM0SpaceOn(t, router, server, lab.NetRelay)
 		space.spec = v.spec
-		space.env = append(space.env, "CAMOUFLAGE_IPV4="+camouflage[0].Addr().String())
 		envelope, version := space.build(t)
 		for name, n := range nodes {
 			_, _ = execResult(n, 10*time.Second, "sh", "-c", "rm -rf "+stateDir+"/*")
