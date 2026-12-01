@@ -109,7 +109,8 @@ func TestRedialsPerHourAreCapped(t *testing.T) {
 	now := int64(1)
 	var tries []int64
 	for now < 2*int64(time.Hour) {
-		if r.Judged(0.05, now) && r.Judged(0.05, now) {
+		r.Judged(0.05, now)
+		if r.Judged(0.05, now) {
 			tries = append(tries, now)
 			r.Done(now, false)
 		}

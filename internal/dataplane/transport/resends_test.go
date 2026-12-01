@@ -23,7 +23,7 @@ func TestTCPResendsCountWhatWasSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	const size = 256 << 10
 	done := make(chan error, 1) // the far end read all size bytes
 	go func() {
@@ -32,7 +32,7 @@ func TestTCPResendsCountWhatWasSent(t *testing.T) {
 			done <- err
 			return
 		}
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		_, err = io.CopyN(io.Discard, c, size)
 		done <- err
 	}()
@@ -40,7 +40,7 @@ func TestTCPResendsCountWhatWasSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	if _, err := c.Write(make([]byte, size)); err != nil {
 		t.Fatal(err)
 	}
@@ -52,8 +52,7 @@ func TestTCPResendsCountWhatWasSent(t *testing.T) {
 		t.Fatalf("resend counters %+v, %t after %d bytes; want at least that many sent", s, ok, size)
 	}
 	a, b := net.Pipe()
-	defer a.Close()
-	defer b.Close()
+	defer func() { _, _ = a.Close(), b.Close() }()
 	if s, ok := transport.TCPResends(a); ok {
 		t.Fatalf("resend counters %+v of a pipe", s)
 	}
