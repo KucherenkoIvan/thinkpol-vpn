@@ -35,6 +35,15 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 		router.MustExec(t, "nft", "-f", "/tmp/tp299-nowscale.nft")
 	}
 	camouflage := lab.StartCamouflage(t, l)
+	// One segment per skb on every sender, so netem drops packets as a
+	// real path does, not whole GSO super-packets.
+	for _, n := range []*lab.Node{devA, devB, server, l.Node(lab.Camouflage)} {
+		for _, nw := range []string{lab.NetDevices, lab.NetRelay, lab.NetWorld} {
+			if i := n.Interface(nw); i != "" {
+				n.MustExec(t, "ip", "link", "set", "dev", i, "gso_max_segs", "1")
+			}
+		}
+	}
 	space := newM0SpaceOn(t, router, server, lab.NetRelay)
 	space.spec = "/src/lab/maps/reality.yaml"
 	space.env = append(space.env, "CAMOUFLAGE_IPV4="+camouflage[0].Addr().String())
