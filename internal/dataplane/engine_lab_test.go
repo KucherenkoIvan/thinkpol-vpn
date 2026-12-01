@@ -25,6 +25,11 @@ import (
 )
 
 // namespace creates a network namespace for the test and returns its name.
+
+// labRaiseHold is the lab engines' overlay MTU raise hold, short so a
+// test waits little for a raise.
+const labRaiseHold = 200 * time.Millisecond
+
 func namespace(t *testing.T, prefix string) string {
 	t.Helper()
 	b := make([]byte, 3)
@@ -160,6 +165,7 @@ func (nd *labNode) start(t *testing.T, reg *transport.Registry, tr *udp.Transpor
 	}
 	e, err := dataplane.NewEngine(dataplane.EngineConfig{
 		ID: nd.id, Space: testSpace, WireGuardKey: nd.key, Registry: reg, TUN: dev, Interface: overlayInterface{cfg}, Path: fastPaths,
+		MTURaiseHold: labRaiseHold,
 	})
 	if err != nil {
 		// Still the caller's.
@@ -280,8 +286,10 @@ func TestNamespacesPingOverTheOverlay(t *testing.T) {
 	}
 
 	// Links shaped down to less than IPv6's minimum turn IPv6 off on
-	// device-a, and back on when the shaping goes. Linux drops an
-	// interface's IPv6 addresses below 1280; Apply puts them back.
+	// device-a, and back on when the shaping goes: the Apply lowers the
+	// MTU at once, and the links' follower raises it again once the raise
+	// hold has passed. Linux drops an interface's IPv6 addresses below
+	// 1280; the re-apply puts them back.
 	shaped, err := transport.Shaping{Padding: transporttest.Buckets(1000, 8000)}.Marshal()
 	if err != nil {
 		t.Fatal(err)
@@ -305,9 +313,10 @@ func TestNamespacesPingOverTheOverlay(t *testing.T) {
 	if err := nodes[a].engine.Apply(context.Background(), a.section); err != nil {
 		t.Fatal(err)
 	}
-	if st := nodes[a].engine.Status(); !st.IPv6 || st.MTU != 1280 {
-		t.Fatalf("unshaped again: status %+v", st)
-	}
+	eventually(t, "device-a's overlay back at 1280 with IPv6", func() bool {
+		st := nodes[a].engine.Status()
+		return st.IPv6 && st.MTU == 1280
+	})
 	nodes[a].ping(t, b.v6)
 	nodes[b].ping(t, a.v6)
 
