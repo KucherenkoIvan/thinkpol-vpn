@@ -677,7 +677,8 @@ func (h *updateHost) crashed(run func() error) {
 // puts the replaced binary back.
 func TestAnInterruptedRunIsSettledByTheNext(t *testing.T) {
 	v0, v1 := fakeBinary("v0", "linux/amd64", "works"), fakeBinary("v1", "linux/amd64", "works")
-	v2, v3 := fakeBinary("v2", "linux/amd64", "works"), fakeBinary("v3", "linux/amd64", "works")
+	v2, v3 := fakeBinary("v2", "linux/amd64", "works"), fakeBinary("v3", "linux/amd64", "wont-start")
+	v4 := fakeBinary("v4", "linux/amd64", "works")
 	broken := fakeBinary("v2", "linux/amd64", "wont-start")
 	type row struct {
 		rollback bool   // the run stopped: a rollback from v2 to v1 (else an update from v1 to next)
@@ -732,7 +733,7 @@ func TestAnInterruptedRunIsSettledByTheNext(t *testing.T) {
 			if !bytes.Equal(bin, old) && !bytes.Equal(prev, old) {
 				t.Fatalf("installed %q, previous %q: the old binary's bytes are lost", bin, prev)
 			}
-			// The next update.
+			// The next update: one that fails, then (below) one that works.
 			h.out.Reset()
 			err := h.up.Update(context.Background(), h.candidate("v3", v3), false)
 			if r.installed {
@@ -747,16 +748,24 @@ func TestAnInterruptedRunIsSettledByTheNext(t *testing.T) {
 				h.noStaging()
 				return
 			}
-			if err != nil {
-				t.Fatalf("the next update: %v\n%s", err, h.out)
+			if err == nil || !strings.Contains(err.Error(), "rolled back") {
+				t.Fatalf("the next update, failing: %v, want a rollback\n%s", err, h.out)
 			}
-			// It replaced what the stopped run left installed: the new
-			// binary if that one had held, else the old.
-			want := old
+			// It settled the stopped run first: the binary that one left
+			// installed (the new one if it had held, else the old) and its
+			// previous are as they were, the failed update undone.
+			want, previous := old, r.previous
 			if r.step == "held" {
-				want = next
+				want, previous = next, old
 			}
-			h.expect(v3, want)
+			h.expect(want, previous)
+			h.noStaging()
+			// And an update that works replaces it.
+			h.out.Reset()
+			if err := h.up.Update(context.Background(), h.candidate("v4", v4), false); err != nil {
+				t.Fatalf("the update after it: %v\n%s", err, h.out)
+			}
+			h.expect(v4, want)
 			h.noStaging()
 		})
 	}

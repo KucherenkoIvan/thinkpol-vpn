@@ -83,29 +83,58 @@
 //
 // `thinkpol service update <binary>` ([Updater]) replaces the installed
 // binary with another, as root, and puts it back unless the agent comes
-// back as it was. It refuses, changing nothing, without an installed
-// service (the definition and [BinaryPath], a regular file in a trusted
-// directory). It copies the new binary beside the installed one
-// (stagedPath, root's 0755) so that what it checks is what it installs,
-// and refuses one whose `version` doesn't run (within versionTimeout),
-// isn't thinkpol's, names another platform than the installed binary's
-// `version` (this process's, when that one doesn't answer), or is byte
-// for byte the installed binary, unless forced. It reads the agent's
-// state through the local API ([AgentState]), keeps a copy of the
-// installed binary (keptPath, its mode), and runs the new binary's own
-// `service install` without SUDO_USER: each binary installs itself with
-// its own definition, so a definition that changed between versions is
-// written by the version that runs under it, an update and a rollback
-// alike. Then it waits, up to [UpdateWait] (`-wait`), until the agent is
-// back as it was and stays so for [UpdateSettle]: the same mode, a
-// device's connection as it was (connecting may come back connected), a
-// server serving with every worker that was ready ready, and the new
-// version (an agent too old to report one is taken for any). An agent
+// back as it was. The rule above all: whatever ends it (a signal, SIGKILL,
+// power loss, a failing install, two runs at once), the node is left
+// running the new binary or the old one, and the old one's bytes are
+// never lost.
+//
+// It refuses, changing nothing, without an installed service (the
+// definition and [BinaryPath], a regular file only root can change, in a
+// trusted directory) and while another update or rollback runs: the
+// journal (journalPath, root's 0600) is flock'ed for the whole run and is
+// also the record of the run in flight. It copies the new binary, read
+// only if it is a regular file, beside the installed one (stagedPattern,
+// a name of its own, root's 0700) so that what it checks is what it
+// installs, and refuses one whose `version` doesn't run (within
+// versionTimeout), isn't thinkpol's, names another platform than the
+// installed binary's `version` (this process's, when that one doesn't
+// answer), or is byte for byte the installed binary, unless forced; a
+// forced one is installed again keeping nothing, [PreviousPath] left
+// alone.
+//
+// Before it installs anything, the replaced binary is made durable as
+// PreviousPath: the run is recorded, an older PreviousPath moved aside
+// (asidePath), the installed binary hard-linked as PreviousPath, the
+// directory synced. Then the new binary's own `service install` runs
+// without SUDO_USER, in a process group of its own and to its end even if
+// the update is interrupted: each binary installs itself with its own
+// definition, so a definition that changed between versions is written
+// by the version that runs under it, an update and a rollback alike. Then
+// it waits, up to [UpdateWait] (`-wait`), until the agent ([AgentState],
+// through the local API) is back as it was and stays so for updateSettle,
+// its workers not started again: the same mode, a device's connection as
+// it was (connecting may come back connected), a server serving with
+// every worker that was ready ready, the new version (an agent too old to
+// report one is taken for any), and no crash since the install. An agent
 // that didn't answer before is waited on only until it answers. Once it
-// holds, the kept copy becomes [PreviousPath]; if not, the kept copy's
-// `service install` puts it back, with the same wait, PreviousPath stays
-// as it was, and update fails saying what failed and that it rolled back.
-// `-rollback` is the same with PreviousPath as the new binary, the
+// holds, the aside copy goes and the record is cleared. If not (or the
+// first SIGINT or SIGTERM ends the wait), the replaced binary's own
+// `service install` runs from PreviousPath, under a context that isn't
+// cancelled, with the same wait; once the installed binary is the
+// replaced one again, the aside copy goes back as PreviousPath and the
+// record is cleared. A new binary whose install refused before it
+// replaced the installed one is only waited on. Until the replaced binary
+// is installed again, it stays PreviousPath and the record stays:
+// [ErrNotBack] names it.
+//
+// The next update or rollback settles a run that was killed outright,
+// under the lock, by its record and the disk (Updater.recoverFrom): with
+// the installed binary still (or again) the replaced one, PreviousPath is
+// put back as it was; with the killed run's binary installed, an update
+// refuses, naming both, and a rollback puts the replaced one back.
+//
+// `-rollback` is the same with PreviousPath as the new binary (installed
+// from asidePath once the installed one is linked in its place), the
 // installed one becoming the previous, so it toggles. Neither touches the
 // node file, the device file, the state directory, the map or the keys.
 //
@@ -260,9 +289,12 @@
 // space's egress, uninstalled at once, leaving none of its supervisor's
 // forwarding, tables, veths or routes. The device's lab test also
 // updates the running, connected agent with `service update`: to another
-// build (back connected, the replaced binary kept as the previous), to a
+// version (back connected and running it, the replaced binary kept as
+// the previous), to a
 // build whose agent never starts (rolled back, connected again, the
-// previous unchanged), and back with -rollback. launchd is tested as files
+// previous unchanged), and back with -rollback (nothing but the lock
+// left). Killed runs are tested here, stopped after each step that
+// changes the disk. launchd is tested as files
 // and with a fake launchctl here (plutil reads a device's plist, its
 // StandardErrorPath included); the install, reboot and uninstall on a
 // Mac are the owner's device steps (TP-046's checklist), and a crash's

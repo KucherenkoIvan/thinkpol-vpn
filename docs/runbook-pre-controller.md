@@ -219,30 +219,41 @@ in a container is updated by replacing its image instead (TP-297).
    shows `mode_mismatch`, and `service install` warns that the map makes
    it a server while node.json sets no mode.
 
-2. Update. The installed binary runs the update (a binary from before
-   TP-298 has no `service update`: run the staged one's,
+2. Update. The installed binary runs the update, by its full path (root's
+   `PATH` over ssh on macOS doesn't include `/usr/local/bin`). A binary
+   from before TP-298 has no `service update`: run the staged one's,
    `"$staging/thinkpol" service update "$staging/thinkpol"`, the first
-   time):
+   time:
 
    ```sh
-   ssh root@<node> "thinkpol service update \"$staging/thinkpol\" && rm -rf \"$staging\""
+   ssh root@<node> "/usr/local/bin/thinkpol service update \"$staging/thinkpol\" && rm -rf \"$staging\""
    ```
 
    It prints the versions, old → new, and `update done` once the agent is
    back. Exit 1 with `rolled back` means the new agent didn't come back
    within the wait: the old binary runs again and the message says what
-   failed; the staging directory stays, to look at. It refuses, changing
-   nothing, a binary that doesn't run on the node, one built for another
-   platform, and the installed binary itself (`-force` installs it again).
+   failed; the staging directory stays, to look at. Exit 69 means the
+   node isn't back as it was even with the old binary: the message says
+   what is installed; the old binary is `/usr/local/bin/thinkpol.previous`,
+   and `-rollback` (below) puts it back. Exit 75: another update runs on
+   the node. It refuses, changing nothing, a binary that doesn't run on
+   the node, one built for another platform, and the installed binary
+   itself (`-force` installs it again). Ctrl-C, or the ssh session
+   dropping, never leaves it halfway: the first Ctrl-C ends the wait and
+   puts the old binary back; an update killed outright leaves the old
+   binary installed or kept as `thinkpol.previous`, and the next update
+   or rollback settles it first (if the killed one had installed the new
+   binary, an update refuses, naming both, and `-rollback` puts the old
+   one back).
 
-3. `ssh root@<node> thinkpol status`: the `version` line is the new one;
+3. `ssh root@<node> /usr/local/bin/thinkpol status`: the `version` line is the new one;
    a server is serving, its workers ready.
 
 To go back to the binary the last update replaced
 (`/usr/local/bin/thinkpol.previous`), with the same wait:
 
 ```sh
-ssh root@<node> thinkpol service update -rollback
+ssh root@<node> /usr/local/bin/thinkpol service update -rollback
 ```
 
 A second `-rollback` undoes the first. The restart is the whole outage:
