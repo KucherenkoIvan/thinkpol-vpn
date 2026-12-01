@@ -267,6 +267,11 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 		c.pingMedian = rtts[len(rtts)/2]
 		c.pingP95 = rtts[len(rtts)*95/100]
 	}
+	var at []string
+	for _, h := range handshakes {
+		at = append(at, h.Sub(start).Round(100*time.Millisecond).String())
+	}
+	t.Logf("TP302 handshakes at %v from the upload's start (%v long)", at, end.Sub(start).Round(100*time.Millisecond))
 	// Handshakes completed while the upload ran, and the gaps between
 	// them: under saturation each rekey is due rekeyAfter after the last.
 	var prev time.Time
@@ -294,8 +299,8 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 	return c
 }
 
-// lastHandshake is device-a's latest WireGuard handshake with its one
-// peer, or zero.
+// lastHandshake is device-a's latest WireGuard handshake with any peer
+// (server-1 is the only one in the lab), or zero.
 func lastHandshake(dev *lab.Node) time.Time {
 	st, err := readStatus(dev, 5*time.Second)
 	if err != nil {
@@ -308,8 +313,13 @@ func lastHandshake(dev *lab.Node) time.Time {
 			} `json:"peers"`
 		} `json:"data_plane"`
 	}
-	if json.Unmarshal([]byte(st.raw), &s) != nil || len(s.DataPlane.Peers) == 0 {
-		return time.Time{}
+	var last time.Time
+	if json.Unmarshal([]byte(st.raw), &s) == nil {
+		for _, p := range s.DataPlane.Peers {
+			if p.LastHandshake.After(last) {
+				last = p.LastHandshake
+			}
+		}
 	}
-	return s.DataPlane.Peers[0].LastHandshake
+	return last
 }
