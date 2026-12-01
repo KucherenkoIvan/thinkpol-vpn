@@ -2,8 +2,10 @@ package lab
 
 import (
 	"encoding/json"
+	"maps"
 	"net/netip"
 	"path/filepath"
+	"slices"
 )
 
 // Paths inside every node.
@@ -84,7 +86,11 @@ type composeService struct {
 	Tmpfs       []string            `json:"tmpfs,omitempty"`
 	Cgroup      string              `json:"cgroup,omitempty"`
 	Privileged  bool                `json:"privileged,omitempty"`
+	ReadOnly    bool                `json:"read_only,omitempty"`
+	CapDrop     []string            `json:"cap_drop,omitempty"`
 	CapAdd      []string            `json:"cap_add"`
+	MemLimit    string              `json:"mem_limit,omitempty"`
+	PidsLimit   int                 `json:"pids_limit,omitempty"`
 	SecurityOpt []string            `json:"security_opt"`
 	DNS         []string            `json:"dns"`
 	Devices     []string            `json:"devices"`
@@ -193,6 +199,9 @@ func renderCompose(project string, topo Topology, img image, root, binDir string
 			// its own cgroup namespace, which the command makes writable.
 			svc.StopSignal, svc.Tmpfs, svc.Cgroup = "SIGRTMIN+3", []string{"/run", "/run/lock"}, "private"
 		}
+		if n.Confined {
+			confine(&svc)
+		}
 		if n.Forward {
 			svc.Sysctls = map[string]string{
 				"net.ipv4.ip_forward":          "1",
@@ -205,6 +214,18 @@ func renderCompose(project string, topo Topology, img image, root, binDir string
 		f.Services[n.Name] = svc
 	}
 	return json.MarshalIndent(f, "", "  ")
+}
+
+// confine gives a confined node's service the run line (NodeSpec.Confined)
+// and nothing of the lab's own: Docker's default AppArmor and seccomp
+// profiles (no security_opt but no-new-privileges), no capability but
+// ConfinedCaps, the run line's sysctls and limits.
+func confine(svc *composeService) {
+	svc.CapDrop, svc.CapAdd = []string{"ALL"}, slices.Clone(ConfinedCaps)
+	svc.SecurityOpt = []string{"no-new-privileges:true"}
+	svc.ReadOnly, svc.Tmpfs = true, slices.Clone(ConfinedTmpfs)
+	svc.Sysctls = maps.Clone(ConfinedSysctls)
+	svc.MemLimit, svc.PidsLimit = ConfinedMemory, ConfinedPids
 }
 
 // sealWait is the $0 of a node's command while it waits for the seal,

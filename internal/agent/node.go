@@ -865,6 +865,7 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 		return err
 	}
 	sup, err := supervisor.New(supervisor.Options{
+		Isolation:     n.cfg.Isolation,
 		Transports:    reg,
 		EgressAllowed: allowed,
 		Log:           n.logs.With("component", "supervisor"),

@@ -23,6 +23,9 @@ type netSysctls interface {
 	Write(key, value string) error
 	// Glob matches keys by pattern.
 	Glob(pattern string) ([]string, error)
+	// ReadOnly reports whether the network sysctls (net/) are mounted
+	// read-only, as in a container that isn't privileged.
+	ReadOnly() (bool, error)
 }
 
 // procSysFS is the real sysctls: /proc/sys.
@@ -313,7 +316,7 @@ func (f *rootForwarding) enable(fam int) error {
 		return undo(err)
 	}
 	if err := f.sys.Write(main, "1"); err != nil {
-		return undo(err)
+		return undo(&sysctlError{key: main, value: was, need: "1", set: "1", err: err})
 	}
 	f.recordSide(c)
 	return nil

@@ -12,6 +12,7 @@ import (
 
 	"github.com/KucherenkoIvan/go-kernel/config"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
@@ -41,6 +42,11 @@ type Config struct {
 	// A4: a node forwards nothing unless its operator runs it as a
 	// server).
 	Mode Mode `env:"THINKPOL_MODE" default:"device" flag:"mode" help:"device (forwards nothing) or server"`
+	// Isolation is a server's: namespaces gives its space's worker
+	// namespaces of its own; container takes the container the server
+	// runs in as its one space's isolation, needing no SYS_ADMIN
+	// (docs/design/server-agent.md "Container mode").
+	Isolation supervisor.Isolation `env:"THINKPOL_ISOLATION" default:"namespaces" flag:"isolation" help:"a server's: namespaces (each space's worker in namespaces of its own) or container (the container is the one space's isolation; no SYS_ADMIN)"`
 	// LogLevel is debug, info, warn or error. Logs go to stderr and an
 	// in-memory ring, never to a file (PRD S2).
 	LogLevel string `env:"THINKPOL_LOG_LEVEL" default:"info" flag:"log-level" help:"debug, info, warn or error; logs go to stderr only"`
@@ -194,7 +200,7 @@ func (c Config) Validate() error {
 	if c.StateDir == "" {
 		errs = append(errs, errors.New("no state directory"))
 	}
-	errs = append(errs, checkMode(c.Mode))
+	errs = append(errs, checkMode(c.Mode), checkIsolation(c.Isolation, c.Mode))
 	if _, err := ParseLevel(c.LogLevel); err != nil {
 		errs = append(errs, err)
 	}
@@ -227,6 +233,22 @@ func (c Config) Validate() error {
 	}
 	if err := errors.Join(errs...); err != nil {
 		return &ConfigError{err}
+	}
+	return nil
+}
+
+// checkIsolation: container isolation is a server's only (a device runs no
+// worker). Empty is the default (a Config built in code; the supervisor
+// takes it as namespaces).
+func checkIsolation(i supervisor.Isolation, m Mode) error {
+	if i == "" {
+		return nil
+	}
+	if _, err := supervisor.ParseIsolation(string(i)); err != nil {
+		return err
+	}
+	if i == supervisor.IsolationContainer && m != ModeServer {
+		return fmt.Errorf("isolation %q is a server's: set mode %s, or leave isolation out", i, ModeServer)
 	}
 	return nil
 }

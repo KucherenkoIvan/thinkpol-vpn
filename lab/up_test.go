@@ -30,9 +30,15 @@ type m0Space struct {
 
 func newM0Space(t *testing.T, builder, server *lab.Node) *m0Space {
 	t.Helper()
+	return newM0SpaceOn(t, builder, server, lab.NetServers)
+}
+
+// newM0SpaceOn is newM0Space with server-1's addresses on network.
+func newM0SpaceOn(t *testing.T, builder, server *lab.Node, network string) *m0Space {
+	t.Helper()
 	s := &m0Space{builder: builder, spec: "/src/lab/maps/m0.yaml", env: []string{
-		"SERVER_1_IPV4=" + server.IPv4(lab.NetServers).String(),
-		"SERVER_1_IPV6=" + server.IPv6(lab.NetServers).String(),
+		"SERVER_1_IPV4=" + server.IPv4(network).String(),
+		"SERVER_1_IPV6=" + server.IPv6(network).String(),
 	}}
 	builder.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
 		thinkpol dev keygen space -out keys >/dev/null

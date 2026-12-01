@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -559,6 +561,261 @@ func TestDownRefusesProjectsWithoutThePrefix(t *testing.T) {
 		err := downProject(t.Context(), p, "/x")
 		if err == nil || !strings.Contains(err.Error(), "refusing") {
 			t.Errorf("down %q: %v", p, err)
+		}
+	}
+}
+
+// runLine is a docker run line's flags by name, each value in order
+// (--flag value and --flag=value alike; "" for a flag without one), and
+// the image and command after them.
+type runLine struct {
+	flags map[string][]string
+	rest  []string
+}
+
+// valueless are the docker run flags the runbook may use that take no
+// value.
+var valueless = map[string]bool{
+	"-d": true, "--detach": true, "-i": true, "--interactive": true, "-t": true, "--tty": true,
+	"--read-only": true, "--rm": true, "--init": true, "--privileged": true,
+}
+
+// aliases are docker run's other names for a flag, by the name checked.
+var aliases = map[string]string{
+	"--net": "--network", "-m": "--memory", "--publish": "-p", "--volume": "-v", "--env": "-e",
+	"--detach": "-d", "--interactive": "-i", "--tty": "-t",
+}
+
+// shortGroup splits a group of single-letter flags (-it, -dit) into its
+// flags; ok is false for anything else. A group with a flag that takes a
+// value is an error: what follows it would be misread.
+func shortGroup(a string) (flags []string, ok bool, err error) {
+	if len(a) < 3 || a[0] != '-' || a[1] == '-' || strings.Contains(a, "=") {
+		return nil, false, nil
+	}
+	for _, c := range a[1:] {
+		f := "-" + string(c)
+		if !valueless[f] {
+			return nil, false, fmt.Errorf("%s groups %s, which takes a value: write it on its own", a, f)
+		}
+		flags = append(flags, f)
+	}
+	return flags, true, nil
+}
+
+// parseRunLine parses a "docker run ..." shell line, continuations
+// joined.
+func parseRunLine(line string) (runLine, error) {
+	args := strings.Fields(strings.ReplaceAll(line, "\\\n", " "))
+	if len(args) < 2 || args[0] != "docker" || args[1] != "run" {
+		return runLine{}, fmt.Errorf("not a docker run line: %q", line)
+	}
+	rl := runLine{flags: map[string][]string{}}
+	for i := 2; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") {
+			rl.rest = args[i:]
+			break
+		}
+		group, ok, err := shortGroup(a)
+		if err != nil {
+			return runLine{}, err
+		}
+		if ok {
+			for _, f := range group {
+				rl.flags[f] = append(rl.flags[f], "")
+			}
+			continue
+		}
+		name, value, hasValue := strings.Cut(a, "=")
+		if alias, ok := aliases[name]; ok {
+			name = alias
+		}
+		if !hasValue && !valueless[name] {
+			if i+1 >= len(args) {
+				return runLine{}, fmt.Errorf("%s without a value", name)
+			}
+			i++
+			value = args[i]
+		}
+		rl.flags[name] = append(rl.flags[name], value)
+	}
+	return rl, nil
+}
+
+func TestParseRunLine(t *testing.T) {
+	rl, err := parseRunLine("docker run -d --cap-add=NET_ADMIN --cap-add KILL --net=host --pid host \\\n  --read-only -m 64m img cmd -x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"-d": {""}, "--cap-add": {"NET_ADMIN", "KILL"}, "--network": {"host"}, "--pid": {"host"}, "--read-only": {""}, "--memory": {"64m"}}
+	if !reflect.DeepEqual(rl.flags, want) || !slices.Equal(rl.rest, []string{"img", "cmd", "-x"}) {
+		t.Fatalf("parsed %v %v", rl.flags, rl.rest)
+	}
+	rl, err = parseRunLine("docker run -it -i --tty -v a:/b img")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = map[string][]string{"-i": {"", ""}, "-t": {"", ""}, "-v": {"a:/b"}}
+	if !reflect.DeepEqual(rl.flags, want) || !slices.Equal(rl.rest, []string{"img"}) {
+		t.Fatalf("parsed %v %v", rl.flags, rl.rest)
+	}
+	if rl, err := parseRunLine("docker run -dp 443:443/tcp img"); err == nil {
+		t.Fatalf("-dp parsed as %v %v", rl.flags, rl.rest)
+	}
+}
+
+// TestTheRunbookRunsWhatTheLabProves: the runbook's run line for a relay
+// in a container gives the container exactly what a confined node gets
+// (NodeSpec.Confined, the node TestRelayInAPlainContainer runs the relay
+// in), on a Docker network the runbook creates for it alone, and the
+// compose file renders a confined node so.
+func TestTheRunbookRunsWhatTheLabProves(t *testing.T) {
+	root, err := Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := os.ReadFile(filepath.Join(root, "docs", "runbook-pre-controller.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(doc), "\n## Running a relay in a container\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	var block string
+	for _, b := range strings.Split(section, "```sh\n")[1:] {
+		b, _, _ = strings.Cut(b, "```")
+		if strings.HasPrefix(b, "docker run ") {
+			block = b
+		}
+	}
+	if !ok || block == "" {
+		t.Fatal("no docker run line under \"Running a relay in a container\"")
+	}
+	rl, err := parseRunLine(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flags := rl.flags
+	caps := slices.Sorted(slices.Values(flags["--cap-add"]))
+	if want := slices.Sorted(slices.Values(ConfinedCaps)); !slices.Equal(caps, want) {
+		t.Errorf("the run line adds %v, the lab proves %v", caps, want)
+	}
+	for flag, want := range map[string][]string{
+		"--cap-drop":     {"ALL"},
+		"--device":       {"/dev/net/tun"},
+		"--read-only":    {""},
+		"--security-opt": {"no-new-privileges"},
+		"--memory":       {ConfinedMemory},
+		"--pids-limit":   {fmt.Sprint(ConfinedPids)},
+	} {
+		if !slices.Equal(flags[flag], want) {
+			t.Errorf("the run line has %s %v, want %v", flag, flags[flag], want)
+		}
+	}
+	sysctls := map[string]string{}
+	for _, kv := range flags["--sysctl"] {
+		k, v, _ := strings.Cut(kv, "=")
+		sysctls[k] = v
+	}
+	if !maps.Equal(sysctls, ConfinedSysctls) {
+		t.Errorf("the run line sets the sysctls %v, the lab %v", sysctls, ConfinedSysctls)
+	}
+	for _, dir := range ConfinedTmpfs {
+		if dir != "/var/lib/thinkpol" && !slices.Contains(flags["--tmpfs"], dir) {
+			t.Errorf("the run line has no --tmpfs %s", dir)
+		}
+	}
+	// One published port, the reality listener's: the same number on the
+	// host as in the container, since devices dial the host's (the runbook
+	// says pick P; 443 is its example).
+	if p := flags["-p"]; len(p) != 1 || !samePortTCP(p[0]) {
+		t.Errorf("the run line publishes %v: want one P:P/tcp", p)
+	}
+	// The state volume, and nothing else of the host's: no other volume,
+	// bind mount (the Docker socket, /) or another container's volumes.
+	if v := flags["-v"]; !slices.Equal(v, []string{"thinkpol-state:/var/lib/thinkpol"}) {
+		t.Errorf("the run line mounts %v: want only -v thinkpol-state:/var/lib/thinkpol", v)
+	}
+	for _, mount := range []string{"--mount", "--volumes-from"} {
+		if len(flags[mount]) != 0 {
+			t.Errorf("the run line has %s %v", mount, flags[mount])
+		}
+	}
+	// A network of the container's own, which the runbook creates: never
+	// the host's, none, another container's, or the default bridge shared
+	// with every other container.
+	network := flags["--network"]
+	if len(network) != 1 || slices.Contains([]string{"host", "none", "bridge", "default"}, network[0]) || strings.HasPrefix(network[0], "container:") {
+		t.Errorf("the run line's network is %v: want one network of the container's own", network)
+	} else if !strings.Contains(section, "docker network create "+network[0]+"\n") {
+		t.Errorf("the section doesn't create the network %s", network[0])
+	}
+	for _, ns := range []string{"--pid", "--ipc", "--uts", "--userns", "--cgroupns"} {
+		if slices.Contains(flags[ns], "host") {
+			t.Errorf("the run line shares the host's namespace: %s host", ns)
+		}
+	}
+	for _, banned := range []string{"--privileged", "--cap-add=ALL", "SYS_ADMIN", "apparmor", "seccomp"} {
+		if strings.Contains(block, banned) {
+			t.Errorf("the run line has %s", banned)
+		}
+	}
+
+	topo := Standard().WithConfined(Server1)
+	if err := topo.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	subnets, err := allocateSubnets(topo.Networks, netip.MustParsePrefix("172.16.0.0/16"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := renderCompose("tplab-a", topo, image{ref: "thinkpol-lab:test", platform: "linux/arm64"}, "/checkout", "/checkout/lab/bin/run-x", subnets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f composeFile
+	if err := json.Unmarshal(out, &f); err != nil {
+		t.Fatal(err)
+	}
+	svc := f.Services[Server1]
+	if !slices.Equal(svc.CapDrop, []string{"ALL"}) || !slices.Equal(svc.CapAdd, ConfinedCaps) || !svc.ReadOnly ||
+		!slices.Equal(svc.SecurityOpt, []string{"no-new-privileges:true"}) || !slices.Equal(svc.Devices, []string{"/dev/net/tun"}) ||
+		svc.Privileged || !maps.Equal(svc.Sysctls, ConfinedSysctls) || !slices.Equal(svc.Tmpfs, ConfinedTmpfs) ||
+		svc.MemLimit != ConfinedMemory || svc.PidsLimit != ConfinedPids || !maps.Equal(svc.Networks, map[string]struct{}{NetRelay: {}}) {
+		t.Errorf("a confined node renders as %+v", svc)
+	}
+	for name, other := range f.Services {
+		if _, on := other.Networks[NetRelay]; on && name != Server1 && name != Router {
+			t.Errorf("%s shares the confined node's network", name)
+		}
+	}
+	for _, bad := range []NodeSpec{
+		{Name: Server1, Networks: []string{NetRelay}, Gateway: Router, Confined: true, Forward: true},
+		{Name: Server2, Networks: []string{NetRelay}, Gateway: Router},
+	} {
+		if err := topo.With(bad).Validate(); err == nil {
+			t.Errorf("%+v beside a confined node is valid", bad)
+		}
+	}
+}
+
+// samePortTCP reports whether a -p value publishes one TCP port as itself
+// (N:N/tcp).
+func samePortTCP(p string) bool {
+	ports, ok := strings.CutSuffix(p, "/tcp")
+	host, ctr, two := strings.Cut(ports, ":")
+	n, err := strconv.Atoi(host)
+	return ok && two && err == nil && n > 0 && n < 65536 && host == ctr && host == strconv.Itoa(n)
+}
+
+func TestSamePortTCP(t *testing.T) {
+	for p, want := range map[string]bool{
+		"443:443/tcp": true, "8443:8443/tcp": true,
+		"443:8443/tcp": false, "443/tcp": false, "443:443": false, "443:443/udp": false,
+		"0:0/tcp": false, "65536:65536/tcp": false, "0443:0443/tcp": false, "192.0.2.1:443:443/tcp": false,
+	} {
+		if got := samePortTCP(p); got != want {
+			t.Errorf("samePortTCP(%q) = %v, want %v", p, got, want)
 		}
 	}
 }
