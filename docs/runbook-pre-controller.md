@@ -103,16 +103,28 @@ container serves one space; a second space is another container. The
 image holds the `thinkpol` binary at `/usr/local/bin/thinkpol`, mode 0755
 (the worker runs it as another user); the state directory is a volume
 holding `node.key`, `space.pub` and `map.bin` as on any node, root's,
-0700. This is the run line the lab proves (lab test
-`TestRelayInAPlainContainer`), for a relay with a `reality` listener on
-port 443:
+0700. This is the run line the lab proves (lab tests
+`TestRelayInAPlainContainer` and `TestExitInAPlainContainer`), for a relay
+or an exit with a `reality` listener on port 443. First a Docker network
+for this container alone (add `--ipv6` and an IPv6 subnet for IPv6):
+
+```sh
+docker network create thinkpol-relay
+```
+
+Then the container:
 
 ```sh
 docker run -d --name thinkpol-relay --restart unless-stopped \
+  --network thinkpol-relay \
   --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --cap-add KILL \
   --device /dev/net/tun \
   --read-only --tmpfs /run --tmpfs /tmp \
   --security-opt no-new-privileges \
+  --sysctl net.ipv4.conf.all.rp_filter=2 --sysctl net.ipv4.conf.default.rp_filter=2 \
+  --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
+  --sysctl net.ipv4.ip_unprivileged_port_start=0 \
+  --memory 512m --pids-limit 512 \
   -v thinkpol-state:/var/lib/thinkpol \
   -p 443:443/tcp \
   -e THINKPOL_MODE=server -e THINKPOL_ISOLATION=container \
@@ -128,23 +140,37 @@ What each capability is for, and nothing else is needed:
 | `KILL` | stopping a worker, another user's process, that doesn't stop when asked |
 
 Docker's default AppArmor and seccomp profiles stay on: don't add
-`--privileged`, `apparmor=unconfined` or a seccomp profile. Docker gives a
-container on its own network `net.ipv4.ip_unprivileged_port_start=0`, so
-the listener on 443 and the worker's resolver on 53 need no
-NET_BIND_SERVICE. Use a Docker network of the container's own (the
-default bridge or a user-defined one), never `--network host`: the
-container's network namespace is what keeps the space from the host's.
+`--privileged`, `apparmor=unconfined` or a seccomp profile, or share any
+of the host's namespaces (`--pid host`, `--userns host` and the like).
 
-**An exit** (a space whose map grants egress) also needs the container's
-namespace to forward, which a read-only /proc/sys can't be told at run
-time: add `--sysctl net.ipv4.ip_forward=1`, and for IPv6
-`--sysctl net.ipv6.conf.all.forwarding=1` on a Docker network with IPv6.
-Without them the server stops at the first map that grants egress, naming
-the sysctl to set. It also refuses to start while reverse-path filtering
-is strict (`net.ipv4.conf.all.rp_filter` or `default.rp_filter` at 1),
-naming `--sysctl net.ipv4.conf.all.rp_filter=2`; Docker's default (0) is
-fine. In container mode the supervisor only reads these: a sysctl that
-already holds what it needs is left alone.
+**The network is the container's alone.** The worker holds NET_ADMIN in
+the container's namespace, so a worker taken over could take another
+endpoint's address on the same Docker network (its MAC or IP, gratuitous
+ARP) and receive that endpoint's traffic (RESIDUAL-RISKS.md RR68). On a
+network with no other container there is nobody to impersonate. Never
+use the default bridge, which every container without `--network`
+shares, nor `--network host`: the server refuses to start in the host's
+network namespace.
+
+**The sysctls are set on the run line.** In container mode the server
+reads sysctls and never writes them: at its start it checks every one it
+could need, whatever the map says, and stops naming the `--sysctl` that
+sets one that is wrong: loose reverse-path filtering (0 or 2),
+forwarding in both families (a relay forwards nothing, but a later map
+may make the node an exit), and `ip_unprivileged_port_start` 0 so the
+listener on 443 and the worker's resolver on 53 need no NET_BIND_SERVICE
+(Docker's default on a network of the container's own; with
+`--cap-add NET_BIND_SERVICE` it isn't checked). Forwarding is safe on: the
+server's table forwards only what the space's map grants. A map that
+needs forwarding the container somehow lacks is refused untouched: the
+node keeps serving the map it has, `thinkpol status` shows `retrying` and
+the log names the sysctl. The server also refuses to start where
+`/proc/sys/net` is writable (a host, or a privileged container): container
+mode is for a plain container only.
+
+**The limits** (`--memory`, `--pids-limit`) are the space's: in container
+mode the container's cgroup is its worker's, so they bound what a worker
+taken over can take from the host. Size them for the space's traffic.
 
 `docker exec thinkpol-relay thinkpol status` shows the relay as on any
 server (one worker, no veth); `docker logs thinkpol-relay` its log. To

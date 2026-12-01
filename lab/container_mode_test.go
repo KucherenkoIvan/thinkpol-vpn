@@ -4,51 +4,34 @@ package lab_test
 
 import (
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// workerUID is the supervisor's DefaultUIDBase: the one worker's user in
-// container mode.
-const workerUID = "2000300000"
-
-// confinedCaps is lab.ConfinedCaps as a capability mask: NET_ADMIN (12),
-// SETUID (7), SETGID (6), KILL (5).
-const confinedCaps = uint64(1)<<12 | uint64(1)<<7 | uint64(1)<<6 | uint64(1)<<5
+// containerNodeFile is a confined server's node.json: container mode.
+const containerNodeFile = `{"mode": "server", "isolation": "container"}` + "\n"
 
 // TestRelayInAPlainContainer runs server-1 in container mode in a container
 // started with the runbook's run line (lab.NodeSpec.Confined: every
 // capability dropped but lab.ConfinedCaps, no new privileges, Docker's
-// default AppArmor and seccomp profiles, a read-only root and /proc/sys),
-// and device-a and device-b link through it over reality: a ping each way
-// and a TCP transfer device to device, relayed by its worker.
+// default AppArmor and seccomp profiles, a read-only root and /proc/sys,
+// the run line's sysctls and limits, a network of its own), and device-a
+// and device-b link through it over reality: a ping each way and a TCP
+// transfer device to device, relayed by its worker.
 func TestRelayInAPlainContainer(t *testing.T) {
 	t.Parallel()
-	l := lab.Start(t, lab.Upstream().Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Camouflage).With(
-		lab.NodeSpec{Name: lab.Server1, Networks: []string{lab.NetServers}, Gateway: lab.Router, Confined: true},
-	))
+	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Camouflage))
 	server, devA, devB := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB)
-
-	// The container is what the run line says, before anything runs in it.
-	st := procStatus(t, server, "1")
-	if bnd, _ := strconv.ParseUint(st["CapBnd"], 16, 64); bnd != confinedCaps {
-		t.Fatalf("the container's bounding set is %s, want %016x (NET_ADMIN, SETUID, SETGID, KILL)", st["CapBnd"], confinedCaps)
-	}
-	if st["NoNewPrivs"] != "1" || st["Seccomp"] != "2" {
-		t.Fatalf("NoNewPrivs %q, Seccomp %q: want no new privileges and a seccomp filter", st["NoNewPrivs"], st["Seccomp"])
-	}
-	for _, path := range []string{"/proc/sys/net/ipv4/ip_forward", "/proc/sys/net/ipv6/conf/default/accept_ra", "/usr/local/written"} {
-		if res, err := execResult(server, execTimeout, "sh", "-c", `echo 1 > "$0"`, path); err == nil {
-			t.Fatalf("%s is writable: %+v", path, res)
-		}
-	}
+	checkConfined(t, server)
 
 	camouflage := lab.StartCamouflage(t, l)
-	space := newM0Space(t, l.Node(lab.Router), server)
+	space := newM0SpaceOn(t, l.Node(lab.Router), server, lab.NetRelay)
 	space.spec = "/src/lab/maps/reality.yaml"
 	space.env = append(space.env, "CAMOUFLAGE_IPV4="+camouflage[0].Addr().String())
 	envelope, version := space.build(t)
@@ -56,7 +39,7 @@ func TestRelayInAPlainContainer(t *testing.T) {
 	for name, n := range nodes {
 		space.install(t, n, name, envelope)
 	}
-	server.WriteFile(t, stateDir+"/node.json", []byte(`{"mode": "server", "isolation": "container"}`+"\n"))
+	server.WriteFile(t, stateDir+"/node.json", []byte(containerNodeFile))
 	server.MustExec(t, "chmod", "600", stateDir+"/node.json")
 
 	up := startUp(t, server)
@@ -76,19 +59,120 @@ func TestRelayInAPlainContainer(t *testing.T) {
 	transfer(t, devA, devB, b4)
 	transfer(t, devB, devA, a6)
 
-	// The worker ran in the container's own namespaces, as its own
-	// unprivileged user, with no_new_privs and only NET_ADMIN.
-	pid := strings.TrimSpace(server.MustExec(t, "pgrep", "-f", "^thinkpol worker"))
+	checkContainerWorker(t, server)
+	server.MustExec(t, "nft", "list", "chain", "inet", supervisor.TableName, "worker_out")
+}
+
+// TestExitInAPlainContainer runs server-2, device-a's exit, in container
+// mode in a container started with the runbook's run line: device-a's
+// requests reach the internet node through server-1 and server-2, and
+// leave from server-2's address, through the container's table (the
+// space's forwarding, masqueraded to the uplink).
+func TestExitInAPlainContainer(t *testing.T) {
+	t.Parallel()
+	l := lab.Start(t, lab.Standard().WithConfined(lab.Server2).Only(lab.Router, lab.DeviceA, lab.Server1, lab.Server2, lab.Internet))
+	s1, s2, devA, inet := l.Node(lab.Server1), l.Node(lab.Server2), l.Node(lab.DeviceA), l.Node(lab.Internet)
+	checkConfined(t, s2)
+	inet4, exit4 := inet.IPv4(lab.NetServers), s2.IPv4(lab.NetRelay)
+	// The lab's networks are private, which egress and dials refuse
+	// unless the node says otherwise: the internet's, and server-2's for
+	// server-1's dial to it.
+	allowed := netip.PrefixFrom(inet4, 24).Masked().String() + "," + netip.PrefixFrom(exit4, 24).Masked().String()
+	space := &m0Space{builder: inet, spec: "/src/lab/maps/egress.yaml", flags: []string{"-insecure-secrets-seed", "egress-lab"}, env: []string{
+		"SERVER_1_IPV4=" + s1.IPv4(lab.NetServers).String(), "SERVER_2_IPV4=" + exit4.String(),
+		"SERVER_2_EGRESS=true", "EXIT=server-2",
+	}}
+	space.builder.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
+		thinkpol dev keygen space -out keys >/dev/null
+		thinkpol dev keygen node -out keys server-1 server-2 server-3 device-a >/dev/null`)
+	inet.MustExec(t, "sh", "-ec", "echo egress-ok > /var/www/html/index.html && nginx")
+	envelope, version := space.build(t)
+	nodes := map[string]*lab.Node{"server-1": s1, "server-2": s2, "device-a": devA}
+	for name, n := range nodes {
+		space.install(t, n, name, envelope)
+	}
+	s2.WriteFile(t, stateDir+"/node.json", []byte(containerNodeFile))
+	s2.MustExec(t, "chmod", "600", stateDir+"/node.json")
+	up := map[string]*lab.Process{}
+	for name, n := range nodes {
+		up[name] = startUp(t, n, "-map-poll", "1s", "-egress-allowed", allowed)
+	}
+	waitLog(t, up["server-2"], `msg="map applied" .*version=`+version+` .*egress=on `)
+	waitStatus(t, s2, mapApplied(version))
+	waitStatus(t, devA, mapApplied(version))
+
+	web := inet.Capture(t, "tcp port 80")
+	url := "http://" + inet4.String() + "/"
+	lab.Eventually(t, 60*time.Second, func() error {
+		connected, out, err := curlFrom(devA, 3*time.Second, url)
+		if err != nil || !connected || strings.TrimSpace(out) != "egress-ok" {
+			return fmt.Errorf("%s: %q, connected %v, %v", url, out, connected, err)
+		}
+		return nil
+	})
+	ping(t, devA, inet4)
+	from := map[netip.Addr]int{}
+	for _, p := range web.Stop() {
+		if !p.Outgoing && p.DstPort == 80 {
+			from[p.Src]++
+		}
+	}
+	if from[exit4] == 0 || len(from) != 1 {
+		t.Fatalf("the internet saw requests from %v; want only server-2's %s", from, exit4)
+	}
+	accept := s2.MustExec(t, "nft", "list", "chain", "inet", supervisor.TableName, "space_accept")
+	if want := `oifname "` + s2.Interface(lab.NetRelay) + `" meta nfproto ipv4 accept`; !strings.Contains(accept, want) {
+		t.Errorf("the container's table doesn't forward the exit's IPv4 egress (%s):\n%s", want, accept)
+	}
+	checkContainerWorker(t, s2)
+}
+
+// checkConfined checks a confined node's container is what the run line
+// says, before anything runs in it: its capabilities, no new privileges,
+// a seccomp filter, Docker's AppArmor profile where the kernel has
+// AppArmor, and nothing writable but its tmpfs.
+func checkConfined(t *testing.T, n *lab.Node) {
+	t.Helper()
+	st := procStatus(t, n, "1")
+	if bnd, _ := strconv.ParseUint(st["CapBnd"], 16, 64); bnd != capBits(lab.ConfinedCaps...) {
+		t.Fatalf("the container's bounding set is %s, want %016x (%v)", st["CapBnd"], capBits(lab.ConfinedCaps...), lab.ConfinedCaps)
+	}
+	if st["NoNewPrivs"] != "1" || st["Seccomp"] != "2" {
+		t.Fatalf("NoNewPrivs %q, Seccomp %q: want no new privileges and a seccomp filter", st["NoNewPrivs"], st["Seccomp"])
+	}
+	for _, path := range []string{"/proc/sys/net/ipv4/ip_forward", "/proc/sys/net/ipv6/conf/default/accept_ra", "/usr/local/written"} {
+		if res, err := execResult(n, execTimeout, "sh", "-c", `echo 1 > "$0"`, path); err == nil {
+			t.Fatalf("%s is writable: %+v", path, res)
+		}
+	}
+	t.Run("apparmor", func(t *testing.T) {
+		enabled, err := execResult(n, execTimeout, "cat", "/sys/module/apparmor/parameters/enabled")
+		if err != nil || strings.TrimSpace(enabled.Stdout) != "Y" {
+			t.Skipf("the lab's kernel has no AppArmor (enabled: %q, %v): Docker applies no profile, nothing to check", strings.TrimSpace(enabled.Stdout), err)
+		}
+		if label := strings.TrimSpace(n.MustExec(t, "cat", "/proc/1/attr/current")); label != "docker-default (enforce)" {
+			t.Fatalf("the container's AppArmor label is %q, want Docker's default profile, enforced", label)
+		}
+	})
+}
+
+// checkContainerWorker checks the one worker on node n ran in the
+// container's own namespaces, as its own unprivileged user, with no new
+// privileges and only NET_ADMIN.
+func checkContainerWorker(t *testing.T, n *lab.Node) {
+	t.Helper()
+	pid := strings.TrimSpace(n.MustExec(t, "pgrep", "-f", "^thinkpol worker"))
 	if strings.Contains(pid, "\n") || pid == "" {
 		t.Fatalf("worker processes: %q", pid)
 	}
-	w := procStatus(t, server, pid)
+	w := procStatus(t, n, pid)
+	uid := strconv.FormatUint(uint64(supervisor.DefaultUIDBase), 10)
 	for _, k := range []string{"Uid", "Gid"} {
-		if f := strings.Fields(w[k]); len(f) != 4 || f[0] != workerUID || f[1] != workerUID || f[2] != workerUID || f[3] != workerUID {
-			t.Errorf("worker %s %q, want %s throughout", k, w[k], workerUID)
+		if f := strings.Fields(w[k]); len(f) != 4 || f[0] != uid || f[1] != uid || f[2] != uid || f[3] != uid {
+			t.Errorf("worker %s %q, want %s throughout", k, w[k], uid)
 		}
 	}
-	if eff, _ := strconv.ParseUint(w["CapEff"], 16, 64); eff != uint64(1)<<12 || w["NoNewPrivs"] != "1" || strings.TrimSpace(w["Groups"]) != "" {
+	if eff, _ := strconv.ParseUint(w["CapEff"], 16, 64); eff != capBits("NET_ADMIN") || w["NoNewPrivs"] != "1" || strings.TrimSpace(w["Groups"]) != "" {
 		t.Errorf("worker CapEff %s, NoNewPrivs %s, Groups %q: want NET_ADMIN only, no new privileges, no groups", w["CapEff"], w["NoNewPrivs"], w["Groups"])
 	}
 	// The agent's /proc/<pid>/ns links don't read from an exec'd shell in
@@ -98,11 +182,10 @@ func TestRelayInAPlainContainer(t *testing.T) {
 	if nspid := strings.Fields(w["NSpid"]); len(nspid) != 1 {
 		t.Errorf("worker NSpid %q: a PID namespace of its own", w["NSpid"])
 	}
-	links := server.MustExec(t, "ip", "-o", "link", "show")
-	if !strings.Contains(links, ": thinkpol0:") || strings.Contains(links, "tp-space") {
-		t.Errorf("want the worker's TUN in the container's namespace and no veth:\n%s", links)
+	links := n.MustExec(t, "ip", "-o", "link", "show")
+	if !strings.Contains(links, ": thinkpol0:") || strings.Contains(links, supervisor.LinkPrefix) {
+		t.Errorf("want the worker's TUN in the container's namespace and no thinkpol veth:\n%s", links)
 	}
-	server.MustExec(t, "nft", "list", "chain", "inet", "thinkpol-supervisor", "worker_out")
 }
 
 // procStatus is /proc/<pid>/status on node n, by field.

@@ -53,9 +53,11 @@ type NodeSpec struct {
 	// mode (docs/runbook-pre-controller.md "Running a relay in a
 	// container"): every capability dropped but ConfinedCaps, no new
 	// privileges, Docker's default AppArmor and seccomp profiles, a
-	// read-only root and /proc/sys, /dev/net/tun, and tmpfs at
-	// ConfinedTmpfs for what a read-only root can't hold (in production
-	// /var/lib/thinkpol is a volume). The lab seals it without the
+	// read-only root and /proc/sys, /dev/net/tun, ConfinedSysctls, the
+	// limits ConfinedMemory and ConfinedPids, and tmpfs at ConfinedTmpfs
+	// for what a read-only root can't hold (in production
+	// /var/lib/thinkpol is a volume). Its networks hold no node but it
+	// and its gateway (WithConfined). The lab seals it without the
 	// writes its root and /proc/sys refuse: its /etc/hosts and
 	// /etc/resolv.conf stay Docker's, and /proc/sys/net read-only.
 	Confined bool
@@ -69,6 +71,44 @@ var ConfinedCaps = []string{"NET_ADMIN", "SETUID", "SETGID", "KILL"}
 
 // ConfinedTmpfs are a confined node's writable directories.
 var ConfinedTmpfs = []string{"/run", "/tmp", "/var/lib/thinkpol"}
+
+// ConfinedSysctls are what a confined node's container is started with
+// (docker run --sysctl): every sysctl container mode checks at its start,
+// as it needs it, since it writes none.
+var ConfinedSysctls = map[string]string{
+	"net.ipv4.conf.all.rp_filter":         "2",
+	"net.ipv4.conf.default.rp_filter":     "2",
+	"net.ipv4.ip_forward":                 "1",
+	"net.ipv6.conf.all.forwarding":        "1",
+	"net.ipv4.ip_unprivileged_port_start": "0",
+}
+
+// ConfinedMemory and ConfinedPids are a confined node's container limits
+// (docker run --memory, --pids-limit): the container's cgroup is its
+// space's in container mode.
+const (
+	ConfinedMemory = "512m"
+	ConfinedPids   = 512
+)
+
+// NetRelay is a confined node's network (WithConfined).
+const NetRelay = "relay"
+
+// WithConfined returns the topology with the node name confined
+// (NodeSpec.Confined) on NetRelay, a network of its own that only the
+// router joins besides it, as its gateway: the dedicated Docker network
+// the runbook's run line asks for, the router standing in for the Docker
+// host's own end of it. It panics without a router.
+func (t Topology) WithConfined(name string) Topology {
+	out := t.WithNetworks(Network{Name: NetRelay})
+	i := out.nodeIndex(Router)
+	if i < 0 {
+		panic("lab topology: WithConfined needs the router")
+	}
+	router := out.Nodes[i]
+	router.Networks = append(slices.Clone(router.Networks), NetRelay)
+	return out.With(router, NodeSpec{Name: name, Networks: []string{NetRelay}, Gateway: Router, Confined: true})
+}
 
 // Names used by Standard.
 const (
@@ -221,6 +261,16 @@ func (t Topology) Validate() error {
 			}
 		}
 		nodes[n.Name] = n
+	}
+	for _, n := range t.Nodes {
+		if !n.Confined {
+			continue
+		}
+		for _, other := range t.Nodes {
+			if other.Name != n.Name && other.Name != n.Gateway && sharedNetwork(n, other) != "" {
+				return fmt.Errorf("lab topology: confined node %q shares a network with %q: its networks hold only it and its gateway", n.Name, other.Name)
+			}
+		}
 	}
 	for _, n := range t.Nodes {
 		if n.Gateway == "" {

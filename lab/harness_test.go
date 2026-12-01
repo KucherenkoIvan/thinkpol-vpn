@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -563,10 +564,67 @@ func TestDownRefusesProjectsWithoutThePrefix(t *testing.T) {
 	}
 }
 
+// runLine is a docker run line's flags by name, each value in order
+// (--flag value and --flag=value alike; "" for a flag without one), and
+// the image and command after them.
+type runLine struct {
+	flags map[string][]string
+	rest  []string
+}
+
+// valueless are the docker run flags the runbook may use that take no
+// value.
+var valueless = map[string]bool{"-d": true, "--detach": true, "--read-only": true, "--rm": true, "--init": true, "--privileged": true}
+
+// aliases are docker run's other names for a flag, by the name checked.
+var aliases = map[string]string{"--net": "--network", "-m": "--memory", "--publish": "-p", "--volume": "-v", "--env": "-e"}
+
+// parseRunLine parses a "docker run ..." shell line, continuations
+// joined.
+func parseRunLine(line string) (runLine, error) {
+	args := strings.Fields(strings.ReplaceAll(line, "\\\n", " "))
+	if len(args) < 2 || args[0] != "docker" || args[1] != "run" {
+		return runLine{}, fmt.Errorf("not a docker run line: %q", line)
+	}
+	rl := runLine{flags: map[string][]string{}}
+	for i := 2; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") {
+			rl.rest = args[i:]
+			break
+		}
+		name, value, hasValue := strings.Cut(a, "=")
+		if alias, ok := aliases[name]; ok {
+			name = alias
+		}
+		if !hasValue && !valueless[name] {
+			if i+1 >= len(args) {
+				return runLine{}, fmt.Errorf("%s without a value", name)
+			}
+			i++
+			value = args[i]
+		}
+		rl.flags[name] = append(rl.flags[name], value)
+	}
+	return rl, nil
+}
+
+func TestParseRunLine(t *testing.T) {
+	rl, err := parseRunLine("docker run -d --cap-add=NET_ADMIN --cap-add KILL --net=host --pid host \\\n  --read-only -m 64m img cmd -x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"-d": {""}, "--cap-add": {"NET_ADMIN", "KILL"}, "--network": {"host"}, "--pid": {"host"}, "--read-only": {""}, "--memory": {"64m"}}
+	if !reflect.DeepEqual(rl.flags, want) || !slices.Equal(rl.rest, []string{"img", "cmd", "-x"}) {
+		t.Fatalf("parsed %v %v", rl.flags, rl.rest)
+	}
+}
+
 // TestTheRunbookRunsWhatTheLabProves: the runbook's run line for a relay
 // in a container gives the container exactly what a confined node gets
 // (NodeSpec.Confined, the node TestRelayInAPlainContainer runs the relay
-// in), and the compose file renders a confined node so.
+// in), on a Docker network the runbook creates for it alone, and the
+// compose file renders a confined node so.
 func TestTheRunbookRunsWhatTheLabProves(t *testing.T) {
 	root, err := Root()
 	if err != nil {
@@ -577,26 +635,22 @@ func TestTheRunbookRunsWhatTheLabProves(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, section, ok := strings.Cut(string(doc), "\n## Running a relay in a container\n")
-	_, block, ok2 := strings.Cut(section, "```sh\n")
-	block, _, ok3 := strings.Cut(block, "```")
-	if !ok || !ok2 || !ok3 {
-		t.Fatal("no run line under \"Running a relay in a container\"")
-	}
-	args := strings.Fields(strings.ReplaceAll(block, "\\\n", " "))
-	flags := map[string][]string{}
-	for i := 0; i < len(args); i++ {
-		if a := args[i]; strings.HasPrefix(a, "--") {
-			switch a {
-			case "--read-only":
-				flags[a] = append(flags[a], "")
-			default:
-				if i+1 < len(args) {
-					flags[a] = append(flags[a], args[i+1])
-					i++
-				}
-			}
+	section, _, _ = strings.Cut(section, "\n## ")
+	var block string
+	for _, b := range strings.Split(section, "```sh\n")[1:] {
+		b, _, _ = strings.Cut(b, "```")
+		if strings.HasPrefix(b, "docker run ") {
+			block = b
 		}
 	}
+	if !ok || block == "" {
+		t.Fatal("no docker run line under \"Running a relay in a container\"")
+	}
+	rl, err := parseRunLine(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flags := rl.flags
 	caps := slices.Sorted(slices.Values(flags["--cap-add"]))
 	if want := slices.Sorted(slices.Values(ConfinedCaps)); !slices.Equal(caps, want) {
 		t.Errorf("the run line adds %v, the lab proves %v", caps, want)
@@ -606,23 +660,53 @@ func TestTheRunbookRunsWhatTheLabProves(t *testing.T) {
 		"--device":       {"/dev/net/tun"},
 		"--read-only":    {""},
 		"--security-opt": {"no-new-privileges"},
+		"--memory":       {ConfinedMemory},
+		"--pids-limit":   {fmt.Sprint(ConfinedPids)},
 	} {
 		if !slices.Equal(flags[flag], want) {
 			t.Errorf("the run line has %s %v, want %v", flag, flags[flag], want)
 		}
+	}
+	sysctls := map[string]string{}
+	for _, kv := range flags["--sysctl"] {
+		k, v, _ := strings.Cut(kv, "=")
+		sysctls[k] = v
+	}
+	if !maps.Equal(sysctls, ConfinedSysctls) {
+		t.Errorf("the run line sets the sysctls %v, the lab %v", sysctls, ConfinedSysctls)
 	}
 	for _, dir := range ConfinedTmpfs {
 		if dir != "/var/lib/thinkpol" && !slices.Contains(flags["--tmpfs"], dir) {
 			t.Errorf("the run line has no --tmpfs %s", dir)
 		}
 	}
-	for _, banned := range []string{"--privileged", "SYS_ADMIN", "apparmor", "seccomp", "--network"} {
+	if !slices.Contains(flags["-p"], "443:443/tcp") {
+		t.Errorf("the run line publishes %v, not 443/tcp", flags["-p"])
+	}
+	// A network of the container's own, which the runbook creates: never
+	// the host's, none, another container's, or the default bridge shared
+	// with every other container.
+	network := flags["--network"]
+	if len(network) != 1 || slices.Contains([]string{"host", "none", "bridge", "default"}, network[0]) || strings.HasPrefix(network[0], "container:") {
+		t.Errorf("the run line's network is %v: want one network of the container's own", network)
+	} else if !strings.Contains(section, "docker network create "+network[0]+"\n") {
+		t.Errorf("the section doesn't create the network %s", network[0])
+	}
+	for _, ns := range []string{"--pid", "--ipc", "--uts", "--userns", "--cgroupns"} {
+		if slices.Contains(flags[ns], "host") {
+			t.Errorf("the run line shares the host's namespace: %s host", ns)
+		}
+	}
+	for _, banned := range []string{"--privileged", "--cap-add=ALL", "SYS_ADMIN", "apparmor", "seccomp"} {
 		if strings.Contains(block, banned) {
 			t.Errorf("the run line has %s", banned)
 		}
 	}
 
-	topo := Standard().With(NodeSpec{Name: Server1, Networks: []string{NetServers}, Gateway: Router, Confined: true})
+	topo := Standard().WithConfined(Server1)
+	if err := topo.Validate(); err != nil {
+		t.Fatal(err)
+	}
 	subnets, err := allocateSubnets(topo.Networks, netip.MustParsePrefix("172.16.0.0/16"), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -638,10 +722,21 @@ func TestTheRunbookRunsWhatTheLabProves(t *testing.T) {
 	svc := f.Services[Server1]
 	if !slices.Equal(svc.CapDrop, []string{"ALL"}) || !slices.Equal(svc.CapAdd, ConfinedCaps) || !svc.ReadOnly ||
 		!slices.Equal(svc.SecurityOpt, []string{"no-new-privileges:true"}) || !slices.Equal(svc.Devices, []string{"/dev/net/tun"}) ||
-		svc.Privileged || len(svc.Sysctls) != 0 || !slices.Equal(svc.Tmpfs, ConfinedTmpfs) {
+		svc.Privileged || !maps.Equal(svc.Sysctls, ConfinedSysctls) || !slices.Equal(svc.Tmpfs, ConfinedTmpfs) ||
+		svc.MemLimit != ConfinedMemory || svc.PidsLimit != ConfinedPids || !maps.Equal(svc.Networks, map[string]struct{}{NetRelay: {}}) {
 		t.Errorf("a confined node renders as %+v", svc)
 	}
-	if err := Standard().With(NodeSpec{Name: Server1, Networks: []string{NetServers}, Gateway: Router, Confined: true, Forward: true}).Validate(); err == nil {
-		t.Error("a confined node with forwarding sysctls is valid")
+	for name, other := range f.Services {
+		if _, on := other.Networks[NetRelay]; on && name != Server1 && name != Router {
+			t.Errorf("%s shares the confined node's network", name)
+		}
+	}
+	for _, bad := range []NodeSpec{
+		{Name: Server1, Networks: []string{NetRelay}, Gateway: Router, Confined: true, Forward: true},
+		{Name: Server2, Networks: []string{NetRelay}, Gateway: Router},
+	} {
+		if err := topo.With(bad).Validate(); err == nil {
+			t.Errorf("%+v beside a confined node is valid", bad)
+		}
 	}
 }

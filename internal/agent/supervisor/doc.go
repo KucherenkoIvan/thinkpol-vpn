@@ -1,11 +1,13 @@
 // Package supervisor runs on server nodes: one worker process per space,
 // each in its own user, network, mount, PID, IPC, UTS and cgroup namespaces
 // (see package worker), wired to the root namespace by a veth pair,
-// restarted with backoff when it dies, and never outliving the supervisor
-// (in container mode, one worker in the container's own namespaces: see
-// "Container mode"). It also owns the node's public listeners for every space at once, and the
-// root namespace's firewall that keeps the spaces apart and lets their
-// egress out. See docs/design/server-agent.md "Server agent: one worker per space".
+// restarted with backoff when it dies, and never outliving the supervisor.
+// In container mode the container is the one space's isolation instead,
+// its worker in the container's own namespaces ("Container mode"). It also
+// owns the node's public listeners for every space at once, and the root
+// namespace's firewall that keeps the spaces apart and lets their egress
+// out. See docs/design/server-agent.md "Server agent: one worker per
+// space".
 //
 // # Slots and wiring
 //
@@ -263,10 +265,19 @@
 // runs in is its one space's isolation (docs/design/server-agent.md
 // "Container mode"), and nothing above that needs SYS_ADMIN happens: no
 // namespaces, veth, transit addresses, cgroups, root forwarding record or
-// arp table. New refuses to start without NET_ADMIN, SETUID, SETGID and
-// KILL in its permitted set, naming the --cap-add flags (KILL: the worker
-// is another user, and a supervisor without it couldn't kill one that
-// doesn't stop); SetSpaces refuses a second space ([ErrOneSpace]).
+// arp table. New picks the mode's isolator once (isolator_linux.go:
+// namespacesIsolation, containerIsolation); nothing else asks the mode.
+//
+// Before it touches anything (the root configurator, the lock directory,
+// a table) container mode checks where it runs, reading only. It refuses
+// where /proc/sys/net is writable (statfs: a host, or a privileged
+// container, where what it set could be a host's) and in the host's
+// network namespace (docker run --network host), told by
+// net.core.rmem_max, a sysctl the kernel registers in the initial network
+// namespace alone. It refuses without NET_ADMIN, SETUID, SETGID and KILL
+// in its permitted set, naming the --cap-add flags (KILL: the worker is
+// another user, and a supervisor without it couldn't kill one that doesn't
+// stop). SetSpaces refuses a second space ([ErrOneSpace]).
 //
 // The worker is fork+exec'd in the supervisor's own namespaces, as the
 // slot's user and group ([DefaultUIDBase]) with no supplementary groups,
@@ -290,28 +301,36 @@
 // grant and the uplink allow (a family granted and not carried refused
 // with ICMP "no route"), masqueraded within [MasqueradePorts]; only
 // replies come back in. Every packet out meets those rules, not only a
-// flow's first, so a grant taken back needs no conntrack flush. The
-// worker's own sockets (meta skuid) reach lo and its own devices, and the
-// uplink only for its dials and its egress, under the same cap and
+// flow's first, so a grant taken back needs no conntrack flush. A unicast
+// packet that comes in on the container's own interfaces (not lo) reaches
+// only that interface's addresses (fib daddr . iif type local), so a
+// neighbour on the Docker network can't send to an overlay address on the
+// worker's devices, which Linux would otherwise accept on any interface.
+// The worker's own sockets (meta skuid) reach lo and its own devices, and
+// the uplink only for its dials and its egress, under the same cap and
 // refusals; every other interface is refused. The worker holds NET_ADMIN
 // in that namespace, so the table binds a worker that follows its map,
 // not one taken over (RESIDUAL-RISKS.md RR68).
 //
-// The container's /proc/sys is read-only. New checks that reverse-path
-// filtering isn't strict (all and default at 0 or 2), and every rebuild
-// that the families the space has egress in are forwarded; a sysctl that
-// already holds what is needed is left alone, one that doesn't is
-// written, and one that can't be is an error naming the sysctl and the
-// docker run --sysctl that sets it. Nothing is recorded or put back: the
-// namespace goes with the container. accept_ra is moot there: Docker
-// gives a container its addresses and routes, not router advertisements,
-// and there is no veth end.
+// Container mode reads sysctls and never writes one: the run line sets
+// them (docker run --sysctl). New checks every one it could ever need,
+// whatever the map: reverse-path filtering not strict (all and default at
+// 0 or 2), forwarding in both families (IPv6's tolerated absent, a kernel
+// without IPv6), and ip_unprivileged_port_start 0 unless the container
+// gives NET_BIND_SERVICE (the listeners, the worker's resolver on 53); one
+// that doesn't hold is an error naming it and the --sysctl that sets it.
+// SetSpaces checks again, before it changes anything, that the container
+// forwards the families the new space's egress uses: a map refused there
+// changes neither the shared listeners' credentials, nor the worker's
+// config, nor the grant the table is built from. accept_ra is moot:
+// Docker gives a container its addresses and routes, not router
+// advertisements, and there is no veth end.
 //
 // In namespaces mode a /proc/sys that refuses a write is tolerated where
 // the value already holds: the root end's accept_ra 0 otherwise fails the
 // worker's start, naming net.ipv6.conf.default.accept_ra (a new veth
 // takes the default's value), and forwarding the supervisor can't turn on
-// is a warning naming the --sysctl for each family.
+// is a warning naming the --sysctl of the family that failed.
 //
 // # Shared listeners
 //
