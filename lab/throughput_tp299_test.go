@@ -84,7 +84,9 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 		cells = append(cells, "tcp4="+tcpRun(t, devA, devB, b4, 4, false))
 		cells = append(cells, "tcp1_ba="+tcpRun(t, devB, devA, a4, 1, false))
 		if relayReachable == nil {
-			cells = append(cells, "tcp1_relay=(relay overlay answers ping; no labperf there)")
+			cells = append(cells, "tcp1_a_to_relay="+tcpRun(t, devA, server, s4, 1, false), "tcp1_relay_to_a="+tcpRun(t, server, devA, a4, 1, false), "udp20e6_a_to_relay="+udpRun(t, devA, server, s4, "20e6"))
+		} else {
+			cells = append(cells, "relay=unreachable")
 		}
 		cells = append(cells, "devA_counters="+counters(devA), "server_counters="+counters(server))
 		line := strings.Join(cells, " | ")
