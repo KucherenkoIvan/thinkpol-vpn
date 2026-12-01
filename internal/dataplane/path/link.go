@@ -31,6 +31,13 @@ type neighbor struct {
 	mu      sync.Mutex
 	links   []*link
 	active  *link // the link pick chose last
+	// pinned is a link this follower moved its traffic to (promote): it
+	// sends there until the leader's packets come on it too.
+	pinned *link
+	// carried is a link that took over from another while that was up, and
+	// carriedSince when the neighbor has been up since, without a gap.
+	carried      *link
+	carriedSince int64
 
 	lastRecv atomic.Pointer[link] // the link the neighbor's latest packet came on
 }
@@ -54,19 +61,73 @@ func (nb *neighbor) remove(l *link) {
 	if nb.active == l {
 		nb.active = nil
 	}
+	if nb.pinned == l {
+		nb.pinned = nil
+	}
+	if nb.carried == l {
+		nb.carried = nil
+	}
+}
+
+// promote moves the neighbor's traffic to l, which takes over from prev:
+// l becomes active, and a follower sends on it until the leader's packets
+// come on it too (pinned), so both ends move before prev closes (the
+// leader follows: pick). The neighbor counts as up since prev came up, if it did.
+func (nb *neighbor) promote(l, prev *link) {
+	nb.mu.Lock()
+	defer nb.mu.Unlock()
+	nb.active = l
+	if nb.follows {
+		nb.pinned = l
+	}
+	since := prev.upSince.Load()
+	if nb.carried == prev {
+		since = min(since, nb.carriedSince)
+	}
+	if since != 0 {
+		nb.carried, nb.carriedSince = l, since
+	}
+}
+
+// upSince is since when the neighbor has been up on l, which is up.
+func (nb *neighbor) upSince(l *link) int64 {
+	since := l.upSince.Load()
+	nb.mu.Lock()
+	defer nb.mu.Unlock()
+	if nb.carried == l {
+		since = min(since, nb.carriedSince)
+	}
+	return since
 }
 
 // pick returns the link to send on, and whether it is up. The leader
-// (the lower node id) keeps its active link while it is up; the follower
-// sends where the leader's latest packet came from, while that link is
-// up (not where its latest answer came from: an idle link's probe reply
-// would draw it there). Else the up link answered last, which becomes
-// active; else any link.
+// (the lower node id) keeps its active link while it is up, but moves to a
+// newer link it accepted once the follower's packets come on it (the
+// follower moved to a link it dialed: promote, or a redial); the follower
+// sends on a link it pinned while that is up, else where the leader's
+// latest packet came from, while that link is up (not where its latest
+// answer came from: an idle link's probe reply would draw it there). Else
+// the up link answered last, which becomes active; else any link.
 func (nb *neighbor) pick() (*link, bool) {
 	nb.mu.Lock()
 	defer nb.mu.Unlock()
-	if a := nb.active; a != nil && a.up() && !nb.follows {
-		return a, true
+	if !nb.follows {
+		if r, a := nb.lastRecv.Load(), nb.active; r != nil && r != a && !r.dialed && r.up() && (a == nil || r.created > a.created) {
+			nb.active = r
+		}
+		if a := nb.active; a != nil && a.up() {
+			return a, true
+		}
+	}
+	if p := nb.pinned; p != nil && nb.follows {
+		if p.up() {
+			if nb.lastRecv.Load() == p {
+				nb.pinned = nil
+			}
+			nb.active = p
+			return p, true
+		}
+		nb.pinned = nil
 	}
 	if r := nb.lastRecv.Load(); r != nil && r.up() && nb.follows {
 		nb.active = r
@@ -99,7 +160,7 @@ func (nb *neighbor) describe(c *Candidate, now int64) {
 	if l != nil {
 		c.RTT = time.Duration(l.rtt.Load())
 		if up {
-			c.UpFor = time.Duration(now - l.upSince.Load())
+			c.UpFor = time.Duration(now - nb.upSince(l))
 		}
 	}
 }
@@ -627,36 +688,34 @@ type dialLoop struct {
 
 func (d *dialLoop) stop() { d.cancel() }
 
-// handoverGrace is how long a link that traffic moved off stays open: what
-// the far end sent on it before it followed is still read.
-const handoverGrace = time.Second
-
 // startDial dials id's endpoints in priority order until one gives a link,
 // keeps that link until it dies (hold), and starts over from the first
-// endpoint. A link that was never proven counts as a failed dial: the next
-// attempt tries the next endpoint, after a backoff.
+// endpoint, or from the one hold names. A link that was never proven
+// counts as a failed dial: the next attempt tries the next endpoint, after
+// a backoff.
 func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
 	ctx, cancel := context.WithCancel(n.ctx)
 	d := &dialLoop{endpoints: eps, cancel: cancel, started: n.now()}
 	n.spawn(func() {
 		backoff, next, failures := n.opts.RedialMin, 0, 0
+		var r returns
 		for ctx.Err() == nil {
 			ep := eps[next]
 			tl, err := n.dialEndpoint(ctx, ep)
 			heard := false
 			if err == nil {
 				l := n.addLink(id, tl, true, ep.Transport, next, ep.Config.Shaping)
-				var ok bool
-				if heard, ok = n.hold(ctx, eps, l, next); !ok {
+				switch outcome, resume := n.hold(ctx, eps, l, next, &r); outcome {
+				case holdStopped:
 					return
-				}
-				if !heard {
+				case holdDied:
+					heard = true
+					backoff, next, failures = n.opts.RedialMin, resume, 0
+				case holdNeverUp:
 					err = fmt.Errorf("no answer within %v", n.opts.DialTimeout)
 				}
 			}
-			if heard {
-				backoff, next, failures = n.opts.RedialMin, 0, 0
-			} else {
+			if !heard {
 				if ctx.Err() != nil {
 					return
 				}
@@ -688,152 +747,4 @@ func (n *Node) dialEndpoint(ctx context.Context, ep Endpoint) (transport.Link, e
 	dctx, cancel := context.WithTimeout(ctx, n.opts.DialTimeout)
 	defer cancel()
 	return ep.Dialer.Dial(dctx, ep.Address, ep.Config)
-}
-
-// promotion is a link to an earlier endpoint that proved itself.
-type promotion struct {
-	link     *link
-	endpoint int
-}
-
-// hold keeps l, dialed to endpoint i of eps, until it dies. While l is up
-// on a fallback endpoint (i > 0), an earlier endpoint is dialed in the
-// background (prefer); once its link proves itself, traffic moves to it
-// and l closes (handOver), make before break, and hold keeps the new link
-// instead. It reports whether any link it held came up, and false for ok
-// once ctx ended (it closed the link then).
-func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int) (heard, ok bool) {
-	stopped := func() (bool, bool) {
-		l.close("no longer dialed (the table changed, or the node stopped)", nil)
-		return heard, false
-	}
-	for {
-		select {
-		case <-l.upCh:
-		case <-l.done:
-			return heard, true
-		case <-ctx.Done():
-			return stopped()
-		}
-		heard = true
-		var found chan promotion
-		stopPrefer := func() {}
-		if preferable(eps, i, l.transport) {
-			pctx, cancel := context.WithCancel(ctx)
-			found, stopPrefer = make(chan promotion), cancel
-			n.spawn(func() { n.prefer(pctx, l.nb.id, eps, i, l.transport, found) })
-		}
-		select {
-		case <-l.done:
-			stopPrefer()
-			return heard, true
-		case <-ctx.Done():
-			stopPrefer()
-			return stopped()
-		case p := <-found:
-			stopPrefer()
-			n.handOver(l, p.link)
-			l, i = p.link, p.endpoint
-		}
-	}
-}
-
-// preferable reports whether a link on endpoint i of eps, of transport
-// cur, has an earlier endpoint to return to. Endpoints of its own
-// transport don't count: they may share the far end's listener and the
-// link's credential, and a listener keeps one link per credential (a new
-// one supersedes the old, or the old follows the new sender), so the two
-// would fight over one far end.
-func preferable(eps []Endpoint, i int, cur string) bool {
-	for _, e := range eps[:i] {
-		if e.Transport != cur {
-			return true
-		}
-	}
-	return false
-}
-
-// prefer dials the endpoints of eps before cur that preferable allows, in
-// priority order, a round after each backoff (Options.PreferRetry), until
-// one's link stays up for Options.PreferProof; it hands that link over on
-// found, or closes it once ctx ends first.
-func (n *Node) prefer(ctx context.Context, id NodeID, eps []Endpoint, cur int, curTransport string, found chan<- promotion) {
-	backoff := n.opts.PreferRetry.Min
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(backoff):
-		}
-		for j, ep := range eps[:cur] {
-			if ep.Transport == curTransport {
-				continue
-			}
-			l := n.tryPreferred(ctx, id, ep, j)
-			if l == nil {
-				continue
-			}
-			select {
-			case found <- promotion{l, j}:
-			case <-ctx.Done():
-				l.close("no longer needed (the link it would replace closed, or dialing stopped)", nil)
-			}
-			return
-		}
-		backoff = min(2*backoff, n.opts.PreferRetry.Max)
-	}
-}
-
-// tryPreferred dials ep, endpoint j of id's link, and returns its link once
-// it has been up for Options.PreferProof; nil if it didn't come up within
-// DialTimeout, closed, or ctx ended (it is closed then).
-func (n *Node) tryPreferred(ctx context.Context, id NodeID, ep Endpoint, j int) *link {
-	tl, err := n.dialEndpoint(ctx, ep)
-	if err != nil {
-		n.opts.Log.Debug("preferred endpoint dial failed", "neighbor", id, "transport", ep.Transport, "endpoint", j, "err", redact(err))
-		return nil
-	}
-	l := n.addLink(id, tl, true, ep.Transport, j, ep.Config.Shaping)
-	wait := func(d time.Duration, until <-chan struct{}) bool {
-		t := time.NewTimer(d)
-		defer t.Stop()
-		select {
-		case <-until:
-			return true
-		case <-t.C:
-			return until == nil
-		case <-l.done:
-		case <-ctx.Done():
-			l.close("no longer needed (the link it would replace closed, or dialing stopped)", nil)
-		}
-		return false
-	}
-	if !wait(n.opts.DialTimeout, l.upCh) {
-		l.close(fmt.Sprintf("no answer within %v", n.opts.DialTimeout), nil)
-		return nil
-	}
-	if !wait(n.opts.PreferProof, nil) || l.closed() {
-		return nil
-	}
-	return l
-}
-
-// handOver moves the neighbor's traffic from old to its successor nl and
-// closes old handoverGrace later, with a close notice. The leader sends on
-// nl at once and the follower follows its packets; a follower keeps
-// sending where the leader's packets come from until old closes.
-func (n *Node) handOver(old, nl *link) {
-	nb := nl.nb
-	nb.mu.Lock()
-	nb.active = nl
-	nb.mu.Unlock()
-	n.opts.Log.Info("link moved to a preferred endpoint", append(nl.logAttrs(n.now()), "from_transport", old.transport, "from_endpoint", old.endpoint)...)
-	n.spawn(func() {
-		select {
-		case <-time.After(handoverGrace):
-			old.retire("traffic moved to a preferred endpoint")
-		case <-old.done:
-		case <-n.ctx.Done():
-		}
-	})
 }
