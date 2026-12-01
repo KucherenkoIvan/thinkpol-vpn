@@ -106,10 +106,14 @@ const notNeeded = "no longer needed (dialing stopped)"
 // the background (prefer); once one's link proves itself, traffic moves to
 // it make before break (handOver) and hold keeps that link instead. If
 // the fallback dies while a candidate is up but still on probation, the
-// candidate takes over at once. When a held link dies, hold returns the
-// endpoint to dial next: the first, or, after a moved link died young, the
-// one it replaced.
-func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *returns) (holdOutcome, int) {
+// candidate takes over at once. While the link it holds carries traffic,
+// its outer connection's loss is judged (watchLoss), and a lossy one is
+// replaced by a fresh connection to the same endpoint if that resends
+// less (redialLossy), within rd's waits and cap; a return to a preferred
+// endpoint found meanwhile waits until that ends. When a held link dies,
+// hold returns the endpoint to dial next: the first, or, after a moved
+// link died young, the one it replaced.
+func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *returns, rd *redials) (holdOutcome, int) {
 	select {
 	case <-l.upCh:
 	case <-l.done:
@@ -122,43 +126,74 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 	// if it didn't.
 	var movedAt int64
 	from := 0
+	rd.held()
+	watch := n.watchLoss(l)
+	defer func() { watch.stop() }()
 	for {
 		var run *preferRun
 		if js := preferred(eps, i); len(js) > 0 {
 			run = n.startPrefer(ctx, l.nb.id, eps, js, r.firstWait(n.opts))
 		}
-		select {
-		case <-l.done:
-			if p := run.orphaned(); p.link != nil {
-				n.opts.Log.Info("link moved to a preferred endpoint early: the link it was to replace closed",
-					append(p.link.logAttrs(n.now()), "from_transport", l.transport, "from_endpoint", l.endpoint)...)
-				l.nb.promote(p.link, l)
-				movedAt, from, l, i = n.now(), i, p.link, p.endpoint
-				continue
-			}
-			if movedAt != 0 && r.moved(n.now()-movedAt, n.opts) {
-				return holdDied, from
-			}
-			return holdDied, 0
-		case <-ctx.Done():
-			run.stop()
-			l.close("no longer dialed (the table changed, or the node stopped)", nil)
-			return holdStopped, 0
-		case p := <-run.found():
-			run.taken = true
-			run.cancel()
-			switch n.handOver(ctx, l, p.link) {
-			case handedOver:
-				movedAt, from, l, i = n.now(), i, p.link, p.endpoint
-			case handedBack:
-				r.moved(0, n.opts)
-			case handoverStopped:
-				p.link.close("no longer dialed (the table changed, or the node stopped)", nil)
+	held:
+		for {
+			select {
+			case <-l.done:
+				if p := run.orphaned(); p.link != nil {
+					n.opts.Log.Info("link moved to a preferred endpoint early: the link it was to replace closed",
+						append(p.link.logAttrs(n.now()), "from_transport", l.transport, "from_endpoint", l.endpoint)...)
+					l.nb.promote(p.link, l)
+					movedAt, from, l, i = n.now(), i, p.link, p.endpoint
+					watch = n.rewatch(watch, l, rd)
+					break held
+				}
+				if movedAt != 0 && r.moved(n.now()-movedAt, n.opts) {
+					return holdDied, from
+				}
+				return holdDied, 0
+			case <-ctx.Done():
+				run.stop()
 				l.close("no longer dialed (the table changed, or the node stopped)", nil)
 				return holdStopped, 0
+			case p := <-run.found():
+				run.taken = true
+				run.cancel()
+				switch n.handOver(ctx, l, p.link) {
+				case handedOver:
+					movedAt, from, l, i = n.now(), i, p.link, p.endpoint
+					watch = n.rewatch(watch, l, rd)
+				case handedBack:
+					r.moved(0, n.opts)
+				case handoverStopped:
+					p.link.close("no longer dialed (the table changed, or the node stopped)", nil)
+					l.close("no longer dialed (the table changed, or the node stopped)", nil)
+					return holdStopped, 0
+				}
+				break held
+			case <-watch.c():
+				share, ok := watch.sample(n, l)
+				if !ok || !rd.judged(share, n.now()) {
+					continue
+				}
+				c, stopped := n.redialLossy(ctx, eps, l, i, rd, share)
+				if stopped {
+					run.stop()
+					l.close("no longer dialed (the table changed, or the node stopped)", nil)
+					return holdStopped, 0
+				}
+				if c != l {
+					l = c
+					watch = n.rewatch(watch, l, rd)
+				}
 			}
 		}
 	}
+}
+
+// rewatch stops w and watches l, which hold took on, afresh.
+func (n *Node) rewatch(w *lossWatch, l *link, rd *redials) *lossWatch {
+	w.stop()
+	rd.held()
+	return n.watchLoss(l)
 }
 
 // preferRun is one prefer running beside a held link. A nil one runs

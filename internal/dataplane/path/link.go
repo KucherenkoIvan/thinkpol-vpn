@@ -196,6 +196,9 @@ func (nb *neighbor) status(now int64) []LinkStatus {
 		if s.Up {
 			s.UpFor = time.Duration(now - l.upSince.Load())
 		}
+		if ppm := l.resentPPM.Load(); ppm != unmeasured {
+			s.ResentShare, s.Resent = float64(ppm)/1e6, true
+		}
 		out = append(out, s)
 	}
 	return out
@@ -240,6 +243,10 @@ type link struct {
 	pmu    sync.Mutex
 	probes map[uint64]int64 // token → when sent
 
+	// resentPPM is the outer connection's resent share over its latest
+	// judged window, in millionths; unmeasured before one.
+	resentPPM atomic.Int64
+
 	packetsIn, packetsOut, bytesIn, bytesOut, queueFull atomic.Uint64
 	wgControlQueueFull, queueExpired                    atomic.Uint64
 	readFailures, writeFailures, tooLong                atomic.Uint64
@@ -279,6 +286,7 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 		rand:  n.linkRand(),
 	}
 	l.initLiveness(now)
+	l.resentPPM.Store(unmeasured)
 	l.remote = addrString(tl.RemoteAddr())
 	l.remoteID = remoteTag(l.remote)
 	// Found and joined under one lock, so pruning can't drop the neighbor
@@ -815,6 +823,7 @@ type dialLoop struct {
 	cancel    context.CancelFunc
 	started   int64       // n.now() when the loop started
 	failed    atomic.Bool // a dial attempt has failed since started
+	redials   *redials    // the loop's loss rule
 }
 
 func (d *dialLoop) stop() { d.cancel() }
@@ -826,7 +835,7 @@ func (d *dialLoop) stop() { d.cancel() }
 // a backoff.
 func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
 	ctx, cancel := context.WithCancel(n.ctx)
-	d := &dialLoop{endpoints: eps, cancel: cancel, started: n.now()}
+	d := &dialLoop{endpoints: eps, cancel: cancel, started: n.now(), redials: &redials{t: n.opts.loss}}
 	n.spawn(func() {
 		backoff, next, failures := n.opts.RedialMin, 0, 0
 		var r returns
@@ -836,7 +845,7 @@ func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
 			heard := false
 			if err == nil {
 				l := n.addLink(id, tl, true, ep.Transport, next, ep.Config.Shaping)
-				switch outcome, resume := n.hold(ctx, eps, l, next, &r); outcome {
+				switch outcome, resume := n.hold(ctx, eps, l, next, &r, d.redials); outcome {
 				case holdStopped:
 					return
 				case holdDied:

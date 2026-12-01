@@ -38,7 +38,10 @@ type link struct {
 	onClose func(*link)
 }
 
-var _ transport.Link = (*link)(nil)
+var (
+	_ transport.Link         = (*link)(nil)
+	_ transport.ResendReader = (*link)(nil)
+)
 
 func newLink(tlsConn, tcp net.Conn, s transport.Shaping, meter *transport.SendMeter, onClose func(*link)) *link {
 	l := &link{
@@ -120,6 +123,14 @@ func (l *link) WritePacket(p []byte) error {
 		l.meter.Sent(1, len(p), pad, len(l.wbuf)+recordOverhead)
 	}
 	return nil
+}
+
+// Resends reads the TCP connection's send counters (transport.TCPResends).
+func (l *link) Resends() (transport.Resends, bool) {
+	if l.isClosed() {
+		return transport.Resends{}, false
+	}
+	return transport.TCPResends(l.tcp)
 }
 
 func (l *link) Close() error {

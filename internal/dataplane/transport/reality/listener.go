@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -163,7 +164,7 @@ func newListener(t *Transport, ln net.Listener, addr net.Addr, ls listenSettings
 		gate:     newGate(t, ls.target),
 		accepted: make(chan accepted),
 		closed:   make(chan struct{}),
-		links:    map[shortID]*link{},
+		links:    map[shortID][]*link{},
 	}
 	links, changed := l.peers.Snapshot()
 	l.apply(links)
@@ -187,8 +188,13 @@ type listener struct {
 
 	mu    sync.Mutex
 	table table
-	links map[shortID]*link
+	links map[shortID][]*link // oldest first, at most linksPerCredential
 }
+
+// linksPerCredential is how many links one credential keeps: a dialer
+// replacing its link make before break (path's loss-driven redial) holds
+// the old one open beside the new until the new one proved itself.
+const linksPerCredential = 2
 
 type accepted struct {
 	link *link
@@ -217,9 +223,9 @@ func (l *listener) Close() error {
 		}
 		l.gate.close()
 		l.mu.Lock()
-		links := make([]*link, 0, len(l.links))
-		for _, lk := range l.links {
-			links = append(links, lk)
+		var links []*link
+		for _, lks := range l.links {
+			links = append(links, lks...)
 		}
 		l.mu.Unlock()
 		for _, lk := range links {
@@ -265,15 +271,17 @@ func (l *listener) apply(links []transport.PeerLink) {
 	var toClose []closing
 	l.mu.Lock()
 	l.table = tab
-	for id, lk := range l.links {
+	for id, lks := range l.links {
 		pl, ok := tab.links[id]
-		switch {
-		case tab.refused[id] != nil:
-			toClose = append(toClose, closing{lk, fmt.Errorf("%w: %w", transport.ErrSettingsRefused, tab.refused[id])})
-		case !ok || pl.Peer != lk.peer:
-			toClose = append(toClose, closing{lk, transport.ErrRevoked})
-		default:
-			lk.setShaping(pl.Shaping)
+		for _, lk := range lks {
+			switch {
+			case tab.refused[id] != nil:
+				toClose = append(toClose, closing{lk, fmt.Errorf("%w: %w", transport.ErrSettingsRefused, tab.refused[id])})
+			case !ok || pl.Peer != lk.peer:
+				toClose = append(toClose, closing{lk, transport.ErrRevoked})
+			default:
+				lk.setShaping(pl.Shaping)
+			}
 		}
 	}
 	l.mu.Unlock()
@@ -404,8 +412,9 @@ func (ls listenSettings) openHello(record []byte) (*clientHello, sealedHello, bo
 	return h, s, true
 }
 
-// admit makes an established connection a link: it replaces the
-// credential's link, if any, and waits for Accept.
+// admit makes an established connection a link and waits for Accept. The
+// credential's oldest link closes (superseded) if it would keep more than
+// linksPerCredential.
 func (l *listener) admit(tlsConn, tcp net.Conn, id shortID, peer transport.Identity) {
 	l.mu.Lock()
 	pl, ok := l.table.links[id]
@@ -421,8 +430,12 @@ func (l *listener) admit(tlsConn, tcp net.Conn, id shortID, peer transport.Ident
 	}
 	lk := newLink(tlsConn, tcp, pl.Shaping, l.t.sent, func(lk *link) { l.forget(id, lk) })
 	lk.peer = peer
-	old := l.links[id]
-	l.links[id] = lk
+	var old *link
+	lks := append(l.links[id], lk)
+	if len(lks) > linksPerCredential {
+		old, lks = lks[0], lks[1:]
+	}
+	l.links[id] = lks
 	l.mu.Unlock()
 	if old != nil {
 		old.close(transport.ErrSuperseded)
@@ -437,9 +450,12 @@ func (l *listener) admit(tlsConn, tcp net.Conn, id shortID, peer transport.Ident
 func (l *listener) forget(id shortID, lk *link) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.links[id] == lk {
+	lks := slices.DeleteFunc(l.links[id], func(x *link) bool { return x == lk })
+	if len(lks) == 0 {
 		delete(l.links, id)
+		return
 	}
+	l.links[id] = lks
 }
 
 func (l *listener) realityConfig(id shortID, dial func(ctx context.Context, network, address string) (net.Conn, error)) *xreality.Config {

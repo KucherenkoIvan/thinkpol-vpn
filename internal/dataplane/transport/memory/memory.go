@@ -7,8 +7,9 @@
 // Datagram: packets are dropped when a reader falls behind, a redial with
 // the same credential replaces the old link at the listener, and closing one
 // end leaves the other open. Stream: writes block until the reader takes
-// the packet (backpressure), nothing is lost or reordered, and closing
-// either end closes both. With both, closing a listener closes the dialers'
+// the packet (backpressure), nothing is lost or reordered, closing either
+// end closes both, and a credential keeps its two newest links, as
+// reality's listener does (a redial supersedes the one before the last). With both, closing a listener closes the dialers'
 // ends too: there is no wire for a restarted listener to pick them up from.
 package memory
 
@@ -62,6 +63,7 @@ type Network struct {
 	mu        sync.Mutex
 	listeners map[string]*Listener
 	dials     atomic.Uint64
+	ends      atomic.Uint64
 }
 
 var _ transport.Transport = (*Network)(nil)
@@ -183,6 +185,7 @@ func (l *Listener) connect(ctx context.Context, local Addr, cred []byte) (transp
 	sem := l.net.sem
 	client := newEnd(sem, local, l.addr)
 	server := newEnd(sem, l.addr, local)
+	server.seq = l.net.ends.Add(1)
 	l.mu.Lock()
 	if l.accept.Closed() {
 		l.mu.Unlock()
@@ -217,10 +220,19 @@ func (l *Listener) connect(ctx context.Context, local Addr, cred []byte) (transp
 		_ = server.Close()
 		return nil, ctx.Err()
 	case l.accept.Queue() <- server:
-		// The older link goes only once the newer one is in.
+		// The older links go only once the newer one is in; a stream
+		// network keeps the newest of them too.
 		l.mu.Lock()
+		var keep *end
+		if l.net.sem == Stream {
+			for e, other := range l.live {
+				if e != server && same(other, pl) && (keep == nil || e.seq > keep.seq) {
+					keep = e
+				}
+			}
+		}
 		for e, other := range l.live {
-			if e != server && same(other, pl) {
+			if e != server && e != keep && same(other, pl) {
 				e.shut(transport.ErrSuperseded)
 				delete(l.live, e)
 			}
@@ -317,6 +329,7 @@ type end struct {
 	other         *end         // nil for a dialer the listener didn't accept
 	camo          func([]byte) // where such a dialer's packets go
 	onClose       func()
+	seq           uint64 // the Network's count of ends when this one was made
 
 	in *transport.Inbox[[]byte]
 }

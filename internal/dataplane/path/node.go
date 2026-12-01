@@ -105,6 +105,7 @@ type Options struct {
 	Log *slog.Logger
 
 	watchEvery time.Duration // how often links' remotes are checked (tests)
+	loss       lossTuning    // the loss rule's numbers (tests shorten them)
 	// afterFunc starts the links' deadline timers (tests run them on a
 	// fake clock).
 	afterFunc func(time.Duration, func()) timer
@@ -155,6 +156,7 @@ func (o Options) withDefaults() (Options, error) {
 	defRange(&o.PreferRetry, Range{2 * time.Second, time.Minute})
 	def(&o.PreferProof, 3*time.Second)
 	def(&o.watchEvery, 500*time.Millisecond)
+	o.loss = o.loss.withDefaults()
 	if o.afterFunc == nil {
 		o.afterFunc = func(d time.Duration, f func()) timer { return time.AfterFunc(d, f) }
 	}
@@ -792,6 +794,8 @@ type NeighborStatus struct {
 	UpSince time.Time
 	RTT     time.Duration
 	Dialed  bool // this node dials it (it is in the table's Links)
+	// Redials are the dial loop's loss-driven redials, while it dials.
+	Redials RedialCounts
 	Links   []LinkStatus
 }
 
@@ -816,6 +820,12 @@ type LinkStatus struct {
 	QueueFull          uint64
 	WGControlQueueFull uint64
 	QueueExpired       uint64
+	// ResentShare is the share of the bytes its outer connection sent
+	// that were resent, over the latest window judged (the package doc,
+	// "Loss"); Resent is false before one, and on transports with no
+	// counters to read.
+	ResentShare float64
+	Resent      bool
 }
 
 // Neighbors reports every adjacent node the node knows of: each one it
@@ -841,8 +851,11 @@ func (n *Node) Neighbors() []NeighborStatus {
 	for _, nb := range nbs {
 		c := Candidate{Hop: nb.id}
 		nb.describe(&c, now)
-		_, dialed := dialing[nb.id]
+		d, dialed := dialing[nb.id]
 		st := NeighborStatus{Node: nb.id, Up: c.Up, UpFor: c.UpFor, RTT: c.RTT, Dialed: dialed, Links: nb.status(now)}
+		if dialed {
+			st.Redials = d.redials.counts()
+		}
 		if c.Up {
 			st.UpSince = n.wall(now - int64(c.UpFor))
 		}
@@ -853,7 +866,7 @@ func (n *Node) Neighbors() []NeighborStatus {
 	// dialed nodes), so what is left never linked since its dial started.
 	for id, d := range dialing {
 		if d.failed.Load() || now-d.started >= int64(n.opts.DialTimeout) {
-			out = append(out, NeighborStatus{Node: id, Dialed: true})
+			out = append(out, NeighborStatus{Node: id, Dialed: true, Redials: d.redials.counts()})
 		}
 	}
 	slices.SortFunc(out, func(a, b NeighborStatus) int { return bytes.Compare(a.Node[:], b.Node[:]) })

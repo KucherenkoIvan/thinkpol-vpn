@@ -4168,7 +4168,14 @@ type Neighbor struct {
 	// When it came up (up_for before the status was taken), on the node's
 	// clock; unset while down. Compare it with other instants rather than
 	// subtracting up_for from a later clock reading.
-	UpSince       *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=up_since,json=upSince,proto3" json:"up_since,omitempty"`
+	UpSince *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=up_since,json=upSince,proto3" json:"up_since,omitempty"`
+	// Loss-driven redials of a dialed node (path's doc, "Loss"): fresh
+	// connections tried because the link's outer connection kept losing
+	// packets, how many took over (moved), and how many were no cleaner or
+	// never came up, so the old connection carried on (kept).
+	RedialsTried  uint64 `protobuf:"varint,8,opt,name=redials_tried,json=redialsTried,proto3" json:"redials_tried,omitempty"`
+	RedialsMoved  uint64 `protobuf:"varint,9,opt,name=redials_moved,json=redialsMoved,proto3" json:"redials_moved,omitempty"`
+	RedialsKept   uint64 `protobuf:"varint,10,opt,name=redials_kept,json=redialsKept,proto3" json:"redials_kept,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4252,6 +4259,27 @@ func (x *Neighbor) GetUpSince() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Neighbor) GetRedialsTried() uint64 {
+	if x != nil {
+		return x.RedialsTried
+	}
+	return 0
+}
+
+func (x *Neighbor) GetRedialsMoved() uint64 {
+	if x != nil {
+		return x.RedialsMoved
+	}
+	return 0
+}
+
+func (x *Neighbor) GetRedialsKept() uint64 {
+	if x != nil {
+		return x.RedialsKept
+	}
+	return 0
+}
+
 type Link struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Transport string                 `protobuf:"bytes,1,opt,name=transport,proto3" json:"transport,omitempty"`
@@ -4276,8 +4304,12 @@ type Link struct {
 	QueueFull          uint64 `protobuf:"varint,12,opt,name=queue_full,json=queueFull,proto3" json:"queue_full,omitempty"`
 	WgControlQueueFull uint64 `protobuf:"varint,13,opt,name=wg_control_queue_full,json=wgControlQueueFull,proto3" json:"wg_control_queue_full,omitempty"`
 	QueueExpired       uint64 `protobuf:"varint,14,opt,name=queue_expired,json=queueExpired,proto3" json:"queue_expired,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// The share of the bytes its outer connection sent that were resent,
+	// over the latest window judged; unset before one, and on transports
+	// with no counters to read (udp, or an OS that gives none).
+	ResentShare   *float64 `protobuf:"fixed64,15,opt,name=resent_share,json=resentShare,proto3,oneof" json:"resent_share,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Link) Reset() {
@@ -4404,6 +4436,13 @@ func (x *Link) GetWgControlQueueFull() uint64 {
 func (x *Link) GetQueueExpired() uint64 {
 	if x != nil {
 		return x.QueueExpired
+	}
+	return 0
+}
+
+func (x *Link) GetResentShare() float64 {
+	if x != nil && x.ResentShare != nil {
+		return *x.ResentShare
 	}
 	return 0
 }
@@ -5087,7 +5126,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\tfirst_hop\x18\x04 \x01(\tR\bfirstHop\x12A\n" +
 	"\x0elast_handshake\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\rlastHandshake\x12\x19\n" +
 	"\brx_bytes\x18\x06 \x01(\x04R\arxBytes\x12\x19\n" +
-	"\btx_bytes\x18\a \x01(\x04R\atxBytes\"\x93\x02\n" +
+	"\btx_bytes\x18\a \x01(\x04R\atxBytes\"\x80\x03\n" +
 	"\bNeighbor\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x0e\n" +
 	"\x02up\x18\x02 \x01(\bR\x02up\x120\n" +
@@ -5095,7 +5134,11 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x03rtt\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\x03rtt\x12\x16\n" +
 	"\x06dialed\x18\x05 \x01(\bR\x06dialed\x120\n" +
 	"\x05links\x18\x06 \x03(\v2\x1a.thinkpol.localapi.v1.LinkR\x05links\x125\n" +
-	"\bup_since\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aupSince\"\xce\x03\n" +
+	"\bup_since\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aupSince\x12#\n" +
+	"\rredials_tried\x18\b \x01(\x04R\fredialsTried\x12#\n" +
+	"\rredials_moved\x18\t \x01(\x04R\fredialsMoved\x12!\n" +
+	"\fredials_kept\x18\n" +
+	" \x01(\x04R\vredialsKept\"\x87\x04\n" +
 	"\x04Link\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x16\n" +
 	"\x06dialed\x18\x02 \x01(\bR\x06dialed\x12\x1a\n" +
@@ -5114,7 +5157,9 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\n" +
 	"queue_full\x18\f \x01(\x04R\tqueueFull\x121\n" +
 	"\x15wg_control_queue_full\x18\r \x01(\x04R\x12wgControlQueueFull\x12#\n" +
-	"\rqueue_expired\x18\x0e \x01(\x04R\fqueueExpired\"\xd5\x01\n" +
+	"\rqueue_expired\x18\x0e \x01(\x04R\fqueueExpired\x12&\n" +
+	"\fresent_share\x18\x0f \x01(\x01H\x00R\vresentShare\x88\x01\x01B\x0f\n" +
+	"\r_resent_share\"\xd5\x01\n" +
 	"\x06Egress\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03mtu\x18\x02 \x01(\rR\x03mtu\x12\x16\n" +
@@ -5376,6 +5421,7 @@ func file_thinkpol_localapi_v1_localapi_proto_init() {
 	}
 	file_thinkpol_localapi_v1_localapi_proto_msgTypes[32].OneofWrappers = []any{}
 	file_thinkpol_localapi_v1_localapi_proto_msgTypes[33].OneofWrappers = []any{}
+	file_thinkpol_localapi_v1_localapi_proto_msgTypes[57].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

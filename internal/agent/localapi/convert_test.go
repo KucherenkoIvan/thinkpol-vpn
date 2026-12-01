@@ -337,3 +337,34 @@ func TestTheDNSRefusalsCausesAreSanitized(t *testing.T) {
 		t.Errorf("refusal %q, want %q", got.Code(), want.Code())
 	}
 }
+
+// A dialed neighbor's loss-driven redials and each link's resent share
+// reach the status and the CLI; a link never judged has no share.
+func TestRedialsAndResentShareReachStatusAndCLI(t *testing.T) {
+	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
+		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Up: true, Dialed: true,
+			Redials: path.RedialCounts{Tried: 3, Moved: 1, Kept: 2},
+			Links: []path.LinkStatus{
+				{Transport: "reality", Dialed: true, Active: true, Up: true, ResentShare: 0.0531, Resent: true},
+				{Transport: "udp", Dialed: true},
+			}}},
+	}}
+	out := statusProto(st, "")
+	n := out.GetDataPlane().GetNeighbors()[0]
+	if n.GetRedialsTried() != 3 || n.GetRedialsMoved() != 1 || n.GetRedialsKept() != 2 {
+		t.Errorf("redials tried %d, moved %d, kept %d; want 3, 1, 2", n.GetRedialsTried(), n.GetRedialsMoved(), n.GetRedialsKept())
+	}
+	ls := n.GetLinks()
+	if ls[0].ResentShare == nil || ls[0].GetResentShare() != 0.0531 || ls[1].ResentShare != nil {
+		t.Errorf("resent shares %v and %v, want 0.0531 and unset", ls[0].ResentShare, ls[1].ResentShare)
+	}
+	var text bytes.Buffer
+	if err := WriteStatus(&text, out, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"reality (dialed active up resent 5.3%)", "udp (dialed)", "redialed on loss 3 (moved 1, kept 2)"} {
+		if !strings.Contains(text.String(), want) {
+			t.Errorf("status text has no %q:\n%s", want, text.String())
+		}
+	}
+}
