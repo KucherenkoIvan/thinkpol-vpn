@@ -226,10 +226,12 @@ func TestPacketsPastMaxWaitAreDropped(t *testing.T) {
 		t.Fatalf("QueueExpired %d (link %d), QueueFull %d; want 3, 3, 0", n.QueueExpired, l.queueExpired.Load(), n.QueueFull)
 	}
 
-	// At the bound exactly, a packet goes.
+	// At the bound exactly, a packet goes (a fresh one behind it, so a
+	// wrong drop can't leave the writer waiting).
 	l.send(wgFrame(wgData, dataSize, 6))
 	c.add(150 * time.Millisecond)
-	if got := drain(l); !equalWhat(got, []what{{wgData, dataSize, 6}}) {
+	l.send(wgFrame(wgData, dataSize, 66))
+	if got := drain(l); !equalWhat(got, []what{{wgData, dataSize, 6}, {wgData, dataSize, 66}}) {
 		t.Fatalf("a packet that waited the bound exactly: written %v", got)
 	}
 	// A stale packet ahead of a fresh one.
