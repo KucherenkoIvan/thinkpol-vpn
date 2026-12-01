@@ -45,8 +45,8 @@ type DataPlane struct {
 	// macOS the kernel may pick the name ("utun" is the next free utunN):
 	// the data plane goes by the TUN's own name once it exists.
 	Interface string
-	// LinkMTU is the MTU of the network under the links; 0 is
-	// dataplane.DefaultLinkMTU.
+	// LinkMTU is the MTU of the network under the links, capping what the
+	// map says of each (dataplane.EngineConfig.LinkMTU); 0 for none.
 	LinkMTU int
 	// Log gets the data plane's events. It may quote the map at debug
 	// level: keep it local (stderr and the in-memory ring).

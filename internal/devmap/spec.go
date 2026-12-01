@@ -13,6 +13,7 @@ import (
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
@@ -92,9 +93,11 @@ type Node struct {
 	// Lists are the lists the node uses, indexes into Spec.Lists: its
 	// section names them.
 	Lists []int
-	// LinkMTU is the MTU of the network under the node's links, IP header
-	// included; 0 when not written. A link takes the smaller of its two
-	// ends' (Plan), and links of neither keep their transport's default.
+	// LinkMTU is the MTU of the network under the node's links in IPv6
+	// terms (the largest IPv6 packet it carries: an IPv4 path MTU plus
+	// 20); 0 when not written. A link takes the smaller of its two ends'
+	// (Plan), which binds both, and links of neither keep their
+	// transport's default.
 	LinkMTU int
 	Pos     Pos
 }
@@ -788,8 +791,9 @@ func (c *checker) nodeAddresses(n *Node, label string, rn rawNode) {
 	}
 }
 
-// linkMTU reads a node's link_mtu: 576 to 65535 (what an IPv4 host must
-// take, and what an IP packet can be), 0 when absent.
+// linkMTU reads a node's link_mtu: dataplane.MinLinkMTU (below it an
+// unshaped udp link leaves the overlay less than its minimum) to 65535
+// (what an IP packet can be), 0 when absent.
 func (c *checker) linkMTU(label string, v scalar) int {
 	if !v.set() {
 		return 0
@@ -799,8 +803,8 @@ func (c *checker) linkMTU(label string, v scalar) int {
 		return 0
 	}
 	mtu, err := strconv.Atoi(text)
-	if err != nil || mtu < 576 || mtu > 65535 {
-		c.errorf(v.pos, "%s: link_mtu %q: want 576 to 65535", label, text)
+	if err != nil || mtu < dataplane.MinLinkMTU || mtu > 65535 {
+		c.errorf(v.pos, "%s: link_mtu %q: want %d to 65535", label, text, dataplane.MinLinkMTU)
 		return 0
 	}
 	return mtu

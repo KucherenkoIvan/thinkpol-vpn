@@ -13,6 +13,7 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/config"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
@@ -53,9 +54,10 @@ type Config struct {
 	// Interface names the overlay TUN; empty is the platform's default
 	// (tun.DefaultName).
 	Interface string `env:"THINKPOL_INTERFACE" flag:"interface" help:"the overlay TUN's name; empty: the platform's default"`
-	// LinkMTU is the MTU of the network under the node's links; 0 is
-	// dataplane.DefaultLinkMTU.
-	LinkMTU int `env:"THINKPOL_LINK_MTU" flag:"link-mtu" help:"MTU of the network under the links; 0: 1500"`
+	// LinkMTU is the MTU of the network under the node's links, capping
+	// what the map says of each (dataplane.EngineConfig.LinkMTU); 0 for
+	// none.
+	LinkMTU int `env:"THINKPOL_LINK_MTU" flag:"link-mtu" help:"MTU of the network under the links, in IPv6 terms (an IPv4 path MTU plus 20); caps what this node sends; 0: the transports' defaults (1460 udp, 1500 stream)"`
 	// MapPoll is how often the map file is checked for a change; SIGHUP
 	// checks it at once.
 	MapPoll time.Duration `env:"THINKPOL_MAP_POLL" default:"5s" flag:"map-poll" help:"how often to check the map file for a change; SIGHUP checks at once"`
@@ -271,10 +273,11 @@ func checkRouteScope(r routetable.RouteScope) error {
 	return fmt.Errorf("routes %q: want %s or %s", r, routetable.RouteScopeAll, routetable.RouteScopeOverlay)
 }
 
-// checkLinkMTU: below 576 plus a link's overhead nothing fits.
+// checkLinkMTU: below dataplane.MinLinkMTU an unshaped udp link leaves
+// the overlay less than its minimum.
 func checkLinkMTU(mtu int) error {
-	if mtu != 0 && (mtu < 576 || mtu > 65535) {
-		return fmt.Errorf("link MTU %d: want 576 to 65535, or 0 for the default", mtu)
+	if mtu != 0 && (mtu < dataplane.MinLinkMTU || mtu > 65535) {
+		return fmt.Errorf("link MTU %d: want %d to 65535, or 0 for the transports' defaults", mtu, dataplane.MinLinkMTU)
 	}
 	return nil
 }

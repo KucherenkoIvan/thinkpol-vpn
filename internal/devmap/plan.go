@@ -316,13 +316,11 @@ func (p *planner) addPeersAndRoutes() error {
 // linkMTU is the map's network MTU for a link between a and b: the smaller
 // link_mtu of the two that set one, 0 if neither does.
 func linkMTU(a, b Node) uint32 {
-	switch {
-	case a.LinkMTU > 0 && b.LinkMTU > 0:
-		return uint32(min(a.LinkMTU, b.LinkMTU)) //nolint:gosec // 576 to 65535 (checker.linkMTU)
-	case a.LinkMTU > 0:
-		return uint32(a.LinkMTU) //nolint:gosec // as above
+	m := max(a.LinkMTU, b.LinkMTU)
+	if a.LinkMTU > 0 && b.LinkMTU > 0 {
+		m = min(a.LinkMTU, b.LinkMTU)
 	}
-	return uint32(max(b.LinkMTU, 0)) //nolint:gosec // as above
+	return uint32(m) //nolint:gosec // 0, or dataplane.MinLinkMTU to 65535 (checker.linkMTU)
 }
 
 // addLinkSecrets gives each link one secret per transport the dialed node

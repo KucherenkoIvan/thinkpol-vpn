@@ -101,7 +101,7 @@ Runs the node from its state directory: a device's data plane, or a server's sup
 | `-mode` | `THINKPOL_MODE` | `device` | `device` (forwards nothing) or `server`; never picked by the node's kind in the map (TP-111) |
 | `-log-level` | `THINKPOL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `-interface` | `THINKPOL_INTERFACE` | empty: the platform's default (`thinkpol0` on Linux) | the overlay TUN's name, 1–15 printable ASCII characters |
-| `-link-mtu` | `THINKPOL_LINK_MTU` | `0` (1500) | MTU under the links, 576–65535 |
+| `-link-mtu` | `THINKPOL_LINK_MTU` | `0` (the map's, else 1460 `udp`, 1500 stream) | MTU under the links in IPv6 terms, 756–65535; caps what this node sends |
 | `-map-poll` | `THINKPOL_MAP_POLL` | `5s` | how often the map file is checked (at least 100ms); SIGHUP checks at once |
 | `-connect` | `THINKPOL_CONNECT` | `true` | a device connects when it starts; not read when connect-on-boot is set |
 | `-connect-on-boot` | `THINKPOL_CONNECT_ON_BOOT` | empty | `on`, `off` or empty: the service's setting (see [`service connect-on-boot`](#service-connect-on-boot)) |
@@ -128,7 +128,7 @@ thinkpol up: config: validation: mode "bogus": want device or server
 The other validation messages (`Config.Validate`):
 
 - `no state directory`
-- `link MTU %d: want 576 to 65535, or 0 for the default`
+- `link MTU %d: want %d to 65535, or 0 for the transports' defaults`
 - `connect-on-boot %q: want on, off or empty`
 - `connect-on-boot keeps the device's connect choice, which only the local API changes: set an API socket`
 - `a device that starts disconnected needs the local API to connect: set an API socket`
