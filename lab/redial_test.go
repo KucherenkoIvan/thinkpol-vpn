@@ -4,7 +4,8 @@ package lab_test
 
 import (
 	"fmt"
-	"net/netip"
+	"math"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,44 +23,45 @@ const (
 	// redialMoveBound: the link is on a fresh connection within this of
 	// the loss starting under the ping flow (about 1.8 Mbit/s each way):
 	// two 512 KiB windows (about 5 s), a sample (2 s), the candidate's
-	// dial and 3 s proof, and its first window and sample (about 5 s),
-	// with the design's slack for a loaded lab (path-liveness.md, "Loss":
-	// within 40 s).
+	// dial and 3 s proof, its skipped first window and the two it is
+	// judged on (about 8 s, a sample each), with the design's slack for a
+	// loaded lab (path-liveness.md, "Loss": within 40 s).
 	redialMoveBound = 40 * time.Second
 	// redialGapBound: no gap between ping replies across the move longer
 	// than this: make before break loses nothing, and a lossy outer TCP's
 	// own stalls (a lost retransmit waits its 200 ms RTO, doubled) stay
 	// under it.
 	redialGapBound = time.Second
-	// redialGap is device-a's wait after a try, shortened from 2 min
-	// through THINKPOL_LAB_LOSS_REDIAL_GAP, so the uniform-loss test sees
-	// its three tries (waits of 10 s and 20 s after the first two) within
-	// a minute or so, then the hour's wait.
-	redialGap = 5 * time.Second
+	// redialMinWait is device-a's wait after a try in the uniform-loss
+	// test, the node setting's least (redial_min_wait), so it sees its
+	// three tries (waits of 20 s and 40 s after the first two) within two
+	// minutes or so, then the hour's wait.
+	redialMinWait = "10s"
 	// redialUniformTries: on uniform loss, the tries before the hour's
 	// wait.
 	redialUniformTries = 3
 	// redialUniformWithin: the three tries end within this of the loss
-	// starting: the first after about 7 s, the next 10 s and 20 s (±25 %)
-	// after the one before, each up to 6 s of dial, 3 s of proof and a
-	// trial of up to 30 s (about 5 s at the flow's rate), plus slack.
-	redialUniformWithin = 2 * time.Minute
+	// starting: the first after about 7 s, the next 20 s and 40 s (±25 %)
+	// after the one before started, each up to 6 s of dial, 3 s of proof,
+	// a trial of three windows (about 8 s at the flow's rate, 2 min at
+	// most) and the hand-back, plus slack.
+	redialUniformWithin = 150 * time.Second
 	// redialUniformQuiet: after the third try, no fourth within this:
-	// without the hour's wait it would come 40 s (±25 %) later.
-	redialUniformQuiet = 60 * time.Second
+	// without the hour's wait it would start 80 s (±25 %) after the
+	// third started.
+	redialUniformQuiet = 110 * time.Second
 )
 
 // redialLab is device-a on reality to server-1 (lab/maps/reality.yaml),
 // pinging it across the overlay at 200 packets a second of 1000 bytes.
 type redialLab struct {
 	router, dev  *lab.Node
-	server4      netip.Addr
 	toDev, toSrv string // the router's interfaces towards device-a and server-1
 	flow         *lab.Process
 	flowStart    time.Time
 }
 
-func startRedialLab(t *testing.T) *redialLab {
+func startRedialLab(t *testing.T, args ...string) *redialLab {
 	t.Helper()
 	l := censorPool.Acquire(t)
 	router, dev, server := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1)
@@ -73,12 +75,12 @@ func startRedialLab(t *testing.T) *redialLab {
 	srv := startUp(t, server)
 	waitStatusFor(t, server, 90*time.Second, nil, mapApplied(version))
 	waitLog(t, srv, workerApplied(version))
-	dev.Start(t, upCommand(dev, []string{"THINKPOL_LAB=1", "THINKPOL_LAB_LOSS_REDIAL_GAP=" + redialGap.String()})...)
+	dev.Start(t, upCommand(dev, nil, args...)...)
 	s4, _ := space.overlay(1)
 	waitStatusFor(t, dev, 90*time.Second, nil, connection("connected"), activeLink("reality"))
 	ping(t, dev, s4)
 	k := &redialLab{
-		router: router, dev: dev, server4: server.IPv4(lab.NetServers),
+		router: router, dev: dev,
 		toDev: router.Interface(lab.NetDevices), toSrv: router.Interface(lab.NetServers),
 	}
 	t.Cleanup(func() {
@@ -95,7 +97,14 @@ func startRedialLab(t *testing.T) *redialLab {
 // reality port, by local port.
 func (k *redialLab) ports(t *testing.T) []int {
 	t.Helper()
-	out := k.dev.MustExec(t, "ss", "-Htn", "state", "established", "dst", k.server4.String(), "( dport = :443 )")
+	return reality443Ports(t, k.dev)
+}
+
+// reality443Ports are dev's established TCP connections to port 443 (the
+// lab's reality port), by local port.
+func reality443Ports(t *testing.T, dev *lab.Node) []int {
+	t.Helper()
+	out := dev.MustExec(t, "ss", "-Htn", "state", "established", "( dport = :443 )")
 	var ports []int
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		f := strings.Fields(line)
@@ -136,7 +145,14 @@ func (k *redialLab) lose(t *testing.T, sel string, port int) {
 // share (-1 if not measured yet).
 func (k *redialLab) redials(t *testing.T) (tried, moved, kept uint64, share float64, links int) {
 	t.Helper()
-	st, err := readStatus(k.dev, 10*time.Second)
+	return deviceRedials(t, k.dev)
+}
+
+// deviceRedials reads dev's redial counters for its one neighbor, its
+// active link's resent share (-1 if not measured yet) and its links.
+func deviceRedials(t *testing.T, dev *lab.Node) (tried, moved, kept uint64, share float64, links int) {
+	t.Helper()
+	st, err := readStatus(dev, 10*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +242,7 @@ func TestALossyConnectionMovesToACleanOne(t *testing.T) {
 func TestUniformLossDoesNotChurn(t *testing.T) {
 	lab.LongTest(t)
 	t.Parallel()
-	k := startRedialLab(t)
+	k := startRedialLab(t, "-redial-min-wait", redialMinWait)
 	time.Sleep(3 * time.Second)
 	k.lose(t, "dport", 443)
 	lost := time.Now()
@@ -257,8 +273,120 @@ func TestUniformLossDoesNotChurn(t *testing.T) {
 	if links2 != 1 {
 		t.Errorf("%d links, want the one", links2)
 	}
-	if share2 < 0.02 {
-		t.Errorf("the link's resent share %v, want 2 %% or more under %s loss", share2, redialLoss)
+	if share2 < 0.04 {
+		t.Errorf("the link's resent share %v, want 4 %% or more under %s loss", share2, redialLoss)
 	}
 	waitStatusFor(t, k.dev, 10*time.Second, nil, connection("connected"), activeLink("reality"))
+}
+
+// Bounds of the saturated-uplink tests (TP-303, on TP-302's rig: a
+// router shaping device-a's one reality link with a 100 ms round trip,
+// the kernel's default buffers).
+const (
+	// saturatedFor is how long each rate's upload runs, unless
+	// THINKPOL_LAB_TP303_SATURATE_FOR says otherwise (the review's
+	// evidence runs take 10 minutes).
+	saturatedFor = 3 * time.Minute
+	// saturatedLossyBound: under a saturating upload at 2 Mbit/s, the
+	// link is on a fresh connection within this of its outer connection
+	// starting to lose redialLoss: at 2 Mbit/s a 512 KiB window takes
+	// about 2 s, and the rest is as redialMoveBound.
+	saturatedLossyBound = 60 * time.Second
+)
+
+// TestASaturatedCleanUplinkDoesNotRedial (TP-303): an upload as fast as
+// TCP goes over a clean link shaped to 1 and then 2 Mbit/s makes the
+// outer TCP lose some of its own segments at the router's queue (TP-302's
+// sweep: 1.62 % at 1 Mbit/s, 0.60–1.66 % at 2), below the 4 % threshold:
+// device-a never tries a fresh connection.
+func TestASaturatedCleanUplinkDoesNotRedial(t *testing.T) {
+	lab.LongTest(t)
+	t.Parallel()
+	d := saturatedFor
+	if v, err := time.ParseDuration(os.Getenv("THINKPOL_LAB_TP303_SATURATE_FOR")); err == nil && v > 0 {
+		d = v
+	}
+	k := newSendQueueLab(t, "")
+	for _, rate := range []float64{1, 2} {
+		c := k.cell(rate, "", d)
+		t.Logf("TP303 saturated %g Mbit/s for %v: %s", rate, d, c)
+		if c.redials == "" {
+			t.Errorf("%g Mbit/s: no redial counts read", rate)
+		} else if c.tried != 0 {
+			t.Errorf("%g Mbit/s: redials %s on a clean link, want none", rate, c.redials)
+		}
+	}
+}
+
+// TestALossyConnectionUnderASaturatingUploadMoves (TP-303): device-a
+// uploads as fast as TCP goes over its reality link, shaped to 2 Mbit/s,
+// when the router starts dropping redialLoss of the packets of that
+// connection's 5-tuple (a fresh connection is shaped alike, but clean).
+// The link moves to a fresh connection within saturatedLossyBound and
+// keeps it: the candidate's slow start under the upload, whose overshoot
+// the router's queue drops, is the window the judge skips.
+func TestALossyConnectionUnderASaturatingUploadMoves(t *testing.T) {
+	t.Parallel()
+	k := newSendQueueLab(t, "")
+	stop := k.up(2, nil)
+	defer stop()
+	upload := k.dev.Start(t, "iperf3", "-c", k.target.String(), "-t", "120")
+	defer func() { _ = upload.Stop() }()
+	time.Sleep(5 * time.Second) // the upload fills the path
+	ports := reality443Ports(t, k.dev)
+	if len(ports) != 1 {
+		t.Fatalf("device-a's reality connections: %v, want 1", ports)
+	}
+	lossy := ports[0]
+	k.loseOnPort(t, 2, lossy)
+	lost := time.Now()
+	var tried, moved, kept uint64
+	var share float64
+	for {
+		var links int
+		tried, moved, kept, share, links = deviceRedials(t, k.dev)
+		if moved > 0 && links == 1 {
+			break
+		}
+		if time.Since(lost) > saturatedLossyBound+20*time.Second {
+			t.Fatalf("no move %v after the loss started: redials tried %d, moved %d, kept %d; %d links", time.Since(lost), tried, moved, kept, links)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	took := time.Since(lost)
+	after := reality443Ports(t, k.dev)
+	t.Logf("TP303 lossy under upload: moved %v after the loss started; redials tried %d, moved %d, kept %d; the new connection's resent share %v; connections %v, then %v",
+		took.Round(time.Millisecond), tried, moved, kept, share, ports, after)
+	if took > saturatedLossyBound {
+		t.Errorf("moved %v after the loss started, want within %v", took, saturatedLossyBound)
+	}
+	if kept != 0 || tried != 1 {
+		t.Errorf("redials tried %d, kept %d; want one try, which moved: the fresh connection is clean", tried, kept)
+	}
+	if len(after) != 1 || after[0] == lossy {
+		t.Errorf("connections after the move %v, want one other than the lossy %d", after, lossy)
+	}
+}
+
+// loseOnPort shapes the link to rate Mbit/s as shapeLink does, and drops
+// redialLoss of the packets each way of device-a's connection from port:
+// those go to a band of their own, shaped alike.
+func (k *sendQueueLab) loseOnPort(t *testing.T, rate float64, port int) {
+	t.Helper()
+	pps := rate * 1e6 / 8 / 1500
+	limit := int(math.Ceil(pps*(sendQueueRTT/2+100*time.Millisecond).Seconds())) + 10
+	netem := fmt.Sprintf("netem delay %dms rate %gmbit limit %d", (sendQueueRTT / 2).Milliseconds(), rate, limit)
+	var b strings.Builder
+	// ifaces[0] faces device-a (its connection's replies: dport),
+	// ifaces[1] server-1 (what device-a sends: sport).
+	for i, sel := range []string{"dport", "sport"} {
+		iface := k.ifaces[i]
+		_, _ = execResult(k.router, 10*time.Second, "tc", "qdisc", "del", "dev", iface, "root")
+		fmt.Fprintf(&b, "qdisc add dev %s root handle 1: prio bands 3 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n", iface)
+		fmt.Fprintf(&b, "qdisc add dev %s parent 1:1 handle 10: %s\n", iface, netem)
+		fmt.Fprintf(&b, "qdisc add dev %s parent 1:3 handle 30: %s loss %s\n", iface, netem, redialLoss)
+		fmt.Fprintf(&b, "filter add dev %s parent 1: protocol ip prio 1 u32 match ip %s %d 0xffff flowid 1:3\n", iface, sel, port)
+	}
+	k.router.WriteFile(t, "/tmp/tp303-netem", []byte(b.String()))
+	k.router.MustExec(t, "tc", "-batch", "/tmp/tp303-netem")
 }

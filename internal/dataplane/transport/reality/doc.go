@@ -242,6 +242,18 @@
 // What REALITY's own server still tells a censor (the upstream dial on
 // every connection, its ServerHello against the target's) is RR31's.
 //
+// The dialer's TCP connect gets Options.ConnectTimeout (default 2 s, the
+// node's connect_timeout) per attempt: on a path that drops some 5-tuples'
+// SYNs, the kernel's own retries reuse the 5-tuple and share its fate, so
+// an attempt that times out is retried on a fresh socket, from a new
+// source port, within the dial's context; a refusal isn't retried.
+//
+// A link is a transport.ResendReader: it reads its TCP connection's send
+// counters (transport.TCPResends: TCP_INFO on Linux, TCP_CONNECTION_INFO
+// on macOS, none elsewhere), by which the path layer judges its loss and
+// redials make before break. So a listener keeps a credential's two
+// newest links: a third supersedes the oldest (ErrSuperseded).
+//
 // # Frames
 //
 // Each packet is one write, so one TLS record, holding a packet frame and,

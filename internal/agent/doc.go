@@ -71,6 +71,13 @@
 //	allow_lan       whether the kill switch lets the LAN out, until a member sets it (-allow-lan)
 //	fail_closed_after_crash  the crash posture, true (the default) or false to opt out (-fail-closed-after-crash)
 //	routes          "all" (the default) or "overlay": a device's route table takes the other nodes' overlay addresses alone (-routes)
+//	redial_on_loss  whether a dialed link whose outer TCP keeps resending moves to a
+//	                fresh connection, true (the default) or false: measured and shown
+//	                only (-redial-on-loss)
+//	redial_loss_threshold  the lossy share, a percentage, 0.5 to 50; 4 (-redial-loss-threshold)
+//	redial_min_wait the wait after a loss-driven redial, at least "10s"; "2m" (-redial-min-wait)
+//	redial_max_per_hour  the most loss-driven redials an hour, 1 to 60; 4 (-redial-max-per-hour)
+//	connect_timeout one TCP connect of a reality dial, "500ms" to "6s"; "2s" (-connect-timeout)
 //
 // What says where the node's files are (-state, -map, -api-socket,
 // -api-group) or how it is run (-service, -connect) is not in it. The file

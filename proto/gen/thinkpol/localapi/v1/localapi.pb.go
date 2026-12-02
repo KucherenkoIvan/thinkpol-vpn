@@ -4172,8 +4172,9 @@ type Neighbor struct {
 	UpSince *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=up_since,json=upSince,proto3" json:"up_since,omitempty"`
 	// Loss-driven redials of a dialed node (path's doc, "Loss"): fresh
 	// connections tried because the link's outer connection kept losing
-	// packets, how many took over (moved), and how many were no cleaner or
-	// never came up, so the old connection carried on (kept).
+	// packets, how many carried on (moved: judged cleaner, or not judged
+	// within the trial), and how many were no cleaner or never came up, so
+	// the old connection carried on (kept).
 	RedialsTried  uint64 `protobuf:"varint,8,opt,name=redials_tried,json=redialsTried,proto3" json:"redials_tried,omitempty"`
 	RedialsMoved  uint64 `protobuf:"varint,9,opt,name=redials_moved,json=redialsMoved,proto3" json:"redials_moved,omitempty"`
 	RedialsKept   uint64 `protobuf:"varint,10,opt,name=redials_kept,json=redialsKept,proto3" json:"redials_kept,omitempty"`
@@ -4306,8 +4307,9 @@ type Link struct {
 	WgControlQueueFull uint64 `protobuf:"varint,13,opt,name=wg_control_queue_full,json=wgControlQueueFull,proto3" json:"wg_control_queue_full,omitempty"`
 	QueueExpired       uint64 `protobuf:"varint,14,opt,name=queue_expired,json=queueExpired,proto3" json:"queue_expired,omitempty"`
 	// The share of the bytes its outer connection sent that were resent,
-	// over the latest window judged; unset before one, and on transports
-	// with no counters to read (udp, or an OS that gives none): null.
+	// over the latest window judged (a fresh connection's: the mean of the
+	// windows it was judged on); unset before one, and on transports with
+	// no counters to read (udp, or an OS that gives none): null.
 	ResentShare   *wrapperspb.DoubleValue `protobuf:"bytes,15,opt,name=resent_share,json=resentShare,proto3" json:"resent_share,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -9,8 +9,9 @@ import (
 
 // TCPResends reads c's send counters from TCP_INFO: bytes sent and
 // retransmitted, or, on kernels before 4.19, which count only segments,
-// data segments sent and retransmitted times the MSS. False if c is no
-// TCP socket or the read fails.
+// data segments sent and retransmitted times the MSS; before 4.6
+// tcpi_data_segs_out reads 0, so nothing is ever sent by this count and
+// no window completes. False if c is no TCP socket or the read fails.
 func TCPResends(c net.Conn) (Resends, bool) {
 	sc, ok := c.(syscall.Conn)
 	if !ok {

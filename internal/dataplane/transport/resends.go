@@ -1,8 +1,8 @@
 package transport
 
 // Resends is what the kernel counted of what a stream link's outer
-// connection sent: bytes sent, retransmissions included, and the bytes
-// retransmitted. Their ratio is the connection's resent share, which the
+// connection sent: bytes sent, retransmissions included (on macOS
+// assumed: TCPResends), and the bytes retransmitted. Their ratio is the connection's resent share, which the
 // path layer judges a link's loss by.
 type Resends struct {
 	Sent, Resent uint64

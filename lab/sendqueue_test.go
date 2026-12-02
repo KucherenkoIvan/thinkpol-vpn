@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/netip"
 	"os"
 	"regexp"
 	"slices"
@@ -146,6 +147,24 @@ func TestSendQueueSweep(t *testing.T) {
 // link queue ("" or "default": the product's; "taildrop[n]": the legacy
 // queue of n packets, 256 by default), a saturating upload for d.
 func startSendQueueLab(t *testing.T, wmem string) func(rate float64, policy string, d time.Duration) sendQueueCell {
+	return newSendQueueLab(t, wmem).cell
+}
+
+// sendQueueLab is the send queue's lab: device-a on one reality link to
+// server-1 (in container mode, serving iperf3 on its overlay address),
+// through a router that shapes the link.
+type sendQueueLab struct {
+	t                   *testing.T
+	router, dev, server *lab.Node
+	ifaces              []string // the router's, towards device-a and towards server-1
+	target              netip.Addr
+	version             string
+	iperfUp             bool
+}
+
+// newSendQueueLab starts the send queue's lab, device-a's outer TCP send
+// buffer capped at wmem bytes unless wmem is empty.
+func newSendQueueLab(t *testing.T, wmem string) *sendQueueLab {
 	// server-1 in container mode: its worker's overlay address is in the
 	// container, where iperf3 can listen on it.
 	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.Server1, lab.Camouflage))
@@ -177,34 +196,47 @@ func startSendQueueLab(t *testing.T, wmem string) func(rate float64, policy stri
 	waitStatus(t, server, inMode("server"), mapApplied(version))
 	waitLog(t, serverUp, workerApplied(version))
 	target, _ := space.overlay(1)
-	iperfUp := false
+	return &sendQueueLab{t: t, router: router, dev: dev, server: server, ifaces: ifaces, target: target, version: version}
+}
 
-	return func(rate float64, policy string, d time.Duration) sendQueueCell {
-		// The shaping goes on before device-a's agent starts, so its
-		// outer TCP sees it from its first segment (a delay switched on
-		// under a live link ends slow start early).
-		shapeLink(t, router, ifaces, rate, sendQueueRTT)
-		var env []string
-		if policy != "" && policy != "default" {
-			n := strings.TrimPrefix(policy, "taildrop")
-			if n == "" {
-				n = "256"
-			}
-			env = []string{"THINKPOL_LAB=1", "THINKPOL_LAB_PATH_LEGACY_QUEUE=" + n}
+// cell measures one cell: the link shaped to rate Mbit/s, device-a's
+// agent started with policy's link queue ("" or "default": the product's;
+// "taildrop[n]": the legacy queue of n packets, 256 by default), a
+// saturating upload for d.
+func (k *sendQueueLab) cell(rate float64, policy string, d time.Duration) sendQueueCell {
+	t := k.t
+	var env []string
+	if policy != "" && policy != "default" {
+		n := strings.TrimPrefix(policy, "taildrop")
+		if n == "" {
+			n = "256"
 		}
-		up := dev.Start(t, upCommand(dev, env)...)
-		defer func() { _ = up.Stop() }()
-		waitStatus(t, dev, mapApplied(version), linkUp)
-		ping(t, dev, target)
-		if !iperfUp {
-			server.Start(t, "iperf3", "-s", "-B", target.String())
-			waitListeners(t, server, 5201, 1)
-			iperfUp = true
-		}
-		c := measureSendQueue(t, dev, target.String(), d)
-		c.rate, c.policy = rate, policy
-		return c
+		env = []string{"THINKPOL_LAB=1", "THINKPOL_LAB_PATH_LEGACY_QUEUE=" + n}
 	}
+	stop := k.up(rate, env)
+	defer stop()
+	c := measureSendQueue(t, k.dev, k.target.String(), d)
+	c.rate, c.policy = rate, policy
+	return c
+}
+
+// up shapes the link to rate Mbit/s, starts device-a's agent with env and
+// args, waits for its link and server-1's iperf3, and returns what stops
+// the agent. The shaping goes on before the agent starts, so its outer
+// TCP sees it from its first segment (a delay switched on under a live
+// link ends slow start early).
+func (k *sendQueueLab) up(rate float64, env []string, args ...string) (stop func()) {
+	t := k.t
+	shapeLink(t, k.router, k.ifaces, rate, sendQueueRTT)
+	up := k.dev.Start(t, upCommand(k.dev, env, args...)...)
+	waitStatus(t, k.dev, mapApplied(k.version), linkUp)
+	ping(t, k.dev, k.target)
+	if !k.iperfUp {
+		k.server.Start(t, "iperf3", "-s", "-B", k.target.String())
+		waitListeners(t, k.server, 5201, 1)
+		k.iperfUp = true
+	}
+	return func() { _ = up.Stop() }
 }
 
 // rekeyAfter is WireGuard's REKEY_AFTER_TIME at the lab's timer scale.
@@ -249,6 +281,7 @@ type sendQueueCell struct {
 	hsExtra     time.Duration // the longest gap between handshakes, less rekeyAfter
 	counters    map[string]uint64
 	redials     string  // device-a's loss-driven redials (TP-303) after the upload
+	tried       uint64  // of which tries
 	resent      float64 // its outer connection's latest judged resent share
 }
 
@@ -381,6 +414,7 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 	if st, err := readStatus(dev, 10*time.Second); err == nil && st.DataPlane != nil && len(st.DataPlane.Neighbors) == 1 {
 		n := st.DataPlane.Neighbors[0]
 		c.redials = fmt.Sprintf("tried %s, moved %s, kept %s", n.RedialsTried, n.RedialsMoved, n.RedialsKept)
+		c.tried, _ = strconv.ParseUint(n.RedialsTried, 10, 64)
 		for _, l := range n.Links {
 			if l.Active && l.ResentShare != nil {
 				c.resent = *l.ResentShare

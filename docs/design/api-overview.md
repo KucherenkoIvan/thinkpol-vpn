@@ -70,6 +70,11 @@ There is no node config file. `up` reads the environment (`agent.LoadConfig`, wi
 | `THINKPOL_DNS` | `-dns` | `true` | flag help only |
 | `THINKPOL_DNS_UPSTREAM` | `-dns-upstream` | empty | flag help; `dns` doc (as `-dns-upstream`) |
 | `THINKPOL_EGRESS_ALLOWED` | `-egress-allowed` | empty | flag help; `dns` doc, RESIDUAL-RISKS.md (as `-egress-allowed`) |
+| `THINKPOL_REDIAL_ON_LOSS` | `-redial-on-loss` | `true` | flag help; `agent` doc; configuration.md; path-liveness.md "Loss" |
+| `THINKPOL_REDIAL_LOSS_THRESHOLD` | `-redial-loss-threshold` | `4` (percent) | flag help; `agent` doc; configuration.md; path-liveness.md "Loss" |
+| `THINKPOL_REDIAL_MIN_WAIT` | `-redial-min-wait` | `2m` | flag help; `agent` doc; configuration.md; path-liveness.md "Loss" |
+| `THINKPOL_REDIAL_MAX_PER_HOUR` | `-redial-max-per-hour` | `4` | flag help; `agent` doc; configuration.md; path-liveness.md "Loss" |
+| `THINKPOL_CONNECT_TIMEOUT` | `-connect-timeout` | `2s` | flag help; `agent` doc; configuration.md; `reality` doc |
 
 Other variables the binary reads:
 

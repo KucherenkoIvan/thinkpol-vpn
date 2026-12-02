@@ -265,6 +265,7 @@ func (l *lossyLink) Resends() (transport.Resends, bool) {
 // within 1 s, waits of 200 ms after a try, and accepted links left behind
 // retired after 2 s.
 func lossFabric(t *testing.T, latency time.Duration, uniform, perHour int) *fabric {
+	t.Helper()
 	f := newFabric(t, memory.Stream)
 	if latency > 0 {
 		f.tr = memory.NewNetwork(memory.Stream, memory.Latency(latency))
@@ -465,7 +466,12 @@ func TestOnlyALinkThatSendsIsJudged(t *testing.T) {
 	b, c := f.bind("B", peer("A", "A")), f.bind("C", peer("A", "A"))
 	keepSending(t, a, b, a.endpoint(t, "B"), "to B")
 	keepSending(t, a, c, a.endpoint(t, "C"), "to C")
-	time.Sleep(3 * time.Second)
+	// Enough probes and replies to fill four windows go out.
+	idle, _ := f.neighbor("A", "C")
+	eventually(t, "the idle lossy link sends 30 more frames", func() bool {
+		s, _ := f.neighbor("A", "C")
+		return len(s.Links) == 1 && len(idle.Links) == 1 && s.Links[0].PacketsOut >= idle.Links[0].PacketsOut+30
+	})
 	for _, of := range []string{"B", "C"} {
 		if cnt, _ := f.redialsOf("A", of); cnt != (path.RedialCounts{}) {
 			t.Fatalf("link to %s: redials %+v, want none", of, cnt)
