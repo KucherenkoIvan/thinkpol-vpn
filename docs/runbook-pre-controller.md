@@ -38,7 +38,7 @@ default, or `"container"`, see "Running a relay in a container"),
 strings), the kill switch's `kill_switch`, `allow_lan` and
 `fail_closed_after_crash`, `routes`, and how links redial:
 `redial_on_loss`, `redial_loss_threshold`, `redial_min_wait`,
-`redial_max_per_hour` and `connect_timeout`;
+`redial_max_per_hour` and `connect_timeout`, and `notsent_lowat`;
 docs/design/configuration.md "Node level" has their types and defaults. **A server needs `"mode": "server"`**: a node runs as a device
 unless its node file (or `-mode server`, or `THINKPOL_MODE=server`) says
 otherwise, whatever its kind in the map, and a device runs no server's

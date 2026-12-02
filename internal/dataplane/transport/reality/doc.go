@@ -248,6 +248,19 @@
 // an attempt that times out is retried on a fresh socket, from a new
 // source port, within the dial's context; a refusal isn't retried.
 //
+// Every link's TCP connection, dialled or accepted (a worker's included,
+// on the descriptor its supervisor handed over), holds at most
+// Options.NotSentLowat bytes not yet sent (TCP_NOTSENT_LOWAT, on Linux
+// and macOS; Windows has none: transport.SetTCPNotSentLowat), the node's
+// notsent_lowat: past it the link's writer waits, and what the path
+// layer sends meanwhile waits in the link's queue, where its WireGuard
+// control lane and CoDel act (internal/dataplane/path, "Send queue"),
+// rather than behind the kernel's own buffer. A connection whose bound
+// can't be set fails the dial, or is closed instead of becoming a link.
+// The bound adds at most its size at the path's rate to a packet's wait
+// and doesn't limit the bytes in flight; the lab's numbers that chose it
+// are TP-305's.
+//
 // A link is a transport.ResendReader: it reads its TCP connection's send
 // counters (transport.TCPResends: TCP_INFO on Linux, TCP_CONNECTION_INFO
 // on macOS, none elsewhere), by which the path layer judges its loss and

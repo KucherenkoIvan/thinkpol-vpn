@@ -78,6 +78,8 @@
 //	redial_min_wait the wait after a loss-driven redial, "10s" to "1h"; "2m" (-redial-min-wait)
 //	redial_max_per_hour  the most loss-driven redials an hour, 1 to 60; 4 (-redial-max-per-hour)
 //	connect_timeout one TCP connect of a reality dial, "500ms" to under "6s"; "2s" (-connect-timeout)
+//	notsent_lowat   the most bytes a reality link's TCP connection holds unsent, 4096 to
+//	                4194304, or 0 for the kernel's default; 16384 (-notsent-lowat)
 //
 // What says where the node's files are (-state, -map, -api-socket,
 // -api-group) or how it is run (-service, -connect) is not in it. The file
