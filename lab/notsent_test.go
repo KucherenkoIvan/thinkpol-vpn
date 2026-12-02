@@ -42,12 +42,18 @@ const (
 	notsentGoodputRuns  = 6
 )
 
-// notsentBoundAt100 is the least unsent bound the product's must reach in
-// every run at 100 Mbit/s and sendQueueRTT: a quarter of the product there
-// is about 300 KiB, and below 128 KiB the bound's refill margin shrinks
-// toward the 16 KiB that cost a tenth of the median goodput (TP-305's
-// Notes).
-const notsentBoundAt100 = 128 << 10
+// notsentBoundAt100Lo and notsentBoundAt100Hi are where the product's
+// unsent bound must stay over the second half of every upload at
+// 100 Mbit/s and sendQueueRTT. A quarter of the product there is about
+// 300 KiB, and TP-305's labs read 245–297 KB. Below 128 KiB the bound's
+// refill margin shrinks toward the 16 KiB that cost a tenth of the median
+// goodput; past about rate × round trip ÷ 2 (625 KB), the rule's fixed
+// point under a two-way load, the bound would have grown by its own bytes
+// on a one-way upload (TP-305's Notes).
+const (
+	notsentBoundAt100Lo = 128 << 10
+	notsentBoundAt100Hi = 640 << 10
+)
 
 // TestNotSentLowatUnderSaturation (TP-305) is TP-302's saturated upload
 // with what the product runs: the kernel's default buffers and the
@@ -74,13 +80,15 @@ func TestNotSentLowatUnderSaturation(t *testing.T) {
 }
 
 // TestNotSentLowatKeepsThroughput (TP-305): at 100 Mbit/s and
-// sendQueueRTT the product's unsent bound adapts past notsentBoundAt100 in
+// sendQueueRTT the product's unsent bound adapts to between
+// notsentBoundAt100Lo and notsentBoundAt100Hi over the second half of
 // every run (device-a's link reports it in its status), and keeps at
 // least notsentGoodputShare of the goodput the kernel's own bound
 // (-notsent-lowat 0, master's socket) gets, each the median of
 // notsentGoodputRuns uploads, the arms in ABBA order so that neither runs
 // first more often. THINKPOL_LAB_TP305_LOWAT, if set, is the bound measured
-// instead of the product's: 16384, a fixed 16 KiB, fails the first check.
+// instead of the product's: 16384, a fixed 16 KiB, fails the first check;
+// the goodput check alone doesn't tell it from the kernel's own bound.
 // THINKPOL_LAB_TP305_BOUNDED_WMEM caps the bounded uploads' send buffer at
 // that many bytes, which, unlike the unsent bound, caps the bytes in
 // flight too (TP-302's stand-in): it fails the second.
@@ -90,11 +98,11 @@ func TestNotSentLowatKeepsThroughput(t *testing.T) {
 	k := newSendQueueLab(t, "")
 	lowat := os.Getenv("THINKPOL_LAB_TP305_LOWAT")
 	var bounded, kernel []float64
-	var bounds []int
+	var bounds [][2]int
 	runBounded := func() {
 		b := k.run(sendQueueSpec{rate: 100, rtt: sendQueueRTT, lowat: lowat, wmem: os.Getenv("THINKPOL_LAB_TP305_BOUNDED_WMEM"), d: 20 * time.Second})
 		t.Logf("TP305 %s", b)
-		bounded, bounds = append(bounded, b.goodput), append(bounds, b.bound)
+		bounded, bounds = append(bounded, b.goodput), append(bounds, [2]int{b.boundLo, b.boundHi})
 	}
 	runKernel := func() {
 		o := k.run(sendQueueSpec{rate: 100, rtt: sendQueueRTT, lowat: "0", d: 20 * time.Second})
@@ -113,8 +121,8 @@ func TestNotSentLowatKeepsThroughput(t *testing.T) {
 	mb, mk := median(bounded), median(kernel)
 	t.Logf("TP305 goodput at 100 Mbit/s: bounded %v (median %.2f, bounds %v), the kernel's own bound %v (median %.2f)", bounded, mb, bounds, kernel, mk)
 	for i, b := range bounds {
-		if b < notsentBoundAt100 {
-			t.Errorf("bounded run %d: the link's unsent bound reached %d B, want at least %d", i+1, b, notsentBoundAt100)
+		if b[0] < notsentBoundAt100Lo || b[1] > notsentBoundAt100Hi {
+			t.Errorf("bounded run %d: the link's unsent bound over the second half %d–%d B, want within %d–%d", i+1, b[0], b[1], notsentBoundAt100Lo, notsentBoundAt100Hi)
 		}
 	}
 	if mk <= 0 || mb < notsentGoodputShare*mk {

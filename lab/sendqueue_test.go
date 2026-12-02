@@ -352,7 +352,8 @@ type sendQueueCell struct {
 	pingLoss    float64
 	notsent     int           // bytes device-a's outer TCP held unsent, mid-upload
 	notsentMax  int           // the most, read every second from the 3rd
-	bound       int           // the most unsent_bound device-a's active link reported, read alike
+	boundLo     int           // the least unsent_bound device-a's active link reported, read alike over the upload's second half
+	boundHi     int           // the most
 	handshakes  int           // completed during the upload
 	hsExtra     time.Duration // the longest gap between handshakes, less rekeyAfter
 	counters    map[string]uint64
@@ -378,9 +379,9 @@ func (c sendQueueCell) String() string {
 	if c.down {
 		dir = "down"
 	}
-	return fmt.Sprintf("rate=%gMbit rtt=%v %s policy=%s lowat=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB max=%dB bound max=%dB resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
+	return fmt.Sprintf("rate=%gMbit rtt=%v %s policy=%s lowat=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB max=%dB bound 2nd half=%d–%dB resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
 		c.rate, c.rtt, dir, policy, lowat, c.goodput, c.retransmits, c.pingMedian.Round(time.Millisecond), c.pingP95.Round(time.Millisecond), 100*c.pingLoss,
-		c.notsent, c.notsentMax, c.bound, 100*c.resent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "), c.redials)
+		c.notsent, c.notsentMax, c.boundLo, c.boundHi, 100*c.resent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "), c.redials)
 }
 
 var (
@@ -415,11 +416,18 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, down bool, d t
 				}
 				c.notsentMax = max(c.notsentMax, n)
 			}
+			if at < d/2 {
+				time.Sleep(time.Second)
+				continue
+			}
 			if st, err := readStatus(dev, 5*time.Second); err == nil && st.DataPlane != nil {
 				for _, nb := range st.DataPlane.Neighbors {
 					for _, l := range nb.Links {
 						if b, err := strconv.Atoi(l.UnsentBound); err == nil && l.Active {
-							c.bound = max(c.bound, b)
+							if c.boundHi == 0 {
+								c.boundLo = b
+							}
+							c.boundLo, c.boundHi = min(c.boundLo, b), max(c.boundHi, b)
 						}
 					}
 				}
