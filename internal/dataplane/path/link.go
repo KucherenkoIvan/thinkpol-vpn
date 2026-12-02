@@ -254,6 +254,9 @@ type link struct {
 	// dataOut counts the packets written but probes, replies and close
 	// notices: what opens the loss watch's sampling (lossWatch.sample).
 	dataOut atomic.Uint64
+	// dataIn is the node time a packet, not a probe or reply, last came
+	// in: a hand-over keeps the link it leaves until that stops (settle).
+	dataIn atomic.Int64
 
 	// For logs: the socket's local port, and the far end's address as
 	// last seen (the watcher's alone) with its tag (remoteTag).

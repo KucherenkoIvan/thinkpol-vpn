@@ -597,6 +597,7 @@ func (n *Node) handle(l *link, b *[]byte) {
 		if k := seqAck(f); k >= 0 {
 			l.onFrame(now, f, k, 0)
 		}
+		l.dataIn.Store(now)
 		// Packets moving to another of the neighbor's links hint that the
 		// one they came on before went silent.
 		if prev := l.nb.lastRecv.Swap(l); prev != nil && prev != l && !prev.closed() {

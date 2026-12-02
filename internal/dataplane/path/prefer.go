@@ -345,8 +345,12 @@ func (n *Node) keepFallback() time.Duration {
 }
 
 // settleEvery is how often a hand-over looks for the far end's packets on
-// the link that won (settle).
-const settleEvery = 20 * time.Millisecond
+// the link that won (settle), and settleQuiet the least it waits for the
+// loser's to stop.
+const (
+	settleEvery = 20 * time.Millisecond
+	settleQuiet = 50 * time.Millisecond
+)
 
 // handOver moves the neighbor's traffic from old to its successor nl,
 // make before break: both ends send on nl at once (neighbor.promote).
@@ -425,9 +429,10 @@ func (n *Node) settled(carrier, nl *link) handover {
 
 // settle keeps loser open, idle, after the traffic moved to winner at
 // since, until the far end is seen sending on winner (its packets' last
-// link) and twice winner's round trip more has passed, for what it sent
-// on loser before, and loser has written what was queued on it (its close
-// notice would go first), or until keepFallback after since; then it
+// link), no packet of the far end's has come on loser for twice winner's
+// round trip (settleQuiet at least), for what it sent there before or
+// had queued, and loser has written what was queued on it (its close
+// notice would go first); or until keepFallback after since. Then it
 // retires loser for why. It returns the link that carries on: winner, or, if
 // winner closes first, loser, which takes the traffic back; winner if
 // loser closes first; nil if ctx ends.
@@ -442,7 +447,8 @@ func (n *Node) settle(ctx context.Context, winner, loser *link, since int64, why
 		if seenAt == 0 && nb.lastRecv.Load() == winner {
 			seenAt = now
 		}
-		if now >= deadline || seenAt != 0 && now-seenAt >= max(2*winner.rtt.Load(), int64(settleEvery)) && loser.drained() {
+		quiet := max(2*winner.rtt.Load(), int64(settleQuiet))
+		if now >= deadline || seenAt != 0 && now-max(seenAt, loser.dataIn.Load()) >= quiet && loser.drained() {
 			loser.retire(why)
 			return winner
 		}

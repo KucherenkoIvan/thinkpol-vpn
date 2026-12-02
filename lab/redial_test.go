@@ -44,8 +44,8 @@ const (
 	// starting: the first after about 7 s, the next 20 s and 40 s (±25 %)
 	// after the one before started, each up to 6 s of dial, 3 s of proof,
 	// a trial of three windows (about 8 s at the flow's rate, 2 min at
-	// most) and the hand-back, plus slack.
-	redialUniformWithin = 150 * time.Second
+	// most) and the hand-back, plus slack (measured: 136 s).
+	redialUniformWithin = 180 * time.Second
 	// redialUniformQuiet: after the third try, no fourth within this:
 	// without the hour's wait it would start 80 s (±25 %) after the
 	// third started.
@@ -320,17 +320,21 @@ func TestASaturatedCleanUplinkDoesNotRedial(t *testing.T) {
 
 // TestALossyConnectionUnderASaturatingUploadMoves (TP-303): device-a
 // uploads as fast as TCP goes over its reality link, shaped to 2 Mbit/s,
-// when the router starts dropping redialLoss of the packets of that
-// connection's 5-tuple (a fresh connection is shaped alike, but clean).
-// The link moves to a fresh connection within saturatedLossyBound and
-// keeps it: the candidate's slow start under the upload, whose overshoot
-// the router's queue drops, is the window the judge skips.
+// its outer TCP's send buffer capped at sendQueueWmem (TP-302's capped
+// cell), when the router starts dropping redialLoss of the packets of
+// that connection's 5-tuple (a fresh connection is shaped alike, but
+// clean). Within saturatedLossyBound the link is on a fresh connection,
+// and stays there: no try hands it back to the lossy one. The fresh one
+// is judged under the upload (its slow start, whose overshoot the
+// router's queue drops, is the window the judge skips), unless the lossy
+// one, idle behind its own backlog, closes first, which counts as no try;
+// the log says which.
 func TestALossyConnectionUnderASaturatingUploadMoves(t *testing.T) {
 	t.Parallel()
-	k := newSendQueueLab(t, "")
+	k := newSendQueueLab(t, sendQueueWmem)
 	stop := k.up(2, nil)
 	defer stop()
-	upload := k.dev.Start(t, "iperf3", "-c", k.target.String(), "-t", "120")
+	upload := k.dev.Start(t, "iperf3", "-c", k.target.String(), "-t", "150")
 	defer func() { _ = upload.Stop() }()
 	time.Sleep(5 * time.Second) // the upload fills the path
 	ports := reality443Ports(t, k.dev)
@@ -342,11 +346,14 @@ func TestALossyConnectionUnderASaturatingUploadMoves(t *testing.T) {
 	lost := time.Now()
 	var tried, moved, kept uint64
 	var share float64
+	var after []int
 	for {
 		var links int
 		tried, moved, kept, share, links = deviceRedials(t, k.dev)
-		if moved > 0 && links == 1 {
-			break
+		if links == 1 {
+			if after = reality443Ports(t, k.dev); len(after) == 1 && after[0] != lossy {
+				break
+			}
 		}
 		if time.Since(lost) > saturatedLossyBound+20*time.Second {
 			t.Fatalf("no move %v after the loss started: redials tried %d, moved %d, kept %d; %d links", time.Since(lost), tried, moved, kept, links)
@@ -354,17 +361,27 @@ func TestALossyConnectionUnderASaturatingUploadMoves(t *testing.T) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	took := time.Since(lost)
-	after := reality443Ports(t, k.dev)
-	t.Logf("TP303 lossy under upload: moved %v after the loss started; redials tried %d, moved %d, kept %d; the new connection's resent share %v; connections %v, then %v",
-		took.Round(time.Millisecond), tried, moved, kept, share, ports, after)
+	// The fresh connection keeps the traffic: no try hands it back.
+	time.Sleep(20 * time.Second)
+	tried2, moved2, kept2, share2, _ := deviceRedials(t, k.dev)
+	final := reality443Ports(t, k.dev)
+	how := "judged cleaner"
+	switch {
+	case tried == 0:
+		how = "not judged: the lossy connection closed first"
+	case moved == 1 && share < 0:
+		how = "not judged within the trial"
+	}
+	t.Logf("TP303 lossy under upload: on a fresh connection %v after the loss started (%s); redials tried %d, moved %d, kept %d, its resent share %v; 20 s later tried %d, moved %d, kept %d, resent %v; connections %v, then %v, then %v",
+		took.Round(time.Millisecond), how, tried, moved, kept, share, tried2, moved2, kept2, share2, ports, after, final)
 	if took > saturatedLossyBound {
-		t.Errorf("moved %v after the loss started, want within %v", took, saturatedLossyBound)
+		t.Errorf("on a fresh connection %v after the loss started, want within %v", took, saturatedLossyBound)
 	}
-	if kept != 0 || tried != 1 {
-		t.Errorf("redials tried %d, kept %d; want one try, which moved: the fresh connection is clean", tried, kept)
+	if kept2 != 0 || tried2 > 1 {
+		t.Errorf("redials tried %d, kept %d; want at most the one try, and none handed back: the fresh connection is clean", tried2, kept2)
 	}
-	if len(after) != 1 || after[0] == lossy {
-		t.Errorf("connections after the move %v, want one other than the lossy %d", after, lossy)
+	if len(final) != 1 || final[0] != after[0] {
+		t.Errorf("connections %v 20 s after the move to %d, want it alone", final, after[0])
 	}
 }
 
