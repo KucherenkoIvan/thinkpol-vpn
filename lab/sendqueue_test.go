@@ -162,7 +162,11 @@ type sendQueueLab struct {
 	ifaces              []string // the router's, towards device-a and towards server-1
 	target              netip.Addr
 	version             string
-	iperfUp             bool
+	iperf               *lab.Process
+	// serverUp is server-1's agent, and serverLowat the notsent_lowat in
+	// its node file ("" the product's default).
+	serverUp    *lab.Process
+	serverLowat string
 }
 
 // newSendQueueLab starts the send queue's lab, device-a's outer TCP send
@@ -193,13 +197,36 @@ func newSendQueueLab(t *testing.T, wmem string) *sendQueueLab {
 	envelope, version := space.build(t)
 	space.install(t, dev, "device-a", envelope)
 	space.install(t, server, "server-1", envelope)
-	server.WriteFile(t, stateDir+"/node.json", []byte(containerNodeFile))
-	server.MustExec(t, "chmod", "600", stateDir+"/node.json")
-	serverUp := startUp(t, server)
-	waitStatus(t, server, inMode("server"), mapApplied(version))
-	waitLog(t, serverUp, workerApplied(version))
 	target, _ := space.overlay(1)
-	return &sendQueueLab{t: t, router: router, dev: dev, server: server, ifaces: ifaces, target: target, version: version}
+	k := &sendQueueLab{t: t, router: router, dev: dev, server: server, ifaces: ifaces, target: target, version: version}
+	k.startServer("")
+	return k
+}
+
+// startServer (re)starts server-1's agent with notsent_lowat in its node
+// file ("" leaves the product's default), and waits for its worker.
+func (k *sendQueueLab) startServer(lowat string) {
+	t := k.t
+	k.serverLowat = lowat
+	if k.serverUp != nil {
+		_ = k.serverUp.Stop()
+		if k.iperf != nil {
+			_ = k.iperf.Stop()
+			k.iperf = nil
+		}
+	}
+	file := containerNodeFile
+	if lowat != "" {
+		if _, err := strconv.Atoi(lowat); err != nil {
+			lowat = strconv.Quote(lowat)
+		}
+		file = strings.TrimSuffix(strings.TrimSpace(containerNodeFile), "}") + `, "notsent_lowat": ` + lowat + "}\n"
+	}
+	k.server.WriteFile(t, stateDir+"/node.json", []byte(file))
+	k.server.MustExec(t, "chmod", "600", stateDir+"/node.json")
+	k.serverUp = startUp(t, k.server)
+	waitStatus(t, k.server, inMode("server"), mapApplied(k.version))
+	waitLog(t, k.serverUp, workerApplied(k.version))
 }
 
 // cell measures one cell: the link shaped to rate Mbit/s, device-a's
@@ -215,13 +242,16 @@ func (k *sendQueueLab) cell(rate float64, policy string, d time.Duration) sendQu
 // outer TCP's unsent bound (lowat: "" for the product's default, else
 // the bytes given to -notsent-lowat, "0" the kernel's default), and its
 // TCP send buffer capped at wmem bytes for this cell if set; a saturating
-// upload for d.
+// upload for d. With down the transfer is a download instead, server-1
+// writing: lowat is then server-1's notsent_lowat (its agent restarted
+// when it changes), and device-a keeps the product's.
 type sendQueueSpec struct {
 	rate   float64
 	rtt    time.Duration
 	policy string
 	lowat  string
 	wmem   string
+	down   bool
 	d      time.Duration
 }
 
@@ -236,8 +266,19 @@ func (k *sendQueueLab) run(s sendQueueSpec) sendQueueCell {
 		}
 		env = []string{"THINKPOL_LAB=1", "THINKPOL_LAB_PATH_LEGACY_QUEUE=" + n}
 	}
-	if s.lowat != "" {
+	if s.down && s.lowat != k.serverLowat {
+		k.startServer(s.lowat)
+	}
+	if s.lowat != "" && !s.down {
 		args = []string{"-notsent-lowat", s.lowat}
+	}
+	// A cell starts from what the kernel learned of none before it: each
+	// cell's outer TCP would otherwise start from the ssthresh and round
+	// trip the last one left in the route's cache.
+	if os.Getenv("THINKPOL_LAB_TP305_KEEP_METRICS") == "" {
+		for _, n := range []*lab.Node{k.dev, k.server} {
+			_, _ = execResult(n, 10*time.Second, "ip", "tcp_metrics", "flush")
+		}
 	}
 	if s.wmem != "" {
 		was := strings.TrimSpace(k.dev.MustExec(t, "sysctl", "-n", "net.ipv4.tcp_wmem"))
@@ -246,8 +287,8 @@ func (k *sendQueueLab) run(s sendQueueSpec) sendQueueCell {
 	}
 	stop := k.up(s.rate, s.rtt, env, args...)
 	defer stop()
-	c := measureSendQueue(t, k.dev, k.target.String(), s.d)
-	c.rate, c.rtt, c.policy, c.lowat = s.rate, s.rtt, s.policy, s.lowat
+	c := measureSendQueue(t, k.dev, k.target.String(), s.down, s.d)
+	c.rate, c.rtt, c.policy, c.lowat, c.down = s.rate, s.rtt, s.policy, s.lowat, s.down
 	return c
 }
 
@@ -262,10 +303,9 @@ func (k *sendQueueLab) up(rate float64, rtt time.Duration, env []string, args ..
 	up := k.dev.Start(t, upCommand(k.dev, env, args...)...)
 	waitStatus(t, k.dev, mapApplied(k.version), linkUp)
 	ping(t, k.dev, k.target)
-	if !k.iperfUp {
-		k.server.Start(t, "iperf3", "-s", "-B", k.target.String())
+	if k.iperf == nil {
+		k.iperf = k.server.Start(t, "iperf3", "-s", "-B", k.target.String())
 		waitListeners(t, k.server, 5201, 1)
-		k.iperfUp = true
 	}
 	return func() { _ = up.Stop() }
 }
@@ -302,6 +342,7 @@ type sendQueueCell struct {
 	rtt    time.Duration
 	policy string
 	lowat  string
+	down   bool
 	dur    time.Duration
 
 	goodput     float64 // Mbit/s the receiver got
@@ -311,6 +352,7 @@ type sendQueueCell struct {
 	pingLoss    float64
 	notsent     int           // bytes device-a's outer TCP held unsent, mid-upload
 	notsentMax  int           // the most, read every second from the 3rd
+	bound       int           // the most unsent_bound device-a's active link reported, read alike
 	handshakes  int           // completed during the upload
 	hsExtra     time.Duration // the longest gap between handshakes, less rekeyAfter
 	counters    map[string]uint64
@@ -332,9 +374,13 @@ func (c sendQueueCell) String() string {
 	if lowat == "" {
 		lowat = "default"
 	}
-	return fmt.Sprintf("rate=%gMbit rtt=%v policy=%s lowat=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB max=%dB resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
-		c.rate, c.rtt, policy, lowat, c.goodput, c.retransmits, c.pingMedian.Round(time.Millisecond), c.pingP95.Round(time.Millisecond), 100*c.pingLoss,
-		c.notsent, c.notsentMax, 100*c.resent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "), c.redials)
+	dir := "up"
+	if c.down {
+		dir = "down"
+	}
+	return fmt.Sprintf("rate=%gMbit rtt=%v %s policy=%s lowat=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB max=%dB bound max=%dB resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
+		c.rate, c.rtt, dir, policy, lowat, c.goodput, c.retransmits, c.pingMedian.Round(time.Millisecond), c.pingP95.Round(time.Millisecond), 100*c.pingLoss,
+		c.notsent, c.notsentMax, c.bound, 100*c.resent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "), c.redials)
 }
 
 var (
@@ -342,7 +388,7 @@ var (
 	notsentRe = regexp.MustCompile(`notsent:([0-9]+)`)
 )
 
-func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duration) sendQueueCell {
+func measureSendQueue(t *testing.T, dev *lab.Node, target string, down bool, d time.Duration) sendQueueCell {
 	t.Helper()
 	c := sendQueueCell{dur: d}
 	before, err := deviceCounters(dev, 10*time.Second)
@@ -356,9 +402,11 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		// Under an unsent bound the most read is about the bound.
+		// Under an unsent bound the most read is about the bound. A
+		// download's writer is server-1, whose links are its worker's:
+		// only device-a's are read.
 		time.Sleep(3 * time.Second)
-		for at := 3 * time.Second; at < d; at += time.Second {
+		for at := 3 * time.Second; at < d && !down; at += time.Second {
 			res, _ := execResult(dev, 10*time.Second, "ss", "-tin", "( dport = :443 )")
 			if m := notsentRe.FindStringSubmatch(res.Stdout); m != nil {
 				n, _ := strconv.Atoi(m[1])
@@ -366,6 +414,15 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 					c.notsent = n
 				}
 				c.notsentMax = max(c.notsentMax, n)
+			}
+			if st, err := readStatus(dev, 5*time.Second); err == nil && st.DataPlane != nil {
+				for _, nb := range st.DataPlane.Neighbors {
+					for _, l := range nb.Links {
+						if b, err := strconv.Atoi(l.UnsentBound); err == nil && l.Active {
+							c.bound = max(c.bound, b)
+						}
+					}
+				}
 			}
 			time.Sleep(time.Second)
 		}
@@ -392,7 +449,11 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 		}
 	}()
 	start := time.Now()
-	res, err := execResult(dev, d+60*time.Second, "iperf3", "-c", target, "-t", strconv.Itoa(int(d.Seconds())), "-J")
+	iperf := []string{"iperf3", "-c", target, "-t", strconv.Itoa(int(d.Seconds())), "-J"}
+	if down {
+		iperf = append(iperf, "-R")
+	}
+	res, err := execResult(dev, d+60*time.Second, iperf...)
 	end := time.Now()
 	close(stop)
 	wg.Wait()
