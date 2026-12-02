@@ -205,6 +205,7 @@ Several checkouts, and several runs from one checkout, can run `make lab-test` (
 | [`pcap`](pcap/pcap.go), [`ip`](ip/ip.go) | the pcap reader and IP decoder every capture is read with: the lab's and the device-test harness's |
 | [`censor`](censor/doc.go), `censord` | the censor framework and its daemon |
 | `labdns` | the stand-in for resolvers out in the world |
+| `labperf` | the lab's throughput meter, a small iperf (`recv`, `send`, `offload`), which `TestLinkThroughputUnderDelay` runs in the nodes |
 | [`devicetest`](devicetest/doc.go), `devicetest/devicetest-root` | the device-test harness for real Macs, run by the owner only: what a run guarantees, how a plan is written; its root side, a binary of its own linking only the frozen core in [`devicetest/safety`](devicetest/safety/doc.go). The core's root tests run in lab nodes like any package's |
 
 ## Environment
@@ -230,6 +231,11 @@ Several checkouts, and several runs from one checkout, can run `make lab-test` (
 | `LAB_BUDGET` | the default stream's time budget (default `15m`, `0` for none); over it, `make lab-test` fails with status 3 and lists the slowest tests |
 | `LAB_LONG_PARALLEL` | how many of the long stream's tests run at once (default 3), so that it leaves the default stream its lab slots (see "Streams") |
 | `THINKPOL_LAB_TRACES` | a directory the censor matrix's rhythm cells keep `wireguard-rhythm`'s whole trace of the held connection in (`<row>_-_<case>.jsonl`, one JSON line per record), for analysis offline |
+| `THINKPOL_LAB_THROUGHPUT` | set to 1, `TestLinkThroughputUnderDelay` measures throughput over reality under delay and logs a table, judging nothing; unset, it skips |
+| `THINKPOL_LAB_THROUGHPUT_ROWS` | its rows, `rtt[/loss[/jitter]],...` (default `0,25ms,50ms,100ms,50ms/0.5%`) |
+| `THINKPOL_LAB_THROUGHPUT_MODES` | its devices' TUN offloads per row, `on` and/or `off` (default `on,off`) |
+| `THINKPOL_LAB_THROUGHPUT_LATE` | set, its first row's delay goes on under live links instead of before the agents start |
+| `THINKPOL_LAB_THROUGHPUT_HOLD` | a duration it keeps the lab up for after the table, for diagnosis by hand |
 
 ## Gotchas
 
