@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: []
 refs: []
-owner: ""
-branch: ""
+owner: agent-tp-286
+branch: tp-286-labctl-macos
 ---
 
 ## Goal
@@ -40,3 +40,4 @@ branch: ""
 
 ## Log
 - 2026-11-22 created in backlog (from TP-285)
+- 2026-12-02 backlog → in-progress — owner: agent-tp-286, branch: tp-286-labctl-macos
