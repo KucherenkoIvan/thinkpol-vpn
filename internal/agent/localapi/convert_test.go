@@ -273,7 +273,7 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 
 // A link's own drops, by lane, and its unsent bound reach its Link: the
 // node's totals alone don't say which link a congested path is. A refused
-// bound is a node counter.
+// bound is a node counter, shown as refused, not dropped.
 func TestLinkDropsReachTheStatus(t *testing.T) {
 	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Links: []path.LinkStatus{
@@ -291,6 +291,13 @@ func TestLinkDropsReachTheStatus(t *testing.T) {
 	}
 	if n := dp.GetCounters()["path.unsent_bound_refused"]; n != 2 {
 		t.Errorf("path.unsent_bound_refused %d, want 2", n)
+	}
+	var text bytes.Buffer
+	if err := WriteStatus(&text, statusProto(st, ""), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.String(), "refused:") || !strings.Contains(text.String(), "path.unsent_bound_refused 2") || strings.Contains(text.String(), "dropped:") {
+		t.Errorf("a refused bound not shown as refused, or shown as dropped:\n%s", text.String())
 	}
 }
 

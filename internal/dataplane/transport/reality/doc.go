@@ -264,9 +264,11 @@
 // is its own: 16 KiB from the start, then a quarter of its bandwidth-delay
 // product from the path layer's view of it (link.ObservePath, NotSentFor),
 // 16 KiB to 4 MiB, set again when it moves by a step. The round trip the
-// path layer measures includes the bound's own wait, so under a
-// saturating load the bound settles at about a third of the rate times
-// the path's own round trip, and adds that much to a packet's wait; below
+// path layer measures includes the bound's own wait, and under a two-way
+// load the far end's, so under a saturating load the bound settles near a
+// third of the rate times the path's own round trip one way, a half both
+// ways (within NotSentFor's step of it), and adds that much to a packet's
+// wait; below
 // about 0.5 Mbit/s at a 100 ms round trip the 16 KiB floor holds more. A
 // fixed size either held too much at 2 Mbit/s or cost goodput at
 // 100 Mbit/s and 100 ms (TP-305's numbers). A socket that refuses the

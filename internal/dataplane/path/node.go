@@ -769,7 +769,8 @@ type Counters struct {
 	ControlSent     uint64
 	ControlReceived uint64
 	// UnsentBoundRefused: a link's socket refused the unsent bound its
-	// transport set from path's view of it (transport.PathObserver).
+	// transport set, at the dial or accept (reported with the link's first
+	// view) or later from path's view of it (transport.PathObserver).
 	UnsentBoundRefused uint64
 }
 

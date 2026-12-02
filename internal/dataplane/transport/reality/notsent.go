@@ -7,7 +7,8 @@ import (
 )
 
 // The bounds NotSentFor keeps to. A link starts at the lower one until it
-// is measured. Below 16 KiB a fast writer may not refill the socket before
+// is measured. Exported, with NotSentFor, for the path package's pace
+// model, the rule's only caller outside reality. Below 16 KiB a fast writer may not refill the socket before
 // the kernel has sent it all. Past 4 MiB the bound holds seconds at the
 // rates where it still matters.
 const (
@@ -20,12 +21,16 @@ const (
 // the link's bandwidth-delay product (v.SendRate × v.MinRTT), clamped to
 // NotSentAutoMin–NotSentAutoMax, and NotSentAutoMin until both are
 // measured. The round trip the path layer measures includes the bound's
-// own wait (bound ÷ rate), so under a saturating load the bound settles at
-// a third of the rate times the path's own round trip, and adds that third
-// to a packet's wait; below about 0.5 Mbit/s at 100 ms the floor holds
-// more. cur is kept while the new value is within a step of it (more than
-// 2/3 and less than 3/2 of cur), so the option is set again only when the
-// estimate moves.
+// own wait (bound ÷ rate), and under a two-way load the far end's too
+// (its acks wait behind its own bound), so the rule's fixed point is a
+// third of the rate times the path's own round trip under a one-way load
+// and a half under a two-way one; below about 0.5 Mbit/s at 100 ms the
+// floor holds more. cur is kept while the new value is within a step of
+// it (more than 2/3 and less than 3/2 of cur), so the option is set again
+// only when the estimate moves; the bound then rests anywhere within a
+// step of the fixed point: a step past a quarter when it climbs from the
+// floor, up to 0.6 (one-way) or 1.5 (two-way) of rate × round trip after
+// the round trip falls (the path package's pace model).
 func NotSentFor(cur int, v transport.PathView) int {
 	want := NotSentAutoMin
 	if v.SendRate > 0 && v.MinRTT > 0 {
@@ -102,5 +107,6 @@ func (l *link) ObservePath(v transport.PathView) (int, error) {
 }
 
 // NotSent is the unsent bound the transport gives its links
-// (Options.NotSentLowat, Options.NotSentAuto).
+// (Options.NotSentLowat, Options.NotSentAuto). Only tests call it: the
+// agent's, that a node's settings reach its transports.
 func (t *Transport) NotSent() (bytes int, auto bool) { return t.notSent, t.notSentAuto }

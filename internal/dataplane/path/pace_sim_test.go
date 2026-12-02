@@ -197,7 +197,8 @@ func every(d time.Duration) func(time.Duration) time.Duration {
 // probes, every second. The rate is the writes, the bound's take-up
 // included. The bound settles within a step of a quarter of the rate
 // times the path's true round trip (the fixed point is a third, since the
-// probes wait behind the bound), and no probe waits past the answer
+// probes wait behind the bound; the far end's own bound stays at the
+// floor, as it writes only replies), and no probe waits past the answer
 // window.
 func TestPaceAfterIdleUnderAOneWayUpload(t *testing.T) {
 	const (

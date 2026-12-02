@@ -38,6 +38,7 @@ func sendBuffered(t *testing.T, c net.Conn) int {
 // loopback an ack comes at once, so what the buffer holds is what the
 // reader's window keeps unsent.
 func buffered(t *testing.T, bound int) (most, mean int) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
