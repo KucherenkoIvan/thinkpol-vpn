@@ -451,6 +451,13 @@ func (n *Node) settle(ctx context.Context, winner, loser *link, since int64, why
 	defer tick.Stop()
 	for {
 		now := n.now()
+		// A winner that closed since the last look leaves loser the
+		// traffic, even at the deadline: the select below may have
+		// picked the tick over its close.
+		if winner.closed() && !loser.closed() {
+			nb.promote(loser, winner)
+			return loser
+		}
 		if seenAt == 0 && nb.lastRecv.Load() == winner {
 			seenAt = now
 		}

@@ -67,9 +67,13 @@ func (f *fabric) listenFor(at, addr, from string) []byte {
 	n := f.node(at)
 	secret := []byte("secret " + from + ">" + addr)
 	peers := transport.NewPeerTable(transport.PeerLink{Peer: transport.Identity{Node: id(from)}, Verifier: secret})
+	var l transport.Listener
 	l, err := f.tr.Listen(context.Background(), transport.ListenConfig{Address: addr}, transport.Admission{Peers: peers})
 	if err != nil {
 		f.t.Fatal(err)
+	}
+	if f.accepted != nil {
+		l = wrapListener{l, func(tl transport.Link) transport.Link { return f.accepted(at, tl) }}
 	}
 	served := make(chan struct{})
 	go func() {

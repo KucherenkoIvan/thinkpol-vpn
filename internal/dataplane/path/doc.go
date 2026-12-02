@@ -215,7 +215,8 @@
 // the far end's packets come on the winner and twice its round trip has
 // passed (or keepFallback), and what is queued on it has gone out, so
 // nothing either end sent on it is lost; a candidate judged better that
-// closes before then hands the traffic back, the try no better. A
+// closes before then, or as keepFallback runs out, hands the traffic
+// back, the try no better. A
 // candidate not judged within 2 minutes (too little traffic) carries on.
 // The next try waits [LossRedial.MinWait] (default 2 minutes) after a
 // judged better candidate, doubled for each try in a row whose candidate
@@ -234,13 +235,14 @@
 // [LinkStatus] has each link's latest judged share. Each try logs one
 // line once it ends: the old link's baseline, and the candidate's mean
 // when it was judged. The accepting end retires a neighbor's accepted
-// links of a transport but one, the one it sends on (else the newest),
-// once the newest of them has been up past a try's length (shadowAfter):
-// a stream listener keeps a credential's two newest links for these
-// tries, and what outlives one is a credential holder's link beside the
-// far end's own. Only the newest's age counts, so a try on a link older
-// than that bound is judged like any other. Datagram links have no counters: what they lose is never resent,
-// and only liveness judges them.
+// links of a transport but one, the one it sends on if that is open
+// (else the newest), once the newest of them has been up past a try's
+// length (shadowAfter): a stream listener keeps a credential's two newest
+// links for these tries, and what outlives one is a credential holder's
+// link beside the far end's own. Only the newest's age counts, so a try
+// on a link older than that bound is judged like any other. Datagram
+// links have no counters: what they lose is never resent, and only
+// liveness judges them.
 //
 // # Paths
 //

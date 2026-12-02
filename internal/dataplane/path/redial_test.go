@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -264,9 +265,9 @@ func TestATryWhoseOldLinkClosedStillCountsTowardTheCapAndTheWait(t *testing.T) {
 }
 
 // However long the operator's least wait, the doubled waits never pass
-// the hour's pause, and never wrap around to none.
+// the hour's pause, and never wrap around to none or to a short one.
 func TestTheWaitsNeverPassTheHoursPause(t *testing.T) {
-	for _, gap := range []time.Duration{time.Hour, 300000 * time.Hour} {
+	for _, gap := range []time.Duration{time.Hour, 300000 * time.Hour, 1<<62 + 1} {
 		r := path.NewRedials(gap, time.Hour, 3, 100, false)
 		now := int64(1)
 		for i := range 3 {
@@ -1099,5 +1100,229 @@ func TestRedialsOffStillMeasure(t *testing.T) {
 	time.Sleep(time.Second)
 	if c, _ := f.redialsOf("A", "B"); c != (path.RedialCounts{}) || dials.Load() != 1 {
 		t.Fatalf("redials %+v, %d dials; want none, 1", c, dials.Load())
+	}
+}
+
+// inSettle reports whether the calling goroutine is in a hand-over's
+// settle.
+func inSettle() bool {
+	buf := make([]byte, 64<<10)
+	return bytes.Contains(buf[:runtime.Stack(buf, false)], []byte("path.(*Node).settle("))
+}
+
+// A fresh connection judged cleaner that closes at the moment settle's
+// time is up leaves the traffic on the old link, which stays open: settle
+// doesn't retire the only live link for a dead winner. The node's clock
+// is stepped past settle's deadline in the same read of it, from settle,
+// that finds the candidate closed.
+func TestACleanerCandidateThatClosesAsSettleEndsLeavesTheOldLinkUp(t *testing.T) {
+	t.Parallel()
+	var log lockedBuffer
+	f := lossFabric(t, 0, 3, 1)
+	f.opts.Log = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	// settle's deadline (keepFallback) is 10 ms after the move.
+	f.opts.PreferProof = time.Millisecond
+	var armed atomic.Bool
+	var offset atomic.Int64
+	var cand atomic.Pointer[lossyLink]
+	f.opts.Now = func() time.Time {
+		if armed.Load() && inSettle() && armed.CompareAndSwap(true, false) {
+			_ = cand.Load().Close()
+			for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				if _, n := f.links("A", "B"); n == 1 {
+					break
+				}
+			}
+			offset.Add(int64(10 * time.Millisecond))
+		}
+		return time.Now().Add(time.Duration(offset.Load()))
+	}
+	f.add("A", "B")
+	dials := f.dialLossyWith("A", "B", func(n int, l *lossyLink) {
+		if n != 1 {
+			return
+		}
+		l.fake = lossRule(3, 1).Window
+		cand.Store(l)
+		l.onRead = func(read int64) {
+			if read == decisionRead {
+				armed.Store(true)
+			}
+		}
+	}, 0.05, 0)
+	a, b := f.bind("A", peer("B", "B")), f.bind("B", peer("A", "A"))
+	toB := a.endpoint(t, "B")
+	got := keepSending(t, a, b, toB, "hello")
+	ab, ba := startFlow(t, a, b, toB), startFlow(t, b, a, got.ep)
+	eventually(t, "the try counted kept, the old link alone at both ends", func() bool {
+		c, _ := f.redialsOf("A", "B")
+		_, here := f.links("A", "B")
+		_, there := f.links("B", "A")
+		return c == path.RedialCounts{Tried: 1, Kept: 1} && here == 1 && there == 1
+	})
+	if armed.Load() {
+		t.Fatal("the candidate was never closed in settle")
+	}
+	time.Sleep(500 * time.Millisecond)
+	ab.stop()
+	ba.stop()
+	keepSending(t, a, b, toB, "on the old link")
+	keepSending(t, b, a, got.ep, "back on the old link")
+	if n := dials.Load(); n != 2 {
+		t.Fatalf("%d dials, want 2: the old link was never closed", n)
+	}
+	if c, _ := f.redialsOf("A", "B"); c != (path.RedialCounts{Tried: 1, Kept: 1}) {
+		t.Fatalf("redials %+v, want 1 tried and kept", c)
+	}
+	if l := log.lines("link kept: a fresh connection judged cleaner closed before the traffic settled on it"); len(l) != 1 {
+		t.Fatalf("%d log lines for the try, want 1", len(l))
+	}
+}
+
+// slowClose is an accepted link whose Close blocks for wait once it has
+// closed, as reality's does waiting for the far end's close notify: the
+// node's link is closing but not yet removed meanwhile.
+type slowClose struct {
+	transport.Link
+	wait time.Duration
+}
+
+func (l *slowClose) Close() error {
+	err := l.Link.Close()
+	time.Sleep(l.wait)
+	return err
+}
+
+// After a hand-back on a link older than the shadow bound, the accepting
+// end's active link is the closing candidate until the far end's traffic
+// draws it back: the shadow check run meanwhile keeps the old link, the
+// only one left, rather than the closing one.
+func TestAClosingActiveLinkDoesntMakeTheOldOneAShadow(t *testing.T) {
+	t.Parallel()
+	f := lossFabric(t, 0, 3, 1)
+	f.opts = path.WatchEvery(f.opts, 20*time.Millisecond)
+	shadow := lossRule(3, 1).Shadow
+	var accepted atomic.Int64
+	f.accepted = func(at string, l transport.Link) transport.Link {
+		if at != "B" || accepted.Add(1) != 2 {
+			return l
+		}
+		return &slowClose{Link: l, wait: 500 * time.Millisecond}
+	}
+	f.add("A", "B")
+	// B is idle but for its status: reading it picks B's link to send on,
+	// the candidate while A sends there. The reads stop before the
+	// candidate is judged.
+	var idle atomic.Bool
+	dials := f.dialLossyWith("A", "B", func(n int, l *lossyLink) {
+		if n != 1 {
+			return
+		}
+		l.fake = lossRule(3, 1).Window
+		l.onRead = func(read int64) {
+			if read == decisionRead-1 {
+				idle.Store(true)
+			}
+		}
+	}, 0.05, 0.05)
+	a, b := f.bind("A", peer("B", "B")), f.bind("B", peer("A", "A"))
+	toB := a.endpoint(t, "B")
+	got := keepSending(t, a, b, toB, "hello")
+	old := func(at, of string) bool {
+		s, _ := f.neighbor(at, of)
+		return len(s.Links) == 1 && s.Links[0].UpFor > shadow+100*time.Millisecond
+	}
+	eventually(t, "the link past the shadow bound at both ends", func() bool { return old("A", "B") && old("B", "A") })
+	var onCandidate atomic.Bool
+	polled := make(chan struct{})
+	go func() {
+		defer close(polled)
+		for !idle.Load() {
+			if f.activeIsNewest("B", "A") {
+				onCandidate.Store(true)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	ab := startSeqFlow(t, "ab", a, b, toB)
+	eventually(t, "the try handed back at A", func() bool {
+		rc, _ := f.redialsOf("A", "B")
+		_, here := f.links("A", "B")
+		return rc == path.RedialCounts{Tried: 1, Kept: 1} && here == 1
+	})
+	<-polled
+	if !onCandidate.Load() {
+		t.Fatal("B never sent on the candidate")
+	}
+	// B's candidate closes for its 500 ms; B's status isn't read, which
+	// would pick the old link to send on.
+	time.Sleep(time.Second)
+	ab.stopSending(time.Second)
+	if m, sent := ab.missing(); len(m) > 0 {
+		t.Fatalf("%d of %d packets lost across the try: %v", len(m), sent, m)
+	}
+	if !old("A", "B") || !old("B", "A") {
+		a, _ := f.neighbor("A", "B")
+		b, _ := f.neighbor("B", "A")
+		t.Fatalf("links %+v at A, %+v at B; want the first connection carrying on at both", a.Links, b.Links)
+	}
+	keepSending(t, b, a, got.ep, "back on the old link")
+	if n := dials.Load(); n != 2 {
+		t.Fatalf("%d dials, want 2: the first and one try", n)
+	}
+}
+
+// A try whose old link closes before its candidate is up judges nothing,
+// but it dialed: it counts toward the hour's cap and sets the wait, so
+// the link that replaces the old one doesn't try again at once.
+func TestATryWhoseOldLinkClosesBeforeTheCandidateIsUpCounts(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		gap     time.Duration
+		perHour int
+	}{
+		{"the hour's cap", 200 * time.Millisecond, 1},
+		{"the wait", 5 * time.Second, 100},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := lossFabric(t, 0, 3, c.perHour)
+			rule := lossRule(3, c.perHour)
+			rule.Gap = c.gap
+			f.opts = rule.Apply(f.opts)
+			f.add("A", "B")
+			var first atomic.Pointer[lossyLink]
+			dials := f.dialLossyWith("A", "B", func(n int, l *lossyLink) {
+				switch n {
+				case 0:
+					first.Store(l)
+				case 1:
+					// The old link closes, and is gone, before the
+					// candidate is handed to the node.
+					_ = first.Load().Close()
+					for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+						if _, n := f.links("A", "B"); n == 0 {
+							break
+						}
+					}
+				}
+			}, 0.05)
+			a, b := f.bind("A", peer("B", "B")), f.bind("B", peer("A", "A"))
+			toB := a.endpoint(t, "B")
+			got := keepSending(t, a, b, toB, "hello")
+			ab, ba := startFlow(t, a, b, toB), startFlow(t, b, a, got.ep)
+			defer ab.stop()
+			defer ba.stop()
+			eventually(t, "the old link replaced after the try", func() bool { return dials.Load() == 3 && f.isUp("A", "B") })
+			// The new link is as lossy: two windows of it come within
+			// 1.5 s, and so would a try if the first didn't count.
+			time.Sleep(1500 * time.Millisecond)
+			if n := dials.Load(); n != 3 {
+				t.Fatalf("%d dials, want 3: the first, the try, and the old link's replacement", n)
+			}
+			if rc, _ := f.redialsOf("A", "B"); rc != (path.RedialCounts{}) {
+				t.Fatalf("redials %+v, want none counted: nothing was judged", rc)
+			}
+		})
 	}
 }

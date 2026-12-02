@@ -175,6 +175,23 @@ type fabric struct {
 	limits   map[string]int  // "from>to": the longest packet from's links to to carry
 	nodes    map[string]*fnode
 	dialed   map[string][]transport.Link // "from>to": the links from dialed to to
+
+	// accepted, if set, wraps each link a listener of listenFor accepts.
+	accepted func(at string, l transport.Link) transport.Link
+}
+
+// wrapListener wraps each link its Listener accepts.
+type wrapListener struct {
+	transport.Listener
+	wrap func(transport.Link) transport.Link
+}
+
+func (w wrapListener) Accept(ctx context.Context) (transport.Link, transport.Identity, error) {
+	l, id, err := w.Listener.Accept(ctx)
+	if err != nil {
+		return l, id, err
+	}
+	return w.wrap(l), id, nil
 }
 
 type fnode struct {

@@ -257,11 +257,12 @@ func (r *redials) wait() time.Duration {
 	if r.failed >= r.t.uniform {
 		return r.t.uniformWait
 	}
-	w := r.t.gap << min(r.failed, 16)
-	if w <= 0 || w > r.t.uniformWait {
+	// Compared before the shift, which could wrap past the hour.
+	f := min(r.failed, 16)
+	if r.t.gap > r.t.uniformWait>>f {
 		return r.t.uniformWait
 	}
-	return w
+	return r.t.gap << f
 }
 
 // RedialCounts are a dial loop's loss-driven redials: tries, and where
@@ -484,8 +485,16 @@ func (n *Node) redialLossy(ctx context.Context, eps []Endpoint, l *link, i int, 
 		carries = l
 	}
 	rd.done(started, j.verdict, carries == c)
-	attrs := append(c.logAttrs(n.now()), "from_local_port", l.localPort, "resent", base, "redials", rd.tried.Load())
-	if j.verdict != notATry && len(j.shares) == n.opts.loss.windows {
+	n.logTry(l, c, carries, j, rd)
+	return carries, false
+}
+
+// logTry logs how a try of l's candidate c, judged by j, ended: carries
+// carries on.
+func (n *Node) logTry(l, c, carries *link, j *judge, rd *redials) {
+	attrs := append(c.logAttrs(n.now()), "from_local_port", l.localPort, "resent", j.base, "redials", rd.tried.Load())
+	judged := j.verdict != notATry && len(j.shares) == n.opts.loss.windows
+	if judged {
 		attrs = append(attrs, "candidate_resent", mean(j.shares))
 	}
 	switch {
@@ -493,25 +502,28 @@ func (n *Node) redialLossy(ctx context.Context, eps []Endpoint, l *link, i int, 
 		n.opts.Log.Info("link moved to a fresh connection: the lossy one closed first", attrs...)
 	case j.lost:
 		n.opts.Log.Info("link kept: a fresh connection judged cleaner closed before the traffic settled on it", attrs...)
-	case carries == l:
+	case carries == l && judged:
 		n.opts.Log.Info("link kept: a fresh connection to its endpoint resent as much", attrs...)
+	case carries == l:
+		n.opts.Log.Info("link kept: a fresh connection closed before it was judged", attrs...)
 	case j.verdict == better:
 		n.opts.Log.Info("link moved to a fresh connection: its outer connection kept losing packets", attrs...)
+	case judged:
+		n.opts.Log.Info("link moved to a fresh connection judged no cleaner: the lossy one closed before the traffic settled back on it", attrs...)
 	default:
 		n.opts.Log.Info("link moved to a fresh connection, not judged: too little traffic within the trial", attrs...)
 	}
-	return carries, false
 }
 
 // retireShadows retires the neighbor's accepted links of a transport but
 // one once the newest of them has been up for after: the one it sends on,
-// if that is one of them, else the newest. A stream listener keeps a
-// credential's two newest links so a far end can redial make before break
-// (transport.ResendReader), and a try has retired its loser by then, so
-// what is left is a link the credential's holder keeps beside the far
-// end's own. Only the newest's age counts: a far end's try on a link
-// older than after makes the old link no shadow while the try's candidate
-// is young.
+// if that is one of them and open, else the newest. A stream listener
+// keeps a credential's two newest links so a far end can redial make
+// before break (transport.ResendReader), and a try has retired its loser
+// by then, so what is left is a link the credential's holder keeps beside
+// the far end's own. Only the newest's age counts: a far end's try on a
+// link older than after makes the old link no shadow while the try's
+// candidate is young.
 func (nb *neighbor) retireShadows(now int64, after time.Duration) {
 	accepted := func(l *link) bool { return !l.dialed && !l.closed() }
 	nb.mu.Lock()
@@ -529,8 +541,10 @@ func (nb *neighbor) retireShadows(now int64, after time.Duration) {
 		}) {
 			continue
 		}
+		// An active link that is closing (close closes done before
+		// remove clears active) is no keeper: newest is then the one left.
 		keep := newest
-		if a := nb.active; a != nil && !a.dialed && a.transport == newest.transport {
+		if a := nb.active; a != nil && accepted(a) && a.up() && a.transport == newest.transport {
 			keep = a
 		}
 		for _, l := range nb.links {
