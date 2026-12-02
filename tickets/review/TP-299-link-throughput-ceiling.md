@@ -111,3 +111,4 @@ Measurements only, from a macOS device to the relay's overlay address (iperf3), 
 - 2026-12-02 lab-gotest ./lab on 87b1e82c, exit 0: the 100 ms row delay-first, on/off/on (TCP 42.6–66.0 a→b, no 2–7 Mbit/s cell); exit 0: one cell with THINKPOL_LAB_TP299_LATE=1 (TCP a→b 4.25, ssthresh 18–33)
 - 2026-12-02 nothing asserts in the sweep or labperf, so no mutation to run; the darwin re-apply box left open for TP-301 (tickets/README asks every box ticked before review; the owner moved that question to TP-301)
 - 2026-12-02 in-progress → review
+- 2026-12-02 checks on 822c5e24: Mac go test ./... exit 0; make lint exit 0; GOOS=linux go vet ./... exit 0; Linux make test exit 2 (internal/dataplane/path TestATryOnALinkOlderThanTheShadowBoundIsJudged/handed_back,_B_dials: 1 of 436 packets lost across the try; not one of TP-307's three, code this branch doesn't touch), rerun exit 0
