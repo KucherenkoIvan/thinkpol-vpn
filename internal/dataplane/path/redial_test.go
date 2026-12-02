@@ -620,7 +620,7 @@ func TestNoPacketIsLostAcrossATry(t *testing.T) {
 				ba.stopSending(time.Second)
 				for _, fl := range []*seqFlow{ab, ba} {
 					if m, sent := fl.missing(); len(m) > 0 {
-						t.Fatalf("%s: %d of %d packets lost across the try: %v", fl.tag, len(m), sent, m)
+						t.Fatalf("%s: %d of %d packets lost across the try: %v; A %+v; B %+v", fl.tag, len(m), sent, m, f.node("A").Counters(), f.node("B").Counters())
 					}
 				}
 			})
