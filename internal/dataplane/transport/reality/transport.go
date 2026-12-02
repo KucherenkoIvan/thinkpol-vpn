@@ -63,7 +63,7 @@ type Transport struct {
 	notSent     int           // Options.NotSentLowat
 	notSentAuto bool          // Options.NotSentAuto
 	// setNotSent is transport.SetTCPNotSentLowat; tests make it refuse.
-	setNotSent func(net.Conn, int) error
+	setNotSent func(net.Conn, int) (bool, error)
 	log        *slog.Logger
 }
 

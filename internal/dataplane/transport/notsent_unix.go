@@ -16,31 +16,32 @@ import (
 // than in the kernel. On macOS the option only delays the socket polling
 // writable: a Go write, which goes on until the socket refuses, still
 // fills the send buffer (measured on loopback, TP-305), so it holds
-// little back there. Zero, or a c that isn't a socket, sets nothing (the
-// kernel's default, which on Linux is the net.ipv4.tcp_notsent_lowat
-// sysctl, unbounded unless changed).
-func SetTCPNotSentLowat(c net.Conn, n int) error {
+// little back there. set is whether the bound is now in force: zero, or a
+// c that isn't a socket, sets nothing (the kernel's default, which on
+// Linux is the net.ipv4.tcp_notsent_lowat sysctl, unbounded unless
+// changed).
+func SetTCPNotSentLowat(c net.Conn, n int) (set bool, err error) {
 	if n == 0 {
-		return nil
+		return false, nil
 	}
 	sc, ok := c.(syscall.Conn)
 	if !ok {
-		return nil
+		return false, nil
 	}
 	rc, err := sc.SyscallConn()
 	if err != nil {
-		return fmt.Errorf("TCP_NOTSENT_LOWAT: %w", err)
+		return false, fmt.Errorf("TCP_NOTSENT_LOWAT: %w", err)
 	}
 	var serr error
 	if err := rc.Control(func(fd uintptr) {
 		serr = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT, n)
 	}); err != nil {
-		return fmt.Errorf("TCP_NOTSENT_LOWAT: %w", err)
+		return false, fmt.Errorf("TCP_NOTSENT_LOWAT: %w", err)
 	}
 	if serr != nil {
-		return fmt.Errorf("TCP_NOTSENT_LOWAT %d: %w", n, serr)
+		return false, fmt.Errorf("TCP_NOTSENT_LOWAT %d: %w", n, serr)
 	}
-	return nil
+	return true, nil
 }
 
 // TCPNotSentLowat reads TCP_NOTSENT_LOWAT from c; false if c is no

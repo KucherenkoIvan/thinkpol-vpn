@@ -11,12 +11,12 @@ import (
 // TestTCPNotSentLowatReadsBack: on Linux and macOS a loopback TCP
 // connection's two ends read back the bound set on each, and zero leaves
 // the kernel's own; a connection that isn't a socket sets and reads
-// nothing.
+// nothing, and says it set nothing.
 func TestTCPNotSentLowatReadsBack(t *testing.T) {
 	p, q := net.Pipe()
 	defer func() { _ = p.Close(); _ = q.Close() }()
-	if err := transport.SetTCPNotSentLowat(p, 16384); err != nil {
-		t.Fatalf("a pipe: %v", err)
+	if set, err := transport.SetTCPNotSentLowat(p, 16384); set || err != nil {
+		t.Fatalf("a pipe: set %v, %v; want nothing set and no error", set, err)
 	}
 	if _, ok := transport.TCPNotSentLowat(p); ok {
 		t.Fatal("a pipe read a TCP_NOTSENT_LOWAT")
@@ -53,8 +53,8 @@ func TestTCPNotSentLowatReadsBack(t *testing.T) {
 	if !ok {
 		t.Fatal("the accepted end read no TCP_NOTSENT_LOWAT")
 	}
-	if err := transport.SetTCPNotSentLowat(acc, 0); err != nil {
-		t.Fatal(err)
+	if set, err := transport.SetTCPNotSentLowat(acc, 0); set || err != nil {
+		t.Fatalf("zero: set %v, %v; want nothing set", set, err)
 	}
 	if n, _ := transport.TCPNotSentLowat(acc); n != before {
 		t.Fatalf("zero changed TCP_NOTSENT_LOWAT from %d to %d", before, n)
@@ -64,8 +64,8 @@ func TestTCPNotSentLowatReadsBack(t *testing.T) {
 		conn net.Conn
 		n    int
 	}{{"dialled", dialled, 16384}, {"accepted", acc, 131072}} {
-		if err := transport.SetTCPNotSentLowat(c.conn, c.n); err != nil {
-			t.Fatalf("%s: %v", c.name, err)
+		if set, err := transport.SetTCPNotSentLowat(c.conn, c.n); !set || err != nil {
+			t.Fatalf("%s: set %v, %v", c.name, set, err)
 		}
 		if n, ok := transport.TCPNotSentLowat(c.conn); !ok || n != c.n {
 			t.Errorf("%s end reads TCP_NOTSENT_LOWAT %d (%v), want %d", c.name, n, ok, c.n)

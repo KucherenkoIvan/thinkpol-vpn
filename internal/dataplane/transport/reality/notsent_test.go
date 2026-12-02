@@ -206,10 +206,10 @@ func (l *logBuffer) String() string {
 // anyway, dialled and accepted, with the kernel's own bound, and its first
 // view reports the refusal, once; a later refusal ends its auto and keeps
 // the bound it has. A fixed bound refused fails the dial, and an accepted
-// connection is closed, and logged.
-func TestARefusedUnsentBound(t *testing.T) {
+// connection is closed, and logged without its address.
+func TestAnAutoLinkOutlivesARefusedBoundAndAFixedOneDoesnt(t *testing.T) {
 	refused := errors.New("protocol not available")
-	refuseAll := func(net.Conn, int) error { return refused }
+	refuseAll := func(net.Conn, int) (bool, error) { return false, refused }
 	k := newKeys(t)
 	fast := transport.PathView{SendRate: 12_500_000, MinRTT: 100 * time.Millisecond}
 
@@ -237,9 +237,9 @@ func TestARefusedUnsentBound(t *testing.T) {
 
 	var calls atomic.Int64
 	later := newTransport(Options{NotSentAuto: true})
-	later.setNotSent = func(c net.Conn, n int) error {
+	later.setNotSent = func(c net.Conn, n int) (bool, error) {
 		if calls.Add(1) > 1 {
-			return refused
+			return false, refused
 		}
 		return transport.SetTCPNotSentLowat(c, n)
 	}
@@ -259,11 +259,11 @@ func TestARefusedUnsentBound(t *testing.T) {
 
 	var logs logBuffer
 	fixed := newTransport(Options{NotSentLowat: 65536, Log: slog.New(slog.NewTextHandler(&logs, nil))})
-	fixed.setNotSent = func(c net.Conn, n int) error {
+	fixed.setNotSent = func(c net.Conn, n int) (bool, error) {
 		if n == 0 {
-			return nil
+			return false, nil
 		}
-		return refused
+		return false, refused
 	}
 	fid, _ := shortIDs()
 	fl := listenFor(t, fixed, k, 0, peerLink(fid))
@@ -280,5 +280,39 @@ func TestARefusedUnsentBound(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "refused the unsent bound") || !strings.Contains(logs.String(), refused.Error()) {
 		t.Errorf("the accepted connection closed without a log saying why: %q", logs.String())
+	}
+	if strings.Contains(logs.String(), "127.0.0.1") {
+		t.Errorf("the log names the connection's address: %q", logs.String())
+	}
+}
+
+// Where nothing sets a bound (Windows, or a connection that isn't a
+// socket), a link reports 0, the kernel's own, for a fixed bound and
+// under auto alike, dialled and accepted: never a bound that isn't in
+// force.
+func TestWhereNothingSetsTheBoundALinkReportsNone(t *testing.T) {
+	k := newKeys(t)
+	fast := transport.PathView{SendRate: 12_500_000, MinRTT: 100 * time.Millisecond}
+	for _, o := range []Options{{NotSentLowat: 65536}, {NotSentAuto: true}} {
+		tr := newTransport(o)
+		tr.setNotSent = func(net.Conn, int) (bool, error) { return false, nil }
+		id, _ := shortIDs()
+		l := listenFor(t, tr, k, 0, peerLink(id))
+		dialled, err := dial(t, tr, l.Addr().String(), k, id)
+		if err != nil {
+			t.Fatalf("%+v: the dial failed: %v", o, err)
+		}
+		accepted, _ := accept(t, l)
+		for _, c := range []struct {
+			name string
+			link transport.Link
+		}{{"dialled", dialled}, {"accepted", accepted}} {
+			po := c.link.(transport.PathObserver)
+			for range 2 {
+				if n, err := po.ObservePath(fast); n != 0 || err != nil {
+					t.Errorf("%+v, %s: view = %d, %v; want 0 and no error", o, c.name, n, err)
+				}
+			}
+		}
 	}
 }

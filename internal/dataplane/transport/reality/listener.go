@@ -415,11 +415,11 @@ func (ls listenSettings) openHello(record []byte) (*clientHello, sealedHello, bo
 // admit makes an established connection a link and waits for Accept. The
 // credential's oldest link closes (superseded) if it would keep more than
 // linksPerCredential. A connection whose fixed unsent bound can't be set
-// is closed, and logged.
+// is closed, and logged without its address: logs may leave the device.
 func (l *listener) admit(tlsConn, tcp net.Conn, id shortID, peer transport.Identity) {
 	bound, err := l.t.boundUnsent(tcp)
 	if err != nil {
-		l.t.log.Warn("reality: closing an accepted connection: its socket refused the unsent bound (notsent_lowat)", "remote", tcp.RemoteAddr().String(), "err", err)
+		l.t.log.Warn("reality: closing an accepted connection: its socket refused the unsent bound (notsent_lowat)", "err", err)
 		_ = tlsConn.Close()
 		return
 	}

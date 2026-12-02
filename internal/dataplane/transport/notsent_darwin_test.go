@@ -62,7 +62,7 @@ func buffered(t *testing.T, bound int) (most, mean int) {
 		t.Fatal("accept failed")
 	}
 	defer func() { _ = r.Close() }()
-	if err := transport.SetTCPNotSentLowat(w, bound); err != nil {
+	if _, err := transport.SetTCPNotSentLowat(w, bound); err != nil {
 		t.Fatal(err)
 	}
 	go func() {

@@ -39,13 +39,13 @@ func NotSentFor(cur int, v transport.PathView) int {
 }
 
 // unsentBound is a link's unsent bound: the bytes set on its socket (0:
-// the kernel's own), whether the path layer's view re-sets it, and a
-// refusal its first ObservePath reports.
+// the kernel's own, also where nothing can set one), whether the path
+// layer's view re-sets it, and a refusal its first ObservePath reports.
 type unsentBound struct {
 	n       int
 	auto    bool
 	refused error
-	set     func(net.Conn, int) error // Transport.setNotSent
+	set     func(net.Conn, int) (bool, error) // Transport.setNotSent
 }
 
 // boundUnsent sets a new link's unsent bound on its socket:
@@ -53,13 +53,17 @@ type unsentBound struct {
 // the path layer's view of the link arrives (ObservePath). A fixed bound
 // the socket refuses is an error: the link isn't made. Under auto the link
 // keeps the kernel's own bound instead, and reports the refusal later.
+// Where nothing sets a bound (no such option, or no socket), the link
+// keeps the kernel's own and reports 0.
 func (t *Transport) boundUnsent(tcp net.Conn) (unsentBound, error) {
 	n := t.notSent
 	if t.notSentAuto {
 		n = NotSentAutoMin
 	}
-	err := t.setNotSent(tcp, n)
+	set, err := t.setNotSent(tcp, n)
 	switch {
+	case err == nil && !set:
+		return unsentBound{}, nil
 	case err == nil:
 		return unsentBound{n: n, auto: t.notSentAuto, set: t.setNotSent}, nil
 	case t.notSentAuto:
@@ -86,7 +90,7 @@ func (l *link) ObservePath(v transport.PathView) (int, error) {
 	if next == b.n {
 		return b.n, nil
 	}
-	if err := b.set(l.tcp, next); err != nil {
+	if _, err := b.set(l.tcp, next); err != nil {
 		if l.isClosed() {
 			return b.n, nil
 		}
