@@ -616,6 +616,7 @@ func TestNoPacketIsLostAcrossATry(t *testing.T) {
 					_, there := f.links(other, dialer)
 					return rc == c.want && here == 1 && there == 1
 				})
+				time.Sleep(300 * time.Millisecond) // traffic after the try too
 				ab.stopSending(time.Second)
 				ba.stopSending(time.Second)
 				for _, fl := range []*seqFlow{ab, ba} {
