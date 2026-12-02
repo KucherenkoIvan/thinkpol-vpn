@@ -4310,7 +4310,13 @@ type Link struct {
 	// over the latest window judged (a fresh connection's: the mean of the
 	// windows it was judged on); unset before one, and on transports with
 	// no counters to read (udp, or an OS that gives none): null.
-	ResentShare   *wrapperspb.DoubleValue `protobuf:"bytes,15,opt,name=resent_share,json=resentShare,proto3" json:"resent_share,omitempty"`
+	ResentShare *wrapperspb.DoubleValue `protobuf:"bytes,15,opt,name=resent_share,json=resentShare,proto3" json:"resent_share,omitempty"`
+	// The most bytes its outer connection may hold not yet sent
+	// (TCP_NOTSENT_LOWAT), as its transport last set it: under
+	// notsent_lowat "auto" it follows the link's measured rate and round
+	// trip. 0: the kernel's own bound, or a transport without one (udp). A
+	// socket that refused the bound counts in path.unsent_bound_refused.
+	UnsentBound   uint64 `protobuf:"varint,16,opt,name=unsent_bound,json=unsentBound,proto3" json:"unsent_bound,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4448,6 +4454,13 @@ func (x *Link) GetResentShare() *wrapperspb.DoubleValue {
 		return x.ResentShare
 	}
 	return nil
+}
+
+func (x *Link) GetUnsentBound() uint64 {
+	if x != nil {
+		return x.UnsentBound
+	}
+	return 0
 }
 
 // One WireGuard device's egress from the router; its counts are packets.
@@ -5141,7 +5154,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\rredials_tried\x18\b \x01(\x04R\fredialsTried\x12#\n" +
 	"\rredials_moved\x18\t \x01(\x04R\fredialsMoved\x12!\n" +
 	"\fredials_kept\x18\n" +
-	" \x01(\x04R\vredialsKept\"\x8f\x04\n" +
+	" \x01(\x04R\vredialsKept\"\xb2\x04\n" +
 	"\x04Link\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x16\n" +
 	"\x06dialed\x18\x02 \x01(\bR\x06dialed\x12\x1a\n" +
@@ -5161,7 +5174,8 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"queue_full\x18\f \x01(\x04R\tqueueFull\x121\n" +
 	"\x15wg_control_queue_full\x18\r \x01(\x04R\x12wgControlQueueFull\x12#\n" +
 	"\rqueue_expired\x18\x0e \x01(\x04R\fqueueExpired\x12?\n" +
-	"\fresent_share\x18\x0f \x01(\v2\x1c.google.protobuf.DoubleValueR\vresentShare\"\xd5\x01\n" +
+	"\fresent_share\x18\x0f \x01(\v2\x1c.google.protobuf.DoubleValueR\vresentShare\x12!\n" +
+	"\funsent_bound\x18\x10 \x01(\x04R\vunsentBound\"\xd5\x01\n" +
 	"\x06Egress\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03mtu\x18\x02 \x01(\rR\x03mtu\x12\x16\n" +

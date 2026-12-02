@@ -271,20 +271,33 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 	}
 }
 
-// A link's own drops, by lane, reach its Link: the node's totals alone
-// don't say which link a congested path is.
+// A link's own drops, by lane, and its unsent bound reach its Link: the
+// node's totals alone don't say which link a congested path is. A refused
+// bound is a node counter, shown as refused, not dropped.
 func TestLinkDropsReachTheStatus(t *testing.T) {
 	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Links: []path.LinkStatus{
-			{Transport: "reality", QueueFull: 3, WGControlQueueFull: 5, QueueExpired: 7},
+			{Transport: "reality", QueueFull: 3, WGControlQueueFull: 5, QueueExpired: 7, UnsentBound: 312500},
 		}}},
+		Path: path.Counters{UnsentBoundRefused: 2},
 	}}
-	ls := statusProto(st, "").GetDataPlane().GetNeighbors()[0].GetLinks()
+	dp := statusProto(st, "").GetDataPlane()
+	ls := dp.GetNeighbors()[0].GetLinks()
 	if len(ls) != 1 {
 		t.Fatalf("links %v, want 1", ls)
 	}
-	if l := ls[0]; l.GetQueueFull() != 3 || l.GetWgControlQueueFull() != 5 || l.GetQueueExpired() != 7 {
-		t.Errorf("queue_full %d, wg_control_queue_full %d, queue_expired %d; want 3, 5, 7", l.GetQueueFull(), l.GetWgControlQueueFull(), l.GetQueueExpired())
+	if l := ls[0]; l.GetQueueFull() != 3 || l.GetWgControlQueueFull() != 5 || l.GetQueueExpired() != 7 || l.GetUnsentBound() != 312500 {
+		t.Errorf("queue_full %d, wg_control_queue_full %d, queue_expired %d, unsent_bound %d; want 3, 5, 7, 312500", l.GetQueueFull(), l.GetWgControlQueueFull(), l.GetQueueExpired(), l.GetUnsentBound())
+	}
+	if n := dp.GetCounters()["path.unsent_bound_refused"]; n != 2 {
+		t.Errorf("path.unsent_bound_refused %d, want 2", n)
+	}
+	var text bytes.Buffer
+	if err := WriteStatus(&text, statusProto(st, ""), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.String(), "refused:") || !strings.Contains(text.String(), "path.unsent_bound_refused 2") || strings.Contains(text.String(), "dropped:") {
+		t.Errorf("a refused bound not shown as refused, or shown as dropped:\n%s", text.String())
 	}
 }
 

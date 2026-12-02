@@ -199,6 +199,7 @@ func (nb *neighbor) status(now int64) []LinkStatus {
 		if ppm := l.resentPPM.Load(); ppm != unmeasured {
 			s.ResentShare, s.ResentMeasured = float64(ppm)/1e6, true
 		}
+		s.UnsentBound = int(l.unsent.Load())
 		out = append(out, s)
 	}
 	return out
@@ -258,6 +259,12 @@ type link struct {
 	// in: a hand-over keeps the link it leaves until that stops (settle).
 	dataIn atomic.Int64
 
+	// pace is the link's rate and round trip for its transport
+	// (pace.go); unsent the unsent bound the transport last returned for
+	// it, for the status.
+	pace   pace
+	unsent atomic.Int64
+
 	// For logs: the socket's local port, and the far end's address as
 	// last seen (the watcher's alone) with its tag (remoteTag).
 	localPort        int
@@ -292,6 +299,7 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 		idle:  idle,
 		rand:  n.linkRand(),
 	}
+	l.pace.rate.max = true
 	l.initLiveness(now)
 	l.resentPPM.Store(unmeasured)
 	l.remote = addrString(tl.RemoteAddr())
@@ -684,6 +692,7 @@ func (l *link) written(seq uint32, w int64, expects bool, err error) {
 		}
 		return
 	}
+	l.pace.timeLocked(seq, w, expects, int64(l.node.opts.Response.Max))
 	if expects {
 		l.wroteLocked(w)
 		l.armLocked(w)

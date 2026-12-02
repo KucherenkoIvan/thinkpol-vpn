@@ -155,8 +155,9 @@ LAB_BUDGET ?= 15m
 # the censor matrix, whose held cells are the long stream's (lab/README.md,
 # "Streams"), path liveness's lab tests (lab/liveness_test.go), and the
 # loss-driven redial's uniform-loss and saturated-uplink tests
-# (lab/redial_test.go).
-LAB_LONG_TESTS := ^(TestCensorMatrix|TestIdleLinksProbeAtRandom|TestLinksUnderTraffic|TestUniformLossDoesNotChurn|TestALossyConnectionOlderThanTheShadowBoundMoves|TestASaturatedCleanUplinkDoesNotRedial)$$
+# (lab/redial_test.go), and the unsent bound's throughput guard at
+# 100 Mbit/s (lab/notsent_test.go).
+LAB_LONG_TESTS := ^(TestCensorMatrix|TestIdleLinksProbeAtRandom|TestLinksUnderTraffic|TestUniformLossDoesNotChurn|TestALossyConnectionOlderThanTheShadowBoundMoves|TestASaturatedCleanUplinkDoesNotRedial|TestNotSentLowatKeepsThroughput)$$
 # The long stream's tests running at once, under LAB_SLOTS: it shares the
 # slot cap with the default stream, which must keep enough of its slots to
 # stay within LAB_BUDGET while the long stream's labs hold theirs for minutes.

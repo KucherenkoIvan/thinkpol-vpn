@@ -745,6 +745,12 @@ message Link {
   // windows it was judged on); unset before one, and on transports with
   // no counters to read (udp, or an OS that gives none): null.
   google.protobuf.DoubleValue resent_share = 15;
+  // The most bytes its outer connection may hold not yet sent
+  // (TCP_NOTSENT_LOWAT), as its transport last set it: under
+  // notsent_lowat "auto" it follows the link's measured rate and round
+  // trip. 0: the kernel's own bound, or a transport without one (udp). A
+  // socket that refused the bound counts in path.unsent_bound_refused.
+  uint64 unsent_bound = 16;
 }
 
 // One WireGuard device's egress from the router; its counts are packets.
