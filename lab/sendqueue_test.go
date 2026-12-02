@@ -58,17 +58,19 @@ const (
 // WireGuard rekeys (every 12 s at the lab's timer scale), with its outer
 // TCP's send buffer capped at sendQueueWmem. Left to grow, that buffer's
 // unsent bytes delay handshakes past WireGuard's retry at the lab's timer
-// scale (0.5 s) under any link queue (TestSendQueueUnderSaturation); the
-// cap stands in for TCP_NOTSENT_LOWAT, a separate change, until which this
-// is a component check, not what the product runs. WireGuard's handshakes
+// scale (0.5 s) under any link queue (TestSendQueueUnderSaturation). A
+// component check, not what the product runs: the cap stood in for
+// TCP_NOTSENT_LOWAT before TP-305, whose own bound is left at the
+// kernel's (-notsent-lowat 0) here, so the cell measures what it measured
+// then (TestNotSentLowatUnderSaturation is the product's). WireGuard's handshakes
 // must complete on time (sendQueueHandshakeLate) and the pings' median
 // round trip stay under sendQueueCappedRTT: a link queue that holds
 // seconds of packets fails both (THINKPOL_LAB_TP302_POLICY=taildrop runs
 // the cell with the legacy queue).
 func TestSendQueueBelowCappedOuterBuffer(t *testing.T) {
 	t.Parallel()
-	cell := startSendQueueLab(t, sendQueueWmem)
-	c := cell(2, os.Getenv("THINKPOL_LAB_TP302_POLICY"), 30*time.Second)
+	k := newSendQueueLab(t, sendQueueWmem)
+	c := k.run(sendQueueSpec{rate: 2, rtt: sendQueueRTT, policy: os.Getenv("THINKPOL_LAB_TP302_POLICY"), lowat: "0", d: 30 * time.Second})
 	t.Logf("TP302 %s", c)
 	if c.handshakes < 2 {
 		t.Errorf("%d WireGuard handshakes completed in %v of saturation, want 2 or more (a rekey every %v)", c.handshakes, c.dur, rekeyAfter())
@@ -81,18 +83,18 @@ func TestSendQueueBelowCappedOuterBuffer(t *testing.T) {
 	}
 }
 
-// TestSendQueueUnderSaturation (TP-302) is the same upload with what the
-// product runs: the kernel's default buffers. The pings' median round
-// trip must stay under sendQueueDefaultRTT and the inner TCP's
-// retransmits under sendQueueDefaultRetrans, both of which the legacy
-// queue of 256 packets fails (THINKPOL_LAB_TP302_POLICY=taildrop).
-// Handshakes are only logged: here they wait behind the outer TCP's
-// unsent bytes, longer than WireGuard's retry at the lab's timer scale,
-// under any link queue.
+// TestSendQueueUnderSaturation (TP-302) is the same upload with the
+// kernel's default buffers and its own unsent bound (-notsent-lowat 0,
+// what the product ran before TP-305). The pings' median round trip must
+// stay under sendQueueDefaultRTT and the inner TCP's retransmits under
+// sendQueueDefaultRetrans, both of which the legacy queue of 256 packets
+// fails (THINKPOL_LAB_TP302_POLICY=taildrop). Handshakes are only logged:
+// here they wait behind the outer TCP's unsent bytes, longer than
+// WireGuard's retry at the lab's timer scale, under any link queue.
 func TestSendQueueUnderSaturation(t *testing.T) {
 	t.Parallel()
-	cell := startSendQueueLab(t, "")
-	c := cell(2, os.Getenv("THINKPOL_LAB_TP302_POLICY"), 30*time.Second)
+	k := newSendQueueLab(t, "")
+	c := k.run(sendQueueSpec{rate: 2, rtt: sendQueueRTT, policy: os.Getenv("THINKPOL_LAB_TP302_POLICY"), lowat: "0", d: 30 * time.Second})
 	t.Logf("TP302 %s", c)
 	if c.pingMedian <= 0 || c.pingMedian > sendQueueDefaultRTT {
 		t.Errorf("median overlay round trip under load %v, want at most %v", c.pingMedian, sendQueueDefaultRTT)
@@ -107,8 +109,8 @@ func TestSendQueueUnderSaturation(t *testing.T) {
 // THINKPOL_LAB_TP302_POLICIES ("taildrop" for the legacy queue of 256
 // packets, "taildrop<n>" of n, "default" for the product's; default
 // taildrop,taildrop64,default), the outer TCP's send buffer capped at
-// THINKPOL_LAB_TP302_WMEM bytes if set: the table to the log, nothing
-// judged.
+// THINKPOL_LAB_TP302_WMEM bytes if set, the outer TCP's unsent bound the
+// product's (TP-305): the table to the log, nothing judged.
 func TestSendQueueSweep(t *testing.T) {
 	if os.Getenv("THINKPOL_LAB_TP302_SWEEP") == "" {
 		t.Skip("a measurement: THINKPOL_LAB_TP302_SWEEP=1 runs it")

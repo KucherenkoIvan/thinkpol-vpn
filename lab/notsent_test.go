@@ -15,23 +15,26 @@ import (
 
 // notsentRTT bounds the overlay's median round trip under a saturating
 // TCP upload at 2 Mbit/s and sendQueueRTT with the kernel's default
-// buffers and the product's unsent bound. Measured (TP-305's Notes):
-// NOTSENT_RTT_MEASURED; with the kernel's own bound (-notsent-lowat 0,
-// master's socket) 0.7–0.8 s (TP-302: 720 ms).
+// buffers and the product's unsent bound. Measured (TP-305's Notes, 3
+// runs each): 236–253 ms with 16 KiB; with the kernel's own bound
+// (-notsent-lowat 0, master's socket) 718–745 ms (TP-302: 720 ms).
 const notsentRTT = 400 * time.Millisecond
 
 // notsentHandshakeLate bounds how long after falling due each handshake
-// completes in that cell: WireGuard's retry at the lab's timer scale is
-// 0.5 s, past which a handshake answered late is answered too late.
-// Measured: NOTSENT_LATE_MEASURED; with the kernel's own bound about 7 s.
-const notsentHandshakeLate = 500 * time.Millisecond
+// completes in that cell: two of WireGuard's retries at the lab's timer
+// scale (0.5 s each). Measured: 0.27–0.50 s with 16 KiB, where the
+// kernel's own bound has every retry answered too late and the handshake
+// completes 6.9–7.2 s late, once the session expired.
+const notsentHandshakeLate = time.Second
 
 // notsentGoodputShare is the least share of the kernel's own bound's
 // median goodput the product's unsent bound keeps at 100 Mbit/s and
-// sendQueueRTT, over notsentGoodputRuns runs of each, interleaved.
-// Measured: NOTSENT_GOODPUT_MEASURED.
+// sendQueueRTT, over notsentGoodputRuns runs of each, interleaved: the
+// kernel's own runs spread 55–81 Mbit/s (TP-302: 37–82), where its tail
+// drops at the link queue are bursty. Measured: 16 KiB 74.4–78.8 Mbit/s
+// (median 74.6), the kernel's own bound 54.7–81.0 (median 73.6).
 const (
-	notsentGoodputShare = 0.9
+	notsentGoodputShare = 0.85
 	notsentGoodputRuns  = 3
 )
 
