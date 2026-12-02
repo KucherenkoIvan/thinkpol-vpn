@@ -127,6 +127,13 @@ func ApplyNodeFile(cfg *Config, flags *flag.FlagSet) error {
 	if s.RouteScope != nil && !given("RouteScope") {
 		cfg.RouteScope = *s.RouteScope
 	}
+	applyLinkSettings(cfg, s, given)
+	return nil
+}
+
+// applyLinkSettings is ApplyNodeFile for the links' settings: the loss
+// rule, reality's connect bound and unsent bound.
+func applyLinkSettings(cfg *Config, s NodeSettings, given func(field string) bool) {
 	if s.RedialOnLoss != nil && !given("RedialOnLoss") {
 		cfg.RedialOnLoss = *s.RedialOnLoss
 	}
@@ -145,7 +152,6 @@ func ApplyNodeFile(cfg *Config, flags *flag.FlagSet) error {
 	if s.NotSentLowat != nil && !given("NotSentLowat") {
 		cfg.NotSentLowat = *s.NotSentLowat
 	}
-	return nil
 }
 
 // ReadNodeFile reads and checks NodeFile in dir: a regular file (no
