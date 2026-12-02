@@ -10,10 +10,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// SetTCPNotSentLowat sets TCP_NOTSENT_LOWAT on c to n bytes: the socket
-// takes a write only while it holds fewer than n bytes not yet sent, so
-// what waits behind a burst waits in the caller's queue rather than in
-// the kernel. Zero, or a c that isn't a socket, sets nothing (the
+// SetTCPNotSentLowat sets TCP_NOTSENT_LOWAT on c to n bytes. On Linux
+// the socket takes a write only while it holds fewer than n bytes not yet
+// sent, so what waits behind a burst waits in the caller's queue rather
+// than in the kernel. On macOS the option only delays the socket polling
+// writable: a Go write, which goes on until the socket refuses, still
+// fills the send buffer (measured on loopback, TP-305), so it holds
+// little back there. Zero, or a c that isn't a socket, sets nothing (the
 // kernel's default, which on Linux is the net.ipv4.tcp_notsent_lowat
 // sysctl, unbounded unless changed).
 func SetTCPNotSentLowat(c net.Conn, n int) error {
@@ -41,7 +44,7 @@ func SetTCPNotSentLowat(c net.Conn, n int) error {
 }
 
 // TCPNotSentLowat reads TCP_NOTSENT_LOWAT from c; false if c is no
-// socket or the read fails.
+// socket or the read fails. Only tests read it back.
 func TCPNotSentLowat(c net.Conn) (int, bool) {
 	sc, ok := c.(syscall.Conn)
 	if !ok {

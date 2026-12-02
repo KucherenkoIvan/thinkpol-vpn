@@ -60,8 +60,8 @@ type Transport struct {
 	checks      *targetChecks
 	sent        *transport.SendMeter
 	connect     time.Duration // per TCP connect attempt
-	notsent     int           // Options.NotSentLowat
-	notsentAuto bool          // Options.NotSentAuto
+	notSent     int           // Options.NotSentLowat
+	notSentAuto bool          // Options.NotSentAuto
 	// setNotSent is transport.SetTCPNotSentLowat; tests make it refuse.
 	setNotSent func(net.Conn, int) error
 	log        *slog.Logger
@@ -75,7 +75,7 @@ func New(o Options) *Transport {
 	if t.now == nil {
 		t.now = time.Now
 	}
-	t.connect, t.notsent, t.notsentAuto, t.log = o.ConnectTimeout, o.NotSentLowat, o.NotSentAuto, o.Log
+	t.connect, t.notSent, t.notSentAuto, t.log = o.ConnectTimeout, o.NotSentLowat, o.NotSentAuto, o.Log
 	t.setNotSent = transport.SetTCPNotSentLowat
 	if t.log == nil {
 		t.log = slog.New(slog.DiscardHandler)

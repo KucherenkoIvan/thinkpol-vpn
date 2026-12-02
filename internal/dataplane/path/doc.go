@@ -80,21 +80,42 @@
 // behind the outer buffer; at 5 Mbit/s goodput was about 8% lower (one
 // run per cell).
 //
-// The bound's default size is the link's own, from what this layer
-// measures of it (pace.go) and hands its transport as a
-// transport.PathView on the node's watcher tick, every half second: the
-// highest rate the writer wrote at over the last 10 s, in half-second
-// samples of the link's bytes out, and the shortest round trip in the
-// same window, from one frame at a time timed from its write to the
-// first ack that covers it, and from probes. The minimum, not liveness's
-// smoothed round trip: under load that includes the queues, the bound's
-// own among them, and a bound sized from it would grow the delay it is
-// sized from. With the minimum it can't run away: a sample includes at
-// most the bound's bytes at the rate (bound ÷ rate), so with the bound a
-// quarter of rate × minimum, the minimum settles at no more than 4/3 of
-// the path's own (a contraction: each round adds a quarter of the last),
-// and the bound at a third of rate × the path's round trip, however long
-// the queues grow (TestPaceDoesNotRunAway).
+// The bound's default size is the link's own (reality.NotSentFor), from
+// what this layer measures of it (pace.go) and hands its transport as a
+// transport.PathView on the node's watcher tick, every half second:
+//   - the rate: the highest rate the writer wrote at in the window (two
+//     half windows of 5 s), from the link's bytes out, sampled with the
+//     clock on each tick at least 250 ms after the last, except over an
+//     interval in which the transport changed its bound (the socket took
+//     a raise up at once, which isn't the rate the link carries);
+//   - the round trip: the shortest in the window, from probes (the far end
+//     replies at once) and from one frame at a time that expects an answer
+//     (liveness's rule: no replies, no keepalives), timed from its write
+//     to the first ack that covers it, if that came within the answer
+//     window's top (Options.Response.Max). A later ack is the far end
+//     having had nothing to write: on an idle link the reply to a probe
+//     waits for the far end's next probe, 8–24 s.
+//
+// A long silence turns the window's halves rather than emptying them, so
+// one late sample never discards a better one before it. The minimum, not
+// liveness's smoothed round trip: under load that includes the queues,
+// the bound's own among them, and a bound sized from it would grow the
+// delay it is sized from. With the minimum the bound's own part can't run
+// away: a sample includes at most the bound's bytes at the rate (bound ÷
+// rate), so with the bound a quarter of rate × minimum, the minimum
+// settles at no more than 4/3 of the path's own round trip (each round
+// adds a quarter of the last) and the bound at a third of rate × the
+// path's round trip; where the writer leaves the socket empty now and
+// then, a frame written into it times the path alone and the bound is a
+// quarter (TestPaceAfterIdleUnderAOneWayUpload,
+// TestPaceClimbsBackFromBelowCapacity). The drain assumption: the
+// minimum is the path's own round trip only if some sample in the last
+// 5–10 s came while the bottleneck's queue was short. A standing queue
+// that never drains is part of the path's round trip as far as this
+// layer can see, and the bound follows it, at a third of the rate times
+// the path with its queue, never by its own bytes
+// (TestPaceUnderAGrowingQueue); a frame waiting past the answer window
+// doesn't count, so past it only probes measure the path.
 //
 // [Options.LegacyQueue] is the lab's baseline only: one tail-drop queue
 // for every packet frame, no WireGuard control lane, no CoDel, as before

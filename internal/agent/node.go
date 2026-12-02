@@ -898,7 +898,7 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	defer n.report.set(func(p *report) { p.workers, p.dnsUpstreamsRefused = nil, 0 })
 	s := &serverSpaces{
 		sup: sup, reg: reg, trust: n.state.Trust,
-		iface: n.cfg.Interface, linkMTU: n.cfg.LinkMTU, lossRedial: n.cfg.LossRedial(), connectTimeout: n.cfg.ConnectTimeout, notsentLowat: n.cfg.NotSentLowat,
+		iface: n.cfg.Interface, linkMTU: n.cfg.LinkMTU, lossRedial: n.cfg.LossRedial(), connectTimeout: n.cfg.ConnectTimeout, notSentLowat: n.cfg.NotSentLowat,
 		dns: n.cfg.DNS, dnsUpstreams: n.dnsUpstreams, egressAllowed: allowed,
 		retryAfter: RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
 		stateDir: n.cfg.StateDir, log: n.logs.Logger,
@@ -938,11 +938,11 @@ type serverSpaces struct {
 	trust   netmap.Trust
 	iface   string
 	linkMTU int
-	// lossRedial, connectTimeout and notsentLowat are the links'
+	// lossRedial, connectTimeout and notSentLowat are the links'
 	// (WorkerConfig).
 	lossRedial     path.LossRedial
 	connectTimeout time.Duration
-	notsentLowat   NotSentLowat
+	notSentLowat   NotSentLowat
 	retryAfter     time.Duration
 	// after is the retry's timer (nil: time.After); tests move a fake
 	// clock with it.
@@ -998,7 +998,7 @@ func (s *serverSpaces) apply() error {
 	// The worker config's upstream order comes from this snapshot, taken
 	// before SetSpaces finds the uplink again.
 	e := s.sup.Egress()
-	notsent, auto := s.notsentLowat.Bound()
+	notsent, auto := s.notSentLowat.Bound()
 	config, err := WorkerConfig{
 		Keys: s.follow.keys, Trust: s.trust, Map: s.follow.cur.Bytes(), Interface: s.iface, LinkMTU: s.linkMTU,
 		LossRedial: s.lossRedial, ConnectTimeout: s.connectTimeout, NotSentLowat: notsent, NotSentAuto: auto, DNS: s.dns, DNSUpstreams: s.workerUpstreams(e),

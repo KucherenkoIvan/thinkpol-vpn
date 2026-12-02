@@ -221,7 +221,7 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	sup := &fakeSupervisor{}
 	redial := path.LossRedial{Off: true, Threshold: 0.025, MinWait: 5 * time.Minute, MaxPerHour: 2}
 	runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
-		ss.lossRedial, ss.connectTimeout, ss.notsentLowat = redial, 3*time.Second, NotSentLowatAuto
+		ss.lossRedial, ss.connectTimeout, ss.notSentLowat = redial, 3*time.Second, NotSentLowatAuto
 	})
 	eventually(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
 	sp, _, _ := sup.last()

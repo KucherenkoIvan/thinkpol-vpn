@@ -24,12 +24,15 @@
 // datagram link whose peer went away simply stops delivering, and the path
 // layer above notices and redials.
 //
-// A link may take what the path layer measured of it: a [PathObserver]
+// A link may take what the path layer estimated of it: a [PathObserver]
 // gets a [PathView] (the highest rate path wrote at, and the minimum round
-// trip it saw, over the last few seconds) about twice a second, and makes
-// of it what its own mechanism needs; `reality` sizes its unsent bound
-// from it ([NotSentFor]). The view is path's numbers, read-only, and
-// carries nothing the transport could act back on.
+// trip it saw, windowed over the last few seconds) pushed about twice a
+// second, and makes of it what its own mechanism needs; `reality` sizes
+// its unsent bound from it (reality.NotSentFor). The view is path's
+// numbers, read-only; what comes back is the bound in force, which path
+// reports in the link's status and keeps out of its rate, and a refused
+// one, which path counts and logs. The OS-specific part is the one socket
+// option ([SetTCPNotSentLowat]).
 //
 // # Dialing and listening
 //

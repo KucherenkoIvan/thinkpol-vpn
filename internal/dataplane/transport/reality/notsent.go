@@ -54,15 +54,15 @@ type unsentBound struct {
 // the socket refuses is an error: the link isn't made. Under auto the link
 // keeps the kernel's own bound instead, and reports the refusal later.
 func (t *Transport) boundUnsent(tcp net.Conn) (unsentBound, error) {
-	n := t.notsent
-	if t.notsentAuto {
+	n := t.notSent
+	if t.notSentAuto {
 		n = NotSentAutoMin
 	}
 	err := t.setNotSent(tcp, n)
 	switch {
 	case err == nil:
-		return unsentBound{n: n, auto: t.notsentAuto, set: t.setNotSent}, nil
-	case t.notsentAuto:
+		return unsentBound{n: n, auto: t.notSentAuto, set: t.setNotSent}, nil
+	case t.notSentAuto:
 		return unsentBound{refused: err, set: t.setNotSent}, nil
 	default:
 		return unsentBound{}, err
@@ -99,4 +99,4 @@ func (l *link) ObservePath(v transport.PathView) (int, error) {
 
 // NotSent is the unsent bound the transport gives its links
 // (Options.NotSentLowat, Options.NotSentAuto).
-func (t *Transport) NotSent() (bytes int, auto bool) { return t.notsent, t.notsentAuto }
+func (t *Transport) NotSent() (bytes int, auto bool) { return t.notSent, t.notSentAuto }

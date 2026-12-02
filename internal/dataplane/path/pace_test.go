@@ -228,7 +228,7 @@ func TestTheWatcherHandsEveryLinkItsView(t *testing.T) {
 			c.v.mu.Lock()
 			n := len(c.v.views)
 			c.v.mu.Unlock()
-			if n < 5 {
+			if n < 9 {
 				t.Errorf("%s end: %d views in a second of 100 ms ticks, want about 10", c.name, n)
 			}
 		}
