@@ -111,3 +111,4 @@ More runs at 100 Mbit/s and 100 ms, interleaved, 20 s each (86d800c5: 16 KiB aga
 - 2026-12-02 out of scope, seen: internal/dataplane/transport/memory TestLatencyDelaysPacketsAndTheClose failed once in a full Mac run of the transport packages ("use of closed network connection" for the second packet), passed 20 times alone and twice as a package; the package is untouched here
 - 2026-12-02 not verified: real WireGuard timers (the lab runs them ÷10); a Mac under load (the option is set and read back on macOS loopback only); Windows (nothing set); a pure one-way upload's suspect probe (the RR65 narrowing is inferred from the bound); the link-queue overflow behind the 100 Mbit/s cost (inferred from queue_full, cwnd not traced)
 - 2026-12-02 in-progress → review
+- 2026-12-02 review → in-progress — owner: agent-tp305, branch: tp-305-notsent-lowat; owner decision: the bound becomes adaptive, from thinkpol's own signals
