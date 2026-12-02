@@ -258,11 +258,16 @@
 // rather than behind the kernel's own buffer. A connection whose bound
 // can't be set fails the dial, or is closed instead of becoming a link.
 // The bound adds at most its size at the path's rate to a packet's wait
-// and doesn't limit the bytes in flight, but no longer lets the kernel
-// take up a burst as large as those: on a path holding far more in
-// flight than the link's queue the default costs goodput (about a tenth
-// at 100 Mbit/s and 100 ms in the lab). The numbers that chose it are
-// TP-305's.
+// and doesn't limit the bytes in flight. By default (transport.NotSentAuto,
+// notsent_lowat "auto") each link's bound is its own: 16 KiB from the
+// start, then a quarter of its bandwidth-delay product from the path
+// layer's view of it (link.ObservePath, transport.NotSentFor), 16 KiB to
+// 4 MiB, set again when it moves by a step. So it adds at most about a
+// quarter of the round trip to a packet's wait at any rate, where one
+// fixed size either held too much at 2 Mbit/s or cost goodput at
+// 100 Mbit/s and 100 ms. The socket call is the only OS-specific part:
+// the estimate is the path layer's, from its own frames. The numbers
+// that chose it are TP-305's.
 //
 // A link is a transport.ResendReader: it reads its TCP connection's send
 // counters (transport.TCPResends: TCP_INFO on Linux, TCP_CONNECTION_INFO

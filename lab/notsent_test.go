@@ -16,15 +16,17 @@ import (
 // notsentRTT bounds the overlay's median round trip under a saturating
 // TCP upload at 2 Mbit/s and sendQueueRTT with the kernel's default
 // buffers and the product's unsent bound. Measured (TP-305's Notes, 3
-// runs each): 236–253 ms with 16 KiB; with the kernel's own bound
-// (-notsent-lowat 0, master's socket) 718–745 ms (TP-302: 720 ms).
+// runs each): 243–267 ms with auto (which stays at its 16 KiB floor
+// there), 236–253 ms with a fixed 16 KiB; with the kernel's own bound
+// (-notsent-lowat 0, master's socket) 718–764 ms (TP-302: 720 ms).
 const notsentRTT = 400 * time.Millisecond
 
 // notsentHandshakeLate bounds how long after falling due each handshake
 // completes in that cell: two of WireGuard's retries at the lab's timer
-// scale (0.5 s each). Measured: 0.27–0.50 s with 16 KiB, where the
-// kernel's own bound has every retry answered too late and the handshake
-// completes 6.9–7.2 s late, once the session expired.
+// scale (0.5 s each). Measured: 0.27–0.28 s with auto, 0.27–0.50 s with a
+// fixed 16 KiB, where the kernel's own bound has every retry answered too
+// late and the handshake completes 6.8–7.2 s late, once the session
+// expired.
 const notsentHandshakeLate = time.Second
 
 // notsentGoodputShare is the least share of the kernel's own bound's
@@ -67,8 +69,8 @@ func TestNotSentLowatUnderSaturation(t *testing.T) {
 // sendQueueRTT, the product's unsent bound keeps at least
 // notsentGoodputShare of the goodput the kernel's own bound (-notsent-lowat
 // 0, master's socket) gets, each the median of notsentGoodputRuns uploads,
-// the two interleaved. A fixed 16 KiB fails it about one lab in two
-// (TP-305's Notes: median 71.9 against 79.9 Mbit/s over 8 runs).
+// the two interleaved. A fixed 16 KiB lost about a tenth of the median
+// there (TP-305's Notes: 71.9 against 79.9 Mbit/s over 8 runs each).
 // THINKPOL_LAB_TP305_LOWAT, if set, is the bound measured instead of the
 // product's; THINKPOL_LAB_TP305_BOUNDED_WMEM caps the bounded uploads'
 // send buffer at that many bytes, which, unlike the unsent bound, caps

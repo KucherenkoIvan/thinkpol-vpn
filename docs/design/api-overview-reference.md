@@ -115,7 +115,7 @@ Runs the node from its state directory: a device's data plane, or a server's sup
 | `-redial-min-wait` | `THINKPOL_REDIAL_MIN_WAIT` | `2m` | the wait after a loss-driven redial, 10s to 1h; doubled per try in a row whose fresh connection was no better, an hour after three |
 | `-redial-max-per-hour` | `THINKPOL_REDIAL_MAX_PER_HOUR` | `4` | the most loss-driven redials a link starts in any hour; 1–60 |
 | `-connect-timeout` | `THINKPOL_CONNECT_TIMEOUT` | `2s` | how long one TCP connect of a `reality` dial may take before a fresh socket tries again, within the dial's 6s; 500ms to under 6s |
-| `-notsent-lowat` | `THINKPOL_NOTSENT_LOWAT` | `16384` | the most bytes a `reality` link's TCP connection holds not yet sent (TCP_NOTSENT_LOWAT), so packets queued behind a burst wait in the link's queue rather than the kernel's; 4096 to 4194304, or 0 for the kernel's default |
+| `-notsent-lowat` | `THINKPOL_NOTSENT_LOWAT` | `auto` | the most bytes a `reality` link's TCP connection holds not yet sent (TCP_NOTSENT_LOWAT), so packets queued behind a burst wait in the link's queue rather than the kernel's: auto (a quarter of each link's measured bandwidth-delay product, 16 KiB to 4 MiB), 4096 to 4194304 bytes, or 0 for the kernel's default |
 
 Synopsis: `thinkpol up [-state dir] [-map file] [-mode device|server] [flags]`. `-h` prints every flag with its variable. The `-api-socket` line, for example:
 
