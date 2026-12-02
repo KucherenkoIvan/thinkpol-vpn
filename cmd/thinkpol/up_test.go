@@ -140,7 +140,8 @@ func TestUpAppliesThePlatformDefaults(t *testing.T) {
 	}
 	agent.ApplyOSDefaults(&cfg)
 	want := agent.Config{StateDir: agent.DefaultStateDir, Mode: agent.ModeDevice, Isolation: "namespaces", LogLevel: "info", MapPoll: 5 * time.Second,
-		Connect: true, APISocket: agent.DefaultAPISocket(), APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true, RouteScope: routetable.RouteScopeAll}
+		Connect: true, APISocket: agent.DefaultAPISocket(), APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true, RouteScope: routetable.RouteScopeAll,
+		RedialOnLoss: true, RedialLossThreshold: 4, RedialMinWait: 2 * time.Minute, RedialMaxPerHour: 4, ConnectTimeout: 2 * time.Second}
 	if cfg != want {
 		t.Fatalf("defaults %+v", cfg)
 	}

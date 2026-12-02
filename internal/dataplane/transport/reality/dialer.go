@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"time"
 
 	utls "github.com/refraction-networking/utls"
 
@@ -27,8 +28,7 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 	if err != nil {
 		return nil, err
 	}
-	d := net.Dialer{Control: t.control}
-	tcp, err := d.DialContext(ctx, "tcp", dt.addr.String())
+	tcp, err := t.dialTCP(ctx, dt.addr.String())
 	if err != nil {
 		return nil, fmt.Errorf("reality: %w", err)
 	}
@@ -38,6 +38,40 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 		return nil, err
 	}
 	return newLink(tlsConn, tcp, cfg.Shaping, t.sent, nil), nil
+}
+
+// DefaultConnectTimeout bounds one TCP connect (Options.ConnectTimeout).
+// The kernel retries an unanswered SYN on the same 5-tuple (after 1 s,
+// then 2 s more), and on a path that blackholes some 5-tuples the retry
+// shares the first one's fate, while a fresh socket, from a new source
+// port, is a fresh draw: 2 s leaves a SYN lost once its retry plus a
+// round trip of up to a second.
+const DefaultConnectTimeout = 2 * time.Second
+
+// dialTCP connects to addr, each attempt on a fresh socket bounded by
+// the transport's connect timeout.
+func (t *Transport) dialTCP(ctx context.Context, addr string) (net.Conn, error) {
+	d := net.Dialer{Control: t.control}
+	return connect(ctx, d.DialContext, addr, t.connect)
+}
+
+// ConnectTimeout is the bound on each TCP connect of a dial
+// (Options.ConnectTimeout).
+func (t *Transport) ConnectTimeout() time.Duration { return t.connect }
+
+// connect dials addr over TCP with dial, each attempt on a fresh socket
+// given at most attempt, until one connects, one fails for another
+// reason than its time running out, or ctx ends.
+func connect(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), addr string, attempt time.Duration) (net.Conn, error) {
+	for {
+		actx, cancel := context.WithTimeout(ctx, attempt)
+		c, err := dial(actx, "tcp", addr)
+		timedOut := actx.Err() != nil
+		cancel()
+		if err == nil || ctx.Err() != nil || !timedOut {
+			return c, err
+		}
+	}
 }
 
 // handshake runs the client side: a Chrome ClientHello with the short id

@@ -37,9 +37,8 @@ type WorkerHost struct {
 	NewConfigurator func(o netcfg.Owner) (netcfg.Configurator, error)
 	// NewTUN creates the overlay's TUN.
 	NewTUN func(name string, mtu int) (wgtun.Device, error)
-	// Transports builds the node's transport registry; markSockets marks
-	// its sockets past the route table (routetable.SocketControl).
-	Transports func(markSockets bool) (*transport.Registry, error)
+	// Transports builds the node's transport registry.
+	Transports func(TransportOptions) (*transport.Registry, error)
 	// BlobNet is the blob services' network; zero is the node's own
 	// sockets.
 	BlobNet blobs.Net

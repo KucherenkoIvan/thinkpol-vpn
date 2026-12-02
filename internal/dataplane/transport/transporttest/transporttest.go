@@ -62,6 +62,10 @@ type Harness struct {
 	// Transport, if set, is the adapter: the suite checks its
 	// CheckEndpoint, CheckInbound and Overhead too.
 	Transport transport.Transport
+	// KeepsTwo says the listener keeps a credential's two newest links
+	// (stream transports): a redial must not supersede the link before
+	// it. A transport whose links are ResendReaders must keep two.
+	KeepsTwo bool
 }
 
 // Endpoint is where and how dialers reach a listener the harness started.
@@ -405,6 +409,18 @@ func (l *link) expectClosed(reason error) {
 	}
 }
 
+// closedWithin reports whether the link closed within d, leaving its
+// error for expectClosed.
+func (l *link) closedWithin(d time.Duration) bool {
+	select {
+	case err := <-l.err:
+		l.err <- err
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
 func randomPacket(size int) []byte {
 	p := make([]byte, size)
 	_, _ = rand.Read(p)
@@ -732,6 +748,9 @@ func testRedial(t *testing.T, h Harness) {
 	e := newEnv(t, h, pl)
 	_, oldServer := e.connect(pl)
 	client := e.dial(pl)
+	if _, ok := client.Link.(transport.ResendReader); ok && !h.KeepsTwo {
+		t.Fatal("the links are ResendReaders, but the listener doesn't keep a credential's two newest (KeepsTwo): a loss-driven redial would supersede the link it replaces")
+	}
 	client.write([]byte("redialed"))
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -747,7 +766,9 @@ func testRedial(t *testing.T, h Harness) {
 		accepted <- acceptResult{l, id, err}
 	}()
 	// Either the old link carries on, following the dialer, or a new one
-	// replaces it.
+	// is accepted: the old one then closes superseded, or stays open
+	// beside it (a credential keeps two links, so a dialer can move make
+	// before break) until a third dial supersedes it.
 	var server *link
 	select {
 	case p := <-oldServer.packets:
@@ -765,7 +786,23 @@ func testRedial(t *testing.T, h Harness) {
 		}
 		server = watch(t, r.l)
 		server.expect([]byte("redialed"))
+		if oldServer.closedWithin(quiet) {
+			if h.KeepsTwo {
+				t.Fatal("the redial superseded the link before it; the listener keeps a credential's two newest")
+			}
+			oldServer.expectClosed(transport.ErrSuperseded)
+			break
+		}
+		third := e.dial(pl)
+		third.write([]byte("third"))
+		thirdServer, id := e.accept()
+		if id != pl.Peer {
+			t.Fatalf("accepted identity %s, want %s", id, pl.Peer)
+		}
+		thirdServer.expect([]byte("third"))
 		oldServer.expectClosed(transport.ErrSuperseded)
+		client.write([]byte("still open"))
+		server.expect([]byte("still open"))
 	case <-time.After(wait):
 		t.Fatal("the redialed link delivered nothing")
 	}

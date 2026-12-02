@@ -19,6 +19,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
@@ -209,6 +210,34 @@ func TestTheWorkerConfigCarriesTheUpstreamsTheEgressDidNotRefuse(t *testing.T) {
 	}
 	if !slices.Equal(c.DNSUpstreams, []netip.AddrPort{public}) {
 		t.Fatalf("the worker config's upstreams: %v", c.DNSUpstreams)
+	}
+}
+
+// The worker's config carries the node's loss rule and connect timeout,
+// and the worker's data plane and engine take the loss rule from it.
+func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
+	s := newTestSpace(t)
+	sup := &fakeSupervisor{}
+	redial := path.LossRedial{Off: true, Threshold: 0.025, MinWait: 5 * time.Minute, MaxPerHour: 2}
+	runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
+		ss.lossRedial, ss.connectTimeout = redial, 3*time.Second
+	})
+	eventually(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
+	sp, _, _ := sup.last()
+	c, err := DecodeWorkerConfig(sp[0].Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LossRedial != redial || c.ConnectTimeout != 3*time.Second {
+		t.Fatalf("the worker config's loss rule %+v, connect timeout %v", c.LossRedial, c.ConnectTimeout)
+	}
+	dp := workerDataPlane(DataPlane{}, c, slog.New(slog.DiscardHandler), worker.NewSeeds())
+	if dp.LossRedial != redial {
+		t.Fatalf("the worker's data plane's loss rule %+v", dp.LossRedial)
+	}
+	r := &runner{dp: dp, follow: mapFollower{cur: s.verified(t, 1)}}
+	if got := r.engineConfig(startPorts{}, nil).Path.LossRedial; got != redial {
+		t.Fatalf("the engine's loss rule %+v", got)
 	}
 }
 

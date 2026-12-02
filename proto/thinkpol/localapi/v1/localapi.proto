@@ -14,6 +14,7 @@ package thinkpol.localapi.v1;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
+import "google/protobuf/wrappers.proto";
 
 service LocalService {
   // GetStatus reports the node's state.
@@ -706,6 +707,14 @@ message Neighbor {
   // clock; unset while down. Compare it with other instants rather than
   // subtracting up_for from a later clock reading.
   google.protobuf.Timestamp up_since = 7;
+  // Loss-driven redials of a dialed node (path's doc, "Loss"): fresh
+  // connections tried because the link's outer connection kept losing
+  // packets, how many carried on (moved: judged cleaner, or not judged
+  // within the trial), and how many were no cleaner or never came up, so
+  // the old connection carried on (kept).
+  uint64 redials_tried = 8;
+  uint64 redials_moved = 9;
+  uint64 redials_kept = 10;
 }
 
 message Link {
@@ -731,6 +740,11 @@ message Link {
   uint64 queue_full = 12;
   uint64 wg_control_queue_full = 13;
   uint64 queue_expired = 14;
+  // The share of the bytes its outer connection sent that were resent,
+  // over the latest window judged (a fresh connection's: the mean of the
+  // windows it was judged on); unset before one, and on transports with
+  // no counters to read (udp, or an OS that gives none): null.
+  google.protobuf.DoubleValue resent_share = 15;
 }
 
 // One WireGuard device's egress from the router; its counts are packets.

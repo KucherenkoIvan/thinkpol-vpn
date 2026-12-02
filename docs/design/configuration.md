@@ -21,6 +21,7 @@ The signed map, as designed. Each node opens only its own section (S1). Nothing 
 Operator settings, in one file (owner, 2026-11-07):
 
 - the mode, a server's isolation, the interface, the link MTU, the DNS upstream;
+- how links redial: the loss rule and the connect timeout (TP-303);
 - the capability ceiling of TP-183 (after the MVP);
 - the kill switch's defaults.
 
@@ -41,6 +42,11 @@ The file is root-owned, 0600, in the 0700 state directory; `up` refuses (exit 78
 | `allow_lan` | true or false: whether the kill switch lets the LAN out, until a member sets it | `-allow-lan` | false |
 | `fail_closed_after_crash` | true or false: the crash posture (under the "everything" and "all but domestic" presets the kill switch's rules are in place while the connection is meant up, the toggle off, so a crash leaves them); false opts out | `-fail-closed-after-crash` | true |
 | `routes` | `"all"` or `"overlay"`: what a device's route table takes into the tunnel. `"all"` is everything but what the rules send direct; `"overlay"` the other nodes' overlay addresses alone, beside another VPN that keeps the rest ([routing](routing.md#overlay-only-routes); TP-296): the rules, chains and rule preset don't apply, the OS gets the node's resolver for the space's names alone (`dns_not_protected` isn't raised), names outside the space resolve direct, the kill switch can't be on, and there is no IPv6 leak guard. Another value, `"overlay"` on a server, and `"overlay"` with `kill_switch` true are refused (exit 78) | `-routes` | `"all"` |
+| `redial_on_loss` | true or false: a dialed `reality` link whose outer TCP connection keeps resending moves to a fresh connection to the same endpoint if that resends clearly less ([path-liveness](path-liveness.md#loss)); false still measures each link's resent share and shows it in the status, and never redials | `-redial-on-loss` | true |
+| `redial_loss_threshold` | number, a percentage, 0.5 to 50: the share of bytes resent, in two windows of 512 KiB in a row, that makes a link lossy | `-redial-loss-threshold` | 4 |
+| `redial_min_wait` | duration string, `"10s"` to `"1h"`: the wait after a loss-driven redial, doubled for each try in a row whose fresh connection was no better; after three such, an hour | `-redial-min-wait` | `"2m"` |
+| `redial_max_per_hour` | whole number, 1 to 60: the most loss-driven redials a link starts in any hour | `-redial-max-per-hour` | 4 |
+| `connect_timeout` | duration string, `"500ms"` to under `"6s"` (the dial's own timeout, which would leave no retry): how long one TCP connect of a `reality` dial may take before a fresh socket, from a new source port, tries again; `reality`'s alone (`udp` has no connect) | `-connect-timeout` | `"2s"` |
 
 What says where the node's files are (`-state`, `-map`, `-api-socket`, `-api-group`) or how it is run (`-service`, `-connect`) is not in the file.
 

@@ -28,6 +28,10 @@ type Options struct {
 	// roots Listen verifies the target's certificate against. Settings
 	// never set it.
 	TrustTargetRoots *x509.CertPool
+	// ConnectTimeout bounds each TCP connect of a dial; one that times
+	// out is retried on a fresh socket, within the dial's context (zero:
+	// DefaultConnectTimeout).
+	ConnectTimeout time.Duration
 }
 
 // Transport is the reality adapter.
@@ -40,6 +44,7 @@ type Transport struct {
 	targetRoots *x509.CertPool // nil: the system roots
 	checks      *targetChecks
 	sent        *transport.SendMeter
+	connect     time.Duration // per TCP connect attempt
 }
 
 var _ transport.Transport = (*Transport)(nil)
@@ -49,6 +54,10 @@ func New(o Options) *Transport {
 	t := &Transport{control: o.Control, now: o.Now, targetRoots: o.TrustTargetRoots, checks: newTargetChecks(), sent: &transport.SendMeter{}, elapsed: func(start, now time.Time) time.Duration { return now.Sub(start) }}
 	if t.now == nil {
 		t.now = time.Now
+	}
+	t.connect = o.ConnectTimeout
+	if t.connect <= 0 {
+		t.connect = DefaultConnectTimeout
 	}
 	t.checks.now = t.now
 	return t

@@ -110,6 +110,11 @@ Runs the node from its state directory: a device's data plane, or a server's sup
 | `-dns` | `THINKPOL_DNS` | `true` | run the node's resolver |
 | `-dns-upstream` | `THINKPOL_DNS_UPSTREAM` | empty: a device asks what the OS used, an exit asks Quad9, then Cloudflare | IPs or IP:ports, comma-separated |
 | `-egress-allowed` | `THINKPOL_EGRESS_ALLOWED` | empty | private prefixes an exit's spaces may still reach |
+| `-redial-on-loss` | `THINKPOL_REDIAL_ON_LOSS` | `true` | a dialed `reality` link whose outer TCP connection keeps resending moves to a fresh connection if that resends clearly less; false still measures and shows the share |
+| `-redial-loss-threshold` | `THINKPOL_REDIAL_LOSS_THRESHOLD` | `4` | the percentage of bytes resent, over two windows in a row, that makes a link lossy; 0.5–50 |
+| `-redial-min-wait` | `THINKPOL_REDIAL_MIN_WAIT` | `2m` | the wait after a loss-driven redial, 10s to 1h; doubled per try in a row whose fresh connection was no better, an hour after three |
+| `-redial-max-per-hour` | `THINKPOL_REDIAL_MAX_PER_HOUR` | `4` | the most loss-driven redials a link starts in any hour; 1–60 |
+| `-connect-timeout` | `THINKPOL_CONNECT_TIMEOUT` | `2s` | how long one TCP connect of a `reality` dial may take before a fresh socket tries again, within the dial's 6s; 500ms to under 6s |
 
 Synopsis: `thinkpol up [-state dir] [-map file] [-mode device|server] [flags]`. `-h` prints every flag with its variable. The `-api-socket` line, for example:
 
@@ -238,6 +243,7 @@ Other lines appear when they apply:
 - `skipped from the map:`;
 - `rule preset: everything (unavailable in this space: failing closed)`;
 - `uplink: none (<code>): no space has egress`;
+- on a neighbor's line, `resent N%` among a `reality` link's flags once its outer connection's share was judged, and `redialed on loss N (moved M, kept K)` once a loss-driven redial was tried ([path-liveness](path-liveness.md#loss));
 - under `route table:`, the notes `N policy rules of other software come first and may route around the tunnel` and `N routes of other software take overlay addresses around the tunnel`.
 
 `dropped:` lists only drop counters that are nonzero; `status -json` has every counter.
@@ -245,7 +251,7 @@ Other lines appear when they apply:
 `status -json` (the same device, abridged: the counters, and most of the zero values). The convention is the localapi package doc's "JSON", the same as `diag`'s:
 
 - the schema's own field names, snake_case, the same as the local API's `Status`, so the tray reading the API and a script reading the CLI see the same names;
-- every field present: an unset one as its zero value, or `null` for a message (`data_plane` while the data plane is down, `uplink` on a device, a peer's `last_handshake` before the first, a neighbor's `up_since` while it is down);
+- every field present: an unset one as its zero value, or `null` for a message (`data_plane` while the data plane is down, `uplink` on a device, a peer's `last_handshake` before the first, a neighbor's `up_since` while it is down, a link's `resent_share` before its first judged window and on a transport with no counters to read);
 - `schema_version` (2), the CLI's own, in every document whatever the service sent: bumped when a field is removed or renamed or changes type or meaning, not when one is added. Enumerated values (enums, health problems) may grow without a bump, and counters come and go (a missing one is 0). With a service older than the CLI, a field the service never sends reads as its zero value under the CLI's version;
 - enum values in lower snake_case without their type's prefix, as the text view spells them (`connected`, `ok`, `device`; the zero value is `unspecified`); otherwise protojson's value spelling: 64-bit integers as strings, timestamps in RFC 3339 UTC, durations as seconds with 0, 3, 6 or 9 fractional digits, as protojson writes them (`"3s"`, `"3.200s"`, `"0.027600s"`); an enum value the CLI's schema doesn't know (a newer service's) is `unknown`, as in the text view;
 - two-space indent, the same bytes for the same state; with `-watch`, one compact object per line (NDJSON), for line readers.
@@ -300,10 +306,14 @@ Other lines appear when they apply:
             "bytes_out": "530",
             "queue_full": "0",
             "wg_control_queue_full": "0",
-            "queue_expired": "0"
+            "queue_expired": "0",
+            "resent_share": null
           }
         ],
-        "up_since": "2026-10-28T11:50:13.100Z"
+        "up_since": "2026-10-28T11:50:13.100Z",
+        "redials_tried": "0",
+        "redials_moved": "0",
+        "redials_kept": "0"
       }
     ],
     "egresses": [ ... ],

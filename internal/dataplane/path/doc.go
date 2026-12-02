@@ -123,9 +123,11 @@
 // fallback endpoint dials the earlier endpoints of other transports in the
 // background (prefer.go), a round after each wait in
 // [Options.PreferRetry], spread ±25 %; endpoints of its own transport
-// aren't dialed beside it, since a listener keeps one link per
-// credential. The first whose link stays up for [Options.PreferProof]
-// takes the traffic, make before break: both ends send on it while the
+// aren't dialed beside it, since they may share the far end's listener
+// and the link's credential, and a listener keeps at most two links per
+// credential (a stream listener; a datagram one, one), the second slot
+// left to loss-driven redial (Loss). The first whose link stays up for
+// [Options.PreferProof] takes the traffic, make before break: both ends send on it while the
 // fallback is still open (a follower that dialed it sends there until the
 // leader's packets follow, and the leader follows a link it accepted once
 // the follower's packets come on it, if that link is newer or its own is
@@ -143,10 +145,10 @@
 // an answer, that dial is given up, so the link is redialed no later than
 // without one. The neighbor counts as up from the fallback's first answer
 // on.
-// So a link dying under
-// traffic is found within S + R + T of its last answer, 2.0–4.5 s
-// unshaped. Packets moving to another of a neighbor's links, or a peer's
-// to another first hop, make a link silent for R suspect at once.
+// So a link dying under traffic is found within S + R + T of its last
+// answer, 2.0–4.5 s unshaped. Packets moving to another of a neighbor's
+// links, or a peer's to another first hop, make a link silent for R
+// suspect at once.
 //
 // Idle: a link without an answer for I, drawn per wait from its
 // transport's range ([Options.Idle]: 8–24 s on reality, 5–14 s on udp),
@@ -189,6 +191,58 @@
 // up to transport.MaxControlHold, which T leaves room for. Latency
 // comparisons belong on traffic nobody holds, such as WireGuard's
 // handshake round trip.
+//
+// # Loss
+//
+// Liveness closes a link that went silent; a link that works but keeps
+// losing packets under it is replaced, never closed (redial.go,
+// docs/design/path-liveness.md "Loss"). A dialed link whose transport
+// reads its outer connection's resend counters ([transport.ResendReader]:
+// reality, on Linux and macOS) is read every 2 s while it sends data
+// (its probes and replies don't count), and its bytes sent are cut into
+// windows of 512 KiB, each judged by its resent share; a window that
+// takes over a minute starts over. Two windows in a row resending the
+// threshold or more ([LossRedial], default 4 %) make the dial loop try a
+// fresh connection to the same endpoint: it must come up and stay up for
+// [Options.PreferProof], then the traffic is handed over to it as on a
+// return to a preferred endpoint (handOver, one machine for both, here
+// with a judge): both ends send on it, the old link open and idle beside
+// it. Its first window, slow start, is skipped; if the mean of its next
+// two is under the threshold and at most half the baseline (the mean of
+// the two windows that started the try), it carries on and the old link
+// is retired; otherwise the old link takes the traffic back and the
+// candidate is retired. Either way the loser stays open, reading, until
+// the far end's packets come on the winner and twice its round trip has
+// passed (or keepFallback), and what is queued on it has gone out, so
+// nothing either end sent on it is lost; a candidate judged better that
+// closes before then, or as keepFallback runs out, hands the traffic
+// back, the try no better. A
+// candidate not judged within 2 minutes (too little traffic) carries on.
+// The next try waits [LossRedial.MinWait] (default 2 minutes) after a
+// judged better candidate, doubled for each try in a row whose candidate
+// was no better (judged so, never up, closed, or unjudged), and an hour
+// once three in a row were, each wait spread ±25 %; at most
+// [LossRedial.MaxPerHour] (default 4) tries start in any hour. A try
+// whose old link closed first learned nothing and is in none of the
+// counters, but it dialed: it counts toward the hour's cap and waits as
+// the last try did. The waits never pass the hour's, however long
+// [LossRedial.MinWait]. The waits live as long as
+// the dial loop: a restart or a table change that redials starts them
+// over. [LossRedial.Off] measures and shows the share, and never tries. A
+// try stops a return's background dials (a candidate they had up closes
+// without a strike), which start over once it ends. [NeighborStatus]
+// counts a dial loop's tries and where the traffic went ([RedialCounts]),
+// [LinkStatus] has each link's latest judged share. Each try logs one
+// line once it ends: the old link's baseline, and the candidate's mean
+// when it was judged. The accepting end retires a neighbor's accepted
+// links of a transport but one, the one it sends on if that is open
+// (else the newest), once the newest of them has been up past a try's
+// length (shadowAfter): a stream listener keeps a credential's two newest
+// links for these tries, and what outlives one is a credential holder's
+// link beside the far end's own. Only the newest's age counts, so a try
+// on a link older than that bound is judged like any other. Datagram
+// links have no counters: what they lose is never resent, and only
+// liveness judges them.
 //
 // # Paths
 //
