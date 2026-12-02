@@ -36,7 +36,7 @@ Measured on 2026-12-01. Cause unknown.
 - A Linux device with no other VPN, on a host that also runs Docker containers that come and go: the count went 183 → 309 → 533 over about 100 minutes, roughly 3–6 a minute.
 
 ## Notes
-- TP-299's scope also asks the darwin re-apply question; whichever ticket answers it first records the answer, and the other links to it.
+- TP-299 handed this question here (2026-12-01): TP-301 owns the darwin re-apply question.
 
 ## Log
 - 2026-12-01 created in backlog
