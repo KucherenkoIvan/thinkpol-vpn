@@ -1,5 +1,4 @@
-// Command labperf is the lab's throughput meter (TP-299 diagnosis): a
-// small iperf. recv counts what arrives, send offers TCP streams or paced
+// Command labperf is the lab's throughput meter, a small iperf. recv counts what arrives, send offers TCP streams or paced
 // UDP datagrams, and each prints one line of key=value results. Lab use
 // only.
 package main
@@ -19,6 +18,8 @@ import (
 )
 
 func main() {
+	log.SetFlags(0)
+	log.SetPrefix("labperf: ")
 	if len(os.Args) < 2 {
 		log.Fatal("usage: labperf recv|send|offload [flags]")
 	}
@@ -35,7 +36,7 @@ func main() {
 	_ = fs.Parse(os.Args[2:])
 	if os.Args[1] == "offload" {
 		if err := offload(*dev, *set); err != nil {
-			log.Fatal(err)
+			log.Fatalf("offload %s: %v", *dev, err)
 		}
 		return
 	}
@@ -50,7 +51,7 @@ func main() {
 	case "send/udp":
 		err = sendUDP(*addr, *rate, *size, *dur)
 	default:
-		err = errors.New("unknown mode")
+		err = fmt.Errorf("unknown mode %s -proto %s", os.Args[1], *proto)
 	}
 	if err != nil {
 		log.Fatal(err)

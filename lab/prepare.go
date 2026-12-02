@@ -94,7 +94,7 @@ func buildTools(ctx context.Context, root string, t target, dir string) error {
 		{"thinkpol", "./cmd/thinkpol", true},
 		{"labdns", "./lab/labdns", false},   // a stand-in for resolvers out in the world
 		{"censord", "./lab/censord", false}, // the lab's censor, run in the router
-		{"labperf", "./lab/labperf", false}, // TP-299: a throughput meter
+		{"labperf", "./lab/labperf", false}, // a throughput meter (TestLinkThroughputUnderDelay)
 	} {
 		// Without the VCS stamp, a commit that changes none of a tool's
 		// code leaves its binary, an input of the tests that stat it, as

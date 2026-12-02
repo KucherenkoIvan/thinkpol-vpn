@@ -69,7 +69,7 @@ func offload(dev, set string) error {
 			}
 		}
 	default:
-		return fmt.Errorf("offload: -set on|off, not %q", set)
+		return fmt.Errorf("-set on|off, not %q", set)
 	}
 	fmt.Print("result")
 	for _, f := range fs {
