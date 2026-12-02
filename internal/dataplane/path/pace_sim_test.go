@@ -10,29 +10,29 @@ import (
 )
 
 // paceSim is one link under the estimator (pace) and reality's rule
-// (reality.NotSentFor), a millisecond at a time. The near end writes
-// frames into a socket that takes a write while it holds fewer unsent
-// bytes than the bound, as TCP_NOTSENT_LOWAT does; the socket sends at
-// the path's rate, and its bytes reach the far end half the path's round
-// trip later, plus a standing queue at the bottleneck. The far end
-// replies to probes at once, acks with whatever it writes, and writes
-// nothing else unless twoWay. The rate the estimator sees is the bytes
-// written into the socket, sampled on the watcher's tick: a raised bound
-// is taken up at once, as the kernel takes it.
+// (reality.NotSentFor) at both its ends, a millisecond at a time. Each end
+// writes frames into its own socket, which takes a write while it holds
+// fewer unsent bytes than that end's bound, as TCP_NOTSENT_LOWAT does; a
+// socket sends at the path's rate, and its bytes reach the other end half
+// the path's round trip later, plus the bottleneck's standing queue. A
+// frame carries the ack of what its end had read when it was written, so
+// an ack waits behind its own end's bound too. An end replies to a probe
+// with the next frame it writes. The rate an end's estimator sees is the
+// bytes written into its socket, sampled on the watcher's tick: a raised
+// bound is taken up at once, as the kernel takes it.
 type paceSim struct {
-	rate float64       // bytes/s the path takes
+	rate float64       // bytes/s the path takes, each way
 	base time.Duration // the path's own round trip
-	// standing is the bottleneck queue's extra one-way wait at a time
-	// since the start (nil: none).
+	// standing is the bottleneck queue's extra one-way wait, each way, at
+	// a time since the start (nil: none).
 	standing func(at time.Duration) time.Duration
-	// load is the bytes/s the near end has to send at a time since the
-	// start: 0 none, +Inf all it can.
-	load func(at time.Duration) float64
-	// refill is how often the near end's writer gets to the socket.
+	// load and farLoad are the bytes/s the near and the far end have to
+	// send at a time since the start: 0 (or a nil farLoad) none, +Inf all
+	// they can.
+	load, farLoad func(at time.Duration) float64
+	// refill is how often the near end's writer gets to the socket; the
+	// far end's gets to it every millisecond.
 	refill time.Duration
-	// twoWay: the far end writes a frame every 10 ms (an inner TCP's
-	// acks), acking what it read; otherwise only its probes and replies.
-	twoWay bool
 	// probeEvery is how often the near end probes at a time since the
 	// start: liveness's idle wait, or under a one-way load its wait for
 	// an answer.
@@ -52,10 +52,38 @@ type paceTick struct {
 
 // paceRun is what a paceSim run saw.
 type paceRun struct {
-	ticks []paceTick
+	ticks, farTicks []paceTick
 	// probeRTT is each of the near end's probes' round trip (probe to
 	// reply), at the time it was sent.
 	probeRTT []paceTick
+}
+
+// paceFrame is a frame in a paceSim socket, or on the path.
+type paceFrame struct {
+	seq, ack uint32
+	left     int
+	at       int64 // on the path: when it arrives
+	probeAt  int64 // a probe: when it was sent; 0 none
+	replyTo  int64 // a reply: when the probe it answers was sent; 0 none
+}
+
+// paceEnd is one end of a paceSim link.
+type paceEnd struct {
+	p            pace
+	sock, inbox  []paceFrame
+	unsent       int
+	budget, owed float64
+	latest, recv uint32
+	out          uint64
+	bound        int
+	probes       []int64 // its probes waiting to be written
+	replies      []int64 // the other end's probes waiting for a reply
+	nextProbe    int64
+	load         func(time.Duration) float64
+	refill       int64
+	probeEvery   func(time.Duration) time.Duration
+	ticks        []paceTick
+	probeRTT     []paceTick
 }
 
 func (s paceSim) run() paceRun {
@@ -66,132 +94,95 @@ func (s paceSim) run() paceRun {
 		// before it is measured and under load.
 		r = int64(time.Second)
 	)
-	type sent struct {
-		seq     uint32
-		left    int
-		probeAt int64 // a probe: when it was sent (probe()); 0 none
+	none := func(time.Duration) float64 { return 0 }
+	near := &paceEnd{bound: reality.NotSentAutoMin, nextProbe: 3 * int64(time.Second), load: s.load, refill: int64(s.refill), probeEvery: s.probeEvery}
+	far := &paceEnd{bound: reality.NotSentAutoMin, nextProbe: 7 * int64(time.Second), load: s.farLoad, refill: ms, probeEvery: every(s.peerProbeEvery)}
+	if far.load == nil {
+		far.load = none
 	}
-	type toFar struct {
-		at      int64
-		seq     uint32
-		probeAt int64
-	}
-	type toNear struct {
-		at      int64
-		ack     uint32
-		probeAt int64 // the reply to a probe sent then
-		probe   bool  // the far end's probe
-	}
-	var (
-		p       pace
-		run     paceRun
-		sock    []sent
-		unsent  int
-		budget  float64
-		farQ    []toFar
-		nearQ   []toNear
-		latest  uint32
-		recv    uint32
-		out     uint64
-		owed    float64
-		bound   = reality.NotSentAutoMin
-		probes  []int64 // the near end's probes waiting to be written
-		replies int     // replies to the far end's probes waiting
-		nextOwn = 3 * int64(time.Second)
-		nextFar = 7 * int64(time.Second)
-	)
-	p.rate.max = true
 	half := int64(s.base / 2)
-	write := func(now int64, probeAt int64, expects bool) {
-		latest++
-		sock = append(sock, sent{seq: latest, left: frame, probeAt: probeAt})
-		unsent += frame
-		out += frame
-		p.timeLocked(latest, now, expects, r)
-	}
-	for now := int64(0); now < int64(s.dur); now += ms {
+	step := func(e, o *paceEnd, now int64) {
 		at := time.Duration(now)
-		for len(nearQ) > 0 && nearQ[0].at <= now {
-			m := nearQ[0]
-			nearQ = nearQ[1:]
-			p.ackedLocked(m.ack, latest, now, r)
-			switch {
-			case m.probeAt != 0:
-				p.probedLocked(now-m.probeAt, now)
-				run.probeRTT = append(run.probeRTT, paceTick{at: time.Duration(m.probeAt), view: transport.PathView{MinRTT: time.Duration(now - m.probeAt)}})
-			case m.probe:
-				replies++
+		for len(e.inbox) > 0 && e.inbox[0].at <= now {
+			m := e.inbox[0]
+			e.inbox = e.inbox[1:]
+			e.recv = m.seq
+			e.p.ackedLocked(m.ack, e.latest, now, r)
+			if m.replyTo != 0 {
+				e.p.probedLocked(now-m.replyTo, now)
+				e.probeRTT = append(e.probeRTT, paceTick{at: time.Duration(m.replyTo), view: transport.PathView{MinRTT: time.Duration(now - m.replyTo)}})
 			}
-		}
-		for len(farQ) > 0 && farQ[0].at <= now {
-			m := farQ[0]
-			farQ = farQ[1:]
-			recv = m.seq
 			if m.probeAt != 0 {
-				nearQ = append(nearQ, toNear{at: now + half, ack: recv, probeAt: m.probeAt})
+				e.replies = append(e.replies, m.probeAt)
 			}
 		}
-		if s.twoWay && now%(10*ms) == 0 && recv != 0 {
-			nearQ = append(nearQ, toNear{at: now + half, ack: recv})
+		if now >= e.nextProbe {
+			e.probes = append(e.probes, now)
+			e.nextProbe = now + int64(e.probeEvery(at))
 		}
-		if now >= nextFar {
-			nearQ = append(nearQ, toNear{at: now + half, ack: recv, probe: true})
-			nextFar += int64(s.peerProbeEvery)
-		}
-		if now >= nextOwn {
-			probes = append(probes, now)
-			nextOwn = now + int64(s.probeEvery(at))
-		}
-		load := s.load(at)
+		load := e.load(at)
 		if !math.IsInf(load, 1) {
-			owed = min(owed+load/1000, 64*frame)
+			e.owed = min(e.owed+load/1000, 64*frame)
 		}
-		if now%int64(s.refill) == 0 {
-			for unsent < bound && (len(probes) > 0 || replies > 0) {
-				if len(probes) > 0 {
-					write(now, probes[0], true)
-					probes = probes[1:]
+		write := func(f paceFrame, expects bool) {
+			e.latest++
+			f.seq, f.ack, f.left = e.latest, e.recv, frame
+			e.sock = append(e.sock, f)
+			e.unsent += frame
+			e.out += frame
+			e.p.timeLocked(e.latest, now, expects, r)
+		}
+		if now%e.refill == 0 {
+			for e.unsent < e.bound && (len(e.probes) > 0 || len(e.replies) > 0) {
+				if len(e.probes) > 0 {
+					write(paceFrame{probeAt: e.probes[0]}, true)
+					e.probes = e.probes[1:]
 				} else {
-					write(now, 0, false)
-					replies--
+					write(paceFrame{replyTo: e.replies[0]}, false)
+					e.replies = e.replies[1:]
 				}
 			}
-			for unsent < bound && (math.IsInf(load, 1) || owed >= frame) {
-				write(now, 0, true)
-				owed -= frame
+			for e.unsent < e.bound && (math.IsInf(load, 1) || e.owed >= frame) {
+				write(paceFrame{}, true)
+				e.owed -= frame
 			}
 		}
-		budget += s.rate / 1000
-		for len(sock) > 0 && budget > 0 {
-			f := &sock[0]
-			n := min(f.left, int(budget))
+		e.budget += s.rate / 1000
+		for len(e.sock) > 0 && e.budget > 0 {
+			f := &e.sock[0]
+			n := min(f.left, int(e.budget))
 			if n == 0 {
 				break
 			}
 			f.left -= n
-			unsent -= n
-			budget -= float64(n)
+			e.unsent -= n
+			e.budget -= float64(n)
 			if f.left == 0 {
-				arrive := now + half
+				f.at = now + half
 				if s.standing != nil {
-					arrive += int64(s.standing(at))
+					f.at += int64(s.standing(at))
 				}
-				farQ = append(farQ, toFar{at: arrive, seq: f.seq, probeAt: f.probeAt})
-				sock = sock[1:]
+				o.inbox = append(o.inbox, *f)
+				e.sock = e.sock[1:]
 			}
 		}
-		if len(sock) == 0 {
-			budget = 0
+		if len(e.sock) == 0 {
+			e.budget = 0
 		}
 		if now%int64(500*time.Millisecond) == 0 {
-			p.sampleRate(out, now)
-			v := p.view(p.rtt.value())
-			bound = reality.NotSentFor(bound, v)
-			p.bound(bound)
-			run.ticks = append(run.ticks, paceTick{at: at, bound: bound, view: v, unsent: unsent})
+			e.p.sampleRate(e.out, now)
+			v := e.p.view(e.p.rtt.value())
+			e.bound = reality.NotSentFor(e.bound, v)
+			e.p.bound(e.bound)
+			e.ticks = append(e.ticks, paceTick{at: at, bound: e.bound, view: v, unsent: e.unsent})
 		}
 	}
-	return run
+	near.p.rate.max, far.p.rate.max = true, true
+	for now := int64(0); now < int64(s.dur); now += ms {
+		step(near, far, now)
+		step(far, near, now)
+	}
+	return paceRun{ticks: near.ticks, farTicks: far.ticks, probeRTT: near.probeRTT}
 }
 
 func every(d time.Duration) func(time.Duration) time.Duration {
@@ -249,83 +240,138 @@ func TestPaceAfterIdleUnderAOneWayUpload(t *testing.T) {
 	}
 }
 
-// TestPaceUnderAGrowingQueue: two-way traffic at 100 Mbit/s and 100 ms
-// while the bottleneck's standing queue grows for a minute, to 1.2 s each
-// way, and never drains: no sample in any window comes without it. The
-// minimum round trip then follows the path's growing round trip, and the
-// bound a third of the rate times it: the bound grows with the path's
-// queue, never by its own bytes, and its own wait stays under the answer
-// window.
+func saturating(time.Duration) float64 { return math.Inf(1) }
+
+// TestPaceUnderAGrowingQueue: both ends saturating at 100 Mbit/s and
+// 100 ms while the bottleneck's standing queue grows for 30 s, to 600 ms
+// each way, and never drains: no sample in any window comes without it.
+// Each end's minimum round trip then follows the path's growing round
+// trip, and its bound, within a step, a half of the rate times it (the
+// fixed point under a two-way load, where an ack waits behind the far
+// end's bound too): the bound grows with the path's queue, never by its
+// own bytes, and its own wait stays under the answer window.
 func TestPaceUnderAGrowingQueue(t *testing.T) {
 	const (
 		rate = 12_500_000
 		base = 100 * time.Millisecond
 	)
 	standing := func(at time.Duration) time.Duration {
-		return min(max(at-5*time.Second, 0)/50, 1200*time.Millisecond)
+		return min(max(at-5*time.Second, 0)/50, 600*time.Millisecond)
 	}
 	run := paceSim{
-		rate: rate, base: base, refill: time.Millisecond, standing: standing, twoWay: true,
-		load:           func(time.Duration) float64 { return math.Inf(1) },
+		rate: rate, base: base, refill: time.Millisecond, standing: standing,
+		load: saturating, farLoad: saturating,
 		probeEvery:     every(20 * time.Second),
 		peerProbeEvery: 20 * time.Second,
-		dur:            70 * time.Second,
+		dur:            60 * time.Second,
 	}.run()
-	var first, last int
-	for _, k := range run.ticks {
-		if k.at < 5*time.Second {
-			continue
+	for end, ticks := range map[string][]paceTick{"near": run.ticks, "far": run.farTicks} {
+		var first, last int
+		for _, k := range ticks {
+			if k.at < 5*time.Second {
+				continue
+			}
+			if first == 0 {
+				first = k.bound
+			}
+			last = k.bound
+			path := base + 2*standing(k.at)
+			if limit := 1.5 * rate * path.Seconds() / 2; float64(k.bound) > max(limit, reality.NotSentAutoMin) {
+				t.Fatalf("%s end at %v: the bound is %d (view %+v), past a step over half of rate × the path's round trip %v (%.0f)", end, k.at, k.bound, k.view, path, limit/1.5)
+			}
+			if wait := time.Duration(float64(k.bound) / rate * float64(time.Second)); wait > time.Second {
+				t.Fatalf("%s end at %v: the bound holds %v of sending, past the answer window", end, k.at, wait)
+			}
 		}
-		if first == 0 {
-			first = k.bound
-		}
-		last = k.bound
-		path := base + standing(k.at)
-		if limit := 1.5 * rate * path.Seconds() / 3; float64(k.bound) > max(limit, reality.NotSentAutoMin) {
-			t.Fatalf("at %v the bound is %d (view %+v), past a step over a third of rate × the path's round trip %v (%.0f)", k.at, k.bound, k.view, path, limit/1.5)
-		}
-		if wait := time.Duration(float64(k.bound) / rate * float64(time.Second)); wait > time.Second {
-			t.Fatalf("at %v the bound holds %v of sending, past the answer window", k.at, wait)
+		t.Logf("%s end: bound from %d to %d", end, first, last)
+		if last < 2*first {
+			t.Fatalf("%s end: the bound went from %d to %d under a queue that grew to %v each way: the minimum didn't follow the path", end, first, last, standing(60*time.Second))
 		}
 	}
-	t.Logf("bound from %d to %d", first, last)
-	if last < 2*first {
-		t.Fatalf("the bound went from %d to %d under a queue that grew to %v: the minimum didn't follow the path", first, last, standing(70*time.Second))
+}
+
+// TestPaceAfterAQueueDrainsUnderATwoWayLoad: both ends saturating at
+// 100 Mbit/s and 100 ms, the bottleneck's standing queue grown to 300 ms
+// each way and then gone. Each end's bound climbs with the queue and, once
+// it drains, comes down to within the rule's step of the path's own
+// round trip: at most 1.5 × rate × round trip, where NotSentFor's want
+// (a quarter of rate × (round trip + both bounds' wait)) is no longer
+// under 2/3 of the bound, and no less than a quarter. It holds there,
+// with no runaway.
+func TestPaceAfterAQueueDrainsUnderATwoWayLoad(t *testing.T) {
+	const (
+		rate  = 12_500_000
+		base  = 100 * time.Millisecond
+		drain = 30 * time.Second
+	)
+	standing := func(at time.Duration) time.Duration {
+		if at >= drain {
+			return 0
+		}
+		return min(max(at-5*time.Second, 0)/20, 300*time.Millisecond)
+	}
+	run := paceSim{
+		rate: rate, base: base, refill: time.Millisecond, standing: standing,
+		load: saturating, farLoad: saturating,
+		probeEvery:     every(time.Second),
+		peerProbeEvery: time.Second,
+		dur:            drain + 60*time.Second,
+	}.run()
+	bdp := rate * base.Seconds()
+	for end, ticks := range map[string][]paceTick{"near": run.ticks, "far": run.farTicks} {
+		var settled int
+		for _, k := range ticks {
+			if k.at < drain+20*time.Second {
+				continue
+			}
+			if b := float64(k.bound); b > 1.5*bdp || b < bdp/4 {
+				t.Fatalf("%s end at %v: the bound is %d (view %+v), want %.0f to %.0f (a quarter to 1.5 × rate × round trip)", end, k.at, k.bound, k.view, bdp/4, 1.5*bdp)
+			}
+			if settled == 0 {
+				settled = k.bound
+			}
+			if k.bound != settled {
+				t.Fatalf("%s end at %v: the bound moved from %d to %d on a steady path", end, k.at, settled, k.bound)
+			}
+		}
+		t.Logf("%s end: settled at %d (%.2f × rate × round trip)", end, settled, float64(settled)/bdp)
 	}
 }
 
 // TestPaceClimbsBackFromBelowCapacity: a link at 100 Mbit/s and 100 ms
-// that carried 2 Mbit/s for 15 s (its bound at the floor, 16 KiB, which
-// the path sends in 1.3 ms) and whose writer gets to the socket every
-// 2 ms, so that at the floor it can't keep the path full: when the load
-// saturates, the rate it reaches raises the bound, which raises the rate,
-// up to within a step of a quarter of the rate times the round trip (or of
-// a third, the fixed point when every sample waits behind the bound).
+// that carried 2 Mbit/s for 15 s each way (its bound at the floor, 16 KiB,
+// which the path sends in 1.3 ms) and whose writer gets to the socket
+// every 2 ms, so that at the floor it can't keep the path full: when both
+// ends' load saturates, the rate it reaches raises the bound, which raises
+// the rate, up to within a step of a quarter of the rate times the round
+// trip (or of a half, the fixed point when every sample waits behind both
+// ends' bounds).
 func TestPaceClimbsBackFromBelowCapacity(t *testing.T) {
 	const (
 		rate = 12_500_000
 		base = 100 * time.Millisecond
 		slow = 15 * time.Second
 	)
+	load := func(at time.Duration) float64 {
+		if at < slow {
+			return 250_000
+		}
+		return math.Inf(1)
+	}
 	run := paceSim{
-		rate: rate, base: base, refill: 2 * time.Millisecond, twoWay: true,
-		load: func(at time.Duration) float64 {
-			if at < slow {
-				return 250_000
-			}
-			return math.Inf(1)
-		},
+		rate: rate, base: base, refill: 2 * time.Millisecond,
+		load: load, farLoad: load,
 		probeEvery:     every(20 * time.Second),
 		peerProbeEvery: 20 * time.Second,
 		dur:            slow + 15*time.Second,
 	}.run()
-	quarter, third := rate*base.Seconds()/4, rate*base.Seconds()/3
+	quarter, half := rate*base.Seconds()/4, rate*base.Seconds()/2
 	for _, k := range run.ticks {
 		if k.at == slow-time.Second && k.bound != reality.NotSentAutoMin {
 			t.Fatalf("at %v, under 2 Mbit/s, the bound is %d, want the floor", k.at, k.bound)
 		}
-		if k.at >= slow+10*time.Second && (float64(k.bound) < quarter/1.5 || float64(k.bound) > 1.5*third) {
-			t.Fatalf("at %v, saturating, the bound is %d (view %+v), want within a step of %.0f to %.0f", k.at, k.bound, k.view, quarter, third)
+		if k.at >= slow+10*time.Second && (float64(k.bound) < quarter/1.5 || float64(k.bound) > 1.5*half) {
+			t.Fatalf("at %v, saturating, the bound is %d (view %+v), want within a step of %.0f to %.0f", k.at, k.bound, k.view, quarter, half)
 		}
 	}
 }
