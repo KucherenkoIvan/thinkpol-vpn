@@ -20,6 +20,9 @@ import (
 // interfaces to the devices and the relay: each link's round trip is the
 // row's RTT, the overlay's twice that. It runs only with
 // THINKPOL_LAB_TP299=1 and judges nothing: the table goes to the log.
+// Kept for later diagnosis; knobs: THINKPOL_LAB_TP299_ROWS
+// (rtt[/loss[/jitter]],...), THINKPOL_LAB_TP299_MODES (on, off: the
+// devices' TUN offloads), THINKPOL_LAB_TP299_LATE, THINKPOL_LAB_TP299_HOLD.
 func TestLinkThroughputUnderDelay(t *testing.T) {
 	if os.Getenv("THINKPOL_LAB_TP299") == "" {
 		t.Skip("a measurement for TP-299: THINKPOL_LAB_TP299=1")
@@ -28,13 +31,6 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Camouflage))
 	router, server, devA, devB := l.Node(lab.Router), l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB)
 
-	if os.Getenv("THINKPOL_LAB_TP299_NOWSCALE") != "" {
-		// A hop without window scaling: the router strips the option
-		// from every SYN it forwards, so both ends advertise at most
-		// 64 KiB.
-		router.WriteFile(t, "/tmp/tp299-nowscale.nft", []byte("table inet tp299 {\n\tchain fwd {\n\t\ttype filter hook forward priority -300; policy accept;\n\t\ttcp flags syn reset tcp option window\n\t}\n}\n"))
-		router.MustExec(t, "nft", "-f", "/tmp/tp299-nowscale.nft")
-	}
 	camouflage := lab.StartCamouflage(t, l)
 	// One segment per skb on every sender, so netem drops packets as a
 	// real path does, not whole GSO super-packets.
