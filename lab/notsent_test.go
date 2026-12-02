@@ -31,12 +31,11 @@ const notsentHandshakeLate = time.Second
 // goodput the product's unsent bound keeps at 100 Mbit/s and
 // sendQueueRTT, the best of notsentGoodputRuns runs of each,
 // interleaved. The best, not the median: the writer is CPU-bound at that
-// rate here, so a lab sharing the machine, and the link queue's bursts of
-// tail drops, only ever take goodput away, from a single run as much as
-// 25 % in either arm (TP-305's Notes: 12 runs each, 58–79 Mbit/s with
-// 16 KiB and 51–81 with the kernel's own bound, medians 72.9 and 73.9);
-// a bound that cost goodput would cost it in every run. Measured, best
-// against best in four labs: 0.92–0.98.
+// rate here, and a lab sharing the machine, or a burst of tail drops at
+// the link queue, takes up to a quarter from a single run in either arm
+// (TP-305's Notes: 56–79 Mbit/s with 16 KiB, 51–82 with the kernel's own
+// bound); a bound that capped the rate would cap every run. Measured,
+// best against best in five labs: 0.90–0.98.
 const (
 	notsentGoodputShare = 0.85
 	notsentGoodputRuns  = 3
@@ -70,7 +69,10 @@ func TestNotSentLowatUnderSaturation(t *testing.T) {
 // sendQueueRTT, the product's unsent bound keeps at least
 // notsentGoodputShare of the goodput the kernel's own bound (-notsent-lowat
 // 0, master's socket) gets, each the best of notsentGoodputRuns uploads,
-// the two interleaved. THINKPOL_LAB_TP305_LOWAT, if set, is the
+// the two interleaved: a guard against a bound that caps the rate, not a
+// claim of none lost. At this bandwidth-delay product 16 KiB costs about
+// a tenth of the median goodput (TP-305's Notes), which the best of three
+// mostly hides. THINKPOL_LAB_TP305_LOWAT, if set, is the
 // bound measured instead of the product's; THINKPOL_LAB_TP305_BOUNDED_WMEM
 // caps the bounded uploads' send buffer at that many bytes, which, unlike
 // the unsent bound, caps the bytes in flight too (TP-302's stand-in): a
