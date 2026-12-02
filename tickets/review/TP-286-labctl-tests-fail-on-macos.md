@@ -32,8 +32,8 @@ branch: tp-286-labctl-macos
 - Other darwin-only test failures.
 
 ## Acceptance
-- [ ] `go test ./lab/labctl/` passes on a Mac and on Linux.
-- [ ] Every new or changed test mutation-checked, mutations in the Log.
+- [x] `go test ./lab/labctl/` passes on a Mac and on Linux.
+- [x] Every new or changed test mutation-checked, mutations in the Log.
 
 ## Notes
 - Found by TP-285's implementer (2026-11-22), reproduced on a Mac with `go test ./lab/labctl/` at b7beec15 (rewrite); Linux runs pass.
@@ -41,3 +41,10 @@ branch: tp-286-labctl-macos
 ## Log
 - 2026-11-22 created in backlog (from TP-285)
 - 2026-12-02 backlog → in-progress — owner: agent-tp-286, branch: tp-286-labctl-macos
+- 2026-12-02 cause: labctl, not the test. go list reports package dirs with symlinks resolved, and lab made them relative to the unresolved root (ListGoPackages, listTestFiles), so a root reached through a symlink got a dir climbing out and back in, which go test resolved to a directory that isn't there; a checkout under a symlink meets it too
+- 2026-12-02 fix: lab/gotest.go packageDir resolves the root before filepath.Rel, used by ListGoPackages and listTestFiles
+- 2026-12-02 test: TestGotestFromASymlinkedRoot (lab/labctl/main_test.go) runs gotest with -tagged and nodeless-on-host from a symlink shallower than the module it points to, built in the test; fails before the fix on Linux too (pre-fix lab/gotest.go: setup failed for ./../../002/deep/er/mod/host), passes after
+- 2026-12-02 mutations (run with TMPDIR resolved, so only the test's own symlink is in play), each failed the new test: root not resolved in packageDir; neither resolved (the pre-fix code); listTestFiles back to plain filepath.Rel (tagged package failed); ListGoPackages back to plain filepath.Rel (host package without a result). Also resolving go list's dir as well as the root survived (go list already resolves it), so that part was dropped
+- 2026-12-02 checks at 6b0f91a5: Mac, default TMPDIR: go test ./lab/labctl/ exit 0, go test ./... exit 0, make lint exit 0; Linux: go test ./lab/labctl/ exit 0
+- 2026-12-02 note: lab/gotest_test.go writeModule still resolves its temp root, a workaround for this bug; harmless, left as is
+- 2026-12-02 in-progress → review
