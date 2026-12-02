@@ -101,7 +101,7 @@ func dataPlaneProto(dp *dataplane.Status, listeners int, iface string) *localapi
 				Transport: agent.Sanitize(l.Transport), Dialed: l.Dialed, Endpoint: int32(l.Endpoint), Active: l.Active, Up: l.Up,
 				UpFor: duration(l.UpFor), Rtt: duration(l.RTT), PacketsIn: l.PacketsIn, PacketsOut: l.PacketsOut,
 				BytesIn: l.BytesIn, BytesOut: l.BytesOut, QueueFull: l.QueueFull,
-				WgControlQueueFull: l.WGControlQueueFull, QueueExpired: l.QueueExpired,
+				WgControlQueueFull: l.WGControlQueueFull, QueueExpired: l.QueueExpired, UnsentBound: uint64(max(l.UnsentBound, 0)),
 			}
 			if l.ResentMeasured {
 				lp.ResentShare = wrapperspb.Double(l.ResentShare)
@@ -175,6 +175,7 @@ var dataPlaneCounters = []struct {
 	{"path.read_failed", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.ReadFailed }},
 	{"path.control_sent", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Path.ControlSent }},
 	{"path.control_received", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Path.ControlReceived }},
+	{"path.unsent_bound_refused", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.UnsentBoundRefused }},
 	{"interface.reapplies", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.InterfaceReapplies }},
 	{"route_table.routes", routeTableCounter, func(dp *dataplane.Status) uint64 { return uint64(dp.RouteTable.Routes) }},
 	{"route_table.reapplies", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.Reapplies }},

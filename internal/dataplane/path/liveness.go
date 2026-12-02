@@ -377,7 +377,7 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	answered := probeSent != 0
 	if answered {
 		l.sampleLocked(now - probeSent)
-		l.pace.rtt.add(max(now-probeSent, 1), now)
+		l.pace.probedLocked(now-probeSent, now)
 	}
 	if off >= 0 {
 		lv.acks = true
@@ -385,7 +385,7 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 		if d := int32(seq - lv.recv); !lv.haveRecv || d > 0 || d < -reorderWindow {
 			lv.recv, lv.haveRecv = seq, true
 		}
-		l.pace.ackedLocked(ack, lv.latest, now)
+		l.pace.ackedLocked(ack, lv.latest, now, int64(l.node.opts.Response.Max))
 		if l.ackAnswerLocked(ack) {
 			answered = true
 		}

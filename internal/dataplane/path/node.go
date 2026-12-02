@@ -552,7 +552,7 @@ func (n *Node) watch() {
 		for _, nb := range nbs {
 			for _, l := range nb.all() {
 				l.watchRemote()
-				l.observe(now)
+				l.observe()
 			}
 			nb.retireShadows(now, n.opts.loss.shadow)
 		}
@@ -768,6 +768,9 @@ type Counters struct {
 	// notices written to links, and read from them.
 	ControlSent     uint64
 	ControlReceived uint64
+	// UnsentBoundRefused: a link's socket refused the unsent bound its
+	// transport set from path's view of it (transport.PathObserver).
+	UnsentBoundRefused uint64
 }
 
 type counters struct {
@@ -777,6 +780,7 @@ type counters struct {
 	wgControlQueueFull, queueExpired                atomic.Uint64
 	tooLarge, writeFailed, readFailed               atomic.Uint64
 	controlSent, controlReceived                    atomic.Uint64
+	unsentBoundRefused                              atomic.Uint64
 }
 
 // Counters returns the node's counters.
@@ -789,6 +793,7 @@ func (n *Node) Counters() Counters {
 		WGControlQueueFull: c.wgControlQueueFull.Load(), QueueExpired: c.queueExpired.Load(),
 		OtherSpace: c.otherSpace.Load(), TooLarge: c.tooLarge.Load(), WriteFailed: c.writeFailed.Load(),
 		ReadFailed: c.readFailed.Load(), ControlSent: c.controlSent.Load(), ControlReceived: c.controlReceived.Load(),
+		UnsentBoundRefused: c.unsentBoundRefused.Load(),
 	}
 }
 
@@ -838,6 +843,10 @@ type LinkStatus struct {
 	// counters to read.
 	ResentShare    float64
 	ResentMeasured bool
+	// UnsentBound is the most bytes its transport lets the link's socket
+	// hold not yet sent, as the transport last reported it (a
+	// transport.PathObserver; 0: the kernel's own, or none reported).
+	UnsentBound int
 }
 
 // Neighbors reports every adjacent node the node knows of: each one it

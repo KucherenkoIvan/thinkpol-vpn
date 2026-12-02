@@ -308,7 +308,8 @@ Other lines appear when they apply:
             "queue_full": "0",
             "wg_control_queue_full": "0",
             "queue_expired": "0",
-            "resent_share": null
+            "resent_share": null,
+            "unsent_bound": "0"
           }
         ],
         "up_since": "2026-10-28T11:50:13.100Z",

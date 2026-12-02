@@ -168,3 +168,4 @@ What 16 KiB did is consistent with the writer's refill margin instead: 16 KiB dr
 - 2026-12-02 out of scope, seen: internal/dataplane/path TestALinkWhoseOldConnectionKeepsClosingMidTrialDoesntChurn is flaky on master too (5–6 dials in 3 s against at most 4: 3 of 30 runs on a4f85251, 2 of 30 on this branch); a real-time test under load
 - 2026-12-02 not verified: the bound's value on a live link (read only through the unsent bytes, every second, and the unit tests); a Mac under load; Windows (nothing set); the refill-margin cause of 16 KiB's 100 Mbit/s cost (inferred, not traced)
 - 2026-12-02 in-progress → review
+- 2026-12-02 review → in-progress — owner: agent-tp305, branch: tp-305-notsent-lowat; round 2 review fixes

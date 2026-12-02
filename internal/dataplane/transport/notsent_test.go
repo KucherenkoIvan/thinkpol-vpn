@@ -4,7 +4,6 @@ import (
 	"net"
 	"runtime"
 	"testing"
-	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
@@ -70,41 +69,6 @@ func TestTCPNotSentLowatReadsBack(t *testing.T) {
 		}
 		if n, ok := transport.TCPNotSentLowat(c.conn); !ok || n != c.n {
 			t.Errorf("%s end reads TCP_NOTSENT_LOWAT %d (%v), want %d", c.name, n, ok, c.n)
-		}
-	}
-}
-
-// TestNotSentForIsAQuarterOfTheProduct: the bound is a quarter of the
-// bandwidth-delay product the path layer measured, within 16 KiB–4 MiB,
-// the floor until rate and round trip are both measured; once set it
-// moves only by a step (to 2/3 or 3/2 of itself, or past).
-func TestNotSentForIsAQuarterOfTheProduct(t *testing.T) {
-	const ms = time.Millisecond
-	mbit := func(r float64) uint64 { return uint64(r * 1e6 / 8) }
-	for _, c := range []struct {
-		name string
-		cur  int
-		v    transport.PathView
-		want int
-	}{
-		{"nothing measured", 0, transport.PathView{}, transport.NotSentAutoMin},
-		{"no round trip yet", 0, transport.PathView{SendRate: mbit(100)}, transport.NotSentAutoMin},
-		{"no rate yet", 0, transport.PathView{MinRTT: 100 * ms}, transport.NotSentAutoMin},
-		{"2 Mbit/s at 100 ms: the floor", 0, transport.PathView{SendRate: mbit(2), MinRTT: 100 * ms}, transport.NotSentAutoMin},
-		{"20 Mbit/s at 100 ms", 0, transport.PathView{SendRate: mbit(20), MinRTT: 100 * ms}, 62500},
-		{"100 Mbit/s at 100 ms", 0, transport.PathView{SendRate: mbit(100), MinRTT: 100 * ms}, 312500},
-		{"1 Gbit/s at 1 ms", 0, transport.PathView{SendRate: mbit(1000), MinRTT: ms}, 31250},
-		{"100 Mbit/s at 1 ms: the floor", 0, transport.PathView{SendRate: mbit(100), MinRTT: ms}, transport.NotSentAutoMin},
-		{"1 Gbit/s at 300 ms: the ceiling", 0, transport.PathView{SendRate: mbit(1000), MinRTT: 300 * ms}, transport.NotSentAutoMax},
-		{"within a step up: kept", 100000, transport.PathView{SendRate: 1_000_000, MinRTT: 590 * ms}, 100000},
-		{"a step up", 100000, transport.PathView{SendRate: 1_000_000, MinRTT: 600 * ms}, 150000},
-		{"within a step down: kept", 150000, transport.PathView{SendRate: 1_000_000, MinRTT: 401 * ms}, 150000},
-		{"a step down", 150000, transport.PathView{SendRate: 1_000_000, MinRTT: 400 * ms}, 100000},
-		{"back to the floor once the rate is gone", 312500, transport.PathView{MinRTT: 100 * ms}, transport.NotSentAutoMin},
-		{"at the floor, a little more kept", transport.NotSentAutoMin, transport.PathView{SendRate: mbit(3), MinRTT: 100 * ms}, transport.NotSentAutoMin},
-	} {
-		if got := transport.NotSentFor(c.cur, c.v); got != c.want {
-			t.Errorf("%s: NotSentFor(%d, %+v) = %d, want %d", c.name, c.cur, c.v, got, c.want)
 		}
 	}
 }

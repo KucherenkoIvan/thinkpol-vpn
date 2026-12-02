@@ -63,13 +63,13 @@ func notSentLowat(raw json.RawMessage) (NotSentLowat, error) {
 	var auto string
 	if json.Unmarshal(raw, &auto) == nil {
 		if NotSentLowat(auto) != NotSentLowatAuto {
-			return "", fmt.Errorf("%q: want \"auto\" or a whole number of bytes", auto)
+			return "", fmt.Errorf("notsent lowat %q: want \"auto\" or a whole number of bytes", auto)
 		}
 		return NotSentLowatAuto, nil
 	}
 	var n int
 	if err := json.Unmarshal(raw, &n); err != nil {
-		return "", fmt.Errorf("%s: want \"auto\" or a whole number of bytes", raw)
+		return "", fmt.Errorf("notsent lowat %s: want \"auto\" or a whole number of bytes", raw)
 	}
 	v := NotSentLowat(strconv.Itoa(n))
 	return v, checkNotSentLowat(v)

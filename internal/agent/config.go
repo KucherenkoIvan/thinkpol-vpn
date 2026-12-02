@@ -18,7 +18,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
 // Mode is how a node runs its data plane.
@@ -343,18 +342,18 @@ func checkConnectTimeout(d time.Duration) error {
 type NotSentLowat string
 
 // NotSentLowatAuto, the default, sets each reality link's bound from the
-// path layer's view of the link (transport.NotSentFor).
+// path layer's view of the link (reality.NotSentFor).
 const NotSentLowatAuto NotSentLowat = "auto"
 
-// Bytes is n as reality.Options.NotSentLowat takes it
-// (transport.NotSentAuto for auto); meaningful once checkNotSentLowat
-// passed it.
-func (n NotSentLowat) Bytes() int {
+// Bound is n as reality.Options takes it: auto (NotSentAuto), or bytes
+// (NotSentLowat, 0 for the kernel's default); meaningful once
+// checkNotSentLowat passed it.
+func (n NotSentLowat) Bound() (bytes int, auto bool) {
 	if n == NotSentLowatAuto {
-		return transport.NotSentAuto
+		return 0, true
 	}
 	b, _ := strconv.Atoi(string(n))
-	return b
+	return b, false
 }
 
 // checkNotSentLowat: below a few segments every write waits on the
@@ -363,9 +362,10 @@ func checkNotSentLowat(n NotSentLowat) error {
 	if n == NotSentLowatAuto {
 		return nil
 	}
-	digits := len(n) > 0 && len(n) <= 8 && strings.Trim(string(n), "0123456789") == ""
-	if b := n.Bytes(); !digits || b != 0 && (b < 4096 || b > 4<<20) {
-		return fmt.Errorf("notsent lowat %s: want auto, 4096 to %d bytes, or 0 for the kernel's default", n, 4<<20)
+	// Digits only, no leading zero: at most 7 of them for 4194304.
+	digits := len(n) > 0 && len(n) <= 7 && strings.Trim(string(n), "0123456789") == "" && (n == "0" || n[0] != '0')
+	if b, _ := n.Bound(); !digits || b != 0 && (b < 4096 || b > 4<<20) {
+		return fmt.Errorf("notsent lowat %q: want auto, 4096 to %d bytes, or 0 for the kernel's default", string(n), 4<<20)
 	}
 	return nil
 }

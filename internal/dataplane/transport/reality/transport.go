@@ -2,6 +2,8 @@ package reality
 
 import (
 	"crypto/x509"
+	"log/slog"
+	"net"
 	"net/netip"
 	"syscall"
 	"time"
@@ -34,10 +36,17 @@ type Options struct {
 	ConnectTimeout time.Duration
 	// NotSentLowat bounds, in bytes, what a link's TCP connection holds
 	// not yet sent (transport.SetTCPNotSentLowat), on the links it dials
-	// and accepts; zero leaves the kernel's default, and
-	// transport.NotSentAuto sets each link's from the path layer's view
-	// of it (transport.NotSentFor).
+	// and accepts; zero leaves the kernel's default. A socket that refuses
+	// it fails the dial, or is closed instead of becoming a link.
 	NotSentLowat int
+	// NotSentAuto, in place of NotSentLowat, sets each link's bound from
+	// the path layer's view of it (NotSentFor). A socket that refuses it
+	// keeps the kernel's own bound; the path layer counts and logs that.
+	NotSentAuto bool
+	// Log gets what the adapter can report to no caller: an accepted
+	// connection closed because its socket refused NotSentLowat. Nil
+	// discards it.
+	Log *slog.Logger
 }
 
 // Transport is the reality adapter.
@@ -52,6 +61,10 @@ type Transport struct {
 	sent        *transport.SendMeter
 	connect     time.Duration // per TCP connect attempt
 	notsent     int           // Options.NotSentLowat
+	notsentAuto bool          // Options.NotSentAuto
+	// setNotSent is transport.SetTCPNotSentLowat; tests make it refuse.
+	setNotSent func(net.Conn, int) error
+	log        *slog.Logger
 }
 
 var _ transport.Transport = (*Transport)(nil)
@@ -62,7 +75,11 @@ func New(o Options) *Transport {
 	if t.now == nil {
 		t.now = time.Now
 	}
-	t.connect, t.notsent = o.ConnectTimeout, o.NotSentLowat
+	t.connect, t.notsent, t.notsentAuto, t.log = o.ConnectTimeout, o.NotSentLowat, o.NotSentAuto, o.Log
+	t.setNotSent = transport.SetTCPNotSentLowat
+	if t.log == nil {
+		t.log = slog.New(slog.DiscardHandler)
+	}
 	if t.connect <= 0 {
 		t.connect = DefaultConnectTimeout
 	}

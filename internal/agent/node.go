@@ -575,7 +575,11 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	}
 	// Overlay-only routes leave the links to the OS's routing, another
 	// VPN's included: nothing would route them into the TUN.
-	reg, err := n.plat.Transports(TransportOptions{MarkSockets: n.cfg.RouteScope != routetable.RouteScopeOverlay, ConnectTimeout: n.cfg.ConnectTimeout, NotSentLowat: n.cfg.NotSentLowat.Bytes()})
+	notsent, auto := n.cfg.NotSentLowat.Bound()
+	reg, err := n.plat.Transports(TransportOptions{
+		MarkSockets: n.cfg.RouteScope != routetable.RouteScopeOverlay, ConnectTimeout: n.cfg.ConnectTimeout,
+		NotSentLowat: notsent, NotSentAuto: auto, Log: n.logs.Logger,
+	})
 	if err != nil {
 		unlock()
 		return nil, err
@@ -894,7 +898,7 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	defer n.report.set(func(p *report) { p.workers, p.dnsUpstreamsRefused = nil, 0 })
 	s := &serverSpaces{
 		sup: sup, reg: reg, trust: n.state.Trust,
-		iface: n.cfg.Interface, linkMTU: n.cfg.LinkMTU, lossRedial: n.cfg.LossRedial(), connectTimeout: n.cfg.ConnectTimeout, notsentLowat: n.cfg.NotSentLowat.Bytes(),
+		iface: n.cfg.Interface, linkMTU: n.cfg.LinkMTU, lossRedial: n.cfg.LossRedial(), connectTimeout: n.cfg.ConnectTimeout, notsentLowat: n.cfg.NotSentLowat,
 		dns: n.cfg.DNS, dnsUpstreams: n.dnsUpstreams, egressAllowed: allowed,
 		retryAfter: RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
 		stateDir: n.cfg.StateDir, log: n.logs.Logger,
@@ -938,7 +942,7 @@ type serverSpaces struct {
 	// (WorkerConfig).
 	lossRedial     path.LossRedial
 	connectTimeout time.Duration
-	notsentLowat   int
+	notsentLowat   NotSentLowat
 	retryAfter     time.Duration
 	// after is the retry's timer (nil: time.After); tests move a fake
 	// clock with it.
@@ -994,9 +998,10 @@ func (s *serverSpaces) apply() error {
 	// The worker config's upstream order comes from this snapshot, taken
 	// before SetSpaces finds the uplink again.
 	e := s.sup.Egress()
+	notsent, auto := s.notsentLowat.Bound()
 	config, err := WorkerConfig{
 		Keys: s.follow.keys, Trust: s.trust, Map: s.follow.cur.Bytes(), Interface: s.iface, LinkMTU: s.linkMTU,
-		LossRedial: s.lossRedial, ConnectTimeout: s.connectTimeout, NotSentLowat: s.notsentLowat, DNS: s.dns, DNSUpstreams: s.workerUpstreams(e),
+		LossRedial: s.lossRedial, ConnectTimeout: s.connectTimeout, NotSentLowat: notsent, NotSentAuto: auto, DNS: s.dns, DNSUpstreams: s.workerUpstreams(e),
 	}.Encode()
 	if err != nil {
 		return err

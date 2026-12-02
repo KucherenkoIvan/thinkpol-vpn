@@ -95,6 +95,7 @@ func (a *markAsks) transports(reg *transport.Registry) func(TransportOptions) (*
 	return func(o TransportOptions) (*transport.Registry, error) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
+		o.Log = nil // a node's own; not what is compared
 		a.asks = append(a.asks, o)
 		return reg, nil
 	}
@@ -151,7 +152,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		base := w.dataPlane(reg, NodeKeys{}, nil)
 		base.Namespace.Transports = asks.transports(reg)
 		sess := newFakeSession(s.id)
-		wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1), ConnectTimeout: 3 * time.Second, NotSentLowat: 65536}.Encode()
+		wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1), ConnectTimeout: 3 * time.Second, NotSentAuto: true}.Encode()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +164,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		if got := asks.got(); !slices.Equal(got, []TransportOptions{{ConnectTimeout: 3 * time.Second, NotSentLowat: 65536}}) {
+		if got := asks.got(); !slices.Equal(got, []TransportOptions{{ConnectTimeout: 3 * time.Second, NotSentAuto: true}}) {
 			t.Errorf("transports asked %+v", got)
 		}
 	})
@@ -247,11 +248,11 @@ func TestDeviceHostMTURaiseHold(t *testing.T) {
 	}
 }
 
-// The node's unsent bound reaches the reality transport; zero leaves the
-// kernel's default, transport.NotSentAuto each link's own.
+// The node's unsent bound reaches the reality transport: zero leaves the
+// kernel's default, auto each link's own.
 func TestTransportsTakeTheUnsentBound(t *testing.T) {
-	for _, set := range []int{0, 65536, transport.NotSentAuto} {
-		reg, err := Transports(TransportOptions{NotSentLowat: set})
+	for _, set := range []TransportOptions{{}, {NotSentLowat: 65536}, {NotSentAuto: true}} {
+		reg, err := Transports(set)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -259,8 +260,8 @@ func TestTransportsTakeTheUnsentBound(t *testing.T) {
 		if !ok {
 			t.Fatal("no reality transport")
 		}
-		if got := tr.(*reality.Transport).NotSentLowat(); got != set {
-			t.Errorf("unsent bound %d set: %d", set, got)
+		if n, auto := tr.(*reality.Transport).NotSent(); n != set.NotSentLowat || auto != set.NotSentAuto {
+			t.Errorf("unsent bound %+v set: %d, auto %v", set, n, auto)
 		}
 	}
 }

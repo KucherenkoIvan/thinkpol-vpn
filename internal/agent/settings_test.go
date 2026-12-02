@@ -19,7 +19,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
@@ -83,14 +82,14 @@ func TestTheNodeFileIsStrictJSON(t *testing.T) {
 		{"the unsent bound at its bounds", `{"notsent_lowat": 4096}`, ""},
 		{"the unsent bound at its upper bound", `{"notsent_lowat": 4194304}`, ""},
 		{"the unsent bound auto", `{"notsent_lowat": "auto"}`, ""},
-		{"an unsent bound too small", `{"notsent_lowat": 4095}`, `key "notsent_lowat": notsent lowat 4095: want auto, 4096 to 4194304 bytes, or 0`},
-		{"an unsent bound too large", `{"notsent_lowat": 4194305}`, `key "notsent_lowat": notsent lowat 4194305`},
-		{"a negative unsent bound", `{"notsent_lowat": -1}`, `key "notsent_lowat": notsent lowat -1`},
-		{"an unsent bound as another string", `{"notsent_lowat": "16k"}`, `key "notsent_lowat": "16k": want "auto" or a whole number of bytes`},
-		{"an unsent bound in bytes as a string", `{"notsent_lowat": "16384"}`, `key "notsent_lowat": "16384": want "auto" or a whole number of bytes`},
-		{"auto in another case", `{"notsent_lowat": "Auto"}`, `key "notsent_lowat": "Auto": want "auto"`},
-		{"an unsent bound with a fraction", `{"notsent_lowat": 16384.5}`, `key "notsent_lowat": 16384.5: want "auto" or a whole number of bytes`},
-		{"an unsent bound as a list", `{"notsent_lowat": [16384]}`, `key "notsent_lowat": [16384]: want "auto" or a whole number of bytes`},
+		{"an unsent bound too small", `{"notsent_lowat": 4095}`, `key "notsent_lowat": notsent lowat "4095": want auto, 4096 to 4194304 bytes, or 0`},
+		{"an unsent bound too large", `{"notsent_lowat": 4194305}`, `key "notsent_lowat": notsent lowat "4194305"`},
+		{"a negative unsent bound", `{"notsent_lowat": -1}`, `key "notsent_lowat": notsent lowat "-1"`},
+		{"an unsent bound as another string", `{"notsent_lowat": "16k"}`, `key "notsent_lowat": notsent lowat "16k": want "auto" or a whole number of bytes`},
+		{"an unsent bound in bytes as a string", `{"notsent_lowat": "16384"}`, `key "notsent_lowat": notsent lowat "16384": want "auto" or a whole number of bytes`},
+		{"auto in another case", `{"notsent_lowat": "Auto"}`, `key "notsent_lowat": notsent lowat "Auto": want "auto"`},
+		{"an unsent bound with a fraction", `{"notsent_lowat": 16384.5}`, `key "notsent_lowat": notsent lowat 16384.5: want "auto" or a whole number of bytes`},
+		{"an unsent bound as a list", `{"notsent_lowat": [16384]}`, `key "notsent_lowat": notsent lowat [16384]: want "auto" or a whole number of bytes`},
 		{"redial on loss as a string", `{"redial_on_loss": "no"}`, `key "redial_on_loss": want true or false, not string`},
 		{"routes all", `{"routes": "all"}`, ""},
 		{"bad routes", `{"routes": "direct"}`, `key "routes": routes "direct": want all or overlay`},
@@ -306,20 +305,21 @@ func TestNodeSettingsPrecedence(t *testing.T) {
 			}},
 		{"the unsent bound: the default", `{}`, nil, nil,
 			func(c Config) bool {
-				return c.NotSentLowat == NotSentLowatAuto && c.NotSentLowat.Bytes() == transport.NotSentAuto
+				b, auto := c.NotSentLowat.Bound()
+				return c.NotSentLowat == NotSentLowatAuto && b == 0 && auto
 			}},
 		{"the unsent bound from the file", `{"notsent_lowat": 0}`, nil, nil,
-			func(c Config) bool { return c.NotSentLowat == "0" && c.NotSentLowat.Bytes() == 0 }},
+			func(c Config) bool { return c.NotSentLowat == "0" && bound(c) == 0 }},
 		{"the unsent bound from the file, in bytes", `{"notsent_lowat": 65536}`, nil, nil,
-			func(c Config) bool { return c.NotSentLowat.Bytes() == 65536 }},
+			func(c Config) bool { return bound(c) == 65536 }},
 		{"the unsent bound from the file, auto", `{"notsent_lowat": "auto"}`, nil, nil,
 			func(c Config) bool { return c.NotSentLowat == NotSentLowatAuto }},
 		{"the unsent bound: the environment over the file", `{"notsent_lowat": 0}`, map[string]string{"THINKPOL_NOTSENT_LOWAT": "65536"}, nil,
-			func(c Config) bool { return c.NotSentLowat.Bytes() == 65536 }},
+			func(c Config) bool { return bound(c) == 65536 }},
 		{"the unsent bound: auto from the environment over the file", `{"notsent_lowat": 0}`, map[string]string{"THINKPOL_NOTSENT_LOWAT": "auto"}, nil,
 			func(c Config) bool { return c.NotSentLowat == NotSentLowatAuto }},
 		{"the unsent bound: a flag over the environment", `{}`, map[string]string{"THINKPOL_NOTSENT_LOWAT": "65536"}, []string{"-notsent-lowat", "8192"},
-			func(c Config) bool { return c.NotSentLowat.Bytes() == 8192 }},
+			func(c Config) bool { return bound(c) == 8192 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			unsetTHINKPOL(t)
@@ -484,4 +484,12 @@ func TestRulesLocalIsCarriedOverIntoTheDeviceFile(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(server, LocalRulesFile)); err != nil {
 		t.Fatalf("a server removed rules.local: %v", err)
 	}
+}
+
+// bound is c's unsent bound in bytes, -1 for auto.
+func bound(c Config) int {
+	if b, auto := c.NotSentLowat.Bound(); !auto {
+		return b
+	}
+	return -1
 }

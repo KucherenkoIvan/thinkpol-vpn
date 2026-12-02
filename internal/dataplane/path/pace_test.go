@@ -1,6 +1,7 @@
 package path
 
 import (
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -8,10 +9,12 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// An extremum keeps its best sample for half a window to a whole one: a
-// better sample takes over at once, a worse one only once the halves have
-// turned past the better, and after a silence of a window the next sample
-// stands alone. Without samples the last ones stand.
+// An extremum keeps its best sample for two half windows: a better sample
+// takes over at once, a worse one only once the halves have turned past
+// the better. After a silence the next sample opens a half of its own and
+// the half before stands beside it: one late sample doesn't discard a
+// better one, a second late half does. Without samples the last ones
+// stand.
 func TestExtremumKeepsTheWindowsBest(t *testing.T) {
 	const s = int64(time.Second)
 	for _, c := range []struct {
@@ -19,8 +22,8 @@ func TestExtremumKeepsTheWindowsBest(t *testing.T) {
 		steps [][2]int64 // sample, at (s)
 		want  []int64    // value after each
 	}{
-		{false, [][2]int64{{100, 1}, {50, 2}, {80, 6}, {90, 11}, {95, 12}, {120, 40}}, []int64{100, 50, 50, 80, 80, 120}},
-		{true, [][2]int64{{100, 1}, {150, 2}, {80, 6}, {90, 11}, {70, 12}, {10, 40}}, []int64{100, 150, 150, 90, 90, 10}},
+		{false, [][2]int64{{100, 1}, {50, 2}, {80, 6}, {90, 11}, {95, 12}, {120, 40}, {130, 46}}, []int64{100, 50, 50, 80, 80, 90, 120}},
+		{true, [][2]int64{{100, 1}, {150, 2}, {80, 6}, {90, 11}, {70, 12}, {10, 40}, {5, 46}}, []int64{100, 150, 150, 90, 90, 90, 10}},
 	} {
 		e := extremum{max: c.max}
 		if v := e.value(); v != 0 {
@@ -35,53 +38,100 @@ func TestExtremumKeepsTheWindowsBest(t *testing.T) {
 	}
 }
 
-// TestPaceDoesNotRunAway closes the loop the bound sits in: every round
-// trip the link measures includes the unsent bytes the bound let the
-// kernel hold (bound ÷ rate), and most include a standing queue that
-// grows for the whole run, as the smoothed round trip under load does; one
-// sample in eight comes when the standing queue drained. The bound
-// settles at the fixed point of a quarter of the product, a third of the
-// rate times the base round trip, and stays there however far the
-// smoothed round trip grows.
-func TestPaceDoesNotRunAway(t *testing.T) {
+// Only a frame that expects an answer is timed, and only an ack within the
+// answer window makes it a round trip: a reply or keepalive is acked
+// whenever the far end next writes, and a late ack is the far end having
+// had nothing to say. A timed frame left waiting past the window gives way
+// to the next frame that expects an answer. A probe is answered at once,
+// so its round trip always counts.
+func TestPaceTimesOnlyPromptAnswers(t *testing.T) {
 	const (
-		rate = 12_500_000 // bytes/s: 100 Mbit/s
-		base = 100 * time.Millisecond
-		tick = 500 * time.Millisecond
+		ms = int64(time.Millisecond)
+		r  = 1000 * ms
+		at = 5000 * ms // node time 0 is no time
 	)
+	for _, c := range []struct {
+		name string
+		run  func(p *pace)
+		want int64
+	}{
+		{"a frame that expects no answer", func(p *pace) {
+			p.timeLocked(1, at, false, r)
+			p.ackedLocked(1, 1, at+50*ms, r)
+		}, 0},
+		{"answered within the window", func(p *pace) {
+			p.timeLocked(1, at, true, r)
+			p.ackedLocked(1, 1, at+120*ms, r)
+		}, 120 * ms},
+		{"answered past the window", func(p *pace) {
+			p.timeLocked(1, at, true, r)
+			p.ackedLocked(1, 1, at+r+ms, r)
+		}, 0},
+		{"after a late answer the next frame is timed", func(p *pace) {
+			p.timeLocked(1, at, true, r)
+			p.ackedLocked(1, 1, at+8000*ms, r)
+			p.timeLocked(2, at+8000*ms, true, r)
+			p.ackedLocked(2, 2, at+8100*ms, r)
+		}, 100 * ms},
+		{"a timed frame waiting past the window gives way", func(p *pace) {
+			p.timeLocked(1, at, true, r)
+			p.timeLocked(2, at+500*ms, true, r)
+			p.timeLocked(3, at+r+ms, true, r)
+			p.ackedLocked(3, 3, at+r+91*ms, r)
+		}, 90 * ms},
+		{"a probe's reply, however late", func(p *pace) {
+			p.probedLocked(1500*ms, at)
+		}, 1500 * ms},
+	} {
+		var p pace
+		c.run(&p)
+		if got := p.rtt.value(); got != c.want {
+			t.Errorf("%s: minimum round trip %v, want %v", c.name, time.Duration(got), time.Duration(c.want))
+		}
+	}
+}
+
+// The interval in which the transport changed its unsent bound isn't a
+// rate sample: the socket took up the raise at once, which isn't the
+// rate the link carries. The interval after it is.
+func TestPaceRateSkipsTheBoundsUptake(t *testing.T) {
+	const tick = int64(500 * time.Millisecond)
 	var p pace
 	p.rate.max = true
-	bound, srtt := transport.NotSentAutoMin, base
+	p.bound(16384)
 	var out uint64
-	settled := 0
-	for i := 1; i <= 1200; i++ {
-		now := int64(i) * int64(tick)
-		standing := time.Duration(i) * 2 * time.Millisecond // up to 2.4 s
-		for s := range 8 {
-			rtt := base + time.Duration(float64(bound)/rate*float64(time.Second))
-			if s != 0 || i%8 != 0 {
-				rtt += standing
-			}
-			p.rtt.add(int64(rtt), now)
-			srtt = (7*srtt + rtt) / 8
-		}
-		out += uint64(rate * tick.Seconds())
-		p.sampleRate(out, now)
-		bound = transport.NotSentFor(bound, transport.PathView{SendRate: uint64(p.rate.value()), MinRTT: time.Duration(p.rtt.value())})
-		if i > 200 {
-			settled = max(settled, bound)
-		}
+	at := int64(0)
+	step := func(sent uint64) {
+		at += tick
+		out += sent
+		p.sampleRate(out, at)
 	}
-	fixed := rate * base.Seconds() / 3
-	t.Logf("bound settled at most %d, ended %d; fixed point %.0f; smoothed round trip %v", settled, bound, fixed, srtt)
-	if float64(settled) > 1.5*fixed || float64(bound) < fixed/1.5 {
-		t.Errorf("the bound reached %d and ended at %d, want within a step of %.0f (a third of rate × base round trip)", settled, bound, fixed)
+	step(0)
+	step(500_000)
+	p.bound(300_000)
+	step(500_000 + 300_000 - 16384)
+	if r := p.rate.value(); r != 1_000_000 {
+		t.Fatalf("rate %d B/s over the interval the bound rose in, want 1000000 (the interval skipped)", r)
 	}
-	if srtt < 2*time.Second {
-		t.Fatalf("the smoothed round trip ended at %v: the run didn't load the link", srtt)
+	step(600_000)
+	if r := p.rate.value(); r != 1_200_000 {
+		t.Fatalf("rate %d B/s the interval after, want 1200000", r)
 	}
-	if bySRTT := float64(rate) * srtt.Seconds() / 4; bySRTT < 10*fixed {
-		t.Fatalf("a quarter of rate × the smoothed round trip is %.0f, too close to %.0f to tell them apart", bySRTT, fixed)
+}
+
+// A watcher tick that comes sooner than paceMinInterval after the last
+// sample (a ticker catching up) leaves its bytes to the next: a burst
+// over a few milliseconds doesn't read as a rate.
+func TestPaceRateIntervalsAreAtLeastAQuarterSecond(t *testing.T) {
+	const ms = int64(time.Millisecond)
+	var p pace
+	p.rate.max = true
+	p.sampleRate(0, 1000*ms)
+	p.sampleRate(500_000, 1500*ms)
+	p.sampleRate(800_000, 1510*ms)
+	p.sampleRate(1_000_000, 2000*ms)
+	if r := p.rate.value(); r != 1_000_000 {
+		t.Fatalf("rate %d B/s, want 1000000: the 10 ms interval left to the next", r)
 	}
 }
 
@@ -92,10 +142,11 @@ type viewing struct {
 	views []transport.PathView
 }
 
-func (v *viewing) ObservePath(p transport.PathView) {
+func (v *viewing) ObservePath(p transport.PathView) (int, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.views = append(v.views, p)
+	return 0, nil
 }
 
 func (v *viewing) last() transport.PathView {
@@ -128,7 +179,7 @@ func TestPaceMeasuresTheLink(t *testing.T) {
 			data(lb)
 			if e := h.elapsed(); e-observed >= 500*time.Millisecond {
 				observed = e
-				la.observe(la.node.now())
+				la.observe()
 			}
 		}
 		h.run(4*time.Second, both)
@@ -150,7 +201,9 @@ func TestPaceMeasuresTheLink(t *testing.T) {
 		if v := vx.last(); v.MinRTT > 100*time.Millisecond+2*h.step {
 			t.Errorf("minimum round trip %v within the window of the 100 ms ones, want it kept", v.MinRTT)
 		}
-		h.run(paceWindow, both)
+		// A sample lasts until the second half window after its own opens,
+		// and the view is handed over every 500 ms.
+		h.run(paceWindow+time.Second, both)
 		if v := vx.last(); v.MinRTT < 350*time.Millisecond || v.MinRTT > 350*time.Millisecond+2*h.step {
 			t.Errorf("minimum round trip %v a window after the way back slowed, want the path's 350 ms", v.MinRTT)
 		}
@@ -178,6 +231,41 @@ func TestTheWatcherHandsEveryLinkItsView(t *testing.T) {
 			if n < 5 {
 				t.Errorf("%s end: %d views in a second of 100 ms ticks, want about 10", c.name, n)
 			}
+		}
+	})
+}
+
+// bounding is a pipe end whose transport reports an unsent bound, and a
+// refusal at its first view.
+type bounding struct {
+	*pend
+	n   int
+	err error
+}
+
+func (b *bounding) ObservePath(transport.PathView) (int, error) {
+	err := b.err
+	b.err = nil
+	return b.n, err
+}
+
+// The unsent bound a link's transport reports goes into the link's
+// status; a refusal it reports is counted once.
+func TestTheStatusShowsTheUnsentBound(t *testing.T) {
+	bubble(t, func(t *testing.T) {
+		h := newHarness(t, nil)
+		x, y, _, _ := h.pipe()
+		bx := &bounding{pend: x, n: 65536, err: errors.New("refused")}
+		la := h.a.addLink(h.b.id, bx, true, "reality", 0, transport.Shaping{})
+		h.b.addLink(h.a.id, y, false, "reality", -1, transport.Shaping{})
+		for range 3 {
+			la.observe()
+		}
+		if got := la.nb.status(h.a.now())[0].UnsentBound; got != 65536 {
+			t.Errorf("status unsent bound %d, want 65536", got)
+		}
+		if got := h.a.Counters().UnsentBoundRefused; got != 1 {
+			t.Errorf("%d refusals counted, want 1", got)
 		}
 	})
 }

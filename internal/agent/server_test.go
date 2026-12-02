@@ -221,7 +221,7 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	sup := &fakeSupervisor{}
 	redial := path.LossRedial{Off: true, Threshold: 0.025, MinWait: 5 * time.Minute, MaxPerHour: 2}
 	runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
-		ss.lossRedial, ss.connectTimeout, ss.notsentLowat = redial, 3*time.Second, 65536
+		ss.lossRedial, ss.connectTimeout, ss.notsentLowat = redial, 3*time.Second, NotSentLowatAuto
 	})
 	eventually(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
 	sp, _, _ := sup.last()
@@ -229,8 +229,8 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.LossRedial != redial || c.ConnectTimeout != 3*time.Second || c.NotSentLowat != 65536 {
-		t.Fatalf("the worker config's loss rule %+v, connect timeout %v, unsent bound %d", c.LossRedial, c.ConnectTimeout, c.NotSentLowat)
+	if c.LossRedial != redial || c.ConnectTimeout != 3*time.Second || c.NotSentLowat != 0 || !c.NotSentAuto {
+		t.Fatalf("the worker config's loss rule %+v, connect timeout %v, unsent bound %d, auto %v", c.LossRedial, c.ConnectTimeout, c.NotSentLowat, c.NotSentAuto)
 	}
 	dp := workerDataPlane(DataPlane{}, c, slog.New(slog.DiscardHandler), worker.NewSeeds())
 	if dp.LossRedial != redial {

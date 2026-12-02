@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"log/slog"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
@@ -17,11 +18,13 @@ type TransportOptions struct {
 	// (reality.Options.ConnectTimeout; the node's connect_timeout); zero
 	// is the default.
 	ConnectTimeout time.Duration
-	// NotSentLowat bounds a reality link's unsent bytes
-	// (reality.Options.NotSentLowat; the node's notsent_lowat,
-	// NotSentLowat.Bytes): zero is the kernel's default,
-	// transport.NotSentAuto each link's own.
+	// NotSentLowat and NotSentAuto bound a reality link's unsent bytes
+	// (reality.Options; the node's notsent_lowat, NotSentLowat.Bound).
 	NotSentLowat int
+	NotSentAuto  bool
+	// Log gets what the transports report on their own
+	// (reality.Options.Log).
+	Log *slog.Logger
 }
 
 // Transports is the node's transport registry: every transport a map may
@@ -36,7 +39,7 @@ type TransportOptions struct {
 // CAP_NET_ADMIN over the namespace). Never WireGuard: it has no sockets.
 func Transports(o TransportOptions) (*transport.Registry, error) {
 	var uo udp.Options
-	ro := reality.Options{ConnectTimeout: o.ConnectTimeout, NotSentLowat: o.NotSentLowat}
+	ro := reality.Options{ConnectTimeout: o.ConnectTimeout, NotSentLowat: o.NotSentLowat, NotSentAuto: o.NotSentAuto, Log: o.Log}
 	if o.MarkSockets {
 		uo.Control = routetable.SocketControl()
 		ro.Control = uo.Control

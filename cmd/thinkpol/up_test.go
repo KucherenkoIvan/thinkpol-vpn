@@ -274,8 +274,8 @@ func TestUpRefusesABadNodeFile(t *testing.T) {
 		"invalid JSON":               {`{"mode": "device",}`, nil, "invalid JSON"},
 		"an upstream that isn't one": {`{"dns_upstream": ["192.0.2.53:0"]}`, nil, `key "dns_upstream": DNS upstream "192.0.2.53:0"`},
 		"bad routes":                 {`{"routes": "direct"}`, nil, `key "routes": routes "direct"`},
-		"an unsent bound too small":  {`{"notsent_lowat": 1024}`, nil, `key "notsent_lowat": notsent lowat 1024`},
-		"an unsent bound not auto":   {`{"notsent_lowat": "max"}`, nil, `key "notsent_lowat": "max": want "auto" or a whole number`},
+		"an unsent bound too small":  {`{"notsent_lowat": 1024}`, nil, `key "notsent_lowat": notsent lowat "1024"`},
+		"an unsent bound not auto":   {`{"notsent_lowat": "max"}`, nil, `key "notsent_lowat": notsent lowat "max": want "auto" or a whole number`},
 	} {
 		if err := os.WriteFile(filepath.Join(state, agent.NodeFile), []byte(tc.file), 0o600); err != nil {
 			t.Fatal(err)
@@ -309,10 +309,11 @@ func TestUpRefusesABadEnvironment(t *testing.T) {
 		"bad routes":                                  {map[string]string{"THINKPOL_ROUTES": "direct"}, []string{"-api-socket", "api.sock"}, `routes "direct": want all or overlay`},
 		"overlay routes on a server":                  {map[string]string{"THINKPOL_MODE": "server"}, []string{"-routes", "overlay", "-api-socket", "api.sock"}, `routes "overlay": a device's setting`},
 		"the kill switch with overlay routes":         {map[string]string{"THINKPOL_KILL_SWITCH": "true"}, []string{"-routes", "overlay", "-api-socket", "api.sock"}, `kill switch on with routes "overlay"`},
-		"an unsent bound too small":                   {map[string]string{"THINKPOL_NOTSENT_LOWAT": "100"}, []string{"-api-socket", "api.sock"}, "notsent lowat 100: want auto, 4096 to 4194304 bytes"},
-		"an unsent bound too large, by flag":          {nil, []string{"-notsent-lowat", "4194305", "-api-socket", "api.sock"}, "notsent lowat 4194305"},
-		"an unsent bound that is neither":             {map[string]string{"THINKPOL_NOTSENT_LOWAT": "16k"}, []string{"-api-socket", "api.sock"}, "notsent lowat 16k: want auto"},
-		"an unsent bound with a sign, by flag":        {nil, []string{"-notsent-lowat", "+16384", "-api-socket", "api.sock"}, "notsent lowat +16384"},
+		"an unsent bound too small":                   {map[string]string{"THINKPOL_NOTSENT_LOWAT": "100"}, []string{"-api-socket", "api.sock"}, "notsent lowat \"100\": want auto, 4096 to 4194304 bytes"},
+		"an unsent bound too large, by flag":          {nil, []string{"-notsent-lowat", "4194305", "-api-socket", "api.sock"}, "notsent lowat \"4194305\""},
+		"an unsent bound that is neither":             {map[string]string{"THINKPOL_NOTSENT_LOWAT": "16k"}, []string{"-api-socket", "api.sock"}, "notsent lowat \"16k\": want auto"},
+		"an unsent bound with a sign, by flag":        {nil, []string{"-notsent-lowat", "+16384", "-api-socket", "api.sock"}, "notsent lowat \"+16384\""},
+		"an unsent bound with a leading zero":         {map[string]string{"THINKPOL_NOTSENT_LOWAT": "016384"}, []string{"-api-socket", "api.sock"}, "notsent lowat \"016384\""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for k, v := range tc.env {
