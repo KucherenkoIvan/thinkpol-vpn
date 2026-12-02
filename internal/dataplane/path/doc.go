@@ -63,22 +63,30 @@
 // at 2 Mbit/s, which inner TCP sees as delay and then as a burst of
 // losses.
 //
-// On a stream transport that coalesces (docs/design/transports.md
-// "Writing what is already queued", TP-304), the writer takes the frame
-// it waited for and then, without waiting, whatever else the lanes already
-// hold, in the lanes' order, CoDel judging each packet as it is taken. It
-// stops at about one record's bytes and hands them to the transport,
-// saying whether frames still wait, so that the transport writes full
-// records while they do and the rest at once when they don't. It never
-// waits for a frame to fill a record, so a frame leaves no later than it
-// would alone. A WireGuard control frame (handshake message or keepalive)
-// is written in a record of its own: what the writer took before it is
-// flushed first. A close notice ends its batch. Each frame is stamped with
-// its seq and counted as before. It counts as written once the record
-// that carries its last byte is written, and liveness and the pace
-// estimator time it from that write. A frame the transport refuses as too
-// long is refused alone, before it joins a batch. Datagram links write one
-// frame at a time.
+// On a stream transport with coalescing on ([Options.Coalesce], off by
+// default until TP-304's record-size gate passes; docs/design/transports.md
+// "Writing what is already queued"), the writer hands the transport each
+// frame it takes, in the lanes' order, and says whether frames still wait
+// in the lanes, and the record cap: the link's rate × 5 ms (CoDel's
+// target), at least one frame and at most a full record, the rate the pace
+// estimator's (one record until it has one). The transport writes records
+// of the cap while frames wait and the rest at once when they don't.
+// Whether frames still wait is read after CoDel took the frame, since admit
+// can empty the packet lane, and the writer never waits for a frame while
+// the transport holds part of a record: it has the transport write it
+// first. Nothing waits at the writer. A liveness frame (probe, reply, close
+// notice) ends its record, which is written at once. A WireGuard handshake
+// message (initiation, response, cookie reply) gets a record of its own,
+// what the writer took before it written first, until the writer's run (the
+// frames taken since its lanes were last empty) has written a record of the
+// cap; after that it rides like a packet. Keepalives ride. Ending a record
+// early for a liveness frame or a lone handshake spends one of the link's
+// cut tokens, one per 100 ms with a burst of two; with none left, the frame
+// rides. Each frame is stamped with its seq and counted as before, and
+// counts as written once the record that carries its last byte is written:
+// liveness and the pace estimator time it from that write. A frame the
+// transport refuses as too long is refused alone, before it joins. Datagram
+// links write one frame at a time.
 //
 // What the lanes can't reach is the outer TCP's own send buffer below the
 // writer (a reality link's unsent bytes): under a saturating upload at

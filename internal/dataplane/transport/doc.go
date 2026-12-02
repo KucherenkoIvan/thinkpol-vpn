@@ -105,17 +105,18 @@
 //     ([Padding]), a batching window, timing jitter, and idle cover
 //     traffic. Sizes are what a capture sees.
 //   - Coalescing, which is not shaping (docs/design/transports.md
-//     "Writing what is already queued", TP-304): a stream transport may
-//     take the frames the path layer already has queued and write them as
-//     one stream of records, filling records while the backlog lasts and
-//     writing what is left at once when it ends. It waits for nothing, so
-//     it moves no frame later, adds nothing to MaxDelay and isn't a
-//     batching window. The map can't ask for it, and a transport that
-//     coalesces still refuses a batching window it doesn't hold packets
-//     for. Padding then applies per unit on the wire, a record whatever it
-//     carries, never per packet inside it. WireGuard's handshake messages
-//     and keepalives are written in records of their own. A datagram
-//     transport writes one datagram per packet.
+//     "Writing what is already queued", TP-304; off unless the path
+//     layer's Options.Coalesce turns it on): a stream transport may take
+//     the frames the path layer already has queued and write them as one
+//     stream of records, filling records while the backlog lasts and
+//     writing what is left at once when it ends. Nothing waits at the
+//     writer, so it adds nothing to MaxDelay and isn't a batching window,
+//     but the far end reads a frame only once its whole record arrived, up
+//     to (record - frame) / rate later than alone. The map can't ask for
+//     it, and a transport that coalesces still refuses a batching window.
+//     Padding then applies per unit on the wire, a record whatever it
+//     carries, never per packet inside it. A datagram transport writes one
+//     datagram per packet.
 //   - Per end: each end of a link shapes what it sends. The map's endpoint
 //     carries the dialing end's shaping, its inbound link the listening
 //     end's, in a shaping field next to the transport's settings; the

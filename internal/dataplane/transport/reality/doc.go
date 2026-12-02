@@ -299,27 +299,32 @@
 //
 // # Writes
 //
-// A link writes the frames the path layer already has queued as one stream
-// of records, and waits for nothing (docs/design/transports.md "Writing
-// what is already queued", TP-304). The path layer's writer hands it the
-// frame at the head of its lanes and whatever else is already in them,
-// and says whether more is still waiting. While more is waiting than one
-// record holds, the link writes full records: 16384 bytes of plaintext,
-// 16406 on the wire. A frame that doesn't fit goes on in the next record.
-// When the lanes are empty, what is left goes at once as a last, partial
-// record. A frame alone is one record, as before TP-304. Each record is
-// one write on the TCP connection, which Go's TLS does for every record
-// anyway, so the most a write carries is one record. WireGuard's
-// handshake messages and keepalives are written in records of their own
-// (the path layer flushes what it took before one), and a close notice
-// ends its record.
+// With the path layer's coalescing on (path.Options.Coalesce, off by
+// default until TP-304's record-size gate passes), a link writes the
+// frames the path layer already has queued as one stream of records, and
+// nothing waits at the writer (docs/design/transports.md "Writing what is
+// already queued"). The path layer's writer hands it each frame it takes
+// and says whether more still wait, and the record cap (the link's rate ×
+// 5 ms, at least one frame, at most a full record). While frames wait, the
+// link holds what is less than the cap and writes each record as it
+// reaches it: from about 26 Mbit/s up a full record, 16384 bytes of
+// plaintext, 16406 on the wire. A frame that doesn't fit goes on in the
+// next record. When nothing waits, or the path layer ends a record early
+// (after a liveness frame, before a lone handshake message), what is held
+// goes at once as a last, partial record. A frame alone is one record, as
+// before TP-304. Each record is one write on the TCP connection, which
+// Go's TLS does for every record anyway. The far end reads a frame only
+// once its whole record arrived: up to (record - frame) / rate later than
+// alone: at most 5 ms below about 26 Mbit/s, where the cap binds, and
+// 1.3 ms at 100 Mbit/s for a frame at the head of a full record.
 //
 // The unsent bound below meets the records at its 16 KiB floor, where a
-// LAN link's bound sits: a write is taken while the unsent bytes are under
-// the bound, and on Linux a writer blocked on it is woken once they fall
-// under half of it. So a coalescing link holds 8 to about 24 KiB unsent,
-// and has half the bound's drain time to bring the next record. While the
-// writer waits, the next record's frames wait in the path layer's lanes.
+// slow or LAN link's bound sits: a write is taken while the unsent bytes
+// are under the bound, and on Linux a writer blocked on it is woken once
+// they fall under half of it. So a coalescing link holds 8 to about 24
+// KiB unsent, and has half the bound's drain time to bring the next
+// record. While the writer waits, the next record's frames wait in the
+// path layer's lanes.
 //
 // # Shaping
 //

@@ -23,9 +23,8 @@ Measured in the lab (2026-12-02, LAN-like, a relay in container mode between two
 - The next limits after it are WireGuard's crypto goroutines and the inner TCP, not the path layer.
 
 ## Scope
-- **Design first:** update the rule in docs/design/transports.md (and the reality and transport package docs) that refuses batching. That rule exists because a batching window holds packets to fill a record: it adds delay and a timer rhythm a censor can see, and reality never honoured the map's batching window, so it refuses one rather than weaken it. What replaces it here is not a window: only frames already queued are coalesced, nothing waits to fill a record, and the map's batching window stays refused. Say how padding applies (per record, not per packet unit) and how the MinRecord floor and RR65 read afterwards.
-- path: the writer drains frames already queued (after the lanes' order from TP-302: probes, the WireGuard control lane, packets) into one batch up to a byte cap (16 KB, one full record); each frame is stamped and counted as today.
-- reality: a batch write that appends a unit per frame and does one `tls.Write`. The receiver's wire format is unchanged, so old and new ends interoperate.
+- **Design first:** update the rule in docs/design/transports.md (and the reality, transport and path package docs) that refuses batching. That rule exists because a batching window holds packets to fill a record: it adds delay and a timer rhythm a censor can see, and reality never honoured the map's batching window, so it refuses one rather than weaken it. What replaces it here is not a window: only frames already queued are coalesced, nothing waits at the writer, and the map's batching window stays refused.
+- The mechanism, its switch, the tests and the gates are as the Notes say (the design, the gates and phase 2's plan below). The research hack's batches of whole frames are not the design.
 - udp and other datagram transports keep one datagram per packet.
 
 ## Out of scope
@@ -44,137 +43,183 @@ Measured in the lab (2026-12-02, LAN-like, a relay in container mode between two
 - [ ] `make lint` and `make test` pass
 
 ## Notes
-**Status: phase 1 (the design) done, awaiting the owner's design review. No code lands before it.**
+**Status: phase 1 (the design), revised after two reviews and a measurement; awaiting the owner's design review. No code lands before it.**
 
-- **Shipping is blocked until both gates pass** (censor matrix, record-size histogram).
-- TP-305 changed the same reality write path and is merged; how the two meet is in the design (below).
-- Found by the TP-299 research; the research branch is never merged. Its numbers predate TP-302 and TP-305: one tail-drop queue and the kernel's own unsent bound.
+- **Coalescing lands off in production** (`path.Options.Coalesce`). The lab switches it on. The default flips only once both gates pass, in the gate ticket (phase 2's split).
+- TP-305 changed the same reality write path and is merged; how the two meet is in the design (below), now measured.
+- Found by the TP-299 research; the research branch is never merged. Its numbers predate TP-302 and TP-305.
+
+### Measured: record sizes and throughput (2026-12-02)
+A throwaway experiment on a scratch branch from master (deleted after). The send queue's lab: device-a uploads over one `reality` link to server-1 (container mode) through the router, iperf3 TCP, 25 s (20 s on the LAN). The router shapes the link with netem at the rate and a 100 ms round trip, or not at all ("LAN"). The new rule: device-a's writer hands each frame on and says whether more wait; the transport writes full records while they do and the rest when they don't. Handshakes and liveness frames went alone, as the first design had it.
+- Sizes are on-wire: 5 bytes of header plus the TLS length field, so 16,406 is a full record and 512 the floor. They were counted at device-a's writer, which is exact here: each record is one write of a known size.
+- Two runs per cell, arms in ABBA order. "auto" is TP-305's product bound; "kernel" is `-notsent-lowat 0`.
+
+| Cell | Arm | Median record (B) | Full records: by count / by bytes | Records per MB | Ping under load | Goodput (Mbit/s) |
+|---|---|---|---|---|---|---|
+| 2 Mbit/s | on, auto | 4,312–5,742 (4 runs) | 5.3–7.5 % / 16.6–19.8 % | 159–192 | 277–319 ms | 1.7 |
+| 2 Mbit/s | on, kernel | 2,882 | 4.0–6.9 % / 16.7–25.6 % | 228–263 | 693–779 ms | 1.4–1.6 |
+| 2 Mbit/s | off, auto | 1,452 | 0 % | 703 | 271–275 ms | 1.6 |
+| 20 Mbit/s | on, auto | 2,882 | 0.7–0.8 % / 3.5 % | 285–301 | 124–143 ms | 16.6–17.0 |
+| 20 Mbit/s | on, kernel | 2,882 | 1.0 % / 4.1 % | 252–253 | 546–557 ms | 15.8 |
+| 20 Mbit/s | off, auto | 1,452 | 0 % | 690 | 144–156 ms | 16.4–16.5 |
+| 100 Mbit/s | on, auto | 12,892 | 7.2–7.8 % / 9.6–10.4 % | 81–82 | 131–179 ms | 84.0–84.6 |
+| 100 Mbit/s | on, kernel | 12,892 | 6.4–6.9 % / 8.4–9.2 % | 80–81 | 134–135 ms | 84.0–84.6 |
+| LAN | on, auto | 16,406 | 91.2–91.4 % / 95.3–95.4 % | 64 | 2–3 ms | 872–876 |
+| LAN | on, kernel | 16,406 | 91.2 % / 95.4 % | 64 | 2 ms | 871–872 |
+| LAN | off, auto | 1,452 | 0 % | 689 | 8 ms | 234–235 |
+
+- **LAN throughput, on against off** (auto bound, ABBA, 3 runs each): on 869.5 / 876.8 / 878.1, off 237.2 / 230.1 / 228.1 Mbit/s, so medians of 876.8 against 230.1 (3.8×). With the kernel's bound: on 872.7, off 236.5. This was a direct device-to-server link with GSO on, not the relay of the research; phase 2's floor is measured through the relay.
+- **Full records come only when the writer is behind.** A review expected batches of about 8 KiB under the 16 KiB floor. The real mechanism is different: at path-limited rates the writer keeps up, and each record carries what the inner TCP sent at once. Linux's TCP sends about rate × 1 ms of segments at a time, at least two, so records hold 2 packets at 2–20 Mbit/s and 9 at 100 Mbit/s. The bound barely changes this. On the LAN the writer is the bottleneck, and records are full.
+- **The size comb.** Path-limited records sit at 1,452 + 1,430 × (k − 1) bytes, a comb where one record per packet had a single mode at 1,452. Gate 2 judges both against the browser.
+- **Slow link.** At 2 Mbit/s, ping under load was 277–319 ms against 271–275 ms off, about 13 % more. A record of k packets makes its first packet wait for the rest at the far end, and a write under the bound can add up to a record of unsent bytes. Hence the record cap below. At 20 Mbit/s there was no change.
+- **The floor (open question 4).** Coalesced LAN goodput was the same under the auto bound and the kernel's own (876.8 against 872.7 Mbit/s median): the 16 KiB floor doesn't leave the socket empty at LAN rate.
 
 ### Design (phase 1)
 The rule is in docs/design/transports.md, "Writing what is already queued". The mechanism is in the transport, reality and path package docs, and RR65 has the residual. In brief:
-- **The rule.** A stream link writes the frames already queued as full records while the backlog lasts, and the rest at once when it ends. Nothing waits to fill a record, D stays 0, and the map's batching window stays refused. udp keeps one datagram per packet.
-- **Full records, frames straddling.** A write is one record (16,384 bytes of plaintext, 16,406 on the wire), as Go's TLS writes each record with its own `write` anyway. A frame that doesn't fit continues in the next record. The receiver is unchanged, since it never read record boundaries.
-  - This differs from the ticket's first sketch and the research hack, which batched whole frames up to 16 KB. Whole-frame batches give record sizes spread over about 14.9–16.4 KB, which a histogram tells apart at once from a server's exact 16,406.
+- **The rule.** A stream link writes the frames already queued as full records while frames still wait, and the rest at once when none do. Nothing waits at the writer. D stays 0, and the map's batching window stays refused. udp keeps one datagram per packet.
+- **Records of the cap, frames straddling.** A record holds the record cap: rate × 5 ms (CoDel's target), at least one frame, at most a full record (16,384 bytes of plaintext, 16,406 on the wire). The rate is the pace estimator's, and the cap is one record until the estimator has a rate.
+  - From about 26 Mbit/s up the cap is a full record. Below, it bounds a frame's wait for the rest of its record to 5 ms, and at 2 Mbit/s it takes the link back to one frame per record.
+  - A frame that doesn't fit continues in the next record. The receiver is unchanged, since it never read record boundaries.
+  - Whole-frame batches, as the research hack wrote them, would spread a full batch's size over about 14.9–16.4 KB, which a histogram tells apart at once from a server's exact 16,406.
+- **The invariant.** The writer never blocks in `next()` while the transport holds part of a record. Whether frames still wait (`more`) is computed after `admit()`, since CoDel can drop what was behind a packet and empty the lane. Before the writer blocks for a frame, it has the transport write what it holds. CoDel never drops the last packet waiting, so `admit()` itself never blocks.
 - **Padding per record.** The floor, a bucket or random padding applies once per record, and a full record needs none. Random padding never pushes a record past a full one. MinRecord still means that no record is under 512 bytes. A packet alone is still the worst case, so Overhead, MaxPacket and the MTU are unchanged.
-- **WireGuard's control lane keeps records of its own (decided).** Handshake messages, cookie replies and keepalives are written alone, and what the writer took before one is flushed first. Liveness frames ride with the batch, and a close notice ends its record.
-  - Why not let them ride: a light-load rekey riding with its trigger packet is a race, so the count and burst signals would show at some rekeys and not others. That makes the matrix's `reality` rhythm cell, a gate row, a matter of chance, and it hides nothing we can promise.
-  - Kept apart, light-load rekeys are byte for byte master's and RR65 reads as accepted. The cost is a record and a write more per handshake message.
-- **TP-305.**
-  - On a LAN the auto bound sits at its 16 KiB floor, which is one record. Linux takes a write under the bound and wakes a blocked writer under half of it, so the link holds 8 to about 24 KiB unsent, against 8–16 KiB and a packet before.
-  - The bound is what forms the batches: while the writer waits for the socket, frames wait in the lanes, under CoDel and the control lane.
-  - Risk 1: at LAN rates the floor may leave the socket empty, since the writer has about 100 µs at 670 Mbit/s to refill it. Risk 2: at 2 Mbit/s a packet may wait up to about 30 ms more under saturation.
-  - The pace estimator is unchanged: it times a frame from the write of the record that carries the frame's last byte.
+- **Latency, stated honestly.** Nothing waits at the writer. The far end reads a frame only when its whole record has arrived, which adds up to (record − frame) / rate: 65 ms at 2 Mbit/s for the head of a full record, 5 ms at most once the cap binds, 1.3 ms at 100 Mbit/s, 0.15 ms on the LAN. The last frame of a record waits nothing extra.
+- **Liveness frames end their record (the probe rule).** A probe, reply or close notice is added to what is held, and the record is written at once.
+  - It never waits for bytes behind it, so liveness's R and the probe samples of TP-305's minimum see no record wait.
+  - The other options were worse. Riding, a probe is always first in its record (its lane comes first), so it pays the full wait. Written alone, it adds a lone 512-byte record inside a bulk stream, the tell gate 1's new signal looks for. Ending the record costs one partial record, of the kind every emptying lane writes anyway.
+  - The pace estimator needs no other change. Its rate counts bytes written. Its minimum comes from frames near a record's end, and every partial record ends in one. A frame is timed from the write of the record that carries its last byte.
+- **WireGuard's control lane (decided in review).**
+  - A handshake message (initiation, response, cookie reply) gets a record of its own, what is held written first, until the writer's run (frames taken since its lanes were last empty) has written a record of the cap. That covers sporadic single frames, so light load is byte for byte master's and the matrix cell stays deterministic.
+  - After that, a handshake rides like a packet, so a saturating stream gains no lone floor-sized record at each rekey.
+  - Keepalives and everything else on the lane ride.
+- **No forced flush per packet.**
+  - A frame is a control frame by its WireGuard type and length (`wgControlFrame`), and on a relay a forwarded peer can shape packets that way.
+  - Keepalive-shaped frames ride, so they force nothing. Only a handshake-shaped frame taken while part of a record is held, before the run wrote a record of the cap, ends a record early.
+  - Liveness frames are the link's own and never cross a relay; only the adjacent node's probes draw replies.
+  - **The budget:** ending a record early (a liveness cut or a lone handshake) spends one of the link's cut tokens, one per 100 ms with a burst of two. With none left, the frame rides.
+  - Sized against real use: WireGuard sends at most one initiation per peer per 5 s and a response to each, so a relay link carrying 100 peers' rekeys needs about 2 a second. Against a flood, the budget allows at most 10 early records a second, under 0.5 % of a LAN link's records and about 40 kbit/s at 2 Mbit/s.
+- **TP-305.** On a LAN and on slow links the auto bound sits at its 16 KiB floor, one record. Linux takes a write under the bound and wakes a blocked writer under half of it, so the link holds 8 to about 24 KiB unsent. While the writer waits, frames wait in the lanes under CoDel and the control lane. Measured above: the floor doesn't starve the socket, and the pace estimator is unchanged.
 - **The wire by load** (the table in transports.md):
-  - Light: one record per frame, as master.
-  - Medium: inner TCP flights coalesce, so records range from 512 bytes to 16 KB with no change in timing.
-  - Saturating: back-to-back 16,406-byte records in the loaded direction. The reverse direction still carries the inner acks as records, a tell that was there before TP-304 and that coalescing narrows only when that writer falls behind.
+  - Sporadic single frames: one record per frame, as master.
+  - Path-limited (2–100 Mbit/s): records follow the inner TCP's bursts, a comb of 2–9 packets with 1–8 % full records, and 2.4–8.5× fewer records per byte.
+  - Writer-limited (LAN, a relay at its CPU limit): back-to-back 16,406-byte records, 91 % of records and 95 % of bytes.
+  - The reverse direction's inner acks stay a tell (question 7).
 
 ### Gate 1: the censor matrix with coalescing on
-1. **The matrix as is.** Run `make lab-test` and `make lab-test-rhythm-real` on the branch with coalescing on (the product default once built).
-   - Pass: every cell gets its result in the committed RESULTS.md. `reality`'s rhythm cell is still the known tell, blocked by count or by burst only, and the idle cells pass.
-   - RESULTS.md is regenerated from a cited run and committed.
-   - Keep the held cells' traces (`THINKPOL_LAB_TRACES`). From them, count the records longer than one frame's record. The expected count is 0, which shows that the matrix doesn't load the link: a green matrix alone doesn't prove that coalescing is safe.
-2. **A loaded rhythm check**, new and outside RESULTS.md. Name: lab/coalesce_rhythm_test.go, in the long stream.
-   - Setup: `reality` device-a → server-1, held 7.5 minutes with WireGuard's timers at real time, wireguard-rhythm at its default settings, the trace on.
-   - Two loads: (a) medium, iperf3 at `-b 20M` plus the cell's ping every 2 s; (b) a saturating upload plus the ping.
-   - Two arms: coalescing on and off (the lab-only switch below). Two runs per arm and load, which makes 8 holds, about an hour of lab time.
-   - Pass: the on arm is flagged in no hold where the off arm of the same load passed, and every flag names only reasons the off arm also showed.
-   - The traces' record sizes go into these Notes: how many records were coalesced and how many full, per load.
+1. **The matrix as is.** Run `make lab-test` and `make lab-test-rhythm-real` on the branch with `THINKPOL_LAB_PATH_COALESCE=on` for every node: the lab passes it to `thinkpol up`, and `up` passes it to its server workers in their worker config.
+   - Pass: every cell has the result master's RESULTS.md has. `reality`'s rhythm cell is still the known tell, blocked by count or by burst only, and the idle cells pass. RESULTS.md is regenerated from a cited run and committed.
+   - **The light check.** From the held cells' traces (`THINKPOL_LAB_TRACES`), compare each link's record count with its frame count (the link's packets and control frames out, from its status). They must be equal, one record per frame: the matrix doesn't load the link, and a green matrix alone doesn't prove coalescing safe. (A count of records longer than one frame's would read 0 even when two small frames shared one 512-byte record.)
+2. **A new signal in the lab's censor: a small record inside a bulk window.** It is part of wireguard-rhythm, with its own block reason.
+   - An event is a record of at most 600 bytes on the wire with at least 32 KiB of records the same way within 20 ms before it and 32 KiB within 20 ms after.
+   - It flags when events recur at the rekey period: wgRekeys times, each a rekey period after the last, within wgPairWindow. Every event is traced either way.
+   - Unit tests in lab/censor feed it synthetic record streams: a lone 512-byte record every 120 s inside 16,406-byte records flags; the same records with the 512s removed don't; a stream of 1,452-byte records with a 512 at each rekey flags, as master's link does today.
+3. **The loaded rhythm check**, new and outside RESULTS.md. Name: lab/coalesce_rhythm_test.go, in the long stream.
+   - Setup: `reality` device-a → server-1, held 7.5 minutes (three rekeys) with WireGuard's timers at real time, wireguard-rhythm at its defaults plus the new signal, the trace on.
+   - **The load is duty-cycled,** 2 s on and 1 s quiet. The quiet gaps are longer than the module's 300 ms settle, so the count is read between bursts and a rekey in a quiet gap shows as master's would. No ping: a 512-byte record every 2 s would match any period.
+   - Two loads: (a) medium, iperf3 at `-b 20M` with netem at 50 Mbit/s and 50 ms; (b) saturating, unshaped (writer-limited, so handshakes ride).
+   - Two arms, coalescing on and off (the lab switch), at least 4 runs per arm and load: 16 holds, about 2 h of lab time, 4 at a time in the long stream.
+   - **Pass:** per load, the on arm is flagged (any signal) in no more holds than the off arm. Every flag's reasons, and the small-in-bulk event count per hold, go into these Notes.
+   - Expected: under (b) the off arm's lone 512-byte handshake records inside 1,452-byte bulk are events and the on arm's ride; under (a) both arms write handshakes alone.
 
 ### Gate 2: the record-size histogram against a browser
-- **Capture.** Use the router's capture (lab/capture.go) on the device-a ↔ server-1 leg, and the device-a ↔ camouflage leg for the reference.
-  - Frame the TLS records per direction with lab/censor's stream framer, turned into a small lab helper (lab/recordsize).
-  - Report bins of <512, 512, 513–1499, 1500–4095, 4096–16405 and 16406 exactly, the ten commonest sizes, records per second, and records per MB of the loaded direction.
-  - Judge seconds 5–30 of each 30 s transfer. Three runs per cell.
-- **Tunnel cells.** iperf3 TCP through `reality`, download and upload, with coalescing on and off, under three conditions:
-  - LAN, unshaped (saturating);
-  - netem at 20 Mbit/s with 50 ms each way (a slow path, saturated);
-  - LAN at `-b 20M` (medium).
-- **Browser reference, reproducible in the lab.**
-  - Client: headless Chromium (Debian's `chromium` package, the version pinned in the lab image, `--headless=new`, `--no-sandbox` since lab containers are unprivileged). It runs on device-a, with the lab CA in its NSS store so that it verifies the site as a browser would, with no certificate flags.
-  - Server: the camouflage node's nginx (lab/camouflage.nginx.conf, plus two locations): a 512 MB file on tmpfs for the download, and a PUT location that reads the body and discards it for the upload (128 MB from a Blob). TLS 1.3, h2, and nginx's default 16 KB `ssl_buffer_size`. This is also the site `reality` imitates in the lab, which is the comparison a censor would make.
-  - Driver: a page served by the same nginx, whose script runs the fetch() download, then the PUT, then sets `document.title`. The lab starts Chromium with `--remote-debugging-port` and polls the DevTools `/json` endpoint over plain HTTP for the title, so no new Go dependency is needed.
-  - Paths: the same three netem settings as the tunnel cells.
+- **Sizes are on-wire:** 5 + the TLS length field. lab/censor's stream framer stores the length field (`d.size`, header bytes 3–4), so 16,401 there is a full record, 16,406 on the wire. The helper (lab/recordsize) reports on-wire sizes: 16,406 full, 512 the floor.
+- **Capture.** Use the router's capture (lab/capture.go) on the device-a ↔ server-1 leg and on the device-a ↔ camouflage-bulk leg for the reference, framed per direction by the helper inside the router, which keeps only the sizes.
+  - A run whose capture dropped packets is invalid (`Capture.Complete`).
+  - At LAN rate, where tcpdump may not keep up, the tunnel's sizes come from a lab-only per-size counter at the writer (as the experiment did). It is checked against the capture within 1 % in the 20 Mbit/s cells.
+- **Report:** bins of <512, 512, 513–1499, 1500–4095, 4096–16405 and 16406, the ten commonest sizes, records per second, records per MB of the loaded direction, and the share of floor-sized records. Judge seconds 5–30 of each 30 s transfer, 3 runs per cell.
+- **Tunnel cells.** iperf3 TCP through `reality`, download and upload, on and off: LAN unshaped (writer-limited); netem 20 Mbit/s with 50 ms each way (path-limited); LAN at `-b 20M` (medium).
+- **The browser reference, reproducible in the lab. It is measured first; no threshold is fixed before it.**
+  - Client: headless Chromium in the lab image, pinned by the image's digest and the Debian snapshot date its packages come from. Flags: `--headless=new`, `--no-sandbox` (lab containers are unprivileged), `--remote-debugging-port`, and `--remote-allow-origins=*`, which current Chromium needs before its DevTools `/json` answers. It runs on device-a with the lab CA in its NSS store, so it verifies the site as a browser would, with no certificate flags.
+  - Server: the camouflage node's nginx with a second server block for bulk transfers: TLS 1.3 only (a 1.2 record has another wire size), h2, no QUIC listener and no Alt-Svc header, and nginx's default 16k `ssl_buffer_size`. It has a 512 MB file on tmpfs for the download and a PUT location that reads and discards the body for the upload (128 MB from a Blob).
+  - Driver: a page from the same nginx whose script runs the fetch() download, then the PUT, then sets `document.title`. The lab polls DevTools' `/json` over plain HTTP for the title, so no new Go dependency is needed.
+  - **First check of the reference:** whether Chromium's h2 upload writes full records. One reviewer remembers DATA chunks of about 2.8 KB. If so, the upload direction is judged against what the browser does, not against full records.
   - curl (OpenSSL) is a second, non-browser reference, to show how the server's shape spreads.
-- **"Close enough"** (proposed, owner to confirm):
-  1. Loaded direction, saturating (LAN and 20 Mbit/s): in both the tunnel (coalescing on) and the browser, records of exactly 16,406 bytes are at least 90% of the loaded direction's records and at least 95% of its bytes. The tunnel's share of records under 1,500 bytes in that direction is at most the browser's plus 5 points. **This one blocks shipping.**
-  2. Medium: the histograms side by side, with the L1 distance of their bin shares. Documented, not judged, since a browser's app-limited transfer at that rate isn't one reference.
-  3. Reverse direction: documented against the browser (records per MB, bins). It is judged only against master: coalescing on has no more records per MB of loaded data than off.
-  4. Light: gate 1's held-cell traces show no record longer than one frame's, the same as master.
+- **"Close enough"** (decided in review, with one measured exception: open question 3):
+  1. **Loaded direction, saturating: blocks shipping.** In every run, the tunnel's full-record share (on), by records and by bytes, is at least the browser's minus 5 points. A floor of 90 % applies only if the browser clears 90 % itself.
+     - Measured above: on the LAN the tunnel reaches 91 % of records and 95 % of bytes. At 20 Mbit/s it reaches about 1 % and 4 %, since its records follow the inner TCP. If the browser's download is mostly full records there, as nginx's should be, the 20 Mbit/s cell fails as written (question 3).
+  2. **Medium:** the histograms side by side, with the L1 distance of their bin shares to the browser's; the on arm's distance is at most the off arm's. Documented with the comb's sizes.
+  3. **Reverse direction:** against master, coalescing on has no more records per MB of loaded data than off, and no larger a share of floor-sized records. Both are documented against the browser's.
+  4. **Sporadic single frames:** gate 1's light check (one record per frame in the held cells).
 
 ### Phase 2 plan
 **Files**
-- internal/dataplane/transport (transport.go, doc.go): an optional `BatchWriter` on a Link. One shape it could take: `WriteFrames(fs [][]byte, more bool) (written int, err error)`.
-  - It appends fs after any tail it holds and writes full records. With `more` it keeps a partial record's bytes, less than one record, for the next call. Without it, it writes everything.
-  - It returns how many of fs are wholly on the wire.
-  - A call with no frames and `more` false flushes the tail.
-  - transporttest gains its conformance: frames round-trip in order, mixed with WritePacket, and nothing is held after `more` false.
-- internal/dataplane/transport/reality (link.go, frames.go):
-  - the pending buffer (at most one record plus one frame) and full-record writes;
+- internal/dataplane/transport (transport.go, doc.go): an optional `BatchWriter` on a Link, for example `WriteFrames(fs [][]byte, more bool, recordCap int) (written int, capped bool, err error)`.
+  - It appends fs to what it holds. While `more`, it writes each record as it reaches recordCap. Without `more`, it writes everything.
+  - It returns how many frames, the held ones first, are now wholly written, and whether it wrote a record that reached the cap.
+  - A call with no frames and `more` false flushes.
+  - transporttest gains its conformance: frames round-trip in order, mixed with WritePacket; nothing is held after `more` false; a frame straddling records arrives whole.
+- internal/dataplane/transport/reality (link.go, frames.go, doc.go):
+  - the held buffer (at most a record plus a frame) and records of the cap;
   - per-record padding: the floor, buckets, and random padding capped at a full record;
-  - the meter counting per record;
+  - the meter counting per record, with records out in the link's status;
+  - `FuzzReadPacketAcrossRecords`: random frames, padding and record cuts, so the reader yields the same packets;
   - MinRecord's comment.
-- internal/dataplane/path (link.go, doc.go):
-  - writeLoop's batch: a non-blocking `next`, about 16 KiB a batch, CoDel per packet taken, and a stop before a WireGuard control frame (flush, then that frame alone) or after a close notice;
-  - a seq stamped on each frame, with `written` called once the frame is wholly written;
-  - a too-long frame refused alone before it joins;
-  - the counters, per frame.
-- `path.Options.NoCoalesce`: the lab's off arm, set from a `THINKPOL_LAB_*` variable in lab nodes only, as LegacyQueue is. It must also reach a server's workers, which LegacyQueue doesn't, because the relay is the node under test.
-- pace.go: only frames wholly written are timed. Check its tests.
-- lab: coalesce_test.go (throughput and latency), coalesce_rhythm_test.go (gate 1), recordsize (gate 2), the browser in the lab image, nginx's bulk locations, lab/README.md, and the Makefile's LAB_LONG_TESTS.
-- docs: drop "owner's design review pending" and fill in the measured numbers.
+- internal/dataplane/path (link.go, pace.go, options, doc.go):
+  - `Options.Coalesce`, off by default;
+  - the writer: `more` after `admit()`, a flush before any wait, the record cap from the pace estimator's rate, the control-lane rule, the liveness cut, the cut budget, and a too-long frame refused alone before it joins;
+  - `written` once a frame's last byte is written, seqs stamped in order;
+  - the pace estimator's minimum round trip in the link's status (`min_rtt`), for the slow-link lab.
+- The switch: cmd/thinkpol/platform.go reads `THINKPOL_LAB_PATH_COALESCE=on|off` under `THINKPOL_LAB=1` (as `labPathLegacyQueue` does); internal/agent's Platform and data plane set the path option; `WorkerConfig` carries it to server workers (its version goes to 4), because workers start with an empty environment.
+- lab: coalesce_test.go (throughput, latency, slow link), coalesce_interop_test.go, lab/README.md, the Makefile's LAB_LONG_TESTS. Gate 1 and gate 2 files go with their tickets (below).
+- docs: drop "owner's design review pending" and add the phase 2 measurements.
 
-**Lab tests**
+**Lab tests (TP-304)**
 - **Throughput floor through a relay.** `lab.Upstream().WithConfined(server-1)`: device-a → server-1 (container mode) → device-b over `reality`, no netem.
-  - iperf3 TCP for 20 s each way, coalescing on against off, ABBA order, 3 runs per arm.
-  - Pass: the on arm's median is at least 2× the off arm's in both directions (the research saw 3.6×; relative, because the Mac's and the remote's labs differ).
-  - Logged: absolute rates, UDP at 400 Mbit/s offered with its loss, `path.queue_full`, and the relay's CPU.
-  - Also run once with `notsent_lowat 0` against auto, which is TP-305's floor question.
+  - iperf3 TCP for 20 s each way, on against off, ABBA order, 3 runs per arm.
+  - Pass: the on arm's median is at least 2× the off arm's in both directions. It is relative because different lab hosts differ; the experiment saw 3.8× on a direct link.
+  - Logged: absolute rates, UDP at 400 Mbit/s offered with its loss, `path.queue_full`, the relay's CPU, and records per MB.
 - **Light-load latency the same as master.** Same topology. An overlay ping every 200 ms for 60 s, (a) on an idle link and (b) beside iperf3 at `-b 50M`. ABBA order, 3 runs per arm.
-  - Pass: the on arm's median is within the larger of 0.2 ms and 10% of the off arm's, and its p95 within 25%.
-- **Slow-link wait.** TP-305's 2 Mbit/s cell (`TestNotSentLowatUnderSaturation`) with both arms.
-  - Pass: the on arm's median round trip under load is at most the off arm's plus 15%.
+  - Pass: the on arm's median is within the larger of 0.2 ms and 10 % of the off arm's, and its p95 within 25 %.
+- **Slow link.** TP-305's 2 Mbit/s cell (`TestNotSentLowatUnderSaturation`) with both arms, ABBA, 3 runs each.
+  - Pass: the on arm's median ping under load is at most the off arm's plus 10 %. Measured without the cap: +13 %; with it, the link writes one frame per record there.
+  - It reports, besides ping, the link's round trips from its status each second: liveness's smoothed probe round trip (`rtt`), the pace estimator's minimum (`min_rtt`), and the control counters, which show whether probes ran (a two-way load sends none).
+- **Interop with a master-build peer.** The lab builds a second thinkpol from the merge base and runs it on device-b; device-a runs the branch with coalescing on, through server-1. iperf3 both ways for 20 s, and the overlay ping. Pass: no read errors or link drops on either end, and goodput within 10 % of the same cell with both ends on the branch.
 
 **Mutations** (each must fail a named test)
-1. The writer waits up to 1 ms to fill a batch: a lone frame is no longer written at once (unit test), and the light-load latency check fails.
-2. A WireGuard control frame joins a batch: the "handshake in a record of its own" unit test fails.
-3. Frames follow a close notice in its batch: unit test.
-4. Padding per frame instead of per record: reality's record-size unit test (three small frames make one 512-byte record).
-5. Random padding past a full record: reality unit test.
-6. A tail held when `more` is false: the "a frame after a burst leaves at once" test.
-7. `written` called before a straddling frame's last byte is written: the pace or liveness timing test.
-8. CoDel skipped for drained packets: TP-302's CoDel test, run on batches.
-9. Seqs stamped out of order within a batch: the frame and ack tests.
-10. A frame header split across records misread: the transporttest straddle round-trip.
-11. Coalescing off in the product: the throughput floor.
-12. A too-long frame that fails the whole batch: unit test.
+1. The writer waits up to 1 ms to fill a record: a lone frame is no longer written at once (unit test), and the light-load latency check fails.
+2. `more` computed before `admit()`: with CoDel dropping the last packets behind the one taken, the writer blocks in `next()` holding part of a record, and the "a tail is written before the writer waits" unit test (a fake clock and a CoDel drop) fails.
+3. A handshake rides before its run wrote a record of the cap: the "light-load handshake in a record of its own" unit test fails.
+4. A handshake still alone after the run wrote a record of the cap: the "saturating rekey rides" unit test fails.
+5. The cut budget removed: the "flood of handshake-shaped frames" unit test sees more than 2 + elapsed/100 ms early records.
+6. A liveness frame that doesn't end its record: the "probe written at once behind a held tail" unit test fails.
+7. Padding per frame instead of per record: reality's record-size unit test (three small frames make one 512-byte record).
+8. Random padding past a full record: reality unit test.
+9. Something held when `more` is false: the "a frame after a burst leaves at once" test.
+10. `written` called before a straddling frame's last byte is written: the pace and liveness timing test.
+11. CoDel skipped for drained packets: TP-302's CoDel test, run on batches.
+12. Seqs stamped out of order within a record: the frame and ack tests.
+13. A frame header split across records misread: the transporttest straddle round-trip and the fuzz test.
+14. The record cap ignored (always a full record): the slow-link lab, and a unit test of the cap at 2 Mbit/s.
+15. The switch not reaching server workers: the relay throughput test's records per MB on server-1's link stays one record per frame (and the worker config round-trip test).
+16. A too-long frame that fails the whole batch: unit test.
+(The research's "coalescing off in the product fails the throughput floor" mutation moves to the ticket that flips the default.)
 
 **Risks**
-- TP-305's 16 KiB floor may leave the socket empty at LAN rate, so throughput falls below the research's numbers (measured above; open question 4).
-- About 30 ms more of a packet's wait at 2 Mbit/s under saturation (open question 5).
-- Straddling frames: any receiver bug desyncs the stream. The reader is unchanged, but it needs testing against a peer that writes one record per packet.
-- Plumbing NoCoalesce to a server's workers.
-- Lab noise: goodput noise is 8% or more (TP-305), hence relative floors in ABBA order.
-- The full lab runs on the Mac while the remote can't run it.
-- Chromium in the lab image: its size and its pinning.
+- Path-limited records are a comb, not full records, so gate 2's saturating rule fails at 20 Mbit/s as written (question 3).
+- Straddling frames: any receiver bug desyncs the stream. The reader is unchanged, and the interop lab and fuzz test cover it.
+- The switch's plumbing to server workers (worker config version 4).
+- Lab noise: goodput noise is 8 % or more (TP-305), hence relative floors in ABBA order.
+- Container-mode labs (server workers) need a lab host whose kernel has `nft_fib`; Docker Desktop's VM kernel doesn't.
+- Chromium in the lab image: its size and its pinning (gate 2).
 - macOS is unmeasured: batches form there only when the writer falls behind.
 
-**Size: L in all, likely to run about 2× an M. Split it in two:**
-- TP-304 keeps the mechanism, unit tests, the throughput, latency and slow-link labs, and gate 1. Size L.
-- A new ticket takes gate 2: the record-size tool, the browser reference and the comparison. Size M.
-- Shipping waits for both.
+**Size and split.** L in all for TP-304 alone, and about 2× an M with the gates; with the calibration so far (estimates ran about 2× optimistic), split it three ways:
+- **TP-304** (L): the mechanism (transport, reality, path), the switch through the worker config, the record cap, the control-lane rule, the cut budget, unit tests, the fuzz test, the throughput, latency, slow-link and interop labs. It lands dark.
+- **A new gate-1 ticket** (M): the censor's small-in-bulk signal with its tests, the loaded rhythm check, and the matrix run with coalescing on.
+- **A new gate-2 ticket** (M): lab/recordsize, the browser reference, the comparison, and flipping the default once both gates pass (with the moved mutation).
 
 ### Open questions for the owner (each with a recommendation)
-1. **Control lane:** do WireGuard handshake messages and keepalives keep records of their own? *Recommend yes,* as decided above. It keeps the gate deterministic and RR65 as accepted, at a negligible cost.
-2. **Full records with frames straddling**, rather than whole-frame batches up to 16 KB? *Recommend straddling.* Only exact full records look like a server's bulk response. The reader is unchanged, and interop needs a test.
-3. **The histogram's "close enough"** (the four criteria above, with only the first blocking)? *Recommend as written.* The reverse direction's ack records were there before and get a row of their own (question 7).
-4. **TP-305's floor:** if coalesced LAN throughput under auto is below 90% of `notsent_lowat 0`'s, raise `NotSentAutoMin` to two records (32 KiB)? *Recommend pre-approving it,* with TP-305's 2 Mbit/s cell run again.
-5. **Slow links:** if the 2 Mbit/s cell's median rises more than 15%, cap a batch by the link's rate (rate × CoDel's 5 ms target, at least one frame)? *Recommend building the fixed cap first* and adding this only on a measured regression.
-6. **Split and landing:** split as above, and land TP-304 dark? That means coalescing is off in production and on only through the lab switch until gate 2 passes, and the gate ticket flips the default. *Recommend yes.* The alternative is a branch held open against a moving master until both gates pass.
-7. **The reverse direction's inner acks as records** (a TCP-in-TCP tell, there before TP-304; now noted in RR65's text): give it a residual row and a ticket of its own after M3? *Recommend yes,* filed by the board op.
-
+1. **Control lane** (decided in review, as built above): handshakes alone until the run writes a record of the cap, then riding; keepalives ride; one cut token per 100 ms with a burst of two. *Recommend yes,* as written.
+2. **Full records with frames straddling,** rather than whole-frame batches? *Recommend straddling,* with the interop lab against a master-build peer and the reader's fuzz test, both now in phase 2.
+3. **Gate 2 where the path is the limit.** Measured, the tunnel's full-record share there is about 1 % at 20 Mbit/s and 7 % at 100, since its records follow the inner TCP and nothing waits to fill them. "At least the browser's minus 5 points in every run" therefore can't pass at 20 Mbit/s if the browser's download is mostly full records. *Recommend:* the blocking rule on the writer-limited cell (LAN, both ways); the path-limited cell judged against master (the on arm's L1 distance to the browser no greater than the off arm's), with the comb documented in RR65. The alternative, making path-limited records full, needs a writer that waits, which stays refused.
+4. **TP-305's floor.** *Settled by measurement:* no change. Coalesced LAN goodput under auto equals the kernel's own bound (876.8 against 872.7 Mbit/s median). No global 32 KiB floor, which would have cost the slow-link cell up to 65 ms more, and no rate-scaled term is needed now.
+5. **Slow links: the record cap.** *Recommend building it now:* rate × 5 ms, at least one frame, at most a record. Measured without it, 2 Mbit/s ping under load rose about 13 %, at the edge of the 15 % band; with it, a link under about 26 Mbit/s keeps a frame's record wait under 5 ms, and a 2 Mbit/s link writes one frame per record.
+6. **Split and landing.** *Recommend:* land TP-304 dark (switch off in production, on in the lab), with the two gate tickets as above; the gate-2 ticket flips the default.
+7. **The reverse direction's inner acks as records** (a TCP-in-TCP tell, there before TP-304, named in RR65's text): *recommend* a residual row of its own and a ticket after M3, filed by the board op.
+8. **The comb** (new): path-limited records at 1,452 + 1,430 × (k − 1) bytes. *Recommend* keeping it in RR65 for now and letting gate 2 measure it against the browser's upload and download. Shape partial records (padding to buckets) only if gate 2 finds the comb further from the browser than master's single 1,452-byte mode.
 
 ## Log
 - 2026-12-02 created in backlog (owner gave the go)
 - 2026-12-02 backlog → in-progress — owner: agent-tp304, branch: tp-304-coalesce; phase 1, the design only
 - 2026-12-02 design written: docs/design/transports.md "Writing what is already queued", the transport, reality and path package docs, RR65; gates, phase 2 and open questions in Notes; no Go code; awaiting the owner's design review
+- 2026-12-02 design revised after two reviews (rework; approve with changes): coalescing off in production behind path.Options.Coalesce and a lab switch carried to server workers; control-lane rule, probe rule, cut budget, rate-scaled record cap, latency bound; record sizes and LAN throughput measured on a throwaway branch (deleted); gates and phase 2 replanned, split in three; awaiting the owner's design review
