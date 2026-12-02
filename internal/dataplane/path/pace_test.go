@@ -156,3 +156,51 @@ func TestPaceMeasuresTheLink(t *testing.T) {
 		}
 	})
 }
+
+// The node's watcher hands every link's transport its view on its own
+// tick, the dialled end's and the accepted end's alike.
+func TestTheWatcherHandsEveryLinkItsView(t *testing.T) {
+	bubble(t, func(t *testing.T) {
+		h := newHarness(t, func(o *Options) { o.watchEvery = 100 * time.Millisecond })
+		x, y, _, _ := h.pipe()
+		vx, vy := &viewing{pend: x}, &viewing{pend: y}
+		la := h.a.addLink(h.b.id, vx, true, "reality", 0, transport.Shaping{})
+		lb := h.b.addLink(h.a.id, vy, false, "reality", -1, transport.Shaping{})
+		h.until("the link up", 5*time.Second, func() bool { return la.up() && lb.up() }, nil)
+		time.Sleep(time.Second)
+		for _, c := range []struct {
+			name string
+			v    *viewing
+		}{{"dialled", vx}, {"accepted", vy}} {
+			c.v.mu.Lock()
+			n := len(c.v.views)
+			c.v.mu.Unlock()
+			if n < 5 {
+				t.Errorf("%s end: %d views in a second of 100 ms ticks, want about 10", c.name, n)
+			}
+		}
+	})
+}
+
+// The rate handed over is the highest of the watcher's samples in the
+// window, not the latest: a lull between bursts doesn't shrink it, a
+// window of silence does.
+func TestPaceRateIsTheWindowsHighest(t *testing.T) {
+	const tick = int64(500 * time.Millisecond)
+	var p pace
+	p.rate.max = true
+	var out uint64
+	for i, sent := range []uint64{0, 500_000, 50_000, 0, 50_000} {
+		out += sent
+		p.sampleRate(out, int64(i+1)*tick)
+	}
+	if r := p.rate.value(); r != 1_000_000 {
+		t.Fatalf("rate %d B/s after a burst of 1 MB/s and a lull, want 1000000", r)
+	}
+	for i := 6; i <= 6+int(paceWindow/time.Duration(tick)); i++ {
+		p.sampleRate(out, int64(i)*tick)
+	}
+	if r := p.rate.value(); r != 0 {
+		t.Fatalf("rate %d B/s after a window of silence, want 0", r)
+	}
+}

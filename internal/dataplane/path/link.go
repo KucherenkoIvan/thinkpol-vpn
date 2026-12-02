@@ -689,7 +689,7 @@ func (l *link) written(seq uint32, w int64, expects bool, err error) {
 		}
 		return
 	}
-	l.pace.timeLocked(seq, l.node.now())
+	l.pace.timeLocked(seq, w)
 	if expects {
 		l.wroteLocked(w)
 		l.armLocked(w)

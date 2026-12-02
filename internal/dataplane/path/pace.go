@@ -17,7 +17,9 @@ const paceWindow = 10 * time.Second
 // watcher samples the rate and hands the view over (observe).
 type pace struct {
 	// The link's lmu guards these. One frame at a time is timed: seq,
-	// in the socket at timedAt (0: none timed), until an ack covers it.
+	// written at timedAt (0: none timed), until an ack covers it. The
+	// write may wait on the transport's own unsent bound; that wait is
+	// part of the round trip, as the bound's bytes are.
 	timedSeq uint32
 	timedAt  int64
 	rtt      extremum
@@ -65,8 +67,8 @@ func (e *extremum) value() int64 {
 	return e.cur
 }
 
-// timeLocked starts timing seq, which the transport took at now, unless
-// a frame is timed already.
+// timeLocked starts timing seq, which the transport took in a write
+// begun at now, unless a frame is timed already.
 func (p *pace) timeLocked(seq uint32, now int64) {
 	if p.timedAt == 0 {
 		p.timedSeq, p.timedAt = seq, now
