@@ -115,12 +115,12 @@ type Config struct {
 	// (path.LossRedial; docs/design/path-liveness.md "Loss").
 	RedialOnLoss        bool          `env:"THINKPOL_REDIAL_ON_LOSS" default:"true" flag:"redial-on-loss" help:"a dialed reality link whose outer TCP connection keeps resending moves to a fresh connection if that resends clearly less; false still measures and shows the share"`
 	RedialLossThreshold float64       `env:"THINKPOL_REDIAL_LOSS_THRESHOLD" default:"4" flag:"redial-loss-threshold" help:"the percentage of bytes resent, over two windows in a row, that makes a link lossy; 0.5 to 50"`
-	RedialMinWait       time.Duration `env:"THINKPOL_REDIAL_MIN_WAIT" default:"2m" flag:"redial-min-wait" help:"the wait after a loss-driven redial, at least 10s; doubled per try in a row whose fresh connection was no better, and an hour after three"`
+	RedialMinWait       time.Duration `env:"THINKPOL_REDIAL_MIN_WAIT" default:"2m" flag:"redial-min-wait" help:"the wait after a loss-driven redial, 10s to 1h; doubled per try in a row whose fresh connection was no better, and an hour after three"`
 	RedialMaxPerHour    int           `env:"THINKPOL_REDIAL_MAX_PER_HOUR" default:"4" flag:"redial-max-per-hour" help:"the most loss-driven redials a link starts in any hour; 1 to 60"`
 	// ConnectTimeout bounds each TCP connect of a reality dial; one that
 	// times out is retried on a fresh socket within the dial's own
 	// timeout (path.DefaultDialTimeout).
-	ConnectTimeout time.Duration `env:"THINKPOL_CONNECT_TIMEOUT" default:"2s" flag:"connect-timeout" help:"how long one TCP connect of a reality dial may take before a fresh socket tries again, within the dial's 6s; 500ms to 6s"`
+	ConnectTimeout time.Duration `env:"THINKPOL_CONNECT_TIMEOUT" default:"2s" flag:"connect-timeout" help:"how long one TCP connect of a reality dial may take before a fresh socket tries again, within the dial's 6s; 500ms to under 6s"`
 }
 
 // LossRedial is the configuration's loss rule for the path layer.
@@ -308,9 +308,11 @@ func checkRedialLossThreshold(pct float64) error {
 	return nil
 }
 
+// checkRedialMinWait: past an hour, the doubled waits would pass the
+// hour's pause that follows three no-better tries.
 func checkRedialMinWait(d time.Duration) error {
-	if d < 10*time.Second {
-		return fmt.Errorf("redial min wait %v: want at least 10s", d)
+	if d < 10*time.Second || d > time.Hour {
+		return fmt.Errorf("redial min wait %v: want 10s to 1h", d)
 	}
 	return nil
 }
@@ -322,11 +324,11 @@ func checkRedialMaxPerHour(n int) error {
 	return nil
 }
 
-// checkConnectTimeout: a connect bound past the dial's own timeout would
-// never retry.
+// checkConnectTimeout: a connect bound at or past the dial's own timeout
+// would never retry.
 func checkConnectTimeout(d time.Duration) error {
-	if d < 500*time.Millisecond || d > path.DefaultDialTimeout {
-		return fmt.Errorf("connect timeout %v: want 500ms to %v", d, path.DefaultDialTimeout)
+	if d < 500*time.Millisecond || d >= path.DefaultDialTimeout {
+		return fmt.Errorf("connect timeout %v: want 500ms to under %v", d, path.DefaultDialTimeout)
 	}
 	return nil
 }

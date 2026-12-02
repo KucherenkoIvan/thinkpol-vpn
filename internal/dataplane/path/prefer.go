@@ -363,7 +363,8 @@ const (
 // loss-driven redial), old stays open until j decides: if nl carries on,
 // or j's trial ends undecided, old is retired once settled (settle);
 // if not, old takes the traffic back and nl is retired once settled.
-// j's verdict is notATry if old closed first.
+// j's verdict is notATry if old closed first, and noBetter if nl closed
+// before the traffic settled on it, judged better or not.
 func (n *Node) handOver(ctx context.Context, old, nl *link, j *judge) handover {
 	nb := nl.nb
 	nb.promote(nl, old)
@@ -407,7 +408,13 @@ func (n *Node) handOver(ctx context.Context, old, nl *link, j *judge) handover {
 			case !done:
 				continue
 			case keepNew:
-				return n.settled(n.settle(ctx, nl, old, movedAt, "traffic moved to a cleaner connection"), nl)
+				h := n.settled(n.settle(ctx, nl, old, movedAt, "traffic moved to a cleaner connection"), nl)
+				if h == handedBack {
+					// The cleaner connection closed in settle: the traffic
+					// is back on the lossy one, which is no better.
+					j.verdict, j.lost = noBetter, true
+				}
+				return h
 			}
 			nb.promote(old, nl)
 			return n.settled(n.settle(ctx, old, nl, n.now(), "its outer connection was no cleaner"), nl)

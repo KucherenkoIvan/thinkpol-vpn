@@ -213,14 +213,19 @@
 // is retired; otherwise the old link takes the traffic back and the
 // candidate is retired. Either way the loser stays open, reading, until
 // the far end's packets come on the winner and twice its round trip has
-// passed (or keepFallback), so nothing the far end sent on it is lost. A
+// passed (or keepFallback), and what is queued on it has gone out, so
+// nothing either end sent on it is lost; a candidate judged better that
+// closes before then hands the traffic back, the try no better. A
 // candidate not judged within 2 minutes (too little traffic) carries on.
 // The next try waits [LossRedial.MinWait] (default 2 minutes) after a
 // judged better candidate, doubled for each try in a row whose candidate
 // was no better (judged so, never up, closed, or unjudged), and an hour
 // once three in a row were, each wait spread ±25 %; at most
 // [LossRedial.MaxPerHour] (default 4) tries start in any hour. A try
-// whose old link closed first counts nothing. The waits live as long as
+// whose old link closed first learned nothing and is in none of the
+// counters, but it dialed: it counts toward the hour's cap and waits as
+// the last try did. The waits never pass the hour's, however long
+// [LossRedial.MinWait]. The waits live as long as
 // the dial loop: a restart or a table change that redials starts them
 // over. [LossRedial.Off] measures and shows the share, and never tries. A
 // try stops a return's background dials (a candidate they had up closes
@@ -229,11 +234,12 @@
 // [LinkStatus] has each link's latest judged share. Each try logs one
 // line once it ends: the old link's baseline, and the candidate's mean
 // when it was judged. The accepting end retires a neighbor's accepted
-// link of a transport, but the one it sends on, once a newer one of the
-// same transport has been up past a try's length (shadowAfter): a stream
-// listener keeps a credential's two newest links for these tries, and
-// what outlives one is a credential holder's link beside the far end's
-// own. Datagram links have no counters: what they lose is never resent,
+// links of a transport but one, the one it sends on (else the newest),
+// once the newest of them has been up past a try's length (shadowAfter):
+// a stream listener keeps a credential's two newest links for these
+// tries, and what outlives one is a credential holder's link beside the
+// far end's own. Only the newest's age counts, so a try on a link older
+// than that bound is judged like any other. Datagram links have no counters: what they lose is never resent,
 // and only liveness judges them.
 //
 // # Paths

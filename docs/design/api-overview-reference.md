@@ -112,9 +112,9 @@ Runs the node from its state directory: a device's data plane, or a server's sup
 | `-egress-allowed` | `THINKPOL_EGRESS_ALLOWED` | empty | private prefixes an exit's spaces may still reach |
 | `-redial-on-loss` | `THINKPOL_REDIAL_ON_LOSS` | `true` | a dialed `reality` link whose outer TCP connection keeps resending moves to a fresh connection if that resends clearly less; false still measures and shows the share |
 | `-redial-loss-threshold` | `THINKPOL_REDIAL_LOSS_THRESHOLD` | `4` | the percentage of bytes resent, over two windows in a row, that makes a link lossy; 0.5–50 |
-| `-redial-min-wait` | `THINKPOL_REDIAL_MIN_WAIT` | `2m` | the wait after a loss-driven redial, at least 10s; doubled per try in a row whose fresh connection was no better, an hour after three |
+| `-redial-min-wait` | `THINKPOL_REDIAL_MIN_WAIT` | `2m` | the wait after a loss-driven redial, 10s to 1h; doubled per try in a row whose fresh connection was no better, an hour after three |
 | `-redial-max-per-hour` | `THINKPOL_REDIAL_MAX_PER_HOUR` | `4` | the most loss-driven redials a link starts in any hour; 1–60 |
-| `-connect-timeout` | `THINKPOL_CONNECT_TIMEOUT` | `2s` | how long one TCP connect of a `reality` dial may take before a fresh socket tries again, within the dial's 6s; 500ms–6s |
+| `-connect-timeout` | `THINKPOL_CONNECT_TIMEOUT` | `2s` | how long one TCP connect of a `reality` dial may take before a fresh socket tries again, within the dial's 6s; 500ms to under 6s |
 
 Synopsis: `thinkpol up [-state dir] [-map file] [-mode device|server] [flags]`. `-h` prints every flag with its variable. The `-api-socket` line, for example:
 

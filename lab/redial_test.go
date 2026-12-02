@@ -189,12 +189,46 @@ func deviceRedials(t *testing.T, dev *lab.Node) (tried, moved, kept uint64, shar
 func TestALossyConnectionMovesToACleanOne(t *testing.T) {
 	t.Parallel()
 	k := startRedialLab(t)
+	time.Sleep(3 * time.Second) // the flow's rate settles
+	k.checkLossyMove(t, "per-connection")
+}
+
+// redialShadowBound is how long the newest of a neighbor's accepted links
+// of a transport must have been up before a server retires the others
+// but the one it sends on (path's shadowAfter: a 2 min trial, the
+// loser's 30 s, and a minute).
+const redialShadowBound = 3*time.Minute + 30*time.Second
+
+// TestALossyConnectionOlderThanTheShadowBoundMoves (TP-303): as
+// TestALossyConnectionMovesToACleanOne, on a link up past
+// redialShadowBound when the loss starts. Server-1 doesn't take that
+// link for a shadow while device-a's candidate is young: the candidate
+// is judged and the move counted, not left unjudged after server-1
+// closed the old link.
+func TestALossyConnectionOlderThanTheShadowBoundMoves(t *testing.T) {
+	lab.LongTest(t)
+	t.Parallel()
+	k := startRedialLab(t)
+	time.Sleep(time.Until(k.flowStart.Add(redialShadowBound + 10*time.Second)))
+	if tried, _, _, _, links := k.redials(t); tried != 0 || links != 1 {
+		t.Fatalf("before the loss: redials tried %d, %d links; want none, one link", tried, links)
+	}
+	if share := k.checkLossyMove(t, "older than the shadow bound"); share < 0 {
+		t.Errorf("the new connection's resent share not measured: its candidate wasn't judged")
+	}
+}
+
+// checkLossyMove starts the loss on device-a's one connection and checks
+// that the link moves to a clean one, as TestALossyConnectionMovesToACleanOne
+// says; it returns the new connection's resent share (-1 if not
+// measured).
+func (k *redialLab) checkLossyMove(t *testing.T, name string) float64 {
+	t.Helper()
 	ports := k.ports(t)
 	if len(ports) != 1 {
 		t.Fatalf("device-a's reality connections: %v, want 1", ports)
 	}
 	lossy := ports[0]
-	time.Sleep(3 * time.Second) // the flow's rate settles
 	k.lose(t, "sport", lossy)
 	lost := time.Now()
 	var second time.Time
@@ -227,8 +261,8 @@ func TestALossyConnectionMovesToACleanOne(t *testing.T) {
 	}
 	before := longestReplyGap(k.flow.Output(), k.flowStart.Add(time.Second), lost)
 	gap := longestReplyGap(k.flow.Output(), second, settled)
-	t.Logf("TP303 per-connection: moved %v after the loss started (second connection seen %v after); redials tried %d, moved %d, kept %d; the new connection's resent share %v; the longest gap between ping replies across the move %v (before the loss %v); connections %v, then %v",
-		took.Round(time.Millisecond), second.Sub(lost).Round(time.Millisecond), tried, moved, kept, share, gap.Round(time.Millisecond), before.Round(time.Millisecond), ports, after)
+	t.Logf("TP303 %s: moved %v after the loss started (second connection seen %v after); redials tried %d, moved %d, kept %d; the new connection's resent share %v; the longest gap between ping replies across the move %v (before the loss %v); connections %v, then %v",
+		name, took.Round(time.Millisecond), second.Sub(lost).Round(time.Millisecond), tried, moved, kept, share, gap.Round(time.Millisecond), before.Round(time.Millisecond), ports, after)
 	if took > redialMoveBound {
 		t.Errorf("moved %v after the loss started, want within %v", took, redialMoveBound)
 	}
@@ -241,6 +275,7 @@ func TestALossyConnectionMovesToACleanOne(t *testing.T) {
 	if gap > redialGapBound {
 		t.Errorf("ping replies stopped for %v across the move, want at most %v", gap, redialGapBound)
 	}
+	return share
 }
 
 // TestTheNodeFileSetsTheLossRule (TP-303): device-a's node.json sets

@@ -156,7 +156,7 @@ LAB_BUDGET ?= 15m
 # "Streams"), path liveness's lab tests (lab/liveness_test.go), and the
 # loss-driven redial's uniform-loss and saturated-uplink tests
 # (lab/redial_test.go).
-LAB_LONG_TESTS := ^(TestCensorMatrix|TestIdleLinksProbeAtRandom|TestLinksUnderTraffic|TestUniformLossDoesNotChurn|TestASaturatedCleanUplinkDoesNotRedial)$$
+LAB_LONG_TESTS := ^(TestCensorMatrix|TestIdleLinksProbeAtRandom|TestLinksUnderTraffic|TestUniformLossDoesNotChurn|TestALossyConnectionOlderThanTheShadowBoundMoves|TestASaturatedCleanUplinkDoesNotRedial)$$
 # The long stream's tests running at once, under LAB_SLOTS: it shares the
 # slot cap with the default stream, which must keep enough of its slots to
 # stay within LAB_BUDGET while the long stream's labs hold theirs for minutes.

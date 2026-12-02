@@ -34,9 +34,9 @@ const (
 // better, so slow uniform loss still stops the tries after three.
 const lossTrial = 2 * time.Minute
 
-// shadowAfter is how long a neighbor's newer accepted link of a transport
-// must have been up before the other one of the same transport that isn't
-// its active link is retired (retireShadows): a far end's try is over by
+// shadowAfter is how long the newest of a neighbor's accepted links of a
+// transport must have been up before the others of that transport but
+// its active link are retired (retireShadows): a far end's try is over by
 // then (trial, and the loser's keepFallback), with a minute to spare.
 const shadowAfter = lossTrial + maxKeep + time.Minute
 
@@ -86,8 +86,8 @@ type lossTuning struct {
 	uniformWait time.Duration
 	// perHour caps the tries in any hour.
 	perHour int
-	// shadow is how long a neighbor's newer accepted link must have been
-	// up before an older one of its transport is retired
+	// shadow is how long the newest of a neighbor's accepted links of a
+	// transport must have been up before the others are retired
 	// (retireShadows).
 	shadow time.Duration
 }
@@ -170,8 +170,9 @@ func (m *lossMeter) add(s transport.Resends, now int64, t lossTuning) (float64, 
 type tryOutcome int
 
 const (
-	// notATry: the old link closed, or the node stopped, before the
-	// candidate was judged; nothing was learned, and nothing counts.
+	// notATry: the old link closed before the candidate was judged;
+	// nothing was learned about the connections, but the try counts
+	// toward the hour's cap and sets the wait (redials.done).
 	notATry tryOutcome = iota
 	// better: the candidate was judged clearly cleaner and carries on.
 	better
@@ -227,35 +228,47 @@ func (r *redials) reset() { r.run = r.run[:0] }
 
 // done records a try that started at started and ended with o; carried
 // says the candidate carries the traffic on (one ending unjudged may).
-// Only a judged better candidate starts the doubling over.
+// Every try counts toward the hour's cap and sets the wait, a not-a-try
+// too: it dialed, and a link whose old one keeps closing mid-trial must
+// not redial at will. Only a judged better candidate starts the doubling
+// over; a not-a-try leaves the doubling as it was.
 func (r *redials) done(started int64, o tryOutcome, carried bool) {
-	if o == notATry {
-		return
-	}
 	r.tries = append(r.tries, started)
-	r.tried.Add(1)
 	r.run = r.run[:0]
-	if carried {
-		r.moved.Add(1)
-	} else {
-		r.kept.Add(1)
+	if o != notATry {
+		r.tried.Add(1)
+		if carried {
+			r.moved.Add(1)
+		} else {
+			r.kept.Add(1)
+		}
+		if o == better {
+			r.failed = 0
+		} else {
+			r.failed++
+		}
 	}
-	if o == better {
-		r.failed = 0
-	} else {
-		r.failed++
-	}
-	wait := r.t.gap << min(r.failed, 16)
+	r.notBefore = started + int64(jitter(r.wait()))
+}
+
+// wait is the wait after a try: the gap doubled per no-better try in a
+// row, never past uniformWait, which follows uniform of them.
+func (r *redials) wait() time.Duration {
 	if r.failed >= r.t.uniform {
-		wait = r.t.uniformWait
+		return r.t.uniformWait
 	}
-	r.notBefore = started + int64(jitter(wait))
+	w := r.t.gap << min(r.failed, 16)
+	if w <= 0 || w > r.t.uniformWait {
+		return r.t.uniformWait
+	}
+	return w
 }
 
 // RedialCounts are a dial loop's loss-driven redials: tries, and where
 // the traffic went (moved: the fresh connection carries on; kept: the
 // old one does, the fresh one no better or never up). A try the node
-// stopped, or whose old link closed first, counts in neither.
+// stopped, or whose old link closed first, counts in none of them; the
+// latter still counts toward the hour's cap and sets the wait.
 type RedialCounts struct {
 	Tried, Moved, Kept uint64
 }
@@ -356,6 +369,9 @@ type judge struct {
 	skipped bool
 	shares  []float64
 	verdict tryOutcome
+	// lost: the candidate was judged better but closed before the
+	// traffic settled on it; the verdict is then noBetter.
+	lost bool
 }
 
 func (n *Node) newJudge(c *link, base float64) *judge {
@@ -444,6 +460,7 @@ func (n *Node) redialLossy(ctx context.Context, eps []Endpoint, l *link, i int, 
 	case l.closed():
 		// Not a try: the link it was to replace closed, and a candidate
 		// already up takes its place, as a preferred one would.
+		rd.done(started, notATry, c != nil)
 		if c == nil {
 			return l, false
 		}
@@ -474,6 +491,8 @@ func (n *Node) redialLossy(ctx context.Context, eps []Endpoint, l *link, i int, 
 	switch {
 	case j.verdict == notATry:
 		n.opts.Log.Info("link moved to a fresh connection: the lossy one closed first", attrs...)
+	case j.lost:
+		n.opts.Log.Info("link kept: a fresh connection judged cleaner closed before the traffic settled on it", attrs...)
 	case carries == l:
 		n.opts.Log.Info("link kept: a fresh connection to its endpoint resent as much", attrs...)
 	case j.verdict == better:
@@ -484,18 +503,30 @@ func (n *Node) redialLossy(ctx context.Context, eps []Endpoint, l *link, i int, 
 	return carries, false
 }
 
-// retireShadows retires the neighbor's accepted links that a newer
-// accepted link of the same transport has outlived by after, but the one
-// it sends on: a stream listener keeps a credential's two newest links
-// so a far end can redial make before break (transport.ResendReader),
-// and a try has retired its loser by then, so what is left is a link the
-// credential's holder keeps beside the far end's own. If neither is the
-// one it sends on, the newest stays.
+// retireShadows retires the neighbor's accepted links of a transport but
+// one once the newest of them has been up for after: the one it sends on,
+// if that is one of them, else the newest. A stream listener keeps a
+// credential's two newest links so a far end can redial make before break
+// (transport.ResendReader), and a try has retired its loser by then, so
+// what is left is a link the credential's holder keeps beside the far
+// end's own. Only the newest's age counts: a far end's try on a link
+// older than after makes the old link no shadow while the try's candidate
+// is young.
 func (nb *neighbor) retireShadows(now int64, after time.Duration) {
+	accepted := func(l *link) bool { return !l.dialed && !l.closed() }
 	nb.mu.Lock()
 	var shadows []*link
-	for _, newest := range nb.links {
-		if newest.dialed || !newest.up() || now-newest.upSince.Load() < int64(after) {
+	for i, newest := range nb.links {
+		if !accepted(newest) || !newest.up() || now-newest.upSince.Load() < int64(after) {
+			continue
+		}
+		// Only the newest's age counts; a tie (one clock reading) goes to
+		// the later in nb.links.
+		if slices.ContainsFunc(nb.links[i+1:], func(l *link) bool {
+			return accepted(l) && l.transport == newest.transport && l.created >= newest.created
+		}) || slices.ContainsFunc(nb.links[:i], func(l *link) bool {
+			return accepted(l) && l.transport == newest.transport && l.created > newest.created
+		}) {
 			continue
 		}
 		keep := newest
@@ -503,7 +534,7 @@ func (nb *neighbor) retireShadows(now int64, after time.Duration) {
 			keep = a
 		}
 		for _, l := range nb.links {
-			if l != keep && !l.dialed && l.transport == newest.transport && l.created <= newest.created && !l.closed() && !slices.Contains(shadows, l) {
+			if l != keep && accepted(l) && l.transport == newest.transport {
 				shadows = append(shadows, l)
 			}
 		}
