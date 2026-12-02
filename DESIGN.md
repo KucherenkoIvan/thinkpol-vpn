@@ -29,6 +29,7 @@ Each area's design is a file of its own under `docs/design/`; this file is the e
 | [Censor lab](docs/design/lab.md) | the lab and its censor modules; device testing |
 | [Milestones](docs/design/milestones.md) | the done-when checks, out of scope |
 | [Configuration](docs/design/configuration.md) | the three levels (network, node, device), what lives where, precedence and narrowing, file formats |
+| [Configuration revision](docs/design/config-revision.md) | a proposal, not approved: every setting in one inventory, its problems, four levels, sections and units for `node.json`, the link-health knobs' placement, migration |
 | [API overview](docs/design/api-overview.md) | the user-facing surface as built (CLI, local API, configuration, on-disk state), the planned additions, and a consistency review (TP-139); a snapshot, not a source of truth |
 | [API overview: reference](docs/design/api-overview-reference.md) | the overview's command-by-command CLI and local API reference, with example output |
 
