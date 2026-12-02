@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: []
 refs: [PRD#non-functional-requirements, docs/design/transports.md#transports]
-owner: ""
-branch: ""
+owner: "agent-tp305"
+branch: "tp-305-notsent-lowat"
 ---
 
 ## Goal
@@ -43,3 +43,4 @@ Measured in TP-302 (lab, netem with 100 ms round trip):
 
 ## Log
 - 2026-12-02 created in backlog (owner gave the go)
+- 2026-12-02 backlog → in-progress — owner: agent-tp305, branch: tp-305-notsent-lowat
