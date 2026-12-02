@@ -73,7 +73,12 @@
 // handshakes complete about 0.3 s after falling due rather than 7 s, and
 // the median round trip under load is 243–267 ms rather than 729–764 (3
 // runs each, TP-305); CoDel drops about half as many packets as before
-// and the WireGuard control lane never fills. Off
+// and the WireGuard control lane never fills. At 100 Mbit/s and 100 ms
+// the default bound and the control arm (the same build with the bound
+// off, the kernel's own) measured within noise: medians of 77.8 against
+// 78.4 Mbit/s with the order balanced (16 runs each) and 78.3 against
+// 76.6 (6 each); pooled with two labs that ran the bound first every
+// time, 76.4 against 78.6 (25 each, −2.8 %, single runs 61–82). Off
 // (notsent_lowat 0), at 2 Mbit/s the lanes still halve the median round
 // trip under load (0.73–0.79 s against 1.58–1.68 s with the legacy queue)
 // and cut the inner TCP's retransmits to a third, but handshakes wait
