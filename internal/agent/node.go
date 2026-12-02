@@ -575,7 +575,7 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	}
 	// Overlay-only routes leave the links to the OS's routing, another
 	// VPN's included: nothing would route them into the TUN.
-	reg, err := n.plat.Transports(TransportOptions{MarkSockets: n.cfg.RouteScope != routetable.RouteScopeOverlay, ConnectTimeout: n.cfg.ConnectTimeout, NotSentLowat: n.cfg.NotSentLowat})
+	reg, err := n.plat.Transports(TransportOptions{MarkSockets: n.cfg.RouteScope != routetable.RouteScopeOverlay, ConnectTimeout: n.cfg.ConnectTimeout, NotSentLowat: n.cfg.NotSentLowat.Bytes()})
 	if err != nil {
 		unlock()
 		return nil, err
@@ -894,7 +894,7 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	defer n.report.set(func(p *report) { p.workers, p.dnsUpstreamsRefused = nil, 0 })
 	s := &serverSpaces{
 		sup: sup, reg: reg, trust: n.state.Trust,
-		iface: n.cfg.Interface, linkMTU: n.cfg.LinkMTU, lossRedial: n.cfg.LossRedial(), connectTimeout: n.cfg.ConnectTimeout, notsentLowat: n.cfg.NotSentLowat,
+		iface: n.cfg.Interface, linkMTU: n.cfg.LinkMTU, lossRedial: n.cfg.LossRedial(), connectTimeout: n.cfg.ConnectTimeout, notsentLowat: n.cfg.NotSentLowat.Bytes(),
 		dns: n.cfg.DNS, dnsUpstreams: n.dnsUpstreams, egressAllowed: allowed,
 		retryAfter: RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
 		stateDir: n.cfg.StateDir, log: n.logs.Logger,

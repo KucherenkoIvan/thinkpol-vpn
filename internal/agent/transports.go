@@ -18,8 +18,9 @@ type TransportOptions struct {
 	// is the default.
 	ConnectTimeout time.Duration
 	// NotSentLowat bounds a reality link's unsent bytes
-	// (reality.Options.NotSentLowat; the node's notsent_lowat); zero is
-	// the kernel's default.
+	// (reality.Options.NotSentLowat; the node's notsent_lowat,
+	// NotSentLowat.Bytes): zero is the kernel's default,
+	// transport.NotSentAuto each link's own.
 	NotSentLowat int
 }
 

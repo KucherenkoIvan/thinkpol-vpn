@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,7 +53,26 @@ type NodeSettings struct {
 	RedialMinWait        *string                `json:"redial_min_wait"`
 	RedialMaxPerHour     *int                   `json:"redial_max_per_hour"`
 	ConnectTimeout       *string                `json:"connect_timeout"`
-	NotSentLowat         *int                   `json:"notsent_lowat"`
+	// NotSentLowat is "auto" or a whole number of bytes (notSentLowat).
+	NotSentLowat *json.RawMessage `json:"notsent_lowat"`
+}
+
+// notSentLowat reads the node file's notsent_lowat: the string "auto" or
+// a whole number of bytes, checked as Config.Validate checks it.
+func notSentLowat(raw json.RawMessage) (NotSentLowat, error) {
+	var auto string
+	if json.Unmarshal(raw, &auto) == nil {
+		if NotSentLowat(auto) != NotSentLowatAuto {
+			return "", fmt.Errorf("%q: want \"auto\" or a whole number of bytes", auto)
+		}
+		return NotSentLowatAuto, nil
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return "", fmt.Errorf("%s: want \"auto\" or a whole number of bytes", raw)
+	}
+	v := NotSentLowat(strconv.Itoa(n))
+	return v, checkNotSentLowat(v)
 }
 
 // ConfigError is a configuration `thinkpol up` can't run with: the node
@@ -150,7 +171,7 @@ func applyLinkSettings(cfg *Config, s NodeSettings, given func(field string) boo
 		cfg.ConnectTimeout, _ = time.ParseDuration(*s.ConnectTimeout) // checked by ReadNodeFile
 	}
 	if s.NotSentLowat != nil && !given("NotSentLowat") {
-		cfg.NotSentLowat = *s.NotSentLowat
+		cfg.NotSentLowat, _ = notSentLowat(*s.NotSentLowat) // checked by ReadNodeFile
 	}
 }
 
@@ -256,7 +277,8 @@ func (s NodeSettings) check() error {
 		bad("redial_max_per_hour", checkRedialMaxPerHour(*s.RedialMaxPerHour))
 	}
 	if s.NotSentLowat != nil {
-		bad("notsent_lowat", checkNotSentLowat(*s.NotSentLowat))
+		_, err := notSentLowat(*s.NotSentLowat)
+		bad("notsent_lowat", err)
 	}
 	if s.DNSUpstream != nil {
 		for _, u := range *s.DNSUpstream {

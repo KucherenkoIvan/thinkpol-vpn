@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
 // Mode is how a node runs its data plane.
@@ -122,9 +124,8 @@ type Config struct {
 	// timeout (path.DefaultDialTimeout).
 	ConnectTimeout time.Duration `env:"THINKPOL_CONNECT_TIMEOUT" default:"2s" flag:"connect-timeout" help:"how long one TCP connect of a reality dial may take before a fresh socket tries again, within the dial's 6s; 500ms to under 6s"`
 	// NotSentLowat bounds what a reality link's TCP connection holds not
-	// yet sent, in bytes (reality.Options.NotSentLowat); 0 leaves the
-	// kernel's default.
-	NotSentLowat int `env:"THINKPOL_NOTSENT_LOWAT" default:"16384" flag:"notsent-lowat" help:"the most bytes a reality link's TCP connection holds not yet sent (TCP_NOTSENT_LOWAT), so packets queued behind a burst wait in the link's queue rather than the kernel's; 4096 to 4194304, or 0 for the kernel's default"`
+	// yet sent (reality.Options.NotSentLowat).
+	NotSentLowat NotSentLowat `env:"THINKPOL_NOTSENT_LOWAT" default:"auto" flag:"notsent-lowat" help:"the most bytes a reality link's TCP connection holds not yet sent (TCP_NOTSENT_LOWAT), so packets queued behind a burst wait in the link's queue rather than the kernel's: auto (a quarter of each link's measured bandwidth-delay product, 16 KiB to 4 MiB), 4096 to 4194304 bytes, or 0 for the kernel's default"`
 }
 
 // LossRedial is the configuration's loss rule for the path layer.
@@ -337,11 +338,34 @@ func checkConnectTimeout(d time.Duration) error {
 	return nil
 }
 
+// NotSentLowat is the node's notsent_lowat: NotSentLowatAuto, a number
+// of bytes in decimal, or 0 for the kernel's default.
+type NotSentLowat string
+
+// NotSentLowatAuto, the default, sets each reality link's bound from the
+// path layer's view of the link (transport.NotSentFor).
+const NotSentLowatAuto NotSentLowat = "auto"
+
+// Bytes is n as reality.Options.NotSentLowat takes it
+// (transport.NotSentAuto for auto); meaningful once checkNotSentLowat
+// passed it.
+func (n NotSentLowat) Bytes() int {
+	if n == NotSentLowatAuto {
+		return transport.NotSentAuto
+	}
+	b, _ := strconv.Atoi(string(n))
+	return b
+}
+
 // checkNotSentLowat: below a few segments every write waits on the
 // kernel; past 4 MiB the bound holds seconds at the rates it is for.
-func checkNotSentLowat(n int) error {
-	if n != 0 && (n < 4096 || n > 4<<20) {
-		return fmt.Errorf("notsent lowat %d: want 4096 to %d bytes, or 0 for the kernel's default", n, 4<<20)
+func checkNotSentLowat(n NotSentLowat) error {
+	if n == NotSentLowatAuto {
+		return nil
+	}
+	digits := len(n) > 0 && len(n) <= 8 && strings.Trim(string(n), "0123456789") == ""
+	if b := n.Bytes(); !digits || b != 0 && (b < 4096 || b > 4<<20) {
+		return fmt.Errorf("notsent lowat %s: want auto, 4096 to %d bytes, or 0 for the kernel's default", n, 4<<20)
 	}
 	return nil
 }

@@ -34,7 +34,9 @@ type Options struct {
 	ConnectTimeout time.Duration
 	// NotSentLowat bounds, in bytes, what a link's TCP connection holds
 	// not yet sent (transport.SetTCPNotSentLowat), on the links it dials
-	// and accepts; zero leaves the kernel's default.
+	// and accepts; zero leaves the kernel's default, and
+	// transport.NotSentAuto sets each link's from the path layer's view
+	// of it (transport.NotSentFor).
 	NotSentLowat int
 }
 

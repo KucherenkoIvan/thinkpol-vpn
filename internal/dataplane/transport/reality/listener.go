@@ -417,7 +417,8 @@ func (ls listenSettings) openHello(record []byte) (*clientHello, sealedHello, bo
 // linksPerCredential. A connection whose unsent bound can't be set is
 // closed.
 func (l *listener) admit(tlsConn, tcp net.Conn, id shortID, peer transport.Identity) {
-	if transport.SetTCPNotSentLowat(tcp, l.t.notsent) != nil {
+	unsent, err := l.t.boundUnsent(tcp)
+	if err != nil {
 		_ = tlsConn.Close()
 		return
 	}
@@ -433,7 +434,7 @@ func (l *listener) admit(tlsConn, tcp net.Conn, id shortID, peer transport.Ident
 		_ = tlsConn.Close()
 		return
 	}
-	lk := newLink(tlsConn, tcp, pl.Shaping, l.t.sent, func(lk *link) { l.forget(id, lk) })
+	lk := l.t.bounded(newLink(tlsConn, tcp, pl.Shaping, l.t.sent, func(lk *link) { l.forget(id, lk) }), unsent)
 	lk.peer = peer
 	var old *link
 	lks := append(l.links[id], lk)

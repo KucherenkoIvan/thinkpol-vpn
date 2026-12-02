@@ -126,7 +126,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			plat := testPlatform()
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.stateDir(t, tc.keys, 1))
-			cfg.Mode, cfg.RouteScope, cfg.ConnectTimeout, cfg.NotSentLowat = tc.mode, tc.scope, 3*time.Second, 65536
+			cfg.Mode, cfg.RouteScope, cfg.ConnectTimeout, cfg.NotSentLowat = tc.mode, tc.scope, 3*time.Second, "65536"
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {
 				t.Fatal(err)
@@ -248,9 +248,9 @@ func TestDeviceHostMTURaiseHold(t *testing.T) {
 }
 
 // The node's unsent bound reaches the reality transport; zero leaves the
-// kernel's default.
+// kernel's default, transport.NotSentAuto each link's own.
 func TestTransportsTakeTheUnsentBound(t *testing.T) {
-	for _, set := range []int{0, 65536} {
+	for _, set := range []int{0, 65536, transport.NotSentAuto} {
 		reg, err := Transports(TransportOptions{NotSentLowat: set})
 		if err != nil {
 			t.Fatal(err)

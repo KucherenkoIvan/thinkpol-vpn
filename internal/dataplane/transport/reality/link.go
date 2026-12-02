@@ -26,6 +26,11 @@ type link struct {
 	shaping atomic.Pointer[transport.Shaping]
 	meter   *transport.SendMeter
 
+	// unsent is the TCP_NOTSENT_LOWAT set on tcp; auto re-sets it from
+	// the path layer's view (ObservePath).
+	unsent atomic.Int64
+	auto   bool
+
 	rmu sync.Mutex
 	r   *bufio.Reader
 
@@ -41,6 +46,7 @@ type link struct {
 var (
 	_ transport.Link         = (*link)(nil)
 	_ transport.ResendReader = (*link)(nil)
+	_ transport.PathObserver = (*link)(nil)
 )
 
 func newLink(tlsConn, tcp net.Conn, s transport.Shaping, meter *transport.SendMeter, onClose func(*link)) *link {
@@ -123,6 +129,20 @@ func (l *link) WritePacket(p []byte) error {
 		l.meter.Sent(1, len(p), pad, len(l.wbuf)+recordOverhead)
 	}
 	return nil
+}
+
+// ObservePath re-sets an auto-bounded link's unsent bound from v
+// (transport.NotSentFor) once it moved by a step. A bound the socket
+// refuses is tried again at the next view.
+func (l *link) ObservePath(v transport.PathView) {
+	if !l.auto || l.isClosed() {
+		return
+	}
+	cur := int(l.unsent.Load())
+	next := transport.NotSentFor(cur, v)
+	if next != cur && transport.SetTCPNotSentLowat(l.tcp, next) == nil {
+		l.unsent.Store(int64(next))
+	}
 }
 
 // Resends reads the TCP connection's send counters (transport.TCPResends).

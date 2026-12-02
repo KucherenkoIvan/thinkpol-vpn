@@ -86,3 +86,57 @@ func TestLinksBoundTheirUnsentBytes(t *testing.T) {
 		}
 	}
 }
+
+// Under transport.NotSentAuto a link, dialled or accepted, starts at
+// transport.NotSentAutoMin and takes its bound from the path layer's view
+// (ObservePath): a quarter of the product, set on the socket, kept within
+// a step, back to the floor once the rate is gone. A fixed bound ignores
+// the view.
+func TestAutoBoundFollowsThePathView(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("no TCP_NOTSENT_LOWAT on " + runtime.GOOS)
+	}
+	auto := newTransport(Options{NotSentLowat: transport.NotSentAuto})
+	fixed := newTransport(Options{NotSentLowat: 32768})
+	k := newKeys(t)
+	id, _ := shortIDs()
+	l := listenFor(t, auto, k, 0, peerLink(id))
+	dialled, err := dial(t, auto, l.Addr().String(), k, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, _ := accept(t, l)
+	fid, _ := shortIDs()
+	fl := listenFor(t, fixed, k, 0, peerLink(fid))
+	fixedLink, err := dial(t, fixed, fl.Addr().String(), k, fid)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fast := transport.PathView{SendRate: 12_500_000, MinRTT: 100 * time.Millisecond}
+	for _, c := range []struct {
+		name string
+		link transport.Link
+	}{{"dialled", dialled}, {"accepted", accepted}} {
+		if got := unsentBound(t, c.link); got != transport.NotSentAutoMin {
+			t.Errorf("%s: starts at %d, want %d", c.name, got, transport.NotSentAutoMin)
+		}
+		po := c.link.(transport.PathObserver)
+		po.ObservePath(fast)
+		if got := unsentBound(t, c.link); got != 312500 {
+			t.Errorf("%s: %d at 100 Mbit/s and 100 ms, want 312500", c.name, got)
+		}
+		po.ObservePath(transport.PathView{SendRate: 12_500_000, MinRTT: 140 * time.Millisecond})
+		if got := unsentBound(t, c.link); got != 312500 {
+			t.Errorf("%s: %d after a view within a step, want 312500 kept", c.name, got)
+		}
+		po.ObservePath(transport.PathView{MinRTT: 100 * time.Millisecond})
+		if got := unsentBound(t, c.link); got != transport.NotSentAutoMin {
+			t.Errorf("%s: %d once the rate is gone, want %d", c.name, got, transport.NotSentAutoMin)
+		}
+	}
+	fixedLink.(transport.PathObserver).ObservePath(fast)
+	if got := unsentBound(t, fixedLink); got != 32768 {
+		t.Errorf("a fixed bound: %d after a view, want 32768 kept", got)
+	}
+}

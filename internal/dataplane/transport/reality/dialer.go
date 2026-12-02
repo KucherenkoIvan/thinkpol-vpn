@@ -37,11 +37,12 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 		_ = tcp.Close()
 		return nil, err
 	}
-	if err := transport.SetTCPNotSentLowat(tcp, t.notsent); err != nil {
+	unsent, err := t.boundUnsent(tcp)
+	if err != nil {
 		_ = tlsConn.Close()
 		return nil, fmt.Errorf("reality: %w", err)
 	}
-	return newLink(tlsConn, tcp, cfg.Shaping, t.sent, nil), nil
+	return t.bounded(newLink(tlsConn, tcp, cfg.Shaping, t.sent, nil), unsent), nil
 }
 
 // DefaultConnectTimeout bounds one TCP connect (Options.ConnectTimeout).
@@ -64,8 +65,29 @@ func (t *Transport) dialTCP(ctx context.Context, addr string) (net.Conn, error) 
 func (t *Transport) ConnectTimeout() time.Duration { return t.connect }
 
 // NotSentLowat is the bound on each link's unsent bytes
-// (Options.NotSentLowat; 0: the kernel's default).
+// (Options.NotSentLowat; 0: the kernel's default; transport.NotSentAuto:
+// each link's own).
 func (t *Transport) NotSentLowat() int { return t.notsent }
+
+// boundUnsent sets a new link's unsent bound on its socket, and returns
+// it: Options.NotSentLowat, or under transport.NotSentAuto
+// transport.NotSentAutoMin until the path layer's view of the link
+// arrives (link.ObservePath).
+func (t *Transport) boundUnsent(tcp net.Conn) (int, error) {
+	n := t.notsent
+	if n == transport.NotSentAuto {
+		n = transport.NotSentAutoMin
+	}
+	return n, transport.SetTCPNotSentLowat(tcp, n)
+}
+
+// bounded records on l the unsent bound boundUnsent set, and whether
+// path's view re-sets it.
+func (t *Transport) bounded(l *link, unsent int) *link {
+	l.unsent.Store(int64(unsent))
+	l.auto = t.notsent == transport.NotSentAuto
+	return l
+}
 
 // connect dials addr over TCP with dial, each attempt on a fresh socket
 // given at most attempt, until one connects, one fails for another

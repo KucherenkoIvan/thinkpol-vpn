@@ -29,7 +29,7 @@ type WorkerConfig struct {
 	// LossRedial and ConnectTimeout are the node's for the links the
 	// worker dials (Config.LossRedial, Config.ConnectTimeout);
 	// NotSentLowat for the reality links it dials and accepts
-	// (Config.NotSentLowat).
+	// (Config.NotSentLowat's Bytes: transport.NotSentAuto for auto).
 	LossRedial     path.LossRedial
 	ConnectTimeout time.Duration
 	NotSentLowat   int

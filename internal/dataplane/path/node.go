@@ -522,9 +522,10 @@ func (n *Node) candidate(h NodeID, now int64) Candidate {
 	return c
 }
 
-// watch logs links' far ends moving, retires accepted links a far end's
-// redial left behind (retireShadows), and now and then forgets adjacent
-// nodes no longer used. Liveness runs on each link's own timer.
+// watch logs links' far ends moving, hands each link's transport path's
+// view of it (observe), retires accepted links a far end's redial left
+// behind (retireShadows), and now and then forgets adjacent nodes no
+// longer used. Liveness runs on each link's own timer.
 func (n *Node) watch() {
 	tick := time.NewTicker(n.opts.watchEvery)
 	defer tick.Stop()
@@ -551,6 +552,7 @@ func (n *Node) watch() {
 		for _, nb := range nbs {
 			for _, l := range nb.all() {
 				l.watchRemote()
+				l.observe(now)
 			}
 			nb.retireShadows(now, n.opts.loss.shadow)
 		}
