@@ -83,10 +83,12 @@ func testPlatform() Platform {
 	}
 }
 
-// markAsks records the options of each Transports call.
+// markAsks records the options of each Transports call, the logger
+// apart (unlogged: calls without one).
 type markAsks struct {
-	mu   sync.Mutex
-	asks []TransportOptions
+	mu       sync.Mutex
+	asks     []TransportOptions
+	unlogged int
 }
 
 // transports is a Host's Transports giving reg, recording what it was
@@ -95,10 +97,19 @@ func (a *markAsks) transports(reg *transport.Registry) func(TransportOptions) (*
 	return func(o TransportOptions) (*transport.Registry, error) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		o.Log = nil // a node's own; not what is compared
+		if o.Log == nil {
+			a.unlogged++
+		}
+		o.Log = nil
 		a.asks = append(a.asks, o)
 		return reg, nil
 	}
+}
+
+func (a *markAsks) unloggedCalls() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.unlogged
 }
 
 func (a *markAsks) got() []TransportOptions {
@@ -121,13 +132,19 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		mode  Mode
 		scope routetable.RouteScope
 		mark  bool
-	}{{"device", s.b, ModeDevice, routetable.RouteScopeAll, true}, {"supervisor", s.a, ModeServer, routetable.RouteScopeAll, true}, {"device, overlay only", s.b, ModeDevice, routetable.RouteScopeOverlay, false}} {
+		lowat NotSentLowat
+		want  TransportOptions // the unsent bound's part
+	}{
+		{"device", s.b, ModeDevice, routetable.RouteScopeAll, true, NotSentLowatAuto, TransportOptions{NotSentAuto: true}},
+		{"supervisor", s.a, ModeServer, routetable.RouteScopeAll, true, "65536", TransportOptions{NotSentLowat: 65536}},
+		{"device, overlay only", s.b, ModeDevice, routetable.RouteScopeOverlay, false, "0", TransportOptions{}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var asks markAsks
 			plat := testPlatform()
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.stateDir(t, tc.keys, 1))
-			cfg.Mode, cfg.RouteScope, cfg.ConnectTimeout, cfg.NotSentLowat = tc.mode, tc.scope, 3*time.Second, "65536"
+			cfg.Mode, cfg.RouteScope, cfg.ConnectTimeout, cfg.NotSentLowat = tc.mode, tc.scope, 3*time.Second, tc.lowat
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {
 				t.Fatal(err)
@@ -140,7 +157,12 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			if got := asks.got(); !slices.Equal(got, []TransportOptions{{MarkSockets: tc.mark, ConnectTimeout: 3 * time.Second, NotSentLowat: 65536}}) {
+			want := tc.want
+			want.MarkSockets, want.ConnectTimeout = tc.mark, 3*time.Second
+			if asks.unloggedCalls() != 0 {
+				t.Error("transports asked for without the node's logger")
+			}
+			if got := asks.got(); !slices.Equal(got, []TransportOptions{want}) {
 				t.Errorf("transports asked %+v", got)
 			}
 		})
@@ -163,6 +185,9 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		w.stop()
 		if err := <-done; err != nil {
 			t.Fatal(err)
+		}
+		if asks.unloggedCalls() != 0 {
+			t.Error("a worker's transports asked for without its logger")
 		}
 		if got := asks.got(); !slices.Equal(got, []TransportOptions{{ConnectTimeout: 3 * time.Second, NotSentAuto: true}}) {
 			t.Errorf("transports asked %+v", got)
