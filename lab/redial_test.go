@@ -62,6 +62,12 @@ type redialLab struct {
 }
 
 func startRedialLab(t *testing.T, args ...string) *redialLab {
+	return startRedialLabWith(t, "", args...)
+}
+
+// startRedialLabWith is startRedialLab with nodeFile as device-a's
+// node.json, if not empty.
+func startRedialLabWith(t *testing.T, nodeFile string, args ...string) *redialLab {
 	t.Helper()
 	l := censorPool.Acquire(t)
 	router, dev, server := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1)
@@ -75,6 +81,10 @@ func startRedialLab(t *testing.T, args ...string) *redialLab {
 	srv := startUp(t, server)
 	waitStatusFor(t, server, 90*time.Second, nil, mapApplied(version))
 	waitLog(t, srv, workerApplied(version))
+	if nodeFile != "" {
+		dev.WriteFile(t, stateDir+"/node.json", []byte(nodeFile))
+		dev.MustExec(t, "chmod", "600", stateDir+"/node.json")
+	}
 	dev.Start(t, upCommand(dev, nil, args...)...)
 	s4, _ := space.overlay(1)
 	waitStatusFor(t, dev, 90*time.Second, nil, connection("connected"), activeLink("reality"))
@@ -230,6 +240,42 @@ func TestALossyConnectionMovesToACleanOne(t *testing.T) {
 	}
 	if gap > redialGapBound {
 		t.Errorf("ping replies stopped for %v across the move, want at most %v", gap, redialGapBound)
+	}
+}
+
+// TestTheNodeFileSetsTheLossRule (TP-303): device-a's node.json sets
+// every key of the loss rule and the connect timeout, redials off among
+// them: under 6 % loss on its one connection the link is judged lossy and
+// shows its share, and no fresh connection is tried within a minute.
+func TestTheNodeFileSetsTheLossRule(t *testing.T) {
+	t.Parallel()
+	k := startRedialLabWith(t, `{"redial_on_loss": false, "redial_loss_threshold": 2.5, "redial_min_wait": "30s", "redial_max_per_hour": 2, "connect_timeout": "1500ms"}`+"\n")
+	ports := k.ports(t)
+	if len(ports) != 1 {
+		t.Fatalf("device-a's reality connections: %v, want 1", ports)
+	}
+	time.Sleep(3 * time.Second)
+	k.lose(t, "sport", ports[0])
+	lost := time.Now()
+	var share float64
+	for share < 0.04 {
+		if time.Since(lost) > 30*time.Second {
+			t.Fatalf("the link's resent share %v %v after the loss started, want 4 %% or more", share, time.Since(lost))
+		}
+		time.Sleep(time.Second)
+		_, _, _, share, _ = k.redials(t)
+	}
+	judged := time.Since(lost)
+	time.Sleep(time.Minute)
+	tried, moved, kept, share2, links := k.redials(t)
+	after := k.ports(t)
+	if err := k.flow.Stop(); err != nil {
+		t.Logf("ping: %v", err)
+	}
+	t.Logf("TP303 node file, redials off: judged lossy at %v %v after the loss started; a minute later tried %d, moved %d, kept %d, resent %v, %d links, connections %v then %v",
+		share, judged.Round(time.Millisecond), tried, moved, kept, share2, links, ports, after)
+	if tried != 0 || links != 1 || !slices.Equal(after, ports) {
+		t.Errorf("redials tried %d, %d links, connections %v; want none tried, the one connection %v", tried, links, after, ports)
 	}
 }
 
