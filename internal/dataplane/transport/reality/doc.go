@@ -286,34 +286,65 @@
 //
 // # Frames
 //
-// Each packet is one write, so one TLS record, holding a packet frame and,
-// when shaping pads it, a padding frame:
+// A link's stream is frames inside TLS records: packet frames and, where
+// shaping pads a record, a padding frame at its end:
 //
 //	packet:  length [2] (1 to 8192, top bit clear) | packet
 //	padding: 0b11 | length [14 bits] | zeros [length]   or   0x80 (one byte)
 //
 // The receiver reads frames off the stream, never needing record
-// boundaries, so it undoes padding from the wire alone. Dynamic record
-// sizing is off at both ends, so a record's size is what shaping made it.
+// boundaries, so it undoes padding from the wire alone, and a frame may
+// straddle two records. Dynamic record sizing is off at both ends, so a
+// record's size is what the writer and shaping made it.
+//
+// # Writes
+//
+// A link writes the frames the path layer already has queued as one stream
+// of records, and waits for nothing (docs/design/transports.md "Writing
+// what is already queued", TP-304). The path layer's writer hands it the
+// frame at the head of its lanes and whatever else is already in them,
+// and says whether more is still waiting. While more is waiting than one
+// record holds, the link writes full records: 16384 bytes of plaintext,
+// 16406 on the wire. A frame that doesn't fit goes on in the next record.
+// When the lanes are empty, what is left goes at once as a last, partial
+// record. A frame alone is one record, as before TP-304. Each record is
+// one write on the TCP connection, which Go's TLS does for every record
+// anyway, so the most a write carries is one record. WireGuard's
+// handshake messages and keepalives are written in records of their own
+// (the path layer flushes what it took before one), and a close notice
+// ends its record.
+//
+// The unsent bound below meets the records at its 16 KiB floor, where a
+// LAN link's bound sits: a write is taken while the unsent bytes are under
+// the bound, and on Linux a writer blocked on it is woken once they fall
+// under half of it. So a coalescing link holds 8 to about 24 KiB unsent,
+// and has half the bound's drain time to bring the next record. While the
+// writer waits, the next record's frames wait in the path layer's lanes.
 //
 // # Shaping
 //
 // Each end pads its records as its transport.Shaping says: to buckets
 // (record sizes, header and tag included, up to 16406 bytes, one full
-// record) or at random (at most MaxRandomPadding bytes). Batching, jitter
-// and cover traffic are refused (transport.ErrUnsupportedShaping). Overhead
-// is 24 bytes per packet (record header, inner content type, AEAD tag and
-// frame length), plus the largest random padding.
+// record) or at random (at most MaxRandomPadding bytes, and never past a
+// full record). Padding is per record, whatever the record carries: a
+// record of several frames is padded once, as a record of its size, and a
+// full record needs none. The map's batching window, jitter and cover
+// traffic are refused (transport.ErrUnsupportedShaping); the writes above
+// hold nothing back and are not a batching window. Overhead is 24 bytes
+// per packet (record header, inner content type, AEAD tag and frame
+// length), plus the largest random padding: a packet alone in its record,
+// the worst case.
 //
 // A shaping that asks for no padding pads every record to at least
 // MinRecord (512) bytes, a product default the lab set (TP-201): unpadded,
 // a rekey's two records showed in the handshake size band the lab's
 // wireguard-rhythm censor watches, and it caught reality within two rekey
 // periods. The cost is up to 488 bytes on each small record (a TCP ACK
-// through the tunnel, a ping); a full record is unchanged. A map that
-// pads to buckets or at random gets what it asks for instead; it can't
-// ask for no padding at all. What the floor still shows (the rekeys'
-// timing, and the floor itself) is RESIDUAL-RISKS.md RR65.
+// through the tunnel, a ping), once per record however many small frames
+// it carries; a full record is unchanged. A map that pads to buckets or at
+// random gets what it asks for instead; it can't ask for no padding at
+// all. What the floor still shows (the rekeys' timing, and the floor
+// itself) is RESIDUAL-RISKS.md RR65.
 //
 // # Settings
 //
