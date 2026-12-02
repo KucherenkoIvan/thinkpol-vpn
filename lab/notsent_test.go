@@ -27,18 +27,16 @@ const notsentRTT = 400 * time.Millisecond
 // completes 6.9–7.2 s late, once the session expired.
 const notsentHandshakeLate = time.Second
 
-// notsentGoodputShare is the least share of the kernel's own bound's best
-// goodput the product's unsent bound keeps at 100 Mbit/s and
-// sendQueueRTT, the best of notsentGoodputRuns runs of each,
-// interleaved. The best, not the median: the writer is CPU-bound at that
-// rate here, and a lab sharing the machine, or a burst of tail drops at
-// the link queue, takes up to a quarter from a single run in either arm
-// (TP-305's Notes: 56–79 Mbit/s with 16 KiB, 51–82 with the kernel's own
-// bound); a bound that capped the rate would cap every run. Measured,
-// best against best in five labs: 0.90–0.98.
+// notsentGoodputShare is the least share of the kernel's own bound's
+// median goodput the product's unsent bound keeps at 100 Mbit/s and
+// sendQueueRTT, each the median of notsentGoodputRuns runs, interleaved.
+// The writer is CPU-bound at that rate here, and a lab sharing the
+// machine or a burst of tail drops at the link queue takes up to a
+// quarter from a single run in either arm (TP-305's Notes); the median of
+// five holds against one or two such runs in each arm.
 const (
-	notsentGoodputShare = 0.85
-	notsentGoodputRuns  = 3
+	notsentGoodputShare = 0.9
+	notsentGoodputRuns  = 5
 )
 
 // TestNotSentLowatUnderSaturation (TP-305) is TP-302's saturated upload
@@ -68,15 +66,14 @@ func TestNotSentLowatUnderSaturation(t *testing.T) {
 // TestNotSentLowatKeepsThroughput (TP-305): at 100 Mbit/s and
 // sendQueueRTT, the product's unsent bound keeps at least
 // notsentGoodputShare of the goodput the kernel's own bound (-notsent-lowat
-// 0, master's socket) gets, each the best of notsentGoodputRuns uploads,
-// the two interleaved: a guard against a bound that caps the rate, not a
-// claim of none lost. At this bandwidth-delay product 16 KiB costs about
-// a tenth of the median goodput (TP-305's Notes), which the best of three
-// mostly hides. THINKPOL_LAB_TP305_LOWAT, if set, is the
-// bound measured instead of the product's; THINKPOL_LAB_TP305_BOUNDED_WMEM
-// caps the bounded uploads' send buffer at that many bytes, which, unlike
-// the unsent bound, caps the bytes in flight too (TP-302's stand-in): a
-// bound that cost goodput, which the test must fail.
+// 0, master's socket) gets, each the median of notsentGoodputRuns uploads,
+// the two interleaved. A fixed 16 KiB fails it about one lab in two
+// (TP-305's Notes: median 71.9 against 79.9 Mbit/s over 8 runs).
+// THINKPOL_LAB_TP305_LOWAT, if set, is the bound measured instead of the
+// product's; THINKPOL_LAB_TP305_BOUNDED_WMEM caps the bounded uploads'
+// send buffer at that many bytes, which, unlike the unsent bound, caps
+// the bytes in flight too (TP-302's stand-in): a bound that cost
+// goodput, which the test must fail.
 func TestNotSentLowatKeepsThroughput(t *testing.T) {
 	lab.LongTest(t)
 	t.Parallel()
@@ -90,11 +87,18 @@ func TestNotSentLowatKeepsThroughput(t *testing.T) {
 		t.Logf("TP305 %s", o)
 		bounded, kernel = append(bounded, b.goodput), append(kernel, o.goodput)
 	}
-	mb, mk := slices.Max(bounded), slices.Max(kernel)
-	t.Logf("TP305 goodput at 100 Mbit/s: bounded %v (best %.2f), the kernel's own bound %v (best %.2f)", bounded, mb, kernel, mk)
+	mb, mk := median(bounded), median(kernel)
+	t.Logf("TP305 goodput at 100 Mbit/s: bounded %v (median %.2f), the kernel's own bound %v (median %.2f)", bounded, mb, kernel, mk)
 	if mk <= 0 || mb < notsentGoodputShare*mk {
-		t.Errorf("best goodput %.2f Mbit/s with the unsent bound, %.2f without: want at least %.0f%%", mb, mk, 100*notsentGoodputShare)
+		t.Errorf("median goodput %.2f Mbit/s with the unsent bound, %.2f without: want at least %.0f%%", mb, mk, 100*notsentGoodputShare)
 	}
+}
+
+// median is the middle of vs (the upper one of an even count).
+func median(vs []float64) float64 {
+	s := slices.Clone(vs)
+	slices.Sort(s)
+	return s[len(s)/2]
 }
 
 // TestNotSentLowatSweep measures, with THINKPOL_LAB_TP305_SWEEP=1, the

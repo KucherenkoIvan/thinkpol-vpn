@@ -310,6 +310,7 @@ type sendQueueCell struct {
 	pingP95     time.Duration
 	pingLoss    float64
 	notsent     int           // bytes device-a's outer TCP held unsent, mid-upload
+	notsentMax  int           // the most, read every second from the 3rd
 	handshakes  int           // completed during the upload
 	hsExtra     time.Duration // the longest gap between handshakes, less rekeyAfter
 	counters    map[string]uint64
@@ -331,9 +332,9 @@ func (c sendQueueCell) String() string {
 	if lowat == "" {
 		lowat = "default"
 	}
-	return fmt.Sprintf("rate=%gMbit rtt=%v policy=%s lowat=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
+	return fmt.Sprintf("rate=%gMbit rtt=%v policy=%s lowat=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB max=%dB resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
 		c.rate, c.rtt, policy, lowat, c.goodput, c.retransmits, c.pingMedian.Round(time.Millisecond), c.pingP95.Round(time.Millisecond), 100*c.pingLoss,
-		c.notsent, 100*c.resent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "), c.redials)
+		c.notsent, c.notsentMax, 100*c.resent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "), c.redials)
 }
 
 var (
@@ -355,10 +356,18 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		time.Sleep(d / 2)
-		res, _ := execResult(dev, 10*time.Second, "ss", "-tin", "( dport = :443 )")
-		if m := notsentRe.FindStringSubmatch(res.Stdout); m != nil {
-			c.notsent, _ = strconv.Atoi(m[1])
+		// Under an unsent bound the most read is about the bound.
+		time.Sleep(3 * time.Second)
+		for at := 3 * time.Second; at < d; at += time.Second {
+			res, _ := execResult(dev, 10*time.Second, "ss", "-tin", "( dport = :443 )")
+			if m := notsentRe.FindStringSubmatch(res.Stdout); m != nil {
+				n, _ := strconv.Atoi(m[1])
+				if at >= d/2 && at < d/2+time.Second {
+					c.notsent = n
+				}
+				c.notsentMax = max(c.notsentMax, n)
+			}
+			time.Sleep(time.Second)
 		}
 	}()
 	go func() {
