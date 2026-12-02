@@ -61,12 +61,13 @@ const (
 // scale (0.5 s) under any link queue (TestSendQueueUnderSaturation). A
 // component check, not what the product runs: the cap stood in for
 // TCP_NOTSENT_LOWAT before TP-305, whose own bound is left at the
-// kernel's (-notsent-lowat 0) here, so the cell measures what it measured
-// then (TestNotSentLowatUnderSaturation is the product's). WireGuard's handshakes
-// must complete on time (sendQueueHandshakeLate) and the pings' median
-// round trip stay under sendQueueCappedRTT: a link queue that holds
-// seconds of packets fails both (THINKPOL_LAB_TP302_POLICY=taildrop runs
-// the cell with the legacy queue).
+// kernel's (-notsent-lowat 0) here, so the cell measures what it
+// measured then (TestNotSentLowatUnderSaturation is the product's).
+// WireGuard's handshakes must complete on time (sendQueueHandshakeLate)
+// and the pings' median round trip stay under sendQueueCappedRTT: a link
+// queue that holds seconds of packets fails both
+// (THINKPOL_LAB_TP302_POLICY=taildrop runs the cell with the legacy
+// queue).
 func TestSendQueueBelowCappedOuterBuffer(t *testing.T) {
 	t.Parallel()
 	k := newSendQueueLab(t, sendQueueWmem)
