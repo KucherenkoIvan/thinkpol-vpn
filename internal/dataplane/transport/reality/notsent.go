@@ -8,8 +8,8 @@ import (
 
 // The bounds NotSentFor keeps to. A link starts at the lower one until it
 // is measured. Exported, with NotSentFor, for the path package's pace
-// model, the rule's only caller outside reality. Below 16 KiB a fast writer may not refill the socket before
-// the kernel has sent it all. Past 4 MiB the bound holds seconds at the
+// model, the rule's only caller outside reality. Below 16 KiB a fast
+// writer may not refill the socket before the kernel has sent it all. Past 4 MiB the bound holds seconds at the
 // rates where it still matters.
 const (
 	NotSentAutoMin = 16 << 10

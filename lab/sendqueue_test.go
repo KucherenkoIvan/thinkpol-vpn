@@ -406,13 +406,16 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, down bool, d t
 		// Under an unsent bound the most read is about the bound. A
 		// download's writer is server-1, whose links are its worker's:
 		// only device-a's are read.
+		start := time.Now()
 		time.Sleep(3 * time.Second)
-		for at := 3 * time.Second; at < d && !down; at += time.Second {
+		first, half := true, false
+		for time.Since(start) < d && !down {
+			at := time.Since(start)
 			res, _ := execResult(dev, 10*time.Second, "ss", "-tin", "( dport = :443 )")
 			if m := notsentRe.FindStringSubmatch(res.Stdout); m != nil {
 				n, _ := strconv.Atoi(m[1])
-				if at >= d/2 && at < d/2+time.Second {
-					c.notsent = n
+				if at >= d/2 && !half {
+					c.notsent, half = n, true
 				}
 				c.notsentMax = max(c.notsentMax, n)
 			}
@@ -424,8 +427,8 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, down bool, d t
 				for _, nb := range st.DataPlane.Neighbors {
 					for _, l := range nb.Links {
 						if b, err := strconv.Atoi(l.UnsentBound); err == nil && l.Active {
-							if c.boundHi == 0 {
-								c.boundLo = b
+							if first {
+								c.boundLo, first = b, false
 							}
 							c.boundLo, c.boundHi = min(c.boundLo, b), max(c.boundHi, b)
 						}

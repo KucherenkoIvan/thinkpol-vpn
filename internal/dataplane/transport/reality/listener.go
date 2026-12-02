@@ -419,7 +419,12 @@ func (ls listenSettings) openHello(record []byte) (*clientHello, sealedHello, bo
 func (l *listener) admit(tlsConn, tcp net.Conn, id shortID, peer transport.Identity) {
 	bound, err := l.t.boundUnsent(tcp)
 	if err != nil {
-		l.t.log.Warn("reality: closing an accepted connection: its socket refused the unsent bound (notsent_lowat)", "err", err)
+		reason := "not an errno"
+		var errno syscall.Errno
+		if errors.As(err, &errno) {
+			reason = errno.Error()
+		}
+		l.t.log.Warn("reality: closing an accepted connection: its socket refused the unsent bound (notsent_lowat)", "err", reason)
 		_ = tlsConn.Close()
 		return
 	}

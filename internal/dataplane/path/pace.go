@@ -157,6 +157,6 @@ func (l *link) observe() {
 	l.unsent.Store(int64(unsent))
 	if err != nil {
 		l.node.counters.unsentBoundRefused.Add(1)
-		l.node.opts.Log.Warn("a link's socket refused its unsent bound: the link keeps the bound it had", append(l.logAttrs(now), "unsent_bound", unsent, "err", err)...)
+		l.node.opts.Log.Warn("a link's socket refused its unsent bound: the link keeps the bound it had", append(l.logAttrs(now), "unsent_bound", unsent, "err", redact(err))...)
 	}
 }

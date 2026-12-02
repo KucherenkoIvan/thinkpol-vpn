@@ -1,7 +1,12 @@
 package path
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
+	"net"
+	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -250,12 +255,16 @@ func (b *bounding) ObservePath(transport.PathView) (int, error) {
 }
 
 // The unsent bound a link's transport reports goes into the link's
-// status; a refusal it reports is counted once.
+// status; a refusal it reports is counted once, and logged without the
+// socket's address.
 func TestTheStatusShowsTheUnsentBound(t *testing.T) {
 	bubble(t, func(t *testing.T) {
-		h := newHarness(t, nil)
+		var log bytes.Buffer
+		h := newHarness(t, func(o *Options) { o.Log = slog.New(slog.NewTextHandler(&log, nil)) })
 		x, y, _, _ := h.pipe()
-		bx := &bounding{pend: x, n: 65536, err: errors.New("refused")}
+		refused := &net.OpError{Op: "raw-control", Net: "tcp",
+			Source: net.TCPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.10:50123")), Err: errors.New("bad file descriptor")}
+		bx := &bounding{pend: x, n: 65536, err: refused}
 		la := h.a.addLink(h.b.id, bx, true, "reality", 0, transport.Shaping{})
 		h.b.addLink(h.a.id, y, false, "reality", -1, transport.Shaping{})
 		for range 3 {
@@ -266,6 +275,12 @@ func TestTheStatusShowsTheUnsentBound(t *testing.T) {
 		}
 		if got := h.a.Counters().UnsentBoundRefused; got != 1 {
 			t.Errorf("%d refusals counted, want 1", got)
+		}
+		if !strings.Contains(log.String(), "refused its unsent bound") {
+			t.Errorf("no refusal logged: %q", log.String())
+		}
+		if strings.Contains(log.String(), "192.0.2.10") || strings.Contains(log.String(), "50123") {
+			t.Errorf("the refusal's log quotes the socket's address: %q", log.String())
 		}
 	})
 }

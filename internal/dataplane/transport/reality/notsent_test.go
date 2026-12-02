@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/netip"
 	"runtime"
 	"strings"
 	"sync"
@@ -208,7 +209,8 @@ func (l *logBuffer) String() string {
 // the bound it has. A fixed bound refused fails the dial, and an accepted
 // connection is closed, and logged without its address.
 func TestAnAutoLinkOutlivesARefusedBoundAndAFixedOneDoesnt(t *testing.T) {
-	refused := errors.New("protocol not available")
+	refused := &net.OpError{Op: "raw-control", Net: "tcp",
+		Source: net.TCPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.10:50123")), Err: syscall.ENOPROTOOPT}
 	refuseAll := func(net.Conn, int) (bool, error) { return false, refused }
 	k := newKeys(t)
 	fast := transport.PathView{SendRate: 12_500_000, MinRTT: 100 * time.Millisecond}
@@ -278,10 +280,10 @@ func TestAnAutoLinkOutlivesARefusedBoundAndAFixedOneDoesnt(t *testing.T) {
 	for !strings.Contains(logs.String(), "refused the unsent bound") && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !strings.Contains(logs.String(), "refused the unsent bound") || !strings.Contains(logs.String(), refused.Error()) {
+	if !strings.Contains(logs.String(), "refused the unsent bound") || !strings.Contains(logs.String(), syscall.ENOPROTOOPT.Error()) {
 		t.Errorf("the accepted connection closed without a log saying why: %q", logs.String())
 	}
-	if strings.Contains(logs.String(), "127.0.0.1") {
+	if strings.Contains(logs.String(), "127.0.0.1") || strings.Contains(logs.String(), "192.0.2.10") {
 		t.Errorf("the log names the connection's address: %q", logs.String())
 	}
 }

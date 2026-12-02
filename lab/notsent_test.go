@@ -47,9 +47,9 @@ const (
 // 100 Mbit/s and sendQueueRTT. A quarter of the product there is about
 // 300 KiB, and TP-305's labs read 245–297 KB. Below 128 KiB the bound's
 // refill margin shrinks toward the 16 KiB that cost a tenth of the median
-// goodput; past about rate × round trip ÷ 2 (625 KB), the rule's fixed
-// point under a two-way load, the bound would have grown by its own bytes
-// on a one-way upload (TP-305's Notes).
+// goodput. A one-way upload may legally rest anywhere up to 0.6 × rate ×
+// round trip (750 KB); the 640 KiB ceiling is a guard picked above the
+// measured 236–391 KB, so a bound growing by its own bytes trips it.
 const (
 	notsentBoundAt100Lo = 128 << 10
 	notsentBoundAt100Hi = 640 << 10
