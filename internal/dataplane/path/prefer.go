@@ -426,8 +426,9 @@ func (n *Node) settled(carrier, nl *link) handover {
 // settle keeps loser open, idle, after the traffic moved to winner at
 // since, until the far end is seen sending on winner (its packets' last
 // link) and twice winner's round trip more has passed, for what it sent
-// on loser before, or until keepFallback after since; then it retires
-// loser for why. It returns the link that carries on: winner, or, if
+// on loser before, and loser has written what was queued on it (its close
+// notice would go first), or until keepFallback after since; then it
+// retires loser for why. It returns the link that carries on: winner, or, if
 // winner closes first, loser, which takes the traffic back; winner if
 // loser closes first; nil if ctx ends.
 func (n *Node) settle(ctx context.Context, winner, loser *link, since int64, why string) *link {
@@ -441,7 +442,7 @@ func (n *Node) settle(ctx context.Context, winner, loser *link, since int64, why
 		if seenAt == 0 && nb.lastRecv.Load() == winner {
 			seenAt = now
 		}
-		if now >= deadline || seenAt != 0 && now-seenAt >= max(2*winner.rtt.Load(), int64(settleEvery)) {
+		if now >= deadline || seenAt != 0 && now-seenAt >= max(2*winner.rtt.Load(), int64(settleEvery)) && loser.drained() {
 			loser.retire(why)
 			return winner
 		}

@@ -602,6 +602,10 @@ func (l *link) admit(q queuedFrame) *[]byte {
 // pop takes the next packet off the queue (packetQueue).
 func (l *link) pop() queuedFrame { return <-l.queue }
 
+// drained reports whether nothing waits in the packet and WireGuard
+// control lanes, which a close notice, on the control lane, would pass.
+func (l *link) drained() bool { return len(l.queue) == 0 && len(l.wgControl) == 0 }
+
 // more reports whether packets wait in the queue.
 func (l *link) more() bool { return len(l.queue) > 0 }
 
