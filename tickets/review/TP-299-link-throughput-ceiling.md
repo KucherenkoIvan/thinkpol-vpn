@@ -116,3 +116,6 @@ Measurements only, from a macOS device to the relay's overlay address (iperf3), 
 - 2026-12-02 scope cut: only the 100 ms row was measured, with 1 TCP stream and UDP at 20 Mbit/s; the field data had already moved the question to the path (TP-303) and the relay writer (TP-304), so the rest of the grid (0/25/50 ms, 0.5% loss, 4 streams, UDP at 5 and 50 Mbit/s) was dropped
 - 2026-12-02 the darwin re-apply question moved to Out of scope (TP-301) and its box deleted; TP-301's note says so
 - 2026-12-02 the sweep renamed for later diagnosis: lab/throughput_test.go, THINKPOL_LAB_THROUGHPUT{,_ROWS,_MODES,_LATE,_HOLD} (earlier Log lines keep the old names); labperf and its env rows in lab/README.md; recv waited for by its "listening" line, not a sleep
+- 2026-12-02 lab-gotest ./lab on 202fbedb, exit 0: the renamed sweep, THINKPOL_LAB_THROUGHPUT=1, 100 ms row, tun on (TCP a→b 47.3, b→a 21.8; UDP 0% / 3.2%; a→relay 61.3, relay→a 108.8)
+- 2026-12-02 checks: Mac go test ./... exit 0; make lint exit 0; GOOS=linux go vet ./... exit 0; go test -tags lab -run XXX ./lab/... exit 0
+- 2026-12-02 in-progress → review
