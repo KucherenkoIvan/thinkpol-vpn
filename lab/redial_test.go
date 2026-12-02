@@ -246,7 +246,9 @@ func TestALossyConnectionMovesToACleanOne(t *testing.T) {
 // TestTheNodeFileSetsTheLossRule (TP-303): device-a's node.json sets
 // every key of the loss rule and the connect timeout, redials off among
 // them: under 6 % loss on its one connection the link is judged lossy and
-// shows its share, and no fresh connection is tried within a minute.
+// shows its share, and no fresh connection is tried within a minute (a
+// lossy connection that liveness closes, silent past its deadline, is
+// redialed as any other: that is no try).
 func TestTheNodeFileSetsTheLossRule(t *testing.T) {
 	t.Parallel()
 	k := startRedialLabWith(t, `{"redial_on_loss": false, "redial_loss_threshold": 2.5, "redial_min_wait": "30s", "redial_max_per_hour": 2, "connect_timeout": "1500ms"}`+"\n")
@@ -274,8 +276,8 @@ func TestTheNodeFileSetsTheLossRule(t *testing.T) {
 	}
 	t.Logf("TP303 node file, redials off: judged lossy at %v %v after the loss started; a minute later tried %d, moved %d, kept %d, resent %v, %d links, connections %v then %v",
 		share, judged.Round(time.Millisecond), tried, moved, kept, share2, links, ports, after)
-	if tried != 0 || links != 1 || !slices.Equal(after, ports) {
-		t.Errorf("redials tried %d, %d links, connections %v; want none tried, the one connection %v", tried, links, after, ports)
+	if tried != 0 || links != 1 || len(after) != 1 {
+		t.Errorf("redials tried %d, %d links, connections %v; want none tried, one link", tried, links, after)
 	}
 }
 
