@@ -109,7 +109,8 @@ func (a *markAsks) got() []TransportOptions {
 // A device's sockets and the supervisor's (the root namespace's) are
 // marked past the route table; a worker's, in its namespace, are not,
 // nor a device's that routes the overlay alone (the OS routes its links).
-// Each gets the node's connect timeout, a worker through its config.
+// Each gets the node's connect timeout and unsent bound, a worker through
+// its config.
 func TestTransportsMarkSocketsPerMode(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
@@ -125,7 +126,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			plat := testPlatform()
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.stateDir(t, tc.keys, 1))
-			cfg.Mode, cfg.RouteScope, cfg.ConnectTimeout = tc.mode, tc.scope, 3*time.Second
+			cfg.Mode, cfg.RouteScope, cfg.ConnectTimeout, cfg.NotSentLowat = tc.mode, tc.scope, 3*time.Second, 65536
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {
 				t.Fatal(err)
@@ -138,7 +139,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			if got := asks.got(); !slices.Equal(got, []TransportOptions{{MarkSockets: tc.mark, ConnectTimeout: 3 * time.Second}}) {
+			if got := asks.got(); !slices.Equal(got, []TransportOptions{{MarkSockets: tc.mark, ConnectTimeout: 3 * time.Second, NotSentLowat: 65536}}) {
 				t.Errorf("transports asked %+v", got)
 			}
 		})
@@ -150,7 +151,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		base := w.dataPlane(reg, NodeKeys{}, nil)
 		base.Namespace.Transports = asks.transports(reg)
 		sess := newFakeSession(s.id)
-		wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1), ConnectTimeout: 3 * time.Second}.Encode()
+		wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1), ConnectTimeout: 3 * time.Second, NotSentLowat: 65536}.Encode()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -162,7 +163,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		if got := asks.got(); !slices.Equal(got, []TransportOptions{{ConnectTimeout: 3 * time.Second}}) {
+		if got := asks.got(); !slices.Equal(got, []TransportOptions{{ConnectTimeout: 3 * time.Second, NotSentLowat: 65536}}) {
 			t.Errorf("transports asked %+v", got)
 		}
 	})
@@ -242,6 +243,24 @@ func TestDeviceHostMTURaiseHold(t *testing.T) {
 	} {
 		if d := (DeviceHost{MTURaiseHold: set}).mtuRaiseHold(); d != want {
 			t.Errorf("the hold set to %v: %v, want %v", set, d, want)
+		}
+	}
+}
+
+// The node's unsent bound reaches the reality transport; zero leaves the
+// kernel's default.
+func TestTransportsTakeTheUnsentBound(t *testing.T) {
+	for _, set := range []int{0, 65536} {
+		reg, err := Transports(TransportOptions{NotSentLowat: set})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr, ok := reg.Get(reality.Name)
+		if !ok {
+			t.Fatal("no reality transport")
+		}
+		if got := tr.(*reality.Transport).NotSentLowat(); got != set {
+			t.Errorf("unsent bound %d set: %d", set, got)
 		}
 	}
 }

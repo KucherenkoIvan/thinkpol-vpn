@@ -63,6 +63,10 @@ func (t *Transport) dialTCP(ctx context.Context, addr string) (net.Conn, error) 
 // (Options.ConnectTimeout).
 func (t *Transport) ConnectTimeout() time.Duration { return t.connect }
 
+// NotSentLowat is the bound on each link's unsent bytes
+// (Options.NotSentLowat; 0: the kernel's default).
+func (t *Transport) NotSentLowat() int { return t.notsent }
+
 // connect dials addr over TCP with dial, each attempt on a fresh socket
 // given at most attempt, until one connects, one fails for another
 // reason than its time running out, or ctx ends.

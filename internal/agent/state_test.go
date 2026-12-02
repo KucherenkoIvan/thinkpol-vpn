@@ -168,7 +168,7 @@ func TestWorkerConfigRoundTrip(t *testing.T) {
 	s := newTestSpace(t)
 	redial := path.LossRedial{Off: true, Threshold: 0.025, MinWait: 5 * time.Minute, MaxPerHour: 2}
 	c := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 3), Interface: "tp0", LinkMTU: 1400,
-		LossRedial: redial, ConnectTimeout: 3 * time.Second, DNS: true, DNSUpstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353")}}
+		LossRedial: redial, ConnectTimeout: 3 * time.Second, NotSentLowat: 65536, DNS: true, DNSUpstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353")}}
 	b, err := c.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestWorkerConfigRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !got.sameNode(c) || !bytes.Equal(got.Map, c.Map) || got.Interface != "tp0" || got.LinkMTU != 1400 ||
-		got.LossRedial != redial || got.ConnectTimeout != 3*time.Second || !got.DNS || !slices.Equal(got.DNSUpstreams, c.DNSUpstreams) {
+		got.LossRedial != redial || got.ConnectTimeout != 3*time.Second || got.NotSentLowat != 65536 || !got.DNS || !slices.Equal(got.DNSUpstreams, c.DNSUpstreams) {
 		t.Fatalf("round trip: %v", got)
 	}
 	other := c

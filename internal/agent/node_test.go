@@ -157,7 +157,7 @@ func TestLoadConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{Mode: ModeDevice, Isolation: "namespaces", LogLevel: "info", MapPoll: 5 * time.Second, Connect: true, APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true, RouteScope: routetable.RouteScopeAll,
-		RedialOnLoss: true, RedialLossThreshold: 4, RedialMinWait: 2 * time.Minute, RedialMaxPerHour: 4, ConnectTimeout: 2 * time.Second}
+		RedialOnLoss: true, RedialLossThreshold: 4, RedialMinWait: 2 * time.Minute, RedialMaxPerHour: 4, ConnectTimeout: 2 * time.Second, NotSentLowat: 16384}
 	if cfg != want {
 		t.Fatalf("defaults %+v", cfg)
 	}

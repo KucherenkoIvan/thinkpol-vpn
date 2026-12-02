@@ -141,7 +141,7 @@ func TestUpAppliesThePlatformDefaults(t *testing.T) {
 	agent.ApplyOSDefaults(&cfg)
 	want := agent.Config{StateDir: agent.DefaultStateDir, Mode: agent.ModeDevice, Isolation: "namespaces", LogLevel: "info", MapPoll: 5 * time.Second,
 		Connect: true, APISocket: agent.DefaultAPISocket(), APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true, RouteScope: routetable.RouteScopeAll,
-		RedialOnLoss: true, RedialLossThreshold: 4, RedialMinWait: 2 * time.Minute, RedialMaxPerHour: 4, ConnectTimeout: 2 * time.Second}
+		RedialOnLoss: true, RedialLossThreshold: 4, RedialMinWait: 2 * time.Minute, RedialMaxPerHour: 4, ConnectTimeout: 2 * time.Second, NotSentLowat: 16384}
 	if cfg != want {
 		t.Fatalf("defaults %+v", cfg)
 	}
@@ -274,6 +274,7 @@ func TestUpRefusesABadNodeFile(t *testing.T) {
 		"invalid JSON":               {`{"mode": "device",}`, nil, "invalid JSON"},
 		"an upstream that isn't one": {`{"dns_upstream": ["192.0.2.53:0"]}`, nil, `key "dns_upstream": DNS upstream "192.0.2.53:0"`},
 		"bad routes":                 {`{"routes": "direct"}`, nil, `key "routes": routes "direct"`},
+		"an unsent bound too small":  {`{"notsent_lowat": 1024}`, nil, `key "notsent_lowat": notsent lowat 1024`},
 	} {
 		if err := os.WriteFile(filepath.Join(state, agent.NodeFile), []byte(tc.file), 0o600); err != nil {
 			t.Fatal(err)
@@ -307,6 +308,8 @@ func TestUpRefusesABadEnvironment(t *testing.T) {
 		"bad routes":                                  {map[string]string{"THINKPOL_ROUTES": "direct"}, []string{"-api-socket", "api.sock"}, `routes "direct": want all or overlay`},
 		"overlay routes on a server":                  {map[string]string{"THINKPOL_MODE": "server"}, []string{"-routes", "overlay", "-api-socket", "api.sock"}, `routes "overlay": a device's setting`},
 		"the kill switch with overlay routes":         {map[string]string{"THINKPOL_KILL_SWITCH": "true"}, []string{"-routes", "overlay", "-api-socket", "api.sock"}, `kill switch on with routes "overlay"`},
+		"an unsent bound too small":                   {map[string]string{"THINKPOL_NOTSENT_LOWAT": "100"}, []string{"-api-socket", "api.sock"}, "notsent lowat 100: want 4096 to 4194304 bytes"},
+		"an unsent bound too large, by flag":          {nil, []string{"-notsent-lowat", "4194305", "-api-socket", "api.sock"}, "notsent lowat 4194305"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for k, v := range tc.env {

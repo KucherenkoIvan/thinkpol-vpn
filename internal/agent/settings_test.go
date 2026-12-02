@@ -63,7 +63,7 @@ func TestTheNodeFileIsStrictJSON(t *testing.T) {
 		{"every key", `{"mode": "device", "isolation": "namespaces", "interface": "tp0", "link_mtu": 1400, "log_level": "debug", "map_poll": "2s",
 			"dns": false, "dns_upstream": ["192.0.2.53", "[2001:db8::53]:5353"], "egress_allowed": ["10.0.0.0/8"],
 			"kill_switch": true, "allow_lan": true, "fail_closed_after_crash": false, "routes": "overlay",
-			"redial_on_loss": false, "redial_loss_threshold": 2.5, "redial_min_wait": "5m", "redial_max_per_hour": 2, "connect_timeout": "3s"}`, ""},
+			"redial_on_loss": false, "redial_loss_threshold": 2.5, "redial_min_wait": "5m", "redial_max_per_hour": 2, "connect_timeout": "3s", "notsent_lowat": 65536}`, ""},
 		{"the loss rule at its bounds", `{"redial_loss_threshold": 0.5, "redial_min_wait": "10s", "redial_max_per_hour": 60, "connect_timeout": "500ms"}`, ""},
 		{"the loss rule at its upper bounds", `{"redial_loss_threshold": 50, "redial_min_wait": "1h", "redial_max_per_hour": 1, "connect_timeout": "5999ms"}`, ""},
 		{"a loss threshold too low", `{"redial_loss_threshold": 0.4}`, `key "redial_loss_threshold": redial loss threshold 0.4: want 0.5 to 50`},
@@ -78,6 +78,13 @@ func TestTheNodeFileIsStrictJSON(t *testing.T) {
 		{"a connect timeout too short", `{"connect_timeout": "499ms"}`, `key "connect_timeout": connect timeout 499ms: want 500ms to under 6s`},
 		{"a connect timeout of the dial's own", `{"connect_timeout": "6s"}`, `key "connect_timeout": connect timeout 6s: want 500ms to under 6s`},
 		{"a connect timeout past the dial's", `{"connect_timeout": "7s"}`, `key "connect_timeout": connect timeout 7s`},
+		{"the kernel's unsent bound", `{"notsent_lowat": 0}`, ""},
+		{"the unsent bound at its bounds", `{"notsent_lowat": 4096}`, ""},
+		{"the unsent bound at its upper bound", `{"notsent_lowat": 4194304}`, ""},
+		{"an unsent bound too small", `{"notsent_lowat": 4095}`, `key "notsent_lowat": notsent lowat 4095: want 4096 to 4194304 bytes, or 0`},
+		{"an unsent bound too large", `{"notsent_lowat": 4194305}`, `key "notsent_lowat": notsent lowat 4194305`},
+		{"a negative unsent bound", `{"notsent_lowat": -1}`, `key "notsent_lowat": notsent lowat -1`},
+		{"an unsent bound as a string", `{"notsent_lowat": "16k"}`, `key "notsent_lowat": want a whole number, not string`},
 		{"redial on loss as a string", `{"redial_on_loss": "no"}`, `key "redial_on_loss": want true or false, not string`},
 		{"routes all", `{"routes": "all"}`, ""},
 		{"bad routes", `{"routes": "direct"}`, `key "routes": routes "direct": want all or overlay`},
@@ -291,6 +298,14 @@ func TestNodeSettingsPrecedence(t *testing.T) {
 			func(c Config) bool {
 				return c.LossRedial() == path.LossRedial{Off: true, Threshold: 0.08, MinWait: 30 * time.Second, MaxPerHour: 1} && c.ConnectTimeout == 4*time.Second
 			}},
+		{"the unsent bound: the default", `{}`, nil, nil,
+			func(c Config) bool { return c.NotSentLowat == 16384 }},
+		{"the unsent bound from the file", `{"notsent_lowat": 0}`, nil, nil,
+			func(c Config) bool { return c.NotSentLowat == 0 }},
+		{"the unsent bound: the environment over the file", `{"notsent_lowat": 0}`, map[string]string{"THINKPOL_NOTSENT_LOWAT": "65536"}, nil,
+			func(c Config) bool { return c.NotSentLowat == 65536 }},
+		{"the unsent bound: a flag over the environment", `{}`, map[string]string{"THINKPOL_NOTSENT_LOWAT": "65536"}, []string{"-notsent-lowat", "8192"},
+			func(c Config) bool { return c.NotSentLowat == 8192 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			unsetTHINKPOL(t)
