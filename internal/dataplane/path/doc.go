@@ -65,15 +65,20 @@
 //
 // What the lanes can't reach is the outer TCP's own send buffer below the
 // writer (a reality link's unsent bytes): under a saturating upload at
-// 2–20 Mbit/s the lab measured 0.1–1.2 MB unsent, 0.4–0.8 s at the rate,
-// whatever the link queue. So the WireGuard control lane and CoDel keep
-// handshakes on time and the round trip near the path's only where that
-// buffer stays small (TCP_NOTSENT_LOWAT, a separate change). With the
-// kernel's default buffers, at 2 Mbit/s they halve the median round trip
-// under load (0.73–0.79 s against 1.58–1.68 s, 3 runs each) and cut the
-// inner TCP's retransmits to a third, but handshakes still wait behind
-// the outer buffer; at 5 Mbit/s goodput was about 8% lower (one run per
-// cell).
+// 2–20 Mbit/s the lab measured 0.1–1.2 MB unsent with the kernel's own
+// bound, 0.4–0.8 s at the rate, whatever the link queue. So reality
+// bounds it (TCP_NOTSENT_LOWAT, the node's notsent_lowat, 16 KiB by
+// default: the reality package doc), and the packets that would have
+// waited there wait in these lanes instead: with it, at 2 Mbit/s and a
+// 100 ms round trip, handshakes complete 0.3–0.5 s after falling due
+// rather than 7 s, and the median round trip under load is 236–253 ms
+// rather than 718–745 (3 runs each, TP-305); CoDel drops about half as
+// many packets as before and the WireGuard control lane never fills. Off
+// (notsent_lowat 0), at 2 Mbit/s the lanes still halve the median round
+// trip under load (0.73–0.79 s against 1.58–1.68 s with the legacy queue)
+// and cut the inner TCP's retransmits to a third, but handshakes wait
+// behind the outer buffer; at 5 Mbit/s goodput was about 8% lower (one
+// run per cell).
 //
 // [Options.LegacyQueue] is the lab's baseline only: one tail-drop queue
 // for every packet frame, no WireGuard control lane, no CoDel, as before
