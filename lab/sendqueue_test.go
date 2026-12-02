@@ -212,13 +212,15 @@ func (k *sendQueueLab) cell(rate float64, policy string, d time.Duration) sendQu
 // sendQueueSpec is one cell's setup: the link shaped to rate Mbit/s with
 // rtt's round trip; device-a's link queue (policy, as cell's) and its
 // outer TCP's unsent bound (lowat: "" for the product's default, else
-// the bytes given to -notsent-lowat, "0" the kernel's default); a
-// saturating upload for d.
+// the bytes given to -notsent-lowat, "0" the kernel's default), and its
+// TCP send buffer capped at wmem bytes for this cell if set; a saturating
+// upload for d.
 type sendQueueSpec struct {
 	rate   float64
 	rtt    time.Duration
 	policy string
 	lowat  string
+	wmem   string
 	d      time.Duration
 }
 
@@ -235,6 +237,11 @@ func (k *sendQueueLab) run(s sendQueueSpec) sendQueueCell {
 	}
 	if s.lowat != "" {
 		args = []string{"-notsent-lowat", s.lowat}
+	}
+	if s.wmem != "" {
+		was := strings.TrimSpace(k.dev.MustExec(t, "sysctl", "-n", "net.ipv4.tcp_wmem"))
+		k.dev.MustExec(t, "sysctl", "-w", "net.ipv4.tcp_wmem=4096 16384 "+s.wmem)
+		defer k.dev.MustExec(t, "sysctl", "-w", "net.ipv4.tcp_wmem="+strings.Join(strings.Fields(was), " "))
 	}
 	stop := k.up(s.rate, s.rtt, env, args...)
 	defer stop()

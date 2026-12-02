@@ -67,7 +67,10 @@ func TestNotSentLowatUnderSaturation(t *testing.T) {
 // notsentGoodputShare of the goodput the kernel's own bound (-notsent-lowat
 // 0, master's socket) gets, each the median of notsentGoodputRuns
 // uploads, the two interleaved. THINKPOL_LAB_TP305_LOWAT, if set, is the
-// bound measured instead of the product's.
+// bound measured instead of the product's; THINKPOL_LAB_TP305_BOUNDED_WMEM
+// caps the bounded uploads' send buffer at that many bytes, which, unlike
+// the unsent bound, caps the bytes in flight too (TP-302's stand-in): a
+// bound that cost goodput, which the test must fail.
 func TestNotSentLowatKeepsThroughput(t *testing.T) {
 	lab.LongTest(t)
 	t.Parallel()
@@ -75,7 +78,7 @@ func TestNotSentLowatKeepsThroughput(t *testing.T) {
 	lowat := os.Getenv("THINKPOL_LAB_TP305_LOWAT")
 	var bounded, kernel []float64
 	for range notsentGoodputRuns {
-		b := k.run(sendQueueSpec{rate: 100, rtt: sendQueueRTT, lowat: lowat, d: 20 * time.Second})
+		b := k.run(sendQueueSpec{rate: 100, rtt: sendQueueRTT, lowat: lowat, wmem: os.Getenv("THINKPOL_LAB_TP305_BOUNDED_WMEM"), d: 20 * time.Second})
 		t.Logf("TP305 %s", b)
 		o := k.run(sendQueueSpec{rate: 100, rtt: sendQueueRTT, lowat: "0", d: 20 * time.Second})
 		t.Logf("TP305 %s", o)
