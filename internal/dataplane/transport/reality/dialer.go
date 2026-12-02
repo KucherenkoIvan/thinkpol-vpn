@@ -37,6 +37,10 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 		_ = tcp.Close()
 		return nil, err
 	}
+	if err := transport.SetTCPNotSentLowat(tcp, t.notsent); err != nil {
+		_ = tlsConn.Close()
+		return nil, fmt.Errorf("reality: %w", err)
+	}
 	return newLink(tlsConn, tcp, cfg.Shaping, t.sent, nil), nil
 }
 

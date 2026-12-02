@@ -51,6 +51,7 @@ type NodeSettings struct {
 	RedialMinWait        *string                `json:"redial_min_wait"`
 	RedialMaxPerHour     *int                   `json:"redial_max_per_hour"`
 	ConnectTimeout       *string                `json:"connect_timeout"`
+	NotSentLowat         *int                   `json:"notsent_lowat"`
 }
 
 // ConfigError is a configuration `thinkpol up` can't run with: the node
@@ -140,6 +141,9 @@ func ApplyNodeFile(cfg *Config, flags *flag.FlagSet) error {
 	}
 	if s.ConnectTimeout != nil && !given("ConnectTimeout") {
 		cfg.ConnectTimeout, _ = time.ParseDuration(*s.ConnectTimeout) // checked by ReadNodeFile
+	}
+	if s.NotSentLowat != nil && !given("NotSentLowat") {
+		cfg.NotSentLowat = *s.NotSentLowat
 	}
 	return nil
 }
@@ -244,6 +248,9 @@ func (s NodeSettings) check() error {
 	}
 	if s.RedialMaxPerHour != nil {
 		bad("redial_max_per_hour", checkRedialMaxPerHour(*s.RedialMaxPerHour))
+	}
+	if s.NotSentLowat != nil {
+		bad("notsent_lowat", checkNotSentLowat(*s.NotSentLowat))
 	}
 	if s.DNSUpstream != nil {
 		for _, u := range *s.DNSUpstream {

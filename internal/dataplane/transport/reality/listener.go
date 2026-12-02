@@ -414,8 +414,13 @@ func (ls listenSettings) openHello(record []byte) (*clientHello, sealedHello, bo
 
 // admit makes an established connection a link and waits for Accept. The
 // credential's oldest link closes (superseded) if it would keep more than
-// linksPerCredential.
+// linksPerCredential. A connection whose unsent bound can't be set is
+// closed.
 func (l *listener) admit(tlsConn, tcp net.Conn, id shortID, peer transport.Identity) {
+	if transport.SetTCPNotSentLowat(tcp, l.t.notsent) != nil {
+		_ = tlsConn.Close()
+		return
+	}
 	l.mu.Lock()
 	pl, ok := l.table.links[id]
 	select {

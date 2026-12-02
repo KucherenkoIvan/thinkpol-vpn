@@ -32,6 +32,10 @@ type Options struct {
 	// out is retried on a fresh socket, within the dial's context (zero:
 	// DefaultConnectTimeout).
 	ConnectTimeout time.Duration
+	// NotSentLowat bounds, in bytes, what a link's TCP connection holds
+	// not yet sent (transport.SetTCPNotSentLowat), on the links it dials
+	// and accepts; zero leaves the kernel's default.
+	NotSentLowat int
 }
 
 // Transport is the reality adapter.
@@ -45,6 +49,7 @@ type Transport struct {
 	checks      *targetChecks
 	sent        *transport.SendMeter
 	connect     time.Duration // per TCP connect attempt
+	notsent     int           // Options.NotSentLowat
 }
 
 var _ transport.Transport = (*Transport)(nil)
@@ -55,7 +60,7 @@ func New(o Options) *Transport {
 	if t.now == nil {
 		t.now = time.Now
 	}
-	t.connect = o.ConnectTimeout
+	t.connect, t.notsent = o.ConnectTimeout, o.NotSentLowat
 	if t.connect <= 0 {
 		t.connect = DefaultConnectTimeout
 	}

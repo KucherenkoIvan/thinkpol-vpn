@@ -204,30 +204,51 @@ func newSendQueueLab(t *testing.T, wmem string) *sendQueueLab {
 // "taildrop[n]": the legacy queue of n packets, 256 by default), a
 // saturating upload for d.
 func (k *sendQueueLab) cell(rate float64, policy string, d time.Duration) sendQueueCell {
+	return k.run(sendQueueSpec{rate: rate, rtt: sendQueueRTT, policy: policy, d: d})
+}
+
+// sendQueueSpec is one cell's setup: the link shaped to rate Mbit/s with
+// rtt's round trip; device-a's link queue (policy, as cell's) and its
+// outer TCP's unsent bound (lowat: "" for the product's default, else
+// the bytes given to -notsent-lowat, "0" the kernel's default); a
+// saturating upload for d.
+type sendQueueSpec struct {
+	rate   float64
+	rtt    time.Duration
+	policy string
+	lowat  string
+	d      time.Duration
+}
+
+// run measures one cell.
+func (k *sendQueueLab) run(s sendQueueSpec) sendQueueCell {
 	t := k.t
-	var env []string
-	if policy != "" && policy != "default" {
-		n := strings.TrimPrefix(policy, "taildrop")
+	var env, args []string
+	if s.policy != "" && s.policy != "default" {
+		n := strings.TrimPrefix(s.policy, "taildrop")
 		if n == "" {
 			n = "256"
 		}
 		env = []string{"THINKPOL_LAB=1", "THINKPOL_LAB_PATH_LEGACY_QUEUE=" + n}
 	}
-	stop := k.up(rate, env)
+	if s.lowat != "" {
+		args = []string{"-notsent-lowat", s.lowat}
+	}
+	stop := k.up(s.rate, s.rtt, env, args...)
 	defer stop()
-	c := measureSendQueue(t, k.dev, k.target.String(), d)
-	c.rate, c.policy = rate, policy
+	c := measureSendQueue(t, k.dev, k.target.String(), s.d)
+	c.rate, c.rtt, c.policy, c.lowat = s.rate, s.rtt, s.policy, s.lowat
 	return c
 }
 
-// up shapes the link to rate Mbit/s, starts device-a's agent with env and
-// args, waits for its link and server-1's iperf3, and returns what stops
-// the agent. The shaping goes on before the agent starts, so its outer
-// TCP sees it from its first segment (a delay switched on under a live
-// link ends slow start early).
-func (k *sendQueueLab) up(rate float64, env []string, args ...string) (stop func()) {
+// up shapes the link to rate Mbit/s with rtt's round trip, starts
+// device-a's agent with env and args, waits for its link and server-1's
+// iperf3, and returns what stops the agent. The shaping goes on before
+// the agent starts, so its outer TCP sees it from its first segment (a
+// delay switched on under a live link ends slow start early).
+func (k *sendQueueLab) up(rate float64, rtt time.Duration, env []string, args ...string) (stop func()) {
 	t := k.t
-	shapeLink(t, k.router, k.ifaces, rate, sendQueueRTT)
+	shapeLink(t, k.router, k.ifaces, rate, rtt)
 	up := k.dev.Start(t, upCommand(k.dev, env, args...)...)
 	waitStatus(t, k.dev, mapApplied(k.version), linkUp)
 	ping(t, k.dev, k.target)
@@ -258,7 +279,7 @@ func shapeLink(t *testing.T, router *lab.Node, ifaces []string, rate float64, rt
 	var b strings.Builder
 	for _, i := range ifaces {
 		_, _ = execResult(router, 10*time.Second, "tc", "qdisc", "del", "dev", i, "root")
-		fmt.Fprintf(&b, "qdisc add dev %s root netem delay %dms rate %gmbit limit %d\n", i, (rtt / 2).Milliseconds(), rate, limit)
+		fmt.Fprintf(&b, "qdisc add dev %s root netem delay %dus rate %gmbit limit %d\n", i, (rtt / 2).Microseconds(), rate, limit)
 	}
 	router.WriteFile(t, "/tmp/tp302-netem", []byte(b.String()))
 	router.MustExec(t, "tc", "-batch", "/tmp/tp302-netem")
@@ -268,7 +289,9 @@ func shapeLink(t *testing.T, router *lab.Node, ifaces []string, rate float64, rt
 // and the handshakes and drops on device-a meanwhile.
 type sendQueueCell struct {
 	rate   float64
+	rtt    time.Duration
 	policy string
+	lowat  string
 	dur    time.Duration
 
 	goodput     float64 // Mbit/s the receiver got
@@ -294,8 +317,12 @@ func (c sendQueueCell) String() string {
 	if policy == "" {
 		policy = "default"
 	}
-	return fmt.Sprintf("rate=%gMbit policy=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
-		c.rate, policy, c.goodput, c.retransmits, c.pingMedian.Round(time.Millisecond), c.pingP95.Round(time.Millisecond), 100*c.pingLoss,
+	lowat := c.lowat
+	if lowat == "" {
+		lowat = "default"
+	}
+	return fmt.Sprintf("rate=%gMbit rtt=%v policy=%s lowat=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
+		c.rate, c.rtt, policy, lowat, c.goodput, c.retransmits, c.pingMedian.Round(time.Millisecond), c.pingP95.Round(time.Millisecond), 100*c.pingLoss,
 		c.notsent, 100*c.resent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "), c.redials)
 }
 

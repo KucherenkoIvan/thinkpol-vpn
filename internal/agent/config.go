@@ -121,6 +121,10 @@ type Config struct {
 	// times out is retried on a fresh socket within the dial's own
 	// timeout (path.DefaultDialTimeout).
 	ConnectTimeout time.Duration `env:"THINKPOL_CONNECT_TIMEOUT" default:"2s" flag:"connect-timeout" help:"how long one TCP connect of a reality dial may take before a fresh socket tries again, within the dial's 6s; 500ms to under 6s"`
+	// NotSentLowat bounds what a reality link's TCP connection holds not
+	// yet sent, in bytes (reality.Options.NotSentLowat); 0 leaves the
+	// kernel's default.
+	NotSentLowat int `env:"THINKPOL_NOTSENT_LOWAT" default:"16384" flag:"notsent-lowat" help:"the most bytes a reality link's TCP connection holds not yet sent (TCP_NOTSENT_LOWAT), so packets queued behind a burst wait in the link's queue rather than the kernel's; 4096 to 4194304, or 0 for the kernel's default"`
 }
 
 // LossRedial is the configuration's loss rule for the path layer.
@@ -244,7 +248,7 @@ func (c Config) Validate() error {
 	}
 	errs = append(errs, checkMapPoll(c.MapPoll))
 	errs = append(errs, checkRedialLossThreshold(c.RedialLossThreshold), checkRedialMinWait(c.RedialMinWait),
-		checkRedialMaxPerHour(c.RedialMaxPerHour), checkConnectTimeout(c.ConnectTimeout))
+		checkRedialMaxPerHour(c.RedialMaxPerHour), checkConnectTimeout(c.ConnectTimeout), checkNotSentLowat(c.NotSentLowat))
 	errs = append(errs, checkRouteScope(c.RouteScope))
 	if c.RouteScope == routetable.RouteScopeOverlay && c.Mode == ModeServer {
 		errs = append(errs, fmt.Errorf("routes %q: a device's setting; a server routes nothing into a TUN of its own", c.RouteScope))
@@ -329,6 +333,15 @@ func checkRedialMaxPerHour(n int) error {
 func checkConnectTimeout(d time.Duration) error {
 	if d < 500*time.Millisecond || d >= path.DefaultDialTimeout {
 		return fmt.Errorf("connect timeout %v: want 500ms to under %v", d, path.DefaultDialTimeout)
+	}
+	return nil
+}
+
+// checkNotSentLowat: below a few segments every write waits on the
+// kernel; past 4 MiB the bound holds seconds at the rates it is for.
+func checkNotSentLowat(n int) error {
+	if n != 0 && (n < 4096 || n > 4<<20) {
+		return fmt.Errorf("notsent lowat %d: want 4096 to %d bytes, or 0 for the kernel's default", n, 4<<20)
 	}
 	return nil
 }
