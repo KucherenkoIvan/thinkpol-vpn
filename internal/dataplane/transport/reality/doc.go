@@ -304,13 +304,15 @@
 // frames the path layer already has queued as one stream of records, and
 // nothing waits at the writer (docs/design/transports.md "Writing what is
 // already queued"). The path layer's writer hands it each frame it takes
-// and says whether more still wait, and the record cap (the link's rate ×
-// 5 ms, at least one frame, at most a full record). While frames wait, the
-// link holds what is less than the cap and writes each record as it
-// reaches it: from about 26 Mbit/s up a full record, 16384 bytes of
-// plaintext, 16406 on the wire. A frame that doesn't fit goes on in the
-// next record. When nothing waits, or the path layer ends a record early
-// (after a liveness frame, before a lone handshake message), what is held
+// and says whether more still wait, and the record cap: full records, or
+// below about 26 Mbit/s a number of whole frames (the link's rate × 5 ms
+// over the largest frame, at least one). While frames wait, the link holds
+// what is less than the cap and writes each record as it reaches it. A
+// full record is 16384 bytes of plaintext, 16406 on the wire, and a frame
+// that doesn't fit goes on in the next record; a record of whole frames
+// never splits one, so its size is one a packet per record would sum to.
+// When nothing waits, or the path layer ends a record early (before a lone
+// handshake message or liveness frame), what is held
 // goes at once as a last, partial record. A frame alone is one record, as
 // before TP-304. Each record is one write on the TCP connection, which
 // Go's TLS does for every record anyway. The far end reads a frame only

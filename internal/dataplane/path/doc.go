@@ -67,22 +67,26 @@
 // default until TP-304's record-size gate passes; docs/design/transports.md
 // "Writing what is already queued"), the writer hands the transport each
 // frame it takes, in the lanes' order, and says whether frames still wait
-// in the lanes, and the record cap: the link's rate × 5 ms (CoDel's
-// target), at least one frame and at most a full record, the rate the pace
-// estimator's (one record until it has one). The transport writes records
-// of the cap while frames wait and the rest at once when they don't.
+// in the lanes, and the record cap: a full record, frames straddling, where
+// the link's rate × 5 ms (CoDel's target) reaches one; below, whole frames,
+// max(1, rate × 5 ms / the largest frame), none straddling. The rate is the
+// pace estimator's current half window, not its 10 s maximum, so the cap
+// follows a drop within about 5 s; the cap is one frame until it has a
+// rate. The transport writes records of the cap while frames wait and the
+// rest at once when they don't.
 // Whether frames still wait is read after CoDel took the frame, since admit
 // can empty the packet lane, and the writer never waits for a frame while
 // the transport holds part of a record: it has the transport write it
-// first. Nothing waits at the writer. A liveness frame (probe, reply, close
-// notice) ends its record, which is written at once. A WireGuard handshake
-// message (initiation, response, cookie reply) gets a record of its own,
-// what the writer took before it written first, until the writer's run (the
-// frames taken since its lanes were last empty) has written a record of the
-// cap; after that it rides like a packet. Keepalives ride. Ending a record
-// early for a liveness frame or a lone handshake spends one of the link's
-// cut tokens, one per 100 ms with a burst of two; with none left, the frame
-// rides. Each frame is stamped with its seq and counted as before, and
+// first. Nothing waits at the writer. A WireGuard handshake message
+// (initiation, response, cookie reply) or a liveness frame (probe, reply,
+// close notice) gets a record of its own, what the writer took before it
+// written first, until the writer's run (the frames taken since its lanes
+// were last empty) has written a record of the cap; after that it rides
+// like a packet. Keepalives ride. A lone handshake that ends a record early
+// spends one of the link's cut tokens, one per 100 ms with a burst of two
+// (with none left, it rides); one taken while nothing is held, and every
+// liveness frame, spend none: a relayed peer can shape handshakes, never
+// liveness frames. Each frame is stamped with its seq and counted as before, and
 // counts as written once the record that carries its last byte is written:
 // liveness and the pace estimator time it from that write. A frame the
 // transport refuses as too long is refused alone, before it joins. Datagram
