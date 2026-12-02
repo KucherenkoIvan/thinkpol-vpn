@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -201,6 +202,50 @@ func TestGotestSkipAndTimes(t *testing.T) {
 	got, err := lab.ReadTestTimes(times)
 	if err != nil || len(got) != 1 || got[0].Name != "example.net/skip/tagged" || got[0].Elapsed <= 0 {
 		t.Fatalf("times: %v, %v", got, err)
+	}
+}
+
+// TestGotestFromASymlinkedRoot: run from a root reached through a symlink
+// shallower than the directory it points to (as a checkout under a symlink,
+// or a temp dir under macOS's /var, may be), a lab-tagged package and a
+// package that needs no node are both found and run.
+func TestGotestFromASymlinkedRoot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the go command")
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go command here")
+	}
+	called := fakeDockerMarker(t)
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFLAGS", "-mod=mod")
+	t.Setenv(testcache.NoCacheEnv, "1")
+	real := writeModule(t, map[string]string{
+		"deep/er/mod/go.mod":                    "module example.net/symlinked\n\ngo 1.26\n",
+		"deep/er/mod/tagged/tagged_test.go":     "//go:build lab\n\npackage tagged\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n",
+		"deep/er/mod/host/host_test.go":         "package host\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n",
+		"deep/er/mod/host/" + lab.HostTestsFile: "package host\n",
+	})
+	root := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Join(real, "deep", "er", "mod"), root); err != nil {
+		t.Fatal(err)
+	}
+	times := filepath.Join(t.TempDir(), "times")
+	opt := gotestOptions{concurrency: lab.GoTestConcurrency{Labs: 1, Builds: 1}, tagged: true, nodelessOnHost: true, times: times}
+	if err := gotest(t.Context(), root, opt, nil, []string{"-test.count=1"}, []string{"./..."}); err != nil {
+		t.Fatalf("gotest: %v", err)
+	}
+	if _, err := os.Stat(called); err == nil {
+		t.Error("docker called; want both packages run on the host")
+	}
+	got, err := lab.ReadTestTimes(times)
+	var names []string
+	for _, p := range got {
+		names = append(names, p.Name)
+	}
+	slices.Sort(names)
+	if want := []string{"example.net/symlinked/host", "example.net/symlinked/tagged"}; err != nil || !slices.Equal(names, want) {
+		t.Fatalf("times for %v, %v; want %v", names, err, want)
 	}
 }
 
