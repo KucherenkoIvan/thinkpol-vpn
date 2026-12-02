@@ -12,7 +12,7 @@ Revised once after review (2026-12-02); §8 lists each review item and how it wa
 4. **`node.json` gets sections:** `server`, `device`, `dns`, `links`, `transports.<name>`, and TP-183's ceiling under `server`. Flags and variables are named after the dotted path, by one rule, generated from the one struct the agent already binds with go-kernel's `config` tags.
 5. **Unit and naming conventions:** duration strings, `_percent`, `_bytes`, and keys that say what they apply to.
 6. **Fixes to rules the code breaks today:** an unknown `THINKPOL_*` variable exits 78, and a key for the other mode is refused rather than ignored. The node's kill-switch keys become device defaults under a name of their own.
-7. **`standby` gets three levels:** a node ceiling, a member's toggle on a device (the kill switch's pattern) and, later, the map narrowing below both. The effective default is `off` everywhere.
+7. **`standby` gets three levels:** a node ceiling, a member's toggle on a device (the kill switch's pattern) and, later, the map's per-link value. They combine toward `off` only: any level saying `off`, or two naming different modes, gives `off`. The effective default is `off` everywhere.
 8. **Migration with aliases:** old keys, flags and variables keep working for at least two releases and 90 days, and are reported as deprecated. `service update` checks the node file with the new binary before it swaps. A hard break would leave no `node.json` that both an old and a new binary read. `device.json` gains one key, written only once a member sets it; the map format doesn't change.
 
 ## 1. Inventory
@@ -256,7 +256,7 @@ Applied to today's settings and link-health's:
 | Setting | Test | Class | Level |
 |---|---|---|---|
 | mode, isolation, ingress, egress, relay, egress private prefixes | 1 | ceiling | node; the map asks for ingress and egress |
-| `standby` | 1: a held connection, this machine's battery and data | ceiling | node (`links.max_standby`) and, on a device, the member's toggle; the map narrows below both (§3.7) |
+| `standby` | 1: a held connection, this machine's battery and data | ceiling | node (`links.max_standby`) and, on a device, the member's toggle; the map's value per link; combined toward `off` only (§3.7) |
 | link MTU | 2 (both ends) and 4 (the uplink) | agreement | map per link (binding); the node only caps what it sends |
 | shaping, `reality` time window, fingerprint | 2 and 3 | agreement | map per link |
 | redial ladder (`on_degraded`, `min_wait`, `max_per_hour`), `udp`'s redial switch, `reality`'s loss threshold | 3, with a safe direction | limit | space policy per link; the node narrows |
@@ -386,7 +386,7 @@ A generic `links.*` key that no transport on this node supports isn't refused, s
 
 | Class | Who sets it | Effective value |
 |---|---|---|
-| ceiling (test 1) | the node; for `standby`, the member too | what the map asks, within the node's ceiling (and the member's toggle); more is refused as TP-183 decides, or narrowed for `standby` (§3.7). While the map asks nothing, the ceiling's own value |
+| ceiling (test 1) | the node; for `standby`, the member too | what the map asks, within the node's ceiling (and the member's toggle); more is refused as TP-183 decides. `standby` is a value, not an amount: it combines toward `off` only (§3.7) |
 | agreement (test 2) | the map per link | the map's value. Where the class allows a cap (MTU), the smaller of the map's and the node's `links.max_send_mtu`. A node never sets an agreement value |
 | limit (test 3, safe direction) | the map per link; the node as a limit | per field, the narrower of the map's value for the link and the node's limit. While the map is silent (a map built before the field existed, or before T9), the node's limit is the value, else the built-in default |
 | space value (test 3, no safe direction) | the map only | the map's value for the link, else the built-in default |
@@ -408,7 +408,7 @@ An unset limit is no limit: it lets the map's value through, and the built-in de
 | `links.redial.max_per_hour` | limit | lower |
 | `transports.reality.loss_threshold_percent` | limit | higher |
 | `transports.udp.redial_on_degraded` | limit | false |
-| `links.max_standby`, the member's `standby` | ceiling | `off` < `cold` < `hot` |
+| `links.max_standby`, the member's `standby` | ceiling | toward `off` only: `off` if any level says `off` or two name different modes (§3.7) |
 | `links.max_send_mtu` | agreement cap | smaller |
 
 **A key that doesn't apply** is refused, with exit 78 naming the key and the mode. This covers a `server` section in device mode, `device.*` in server mode, and an unknown `transports.<name>`. A generic key no current link uses, and a key for another OS, are reported, not refused (§3.5).
@@ -424,21 +424,21 @@ A hot standby holds a second connection per dialed neighbor for the link's life.
 - **This machine** (data, sockets): the operator's ceiling, `links.max_standby`.
 - **A device's battery and radio:** the member's toggle, `standby` in `device.json`, set through the local API (`thinkpol standby off|cold|hot`, `SetStandby`). It follows the kill switch's pattern (TP-048): `device.defaults.standby` gives the default until a member sets it, and the key is written only once they do.
 - **The far node:** no setting. The accepting end's shadow rule keeps at most one accepted link per transport per neighbor (link-health.md, "The accepting end"), and the standby rule picks another transport than the carrier's. So a dialer's standby costs the far node at most one more connection per neighbor, bounded by a built-in rule, which is already true of today's shadow rule (RR75). A listener needs no knob to protect itself.
-- **The space** (what a censor sees, RR74): the map's per-link value, from T9 on, which can only narrow.
+- **The space** (what a censor sees, RR74): the map's per-link value, from T9 on.
 
-The effective mode is the narrowest of those that speak: the map's value (once it carries one), `links.max_standby`, and on a device the member's choice.
+**`standby` is a value, not an amount.** `cold` isn't a narrowing of `hot`: it adds a proof dial per backup every 15 min while the carrier is healthy (RR71's tell), which `hot` doesn't, and `hot` holds a connection (RR74), which `cold` doesn't. Only `off` costs less on every axis. So there is no order `off` < `cold` < `hot`, and the levels combine toward `off` only: each level that speaks names a mode (the node's `links.max_standby` if set; on a device, the member's toggle; the map's value for the link once it carries one), and the effective mode is the one they all name, or `off` if any names `off` or two name different modes.
 
 | | Server | Device |
 |---|---|---|
-| `links.max_standby` built-in default | `off`: the operator opts into `hot` or `cold` | `hot`: no cap from the operator unless they set one |
+| `links.max_standby` built-in | `off`: the operator opts in by setting `hot` or `cold` | unset, which is no cap: a built-in `hot` would turn a member's `cold` into `off` |
 | member's toggle | none | `device.json` `standby`, else `device.defaults.standby`, else `off` |
-| effective default | `off` | `off` |
+| effective default | `off` | `off`, because the toggle's default is `off` |
 
-The effective default is `off` in both modes, as link-health.md's one built-in default asks; what differs is who opts in. On a server it is the operator. On a device it is the member, within any ceiling the operator sets, since the battery is theirs. A map can't put either on `hot` (test 1).
+The effective default is `off` in both modes, as link-health.md's one built-in default asks; what differs is who opts in. On a server it is the operator, by the ceiling. On a device it is the member, through the toggle, since the battery is theirs; `device.defaults.standby` is the node's default for that toggle, not a level of its own, and an operator who sets `links.max_standby` on a device lets through only the mode they name. A map can't put either on `cold` or `hot` alone (test 1): on a server the built-in ceiling says `off`, and on a device the member's default does.
 
 ## 4. The link-health knobs
 
-The source is link-health.md as pushed on `design-link-health` (revision 2, 2026-12-02), "Configuration", which gives each knob a class (limit or value) and a suggested level and leaves the level to this note. Its classes match this note's: its limits are §3.6's limits or ceilings, and its values are local or built-in.
+The source is link-health.md as pushed on `design-link-health` (revision 3, 2026-12-02), "Configuration", which gives each knob a class (limit or value) and a suggested level and leaves the level to this note. Its classes match this note's: its limits are §3.6's limits or ceilings, and its values are local or built-in.
 
 **The rule**, by §3.2's test:
 
@@ -452,34 +452,33 @@ The source is link-health.md as pushed on `design-link-health` (revision 2, 2026
 
 | Knob (link-health.md) | Values, default | Test | Class | Level | `node.json` | Map | Narrower |
 |---|---|---|---|---|---|---|---|
-| `standby` | `off`, `cold`, `hot`; effective default `off` | 1 | ceiling and member | node ceiling, member's toggle on a device; the map narrows per link | `links.max_standby`, `device.defaults.standby`; `device.json` `standby` | `LinkPolicy.standby` | `off` < `cold` < `hot` |
-| `return_to_preferred` | bool, true | 3, no safe direction (RR71) | space value | map only | — | `LinkPolicy.return_to_preferred` | — |
+| `standby` | `off`, `cold`, `hot`; effective default `off` | 1 | ceiling and member | node ceiling (a server's built-in `off`; a device's unset, no cap), member's toggle on a device; the map's value per link | `links.max_standby`, `device.defaults.standby`; `device.json` `standby` | `LinkPolicy.standby` | toward `off` only (§3.7) |
+| `return_to_preferred` | bool, true | 3, no safe direction (RR71) | space value | map only; lab only until the map's link policy ships (`THINKPOL_LAB_RETURN_TO_PREFERRED`) | — | `LinkPolicy.return_to_preferred` | — |
 | `redial.on_degraded` (today `redial_on_loss`) | bool, true | 3 (RR73) | limit | space policy; node narrows | `links.redial.on_degraded` | `LinkPolicy.redial` | false |
 | `redial.min_wait` | 10 s to 1 h, 2 min | 3 | limit | as above | `links.redial.min_wait` | `LinkPolicy.redial` | longer |
 | `redial.max_per_hour` | 1 to 60, 4 | 3 | limit | as above | `links.redial.max_per_hour` | `LinkPolicy.redial` | lower |
-| `swap_on_degraded` | bool, false | 3, no safe direction (RR73) | space value | map only | — | `LinkPolicy.swap_on_degraded` | — |
+| `swap_on_degraded` | bool, false | 3, no safe direction (RR73) | space value | map only; lab only until the map's link policy ships (`THINKPOL_LAB_SWAP_ON_DEGRADED`) | — | `LinkPolicy.swap_on_degraded` | — |
 | `udp`'s redial switch | bool, false until H3e's lab | 3 (RR73) | limit | space policy, `udp`'s section; node narrows | `transports.udp.redial_on_degraded` | `udp`'s dial settings | false |
-| `reality` loss threshold (today `redial_loss_threshold`) | 0.5 to 50 %, 4 % | 3 | limit | space policy, `reality`'s section; node narrows | `transports.reality.loss_threshold_percent` | `RealityDialSettings.loss_threshold_percent` | higher |
+| `reality` loss threshold (today `redial_loss_threshold`) | 0.5 to 50 %, 4 % | 3 | limit | space policy, `reality`'s section; node narrows | `transports.reality.loss_threshold_percent` | `reality`'s own dial settings, `RealityDialSettings.loss_threshold_percent`; never `LinkPolicy` | higher |
 | `reality` connect timeout (today `connect_timeout`) | 500 ms to under 6 s, 2 s | 4 (this uplink's SYN loss) | local | node | `transports.reality.connect_timeout` | — | — |
 | `reality` unsent bound (TP-305, today `notsent_lowat`) | `"auto"`, 0, or 4096–4194304 bytes; `"auto"` | 4 (this socket) | local | node | `transports.reality.unsent_limit_bytes` | — | — |
 | cold proof period | 1 min to 24 h; 15 min ±25 % | 3 if exposed | built-in | built-in, as link-health.md suggests; if ever exposed, a limit (longer) | — | — | longer |
 | `reality` window, sample, window age | 512 KiB, 2 s, 1 min | — | built-in | built-in | — | — | — |
 | `reality` stall | max(2 s, 4 × srtt) | derived | built-in | built-in | — | — | — |
 | `udp` missed frames, `udp` refused | 4 % over two windows of ≥ 1,000 frames, 2 of 8 probes idle; 3 within 2 s | — | built-in | built-in | — | — | — |
-| proof, keep | 3 s, 30 s | — | built-in | built-in | — | — | — |
+| proof | 3 s | — | built-in | built-in | — | — | — |
+| keep (the fallback kept, the dwell) | min(10 × the proof, 30 s) = 30 s | — | built-in | built-in | — | — | — |
+| young window (a move that dies within it is a strike) | 10 × the proof = 30 s | — | built-in | built-in | — | — | — |
 | trial cap, shadow bound | 2 min; 3.5 min | both ends | built-in | built-in, one shared place; never `node.json` | — | — | — |
 | return rounds, strike cap | 2 s–60 s, 16 min | — | built-in | built-in | — | — | — |
 | uniform degradation | 3 tries, 1 h | — | built-in | built-in | — | — | — |
 | give up, short-lived ladder | 250 ms–5 s ±25 %; 5 min, 5 s → 5 min | — | built-in | built-in | — | — | — |
+| standby upkeep after a failure | 30 s doubling to 16 min, ±25 % | — | built-in | built-in | — | — | — |
 | dial timeout | 6 s | — | built-in | built-in (bounds `connect_timeout`) | — | — | — |
 | standby idle range | the transport's | 3 (a censor sees it) | built-in | built-in (link-health.md Q8); if ever exposed, a space value, never node | — | — | — |
 | hop hold-down | 20 s | — | built-in | built-in | — | — | — |
 
-**Where this note differs from link-health.md, for its next revision:**
-
-1. `return_to_preferred` and `swap_on_degraded` are space values with no node key, not limits (§3.2, "No safe direction"). Until T9 they hold their built-in defaults (true, false). H3a and H5 need them switchable in the lab before then: a lab-only variable each (`THINKPOL_LAB_RETURN_TO_PREFERRED`, `THINKPOL_LAB_SWAP_ON_DEGRADED`), on P10's allowlist, as the other lab knobs are.
-2. `standby`'s node key is `links.max_standby`, a ceiling, and a device has the member's toggle beside it (§3.7). The effective default stays `off`, as link-health.md asks, and a server opts in by setting the ceiling.
-3. `reality`'s loss threshold travels in `RealityDialSettings`, not in a generic link message.
+**Agreed with link-health.md.** Its revision 3 takes this note's places: `return_to_preferred` and `swap_on_degraded` are space values with no node key, lab-only until the map's link policy ships (on P10's allowlist, as the other lab knobs are); `standby` is a ceiling and a member's toggle combined toward `off` only, with a server's built-in ceiling `off` and a device's unset; `reality`'s loss threshold travels in `RealityDialSettings`, not in a generic link message. The two notes' tables list the same knobs at the same places.
 
 **Mixed mesh.** No knob above needs the far end to agree, so none needs `min_reader`. A node that ignores the map's policy runs its own values, which affects only its own links' behaviour. The trial cap and the shadow bound are built-in at both ends.
 
@@ -600,7 +599,7 @@ T1 to T7 are two M and five S tickets.
 | Q7 | TP-305's key: land it as `notsent_lowat` (now `"auto"`, 0 or bytes) and move it with the rest, or rename it on its branch first? | **Land it as is.** It moves in T3 like every other key, at the cost of one more alias; its values carry over unchanged to `transports.reality.unsent_limit_bytes`. Holding TP-305 for a schema that isn't built yet would gain nothing. |
 | Q8 | A space minimum for members' toggles, such as the kill switch required on: in scope? | **Not now.** Leave room for it as `policy.device.minimum` in the spec and a resolved field in device sections, built with the controller. The device level then chooses within it, which is what configuration.md already says. |
 | Q9 | A `"version"` key in `node.json`? | **No.** The shape and the aliases carry the migration. An older binary would refuse a `"version"` key as unknown anyway, so it would add a key without helping a rollback. |
-| Q10 | `standby`: a member's toggle on a device beside the operator's ceiling (§3.7), with the device ceiling's default `hot` so the member decides, or the operator's ceiling alone? | **The toggle.** The battery and the radio are the member's, as the kill switch's choice is; the operator can still cap it. The effective default stays `off`. |
+| Q10 | `standby`: a member's toggle on a device beside the operator's ceiling (§3.7), with the device's ceiling unset by default (no cap) so the member decides, or the operator's ceiling alone? | **The toggle.** The battery and the radio are the member's, as the kill switch's choice is. The levels combine toward `off` only, so an operator who sets the ceiling lets through only the mode they name, and `off` turns standby off for every member. The ceiling's default is unset, not `hot`: a built-in `hot` would turn a member's `cold` into `off`. The effective default stays `off`, from the toggle's default. |
 | Q11 | `return_to_preferred` and `swap_on_degraded` as space values with no node key, holding their built-in defaults until T9? | **Yes.** Neither direction is safe (§3.2), so a node turning either changes the space's fingerprint. Lab-only variables cover H3a's and H5's experiments. If RR71's choice (returns off) is wanted before T9, it is a change of the built-in default, for every node at once, which is what a space-wide choice means before the map can carry it. |
 
 ## 8. Review response
@@ -611,7 +610,7 @@ The first review (pocket-torvalds, on the first draft) asked for twelve changes.
 |---|---|---|
 | 1 | Policy keys would silently become limits at T8 | Applied. They are limits from T3 on, documented as such and used as the value while the map is silent (§3.6); `config show` shows both sides; T9 raises `config_limit_ignored` |
 | 2 | Renamed variables break a rollback silently | Applied. §5.5 states the case; the runbook keeps the old names until no rollback target predates the revision; `config migrate -env` prints the renames; from T5 on, unknown variables, a later release's included, are refused |
-| 3 | `standby` as a ceiling and a member's toggle | Applied. `links.max_standby`, the member's `standby` in `device.json` with `device.defaults.standby`, the far end protected by its built-in shadow rule, the map narrowing below both (§3.7) |
+| 3 | `standby` as a ceiling and a member's toggle | Applied. `links.max_standby`, the member's `standby` in `device.json` with `device.defaults.standby`, the far end protected by its built-in shadow rule, the map's value per link; the levels combine toward `off` only, and a device's ceiling is unset by default (§3.7) |
 | 4 | `return_to_preferred`, `swap_on_degraded` have no safe direction | Applied. Space values, map only (§3.2), with lab knobs until T9 |
 | 5 | The loss threshold belongs to `reality`'s map settings | Applied. `RealityDialSettings`; `LinkPolicy` stays transport-agnostic (§3.4, §5.3) |
 | 6 | A transport's fields must declare type, bounds, class and direction | Applied (§3.5, T2) |
