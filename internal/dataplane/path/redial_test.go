@@ -488,20 +488,23 @@ func TestOnlyALinkThatSendsIsJudged(t *testing.T) {
 // seqFlow sends numbered messages from from to ep every 2 ms until
 // stopped; missing lists the numbers that never reached to.
 type seqFlow struct {
-	tag  string
-	hush chan struct{} // stops the sender
-	quit chan struct{}
-	wg   sync.WaitGroup
-	mu   sync.Mutex
-	sent int
-	got  map[int]bool
+	tag    string
+	hush   chan struct{} // stops the sender
+	quit   chan struct{}
+	wg     sync.WaitGroup
+	sender sync.WaitGroup
+	mu     sync.Mutex
+	sent   int
+	got    map[int]bool
 }
 
 func startSeqFlow(t *testing.T, tag string, from, to *rawBind, ep conn.Endpoint) *seqFlow {
 	fl := &seqFlow{tag: tag, hush: make(chan struct{}), quit: make(chan struct{}), got: map[int]bool{}}
 	fl.wg.Add(2)
+	fl.sender.Add(1)
 	go func() {
 		defer fl.wg.Done()
+		defer fl.sender.Done()
 		tick := time.NewTicker(2 * time.Millisecond)
 		defer tick.Stop()
 		for {
@@ -541,6 +544,7 @@ func startSeqFlow(t *testing.T, tag string, from, to *rawBind, ep conn.Endpoint)
 // stopSending stops the sender and gives what it sent time to arrive.
 func (fl *seqFlow) stopSending(after time.Duration) {
 	fl.hushOnce()
+	fl.sender.Wait()
 	fl.mu.Lock()
 	sent := fl.sent
 	fl.mu.Unlock()
@@ -616,7 +620,6 @@ func TestNoPacketIsLostAcrossATry(t *testing.T) {
 					_, there := f.links(other, dialer)
 					return rc == c.want && here == 1 && there == 1
 				})
-				time.Sleep(300 * time.Millisecond) // traffic after the try too
 				ab.stopSending(time.Second)
 				ba.stopSending(time.Second)
 				for _, fl := range []*seqFlow{ab, ba} {
