@@ -27,12 +27,16 @@ const notsentRTT = 400 * time.Millisecond
 // completes 6.9–7.2 s late, once the session expired.
 const notsentHandshakeLate = time.Second
 
-// notsentGoodputShare is the least share of the kernel's own bound's
-// median goodput the product's unsent bound keeps at 100 Mbit/s and
-// sendQueueRTT, over notsentGoodputRuns runs of each, interleaved: the
-// kernel's own runs spread 55–81 Mbit/s (TP-302: 37–82), where its tail
-// drops at the link queue are bursty. Measured: 16 KiB 74.4–78.8 Mbit/s
-// (median 74.6), the kernel's own bound 54.7–81.0 (median 73.6).
+// notsentGoodputShare is the least share of the kernel's own bound's best
+// goodput the product's unsent bound keeps at 100 Mbit/s and
+// sendQueueRTT, the best of notsentGoodputRuns runs of each,
+// interleaved. The best, not the median: the writer is CPU-bound at that
+// rate here, so a lab sharing the machine, and the link queue's bursts of
+// tail drops, only ever take goodput away, from a single run as much as
+// 25 % in either arm (TP-305's Notes: 12 runs each, 58–79 Mbit/s with
+// 16 KiB and 51–81 with the kernel's own bound, medians 72.9 and 73.9);
+// a bound that cost goodput would cost it in every run. Measured, best
+// against best in four labs: 0.92–0.98.
 const (
 	notsentGoodputShare = 0.85
 	notsentGoodputRuns  = 3
@@ -65,8 +69,8 @@ func TestNotSentLowatUnderSaturation(t *testing.T) {
 // TestNotSentLowatKeepsThroughput (TP-305): at 100 Mbit/s and
 // sendQueueRTT, the product's unsent bound keeps at least
 // notsentGoodputShare of the goodput the kernel's own bound (-notsent-lowat
-// 0, master's socket) gets, each the median of notsentGoodputRuns
-// uploads, the two interleaved. THINKPOL_LAB_TP305_LOWAT, if set, is the
+// 0, master's socket) gets, each the best of notsentGoodputRuns uploads,
+// the two interleaved. THINKPOL_LAB_TP305_LOWAT, if set, is the
 // bound measured instead of the product's; THINKPOL_LAB_TP305_BOUNDED_WMEM
 // caps the bounded uploads' send buffer at that many bytes, which, unlike
 // the unsent bound, caps the bytes in flight too (TP-302's stand-in): a
@@ -84,17 +88,11 @@ func TestNotSentLowatKeepsThroughput(t *testing.T) {
 		t.Logf("TP305 %s", o)
 		bounded, kernel = append(bounded, b.goodput), append(kernel, o.goodput)
 	}
-	mb, mk := median(bounded), median(kernel)
-	t.Logf("TP305 goodput at 100 Mbit/s: bounded %v (median %.2f), the kernel's own bound %v (median %.2f)", bounded, mb, kernel, mk)
+	mb, mk := slices.Max(bounded), slices.Max(kernel)
+	t.Logf("TP305 goodput at 100 Mbit/s: bounded %v (best %.2f), the kernel's own bound %v (best %.2f)", bounded, mb, kernel, mk)
 	if mk <= 0 || mb < notsentGoodputShare*mk {
-		t.Errorf("median goodput %.2f Mbit/s with the unsent bound, %.2f without: want at least %.0f%%", mb, mk, 100*notsentGoodputShare)
+		t.Errorf("best goodput %.2f Mbit/s with the unsent bound, %.2f without: want at least %.0f%%", mb, mk, 100*notsentGoodputShare)
 	}
-}
-
-func median(xs []float64) float64 {
-	s := slices.Clone(xs)
-	slices.Sort(s)
-	return s[len(s)/2]
 }
 
 // TestNotSentLowatSweep measures, with THINKPOL_LAB_TP305_SWEEP=1, the
