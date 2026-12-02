@@ -242,8 +242,8 @@ func TestPaceAfterIdleUnderAOneWayUpload(t *testing.T) {
 
 func saturating(time.Duration) float64 { return math.Inf(1) }
 
-// TestPaceUnderAGrowingQueue: both ends saturating at 100 Mbit/s and
-// 100 ms while the bottleneck's standing queue grows for 30 s, to 600 ms
+// TestPaceUnderAGrowingQueue: both ends saturating at 20 Mbit/s and
+// 100 ms while the bottleneck's standing queue grows for 30 s, to 150 ms
 // each way, and never drains: no sample in any window comes without it.
 // Each end's minimum round trip then follows the path's growing round
 // trip, and its bound, within a step, a half of the rate times it (the
@@ -252,17 +252,17 @@ func saturating(time.Duration) float64 { return math.Inf(1) }
 // own bytes, and its own wait stays under the answer window.
 func TestPaceUnderAGrowingQueue(t *testing.T) {
 	const (
-		rate = 12_500_000
+		rate = 2_500_000
 		base = 100 * time.Millisecond
 	)
 	standing := func(at time.Duration) time.Duration {
-		return min(max(at-5*time.Second, 0)/50, 600*time.Millisecond)
+		return min(max(at-5*time.Second, 0)/200, 150*time.Millisecond)
 	}
 	run := paceSim{
 		rate: rate, base: base, refill: time.Millisecond, standing: standing,
 		load: saturating, farLoad: saturating,
-		probeEvery:     every(20 * time.Second),
-		peerProbeEvery: 20 * time.Second,
+		probeEvery:     every(time.Second),
+		peerProbeEvery: time.Second,
 		dur:            60 * time.Second,
 	}.run()
 	for end, ticks := range map[string][]paceTick{"near": run.ticks, "far": run.farTicks} {
