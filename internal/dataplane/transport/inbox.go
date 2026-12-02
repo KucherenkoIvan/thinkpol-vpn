@@ -42,6 +42,9 @@ func (i *Inbox[T]) Closed() bool {
 	}
 }
 
+// Len is how many items wait in the inbox.
+func (i *Inbox[T]) Len() int { return len(i.queue) }
+
 // TrySend queues v without blocking, and reports whether it fit.
 func (i *Inbox[T]) TrySend(v T) bool {
 	select {

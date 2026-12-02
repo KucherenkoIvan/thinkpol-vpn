@@ -61,14 +61,31 @@ func ListGoPackages(ctx context.Context, root string, patterns ...string) ([]GoP
 		if len(p.TestGoFiles)+len(p.XTestGoFiles) == 0 {
 			continue
 		}
-		rel, err := filepath.Rel(root, p.Dir)
+		rel, err := packageDir(root, p.Dir)
 		if err != nil {
 			return nil, err
 		}
 		files := slices.Concat(p.TestGoFiles, p.XTestGoFiles)
-		out = append(out, GoPackage{ImportPath: p.ImportPath, Dir: filepath.ToSlash(rel), NeedsNoNode: slices.Contains(files, HostTestsFile), FreshLab: slices.Contains(files, FreshLabFile)})
+		out = append(out, GoPackage{ImportPath: p.ImportPath, Dir: rel, NeedsNoNode: slices.Contains(files, HostTestsFile), FreshLab: slices.Contains(files, FreshLabFile)})
 	}
 	return out, nil
+}
+
+// packageDir is dir, a directory go list reported, relative to root and
+// slash-separated. go list reports directories with symlinks resolved, so
+// root is resolved too: a root reached through a symlink (a checkout under
+// one, a temp dir under macOS's /var) would otherwise give a path that
+// climbs out of it and back in, which go resolves wrongly.
+func packageDir(root, dir string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(resolved, dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 // DefaultTestTimeout bounds a package's tests in a node unless the caller
@@ -656,12 +673,12 @@ func listTestFiles(ctx context.Context, root string, flags, patterns []string) (
 		if err := dec.Decode(&p); err != nil {
 			return nil, err
 		}
-		rel, err := filepath.Rel(root, p.Dir)
+		rel, err := packageDir(root, p.Dir)
 		if err != nil {
 			return nil, err
 		}
 		out[p.ImportPath] = listedPackage{
-			GoPackage: GoPackage{ImportPath: p.ImportPath, Dir: filepath.ToSlash(rel)},
+			GoPackage: GoPackage{ImportPath: p.ImportPath, Dir: rel},
 			testFiles: slices.Concat(p.TestGoFiles, p.XTestGoFiles),
 		}
 	}

@@ -181,6 +181,7 @@ func (l *link) answeredLocked(now int64) bool {
 	l.waitsLocked(now, b[:])
 	if l.upSince.Load() == 0 {
 		l.upSince.Store(now)
+		close(l.upCh)
 		return true
 	}
 	return false
@@ -376,6 +377,7 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	answered := probeSent != 0
 	if answered {
 		l.sampleLocked(now - probeSent)
+		l.pace.probedLocked(now-probeSent, now)
 	}
 	if off >= 0 {
 		lv.acks = true
@@ -383,6 +385,7 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 		if d := int32(seq - lv.recv); !lv.haveRecv || d > 0 || d < -reorderWindow {
 			lv.recv, lv.haveRecv = seq, true
 		}
+		l.pace.ackedLocked(ack, lv.latest, now, int64(l.node.opts.Response.Max))
 		if l.ackAnswerLocked(ack) {
 			answered = true
 		}
@@ -392,6 +395,7 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	l.lmu.Unlock()
 	if up {
 		l.node.opts.Log.Info("link up", l.logAttrs(now)...)
+		l.node.linksChanged()
 	}
 }
 
@@ -420,6 +424,19 @@ func (l *link) sendNotice() {
 	if !l.sendControl(b) {
 		l.close(l.closeReason(), nil)
 	}
+}
+
+// retire closes a live link for why, with a close notice first, so the far
+// end closes its end at once instead of waiting for its liveness rules.
+func (l *link) retire(why string) {
+	now := l.node.now()
+	l.lmu.Lock()
+	if l.lv.closeAt == 0 {
+		l.lv.closeAt, l.lv.closeWhy = now+int64(closeGrace), why
+	}
+	l.armLocked(now)
+	l.lmu.Unlock()
+	l.sendNotice()
 }
 
 // closeReason is why a dead link closes.

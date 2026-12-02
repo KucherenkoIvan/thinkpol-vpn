@@ -1,12 +1,15 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
@@ -17,7 +20,8 @@ import (
 // platform builds what a node needs of its host, per OS: one data plane's
 // Host, and what touches the host outside one. Wiring only: every field
 // is a reference to an existing function, but for the kill switch's
-// re-apply period in a lab node (labKillSwitchReapply).
+// re-apply period and the overlay MTU's raise hold in a lab node
+// (labKillSwitchReapply, labMTURaiseHold).
 func platform() agent.Platform {
 	return agent.Platform{
 		Host: agent.Host{
@@ -35,6 +39,7 @@ func platform() agent.Platform {
 				SystemUpstreams:   dns.SystemUpstreams,
 				NewKillSwitch:     newKillSwitch,
 				KillSwitchReapply: labKillSwitchReapply(os.Getenv),
+				MTURaiseHold:      labMTURaiseHold(os.Getenv),
 			},
 		},
 		LockHost:      agent.HostLock,
@@ -51,10 +56,35 @@ func platform() agent.Platform {
 	}
 }
 
+// runPlatform is platform with the lab's path queue
+// (labPathLegacyQueue): what up and worker run a data plane with.
+func runPlatform() (agent.Platform, error) {
+	p := platform()
+	n, err := labPathLegacyQueue(os.Getenv)
+	p.PathLegacyQueue = n
+	return p, err
+}
+
 // newRouteTable takes route-table enforcement, with its leak guard
 // (nil: none), in the route table's own argument order.
 func newRouteTable(log *slog.Logger, guard routetable.Guard) (agent.RouteEnforcer, error) {
 	return routetable.New(guard, log)
+}
+
+// labMTURaiseHold is the overlay MTU's raise hold in a lab node
+// (THINKPOL_LAB=1): THINKPOL_LAB_MTU_RAISE_HOLD, a duration from 100 ms to
+// under dataplane.DefaultMTURaiseHold, which the lab's return to a
+// preferred endpoint sets to keep its wait short. Zero, the default,
+// anywhere else and for any other value.
+func labMTURaiseHold(getenv func(string) string) time.Duration {
+	if getenv("THINKPOL_LAB") != "1" {
+		return 0
+	}
+	d, err := time.ParseDuration(getenv("THINKPOL_LAB_MTU_RAISE_HOLD"))
+	if err != nil || d < 100*time.Millisecond || d >= dataplane.DefaultMTURaiseHold {
+		return 0
+	}
+	return d
 }
 
 // labKillSwitchReapply is the kill switch's re-apply period in a lab node
@@ -73,4 +103,23 @@ func labKillSwitchReapply(getenv func(string) string) time.Duration {
 		return 0
 	}
 	return d
+}
+
+// labPathLegacyQueue is the path layer's legacy link queue in a lab node
+// (THINKPOL_LAB=1): THINKPOL_LAB_PATH_LEGACY_QUEUE, a number of packets
+// from 1 to 65536, which the lab's send-queue test sets for its baseline,
+// the queue as it was before the WireGuard control lane and CoDel
+// (path.Options.LegacyQueue). Zero, the product's queue, anywhere else or
+// unset; in a lab node any other value is refused, so a baseline never
+// silently runs the product's queue.
+func labPathLegacyQueue(getenv func(string) string) (int, error) {
+	v := getenv("THINKPOL_LAB_PATH_LEGACY_QUEUE")
+	if getenv("THINKPOL_LAB") != "1" || v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 1<<16 {
+		return 0, fmt.Errorf("THINKPOL_LAB_PATH_LEGACY_QUEUE=%q: want a number of packets from 1 to 65536", v)
+	}
+	return n, nil
 }

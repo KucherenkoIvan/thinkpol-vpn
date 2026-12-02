@@ -59,7 +59,9 @@
 //
 //	mode            "device" (the default) or "server" (-mode)
 //	interface       the TUN's name (-interface)
-//	link_mtu        the MTU under the links, 576 to 65535; 0: 1500 (-link-mtu)
+//	link_mtu        the MTU under the links in IPv6 terms, 756 to 65535; caps
+//	                what this node sends; 0: the map's or the transports'
+//	                defaults (-link-mtu)
 //	log_level       "debug", "info", "warn" or "error" (-log-level)
 //	map_poll        how often to check the map file, a duration like "5s" (-map-poll)
 //	dns             whether a device runs its resolver, true or false (-dns)
@@ -69,6 +71,17 @@
 //	allow_lan       whether the kill switch lets the LAN out, until a member sets it (-allow-lan)
 //	fail_closed_after_crash  the crash posture, true (the default) or false to opt out (-fail-closed-after-crash)
 //	routes          "all" (the default) or "overlay": a device's route table takes the other nodes' overlay addresses alone (-routes)
+//	redial_on_loss  whether a dialed link whose outer TCP keeps resending moves to a
+//	                fresh connection, true (the default) or false: measured and shown
+//	                only (-redial-on-loss)
+//	redial_loss_threshold  the lossy share, a percentage, 0.5 to 50; 4 (-redial-loss-threshold)
+//	redial_min_wait the wait after a loss-driven redial, "10s" to "1h"; "2m" (-redial-min-wait)
+//	redial_max_per_hour  the most loss-driven redials an hour, 1 to 60; 4 (-redial-max-per-hour)
+//	connect_timeout one TCP connect of a reality dial, "500ms" to under "6s"; "2s" (-connect-timeout)
+//	notsent_lowat   the most bytes a reality link's TCP connection holds unsent: "auto"
+//	                (a quarter of each link's measured bandwidth-delay product, 16 KiB
+//	                to 4 MiB), 4096 to 4194304, or 0 for the kernel's default; "auto"
+//	                (-notsent-lowat)
 //
 // What says where the node's files are (-state, -map, -api-socket,
 // -api-group) or how it is run (-service, -connect) is not in it. The file

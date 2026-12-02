@@ -95,6 +95,22 @@ type neighborStatus struct {
 	Up     bool   `json:"up"`
 	// UpSince is zero while down (`null`).
 	UpSince time.Time `json:"up_since"`
+	// Loss-driven redials (uint64s, which protojson writes as strings).
+	RedialsTried string `json:"redials_tried"`
+	RedialsMoved string `json:"redials_moved"`
+	RedialsKept  string `json:"redials_kept"`
+	Links        []struct {
+		Transport string `json:"transport"`
+		Dialed    bool   `json:"dialed"`
+		Endpoint  int    `json:"endpoint"`
+		Active    bool   `json:"active"`
+		Up        bool   `json:"up"`
+		// ResentShare is nil until a window was judged.
+		ResentShare *float64 `json:"resent_share"`
+		// UnsentBound is the outer connection's TCP_NOTSENT_LOWAT as its
+		// transport last set it (uint64, a string).
+		UnsentBound string `json:"unsent_bound"`
+	} `json:"links"`
 }
 
 // errSchemaVersion: the status is of a schema the lab doesn't read; no

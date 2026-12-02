@@ -45,9 +45,12 @@ type DataPlane struct {
 	// macOS the kernel may pick the name ("utun" is the next free utunN):
 	// the data plane goes by the TUN's own name once it exists.
 	Interface string
-	// LinkMTU is the MTU of the network under the links; 0 is
-	// dataplane.DefaultLinkMTU.
+	// LinkMTU is the MTU of the network under the links, capping what the
+	// map says of each (dataplane.EngineConfig.LinkMTU); 0 for none.
 	LinkMTU int
+	// LossRedial is the path layer's loss rule (path.Options.LossRedial):
+	// the node's redial_* settings.
+	LossRedial path.LossRedial
 	// Log gets the data plane's events. It may quote the map at debug
 	// level: keep it local (stderr and the in-memory ring).
 	Log *slog.Logger
@@ -431,6 +434,13 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		Forward:      r.dp.Forward,
 		Rules:        r.dp.Rules,
 		TableFault:   r.dp.tuning.tableFault,
+	}
+	if r.dp.Device != nil {
+		cfg.MTURaiseHold = r.dp.Device.mtuRaiseHold()
+	}
+	cfg.Path.LossRedial = r.dp.LossRedial
+	if n := r.dp.Namespace.PathLegacyQueue; n > 0 {
+		cfg.Path.LegacyQueue = n
 	}
 	if p.ifc != nil {
 		cfg.Interface = overlayInterface{c: p.ifc, scope: r.dp.RouteScope}

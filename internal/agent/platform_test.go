@@ -11,14 +11,17 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
 // testHost is the host's adapters as tests see them: fakes that touch
@@ -80,32 +83,46 @@ func testPlatform() Platform {
 	}
 }
 
-// markAsks records the markSockets of each Transports call.
+// markAsks records the options of each Transports call, the logger
+// apart (unlogged: calls without one).
 type markAsks struct {
-	mu    sync.Mutex
-	marks []bool
+	mu       sync.Mutex
+	asks     []TransportOptions
+	unlogged int
 }
 
 // transports is a Host's Transports giving reg, recording what it was
 // asked for.
-func (a *markAsks) transports(reg *transport.Registry) func(bool) (*transport.Registry, error) {
-	return func(markSockets bool) (*transport.Registry, error) {
+func (a *markAsks) transports(reg *transport.Registry) func(TransportOptions) (*transport.Registry, error) {
+	return func(o TransportOptions) (*transport.Registry, error) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		a.marks = append(a.marks, markSockets)
+		if o.Log == nil {
+			a.unlogged++
+		}
+		o.Log = nil
+		a.asks = append(a.asks, o)
 		return reg, nil
 	}
 }
 
-func (a *markAsks) got() []bool {
+func (a *markAsks) unloggedCalls() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return slices.Clone(a.marks)
+	return a.unlogged
+}
+
+func (a *markAsks) got() []TransportOptions {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.asks)
 }
 
 // A device's sockets and the supervisor's (the root namespace's) are
 // marked past the route table; a worker's, in its namespace, are not,
 // nor a device's that routes the overlay alone (the OS routes its links).
+// Each gets the node's connect timeout and unsent bound, a worker through
+// its config.
 func TestTransportsMarkSocketsPerMode(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
@@ -115,13 +132,19 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		mode  Mode
 		scope routetable.RouteScope
 		mark  bool
-	}{{"device", s.b, ModeDevice, routetable.RouteScopeAll, true}, {"supervisor", s.a, ModeServer, routetable.RouteScopeAll, true}, {"device, overlay only", s.b, ModeDevice, routetable.RouteScopeOverlay, false}} {
+		lowat NotSentLowat
+		want  TransportOptions // the unsent bound's part
+	}{
+		{"device", s.b, ModeDevice, routetable.RouteScopeAll, true, NotSentLowatAuto, TransportOptions{NotSentAuto: true}},
+		{"supervisor", s.a, ModeServer, routetable.RouteScopeAll, true, "65536", TransportOptions{NotSentLowat: 65536}},
+		{"device, overlay only", s.b, ModeDevice, routetable.RouteScopeOverlay, false, "0", TransportOptions{}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var asks markAsks
 			plat := testPlatform()
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.stateDir(t, tc.keys, 1))
-			cfg.Mode, cfg.RouteScope = tc.mode, tc.scope
+			cfg.Mode, cfg.RouteScope, cfg.ConnectTimeout, cfg.NotSentLowat = tc.mode, tc.scope, 3*time.Second, tc.lowat
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {
 				t.Fatal(err)
@@ -134,8 +157,13 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			if got := asks.got(); !slices.Equal(got, []bool{tc.mark}) {
-				t.Errorf("markSockets asked %v", got)
+			want := tc.want
+			want.MarkSockets, want.ConnectTimeout = tc.mark, 3*time.Second
+			if asks.unloggedCalls() != 0 {
+				t.Error("transports asked for without the node's logger")
+			}
+			if got := asks.got(); !slices.Equal(got, []TransportOptions{want}) {
+				t.Errorf("transports asked %+v", got)
 			}
 		})
 	}
@@ -146,7 +174,11 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		base := w.dataPlane(reg, NodeKeys{}, nil)
 		base.Namespace.Transports = asks.transports(reg)
 		sess := newFakeSession(s.id)
-		sess.config <- s.workerConfig(t, s.a, 1)
+		wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1), ConnectTimeout: 3 * time.Second, NotSentAuto: true}.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess.config <- wc
 		done := make(chan error, 1)
 		go func() { done <- serveSpace(base.Log, base)(w.ctx, sess.Session) }()
 		w.applied(t, 1)
@@ -154,8 +186,11 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		if got := asks.got(); !slices.Equal(got, []bool{false}) {
-			t.Errorf("markSockets asked %v", got)
+		if asks.unloggedCalls() != 0 {
+			t.Error("a worker's transports asked for without its logger")
+		}
+		if got := asks.got(); !slices.Equal(got, []TransportOptions{{ConnectTimeout: 3 * time.Second, NotSentAuto: true}}) {
+			t.Errorf("transports asked %+v", got)
 		}
 	})
 }
@@ -222,4 +257,54 @@ func (r *memConnectRecord) Save(connect bool) error {
 	defer r.mu.Unlock()
 	r.connect, r.ok = connect, true
 	return nil
+}
+
+// A device's overlay MTU raise hold is the engine's default unless a
+// shorter one is set (the lab's).
+func TestDeviceHostMTURaiseHold(t *testing.T) {
+	for set, want := range map[time.Duration]time.Duration{
+		0:               dataplane.DefaultMTURaiseHold,
+		2 * time.Second: 2 * time.Second,
+		time.Hour:       dataplane.DefaultMTURaiseHold,
+	} {
+		if d := (DeviceHost{MTURaiseHold: set}).mtuRaiseHold(); d != want {
+			t.Errorf("the hold set to %v: %v, want %v", set, d, want)
+		}
+	}
+}
+
+// The node's unsent bound reaches the reality transport: zero leaves the
+// kernel's default, auto each link's own.
+func TestTransportsTakeTheUnsentBound(t *testing.T) {
+	for _, set := range []TransportOptions{{}, {NotSentLowat: 65536}, {NotSentAuto: true}} {
+		reg, err := Transports(set)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr, ok := reg.Get(reality.Name)
+		if !ok {
+			t.Fatal("no reality transport")
+		}
+		if n, auto := tr.(*reality.Transport).NotSent(); n != set.NotSentLowat || auto != set.NotSentAuto {
+			t.Errorf("unsent bound %+v set: %d, auto %v", set, n, auto)
+		}
+	}
+}
+
+// The node's connect timeout reaches the reality transport; zero is its
+// default.
+func TestTransportsTakeTheConnectTimeout(t *testing.T) {
+	for set, want := range map[time.Duration]time.Duration{0: reality.DefaultConnectTimeout, 3 * time.Second: 3 * time.Second} {
+		reg, err := Transports(TransportOptions{ConnectTimeout: set})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr, ok := reg.Get(reality.Name)
+		if !ok {
+			t.Fatal("no reality transport")
+		}
+		if got := tr.(*reality.Transport).ConnectTimeout(); got != want {
+			t.Errorf("connect timeout %v set: %v, want %v", set, got, want)
+		}
+	}
 }

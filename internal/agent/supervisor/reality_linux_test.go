@@ -264,7 +264,7 @@ func realitySpace(t *testing.T, reg *transport.Registry, dialers ...dialer) shar
 	for _, d := range dialers {
 		section.Inbound = append(section.Inbound, netmap.InboundLink{Peer: d.Node, PeerKind: netmap.NodeDevice, Transport: reality.Name, Credential: d.Secret})
 	}
-	in := dataplane.AcceptedInbound(section, reg, transport.SpaceID(sp.ID), 0)
+	in, _ := dataplane.AcceptedInbound(section, reg, transport.SpaceID(sp.ID), 0)
 	if len(in.Skipped) > 0 {
 		t.Fatalf("skipped %v", in.Skipped)
 	}

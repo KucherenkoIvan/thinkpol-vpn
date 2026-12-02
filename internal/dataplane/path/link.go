@@ -26,11 +26,19 @@ import (
 // neighbor is an adjacent node and its open links: the one this node dials,
 // and any it accepted.
 type neighbor struct {
+	node    *Node
 	id      NodeID
 	follows bool // this node's id is the higher: it sends where answers come from
 	mu      sync.Mutex
 	links   []*link
-	active  *link // the link pick chose last
+	active  *link // the link pick chose last (setActiveLocked)
+	// pinned is a link this follower moved its traffic to (promote): it
+	// sends there until the leader's packets come on it too.
+	pinned *link
+	// carried is a link that took over from another while that was up, and
+	// carriedSince when the neighbor has been up since, without a gap.
+	carried      *link
+	carriedSince int64
 
 	lastRecv atomic.Pointer[link] // the link the neighbor's latest packet came on
 }
@@ -54,23 +62,92 @@ func (nb *neighbor) remove(l *link) {
 	if nb.active == l {
 		nb.active = nil
 	}
+	if nb.pinned == l {
+		nb.pinned = nil
+	}
+	if nb.carried == l {
+		nb.carried = nil
+	}
+}
+
+// setActiveLocked makes l the link the neighbor sends on, and tells
+// Options.OnLinks if that changed.
+func (nb *neighbor) setActiveLocked(l *link) {
+	if nb.active != l {
+		nb.active = l
+		nb.node.linksChanged()
+	}
+}
+
+// promote moves the neighbor's traffic to l, which takes over from prev:
+// l becomes active, and a follower sends on it until the leader's packets
+// come on it too (pinned), so both ends move before prev closes (the
+// leader follows: pick). The neighbor counts as up since prev came up, if it did.
+func (nb *neighbor) promote(l, prev *link) {
+	nb.mu.Lock()
+	defer nb.mu.Unlock()
+	nb.setActiveLocked(l)
+	if nb.follows {
+		nb.pinned = l
+	}
+	since := prev.upSince.Load()
+	if nb.carried == prev {
+		since = min(since, nb.carriedSince)
+	}
+	if since != 0 {
+		nb.carried, nb.carriedSince = l, since
+	}
+}
+
+// upSince is since when the neighbor has been up on l, which is up.
+func (nb *neighbor) upSince(l *link) int64 {
+	since := l.upSince.Load()
+	nb.mu.Lock()
+	defer nb.mu.Unlock()
+	if nb.carried == l {
+		since = min(since, nb.carriedSince)
+	}
+	return since
 }
 
 // pick returns the link to send on, and whether it is up. The leader
-// (the lower node id) keeps its active link while it is up; the follower
-// sends where the leader's latest packet came from, while that link is
-// up (not where its latest answer came from: an idle link's probe reply
-// would draw it there). Else the up link answered last, which becomes
-// active; else any link.
+// (the lower node id) keeps its active link while it is up, but moves to a
+// link it accepted once the follower's packets come on it if that link is
+// newer (the follower moved to a link it dialed: promote, or a redial) or
+// the active one is in doubt (the follower took the traffic back to its
+// fallback: handOver); the follower
+// sends on a link it pinned while that is up, else where the leader's
+// latest packet came from, while that link is up (not where its latest
+// answer came from: an idle link's probe reply would draw it there), else
+// on its active link while that is up. Else the up link answered last,
+// which becomes active; else any link.
 func (nb *neighbor) pick() (*link, bool) {
 	nb.mu.Lock()
 	defer nb.mu.Unlock()
-	if a := nb.active; a != nil && a.up() && !nb.follows {
-		return a, true
+	if !nb.follows {
+		if r, a := nb.lastRecv.Load(), nb.active; r != nil && r != a && !r.dialed && r.up() && (a == nil || r.created > a.created || a.doubted()) {
+			nb.setActiveLocked(r)
+		}
+		if a := nb.active; a != nil && a.up() {
+			return a, true
+		}
+	}
+	if p := nb.pinned; p != nil && nb.follows {
+		if p.up() {
+			if nb.lastRecv.Load() == p {
+				nb.pinned = nil
+			}
+			nb.setActiveLocked(p)
+			return p, true
+		}
+		nb.pinned = nil
 	}
 	if r := nb.lastRecv.Load(); r != nil && r.up() && nb.follows {
-		nb.active = r
+		nb.setActiveLocked(r)
 		return r, true
+	}
+	if a := nb.active; a != nil && a.up() {
+		return a, true
 	}
 	var best *link
 	var bestAnswer int64
@@ -80,7 +157,7 @@ func (nb *neighbor) pick() (*link, bool) {
 		}
 	}
 	if best != nil {
-		nb.active = best
+		nb.setActiveLocked(best)
 		return best, true
 	}
 	if nb.active != nil {
@@ -99,7 +176,7 @@ func (nb *neighbor) describe(c *Candidate, now int64) {
 	if l != nil {
 		c.RTT = time.Duration(l.rtt.Load())
 		if up {
-			c.UpFor = time.Duration(now - l.upSince.Load())
+			c.UpFor = time.Duration(now - nb.upSince(l))
 		}
 	}
 }
@@ -114,10 +191,15 @@ func (nb *neighbor) status(now int64) []LinkStatus {
 			Up: l.up(), RTT: time.Duration(l.rtt.Load()),
 			PacketsIn: l.packetsIn.Load(), PacketsOut: l.packetsOut.Load(),
 			BytesIn: l.bytesIn.Load(), BytesOut: l.bytesOut.Load(), QueueFull: l.queueFull.Load(),
+			WGControlQueueFull: l.wgControlQueueFull.Load(), QueueExpired: l.queueExpired.Load(),
 		}
 		if s.Up {
 			s.UpFor = time.Duration(now - l.upSince.Load())
 		}
+		if ppm := l.resentPPM.Load(); ppm != unmeasured {
+			s.ResentShare, s.ResentMeasured = float64(ppm)/1e6, true
+		}
+		s.UnsentBound = int(l.unsent.Load())
 		out = append(out, s)
 	}
 	return out
@@ -135,11 +217,11 @@ type link struct {
 	dialed    bool
 	transport string
 	endpoint  int
-	queue     chan *[]byte // packets
-	control   chan *[]byte // probes and replies, sent first
+	lanes
 
 	done      chan struct{}
 	closeOnce sync.Once
+	upCh      chan struct{} // closed when the link comes up
 
 	// Node times in nanoseconds; zero is never. A link is up once it was
 	// answered (liveness.go), until it closes.
@@ -162,8 +244,26 @@ type link struct {
 	pmu    sync.Mutex
 	probes map[uint64]int64 // token → when sent
 
+	// resentPPM is the outer connection's resent share over its latest
+	// judged window, in millionths; unmeasured before one.
+	resentPPM atomic.Int64
+
 	packetsIn, packetsOut, bytesIn, bytesOut, queueFull atomic.Uint64
-	readFailures, writeFailures                         atomic.Uint64
+	wgControlQueueFull, queueExpired                    atomic.Uint64
+	readFailures, writeFailures, tooLong                atomic.Uint64
+
+	// dataOut counts the packets written but probes, replies and close
+	// notices: what opens the loss watch's sampling (lossWatch.sample).
+	dataOut atomic.Uint64
+	// dataIn is the node time a packet, not a probe or reply, last came
+	// in: a hand-over keeps the link it leaves until that stops (settle).
+	dataIn atomic.Int64
+
+	// pace is the link's rate and round trip for its transport
+	// (pace.go); unsent the unsent bound the transport last returned for
+	// it, for the status.
+	pace   pace
+	unsent atomic.Int64
 
 	// For logs: the socket's local port, and the far end's address as
 	// last seen (the watcher's alone) with its tag (remoteTag).
@@ -189,9 +289,8 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 	}
 	l := &link{
 		tl: tl, node: n, dialed: dialed, transport: transportName, endpoint: endpoint,
-		queue:   make(chan *[]byte, n.opts.QueueLen),
-		control: make(chan *[]byte, maxProbes+1),
-		done:    make(chan struct{}), created: now,
+		lanes: newLanes(n.opts),
+		done:  make(chan struct{}), upCh: make(chan struct{}), created: now,
 		probes:    make(map[uint64]int64),
 		localPort: portOf(tl.LocalAddr()),
 		// The far end's shaping isn't known here: it is taken to be this
@@ -200,7 +299,9 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 		idle:  idle,
 		rand:  n.linkRand(),
 	}
+	l.pace.rate.max = true
 	l.initLiveness(now)
+	l.resentPPM.Store(unmeasured)
 	l.remote = addrString(tl.RemoteAddr())
 	l.remoteID = remoteTag(l.remote)
 	// Found and joined under one lock, so pruning can't drop the neighbor
@@ -210,7 +311,7 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 	n.nmu.Lock()
 	l.nb = n.neighbors[id]
 	if l.nb == nil {
-		l.nb = &neighbor{id: id, follows: bytes.Compare(n.id[:], id[:]) > 0}
+		l.nb = &neighbor{node: n, id: id, follows: bytes.Compare(n.id[:], id[:]) > 0}
 		n.neighbors[id] = l.nb
 	}
 	l.nb.add(l)
@@ -224,6 +325,14 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 }
 
 func (l *link) up() bool { return l.upSince.Load() != 0 && !l.closed() }
+
+// doubted reports whether the link is suspect (past a deadline for an
+// answer, or hinted while silent) or dead and closing.
+func (l *link) doubted() bool {
+	l.lmu.Lock()
+	defer l.lmu.Unlock()
+	return l.lv.probing || l.lv.closeAt != 0
+}
 
 // logAttrs describe the link in logs: whose it is, how it came, what it
 // carried. No network address: like Status, logs may leave the device. The
@@ -272,6 +381,7 @@ func (l *link) close(why string, err error) {
 		l.lmu.Unlock()
 		_ = l.tl.Close()
 		l.nb.remove(l)
+		defer l.node.linksChanged()
 		now := l.node.now()
 		attrs := append([]any{"reason", why}, l.logAttrs(now)...)
 		if err != nil {
@@ -296,6 +406,19 @@ func (l *link) failed(op string, count *atomic.Uint64, err error) {
 		level = slog.LevelInfo
 	}
 	l.node.opts.Log.Log(context.Background(), level, "link "+op+" failed", append(l.logAttrs(0), "err", redact(err))...)
+}
+
+// refusedTooLong logs a frame of size bytes the transport refused as too
+// long for the link: the first of a link at warning level, since what the
+// overlay sends at that size is lost until the link's network MTU is set
+// lower (the map's link_mtu, or the node's), the rest at debug.
+func (l *link) refusedTooLong(size int, err error) {
+	level := slog.LevelDebug
+	if l.tooLong.Add(1) == 1 {
+		level = slog.LevelWarn
+	}
+	l.node.opts.Log.Log(context.Background(), level, "link refused a packet as too long for its network",
+		append(l.logAttrs(0), "frame_bytes", size, "err", redact(err))...)
 }
 
 // watchRemote logs the far end's address changing under the link (a NAT
@@ -364,40 +487,151 @@ func RedactError(err error) string {
 	return redact(err)
 }
 
-// send queues a packet frame and owns b from then on. A closed link or a
-// full queue drops it.
-func (l *link) send(b *[]byte) bool { return l.enqueue(l.queue, b) }
+// queuedFrame is a frame in one of a link's lanes, and when it was queued.
+type queuedFrame struct {
+	b  *[]byte
+	at int64
+}
+
+// lanes is a link's send queue: three lanes its writer serves in order
+// (next).
+type lanes struct {
+	control   chan queuedFrame // probes, replies and close notices
+	wgControl chan queuedFrame // WireGuard handshake messages and keepalives
+	queue     chan queuedFrame // packets
+
+	// Only the writer touches these.
+	wgControlRun int // WireGuard control frames written in a row while packets waited
+	codel        codel
+}
+
+// newLanes makes a link's lanes for a node's options: with LegacyQueue,
+// only the packet lane is used, at that length.
+func newLanes(o Options) lanes {
+	n := o.QueueLen
+	if o.LegacyQueue > 0 {
+		n = o.LegacyQueue
+	}
+	return lanes{
+		control:   make(chan queuedFrame, maxProbes+1),
+		wgControl: make(chan queuedFrame, wgControlLane),
+		queue:     make(chan queuedFrame, n),
+	}
+}
+
+// wgControlLane is how many WireGuard handshake messages and keepalives
+// wait for one link. WireGuard sends an initiation per peer at most every
+// REKEY_TIMEOUT (5 s), a response per initiation, cookie replies under
+// load only and a keepalive per peer at most every 10 s: a relay's lane
+// serves many peers.
+const wgControlLane = 32
+
+// wgControlBurst is how many WireGuard control frames the writer takes in
+// a row while packets wait: a flood of them (anything can be shaped like
+// one) slows packets down, and never stops them.
+const wgControlBurst = 4
+
+// send queues a packet frame and owns b from then on. WireGuard's
+// handshake messages and keepalives go ahead of packets. A closed link or
+// a full lane drops it.
+func (l *link) send(b *[]byte) bool {
+	if l.node.opts.LegacyQueue == 0 && wgControlFrame(*b) {
+		return l.enqueue(l.wgControl, b, &l.wgControlQueueFull, &l.node.counters.wgControlQueueFull)
+	}
+	return l.enqueue(l.queue, b, &l.queueFull, &l.node.counters.queueFull)
+}
 
 // sendControl queues a probe or a reply ahead of packets, so a busy link
 // still proves itself.
-func (l *link) sendControl(b *[]byte) bool { return l.enqueue(l.control, b) }
+func (l *link) sendControl(b *[]byte) bool {
+	return l.enqueue(l.control, b, &l.queueFull, &l.node.counters.queueFull)
+}
 
-func (l *link) enqueue(q chan *[]byte, b *[]byte) bool {
+func (l *link) enqueue(q chan queuedFrame, b *[]byte, linkFull, nodeFull *atomic.Uint64) bool {
 	if !l.closed() {
 		select {
-		case q <- b:
+		case q <- queuedFrame{b: b, at: l.node.now()}:
 			return true
 		default:
-			l.queueFull.Add(1)
-			l.node.counters.queueFull.Add(1)
+			linkFull.Add(1)
+			nodeFull.Add(1)
 		}
 	}
 	putBuf(b)
 	return false
 }
 
+// next waits for the frame to write next: a control frame first, then a
+// WireGuard control frame (but a packet after every wgControlBurst of
+// them while packets wait), then a packet CoDel lets through. Whatever
+// waits is taken before a closed link ends the wait: false once the link
+// is closed and every lane was empty.
+func (l *link) next() (*[]byte, bool) {
+	select {
+	case q := <-l.control:
+		return q.b, true
+	default:
+	}
+	if l.wgControlRun < wgControlBurst || len(l.queue) == 0 {
+		select {
+		case q := <-l.wgControl:
+			l.wgControlRun++
+			return q.b, true
+		default:
+		}
+	}
+	select {
+	case q := <-l.queue:
+		return l.admit(q), true
+	default:
+	}
+	select {
+	case <-l.done:
+		return nil, false
+	case q := <-l.control:
+		return q.b, true
+	case q := <-l.wgControl:
+		l.wgControlRun++
+		return q.b, true
+	case q := <-l.queue:
+		return l.admit(q), true
+	}
+}
+
+// admit takes q, just off the head of the packet lane, and returns the
+// packet to write: q's, or one behind it once CoDel dropped q. The time
+// CoDel measures runs from send to here: a transport that holds the
+// writer (Jitter, BatchWindow) counts as waiting in the queue.
+func (l *link) admit(q queuedFrame) *[]byte {
+	l.wgControlRun = 0
+	if l.node.opts.LegacyQueue > 0 {
+		return q.b
+	}
+	return l.codel.dequeue(l.node.now(), q, l).b
+}
+
+// pop takes the next packet off the queue (packetQueue).
+func (l *link) pop() queuedFrame { return <-l.queue }
+
+// drained reports whether nothing waits in the packet and WireGuard
+// control lanes, which a close notice, on the control lane, would pass.
+func (l *link) drained() bool { return len(l.queue) == 0 && len(l.wgControl) == 0 }
+
+// more reports whether packets wait in the queue.
+func (l *link) more() bool { return len(l.queue) > 0 }
+
+// expire drops a packet that waited too long.
+func (l *link) expire(q queuedFrame) {
+	putBuf(q.b)
+	l.queueExpired.Add(1)
+	l.node.counters.queueExpired.Add(1)
+}
+
 func (l *link) writeLoop() {
 	for {
-		var b *[]byte
-		select {
-		case b = <-l.control:
-		default:
-			select {
-			case <-l.done:
-				return
-			case b = <-l.control:
-			case b = <-l.queue:
-			}
+		b, ok := l.next()
+		if !ok {
+			return
 		}
 		f := *b
 		var err error
@@ -416,12 +650,15 @@ func (l *link) writeLoop() {
 			l.bytesOut.Add(uint64(size))
 			if control {
 				l.node.counters.controlSent.Add(1)
+			} else {
+				l.dataOut.Add(1)
 			}
 		case errors.Is(err, net.ErrClosed):
 			l.close("the transport closed it", err)
 			return
 		case errors.Is(err, transport.ErrPacketTooLong) || errors.Is(err, transport.ErrPacketSize):
 			l.node.counters.tooLarge.Add(1)
+			l.refusedTooLong(size, err)
 		default:
 			l.node.counters.writeFailed.Add(1)
 			l.failed("write", &l.writeFailures, err)
@@ -455,6 +692,7 @@ func (l *link) written(seq uint32, w int64, expects bool, err error) {
 		}
 		return
 	}
+	l.pace.timeLocked(seq, w, expects, int64(l.node.opts.Response.Max))
 	if expects {
 		l.wroteLocked(w)
 		l.armLocked(w)
@@ -510,7 +748,7 @@ func (l *link) writePacket(f []byte) ([]byte, error) {
 		f = toV1(f)
 		return f, l.tl.WritePacket(f)
 	}
-	l.written(seq, w, len(f)-HeaderSize != keepaliveSize, err)
+	l.written(seq, w, !keepalive(f[HeaderSize:]), err)
 	return f, err
 }
 
@@ -607,41 +845,39 @@ type dialLoop struct {
 	cancel    context.CancelFunc
 	started   int64       // n.now() when the loop started
 	failed    atomic.Bool // a dial attempt has failed since started
+	redials   *redials    // the loop's loss rule
 }
 
 func (d *dialLoop) stop() { d.cancel() }
 
 // startDial dials id's endpoints in priority order until one gives a link,
-// keeps that link until it dies, and starts over from the first endpoint.
-// A link that was never proven counts as a failed dial: the next attempt
-// tries the next endpoint, after a backoff.
+// keeps that link until it dies (hold), and starts over from the first
+// endpoint, or from the one hold names. A link that was never proven
+// counts as a failed dial: the next attempt tries the next endpoint, after
+// a backoff.
 func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
 	ctx, cancel := context.WithCancel(n.ctx)
-	d := &dialLoop{endpoints: eps, cancel: cancel, started: n.now()}
+	d := &dialLoop{endpoints: eps, cancel: cancel, started: n.now(), redials: &redials{t: n.opts.loss}}
 	n.spawn(func() {
 		backoff, next, failures := n.opts.RedialMin, 0, 0
+		var r returns
 		for ctx.Err() == nil {
 			ep := eps[next]
-			dctx, dcancel := context.WithTimeout(ctx, n.opts.DialTimeout)
-			tl, err := ep.Dialer.Dial(dctx, ep.Address, ep.Config)
-			dcancel()
+			tl, err := n.dialEndpoint(ctx, ep)
 			heard := false
 			if err == nil {
 				l := n.addLink(id, tl, true, ep.Transport, next, ep.Config.Shaping)
-				select {
-				case <-l.done:
-				case <-ctx.Done():
-					l.close("no longer dialed (the table changed, or the node stopped)", nil)
+				switch outcome, resume := n.hold(ctx, eps, l, next, &r, d.redials); outcome {
+				case holdStopped:
 					return
-				}
-				heard = l.upSince.Load() != 0
-				if !heard {
+				case holdDied:
+					heard = true
+					backoff, next, failures = n.opts.RedialMin, resume, 0
+				case holdNeverUp:
 					err = fmt.Errorf("no answer within %v", n.opts.DialTimeout)
 				}
 			}
-			if heard {
-				backoff, next, failures = n.opts.RedialMin, 0, 0
-			} else {
+			if !heard {
 				if ctx.Err() != nil {
 					return
 				}
@@ -667,4 +903,10 @@ func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
 		}
 	})
 	return d
+}
+
+func (n *Node) dialEndpoint(ctx context.Context, ep Endpoint) (transport.Link, error) {
+	dctx, cancel := context.WithTimeout(ctx, n.opts.DialTimeout)
+	defer cancel()
+	return ep.Dialer.Dial(dctx, ep.Address, ep.Config)
 }

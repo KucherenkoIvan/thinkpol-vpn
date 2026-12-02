@@ -7,13 +7,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/KucherenkoIvan/go-kernel/config"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
@@ -53,9 +56,10 @@ type Config struct {
 	// Interface names the overlay TUN; empty is the platform's default
 	// (tun.DefaultName).
 	Interface string `env:"THINKPOL_INTERFACE" flag:"interface" help:"the overlay TUN's name; empty: the platform's default"`
-	// LinkMTU is the MTU of the network under the node's links; 0 is
-	// dataplane.DefaultLinkMTU.
-	LinkMTU int `env:"THINKPOL_LINK_MTU" flag:"link-mtu" help:"MTU of the network under the links; 0: 1500"`
+	// LinkMTU is the MTU of the network under the node's links, capping
+	// what the map says of each (dataplane.EngineConfig.LinkMTU); 0 for
+	// none.
+	LinkMTU int `env:"THINKPOL_LINK_MTU" flag:"link-mtu" help:"MTU of the network under the links, in IPv6 terms (an IPv4 path MTU plus 20); caps what this node sends; 0: the transports' defaults (1460 udp, 1500 stream)"`
 	// MapPoll is how often the map file is checked for a change; SIGHUP
 	// checks it at once.
 	MapPoll time.Duration `env:"THINKPOL_MAP_POLL" default:"5s" flag:"map-poll" help:"how often to check the map file for a change; SIGHUP checks at once"`
@@ -107,6 +111,25 @@ type Config struct {
 	// crash under the "everything" and "all but domestic" presets with the
 	// toggle off (PRD D4, "Crash posture"); false is the opt-out.
 	FailClosedAfterCrash bool `env:"THINKPOL_FAIL_CLOSED_AFTER_CRASH" default:"true" flag:"fail-closed-after-crash" help:"under the everything and all-but-domestic presets, a device whose agent dies connected lets nothing but the entries out until it connects again, kill switch off or on"`
+	// RedialOnLoss, RedialLossThreshold (a percentage), RedialMinWait and
+	// RedialMaxPerHour are the loss rule of the links this node dials
+	// (path.LossRedial; docs/design/path-liveness.md "Loss").
+	RedialOnLoss        bool          `env:"THINKPOL_REDIAL_ON_LOSS" default:"true" flag:"redial-on-loss" help:"a dialed reality link whose outer TCP connection keeps resending moves to a fresh connection if that resends clearly less; false still measures and shows the share"`
+	RedialLossThreshold float64       `env:"THINKPOL_REDIAL_LOSS_THRESHOLD" default:"4" flag:"redial-loss-threshold" help:"the percentage of bytes resent, over two windows in a row, that makes a link lossy; 0.5 to 50"`
+	RedialMinWait       time.Duration `env:"THINKPOL_REDIAL_MIN_WAIT" default:"2m" flag:"redial-min-wait" help:"the wait after a loss-driven redial, 10s to 1h; doubled per try in a row whose fresh connection was no better, and an hour after three"`
+	RedialMaxPerHour    int           `env:"THINKPOL_REDIAL_MAX_PER_HOUR" default:"4" flag:"redial-max-per-hour" help:"the most loss-driven redials a link starts in any hour; 1 to 60"`
+	// ConnectTimeout bounds each TCP connect of a reality dial; one that
+	// times out is retried on a fresh socket within the dial's own
+	// timeout (path.DefaultDialTimeout).
+	ConnectTimeout time.Duration `env:"THINKPOL_CONNECT_TIMEOUT" default:"2s" flag:"connect-timeout" help:"how long one TCP connect of a reality dial may take before a fresh socket tries again, within the dial's 6s; 500ms to under 6s"`
+	// NotSentLowat bounds what a reality link's TCP connection holds not
+	// yet sent (reality.Options.NotSentLowat).
+	NotSentLowat NotSentLowat `env:"THINKPOL_NOTSENT_LOWAT" default:"auto" flag:"notsent-lowat" help:"the most bytes a reality link's TCP connection holds not yet sent (TCP_NOTSENT_LOWAT), so packets queued behind a burst wait in the link's queue rather than the kernel's: auto (a quarter of each link's measured bandwidth-delay product, 16 KiB to 4 MiB), 4096 to 4194304 bytes, or 0 for the kernel's default"`
+}
+
+// LossRedial is the configuration's loss rule for the path layer.
+func (c Config) LossRedial() path.LossRedial {
+	return path.LossRedial{Off: !c.RedialOnLoss, Threshold: c.RedialLossThreshold / 100, MinWait: c.RedialMinWait, MaxPerHour: c.RedialMaxPerHour}
 }
 
 // EgressAllowedPrefixes parses EgressAllowed.
@@ -224,6 +247,8 @@ func (c Config) Validate() error {
 		errs = append(errs, err)
 	}
 	errs = append(errs, checkMapPoll(c.MapPoll))
+	errs = append(errs, checkRedialLossThreshold(c.RedialLossThreshold), checkRedialMinWait(c.RedialMinWait),
+		checkRedialMaxPerHour(c.RedialMaxPerHour), checkConnectTimeout(c.ConnectTimeout), checkNotSentLowat(c.NotSentLowat))
 	errs = append(errs, checkRouteScope(c.RouteScope))
 	if c.RouteScope == routetable.RouteScopeOverlay && c.Mode == ModeServer {
 		errs = append(errs, fmt.Errorf("routes %q: a device's setting; a server routes nothing into a TUN of its own", c.RouteScope))
@@ -271,10 +296,76 @@ func checkRouteScope(r routetable.RouteScope) error {
 	return fmt.Errorf("routes %q: want %s or %s", r, routetable.RouteScopeAll, routetable.RouteScopeOverlay)
 }
 
-// checkLinkMTU: below 576 plus a link's overhead nothing fits.
+// checkLinkMTU: below dataplane.MinLinkMTU an unshaped udp link leaves
+// the overlay less than its minimum.
 func checkLinkMTU(mtu int) error {
-	if mtu != 0 && (mtu < 576 || mtu > 65535) {
-		return fmt.Errorf("link MTU %d: want 576 to 65535, or 0 for the default", mtu)
+	if mtu != 0 && (mtu < dataplane.MinLinkMTU || mtu > 65535) {
+		return fmt.Errorf("link MTU %d: want %d to 65535, or 0 for the transports' defaults", mtu, dataplane.MinLinkMTU)
+	}
+	return nil
+}
+
+func checkRedialLossThreshold(pct float64) error {
+	if !(pct >= 0.5 && pct <= 50) {
+		return fmt.Errorf("redial loss threshold %v: want 0.5 to 50 (percent)", pct)
+	}
+	return nil
+}
+
+// checkRedialMinWait: past an hour, the doubled waits would pass the
+// hour's pause that follows three no-better tries.
+func checkRedialMinWait(d time.Duration) error {
+	if d < 10*time.Second || d > time.Hour {
+		return fmt.Errorf("redial min wait %v: want 10s to 1h", d)
+	}
+	return nil
+}
+
+func checkRedialMaxPerHour(n int) error {
+	if n < 1 || n > 60 {
+		return fmt.Errorf("redial max per hour %d: want 1 to 60", n)
+	}
+	return nil
+}
+
+// checkConnectTimeout: a connect bound at or past the dial's own timeout
+// would never retry.
+func checkConnectTimeout(d time.Duration) error {
+	if d < 500*time.Millisecond || d >= path.DefaultDialTimeout {
+		return fmt.Errorf("connect timeout %v: want 500ms to under %v", d, path.DefaultDialTimeout)
+	}
+	return nil
+}
+
+// NotSentLowat is the node's notsent_lowat: NotSentLowatAuto, a number
+// of bytes in decimal, or 0 for the kernel's default.
+type NotSentLowat string
+
+// NotSentLowatAuto, the default, sets each reality link's bound from the
+// path layer's view of the link (reality.NotSentFor).
+const NotSentLowatAuto NotSentLowat = "auto"
+
+// Bound is n as reality.Options takes it: auto (NotSentAuto), or bytes
+// (NotSentLowat, 0 for the kernel's default); meaningful once
+// checkNotSentLowat passed it.
+func (n NotSentLowat) Bound() (bytes int, auto bool) {
+	if n == NotSentLowatAuto {
+		return 0, true
+	}
+	b, _ := strconv.Atoi(string(n))
+	return b, false
+}
+
+// checkNotSentLowat: below a few segments every write waits on the
+// kernel; past 4 MiB the bound holds seconds at the rates it is for.
+func checkNotSentLowat(n NotSentLowat) error {
+	if n == NotSentLowatAuto {
+		return nil
+	}
+	// Digits only, no leading zero: at most 7 of them for 4194304.
+	digits := len(n) > 0 && len(n) <= 7 && strings.Trim(string(n), "0123456789") == "" && (n == "0" || n[0] != '0')
+	if b, _ := n.Bound(); !digits || b != 0 && (b < 4096 || b > 4<<20) {
+		return fmt.Errorf("notsent lowat %q: want auto, 4096 to %d bytes, or 0 for the kernel's default", string(n), 4<<20)
 	}
 	return nil
 }

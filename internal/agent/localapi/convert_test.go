@@ -271,6 +271,36 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 	}
 }
 
+// A link's own drops, by lane, and its unsent bound reach its Link: the
+// node's totals alone don't say which link a congested path is. A refused
+// bound is a node counter, shown as refused, not dropped.
+func TestLinkDropsReachTheStatus(t *testing.T) {
+	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
+		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Links: []path.LinkStatus{
+			{Transport: "reality", QueueFull: 3, WGControlQueueFull: 5, QueueExpired: 7, UnsentBound: 312500},
+		}}},
+		Path: path.Counters{UnsentBoundRefused: 2},
+	}}
+	dp := statusProto(st, "").GetDataPlane()
+	ls := dp.GetNeighbors()[0].GetLinks()
+	if len(ls) != 1 {
+		t.Fatalf("links %v, want 1", ls)
+	}
+	if l := ls[0]; l.GetQueueFull() != 3 || l.GetWgControlQueueFull() != 5 || l.GetQueueExpired() != 7 || l.GetUnsentBound() != 312500 {
+		t.Errorf("queue_full %d, wg_control_queue_full %d, queue_expired %d, unsent_bound %d; want 3, 5, 7, 312500", l.GetQueueFull(), l.GetWgControlQueueFull(), l.GetQueueExpired(), l.GetUnsentBound())
+	}
+	if n := dp.GetCounters()["path.unsent_bound_refused"]; n != 2 {
+		t.Errorf("path.unsent_bound_refused %d, want 2", n)
+	}
+	var text bytes.Buffer
+	if err := WriteStatus(&text, statusProto(st, ""), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.String(), "refused:") || !strings.Contains(text.String(), "path.unsent_bound_refused 2") || strings.Contains(text.String(), "dropped:") {
+		t.Errorf("a refused bound not shown as refused, or shown as dropped:\n%s", text.String())
+	}
+}
+
 // The DNS causes reach the status, sanitized, beside dns_not_protected in
 // the text and as health.dns_causes in the JSON, and diag's status; none
 // while DNS is protected.
@@ -318,5 +348,36 @@ func TestTheDNSRefusalsCausesAreSanitized(t *testing.T) {
 	want := ErrDNSUnprotected.withDetail(`DNS set by hand on "Wi-Fi"; DNS set by hand on "Evil\x1b[2J"`)
 	if got != want {
 		t.Errorf("refusal %q, want %q", got.Code(), want.Code())
+	}
+}
+
+// A dialed neighbor's loss-driven redials and each link's resent share
+// reach the status and the CLI; a link never judged has no share.
+func TestRedialsAndResentShareReachStatusAndCLI(t *testing.T) {
+	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
+		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Up: true, Dialed: true,
+			Redials: path.RedialCounts{Tried: 3, Moved: 1, Kept: 2},
+			Links: []path.LinkStatus{
+				{Transport: "reality", Dialed: true, Active: true, Up: true, ResentShare: 0.0531, ResentMeasured: true},
+				{Transport: "udp", Dialed: true},
+			}}},
+	}}
+	out := statusProto(st, "")
+	n := out.GetDataPlane().GetNeighbors()[0]
+	if n.GetRedialsTried() != 3 || n.GetRedialsMoved() != 1 || n.GetRedialsKept() != 2 {
+		t.Errorf("redials tried %d, moved %d, kept %d; want 3, 1, 2", n.GetRedialsTried(), n.GetRedialsMoved(), n.GetRedialsKept())
+	}
+	ls := n.GetLinks()
+	if ls[0].GetResentShare() == nil || ls[0].GetResentShare().GetValue() != 0.0531 || ls[1].GetResentShare() != nil {
+		t.Errorf("resent shares %v and %v, want 0.0531 and unset", ls[0].GetResentShare(), ls[1].GetResentShare())
+	}
+	var text bytes.Buffer
+	if err := WriteStatus(&text, out, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"reality (dialed active up resent 5.3%)", "udp (dialed)", "redialed on loss 3 (moved 1, kept 2)"} {
+		if !strings.Contains(text.String(), want) {
+			t.Errorf("status text has no %q:\n%s", want, text.String())
+		}
 	}
 }

@@ -572,3 +572,46 @@ func TestASecretsSeedNeedsALabSpec(t *testing.T) {
 		}
 	}
 }
+
+// A link's network MTU in the map is the smaller link_mtu of its two
+// ends, on the dialer's endpoints and the listener's inbound link alike;
+// a link of nodes that set none leaves it 0, the transport's default.
+func TestLinksTakeTheSmallerLinkMTUOfTheirEnds(t *testing.T) {
+	spec := `nodes:
+  - name: s
+    kind: server
+    endpoints: [udp://192.0.2.1:4500, reality://192.0.2.1:443]
+    reality: {target: 192.0.2.80:443, server_names: [www.example.net]}
+    ingress: true
+    link_mtu: 1450
+  - {name: a, kind: device, link_mtu: 1400}
+  - {name: b, kind: device, link_mtu: 1500}
+  - {name: c, kind: device}
+paths:
+  - [a, s]
+  - [b, s]
+  - [c, s]
+`
+	f := newFixture(t, "spec.yaml", []byte(spec), nil)
+	_, secs, _ := f.sections(t, 1)
+	for dev, want := range map[string]uint32{"a": 1400, "b": 1450, "c": 1450} {
+		for _, l := range secs[dev].Links {
+			for _, e := range l.Endpoints {
+				if e.LinkMTU != want {
+					t.Errorf("%s's %s endpoint: link MTU %d, want %d", dev, e.Transport, e.LinkMTU, want)
+				}
+			}
+		}
+		id := f.keys.Nodes[dev].ID
+		for _, in := range secs["s"].Inbound {
+			if in.Peer == id && in.LinkMTU != want {
+				t.Errorf("s's %s link from %s: link MTU %d, want %d", in.Transport, dev, in.LinkMTU, want)
+			}
+		}
+	}
+	f = newFixture(t, "spec.yaml", []byte(strings.ReplaceAll(spec, "link_mtu: 1450", "egress: false")), nil)
+	_, secs, _ = f.sections(t, 1)
+	if e := secs["c"].Links[0].Endpoints[0]; e.LinkMTU != 0 {
+		t.Errorf("c's link, neither end setting link_mtu: %d, want 0", e.LinkMTU)
+	}
+}

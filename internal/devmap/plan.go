@@ -313,6 +313,16 @@ func (p *planner) addPeersAndRoutes() error {
 	return nil
 }
 
+// linkMTU is the map's network MTU for a link between a and b: the smaller
+// link_mtu of the two that set one, 0 if neither does.
+func linkMTU(a, b Node) uint32 {
+	m := max(a.LinkMTU, b.LinkMTU)
+	if a.LinkMTU > 0 && b.LinkMTU > 0 {
+		m = min(a.LinkMTU, b.LinkMTU)
+	}
+	return uint32(m) //nolint:gosec // 0, or dataplane.MinLinkMTU to 65535 (checker.linkMTU)
+}
+
 // addLinkSecrets gives each link one secret per transport the dialed node
 // has endpoints for: the dialer's credential, and the listener's verifier
 // (udp's shared secret and reality's short id are the same bytes on both
@@ -321,6 +331,7 @@ func (p *planner) addLinkSecrets() error {
 	s := p.s
 	for _, l := range p.links {
 		from, to := s.Nodes[l.From], s.Nodes[l.To]
+		mtu := linkMTU(from, to)
 		made := map[string][]byte{}
 		link := netmap.Link{Peer: p.ids[l.To]}
 		for _, e := range to.Endpoints {
@@ -332,14 +343,14 @@ func (p *planner) addLinkSecrets() error {
 				}
 				made[e.Transport] = secret
 				p.sections[l.To].Inbound = append(p.sections[l.To].Inbound, netmap.InboundLink{
-					Peer: p.ids[l.From], PeerKind: from.Kind, Transport: e.Transport, Credential: secret,
+					Peer: p.ids[l.From], PeerKind: from.Kind, Transport: e.Transport, Credential: secret, LinkMTU: mtu,
 				})
 			}
 			settings, err := p.endpointSettings(l.To, e.Transport)
 			if err != nil {
 				return err
 			}
-			link.Endpoints = append(link.Endpoints, netmap.Endpoint{Transport: e.Transport, Address: e.AddrPort, Credential: secret, Settings: settings})
+			link.Endpoints = append(link.Endpoints, netmap.Endpoint{Transport: e.Transport, Address: e.AddrPort, Credential: secret, Settings: settings, LinkMTU: mtu})
 		}
 		p.sections[l.From].Links = append(p.sections[l.From].Links, link)
 	}

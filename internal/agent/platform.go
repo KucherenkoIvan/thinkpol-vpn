@@ -11,6 +11,7 @@ import (
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -36,12 +37,17 @@ type WorkerHost struct {
 	NewConfigurator func(o netcfg.Owner) (netcfg.Configurator, error)
 	// NewTUN creates the overlay's TUN.
 	NewTUN func(name string, mtu int) (wgtun.Device, error)
-	// Transports builds the node's transport registry; markSockets marks
-	// its sockets past the route table (routetable.SocketControl).
-	Transports func(markSockets bool) (*transport.Registry, error)
+	// Transports builds the node's transport registry.
+	Transports func(TransportOptions) (*transport.Registry, error)
 	// BlobNet is the blob services' network; zero is the node's own
 	// sockets.
 	BlobNet blobs.Net
+	// PathLegacyQueue is the path layer's path.Options.LegacyQueue: zero,
+	// what production runs, is the WireGuard control lane and CoDel. The
+	// lab's send-queue test sets it for its baseline through the
+	// composition root (cmd/thinkpol). A server's workers don't see it:
+	// their environment is the supervisor's, which doesn't carry it.
+	PathLegacyQueue int
 }
 
 // DeviceHost is what only a device's data plane uses of the host: the
@@ -73,6 +79,20 @@ type DeviceHost struct {
 	// composition root (cmd/thinkpol) to run the tick, and the direct
 	// destinations' timeout of three ticks (directTimeout), in seconds.
 	KillSwitchReapply time.Duration
+	// MTURaiseHold replaces dataplane.DefaultMTURaiseHold, how long the
+	// links must allow a larger overlay MTU before it is raised, when set
+	// and shorter; zero, what production runs, is the default. The lab's
+	// return-to-a-preferred-endpoint test shortens it through the
+	// composition root (cmd/thinkpol).
+	MTURaiseHold time.Duration
+}
+
+// mtuRaiseHold is the engine's MTU raise hold.
+func (h DeviceHost) mtuRaiseHold() time.Duration {
+	if h.MTURaiseHold > 0 && h.MTURaiseHold < dataplane.DefaultMTURaiseHold {
+		return h.MTURaiseHold
+	}
+	return dataplane.DefaultMTURaiseHold
 }
 
 // reapplyEvery is how often the kill switch in place is applied again.

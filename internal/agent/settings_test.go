@@ -16,6 +16,7 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/config"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
@@ -61,7 +62,35 @@ func TestTheNodeFileIsStrictJSON(t *testing.T) {
 		{"no settings", "{}", ""},
 		{"every key", `{"mode": "device", "isolation": "namespaces", "interface": "tp0", "link_mtu": 1400, "log_level": "debug", "map_poll": "2s",
 			"dns": false, "dns_upstream": ["192.0.2.53", "[2001:db8::53]:5353"], "egress_allowed": ["10.0.0.0/8"],
-			"kill_switch": true, "allow_lan": true, "fail_closed_after_crash": false, "routes": "overlay"}`, ""},
+			"kill_switch": true, "allow_lan": true, "fail_closed_after_crash": false, "routes": "overlay",
+			"redial_on_loss": false, "redial_loss_threshold": 2.5, "redial_min_wait": "5m", "redial_max_per_hour": 2, "connect_timeout": "3s", "notsent_lowat": 65536}`, ""},
+		{"the loss rule at its bounds", `{"redial_loss_threshold": 0.5, "redial_min_wait": "10s", "redial_max_per_hour": 60, "connect_timeout": "500ms"}`, ""},
+		{"the loss rule at its upper bounds", `{"redial_loss_threshold": 50, "redial_min_wait": "1h", "redial_max_per_hour": 1, "connect_timeout": "5999ms"}`, ""},
+		{"a loss threshold too low", `{"redial_loss_threshold": 0.4}`, `key "redial_loss_threshold": redial loss threshold 0.4: want 0.5 to 50`},
+		{"a loss threshold too high", `{"redial_loss_threshold": 51}`, `key "redial_loss_threshold": redial loss threshold 51`},
+		{"a loss threshold as a string", `{"redial_loss_threshold": "4"}`, `key "redial_loss_threshold": want a number, not string`},
+		{"a redial wait too short", `{"redial_min_wait": "9s"}`, `key "redial_min_wait": redial min wait 9s: want 10s to 1h`},
+		{"a redial wait past the hour's pause", `{"redial_min_wait": "1h0m1s"}`, `key "redial_min_wait": redial min wait 1h0m1s: want 10s to 1h`},
+		{"a redial wait that would overflow", `{"redial_min_wait": "300000h"}`, `key "redial_min_wait": redial min wait 300000h0m0s`},
+		{"a redial wait without a unit", `{"redial_min_wait": "120"}`, `key "redial_min_wait": "120": want a duration`},
+		{"no redials an hour", `{"redial_max_per_hour": 0}`, `key "redial_max_per_hour": redial max per hour 0: want 1 to 60`},
+		{"too many redials an hour", `{"redial_max_per_hour": 61}`, `key "redial_max_per_hour": redial max per hour 61`},
+		{"a connect timeout too short", `{"connect_timeout": "499ms"}`, `key "connect_timeout": connect timeout 499ms: want 500ms to under 6s`},
+		{"a connect timeout of the dial's own", `{"connect_timeout": "6s"}`, `key "connect_timeout": connect timeout 6s: want 500ms to under 6s`},
+		{"a connect timeout past the dial's", `{"connect_timeout": "7s"}`, `key "connect_timeout": connect timeout 7s`},
+		{"the kernel's unsent bound", `{"notsent_lowat": 0}`, ""},
+		{"the unsent bound at its bounds", `{"notsent_lowat": 4096}`, ""},
+		{"the unsent bound at its upper bound", `{"notsent_lowat": 4194304}`, ""},
+		{"the unsent bound auto", `{"notsent_lowat": "auto"}`, ""},
+		{"an unsent bound too small", `{"notsent_lowat": 4095}`, `key "notsent_lowat": notsent lowat "4095": want auto, 4096 to 4194304 bytes, or 0`},
+		{"an unsent bound too large", `{"notsent_lowat": 4194305}`, `key "notsent_lowat": notsent lowat "4194305"`},
+		{"a negative unsent bound", `{"notsent_lowat": -1}`, `key "notsent_lowat": notsent lowat "-1"`},
+		{"an unsent bound as another string", `{"notsent_lowat": "16k"}`, `key "notsent_lowat": notsent lowat "16k": want "auto" or a whole number of bytes`},
+		{"an unsent bound in bytes as a string", `{"notsent_lowat": "16384"}`, `key "notsent_lowat": notsent lowat "16384": want "auto" or a whole number of bytes`},
+		{"auto in another case", `{"notsent_lowat": "Auto"}`, `key "notsent_lowat": notsent lowat "Auto": want "auto"`},
+		{"an unsent bound with a fraction", `{"notsent_lowat": 16384.5}`, `key "notsent_lowat": notsent lowat 16384.5: want "auto" or a whole number of bytes`},
+		{"an unsent bound as a list", `{"notsent_lowat": [16384]}`, `key "notsent_lowat": notsent lowat [16384]: want "auto" or a whole number of bytes`},
+		{"redial on loss as a string", `{"redial_on_loss": "no"}`, `key "redial_on_loss": want true or false, not string`},
 		{"routes all", `{"routes": "all"}`, ""},
 		{"bad routes", `{"routes": "direct"}`, `key "routes": routes "direct": want all or overlay`},
 		{"empty routes", `{"routes": ""}`, `key "routes": routes "": want all or overlay`},
@@ -255,6 +284,42 @@ func TestNodeSettingsPrecedence(t *testing.T) {
 			func(c Config) bool { return c.RouteScope == routetable.RouteScopeOverlay }},
 		{"a list from the environment", `{"dns_upstream": ["192.0.2.53"]}`, map[string]string{"THINKPOL_DNS_UPSTREAM": "192.0.2.1"}, nil,
 			func(c Config) bool { return c.DNSUpstream == "192.0.2.1" }},
+		{"the loss rule: the defaults", `{}`, nil, nil,
+			func(c Config) bool {
+				return c.LossRedial() == path.LossRedial{Threshold: 0.04, MinWait: 2 * time.Minute, MaxPerHour: 4} && c.ConnectTimeout == 2*time.Second
+			}},
+		{"the loss rule from the file", `{"redial_on_loss": false, "redial_loss_threshold": 2.5, "redial_min_wait": "5m", "redial_max_per_hour": 2, "connect_timeout": "3s"}`, nil, nil,
+			func(c Config) bool {
+				return c.LossRedial() == path.LossRedial{Off: true, Threshold: 0.025, MinWait: 5 * time.Minute, MaxPerHour: 2} && c.ConnectTimeout == 3*time.Second
+			}},
+		{"the loss rule: the environment over the file", `{"redial_on_loss": false, "redial_loss_threshold": 2.5, "redial_min_wait": "5m", "redial_max_per_hour": 2, "connect_timeout": "3s"}`,
+			map[string]string{"THINKPOL_REDIAL_ON_LOSS": "true", "THINKPOL_REDIAL_LOSS_THRESHOLD": "6", "THINKPOL_REDIAL_MIN_WAIT": "1m", "THINKPOL_REDIAL_MAX_PER_HOUR": "3", "THINKPOL_CONNECT_TIMEOUT": "1s"}, nil,
+			func(c Config) bool {
+				return c.LossRedial() == path.LossRedial{Threshold: 0.06, MinWait: time.Minute, MaxPerHour: 3} && c.ConnectTimeout == time.Second
+			}},
+		{"the loss rule: flags over the environment", `{}`,
+			map[string]string{"THINKPOL_REDIAL_ON_LOSS": "true", "THINKPOL_REDIAL_LOSS_THRESHOLD": "6", "THINKPOL_REDIAL_MIN_WAIT": "1m", "THINKPOL_REDIAL_MAX_PER_HOUR": "3", "THINKPOL_CONNECT_TIMEOUT": "1s"},
+			[]string{"-redial-on-loss=false", "-redial-loss-threshold", "8", "-redial-min-wait", "30s", "-redial-max-per-hour", "1", "-connect-timeout", "4s"},
+			func(c Config) bool {
+				return c.LossRedial() == path.LossRedial{Off: true, Threshold: 0.08, MinWait: 30 * time.Second, MaxPerHour: 1} && c.ConnectTimeout == 4*time.Second
+			}},
+		{"the unsent bound: the default", `{}`, nil, nil,
+			func(c Config) bool {
+				b, auto := c.NotSentLowat.Bound()
+				return c.NotSentLowat == NotSentLowatAuto && b == 0 && auto
+			}},
+		{"the unsent bound from the file", `{"notsent_lowat": 0}`, nil, nil,
+			func(c Config) bool { return c.NotSentLowat == "0" && bound(c) == 0 }},
+		{"the unsent bound from the file, in bytes", `{"notsent_lowat": 65536}`, nil, nil,
+			func(c Config) bool { return bound(c) == 65536 }},
+		{"the unsent bound from the file, auto", `{"notsent_lowat": "auto"}`, nil, nil,
+			func(c Config) bool { return c.NotSentLowat == NotSentLowatAuto }},
+		{"the unsent bound: the environment over the file", `{"notsent_lowat": 0}`, map[string]string{"THINKPOL_NOTSENT_LOWAT": "65536"}, nil,
+			func(c Config) bool { return bound(c) == 65536 }},
+		{"the unsent bound: auto from the environment over the file", `{"notsent_lowat": 0}`, map[string]string{"THINKPOL_NOTSENT_LOWAT": "auto"}, nil,
+			func(c Config) bool { return c.NotSentLowat == NotSentLowatAuto }},
+		{"the unsent bound: a flag over the environment", `{}`, map[string]string{"THINKPOL_NOTSENT_LOWAT": "65536"}, []string{"-notsent-lowat", "8192"},
+			func(c Config) bool { return bound(c) == 8192 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			unsetTHINKPOL(t)
@@ -419,4 +484,12 @@ func TestRulesLocalIsCarriedOverIntoTheDeviceFile(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(server, LocalRulesFile)); err != nil {
 		t.Fatalf("a server removed rules.local: %v", err)
 	}
+}
+
+// bound is c's unsent bound in bytes, -1 for auto.
+func bound(c Config) int {
+	if b, auto := c.NotSentLowat.Bound(); !auto {
+		return b
+	}
+	return -1
 }

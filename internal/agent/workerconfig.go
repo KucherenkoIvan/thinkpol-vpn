@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
@@ -24,6 +26,14 @@ type WorkerConfig struct {
 	Map       []byte
 	Interface string
 	LinkMTU   int
+	// LossRedial and ConnectTimeout are the node's for the links the
+	// worker dials (Config.LossRedial, Config.ConnectTimeout);
+	// NotSentLowat and NotSentAuto for the reality links it dials and
+	// accepts (Config.NotSentLowat's Bound).
+	LossRedial     path.LossRedial
+	ConnectTimeout time.Duration
+	NotSentLowat   int
+	NotSentAuto    bool
 	// DNS runs the space's resolver, asking DNSUpstreams, which the node
 	// picks (serverSpaces.workerUpstreams); the worker never falls back
 	// (see docs/design/routing.md "Upstreams").
@@ -33,7 +43,7 @@ type WorkerConfig struct {
 
 // workerConfigVersion changes with the encoding; supervisor and worker are
 // always one build, so a mismatch is a bug, refused.
-const workerConfigVersion = 1
+const workerConfigVersion = 3
 
 type workerConfigJSON struct {
 	Version      int              `json:"version"`
@@ -46,6 +56,13 @@ type workerConfigJSON struct {
 	Map          []byte           `json:"map"`
 	Interface    string           `json:"interface"`
 	LinkMTU      int              `json:"link-mtu"`
+	RedialOff    bool             `json:"redial-off"`
+	RedialShare  float64          `json:"redial-threshold"`
+	RedialWait   time.Duration    `json:"redial-min-wait"`
+	RedialHourly int              `json:"redial-max-per-hour"`
+	Connect      time.Duration    `json:"connect-timeout"`
+	NotSentLowat int              `json:"notsent-lowat"`
+	NotSentAuto  bool             `json:"notsent-auto"`
 	DNS          bool             `json:"dns"`
 	DNSUpstreams []netip.AddrPort `json:"dns-upstreams"`
 }
@@ -68,6 +85,13 @@ func (c WorkerConfig) Encode() ([]byte, error) {
 		Map:          c.Map,
 		Interface:    c.Interface,
 		LinkMTU:      c.LinkMTU,
+		RedialOff:    c.LossRedial.Off,
+		RedialShare:  c.LossRedial.Threshold,
+		RedialWait:   c.LossRedial.MinWait,
+		RedialHourly: c.LossRedial.MaxPerHour,
+		Connect:      c.ConnectTimeout,
+		NotSentLowat: c.NotSentLowat,
+		NotSentAuto:  c.NotSentAuto,
 		DNS:          c.DNS,
 		DNSUpstreams: c.DNSUpstreams,
 	})
@@ -114,6 +138,8 @@ func DecodeWorkerConfig(b []byte) (WorkerConfig, error) {
 		return WorkerConfig{}, fmt.Errorf("worker config: bad %w", errors.Join(errs...))
 	}
 	c.Map, c.Interface, c.LinkMTU = j.Map, j.Interface, j.LinkMTU
+	c.LossRedial = path.LossRedial{Off: j.RedialOff, Threshold: j.RedialShare, MinWait: j.RedialWait, MaxPerHour: j.RedialHourly}
+	c.ConnectTimeout, c.NotSentLowat, c.NotSentAuto = j.Connect, j.NotSentLowat, j.NotSentAuto
 	c.DNS, c.DNSUpstreams = j.DNS, j.DNSUpstreams
 	return c, nil
 }

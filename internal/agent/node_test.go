@@ -19,7 +19,8 @@ import (
 
 func testConfig(dir string) Config {
 	return Config{StateDir: dir, Mode: ModeDevice, LogLevel: "info", Interface: "thinkpol0", LinkMTU: 1500, MapPoll: time.Second,
-		Connect: true, APISocket: "/run/thinkpol-api/api.sock", RouteScope: routetable.RouteScopeAll}
+		Connect: true, APISocket: "/run/thinkpol-api/api.sock", RouteScope: routetable.RouteScopeAll,
+		RedialOnLoss: true, RedialLossThreshold: 4, RedialMinWait: 2 * time.Minute, RedialMaxPerHour: 4, ConnectTimeout: 2 * time.Second, NotSentLowat: NotSentLowatAuto}
 }
 
 // serverConfig is testConfig for a server: a's section runs in server
@@ -125,6 +126,7 @@ func TestPrepareChecksTheConfig(t *testing.T) {
 		{func(c *Config) { c.Interface = "a/b" }, `interface name "a/b"`},
 		{func(c *Config) { c.Interface = "much-too-long-name" }, "1 to 15"},
 		{func(c *Config) { c.LinkMTU = 100 }, "link MTU 100"},
+		{func(c *Config) { c.LinkMTU = 755 }, "link MTU 755: want 756 to 65535"},
 		{func(c *Config) { c.MapPoll = 0 }, "map poll interval"},
 		{func(c *Config) { c.StateDir = "" }, "no state directory"},
 		{func(c *Config) { c.APISocket = "api.sock" }, "absolute path"},
@@ -154,7 +156,8 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Mode: ModeDevice, Isolation: "namespaces", LogLevel: "info", MapPoll: 5 * time.Second, Connect: true, APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true, RouteScope: routetable.RouteScopeAll}
+	want := Config{Mode: ModeDevice, Isolation: "namespaces", LogLevel: "info", MapPoll: 5 * time.Second, Connect: true, APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true, RouteScope: routetable.RouteScopeAll,
+		RedialOnLoss: true, RedialLossThreshold: 4, RedialMinWait: 2 * time.Minute, RedialMaxPerHour: 4, ConnectTimeout: 2 * time.Second, NotSentLowat: NotSentLowatAuto}
 	if cfg != want {
 		t.Fatalf("defaults %+v", cfg)
 	}

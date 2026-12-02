@@ -174,6 +174,24 @@ type fabric struct {
 	silenced map[string]bool // "from>to" for what from sends, "from<to" for what it receives
 	limits   map[string]int  // "from>to": the longest packet from's links to to carry
 	nodes    map[string]*fnode
+	dialed   map[string][]transport.Link // "from>to": the links from dialed to to
+
+	// accepted, if set, wraps each link a listener of listenFor accepts.
+	accepted func(at string, l transport.Link) transport.Link
+}
+
+// wrapListener wraps each link its Listener accepts.
+type wrapListener struct {
+	transport.Listener
+	wrap func(transport.Link) transport.Link
+}
+
+func (w wrapListener) Accept(ctx context.Context) (transport.Link, transport.Identity, error) {
+	l, id, err := w.Listener.Accept(ctx)
+	if err != nil {
+		return l, id, err
+	}
+	return w.wrap(l), id, nil
 }
 
 type fnode struct {
@@ -459,6 +477,12 @@ func (d silenceable) Dial(ctx context.Context, endpoint string, cfg transport.Di
 	if err != nil {
 		return nil, err
 	}
+	d.f.mu.Lock()
+	if d.f.dialed == nil {
+		d.f.dialed = map[string][]transport.Link{}
+	}
+	d.f.dialed[d.from+">"+d.to] = append(d.f.dialed[d.from+">"+d.to], l)
+	d.f.mu.Unlock()
 	return &silenceableLink{
 		Link:  l,
 		out:   func() bool { return d.f.isSilenced(d.from + ">" + d.to) },
@@ -481,6 +505,19 @@ func (l *silenceableLink) WritePacket(p []byte) error {
 		return transport.CheckPacketSize(p)
 	}
 	return l.Link.WritePacket(p)
+}
+
+// cut closes the dialer's end of every link from dialed to to, as a
+// local error would, with no word to the far end: on a datagram transport
+// the far end's stays open until its liveness rules close it.
+func (f *fabric) cut(from, to string) {
+	f.mu.Lock()
+	links := f.dialed[from+">"+to]
+	delete(f.dialed, from+">"+to)
+	f.mu.Unlock()
+	for _, l := range links {
+		_ = l.Close()
+	}
 }
 
 // limitPath makes the links from dials to refuse packets longer than max,

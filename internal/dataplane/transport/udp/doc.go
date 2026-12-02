@@ -53,7 +53,10 @@
 // it, and a table change re-pads a live link's next reply. udp refuses
 // batching, timing jitter and cover traffic (transport.ErrUnsupportedShaping)
 // rather than ignore them. Overhead is 74 bytes, plus the largest random
-// padding; transport.MaxPacket gives the MTU budget under buckets. A table
+// padding; transport.MaxPacket gives the MTU budget under buckets. A link
+// assumes a network MTU of DefaultLinkMTU unless the map or the node says
+// otherwise: udp neither fragments nor learns the path's MTU, and a
+// datagram too long for the path is lost on the way. A table
 // change to shaping udp refuses closes the live link with
 // transport.ErrSettingsRefused.
 //

@@ -5,6 +5,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
@@ -93,13 +94,19 @@ func dataPlaneProto(dp *dataplane.Status, listeners int, iface string) *localapi
 	for _, n := range dp.Neighbors {
 		np := &localapiv1.Neighbor{
 			NodeId: idString(netmap.NodeID(n.Node)), Up: n.Up, UpFor: duration(n.UpFor), UpSince: timestamp(n.UpSince), Rtt: duration(n.RTT), Dialed: n.Dialed,
+			RedialsTried: n.Redials.Tried, RedialsMoved: n.Redials.Moved, RedialsKept: n.Redials.Kept,
 		}
 		for _, l := range n.Links {
-			np.Links = append(np.Links, &localapiv1.Link{
+			lp := &localapiv1.Link{
 				Transport: agent.Sanitize(l.Transport), Dialed: l.Dialed, Endpoint: int32(l.Endpoint), Active: l.Active, Up: l.Up,
 				UpFor: duration(l.UpFor), Rtt: duration(l.RTT), PacketsIn: l.PacketsIn, PacketsOut: l.PacketsOut,
 				BytesIn: l.BytesIn, BytesOut: l.BytesOut, QueueFull: l.QueueFull,
-			})
+				WgControlQueueFull: l.WGControlQueueFull, QueueExpired: l.QueueExpired, UnsentBound: uint64(max(l.UnsentBound, 0)),
+			}
+			if l.ResentMeasured {
+				lp.ResentShare = wrapperspb.Double(l.ResentShare)
+			}
+			np.Links = append(np.Links, lp)
 		}
 		out.Neighbors = append(out.Neighbors, np)
 	}
@@ -127,6 +134,9 @@ const (
 	// routeTableCounter is the route table's, sent only in route-table
 	// mode (enforced, or failing to be); WriteStatus shows them apart.
 	routeTableCounter
+	// refusedCounter counts what the OS refused, nothing dropped:
+	// WriteStatus lists the nonzero ones apart.
+	refusedCounter
 )
 
 // dataPlaneCounters are the data plane's counters as the local API names
@@ -159,6 +169,8 @@ var dataPlaneCounters = []struct {
 	{"path.no_path", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.NoPath }},
 	{"path.unknown_peer", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.UnknownPeer }},
 	{"path.queue_full", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.QueueFull }},
+	{"path.wg_control_queue_full", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.WGControlQueueFull }},
+	{"path.queue_expired", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.QueueExpired }},
 	{"path.malformed", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.Malformed }},
 	{"path.other_space", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.OtherSpace }},
 	{"path.too_large", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.TooLarge }},
@@ -166,6 +178,7 @@ var dataPlaneCounters = []struct {
 	{"path.read_failed", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.ReadFailed }},
 	{"path.control_sent", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Path.ControlSent }},
 	{"path.control_received", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Path.ControlReceived }},
+	{"path.unsent_bound_refused", refusedCounter, func(dp *dataplane.Status) uint64 { return dp.Path.UnsentBoundRefused }},
 	{"interface.reapplies", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.InterfaceReapplies }},
 	{"route_table.routes", routeTableCounter, func(dp *dataplane.Status) uint64 { return uint64(dp.RouteTable.Routes) }},
 	{"route_table.reapplies", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.Reapplies }},

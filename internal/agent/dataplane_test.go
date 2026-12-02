@@ -96,7 +96,7 @@ func (n *runningNode) dataPlane(reg *transport.Registry, keys NodeKeys, m *netma
 	h := testHost()
 	h.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) { return n.ifc, nil }
 	h.NewTUN = n.virtualTUN(nil)
-	h.Transports = func(bool) (*transport.Registry, error) { return reg, nil }
+	h.Transports = func(TransportOptions) (*transport.Registry, error) { return reg, nil }
 	n.conn = newConnection(true, false)
 	dp := DataPlane{
 		Keys: keys, Map: m, Maps: n.maps, Registry: reg, Inbound: DirectInbound(reg),

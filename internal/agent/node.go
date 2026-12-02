@@ -20,6 +20,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -574,7 +575,11 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	}
 	// Overlay-only routes leave the links to the OS's routing, another
 	// VPN's included: nothing would route them into the TUN.
-	reg, err := n.plat.Transports(n.cfg.RouteScope != routetable.RouteScopeOverlay)
+	notsent, auto := n.cfg.NotSentLowat.Bound()
+	reg, err := n.plat.Transports(TransportOptions{
+		MarkSockets: n.cfg.RouteScope != routetable.RouteScopeOverlay, ConnectTimeout: n.cfg.ConnectTimeout,
+		NotSentLowat: notsent, NotSentAuto: auto, Log: n.logs.Logger,
+	})
 	if err != nil {
 		unlock()
 		return nil, err
@@ -632,6 +637,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		Inbound:      DirectInbound(reg),
 		Interface:    n.cfg.Interface,
 		LinkMTU:      n.cfg.LinkMTU,
+		LossRedial:   n.cfg.LossRedial(),
 		Log:          log,
 		Blobs:        blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.StateDir, log: log}, Log: log}, n.plat.BlobNet),
 		DNS:          n.cfg.DNS,
@@ -892,7 +898,7 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	defer n.report.set(func(p *report) { p.workers, p.dnsUpstreamsRefused = nil, 0 })
 	s := &serverSpaces{
 		sup: sup, reg: reg, trust: n.state.Trust,
-		iface: n.cfg.Interface, linkMTU: n.cfg.LinkMTU,
+		iface: n.cfg.Interface, linkMTU: n.cfg.LinkMTU, lossRedial: n.cfg.LossRedial(), connectTimeout: n.cfg.ConnectTimeout, notSentLowat: n.cfg.NotSentLowat,
 		dns: n.cfg.DNS, dnsUpstreams: n.dnsUpstreams, egressAllowed: allowed,
 		retryAfter: RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
 		stateDir: n.cfg.StateDir, log: n.logs.Logger,
@@ -927,12 +933,17 @@ type spaceServer interface {
 // serverSpaces keeps the supervisor serving the node's current map; the
 // map it follows is its follow.
 type serverSpaces struct {
-	sup        spaceServer
-	reg        *transport.Registry
-	trust      netmap.Trust
-	iface      string
-	linkMTU    int
-	retryAfter time.Duration
+	sup     spaceServer
+	reg     *transport.Registry
+	trust   netmap.Trust
+	iface   string
+	linkMTU int
+	// lossRedial, connectTimeout and notSentLowat are the links'
+	// (WorkerConfig).
+	lossRedial     path.LossRedial
+	connectTimeout time.Duration
+	notSentLowat   NotSentLowat
+	retryAfter     time.Duration
 	// after is the retry's timer (nil: time.After); tests move a fake
 	// clock with it.
 	after func(time.Duration) <-chan time.Time
@@ -987,14 +998,15 @@ func (s *serverSpaces) apply() error {
 	// The worker config's upstream order comes from this snapshot, taken
 	// before SetSpaces finds the uplink again.
 	e := s.sup.Egress()
+	notsent, auto := s.notSentLowat.Bound()
 	config, err := WorkerConfig{
 		Keys: s.follow.keys, Trust: s.trust, Map: s.follow.cur.Bytes(), Interface: s.iface, LinkMTU: s.linkMTU,
-		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e),
+		LossRedial: s.lossRedial, ConnectTimeout: s.connectTimeout, NotSentLowat: notsent, NotSentAuto: auto, DNS: s.dns, DNSUpstreams: s.workerUpstreams(e),
 	}.Encode()
 	if err != nil {
 		return err
 	}
-	inbound := dataplane.AcceptedInbound(s.follow.section, s.reg, transport.SpaceID(id), s.linkMTU)
+	inbound, _ := dataplane.AcceptedInbound(s.follow.section, s.reg, transport.SpaceID(id), s.linkMTU)
 	// The seeds are read when the supervisor sends them (a worker's start,
 	// a new map), never held here.
 	var seeds func() [][]byte

@@ -51,6 +51,16 @@ type Transport interface {
 	Overhead(s Shaping) int
 }
 
+// LinkMTUDefaulter is a transport whose packets the network under a link
+// must carry whole: a datagram transport, which neither splits a packet
+// nor learns the path's MTU. DefaultLinkMTU is the MTU of that network,
+// IP header included, a link assumes when neither the map nor the node
+// says. A transport that doesn't implement it (a stream transport, whose
+// packets TCP segments to fit) is budgeted on a 1500-byte network.
+type LinkMTUDefaulter interface {
+	DefaultLinkMTU() int
+}
+
 // Registry is the set of transports a node can use, built explicitly in the
 // composition root.
 type Registry struct {
