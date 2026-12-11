@@ -1,6 +1,7 @@
 # thinkpol-vpn — Configuration revision
 
 r6, 2026-12-11, approved by the owner.
+Amended 2026-12-11 by link-health r4 and r5: transport options and link settings.
 
 **Approved, not yet built** (tickets TP-310 to TP-319). It replaces [configuration](configuration.md)'s model as those land. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
@@ -35,9 +36,13 @@ A device's `config.json`:
     "fail_closed_after_crash": true,
     "defaults": { "kill_switch": true, "split_tunnel": "domestic-direct" }
   },
+  "links": { "failover": "dial", "return_after": "2s" },
   "transports": {
-    "reality": { "connect_timeout": "2s" },
-    "udp": {}
+    "reality": {
+      "redial": { "min_wait": "2m", "max_attempts_h": 4 },
+      "options": { "connect_timeout": "2s" }
+    },
+    "udp": { "redial": "off" }
   }
 }
 ```
@@ -65,11 +70,12 @@ A device's `config.json`:
 | a map may use any transport, and a server any role it asks | the map ∩ `config.json`, at start and while running (D1) |
 | `mode: device` + `routes: all` / `overlay` | `mode: tunnel` / `network` |
 | `isolation: namespaces` (default) / `container` | `server.isolation: supervisor` / `container` (default) |
-| `interface`, `link_mtu` | `interface_name`, `transports.udp.max_send_mtu` |
+| `interface`, `link_mtu` | `interface_name`, `transports.udp.options.max_send_mtu` |
 | `dns`, `dns_upstream` (two meanings) | `dns.enabled`, `dns.upstream` (a device's); `server.egress.dns_upstream` (an exit's) |
 | `egress_allowed` | `server.egress.private_prefixes` |
 | `kill_switch`, `allow_lan` (node defaults under the member's names) | `device.defaults.<preference>`, for any preference |
-| `connect_timeout`, `notsent_lowat` | `transports.reality.connect_timeout`, `.unsent_limit_bytes` |
+| `connect_timeout`, `notsent_lowat` | `transports.reality.options.connect_timeout`, `.unsent_limit_bytes` |
+| `redial_on_loss`, `redial_min_wait`, `redial_max_per_hour`, `redial_loss_threshold` | `transports.<name>.redial` (`"off"` or `{ min_wait, max_attempts_h }`), `transports.reality.options.loss_threshold_percent` ([link-health](link-health.md#configuration)) |
 | `map_poll` | dropped: a built-in 5 s; SIGHUP re-reads the map |
 | `rule_preset`: `space`, `everything`, `all-but-domestic` | `split_tunnel`: `space`, `off`, `domestic-direct` |
 | key files: `map-key` and the like, bare hex | new field names, typed values; the old ones not read |
@@ -83,7 +89,8 @@ No old name is read anywhere: not in `config.json`, the key files, the map or th
 2. `config.json`.
 3. The built-in default.
 
-- **Every key has a flag**, named after its path in kebab-case: `-dns.upstream`, `-transports.reality.connect-timeout`. The two allowlists take a list: `-transports reality,udp`, `-server.roles relay,egress`. Lists are comma-separated in a flag.
+- **Every key has a flag**, named after its path in kebab-case: `-dns.upstream`, `-transports.reality.redial.min-wait`. The two allowlists take a list: `-transports reality,udp`, `-server.roles relay,egress`. Lists are comma-separated in a flag.
+- **A transport's `options` are its plugin's,** not core's: core checks the file down to each `options` object and passes it, unread, to the transport, which validates it (a refusal exits 78 naming the key). Their flag is one per transport, `-transports.<name>.options`, taking a JSON object whose keys override the file's, key by key: `-transports.reality.options '{"connect_timeout":"3s"}'`.
 - **Only the list flags grant.** A flag that sets a sub-key of a transport or role that neither the file nor `-transports` / `-server.roles` lists exits 78.
 - **Run and location settings are flags only**, never in the file: `-config` (was part of `-state`), `-data` (holds `space/`, `preferences.pb` and `crash-trace`; was `-state`), `-cache`, `-map` (default `<data>/space/map.bin`), `-api-socket`, `-api-group`, `-service`, `-connect`. Client commands take `-socket`; `THINKPOL_API_SOCKET` is dropped, for `up` and the clients both.
 - **A setting variable is refused.** `up` exits 78 on any `THINKPOL_*` variable but `THINKPOL_LAB*`, naming the flag or key to use. A typo or a leftover never reads as a default. `THINKPOL_CONNECT_ON_BOOT` keeps its own message. The test switches (`THINKPOL_TEST_*`, `THINKPOL_TP305_MEASURE`) become `THINKPOL_LAB_*`.
@@ -113,17 +120,23 @@ JSON, strict as `node.json` is today: an unknown key, a key twice, a null, a wro
 | `server.egress` | object | `{}` | absent: forbidden | as above, with the two keys below |
 | `server.egress.private_prefixes` | list of prefixes | `["192.0.2.0/24"]` | none | private ranges the exit may still reach (was `egress_allowed`); no zone, no 4-in-6 |
 | `server.egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit's resolvers (was the server meaning of `dns_upstream`) |
+| `links.failover` | enum | `"warm"` | `"dial"` | `dial`, `probe`, `warm`: what a dialed neighbour keeps beside its carrier ([link-health](link-health.md#failover-modes)); on a device it caps the member's `failover` |
+| `links.return_after` | duration or `"off"` | `"5m"` | `"2s"` | how long a link stays on a fallback before the first try back; `"0s"` to `"24h"`; `"off"`: never |
 | `transports.reality` | object | `{}` | absent: forbidden | listing it allows `reality` |
-| `transports.reality.connect_timeout` | duration | `"2s"` | `"2s"` | 500 ms to under 6 s (the dial's own timeout) |
-| `transports.reality.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304; was `notsent_lowat`, values unchanged |
 | `transports.udp` | object | `{}` | absent: forbidden | listing it allows `udp` |
-| `transports.udp.max_send_mtu` | int | `1420` | 0: the map's, else 1460 | 0, or 756–65535, IPv6 terms (an IPv4 path MTU plus 20). Caps the outer datagrams of `udp` links only, and only what this node sends (RR70) |
+| `transports.<name>.redial` | `"off"` or object | `{ "min_wait": "2m", "max_attempts_h": 4 }` | `reality`: that; `udp`: `"off"` | core's, the same for every transport: `min_wait` 10 s to 1 h, `max_attempts_h` 1 to 60 |
+| `transports.<name>.skip_when_degraded` | bool | `true` | `false` | core's: a degraded link may move to another endpoint |
+| `transports.<name>.options` | object | `{}` | `{}` | the plugin's own keys, validated by the plugin |
+| `transports.reality.options.connect_timeout` | duration | `"2s"` | `"2s"` | 500 ms to under 6 s (the dial's own timeout) |
+| `transports.reality.options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304; was `notsent_lowat`, values unchanged |
+| `transports.reality.options.loss_threshold_percent` | number | `4` | `4` | 0.5 to 50; was `redial_loss_threshold` |
+| `transports.udp.options.max_send_mtu` | int | `1420` | 0: the map's, else 1460 | 0, or 756–65535, IPv6 terms (an IPv4 path MTU plus 20). Caps the outer datagrams of `udp` links only, and only what this node sends (RR70) |
 
 **Refused at start (exit 78):** no `transports` listed; a server with no role listed; `device.defaults.kill_switch: true` in `network` mode (as `routes: overlay` with `kill_switch` today).
 
 **`network` mode** keeps today's overlay rules ([routing](routing.md)): the rules and `split_tunnel` route nothing; there is no kill switch or IPv6 guard; a stored `kill_switch` on reads on but isn't enforced (`kill_switch_not_enforced`, degraded), not a start failure; `allow_lan` there is open on TP-309.
 
-**Parked: link health.** `redial_on_loss`, `redial_loss_threshold`, `redial_min_wait` and `redial_max_per_hour` keep today's behaviour, bounds and names, as top-level keys of `config.json` and flags, unchanged until the link-health review decides. `return_to_preferred`, `swap_on_degraded` and standby don't exist yet and get no key here.
+**Link health.** The `links` keys and each transport's `redial`, `skip_when_degraded` and `options` are [link-health](link-health.md#configuration)'s; that note says what they do. TP-310 parses and bounds-checks all of them with their defaults, so this sample starts; until link-health's H3b only `transports.reality.redial` acts (as today's loss rule), and `links` and `skip_when_degraded` act with the link-health tickets that use them.
 
 A server:
 
@@ -186,7 +199,7 @@ A server caches nothing on disk: a seized server then exposes no admin-made list
 
 ## preferences.pb
 
-Binary protobuf with field presence. Written only by the service, when a member of the API group changes a choice through the local API. An unset field falls back to `config.json`'s `device.defaults`, then to the built-in default. `thinkpol diag` prints it decoded. No version field: the writer edits the decoded proto message, never a struct round-trip, so fields a binary doesn't know survive its rewrite. An unknown `split_tunnel` value is handled as `off` (everything into the tunnel). A file that doesn't decode exits 78, as `device.json` does today.
+Binary protobuf with field presence. Written only by the service, when a member of the API group changes a choice through the local API. An unset field falls back to `config.json`'s `device.defaults`, then to the built-in default. `thinkpol diag` prints it decoded. No version field: the writer edits the decoded proto message, never a struct round-trip, so fields a binary doesn't know survive its rewrite. An unknown `split_tunnel` value is handled as `off` (everything into the tunnel), and an unknown `failover` value as `dial`. A file that doesn't decode exits 78, as `device.json` does today.
 
 | Field | Type | Set by | Built-in default | Notes |
 |---|---|---|---|---|
@@ -195,7 +208,7 @@ Binary protobuf with field presence. Written only by the service, when a member 
 | `routing_rules` | list of `match -> action` | no command yet | none | was `rules`; at most `rules.MaxLocalRules`, ahead of the base |
 | `kill_switch` | bool | `thinkpol kill-switch on\|off` | false (PRD D4) | turning it on is refused in `network` mode; a stored on isn't enforced there |
 | `allow_lan` | bool | `thinkpol allow-lan on\|off` | false | its routing change is TP-309 |
-| `transport_standby` | enum | none yet | `off` | parked with link health |
+| `failover` | enum | none yet | `links.failover` | `dial`, `probe`, `warm`; was `transport_standby`; an unknown value reads as `dial`. The effective mode is this one when it is `dial` or equals `links.failover`, else `dial` ([link-health](link-health.md#failover-modes)) |
 
 "Domestic" stays the space's GeoIP list from the map, unchanged. A member travelling abroad still gets the home country's list: a known limitation, which chains address later.
 
@@ -238,7 +251,7 @@ A clean break: there are no deployments and no clients yet. Nothing reads `node.
 
 **Rollback between two binaries after the revision:** `config.json` is read strictly, so rolling back to a binary that doesn't know a key the newer one added needs that key removed. `preferences.pb` needs nothing.
 
-**The lab and the tests** set `THINKPOL_MODE`, `THINKPOL_LINK_MTU`, `THINKPOL_MAP_POLL` and others today (lab/settings_test.go, cmd/thinkpol/up_test.go, internal/agent/node_test.go, and the device-test kit). They move to flags or a written `config.json` in their own ticket (C10); a faster map poll for the lab becomes `THINKPOL_LAB_MAP_POLL`.
+**The lab and the tests** set `THINKPOL_MODE`, `THINKPOL_LINK_MTU`, `THINKPOL_MAP_POLL` and others today (lab/settings_test.go, cmd/thinkpol/up_test.go, internal/agent/node_test.go, and the device-test kit). They move to flags or a written `config.json` in their own ticket (C10), which also adds the refusal of `THINKPOL_*` variables, so the lab never runs on a binary that refuses what it still sets; until then C1 adds the file and the variables keep working, and C2's lab and tests pass `-no-config` or write a `config.json`. A faster map poll for the lab becomes `THINKPOL_LAB_MAP_POLL`.
 
 ## Tickets
 
@@ -246,7 +259,7 @@ Sized as filed; past estimates ran about twice optimistic, so plan with that buf
 
 | # | Ticket | Size | Depends on | What |
 |---|---|---|---|---|
-| C1 | config.json | M | — | the struct and its flags from one set of tags; sections, strict reading, mode `tunnel`/`network`/`server` (required), isolation rename and `container` default, the parked keys flat; sub-key flags of unlisted entries refused; `THINKPOL_*` refused |
+| C1 | config.json | L | — | the struct and its flags from one set of tags; sections, strict reading, mode `tunnel`/`network`/`server` (required), isolation rename and `container` default, `links` and each transport's `redial`, `skip_when_degraded` and `options` parsed (`options` passed to the transport's `Configure`); sub-key flags of unlisted entries refused; `THINKPOL_*` variables still read |
 | C2 | No config is an error | S | C1 | exit 78 without a file; `config init` (`-roles`, `-transports`, `-isolation`), `config check`, `-no-config`; `service install` passes the same flags |
 | C3 | Map ∩ config | L | C1, C7 | D1's table at start and while running, on devices and in server workers (`WorkerConfig`); folds in TP-183 as changed above, its macOS server refusal included; lab test of a server whose map asks for more |
 | C4 | Four places | M | C1 | `-config`, `-data`, `-cache`; the checks and modes for each; the cache for devices only; seeds in `space/seeds/`; `crash-trace` in `<data>/`; the mode read from `config.json`; `rules.local` no longer read |
@@ -255,7 +268,7 @@ Sized as filed; past estimates ran about twice optimistic, so plan with that buf
 | C7 | Map sections | M | — | the new fields in one change, `kind` gone, old numbers `reserved`, `min_reader` 2; `relay` in the spec and the reader; builder and reader |
 | C8 | Need-to-know exits | M | — | the builder's chains per device; spec `nodes[].chains`; paths and peers to other exits dropped; no plan failure for a chain not received |
 | C9 | Docs | S | C1–C8, C10 | configuration.md rewritten for r6; the CLI reference |
-| C10 | Lab and tests off `THINKPOL_*` | M | C1, C2 | the lab, the tests and the device-test kit on flags and written files; test switches renamed `THINKPOL_LAB_*` |
+| C10 | Lab and tests off `THINKPOL_*` | M | C1, C2 | the lab, the tests and the device-test kit on flags and written files; test switches renamed `THINKPOL_LAB_*`; `THINKPOL_*` no longer read, and `up` refuses them |
 
 Filed as C1 TP-310, C2 TP-311, C3 TP-312, C4 TP-313, C5 TP-314, C6 TP-315, C7 TP-316, C8 TP-317, C9 TP-318, C10 TP-319.
 
@@ -278,4 +291,4 @@ C6, C7 and C8 can land on their own; C3 needs C7 first. C1 to C5 and C10 are one
 - **preferences.pb:** edited as a proto message; an unknown `split_tunnel` is `off`; a corrupt file exits 78.
 - **Tickets:** C3 is L after C1 and C7; the lab move is C10 (M) after C1 and C2; the docs ticket comes last.
 
-**Parked:** the link-health knobs (the four `redial_*` keys as they are; no key yet for `return_to_preferred`, `swap_on_degraded`, standby) until the link-health review.
+**Link health:** its keys are [link-health](link-health.md#configuration)'s (amended by its r4 and r5).

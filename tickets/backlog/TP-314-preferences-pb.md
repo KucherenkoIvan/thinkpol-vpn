@@ -16,17 +16,18 @@ branch: ""
 Members' last choices live in a binary protobuf with field presence, written only by the service, falling back to `config.json`'s `device.defaults` and then the built-in default.
 
 ## Scope
-1. The proto and its fields as in the note's table (docs/design/config-revision.md#preferencespb); an unset field falls back to `device.defaults`, then to the built-in default.
+1. The proto and its fields as in the note's table (docs/design/config-revision.md#preferencespb); an unset field falls back to `device.defaults`, then to the built-in default. `failover` (was `transport_standby`) is stored and validated (`dial`, `probe`, `warm`; unset falls back to `links.failover`; an unknown value reads as `dial`) and has no effect until link-health's failover ticket (H5).
 2. Edits on the decoded proto message, never a struct round-trip, so fields an older binary doesn't know survive its rewrite. An unknown `split_tunnel` value is handled as `off`. A file that doesn't decode exits 78.
 3. `thinkpol split-tunnel space|off|domestic-direct` and its API replace `thinkpol rules preset`; `split_tunnel` is ignored in `network` mode.
 4. `thinkpol diag` prints the file decoded.
 
 ## Out of scope
 - `allow_lan`'s routing change: TP-309.
-- `transport_standby`: parked with link health.
+- What `failover` does, and its ceiling against `links.failover`: link-health's H5 (docs/design/link-health.md#failover-modes).
 
 ## Acceptance
-- [ ] each field's fallback order (file, `device.defaults`, built-in) is tested
+- [ ] each field's fallback order (file, `device.defaults`, built-in; `failover`'s built-in is `links.failover`) is tested
+- [ ] `failover` round-trips through the file and an unknown value reads as `dial` (as an unknown `split_tunnel` reads as `off`); setting it changes nothing a test can see; tested
 - [ ] a field written by a newer binary survives a rewrite by this one; tested with an unknown field in the encoded bytes
 - [ ] an unknown `split_tunnel` value routes as `off`; a corrupt file exits 78; tested
 - [ ] `split-tunnel` through the CLI and the API changes the stored choice; `rules preset` is gone
@@ -39,3 +40,5 @@ Members' last choices live in a binary protobuf with field presence, written onl
 
 ## Log
 - 2026-12-11 created in backlog (configuration revision r6, approved by the owner 2026-12-11)
+- 2026-12-11 amended to link-health r4's configuration shape
+- 2026-12-11 amended to link-health r5: `failover` stored and validated here, no effect until H5

@@ -13,19 +13,21 @@ branch: ""
 ---
 
 ## Goal
-The lab, the tests and the device-test kit set node settings through flags or a written `config.json`, since `up` refuses `THINKPOL_*` settings. Test switches are renamed `THINKPOL_LAB_*`.
+The lab, the tests and the device-test kit set node settings through flags or a written `config.json`, and in the same change the node stops reading `THINKPOL_*` settings and `up` refuses them, so the lab never runs against a refusal of what it still sets. Test switches are renamed `THINKPOL_LAB_*`.
 
 ## Scope
 1. lab/settings_test.go, cmd/thinkpol/up_test.go, internal/agent/node_test.go and the device-test kit move off `THINKPOL_MODE`, `THINKPOL_LINK_MTU`, `THINKPOL_MAP_POLL` and the rest (docs/design/config-revision.md#no-migration).
 2. A faster map poll for the lab becomes `THINKPOL_LAB_MAP_POLL`.
 3. `THINKPOL_TEST_*` and `THINKPOL_TP305_MEASURE` become `THINKPOL_LAB_*`.
+4. **The refusal** (moved from TP-310): the node reads no `THINKPOL_*` setting variable; `up` exits 78 on any `THINKPOL_*` variable but `THINKPOL_LAB*`, naming the flag or key to use; `THINKPOL_CONNECT_ON_BOOT` keeps its own message. `THINKPOL_API_SOCKET` is dropped for `up` and the clients (docs/design/config-revision.md#sources-and-precedence).
 
 ## Out of scope
-- The refusal itself: TP-310.
+- `config.json` and its flags: TP-310; `-no-config` and the missing-file error: TP-311.
 
 ## Acceptance
 - [ ] a grep finds no `THINKPOL_*` setting variable outside `THINKPOL_LAB*` in the lab, the tests and the kit
 - [ ] the lab's map poll still runs fast through `THINKPOL_LAB_MAP_POLL`
+- [ ] a `THINKPOL_*` variable other than `THINKPOL_LAB*` exits 78 naming its replacement; `THINKPOL_LAB_X` is not refused; tested
 - [ ] `go test ./...`, `make lint` and `GOOS=linux go vet ./...` pass on the Mac; `make test` and `make lab-test` pass on the remote Linux machine (or on the Mac while the remote can't run the full lab)
 
 ## Notes
@@ -34,3 +36,4 @@ The lab, the tests and the device-test kit set node settings through flags or a 
 
 ## Log
 - 2026-12-11 created in backlog (configuration revision r6, approved by the owner 2026-12-11)
+- 2026-12-12 the `THINKPOL_*` refusal moved here from TP-310 (owner approved), in the same change as the lab move
