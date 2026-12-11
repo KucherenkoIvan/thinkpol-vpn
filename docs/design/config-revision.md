@@ -1,6 +1,6 @@
 # thinkpol-vpn — Configuration revision (proposal)
 
-r6, 2026-12-11, two reviews and the owner's decisions D1–D3 applied; awaiting the owner's approval.
+r6, 2026-12-11, approved by the owner.
 
 **Proposal.** Nothing here is built. It replaces [configuration](configuration.md)'s model once approved. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
@@ -230,7 +230,7 @@ The rest of the map (peers, keys, revocations, chains) is taken as usual. This r
 
 macOS's `/Library/Caches` is world-writable (sticky), so it fails the trusted-directory check; `/private/var/db` is root's alone. Windows ACLs (SYSTEM and Administrators only) come with M5.
 
-**The checks hold for each location.** What state.go and trusteddir enforce today for the one state directory applies to each place: every directory and file owned by root (or the node's user), writable by no one else, never a symlink, its parents checked the same way. Every file the agent writes is 0600 and every directory it makes 0700. The checks also refuse a group- or world-readable `config.json`, `node.key`, `preferences.pb`, `crash-trace`, `space/` and its files, the cache and its blobs. The crash trace keeps today's chmod, since the service manager creates it. A failed check exits 78 naming the path.
+**The checks hold for each location.** What state.go and trusteddir enforce today for the one state directory applies to each place: every directory and file owned by root (or the node's user), writable by no one else, never a symlink, its parents checked the same way. Every file the agent writes is 0600 and every directory it makes 0700. The checks also refuse a group- or world-readable `config.json`, `node.key`, `preferences.pb`, `space/` and its files, the cache and its blobs. The crash trace is different: the service manager creates it, so its first mode isn't the agent's. The agent chmods it to 0600 at start, as today, and refuses it only if that chmod fails. A failed check exits 78 naming the path.
 
 ## No migration
 
