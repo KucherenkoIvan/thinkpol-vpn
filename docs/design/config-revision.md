@@ -199,7 +199,7 @@ A server caches nothing on disk: a seized server then exposes no admin-made list
 
 ## preferences.pb
 
-Binary protobuf with field presence. Written only by the service, when a member of the API group changes a choice through the local API. An unset field falls back to `config.json`'s `device.defaults`, then to the built-in default. `thinkpol diag` prints it decoded. No version field: the writer edits the decoded proto message, never a struct round-trip, so fields a binary doesn't know survive its rewrite. An unknown `split_tunnel` value is handled as `off` (everything into the tunnel). A file that doesn't decode exits 78, as `device.json` does today.
+Binary protobuf with field presence. Written only by the service, when a member of the API group changes a choice through the local API. An unset field falls back to `config.json`'s `device.defaults`, then to the built-in default. `thinkpol diag` prints it decoded. No version field: the writer edits the decoded proto message, never a struct round-trip, so fields a binary doesn't know survive its rewrite. An unknown `split_tunnel` value is handled as `off` (everything into the tunnel), and an unknown `failover` value as `dial`. A file that doesn't decode exits 78, as `device.json` does today.
 
 | Field | Type | Set by | Built-in default | Notes |
 |---|---|---|---|---|
@@ -208,7 +208,7 @@ Binary protobuf with field presence. Written only by the service, when a member 
 | `routing_rules` | list of `match -> action` | no command yet | none | was `rules`; at most `rules.MaxLocalRules`, ahead of the base |
 | `kill_switch` | bool | `thinkpol kill-switch on\|off` | false (PRD D4) | turning it on is refused in `network` mode; a stored on isn't enforced there |
 | `allow_lan` | bool | `thinkpol allow-lan on\|off` | false | its routing change is TP-309 |
-| `failover` | enum | none yet | `links.failover` | `dial`, `probe`, `warm`; was `transport_standby`. The effective mode is this one when it is `dial` or equals `links.failover`, else `dial` ([link-health](link-health.md#failover-modes)) |
+| `failover` | enum | none yet | `links.failover` | `dial`, `probe`, `warm`; was `transport_standby`; an unknown value reads as `dial`. The effective mode is this one when it is `dial` or equals `links.failover`, else `dial` ([link-health](link-health.md#failover-modes)) |
 
 "Domestic" stays the space's GeoIP list from the map, unchanged. A member travelling abroad still gets the home country's list: a known limitation, which chains address later.
 
@@ -251,7 +251,7 @@ A clean break: there are no deployments and no clients yet. Nothing reads `node.
 
 **Rollback between two binaries after the revision:** `config.json` is read strictly, so rolling back to a binary that doesn't know a key the newer one added needs that key removed. `preferences.pb` needs nothing.
 
-**The lab and the tests** set `THINKPOL_MODE`, `THINKPOL_LINK_MTU`, `THINKPOL_MAP_POLL` and others today (lab/settings_test.go, cmd/thinkpol/up_test.go, internal/agent/node_test.go, and the device-test kit). They move to flags or a written `config.json` in their own ticket (C10); a faster map poll for the lab becomes `THINKPOL_LAB_MAP_POLL`.
+**The lab and the tests** set `THINKPOL_MODE`, `THINKPOL_LINK_MTU`, `THINKPOL_MAP_POLL` and others today (lab/settings_test.go, cmd/thinkpol/up_test.go, internal/agent/node_test.go, and the device-test kit). They move to flags or a written `config.json` in their own ticket (C10), which also adds the refusal of `THINKPOL_*` variables, so the lab never runs on a binary that refuses what it still sets; until then C1 adds the file and the variables keep working, and C2's lab and tests pass `-no-config` or write a `config.json`. A faster map poll for the lab becomes `THINKPOL_LAB_MAP_POLL`.
 
 ## Tickets
 
@@ -259,7 +259,7 @@ Sized as filed; past estimates ran about twice optimistic, so plan with that buf
 
 | # | Ticket | Size | Depends on | What |
 |---|---|---|---|---|
-| C1 | config.json | L | — | the struct and its flags from one set of tags; sections, strict reading, mode `tunnel`/`network`/`server` (required), isolation rename and `container` default, `links` and each transport's `redial`, `skip_when_degraded` and `options` parsed (`options` passed to the transport's `Configure`); sub-key flags of unlisted entries refused; `THINKPOL_*` refused |
+| C1 | config.json | L | — | the struct and its flags from one set of tags; sections, strict reading, mode `tunnel`/`network`/`server` (required), isolation rename and `container` default, `links` and each transport's `redial`, `skip_when_degraded` and `options` parsed (`options` passed to the transport's `Configure`); sub-key flags of unlisted entries refused; `THINKPOL_*` variables still read |
 | C2 | No config is an error | S | C1 | exit 78 without a file; `config init` (`-roles`, `-transports`, `-isolation`), `config check`, `-no-config`; `service install` passes the same flags |
 | C3 | Map ∩ config | L | C1, C7 | D1's table at start and while running, on devices and in server workers (`WorkerConfig`); folds in TP-183 as changed above, its macOS server refusal included; lab test of a server whose map asks for more |
 | C4 | Four places | M | C1 | `-config`, `-data`, `-cache`; the checks and modes for each; the cache for devices only; seeds in `space/seeds/`; `crash-trace` in `<data>/`; the mode read from `config.json`; `rules.local` no longer read |
@@ -268,7 +268,7 @@ Sized as filed; past estimates ran about twice optimistic, so plan with that buf
 | C7 | Map sections | M | — | the new fields in one change, `kind` gone, old numbers `reserved`, `min_reader` 2; `relay` in the spec and the reader; builder and reader |
 | C8 | Need-to-know exits | M | — | the builder's chains per device; spec `nodes[].chains`; paths and peers to other exits dropped; no plan failure for a chain not received |
 | C9 | Docs | S | C1–C8, C10 | configuration.md rewritten for r6; the CLI reference |
-| C10 | Lab and tests off `THINKPOL_*` | M | C1, C2 | the lab, the tests and the device-test kit on flags and written files; test switches renamed `THINKPOL_LAB_*` |
+| C10 | Lab and tests off `THINKPOL_*` | M | C1, C2 | the lab, the tests and the device-test kit on flags and written files; test switches renamed `THINKPOL_LAB_*`; `THINKPOL_*` no longer read, and `up` refuses them |
 
 Filed as C1 TP-310, C2 TP-311, C3 TP-312, C4 TP-313, C5 TP-314, C6 TP-315, C7 TP-316, C8 TP-317, C9 TP-318, C10 TP-319.
 

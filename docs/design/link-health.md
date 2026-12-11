@@ -1,6 +1,6 @@
 # thinkpol-vpn — Link health
 
-r5, 2026-12-11, two reviews and the owner's decisions applied; awaiting the owner's approval.
+r6, 2026-12-12, the owner's last answers and the delta check applied; awaiting the owner's approval.
 
 How a node judges its links and what it does about them. Nothing here is built. It reworks what [path-liveness](path-liveness.md) (TP-080), TP-300 (return to the preferred endpoint) and TP-303 (loss-driven redial) built, and keeps their numbers unless a change is named. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
@@ -32,7 +32,7 @@ How a node judges its links and what it does about them. Nothing here is built. 
 
 **Behaviour changes, each named in its ticket:**
 - H3a: a carrier that dies moves to the next endpoint instead of redialing its own first, one extra dial per death (RR76); failed returns cool only the endpoint that failed, not every return; a redial no longer stops a return under way; cooldowns and the carrier survive a map edit that keeps their endpoint; every wait is spread ±25 %.
-- H3b: the trial judge goes. A redial keeps the old link only for the 30 s keep and never hands back for loss. A slow lossy link that never reads `degraded` (under about 70 kbit/s of data, too little for two windows in 2 min) counts each redial a success, so it redials up to `max_attempts_h` (4) an hour, against about 1 an hour today (`redial.go:29`–`:35`, `:256`–`:258`; RR73). Redial counters survive a map edit that keeps the neighbour.
+- H3b: the trial judge goes. A redial keeps the old link only for the 30 s keep and never hands back for loss. A slow lossy link that never reads `degraded` (under about 105 kbit/s, too little for three windows (the first unjudged) in 2 min) counts each redial a success, so it redials up to `max_attempts_h` (4) an hour, against about 1 an hour today (`redial.go:29`–`:35`, `:256`–`:258`; RR73). Redial counters survive a map edit that keeps the neighbour.
 
 ## The plugin interface
 
@@ -66,7 +66,7 @@ type Link interface {
 
 | Transport | `degraded` | `down` | `Diag()` |
 |---|---|---|---|
-| `reality` | `loss`, read in windows of 512 KiB while the link sends data. A link's first window is not judged. If the plugin remembers a lossy run on this endpoint (its last), the next 2 judged windows read `degraded` unless their mean is under `loss_threshold_percent` and at most half that run's mean (TP-303's trial rule, `redial.go:417`–`:428`). After those, or with no run remembered, absolute: two windows in a row at or over the threshold (4 %), and a window under it clears it (`redial.go:202`–`:214`) | none yet (a stall rule is later, inside the plugin) | `resent_share`, `unsent_bound` (the bound in force), `srtt` |
+| `reality` | `loss`, read in windows of 512 KiB while the link sends data. A link's first window is not judged. If the plugin remembers a lossy run on this endpoint (its last), the link stays `healthy` until its 2 judged windows are in; then it reads `degraded` unless their mean is under `loss_threshold_percent` and at most half that run's mean (TP-303's trial rule, `redial.go:417`–`:428`). After those, or with no run remembered, absolute: two windows in a row at or over the threshold (4 %), and a window under it clears it (`redial.go:202`–`:214`) | none yet (a stall rule is later, inside the plugin) | `resent_share`, `unsent_bound` (the bound in force), `srtt` |
 | `udp` | none yet: a loss rule needs a loss view (later, inside the plugin) | none: refusals are swallowed, as today (`udp/dialer.go:93`) | `refused`, `too_long` |
 
 ## Health and core's reactions
@@ -97,8 +97,9 @@ type Link interface {
 ## The endpoint rule and cooldowns
 
 **One rule.** Whenever core must pick an endpoint for a neighbour (Seeking after a death or a failed dial; a skip; a return), it takes **the first endpoint in the map's preference order that is not on cooldown and isn't the current one.**
-- **The current one:** while a link carries, the carrier's endpoint; while nothing carries (Seeking), the endpoint dialed last. So the endpoint that just died is skipped for the first dial after the death, then included again.
-- **A return or a skip never picks an endpoint of the carrier's own transport** (as today's returns, `prefer.go:78`–`:85`: a `udp` listener keeps one link per credential and follows the newest sender, so such a move can't be make before break). A death's pick may.
+- **The current one:** while a link carries, the carrier's endpoint; while nothing carries (Seeking), the endpoint dialed last. On a death, N5 skips c's endpoint for the first dial, then includes it again.
+- **A return or a skip never picks an endpoint of the carrier's own transport** (as today's returns, `prefer.go:78`–`:85`: a `udp` listener keeps one link per credential and follows the newest sender, so such a move can't be make before break). A death's pick may, and moves on whatever its transport.
+- **Known limit: a death onto the carrier's own transport strands the link there.** No return can take it back to the dead endpoint, so it stays on the new one until the new one dies, or a skip finds an endpoint of another transport. Why accepted: a return on the same transport can't be make before break (above). Example: A and B `reality`, C `udp`, in that order. A dies → B; `return_after` passes → no return to A; B dies → A if off cooldown, else C.
 - **A return moves only to an earlier endpoint** than the current one: our reading of the rule, since a return exists to get back to a preferred endpoint. If the rule finds none, a return or skip stays.
 - **In Seeking, if every endpoint is excluded,** core dials the one whose cooldown ends first, the current one included: cooldowns order the dials and never hold one back (the give-up waits as today). A neighbour with one endpoint always dials it.
 
@@ -206,7 +207,7 @@ Serial. Each keeps master working: defaults equal today's behaviour until the ti
 |---|---|---|---|---|
 | H1 health and diag | M | — | `Health()` and `Diag()` on links; `reality` gets its own windows and reports `degraded: loss`, absolute rule only; path's redial starts on `degraded`; path keeps its meter, `ResendReader` and the judge for the trial; status `health`, `health_reason`, `diag` (`resent_share`, `unsent_bound`); `Health()` pulled on dialed links only | TP-303's unit tests and labs unchanged (TestALossyConnectionMovesToACleanOne, TestUniformLossDoesNotChurn); `reality`'s windows tested in the plugin |
 | H2 one clock | M | H1 | the dial loop, prefer, redial and settle timers on the node's injectable clock; no behaviour change | TP-300's and TP-303's tests off real time; `-race` reruns |
-| H3a the machine | L | H2, TP-310 | the neighbour machine; the endpoint rule for death, return and Seeking, its same-transport exception for returns and skips; per-endpoint cooldowns keyed by full identity; `links.return_after` and return timing; ±25 % on every wait; the carrier across map edits. A redial still runs today's judged hand-over as the one move. Behaviour changes: the H3a list in the summary | every row of N1–N13 on the fake clock; the rule's cases (one endpoint, all cooling, same transport, current); cooldowns across an edit that keeps, reorders, drops an endpoint or changes its settings; lab: TestALinkReturnsToRealityAfterFallingBackToUDP, a blackholed primary |
+| H3a the machine | L | H2, TP-310 | the neighbour machine; the endpoint rule for death, return and Seeking, its same-transport exception for returns and skips; per-endpoint cooldowns keyed by full identity; `links.return_after` and return timing; ±25 % on every wait; the carrier across map edits. A redial still runs today's judged hand-over as the one move. Behaviour changes: the H3a list in the summary | every row of N1–N13 on the fake clock; the rule's cases (one endpoint, all cooling, same transport, current); A and B on one transport: death → B, no return after `return_after`, B's death → A; cooldowns across an edit that keeps, reorders, drops an endpoint or changes its settings; lab: TestALinkReturnsToRealityAfterFallingBackToUDP, a blackholed primary |
 | H3b redial in the machine | M | H3a | redial as N6–N12 with the 30 s keep; the judge, path's meter and its `ResendReader` use removed; `reality`'s relative windows; `transports.<name>.redial` per transport, counters per neighbour and transport, kept across edits. Behaviour change: the H3b list (RR73) | unit: limits, failure rule, counters across an edit; TestALossyConnectionMovesToACleanOne still passes; TestUniformLossDoesNotChurn rewritten to the new bound (at most `max_attempts_h` an hour) |
 | H4 skip | M | H3b | `skip_when_degraded` (default false); the skip's cooldown | unit: the skip↔return loop bounded by the ladder; lab, new: a lossy `reality` endpoint beside a clean `udp` one, where a skip pays off: the acceptance for turning it on anywhere |
 | H5 failover modes | L | H4, TP-314 | `links.failover`, the `failover` preference and its ceiling; `probe` rounds (other transports, not during a move); the `warm` backup's upkeep, its takeover on a death before the rule, the old carrier kept as backup | unit: each mode's rows, the ceiling's table; lab, new: `warm` fails over with no dial with two endpoints on the carrier's transport; `probe` rounds spread; the idle matrix with a backup beside an idle link |
@@ -219,11 +220,8 @@ Serial. Each keeps master working: defaults equal today's behaviour until the ti
 - **Q1 (owner, 2026-12-11):** returns and skips never move to an endpoint of the carrier's own transport; deaths may.
 - **Q2 (owner, 2026-12-11):** with nothing carrying, cooldowns only order the dials and never hold one back; the give-up waits as today.
 - **Q3 (owner, 2026-12-11):** the member's `failover` preference defaults to `links.failover`.
-- **Redial without the judge (owner, 2026-12-11):** accepted, with no `unknown` health state and no hand-back; RR73 above.
-
-## Open questions for the owner
-
-1. **A death stranded on a same-transport fallback.** With A and B both `reality`, A dying moves the link to B (Q1 lets a death take its own transport), and Q1 then forbids every return to A, so the link stays on B until B fails. Today the death redials A first (`resume` is 0 after a death that isn't young, `link.go:875`, `prefer.go:151`–`:153`), and give-up reaches B only when A won't come up. *Recommended:* the death's first dial skips the dead endpoint only for an endpoint of another transport; when only same-transport endpoints follow it, the dead endpoint is dialed first, as today.
+- **Redial without the judge (owner, 2026-12-11):** accepted, with no `unknown` health state and no hand-back for loss; RR73 above.
+- **A death moves to the next endpoint, whatever its transport (owner, 2026-12-12):** no redial of the dead endpoint first; the stranding that follows on a same-transport pick is accepted as a known limit (the endpoint rule).
 
 ## Not in this note
 
