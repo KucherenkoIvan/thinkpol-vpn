@@ -197,14 +197,21 @@ func writeCounters(line func(string, ...any), counters map[string]uint64) {
 		}
 		line("route records:\t%d corrupt (see the log for which and why); %s", n, left)
 	}
-	var drops []string
+	var drops, refusals []string
 	for _, name := range slices.Sorted(maps.Keys(counters)) {
-		if v := counters[name]; v > 0 && counterKinds[name] == dropCounter {
+		v := counters[name]
+		switch {
+		case v > 0 && counterKinds[name] == dropCounter:
 			drops = append(drops, fmt.Sprintf("%s %d", name, v))
+		case v > 0 && counterKinds[name] == refusedCounter:
+			refusals = append(refusals, fmt.Sprintf("%s %d", name, v))
 		}
 	}
 	if len(drops) > 0 {
 		line("dropped:\t%s", strings.Join(drops, ", "))
+	}
+	if len(refusals) > 0 {
+		line("refused:\t%s", strings.Join(refusals, ", "))
 	}
 }
 

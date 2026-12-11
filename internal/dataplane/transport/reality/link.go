@@ -26,6 +26,10 @@ type link struct {
 	shaping atomic.Pointer[transport.Shaping]
 	meter   *transport.SendMeter
 
+	// bound is set before the link is handed out; then only ObservePath
+	// touches it.
+	bound unsentBound
+
 	rmu sync.Mutex
 	r   *bufio.Reader
 
@@ -41,6 +45,7 @@ type link struct {
 var (
 	_ transport.Link         = (*link)(nil)
 	_ transport.ResendReader = (*link)(nil)
+	_ transport.PathObserver = (*link)(nil)
 )
 
 func newLink(tlsConn, tcp net.Conn, s transport.Shaping, meter *transport.SendMeter, onClose func(*link)) *link {

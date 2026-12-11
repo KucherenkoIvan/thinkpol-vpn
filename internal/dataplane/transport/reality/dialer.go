@@ -37,7 +37,14 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 		_ = tcp.Close()
 		return nil, err
 	}
-	return newLink(tlsConn, tcp, cfg.Shaping, t.sent, nil), nil
+	bound, err := t.boundUnsent(tcp)
+	if err != nil {
+		_ = tlsConn.Close()
+		return nil, fmt.Errorf("reality: %w", err)
+	}
+	lk := newLink(tlsConn, tcp, cfg.Shaping, t.sent, nil)
+	lk.bound = bound
+	return lk, nil
 }
 
 // DefaultConnectTimeout bounds one TCP connect (Options.ConnectTimeout).

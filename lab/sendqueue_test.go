@@ -58,17 +58,20 @@ const (
 // WireGuard rekeys (every 12 s at the lab's timer scale), with its outer
 // TCP's send buffer capped at sendQueueWmem. Left to grow, that buffer's
 // unsent bytes delay handshakes past WireGuard's retry at the lab's timer
-// scale (0.5 s) under any link queue (TestSendQueueUnderSaturation); the
-// cap stands in for TCP_NOTSENT_LOWAT, a separate change, until which this
-// is a component check, not what the product runs. WireGuard's handshakes
-// must complete on time (sendQueueHandshakeLate) and the pings' median
-// round trip stay under sendQueueCappedRTT: a link queue that holds
-// seconds of packets fails both (THINKPOL_LAB_TP302_POLICY=taildrop runs
-// the cell with the legacy queue).
+// scale (0.5 s) under any link queue (TestSendQueueUnderSaturation). A
+// component check, not what the product runs: the cap stood in for
+// TCP_NOTSENT_LOWAT before TP-305, whose own bound is left at the
+// kernel's (-notsent-lowat 0) here, so the cell measures what it
+// measured then (TestNotSentLowatUnderSaturation is the product's).
+// WireGuard's handshakes must complete on time (sendQueueHandshakeLate)
+// and the pings' median round trip stay under sendQueueCappedRTT: a link
+// queue that holds seconds of packets fails both
+// (THINKPOL_LAB_TP302_POLICY=taildrop runs the cell with the legacy
+// queue).
 func TestSendQueueBelowCappedOuterBuffer(t *testing.T) {
 	t.Parallel()
-	cell := startSendQueueLab(t, sendQueueWmem)
-	c := cell(2, os.Getenv("THINKPOL_LAB_TP302_POLICY"), 30*time.Second)
+	k := newSendQueueLab(t, sendQueueWmem)
+	c := k.run(sendQueueSpec{rate: 2, rtt: sendQueueRTT, policy: os.Getenv("THINKPOL_LAB_TP302_POLICY"), lowat: "0", d: 30 * time.Second})
 	t.Logf("TP302 %s", c)
 	if c.handshakes < 2 {
 		t.Errorf("%d WireGuard handshakes completed in %v of saturation, want 2 or more (a rekey every %v)", c.handshakes, c.dur, rekeyAfter())
@@ -81,18 +84,18 @@ func TestSendQueueBelowCappedOuterBuffer(t *testing.T) {
 	}
 }
 
-// TestSendQueueUnderSaturation (TP-302) is the same upload with what the
-// product runs: the kernel's default buffers. The pings' median round
-// trip must stay under sendQueueDefaultRTT and the inner TCP's
-// retransmits under sendQueueDefaultRetrans, both of which the legacy
-// queue of 256 packets fails (THINKPOL_LAB_TP302_POLICY=taildrop).
-// Handshakes are only logged: here they wait behind the outer TCP's
-// unsent bytes, longer than WireGuard's retry at the lab's timer scale,
-// under any link queue.
+// TestSendQueueUnderSaturation (TP-302) is the same upload with the
+// kernel's default buffers and its own unsent bound (-notsent-lowat 0,
+// what the product ran before TP-305). The pings' median round trip must
+// stay under sendQueueDefaultRTT and the inner TCP's retransmits under
+// sendQueueDefaultRetrans, both of which the legacy queue of 256 packets
+// fails (THINKPOL_LAB_TP302_POLICY=taildrop). Handshakes are only logged:
+// here they wait behind the outer TCP's unsent bytes, longer than
+// WireGuard's retry at the lab's timer scale, under any link queue.
 func TestSendQueueUnderSaturation(t *testing.T) {
 	t.Parallel()
-	cell := startSendQueueLab(t, "")
-	c := cell(2, os.Getenv("THINKPOL_LAB_TP302_POLICY"), 30*time.Second)
+	k := newSendQueueLab(t, "")
+	c := k.run(sendQueueSpec{rate: 2, rtt: sendQueueRTT, policy: os.Getenv("THINKPOL_LAB_TP302_POLICY"), lowat: "0", d: 30 * time.Second})
 	t.Logf("TP302 %s", c)
 	if c.pingMedian <= 0 || c.pingMedian > sendQueueDefaultRTT {
 		t.Errorf("median overlay round trip under load %v, want at most %v", c.pingMedian, sendQueueDefaultRTT)
@@ -107,8 +110,8 @@ func TestSendQueueUnderSaturation(t *testing.T) {
 // THINKPOL_LAB_TP302_POLICIES ("taildrop" for the legacy queue of 256
 // packets, "taildrop<n>" of n, "default" for the product's; default
 // taildrop,taildrop64,default), the outer TCP's send buffer capped at
-// THINKPOL_LAB_TP302_WMEM bytes if set: the table to the log, nothing
-// judged.
+// THINKPOL_LAB_TP302_WMEM bytes if set, the outer TCP's unsent bound the
+// product's (TP-305): the table to the log, nothing judged.
 func TestSendQueueSweep(t *testing.T) {
 	if os.Getenv("THINKPOL_LAB_TP302_SWEEP") == "" {
 		t.Skip("a measurement: THINKPOL_LAB_TP302_SWEEP=1 runs it")
@@ -159,7 +162,11 @@ type sendQueueLab struct {
 	ifaces              []string // the router's, towards device-a and towards server-1
 	target              netip.Addr
 	version             string
-	iperfUp             bool
+	iperf               *lab.Process
+	// serverUp is server-1's agent, and serverLowat the notsent_lowat in
+	// its node file ("" the product's default).
+	serverUp    *lab.Process
+	serverLowat string
 }
 
 // newSendQueueLab starts the send queue's lab, device-a's outer TCP send
@@ -190,13 +197,36 @@ func newSendQueueLab(t *testing.T, wmem string) *sendQueueLab {
 	envelope, version := space.build(t)
 	space.install(t, dev, "device-a", envelope)
 	space.install(t, server, "server-1", envelope)
-	server.WriteFile(t, stateDir+"/node.json", []byte(containerNodeFile))
-	server.MustExec(t, "chmod", "600", stateDir+"/node.json")
-	serverUp := startUp(t, server)
-	waitStatus(t, server, inMode("server"), mapApplied(version))
-	waitLog(t, serverUp, workerApplied(version))
 	target, _ := space.overlay(1)
-	return &sendQueueLab{t: t, router: router, dev: dev, server: server, ifaces: ifaces, target: target, version: version}
+	k := &sendQueueLab{t: t, router: router, dev: dev, server: server, ifaces: ifaces, target: target, version: version}
+	k.startServer("")
+	return k
+}
+
+// startServer (re)starts server-1's agent with notsent_lowat in its node
+// file ("" leaves the product's default), and waits for its worker.
+func (k *sendQueueLab) startServer(lowat string) {
+	t := k.t
+	k.serverLowat = lowat
+	if k.serverUp != nil {
+		_ = k.serverUp.Stop()
+		if k.iperf != nil {
+			_ = k.iperf.Stop()
+			k.iperf = nil
+		}
+	}
+	file := containerNodeFile
+	if lowat != "" {
+		if _, err := strconv.Atoi(lowat); err != nil {
+			lowat = strconv.Quote(lowat)
+		}
+		file = strings.TrimSuffix(strings.TrimSpace(containerNodeFile), "}") + `, "notsent_lowat": ` + lowat + "}\n"
+	}
+	k.server.WriteFile(t, stateDir+"/node.json", []byte(file))
+	k.server.MustExec(t, "chmod", "600", stateDir+"/node.json")
+	k.serverUp = startUp(t, k.server)
+	waitStatus(t, k.server, inMode("server"), mapApplied(k.version))
+	waitLog(t, k.serverUp, workerApplied(k.version))
 }
 
 // cell measures one cell: the link shaped to rate Mbit/s, device-a's
@@ -204,37 +234,78 @@ func newSendQueueLab(t *testing.T, wmem string) *sendQueueLab {
 // "taildrop[n]": the legacy queue of n packets, 256 by default), a
 // saturating upload for d.
 func (k *sendQueueLab) cell(rate float64, policy string, d time.Duration) sendQueueCell {
+	return k.run(sendQueueSpec{rate: rate, rtt: sendQueueRTT, policy: policy, d: d})
+}
+
+// sendQueueSpec is one cell's setup: the link shaped to rate Mbit/s with
+// rtt's round trip; device-a's link queue (policy, as cell's) and its
+// outer TCP's unsent bound (lowat: "" for the product's default, else
+// the bytes given to -notsent-lowat, "0" the kernel's default), and its
+// TCP send buffer capped at wmem bytes for this cell if set; a saturating
+// upload for d. With down the transfer is a download instead, server-1
+// writing: lowat is then server-1's notsent_lowat (its agent restarted
+// when it changes), and device-a keeps the product's.
+type sendQueueSpec struct {
+	rate   float64
+	rtt    time.Duration
+	policy string
+	lowat  string
+	wmem   string
+	down   bool
+	d      time.Duration
+}
+
+// run measures one cell.
+func (k *sendQueueLab) run(s sendQueueSpec) sendQueueCell {
 	t := k.t
-	var env []string
-	if policy != "" && policy != "default" {
-		n := strings.TrimPrefix(policy, "taildrop")
+	var env, args []string
+	if s.policy != "" && s.policy != "default" {
+		n := strings.TrimPrefix(s.policy, "taildrop")
 		if n == "" {
 			n = "256"
 		}
 		env = []string{"THINKPOL_LAB=1", "THINKPOL_LAB_PATH_LEGACY_QUEUE=" + n}
 	}
-	stop := k.up(rate, env)
+	if s.down && s.lowat != k.serverLowat {
+		k.startServer(s.lowat)
+	}
+	if s.lowat != "" && !s.down {
+		args = []string{"-notsent-lowat", s.lowat}
+	}
+	// A cell starts from what the kernel learned of none before it: each
+	// cell's outer TCP would otherwise start from the ssthresh and round
+	// trip the last one left in the route's cache.
+	if os.Getenv("THINKPOL_LAB_TP305_KEEP_METRICS") == "" {
+		for _, n := range []*lab.Node{k.dev, k.server} {
+			_, _ = execResult(n, 10*time.Second, "ip", "tcp_metrics", "flush")
+		}
+	}
+	if s.wmem != "" {
+		was := strings.TrimSpace(k.dev.MustExec(t, "sysctl", "-n", "net.ipv4.tcp_wmem"))
+		k.dev.MustExec(t, "sysctl", "-w", "net.ipv4.tcp_wmem=4096 16384 "+s.wmem)
+		defer k.dev.MustExec(t, "sysctl", "-w", "net.ipv4.tcp_wmem="+strings.Join(strings.Fields(was), " "))
+	}
+	stop := k.up(s.rate, s.rtt, env, args...)
 	defer stop()
-	c := measureSendQueue(t, k.dev, k.target.String(), d)
-	c.rate, c.policy = rate, policy
+	c := measureSendQueue(t, k.dev, k.target.String(), s.down, s.d)
+	c.rate, c.rtt, c.policy, c.lowat, c.down = s.rate, s.rtt, s.policy, s.lowat, s.down
 	return c
 }
 
-// up shapes the link to rate Mbit/s, starts device-a's agent with env and
-// args, waits for its link and server-1's iperf3, and returns what stops
-// the agent. The shaping goes on before the agent starts, so its outer
-// TCP sees it from its first segment (a delay switched on under a live
-// link ends slow start early).
-func (k *sendQueueLab) up(rate float64, env []string, args ...string) (stop func()) {
+// up shapes the link to rate Mbit/s with rtt's round trip, starts
+// device-a's agent with env and args, waits for its link and server-1's
+// iperf3, and returns what stops the agent. The shaping goes on before
+// the agent starts, so its outer TCP sees it from its first segment (a
+// delay switched on under a live link ends slow start early).
+func (k *sendQueueLab) up(rate float64, rtt time.Duration, env []string, args ...string) (stop func()) {
 	t := k.t
-	shapeLink(t, k.router, k.ifaces, rate, sendQueueRTT)
+	shapeLink(t, k.router, k.ifaces, rate, rtt)
 	up := k.dev.Start(t, upCommand(k.dev, env, args...)...)
 	waitStatus(t, k.dev, mapApplied(k.version), linkUp)
 	ping(t, k.dev, k.target)
-	if !k.iperfUp {
-		k.server.Start(t, "iperf3", "-s", "-B", k.target.String())
+	if k.iperf == nil {
+		k.iperf = k.server.Start(t, "iperf3", "-s", "-B", k.target.String())
 		waitListeners(t, k.server, 5201, 1)
-		k.iperfUp = true
 	}
 	return func() { _ = up.Stop() }
 }
@@ -258,7 +329,7 @@ func shapeLink(t *testing.T, router *lab.Node, ifaces []string, rate float64, rt
 	var b strings.Builder
 	for _, i := range ifaces {
 		_, _ = execResult(router, 10*time.Second, "tc", "qdisc", "del", "dev", i, "root")
-		fmt.Fprintf(&b, "qdisc add dev %s root netem delay %dms rate %gmbit limit %d\n", i, (rtt / 2).Milliseconds(), rate, limit)
+		fmt.Fprintf(&b, "qdisc add dev %s root netem delay %dus rate %gmbit limit %d\n", i, (rtt / 2).Microseconds(), rate, limit)
 	}
 	router.WriteFile(t, "/tmp/tp302-netem", []byte(b.String()))
 	router.MustExec(t, "tc", "-batch", "/tmp/tp302-netem")
@@ -268,7 +339,10 @@ func shapeLink(t *testing.T, router *lab.Node, ifaces []string, rate float64, rt
 // and the handshakes and drops on device-a meanwhile.
 type sendQueueCell struct {
 	rate   float64
+	rtt    time.Duration
 	policy string
+	lowat  string
+	down   bool
 	dur    time.Duration
 
 	goodput     float64 // Mbit/s the receiver got
@@ -277,6 +351,9 @@ type sendQueueCell struct {
 	pingP95     time.Duration
 	pingLoss    float64
 	notsent     int           // bytes device-a's outer TCP held unsent, mid-upload
+	notsentMax  int           // the most, read every second from the 3rd
+	boundLo     int           // the least unsent_bound device-a's active link reported, read alike over the upload's second half
+	boundHi     int           // the most
 	handshakes  int           // completed during the upload
 	hsExtra     time.Duration // the longest gap between handshakes, less rekeyAfter
 	counters    map[string]uint64
@@ -294,9 +371,17 @@ func (c sendQueueCell) String() string {
 	if policy == "" {
 		policy = "default"
 	}
-	return fmt.Sprintf("rate=%gMbit policy=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
-		c.rate, policy, c.goodput, c.retransmits, c.pingMedian.Round(time.Millisecond), c.pingP95.Round(time.Millisecond), 100*c.pingLoss,
-		c.notsent, 100*c.resent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "), c.redials)
+	lowat := c.lowat
+	if lowat == "" {
+		lowat = "default"
+	}
+	dir := "up"
+	if c.down {
+		dir = "down"
+	}
+	return fmt.Sprintf("rate=%gMbit rtt=%v %s policy=%s lowat=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB max=%dB bound 2nd half=%d–%dB resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
+		c.rate, c.rtt, dir, policy, lowat, c.goodput, c.retransmits, c.pingMedian.Round(time.Millisecond), c.pingP95.Round(time.Millisecond), 100*c.pingLoss,
+		c.notsent, c.notsentMax, c.boundLo, c.boundHi, 100*c.resent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "), c.redials)
 }
 
 var (
@@ -304,7 +389,7 @@ var (
 	notsentRe = regexp.MustCompile(`notsent:([0-9]+)`)
 )
 
-func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duration) sendQueueCell {
+func measureSendQueue(t *testing.T, dev *lab.Node, target string, down bool, d time.Duration) sendQueueCell {
 	t.Helper()
 	c := sendQueueCell{dur: d}
 	before, err := deviceCounters(dev, 10*time.Second)
@@ -318,10 +403,39 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		time.Sleep(d / 2)
-		res, _ := execResult(dev, 10*time.Second, "ss", "-tin", "( dport = :443 )")
-		if m := notsentRe.FindStringSubmatch(res.Stdout); m != nil {
-			c.notsent, _ = strconv.Atoi(m[1])
+		// Under an unsent bound the most read is about the bound. A
+		// download's writer is server-1, whose links are its worker's:
+		// only device-a's are read.
+		start := time.Now()
+		time.Sleep(3 * time.Second)
+		first, half := true, false
+		for time.Since(start) < d && !down {
+			at := time.Since(start)
+			res, _ := execResult(dev, 10*time.Second, "ss", "-tin", "( dport = :443 )")
+			if m := notsentRe.FindStringSubmatch(res.Stdout); m != nil {
+				n, _ := strconv.Atoi(m[1])
+				if at >= d/2 && !half {
+					c.notsent, half = n, true
+				}
+				c.notsentMax = max(c.notsentMax, n)
+			}
+			if at < d/2 {
+				time.Sleep(time.Second)
+				continue
+			}
+			if st, err := readStatus(dev, 5*time.Second); err == nil && st.DataPlane != nil {
+				for _, nb := range st.DataPlane.Neighbors {
+					for _, l := range nb.Links {
+						if b, err := strconv.Atoi(l.UnsentBound); err == nil && l.Active {
+							if first {
+								c.boundLo, first = b, false
+							}
+							c.boundLo, c.boundHi = min(c.boundLo, b), max(c.boundHi, b)
+						}
+					}
+				}
+			}
+			time.Sleep(time.Second)
 		}
 	}()
 	go func() {
@@ -346,7 +460,11 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 		}
 	}()
 	start := time.Now()
-	res, err := execResult(dev, d+60*time.Second, "iperf3", "-c", target, "-t", strconv.Itoa(int(d.Seconds())), "-J")
+	iperf := []string{"iperf3", "-c", target, "-t", strconv.Itoa(int(d.Seconds())), "-J"}
+	if down {
+		iperf = append(iperf, "-R")
+	}
+	res, err := execResult(dev, d+60*time.Second, iperf...)
 	end := time.Now()
 	close(stop)
 	wg.Wait()

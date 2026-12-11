@@ -107,6 +107,9 @@ type neighborStatus struct {
 		Up        bool   `json:"up"`
 		// ResentShare is nil until a window was judged.
 		ResentShare *float64 `json:"resent_share"`
+		// UnsentBound is the outer connection's TCP_NOTSENT_LOWAT as its
+		// transport last set it (uint64, a string).
+		UnsentBound string `json:"unsent_bound"`
 	} `json:"links"`
 }
 

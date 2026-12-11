@@ -47,3 +47,4 @@ A node does only what it was allowed to on the machine itself. The space's signe
 
 ## Log
 - 2026-11-07 created in backlog (split from TP-111)
+- 2026-12-11: folded into TP-312 (configuration revision D1), which replaces this ticket's start and restart rules

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -121,6 +122,9 @@ type Config struct {
 	// times out is retried on a fresh socket within the dial's own
 	// timeout (path.DefaultDialTimeout).
 	ConnectTimeout time.Duration `env:"THINKPOL_CONNECT_TIMEOUT" default:"2s" flag:"connect-timeout" help:"how long one TCP connect of a reality dial may take before a fresh socket tries again, within the dial's 6s; 500ms to under 6s"`
+	// NotSentLowat bounds what a reality link's TCP connection holds not
+	// yet sent (reality.Options.NotSentLowat).
+	NotSentLowat NotSentLowat `env:"THINKPOL_NOTSENT_LOWAT" default:"auto" flag:"notsent-lowat" help:"the most bytes a reality link's TCP connection holds not yet sent (TCP_NOTSENT_LOWAT), so packets queued behind a burst wait in the link's queue rather than the kernel's: auto (a quarter of each link's measured bandwidth-delay product, 16 KiB to 4 MiB), 4096 to 4194304 bytes, or 0 for the kernel's default"`
 }
 
 // LossRedial is the configuration's loss rule for the path layer.
@@ -244,7 +248,7 @@ func (c Config) Validate() error {
 	}
 	errs = append(errs, checkMapPoll(c.MapPoll))
 	errs = append(errs, checkRedialLossThreshold(c.RedialLossThreshold), checkRedialMinWait(c.RedialMinWait),
-		checkRedialMaxPerHour(c.RedialMaxPerHour), checkConnectTimeout(c.ConnectTimeout))
+		checkRedialMaxPerHour(c.RedialMaxPerHour), checkConnectTimeout(c.ConnectTimeout), checkNotSentLowat(c.NotSentLowat))
 	errs = append(errs, checkRouteScope(c.RouteScope))
 	if c.RouteScope == routetable.RouteScopeOverlay && c.Mode == ModeServer {
 		errs = append(errs, fmt.Errorf("routes %q: a device's setting; a server routes nothing into a TUN of its own", c.RouteScope))
@@ -329,6 +333,39 @@ func checkRedialMaxPerHour(n int) error {
 func checkConnectTimeout(d time.Duration) error {
 	if d < 500*time.Millisecond || d >= path.DefaultDialTimeout {
 		return fmt.Errorf("connect timeout %v: want 500ms to under %v", d, path.DefaultDialTimeout)
+	}
+	return nil
+}
+
+// NotSentLowat is the node's notsent_lowat: NotSentLowatAuto, a number
+// of bytes in decimal, or 0 for the kernel's default.
+type NotSentLowat string
+
+// NotSentLowatAuto, the default, sets each reality link's bound from the
+// path layer's view of the link (reality.NotSentFor).
+const NotSentLowatAuto NotSentLowat = "auto"
+
+// Bound is n as reality.Options takes it: auto (NotSentAuto), or bytes
+// (NotSentLowat, 0 for the kernel's default); meaningful once
+// checkNotSentLowat passed it.
+func (n NotSentLowat) Bound() (bytes int, auto bool) {
+	if n == NotSentLowatAuto {
+		return 0, true
+	}
+	b, _ := strconv.Atoi(string(n))
+	return b, false
+}
+
+// checkNotSentLowat: below a few segments every write waits on the
+// kernel; past 4 MiB the bound holds seconds at the rates it is for.
+func checkNotSentLowat(n NotSentLowat) error {
+	if n == NotSentLowatAuto {
+		return nil
+	}
+	// Digits only, no leading zero: at most 7 of them for 4194304.
+	digits := len(n) > 0 && len(n) <= 7 && strings.Trim(string(n), "0123456789") == "" && (n == "0" || n[0] != '0')
+	if b, _ := n.Bound(); !digits || b != 0 && (b < 4096 || b > 4<<20) {
+		return fmt.Errorf("notsent lowat %q: want auto, 4096 to %d bytes, or 0 for the kernel's default", string(n), 4<<20)
 	}
 	return nil
 }
