@@ -6,7 +6,7 @@ area: agent
 stream: core
 repo: thinkpol-vpn
 size: M
-depends_on: []
+depends_on: [TP-314]
 refs: []
 owner: ""
 branch: ""
@@ -45,6 +45,7 @@ The owner's direction; the implementer designs the details and writes them in do
 
 ## Notes
 - The configuration revision (docs/design/config-revision.md, approved by the owner 2026-12-11) keeps `allow_lan` as a device default in `config.json` (`device.defaults.allow_lan`) and as a member's preference in `preferences.pb`.
+- Depends on TP-314: a member's `allow_lan` choice is stored in `preferences.pb`, falling back to `device.defaults.allow_lan`, so the routing change reads its setting from the file TP-314 builds.
 
 ## Log
 - 2026-12-06 created in backlog (owner decision: allow-LAN works with the kill switch off)

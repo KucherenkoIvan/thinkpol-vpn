@@ -6,7 +6,7 @@ area: agent
 stream: core
 repo: thinkpol-vpn
 size: L
-depends_on: [TP-310, TP-316]
+depends_on: [TP-310, TP-316, TP-308]
 refs: [docs/design/config-revision.md#map-against-config-d1]
 owner: ""
 branch: ""
@@ -40,6 +40,7 @@ A node applies the intersection of its signed map and its `config.json`, at star
 - 2026-12-11: D1 (owner): map ∩ config at start and while running, reported, no accepted set stored; server workers enforce it.
 - 2026-12-11: replaces TP-183's "a mismatch at start brings the node down" and "it saves only what it accepted, so a restart comes back to that"; TP-183's other rules carry over (Scope).
 - 2026-12-11: L, after C1 and C7 (owner default).
+- Depends on TP-308: TP-312 reports what it left out (health problems) through `thinkpol status`, so it builds on TP-308's renamed `tunnel` field and `reach` line instead of the old `state` output.
 
 ## Log
 - 2026-12-11 created in backlog (configuration revision r6, approved by the owner 2026-12-11)
