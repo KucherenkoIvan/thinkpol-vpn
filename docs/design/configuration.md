@@ -2,6 +2,8 @@
 
 Where a setting lives, who may change it, and which value wins. Decided in the owner's session on the API overview's findings F1, F2 and F8 ([verdicts](api-overview.md#verdicts-owner-2026-11-07)). TP-166 built the node file and the device file, TP-048 the kill switch's toggles; the capability ceiling (TP-183) is still to come. The mechanism is in the `agent` package doc ("Configuration and logs", "A device's connection"). The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
+**A revision is proposed:** [config-revision.md](config-revision.md) (r6, awaiting the owner's approval) replaces this model with four kinds of file in four places, `config.json` and `preferences.pb`; until it is approved and built, this file describes what runs.
+
 ## Three levels
 
 Configuration has three levels (owner, 2026-11-07). Each narrows the one above it, never widens it.
