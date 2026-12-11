@@ -1,7 +1,7 @@
 # thinkpol-vpn — Configuration revision
 
 r6, 2026-12-11, approved by the owner.
-Amended 2026-12-11 by link-health r4: transport options and link settings.
+Amended 2026-12-11 by link-health r4 and r5: transport options and link settings.
 
 **Approved, not yet built** (tickets TP-310 to TP-319). It replaces [configuration](configuration.md)'s model as those land. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
@@ -136,7 +136,7 @@ JSON, strict as `node.json` is today: an unknown key, a key twice, a null, a wro
 
 **`network` mode** keeps today's overlay rules ([routing](routing.md)): the rules and `split_tunnel` route nothing; there is no kill switch or IPv6 guard; a stored `kill_switch` on reads on but isn't enforced (`kill_switch_not_enforced`, degraded), not a start failure; `allow_lan` there is open on TP-309.
 
-**Link health.** The `links` keys and each transport's `redial`, `skip_when_degraded` and `options` are [link-health](link-health.md#configuration)'s; that note says what they do. TP-310 reads `redial` and `options`; `links` and `skip_when_degraded` arrive with the link-health tickets that make them act.
+**Link health.** The `links` keys and each transport's `redial`, `skip_when_degraded` and `options` are [link-health](link-health.md#configuration)'s; that note says what they do. TP-310 parses and bounds-checks all of them with their defaults, so this sample starts; until link-health's H3b only `transports.reality.redial` acts (as today's loss rule), and `links` and `skip_when_degraded` act with the link-health tickets that use them.
 
 A server:
 
@@ -259,7 +259,7 @@ Sized as filed; past estimates ran about twice optimistic, so plan with that buf
 
 | # | Ticket | Size | Depends on | What |
 |---|---|---|---|---|
-| C1 | config.json | M | — | the struct and its flags from one set of tags; sections, strict reading, mode `tunnel`/`network`/`server` (required), isolation rename and `container` default, `transports.<name>.redial` and `options` passed to the transport; sub-key flags of unlisted entries refused; `THINKPOL_*` refused |
+| C1 | config.json | L | — | the struct and its flags from one set of tags; sections, strict reading, mode `tunnel`/`network`/`server` (required), isolation rename and `container` default, `links` and each transport's `redial`, `skip_when_degraded` and `options` parsed (`options` passed to the transport's `Configure`); sub-key flags of unlisted entries refused; `THINKPOL_*` refused |
 | C2 | No config is an error | S | C1 | exit 78 without a file; `config init` (`-roles`, `-transports`, `-isolation`), `config check`, `-no-config`; `service install` passes the same flags |
 | C3 | Map ∩ config | L | C1, C7 | D1's table at start and while running, on devices and in server workers (`WorkerConfig`); folds in TP-183 as changed above, its macOS server refusal included; lab test of a server whose map asks for more |
 | C4 | Four places | M | C1 | `-config`, `-data`, `-cache`; the checks and modes for each; the cache for devices only; seeds in `space/seeds/`; `crash-trace` in `<data>/`; the mode read from `config.json`; `rules.local` no longer read |
@@ -291,4 +291,4 @@ C6, C7 and C8 can land on their own; C3 needs C7 first. C1 to C5 and C10 are one
 - **preferences.pb:** edited as a proto message; an unknown `split_tunnel` is `off`; a corrupt file exits 78.
 - **Tickets:** C3 is L after C1 and C7; the lab move is C10 (M) after C1 and C2; the docs ticket comes last.
 
-**Link health:** its keys are [link-health](link-health.md#configuration)'s (amended by its r4).
+**Link health:** its keys are [link-health](link-health.md#configuration)'s (amended by its r4 and r5).
