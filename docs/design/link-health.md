@@ -212,6 +212,8 @@ Serial. Each keeps master working: defaults equal today's behaviour until the ti
 | H4 skip | M | H3b | `skip_when_degraded` (default false); the skip's cooldown | unit: the skip↔return loop bounded by the ladder; lab, new: a lossy `reality` endpoint beside a clean `udp` one, where a skip pays off: the acceptance for turning it on anywhere |
 | H5 failover modes | L | H4, TP-314 | `links.failover`, the `failover` preference and its ceiling; `probe` rounds (other transports, not during a move); the `warm` backup's upkeep, its takeover on a death before the rule, the old carrier kept as backup | unit: each mode's rows, the ceiling's table; lab, new: `warm` fails over with no dial with two endpoints on the carrier's transport; `probe` rounds spread; the idle matrix with a backup beside an idle link |
 
+Filed as TP-320 (H1), TP-321 (H2), TP-322 (H3a), TP-323 (H3b), TP-324 (H4), TP-325 (H5).
+
 - **The configuration revision first:** TP-310 parses and bounds-checks every key of this note with its default, `links.*` and `skip_when_degraded` included, with no effect until the ticket that makes each act (so its sample config doesn't exit 78), and adds `Transport.Configure`. Until H3b only `transports.reality.redial` feeds today's node-wide `LossRedial` (`node.go:78`–`:80`); `udp`'s is checked and ignored. TP-314 stores and validates `failover`, with no effect until H5.
 - H1 and H2 need neither: until TP-310 lands, `reality` gets today's `redial_loss_threshold` from the agent; after, its `options`. Until H3b the threshold also reaches path's judge.
 
