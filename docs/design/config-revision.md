@@ -1,8 +1,8 @@
-# thinkpol-vpn — Configuration revision (proposal)
+# thinkpol-vpn — Configuration revision
 
 r6, 2026-12-11, approved by the owner.
 
-**Proposal.** Nothing here is built. It replaces [configuration](configuration.md)'s model once approved. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
+**Approved, not yet built** (tickets TP-310 to TP-319). It replaces [configuration](configuration.md)'s model as those land. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
 ## Summary
 
