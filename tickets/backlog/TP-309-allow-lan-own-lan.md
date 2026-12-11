@@ -44,7 +44,7 @@ The owner's direction; the implementer designs the details and writes them in do
 - [ ] `go test ./...`, `make lint` and `GOOS=linux go vet ./...` pass on the Mac; `make test` and the routing lab pass on the remote Linux machine
 
 ## Notes
-- The configuration revision (design-config-revision branch, in discussion) keeps `allow_lan` as a device default in the node config and as a member's preference.
+- The configuration revision (docs/design/config-revision.md, approved by the owner 2026-12-11) keeps `allow_lan` as a device default in `config.json` (`device.defaults.allow_lan`) and as a member's preference in `preferences.pb`.
 
 ## Log
 - 2026-12-06 created in backlog (owner decision: allow-LAN works with the kill switch off)

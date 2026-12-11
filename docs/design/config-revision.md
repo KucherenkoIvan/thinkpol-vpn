@@ -257,6 +257,8 @@ Sized as filed; past estimates ran about twice optimistic, so plan with that buf
 | C9 | Docs | S | C1–C8, C10 | configuration.md rewritten for r6; the CLI reference |
 | C10 | Lab and tests off `THINKPOL_*` | M | C1, C2 | the lab, the tests and the device-test kit on flags and written files; test switches renamed `THINKPOL_LAB_*` |
 
+Filed as C1 TP-310, C2 TP-311, C3 TP-312, C4 TP-313, C5 TP-314, C6 TP-315, C7 TP-316, C8 TP-317, C9 TP-318, C10 TP-319.
+
 C6, C7 and C8 can land on their own; C3 needs C7 first. C1 to C5 and C10 are one release: a binary with half of them would read a mix of the old and the new layout.
 
 ## Decided (the owner, 2026-12-11)
