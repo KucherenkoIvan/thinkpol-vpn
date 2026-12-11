@@ -1,6 +1,6 @@
 # thinkpol-vpn — Link health
 
-r6, 2026-12-12, the owner's last answers and the delta check applied; awaiting the owner's approval.
+r6, 2026-12-12, approved by the owner
 
 How a node judges its links and what it does about them. Nothing here is built. It reworks what [path-liveness](path-liveness.md) (TP-080), TP-300 (return to the preferred endpoint) and TP-303 (loss-driven redial) built, and keeps their numbers unless a change is named. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
