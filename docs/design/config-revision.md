@@ -17,6 +17,8 @@ r5, 2026-12-11, the owner's answers to r4 applied; awaiting the owner's approval
 
 Per-boot crash recovery (the connect record, the forwarding sysctls a server turned on) stays in the runtime directory (`/run/thinkpol/`). Nobody wipes it by hand.
 
+`crash-trace` (a device service's stderr, its last run's crash) is none of the four kinds: it is a log, in the log directory (Locations). Wiping it loses only the last crash's output.
+
 - **Config** is per machine, not per space. It says how this machine runs and caps what the map may ask. Listing a transport or a server role is the permission to use it.
 - **The pass** is the node's identity (`node.key`) and the trust anchor (`space.pub`: which maps to accept). **The contract** is the signed map (`map.bin`): the node's role and requirements, the crypto for data exchange, and what it can reach.
 - **Preferences** are members' last choices, kept across restarts. They are not a configuration level.
@@ -57,6 +59,8 @@ A device's `config.json`:
 | `node.json` in the state directory | `config.json` in `/etc/thinkpol/` |
 | `device.json` in the state directory | `preferences.pb` beside `space/` |
 | one state directory for keys, map, blobs and both files | four places (above); a server's seeds in `space/seeds/` |
+| `crash-trace` in the state directory | `crash-trace` in the log directory (Locations) |
+| a start carries `rules.local` into `device.json` | dropped: nothing reads `rules.local` |
 | `THINKPOL_*` variable for every setting | none; flags and the file only |
 | no file: every default | no file: exit 78, unless `-no-config` |
 | a map may use any transport, and a server any role it asks | only what `config.json` lists (TP-183's ceiling, as an allowlist) |
@@ -204,10 +208,11 @@ TP-183's ceiling becomes these allowlists. Its handling stays as the ticket says
 | preferences | `/var/lib/thinkpol/preferences.pb` | `/private/var/lib/thinkpol/preferences.pb` | `%ProgramData%\thinkpol\preferences.pb` |
 | cache (devices) | `/var/cache/thinkpol/blobs/` | `/private/var/db/thinkpol-cache/blobs/` | `%ProgramData%\thinkpol\cache\blobs\` |
 | runtime | `/run/thinkpol/` | `/private/var/db/thinkpol/`, as today | per-boot records under `%ProgramData%\thinkpol\run\`, keyed by boot |
+| crash trace (devices) | `/var/log/thinkpol/crash-trace` | `/Library/Logs/thinkpol/crash-trace` | `%ProgramData%\thinkpol\logs\crash-trace` |
 
 macOS's `/Library/Caches` is world-writable (sticky), so it fails the trusted-directory check; `/private/var/db` is root's alone. Windows ACLs (SYSTEM and Administrators only) come with M5.
 
-**The checks hold for each location.** What state.go and trusteddir enforce today for the one state directory applies to each place: every directory and file owned by root (or the node's user), writable by no one else, never a symlink, its parents checked the same way. `config.json` and `node.key` are also readable by no one else (0600). A failed check exits 78 naming the path.
+**The checks hold for each location.** What state.go and trusteddir enforce today for the one state directory applies to each place: every directory and file owned by root (or the node's user), writable by no one else, never a symlink, its parents checked the same way; the log directory too. `config.json` and `node.key` are also readable by no one else (0600). A failed check exits 78 naming the path.
 
 ## No migration
 
@@ -226,7 +231,7 @@ Sized as filed; past estimates ran about twice optimistic, so plan with that buf
 | C1 | config.json | M | — | the struct and its flags from one set of tags; sections, strict reading, mode `tunnel`/`network`/`server` (required), isolation rename and `container` default, the parked keys flat; `THINKPOL_*` refused; the lab and tests moved to flags and files |
 | C2 | No config is an error | S | C1 | exit 78 without a file; `config init` (`-roles` required for a server), `config check`, `-no-config`; `service install` runs init |
 | C3 | Allowlists | S | C1 | transports and roles as permissions; map against config as tabled; folds in TP-183 |
-| C4 | Four places | M | C1 | `-config`, `-data`, `-cache`; the trusted-directory checks for each; the cache for devices only; a server's seeds in `space/seeds/` |
+| C4 | Four places | M | C1 | `-config`, `-data`, `-cache`; the trusted-directory checks for each; the cache for devices only; a server's seeds in `space/seeds/`; `crash-trace` to the log directory; `rules.local` no longer read |
 | C5 | preferences.pb | M | C4 | the proto, field presence, `device.defaults`, `split-tunnel` command and API, `diag` decoding |
 | C6 | Key files | S | — | new field names and typed values only |
 | C7 | Map sections | M | — | the new fields in one change, old numbers `reserved`, `min_reader` 2; builder and reader |
