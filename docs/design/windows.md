@@ -1,6 +1,6 @@
 # thinkpol-vpn — Windows design
 
-r5, 2026-12-12, refreshed to master for the Windows CLI detour (owner, 2026-12-12); awaiting the owner's answers and approval.
+r6, 2026-12-12, two reviews applied; awaiting the owner's answers and approval.
 
 How a Windows device meets what a macOS or Linux device does on master today (TP-047, the data plane; TP-076, the kill switch). Nothing here is built. Entry point: [DESIGN.md](../../DESIGN.md); `RRn` are [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md) rows, RR77–RR88 [proposed below](#proposed-residual-risks); `[n]` are [sources](#appendix-sources); "question n" is in [Questions for the owner](#questions-for-the-owner). A0's checklist and plan B are in [TP-047's Notes](../../tickets/backlog/TP-047-windows-dataplane.md#notes).
 
@@ -11,19 +11,19 @@ How a Windows device meets what a macOS or Linux device does on master today (TP
 | In | Out |
 |---|---|
 | every `thinkpol` command that applies to a device (below) | the tray (TP-049), invite links, the space switcher: M5 stays the desktop client |
-| both route layouts: `routes` `"all"` and `"overlay"` ([routing](routing.md#overlay-only-routes), TP-296) | a Windows server (`mode` `"server"` is refused, exit 78) |
+| both route layouts: `routes` `"all"` and `"overlay"` ([routing](routing.md#overlay-only-routes), TP-296) | a Windows server (`mode` `"server"` is refused as on macOS: exit 1, `ErrUnsupported`) |
 | the IPv6 leak guard; the kill switch with allow-LAN and the crash posture | Windows on ARM, unless the owner's machine is ARM64 (question 1) |
 | DNS; connect-on-boot; the service: install, update, uninstall, restart on failure | forwarding for other machines: master's devices don't offer it (no subnet-router mode, [milestones](milestones.md#out-of-scope-for-now)); what Windows forwards on its own (hotspot, ICS) is only confined by the kill switch, as `forwardRules` does on Linux |
 | the local API over a named pipe; status, logs, diag (online and offline), rollback, the crash trace | |
 | every transport: `reality`, `udp` | |
 
-**Commands.** `up`, `connect`, `disconnect`, `status`, `spaces`, `logs`, `diag`, `rollback`, `kill-switch`, `allow-lan`, `connect-on-boot`, `rules preset`, `service install|update|uninstall`, `version`. The `dev` tools build on Windows already and aren't device commands; `worker` and `dev netns` are a Linux server's.
+**Commands.** `up`, `connect`, `disconnect`, `status`, `spaces`, `logs`, `diag`, `rollback`, `kill-switch`, `allow-lan`, `connect-on-boot`, `rules preset`, `service install|update|uninstall`, `version`. The `dev` tools build on Windows already and aren't device commands; `worker` and `dev netns` are a Linux server's. Windows has no SIGHUP: a new map is taken within the map poll (`-map-poll`, 5 s), which needs nothing new.
 
 **Testing** (decided 2026-11-15, unchanged). The owner proves Windows on one real device: no CI runners, no VMs. Each adapter has a pure half (layouts, rule rendering, policies, definitions), unit-tested with fakes on every OS, and a thin OS half proven in device sessions: an elevated test binary built on the development machine (`GOOS=windows go test -c -tags windowsdevice`) that prints evidence and undoes its changes. Nothing is built on WFP behaviour A0 hasn't shown; where A0 says no, plan B says what changes.
 
 ## Seams
 
-Windows code goes in `_windows.go` files of the package that owns each seam, where an `_other.go` stub refuses today. `cmd/thinkpol/platform.go` only wires; Windows joins `platform_guard_host.go`'s build tag once its guard exists (W9). KRN-001 lets grpckit serve any `net.Listener`.
+Windows code goes in `_windows.go` files of the package that owns each seam, where an `_other.go` stub refuses today. `cmd/thinkpol/platform.go` only wires. `platform_guard_host.go` wires both the guard and the kill switch, so W9 splits it: Windows joins the guard's file at W9, the kill switch's at W10. grpckit already serves any `net.Listener` (KRN-001, done); W5 changes `peerCredentials.ServerHandshake` (`localapi/auth.go:264`), which refuses all but Unix sockets.
 
 | Seam (master) | Windows provides | Ticket |
 |---|---|---|
@@ -33,7 +33,7 @@ Windows code goes in `_windows.go` files of the package that owns each seam, whe
 | `agent.supported`, `HostLock`, `HostConnectRecord`, `DefaultStateDir`, `openTrustedDir` (`agent/*_other.go`) | device mode; `LockFileEx`; a record stamped with `BootSession`; `%ProgramData%\thinkpol`; DACL checks | W3 |
 | `trusteddir.Open` (`trusteddir/trusteddir.go:19`), `BootSession` (`trusteddir/boot_linux.go:17`) | owner and DACL checks; a volatile registry key | W1 |
 | `routetable.LayoutOf` (`routetable/split.go:34`) | `"overlay"`: node host routes (W3); `"all"`: macOS's split routes without rejects (W9) | W3, W9 |
-| `dns.SetSystem`, `RestoreSystem`, `SystemUpstreams`, `Inspect` (`dns/*_other.go`) | an NRPT rule for the zone (`"overlay"`); DNS on the TUN (`"all"`) | W3, W9 |
+| `dns.SetSystem`, `RestoreSystem`, `SystemUpstreams`, `Inspect` (`dns/*_other.go`) | an NRPT rule for the zone, `SystemUpstreams` and its change source (W3); DNS on the TUN (W9) | W3, W9 |
 | `transport.TCPResends` (`transport/resends_other.go:9`) | `SIO_TCP_INFO` | W4 |
 | `localapi.Listen`, `callerOf`, `Caller`, `Policy` (`localapi/listen_other.go:12`, `auth.go:68,85`) | a named pipe; the OS-blind `Principal` seam | W5 |
 | `service.HostInstaller`, `HostUpdater`, `CheckRoot`, `InstallingUser` (`service/host_other.go`); `System` (`service/install.go:26`) | `sc.exe` behind the `Runner` | W6 |
@@ -58,25 +58,29 @@ Windows is built on today's node file, device file and state directory; [the rev
 | service | systemd unit, launchd plist | the SCM's service `thinkpol`, made by `sc.exe` |
 
 - Both `%ProgramFiles%\thinkpol` and `%ProgramData%\thinkpol` get a protected DACL: SYSTEM and Administrators only. The binary's `previous` keeps `.exe`, as rollback runs its own `service install`.
+- **Trusted owners** are SYSTEM, Administrators and TrustedInstaller; never a user, whose unelevated processes could rewrite the DACL. thinkpol makes its directories with owner Administrators when elevated and SYSTEM as the service, so the service trusts what an elevated `up` made before it (keys and map kept). A0 records the owner an elevated `mkdir` gets.
 - **A foreign `%ProgramData%\thinkpol`.** Any user may create folders in `%ProgramData%`; `trusteddir` refuses one made by someone else, with a foreign write ACE, or a junction. Install renames it aside (`thinkpol.untrusted-<time>`, never following a junction), creates a fresh one and says so: a pre-planted folder costs a re-enrolment, never a lockout.
 
 ## TUN
 
 - **Decision.** Wintun through `golang.zx2c4.com/wireguard/tun` (`CreateTUNWithRequestedGUID`), with a GUID derived from the name, so the LUID, the interface's registry key and its firewall profile stay the same across runs (A1 confirms the LUID). `tun.WintunTunnelType` is set to `thinkpol`; `DefaultName` is `thinkpol`.
-- **`wintun.dll`** is embedded only under `//go:build windows && wintun_embed` (a stub returns `ErrNoWintun` otherwise, so `make lint` and clean checkouts never need it); `make build-windows` fetches Wintun 0.14.1 by pinned SHA-256 and sets the tag. At start the agent rewrites the on-disk DLL if its hash differs; the directory is admin-only [1][24].
+- **`wintun.dll`** is embedded only under `//go:build windows && wintun_embed` (a stub returns `ErrNoWintun` otherwise, so `make lint` and clean checkouts never need it); `make build-windows` fetches Wintun 0.14.1 by pinned SHA-256 and sets the tag. At start the agent rewrites the on-disk DLL if its hash differs [1][24].
+- **Its directory.** Wintun loads the DLL from the executable's directory or System32 (`LoadLibraryEx`, `dll.go:86` in the pinned module). So before writing or loading it, `tun.Create` checks the executable's directory with `trusteddir` and refuses one a non-trusted owner can write: an elevated `up` from Downloads fails. Sessions before the service run from `%ProgramFiles%\thinkpol`.
 - **Offloads.** Wintun has none, and its `BatchSize` is 1, which the router already takes (`router/router.go:186`). TP-299 measured Linux's TUN offloads making no difference, so nothing replaces them.
-- **Leftovers.** The binding has Create, Open, Close and Uninstall, and Close removes only an adapter this process created [2]. A crash's adapter, if one survives, is reused by the restart's create (`tun/tun_windows.go:66-67` in the pinned wireguard-go), so netcfg flushes its addresses, routes and DNS values itself; until A1 records its fate, nothing claims it is gone.
+- **Leftovers.** The binding has Create, Open, Close and Uninstall, and Close removes only an adapter this process created [2]. A crash's adapter, if one survives, is reused by the restart's create (`tun/tun_windows.go:66-67` in the pinned wireguard-go), so netcfg flushes its addresses, routes and DNS values itself. Rollback and uninstall leave it: it has no session, `rollback` and `diag` list it, and the next create reuses it.
 - **Lost.** WireGuard-NT (owns its UDP socket, so transports can't sit under it); tap-windows6; a driver of our own.
 
 ## Addresses, MTU and routes
 
-- **Decision.** `golang.zx2c4.com/wireguard/windows/tunnel/winipcfg` [3] behind a `netcfg` adapter. The overlay MTU is set on the LUID for both families, and again whenever the engine lowers or raises it (TP-300's raise hold); `link_mtu` is OS-blind.
+- **Decision.** `golang.zx2c4.com/wireguard/windows/tunnel/winipcfg` [3] behind a `netcfg` adapter. The overlay MTU is set on the LUID, and again whenever the engine lowers or raises it (TP-300's raise hold); `link_mtu` is OS-blind. IPv6's is set only at 1280 or above: below it the overlay's IPv6 is off (`netcfg.go:296`), and Windows may refuse a smaller one (A1 records it), which would fail the whole Apply. The TUN's IPv6 interface has DAD and router discovery off, so the resolver's IPv6 listen doesn't wait on a tentative address and no router solicitation goes into the TUN.
 - **`routes` `"overlay"` (W3)**, as on macOS: one host route per node address (/32, /128) on the Wintun LUID; nothing is shadowed, as a host route outranks every route around it. Windows has no reject route, so a node address can't be held while the adapter is gone: after a crash the adapter's routes go with it (A1), and node addresses follow the OS's routing until the service restarts the agent, as on macOS (RR69 gains Windows). The links' sockets are not bound and DNS upstreams follow the OS, as on master (`agent/transports.go`). The guard isn't loaded, and the kill switch is refused, as on macOS and Linux.
+- **Equal prefixes.** Windows keeps two routes to one prefix and takes the lower metric (route plus interface). Ours carry route metric 0 on a TUN with the lowest interface metric Windows takes (A1 records it). A foreign route of the same prefix whose metric isn't higher counts as ahead: `overlay_routes_ahead` here, `Ahead` under `"all"` (RR23 gains Windows).
 
 **`routes` `"all"` (W9)**, macOS's layout (`SplitRoutes`): `0/1`, `128/1` and the IPv6 `/2`s into the TUN; direct prefixes and endpoints via the default gateway; foreign routes over tunnelled space shadowed (Windows honours DHCP option 121 and RA route options).
 - **No reject routes.** While the TUN exists the IPv6 halves go into it even with an IPv4-only overlay, and the router refuses what the TUN can't carry; once it's gone, the [guard](#firewall-two-owners-two-sessions) refuses IPv6 and the overlay's networks off the TUN. `LayoutOf` takes the OS as a parameter, so Windows' layouts are goldens on every OS.
 - **Ownership.** Routes on the Wintun LUID are the overlay's; uplink routes have no owner tag, so they go in a route record per owner stamped with the boot session, as on macOS (`netcfg/record_darwin.go`; corrupt records follow RR53).
 - **Links bypass the tunnel by socket.** `SocketControl` sets `IP_UNICAST_IF` (IPv4: the index in network byte order) or `IPV6_UNICAST_IF` (host order) [4][30]. The links' UDP sockets are re-bound on every default-route change, as wireguard-windows does [4], or Wi-Fi → Ethernet would keep the old uplink; `reality` links redial. Endpoint routes stay too.
+- **No upstream routes.** macOS gives each direct DNS upstream a route scoped to the uplink (`RTF_IFSCOPE`, `split.go:385-401`). Windows has no scoped route, and a plain one would send everything to that address (an uplink's DoH resolver) around the tunnel. So Windows' layout adds none, netcfg refuses a `Route.Scope`, and the upstreams' sockets leave by `IP_UNICAST_IF` as the links' do (C1 checks one reaches an address no route on that interface names).
 - **Big tables.** About 27k routes are reported very slow on Windows [5]. Diffs only (`winipcfg.SetRoutes` flushes first, so it isn't used); direct routes go in after the TUN's, tunnelled meanwhile (slow, never a leak); A1 measures 1k and 10k (question 14). Whether `CreateIpForwardEntry2` routes are active-store only is settled by A1's reboot; the record clears survivors.
 
 - **Lost.** Copying winipcfg; `route.exe`/`netsh` (slow, text, no events); a WFP "route" (needs a callout driver).
@@ -101,9 +105,15 @@ Windows is built on today's node file, device file and state directory; [the rev
 4. **Only while `Dnscache` runs alone.** Below about 3.5 GB of memory Windows shares svchost processes between services [40], and a service SID then matches the whole process: the block could cut the DHCP client. So each apply checks that no other service shares `Dnscache`'s process ID (`EnumServicesStatusEx`); if one does, the block isn't placed and `Problem` says so (RR86).
 
 - **The divergence** (question 16; [security.md](security.md#kill-switch) states it). With allow-LAN, Linux and macOS let DNS to the LAN out while connected; Windows can't tell the router's resolver from another LAN one, and multi-homed resolution would send it every query. So on Windows only, LAN and direct-set resolvers are refused (RR85), and a stop or crash with the toggle off leaves no names (RR87). The kill switch's static set refuses DNS everywhere (`NoDNS` and `Upstreams` covered by the agent's permit).
-- **Upstreams.** `SystemUpstreams` reads, through `GetAdaptersAddresses`, the DNS servers of the interfaces holding a default route, the TUN excluded. Direct queries leave from the agent, which the app-ID permit lets through.
+- **Upstreams (W3).** `SystemUpstreams` reads, through `GetAdaptersAddresses`, the DNS servers of the interfaces holding a default route, the TUN excluded. Its change source, `NotifyIpInterfaceChange` plus a registry watch on `Tcpip\Parameters\Interfaces` (coalesced), calls the `Upstreams` callback as macOS's watch does. Direct queries leave from the agent, which the app-ID permit lets through.
 - **`RestoreSystem`** removes the TUN's DNS registry values if the adapter is gone, and the zone's NRPT rule. LLMNR, mDNS and NetBIOS stay the LAN's (RR7); NetBIOS over TCP/IP is off on the TUN. Apps' own DoH is RR3.
 - **Lost.** An NRPT `.` rule for `"all"` (Tailscale's [10]): Group Policy NRPT overrides it [11], it is registry state outliving a crash, and multi-homed queries go on. Disabling multi-homed resolution: incomplete [9], machine-wide. Rewriting the uplinks' DNS: others' state, restored after a crash.
+
+## Inbound: the Windows firewall
+
+- Wintun's network is unidentified, so Windows gives it the Public profile. Defender's inbound blocks sit in their own sublayer and beat our soft permits [16], whatever the layout. So a flow the Mac starts (ping, ssh to Windows) is dropped; Windows → Mac works, as replies pass by state.
+- **Fix (question 21, W3):** the TUN network's category is set to Private at each create, as Tailscale does [47]. Windows' Private-profile rules then decide what other nodes reach, as on a home network.
+- **The first-run prompt.** The resolver listens on the TUN's addresses, so the first `up` from a terminal makes Defender ask about `thinkpol.exe`; the answer stays as a rule for that path. Answer Cancel: `thinkpol.exe` takes no connection from other machines (devices don't listen; the resolver serves this host), and the block it leaves covers only unsolicited inbound to it. B1 checks names still resolve after it; A0 records whether the service prompts at all.
 
 ## Firewall: two owners, two sessions
 
@@ -143,9 +153,10 @@ Windows is built on today's node file, device file and state directory; [the rev
 - **Start:** the agent reports RUNNING once it holds the host lock, before the node starts, so a slow connect is not a start timeout. Its first engine open backs off until BFE answers.
 - **Stops restart.** Every stop but a shutdown exits with a non-zero service code unless install, uninstall or update marked it intended (a marker in `run\`, stamped with the boot session), so any stop is followed by a restart 5 s later; to keep it stopped, disable it first ([recovery](#recovery)). The reason is BFE: `net stop bfe` stops its dependents first, thinkpol among them, while BFE still runs; the restart starts BFE again. A0 proves the order; failing that, `sc.exe start thinkpol` or a restart brings it back (RR78).
 - **Shutdown.** Stop and preshutdown are accepted at Windows' default 10 s preshutdown timeout [35]; a stop cut short aborts any WFP transaction in flight, leaving the static set whole. A stop leaves the down shape ("a stop is not a disconnect").
-- **Connect-on-boot** is the device file's toggle, as on master: the boot session tells a boot's first start from a restart.
+- **Connect-on-boot** is the device file's toggle, as on master: the boot session tells a boot's first start from a restart. A Fast Startup power-on resumes the hibernated agent rather than starting it, so connect-on-boot doesn't fire there: the agent comes back as it was left, as after sleep (A0 confirms).
 
-- **Update** (TP-298 as built, W7): the same command and crash matrix. Windows can't replace a running image but can rename it, so the journal's steps hold: the previous is a hard link (NTFS has them), the new binary's own `service install` stops the service with the intended-stop marker, renames, and starts; `syncDir` is `FlushFileBuffers` on the directory handle.
+- **Update** (TP-298 as built, W7): the same command and crash matrix, plus one step. `service install` writes the binary before it stops the service (`install.go:179`, `:186`), and the CLI itself may run from the installed path; Windows refuses to rename over a running image but renames the image itself (A0). So on Windows `replaceFile` first renames `BinaryPath` aside (`.thinkpol.displaced-*`, its name in the journal first), then renames the new file in; running processes keep their image under the new name. The rest holds: the previous is a hard link (NTFS has them), install stops with the intended-stop marker and starts, `syncDir` is `FlushFileBuffers` on the directory handle.
+- **New crash rows** (W7, on every OS with a fake rename): killed between the two renames, `BinaryPath` is missing and the displaced copy is the replaced binary; the next update, rollback or install renames it back first, and SCM's restarts fail until then (RR87: fails closed). Killed after: master's "installed" row. A displaced copy no process maps is removed by the next run, as staged copies are. Uninstall run from the installed binary renames it aside and deletes it at the next boot (`MOVEFILE_DELAY_UNTIL_REBOOT`).
 - **Crash trace.** SCM gives a service no stderr, so the agent opens `crash-trace` and passes it to `debug.SetCrashOutput`; `up` writes its exit error there. A start takes and empties it as on master (`agent/crashtrace.go`).
 - **Fast Startup.** Windows' default "Shut down" hibernates the kernel session; "Restart" and `shutdown /s` don't [21]. A Fast Startup power-on is expected to keep the process, static objects, boot key, adapter and routes; A0 proves which survive.
 - **Install** follows today's steps (readiness, binary and DLL, group, crash-trace file, stop the old service with the marker, host lock, create or update and start). **Uninstall** marks the stop intended, stops and deletes the service, takes the host lock and runs `ClearHost`, then removes the binary. The group stays, as on Unix, and so does the Wintun driver.
@@ -176,10 +187,10 @@ After fixing or reinstalling: `sc.exe config thinkpol start= auto`, then `sc.exe
 The gates, codes and access levels (`AccessControl`, `AccessAdmin`) are [desktop-client.md](desktop-client.md#the-local-api)'s; Windows-specific (W5):
 
 - **Pipe.** `\\.\pipe\ProtectedPrefix\Administrators\thinkpol\api`, the `-api-socket` default. The session manager's `ProtectedPrefix\Administrators` lets only administrators and SYSTEM create pipes beneath it, so no standard user can squat the name while the service is down; Tailscale's daemon pipe lives there [23][37]. go-winio [22] serves it: it rejects remote clients, creates the first instance exclusively, and exposes the handle.
-- **Every instance carries the DACL.** go-winio v0.6.2 passes the descriptor only for the first handle (`pipe.go:344-371`, `:416-417`). A0 checks the DACL and owner SYSTEM on a second connection; if either differs, our own listener passes it to every instance.
+- **Every instance carries the DACL.** go-winio v0.6.2 passes the descriptor only for the first handle (`pipe.go:344-371`, `:416-417`). A0 checks the DACL and owner on a second connection; if either differs, our own listener passes it to every instance.
 - **A failed Listen isn't fatal** (a name taken in the restart gap, under the prefix only by an administrator): the data plane keeps running and Listen retries with backoff, as "the API never takes the VPN down" says; the CLI sees `service_down`.
-- **DACL** (protected; `O:SY`): SYSTEM and Administrators full; the access group `FILE_READ_DATA`, `FILE_WRITE_DATA`, `FILE_READ_ATTRIBUTES`, `READ_CONTROL`, `SYNCHRONIZE`, and nothing else. Never generic write: it includes `FILE_APPEND_DATA`, which on a pipe is `FILE_CREATE_PIPE_INSTANCE` [38]. Clients dial with exactly those rights at `SecurityIdentification` (`DialPipeAccessImpLevel`), since `DialPipeAccess` is anonymous (`pipe.go:272-273`) [22][23].
-- **The client checks the server on every connection**: `GetSecurityInfo` on its handle must show the owner SID SYSTEM (`OpenProcessToken` on a SYSTEM process is denied to standard users).
+- **DACL** (protected; owner as below): SYSTEM and Administrators full; the access group `FILE_READ_DATA`, `FILE_WRITE_DATA`, `FILE_READ_ATTRIBUTES`, `READ_CONTROL`, `SYNCHRONIZE`, and nothing else. Never generic write: it includes `FILE_APPEND_DATA`, which on a pipe is `FILE_CREATE_PIPE_INSTANCE` [38]. Clients dial with exactly those rights at `SecurityIdentification` (`DialPipeAccessImpLevel`), since `DialPipeAccess` is anonymous (`pipe.go:272-273`) [22][23].
+- **The client checks the server on every connection**: `GetSecurityInfo` on its handle must show the owner SID SYSTEM or Administrators (`OpenProcessToken` on a SYSTEM process is denied to standard users). The server sets `O:SY` as the service and `O:BA` from an elevated terminal (B2 runs before the service); the prefix already keeps everyone else from creating the pipe.
 - **The caller, per connection.** The server impersonates at Identification level (on a locked OS thread), reads the token's user, enabled groups and elevation, and reverts: the analogue of `SO_PEERCRED`. A failed impersonation (an anonymous dial) is no one, never admin.
 
 **Seam.** `auth.go` becomes OS-blind:
@@ -196,25 +207,33 @@ The gates, codes and access levels (`AccessControl`, `AccessAdmin`) are [desktop
 
 ## Tickets
 
-Serial, in the order listed: each ticket keeps master building and its tests green on every OS. Windows files sit behind build tags; from W1 `make lint` vets `GOOS=windows` with `-tags windowsdevice` too and builds `cmd/thinkpol` for Windows. Sizes as estimated; plan for 1.5–2x (past estimates ran about 2x optimistic). Ids are filed when the owner approves; TP-047 is the epic, and W10 keeps TP-076's id.
+Serial, in the order listed: each ticket keeps master building and its tests green on every OS. Windows files sit behind build tags; from W1 `make lint` vets `GOOS=windows` with `-tags windowsdevice` too and builds `cmd/thinkpol` for Windows. Sizes as estimated; plan for 1.5–2x (past estimates ran about 2x optimistic). Ids are filed when the owner approves; TP-047 is the epic, and W10 keeps TP-076's id. Each ticket files the residual rows it ships (the RR table's Ticket column) and the Windows wording of existing rows it changes.
 
 | Id | Size | Depends | What | Proved by |
 |---|---|---|---|---|
-| W1 | M | — | Windows build in `make lint` and `make build-windows` (pinned Wintun); the device harness and A0 probe (`internal/windowsdevice`); `trusteddir` on Windows (owner, DACL, junctions); `BootSession` | unit: DACL rules on parsed descriptors, boot-key states on a fake registry; session A0 |
-| W2 | M | W1 | Wintun `tun.Create`; netcfg on winipcfg (addresses, MTU and its changes, routes on the LUID, survey, watch, clear, inspect); `ifbind` and `blobs.bindTo` by `IP_UNICAST_IF` | unit: netcfg's diff on a fake winipcfg; session A1 (LUID across runs, MTU change, the adapter after `taskkill /F`) |
-| W3 | M | W2 | A Windows device: `supported` (device mode only), state and runtime directories with their DACLs, `openTrustedDir`, host lock, connect record; `routes` `"overlay"`'s layout; `"all"` refused (exit 78) until W9 (question 20); the zone's NRPT rule | unit: overlay layout goldens and NRPT rendering on every OS; session B1: `thinkpol up -connect` in an elevated terminal, ping and ssh the Mac over `reality` and over `udp` |
+| W1 | M | — | Windows build in `make lint` and `make build-windows` (pinned Wintun); the device harness and A0 probe (`internal/windowsdevice`); `trusteddir` on Windows (trusted owners, DACL, junctions); `BootSession` | unit: DACL rules on parsed descriptors, boot-key states on a fake registry; session A0 |
+| W2 | M | W1 | Wintun `tun.Create` with the executable-directory check; netcfg on winipcfg (addresses, MTU and its changes, IPv6 MTU only from 1280, DAD and router discovery off, routes on the LUID, survey, watch, clear, inspect); `ifbind` and `blobs.bindTo` by `IP_UNICAST_IF` | unit: netcfg's diff on a fake winipcfg; session A1 (LUID across runs, MTU change and an IPv6 MTU below 1280, equal-prefix metrics, the adapter after `taskkill /F`) |
+| W3 | M | W2 | A Windows device: `supported` (device mode only, server refused as on macOS), state and runtime directories with their owners and DACLs, `openTrustedDir`, host lock, connect record; `routes` `"overlay"`'s layout with pinned metrics; `"all"` refused until W9 (question 20); the zone's NRPT rule; `SystemUpstreams` and its change source; the TUN network Private (question 21); RR83, RR69 and RR23's Windows wording | unit: overlay layout goldens (a same-prefix foreign route), NRPT rendering, every OS; session B1, [the first reach](#the-first-reach) |
 | W4 | S | W3 | `SIO_TCP_INFO` for TP-303's loss redial | unit: counter parsing; session B1 repeats with `redial_on_loss` shown in status |
-| W5 | M | W3 | Local API over the named pipe; the `Principal` seam; the group | unit: `Policy` over principals and the DACL string, every OS; session B2: status, connect, disconnect, spaces, settings, logs and diag from an unelevated member's terminal |
-| W6 | M | W5 | The service: `sc.exe` System, `Render`, install, uninstall, restart on failure, the intended-stop marker, connect-on-boot | unit: `Render` goldens, install and uninstall on a fake `Runner`; session B3: install, reboot with connect-on-boot, `taskkill` and the restart, uninstall |
-| W7 | M | W6 | `service update` and `-rollback` on NTFS; the crash trace; `rollback`; offline `diag` readers (TP-133) | unit: the update's crash matrix on a temp root, every OS; session B3 continues: update, a forced bad update rolled back, a panic's trace, offline diag |
-| W8 | M | W1 | WFP engine adapter: two sessions, the lock, engine errors and the forced re-apply, closing the dynamic session, the `Dnscache` process check; the library spike (question 11) | unit: the fake engine; A0 already ran its checks |
-| W9 | L | W7, W8 | `routes` `"all"`: split routes without rejects, diffs, the route record, the links' binding and re-bind; the guard on WFP with the DNS and `Dnscache` blocks; DNS on the TUN; `"all"` allowed | unit: layout and guard goldens, the change order on the fake engine; session C1: leak checks, timings (question 14) |
-| W10 | M | W9 | Kill switch on WFP (TP-076): owners, change order, crash posture, allow-LAN, forwarding (F) layers, `linksMarked`, the stop note | unit: kill-switch goldens, going down on the fake engine; session C2: TP-076's acceptance |
-| W11 | S | W10 | Windows diag readers for WFP and the service; RR77–RR88 into RESIDUAL-RISKS.md; mechanism into package docs; the device checklist | session C3: `diag` online and offline after a crash, `net stop bfe`, Fast Startup |
+| W5 | M | W3 | Local API over the named pipe (`ServerHandshake`, the owner check); the `Principal` seam; the group | unit: `Policy` over principals and the DACL string, every OS; session B2: status, connect, disconnect, spaces, the settings commands and diag from an unelevated member's terminal; `logs` from an elevated one (admin-only, as on macOS and Linux) |
+| W6 | M | W5 | The service: `sc.exe` System, `Render`, install, uninstall, restart on failure, the intended-stop marker, connect-on-boot; RR87 | unit: `Render` goldens, install and uninstall on a fake `Runner`; session B3: install, reboot with connect-on-boot, `taskkill` and the restart, uninstall |
+| W7 | M | W6 | `service update` and `-rollback` on NTFS with the displaced-image step; the crash trace; `rollback`; offline `diag` readers (TP-133) | unit: the update's crash matrix with the new rows on a temp root, every OS; session B3 continues: update, a forced bad update rolled back, a panic's trace, offline diag |
+| W8 | M | W1 | WFP engine adapter: two sessions, the lock, engine errors and the forced re-apply, closing the dynamic session, the `Dnscache` process check; the library spike (question 11); RR78 | unit: the fake engine; A0 already ran its checks |
+| W9 | L | W7, W8 | `routes` `"all"`: split routes without rejects or upstream routes, diffs, the route record, the links' and upstreams' binding and re-bind; the guard on WFP with the DNS and `Dnscache` blocks, its wiring split from the kill switch's; DNS on the TUN; `"all"` allowed; RR82, RR85, RR86, RR83's `"all"` half, RR17's Windows half closed | unit: layout and guard goldens, the change order on the fake engine; session C1: leak checks, timings (question 14) |
+| W10 | M | W9 | Kill switch on WFP (TP-076): owners, change order, crash posture, allow-LAN, forwarding (F) layers, `linksMarked`, the stop note, its wiring; RR77, RR79–RR81, RR84, RR88 and the existing rows' kill-switch wording | unit: kill-switch goldens, going down on the fake engine; session C2: TP-076's acceptance |
+| W11 | S | W10 | Windows diag readers for WFP and the service; mechanism into package docs; the device checklist | session C3: `diag` online and offline after a crash, `net stop bfe`, Fast Startup |
 
-**The first ticket that reaches the Mac is W3**: `thinkpol up -routes overlay -connect` (or `routes` `"overlay"` in `node.json`) in an elevated terminal, the Mac by its overlay address. It lacks then: the local API (no `status`, `connect` or `diag` from another terminal), the service and connect-on-boot, the crash trace, `"all"` and with it the guard and the kill switch (`"overlay"` needs neither, as on macOS and Linux), and the loss redial (W4). From W6 the owner can use Windows daily in `"overlay"`.
+**Device sessions.** A0 at the end of W1 (the throwaway probe, before any golden filter); A1 after W2; B1–B3 after W3 to W7; C1–C3 after W9 to W11. Sessions before W6 run the agent from an elevated terminal, from `%ProgramFiles%\thinkpol` (W2's directory check; W3–W5 need no WFP); WFP probes before the service run as a SYSTEM scheduled task (`schtasks /ru SYSTEM`) from the installed path, so the agent permit matches.
 
-**Device sessions.** A0 at the end of W1 (the throwaway probe, before any golden filter); A1 after W2; B1–B3 after W3 to W7; C1–C3 after W9 to W11. Sessions before W6 run the agent from an elevated terminal (W3–W5 need no WFP); WFP probes before the service run as a SYSTEM scheduled task (`schtasks /ru SYSTEM`) from the installed path, so the agent permit matches.
+### The first reach
+
+W3's session B1, in order:
+1. On the development machine: `thinkpol dev keygen node` for the Windows node; its device section in the map spec, with links to an existing Linux entry or relay over `reality` and over `udp` (devices don't listen, `netmap/section.go:447`; macOS can't be a server); `thinkpol dev map build` re-signs the map.
+2. The new map goes to the entry, the Mac and Windows (with Windows' key and `space.pub`); each running node takes it within its map poll. A Mac on the old map has no route to Windows.
+3. On Windows, in an elevated terminal: `"%ProgramFiles%\thinkpol\thinkpol.exe" up -routes overlay -connect` (the default `"all"` is refused until W9).
+4. Ping and ssh the Mac by its overlay address, once per transport.
+
+Windows → Mac works at W3. Mac → Windows needs question 21's fix. W3 still lacks the local API (no `status`, `connect` or `diag` from another terminal), the service and connect-on-boot, the crash trace, `"all"` and with it the guard and the kill switch (`"overlay"` needs neither, as on macOS and Linux), and the loss redial (W4). From W6 the owner can use Windows daily in `"overlay"`.
 
 ## Mechanism (moves to package docs at their tickets)
 
@@ -278,11 +297,11 @@ Readers: interface (winipcfg); routes (`GetIpForwardTable2`: ours by LUID, ours 
 
 ## Proposed residual risks
 
-Proposed, not yet in RESIDUAL-RISKS.md; numbered above master's highest row (RR76, link-health.md's). W11 files them.
+Proposed, not yet in RESIDUAL-RISKS.md; numbered above master's highest row (RR76, link-health.md's). Each row's ticket files it.
 
 | # | Residual | When | What leaks, to whom | Breaks | Why accepted | Ticket |
 |---|---|---|---|---|---|---|
-| RR77 | Boot window (Windows) | toggle on, from power-on to the first apply (after a full restart; Fast Startup per A0) | what the machine sends meanwhile goes direct | D4, R2 | static objects die at restart; persistent ones would outlive a broken install (question 10) | W10 |
+| RR77 | Boot window (Windows) | toggle on, from power-on to the first apply (after a full restart; a Fast Startup power-on resumes the agent, per A0) | what the machine sends meanwhile goes direct | D4, R2 | static objects die at restart; persistent ones would outlive a broken install (question 10) | W10 |
 | RR78 | WFP state not ours | a hard permit in a sublayer evaluated first; a callout driver; BFE stopped (admin only) until it's back | what it permits passes; while BFE is down, everything | D4, D6, R2 | WFP arbitration allows it; `diag` lists them; the agent re-applies when BFE is back, and a stop restarts it | W8 |
 | RR79 | Hyper-V guests and NAT (unproven) | WSL2 (NAT, mirrored), Sandbox, Docker on Hyper-V, VMs on a NAT or external switch | unproven: possibly all their traffic direct [19] | D4, D6, R2 | RR61's counterpart; "unproven" until a device with them runs A0's checks | W10 |
 | RR80 | App ID wider than a mark | kill switch or guard in place | any socket of the installed `thinkpol.exe` as LocalSystem passes | R2 | ALE matches processes; the agent opens no other outbound socket; its path is admin-only | W10 |
@@ -295,7 +314,7 @@ Proposed, not yet in RESIDUAL-RISKS.md; numbered above master's highest row (RR7
 | RR87 | A restart loop (Windows) | the agent dies at every start; SCM restarts it every 5 s without limit [44] | toggle on: no network but the entries; toggle off, `"all"`: IPv4 by address only, no names (the guard's static DNS block) | — | fails closed; [recovery](#recovery) disables, kills, rolls back | W6, W10 |
 | RR88 | Forwarded traffic (Windows) | the kill switch in place while the device forwards (hotspot, ICS, WinNAT) | down, a routed client's DNS to an entry on the LAN (Linux refuses it); packets from an entry or `Direct` to a LAN address, not only replies | R4 | F has no ports or direction; routed clients reach the TUN, the entries and `Direct` but `lists.Local` (question 18); unproven without forwarding (question 17) | W10 |
 
-Existing rows: RR17's Windows half closes; RR44 drops Windows; RR69 gains "Windows: as macOS, a crash takes the node routes with the adapter"; RR18 gains "Windows: new direct flows refused at once (live ones per A0); names refused until restart or rollback"; RR62 gains "Windows: DNS to the LAN, and `Dnscache` to any unicast address, is refused in both shapes (RR85); forwarded clients reach no LAN address but the entries (RR88)"; RR58 gains Windows' window of about a second; RR59 points to RR77; RR3, RR7, RR15, RR21–RR23, RR43 and RR51 gain Windows wording.
+Existing rows, each changed by the ticket that ships the behaviour: RR17's Windows half closes (W9); RR44 drops Windows (W3); RR23 gains "Windows: a foreign same-prefix route takes the address only with a metric no higher than ours" (W3); RR69 gains "Windows: as macOS, a crash takes the node routes with the adapter"; RR18 gains "Windows: new direct flows refused at once (live ones per A0); names refused until restart or rollback"; RR62 gains "Windows: DNS to the LAN, and `Dnscache` to any unicast address, is refused in both shapes (RR85); forwarded clients reach no LAN address but the entries (RR88)"; RR58 gains Windows' window of about a second; RR59 points to RR77; RR3, RR7, RR15, RR21–RR23, RR43 and RR51 gain Windows wording.
 
 ## Questions for the owner
 
@@ -323,13 +342,14 @@ Answer as "1a 2b …"; the machine questions separately.
 - (16) **The DNS divergence.** a) accept: no LAN or direct-set resolver while connected under `"all"` on Windows (RR85), stated in security.md; b) later: allow-LAN may name LAN resolvers to permit; c) match the other OSes (lets lookups reach the router: rejected). *Rec: a*, b if a member asks.
 - (18) **Forwarded clients and the LAN** (kill switch in place). a) F uses `Direct` minus `lists.Local`: no LAN address but the entries, connected or not (stricter than Linux; RR88); b) F uses `Direct` whole, as Linux. *Rec: a:* closed, and F can't refuse DNS by port.
 - (19) **Recovery without the tray.** r4 proposed a Start-menu "restore network" shortcut and two cross-OS rollback options (`-kill-switch-off`, `-wait`). a) drop all three: [recovery](#recovery) disables the service first, so plain rollback suffices and macOS and Linux don't change; b) keep them. *Rec: a*; the shortcut comes back with the tray at M5 if wanted.
-- (20) **`routes` `"all"` before W9.** The node file's default is `"all"`, which Windows can't enforce until W9. a) refuse it on Windows (exit 78, naming `"overlay"`), so the owner sets `"overlay"` explicitly; b) default to `"overlay"` on Windows only. *Rec: a*: no OS-dependent default to undo, and no silent change of what a device protects.
+- (20) **`routes` `"all"` before W9.** The node file's default is `"all"`, which Windows can't enforce until W9. a) refuse it on Windows (exit 1, `ErrUnsupported`, as server mode on macOS, naming `"overlay"`), so the owner sets `"overlay"` explicitly; b) default to `"overlay"` on Windows only. *Rec: a*: no OS-dependent default to undo, and no silent change of what a device protects.
+- (21) **Reaching Windows from other nodes** (Defender's Public profile drops what the Mac starts). a) the TUN network set to Private at each create (W3): Windows' own Private rules decide, as on a home network; b) one Defender rule from install (W6): any inbound from the overlay's networks on the TUN; c) neither: Windows reaches others, not the reverse. *Rec: a:* Tailscale's choice [47], no blanket opening, and what the owner allows on a home network applies.
 
 Dropped: **15** (the tray and a stopped service): the tray is out of the detour (owner, 2026-12-12); it returns with TP-049. Until then the service keeps Windows' default DACL.
 
 ## Appendix: sources
 
-Checked 2026-11-15 (43, 45: 2026-11-16; 46: 2026-12-12).
+Checked 2026-11-15 (43, 45: 2026-11-16; 46, 47: 2026-12-12).
 
 1. Wintun: <https://git.zx2c4.com/wintun/about/>
 2. Wintun README: <https://git.zx2c4.com/wintun/tree/README.md>
@@ -377,3 +397,4 @@ Checked 2026-11-15 (43, 45: 2026-11-16; 46: 2026-12-12).
 44. Microsoft, `SERVICE_FAILURE_ACTIONS`: <https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_failure_actionsw>
 45. Microsoft, filtering condition identifiers: <https://learn.microsoft.com/en-us/windows/win32/fwp/filtering-condition-identifiers->
 46. Microsoft, `SIO_TCP_INFO` and `TCP_INFO_v0`: <https://learn.microsoft.com/en-us/windows/win32/winsock/sio-tcp-info>, <https://learn.microsoft.com/en-us/windows/win32/api/mstcpip/ns-mstcpip-tcp_info_v0>
+47. Tailscale, setting the adapter's network category to Private: <https://tailscale.com/docs/reference/messages/client/set-network-category-failed>

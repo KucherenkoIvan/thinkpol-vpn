@@ -17,7 +17,7 @@ branch: ""
 A Windows device does what a macOS or Linux device does on master, from the CLI: the detour before the configuration revision, link health and M3 (owner, 2026-12-12). The first goal is reaching the owner's Mac from Windows over the tunnel.
 
 ## Scope (split before starting)
-The design and the proposed split are in [docs/design/windows.md](../../docs/design/windows.md) (r5): what is in and out ("The detour"), the tickets W1–W11 with sizes, dependencies and how each is proved ("Tickets"), the device sessions, the proposed residual rows RR77–RR88 and the owner questions ("Questions for the owner"). The tickets are filed, and this epic is split, once the owner answers the questions and approves the note.
+The design and the proposed split are in [docs/design/windows.md](../../docs/design/windows.md) (r6): what is in and out ("The detour"), the tickets W1–W11 with sizes, dependencies and how each is proved ("Tickets"), the device sessions, the proposed residual rows RR77–RR88 and the owner questions ("Questions for the owner"). The tickets are filed, and this epic is split, once the owner answers the questions and approves the note.
 
 ## Out of scope
 - The tray, invite links and the space switcher: M5 (TP-049, TP-051).
@@ -58,11 +58,18 @@ BFE and SCM:
 - the throwaway service, with `actions= restart/5000`, dies four times: whether a fifth start happens (the last action repeats);
 - Fast Startup: which of the service, the static objects, the volatile key, the adapter and the routes survive "Shut down".
 
-Pipe: a member's `CreateNamedPipe` on the name fails, a non-admin can't create under the prefix; the client connects **twice** and the second connection's handle shows the DACL and owner SYSTEM; impersonation at Identification reads the caller, and an anonymous dial is no one.
+Pipe: a member's `CreateNamedPipe` on the name fails, a non-admin can't create under the prefix; the client connects **twice** and the second connection's handle shows the DACL and the owner (SYSTEM as a SYSTEM task, Administrators from an elevated terminal); impersonation at Identification reads the caller, and an anonymous dial is no one.
 
 DNS:
 - the DNS block under `pktmon`; the `Dnscache` block with DoH set on the uplink, on 443 and on 5355 to a unicast address (both refused), with mDNS to 224.0.0.251 passing;
 - `tasklist /svc /fi "services eq dnscache"`: `Dnscache` alone in its process; the process token holds `NT SERVICE\Dnscache` (and which other service SIDs).
+
+Files and the firewall:
+- **the running image**: with a copy of the probe running from a test directory, renaming a file over it fails and renaming it aside succeeds, the process running on; `CreateHardLink` to it works;
+- the owner an elevated `mkdir` under `%ProgramData%` gets (the user or Administrators), and that the probe can set Administrators as owner;
+- whether a SYSTEM scheduled task listening on a non-loopback address raises Defender's prompt.
+
+Later sessions, as they need a TUN: A1, an IPv6 MTU below 1280 (refused or taken) and the lowest interface metric, and which of two equal-prefix routes wins; B1, the Wintun network's profile (Public expected) and Defender's inbound block beating a soft WFP permit, names resolving after the prompt's Cancel; C1, an `IP_UNICAST_IF` socket reaching an address no route on its interface names.
 
 May stay unproven on this device, and their rows say so:
 - ND at ALE (needs native IPv6; RR81);
@@ -93,6 +100,7 @@ Nothing to probe: the preshutdown timeout (`sc.exe` sets it; nothing depends on 
 | the service SID matches `Dnscache` alone | no `Dnscache` block anywhere; `Problem` reports it (RR86) |
 | 10k conditions in one filter | chunked filters (only if the OR row holds) |
 | an unsigned binary runs | question 13 b or c before anything else |
+| a running image renames aside | update and uninstall stop the service with the marker first, and refuse to run from the installed path |
 | kernel ND meets ALE | the ND permit (weight 7) is harmless; RR81 narrows |
 | WSL2 or Docker leaks | RR79 says "leaks" instead of "unproven"; a follow-up for the F layers |
 
@@ -101,3 +109,4 @@ Nothing to probe: the preshutdown timeout (`sc.exe` sets it; nothing depends on 
 - 2026-10-15 docs (backlog grooming): depends on TP-075; Windows service scope from TP-046
 - 2026-10-15 docs (backlog grooming, review fixes): depends_on TP-046; removed redundant split note
 - 2026-12-12 docs: windows.md r5 refreshed to master for the Windows CLI detour (owner, 2026-12-12); split, sessions and questions moved to the note; milestone M2w proposed for the detour
+- 2026-12-12 docs: windows.md r6, two reviews applied (update's displaced-image step, upstream routes, the first reach, inbound firewall, ticket-owned residual rows); A0 checklist and plan B extended
