@@ -23,7 +23,7 @@ Members' last choices live in a binary protobuf with field presence, written onl
 
 ## Out of scope
 - `allow_lan`'s routing change: TP-309.
-- `transport_standby`: parked with link health.
+- `failover` (was `transport_standby`): added with link-health's failover ticket (H5), which makes it act; see docs/design/link-health.md#failover-modes.
 
 ## Acceptance
 - [ ] each field's fallback order (file, `device.defaults`, built-in) is tested
@@ -39,3 +39,4 @@ Members' last choices live in a binary protobuf with field presence, written onl
 
 ## Log
 - 2026-12-11 created in backlog (configuration revision r6, approved by the owner 2026-12-11)
+- 2026-12-11 amended to link-health r4's configuration shape
