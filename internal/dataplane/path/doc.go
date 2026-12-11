@@ -65,15 +65,65 @@
 //
 // What the lanes can't reach is the outer TCP's own send buffer below the
 // writer (a reality link's unsent bytes): under a saturating upload at
-// 2–20 Mbit/s the lab measured 0.1–1.2 MB unsent, 0.4–0.8 s at the rate,
-// whatever the link queue. So the WireGuard control lane and CoDel keep
-// handshakes on time and the round trip near the path's only where that
-// buffer stays small (TCP_NOTSENT_LOWAT, a separate change). With the
-// kernel's default buffers, at 2 Mbit/s they halve the median round trip
-// under load (0.73–0.79 s against 1.58–1.68 s, 3 runs each) and cut the
-// inner TCP's retransmits to a third, but handshakes still wait behind
-// the outer buffer; at 5 Mbit/s goodput was about 8% lower (one run per
-// cell).
+// 2–20 Mbit/s the lab measured 0.1–1.2 MB unsent with the kernel's own
+// bound, 0.4–0.8 s at the rate, whatever the link queue. So reality
+// bounds it (TCP_NOTSENT_LOWAT, the node's notsent_lowat: the reality
+// package doc), and the packets that would have waited there wait in
+// these lanes instead: with it, at 2 Mbit/s and a 100 ms round trip,
+// handshakes complete about 0.3 s after falling due rather than 7 s, and
+// the median round trip under load is 243–267 ms rather than 729–764 (3
+// runs each, TP-305); CoDel drops about half as many packets as before
+// and the WireGuard control lane never fills. At 100 Mbit/s and 100 ms
+// the default bound and the control arm (the same build with the bound
+// off, the kernel's own) measured within noise: medians of 77.8 against
+// 78.4 Mbit/s with the order balanced (16 runs each) and 78.3 against
+// 76.6 (6 each); pooled with two labs that ran the bound first every
+// time, 76.4 against 78.6 (25 each, −2.8 %, single runs 61–82). Off
+// (notsent_lowat 0), at 2 Mbit/s the lanes still halve the median round
+// trip under load (0.73–0.79 s against 1.58–1.68 s with the legacy queue)
+// and cut the inner TCP's retransmits to a third, but handshakes wait
+// behind the outer buffer; at 5 Mbit/s goodput was about 8% lower (one
+// run per cell).
+//
+// The bound's default size is the link's own (reality.NotSentFor), from
+// what this layer measures of it (pace.go) and hands its transport as a
+// transport.PathView on the node's watcher tick, every half second:
+//   - the rate: the highest rate the writer wrote at in the window (two
+//     half windows of 5 s), from the link's bytes out, sampled with the
+//     clock on each tick at least 250 ms after the last, except over an
+//     interval in which the transport changed its bound (the socket took
+//     a raise up at once, which isn't the rate the link carries);
+//   - the round trip: the shortest in the window, from probes (the far end
+//     replies at once) and from one frame at a time that expects an answer
+//     (liveness's rule: no replies, no keepalives), timed from its write
+//     to the first ack that covers it, if that came within the answer
+//     window's top (Options.Response.Max). A later ack is the far end
+//     having had nothing to write: on an idle link the reply to a probe
+//     waits for the far end's next probe, 8–24 s.
+//
+// A long silence turns the window's halves rather than emptying them, so
+// one late sample never discards a better one before it. The minimum, not
+// liveness's smoothed round trip: under load that includes the queues, the
+// bound's own among them, and a bound sized from it would grow the delay
+// it is sized from. With the minimum the bound's own part can't run away:
+// a sample includes at most the bound's bytes at the rate (bound ÷ rate),
+// and under a two-way load the far end's bound too, which its acks wait
+// behind. With the bound a quarter of rate × minimum, the minimum settles
+// at no more than 4/3 of the path's own round trip under a one-way load
+// and twice it under a two-way one, so the bound's fixed point is a third,
+// or a half, of rate × the path's round trip. The transport's step keeps a
+// bound within a step of that: climbing from the floor it stops a step
+// past a quarter (TestPaceAfterIdleUnderAOneWayUpload,
+// TestPaceClimbsBackFromBelowCapacity); after the path's round trip falls
+// it may stay up to 0.6 (one-way) or 1.5 (two-way) of rate × round trip,
+// and no higher (TestPaceAfterAQueueDrainsUnderATwoWayLoad). The drain
+// assumption: the minimum is the path's own round trip only if some sample
+// in the last 5–10 s came while the bottleneck's queue was short. A
+// standing queue that never drains is part of the path's round trip as far
+// as this layer can see, and the bound follows it, up to 0.6 (one-way) or
+// 1.5 (two-way) of the rate times the path with its queue, never by its
+// own bytes (TestPaceUnderAGrowingQueue); a frame waiting past the answer
+// window doesn't count, so past it only probes measure the path.
 //
 // [Options.LegacyQueue] is the lab's baseline only: one tail-drop queue
 // for every packet frame, no WireGuard control lane, no CoDel, as before

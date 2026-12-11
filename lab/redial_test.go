@@ -415,7 +415,7 @@ func TestASaturatedCleanUplinkDoesNotRedial(t *testing.T) {
 func TestALossyConnectionUnderASaturatingUploadMoves(t *testing.T) {
 	t.Parallel()
 	k := newSendQueueLab(t, sendQueueWmem)
-	stop := k.up(2, nil)
+	stop := k.up(2, sendQueueRTT, nil)
 	defer stop()
 	upload := k.dev.Start(t, "iperf3", "-c", k.target.String(), "-t", "150")
 	defer func() { _ = upload.Stop() }()

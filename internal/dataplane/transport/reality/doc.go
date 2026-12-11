@@ -248,6 +248,36 @@
 // an attempt that times out is retried on a fresh socket, from a new
 // source port, within the dial's context; a refusal isn't retried.
 //
+// Every link's TCP connection, dialled or accepted (a worker's included,
+// on the descriptor its supervisor handed over), holds at most a bound of
+// bytes not yet sent (TCP_NOTSENT_LOWAT: transport.SetTCPNotSentLowat),
+// the node's notsent_lowat: past it the link's writer waits, and what the
+// path layer sends meanwhile waits in the link's queue, where its
+// WireGuard control lane and CoDel act (internal/dataplane/path, "Send
+// queue"), rather than behind the kernel's own buffer. The bound adds at
+// most its size at the path's rate to a packet's wait and doesn't limit
+// the bytes in flight. On Linux; on macOS the option is set but holds a
+// Go writer back little (measured on loopback: the send buffer still
+// fills), and Windows has none.
+//
+// By default (Options.NotSentAuto, notsent_lowat "auto") each link's bound
+// is its own: 16 KiB from the start, then a quarter of its bandwidth-delay
+// product from the path layer's view of it (link.ObservePath, NotSentFor),
+// 16 KiB to 4 MiB, set again when it moves by a step. The round trip the
+// path layer measures includes the bound's own wait, and under a two-way
+// load the far end's, so under a saturating load the bound settles near a
+// third of the rate times the path's own round trip one way, a half both
+// ways (within NotSentFor's step of it), and adds that much to a packet's
+// wait; below
+// about 0.5 Mbit/s at a 100 ms round trip the 16 KiB floor holds more. A
+// fixed size either held too much at 2 Mbit/s or cost goodput at
+// 100 Mbit/s and 100 ms (TP-305's numbers). A socket that refuses the
+// option keeps the kernel's own bound under auto: the link is made, and
+// its first view reports the refusal, which the path layer counts and
+// logs; a fixed bound refused fails the dial, or closes the accepted
+// connection, logged (Options.Log). The socket call is the only
+// OS-specific part: the estimate is the path layer's, from its own frames.
+//
 // A link is a transport.ResendReader: it reads its TCP connection's send
 // counters (transport.TCPResends: TCP_INFO on Linux, TCP_CONNECTION_INFO
 // on macOS, none elsewhere), by which the path layer judges its loss and
