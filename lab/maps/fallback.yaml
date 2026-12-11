@@ -1,0 +1,27 @@
+# The lab's fallback map (TP-300): device-a reaches server-1 over reality,
+# with udp as the fallback endpoint, both on server-1's IPv4 address.
+# Development tooling; the format is in `thinkpol dev map spec`.
+#
+# Docker assigns the addresses once the lab is up: set SERVER_1_IPV4 and
+# SERVER_1_IPV6 to server-1's on the servers network, and CAMOUFLAGE_IPV4
+# to the camouflage node's on the world network (lab.Upstream).
+
+nodes:
+  - name: server-1
+    kind: server
+    endpoints:
+      - reality://${SERVER_1_IPV4}:443
+      - udp://${SERVER_1_IPV4}:4500
+    reality:
+      target: ${CAMOUFLAGE_IPV4}:443
+      server_names: [camouflage.example.net]
+    ingress: true
+  - name: device-a
+    kind: device
+  - name: device-b
+    kind: device
+
+paths:
+  - [device-a, server-1]
+  - [device-b, server-1]
+  - [device-a, server-1, device-b]

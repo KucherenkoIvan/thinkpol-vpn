@@ -21,14 +21,17 @@ Each area's design is a file of its own under `docs/design/`; this file is the e
 | [Security](docs/design/security.md) | the threat model, the rules, the IPv6 leak guard, the kill switch, node safety |
 | [Overlay](docs/design/overlay.md) | the data plane, IPv6 addressing, destination routing, direct paths, the node agent |
 | [Transports](docs/design/transports.md) | the transport port and traffic shape |
-| [Server agent](docs/design/server-agent.md) | the supervisor, one worker per space, egress |
+| [Path liveness](docs/design/path-liveness.md) | how a link is proven alive: liveness on data, idle probes backing off (TP-080; approved by the owner, 2026-11-22) |
+| [Server agent](docs/design/server-agent.md) | the supervisor, one worker per space, egress, container mode |
 | [Routing](docs/design/routing.md) | routing rules, the route table, DNS, lists |
 | [Desktop client](docs/design/desktop-client.md) | the client and the local API |
 | [Windows](docs/design/windows.md) | the Windows device (M5, TP-047, TP-076): a design for review, not built: WFP kill switch and its crash posture, DNS, the service, the named-pipe local API, ticket split |
 | [Control plane](docs/design/control-plane.md) | the controller, the signed map, joining, kernel usage |
-| [Censor lab](docs/design/lab.md) | the lab and its censor modules |
+| [Censor lab](docs/design/lab.md) | the lab and its censor modules; device testing |
 | [Milestones](docs/design/milestones.md) | the done-when checks, out of scope |
 | [Configuration](docs/design/configuration.md) | the three levels (network, node, device), what lives where, precedence and narrowing, file formats |
+| [Configuration revision](docs/design/config-revision.md) | approved 2026-12-11, built by TP-310 to TP-319: four kinds of file in four places (`config.json`, the space directory, `preferences.pb`, the cache), flags and the file only, permissions as an allowlist, the map's section changes, a clean break (no migration) |
+| [Link health](docs/design/link-health.md) | approved 2026-12-12, built by TP-320 to TP-325: transports as plugins that judge their own links (`healthy`, `degraded`, `down`), one endpoint rule with per-endpoint cooldowns, redial without the trial judge, `skip_when_degraded`, failover modes `dial`/`probe`/`warm` |
 | [API overview](docs/design/api-overview.md) | the user-facing surface as built (CLI, local API, configuration, on-disk state), the planned additions, and a consistency review (TP-139); a snapshot, not a source of truth |
 | [API overview: reference](docs/design/api-overview-reference.md) | the overview's command-by-command CLI and local API reference, with example output |
 
@@ -57,7 +60,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`dataplane/rules`](internal/dataplane/rules/doc.go) | matchers, presets, compilation into prefixes |
 | [`dataplane/routetable`](internal/dataplane/routetable/doc.go), [`dataplane/netcfg`](internal/dataplane/netcfg/doc.go) | route-table mode on Linux and macOS; routes and rules |
 | [`dataplane/ifbind`](internal/dataplane/ifbind/doc.go), [`dataplane/trusteddir`](internal/dataplane/trusteddir/doc.go), [`dataplane/nsthread`](internal/dataplane/nsthread/doc.go) | socket binding; trusted directories; namespace threads |
-| [`dataplane/firewall`](internal/dataplane/firewall/doc.go) | the IPv6 leak guard (nftables, pf); later the kill switch |
+| [`dataplane/firewall`](internal/dataplane/firewall/doc.go) | the IPv6 leak guard and the kill switch (nftables, pf) |
 | [`dataplane/egress`](internal/dataplane/egress/doc.go) | a server's uplink |
 | [`dataplane/dns`](internal/dataplane/dns/doc.go) | the resolver; pointing the OS at it |
 | [`dataplane/blobs`](internal/dataplane/blobs/doc.go), [`lists`](internal/lists/doc.go) | lists and their distribution |
@@ -65,6 +68,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`features`](internal/features/doc.go), [`shared`](internal/shared/doc.go) | the controller; the planned canvas |
 | `proto` | the buf module; `gen/` is generated |
 | [`lab/censor`](lab/censor/doc.go), [lab/README.md](lab/README.md) | the censor framework and the lab |
+| [`lab/devicetest`](lab/devicetest/doc.go), [`lab/devicetest/safety`](lab/devicetest/safety/doc.go) | the device-test harness: what a run guarantees, how a plan is written, and its frozen safety core |
 
 ### Repository layout
 

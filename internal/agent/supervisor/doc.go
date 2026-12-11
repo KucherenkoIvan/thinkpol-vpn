@@ -2,9 +2,12 @@
 // each in its own user, network, mount, PID, IPC, UTS and cgroup namespaces
 // (see package worker), wired to the root namespace by a veth pair,
 // restarted with backoff when it dies, and never outliving the supervisor.
-// It also owns the node's public listeners for every space at once, and the
-// root namespace's firewall that keeps the spaces apart and lets their
-// egress out. See docs/design/server-agent.md "Server agent: one worker per space".
+// In container mode the container is the one space's isolation instead,
+// its worker in the container's own namespaces ("Container mode"). It also
+// owns the node's public listeners for every space at once, and the root
+// namespace's firewall that keeps the spaces apart and lets their egress
+// out. See docs/design/server-agent.md "Server agent: one worker per
+// space".
 //
 // # Slots and wiring
 //
@@ -57,14 +60,17 @@
 // whole life, so a worker never outlives the supervisor and its namespace
 // dies with it. The worker then pivots into a minimal root, drops
 // SYS_ADMIN and everything but the network capabilities, and sets
-// no_new_privs (package worker).
+// no_new_privs (package worker). Worker starts are serialized (forkMu): Go
+// writes a child's id maps through fds without close-on-exec, which a
+// worker forked meanwhile would inherit.
 //
 // The worker talks to the supervisor over two unnamed SOCK_SEQPACKET
 // socket pairs (package ipc): a control socket (Init, config, lifecycle,
 // stream handoff) and a data socket (forwarded datagrams). The supervisor
 // sends Init, waits for Ready (ReadyTimeout, 10 s by default) and only then
-// routes traffic to the worker; Stop gives it StopTimeout (5 s) before a
-// kill.
+// routes traffic to the worker, once it has also answered for the shared
+// listeners ("Shared listeners"; [WorkerInfo.Ready] is set from then on);
+// Stop gives it StopTimeout (5 s) before a kill.
 //
 // A worker that exits is restarted with backoff ([DefaultBackoff]: 500 ms,
 // doubling up to 30 s, back to 500 ms after a run of a minute), each time
@@ -207,17 +213,44 @@
 // Turning forwarding on resets other sysctls (IPv4: accept_redirects and
 // every interface's forwarding; IPv6: every interface's forwarding), and
 // turning it off resets them again, so the record keeps their earlier
-// values.
+// values. An attempt that fails before its switch is flipped puts back
+// the accept_ra values it wrote, and nothing else: a switch someone else
+// turned on meanwhile stays on. An accept_ra value that can't be put back
+// (here, on Close, or by a successor) stays in the record under a switch
+// that isn't the supervisor's, so the next attempt or start tries again.
 //
 // It records what it changed in [DefaultRuntimeDir] (forwarding.json, on a
-// tmpfs like the sysctls' own lifetime), so a successor after a crash
-// adopts the families whose switch still holds what was written. It puts
-// everything back, side effects included and each only if still unchanged
-// since, when no space needs it and on Close, before it removes its
-// tables, never the other way round, or the root would forward everything
-// for a moment. Forwarding it can't turn off keeps its tables and its
-// record, so the root still forwards nothing else and the next start tries
-// again.
+// tmpfs like the sysctls' own lifetime, so no earlier boot's record is
+// ever read), so a successor after a crash adopts the families whose
+// switch still holds what was written. Every write is in the record before
+// it is made, so a crash at any point leaves nothing unrecorded: the
+// accept_ra values are recorded before they are written; then the switch,
+// with the earlier values of what flipping it resets, before it is
+// flipped; what those hold after is recorded on the next save, and a
+// successor that finds them missing takes what they hold then. A record
+// that can't be saved fails the attempt, which puts back what it wrote; a
+// record of a flipped switch is saved already. The record is written to a
+// temporary file and renamed over the old one, so a reader never sees half
+// of it (no fsync: a tmpfs keeps it across a crash, and a reboot clears it
+// with the sysctls). Only the holder of the node's supervisor role reads
+// or writes it, so a successor never starts while its predecessor lives.
+// A successor puts back the accept_ra values of a family it doesn't adopt
+// (its switch never flipped, or turned off since) that still hold 2. A
+// switch someone else turns on after the supervisor read it at 0 is taken
+// as the supervisor's: by the live supervisor, which keeps it as its own
+// until it puts forwarding back, and, if it died between the record's save
+// and its own write of 1, by a successor when it next loads the record,
+// however long the service stays down until then. That
+// fails closed: the successor's tables confine that forwarding to the
+// spaces (dropping, say, a container runtime's forwarded traffic), and it
+// turns it off when no space needs it.
+//
+// It puts everything back, side effects included and each only if still
+// unchanged since, when no space needs it and on Close, before it removes
+// its tables, never the other way round, or the root would forward
+// everything for a moment. Forwarding it can't turn off keeps its tables
+// and its record, so the root still forwards nothing else and the next
+// start tries again.
 //
 // A service uninstall leaves no next start, so [ClearLeftovers] does a
 // dead supervisor's cleanup there and then: holding the node's supervisor
@@ -225,6 +258,81 @@
 // routes its configurator recorded, puts back the forwarding its record
 // names, then removes its tables, which stay, as on Close, while that
 // forwarding can't be turned off or the record can't be read.
+//
+// # Container mode
+//
+// With [Options.Isolation] [IsolationContainer] the container the server
+// runs in is its one space's isolation (docs/design/server-agent.md
+// "Container mode"), and nothing above that needs SYS_ADMIN happens: no
+// namespaces, veth, transit addresses, cgroups, root forwarding record or
+// arp table. New picks the mode's isolator once (isolator_linux.go:
+// namespacesIsolation, containerIsolation); nothing else asks the mode.
+//
+// Before it touches anything (the root configurator, the lock directory,
+// a table) container mode checks where it runs, reading only. It refuses
+// where /proc/sys/net is writable (statfs: a host, or a privileged
+// container, where what it set could be a host's) and in the host's
+// network namespace (docker run --network host), told by
+// net.core.netdev_max_backlog and net.core.netdev_budget together,
+// device-wide sysctls the kernel registers in the initial network
+// namespace alone (both, so a kernel making one per namespace doesn't
+// refuse every container). It refuses without NET_ADMIN, SETUID, SETGID and KILL
+// in its permitted set, naming the --cap-add flags (KILL: the worker is
+// another user, and a supervisor without it couldn't kill one that doesn't
+// stop). SetSpaces refuses a second space ([ErrOneSpace]).
+//
+// The worker is fork+exec'd in the supervisor's own namespaces, as the
+// slot's user and group ([DefaultUIDBase]) with no supplementary groups,
+// carrying as ambient capabilities only those of NET_ADMIN, NET_RAW and
+// NET_BIND_SERVICE the container gives the supervisor, with Setsid and the
+// parent-death signal as in namespaces mode; Init tells it so
+// (ipc.Init.Container) and it sandboxes itself without namespaces (package
+// worker). Its /proc entries are another user's, closed to a supervisor
+// without SYS_PTRACE, so its namespace isn't opened: it is the
+// supervisor's. netcfg.LockDir is made sticky and writable but not
+// readable by others (1733), its parent searchable (0711), so the worker
+// takes its own configurator's lock there but can't list or replace
+// root's.
+//
+// The container's table (TableName, family inet, in the supervisor's own
+// namespace; container_linux.go has it in nft syntax) stands in for the
+// root's and the space's: what the space forwards, from its TUN and
+// WireGuard devices (the only interfaces of type "none" in a container),
+// goes through the flow cap, the refused destinations less
+// [Options.EgressAllowed], and out of the uplink only in the families its
+// grant and the uplink allow (a family granted and not carried refused
+// with ICMP "no route"), masqueraded within [MasqueradePorts]; only
+// replies come back in. Every packet out meets those rules, not only a
+// flow's first, so a grant taken back needs no conntrack flush. A unicast
+// packet that comes in on the container's own interfaces (not lo) reaches
+// only that interface's addresses (fib daddr . iif type local), so a
+// neighbour on the Docker network can't send to an overlay address on the
+// worker's devices, which Linux would otherwise accept on any interface.
+// The worker's own sockets (meta skuid) reach lo and its own devices, and
+// the uplink only for its dials and its egress, under the same cap and
+// refusals; every other interface is refused. The worker holds NET_ADMIN
+// in that namespace, so the table binds a worker that follows its map,
+// not one taken over (RESIDUAL-RISKS.md RR68).
+//
+// Container mode reads sysctls and never writes one: the run line sets
+// them (docker run --sysctl). New checks every one it could ever need,
+// whatever the map: reverse-path filtering not strict (all and default at
+// 0 or 2), forwarding in both families (IPv6's tolerated absent, a kernel
+// without IPv6), and ip_unprivileged_port_start 0 unless the container
+// gives NET_BIND_SERVICE (the listeners, the worker's resolver on 53); one
+// that doesn't hold is an error naming it and the --sysctl that sets it.
+// SetSpaces checks again, before it changes anything, that the container
+// forwards the families the new space's egress uses: a map refused there
+// changes neither the shared listeners' credentials, nor the worker's
+// config, nor the grant the table is built from. accept_ra is moot:
+// Docker gives a container its addresses and routes, not router
+// advertisements, and there is no veth end.
+//
+// In namespaces mode a /proc/sys that refuses a write is tolerated where
+// the value already holds: the root end's accept_ra 0 otherwise fails the
+// worker's start, naming net.ipv6.conf.default.accept_ra (a new veth
+// takes the default's value), and forwarding the supervisor can't turn on
+// is a warning naming the --sysctl of the family that failed.
 //
 // # Shared listeners
 //
@@ -255,6 +363,43 @@
 // a stream listener's is always its transport's own (reality splices to
 // its target), and SetListeners refuses a stream listener given a
 // Camouflage.
+//
+// A new listener starts serving only once the worker of every space it
+// may be routed to (every datagram listener, and a stream listener of a
+// transport the space's inbound table has links of) is routed to and
+// knows it: a connection routed to a space with no worker attached is
+// refused, and what a worker is forwarded or handed names a listener id,
+// so a worker closes, as an unknown listener's, whatever names one it
+// doesn't have. The worker answers each Listeners message with the ids it
+// has now (ListenersKnown). SetListeners opens the new listeners without
+// serving them (what connects meanwhile waits in the socket's backlog),
+// sends every worker the new Listeners, and serves the listeners it
+// opened once every such space's worker has answered with them and is
+// attached: a running one, and one starting or restarting, which gets
+// them in its first Listeners and is attached (routed to) only once it
+// has answered for every listener it may be routed. The wait ends after
+// StopTimeout, so a worker that doesn't answer, or doesn't come up, holds
+// up no other space longer: the listener is served then, and that space's
+// connections are refused until its worker is attached, as during any
+// restart. A worker that leaves a Listeners message unanswered for
+// StopTimeout, counted from its send or from its last answer, is killed
+// and restarted, attached or not; an answer to no Listeners message is a
+// protocol error. So a server's first connection after it starts, or
+// after a map adds a listener, is served, not dropped, unless a worker
+// takes longer than StopTimeout to come up. SetListeners returns once
+// its new listeners serve; it has one caller at a time.
+//
+// Messages on one socket leave in the order their sends take the
+// descriptor's write lock: a blocking send holds it while it waits for
+// room, and a non-blocking one (Conn.TrySend) takes it too, failing only
+// for lack of room. So a stream handed over after a Listeners message
+// reaches the worker, which reads its control socket in order, after it.
+// SetSpaces relies on that ordering alone for a space that gains a
+// transport: its worker is sent the Listeners naming that transport's
+// stream listeners before the space's new links are routed. A new
+// listener needs the answers instead: a datagram listener's traffic goes
+// over the data socket, not ordered against the control socket, and a
+// worker not attached yet has to be waited for anyway.
 //
 // # Datagrams
 //
@@ -308,9 +453,9 @@
 // and target included, and the target's records, learned here) reach,
 // with the Listeners message, only the workers of spaces whose inbound
 // table has links of its transport; a space's Listeners are sent again
-// when that changes. (A connection routed to a space in the moment
-// before its worker has the new Listeners is dropped by the worker.) Each
-// listener is described with the address it is bound to.
+// when that changes, before its new links are routed ("Shared
+// listeners"). Each listener is described with the address it is bound
+// to.
 //
 // The bounds on what a stream listener costs the supervisor are two
 // layers. The supervisor's: at most 1024 connections per listener in

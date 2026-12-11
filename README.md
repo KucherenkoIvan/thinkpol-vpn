@@ -2,7 +2,7 @@
 
 A self-hosted virtual network for people behind a censor. Your devices and a few VPS nodes form one private network, traffic between them is disguised so no VPN fingerprint reaches the wire, and internet traffic can leave through a chain of hops. Managed like Tailscale, without depending on anyone's servers.
 
-A research project, work in progress: a prototype and a lab for studying censorship and how to get past it. The project is being rewritten from scratch.
+A research project, work in progress: a prototype and a lab for studying censorship and how to get past it. The rewrite from scratch is the code on `master`.
 
 - [PRD.md](PRD.md): what it must do
 - [DESIGN.md](DESIGN.md): how it works (the entry point and index; the design files it indexes hold the model, and each package's `doc.go` its mechanism)
@@ -13,7 +13,7 @@ A research project, work in progress: a prototype and a lab for studying censors
 
 ## Development
 
-Needs Go 1.26 (`go.mod` pins the toolchain; with `GOTOOLCHAIN=auto`, an older Go downloads it), `make`, and the network for `make lint` (govulncheck reads the Go vulnerability database). [go-kernel](https://github.com/KucherenkoIvan/go-kernel) is public, so no `GOPRIVATE` or SSH setup is needed.
+Needs Go 1.21 or newer (`make` runs the toolchain `go.mod` pins, whatever the local Go is, and downloads it on first use), `make`, and the network for `make lint` (govulncheck reads the Go vulnerability database). [go-kernel](https://github.com/KucherenkoIvan/go-kernel) is public, so no `GOPRIVATE` or SSH setup is needed.
 
 ```sh
 make tools                     # pinned dev tools into bin/tools (lint does it on first use)

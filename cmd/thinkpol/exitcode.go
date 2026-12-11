@@ -8,6 +8,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
 )
 
 // The exit codes, BSD sysexits.h's (docs/design/api-overview.md,
@@ -18,7 +19,7 @@ const (
 	exitFailure     = 1  // not reached, even failing closed; a change through the local API prints the status (printOutcome)
 	exitUsage       = 64 // EX_USAGE: bad arguments
 	exitNoInput     = 66 // EX_NOINPUT: a named input is missing
-	exitUnavailable = 69 // EX_UNAVAILABLE: the service isn't running
+	exitUnavailable = 69 // EX_UNAVAILABLE: the service isn't running (or, after a failed service update, isn't back as it was)
 	exitTempFail    = 75 // EX_TEMPFAIL: busy, try again
 	exitNoPerm      = 77 // EX_NOPERM: permission denied
 	exitConfig      = 78 // EX_CONFIG: bad configuration
@@ -40,7 +41,10 @@ var exitCodes = []struct {
 		return errors.Is(err, errUsage) || errors.Is(err, errUsagePrinted) || errors.As(err, new(argsError))
 	}},
 	{exitConfig, func(err error) bool { return errors.As(err, new(*agent.ConfigError)) }},
-	{exitTempFail, func(err error) bool { return errors.Is(err, agent.ErrAnotherAgent) }},
+	{exitTempFail, func(err error) bool {
+		return errors.Is(err, agent.ErrAnotherAgent) || errors.Is(err, service.ErrUpdateRunning)
+	}},
+	{exitUnavailable, func(err error) bool { return errors.Is(err, service.ErrNotBack) }},
 	{exitNoPerm, func(err error) bool { return errors.As(err, new(*agent.NeedsRootError)) }},
 	{exitNoInput, func(err error) bool { return errors.As(err, new(inputError)) && errors.Is(err, fs.ErrNotExist) }},
 	{exitNoPerm, func(err error) bool { return errors.As(err, new(inputError)) && errors.Is(err, fs.ErrPermission) }},
@@ -56,11 +60,18 @@ var refusalExits = map[string]int{
 	localapi.ErrServerMode.Code():            exitFailure,
 	localapi.ErrNotRunning.Code():            exitUnavailable,
 	localapi.ErrPresetUnavailable.Code():     exitFailure,
+	localapi.ErrPresetNotEnforced.Code():     exitFailure,
+	localapi.ErrPresetIncomplete.Code():      exitFailure,
 	localapi.ErrUnknownPreset.Code():         exitUsage,
 	localapi.ErrDNSUnprotected.Code():        exitFailure,
 	localapi.ErrServiceDown.Code():           exitUnavailable,
+	localapi.ErrServiceNotAnswering.Code():   exitUnavailable,
+	localapi.ErrServiceRestarted.Code():      exitUnavailable,
 	localapi.ErrStartFailed.Code():           exitFailure,
 	localapi.ErrKillSwitchNotEnforced.Code(): exitFailure,
+	// The node's setting refuses it: exit 1 like server_mode, not 78
+	// (the call, not the CLI's configuration, is what can't be done).
+	localapi.ErrKillSwitchOverlayRoutes.Code(): exitFailure,
 }
 
 // exitCode is the code a command that returned err exits with: 0 for

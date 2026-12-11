@@ -26,11 +26,14 @@ const selfExe = "/proc/self/exe"
 
 // Supervisor runs one worker per space, each in its own user, network, mount,
 // PID, IPC, UTS and cgroup namespaces, wired to the root namespace by a veth
-// pair. Its methods are safe for concurrent use.
+// pair; in container mode, the one space's worker in the container's own.
+// Its methods are safe for concurrent use.
 type Supervisor struct {
 	opts    Options
 	log     *slog.Logger
 	cgroups *cgroupParent // nil when cgroup v2 isn't usable (rlimits only)
+	// iso is the mode's isolation (Options.Isolation), chosen in New.
+	iso isolator
 	// root is held for the supervisor's life: one supervisor per node
 	// (netcfg.ErrBusy for a second), and where root-namespace routes go
 	// when one is needed.
@@ -59,7 +62,8 @@ type Supervisor struct {
 
 // New starts a supervisor with no spaces: it takes the node's supervisor
 // role, removes what a dead predecessor left (veths, its nftables tables)
-// and installs the tables that keep spaces apart in the root namespace.
+// and installs the tables that keep spaces apart in the root namespace
+// (container mode: in the container's).
 func New(opts Options) (*Supervisor, error) {
 	opts, err := opts.withDefaults()
 	if err != nil {
@@ -74,6 +78,10 @@ func New(opts Options) (*Supervisor, error) {
 	if opts.NewRoot == nil {
 		return nil, errors.New("supervisor: no NewRoot")
 	}
+	newIsolator, err := isolatorFor(opts)
+	if err != nil {
+		return nil, fmt.Errorf("supervisor: %w", err)
+	}
 	root, err := opts.NewRoot()
 	if err != nil {
 		return nil, fmt.Errorf("supervisor: %w", err)
@@ -86,40 +94,13 @@ func New(opts Options) (*Supervisor, error) {
 		maxFlows:   maxFlows(opts.MaxFlowsPerSpace, opts.sysctls),
 		stopWatch:  make(chan struct{}), watchDone: make(chan struct{}),
 	}
-	// A predecessor's forwarding, if it died without restoring it: still
-	// the supervisor's to confine and put back, even if this start fails.
-	if err := s.forwarding.load(opts.RuntimeDir); err != nil {
-		s.log.Warn("reading what a predecessor changed in the forwarding sysctls", "err", err)
-	}
-	fail := func(err error) (*Supervisor, error) {
-		if err := s.putBackForwarding(); err != nil {
-			s.log.Error("putting back the forwarding sysctls", "err", err)
-		}
+	s.shared.answerTimeout = opts.StopTimeout
+	s.iso = newIsolator(s)
+	if err := s.iso.start(); err != nil {
 		_ = root.Close()
 		return nil, fmt.Errorf("supervisor: %w", err)
 	}
-	// The predecessor's routes, if any; the supervisor adds none yet.
-	if err := root.Apply(context.Background(), netcfg.Config{}); err != nil {
-		return fail(err)
-	}
-	if _, err := removeStaleLinks(s.log); err != nil {
-		return fail(err)
-	}
-	s.refreshUplink()
-	if err := s.installIsolation(); err != nil {
-		return fail(err)
-	}
-	if err := s.forwarding.ensure([2]bool{}); err != nil {
-		s.log.Warn("restoring the forwarding sysctls", "err", err)
-	}
 	go s.watchRoutes()
-	// Resource limits are best-effort: where cgroup v2 can't be delegated
-	// the worker falls back to its own rlimits.
-	if cg, err := newCgroupParent(); err != nil {
-		s.log.Warn("cgroup v2 unavailable, workers limited by rlimits only", "err", err)
-	} else {
-		s.cgroups = cg
-	}
 	return s, nil
 }
 
@@ -205,8 +186,8 @@ func (s *Supervisor) leaveSpaces(want map[netmap.SpaceID]Space) ([]*worker, erro
 	if s.closed {
 		return nil, errors.New("supervisor: closed")
 	}
-	if len(want) > s.opts.slots() {
-		return nil, fmt.Errorf("supervisor: %d spaces, room for %d", len(want), s.opts.slots())
+	if err := s.iso.checkSpaces(want); err != nil {
+		return nil, err
 	}
 	inbound := make(map[transport.SpaceID]map[string][]transport.PeerLink, len(want))
 	for id, sp := range want {
@@ -282,32 +263,10 @@ func validateSpaces(spaces []Space) (map[netmap.SpaceID]Space, error) {
 	return want, nil
 }
 
-// applyTables rebuilds the root namespace's tables and forwarding for what
-// the supervisor serves now; then each space whose egress differs from
-// before has its namespace's table rewritten (by its run loop) and its old
-// flows flushed. The caller holds setMu.
+// applyTables rebuilds the tables for what the supervisor serves now
+// (isolator.apply). The caller holds setMu.
 func (s *Supervisor) applyTables(before map[*worker]spaceEgress) error {
-	s.mu.Lock()
-	st := s.tableState()
-	want := forwardingWanted(st)
-	st.owned = s.forwarding.willOwn(want)
-	after := s.spaceEgresses()
-	s.mu.Unlock()
-	if err := s.applyIsolation(st); err != nil {
-		return err
-	}
-	if err := s.forwarding.ensure(want); err != nil {
-		s.log.Warn("forwarding sysctls: egress may be off", "err", err)
-	}
-	for w, e := range after {
-		if old, ok := before[w]; ok && old != e {
-			w.signal(w.egressChanged)
-			if err := flushFlows(w.transit); err != nil {
-				s.log.Warn("flushing a space's flows", "space", w.space.String(), "err", err)
-			}
-		}
-	}
-	return nil
+	return s.iso.apply(before)
 }
 
 // forwardingWanted are the families some space sends on: by egress, or by
@@ -529,10 +488,8 @@ func (s *Supervisor) stopAll(ws []*worker) {
 	}
 	for _, w := range ws {
 		<-w.done
-		// The slot is reused later: none of its flows may carry over.
-		if err := flushFlows(w.transit); err != nil {
-			s.log.Warn("flushing a space's flows", "space", w.space.String(), "err", err)
-		}
+		// The slot is reused later: none of what it held may carry over.
+		s.iso.release(w)
 		s.mu.Lock()
 		delete(s.slots, w.slot)
 		s.mu.Unlock()
@@ -547,7 +504,12 @@ func (s *Supervisor) stopAll(ws []*worker) {
 // SetListeners makes the node listen on exactly ls, for every space it
 // serves (see Listener). Listeners that stay keep their sockets. A listener
 // that can't be opened is reported and the others are served. Every worker
-// is told the new set.
+// is told the new set, and a new listener is served once the worker of
+// every space it may be routed to is routed to and knows it, or after
+// StopTimeout ("Shared listeners" in the package doc): SetListeners
+// returns once its new listeners serve. It has one caller at a time (the
+// node's map loop): a listener opened by a call still waiting is served
+// by that call.
 func (s *Supervisor) SetListeners(ls []Listener) error {
 	var refused []error
 	ls = slices.DeleteFunc(slices.Clone(ls), func(l Listener) bool {
@@ -558,7 +520,7 @@ func (s *Supervisor) SetListeners(ls []Listener) error {
 		}
 		return false
 	})
-	changed, err := s.shared.setListeners(context.Background(), ls)
+	opened, changed, err := s.shared.openListeners(context.Background(), ls)
 	err = errors.Join(append(refused, err)...)
 	if changed {
 		s.mu.Lock()
@@ -567,6 +529,7 @@ func (s *Supervisor) SetListeners(ls []Listener) error {
 		}
 		s.mu.Unlock()
 	}
+	s.shared.serveOpened(opened)
 	return err
 }
 
@@ -630,13 +593,8 @@ func (s *Supervisor) Close() error {
 
 	s.stopAll(ws)
 	var errs []error
-	if err := s.putBackForwarding(); err != nil {
+	if err := s.iso.close(); err != nil {
 		errs = append(errs, err)
-	}
-	if s.cgroups != nil {
-		if err := s.cgroups.remove(); err != nil {
-			errs = append(errs, err)
-		}
 	}
 	if err := s.root.Close(); err != nil {
 		errs = append(errs, err)

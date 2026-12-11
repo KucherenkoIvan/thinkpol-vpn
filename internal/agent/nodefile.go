@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -8,8 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
 // NodeFile, in the state directory, is the operator's settings for this
@@ -29,18 +34,45 @@ const nodeFileLimit = 64 << 10
 // -map, -api-socket, -api-group) or how it is run (-service, -connect)
 // are not in it.
 type NodeSettings struct {
-	Mode          *Mode     `json:"mode"`
-	Interface     *string   `json:"interface"`
-	LinkMTU       *int      `json:"link_mtu"`
-	LogLevel      *string   `json:"log_level"`
-	MapPoll       *string   `json:"map_poll"`
-	DNS           *bool     `json:"dns"`
-	DNSUpstream   *[]string `json:"dns_upstream"`
-	EgressAllowed *[]string `json:"egress_allowed"`
-	KillSwitch    *bool     `json:"kill_switch"`
-	AllowLAN      *bool     `json:"allow_lan"`
+	Mode          *Mode                 `json:"mode"`
+	Isolation     *supervisor.Isolation `json:"isolation"`
+	Interface     *string               `json:"interface"`
+	LinkMTU       *int                  `json:"link_mtu"`
+	LogLevel      *string               `json:"log_level"`
+	MapPoll       *string               `json:"map_poll"`
+	DNS           *bool                 `json:"dns"`
+	DNSUpstream   *[]string             `json:"dns_upstream"`
+	EgressAllowed *[]string             `json:"egress_allowed"`
+	KillSwitch    *bool                 `json:"kill_switch"`
+	AllowLAN      *bool                 `json:"allow_lan"`
 	// FailClosedAfterCrash is the crash posture's opt-out (false).
-	FailClosedAfterCrash *bool `json:"fail_closed_after_crash"`
+	FailClosedAfterCrash *bool                  `json:"fail_closed_after_crash"`
+	RouteScope           *routetable.RouteScope `json:"routes"`
+	RedialOnLoss         *bool                  `json:"redial_on_loss"`
+	RedialLossThreshold  *float64               `json:"redial_loss_threshold"`
+	RedialMinWait        *string                `json:"redial_min_wait"`
+	RedialMaxPerHour     *int                   `json:"redial_max_per_hour"`
+	ConnectTimeout       *string                `json:"connect_timeout"`
+	// NotSentLowat is "auto" or a whole number of bytes (notSentLowat).
+	NotSentLowat *json.RawMessage `json:"notsent_lowat"`
+}
+
+// notSentLowat reads the node file's notsent_lowat: the string "auto" or
+// a whole number of bytes, checked as Config.Validate checks it.
+func notSentLowat(raw json.RawMessage) (NotSentLowat, error) {
+	var auto string
+	if json.Unmarshal(raw, &auto) == nil {
+		if NotSentLowat(auto) != NotSentLowatAuto {
+			return "", fmt.Errorf("notsent lowat %q: want \"auto\" or a whole number of bytes", auto)
+		}
+		return NotSentLowatAuto, nil
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return "", fmt.Errorf("notsent lowat %s: want \"auto\" or a whole number of bytes", raw)
+	}
+	v := NotSentLowat(strconv.Itoa(n))
+	return v, checkNotSentLowat(v)
 }
 
 // ConfigError is a configuration `thinkpol up` can't run with: the node
@@ -80,6 +112,9 @@ func ApplyNodeFile(cfg *Config, flags *flag.FlagSet) error {
 	if s.Mode != nil && !given("Mode") {
 		cfg.Mode = *s.Mode
 	}
+	if s.Isolation != nil && !given("Isolation") {
+		cfg.Isolation = *s.Isolation
+	}
 	if s.Interface != nil && !given("Interface") {
 		cfg.Interface = *s.Interface
 	}
@@ -110,7 +145,34 @@ func ApplyNodeFile(cfg *Config, flags *flag.FlagSet) error {
 	if s.FailClosedAfterCrash != nil && !given("FailClosedAfterCrash") {
 		cfg.FailClosedAfterCrash = *s.FailClosedAfterCrash
 	}
+	if s.RouteScope != nil && !given("RouteScope") {
+		cfg.RouteScope = *s.RouteScope
+	}
+	applyLinkSettings(cfg, s, given)
 	return nil
+}
+
+// applyLinkSettings is ApplyNodeFile for the links' settings: the loss
+// rule, reality's connect bound and unsent bound.
+func applyLinkSettings(cfg *Config, s NodeSettings, given func(field string) bool) {
+	if s.RedialOnLoss != nil && !given("RedialOnLoss") {
+		cfg.RedialOnLoss = *s.RedialOnLoss
+	}
+	if s.RedialLossThreshold != nil && !given("RedialLossThreshold") {
+		cfg.RedialLossThreshold = *s.RedialLossThreshold
+	}
+	if s.RedialMinWait != nil && !given("RedialMinWait") {
+		cfg.RedialMinWait, _ = time.ParseDuration(*s.RedialMinWait) // checked by ReadNodeFile
+	}
+	if s.RedialMaxPerHour != nil && !given("RedialMaxPerHour") {
+		cfg.RedialMaxPerHour = *s.RedialMaxPerHour
+	}
+	if s.ConnectTimeout != nil && !given("ConnectTimeout") {
+		cfg.ConnectTimeout, _ = time.ParseDuration(*s.ConnectTimeout) // checked by ReadNodeFile
+	}
+	if s.NotSentLowat != nil && !given("NotSentLowat") {
+		cfg.NotSentLowat, _ = notSentLowat(*s.NotSentLowat) // checked by ReadNodeFile
+	}
 }
 
 // ReadNodeFile reads and checks NodeFile in dir: a regular file (no
@@ -176,8 +238,15 @@ func (s NodeSettings) check() error {
 	if s.Mode != nil {
 		bad("mode", checkMode(*s.Mode))
 	}
+	if s.Isolation != nil {
+		_, err := supervisor.ParseIsolation(string(*s.Isolation))
+		bad("isolation", err)
+	}
 	if s.Interface != nil {
 		bad("interface", checkInterfaceName(*s.Interface))
+	}
+	if s.RouteScope != nil {
+		bad("routes", checkRouteScope(*s.RouteScope))
 	}
 	if s.LinkMTU != nil {
 		bad("link_mtu", checkLinkMTU(*s.LinkMTU))
@@ -186,14 +255,30 @@ func (s NodeSettings) check() error {
 		_, err := ParseLevel(*s.LogLevel)
 		bad("log_level", err)
 	}
-	if s.MapPoll != nil {
-		d, err := time.ParseDuration(*s.MapPoll)
-		if err != nil {
-			err = fmt.Errorf("%q: want a duration like 5s", *s.MapPoll)
-		} else {
-			err = checkMapPoll(d)
+	duration := func(key string, v *string, check func(time.Duration) error) {
+		if v == nil {
+			return
 		}
-		bad("map_poll", err)
+		d, err := time.ParseDuration(*v)
+		if err != nil {
+			err = fmt.Errorf("%q: want a duration like 5s", *v)
+		} else {
+			err = check(d)
+		}
+		bad(key, err)
+	}
+	duration("map_poll", s.MapPoll, checkMapPoll)
+	duration("redial_min_wait", s.RedialMinWait, checkRedialMinWait)
+	duration("connect_timeout", s.ConnectTimeout, checkConnectTimeout)
+	if s.RedialLossThreshold != nil {
+		bad("redial_loss_threshold", checkRedialLossThreshold(*s.RedialLossThreshold))
+	}
+	if s.RedialMaxPerHour != nil {
+		bad("redial_max_per_hour", checkRedialMaxPerHour(*s.RedialMaxPerHour))
+	}
+	if s.NotSentLowat != nil {
+		_, err := notSentLowat(*s.NotSentLowat)
+		bad("notsent_lowat", err)
 	}
 	if s.DNSUpstream != nil {
 		for _, u := range *s.DNSUpstream {

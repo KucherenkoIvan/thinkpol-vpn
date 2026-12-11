@@ -5,18 +5,20 @@ import (
 
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-// statusProto is st on the wire. It copies only what agent.Status holds,
+// statusProto is st on the wire, from an agent of version. It copies only what agent.Status holds,
 // which is free of public addresses, keys and secrets by construction.
 // Names that come from the map or a transport (egresses, devices,
 // transports) are sanitized here too, besides by every client.
-func statusProto(st agent.Status) *localapiv1.Status {
+func statusProto(st agent.Status, version string) *localapiv1.Status {
 	h := st.Health()
 	out := &localapiv1.Status{
 		Mode:       modeProto(st.Mode),
@@ -25,9 +27,10 @@ func statusProto(st agent.Status) *localapiv1.Status {
 		Removed:    st.Removed,
 		Connection: connectionProto(st.Connection),
 		Retrying:   st.Retrying,
-		Health:     &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems)},
+		Health:     &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st)},
 		RulePreset: st.RulePreset, RulesEnforced: st.RulesEnforced, RulePresetUnavailable: st.PresetUnavailable,
-		ConnectOnBoot: st.ConnectOnBoot, LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
+		ConnectOnBoot: st.ConnectOnBoot, RouteScope: routeScopeProto(st.RouteScope), LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
+		AgentVersion: version,
 	}
 	if st.Mode != agent.ModeServer {
 		k := st.KillSwitch
@@ -90,14 +93,20 @@ func dataPlaneProto(dp *dataplane.Status, listeners int, iface string) *localapi
 	}
 	for _, n := range dp.Neighbors {
 		np := &localapiv1.Neighbor{
-			NodeId: idString(netmap.NodeID(n.Node)), Up: n.Up, UpFor: duration(n.UpFor), Rtt: duration(n.RTT), Dialed: n.Dialed,
+			NodeId: idString(netmap.NodeID(n.Node)), Up: n.Up, UpFor: duration(n.UpFor), UpSince: timestamp(n.UpSince), Rtt: duration(n.RTT), Dialed: n.Dialed,
+			RedialsTried: n.Redials.Tried, RedialsMoved: n.Redials.Moved, RedialsKept: n.Redials.Kept,
 		}
 		for _, l := range n.Links {
-			np.Links = append(np.Links, &localapiv1.Link{
+			lp := &localapiv1.Link{
 				Transport: agent.Sanitize(l.Transport), Dialed: l.Dialed, Endpoint: int32(l.Endpoint), Active: l.Active, Up: l.Up,
 				UpFor: duration(l.UpFor), Rtt: duration(l.RTT), PacketsIn: l.PacketsIn, PacketsOut: l.PacketsOut,
 				BytesIn: l.BytesIn, BytesOut: l.BytesOut, QueueFull: l.QueueFull,
-			})
+				WgControlQueueFull: l.WGControlQueueFull, QueueExpired: l.QueueExpired, UnsentBound: uint64(max(l.UnsentBound, 0)),
+			}
+			if l.ResentMeasured {
+				lp.ResentShare = wrapperspb.Double(l.ResentShare)
+			}
+			np.Links = append(np.Links, lp)
 		}
 		out.Neighbors = append(out.Neighbors, np)
 	}
@@ -125,6 +134,9 @@ const (
 	// routeTableCounter is the route table's, sent only in route-table
 	// mode (enforced, or failing to be); WriteStatus shows them apart.
 	routeTableCounter
+	// refusedCounter counts what the OS refused, nothing dropped:
+	// WriteStatus lists the nonzero ones apart.
+	refusedCounter
 )
 
 // dataPlaneCounters are the data plane's counters as the local API names
@@ -157,11 +169,16 @@ var dataPlaneCounters = []struct {
 	{"path.no_path", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.NoPath }},
 	{"path.unknown_peer", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.UnknownPeer }},
 	{"path.queue_full", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.QueueFull }},
+	{"path.wg_control_queue_full", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.WGControlQueueFull }},
+	{"path.queue_expired", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.QueueExpired }},
 	{"path.malformed", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.Malformed }},
 	{"path.other_space", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.OtherSpace }},
 	{"path.too_large", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.TooLarge }},
 	{"path.write_failed", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.WriteFailed }},
 	{"path.read_failed", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.ReadFailed }},
+	{"path.control_sent", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Path.ControlSent }},
+	{"path.control_received", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Path.ControlReceived }},
+	{"path.unsent_bound_refused", refusedCounter, func(dp *dataplane.Status) uint64 { return dp.Path.UnsentBoundRefused }},
 	{"interface.reapplies", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.InterfaceReapplies }},
 	{"route_table.routes", routeTableCounter, func(dp *dataplane.Status) uint64 { return uint64(dp.RouteTable.Routes) }},
 	{"route_table.reapplies", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.Reapplies }},
@@ -206,6 +223,39 @@ func modeProto(m agent.Mode) localapiv1.Mode {
 	return localapiv1.Mode_MODE_UNSPECIFIED
 }
 
+func routeScopeProto(r routetable.RouteScope) localapiv1.RouteScope {
+	switch r {
+	case routetable.RouteScopeAll:
+		return localapiv1.RouteScope_ROUTE_SCOPE_ALL
+	case routetable.RouteScopeOverlay:
+		return localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY
+	}
+	return localapiv1.RouteScope_ROUTE_SCOPE_UNSPECIFIED
+}
+
+// ModeOf is the mode m on the wire names: a device unless it says
+// server.
+func ModeOf(m localapiv1.Mode) agent.Mode {
+	if m == localapiv1.Mode_MODE_SERVER {
+		return agent.ModeServer
+	}
+	return agent.ModeDevice
+}
+
+// ConnectionOf is the connection c on the wire names: disconnected unless
+// it says otherwise.
+func ConnectionOf(c localapiv1.Connection) agent.Connection {
+	switch c {
+	case localapiv1.Connection_CONNECTION_CONNECTING:
+		return agent.Connecting
+	case localapiv1.Connection_CONNECTION_CONNECTED:
+		return agent.Connected
+	case localapiv1.Connection_CONNECTION_SERVING:
+		return agent.Serving
+	}
+	return agent.Disconnected
+}
+
 func connectionProto(c agent.Connection) localapiv1.Connection {
 	switch c {
 	case agent.Disconnected:
@@ -218,6 +268,19 @@ func connectionProto(c agent.Connection) localapiv1.Connection {
 		return localapiv1.Connection_CONNECTION_SERVING
 	}
 	return localapiv1.Connection_CONNECTION_UNSPECIFIED
+}
+
+// dnsCauses are st's DNS causes, sanitized, while its health says
+// dns_not_protected.
+func dnsCauses(st agent.Status) []string {
+	if !st.DNSUnprotected || st.DataPlane == nil {
+		return nil
+	}
+	out := make([]string, 0, len(st.DNSCauses))
+	for _, c := range st.DNSCauses {
+		out = append(out, agent.Sanitize(c))
+	}
+	return out
 }
 
 func healthProto(l agent.HealthLevel) localapiv1.HealthLevel {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
@@ -135,13 +136,16 @@ type server struct {
 	sharedAt time.Time
 }
 
+// status is the node's status, with the agent's version.
+func (s *server) status() *localapiv1.Status { return statusProto(s.node.Status(), s.version) }
+
 // sharedStatus is the node's status as of at most minWatchInterval ago.
 // The message is shared: nobody may change it.
 func (s *server) sharedStatus() *localapiv1.Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.shared == nil || time.Since(s.sharedAt) >= minWatchInterval {
-		s.shared, s.sharedAt = statusProto(s.node.Status()), time.Now()
+		s.shared, s.sharedAt = s.status(), time.Now()
 	}
 	return s.shared
 }
@@ -156,7 +160,7 @@ const (
 const logsPoll = 200 * time.Millisecond
 
 func (s *server) GetStatus(context.Context, *localapiv1.GetStatusRequest) (*localapiv1.GetStatusResponse, error) {
-	return &localapiv1.GetStatusResponse{Status: statusProto(s.node.Status())}, nil
+	return &localapiv1.GetStatusResponse{Status: s.status()}, nil
 }
 
 func (s *server) WatchStatus(req *localapiv1.WatchStatusRequest, stream grpc.ServerStreamingServer[localapiv1.WatchStatusResponse]) error {
@@ -184,14 +188,14 @@ func (s *server) Connect(ctx context.Context, _ *localapiv1.ConnectRequest) (*lo
 	if err := s.node.Connect(ctx); err != nil {
 		return nil, nodeError(err)
 	}
-	return &localapiv1.ConnectResponse{Status: statusProto(s.node.Status())}, nil
+	return &localapiv1.ConnectResponse{Status: s.status()}, nil
 }
 
 func (s *server) Disconnect(ctx context.Context, _ *localapiv1.DisconnectRequest) (*localapiv1.DisconnectResponse, error) {
 	if err := s.node.Disconnect(ctx); err != nil {
 		return nil, nodeError(err)
 	}
-	return &localapiv1.DisconnectResponse{Status: statusProto(s.node.Status())}, nil
+	return &localapiv1.DisconnectResponse{Status: s.status()}, nil
 }
 
 // nodeError is what a client is told of a node's refusal or failure: a
@@ -202,14 +206,20 @@ func nodeError(err error) error {
 	switch {
 	case errors.Is(err, agent.ErrServerMode):
 		return ErrServerMode
+	case errors.Is(err, agent.ErrKillSwitchOverlayRoutes):
+		return ErrKillSwitchOverlayRoutes
 	case errors.Is(err, agent.ErrNotRunning):
 		return ErrNotRunning
 	case errors.Is(err, agent.ErrUnknownPreset):
 		return ErrUnknownPreset
+	case errors.Is(err, agent.ErrPresetNotEnforced):
+		return ErrPresetNotEnforced
+	case errors.Is(err, agent.ErrPresetIncomplete):
+		return ErrPresetIncomplete
 	case errors.Is(err, agent.ErrPresetUnavailable):
 		return ErrPresetUnavailable
 	case errors.Is(err, agent.ErrDNSUnprotected):
-		return ErrDNSUnprotected
+		return dnsUnprotected(dns.Causes(err))
 	case errors.As(err, &se):
 		return startFailed(se.Step)
 	case errors.As(err, &ne):
@@ -227,28 +237,28 @@ func (s *server) SetRulePreset(ctx context.Context, req *localapiv1.SetRulePrese
 	if err := s.node.SetRulePreset(ctx, req.GetPreset()); err != nil {
 		return nil, nodeError(err)
 	}
-	return &localapiv1.SetRulePresetResponse{Status: statusProto(s.node.Status())}, nil
+	return &localapiv1.SetRulePresetResponse{Status: s.status()}, nil
 }
 
 func (s *server) SetConnectOnBoot(_ context.Context, req *localapiv1.SetConnectOnBootRequest) (*localapiv1.SetConnectOnBootResponse, error) {
 	if err := s.node.SetConnectOnBoot(req.GetOn()); err != nil {
 		return nil, nodeError(err)
 	}
-	return &localapiv1.SetConnectOnBootResponse{Status: statusProto(s.node.Status())}, nil
+	return &localapiv1.SetConnectOnBootResponse{Status: s.status()}, nil
 }
 
 func (s *server) SetKillSwitch(ctx context.Context, req *localapiv1.SetKillSwitchRequest) (*localapiv1.SetKillSwitchResponse, error) {
 	if err := s.node.SetKillSwitch(ctx, req.GetOn()); err != nil {
 		return nil, nodeError(err)
 	}
-	return &localapiv1.SetKillSwitchResponse{Status: statusProto(s.node.Status())}, nil
+	return &localapiv1.SetKillSwitchResponse{Status: s.status()}, nil
 }
 
 func (s *server) SetAllowLAN(ctx context.Context, req *localapiv1.SetAllowLANRequest) (*localapiv1.SetAllowLANResponse, error) {
 	if err := s.node.SetAllowLAN(ctx, req.GetOn()); err != nil {
 		return nil, nodeError(err)
 	}
-	return &localapiv1.SetAllowLANResponse{Status: statusProto(s.node.Status())}, nil
+	return &localapiv1.SetAllowLANResponse{Status: s.status()}, nil
 }
 
 func (s *server) TailLogs(req *localapiv1.TailLogsRequest, stream grpc.ServerStreamingServer[localapiv1.TailLogsResponse]) error {

@@ -2,6 +2,8 @@ package reality
 
 import (
 	"crypto/x509"
+	"log/slog"
+	"net"
 	"net/netip"
 	"syscall"
 	"time"
@@ -20,13 +22,31 @@ type Options struct {
 	Control func(network, address string, c syscall.RawConn) error
 	// Now is the clock; nil means time.Now. Nodes' clocks must agree within
 	// the listener's time window. It drives the dialer's seal and the
-	// listener's own freshness check; REALITY's check behind it uses the
-	// real clock.
+	// listener's own freshness check and the waits between failed checks
+	// of a listener's target; REALITY's check behind it uses the real
+	// clock.
 	Now func() time.Time
 	// TrustTargetRoots, for tests and the lab only, replaces the system
 	// roots Listen verifies the target's certificate against. Settings
 	// never set it.
 	TrustTargetRoots *x509.CertPool
+	// ConnectTimeout bounds each TCP connect of a dial; one that times
+	// out is retried on a fresh socket, within the dial's context (zero:
+	// DefaultConnectTimeout).
+	ConnectTimeout time.Duration
+	// NotSentLowat bounds, in bytes, what a link's TCP connection holds
+	// not yet sent (transport.SetTCPNotSentLowat), on the links it dials
+	// and accepts; zero leaves the kernel's default. A socket that refuses
+	// it fails the dial, or is closed instead of becoming a link.
+	NotSentLowat int
+	// NotSentAuto, in place of NotSentLowat, sets each link's bound from
+	// the path layer's view of it (NotSentFor). A socket that refuses it
+	// keeps the kernel's own bound; the path layer counts and logs that.
+	NotSentAuto bool
+	// Log gets what the adapter can report to no caller: an accepted
+	// connection closed because its socket refused NotSentLowat. Nil
+	// discards it.
+	Log *slog.Logger
 }
 
 // Transport is the reality adapter.
@@ -37,17 +57,33 @@ type Transport struct {
 	// now.Sub(start), but for tests that move a fake clock.
 	elapsed     func(start, now time.Time) time.Duration
 	targetRoots *x509.CertPool // nil: the system roots
+	checks      *targetChecks
 	sent        *transport.SendMeter
+	connect     time.Duration // per TCP connect attempt
+	notSent     int           // Options.NotSentLowat
+	notSentAuto bool          // Options.NotSentAuto
+	// setNotSent is transport.SetTCPNotSentLowat; tests make it refuse.
+	setNotSent func(net.Conn, int) (bool, error)
+	log        *slog.Logger
 }
 
 var _ transport.Transport = (*Transport)(nil)
 
 // New returns the reality adapter.
 func New(o Options) *Transport {
-	t := &Transport{control: o.Control, now: o.Now, targetRoots: o.TrustTargetRoots, sent: &transport.SendMeter{}, elapsed: func(start, now time.Time) time.Duration { return now.Sub(start) }}
+	t := &Transport{control: o.Control, now: o.Now, targetRoots: o.TrustTargetRoots, checks: newTargetChecks(), sent: &transport.SendMeter{}, elapsed: func(start, now time.Time) time.Duration { return now.Sub(start) }}
 	if t.now == nil {
 		t.now = time.Now
 	}
+	t.connect, t.notSent, t.notSentAuto, t.log = o.ConnectTimeout, o.NotSentLowat, o.NotSentAuto, o.Log
+	t.setNotSent = transport.SetTCPNotSentLowat
+	if t.log == nil {
+		t.log = slog.New(slog.DiscardHandler)
+	}
+	if t.connect <= 0 {
+		t.connect = DefaultConnectTimeout
+	}
+	t.checks.now = t.now
 	return t
 }
 

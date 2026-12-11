@@ -27,20 +27,30 @@ type Layout struct {
 	OverlayAhead int
 }
 
-// LayoutOf lays w out against s, once per apply.
+// LayoutOf lays w out against s, once per apply. With RouteScopeOverlay
+// what may come before the tunnel is what comes before the node
+// addresses' lookup: on Linux the foreign rules ahead of rule 5299, on
+// macOS a foreign route holding a node address (OverlayAhead).
 func LayoutOf(w Want, s netcfg.Survey) Layout {
-	if runtime.GOOS == "darwin" {
+	overlayScope := w.RouteScope == RouteScopeOverlay
+	switch {
+	case runtime.GOOS == "darwin" && overlayScope:
+		cfg, overlayAhead := nodeRoutes(w, s)
+		return Layout{Config: cfg, OverlayAhead: overlayAhead}
+	case runtime.GOOS == "darwin":
 		cfg, ahead, overlayAhead := splitRoutes(w, s)
 		return Layout{Config: cfg, Ahead: ahead, OverlayAhead: overlayAhead}
+	case overlayScope:
+		return Layout{Config: nodeRouting(w, s), Ahead: rulesAhead(s, PriorityOverlay)}
 	}
-	return Layout{Config: PolicyRouting(w, s), Ahead: rulesAhead(s)}
+	return Layout{Config: PolicyRouting(w, s), Ahead: rulesAhead(s, PriorityTunnel)}
 }
 
-// rulesAhead counts the foreign policy rules ahead of the tunnel's.
-func rulesAhead(s netcfg.Survey) int {
+// rulesAhead counts the foreign policy rules ahead of priority ours.
+func rulesAhead(s netcfg.Survey, ours int) int {
 	n := 0
 	for _, p := range s.ForeignRules {
-		if p < PriorityTunnel {
+		if p < ours {
 			n++
 		}
 	}
@@ -82,6 +92,45 @@ func rulesAhead(s netcfg.Survey) int {
 func SplitRoutes(w Want, s netcfg.Survey) netcfg.Config {
 	cfg, _, _ := splitRoutes(w, s)
 	return cfg
+}
+
+// nodeRoutes is a RouteScopeOverlay Want as routes in the main table, for
+// macOS: one host route per node address,
+//
+//	<node address>/32, /128   -interface <TUN>   (reject while the TUN is down or doesn't carry the family)
+//
+// A host route outranks every foreign route that contains the address
+// (another VPN's subnet, a DHCP server's classless route), and nothing
+// else of the OS's routing is touched. The kernel holds one route per
+// destination, so the reject can't sit behind the TUN's: the watcher's
+// re-apply changes one into the other as the TUN goes down and comes
+// back, and a crash takes the routes into the utun along with it. A
+// foreign route that holds a node address itself can't be outranked or
+// taken: it is left in place and counted (overlayAhead).
+func nodeRoutes(w Want, s netcfg.Survey) (cfg netcfg.Config, overlayAhead int) {
+	taken := map[netip.Prefix]bool{}
+	for _, p := range s.OnLink {
+		taken[p] = true
+	}
+	for _, r := range s.Routes {
+		taken[r.Dst] = true
+	}
+	for _, p := range s.Held {
+		taken[p] = true
+	}
+	up := TUNUp(w, s)
+	for _, a := range bypass(w.Nodes) {
+		p := netip.PrefixFrom(a, a.BitLen())
+		switch {
+		case taken[p]:
+			overlayAhead++
+		case up && (a.Is4() || w.IPv6):
+			cfg.Routes = append(cfg.Routes, netcfg.Route{Dst: p, Interface: w.TUN})
+		default:
+			cfg.Routes = append(cfg.Routes, reject(p))
+		}
+	}
+	return cfg, overlayAhead
 }
 
 // The ranges direct routes are never added for: the OS routes them on its

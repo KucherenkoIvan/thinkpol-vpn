@@ -182,6 +182,9 @@ type Endpoint struct {
 	// encoded thinkpol.transport.v1.Shaping (empty for none) that the
 	// data-plane engine decodes.
 	Shaping []byte
+	// LinkMTU is the MTU of the network under the link, IP header
+	// included, when the map knows it; 0 for the transport's default.
+	LinkMTU uint32
 }
 
 // InboundLink lets an adjacent node connect to this node's listener for a
@@ -201,6 +204,8 @@ type InboundLink struct {
 	// Shaping is how this node shapes what it sends on the link, as on an
 	// Endpoint.
 	Shaping []byte
+	// LinkMTU is the MTU of the network under the link, as on an Endpoint.
+	LinkMTU uint32
 }
 
 // Route sends relayed packets for Destination to an adjacent next hop.
@@ -688,7 +693,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		pl := &netmapv1.Link{Peer: idBytes(l.Peer)}
 		for _, e := range l.Endpoints {
 			pl.Endpoints = append(pl.Endpoints, &netmapv1.Endpoint{
-				Transport: e.Transport, Address: addrPortString(e.Address), Credential: e.Credential, Settings: e.Settings, Shaping: e.Shaping,
+				Transport: e.Transport, Address: addrPortString(e.Address), Credential: e.Credential, Settings: e.Settings, Shaping: e.Shaping, LinkMtu: e.LinkMTU,
 			})
 		}
 		pb.Links = append(pb.Links, pl)
@@ -696,7 +701,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 	for _, in := range s.Inbound {
 		pb.Inbound = append(pb.Inbound, &netmapv1.InboundLink{
 			Peer: idBytes(in.Peer), PeerKind: netmapv1.NodeKind(in.PeerKind), Transport: in.Transport,
-			Credential: in.Credential, Settings: in.Settings, Shaping: in.Shaping,
+			Credential: in.Credential, Settings: in.Settings, Shaping: in.Shaping, LinkMtu: in.LinkMTU,
 		})
 	}
 	for _, r := range s.Routes {
@@ -822,6 +827,7 @@ func linksFromProto(pbs []*netmapv1.Link) ([]Link, error) {
 			}
 			l.Endpoints = append(l.Endpoints, Endpoint{
 				Transport: e.GetTransport(), Address: addr, Credential: e.GetCredential(), Settings: e.GetSettings(), Shaping: e.GetShaping(),
+				LinkMTU: e.GetLinkMtu(),
 			})
 		}
 		links = append(links, l)
@@ -834,7 +840,7 @@ func inboundFromProto(pbs []*netmapv1.InboundLink) ([]InboundLink, error) {
 	var inbound []InboundLink
 	var err error
 	for _, pin := range pbs {
-		in := InboundLink{Transport: pin.GetTransport(), Credential: pin.GetCredential(), Settings: pin.GetSettings(), Shaping: pin.GetShaping()}
+		in := InboundLink{Transport: pin.GetTransport(), Credential: pin.GetCredential(), Settings: pin.GetSettings(), Shaping: pin.GetShaping(), LinkMTU: pin.GetLinkMtu()}
 		if in.Peer, err = toArray[NodeID]("inbound peer", pin.GetPeer()); err != nil {
 			return nil, err
 		}

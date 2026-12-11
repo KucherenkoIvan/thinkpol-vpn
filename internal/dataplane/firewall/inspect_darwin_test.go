@@ -15,12 +15,15 @@ import (
 
 // The fixtures in testdata/pfctl are pfctl's listings as the guard reads
 // them; no test here runs pfctl. Those named recorded-* are a Mac's
-// (the 2026-10-24 device run), byte for byte but for what would
-// identify it: References' tokens are other values of the same width, and
-// the exempt table keeps its layout with documentation prefixes in place
-// of the real ones. The missing anchor's and the missing table's answers
-// were read with stdout and stderr together, ALTQ chatter filtered out;
-// every other listing is stdout alone (the ALTQ chatter came on stderr).
+// (the 2026-10-24 device run; recorded-interfaces-v-lo0-skip.txt is the
+// 2026-11-30 one on macOS 26, the stdout of `pfctl -s Interfaces -v`
+// after `set skip on lo0`, unedited), byte for byte but for what would
+// identify it: References' tokens are other values
+// of the same width, and the exempt table keeps its layout with
+// documentation prefixes in place of the real ones. The missing anchor's
+// and the missing table's answers were read with stdout and stderr
+// together, ALTQ chatter filtered out; every other listing is stdout
+// alone (the ALTQ chatter came on stderr).
 // The rest are built for what no device has printed: a rule per kind the
 // guard can load (an upstream's included), skipped interfaces, a bypassed
 // main ruleset, References in other layouts, listings cut or out of
@@ -178,10 +181,10 @@ func TestTheRecordedListingsParse(t *testing.T) {
 		t.Error("the missing table's answer misread")
 	}
 
-	if on, err := parseEnabled(fixture(t, "recorded-info-enabled.txt")); err != nil || !on {
+	if on, err := ParsePfEnabled(fixture(t, "recorded-info-enabled.txt")); err != nil || !on {
 		t.Errorf("info, enabled: %v, %v", on, err)
 	}
-	if on, err := parseEnabled(fixture(t, "recorded-info-disabled.txt")); err != nil || on {
+	if on, err := ParsePfEnabled(fixture(t, "recorded-info-disabled.txt")); err != nil || on {
 		t.Errorf("info, disabled: %v, %v", on, err)
 	}
 	if main := fixture(t, "recorded-main.txt"); hooked(main) != hookOK || !slices.Equal(mainUpToHook(main), stockMain) {
@@ -192,8 +195,11 @@ func TestTheRecordedListingsParse(t *testing.T) {
 			t.Errorf("%s: anchors before %q, %v", name, got, err)
 		}
 	}
-	if got, err := skippedNames(fixture(t, "recorded-interfaces-v.txt")); err != nil || len(got) != 0 {
+	if got, err := SkippedNames(fixture(t, "recorded-interfaces-v.txt")); err != nil || len(got) != 0 {
 		t.Errorf("skipped %q, %v", got, err)
+	}
+	if got, err := SkippedNames(fixture(t, "recorded-interfaces-v-lo0-skip.txt")); err != nil || !slices.Equal(got, []string{"lo0"}) {
+		t.Errorf("skipped after `set skip on lo0`: %q, %v, want lo0 alone", got, err)
 	}
 
 	refs, understood := parseReferences(pfOutput{stdout: fixture(t, "recorded-references.txt")})
@@ -202,6 +208,51 @@ func TestTheRecordedListingsParse(t *testing.T) {
 	}
 	if refs, understood := parseReferences(pfOutput{stdout: fixture(t, "recorded-references-none.txt")}); !understood || len(refs) != 0 {
 		t.Errorf("no references: %+v, %v", refs, understood)
+	}
+}
+
+// A Mac lists `set skip on lo0` as "lo0 (skip)"
+// (recorded-interfaces-v-lo0-skip.txt), and the guard and the kill switch
+// both read the listing as it is: that skip alone, which they allow, since
+// lo0's packets pass their anchors anyway; the same listing with en0
+// marked too fails both, naming en0.
+func TestTheRecordedSkipListingIsReadAsListed(t *testing.T) {
+	listing := fixture(t, "recorded-interfaces-v-lo0-skip.txt")
+	withEn0 := []byte(strings.Replace(string(listing), "\nen0\n", "\nen0 (skip)\n", 1))
+	for _, c := range []struct {
+		name    string
+		listing []byte
+		want    []string
+		allowed bool
+	}{
+		{"lo0 skipped is allowed", listing, []string{"lo0"}, true},
+		{"en0 skipped too fails", withEn0, []string{"en0", "lo0"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.pf.interfaces = c.listing
+			g := r.guard()
+			b, err := g.readBypass(context.Background())
+			if err != nil || !slices.Equal(b.skipped, c.want) || len(b.before) != 0 {
+				t.Fatalf("readBypass: %+v, %v, want skipped %q alone", b, err, c.want)
+			}
+			err = g.Apply(context.Background(), exempt(t))
+			if c.allowed && err != nil {
+				t.Errorf("guard Apply: %v, want none", err)
+			}
+			if !c.allowed && (err == nil || !strings.Contains(err.Error(), "pf skips en0 (`set skip on`)")) {
+				t.Errorf("guard Apply: %v, want it to name en0 alone", err)
+			}
+
+			k := r.killSwitch()
+			err = k.Apply(context.Background(), downRules(t))
+			if c.allowed && err != nil {
+				t.Errorf("kill switch Apply: %v, want none", err)
+			}
+			if !c.allowed && (!errors.Is(err, ErrKillSwitchSkipped) || !strings.Contains(err.Error(), "pf skips en0 (`set skip on`)")) {
+				t.Errorf("kill switch Apply: %v, want it to name en0 alone", err)
+			}
+		})
 	}
 }
 
@@ -563,5 +614,63 @@ func TestInspectKillSwitchWithoutPfctlSaysSo(t *testing.T) {
 	got := newKillSwitch(noPfctl{}, newRig(t).ksStore(), ownAddrs).inspect(context.Background())
 	if !strings.Contains(got.Unreadable, "no such file") || got.Present || got.PF != nil || got.Where == "" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// A SIGKILLed agent leaves the guard's and the kill switch's anchors
+// loaded and their pf references recorded, never closed: what root's
+// diag reads without the agent (TP-133), through the same entries
+// (InspectIPv6Guard's and InspectKillSwitch's, their pfctl a fake here),
+// in a process that never ran either. Both anchors show with their rules
+// and both references as recorded and still held, and the read changes
+// nothing: pf only listed, the records as the dead agent left them, no
+// directory made.
+func TestADeadAgentsGuardAndKillSwitchAreReadWithoutIt(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	boot := func() (string, error) { return r.boot, nil }
+	if err := r.guard().Apply(ctx, exempt(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.killSwitch().Apply(ctx, upRules(t)); err != nil {
+		t.Fatal(err)
+	}
+	refs := r.pf.references()
+	records := []string{r.record(t), r.ksRecord(t)}
+	if len(refs) != 2 || records[0] == "" || records[1] == "" {
+		t.Fatalf("the agent left references %v, records %q", refs, records)
+	}
+	r.pf.forget()
+
+	guard := inspectIPv6Guard(ctx, r.pf, r.dir, boot)
+	ks := inspectKillSwitch(ctx, r.pf, r.dir, boot)
+	if err := readOnly(r.pf); err != nil {
+		t.Fatal(err)
+	}
+	if got := []string{r.record(t), r.ksRecord(t)}; !slices.Equal(got, records) {
+		t.Fatalf("records %q, the agent left %q", got, records)
+	}
+	if guard.Unreadable != "" || !guard.Present || len(guard.Rules) != rulesFor || guard.Where != "pf anchor "+GuardAnchor ||
+		guard.PF == nil || !guard.PF.Enabled || guard.PF.Reference == nil || !guard.PF.Reference.Recorded || !guard.PF.Reference.Held {
+		t.Fatalf("guard %+v, pf %+v", guard, guard.PF)
+	}
+	if ks.Unreadable != "" || !ks.Present || len(ks.Rules) != len(r.pf.anchor(KillSwitchAnchor).rules) || ks.Where != "pf anchor "+KillSwitchAnchor ||
+		ks.PF == nil || !ks.PF.Enabled || ks.PF.Reference == nil || !ks.PF.Reference.Recorded || !ks.PF.Reference.Held {
+		t.Fatalf("kill switch %+v, pf %+v", ks, ks.PF)
+	}
+	// Each names its own reference.
+	if gp, kp := guard.PF.Reference.Pid, ks.PF.Reference.Pid; gp == kp || !slices.ContainsFunc(refs, func(t pfToken) bool { return t.pid == gp }) ||
+		!slices.ContainsFunc(refs, func(t pfToken) bool { return t.pid == kp }) {
+		t.Fatalf("references: guard's pid %d, kill switch's %d, pf holds %v", gp, kp, refs)
+	}
+
+	// With no state directory at all, nothing is recorded, and none is made.
+	missing := filepath.Join(r.dir, "not-yet")
+	guard, ks = inspectIPv6Guard(ctx, r.pf, missing, boot), inspectKillSwitch(ctx, r.pf, missing, boot)
+	if guard.PF.Reference == nil || guard.PF.Reference.Recorded || ks.PF.Reference == nil || ks.PF.Reference.Recorded || !guard.Present || !ks.Present {
+		t.Fatalf("no records: guard %+v, kill switch %+v", guard.PF.Reference, ks.PF.Reference)
+	}
+	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("inspecting made %s: %v", missing, err)
 	}
 }

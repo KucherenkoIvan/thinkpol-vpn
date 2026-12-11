@@ -51,8 +51,29 @@ const (
 	unreachableMetric = 2048
 )
 
+// RouteScope is what a device's route table takes into the tunnel: the
+// node's `routes` setting.
+type RouteScope string
+
+const (
+	// RouteScopeAll, the default: everything but what the rules send
+	// direct (PolicyRouting, SplitRoutes).
+	RouteScopeAll RouteScope = "all"
+	// RouteScopeOverlay: the other nodes' overlay addresses alone
+	// (Want.Nodes), beside another VPN that keeps everything else.
+	RouteScopeOverlay RouteScope = "overlay"
+)
+
 // Want is what route-table enforcement puts in place.
 type Want struct {
+	// RouteScope is what goes into the TUN; anything but
+	// RouteScopeOverlay is RouteScopeAll. RouteScopeOverlay lays out TUN,
+	// Nodes and IPv6 alone (nodeRouting, nodeRoutes): not the overlay's
+	// networks, the direct set, the endpoints or the upstreams.
+	RouteScope RouteScope
+	// Nodes are the other nodes' overlay addresses, from the map: with
+	// RouteScopeOverlay the only destinations routed into the TUN.
+	Nodes []netip.Addr
 	// TUN is the overlay interface: everything not direct goes there.
 	TUN string
 	// Overlay are the space's overlay networks, looked up in the main
@@ -80,7 +101,8 @@ type Want struct {
 
 // Equal reports whether w and o put the same routes in place.
 func (w Want) Equal(o Want) bool {
-	return w.TUN == o.TUN && w.IPv6 == o.IPv6 && w.Direct.Equal(o.Direct) &&
+	return w.RouteScope == o.RouteScope && slices.Equal(bypass(w.Nodes), bypass(o.Nodes)) &&
+		w.TUN == o.TUN && w.IPv6 == o.IPv6 && w.Direct.Equal(o.Direct) &&
 		slices.Equal(bypass(w.Bypass), bypass(o.Bypass)) && slices.Equal(prefixes(w.Overlay), prefixes(o.Overlay)) &&
 		slices.Equal(upstreams(w.Upstreams), upstreams(o.Upstreams))
 }
@@ -107,6 +129,8 @@ func upstreamAddrs(aps []netip.AddrPort) []netip.Addr {
 	return slices.Compact(out)
 }
 
+// bypass sorts and deduplicates valid addresses, unmapped and without
+// zones: endpoints, node addresses.
 func bypass(addrs []netip.Addr) []netip.Addr {
 	out := make([]netip.Addr, 0, len(addrs))
 	for _, a := range addrs {
@@ -257,6 +281,50 @@ func PolicyRouting(w Want, s netcfg.Survey) netcfg.Config {
 	cfg.Routes = append(cfg.Routes, netcfg.Route{Dst: all6, Type: netcfg.RouteUnreachable, Metric: unreachableMetric, Table: Table})
 	for _, p := range throws {
 		cfg.Routes = append(cfg.Routes, netcfg.Route{Dst: p, Type: netcfg.RouteThrow, Table: Table})
+	}
+	return cfg
+}
+
+// nodeRouting is a RouteScopeOverlay Want as netcfg configuration for
+// Linux, for each family:
+//
+//	rule 5299: lookup 0x7470
+//	table 0x7470: <node address>/32 dev <TUN>   (/128: only while the TUN carries IPv6)
+//	              unreachable <node address>/32 metric 2048
+//	table main:   the same two routes per node address
+//
+// A lookup that finds no node address in the table goes on to the rules
+// after it and main, so everything else follows the OS's routing and
+// whatever other software put ahead of it: another VPN's subnet inside
+// the space's network too. A node address meets the TUN or, while the TUN
+// is down or gone, its unreachable route: never main's other routes.
+//
+// The copies in main are for another VPN's rules ahead of 5299 that look
+// main up first and then their own table with a default in it (NetBird's
+// `lookup main suppress_prefixlength 0` and `not fwmark … lookup <its
+// table>`, wg-quick's pair): main's host routes answer for the node
+// addresses before that default does. A node address main holds a route
+// of no owner's for (s.Held) gets no copy: the kernel refuses a second
+// route with its destination and metric, and that route answers there
+// anyway.
+func nodeRouting(w Want, s netcfg.Survey) netcfg.Config {
+	var cfg netcfg.Config
+	for _, f := range []netcfg.Family{netcfg.IPv4, netcfg.IPv6} {
+		cfg.Rules = append(cfg.Rules, netcfg.Rule{Family: f, Priority: PriorityOverlay, Table: Table})
+	}
+	up := TUNUp(w, s)
+	for _, a := range bypass(w.Nodes) {
+		p := netip.PrefixFrom(a, a.BitLen())
+		tables := []int{Table, 0}
+		if slices.Contains(s.Held, p) {
+			tables = tables[:1]
+		}
+		for _, t := range tables {
+			if up && (a.Is4() || w.IPv6) {
+				cfg.Routes = append(cfg.Routes, netcfg.Route{Dst: p, Interface: w.TUN, Table: t})
+			}
+			cfg.Routes = append(cfg.Routes, netcfg.Route{Dst: p, Type: netcfg.RouteUnreachable, Metric: unreachableMetric, Table: t})
+		}
 	}
 	return cfg
 }

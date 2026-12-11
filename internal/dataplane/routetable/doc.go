@@ -87,6 +87,49 @@
 // ([Status.RulesAhead]; health `policy_rules_ahead`): they may route
 // around the tunnel.
 //
+// # Overlay-only routes
+//
+// A Want with [RouteScopeOverlay] (the node's `routes` "overlay": a
+// device beside another VPN that keeps everything else;
+// docs/design/routing.md "Overlay-only routes") routes the other nodes'
+// overlay addresses alone ([Want.Nodes], from the map, following its
+// updates), never the space's whole network: another VPN's subnet inside
+// it (a mesh VPN's /16 inside 100.64.0.0/10) keeps its traffic. The
+// overlay's networks, the direct set, the endpoints and the upstreams
+// lay nothing out, and the TUN's own addresses are host routes (the
+// agent's overlay adapter), so the overlay configurator routes no
+// network into it either.
+//
+//   - Linux ([nodeRouting]): rule 5299 alone, an unconditional lookup of
+//     [Table], which holds a route into the TUN per node address (IPv6
+//     only while the TUN carries it) with an unreachable route behind
+//     each. A lookup that finds no node address goes on to the rules
+//     after it and main; no rule 5298, 5300 or 5301. Main holds the same
+//     two routes per node address, for another VPN's rules ahead of 5299
+//     that look main up before their own table's default (NetBird's
+//     `lookup main suppress_prefixlength 0`, wg-quick's): main's host
+//     routes answer first. A node address main already holds a foreign
+//     host route for ([netcfg.Survey.Held]) gets no copy there. A dead
+//     TUN, a crash included, leaves the unreachable routes in both: the
+//     node addresses are dropped, never sent to main's other routes.
+//     [Layout.Ahead] counts the foreign rules ahead of rule 5299: a rule
+//     there that looks up another table first still takes the node
+//     addresses before the tunnel does.
+//   - macOS ([nodeRoutes]): a host route per node address into the utun,
+//     or a reject route while the utun is down or doesn't carry the
+//     family. A host route outranks every foreign route containing the
+//     address, so nothing is shadowed. The kernel holds one route per
+//     destination: the reject can't sit behind the utun's route, so the
+//     watcher's re-apply changes one into the other, and a crash, which
+//     takes the utun's routes along, leaves the node addresses to the
+//     OS's routing until the next start. A foreign route holding a node
+//     address itself is left alone and counted ([Layout.OverlayAhead],
+//     health `overlay_routes_ahead`).
+//
+// The links' and the upstreams' sockets then get no [SocketControl] and
+// the Enforcer no [Guard] (the agent's choice): they follow the OS's
+// routing like everything else outside the overlay, IPv6 included.
+//
 // # The links' sockets
 //
 // The transports' sockets carry the mark on Linux ([SocketControl]:
@@ -167,8 +210,8 @@
 // route is the firewall's, as are interface-bound sockets and sockets
 // routed by their source address: for IPv6 the leak guard's pf anchor
 // refuses all of them on the physical interfaces (package firewall; not
-// yet proven on a device: TP-096); IPv4 waits for the kill switch
-// (TP-048).
+// yet proven on a network with native IPv6: RR15, TP-096); IPv4's are
+// held only while the kill switch is in place (RR21).
 //
 // No route of ours takes an identity another route holds
 // ([netcfg.Survey.Held]): where another VPN has its own split routes, or

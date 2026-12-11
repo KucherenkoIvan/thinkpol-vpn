@@ -1,6 +1,7 @@
 package path
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -9,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -24,10 +26,21 @@ import (
 // neighbor is an adjacent node and its open links: the one this node dials,
 // and any it accepted.
 type neighbor struct {
-	id     NodeID
-	mu     sync.Mutex
-	links  []*link
-	active *link // sticky: traffic stays on it while it is up
+	node    *Node
+	id      NodeID
+	follows bool // this node's id is the higher: it sends where answers come from
+	mu      sync.Mutex
+	links   []*link
+	active  *link // the link pick chose last (setActiveLocked)
+	// pinned is a link this follower moved its traffic to (promote): it
+	// sends there until the leader's packets come on it too.
+	pinned *link
+	// carried is a link that took over from another while that was up, and
+	// carriedSince when the neighbor has been up since, without a gap.
+	carried      *link
+	carriedSince int64
+
+	lastRecv atomic.Pointer[link] // the link the neighbor's latest packet came on
 }
 
 func (nb *neighbor) all() []*link {
@@ -49,26 +62,102 @@ func (nb *neighbor) remove(l *link) {
 	if nb.active == l {
 		nb.active = nil
 	}
+	if nb.pinned == l {
+		nb.pinned = nil
+	}
+	if nb.carried == l {
+		nb.carried = nil
+	}
 }
 
-// pick returns the link to send on, and whether it is up: the active link
-// while it is up; else the up link proven last, which becomes active; else
-// any link.
-func (nb *neighbor) pick(now int64) (*link, bool) {
+// setActiveLocked makes l the link the neighbor sends on, and tells
+// Options.OnLinks if that changed.
+func (nb *neighbor) setActiveLocked(l *link) {
+	if nb.active != l {
+		nb.active = l
+		nb.node.linksChanged()
+	}
+}
+
+// promote moves the neighbor's traffic to l, which takes over from prev:
+// l becomes active, and a follower sends on it until the leader's packets
+// come on it too (pinned), so both ends move before prev closes (the
+// leader follows: pick). The neighbor counts as up since prev came up, if it did.
+func (nb *neighbor) promote(l, prev *link) {
 	nb.mu.Lock()
 	defer nb.mu.Unlock()
-	if a := nb.active; a != nil && a.up(now) {
+	nb.setActiveLocked(l)
+	if nb.follows {
+		nb.pinned = l
+	}
+	since := prev.upSince.Load()
+	if nb.carried == prev {
+		since = min(since, nb.carriedSince)
+	}
+	if since != 0 {
+		nb.carried, nb.carriedSince = l, since
+	}
+}
+
+// upSince is since when the neighbor has been up on l, which is up.
+func (nb *neighbor) upSince(l *link) int64 {
+	since := l.upSince.Load()
+	nb.mu.Lock()
+	defer nb.mu.Unlock()
+	if nb.carried == l {
+		since = min(since, nb.carriedSince)
+	}
+	return since
+}
+
+// pick returns the link to send on, and whether it is up. The leader
+// (the lower node id) keeps its active link while it is up, but moves to a
+// link it accepted once the follower's packets come on it if that link is
+// newer (the follower moved to a link it dialed: promote, or a redial) or
+// the active one is in doubt (the follower took the traffic back to its
+// fallback: handOver); the follower
+// sends on a link it pinned while that is up, else where the leader's
+// latest packet came from, while that link is up (not where its latest
+// answer came from: an idle link's probe reply would draw it there), else
+// on its active link while that is up. Else the up link answered last,
+// which becomes active; else any link.
+func (nb *neighbor) pick() (*link, bool) {
+	nb.mu.Lock()
+	defer nb.mu.Unlock()
+	if !nb.follows {
+		if r, a := nb.lastRecv.Load(), nb.active; r != nil && r != a && !r.dialed && r.up() && (a == nil || r.created > a.created || a.doubted()) {
+			nb.setActiveLocked(r)
+		}
+		if a := nb.active; a != nil && a.up() {
+			return a, true
+		}
+	}
+	if p := nb.pinned; p != nil && nb.follows {
+		if p.up() {
+			if nb.lastRecv.Load() == p {
+				nb.pinned = nil
+			}
+			nb.setActiveLocked(p)
+			return p, true
+		}
+		nb.pinned = nil
+	}
+	if r := nb.lastRecv.Load(); r != nil && r.up() && nb.follows {
+		nb.setActiveLocked(r)
+		return r, true
+	}
+	if a := nb.active; a != nil && a.up() {
 		return a, true
 	}
 	var best *link
-	var bestProof int64
+	var bestAnswer int64
 	for _, l := range nb.links {
-		if p := l.lastProof.Load(); l.up(now) && p > bestProof {
-			best, bestProof = l, p
+		if p := l.lastAnswer.Load(); l.up() && p > bestAnswer {
+			best, bestAnswer = l, p
 		}
 	}
 	if best != nil {
-		nb.active = best
+		nb.setActiveLocked(best)
 		return best, true
 	}
 	if nb.active != nil {
@@ -82,12 +171,12 @@ func (nb *neighbor) pick(now int64) (*link, bool) {
 
 // describe fills in c from the link nb sends on.
 func (nb *neighbor) describe(c *Candidate, now int64) {
-	l, up := nb.pick(now)
+	l, up := nb.pick()
 	c.Up, c.Linked = up, l != nil
 	if l != nil {
 		c.RTT = time.Duration(l.rtt.Load())
 		if up {
-			c.UpFor = time.Duration(now - l.upSince.Load())
+			c.UpFor = time.Duration(now - nb.upSince(l))
 		}
 	}
 }
@@ -99,13 +188,18 @@ func (nb *neighbor) status(now int64) []LinkStatus {
 	for _, l := range nb.links {
 		s := LinkStatus{
 			Dialed: l.dialed, Transport: l.transport, Endpoint: l.endpoint, Active: l == nb.active,
-			Up: l.up(now), RTT: time.Duration(l.rtt.Load()),
+			Up: l.up(), RTT: time.Duration(l.rtt.Load()),
 			PacketsIn: l.packetsIn.Load(), PacketsOut: l.packetsOut.Load(),
 			BytesIn: l.bytesIn.Load(), BytesOut: l.bytesOut.Load(), QueueFull: l.queueFull.Load(),
+			WGControlQueueFull: l.wgControlQueueFull.Load(), QueueExpired: l.queueExpired.Load(),
 		}
 		if s.Up {
 			s.UpFor = time.Duration(now - l.upSince.Load())
 		}
+		if ppm := l.resentPPM.Load(); ppm != unmeasured {
+			s.ResentShare, s.ResentMeasured = float64(ppm)/1e6, true
+		}
+		s.UnsentBound = int(l.unsent.Load())
 		out = append(out, s)
 	}
 	return out
@@ -123,27 +217,53 @@ type link struct {
 	dialed    bool
 	transport string
 	endpoint  int
-	queue     chan *[]byte // packets
-	control   chan *[]byte // probes and replies, sent first
+	lanes
 
 	done      chan struct{}
 	closeOnce sync.Once
+	upCh      chan struct{} // closed when the link comes up
 
-	// Node times in nanoseconds; zero is never. A link is up while a reply
-	// to one of its own probes came back within DeadAfter: proof that both
-	// directions work.
-	created   int64
-	lastProof atomic.Int64
-	lastProbe atomic.Int64
-	lastIn    atomic.Int64
-	upSince   atomic.Int64
-	rtt       atomic.Int64
+	// Node times in nanoseconds; zero is never. A link is up once it was
+	// answered (liveness.go), until it closes.
+	created    int64
+	lastAnswer atomic.Int64
+	lastIn     atomic.Int64
+	upSince    atomic.Int64
+	rtt        atomic.Int64 // smoothed probe round trip
+
+	delay int64 // D: both ends' shaping delay
+	idle  Range // I's range, the transport's
+
+	lmu    sync.Mutex
+	lv     liveness
+	rand   io.Reader // the link's draws (linkRand)
+	timer  timer
+	armed  int64  // the deadline the timer is set for
+	probed uint32 // probes sent: the next one's token
 
 	pmu    sync.Mutex
 	probes map[uint64]int64 // token → when sent
 
+	// resentPPM is the outer connection's resent share over its latest
+	// judged window, in millionths; unmeasured before one.
+	resentPPM atomic.Int64
+
 	packetsIn, packetsOut, bytesIn, bytesOut, queueFull atomic.Uint64
-	readFailures, writeFailures                         atomic.Uint64
+	wgControlQueueFull, queueExpired                    atomic.Uint64
+	readFailures, writeFailures, tooLong                atomic.Uint64
+
+	// dataOut counts the packets written but probes, replies and close
+	// notices: what opens the loss watch's sampling (lossWatch.sample).
+	dataOut atomic.Uint64
+	// dataIn is the node time a packet, not a probe or reply, last came
+	// in: a hand-over keeps the link it leaves until that stops (settle).
+	dataIn atomic.Int64
+
+	// pace is the link's rate and round trip for its transport
+	// (pace.go); unsent the unsent bound the transport last returned for
+	// it, for the status.
+	pace   pace
+	unsent atomic.Int64
 
 	// For logs: the socket's local port, and the far end's address as
 	// last seen (the watcher's alone) with its tag (remoteTag).
@@ -151,18 +271,37 @@ type link struct {
 	remote, remoteID string
 }
 
-// addLink starts reading and writing tl, a link to the adjacent node id,
-// and probes it at once: neither end counts a link as up before a reply.
-func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName string, endpoint int) *link {
+// shapedLink is a link that says how this end shapes it; an accepted link
+// that doesn't counts as unshaped.
+type shapedLink interface{ Shaping() transport.Shaping }
+
+// addLink starts reading and writing tl, a link to the adjacent node id
+// that this end shapes as s, and probes it at once: neither end counts a
+// link as up before an answer.
+func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName string, endpoint int, s transport.Shaping) *link {
 	now := n.now()
+	if sl, ok := tl.(shapedLink); ok && !dialed {
+		s = sl.Shaping()
+	}
+	idle, ok := n.opts.Idle[transportName]
+	if !ok {
+		idle = n.opts.IdleDefault
+	}
 	l := &link{
 		tl: tl, node: n, dialed: dialed, transport: transportName, endpoint: endpoint,
-		queue:   make(chan *[]byte, n.opts.QueueLen),
-		control: make(chan *[]byte, maxProbes),
-		done:    make(chan struct{}), created: now,
+		lanes: newLanes(n.opts),
+		done:  make(chan struct{}), upCh: make(chan struct{}), created: now,
 		probes:    make(map[uint64]int64),
 		localPort: portOf(tl.LocalAddr()),
+		// The far end's shaping isn't known here: it is taken to be this
+		// end's, as the map sets both ends of a link.
+		delay: 2 * int64(s.MaxDelay()),
+		idle:  idle,
+		rand:  n.linkRand(),
 	}
+	l.pace.rate.max = true
+	l.initLiveness(now)
+	l.resentPPM.Store(unmeasured)
 	l.remote = addrString(tl.RemoteAddr())
 	l.remoteID = remoteTag(l.remote)
 	// Found and joined under one lock, so pruning can't drop the neighbor
@@ -172,7 +311,7 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 	n.nmu.Lock()
 	l.nb = n.neighbors[id]
 	if l.nb == nil {
-		l.nb = &neighbor{id: id}
+		l.nb = &neighbor{node: n, id: id, follows: bytes.Compare(n.id[:], id[:]) > 0}
 		n.neighbors[id] = l.nb
 	}
 	l.nb.add(l)
@@ -185,19 +324,14 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 	return l
 }
 
-func (l *link) up(now int64) bool {
-	p := l.lastProof.Load()
-	return p != 0 && now-p < int64(l.node.opts.DeadAfter)
-}
+func (l *link) up() bool { return l.upSince.Load() != 0 && !l.closed() }
 
-func (l *link) proven(now int64) {
-	if !l.up(now) {
-		l.upSince.Store(now)
-		l.lastProof.Store(now)
-		l.node.opts.Log.Info("link up", l.logAttrs(now)...)
-		return
-	}
-	l.lastProof.Store(now)
+// doubted reports whether the link is suspect (past a deadline for an
+// answer, or hinted while silent) or dead and closing.
+func (l *link) doubted() bool {
+	l.lmu.Lock()
+	defer l.lmu.Unlock()
+	return l.lv.probing || l.lv.closeAt != 0
 }
 
 // logAttrs describe the link in logs: whose it is, how it came, what it
@@ -221,7 +355,7 @@ func (l *link) logAttrs(now int64) []any {
 		return time.Duration(now - t).Round(time.Millisecond)
 	}
 	return append(attrs, "age", time.Duration(now-l.created).Round(time.Millisecond),
-		"last_proof", ago(l.lastProof.Load()), "last_in", ago(l.lastIn.Load()),
+		"last_answer", ago(l.lastAnswer.Load()), "last_in", ago(l.lastIn.Load()),
 		"packets_in", l.packetsIn.Load(), "packets_out", l.packetsOut.Load())
 }
 
@@ -240,17 +374,23 @@ func (l *link) closed() bool {
 func (l *link) close(why string, err error) {
 	l.closeOnce.Do(func() {
 		close(l.done)
+		l.lmu.Lock()
+		if l.timer != nil {
+			l.timer.Stop()
+		}
+		l.lmu.Unlock()
 		_ = l.tl.Close()
 		l.nb.remove(l)
+		defer l.node.linksChanged()
 		now := l.node.now()
 		attrs := append([]any{"reason", why}, l.logAttrs(now)...)
 		if err != nil {
 			attrs = append(attrs, "err", redact(err))
 		}
 		if up := l.upSince.Load(); up != 0 {
-			// From its first proof to its last: not the silence before
+			// From its first answer to its last: not the silence before
 			// the close.
-			attrs = append(attrs, "proven_for", time.Duration(l.lastProof.Load()-up).Round(time.Millisecond))
+			attrs = append(attrs, "proven_for", time.Duration(l.lastAnswer.Load()-up).Round(time.Millisecond))
 			l.node.opts.Log.Info("link closed", attrs...)
 			return
 		}
@@ -266,6 +406,19 @@ func (l *link) failed(op string, count *atomic.Uint64, err error) {
 		level = slog.LevelInfo
 	}
 	l.node.opts.Log.Log(context.Background(), level, "link "+op+" failed", append(l.logAttrs(0), "err", redact(err))...)
+}
+
+// refusedTooLong logs a frame of size bytes the transport refused as too
+// long for the link: the first of a link at warning level, since what the
+// overlay sends at that size is lost until the link's network MTU is set
+// lower (the map's link_mtu, or the node's), the rest at debug.
+func (l *link) refusedTooLong(size int, err error) {
+	level := slog.LevelDebug
+	if l.tooLong.Add(1) == 1 {
+		level = slog.LevelWarn
+	}
+	l.node.opts.Log.Log(context.Background(), level, "link refused a packet as too long for its network",
+		append(l.logAttrs(0), "frame_bytes", size, "err", redact(err))...)
 }
 
 // watchRemote logs the far end's address changing under the link (a NAT
@@ -334,65 +487,269 @@ func RedactError(err error) string {
 	return redact(err)
 }
 
-// send queues a packet frame and owns b from then on. A closed link or a
-// full queue drops it.
-func (l *link) send(b *[]byte) bool { return l.enqueue(l.queue, b) }
+// queuedFrame is a frame in one of a link's lanes, and when it was queued.
+type queuedFrame struct {
+	b  *[]byte
+	at int64
+}
+
+// lanes is a link's send queue: three lanes its writer serves in order
+// (next).
+type lanes struct {
+	control   chan queuedFrame // probes, replies and close notices
+	wgControl chan queuedFrame // WireGuard handshake messages and keepalives
+	queue     chan queuedFrame // packets
+
+	// Only the writer touches these.
+	wgControlRun int // WireGuard control frames written in a row while packets waited
+	codel        codel
+}
+
+// newLanes makes a link's lanes for a node's options: with LegacyQueue,
+// only the packet lane is used, at that length.
+func newLanes(o Options) lanes {
+	n := o.QueueLen
+	if o.LegacyQueue > 0 {
+		n = o.LegacyQueue
+	}
+	return lanes{
+		control:   make(chan queuedFrame, maxProbes+1),
+		wgControl: make(chan queuedFrame, wgControlLane),
+		queue:     make(chan queuedFrame, n),
+	}
+}
+
+// wgControlLane is how many WireGuard handshake messages and keepalives
+// wait for one link. WireGuard sends an initiation per peer at most every
+// REKEY_TIMEOUT (5 s), a response per initiation, cookie replies under
+// load only and a keepalive per peer at most every 10 s: a relay's lane
+// serves many peers.
+const wgControlLane = 32
+
+// wgControlBurst is how many WireGuard control frames the writer takes in
+// a row while packets wait: a flood of them (anything can be shaped like
+// one) slows packets down, and never stops them.
+const wgControlBurst = 4
+
+// send queues a packet frame and owns b from then on. WireGuard's
+// handshake messages and keepalives go ahead of packets. A closed link or
+// a full lane drops it.
+func (l *link) send(b *[]byte) bool {
+	if l.node.opts.LegacyQueue == 0 && wgControlFrame(*b) {
+		return l.enqueue(l.wgControl, b, &l.wgControlQueueFull, &l.node.counters.wgControlQueueFull)
+	}
+	return l.enqueue(l.queue, b, &l.queueFull, &l.node.counters.queueFull)
+}
 
 // sendControl queues a probe or a reply ahead of packets, so a busy link
 // still proves itself.
-func (l *link) sendControl(b *[]byte) bool { return l.enqueue(l.control, b) }
+func (l *link) sendControl(b *[]byte) bool {
+	return l.enqueue(l.control, b, &l.queueFull, &l.node.counters.queueFull)
+}
 
-func (l *link) enqueue(q chan *[]byte, b *[]byte) bool {
+func (l *link) enqueue(q chan queuedFrame, b *[]byte, linkFull, nodeFull *atomic.Uint64) bool {
 	if !l.closed() {
 		select {
-		case q <- b:
+		case q <- queuedFrame{b: b, at: l.node.now()}:
 			return true
 		default:
-			l.queueFull.Add(1)
-			l.node.counters.queueFull.Add(1)
+			linkFull.Add(1)
+			nodeFull.Add(1)
 		}
 	}
 	putBuf(b)
 	return false
 }
 
+// next waits for the frame to write next: a control frame first, then a
+// WireGuard control frame (but a packet after every wgControlBurst of
+// them while packets wait), then a packet CoDel lets through. Whatever
+// waits is taken before a closed link ends the wait: false once the link
+// is closed and every lane was empty.
+func (l *link) next() (*[]byte, bool) {
+	select {
+	case q := <-l.control:
+		return q.b, true
+	default:
+	}
+	if l.wgControlRun < wgControlBurst || len(l.queue) == 0 {
+		select {
+		case q := <-l.wgControl:
+			l.wgControlRun++
+			return q.b, true
+		default:
+		}
+	}
+	select {
+	case q := <-l.queue:
+		return l.admit(q), true
+	default:
+	}
+	select {
+	case <-l.done:
+		return nil, false
+	case q := <-l.control:
+		return q.b, true
+	case q := <-l.wgControl:
+		l.wgControlRun++
+		return q.b, true
+	case q := <-l.queue:
+		return l.admit(q), true
+	}
+}
+
+// admit takes q, just off the head of the packet lane, and returns the
+// packet to write: q's, or one behind it once CoDel dropped q. The time
+// CoDel measures runs from send to here: a transport that holds the
+// writer (Jitter, BatchWindow) counts as waiting in the queue.
+func (l *link) admit(q queuedFrame) *[]byte {
+	l.wgControlRun = 0
+	if l.node.opts.LegacyQueue > 0 {
+		return q.b
+	}
+	return l.codel.dequeue(l.node.now(), q, l).b
+}
+
+// pop takes the next packet off the queue (packetQueue).
+func (l *link) pop() queuedFrame { return <-l.queue }
+
+// drained reports whether nothing waits in the packet and WireGuard
+// control lanes, which a close notice, on the control lane, would pass.
+func (l *link) drained() bool { return len(l.queue) == 0 && len(l.wgControl) == 0 }
+
+// more reports whether packets wait in the queue.
+func (l *link) more() bool { return len(l.queue) > 0 }
+
+// expire drops a packet that waited too long.
+func (l *link) expire(q queuedFrame) {
+	putBuf(q.b)
+	l.queueExpired.Add(1)
+	l.node.counters.queueExpired.Add(1)
+}
+
 func (l *link) writeLoop() {
 	for {
-		var b *[]byte
-		select {
-		case b = <-l.control:
-		default:
-			select {
-			case <-l.done:
-				return
-			case b = <-l.control:
-			case b = <-l.queue:
-			}
+		b, ok := l.next()
+		if !ok {
+			return
 		}
-		size := len(*b)
+		f := *b
 		var err error
-		if k := (*b)[0]; k == kindProbe || k == kindProbeReply {
-			// A transport that shapes may hold these a while; round trips
-			// measured with them are upper bounds.
-			err = transport.WriteControl(l.tl, *b)
+		closing := f[0] == kindProbe && f[1]&flagClosing != 0
+		control := f[0] == kindProbe || f[0] == kindProbeReply
+		if control {
+			f, err = l.writeControl(f, closing)
 		} else {
-			err = l.tl.WritePacket(*b)
+			f, err = l.writePacket(f)
 		}
+		size := len(f)
 		putBuf(b)
 		switch {
 		case err == nil:
 			l.packetsOut.Add(1)
 			l.bytesOut.Add(uint64(size))
+			if control {
+				l.node.counters.controlSent.Add(1)
+			} else {
+				l.dataOut.Add(1)
+			}
 		case errors.Is(err, net.ErrClosed):
 			l.close("the transport closed it", err)
 			return
 		case errors.Is(err, transport.ErrPacketTooLong) || errors.Is(err, transport.ErrPacketSize):
 			l.node.counters.tooLarge.Add(1)
+			l.refusedTooLong(size, err)
 		default:
 			l.node.counters.writeFailed.Add(1)
 			l.failed("write", &l.writeFailures, err)
 		}
+		if closing {
+			l.close(l.closeReason(), nil)
+			return
+		}
 	}
+}
+
+// stampLocked gives f, a frame with seq and ack, the next seq and the
+// latest ack at off, and returns the seq. Only the writer stamps.
+func (l *link) stampLocked(f []byte, off int) uint32 {
+	lv := &l.lv
+	lv.latest++
+	binary.BigEndian.PutUint32(f[off:], lv.latest)
+	binary.BigEndian.PutUint32(f[off+4:], lv.recv)
+	return lv.latest
+}
+
+// written settles a stamped frame the transport took (err nil) or refused:
+// a refused one never happened; one that expects an answer, written at w,
+// meets the busy rules.
+func (l *link) written(seq uint32, w int64, expects bool, err error) {
+	l.lmu.Lock()
+	defer l.lmu.Unlock()
+	if err != nil {
+		if l.lv.latest == seq {
+			l.lv.latest--
+		}
+		return
+	}
+	l.pace.timeLocked(seq, w, expects, int64(l.node.opts.Response.Max))
+	if expects {
+		l.wroteLocked(w)
+		l.armLocked(w)
+	}
+}
+
+// writeControl writes a probe, reply or close notice (probeSize bytes as
+// queued) in the format the link writes, and returns what it wrote.
+func (l *link) writeControl(f []byte, closing bool) ([]byte, error) {
+	l.lmu.Lock()
+	if !l.lv.acks {
+		l.lmu.Unlock()
+		f = f[:probeSizeV1]
+		// A transport that shapes may hold these a while; round trips
+		// measured with them are upper bounds.
+		return f, transport.WriteControl(l.tl, f)
+	}
+	seq := l.stampLocked(f, probeSizeV1)
+	l.lmu.Unlock()
+	w := l.node.now()
+	err := transport.WriteControl(l.tl, f)
+	l.written(seq, w, f[0] == kindProbe && !closing, err)
+	return f, err
+}
+
+// writePacket writes a packet frame of either format in the format the
+// link writes, and returns what it wrote. A V1 packet with no room
+// for seq and ack (it already fills a buffer, or the transport refuses it
+// longer) goes as it came, neither counting nor answering.
+func (l *link) writePacket(f []byte) ([]byte, error) {
+	l.lmu.Lock()
+	if !l.lv.acks {
+		l.lmu.Unlock()
+		if f[0] == kindPacket {
+			f = toV1(f)
+		}
+		return f, l.tl.WritePacket(f)
+	}
+	upgraded := f[0] == kindPacketV1
+	if upgraded {
+		if len(f)+seqAckSize > cap(f) {
+			l.lmu.Unlock()
+			return f, l.tl.WritePacket(f)
+		}
+		f = fromV1(f)
+	}
+	seq := l.stampLocked(f, headerSizeV1)
+	l.lmu.Unlock()
+	w := l.node.now()
+	err := l.tl.WritePacket(f)
+	if upgraded && errors.Is(err, transport.ErrPacketTooLong) {
+		l.written(seq, w, false, err)
+		f = toV1(f)
+		return f, l.tl.WritePacket(f)
+	}
+	l.written(seq, w, !keepalive(f[HeaderSize:]), err)
+	return f, err
 }
 
 func (l *link) readLoop() {
@@ -431,27 +788,21 @@ func (l *link) readLoop() {
 	}
 }
 
-// tick closes the link once it has gone DeadAfter without proof that both
-// directions work, and probes it when its last proof is older than
-// ProbeInterval. Both ends probe: a link that only delivers one way is down
-// for both.
-func (l *link) tick(now int64) {
-	o := l.node.opts
-	if now-max(l.lastProof.Load(), l.created) >= int64(o.DeadAfter) {
-		l.close("no answer to its probes within "+o.DeadAfter.String(), nil)
-		return
-	}
-	l.watchRemote()
-	if now-l.lastProbe.Load() >= int64(o.ProbeInterval) && now-l.lastProof.Load() >= int64(o.ProbeInterval) {
-		l.probe(now)
-	}
-}
-
-// probe sends a probe with a random token, remembered until its reply
-// comes back or it is one of more than maxProbes waiting.
+// probe sends a probe, its token remembered until its reply comes back or
+// it is one of more than maxProbes waiting. The token counts the link's
+// probes; a V1 probe's starts with the link's first seq less one instead
+// (frame.go).
 func (l *link) probe(now int64) {
 	var token [8]byte
-	_, _ = rand.Read(token[:])
+	l.lmu.Lock()
+	l.probed++
+	binary.BigEndian.PutUint32(token[4:], l.probed)
+	if !l.lv.acks {
+		binary.BigEndian.PutUint32(token[:4], l.lv.first-1)
+	}
+	l.lv.lastProbe = now
+	l.armLocked(now)
+	l.lmu.Unlock()
 	l.pmu.Lock()
 	if len(l.probes) >= maxProbes {
 		var oldest uint64
@@ -465,32 +816,27 @@ func (l *link) probe(now int64) {
 	}
 	l.probes[binary.BigEndian.Uint64(token[:])] = now
 	l.pmu.Unlock()
-	l.lastProbe.Store(now)
 	b := getBuf()
 	f := (*b)[:probeSize]
-	f[0], f[1] = kindProbe, 0
+	clear(f)
+	f[0], f[1] = kindProbe, flagReadsAcks
 	copy(f[2:], token[:])
 	*b = f
 	l.sendControl(b)
 }
 
-// probeReply proves the link and measures the round trip of one of its
-// probes; a reply to no probe it is waiting for is ignored.
-func (l *link) probeReply(f []byte, now int64) {
+// awaited takes the token of a probe reply and returns when that probe was
+// sent, or 0 for a reply to no probe the link is waiting for.
+func (l *link) awaited(f []byte) int64 {
 	token := binary.BigEndian.Uint64(f[2:])
 	l.pmu.Lock()
+	defer l.pmu.Unlock()
 	sent, ok := l.probes[token]
-	delete(l.probes, token)
-	l.pmu.Unlock()
 	if !ok {
-		return
+		return 0
 	}
-	l.proven(now)
-	rtt := now - sent
-	if old := l.rtt.Load(); old != 0 {
-		rtt = (7*old + rtt) / 8
-	}
-	l.rtt.Store(rtt)
+	delete(l.probes, token)
+	return sent
 }
 
 // dialLoop keeps one dialed link to an adjacent node up.
@@ -499,41 +845,39 @@ type dialLoop struct {
 	cancel    context.CancelFunc
 	started   int64       // n.now() when the loop started
 	failed    atomic.Bool // a dial attempt has failed since started
+	redials   *redials    // the loop's loss rule
 }
 
 func (d *dialLoop) stop() { d.cancel() }
 
 // startDial dials id's endpoints in priority order until one gives a link,
-// keeps that link until it dies, and starts over from the first endpoint.
-// A link that was never proven counts as a failed dial: the next attempt
-// tries the next endpoint, after a backoff.
+// keeps that link until it dies (hold), and starts over from the first
+// endpoint, or from the one hold names. A link that was never proven
+// counts as a failed dial: the next attempt tries the next endpoint, after
+// a backoff.
 func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
 	ctx, cancel := context.WithCancel(n.ctx)
-	d := &dialLoop{endpoints: eps, cancel: cancel, started: n.now()}
+	d := &dialLoop{endpoints: eps, cancel: cancel, started: n.now(), redials: &redials{t: n.opts.loss}}
 	n.spawn(func() {
 		backoff, next, failures := n.opts.RedialMin, 0, 0
+		var r returns
 		for ctx.Err() == nil {
 			ep := eps[next]
-			dctx, dcancel := context.WithTimeout(ctx, n.opts.DeadAfter)
-			tl, err := ep.Dialer.Dial(dctx, ep.Address, ep.Config)
-			dcancel()
+			tl, err := n.dialEndpoint(ctx, ep)
 			heard := false
 			if err == nil {
-				l := n.addLink(id, tl, true, ep.Transport, next)
-				select {
-				case <-l.done:
-				case <-ctx.Done():
-					l.close("no longer dialed (the table changed, or the node stopped)", nil)
+				l := n.addLink(id, tl, true, ep.Transport, next, ep.Config.Shaping)
+				switch outcome, resume := n.hold(ctx, eps, l, next, &r, d.redials); outcome {
+				case holdStopped:
 					return
-				}
-				heard = l.upSince.Load() != 0
-				if !heard {
-					err = fmt.Errorf("no answer within %v", n.opts.DeadAfter)
+				case holdDied:
+					heard = true
+					backoff, next, failures = n.opts.RedialMin, resume, 0
+				case holdNeverUp:
+					err = fmt.Errorf("no answer within %v", n.opts.DialTimeout)
 				}
 			}
-			if heard {
-				backoff, next, failures = n.opts.RedialMin, 0, 0
-			} else {
+			if !heard {
 				if ctx.Err() != nil {
 					return
 				}
@@ -559,4 +903,10 @@ func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
 		}
 	})
 	return d
+}
+
+func (n *Node) dialEndpoint(ctx context.Context, ep Endpoint) (transport.Link, error) {
+	dctx, cancel := context.WithTimeout(ctx, n.opts.DialTimeout)
+	defer cancel()
+	return ep.Dialer.Dial(dctx, ep.Address, ep.Config)
 }

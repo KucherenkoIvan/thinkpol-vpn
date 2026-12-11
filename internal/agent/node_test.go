@@ -12,12 +12,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
 func testConfig(dir string) Config {
 	return Config{StateDir: dir, Mode: ModeDevice, LogLevel: "info", Interface: "thinkpol0", LinkMTU: 1500, MapPoll: time.Second,
-		Connect: true, APISocket: "/run/thinkpol-api/api.sock"}
+		Connect: true, APISocket: "/run/thinkpol-api/api.sock", RouteScope: routetable.RouteScopeAll,
+		RedialOnLoss: true, RedialLossThreshold: 4, RedialMinWait: 2 * time.Minute, RedialMaxPerHour: 4, ConnectTimeout: 2 * time.Second, NotSentLowat: NotSentLowatAuto}
 }
 
 // serverConfig is testConfig for a server: a's section runs in server
@@ -65,7 +68,7 @@ func TestServiceModeIsTheNodesMode(t *testing.T) {
 			t.Errorf("%s: known to be a device %v", name, !device)
 		}
 	}
-	empty := filepath.Join(tempDir(t), "state")
+	empty := filepath.Join(trusteddirtest.TempDir(t), "state")
 	if err := os.Mkdir(empty, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -117,14 +120,21 @@ func TestPrepareChecksTheConfig(t *testing.T) {
 	}{
 		{func(c *Config) { c.Mode = "client" }, `mode "client"`},
 		{func(c *Config) { c.Mode = "auto" }, `mode "auto" is gone`},
+		{func(c *Config) { c.Isolation = "chroot" }, `isolation "chroot": want namespaces or container`},
+		{func(c *Config) { c.Mode, c.Isolation = ModeDevice, "container" }, `isolation "container" is a server's`},
 		{func(c *Config) { c.LogLevel = "loud" }, `log level "loud"`},
 		{func(c *Config) { c.Interface = "a/b" }, `interface name "a/b"`},
 		{func(c *Config) { c.Interface = "much-too-long-name" }, "1 to 15"},
 		{func(c *Config) { c.LinkMTU = 100 }, "link MTU 100"},
+		{func(c *Config) { c.LinkMTU = 755 }, "link MTU 755: want 756 to 65535"},
 		{func(c *Config) { c.MapPoll = 0 }, "map poll interval"},
 		{func(c *Config) { c.StateDir = "" }, "no state directory"},
 		{func(c *Config) { c.APISocket = "api.sock" }, "absolute path"},
 		{func(c *Config) { c.MapFile = filepath.Join(dir, "none") }, "none"},
+		{func(c *Config) { c.RouteScope = "direct" }, `routes "direct": want all or overlay`},
+		{func(c *Config) { c.RouteScope = "" }, `routes "": want all or overlay`},
+		{func(c *Config) { c.Mode, c.RouteScope = ModeServer, routetable.RouteScopeOverlay }, `routes "overlay": a device's setting`},
+		{func(c *Config) { c.KillSwitch, c.RouteScope = true, routetable.RouteScopeOverlay }, `kill switch on with routes "overlay"`},
 	} {
 		cfg := testConfig(dir)
 		tc.change(&cfg)
@@ -146,7 +156,8 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Mode: ModeDevice, LogLevel: "info", MapPoll: 5 * time.Second, Connect: true, APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true}
+	want := Config{Mode: ModeDevice, Isolation: "namespaces", LogLevel: "info", MapPoll: 5 * time.Second, Connect: true, APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true, RouteScope: routetable.RouteScopeAll,
+		RedialOnLoss: true, RedialLossThreshold: 4, RedialMinWait: 2 * time.Minute, RedialMaxPerHour: 4, ConnectTimeout: 2 * time.Second, NotSentLowat: NotSentLowatAuto}
 	if cfg != want {
 		t.Fatalf("defaults %+v", cfg)
 	}
@@ -241,6 +252,36 @@ func TestARemovedNodeWaitsForAMapWithIt(t *testing.T) {
 	cancel()
 	if n.awaitSection(ctx, maps) {
 		t.Fatal("went on after the stop")
+	}
+}
+
+// A device waiting for a map with it takes a preset as it waits: stored
+// and shown, for the data plane that runs once a map has it.
+func TestARemovedDeviceTakesARulePreset(t *testing.T) {
+	s := newTestSpace(t)
+	dir := s.stateDir(t, s.b, 1)
+	writeFile(t, filepath.Join(dir, MapFileName), s.buildWithout(t, 1, s.b), 0o644)
+	n, err := Prepare(testConfig(dir), Logs{}, testPlatform())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	maps := make(chan []byte, 1)
+	result := make(chan bool, 1)
+	go func() { result <- n.awaitSection(ctx, maps) }()
+	if err := n.SetRulePreset(ctx, "all-but-domestic"); err != nil {
+		t.Fatal(err)
+	}
+	wantPreset(t, n, "all-but-domestic")
+	maps <- s.build(t, 2)
+	if !<-result {
+		t.Fatal("gave up")
+	}
+	n.settingsMu.Lock()
+	defer n.settingsMu.Unlock()
+	if p := n.device.Rules.Preset.String(); p != "all-but-domestic" {
+		t.Fatalf("the data plane starts with %q", p)
 	}
 }
 

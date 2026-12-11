@@ -21,6 +21,13 @@ const Name = "udp"
 // MinSecretSize is the shortest link secret udp accepts.
 const MinSecretSize = 32
 
+// DefaultLinkMTU is the network MTU a udp link assumes unless the map or
+// the node says otherwise: budgeted as IPv6 (docs/design/transports.md
+// "MTU"), it leaves an unshaped link's overlay IPv6's minimum of 1280,
+// and so fits any IPv4 path of 1440 bytes or more, below the 1500 of
+// Ethernet by what tunnels, PPPoE and mobile networks commonly take.
+const DefaultLinkMTU = 1460
+
 // Options configure the adapter.
 type Options struct {
 	// Control, if set, is called on every socket before it is bound or
@@ -43,8 +50,9 @@ type Transport struct {
 }
 
 var (
-	_ transport.Transport      = (*Transport)(nil)
-	_ transport.PacketRoutable = (*Transport)(nil)
+	_ transport.Transport        = (*Transport)(nil)
+	_ transport.PacketRoutable   = (*Transport)(nil)
+	_ transport.LinkMTUDefaulter = (*Transport)(nil)
 )
 
 // New returns the udp adapter.
@@ -59,6 +67,9 @@ func New(o Options) *Transport {
 func (t *Transport) Name() string { return Name }
 
 func (t *Transport) Dialer() transport.Dialer { return t }
+
+// DefaultLinkMTU implements transport.LinkMTUDefaulter.
+func (t *Transport) DefaultLinkMTU() int { return DefaultLinkMTU }
 
 // Network implements transport.Transport.
 func (t *Transport) Network() string { return "udp" }

@@ -7,11 +7,13 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
@@ -91,7 +93,13 @@ type Node struct {
 	// Lists are the lists the node uses, indexes into Spec.Lists: its
 	// section names them.
 	Lists []int
-	Pos   Pos
+	// LinkMTU is the MTU of the network under the node's links in IPv6
+	// terms (the largest IPv6 packet it carries: an IPv4 path MTU plus
+	// 20); 0 when not written. A link takes the smaller of its two ends'
+	// (Plan), which binds both, and links of neither keep their
+	// transport's default. Only datagram transports (udp) budget on it.
+	LinkMTU int
+	Pos     Pos
 }
 
 // settings is what netmap's builder policy reads of the node.
@@ -265,6 +273,7 @@ type rawNode struct {
 	Ingress   scalar      `yaml:"ingress"`
 	Egress    scalar      `yaml:"egress"`
 	Lists     []scalar    `yaml:"lists"`
+	LinkMTU   scalar      `yaml:"link_mtu"`
 }
 
 type rawReality struct {
@@ -600,6 +609,7 @@ func (c *checker) node(s *Spec, rn rawNode, ipv4s, ipv6s map[netip.Addr]string) 
 	n.IPv6 = c.nodeIPv6(s, label, rn.IPv6, ipv6s)
 	n.Ingress = c.setting(label, "ingress", rn.Ingress, n.Kind)
 	n.Egress = c.setting(label, "egress", rn.Egress, n.Kind)
+	n.LinkMTU = c.linkMTU(label, rn.LinkMTU)
 	c.nodeAddresses(&n, label, rn)
 	n.Reality = c.nodeReality(n, label, rn)
 	return n
@@ -779,6 +789,25 @@ func (c *checker) nodeAddresses(n *Node, label string, rn rawNode) {
 			c.errorf(at, "%s: endpoint %v has no %s listener of its address family", label, e, e.Transport)
 		}
 	}
+}
+
+// linkMTU reads a node's link_mtu: dataplane.MinLinkMTU (below it an
+// unshaped udp link leaves the overlay less than its minimum) to 65535
+// (what an IP packet can be), 0 when absent.
+func (c *checker) linkMTU(label string, v scalar) int {
+	if !v.set() {
+		return 0
+	}
+	text, ok := c.value(v)
+	if !ok {
+		return 0
+	}
+	mtu, err := strconv.Atoi(text)
+	if err != nil || mtu < dataplane.MinLinkMTU || mtu > 65535 {
+		c.errorf(v.pos, "%s: link_mtu %q: want %d to 65535", label, text, dataplane.MinLinkMTU)
+		return 0
+	}
+	return mtu
 }
 
 // setting reads a server's on/off setting: true or false, off when absent.

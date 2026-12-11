@@ -15,7 +15,7 @@ Superseded by the flow in [Decisions](#decisions-2026-10-10); kept for context.
 1. Pick ready tickets (`board.py` lists them), up to the WIP limit.
 2. One agent per ticket, each in its own git worktree on the ticket's branch.
 3. When an agent moves its ticket to `review/`, an adversarial reviewer agent tries to break the change; findings send it to `has-errors/`.
-4. Merge into `rewrite` one ticket at a time, rebasing the next one first; move the ticket to `done/` in the same commit.
+4. Merge into `master` one ticket at a time, rebasing the next one first; move the ticket to `done/` in the same commit.
 
 ## Suggested changes to tickets
 
@@ -48,7 +48,7 @@ Now recorded as `needs_human` on the tickets themselves; `board.py` lists them.
 
 ## Environment notes
 
-- With `GOTOOLCHAIN=auto`, an older local Go downloads the toolchain `go.mod` asks for automatically.
+- `make` exports `GOTOOLCHAIN` from `go.mod`'s toolchain line, so its targets run that toolchain whatever the host's default Go is (older or newer), with no per-command `GOTOOLCHAIN`. A bare `go` command outside `make` still follows `GOTOOLCHAIN=auto`, where a newer local Go wins.
 - go-kernel is public, so no `GOPRIVATE` or SSH setup is needed to fetch it.
 - Linux-only code (network namespaces, netlink, nftables, NFQUEUE) can't be tested on the macOS host; its tests run inside lab containers.
 
@@ -56,14 +56,15 @@ Now recorded as `needs_human` on the tickets themselves; `board.py` lists them.
 
 Made by the project owner and the orchestrator. These are rules for running this board.
 
-- **Push everything.** The `rewrite` branch and every ticket branch are pushed to origin. Ticket moves and agent notes are history worth keeping.
-- **One worktree per ticket.** Each ticket is worked in its own git worktree at `../.worktrees/<repo>/<branch>`, relative to the main checkout. Ticket moves (`git mv` + Log line) happen on the ticket branch; the branch's first commit is the backlog → in-progress move. The main checkout on `rewrite` is reserved for board ops and serial merges.
-- **Flow.** Implementer → `review/` → three reviewer agents (one adversarial, for correctness; one for architecture and style; and since 2026-10-16 a second opinion on the whole implementation from another model family) → either `has-errors/` with the findings written into the ticket, or a merge into `rewrite` that moves the ticket to `done/` in the merge commit.
+- **Push everything.** The `master` branch and every ticket branch are pushed to origin. Ticket moves and agent notes are history worth keeping.
+- **One worktree per ticket.** Each ticket is worked in its own git worktree at `../.worktrees/<repo>/<branch>`, relative to the main checkout. Ticket moves (`git mv` + Log line) happen on the ticket branch; the branch's first commit is the backlog → in-progress move. The main checkout on `master` is reserved for board ops and serial merges.
+- **Flow.** Implementer → `review/` → three reviewer agents (one adversarial, for correctness; one for architecture and style; and since 2026-10-16 a second opinion on the whole implementation from another model family) → either `has-errors/` with the findings written into the ticket, or a merge into `master` that moves the ticket to `done/` in the merge commit.
 - **go-kernel tags.** Minor tags for `KRN-` tickets may be pushed without asking, after review passes.
 - **TP-028 certificate.** The owner has no domain and no valid certificate. The `tls` server certificate comes from a pluggable certificate source port; the first adapter is self-signed and pinned by the client, used in the lab and tests. A prober sees a self-signed certificate: a known weakness that the lab matrix shows honestly. ACME with a real domain is TP-052, blocked until the owner has a domain and a registrar.
 - **Host safety.** Never change the macOS host's network stack (routes, interfaces, DNS, pf, sysctls). Linux networking code runs only inside lab containers.
 - **`needs_human`.** Tickets that need the author carry `needs_human: decision | macos | windows | person` (see [README.md](README.md#ticket-files)). For `decision`, agents prepare a comparison and the author picks. For `macos`, `windows` and `person`, agents build and test everything possible in the lab, then hand the author a short checklist.
 - **WIP limit raised to 4 (2026-10-10).** Lab runs are isolated per worktree, so the lab is no longer the bottleneck; tickets in `review/` or `has-errors/` don't count.
+- **Integration branch (2026-12-01, owner).** The integration branch is `master`; `rewrite` is frozen at v0.3.0.
 
 ## Decisions (2026-10-15)
 

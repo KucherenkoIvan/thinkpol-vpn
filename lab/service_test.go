@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,11 +14,52 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
+// signalAgent sends sig to the agent's process alone, as a crash or a
+// SIGQUIT reaches it, and waits until every worker it had is gone. Not to
+// the whole unit: systemd 252 (the image's) then walks the unit's
+// cgroup.procs, and on Linux 7.0 that walk fails with EIO while a
+// SIGKILLed agent exits, though the signal landed. The workers end anyway:
+// each has PR_SET_PDEATHSIG, and with KillMode=mixed systemd kills what is
+// left in the unit's cgroup once the agent is gone, before the restart.
+// A server's agent runs workers and a device's none: minWorkers keeps a
+// server's wait from passing on an empty list, e.g. after a rename of the
+// worker command.
+func signalAgent(t *testing.T, n *lab.Node, sig string, minWorkers int) {
+	t.Helper()
+	workers := agentWorkers(t, n)
+	if len(workers) < minWorkers {
+		t.Fatalf("before SIG%s, %s runs workers %v, want at least %d", sig, n.Name, workers, minWorkers)
+	}
+	n.MustExec(t, "systemctl", "kill", "--kill-whom=main", "-s", sig, "thinkpol.service")
+	lab.Eventually(t, 10*time.Second, func() error {
+		var alive []string
+		for _, pid := range agentWorkers(t, n) {
+			if slices.Contains(workers, pid) {
+				alive = append(alive, pid)
+			}
+		}
+		if len(alive) > 0 {
+			return fmt.Errorf("SIG%s to the agent: of its workers %v, %v still run", sig, workers, alive)
+		}
+		return nil
+	})
+}
+
+// agentWorkers lists the pids of the server workers running in n.
+func agentWorkers(t *testing.T, n *lab.Node) []string {
+	t.Helper()
+	res, err := execResult(n, pollTimeout, "pgrep", "-f", "^thinkpol worker( |$)")
+	if err != nil && res.ExitCode != 1 { // pgrep's 1: none
+		t.Fatalf("pgrep workers on %s: %v\n%s", n.Name, err, res.Stderr)
+	}
+	return strings.Fields(res.Stdout)
+}
+
 // TestServiceUnderSystemd installs device-a as a service in a node that
 // runs systemd, and checks what PRD D5 and the crash posture ask of it:
 // it starts at boot, connect-on-boot is off until alice, a member of the
-// group and not root, turns it on (and off again), a reinstall
-// over the running agent and a crash both come back as the member left it
+// group and not root, turns it on (and off again), an update (`service
+// update`) over the running agent and a crash both come back as the member left it
 // in that boot, a Go crash's trace is kept and shown by the restarted
 // agent, and uninstall, right after a crash, leaves nothing of the
 // service but its group, also across a reboot. A reboot is the node's
@@ -32,7 +74,6 @@ func TestServiceUnderSystemd(t *testing.T) {
 			{Name: lab.Router, Networks: []string{lab.NetDevices, lab.NetServers}, Forward: true},
 			{Name: lab.DeviceA, Networks: []string{lab.NetDevices}, Gateway: lab.Router, Systemd: true},
 			{Name: lab.Server1, Networks: []string{lab.NetServers}, Gateway: lab.Router, Forward: true},
-			{Name: lab.Internet, Networks: []string{lab.NetServers}, Gateway: lab.Router},
 		},
 	}
 	l := lab.Start(t, topo)
@@ -53,12 +94,12 @@ func TestServiceUnderSystemd(t *testing.T) {
 		}
 	})
 
-	space := newM0Space(t, l.Node(lab.Internet), server)
+	space := newM0Space(t, l.Node(lab.Router), server)
 	envelope, _ := space.build(t)
 	space.install(t, server, "server-1", envelope)
 	space.install(t, dev, "device-a", envelope)
-	up := server.Start(t, "thinkpol", "up", "-mode", "server")
-	waitLog(t, up, `worker space=\S+ .*msg="map applied"`)
+	up := startUp(t, server)
+	waitLog(t, up, workerApplied(""))
 	s4, _ := space.overlay(1)
 	dev.MustExec(t, "useradd", "-M", "-u", aliceUID, "alice")
 	resolvConf := dev.MustExec(t, "cat", "/etc/resolv.conf")
@@ -104,17 +145,21 @@ func TestServiceUnderSystemd(t *testing.T) {
 	asAlice := func(args ...string) []string {
 		return append([]string{"setpriv", "--reuid", "alice", "--regid", "alice", "--init-groups", "/usr/local/bin/thinkpol"}, args...)
 	}
+	aliceStatus := func() (nodeStatus, error) {
+		res, err := execResult(dev, pollTimeout, asAlice("status", "-json")...)
+		if err != nil {
+			return nodeStatus{}, fmt.Errorf("%w\n%s%s", err, res.Stdout, res.Stderr)
+		}
+		return parseStatus(res.Stdout)
+	}
 	state := func(want string) {
 		t.Helper()
 		lab.Eventually(t, 90*time.Second, func() error {
-			res, err := execResult(dev, pollTimeout, asAlice("status")...)
+			st, err := aliceStatus()
 			if err != nil {
-				return fmt.Errorf("%w\n%s%s", err, res.Stdout, res.Stderr)
+				return err
 			}
-			if !regexp.MustCompile(`state: +` + want + `\n`).MatchString(res.Stdout) {
-				return fmt.Errorf("want %s:\n%s", want, res.Stdout)
-			}
-			return nil
+			return st.check(connection(want))
 		})
 	}
 	state("disconnected")
@@ -136,12 +181,77 @@ func TestServiceUnderSystemd(t *testing.T) {
 	}
 	ping(t, dev, s4)
 
-	// The runbook's binary update: installed again over the running,
-	// connected agent, which comes back connected.
-	out = dev.MustExec(t, "/opt/thinkpol/bin/thinkpol", "service", "install")
-	t.Logf("reinstall:\n%s", out)
+	// The runbook's binary update, `service update`, over the running,
+	// connected agent (TP-298). Another version (the lab's build with its
+	// version string replaced, so the wait checks the agent runs the new
+	// one) comes back connected; the replaced binary is kept beside it,
+	// root's 0755.
+	update := func(args ...string) (string, int) {
+		t.Helper()
+		start := time.Now()
+		res, _ := execResult(dev, 3*time.Minute, append([]string{"/usr/local/bin/thinkpol", "service", "update"}, args...)...)
+		t.Logf("service update %v (%s, exit %d):\n%s%s", args, time.Since(start).Round(100*time.Millisecond), res.ExitCode, res.Stdout, res.Stderr)
+		return res.Stdout + res.Stderr, res.ExitCode
+	}
+	// The status shows the running agent's version, the installed one's.
+	statusVersion := func(want string) {
+		t.Helper()
+		if res, err := execResult(dev, execTimeout, asAlice("status")...); err != nil || !regexp.MustCompile(`(?m)^version: +`+regexp.QuoteMeta(want)+`$`).MatchString(res.Stdout) {
+			t.Fatalf("status: %v, want version %s\n%s%s", err, want, res.Stdout, res.Stderr)
+		}
+	}
+	same := func(a, b string) bool {
+		_, err := execResult(dev, execTimeout, "cmp", "-s", a, b)
+		return err == nil
+	}
+	next := strings.Replace(lab.ThinkpolVersion, "1", "2", 1)
+	dev.MustExec(t, "sh", "-c", "sed 's/"+lab.ThinkpolVersion+"/"+next+"/g' /opt/thinkpol/bin/thinkpol >/root/thinkpol-next && chmod 755 /root/thinkpol-next")
+	if out, code := update("/root/thinkpol-next"); code != 0 || !strings.Contains(out, "update: "+lab.ThinkpolVersion+" → "+next+"\n") || !strings.Contains(out, "update done") {
+		t.Fatalf("an update to another version: exit %d", code)
+	}
+	if !same("/usr/local/bin/thinkpol", "/root/thinkpol-next") || !same("/usr/local/bin/thinkpol.previous", "/opt/thinkpol/bin/thinkpol") {
+		t.Fatal("after the update: the new build isn't installed, or the replaced one isn't the previous")
+	}
+	if got := dev.MustExec(t, "stat", "-c", "%a %U", "/usr/local/bin/thinkpol.previous"); got != "755 root\n" {
+		t.Fatalf("the previous binary: %q", got)
+	}
 	state("connected")
 	ping(t, dev, s4)
+	statusVersion(next)
+	// A build that answers `version` but whose agent never starts: the
+	// update waits, puts the installed build back, and exits 1; the agent
+	// is back connected, the previous binary as it was. The build installs
+	// itself by hand, as a real one's `service install` would.
+	dev.WriteFile(t, "/root/thinkpol-broken", []byte(`#!/bin/sh
+case "$1" in
+version) exec /opt/thinkpol/bin/thinkpol version ;;
+service) cp "$0" /usr/local/bin/.thinkpol.lab && chmod 755 /usr/local/bin/.thinkpol.lab && mv /usr/local/bin/.thinkpol.lab /usr/local/bin/thinkpol && exec systemctl restart thinkpol.service ;;
+*) exit 1 ;;
+esac
+`))
+	dev.MustExec(t, "chmod", "755", "/root/thinkpol-broken")
+	if out, code := update("-wait", "10s", "/root/thinkpol-broken"); code != 1 || !strings.Contains(out, "rolled back") {
+		t.Fatalf("an update to a build that won't start: exit %d, want 1, rolled back", code)
+	}
+	if !same("/usr/local/bin/thinkpol", "/root/thinkpol-next") || !same("/usr/local/bin/thinkpol.previous", "/opt/thinkpol/bin/thinkpol") {
+		t.Fatal("after the failed update: the build it replaced isn't installed again, or the previous changed")
+	}
+	state("connected")
+	ping(t, dev, s4)
+	// -rollback puts the previous back, the replaced one the previous now.
+	if _, code := update("-rollback"); code != 0 {
+		t.Fatalf("rollback: exit %d", code)
+	}
+	if !same("/usr/local/bin/thinkpol", "/opt/thinkpol/bin/thinkpol") || !same("/usr/local/bin/thinkpol.previous", "/root/thinkpol-next") {
+		t.Fatal("after the rollback: the binaries didn't swap")
+	}
+	// Of the update's own files only its lock stays, recording no run.
+	if got := dev.MustExec(t, "sh", "-c", "ls -A /usr/local/bin | grep thinkpol; wc -c </usr/local/bin/.thinkpol.update.lock"); got != ".thinkpol.update.lock\nthinkpol\nthinkpol.previous\n0\n" {
+		t.Errorf("/usr/local/bin after the rollback, and its lock's size:\n%s", got)
+	}
+	state("connected")
+	ping(t, dev, s4)
+	statusVersion(lab.ThinkpolVersion)
 
 	// A crash: systemd restarts the agent, connected as alice left it.
 	restarts := func() string {
@@ -151,7 +261,7 @@ func TestServiceUnderSystemd(t *testing.T) {
 	crash := func() {
 		t.Helper()
 		before := restarts()
-		dev.MustExec(t, "systemctl", "kill", "-s", "KILL", "thinkpol.service")
+		signalAgent(t, dev, "KILL", 0)
 		lab.Eventually(t, 60*time.Second, func() error {
 			if got := restarts(); got == before {
 				return fmt.Errorf("NRestarts still %q", got)
@@ -166,25 +276,25 @@ func TestServiceUnderSystemd(t *testing.T) {
 	// The crash trace (PRD S2's device exception): a kill leaves nothing on
 	// stderr, so the restarted agent shows no crash. A Go crash (SIGQUIT:
 	// the runtime's trace, exit 2) leaves its trace in the file, root's
-	// 0600; the restarted agent shows it (alice's status the line, root's
+	// 0600; the restarted agent shows it (alice's status says so, root's
 	// diag the trace, alice's diag only that it is root's) and empties the
 	// file, where its log never goes.
 	lastRun := func(crashed bool) {
 		t.Helper()
 		lab.Eventually(t, 90*time.Second, func() error {
-			res, err := execResult(dev, pollTimeout, asAlice("status")...)
+			st, err := aliceStatus()
 			if err != nil {
-				return fmt.Errorf("%w\n%s%s", err, res.Stdout, res.Stderr)
+				return err
 			}
-			if got := strings.Contains(res.Stdout, "\nlast run:"); got != crashed {
-				return fmt.Errorf("want the last run crashed %v:\n%s", crashed, res.Stdout)
+			if st.LastRunCrashed != crashed {
+				return fmt.Errorf("want the last run crashed %v:\n%s", crashed, st.raw)
 			}
 			return nil
 		})
 	}
 	lastRun(false)
 	before := restarts()
-	dev.MustExec(t, "systemctl", "kill", "-s", "QUIT", "thinkpol.service")
+	signalAgent(t, dev, "QUIT", 0)
 	lab.Eventually(t, 60*time.Second, func() error {
 		if got := restarts(); got == before {
 			return fmt.Errorf("NRestarts still %q", got)
@@ -289,7 +399,7 @@ func TestServiceUnderSystemd(t *testing.T) {
 	// took them down itself.
 	dev.WriteFile(t, "/run/systemd/system/thinkpol.service.d/lab-hold.conf", []byte("[Service]\nRestartSec=1h\n"))
 	dev.MustExec(t, "systemctl", "daemon-reload")
-	dev.MustExec(t, "systemctl", "kill", "-s", "KILL", "thinkpol.service")
+	signalAgent(t, dev, "KILL", 0)
 	lab.Eventually(t, 30*time.Second, func() error {
 		got, err := execRead(dev, pollTimeout, "systemctl", "show", "-p", "SubState", "--value", "thinkpol.service")
 		if err != nil || got != "auto-restart\n" {

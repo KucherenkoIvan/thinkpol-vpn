@@ -12,7 +12,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
@@ -164,8 +166,9 @@ func TestNodeKeysNeverPrint(t *testing.T) {
 
 func TestWorkerConfigRoundTrip(t *testing.T) {
 	s := newTestSpace(t)
+	redial := path.LossRedial{Off: true, Threshold: 0.025, MinWait: 5 * time.Minute, MaxPerHour: 2}
 	c := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 3), Interface: "tp0", LinkMTU: 1400,
-		DNS: true, DNSUpstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353")}}
+		LossRedial: redial, ConnectTimeout: 3 * time.Second, NotSentLowat: 65536, NotSentAuto: true, DNS: true, DNSUpstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353")}}
 	b, err := c.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +178,7 @@ func TestWorkerConfigRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !got.sameNode(c) || !bytes.Equal(got.Map, c.Map) || got.Interface != "tp0" || got.LinkMTU != 1400 ||
-		!got.DNS || !slices.Equal(got.DNSUpstreams, c.DNSUpstreams) {
+		got.LossRedial != redial || got.ConnectTimeout != 3*time.Second || got.NotSentLowat != 65536 || !got.NotSentAuto || !got.DNS || !slices.Equal(got.DNSUpstreams, c.DNSUpstreams) {
 		t.Fatalf("round trip: %v", got)
 	}
 	other := c
@@ -183,7 +186,7 @@ func TestWorkerConfigRoundTrip(t *testing.T) {
 	if other.sameNode(c) {
 		t.Fatal("another node's keys count as the same node")
 	}
-	for _, bad := range []string{`{"version":2}`, `{"version":1,"node-id":"00"}`, `not json`} {
+	for _, bad := range []string{`{"version":1}`, `{"version":2,"node-id":"00"}`, `not json`} {
 		if _, err := DecodeWorkerConfig([]byte(bad)); err == nil {
 			t.Fatalf("decoded %s", bad)
 		}

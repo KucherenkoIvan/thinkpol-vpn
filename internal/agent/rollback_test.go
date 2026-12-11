@@ -392,7 +392,7 @@ func TestAStartPreparedBeforeARollbackFollowsTheRollback(t *testing.T) {
 	_, reg := memoryRegistry(t)
 	h := newDeadAgentHost()
 	plat := h.platform()
-	plat.Transports = func(bool) (*transport.Registry, error) { return reg, nil }
+	plat.Transports = func(TransportOptions) (*transport.Registry, error) { return reg, nil }
 	cfg := testConfig(s.stateDir(t, s.b, 1))
 	cfg.Service, cfg.FailClosedAfterCrash = true, true
 	n, err := Prepare(cfg, Logs{}, plat)

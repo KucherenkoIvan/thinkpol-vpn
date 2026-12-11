@@ -24,6 +24,16 @@
 // datagram link whose peer went away simply stops delivering, and the path
 // layer above notices and redials.
 //
+// A link may take what the path layer estimated of it: a [PathObserver]
+// gets a [PathView] (the highest rate path wrote at, and the minimum round
+// trip it saw, windowed over the last few seconds) pushed about twice a
+// second, and makes of it what its own mechanism needs; `reality` sizes
+// its unsent bound from it (reality.NotSentFor). The view is path's
+// numbers, read-only; what comes back is the bound in force, which path
+// reports in the link's status and keeps out of its rate, and a refused
+// one, which path counts and logs. The OS-specific part is the one socket
+// option ([SetTCPNotSentLowat]).
+//
 // # Dialing and listening
 //
 // A [Dialer] opens a link to an endpoint with the [DialConfig] the map gives
@@ -37,11 +47,15 @@
 // who each one is ([Identity]: space id and node id). It authenticates before
 // revealing anything: whatever fails authentication, including the replays
 // it catches, goes to the listener's [Camouflage], so an unauthenticated
-// peer sees only what the camouflage shows it (for udp, silence). A listener
-// keeps at most one link per credential. When the same credential dials
-// again, either the new link replaces the old one, which closes with
-// [ErrSuperseded] (stream transports), or the existing link carries on and
-// follows the dialer (datagram transports without a handshake). When the
+// peer sees only what the camouflage shows it (for udp, silence). When the
+// same credential dials again, either the existing link carries on and
+// follows the dialer (datagram transports without a handshake), or the
+// new link is accepted beside it (stream transports): a listener keeps a
+// credential's two newest links, so a dialer can replace its link make
+// before break (the path layer's loss-driven redial, which needs it of
+// any transport whose links are a [ResendReader]), and a third
+// supersedes the oldest, which closes with [ErrSuperseded]. The path
+// layer retires a second link that outlives a redial's try. When the
 // table changes, links whose credential is gone are closed ([ErrRevoked]);
 // links whose credential stays pick up their new settings, or close with
 // [ErrSettingsRefused] if the transport refuses them. A listener may take
@@ -125,7 +139,7 @@
 // tunes the defaults, which are no shaping until it says otherwise. It
 // has for reality: without padding of its own, a link pads every record
 // to at least 512 bytes (package reality), so PadNone can't be asked for
-// there; what that floor still shows is RESIDUAL-RISKS.md RR58.
+// there; what that floor still shows is RESIDUAL-RISKS.md RR65.
 //
 // # Shared listeners
 //

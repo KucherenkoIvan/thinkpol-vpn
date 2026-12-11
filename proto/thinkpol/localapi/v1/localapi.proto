@@ -14,6 +14,7 @@ package thinkpol.localapi.v1;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
+import "google/protobuf/wrappers.proto";
 
 service LocalService {
   // GetStatus reports the node's state.
@@ -167,9 +168,20 @@ message Diagnostics {
   // CLI's JSON carries the CLI's own (the localapi package doc's "JSON").
   uint32 schema_version = 1;
   google.protobuf.Timestamp taken_at = 2;
-  // The agent's OS ("linux", "darwin") and version.
+  // The agent's OS ("linux", "darwin") and version; in a snapshot taken
+  // without the agent, the CLI's.
   string os = 3;
   string agent_version = 4;
+  // Who took it: "running", the agent; "not_running" (nothing accepted
+  // the local API's connection) or "not_answering" (no snapshot came in
+  // time), root's diag reading the host itself with the agent's readers;
+  // "restarted_during_read", root's diag too, with an agent answering
+  // once the host was read.
+  // Without the agent, status is null, status_unreadable says why, and
+  // tun and last_apply are unreadable for the same reason; the host parts
+  // and last_run are read from the host as the agent reads them.
+  string agent = 16;
+  string status_unreadable = 17;
   // The caller got the host parts (routes, policy_rules, guard,
   // kill_switch, dns):
   // root and the service's user do; the group's snapshot has them
@@ -547,6 +559,12 @@ message Status {
   bool last_run_unreadable = 18;
   // A device's kill switch.
   KillSwitch kill_switch = 19;
+  // The running agent's version, as `thinkpol version` prints it: after
+  // `thinkpol service update`, the installed binary's.
+  string agent_version = 20;
+  // What a device's route table takes into the tunnel, its node's
+  // `routes` setting; unspecified on a server.
+  RouteScope route_scope = 21;
 }
 
 // KillSwitch is a device's kill switch.
@@ -560,9 +578,11 @@ message KillSwitch {
   // preset (the crash posture).
   bool active = 3;
   // The host holds what is meant (in place, or rightly not); error says
-  // why not: "apply_failed", "remove_failed", "unsupported", or
+  // why not: "apply_failed", "remove_failed", "unsupported",
   // "not_applied" (the agent hasn't put it as meant yet: it is starting,
-  // or leaves the host alone while its map makes it a server).
+  // or leaves the host alone while its map makes it a server), or
+  // "overlay_routes" (it is on, but the device routes the overlay alone,
+  // where it is never applied).
   bool enforced = 4;
   string error = 5;
 }
@@ -581,6 +601,18 @@ message Uplink {
   // Why there is no uplink, a code: "no_default_route",
   // "uplink_unusable", "uplink_unknown", "unsupported".
   string error = 6;
+}
+
+// RouteScope is what a device's route table takes into the tunnel.
+enum RouteScope {
+  ROUTE_SCOPE_UNSPECIFIED = 0; // a server
+  // Everything but what the rules send direct (the default).
+  ROUTE_SCOPE_ALL = 1;
+  // The other nodes' overlay addresses alone, beside another VPN that
+  // keeps everything else: the rules, chains and rule preset don't
+  // apply, names outside the space resolve direct, and there is no kill
+  // switch or IPv6 leak guard.
+  ROUTE_SCOPE_OVERLAY = 2;
 }
 
 enum Mode {
@@ -604,6 +636,10 @@ message Health {
   // What is wrong, worst first, from a fixed vocabulary (e.g.
   // "disconnected", "no_link_up", "apply_failed", "worker_down").
   repeated string problems = 2;
+  // Why "dns_not_protected", while it is a problem: short causes for a
+  // person (e.g. `DNS set by hand on "Wi-Fi"`), naming no server address,
+  // only a network service or link and match domains. Empty otherwise.
+  repeated string dns_causes = 3;
 }
 
 enum HealthLevel {
@@ -667,6 +703,18 @@ message Neighbor {
   // This node dials it.
   bool dialed = 5;
   repeated Link links = 6;
+  // When it came up (up_for before the status was taken), on the node's
+  // clock; unset while down. Compare it with other instants rather than
+  // subtracting up_for from a later clock reading.
+  google.protobuf.Timestamp up_since = 7;
+  // Loss-driven redials of a dialed node (path's doc, "Loss"): fresh
+  // connections tried because the link's outer connection kept losing
+  // packets, how many carried on (moved: judged cleaner, or not judged
+  // within the trial), and how many were no cleaner or never came up, so
+  // the old connection carried on (kept).
+  uint64 redials_tried = 8;
+  uint64 redials_moved = 9;
+  uint64 redials_kept = 10;
 }
 
 message Link {
@@ -684,7 +732,25 @@ message Link {
   uint64 packets_out = 9;
   uint64 bytes_in = 10;
   uint64 bytes_out = 11;
+  // Frames this link dropped: its packet or control lane was full
+  // (queue_full), its lane for WireGuard handshake messages and keepalives
+  // was (wg_control_queue_full), or CoDel dropped a packet that waited too
+  // long (queue_expired). The node's totals are the counters
+  // path.queue_full, path.wg_control_queue_full and path.queue_expired.
   uint64 queue_full = 12;
+  uint64 wg_control_queue_full = 13;
+  uint64 queue_expired = 14;
+  // The share of the bytes its outer connection sent that were resent,
+  // over the latest window judged (a fresh connection's: the mean of the
+  // windows it was judged on); unset before one, and on transports with
+  // no counters to read (udp, or an OS that gives none): null.
+  google.protobuf.DoubleValue resent_share = 15;
+  // The most bytes its outer connection may hold not yet sent
+  // (TCP_NOTSENT_LOWAT), as its transport last set it: under
+  // notsent_lowat "auto" it follows the link's measured rate and round
+  // trip. 0: the kernel's own bound, or a transport without one (udp). A
+  // socket that refused the bound counts in path.unsent_bound_refused.
+  uint64 unsent_bound = 16;
 }
 
 // One WireGuard device's egress from the router; its counts are packets.

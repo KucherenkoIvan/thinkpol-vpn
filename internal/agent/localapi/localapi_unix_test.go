@@ -30,7 +30,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
@@ -40,6 +42,8 @@ type fakeNode struct {
 	mu         sync.Mutex
 	st         agent.Status
 	connectErr error
+	// spacePresetErr is what SetRulePreset("space") returns.
+	spacePresetErr error
 	// diag is what Diagnose reports besides the status; host records
 	// what it was last asked for.
 	diag agent.Diagnostics
@@ -70,6 +74,9 @@ func (n *fakeNode) SetRulePreset(_ context.Context, preset string) error {
 	if preset == "all-but-domestic" {
 		return agent.ErrPresetUnavailable
 	}
+	if preset == "space" {
+		return n.spacePresetErr
+	}
 	if preset != "everything" {
 		return agent.ErrUnknownPreset
 	}
@@ -92,6 +99,9 @@ func (n *fakeNode) SetKillSwitch(_ context.Context, on bool) error {
 	defer n.mu.Unlock()
 	if n.st.Mode == agent.ModeServer {
 		return agent.ErrServerMode
+	}
+	if on && n.st.RouteScope == routetable.RouteScopeOverlay {
+		return agent.ErrKillSwitchOverlayRoutes
 	}
 	n.st.KillSwitch.On, n.st.KillSwitch.Active, n.st.KillSwitch.Enforced = on, on, n.toggleErr == nil
 	return n.toggleErr
@@ -210,14 +220,19 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		st.GetSpaceId() != (netmap.SpaceID{0xab, 1}).String() || st.GetHealth().GetLevel() != localapiv1.HealthLevel_HEALTH_LEVEL_DOWN {
 		t.Fatalf("status %v", st)
 	}
-	if st, err = c.Connect(ctx); err != nil || st.GetConnection() != localapiv1.Connection_CONNECTION_CONNECTED || st.GetDataPlane().GetMtu() != 1328 {
+	// The agent's version: the installed binary's, after an update.
+	if st.GetAgentVersion() != testVersion {
+		t.Fatalf("agent version %q, want %q", st.GetAgentVersion(), testVersion)
+	}
+	if st, err = c.Connect(ctx); err != nil || st.GetConnection() != localapiv1.Connection_CONNECTION_CONNECTED || st.GetDataPlane().GetMtu() != 1328 ||
+		st.GetAgentVersion() != testVersion {
 		t.Fatalf("connect: %v, %v", st, err)
 	}
 	var out bytes.Buffer
 	if err := WriteStatus(&out, st, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`state: +connected`, `health: +ok`, "map version 7", "mtu 1328, ipv6 on", `overlay \(mtu 1328\)`} {
+	for _, want := range []string{`state: +connected`, `health: +ok`, "map version 7", "mtu 1328, ipv6 on", `overlay \(mtu 1328\)`, `version: +` + regexp.QuoteMeta(testVersion)} {
 		if !regexp.MustCompile(want).MatchString(out.String()) {
 			t.Errorf("no %q in\n%s", want, out.String())
 		}
@@ -235,6 +250,17 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	}
 	if _, err := c.SetRulePreset(ctx, "all-but-domestic"); !errors.Is(err, ErrPresetUnavailable) {
 		t.Fatalf("got %v, want ErrPresetUnavailable", err)
+	}
+	for _, tc := range []struct{ node, want error }{
+		{agent.ErrPresetNotEnforced, ErrPresetNotEnforced},
+		{agent.ErrPresetIncomplete, ErrPresetIncomplete},
+	} {
+		s.node.mu.Lock()
+		s.node.spacePresetErr = fmt.Errorf("%w: laying out failed", tc.node)
+		s.node.mu.Unlock()
+		if _, err := c.SetRulePreset(ctx, "space"); !errors.Is(err, tc.want) {
+			t.Fatalf("got %v, want %v", err, tc.want)
+		}
 	}
 	if _, err := c.SetRulePreset(ctx, "nope"); !errors.Is(err, ErrUnknownPreset) {
 		t.Fatalf("got %v, want ErrUnknownPreset", err)
@@ -319,6 +345,15 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if _, err := c.Connect(ctx); !errors.Is(err, ErrServerMode) {
 		t.Fatalf("got %v, want ErrServerMode", err)
 	}
+	// Connected with DNS not protected: the causes after the message, the
+	// failure's own detail nowhere.
+	s.node.mu.Lock()
+	s.node.connectErr = fmt.Errorf("%w: %w", agent.ErrDNSUnprotected, dns.PointingFailed(errors.New("detail 192.0.2.1 for the log only")))
+	s.node.mu.Unlock()
+	_, err = c.Connect(ctx)
+	if want := refusalMsg(ErrDNSUnprotected, "") + " (pointing the system's DNS at the node failed)"; !errors.Is(err, ErrDNSUnprotected) || err.Error() != want {
+		t.Fatalf("got %v, want ErrDNSUnprotected saying %q", err, want)
+	}
 
 	// A toggle kept while the kill switch isn't enforced is refused with
 	// the reason, for every client to see.
@@ -329,6 +364,13 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		if _, err := set(ctx, true); !errors.Is(err, ErrKillSwitchNotEnforced) || !strings.Contains(err.Error(), "apply_failed") {
 			t.Errorf("%s on, not enforced: %v, want ErrKillSwitchNotEnforced with its reason", name, err)
 		}
+	}
+	// Turning it on with overlay-only routes is refused by its own code.
+	s.node.mu.Lock()
+	s.node.toggleErr, s.node.st.RouteScope = nil, routetable.RouteScopeOverlay
+	s.node.mu.Unlock()
+	if _, err := c.SetKillSwitch(ctx, true); !errors.Is(err, ErrKillSwitchOverlayRoutes) || !strings.Contains(err.Error(), "overlay alone") {
+		t.Errorf("kill switch on, overlay routes: %v, want ErrKillSwitchOverlayRoutes", err)
 	}
 }
 

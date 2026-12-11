@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
@@ -27,7 +28,7 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 	line("state:\t%s", displayName(st.GetConnection()))
 	health := displayName(st.GetHealth().GetLevel())
 	if p := st.GetHealth().GetProblems(); len(p) > 0 {
-		health += ": " + strings.Join(p, ", ")
+		health += ": " + strings.Join(problemsWithCauses(p, st.GetHealth().GetDnsCauses()), ", ")
 	}
 	line("health:\t%s", health)
 	space := st.GetSpaceId()
@@ -39,6 +40,9 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 		line("maps refused:\t%d since the node started (the service's log says why)", n)
 	}
 	line("mode:\t%s", displayName(st.GetMode()))
+	if v := st.GetAgentVersion(); v != "" {
+		line("version:\t%s", v)
+	}
 	writeDeviceSettings(line, st)
 	if st.GetLastRunCrashed() {
 		line("last run:\tcrashed, or exited with an error (thinkpol diag shows its trace, as root)")
@@ -161,7 +165,13 @@ func writeNeighbors(line func(string, ...any), ns []*localapiv1.Neighbor) {
 			if l.GetUp() {
 				flags = append(flags, "up")
 			}
+			if r := l.GetResentShare(); r != nil {
+				flags = append(flags, fmt.Sprintf("resent %.1f%%", 100*r.GetValue()))
+			}
 			links = append(links, l.GetTransport()+" ("+strings.Join(flags, " ")+")")
+		}
+		if tried := n.GetRedialsTried(); tried > 0 {
+			links = append(links, fmt.Sprintf("redialed on loss %d (moved %d, kept %d)", tried, n.GetRedialsMoved(), n.GetRedialsKept()))
 		}
 		line("  %s\t%s\trtt %s\t%s", n.GetNodeId(), state, rtt(n.GetRtt()), strings.Join(links, ", "))
 	}
@@ -187,14 +197,21 @@ func writeCounters(line func(string, ...any), counters map[string]uint64) {
 		}
 		line("route records:\t%d corrupt (see the log for which and why); %s", n, left)
 	}
-	var drops []string
+	var drops, refusals []string
 	for _, name := range slices.Sorted(maps.Keys(counters)) {
-		if v := counters[name]; v > 0 && counterKinds[name] == dropCounter {
+		v := counters[name]
+		switch {
+		case v > 0 && counterKinds[name] == dropCounter:
 			drops = append(drops, fmt.Sprintf("%s %d", name, v))
+		case v > 0 && counterKinds[name] == refusedCounter:
+			refusals = append(refusals, fmt.Sprintf("%s %d", name, v))
 		}
 	}
 	if len(drops) > 0 {
 		line("dropped:\t%s", strings.Join(drops, ", "))
+	}
+	if len(refusals) > 0 {
+		line("refused:\t%s", strings.Join(refusals, ", "))
 	}
 }
 
@@ -237,6 +254,21 @@ func WriteLogLines(w io.Writer, lines []string, missed uint64) error {
 	return nil
 }
 
+// problemsWithCauses are problems with dns_not_protected followed by its
+// causes in parentheses, when the status names any.
+func problemsWithCauses(problems, dnsCauses []string) []string {
+	if len(dnsCauses) == 0 {
+		return problems
+	}
+	out := slices.Clone(problems)
+	for i, p := range out {
+		if p == string(agent.ProblemDNSUnprotected) {
+			out[i] = p + " (" + strings.Join(dnsCauses, "; ") + ")"
+		}
+	}
+	return out
+}
+
 // displayName is e's name as WriteStatus prints it, the JSON's
 // spelling: a value the schema doesn't know (a newer service's) is
 // "unknown".
@@ -277,12 +309,21 @@ func byteCount(n uint64) string {
 func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 	if p := st.GetRulePreset(); p != "" {
 		switch {
+		case st.GetRouteScope() == localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY:
+			p += " (doesn't apply: this device routes the overlay alone)"
 		case st.GetRulePresetUnavailable():
 			p += " (unavailable in this space: failing closed)"
+		case !st.GetRulesEnforced() && st.GetDataPlane() != nil:
+			p += " (not enforced yet: laying it out failed, retrying)"
+		case slices.Contains(st.GetHealth().GetProblems(), string(agent.ProblemPresetIncomplete)):
+			p += " (in place; laying out the rest of it failed, retrying)"
 		case !st.GetRulesEnforced():
 			p += " (applies once connected)"
 		}
 		line("rule preset:\t%s", p)
+	}
+	if st.GetRouteScope() == localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY {
+		line("routes:\toverlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; no kill switch or IPv6 guard)")
 	}
 	if st.GetMode() != localapiv1.Mode_MODE_SERVER {
 		line("connect-on-boot:\t%s", onOff(st.GetConnectOnBoot()))
@@ -302,8 +343,10 @@ func KillSwitchText(k *localapiv1.KillSwitch) string {
 		s += ", allow-LAN off"
 	}
 	switch {
-	case k.GetError() == "not_applied":
+	case k.GetError() == string(agent.KillSwitchNotApplied):
 		s += " (not applied yet)"
+	case k.GetError() == string(agent.KillSwitchOverlayRoutes):
+		s += " (not applied: this device routes the overlay alone; turn it off)"
 	case !k.GetEnforced():
 		s += " (not enforced: " + k.GetError() + ", retrying)"
 	case k.GetActive() && !k.GetOn():

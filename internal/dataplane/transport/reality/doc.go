@@ -42,10 +42,13 @@
 // real ServerHello spliced to the authenticated client). Each read from
 // the client goes on in one write, so the target sees the client's
 // segments as the site would (a record header forwarded on its own made
-// the lab's nginx fail on it and reset the rest). A client sending past
-// its hello before any answer isn't a dialer (ours sends nothing more
-// until the ServerHello): it is spliced as a stranger, its hello still
-// checked, so a replay is counted as one.
+// the lab's nginx fail on it and reset the rest). A client whose read
+// that completes the hello carries more bytes isn't a dialer (ours sends
+// nothing more until the ServerHello): it is spliced as a stranger, its
+// hello still checked, so a replay is counted as one. Bytes that come in a
+// later read aren't seen in time, and that hello is decided alone: the
+// rule is camouflage (looking like the real site would to such a client),
+// not authentication, which rests on the replay cache and the start rule.
 //
 // A target that can't be reached closes the connection. The target's FIN,
 // even before it sent anything, reaches the client as a half-close and
@@ -137,7 +140,53 @@
 // connection REALITY refuses and splices, so a legitimate hello at the
 // window's edge that REALITY refuses is cut after 15 s (known).
 //
-// Listen first completes a TLS 1.3 handshake with the target for each
+// Listen binds its address first, one address family only: "tcp4" for an
+// IPv4 or IPv4-mapped address, "tcp6" (IPV6_V6ONLY) for an IPv6 one, as udp
+// does. The map
+// gives a dual-stack server one listener per family on a port (0.0.0.0:443
+// and [::]:443), and on plain "tcp" Go would make the first wildcard a
+// dual-stack socket, leaving the second unable to bind for good. Listen
+// checks the target (below) only once its address bound, so a listener
+// that can't bind never dials the target; it closes that socket at once
+// and listens again after the check. Held through the check, the port
+// would take connections and answer none of them for seconds, which a
+// prober would see. (How a shared listener's first connections reach the
+// workers is the supervisor's: TP-278.)
+//
+// A server's agent retries a listener that failed a random 3 to 7 s after
+// each failed apply (uniform, 5 s on average: agent.RetryAfter). A target
+// whose check failed is held for a wait drawn at random from the upper
+// half of 10 s, doubling with each failure in a row up to 2 minutes, per
+// target and server names for the transport's life; until then Listen
+// fails at once with the last check's error, dialling nothing. So a
+// failing target isn't dialled at every retry. The wait starts once the
+// check ended, and a held check runs again only when a retry calls Listen
+// after the wait ended, 0 to 7 s after it ends: 5 to 17 s after the first
+// failure, then 10 to 27 s, 20 to 47 s, 40 to 87 s and, at the cap, 60 to
+// 127 s apart, plus the check's own time, up to 10 s (20 s if detection
+// stalls). Those gaps are not multiples of one period (a check time that
+// stays the same adds a constant to a random gap, which brings none back),
+// so folding the re-check times by any period doesn't line them up; a
+// censor still sees the series itself, short hellos to one target (only
+// SYNs, from a target that silently drops packets) whose gaps grow to 1 to
+// 2 minutes and stay there while the target stays down (RESIDUAL-RISKS.md
+// RR66). The cap is a trade-off: a server that started before its uplink
+// (or its target) came up serves within about 2 minutes of the target
+// becoming reachable, and a target that stays down is dialled about once
+// every 1 to 2 minutes from the server's address for as long as it stays
+// down. Each re-check sends one hello per server name, and after a check
+// whose detection stalled it re-runs REALITY's detection for the stalled
+// keys (up to 6 connections per server name, with ChangeCipherSpec
+// records). A check that passed isn't repeated: the agent keeps a listener
+// that opened across its retries, until the map changes it.
+//
+// Before checking the target, Listen has crypto/x509 read the system
+// roots, which on Linux and the BSDs it does from disk once per process,
+// on first use, with no bound: neither of the 10 s bounds below counts
+// that read, which can take longer than that on a loaded disk. A Listen
+// whose context ends during the read returns then; the read goes on.
+//
+// Listen then completes a TLS 1.3 handshake with the target for each
 // server name, through Control, within 10 s, and fails, naming the target
 // and the reason, unless the target's certificate verifies against the
 // system roots: REALITY's detection of the target's records stores the
@@ -151,22 +200,38 @@
 // trusted that way is imitated without post-handshake records.
 //
 // Then Listen has REALITY learn the target's post-handshake records and
-// waits for that, up to 10 s; REALITY dials the target for that without
-// the Control hook. Listen fails if REALITY's detection didn't end (the
-// target stalled): REALITY keeps what it learned per process, and would
-// otherwise hold every authenticated handshake for good. REALITY's
-// detection runs on after Listen gave up on it, with no deadline, and
-// would store an empty result over a later detection's pending one, so
-// detections of a target are serialized: a later Listen fails while the
-// earlier detection still runs, then forgets every result it left and
-// detects again. A result isn't that detection's last write (having
-// stored the records it read, it closes its connection, then checks the
-// key once more), so a result it left is forgotten only once it has stood
-// for a second. A detection whose target accepted the connection and then
-// stays silent never ends: its keys stay pending, and every later Listen
-// for that target fails until the process restarts. A caller retrying
-// Listen should know that a failure naming an earlier detection won't
-// clear on retry while the target stays silent.
+// waits for that, up to 10 s; REALITY dials the target for that without the
+// Control hook, and verifies it against the system roots. Besides the
+// records, REALITY's detection learns how many ChangeCipherSpec records in a
+// row the target tolerates: on one more connection per server name and ALPN
+// it sends the target 2 of them, then, unless the target alerted within a
+// second, 15, then 16. It runs once per process for each target, server name
+// and ALPN, and again only when a Listen re-runs a stalled detection
+// (below): not at every Listen, never for a handoff worker, and nothing a
+// client or prober sends triggers it. A site that refuses the records, like
+// nginx, gets only the first 2 and logs "unexpected ccs message" with the
+// client's address, which is the server's: the site's operator learns the
+// address of every server using it as camouflage, at each restart, and
+// whoever watches the server's uplink sees the ChangeCipherSpec records in
+// the clear and the detection's ClientHellos: of its 6 connections per
+// server name, the 4 that don't offer h2 send Go's ClientHello and the 2
+// that do send Chrome's (RR66). Stock REALITY does the same, so this marks a
+// REALITY server, not thinkpol in particular. Listen fails if REALITY's
+// detection didn't end (the target stalled): REALITY keeps what it learned
+// per process, and would otherwise hold every authenticated handshake for
+// good. REALITY's detection runs on after Listen gave up on it, with no
+// deadline, and would store an empty result over a later detection's pending
+// one, so detections of a target are serialized: a later Listen fails while
+// the earlier detection still runs, then forgets every result it left and
+// detects again. A result isn't that detection's last write (having stored
+// the records it read, it closes its connection, then checks the key once
+// more), so a result it left is forgotten only once it has stood for a
+// second. A detection whose target accepted the connection and then stays
+// silent never ends: its keys stay pending, and every later Listen for that
+// target fails until the process restarts. A caller retrying Listen should
+// know that a failure naming an earlier detection won't clear on retry while
+// the target stays silent; the checks' backoff (above) spaces those
+// retries out too.
 //
 // The dialer checks the certificate the same way. Anything else (a real
 // certificate: the connection was spliced, or a man in the middle
@@ -176,6 +241,48 @@
 //
 // What REALITY's own server still tells a censor (the upstream dial on
 // every connection, its ServerHello against the target's) is RR31's.
+//
+// The dialer's TCP connect gets Options.ConnectTimeout (default 2 s, the
+// node's connect_timeout) per attempt: on a path that drops some 5-tuples'
+// SYNs, the kernel's own retries reuse the 5-tuple and share its fate, so
+// an attempt that times out is retried on a fresh socket, from a new
+// source port, within the dial's context; a refusal isn't retried.
+//
+// Every link's TCP connection, dialled or accepted (a worker's included,
+// on the descriptor its supervisor handed over), holds at most a bound of
+// bytes not yet sent (TCP_NOTSENT_LOWAT: transport.SetTCPNotSentLowat),
+// the node's notsent_lowat: past it the link's writer waits, and what the
+// path layer sends meanwhile waits in the link's queue, where its
+// WireGuard control lane and CoDel act (internal/dataplane/path, "Send
+// queue"), rather than behind the kernel's own buffer. The bound adds at
+// most its size at the path's rate to a packet's wait and doesn't limit
+// the bytes in flight. On Linux; on macOS the option is set but holds a
+// Go writer back little (measured on loopback: the send buffer still
+// fills), and Windows has none.
+//
+// By default (Options.NotSentAuto, notsent_lowat "auto") each link's bound
+// is its own: 16 KiB from the start, then a quarter of its bandwidth-delay
+// product from the path layer's view of it (link.ObservePath, NotSentFor),
+// 16 KiB to 4 MiB, set again when it moves by a step. The round trip the
+// path layer measures includes the bound's own wait, and under a two-way
+// load the far end's, so under a saturating load the bound settles near a
+// third of the rate times the path's own round trip one way, a half both
+// ways (within NotSentFor's step of it), and adds that much to a packet's
+// wait; below
+// about 0.5 Mbit/s at a 100 ms round trip the 16 KiB floor holds more. A
+// fixed size either held too much at 2 Mbit/s or cost goodput at
+// 100 Mbit/s and 100 ms (TP-305's numbers). A socket that refuses the
+// option keeps the kernel's own bound under auto: the link is made, and
+// its first view reports the refusal, which the path layer counts and
+// logs; a fixed bound refused fails the dial, or closes the accepted
+// connection, logged (Options.Log). The socket call is the only
+// OS-specific part: the estimate is the path layer's, from its own frames.
+//
+// A link is a transport.ResendReader: it reads its TCP connection's send
+// counters (transport.TCPResends: TCP_INFO on Linux, TCP_CONNECTION_INFO
+// on macOS, none elsewhere), by which the path layer judges its loss and
+// redials make before break. So a listener keeps a credential's two
+// newest links: a third supersedes the oldest (ErrSuperseded).
 //
 // # Frames
 //
@@ -206,7 +313,7 @@
 // through the tunnel, a ping); a full record is unchanged. A map that
 // pads to buckets or at random gets what it asks for instead; it can't
 // ask for no padding at all. What the floor still shows (the rekeys'
-// timing, and the floor itself) is RESIDUAL-RISKS.md RR58.
+// timing, and the floor itself) is RESIDUAL-RISKS.md RR65.
 //
 // # Settings
 //
@@ -265,5 +372,5 @@
 // never dials). A hello the worker's table doesn't list (its map changed
 // in between) is spliced to the target, the held-back byte sent then.
 // Every worker given the listener's handoff settings holds its private
-// key, which REALITY's server needs (RESIDUAL-RISKS.md RR57).
+// key, which REALITY's server needs (RESIDUAL-RISKS.md RR64).
 package reality

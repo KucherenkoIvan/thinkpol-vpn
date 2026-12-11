@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -19,6 +20,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
@@ -61,10 +64,11 @@ type Node struct {
 	// plane, under settingsMu).
 	settingsMu sync.Mutex
 	device     DeviceSettings
-	// presetMu keeps SetRulePreset's store and its request to the data
-	// plane in one order. Never held with settingsMu while it waits: run
-	// takes settingsMu before it reads rulesRequests.
-	presetMu      sync.Mutex
+	// presetTurn (one slot) has one SetRulePreset at a time, waited for
+	// under the caller's ctx: a stopped node's store and its report keep
+	// one order. Never held with settingsMu while it waits: the request's
+	// take, on the node's goroutine, takes settingsMu.
+	presetTurn    chan struct{}
 	rulesRequests chan rulesRequest
 	// killSwitchRequests asks the node's goroutine to act on a kill
 	// switch toggle stored (SetKillSwitch, SetAllowLAN); it closes the
@@ -112,15 +116,16 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	}
 	n := &Node{
 		cfg: cfg, state: st, logs: logs, plat: plat, dnsUpstreams: upstreams,
-		requests: make(chan connectRequest), stopped: make(chan struct{}), rulesRequests: make(chan rulesRequest),
+		requests: make(chan connectRequest), stopped: make(chan struct{}), rulesRequests: make(chan rulesRequest), presetTurn: make(chan struct{}, 1),
 		killSwitchRequests: make(chan chan struct{}),
-		ks:                 killSwitchKeeper{newKS: plat.NewKillSwitch, log: logs.Logger},
+		ks:                 killSwitchKeeper{newKS: plat.NewKillSwitch, every: plat.reapplyEvery(), log: logs.Logger},
 	}
 	n.device = st.Device
 	n.report = report{mode: cfg.Mode, space: st.Trust.SpaceID, version: st.Map.Header().Version, removed: st.Removed,
 		mismatch: modeMismatch(cfg.Mode, st), preset: n.device.Rules.Preset.String(), connectOnBoot: n.device.ConnectOnBoot}
 	if cfg.Mode != ModeServer {
 		n.report.killSwitch = n.killSwitchSettings().notApplied()
+		n.report.routeScope = cfg.RouteScope
 	}
 	return n, nil
 }
@@ -254,20 +259,21 @@ func knownDevice(dir string) bool {
 func (n *Node) Status() Status { return n.report.status() }
 
 // Connect brings a device's data plane up on its latest map and returns
-// once it is up, or why it failed to start (a *StartError); a device
-// removed from its space comes up once a map includes it again.
-// ErrServerMode on a server.
+// once it is up and its kill switch follows (Status shows both), or why
+// it failed to start (a *StartError); a device removed from its space
+// comes up once a map includes it again. ErrServerMode on a server.
 func (n *Node) Connect(ctx context.Context) error { return n.request(ctx, true) }
 
 // Disconnect takes a device's data plane down, leaving nothing of it on
-// the host, and returns once it is down. The device goes on following its
-// space's maps. ErrServerMode on a server. The choice is recorded for the
-// boot (ConnectRecord) before the node hears of it, so a node that can't
-// act on it, busy with a first start that fails and returns while the
-// caller waits (ErrNotRunning), starts disconnected next time, its kill
-// switch removed unless toggled on. A caller that gives up first (its
-// ctx ends) while the node still runs puts the node's own choice back in
-// the record: the node goes on as it was, and so does its next start.
+// the host, and returns once it is down and its kill switch follows
+// (Status shows both). The device goes on following its space's maps.
+// ErrServerMode on a server. The choice is recorded for the boot
+// (ConnectRecord) before the node hears of it, so a node that can't act on
+// it, busy with a first start that fails and returns while the caller
+// waits (ErrNotRunning), starts disconnected next time, its kill switch
+// removed unless toggled on. A caller that gives up first (its ctx ends)
+// while the node still runs puts the node's own choice back in the record:
+// the node goes on as it was, and so does its next start.
 func (n *Node) Disconnect(ctx context.Context) error {
 	if n.Mode() == ModeServer {
 		return ErrServerMode
@@ -287,11 +293,22 @@ func (n *Node) Disconnect(ctx context.Context) error {
 }
 
 // SetRulePreset switches a device's rules to preset ("space",
-// "everything", "all-but-domestic"), keeping its own rules: the choice is
-// stored in DeviceFile (only the service writes it), then enforced.
-// ErrUnknownPreset for another name; ErrPresetUnavailable when the
+// "everything", "all-but-domestic"), keeping its own rules. The goroutine
+// that runs the node takes the choice: it stores it in DeviceFile (only
+// the service writes it), has the data plane and the kill switch follow
+// it, then Status shows it, before SetRulePreset returns. A caller whose
+// ctx ends before the node took the request (waiting for another
+// SetRulePreset, too) changed nothing and gets the ctx's error; once
+// taken, it gets the outcome. With no data plane running (a node that
+// waits for a section, or stopped) the choice is stored and shown, for the
+// next start; a stopped node says ErrNotRunning, as a kill switch toggle
+// does. ErrUnknownPreset for another name; ErrPresetUnavailable when the
 // space's map can't build the preset, which is then kept and enforced
-// failing closed (see rules.PresetRules); ErrServerMode on a server.
+// failing closed (see rules.PresetRules); ErrPresetNotEnforced when laying
+// it out failed before the router took it, ErrPresetIncomplete when the
+// router took it but laying out the rest failed: either way it is kept,
+// Status shows what the router enforces, and the layout is retried;
+// ErrServerMode on a server.
 func (n *Node) SetRulePreset(ctx context.Context, preset string) error {
 	if n.Mode() == ModeServer {
 		return ErrServerMode
@@ -300,32 +317,59 @@ func (n *Node) SetRulePreset(ctx context.Context, preset string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnknownPreset, err)
 	}
-	n.presetMu.Lock()
-	defer n.presetMu.Unlock()
-	n.settingsMu.Lock()
-	next := n.device
-	next.Rules.Preset = p
-	err = n.storeDevice(next)
-	n.settingsMu.Unlock()
+	select {
+	case n.presetTurn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-n.presetTurn }()
+	take := func() (rules.Local, error) { return n.storePreset(p) }
+	done := make(chan error, 1)
+	select {
+	case n.rulesRequests <- rulesRequest{take: take, done: done}:
+	case <-n.stopped:
+		if err := n.takeIdle(rulesRequest{take: take}); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: the rule preset is stored for its next start", ErrNotRunning)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	// Taken: every goroutine that receives rulesRequests replies in the
+	// same step, after a file write, one Engine.SetRules (its OS routing
+	// table change has no deadline of its own; only the engine's Close
+	// ends it) and the kill switch's Apply or Close (on macOS several
+	// pfctl runs of up to the firewall's pfctlTimeout each; on Linux
+	// nftables over netlink). The wait is bounded by those and ignores
+	// ctx: the caller hears what happened, not its ctx.
+	return <-done
+}
+
+// takeIdle takes the rules req asks for while no data plane runs (the
+// node waits for a section, or stopped): stored, then shown. Run reads
+// the stored rules before its data plane starts, so that start follows
+// them.
+func (n *Node) takeIdle(req rulesRequest) error {
+	l, err := req.take()
 	if err != nil {
 		return err
 	}
-	n.report.set(func(r *report) { r.preset = p.String() })
+	n.report.set(func(p *report) { p.preset = l.Preset.String() })
+	return nil
+}
+
+// storePreset stores preset as the device's (DeviceFile, keeping the rest
+// of its settings as they are now) and returns the device's rules.
+func (n *Node) storePreset(p rules.Preset) (rules.Local, error) {
+	n.settingsMu.Lock()
+	defer n.settingsMu.Unlock()
+	next := n.device
+	next.Rules.Preset = p
+	if err := n.storeDevice(next); err != nil {
+		return rules.Local{}, err
+	}
 	n.logs.Info("rule preset set", "preset", p)
-	done := make(chan error, 1)
-	select {
-	case n.rulesRequests <- rulesRequest{rules: next.Rules, done: done}:
-	case <-n.stopped:
-		return nil // stored: the next start takes it
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return next.Rules, nil
 }
 
 // SetConnectOnBoot sets a device's connect-on-boot, stored in DeviceFile
@@ -529,7 +573,13 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 		unlock()
 		return nil, err
 	}
-	reg, err := n.plat.Transports(true)
+	// Overlay-only routes leave the links to the OS's routing, another
+	// VPN's included: nothing would route them into the TUN.
+	notsent, auto := n.cfg.NotSentLowat.Bound()
+	reg, err := n.plat.Transports(TransportOptions{
+		MarkSockets: n.cfg.RouteScope != routetable.RouteScopeOverlay, ConnectTimeout: n.cfg.ConnectTimeout,
+		NotSentLowat: notsent, NotSentAuto: auto, Log: n.logs.Logger,
+	})
 	if err != nil {
 		unlock()
 		return nil, err
@@ -552,6 +602,10 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	n.logs.Info("starting", "mode", n.Mode(), "space", h.SpaceID, "node", n.state.Keys.ID, "version", h.Version, "map", n.state.MapPath)
 	if n.bootChoice && n.Mode() != ModeServer {
 		n.remember(!n.conn.disconnected())
+	}
+	if n.cfg.RouteScope == routetable.RouteScopeOverlay {
+		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the rule preset don't apply, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard",
+			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
 	// A server's section in device mode (a server whose node file lost
 	// its mode) leaves the host alone: nothing is put back or taken over
@@ -583,11 +637,13 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		Inbound:      DirectInbound(reg),
 		Interface:    n.cfg.Interface,
 		LinkMTU:      n.cfg.LinkMTU,
+		LossRedial:   n.cfg.LossRedial(),
 		Log:          log,
 		Blobs:        blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.StateDir, log: log}, Log: log}, n.plat.BlobNet),
 		DNS:          n.cfg.DNS,
 		DNSUpstreams: n.dnsUpstreams,
 		RouteTable:   true,
+		RouteScope:   n.cfg.RouteScope,
 		Namespace:    n.plat.WorkerHost,
 		Device:       &n.plat.DeviceHost,
 
@@ -678,8 +734,8 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 			p.version, p.removed, p.mismatch, p.conn = f.cur.Header().Version, f.removed, f.mismatch, n.conn.state
 		})
 	}
-	keepKillSwitch := func(ctx context.Context, meantUp bool) { n.keepRemovedKillSwitch(ctx, f.mismatch, meantUp) }
-	reapply := time.NewTicker(killSwitchReapply)
+	keepKillSwitch := func(ctx context.Context, meantUp, due bool) { n.keepRemovedKillSwitch(ctx, f.mismatch, meantUp, due) }
+	reapply := time.NewTicker(n.plat.reapplyEvery())
 	defer reapply.Stop()
 	publish()
 	if f.removed {
@@ -695,20 +751,18 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 			// The node returns: its connection is down; its kill switch
 			// stays as a crash would leave it (runner.shutdown).
 			stopCtx, cancel := context.WithTimeout(context.Background(), killSwitchStopTimeout)
-			keepKillSwitch(stopCtx, n.dropConnection())
+			keepKillSwitch(stopCtx, n.dropConnection(), true)
 			cancel()
 			publish()
 			return false
 		case <-reapply.C:
-			keepKillSwitch(ctx, !n.conn.disconnected())
+			keepKillSwitch(ctx, !n.conn.disconnected(), false)
 		case done := <-n.killSwitchRequests:
-			keepKillSwitch(ctx, !n.conn.disconnected())
+			keepKillSwitch(ctx, !n.conn.disconnected(), true)
 			publish()
 			close(done)
 		case req := <-n.rulesRequests:
-			// Stored already: the data plane starts with them.
-			keepKillSwitch(ctx, !n.conn.disconnected())
-			req.done <- nil
+			n.takeWaitingRules(ctx, req, f.mismatch)
 		case req := <-n.requests:
 			// Kept for when the node runs its section.
 			n.remember(req.connect)
@@ -720,7 +774,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 				err = n.conn.disconnect()
 			}
 			logRefused(n.logs.Logger, err)
-			keepKillSwitch(ctx, !n.conn.disconnected())
+			keepKillSwitch(ctx, !n.conn.disconnected(), false)
 			publish()
 			req.done <- err
 		case env, ok := <-maps:
@@ -760,24 +814,34 @@ func (n *Node) takeWaitingMap(ctx context.Context, f *mapFollower, env []byte) (
 	wasMismatch := f.mismatch
 	taken, _, back = f.take(env)
 	if taken && f.out() && f.mismatch != wasMismatch {
-		n.keepRemovedKillSwitch(ctx, f.mismatch, !n.conn.disconnected())
+		n.keepRemovedKillSwitch(ctx, f.mismatch, !n.conn.disconnected(), false)
 	}
 	return taken, back
+}
+
+// takeWaitingRules is takeIdle for awaitSection: the kill switch follows
+// the preset before the reply, as the runner's does (takeRules), so the
+// status the reply leaves has both.
+func (n *Node) takeWaitingRules(ctx context.Context, req rulesRequest, mismatch bool) {
+	err := n.takeIdle(req)
+	n.keepRemovedKillSwitch(ctx, mismatch, !n.conn.disconnected(), false)
+	req.done <- err
 }
 
 // keepRemovedKillSwitch keeps a device's kill switch while it waits for a
 // section (awaitSection): removed, it lets out no entry, as the device has
 // none; made a server by its map (mismatch), the host is left alone, and
 // the status says not_applied, whatever an earlier enforce left in it: a
-// toggle set meanwhile changes nothing on the host.
-func (n *Node) keepRemovedKillSwitch(ctx context.Context, mismatch, meantUp bool) {
+// toggle set meanwhile changes nothing on the host. due as
+// killSwitchView's.
+func (n *Node) keepRemovedKillSwitch(ctx context.Context, mismatch, meantUp, due bool) {
 	switch {
 	case n.Mode() != ModeDevice:
 	case mismatch:
 		st := n.killSwitchSettings().notApplied()
 		n.report.set(func(p *report) { p.killSwitch = st })
 	default:
-		n.enforceKillSwitch(ctx, killSwitchView{meantUp: meantUp})
+		n.enforceKillSwitch(ctx, killSwitchView{meantUp: meantUp, due: due})
 	}
 }
 
@@ -807,6 +871,7 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 		return err
 	}
 	sup, err := supervisor.New(supervisor.Options{
+		Isolation:     n.cfg.Isolation,
 		Transports:    reg,
 		EgressAllowed: allowed,
 		Log:           n.logs.With("component", "supervisor"),
@@ -833,7 +898,7 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	defer n.report.set(func(p *report) { p.workers, p.dnsUpstreamsRefused = nil, 0 })
 	s := &serverSpaces{
 		sup: sup, reg: reg, trust: n.state.Trust,
-		iface: n.cfg.Interface, linkMTU: n.cfg.LinkMTU,
+		iface: n.cfg.Interface, linkMTU: n.cfg.LinkMTU, lossRedial: n.cfg.LossRedial(), connectTimeout: n.cfg.ConnectTimeout, notSentLowat: n.cfg.NotSentLowat,
 		dns: n.cfg.DNS, dnsUpstreams: n.dnsUpstreams, egressAllowed: allowed,
 		retryAfter: RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
 		stateDir: n.cfg.StateDir, log: n.logs.Logger,
@@ -862,18 +927,27 @@ type spaceServer interface {
 	SetSpaces([]supervisor.Space) error
 	SetListeners([]supervisor.Listener) error
 	Egress() supervisor.EgressInfo
+	Listeners() []supervisor.ListenerInfo
 }
 
 // serverSpaces keeps the supervisor serving the node's current map; the
 // map it follows is its follow.
 type serverSpaces struct {
-	sup        spaceServer
-	reg        *transport.Registry
-	trust      netmap.Trust
-	iface      string
-	linkMTU    int
-	retryAfter time.Duration
-	log        *slog.Logger
+	sup     spaceServer
+	reg     *transport.Registry
+	trust   netmap.Trust
+	iface   string
+	linkMTU int
+	// lossRedial, connectTimeout and notSentLowat are the links'
+	// (WorkerConfig).
+	lossRedial     path.LossRedial
+	connectTimeout time.Duration
+	notSentLowat   NotSentLowat
+	retryAfter     time.Duration
+	// after is the retry's timer (nil: time.After); tests move a fake
+	// clock with it.
+	after func(time.Duration) <-chan time.Time
+	log   *slog.Logger
 	// stateDir holds the seeds of the space's blobs (seedBlobs).
 	stateDir string
 	// dns runs the space's resolver in its worker, asking dnsUpstreams,
@@ -924,14 +998,15 @@ func (s *serverSpaces) apply() error {
 	// The worker config's upstream order comes from this snapshot, taken
 	// before SetSpaces finds the uplink again.
 	e := s.sup.Egress()
+	notsent, auto := s.notSentLowat.Bound()
 	config, err := WorkerConfig{
 		Keys: s.follow.keys, Trust: s.trust, Map: s.follow.cur.Bytes(), Interface: s.iface, LinkMTU: s.linkMTU,
-		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e),
+		LossRedial: s.lossRedial, ConnectTimeout: s.connectTimeout, NotSentLowat: notsent, NotSentAuto: auto, DNS: s.dns, DNSUpstreams: s.workerUpstreams(e),
 	}.Encode()
 	if err != nil {
 		return err
 	}
-	inbound := dataplane.AcceptedInbound(s.follow.section, s.reg, transport.SpaceID(id), s.linkMTU)
+	inbound, _ := dataplane.AcceptedInbound(s.follow.section, s.reg, transport.SpaceID(id), s.linkMTU)
 	// The seeds are read when the supervisor sends them (a worker's start,
 	// a new map), never held here.
 	var seeds func() [][]byte
@@ -997,21 +1072,27 @@ func dials(section netmap.Section, reg *transport.Registry) []supervisor.Dial {
 
 // run serves the current map, then every newer one, until ctx ends. Only
 // the first SetSpaces failing is fatal (the node can't serve its space);
-// anything else is retried.
+// anything else is retried. The report shows a map once its serve ended
+// (SetListeners returns once its new listeners serve), served or retried:
+// its version, and whether the node serves it (servesMap).
 func (s *serverSpaces) run(ctx context.Context, maps <-chan []byte) error {
+	s.report.set(func(p *report) { p.serverRunning = true })
+	defer s.report.set(func(p *report) { p.serverRunning, p.serving = false, false })
 	var retry <-chan time.Time
 	if err := s.apply(); err != nil {
 		if !errors.As(err, new(errListeners)) {
 			return err
 		}
-		s.log.Warn("opening listeners failed, retrying", "in", s.retryAfter, "err", err)
-		retry = time.After(s.retryAfter)
+		var in time.Duration
+		retry, in = s.retryIn()
+		s.log.Warn("opening listeners failed, retrying", "in", in, "err", err)
 	}
 	// told are the events to tell once the report shows them.
 	var told []EventKind
 	for {
 		s.report.set(func(p *report) {
 			p.version, p.removed, p.retrying = s.follow.cur.Header().Version, s.follow.removed, retry != nil
+			p.serving = s.servesMap()
 		})
 		for _, kind := range told {
 			s.events.emit(kind, s.follow.cur.Header().Version)
@@ -1045,12 +1126,38 @@ func (s *serverSpaces) run(ctx context.Context, maps <-chan []byte) error {
 			}
 		}
 		if err := s.apply(); err != nil {
-			s.log.Warn("serving the map failed, retrying", "version", s.follow.cur.Header().Version, "in", s.retryAfter, "err", err)
-			retry = time.After(s.retryAfter)
+			var in time.Duration
+			retry, in = s.retryIn()
+			s.log.Warn("serving the map failed, retrying", "version", s.follow.cur.Header().Version, "in", in, "err", err)
 		} else {
 			retry = nil
 		}
 	}
+}
+
+// servesMap reports whether the node serves its map once a serve of it
+// has ended: it is in its space and lists no listener, or at least one of
+// them serves (any other failed, retried).
+func (s *serverSpaces) servesMap() bool {
+	if s.follow.removed {
+		return false
+	}
+	return len(s.follow.section.Node.Listeners) == 0 || len(s.sup.Listeners()) > 0
+}
+
+// retryIn starts the wait before a failed apply is retried and says how
+// long it is: drawn uniformly from 60% to 140% of retryAfter (3 to 7 s
+// for RetryAfter), averaging retryAfter. A reality target whose check
+// failed is checked again only by the first retry after its own wait ends
+// (RR66): on a fixed period, those re-checks would all be whole periods
+// apart.
+func (s *serverSpaces) retryIn() (<-chan time.Time, time.Duration) {
+	d := s.retryAfter*3/5 + rand.N(s.retryAfter*4/5+1)
+	after := s.after
+	if after == nil {
+		after = time.After
+	}
+	return after(d), d.Round(time.Millisecond)
 }
 
 // logOutput is where the node's own log lines go: stderr and the ring.

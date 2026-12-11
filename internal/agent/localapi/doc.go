@@ -43,9 +43,12 @@
 // SetKillSwitch and SetAllowLAN set a device's kill switch toggles
 // (`thinkpol kill-switch on|off`, `thinkpol allow-lan on|off`), stored in
 // its device file, and return once the node acted on them: the kill
-// switch put in place, changed or removed as the toggles and the crash
-// posture say, or the attempt failed (Status.kill_switch says which:
-// kill_switch_enforced false and the error's code). A toggle kept while
+// switch put in place (applied anew, so a pf skip gone since is seen),
+// changed or removed as the toggles and the crash posture say, or the
+// attempt failed (Status.kill_switch says which:
+// kill_switch_enforced false and the error's code; apply_failed also
+// covers a kill switch in place that pf passes around on macOS, an
+// interface it skips, which the agent's log names). A toggle kept while
 // the kill switch is then not as meant is refused as
 // kill_switch_not_enforced:<reason> (the client's
 // [ErrKillSwitchNotEnforced]), so no client takes it for done. A node
@@ -53,7 +56,10 @@
 // not_running; a device that waits on a map making it a server (mode
 // mismatch, at its start or after waiting removed from its space) stores
 // them and leaves the host alone, refused as
-// kill_switch_not_enforced:not_applied.
+// kill_switch_not_enforced:not_applied. Turning the kill switch on while
+// the node routes the overlay alone (agent.Config.RouteScope "overlay") is
+// refused as kill_switch_overlay_routes, nothing stored; a stored "on"
+// there reads kill_switch error overlay_routes, never applied.
 // GetStatus
 // shows the toggles and whether the kill switch is in place as meant.
 //
@@ -163,7 +169,11 @@
 // other files, and one that can't be read or parsed stops the node from
 // starting rather than reading as no settings. A preset the map can't build is kept
 // and enforced failing closed, and the API says so
-// (`rule_preset_unavailable`, and the status).
+// (`rule_preset_unavailable`, and the status). One whose layout fails is
+// kept and retried, refused by where the failure left the router
+// (`rule_preset_not_enforced`: the preset it had; `rule_preset_incomplete`:
+// the new one, the rest missing). A node that isn't running stores it for
+// its next start, refused as not_running.
 //
 // # Diagnostics
 //
@@ -181,8 +191,10 @@
 // Taking it changes nothing on the host. It holds:
 //
 //   - the schema version, when it was taken, the agent's OS and version,
-//     and `host_parts`: whether the caller got the host parts;
-//   - the status GetStatus serves;
+//     `agent` (who took it: `running`, or without the agent, below) and
+//     `host_parts`: whether the caller got the host parts;
+//   - the status GetStatus serves (null without the agent,
+//     `status_unreadable` saying why);
 //   - a device's TUN as the host reports it ([netcfg.InspectInterface]:
 //     name, index, MTU, up and running flags, addresses), unreadable while
 //     the data plane is down, and on a server, whose data planes run in
@@ -234,6 +246,37 @@
 // group's snapshot has each of them unreadable, "root only", and the
 // agent doesn't read them for it.
 //
+// Without the agent (TP-133), root's `diag` takes the snapshot itself
+// ([DiagnoseOrReadHost], [agent.DiagnoseHost]): when nothing accepts the
+// socket's connection (no socket, or a dead agent's), `agent` is
+// `not_running`, and it exits 0, the snapshot being all there is to
+// take; when something accepts it but no snapshot comes within
+// [DiagnoseWait] (or the connection fails with nothing said), `agent` is
+// `not_answering`, the snapshot is written all the same, and it exits 69
+// (`service_not_answering`): the evidence is kept, the agent that didn't
+// answer is still a failure. A stopped agent (SIGSTOP) is one: the
+// kernel still completes the connection into its socket's backlog, and
+// nothing reads it; a stopped process keeps its socket, so the service
+// manager doesn't start another. While it waits on an agent that holds
+// the socket, diag says so on stderr, once, after a short grace. Once
+// the host is read, diag asks the socket for a status again: an agent
+// that answers now (the service manager restarted a killed one during
+// the read, or the silent one came back) may have put the host back
+// while it was read, so the snapshot says `restarted_during_read` and
+// diag exits 69 (`service_restarted_during_read`), never 0. The host
+// parts, the drop-ins and `last_run` (the crash trace file, read as it
+// is, never fixed, cut or emptied as a start does) are read with the
+// agent's own readers, which only read: no lock taken, no directory
+// made, nothing written but the snapshot. The status, the TUN and the
+// last Apply, which only the agent knows, are unreadable, saying which
+// it was; `agent_version` and `os` are the CLI's. A caller who isn't
+// root gets [agent.ErrDiagNeedsRoot] (77) and no snapshot, whichever it
+// was. A snapshot that can't be written exits 1 whatever the agent did.
+// A refusal by a running agent, and the caller giving up, read nothing.
+// macOS refuses a connection to a full backlog as it does to a dead
+// agent's socket, so a hung agent there with every slot taken reads as
+// `not_running`.
+//
 // The snapshot holds no key, token or session id: what it carries comes
 // from the status, which holds none, and from reading the host, which
 // holds none of the node's. A pf reference shows by its pid; its token
@@ -266,7 +309,9 @@
 //   - every field present: an unset one as its zero value (`false`, `0`,
 //     `""`, `[]`, `{}`) or, a message's, `null` (`data_plane` while the
 //     data plane is down, `uplink` on a device, a peer's `last_handshake`
-//     before the first);
+//     before the first, a neighbor's `up_since` while it is down, a link's
+//     `resent_share` before its first judged window and on a transport
+//     with no counters to read);
 //   - a top-level `schema_version`, [SchemaVersion], the one number for
 //     every document, and always the CLI's: the CLI decides the JSON's
 //     names and spellings, so the version is the CLI's whatever the
@@ -314,7 +359,11 @@
 // vocabularies: refusals are [Error] values (go-kernel ddd.DomainError
 // values that grpckit's interceptor sends by their code), and a failed
 // Connect names only its step (`start_failed:<step>`), the detail going to
-// the node's log. A worker's last exit is shown as the supervisor recorded
+// the node's log. One refusal carries text the OS supplied: Connect's
+// `dns_not_protected:<causes>` (and the status's `health.dns_causes`)
+// names the services or links and the match domains the OS's resolver
+// configuration holds, as the OS names them, never a server's address;
+// the group's members see it, as they see the status. A worker's last exit is shown as the supervisor recorded
 // it, sanitized. Strings that come from the map or a transport are
 // sanitized before they leave ([agent.Sanitize]), and clients sanitize
 // every string they receive before showing it ([Client]): worker output

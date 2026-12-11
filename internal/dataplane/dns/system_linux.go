@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,10 +25,16 @@ const (
 // systemd-resolved runs, the TUN becomes its link for every name (over
 // D-Bus); unless /etc/resolv.conf sends everything to resolved's stub, it
 // is rewritten too, and watched, and rewritten again if another program
-// replaces it.
+// replaces it. A Supplemental configuration is resolved's alone: the
+// TUN's routing-only domains (none of resolved's default route), and
+// resolv.conf left as it is; without resolved there is nothing to set,
+// and it says so in c.Log.
 func SetSystem(c SystemConfig) (System, error) {
 	if len(c.Servers) == 0 {
 		return nil, errors.New("dns: no resolver address to point the system at")
+	}
+	if err := checkSupplemental(c); err != nil {
+		return nil, err
 	}
 	var parts systems
 	stub := usesResolvedStub()
@@ -38,7 +45,10 @@ func SetSystem(c SystemConfig) (System, error) {
 		}
 		parts = append(parts, r)
 	}
-	if !stub || len(parts) == 0 {
+	if c.Supplemental && len(parts) == 0 && c.Log != nil {
+		c.Log.Warn("DNS: systemd-resolved isn't running, so the system sends no names to the node: the space's names resolve only by asking its resolver directly", "domains", c.Search)
+	}
+	if rewritesResolvConf(c, stub, len(parts) > 0) {
 		rc, err := setResolvConfTimed(etcResolvConf, resolvedUplink, c, resolvConfTimes)
 		if err != nil {
 			_ = parts.Restore()
@@ -47,6 +57,13 @@ func SetSystem(c SystemConfig) (System, error) {
 		parts = append(parts, rc)
 	}
 	return parts, nil
+}
+
+// rewritesResolvConf says whether SetSystem rewrites /etc/resolv.conf:
+// unless it sends everything to resolved's stub (stub) and resolved runs,
+// and never for a Supplemental configuration, which is resolved's alone.
+func rewritesResolvConf(c SystemConfig, stub, resolved bool) bool {
+	return !c.Supplemental && (!stub || !resolved)
 }
 
 // RestoreSystem puts back a resolv.conf the node left managed (it crashed,
@@ -130,6 +147,9 @@ type resolved struct {
 	// uplinkFile is resolved's uplink resolv.conf (a field so tests can
 	// point it at a temporary file).
 	uplinkFile string
+	// linkName names a link by its index, "" when it can't (a field so
+	// tests name links of their own).
+	linkName func(index int32) string
 
 	mu      sync.Mutex
 	cfg     SystemConfig
@@ -185,15 +205,19 @@ func setResolved(conn *dbus.Conn, c SystemConfig, uplink bool) (*resolved, error
 // newResolved builds the link's configuration with cfg set: the read at
 // setup filters by cfg.Servers and tells cfg.Upstreams.
 func newResolved(conn *dbus.Conn, index int32, c SystemConfig, uplink bool, uplinkFile string) *resolved {
-	return &resolved{conn: conn, index: index, uplink: uplink, uplinkFile: uplinkFile,
+	return &resolved{conn: conn, index: index, uplink: uplink, uplinkFile: uplinkFile, linkName: interfaceName,
 		cfg: c, stop: make(chan struct{}), stopped: make(chan struct{}), untold: uplink && startsUntold(c)}
 }
 
 // Update configures the link: the resolver's addresses, every name
 // ("~.") plus the search domains, the default route; nothing resolved
 // would add on its own (LLMNR, mDNS, its own DNS-over-TLS or DNSSEC
-// checks, which the node's resolver doesn't answer).
+// checks, which the node's resolver doesn't answer). Supplemental: the
+// search domains as routing-only domains, and not the default route.
 func (r *resolved) Update(c SystemConfig) error {
+	if err := checkSupplemental(c); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cfg = c
@@ -205,17 +229,14 @@ func (r *resolved) Update(c SystemConfig) error {
 		}
 		addrs = append(addrs, resolvedAddr{family, a.AsSlice()})
 	}
-	domains := []resolvedDomain{{".", true}}
-	for _, d := range c.Search {
-		domains = append(domains, resolvedDomain{d, false})
-	}
+	domains, defaultRoute := linkDomains(c)
 	steps := []struct {
 		method string
 		arg    any
 	}{
 		{"SetLinkDNS", addrs},
 		{"SetLinkDomains", domains},
-		{"SetLinkDefaultRoute", true},
+		{"SetLinkDefaultRoute", defaultRoute},
 		{"SetLinkLLMNR", "no"},
 		{"SetLinkMulticastDNS", "no"},
 		{"SetLinkDNSOverTLS", "no"},
@@ -226,8 +247,36 @@ func (r *resolved) Update(c SystemConfig) error {
 			return fmt.Errorf("dns: systemd-resolved %s: %w", s.method, err)
 		}
 	}
-	r.problem = r.check()
+	r.problem = r.problemNow()
 	return nil
+}
+
+// problemNow is check's answer, or nil for a Supplemental configuration:
+// the other links' domains are meant to keep their names. Called with
+// r.mu held.
+func (r *resolved) problemNow() error {
+	if r.cfg.Supplemental {
+		return nil
+	}
+	return r.check()
+}
+
+// linkDomains are the link's domains in resolved and whether it is
+// resolved's default route: every name ("~.") and the search domains, or,
+// Supplemental, the search domains alone, routing-only.
+func linkDomains(c SystemConfig) ([]resolvedDomain, bool) {
+	if c.Supplemental {
+		var domains []resolvedDomain
+		for _, d := range c.Search {
+			domains = append(domains, resolvedDomain{d, true})
+		}
+		return domains, false
+	}
+	domains := []resolvedDomain{{".", true}}
+	for _, d := range c.Search {
+		domains = append(domains, resolvedDomain{d, false})
+	}
+	return domains, true
 }
 
 func (r *resolved) call(method string, args ...any) error {
@@ -255,32 +304,65 @@ func (r *resolved) check() error {
 			err = v.Store(p.to)
 		}
 		if err != nil {
-			return fmt.Errorf("%w: reading systemd-resolved's %s: %v", ErrUnprotected, p.name, err)
+			return unprotected("systemd-resolved couldn't be read", fmt.Errorf("reading systemd-resolved's %s: %v", p.name, err))
 		}
 	}
+	return otherLinkDomains(r.index, domains, servers, r.linkName)
+}
+
+// otherLinkDomains are the domains on links other than index, or global
+// (index 0), that have servers to send their names to: a cause per link,
+// named by linkName (its index when that names none).
+func otherLinkDomains(index int32, domains []resolvedLinkDomain, servers []resolvedLinkAddr, linkName func(int32) string) error {
 	served := map[int32]bool{}
 	for _, s := range servers {
 		served[s.Ifindex] = true
 	}
-	var others []string
+	byLink := map[int32][]string{}
+	var links []int32
 	for _, d := range domains {
-		if d.Ifindex == r.index || !served[d.Ifindex] {
+		if d.Ifindex == index || !served[d.Ifindex] {
 			continue
 		}
 		name := d.Domain
 		if d.RoutingOnly {
 			name = "~" + name
 		}
-		where := fmt.Sprintf("link %d", d.Ifindex)
-		if d.Ifindex == 0 {
-			where = "global"
+		if _, seen := byLink[d.Ifindex]; !seen {
+			links = append(links, d.Ifindex)
 		}
-		others = append(others, where+" "+name)
+		byLink[d.Ifindex] = append(byLink[d.Ifindex], name)
 	}
-	if len(others) > 0 {
-		return fmt.Errorf("%w: systemd-resolved routes some names elsewhere (%v)", ErrUnprotected, others)
+	slices.Sort(links)
+	var errs []error
+	for _, l := range links {
+		names := byLink[l]
+		what := "domain "
+		if len(names) > 1 {
+			what = "domains "
+		}
+		what += domainList(names)
+		where := "has global " + what
+		if l != 0 {
+			link := fmt.Sprintf("link %d", l)
+			if n := linkName(l); n != "" {
+				link = "link " + n
+			}
+			where = link + " has " + what
+		}
+		// The cause may cut the list short: the log has all of it.
+		errs = append(errs, unprotected("systemd-resolved "+where, fmt.Errorf("link %d: %s", l, strings.Join(names, ", "))))
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+// interfaceName is the name of the interface at index, "" if none.
+func interfaceName(index int32) string {
+	ifc, err := net.InterfaceByIndex(int(index))
+	if err != nil {
+		return ""
+	}
+	return ifc.Name
 }
 
 // read is a read of the uplink file through readUplink: a missing,
@@ -355,7 +437,7 @@ func (r *resolved) watch(first func()) {
 		case <-t.C:
 		}
 		r.mu.Lock()
-		r.problem = r.check()
+		r.problem = r.problemNow()
 		tell := r.apply()
 		r.mu.Unlock()
 		if tell != nil {

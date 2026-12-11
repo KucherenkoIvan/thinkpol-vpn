@@ -59,7 +59,9 @@
 //
 //	mode            "device" (the default) or "server" (-mode)
 //	interface       the TUN's name (-interface)
-//	link_mtu        the MTU under the links, 576 to 65535; 0: 1500 (-link-mtu)
+//	link_mtu        the MTU under the links in IPv6 terms, 756 to 65535; caps
+//	                what this node sends; 0: the map's or the transports'
+//	                defaults (-link-mtu)
 //	log_level       "debug", "info", "warn" or "error" (-log-level)
 //	map_poll        how often to check the map file, a duration like "5s" (-map-poll)
 //	dns             whether a device runs its resolver, true or false (-dns)
@@ -68,6 +70,18 @@
 //	kill_switch     a device's kill switch until a member sets it, true or false (-kill-switch)
 //	allow_lan       whether the kill switch lets the LAN out, until a member sets it (-allow-lan)
 //	fail_closed_after_crash  the crash posture, true (the default) or false to opt out (-fail-closed-after-crash)
+//	routes          "all" (the default) or "overlay": a device's route table takes the other nodes' overlay addresses alone (-routes)
+//	redial_on_loss  whether a dialed link whose outer TCP keeps resending moves to a
+//	                fresh connection, true (the default) or false: measured and shown
+//	                only (-redial-on-loss)
+//	redial_loss_threshold  the lossy share, a percentage, 0.5 to 50; 4 (-redial-loss-threshold)
+//	redial_min_wait the wait after a loss-driven redial, "10s" to "1h"; "2m" (-redial-min-wait)
+//	redial_max_per_hour  the most loss-driven redials an hour, 1 to 60; 4 (-redial-max-per-hour)
+//	connect_timeout one TCP connect of a reality dial, "500ms" to under "6s"; "2s" (-connect-timeout)
+//	notsent_lowat   the most bytes a reality link's TCP connection holds unsent: "auto"
+//	                (a quarter of each link's measured bandwidth-delay product, 16 KiB
+//	                to 4 MiB), 4096 to 4194304, or 0 for the kernel's default; "auto"
+//	                (-notsent-lowat)
 //
 // What says where the node's files are (-state, -map, -api-socket,
 // -api-group) or how it is run (-service, -connect) is not in it. The file
@@ -126,7 +140,10 @@
 // (a signal's cancellation is no error, [CleanStop]), and nothing from a
 // kill. Status says the last run crashed (Status.LastRunCrashed), or that
 // its trace wasn't read (Status.LastRunUnreadable), and Diagnostics has
-// the trace, or why, root's only. A server keeps no trace: right after
+// the trace, or why, root's only. With no agent to answer, root's diag
+// reads the file itself ([DiagnoseHost]) as it is: the head as a start
+// reads it, never fixed, cut or emptied, and not at all when it isn't a
+// regular file with a single link. A server keeps no trace: right after
 // reading the file, before anything else that can fail, `up` detaches
 // stderr from it (emptied, removed, stderr to the null device) unless the
 // node is known to be a device: its node file says "device" (whatever
@@ -276,8 +293,19 @@
 // its space, it comes up once a map includes the node again. -connect=false
 // (THINKPOL_CONNECT) starts a device disconnected, which then needs the
 // local API to connect. A server serves its spaces whenever it runs and
-// refuses both ([ErrServerMode]). A device whose node returned (stopped,
-// or its first start failed) reads disconnected.
+// refuses both ([ErrServerMode]). Its Status reads [Connecting] until its
+// first serve of the map has ended, then [Serving] if at least one of the
+// map's listeners serves (or it lists none), any other failed being
+// retried ([Status.Retrying], health degraded); with every listener
+// failed, or out of its space, it reads [Connecting] (health down:
+// retrying, removed_from_space). A listener serves once the worker of
+// each space it may be routed to is routed to and knows it, or after the
+// supervisor's StopTimeout, when a worker not routed to yet reads not
+// ready (health down: worker_down). A later map shows its version once its
+// serve has ended, served or retried, and the "map applied" log line
+// comes once one has served every listener. A node, device or server,
+// that isn't running (stopped, or its first start failed) reads
+// [Disconnected].
 //
 // The service runs `up -service` ([Config.Service], THINKPOL_SERVICE).
 // Connect-on-boot is the member's toggle in the device file ([DeviceFile]),
@@ -303,9 +331,30 @@
 // decides.
 //
 // A rule preset chosen through the local API ([Node.SetRulePreset]) is
-// stored in [DeviceFile], then handed to the engine
-// ([dataplane.Engine.SetRules]) at once; every start takes it as
-// [dataplane.EngineConfig.Rules].
+// taken by the goroutine that runs the data plane: it stores the preset
+// in [DeviceFile], hands it to the engine ([dataplane.Engine.SetRules])
+// at once, and only then has Status show it. With no data plane running
+// (the node waits for a section, or stopped) it is stored and shown, and
+// the next start takes it (a stopped node says [ErrNotRunning], as a kill
+// switch toggle does): every start takes the stored preset as
+// [dataplane.EngineConfig.Rules]. A request the node never took (its
+// caller gave up first) changes nothing, and a store that fails leaves
+// the old preset everywhere. Status says the preset is enforced
+// (RulesEnforced) only while the engine's router enforces that preset
+// ([dataplane.RuleStatus.Preset]); while the data plane switches, it
+// shows the new preset as soon as the router enforces it, as the OS
+// routing table catches up. When laying it out fails, the engine keeps
+// the preset all the same, and the failure is told by where it left the
+// router. Failing before the router took it, the router keeps the preset
+// it had: the stored one is shown as not enforced yet
+// ([ProblemPresetNotEnforced]) and the caller gets
+// [ErrPresetNotEnforced]. Failing after (an exit's device, or the OS
+// routing table, once the router's table changed), the router enforces
+// the new preset with the rest missing: it is shown enforced and
+// incomplete ([ProblemPresetIncomplete]; a chain's exit without its
+// device drops that chain's traffic) and the caller gets
+// [ErrPresetIncomplete]. Either way the data plane retries with its next
+// Apply, which lays out the preset the engine kept.
 //
 // The device file ([DeviceFile], device.json in the state directory) is
 // the member's toggles ([DeviceSettings]), as strict as the node file, 0600:
@@ -335,7 +384,15 @@
 // the toggle off, under the "everything" and "all but domestic" presets
 // while the connection is meant up (connecting, connected, retrying,
 // removed), unless the node file opts out (fail_closed_after_crash): the
-// crash posture, so a crash leaves it. Otherwise it is removed. Its rules
+// crash posture, so a crash leaves it. Otherwise it is removed, and
+// always on a device whose node routes the overlay alone
+// ([Config.RouteScope] [routetable.RouteScopeOverlay]): there it would
+// refuse everything outside the overlay, which the OS routes (another
+// VPN), so the node's own kill_switch true is refused with it (exit 78),
+// [Node.SetKillSwitch] refuses to turn it on
+// ([ErrKillSwitchOverlayRoutes]), and the device file's stored "on"
+// reads on, not enforced, [KillSwitchOverlayRoutes] (health
+// kill_switch_not_enforced): never applied. Its rules
 // ([firewall.KillSwitchRules]) are the down shape (the endpoints of the
 // links in the device's section, none while removed, and with allow-LAN
 // the LAN, but DNS to it: NoDNS, the LAN, an entry on it included (on
@@ -355,15 +412,22 @@
 // direct destinations, which expire 30 s after the last one; an apply
 // between ticks can push the next re-apply a tick later, so they are
 // renewed, and a change from outside repaired, at most about 15 s apart,
-// and a node loop stalled for about 15 s lets them expire); and when a
-// member changes a toggle ([Node.SetKillSwitch], [Node.SetAllowLAN]),
+// and a node loop stalled for about 15 s lets them expire; a lab node
+// may shorten the tick, [DeviceHost.KillSwitchReapply], and the kill
+// switch's keeper sets the expiry to three ticks, 30 s by default); and
+// when a member changes a toggle ([Node.SetKillSwitch], [Node.SetAllowLAN]),
 // which return once it was acted on, with a [KillSwitchNotEnforcedError]
 // if the kill switch is then not as meant (the toggle stays), or
-// [ErrNotRunning] from a stopped node (stored for its next start). A stop is no deliberate disconnect:
-// the node returning leaves the down shape in place if it was meant up or
-// the toggle is on, as a crash would, and warns so ([KillSwitchStopNote])
-// whenever rules are in place, an apply that put them there but failed
-// ([firewall.ErrKillSwitchInPlace]) included.
+// [ErrNotRunning] from a stopped node (stored for its next start). A
+// connect, a disconnect and a rule preset ([Node.Connect],
+// [Node.Disconnect], [Node.SetRulePreset]) also return only once the
+// kill switch followed them, so the Status a caller reads then (and the
+// CLI prints) is the kill switch after the change, a failed apply or
+// remove included; their error doesn't say it. A stop is no deliberate
+// disconnect: the node returning leaves the down shape in place if it was
+// meant up or the toggle is on, as a crash would, and warns so
+// ([KillSwitchStopNote]) whenever rules are in place, an apply that put
+// them there but failed ([firewall.ErrKillSwitchInPlace]) included.
 // Only a deliberate disconnect with the toggle off (or no crash posture),
 // a start that comes up so, `rollback` ([Rollback]) or `service
 // uninstall` ([Platform.ClearHost]) removes it. A disconnect is recorded for the boot before the node hears
@@ -378,7 +442,10 @@
 // closed) or `service uninstall`. A mode mismatch leaves a previous run's kill switch alone
 // (above); until the node applies it, the status says it isn't applied
 // yet (`not_applied`, which the health leaves to the start). A failure is
-// logged, retried at the next turn or within 10 s, and in the status
+// logged, retried at the next turn or within 10 s (a pf skip on macOS,
+// [firewall.ErrKillSwitchSkipped], with the same rules asked, only at the
+// first turn at least half that period after the attempt, at worst about
+// 15 s later; the stop and a toggle apply at once), and in the status
 // ([KillSwitchStatus], health `kill_switch_not_enforced`, or
 // `kill_switch_unsupported` where the OS can't hold it); it never fails a
 // connect. A server has none, and removes at its start what a device run
@@ -487,7 +554,10 @@
 //     with the overlay resolver's addresses and the space's zone, the
 //     original kept inside the file and put back when the device
 //     disconnects or stops; on macOS overrides in configd's in-memory
-//     store, the originals kept there.
+//     store, the originals kept there. With routes "overlay" only a
+//     resolver for the space's names: resolved's routing-only domain on
+//     the TUN, or the node's own service in configd's store; nothing else
+//     is overridden, and no dns_not_protected is raised.
 //   - On a server, the supervisor's nftables tables and the forwarding it
 //     turned on, recorded in /run/thinkpol (package supervisor).
 package agent

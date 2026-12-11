@@ -1,6 +1,6 @@
 # thinkpol-vpn — API overview: CLI and local API reference
 
-> **Since this snapshot (TP-166):** the node file `node.json` and the device file `device.json` exist, `rules.local` is carried into `device.json` and removed, connect-on-boot is the member's toggle (`thinkpol connect-on-boot on|off`, local API `SetConnectOnBoot`), the service runs `up -service` with no `THINKPOL_CONNECT_ON_BOOT`, `service connect-on-boot` and `service install -connect-on-boot` are refused, `diag` reports systemd drop-ins, and (TP-167) [exit codes](api-overview.md#tp-167-exit-codes-and-the-setting-shape) are sysexits. [Configuration](configuration.md) is current; what follows is not updated.
+> **Since this snapshot (TP-166):** the node file `node.json` and `device.json` exist, `rules.local` moved into `device.json`, connect-on-boot is the member's toggle (`connect-on-boot on|off`, `SetConnectOnBoot`), the service runs `up -service` with no `THINKPOL_CONNECT_ON_BOOT`, old connect-on-boot forms are refused, `diag` reports systemd drop-ins and (TP-133) [works with no agent](api-overview.md#tp-133-diag-without-a-running-agent), and (TP-167) [exit codes](api-overview.md#tp-167-exit-codes-and-the-setting-shape) are sysexits. [Configuration](configuration.md) is current; what follows is not updated.
 
 The CLI and local API half of the [API overview](api-overview.md) (TP-139), split out to keep each file under the design docs' 50 KB limit. The overview has the summary, the configuration, the on-disk state, the planned surface and the consistency findings (`Fn` below). Where the examples come from: [API overview](api-overview.md), first paragraphs. As there, the code wins where this file disagrees with it.
 
@@ -45,6 +45,7 @@ commands:
   service connect-on-boot  show or set whether the service connects this device at boot (off by default); setting it needs root
   service install          run this node as a service (systemd, launchd), started at boot; as root
   service uninstall        stop the service and remove it and its binary (its group and the node's keys and map stay); as root
+  service update           install another thinkpol binary as the service's, keeping the installed one, and put it back unless the agent comes back as it was; as root
   spaces                   list the spaces this node is enrolled in
   status                   show the running node's state: connection, space, health, peers
   up                       run this node from the keys and map in its state directory (environment: THINKPOL_*)
@@ -69,6 +70,7 @@ Signals. `up` owns SIGINT and SIGTERM: the go-kernel app shuts down gracefully, 
 | `rollback` | the host | root | one line per part | not yet (TP-181) |
 | `service install` | the service manager | root | a few lines | no |
 | `service uninstall` | the service manager | root | a few lines | no |
+| `service update` | the binary to install, the service manager, `GetStatus` | root | a few lines | no |
 | `service connect-on-boot` | the service definition | anyone to show it, root to set it | one line | no |
 | `dev keygen node`, `dev keygen space` | files | anyone | file list | no |
 | `dev map build`, `dev map rotate`, `dev map inspect`, `dev map spec` | files | anyone | text | no |
@@ -84,6 +86,8 @@ $ thinkpol version
 thinkpol dev go1.26.10 linux/arm64
 ```
 
+It is the binary you run's. The running agent's, the installed binary's, is `status`'s `version` line (`agent_version` in `-json`).
+
 Errors: an extra argument is a usage error (exit 2).
 
 ### `up`
@@ -97,7 +101,7 @@ Runs the node from its state directory: a device's data plane, or a server's sup
 | `-mode` | `THINKPOL_MODE` | `device` | `device` (forwards nothing) or `server`; never picked by the node's kind in the map (TP-111) |
 | `-log-level` | `THINKPOL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `-interface` | `THINKPOL_INTERFACE` | empty: the platform's default (`thinkpol0` on Linux) | the overlay TUN's name, 1–15 printable ASCII characters |
-| `-link-mtu` | `THINKPOL_LINK_MTU` | `0` (1500) | MTU under the links, 576–65535 |
+| `-link-mtu` | `THINKPOL_LINK_MTU` | `0` (the map's, else 1460 `udp`, 1500 stream) | MTU under the links in IPv6 terms, 756–65535; caps what this node sends |
 | `-map-poll` | `THINKPOL_MAP_POLL` | `5s` | how often the map file is checked (at least 100ms); SIGHUP checks at once |
 | `-connect` | `THINKPOL_CONNECT` | `true` | a device connects when it starts; not read when connect-on-boot is set |
 | `-connect-on-boot` | `THINKPOL_CONNECT_ON_BOOT` | empty | `on`, `off` or empty: the service's setting (see [`service connect-on-boot`](#service-connect-on-boot)) |
@@ -106,6 +110,12 @@ Runs the node from its state directory: a device's data plane, or a server's sup
 | `-dns` | `THINKPOL_DNS` | `true` | run the node's resolver |
 | `-dns-upstream` | `THINKPOL_DNS_UPSTREAM` | empty: a device asks what the OS used, an exit asks Quad9, then Cloudflare | IPs or IP:ports, comma-separated |
 | `-egress-allowed` | `THINKPOL_EGRESS_ALLOWED` | empty | private prefixes an exit's spaces may still reach |
+| `-redial-on-loss` | `THINKPOL_REDIAL_ON_LOSS` | `true` | a dialed `reality` link whose outer TCP connection keeps resending moves to a fresh connection if that resends clearly less; false still measures and shows the share |
+| `-redial-loss-threshold` | `THINKPOL_REDIAL_LOSS_THRESHOLD` | `4` | the percentage of bytes resent, over two windows in a row, that makes a link lossy; 0.5–50 |
+| `-redial-min-wait` | `THINKPOL_REDIAL_MIN_WAIT` | `2m` | the wait after a loss-driven redial, 10s to 1h; doubled per try in a row whose fresh connection was no better, an hour after three |
+| `-redial-max-per-hour` | `THINKPOL_REDIAL_MAX_PER_HOUR` | `4` | the most loss-driven redials a link starts in any hour; 1–60 |
+| `-connect-timeout` | `THINKPOL_CONNECT_TIMEOUT` | `2s` | how long one TCP connect of a `reality` dial may take before a fresh socket tries again, within the dial's 6s; 500ms to under 6s |
+| `-notsent-lowat` | `THINKPOL_NOTSENT_LOWAT` | `auto` | the most bytes a `reality` link's TCP connection holds not yet sent (TCP_NOTSENT_LOWAT), so packets queued behind a burst wait in the link's queue rather than the kernel's: auto (a quarter of each link's measured bandwidth-delay product, 16 KiB to 4 MiB), 4096 to 4194304 bytes, or 0 for the kernel's default |
 
 Synopsis: `thinkpol up [-state dir] [-map file] [-mode device|server] [flags]`. `-h` prints every flag with its variable. The `-api-socket` line, for example:
 
@@ -124,7 +134,7 @@ thinkpol up: config: validation: mode "bogus": want device or server
 The other validation messages (`Config.Validate`):
 
 - `no state directory`
-- `link MTU %d: want 576 to 65535, or 0 for the default`
+- `link MTU %d: want %d to 65535, or 0 for the transports' defaults`
 - `connect-on-boot %q: want on, off or empty`
 - `connect-on-boot keeps the device's connect choice, which only the local API changes: set an API socket`
 - `a device that starts disconnected needs the local API to connect: set an API socket`
@@ -182,6 +192,7 @@ state:            disconnected
 health:           down: disconnected
 space:            740e402e696b17850eebc1d43a451bd1, map version 1793188210
 mode:             device
+version:          v0.2.0
 rule preset:      space (applies once connected)
 connect-on-boot:  off
 ```
@@ -194,6 +205,7 @@ state:            connected
 health:           ok
 space:            740e402e696b17850eebc1d43a451bd1, map version 1793188210
 mode:             device
+version:          v0.2.0
 rule preset:      space
 connect-on-boot:  off
 interface:        tun0
@@ -232,6 +244,7 @@ Other lines appear when they apply:
 - `skipped from the map:`;
 - `rule preset: everything (unavailable in this space: failing closed)`;
 - `uplink: none (<code>): no space has egress`;
+- on a neighbor's line, `resent N%` among a `reality` link's flags once its outer connection's share was judged, and `redialed on loss N (moved M, kept K)` once a loss-driven redial was tried ([path-liveness](path-liveness.md#loss));
 - under `route table:`, the notes `N policy rules of other software come first and may route around the tunnel` and `N routes of other software take overlay addresses around the tunnel`.
 
 `dropped:` lists only drop counters that are nonzero; `status -json` has every counter.
@@ -239,7 +252,7 @@ Other lines appear when they apply:
 `status -json` (the same device, abridged: the counters, and most of the zero values). The convention is the localapi package doc's "JSON", the same as `diag`'s:
 
 - the schema's own field names, snake_case, the same as the local API's `Status`, so the tray reading the API and a script reading the CLI see the same names;
-- every field present: an unset one as its zero value, or `null` for a message (`data_plane` while the data plane is down, `uplink` on a device, a peer's `last_handshake` before the first);
+- every field present: an unset one as its zero value, or `null` for a message (`data_plane` while the data plane is down, `uplink` on a device, a peer's `last_handshake` before the first, a neighbor's `up_since` while it is down, a link's `resent_share` before its first judged window and on a transport with no counters to read);
 - `schema_version` (2), the CLI's own, in every document whatever the service sent: bumped when a field is removed or renamed or changes type or meaning, not when one is added. Enumerated values (enums, health problems) may grow without a bump, and counters come and go (a missing one is 0). With a service older than the CLI, a field the service never sends reads as its zero value under the CLI's version;
 - enum values in lower snake_case without their type's prefix, as the text view spells them (`connected`, `ok`, `device`; the zero value is `unspecified`); otherwise protojson's value spelling: 64-bit integers as strings, timestamps in RFC 3339 UTC, durations as seconds with 0, 3, 6 or 9 fractional digits, as protojson writes them (`"3s"`, `"3.200s"`, `"0.027600s"`); an enum value the CLI's schema doesn't know (a newer service's) is `unknown`, as in the text view;
 - two-space indent, the same bytes for the same state; with `-watch`, one compact object per line (NDJSON), for line readers.
@@ -292,9 +305,17 @@ Other lines appear when they apply:
             "packets_out": "5",
             "bytes_in": "412",
             "bytes_out": "530",
-            "queue_full": "0"
+            "queue_full": "0",
+            "wg_control_queue_full": "0",
+            "queue_expired": "0",
+            "resent_share": null,
+            "unsent_bound": "0"
           }
-        ]
+        ],
+        "up_since": "2026-10-28T11:50:13.100Z",
+        "redials_tried": "0",
+        "redials_moved": "0",
+        "redials_kept": "0"
       }
     ],
     "egresses": [ ... ],
@@ -317,15 +338,16 @@ Other lines appear when they apply:
   "connect_on_boot": false,
   "last_run_crashed": false,
   "last_run_unreadable": false,
+  "route_scope": "all",
   "schema_version": 2
 }
 ```
 
-The health problem vocabulary (`internal/agent/status.go`): `disconnected`, `removed_from_space`, `mode_mismatch` (the map makes a node run in device mode a server: it runs nothing of the map), `starting`, `retrying`, `apply_failed`, `no_link_up`, `neighbor_down`, `entries_skipped`, `worker_down`, `worker_restarted`, `links_rejected`, `rule_preset_unavailable`, `route_table_not_enforced`, `policy_rules_ahead`, `overlay_routes_ahead`, `ipv6_guard_not_enforced`, `ipv6_guard_unsupported`, `dns_not_protected`, `dns_upstreams_stale`, `dns_upstream_refused`, `dns_no_upstream`, `exit_no_handshake`. A dialed node that never linked is listed as a neighbor, down, once a dial attempt has failed or the path layer's dead interval (6 s) has passed since the dial started: `no_link_up` when no other neighbor is up, `neighbor_down` when another one is. `dns_no_upstream` also covers an OS that names no DNS server now (the resolver keeps asking the previous ones), and isn't raised beside `dns_upstreams_stale`. `exit_no_handshake` is an exit the device routes through (the exit of a chain its rules use), directly or behind a relay, that has left a WireGuard handshake initiation unanswered for 15 s (three of WireGuard's initiations, 5 s apart) while its first hop was up: down when the exit of the chain carrying either address family's background (`/0`) route is unanswered (a chain has one exit, so none of its exits answers), degraded for any other exit unanswered. The background route is the action with the most addresses in its family, not necessarily the default rule's: rules before it may take every address. Only a completed handshake clears it, even if the device goes idle after. While the exit's first hop is down only `no_link_up` or `neighbor_down` is raised, and when it comes back the 15 s start over from the first initiation sent since, never from one pending from before: an exit sent no initiation since its first hop came up (WireGuard stops retrying 90 s after traffic stops) isn't graded until one is, and then from that one. An exit nothing was sent to isn't graded, nor is any peer that isn't an exit (RR48).
+The health problem vocabulary (`internal/agent/status.go`): `disconnected`, `removed_from_space`, `mode_mismatch` (the map makes a node run in device mode a server: it runs nothing of the map), `starting`, `retrying`, `apply_failed`, `no_link_up`, `neighbor_down`, `entries_skipped`, `worker_down`, `worker_restarted`, `links_rejected`, `rule_preset_unavailable`, `rule_preset_not_enforced` (laying out the stored preset failed before the router took it, and is retried: the router keeps the preset it had meanwhile), `rule_preset_incomplete` (the router enforces the stored preset, but laying out the rest of it, an exit's device or the OS routing table, failed and is retried), `route_table_not_enforced`, `policy_rules_ahead`, `overlay_routes_ahead`, `ipv6_guard_not_enforced`, `ipv6_guard_unsupported`, `dns_not_protected`, `dns_upstreams_stale`, `dns_upstream_refused`, `dns_no_upstream`, `exit_no_handshake`. `dns_not_protected` comes with its causes, `health.dns_causes` (owner, 2026-11-29): short texts for a person, each one thing the user may fix, e.g. `DNS set by hand on "Wi-Fi"`, `another resolver takes names under corp.example.net ("Corp VPN")`, `another resolver takes every name (/etc/resolver)`, `the DNS override on "Wi-Fi" didn't hold`, `systemd-resolved link eth1 has domain ~example.net`, `systemd-resolved has global domain ~example.net`, `rewriting /etc/resolv.conf failed`, `pointing the system's DNS at the node failed`; a failure the OS adapter doesn't name is `unexpected, the service's log says more`. A cause names a network service by its name in the network settings, quoted, as Go quotes strings (a label the user typed may hold anything; what acts on a terminal is escaped besides, as in every string the API sends), a link by its interface name, and match domains (the first three of a longer list, each cut to 64 bytes, then how many more); never a DNS server's address, which stays in the service's log. A match domain may be a reverse zone (`2.0.192.in-addr.arpa`): it names a range of addresses another resolver answers for, never the address of a server. The text view prints them beside the problem, `degraded: dns_not_protected (DNS set by hand on "Wi-Fi"; …)`. While pointing the OS at the node fails part way, `dns_upstreams_stale` may stand beside it: the failure's causes and what the OS configuration still says of itself are both reported. The list is free-form text and may grow; a script branches on the problem code, not on a cause. A device whose `routes` is `"overlay"` never raises `dns_not_protected`: the OS gets the node's resolver for the space's names alone, every other name staying with the OS's resolvers ([routing](routing.md#overlay-only-routes)). A dialed node that never linked is listed as a neighbor, down, once a dial attempt has failed or the path layer's dial timeout (6 s) has passed since the dial started: `no_link_up` when no other neighbor is up, `neighbor_down` when another one is. `dns_no_upstream` also covers an OS that names no DNS server now (the resolver keeps asking the previous ones), and isn't raised beside `dns_upstreams_stale`. `exit_no_handshake` is an exit the device routes through (the exit of a chain its rules use), directly or behind a relay, that has left a WireGuard handshake initiation unanswered for 15 s (three of WireGuard's initiations, 5 s apart) while its first hop was up: down when the exit of the chain carrying either address family's background (`/0`) route is unanswered (a chain has one exit, so none of its exits answers), degraded for any other exit unanswered. The background route is the action with the most addresses in its family, not necessarily the default rule's: rules before it may take every address. Only a completed handshake clears it, even if the device goes idle after. While the exit's first hop is down only `no_link_up` or `neighbor_down` is raised, and when it comes back the 15 s start over from the first initiation sent since, never from one pending from before: an exit sent no initiation since its first hop came up (WireGuard stops retrying 90 s after traffic stops) isn't graded until one is, and then from that one. An exit nothing was sent to isn't graded, nor is any peer that isn't an exit (RR48).
 
 #### `connect` and `disconnect`
 
-Bring a device's data plane up or down. The service keeps running and keeps following the map. Both print the status once the change is done. The only flag is `-socket`.
+Bring a device's data plane up or down. The service keeps running and keeps following the map. Both print the status once the change is done, the kill switch included: its line shows it as the new connection leaves it (the crash posture's hold comes with a connect and goes with a disconnect). The only flag is `-socket`.
 
 ```
 $ thinkpol connect
@@ -375,7 +397,7 @@ $ thinkpol spaces
 
 #### `rules preset`
 
-Switches a device's routing rules to a preset: `space` (the space's own rules), `everything`, or `all-but-domestic`. The service stores the choice in `rules.local`. Synopsis: `thinkpol rules preset [-socket path] <space|everything|all-but-domestic>`. It prints the status. There is no form that shows the current preset: `status` shows it.
+Switches a device's routing rules to a preset: `space` (the space's own rules), `everything`, or `all-but-domestic`. The service stores the choice in the device file (`device.json`). Synopsis: `thinkpol rules preset [-socket path] <space|everything|all-but-domestic>`. It prints the status once the data plane and the kill switch follow the preset: the kill switch's line shows whether the new preset's crash posture holds it. There is no form that shows the current preset: `status` shows it.
 
 ```
 $ thinkpol rules preset space
@@ -470,6 +492,8 @@ Root's snapshot fills those five parts. An excerpt from the same run:
 ```
 
 The full schema is the `Diagnostics` message in `proto/thinkpol/localapi/v1/localapi.proto`.
+
+Why DNS isn't protected is in its `status`, `health.dns_causes` (owner, 2026-11-29), beside the `dns` section's resolvers: the causes name the service or link, the `dns` section shows its servers (to root only).
 
 Errors:
 
@@ -581,6 +605,56 @@ the service is stopped, but its definition (/etc/systemd/system/thinkpol.service
 ```
 
 It exits 1. With neither the definition nor the binary on disk there is nothing for `-force` to keep, so the failure is the `warning: left on the host` line and it exits 0, as with nothing installed. Other errors: not root, and an agent run by hand holding the lock, with the same messages as install.
+
+### `service update`
+
+Replaces the installed binary with another, as root (TP-298), and puts it back unless the agent comes back as it was. Synopsis: `thinkpol service update [-force] [-wait d] <new binary>`, or `thinkpol service update -rollback [-wait d]`.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-force` | false | install the binary even if it is the installed one |
+| `-wait` | `1m` | how long to wait for the agent to be back as it was before putting the replaced binary back |
+| `-rollback` | false | put back the binary the last update or rollback replaced, `/usr/local/bin/thinkpol.previous` |
+
+It:
+
+- refuses unless the service is installed (its definition and `/usr/local/bin/thinkpol`, a regular file only root can change, in a directory only root can change);
+- takes the update's lock, `/usr/local/bin/.thinkpol.update.lock` (root's 0600, an `flock` held until it ends, however it ends, and by every binary it runs for as long as that one runs: they inherit it): while another update or rollback, or a binary one ran, holds it, it refuses with exit 75. A lock file that is a symlink, or that others can read or change, is refused (move it away). The file is also the record of the run in flight (empty when none), from which the next run settles one that was killed (below);
+- copies the new binary beside the installed one (`/usr/local/bin/.thinkpol.staged-*`, a name of its own, root's 0700), reading it only if it is a regular file (not a FIFO, a device or a symlink), so what it checks is what it installs, and runs its `version` (10 s at most): it refuses one that doesn't run, isn't thinkpol's, is built for another platform than the installed binary (this host's, when that one doesn't say), or is byte for byte the installed one (unless `-force`);
+- reads the agent's state through the local API: its mode, its connection, the spaces whose worker is ready (an agent that doesn't answer is waited on only until it answers, and the update says so);
+- keeps the installed binary as the previous before anything is installed: it records the run, moves an older `/usr/local/bin/thinkpol.previous` aside (`/usr/local/bin/.thinkpol.previous.aside`) and hard-links the installed binary as `thinkpol.previous` (the same file: root's, its mode, which only root can write), then syncs the directory. From there the replaced binary's bytes are `thinkpol.previous`, whatever happens to the update;
+- runs the new binary's `service install`, without `SUDO_USER` (no one is added to the group), in a process group of its own and to its end even if the update is interrupted: it copies itself over `/usr/local/bin/thinkpol` with a rename, writes its own definition, and restarts the agent, as `service install` does;
+- waits, up to `-wait`, until the local API answers with the agent back as it was and it stays so for 3 s with its workers not started again meanwhile: a device connected if it was, disconnected if it was (one that was connecting, connected or connecting), a server serving if it served with every space's worker ready that was, the same mode, the new version (an agent that doesn't report its version, one older than TP-298, is taken for any), and no crash of its last run since the install (a crash loop slower than the 3 s shows there from the second start). An agent under the service answers about a second after its start and a device is connected seconds later (its data plane is local, no handshake is waited on); a failing start is retried every 5 s, so a minute is about ten starts;
+- once it holds, it marks its record held, removes the aside copy (the older previous is replaced) and clears the record. If removing the aside copy or clearing the record fails, the update still holds and exits 0, with a warning naming what stays; the next update or rollback removes it;
+- if it doesn't, or the first SIGINT or SIGTERM ends the wait, it runs the replaced binary's own `service install` (from `thinkpol.previous`), waits the same way, puts the older previous back from aside, and exits 1 saying what failed and that it rolled back. Later signals are told and ignored, and so are SIGHUP and SIGPIPE (a closed ssh session): the put back runs to its end. A new binary whose install refused before it replaced the installed one changed nothing: the agent is only waited on (installed again only if it isn't back), and it exits 1 saying the installed binary was never replaced. When putting back fails (the replaced binary's install fails, or its agent isn't back either), it exits 69 saying what is installed and that `thinkpol.previous` holds the replaced binary: `thinkpol service update -rollback` puts it back.
+
+A run killed outright (SIGKILL, power loss) leaves the node running the old binary or the new one, the old one's bytes in `/usr/local/bin/thinkpol` or `thinkpol.previous`, and its record. A binary it was running (an install, in a process group of its own) runs on to its end and holds the lock until then: the next update or rollback exits 75 meanwhile. The next update or rollback settles the killed run first, under the lock: where it had held, its record is cleared and the aside copy removed; where the installed binary is still (or again) the one it replaced, the previous is put back as it was and the run goes on; where it had installed its binary but never saw the agent back, an update refuses (exit 1), naming both binaries, and a rollback drops the aside copy and the record (even if it then refuses) and puts back the replaced one. A staged copy a killed run left is removed.
+
+`-rollback` does the same with `/usr/local/bin/thinkpol.previous` as the new binary (run from aside once the installed one is linked in its place), the installed one becoming the previous, so a second rollback undoes the first; a previous that doesn't run, is the installed binary, or isn't a regular file only root can change, is refused. `-force` installing the installed binary again keeps nothing: `thinkpol.previous` stays as it was, and a failure there exits 69 with nothing to put back. Neither touches `node.json`, `device.json`, the state directory, the map or the keys: a binary that wants a newer `device.json` than an older one reads is the configuration's concern ([configuration.md](configuration.md)).
+
+```
+$ sudo thinkpol service update ./thinkpol
+update: v0.2.0 → v0.3.0
+  installed and started /etc/systemd/system/thinkpol.service
+update done: the agent runs v0.3.0, back as it was; /usr/local/bin/thinkpol.previous is the replaced binary (thinkpol service update -rollback)
+$ sudo thinkpol service update -rollback
+rollback: v0.3.0 → v0.2.0
+  installed and started /etc/systemd/system/thinkpol.service
+rollback done: the agent runs v0.2.0, back as it was; /usr/local/bin/thinkpol.previous is the replaced binary (thinkpol service update -rollback)
+```
+
+Two builds of one version (a `-dirty` one) print `v0.3.0 → v0.3.0 (another build)`. A new binary whose agent never comes back:
+
+```
+$ sudo thinkpol service update ./thinkpol
+update: v0.2.0 → v0.3.0
+  installed and started /etc/systemd/system/thinkpol.service
+update failed: the agent wasn't back as it was within 1m0s: its local API doesn't answer: the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock); putting v0.2.0 back
+  installed and started /etc/systemd/system/thinkpol.service
+thinkpol service update: update to v0.3.0 failed: the agent wasn't back as it was within 1m0s: …; rolled back: the binary it replaced runs again, back as it was
+```
+
+Errors (exit 1 unless said): not root (77), a missing binary (66), bad arguments (64), another update running (75), the node not back after a failed update or rollback (69: putting the replaced binary back failed, or its agent isn't back either), `the service is not installed (no /etc/systemd/system/thinkpol.service): thinkpol service install installs it`, `the new binary doesn't run here: …`, `the new binary is built for linux/arm64, the service runs linux/amd64`, `it is the installed binary (v0.3.0): nothing to update; -force installs it again`, `there is no previous binary to roll back to (/usr/local/bin/thinkpol.previous): only an update keeps one`. A relay that runs in a container is updated by replacing its image instead (TP-297).
 
 ### `service connect-on-boot`
 
@@ -790,10 +864,10 @@ Limits: 32 connections and 16 calls per connection. All watchers share one statu
 |---|---|---|---|---|---|
 | `GetStatus` | unary | control | `{}` | `{ status: Status }` | — |
 | `WatchStatus` | server stream | control | `{ interval: Duration }` (unset: 1s; at least 250ms) | stream of `{ status: Status }`, the first at once | — |
-| `Connect` | unary | control | `{}` | `{ status: Status }` once up | `server_mode`, `not_running`, `dns_not_protected`, `start_failed:<step>` |
-| `Disconnect` | unary | control | `{}` | `{ status: Status }` once down | `server_mode`, `not_running` |
+| `Connect` | unary | control | `{}` | `{ status: Status }` once up and the kill switch follows | `server_mode`, `not_running`, `dns_not_protected` (`dns_not_protected:<causes>`), `start_failed:<step>` |
+| `Disconnect` | unary | control | `{}` | `{ status: Status }` once down and the kill switch follows | `server_mode`, `not_running` |
 | `ListSpaces` | unary | control | `{}` | `{ spaces: [ { id, active } ] }` (always one, active) | — |
-| `SetRulePreset` | unary | control | `{ preset: string }` | `{ status: Status }` | `unknown_rule_preset`, `rule_preset_unavailable` (stored anyway), `server_mode` |
+| `SetRulePreset` | unary | control | `{ preset: string }` | `{ status: Status }` once the data plane and the kill switch follow | `unknown_rule_preset`, `rule_preset_unavailable` (stored anyway), `rule_preset_not_enforced` (stored, the router keeps the preset it had until a retry lays it out), `rule_preset_incomplete` (stored and in place, the rest of its layout retried), `not_running` (stored for the next start), `server_mode` |
 | `TailLogs` | server stream | admin | `{ lines: uint32 (0: 100), follow: bool }` | stream of `{ lines: [string], missed: uint64 }` | — |
 | `Diagnose` | unary | control (host parts: admin) | `{}` | `{ diagnostics: Diagnostics }` | — |
 
@@ -807,8 +881,10 @@ Refusals travel as go-kernel domain error codes over gRPC status codes. The clie
 | `server_mode` | FailedPrecondition | this node is a server: it serves its spaces whenever it runs |
 | `not_running` | Unavailable | the node is not running |
 | `rule_preset_unavailable` | FailedPrecondition | this space can't build that preset (no chain, or no domestic list): it is kept, and enforced failing closed |
+| `rule_preset_not_enforced` | FailedPrecondition | the preset is stored, but laying it out failed before the router took it: the router keeps the preset it had until a retry succeeds (see the status) |
+| `rule_preset_incomplete` | FailedPrecondition | the preset is stored and in place, but laying out the rest of it (an exit's device or the OS routing table) failed: retrying (see the status) |
 | `unknown_rule_preset` | InvalidArgument | no such rule preset: space, everything or all-but-domestic |
-| `dns_not_protected` | FailedPrecondition | connected, but DNS is not protected: … the tunnel stays up |
+| `dns_not_protected` (`dns_not_protected:<causes>`) | FailedPrecondition | connected, but DNS is not protected: … the tunnel stays up (<causes>); the causes, `health.dns_causes` joined by `; `, ride in the code as a detail when there are any (owner, 2026-11-29), and a client prints them after the message in parentheses; the refusal's code stays `dns_not_protected` |
 | `start_failed:<step>` | (the interceptor's) | starting the data plane failed at step "<step>"; the service's log has the details |
 
 ### `Status`
@@ -819,11 +895,13 @@ Refusals travel as go-kernel domain error codes over gRPC status codes. The clie
 - `space_id`, `map_version`, `removed`;
 - `connection`: `disconnected`, `connecting`, `connected` or `serving`;
 - `retrying`;
-- `health`: a level (`ok`, `degraded`, `down`) and its problems;
+- `health`: a level (`ok`, `degraded`, `down`), its problems, and `dns_causes`, why `dns_not_protected` (empty without it; owner, 2026-11-29);
 - `data_plane`: MTU, IPv6 and why it is off, last Apply error, peers, neighbors and their links, egresses, skipped entries, listeners, and counters by name;
 - `workers`, `public_listeners`, `uplink`: on a server;
-- `rule_preset`, `rules_enforced`, `rule_preset_unavailable`, `connect_on_boot`: a device's toggles (TP-048 adds the kill switch and allow-LAN here);
+- `rule_preset`, `rules_enforced`, `rule_preset_unavailable`, `connect_on_boot`: a device's toggles (TP-048 adds the kill switch and allow-LAN here); `rules_enforced` is set only while the data plane's router enforces `rule_preset` (unset while disconnected, and while the router still enforces the preset it had; a router that enforces it while the rest of its layout is retried leaves it set, with the problem `rule_preset_incomplete`);
 - `maps_refused`, `last_run_crashed`, `last_run_unreadable`;
+- `agent_version`: the running agent's `thinkpol version` (TP-298), empty from an older agent;
+- `route_scope`: a device's node setting `routes`, `all` or `overlay` (TP-296: the route table takes the other nodes' overlay addresses alone, the rules and the rule preset route nothing, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard); `unspecified` on a server;
 - no `schema_version` on the wire: the CLI's JSON adds its own (the localapi package doc's "JSON").
 
 `data_plane` also has `interface`, the TUN's name.

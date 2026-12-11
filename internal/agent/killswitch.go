@@ -44,7 +44,9 @@ type KillSwitchStatus struct {
 type KillSwitchError string
 
 const (
-	// KillSwitchApplyFailed: putting it in place failed; retried.
+	// KillSwitchApplyFailed: putting it in place failed, or it is in
+	// place but not whole (firewall.ErrKillSwitchInPlace: on macOS pf
+	// skips an interface, which the log names); retried.
 	KillSwitchApplyFailed KillSwitchError = "apply_failed"
 	// KillSwitchRemoveFailed: removing it failed; retried.
 	KillSwitchRemoveFailed KillSwitchError = "remove_failed"
@@ -54,6 +56,11 @@ const (
 	// hasn't started, or waits as a server's section in device mode,
 	// leaving the host as it is).
 	KillSwitchNotApplied KillSwitchError = "not_applied"
+	// KillSwitchOverlayRoutes: it is on (the device file's toggle), but
+	// the node routes the overlay alone (Config.RouteScope "overlay"),
+	// where it is never applied: it would refuse everything outside the
+	// overlay.
+	KillSwitchOverlayRoutes KillSwitchError = "overlay_routes"
 )
 
 // killSwitchReapply is how often the kill switch in place is applied
@@ -66,6 +73,19 @@ const (
 // that isn't repaired here (the agent doesn't reload /etc/pf.conf), and
 // the kill switch stays not enforced until the hook is back.
 const killSwitchReapply = 10 * time.Second
+
+// directTimeout is the direct destinations' timeout for a re-apply period
+// of every: as many periods as firewall.DirectTimeout is of
+// killSwitchReapply (three), so firewall.DirectTimeout itself by default.
+func directTimeout(every time.Duration) time.Duration {
+	return every * (firewall.DirectTimeout / killSwitchReapply)
+}
+
+// directTimeoutSetter is a kill switch whose direct destinations' timeout
+// can be set (firewall.KillSwitch).
+type directTimeoutSetter interface {
+	SetDirectTimeout(time.Duration)
+}
 
 // killSwitchStopTimeout bounds the last apply as the node returns, its
 // own context done: a hung pfctl mustn't hold the stop.
@@ -94,6 +114,10 @@ var crashPresets = []rules.Preset{rules.PresetEverything, rules.PresetAllButDome
 type killSwitchSettings struct {
 	on, allowLAN, failClosed bool
 	preset                   rules.Preset
+	// routeScope is the node's (Config.RouteScope): with
+	// RouteScopeOverlay the kill switch is never meant, the crash
+	// posture included.
+	routeScope routetable.RouteScope
 	// marked: the links' sockets pass the kill switch by their mark
 	// (Linux), before its DNS refusals; else (macOS) DNS to an entry
 	// that serves its transport on a DNS port must be let through.
@@ -114,11 +138,20 @@ type killSwitchView struct {
 	tun       string
 	// entries are the endpoints of the device's links in its section.
 	entries []netip.AddrPort
+	// due: put it as meant now, past the re-apply gate (killSwitchKeeper
+	// keep): the node stops, or a toggle asks.
+	due bool
 }
 
 // active is whether the rules are meant to be in place.
 func (s killSwitchSettings) active(meantUp bool) bool {
-	return s.on || s.failClosed && meantUp && slices.Contains(crashPresets, s.preset)
+	return s.routeScope != routetable.RouteScopeOverlay && (s.on || s.failClosed && meantUp && slices.Contains(crashPresets, s.preset))
+}
+
+// refused is whether the toggle is on where the route scope refuses a
+// kill switch (KillSwitchOverlayRoutes).
+func (s killSwitchSettings) refused() bool {
+	return s.on && s.routeScope == routetable.RouteScopeOverlay
 }
 
 // rules are the kill switch's rules for v: the down shape (the entries)
@@ -181,6 +214,9 @@ func entries(section netmap.Section) []netip.AddrPort {
 type killSwitchKeeper struct {
 	newKS func() KillSwitch
 	log   *slog.Logger
+	// every is the re-apply period (DeviceHost.reapplyEvery); zero is
+	// killSwitchReapply. A kill switch it makes gets directTimeout(every).
+	every time.Duration
 	// ks is the kill switch it holds; nil before the first call, after a
 	// Close, and on a host without one.
 	ks KillSwitch
@@ -188,6 +224,11 @@ type killSwitchKeeper struct {
 	// re-applied at the next call); removed says Close succeeded since.
 	applied *firewall.KillSwitchRules
 	removed bool
+	// held is what the last Apply put in place, without error or with
+	// firewall.ErrKillSwitchSkipped (a pf skip, which lasts as long as
+	// someone else's setting does): applied again only at reapplyAt.
+	// Nil: nothing, or applied again at the next call.
+	held *firewall.KillSwitchRules
 	// inPlace: rules are in place, as far as it knows: an Apply put them
 	// there, with an error or not (firewall.ErrKillSwitchInPlace), and no
 	// Close succeeded since. Any other failure leaves what was there.
@@ -201,9 +242,13 @@ type killSwitchKeeper struct {
 }
 
 // keep puts r in place (want), or removes what any run left (!want).
-// Applying what is in place again is due at the next killSwitchReapply
-// tick, or after a failure.
-func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillSwitchRules) {
+// Applying what is in place again waits for the first call at least
+// half a period (every) after the last Apply, after a success or a pf
+// skip (firewall.ErrKillSwitchSkipped); after any other failure it is
+// the next call's. due skips the wait: the stop's call and a toggle's
+// apply for real. A removal that succeeded isn't repeated, due or not;
+// one that failed is retried at every call.
+func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillSwitchRules, due bool) {
 	if k.newKS == nil {
 		return
 	}
@@ -212,6 +257,8 @@ func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillS
 		now = k.now()
 	}
 	if !want {
+		// Due or not: a stop or toggle while off mustn't run a fresh
+		// Close (macOS: pfctl under context.Background) every time.
 		if k.removed && k.failed == nil {
 			return
 		}
@@ -219,7 +266,7 @@ func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillS
 		if ks == nil {
 			ks = k.newKS()
 		}
-		k.ks, k.applied = nil, nil
+		k.ks, k.applied, k.held = nil, nil, nil
 		if ks == nil {
 			k.removed, k.failed, k.inPlace = true, nil, false
 			return
@@ -233,8 +280,12 @@ func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillS
 		k.log.Info("kill switch removed")
 		return
 	}
-	if k.applied != nil && k.applied.Equal(r) && k.failed == nil && now.Before(k.reapplyAt) {
+	if k.held != nil && k.held.Equal(r) && now.Before(k.reapplyAt) && !due {
 		return
+	}
+	every := k.every
+	if every == 0 {
+		every = killSwitchReapply
 	}
 	if k.ks == nil {
 		if k.ks = k.newKS(); k.ks == nil {
@@ -242,19 +293,28 @@ func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillS
 			return
 		}
 	}
+	// Every time: a kill switch kept after a failed removal was made
+	// there, without it (the same timeout again changes nothing).
+	if d, ok := k.ks.(directTimeoutSetter); ok {
+		d.SetDirectTimeout(directTimeout(every))
+	}
 	first := k.applied == nil || !k.applied.Equal(r)
+	// Half a period: the ticker's next tick comes a period after the one
+	// handled here, which is earlier than a period after now; due at a
+	// whole period, every other tick would be skipped (20 s, not 10 s).
+	k.reapplyAt = now.Add(every / 2)
 	if err := k.ks.Apply(ctx, r); err != nil {
-		k.applied = nil
+		k.applied, k.held = nil, nil
 		if errors.Is(err, firewall.ErrKillSwitchInPlace) {
 			k.inPlace, k.removed = true, false
+		}
+		if errors.Is(err, firewall.ErrKillSwitchSkipped) {
+			k.held = &r
 		}
 		k.fail(err)
 		return
 	}
-	// Half a period: the ticker's next tick comes a period after the one
-	// handled here, which is earlier than a period after now; due at a
-	// whole period, every other tick would be skipped (20 s, not 10 s).
-	k.applied, k.removed, k.inPlace, k.failed, k.reapplyAt = &r, false, true, nil, now.Add(killSwitchReapply/2)
+	k.applied, k.held, k.removed, k.inPlace, k.failed = &r, &r, false, true, nil
 	if first {
 		k.log.Info("kill switch in place", "tunnel", onOff(r.TUN != ""), "allowed_ranges", len(r.Allow.Ranges()))
 	}
@@ -274,6 +334,8 @@ func (k *killSwitchKeeper) fail(err error) {
 func (k *killSwitchKeeper) status(s killSwitchSettings, active bool) KillSwitchStatus {
 	st := KillSwitchStatus{On: s.on, AllowLAN: s.allowLAN, Active: active, Enforced: k.failed == nil}
 	switch {
+	case k.failed == nil && s.refused():
+		st.Enforced, st.Error = false, KillSwitchOverlayRoutes
 	case k.failed == nil:
 	case errors.Is(k.failed, firewall.ErrKillSwitchUnsupported):
 		st.Error = KillSwitchUnsupported
@@ -288,6 +350,9 @@ func (k *killSwitchKeeper) status(s killSwitchSettings, active bool) KillSwitchS
 // notApplied is the status of a kill switch the node hasn't put as meant
 // (KillSwitchNotApplied).
 func (s killSwitchSettings) notApplied() KillSwitchStatus {
+	if s.refused() {
+		return KillSwitchStatus{On: s.on, AllowLAN: s.allowLAN, Error: KillSwitchOverlayRoutes}
+	}
 	return KillSwitchStatus{On: s.on, AllowLAN: s.allowLAN, Error: KillSwitchNotApplied}
 }
 
@@ -296,7 +361,8 @@ func (s killSwitchSettings) notApplied() KillSwitchStatus {
 func (n *Node) killSwitchSettings() killSwitchSettings {
 	n.settingsMu.Lock()
 	defer n.settingsMu.Unlock()
-	s := killSwitchSettings{on: n.cfg.KillSwitch, allowLAN: n.cfg.AllowLAN, failClosed: n.cfg.FailClosedAfterCrash, preset: n.device.Rules.Preset, marked: linksMarked}
+	s := killSwitchSettings{on: n.cfg.KillSwitch, allowLAN: n.cfg.AllowLAN, failClosed: n.cfg.FailClosedAfterCrash, preset: n.device.Rules.Preset, marked: linksMarked,
+		routeScope: n.cfg.RouteScope}
 	if v := n.device.KillSwitch; v != nil {
 		s.on = *v
 	}
@@ -312,7 +378,7 @@ func (n *Node) killSwitchSettings() killSwitchSettings {
 func (n *Node) enforceKillSwitch(ctx context.Context, v killSwitchView) {
 	s := n.killSwitchSettings()
 	active := s.active(v.meantUp)
-	n.ks.keep(ctx, active, s.rules(v))
+	n.ks.keep(ctx, active, s.rules(v), v.due)
 	st := n.ks.status(s, active)
 	n.report.set(func(p *report) { p.killSwitch = st })
 }
@@ -333,13 +399,23 @@ func (e *KillSwitchNotEnforcedError) Error() string {
 
 func (e *KillSwitchNotEnforcedError) Is(target error) bool { return target == ErrKillSwitchNotEnforced }
 
+// ErrKillSwitchOverlayRoutes is turning the kill switch on while the
+// node routes the overlay alone (Config.RouteScope "overlay"): refused, and
+// nothing stored. It would refuse everything outside the overlay, which
+// such a device leaves to the OS (another VPN).
+var ErrKillSwitchOverlayRoutes = errors.New("agent: the kill switch can't be on while the node routes the overlay alone")
+
 // SetKillSwitch sets a device's kill switch toggle, stored in DeviceFile
 // (only the service writes it), and returns once the node acted on it
 // (Status shows what it did): nil only when the kill switch is then as
 // meant, a *KillSwitchNotEnforcedError when it isn't. ErrServerMode on a
-// server; ErrNotRunning on a node that stopped, which takes the stored
-// toggle at its next start.
+// server; ErrKillSwitchOverlayRoutes to turn it on with overlay-only
+// routes (turning it off is taken); ErrNotRunning on a node that stopped,
+// which takes the stored toggle at its next start.
 func (n *Node) SetKillSwitch(ctx context.Context, on bool) error {
+	if on && n.cfg.RouteScope == routetable.RouteScopeOverlay {
+		return ErrKillSwitchOverlayRoutes
+	}
 	return n.setToggle(ctx, func(s *DeviceSettings) { s.KillSwitch = &on }, "kill switch set", "kill_switch", on)
 }
 

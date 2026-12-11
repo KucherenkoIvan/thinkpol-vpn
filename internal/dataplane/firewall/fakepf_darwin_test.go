@@ -51,9 +51,15 @@ type fakePF struct {
 	// loadHook, if set, changes what a load puts in place.
 	loadHook func(*fakeAnchor)
 	// skip: the names `set skip on` gave, listed by -s Interfaces whether
-	// an interface has the name or not (pfctl's source; unverified on a
-	// Mac, TP-096).
+	// an interface has the name or not, as pfctl's source does (a device
+	// run on macOS 26 listed a skip on lo0 as "lo0 (skip)"; a name no
+	// interface has is unmeasured).
 	skip []string
+	// noInterfaces: -s Interfaces -v lists nothing at all.
+	noInterfaces bool
+	// interfaces, if set, is what -s Interfaces -v prints, verbatim, in
+	// place of the listing skip makes.
+	interfaces []byte
 	// hits are packets each rule of the guard's anchor matched, by index,
 	// as `-s rules -v` counts them.
 	hits map[int]uint64
@@ -299,6 +305,13 @@ func (f *fakePF) run(ctx context.Context, stdin []byte, args ...string) (pfOutpu
 			fmt.Fprintf(&b, "%s\n  [ Evaluations: %-8d  Packets: %-8d  Bytes: %-10d  States: %-6d]\n  [ Inserted: uid 0 pid %d ]\n", l, n+40, n, n*84, 0, 4000)
 		}
 	case slices.Equal(args, []string{"-s", "Interfaces", "-v"}) && anchor == "":
+		if f.noInterfaces {
+			break
+		}
+		if f.interfaces != nil {
+			b.Write(f.interfaces)
+			break
+		}
 		for _, name := range slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(fakeInterfaces), f.skip...)))) {
 			if slices.Contains(f.skip, name) {
 				name += " (skip)"

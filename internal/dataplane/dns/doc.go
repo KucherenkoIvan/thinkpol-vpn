@@ -158,6 +158,15 @@
 // lock: one agent per host), puts back what a node that crashed or a
 // machine that went down while connected left behind.
 //
+// A [SystemConfig.Supplemental] configuration (a device whose routes
+// are "overlay", beside another VPN) sends the names under Search alone
+// to the node: macOS gets the node's own service with those match
+// domains, never the default resolver and no other service overridden;
+// Linux gets them as routing-only domains on the TUN in systemd-resolved,
+// not its default route, and resolv.conf is left alone (nothing is set
+// without resolved). Every other name stays with the OS's own resolvers,
+// so other resolvers are no problem then.
+//
 // While the node runs, the OS searches only the space's zone
 // ([SystemConfig.Search]): a name that fails is never retried under the
 // OS's own search domains, which the rules may send elsewhere, at the
@@ -208,14 +217,29 @@
 // or a reboot, with nothing kept anywhere else. The rewrite is atomic (a
 // new file, synced, renamed over it); only a file that can't be renamed
 // over (a bind mount, as /etc/resolv.conf often is in containers: EBUSY,
-// EXDEV) is rewritten in place. Restore puts the original back, as a
-// file or the symlink it was; a resolv.conf another program wrote since
-// is left alone.
+// EXDEV) is rewritten in place, and is empty between the open's
+// truncation and the write (RESIDUAL-RISKS.md RR63). A rewrite writes
+// only over the file it read: once its new file is synced, right before
+// the rename, it reads the path again, and if another program wrote it
+// since the read (an in-place writer's next line, while the new file
+// was synced) it writes nothing, and the watch settles that write
+// (below). A take-back past the settle's cap writes over whatever is
+// there: the cap takes a write that hasn't settled anyway, and a writer
+// that writes again within every take-back (faster than the sync, as on
+// a loaded disk) would never be taken back. Restore puts the original
+// back, as a file or the symlink it was, over the managed file only: a
+// resolv.conf another program wrote before Restore read it is left
+// alone. It doesn't read the path again before its rename: another
+// program's write between its read and its rename (while its new file
+// is synced) is renamed over, and the original it put back, the
+// previous network's resolvers, stays after the node stops until that
+// program writes again (RESIDUAL-RISKS.md RR5).
 //
-// The file is watched (inotify on its directory, and polled every 2 s as
-// a backstop) and taken back if another program rewrites it, at once or
-// once the write settles (below); what that program wrote becomes the
-// new original, and the resolvers it names the domestic upstream.
+// The file is watched (inotify on its directory, set up before the
+// take-over, and polled every 2 s as a backstop) and taken back if
+// another program rewrites it, at once or once the write settles
+// (below); what that program wrote becomes the new original, and the
+// resolvers it names the domestic upstream.
 // resolved's stubs (127.0.0.53, 127.0.0.54) are never used as a direct
 // upstream: a file naming only them falls back to resolved's uplink
 // file, and if that yields nothing the previous upstreams are kept (and the log says to set `-dns-upstream`). Behind
@@ -252,9 +276,16 @@
 // over a half-written one, and the writer's later lines would land in
 // the managed file, outside its original. Where it can't be told which
 // way a file was written (no file at all; the poll, which has no event;
-// a bind mount, where every write is in place, the node's own too), the
-// write settles. Problem reports [ErrUnprotected] by one rule, with no
-// model of how the other program writes, once the watch has seen the
+// a bind mount, where every write is in place, the node's own too; a
+// change made after the take-over's write and before the file is read
+// once the watch has started, whose event can't be told from the
+// take-over's own: inotify merges another program's rename into the
+// path with the take-over's when they are queued back to back, so the
+// file is read once the watch has started, and anything but the node's
+// own write is a change, a rename in the moment between the start and
+// that read included), the write settles.
+// Problem reports [ErrUnprotected] by one rule, with no model of how
+// the other program writes, once the watch has seen the
 // write: at once on a change event, within the 2 s poll otherwise (a
 // change no event reports; we suspect that is every write in place on a
 // bind mount, whose events go to the source file's own directory, not
@@ -274,7 +305,15 @@
 // symlink: Restore puts the link back, and the appended lines go with
 // the managed file. That is the backstop behind the settle, not a
 // replacement for it: on its own it would read the truncated file first,
-// telling and recording an empty original before the real one. After a
+// telling and recording an empty original before the real one. A line
+// written while the node rewrites the file is lost only when the
+// rewrite can't see it: written in place through a file opened before
+// the rewrite read the path again and written after the rename, it
+// lands in the file the rename replaced (no read of the path sees a file
+// open for writing that has no new byte yet), and so does a write
+// between that read and the rename, or any write during a take-back
+// past the cap, which doesn't read the path again (RESIDUAL-RISKS.md
+// RR5). After a
 // rewrite of the node's own in place (a bind mount) fails partway (no
 // space, a quota, an I/O error), the file may end anywhere in the node's
 // new content: empty, inside the header line, inside the original's
@@ -297,6 +336,15 @@
 // progress from a finished one; the lines a writer appends after it are
 // caught by the backstop, but a writer that writes through one open
 // file loses what it writes after the take-over (RESIDUAL-RISKS.md RR5).
+// Another program's write between the take-over's read and its write
+// (a file renamed in, or a write in place) is not overwritten: the
+// take-over writes nothing and tells nothing of what it read, and the
+// settle of that write begins as the take-over returns, so Problem
+// reports [ErrUnprotected] and [Deferred] says it waits from the start;
+// the watch settles that write and takes it back, and its servers are told against
+// the take-over's read (or, when the node started untold, as its first
+// good read). Update over a file changed since its read leaves its
+// configuration to the watch the same way ([Deferred] says so).
 //
 // An empty /etc/resolv.conf can be a valid configuration (the resolver
 // then asks the local host), so one that stays empty through the settle
@@ -411,6 +459,30 @@
 // timer) makes the device's health say `dns_not_protected`, and
 // `thinkpol connect` returns an error saying so while the tunnel stays
 // up.
+//
+// A problem names its causes, and [Causes] reads them: short texts for a
+// person, each one thing to fix, which the status shows beside
+// `dns_not_protected` and `connect` after its error. Every cause that
+// applies is named, not the first. On macOS: `DNS set by hand on
+// "Wi-Fi"` (a service by its name in the network settings, else "a
+// network service"), `another resolver takes names under corp.example
+// ("Corp VPN")` or `... every name (...)` per source, /etc/resolver
+// files as one, `the DNS override on "Wi-Fi" didn't hold`; on Linux:
+// `systemd-resolved link eth1 has domain ~example.net` per link (global
+// apart), `rewriting /etc/resolv.conf failed`, another program's
+// resolv.conf; anywhere, `pointing the system's DNS at the node failed`.
+// A cause holds no DNS server's address, only a service name (quoted,
+// as Go quotes strings) or a link name, sanitized where they leave the
+// service, and match domains (the first three, each cut to 64 bytes, then
+// how many more; a reverse zone names a range, not a server); the detail
+// for the log may say more
+// (on Linux, every domain). A check that fails part way names that
+// failure, not what an earlier check found, and a service whose name
+// can't be read for a check keeps the name read before. An unprotected
+// part that names none adds [CauseUnnamed], beside the named ones. An
+// Update that fails is reported beside what the configuration still says
+// of itself ([PointingFailedBeside]), so [ErrUpstreamsStale]
+// (`dns_upstreams_stale`) may stand beside a failed Update's causes.
 //
 // # Nothing is logged about a query
 //

@@ -11,8 +11,9 @@
 // keeps a link to every adjacent node its [Table] says to dial and takes
 // the links adjacent nodes open to it ([Node.Serve]). Each WireGuard
 // message travels in a packet frame with a header of [HeaderSize] bytes:
-// destination node id, source node id and a hop limit (see frame.go for
-// the layout). The header sits inside the transport's seal, so none of it
+// destination node id, source node id, a hop limit, and the link's seq
+// and ack (see frame.go for the layout; a relay writes its own seq and
+// ack). The header sits inside the transport's seal, so none of it
 // shows on the wire. A node receiving a packet:
 //
 //   - addressed to itself, hands it to the [Bind] that has the source as a
@@ -37,6 +38,97 @@
 // off, and none forwards a packet that would arrive with none left. So a
 // routing loop the maps contain ends after at most HopLimit-1 relays.
 //
+// # Send queue
+//
+// One writer per link writes its frames in three lanes: probes, replies
+// and close notices first (liveness's own, up to maxProbes+1); then the
+// WireGuard control lane: handshake messages (initiation, response,
+// cookie reply) and keepalives (data messages of keepaliveSize bytes,
+// which no IP packet is), told by their type and length, the node's own
+// and relayed alike, up to wgControlLane, but a packet after every
+// wgControlBurst of them while packets wait, since anything can be shaped
+// like one; then packets, up to [Options.QueueLen]. A full lane drops what
+// comes next: [Counters] QueueFull (probes and packets; the local API's
+// path.queue_full, with a Bind's full receive queue) and
+// WGControlQueueFull (path.wg_control_queue_full); each link's own are on
+// its [LinkStatus].
+//
+// The packet lane runs CoDel (RFC 8289) at dequeue: once packets have
+// waited more than 5 ms for 100 ms, it drops the packet at the head, and
+// the next ones sooner (100 ms / √count) until a packet waited less, or
+// is the last one waiting; QueueExpired (path.queue_expired) counts them.
+// The wait runs from send to the writer taking the packet, so a transport
+// that holds the writer (Jitter, BatchWindow) counts as queue. A queue
+// that only tail-drops holds QueueLen packets before its first drop: 1.4 s
+// at 2 Mbit/s, which inner TCP sees as delay and then as a burst of
+// losses.
+//
+// What the lanes can't reach is the outer TCP's own send buffer below the
+// writer (a reality link's unsent bytes): under a saturating upload at
+// 2–20 Mbit/s the lab measured 0.1–1.2 MB unsent with the kernel's own
+// bound, 0.4–0.8 s at the rate, whatever the link queue. So reality
+// bounds it (TCP_NOTSENT_LOWAT, the node's notsent_lowat: the reality
+// package doc), and the packets that would have waited there wait in
+// these lanes instead: with it, at 2 Mbit/s and a 100 ms round trip,
+// handshakes complete about 0.3 s after falling due rather than 7 s, and
+// the median round trip under load is 243–267 ms rather than 729–764 (3
+// runs each, TP-305); CoDel drops about half as many packets as before
+// and the WireGuard control lane never fills. At 100 Mbit/s and 100 ms
+// the default bound and the control arm (the same build with the bound
+// off, the kernel's own) measured within noise: medians of 77.8 against
+// 78.4 Mbit/s with the order balanced (16 runs each) and 78.3 against
+// 76.6 (6 each); pooled with two labs that ran the bound first every
+// time, 76.4 against 78.6 (25 each, −2.8 %, single runs 61–82). Off
+// (notsent_lowat 0), at 2 Mbit/s the lanes still halve the median round
+// trip under load (0.73–0.79 s against 1.58–1.68 s with the legacy queue)
+// and cut the inner TCP's retransmits to a third, but handshakes wait
+// behind the outer buffer; at 5 Mbit/s goodput was about 8% lower (one
+// run per cell).
+//
+// The bound's default size is the link's own (reality.NotSentFor), from
+// what this layer measures of it (pace.go) and hands its transport as a
+// transport.PathView on the node's watcher tick, every half second:
+//   - the rate: the highest rate the writer wrote at in the window (two
+//     half windows of 5 s), from the link's bytes out, sampled with the
+//     clock on each tick at least 250 ms after the last, except over an
+//     interval in which the transport changed its bound (the socket took
+//     a raise up at once, which isn't the rate the link carries);
+//   - the round trip: the shortest in the window, from probes (the far end
+//     replies at once) and from one frame at a time that expects an answer
+//     (liveness's rule: no replies, no keepalives), timed from its write
+//     to the first ack that covers it, if that came within the answer
+//     window's top (Options.Response.Max). A later ack is the far end
+//     having had nothing to write: on an idle link the reply to a probe
+//     waits for the far end's next probe, 8–24 s.
+//
+// A long silence turns the window's halves rather than emptying them, so
+// one late sample never discards a better one before it. The minimum, not
+// liveness's smoothed round trip: under load that includes the queues, the
+// bound's own among them, and a bound sized from it would grow the delay
+// it is sized from. With the minimum the bound's own part can't run away:
+// a sample includes at most the bound's bytes at the rate (bound ÷ rate),
+// and under a two-way load the far end's bound too, which its acks wait
+// behind. With the bound a quarter of rate × minimum, the minimum settles
+// at no more than 4/3 of the path's own round trip under a one-way load
+// and twice it under a two-way one, so the bound's fixed point is a third,
+// or a half, of rate × the path's round trip. The transport's step keeps a
+// bound within a step of that: climbing from the floor it stops a step
+// past a quarter (TestPaceAfterIdleUnderAOneWayUpload,
+// TestPaceClimbsBackFromBelowCapacity); after the path's round trip falls
+// it may stay up to 0.6 (one-way) or 1.5 (two-way) of rate × round trip,
+// and no higher (TestPaceAfterAQueueDrainsUnderATwoWayLoad). The drain
+// assumption: the minimum is the path's own round trip only if some sample
+// in the last 5–10 s came while the bottleneck's queue was short. A
+// standing queue that never drains is part of the path's round trip as far
+// as this layer can see, and the bound follows it, up to 0.6 (one-way) or
+// 1.5 (two-way) of the rate times the path with its queue, never by its
+// own bytes (TestPaceUnderAGrowingQueue); a frame waiting past the answer
+// window doesn't count, so past it only probes measure the path.
+//
+// [Options.LegacyQueue] is the lab's baseline only: one tail-drop queue
+// for every packet frame, no WireGuard control lane, no CoDel, as before
+// this queue; production never sets it.
+//
 // Each relay's map section holds a forwarding table ([Table.Routes]): per
 // destination, the adjacent next hops, several for a hop group in the
 // middle of a chain, and a next hop may be the destination itself. A
@@ -51,25 +143,156 @@
 // # Liveness
 //
 // Links don't report liveness: a datagram link whose far end died just goes
-// quiet. Both ends of a link probe it when their last proof is older than
-// [Options.ProbeInterval] (2 s by default), ahead of queued packets and
-// through transport.WriteControl; a link is up while a reply to one of its
-// own probes came back within [Options.DeadAfter] (three probe intervals,
-// 6 s, by default), proof that both directions work. A link without proof
-// for DeadAfter is closed, and a dialed link is redialed through its
-// endpoints in priority order with a backoff ([Options.RedialMin],
-// [Options.RedialMax]). [Node.Neighbors] lists a dialed node that never
-// gave a link as down once a dial attempt has failed (as with no route) or
-// DeadAfter has passed since the dial started, whichever comes first, so a
-// dial that never succeeds reads like a link that died; a first dial still
-// waiting for an answer isn't listed before that. The deadline counts from
-// the latest dial start: a map change of the node's endpoints restarts the
-// dial, and the clock. Probe tokens are random, and a reply counts only if
-// it answers a probe still awaited. Its round trip is an upper bound: a
-// transport that shapes may hold each probe and each reply up to
-// transport.MaxControlHold, which DeadAfter must leave room for. Latency
+// quiet. docs/design/path-liveness.md sets out the rules and their bounds;
+// liveness.go is them. Every frame carries a per-link seq and the newest
+// seq read from the far end (its ack), serial numbers inside the seal
+// (frame.go). An answer is a frame whose ack is newer than any before or
+// covers the latest frame written: proof that the far end reads this end.
+// Received traffic alone proves only that the far end reaches this one.
+// A seq more than a reorder window (1024) behind the newest read, or a V1
+// probe flagging acks on a link that reads seqs already, is a new link at
+// the far end (a udp redial or restart lands on this end's open link) and
+// is acked from then on.
+//
+// Busy: a frame that expects an answer (any but replies, close notices
+// and WireGuard keepalives, told by length) written S after both the
+// latest answer and the previous such frame opens a burst, due an answer
+// within S + R; one written S after the latest answer within a burst is
+// due one within R. S is drawn per answer from [Options.Burst], its top
+// shrunk by D, both ends' shaping delay; R is the probes' smoothed round
+// trip plus four deviations, clamped to [Options.Response]. Under two-way
+// traffic acks keep coming and no probe goes. A link past its deadline is
+// suspect: it probes at once, ahead of queued packets and through
+// transport.WriteControl, and if no answer came by T/2 again, to its
+// siblings too (its neighbor's other links, and the next up candidate of
+// every peer and route on its neighbor), which turn suspect themselves.
+// With no answer within T = 2·[Options.ControlHold] + D + R it closes,
+// sending a close notice the far end obeys, and a dialed link is redialed
+// through its endpoints in priority order with a backoff
+// ([Options.RedialMin], [Options.RedialMax]). A dialed link up on a
+// fallback endpoint dials the earlier endpoints of other transports in the
+// background (prefer.go), a round after each wait in
+// [Options.PreferRetry], spread ±25 %; endpoints of its own transport
+// aren't dialed beside it, since they may share the far end's listener
+// and the link's credential, and a listener keeps at most two links per
+// credential (a stream listener; a datagram one, one), the second slot
+// left to loss-driven redial (Loss). The first whose link stays up for
+// [Options.PreferProof] takes the traffic, make before break: both ends send on it while the
+// fallback is still open (a follower that dialed it sends there until the
+// leader's packets follow, and the leader follows a link it accepted once
+// the follower's packets come on it, if that link is newer or its own is
+// suspect), and the fallback stays open, idle but probed, while the move
+// is young (10·PreferProof, at most 30 s), then closes with a close
+// notice: for that window the node holds two links to the neighbor. If
+// the new link dies young, the fallback takes the traffic back, and the
+// move is a strike: the next return waits PreferRetry.Max, doubled for
+// each further strike in a row (up to 16·PreferRetry.Max), so a censor
+// that passes probes and kills bulk traffic can't make a link swing
+// between the two (RESIDUAL-RISKS.md RR71 says what the attempts show);
+// one that dies young with the fallback gone is replaced through the
+// fallback's endpoint. If the fallback dies while a link is on probation,
+// that link takes over at once; while a background dial still waits for
+// an answer, that dial is given up, so the link is redialed no later than
+// without one. The neighbor counts as up from the fallback's first answer
+// on.
+// So a link dying under traffic is found within S + R + T of its last
+// answer, 2.0–4.5 s unshaped. Packets moving to another of a neighbor's
+// links, or a peer's to another first hop, make a link silent for R
+// suspect at once.
+//
+// Idle: a link without an answer for I, drawn per wait from its
+// transport's range ([Options.Idle]: 8–24 s on reality, 5–14 s on udp),
+// turns suspect: one exchange per drawn wait, a dead idle link found
+// within I + T. A link is up from its first answer until it closes.
+// [Counters] counts liveness's own frames, probes, replies and close
+// notices, written and read (ControlSent, ControlReceived), so that busy
+// links sending none shows from outside (the lab checks it).
+//
+// Each link draws S, I and its first seq from a generator of its own
+// (math/rand/v2's ChaCha8), seeded once from crypto/rand when the link is
+// made; [Options.Rand] replaces them all, for tests.
+//
+// D is this end's shaping delay (transport.Shaping.MaxDelay), from the
+// dial config or, on an accepted link, the link itself, doubled: the far
+// end's isn't known here and is taken to be the same. Today's transports
+// refuse delay shaping, so D is 0 on them.
+//
+// Older nodes read neither acks nor frames with seq and ack (V1 nodes,
+// V1 frames): a link writes V1 frames, every probe flagging that this end
+// reads acks, and keeps the V1 rule (a probe every 2 s while unanswered
+// that long, closed 6 s after its last answer) until the far end sends a
+// probe with that flag or a frame with seq and ack. Replies don't count:
+// V1 nodes copy flags back. A relay writes its own seq and ack; a V1
+// node's packet with no room for them goes on as V1, neither counting nor
+// answering.
+//
+// A link never answered closes after [Options.DialTimeout] (6 s by
+// default). [Node.Neighbors] lists a dialed node that never gave a link as
+// down once a dial attempt has failed (as with no route) or DialTimeout has
+// passed since the dial started, whichever comes first, so a dial that
+// never succeeds reads like a link that died; a first dial still waiting
+// for an answer isn't listed before that. The deadline counts from the
+// latest dial start: a map change of the node's endpoints restarts the
+// dial, and the clock. A probe's token counts the link's probes (a V1
+// probe's first four bytes are the link's first seq less one instead),
+// and a reply counts by its token only if it answers a probe still
+// awaited. Its round trip is an
+// upper bound: a transport that shapes may hold each probe and each reply
+// up to transport.MaxControlHold, which T leaves room for. Latency
 // comparisons belong on traffic nobody holds, such as WireGuard's
 // handshake round trip.
+//
+// # Loss
+//
+// Liveness closes a link that went silent; a link that works but keeps
+// losing packets under it is replaced, never closed (redial.go,
+// docs/design/path-liveness.md "Loss"). A dialed link whose transport
+// reads its outer connection's resend counters ([transport.ResendReader]:
+// reality, on Linux and macOS) is read every 2 s while it sends data
+// (its probes and replies don't count), and its bytes sent are cut into
+// windows of 512 KiB, each judged by its resent share; a window that
+// takes over a minute starts over. Two windows in a row resending the
+// threshold or more ([LossRedial], default 4 %) make the dial loop try a
+// fresh connection to the same endpoint: it must come up and stay up for
+// [Options.PreferProof], then the traffic is handed over to it as on a
+// return to a preferred endpoint (handOver, one machine for both, here
+// with a judge): both ends send on it, the old link open and idle beside
+// it. Its first window, slow start, is skipped; if the mean of its next
+// two is under the threshold and at most half the baseline (the mean of
+// the two windows that started the try), it carries on and the old link
+// is retired; otherwise the old link takes the traffic back and the
+// candidate is retired. Either way the loser stays open, reading, until
+// the far end's packets come on the winner and twice its round trip has
+// passed (or keepFallback), and what is queued on it has gone out, so
+// nothing either end sent on it is lost; a candidate judged better that
+// closes before then, or as keepFallback runs out, hands the traffic
+// back, the try no better. A
+// candidate not judged within 2 minutes (too little traffic) carries on.
+// The next try waits [LossRedial.MinWait] (default 2 minutes) after a
+// judged better candidate, doubled for each try in a row whose candidate
+// was no better (judged so, never up, closed, or unjudged), and an hour
+// once three in a row were, each wait spread ±25 %; at most
+// [LossRedial.MaxPerHour] (default 4) tries start in any hour. A try
+// whose old link closed first learned nothing and is in none of the
+// counters, but it dialed: it counts toward the hour's cap and waits as
+// the last try did. The waits never pass the hour's, however long
+// [LossRedial.MinWait]. The waits live as long as
+// the dial loop: a restart or a table change that redials starts them
+// over. [LossRedial.Off] measures and shows the share, and never tries. A
+// try stops a return's background dials (a candidate they had up closes
+// without a strike), which start over once it ends. [NeighborStatus]
+// counts a dial loop's tries and where the traffic went ([RedialCounts]),
+// [LinkStatus] has each link's latest judged share. Each try logs one
+// line once it ends: the old link's baseline, and the candidate's mean
+// when it was judged. The accepting end retires a neighbor's accepted
+// links of a transport but one, the one it sends on if that is open
+// (else the newest), once the newest of them has been up past a try's
+// length (shadowAfter): a stream listener keeps a credential's two newest
+// links for these tries, and what outlives one is a credential holder's
+// link beside the far end's own. Only the newest's age counts, so a try
+// on a link older than that bound is judged like any other. Datagram
+// links have no counters: what they lose is never resent, and only
+// liveness judges them.
 //
 // # Paths
 //
@@ -79,16 +302,17 @@
 // WireGuard's session is with the peer, not with the first hop, so
 // switching first hops (entries of a chain) keeps the exit and the
 // connections open through it. Traffic to an adjacent node stays on one of
-// its links while that link is up. Packets are never spread across first
-// hops packet by packet: they would arrive out of order, which TCP handles
-// badly.
+// its links: the lower node id keeps its link while it is up, the higher
+// sends where the lower's latest packet came from (else where its latest
+// answer came from). Packets are never spread across first hops packet by
+// packet: they would arrive out of order, which TCP handles badly.
 //
 // [Failover] follows the priority order with hysteresis: it stays on the
 // current hop while that is up, and a hop earlier in the order takes over
 // only once it has been up for [Failover.HoldDown] (20 s by default), so a
 // flapping primary doesn't pull traffic back and forth. Failover follows
 // links only: a node notices its own first or next hop failing, and
-// switches within about one dead interval of the last answered probe. A
+// switches once the link is closed (above). A
 // path that breaks further on goes unnoticed until end-to-end probes of
 // each path come with hop groups (TP-031).
 //

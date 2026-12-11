@@ -47,7 +47,11 @@
 //
 // When the guard goes in, how it is kept for routes whose re-apply fails,
 // and when it is removed (under the route table's owner lock, also by
-// [routetable.Clear] after a crash) is the [routetable.Enforcer]'s.
+// [routetable.Clear] after a crash) is the [routetable.Enforcer]'s. A
+// device that routes the other nodes' overlay addresses alone (the node's
+// `routes` "overlay", [routetable.RouteScopeOverlay]) has no guard: its
+// IPv6 is meant to go around the tunnel. The agent opens its route table
+// without one and removes a crashed run's at the start.
 //
 // The guard has a status of its own, apart from the routes': its failure
 // never fails the routes or a connect. An ordinary failure is retried
@@ -215,10 +219,17 @@
 //   - an interface pf skips (`set skip on`) but lo0 and the utun, which
 //     the anchor passes anyway: pf evaluates no rule for its packets, and
 //     `-s rules` doesn't show it; `pfctl -s Interfaces -v` lists it as
-//     "<name> (skip)". The guard counts every name listed so, on purpose:
-//     whether pf lists a name no interface has (`set skip on lo`, a
-//     group), or marks the interfaces it prefixes (lo0), is for TP-096 to
-//     check on a Mac;
+//     "<name> (skip)" (a device run on macOS 26, 2026-11-29, listed a
+//     skip on lo0 so, even with pf disabled). The stdout of
+//     `pfctl -s Interfaces -v` recorded on a Mac (macOS 26) on 2026-11-30
+//     after `set skip on lo0`, unedited, is
+//     testdata/pfctl/recorded-interfaces-v-lo0-skip.txt: the guard reads
+//     it as lo0 alone and allows it. The guard counts every name listed
+//     so, on purpose, as the kill switch does (below): a name no
+//     interface has included, which a Mac wasn't measured for. A skip on
+//     a group's name (`set skip on lo`) marked no interface on that Mac,
+//     so neither sees it; whether pf still skips the group's members is
+//     unmeasured (TP-293; RESIDUAL-RISKS.md RR12);
 //   - an anchor under com.apple whose name sorts before the guard's
 //     (`pfctl -a com.apple -s Anchors`): pf keeps anchors sorted by path,
 //     so it runs first, and a quick pass in it ends evaluation there. Its
@@ -478,19 +489,20 @@
 // missing anchor is an empty one, and with no pfctl at all everything is
 // unreadable.
 //
-// Guard and snapshot alike, pfctl's answers of absence are each one exact
-// line, alone on stderr but for its ALTQ chatter (its two exact lines, "No
-// ALTQ support in kernel" and "ALTQ related functions disabled"; a rule's
-// label saying ALTQ is a rule): a missing anchor's rules, `pfctl:
-// DIOCGETRULES: Invalid argument` ([AnchorMissing]); a missing anchor's
-// children (`-s Anchors`), `Anchor '<name>' not found.` with nothing
-// listed, whatever the exit status (pfctl's source, which exits 0; both
-// unrecorded); a missing table, `pfctl: Table does not exist.` (macOS
-// answers it for a missing anchor's table too) or `pfctl: Anchor or Ruleset
-// does not exist.`. Any other failure, an "Invalid argument" of another
-// ioctl included, is an error, never an empty anchor or table. The parsers
-// are tested on listings a Mac printed (testdata/pfctl/recorded-*,
-// sanitized), and on built ones for what no device has printed.
+// Apply, Close and InspectIPv6Guard alike, pfctl's answers of absence are
+// each one exact line, alone on stderr but for its ALTQ chatter (its two
+// exact lines, "No ALTQ support in kernel" and "ALTQ related functions
+// disabled"; a rule's label saying ALTQ is a rule): a missing anchor's
+// rules, `pfctl: DIOCGETRULES: Invalid argument` ([AnchorMissing]); a
+// missing anchor's children (`-s Anchors`), `Anchor '<name>' not found.`
+// with nothing listed, whatever the exit status (pfctl's source, which
+// exits 0; both unrecorded); a missing table, `pfctl: Table does not
+// exist.` (macOS answers it for a missing anchor's table too) or `pfctl:
+// Anchor or Ruleset does not exist.`. Any other failure, an "Invalid
+// argument" of another ioctl included, is an error, never an empty anchor
+// or table. The parsers are tested on listings a Mac printed
+// (testdata/pfctl/recorded-*, sanitized), and on built ones for what no
+// device has printed.
 //
 // # What the macOS guard doesn't do
 //
@@ -507,6 +519,14 @@
 //
 // On a device the guard loads and passes its own check; that it blocks
 // its leak paths is not yet proven on a device (TP-096).
+//
+// Its readings of pf ([ParsePfEnabled], [SkippedNames], [AnchorMissing])
+// and of its own record ([GuardReferenceHeld]: a record of another boot,
+// a symlink or a non-regular file holds nothing) are exported for the
+// device-test harness (lab/devicetest), which compares pf with its
+// baseline through them, so a restore takes as absence only the answers
+// the guard does (above), and only from a pfctl that exited (not one cut
+// off at its timeout).
 //
 // # The kill switch
 //
@@ -525,12 +545,13 @@
 // port 53 or 853 (RESIDUAL-RISKS.md RR62).
 // Everything else is refused (a reset, an ICMP error).
 // What is allowed, and when it is in place, is the agent's choice (the
-// agent package doc, "The kill switch"); the firewall applies it, checks
-// it is whole, and removes it. It is an owner of its own, apart from the
-// guard: the guard is the connection's and goes on a disconnect, the kill
-// switch may stay. Its table or anchor outlives the process on purpose: a
-// crash or a stop leaves it in place, and a fresh kill switch's Close
-// removes whatever a run left.
+// agent package doc, "The kill switch"; on a device that routes the
+// overlay alone, never: it would refuse everything outside the overlay);
+// the firewall applies it, checks it is whole, and removes it. It is an
+// owner of its own, apart from the guard: the guard is the connection's
+// and goes on a disconnect, the kill switch may stay. Its table or
+// anchor outlives the process on purpose: a crash or a stop leaves it in
+// place, and a fresh kill switch's Close removes whatever a run left.
 //
 // On Linux it is the table `inet thinkpol-killswitch` ([KillSwitchTable]),
 // built, replaced and compared the way the guard's is (one transaction;
@@ -595,12 +616,15 @@
 // already holds what the device sends itself. What it refuses, a
 // published container port reached from the LAN without allow-LAN
 // included, is the kill switch working: everything not allowed is
-// refused, whoever routes it. Direct's elements expire [DirectTimeout] after they were put
-// in, and every Apply, a re-apply of what is in place included, puts them
-// in again (flush and add, one transaction): the agent re-applies at
-// every 10 s tick, at most about 15 s apart, so only a dead agent (or a
-// node loop stalled for about 15 s) lets them go, leaving the entries
-// and the LAN. A kernel without nf_tables makes it unsupported
+// refused, whoever routes it. Direct's elements expire [DirectTimeout]
+// after they were put in, and every Apply, a re-apply of what is in place
+// included, puts them in again (flush and add, one transaction): the
+// agent re-applies at every 10 s tick, at most about 15 s apart, so only
+// a dead agent (or a node loop stalled for about 15 s) lets them go,
+// leaving the entries and the LAN. [KillSwitch.SetDirectTimeout] replaces
+// DirectTimeout: the agent sets three re-apply periods, DirectTimeout
+// itself unless a lab node shortened the period, and tests run the expiry
+// in seconds with it. A kernel without nf_tables makes it unsupported
 // ([ErrKillSwitchUnsupported]), by the guard's probe.
 //
 // On macOS it is the anchor `com.apple/001.thinkpol-killswitch`
@@ -638,14 +662,35 @@
 // pf-killswitch.token next to the guard's record, released by Close
 // under the guard's rules: the reference machinery is shared), and after
 // a load or pf found off kills the states, of either family, whose other
-// end isn't in its table. It doesn't look for what passes before its
-// anchor (RESIDUAL-RISKS.md RR57): while the guard is in place, its quick
-// passes decide IPv6 first, and what they pass is what the connected
-// shape passes, but link-local unicast and multicast, which the guard
-// passes whole. An interface pf skips is filtered by no rule: lo0 costs
-// nothing, any other carries everything past the kill switch, and pfctl
-// never showed the skip on a device (TP-143), so it isn't read. With no
-// pfctl at all it is unsupported. The device checks are in TP-048's Notes.
+// end isn't in its table. An interface pf skips (`set skip on`) is
+// filtered by no rule: lo0 and, connected, the TUN cost nothing (the
+// anchor passes them), any other carries everything past the kill
+// switch. So last, every Apply that loads (or finds its anchor intact),
+// enables pf and kills the refused states cleanly reads `pfctl -s
+// Interfaces -v` as the guard does (SkippedNames) and fails with
+// [ErrKillSwitchSkipped] (which wraps [ErrKillSwitchInPlace]) while pf
+// skips any name but lo0 and, connected, the TUN, naming them: the
+// agent's status then says the kill switch isn't enforced
+// (`kill_switch_not_enforced`) and its log names the interfaces, until
+// an Apply finds the skip gone (the agent applies again no sooner than
+// 5 s after, at worst about 15 s). It never edits pf.conf or the main ruleset:
+// the skip is someone else's. A Mac's listing names lo0, skipped or not
+// (one recorded on a Mac lists it among its interfaces; a device run on
+// macOS 26, 2026-11-29, listed a skip on it as "lo0 (skip)", even with
+// pf disabled), so a listing without lo0 fails Apply, in place, as one
+// pfctl refuses does (both [ErrKillSwitchSkipped] too, unless pf's
+// reference is still to be released or read: then [ErrKillSwitchInPlace]
+// alone, retried at once). A name listed skipped
+// counts whether an interface has it or not: a Mac wasn't measured for a
+// name no interface has, and counting it over-reports, the safe side. A
+// skip on a group's name (`set skip on lo`) listed nothing on that Mac,
+// so it isn't seen; whether pf still skips the group's members is
+// unmeasured (TP-293). It doesn't look for the other ways past its
+// anchor (RESIDUAL-RISKS.md RR57):
+// while the guard is in place, its quick passes decide IPv6 first, and
+// what they pass is what the connected shape passes, but link-local
+// unicast and multicast, which the guard passes whole. With no pfctl at
+// all it is unsupported. The device checks are in TP-048's Notes.
 //
 // # The kill switch: reading it back
 //

@@ -9,6 +9,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
@@ -48,18 +49,29 @@ type Status struct {
 	// Egress is a server's (nil on a device).
 	Egress *supervisor.EgressInfo
 	// RulePreset is a device's rule preset (DeviceFile; "space" when it
-	// chose none); RulesEnforced is set while its data plane runs them, and
+	// chose none); RulesEnforced is set while its data plane's router
+	// enforces that preset (unset while disconnected, and while laying it
+	// out failed before the router took it: ProblemPresetNotEnforced),
 	// PresetUnavailable when the map can't build the preset, which is then
-	// enforced failing closed.
+	// enforced failing closed, and RulesIncomplete while the router
+	// enforces it but laying out the rest of it failed and is retried
+	// (ProblemPresetIncomplete). While the data plane switches presets,
+	// RulePreset is the new one as soon as the router enforces it.
 	RulePreset        string
 	RulesEnforced     bool
 	PresetUnavailable bool
+	RulesIncomplete   bool
 	// ConnectOnBoot is a device's connect-on-boot (DeviceFile): whether
 	// the service connects it at a boot's first start.
 	ConnectOnBoot bool
 	// KillSwitch is a device's kill switch: its toggles and whether it is
 	// in place as meant.
 	KillSwitch KillSwitchStatus
+	// RouteScope is what a device's route table takes into the tunnel,
+	// its node's setting (Config.RouteScope); empty on a server. With
+	// routetable.RouteScopeOverlay the rules, chains and rule preset
+	// don't apply.
+	RouteScope routetable.RouteScope
 	// LastRunCrashed: the previous run under a device's service left a
 	// trace on its stderr (LastRun.Crashed); Diagnostics has it.
 	LastRunCrashed bool
@@ -71,6 +83,10 @@ type Status struct {
 	// link's domains in systemd-resolved): names may leave outside the
 	// tunnel.
 	DNSUnprotected bool
+	// DNSCauses are why, while DNSUnprotected (dns.Causes): short, for
+	// people, naming no server address, only a service or link and match
+	// domains.
+	DNSCauses []string
 	// DNSUpstreamsStale is set while the last read of a connected
 	// device's OS's own resolvers failed: the direct upstreams are the
 	// ones read before, so `direct` names may not resolve. The OS still
@@ -101,14 +117,24 @@ type Status struct {
 type Connection uint8
 
 const (
-	// Disconnected: a device whose data plane is down on purpose.
+	// Disconnected: a device whose data plane is down on purpose, or a
+	// node, device or server, that isn't running.
 	Disconnected Connection = iota
 	// Connecting: a device meant to be connected whose data plane isn't up
-	// (removed from its space, or its start failed and is retried).
+	// (removed from its space, or its start failed and is retried), or a
+	// running server that serves none of its map's listeners: its first
+	// serve of the map hasn't ended, every listener failed (Retrying), or
+	// it is out of its space (Removed).
 	Connecting
 	// Connected: a device's data plane is up.
 	Connected
-	// Serving: a server, which serves its spaces whenever it runs.
+	// Serving: a running server whose first serve of its map has ended
+	// with at least one of the map's listeners serving, or with none
+	// listed. Others failing are retried (Retrying, health degraded); a
+	// listener serves once each space's worker knows it, or after the
+	// supervisor's StopTimeout, a worker that isn't routed to yet then
+	// reading not ready (health down: worker_down). A later map shows its
+	// version once its serve has ended, served or retried alike.
 	Serving
 )
 
@@ -163,8 +189,9 @@ var ErrServerMode = errors.New("agent: a server node always serves its spaces")
 // may leave outside it (Status.DNSUnprotected).
 var ErrDNSUnprotected = errors.New("agent: connected, but the system may resolve names outside the tunnel")
 
-// ErrNotRunning is Connect, Disconnect or a kill switch toggle on a node
-// that isn't running.
+// ErrNotRunning is Connect, Disconnect, a kill switch toggle or a rule
+// preset on a node that isn't running (a toggle or preset is stored for
+// its next start).
 var ErrNotRunning = errors.New("agent: the node is not running")
 
 // StartError is a data plane that failed to start on Connect. Step names
@@ -202,6 +229,10 @@ type report struct {
 	// retrying: a start, an Apply (a connected device's too) or a
 	// server's map waits to be retried.
 	retrying bool
+	// serverRunning: a server's map loop runs (serverSpaces.run).
+	// serving: it serves its map (Serving), set once each serve of a map
+	// has ended.
+	serverRunning, serving bool
 	// engine is a device's running engine; it is cleared before the engine
 	// closes, and Status calls it under mu, so it is never used closed.
 	engine    *dataplane.Engine
@@ -212,8 +243,14 @@ type report struct {
 	// connectOnBoot its connect-on-boot.
 	preset        string
 	connectOnBoot bool
+	// switching is the preset the data plane is laying out ("" when
+	// none); layoutFailed is set while laying out preset failed (retried).
+	switching    string
+	layoutFailed bool
 	// killSwitch is a device's kill switch (Status.KillSwitch).
 	killSwitch KillSwitchStatus
+	// routeScope is a device's Config.RouteScope (Status.RouteScope).
+	routeScope routetable.RouteScope
 	// lastRun is what the previous run left in the crash trace file
 	// (Node.KeepLastRun).
 	lastRun LastRun
@@ -284,11 +321,15 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != ""}
 	if p.mode != ModeServer {
 		s.RulePreset, s.ConnectOnBoot = p.preset, p.connectOnBoot
-		s.KillSwitch = p.killSwitch
+		s.KillSwitch, s.RouteScope = p.killSwitch, p.routeScope
 	}
 	switch {
-	case p.mode == ModeServer:
+	case p.mode == ModeServer && !p.serverRunning:
+		s.Connection = Disconnected
+	case p.mode == ModeServer && p.serving:
 		s.Connection = Serving
+	case p.mode == ModeServer:
+		s.Connection = Connecting
 	case p.conn == connConnected:
 		s.Connection = Connected
 	case p.conn != connDisconnected:
@@ -302,13 +343,28 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		}
 		st := *dp
 		s.DataPlane, s.Interface = &st, p.engine.TUNName()
-		s.RulesEnforced, s.PresetUnavailable = true, st.Rules.PresetUnavailable
+		// The router may still enforce the previous preset: Status shows
+		// the stored one, enforced only once the router is on it. A switch
+		// whose router took the new preset shows it while the OS routing
+		// table catches up, with the engine unlocked; choosing the stored
+		// preset again is no switch, so its failed layout stays shown.
+		routed := st.Rules.Preset.String()
+		switched := p.switching != "" && p.switching != p.preset && routed == p.switching
+		if switched {
+			s.RulePreset = routed
+		}
+		s.RulesEnforced = s.RulePreset == routed
+		s.PresetUnavailable = s.RulesEnforced && st.Rules.PresetUnavailable
+		// A switch the router took is being laid out: an earlier
+		// preset's failed layout isn't its.
+		s.RulesIncomplete = s.RulesEnforced && p.layoutFailed && !switched
 		var problem error
 		if p.dns != nil {
 			problem = p.dns()
 		}
 		// Read once: both flags come from the same Problem.
 		s.DNSUnprotected = dns.Unprotected(problem)
+		s.DNSCauses = dns.Causes(problem)
 		s.DNSUpstreamsStale = errors.Is(problem, dns.ErrUpstreamsStale)
 		// Unknown upstreams (stale) aren't absent ones: one cause, one code.
 		s.DNSNoUpstream = !s.DNSUpstreamsStale &&
@@ -420,6 +476,15 @@ const (
 	// preset, so it is enforced failing closed (no internet but the local
 	// ranges' direct routes).
 	ProblemPresetUnavailable Problem = "rule_preset_unavailable"
+	// ProblemPresetNotEnforced: laying out the device's rule preset
+	// failed before the router took it (retried): the router keeps the
+	// preset it had meanwhile (Status.DataPlane.Rules).
+	ProblemPresetNotEnforced Problem = "rule_preset_not_enforced"
+	// ProblemPresetIncomplete: the router enforces the device's rule
+	// preset, but laying out the rest of it failed (retried): a chain's
+	// exit without its device drops that chain's traffic, and an OS
+	// routing table that failed has its own problem meanwhile.
+	ProblemPresetIncomplete Problem = "rule_preset_incomplete"
 	// ProblemRouteTable: the OS routing table doesn't hold the rules now
 	// (putting it back failed): traffic may go around the tunnel.
 	ProblemRouteTable Problem = "route_table_not_enforced"
@@ -439,9 +504,13 @@ const (
 	// ruleset): the device connects, but IPv6 from interface-bound
 	// sockets isn't confined.
 	ProblemGuardUnsupported Problem = "ipv6_guard_unsupported"
-	// ProblemKillSwitch: a device's kill switch isn't as meant (putting
-	// it in place or removing it failed; retried every 10 s): while it
-	// should be in, traffic may leave around the tunnel when it is down.
+	// ProblemKillSwitch: a device's kill switch isn't as meant: putting
+	// it in place or removing it failed, or it is in place but not whole
+	// (on macOS pf skips an interface, which the log names). Retried at
+	// the node's next event or tick; a pf skip at the first one at least
+	// half the 10 s re-apply period after the attempt, at worst about
+	// 15 s later. While it should be in, traffic may leave around the
+	// tunnel when it is down.
 	ProblemKillSwitch Problem = "kill_switch_not_enforced"
 	// ProblemKillSwitchUnsupported: the OS can't hold the kill switch
 	// (Linux: no nf_tables; macOS: no pfctl) while it should be in.
@@ -574,17 +643,17 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 	case up < len(dp.Neighbors):
 		add(HealthDegraded, ProblemNeighborDown)
 	}
-	switch {
-	case s.DefaultExitUnanswered:
-		add(HealthDown, ProblemExitNoHandshake)
-	case s.ExitsUnanswered > 0:
-		add(HealthDegraded, ProblemExitNoHandshake)
+	// The node addresses alone route nothing to an exit or by the
+	// preset: none of their problems is the device's.
+	routesAll := s.RouteScope != routetable.RouteScopeOverlay
+	if routesAll {
+		s.exitProblems(add)
 	}
 	if len(dp.Skipped) > 0 {
 		add(HealthDegraded, ProblemSkipped)
 	}
-	if s.PresetUnavailable {
-		add(HealthDegraded, ProblemPresetUnavailable)
+	if routesAll {
+		s.presetProblems(add)
 	}
 	routeTableProblems(dp.RouteTable, add)
 	if s.DNSUnprotected {
@@ -595,6 +664,29 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 	}
 	if s.DNSNoUpstream {
 		add(HealthDegraded, ProblemDNSNoUpstream)
+	}
+}
+
+// exitProblems adds the problems of the exits the rules route to.
+func (s Status) exitProblems(add func(HealthLevel, Problem)) {
+	switch {
+	case s.DefaultExitUnanswered:
+		add(HealthDown, ProblemExitNoHandshake)
+	case s.ExitsUnanswered > 0:
+		add(HealthDegraded, ProblemExitNoHandshake)
+	}
+}
+
+// presetProblems adds the rule preset's problems.
+func (s Status) presetProblems(add func(HealthLevel, Problem)) {
+	if s.PresetUnavailable {
+		add(HealthDegraded, ProblemPresetUnavailable)
+	}
+	if !s.RulesEnforced && s.RulePreset != "" {
+		add(HealthDegraded, ProblemPresetNotEnforced)
+	}
+	if s.RulesIncomplete {
+		add(HealthDegraded, ProblemPresetIncomplete)
 	}
 }
 

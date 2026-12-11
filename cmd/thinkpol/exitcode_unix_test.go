@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,9 +16,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/devmap"
 )
 
@@ -82,6 +86,9 @@ type apiCommandLine struct {
 	path, values []string
 	partials     []partial
 	rootOnly     bool
+	// readsTheHostWhenDown: with the service down, root's reads the host
+	// itself (diag, TP-133), and anyone else's is refused for it.
+	readsTheHostWhenDown bool
 }
 
 // Every command exits by sysexits (docs/design/api-overview.md,
@@ -128,7 +135,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"status"}},
 		{path: []string{"spaces"}},
 		{path: []string{"logs"}, rootOnly: true},
-		{path: []string{"diag"}},
+		{path: []string{"diag"}, readsTheHostWhenDown: true},
 		{path: []string{"kill-switch"}},
 		{path: []string{"allow-lan"}},
 		{path: []string{"connect-on-boot"}},
@@ -138,14 +145,25 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"kill-switch"}, values: []string{"off"}, partials: []partial{notEnforced(agent.KillSwitchRemoveFailed, removeFailed)}},
 		{path: []string{"allow-lan"}, values: []string{"off"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
 		{path: []string{"connect-on-boot"}, values: []string{"on"}, partials: []partial{serverMode}},
-		{path: []string{"rules", "preset"}, values: []string{"everything"}, partials: []partial{{err: agent.ErrPresetUnavailable, code: "rule_preset_unavailable"}}},
+		{path: []string{"rules", "preset"}, values: []string{"everything"}, partials: []partial{
+			{err: agent.ErrPresetUnavailable, code: "rule_preset_unavailable"},
+			{err: fmt.Errorf("%w: laying out failed", agent.ErrPresetNotEnforced), code: "rule_preset_not_enforced"},
+			{err: fmt.Errorf("%w: laying out failed", agent.ErrPresetIncomplete), code: "rule_preset_incomplete"},
+		}},
 	} {
 		line := func(flags ...string) []string { return slices.Concat(c.path, flags, c.values) }
 		name := strings.Join(line(), " ")
+		serviceDown := exitRow{name: name + ": service down", args: line("-socket", down), code: exitUnavailable, stderr: `\[service_down\]`}
+		switch {
+		case c.readsTheHostWhenDown && root:
+			serviceDown = exitRow{name: name + ": service down, root reads the host", args: line("-socket", down), code: exitOK, stdout: `"agent": "not_running"`}
+		case c.readsTheHostWhenDown:
+			serviceDown = exitRow{name: name + ": service down, not root", args: line("-socket", down), code: exitNoPerm, stderr: "as root"}
+		}
 		rows = append(rows,
 			exitRow{name: name + ": success", args: line("-socket", ok), code: exitOK},
 			exitRow{name: name + ": bad arguments", args: line("-socket", ok, "-bogus"), code: exitUsage, stderr: "flag provided but not defined"},
-			exitRow{name: name + ": service down", args: line("-socket", down), code: exitUnavailable, stderr: `\[service_down\]`},
+			serviceDown,
 		)
 		// Root may always call: no group is asked, nothing refused.
 		if !root {
@@ -174,9 +192,9 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	rows = append(rows, exitRow{name: "rules preset: no such preset", args: []string{"rules", "preset", "-socket", socket(agent.ErrUnknownPreset, nil), "sometimes"}, code: exitUsage, stderr: `\[unknown_rule_preset\]`})
 
 	state, keys := m0State(t, "device-a")
-	dir := tempDir(t)
+	dir := trusteddirtest.TempDir(t)
 	spec, mapFile, missing := "../../lab/maps/m0.yaml", filepath.Join(dir, "map.bin"), filepath.Join(dir, "missing.csv")
-	noMap := tempDir(t)
+	noMap := trusteddirtest.TempDir(t)
 	for _, name := range []string{agent.NodeKeyFile, agent.TrustFile} {
 		if err := os.WriteFile(filepath.Join(noMap, name), readTestFile(t, filepath.Join(state, name)), 0o600); err != nil {
 			t.Fatal(err)
@@ -185,7 +203,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	// Key directories that lack one file each: a file directly in a named
 	// directory is a named input, whichever it is.
 	without := func(file string) string {
-		d := tempDir(t)
+		d := trusteddirtest.TempDir(t)
 		entries, err := os.ReadDir(keys)
 		if err != nil {
 			t.Fatal(err)
@@ -222,6 +240,9 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		exitRow{name: "service install: bad arguments", args: []string{"service", "install", "now"}, code: exitUsage},
 		exitRow{name: "service install: a removed flag", args: []string{"service", "install", "-connect-on-boot", "on"}, code: exitUsage, stderr: `thinkpol connect-on-boot \[on\|off\]`},
 		exitRow{name: "service uninstall: bad arguments", args: []string{"service", "uninstall", "now"}, code: exitUsage},
+		exitRow{name: "service update: no binary", args: []string{"service", "update"}, code: exitUsage},
+		exitRow{name: "service update: a binary and -rollback", args: []string{"service", "update", "-rollback", "now"}, code: exitUsage},
+		exitRow{name: "service update: no wait", args: []string{"service", "update", "-wait", "0s", "now"}, code: exitUsage},
 		exitRow{name: "service connect-on-boot: removed", args: []string{"service", "connect-on-boot", "on"}, code: exitUsage, stderr: `thinkpol connect-on-boot \[on\|off\]`},
 		exitRow{name: "dev keygen space: success", args: []string{"dev", "keygen", "space", "-out", filepath.Join(dir, "keys")}, code: exitOK},
 		exitRow{name: "dev keygen space: bad arguments", args: []string{"dev", "keygen", "space", "now"}, code: exitUsage},
@@ -262,7 +283,13 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 			exitRow{name: "rollback: permission denied", args: []string{"rollback"}, code: exitNoPerm, stderr: "as root"},
 			exitRow{name: "service install: permission denied", args: []string{"service", "install"}, code: exitNoPerm, stderr: "as root"},
 			exitRow{name: "service uninstall: permission denied", args: []string{"service", "uninstall"}, code: exitNoPerm, stderr: "as root"},
+			exitRow{name: "service update: permission denied", args: []string{"service", "update", missing}, code: exitNoPerm, stderr: "as root"},
 		)
+	}
+	// Root (a lab node, no service installed): a binary that isn't there
+	// is refused before anything is read or changed.
+	if root && runtime.GOOS == "linux" {
+		rows = append(rows, exitRow{name: "service update: missing binary", args: []string{"service", "update", missing}, code: exitNoInput})
 	}
 
 	tested, changes, outcomes := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -326,5 +353,124 @@ func TestAFailedChangeKeepsTheStatusWriteError(t *testing.T) {
 	}
 	if code := exitCode(err); code != exitFailure {
 		t.Errorf("exit %d, want %d", code, exitFailure)
+	}
+}
+
+// diag without an agent answering exits by what it got (TP-133), run as
+// the command runs: the host's snapshot with no agent running is all
+// there is to take, 0; with one that holds the socket and doesn't answer,
+// the snapshot is still written, but short of the agent's, 69
+// (EX_UNAVAILABLE, the service unavailable); with an agent answering once
+// the host was read, the snapshot is written and is no dead run's, 69; a
+// caller who may not read the host, 77 either way and no snapshot
+// (EX_NOPERM: root gets the snapshot, which is the way out). A snapshot
+// that can't be written is 1, whatever the agent did: it didn't get out.
+func TestDiagWithoutAnAgentExitsBySysexits(t *testing.T) {
+	keepUpGlobals(t)
+	wait, reader := diagWait, diagReadHost
+	t.Cleanup(func() { diagWait, diagReadHost = wait, reader })
+	diagWait = 200 * time.Millisecond
+	hostRead := func(_ context.Context, p agent.AgentPresence) (agent.Diagnostics, error) {
+		return agent.Diagnostics{Agent: p, StatusUnreadable: "test"}, nil
+	}
+	refused := func(context.Context, agent.AgentPresence) (agent.Diagnostics, error) {
+		return agent.Diagnostics{}, agent.ErrDiagNeedsRoot
+	}
+	// Not t.TempDir: a unix socket's path is short (104 bytes on macOS).
+	dir, err := os.MkdirTemp("", "tpdg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	hangs, down, later := filepath.Join(dir, "api.sock"), filepath.Join(dir, "none.sock"), filepath.Join(dir, "later.sock")
+	l, err := net.Listen("unix", hangs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := make(chan struct{})
+	t.Cleanup(func() { _ = l.Close(); <-accepted })
+	go func() {
+		defer close(accepted)
+		var held []net.Conn
+		defer func() {
+			for _, c := range held {
+				_ = c.Close()
+			}
+		}()
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			held = append(held, c)
+		}
+	}()
+	// An agent comes up at later while the host is read.
+	agentUp := serveAPI(t, &exitNode{st: connectedDevice(t).st}, localapi.Policy{ServiceUID: uint32(os.Geteuid())})
+	restarts := func(ctx context.Context, p agent.AgentPresence) (agent.Diagnostics, error) {
+		if err := os.Rename(agentUp, later); err != nil {
+			return agent.Diagnostics{}, err
+		}
+		return hostRead(ctx, p)
+	}
+	notAFile := filepath.Join(dir, "a-directory")
+	if err := os.Mkdir(notAFile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i, row := range []struct {
+		name   string
+		socket string
+		read   localapi.HostReader
+		out    string // -o's file; "" a new one
+		code   int
+		agent  string // "": no snapshot
+		stderr string
+	}{
+		{"not running", down, hostRead, "", exitOK, "not_running", `^$`},
+		{"not answering", hangs, hostRead, "", exitUnavailable, "not_answering", `waiting up to 0 s for it(.|\n)*\[service_not_answering\]`},
+		{"restarted during the read", later, restarts, "", exitUnavailable, "restarted_during_read", `\[service_restarted_during_read\]`},
+		{"not running, not root", down, refused, "", exitNoPerm, "", "as root"},
+		{"not answering, not root", hangs, refused, "", exitNoPerm, "", "as root"},
+		{"not running, the snapshot not written", down, hostRead, notAFile, exitFailure, "", "not a regular file"},
+		{"not answering, the snapshot not written", hangs, hostRead, notAFile, exitFailure, "", "not a regular file.*the thinkpol service is not answering"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			diagReadHost = row.read
+			out := row.out
+			if out == "" {
+				out = filepath.Join(dir, fmt.Sprintf("diag-%d.json", i))
+			}
+			code, stdout, stderr := runCLI(t, "diag", "-socket", row.socket, "-o", out)
+			if code != row.code || stdout != "" || !regexp.MustCompile(row.stderr).MatchString(stderr) {
+				t.Fatalf("exit %d, want %d\nstdout:\n%s\nstderr:\n%s", code, row.code, stdout, stderr)
+			}
+			snapshot, err := os.ReadFile(out)
+			switch {
+			case row.agent == "" && row.out == "" && !errors.Is(err, os.ErrNotExist):
+				t.Errorf("a snapshot was written: %q, %v", snapshot, err)
+			case row.agent != "" && (err != nil || !strings.Contains(string(snapshot), `"agent": "`+row.agent+`"`)):
+				t.Errorf("snapshot %q, %v; want agent %q", snapshot, err, row.agent)
+			}
+		})
+	}
+}
+
+// connect names why DNS isn't protected after the refusal's text, keeps
+// its code and exits 1, and prints the status with the causes beside the
+// problem.
+func TestConnectNamesWhyDNSIsNotProtected(t *testing.T) {
+	st := connectedDevice(t).st
+	st.DNSUnprotected = true
+	st.DNSCauses = []string{"pointing the system's DNS at the node failed"}
+	socket := serveStatus(t, &exitNode{st: st, err: fmt.Errorf("%w: %w", agent.ErrDNSUnprotected, dns.PointingFailed(errors.New("detail for the log only")))})
+	code, stdout, stderr := runCLI(t, "connect", "-socket", socket)
+	if code != exitFailure {
+		t.Errorf("exit %d, want %d", code, exitFailure)
+	}
+	if want := "the tunnel stays up (pointing the system's DNS at the node failed) [dns_not_protected]\n"; !strings.HasSuffix(stderr, want) || strings.Contains(stderr, "detail for the log only") {
+		t.Errorf("stderr %q, want it to end %q", stderr, want)
+	}
+	if want := "dns_not_protected (pointing the system's DNS at the node failed)"; !strings.Contains(stdout, want) {
+		t.Errorf("no %q in the status:\n%s", want, stdout)
 	}
 }

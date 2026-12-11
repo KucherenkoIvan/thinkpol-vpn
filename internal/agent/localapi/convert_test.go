@@ -16,8 +16,11 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
 // bytesTUN reports writes as Linux's TUN does: in bytes, not packets.
@@ -76,7 +79,7 @@ func TestDeliveredPacketsReachTheStatus(t *testing.T) {
 
 	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected,
 		DataPlane: &dataplane.Status{Router: r.Counters(), Egresses: r.Egresses()}}
-	out := statusProto(st)
+	out := statusProto(st, "")
 	dp := out.GetDataPlane()
 	if got := dp.GetCounters()["router.delivered"]; got != 10 {
 		t.Errorf("router.delivered %d, want 10 packets", got)
@@ -105,7 +108,7 @@ func TestWorkerLastExitReachesStatusAndCLI(t *testing.T) {
 			Space: netmap.SpaceID{0xab}, Ready: false, Starts: 1, LastExit: supervisor.ExitSpawnFailed,
 		}},
 	}
-	out := statusProto(st)
+	out := statusProto(st, "")
 	if got := out.GetWorkers()[0].GetLastExit(); got != "spawn_failed" {
 		t.Fatalf("last_exit %q", got)
 	}
@@ -158,7 +161,7 @@ func TestEveryCounterHasAName(t *testing.T) {
 // The maps a node refused reach the status and the CLI; none, no line.
 func TestMapsRefusedReachStatusAndCLI(t *testing.T) {
 	for _, n := range []uint64{0, 3} {
-		out := statusProto(agent.Status{Connection: agent.Connected, MapsRefused: n})
+		out := statusProto(agent.Status{Connection: agent.Connected, MapsRefused: n}, "")
 		if out.GetMapsRefused() != n {
 			t.Errorf("maps_refused %d, want %d", out.GetMapsRefused(), n)
 		}
@@ -190,7 +193,7 @@ func TestACorruptRecordReachesStatusAndCLI(t *testing.T) {
 		if tc.routes == 0 { // it failed before its first apply
 			rt.Enforced, rt.Error = false, dataplane.RouteTableApplyFailed
 		}
-		out := statusProto(agent.Status{Connection: agent.Connected, DataPlane: &dataplane.Status{RouteTable: rt}})
+		out := statusProto(agent.Status{Connection: agent.Connected, DataPlane: &dataplane.Status{RouteTable: rt}}, "")
 		var text bytes.Buffer
 		if err := WriteStatus(&text, out, time.Now()); err != nil {
 			t.Fatal(err)
@@ -213,10 +216,168 @@ func TestKillSwitchText(t *testing.T) {
 		{agent.KillSwitchStatus{On: true, Error: agent.KillSwitchNotApplied}, "on, allow-LAN off (not applied yet)"},
 		{agent.KillSwitchStatus{On: true, Active: true, Error: agent.KillSwitchApplyFailed}, "on, allow-LAN off (not enforced: apply_failed, retrying)"},
 		{agent.KillSwitchStatus{On: true, AllowLAN: true, Active: true, Enforced: true}, "on, allow-LAN on (in place)"},
+		{agent.KillSwitchStatus{On: true, Error: agent.KillSwitchOverlayRoutes}, "on, allow-LAN off (not applied: this device routes the overlay alone; turn it off)"},
 	} {
-		got := KillSwitchText(statusProto(agent.Status{Mode: agent.ModeDevice, KillSwitch: c.k}).GetKillSwitch())
+		got := KillSwitchText(statusProto(agent.Status{Mode: agent.ModeDevice, KillSwitch: c.k}, "").GetKillSwitch())
 		if got != c.want {
 			t.Errorf("%+v: %q, want %q", c.k, got, c.want)
+		}
+	}
+}
+
+// A device's route scope reaches the status; a server has none.
+func TestTheRouteScopeReachesTheStatus(t *testing.T) {
+	for scope, want := range map[routetable.RouteScope]localapiv1.RouteScope{
+		routetable.RouteScopeAll: localapiv1.RouteScope_ROUTE_SCOPE_ALL, routetable.RouteScopeOverlay: localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY,
+	} {
+		if got := statusProto(agent.Status{Mode: agent.ModeDevice, RouteScope: scope}, "").GetRouteScope(); got != want {
+			t.Errorf("device, %s: %v, want %v", scope, got, want)
+		}
+	}
+	if got := statusProto(agent.Status{Mode: agent.ModeServer}, "").GetRouteScope(); got != localapiv1.RouteScope_ROUTE_SCOPE_UNSPECIFIED {
+		t.Errorf("server: %v, want unspecified", got)
+	}
+}
+
+// A neighbor's up time reaches the status as the engine's own instant
+// (`up_since`), not one derived from up_for; unset while down.
+func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
+	since := time.Date(2026, 11, 19, 10, 0, 0, 123456789, time.UTC)
+	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
+		Neighbors: []path.NeighborStatus{
+			{Node: path.NodeID{1}, Up: true, UpFor: 3 * time.Second, UpSince: since},
+			{Node: path.NodeID{2}},
+		},
+	}}
+	out := statusProto(st, "")
+	ns := out.GetDataPlane().GetNeighbors()
+	if len(ns) != 2 {
+		t.Fatalf("neighbors %v, want 2", ns)
+	}
+	if got := ns[0].GetUpSince(); got == nil || !got.AsTime().Equal(since) {
+		t.Errorf("up neighbor's up_since %v, want %v", got, since)
+	}
+	if got := ns[1].GetUpSince(); got != nil {
+		t.Errorf("down neighbor's up_since %v, want unset", got)
+	}
+	var b bytes.Buffer
+	if err := WriteJSON(&b, out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"up_since": "2026-11-19T10:00:00.123456789Z"`, `"up_since": null`} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("status -json has no %s:\n%s", want, b.String())
+		}
+	}
+}
+
+// A link's own drops, by lane, and its unsent bound reach its Link: the
+// node's totals alone don't say which link a congested path is. A refused
+// bound is a node counter, shown as refused, not dropped.
+func TestLinkDropsReachTheStatus(t *testing.T) {
+	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
+		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Links: []path.LinkStatus{
+			{Transport: "reality", QueueFull: 3, WGControlQueueFull: 5, QueueExpired: 7, UnsentBound: 312500},
+		}}},
+		Path: path.Counters{UnsentBoundRefused: 2},
+	}}
+	dp := statusProto(st, "").GetDataPlane()
+	ls := dp.GetNeighbors()[0].GetLinks()
+	if len(ls) != 1 {
+		t.Fatalf("links %v, want 1", ls)
+	}
+	if l := ls[0]; l.GetQueueFull() != 3 || l.GetWgControlQueueFull() != 5 || l.GetQueueExpired() != 7 || l.GetUnsentBound() != 312500 {
+		t.Errorf("queue_full %d, wg_control_queue_full %d, queue_expired %d, unsent_bound %d; want 3, 5, 7, 312500", l.GetQueueFull(), l.GetWgControlQueueFull(), l.GetQueueExpired(), l.GetUnsentBound())
+	}
+	if n := dp.GetCounters()["path.unsent_bound_refused"]; n != 2 {
+		t.Errorf("path.unsent_bound_refused %d, want 2", n)
+	}
+	var text bytes.Buffer
+	if err := WriteStatus(&text, statusProto(st, ""), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.String(), "refused:") || !strings.Contains(text.String(), "path.unsent_bound_refused 2") || strings.Contains(text.String(), "dropped:") {
+		t.Errorf("a refused bound not shown as refused, or shown as dropped:\n%s", text.String())
+	}
+}
+
+// The DNS causes reach the status, sanitized, beside dns_not_protected in
+// the text and as health.dns_causes in the JSON, and diag's status; none
+// while DNS is protected.
+func TestDNSCausesReachStatusDiagAndCLI(t *testing.T) {
+	causes := []string{`DNS set by hand on "Wi-Fi"`, "another resolver takes names under example.net (/etc/resolver)", `systemd-resolved link eth1\x1b has domain ~example.net`}
+	st := agent.Status{Connection: agent.Connected, DataPlane: &dataplane.Status{}, DNSUnprotected: true,
+		DNSCauses: []string{causes[0], causes[1], "systemd-resolved link eth1\x1b has domain ~example.net"}}
+	out := statusProto(st, "")
+	if got := out.GetHealth().GetDnsCauses(); !slices.Equal(got, causes) {
+		t.Errorf("dns_causes %q, want %q", got, causes)
+	}
+	var text bytes.Buffer
+	if err := WriteStatus(&text, out, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	want := "degraded: dns_not_protected (" + strings.Join(causes, "; ") + ")\n"
+	if !strings.Contains(text.String(), want) {
+		t.Errorf("no %q in\n%s", want, text.String())
+	}
+	var js bytes.Buffer
+	if err := WriteJSON(&js, out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(js.String(), `"dns_causes": [`) || !strings.Contains(js.String(), `DNS set by hand on \"Wi-Fi\"`) {
+		t.Errorf("JSON without the causes:\n%s", js.String())
+	}
+	var diag bytes.Buffer
+	if err := WriteDiagnostics(&diag, diagnosticsProto(agent.Diagnostics{Status: st}, time.Now(), "test")); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(diag.String(), `DNS set by hand on \"Wi-Fi\"`) {
+		t.Errorf("diag without the causes:\n%s", diag.String())
+	}
+
+	st.DNSUnprotected = false
+	if got := statusProto(st, "").GetHealth().GetDnsCauses(); len(got) != 0 {
+		t.Errorf("causes while protected: %q", got)
+	}
+}
+
+// The Connect refusal's causes leave the service sanitized, as the
+// status's do: a service name may hold anything.
+func TestTheDNSRefusalsCausesAreSanitized(t *testing.T) {
+	got := dnsUnprotected([]string{`DNS set by hand on "Wi-Fi"`, "DNS set by hand on \"Evil\x1b[2J\""})
+	want := ErrDNSUnprotected.withDetail(`DNS set by hand on "Wi-Fi"; DNS set by hand on "Evil\x1b[2J"`)
+	if got != want {
+		t.Errorf("refusal %q, want %q", got.Code(), want.Code())
+	}
+}
+
+// A dialed neighbor's loss-driven redials and each link's resent share
+// reach the status and the CLI; a link never judged has no share.
+func TestRedialsAndResentShareReachStatusAndCLI(t *testing.T) {
+	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
+		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Up: true, Dialed: true,
+			Redials: path.RedialCounts{Tried: 3, Moved: 1, Kept: 2},
+			Links: []path.LinkStatus{
+				{Transport: "reality", Dialed: true, Active: true, Up: true, ResentShare: 0.0531, ResentMeasured: true},
+				{Transport: "udp", Dialed: true},
+			}}},
+	}}
+	out := statusProto(st, "")
+	n := out.GetDataPlane().GetNeighbors()[0]
+	if n.GetRedialsTried() != 3 || n.GetRedialsMoved() != 1 || n.GetRedialsKept() != 2 {
+		t.Errorf("redials tried %d, moved %d, kept %d; want 3, 1, 2", n.GetRedialsTried(), n.GetRedialsMoved(), n.GetRedialsKept())
+	}
+	ls := n.GetLinks()
+	if ls[0].GetResentShare() == nil || ls[0].GetResentShare().GetValue() != 0.0531 || ls[1].GetResentShare() != nil {
+		t.Errorf("resent shares %v and %v, want 0.0531 and unset", ls[0].GetResentShare(), ls[1].GetResentShare())
+	}
+	var text bytes.Buffer
+	if err := WriteStatus(&text, out, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"reality (dialed active up resent 5.3%)", "udp (dialed)", "redialed on loss 3 (moved 1, kept 2)"} {
+		if !strings.Contains(text.String(), want) {
+			t.Errorf("status text has no %q:\n%s", want, text.String())
 		}
 	}
 }

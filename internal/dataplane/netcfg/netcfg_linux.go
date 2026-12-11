@@ -147,7 +147,9 @@ func lockOwner(ns netns.NsHandle, owner Owner) (int, error) {
 		return -1, err
 	}
 	path := filepath.Join(LockDir, fmt.Sprintf("%d-%d.%s.lock", st.Dev, st.Ino, owner))
-	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CREAT|unix.O_CLOEXEC, 0o600)
+	// O_NOFOLLOW: in container mode another user (the worker) may create
+	// files in LockDir (supervisor.shareLockDir), a symlink among them.
+	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return -1, err
 	}

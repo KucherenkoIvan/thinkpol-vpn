@@ -31,10 +31,16 @@ For example, a server whose network has a smaller MTU, logging at debug:
 {"mode": "server", "link_mtu": 1400, "log_level": "debug"}
 ```
 
-The keys are `mode`, `interface`, `link_mtu`, `log_level`, `map_poll`,
+The keys are `mode`, `isolation` (a server's: `"namespaces"`, the
+default, or `"container"`, see "Running a relay in a container"),
+`interface`, `link_mtu`, `log_level`, `map_poll`,
 `dns`, `dns_upstream` and `egress_allowed` (the last two are lists of
-strings); docs/design/configuration.md "Node level" has their types and
-defaults. **A server needs `"mode": "server"`**: a node runs as a device
+strings), the kill switch's `kill_switch`, `allow_lan` and
+`fail_closed_after_crash`, `routes`, and how links redial:
+`redial_on_loss`, `redial_loss_threshold`, `redial_min_wait`,
+`redial_max_per_hour` and `connect_timeout`; how much a link's TCP
+connection holds unsent: `notsent_lowat`;
+docs/design/configuration.md "Node level" has their types and defaults. **A server needs `"mode": "server"`**: a node runs as a device
 unless its node file (or `-mode server`, or `THINKPOL_MODE=server`) says
 otherwise, whatever its kind in the map, and a device runs no server's
 section: a server left without its mode opens no listener, takes no
@@ -90,6 +96,110 @@ while an agent you started by hand holds the host lock: stop it first. Package `
 When systemd captures the agent's stderr, journald stores it on disk;
 keeping the journal volatile is part of provisioning (TP-038), not of this
 runbook.
+
+## Running a relay in a container
+
+A server can run in a plain Docker container in container mode
+(`"isolation": "container"`, docs/design/server-agent.md "Container
+mode"): the container is its one space's isolation, so it needs no
+SYS_ADMIN, no AppArmor or seccomp exception and no writable /proc/sys. One
+container serves one space; a second space is another container. The
+image holds the `thinkpol` binary at `/usr/local/bin/thinkpol`, mode 0755
+(the worker runs it as another user); the state directory is a volume
+holding `node.key`, `space.pub` and `map.bin` as on any node, root's,
+0700. This is the run line the lab proves (lab tests
+`TestRelayInAPlainContainer` and `TestExitInAPlainContainer`), for a relay
+or an exit with a `reality` listener.
+
+It is for Docker or Podman (the lab runs Docker; Podman takes the same
+flags but is untested). Under LXC (`proc:mixed`) or systemd-nspawn with a
+private network, /proc/sys/net is writable and the server refuses to start.
+
+**Pick the port first.** Choose a TCP port P that is free on the host
+(443 below is only an example: on a box where something else already
+listens on 443, pick another). The map's `reality` listener for this
+node must be on P, and the container publishes P on the host as P
+(`-p P:P/tcp`): devices dial the host's address on P, so the two sides
+of `-p` and the listener's port are the same number.
+
+First a Docker network for this container alone (add `--ipv6` and an
+IPv6 subnet for IPv6):
+
+```sh
+docker network create thinkpol-relay
+```
+
+Then the container:
+
+```sh
+docker run -d --name thinkpol-relay --restart unless-stopped \
+  --network thinkpol-relay \
+  --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --cap-add KILL \
+  --device /dev/net/tun \
+  --read-only --tmpfs /run --tmpfs /tmp \
+  --security-opt no-new-privileges \
+  --sysctl net.ipv4.conf.all.rp_filter=2 --sysctl net.ipv4.conf.default.rp_filter=2 \
+  --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
+  --sysctl net.ipv4.ip_unprivileged_port_start=0 \
+  --memory 512m --pids-limit 512 \
+  -v thinkpol-state:/var/lib/thinkpol \
+  -p 443:443/tcp \
+  -e THINKPOL_MODE=server -e THINKPOL_ISOLATION=container \
+  thinkpol thinkpol up
+```
+
+What each capability is for, and nothing else is needed:
+
+| Capability | For |
+|---|---|
+| `NET_ADMIN` | the supervisor's nftables table and routes; the worker's TUN, routes and tables |
+| `SETUID`, `SETGID` | starting the worker as its own unprivileged user (uid and gid 2000300000) with no supplementary groups, so it can't read root's files in the container, the state directory included |
+| `KILL` | stopping a worker, another user's process, that doesn't stop when asked |
+
+`-p 443:443/tcp` is P = 443; use your P on both sides. On a host booted
+with `ipv6.disable=1`, Docker refuses `--sysctl
+net.ipv6.conf.all.forwarding=1` (there is no such sysctl): drop that flag
+there; the server takes IPv6 forwarding being absent as a kernel without
+IPv6.
+
+Docker's default AppArmor and seccomp profiles stay on: don't add
+`--privileged`, `apparmor=unconfined` or a seccomp profile, or share any
+of the host's namespaces (`--pid host`, `--userns host` and the like).
+
+**The network is the container's alone.** The worker holds NET_ADMIN in
+the container's namespace, so a worker taken over could take another
+endpoint's address on the same Docker network (its MAC or IP, gratuitous
+ARP) and receive that endpoint's traffic (RESIDUAL-RISKS.md RR68). On a
+network with no other container there is nobody to impersonate. Never
+use the default bridge, which every container without `--network`
+shares, nor `--network host`: the server refuses to start in the host's
+network namespace.
+
+**The sysctls are set on the run line.** In container mode the server
+reads sysctls and never writes them: at its start it checks every one it
+could need, whatever the map says, and stops naming the `--sysctl` that
+sets one that is wrong: loose reverse-path filtering (0 or 2),
+forwarding in both families (a relay forwards nothing, but a later map
+may make the node an exit), and `ip_unprivileged_port_start` 0 so the
+listener on P (if below 1024) and the worker's resolver on 53 need no NET_BIND_SERVICE
+(Docker's default on a network of the container's own; with
+`--cap-add NET_BIND_SERVICE` it isn't checked). Forwarding is safe on: the
+server's table forwards only what the space's map grants. A map that
+needs forwarding the container somehow lacks is refused untouched: the
+node keeps serving the map it has, `thinkpol status` shows `retrying` and
+the log names the sysctl. The server also refuses to start where
+`/proc/sys/net` is writable (a host, or a privileged container): container
+mode is for a plain container only.
+
+**The limits** (`--memory`, `--pids-limit`) are the space's: in container
+mode the container's cgroup is its worker's, so they bound what a worker
+taken over can take from the host. Size them for the space's traffic.
+
+`docker exec thinkpol-relay thinkpol status` shows the relay as on any
+server (one worker, no veth); `docker logs thinkpol-relay` its log. To
+update the binary, build a new image and recreate the container: the
+volume keeps the state. A map rotation copies `map.bin` into the volume
+the same way as onto a server (staged, then renamed over the old one).
 
 ## Rotating and distributing the map
 
@@ -184,17 +294,22 @@ has until you rotate a new one.
 ## Updating a binary over SSH
 
 Signed updates distributed through the network arrive with the controller
-(TP-044). Until then, updates are hand-carried:
+(TP-044). Until then, updates are hand-carried, one node at a time, with
+`thinkpol service update` (macOS and Linux, as root). It checks the new
+binary runs on the node, keeps the installed one, installs the new one and
+restarts the agent, waits up to a minute (`-wait`) for the agent to be
+back as it was (a device connected if it was, a server serving with its
+workers ready), and puts the installed binary back if it isn't. It never
+touches `node.json`, `device.json`, the keys or the map. A relay that runs
+in a container is updated by replacing its image instead (TP-297).
 
 1. Build or download the binary for the node's platform (`make build` from
    the revision you trust; verify a release's checksum with whatever
-   accompanied it). Stage it in a directory made on the node and check it
-   runs there before installing:
+   accompanied it), and copy it to a directory made on the node:
 
    ```sh
    staging=$(ssh root@<node> mktemp -d)
    scp bin/thinkpol root@<node>:"$staging/thinkpol"
-   ssh root@<node> "\"$staging/thinkpol\" version"
    ```
 
    A binary from before TP-111 picked a server's mode by its kind in the
@@ -214,18 +329,47 @@ Signed updates distributed through the network arrive with the controller
    shows `mode_mismatch`, and `service install` warns that the map makes
    it a server while node.json sets no mode.
 
-2. Install the staged binary as the service: it copies itself over
-   `/usr/local/bin/thinkpol` with a rename (an agent restarted mid-copy
-   never runs a half-written file) and restarts the agent:
+2. Update. The installed binary runs the update, by its full path (root's
+   `PATH` over ssh on macOS doesn't include `/usr/local/bin`). A binary
+   from before TP-298 has no `service update`: run the staged one's,
+   `"$staging/thinkpol" service update "$staging/thinkpol"`, the first
+   time:
 
    ```sh
-   ssh root@<node> "\"$staging/thinkpol\" service install && rm -rf \"$staging\""
+   ssh root@<node> "/usr/local/bin/thinkpol service update \"$staging/thinkpol\" && rm -rf \"$staging\""
    ```
 
-3. `ssh root@<node> thinkpol status`: serving again, workers ready.
+   It prints the versions, old → new, and `update done` once the agent is
+   back. Exit 1 with `rolled back` means the new agent didn't come back
+   within the wait: the old binary runs again and the message says what
+   failed; the staging directory stays, to look at. Exit 69 means the
+   node isn't back as it was even with the old binary: the message says
+   what is installed; the old binary is `/usr/local/bin/thinkpol.previous`,
+   and `-rollback` (below) puts it back. Exit 75: another update runs on
+   the node. It refuses, changing nothing, a binary that doesn't run on
+   the node, one built for another platform, and the installed binary
+   itself (`-force` installs it again). Ctrl-C, or the ssh session
+   dropping, never leaves it halfway: the first Ctrl-C ends the wait and
+   puts the old binary back; an update killed outright leaves the old
+   binary installed or kept as `thinkpol.previous`, and the next update
+   or rollback settles it first (if the killed one had installed the new
+   binary, an update refuses, naming both, and `-rollback` puts the old
+   one back).
 
-The restart is the whole outage: keys and map are on disk, and the agent
-refuses to start twice on one host, so a stray manual run changes nothing.
+3. `ssh root@<node> /usr/local/bin/thinkpol status`: the `version` line is the new one;
+   a server is serving, its workers ready.
+
+To go back to the binary the last update replaced
+(`/usr/local/bin/thinkpol.previous`), with the same wait:
+
+```sh
+ssh root@<node> /usr/local/bin/thinkpol service update -rollback
+```
+
+A second `-rollback` undoes the first. The restart is the whole outage:
+keys and map are on disk, and the agent refuses to start twice on one
+host, so a stray manual run changes nothing. On a device the restart's
+stop fails closed like a crash (docs/design/security.md, "Kill switch").
 
 ## Clocks
 

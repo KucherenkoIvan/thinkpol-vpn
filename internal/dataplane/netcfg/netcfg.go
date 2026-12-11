@@ -478,7 +478,10 @@ type Survey struct {
 	// Held are the destinations every unscoped route of the main table no
 	// owner added holds, whatever it does (reject, local, loopback,
 	// redirect routes included): on macOS a route's identity is its
-	// destination, so these are what owners' routes must not take.
+	// destination, so these are what owners' routes must not take. On
+	// Linux only the host routes (/32, /128) of the main table, whatever
+	// their metric: an owner's host route there with the same metric is
+	// refused.
 	Held []netip.Prefix
 	// HeldScoped are the scoped routes no owner added (macOS), each by
 	// its destination and Scope: what owners' scoped routes must not

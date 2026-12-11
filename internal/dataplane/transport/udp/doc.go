@@ -53,7 +53,10 @@
 // it, and a table change re-pads a live link's next reply. udp refuses
 // batching, timing jitter and cover traffic (transport.ErrUnsupportedShaping)
 // rather than ignore them. Overhead is 74 bytes, plus the largest random
-// padding; transport.MaxPacket gives the MTU budget under buckets. A table
+// padding; transport.MaxPacket gives the MTU budget under buckets. A link
+// assumes a network MTU of DefaultLinkMTU unless the map or the node says
+// otherwise: udp neither fragments nor learns the path's MTU, and a
+// datagram too long for the path is lost on the way. A table
 // change to shaping udp refuses closes the live link with
 // transport.ErrSettingsRefused.
 //
@@ -152,8 +155,8 @@
 //     older sender, once the current sender has been quiet for 30 seconds
 //     (that is what a dialer whose clock went back looks like); with no
 //     link open it opens one toward the attacker's address, which lasts
-//     until DeadAfter; as with WireGuard's own roaming, it moves the link
-//     until the real dialer's next datagram;
+//     until the path layer's dial timeout; as with WireGuard's own
+//     roaming, it moves the link until the real dialer's next datagram;
 //   - a sender evicted from the slots and then pushed out of the evicted
 //     ids by more than 1024 further evictions while its datagrams could
 //     still be fresh is forgotten: it can take over again once the current

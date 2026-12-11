@@ -37,6 +37,15 @@ func (c *linuxConfigurator) Survey(ctx context.Context) (Survey, error) {
 			}
 			s.OnLink = append(s.OnLink, p)
 		}
+		all, err := listRoutes(c.h, fam, &netlink.Route{Table: unix.RT_TABLE_MAIN}, netlink.RT_FILTER_TABLE)
+		if err != nil {
+			return Survey{}, err
+		}
+		for _, r := range all {
+			if p := dstOf(r, fam); p.IsValid() && p.IsSingleIP() && !isOwnerProtocol(r.Protocol) {
+				s.Held = append(s.Held, p)
+			}
+		}
 	}
 	rules, err := dumpAllRules(c.rules)
 	if err != nil {
@@ -48,13 +57,16 @@ func (c *linuxConfigurator) Survey(ctx context.Context) (Survey, error) {
 		}
 		s.ForeignRules = append(s.ForeignRules, r.rule.Priority)
 	}
-	slices.SortFunc(s.OnLink, func(a, b netip.Prefix) int {
+	byAddr := func(a, b netip.Prefix) int {
 		if c := a.Addr().Compare(b.Addr()); c != 0 {
 			return c
 		}
 		return a.Bits() - b.Bits()
-	})
+	}
+	slices.SortFunc(s.OnLink, byAddr)
 	s.OnLink = slices.Compact(s.OnLink)
+	slices.SortFunc(s.Held, byAddr)
+	s.Held = slices.Compact(s.Held)
 	slices.Sort(s.ForeignRules)
 	links, err := c.h.LinkList()
 	if err != nil {
