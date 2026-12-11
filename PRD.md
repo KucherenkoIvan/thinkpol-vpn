@@ -143,7 +143,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 
 | ID | Requirement | Pri | M |
 |---|---|---|---|
-| D1 | Runs on macOS, Linux, Windows | must | M1 (macOS, Linux), M5 (Windows) |
+| D1 | Runs on macOS, Linux, Windows | must | M1 (macOS, Linux), M2w (Windows CLI, a detour before M3; owner, 2026-12-12), M5 (Windows tray) |
 | D2 | Privileged background service + unprivileged tray app; the tray app talks to the service locally | must | M5 |
 | D3 | Tray: connect/disconnect, status (chain, entry in use, health), space switcher, rule preset switcher | must | M5 |
 | D4 | Kill switch toggle (default off): when on and the tunnel is down, nothing leaves except traffic to entry nodes; allow-LAN option. Its off state is made unmissable: the tray's colour and notifications (TP-049), and status shows it (owner, 2026-11-12). After an agent crash the device **fails closed by default** under the "everything" and "all but domestic" presets (opt-out); a deliberate disconnect follows the toggle | must | M2 (macOS, Linux), M5 (Windows) |
@@ -193,9 +193,10 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | M0 | Overlay | Two Linux nodes in the lab, hand-made signed map in the need-to-know format, `udp` transport, relay paths, device ↔ device ping. The server agent already runs each space as its own isolated worker |
 | M1 | Working core | Per-node ingress/egress settings, an egress node, rules with GeoIP, DNS, IPv6 handling, macOS and Linux clients via CLI. Leak guarantees are proven on Linux. On macOS, M1 proves the data plane, DNS resolution and that the IPv6 guard loads; what is unproven there is in [milestones](docs/design/milestones.md). Confinement after a crash (kill switch, TP-048) comes in M2. Daily use starts once a disguised transport passes the censor lab (M2) |
 | M2 | Disguise | `reality` transport with probe fallback, censor lab v1; kill switch and connect-on-boot on macOS/Linux (TP-048, TP-046) |
+| M2w | Windows CLI (a detour, owner, 2026-12-12) | A Windows device at parity with macOS and Linux from the CLI, before M3: both route layouts, leak guard, kill switch, DNS, connect-on-boot, the service, the local API ([windows](docs/design/windows.md#the-detour)). The tray stays M5 |
 | M3 | Chains | Multi-hop chains, hop groups with failover; lab whitelist mode (chains through an allowlisted entry): deferred: whitelist mode is under research (owner, 2026-11-07) |
 | M4 | Control plane | Controller on go-kernel: spaces, members, invites, SSH provisioning, map gossip, hosting grants and shared nodes, node safety, telemetry, admin panel with canvas and dashboards |
-| M5 | Desktop client | Tray app on macOS, Linux, Windows; invite links; space switcher (kill-switch and connect-on-boot toggles in the tray; Windows enforcement) |
+| M5 | Desktop client | Tray app on macOS, Linux, Windows; invite links; space switcher (kill-switch and connect-on-boot toggles in the tray; Windows enforcement moves to M2w, owner, 2026-12-12) |
 | — | **MVP = M0–M5** | |
 | next | Android | Client on Android (data plane already buildable for mobile) |
 | later | | Domain rules in userspace mode, direct paths, traffic shaping, `ws` behind a CDN, ephemeral nodes |
