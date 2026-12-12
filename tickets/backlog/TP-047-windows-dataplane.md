@@ -17,11 +17,11 @@ branch: ""
 A Windows device does what a macOS or Linux device does on master, from the CLI: the detour before the configuration revision, link health and M3 (owner, 2026-12-12). The first goal is reaching the owner's Mac from Windows over the tunnel.
 
 ## Scope (split before starting)
-The design and the proposed split are in [docs/design/windows.md](../../docs/design/windows.md) (r6): what is in and out ("The detour"), the tickets W1–W11 with sizes, dependencies and how each is proved ("Tickets"), the device sessions, the proposed residual rows RR77–RR88 and the owner questions ("Questions for the owner"). The tickets are filed, and this epic is split, once the owner answers the questions and approves the note.
+The design and the proposed split are in [docs/design/windows.md](../../docs/design/windows.md) (r7): what is in and out ("The detour"), the tickets W1–W11 with sizes, dependencies and how each is proved ("Tickets"), the device sessions, the owner's machine and coexistence with other VPN clients, the proposed residual rows RR77–RR88 and the owner's decisions ("Decided"). The tickets are filed, and this epic is split, once the owner approves the note.
 
 ## Out of scope
 - The tray, invite links and the space switcher: M5 (TP-049, TP-051).
-- A Windows server; Windows on ARM unless the owner's machine needs it.
+- A Windows server; Windows 10; Windows on ARM.
 
 ## Acceptance
 
@@ -29,9 +29,17 @@ The design and the proposed split are in [docs/design/windows.md](../../docs/des
 
 Earlier rounds: r1–r4 of the note were reviewed in five rounds (2026-11-15 and 2026-11-16, go-paranoid, Fable, pocket-torvalds, Grok); their findings are folded into the note, and the round tables are in this file's git history before r5. In r5 the owner questions and the split moved to the note.
 
-Question numbers below are the note's ("Questions for the owner"). A0 runs at the end of W1, before any golden filter is written, as a SYSTEM scheduled task; the harness takes the app ID and SID to permit as parameters, so the probe can permit itself. A0 has no TUN: "connected" there is a TCP flow passing under a dynamic permit for its destination on the uplink, with a static block-all beneath.
+Decision numbers below are the note's ("Decided"). A0 runs at the end of W1, before any golden filter is written, as a SYSTEM scheduled task; the harness takes the app ID and SID to permit as parameters, so the probe can permit itself. A0 has no TUN: "connected" there is a TCP flow passing under a dynamic permit for its destination on the uplink, with a static block-all beneath.
 
 ### A0 checklist
+
+The device (a stripped Windows 11 build):
+- the edition and Smart App Control's state, recorded;
+- present and working: BFE and WFP, Defender Firewall, the network-list service (a network's category can be read and set), the service control manager, the NRPT (a local rule is honoured by `Resolve-DnsName`).
+
+Other VPN clients (the note's "Coexistence"):
+- the network adapters, their pools and GUIDs, and their routes;
+- the WFP providers and sublayers present, with their weights, and any hard permits at our layers.
 
 WFP:
 - an unsigned elevated binary runs at all (Smart App Control, if on, has no "Run anyway": [source 39](../../docs/design/windows.md#appendix-sources));
@@ -45,7 +53,7 @@ WFP:
 - **same-key OR**: one filter with two consecutive remote-address conditions; a packet to each address passes (and a third address doesn't);
 - the kill switch's Close leaves the guard whole;
 - 1k and 10k-condition filters and the chunked fallback;
-- **forwarding**, if question 17 isn't a; kill switch in place, allow-LAN on, block-all beneath, down and "connected":
+- **forwarding** (not on this device, which doesn't forward: these stay unproven, RR88; kept for a device that does); kill switch in place, allow-LAN on, block-all beneath, down and "connected":
   - **return path**: the egress and arrival filters, keyed on the uplink as the TUN stands in (C2 repeats it on the TUN), pass a routed client's flow and its reply; each alone passes only its half, so neither is ANDed away;
   - a flow to an entry and to a direct destination, and their replies, pass; down, UDP/53 to an entry on the LAN passes (RR88);
   - **no other LAN address**, the stand-in filters removed: the router (UDP/53, its web page), another LAN host and a client-side address are dropped; so is a client's packet to a non-direct internet address;
@@ -69,7 +77,7 @@ Files and the firewall:
 - the owner an elevated `mkdir` under `%ProgramData%` gets (the user or Administrators), and that the probe can set Administrators as owner;
 - whether a SYSTEM scheduled task listening on a non-loopback address raises Defender's prompt.
 
-Later sessions, as they need a TUN: A1, an IPv6 MTU below 1280 (refused or taken) and the lowest interface metric, and which of two equal-prefix routes wins; B1, the Wintun network's profile (Public expected) and Defender's inbound block beating a soft WFP permit, names resolving after the prompt's Cancel; C1, an `IP_UNICAST_IF` socket reaching an address no route on its interface names.
+Later sessions, as they need a TUN: A1, an IPv6 MTU below 1280 (refused or taken) and the lowest interface metric, which of two equal-prefix routes wins, and our adapter created beside the other Wintun client's; B1, the Wintun network's profile before and after W3's change to Private, Mac → Windows under Private (with the echo rule and sshd as the owner allows), names resolving after the prompt's Cancel, and the first reach again with the other client's TUN on; C1, an `IP_UNICAST_IF` socket reaching an address no route on its interface names, and Defender's inbound block beating a soft WFP permit.
 
 May stay unproven on this device, and their rows say so:
 - ND at ALE (needs native IPv6; RR81);
@@ -81,13 +89,13 @@ Nothing to probe: the preshutdown timeout (`sc.exe` sets it; nothing depends on 
 
 | Check | If no |
 |---|---|
-| static survives `taskkill /F`, dynamic doesn't | the crash posture can't rest on sessions: stop and redesign with persistent filters (question 10) |
+| static survives `taskkill /F`, dynamic doesn't | the crash posture can't rest on sessions: stop and redesign with persistent filters (decision 10) |
 | dynamic filter in a static sublayer | everything static, narrowed by the start-time cleanup as on macOS (direct stays until the restart, RR18); going down deletes by key and exits non-zero on a failure |
 | closing a dynamic session deletes its objects | going down deletes by key; a failure exits non-zero (BFE ends a dead process's session) |
 | re-adding a key in the deleting transaction | static filters alternate slots too |
 | a static replace keeps a flow we meant to keep | static filters alternate slots, so a flow is never unmatched |
 | a live flow stops when its permit goes or a block arrives | the blocks move to a per-packet layer (`OUTBOUND_TRANSPORT`, `INBOUND_TRANSPORT`) or the agent aborts the flows; the crash-posture sentence and RR18's Windows wording wait on it |
-| consecutive same-key conditions OR | one address range per filter, same weight and action; F's "from the set to the LAN ranges" becomes a filter per pair; A1 times them (question 14) |
+| consecutive same-key conditions OR | one address range per filter, same weight and action; F's "from the set to the LAN ranges" becomes a filter per pair; A1 times them (decision 14) |
 | SCM repeats the last failure action | the action list grows, and RR87 says restarts stop after it: `sc.exe start thinkpol` by hand |
 | every pipe instance carries the DACL | our own listener passes the descriptor to every instance |
 | forwarding meets F as designed | RR88 and RR79 say "leaks" for forwarded clients; a follow-up for the F layers |
@@ -99,7 +107,7 @@ Nothing to probe: the preshutdown timeout (`sc.exe` sets it; nothing depends on 
 | the protected prefix refuses non-admins | the non-fatal Listen and the owner-SID check carry it; a squatting row comes back |
 | the service SID matches `Dnscache` alone | no `Dnscache` block anywhere; `Problem` reports it (RR86) |
 | 10k conditions in one filter | chunked filters (only if the OR row holds) |
-| an unsigned binary runs | question 13 b or c before anything else |
+| an unsigned binary runs | a certificate (OV or SignPath) before anything else; decision 13 reopens |
 | a running image renames aside | update and uninstall stop the service with the marker first, and refuse to run from the installed path |
 | kernel ND meets ALE | the ND permit (weight 7) is harmless; RR81 narrows |
 | WSL2 or Docker leaks | RR79 says "leaks" instead of "unproven"; a follow-up for the F layers |
@@ -110,3 +118,4 @@ Nothing to probe: the preshutdown timeout (`sc.exe` sets it; nothing depends on 
 - 2026-10-15 docs (backlog grooming, review fixes): depends_on TP-046; removed redundant split note
 - 2026-12-12 docs: windows.md r5 refreshed to master for the Windows CLI detour (owner, 2026-12-12); split, sessions and questions moved to the note; milestone M2w proposed for the detour
 - 2026-12-12 docs: windows.md r6, two reviews applied (update's displaced-image step, upstream routes, the first reach, inbound firewall, ticket-owned residual rows); A0 checklist and plan B extended
+- 2026-12-12 docs: windows.md r7: the delta check's seven findings and the owner's answers applied (Decided list, the owner's machine, coexistence with other VPN clients); A0 gains the stripped-build and coexistence checks
