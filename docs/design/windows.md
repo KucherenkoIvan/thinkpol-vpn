@@ -1,6 +1,6 @@
 # thinkpol-vpn — Windows design
 
-r7, 2026-12-12, the delta check and the owner's answers applied; awaiting the owner's approval.
+r7, 2026-12-12, approved by the owner.
 
 How a Windows device meets what a macOS or Linux device does on master today (TP-047, the data plane; TP-076, the kill switch). Nothing here is built. Entry point: [DESIGN.md](../../DESIGN.md); `RRn` are [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md) rows, RR77–RR88 [proposed below](#proposed-residual-risks); `[n]` are [sources](#appendix-sources); "decision n" is in [Decided](#decided); the device is [the owner's machine](#the-owners-machine). A0's checklist and plan B are in [TP-047's Notes](../../tickets/backlog/TP-047-windows-dataplane.md#notes).
 
