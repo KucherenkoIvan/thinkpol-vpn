@@ -223,6 +223,8 @@ Serial, in the order listed: each ticket keeps master building and its tests gre
 | W10 | M | W9 | Kill switch on WFP (TP-076): owners, change order, crash posture, allow-LAN, forwarding (F) layers, `linksMarked`, the stop note, its wiring; RR77, RR79–RR81, RR84, RR87's kill-switch half, RR88; RR18, RR58, RR59 and RR62's Windows wording | unit: kill-switch goldens, going down on the fake engine; session C2: TP-076's acceptance |
 | W11 | S | W10 | Windows diag readers for WFP and the service; mechanism into package docs; the device checklist | session C3: `diag` online and offline after a crash, `net stop bfe`, Fast Startup |
 
+Filed (2026-12-12): W1 TP-326, W2 TP-327, W3 TP-328, W4 TP-329, W5 TP-330, W6 TP-331, W7 TP-332, W8 TP-333, W9 TP-334, W10 TP-076, W11 TP-335.
+
 **Device sessions.** A0 at the end of W1 (the throwaway probe, before any golden filter); A1 after W2; B1–B3 after W3 to W7; C1–C3 after W9 to W11. Sessions before W6 run the agent from an elevated terminal, from `%ProgramFiles%\thinkpol` (W2's directory check; W3–W5 need no WFP); WFP probes before the service run as a SYSTEM scheduled task (`schtasks /ru SYSTEM`) from the installed path, so the agent permit matches.
 
 ### The first reach

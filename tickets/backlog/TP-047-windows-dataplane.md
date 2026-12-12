@@ -16,8 +16,8 @@ branch: ""
 ## Goal
 A Windows device does what a macOS or Linux device does on master, from the CLI: the detour before the configuration revision, link health and M3 (owner, 2026-12-12). The first goal is reaching the owner's Mac from Windows over the tunnel.
 
-## Scope (split before starting)
-The design and the proposed split are in [docs/design/windows.md](../../docs/design/windows.md) (r7): what is in and out ("The detour"), the tickets W1–W11 with sizes, dependencies and how each is proved ("Tickets"), the device sessions, the owner's machine and coexistence with other VPN clients, the proposed residual rows RR77–RR88 and the owner's decisions ("Decided"). The tickets are filed, and this epic is split, once the owner approves the note.
+## Scope (split)
+The design is [docs/design/windows.md](../../docs/design/windows.md) (r7, approved by the owner 2026-12-12). Its tickets W1–W11 ([Tickets](../../docs/design/windows.md#tickets)) are filed: W1 TP-326, W2 TP-327, W3 TP-328 (the first reach), W4 TP-329, W5 TP-330, W6 TP-331, W7 TP-332, W8 TP-333, W9 TP-334, W10 TP-076, W11 TP-335. This epic stays open until they are done.
 
 ## Out of scope
 - The tray, invite links and the space switcher: M5 (TP-049, TP-051).
@@ -119,3 +119,4 @@ Nothing to probe: the preshutdown timeout (`sc.exe` sets it; nothing depends on 
 - 2026-12-12 docs: windows.md r5 refreshed to master for the Windows CLI detour (owner, 2026-12-12); split, sessions and questions moved to the note; milestone M2w proposed for the detour
 - 2026-12-12 docs: windows.md r6, two reviews applied (update's displaced-image step, upstream routes, the first reach, inbound firewall, ticket-owned residual rows); A0 checklist and plan B extended
 - 2026-12-12 docs: windows.md r7: the delta check's seven findings and the owner's answers applied (Decided list, the owner's machine, coexistence with other VPN clients); A0 gains the stripped-build and coexistence checks
+- 2026-12-12 docs: windows.md r7 approved by the owner; split filed as TP-326 to TP-335 and TP-076 (W10)
