@@ -61,7 +61,7 @@ func TestLocalAPI(t *testing.T) {
 	var secrets []string
 	for _, n := range nodes {
 		keys := n.MustExec(t, "cat", stateDir+"/node.key", stateDir+"/space.pub")
-		for _, m := range regexp.MustCompile(`(?m)^(?:map|wireguard|signing|recovery)-key: "([0-9a-f]+)"`).FindAllStringSubmatch(keys, -1) {
+		for _, m := range regexp.MustCompile(`(?m)^(?:map|wireguard|signing|recovery)-(?:private|public)-key: "tp[a-z]+:([0-9a-f]+)"`).FindAllStringSubmatch(keys, -1) {
 			secrets = append(secrets, m[1])
 		}
 		for _, net := range []string{lab.NetServers, lab.NetDevices} {
