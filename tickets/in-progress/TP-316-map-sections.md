@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: []
 refs: [docs/design/config-revision.md#the-space-directory-nodekey-spacepub-mapbin]
-owner: ""
-branch: ""
+owner: tp-316-impl
+branch: tp-316-map-sections
 ---
 
 ## Goal
@@ -38,3 +38,4 @@ The map's node section carries the r6 fields in one change: a server is a sectio
 
 ## Log
 - 2026-12-11 created in backlog (configuration revision r6, approved by the owner 2026-12-11)
+- 2026-12-13 backlog → in-progress — owner: tp-316-impl, branch: tp-316-map-sections
