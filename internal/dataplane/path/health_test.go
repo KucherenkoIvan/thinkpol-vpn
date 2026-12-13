@@ -1,6 +1,7 @@
 package path_test
 
 import (
+	"math/rand/v2"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -104,5 +105,68 @@ func TestALinkItsTransportReportsDownIsClosed(t *testing.T) {
 	})
 	if err := first.Load().WritePacket([]byte("x")); err == nil {
 		t.Fatal("the link reported down still writes")
+	}
+}
+
+// reality's loss windows (transport.LossWindows) and the dial loop's
+// meter and run reach the same verdict on the same reads: on every read
+// that completes a window both judge it, at the same share, and the
+// transport reads degraded exactly when the meter's run would start a
+// try. Reads come in random sizes and shares, at the sample period or
+// after a pause past the window's age, and from a connection whose
+// counters went back.
+func TestTheTransportsLossWindowsAgreeWithTheMeter(t *testing.T) {
+	t.Parallel()
+	rng := rand.New(rand.NewPCG(1, 2))
+	var degradedSeen, healthySeen int
+	for run := range 200 {
+		var (
+			m            path.LossMeter
+			w            transport.LossWindows
+			r            = path.NewRedials(time.Minute, time.Hour, 3, 1<<30, false)
+			sent, resent uint64
+			now          = int64(time.Hour)
+			judged       int
+		)
+		percent := []uint64{0, 1, 3, 4, 5, 10}
+		for step := range 400 {
+			switch rng.IntN(40) {
+			case 0:
+				now += int64(61 * time.Second)
+			case 1:
+				sent, resent = 0, 0
+			}
+			now += int64(2 * time.Second)
+			inc := uint64(rng.IntN(300)) * 1000
+			sent, resent = sent+inc, resent+inc*percent[rng.IntN(len(percent))]/100
+			before := w.Report()
+			share, done := m.AddReading(sent, resent, now, transport.DefaultLossWindow, transport.DefaultLossWindowAge)
+			w.Add(transport.Resends{Sent: sent, Resent: resent}, time.Unix(0, now))
+			got, ok := w.Share()
+			if !done {
+				if w.Report() != before {
+					t.Fatalf("run %d step %d: the transport's verdict changed from %v to %v on a read the meter judged no window on", run, step, before, w.Report())
+				}
+				continue
+			}
+			judged++
+			if !ok || got != share {
+				t.Fatalf("run %d step %d: the transport's window share %v (%v), the meter's %v", run, step, got, ok, share)
+			}
+			try := r.ShouldTry(share, now)
+			if degraded := w.Report().Health == transport.Degraded; degraded != try {
+				t.Fatalf("run %d step %d, share %v: the transport degraded %v, the meter's run tries %v", run, step, share, degraded, try)
+			} else if degraded {
+				degradedSeen++
+			} else {
+				healthySeen++
+			}
+		}
+		if judged < 10 {
+			t.Fatalf("run %d judged %d windows: the reads don't exercise the rule", run, judged)
+		}
+	}
+	if degradedSeen < 100 || healthySeen < 100 {
+		t.Fatalf("%d degraded verdicts and %d healthy: the reads don't exercise both", degradedSeen, healthySeen)
 	}
 }
