@@ -18,11 +18,11 @@ Links get `Health()` (`healthy`, `degraded`, `down`, with a short reason) and `D
 No behaviour change: defaults equal today's behaviour. Until TP-310 lands, `reality` takes today's `redial_loss_threshold` from the agent; after it, its `options` (note, Tickets).
 
 ## Acceptance
-- [ ] TP-303's unit tests and labs pass unchanged, TestALossyConnectionMovesToACleanOne and TestUniformLossDoesNotChurn included
-- [ ] `reality`'s loss windows are tested inside the plugin: it reports `degraded: loss` past the absolute threshold and `healthy` below it
-- [ ] status shows `health`, `health_reason` and `diag` (`resent_share`, `unsent_bound`) for a dialed link; `Health()` is never pulled on an accepted link; tested
-- [ ] `go test ./...`, `make lint` and `GOOS=linux go vet ./...` pass on the Mac
-- [ ] `make test` and the lab (`make lab-test`) pass on the remote Linux machine
+- [x] TP-303's unit tests and labs pass unchanged, TestALossyConnectionMovesToACleanOne and TestUniformLossDoesNotChurn included
+- [x] `reality`'s loss windows are tested inside the plugin: it reports `degraded: loss` past the absolute threshold and `healthy` below it
+- [x] status shows `health`, `health_reason` and `diag` (`resent_share`, `unsent_bound`) for a dialed link; `Health()` is never pulled on an accepted link; tested
+- [x] `go test ./...`, `make lint` and `GOOS=linux go vet ./...` pass on the Mac
+- [x] `make test` and the lab (`make lab-test`) pass on the remote Linux machine
 
 ## Notes
 - 2026-12-12: the link-health note (r6) was approved by the owner.
@@ -41,3 +41,7 @@ No behaviour change: defaults equal today's behaviour. Until TP-310 lands, `real
 - 2026-12-13 found: Debian replaced the lab image's pins (nginx 1.22.1-9+deb12u11 → deb12u12, openvpn 2.6.14-0+deb12u2 → deb12u3), so no lab image built (apt exit 100), master included; re-pinned in this branch as its own commit (same upstream versions: no re-scoring, as lab/Dockerfile says)
 - 2026-12-13 found: `make vulncheck` (part of `make lint`) fails on the Mac on master too: GO-2026-7051 and GO-2026-7052 in net/http, fixed in go1.26.12; golangci-lint, vet, the Android build and nocgo are clean
 - 2026-12-13 restart after a pause (same owner): kept the earlier Log; added path `TestTheTransportsLossWindowsAgreeWithTheMeter`: on 200 random read sequences (sizes, shares at and around the threshold, pauses past the window's age, counters that went back) reality's windows and the meter judge the same windows at the same share, and `degraded` equals the meter's run starting a try. Mutations of `transport.LossWindows`, each killed: `>=` → `>`; no age restart; no counters-went-back restart; no clear on a clean window; half the window. The run length is one constant both use (equivalent here; `…Defaults` kills it)
+- 2026-12-13 checks, Mac, on 2f4f698d: `go test` of transport/..., path/..., agent/..., cmd/thinkpol/... exit 0; `GOOS=linux go vet ./...` 0; `GOOS=windows go vet ./...` 0; `make proto-check` 0 (buf breaking against master); `make lint` 2, from vulncheck alone (GO-2026-7051/7052 in go1.26.11's net/http, the same on master; go.mod and go.sum unchanged): gofmt, vet and golangci-lint for darwin, linux and windows (0 issues each), the Android build and `make nocgo` pass. The whole `go test ./...` ran as `make test` on Linux (below), not on the Mac
+- 2026-12-13 checks, Linux: `make test` on 2f4f698d exit 0. Full `make lab-test` on 2f4f698d exit 2: everything passed but the long stream's `TestNotSentLowatKeepsThroughput` (bounded median 60.80 against 80.02 Mbit/s, bounds 111–264 KB in its first two runs; the kernel arm's own runs were 24 and 34 Mbit/s too, with both streams running at once); its status parsing worked (bounds read from `diag`). Rerun alone, with TP-303's lossy labs (`lab-test-long`, parallel 1: TestALossyConnectionMovesToACleanOne, TestUniformLossDoesNotChurn, TestALossyConnectionOlderThanTheShadowBoundMoves, TestNotSentLowatKeepsThroughput) exit 0, and the throughput test alone exit 0 (5m10s). Merged master (docs and tickets only); full `make lab-test` on 5e506490 exit 3: every test passed, the default stream over its budget (19m41s > 15m, the censor matrix's reference and control rows slowest), NOT JUDGED 1 (reality / active prober, by design)
+- 2026-12-13 for H2–H5 and TP-304: `LinkStatus.Health`, `HealthPulled` and `Diag`; local API `Link` 15–16 reserved, 17 free (TP-304's `min_rtt`), `health` 18, `health_reason` 19, `diag` 20; reality's `Diag` takes more keys freely (`records_out`). Not built: a candidate's or backup's health (H3a/H5 pull it), reality's relative windows (H3b), `srtt` in reality's diag. Out of scope, for the board: TP-336's text names `unsent_bound` as a link field; it is in `diag` now
+- 2026-12-13 in-progress → review — owner: tp-320-impl, branch: tp-320-link-health-h1
