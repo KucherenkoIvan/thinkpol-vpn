@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: [docs/design/config-revision.md#configjson, docs/design/config-revision.md#sources-and-precedence, docs/design/link-health.md#configuration]
-owner: ""
-branch: ""
+owner: "tp-310-impl"
+branch: "tp-310-config-json"
 ---
 
 ## Goal
@@ -54,3 +54,4 @@ The node reads its settings from one strict `config.json` with sections, and eve
 - 2026-12-11 amended to link-health r4's configuration shape
 - 2026-12-11 amended to link-health r5: all its keys parsed with no effect, `Configure` added, only `reality`'s `redial` acts until H3b; resized L
 - 2026-12-12 the `THINKPOL_*` refusal moved to TP-319 (owner approved), so the lab stays green between the two
+- 2026-12-13 backlog → in-progress — owner: tp-310-impl, branch: tp-310-config-json
