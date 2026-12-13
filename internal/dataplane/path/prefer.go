@@ -186,19 +186,9 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 				}
 				break held
 			case <-watch.c():
-				share, ok := watch.sample(n, l)
-				lossy := ok && rd.shouldTry(share, n.now())
-				h := l.pullHealth()
-				if h.Health == transport.Down {
-					down = true
-					l.close("its transport reports it "+h.String(), nil)
-					continue
-				}
-				// The transport's verdict rests on the same reads as the
-				// meter's run, which still sets the waits and the judge's
-				// baseline until TP-323 drops the meter
-				// (docs/design/link-health.md).
-				if !lossy || h.Health != transport.Degraded {
+				closed, try := n.checkHeld(watch, l, rd)
+				down = down || closed
+				if !try {
 					continue
 				}
 				// One hand-over at a time: a return's candidate is closed
@@ -216,6 +206,23 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 			}
 		}
 	}
+}
+
+// checkHeld samples l, the link hold holds, on watch's tick and pulls its
+// health: it closes l if its transport reports it down, and reports
+// whether to try a redial for loss: the meter's run calls for one and the
+// transport reports l degraded. The verdict rests on the same reads as
+// the meter's run, which still sets the waits and the judge's baseline
+// until TP-323 drops the meter (docs/design/link-health.md).
+func (n *Node) checkHeld(watch *lossWatch, l *link, rd *redials) (down, try bool) {
+	share, ok := watch.sample(n, l)
+	lossy := ok && rd.shouldTry(share, n.now())
+	h := l.pullHealth()
+	if h.Health == transport.Down {
+		l.close("its transport reports it "+h.String(), nil)
+		return true, false
+	}
+	return false, lossy && h.Health == transport.Degraded
 }
 
 // rewatch stops w and starts a watch for the link hold took on: the
