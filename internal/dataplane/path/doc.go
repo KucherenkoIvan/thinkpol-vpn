@@ -63,6 +63,35 @@
 // at 2 Mbit/s, which inner TCP sees as delay and then as a burst of
 // losses.
 //
+// To a link whose transport implements transport.BatchWriter and has
+// coalescing on in its own options (reality's coalesce, off until TP-304's
+// record-size gate passes; docs/design/transports.md "Writing what is
+// already queued"), the writer hands the transport each
+// frame it takes, in the lanes' order, and says whether frames still wait
+// in the lanes; a call with no frames and none waiting ends the record
+// there. Record sizes are the transport's: path keeps none. It hands the
+// transport the pace estimator's current half window's rate
+// (transport.PathView.CurrentRate) for a record cap, and learns only
+// whether a write reached that cap. The transport writes records of its
+// cap while frames wait and the rest at once when they don't.
+// Whether frames still wait is read after CoDel took the frame, since admit
+// can empty the packet lane, and the writer never waits for a frame while
+// the transport holds part of a record: it has the transport write it
+// first. Nothing waits at the writer. A WireGuard handshake message
+// (initiation, response, cookie reply) or a liveness frame (probe, reply,
+// close notice) gets a record of its own, what the writer took before it
+// written first, until the writer's run (the frames taken since its lanes
+// were last empty) has written a record of the cap; after that it rides
+// like a packet. Keepalives ride. A lone handshake that ends a record early
+// spends one of the link's cut tokens, one per 100 ms with a burst of two
+// (with none left, it rides); one taken while nothing is held, and every
+// liveness frame, spend none: a relayed peer can shape handshakes, never
+// liveness frames. Each frame is stamped with its seq and counted as before, and
+// counts as written once the record that carries its last byte is written:
+// liveness and the pace estimator time it from that write. A frame the
+// transport refuses as too long is refused alone, before it joins. Datagram
+// links write one frame at a time.
+//
 // What the lanes can't reach is the outer TCP's own send buffer below the
 // writer (a reality link's unsent bytes): under a saturating upload at
 // 2–20 Mbit/s the lab measured 0.1–1.2 MB unsent with the kernel's own

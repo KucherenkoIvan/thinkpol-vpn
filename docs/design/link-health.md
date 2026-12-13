@@ -56,6 +56,7 @@ type Link interface {
 ```
 
 - The sketch shows what changes. Today's optional parts stay as they are (`transport.go`, `registry.go`): `ControlWriter`, `PathObserver` (core's rate and round trip handed in, `pathview.go:35`), the map checks, `Overhead`.
+- `PathView` gains `CurrentRate` (added by TP-304): the rate written in the pace estimator's current half window, beside `SendRate`, the 10 s maximum; `reality` sets its record cap from it, so core keeps no record sizes.
 - **Core pulls `Health()` every 2 s on dialed links only** (the carrier, a move's candidate, a backup); an accepted link's only on a status request. The accepting end ignores health: it acts through liveness and the shadow rule, as built (`redial.go:527`).
 - **No trial question.** A transport that wants a baseline keeps it inside its own judgement (`reality`'s, below). Cost: trials are slightly cruder, since core no longer pairs the old link with the new one.
 - `ResendReader` (`resends.go:20`) becomes `reality`'s internal once path's judge goes (H3b). Its rule stays: a listener of a transport that may be redialed keeps a credential's two newest links (`reality/listener.go:197`).
@@ -172,6 +173,7 @@ Core checks `config.json` down to each `options` object and passes that object t
 | `reality` `options.connect_timeout` | duration | `"3s"` | `"2s"` | 500 ms to under 6 s |
 | `reality` `options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304 |
 | `reality` `options.loss_threshold_percent` | number | `5` | `4` | 0.5 to 50 (was `redial_loss_threshold`) |
+| `reality` `options.coalesce` | bool | `true` | `false` | TP-304; its record-size gate's ticket flips the default to `true` |
 | `udp` `options.max_send_mtu` | int | `1420` | 0: the map's, else 1460 | 0, or 756–65535 (RR70) |
 | `preferences.pb` `failover` | enum | `warm` | unset: `links.failover` | `dial`, `probe`, `warm`; was `transport_standby`; capped as above |
 
