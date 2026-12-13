@@ -23,6 +23,23 @@ import (
 // and -log-level.
 var legacyConfigFlags = []string{"mode", "log-level"}
 
+// legacyEnv is the setting variable a node without a config.json reads
+// beside legacyConfigFlags' flag of that name: the variable of the Config
+// field tagged with its key and no flag of its own. Empty for any other.
+func legacyEnv(flag string) string {
+	if !slices.Contains(legacyConfigFlags, flag) {
+		return ""
+	}
+	t := reflect.TypeFor[Config]()
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if key, ok := f.Tag.Lookup("key"); ok && flagName(key) == flag && f.Tag.Get("flag") == "" {
+			return f.Tag.Get("env")
+		}
+	}
+	return ""
+}
+
 // ApplySettings takes the node's settings files into cfg, which holds the
 // environment's and the defaults (LoadConfig, ApplyOSDefaults) and the
 // flags of `up`, parsed: fs holds Config's own (config.BindFlags), cf
@@ -43,27 +60,82 @@ func ApplySettings(cfg *Config, fs *flag.FlagSet, cf *ConfigFlags) error {
 		return err
 	}
 	if !ok {
+		cfg.SettingsFile = NodeFile
 		return applyLegacySettings(cfg, fs, cf)
 	}
 	path := filepath.Join(cfg.StateDir, ConfigFile)
 	if err := refuseLegacySources(cfg.StateDir, fs); err != nil {
 		return &ConfigError{fmt.Errorf("%s: %w", path, err)}
 	}
-	fc, err := ResolveFileConfig(data, cf)
-	if err != nil {
-		return &ConfigError{fmt.Errorf("%s: %w", path, err)}
-	}
-	options, lossPercent, err := configureTransports(fc)
+	fc, options, lossPercent, err := resolveConfigFile(data, cf)
 	if err != nil {
 		return &ConfigError{fmt.Errorf("%s: %w", path, err)}
 	}
 	fc.applyTo(cfg, options, lossPercent)
+	cfg.SettingsFile = ConfigFile
 	return nil
+}
+
+// resolveConfigFile is ResolveFileConfig with each listed transport's
+// options checked by the transport (configureTransports).
+func resolveConfigFile(data []byte, cf *ConfigFlags) (FileConfig, map[string]json.RawMessage, float64, error) {
+	fc, err := ResolveFileConfig(data, cf)
+	if err != nil {
+		return fc, nil, 0, err
+	}
+	options, lossPercent, err := configureTransports(fc)
+	return fc, options, lossPercent, err
+}
+
+// operatorSettings are what the operator's file of a state directory
+// says of the node's next start (readOperatorSettings).
+type operatorSettings struct {
+	// file is the file they come from: ConfigFile, else NodeFile, there
+	// or not.
+	file string
+	// mode is the mode the file sets; nil: none (only NodeFile may leave
+	// it out). config.json's tunnel and network are ModeDevice.
+	mode *Mode
+	// killSwitch is the kill switch's toggle until a member sets one
+	// (DeviceFile).
+	killSwitch bool
+}
+
+// readOperatorSettings reads the settings of the node of state directory
+// dir as `thinkpol up` would read them with no flag or setting variable
+// given (ApplySettings): config.json, checked as up checks it and with no
+// NodeFile beside it, when it is there, else NodeFile. Its errors are
+// up's.
+func readOperatorSettings(dir string) (operatorSettings, error) {
+	data, ok, err := readOperatorFile(dir, ConfigFile, configFileLimit)
+	if err != nil {
+		return operatorSettings{}, err
+	}
+	if !ok {
+		s, err := ReadNodeFile(dir)
+		if err != nil {
+			return operatorSettings{}, err
+		}
+		return operatorSettings{file: NodeFile, mode: s.Mode, killSwitch: s.KillSwitch != nil && *s.KillSwitch}, nil
+	}
+	path := filepath.Join(dir, ConfigFile)
+	if err := refuseNodeFile(dir); err != nil {
+		return operatorSettings{}, &ConfigError{fmt.Errorf("%s: %w", path, err)}
+	}
+	fc, _, _, err := resolveConfigFile(data, nil)
+	if err != nil {
+		return operatorSettings{}, &ConfigError{fmt.Errorf("%s: %w", path, err)}
+	}
+	mode := ModeDevice
+	if fc.Mode == string(ModeServer) {
+		mode = ModeServer
+	}
+	return operatorSettings{file: ConfigFile, mode: &mode, killSwitch: fc.Device.Defaults.KillSwitch}, nil
 }
 
 func applyLegacySettings(cfg *Config, fs *flag.FlagSet, cf *ConfigFlags) error {
 	var refused []error
-	for _, name := range cf.Given() {
+	for _, name := range cf.GivenNames() {
 		if !slices.Contains(legacyConfigFlags, name) {
 			refused = append(refused, fmt.Errorf("flag -%s: a config.json key's flag, and the state directory has no %s", name, ConfigFile))
 		}
@@ -74,10 +146,14 @@ func applyLegacySettings(cfg *Config, fs *flag.FlagSet, cf *ConfigFlags) error {
 	if err := ApplyNodeFile(cfg, fs); err != nil {
 		return err
 	}
-	if cf.Set("mode") {
-		cfg.Mode = Mode(cf.byName["mode"].text)
+	if cf.Given("mode") {
+		mode := cf.byName["mode"].text
+		if mode == "tunnel" || mode == "network" {
+			return &ConfigError{fmt.Errorf("flag -mode %s: a config.json's mode, and the state directory has no %s: without one, -mode is device or server (and -routes overlay is network's)", mode, ConfigFile)}
+		}
+		cfg.Mode = Mode(mode)
 	}
-	if cf.Set("log-level") {
+	if cf.Given("log-level") {
 		cfg.LogLevel = cf.byName["log-level"].text
 	}
 	return nil
@@ -87,8 +163,8 @@ func applyLegacySettings(cfg *Config, fs *flag.FlagSet, cf *ConfigFlags) error {
 // beside it: NodeFile, a setting variable, a flag of Config's own setting.
 func refuseLegacySources(dir string, fs *flag.FlagSet) error {
 	var errs []error
-	if _, ok, err := readOperatorFile(dir, NodeFile, nodeFileLimit); err != nil || ok {
-		errs = append(errs, fmt.Errorf("%s is there too: move its settings into %s and remove it", NodeFile, ConfigFile))
+	if err := refuseNodeFile(dir); err != nil {
+		errs = append(errs, err)
 	}
 	set := map[string]bool{}
 	if fs != nil {
@@ -112,6 +188,19 @@ func refuseLegacySources(dir string, fs *flag.FlagSet) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// refuseNodeFile refuses a NodeFile beside ConfigFile in dir, or says why
+// it can't tell whether there is one.
+func refuseNodeFile(dir string) error {
+	_, ok, err := readOperatorFile(dir, NodeFile, nodeFileLimit)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%s beside it: %w", NodeFile, err)
+	case ok:
+		return fmt.Errorf("%s is there too: move its settings into %s and remove it", NodeFile, ConfigFile)
+	}
+	return nil
 }
 
 // keyFlag is the flag that sets key: a transport option's is its
@@ -200,30 +289,23 @@ func configureTransports(c FileConfig) (map[string]json.RawMessage, float64, err
 	if c.Transports.UDP != nil {
 		listed["udp"] = c.Transports.UDP.Options
 	}
-	reg, err := Transports(TransportOptions{})
+	reg, err := Transports(TransportOptions{Options: listed})
+	if te := (*TransportConfigError)(nil); errors.As(err, &te) {
+		key := "transports." + te.Name + ".options"
+		if oe := (*transport.OptionError)(nil); errors.As(te.Err, &oe) {
+			return nil, 0, fmt.Errorf("key %q: %w", key+"."+oe.Key, oe.Err)
+		}
+		return nil, 0, fmt.Errorf("key %q: %w", key, te.Err)
+	}
 	if err != nil {
 		return nil, 0, err
 	}
-	for _, name := range slices.Sorted(maps.Keys(listed)) {
-		t, ok := reg.Get(name)
-		if !ok {
-			return nil, 0, fmt.Errorf("key %q: no such transport in this build", "transports."+name)
-		}
-		if err := t.Configure(listed[name]); err != nil {
-			var oe *transport.OptionError
-			if errors.As(err, &oe) {
-				return nil, 0, fmt.Errorf("key %q: %w", "transports."+name+".options."+oe.Key, oe.Err)
-			}
-			return nil, 0, fmt.Errorf("key %q: %w", "transports."+name+".options", err)
-		}
+	t, _ := reg.Get(reality.Name)
+	r, ok := t.(*reality.Transport)
+	if !ok {
+		panic(fmt.Sprintf("agent: transport %s is a %T: the loss threshold's stopgap reads *reality.Transport", reality.Name, t))
 	}
-	loss := float64(reality.DefaultLossThresholdPercent)
-	if t, ok := reg.Get(reality.Name); ok {
-		if lt, ok := t.(interface{ LossThreshold() float64 }); ok {
-			loss = lt.LossThreshold() * 100
-		}
-	}
-	return listed, loss, nil
+	return listed, r.LossThreshold() * 100, nil
 }
 
 // applyTo carries the resolved config.json into cfg, the settings the

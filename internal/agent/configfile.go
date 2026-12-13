@@ -108,7 +108,7 @@ type TransportsConfig struct {
 type RealityConfig struct {
 	Redial           Redial          `json:"redial" default:"on" help:"off, or on: a degraded link redials its endpoint within the limits below"`
 	SkipWhenDegraded bool            `json:"skip_when_degraded" default:"false" help:"a degraded link may move to another endpoint"`
-	Options          json.RawMessage `json:"options" default:"{}" help:"reality's own options, a JSON object (connect_timeout, unsent_limit_bytes, loss_threshold_percent, coalesce) over the file's, key by key"`
+	Options          json.RawMessage `json:"options" default:"{}" help:"reality's own options (package reality's doc), a JSON object over the file's, key by key"`
 }
 
 // UDPConfig is transports.udp. Its redial and skip_when_degraded act
@@ -116,7 +116,7 @@ type RealityConfig struct {
 type UDPConfig struct {
 	Redial           Redial          `json:"redial" default:"off" help:"off, or on: a degraded link redials its endpoint within the limits below"`
 	SkipWhenDegraded bool            `json:"skip_when_degraded" default:"false" help:"a degraded link may move to another endpoint"`
-	Options          json.RawMessage `json:"options" default:"{}" help:"udp's own options, a JSON object (max_send_mtu) over the file's, key by key"`
+	Options          json.RawMessage `json:"options" default:"{}" help:"udp's own options (package udp's doc), a JSON object over the file's, key by key"`
 }
 
 // Redial is a transport's redial: "off", or an object of its limits. In a

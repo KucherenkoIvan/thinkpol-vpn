@@ -51,6 +51,9 @@ type DataPlane struct {
 	// LossRedial is the path layer's loss rule (path.Options.LossRedial):
 	// the node's redial_* settings.
 	LossRedial path.LossRedial
+	// SettingsFile is the operator's file the node's settings come from
+	// (Config.SettingsFile), named in what the data plane advises.
+	SettingsFile string
 	// Log gets the data plane's events. It may quote the map at debug
 	// level: keep it local (stderr and the in-memory ring).
 	Log *slog.Logger
@@ -192,7 +195,7 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 		follow: mapFollower{
 			log: dp.Log, keys: dp.Keys, report: dp.report, cur: dp.Map, section: section,
 			removedMsg: "the data plane stops until a map includes it again",
-			device:     dp.Device != nil,
+			device:     dp.Device != nil, settingsFile: dp.SettingsFile,
 		},
 	}
 	if r.follow.checkKind(); r.follow.mismatch {
@@ -722,7 +725,7 @@ func (r *runner) connect(ctx context.Context, connect bool) error {
 		}
 		if r.conn.state == connRemoved {
 			if r.follow.mismatch {
-				r.dp.Log.Warn("connecting once the map makes this node a device; " + modeMismatchMsg)
+				r.dp.Log.Warn("connecting once the map makes this node a device; " + modeMismatchMsg(r.follow.settingsFile))
 			} else {
 				r.dp.Log.Info("connecting once a map includes this node")
 			}

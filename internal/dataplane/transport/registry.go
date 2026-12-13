@@ -35,7 +35,8 @@ type Transport interface {
 	// Configure sets the transport's own options from its options object
 	// in the node's configuration (transports.<name>.options), which core
 	// passes unread: the transport decodes and validates its own keys, and
-	// a key left out keeps the transport's default. A refused key is an
+	// a key left out keeps the transport's value as built (its
+	// constructor's, else its default). A refused key is an
 	// *OptionError (DecodeOptions). Called in the composition root, before
 	// the transport dials or listens; nil or empty options are {}.
 	Configure(options json.RawMessage) error

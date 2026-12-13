@@ -37,13 +37,23 @@ func serverConfig(dir string) Config {
 // shows it as one: one the map makes a server or doesn't hold is
 // installed for a server, which keeps no crash trace, with why. A state
 // directory the node can't run from, or a node file asking for the gone
-// auto, is an error. Crash tracing (knownDevice) follows the same rule.
+// auto, is an error. A config.json, when there, is read instead: its
+// mode, tunnel and network a device's, whatever the map; beside a node
+// file, or refused as up refuses it, it is an error too. Crash tracing
+// (knownDevice) follows the same rule.
 func TestServiceModeIsTheNodesMode(t *testing.T) {
 	s := newTestSpace(t)
 	withMode := func(dir, mode string) string {
 		writeFile(t, filepath.Join(dir, NodeFile), []byte(`{"mode": "`+mode+`"}`), 0o600)
 		return dir
 	}
+	withConfig := func(dir, file string) string {
+		writeFile(t, filepath.Join(dir, ConfigFile), []byte(file), 0o600)
+		return dir
+	}
+	const tunnel = `{"mode": "tunnel", "transports": {"udp": {}}}`
+	const network = `{"mode": "network", "transports": {"udp": {}}}`
+	const server = `{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`
 	removed := func(dir string, k NodeKeys) string {
 		writeFile(t, filepath.Join(dir, MapFileName), s.buildWithout(t, 1, k), 0o644)
 		return dir
@@ -60,6 +70,10 @@ func TestServiceModeIsTheNodesMode(t *testing.T) {
 		"a device set to server":        {withMode(s.stateDir(t, s.b, 1), "server"), ModeServer, ModeKnown},
 		"a device missing from the map": {removed(s.stateDir(t, s.b, 1), s.b), ModeServer, UnknownNotInMap},
 		"one missing, set to device":    {withMode(removed(s.stateDir(t, s.b, 1), s.b), "device"), ModeDevice, ModeKnown},
+		"a device, config.json server":  {withConfig(s.stateDir(t, s.b, 1), server), ModeServer, ModeKnown},
+		"a server, config.json tunnel":  {withConfig(s.stateDir(t, s.a, 1), tunnel), ModeDevice, ModeKnown},
+		"a server, config.json network": {withConfig(s.stateDir(t, s.a, 1), network), ModeDevice, ModeKnown},
+		"one missing, config.json":      {withConfig(removed(s.stateDir(t, s.b, 1), s.b), tunnel), ModeDevice, ModeKnown},
 	} {
 		mode, why, err := ServiceMode(tc.dir)
 		if err != nil || mode != tc.mode || why != tc.why {
@@ -79,6 +93,18 @@ func TestServiceModeIsTheNodesMode(t *testing.T) {
 	var cerr *ConfigError
 	if _, _, err := ServiceMode(withMode(s.stateDir(t, s.a, 1), "auto")); !errors.As(err, &cerr) || !strings.Contains(err.Error(), "gone") {
 		t.Errorf("a node file asking for auto: %v", err)
+	}
+	for name, tc := range map[string]struct{ dir, want string }{
+		"config.json beside node.json": {withMode(withConfig(s.stateDir(t, s.b, 1), tunnel), "device"), "node.json is there too"},
+		"a config.json up refuses":     {withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel"}`), `key "transports": no transport listed`},
+		"a bad transport option":       {withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel", "transports": {"udp": {"options": {"mtu": 1}}}}`), `transports.udp.options.mtu`},
+	} {
+		if _, _, err := ServiceMode(tc.dir); !errors.As(err, &cerr) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want a config error with %q", name, err, tc.want)
+		}
+		if knownDevice(tc.dir) {
+			t.Errorf("%s: known to be a device", name)
+		}
 	}
 }
 

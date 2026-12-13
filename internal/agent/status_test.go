@@ -1351,13 +1351,13 @@ func TestAServerWithNoModeSetRunsNothing(t *testing.T) {
 }
 
 // A device the map makes a server stops its data plane, as on a removal,
-// says so (mode_mismatch), and starts again once the map makes it a
-// device again.
+// says so (mode_mismatch), naming the file its settings come from, and
+// starts again once the map makes it a device again.
 func TestADeviceTheMapMakesAServerStops(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
-	b := startDevice(t, s, reg, true)
+	b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) { c.SettingsFile = ConfigFile }})
 	b.connection(t, Connected)
 	b.maps <- s.buildBoth(t, 2, func(a, b *netmap.Section) { b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer })
 	var st Status
@@ -1366,7 +1366,7 @@ func TestADeviceTheMapMakesAServerStops(t *testing.T) {
 		!slices.Equal(h.Problems, []Problem{ProblemModeMismatch}) {
 		t.Fatalf("status %+v, health %+v", st, h)
 	}
-	if !strings.Contains(b.log.String(), `in node.json (or -mode server) and restart`) {
+	if !strings.Contains(b.log.String(), `in config.json (or -mode server) and restart`) {
 		t.Fatalf("log:\n%s", b.log)
 	}
 	b.maps <- s.build(t, 3)

@@ -380,6 +380,33 @@ func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	if got := readNextStart(filepath.Join(t.TempDir(), "none")); got.err == nil {
 		t.Errorf("no state directory: %+v, want an error", got)
 	}
+	// A config.json, when there, is read instead of the node file: its
+	// kill switch default, under the member's toggle; its mode, whatever
+	// the map.
+	withConfig := func(dir, file string) string {
+		writeFile(t, filepath.Join(dir, ConfigFile), []byte(file), 0o600)
+		return dir
+	}
+	const killSwitchOn = `{"mode": "tunnel", "device": {"defaults": {"kill_switch": true}}, "transports": {"udp": {}}}`
+	on := withConfig(s.stateDir(t, s.b, 1), killSwitchOn)
+	if got := readNextStart(on); got != (nextStart{killSwitch: true}) {
+		t.Errorf("config.json's kill switch on: %+v", got)
+	}
+	writeFile(t, filepath.Join(on, DeviceFile), []byte(`{"kill_switch": false}`), 0o600)
+	if got := readNextStart(on); got != (nextStart{}) {
+		t.Errorf("the member's toggle off over config.json's on: %+v", got)
+	}
+	if got := readNextStart(withConfig(s.stateDir(t, s.a, 1), `{"mode": "tunnel", "transports": {"udp": {}}}`)); got != (nextStart{}) {
+		t.Errorf("a server's map, config.json tunnel: %+v", got)
+	}
+	if got := readNextStart(withConfig(s.stateDir(t, s.b, 1), `{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`)); got != (nextStart{server: true}) {
+		t.Errorf("a device's map, config.json server: %+v", got)
+	}
+	beside := withConfig(s.stateDir(t, s.b, 1), killSwitchOn)
+	writeFile(t, filepath.Join(beside, NodeFile), []byte(`{}`), 0o600)
+	if got := readNextStart(beside); got.err == nil {
+		t.Errorf("config.json beside node.json: %+v, want an error", got)
+	}
 }
 
 // A start whose agent was prepared (its process started by the

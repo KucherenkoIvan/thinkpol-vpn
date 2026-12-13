@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"reflect"
 	"slices"
@@ -11,7 +12,11 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 )
 
 // The device sample of docs/design/config-revision.md "config.json".
@@ -165,6 +170,21 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 		c.Transports.Reality != nil || c.Transports.UDP != nil {
 		t.Errorf("defaults %+v", c)
 	}
+	// Each key's default, read as its flag's text would be, is a value the
+	// key takes.
+	for _, k := range configKeys() {
+		def := k.field.Tag.Get("default")
+		switch {
+		case k.kind == offKey:
+			if def != "on" && def != "off" {
+				t.Errorf("key %s: default %q, want on or off", k.path, def)
+			}
+		case def != "" || k.field.Type.Kind() == reflect.Bool:
+			if err := setText(reflect.New(k.field.Type).Elem(), k.field, def); err != nil {
+				t.Errorf("key %s: default %q: %v", k.path, def, err)
+			}
+		}
+	}
 	r := defaultRealityConfig()
 	if r.Redial != (Redial{MinWait: 2 * time.Minute, MaxAttemptsH: 4}) || string(r.Options) != "{}" {
 		t.Errorf("reality's defaults %+v", r)
@@ -237,28 +257,36 @@ func TestLinkHealthKeysChangeNothingYet(t *testing.T) {
 // loss_threshold_percent comes back as its threshold; udp's redial, off
 // or on, leaves reality's alone.
 func TestRealitysRedialIsTheLossRule(t *testing.T) {
+	type rule struct {
+		off        bool
+		minWait    time.Duration
+		maxPerHour int
+		threshold  float64 // percent
+	}
+	on := rule{false, 2 * time.Minute, 4, 4}
+	off := rule{true, 2 * time.Minute, 4, 4}
 	for name, tc := range map[string]struct {
 		file string
 		args []string
-		want [4]any // off, min wait, max per hour, threshold
+		want rule
 	}{
-		"defaults": {`{"mode": "tunnel", "transports": {"reality": {}}}`, nil, [4]any{false, 2 * time.Minute, 4, 4.0}},
-		"off":      {`{"mode": "tunnel", "transports": {"reality": {"redial": "off"}}}`, nil, [4]any{true, 2 * time.Minute, 4, 4.0}},
+		"defaults": {`{"mode": "tunnel", "transports": {"reality": {}}}`, nil, on},
+		"off":      {`{"mode": "tunnel", "transports": {"reality": {"redial": "off"}}}`, nil, off},
 		"object": {`{"mode": "tunnel", "transports": {"reality": {"redial": {"min_wait": "5m", "max_attempts_h": 2}, "options": {"loss_threshold_percent": 7.5}}}}`, nil,
-			[4]any{false, 5 * time.Minute, 2, 7.5}},
-		"udp off, reality on":     {`{"mode": "tunnel", "transports": {"reality": {}, "udp": {"redial": "off"}}}`, nil, [4]any{false, 2 * time.Minute, 4, 4.0}},
-		"udp on, reality off":     {`{"mode": "tunnel", "transports": {"reality": {"redial": "off"}, "udp": {"redial": {"min_wait": "1m"}}}}`, nil, [4]any{true, 2 * time.Minute, 4, 4.0}},
-		"reality not listed":      {`{"mode": "tunnel", "transports": {"udp": {}}}`, nil, [4]any{false, 2 * time.Minute, 4, 4.0}},
-		"a flag turns it off":     {`{"mode": "tunnel", "transports": {"reality": {}}}`, []string{"-transports.reality.redial", "off"}, [4]any{true, 2 * time.Minute, 4, 4.0}},
-		"a limit's flag turns on": {`{"mode": "tunnel", "transports": {"reality": {"redial": "off"}}}`, []string{"-transports.reality.redial.min-wait", "3m"}, [4]any{false, 3 * time.Minute, 4, 4.0}},
+			rule{false, 5 * time.Minute, 2, 7.5}},
+		"udp off, reality on":     {`{"mode": "tunnel", "transports": {"reality": {}, "udp": {"redial": "off"}}}`, nil, on},
+		"udp on, reality off":     {`{"mode": "tunnel", "transports": {"reality": {"redial": "off"}, "udp": {"redial": {"min_wait": "1m"}}}}`, nil, off},
+		"reality not listed":      {`{"mode": "tunnel", "transports": {"udp": {}}}`, nil, on},
+		"a flag turns it off":     {`{"mode": "tunnel", "transports": {"reality": {}}}`, []string{"-transports.reality.redial", "off"}, off},
+		"a limit's flag turns on": {`{"mode": "tunnel", "transports": {"reality": {"redial": "off"}}}`, []string{"-transports.reality.redial.min-wait", "3m"}, rule{false, 3 * time.Minute, 4, 4}},
 		"the options flag's threshold": {`{"mode": "tunnel", "transports": {"reality": {"options": {"loss_threshold_percent": 5}}}}`,
-			[]string{"-transports.reality.options", `{"loss_threshold_percent": 9}`}, [4]any{false, 2 * time.Minute, 4, 9.0}},
+			[]string{"-transports.reality.options", `{"loss_threshold_percent": 9}`}, rule{false, 2 * time.Minute, 4, 9}},
 	} {
 		cfg := mustResolve(t, tc.file, tc.args...)
 		lr := cfg.LossRedial()
-		got := [4]any{lr.Off, lr.MinWait, lr.MaxPerHour, cfg.RedialLossThreshold}
+		got := rule{lr.Off, lr.MinWait, lr.MaxPerHour, cfg.RedialLossThreshold}
 		if got != tc.want || lr.Threshold != cfg.RedialLossThreshold/100 {
-			t.Errorf("%s: %v (%+v), want %v", name, got, lr, tc.want)
+			t.Errorf("%s: %+v (%+v), want %+v", name, got, lr, tc.want)
 		}
 	}
 }
@@ -466,5 +494,105 @@ func TestTransportOptionsGoToTheTransport(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
 		}
+	}
+}
+
+// Each setting of Config, a field that config.json replaces (all but how
+// the node is located and run), names with its key: tag the config.json
+// key that takes its place, or a real option of a listed transport
+// (transports.<name>.options.<key>): the refusals beside a config.json
+// quote it as what to use.
+func TestEverySettingNamesARealKey(t *testing.T) {
+	run := []string{"StateDir", "MapFile", "MapPoll", "Connect", "Service", "APISocket", "APIGroup", "TransportOptions", "SettingsFile"}
+	keys := map[string]bool{}
+	for _, k := range configKeys() {
+		keys[k.path] = true
+	}
+	reg, err := Transports(TransportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct := reflect.TypeFor[Config]()
+	for i := range ct.NumField() {
+		f := ct.Field(i)
+		key, tagged := f.Tag.Lookup("key")
+		if slices.Contains(run, f.Name) {
+			if tagged {
+				t.Errorf("%s, a run setting, has a key tag %q", f.Name, key)
+			}
+			continue
+		}
+		if !tagged {
+			t.Errorf("%s has no key tag", f.Name)
+			continue
+		}
+		before, option, isOption := strings.Cut(key, ".options.")
+		if !isOption {
+			if !keys[key] {
+				t.Errorf("%s: key %q is no config.json key", f.Name, key)
+			}
+			continue
+		}
+		name, ok := strings.CutPrefix(before, "transports.")
+		tr, listed := reg.Get(name)
+		if !ok || !listed || !keys[before+".options"] {
+			t.Errorf("%s: key %q: no transport %q", f.Name, key, name)
+			continue
+		}
+		// A real option is refused for its null, an unknown one as unknown.
+		err := tr.Configure(json.RawMessage(`{"` + option + `": null}`))
+		if err == nil || strings.Contains(err.Error(), "unknown option") {
+			t.Errorf("%s: key %q: %s has no option %q (%v)", f.Name, key, name, option, err)
+		}
+	}
+}
+
+// The keys that act carry into the settings the node runs with when set
+// to other values than their defaults, each into its own field.
+func TestTheActingKeysCarryOver(t *testing.T) {
+	dev := mustResolve(t, `{
+  "mode": "tunnel",
+  "interface_name": "tp9",
+  "log_level": "debug",
+  "dns": { "enabled": false },
+  "device": { "fail_closed_after_crash": false, "defaults": { "kill_switch": true, "allow_lan": true } },
+  "transports": { "udp": {} }
+}`)
+	if dev.Interface != "tp9" || dev.LogLevel != "debug" || dev.DNS || dev.FailClosedAfterCrash || !dev.KillSwitch || !dev.AllowLAN {
+		t.Errorf("device: %+v", dev)
+	}
+	def := mustResolve(t, `{"mode": "tunnel", "transports": {"udp": {}}}`)
+	if def.Interface != "" || def.LogLevel != "info" || !def.DNS || !def.FailClosedAfterCrash || def.KillSwitch || def.AllowLAN {
+		t.Errorf("device defaults: %+v", def)
+	}
+	srv := mustResolve(t, `{
+  "mode": "server",
+  "server": { "isolation": "supervisor", "egress": { "private_prefixes": ["10.0.0.0/8", "fd00::/8"], "dns_upstream": ["192.0.2.53", "192.0.2.54:5353"] } },
+  "transports": { "udp": {} }
+}`)
+	if srv.Mode != ModeServer || srv.Isolation != supervisor.IsolationNamespaces || srv.EgressAllowed != "10.0.0.0/8,fd00::/8" || srv.DNSUpstream != "192.0.2.53,192.0.2.54:5353" {
+		t.Errorf("server: %+v", srv)
+	}
+	if got, err := srv.EgressAllowedPrefixes(); err != nil || len(got) != 2 {
+		t.Errorf("server's prefixes %v, %v", got, err)
+	}
+}
+
+// What the transports and the config check against each other's
+// constants is the same bound: udp's smallest max_send_mtu is the
+// overlay's smallest link MTU, and reality's connect bound stays under the
+// path layer's whole dial, which reality can't import.
+func TestTheTransportsBoundsAreTheirUsers(t *testing.T) {
+	if udp.MinSendMTU != dataplane.MinLinkMTU {
+		t.Errorf("udp's smallest max_send_mtu %d, the overlay's smallest link MTU %d", udp.MinSendMTU, dataplane.MinLinkMTU)
+	}
+	r := reality.New(reality.Options{})
+	under := fmt.Sprintf(`{"connect_timeout": %q}`, path.DefaultDialTimeout-time.Millisecond)
+	at := fmt.Sprintf(`{"connect_timeout": %q}`, path.DefaultDialTimeout)
+	if err := r.Configure(json.RawMessage(under)); err != nil {
+		t.Errorf("a connect bound just under the dial's %v: %v", path.DefaultDialTimeout, err)
+	}
+	if err := r.Configure(json.RawMessage(at)); err == nil {
+		t.Errorf("a connect bound of the dial's whole %v taken", path.DefaultDialTimeout)
 	}
 }

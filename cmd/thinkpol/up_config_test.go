@@ -104,11 +104,13 @@ func TestUpRefusesABadConfigFile(t *testing.T) {
 			"flag -server.egress.dns-upstream: server.egress isn't listed"},
 		"a bad value by flag": {`{"mode": "tunnel", "transports": {"udp": {}}}`, []string{"-log-level", "loud"}, `flag -log-level: "loud"`},
 	} {
-		writeConfigFile(t, state, tc.file)
-		code, _, stderr := runCLI(t, append([]string{"up", "-state", state, "-api-socket", ""}, tc.args...)...)
-		if code != exitConfig || !strings.Contains(stderr, tc.want) || !strings.Contains(stderr, filepath.Join(state, agent.ConfigFile)) {
-			t.Errorf("%s: exit %d, stderr %q", name, code, stderr)
-		}
+		t.Run(name, func(t *testing.T) {
+			writeConfigFile(t, state, tc.file)
+			code, _, stderr := runCLI(t, append([]string{"up", "-state", state, "-api-socket", ""}, tc.args...)...)
+			if code != exitConfig || !strings.Contains(stderr, tc.want) || !strings.Contains(stderr, filepath.Join(state, agent.ConfigFile)) {
+				t.Errorf("exit %d, stderr %q", code, stderr)
+			}
+		})
 	}
 }
 
@@ -156,9 +158,11 @@ func TestUpWithoutAConfigFileRunsAsBefore(t *testing.T) {
 	if code != exitConfig || !strings.Contains(stderr, "flag -dns.upstream: a config.json key's flag, and the state directory has no config.json") {
 		t.Errorf("a config.json flag without the file: exit %d, %s", code, stderr)
 	}
-	code, _, stderr = runCLI(t, append([]string{"up"}, append(base, "-mode", "tunnel")...)...)
-	if code != exitConfig || !strings.Contains(stderr, `mode "tunnel"`) {
-		t.Errorf("a config.json mode without the file: exit %d, %s", code, stderr)
+	for _, mode := range []string{"tunnel", "network"} {
+		code, _, stderr = runCLI(t, append([]string{"up"}, append(base, "-mode", mode)...)...)
+		if code != exitConfig || !strings.Contains(stderr, "flag -mode "+mode+": a config.json's mode, and the state directory has no config.json: without one, -mode is device or server") {
+			t.Errorf("a config.json mode without the file: exit %d, %s", code, stderr)
+		}
 	}
 }
 
@@ -172,9 +176,12 @@ func TestUpWithAConfigFileRefusesTheOldSources(t *testing.T) {
 		env      [2]string
 		args     []string
 		nodeFile bool
+		nodeMode os.FileMode
 		want     string
 	}{
-		"node.json beside it":  {nodeFile: true, want: "node.json is there too"},
+		"node.json beside it": {nodeFile: true, want: "node.json is there too"},
+		"a node.json it can't read": {nodeFile: true, nodeMode: 0o644,
+			want: agent.NodeFile + ": mode 0644: want 0600"},
 		"a setting variable":   {env: [2]string{"THINKPOL_LINK_MTU", "1400"}, want: `THINKPOL_LINK_MTU is set: with a config.json, use its key "transports.udp.options.max_send_mtu", or the flag -transports.udp.options`},
 		"the mode's variable":  {env: [2]string{"THINKPOL_MODE", "server"}, want: `THINKPOL_MODE is set: with a config.json, use its key "mode", or the flag -mode`},
 		"an old setting flag":  {args: []string{"-redial-min-wait", "5m"}, want: `flag -redial-min-wait: with a config.json, use its key "transports.reality.redial.min_wait", or the flag -transports.reality.redial.min-wait`},
@@ -188,6 +195,11 @@ func TestUpWithAConfigFileRefusesTheOldSources(t *testing.T) {
 			if tc.nodeFile {
 				if err := os.WriteFile(filepath.Join(state, agent.NodeFile), []byte(`{}`), 0o600); err != nil {
 					t.Fatal(err)
+				}
+				if tc.nodeMode != 0 {
+					if err := os.Chmod(filepath.Join(state, agent.NodeFile), tc.nodeMode); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			if tc.env[0] != "" {

@@ -364,6 +364,31 @@
 // RealityInboundSettings, empty. The target is an IP literal: nodes never
 // resolve names.
 //
+// # Options
+//
+// The node's own settings for reality are its options object
+// (config.json's transports.reality.options), which core passes unread
+// to Configure (transport.Transport): four keys, each bounded, a refusal
+// a transport.OptionError naming it.
+//
+//   - connect_timeout: each TCP connect of a dial, from 500ms to under the
+//     path layer's whole dial (path.DefaultDialTimeout, 6s); 2s by default
+//     (DefaultConnectTimeout).
+//   - unsent_limit_bytes: the unsent bound above: "auto" (the default), 0
+//     for the kernel's, or MinNotSentLowat to MaxNotSentLowat bytes.
+//   - loss_threshold_percent: the share of bytes resent, 0.5 to 50, that
+//     makes a loss window lossy; 4 by default
+//     (DefaultLossThresholdPercent).
+//   - coalesce: the writes above, false by default; checked, read by no
+//     one until TP-304's record-size gate.
+//
+// Configure starts from the transport as New built it (Options), so a
+// key it leaves out changes nothing, and a key it holds overrides what
+// Options said. Until link health's H3b removes the path layer's loss
+// judge, reality hands loss_threshold_percent back ([Transport.LossThreshold]),
+// and the node gives it to that judge, an in-tree stopgap: core reads no
+// other option.
+//
 // # Behind a shared listener
 //
 // On a server node the supervisor owns the public address

@@ -42,15 +42,18 @@ type options struct {
 	Coalesce *bool `json:"coalesce"`
 }
 
-// Configure implements transport.Transport. A key left out takes its
-// default: connect_timeout 2s, unsent_limit_bytes "auto",
-// loss_threshold_percent 4, coalesce false.
+// Configure implements transport.Transport. It starts from the
+// transport as it is, so a key left out changes nothing: New's Options
+// (connect_timeout from ConnectTimeout, unsent_limit_bytes from
+// NotSentLowat and NotSentAuto), else the defaults, connect_timeout 2s,
+// loss_threshold_percent 4 and coalesce false. The node builds its
+// transports with unsent_limit_bytes "auto", its default.
 func (t *Transport) Configure(raw json.RawMessage) error {
 	var o options
 	if err := transport.DecodeOptions(raw, &o); err != nil {
 		return err
 	}
-	connect := DefaultConnectTimeout
+	connect := t.connect
 	if o.ConnectTimeout != nil {
 		d, err := time.ParseDuration(*o.ConnectTimeout)
 		if err != nil || d < 500*time.Millisecond || d >= dialTimeout {
@@ -58,14 +61,14 @@ func (t *Transport) Configure(raw json.RawMessage) error {
 		}
 		connect = d
 	}
-	notSent, auto := 0, true
+	notSent, auto := t.notSent, t.notSentAuto
 	if o.UnsentLimitBytes != nil {
 		var err error
 		if notSent, auto, err = unsentLimit(*o.UnsentLimitBytes); err != nil {
 			return &transport.OptionError{Key: "unsent_limit_bytes", Err: err}
 		}
 	}
-	loss := float64(DefaultLossThresholdPercent)
+	loss := t.LossThreshold() * 100
 	if o.LossThresholdPercent != nil {
 		loss = *o.LossThresholdPercent
 		if !(loss >= 0.5 && loss <= 50) {

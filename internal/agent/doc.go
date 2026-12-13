@@ -124,7 +124,10 @@
 // -api-socket, -api-group, -service, -connect) still work. Without it,
 // the node runs on the node file and the variables as before (TP-319
 // retires them); of config.json's flags only -mode (device or server
-// there) and -log-level are read, over both.
+// there) and -log-level are read, over both. What else reads the node's
+// settings from its state directory (rollback's next start, the crash
+// trace's device check, [ServiceMode]) reads them the same way: config.json
+// when it is there, else the node file (readOperatorSettings).
 //
 // What says where the node's files are (-state, -map, -api-socket,
 // -api-group) or how it is run (-service, -connect) is not in it. The file
@@ -189,13 +192,15 @@
 // regular file with a single link. A server keeps no trace: right after
 // reading the file, before anything else that can fail, `up` detaches
 // stderr from it (emptied, removed, stderr to the null device) unless the
-// node is known to be a device: its node file says "device" (whatever
-// its map), or sets no mode and its map shows the node as a device
-// ([CrashTrace.KeepOnlyOnADevice]). A device mode given only by a flag or
-// the environment isn't enough (the default can't be told from one
-// given: a device that wants one set node.json's "mode"), and a node the
-// map makes a server or doesn't hold, or whose state directory or node
-// file can't be read, keeps none, even of the start's own error. A
+// node is known to be a device: its operator's file, config.json when it
+// is there, else the node file, says so (tunnel or network; device),
+// whatever its map, or the node file sets no mode and its map shows the
+// node as a device ([CrashTrace.KeepOnlyOnADevice]). A device mode given
+// only by a flag or the environment isn't enough (the default can't be
+// told from one given: a device without a config.json that wants one
+// sets node.json's "mode"), and a node the map makes a server or doesn't
+// hold, or whose state directory or operator's file can't be read as
+// `up` reads it, keeps none, even of the start's own error. A
 // server's start detaches the same way once the node is prepared
 // ([Node.KeepLastRun]), warning that a device's definition runs it, and
 // warns of a crash-trace it finds in its state directory otherwise. A
@@ -260,7 +265,8 @@
 // clean-up: the box is a server's). The agent stays up following the
 // space's maps, the local API answers, Status has ModeMismatch (health
 // problem mode_mismatch), and the log says to set "mode": "server" in
-// node.json (or -mode server) and restart. A newer map that makes a
+// the file the settings come from, config.json or node.json
+// ([Config.SettingsFile]), or -mode server, and restart. A newer map that makes a
 // running device a server stops its data plane the same way; one that
 // makes it a device again starts it.
 //

@@ -43,8 +43,10 @@
 // refuses a bad one with an [*OptionError] naming it, and a key left out
 // keeps its default. reality takes connect_timeout, unsent_limit_bytes,
 // loss_threshold_percent and coalesce; udp max_send_mtu, which caps the
-// network MTU its links assume ([SendMTULimiter]). Core never reads an
-// option.
+// network MTU its links assume ([SendMTULimiter]). Core never parses an
+// options object, with one stopgap until link health's H3b: reality hands
+// its loss_threshold_percent back to the node for the path layer's loss
+// judge (reality's Transport.LossThreshold).
 //
 // # Dialing and listening
 //

@@ -177,7 +177,7 @@ func applyLinkSettings(cfg *Config, s NodeSettings, given func(field string) boo
 
 // ReadNodeFile reads and checks NodeFile in dir: a regular file (no
 // symlink) of the service's user (root), readable by no one else
-// (checkNodeFileOwnerMode); none is no settings. Every error but a state
+// (checkOperatorFileOwnerMode); none is no settings. Every error but a state
 // directory that can't be opened is a *ConfigError naming the file.
 func ReadNodeFile(dir string) (NodeSettings, error) {
 	var s NodeSettings
@@ -198,7 +198,7 @@ func ReadNodeFile(dir string) (NodeSettings, error) {
 // readOperatorFile reads the operator's file name (NodeFile, ConfigFile)
 // in the state directory dir: a regular file (no symlink) of the
 // service's user (root), readable by no one else
-// (checkNodeFileOwnerMode); false when there is none. Every error but a
+// (checkOperatorFileOwnerMode); false when there is none. Every error but a
 // state directory that can't be opened is a *ConfigError naming the file.
 func readOperatorFile(dir, name string, limit int64) ([]byte, bool, error) {
 	d, err := openTrustedDir(dir)
@@ -214,19 +214,20 @@ func readOperatorFile(dir, name string, limit int64) ([]byte, bool, error) {
 		return nil, false, &ConfigError{err}
 	}
 	if uid, ok := fileOwner(fi); ok {
-		if err := checkNodeFileOwnerMode(filepath.Join(dir, name), uid, os.Geteuid(), fi.Mode().Perm()); err != nil {
+		if err := checkOperatorFileOwnerMode(filepath.Join(dir, name), uid, os.Geteuid(), fi.Mode().Perm()); err != nil {
 			return nil, false, &ConfigError{err}
 		}
 	}
 	return data, true, nil
 }
 
-// checkNodeFileOwnerMode refuses a node file that isn't the agent's
-// user's (euid: root, as the service runs) or that others may read:
-// the operator's settings are root's alone, 0600. A non-root agent (a
+// checkOperatorFileOwnerMode refuses an operator's file (NodeFile,
+// ConfigFile) that isn't the agent's user's (euid: root, as the service
+// runs) or that others may read: the operator's settings are root's
+// alone, 0600. A non-root agent (a
 // test) can't read a root file of 0600, so its own uid stands in for
 // root.
-func checkNodeFileOwnerMode(path string, uid, euid int, perm fs.FileMode) error {
+func checkOperatorFileOwnerMode(path string, uid, euid int, perm fs.FileMode) error {
 	if uid != euid {
 		want := "root's (chown root it)"
 		if euid != 0 {

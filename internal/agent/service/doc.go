@@ -189,10 +189,12 @@
 // journal (RESIDUAL-RISKS.md RR40). Neither sets stdout (StandardOutPath,
 // StandardOutput): the agent writes nothing there. Install picks the
 // definition by the mode the node will run in ([Installer].Ready,
-// agent.ServiceMode: the node file's mode; with none, device, the
+// agent.ServiceMode: config.json's mode when it is there, tunnel and
+// network a device's, else the node file's; with none, device, the
 // default), and a definition of the other mode isn't taken for one
 // changed by hand, so a node whose mode changed is installed anew without
-// a warning. A node whose node file sets no mode is installed as a device
+// a warning. A node without a config.json whose node file sets no mode
+// is installed as a device
 // only while its map shows it as one: one the map makes a server (a
 // server whose node file lacks "mode": "server", say after an upgrade
 // from when the map's kind picked the mode) or doesn't hold yet gets a

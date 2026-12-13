@@ -192,7 +192,8 @@ func (n *Node) record(pick func() bool) {
 }
 
 // ModeUnknown says why a node's mode isn't known from its state
-// directory (knownMode), ModeKnown when it is.
+// directory (knownMode), ModeKnown when it is. Only a node without a
+// config.json, which always sets the mode, can have one unknown.
 type ModeUnknown int
 
 const (
@@ -205,7 +206,8 @@ const (
 	UnknownNotInMap
 )
 
-// knownMode is the mode a node is known to run in: its node file's (set),
+// knownMode is the mode a node is known to run in: its operator's file's
+// (set: config.json's, or the node file's),
 // whatever its map (a device whose map is broken is one still), or, with
 // none set, device by default while its map (st, unless stErr) shows it
 // as one.
@@ -226,7 +228,7 @@ func knownMode(set *Mode, st State, stErr error) (Mode, ModeUnknown) {
 // installed for: the known mode (knownMode), else server, whose
 // definition keeps no crash trace (PRD S2), with why it isn't known.
 func ServiceMode(dir string) (Mode, ModeUnknown, error) {
-	s, err := ReadNodeFile(dir)
+	s, err := readOperatorSettings(dir)
 	if err != nil {
 		return "", ModeKnown, err
 	}
@@ -234,7 +236,7 @@ func ServiceMode(dir string) (Mode, ModeUnknown, error) {
 	if err != nil {
 		return "", ModeKnown, err
 	}
-	mode, why := knownMode(s.Mode, st, nil)
+	mode, why := knownMode(s.mode, st, nil)
 	if why != ModeKnown {
 		mode = ModeServer
 	}
@@ -242,17 +244,18 @@ func ServiceMode(dir string) (Mode, ModeUnknown, error) {
 }
 
 // knownDevice is whether the node of state directory dir is known to be
-// a device (knownMode); a node file that can't be read says nothing.
+// a device (knownMode); an operator's file that can't be read
+// (readOperatorSettings) says nothing.
 func knownDevice(dir string) bool {
-	s, err := ReadNodeFile(dir)
+	s, err := readOperatorSettings(dir)
 	if err != nil {
 		return false
 	}
 	var st State
-	if s.Mode == nil {
+	if s.mode == nil {
 		st, err = LoadState(dir, filepath.Join(dir, MapFileName))
 	}
-	mode, why := knownMode(s.Mode, st, err)
+	mode, why := knownMode(s.mode, st, err)
 	return why == ModeKnown && mode == ModeDevice
 }
 
@@ -639,6 +642,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		Interface:    n.cfg.Interface,
 		LinkMTU:      n.cfg.LinkMTU,
 		LossRedial:   n.cfg.LossRedial(),
+		SettingsFile: n.cfg.SettingsFile,
 		Log:          log,
 		Blobs:        blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.StateDir, log: log}, Log: log}, n.plat.BlobNet),
 		DNS:          n.cfg.DNS,
@@ -721,7 +725,7 @@ func (n *Node) restoreHost() {
 // over; so does a device-mode node the map makes a server.
 func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 	f := mapFollower{log: n.logs.Logger, keys: n.state.Keys, report: &n.report,
-		removedMsg: "waiting for a map that includes it", device: n.Mode() == ModeDevice}
+		removedMsg: "waiting for a map that includes it", device: n.Mode() == ModeDevice, settingsFile: n.cfg.SettingsFile}
 	if n.state.Removed {
 		f.markRemoved(n.state.Map)
 	} else {

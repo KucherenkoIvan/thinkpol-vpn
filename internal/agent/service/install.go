@@ -143,11 +143,13 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("this node can't run yet: %w", err)
 	}
+	// Only a node without a config.json, which always sets the mode, gets
+	// here with it unknown: node.json is the file to fix.
 	switch why {
 	case agent.UnknownMapShowsServer:
-		in.say("warning: the map makes this node a server, but node.json sets no mode, so it runs as a device, which runs no server: it carries nothing until node.json sets \"mode\": \"server\" (installing a server's definition, which keeps no crash trace)")
+		in.say("warning: the map makes this node a server, but with no config.json node.json sets no mode, so it runs as a device, which runs no server: it carries nothing until node.json sets \"mode\": \"server\" (installing a server's definition, which keeps no crash trace)")
 	case agent.UnknownNotInMap:
-		in.say("warning: node.json sets no mode and the map doesn't include this node yet: installing a definition that keeps no crash trace; a device installs again once a map includes it, or sets \"mode\": \"device\" in node.json")
+		in.say("warning: there is no config.json, node.json sets no mode, and the map doesn't include this node yet: installing a definition that keeps no crash trace; a device installs again once a map includes it, or sets \"mode\": \"device\" in node.json")
 	}
 	def := in.definition(mode)
 	_, err = os.Lstat(in.path(in.System.DefinitionPath()))

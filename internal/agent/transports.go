@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -59,11 +60,22 @@ func Transports(o TransportOptions) (*transport.Registry, error) {
 	for _, name := range slices.Sorted(maps.Keys(o.Options)) {
 		t, ok := reg.Get(name)
 		if !ok {
-			return nil, fmt.Errorf("transport %s: options for a transport this build doesn't have", name)
+			return nil, &TransportConfigError{Name: name, Err: errors.New("no such transport in this build")}
 		}
 		if err := t.Configure(o.Options[name]); err != nil {
-			return nil, fmt.Errorf("transport %s: %w", name, err)
+			return nil, &TransportConfigError{Name: name, Err: err}
 		}
 	}
 	return reg, nil
 }
+
+// TransportConfigError is a transport's refusal of its options object
+// (Transport.Configure, a *transport.OptionError for one key), or options
+// for a transport the build doesn't have.
+type TransportConfigError struct {
+	Name string
+	Err  error
+}
+
+func (e *TransportConfigError) Error() string { return fmt.Sprintf("transport %s: %v", e.Name, e.Err) }
+func (e *TransportConfigError) Unwrap() error { return e.Err }

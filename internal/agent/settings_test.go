@@ -180,7 +180,7 @@ func TestTheNodeFileIsRootsAlone(t *testing.T) {
 		{0, 1000, "node.json: owned by uid 0: want uid 1000's"},
 		{1000, 1000, ""},
 	} {
-		err := checkNodeFileOwnerMode("node.json", tc.uid, tc.euid, 0o600)
+		err := checkOperatorFileOwnerMode("node.json", tc.uid, tc.euid, 0o600)
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || err.Error() != tc.want) {
 			t.Errorf("uid %d, agent's %d: got %v, want %q", tc.uid, tc.euid, err, tc.want)
 		}

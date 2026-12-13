@@ -59,15 +59,17 @@ var (
 	fileConfigType  = reflect.TypeFor[FileConfig]()
 )
 
-// configKeys and grantEntries are FileConfig's, in field order.
-var configKeys, grantEntries = sync.OnceValue(func() []configKey {
-	keys, _ := walkConfig(fileConfigType)
-	return keys
-}), sync.OnceValue(func() []grantEntry {
-	_, entries := walkConfig(fileConfigType)
-	return entries
-})
+// walkedConfig is FileConfig walked once: its keys and its entries.
+var walkedConfig = sync.OnceValues(func() ([]configKey, []grantEntry) { return walkConfig(fileConfigType) })
 
+// configKeys and grantEntries are FileConfig's, in field order.
+func configKeys() []configKey { keys, _ := walkedConfig(); return keys }
+
+func grantEntries() []grantEntry { _, entries := walkedConfig(); return entries }
+
+// walkConfig lists t's keys and entries. It panics on tags that can't
+// work: a number or a duration without both bounds, a string with both an
+// enum and a check.
 func walkConfig(t reflect.Type) (keys []configKey, entries []grantEntry) {
 	var walk func(t reflect.Type, prefix, entry, grant string)
 	walk = func(t reflect.Type, prefix, entry, grant string) {
@@ -95,12 +97,25 @@ func walkConfig(t reflect.Type) (keys []configKey, entries []grantEntry) {
 				}
 				walk(ft, path, e, g)
 			default:
+				checkKeyTags(path, f)
 				keys = append(keys, k)
 			}
 		}
 	}
 	walk(t, "", "", "")
 	return keys, entries
+}
+
+// checkKeyTags panics on a leaf's tags that can't work (walkConfig).
+func checkKeyTags(path string, f reflect.StructField) {
+	_, lo := f.Tag.Lookup("min")
+	_, hi := f.Tag.Lookup("max")
+	switch _, enum := f.Tag.Lookup("enum"); {
+	case (f.Type.Kind() == reflect.Int || f.Type == durationType || f.Type == offDurationType) && (!lo || !hi):
+		panic("agent: config.json key " + path + ": a number or a duration needs min and max tags")
+	case enum && f.Tag.Get("check") != "":
+		panic("agent: config.json key " + path + ": both an enum and a check")
+	}
 }
 
 func jsonName(f reflect.StructField) string {
@@ -127,22 +142,26 @@ func offable(t reflect.Type) bool { return reflect.PointerTo(t).Implements(offab
 // entry listed.
 func defaultFileConfig() FileConfig {
 	var c FileConfig
-	applyDefaults(reflect.ValueOf(&c).Elem())
+	applyDefaults(reflect.ValueOf(&c).Elem(), "")
 	return c
 }
 
-func applyDefaults(v reflect.Value) {
+// applyDefaults sets each default tag in v, the section at key path
+// prefix.
+func applyDefaults(v reflect.Value, prefix string) {
 	for i := range v.NumField() {
 		f, fv := v.Type().Field(i), v.Field(i)
-		if name := jsonName(f); name == "" || name == "-" {
+		name := jsonName(f)
+		if name == "" || name == "-" {
 			continue
 		}
+		path := joinKey(prefix, name)
 		def := f.Tag.Get("default")
 		switch {
 		case f.Type.Kind() == reflect.Pointer:
 			// A listed entry: nil until listed.
 		case isSection(f.Type):
-			applyDefaults(fv)
+			applyDefaults(fv, path)
 			if offable(f.Type) {
 				fv.FieldByName("Off").SetBool(def == "off")
 			}
@@ -150,16 +169,17 @@ func applyDefaults(v reflect.Value) {
 			// None, or the platform's: the zero value.
 		default:
 			if err := setText(fv, f, def); err != nil {
-				panic(fmt.Sprintf("agent: config.json key %s: bad default %q: %v", f.Name, def, err))
+				panic(fmt.Sprintf("agent: config.json key %s: bad default %q: %v", path, def, err))
 			}
 		}
 	}
 }
 
-// newEntry is a listed entry with its defaults.
+// newEntry is a listed entry with its defaults. Its keys' paths aren't
+// known here: a bad default panics naming the entry's type.
 func newEntry(t reflect.Type) reflect.Value {
 	p := reflect.New(t.Elem())
-	applyDefaults(p.Elem())
+	applyDefaults(p.Elem(), t.Elem().Name())
 	return p
 }
 
@@ -253,10 +273,7 @@ func checkString(f reflect.StructField, s string) error {
 		}
 		return err
 	case "prefix":
-		got, err := Config{EgressAllowed: s}.EgressAllowedPrefixes()
-		if err == nil && len(got) != 1 {
-			err = fmt.Errorf("prefix %q: want one prefix", s)
-		}
+		_, err := parseEgressPrefix(s)
 		return err
 	case "rule":
 		_, err := netmap.ParseRule(s)
@@ -376,7 +393,8 @@ func decodeConfigFile(data []byte, c *FileConfig, set map[string]bool) error {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return errors.New("empty: a config.json needs at least its mode")
 	}
-	if err := checkJSONKeys(data, fileConfigType); err != nil {
+	// Keys twice and nulls; decodeSection refuses an unknown key.
+	if err := checkJSONKeys(data, nil); err != nil {
 		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -511,7 +529,11 @@ func BindConfigFlags(fs *flag.FlagSet) *ConfigFlags {
 		fs.Lookup(name).DefValue = def
 	}
 	for _, k := range configKeys() {
-		add(k.flag, "config.json's "+k.path+": "+k.field.Tag.Get("help"), k.field.Tag.Get("default"), k.kind == leafKey && k.field.Type.Kind() == reflect.Bool)
+		help := "config.json's " + k.path + ": " + k.field.Tag.Get("help")
+		if env := legacyEnv(k.flag); env != "" {
+			help += "; without a config.json also (env " + env + ")"
+		}
+		add(k.flag, help, k.field.Tag.Get("default"), k.kind == leafKey && k.field.Type.Kind() == reflect.Bool)
 	}
 	lists := map[string][]string{}
 	var order []string
@@ -527,14 +549,14 @@ func BindConfigFlags(fs *flag.FlagSet) *ConfigFlags {
 	return cf
 }
 
-// Set is whether the flag of that name was given.
-func (cf *ConfigFlags) Set(name string) bool {
+// Given is whether the flag of that name was given.
+func (cf *ConfigFlags) Given(name string) bool {
 	f := cf.byName[name]
 	return f != nil && f.set
 }
 
-// Given are the names of the flags given, sorted.
-func (cf *ConfigFlags) Given() []string {
+// GivenNames are the names of the flags given, sorted.
+func (cf *ConfigFlags) GivenNames() []string {
 	var names []string
 	for name, f := range cf.byName {
 		if f.set {
@@ -598,7 +620,7 @@ func (cf *ConfigFlags) applyKey(c *FileConfig, k configKey, text string, set map
 		}
 		if text == "off" {
 			for _, sub := range configKeys() {
-				if strings.HasPrefix(sub.path, k.path+".") && cf.Set(sub.flag) {
+				if strings.HasPrefix(sub.path, k.path+".") && cf.Given(sub.flag) {
 					return fmt.Errorf("off, with -%s", sub.flag)
 				}
 			}
@@ -609,11 +631,15 @@ func (cf *ConfigFlags) applyKey(c *FileConfig, k configKey, text string, set map
 		if err != nil {
 			return err
 		}
+		// Both objects passed optionsObject: neither fails here.
 		merged, err := jsonObject(fv.Bytes())
 		if err != nil {
-			merged = map[string]json.RawMessage{}
+			return err
 		}
-		overKeys, _ := jsonObject(over)
+		overKeys, err := jsonObject(over)
+		if err != nil {
+			return err
+		}
 		maps.Copy(merged, overKeys)
 		b, err := json.Marshal(merged)
 		if err != nil {

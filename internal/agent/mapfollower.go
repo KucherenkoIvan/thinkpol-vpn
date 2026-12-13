@@ -36,12 +36,21 @@ type mapFollower struct {
 	// and the node runs nothing of the map, as while removed.
 	device   bool
 	mismatch bool
+	// settingsFile is the operator's file the node's settings come from
+	// (Config.SettingsFile), which the mismatch's advice names.
+	settingsFile string
 }
 
 // modeMismatchMsg is what a device-mode node says when the map makes it a
-// server: a server box whose node file lost its mode is left alone.
-const modeMismatchMsg = `the map makes this node a server, but it runs in device mode, which runs no server: ` +
-	`it carries nothing and leaves the host's network alone; set "mode": "server" in node.json (or -mode server) and restart`
+// server: a server box whose operator's file (file: ConfigFile or
+// NodeFile, empty NodeFile) lost its mode is left alone.
+func modeMismatchMsg(file string) string {
+	if file == "" {
+		file = NodeFile
+	}
+	return `the map makes this node a server, but it runs in device mode, which runs no server: ` +
+		`it carries nothing and leaves the host's network alone; set "mode": "server" in ` + file + ` (or -mode server) and restart`
+}
 
 // take takes a newer map if it is one (valid, signed by the space,
 // newer), and reports whether it did; removed when that map removes the
@@ -95,7 +104,7 @@ func (f *mapFollower) checkKind() {
 	f.mismatch = f.device && f.section.Node.Kind == netmap.NodeServer
 	switch {
 	case f.mismatch && !was:
-		f.log.Error(modeMismatchMsg, "version", f.cur.Header().Version)
+		f.log.Error(modeMismatchMsg(f.settingsFile), "version", f.cur.Header().Version)
 	case was && !f.mismatch:
 		f.log.Info("the map makes this node a device again", "version", f.cur.Header().Version)
 	}

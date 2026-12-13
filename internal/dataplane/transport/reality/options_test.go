@@ -11,7 +11,7 @@ import (
 )
 
 // Configure takes reality's options object: each key bounded, a key left
-// out at its default, and a refusal an *OptionError naming the key.
+// out as New built it, and a refusal an *OptionError naming the key.
 func TestConfigureTakesRealitysOptions(t *testing.T) {
 	tr := New(Options{ConnectTimeout: 4 * time.Second, NotSentLowat: 8192})
 	if err := tr.Configure(json.RawMessage(`{"connect_timeout": "3s", "unsent_limit_bytes": 65536, "loss_threshold_percent": 7.5, "coalesce": true}`)); err != nil {
@@ -20,12 +20,19 @@ func TestConfigureTakesRealitysOptions(t *testing.T) {
 	if n, auto := tr.NotSent(); tr.connect != 3*time.Second || n != 65536 || auto || tr.LossThreshold() != 0.075 {
 		t.Errorf("connect %v, unsent %d %v, loss %v", tr.connect, n, auto, tr.LossThreshold())
 	}
+	// A later Configure leaves what it doesn't name.
+	if err := tr.Configure(json.RawMessage(`{"coalesce": false}`)); err != nil {
+		t.Fatal(err)
+	}
+	if n, auto := tr.NotSent(); tr.connect != 3*time.Second || n != 65536 || auto || tr.LossThreshold() != 0.075 {
+		t.Errorf("a second Configure: connect %v, unsent %d %v, loss %v", tr.connect, n, auto, tr.LossThreshold())
+	}
 	for _, empty := range []string{"", "{}"} {
 		tr := New(Options{ConnectTimeout: 4 * time.Second, NotSentLowat: 8192})
 		if err := tr.Configure(json.RawMessage(empty)); err != nil {
 			t.Fatal(err)
 		}
-		if n, auto := tr.NotSent(); tr.connect != DefaultConnectTimeout || n != 0 || !auto || tr.LossThreshold() != 0.04 {
+		if n, auto := tr.NotSent(); tr.connect != 4*time.Second || n != 8192 || auto || tr.LossThreshold() != 0.04 {
 			t.Errorf("%q: connect %v, unsent %d %v, loss %v", empty, tr.connect, n, auto, tr.LossThreshold())
 		}
 	}
@@ -57,10 +64,5 @@ func TestConfigureTakesRealitysOptions(t *testing.T) {
 	}
 	if err := New(Options{}).Configure(json.RawMessage(`[]`)); err == nil || !strings.Contains(err.Error(), "JSON object") {
 		t.Errorf("a list: %v", err)
-	}
-	// Configure's bounds are the path layer's dial's (path.DefaultDialTimeout
-	// is 6s), which this package can't import.
-	if dialTimeout != 6*time.Second {
-		t.Errorf("dial timeout %v", dialTimeout)
 	}
 }

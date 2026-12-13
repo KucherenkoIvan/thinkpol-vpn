@@ -122,9 +122,9 @@ type nextStart struct {
 // readNextStart reads the node of state directory dir as a service's
 // start would: its mode (a server where its map shows one, as
 // ServiceMode installs it), and the kill switch's toggle, the member's
-// (DeviceFile) else the node file's.
+// (DeviceFile) else the operator's file's (readOperatorSettings).
 func readNextStart(dir string) nextStart {
-	s, err := ReadNodeFile(dir)
+	s, err := readOperatorSettings(dir)
 	if err != nil {
 		return nextStart{err: err}
 	}
@@ -132,13 +132,13 @@ func readNextStart(dir string) nextStart {
 	if err != nil {
 		return nextStart{err: err}
 	}
-	switch mode, why := knownMode(s.Mode, st, nil); {
+	switch mode, why := knownMode(s.mode, st, nil); {
 	case why == UnknownNotInMap:
 		return nextStart{err: errors.New("its mode isn't known: its map has no section for it")}
 	case why != ModeKnown || mode == ModeServer:
 		return nextStart{server: true}
 	}
-	on := s.KillSwitch != nil && *s.KillSwitch
+	on := s.killSwitch
 	if st.Device.KillSwitch != nil {
 		on = *st.Device.KillSwitch
 	}
