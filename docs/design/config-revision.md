@@ -3,7 +3,7 @@
 r6, 2026-12-11, approved by the owner.
 Amended 2026-12-11 by link-health r4 and r5: transport options and link settings.
 
-**Approved, not yet built** (tickets TP-310 to TP-319). It replaces [configuration](configuration.md)'s model as those land. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
+**Approved, being built** (tickets TP-310 to TP-319). TP-310 (C1) reads `config.json` from the state directory, and only when it is there, until TP-313 (C4) gives it `/etc/thinkpol/` and `-config`: a node without one runs on `node.json` and the `THINKPOL_*` variables as before, and a node with one refuses both beside it (the location and run variables still work) until TP-319 retires them. It replaces [configuration](configuration.md)'s model as those land. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
 ## Summary
 
