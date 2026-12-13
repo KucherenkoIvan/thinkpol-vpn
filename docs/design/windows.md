@@ -6,7 +6,7 @@ How a Windows device meets what a macOS or Linux device does on master today (TP
 
 ## The detour
 
-**A Windows CLI at parity with macOS and Linux, before anything else** (owner, 2026-12-12): before the configuration revision (TP-310–TP-319), link health (TP-320–TP-325) and M3's chains. The first goal is the owner reaching their Mac from Windows over the tunnel.
+**A Windows CLI at parity with macOS and Linux** (owner, 2026-12-12), built after coalescing (TP-320 → TP-304 → TP-337), then the configuration revision (TP-308, TP-310–TP-319), then TP-338, then TP-307, TP-301, TP-336 and TP-257 (owner, 2026-12-13: coalescing is the priority; Windows is then built on the new configuration layout once); before the rest of link health (TP-321–TP-325) and M3's chains. The first goal is the owner reaching their Mac from Windows over the tunnel.
 
 | In | Out |
 |---|---|
@@ -44,14 +44,14 @@ Windows code goes in `_windows.go` files of the package that owns each seam, whe
 
 `linksMarked` (`agent/killswitch.go:128`) becomes true on Windows (W10): an entry on the LAN serving on 53 or 853 stays in `NoDNS`, and the agent's app-ID permit, like the mark, lets the agent through.
 
-## Files and paths (today's configuration surface)
+## Files and paths
 
-Windows is built on today's node file, device file and state directory; [the revision](#what-the-configuration-revision-changes-later) moves them later.
+Windows is built on the configuration revision's files and locations ([config-revision.md](config-revision.md#locations); owner, 2026-12-13), not on master's node file, device file and state directory; [below](#what-the-configuration-revision-changes).
 
 | What | Linux (macOS) on master | Windows |
 |---|---|---|
 | binary | `/usr/local/bin/thinkpol`, `thinkpol.previous`, `.thinkpol.update.lock`, `.thinkpol.previous.aside`, `.thinkpol.staged-*` | `%ProgramFiles%\thinkpol\thinkpol.exe`, `thinkpol.previous.exe`, the same dot files; `wintun.dll` beside them (decision 12) |
-| state | `/var/lib/thinkpol` (`/private/var/lib/thinkpol`): `node.json`, `device.json`, `node.key`, `space.pub`, `map.bin`, `blobs/`, `crash-trace` | `%ProgramData%\thinkpol\`, the same files |
+| state | `/var/lib/thinkpol` (`/private/var/lib/thinkpol`): `node.json`, `device.json`, `node.key`, `space.pub`, `map.bin`, `blobs/`, `crash-trace` (the revision: `config.json`, `space/`, `preferences.pb`, `crash-trace`, the cache's `blobs/`) | the revision's (owner, 2026-12-13): `%ProgramData%\thinkpol\config.json`, `space\` (`node.key`, `space.pub`, `map.bin`), `preferences.pb`, `crash-trace`, `cache\blobs\` |
 | runtime | `/run/thinkpol` (`/private/var/db/thinkpol`): `agent.lock`, the connect record, route and resolver records | `%ProgramData%\thinkpol\run\`, every record stamped with the boot session |
 | boot session | the kernel's boot id | a nonce in the volatile key `HKLM\SOFTWARE\thinkpol\Boot` |
 | local API | `/run/thinkpol-api/api.sock` | `\\.\pipe\ProtectedPrefix\Administrators\thinkpol\api` |
@@ -153,7 +153,7 @@ Windows is built on today's node file, device file and state directory; [the rev
 - **Start:** the agent reports RUNNING once it holds the host lock, before the node starts, so a slow connect is not a start timeout. Its first engine open backs off until BFE answers.
 - **Stops restart.** Every stop but a shutdown exits with a non-zero service code unless install, uninstall or update marked it intended (a marker in `run\`, stamped with the boot session), so any stop is followed by a restart 5 s later; to keep it stopped, disable it first ([recovery](#recovery)). The reason is BFE: `net stop bfe` stops its dependents first, thinkpol among them, while BFE still runs; the restart starts BFE again. A0 proves the order; failing that, `sc.exe start thinkpol` or a restart brings it back (RR78).
 - **Shutdown.** Stop and preshutdown are accepted at Windows' default 10 s preshutdown timeout [35]; a stop cut short aborts any WFP transaction in flight, leaving the static set whole. A stop leaves the down shape ("a stop is not a disconnect").
-- **Connect-on-boot** is the device file's toggle, as on master: the boot session tells a boot's first start from a restart. A Fast Startup power-on resumes the hibernated agent rather than starting it, so connect-on-boot doesn't fire there: the agent comes back as it was left, as after sleep (A0 confirms).
+- **Connect-on-boot** is a preference in `preferences.pb` (the device file's toggle on master; owner, 2026-12-13): the boot session tells a boot's first start from a restart. A Fast Startup power-on resumes the hibernated agent rather than starting it, so connect-on-boot doesn't fire there: the agent comes back as it was left, as after sleep (A0 confirms).
 
 - **Update** (TP-298 as built, W7): the same command and crash matrix, plus one step. `service install` writes the binary before it stops the service (`install.go:179`, `:186`), and the CLI itself may run from the installed path; Windows refuses to rename over a running image but renames the image itself (A0). So on Windows `replaceFile` first renames `BinaryPath` aside (`.thinkpol.displaced-*`, its name in the journal first), then renames the new file in; running processes keep their image under the new name. `wintun.dll` takes the same step (the old agent still maps it), with its own journal name. The rest holds: the previous is a hard link (NTFS has them), install stops with the intended-stop marker and starts, `syncDir` is `FlushFileBuffers` on the directory handle.
 - **New crash rows** (W7, on every OS with a fake rename): killed between the two renames, `BinaryPath` (or `wintun.dll`) is missing and the displaced copy is the replaced file; the next update, rollback or install renames it back first, and SCM's restarts fail until then (RR87: fails closed). Killed after: master's "installed" row. A displaced copy no process maps is removed by the next run, as staged copies are; a missing or stale DLL is also rewritten by the agent at start. Uninstall run from the installed binary renames it and the DLL aside and deletes it at the next boot (`MOVEFILE_DELAY_UNTIL_REBOOT`).
@@ -201,9 +201,9 @@ The gates, codes and access levels (`AccessControl`, `AccessAdmin`) are [desktop
 
 - **Group.** A local group `thinkpol`, made by install (`net localgroup` through the `Runner`); the console session's user is added (`-user` overrides). Membership counts from the next logon (RR43).
 
-## What the configuration revision changes later
+## What the configuration revision changes
 
-[config-revision.md](config-revision.md) (approved, built after the detour) already lists Windows' locations, and its Q7 approved them: `config.json` and `preferences.pb` in `%ProgramData%\thinkpol\`, the space in `space\`, the cache in `cache\blobs\`, runtime records under `run\` keyed by boot. On Windows it changes only paths and file names: each is a constant in a `_windows.go` file, the trusted-directory check takes any directory, and install applies the same DACL to each new one. Nothing Windows-only reads `node.json` or `device.json` itself (the agent's files do), so nothing here blocks the revision.
+[config-revision.md](config-revision.md) (approved, built before the detour: owner, 2026-12-13) lists Windows' locations, and its Q7 approved them: `config.json` and `preferences.pb` in `%ProgramData%\thinkpol\`, the space in `space\`, the cache in `cache\blobs\`, runtime records under `run\` keyed by boot. On Windows it changes only paths and file names: each is a constant in a `_windows.go` file, the trusted-directory check takes any directory, and install applies the same DACL to each new one. Nothing Windows-only reads `config.json` or `preferences.pb` itself (the agent's files do), so the Windows tickets take the revision's files as they find them.
 
 ## Tickets
 
@@ -230,7 +230,7 @@ Filed (2026-12-12): W1 TP-326, W2 TP-327, W3 TP-328, W4 TP-329, W5 TP-330, W6 TP
 ### The first reach
 
 W3's session B1, in order:
-0. On Windows, in an elevated terminal: the harness's `prepare` (W1) creates `%ProgramFiles%\thinkpol` and `%ProgramData%\thinkpol` with owner Administrators and the protected DACL, copies `thinkpol.exe`, `wintun.dll`, the node key, `space.pub` and the map in from a given folder, and sets each file's owner to Administrators. `up` only opens the state directory (`agent/node.go:403`, `nodefile.go:185`), and a folder made by hand gets the user as owner and `%ProgramData%`'s Users ACEs, which `trusteddir` refuses.
+0. On Windows, in an elevated terminal: the harness's `prepare` (W1) creates `%ProgramFiles%\thinkpol` and `%ProgramData%\thinkpol` with owner Administrators and the protected DACL, copies `thinkpol.exe` and `wintun.dll` in, and the node key, `space.pub` and the map into `space\`, from a given folder, and sets each file's owner to Administrators. `up` only opens the state directory (`agent/node.go:403`, `nodefile.go:185`), and a folder made by hand gets the user as owner and `%ProgramData%`'s Users ACEs, which `trusteddir` refuses.
 1. On the development machine: `thinkpol dev keygen node` for the Windows node; its device section in the map spec, with links over `reality` and over `udp` to an existing Linux server with ingress on, which the Mac also links to (devices don't listen, `netmap/section.go:447`; a server with ingress off refuses devices, `section.go:106-119`; macOS can't be a server); `thinkpol dev map build` re-signs the map.
 2. The new map goes to the server, the Mac and the folder step 0 reads; each running node takes it within its map poll. A Mac on the old map has no route to Windows.
 3. `"%ProgramFiles%\thinkpol\thinkpol.exe" up -routes overlay -connect` (the default `"all"` is refused until W9, decision 20).
