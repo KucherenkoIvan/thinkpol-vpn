@@ -170,8 +170,8 @@ func TestKeyFilesRefuseAValueOfAnotherKind(t *testing.T) {
 		text   string
 		parse  func([]byte) error
 	}{
-		{keyfile.NodeKey, nodeKeyFile(k), func(b []byte) error { _, err := parseNodeKeys("node.key", b); return err }},
-		{keyfile.SpacePublic, trustFile(tr), func(b []byte) error { _, err := parseTrust("space.pub", b); return err }},
+		{keyfile.NodeKey(), nodeKeyFile(k), func(b []byte) error { _, err := parseNodeKeys("node.key", b); return err }},
+		{keyfile.SpacePublic(), trustFile(tr), func(b []byte) error { _, err := parseTrust("space.pub", b); return err }},
 	} {
 		if err := file.parse([]byte(file.text)); err != nil {
 			t.Fatalf("%s as written: %v", file.layout.Name, err)

@@ -260,7 +260,7 @@ func TestKeyFileErrorsNameTheirLocation(t *testing.T) {
 		pub                 bool
 	}{
 		{"a.key", id + sk("00") + wg, "a.key:2:18: map-private-key: node private key must be 32 hex bytes", false},
-		{"b.key", id + sk(key) + wg + "extra: 1\n", `b.key:4:8: unknown field "extra"`, false},
+		{"b.key", id + sk(key) + wg + "extra: 1\n", `b.key:4:1: unknown field "extra"`, false},
 		{"c.key", id + sk(key), "c.key: wireguard-private-key is missing", false},
 		{"d.key", `node-id: "tpnid:0000000000000000"` + "\n" + sk(key) + wg, "d.key:1:10: node-id is zero", false},
 		{"e.pub", id + "map-public-key: tpmappk:" + strings.Repeat("00", 32) + "\nwireguard-public-key: tpwgpk:" + key + "\n", "e.pub:2:17: map-public-key: node public key", true}, // low-order
@@ -293,8 +293,19 @@ func TestKeyFileErrorsNameTheirLocation(t *testing.T) {
 	// map's order.
 	for range 20 {
 		_, err := ReadNodeKey(write("i.key", "zeta: 1\nalpha: 1\nbeta: 1\n"+id+sk(key)+wg))
-		if err == nil || !strings.Contains(err.Error(), `i.key:1:7: unknown field "zeta"`) {
+		if err == nil || !strings.Contains(err.Error(), `i.key:1:1: unknown field "zeta"`) {
 			t.Fatalf("first unknown field: %v", err)
+		}
+	}
+	// A field without a value is in file order too, at its key.
+	for range 20 {
+		_, err := ReadNodeKey(write("j.key", "zeta: 1\nwireguard-key:\n"+id+sk(key)+wg))
+		if err == nil || !strings.Contains(err.Error(), `j.key:1:1: unknown field "zeta"`) {
+			t.Fatalf("a null field before the first wrong one: %v", err)
+		}
+		_, err = ReadNodeKey(write("k.key", id+"map-key:\nzeta: 1\n"+sk(key)+wg))
+		if err == nil || !strings.Contains(err.Error(), "k.key:2:1: map-key is the old name of map-private-key") {
+			t.Fatalf("a null old field: %v", err)
 		}
 	}
 }
@@ -316,11 +327,11 @@ func generatedKeyFiles(t *testing.T) (dir string, cases []keyFileCase) {
 		t.Fatal(err)
 	}
 	return dir, []keyFileCase{
-		{"n.key", keyfile.NodeKey, func(p string) error { _, err := ReadNodeKey(p); return err }},
-		{"n.pub", keyfile.NodePublic, func(p string) error { _, err := ReadNodePublic(p); return err }},
-		{SpaceKeyFile, keyfile.SpaceKey, func(p string) error { _, err := ReadSpaceKeys(p); return err }},
-		{TrustFile, keyfile.SpacePublic, func(p string) error { _, err := ReadTrust(p); return err }},
-		{RecoveryKeyFile, keyfile.RecoveryKey, func(p string) error { _, err := ReadRecoveryKey(p); return err }},
+		{"n.key", keyfile.NodeKey(), func(p string) error { _, err := ReadNodeKey(p); return err }},
+		{"n.pub", keyfile.NodePublic(), func(p string) error { _, err := ReadNodePublic(p); return err }},
+		{SpaceKeyFile, keyfile.SpaceKey(), func(p string) error { _, err := ReadSpaceKeys(p); return err }},
+		{TrustFile, keyfile.SpacePublic(), func(p string) error { _, err := ReadTrust(p); return err }},
+		{RecoveryKeyFile, keyfile.RecoveryKey(), func(p string) error { _, err := ReadRecoveryKey(p); return err }},
 	}
 }
 
@@ -364,7 +375,7 @@ func TestKeyFilesRefuseAValueOfAnotherKind(t *testing.T) {
 	for prefix, v := range values {
 		kinds = append(kinds, kind{prefix, v})
 	}
-	kinds = append(kinds, kind{"", values[keyfile.SigningPrivateKey.Prefix]}) // bare hex, as before typed values
+	kinds = append(kinds, kind{"", values[keyfile.SigningPrivateKey().Prefix]}) // bare hex, as before typed values
 	for _, c := range cases {
 		good := string(readFile(t, filepath.Join(dir, c.file)))
 		for _, f := range c.layout.Fields() {
@@ -427,7 +438,7 @@ func TestKeyFilesRefuseTheOldFormat(t *testing.T) {
 		}
 		// inspect names nodes from the .pub files: an old one is refused
 		// there too, not skipped unnamed.
-		if c.layout.Name == keyfile.NodePublic.Name {
+		if c.layout.Name == keyfile.NodePublic().Name {
 			if _, err := ReadNames(filepath.Dir(path)); !errors.Is(err, keyfile.ErrOldName) {
 				t.Errorf("ReadNames over an old %s: %v", c.file, err)
 			}

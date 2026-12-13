@@ -397,7 +397,7 @@ files is kept for going back.
 On a node, after step 1 (the new binary staged in `$staging`):
 
 **a. Copy and rewrite node.key and space.pub.** On a macOS device too:
-`/var/lib/thinkpol` is `/private/var/lib/thinkpol` there.
+`/var/lib` is `/private/var/lib` there.
 
 ```sh
 ssh root@<node> sh -s <<'EOF'
@@ -419,34 +419,57 @@ s/^(?:wireguard-key|wireguard-public-key): "(?!tpwgpk:)/wireguard-public-key: "t
 s/^(?:signing-key|signing-public-key): "(?!tpsignpk:)/signing-public-key: "tpsignpk:/;
 s/^(?:recovery-key|recovery-public-key): "(?!tprecpk:)/recovery-public-key: "tprecpk:/;
 '
-if ! grep -q '"tp' node.key space.pub; then
-  copy=$(mktemp -d /var/tmp/thinkpol-keys.XXXXXX)
-  cp -p node.key space.pub "$copy"
-  sync
-  echo "copy in $copy"
-fi
-cp -p node.key node.key.new
-perl -pe "$sk" node.key >node.key.new
-cp -p space.pub space.pub.new
-perl -pe "$pk" space.pub >space.pub.new
+list='
+next unless /\S/ && !/^\s*#/;
+if (/^(node-id|space-id|ipv6-network|(?:map|wireguard|signing|recovery)(?:-private|-public)?-key):(?:\s+"?(tp[a-z]+:))?/) {
+  if (defined $2) { print "$ARGV: $1: $2\n" }
+  elsif ($1 eq "ipv6-network") { print "$ARGV: $1: (not a key, no prefix)\n" }
+  else { print "$ARGV: $1: NOT TYPED\n"; $bad = 1 }
+} else { print "$ARGV: line $.: not a key file field\n"; $bad = 1 }
+close ARGV if eof;
+END { exit 1 if $bad }
+'
+old=/var/lib/thinkpol-old-keys
+mkdir -p -m 700 "$old"
+copied=
+for f in node.key space.pub; do
+  if ! grep -Eq '^[a-z-]+: "?tp[a-z]+:' "$f"; then
+    cp -p "$f" "$old/$f"
+    copied="$copied $f"
+  fi
+done
 sync
-mv node.key.new node.key
-mv space.pub.new space.pub
+if [ -n "$copied" ]; then echo "copied$copied to $old"; else echo "nothing needed copying: both files hold typed values"; fi
+echo "copies in $old:" $(ls "$old")
+for f in node.key space.pub; do
+  case $f in *.key) e=$sk ;; *) e=$pk ;; esac
+  cp -p "$f" "$f.new"
+  perl -pe "$e" "$f" >"$f.new"
+done
 sync
-grep -h '^[a-z]' node.key space.pub | cut -d: -f1,2
+for f in node.key space.pub; do
+  [ -s "$f.new" ] || { echo "$f.new is empty: nothing renamed"; exit 1; }
+  mv "$f.new" "$f"
+done
+sync
+perl -ne "$list" node.key space.pub
 EOF
 ```
 
-The first run copies the two files into a new directory, root's only,
-and prints `copy in /var/tmp/thinkpol-keys.<random>`: note it. It
-copies only while neither file holds a typed value yet, so running it
-again, or after a run stopped halfway, makes no second copy and changes
-nothing already rewritten. Each file is written beside, synced and
-renamed over the old one, never left half-written. The last lines list
-the fields with their prefixes, `node-id: "tpnid` … `recovery-public-key:
-"tprecpk`. The running agent keeps the keys it loaded.
+It copies each file that holds no typed value yet, and only those, into
+`/var/lib/thinkpol-old-keys` (root's only), and says which it copied, or
+that nothing needed copying, and what the directory holds. So running it
+again, or after a run stopped halfway, never copies a rewritten file over
+the old one, and changes nothing already rewritten. Each file is written
+beside, synced, checked not empty and renamed over the old one, never
+left half-written. The last lines list each file's fields with their
+prefixes only, never a value: `node.key: node-id: tpnid:` …
+`space.pub: recovery-public-key: tprecpk:`. A line it couldn't rewrite
+(a value not in double quotes) shows as `NOT TYPED`, by field, and the
+script exits 1: write that line's prefix by hand, after the field's new
+name. The running agent keeps the keys it loaded.
 
-**b. Check the files with the new binary's readers:**
+**b. Check the files with the new binary:**
 
 ```sh
 ssh root@<node> "$staging/thinkpol" dev map inspect -keys /var/lib/thinkpol -node-key /var/lib/thinkpol/node.key /var/lib/thinkpol/map.bin
@@ -454,12 +477,14 @@ ssh root@<node> "$staging/thinkpol" dev map inspect -keys /var/lib/thinkpol -nod
 
 It prints `valid map, signed by the space key in …/space.pub`, the
 header, and a `section for …/node.key` block: the map verifies against
-space.pub and node.key opens its section. Anything else: put the copy
-back (d) and stop.
+space.pub and node.key opens its section. This reads both files with the
+map builder's reader, not the agent's; the agent reads them with its own
+when it starts in step 2, and an update it refuses puts the older binary
+back. Anything else here: put the copy back (d) and stop.
 
 **c. Update (step 2), then step 3.** Once the node is back and you won't go
 back to the older binary, remove the copy, which holds the node's
-private keys: `ssh root@<node> rm -r /var/tmp/thinkpol-keys.<random>`.
+private keys: `ssh root@<node> rm -r /var/lib/thinkpol-old-keys`.
 
 **d. Going back to the older binary,** whenever step 2 doesn't end with
 `update done` or later: the older binary can't read the new files, so
@@ -467,15 +492,37 @@ private keys: `ssh root@<node> rm -r /var/tmp/thinkpol-keys.<random>`.
 install` refuses the files). Put the copy back first, then the binary:
 
 ```sh
-ssh root@<node> 'cp -p /var/tmp/thinkpol-keys.<random>/node.key /var/tmp/thinkpol-keys.<random>/space.pub /var/lib/thinkpol/ && sync'
+ssh root@<node> sh -s <<'EOF'
+set -eu
+cd /var/lib/thinkpol
+old=/var/lib/thinkpol-old-keys
+for f in node.key space.pub; do
+  if [ -e "$old/$f" ]; then
+    cp -p "$old/$f" "$f.back"
+  else
+    echo "no copy of $f in $old: it held typed values before; left as it is"
+  fi
+done
+sync
+for f in node.key space.pub; do
+  if [ -e "$f.back" ]; then
+    [ -s "$f.back" ] || { echo "$f.back is empty: not renamed"; exit 1; }
+    mv "$f.back" "$f"
+    echo "put back $f"
+  fi
+done
+sync
+EOF
 ssh root@<node> /usr/local/bin/thinkpol version
 ```
 
-If `version` is still the new one, `ssh root@<node>
-/usr/local/bin/thinkpol service update -rollback` puts the older one
-back. If it is the older one, the update had put it back already, and
-its agent runs on the keys it had loaded; with the copy back, it starts
-again too.
+Each file is copied beside, synced, checked and renamed, as in a; run
+again, it puts the same copy back. If `version` is still the new one,
+`ssh root@<node> /usr/local/bin/thinkpol service update -rollback` puts
+the older one back. If it is the older one, the update had put it back
+already, and its agent runs on the keys it had loaded; with the copy
+back, it starts again too. Keep the copy until the node runs a binary
+that reads typed values.
 
 The machine that builds maps rewrites its `keys/` directory the same way,
 before its next `dev map build` with a newer binary (an older one can't
@@ -484,7 +531,6 @@ build from it afterwards). From the directory that holds `keys/`:
 ```sh
 sh -s <<'EOF'
 set -eu
-cd keys
 sk='
 s/^node-id: "(?!tpnid:)/node-id: "tpnid:/;
 s/^space-id: "(?!tpsid:)/space-id: "tpsid:/;
@@ -501,32 +547,83 @@ s/^(?:wireguard-key|wireguard-public-key): "(?!tpwgpk:)/wireguard-public-key: "t
 s/^(?:signing-key|signing-public-key): "(?!tpsignpk:)/signing-public-key: "tpsignpk:/;
 s/^(?:recovery-key|recovery-public-key): "(?!tprecpk:)/recovery-public-key: "tprecpk:/;
 '
-if ! grep -q '"tp' ./*.key ./*.pub; then
-  copy=$(mktemp -d /var/tmp/thinkpol-keys.XXXXXX)
-  cp -p ./*.key ./*.pub "$copy"
-  sync
-  echo "copy in $copy"
-fi
-for f in ./*.key; do cp -p "$f" "$f.new"; perl -pe "$sk" "$f" >"$f.new"; done
-for f in ./*.pub; do cp -p "$f" "$f.new"; perl -pe "$pk" "$f" >"$f.new"; done
+list='
+next unless /\S/ && !/^\s*#/;
+if (/^(node-id|space-id|ipv6-network|(?:map|wireguard|signing|recovery)(?:-private|-public)?-key):(?:\s+"?(tp[a-z]+:))?/) {
+  if (defined $2) { print "$ARGV: $1: $2\n" }
+  elsif ($1 eq "ipv6-network") { print "$ARGV: $1: (not a key, no prefix)\n" }
+  else { print "$ARGV: $1: NOT TYPED\n"; $bad = 1 }
+} else { print "$ARGV: line $.: not a key file field\n"; $bad = 1 }
+close ARGV if eof;
+END { exit 1 if $bad }
+'
+mkdir -p -m 700 keys-old
+copied=
+for f in keys/*.key keys/*.pub; do
+  if ! grep -Eq '^[a-z-]+: "?tp[a-z]+:' "$f"; then
+    cp -p "$f" keys-old/
+    copied="$copied ${f#keys/}"
+  fi
+done
 sync
-for f in ./*.key ./*.pub; do mv "$f.new" "$f"; done
+if [ -n "$copied" ]; then echo "copied$copied to $PWD/keys-old"; else echo "nothing needed copying: every file holds typed values"; fi
+echo "copies in $PWD/keys-old:" $(ls keys-old)
+for f in keys/*.key keys/*.pub; do
+  case $f in *.key) e=$sk ;; *) e=$pk ;; esac
+  cp -p "$f" "$f.new"
+  perl -pe "$e" "$f" >"$f.new"
+done
 sync
+for f in keys/*.key keys/*.pub; do
+  [ -s "$f.new" ] || { echo "$f.new is empty: not renamed"; exit 1; }
+  mv "$f.new" "$f"
+done
+sync
+perl -ne "$list" keys/*.key keys/*.pub
 EOF
 ```
 
-The first run prints where it copied the old files. Check with the newer
-binary: `thinkpol dev map inspect -keys keys -node-key keys/<name>.key
-map.bin` prints the map and `<name>`'s section, as above. `recovery.key`,
-kept offline, is rewritten where it is kept, from the directory that holds
-it; the first run copies it to `recovery.key.old` beside it:
+It copies, per file, as on a node, into `keys-old` beside `keys/` (yours
+only), and lists the fields as on a node, `ipv6-network` without a prefix.
+Check with the newer binary: `thinkpol dev map inspect -keys keys
+-node-key keys/<name>.key map.bin` prints the map and `<name>`'s
+section, as above. To go back to an older binary, put the copy back the
+same way, from the same directory:
 
 ```sh
 sh -s <<'EOF'
 set -eu
-if ! grep -q '"tp' recovery.key; then
+for c in keys-old/*; do
+  cp -p "$c" "keys/${c#keys-old/}.back"
+done
+sync
+for c in keys-old/*; do
+  f="keys/${c#keys-old/}"
+  [ -s "$f.back" ] || { echo "$f.back is empty: not renamed"; exit 1; }
+  mv "$f.back" "$f"
+  echo "put back $f"
+done
+sync
+EOF
+```
+
+Once no older binary builds maps from `keys/` again, remove the copy,
+which holds the signing seed and every node's private keys: `rm -r
+keys-old`.
+
+`recovery.key`, kept offline, is rewritten where it is kept, from the
+directory that holds it; the first run copies it to `recovery.key.old`
+beside it, and a later run copies nothing once it holds a typed value:
+
+```sh
+sh -s <<'EOF'
+set -eu
+if ! grep -Eq '^[a-z-]+: "?tp[a-z]+:' recovery.key; then
   cp -p recovery.key recovery.key.old
   sync
+  echo "copied recovery.key to recovery.key.old"
+else
+  echo "nothing needed copying: recovery.key holds typed values"
 fi
 cp -p recovery.key recovery.key.new
 perl -pe '
@@ -534,10 +631,21 @@ s/^space-id: "(?!tpsid:)/space-id: "tpsid:/;
 s/^(?:recovery-key|recovery-private-key): "(?!tprecsk:)/recovery-private-key: "tprecsk:/;
 ' recovery.key >recovery.key.new
 sync
+[ -s recovery.key.new ] || { echo "recovery.key.new is empty: not renamed"; exit 1; }
 mv recovery.key.new recovery.key
 sync
+perl -ne '
+next unless /\S/ && !/^\s*#/;
+if (/^(space-id|recovery-key|recovery-private-key):(?:\s+"?(tp[a-z]+:))?/) {
+  if (defined $2) { print "$ARGV: $1: $2\n" } else { print "$ARGV: $1: NOT TYPED\n"; $bad = 1 }
+} else { print "$ARGV: line $.: not a key file field\n"; $bad = 1 }
+END { exit 1 if $bad }
+' recovery.key
 EOF
 ```
+
+Going back: `mv recovery.key.old recovery.key`. Once no older binary
+needs it, `rm recovery.key.old`, a copy of the recovery key.
 
 ## Clocks
 

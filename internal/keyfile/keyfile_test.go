@@ -56,10 +56,10 @@ func TestFilesAreTheDesignsLayout(t *testing.T) {
 		}
 	}
 	// The layouts are copies: changing one changes no file.
-	NodeKey.Fields()[0] = MapPublicKey
-	Fields()[0] = MapPublicKey
-	Files()[0] = SpaceKey
-	if NodeKey.Fields()[0] != NodeID || Fields()[0] != NodeID || Files()[0].Name != "node.key" {
+	NodeKey().Fields()[0] = MapPublicKey()
+	Fields()[0] = MapPublicKey()
+	Files()[0] = SpaceKey()
+	if NodeKey().Fields()[0] != NodeID() || Fields()[0] != NodeID() || Files()[0].Name != "node.key" {
 		t.Fatal("a returned slice aliases the table")
 	}
 }
@@ -93,7 +93,7 @@ func TestValueTakesOnlyItsOwnKind(t *testing.T) {
 }
 
 func TestOldNameNamesTheNewField(t *testing.T) {
-	err := NodeKey.OldName("map-key")
+	err := NodeKey().OldName("map-key")
 	if !errors.Is(err, ErrOldName) || !strings.HasPrefix(err.Error(), "map-key is the old name of map-private-key:") {
 		t.Fatalf("map-key: %v", err)
 	}
@@ -104,14 +104,14 @@ func TestOldNameNamesTheNewField(t *testing.T) {
 			t.Errorf("no %s in %q", line, err)
 		}
 	}
-	if err := SpaceKey.OldName("signing-key"); err == nil || !strings.Contains(err.Error(), `ipv6-network: "<network>"`) || !strings.Contains(err.Error(), `signing-private-key: "tpsignsk:<hex>"`) {
+	if err := SpaceKey().OldName("signing-key"); err == nil || !strings.Contains(err.Error(), `ipv6-network: "<network>"`) || !strings.Contains(err.Error(), `signing-private-key: "tpsignsk:<hex>"`) {
 		t.Errorf("signing-key in space.key: %v", err)
 	}
-	if err := NodePublic.OldName("map-key"); err == nil || !strings.HasPrefix(err.Error(), "map-key is the old name of map-public-key:") {
+	if err := NodePublic().OldName("map-key"); err == nil || !strings.HasPrefix(err.Error(), "map-key is the old name of map-public-key:") {
 		t.Errorf("map-key in a .pub: %v", err)
 	}
 	for _, name := range []string{"node-id", "extra", "", "signing-key"} {
-		if err := NodeKey.OldName(name); err != nil {
+		if err := NodeKey().OldName(name); err != nil {
 			t.Errorf("%q: %v", name, err)
 		}
 	}

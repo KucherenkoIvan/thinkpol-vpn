@@ -163,15 +163,15 @@ func (s *testSpace) verified(t *testing.T, version uint64) *netmap.Map {
 
 // nodeKeyFile is a node.key as `thinkpol dev keygen node` writes it.
 func nodeKeyFile(k NodeKeys) string {
-	return keyFileText("# Keys of node x: private, only x gets this file", keyfile.NodeKey, map[keyfile.Field]string{
-		keyfile.NodeID: k.ID.String(), keyfile.MapPrivateKey: hex.EncodeToString(k.Map[:]), keyfile.WireGuardPrivateKey: hex.EncodeToString(k.WireGuard[:]),
+	return keyFileText("# Keys of node x: private, only x gets this file", keyfile.NodeKey(), map[keyfile.Field]string{
+		keyfile.NodeID(): k.ID.String(), keyfile.MapPrivateKey(): hex.EncodeToString(k.Map[:]), keyfile.WireGuardPrivateKey(): hex.EncodeToString(k.WireGuard[:]),
 	})
 }
 
 // trustFile is a space.pub as `thinkpol dev keygen space` writes it.
 func trustFile(tr netmap.Trust) string {
-	return keyFileText("# Space public keys: every node verifies its maps with them", keyfile.SpacePublic, map[keyfile.Field]string{
-		keyfile.SpaceID: tr.SpaceID.String(), keyfile.SigningPublicKey: hex.EncodeToString(tr.SigningKey), keyfile.RecoveryPublicKey: hex.EncodeToString(tr.RecoveryKey),
+	return keyFileText("# Space public keys: every node verifies its maps with them", keyfile.SpacePublic(), map[keyfile.Field]string{
+		keyfile.SpaceID(): tr.SpaceID.String(), keyfile.SigningPublicKey(): hex.EncodeToString(tr.SigningKey), keyfile.RecoveryPublicKey(): hex.EncodeToString(tr.RecoveryKey),
 	})
 }
 

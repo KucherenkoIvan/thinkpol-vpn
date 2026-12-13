@@ -19,6 +19,8 @@ import (
 	"strings"
 
 	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/ast"
+	"github.com/goccy/go-yaml/parser"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
@@ -182,12 +184,12 @@ func spaceFiles(dir, recoveryDir string, k SpaceKeys) []keyFile {
 	t := k.Trust()
 	id := k.ID.String()
 	return []keyFile{
-		{filepath.Join(dir, SpaceKeyFile), true, "Space signing key: private, keep it where maps are built", keyfile.SpaceKey,
-			map[keyfile.Field]string{keyfile.SpaceID: id, keyfile.IPv6Network: k.IPv6Network.String(), keyfile.SigningPrivateKey: hex.EncodeToString(k.Signing.Seed())}},
-		{filepath.Join(recoveryDir, RecoveryKeyFile), true, "Space recovery key: private, keep it offline", keyfile.RecoveryKey,
-			map[keyfile.Field]string{keyfile.SpaceID: id, keyfile.RecoveryPrivateKey: hex.EncodeToString(k.Recovery.Seed())}},
-		{filepath.Join(dir, TrustFile), false, "Space public keys: every node verifies its maps with them", keyfile.SpacePublic,
-			map[keyfile.Field]string{keyfile.SpaceID: id, keyfile.SigningPublicKey: hex.EncodeToString(t.SigningKey), keyfile.RecoveryPublicKey: hex.EncodeToString(t.RecoveryKey)}},
+		{filepath.Join(dir, SpaceKeyFile), true, "Space signing key: private, keep it where maps are built", keyfile.SpaceKey(),
+			map[keyfile.Field]string{keyfile.SpaceID(): id, keyfile.IPv6Network(): k.IPv6Network.String(), keyfile.SigningPrivateKey(): hex.EncodeToString(k.Signing.Seed())}},
+		{filepath.Join(recoveryDir, RecoveryKeyFile), true, "Space recovery key: private, keep it offline", keyfile.RecoveryKey(),
+			map[keyfile.Field]string{keyfile.SpaceID(): id, keyfile.RecoveryPrivateKey(): hex.EncodeToString(k.Recovery.Seed())}},
+		{filepath.Join(dir, TrustFile), false, "Space public keys: every node verifies its maps with them", keyfile.SpacePublic(),
+			map[keyfile.Field]string{keyfile.SpaceID(): id, keyfile.SigningPublicKey(): hex.EncodeToString(t.SigningKey), keyfile.RecoveryPublicKey(): hex.EncodeToString(t.RecoveryKey)}},
 	}
 }
 
@@ -195,10 +197,10 @@ func nodeFiles(dir, name string, k NodeKeys) []keyFile {
 	pub := k.Public()
 	id := k.ID.String()
 	return []keyFile{
-		{filepath.Join(dir, NodeKeyFile(name)), true, fmt.Sprintf("Keys of node %s: private, only %s gets this file", name, name), keyfile.NodeKey,
-			map[keyfile.Field]string{keyfile.NodeID: id, keyfile.MapPrivateKey: hex.EncodeToString(k.Map[:]), keyfile.WireGuardPrivateKey: hex.EncodeToString(k.WireGuard[:])}},
-		{filepath.Join(dir, NodePublicFile(name)), false, fmt.Sprintf("Id and public keys of node %s, for the map builder", name), keyfile.NodePublic,
-			map[keyfile.Field]string{keyfile.NodeID: id, keyfile.MapPublicKey: pub.Map.String(), keyfile.WireGuardPublicKey: pub.WireGuard.String()}},
+		{filepath.Join(dir, NodeKeyFile(name)), true, fmt.Sprintf("Keys of node %s: private, only %s gets this file", name, name), keyfile.NodeKey(),
+			map[keyfile.Field]string{keyfile.NodeID(): id, keyfile.MapPrivateKey(): hex.EncodeToString(k.Map[:]), keyfile.WireGuardPrivateKey(): hex.EncodeToString(k.WireGuard[:])}},
+		{filepath.Join(dir, NodePublicFile(name)), false, fmt.Sprintf("Id and public keys of node %s, for the map builder", name), keyfile.NodePublic(),
+			map[keyfile.Field]string{keyfile.NodeID(): id, keyfile.MapPublicKey(): pub.Map.String(), keyfile.WireGuardPublicKey(): pub.WireGuard.String()}},
 	}
 }
 
@@ -344,18 +346,24 @@ func readKeyFile(path string, private bool, layout keyfile.File) (keyFields, err
 		return nil, decodeError(path, err)
 	}
 	want := layout.Fields()
+	at := keyPositions(data)
+	for name, v := range f {
+		if _, ok := at[name]; !ok {
+			at[name] = v.pos
+		}
+	}
 	names := slices.Collect(maps.Keys(f))
 	slices.SortFunc(names, func(a, b string) int {
-		return cmp.Or(cmp.Compare(f[a].pos.Line, f[b].pos.Line), cmp.Compare(f[a].pos.Col, f[b].pos.Col))
+		return cmp.Or(cmp.Compare(at[a].Line, at[b].Line), cmp.Compare(at[a].Col, at[b].Col))
 	})
 	for _, name := range names {
 		if slices.ContainsFunc(want, func(w keyfile.Field) bool { return w.Name == name }) {
 			continue
 		}
 		if err := layout.OldName(name); err != nil {
-			return nil, &Error{File: path, Pos: f[name].pos, Msg: err.Error(), Err: err}
+			return nil, &Error{File: path, Pos: at[name], Msg: err.Error(), Err: err}
 		}
-		return nil, &Error{File: path, Pos: f[name].pos, Msg: fmt.Sprintf("unknown field %q", name)}
+		return nil, &Error{File: path, Pos: at[name], Msg: fmt.Sprintf("unknown field %q", name)}
 	}
 	for _, w := range want {
 		if !f[w.Name].set() {
@@ -363,6 +371,34 @@ func readKeyFile(path string, private bool, layout keyfile.File) (keyFields, err
 		}
 	}
 	return f, nil
+}
+
+// keyPositions is where each top-level key of a YAML file is. A field
+// whose value is null has no position of its own (its scalar is never
+// decoded), so file order comes from the keys.
+func keyPositions(data []byte) map[string]Pos {
+	at := map[string]Pos{}
+	file, err := parser.ParseBytes(data, 0)
+	if err != nil {
+		return at
+	}
+	for _, doc := range file.Docs {
+		var values []*ast.MappingValueNode
+		switch body := doc.Body.(type) {
+		case *ast.MappingNode:
+			values = body.Values
+		case *ast.MappingValueNode:
+			values = []*ast.MappingValueNode{body}
+		}
+		for _, v := range values {
+			if t := v.Key.GetToken(); t != nil {
+				if _, seen := at[t.Value]; !seen {
+					at[t.Value] = posOf(v.Key)
+				}
+			}
+		}
+	}
+	return at
 }
 
 // parseField parses one field's typed value with a netmap parser,
@@ -408,18 +444,18 @@ func parseULA(s string) (netip.Prefix, error) {
 // ReadSpaceKeys reads space.key: the space's id, IPv6 network and signing
 // key. The recovery key isn't needed to build maps and is left out.
 func ReadSpaceKeys(path string) (SpaceKeys, error) {
-	f, err := readKeyFile(path, true, keyfile.SpaceKey)
+	f, err := readKeyFile(path, true, keyfile.SpaceKey())
 	if err != nil {
 		return SpaceKeys{}, err
 	}
 	var k SpaceKeys
-	if k.ID, err = parseField(path, f, keyfile.SpaceID, netmap.ParseSpaceID); err != nil {
+	if k.ID, err = parseField(path, f, keyfile.SpaceID(), netmap.ParseSpaceID); err != nil {
 		return SpaceKeys{}, err
 	}
-	if k.IPv6Network, err = parseField(path, f, keyfile.IPv6Network, parseULA); err != nil {
+	if k.IPv6Network, err = parseField(path, f, keyfile.IPv6Network(), parseULA); err != nil {
 		return SpaceKeys{}, err
 	}
-	if k.Signing, err = parseField(path, f, keyfile.SigningPrivateKey, parseSeed); err != nil {
+	if k.Signing, err = parseField(path, f, keyfile.SigningPrivateKey(), parseSeed); err != nil {
 		return SpaceKeys{}, err
 	}
 	return k, nil
@@ -439,15 +475,15 @@ func (k RecoveryKeys) GoString() string { return k.String() }
 // ReadRecoveryKey reads recovery.key. Building maps never needs it; it
 // reads the offline file back the way the other key files are read.
 func ReadRecoveryKey(path string) (RecoveryKeys, error) {
-	f, err := readKeyFile(path, true, keyfile.RecoveryKey)
+	f, err := readKeyFile(path, true, keyfile.RecoveryKey())
 	if err != nil {
 		return RecoveryKeys{}, err
 	}
 	var k RecoveryKeys
-	if k.ID, err = parseField(path, f, keyfile.SpaceID, netmap.ParseSpaceID); err != nil {
+	if k.ID, err = parseField(path, f, keyfile.SpaceID(), netmap.ParseSpaceID); err != nil {
 		return RecoveryKeys{}, err
 	}
-	if k.Recovery, err = parseField(path, f, keyfile.RecoveryPrivateKey, parseSeed); err != nil {
+	if k.Recovery, err = parseField(path, f, keyfile.RecoveryPrivateKey(), parseSeed); err != nil {
 		return RecoveryKeys{}, err
 	}
 	return k, nil
@@ -455,18 +491,18 @@ func ReadRecoveryKey(path string) (RecoveryKeys, error) {
 
 // ReadTrust reads space.pub.
 func ReadTrust(path string) (netmap.Trust, error) {
-	f, err := readKeyFile(path, false, keyfile.SpacePublic)
+	f, err := readKeyFile(path, false, keyfile.SpacePublic())
 	if err != nil {
 		return netmap.Trust{}, err
 	}
 	var t netmap.Trust
-	if t.SpaceID, err = parseField(path, f, keyfile.SpaceID, netmap.ParseSpaceID); err != nil {
+	if t.SpaceID, err = parseField(path, f, keyfile.SpaceID(), netmap.ParseSpaceID); err != nil {
 		return netmap.Trust{}, err
 	}
-	if t.SigningKey, err = parseField(path, f, keyfile.SigningPublicKey, parseEd25519Public); err != nil {
+	if t.SigningKey, err = parseField(path, f, keyfile.SigningPublicKey(), parseEd25519Public); err != nil {
 		return netmap.Trust{}, err
 	}
-	if t.RecoveryKey, err = parseField(path, f, keyfile.RecoveryPublicKey, parseEd25519Public); err != nil {
+	if t.RecoveryKey, err = parseField(path, f, keyfile.RecoveryPublicKey(), parseEd25519Public); err != nil {
 		return netmap.Trust{}, err
 	}
 	return t, nil
@@ -474,7 +510,7 @@ func ReadTrust(path string) (netmap.Trust, error) {
 
 // ReadNodeKey reads a node's id and private keys from <name>.key.
 func ReadNodeKey(path string) (NodeKeys, error) {
-	f, err := readKeyFile(path, true, keyfile.NodeKey)
+	f, err := readKeyFile(path, true, keyfile.NodeKey())
 	if err != nil {
 		return NodeKeys{}, err
 	}
@@ -482,26 +518,26 @@ func ReadNodeKey(path string) (NodeKeys, error) {
 	if k.ID, err = parseNodeID(path, f); err != nil {
 		return NodeKeys{}, err
 	}
-	if k.Map, err = parseField(path, f, keyfile.MapPrivateKey, netmap.ParseNodePrivateKey); err != nil {
+	if k.Map, err = parseField(path, f, keyfile.MapPrivateKey(), netmap.ParseNodePrivateKey); err != nil {
 		return NodeKeys{}, err
 	}
-	if k.WireGuard, err = parseField(path, f, keyfile.WireGuardPrivateKey, netmap.ParseWireGuardPrivateKey); err != nil {
+	if k.WireGuard, err = parseField(path, f, keyfile.WireGuardPrivateKey(), netmap.ParseWireGuardPrivateKey); err != nil {
 		return NodeKeys{}, err
 	}
 	return k, nil
 }
 
 func parseNodeID(path string, f keyFields) (netmap.NodeID, error) {
-	id, err := parseField(path, f, keyfile.NodeID, netmap.ParseNodeID)
+	id, err := parseField(path, f, keyfile.NodeID(), netmap.ParseNodeID)
 	if err == nil && id.IsZero() {
-		err = &Error{File: path, Pos: f[keyfile.NodeID.Name].pos, Msg: "node-id is zero"}
+		err = &Error{File: path, Pos: f[keyfile.NodeID().Name].pos, Msg: "node-id is zero"}
 	}
 	return id, err
 }
 
 // ReadNodePublic reads a node's id and public keys from <name>.pub.
 func ReadNodePublic(path string) (NodePublic, error) {
-	f, err := readKeyFile(path, false, keyfile.NodePublic)
+	f, err := readKeyFile(path, false, keyfile.NodePublic())
 	if err != nil {
 		return NodePublic{}, err
 	}
@@ -509,10 +545,10 @@ func ReadNodePublic(path string) (NodePublic, error) {
 	if p.ID, err = parseNodeID(path, f); err != nil {
 		return NodePublic{}, err
 	}
-	if p.Map, err = parseField(path, f, keyfile.MapPublicKey, netmap.ParseNodePublicKey); err != nil {
+	if p.Map, err = parseField(path, f, keyfile.MapPublicKey(), netmap.ParseNodePublicKey); err != nil {
 		return NodePublic{}, err
 	}
-	if p.WireGuard, err = parseField(path, f, keyfile.WireGuardPublicKey, netmap.ParseWireGuardKey); err != nil {
+	if p.WireGuard, err = parseField(path, f, keyfile.WireGuardPublicKey(), netmap.ParseWireGuardKey); err != nil {
 		return NodePublic{}, err
 	}
 	return p, nil

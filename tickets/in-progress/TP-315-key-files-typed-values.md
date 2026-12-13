@@ -51,3 +51,4 @@ Every key file keygen writes names what each value is, and each value carries a 
 - 2026-12-13 out of scope, for the board: one strict parser shared by devmap and the agent (devmap's YAML takes comments, single quotes and flow forms the node refuses).
 - 2026-12-13 checks at eda4abef: Mac go test ./... (whole tree) exit 0; make lint exit 0; GOOS=linux and GOOS=windows go vet ./... exit 0; make test on Linux exit 0; lab-gotest PKG=./lab of TestLocalAPI, TestDiagShowsWhatTheHostHolds, TestUpRunsTheM0Space, TestBlobDistribution, TestNodeKeySecretsReadsEveryKey exit 0 (57–81 s each). No full lab: the lab changes stay inside those tests' guards.
 - 2026-12-13 in-progress → review
+- 2026-12-13 review → in-progress (review round 2)

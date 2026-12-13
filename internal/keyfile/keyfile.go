@@ -21,24 +21,39 @@ type Field struct {
 	Kind string
 }
 
-// The fields of the key files; Files lays them out.
+// The fields of the key files; Files lays them out. The table is
+// unexported so no package can change it; the functions below return
+// copies.
 var (
-	NodeID              = Field{Name: "node-id", Prefix: "tpnid:", Kind: "a node id"}
-	MapPrivateKey       = Field{Name: "map-private-key", Was: "map-key", Prefix: "tpmapsk:", Kind: "a map private key"}
-	MapPublicKey        = Field{Name: "map-public-key", Was: "map-key", Prefix: "tpmappk:", Kind: "a map public key"}
-	WireGuardPrivateKey = Field{Name: "wireguard-private-key", Was: "wireguard-key", Prefix: "tpwgsk:", Kind: "a WireGuard private key"}
-	WireGuardPublicKey  = Field{Name: "wireguard-public-key", Was: "wireguard-key", Prefix: "tpwgpk:", Kind: "a WireGuard public key"}
-	SpaceID             = Field{Name: "space-id", Prefix: "tpsid:", Kind: "a space id"}
-	IPv6Network         = Field{Name: "ipv6-network", Kind: "the space's IPv6 network"}
-	SigningPrivateKey   = Field{Name: "signing-private-key", Was: "signing-key", Prefix: "tpsignsk:", Kind: "a signing private key"}
-	SigningPublicKey    = Field{Name: "signing-public-key", Was: "signing-key", Prefix: "tpsignpk:", Kind: "a signing public key"}
-	RecoveryPrivateKey  = Field{Name: "recovery-private-key", Was: "recovery-key", Prefix: "tprecsk:", Kind: "a recovery private key"}
-	RecoveryPublicKey   = Field{Name: "recovery-public-key", Was: "recovery-key", Prefix: "tprecpk:", Kind: "a recovery public key"}
+	nodeID              = Field{Name: "node-id", Prefix: "tpnid:", Kind: "a node id"}
+	mapPrivateKey       = Field{Name: "map-private-key", Was: "map-key", Prefix: "tpmapsk:", Kind: "a map private key"}
+	mapPublicKey        = Field{Name: "map-public-key", Was: "map-key", Prefix: "tpmappk:", Kind: "a map public key"}
+	wireGuardPrivateKey = Field{Name: "wireguard-private-key", Was: "wireguard-key", Prefix: "tpwgsk:", Kind: "a WireGuard private key"}
+	wireGuardPublicKey  = Field{Name: "wireguard-public-key", Was: "wireguard-key", Prefix: "tpwgpk:", Kind: "a WireGuard public key"}
+	spaceID             = Field{Name: "space-id", Prefix: "tpsid:", Kind: "a space id"}
+	ipv6Network         = Field{Name: "ipv6-network", Kind: "the space's IPv6 network"}
+	signingPrivateKey   = Field{Name: "signing-private-key", Was: "signing-key", Prefix: "tpsignsk:", Kind: "a signing private key"}
+	signingPublicKey    = Field{Name: "signing-public-key", Was: "signing-key", Prefix: "tpsignpk:", Kind: "a signing public key"}
+	recoveryPrivateKey  = Field{Name: "recovery-private-key", Was: "recovery-key", Prefix: "tprecsk:", Kind: "a recovery private key"}
+	recoveryPublicKey   = Field{Name: "recovery-public-key", Was: "recovery-key", Prefix: "tprecpk:", Kind: "a recovery public key"}
 )
 
+// The fields, each a copy of the table's.
+func NodeID() Field              { return nodeID }
+func MapPrivateKey() Field       { return mapPrivateKey }
+func MapPublicKey() Field        { return mapPublicKey }
+func WireGuardPrivateKey() Field { return wireGuardPrivateKey }
+func WireGuardPublicKey() Field  { return wireGuardPublicKey }
+func SpaceID() Field             { return spaceID }
+func IPv6Network() Field         { return ipv6Network }
+func SigningPrivateKey() Field   { return signingPrivateKey }
+func SigningPublicKey() Field    { return signingPublicKey }
+func RecoveryPrivateKey() Field  { return recoveryPrivateKey }
+func RecoveryPublicKey() Field   { return recoveryPublicKey }
+
 var fields = []Field{
-	NodeID, MapPrivateKey, MapPublicKey, WireGuardPrivateKey, WireGuardPublicKey,
-	SpaceID, IPv6Network, SigningPrivateKey, SigningPublicKey, RecoveryPrivateKey, RecoveryPublicKey,
+	nodeID, mapPrivateKey, mapPublicKey, wireGuardPrivateKey, wireGuardPublicKey,
+	spaceID, ipv6Network, signingPrivateKey, signingPublicKey, recoveryPrivateKey, recoveryPublicKey,
 }
 
 // Fields returns every field of every key file.
@@ -58,14 +73,21 @@ func (f File) Fields() []Field { return slices.Clone(f.fields) }
 // The key files keygen writes. A node's NodeKey is <name>.key on the
 // machine that makes keys and node.key in the node's state directory.
 var (
-	NodeKey     = File{"node.key", []Field{NodeID, MapPrivateKey, WireGuardPrivateKey}}
-	NodePublic  = File{"<name>.pub", []Field{NodeID, MapPublicKey, WireGuardPublicKey}}
-	SpacePublic = File{"space.pub", []Field{SpaceID, SigningPublicKey, RecoveryPublicKey}}
-	SpaceKey    = File{"space.key", []Field{SpaceID, IPv6Network, SigningPrivateKey}}
-	RecoveryKey = File{"recovery.key", []Field{SpaceID, RecoveryPrivateKey}}
+	nodeKey     = File{"node.key", []Field{nodeID, mapPrivateKey, wireGuardPrivateKey}}
+	nodePublic  = File{"<name>.pub", []Field{nodeID, mapPublicKey, wireGuardPublicKey}}
+	spacePublic = File{"space.pub", []Field{spaceID, signingPublicKey, recoveryPublicKey}}
+	spaceKey    = File{"space.key", []Field{spaceID, ipv6Network, signingPrivateKey}}
+	recoveryKey = File{"recovery.key", []Field{spaceID, recoveryPrivateKey}}
 )
 
-var files = []File{NodeKey, NodePublic, SpacePublic, SpaceKey, RecoveryKey}
+// The files, each a copy of the table's (File.Fields copies its fields).
+func NodeKey() File     { return nodeKey }
+func NodePublic() File  { return nodePublic }
+func SpacePublic() File { return spacePublic }
+func SpaceKey() File    { return spaceKey }
+func RecoveryKey() File { return recoveryKey }
+
+var files = []File{nodeKey, nodePublic, spacePublic, spaceKey, recoveryKey}
 
 // Files returns every key file's layout.
 func Files() []File { return slices.Clone(files) }

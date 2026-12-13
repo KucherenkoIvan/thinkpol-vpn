@@ -88,34 +88,34 @@ func (k NodeKeys) String() string   { return "NodeKeys(" + k.ID.String() + ", re
 func (k NodeKeys) GoString() string { return k.String() }
 
 func parseNodeKeys(path string, data []byte) (NodeKeys, error) {
-	f, err := keyFields(path, data, keyfile.NodeKey)
+	f, err := keyFields(path, data, keyfile.NodeKey())
 	if err != nil {
 		return NodeKeys{}, err
 	}
 	var k NodeKeys
-	if k.ID, err = netmap.ParseNodeID(f[keyfile.NodeID.Name]); err != nil {
+	if k.ID, err = netmap.ParseNodeID(f[keyfile.NodeID().Name]); err != nil {
 		return NodeKeys{}, fmt.Errorf("%s: node-id: %w", path, err)
 	}
 	if k.ID.IsZero() {
 		return NodeKeys{}, fmt.Errorf("%s: node-id is zero", path)
 	}
 	// Parse errors name the field, never the value.
-	if k.Map, err = netmap.ParseNodePrivateKey(f[keyfile.MapPrivateKey.Name]); err != nil {
-		return NodeKeys{}, fmt.Errorf("%s: %s: must be 32 hex bytes", path, keyfile.MapPrivateKey.Name)
+	if k.Map, err = netmap.ParseNodePrivateKey(f[keyfile.MapPrivateKey().Name]); err != nil {
+		return NodeKeys{}, fmt.Errorf("%s: %s: must be 32 hex bytes", path, keyfile.MapPrivateKey().Name)
 	}
-	if k.WireGuard, err = netmap.ParseWireGuardPrivateKey(f[keyfile.WireGuardPrivateKey.Name]); err != nil {
-		return NodeKeys{}, fmt.Errorf("%s: %s: must be 32 hex bytes", path, keyfile.WireGuardPrivateKey.Name)
+	if k.WireGuard, err = netmap.ParseWireGuardPrivateKey(f[keyfile.WireGuardPrivateKey().Name]); err != nil {
+		return NodeKeys{}, fmt.Errorf("%s: %s: must be 32 hex bytes", path, keyfile.WireGuardPrivateKey().Name)
 	}
 	return k, nil
 }
 
 func parseTrust(path string, data []byte) (netmap.Trust, error) {
-	f, err := keyFields(path, data, keyfile.SpacePublic)
+	f, err := keyFields(path, data, keyfile.SpacePublic())
 	if err != nil {
 		return netmap.Trust{}, err
 	}
 	var t netmap.Trust
-	if t.SpaceID, err = netmap.ParseSpaceID(f[keyfile.SpaceID.Name]); err != nil {
+	if t.SpaceID, err = netmap.ParseSpaceID(f[keyfile.SpaceID().Name]); err != nil {
 		return netmap.Trust{}, fmt.Errorf("%s: space-id: %w", path, err)
 	}
 	if t.SpaceID.IsZero() {
@@ -124,7 +124,7 @@ func parseTrust(path string, data []byte) (netmap.Trust, error) {
 	for _, k := range []struct {
 		field keyfile.Field
 		to    *ed25519.PublicKey
-	}{{keyfile.SigningPublicKey, &t.SigningKey}, {keyfile.RecoveryPublicKey, &t.RecoveryKey}} {
+	}{{keyfile.SigningPublicKey(), &t.SigningKey}, {keyfile.RecoveryPublicKey(), &t.RecoveryKey}} {
 		b, err := hex.DecodeString(f[k.field.Name])
 		if err != nil || len(b) != ed25519.PublicKeySize {
 			return netmap.Trust{}, fmt.Errorf("%s: %s: must be %d hex bytes", path, k.field.Name, ed25519.PublicKeySize)

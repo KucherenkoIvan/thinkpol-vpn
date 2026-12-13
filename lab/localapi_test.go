@@ -405,7 +405,6 @@ func TestDisconnectLeavesNothingBehind(t *testing.T) {
 	}
 }
 
-// addrOn is a node's addresses on a network, if it is on it.
 // nodeKeySecrets are the keys of a node's node.key and space.pub, read
 // with cat: each key field's value, which no status may show. A file
 // missing one (a renamed field, a changed prefix) is an error, so a scan
@@ -413,10 +412,10 @@ func TestDisconnectLeavesNothingBehind(t *testing.T) {
 // them.
 func nodeKeySecrets(cat func(file string) string) ([]string, error) {
 	var keys []string
-	for _, file := range []keyfile.File{keyfile.NodeKey, keyfile.SpacePublic} {
+	for _, file := range []keyfile.File{keyfile.NodeKey(), keyfile.SpacePublic()} {
 		text := cat(file.Name)
 		for _, f := range file.Fields() {
-			if f == keyfile.NodeID || f == keyfile.SpaceID {
+			if f == keyfile.NodeID() || f == keyfile.SpaceID() {
 				continue
 			}
 			m := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(f.Name+`: "`+f.Prefix) + `([0-9a-f]{64})"$`).FindStringSubmatch(text)
@@ -454,6 +453,7 @@ func TestNodeKeySecretsReadsEveryKey(t *testing.T) {
 	}
 }
 
+// addrOn is a node's addresses on a network, if it is on it.
 func addrOn(n *lab.Node, network string) (addrs []string, ok bool) {
 	defer func() {
 		if recover() != nil {
