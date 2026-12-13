@@ -143,11 +143,11 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 
 | ID | Requirement | Pri | M |
 |---|---|---|---|
-| D1 | Runs on macOS, Linux, Windows | must | M1 (macOS, Linux), M5 (Windows) |
+| D1 | Runs on macOS, Linux, Windows | must | M1 (macOS, Linux), M2w (Windows CLI, a detour before M3; owner, 2026-12-12), M5 (Windows tray) |
 | D2 | Privileged background service + unprivileged tray app; the tray app talks to the service locally | must | M5 |
 | D3 | Tray: connect/disconnect, status (chain, entry in use, health), space switcher, rule preset switcher | must | M5 |
-| D4 | Kill switch toggle (default off): when on and the tunnel is down, nothing leaves except traffic to entry nodes; allow-LAN option. Its off state is made unmissable: the tray's colour and notifications (TP-049), and status shows it (owner, 2026-11-12). After an agent crash the device **fails closed by default** under the "everything" and "all but domestic" presets (opt-out); a deliberate disconnect follows the toggle | must | M2 (macOS, Linux), M5 (Windows) |
-| D5 | Connect-on-boot toggle (default off) | must | M2 (macOS, Linux), M5 (tray toggle, Windows) |
+| D4 | Kill switch toggle (default off): when on and the tunnel is down, nothing leaves except traffic to entry nodes; allow-LAN option. Its off state is made unmissable: the tray's colour and notifications (TP-049), and status shows it (owner, 2026-11-12). After an agent crash the device **fails closed by default** under the "everything" and "all but domestic" presets (opt-out); a deliberate disconnect follows the toggle | must | M2 (macOS, Linux), M2w (Windows; owner, 2026-12-12), M5 (tray toggle) |
+| D5 | Connect-on-boot toggle (default off) | must | M2 (macOS, Linux), M2w (Windows; owner, 2026-12-12), M5 (tray toggle) |
 | D6 | No IPv6 leaks: IPv6 goes through the tunnel or is blocked while connected, and stays blocked after a crash, but for the rows of [RESIDUAL-RISKS.md](RESIDUAL-RISKS.md) whose Breaks column names D6 | must | M1 (Linux). macOS: the kill switch's IPv6 half and the route table's IPv6 routes are proven by proxy (owner, 2026-11-16: they share all their logic with IPv4 behaviour proven on a device), except the kill switch's IPv6-only passes (DHCPv6, neighbour discovery, MLD), its kill of IPv6 states made before it loaded, RR16 and routes with a zoned (link-local) gateway; the IPv6 guard, which decides IPv6 first while its anchor is in place (connected, or a crashed run's anchor), waits for a network with native IPv6 (RR15, TP-096; owner, 2026-11-17) |
 | D7 | Join a space from an invite link or QR code without a terminal; the device stays pending until the admin approves it | must | M5 |
 | D8 | CLI covering everything the tray does | must | M1 |
@@ -193,9 +193,10 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | M0 | Overlay | Two Linux nodes in the lab, hand-made signed map in the need-to-know format, `udp` transport, relay paths, device ↔ device ping. The server agent already runs each space as its own isolated worker |
 | M1 | Working core | Per-node ingress/egress settings, an egress node, rules with GeoIP, DNS, IPv6 handling, macOS and Linux clients via CLI. Leak guarantees are proven on Linux. On macOS, M1 proves the data plane, DNS resolution and that the IPv6 guard loads; what is unproven there is in [milestones](docs/design/milestones.md). Confinement after a crash (kill switch, TP-048) comes in M2. Daily use starts once a disguised transport passes the censor lab (M2) |
 | M2 | Disguise | `reality` transport with probe fallback, censor lab v1; kill switch and connect-on-boot on macOS/Linux (TP-048, TP-046) |
+| M2w | Windows CLI (a detour, owner, 2026-12-12) | A Windows device at parity with macOS and Linux from the CLI, before M3: both route layouts, leak guard, kill switch, DNS, connect-on-boot, the service, the local API ([windows](docs/design/windows.md#the-detour)). The tray stays M5 |
 | M3 | Chains | Multi-hop chains, hop groups with failover; lab whitelist mode (chains through an allowlisted entry): deferred: whitelist mode is under research (owner, 2026-11-07) |
 | M4 | Control plane | Controller on go-kernel: spaces, members, invites, SSH provisioning, map gossip, hosting grants and shared nodes, node safety, telemetry, admin panel with canvas and dashboards |
-| M5 | Desktop client | Tray app on macOS, Linux, Windows; invite links; space switcher (kill-switch and connect-on-boot toggles in the tray; Windows enforcement) |
+| M5 | Desktop client | Tray app on macOS, Linux, Windows; invite links; space switcher (kill-switch and connect-on-boot toggles in the tray; Windows enforcement moves to M2w, owner, 2026-12-12) |
 | — | **MVP = M0–M5** | |
 | next | Android | Client on Android (data plane already buildable for mobile) |
 | later | | Domain rules in userspace mode, direct paths, traffic shaping, `ws` behind a CDN, ephemeral nodes |
@@ -219,7 +220,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | Running an entry inside Russia exposes its owner | Since 2025 KoAP article 13.52 fines the owner of hardware or software that gives access to blocked resources, private persons included; since 26 June 2026 a hosting provider must stop serving such an owner (law 210-FZ), and users report virtual machines closed on suspicion of VPN use. An in-country entry is a legal risk to whoever runs it, not only a seizure risk: the docs say so before anyone sets one up, and such entries are treated as disposable (ephemeral nodes later) |
 | A shared node is lost or its node owner stops cooperating | Guest spaces keep alternative entries in their hop groups; revocation is clean on both sides |
 | Scope: this is several products in one | Milestones each deliver something usable; the lab defines "done"; the MVP excludes mobile and direct paths |
-| Windows (Wintun, routing, service install) eats time | Last in the MVP; nothing earlier depends on it |
+| Windows (Wintun, routing, service install) eats time | A bounded detour before M3 (M2w; owner, 2026-12-12): the CLI only, the tray stays M5; serial tickets, each keeping master green; proven on one real device, no CI runners or VMs; sizes planned at 1.5–2x |
 | The canvas editor clashes with go-kernel's server-rendered `webui` | Canvas as a JS island inside htmx pages; record it as a kernel lesson (provisional; the frontend stack is revisited in TP-086) |
 
 ## Decisions

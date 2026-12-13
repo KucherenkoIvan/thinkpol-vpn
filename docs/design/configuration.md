@@ -2,6 +2,8 @@
 
 Where a setting lives, who may change it, and which value wins. Decided in the owner's session on the API overview's findings F1, F2 and F8 ([verdicts](api-overview.md#verdicts-owner-2026-11-07)). TP-166 built the node file and the device file, TP-048 the kill switch's toggles; the capability ceiling (TP-183) is still to come. The mechanism is in the `agent` package doc ("Configuration and logs", "A device's connection"). The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
+**A revision is proposed:** [config-revision.md](config-revision.md) (r6, awaiting the owner's approval) replaces this model with four kinds of file in four places, `config.json` and `preferences.pb`; until it is approved and built, this file describes what runs.
+
 ## Three levels
 
 Configuration has three levels (owner, 2026-11-07). Each narrows the one above it, never widens it.
@@ -122,4 +124,4 @@ From the orchestrator's review, not decided:
 - A network-level minimum the admin can require (e.g. the kill switch on) that a member can't turn off.
 - The initial settings an invite carries.
 - Settings per OS user versus per device on a shared computer.
-- Windows paths and ACLs for both files (M5).
+- Windows paths and ACLs for both files (M5). Proposed in [windows.md](windows.md): the binary and `wintun.dll` in `%ProgramFiles%\thinkpol\` (SYSTEM and Administrators write, checked like `BinaryPath`'s directory); state (`node.json`, `device.json`, keys, `map.bin`, `blobs\`, `crash-trace`) in `%ProgramData%\thinkpol\` and runtime records in its `run\`, both with a protected DACL for SYSTEM and Administrators only; the boot session in the volatile key `HKLM\SOFTWARE\thinkpol\Boot`; the local API at `\\.\pipe\ProtectedPrefix\Administrators\thinkpol\api`.
