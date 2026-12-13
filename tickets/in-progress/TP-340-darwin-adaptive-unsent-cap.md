@@ -30,7 +30,7 @@ Measured on a Mac, experiment build, not merged (2026-12-13), on a slow, bloated
 - Windows (sets nothing today; notsent_other.go).
 
 ## Acceptance
-- [ ] a short design section in this ticket, reviewed by the owner before code: how unsent bytes are read on darwin and how good that estimate is; how the wait is woken; the give-up
+- [x] a short design section in this ticket, reviewed by the owner before code: how unsent bytes are read on darwin and how good that estimate is; how the wait is woken; the give-up
 - [ ] a loopback unit test that the darwin reading tracks a stalled peer
 - [ ] the wait never holds a lock a reader or another link needs (test)
 - [ ] measured on the owner's Mac on a slow uplink, ABBA against master: tunnel ping under upload and loss at least as good as the experiment's above, upload within 10 % of master's (the owner runs the install, the orchestrator the test)
@@ -41,7 +41,7 @@ Measured on a Mac, experiment build, not merged (2026-12-13), on a slow, bloated
 - 2026-12-13 (owner): the decision of 2026-12-02 (no Mac-specific workaround then) is reversed after the measurement above.
 - Coalescing (TP-304) does not address this: it changes how frames are packed, not where the queue sits.
 
-### Design (r1, 2026-12-13; awaiting the owner's review)
+### Design (r1, 2026-12-13; approved by the owner 2026-12-13)
 **In short.** The kernel already knows the unsent bytes exactly and already signals when they fall under TCP_NOTSENT_LOWAT; only a Go write ignores it. So reality's writer asks the socket, before each record, whether it is writable, and if not waits for the kernel's write notification in Go's netpoller. No number is estimated in the write path and nothing polls.
 
 **1. Reading the unsent bytes.**
@@ -96,3 +96,4 @@ Measured on a Mac, experiment build, not merged (2026-12-13), on a slow, bloated
 - 2026-12-13 created in backlog (owner, 2026-12-13)
 - 2026-12-13 backlog → in-progress — owner: agent-tp340, branch: tp-340-darwin-unsent-cap; the design only
 - 2026-12-13 design r1 written (Notes, Design): the kernel's own TCP_NOTSENT_LOWAT check polled per record, waits on a dup'd descriptor in Go's netpoller, 250 ms give-up, TP-305's rule as is; no Go code; awaiting the owner's review
+- 2026-12-13 design r1 approved by the owner; build after TP-304 merges
