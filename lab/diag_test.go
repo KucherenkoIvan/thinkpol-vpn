@@ -434,7 +434,7 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 
 	var secrets []string
 	keys := dev.MustExec(t, "cat", stateDir+"/node.key")
-	for _, m := range regexp.MustCompile(`(?m)^(?:map|wireguard)-key: "([0-9a-f]+)"`).FindAllStringSubmatch(keys, -1) {
+	for _, m := range regexp.MustCompile(`(?m)^(?:map|wireguard)-private-key: "tp(?:map|wg)sk:([0-9a-f]+)"`).FindAllStringSubmatch(keys, -1) {
 		secrets = append(secrets, m[1])
 	}
 	if len(secrets) != 2 {

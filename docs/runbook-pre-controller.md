@@ -68,6 +68,16 @@ start when it finds a space's private key in its state directory, and a
 node that could sign maps breaks the trust model. A node needs only its own
 `<name>.key` (as `node.key`), `space.pub` and `map.bin`.
 
+Key files are text, one `field: "value"` line per value, and every key
+value carries a prefix naming its kind, so a key pasted into the wrong
+line is refused, never used. `node.key` holds `node-id: "tpnid:…"`,
+`map-private-key: "tpmapsk:…"` and `wireguard-private-key: "tpwgsk:…"`;
+`space.pub` holds `space-id: "tpsid:…"`, `signing-public-key:
+"tpsignpk:…"` and `recovery-public-key: "tprecpk:…"`. Every file's fields
+are in [the configuration revision's table](design/config-revision.md#the-space-directory-nodekey-spacepub-mapbin).
+Files from before typed values (`map-key`, `wireguard-key`, `signing-key`,
+`recovery-key`, bare hex) are not read: see "Updating a binary over SSH".
+
 The server agent is `thinkpol up`, run as root on the VPS. It serves the
 space whenever it runs; its log goes to stderr and an in-memory ring
 (`thinkpol logs`, root only), never to disk by the agent's own hand. Run it
@@ -329,6 +339,27 @@ in a container is updated by replacing its image instead (TP-297).
    shows `mode_mismatch`, and `service install` warns that the map makes
    it a server while node.json sets no mode.
 
+
+   A binary from before TP-315 wrote and read key files with the old
+   field names and bare hex; a newer one refuses them: `up` stops at
+   start at the first renamed field, naming it and the
+   lines to write instead. Rewriting the node's two files keeps its keys,
+   its id and the map; do it right before the update, since the older
+   binary can't read the new files either (keep the copy it prints until
+   the node is back, and put it back if `service update` restores the old
+   binary):
+
+   ```sh
+   ssh root@<node> 'cd /var/lib/thinkpol && copy=$(mktemp -d) && cp -p node.key space.pub "$copy" && echo "copy in $copy" && perl -pi -e "s/^node-id: \"/node-id: \"tpnid:/; s/^map-key: \"/map-private-key: \"tpmapsk:/; s/^wireguard-key: \"/wireguard-private-key: \"tpwgsk:/" node.key && perl -pi -e "s/^space-id: \"/space-id: \"tpsid:/; s/^signing-key: \"/signing-public-key: \"tpsignpk:/; s/^recovery-key: \"/recovery-public-key: \"tprecpk:/" space.pub'
+   ```
+
+   On a macOS device the directory is `/private/var/lib/thinkpol`. The
+   build machine's `keys/` directory changes the same way, before the next
+   `dev map build` with the newer binary: `<name>.pub` gets
+   `map-public-key` and `wireguard-public-key` (`tpmappk:`, `tpwgpk:`),
+   `space.key` `signing-private-key` (`tpsignsk:`), `recovery.key`
+   `recovery-private-key` (`tprecsk:`), and every `node-id` and
+   `space-id` its prefix; `ipv6-network` is unchanged.
 2. Update. The installed binary runs the update, by its full path (root's
    `PATH` over ssh on macOS doesn't include `/usr/local/bin`). A binary
    from before TP-298 has no `service update`: run the staged one's,

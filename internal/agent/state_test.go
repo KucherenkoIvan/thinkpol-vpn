@@ -134,10 +134,10 @@ func TestKeyFilesParse(t *testing.T) {
 	mapHex := hex.EncodeToString(k.Map[:])
 	for _, tc := range []struct{ name, file, want string }{
 		{"unknown field", nodeKeyFile(k) + "extra: \"1\"\n", `node.key:5: unknown field "extra"`},
-		{"twice", nodeKeyFile(k) + "node-id: \"01\"\n", "node.key:5: node-id given twice"},
-		{"missing", strings.Replace(nodeKeyFile(k), "map-key", "# map-key", 1), "map-key is missing"},
+		{"twice", nodeKeyFile(k) + "node-id: \"tpnid:01\"\n", "node.key:5: node-id given twice"},
+		{"missing", strings.Replace(nodeKeyFile(k), "map-private-key", "# map-private-key", 1), "map-private-key is missing"},
 		{"not a field", nodeKeyFile(k) + "junk\n", "node.key:5: not a `field: value` line"},
-		{"bad key", strings.Replace(nodeKeyFile(k), mapHex, mapHex[2:], 1), "map-key: must be 32 hex bytes"},
+		{"bad key", strings.Replace(nodeKeyFile(k), mapHex, mapHex[2:], 1), "map-private-key: must be 32 hex bytes"},
 		{"zero id", strings.Replace(nodeKeyFile(k), k.ID.String(), netmap.NodeID{}.String(), 1), "node-id is zero"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -149,6 +149,70 @@ func TestKeyFilesParse(t *testing.T) {
 				t.Fatalf("the error quotes the private key: %v", err)
 			}
 		})
+	}
+}
+
+// The node's own reader takes node.key and space.pub only with their
+// fields' typed values: a value of any other kind, or an untyped one, is
+// refused naming the field, and never quoted.
+func TestKeyFilesRefuseAValueOfAnotherKind(t *testing.T) {
+	k := NodeKeys{ID: netmap.NodeID{1, 2, 3}, Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
+	tr := newTestSpace(t).trust()
+	prefixes := []string{"", "tpnid:", "tpmapsk:", "tpmappk:", "tpwgsk:", "tpwgpk:", "tpsid:", "tpsignsk:", "tpsignpk:", "tprecsk:", "tprecpk:"}
+	for _, file := range []struct {
+		name, text string
+		fields     map[string]string // field: its prefix
+		parse      func([]byte) error
+	}{
+		{"node.key", nodeKeyFile(k), map[string]string{"node-id": "tpnid:", "map-private-key": "tpmapsk:", "wireguard-private-key": "tpwgsk:"},
+			func(b []byte) error { _, err := parseNodeKeys("node.key", b); return err }},
+		{"space.pub", trustFile(tr), map[string]string{"space-id": "tpsid:", "signing-public-key": "tpsignpk:", "recovery-public-key": "tprecpk:"},
+			func(b []byte) error { _, err := parseTrust("space.pub", b); return err }},
+	} {
+		if err := file.parse([]byte(file.text)); err != nil {
+			t.Fatalf("%s as written: %v", file.name, err)
+		}
+		for field, prefix := range file.fields {
+			typed := field + `: "` + prefix
+			if !strings.Contains(file.text, typed) {
+				t.Fatalf("%s has no %s", file.name, typed)
+			}
+			for _, other := range prefixes {
+				if other == prefix {
+					continue
+				}
+				err := file.parse([]byte(strings.Replace(file.text, typed, field+`: "`+other, 1)))
+				if err == nil || !strings.Contains(err.Error(), field+": ") {
+					t.Errorf("%s with %s typed %q: %v", file.name, field, other, err)
+				} else if strings.Contains(err.Error(), hex.EncodeToString(k.Map[:])) || strings.Contains(err.Error(), hex.EncodeToString(k.WireGuard[:])) {
+					t.Errorf("the error quotes a private key: %v", err)
+				}
+			}
+		}
+	}
+}
+
+// A node.key or space.pub from before typed values is refused at its
+// first renamed field, saying what to write instead.
+func TestKeyFilesRefuseTheOldFormat(t *testing.T) {
+	k := NodeKeys{ID: netmap.NodeID{1, 2, 3}, Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
+	tr := newTestSpace(t).trust()
+	oldKey := fmt.Sprintf("# Keys of node x: private, only x gets this file\nnode-id: %q\nmap-key: %q\nwireguard-key: %q\n",
+		k.ID.String(), hex.EncodeToString(k.Map[:]), hex.EncodeToString(k.WireGuard[:]))
+	oldTrust := fmt.Sprintf("# Space public keys: every node verifies its maps with them\nspace-id: %q\nsigning-key: %q\nrecovery-key: %q\n",
+		tr.SpaceID.String(), hex.EncodeToString(tr.SigningKey), hex.EncodeToString(tr.RecoveryKey))
+	if _, err := parseNodeKeys("node.key", []byte(oldKey)); err == nil ||
+		!strings.Contains(err.Error(), "node.key:3: map-key is the old name of map-private-key") || !strings.Contains(err.Error(), "thinkpol dev keygen") {
+		t.Errorf("old node.key: %v", err)
+	}
+	if _, err := parseTrust("space.pub", []byte(oldTrust)); err == nil ||
+		!strings.Contains(err.Error(), "space.pub:3: signing-key is the old name of signing-public-key") {
+		t.Errorf("old space.pub: %v", err)
+	}
+	// With only the names fixed, the bare hex is still refused.
+	renamed := strings.NewReplacer("map-key", "map-private-key", "wireguard-key", "wireguard-private-key").Replace(oldKey)
+	if _, err := parseNodeKeys("node.key", []byte(renamed)); err == nil || !strings.Contains(err.Error(), "node.key:2: node-id: must start with tpnid:") {
+		t.Errorf("untyped node.key: %v", err)
 	}
 }
 

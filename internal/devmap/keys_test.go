@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
@@ -47,6 +49,11 @@ func TestKeyFilesRoundTrip(t *testing.T) {
 	names, err := ReadNames(dir)
 	if err != nil || len(names) != 2 || names[nodes[0].ID] != "device-a" || names[nodes[1].ID] != "server-1" {
 		t.Fatalf("names %v, %v", names, err)
+	}
+
+	rk, err := ReadRecoveryKey(filepath.Join(offline, RecoveryKeyFile))
+	if err != nil || rk.ID != space.ID || !rk.Recovery.Equal(space.Recovery) {
+		t.Fatalf("recovery key %v, %v", rk, err)
 	}
 
 	// The recovery key went where it was told, and only there.
@@ -243,18 +250,20 @@ func TestKeyFileErrorsNameTheirLocation(t *testing.T) {
 		}
 		return p
 	}
-	id := `node-id: "0102030405060708"` + "\n"
+	id := `node-id: "tpnid:0102030405060708"` + "\n"
 	key := strings.Repeat("11", 32)
+	sk := func(hex string) string { return "map-private-key: tpmapsk:" + hex + "\n" }
+	wg := "wireguard-private-key: tpwgsk:" + key + "\n"
 	for _, tt := range []struct {
 		file, content, want string
 		pub                 bool
 	}{
-		{"a.key", id + "map-key: 00\nwireguard-key: " + key + "\n", "a.key:2:10: map-key: node private key must be 32 hex bytes", false},
-		{"b.key", id + "map-key: " + key + "\nwireguard-key: " + key + "\nextra: 1\n", `b.key:4:8: unknown field "extra"`, false},
-		{"c.key", id + "map-key: " + key + "\n", "c.key: wireguard-key is missing", false},
-		{"d.key", `node-id: "0000000000000000"` + "\nmap-key: " + key + "\nwireguard-key: " + key + "\n", "d.key:1:10: node-id is zero", false},
-		{"e.pub", id + "map-key: " + strings.Repeat("00", 32) + "\nwireguard-key: " + key + "\n", "e.pub:2:10: map-key: node public key", true}, // low-order
-		{"f.key", id + "map-key: [1]\nwireguard-key: " + key + "\n", "f.key:2:10: expected a single value", false},
+		{"a.key", id + sk("00") + wg, "a.key:2:18: map-private-key: node private key must be 32 hex bytes", false},
+		{"b.key", id + sk(key) + wg + "extra: 1\n", `b.key:4:8: unknown field "extra"`, false},
+		{"c.key", id + sk(key), "c.key: wireguard-private-key is missing", false},
+		{"d.key", `node-id: "tpnid:0000000000000000"` + "\n" + sk(key) + wg, "d.key:1:10: node-id is zero", false},
+		{"e.pub", id + "map-public-key: tpmappk:" + strings.Repeat("00", 32) + "\nwireguard-public-key: tpwgpk:" + key + "\n", "e.pub:2:17: map-public-key: node public key", true}, // low-order
+		{"f.key", id + "map-private-key: [1]\n" + wg, "f.key:2:18: expected a single value", false},
 	} {
 		path := write(tt.file, tt.content)
 		var err error
@@ -268,13 +277,123 @@ func TestKeyFileErrorsNameTheirLocation(t *testing.T) {
 		}
 	}
 
-	// Hex that YAML would take for a number is read as written.
+	// Unquoted values read as written.
 	digits, float := strings.Repeat("12", 32), "1e"+strings.Repeat("0", 62)
-	k, err := ReadNodeKey(write("g.key", "node-id: 1234567812345678\nmap-key: "+digits+"\nwireguard-key: "+float+"\n"))
+	k, err := ReadNodeKey(write("g.key", "node-id: tpnid:1234567812345678\nmap-private-key: tpmapsk:"+digits+"\nwireguard-private-key: tpwgsk:"+float+"\n"))
 	if err != nil || hex.EncodeToString(k.Map[:]) != digits || hex.EncodeToString(k.WireGuard[:]) != float || k.ID.String() != "1234567812345678" {
 		t.Errorf("numeric-looking hex: %v", err)
 	}
 	if _, err := netmap.ParseNodeID(k.ID.String()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// keyFileCase is one file keygen writes, its fields in order, and its
+// reader.
+type keyFileCase struct {
+	file   string
+	fields []keyfile.Field
+	read   func(string) error
+}
+
+func generatedKeyFiles(t *testing.T) (dir string, cases []keyFileCase) {
+	t.Helper()
+	dir = t.TempDir()
+	if _, err := GenerateSpace(dir, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GenerateNodes(dir, []string{"n"}); err != nil {
+		t.Fatal(err)
+	}
+	return dir, []keyFileCase{
+		{"n.key", []keyfile.Field{keyfile.NodeID, keyfile.MapPrivateKey, keyfile.WireGuardPrivateKey}, func(p string) error { _, err := ReadNodeKey(p); return err }},
+		{"n.pub", []keyfile.Field{keyfile.NodeID, keyfile.MapPublicKey, keyfile.WireGuardPublicKey}, func(p string) error { _, err := ReadNodePublic(p); return err }},
+		{SpaceKeyFile, []keyfile.Field{keyfile.SpaceID, keyfile.IPv6Network, keyfile.SigningPrivateKey}, func(p string) error { _, err := ReadSpaceKeys(p); return err }},
+		{TrustFile, []keyfile.Field{keyfile.SpaceID, keyfile.SigningPublicKey, keyfile.RecoveryPublicKey}, func(p string) error { _, err := ReadTrust(p); return err }},
+		{RecoveryKeyFile, []keyfile.Field{keyfile.SpaceID, keyfile.RecoveryPrivateKey}, func(p string) error { _, err := ReadRecoveryKey(p); return err }},
+	}
+}
+
+// Every file keygen writes holds exactly its fields, in order, each value
+// typed with its field's prefix.
+func TestKeygenWritesTypedValues(t *testing.T) {
+	dir, cases := generatedKeyFiles(t)
+	for _, c := range cases {
+		lines := strings.Split(strings.TrimSuffix(string(readFile(t, filepath.Join(dir, c.file))), "\n"), "\n")
+		if len(lines) != len(c.fields)+1 || !strings.HasPrefix(lines[0], "# ") {
+			t.Fatalf("%s:\n%s", c.file, strings.Join(lines, "\n"))
+		}
+		for i, f := range c.fields {
+			if want := f.Name + `: "` + f.Prefix; !strings.HasPrefix(lines[i+1], want) || len(lines[i+1]) <= len(want)+1 {
+				t.Errorf("%s line %d: %q, want %s<value>", c.file, i+2, lines[i+1], want)
+			}
+		}
+	}
+}
+
+// A value typed as any other field's, or not typed at all, is refused,
+// naming the field: for every field of every file.
+func TestKeyFilesRefuseAValueOfAnotherKind(t *testing.T) {
+	dir, cases := generatedKeyFiles(t)
+	for _, c := range cases {
+		good := string(readFile(t, filepath.Join(dir, c.file)))
+		for _, f := range c.fields {
+			line := f.Name + `: "` + f.Prefix
+			var wrong []string
+			for _, o := range keyfile.Fields {
+				if o.Prefix != f.Prefix {
+					wrong = append(wrong, o.Prefix)
+				}
+			}
+			if f.Prefix != "" {
+				wrong = append(wrong, "") // untyped, as before typed values
+			}
+			for _, prefix := range wrong {
+				t.Run(c.file+"/"+f.Name+"/"+prefix, func(t *testing.T) {
+					path := filepath.Join(t.TempDir(), c.file)
+					if err := os.WriteFile(path, []byte(strings.Replace(good, line, f.Name+`: "`+prefix, 1)), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					err := c.read(path)
+					if err == nil || !strings.Contains(err.Error(), f.Name+": ") {
+						t.Fatalf("got %v, want a refusal naming %s", err, f.Name)
+					}
+				})
+			}
+		}
+		if err := c.read(filepath.Join(dir, c.file)); err != nil {
+			t.Fatalf("%s as written: %v", c.file, err)
+		}
+	}
+}
+
+// A key file as keygen wrote it before typed values, old names and bare
+// hex, is refused naming its old field and the new one.
+func TestKeyFilesRefuseTheOldFormat(t *testing.T) {
+	dir, cases := generatedKeyFiles(t)
+	for _, c := range cases {
+		old := string(readFile(t, filepath.Join(dir, c.file)))
+		var renamed []keyfile.Field
+		for _, f := range c.fields {
+			name := f.Name
+			if f.Was != "" {
+				name = f.Was
+				renamed = append(renamed, f)
+			}
+			old = strings.Replace(old, f.Name+`: "`+f.Prefix, name+`: "`, 1)
+		}
+		if len(renamed) == 0 {
+			t.Fatalf("%s has no renamed field", c.file)
+		}
+		path := filepath.Join(t.TempDir(), c.file)
+		if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := c.read(path)
+		if err == nil || !slices.ContainsFunc(renamed, func(f keyfile.Field) bool {
+			return strings.Contains(err.Error(), f.Was+" is the old name of "+f.Name)
+		}) {
+			t.Errorf("%s: %v", c.file, err)
+		}
 	}
 }

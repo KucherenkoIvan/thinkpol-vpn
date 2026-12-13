@@ -15,6 +15,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
@@ -161,14 +162,14 @@ func (s *testSpace) verified(t *testing.T, version uint64) *netmap.Map {
 
 // nodeKeyFile is a node.key as `thinkpol dev keygen node` writes it.
 func nodeKeyFile(k NodeKeys) string {
-	return fmt.Sprintf("# Keys of node x: private, only x gets this file\nnode-id: %q\nmap-key: %q\nwireguard-key: %q\n",
-		k.ID.String(), hex.EncodeToString(k.Map[:]), hex.EncodeToString(k.WireGuard[:]))
+	return fmt.Sprintf("# Keys of node x: private, only x gets this file\nnode-id: %q\nmap-private-key: %q\nwireguard-private-key: %q\n",
+		keyfile.NodeID.Format(k.ID.String()), keyfile.MapPrivateKey.Format(hex.EncodeToString(k.Map[:])), keyfile.WireGuardPrivateKey.Format(hex.EncodeToString(k.WireGuard[:])))
 }
 
 // trustFile is a space.pub as `thinkpol dev keygen space` writes it.
 func trustFile(tr netmap.Trust) string {
-	return fmt.Sprintf("# Space public keys: every node verifies its maps with them\nspace-id: %q\nsigning-key: %q\nrecovery-key: %q\n",
-		tr.SpaceID.String(), hex.EncodeToString(tr.SigningKey), hex.EncodeToString(tr.RecoveryKey))
+	return fmt.Sprintf("# Space public keys: every node verifies its maps with them\nspace-id: %q\nsigning-public-key: %q\nrecovery-public-key: %q\n",
+		keyfile.SpaceID.Format(tr.SpaceID.String()), keyfile.SigningPublicKey.Format(hex.EncodeToString(tr.SigningKey)), keyfile.RecoveryPublicKey.Format(hex.EncodeToString(tr.RecoveryKey)))
 }
 
 // stateDir lays out node k's state directory with a map at version.

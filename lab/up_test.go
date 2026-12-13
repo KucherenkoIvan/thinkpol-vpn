@@ -67,7 +67,7 @@ func (s *m0Space) build(t *testing.T) ([]byte, string) {
 // nodeID is the node id of name's key, as the status names its neighbors.
 func (s *m0Space) nodeID(t *testing.T, name string) string {
 	t.Helper()
-	m := regexp.MustCompile(`node-id: "([0-9a-f]+)"`).FindSubmatch(s.file(t, "keys/"+name+".pub"))
+	m := regexp.MustCompile(`node-id: "tpnid:([0-9a-f]+)"`).FindSubmatch(s.file(t, "keys/"+name+".pub"))
 	if m == nil {
 		t.Fatalf("no node id for %s", name)
 	}
