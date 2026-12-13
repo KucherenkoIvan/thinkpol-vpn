@@ -14,7 +14,6 @@ package thinkpol.localapi.v1;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
-import "google/protobuf/wrappers.proto";
 
 service LocalService {
   // GetStatus reports the node's state.
@@ -740,17 +739,34 @@ message Link {
   uint64 queue_full = 12;
   uint64 wg_control_queue_full = 13;
   uint64 queue_expired = 14;
-  // The share of the bytes its outer connection sent that were resent,
-  // over the latest window judged (a fresh connection's: the mean of the
-  // windows it was judged on); unset before one, and on transports with
-  // no counters to read (udp, or an OS that gives none): null.
-  google.protobuf.DoubleValue resent_share = 15;
-  // The most bytes its outer connection may hold not yet sent
-  // (TCP_NOTSENT_LOWAT), as its transport last set it: under
-  // notsent_lowat "auto" it follows the link's measured rate and round
-  // trip. 0: the kernel's own bound, or a transport without one (udp). A
-  // socket that refused the bound counts in path.unsent_bound_refused.
-  uint64 unsent_bound = 16;
+  // Moved into diag under the same names (reality's).
+  reserved 15, 16;
+  reserved "resent_share", "unsent_bound";
+  // Its transport's verdict on it as the node last asked
+  // (docs/design/link-health.md): only a dialed link the node holds is
+  // asked; unspecified on any other.
+  LinkHealth health = 18;
+  // Why it isn't healthy, as its transport says: "loss".
+  string health_reason = 19;
+  // What its transport shows of it, read for this status. reality's:
+  // resent_share, the share of the bytes its outer connection sent that
+  // were resent over the latest window judged (a fraction, left out
+  // before one and where the OS gives no counters); unsent_bound, the
+  // most bytes its outer connection may hold not yet sent
+  // (TCP_NOTSENT_LOWAT) as set now, 0 for the kernel's own (a socket that
+  // refused the bound counts in path.unsent_bound_refused).
+  map<string, string> diag = 20;
+}
+
+// A link's health, its transport's verdict.
+enum LinkHealth {
+  // Not asked: a link the neighbor dialed, or one this node dialed but
+  // doesn't hold yet.
+  LINK_HEALTH_UNSPECIFIED = 0;
+  LINK_HEALTH_HEALTHY = 1;
+  // It works, worse than a fresh one may (health_reason says why).
+  LINK_HEALTH_DEGRADED = 2;
+  LINK_HEALTH_DOWN = 3;
 }
 
 // One WireGuard device's egress from the router; its counts are packets.

@@ -103,8 +103,14 @@ func (l *link) ObservePath(v transport.PathView) (int, error) {
 		return b.n, err
 	}
 	b.n = next
+	l.unsent.Store(int64(next))
 	return next, nil
 }
+
+// LossThreshold is the threshold of its links' loss windows
+// (Options.LossThreshold; 0: the default). Only tests call it: the
+// agent's, that a node's settings reach its transports.
+func (t *Transport) LossThreshold() float64 { return t.lossThreshold }
 
 // NotSent is the unsent bound the transport gives its links
 // (Options.NotSentLowat, Options.NotSentAuto). Only tests call it: the

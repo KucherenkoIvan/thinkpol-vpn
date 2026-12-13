@@ -78,6 +78,8 @@ type fakeLink struct {
 func (f *fakeLink) ReadPacket([]byte) (int, error) { <-f.done; return 0, net.ErrClosed }
 func (f *fakeLink) WritePacket([]byte) error       { return nil }
 func (f *fakeLink) Close() error                   { f.once.Do(func() { close(f.done) }); return nil }
+func (f *fakeLink) Health() transport.Report       { return transport.Report{} }
+func (f *fakeLink) Diag() map[string]string        { return nil }
 func (f *fakeLink) LocalAddr() net.Addr {
 	return net.UDPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.10:4500"))
 }

@@ -2,7 +2,6 @@ package path
 
 import (
 	"context"
-	"math"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -13,15 +12,15 @@ import (
 // A dialed link whose outer connection keeps losing packets moves to a
 // fresh connection to the same endpoint (the package doc, "Loss"): hold
 // reads the held link's resend counters while it sends data, and once
-// its resent share stays over the threshold, redialLossy dials a
-// candidate and hands the traffic over to it (handOver) with a judge,
-// which keeps it only if it resends clearly less; otherwise the old link
-// takes the traffic back. Liveness closes a silent link; loss only
-// replaces a working one.
+// its resent share stays over the threshold and its transport reports it
+// degraded, redialLossy dials a candidate and hands the traffic over to
+// it (handOver) with a judge, which keeps it only if it resends clearly
+// less; otherwise the old link takes the traffic back. Liveness closes a
+// silent link; loss only replaces a working one.
 
 // The loss rule's operator settings' defaults (LossRedial).
 const (
-	DefaultLossThreshold      = 0.04
+	DefaultLossThreshold      = transport.DefaultLossThreshold
 	DefaultLossRedialMinWait  = 2 * time.Minute
 	DefaultLossRedialsPerHour = 4
 )
@@ -94,7 +93,7 @@ type lossTuning struct {
 
 func (t lossTuning) withDefaults() lossTuning {
 	d := lossTuning{
-		off: t.off, threshold: DefaultLossThreshold, window: 512 << 10, windowAge: time.Minute, windows: 2,
+		off: t.off, threshold: DefaultLossThreshold, window: transport.DefaultLossWindow, windowAge: transport.DefaultLossWindowAge, windows: transport.DefaultLossRun,
 		sample: 2 * time.Second, trial: lossTrial, gap: DefaultLossRedialMinWait, uniform: 3,
 		uniformWait: time.Hour, perHour: DefaultLossRedialsPerHour, shadow: shadowAfter,
 	}
@@ -289,9 +288,6 @@ func mean(xs []float64) float64 {
 	return s / float64(len(xs))
 }
 
-// unmeasured is a link's resentPPM before its first judged window.
-const unmeasured = -1
-
 // resends reads l's outer connection's counters, if its transport gives
 // them.
 func (l *link) resends() (transport.Resends, bool) {
@@ -300,11 +296,6 @@ func (l *link) resends() (transport.Resends, bool) {
 		return transport.Resends{}, false
 	}
 	return rr.Resends()
-}
-
-// setResent shows share as l's latest judged one.
-func (l *link) setResent(share float64) {
-	l.resentPPM.Store(int64(math.Round(share * 1e6)))
 }
 
 // lossWatch samples a link's counters every lossTuning.sample while it
@@ -322,6 +313,16 @@ func (n *Node) watchLoss(l *link) *lossWatch {
 	return &lossWatch{tick: time.NewTicker(n.opts.loss.sample)}
 }
 
+// watchHeld is the watch of the link hold holds: watchLoss's, or for a
+// transport without counters one that only ticks, since hold pulls the
+// held link's health on every tick.
+func (n *Node) watchHeld(l *link) *lossWatch {
+	if w := n.watchLoss(l); w != nil {
+		return w
+	}
+	return &lossWatch{tick: time.NewTicker(n.opts.loss.sample)}
+}
+
 func (w *lossWatch) c() <-chan time.Time {
 	if w == nil {
 		return nil
@@ -335,9 +336,10 @@ func (w *lossWatch) stop() {
 	}
 }
 
-// sample reads l if it sent data since the last sample (probes don't
-// count), and returns the share of a window that completed, which l
-// then shows. A link that sends no data is never read.
+// sample reads l's counters if it sent data since the last sample
+// (probes don't count), and returns the share of a window that
+// completed. A link that sends no data is never read. The read is also
+// the one l's transport judges its own windows by (transport.LossWindows).
 func (w *lossWatch) sample(n *Node, l *link) (float64, bool) {
 	out := l.dataOut.Load()
 	if out == w.out {
@@ -348,11 +350,7 @@ func (w *lossWatch) sample(n *Node, l *link) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
-	share, ok := w.meter.add(s, n.now(), n.opts.loss)
-	if ok {
-		l.setResent(share)
-	}
-	return share, ok
+	return w.meter.add(s, n.now(), n.opts.loss)
 }
 
 // judge judges a candidate carrying the traffic of a lossy link in a
@@ -407,11 +405,7 @@ func (j *judge) sample() (done, keepNew bool) {
 	if !ok {
 		return false, false
 	}
-	done, keepNew = j.take(share)
-	if done {
-		j.c.setResent(mean(j.shares))
-	}
-	return done, keepNew
+	return j.take(share)
 }
 
 // take judges the candidate's next window, of share.

@@ -440,8 +440,7 @@ func (l *listener) admit(tlsConn, tcp net.Conn, id shortID, peer transport.Ident
 		_ = tlsConn.Close()
 		return
 	}
-	lk := newLink(tlsConn, tcp, pl.Shaping, l.t.sent, func(lk *link) { l.forget(id, lk) })
-	lk.bound = bound
+	lk := l.t.newLink(tlsConn, tcp, pl.Shaping, bound, func(lk *link) { l.forget(id, lk) })
 	lk.peer = peer
 	var old *link
 	lks := append(l.links[id], lk)

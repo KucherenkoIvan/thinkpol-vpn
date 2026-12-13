@@ -426,7 +426,7 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, down bool, d t
 			if st, err := readStatus(dev, 5*time.Second); err == nil && st.DataPlane != nil {
 				for _, nb := range st.DataPlane.Neighbors {
 					for _, l := range nb.Links {
-						if b, err := strconv.Atoi(l.UnsentBound); err == nil && l.Active {
+						if b, ok := l.unsentBound(); ok && l.Active {
 							if first {
 								c.boundLo, first = b, false
 							}
@@ -534,8 +534,8 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, down bool, d t
 		c.redials = fmt.Sprintf("tried %s, moved %s, kept %s", n.RedialsTried, n.RedialsMoved, n.RedialsKept)
 		c.tried, _ = strconv.ParseUint(n.RedialsTried, 10, 64)
 		for _, l := range n.Links {
-			if l.Active && l.ResentShare != nil {
-				c.resent = *l.ResentShare
+			if s, ok := l.resentShare(); l.Active && ok {
+				c.resent = s
 			}
 		}
 	}

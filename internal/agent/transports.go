@@ -22,6 +22,11 @@ type TransportOptions struct {
 	// (reality.Options; the node's notsent_lowat, NotSentLowat.Bound).
 	NotSentLowat int
 	NotSentAuto  bool
+	// LossThreshold is the resent share at or over which a reality
+	// link's loss window is lossy (reality.Options.LossThreshold; the
+	// node's redial_loss_threshold, LossRedial.Threshold); zero is the
+	// default.
+	LossThreshold float64
 	// Log gets what the transports report on their own
 	// (reality.Options.Log).
 	Log *slog.Logger
@@ -39,7 +44,7 @@ type TransportOptions struct {
 // CAP_NET_ADMIN over the namespace). Never WireGuard: it has no sockets.
 func Transports(o TransportOptions) (*transport.Registry, error) {
 	var uo udp.Options
-	ro := reality.Options{ConnectTimeout: o.ConnectTimeout, NotSentLowat: o.NotSentLowat, NotSentAuto: o.NotSentAuto, Log: o.Log}
+	ro := reality.Options{ConnectTimeout: o.ConnectTimeout, NotSentLowat: o.NotSentLowat, NotSentAuto: o.NotSentAuto, LossThreshold: o.LossThreshold, Log: o.Log}
 	if o.MarkSockets {
 		uo.Control = routetable.SocketControl()
 		ro.Control = uo.Control

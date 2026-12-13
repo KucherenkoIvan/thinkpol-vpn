@@ -22,7 +22,6 @@ import (
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
-	wrapperspb "google.golang.org/protobuf/types/known/wrapperspb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -246,6 +245,62 @@ func (x HealthLevel) Number() protoreflect.EnumNumber {
 // Deprecated: Use HealthLevel.Descriptor instead.
 func (HealthLevel) EnumDescriptor() ([]byte, []int) {
 	return file_thinkpol_localapi_v1_localapi_proto_rawDescGZIP(), []int{3}
+}
+
+// A link's health, its transport's verdict.
+type LinkHealth int32
+
+const (
+	// Not asked: a link the neighbor dialed, or one this node dialed but
+	// doesn't hold yet.
+	LinkHealth_LINK_HEALTH_UNSPECIFIED LinkHealth = 0
+	LinkHealth_LINK_HEALTH_HEALTHY     LinkHealth = 1
+	// It works, worse than a fresh one may (health_reason says why).
+	LinkHealth_LINK_HEALTH_DEGRADED LinkHealth = 2
+	LinkHealth_LINK_HEALTH_DOWN     LinkHealth = 3
+)
+
+// Enum value maps for LinkHealth.
+var (
+	LinkHealth_name = map[int32]string{
+		0: "LINK_HEALTH_UNSPECIFIED",
+		1: "LINK_HEALTH_HEALTHY",
+		2: "LINK_HEALTH_DEGRADED",
+		3: "LINK_HEALTH_DOWN",
+	}
+	LinkHealth_value = map[string]int32{
+		"LINK_HEALTH_UNSPECIFIED": 0,
+		"LINK_HEALTH_HEALTHY":     1,
+		"LINK_HEALTH_DEGRADED":    2,
+		"LINK_HEALTH_DOWN":        3,
+	}
+)
+
+func (x LinkHealth) Enum() *LinkHealth {
+	p := new(LinkHealth)
+	*p = x
+	return p
+}
+
+func (x LinkHealth) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (LinkHealth) Descriptor() protoreflect.EnumDescriptor {
+	return file_thinkpol_localapi_v1_localapi_proto_enumTypes[4].Descriptor()
+}
+
+func (LinkHealth) Type() protoreflect.EnumType {
+	return &file_thinkpol_localapi_v1_localapi_proto_enumTypes[4]
+}
+
+func (x LinkHealth) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use LinkHealth.Descriptor instead.
+func (LinkHealth) EnumDescriptor() ([]byte, []int) {
+	return file_thinkpol_localapi_v1_localapi_proto_rawDescGZIP(), []int{4}
 }
 
 type GetStatusRequest struct {
@@ -4306,17 +4361,20 @@ type Link struct {
 	QueueFull          uint64 `protobuf:"varint,12,opt,name=queue_full,json=queueFull,proto3" json:"queue_full,omitempty"`
 	WgControlQueueFull uint64 `protobuf:"varint,13,opt,name=wg_control_queue_full,json=wgControlQueueFull,proto3" json:"wg_control_queue_full,omitempty"`
 	QueueExpired       uint64 `protobuf:"varint,14,opt,name=queue_expired,json=queueExpired,proto3" json:"queue_expired,omitempty"`
-	// The share of the bytes its outer connection sent that were resent,
-	// over the latest window judged (a fresh connection's: the mean of the
-	// windows it was judged on); unset before one, and on transports with
-	// no counters to read (udp, or an OS that gives none): null.
-	ResentShare *wrapperspb.DoubleValue `protobuf:"bytes,15,opt,name=resent_share,json=resentShare,proto3" json:"resent_share,omitempty"`
-	// The most bytes its outer connection may hold not yet sent
-	// (TCP_NOTSENT_LOWAT), as its transport last set it: under
-	// notsent_lowat "auto" it follows the link's measured rate and round
-	// trip. 0: the kernel's own bound, or a transport without one (udp). A
-	// socket that refused the bound counts in path.unsent_bound_refused.
-	UnsentBound   uint64 `protobuf:"varint,16,opt,name=unsent_bound,json=unsentBound,proto3" json:"unsent_bound,omitempty"`
+	// Its transport's verdict on it as the node last asked
+	// (docs/design/link-health.md): only a dialed link the node holds is
+	// asked; unspecified on any other.
+	Health LinkHealth `protobuf:"varint,18,opt,name=health,proto3,enum=thinkpol.localapi.v1.LinkHealth" json:"health,omitempty"`
+	// Why it isn't healthy, as its transport says: "loss".
+	HealthReason string `protobuf:"bytes,19,opt,name=health_reason,json=healthReason,proto3" json:"health_reason,omitempty"`
+	// What its transport shows of it, read for this status. reality's:
+	// resent_share, the share of the bytes its outer connection sent that
+	// were resent over the latest window judged (a fraction, left out
+	// before one and where the OS gives no counters); unsent_bound, the
+	// most bytes its outer connection may hold not yet sent
+	// (TCP_NOTSENT_LOWAT) as set now, 0 for the kernel's own (a socket that
+	// refused the bound counts in path.unsent_bound_refused).
+	Diag          map[string]string `protobuf:"bytes,20,rep,name=diag,proto3" json:"diag,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4449,18 +4507,25 @@ func (x *Link) GetQueueExpired() uint64 {
 	return 0
 }
 
-func (x *Link) GetResentShare() *wrapperspb.DoubleValue {
+func (x *Link) GetHealth() LinkHealth {
 	if x != nil {
-		return x.ResentShare
+		return x.Health
 	}
-	return nil
+	return LinkHealth_LINK_HEALTH_UNSPECIFIED
 }
 
-func (x *Link) GetUnsentBound() uint64 {
+func (x *Link) GetHealthReason() string {
 	if x != nil {
-		return x.UnsentBound
+		return x.HealthReason
 	}
-	return 0
+	return ""
+}
+
+func (x *Link) GetDiag() map[string]string {
+	if x != nil {
+		return x.Diag
+	}
+	return nil
 }
 
 // One WireGuard device's egress from the router; its counts are packets.
@@ -4816,7 +4881,7 @@ var File_thinkpol_localapi_v1_localapi_proto protoreflect.FileDescriptor
 
 const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\n" +
-	"#thinkpol/localapi/v1/localapi.proto\x12\x14thinkpol.localapi.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1egoogle/protobuf/wrappers.proto\"\x12\n" +
+	"#thinkpol/localapi/v1/localapi.proto\x12\x14thinkpol.localapi.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x12\n" +
 	"\x10GetStatusRequest\"I\n" +
 	"\x11GetStatusResponse\x124\n" +
 	"\x06status\x18\x01 \x01(\v2\x1c.thinkpol.localapi.v1.StatusR\x06status\"K\n" +
@@ -5154,7 +5219,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\rredials_tried\x18\b \x01(\x04R\fredialsTried\x12#\n" +
 	"\rredials_moved\x18\t \x01(\x04R\fredialsMoved\x12!\n" +
 	"\fredials_kept\x18\n" +
-	" \x01(\x04R\vredialsKept\"\xb2\x04\n" +
+	" \x01(\x04R\vredialsKept\"\xc8\x05\n" +
 	"\x04Link\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x16\n" +
 	"\x06dialed\x18\x02 \x01(\bR\x06dialed\x12\x1a\n" +
@@ -5173,9 +5238,13 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\n" +
 	"queue_full\x18\f \x01(\x04R\tqueueFull\x121\n" +
 	"\x15wg_control_queue_full\x18\r \x01(\x04R\x12wgControlQueueFull\x12#\n" +
-	"\rqueue_expired\x18\x0e \x01(\x04R\fqueueExpired\x12?\n" +
-	"\fresent_share\x18\x0f \x01(\v2\x1c.google.protobuf.DoubleValueR\vresentShare\x12!\n" +
-	"\funsent_bound\x18\x10 \x01(\x04R\vunsentBound\"\xd5\x01\n" +
+	"\rqueue_expired\x18\x0e \x01(\x04R\fqueueExpired\x128\n" +
+	"\x06health\x18\x12 \x01(\x0e2 .thinkpol.localapi.v1.LinkHealthR\x06health\x12#\n" +
+	"\rhealth_reason\x18\x13 \x01(\tR\fhealthReason\x128\n" +
+	"\x04diag\x18\x14 \x03(\v2$.thinkpol.localapi.v1.Link.DiagEntryR\x04diag\x1a7\n" +
+	"\tDiagEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\x0f\x10\x10J\x04\b\x10\x10\x11R\fresent_shareR\funsent_bound\"\xd5\x01\n" +
 	"\x06Egress\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03mtu\x18\x02 \x01(\rR\x03mtu\x12\x16\n" +
@@ -5227,7 +5296,13 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x18HEALTH_LEVEL_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fHEALTH_LEVEL_OK\x10\x01\x12\x19\n" +
 	"\x15HEALTH_LEVEL_DEGRADED\x10\x02\x12\x15\n" +
-	"\x11HEALTH_LEVEL_DOWN\x10\x032\xcf\b\n" +
+	"\x11HEALTH_LEVEL_DOWN\x10\x03*r\n" +
+	"\n" +
+	"LinkHealth\x12\x1b\n" +
+	"\x17LINK_HEALTH_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13LINK_HEALTH_HEALTHY\x10\x01\x12\x18\n" +
+	"\x14LINK_HEALTH_DEGRADED\x10\x02\x12\x14\n" +
+	"\x10LINK_HEALTH_DOWN\x10\x032\xcf\b\n" +
 	"\fLocalService\x12\\\n" +
 	"\tGetStatus\x12&.thinkpol.localapi.v1.GetStatusRequest\x1a'.thinkpol.localapi.v1.GetStatusResponse\x12d\n" +
 	"\vWatchStatus\x12(.thinkpol.localapi.v1.WatchStatusRequest\x1a).thinkpol.localapi.v1.WatchStatusResponse0\x01\x12V\n" +
@@ -5256,180 +5331,182 @@ func file_thinkpol_localapi_v1_localapi_proto_rawDescGZIP() []byte {
 	return file_thinkpol_localapi_v1_localapi_proto_rawDescData
 }
 
-var file_thinkpol_localapi_v1_localapi_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_thinkpol_localapi_v1_localapi_proto_msgTypes = make([]protoimpl.MessageInfo, 63)
+var file_thinkpol_localapi_v1_localapi_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
+var file_thinkpol_localapi_v1_localapi_proto_msgTypes = make([]protoimpl.MessageInfo, 64)
 var file_thinkpol_localapi_v1_localapi_proto_goTypes = []any{
 	(RouteScope)(0),                  // 0: thinkpol.localapi.v1.RouteScope
 	(Mode)(0),                        // 1: thinkpol.localapi.v1.Mode
 	(Connection)(0),                  // 2: thinkpol.localapi.v1.Connection
 	(HealthLevel)(0),                 // 3: thinkpol.localapi.v1.HealthLevel
-	(*GetStatusRequest)(nil),         // 4: thinkpol.localapi.v1.GetStatusRequest
-	(*GetStatusResponse)(nil),        // 5: thinkpol.localapi.v1.GetStatusResponse
-	(*WatchStatusRequest)(nil),       // 6: thinkpol.localapi.v1.WatchStatusRequest
-	(*WatchStatusResponse)(nil),      // 7: thinkpol.localapi.v1.WatchStatusResponse
-	(*ConnectRequest)(nil),           // 8: thinkpol.localapi.v1.ConnectRequest
-	(*ConnectResponse)(nil),          // 9: thinkpol.localapi.v1.ConnectResponse
-	(*DisconnectRequest)(nil),        // 10: thinkpol.localapi.v1.DisconnectRequest
-	(*DisconnectResponse)(nil),       // 11: thinkpol.localapi.v1.DisconnectResponse
-	(*ListSpacesRequest)(nil),        // 12: thinkpol.localapi.v1.ListSpacesRequest
-	(*ListSpacesResponse)(nil),       // 13: thinkpol.localapi.v1.ListSpacesResponse
-	(*SetRulePresetRequest)(nil),     // 14: thinkpol.localapi.v1.SetRulePresetRequest
-	(*SetRulePresetResponse)(nil),    // 15: thinkpol.localapi.v1.SetRulePresetResponse
-	(*SetConnectOnBootRequest)(nil),  // 16: thinkpol.localapi.v1.SetConnectOnBootRequest
-	(*SetConnectOnBootResponse)(nil), // 17: thinkpol.localapi.v1.SetConnectOnBootResponse
-	(*SetKillSwitchRequest)(nil),     // 18: thinkpol.localapi.v1.SetKillSwitchRequest
-	(*SetKillSwitchResponse)(nil),    // 19: thinkpol.localapi.v1.SetKillSwitchResponse
-	(*SetAllowLANRequest)(nil),       // 20: thinkpol.localapi.v1.SetAllowLANRequest
-	(*SetAllowLANResponse)(nil),      // 21: thinkpol.localapi.v1.SetAllowLANResponse
-	(*TailLogsRequest)(nil),          // 22: thinkpol.localapi.v1.TailLogsRequest
-	(*TailLogsResponse)(nil),         // 23: thinkpol.localapi.v1.TailLogsResponse
-	(*DiagnoseRequest)(nil),          // 24: thinkpol.localapi.v1.DiagnoseRequest
-	(*DiagnoseResponse)(nil),         // 25: thinkpol.localapi.v1.DiagnoseResponse
-	(*Diagnostics)(nil),              // 26: thinkpol.localapi.v1.Diagnostics
-	(*DiagLastRun)(nil),              // 27: thinkpol.localapi.v1.DiagLastRun
-	(*DiagDropIns)(nil),              // 28: thinkpol.localapi.v1.DiagDropIns
-	(*DiagInterface)(nil),            // 29: thinkpol.localapi.v1.DiagInterface
-	(*DiagApply)(nil),                // 30: thinkpol.localapi.v1.DiagApply
-	(*DiagApplyStep)(nil),            // 31: thinkpol.localapi.v1.DiagApplyStep
-	(*DiagRoutes)(nil),               // 32: thinkpol.localapi.v1.DiagRoutes
-	(*DiagRoute)(nil),                // 33: thinkpol.localapi.v1.DiagRoute
-	(*DiagRules)(nil),                // 34: thinkpol.localapi.v1.DiagRules
-	(*DiagRule)(nil),                 // 35: thinkpol.localapi.v1.DiagRule
-	(*DiagGuard)(nil),                // 36: thinkpol.localapi.v1.DiagGuard
-	(*DiagKillSwitch)(nil),           // 37: thinkpol.localapi.v1.DiagKillSwitch
-	(*DiagKillSwitchSets)(nil),       // 38: thinkpol.localapi.v1.DiagKillSwitchSets
-	(*DiagKillSwitchSet)(nil),        // 39: thinkpol.localapi.v1.DiagKillSwitchSet
-	(*DiagKillSwitchPf)(nil),         // 40: thinkpol.localapi.v1.DiagKillSwitchPf
-	(*DiagGuardRules)(nil),           // 41: thinkpol.localapi.v1.DiagGuardRules
-	(*DiagGuardRule)(nil),            // 42: thinkpol.localapi.v1.DiagGuardRule
-	(*DiagPrefixes)(nil),             // 43: thinkpol.localapi.v1.DiagPrefixes
-	(*DiagNftables)(nil),             // 44: thinkpol.localapi.v1.DiagNftables
-	(*DiagNftChain)(nil),             // 45: thinkpol.localapi.v1.DiagNftChain
-	(*DiagPf)(nil),                   // 46: thinkpol.localapi.v1.DiagPf
-	(*DiagPfEnabled)(nil),            // 47: thinkpol.localapi.v1.DiagPfEnabled
-	(*DiagPfGuardCheck)(nil),         // 48: thinkpol.localapi.v1.DiagPfGuardCheck
-	(*DiagPfReference)(nil),          // 49: thinkpol.localapi.v1.DiagPfReference
-	(*DiagDns)(nil),                  // 50: thinkpol.localapi.v1.DiagDns
-	(*DiagDnsSource)(nil),            // 51: thinkpol.localapi.v1.DiagDnsSource
-	(*DiagResolver)(nil),             // 52: thinkpol.localapi.v1.DiagResolver
-	(*Space)(nil),                    // 53: thinkpol.localapi.v1.Space
-	(*Status)(nil),                   // 54: thinkpol.localapi.v1.Status
-	(*KillSwitch)(nil),               // 55: thinkpol.localapi.v1.KillSwitch
-	(*Uplink)(nil),                   // 56: thinkpol.localapi.v1.Uplink
-	(*Health)(nil),                   // 57: thinkpol.localapi.v1.Health
-	(*DataPlane)(nil),                // 58: thinkpol.localapi.v1.DataPlane
-	(*Peer)(nil),                     // 59: thinkpol.localapi.v1.Peer
-	(*Neighbor)(nil),                 // 60: thinkpol.localapi.v1.Neighbor
-	(*Link)(nil),                     // 61: thinkpol.localapi.v1.Link
-	(*Egress)(nil),                   // 62: thinkpol.localapi.v1.Egress
-	(*Skip)(nil),                     // 63: thinkpol.localapi.v1.Skip
-	(*Worker)(nil),                   // 64: thinkpol.localapi.v1.Worker
-	(*PublicListener)(nil),           // 65: thinkpol.localapi.v1.PublicListener
-	nil,                              // 66: thinkpol.localapi.v1.DataPlane.CountersEntry
-	(*durationpb.Duration)(nil),      // 67: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil),    // 68: google.protobuf.Timestamp
-	(*wrapperspb.DoubleValue)(nil),   // 69: google.protobuf.DoubleValue
+	(LinkHealth)(0),                  // 4: thinkpol.localapi.v1.LinkHealth
+	(*GetStatusRequest)(nil),         // 5: thinkpol.localapi.v1.GetStatusRequest
+	(*GetStatusResponse)(nil),        // 6: thinkpol.localapi.v1.GetStatusResponse
+	(*WatchStatusRequest)(nil),       // 7: thinkpol.localapi.v1.WatchStatusRequest
+	(*WatchStatusResponse)(nil),      // 8: thinkpol.localapi.v1.WatchStatusResponse
+	(*ConnectRequest)(nil),           // 9: thinkpol.localapi.v1.ConnectRequest
+	(*ConnectResponse)(nil),          // 10: thinkpol.localapi.v1.ConnectResponse
+	(*DisconnectRequest)(nil),        // 11: thinkpol.localapi.v1.DisconnectRequest
+	(*DisconnectResponse)(nil),       // 12: thinkpol.localapi.v1.DisconnectResponse
+	(*ListSpacesRequest)(nil),        // 13: thinkpol.localapi.v1.ListSpacesRequest
+	(*ListSpacesResponse)(nil),       // 14: thinkpol.localapi.v1.ListSpacesResponse
+	(*SetRulePresetRequest)(nil),     // 15: thinkpol.localapi.v1.SetRulePresetRequest
+	(*SetRulePresetResponse)(nil),    // 16: thinkpol.localapi.v1.SetRulePresetResponse
+	(*SetConnectOnBootRequest)(nil),  // 17: thinkpol.localapi.v1.SetConnectOnBootRequest
+	(*SetConnectOnBootResponse)(nil), // 18: thinkpol.localapi.v1.SetConnectOnBootResponse
+	(*SetKillSwitchRequest)(nil),     // 19: thinkpol.localapi.v1.SetKillSwitchRequest
+	(*SetKillSwitchResponse)(nil),    // 20: thinkpol.localapi.v1.SetKillSwitchResponse
+	(*SetAllowLANRequest)(nil),       // 21: thinkpol.localapi.v1.SetAllowLANRequest
+	(*SetAllowLANResponse)(nil),      // 22: thinkpol.localapi.v1.SetAllowLANResponse
+	(*TailLogsRequest)(nil),          // 23: thinkpol.localapi.v1.TailLogsRequest
+	(*TailLogsResponse)(nil),         // 24: thinkpol.localapi.v1.TailLogsResponse
+	(*DiagnoseRequest)(nil),          // 25: thinkpol.localapi.v1.DiagnoseRequest
+	(*DiagnoseResponse)(nil),         // 26: thinkpol.localapi.v1.DiagnoseResponse
+	(*Diagnostics)(nil),              // 27: thinkpol.localapi.v1.Diagnostics
+	(*DiagLastRun)(nil),              // 28: thinkpol.localapi.v1.DiagLastRun
+	(*DiagDropIns)(nil),              // 29: thinkpol.localapi.v1.DiagDropIns
+	(*DiagInterface)(nil),            // 30: thinkpol.localapi.v1.DiagInterface
+	(*DiagApply)(nil),                // 31: thinkpol.localapi.v1.DiagApply
+	(*DiagApplyStep)(nil),            // 32: thinkpol.localapi.v1.DiagApplyStep
+	(*DiagRoutes)(nil),               // 33: thinkpol.localapi.v1.DiagRoutes
+	(*DiagRoute)(nil),                // 34: thinkpol.localapi.v1.DiagRoute
+	(*DiagRules)(nil),                // 35: thinkpol.localapi.v1.DiagRules
+	(*DiagRule)(nil),                 // 36: thinkpol.localapi.v1.DiagRule
+	(*DiagGuard)(nil),                // 37: thinkpol.localapi.v1.DiagGuard
+	(*DiagKillSwitch)(nil),           // 38: thinkpol.localapi.v1.DiagKillSwitch
+	(*DiagKillSwitchSets)(nil),       // 39: thinkpol.localapi.v1.DiagKillSwitchSets
+	(*DiagKillSwitchSet)(nil),        // 40: thinkpol.localapi.v1.DiagKillSwitchSet
+	(*DiagKillSwitchPf)(nil),         // 41: thinkpol.localapi.v1.DiagKillSwitchPf
+	(*DiagGuardRules)(nil),           // 42: thinkpol.localapi.v1.DiagGuardRules
+	(*DiagGuardRule)(nil),            // 43: thinkpol.localapi.v1.DiagGuardRule
+	(*DiagPrefixes)(nil),             // 44: thinkpol.localapi.v1.DiagPrefixes
+	(*DiagNftables)(nil),             // 45: thinkpol.localapi.v1.DiagNftables
+	(*DiagNftChain)(nil),             // 46: thinkpol.localapi.v1.DiagNftChain
+	(*DiagPf)(nil),                   // 47: thinkpol.localapi.v1.DiagPf
+	(*DiagPfEnabled)(nil),            // 48: thinkpol.localapi.v1.DiagPfEnabled
+	(*DiagPfGuardCheck)(nil),         // 49: thinkpol.localapi.v1.DiagPfGuardCheck
+	(*DiagPfReference)(nil),          // 50: thinkpol.localapi.v1.DiagPfReference
+	(*DiagDns)(nil),                  // 51: thinkpol.localapi.v1.DiagDns
+	(*DiagDnsSource)(nil),            // 52: thinkpol.localapi.v1.DiagDnsSource
+	(*DiagResolver)(nil),             // 53: thinkpol.localapi.v1.DiagResolver
+	(*Space)(nil),                    // 54: thinkpol.localapi.v1.Space
+	(*Status)(nil),                   // 55: thinkpol.localapi.v1.Status
+	(*KillSwitch)(nil),               // 56: thinkpol.localapi.v1.KillSwitch
+	(*Uplink)(nil),                   // 57: thinkpol.localapi.v1.Uplink
+	(*Health)(nil),                   // 58: thinkpol.localapi.v1.Health
+	(*DataPlane)(nil),                // 59: thinkpol.localapi.v1.DataPlane
+	(*Peer)(nil),                     // 60: thinkpol.localapi.v1.Peer
+	(*Neighbor)(nil),                 // 61: thinkpol.localapi.v1.Neighbor
+	(*Link)(nil),                     // 62: thinkpol.localapi.v1.Link
+	(*Egress)(nil),                   // 63: thinkpol.localapi.v1.Egress
+	(*Skip)(nil),                     // 64: thinkpol.localapi.v1.Skip
+	(*Worker)(nil),                   // 65: thinkpol.localapi.v1.Worker
+	(*PublicListener)(nil),           // 66: thinkpol.localapi.v1.PublicListener
+	nil,                              // 67: thinkpol.localapi.v1.DataPlane.CountersEntry
+	nil,                              // 68: thinkpol.localapi.v1.Link.DiagEntry
+	(*durationpb.Duration)(nil),      // 69: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil),    // 70: google.protobuf.Timestamp
 }
 var file_thinkpol_localapi_v1_localapi_proto_depIdxs = []int32{
-	54, // 0: thinkpol.localapi.v1.GetStatusResponse.status:type_name -> thinkpol.localapi.v1.Status
-	67, // 1: thinkpol.localapi.v1.WatchStatusRequest.interval:type_name -> google.protobuf.Duration
-	54, // 2: thinkpol.localapi.v1.WatchStatusResponse.status:type_name -> thinkpol.localapi.v1.Status
-	54, // 3: thinkpol.localapi.v1.ConnectResponse.status:type_name -> thinkpol.localapi.v1.Status
-	54, // 4: thinkpol.localapi.v1.DisconnectResponse.status:type_name -> thinkpol.localapi.v1.Status
-	53, // 5: thinkpol.localapi.v1.ListSpacesResponse.spaces:type_name -> thinkpol.localapi.v1.Space
-	54, // 6: thinkpol.localapi.v1.SetRulePresetResponse.status:type_name -> thinkpol.localapi.v1.Status
-	54, // 7: thinkpol.localapi.v1.SetConnectOnBootResponse.status:type_name -> thinkpol.localapi.v1.Status
-	54, // 8: thinkpol.localapi.v1.SetKillSwitchResponse.status:type_name -> thinkpol.localapi.v1.Status
-	54, // 9: thinkpol.localapi.v1.SetAllowLANResponse.status:type_name -> thinkpol.localapi.v1.Status
-	26, // 10: thinkpol.localapi.v1.DiagnoseResponse.diagnostics:type_name -> thinkpol.localapi.v1.Diagnostics
-	68, // 11: thinkpol.localapi.v1.Diagnostics.taken_at:type_name -> google.protobuf.Timestamp
-	54, // 12: thinkpol.localapi.v1.Diagnostics.status:type_name -> thinkpol.localapi.v1.Status
-	29, // 13: thinkpol.localapi.v1.Diagnostics.tun:type_name -> thinkpol.localapi.v1.DiagInterface
-	30, // 14: thinkpol.localapi.v1.Diagnostics.last_apply:type_name -> thinkpol.localapi.v1.DiagApply
-	32, // 15: thinkpol.localapi.v1.Diagnostics.routes:type_name -> thinkpol.localapi.v1.DiagRoutes
-	34, // 16: thinkpol.localapi.v1.Diagnostics.policy_rules:type_name -> thinkpol.localapi.v1.DiagRules
-	36, // 17: thinkpol.localapi.v1.Diagnostics.guard:type_name -> thinkpol.localapi.v1.DiagGuard
-	37, // 18: thinkpol.localapi.v1.Diagnostics.kill_switch:type_name -> thinkpol.localapi.v1.DiagKillSwitch
-	50, // 19: thinkpol.localapi.v1.Diagnostics.dns:type_name -> thinkpol.localapi.v1.DiagDns
-	28, // 20: thinkpol.localapi.v1.Diagnostics.service_drop_ins:type_name -> thinkpol.localapi.v1.DiagDropIns
-	27, // 21: thinkpol.localapi.v1.Diagnostics.last_run:type_name -> thinkpol.localapi.v1.DiagLastRun
-	68, // 22: thinkpol.localapi.v1.DiagApply.started:type_name -> google.protobuf.Timestamp
-	67, // 23: thinkpol.localapi.v1.DiagApply.took:type_name -> google.protobuf.Duration
-	31, // 24: thinkpol.localapi.v1.DiagApply.steps:type_name -> thinkpol.localapi.v1.DiagApplyStep
-	67, // 25: thinkpol.localapi.v1.DiagApplyStep.took:type_name -> google.protobuf.Duration
-	33, // 26: thinkpol.localapi.v1.DiagRoutes.routes:type_name -> thinkpol.localapi.v1.DiagRoute
-	33, // 27: thinkpol.localapi.v1.DiagRoutes.unrecorded_proto2:type_name -> thinkpol.localapi.v1.DiagRoute
-	35, // 28: thinkpol.localapi.v1.DiagRules.rules:type_name -> thinkpol.localapi.v1.DiagRule
-	41, // 29: thinkpol.localapi.v1.DiagGuard.rules:type_name -> thinkpol.localapi.v1.DiagGuardRules
-	43, // 30: thinkpol.localapi.v1.DiagGuard.exempt:type_name -> thinkpol.localapi.v1.DiagPrefixes
-	44, // 31: thinkpol.localapi.v1.DiagGuard.nftables:type_name -> thinkpol.localapi.v1.DiagNftables
-	46, // 32: thinkpol.localapi.v1.DiagGuard.pf:type_name -> thinkpol.localapi.v1.DiagPf
-	41, // 33: thinkpol.localapi.v1.DiagKillSwitch.rules:type_name -> thinkpol.localapi.v1.DiagGuardRules
-	38, // 34: thinkpol.localapi.v1.DiagKillSwitch.sets:type_name -> thinkpol.localapi.v1.DiagKillSwitchSets
-	44, // 35: thinkpol.localapi.v1.DiagKillSwitch.nftables:type_name -> thinkpol.localapi.v1.DiagNftables
-	40, // 36: thinkpol.localapi.v1.DiagKillSwitch.pf:type_name -> thinkpol.localapi.v1.DiagKillSwitchPf
-	39, // 37: thinkpol.localapi.v1.DiagKillSwitchSets.sets:type_name -> thinkpol.localapi.v1.DiagKillSwitchSet
-	47, // 38: thinkpol.localapi.v1.DiagKillSwitchPf.enabled:type_name -> thinkpol.localapi.v1.DiagPfEnabled
-	49, // 39: thinkpol.localapi.v1.DiagKillSwitchPf.reference:type_name -> thinkpol.localapi.v1.DiagPfReference
-	42, // 40: thinkpol.localapi.v1.DiagGuardRules.rules:type_name -> thinkpol.localapi.v1.DiagGuardRule
-	45, // 41: thinkpol.localapi.v1.DiagNftables.chains:type_name -> thinkpol.localapi.v1.DiagNftChain
-	47, // 42: thinkpol.localapi.v1.DiagPf.enabled:type_name -> thinkpol.localapi.v1.DiagPfEnabled
-	48, // 43: thinkpol.localapi.v1.DiagPf.guard_check:type_name -> thinkpol.localapi.v1.DiagPfGuardCheck
-	49, // 44: thinkpol.localapi.v1.DiagPf.reference:type_name -> thinkpol.localapi.v1.DiagPfReference
-	51, // 45: thinkpol.localapi.v1.DiagDns.sources:type_name -> thinkpol.localapi.v1.DiagDnsSource
-	52, // 46: thinkpol.localapi.v1.DiagDnsSource.resolvers:type_name -> thinkpol.localapi.v1.DiagResolver
+	55, // 0: thinkpol.localapi.v1.GetStatusResponse.status:type_name -> thinkpol.localapi.v1.Status
+	69, // 1: thinkpol.localapi.v1.WatchStatusRequest.interval:type_name -> google.protobuf.Duration
+	55, // 2: thinkpol.localapi.v1.WatchStatusResponse.status:type_name -> thinkpol.localapi.v1.Status
+	55, // 3: thinkpol.localapi.v1.ConnectResponse.status:type_name -> thinkpol.localapi.v1.Status
+	55, // 4: thinkpol.localapi.v1.DisconnectResponse.status:type_name -> thinkpol.localapi.v1.Status
+	54, // 5: thinkpol.localapi.v1.ListSpacesResponse.spaces:type_name -> thinkpol.localapi.v1.Space
+	55, // 6: thinkpol.localapi.v1.SetRulePresetResponse.status:type_name -> thinkpol.localapi.v1.Status
+	55, // 7: thinkpol.localapi.v1.SetConnectOnBootResponse.status:type_name -> thinkpol.localapi.v1.Status
+	55, // 8: thinkpol.localapi.v1.SetKillSwitchResponse.status:type_name -> thinkpol.localapi.v1.Status
+	55, // 9: thinkpol.localapi.v1.SetAllowLANResponse.status:type_name -> thinkpol.localapi.v1.Status
+	27, // 10: thinkpol.localapi.v1.DiagnoseResponse.diagnostics:type_name -> thinkpol.localapi.v1.Diagnostics
+	70, // 11: thinkpol.localapi.v1.Diagnostics.taken_at:type_name -> google.protobuf.Timestamp
+	55, // 12: thinkpol.localapi.v1.Diagnostics.status:type_name -> thinkpol.localapi.v1.Status
+	30, // 13: thinkpol.localapi.v1.Diagnostics.tun:type_name -> thinkpol.localapi.v1.DiagInterface
+	31, // 14: thinkpol.localapi.v1.Diagnostics.last_apply:type_name -> thinkpol.localapi.v1.DiagApply
+	33, // 15: thinkpol.localapi.v1.Diagnostics.routes:type_name -> thinkpol.localapi.v1.DiagRoutes
+	35, // 16: thinkpol.localapi.v1.Diagnostics.policy_rules:type_name -> thinkpol.localapi.v1.DiagRules
+	37, // 17: thinkpol.localapi.v1.Diagnostics.guard:type_name -> thinkpol.localapi.v1.DiagGuard
+	38, // 18: thinkpol.localapi.v1.Diagnostics.kill_switch:type_name -> thinkpol.localapi.v1.DiagKillSwitch
+	51, // 19: thinkpol.localapi.v1.Diagnostics.dns:type_name -> thinkpol.localapi.v1.DiagDns
+	29, // 20: thinkpol.localapi.v1.Diagnostics.service_drop_ins:type_name -> thinkpol.localapi.v1.DiagDropIns
+	28, // 21: thinkpol.localapi.v1.Diagnostics.last_run:type_name -> thinkpol.localapi.v1.DiagLastRun
+	70, // 22: thinkpol.localapi.v1.DiagApply.started:type_name -> google.protobuf.Timestamp
+	69, // 23: thinkpol.localapi.v1.DiagApply.took:type_name -> google.protobuf.Duration
+	32, // 24: thinkpol.localapi.v1.DiagApply.steps:type_name -> thinkpol.localapi.v1.DiagApplyStep
+	69, // 25: thinkpol.localapi.v1.DiagApplyStep.took:type_name -> google.protobuf.Duration
+	34, // 26: thinkpol.localapi.v1.DiagRoutes.routes:type_name -> thinkpol.localapi.v1.DiagRoute
+	34, // 27: thinkpol.localapi.v1.DiagRoutes.unrecorded_proto2:type_name -> thinkpol.localapi.v1.DiagRoute
+	36, // 28: thinkpol.localapi.v1.DiagRules.rules:type_name -> thinkpol.localapi.v1.DiagRule
+	42, // 29: thinkpol.localapi.v1.DiagGuard.rules:type_name -> thinkpol.localapi.v1.DiagGuardRules
+	44, // 30: thinkpol.localapi.v1.DiagGuard.exempt:type_name -> thinkpol.localapi.v1.DiagPrefixes
+	45, // 31: thinkpol.localapi.v1.DiagGuard.nftables:type_name -> thinkpol.localapi.v1.DiagNftables
+	47, // 32: thinkpol.localapi.v1.DiagGuard.pf:type_name -> thinkpol.localapi.v1.DiagPf
+	42, // 33: thinkpol.localapi.v1.DiagKillSwitch.rules:type_name -> thinkpol.localapi.v1.DiagGuardRules
+	39, // 34: thinkpol.localapi.v1.DiagKillSwitch.sets:type_name -> thinkpol.localapi.v1.DiagKillSwitchSets
+	45, // 35: thinkpol.localapi.v1.DiagKillSwitch.nftables:type_name -> thinkpol.localapi.v1.DiagNftables
+	41, // 36: thinkpol.localapi.v1.DiagKillSwitch.pf:type_name -> thinkpol.localapi.v1.DiagKillSwitchPf
+	40, // 37: thinkpol.localapi.v1.DiagKillSwitchSets.sets:type_name -> thinkpol.localapi.v1.DiagKillSwitchSet
+	48, // 38: thinkpol.localapi.v1.DiagKillSwitchPf.enabled:type_name -> thinkpol.localapi.v1.DiagPfEnabled
+	50, // 39: thinkpol.localapi.v1.DiagKillSwitchPf.reference:type_name -> thinkpol.localapi.v1.DiagPfReference
+	43, // 40: thinkpol.localapi.v1.DiagGuardRules.rules:type_name -> thinkpol.localapi.v1.DiagGuardRule
+	46, // 41: thinkpol.localapi.v1.DiagNftables.chains:type_name -> thinkpol.localapi.v1.DiagNftChain
+	48, // 42: thinkpol.localapi.v1.DiagPf.enabled:type_name -> thinkpol.localapi.v1.DiagPfEnabled
+	49, // 43: thinkpol.localapi.v1.DiagPf.guard_check:type_name -> thinkpol.localapi.v1.DiagPfGuardCheck
+	50, // 44: thinkpol.localapi.v1.DiagPf.reference:type_name -> thinkpol.localapi.v1.DiagPfReference
+	52, // 45: thinkpol.localapi.v1.DiagDns.sources:type_name -> thinkpol.localapi.v1.DiagDnsSource
+	53, // 46: thinkpol.localapi.v1.DiagDnsSource.resolvers:type_name -> thinkpol.localapi.v1.DiagResolver
 	1,  // 47: thinkpol.localapi.v1.Status.mode:type_name -> thinkpol.localapi.v1.Mode
 	2,  // 48: thinkpol.localapi.v1.Status.connection:type_name -> thinkpol.localapi.v1.Connection
-	57, // 49: thinkpol.localapi.v1.Status.health:type_name -> thinkpol.localapi.v1.Health
-	58, // 50: thinkpol.localapi.v1.Status.data_plane:type_name -> thinkpol.localapi.v1.DataPlane
-	64, // 51: thinkpol.localapi.v1.Status.workers:type_name -> thinkpol.localapi.v1.Worker
-	65, // 52: thinkpol.localapi.v1.Status.public_listeners:type_name -> thinkpol.localapi.v1.PublicListener
-	56, // 53: thinkpol.localapi.v1.Status.uplink:type_name -> thinkpol.localapi.v1.Uplink
-	55, // 54: thinkpol.localapi.v1.Status.kill_switch:type_name -> thinkpol.localapi.v1.KillSwitch
+	58, // 49: thinkpol.localapi.v1.Status.health:type_name -> thinkpol.localapi.v1.Health
+	59, // 50: thinkpol.localapi.v1.Status.data_plane:type_name -> thinkpol.localapi.v1.DataPlane
+	65, // 51: thinkpol.localapi.v1.Status.workers:type_name -> thinkpol.localapi.v1.Worker
+	66, // 52: thinkpol.localapi.v1.Status.public_listeners:type_name -> thinkpol.localapi.v1.PublicListener
+	57, // 53: thinkpol.localapi.v1.Status.uplink:type_name -> thinkpol.localapi.v1.Uplink
+	56, // 54: thinkpol.localapi.v1.Status.kill_switch:type_name -> thinkpol.localapi.v1.KillSwitch
 	0,  // 55: thinkpol.localapi.v1.Status.route_scope:type_name -> thinkpol.localapi.v1.RouteScope
 	3,  // 56: thinkpol.localapi.v1.Health.level:type_name -> thinkpol.localapi.v1.HealthLevel
-	59, // 57: thinkpol.localapi.v1.DataPlane.peers:type_name -> thinkpol.localapi.v1.Peer
-	60, // 58: thinkpol.localapi.v1.DataPlane.neighbors:type_name -> thinkpol.localapi.v1.Neighbor
-	62, // 59: thinkpol.localapi.v1.DataPlane.egresses:type_name -> thinkpol.localapi.v1.Egress
-	63, // 60: thinkpol.localapi.v1.DataPlane.skipped:type_name -> thinkpol.localapi.v1.Skip
-	66, // 61: thinkpol.localapi.v1.DataPlane.counters:type_name -> thinkpol.localapi.v1.DataPlane.CountersEntry
-	68, // 62: thinkpol.localapi.v1.Peer.last_handshake:type_name -> google.protobuf.Timestamp
-	67, // 63: thinkpol.localapi.v1.Neighbor.up_for:type_name -> google.protobuf.Duration
-	67, // 64: thinkpol.localapi.v1.Neighbor.rtt:type_name -> google.protobuf.Duration
-	61, // 65: thinkpol.localapi.v1.Neighbor.links:type_name -> thinkpol.localapi.v1.Link
-	68, // 66: thinkpol.localapi.v1.Neighbor.up_since:type_name -> google.protobuf.Timestamp
-	67, // 67: thinkpol.localapi.v1.Link.up_for:type_name -> google.protobuf.Duration
-	67, // 68: thinkpol.localapi.v1.Link.rtt:type_name -> google.protobuf.Duration
-	69, // 69: thinkpol.localapi.v1.Link.resent_share:type_name -> google.protobuf.DoubleValue
-	68, // 70: thinkpol.localapi.v1.Worker.ready_since:type_name -> google.protobuf.Timestamp
-	68, // 71: thinkpol.localapi.v1.Worker.restart_at:type_name -> google.protobuf.Timestamp
-	4,  // 72: thinkpol.localapi.v1.LocalService.GetStatus:input_type -> thinkpol.localapi.v1.GetStatusRequest
-	6,  // 73: thinkpol.localapi.v1.LocalService.WatchStatus:input_type -> thinkpol.localapi.v1.WatchStatusRequest
-	8,  // 74: thinkpol.localapi.v1.LocalService.Connect:input_type -> thinkpol.localapi.v1.ConnectRequest
-	10, // 75: thinkpol.localapi.v1.LocalService.Disconnect:input_type -> thinkpol.localapi.v1.DisconnectRequest
-	12, // 76: thinkpol.localapi.v1.LocalService.ListSpaces:input_type -> thinkpol.localapi.v1.ListSpacesRequest
-	14, // 77: thinkpol.localapi.v1.LocalService.SetRulePreset:input_type -> thinkpol.localapi.v1.SetRulePresetRequest
-	16, // 78: thinkpol.localapi.v1.LocalService.SetConnectOnBoot:input_type -> thinkpol.localapi.v1.SetConnectOnBootRequest
-	18, // 79: thinkpol.localapi.v1.LocalService.SetKillSwitch:input_type -> thinkpol.localapi.v1.SetKillSwitchRequest
-	20, // 80: thinkpol.localapi.v1.LocalService.SetAllowLAN:input_type -> thinkpol.localapi.v1.SetAllowLANRequest
-	22, // 81: thinkpol.localapi.v1.LocalService.TailLogs:input_type -> thinkpol.localapi.v1.TailLogsRequest
-	24, // 82: thinkpol.localapi.v1.LocalService.Diagnose:input_type -> thinkpol.localapi.v1.DiagnoseRequest
-	5,  // 83: thinkpol.localapi.v1.LocalService.GetStatus:output_type -> thinkpol.localapi.v1.GetStatusResponse
-	7,  // 84: thinkpol.localapi.v1.LocalService.WatchStatus:output_type -> thinkpol.localapi.v1.WatchStatusResponse
-	9,  // 85: thinkpol.localapi.v1.LocalService.Connect:output_type -> thinkpol.localapi.v1.ConnectResponse
-	11, // 86: thinkpol.localapi.v1.LocalService.Disconnect:output_type -> thinkpol.localapi.v1.DisconnectResponse
-	13, // 87: thinkpol.localapi.v1.LocalService.ListSpaces:output_type -> thinkpol.localapi.v1.ListSpacesResponse
-	15, // 88: thinkpol.localapi.v1.LocalService.SetRulePreset:output_type -> thinkpol.localapi.v1.SetRulePresetResponse
-	17, // 89: thinkpol.localapi.v1.LocalService.SetConnectOnBoot:output_type -> thinkpol.localapi.v1.SetConnectOnBootResponse
-	19, // 90: thinkpol.localapi.v1.LocalService.SetKillSwitch:output_type -> thinkpol.localapi.v1.SetKillSwitchResponse
-	21, // 91: thinkpol.localapi.v1.LocalService.SetAllowLAN:output_type -> thinkpol.localapi.v1.SetAllowLANResponse
-	23, // 92: thinkpol.localapi.v1.LocalService.TailLogs:output_type -> thinkpol.localapi.v1.TailLogsResponse
-	25, // 93: thinkpol.localapi.v1.LocalService.Diagnose:output_type -> thinkpol.localapi.v1.DiagnoseResponse
-	83, // [83:94] is the sub-list for method output_type
-	72, // [72:83] is the sub-list for method input_type
-	72, // [72:72] is the sub-list for extension type_name
-	72, // [72:72] is the sub-list for extension extendee
-	0,  // [0:72] is the sub-list for field type_name
+	60, // 57: thinkpol.localapi.v1.DataPlane.peers:type_name -> thinkpol.localapi.v1.Peer
+	61, // 58: thinkpol.localapi.v1.DataPlane.neighbors:type_name -> thinkpol.localapi.v1.Neighbor
+	63, // 59: thinkpol.localapi.v1.DataPlane.egresses:type_name -> thinkpol.localapi.v1.Egress
+	64, // 60: thinkpol.localapi.v1.DataPlane.skipped:type_name -> thinkpol.localapi.v1.Skip
+	67, // 61: thinkpol.localapi.v1.DataPlane.counters:type_name -> thinkpol.localapi.v1.DataPlane.CountersEntry
+	70, // 62: thinkpol.localapi.v1.Peer.last_handshake:type_name -> google.protobuf.Timestamp
+	69, // 63: thinkpol.localapi.v1.Neighbor.up_for:type_name -> google.protobuf.Duration
+	69, // 64: thinkpol.localapi.v1.Neighbor.rtt:type_name -> google.protobuf.Duration
+	62, // 65: thinkpol.localapi.v1.Neighbor.links:type_name -> thinkpol.localapi.v1.Link
+	70, // 66: thinkpol.localapi.v1.Neighbor.up_since:type_name -> google.protobuf.Timestamp
+	69, // 67: thinkpol.localapi.v1.Link.up_for:type_name -> google.protobuf.Duration
+	69, // 68: thinkpol.localapi.v1.Link.rtt:type_name -> google.protobuf.Duration
+	4,  // 69: thinkpol.localapi.v1.Link.health:type_name -> thinkpol.localapi.v1.LinkHealth
+	68, // 70: thinkpol.localapi.v1.Link.diag:type_name -> thinkpol.localapi.v1.Link.DiagEntry
+	70, // 71: thinkpol.localapi.v1.Worker.ready_since:type_name -> google.protobuf.Timestamp
+	70, // 72: thinkpol.localapi.v1.Worker.restart_at:type_name -> google.protobuf.Timestamp
+	5,  // 73: thinkpol.localapi.v1.LocalService.GetStatus:input_type -> thinkpol.localapi.v1.GetStatusRequest
+	7,  // 74: thinkpol.localapi.v1.LocalService.WatchStatus:input_type -> thinkpol.localapi.v1.WatchStatusRequest
+	9,  // 75: thinkpol.localapi.v1.LocalService.Connect:input_type -> thinkpol.localapi.v1.ConnectRequest
+	11, // 76: thinkpol.localapi.v1.LocalService.Disconnect:input_type -> thinkpol.localapi.v1.DisconnectRequest
+	13, // 77: thinkpol.localapi.v1.LocalService.ListSpaces:input_type -> thinkpol.localapi.v1.ListSpacesRequest
+	15, // 78: thinkpol.localapi.v1.LocalService.SetRulePreset:input_type -> thinkpol.localapi.v1.SetRulePresetRequest
+	17, // 79: thinkpol.localapi.v1.LocalService.SetConnectOnBoot:input_type -> thinkpol.localapi.v1.SetConnectOnBootRequest
+	19, // 80: thinkpol.localapi.v1.LocalService.SetKillSwitch:input_type -> thinkpol.localapi.v1.SetKillSwitchRequest
+	21, // 81: thinkpol.localapi.v1.LocalService.SetAllowLAN:input_type -> thinkpol.localapi.v1.SetAllowLANRequest
+	23, // 82: thinkpol.localapi.v1.LocalService.TailLogs:input_type -> thinkpol.localapi.v1.TailLogsRequest
+	25, // 83: thinkpol.localapi.v1.LocalService.Diagnose:input_type -> thinkpol.localapi.v1.DiagnoseRequest
+	6,  // 84: thinkpol.localapi.v1.LocalService.GetStatus:output_type -> thinkpol.localapi.v1.GetStatusResponse
+	8,  // 85: thinkpol.localapi.v1.LocalService.WatchStatus:output_type -> thinkpol.localapi.v1.WatchStatusResponse
+	10, // 86: thinkpol.localapi.v1.LocalService.Connect:output_type -> thinkpol.localapi.v1.ConnectResponse
+	12, // 87: thinkpol.localapi.v1.LocalService.Disconnect:output_type -> thinkpol.localapi.v1.DisconnectResponse
+	14, // 88: thinkpol.localapi.v1.LocalService.ListSpaces:output_type -> thinkpol.localapi.v1.ListSpacesResponse
+	16, // 89: thinkpol.localapi.v1.LocalService.SetRulePreset:output_type -> thinkpol.localapi.v1.SetRulePresetResponse
+	18, // 90: thinkpol.localapi.v1.LocalService.SetConnectOnBoot:output_type -> thinkpol.localapi.v1.SetConnectOnBootResponse
+	20, // 91: thinkpol.localapi.v1.LocalService.SetKillSwitch:output_type -> thinkpol.localapi.v1.SetKillSwitchResponse
+	22, // 92: thinkpol.localapi.v1.LocalService.SetAllowLAN:output_type -> thinkpol.localapi.v1.SetAllowLANResponse
+	24, // 93: thinkpol.localapi.v1.LocalService.TailLogs:output_type -> thinkpol.localapi.v1.TailLogsResponse
+	26, // 94: thinkpol.localapi.v1.LocalService.Diagnose:output_type -> thinkpol.localapi.v1.DiagnoseResponse
+	84, // [84:95] is the sub-list for method output_type
+	73, // [73:84] is the sub-list for method input_type
+	73, // [73:73] is the sub-list for extension type_name
+	73, // [73:73] is the sub-list for extension extendee
+	0,  // [0:73] is the sub-list for field type_name
 }
 
 func init() { file_thinkpol_localapi_v1_localapi_proto_init() }
@@ -5444,8 +5521,8 @@ func file_thinkpol_localapi_v1_localapi_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_thinkpol_localapi_v1_localapi_proto_rawDesc), len(file_thinkpol_localapi_v1_localapi_proto_rawDesc)),
-			NumEnums:      4,
-			NumMessages:   63,
+			NumEnums:      5,
+			NumMessages:   64,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

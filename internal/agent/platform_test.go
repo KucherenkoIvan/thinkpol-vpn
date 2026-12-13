@@ -19,6 +19,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
@@ -121,8 +122,8 @@ func (a *markAsks) got() []TransportOptions {
 // A device's sockets and the supervisor's (the root namespace's) are
 // marked past the route table; a worker's, in its namespace, are not,
 // nor a device's that routes the overlay alone (the OS routes its links).
-// Each gets the node's connect timeout and unsent bound, a worker through
-// its config.
+// Each gets the node's connect timeout, unsent bound and loss threshold,
+// a worker through its config.
 func TestTransportsMarkSocketsPerMode(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
@@ -145,6 +146,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.stateDir(t, tc.keys, 1))
 			cfg.Mode, cfg.RouteScope, cfg.ConnectTimeout, cfg.NotSentLowat = tc.mode, tc.scope, 3*time.Second, tc.lowat
+			cfg.RedialLossThreshold = 2.5
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {
 				t.Fatal(err)
@@ -158,7 +160,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := tc.want
-			want.MarkSockets, want.ConnectTimeout = tc.mark, 3*time.Second
+			want.MarkSockets, want.ConnectTimeout, want.LossThreshold = tc.mark, 3*time.Second, 0.025
 			if asks.unloggedCalls() != 0 {
 				t.Error("transports asked for without the node's logger")
 			}
@@ -174,7 +176,8 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		base := w.dataPlane(reg, NodeKeys{}, nil)
 		base.Namespace.Transports = asks.transports(reg)
 		sess := newFakeSession(s.id)
-		wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1), ConnectTimeout: 3 * time.Second, NotSentAuto: true}.Encode()
+		wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1), ConnectTimeout: 3 * time.Second, NotSentAuto: true,
+			LossRedial: path.LossRedial{Threshold: 0.025}}.Encode()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -189,7 +192,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		if asks.unloggedCalls() != 0 {
 			t.Error("a worker's transports asked for without its logger")
 		}
-		if got := asks.got(); !slices.Equal(got, []TransportOptions{{ConnectTimeout: 3 * time.Second, NotSentAuto: true}}) {
+		if got := asks.got(); !slices.Equal(got, []TransportOptions{{ConnectTimeout: 3 * time.Second, NotSentAuto: true, LossThreshold: 0.025}}) {
 			t.Errorf("transports asked %+v", got)
 		}
 	})
@@ -287,6 +290,24 @@ func TestTransportsTakeTheUnsentBound(t *testing.T) {
 		}
 		if n, auto := tr.(*reality.Transport).NotSent(); n != set.NotSentLowat || auto != set.NotSentAuto {
 			t.Errorf("unsent bound %+v set: %d, auto %v", set, n, auto)
+		}
+	}
+}
+
+// The node's loss threshold reaches the reality transport, which judges
+// its links' loss windows by it.
+func TestTransportsTakeTheLossThreshold(t *testing.T) {
+	for _, set := range []float64{0, 0.025} {
+		reg, err := Transports(TransportOptions{LossThreshold: set})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr, ok := reg.Get(reality.Name)
+		if !ok {
+			t.Fatal("no reality transport")
+		}
+		if got := tr.(*reality.Transport).LossThreshold(); got != set {
+			t.Errorf("loss threshold %v set: %v", set, got)
 		}
 	}
 }

@@ -165,10 +165,25 @@ func writeNeighbors(line func(string, ...any), ns []*localapiv1.Neighbor) {
 			if l.GetUp() {
 				flags = append(flags, "up")
 			}
-			if r := l.GetResentShare(); r != nil {
-				flags = append(flags, fmt.Sprintf("resent %.1f%%", 100*r.GetValue()))
+			if h := l.GetHealth(); h != localapiv1.LinkHealth_LINK_HEALTH_UNSPECIFIED {
+				health := displayName(h)
+				if r := l.GetHealthReason(); r != "" {
+					health += ": " + r
+				}
+				flags = append(flags, health)
 			}
-			links = append(links, l.GetTransport()+" ("+strings.Join(flags, " ")+")")
+			desc := strings.Join(flags, " ")
+			if d := l.GetDiag(); len(d) > 0 {
+				var kv []string
+				for _, k := range slices.Sorted(maps.Keys(d)) {
+					kv = append(kv, k+"="+d[k])
+				}
+				if desc != "" {
+					desc += "; "
+				}
+				desc += strings.Join(kv, " ")
+			}
+			links = append(links, l.GetTransport()+" ("+desc+")")
 		}
 		if tried := n.GetRedialsTried(); tried > 0 {
 			links = append(links, fmt.Sprintf("redialed on loss %d (moved %d, kept %d)", tried, n.GetRedialsMoved(), n.GetRedialsKept()))

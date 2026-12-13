@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
 // A dialed link on a fallback endpoint returns to an earlier one (the
@@ -107,9 +109,11 @@ const notNeeded = "no longer needed (dialing stopped)"
 // the background (prefer); once one's link proves itself, traffic moves to
 // it make before break (handOver) and hold keeps that link instead. If
 // the fallback dies while a candidate is up but still on probation, the
-// candidate takes over at once. While the link it holds sends data, its
-// outer connection's loss is judged (watchLoss), and a lossy one is
-// replaced by a fresh connection to the same endpoint if that resends
+// candidate takes over at once. hold pulls the held link's health from
+// its transport every lossTuning.sample, and closes it if the transport
+// reports it down. While the link sends data, its outer connection's loss
+// is judged (watchLoss), and a lossy one its transport reports degraded
+// is replaced by a fresh connection to the same endpoint if that resends
 // clearly less (redialLossy), within rd's waits and cap. A try stops
 // prefer first, closing a candidate it may have up without a strike, and
 // prefer starts over once the try ends. When a held link dies,
@@ -129,7 +133,7 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 	var movedAt int64
 	from := 0
 	rd.reset()
-	watch := n.watchLoss(l)
+	watch := n.watchHeld(l)
 	defer func() { watch.stop() }()
 	for {
 		var run *preferRun
@@ -173,7 +177,16 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 				break held
 			case <-watch.c():
 				share, ok := watch.sample(n, l)
-				if !ok || !rd.shouldTry(share, n.now()) {
+				lossy := ok && rd.shouldTry(share, n.now())
+				h := l.pullHealth()
+				if h.Health == transport.Down {
+					l.close("its transport reports it down ("+h.Reason+")", nil)
+					continue
+				}
+				// The transport's verdict rests on the same reads as the
+				// meter's run, which still sets the waits and the judge's
+				// baseline (docs/design/link-health.md, H1).
+				if !lossy || h.Health != transport.Degraded {
 					continue
 				}
 				// One hand-over at a time: a return's candidate is closed
@@ -199,7 +212,7 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 func (n *Node) rewatch(w *lossWatch, l *link, rd *redials) *lossWatch {
 	w.stop()
 	rd.reset()
-	return n.watchLoss(l)
+	return n.watchHeld(l)
 }
 
 // preferRun is one prefer running beside a held link. A nil one runs

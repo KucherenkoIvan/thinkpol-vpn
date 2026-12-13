@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,8 +28,16 @@ type link struct {
 	meter   *transport.SendMeter
 
 	// bound is set before the link is handed out; then only ObservePath
-	// touches it.
-	bound unsentBound
+	// touches it. unsent is its bytes, for Diag.
+	bound  unsentBound
+	unsent atomic.Int64
+
+	// loss judges the outer connection's resends as Resends reads them
+	// (Health); readResends is transport.TCPResends, and now the
+	// transport's clock.
+	loss        transport.LossWindows
+	readResends func(net.Conn) (transport.Resends, bool)
+	now         func() time.Time
 
 	rmu sync.Mutex
 	r   *bufio.Reader
@@ -48,15 +57,22 @@ var (
 	_ transport.PathObserver = (*link)(nil)
 )
 
-func newLink(tlsConn, tcp net.Conn, s transport.Shaping, meter *transport.SendMeter, onClose func(*link)) *link {
+// newLink makes a link of an established connection whose socket is
+// bounded as bound.
+func (t *Transport) newLink(tlsConn, tcp net.Conn, s transport.Shaping, bound unsentBound, onClose func(*link)) *link {
 	l := &link{
-		tls:     tlsConn,
-		tcp:     tcp,
-		meter:   meter,
-		r:       bufio.NewReaderSize(tlsConn, maxPlaintext),
-		done:    make(chan struct{}),
-		onClose: onClose,
+		tls:         tlsConn,
+		tcp:         tcp,
+		meter:       t.sent,
+		bound:       bound,
+		loss:        transport.LossWindows{Threshold: t.lossThreshold, Window: t.lossWindow},
+		readResends: t.readResends,
+		now:         t.now,
+		r:           bufio.NewReaderSize(tlsConn, maxPlaintext),
+		done:        make(chan struct{}),
+		onClose:     onClose,
 	}
+	l.unsent.Store(int64(bound.n))
 	l.setShaping(s)
 	return l
 }
@@ -130,12 +146,33 @@ func (l *link) WritePacket(p []byte) error {
 	return nil
 }
 
-// Resends reads the TCP connection's send counters (transport.TCPResends).
+// Resends reads the TCP connection's send counters (transport.TCPResends),
+// and judges them for Health: the link's loss windows are cut from these
+// reads, which the path layer takes while the link sends data.
 func (l *link) Resends() (transport.Resends, bool) {
 	if l.isClosed() {
 		return transport.Resends{}, false
 	}
-	return transport.TCPResends(l.tcp)
+	s, ok := l.readResends(l.tcp)
+	if ok {
+		l.loss.Add(s, l.now())
+	}
+	return s, ok
+}
+
+// Health implements transport.Link: degraded on loss, by the windows
+// Resends judged (transport.LossWindows' absolute rule).
+func (l *link) Health() transport.Report { return l.loss.Report() }
+
+// Diag implements transport.Link: `resent_share`, the latest judged
+// window's, once there is one, and `unsent_bound`, the bound in force
+// (0: the kernel's own).
+func (l *link) Diag() map[string]string {
+	d := map[string]string{"unsent_bound": strconv.FormatInt(l.unsent.Load(), 10)}
+	if share, ok := l.loss.Share(); ok {
+		d["resent_share"] = transport.FormatShare(share)
+	}
+	return d
 }
 
 func (l *link) Close() error {

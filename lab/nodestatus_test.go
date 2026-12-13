@@ -96,21 +96,43 @@ type neighborStatus struct {
 	// UpSince is zero while down (`null`).
 	UpSince time.Time `json:"up_since"`
 	// Loss-driven redials (uint64s, which protojson writes as strings).
-	RedialsTried string `json:"redials_tried"`
-	RedialsMoved string `json:"redials_moved"`
-	RedialsKept  string `json:"redials_kept"`
-	Links        []struct {
-		Transport string `json:"transport"`
-		Dialed    bool   `json:"dialed"`
-		Endpoint  int    `json:"endpoint"`
-		Active    bool   `json:"active"`
-		Up        bool   `json:"up"`
-		// ResentShare is nil until a window was judged.
-		ResentShare *float64 `json:"resent_share"`
-		// UnsentBound is the outer connection's TCP_NOTSENT_LOWAT as its
-		// transport last set it (uint64, a string).
-		UnsentBound string `json:"unsent_bound"`
-	} `json:"links"`
+	RedialsTried string       `json:"redials_tried"`
+	RedialsMoved string       `json:"redials_moved"`
+	RedialsKept  string       `json:"redials_kept"`
+	Links        []linkStatus `json:"links"`
+}
+
+type linkStatus struct {
+	Transport string `json:"transport"`
+	Dialed    bool   `json:"dialed"`
+	Endpoint  int    `json:"endpoint"`
+	Active    bool   `json:"active"`
+	Up        bool   `json:"up"`
+	// Health is its transport's verdict as last pulled ("unspecified" on
+	// a link never asked), HealthReason why it isn't healthy.
+	Health       string `json:"health"`
+	HealthReason string `json:"health_reason"`
+	// Diag is its transport's diagnostics: reality's resent_share (once a
+	// window was judged) and unsent_bound.
+	Diag map[string]string `json:"diag"`
+}
+
+// resentShare is the outer connection's resent share over its latest
+// judged window; false before one.
+func (l linkStatus) resentShare() (float64, bool) {
+	v, ok := l.Diag["resent_share"]
+	if !ok {
+		return 0, false
+	}
+	share, err := strconv.ParseFloat(v, 64)
+	return share, err == nil
+}
+
+// unsentBound is the outer connection's TCP_NOTSENT_LOWAT as its
+// transport set it; false where it shows none.
+func (l linkStatus) unsentBound() (int, bool) {
+	n, err := strconv.Atoi(l.Diag["unsent_bound"])
+	return n, err == nil
 }
 
 // errSchemaVersion: the status is of a schema the lab doesn't read; no

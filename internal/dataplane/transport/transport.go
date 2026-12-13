@@ -84,6 +84,13 @@ type Link interface {
 	// RemoteAddr is the peer's network address as last seen; datagram
 	// transports may follow a peer whose address changes.
 	RemoteAddr() net.Addr
+	// Health is the transport's own verdict on the link. It must not
+	// block. The path layer pulls it on the links it dialed only.
+	Health() Report
+	// Diag is what the transport shows of the link in the status, by
+	// snake_case key; the path layer never reads it. It must not block,
+	// and may be nil.
+	Diag() map[string]string
 }
 
 // ControlWriter is a Link that knows which packets keep the link warm or

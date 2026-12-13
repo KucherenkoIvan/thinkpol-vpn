@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -285,11 +286,14 @@ func TestTheWaitsNeverPassTheHoursPause(t *testing.T) {
 // lossyDialer dials over the fabric's network; each link it opens counts
 // what it wrote as sent and resends, as its outer TCP's counters would,
 // the share the test gives its connection (by dial order, the last share
-// for every later one). tweak, if set, then sets up the nth link it
+// for every later one), and judges its reads of them in windows of
+// window bytes (0: lossRule's), as reality's links do
+// (transport.LossWindows). tweak, if set, then sets up the nth link it
 // opens (from 0).
 type lossyDialer struct {
 	tr     *memory.Network
 	shares []float64
+	window uint64
 	dials  *atomic.Int64
 	tweak  func(n int, l *lossyLink)
 }
@@ -300,7 +304,11 @@ func (d lossyDialer) Dial(ctx context.Context, endpoint string, cfg transport.Di
 		return nil, err
 	}
 	n := int(d.dials.Add(1)) - 1
-	ll := &lossyLink{Link: l, share: d.shares[min(n, len(d.shares)-1)]}
+	window := d.window
+	if window == 0 {
+		window = lossRule(0, 0).Window
+	}
+	ll := &lossyLink{Link: l, share: d.shares[min(n, len(d.shares)-1)], loss: transport.LossWindows{Window: window}}
 	if d.tweak != nil {
 		d.tweak(n, ll)
 	}
@@ -331,6 +339,10 @@ type lossyLink struct {
 	stalled   atomic.Bool
 	tag       string
 	tagged    atomic.Int64
+	loss      transport.LossWindows
+	// verdict, if set, is what its transport reports of it, whatever
+	// its loss windows say.
+	verdict *transport.Report
 }
 
 func (l *lossyLink) WritePacket(p []byte) error {
@@ -357,7 +369,23 @@ func (l *lossyLink) Resends() (transport.Resends, bool) {
 	if l.onRead != nil {
 		l.onRead(n)
 	}
-	return transport.Resends{Sent: s, Resent: uint64(float64(s) * l.share)}, true
+	r := transport.Resends{Sent: s, Resent: uint64(float64(s) * l.share)}
+	l.loss.Add(r, time.Now())
+	return r, true
+}
+
+func (l *lossyLink) Health() transport.Report {
+	if l.verdict != nil {
+		return *l.verdict
+	}
+	return l.loss.Report()
+}
+
+func (l *lossyLink) Diag() map[string]string {
+	if share, ok := l.loss.Share(); ok {
+		return map[string]string{"resent_share": transport.FormatShare(share)}
+	}
+	return nil
 }
 
 // lossFabric is a stream fabric (a credential keeps two links, as
@@ -393,7 +421,7 @@ func (f *fabric) dialLossy(dialer, other string, shares ...float64) *atomic.Int6
 func (f *fabric) dialLossyWith(dialer, other string, tweak func(n int, l *lossyLink), shares ...float64) *atomic.Int64 {
 	f.t.Helper()
 	dials := new(atomic.Int64)
-	f.dialEndpointsWith(dialer, other, map[int]transport.Dialer{0: lossyDialer{tr: f.tr, shares: shares, dials: dials, tweak: tweak}}, "reality")
+	f.dialEndpointsWith(dialer, other, map[int]transport.Dialer{0: lossyDialer{tr: f.tr, shares: shares, window: path.LossWindowOf(f.opts), dials: dials, tweak: tweak}}, "reality")
 	return dials
 }
 
@@ -403,8 +431,8 @@ func (f *fabric) redialsOf(at, of string) (path.RedialCounts, float64) {
 	s, _ := f.neighbor(at, of)
 	share := -1.0
 	for _, l := range s.Links {
-		if l.Active && l.ResentMeasured {
-			share = l.ResentShare
+		if v, ok := l.Diag["resent_share"]; l.Active && ok {
+			share, _ = strconv.ParseFloat(v, 64)
 		}
 	}
 	return s.Redials, share

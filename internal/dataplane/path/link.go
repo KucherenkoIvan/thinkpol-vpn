@@ -183,7 +183,7 @@ func (nb *neighbor) describe(c *Candidate, now int64) {
 
 func (nb *neighbor) status(now int64) []LinkStatus {
 	nb.mu.Lock()
-	defer nb.mu.Unlock()
+	links := slices.Clone(nb.links)
 	out := make([]LinkStatus, 0, len(nb.links))
 	for _, l := range nb.links {
 		s := LinkStatus{
@@ -196,13 +196,27 @@ func (nb *neighbor) status(now int64) []LinkStatus {
 		if s.Up {
 			s.UpFor = time.Duration(now - l.upSince.Load())
 		}
-		if ppm := l.resentPPM.Load(); ppm != unmeasured {
-			s.ResentShare, s.ResentMeasured = float64(ppm)/1e6, true
+		if h := l.health.Load(); h != nil {
+			s.Health, s.HealthPulled = *h, true
 		}
-		s.UnsentBound = int(l.unsent.Load())
 		out = append(out, s)
 	}
+	nb.mu.Unlock()
+	// Outside the lock: a transport's Diag is its own code.
+	for i, l := range links {
+		out[i].Diag = l.tl.Diag()
+	}
 	return out
+}
+
+// pullHealth asks l's transport for its verdict on l, and keeps it for
+// the status. Only links this node dialed are asked
+// (docs/design/link-health.md): the accepting end acts through liveness
+// and the shadow rule.
+func (l *link) pullHealth() transport.Report {
+	h := l.tl.Health()
+	l.health.Store(&h)
+	return h
 }
 
 // maxProbes is how many probes of one link may await a reply; older ones
@@ -244,9 +258,9 @@ type link struct {
 	pmu    sync.Mutex
 	probes map[uint64]int64 // token → when sent
 
-	// resentPPM is the outer connection's resent share over its latest
-	// judged window, in millionths; unmeasured before one.
-	resentPPM atomic.Int64
+	// health is the transport's verdict as last pulled (pullHealth); nil
+	// before the first pull, and on links never asked.
+	health atomic.Pointer[transport.Report]
 
 	packetsIn, packetsOut, bytesIn, bytesOut, queueFull atomic.Uint64
 	wgControlQueueFull, queueExpired                    atomic.Uint64
@@ -260,10 +274,8 @@ type link struct {
 	dataIn atomic.Int64
 
 	// pace is the link's rate and round trip for its transport
-	// (pace.go); unsent the unsent bound the transport last returned for
-	// it, for the status.
-	pace   pace
-	unsent atomic.Int64
+	// (pace.go).
+	pace pace
 
 	// For logs: the socket's local port, and the far end's address as
 	// last seen (the watcher's alone) with its tag (remoteTag).
@@ -301,7 +313,6 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 	}
 	l.pace.rate.max = true
 	l.initLiveness(now)
-	l.resentPPM.Store(unmeasured)
 	l.remote = addrString(tl.RemoteAddr())
 	l.remoteID = remoteTag(l.remote)
 	// Found and joined under one lock, so pruning can't drop the neighbor
