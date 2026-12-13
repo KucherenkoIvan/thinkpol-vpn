@@ -23,8 +23,8 @@ LABEL org.thinkpol.lab.image="1"
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       iproute2 nftables iputils-ping tcpdump curl ca-certificates procps \
-      wireguard-tools openvpn=2.6.14-0+deb12u2 openssl \
-      nginx=1.22.1-9+deb12u11 netcat-openbsd socat \
+      wireguard-tools openvpn=2.6.14-0+deb12u3 openssl \
+      nginx=1.22.1-9+deb12u12 netcat-openbsd socat \
       dbus-daemon systemd-resolved \
  && rm -rf /var/lib/apt/lists/*
 # iperf3: the send queue's throughput cells (TP-302). Noninteractive: its
