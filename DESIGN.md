@@ -25,7 +25,7 @@ Each area's design is a file of its own under `docs/design/`; this file is the e
 | [Server agent](docs/design/server-agent.md) | the supervisor, one worker per space, egress, container mode |
 | [Routing](docs/design/routing.md) | routing rules, the route table, DNS, lists |
 | [Desktop client](docs/design/desktop-client.md) | the client and the local API |
-| [Windows](docs/design/windows.md) | approved 2026-12-12, built by TP-326 to TP-335 and TP-076: the Windows device from the CLI, a detour before M3 (owner, 2026-12-12): both route layouts, WFP guard and kill switch, DNS, the service, the named-pipe local API |
+| [Windows](docs/design/windows.md) | approved 2026-12-12, built by TP-326 to TP-335 and TP-076: the Windows device from the CLI, a detour (owner, 2026-12-12) built after coalescing and the configuration revision (owner, 2026-12-13: coalescing is the priority; Windows is then built on the new configuration layout once): both route layouts, WFP guard and kill switch, DNS, the service, the named-pipe local API |
 | [Control plane](docs/design/control-plane.md) | the controller, the signed map, joining, kernel usage |
 | [Censor lab](docs/design/lab.md) | the lab and its censor modules; device testing |
 | [Milestones](docs/design/milestones.md) | the done-when checks, out of scope |

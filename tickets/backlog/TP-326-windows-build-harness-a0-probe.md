@@ -6,8 +6,8 @@ area: build
 stream: core
 repo: thinkpol-vpn
 size: M
-depends_on: []
-refs: [docs/design/windows.md#tickets, docs/design/windows.md#the-first-reach, docs/design/windows.md#files-and-paths-todays-configuration-surface, docs/design/windows.md#crash-posture-boot-session-recovery]
+depends_on: [TP-318]
+refs: [docs/design/windows.md#tickets, docs/design/windows.md#the-first-reach, docs/design/windows.md#files-and-paths, docs/design/windows.md#crash-posture-boot-session-recovery]
 needs_human: windows
 owner: ""
 branch: ""
@@ -33,6 +33,8 @@ W1 of [TP-047](TP-047-windows-dataplane.md)'s split ([windows.md, Tickets](../..
 - 2026-12-12 (owner) decision (9) The device sessions A0, A1, B1–B3, C1–C3.
 - 2026-12-12 (owner) decision (12) `wintun.dll` fetched by pinned hash, embedded behind the build tag, verified and rewritten at start.
 - 2026-12-12 (owner) decision (13) Unsigned for the owner-only CLI.
+- 2026-12-13 (owner): depends on TP-318, the configuration revision's last ticket, so the board enforces the new order: coalescing, then the configuration revision, then Windows. Coalescing is the priority; Windows is then built on the new configuration layout once.
 
 ## Log
 - 2026-12-12 created in backlog (windows.md r7, approved by the owner 2026-12-12)
+- 2026-12-13 docs: depends on TP-318 (owner, 2026-12-13: Windows after the configuration revision)

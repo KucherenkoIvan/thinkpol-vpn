@@ -6,7 +6,7 @@ area: dataplane/transport
 stream: transports
 repo: thinkpol-vpn
 size: M
-depends_on: [TP-337]
+depends_on: [TP-337, TP-310]
 refs: [RR65, docs/design/transports.md#writing-what-is-already-queued]
 owner: ""
 branch: ""
@@ -40,6 +40,8 @@ Measure the tunnel's record sizes with coalescing on against a browser's bulk tr
 
 ## Notes
 - 2026-12-13 (owner): TP-304's design r5 approved. Batching is each transport's own choice, `transports.reality.options.coalesce`, false until this ticket flips it (Q6 (a)). Gate 2's bars as recommended (Q3). The comb stays in RR65 and its trigger lives here (Q8).
+- 2026-12-13 (owner): TP-338 runs after the configuration revision, before the Windows work. It depends on TP-310: gate 2 flips `transports.reality.options.coalesce`, a key that exists only in config.json.
 
 ## Log
 - 2026-12-13 created in backlog (TP-304 design r5, approved by the owner 2026-12-13)
+- 2026-12-13 docs: depends on TP-310 (owner, 2026-12-13: the order coalescing, configuration revision, Windows)
