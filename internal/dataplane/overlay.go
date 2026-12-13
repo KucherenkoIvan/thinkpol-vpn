@@ -148,7 +148,8 @@ func (b LinkBudgets) upMTU(nbs []path.NeighborStatus) (int, bool) {
 // networkMTU is the network MTU, IP header included, a link of t is
 // budgeted on. For a datagram transport, whose packets the network must
 // carry whole, it is the map's for the link (fromMap) and the node's own
-// (EngineConfig.LinkMTU), the smaller where both are set; else the
+// (EngineConfig.LinkMTU, and the transport's own cap,
+// transport.SendMTULimiter), the smallest where several are set; else the
 // transport's default (transport.LinkMTUDefaulter); else DefaultLinkMTU.
 // It is in IPv6 terms (the docs' link_mtu): the largest IPv6 packet the
 // network carries, which is 20 bytes more than the IPv4 path MTU a ping
@@ -157,6 +158,9 @@ func (b LinkBudgets) upMTU(nbs []path.NeighborStatus) (int, bool) {
 func networkMTU(t transport.Transport, fromMap, node int) int {
 	if t.Network() != "udp" {
 		return DefaultLinkMTU
+	}
+	if l, ok := t.(transport.SendMTULimiter); ok && l.MaxSendMTU() > 0 && (node == 0 || l.MaxSendMTU() < node) {
+		node = l.MaxSendMTU()
 	}
 	switch {
 	case fromMap > 0 && node > 0:

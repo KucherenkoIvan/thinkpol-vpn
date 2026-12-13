@@ -1,7 +1,11 @@
 package agent
 
 import (
+	"encoding/json"
+	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
@@ -22,6 +26,10 @@ type TransportOptions struct {
 	// (reality.Options; the node's notsent_lowat, NotSentLowat.Bound).
 	NotSentLowat int
 	NotSentAuto  bool
+	// Options are config.json's options objects by transport name, each
+	// passed to its transport's Configure, over the fields above; nil
+	// without a config.json.
+	Options map[string]json.RawMessage
 	// Log gets what the transports report on their own
 	// (reality.Options.Log).
 	Log *slog.Logger
@@ -44,5 +52,18 @@ func Transports(o TransportOptions) (*transport.Registry, error) {
 		uo.Control = routetable.SocketControl()
 		ro.Control = uo.Control
 	}
-	return transport.NewRegistry(udp.New(uo), reality.New(ro))
+	reg, err := transport.NewRegistry(udp.New(uo), reality.New(ro))
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(o.Options)) {
+		t, ok := reg.Get(name)
+		if !ok {
+			return nil, fmt.Errorf("transport %s: options for a transport this build doesn't have", name)
+		}
+		if err := t.Configure(o.Options[name]); err != nil {
+			return nil, fmt.Errorf("transport %s: %w", name, err)
+		}
+	}
+	return reg, nil
 }

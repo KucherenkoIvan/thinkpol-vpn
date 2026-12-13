@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -32,10 +33,13 @@ const (
 	ModeServer Mode = "server"
 )
 
-// Config is what `thinkpol up` runs with: the flags, then the environment,
-// then the node file (ApplyNodeFile), then the defaults. The flag: and
-// help: tags are the flags (config.BindFlags), so a setting is named in
-// one place.
+// Config is what `thinkpol up` runs with. Without a config.json: the flags,
+// then the environment, then the node file (ApplyNodeFile), then the
+// defaults; the flag: and help: tags are the flags (config.BindFlags), so
+// a setting is named in one place, but for -mode and -log-level, which are
+// config.json's flags (BindConfigFlags) under the same names. With one, a
+// setting's key: tag names the config.json key it comes from
+// (ApplySettings), and its variable and flag are refused.
 type Config struct {
 	// StateDir holds the node's keys and its map (see LoadState).
 	StateDir string `env:"THINKPOL_STATE_DIR" flag:"state" help:"state directory: node.key, space.pub and map.bin"`
@@ -44,22 +48,22 @@ type Config struct {
 	// Mode is the node's own: the map's node kind never picks it (PRD
 	// A4: a node forwards nothing unless its operator runs it as a
 	// server).
-	Mode Mode `env:"THINKPOL_MODE" default:"device" flag:"mode" help:"device (forwards nothing) or server"`
+	Mode Mode `key:"mode" env:"THINKPOL_MODE" default:"device" help:"device (forwards nothing) or server"`
 	// Isolation is a server's: namespaces gives its space's worker
 	// namespaces of its own; container takes the container the server
 	// runs in as its one space's isolation, needing no SYS_ADMIN
 	// (docs/design/server-agent.md "Container mode").
-	Isolation supervisor.Isolation `env:"THINKPOL_ISOLATION" default:"namespaces" flag:"isolation" help:"a server's: namespaces (each space's worker in namespaces of its own) or container (the container is the one space's isolation; no SYS_ADMIN)"`
+	Isolation supervisor.Isolation `key:"server.isolation" env:"THINKPOL_ISOLATION" default:"namespaces" flag:"isolation" help:"a server's: namespaces (each space's worker in namespaces of its own) or container (the container is the one space's isolation; no SYS_ADMIN)"`
 	// LogLevel is debug, info, warn or error. Logs go to stderr and an
 	// in-memory ring, never to a file (PRD S2).
-	LogLevel string `env:"THINKPOL_LOG_LEVEL" default:"info" flag:"log-level" help:"debug, info, warn or error; logs go to stderr only"`
+	LogLevel string `key:"log_level" env:"THINKPOL_LOG_LEVEL" default:"info" help:"debug, info, warn or error; logs go to stderr only"`
 	// Interface names the overlay TUN; empty is the platform's default
 	// (tun.DefaultName).
-	Interface string `env:"THINKPOL_INTERFACE" flag:"interface" help:"the overlay TUN's name; empty: the platform's default"`
+	Interface string `key:"interface_name" env:"THINKPOL_INTERFACE" flag:"interface" help:"the overlay TUN's name; empty: the platform's default"`
 	// LinkMTU is the MTU of the network under the node's links, capping
 	// what the map says of each (dataplane.EngineConfig.LinkMTU); 0 for
 	// none.
-	LinkMTU int `env:"THINKPOL_LINK_MTU" flag:"link-mtu" help:"MTU of the network under the links, in IPv6 terms (an IPv4 path MTU plus 20); caps what this node sends; 0: the transports' defaults (1460 udp, 1500 stream)"`
+	LinkMTU int `key:"transports.udp.options.max_send_mtu" env:"THINKPOL_LINK_MTU" flag:"link-mtu" help:"MTU of the network under the links, in IPv6 terms (an IPv4 path MTU plus 20); caps what this node sends; 0: the transports' defaults (1460 udp, 1500 stream)"`
 	// MapPoll is how often the map file is checked for a change; SIGHUP
 	// checks it at once.
 	MapPoll time.Duration `env:"THINKPOL_MAP_POLL" default:"5s" flag:"map-poll" help:"how often to check the map file for a change; SIGHUP checks at once"`
@@ -84,47 +88,52 @@ type Config struct {
 	// rules, and the OS resolves through it while the device is
 	// connected; an exit's is the resolver devices ask through the
 	// tunnel.
-	DNS bool `env:"THINKPOL_DNS" default:"true" flag:"dns" help:"run the node's resolver: a device's OS resolves through it while connected, an exit's serves devices through the tunnel"`
+	DNS bool `key:"dns.enabled" env:"THINKPOL_DNS" default:"true" flag:"dns" help:"run the node's resolver: a device's OS resolves through it while connected, an exit's serves devices through the tunnel"`
 	// DNSUpstream is what the node's resolver asks, comma-separated IPs
 	// (port 53) or IP:ports: a device's domestic resolver, an exit's
 	// upstream. Empty: a device asks what the OS used, an exit the
 	// public resolvers (Quad9, then Cloudflare).
-	DNSUpstream string `env:"THINKPOL_DNS_UPSTREAM" flag:"dns-upstream" help:"what the resolver asks, IPs or IP:ports, comma-separated: a device's domestic resolver, an exit's upstream; empty: a device asks what the OS used, an exit the public resolvers (Quad9, then Cloudflare)"`
+	DNSUpstream string `key:"dns.upstream" env:"THINKPOL_DNS_UPSTREAM" flag:"dns-upstream" help:"what the resolver asks, IPs or IP:ports, comma-separated: a device's domestic resolver, an exit's upstream; empty: a device asks what the OS used, an exit the public resolvers (Quad9, then Cloudflare)"`
 	// EgressAllowed are prefixes (comma-separated) an exit's spaces may
 	// reach although they are private or provider networks, which egress
 	// otherwise refuses (supervisor.Options.EgressAllowed): a network that
 	// is this node's internet.
-	EgressAllowed string `env:"THINKPOL_EGRESS_ALLOWED" flag:"egress-allowed" help:"comma-separated private prefixes an exit's spaces may still reach"`
+	EgressAllowed string `key:"server.egress.private_prefixes" env:"THINKPOL_EGRESS_ALLOWED" flag:"egress-allowed" help:"comma-separated private prefixes an exit's spaces may still reach"`
 	// KillSwitch and AllowLAN are a device's kill switch toggles until a
 	// member sets them through the local API (DeviceFile); their defaults
 	// (PRD D4: off).
-	KillSwitch bool `env:"THINKPOL_KILL_SWITCH" flag:"kill-switch" help:"a device's kill switch until a member sets it (thinkpol kill-switch): nothing but the entries leaves while the tunnel is down"`
-	AllowLAN   bool `env:"THINKPOL_ALLOW_LAN" flag:"allow-lan" help:"whether a device's kill switch lets the LAN out, until a member sets it (thinkpol allow-lan)"`
+	KillSwitch bool `key:"device.defaults.kill_switch" env:"THINKPOL_KILL_SWITCH" flag:"kill-switch" help:"a device's kill switch until a member sets it (thinkpol kill-switch): nothing but the entries leaves while the tunnel is down"`
+	AllowLAN   bool `key:"device.defaults.allow_lan" env:"THINKPOL_ALLOW_LAN" flag:"allow-lan" help:"whether a device's kill switch lets the LAN out, until a member sets it (thinkpol allow-lan)"`
 	// RouteScope is what a device takes into the tunnel: everything
 	// (routetable.RouteScopeAll, the default) or the other nodes' overlay
 	// addresses alone (routetable.RouteScopeOverlay), where the rules,
 	// chains and rule preset don't apply and there is no kill switch or
 	// IPv6 leak guard. A server, and a kill switch set here, refuse
 	// overlay.
-	RouteScope routetable.RouteScope `env:"THINKPOL_ROUTES" default:"all" flag:"routes" help:"a device's routes into the tunnel: all (everything but what its rules send direct), or overlay (the other nodes' overlay addresses alone, beside another VPN; no rules, kill switch or IPv6 guard)"`
+	RouteScope routetable.RouteScope `key:"mode" env:"THINKPOL_ROUTES" default:"all" flag:"routes" help:"a device's routes into the tunnel: all (everything but what its rules send direct), or overlay (the other nodes' overlay addresses alone, beside another VPN; no rules, kill switch or IPv6 guard)"`
 	// FailClosedAfterCrash keeps the kill switch's rules in place after a
 	// crash under the "everything" and "all but domestic" presets with the
 	// toggle off (PRD D4, "Crash posture"); false is the opt-out.
-	FailClosedAfterCrash bool `env:"THINKPOL_FAIL_CLOSED_AFTER_CRASH" default:"true" flag:"fail-closed-after-crash" help:"under the everything and all-but-domestic presets, a device whose agent dies connected lets nothing but the entries out until it connects again, kill switch off or on"`
+	FailClosedAfterCrash bool `key:"device.fail_closed_after_crash" env:"THINKPOL_FAIL_CLOSED_AFTER_CRASH" default:"true" flag:"fail-closed-after-crash" help:"under the everything and all-but-domestic presets, a device whose agent dies connected lets nothing but the entries out until it connects again, kill switch off or on"`
 	// RedialOnLoss, RedialLossThreshold (a percentage), RedialMinWait and
 	// RedialMaxPerHour are the loss rule of the links this node dials
 	// (path.LossRedial; docs/design/path-liveness.md "Loss").
-	RedialOnLoss        bool          `env:"THINKPOL_REDIAL_ON_LOSS" default:"true" flag:"redial-on-loss" help:"a dialed reality link whose outer TCP connection keeps resending moves to a fresh connection if that resends clearly less; false still measures and shows the share"`
-	RedialLossThreshold float64       `env:"THINKPOL_REDIAL_LOSS_THRESHOLD" default:"4" flag:"redial-loss-threshold" help:"the percentage of bytes resent, over two windows in a row, that makes a link lossy; 0.5 to 50"`
-	RedialMinWait       time.Duration `env:"THINKPOL_REDIAL_MIN_WAIT" default:"2m" flag:"redial-min-wait" help:"the wait after a loss-driven redial, 10s to 1h; doubled per try in a row whose fresh connection was no better, and an hour after three"`
-	RedialMaxPerHour    int           `env:"THINKPOL_REDIAL_MAX_PER_HOUR" default:"4" flag:"redial-max-per-hour" help:"the most loss-driven redials a link starts in any hour; 1 to 60"`
+	RedialOnLoss        bool          `key:"transports.reality.redial" env:"THINKPOL_REDIAL_ON_LOSS" default:"true" flag:"redial-on-loss" help:"a dialed reality link whose outer TCP connection keeps resending moves to a fresh connection if that resends clearly less; false still measures and shows the share"`
+	RedialLossThreshold float64       `key:"transports.reality.options.loss_threshold_percent" env:"THINKPOL_REDIAL_LOSS_THRESHOLD" default:"4" flag:"redial-loss-threshold" help:"the percentage of bytes resent, over two windows in a row, that makes a link lossy; 0.5 to 50"`
+	RedialMinWait       time.Duration `key:"transports.reality.redial.min_wait" env:"THINKPOL_REDIAL_MIN_WAIT" default:"2m" flag:"redial-min-wait" help:"the wait after a loss-driven redial, 10s to 1h; doubled per try in a row whose fresh connection was no better, and an hour after three"`
+	RedialMaxPerHour    int           `key:"transports.reality.redial.max_attempts_h" env:"THINKPOL_REDIAL_MAX_PER_HOUR" default:"4" flag:"redial-max-per-hour" help:"the most loss-driven redials a link starts in any hour; 1 to 60"`
 	// ConnectTimeout bounds each TCP connect of a reality dial; one that
 	// times out is retried on a fresh socket within the dial's own
 	// timeout (path.DefaultDialTimeout).
-	ConnectTimeout time.Duration `env:"THINKPOL_CONNECT_TIMEOUT" default:"2s" flag:"connect-timeout" help:"how long one TCP connect of a reality dial may take before a fresh socket tries again, within the dial's 6s; 500ms to under 6s"`
+	ConnectTimeout time.Duration `key:"transports.reality.options.connect_timeout" env:"THINKPOL_CONNECT_TIMEOUT" default:"2s" flag:"connect-timeout" help:"how long one TCP connect of a reality dial may take before a fresh socket tries again, within the dial's 6s; 500ms to under 6s"`
 	// NotSentLowat bounds what a reality link's TCP connection holds not
 	// yet sent (reality.Options.NotSentLowat).
-	NotSentLowat NotSentLowat `env:"THINKPOL_NOTSENT_LOWAT" default:"auto" flag:"notsent-lowat" help:"the most bytes a reality link's TCP connection holds not yet sent (TCP_NOTSENT_LOWAT), so packets queued behind a burst wait in the link's queue rather than the kernel's: auto (a quarter of each link's measured bandwidth-delay product, 16 KiB to 4 MiB), 4096 to 4194304 bytes, or 0 for the kernel's default"`
+	NotSentLowat NotSentLowat `key:"transports.reality.options.unsent_limit_bytes" env:"THINKPOL_NOTSENT_LOWAT" default:"auto" flag:"notsent-lowat" help:"the most bytes a reality link's TCP connection holds not yet sent (TCP_NOTSENT_LOWAT), so packets queued behind a burst wait in the link's queue rather than the kernel's: auto (a quarter of each link's measured bandwidth-delay product, 16 KiB to 4 MiB), 4096 to 4194304 bytes, or 0 for the kernel's default"`
+	// TransportOptions are config.json's transports.<name>.options by
+	// transport, each passed unread to its transport's Configure
+	// (TransportOptions.Options; ApplySettings checked them); nil without
+	// a config.json.
+	TransportOptions map[string]json.RawMessage
 }
 
 // LossRedial is the configuration's loss rule for the path layer.

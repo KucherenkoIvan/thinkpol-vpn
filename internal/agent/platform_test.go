@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -162,7 +163,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			if asks.unloggedCalls() != 0 {
 				t.Error("transports asked for without the node's logger")
 			}
-			if got := asks.got(); !slices.Equal(got, []TransportOptions{want}) {
+			if got := asks.got(); !reflect.DeepEqual(got, []TransportOptions{want}) {
 				t.Errorf("transports asked %+v", got)
 			}
 		})
@@ -189,7 +190,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		if asks.unloggedCalls() != 0 {
 			t.Error("a worker's transports asked for without its logger")
 		}
-		if got := asks.got(); !slices.Equal(got, []TransportOptions{{ConnectTimeout: 3 * time.Second, NotSentAuto: true}}) {
+		if got := asks.got(); !reflect.DeepEqual(got, []TransportOptions{{ConnectTimeout: 3 * time.Second, NotSentAuto: true}}) {
 			t.Errorf("transports asked %+v", got)
 		}
 	})

@@ -64,7 +64,10 @@ type Transport struct {
 	notSentAuto bool          // Options.NotSentAuto
 	// setNotSent is transport.SetTCPNotSentLowat; tests make it refuse.
 	setNotSent func(net.Conn, int) (bool, error)
-	log        *slog.Logger
+	// lossThreshold is the loss_threshold_percent option as a share
+	// (Configure; zero: the default).
+	lossThreshold float64
+	log           *slog.Logger
 }
 
 var _ transport.Transport = (*Transport)(nil)

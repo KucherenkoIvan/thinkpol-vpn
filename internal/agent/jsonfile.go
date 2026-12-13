@@ -45,7 +45,14 @@ func checkJSONKeys(data []byte, typ reflect.Type) error {
 	dec.UseNumber()
 	var stack []*jsonLevel
 	open := func(object bool, t reflect.Type) {
-		stack = append(stack, &jsonLevel{object: object, keys: map[string]bool{}, expectKey: object, typ: deref(t)})
+		path := ""
+		if n := len(stack); n > 0 {
+			path = stack[n-1].path
+			if stack[n-1].object {
+				path = joinKey(path, stack[n-1].lastKey)
+			}
+		}
+		stack = append(stack, &jsonLevel{object: object, keys: map[string]bool{}, expectKey: object, typ: deref(t), path: path})
 	}
 	for first := true; ; first = false {
 		tok, err := dec.Token()
@@ -65,7 +72,7 @@ func checkJSONKeys(data []byte, typ reflect.Type) error {
 		if top != nil && top.object && top.expectKey {
 			if key, ok := tok.(string); ok {
 				if top.keys[key] {
-					return fmt.Errorf("key %q given twice", key)
+					return fmt.Errorf("key %q given twice", joinKey(top.path, key))
 				}
 				top.keys[key] = true
 				top.lastKey = key
@@ -74,7 +81,7 @@ func checkJSONKeys(data []byte, typ reflect.Type) error {
 				if top.typ != nil && top.typ.Kind() == reflect.Struct {
 					f, ok := fieldByJSONKey(top.typ, key)
 					if !ok {
-						return fmt.Errorf("unknown key %q", key)
+						return fmt.Errorf("unknown key %q", joinKey(top.path, key))
 					}
 					top.elem = f
 				}
@@ -115,8 +122,10 @@ func checkJSONKeys(data []byte, typ reflect.Type) error {
 // jsonLevel is checkJSONKeys' open object or array: an object's keys seen
 // so far, the last, and whether a key comes next; typ is what it decodes
 // into (a struct's keys are checked; nil: anything), elem what its values
-// decode into.
+// decode into; path is its key path (dns, transports.reality), empty for
+// the file's own object.
 type jsonLevel struct {
+	path      string
 	object    bool
 	keys      map[string]bool
 	lastKey   string
@@ -131,11 +140,11 @@ type jsonLevel struct {
 func nullError(stack []*jsonLevel) error {
 	top := stack[len(stack)-1]
 	if top.object {
-		return fmt.Errorf("key %q: null: leave the key out for the default", top.lastKey)
+		return fmt.Errorf("key %q: null: leave the key out for the default", joinKey(top.path, top.lastKey))
 	}
 	for i := len(stack) - 2; i >= 0; i-- {
 		if stack[i].object {
-			return fmt.Errorf("key %q: null in a list", stack[i].lastKey)
+			return fmt.Errorf("key %q: null in a list", joinKey(stack[i].path, stack[i].lastKey))
 		}
 	}
 	return errors.New("null in a list")

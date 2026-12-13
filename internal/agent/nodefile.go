@@ -181,24 +181,11 @@ func applyLinkSettings(cfg *Config, s NodeSettings, given func(field string) boo
 // directory that can't be opened is a *ConfigError naming the file.
 func ReadNodeFile(dir string) (NodeSettings, error) {
 	var s NodeSettings
+	data, ok, err := readOperatorFile(dir, NodeFile, nodeFileLimit)
+	if err != nil || !ok {
+		return s, err
+	}
 	path := filepath.Join(dir, NodeFile)
-	d, err := openTrustedDir(dir)
-	if err != nil {
-		return s, fmt.Errorf("state directory: %w", err)
-	}
-	defer func() { _ = d.Close() }()
-	data, fi, err := d.read(NodeFile, false, nodeFileLimit)
-	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
-		return s, &ConfigError{err}
-	}
-	if uid, ok := fileOwner(fi); ok {
-		if err := checkNodeFileOwnerMode(path, uid, os.Geteuid(), fi.Mode().Perm()); err != nil {
-			return s, &ConfigError{err}
-		}
-	}
 	if err := decodeSettings(data, &s); err != nil {
 		return s, &ConfigError{fmt.Errorf("%s: %w", path, err)}
 	}
@@ -206,6 +193,32 @@ func ReadNodeFile(dir string) (NodeSettings, error) {
 		return s, &ConfigError{fmt.Errorf("%s: %w", path, err)}
 	}
 	return s, nil
+}
+
+// readOperatorFile reads the operator's file name (NodeFile, ConfigFile)
+// in the state directory dir: a regular file (no symlink) of the
+// service's user (root), readable by no one else
+// (checkNodeFileOwnerMode); false when there is none. Every error but a
+// state directory that can't be opened is a *ConfigError naming the file.
+func readOperatorFile(dir, name string, limit int64) ([]byte, bool, error) {
+	d, err := openTrustedDir(dir)
+	if err != nil {
+		return nil, false, fmt.Errorf("state directory: %w", err)
+	}
+	defer func() { _ = d.Close() }()
+	data, fi, err := d.read(name, false, limit)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, &ConfigError{err}
+	}
+	if uid, ok := fileOwner(fi); ok {
+		if err := checkNodeFileOwnerMode(filepath.Join(dir, name), uid, os.Geteuid(), fi.Mode().Perm()); err != nil {
+			return nil, false, &ConfigError{err}
+		}
+	}
+	return data, true, nil
 }
 
 // checkNodeFileOwnerMode refuses a node file that isn't the agent's

@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -142,7 +143,7 @@ func TestUpAppliesThePlatformDefaults(t *testing.T) {
 	want := agent.Config{StateDir: agent.DefaultStateDir, Mode: agent.ModeDevice, Isolation: "namespaces", LogLevel: "info", MapPoll: 5 * time.Second,
 		Connect: true, APISocket: agent.DefaultAPISocket(), APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true, RouteScope: routetable.RouteScopeAll,
 		RedialOnLoss: true, RedialLossThreshold: 4, RedialMinWait: 2 * time.Minute, RedialMaxPerHour: 4, ConnectTimeout: 2 * time.Second, NotSentLowat: agent.NotSentLowatAuto}
-	if cfg != want {
+	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("defaults %+v", cfg)
 	}
 	if err := cfg.Validate(); err != nil {

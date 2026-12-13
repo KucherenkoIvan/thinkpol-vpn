@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -578,7 +579,7 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	notsent, auto := n.cfg.NotSentLowat.Bound()
 	reg, err := n.plat.Transports(TransportOptions{
 		MarkSockets: n.cfg.RouteScope != routetable.RouteScopeOverlay, ConnectTimeout: n.cfg.ConnectTimeout,
-		NotSentLowat: notsent, NotSentAuto: auto, Log: n.logs.Logger,
+		NotSentLowat: notsent, NotSentAuto: auto, Options: n.cfg.TransportOptions, Log: n.logs.Logger,
 	})
 	if err != nil {
 		unlock()
@@ -899,7 +900,8 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	s := &serverSpaces{
 		sup: sup, reg: reg, trust: n.state.Trust,
 		iface: n.cfg.Interface, linkMTU: n.cfg.LinkMTU, lossRedial: n.cfg.LossRedial(), connectTimeout: n.cfg.ConnectTimeout, notSentLowat: n.cfg.NotSentLowat,
-		dns: n.cfg.DNS, dnsUpstreams: n.dnsUpstreams, egressAllowed: allowed,
+		transportOptions: n.cfg.TransportOptions,
+		dns:              n.cfg.DNS, dnsUpstreams: n.dnsUpstreams, egressAllowed: allowed,
 		retryAfter: RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
 		stateDir: n.cfg.StateDir, log: n.logs.Logger,
 		follow: mapFollower{
@@ -943,7 +945,10 @@ type serverSpaces struct {
 	lossRedial     path.LossRedial
 	connectTimeout time.Duration
 	notSentLowat   NotSentLowat
-	retryAfter     time.Duration
+	// transportOptions are config.json's (Config.TransportOptions), for
+	// the transports the worker builds.
+	transportOptions map[string]json.RawMessage
+	retryAfter       time.Duration
 	// after is the retry's timer (nil: time.After); tests move a fake
 	// clock with it.
 	after func(time.Duration) <-chan time.Time
@@ -1001,7 +1006,8 @@ func (s *serverSpaces) apply() error {
 	notsent, auto := s.notSentLowat.Bound()
 	config, err := WorkerConfig{
 		Keys: s.follow.keys, Trust: s.trust, Map: s.follow.cur.Bytes(), Interface: s.iface, LinkMTU: s.linkMTU,
-		LossRedial: s.lossRedial, ConnectTimeout: s.connectTimeout, NotSentLowat: notsent, NotSentAuto: auto, DNS: s.dns, DNSUpstreams: s.workerUpstreams(e),
+		LossRedial: s.lossRedial, ConnectTimeout: s.connectTimeout, NotSentLowat: notsent, NotSentAuto: auto, TransportOptions: s.transportOptions,
+		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e),
 	}.Encode()
 	if err != nil {
 		return err

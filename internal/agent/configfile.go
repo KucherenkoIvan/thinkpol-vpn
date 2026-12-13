@@ -1,0 +1,144 @@
+package agent
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// ConfigFile is the operator's config.json (docs/design/config-revision.md
+// "config.json"): one strict JSON file with sections, root's, 0600,
+// written by hand, never by the agent. Until its own location and -config
+// come (TP-313) it is read from the state directory, beside NodeFile,
+// and only when it is there: a node without one runs on NodeFile and the
+// THINKPOL_* variables as before. A node may not have both.
+const ConfigFile = "config.json"
+
+// configFileLimit bounds the file.
+const configFileLimit = 64 << 10
+
+// FileConfig is ConfigFile's keys. Its tags are the one place each key is
+// named, typed, bounded and defaulted, and its flag is generated from them
+// (configKeys), so the file, the flags and the defaults can't drift:
+//
+//   - json: the key; the flag is the key path in kebab-case
+//     (transports.reality.redial.min_wait: -transports.reality.redial.min-wait).
+//   - default: the built-in default, as a flag would give it; every key has
+//     one, empty where the default is "none" or the platform's.
+//   - enum: the values a string takes. min, max: a number's or a
+//     duration's bounds. check: a named check of a string or of each list
+//     entry (interface, upstream, prefix, rule).
+//   - required:"true": the key must be in the file.
+//   - grant: the list flag that lists the entry (a transport, a server
+//     role): a pointer, nil when neither the file nor that flag lists it.
+//     Listing it is the permission to use it; only the list flags grant.
+//
+// A list flag is comma-separated. A transport's options object is the
+// plugin's (Transport.Configure): core checks the file down to it and
+// passes it on unread; its flag takes a JSON object whose keys override
+// the file's, key by key.
+type FileConfig struct {
+	Mode          string           `json:"mode" enum:"tunnel,network,server" required:"true" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json. Without a config.json: device or server, as before"`
+	InterfaceName string           `json:"interface_name" check:"interface" default:"" help:"the overlay TUN's name; empty: the platform's"`
+	LogLevel      string           `json:"log_level" enum:"debug,info,warn,error" default:"info" help:"debug, info, warn or error; logs go to stderr only"`
+	DNS           DNSConfig        `json:"dns"`
+	Device        DeviceConfig     `json:"device"`
+	Server        ServerConfig     `json:"server"`
+	Links         LinksConfig      `json:"links"`
+	Transports    TransportsConfig `json:"transports"`
+}
+
+// DNSConfig is the node's resolver.
+type DNSConfig struct {
+	Enabled  bool     `json:"enabled" default:"true" help:"run the node's resolver: in tunnel mode the OS resolves through it, in network mode the space's names; an exit serves devices with it"`
+	Upstream []string `json:"upstream" check:"upstream" default:"" help:"a device's domestic resolvers, IPs or IP:ports; empty: what the OS used; refused on a server (server.egress.dns-upstream)"`
+}
+
+// DeviceConfig is a device's section, refused in server mode.
+type DeviceConfig struct {
+	FailClosedAfterCrash bool           `json:"fail_closed_after_crash" default:"true" help:"a device whose agent dies connected lets nothing but the entries out until it connects again; holds nothing in network mode"`
+	Defaults             DeviceDefaults `json:"defaults"`
+}
+
+// DeviceDefaults are a device's preference defaults, each used until a
+// member sets the preference. Until preferences.pb (TP-314) only
+// kill_switch and allow_lan act; the rest are checked.
+type DeviceDefaults struct {
+	ConnectOnBoot bool     `json:"connect_on_boot" default:"false" help:"a device's connect-on-boot until a member sets it"`
+	SplitTunnel   string   `json:"split_tunnel" enum:"space,off,domestic-direct" default:"space" help:"space, off or domestic-direct, until a member sets it"`
+	RoutingRules  []string `json:"routing_rules" check:"rule" default:"" help:"a device's own rules ahead of the space's, each 'match -> action'"`
+	KillSwitch    bool     `json:"kill_switch" default:"false" help:"a device's kill switch until a member sets it; refused in network mode"`
+	AllowLAN      bool     `json:"allow_lan" default:"false" help:"whether the kill switch lets the LAN out, until a member sets it"`
+	Failover      string   `json:"failover" enum:"dial,probe,warm" default:"" help:"dial, probe or warm, until a member sets it; empty: links.failover"`
+}
+
+// ServerConfig is a server's section, refused in tunnel and network
+// mode. Its roles are allowed by being listed.
+type ServerConfig struct {
+	Isolation string        `json:"isolation" enum:"supervisor,container" default:"container" help:"container (the container the agent runs in isolates its one space) or supervisor (namespaces per space; needs SYS_ADMIN)"`
+	Ingress   *RoleConfig   `json:"ingress" grant:"server.roles"`
+	Relay     *RoleConfig   `json:"relay" grant:"server.roles"`
+	Egress    *EgressConfig `json:"egress" grant:"server.roles"`
+}
+
+// RoleConfig is a server role with no keys yet.
+type RoleConfig struct{}
+
+// EgressConfig is the exit role's.
+type EgressConfig struct {
+	PrivatePrefixes []string `json:"private_prefixes" check:"prefix" default:"" help:"private prefixes the exit may still reach"`
+	DNSUpstream     []string `json:"dns_upstream" check:"upstream" default:"" help:"the exit's resolvers, IPs or IP:ports; empty: the public resolvers"`
+}
+
+// LinksConfig is link health's (docs/design/link-health.md
+// "Configuration"): checked here, acting with the tickets that use them.
+type LinksConfig struct {
+	Failover    string      `json:"failover" enum:"dial,probe,warm" default:"dial" help:"dial, probe or warm: what a dialed neighbour keeps beside its carrier"`
+	ReturnAfter OffDuration `json:"return_after" min:"0s" max:"24h" default:"2s" help:"how long a link stays on a fallback before the first try back, 0s to 24h, or off"`
+}
+
+// TransportsConfig lists the transports the node may use. Each has the
+// same core keys; only their redial defaults differ.
+type TransportsConfig struct {
+	Reality *RealityConfig `json:"reality" grant:"transports"`
+	UDP     *UDPConfig     `json:"udp" grant:"transports"`
+}
+
+// RealityConfig is transports.reality. Until link health's H3b its redial
+// is the node-wide loss rule (path.LossRedial).
+type RealityConfig struct {
+	Redial           Redial          `json:"redial" default:"on" help:"off, or on: a degraded link redials its endpoint within the limits below"`
+	SkipWhenDegraded bool            `json:"skip_when_degraded" default:"false" help:"a degraded link may move to another endpoint"`
+	Options          json.RawMessage `json:"options" default:"{}" help:"reality's own options, a JSON object (connect_timeout, unsent_limit_bytes, loss_threshold_percent, coalesce) over the file's, key by key"`
+}
+
+// UDPConfig is transports.udp. Its redial and skip_when_degraded act
+// with link health's tickets.
+type UDPConfig struct {
+	Redial           Redial          `json:"redial" default:"off" help:"off, or on: a degraded link redials its endpoint within the limits below"`
+	SkipWhenDegraded bool            `json:"skip_when_degraded" default:"false" help:"a degraded link may move to another endpoint"`
+	Options          json.RawMessage `json:"options" default:"{}" help:"udp's own options, a JSON object (max_send_mtu) over the file's, key by key"`
+}
+
+// Redial is a transport's redial: "off", or an object of its limits. In a
+// flag, -<key> takes off or on, and a limit's flag turns it on.
+type Redial struct {
+	Off          bool          `json:"-"`
+	MinWait      time.Duration `json:"min_wait" min:"10s" max:"1h" default:"2m" help:"the wait after a redial, 10s to 1h; doubled per failed redial in a row"`
+	MaxAttemptsH int           `json:"max_attempts_h" min:"1" max:"60" default:"4" help:"the most redials started in any hour, 1 to 60"`
+}
+
+// offable marks a section that may be the string "off" instead.
+func (*Redial) offable() {}
+
+// OffDuration is a duration or "off".
+type OffDuration struct {
+	Off bool
+	D   time.Duration
+}
+
+func (d OffDuration) String() string {
+	if d.Off {
+		return "off"
+	}
+	return d.D.String()
+}

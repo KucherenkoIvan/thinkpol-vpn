@@ -20,8 +20,8 @@ import (
 func init() {
 	register(command{
 		path:        "up",
-		args:        "[-state dir] [-map file] [-mode device|server] [flags]",
-		summary:     "run this node from the keys and map in its state directory (settings: flags, THINKPOL_*, node.json)",
+		args:        "[-state dir] [-map file] [-mode tunnel|network|server] [flags]",
+		summary:     "run this node from the keys and map in its state directory (settings: flags, then config.json in it; without one, THINKPOL_* and node.json, and -mode device|server)",
 		ownsSignals: true,
 		run:         runUp,
 	})
@@ -88,9 +88,10 @@ func runUp(ctx context.Context, e env, args []string) error {
 	return agent.CleanStop(app.RunWith(ctx, app.Options{Logger: logs.Logger}, adapters...))
 }
 
-// upConfig is up's configuration: the environment's, the flags' and the
-// node file's, validated; the zero Config when the environment's can't be
-// read.
+// upConfig is up's configuration: the flags', then the state directory's
+// config.json, or without one the environment's and the node file's
+// (agent.ApplySettings), validated; the zero Config when the
+// environment's can't be read.
 func upConfig(e env, args []string) (agent.Config, error) {
 	if err := agent.CheckEnvironment(); err != nil {
 		return agent.Config{}, err
@@ -104,13 +105,14 @@ func upConfig(e env, args []string) (agent.Config, error) {
 	if err := config.BindFlags(fs, &cfg); err != nil {
 		return cfg, err
 	}
+	cf := agent.BindConfigFlags(fs)
 	if err := parseFlags(fs, e, args); err != nil {
 		return cfg, err
 	}
 	if fs.NArg() > 0 {
 		return cfg, errUsage
 	}
-	if err := agent.ApplyNodeFile(&cfg, fs); err != nil {
+	if err := agent.ApplySettings(&cfg, fs, cf); err != nil {
 		return cfg, err
 	}
 	return cfg, config.Validate(&cfg)
