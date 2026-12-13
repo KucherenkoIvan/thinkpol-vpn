@@ -33,11 +33,10 @@ Measured in the lab (2026-12-02, LAN-like, a relay in container mode between two
 - The outer TCP's unsent buffer: TP-305.
 
 ## Acceptance
-- [ ] the design docs updated: why the batching rule existed and what replaces it (no added delay, only already-queued frames), reviewed by the owner before code lands
+- [x] the design docs updated: why the batching rule existed and what replaces it (no added delay, only already-queued frames), reviewed by the owner before code lands (approved 2026-12-13)
 - [ ] a lab throughput test asserts a floor at LAN speed through a relay
 - [ ] no added latency at low load: a lab ping under light traffic stays the same as master's
-- [ ] **gate:** the censor-lab matrix runs green with coalescing on
-- [ ] **gate:** a record-size histogram under load is compared against browser bulk transfers, and the distribution is documented in Notes
+- the gates are their own tickets: TP-337 (the censor matrix with coalescing on) and TP-338 (record sizes against a browser; flips `reality`'s `coalesce` default)
 - [ ] macOS measured if possible (else noted); Windows unmeasured here, measured in a Windows session after TP-327/328
 - [ ] every new test is mutation-checked, the mutations listed in the Log
 - [ ] `make lint` and `make test` pass
@@ -223,8 +222,8 @@ The rule is in docs/design/transports.md, "Writing what is already queued". The 
 
 **Size and split.** L in all for TP-304 alone, and about 2× an M with the gates; with the calibration so far (estimates ran about 2× optimistic), split it three ways:
 - **TP-304** (L): the mechanism (transport, reality, path), the switch through the worker config, the record cap, the control-lane rule, the cut budget, unit tests, the fuzz test, the throughput, latency, slow-link and interop labs. It lands dark.
-- **A new gate-1 ticket** (M): the censor's small-in-bulk signal with its tests, the loaded rhythm check judged per rekey from the trace, and the matrix run with coalescing on.
-- **A new gate-2 ticket** (M): lab/recordsize with the comb share, the browser reference, the 5 Mbit/s cell, CPU per run, the comparison, and flipping `reality`'s `coalesce` default to true once both gates pass (with the moved mutation).
+- **TP-337, gate 1** (M): the censor's small-in-bulk signal with its tests, the loaded rhythm check judged per rekey from the trace, and the matrix run with coalescing on.
+- **TP-338, gate 2** (M): lab/recordsize with the comb share, the browser reference, the 5 Mbit/s cell, CPU per run, the comparison, and flipping `reality`'s `coalesce` default to true once both gates pass (with the moved mutation).
 - TP-304 grows by the whole-frame cap and its five mutations, still L.
 
 ### Decided (owner, 2026-12-13)
@@ -234,8 +233,8 @@ The rule is in docs/design/transports.md, "Writing what is already queued". The 
 4. TP-305's floor: no change (settled by measurement).
 5. The record cap in whole frames, built now in `reality` from `PathView.CurrentRate`.
 6. (a): land dark; batching is the transport's choice, `transports.reality.options.coalesce` (bool), false until gate 2 flips it.
-7. The reverse direction's inner acks: a residual row of their own and a ticket after M3.
-8. The comb stays in RR65, measured by its comb share; no ticket now. The trigger lives in the gate-2 ticket's acceptance: an on arm's comb share of 50 % or more in any cell while the browser's is under 5 % calls for a follow-up that shapes partial records before the default flips.
+7. The reverse direction's inner acks: a residual row of their own (RR93) and a ticket after M3 (TP-339).
+8. The comb stays in RR65, measured by its comb share; no ticket now. The trigger lives in TP-338's acceptance: an on arm's comb share of 50 % or more in any cell while the browser's is under 5 % calls for a follow-up that shapes partial records before the default flips.
 
 ## Log
 - 2026-12-02 created in backlog (owner gave the go)
@@ -246,3 +245,4 @@ The rule is in docs/design/transports.md, "Writing what is already queued". The 
 - 2026-12-13 design r4, refreshed against config-revision, link-health and Windows: the record cap moves into `reality`, fed by a new `PathView.CurrentRate`; records out in `reality`'s `Diag()`, `min_rtt` after H1's fields, depends on TP-320; Windows lines; no fixed `workerConfigVersion`; Q4–Q6 updated; merged master; awaiting the owner's review
 - 2026-12-13 design r5, approved by the owner: no core-wide switch; batching only to a transport that implements `BatchWriter` and turns it on in its own options (`transports.reality.options.coalesce`, false until gate 2); core's rules count the transport's unit on the wire; Q1–Q8 decided as recommended, Q6 (a)
 - 2026-12-13 design approved 2026-12-13; build waits on TP-320
+- 2026-12-13 gate tickets filed: TP-337 (gate 1), TP-338 (gate 2, flips the default); question 7 as RR93 and TP-339
