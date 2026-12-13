@@ -220,7 +220,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | Running an entry inside Russia exposes its owner | Since 2025 KoAP article 13.52 fines the owner of hardware or software that gives access to blocked resources, private persons included; since 26 June 2026 a hosting provider must stop serving such an owner (law 210-FZ), and users report virtual machines closed on suspicion of VPN use. An in-country entry is a legal risk to whoever runs it, not only a seizure risk: the docs say so before anyone sets one up, and such entries are treated as disposable (ephemeral nodes later) |
 | A shared node is lost or its node owner stops cooperating | Guest spaces keep alternative entries in their hop groups; revocation is clean on both sides |
 | Scope: this is several products in one | Milestones each deliver something usable; the lab defines "done"; the MVP excludes mobile and direct paths |
-| Windows (Wintun, routing, service install) eats time | A bounded detour before M3 (M2w; owner, 2026-12-12): the CLI only, the tray stays M5; serial tickets, each keeping master green; proven on one real device, no CI runners or VMs; sizes planned at 1.5–2x |
+| Windows (Wintun, routing, service install) eats time | A bounded detour (M2w; owner, 2026-12-12), after coalescing and the configuration revision (owner, 2026-12-13): the CLI only, the tray stays M5; serial tickets, each keeping master green; proven on one real device, no CI runners or VMs; sizes planned at 1.5–2x |
 | The canvas editor clashes with go-kernel's server-rendered `webui` | Canvas as a JS island inside htmx pages; record it as a kernel lesson (provisional; the frontend stack is revisited in TP-086) |
 
 ## Decisions
