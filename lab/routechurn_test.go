@@ -137,6 +137,16 @@ func TestUnrelatedChurnLeavesTheRouteTableAlone(t *testing.T) {
 		return nil
 	})
 
+	grown := counters()
+	var split []string
+	for _, name := range []string{
+		"reapplies", "reapplies.change", "reapplies.backstop", "reapplies.retry", "reapplies.resume", "reapplies.guard",
+		"events.links", "events.addresses", "events.routes", "events.rules", "events.lost",
+	} {
+		split = append(split, fmt.Sprintf("%s +%d", name, grown["route_table."+name]-was["route_table."+name]))
+	}
+	t.Logf("over %d links' churn: %s", churnLinks, strings.Join(split, ", "))
+
 	transmitted := regexp.MustCompile(`(\d+) packets transmitted, (\d+) received`)
 	for _, p := range pings {
 		select {
@@ -158,9 +168,11 @@ func TestUnrelatedChurnLeavesTheRouteTableAlone(t *testing.T) {
 	if !strings.Contains(out, "Deleted") || !strings.Contains(out, churnPrefix+strconv.Itoa(churnLinks-1)) {
 		t.Fatalf("ip monitor didn't see the churn: it proves nothing:\n%s", out)
 	}
+	rulesGone := 0
 	for _, line := range strings.Split(out, "\n") {
 		switch {
 		case strings.HasPrefix(line, "[RULE]Deleted"):
+			rulesGone++
 			if !strings.Contains(line, "oif "+churnPrefix) {
 				t.Errorf("a rule deleted during the churn that isn't a churned link's: %s", line)
 			}
@@ -170,4 +182,5 @@ func TestUnrelatedChurnLeavesTheRouteTableAlone(t *testing.T) {
 			}
 		}
 	}
+	t.Logf("the churned links' own rules deleted: %d", rulesGone)
 }
