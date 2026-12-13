@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: []
 refs: [docs/design/link-health.md#health-and-cores-reactions, docs/design/link-health.md#the-plugin-interface, docs/design/link-health.md#status-and-diagnostics]
-owner: ""
-branch: ""
+owner: "tp-320-impl"
+branch: "tp-320-link-health-h1"
 ---
 
 ## Goal
@@ -31,3 +31,4 @@ No behaviour change: defaults equal today's behaviour. Until TP-310 lands, `real
 
 ## Log
 - 2026-12-12 created in backlog (link-health r6, approved by the owner 2026-12-12)
+- 2026-12-13 backlog → in-progress — owner: tp-320-impl, branch: tp-320-link-health-h1
