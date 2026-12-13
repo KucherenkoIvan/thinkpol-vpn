@@ -75,7 +75,7 @@ func (f Field) Format(v string) string { return f.Prefix + v }
 
 // runbook is where an operator finds how to rewrite a key file from
 // before typed values, keeping its keys.
-const runbook = `docs/runbook-pre-controller.md, "Updating a binary over SSH"`
+const runbook = `docs/runbook-pre-controller.md, "Key files from before typed values"`
 
 // Value is the hex (or the network) of f's value s. A value typed as
 // another field's is refused, in a field without a prefix too, and so is

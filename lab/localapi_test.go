@@ -59,24 +59,13 @@ func TestLocalAPI(t *testing.T) {
 		n.MustExec(t, "groupadd", "-g", apiGID, "thinkpol")
 	}
 	// Secrets and public addresses no status may show.
-	// Every key of node.key and space.pub, each node's own: a scan that
-	// read none of one kind (a renamed field, a changed prefix) fails here
-	// instead of finding nothing.
 	var secrets []string
 	for name, n := range nodes {
-		for _, file := range []keyfile.File{keyfile.NodeKey, keyfile.SpacePublic} {
-			text := n.MustExec(t, "cat", stateDir+"/"+file.Name)
-			for _, f := range file.Fields() {
-				if f == keyfile.NodeID || f == keyfile.SpaceID {
-					continue // ids are shown, by design
-				}
-				m := regexp.MustCompile(`(?m)^` + f.Name + `: "` + f.Prefix + `([0-9a-f]{64})"$`).FindStringSubmatch(text)
-				if m == nil {
-					t.Fatalf("%s: no %s in %s:\n%s", name, f.Name, file.Name, text)
-				}
-				secrets = append(secrets, m[1])
-			}
+		keys, err := nodeKeySecrets(func(file string) string { return n.MustExec(t, "cat", stateDir+"/"+file) })
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
+		secrets = append(secrets, keys...)
 		var addrs int
 		for _, net := range []string{lab.NetServers, lab.NetDevices} {
 			if a, ok := addrOn(n, net); ok {
@@ -417,6 +406,54 @@ func TestDisconnectLeavesNothingBehind(t *testing.T) {
 }
 
 // addrOn is a node's addresses on a network, if it is on it.
+// nodeKeySecrets are the keys of a node's node.key and space.pub, read
+// with cat: each key field's value, which no status may show. A file
+// missing one (a renamed field, a changed prefix) is an error, so a scan
+// for them can't pass by finding nothing. Ids are left out: statuses show
+// them.
+func nodeKeySecrets(cat func(file string) string) ([]string, error) {
+	var keys []string
+	for _, file := range []keyfile.File{keyfile.NodeKey, keyfile.SpacePublic} {
+		text := cat(file.Name)
+		for _, f := range file.Fields() {
+			if f == keyfile.NodeID || f == keyfile.SpaceID {
+				continue
+			}
+			m := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(f.Name+`: "`+f.Prefix) + `([0-9a-f]{64})"$`).FindStringSubmatch(text)
+			if m == nil {
+				return nil, fmt.Errorf("no %s in %s", f.Name, file.Name)
+			}
+			keys = append(keys, m[1])
+		}
+	}
+	return keys, nil
+}
+
+// The local API test's scan reads the map and WireGuard private keys and
+// the space's public keys, and refuses files it can't find them in.
+func TestNodeKeySecretsReadsEveryKey(t *testing.T) {
+	hexOf := func(b byte) string { return strings.Repeat(fmt.Sprintf("%02x", b), 32) }
+	files := map[string]string{
+		"node.key":  "# keys\nnode-id: \"tpnid:0102030405060708\"\nmap-private-key: \"tpmapsk:" + hexOf(1) + "\"\nwireguard-private-key: \"tpwgsk:" + hexOf(2) + "\"\n",
+		"space.pub": "# keys\nspace-id: \"tpsid:" + hexOf(9)[:32] + "\"\nsigning-public-key: \"tpsignpk:" + hexOf(3) + "\"\nrecovery-public-key: \"tprecpk:" + hexOf(4) + "\"\n",
+	}
+	keys, err := nodeKeySecrets(func(f string) string { return files[f] })
+	if err != nil || strings.Join(keys, " ") != strings.Join([]string{hexOf(1), hexOf(2), hexOf(3), hexOf(4)}, " ") {
+		t.Fatalf("%v, %v", keys, err)
+	}
+	for _, broken := range []struct{ file, from, to string }{
+		{"node.key", "map-private-key", "map-key"},
+		{"node.key", "tpwgsk:", ""},
+		{"space.pub", "tprecpk:", "tpsignpk:"},
+	} {
+		bad := map[string]string{"node.key": files["node.key"], "space.pub": files["space.pub"]}
+		bad[broken.file] = strings.Replace(bad[broken.file], broken.from, broken.to, 1)
+		if keys, err := nodeKeySecrets(func(f string) string { return bad[f] }); err == nil {
+			t.Errorf("%s with %s as %q: read %d keys", broken.file, broken.from, broken.to, len(keys))
+		}
+	}
+}
+
 func addrOn(n *lab.Node, network string) (addrs []string, ok bool) {
 	defer func() {
 		if recover() != nil {
