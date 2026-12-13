@@ -2,6 +2,7 @@ package devmap
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -164,43 +166,39 @@ func GenerateNodes(dir string, names []string) ([]NodeKeys, error) {
 }
 
 // Key files are a few `field: "value"` lines (YAML) under a comment saying
-// what they are, with the field names and typed values of
-// internal/keyfile. Values are quoted so no YAML reader takes a hex string
-// of digits for a number; this reader takes them as written either way.
+// what they are, laid out as internal/keyfile's File says, each value
+// typed. Values are written quoted, as the node's reader expects them;
+// this reader takes them unquoted too.
 
 type keyFile struct {
 	path    string
 	private bool
 	comment string
-	fields  []fieldValue
-}
-
-type fieldValue struct {
-	field keyfile.Field
-	value string // hex, or the network; the prefix is added when written
+	layout  keyfile.File
+	values  map[keyfile.Field]string // hex, or the network; the prefix is added when written
 }
 
 func spaceFiles(dir, recoveryDir string, k SpaceKeys) []keyFile {
 	t := k.Trust()
-	id := fieldValue{keyfile.SpaceID, k.ID.String()}
+	id := k.ID.String()
 	return []keyFile{
-		{filepath.Join(dir, SpaceKeyFile), true, "Space signing key: private, keep it where maps are built",
-			[]fieldValue{id, {keyfile.IPv6Network, k.IPv6Network.String()}, {keyfile.SigningPrivateKey, hex.EncodeToString(k.Signing.Seed())}}},
-		{filepath.Join(recoveryDir, RecoveryKeyFile), true, "Space recovery key: private, keep it offline",
-			[]fieldValue{id, {keyfile.RecoveryPrivateKey, hex.EncodeToString(k.Recovery.Seed())}}},
-		{filepath.Join(dir, TrustFile), false, "Space public keys: every node verifies its maps with them",
-			[]fieldValue{id, {keyfile.SigningPublicKey, hex.EncodeToString(t.SigningKey)}, {keyfile.RecoveryPublicKey, hex.EncodeToString(t.RecoveryKey)}}},
+		{filepath.Join(dir, SpaceKeyFile), true, "Space signing key: private, keep it where maps are built", keyfile.SpaceKey,
+			map[keyfile.Field]string{keyfile.SpaceID: id, keyfile.IPv6Network: k.IPv6Network.String(), keyfile.SigningPrivateKey: hex.EncodeToString(k.Signing.Seed())}},
+		{filepath.Join(recoveryDir, RecoveryKeyFile), true, "Space recovery key: private, keep it offline", keyfile.RecoveryKey,
+			map[keyfile.Field]string{keyfile.SpaceID: id, keyfile.RecoveryPrivateKey: hex.EncodeToString(k.Recovery.Seed())}},
+		{filepath.Join(dir, TrustFile), false, "Space public keys: every node verifies its maps with them", keyfile.SpacePublic,
+			map[keyfile.Field]string{keyfile.SpaceID: id, keyfile.SigningPublicKey: hex.EncodeToString(t.SigningKey), keyfile.RecoveryPublicKey: hex.EncodeToString(t.RecoveryKey)}},
 	}
 }
 
 func nodeFiles(dir, name string, k NodeKeys) []keyFile {
 	pub := k.Public()
-	id := fieldValue{keyfile.NodeID, k.ID.String()}
+	id := k.ID.String()
 	return []keyFile{
-		{filepath.Join(dir, NodeKeyFile(name)), true, fmt.Sprintf("Keys of node %s: private, only %s gets this file", name, name),
-			[]fieldValue{id, {keyfile.MapPrivateKey, hex.EncodeToString(k.Map[:])}, {keyfile.WireGuardPrivateKey, hex.EncodeToString(k.WireGuard[:])}}},
-		{filepath.Join(dir, NodePublicFile(name)), false, fmt.Sprintf("Id and public keys of node %s, for the map builder", name),
-			[]fieldValue{id, {keyfile.MapPublicKey, pub.Map.String()}, {keyfile.WireGuardPublicKey, pub.WireGuard.String()}}},
+		{filepath.Join(dir, NodeKeyFile(name)), true, fmt.Sprintf("Keys of node %s: private, only %s gets this file", name, name), keyfile.NodeKey,
+			map[keyfile.Field]string{keyfile.NodeID: id, keyfile.MapPrivateKey: hex.EncodeToString(k.Map[:]), keyfile.WireGuardPrivateKey: hex.EncodeToString(k.WireGuard[:])}},
+		{filepath.Join(dir, NodePublicFile(name)), false, fmt.Sprintf("Id and public keys of node %s, for the map builder", name), keyfile.NodePublic,
+			map[keyfile.Field]string{keyfile.NodeID: id, keyfile.MapPublicKey: pub.Map.String(), keyfile.WireGuardPublicKey: pub.WireGuard.String()}},
 	}
 }
 
@@ -208,6 +206,9 @@ func writeKeyFiles(files []keyFile) (err error) {
 	for _, f := range files {
 		if _, err := os.Lstat(f.path); !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("%s exists; keys are never replaced", f.path)
+		}
+		if len(f.values) != len(f.layout.Fields()) {
+			return fmt.Errorf("%s: %d values for %s's %d fields", f.path, len(f.values), f.layout.Name, len(f.layout.Fields()))
 		}
 	}
 	var written []string
@@ -227,8 +228,12 @@ func writeKeyFiles(files []keyFile) (err error) {
 		dirs[dir] = true
 		var b strings.Builder
 		b.WriteString("# thinkpol development keys. " + f.comment + ".\n")
-		for _, fv := range f.fields {
-			fmt.Fprintf(&b, "%s: %q\n", fv.field.Name, fv.field.Format(fv.value))
+		for _, field := range f.layout.Fields() {
+			v, ok := f.values[field]
+			if !ok {
+				return fmt.Errorf("%s: no value for %s", f.path, field.Name)
+			}
+			fmt.Fprintf(&b, "%s: %q\n", field.Name, field.Format(v))
 		}
 		perm := os.FileMode(0o644)
 		if f.private {
@@ -316,9 +321,11 @@ func WriteMap(path string, envelope []byte) error {
 
 type keyFields map[string]scalar
 
-// readKeyFile reads a key file's fields. A private file others can read is
-// refused (the mode can't be checked on Windows).
-func readKeyFile(path string, private bool, want ...keyfile.Field) (keyFields, error) {
+// readKeyFile reads a key file laid out as layout: each of its fields, and
+// nothing else. A private file others can read is refused (the mode can't
+// be checked on Windows). Fields are checked in the file's order, so the
+// first wrong one is reported.
+func readKeyFile(path string, private bool, layout keyfile.File) (keyFields, error) {
 	if private && runtime.GOOS != "windows" {
 		fi, err := os.Stat(path)
 		if err != nil {
@@ -336,14 +343,19 @@ func readKeyFile(path string, private bool, want ...keyfile.Field) (keyFields, e
 	if err := yaml.UnmarshalWithOptions(data, &f); err != nil {
 		return nil, decodeError(path, err)
 	}
-	for name, v := range f {
-		if !slices.ContainsFunc(want, func(w keyfile.Field) bool { return w.Name == name }) {
-			msg := keyfile.Renamed(name, want...)
-			if msg == "" {
-				msg = fmt.Sprintf("unknown field %q", name)
-			}
-			return nil, &Error{File: path, Pos: v.pos, Msg: msg}
+	want := layout.Fields()
+	names := slices.Collect(maps.Keys(f))
+	slices.SortFunc(names, func(a, b string) int {
+		return cmp.Or(cmp.Compare(f[a].pos.Line, f[b].pos.Line), cmp.Compare(f[a].pos.Col, f[b].pos.Col))
+	})
+	for _, name := range names {
+		if slices.ContainsFunc(want, func(w keyfile.Field) bool { return w.Name == name }) {
+			continue
 		}
+		if err := layout.OldName(name); err != nil {
+			return nil, &Error{File: path, Pos: f[name].pos, Msg: err.Error(), Err: err}
+		}
+		return nil, &Error{File: path, Pos: f[name].pos, Msg: fmt.Sprintf("unknown field %q", name)}
 	}
 	for _, w := range want {
 		if !f[w.Name].set() {
@@ -388,7 +400,7 @@ func parseEd25519Public(s string) (ed25519.PublicKey, error) {
 func parseULA(s string) (netip.Prefix, error) {
 	p, err := netip.ParsePrefix(s)
 	if err != nil || !netmap.IsOverlayIPv6(p) {
-		return netip.Prefix{}, fmt.Errorf("%q is not a ULA /48", s)
+		return netip.Prefix{}, errors.New("must be a ULA /48") // s may be a key pasted into the wrong line
 	}
 	return p, nil
 }
@@ -396,7 +408,7 @@ func parseULA(s string) (netip.Prefix, error) {
 // ReadSpaceKeys reads space.key: the space's id, IPv6 network and signing
 // key. The recovery key isn't needed to build maps and is left out.
 func ReadSpaceKeys(path string) (SpaceKeys, error) {
-	f, err := readKeyFile(path, true, keyfile.SpaceID, keyfile.IPv6Network, keyfile.SigningPrivateKey)
+	f, err := readKeyFile(path, true, keyfile.SpaceKey)
 	if err != nil {
 		return SpaceKeys{}, err
 	}
@@ -413,27 +425,37 @@ func ReadSpaceKeys(path string) (SpaceKeys, error) {
 	return k, nil
 }
 
-// ReadRecoveryKey reads recovery.key: the space's id and recovery key.
-// Building maps never needs it; it reads the offline file back the way
-// the other key files are read.
-func ReadRecoveryKey(path string) (SpaceKeys, error) {
-	f, err := readKeyFile(path, true, keyfile.SpaceID, keyfile.RecoveryPrivateKey)
+// RecoveryKeys are what recovery.key holds: the space's id and its
+// recovery key.
+type RecoveryKeys struct {
+	ID       netmap.SpaceID
+	Recovery ed25519.PrivateKey
+}
+
+// String keeps the key out of logs and error messages.
+func (k RecoveryKeys) String() string   { return "RecoveryKeys(" + k.ID.String() + ", redacted)" }
+func (k RecoveryKeys) GoString() string { return k.String() }
+
+// ReadRecoveryKey reads recovery.key. Building maps never needs it; it
+// reads the offline file back the way the other key files are read.
+func ReadRecoveryKey(path string) (RecoveryKeys, error) {
+	f, err := readKeyFile(path, true, keyfile.RecoveryKey)
 	if err != nil {
-		return SpaceKeys{}, err
+		return RecoveryKeys{}, err
 	}
-	var k SpaceKeys
+	var k RecoveryKeys
 	if k.ID, err = parseField(path, f, keyfile.SpaceID, netmap.ParseSpaceID); err != nil {
-		return SpaceKeys{}, err
+		return RecoveryKeys{}, err
 	}
 	if k.Recovery, err = parseField(path, f, keyfile.RecoveryPrivateKey, parseSeed); err != nil {
-		return SpaceKeys{}, err
+		return RecoveryKeys{}, err
 	}
 	return k, nil
 }
 
 // ReadTrust reads space.pub.
 func ReadTrust(path string) (netmap.Trust, error) {
-	f, err := readKeyFile(path, false, keyfile.SpaceID, keyfile.SigningPublicKey, keyfile.RecoveryPublicKey)
+	f, err := readKeyFile(path, false, keyfile.SpacePublic)
 	if err != nil {
 		return netmap.Trust{}, err
 	}
@@ -452,7 +474,7 @@ func ReadTrust(path string) (netmap.Trust, error) {
 
 // ReadNodeKey reads a node's id and private keys from <name>.key.
 func ReadNodeKey(path string) (NodeKeys, error) {
-	f, err := readKeyFile(path, true, keyfile.NodeID, keyfile.MapPrivateKey, keyfile.WireGuardPrivateKey)
+	f, err := readKeyFile(path, true, keyfile.NodeKey)
 	if err != nil {
 		return NodeKeys{}, err
 	}
@@ -479,7 +501,7 @@ func parseNodeID(path string, f keyFields) (netmap.NodeID, error) {
 
 // ReadNodePublic reads a node's id and public keys from <name>.pub.
 func ReadNodePublic(path string) (NodePublic, error) {
-	f, err := readKeyFile(path, false, keyfile.NodeID, keyfile.MapPublicKey, keyfile.WireGuardPublicKey)
+	f, err := readKeyFile(path, false, keyfile.NodePublic)
 	if err != nil {
 		return NodePublic{}, err
 	}
@@ -552,7 +574,8 @@ func LoadKeys(dir string, s *Spec) (Keys, error) {
 type Names map[netmap.NodeID]string
 
 // ReadNames reads the ids in every <name>.pub in dir. Files that aren't
-// node public files are skipped.
+// node public files are skipped, but one from before typed values is
+// refused: its node would go unnamed with no word why.
 func ReadNames(dir string) (Names, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.pub"))
 	if err != nil {
@@ -564,7 +587,11 @@ func ReadNames(dir string) (Names, error) {
 		if CheckName(name) != nil {
 			continue
 		}
-		if pub, err := ReadNodePublic(p); err == nil {
+		pub, err := ReadNodePublic(p)
+		switch {
+		case errors.Is(err, keyfile.ErrOldName):
+			return nil, err
+		case err == nil:
 			names[pub.ID] = name
 		}
 	}

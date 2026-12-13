@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
@@ -158,35 +159,43 @@ func TestKeyFilesParse(t *testing.T) {
 func TestKeyFilesRefuseAValueOfAnotherKind(t *testing.T) {
 	k := NodeKeys{ID: netmap.NodeID{1, 2, 3}, Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
 	tr := newTestSpace(t).trust()
-	prefixes := []string{"", "tpnid:", "tpmapsk:", "tpmappk:", "tpwgsk:", "tpwgpk:", "tpsid:", "tpsignsk:", "tpsignpk:", "tprecsk:", "tprecpk:"}
+	prefixes := []string{""} // untyped, as before typed values
+	for _, f := range keyfile.Fields() {
+		if f.Prefix != "" {
+			prefixes = append(prefixes, f.Prefix)
+		}
+	}
 	for _, file := range []struct {
-		name, text string
-		fields     map[string]string // field: its prefix
-		parse      func([]byte) error
+		layout keyfile.File
+		text   string
+		parse  func([]byte) error
 	}{
-		{"node.key", nodeKeyFile(k), map[string]string{"node-id": "tpnid:", "map-private-key": "tpmapsk:", "wireguard-private-key": "tpwgsk:"},
-			func(b []byte) error { _, err := parseNodeKeys("node.key", b); return err }},
-		{"space.pub", trustFile(tr), map[string]string{"space-id": "tpsid:", "signing-public-key": "tpsignpk:", "recovery-public-key": "tprecpk:"},
-			func(b []byte) error { _, err := parseTrust("space.pub", b); return err }},
+		{keyfile.NodeKey, nodeKeyFile(k), func(b []byte) error { _, err := parseNodeKeys("node.key", b); return err }},
+		{keyfile.SpacePublic, trustFile(tr), func(b []byte) error { _, err := parseTrust("space.pub", b); return err }},
 	} {
 		if err := file.parse([]byte(file.text)); err != nil {
-			t.Fatalf("%s as written: %v", file.name, err)
+			t.Fatalf("%s as written: %v", file.layout.Name, err)
 		}
-		for field, prefix := range file.fields {
-			typed := field + `: "` + prefix
+		for _, field := range file.layout.Fields() {
+			typed := field.Name + `: "` + field.Prefix
 			if !strings.Contains(file.text, typed) {
-				t.Fatalf("%s has no %s", file.name, typed)
+				t.Fatalf("%s has no %s", file.layout.Name, typed)
 			}
 			for _, other := range prefixes {
-				if other == prefix {
+				if other == field.Prefix {
 					continue
 				}
-				err := file.parse([]byte(strings.Replace(file.text, typed, field+`: "`+other, 1)))
-				if err == nil || !strings.Contains(err.Error(), field+": ") {
-					t.Errorf("%s with %s typed %q: %v", file.name, field, other, err)
-				} else if strings.Contains(err.Error(), hex.EncodeToString(k.Map[:])) || strings.Contains(err.Error(), hex.EncodeToString(k.WireGuard[:])) {
-					t.Errorf("the error quotes a private key: %v", err)
-				}
+				t.Run(file.layout.Name+"/"+field.Name+"/"+other, func(t *testing.T) {
+					err := file.parse([]byte(strings.Replace(file.text, typed, field.Name+`: "`+other, 1)))
+					if err == nil || !strings.Contains(err.Error(), field.Name+": ") {
+						t.Fatalf("got %v, want a refusal naming %s", err, field.Name)
+					}
+					for _, secret := range []string{hex.EncodeToString(k.Map[:]), hex.EncodeToString(k.WireGuard[:])} {
+						if strings.Contains(err.Error(), secret) {
+							t.Fatalf("the error quotes a private key: %v", err)
+						}
+					}
+				})
 			}
 		}
 	}

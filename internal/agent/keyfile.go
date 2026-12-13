@@ -12,16 +12,16 @@ import (
 )
 
 // Key files are a few `field: "value"` lines under comments, the layout
-// `thinkpol dev keygen` writes: node.key holds node-id,
-// map-private-key and wireguard-private-key, space.pub holds space-id,
-// signing-public-key and recovery-public-key, each value typed
-// (internal/keyfile). This reader takes exactly that and nothing else.
+// `thinkpol dev keygen` writes (internal/keyfile's NodeKey and
+// SpacePublic), each value typed. This reader takes exactly that and
+// nothing else.
 
-// keyFields reads a key file's fields; every field in want must be there,
-// once, and nothing else may be. Names are checked before values, so an
-// old key file is reported by its renamed fields. The values come back
-// untyped: a value typed as another field's is refused.
-func keyFields(path string, data []byte, want ...keyfile.Field) (map[string]string, error) {
+// keyFields reads a key file laid out as layout; each of its fields must
+// be there, once, and nothing else may be. Names are checked before
+// values, so an old key file is reported by its renamed fields. The values
+// come back untyped: a value typed as another field's is refused.
+func keyFields(path string, data []byte, layout keyfile.File) (map[string]string, error) {
+	want := layout.Fields()
 	type line struct {
 		at    string
 		field keyfile.Field
@@ -44,11 +44,13 @@ func keyFields(path string, data []byte, want ...keyfile.Field) (map[string]stri
 			value = value[1 : len(value)-1]
 		}
 		w := slices.IndexFunc(want, func(f keyfile.Field) bool { return f.Name == name })
-		switch {
-		case w < 0 && keyfile.Renamed(name, want...) != "":
-			return nil, fmt.Errorf("%s: %s", at, keyfile.Renamed(name, want...))
-		case w < 0:
+		if w < 0 {
+			if err := layout.OldName(name); err != nil {
+				return nil, fmt.Errorf("%s: %w", at, err)
+			}
 			return nil, fmt.Errorf("%s: unknown field %q", at, name)
+		}
+		switch {
 		case seen[name]:
 			return nil, fmt.Errorf("%s: %s given twice", at, name)
 		case value == "":
@@ -86,7 +88,7 @@ func (k NodeKeys) String() string   { return "NodeKeys(" + k.ID.String() + ", re
 func (k NodeKeys) GoString() string { return k.String() }
 
 func parseNodeKeys(path string, data []byte) (NodeKeys, error) {
-	f, err := keyFields(path, data, keyfile.NodeID, keyfile.MapPrivateKey, keyfile.WireGuardPrivateKey)
+	f, err := keyFields(path, data, keyfile.NodeKey)
 	if err != nil {
 		return NodeKeys{}, err
 	}
@@ -108,7 +110,7 @@ func parseNodeKeys(path string, data []byte) (NodeKeys, error) {
 }
 
 func parseTrust(path string, data []byte) (netmap.Trust, error) {
-	f, err := keyFields(path, data, keyfile.SpaceID, keyfile.SigningPublicKey, keyfile.RecoveryPublicKey)
+	f, err := keyFields(path, data, keyfile.SpacePublic)
 	if err != nil {
 		return netmap.Trust{}, err
 	}

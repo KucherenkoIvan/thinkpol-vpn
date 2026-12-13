@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
@@ -58,20 +59,34 @@ func TestLocalAPI(t *testing.T) {
 		n.MustExec(t, "groupadd", "-g", apiGID, "thinkpol")
 	}
 	// Secrets and public addresses no status may show.
+	// Every key of node.key and space.pub, each node's own: a scan that
+	// read none of one kind (a renamed field, a changed prefix) fails here
+	// instead of finding nothing.
 	var secrets []string
-	for _, n := range nodes {
-		keys := n.MustExec(t, "cat", stateDir+"/node.key", stateDir+"/space.pub")
-		for _, m := range regexp.MustCompile(`(?m)^(?:map|wireguard|signing|recovery)-(?:private|public)-key: "tp[a-z]+:([0-9a-f]+)"`).FindAllStringSubmatch(keys, -1) {
-			secrets = append(secrets, m[1])
+	for name, n := range nodes {
+		for _, file := range []keyfile.File{keyfile.NodeKey, keyfile.SpacePublic} {
+			text := n.MustExec(t, "cat", stateDir+"/"+file.Name)
+			for _, f := range file.Fields() {
+				if f == keyfile.NodeID || f == keyfile.SpaceID {
+					continue // ids are shown, by design
+				}
+				m := regexp.MustCompile(`(?m)^` + f.Name + `: "` + f.Prefix + `([0-9a-f]{64})"$`).FindStringSubmatch(text)
+				if m == nil {
+					t.Fatalf("%s: no %s in %s:\n%s", name, f.Name, file.Name, text)
+				}
+				secrets = append(secrets, m[1])
+			}
 		}
+		var addrs int
 		for _, net := range []string{lab.NetServers, lab.NetDevices} {
 			if a, ok := addrOn(n, net); ok {
 				secrets = append(secrets, a...)
+				addrs += len(a)
 			}
 		}
-	}
-	if len(secrets) < 9 {
-		t.Fatalf("found only %d keys and addresses to look for", len(secrets))
+		if addrs == 0 {
+			t.Fatalf("%s: no public address to look for", name)
+		}
 	}
 	clean := func(t *testing.T, what, out string) {
 		t.Helper()
