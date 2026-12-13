@@ -313,10 +313,10 @@ func jsonObject(b []byte) (map[string]json.RawMessage, error) {
 
 // jsonKindOf names the JSON kind a leaf takes.
 func jsonKindOf(t reflect.Type) string {
-	switch {
-	case t == rawMessageType:
+	switch t {
+	case rawMessageType:
 		return "an object"
-	case t == durationType, t == offDurationType:
+	case durationType, offDurationType:
 		return "a string"
 	}
 	return jsonKind(t.Kind().String())

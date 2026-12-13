@@ -45,14 +45,7 @@ func checkJSONKeys(data []byte, typ reflect.Type) error {
 	dec.UseNumber()
 	var stack []*jsonLevel
 	open := func(object bool, t reflect.Type) {
-		path := ""
-		if n := len(stack); n > 0 {
-			path = stack[n-1].path
-			if stack[n-1].object {
-				path = joinKey(path, stack[n-1].lastKey)
-			}
-		}
-		stack = append(stack, &jsonLevel{object: object, keys: map[string]bool{}, expectKey: object, typ: deref(t), path: path})
+		stack = append(stack, &jsonLevel{object: object, keys: map[string]bool{}, expectKey: object, typ: deref(t), path: childPath(stack)})
 	}
 	for first := true; ; first = false {
 		tok, err := dec.Token()
@@ -132,6 +125,20 @@ type jsonLevel struct {
 	expectKey bool
 	typ       reflect.Type
 	elem      reflect.Type
+}
+
+// childPath is the key path of a level opened inside stack's top: an
+// object's value is under its last key, an array's element under the
+// array's own path.
+func childPath(stack []*jsonLevel) string {
+	if len(stack) == 0 {
+		return ""
+	}
+	top := stack[len(stack)-1]
+	if top.object {
+		return joinKey(top.path, top.lastKey)
+	}
+	return top.path
 }
 
 // nullError refuses a null inside the open levels (the file's own null
