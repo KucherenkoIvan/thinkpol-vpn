@@ -304,9 +304,11 @@
 // frames the path layer already has queued as one stream of records, and
 // nothing waits at the writer (docs/design/transports.md "Writing what is
 // already queued"). The path layer's writer hands it each frame it takes
-// and says whether more still wait, and the record cap: full records, or
-// below about 26 Mbit/s a number of whole frames (the link's rate × 5 ms
-// over the largest frame, at least one). While frames wait, the link holds
+// and says whether more still wait. The link sets its own record cap:
+// full records, or below about 26 Mbit/s a number of whole frames (rate ×
+// 5 ms, CoDel's target, over the largest frame, at least one), the rate
+// being PathView.CurrentRate, the path layer's current half window; one
+// frame until there is a rate. While frames wait, the link holds
 // what is less than the cap and writes each record as it reaches it. A
 // full record is 16384 bytes of plaintext, 16406 on the wire, and a frame
 // that doesn't fit goes on in the next record; a record of whole frames

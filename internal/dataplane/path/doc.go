@@ -67,13 +67,12 @@
 // default until TP-304's record-size gate passes; docs/design/transports.md
 // "Writing what is already queued"), the writer hands the transport each
 // frame it takes, in the lanes' order, and says whether frames still wait
-// in the lanes, and the record cap: a full record, frames straddling, where
-// the link's rate × 5 ms (CoDel's target) reaches one; below, whole frames,
-// max(1, rate × 5 ms / the largest frame), none straddling. The rate is the
-// pace estimator's current half window, not its 10 s maximum, so the cap
-// follows a drop within about 5 s; the cap is one frame until it has a
-// rate. The transport writes records of the cap while frames wait and the
-// rest at once when they don't.
+// in the lanes; a call with no frames and none waiting ends the record
+// there. Record sizes are the transport's: path keeps none. It hands the
+// transport the pace estimator's current half window's rate
+// (transport.PathView.CurrentRate) for a record cap, and learns only
+// whether a write reached that cap. The transport writes records of its
+// cap while frames wait and the rest at once when they don't.
 // Whether frames still wait is read after CoDel took the frame, since admit
 // can empty the packet lane, and the writer never waits for a frame while
 // the transport holds part of a record: it has the transport write it
