@@ -35,7 +35,7 @@ type link struct {
 	// loss judges the outer connection's resends as Resends reads them
 	// (Health); readResends is transport.TCPResends, and now the
 	// transport's clock.
-	loss        transport.LossWindows
+	loss        LossWindows
 	readResends func(net.Conn) (transport.Resends, bool)
 	now         func() time.Time
 
@@ -65,7 +65,7 @@ func (t *Transport) newLink(tlsConn, tcp net.Conn, s transport.Shaping, bound un
 		tcp:         tcp,
 		meter:       t.sent,
 		bound:       bound,
-		loss:        transport.LossWindows{Threshold: t.lossThreshold, Window: t.lossWindow},
+		loss:        LossWindows{Threshold: t.lossThreshold, Window: t.lossWindow},
 		readResends: t.readResends,
 		now:         t.now,
 		r:           bufio.NewReaderSize(tlsConn, maxPlaintext),
@@ -161,7 +161,7 @@ func (l *link) Resends() (transport.Resends, bool) {
 }
 
 // Health implements transport.Link: degraded on loss, by the windows
-// Resends judged (transport.LossWindows' absolute rule).
+// Resends judged (LossWindows' absolute rule).
 func (l *link) Health() transport.Report { return l.loss.Report() }
 
 // Diag implements transport.Link: `resent_share`, the latest judged
@@ -170,7 +170,7 @@ func (l *link) Health() transport.Report { return l.loss.Report() }
 func (l *link) Diag() map[string]string {
 	d := map[string]string{"unsent_bound": strconv.FormatInt(l.unsent.Load(), 10)}
 	if share, ok := l.loss.Share(); ok {
-		d["resent_share"] = transport.FormatShare(share)
+		d["resent_share"] = FormatShare(share)
 	}
 	return d
 }

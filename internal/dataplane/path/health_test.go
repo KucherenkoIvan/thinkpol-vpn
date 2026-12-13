@@ -1,13 +1,15 @@
 package path_test
 
 import (
-	"math/rand/v2"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
 // A try starts on the transport's verdict: a link that keeps resending
@@ -17,8 +19,12 @@ func TestALossyLinkItsTransportCallsHealthyIsNotRedialed(t *testing.T) {
 	t.Parallel()
 	f := lossFabric(t, 0, 3, 4)
 	f.add("A", "B")
-	dials := f.dialLossyWith("A", "B", func(_ int, l *lossyLink) {
+	var first atomic.Pointer[lossyLink]
+	dials := f.dialLossyWith("A", "B", func(n int, l *lossyLink) {
 		l.verdict = &transport.Report{}
+		if n == 0 {
+			first.Store(l)
+		}
 	}, 0.05)
 	a, b := f.bind("A", peer("B", "B")), f.bind("B", peer("A", "A"))
 	toB := a.endpoint(t, "B")
@@ -30,7 +36,14 @@ func TestALossyLinkItsTransportCallsHealthyIsNotRedialed(t *testing.T) {
 		_, share := f.redialsOf("A", "B")
 		return share > 0.049
 	})
-	time.Sleep(time.Second)
+	// Four windows more read: the meter's run has been full for two
+	// windows at least, and the pull after the read that would have
+	// started a try is done.
+	l, window := first.Load(), path.LossWindowOf(f.opts)
+	from := l.readSent.Load()
+	eventually(t, "four more windows read", func() bool { return l.readSent.Load() >= from+4*window })
+	pulled := l.pulls.Load()
+	eventually(t, "two more pulls", func() bool { return l.pulls.Load() >= pulled+2 })
 	if c, _ := f.redialsOf("A", "B"); c != (path.RedialCounts{}) || dials.Load() != 1 {
 		t.Fatalf("redials %+v, %d dials; want none, 1", c, dials.Load())
 	}
@@ -61,19 +74,22 @@ func TestHealthIsPulledOnDialedLinksAlone(t *testing.T) {
 	var asked atomic.Int64
 	f.accepted = func(_ string, l transport.Link) transport.Link { return askedLink{Link: l, asked: &asked} }
 	f.add("A", "B")
-	f.dialLossy("A", "B", 0.05)
+	var dialed atomic.Pointer[lossyLink]
+	f.dialLossyWith("A", "B", func(_ int, l *lossyLink) { dialed.Store(l) }, 0.05)
 	a, b := f.bind("A", peer("B", "B")), f.bind("B", peer("A", "A"))
 	toB := a.endpoint(t, "B")
 	got := keepSending(t, a, b, toB, "hello")
 	ab, ba := startFlow(t, a, b, toB), startFlow(t, b, a, got.ep)
 	defer ab.stop()
 	defer ba.stop()
-	degraded := transport.Report{Health: transport.Degraded, Reason: transport.ReasonLoss}
+	degraded := transport.Report{Health: transport.Degraded, Reason: reality.ReasonLoss}
 	eventually(t, "the dialed link shows its transport's verdict and diagnostics", func() bool {
 		s, _ := f.neighbor("A", "B")
 		return len(s.Links) == 1 && s.Links[0].HealthPulled && s.Links[0].Health == degraded && s.Links[0].Diag["resent_share"] != ""
 	})
-	time.Sleep(200 * time.Millisecond)
+	l := dialed.Load()
+	pulled := l.pulls.Load()
+	eventually(t, "the dialed link pulled twice more", func() bool { return l.pulls.Load() >= pulled+2 })
 	s, _ := f.neighbor("B", "A")
 	if len(s.Links) != 1 || s.Links[0].HealthPulled || s.Links[0].Health != (transport.Report{}) || s.Links[0].Diag["end"] != "accepted" {
 		t.Fatalf("the accepted link's status %+v, want no health and its transport's diagnostics", s.Links)
@@ -108,65 +124,73 @@ func TestALinkItsTransportReportsDownIsClosed(t *testing.T) {
 	}
 }
 
-// reality's loss windows (transport.LossWindows) and the dial loop's
-// meter and run reach the same verdict on the same reads: on every read
-// that completes a window both judge it, at the same share, and the
-// transport reads degraded exactly when the meter's run would start a
-// try. Reads come in random sizes and shares, at the sample period or
-// after a pause past the window's age, and from a connection whose
-// counters went back.
-func TestTheTransportsLossWindowsAgreeWithTheMeter(t *testing.T) {
+// A transport that reports every link down has it redialed as after a
+// failed dial: each attempt waits twice as long as the one before, up to
+// RedialMax, never at once.
+func TestALinkItsTransportReportsDownIsRedialedAfterABackoff(t *testing.T) {
 	t.Parallel()
-	rng := rand.New(rand.NewPCG(1, 2))
-	var degradedSeen, healthySeen int
-	for run := range 200 {
-		var (
-			m            path.LossMeter
-			w            transport.LossWindows
-			r            = path.NewRedials(time.Minute, time.Hour, 3, 1<<30, false)
-			sent, resent uint64
-			now          = int64(time.Hour)
-			judged       int
-		)
-		percent := []uint64{0, 1, 3, 4, 5, 10}
-		for step := range 400 {
-			switch rng.IntN(40) {
-			case 0:
-				now += int64(61 * time.Second)
-			case 1:
-				sent, resent = 0, 0
-			}
-			now += int64(2 * time.Second)
-			inc := uint64(rng.IntN(300)) * 1000
-			sent, resent = sent+inc, resent+inc*percent[rng.IntN(len(percent))]/100
-			before := w.Report()
-			share, done := m.AddReading(sent, resent, now, transport.DefaultLossWindow, transport.DefaultLossWindowAge)
-			w.Add(transport.Resends{Sent: sent, Resent: resent}, time.Unix(0, now))
-			got, ok := w.Share()
-			if !done {
-				if w.Report() != before {
-					t.Fatalf("run %d step %d: the transport's verdict changed from %v to %v on a read the meter judged no window on", run, step, before, w.Report())
-				}
-				continue
-			}
-			judged++
-			if !ok || got != share {
-				t.Fatalf("run %d step %d: the transport's window share %v (%v), the meter's %v", run, step, got, ok, share)
-			}
-			try := r.ShouldTry(share, now)
-			if degraded := w.Report().Health == transport.Degraded; degraded != try {
-				t.Fatalf("run %d step %d, share %v: the transport degraded %v, the meter's run tries %v", run, step, share, degraded, try)
-			} else if degraded {
-				degradedSeen++
-			} else {
-				healthySeen++
+	f := lossFabric(t, 0, 3, 4)
+	f.opts.RedialMin, f.opts.RedialMax = 50*time.Millisecond, 2*time.Second
+	f.add("A", "B")
+	var (
+		mu    sync.Mutex
+		dials []time.Time
+	)
+	f.dialLossyWith("A", "B", func(_ int, l *lossyLink) {
+		l.verdict = &transport.Report{Health: transport.Down, Reason: "stalled"}
+		mu.Lock()
+		dials = append(dials, time.Now())
+		mu.Unlock()
+	}, 0)
+	f.bind("A", peer("B", "B"))
+	f.bind("B", peer("A", "A"))
+	eventually(t, "five dials", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(dials) >= 5
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	// RedialMin doubled three times before the fifth: 400 ms at least
+	// (a reset backoff waits 50 ms, plus the time to come up and a pull).
+	if gap := dials[4].Sub(dials[3]); gap < 400*time.Millisecond*3/4 {
+		t.Fatalf("the fifth dial %v after the fourth, want about 400 ms: no backoff (dials at %v)", gap, dials)
+	}
+}
+
+// A link the traffic left shows no health: once traffic moved off a
+// fallback to its preferred endpoint, the fallback, still open, has its
+// last verdict cleared, and the link that took over shows its own.
+func TestALinkTheTrafficLeftShowsNoHealth(t *testing.T) {
+	t.Parallel()
+	f := preferFabric(newFabric(t, memory.Stream))
+	f.opts = lossRule(3, 4).Apply(f.opts)
+	f.add("A", "B")
+	f.dialEndpoints("A", "B", "first", "second")
+	a, b := f.bind("A", peer("B", "B")), f.bind("B", peer("A", "A"))
+	toB := a.endpoint(t, "B")
+	got := keepSending(t, a, b, toB, "hello")
+	keepSending(t, b, a, got.ep, "back")
+	f.fallBack("A", "B")
+	pulled := func(endpoint int) (open, health bool) {
+		s, _ := f.neighbor("A", "B")
+		for _, l := range s.Links {
+			if l.Endpoint == endpoint {
+				return true, l.HealthPulled
 			}
 		}
-		if judged < 10 {
-			t.Fatalf("run %d judged %d windows: the reads don't exercise the rule", run, judged)
-		}
+		return false, false
 	}
-	if degradedSeen < 100 || healthySeen < 100 {
-		t.Fatalf("%d degraded verdicts and %d healthy: the reads don't exercise both", degradedSeen, healthySeen)
-	}
+	eventually(t, "the fallback's health pulled", func() bool { _, h := pulled(1); return h })
+	ab, ba := startFlow(t, a, b, toB), startFlow(t, b, a, got.ep)
+	defer ab.stop()
+	defer ba.stop()
+	f.silence("A", "B/0", false)
+	eventually(t, "the traffic on the preferred endpoint, the fallback open with its health cleared", func() bool {
+		active, _ := f.links("A", "B")
+		open, fallback := pulled(1)
+		return active == 0 && open && !fallback
+	})
+	eventually(t, "the moved link's health pulled", func() bool { _, h := pulled(0); return h })
+
 }

@@ -837,10 +837,11 @@ type LinkStatus struct {
 	QueueFull          uint64
 	WGControlQueueFull uint64
 	QueueExpired       uint64
-	// Health is its transport's verdict on it as last pulled
-	// (transport.Link.Health); HealthPulled is false before the first
-	// pull, and on a link the node never asks: one it accepted, or a
-	// dialed one it doesn't hold yet.
+	// Health is its transport's verdict on it as last pulled while it
+	// carried the traffic (transport.Link.Health); HealthPulled is false
+	// before the first pull, on a link the node never asks (one it
+	// accepted, or a dialed one it doesn't hold yet), and once the
+	// traffic moved off it.
 	Health       transport.Report
 	HealthPulled bool
 	// Diag is what its transport shows of it (transport.Link.Diag), read

@@ -20,9 +20,17 @@ import (
 
 // The loss rule's operator settings' defaults (LossRedial).
 const (
-	DefaultLossThreshold      = transport.DefaultLossThreshold
+	DefaultLossThreshold      = 0.04
 	DefaultLossRedialMinWait  = 2 * time.Minute
 	DefaultLossRedialsPerHour = 4
+)
+
+// The loss rule's internal numbers (lossTuning): reality judges its own
+// windows by the same (reality.LossWindows), until TP-323 drops the meter.
+const (
+	defaultLossWindow    = 512 << 10
+	defaultLossWindowAge = time.Minute
+	defaultLossRun       = 2
 )
 
 // lossTrial caps how long a candidate carries the traffic before it is
@@ -93,7 +101,7 @@ type lossTuning struct {
 
 func (t lossTuning) withDefaults() lossTuning {
 	d := lossTuning{
-		off: t.off, threshold: DefaultLossThreshold, window: transport.DefaultLossWindow, windowAge: transport.DefaultLossWindowAge, windows: transport.DefaultLossRun,
+		off: t.off, threshold: DefaultLossThreshold, window: defaultLossWindow, windowAge: defaultLossWindowAge, windows: defaultLossRun,
 		sample: 2 * time.Second, trial: lossTrial, gap: DefaultLossRedialMinWait, uniform: 3,
 		uniformWait: time.Hour, perHour: DefaultLossRedialsPerHour, shadow: shadowAfter,
 	}
@@ -142,7 +150,10 @@ func (t lossTuning) withOperator(o LossRedial) lossTuning {
 }
 
 // lossMeter cuts one link's resend counters into windows of at least
-// lossTuning.window bytes sent and gives each one's resent share.
+// lossTuning.window bytes sent and gives each one's resent share. Each
+// link has one (link.meter) for its life, fed by every read of its
+// counters (lossWatch.sample), so its windows are the ones its transport
+// cuts from the same reads (reality.LossWindows).
 type lossMeter struct {
 	base   transport.Resends
 	baseAt int64 // node time of base; 0 before the first reading
@@ -299,47 +310,31 @@ func (l *link) resends() (transport.Resends, bool) {
 }
 
 // lossWatch samples a link's counters every lossTuning.sample while it
-// sends data; a nil one (a transport without counters) never fires.
+// sends data. A link whose transport gives no counters is never read,
+// but the watch ticks all the same: hold pulls the held link's health on
+// its ticks.
 type lossWatch struct {
-	tick  *time.Ticker
-	meter lossMeter
-	out   uint64 // the link's dataOut at the last sample
+	tick *time.Ticker
+	out  uint64 // the link's dataOut at the last sample
 }
 
-func (n *Node) watchLoss(l *link) *lossWatch {
-	if _, ok := l.resends(); !ok {
-		return nil
-	}
+// watchLoss starts a watch. It reads nothing: every read of a link's
+// counters goes into its transport's windows too, so only a sample, which
+// feeds the link's meter as well, may read them.
+func (n *Node) watchLoss() *lossWatch {
 	return &lossWatch{tick: time.NewTicker(n.opts.loss.sample)}
 }
 
-// watchHeld is the watch of the link hold holds: watchLoss's, or for a
-// transport without counters one that only ticks, since hold pulls the
-// held link's health on every tick.
-func (n *Node) watchHeld(l *link) *lossWatch {
-	if w := n.watchLoss(l); w != nil {
-		return w
-	}
-	return &lossWatch{tick: time.NewTicker(n.opts.loss.sample)}
-}
+func (w *lossWatch) c() <-chan time.Time { return w.tick.C }
 
-func (w *lossWatch) c() <-chan time.Time {
-	if w == nil {
-		return nil
-	}
-	return w.tick.C
-}
-
-func (w *lossWatch) stop() {
-	if w != nil {
-		w.tick.Stop()
-	}
-}
+func (w *lossWatch) stop() { w.tick.Stop() }
 
 // sample reads l's counters if it sent data since the last sample
 // (probes don't count), and returns the share of a window that
 // completed. A link that sends no data is never read. The read is also
-// the one l's transport judges its own windows by (transport.LossWindows).
+// the one l's transport judges its own windows by (reality.LossWindows).
+// Only the dial loop that dialed l samples it, so l's meter has one
+// writer.
 func (w *lossWatch) sample(n *Node, l *link) (float64, bool) {
 	out := l.dataOut.Load()
 	if out == w.out {
@@ -350,7 +345,7 @@ func (w *lossWatch) sample(n *Node, l *link) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
-	return w.meter.add(s, n.now(), n.opts.loss)
+	return l.meter.add(s, n.now(), n.opts.loss)
 }
 
 // judge judges a candidate carrying the traffic of a lossy link in a
@@ -374,7 +369,7 @@ type judge struct {
 }
 
 func (n *Node) newJudge(c *link, base float64) *judge {
-	return &judge{n: n, c: c, base: base, watch: n.watchLoss(c), end: time.NewTimer(n.opts.loss.trial)}
+	return &judge{n: n, c: c, base: base, watch: n.watchLoss(), end: time.NewTimer(n.opts.loss.trial)}
 }
 
 func (j *judge) stop() {

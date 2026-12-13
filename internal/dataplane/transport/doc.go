@@ -25,12 +25,13 @@
 // layer above notices and redials.
 //
 // A link judges itself too: Health is its transport's verdict ([Health]:
-// healthy, degraded or down, with a short reason such as [ReasonLoss]),
-// which the path layer acts on alone, never on the numbers behind it, and
-// pulls only on the links it dialed (docs/design/link-health.md). A
-// stream transport whose links read their resends judges loss by
-// [LossWindows]. Diag is what the transport shows of a link in the
-// status, keyed by name; the path layer never reads it. Both are cheap
+// healthy, degraded or down, with a short reason such as "loss"), which
+// the path layer pulls only on the links it dialed and acts on, never on
+// the numbers behind it (docs/design/link-health.md); until TP-323, a
+// redial for loss also needs the path layer's own meter of the link's
+// resends to agree. How a transport judges is its own (reality's loss
+// windows: reality.LossWindows). Diag is what the transport shows of a
+// link in the status, keyed by name; the path layer never reads it. Both are cheap
 // and never block. The built-in transports report no down yet: the path
 // layer closes a link reported down, so a down may rest only on evidence
 // no one on the path can forge (RESIDUAL-RISKS.md, RR75).

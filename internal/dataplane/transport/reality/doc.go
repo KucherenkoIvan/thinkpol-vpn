@@ -288,7 +288,7 @@
 //
 // A link judges its own loss from those reads (Health,
 // docs/design/link-health.md): each read the path layer takes while the
-// link sends data goes into its loss windows (transport.LossWindows:
+// link sends data goes into its loss windows (LossWindows:
 // 512 KiB each, a window older than a minute starting over), and two in a
 // row resending Options.LossThreshold or more (the node's
 // redial_loss_threshold, default 4 %) make it degraded for loss, until a

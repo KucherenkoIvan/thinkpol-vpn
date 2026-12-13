@@ -18,6 +18,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
 const sec = int64(time.Second)
@@ -288,7 +289,7 @@ func TestTheWaitsNeverPassTheHoursPause(t *testing.T) {
 // the share the test gives its connection (by dial order, the last share
 // for every later one), and judges its reads of them in windows of
 // window bytes (0: lossRule's), as reality's links do
-// (transport.LossWindows). tweak, if set, then sets up the nth link it
+// (reality.LossWindows). tweak, if set, then sets up the nth link it
 // opens (from 0).
 type lossyDialer struct {
 	tr     *memory.Network
@@ -308,7 +309,7 @@ func (d lossyDialer) Dial(ctx context.Context, endpoint string, cfg transport.Di
 	if window == 0 {
 		window = lossRule(0, 0).Window
 	}
-	ll := &lossyLink{Link: l, share: d.shares[min(n, len(d.shares)-1)], loss: transport.LossWindows{Window: window}}
+	ll := &lossyLink{Link: l, share: d.shares[min(n, len(d.shares)-1)], loss: reality.LossWindows{Window: window}}
 	if d.tweak != nil {
 		d.tweak(n, ll)
 	}
@@ -316,9 +317,9 @@ func (d lossyDialer) Dial(ctx context.Context, endpoint string, cfg transport.Di
 }
 
 // decisionRead is the read of a candidate's counters that its judge
-// decides on: one when the judge starts watching it, its first window's
-// start, the first window (skipped), then two more.
-const decisionRead = 5
+// decides on: its first window's start, the first window (skipped), then
+// two more. Nothing reads a candidate before its judge's first sample.
+const decisionRead = 4
 
 type lossyLink struct {
 	transport.Link
@@ -339,10 +340,13 @@ type lossyLink struct {
 	stalled   atomic.Bool
 	tag       string
 	tagged    atomic.Int64
-	loss      transport.LossWindows
+	loss      reality.LossWindows
 	// verdict, if set, is what its transport reports of it, whatever
-	// its loss windows say.
-	verdict *transport.Report
+	// its loss windows say. pulls counts the asks for it, and readSent is
+	// the bytes sent as of the latest read of the counters.
+	verdict  *transport.Report
+	pulls    atomic.Int64
+	readSent atomic.Uint64
 }
 
 func (l *lossyLink) WritePacket(p []byte) error {
@@ -371,10 +375,12 @@ func (l *lossyLink) Resends() (transport.Resends, bool) {
 	}
 	r := transport.Resends{Sent: s, Resent: uint64(float64(s) * l.share)}
 	l.loss.Add(r, time.Now())
+	l.readSent.Store(s)
 	return r, true
 }
 
 func (l *lossyLink) Health() transport.Report {
+	l.pulls.Add(1)
 	if l.verdict != nil {
 		return *l.verdict
 	}
@@ -383,7 +389,7 @@ func (l *lossyLink) Health() transport.Report {
 
 func (l *lossyLink) Diag() map[string]string {
 	if share, ok := l.loss.Share(); ok {
-		return map[string]string{"resent_share": transport.FormatShare(share)}
+		return map[string]string{"resent_share": reality.FormatShare(share)}
 	}
 	return nil
 }

@@ -258,9 +258,13 @@ type link struct {
 	pmu    sync.Mutex
 	probes map[uint64]int64 // token → when sent
 
-	// health is the transport's verdict as last pulled (pullHealth); nil
-	// before the first pull, and on links never asked.
+	// health is the transport's verdict as last pulled (pullHealth) while
+	// the link carried a dial loop's traffic; nil before the first pull,
+	// once the traffic moved off it (handOver), and on links never asked.
 	health atomic.Pointer[transport.Report]
+	// meter is the link's loss meter (lossWatch.sample); only the dial
+	// loop that dialed the link touches it.
+	meter lossMeter
 
 	packetsIn, packetsOut, bytesIn, bytesOut, queueFull atomic.Uint64
 	wgControlQueueFull, queueExpired                    atomic.Uint64
@@ -863,9 +867,9 @@ func (d *dialLoop) stop() { d.cancel() }
 
 // startDial dials id's endpoints in priority order until one gives a link,
 // keeps that link until it dies (hold), and starts over from the first
-// endpoint, or from the one hold names. A link that was never proven
-// counts as a failed dial: the next attempt tries the next endpoint, after
-// a backoff.
+// endpoint, or from the one hold names. A link that was never proven, or
+// that its transport reported down, counts as a failed dial: the next
+// attempt tries the next endpoint, after a backoff.
 func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
 	ctx, cancel := context.WithCancel(n.ctx)
 	d := &dialLoop{endpoints: eps, cancel: cancel, started: n.now(), redials: &redials{t: n.opts.loss}}
@@ -884,6 +888,10 @@ func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
 				case holdDied:
 					heard = true
 					backoff, next, failures = n.opts.RedialMin, resume, 0
+				case holdDown:
+					// As a failed dial: a transport that reports every link
+					// down must not have it redialed at once, forever.
+					next, err = resume, errors.New("its transport reported the link down")
 				case holdNeverUp:
 					err = fmt.Errorf("no answer within %v", n.opts.DialTimeout)
 				}

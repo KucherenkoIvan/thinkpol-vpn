@@ -344,10 +344,11 @@
 // other free text are not part of it, and enumerated values (an enum, a
 // health problem, a route's type, an Apply's step) may grow without a
 // bump. Counters' names (`data_plane.counters`) may come and go: a reader
-// takes a missing one as 0. Version 3 moved a link's `resent_share` and
-// `unsent_bound` into its `diag` (strings, its transport's); version 2
-// spelled the enum values as above; version 1 had protojson's full
-// names, in diag's status.
+// takes a missing one as 0. A link's `diag` keys are its transport's:
+// renaming a built-in transport's key bumps it, adding one doesn't.
+// Version 3 moved a link's `resent_share` and `unsent_bound` into its
+// `diag` (strings, its transport's); version 2 spelled the enum values as
+// above; version 1 had protojson's full names, in diag's status.
 //
 // # What it reports
 //

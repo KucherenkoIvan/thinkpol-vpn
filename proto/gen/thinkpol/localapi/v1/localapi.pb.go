@@ -251,8 +251,8 @@ func (HealthLevel) EnumDescriptor() ([]byte, []int) {
 type LinkHealth int32
 
 const (
-	// Not asked: a link the neighbor dialed, or one this node dialed but
-	// doesn't hold yet.
+	// Not asked: a link the neighbor dialed, one this node dialed but
+	// doesn't hold yet, or one the traffic moved off.
 	LinkHealth_LINK_HEALTH_UNSPECIFIED LinkHealth = 0
 	LinkHealth_LINK_HEALTH_HEALTHY     LinkHealth = 1
 	// It works, worse than a fresh one may (health_reason says why).
@@ -4363,11 +4363,13 @@ type Link struct {
 	QueueExpired       uint64 `protobuf:"varint,14,opt,name=queue_expired,json=queueExpired,proto3" json:"queue_expired,omitempty"`
 	// Its transport's verdict on it as the node last asked
 	// (docs/design/link-health.md): only a dialed link the node holds is
-	// asked; unspecified on any other.
+	// asked, and its verdict is cleared once the traffic moves off it;
+	// unspecified on any other.
 	Health LinkHealth `protobuf:"varint,18,opt,name=health,proto3,enum=thinkpol.localapi.v1.LinkHealth" json:"health,omitempty"`
 	// Why it isn't healthy, as its transport says: "loss".
 	HealthReason string `protobuf:"bytes,19,opt,name=health_reason,json=healthReason,proto3" json:"health_reason,omitempty"`
-	// What its transport shows of it, read for this status. reality's:
+	// What its transport shows of it, read for this status; each
+	// transport's keys are its own (reality's: its package doc). reality's:
 	// resent_share, the share of the bytes its outer connection sent that
 	// were resent over the latest window judged (a fraction, left out
 	// before one and where the OS gives no counters); unsent_bound, the

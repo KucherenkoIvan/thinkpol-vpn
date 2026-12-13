@@ -1,4 +1,4 @@
-package transport_test
+package reality
 
 import (
 	"testing"
@@ -10,7 +10,7 @@ import (
 // lossFeed feeds a LossWindows readings of a connection that sent and
 // resent what windows of its add.
 type lossFeed struct {
-	w   *transport.LossWindows
+	w   *LossWindows
 	s   transport.Resends
 	now time.Time
 }
@@ -28,8 +28,8 @@ func (f *lossFeed) add(sent uint64, share float64, d time.Duration) transport.Re
 // degraded for loss; a window under it makes it healthy again. A reading
 // short of a window judges nothing.
 func TestLossWindowsDegradeOnTwoLossyWindowsInARow(t *testing.T) {
-	degraded := transport.Report{Health: transport.Degraded, Reason: transport.ReasonLoss}
-	f := &lossFeed{w: &transport.LossWindows{Window: 1000}, now: time.Unix(1_000_000, 0)}
+	degraded := transport.Report{Health: transport.Degraded, Reason: ReasonLoss}
+	f := &lossFeed{w: &LossWindows{Window: 1000}, now: time.Unix(1_000_000, 0)}
 	f.add(0, 0, 0) // the first reading starts the first window
 	for i, c := range []struct {
 		sent  uint64
@@ -64,7 +64,7 @@ func TestLossWindowsDegradeOnTwoLossyWindowsInARow(t *testing.T) {
 // goes on from where it was, and the verdict stands until a window is
 // judged.
 func TestLossWindowsStartOverOnAStaleWindowOrCountersThatWentBack(t *testing.T) {
-	f := &lossFeed{w: &transport.LossWindows{Window: 1000, Age: time.Minute}, now: time.Unix(1_000_000, 0)}
+	f := &lossFeed{w: &LossWindows{Window: 1000, Age: time.Minute}, now: time.Unix(1_000_000, 0)}
 	f.add(0, 0, 0)
 	f.add(1000, 0.1, time.Second)
 	if got := f.add(1000, 0.1, time.Minute+time.Second); got.Health != transport.Healthy {
@@ -87,8 +87,8 @@ func TestLossWindowsStartOverOnAStaleWindowOrCountersThatWentBack(t *testing.T) 
 
 // Zero fields take the defaults: windows of 512 KiB, two lossy ones in a
 // row at 4 % or more.
-func TestLossWindowsDefaults(t *testing.T) {
-	f := &lossFeed{w: &transport.LossWindows{}, now: time.Unix(1_000_000, 0)}
+func TestLossWindowsZeroFieldsTakeTheDefaults(t *testing.T) {
+	f := &lossFeed{w: &LossWindows{}, now: time.Unix(1_000_000, 0)}
 	f.add(0, 0, 0)
 	if _, ok := f.w.Share(); ok {
 		t.Fatal("a share before any window")

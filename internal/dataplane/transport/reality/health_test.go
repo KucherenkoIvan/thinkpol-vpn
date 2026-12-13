@@ -53,7 +53,7 @@ func TestALinkReportsLossPastItsThreshold(t *testing.T) {
 	}
 	accepted, _ := accept(t, l)
 
-	degraded := transport.Report{Health: transport.Degraded, Reason: transport.ReasonLoss}
+	degraded := transport.Report{Health: transport.Degraded, Reason: ReasonLoss}
 	rr := client.(transport.ResendReader)
 	rr.Resends() // the first window's start
 	var prev transport.Report
