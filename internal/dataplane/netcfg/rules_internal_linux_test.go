@@ -284,7 +284,7 @@ func TestRemoveOwnRules(t *testing.T) {
 
 // A rule added or deleted matters when it carries our protocol, or can't
 // be read; another protocol's never does.
-func TestRelevantRuleEvents(t *testing.T) {
+func TestRuleEventKinds(t *testing.T) {
 	const proto = 86
 	c := &linuxConfigurator{proto: proto}
 	r := Rule{Family: IPv4, Priority: 5299, Dst: pfx("192.0.2.0/24")}
@@ -334,7 +334,7 @@ func TestLinkAndRouteEventKinds(t *testing.T) {
 		"an unowned default route":        {route(unix.RTM_NEWROUTE, unix.RT_TABLE_MAIN, unix.RTPROT_DHCP, unix.RTN_UNICAST, 0), eventRoute},
 		"a static route in main":          {route(unix.RTM_NEWROUTE, unix.RT_TABLE_MAIN, unix.RTPROT_BOOT, unix.RTN_UNICAST, 24), eventNone},
 		"a kernel route in another table": {route(unix.RTM_NEWROUTE, unix.RT_TABLE_LOCAL, unix.RTPROT_KERNEL, unix.RTN_UNICAST, 32), eventNone},
-		"our route deleted":               {route(unix.RTM_DELROUTE, 200, proto, unix.RTN_UNREACHABLE, 0), eventRoute},
+		"our route deleted":               {route(unix.RTM_DELROUTE, 200, proto, unix.RTN_UNREACHABLE, 0), eventOwnRoute},
 		"our route added":                 {route(unix.RTM_NEWROUTE, 200, proto, unix.RTN_UNICAST, 0), eventNone},
 		"a short route message":           {syscall.NetlinkMessage{Header: syscall.NlMsghdr{Type: unix.RTM_NEWROUTE}, Data: []byte{1}}, eventNone},
 	} {

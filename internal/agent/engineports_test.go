@@ -143,7 +143,7 @@ func TestRouteTableCountsReachTheEngine(t *testing.T) {
 	st := routetable.Status{
 		Enforced: true, Routes: 9, RulesAhead: 1, OverlayAhead: 2, CorruptRecords: 3, UnownedRoutes: 4, Reapplies: 55,
 		ReappliesBy: routetable.Triggers{Change: 10, Backstop: 11, Retry: 12, Resume: 13, Guard: 9},
-		Events:      netcfg.WatchEvents{Links: 20, Addresses: 21, Routes: 22, Rules: 23, Lost: 24},
+		Events:      netcfg.WatchEvents{Links: 20, Addresses: 21, Routes: 22, OwnRoutes: 25, Rules: 23, Lost: 24},
 	}
 	got := (&routeTable{rt: statusTable{st: st}}).Status()
 	if !got.Enforced || got.Routes != 9 || got.RulesAhead != 1 || got.OverlayAhead != 2 || got.CorruptRecords != 3 || got.UnownedRoutes != 4 || got.Reapplies != 55 {
@@ -152,7 +152,7 @@ func TestRouteTableCountsReachTheEngine(t *testing.T) {
 	if want := (dataplane.RouteTableTriggers{Change: 10, Backstop: 11, Retry: 12, Resume: 13, Guard: 9}); got.ReappliesBy != want {
 		t.Errorf("re-applies by trigger %+v, want %+v", got.ReappliesBy, want)
 	}
-	if want := (dataplane.RouteTableEvents{Links: 20, Addresses: 21, Routes: 22, Rules: 23, Lost: 24}); got.Events != want {
+	if want := (dataplane.RouteTableEvents{Links: 20, Addresses: 21, Routes: 22, OwnRoutes: 25, Rules: 23, Lost: 24}); got.Events != want {
 		t.Errorf("events %+v, want %+v", got.Events, want)
 	}
 }

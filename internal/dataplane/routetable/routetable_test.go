@@ -680,10 +680,18 @@ func TestStatusSaysWhatTriggeredEachReapply(t *testing.T) {
 	if want := (routetable.Triggers{Change: 2, Retry: 1, Resume: 1, Guard: 1}); st.ReappliesBy != want {
 		t.Errorf("re-applies by trigger %+v, want %+v", st.ReappliesBy, want)
 	}
-	if b := st.ReappliesBy; b.Change+b.Backstop+b.Retry+b.Resume+b.Guard != st.Reapplies {
+	if b := st.ReappliesBy; b.Change+b.Backstop+b.Retry+b.Resume+b.Guard != st.Reapplies || st.Reapplies == 0 {
 		t.Errorf("the triggers %+v don't add up to the %d re-applies", b, st.Reapplies)
 	}
 	if st.Events != c.events {
 		t.Errorf("events %+v, want the configurator's %+v", st.Events, c.events)
+	}
+
+	// A closed enforcer reports nothing of the configurator it let go.
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.Status(); st != (routetable.Status{}) {
+		t.Errorf("status after Close: %+v", st)
 	}
 }

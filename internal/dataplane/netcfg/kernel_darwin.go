@@ -421,8 +421,14 @@ func (k *osKernel) watch(ctx context.Context, events *watchTally) (<-chan struct
 		defer close(out)
 		defer func() { _ = unix.Close(fd) }()
 		buf := make([]byte, 16<<10)
-		for ctx.Err() == nil {
+		for {
 			n, err := unix.Read(fd, buf)
+			// A watcher whose ctx ended (paused for an Enforce) still
+			// reads for up to a second: it must not count that Apply's
+			// own messages, or the next watcher's too.
+			if ctx.Err() != nil {
+				return
+			}
 			switch {
 			case errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR):
 				continue
@@ -433,27 +439,39 @@ func (k *osKernel) watch(ctx context.Context, events *watchTally) (<-chan struct
 			case err != nil:
 				return
 			}
-			msgs, err := route.ParseRIB(route.RIBTypeRoute, buf[:n])
-			if err != nil {
-				events.add(eventLost)
+			if tally(buf[:n], events) {
 				signal()
-				continue
-			}
-			for _, m := range msgs {
-				if e := eventOf(m); e != eventNone {
-					events.add(e)
-					signal()
-				}
 			}
 		}
 	}()
 	return out, nil
 }
 
+// tally counts the routing messages of one read (b) into events, and
+// says whether any calls for an Apply; one that can't be parsed counts as
+// lost and does.
+func tally(b []byte, events *watchTally) bool {
+	msgs, err := route.ParseRIB(route.RIBTypeRoute, b)
+	if err != nil {
+		events.add(eventLost)
+		return true
+	}
+	apply := false
+	for _, m := range msgs {
+		if e := eventOf(m); e != eventNone {
+			events.add(e)
+			apply = true
+		}
+	}
+	return apply
+}
+
 // eventOf says what kind of routing message m is if it may call for an
 // Apply, eventNone if not: an interface that changed or whose addresses
 // changed (its subnets), an unscoped route that came, went or changed,
 // but for thinkpol's own adds, or a scoped route of thinkpol's that went.
+// A route of thinkpol's (routeFlag) is eventOwnRoute, mostly the echo of
+// its own writes; other software's is eventRoute.
 // The kernel's clones (neighbours, host caches) come and go all the time
 // and never matter.
 func eventOf(m route.Message) watchEvent {
@@ -471,16 +489,20 @@ func eventOf(m route.Message) watchEvent {
 		if m.Flags&unix.RTF_WASCLONED != 0 {
 			return eventNone
 		}
+		ours := m.Flags&routeFlag != 0
 		if m.Flags&unix.RTF_IFSCOPE != 0 {
 			// Only a thinkpol route's going matters: another's scoped
 			// routes never compete with the tunnel's.
-			if m.Type == unix.RTM_DELETE && m.Flags&routeFlag != 0 {
-				return eventRoute
+			if m.Type == unix.RTM_DELETE && ours {
+				return eventOwnRoute
 			}
 			return eventNone
 		}
-		if m.Type != unix.RTM_ADD || m.Flags&routeFlag == 0 {
+		switch {
+		case !ours:
 			return eventRoute
+		case m.Type != unix.RTM_ADD:
+			return eventOwnRoute
 		}
 	}
 	return eventNone

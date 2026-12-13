@@ -87,11 +87,13 @@ func TestRoutingEventKinds(t *testing.T) {
 		{&route.InterfaceMessage{Type: unix.RTM_IFINFO}, eventLink},
 		{&route.InterfaceAddrMessage{Type: unix.RTM_NEWADDR}, eventAddress},
 		{&route.InterfaceAddrMessage{Type: unix.RTM_DELADDR}, eventAddress},
-		{rm(unix.RTM_ADD, unix.RTF_UP|unix.RTF_GATEWAY), eventRoute},                            // a default or a classless route
-		{rm(unix.RTM_CHANGE, unix.RTF_UP|unix.RTF_GATEWAY|routeFlag), eventRoute},               // ours, changed in place
-		{rm(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_STATIC|routeFlag), eventRoute},                // ours, deleted
-		{rm(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_HOST|unix.RTF_IFSCOPE|routeFlag), eventRoute}, // ours, scoped, deleted
-		{rm(unix.RTM_ADD, unix.RTF_UP|unix.RTF_STATIC|routeFlag), eventNone},                    // ours (or another owner's), added
+		{rm(unix.RTM_ADD, unix.RTF_UP|unix.RTF_GATEWAY), eventRoute},                               // a default or a classless route
+		{rm(unix.RTM_CHANGE, unix.RTF_UP|unix.RTF_GATEWAY), eventRoute},                            // another's, changed
+		{rm(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_STATIC), eventRoute},                             // another's, deleted
+		{rm(unix.RTM_CHANGE, unix.RTF_UP|unix.RTF_GATEWAY|routeFlag), eventOwnRoute},               // ours, changed in place
+		{rm(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_STATIC|routeFlag), eventOwnRoute},                // ours, deleted
+		{rm(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_HOST|unix.RTF_IFSCOPE|routeFlag), eventOwnRoute}, // ours, scoped, deleted
+		{rm(unix.RTM_ADD, unix.RTF_UP|unix.RTF_STATIC|routeFlag), eventNone},                       // ours (or another owner's), added
 		{rm(unix.RTM_ADD, unix.RTF_UP|unix.RTF_HOST|unix.RTF_WASCLONED), eventNone},
 		{rm(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_GATEWAY|unix.RTF_IFSCOPE), eventNone},
 		{rm(unix.RTM_GET, unix.RTF_UP), eventNone},
@@ -117,5 +119,46 @@ func TestTheIoctlArgumentsHaveTheKernelsSizes(t *testing.T) {
 		if got := tc.req >> 16 & 0x1fff; got != tc.size {
 			t.Errorf("%s takes %d bytes, its argument has %d", name, got, tc.size)
 		}
+	}
+}
+
+// One read's messages are counted by kind, each one, and call for an
+// Apply when any counts; a read that can't be parsed counts as lost.
+func TestTallyCountsEachMessageOfARead(t *testing.T) {
+	msg := func(typ, flags int) []byte {
+		b, err := routeMessage(typ, kroute{dst: pfx("198.51.100.0/24"), gw: ip("192.0.2.1"), flags: flags}, 1).Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	var read []byte
+	for _, b := range [][]byte{
+		msg(unix.RTM_ADD, unix.RTF_UP|unix.RTF_GATEWAY),                    // another's
+		msg(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_GATEWAY),                 // another's
+		msg(unix.RTM_CHANGE, unix.RTF_UP|unix.RTF_GATEWAY|routeFlag),       // ours
+		msg(unix.RTM_ADD, unix.RTF_UP|unix.RTF_GATEWAY|routeFlag),          // ours, added: no event
+		msg(unix.RTM_ADD, unix.RTF_UP|unix.RTF_GATEWAY|unix.RTF_WASCLONED), // a clone: no event
+	} {
+		read = append(read, b...)
+	}
+	var events watchTally
+	if !tally(read, &events) {
+		t.Error("a read with routes of others' and ours calls for no Apply")
+	}
+	if got, want := events.events(), (WatchEvents{Routes: 2, OwnRoutes: 1}); got != want {
+		t.Errorf("counted %+v, want %+v", got, want)
+	}
+
+	quiet := append(msg(unix.RTM_ADD, unix.RTF_UP|unix.RTF_GATEWAY|routeFlag), msg(unix.RTM_GET, unix.RTF_UP)...)
+	if tally(quiet, &events) {
+		t.Error("a read of our own add and a lookup calls for an Apply")
+	}
+	cut := msg(unix.RTM_ADD, unix.RTF_UP|unix.RTF_GATEWAY)
+	if !tally(cut[:len(cut)-1], &events) { // shorter than its header says
+		t.Error("an unparsable read calls for no Apply")
+	}
+	if got, want := events.events(), (WatchEvents{Routes: 2, OwnRoutes: 1, Lost: 1}); got != want {
+		t.Errorf("after a quiet read and an unparsable one: %+v, want %+v", got, want)
 	}
 }

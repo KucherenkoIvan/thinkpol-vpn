@@ -3943,8 +3943,12 @@ type DataPlane struct {
 	// The router's and the path layer's counters by name ("router.no_route",
 	// "path.no_path", ...), and the route table's ("route_table.routes",
 	// "route_table.reapplies", "route_table.rules_ahead") while it enforces
-	// the rules, and how often the overlay interface was re-applied after its
-	// link came up ("interface.reapplies").
+	// the rules, among them its re-applies by trigger
+	// ("route_table.reapplies.change", ".backstop", ".retry", ".resume",
+	// ".guard") and the routing events its watcher counted by kind
+	// ("route_table.events.links", ".addresses", ".routes", ".own_routes",
+	// ".rules", ".lost"), and how often the overlay interface was re-applied
+	// after its link came up ("interface.reapplies").
 	Counters map[string]uint64 `protobuf:"bytes,10,rep,name=counters,proto3" json:"counters,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	// The overlay's TUN, by the name the OS gave it.
 	Interface     string `protobuf:"bytes,11,opt,name=interface,proto3" json:"interface,omitempty"`

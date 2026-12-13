@@ -13,17 +13,25 @@ type WatchEvents struct {
 	// Addresses: an interface's address came or went (macOS; Linux
 	// watches the on-link routes that come with one, as Routes).
 	Addresses uint64
-	// Routes: a route Watch watches came, went or changed.
+	// Routes: a route of other software's (or the kernel's) that Watch
+	// watches came, went or changed.
 	Routes uint64
+	// OwnRoutes: a route of thinkpol's went (Linux: this owner's), or on
+	// macOS changed in place: mostly the echo of thinkpol's own writes, so
+	// a loop through them shows here, other software's route churn under
+	// Routes.
+	OwnRoutes uint64
 	// Rules: a rule of this owner came or went, or one that couldn't be
 	// read (Linux).
 	Rules uint64
-	// Lost: the kernel dropped events (the socket overflowed) or a message
-	// couldn't be parsed: assumed to matter.
+	// Lost: events assumed to matter though unseen. Linux: the kernel
+	// dropped events (the socket overflowed). macOS: that, or a read that
+	// couldn't be parsed.
 	Lost uint64
 }
 
-// EventCounter is a Configurator whose Watch counts its events.
+// EventCounter is implemented by a Configurator whose Watch counts its
+// events.
 type EventCounter interface {
 	WatchEvents() WatchEvents
 }
@@ -37,6 +45,7 @@ const (
 	eventLink
 	eventAddress
 	eventRoute
+	eventOwnRoute
 	eventRule
 	eventLost
 )
@@ -44,7 +53,7 @@ const (
 // watchTally is a configurator's WatchEvents, counted by its watchers'
 // goroutines.
 type watchTally struct {
-	links, addresses, routes, rules, lost atomic.Uint64
+	links, addresses, routes, ownRoutes, rules, lost atomic.Uint64
 }
 
 func (t *watchTally) add(e watchEvent) {
@@ -55,6 +64,8 @@ func (t *watchTally) add(e watchEvent) {
 		t.addresses.Add(1)
 	case eventRoute:
 		t.routes.Add(1)
+	case eventOwnRoute:
+		t.ownRoutes.Add(1)
 	case eventRule:
 		t.rules.Add(1)
 	case eventLost:
@@ -65,6 +76,6 @@ func (t *watchTally) add(e watchEvent) {
 func (t *watchTally) events() WatchEvents {
 	return WatchEvents{
 		Links: t.links.Load(), Addresses: t.addresses.Load(), Routes: t.routes.Load(),
-		Rules: t.rules.Load(), Lost: t.lost.Load(),
+		OwnRoutes: t.ownRoutes.Load(), Rules: t.rules.Load(), Lost: t.lost.Load(),
 	}
 }

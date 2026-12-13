@@ -59,14 +59,13 @@ type RouteTableStatus struct {
 	GuardEnforced bool
 	GuardError    RouteTableError
 	// Routes is how many routes the tunnel's table holds, LastApply how
-	// long putting the last change in place took, Reapplies how often a
-	// routing change (a link, a gateway, an outside removal) or the
-	// backstop had it checked.
+	// long putting the last change in place took, Reapplies how often it
+	// was checked again, after any trigger (ReappliesBy).
 	Routes    int
 	LastApply time.Duration
 	Reapplies uint64
 	// ReappliesBy splits Reapplies by what triggered each; Events counts
-	// the routing events that drove the Change ones, by kind.
+	// the routing events the watcher was told of, by kind.
 	ReappliesBy RouteTableTriggers
 	Events      RouteTableEvents
 	// RulesAhead counts other software's policy rules ahead of the
@@ -89,8 +88,8 @@ type RouteTableStatus struct {
 // RouteTableTriggers counts the route table's re-applies by trigger:
 // Change, a burst of routing events; Backstop, a minute without one;
 // Retry, while putting it back or the leak guard failed; Resume, the check
-// after each new enforcement; Guard, the leak guard's own event (the guard
-// alone is put back).
+// after each new enforcement; Guard, the leak guard's own event or its
+// watch subscribed again (the guard alone is put back).
 type RouteTableTriggers struct {
 	Change, Backstop, Retry, Resume, Guard uint64
 }
@@ -98,10 +97,13 @@ type RouteTableTriggers struct {
 // RouteTableEvents counts the routing events the route table's watcher
 // was told of, each before a burst is coalesced: Links, an interface came,
 // went or changed flags; Addresses, an address came or went (macOS);
-// Routes, a route it watches changed; Rules, a rule of its own changed
-// (Linux); Lost, events the kernel dropped or that couldn't be read.
+// Routes, a route of other software's (or the kernel's) it watches
+// changed; OwnRoutes, a route of thinkpol's went or (macOS) changed,
+// mostly the echo of its own writes; Rules, a rule of its own changed
+// (Linux); Lost, events assumed to matter unseen: the kernel dropped them
+// or (macOS) a read couldn't be parsed.
 type RouteTableEvents struct {
-	Links, Addresses, Routes, Rules, Lost uint64
+	Links, Addresses, Routes, OwnRoutes, Rules, Lost uint64
 }
 
 // RouteTableError says what is wrong with the OS routing table or its

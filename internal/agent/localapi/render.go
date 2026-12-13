@@ -201,8 +201,8 @@ func parenthesized(s string) string {
 func writeCounters(line func(string, ...any), counters map[string]uint64) {
 	if n := counters["route_table.routes"]; n > 0 {
 		line("route table:\t%d routes, re-applied %d times%s", n, counters["route_table.reapplies"],
-			parenthesized(nonzero(counters, "route_table.reapplies.", "change", "backstop", "retry", "resume", "guard")))
-		if events := nonzero(counters, "route_table.events.", "links", "addresses", "routes", "rules", "lost"); events != "" {
+			parenthesized(nonzero(counters, ReappliesPrefix, RouteTableTriggers()...)))
+		if events := nonzero(counters, EventsPrefix, RouteTableEvents()...); events != "" {
 			line("\trouting events seen: %s", events)
 		}
 		if ahead := counters["route_table.rules_ahead"]; ahead > 0 {

@@ -797,6 +797,8 @@ func (c *darwinConfigurator) Watch(ctx context.Context) (<-chan struct{}, error)
 	return ch, nil
 }
 
+var _ EventCounter = (*darwinConfigurator)(nil)
+
 // WatchEvents counts the events Watch signalled for (EventCounter).
 func (c *darwinConfigurator) WatchEvents() WatchEvents { return c.events.events() }
 

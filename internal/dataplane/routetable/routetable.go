@@ -354,7 +354,7 @@ type Enforcer struct {
 	// the watcher doesn't wade through an Apply's own tens of thousands of
 	// events.
 	enforcing sync.Mutex
-	closed    bool
+	closed    bool // set under enforcing and mu: Status reads it under mu
 	stopWatch context.CancelFunc
 	watching  chan struct{} // closed when the watcher has stopped
 
@@ -410,13 +410,14 @@ type Status struct {
 	Routes int
 	// LastApply is how long the last successful Apply took.
 	LastApply time.Duration
-	// Reapplies counts re-Applies after a change or the backstop (most
-	// change nothing), the guard's alone included.
+	// Reapplies counts re-Applies after any trigger (most change
+	// nothing), the guard's alone included: ReappliesBy.Total().
 	Reapplies uint64
 	// ReappliesBy splits Reapplies by what triggered each.
 	ReappliesBy Triggers
 	// Events counts the routing events the configurator's Watch signalled
-	// for, by kind (netcfg.EventCounter); zero where it counts none.
+	// for, by kind (netcfg.EventCounter); zero where it counts none, and
+	// after Close.
 	Events netcfg.WatchEvents
 	// RulesAhead counts what other software has in place that may route
 	// around the tunnel and the layout can't override (Layout.Ahead): policy
@@ -438,8 +439,8 @@ type Status struct {
 	UnownedRoutes int
 }
 
-// Triggers counts re-applies by what triggered them. Their sum is
-// Status.Reapplies.
+// Triggers counts re-applies by what triggered them. Their sum (Total)
+// is Status.Reapplies.
 type Triggers struct {
 	// Change: a burst of the routing events Watch reports.
 	Change uint64
@@ -450,13 +451,19 @@ type Triggers struct {
 	// Resume: the check after an Enforce of a new Want, for what changed
 	// while the watcher was paused.
 	Resume uint64
-	// Guard: the guard's own Watch; the guard alone is put back.
+	// Guard: the guard's own Watch, or its watch subscribed again after
+	// a failure; the guard alone is put back.
 	Guard uint64
 }
 
-// Trigger is what triggered a re-apply, as the log names it; "" is an
-// Enforce's own Apply, which isn't one.
+// Total is the re-applies of every trigger.
+func (c Triggers) Total() uint64 { return c.Change + c.Backstop + c.Retry + c.Resume + c.Guard }
+
+// Trigger is what triggered a re-apply, as the log names it.
 type Trigger string
+
+// triggerEnforce is an Enforce's own Apply, which isn't a re-apply.
+const triggerEnforce Trigger = ""
 
 // The triggers.
 const (
@@ -480,6 +487,8 @@ func (c *Triggers) count(t Trigger) {
 		c.Resume++
 	case TriggerGuard:
 		c.Guard++
+	default:
+		panic(fmt.Sprintf("routetable: a re-apply counted under trigger %q", t))
 	}
 }
 
@@ -618,7 +627,7 @@ func (e *Enforcer) Enforce(ctx context.Context, w Want) error {
 	}
 	e.pauseWatching()
 	defer e.startWatching(true)
-	return e.apply(ctx, w, "")
+	return e.apply(ctx, w, triggerEnforce)
 }
 
 // apply puts w in place against the OS's routing as it is now, records
@@ -627,7 +636,7 @@ func (e *Enforcer) Enforce(ctx context.Context, w Want) error {
 // paused or apply runs on it. A re-apply names its trigger; an Enforce's
 // own Apply has none. Only the routes' failure is returned.
 func (e *Enforcer) apply(ctx context.Context, w Want, trigger Trigger) error {
-	again := trigger != ""
+	again := trigger != triggerEnforce
 	start := time.Now()
 	s, err := e.cfg.Survey(ctx)
 	var l Layout
@@ -655,7 +664,6 @@ func (e *Enforcer) apply(ctx context.Context, w Want, trigger Trigger) error {
 	defer e.mu.Unlock()
 	e.status.Enforced = err == nil
 	if again {
-		e.status.Reapplies++
 		e.status.ReappliesBy.count(trigger)
 	}
 	if err != nil {
@@ -784,9 +792,10 @@ func (e *Enforcer) applyGuard(ctx context.Context, x Exempt) {
 // Status reports the enforcer's state; it never waits for an Apply.
 func (e *Enforcer) Status() Status {
 	e.mu.Lock()
-	st := e.status
+	st, closed := e.status, e.closed
 	e.mu.Unlock()
-	if c, ok := e.cfg.(netcfg.EventCounter); ok {
+	st.Reapplies = st.ReappliesBy.Total()
+	if c, ok := e.cfg.(netcfg.EventCounter); ok && !closed {
 		st.Events = c.WatchEvents()
 	}
 	return st
@@ -804,9 +813,9 @@ func (e *Enforcer) Close() error {
 	if e.closed {
 		return nil
 	}
-	e.closed = true
 	e.pauseWatching()
 	e.mu.Lock()
+	e.closed = true
 	e.want, e.applied, e.status = nil, nil, Status{}
 	e.mu.Unlock()
 	var err error
@@ -1024,7 +1033,6 @@ func (e *Enforcer) reapplyGuard(ctx context.Context) {
 	}
 	e.applyGuard(ctx, guardFor(*held, *want))
 	e.mu.Lock()
-	e.status.Reapplies++
 	e.status.ReappliesBy.count(TriggerGuard)
 	e.mu.Unlock()
 }

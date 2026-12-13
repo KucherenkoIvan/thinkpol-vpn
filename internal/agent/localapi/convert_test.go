@@ -406,11 +406,11 @@ func TestTheRouteTableLineSaysWhatTriggeredItsReapplies(t *testing.T) {
 			rt: dataplane.RouteTableStatus{
 				Enforced: true, Routes: 16, Reapplies: 9,
 				ReappliesBy: dataplane.RouteTableTriggers{Change: 6, Backstop: 2, Resume: 1},
-				Events:      dataplane.RouteTableEvents{Links: 40, Routes: 12, Lost: 1},
+				Events:      dataplane.RouteTableEvents{Links: 40, Routes: 12, OwnRoutes: 3, Lost: 1},
 			},
 			want: []string{
 				"16 routes, re-applied 9 times (change 6, backstop 2, resume 1)\n",
-				"routing events seen: links 40, routes 12, lost 1\n",
+				"routing events seen: links 40, routes 12, own_routes 3, lost 1\n",
 			},
 		},
 		{

@@ -139,13 +139,16 @@ const (
 	refusedCounter
 )
 
-// dataPlaneCounters are the data plane's counters as the local API names
-// them.
-var dataPlaneCounters = []struct {
+// dataPlaneCounter is a data plane counter as the local API names it.
+type dataPlaneCounter struct {
 	name string
 	kind counterKind
 	of   func(dp *dataplane.Status) uint64
-}{
+}
+
+// dataPlaneCounters are the data plane's counters as the local API names
+// them.
+var dataPlaneCounters = append([]dataPlaneCounter{
 	{"router.routed", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Router.Routed }},
 	{"router.delivered", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Router.Delivered }},
 	{"router.not_local", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Router.NotLocal }},
@@ -182,21 +185,11 @@ var dataPlaneCounters = []struct {
 	{"interface.reapplies", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.InterfaceReapplies }},
 	{"route_table.routes", routeTableCounter, func(dp *dataplane.Status) uint64 { return uint64(dp.RouteTable.Routes) }},
 	{"route_table.reapplies", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.Reapplies }},
-	{"route_table.reapplies.change", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.ReappliesBy.Change }},
-	{"route_table.reapplies.backstop", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.ReappliesBy.Backstop }},
-	{"route_table.reapplies.retry", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.ReappliesBy.Retry }},
-	{"route_table.reapplies.resume", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.ReappliesBy.Resume }},
-	{"route_table.reapplies.guard", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.ReappliesBy.Guard }},
-	{"route_table.events.links", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.Events.Links }},
-	{"route_table.events.addresses", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.Events.Addresses }},
-	{"route_table.events.routes", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.Events.Routes }},
-	{"route_table.events.rules", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.Events.Rules }},
-	{"route_table.events.lost", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.Events.Lost }},
 	{"route_table.rules_ahead", routeTableCounter, func(dp *dataplane.Status) uint64 { return uint64(dp.RouteTable.RulesAhead) }},
 	{"route_table.overlay_routes_ahead", routeTableCounter, func(dp *dataplane.Status) uint64 { return uint64(dp.RouteTable.OverlayAhead) }},
 	{"route_table.corrupt_records", routeTableCounter, func(dp *dataplane.Status) uint64 { return uint64(dp.RouteTable.CorruptRecords) }},
 	{"route_table.unowned_routes", routeTableCounter, func(dp *dataplane.Status) uint64 { return uint64(dp.RouteTable.UnownedRoutes) }},
-}
+}, routeTableSplitCounters()...)
 
 // idString is an id in hex, empty for the zero id.
 func idString[ID interface {

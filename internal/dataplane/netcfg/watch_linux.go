@@ -77,18 +77,21 @@ func (c *linuxConfigurator) Watch(ctx context.Context) (<-chan struct{}, error) 
 	return out, nil
 }
 
+var _ EventCounter = (*linuxConfigurator)(nil)
+
 // WatchEvents counts the events Watch signalled for (EventCounter).
 func (c *linuxConfigurator) WatchEvents() WatchEvents { return c.events.events() }
 
 // eventOf says what kind of event m is if it may call for an Apply,
 // eventNone if not: a link that came, went or changed flags (a TUN going
-// down takes its routes along without a word for IPv4), a main-table default route of no owner or an
-// on-link route of the kernel's that changed, our routes deleted, or a
-// rule with our protocol added or deleted (a twin someone added beside
-// ours, which an Apply removes). A rule event that can't be read counts;
-// another protocol's rule never does, so other software's rule churn
-// drives no Apply. Our own adds count too: a re-Apply that adds rules
-// brings one more, which finds nothing to do.
+// down takes its routes along without a word for IPv4), a main-table
+// default route of no owner or an on-link route of the kernel's that
+// changed, our routes deleted (eventOwnRoute: mostly the echo of our own
+// writes), or a rule with our protocol added or deleted (a twin someone
+// added beside ours, which an Apply removes). A rule event that can't be
+// read counts; another protocol's rule never does, so other software's
+// rule churn drives no Apply. Our own adds count too: a re-Apply that
+// adds rules brings one more, which finds nothing to do.
 func (c *linuxConfigurator) eventOf(m syscall.NetlinkMessage) watchEvent {
 	switch m.Header.Type {
 	case unix.RTM_DELLINK:
@@ -113,7 +116,7 @@ func (c *linuxConfigurator) eventOf(m syscall.NetlinkMessage) watchEvent {
 	switch m.Header.Type {
 	case unix.RTM_DELROUTE:
 		if h.Protocol == uint8(c.proto) {
-			return eventRoute
+			return eventOwnRoute
 		}
 		fallthrough
 	case unix.RTM_NEWROUTE:
