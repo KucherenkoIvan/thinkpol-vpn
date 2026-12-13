@@ -124,13 +124,14 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 	// test's own.
 	const markerFrom = "from 192.0.2.250 "
 	monitor := dev.Start(t, "ip", "-o", "monitor", "label", "route", "rule")
-	// marker adds and deletes a rule of its own, waits for the monitor to
-	// show both, and returns how much the monitor has said by then.
+	// marker adds and deletes a rule of its own until the monitor shows
+	// both, and returns how much the monitor has said by then. It repeats
+	// them because the monitor may subscribe after the first add.
 	marker := func(pref string) int {
-		dev.MustExec(t, "ip", "rule", "add", "pref", pref, "from", "192.0.2.250", "lookup", "main")
-		dev.MustExec(t, "ip", "rule", "del", "pref", pref)
 		var out string
 		lab.Eventually(t, 10*time.Second, func() error {
+			dev.MustExec(t, "ip", "rule", "add", "pref", pref, "from", "192.0.2.250", "lookup", "main")
+			dev.MustExec(t, "ip", "rule", "del", "pref", pref)
 			out = monitor.Output()
 			if strings.Count(out, pref+":\t"+markerFrom) < 2 && strings.Count(out, pref+": "+markerFrom) < 2 {
 				return fmt.Errorf("the monitor hasn't shown marker %s yet:\n%s", pref, out)
