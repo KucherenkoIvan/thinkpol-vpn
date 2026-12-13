@@ -277,12 +277,25 @@
 // logs; a fixed bound refused fails the dial, or closes the accepted
 // connection, logged (Options.Log). The socket call is the only
 // OS-specific part: the estimate is the path layer's, from its own frames.
+// A link's Diag shows the bound in force as `unsent_bound` (0: the
+// kernel's own).
 //
 // A link is a transport.ResendReader: it reads its TCP connection's send
 // counters (transport.TCPResends: TCP_INFO on Linux, TCP_CONNECTION_INFO
 // on macOS, none elsewhere), by which the path layer judges its loss and
 // redials make before break. So a listener keeps a credential's two
 // newest links: a third supersedes the oldest (ErrSuperseded).
+//
+// A link judges its own loss from those reads (Health,
+// docs/design/link-health.md): each read the path layer takes while the
+// link sends data goes into its loss windows (transport.LossWindows:
+// 512 KiB each, a window older than a minute starting over), and two in a
+// row resending Options.LossThreshold or more (the node's
+// redial_loss_threshold, default 4 %) make it degraded for loss, until a
+// window under it. Its Diag shows the latest window's share as
+// `resent_share`. A link whose counters nobody reads (an accepted one) or
+// can't be read (Windows) stays healthy and shows no share. It never
+// reports down.
 //
 // # Frames
 //

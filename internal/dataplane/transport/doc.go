@@ -24,13 +24,24 @@
 // datagram link whose peer went away simply stops delivering, and the path
 // layer above notices and redials.
 //
+// A link judges itself too: Health is its transport's verdict ([Health]:
+// healthy, degraded or down, with a short reason such as [ReasonLoss]),
+// which the path layer acts on alone, never on the numbers behind it, and
+// pulls only on the links it dialed (docs/design/link-health.md). A
+// stream transport whose links read their resends judges loss by
+// [LossWindows]. Diag is what the transport shows of a link in the
+// status, keyed by name; the path layer never reads it. Both are cheap
+// and never block. The built-in transports report no down yet: the path
+// layer closes a link reported down, so a down may rest only on evidence
+// no one on the path can forge (RESIDUAL-RISKS.md, RR75).
+//
 // A link may take what the path layer estimated of it: a [PathObserver]
 // gets a [PathView] (the highest rate path wrote at, and the minimum round
 // trip it saw, windowed over the last few seconds) pushed about twice a
 // second, and makes of it what its own mechanism needs; `reality` sizes
 // its unsent bound from it (reality.NotSentFor). The view is path's
 // numbers, read-only; what comes back is the bound in force, which path
-// reports in the link's status and keeps out of its rate, and a refused
+// keeps out of its rate (reality shows it in its Diag), and a refused
 // one, which path counts and logs. The OS-specific part is the one socket
 // option ([SetTCPNotSentLowat]).
 //

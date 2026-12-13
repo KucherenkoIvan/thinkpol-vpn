@@ -215,7 +215,7 @@ peers:
   3c9da4619392d106  100.64.0.3 fded:8bed:923::3  no path yet  no handshake      rx 0 B    tx 0 B
   431756c42f1667bf  100.64.0.1 fded:8bed:923::1  direct       handshake 2s ago  rx 220 B  tx 276 B
 neighbors:
-  431756c42f1667bf  up 3s  rtt 27.6ms  udp (dialed active up)
+  431756c42f1667bf  up 3s  rtt 27.6ms  udp (dialed active up healthy)
 route table:        159 routes, re-applied 1 times
 dropped:            router.foreign_source 1
 ```
@@ -244,7 +244,7 @@ Other lines appear when they apply:
 - `skipped from the map:`;
 - `rule preset: everything (unavailable in this space: failing closed)`;
 - `uplink: none (<code>): no space has egress`;
-- on a neighbor's line, `resent N%` among a `reality` link's flags once its outer connection's share was judged, and `redialed on loss N (moved M, kept K)` once a loss-driven redial was tried ([path-liveness](path-liveness.md#loss));
+- on a neighbor's line, after a link's flags its health as its transport last reported it (`healthy`, `degraded: loss`; a dialed link the node holds is asked every 2 s, an accepted one never: none shown) and, after `; `, its transport's diagnostics as `key=value` (a `reality` link's `unsent_bound=16384`, and `resent_share=0.051234` once its outer connection's share was judged), and `redialed on loss N (moved M, kept K)` once a loss-driven redial was tried ([path-liveness](path-liveness.md#loss), [link-health](link-health.md));
 - under `route table:`, the notes `N policy rules of other software come first and may route around the tunnel` and `N routes of other software take overlay addresses around the tunnel`.
 
 `dropped:` lists only drop counters that are nonzero; `status -json` has every counter.
@@ -252,8 +252,8 @@ Other lines appear when they apply:
 `status -json` (the same device, abridged: the counters, and most of the zero values). The convention is the localapi package doc's "JSON", the same as `diag`'s:
 
 - the schema's own field names, snake_case, the same as the local API's `Status`, so the tray reading the API and a script reading the CLI see the same names;
-- every field present: an unset one as its zero value, or `null` for a message (`data_plane` while the data plane is down, `uplink` on a device, a peer's `last_handshake` before the first, a neighbor's `up_since` while it is down, a link's `resent_share` before its first judged window and on a transport with no counters to read);
-- `schema_version` (2), the CLI's own, in every document whatever the service sent: bumped when a field is removed or renamed or changes type or meaning, not when one is added. Enumerated values (enums, health problems) may grow without a bump, and counters come and go (a missing one is 0). With a service older than the CLI, a field the service never sends reads as its zero value under the CLI's version;
+- every field present: an unset one as its zero value, or `null` for a message (`data_plane` while the data plane is down, `uplink` on a device, a peer's `last_handshake` before the first, a neighbor's `up_since` while it is down; a link's `diag` is `{}` on a transport that shows nothing, and `reality`'s has no `resent_share` before its first judged window or where the OS gives no counters);
+- `schema_version` (3: 3 moved a link's `resent_share` and `unsent_bound` into its `diag`), the CLI's own, in every document whatever the service sent: bumped when a field is removed or renamed or changes type or meaning, not when one is added. Enumerated values (enums, health problems) may grow without a bump, and counters come and go (a missing one is 0). With a service older than the CLI, a field the service never sends reads as its zero value under the CLI's version;
 - enum values in lower snake_case without their type's prefix, as the text view spells them (`connected`, `ok`, `device`; the zero value is `unspecified`); otherwise protojson's value spelling: 64-bit integers as strings, timestamps in RFC 3339 UTC, durations as seconds with 0, 3, 6 or 9 fractional digits, as protojson writes them (`"3s"`, `"3.200s"`, `"0.027600s"`); an enum value the CLI's schema doesn't know (a newer service's) is `unknown`, as in the text view;
 - two-space indent, the same bytes for the same state; with `-watch`, one compact object per line (NDJSON), for line readers.
 
@@ -308,8 +308,9 @@ Other lines appear when they apply:
             "queue_full": "0",
             "wg_control_queue_full": "0",
             "queue_expired": "0",
-            "resent_share": null,
-            "unsent_bound": "0"
+            "health": "healthy",
+            "health_reason": "",
+            "diag": {}
           }
         ],
         "up_since": "2026-10-28T11:50:13.100Z",
@@ -339,7 +340,7 @@ Other lines appear when they apply:
   "last_run_crashed": false,
   "last_run_unreadable": false,
   "route_scope": "all",
-  "schema_version": 2
+  "schema_version": 3
 }
 ```
 
@@ -447,11 +448,11 @@ Writes a JSON snapshot of the node's state and of what it changed on the host. I
 |---|---|---|
 | `-o` | `-` | write to this file, mode 0600, written beside it and renamed over it; `-` (or empty) prints it |
 
-The JSON is part of the v1 contract, at `schema_version` 2 (2 spelled the enum values in diag's `status` the text view's way, `connected` and no longer `CONNECTION_CONNECTED`), in the same convention as `status -json` (above): the schema's snake_case names, every field present, an unset one as its zero value or null, the same bytes for the same state; its `status` is the service's, and the top-level `schema_version` is the CLI's, as in `status -json`. A part the agent couldn't read has only `unreadable` set. Root and the service's user get everything. The group gets `host_parts: false`, with the routes, policy rules, guard, kill switch and DNS marked unreadable. The group's snapshot, abridged:
+The JSON is part of the v1 contract, at `schema_version` 3 (3 moved a link's `resent_share` and `unsent_bound` into its `diag`; 2 spelled the enum values in diag's `status` the text view's way, `connected` and no longer `CONNECTION_CONNECTED`), in the same convention as `status -json` (above): the schema's snake_case names, every field present, an unset one as its zero value or null, the same bytes for the same state; its `status` is the service's, and the top-level `schema_version` is the CLI's, as in `status -json`. A part the agent couldn't read has only `unreadable` set. Root and the service's user get everything. The group gets `host_parts: false`, with the routes, policy rules, guard, kill switch and DNS marked unreadable. The group's snapshot, abridged:
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "taken_at": "2026-10-28T11:50:23.009313333Z",
   "os": "linux",
   "agent_version": "dev",
@@ -910,4 +911,4 @@ Nothing in it is a public address, a key or a secret. Nodes and spaces are opaqu
 
 ### `Diagnostics`
 
-`schema_version` (2, the service's; `diag`'s JSON says the CLI's), `taken_at`, `os`, `agent_version`, `host_parts`, `status`, `tun`, `last_apply`, `routes`, `policy_rules`, `guard`, `kill_switch`, `dns`, `service_drop_ins`, `last_run`. `routes`, `policy_rules`, `guard`, `kill_switch` and `dns` are host parts: root's only, because they name public addresses (`kill_switch` gives its sets' sizes, not their entries); `last_run` is root's too. The schema version is bumped when a field is removed or renamed or changes type or meaning. An added field doesn't bump it.
+`schema_version` (3, the service's; `diag`'s JSON says the CLI's), `taken_at`, `os`, `agent_version`, `host_parts`, `status`, `tun`, `last_apply`, `routes`, `policy_rules`, `guard`, `kill_switch`, `dns`, `service_drop_ins`, `last_run`. `routes`, `policy_rules`, `guard`, `kill_switch` and `dns` are host parts: root's only, because they name public addresses (`kill_switch` gives its sets' sizes, not their entries); `last_run` is root's too. The schema version is bumped when a field is removed or renamed or changes type or meaning. An added field doesn't bump it.

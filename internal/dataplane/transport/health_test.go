@@ -77,6 +77,9 @@ func TestLossWindowsStartOverOnAStaleWindowOrCountersThatWentBack(t *testing.T) 
 	if got := f.add(0, 0, time.Second); got.Health != transport.Degraded {
 		t.Fatalf("counters that went back judged as a window: %v", got)
 	}
+	if share, _ := f.w.Share(); share != 0.1 {
+		t.Fatalf("latest share %v after counters that went back, want the last window's 0.1", share)
+	}
 	if got := f.add(1000, 0, time.Second); got.Health != transport.Healthy {
 		t.Fatalf("a clean window after the fresh start: %v, want healthy", got)
 	}
@@ -90,15 +93,16 @@ func TestLossWindowsDefaults(t *testing.T) {
 	if _, ok := f.w.Share(); ok {
 		t.Fatal("a share before any window")
 	}
-	f.add(transport.DefaultLossWindow-1, 0.05, time.Second)
+	const window = 512 << 10
+	f.add(window-1, 0.05, time.Second)
 	if _, ok := f.w.Share(); ok {
 		t.Fatal("a window judged short of 512 KiB")
 	}
 	f.add(1, 0, time.Second)
-	if got := f.add(transport.DefaultLossWindow, 0.05, time.Second); got.Health != transport.Degraded {
+	if got := f.add(window, 0.05, time.Second); got.Health != transport.Degraded {
 		t.Fatalf("two windows at 5 %%: %v, want degraded", got)
 	}
-	if got := f.add(transport.DefaultLossWindow, 0.039, time.Second); got.Health != transport.Healthy {
+	if got := f.add(window, 0.039, time.Second); got.Health != transport.Healthy {
 		t.Fatalf("a window at 3.9 %%: %v, want healthy", got)
 	}
 }
