@@ -63,9 +63,10 @@
 // at 2 Mbit/s, which inner TCP sees as delay and then as a burst of
 // losses.
 //
-// On a stream transport with coalescing on ([Options.Coalesce], off by
-// default until TP-304's record-size gate passes; docs/design/transports.md
-// "Writing what is already queued"), the writer hands the transport each
+// To a link whose transport implements transport.BatchWriter and has
+// coalescing on in its own options (reality's coalesce, off until TP-304's
+// record-size gate passes; docs/design/transports.md "Writing what is
+// already queued"), the writer hands the transport each
 // frame it takes, in the lanes' order, and says whether frames still wait
 // in the lanes; a call with no frames and none waiting ends the record
 // there. Record sizes are the transport's: path keeps none. It hands the

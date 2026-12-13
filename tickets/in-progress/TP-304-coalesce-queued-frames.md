@@ -43,9 +43,9 @@ Measured in the lab (2026-12-02, LAN-like, a relay in container mode between two
 - [ ] `make lint` and `make test` pass
 
 ## Notes
-**Status: phase 1 (the design), r4, 2026-12-13, refreshed against config-revision, link-health and Windows; awaiting the owner's review. No code lands before it.**
+**Status: phase 1 (the design), r5, 2026-12-13, approved by the owner.**
 
-- **Coalescing lands off in production** (`path.Options.Coalesce`). The lab switches it on. The default flips only once both gates pass, in the gate ticket (phase 2's split).
+- **Batching is each transport's own choice (r5, owner, 2026-12-13).** Large records mimic a browser, which suits `reality` and may not suit other transports, so core has no switch: it batches only to a link whose transport implements `BatchWriter` and has batching on in its own options; every other link gets one frame per write. `reality`'s option is `transports.reality.options.coalesce`, `false` until both gates pass; the gate-2 ticket flips it to `true`. The lab switch sets it.
 - TP-305 changed the same reality write path and is merged; how the two meet is in the design (below), now measured.
 - Found by the TP-299 research; the research branch is never merged. Its numbers predate TP-302 and TP-305.
 
@@ -113,7 +113,7 @@ The rule is in docs/design/transports.md, "Writing what is already queued". The 
   - The reverse direction's inner acks stay a tell (question 7).
 
 ### Gate 1: the censor matrix with coalescing on
-1. **The matrix as is.** Run `make lab-test` and `make lab-test-rhythm-real` on the branch with `THINKPOL_LAB_PATH_COALESCE=on` for every node: the lab passes it to `thinkpol up`, and `up` passes it to its server workers in their worker config.
+1. **The matrix as is.** Run `make lab-test` and `make lab-test-rhythm-real` on the branch with `THINKPOL_LAB_REALITY_COALESCE=on` for every node: the lab passes it to `thinkpol up`, which sets `transports.reality.options.coalesce`, and `up` passes that to its server workers with the transport's options in their worker config.
    - Pass: every cell has the result master's RESULTS.md has. `reality`'s rhythm cell is still the known tell, blocked by count or by burst only, and the idle cells pass. RESULTS.md is regenerated from a cited run and committed.
    - **The light check.** From the held cells' traces (`THINKPOL_LAB_TRACES`), compare each link's record count with its frame count (the link's packets and control frames out, from its status). They must be equal, one record per frame: the matrix doesn't load the link, and a green matrix alone doesn't prove coalescing safe. (A count of records longer than one frame's would read 0 even when two small frames shared one 512-byte record.)
 2. **A new signal in the lab's censor: a small record inside a bulk window.** It is part of wireguard-rhythm, with its own block reason.
@@ -166,11 +166,10 @@ The rule is in docs/design/transports.md, "Writing what is already queued". The 
   - `FuzzReadPacketAcrossRecords`: random frames, padding and record cuts, so the reader yields the same packets;
   - MinRecord's comment.
 - internal/dataplane/path (link.go, pace.go, options, doc.go):
-  - `Options.Coalesce`, off by default;
   - the writer: `more` after `admit()`, a flush before any wait, `PathView.CurrentRate` from the pace estimator's current half window, the control-lane rule (its run state from `capped`) for handshakes and liveness frames, the cut budget for handshakes, and a too-long frame refused alone before it joins;
   - `written` once a frame's last byte is written, seqs stamped in order;
   - the pace estimator's minimum round trip in the link's status (`min_rtt`, a `LinkStatus` field numbered after H1's reserved 15–16), for the slow-link lab. TP-304 lands after TP-320 (H1).
-- The switch: cmd/thinkpol/platform.go reads `THINKPOL_LAB_PATH_COALESCE=on|off` under `THINKPOL_LAB=1` (as `labPathLegacyQueue` does); internal/agent's Platform and data plane set the path option; `WorkerConfig` carries it to server workers (bump `workerConfigVersion`), because workers start with an empty environment.
+- The option: `reality`'s `Configure` validates `coalesce` (bool, default false); path batches only to a link whose transport implements `BatchWriter` and reports batching on. The lab switch: cmd/thinkpol/platform.go reads `THINKPOL_LAB_REALITY_COALESCE=on|off` under `THINKPOL_LAB=1` (as `labPathLegacyQueue` does) and sets the option; `WorkerConfig` carries it to server workers with the transport's options, because workers start with an empty environment.
 - lab: coalesce_test.go (throughput, latency, slow link), coalesce_interop_test.go, lab/README.md, the Makefile's LAB_LONG_TESTS. Gate 1 and gate 2 files go with their tickets (below).
 - docs: drop "owner's design review pending" and add the phase 2 measurements.
 
@@ -225,18 +224,18 @@ The rule is in docs/design/transports.md, "Writing what is already queued". The 
 **Size and split.** L in all for TP-304 alone, and about 2× an M with the gates; with the calibration so far (estimates ran about 2× optimistic), split it three ways:
 - **TP-304** (L): the mechanism (transport, reality, path), the switch through the worker config, the record cap, the control-lane rule, the cut budget, unit tests, the fuzz test, the throughput, latency, slow-link and interop labs. It lands dark.
 - **A new gate-1 ticket** (M): the censor's small-in-bulk signal with its tests, the loaded rhythm check judged per rekey from the trace, and the matrix run with coalescing on.
-- **A new gate-2 ticket** (M): lab/recordsize with the comb share, the browser reference, the 5 Mbit/s cell, CPU per run, the comparison, and flipping the default once both gates pass (with the moved mutation).
+- **A new gate-2 ticket** (M): lab/recordsize with the comb share, the browser reference, the 5 Mbit/s cell, CPU per run, the comparison, and flipping `reality`'s `coalesce` default to true once both gates pass (with the moved mutation).
 - TP-304 grows by the whole-frame cap and its five mutations, still L.
 
-### Open questions for the owner (each with a recommendation)
-1. **Control lane and liveness** (decided in review, as built above): handshakes and liveness frames alone until the run writes a record of the cap, then riding; keepalives ride; a lone handshake that ends a held record spends a cut token, one per 100 ms with a burst of two; liveness frames and a handshake with nothing held spend none. *Recommend yes,* as written.
-2. **Straddling only in full records,** whole frames below? *Recommend yes:* full records straddle (an exact 16,406, as a server writes), capped records hold whole frames and stay on the comb. The interop lab against a master-build peer and the reader's fuzz test cover the straddle.
-3. **Gate 2's bars.** (a) Where the path is the limit, the tunnel's full-record share is about 1 % at 20 Mbit/s, since nothing waits to fill a record. *Recommend* judging that cell against master (the on arm's L1 distance to the browser no greater than the off arm's), with the comb in RR65. (b) On the LAN, the tunnel's 91.2 % of records likely misses a browser near 99 % by about 3 points, from one partial per wireguard-go batch, while its 95.4 % of bytes passes. *Recommend* bytes at the browser's share minus 5, records at the browser's minus 10, the partials' sizes reported against the browser's; the rule as written if the browser's record share is under 96 %. The alternative, filling those partials, needs a writer that waits, which stays refused.
-4. **TP-305's floor.** *Settled by measurement:* no change. Coalesced LAN goodput under auto equals the kernel's own bound (876.8 against 872.7 Mbit/s median). The knob is now `transports.reality.options.unsent_limit_bytes` (was `notsent_lowat`). No global 32 KiB floor, which would have cost the slow-link cell up to 65 ms more, and no rate-scaled term is needed now.
-5. **Slow links: the record cap.** *Recommend building it now, in whole frames:* full records from about 26 Mbit/s, below them max(1, ⌊rate × 5 ms / largest frame⌋) whole frames, computed in `reality` from `PathView.CurrentRate` (the pace estimator's current half window), one frame before a rate, so path keeps no TLS sizes; checked by a 2 and a 5 Mbit/s saturating cell. Measured without a cap, 2 Mbit/s ping under load rose about 13 %.
-6. **Split and landing.** *Recommend:* land TP-304 dark (switch off in production, on in the lab), with the two gate tickets as above; the gate-2 ticket flips the default. After the flip, either (a) a key `transports.reality.options.coalesce` (bool, default true), validated by `Configure` and in TP-310's table, or (b) built in with no key, on link-health's "Built in, not keys" list. *Recommend (a):* if a censor learns the record pattern, operators can turn it off without a new build.
-7. **The reverse direction's inner acks as records** (a TCP-in-TCP tell, there before TP-304, named in RR65's text): *recommend* a residual row of its own and a ticket after M3, filed by the board op.
-8. **The comb:** path-limited and capped records at 1,452 + 1,430 × (k − 1) bytes. *Recommend* keeping it in RR65 and measuring it in gate 2 by its comb share. Trigger: in any gate 2 cell the on arm's comb share is 50 % or more while the browser's is under 5 %; then a follow-up ticket shapes partial records (padding to buckets) before the default flips.
+### Decided (owner, 2026-12-13)
+1. Control lane and liveness: as built above (alone until the run wrote a unit of the cap, then riding; the cut budget for handshakes only).
+2. Straddling only in full records; capped records hold whole frames.
+3. Gate 2's bars: the 20 Mbit/s cell judged against master by L1 distance; the LAN cell by bytes at the browser's minus 5 and by records at the browser's minus 10 (as written if the browser's record share is under 96 %).
+4. TP-305's floor: no change (settled by measurement).
+5. The record cap in whole frames, built now in `reality` from `PathView.CurrentRate`.
+6. (a): land dark; batching is the transport's choice, `transports.reality.options.coalesce` (bool), false until gate 2 flips it.
+7. The reverse direction's inner acks: a residual row of their own and a ticket after M3.
+8. The comb stays in RR65, measured by its comb share; no ticket now. The trigger lives in the gate-2 ticket's acceptance: an on arm's comb share of 50 % or more in any cell while the browser's is under 5 % calls for a follow-up that shapes partial records before the default flips.
 
 ## Log
 - 2026-12-02 created in backlog (owner gave the go)
@@ -245,3 +244,4 @@ The rule is in docs/design/transports.md, "Writing what is already queued". The 
 - 2026-12-02 design revised after two reviews (rework; approve with changes): coalescing off in production behind path.Options.Coalesce and a lab switch carried to server workers; control-lane rule, probe rule, cut budget, rate-scaled record cap, latency bound; record sizes and LAN throughput measured on a throwaway branch (deleted); gates and phase 2 replanned, split in three; awaiting the owner's design review
 - 2026-12-02 design r3 after the third review (approve with changes): record cap in whole frames below a full record (straddling only in full records), from the pace estimator's current half window, one frame before a rate; liveness frames follow the handshake rule and spend no cut token, nor does a handshake with nothing held; gate 1 judged per rekey from the trace; gate 2 gains the comb share, a 5 Mbit/s saturating cell and CPU per run; the LAN's partial records explained by wireguard-go's 128-packet batches and the blocking cell predicted to miss by records; merged master; awaiting the owner's design review
 - 2026-12-13 design r4, refreshed against config-revision, link-health and Windows: the record cap moves into `reality`, fed by a new `PathView.CurrentRate`; records out in `reality`'s `Diag()`, `min_rtt` after H1's fields, depends on TP-320; Windows lines; no fixed `workerConfigVersion`; Q4–Q6 updated; merged master; awaiting the owner's review
+- 2026-12-13 design r5, approved by the owner: no core-wide switch; batching only to a transport that implements `BatchWriter` and turns it on in its own options (`transports.reality.options.coalesce`, false until gate 2); core's rules count the transport's unit on the wire; Q1–Q8 decided as recommended, Q6 (a)

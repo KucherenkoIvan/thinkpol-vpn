@@ -173,6 +173,7 @@ Core checks `config.json` down to each `options` object and passes that object t
 | `reality` `options.connect_timeout` | duration | `"3s"` | `"2s"` | 500 ms to under 6 s |
 | `reality` `options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304 |
 | `reality` `options.loss_threshold_percent` | number | `5` | `4` | 0.5 to 50 (was `redial_loss_threshold`) |
+| `reality` `options.coalesce` | bool | `true` | `false` | TP-304; its record-size gate's ticket flips the default to `true` |
 | `udp` `options.max_send_mtu` | int | `1420` | 0: the map's, else 1460 | 0, or 756–65535 (RR70) |
 | `preferences.pb` `failover` | enum | `warm` | unset: `links.failover` | `dial`, `probe`, `warm`; was `transport_standby`; capped as above |
 

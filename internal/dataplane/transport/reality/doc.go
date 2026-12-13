@@ -299,8 +299,8 @@
 //
 // # Writes
 //
-// With the path layer's coalescing on (path.Options.Coalesce, off by
-// default until TP-304's record-size gate passes), a link writes the
+// With coalescing on (the option coalesce, false by default until
+// TP-304's record-size gate passes), a link writes the
 // frames the path layer already has queued as one stream of records, and
 // nothing waits at the writer (docs/design/transports.md "Writing what is
 // already queued"). The path layer's writer hands it each frame it takes
