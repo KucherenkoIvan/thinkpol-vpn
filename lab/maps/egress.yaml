@@ -21,6 +21,7 @@ nodes:
     endpoints:
       - udp://${SERVER_1_IPV4}:4500
     ingress: true
+    relay: true
   - name: server-2
     kind: server
     endpoints:

@@ -65,6 +65,9 @@ func TestSpecErrorsNameTheirLocation(t *testing.T) {
 		{"path unknown node", nodes + "paths:\n  - [d, x]\n", []string{`spec.yaml:8:9: unknown node "x"`}},
 		{"path repeats a node", nodes + "paths:\n  - [d, s, d]\n", []string{"spec.yaml:8:12: d appears twice in one path"}},
 		{"device relays", nodes + "  - name: e\n    kind: device\npaths:\n  - [s, d, e]\n", []string{"spec.yaml:10:9: d is a device and can't relay"}},
+		{"path through a server without relay", nodes + "  - name: e\n    kind: device\npaths:\n  - [d, s, e]\n", []string{"spec.yaml:10:9: s has relay off, so no path goes through it"}},
+		{"relay not a boolean", "nodes:\n  - name: s\n    kind: server\n    relay: on\n", []string{`spec.yaml:4:12: s: relay "on" is neither true nor false`}},
+		{"device with relay", "nodes:\n  - name: d\n    kind: device\n    relay: true\n", []string{"spec.yaml:4:12: d: a device has no relay setting"}},
 		{"same path twice", nodes + "paths:\n  - [d, s]\n  - [d, s]\n", []string{"spec.yaml:9:5: same path as line 8"}},
 		{"same path reversed", nodes + "paths:\n  - [d, s]\n  - [s, d]\n", []string{"spec.yaml:9:5: same path as line 8, reversed"}},
 		{"list without a name", "lists:\n  - file: ru.geoip\n" + nodes, []string{"spec.yaml:2:5: list without a name"}},
@@ -175,6 +178,7 @@ func TestWhoDials(t *testing.T) {
     kind: server
     endpoints: [udp://192.0.2.2:4500]
     ingress: true
+    relay: true
   - name: s1
     kind: server
     endpoints: [udp://192.0.2.1:4500]

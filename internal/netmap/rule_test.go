@@ -63,20 +63,6 @@ func TestParseRule(t *testing.T) {
 	}
 }
 
-// Rules don't raise the section reader: an M0 node keeps following maps
-// (and their revocations), ignoring the rules it doesn't know.
-func TestSectionsWithRulesStayReaderOne(t *testing.T) {
-	f := newFixture(t, 2, 1) // entry, exit, device
-	h := f.verify(t, f.build(t)).Header()
-	device := f.contents.Recipients[2].Section
-	if len(device.Rules) == 0 {
-		t.Fatal("the fixture's device has no rules")
-	}
-	if got := sectionToProto(&device, &h).GetMinReader(); got != 1 {
-		t.Errorf("a section with rules needs reader %d, want 1", got)
-	}
-}
-
 // A reader keeps what only the builder refuses (unknown kinds, a prefix
 // with host bits, a chain no rule or peer has): the node reports what it
 // can't enforce instead of refusing its whole section.
@@ -86,7 +72,7 @@ func TestReadersKeepRulesTheyCannotEnforce(t *testing.T) {
 	h := f.verify(t, env).Header()
 	device := f.contents.Recipients[2].Section
 	pb := sectionToProto(&device, &h)
-	pb.Rules = append(pb.Rules,
+	pb.RoutingRules = append(pb.RoutingRules,
 		&netmapv1.Rule{Match: 42, Value: "asn:13335", Action: netmapv1.ActionKind_ACTION_KIND_DIRECT},
 		&netmapv1.Rule{Match: netmapv1.MatchKind_MATCH_KIND_CIDR, Value: "198.51.100.7/24", Action: 300},
 		&netmapv1.Rule{Match: netmapv1.MatchKind_MATCH_KIND_GEOIP, Value: "NOT A NAME", Action: netmapv1.ActionKind_ACTION_KIND_CHAIN, Chain: "nowhere"},

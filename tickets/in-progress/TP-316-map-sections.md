@@ -35,6 +35,9 @@ The map's node section carries the r6 fields in one change: a server is a sectio
 ## Notes
 - 2026-12-11: one change, no two-step map rollout (Q2, Q5).
 - 2026-12-11: relaying is explicit, no longer implied for a server (r6).
+- 2026-12-13: **do not deploy a map built from this branch to a running mesh.** Every section is `min_reader` 2: nodes on older binaries refuse it and keep their last map, revocations included. Devices and servers update first; a map from this builder ships only after them.
+- 2026-12-13: the Go types keep their names (`NodeSettings.Kind`, `IPv4`/`IPv4Network`, `Name`, `Section.SpaceName`, `Inbound`, `Rules`, `Presets`); only the wire changed. `Kind` is derived from `node.server` presence, an address and its masked network from `address_v4`/`address_v6`, the names from `Section.dns`. New: `NodeSettings.AllowRelay`. `InboundLink.peer_kind` became `peer_server` (an empty message, present for a server), field 8; field 2 reserved.
+- 2026-12-13: the reader now checks the node's overlay addresses (was builder-only): a masked network that isn't an overlay network is refused, and so is an address outside the network the builder was given. The agent doesn't act on `AllowRelay` yet; applying the roles is TP-312.
 
 ## Log
 - 2026-12-11 created in backlog (configuration revision r6, approved by the owner 2026-12-11)

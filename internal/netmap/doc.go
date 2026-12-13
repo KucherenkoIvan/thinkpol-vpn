@@ -106,7 +106,9 @@
 // a newer reader than the node's. A node that refuses its section keeps
 // its last map and stops taking newer ones (revocations included), so a
 // field whose absence would fail open is better kept out of the map by
-// Build. The format number is bumped only after the release that reads the
+// Build. Every section is reader 2, the configuration revision's
+// (docs/design/config-revision.md): a reader-1 node refuses it rather than
+// read a node without addresses or roles. The format number is bumped only after the release that reads the
 // new format has rolled out through format-1 maps, so no node is left
 // unable to read its space's maps.
 //

@@ -87,9 +87,10 @@ type Node struct {
 	// Reality is the server's reality listener settings: set exactly when
 	// it has reality endpoints.
 	Reality *Reality
-	// Ingress lets devices dial this server; Egress lets internet traffic
-	// leave from it. Server settings, off unless written.
-	Ingress, Egress bool
+	// Ingress lets devices dial this server; Relay lets it sit inside a
+	// path, forwarding for others; Egress lets internet traffic leave from
+	// it. Server settings, off unless written.
+	Ingress, Relay, Egress bool
 	// Lists are the lists the node uses, indexes into Spec.Lists: its
 	// section names them.
 	Lists []int
@@ -104,7 +105,7 @@ type Node struct {
 
 // settings is what netmap's builder policy reads of the node.
 func (n Node) settings() *netmap.NodeSettings {
-	return &netmap.NodeSettings{Kind: n.Kind, AllowIngress: n.Ingress, AllowEgress: n.Egress}
+	return &netmap.NodeSettings{Kind: n.Kind, AllowIngress: n.Ingress, AllowRelay: n.Relay, AllowEgress: n.Egress}
 }
 
 // Reality is what a server's reality listeners imitate: the camouflage
@@ -271,6 +272,7 @@ type rawNode struct {
 	Listen    []scalar    `yaml:"listen"`
 	Reality   *rawReality `yaml:"reality"`
 	Ingress   scalar      `yaml:"ingress"`
+	Relay     scalar      `yaml:"relay"`
 	Egress    scalar      `yaml:"egress"`
 	Lists     []scalar    `yaml:"lists"`
 	LinkMTU   scalar      `yaml:"link_mtu"`
@@ -608,6 +610,7 @@ func (c *checker) node(s *Spec, rn rawNode, ipv4s, ipv6s map[netip.Addr]string) 
 	n.IPv4 = c.nodeIPv4(s, label, rn.IPv4, ipv4s)
 	n.IPv6 = c.nodeIPv6(s, label, rn.IPv6, ipv6s)
 	n.Ingress = c.setting(label, "ingress", rn.Ingress, n.Kind)
+	n.Relay = c.setting(label, "relay", rn.Relay, n.Kind)
 	n.Egress = c.setting(label, "egress", rn.Egress, n.Kind)
 	n.LinkMTU = c.linkMTU(label, rn.LinkMTU)
 	c.nodeAddresses(&n, label, rn)
@@ -928,8 +931,12 @@ func (c *checker) paths(s *Spec, raw []rawPath, byName map[string]int) {
 			continue
 		}
 		for k, i := range p.Nodes[1 : len(p.Nodes)-1] {
-			if s.Nodes[i].Kind != netmap.NodeServer {
+			switch {
+			case s.Nodes[i].Kind != netmap.NodeServer:
 				c.errorf(rp.hops[k+1].pos, "%s is a device and can't relay: only servers sit inside a path", s.Nodes[i].Name)
+				ok = false
+			case !s.Nodes[i].Relay:
+				c.errorf(rp.hops[k+1].pos, "%s has relay off, so no path goes through it (relay: true lets it forward)", s.Nodes[i].Name)
 				ok = false
 			}
 		}

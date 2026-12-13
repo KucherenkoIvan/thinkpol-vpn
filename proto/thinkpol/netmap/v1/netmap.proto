@@ -101,25 +101,35 @@ message Section {
   // Adjacent nodes this node dials.
   repeated Link links = 7;
   // Adjacent nodes allowed to connect to this node's listeners.
-  repeated InboundLink inbound = 8;
+  repeated InboundLink inbound_allowlist = 8;
   // Forwarding table: where this node sends relayed packets, by destination.
+  // Only a relay has routes: a reader refuses routes without node.server.relay.
   repeated Route routes = 9;
   // The blobs this node uses, named; each is in the header.
   repeated BlobRef blobs = 10;
   // The space's default routing rules, in order: the first that matches a
   // destination decides it (docs/design/routing.md "Routing rules and DNS"). A device
-  // may override them locally. Older readers ignore rules, chains and
-  // presets, and route nothing outside the overlay through the tunnel.
-  repeated Rule rules = 11;
+  // may override them locally.
+  repeated Rule routing_rules = 11;
   // The chains rules send traffic through.
   repeated Chain chains = 12;
   // What a device's rule presets are built from.
-  RulePresets presets = 13;
-  // The space's name, the zone of its overlay names
-  // (`<node>.<space>.internal`, docs/design/routing.md "Routing rules and DNS"). Only
-  // devices' sections have names: a server's holds no member names
-  // (docs/design/security.md "Node safety"). Empty: no overlay names.
-  string space_name = 14;
+  RulePresets device_presets = 13;
+  // Overlay names; devices' sections only: a server's holds no member names
+  // (docs/design/security.md "Node safety"). Absent: no overlay names.
+  DNS dns = 15;
+
+  // Was the node's space name, before Section.dns.
+  reserved 14;
+}
+
+// DNS is what a device needs for overlay names (`<node>.<space>.internal`,
+// docs/design/routing.md "Routing rules and DNS").
+message DNS {
+  // The node's own name in its space's zone, a DNS label.
+  string hostname = 1;
+  // The space's name, the zone of its overlay names.
+  string space_name = 2;
 }
 
 enum MatchKind {
@@ -175,35 +185,42 @@ message RulePresets {
   string chain = 2;
 }
 
-enum NodeKind {
-  NODE_KIND_UNSPECIFIED = 0;
-  NODE_KIND_SERVER = 1;
-  NODE_KIND_DEVICE = 2;
-}
-
 message NodeSettings {
   // 8 random bytes, unique within the space.
   bytes id = 1;
-  NodeKind kind = 2;
-  // The node's overlay addresses: one IPv4, one IPv6, canonical text form.
-  string ipv4 = 3;
-  string ipv6 = 4;
-  // The space's overlay ranges: an IPv4 prefix inside 100.64.0.0/10 and a
-  // ULA /48, canonical text form.
-  string ipv4_network = 5;
-  string ipv6_network = 6;
-  // Transports this node listens on.
-  repeated Listener listeners = 7;
-  // Server settings, both off by default (devices have neither). With
-  // ingress off, the node's listeners accept only other servers and no
-  // device's section has its address; with egress off, no internet traffic
-  // leaves the space from it. With both off the node only relays.
-  bool allow_ingress = 8;
-  bool allow_egress = 9;
-  // The node's own name in its space's zone, a DNS label; devices' sections
-  // only, like every name.
-  string name = 10;
+  // The node's overlay addresses with the overlay network's length,
+  // canonical text form: `100.64.0.7/10`, `fd00:1:2::7/48`. The masked
+  // network is the space's (an IPv4 prefix inside 100.64.0.0/10 and a ULA
+  // /48), the address inside it.
+  string address_v4 = 11;
+  string address_v6 = 12;
+  // Present exactly when the node is a server; a device has none.
+  ServerSettings server = 13;
+
+  // Were kind, ipv4, ipv6, ipv4_network, ipv6_network, listeners,
+  // allow_ingress, allow_egress and name, before the configuration revision.
+  reserved 2 to 10;
 }
+
+// ServerSettings are a server's roles, one to one with config.json's, and
+// its listeners. A role is on when its message is present.
+message ServerSettings {
+  // Devices may connect. Absent: the node's listeners accept only other
+  // servers and no device's section has its address.
+  Ingress ingress = 1;
+  // The node forwards other nodes' packets (has routes).
+  Relay relay = 2;
+  // Internet traffic may leave the space from the node.
+  Egress egress = 3;
+  // Transports this node listens on.
+  repeated Listener listeners = 4;
+}
+
+message Ingress {}
+
+message Relay {}
+
+message Egress {}
 
 message Listener {
   string transport = 1;
@@ -261,8 +278,9 @@ message Endpoint {
 
 message InboundLink {
   bytes peer = 1;
-  // What the peer is, so a listener can tell devices from other nodes.
-  NodeKind peer_kind = 2;
+  // Present exactly when the peer is a server, so a listener can tell
+  // devices from other nodes.
+  PeerServer peer_server = 8;
   string transport = 3;
   // The transport's verifier for the peer's credential: a hash or public
   // key where the transport allows, so a seized node can't impersonate its
@@ -275,7 +293,13 @@ message InboundLink {
   bytes shaping = 6;
   // The MTU of the network under the link, as on an Endpoint.
   uint32 link_mtu = 7;
+
+  // Was peer_kind, before peer_server.
+  reserved 2;
 }
+
+// PeerServer marks an inbound link's peer as a server.
+message PeerServer {}
 
 // Route sends relayed packets for one destination to adjacent next hops.
 message Route {

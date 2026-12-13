@@ -539,7 +539,6 @@ func TestOpenChecksOnlyWellFormedness(t *testing.T) {
 	}{
 		{"control", [][]byte{good}, nil},
 		{"builder policy is not the reader's", [][]byte{sealedWith(func(pb *netmapv1.Section) {
-			pb.Node.Ipv4Network = "10.0.0.0/8"
 			pb.Peers[0].Paths = nil
 			pb.Links[0].Endpoints = nil
 		})}, nil},
@@ -548,14 +547,11 @@ func TestOpenChecksOnlyWellFormedness(t *testing.T) {
 		{"another key epoch", [][]byte{sealedWith(func(pb *netmapv1.Section) { pb.KeyEpoch++ })}, ErrMalformed},
 		{"no reader version", [][]byte{sealedWith(func(pb *netmapv1.Section) { pb.MinReader = 0 })}, ErrMalformed},
 		{"newer reader needed", [][]byte{sealedWith(func(pb *netmapv1.Section) { pb.MinReader = SectionReader + 1 })}, ErrUnsupportedFormat},
-		{"unknown own node kind", [][]byte{sealedWith(func(pb *netmapv1.Section) { pb.Node.Kind = 7 })}, ErrUnsupportedFormat},
-		{"own node kind out of range", [][]byte{sealedWith(func(pb *netmapv1.Section) { pb.Node.Kind = 300 })}, ErrUnsupportedFormat},
-		{"unspecified own node kind", [][]byte{sealedWith(func(pb *netmapv1.Section) { pb.Node.Kind = 0 })}, ErrMalformed},
 		{"peer is the node itself", [][]byte{sealedWith(func(pb *netmapv1.Section) { pb.Peers[0].Id = pb.Node.Id })}, ErrMalformed},
 		{"route repeated", [][]byte{sealedWith(func(pb *netmapv1.Section) {
 			pb.Routes = []*netmapv1.Route{{Destination: pb.Peers[0].Id}, {Destination: pb.Peers[0].Id}}
 		})}, ErrMalformed},
-		{"non-canonical address", [][]byte{sealedWith(func(pb *netmapv1.Section) { pb.Node.Ipv6 = "FD12:3456:789A::2" })}, ErrMalformed},
+		{"non-canonical address", [][]byte{sealedWith(func(pb *netmapv1.Section) { pb.Node.AddressV6 = "FD12:3456:789A::2/48" })}, ErrMalformed},
 		{"no padding marker", [][]byte{seal(t, pub, unpadded)}, ErrMalformed},
 		{"not protobuf", [][]byte{seal(t, pub, pad([]byte{0xff, 0xff}, minSectionSize))}, ErrMalformed},
 		{"two sections for one key", [][]byte{good, good}, ErrMalformed},

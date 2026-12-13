@@ -1,6 +1,7 @@
 package netmap
 
 import (
+	"net/netip"
 	"testing"
 
 	netmapv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap/v1"
@@ -31,11 +32,12 @@ func TestSectionFromProtoIsStrict(t *testing.T) {
 		{"no node settings", &device, func(pb *netmapv1.Section) { pb.Node = nil }},
 		{"short node id", &device, func(pb *netmapv1.Section) { pb.Node.Id = pb.Node.Id[:7] }},
 		{"long node id", &device, func(pb *netmapv1.Section) { pb.Node.Id = append(pb.Node.Id, 0) }},
-		{"IPv4 with leading zeros", &device, func(pb *netmapv1.Section) { pb.Node.Ipv4 = "100.100.000.002" }},
-		{"IPv6 upper case", &device, func(pb *netmapv1.Section) { pb.Node.Ipv6 = "FD12:3456:789A::2" }},
-		{"IPv6 not compressed", &device, func(pb *netmapv1.Section) { pb.Node.Ipv6 = "fd12:3456:789a:0:0:0:0:2" }},
-		{"IPv6 with zone", &device, func(pb *netmapv1.Section) { pb.Node.Ipv6 = "fd12:3456:789a::2%eth0" }},
-		{"prefix not canonical", &device, func(pb *netmapv1.Section) { pb.Node.Ipv6Network = "fd12:3456:789a:0::/48" }},
+		{"IPv4 with leading zeros", &device, func(pb *netmapv1.Section) { pb.Node.AddressV4 = "100.100.000.005/16" }},
+		{"IPv4 without a length", &device, func(pb *netmapv1.Section) { pb.Node.AddressV4 = "100.100.0.5" }},
+		{"IPv6 upper case", &device, func(pb *netmapv1.Section) { pb.Node.AddressV6 = "FD12:3456:789A::5/48" }},
+		{"IPv6 not compressed", &device, func(pb *netmapv1.Section) { pb.Node.AddressV6 = "fd12:3456:789a:0:0:0:0:5/48" }},
+		{"IPv6 with zone", &device, func(pb *netmapv1.Section) { pb.Node.AddressV6 = "fd12:3456:789a::5%eth0/48" }},
+		{"length with leading zero", &device, func(pb *netmapv1.Section) { pb.Node.AddressV6 = "fd12:3456:789a::5/048" }},
 		{"peer id short", &device, func(pb *netmapv1.Section) { pb.Peers[0].Id = []byte{1} }},
 		{"WireGuard key short", &device, func(pb *netmapv1.Section) { pb.Peers[0].WireguardPublicKey = pb.Peers[0].WireguardPublicKey[:31] }},
 		{"peer address not canonical", &device, func(pb *netmapv1.Section) { pb.Peers[0].Addresses[1] = "FD12:3456:789A::3" }},
@@ -50,18 +52,18 @@ func TestSectionFromProtoIsStrict(t *testing.T) {
 		{"endpoint port with leading zero", &device, func(pb *netmapv1.Section) { pb.Links[0].Endpoints[0].Address = "203.0.113.1:04500" }},
 		{"endpoint port too big", &device, func(pb *netmapv1.Section) { pb.Links[0].Endpoints[0].Address = "203.0.113.1:65536" }},
 		{"endpoint with zone", &device, func(pb *netmapv1.Section) { pb.Links[0].Endpoints[1].Address = "[fe80::1%eth0]:443" }},
-		{"listener host name", &entry, func(pb *netmapv1.Section) { pb.Node.Listeners[0].Address = "localhost:4500" }},
-		{"listener without host", &entry, func(pb *netmapv1.Section) { pb.Node.Listeners[0].Address = ":4500" }},
+		{"listener host name", &entry, func(pb *netmapv1.Section) { pb.Node.Server.Listeners[0].Address = "localhost:4500" }},
+		{"listener without host", &entry, func(pb *netmapv1.Section) { pb.Node.Server.Listeners[0].Address = ":4500" }},
 		{"section blob hash short", &device, func(pb *netmapv1.Section) { pb.Blobs[0].Sha256 = []byte{1} }},
 		{"section blob of size 0", &device, func(pb *netmapv1.Section) { pb.Blobs[0].Size = 0 }},
-		{"inbound peer short", &entry, func(pb *netmapv1.Section) { pb.Inbound[0].Peer = []byte{1} }},
+		{"inbound peer short", &entry, func(pb *netmapv1.Section) { pb.InboundAllowlist[0].Peer = []byte{1} }},
 		{"route destination short", &entry, func(pb *netmapv1.Section) { pb.Routes[0].Destination = []byte{1} }},
 		{"next hop short", &entry, func(pb *netmapv1.Section) { pb.Routes[0].NextHops[0] = []byte{1} }},
 		{"next hop zero", &entry, func(pb *netmapv1.Section) { pb.Routes[0].NextHops[0] = make([]byte, 8) }},
-		{"rule matcher unspecified", &device, func(pb *netmapv1.Section) { pb.Rules[0].Match = 0 }},
-		{"rule action unspecified", &device, func(pb *netmapv1.Section) { pb.Rules[0].Action = 0 }},
-		{"cidr not canonical", &device, func(pb *netmapv1.Section) { pb.Rules[3].Value = "2001:DB8::/32" }},
-		{"cidr not a prefix", &device, func(pb *netmapv1.Section) { pb.Rules[3].Value = "2001:db8::" }},
+		{"rule matcher unspecified", &device, func(pb *netmapv1.Section) { pb.RoutingRules[0].Match = 0 }},
+		{"rule action unspecified", &device, func(pb *netmapv1.Section) { pb.RoutingRules[0].Action = 0 }},
+		{"cidr not canonical", &device, func(pb *netmapv1.Section) { pb.RoutingRules[3].Value = "2001:DB8::/32" }},
+		{"cidr not a prefix", &device, func(pb *netmapv1.Section) { pb.RoutingRules[3].Value = "2001:db8::" }},
 		{"chain exit short", &device, func(pb *netmapv1.Section) { pb.Chains[0].Exit = []byte{1} }},
 		{"chain exit is the node", &device, func(pb *netmapv1.Section) { pb.Chains[0].Exit = pb.Node.Id }},
 		{"chain unnamed", &device, func(pb *netmapv1.Section) { pb.Chains[0].Name = "" }},
@@ -79,5 +81,108 @@ func TestSectionFromProtoIsStrict(t *testing.T) {
 				t.Error("accepted")
 			}
 		})
+	}
+}
+
+// TestReaderChecksOverlayAddresses: the masked network of each address
+// must be the space's overlay network, so a node never takes an address
+// outside the overlay ranges.
+func TestReaderChecksOverlayAddresses(t *testing.T) {
+	f := newFixture(t, 1, 1)
+	h := Header{SpaceID: f.contents.SpaceID, Version: 1}
+	device := f.contents.Recipients[1].Section
+	tests := []struct {
+		name   string
+		v4, v6 string
+		ok     bool
+	}{
+		{"control", "100.100.0.2/16", "fd12:3456:789a::2/48", true},
+		{"the whole CGNAT range", "100.100.0.2/10", "fd12:3456:789a::2/48", true},
+		{"IPv4 outside CGNAT", "10.0.0.2/8", "fd12:3456:789a::2/48", false},
+		{"IPv4 network wider than CGNAT", "100.100.0.2/9", "fd12:3456:789a::2/48", false},
+		{"IPv4 host route outside the space's length", "100.100.0.2/33", "fd12:3456:789a::2/48", false},
+		{"IPv4 field holds IPv6", "fd12:3456:789a::2/48", "fd12:3456:789a::2/48", false},
+		{"IPv6 outside ULA", "100.100.0.2/16", "2001:db8::2/48", false},
+		{"IPv6 network not a /48", "100.100.0.2/16", "fd12:3456:789a::2/64", false},
+		{"IPv6 field holds IPv4", "100.100.0.2/16", "100.100.0.2/16", false},
+		{"IPv6 field holds IPv4-mapped IPv6", "100.100.0.2/16", "::ffff:100.100.0.2/112", false},
+		{"no IPv4 address", "", "fd12:3456:789a::2/48", false},
+		{"no IPv6 address", "100.100.0.2/16", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pb := sectionToProto(&device, &h)
+			pb.Node.AddressV4, pb.Node.AddressV6 = tt.v4, tt.v6
+			s, err := sectionFromProto(pb)
+			if err == nil {
+				err = s.wellFormed()
+			}
+			if (err == nil) != tt.ok {
+				t.Fatalf("err = %v, want ok %v", err, tt.ok)
+			}
+		})
+	}
+
+	// The builder holds the address and the network apart: an address
+	// outside the network it is given is refused, not silently re-masked.
+	outside := device
+	outside.Node.IPv4 = netip.MustParseAddr("100.101.0.2")
+	if err := outside.wellFormed(); err == nil {
+		t.Error("an IPv4 address outside its network passes")
+	}
+	outside = device
+	outside.Node.IPv6 = netip.MustParseAddr("fd12:3456:789b::2")
+	if err := outside.wellFormed(); err == nil {
+		t.Error("an IPv6 address outside its network passes")
+	}
+}
+
+// TestRoutesNeedRelay: relaying is explicit. A reader refuses a section
+// with routes whose node has no relay role, a server's included.
+func TestRoutesNeedRelay(t *testing.T) {
+	f := newFixture(t, 2, 1) // 0 entry (relays), 1 exit, 2 device
+	h := Header{SpaceID: f.contents.SpaceID, Version: 1}
+	entry := f.contents.Recipients[0].Section
+	if len(entry.Routes) == 0 || !entry.Node.AllowRelay {
+		t.Fatal("the fixture's entry doesn't relay")
+	}
+	read := func(pb *netmapv1.Section) (Section, error) {
+		s, err := sectionFromProto(pb)
+		if err == nil {
+			err = s.wellFormed()
+		}
+		return s, err
+	}
+
+	pb := sectionToProto(&entry, &h)
+	if got, err := read(pb); err != nil || !got.Node.AllowRelay || got.Node.Kind != NodeServer {
+		t.Fatalf("control: relay %v, kind %v, err %v", got.Node.AllowRelay, got.Node.Kind, err)
+	}
+	pb.Node.Server.Relay = nil
+	if _, err := read(pb); err == nil {
+		t.Error("a server's section with routes and no relay is accepted")
+	}
+	pb.Routes = nil
+	if got, err := read(pb); err != nil || got.Node.AllowRelay {
+		t.Errorf("a server with no relay and no routes: relay %v, err %v", got.Node.AllowRelay, err)
+	}
+
+	// A device can't relay at all: its section has no server settings.
+	device := f.contents.Recipients[2].Section
+	pb = sectionToProto(&device, &h)
+	pb.Routes = []*netmapv1.Route{{Destination: pb.Peers[0].Id, NextHops: [][]byte{pb.Peers[0].Id}}}
+	if _, err := read(pb); err == nil {
+		t.Error("a device's section with routes is accepted")
+	}
+
+	// Build refuses what a reader would.
+	f.contents.Recipients[0].Section.Node.AllowRelay = false
+	if _, err := Build(f.signing, f.contents); err == nil {
+		t.Error("Build wrote routes for a server without relay")
+	}
+	f.contents.Recipients[0].Section.Node.AllowRelay = true
+	f.contents.Recipients[2].Section.Node.AllowRelay = true
+	if _, err := Build(f.signing, f.contents); err == nil {
+		t.Error("Build gave a device the relay role")
 	}
 }

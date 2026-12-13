@@ -535,6 +535,11 @@ func consumeBytesField(b []byte, want protowire.Number) (value, rest []byte, err
 // to it. Only reader checks run here (lengths, encodings, ids); builder
 // policy is Build's.
 func (m *Map) Open(key NodePrivateKey) (Section, error) {
+	return m.open(key, SectionReader)
+}
+
+// open is Open for a node whose section reader is reader.
+func (m *Map) open(key NodePrivateKey, reader uint64) (Section, error) {
 	if err := m.usable(); err != nil {
 		return Section{}, err
 	}
@@ -559,21 +564,21 @@ func (m *Map) Open(key NodePrivateKey) (Section, error) {
 	if err != nil {
 		return Section{}, fmt.Errorf("%w: section: %v", ErrMalformed, err)
 	}
-	reader, err := scanVarint(content, 1)
+	needs, err := scanVarint(content, 1)
 	switch {
 	case err != nil:
 		return Section{}, fmt.Errorf("%w: section: %v", ErrMalformed, err)
-	case reader == 0:
+	case needs == 0:
 		return Section{}, fmt.Errorf("%w: section without a reader version", ErrMalformed)
-	case reader > SectionReader:
-		return Section{}, fmt.Errorf("%w: section needs reader %d, this node is %d", ErrUnsupportedFormat, reader, SectionReader)
+	case needs > reader:
+		return Section{}, fmt.Errorf("%w: section needs reader %d, this node is %d", ErrUnsupportedFormat, needs, reader)
 	}
 	var pb netmapv1.Section
 	if err := proto.Unmarshal(content, &pb); err != nil {
 		return Section{}, fmt.Errorf("%w: section: %v", ErrMalformed, err)
 	}
 	h := &m.header
-	if uint64(pb.GetMinReader()) != reader || !bytes.Equal(pb.GetSpaceId(), h.SpaceID[:]) ||
+	if uint64(pb.GetMinReader()) != needs || !bytes.Equal(pb.GetSpaceId(), h.SpaceID[:]) ||
 		pb.GetKeyEpoch() != h.KeyEpoch || pb.GetMapVersion() != h.Version {
 		return Section{}, fmt.Errorf("%w: section belongs to another map", ErrMalformed)
 	}
@@ -587,7 +592,7 @@ func (m *Map) Open(key NodePrivateKey) (Section, error) {
 	case err != nil:
 		return Section{}, fmt.Errorf("%w: section: %v", ErrMalformed, err)
 	}
-	s.MinReader = uint32(reader)
+	s.MinReader = uint32(needs)
 	return s, nil
 }
 
