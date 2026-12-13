@@ -177,10 +177,34 @@ func writeNeighbors(line func(string, ...any), ns []*localapiv1.Neighbor) {
 	}
 }
 
+// nonzero lists the counters prefix+name that aren't zero, as "name n",
+// in the order given; "" if all are.
+func nonzero(counters map[string]uint64, prefix string, names ...string) string {
+	var parts []string
+	for _, name := range names {
+		if v := counters[prefix+name]; v > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d", name, v))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// parenthesized is s in parentheses after a space, "" for "".
+func parenthesized(s string) string {
+	if s == "" {
+		return ""
+	}
+	return " (" + s + ")"
+}
+
 // writeCounters writes the route table's counters, and the nonzero drops.
 func writeCounters(line func(string, ...any), counters map[string]uint64) {
 	if n := counters["route_table.routes"]; n > 0 {
-		line("route table:\t%d routes, re-applied %d times", n, counters["route_table.reapplies"])
+		line("route table:\t%d routes, re-applied %d times%s", n, counters["route_table.reapplies"],
+			parenthesized(nonzero(counters, "route_table.reapplies.", "change", "backstop", "retry", "resume", "guard")))
+		if events := nonzero(counters, "route_table.events.", "links", "addresses", "routes", "rules", "lost"); events != "" {
+			line("\trouting events seen: %s", events)
+		}
 		if ahead := counters["route_table.rules_ahead"]; ahead > 0 {
 			line("\t%d policy rules of other software come first and may route around the tunnel", ahead)
 		}

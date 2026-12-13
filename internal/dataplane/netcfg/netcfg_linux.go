@@ -187,6 +187,8 @@ type linuxConfigurator struct {
 
 	// Every route with proto is ours, so routes need no records.
 	links ledger
+	// events counts what Watch signalled for, by kind.
+	events watchTally
 }
 
 // routeKey is a route's identity in the kernel: two routes with the same

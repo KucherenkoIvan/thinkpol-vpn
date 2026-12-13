@@ -636,3 +636,54 @@ func TestACorruptRecordIsCountedAndWarnedOnceWhileUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// countingConfigurator is a fakeConfigurator that counts routing events
+// (netcfg.EventCounter).
+type countingConfigurator struct {
+	*fakeConfigurator
+	events netcfg.WatchEvents
+}
+
+func (c countingConfigurator) WatchEvents() netcfg.WatchEvents { return c.events }
+
+// The status says what triggered each re-apply (the check after an
+// Enforce, a burst of events, the guard's own event, a retry while
+// failing), the triggers add up to the re-applies, and the configurator's
+// routing events come along.
+func TestStatusSaysWhatTriggeredEachReapply(t *testing.T) {
+	t.Parallel()
+	f := &fakeConfigurator{events: make(chan struct{}), survey: up()}
+	g := newFakeGuard(f)
+	c := countingConfigurator{f, netcfg.WatchEvents{Links: 4, Addresses: 3, Routes: 2, Rules: 5, Lost: 1}}
+	e := routetable.OpenWithGuard(c, g, nil)
+	t.Cleanup(func() {
+		if err := e.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := e.Enforce(t.Context(), routetable.Want{TUN: "thinkpol0"}); err != nil {
+		t.Fatal(err)
+	}
+	by := func() routetable.Triggers { return e.Status().ReappliesBy }
+	eventually(t, "the check after Enforce", func() bool { return by().Resume == 1 })
+	f.events <- struct{}{}
+	eventually(t, "a re-apply on an event", func() bool { return by().Change == 1 })
+	g.events <- struct{}{}
+	eventually(t, "the guard put back on its event", func() bool { return by().Guard == 1 })
+	f.setFail(true)
+	f.events <- struct{}{}
+	eventually(t, "a failed re-apply", func() bool { return e.Status().Error == routetable.ErrorReapply })
+	f.setFail(false)
+	eventually(t, "the retry", func() bool { return e.Status().Enforced })
+
+	st := e.Status()
+	if want := (routetable.Triggers{Change: 2, Retry: 1, Resume: 1, Guard: 1}); st.ReappliesBy != want {
+		t.Errorf("re-applies by trigger %+v, want %+v", st.ReappliesBy, want)
+	}
+	if b := st.ReappliesBy; b.Change+b.Backstop+b.Retry+b.Resume+b.Guard != st.Reapplies {
+		t.Errorf("the triggers %+v don't add up to the %d re-applies", b, st.Reapplies)
+	}
+	if st.Events != c.events {
+		t.Errorf("events %+v, want the configurator's %+v", st.Events, c.events)
+	}
+}

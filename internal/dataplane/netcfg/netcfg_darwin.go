@@ -146,7 +146,7 @@ type kernel interface {
 	setUp(name string, up bool) error
 	// watch signals routing changes (see Configurator.Watch) until ctx
 	// ends; the channel closes then or when watching fails.
-	watch(ctx context.Context) (<-chan struct{}, error)
+	watch(ctx context.Context, events *watchTally) (<-chan struct{}, error)
 	close() error
 }
 
@@ -168,6 +168,8 @@ type darwinConfigurator struct {
 	// the record, whatever the write-ahead's undo says.
 	pinned map[rkey]bool
 	links  ledger
+	// events counts what Watch signalled for, by kind.
+	events watchTally
 }
 
 // newDarwin takes owner's place in path (its lock and its record; the
@@ -788,12 +790,15 @@ func (c *darwinConfigurator) Watch(ctx context.Context) (<-chan struct{}, error)
 	if c.closed {
 		return nil, ErrClosed
 	}
-	ch, err := c.k.watch(ctx)
+	ch, err := c.k.watch(ctx, &c.events)
 	if err != nil {
 		return nil, fmt.Errorf("netcfg: watch routes: %w", err)
 	}
 	return ch, nil
 }
+
+// WatchEvents counts the events Watch signalled for (EventCounter).
+func (c *darwinConfigurator) WatchEvents() WatchEvents { return c.events.events() }
 
 func (c *darwinConfigurator) Close() error {
 	c.mu.Lock()

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/vishvananda/netlink"
+	"github.com/vishvananda/netlink/nl"
 	"golang.org/x/sys/unix"
 )
 
@@ -290,19 +291,55 @@ func TestRelevantRuleEvents(t *testing.T) {
 	for _, typ := range []uint16{unix.RTM_NEWRULE, unix.RTM_DELRULE} {
 		for name, tc := range map[string]struct {
 			data []byte
-			want bool
+			want watchEvent
 		}{
-			"ours":       {ruleMsg(r, proto), true},
-			"another's":  {ruleMsg(r, proto+1), false},
-			"unreadable": {rawRuleMsg(unix.AF_INET, 24, unix.FR_ACT_TO_TBL, rta(unix.FRA_DST, []byte{192, 0, 2})), true},
-			"too short":  {[]byte{unix.AF_INET, 0, 0, 0}, true},
+			"ours":       {ruleMsg(r, proto), eventRule},
+			"another's":  {ruleMsg(r, proto+1), eventNone},
+			"unreadable": {rawRuleMsg(unix.AF_INET, 24, unix.FR_ACT_TO_TBL, rta(unix.FRA_DST, []byte{192, 0, 2})), eventRule},
+			"too short":  {[]byte{unix.AF_INET, 0, 0, 0}, eventRule},
 		} {
 			m := syscall.NetlinkMessage{Header: syscall.NlMsghdr{Type: typ}, Data: tc.data}
-			if got := c.relevant(m); got != tc.want {
-				t.Errorf("type %d, %s: relevant %v, want %v", typ, name, got, tc.want)
+			if got := c.eventOf(m); got != tc.want {
+				t.Errorf("type %d, %s: event %v, want %v", typ, name, got, tc.want)
 			}
 		}
 	}
 }
 
 func pfx(s string) netip.Prefix { return netip.MustParsePrefix(s) }
+
+// Links count when they come, go or change a flag; routes when they are
+// ours and deleted, or in main as the kernel's or an unowned default;
+// anything else is no event.
+func TestLinkAndRouteEventKinds(t *testing.T) {
+	const proto = 86
+	c := &linuxConfigurator{proto: proto}
+	link := func(typ uint16, change uint32) syscall.NetlinkMessage {
+		m := nl.NewIfInfomsg(unix.AF_UNSPEC)
+		m.Change = change
+		return syscall.NetlinkMessage{Header: syscall.NlMsghdr{Type: typ}, Data: m.Serialize()}
+	}
+	route := func(typ uint16, table, protocol, kind uint8, dstLen uint8) syscall.NetlinkMessage {
+		m := nl.RtMsg{RtMsg: unix.RtMsg{Family: unix.AF_INET, Table: table, Protocol: protocol, Type: kind, Dst_len: dstLen}}
+		return syscall.NetlinkMessage{Header: syscall.NlMsghdr{Type: typ}, Data: m.Serialize()}
+	}
+	for name, tc := range map[string]struct {
+		m    syscall.NetlinkMessage
+		want watchEvent
+	}{
+		"a link gone":                     {link(unix.RTM_DELLINK, 0), eventLink},
+		"a link's flags changed":          {link(unix.RTM_NEWLINK, unix.IFF_UP), eventLink},
+		"a link's statistics":             {link(unix.RTM_NEWLINK, 0), eventNone},
+		"a kernel on-link route added":    {route(unix.RTM_NEWROUTE, unix.RT_TABLE_MAIN, unix.RTPROT_KERNEL, unix.RTN_UNICAST, 24), eventRoute},
+		"an unowned default route":        {route(unix.RTM_NEWROUTE, unix.RT_TABLE_MAIN, unix.RTPROT_DHCP, unix.RTN_UNICAST, 0), eventRoute},
+		"a static route in main":          {route(unix.RTM_NEWROUTE, unix.RT_TABLE_MAIN, unix.RTPROT_BOOT, unix.RTN_UNICAST, 24), eventNone},
+		"a kernel route in another table": {route(unix.RTM_NEWROUTE, unix.RT_TABLE_LOCAL, unix.RTPROT_KERNEL, unix.RTN_UNICAST, 32), eventNone},
+		"our route deleted":               {route(unix.RTM_DELROUTE, 200, proto, unix.RTN_UNREACHABLE, 0), eventRoute},
+		"our route added":                 {route(unix.RTM_NEWROUTE, 200, proto, unix.RTN_UNICAST, 0), eventNone},
+		"a short route message":           {syscall.NetlinkMessage{Header: syscall.NlMsghdr{Type: unix.RTM_NEWROUTE}, Data: []byte{1}}, eventNone},
+	} {
+		if got := c.eventOf(tc.m); got != tc.want {
+			t.Errorf("%s: event %v, want %v", name, got, tc.want)
+		}
+	}
+}

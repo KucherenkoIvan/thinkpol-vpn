@@ -411,8 +411,13 @@ type Status struct {
 	// LastApply is how long the last successful Apply took.
 	LastApply time.Duration
 	// Reapplies counts re-Applies after a change or the backstop (most
-	// change nothing).
+	// change nothing), the guard's alone included.
 	Reapplies uint64
+	// ReappliesBy splits Reapplies by what triggered each.
+	ReappliesBy Triggers
+	// Events counts the routing events the configurator's Watch signalled
+	// for, by kind (netcfg.EventCounter); zero where it counts none.
+	Events netcfg.WatchEvents
 	// RulesAhead counts what other software has in place that may route
 	// around the tunnel and the layout can't override (Layout.Ahead): policy
 	// rules before ours (a mesh VPN's, say) on Linux, host routes over
@@ -431,6 +436,51 @@ type Status struct {
 	// survey: with a corrupt record, the routes it named that are still
 	// there.
 	UnownedRoutes int
+}
+
+// Triggers counts re-applies by what triggered them. Their sum is
+// Status.Reapplies.
+type Triggers struct {
+	// Change: a burst of the routing events Watch reports.
+	Change uint64
+	// Backstop: Backstop passed without one.
+	Backstop uint64
+	// Retry: RetryAfter passed while the routes or the guard failed.
+	Retry uint64
+	// Resume: the check after an Enforce of a new Want, for what changed
+	// while the watcher was paused.
+	Resume uint64
+	// Guard: the guard's own Watch; the guard alone is put back.
+	Guard uint64
+}
+
+// Trigger is what triggered a re-apply, as the log names it; "" is an
+// Enforce's own Apply, which isn't one.
+type Trigger string
+
+// The triggers.
+const (
+	TriggerChange   Trigger = "change"
+	TriggerBackstop Trigger = "backstop"
+	TriggerRetry    Trigger = "retry"
+	TriggerResume   Trigger = "resume"
+	TriggerGuard    Trigger = "guard"
+)
+
+// count adds one re-apply triggered by t.
+func (c *Triggers) count(t Trigger) {
+	switch t {
+	case TriggerChange:
+		c.Change++
+	case TriggerBackstop:
+		c.Backstop++
+	case TriggerRetry:
+		c.Retry++
+	case TriggerResume:
+		c.Resume++
+	case TriggerGuard:
+		c.Guard++
+	}
 }
 
 // ErrorCode is what Status.Error and Status.GuardError say is wrong: a
@@ -568,14 +618,16 @@ func (e *Enforcer) Enforce(ctx context.Context, w Want) error {
 	}
 	e.pauseWatching()
 	defer e.startWatching(true)
-	return e.apply(ctx, w, false)
+	return e.apply(ctx, w, "")
 }
 
 // apply puts w in place against the OS's routing as it is now, records
 // it as the last Want (and the last applied one if its routes went in),
 // then puts the guard for that state in place (guardFor). The watcher is
-// paused or apply runs on it. Only the routes' failure is returned.
-func (e *Enforcer) apply(ctx context.Context, w Want, again bool) error {
+// paused or apply runs on it. A re-apply names its trigger; an Enforce's
+// own Apply has none. Only the routes' failure is returned.
+func (e *Enforcer) apply(ctx context.Context, w Want, trigger Trigger) error {
+	again := trigger != ""
 	start := time.Now()
 	s, err := e.cfg.Survey(ctx)
 	var l Layout
@@ -604,6 +656,7 @@ func (e *Enforcer) apply(ctx context.Context, w Want, again bool) error {
 	e.status.Enforced = err == nil
 	if again {
 		e.status.Reapplies++
+		e.status.ReappliesBy.count(trigger)
 	}
 	if err != nil {
 		e.status.Error = ErrorApply
@@ -624,7 +677,11 @@ func (e *Enforcer) apply(ctx context.Context, w Want, again bool) error {
 	}
 	e.status.RulesAhead, e.status.OverlayAhead = l.Ahead, l.OverlayAhead
 	if !again || e.status.Routes != len(l.Config.Routes) {
-		e.log.Info("route table applied", "routes", len(l.Config.Routes), "took", took.Round(time.Millisecond))
+		args := []any{"routes", len(l.Config.Routes), "took", took.Round(time.Millisecond)}
+		if again {
+			args = append(args, "trigger", trigger)
+		}
+		e.log.Info("route table applied", args...)
 		e.status.LastApply = took
 	}
 	e.status.Routes = len(l.Config.Routes)
@@ -727,8 +784,12 @@ func (e *Enforcer) applyGuard(ctx context.Context, x Exempt) {
 // Status reports the enforcer's state; it never waits for an Apply.
 func (e *Enforcer) Status() Status {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.status
+	st := e.status
+	e.mu.Unlock()
+	if c, ok := e.cfg.(netcfg.EventCounter); ok {
+		st.Events = c.WatchEvents()
+	}
+	return st
 }
 
 // Close stops watching and removes everything in place: the guard first,
@@ -772,15 +833,16 @@ func (e *Enforcer) watch(ctx context.Context, check bool) {
 			return
 		}
 		if e.retryIn() == 0 {
-			e.reapply(ctx)
+			e.reapply(ctx, TriggerResume)
 		}
 	}
 	for {
-		wait, unsupported := e.backstop()
+		wait, retrying, unsupported := e.backstop()
 		if unsupported {
 			return // nothing to retry: Close still removes what's left
 		}
 		timer := time.NewTimer(wait)
+		trigger := TriggerChange
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -805,6 +867,10 @@ func (e *Enforcer) watch(ctx context.Context, check bool) {
 			e.reapplyGuard(ctx)
 			continue
 		case <-timer.C:
+			trigger = TriggerBackstop
+			if retrying {
+				trigger = TriggerRetry
+			}
 		case _, ok := <-w.ch:
 			timer.Stop()
 			if !ok {
@@ -818,7 +884,7 @@ func (e *Enforcer) watch(ctx context.Context, check bool) {
 				continue // the timer retries, RetryAfter after the last attempt
 			}
 		}
-		e.reapply(ctx)
+		e.reapply(ctx, trigger)
 	}
 }
 
@@ -875,19 +941,20 @@ func (e *Enforcer) subscribeGuard(ctx context.Context, w *watches) {
 // backstop is how long watch waits for a change before it re-applies
 // anyway: while the routes fail, until RetryAfter after the last attempt
 // (retryIn); RetryAfter while the guard alone fails; else Backstop.
-// unsupported once the table can't be held at all.
-func (e *Enforcer) backstop() (wait time.Duration, unsupported bool) {
+// retrying says it is one of the first two; unsupported once the table
+// can't be held at all.
+func (e *Enforcer) backstop() (wait time.Duration, retrying, unsupported bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	switch {
 	case e.failing:
-		wait = e.retryInLocked()
+		wait, retrying = e.retryInLocked(), true
 	case e.guardFailing:
-		wait = RetryAfter
+		wait, retrying = RetryAfter, true
 	default:
 		wait = Backstop
 	}
-	return wait, e.unsupported
+	return wait, retrying, e.unsupported
 }
 
 // retryIn is how long until the routes may be re-applied: while they
@@ -925,14 +992,15 @@ func (e *Enforcer) settle(ctx context.Context, ch <-chan struct{}) bool {
 	}
 }
 
-func (e *Enforcer) reapply(ctx context.Context) {
+// reapply puts the last Want back, counted under trigger.
+func (e *Enforcer) reapply(ctx context.Context, trigger Trigger) {
 	e.mu.Lock()
 	w, unsupported := e.want, e.unsupported
 	e.mu.Unlock()
 	if w == nil || unsupported || ctx.Err() != nil {
 		return
 	}
-	switch err := e.apply(ctx, *w, true); {
+	switch err := e.apply(ctx, *w, trigger); {
 	case err == nil:
 	case errors.Is(err, errors.ErrUnsupported):
 		// Terminal: watch stops.
@@ -957,5 +1025,6 @@ func (e *Enforcer) reapplyGuard(ctx context.Context) {
 	e.applyGuard(ctx, guardFor(*held, *want))
 	e.mu.Lock()
 	e.status.Reapplies++
+	e.status.ReappliesBy.count(TriggerGuard)
 	e.mu.Unlock()
 }

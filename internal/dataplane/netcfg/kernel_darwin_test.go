@@ -78,24 +78,27 @@ func TestMaskBits(t *testing.T) {
 	}
 }
 
-func TestRelevantRoutingEvents(t *testing.T) {
+func TestRoutingEventKinds(t *testing.T) {
 	rm := func(typ, flags int) route.Message { return &route.RouteMessage{Type: typ, Flags: flags} }
 	for _, tc := range []struct {
 		m    route.Message
-		want bool
+		want watchEvent
 	}{
-		{&route.InterfaceMessage{Type: unix.RTM_IFINFO}, true},
-		{&route.InterfaceAddrMessage{Type: unix.RTM_NEWADDR}, true},
-		{rm(unix.RTM_ADD, unix.RTF_UP|unix.RTF_GATEWAY), true},             // a default or a classless route
-		{rm(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_STATIC|routeFlag), true}, // ours, deleted
-		{rm(unix.RTM_ADD, unix.RTF_UP|unix.RTF_STATIC|routeFlag), false},   // ours (or another owner's), added
-		{rm(unix.RTM_ADD, unix.RTF_UP|unix.RTF_HOST|unix.RTF_WASCLONED), false},
-		{rm(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_GATEWAY|unix.RTF_IFSCOPE), false},
-		{rm(unix.RTM_GET, unix.RTF_UP), false},
-		{rm(unix.RTM_MISS, 0), false},
+		{&route.InterfaceMessage{Type: unix.RTM_IFINFO}, eventLink},
+		{&route.InterfaceAddrMessage{Type: unix.RTM_NEWADDR}, eventAddress},
+		{&route.InterfaceAddrMessage{Type: unix.RTM_DELADDR}, eventAddress},
+		{rm(unix.RTM_ADD, unix.RTF_UP|unix.RTF_GATEWAY), eventRoute},                            // a default or a classless route
+		{rm(unix.RTM_CHANGE, unix.RTF_UP|unix.RTF_GATEWAY|routeFlag), eventRoute},               // ours, changed in place
+		{rm(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_STATIC|routeFlag), eventRoute},                // ours, deleted
+		{rm(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_HOST|unix.RTF_IFSCOPE|routeFlag), eventRoute}, // ours, scoped, deleted
+		{rm(unix.RTM_ADD, unix.RTF_UP|unix.RTF_STATIC|routeFlag), eventNone},                    // ours (or another owner's), added
+		{rm(unix.RTM_ADD, unix.RTF_UP|unix.RTF_HOST|unix.RTF_WASCLONED), eventNone},
+		{rm(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_GATEWAY|unix.RTF_IFSCOPE), eventNone},
+		{rm(unix.RTM_GET, unix.RTF_UP), eventNone},
+		{rm(unix.RTM_MISS, 0), eventNone},
 	} {
-		if got := relevant(tc.m); got != tc.want {
-			t.Errorf("%+v: %v", tc.m, got)
+		if got := eventOf(tc.m); got != tc.want {
+			t.Errorf("%+v: event %v, want %v", tc.m, got, tc.want)
 		}
 	}
 }

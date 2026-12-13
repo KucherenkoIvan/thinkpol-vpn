@@ -206,4 +206,8 @@
 // addresses changed, an unscoped route came, went or changed (but for
 // thinkpol's own adds), and a scoped route of thinkpol's went; the
 // kernel's clones never count. A lost burst (ENOBUFS) signals too.
+//
+// Both adapters count the events they signal for, by kind and before
+// coalescing ([EventCounter], [WatchEvents]: links, addresses, routes,
+// rules, lost), so a device can say what drives its owner's re-applies.
 package netcfg
