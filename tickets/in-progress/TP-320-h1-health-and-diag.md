@@ -8,7 +8,7 @@ repo: thinkpol-vpn
 size: M
 depends_on: []
 refs: [docs/design/link-health.md#health-and-cores-reactions, docs/design/link-health.md#the-plugin-interface, docs/design/link-health.md#status-and-diagnostics]
-owner: "tp-320-impl"
+owner: "tp-320-fix"
 branch: "tp-320-link-health-h1"
 ---
 
@@ -45,3 +45,4 @@ No behaviour change: defaults equal today's behaviour. Until TP-310 lands, `real
 - 2026-12-13 checks, Linux: `make test` on 2f4f698d exit 0. Full `make lab-test` on 2f4f698d exit 2: everything passed but the long stream's `TestNotSentLowatKeepsThroughput` (bounded median 60.80 against 80.02 Mbit/s, bounds 111–264 KB in its first two runs; the kernel arm's own runs were 24 and 34 Mbit/s too, with both streams running at once); its status parsing worked (bounds read from `diag`). Rerun alone, with TP-303's lossy labs (`lab-test-long`, parallel 1: TestALossyConnectionMovesToACleanOne, TestUniformLossDoesNotChurn, TestALossyConnectionOlderThanTheShadowBoundMoves, TestNotSentLowatKeepsThroughput) exit 0, and the throughput test alone exit 0 (5m10s). Merged master (docs and tickets only); full `make lab-test` on 5e506490 exit 3: every test passed, the default stream over its budget (19m41s > 15m, the censor matrix's reference and control rows slowest), NOT JUDGED 1 (reality / active prober, by design)
 - 2026-12-13 for H2–H5 and TP-304: `LinkStatus.Health`, `HealthPulled` and `Diag`; local API `Link` 15–16 reserved, 17 free (TP-304's `min_rtt`), `health` 18, `health_reason` 19, `diag` 20; reality's `Diag` takes more keys freely (`records_out`). Not built: a candidate's or backup's health (H3a/H5 pull it), reality's relative windows (H3b), `srtt` in reality's diag. Out of scope, for the board: TP-336's text names `unsent_bound` as a link field; it is in `diag` now
 - 2026-12-13 in-progress → review — owner: tp-320-impl, branch: tp-320-link-health-h1
+- 2026-12-13 review → in-progress — owner: tp-320-fix, branch: tp-320-link-health-h1 (review round 1: F1–F5 and the nits)
