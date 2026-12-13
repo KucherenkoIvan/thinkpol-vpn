@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: []
 refs: [docs/design/config-revision.md#the-space-directory-nodekey-spacepub-mapbin]
-owner: ""
-branch: ""
+owner: tp-315-impl
+branch: tp-315-key-files
 ---
 
 ## Goal
@@ -34,3 +34,4 @@ Every key file keygen writes names what each value is, and each value carries a 
 
 ## Log
 - 2026-12-11 created in backlog (configuration revision r6, approved by the owner 2026-12-11)
+- 2026-12-13 backlog → in-progress — owner: tp-315-impl, branch: tp-315-key-files
