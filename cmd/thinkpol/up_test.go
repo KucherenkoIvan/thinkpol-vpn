@@ -233,7 +233,7 @@ func noSecrets(t *testing.T, keys, out string) {
 func TestUpFlagsOverrideTheEnvironment(t *testing.T) {
 	unsetTHINKPOL(t)
 	code, _, stderr := runCLI(t, "up", "-h")
-	for _, want := range []string{"-state", "(env THINKPOL_STATE_DIR)", "-log-level", "(env THINKPOL_LOG_LEVEL)", "-dns-upstream"} {
+	for _, want := range []string{"-state", "(env THINKPOL_STATE_DIR)", "-log-level", "(env THINKPOL_DNS_UPSTREAM)", "-dns-upstream", "-transports.reality.redial.min-wait"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("exit %d, help misses %q:\n%s", code, want, stderr)
 		}

@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -122,8 +123,8 @@ func (a *markAsks) got() []TransportOptions {
 // A device's sockets and the supervisor's (the root namespace's) are
 // marked past the route table; a worker's, in its namespace, are not,
 // nor a device's that routes the overlay alone (the OS routes its links).
-// Each gets the node's connect timeout and unsent bound, a worker through
-// its config.
+// Each gets the node's connect timeout, unsent bound and config.json's
+// transport options, a worker through its config.
 func TestTransportsMarkSocketsPerMode(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
@@ -146,6 +147,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.stateDir(t, tc.keys, 1))
 			cfg.Mode, cfg.RouteScope, cfg.ConnectTimeout, cfg.NotSentLowat = tc.mode, tc.scope, 3*time.Second, tc.lowat
+			cfg.TransportOptions = map[string]json.RawMessage{"udp": json.RawMessage(`{"max_send_mtu":1400}`)}
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {
 				t.Fatal(err)
@@ -159,7 +161,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := tc.want
-			want.MarkSockets, want.ConnectTimeout = tc.mark, 3*time.Second
+			want.MarkSockets, want.ConnectTimeout, want.Options = tc.mark, 3*time.Second, cfg.TransportOptions
 			if asks.unloggedCalls() != 0 {
 				t.Error("transports asked for without the node's logger")
 			}
@@ -175,7 +177,8 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		base := w.dataPlane(reg, NodeKeys{}, nil)
 		base.Namespace.Transports = asks.transports(reg)
 		sess := newFakeSession(s.id)
-		wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1), ConnectTimeout: 3 * time.Second, NotSentAuto: true}.Encode()
+		wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1), ConnectTimeout: 3 * time.Second, NotSentAuto: true,
+			TransportOptions: map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":false}`)}}.Encode()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +193,8 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		if asks.unloggedCalls() != 0 {
 			t.Error("a worker's transports asked for without its logger")
 		}
-		if got := asks.got(); !reflect.DeepEqual(got, []TransportOptions{{ConnectTimeout: 3 * time.Second, NotSentAuto: true}}) {
+		if got := asks.got(); !reflect.DeepEqual(got, []TransportOptions{{ConnectTimeout: 3 * time.Second, NotSentAuto: true,
+			Options: map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":false}`)}}}) {
 			t.Errorf("transports asked %+v", got)
 		}
 	})

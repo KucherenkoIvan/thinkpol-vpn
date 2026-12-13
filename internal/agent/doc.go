@@ -43,9 +43,9 @@
 // flags come from one tagged struct, [Config]: [LoadConfig] reads the
 // environment and the defaults and no .env files, [ApplyOSDefaults] fills
 // the defaults that vary by OS (which a tag can't), config.BindFlags makes
-// the flags from the same tags, [ApplyNodeFile] then takes what the node
-// file sets and neither a flag nor a variable did, and the result is
-// validated once ([Config.Validate]). For each setting the first source
+// the flags from the same tags, [ApplySettings] then takes the state
+// directory's settings file (below), and the result is validated once
+// ([Config.Validate]). For each setting the first source
 // that sets it wins: a flag, the environment (a variable set, even empty),
 // the node file, the default (docs/design/configuration.md "Precedence and
 // narrowing"). app.RunWith runs the adapters with the agent's logger; a
@@ -82,6 +82,49 @@
 //	                (a quarter of each link's measured bandwidth-delay product, 16 KiB
 //	                to 4 MiB), 4096 to 4194304, or 0 for the kernel's default; "auto"
 //	                (-notsent-lowat)
+//
+// # config.json
+//
+// A node whose state directory holds [ConfigFile] (config.json;
+// docs/design/config-revision.md "config.json") reads its settings from it
+// alone, until TP-313 gives the file its own place and -config. Its keys,
+// sections, types, bounds, defaults and flags come from one tagged
+// struct, [FileConfig]: walking its tags lists every key (configKeys),
+// applies the defaults, reads the file, and generates each key's flag, its
+// path in kebab-case (-transports.reality.redial.min-wait), so the three
+// can't drift; a test walks the struct against the flags. A setting comes
+// from its flag, then the file, then the default ([ResolveFileConfig]).
+// The file is strict as the node file is, every refusal naming the key's
+// path: an unknown key, a key twice, a null, a wrong type, an empty file,
+// a section of the other mode (server in tunnel or network, device in
+// server); so are its start refusals (no transport listed, a server with
+// no role, the kill switch in network mode). A transport or a server role
+// is listed by its key in the file or by the list flags -transports and
+// -server.roles, which replace the file's list; only those grant, so a
+// sub-key flag of an entry neither lists is refused.
+//
+// Each transport's options object is its plugin's: core checks the file
+// down to it and passes it unread to the transport's Configure
+// (transport.Transport), which validates its own keys; a refusal names
+// transports.<name>.options.<key>. -transports.<name>.options takes a JSON
+// object whose keys override the file's, key by key. The objects travel
+// as [Config.TransportOptions] to every place the node builds its
+// transports ([Transports]: a device's, the supervisor's, and a worker's
+// through [WorkerConfig]). Until link health's H3b, reality hands its
+// loss_threshold_percent back for the path layer's judge (the stopgap in
+// configureTransports), and transports.reality.redial is the node-wide
+// loss rule ([Config.LossRedial]); links.*, skip_when_degraded, udp's
+// redial and the device defaults but kill_switch and allow_lan are checked
+// and act with the tickets that use them.
+//
+// config.json and the old sources don't mix: with it, the node file, a
+// setting variable (a [Config] field tagged key:, which names the
+// config.json key to use) and a flag of such a field are refused; the
+// location and run variables and flags (-state, -map, -map-poll,
+// -api-socket, -api-group, -service, -connect) still work. Without it,
+// the node runs on the node file and the variables as before (TP-319
+// retires them); of config.json's flags only -mode (device or server
+// there) and -log-level are read, over both.
 //
 // What says where the node's files are (-state, -map, -api-socket,
 // -api-group) or how it is run (-service, -connect) is not in it. The file

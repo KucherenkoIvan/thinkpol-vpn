@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -222,12 +223,16 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	redial := path.LossRedial{Off: true, Threshold: 0.025, MinWait: 5 * time.Minute, MaxPerHour: 2}
 	runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
 		ss.lossRedial, ss.connectTimeout, ss.notSentLowat = redial, 3*time.Second, NotSentLowatAuto
+		ss.transportOptions = map[string]json.RawMessage{"udp": json.RawMessage(`{"max_send_mtu":1400}`)}
 	})
 	eventually(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
 	sp, _, _ := sup.last()
 	c, err := DecodeWorkerConfig(sp[0].Config)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if string(c.TransportOptions["udp"]) != `{"max_send_mtu":1400}` || len(c.TransportOptions) != 1 {
+		t.Fatalf("the worker config's transport options %q", c.TransportOptions)
 	}
 	if c.LossRedial != redial || c.ConnectTimeout != 3*time.Second || c.NotSentLowat != 0 || !c.NotSentAuto {
 		t.Fatalf("the worker config's loss rule %+v, connect timeout %v, unsent bound %d, auto %v", c.LossRedial, c.ConnectTimeout, c.NotSentLowat, c.NotSentAuto)

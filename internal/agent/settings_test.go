@@ -188,7 +188,7 @@ func TestTheNodeFileIsRootsAlone(t *testing.T) {
 }
 
 // Keys are checked at every depth (TP-183's ceiling and TP-048's toggles
-// will nest): exactly, and once per object.
+// will nest): exactly, and once per object, each named by its path.
 func TestSettingsKeysAreCheckedAtEveryDepth(t *testing.T) {
 	type nested struct {
 		A *struct {
@@ -200,10 +200,10 @@ func TestSettingsKeysAreCheckedAtEveryDepth(t *testing.T) {
 	}
 	for file, want := range map[string]string{
 		`{"a": {"b": 1}, "l": [{"c": 1}, {"c": 2}]}`: "",
-		`{"a": {"b": 1, "b": 2}}`:                    `key "b" given twice`,
-		`{"a": {"B": 1}}`:                            `unknown key "B"`,
-		`{"l": [{"c": 1}, {"C": 2}]}`:                `unknown key "C"`,
-		`{"l": [{"c": 1, "c": 2}]}`:                  `key "c" given twice`,
+		`{"a": {"b": 1, "b": 2}}`:                    `key "a.b" given twice`,
+		`{"a": {"B": 1}}`:                            `unknown key "a.B"`,
+		`{"l": [{"c": 1}, {"C": 2}]}`:                `unknown key "l.C"`,
+		`{"l": [{"c": 1, "c": 2}]}`:                  `key "l.c" given twice`,
 		`{"a": {"b": "1"}}`:                          `key "a.b": want a whole number, not string`,
 	} {
 		var v nested
@@ -337,10 +337,11 @@ func TestNodeSettingsPrecedence(t *testing.T) {
 			if err := config.BindFlags(fs, &cfg); err != nil {
 				t.Fatal(err)
 			}
+			cf := BindConfigFlags(fs)
 			if err := fs.Parse(tc.args); err != nil {
 				t.Fatal(err)
 			}
-			if err := ApplyNodeFile(&cfg, fs); err != nil {
+			if err := ApplySettings(&cfg, fs, cf); err != nil {
 				t.Fatal(err)
 			}
 			if !tc.check(cfg) {
