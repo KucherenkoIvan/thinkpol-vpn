@@ -26,13 +26,17 @@ const (
 	// routeTableDebounce is the route table's coalescing window
 	// (routetable's debounce): a loop re-applies at least once per window.
 	routeTableDebounce = 200 * time.Millisecond
+	// churnTUN is device-a's TUN: on Linux the overlay owner writes only
+	// its addresses, so the overlay's routes are the kernel's prefix
+	// routes on it.
+	churnTUN = "thinkpol0"
 )
 
-// ourRoute matches a route of any of thinkpol's owners as ip prints it:
-// its protocol (83 + the owner, netcfg's Linux RouteProtocol) or the
-// route table's own table.
+// ourRoute matches a route of thinkpol's as ip prints it: on the TUN (the
+// overlay's), with an owner's protocol (83 + the owner, netcfg's Linux
+// RouteProtocol), or in the route table's own table.
 var ourRoute = func() *regexp.Regexp {
-	alt := []string{fmt.Sprintf(`table %d\b`, routetable.Table)}
+	alt := []string{fmt.Sprintf(`table %d\b`, routetable.Table), `dev ` + churnTUN + `\b`}
 	for _, o := range netcfg.Owners {
 		alt = append(alt, fmt.Sprintf(`proto %d\b`, 83+int(o)))
 	}
@@ -45,7 +49,8 @@ var ourRoute = func() *regexp.Regexp {
 // layout gets no rule for them) and a static route each, as a host's
 // containers do. The churn reaches the watcher: the change re-applies and
 // the link and route events grow. Yet no route of thinkpol's (the
-// overlay's or the route table's) is written meanwhile, no rule but each
+// overlay's on the TUN, any owner's protocol, the route table's table) is
+// written meanwhile, no rule but each
 // churned link's own rule 5298 (oif) comes or goes, everything holds what
 // it held once the churn is over, the re-applies stop with the churn (no
 // loop), and pings through the tunnel lose nothing.
@@ -73,13 +78,13 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 	ping(t, dev, s4)
 	ping(t, dev, s6)
 
-	// held is every route of thinkpol's owners and the policy rules, both
-	// families.
+	// held is every route on the TUN, the route table's routes and the
+	// policy rules, both families.
 	held := func(timeout time.Duration) (string, error) {
 		var parts []string
 		for _, args := range [][]string{
-			{"ip", "-4", "route", "show", "table", "all", "proto", strconv.Itoa(83 + int(netcfg.OwnerOverlay))},
-			{"ip", "-6", "route", "show", "table", "all", "proto", strconv.Itoa(83 + int(netcfg.OwnerOverlay))},
+			{"ip", "-4", "route", "show", "table", "all", "dev", churnTUN},
+			{"ip", "-6", "route", "show", "table", "all", "dev", churnTUN},
 		} {
 			out, err := execRead(dev, timeout, args...)
 			if err != nil {
@@ -101,8 +106,8 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(before, "proto "+strconv.Itoa(83+int(netcfg.OwnerOverlay))) {
-		t.Fatalf("no overlay route to watch:\n%s", before)
+	if !strings.Contains(before, "proto kernel") {
+		t.Fatalf("no overlay route on %s to watch:\n%s", churnTUN, before)
 	}
 	counters := func() map[string]uint64 {
 		t.Helper()
