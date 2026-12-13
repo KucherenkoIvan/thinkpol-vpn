@@ -50,12 +50,16 @@
 // Each section holds only what its node needs, every other node known by
 // an opaque id:
 //
+//   - a server gets its roles (ingress, relay, egress: each off unless its
+//     section says so) and listeners;
 //   - an entry gets the device ids it accepts ([Section].Inbound), the
 //     transport's verifier for each one's credential (a hash or public key
 //     where the transport allows, so a seized node can't impersonate its
-//     peers; the shared secret for a symmetric transport), per-link
-//     transport settings and shaping, and its forwarding table
-//     ([Section].Routes);
+//     peers; the shared secret for a symmetric transport), and per-link
+//     transport settings and shaping;
+//   - a relay, and only a relay, gets its forwarding table
+//     ([Section].Routes): a reader refuses routes in a section without the
+//     relay role;
 //   - an exit gets the WireGuard keys and overlay addresses of the devices
 //     allowed to use it ([Section].Peers);
 //   - a device gets its rules, chains and rule presets, its reachable peers
@@ -106,11 +110,18 @@
 // a newer reader than the node's. A node that refuses its section keeps
 // its last map and stops taking newer ones (revocations included), so a
 // field whose absence would fail open is better kept out of the map by
-// Build. Every section is reader 2, the configuration revision's
-// (docs/design/config-revision.md): a reader-1 node refuses it rather than
-// read a node without addresses or roles. The format number is bumped only after the release that reads the
-// new format has rolled out through format-1 maps, so no node is left
+// Build. The format number is bumped only after the release that reads
+// the new format has rolled out through format-1 maps, so no node is left
 // unable to read its space's maps.
+//
+// Reader 2, the configuration revision's section
+// (docs/design/config-revision.md), is the one exception: a new layout,
+// not fields added to the old one, so it took the reader bump with no
+// rollout. Every section is reader 2, and reader 2 reads no reader-1
+// section ([MinSectionReader]): a reader-1 node refuses a new map, and a
+// node of this release refuses an old one, both as
+// [ErrUnsupportedFormat]. A node moves across by a cutover: stopped, its
+// binary and its map replaced together, started again.
 //
 // # Recovery key
 //

@@ -196,6 +196,9 @@ func openSection(m *netmap.Map, keys NodeKeys) (netmap.Section, error) {
 	if errors.Is(err, netmap.ErrNotRecipient) {
 		return netmap.Section{}, fmt.Errorf("map version %d has no section for this node's key: %w", m.Header().Version, err)
 	}
+	if errors.Is(err, netmap.ErrUnsupportedFormat) {
+		return netmap.Section{}, fmt.Errorf("map version %d: %w; the map and this binary are from releases that can't read each other's maps: stop the node, replace the binary and the map together, start it", m.Header().Version, err)
+	}
 	if err != nil {
 		return netmap.Section{}, fmt.Errorf("map version %d: %w", m.Header().Version, err)
 	}

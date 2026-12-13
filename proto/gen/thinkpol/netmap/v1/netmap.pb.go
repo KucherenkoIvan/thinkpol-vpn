@@ -1655,7 +1655,10 @@ func (x *InboundLink) GetLinkMtu() uint32 {
 	return 0
 }
 
-// PeerServer marks an inbound link's peer as a server.
+// PeerServer marks an inbound link's peer as a server. An empty message,
+// not a bool, like ServerSettings' role markers: presence is the setting,
+// read the same way everywhere in the section, and a marker can take
+// fields later without a new field number.
 type PeerServer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields

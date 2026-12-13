@@ -298,7 +298,10 @@ message InboundLink {
   reserved 2;
 }
 
-// PeerServer marks an inbound link's peer as a server.
+// PeerServer marks an inbound link's peer as a server. An empty message,
+// not a bool, like ServerSettings' role markers: presence is the setting,
+// read the same way everywhere in the section, and a marker can take
+// fields later without a new field number.
 message PeerServer {}
 
 // Route sends relayed packets for one destination to adjacent next hops.
