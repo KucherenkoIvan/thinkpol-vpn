@@ -421,11 +421,13 @@ func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 		k.start(arm)
 		measure(arm, "idle")
 		loaded(arm, "50 Mbit/s")
-		awake := k.router.Start(t, "sh", "-c", fmt.Sprintf(`for i in $(seq $(nproc)); do timeout %d chrt -i 0 sh -c "while :; do :; done" & done; wait`, int(d.Seconds())+8))
+		// A process on each CPU that sleeps 50 µs at a time.
+		awake := k.router.Start(t, "sh", "-c", fmt.Sprintf(`for i in $(seq 0 $(($(nproc)-1))); do timeout %d taskset -c $i perl -e 'select(undef,undef,undef,0.00005) while 1' & done; wait`, int(2*d.Seconds())+16))
+		measure(arm, "idle, CPUs awake")
 		loaded(arm, "50 Mbit/s, CPUs awake")
 		_ = awake.Stop()
 	})
-	for _, load := range []string{"idle", "50 Mbit/s", "50 Mbit/s, CPUs awake"} {
+	for _, load := range []string{"idle", "50 Mbit/s", "idle, CPUs awake", "50 Mbit/s, CPUs awake"} {
 		m, m0 := medianOf(p50[key{"on", load}]), medianOf(p50[key{"off", load}])
 		q, q0 := medianOf(p95[key{"on", load}]), medianOf(p95[key{"off", load}])
 		t.Logf("TP304 %s: ping median on %v, off %v; p95 on %v, off %v", load, m, m0, q, q0)
