@@ -223,6 +223,7 @@ Several checkouts, and several runs from one checkout, can run `make lab-test` (
 | `THINKPOL_LAB_GOARCH` | architecture to build for (default: the Docker server's) |
 | `THINKPOL_LAB_MTU_RAISE_HOLD` | read by `thinkpol` in a lab node (with `THINKPOL_LAB=1`) only: a device's overlay MTU raise hold, 100 ms to under 10 s; anything else is the default (10 s). The return-to-reality test sets 2 s on device-a's command line |
 | `THINKPOL_LAB_KILL_SWITCH_REAPPLY` | read by `thinkpol` in a lab node (with `THINKPOL_LAB=1`) only: its kill switch's re-apply period, 1 s to under 10 s, its direct destinations expiring after three of them; anything else is the defaults (10 s, 30 s). The kill-switch test sets 2 s through a systemd drop-in |
+| `THINKPOL_LAB_REALITY_COALESCE` | read by `thinkpol up` in a lab node (with `THINKPOL_LAB=1`) only: `on` or `off` sets `reality`'s option `coalesce`, on a server's workers too; anything else is refused. The coalescing tests set it on each agent's command line |
 | `LAB_NOCACHE` | set to 1, `labctl gotest` runs every package it runs in a node, none served from its cache of passes, and records nothing (packages run on the host follow go test's own cache) |
 | `THINKPOL_LAB_WG_TIMER_SCALE` | the factor the lab's `thinkpol` divides WireGuard's timers by, 1 to 10 (default 10; 1 runs them at real time, as `make lab-test-rhythm-real` does); read by the build and by the matrix's rhythm cells, so set it for the whole run. See [WireGuard's timers](#wireguards-timers) |
 | `THINKPOL_LAB_STREAM` | the stream a lab test runs in, `default` or `long`, as `make lab-test` sets it; unset, every test runs whole (see "Streams") |
@@ -232,6 +233,9 @@ Several checkouts, and several runs from one checkout, can run `make lab-test` (
 | `LAB_LONG_PARALLEL` | how many of the long stream's tests run at once (default 3), so that it leaves the default stream its lab slots (see "Streams") |
 | `THINKPOL_LAB_TRACES` | a directory the censor matrix's rhythm cells keep `wireguard-rhythm`'s whole trace of the held connection in (`<row>_-_<case>.jsonl`, one JSON line per record), for analysis offline |
 | `THINKPOL_LAB_THROUGHPUT` | set to 1, `TestLinkThroughputUnderDelay` measures throughput over reality under delay and logs a table, judging nothing; unset, it skips |
+| `THINKPOL_LAB_COALESCE` | set to 1, the tests of `reality`'s coalescing that judge rates and round trips run (`TestCoalescingThroughputFloor`, `TestCoalescingKeepsLightLoadLatency`, `TestCoalescingOnASlowLink`, `TestCoalescingInterop`; 5 to 15 minutes each), alone on the machine; unset, they skip, and `TestCoalescingReachesEveryWriter`, which counts records, still runs |
+| `THINKPOL_LAB_COALESCE_RUNS` | their runs per arm (default 3) |
+| `THINKPOL_LAB_COALESCE_PEER` | a checkout of the commit before coalescing, whose `thinkpol` device-b runs in `TestCoalescingInterop`; unset, it skips |
 | `THINKPOL_LAB_THROUGHPUT_ROWS` | its rows, `rtt[/loss[/jitter]],...` (default `0,25ms,50ms,100ms,50ms/0.5%`) |
 | `THINKPOL_LAB_THROUGHPUT_MODES` | its devices' TUN offloads per row, `on` and/or `off` (default `on,off`) |
 | `THINKPOL_LAB_THROUGHPUT_LATE` | set, its first row's delay goes on under live links instead of before the agents start |

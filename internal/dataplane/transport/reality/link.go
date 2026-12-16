@@ -103,8 +103,8 @@ func effectiveShaping(s transport.Shaping) transport.Shaping {
 }
 
 // MinRecord is the smallest record a link writes when its shaping asks for
-// no padding: every record is padded to at least this size, header and
-// tag included, so WireGuard's handshake messages never show in records
+// no padding: every record, however many frames it carries, is padded to
+// at least this size, header and tag included, so WireGuard's handshake messages never show in records
 // of their own sizes, and a rekey's exchange falls out of the sizes the
 // lab's wireguard-rhythm censor watches (up to a handshake message plus
 // 256 bytes). Bigger records go as they are.

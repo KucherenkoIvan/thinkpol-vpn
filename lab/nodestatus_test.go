@@ -112,8 +112,14 @@ type linkStatus struct {
 	// a link never asked), HealthReason why it isn't healthy.
 	Health       string `json:"health"`
 	HealthReason string `json:"health_reason"`
+	// RTT and MinRTT are durations as protojson writes them, "0.0276s".
+	RTT        string `json:"rtt"`
+	MinRTT     string `json:"min_rtt"`
+	PacketsOut string `json:"packets_out"`
+	BytesOut   string `json:"bytes_out"`
 	// Diag is its transport's diagnostics: reality's resent_share (once a
-	// window was judged) and unsent_bound.
+	// window was judged), unsent_bound and records_out, and with
+	// coalescing on records_at_cap.
 	Diag map[string]string `json:"diag"`
 }
 

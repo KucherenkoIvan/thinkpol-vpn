@@ -113,6 +113,17 @@ func buildTools(ctx context.Context, root string, t target, dir string) error {
 	return nil
 }
 
+// BuildTools builds the tools of the checkout at root into dir, as this
+// checkout's lab builds its own: for a test that runs another commit's
+// thinkpol beside this one's.
+func BuildTools(ctx context.Context, root, dir string) error {
+	t, err := dockerTarget(ctx)
+	if err != nil {
+		return err
+	}
+	return buildTools(ctx, root, t, dir)
+}
+
 // ThinkpolVersion is what the lab's thinkpol build says it is (`thinkpol
 // version`, the status's agent_version): a test makes another version of
 // it by replacing these bytes in a copy with as many others.

@@ -251,8 +251,10 @@ type sendQueueSpec struct {
 	policy string
 	lowat  string
 	wmem   string
-	down   bool
-	d      time.Duration
+	// env is added to device-a's agent's environment.
+	env  []string
+	down bool
+	d    time.Duration
 }
 
 // run measures one cell.
@@ -266,6 +268,7 @@ func (k *sendQueueLab) run(s sendQueueSpec) sendQueueCell {
 		}
 		env = []string{"THINKPOL_LAB=1", "THINKPOL_LAB_PATH_LEGACY_QUEUE=" + n}
 	}
+	env = append(env, s.env...)
 	if s.down && s.lowat != k.serverLowat {
 		k.startServer(s.lowat)
 	}

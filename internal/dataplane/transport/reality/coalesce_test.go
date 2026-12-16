@@ -179,6 +179,23 @@ func TestARunIsWrittenInRecordsOfTheCap(t *testing.T) {
 	}
 }
 
+// A frame straddling two records is reported written with the second.
+func TestAStraddlingFrameIsReportedWithItsLastByte(t *testing.T) {
+	l, _ := recorded(t, transport.Shaping{}, 100*mbit)
+	var got []int
+	for i := range 13 {
+		n, _, err := l.WriteFrame(make([]byte, fullPacket), i < 12)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, n)
+	}
+	// 12 frames are 17,160 bytes: the twelfth ends in the second record.
+	if want := []int{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 2}; !slices.Equal(got, want) {
+		t.Errorf("frames reported written %v, want %v", got, want)
+	}
+}
+
 // wholeFrames reports whether a record's plaintext is whole frames: read
 // alone, it ends between two.
 func wholeFrames(p []byte) bool {

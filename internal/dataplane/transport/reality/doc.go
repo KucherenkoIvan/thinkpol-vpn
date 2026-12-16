@@ -335,6 +335,11 @@
 // alone: at most 5 ms below about 26 Mbit/s, where the cap binds, and
 // 1.3 ms at 100 Mbit/s for a frame at the head of a full record.
 //
+// A link's Diag counts the records it wrote (`records_out`) and, only
+// with coalescing on, those that reached the cap (`records_at_cap`). The
+// rest are the ends of the writer's runs, and what a lone handshake
+// message or liveness frame ended early.
+//
 // The unsent bound below meets the records at its 16 KiB floor, where a
 // slow or LAN link's bound sits: a write is taken while the unsent bytes
 // are under the bound, and on Linux a writer blocked on it is woken once

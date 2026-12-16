@@ -26,7 +26,6 @@ type unitLink struct {
 
 	calls   int
 	frames  [][]byte // held
-	done    int      // of frames, written and not reported; with straddles, all but a straddling one
 	units   [][][]byte
 	packets [][]byte // WritePacket's
 }
@@ -257,20 +256,21 @@ func TestAClosingLinkEndsItsBatches(t *testing.T) {
 	})
 }
 
-// A close notice goes out after what is held and ends the link.
+// A close notice goes out with what is held, at once though a packet
+// waits, and ends the link.
 func TestACloseNoticeEndsABatch(t *testing.T) {
-	u := &unitLink{limit: 2}
+	u := &unitLink{limit: 3}
 	batching(t, u, func(l *link, _ *lclock, settle func()) {
-		// At the third, so that the run has written a unit of the cap and
+		// At the fourth, so that the run has written a unit of the cap and
 		// the notice rides.
-		u.each = at(map[int]func(){3: func() {
+		u.each = at(map[int]func(){4: func() {
 			n := probeFrame(9)
 			(*n)[1] |= flagClosing
 			l.sendControl(n)
 		}})
-		queueData(l, 1, 2, 3, 4)
+		queueData(l, 1, 2, 3, 4, 5)
 		settle()
-		wantUnits(t, u, []what{dataWhat(1), dataWhat(2)}, []what{dataWhat(3), probeWhat(9)})
+		wantUnits(t, u, []what{dataWhat(1), dataWhat(2), dataWhat(3)}, []what{dataWhat(4), probeWhat(9)})
 		if !l.closed() {
 			t.Error("the link is open after its close notice")
 		}
@@ -308,7 +308,7 @@ func TestARefusedFrameLeavesTheBatch(t *testing.T) {
 					t.Errorf("%d packets out, %d too large, %d failed", l.packetsOut.Load(), c.TooLarge, c.WriteFailed)
 				}
 				// A refused frame's seq goes to the next.
-				for i, f := range u.units[0] {
+				for i, f := range slices.Concat(u.units...) {
 					if seq := binary.BigEndian.Uint32(f[headerSizeV1:]); seq != uint32(i+1) {
 						t.Errorf("frame %d of the unit has seq %d, want %d", i, seq, i+1)
 					}
