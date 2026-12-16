@@ -150,6 +150,11 @@ func LoadState(dir, mapPath string) (State, error) {
 		st.Removed = true
 		return st, nil
 	}
+	if errors.Is(err, netmap.ErrUnsupportedFormat) {
+		// Said at a start only: a running node that refuses such a map
+		// (mapFollower.take) keeps its own and needs just a map it reads.
+		return st, fmt.Errorf("%s: %w; the map and this binary are from releases that can't read each other's maps: stop the node, replace the binary and the map together, start it", mapPath, err)
+	}
 	if err != nil {
 		return st, fmt.Errorf("%s: %w", mapPath, err)
 	}
@@ -195,9 +200,6 @@ func openSection(m *netmap.Map, keys NodeKeys) (netmap.Section, error) {
 	s, err := m.Open(keys.Map)
 	if errors.Is(err, netmap.ErrNotRecipient) {
 		return netmap.Section{}, fmt.Errorf("map version %d has no section for this node's key: %w", m.Header().Version, err)
-	}
-	if errors.Is(err, netmap.ErrUnsupportedFormat) {
-		return netmap.Section{}, fmt.Errorf("map version %d: %w; the map and this binary are from releases that can't read each other's maps: stop the node, replace the binary and the map together, start it", m.Header().Version, err)
 	}
 	if err != nil {
 		return netmap.Section{}, fmt.Errorf("map version %d: %w", m.Header().Version, err)
