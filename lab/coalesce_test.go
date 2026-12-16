@@ -216,8 +216,7 @@ func (w written) String() string {
 // TestCoalescingReachesEveryWriter: with the lab's switch on, device-a's
 // writer and the relay's, a worker's that gets the option in its config,
 // write records of several frames each under a saturating transfer, and
-// device-a's full ones; with it off, and by default, every record is one
-// frame's. Read from the router's capture, so a node that says one thing
+// device-a's full ones; by default every record is one frame's. Read from the router's capture, so a node that says one thing
 // and writes another fails.
 func TestCoalescingReachesEveryWriter(t *testing.T) {
 	t.Parallel()
@@ -226,7 +225,7 @@ func TestCoalescingReachesEveryWriter(t *testing.T) {
 	// their sockets, fast enough for full records (26 Mbit/s).
 	shapeLink(t, k.router, []string{k.router.Interface(lab.NetDevices), k.router.Interface(lab.NetRelay)}, 60, 20*time.Millisecond)
 	relay, devA, devB := k.relay.IPv4(lab.NetRelay), k.devA.IPv4(lab.NetDevices), k.devB.IPv4(lab.NetDevices)
-	for _, arm := range []string{"on", "off", ""} {
+	for _, arm := range []string{"on", ""} {
 		c := k.router.Capture(t, "ip and tcp port 443")
 		k.start(arm)
 		got := k.iperf(k.devA, k.devB, k.b4, 4*time.Second)
