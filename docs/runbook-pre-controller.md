@@ -410,8 +410,10 @@ themselves. Nodes on different sides of it can't link.
    }
    ```
 
-   On the device you worked from, whose toggle step 2 turned off, run
-   `thinkpol kill-switch on` again once the space works.
+   A device that routed only the overlay takes `"mode": "network"`, without
+   the `device` section. A relay in a container leaves `isolation` out
+   ("Running a relay in a container"). Every other setting's new name:
+   docs/design/config-revision.md, "What changed from today".
 
    A server on its own host, with the roles it has in `spec.yaml`:
 
@@ -436,6 +438,10 @@ themselves. Nodes on different sides of it can't link.
    mv $s $s.old; mv $b $b.old; mv $s.new $s
    ./thinkpol service install); /usr/local/bin/thinkpol status
    ```
+
+   On the device you worked from, step 2's choices outlive the move: run
+   `thinkpol connect`, check that `thinkpol status` says connected, and only
+   then `thinkpol kill-switch on`, if it was on before.
 
    Once the space works, remove both `.old` copies and the staging directory.
    **Going back:** stop the same way, then `mv /var/lib/thinkpol

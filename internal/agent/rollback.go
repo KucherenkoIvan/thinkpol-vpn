@@ -142,6 +142,8 @@ func readNextStart(dir string) nextStart {
 		return nextStart{idle: true}
 	case mode == ModeServer:
 		return nextStart{server: true}
+	case modeMismatch(mode, st):
+		return nextStart{idle: true}
 	case cfg.RouteScope == routetable.RouteScopeOverlay:
 		return nextStart{network: true}
 	}

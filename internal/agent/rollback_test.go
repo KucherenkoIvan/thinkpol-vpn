@@ -403,8 +403,8 @@ func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	if got := readNextStart(network); got != (nextStart{network: true}) {
 		t.Errorf("the member's toggle on in network mode: %+v", got)
 	}
-	if got := readNextStart(withConfig(s.stateDir(t, s.a, 1), `{"mode": "tunnel", "transports": {"udp": {}}}`)); got != (nextStart{}) {
-		t.Errorf("a server's map, config.json tunnel: %+v", got)
+	if got := readNextStart(withConfig(s.stateDir(t, s.a, 1), killSwitchOn)); got != (nextStart{idle: true}) {
+		t.Errorf("a server's map, config.json tunnel with the kill switch on: %+v", got)
 	}
 	if got := readNextStart(withConfig(s.stateDir(t, s.b, 1), `{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`)); got != (nextStart{server: true}) {
 		t.Errorf("a device's map, config.json server: %+v", got)

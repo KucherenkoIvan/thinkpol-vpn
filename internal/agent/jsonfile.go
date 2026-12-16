@@ -60,6 +60,7 @@ func checkJSONKeys(data []byte) error {
 		return errors.New("want a JSON object ({...})")
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber() // a number too big for a float64 is its key's to refuse
 	if err := checkJSONValue(dec, "", false); err != nil {
 		return err
 	}

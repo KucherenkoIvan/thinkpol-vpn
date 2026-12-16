@@ -175,7 +175,8 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 	}
 	// Each key's default, read as its flag's text would be, is a value the
 	// key takes; so is an empty one, where the help says what empty means.
-	// A number or a duration has both bounds, a string an enum or a check.
+	// A number or a duration has both bounds, a string never both an enum
+	// and a check.
 	for _, k := range configKeys() {
 		_, lo := k.field.Tag.Lookup("min")
 		_, hi := k.field.Tag.Lookup("max")
@@ -503,6 +504,7 @@ func TestTransportOptionsGoToTheTransport(t *testing.T) {
 			`key "transports.reality.options.loss_threshold_percent": 51`},
 		"udp's option":        {`{"mode": "tunnel", "transports": {"udp": {"options": {"max_send_mtu": 700}}}}`, nil, `key "transports.udp.options.max_send_mtu": 700`},
 		"an option's type":    {`{"mode": "tunnel", "transports": {"udp": {"options": {"max_send_mtu": "1400"}}}}`, nil, `key "transports.udp.options.max_send_mtu": want a whole number`},
+		"an option too big":   {`{"mode": "tunnel", "transports": {"udp": {"options": {"max_send_mtu": 1e999}}}}`, nil, `key "transports.udp.options.max_send_mtu"`},
 		"a flag not JSON":     {`{"mode": "tunnel", "transports": {"udp": {}}}`, []string{"-transports.udp.options", "max_send_mtu=1400"}, "flag -transports.udp.options: want a JSON object"},
 		"a flag's duplicate":  {`{"mode": "tunnel", "transports": {"udp": {}}}`, []string{"-transports.udp.options", `{"max_send_mtu": 1, "max_send_mtu": 2}`}, `key "max_send_mtu" given twice`},
 		"an unsent bound":     {`{"mode": "tunnel", "transports": {"reality": {"options": {"unsent_limit_bytes": 100}}}}`, nil, `key "transports.reality.options.unsent_limit_bytes"`},
