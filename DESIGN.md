@@ -65,6 +65,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`dataplane/dns`](internal/dataplane/dns/doc.go) | the resolver; pointing the OS at it |
 | [`dataplane/blobs`](internal/dataplane/blobs/doc.go), [`lists`](internal/lists/doc.go) | lists and their distribution |
 | [`netmap`](internal/netmap/doc.go), [`devmap`](internal/devmap/doc.go) | the signed map; hand-made maps |
+| [`keyfile`](internal/keyfile/doc.go) | the key files' field names and typed values |
 | [`features`](internal/features/doc.go), [`shared`](internal/shared/doc.go) | the controller; the planned canvas |
 | `proto` | the buf module; `gen/` is generated |
 | [`lab/censor`](lab/censor/doc.go), [lab/README.md](lab/README.md) | the censor framework and the lab |

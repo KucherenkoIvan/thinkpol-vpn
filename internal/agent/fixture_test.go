@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
@@ -215,14 +217,27 @@ func (s *testSpace) verified(t *testing.T, version uint64) *netmap.Map {
 
 // nodeKeyFile is a node.key as `thinkpol dev keygen node` writes it.
 func nodeKeyFile(k NodeKeys) string {
-	return fmt.Sprintf("# Keys of node x: private, only x gets this file\nnode-id: %q\nmap-key: %q\nwireguard-key: %q\n",
-		k.ID.String(), hex.EncodeToString(k.Map[:]), hex.EncodeToString(k.WireGuard[:]))
+	return keyFileText("# Keys of node x: private, only x gets this file", keyfile.NodeKey(), map[keyfile.Field]string{
+		keyfile.NodeID(): k.ID.String(), keyfile.MapPrivateKey(): hex.EncodeToString(k.Map[:]), keyfile.WireGuardPrivateKey(): hex.EncodeToString(k.WireGuard[:]),
+	})
 }
 
 // trustFile is a space.pub as `thinkpol dev keygen space` writes it.
 func trustFile(tr netmap.Trust) string {
-	return fmt.Sprintf("# Space public keys: every node verifies its maps with them\nspace-id: %q\nsigning-key: %q\nrecovery-key: %q\n",
-		tr.SpaceID.String(), hex.EncodeToString(tr.SigningKey), hex.EncodeToString(tr.RecoveryKey))
+	return keyFileText("# Space public keys: every node verifies its maps with them", keyfile.SpacePublic(), map[keyfile.Field]string{
+		keyfile.SpaceID(): tr.SpaceID.String(), keyfile.SigningPublicKey(): hex.EncodeToString(tr.SigningKey), keyfile.RecoveryPublicKey(): hex.EncodeToString(tr.RecoveryKey),
+	})
+}
+
+// keyFileText lays a key file out as keygen does: a comment, then each of
+// layout's fields with its typed value.
+func keyFileText(comment string, layout keyfile.File, values map[keyfile.Field]string) string {
+	var b strings.Builder
+	b.WriteString(comment + "\n")
+	for _, f := range layout.Fields() {
+		fmt.Fprintf(&b, "%s: %q\n", f.Name, f.Format(values[f]))
+	}
+	return b.String()
 }
 
 // stateDir lays out node k's state directory with a map at version.

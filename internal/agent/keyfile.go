@@ -7,25 +7,29 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
 // Key files are a few `field: "value"` lines under comments, the layout
-// `thinkpol dev keygen` writes: node.key holds node-id, map-key and
-// wireguard-key (hex), space.pub holds space-id, signing-key and
-// recovery-key (hex). This reader takes exactly that and nothing else.
+// `thinkpol dev keygen` writes (internal/keyfile's NodeKey and
+// SpacePublic), each value typed. This reader takes exactly that and
+// nothing else.
 
-// keyFields reads a key file's fields; every name in want must be there,
-// once, and nothing else may be.
-func keyFields(path string, data []byte, want ...string) (map[string]string, error) {
+// keyFields reads a key file laid out as layout; each of its fields must
+// be there, once, and nothing else may be. The values come back without
+// their prefix: an untyped one, or one typed as another field's, is
+// refused.
+func keyFields(path string, data []byte, layout keyfile.File) (map[string]string, error) {
+	want := layout.Fields()
 	fields := make(map[string]string, len(want))
-	for i, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
+	for i, text := range strings.Split(string(data), "\n") {
+		text = strings.TrimSpace(text)
+		if text == "" || strings.HasPrefix(text, "#") {
 			continue
 		}
 		at := fmt.Sprintf("%s:%d", path, i+1)
-		name, value, ok := strings.Cut(line, ":")
+		name, value, ok := strings.Cut(text, ":")
 		if !ok {
 			return nil, fmt.Errorf("%s: not a `field: value` line", at)
 		}
@@ -33,19 +37,25 @@ func keyFields(path string, data []byte, want ...string) (map[string]string, err
 		if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
 			value = value[1 : len(value)-1]
 		}
-		switch {
-		case !slices.Contains(want, name):
+		w := slices.IndexFunc(want, func(f keyfile.Field) bool { return f.Name == name })
+		if w < 0 {
 			return nil, fmt.Errorf("%s: unknown field %q", at, name)
-		case fields[name] != "":
+		}
+		if _, seen := fields[name]; seen {
 			return nil, fmt.Errorf("%s: %s given twice", at, name)
-		case value == "":
+		}
+		if value == "" {
 			return nil, fmt.Errorf("%s: %s is empty", at, name)
 		}
-		fields[name] = value
+		v, err := want[w].Value(value)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %s: %w", at, name, err)
+		}
+		fields[name] = v
 	}
-	for _, name := range want {
-		if fields[name] == "" {
-			return nil, fmt.Errorf("%s: %s is missing", path, name)
+	for _, f := range want {
+		if _, seen := fields[f.Name]; !seen {
+			return nil, fmt.Errorf("%s: %s is missing", path, f.Name)
 		}
 	}
 	return fields, nil
@@ -64,46 +74,46 @@ func (k NodeKeys) String() string   { return "NodeKeys(" + k.ID.String() + ", re
 func (k NodeKeys) GoString() string { return k.String() }
 
 func parseNodeKeys(path string, data []byte) (NodeKeys, error) {
-	f, err := keyFields(path, data, "node-id", "map-key", "wireguard-key")
+	f, err := keyFields(path, data, keyfile.NodeKey())
 	if err != nil {
 		return NodeKeys{}, err
 	}
 	var k NodeKeys
-	if k.ID, err = netmap.ParseNodeID(f["node-id"]); err != nil {
+	if k.ID, err = netmap.ParseNodeID(f[keyfile.NodeID().Name]); err != nil {
 		return NodeKeys{}, fmt.Errorf("%s: node-id: %w", path, err)
 	}
 	if k.ID.IsZero() {
 		return NodeKeys{}, fmt.Errorf("%s: node-id is zero", path)
 	}
 	// Parse errors name the field, never the value.
-	if k.Map, err = netmap.ParseNodePrivateKey(f["map-key"]); err != nil {
-		return NodeKeys{}, fmt.Errorf("%s: map-key: must be 32 hex bytes", path)
+	if k.Map, err = netmap.ParseNodePrivateKey(f[keyfile.MapPrivateKey().Name]); err != nil {
+		return NodeKeys{}, fmt.Errorf("%s: %s: must be 32 hex bytes", path, keyfile.MapPrivateKey().Name)
 	}
-	if k.WireGuard, err = netmap.ParseWireGuardPrivateKey(f["wireguard-key"]); err != nil {
-		return NodeKeys{}, fmt.Errorf("%s: wireguard-key: must be 32 hex bytes", path)
+	if k.WireGuard, err = netmap.ParseWireGuardPrivateKey(f[keyfile.WireGuardPrivateKey().Name]); err != nil {
+		return NodeKeys{}, fmt.Errorf("%s: %s: must be 32 hex bytes", path, keyfile.WireGuardPrivateKey().Name)
 	}
 	return k, nil
 }
 
 func parseTrust(path string, data []byte) (netmap.Trust, error) {
-	f, err := keyFields(path, data, "space-id", "signing-key", "recovery-key")
+	f, err := keyFields(path, data, keyfile.SpacePublic())
 	if err != nil {
 		return netmap.Trust{}, err
 	}
 	var t netmap.Trust
-	if t.SpaceID, err = netmap.ParseSpaceID(f["space-id"]); err != nil {
+	if t.SpaceID, err = netmap.ParseSpaceID(f[keyfile.SpaceID().Name]); err != nil {
 		return netmap.Trust{}, fmt.Errorf("%s: space-id: %w", path, err)
 	}
 	if t.SpaceID.IsZero() {
 		return netmap.Trust{}, fmt.Errorf("%s: space-id is zero", path)
 	}
 	for _, k := range []struct {
-		name string
-		to   *ed25519.PublicKey
-	}{{"signing-key", &t.SigningKey}, {"recovery-key", &t.RecoveryKey}} {
-		b, err := hex.DecodeString(f[k.name])
+		field keyfile.Field
+		to    *ed25519.PublicKey
+	}{{keyfile.SigningPublicKey(), &t.SigningKey}, {keyfile.RecoveryPublicKey(), &t.RecoveryKey}} {
+		b, err := hex.DecodeString(f[k.field.Name])
 		if err != nil || len(b) != ed25519.PublicKeySize {
-			return netmap.Trust{}, fmt.Errorf("%s: %s: must be %d hex bytes", path, k.name, ed25519.PublicKeySize)
+			return netmap.Trust{}, fmt.Errorf("%s: %s: must be %d hex bytes", path, k.field.Name, ed25519.PublicKeySize)
 		}
 		*k.to = b
 	}

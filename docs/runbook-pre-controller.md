@@ -68,6 +68,14 @@ start when it finds a space's private key in its state directory, and a
 node that could sign maps breaks the trust model. A node needs only its own
 `<name>.key` (as `node.key`), `space.pub` and `map.bin`.
 
+Key files are text, one `field: "value"` line per value, and every key
+value carries a prefix naming its kind, so a key pasted into the wrong
+line is refused, never used. `node.key` holds `node-id: "tpnid:…"`,
+`map-private-key: "tpmapsk:…"` and `wireguard-private-key: "tpwgsk:…"`;
+`space.pub` holds `space-id: "tpsid:…"`, `signing-public-key:
+"tpsignpk:…"` and `recovery-public-key: "tprecpk:…"`. Every file's fields
+are in [the configuration revision's table](design/config-revision.md#the-space-directory-nodekey-spacepub-mapbin).
+
 The server agent is `thinkpol up`, run as root on the VPS. It serves the
 space whenever it runs; its log goes to stderr and an in-memory ring
 (`thinkpol logs`, root only), never to disk by the agent's own hand. Run it
@@ -329,6 +337,8 @@ in a container is updated by replacing its image instead (TP-297).
    shows `mode_mismatch`, and `service install` warns that the map makes
    it a server while node.json sets no mode.
 
+   A binary from before TP-315 can't be updated this way: see "Moving a
+   space to this release" below.
 2. Update. The installed binary runs the update, by its full path (root's
    `PATH` over ssh on macOS doesn't include `/usr/local/bin`). A binary
    from before TP-298 has no `service update`: run the staged one's,
@@ -370,6 +380,51 @@ A second `-rollback` undoes the first. The restart is the whole outage:
 keys and map are on disk, and the agent refuses to start twice on one
 host, so a stray manual run changes nothing. On a device the restart's
 stop fails closed like a crash (docs/design/security.md, "Kill switch").
+
+### Moving a space to this release
+
+Keys, map and binary change together here: each binary refuses the other's
+files, so `service update` and `-rollback` can't cross this release by
+themselves. Nodes on different sides of it can't link.
+
+1. On the build machine, with the new binary. In `spec.yaml`, servers that
+   paths go through need `relay: true`.
+
+   ```sh
+   thinkpol dev keygen space -out keys-new -recovery-out <offline dir>
+   thinkpol dev keygen node -out keys-new <name>...
+   thinkpol dev map build -keys keys-new -out map-new.bin spec.yaml
+   ```
+2. Reach every server by its public address or console, never through the
+   space: a node you can reach only that way needs another way in first. On
+   the device you work from, `thinkpol kill-switch off` and `thinkpol
+   disconnect`; it goes last.
+3. On each node, put the new `thinkpol`, `<name>.key` as `node.key`,
+   `space.pub` and `map-new.bin` as `map.bin` in a directory made with
+   `mktemp -d`, and there, as root (macOS: `launchctl bootout
+   system/org.thinkpol.agent` for the `systemctl` line):
+
+   ```sh
+   (set -eu; umask 022; s=/var/lib/thinkpol; b=/usr/local/bin/thinkpol
+   test ! -e $s.old; chmod 755 thinkpol; install -d -m 700 $s.new
+   install -m 600 node.key $s.new/; install -m 644 space.pub map.bin $s.new/
+   systemctl stop thinkpol
+   for f in node.json device.json blobs; do test ! -e $s/$f || cp -Rp $s/$f $s.new/; done
+   mv $s $s.old; mv $b $b.old; mv $s.new $s
+   ./thinkpol service install); /usr/local/bin/thinkpol status
+   ```
+
+   Once the space works, remove both `.old` copies and the staging directory.
+   **Going back:** stop the same way, then `mv /var/lib/thinkpol
+   /var/lib/thinkpol.failed`, `mv /var/lib/thinkpol.old /var/lib/thinkpol`
+   and `/usr/local/bin/thinkpol.old service install`.
+4. A relay in a container: lay out `state/` as root on the host (the three
+   files, modes as above, and `blobs/` if it seeds lists), `docker stop thinkpol-relay`, `docker rename
+   thinkpol-relay thinkpol-relay-old`, then its run line with the new image,
+   `docker create` for `docker run -d` and `-v thinkpol-state-new:…`, `docker
+   cp state/. thinkpol-relay:/var/lib/thinkpol/`, `docker start
+   thinkpol-relay`. Going back: `docker rm -f thinkpol-relay`, rename the old
+   one back, start it.
 
 ## Clocks
 
