@@ -448,8 +448,8 @@ func TestTheTraceIsMadeRoots(t *testing.T) {
 // A start keeps tracing only on a node known to be a device: by its
 // config.json's mode, else, without one, by its kind in the map; a server, a
 // node the map makes a server that runs as a device by default, one the
-// map doesn't hold and a state directory that can't be read stop tracing
-// at once, and so does a device mode config.json doesn't give.
+// map doesn't hold and a state directory or a config.json that can't be
+// read stop tracing at once, and so does a device mode config.json doesn't give.
 func TestOnlyAKnownDeviceKeepsTracing(t *testing.T) {
 	s := newTestSpace(t)
 	removed := s.stateDir(t, s.b, 1)
@@ -459,6 +459,8 @@ func TestOnlyAKnownDeviceKeepsTracing(t *testing.T) {
 		writeFile(t, filepath.Join(dir, ConfigFile), []byte(file), 0o600)
 		return dir
 	}
+	refused := s.stateDir(t, s.b, 1)
+	writeFile(t, filepath.Join(refused, ConfigFile), []byte(`{"mode": "tunnel"}`), 0o600)
 	for name, tc := range map[string]struct {
 		cfg  Config
 		kept bool
@@ -471,6 +473,7 @@ func TestOnlyAKnownDeviceKeepsTracing(t *testing.T) {
 		"of unknown kind":                    {Config{Mode: ModeDevice, StateDir: removed}, false},
 		"a device flag over a server's file": {Config{Mode: ModeDevice, StateDir: withMode(s.stateDir(t, s.b, 1), ModeServer)}, false},
 		"a config that wasn't read":          {Config{}, false},
+		"a config.json up refuses":           {Config{StateDir: refused}, false},
 		"a device's, unread config":          {Config{StateDir: s.stateDir(t, s.b, 1)}, true},
 	} {
 		t.Run(name, func(t *testing.T) {

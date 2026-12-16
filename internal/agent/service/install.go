@@ -121,11 +121,11 @@ func (in Installer) say(format string, args ...any) {
 
 // Install copies the binary, makes the group (adding opts.User), writes
 // the definition and (re)starts the service. Run again, it replaces the
-// binary and restarts the service. The binary directory's trust check, the group steps, then the
-// binary, then the definition, all run before anything is stopped: a
-// failure there leaves the installed service running as it was (a
-// failure after the binary leaves the new binary for the old definition's
-// next restart; the binary is renamed over, so the old agent runs on from
+// binary and restarts the service. The binary directory's trust check, the
+// group steps, then the binary, then the definition, all run before
+// anything is stopped: a failure there leaves the installed service running
+// as it was (a failure after the binary leaves the new binary for the old
+// definition's next restart; the binary is renamed over, so the old agent runs on from
 // its file, and the definition is read by the manager only at Start). With
 // no service installed, an agent holding the host lock (one run by hand)
 // refuses the install before anything changes. With one, its agent holds

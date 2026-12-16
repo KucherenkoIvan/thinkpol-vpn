@@ -40,14 +40,15 @@ func TestLoadStateReportsUnexpectedEntries(t *testing.T) {
 	dir := s.stateDir(t, s.b, 1)
 	writeFile(t, filepath.Join(dir, "notes.txt"), []byte("x"), 0o600)
 	// A device's crash trace and the operator's config.json are the
-	// node's: not reported.
+	// node's: not reported. An earlier build's settings file is neither.
 	writeFile(t, filepath.Join(dir, CrashTraceFile), []byte("panic: boom\n"), 0o600)
 	writeFile(t, filepath.Join(dir, ConfigFile), []byte(`{"mode": "tunnel"}`), 0o600)
+	writeFile(t, filepath.Join(dir, "node.json"), []byte(`{"mode": "server"}`), 0o600)
 	st, err := LoadState(dir, filepath.Join(dir, MapFileName))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(st.Unexpected, []string{"notes.txt"}) {
+	if got := slices.Sorted(slices.Values(st.Unexpected)); !slices.Equal(got, []string{"node.json", "notes.txt"}) {
 		t.Fatalf("unexpected %v", st.Unexpected)
 	}
 }

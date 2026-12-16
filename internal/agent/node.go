@@ -195,7 +195,8 @@ const (
 	// UnknownMapShowsServer: no config.json, and the map makes the node a
 	// server.
 	UnknownMapShowsServer
-	// UnknownNotInMap: no config.json, and the map holds no section for the node (removed, or not in it yet), or can't be read.
+	// UnknownNotInMap: no config.json, and the map holds no section for
+	// the node (removed, or not in it yet), or can't be read.
 	UnknownNotInMap
 )
 
