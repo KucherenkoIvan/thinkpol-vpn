@@ -63,3 +63,9 @@ The map's node section carries the r6 fields in one change: a server is a sectio
 - 2026-12-13 full `make lab-test` on the remote Linux machine at b9d845e6: exit 2. The default stream passed, 17m38s, over its 15 min budget (slowest: TestCensorMatrix relay-tcp 6m46.8s, https 6m43.4s, openvpn-udp 6m41.2s, plain-tcp 6m19.5s, wireguard 5m57.6s); the long stream took 25m8s and failed only `TestNotSentLowatKeepsThroughput` (512.6s; a known flake under load). docker lock free at start and at end. Rerun alone (`make lab-test-long LAB_LONG_TESTS=TestNotSentLowatKeepsThroughput`): exit 0, 5m8s; the quiet output doesn't name the test. The changed lab tests (ingress, egress: one regex each) passed in the default stream; their own wall times aren't in its quiet output
 - 2026-12-13 box 5 stays open: everything passes but the full lab's one long-stream flake, whose rerun passed
 - 2026-12-13 in-progress → review
+- 2026-12-17 review → in-progress — two nits
+- 2026-12-17 (12b815cc) the advice to stop the node and replace the binary and the map together is LoadState's alone: a running node that refuses a reader-1 map keeps its own and needs only a map from a current builder, so it logs the plain refusal
+- 2026-12-17 TestAReaderOneMapIsRefused (agent) checks both texts, on a map whose section is re-marked reader 1 and signed again (no binary checked in). Mutations, each killed: no advice at a start; the advice back in openSection
+- 2026-12-17 the operator's cutover steps are in the runbook with TP-315
+- 2026-12-17 checks at 12b815cc (only this ticket changed after it): Mac `go test ./...` 0, `make lint` 0, `GOOS=linux go vet ./...` 0, `GOOS=windows go vet ./...` 0; `make test` on the remote Linux machine 0. No full lab
+- 2026-12-17 in-progress → review
