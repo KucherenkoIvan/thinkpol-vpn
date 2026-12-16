@@ -57,7 +57,7 @@ func TestIngressOffAdmitsOnlyServers(t *testing.T) {
 		"device-a": startUp(t, devA, "-map-poll", "1s"),
 		"device-b": startUp(t, devB, "-map-poll", "1s"),
 	}
-	waitLog(t, up["server-2"], `msg="map applied" .*version=`+version1+` .*ingress=on egress=off`)
+	waitLog(t, up["server-2"], `msg="map applied" .*version=`+version1+` .*ingress=on relay=off egress=off`)
 
 	server2 := netip.AddrFrom4([4]byte{100, 64, 0, 2}) // overlay addresses go in spec order
 	ping(t, devB, server2)                             // directly: device-b's credential works
@@ -75,7 +75,7 @@ func TestIngressOffAdmitsOnlyServers(t *testing.T) {
 	for _, name := range []string{"server-1", "server-2", "device-a"} {
 		putMap(t, nodes[name], v2)
 	}
-	waitLog(t, up["server-2"], `msg="map applied" .*version=`+version2+` .*ingress=off egress=off`)
+	waitLog(t, up["server-2"], `msg="map applied" .*version=`+version2+` .*ingress=off relay=off egress=off`)
 	waitStatus(t, s1, mapApplied(version2))
 	waitStatus(t, devA, mapApplied(version2))
 

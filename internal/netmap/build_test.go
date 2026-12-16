@@ -342,8 +342,8 @@ func TestIngressOffAcceptsOnlyServers(t *testing.T) {
 			t.Fatalf("recipient %d: %v", i, err)
 		}
 		want := f.contents.Recipients[i].Section.Node
-		if got.Node.AllowIngress != want.AllowIngress || got.Node.AllowEgress != want.AllowEgress || got.MinReader != 1 {
-			t.Errorf("recipient %d: settings %+v, reader %d; want %+v, reader 1", i, got.Node, got.MinReader, want)
+		if got.Node.AllowIngress != want.AllowIngress || got.Node.AllowEgress != want.AllowEgress || got.Node.AllowRelay != want.AllowRelay || got.MinReader != SectionReader {
+			t.Errorf("recipient %d: settings %+v, reader %d; want %+v, reader %d", i, got.Node, got.MinReader, want, SectionReader)
 		}
 	}
 }

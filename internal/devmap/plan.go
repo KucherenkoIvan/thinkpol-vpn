@@ -200,7 +200,7 @@ func (p *planner) writeSections() error {
 	for i, n := range s.Nodes {
 		node := netmap.NodeSettings{
 			ID: p.ids[i], Kind: n.Kind, IPv4: p.ipv4[i], IPv6: p.ipv6[i], IPv4Network: p.v4, IPv6Network: p.v6,
-			AllowIngress: n.Ingress, AllowEgress: n.Egress,
+			AllowIngress: n.Ingress, AllowRelay: n.Relay, AllowEgress: n.Egress,
 		}
 		for _, l := range n.Listeners {
 			nl := netmap.Listener{Transport: l.Transport, Address: l.AddrPort}

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/nacl/box"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
@@ -128,6 +132,56 @@ func (s *testSpace) buildBoth(t *testing.T, version uint64, edit func(a, b *netm
 		t.Fatal(err)
 	}
 	return env
+}
+
+// buildReaderOne signs a map at version whose section for who is marked
+// as a reader-1 builder's: the sealed section opened, its min_reader (its
+// first field) set to 1, and sealed and signed again. The schema is
+// netmap's alone, so this edits the wire bytes.
+func (s *testSpace) buildReaderOne(t *testing.T, version uint64, who NodeKeys) []byte {
+	t.Helper()
+	env := s.build(t, version)
+	_, _, n := protowire.ConsumeTag(env)
+	body, _ := protowire.ConsumeBytes(env[n:])
+	pub, marked := who.Map.Public(), false
+	for rest := body; len(rest) > 0; {
+		num, typ, n := protowire.ConsumeTag(rest)
+		size := protowire.ConsumeFieldValue(num, typ, rest[n:])
+		if size < 0 {
+			t.Fatal(protowire.ParseError(size))
+		}
+		field := rest[n : n+size]
+		rest = rest[n+size:]
+		if num != 3 { // Body.sections
+			continue
+		}
+		msg, _ := protowire.ConsumeBytes(field)
+		_, _, n = protowire.ConsumeTag(msg)
+		sealed, _ := protowire.ConsumeBytes(msg[n:])
+		plain, ok := box.OpenAnonymous(nil, sealed, (*[32]byte)(&pub), (*[32]byte)(&who.Map))
+		if !ok {
+			continue
+		}
+		if !bytes.HasPrefix(plain, []byte{1 << 3, netmap.SectionReader}) {
+			t.Fatalf("the section starts with % x, not its min_reader", plain[:2])
+		}
+		plain[1] = 1
+		again, err := box.SealAnonymous(nil, plain, (*[32]byte)(&pub), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copy(sealed, again) // the same length, inside body
+		marked = true
+	}
+	if !marked {
+		t.Fatalf("no section for %v", who.ID)
+	}
+	sig, err := s.signing.Sign(nil, body, &ed25519.Options{Context: "thinkpol-vpn netmap v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env = protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), body)
+	return protowire.AppendBytes(protowire.AppendTag(env, 2, protowire.BytesType), sig)
 }
 
 // buildWithout signs a map at version from which gone was removed: the

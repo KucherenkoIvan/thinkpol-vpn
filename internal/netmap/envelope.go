@@ -40,7 +40,8 @@ var (
 	// ErrBadSignature: the signature doesn't verify with the trusted key.
 	ErrBadSignature = errors.New("netmap: bad signature")
 	// ErrUnsupportedFormat: the envelope or the node's section needs a newer
-	// reader than this one.
+	// reader than this one, or the section comes from a builder older than
+	// MinSectionReader.
 	ErrUnsupportedFormat = errors.New("netmap: unsupported map format")
 	// ErrNotRecipient: no section of the map opens with the node's key.
 	ErrNotRecipient = errors.New("netmap: no section for this node key")
@@ -532,8 +533,10 @@ func consumeBytesField(b []byte, want protowire.Number) (value, rest []byte, err
 
 // Open finds and decrypts the section sealed to key. A node can open only
 // its own section; every other section, dummies included, looks the same
-// to it. Only reader checks run here (lengths, encodings, ids); builder
-// policy is Build's.
+// to it. Only reader checks run here (the section's reader, lengths,
+// encodings, ids, and what a node must never take: overlay addresses
+// outside the overlay ranges, routes without relay); builder policy is
+// Build's.
 func (m *Map) Open(key NodePrivateKey) (Section, error) {
 	if err := m.usable(); err != nil {
 		return Section{}, err
@@ -559,21 +562,23 @@ func (m *Map) Open(key NodePrivateKey) (Section, error) {
 	if err != nil {
 		return Section{}, fmt.Errorf("%w: section: %v", ErrMalformed, err)
 	}
-	reader, err := scanVarint(content, 1)
+	needs, err := scanVarint(content, 1)
 	switch {
 	case err != nil:
 		return Section{}, fmt.Errorf("%w: section: %v", ErrMalformed, err)
-	case reader == 0:
+	case needs == 0:
 		return Section{}, fmt.Errorf("%w: section without a reader version", ErrMalformed)
-	case reader > SectionReader:
-		return Section{}, fmt.Errorf("%w: section needs reader %d, this node is %d", ErrUnsupportedFormat, reader, SectionReader)
+	case needs > SectionReader:
+		return Section{}, fmt.Errorf("%w: section needs reader %d, this node reads %d", ErrUnsupportedFormat, needs, SectionReader)
+	case needs < MinSectionReader:
+		return Section{}, fmt.Errorf("%w: section from a reader-%d builder; this node reads %d", ErrUnsupportedFormat, needs, SectionReader)
 	}
 	var pb netmapv1.Section
 	if err := proto.Unmarshal(content, &pb); err != nil {
 		return Section{}, fmt.Errorf("%w: section: %v", ErrMalformed, err)
 	}
 	h := &m.header
-	if uint64(pb.GetMinReader()) != reader || !bytes.Equal(pb.GetSpaceId(), h.SpaceID[:]) ||
+	if uint64(pb.GetMinReader()) != needs || !bytes.Equal(pb.GetSpaceId(), h.SpaceID[:]) ||
 		pb.GetKeyEpoch() != h.KeyEpoch || pb.GetMapVersion() != h.Version {
 		return Section{}, fmt.Errorf("%w: section belongs to another map", ErrMalformed)
 	}
@@ -587,7 +592,7 @@ func (m *Map) Open(key NodePrivateKey) (Section, error) {
 	case err != nil:
 		return Section{}, fmt.Errorf("%w: section: %v", ErrMalformed, err)
 	}
-	s.MinReader = uint32(reader)
+	s.MinReader = uint32(needs)
 	return s, nil
 }
 

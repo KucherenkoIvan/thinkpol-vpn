@@ -248,7 +248,7 @@ func TestPlanNeedsEveryNodesKeys(t *testing.T) {
 
 func TestReferenceIsTheFormat(t *testing.T) {
 	// Every field the parser knows appears in the reference spec.
-	for _, field := range []string{"space:", "ipv4:", "ipv6:", "lists:", "file:", "nodes:", "name:", "kind:", "endpoints:", "listen:", "reality:", "target:", "server_names:", "ingress:", "egress:", "paths:", "rules:", "chains:", "exit:", "presets:", "domestic:", "chain:"} {
+	for _, field := range []string{"space:", "ipv4:", "ipv6:", "lists:", "file:", "nodes:", "name:", "kind:", "endpoints:", "listen:", "reality:", "target:", "server_names:", "ingress:", "relay:", "egress:", "paths:", "rules:", "chains:", "exit:", "presets:", "domestic:", "chain:"} {
 		if !bytes.Contains([]byte(Reference), []byte("\n"+field)) && !bytes.Contains([]byte(Reference), []byte(" "+field)) {
 			t.Errorf("reference spec lacks %s", field)
 		}
@@ -263,10 +263,12 @@ const fourServers = `nodes:
     kind: server
     endpoints: [udp://192.0.2.1:4500]
     ingress: true
+    relay: true
   - name: s2
     kind: server
     endpoints: [udp://192.0.2.2:4500]
     ingress: true
+    relay: true
 `
 
 // Two paths crossing the same relays in opposite directions would let s1
@@ -275,7 +277,7 @@ func TestForwardingLoopsAreRefused(t *testing.T) {
 	spec := fourServers + "paths:\n  - [a, s1, s2, b]\n  - [c, s2, s1, b]\n"
 	f := newFixture(t, "spec.yaml", []byte(spec), nil)
 	_, _, err := Plan(f.spec, f.keys, 1, nil)
-	if err == nil || !strings.Contains(err.Error(), "spec.yaml:15:5: the paths on lines 14 and 15 make a forwarding loop toward b: s1 → s2 → s1") {
+	if err == nil || !strings.Contains(err.Error(), "spec.yaml:17:5: the paths on lines 16 and 17 make a forwarding loop toward b: s1 → s2 → s1") {
 		t.Fatalf("err %v", err)
 	}
 
@@ -333,7 +335,7 @@ func TestDevicesNeverSeeAnIngressOffServer(t *testing.T) {
 
 func TestDevicesCantBeLinked(t *testing.T) {
 	f := newFixture(t, "spec.yaml", []byte(fourServers+"paths:\n  - [a, b]\n"), nil)
-	if _, _, err := Plan(f.spec, f.keys, 1, nil); err == nil || err.Error() != "spec.yaml:14:9: neither a nor b has endpoints, so neither can dial the other" {
+	if _, _, err := Plan(f.spec, f.keys, 1, nil); err == nil || err.Error() != "spec.yaml:16:9: neither a nor b has endpoints, so neither can dial the other" {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -348,6 +350,7 @@ func TestDevicesNeedAPathToEveryChainsExit(t *testing.T) {
     kind: server
     endpoints: [udp://192.0.2.1:4500]
     ingress: true
+    relay: true
     egress: true
 paths:
   - [a, s]
@@ -457,7 +460,7 @@ func TestInspectMarksRefusedLinks(t *testing.T) {
 	}
 	out := b.String()
 	for _, want := range []string{
-		"ingress: off, egress: on\nmin reader: 1\n",
+		"ingress: off, relay: off, egress: on\nmin reader: 1\n",
 		"0200000000000000, server\n",
 		"0300000000000000, device (refused: ingress off)\n",
 	} {
@@ -613,5 +616,58 @@ paths:
 	_, secs, _ = f.sections(t, 1)
 	if e := secs["c"].Links[0].Endpoints[0]; e.LinkMTU != 0 {
 		t.Errorf("c's link, neither end setting link_mtu: %d, want 0", e.LinkMTU)
+	}
+}
+
+// Relaying is explicit: a server inside a path needs relay: true, and its
+// section then carries the role with its routes; a server only at paths'
+// ends has neither.
+func TestRelayIsExplicit(t *testing.T) {
+	spec := `nodes:
+  - {name: a, kind: device}
+  - {name: b, kind: device}
+  - name: s1
+    kind: server
+    endpoints: [udp://192.0.2.1:4500]
+    ingress: true
+    relay: ${S1_RELAY}
+  - name: s2
+    kind: server
+    endpoints: [udp://192.0.2.2:4500]
+    ingress: true
+    relay: true
+paths:
+  - [a, s1, b]
+  - [b, s2]
+`
+	off := map[string]string{"S1_RELAY": "false"}
+	if _, err := ParseSpec("spec.yaml", []byte(spec), func(k string) (string, bool) { v, ok := off[k]; return v, ok }); err == nil ||
+		!strings.Contains(err.Error(), "spec.yaml:15:9: s1 has relay off, so no path goes through it") {
+		t.Fatalf("a path through s1 with relay off: err %v", err)
+	}
+
+	f := newFixture(t, "spec.yaml", []byte(spec), map[string]string{"S1_RELAY": "true"})
+	contents, names, err := Plan(f.spec, f.keys, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range contents.Recipients {
+		n := r.Section.Node
+		switch name := names[n.ID]; name {
+		case "s1":
+			if !n.AllowRelay || len(r.Section.Routes) == 0 {
+				t.Errorf("s1: relay %v, %d routes; want relay and routes", n.AllowRelay, len(r.Section.Routes))
+			}
+		case "s2":
+			if !n.AllowRelay || len(r.Section.Routes) != 0 {
+				t.Errorf("s2: relay %v, %d routes; want relay as written, no routes", n.AllowRelay, len(r.Section.Routes))
+			}
+		case "a", "b":
+			if n.AllowRelay {
+				t.Errorf("%s: relay on a device", name)
+			}
+		default:
+			t.Errorf("unknown recipient %v", n.ID)
+		}
 	}
 }

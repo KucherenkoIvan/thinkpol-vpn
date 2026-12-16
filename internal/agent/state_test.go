@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -194,5 +196,30 @@ func TestWorkerConfigRoundTrip(t *testing.T) {
 	if _, err := DecodeWorkerConfig(bytes.Replace(b, []byte(hex.EncodeToString(s.a.Map[:])), []byte("zz"), 1)); err == nil ||
 		!strings.Contains(err.Error(), "map-key") {
 		t.Fatalf("a bad map key: %v", err)
+	}
+}
+
+// A map from a reader-1 builder stops a start, which says how to move the
+// node across; a running node refuses it without that advice: it keeps its
+// map and needs only one from a current builder.
+func TestAReaderOneMapIsRefused(t *testing.T) {
+	const refused, advice = "map version 2: netmap: unsupported map format: section from a reader-1 builder", "stop the node, replace the binary and the map together"
+	s := newTestSpace(t)
+	env := s.buildReaderOne(t, 2, s.b)
+
+	dir := s.stateDir(t, s.b, 1)
+	writeFile(t, filepath.Join(dir, MapFileName), env, 0o644)
+	_, err := LoadState(dir, filepath.Join(dir, MapFileName))
+	if !errors.Is(err, netmap.ErrUnsupportedFormat) || !strings.Contains(err.Error(), refused) || !strings.Contains(err.Error(), advice) {
+		t.Errorf("at a start: %v", err)
+	}
+
+	var logs bytes.Buffer
+	f := mapFollower{log: slog.New(slog.NewTextHandler(&logs, nil)), keys: s.b, report: &report{}, cur: s.verified(t, 1)}
+	if taken, _, _ := f.take(env); taken || f.cur.Header().Version != 1 {
+		t.Errorf("a running node took the map: it holds version %d", f.cur.Header().Version)
+	}
+	if !strings.Contains(logs.String(), refused) || strings.Contains(logs.String(), advice) {
+		t.Errorf("while running:\n%s", &logs)
 	}
 }

@@ -17,6 +17,7 @@ nodes:
       target: ${CAMOUFLAGE_IPV4}:443
       server_names: [camouflage.example.net]
     ingress: true
+    relay: true
   - name: device-a
     kind: device
   - name: device-b

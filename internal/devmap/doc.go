@@ -30,6 +30,7 @@
 //	      target: 192.0.2.80:443
 //	      server_names: [www.example.net]
 //	    ingress: true           # devices may connect (servers; default false)
+//	    relay: true             # paths may go through it (servers; default false)
 //	    egress: true            # internet traffic may leave (servers; default false)
 //	  - name: device-a
 //	    kind: device
@@ -61,8 +62,8 @@
 //     neighbour on the path as a candidate first hop; several paths between
 //     the same ends add first hops in the order the paths are written,
 //     which is the order failover follows.
-//   - Routes: each node inside a path (a server: devices don't relay)
-//     routes to both ends through its neighbours. Routes in which a packet
+//   - Routes: each node inside a path (a server with relay: true; devices
+//     don't relay) routes to both ends through its neighbours. Routes in which a packet
 //     could go round in circles, following any next hop toward one
 //     destination, are refused.
 //   - Links: every pair of neighbours on a path is linked once. A device
