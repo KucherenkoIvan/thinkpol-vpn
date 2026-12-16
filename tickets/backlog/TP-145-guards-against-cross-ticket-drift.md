@@ -42,3 +42,4 @@ Two things a review fixed and a later ticket undid can't come back unnoticed: en
 - 2026-10-24 created in backlog (2026-10-24 code-health review: before-M2 list)
 - 2026-10-24 docs: slotted in the pre-M2 phase (wave 1, Hygiene)
 - 2026-11-07 milestone → later (owner's MVP cut: lint drift guards: hygiene)
+- 2026-12-17 names code TP-310 deleted (ApplyOSDefaults among it): check its examples against configfile.go and configresolve.go before starting
