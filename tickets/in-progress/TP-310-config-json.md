@@ -13,20 +13,22 @@ branch: "tp-310-config-json"
 ---
 
 ## Goal
-The node reads its settings from one strict `config.json` with sections, and every key has a flag generated from the same struct, so the file, the flags and the defaults can't drift apart. Without a config.json, the `THINKPOL_*` setting variables keep working as today; TP-319 stops reading and refuses them.
+The node reads its settings from one strict `config.json` with sections, and every key has a flag generated from the same struct, so the file, the flags and the defaults can't drift apart. They are its only settings: the node file, the `THINKPOL_*` setting variables and their flags are deleted, and nothing looks for them. The lab, the tests and the device-test kit run on the file or its flags (TP-319, folded in).
 
 ## Scope
 1. The struct and its flags from one set of tags: flag names are the key path in kebab-case; list flags are comma-separated (docs/design/config-revision.md#sources-and-precedence).
 2. Every key of the note's config.json table (docs/design/config-revision.md#configjson): sections, types, defaults and bounds; `mode` `tunnel`/`network`/`server`, required in a file; `server.isolation` `supervisor`/`container`, `container` the default; `links.failover` and `links.return_after`; each transport's `redial`: `"off"` or `{ min_wait, max_attempts_h }`, `reality`'s default `{ "2m", 4 }`, `udp`'s `"off"` (it replaces `redial_on_loss`, `redial_min_wait` and `redial_max_per_hour`), and `skip_when_degraded`. All parsed and bounds-checked with their defaults, so the note's sample starts. What acts here: only `transports.reality.redial`, which sets today's node-wide loss rule (`path.LossRedial`: `Off`, `MinWait`, `MaxPerHour`) until link-health's H3b; `udp`'s `redial`, `links.*` and `skip_when_degraded` have no effect until the link-health ticket that uses each (docs/design/link-health.md#tickets).
-3. Strict reading as `node.json` today: an unknown key, a duplicate, a null, a wrong type, an empty file, or a section of the other mode exits 78 naming the key.
+3. Strict reading: an unknown key, a duplicate, a null, a wrong type, an empty file, or a section of the other mode exits 78 naming the key.
 4. The start refusals: no `transports` listed, a server with no role, `device.defaults.kill_switch: true` in `network` mode.
 5. **Transport options.** `Configure(options json.RawMessage) error` is added to the transport interface (docs/design/link-health.md#the-plugin-interface). Core checks the file down to each `transports.<name>.options` object and passes it, unread, to its transport's `Configure`, which decodes and validates its own keys: `reality`'s `connect_timeout`, `unsent_limit_bytes`, `loss_threshold_percent` (was `redial_loss_threshold`; until link-health's H3b `reality` hands the parsed value back to the agent, an in-tree stopgap, which gives it to path's judge as `LossRedial.Threshold`), `udp`'s `max_send_mtu`. A refused option exits 78 naming `transports.<name>.options.<key>`. The flag is one per transport, `-transports.<name>.options`, a JSON object whose keys override the file's, key by key; option keys have no flags of their own.
 6. Only the list flags grant: a sub-key flag of a transport or role that neither the file nor `-transports` / `-server.roles` lists exits 78.
+7. **The old sources go** (owner, 2026-12-13): `node.json`, every `THINKPOL_*` variable a node read and every flag config.json's replace are deleted, with no alias, refusal, hint or detection. `THINKPOL_API_SOCKET` is dropped for `up` and the clients, and `THINKPOL_CONNECT_ON_BOOT`'s own refusal with it.
+8. **Without a config.json** (until TP-311) a node runs on the flags over the built-in defaults, through the same resolution: a tunnel device with both transports, or with `-mode server` a server that must be given its roles and transports. A service installed on a config.json comes back with its settings.
+9. **The lab and the tests** (TP-319): every lab node starts from a written config.json through one helper, a test saying only what differs from the lab's default. The map poll becomes `THINKPOL_LAB_MAP_POLL`; `THINKPOL_TEST_*` and `THINKPOL_TP305_MEASURE` become `THINKPOL_LAB_*`. A lab variable is read by a node only with `THINKPOL_LAB=1` and can't weaken what it checks.
 
 ## Out of scope
 - Where the file lives and the `-config`/`-data`/`-cache` flags: TP-313.
 - `config init`, `config check`, `-no-config` and exit 78 without a file: TP-311.
-- Moving the lab and the tests off `THINKPOL_*`, the refusal of `THINKPOL_*` variables and dropping `THINKPOL_API_SOCKET`: TP-319. Until then, on a node without a config.json, the variables are read as today, so the lab stays green.
 - Enforcing the transport and role allowlists against the map: TP-312.
 - What `links.failover`, `links.return_after`, `skip_when_degraded` and `udp`'s `redial` do, and per-transport redial counters: link-health's H3a to H5. This ticket only parses and checks them.
 
@@ -38,9 +40,13 @@ The node reads its settings from one strict `config.json` with sections, and eve
 - [x] an unknown key, a duplicate, a null, a wrong type, an empty file and a section of the other mode each exit 78 naming the key; table test
 - [x] no `transports`, a server with no role, and `kill_switch: true` in `network` mode each exit 78; tested
 - [x] a sub-key flag of an unlisted transport or role exits 78; the same flag with the entry listed is accepted; tested
-- [x] without a config.json, a `THINKPOL_*` setting variable still works as today (not refused); tested
+- [ ] a `THINKPOL_*` variable and a `node.json` change nothing a node does and stop nothing; an old setting flag is an unknown flag; tested
+- [ ] without a config.json `up` runs on the flags over the defaults, a server still refused without roles and transports; tested
+- [ ] an installed service comes back with its config.json's settings; tested
+- [ ] a grep finds no `THINKPOL_*` variable but `THINKPOL_LAB*` and no `node.json` outside tickets and marked history, but in the tests that they are ignored (TP-319)
+- [ ] the lab's map poll runs fast through `THINKPOL_LAB_MAP_POLL`, which a node without `THINKPOL_LAB=1` ignores; tested (TP-319)
 - [x] precedence flag > file > default holds for a scalar and a list key; tested
-- [x] `go test ./...`, `make lint` and `GOOS=linux go vet ./...` pass on the Mac; `make test` passes on the remote Linux machine
+- [ ] `go test ./...`, `make lint` and `GOOS=linux go vet ./...` pass on the Mac; `make test` and `make lab-test` pass on the remote Linux machine
 
 ## Notes
 - 2026-12-11: no backwards compatibility: no aliases, no old names read (owner, Q2, Q5).
@@ -73,7 +79,7 @@ The node reads its settings from one strict `config.json` with sections, and eve
 - 2026-12-13 decided, no change: `map-poll` beside config.json stays a run setting until TP-319, where the note drops `map_poll` and the lab gets `THINKPOL_LAB_MAP_POLL`.
 - 2026-12-13 decided, no change: inert keys (`routing_rules`, `split_tunnel`, `links.*`, …) are accepted without a warning, as the ticket allows; noted for the link-health tickets.
 - 2026-12-13 decided, no change: writing some defaults explicitly exits 78 (a section of the other mode, say); a note for TP-311's `config init`, not here.
-- 2026-12-13 coexistence rule: awaiting the owner's answer (2026-12-13)
+- 2026-12-13 coexistence rule, the owner's answer: "no, just ignore old formats"; "new version doesn't need to understand old format at all". Compatibility isn't needed while there are no clients; a later release may need it.
 - 2026-12-13 round 1 mutations, each failing its test, restored: readOperatorSettings skips config.json; its kill switch dropped; knownDevice back on node.json; the mismatch advice always node.json; Transports' Configure error untyped; node.json's read error hidden; Config.DNS key misspelt, LinkMTU's option misspelt, KillSwitch's key tag dropped (3); reality's Configure resetting connect, unsent and loss (3); applyTo dropping fail_closed_after_crash, dns.enabled, allow_lan, interface_name, private_prefixes (5); udp.MinSendMTU 757; reality's dial bound 7s; config.json not a known name; `-mode tunnel`'s message gone; the env help gone; the "without a config.json" help gone; a bad default; an offable default neither on nor off; a number without max; an enum with a check. 27 of 28 killed; the survivor, the options merge's decode errors swallowed again, is unreachable code (equivalent).
 - 2026-12-13 checks on c86f5406: Mac `go test ./...` 0, `make lint` 0 (one staticcheck QF1001 fixed before the commit), `GOOS=linux go vet ./...` 0, `GOOS=windows go vet ./...` 0; remote `make test` 0 (umask 022; nothing fails under it).
 - 2026-12-13 full `make lab-test` on c86f5406: exit 2 on the time budget alone. Every test passed: `[lab] PASS`, the node phase (`gotest: ok, 46 packages, 33 of them cached`), `[long] PASS`; NOT JUDGED 1 (reality / active prober), which the run counts. The default stream took 18m39s, over its 15m budget; the long stream took 31m45s. Slowest: TestCensorMatrix/reality_lab_2 7m10.1s, TestALossyConnectionUnderASaturatingUploadMoves 6m24.2s, TestDisconnectLeavesNothingBehind 5m35.5s, TestNotSentLowatUnderSaturation 5m33.1s, TestRealityStockXray 5m9.2s; the node phase's slot wait 10m0.1s summed. `lock status`: before, TP-320's full lab held the lab lock and docker (TP-301's came next); during, TP-301 and TP-315 held docker shared from 2 and 4 minutes in; after, TP-316's full lab took the lock. No lab test changed this round.

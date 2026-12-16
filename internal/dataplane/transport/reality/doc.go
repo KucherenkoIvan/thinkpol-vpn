@@ -243,7 +243,7 @@
 // every connection, its ServerHello against the target's) is RR31's.
 //
 // The dialer's TCP connect gets Options.ConnectTimeout (default 2 s, the
-// node's connect_timeout) per attempt: on a path that drops some 5-tuples'
+// option connect_timeout) per attempt: on a path that drops some 5-tuples'
 // SYNs, the kernel's own retries reuse the 5-tuple and share its fate, so
 // an attempt that times out is retried on a fresh socket, from a new
 // source port, within the dial's context; a refusal isn't retried.
@@ -251,8 +251,8 @@
 // Every link's TCP connection, dialled or accepted (a worker's included,
 // on the descriptor its supervisor handed over), holds at most a bound of
 // bytes not yet sent (TCP_NOTSENT_LOWAT: transport.SetTCPNotSentLowat),
-// the node's notsent_lowat: past it the link's writer waits, and what the
-// path layer sends meanwhile waits in the link's queue, where its
+// the option unsent_limit_bytes: past it the link's writer waits, and what
+// the path layer sends meanwhile waits in the link's queue, where its
 // WireGuard control lane and CoDel act (internal/dataplane/path, "Send
 // queue"), rather than behind the kernel's own buffer. The bound adds at
 // most its size at the path's rate to a packet's wait and doesn't limit
@@ -260,7 +260,7 @@
 // Go writer back little (measured on loopback: the send buffer still
 // fills), and Windows has none.
 //
-// By default (Options.NotSentAuto, notsent_lowat "auto") each link's bound
+// By default (Options.NotSentAuto, unsent_limit_bytes "auto") each link's bound
 // is its own: 16 KiB from the start, then a quarter of its bandwidth-delay
 // product from the path layer's view of it (link.ObservePath, NotSentFor),
 // 16 KiB to 4 MiB, set again when it moves by a step. The round trip the

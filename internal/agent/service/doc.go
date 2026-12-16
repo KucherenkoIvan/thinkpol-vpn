@@ -73,11 +73,7 @@
 // comes back as the member left it, since a start in the same boot
 // follows the boot's recorded connect choice (package agent, "A device's
 // connection"). A definition that isn't what install writes (edited by
-// hand, or unreadable) is replaced with a warning. One written before
-// connect-on-boot became the member's toggle (it carries
-// THINKPOL_CONNECT_ON_BOOT) is replaced with a note saying where the
-// setting went: the device file, off until a member turns it on. The
-// setting it carried is not carried over.
+// hand, by another version, or unreadable) is replaced with a warning.
 //
 // # What update does
 //
@@ -140,23 +136,23 @@
 // `-rollback` is the same with PreviousPath as the new binary (installed
 // from asidePath once the installed one is linked in its place), the
 // installed one becoming the previous, so it toggles. Neither touches the
-// node file, the device file, the state directory, the map or the keys.
+// config.json, the device file, the state directory, the map or the keys.
 //
 // # The definitions
 //
-// Both run `thinkpol up -service` and set nothing else: the node's
-// settings are in its node file (agent.NodeFile), the member's, connect-on-
-// boot among them, in the device file (agent.DeviceFile). -service has the
-// device's connect-on-boot decide a boot's first start (off unless the
-// member turns it on, PRD D5) and keep its connect choice for the boot,
-// so a start in the same boot (after a crash, a restart) comes back as the
-// device was left, whatever connect-on-boot says (package agent, "A
-// device's connection"). Both restart the agent whenever it exits, after
-// [RestartAfterSeconds] seconds, without a limit (crash posture:
-// docs/design/security.md "Kill switch"): systemd's Restart=always with
-// StartLimitIntervalSec=0; launchd's KeepAlive with ThrottleInterval. A
-// stop waits [StopTimeoutSeconds] for the agent to take its data plane
-// down (TimeoutStopSec, ExitTimeOut).
+// Both run `thinkpol up -service` and set nothing else, no flag and no
+// variable: the node's settings are in its config.json (agent.ConfigFile),
+// the member's, connect-on-boot among them, in the device file
+// (agent.DeviceFile). -service has the device's connect-on-boot decide a
+// boot's first start (off unless the member turns it on, PRD D5) and keep
+// its connect choice for the boot, so a start in the same boot (after a
+// crash, a restart) comes back as the device was left, whatever
+// connect-on-boot says (package agent, "A device's connection"). Both
+// restart the agent whenever it exits, after [RestartAfterSeconds] seconds,
+// without a limit (crash posture: docs/design/security.md "Kill switch"):
+// systemd's Restart=always with StartLimitIntervalSec=0; launchd's KeepAlive
+// with ThrottleInterval. A stop waits [StopTimeoutSeconds] for the agent to
+// take its data plane down (TimeoutStopSec, ExitTimeOut).
 //
 // The systemd unit:
 //
@@ -189,21 +185,17 @@
 // journal (RESIDUAL-RISKS.md RR40). Neither sets stdout (StandardOutPath,
 // StandardOutput): the agent writes nothing there. Install picks the
 // definition by the mode the node will run in ([Installer].Ready,
-// agent.ServiceMode: config.json's mode when it is there, tunnel and
-// network a device's, else the node file's; with none, device, the
-// default), and a definition of the other mode isn't taken for one
-// changed by hand, so a node whose mode changed is installed anew without
-// a warning. A node without a config.json whose node file sets no mode
-// is installed as a device
-// only while its map shows it as one: one the map makes a server (a
-// server whose node file lacks "mode": "server", say after an upgrade
-// from when the map's kind picked the mode) or doesn't hold yet gets a
-// server's definition, with a warning to set the server's mode or to
-// install again once a map includes it: a server must never keep a
-// trace, and a device installed so only lacks one. Should a server run
-// under a device's definition all the same (its node file changed
-// since), its agent detaches from the file and removes it (package
-// agent).
+// agent.ServiceMode: config.json's mode, tunnel and network a device's;
+// with no config.json, device, the default), and a definition of the other
+// mode isn't taken for one changed by hand, so a node whose mode changed
+// is installed anew without a warning. A node without a config.json is
+// installed as a device only while its map shows it as one: one the map
+// makes a server or doesn't hold yet gets a server's definition, with a
+// warning to set "mode": "server" in config.json or to install again once
+// a map includes it: a server must never keep a trace, and a device
+// installed so only lacks one. Should a server run under a device's
+// definition all the same (its config.json changed since), its agent
+// detaches from the file and removes it (package agent).
 //
 // A device's install makes the file anew before it starts the service,
 // root's and 0600 (agent.CreateCrashTrace: whatever was at the path
@@ -223,8 +215,8 @@
 // -connect-on-boot` are refused with a message naming the new command.
 //
 // systemd drop-ins for the unit (thinkpol.service.d/*.conf, and every
-// service's service.d/*.conf) are unsupported, since one can set
-// THINKPOL_* variables behind the node file's back
+// service's service.d/*.conf) are unsupported, since one can replace the
+// command line, and with it the settings config.json gives,
 // (docs/design/configuration.md "File formats"). Install neither reads
 // nor removes them; [HostDropIns] lists those on systemd's whole system
 // unit search path, in its order (systemd.unit(5): system.control,

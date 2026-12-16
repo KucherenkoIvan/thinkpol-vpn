@@ -1,6 +1,6 @@
 # thinkpol-vpn — API overview: CLI and local API reference
 
-> **Since this snapshot (TP-166):** the node file `node.json` and `device.json` exist, `rules.local` moved into `device.json`, connect-on-boot is the member's toggle (`connect-on-boot on|off`, `SetConnectOnBoot`), the service runs `up -service` with no `THINKPOL_CONNECT_ON_BOOT`, old connect-on-boot forms are refused, `diag` reports systemd drop-ins and (TP-133) [works with no agent](api-overview.md#tp-133-diag-without-a-running-agent), and (TP-167) [exit codes](api-overview.md#tp-167-exit-codes-and-the-setting-shape) are sysexits. [Configuration](configuration.md) is current; what follows is not updated.
+> **Since this snapshot:** every setting is `config.json`'s or a flag's, and no environment variable is read (TP-310, [`up`](#up) below is current); `device.json` exists (TP-166), `rules.local` moved into `device.json`, connect-on-boot is the member's toggle (`connect-on-boot on|off`, `SetConnectOnBoot`), the service runs `up -service` and sets no variable, old connect-on-boot forms are refused, `diag` reports systemd drop-ins and (TP-133) [works with no agent](api-overview.md#tp-133-diag-without-a-running-agent), and (TP-167) [exit codes](api-overview.md#tp-167-exit-codes-and-the-setting-shape) are sysexits. [Configuration](configuration.md) is current; what follows is not updated.
 
 The CLI and local API half of the [API overview](api-overview.md) (TP-139), split out to keep each file under the design docs' 50 KB limit. The overview has the summary, the configuration, the on-disk state, the planned surface and the consistency findings (`Fn` below). Where the examples come from: [API overview](api-overview.md), first paragraphs. As there, the code wins where this file disagrees with it.
 
@@ -92,58 +92,24 @@ Errors: an extra argument is a usage error (exit 2).
 
 ### `up`
 
-Runs the node from its state directory: a device's data plane, or a server's supervisor and workers. It also serves the local API unless `-api-socket` is empty. Configuration comes from the environment, and these flags override it. Each flag's help names its variable (`config.BindFlags` over the `Config` struct in `internal/agent/config.go`).
+Runs the node from its state directory: a device's data plane, or a server's supervisor and workers. It also serves the local API unless `-api-socket` is empty. Its settings are `config.json`'s keys, each with a flag that overrides it ([Node keys](api-overview.md#node-keys)).
 
-| Flag | Env | Default | Meaning |
-|---|---|---|---|
-| `-state` | `THINKPOL_STATE_DIR` | `/var/lib/thinkpol` (macOS `/private/var/lib/thinkpol`) | state directory: `node.key`, `space.pub`, `map.bin` |
-| `-map` | `THINKPOL_MAP` | empty: `map.bin` in the state directory | the map file |
-| `-mode` | `THINKPOL_MODE` | `device` | `device` (forwards nothing) or `server`; never picked by the node's kind in the map (TP-111) |
-| `-log-level` | `THINKPOL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
-| `-interface` | `THINKPOL_INTERFACE` | empty: the platform's default (`thinkpol0` on Linux) | the overlay TUN's name, 1–15 printable ASCII characters |
-| `-link-mtu` | `THINKPOL_LINK_MTU` | `0` (the map's, else 1460 `udp`, 1500 stream) | MTU under the links in IPv6 terms, 756–65535; caps what this node sends |
-| `-map-poll` | `THINKPOL_MAP_POLL` | `5s` | how often the map file is checked (at least 100ms); SIGHUP checks at once |
-| `-connect` | `THINKPOL_CONNECT` | `true` | a device connects when it starts; not read when connect-on-boot is set |
-| `-connect-on-boot` | `THINKPOL_CONNECT_ON_BOOT` | empty | `on`, `off` or empty: the service's setting (see [`service connect-on-boot`](#service-connect-on-boot)) |
-| `-api-socket` | `THINKPOL_API_SOCKET` | `/run/thinkpol-api/api.sock` (macOS `/private/var/db/thinkpol-api/api.sock`; Windows: none) | the local API's socket, an absolute path; empty: no local API |
-| `-api-group` | `THINKPOL_API_GROUP` | `thinkpol` | the group (a name or a gid) allowed to use the local API |
-| `-dns` | `THINKPOL_DNS` | `true` | run the node's resolver |
-| `-dns-upstream` | `THINKPOL_DNS_UPSTREAM` | empty: a device asks what the OS used, an exit asks Quad9, then Cloudflare | IPs or IP:ports, comma-separated |
-| `-egress-allowed` | `THINKPOL_EGRESS_ALLOWED` | empty | private prefixes an exit's spaces may still reach |
-| `-redial-on-loss` | `THINKPOL_REDIAL_ON_LOSS` | `true` | a dialed `reality` link whose outer TCP connection keeps resending moves to a fresh connection if that resends clearly less; false still measures and shows the share |
-| `-redial-loss-threshold` | `THINKPOL_REDIAL_LOSS_THRESHOLD` | `4` | the percentage of bytes resent, over two windows in a row, that makes a link lossy; 0.5–50 |
-| `-redial-min-wait` | `THINKPOL_REDIAL_MIN_WAIT` | `2m` | the wait after a loss-driven redial, 10s to 1h; doubled per try in a row whose fresh connection was no better, an hour after three |
-| `-redial-max-per-hour` | `THINKPOL_REDIAL_MAX_PER_HOUR` | `4` | the most loss-driven redials a link starts in any hour; 1–60 |
-| `-connect-timeout` | `THINKPOL_CONNECT_TIMEOUT` | `2s` | how long one TCP connect of a `reality` dial may take before a fresh socket tries again, within the dial's 6s; 500ms to under 6s |
-| `-notsent-lowat` | `THINKPOL_NOTSENT_LOWAT` | `auto` | the most bytes a `reality` link's TCP connection holds not yet sent (TCP_NOTSENT_LOWAT), so packets queued behind a burst wait in the link's queue rather than the kernel's: auto (a quarter of each link's measured bandwidth-delay product, 16 KiB to 4 MiB), 4096 to 4194304 bytes, or 0 for the kernel's default |
-
-Synopsis: `thinkpol up [-state dir] [-map file] [-mode device|server] [flags]`. `-h` prints every flag with its variable. The `-api-socket` line, for example:
+Synopsis: `thinkpol up [-state dir] [-map file] [-mode tunnel|network|server] [flags]`. `-h` prints every flag; a setting's help names its key:
 
 ```
-  -api-socket value
-    	the local API's socket, in a directory of its own; empty: no local API (env THINKPOL_API_SOCKET) (default /run/thinkpol-api/api.sock)
+  -log-level value
+    	config.json's log_level: debug, info, warn or error; logs go to stderr only (default info)
 ```
 
-Validation errors are collected and printed together, prefixed `config: validation:`:
+A setting `up` can't run with exits 78, every fault of the file or of the flags printed together, each naming its key or its flag:
 
 ```
-$ thinkpol up -mode bogus -state /tmp/x
-thinkpol up: config: validation: mode "bogus": want device or server
+$ thinkpol up -mode bogus -log-level loud
+thinkpol up: no /var/lib/thinkpol/config.json, so the flags and the defaults: flag -mode: "bogus": want tunnel, network, server
+flag -log-level: "loud": want debug, info, warn, error
 ```
 
-The other validation messages (`Config.Validate`):
-
-- `no state directory`
-- `link MTU %d: want %d to 65535, or 0 for the transports' defaults`
-- `connect-on-boot %q: want on, off or empty`
-- `connect-on-boot keeps the device's connect choice, which only the local API changes: set an API socket`
-- `a device that starts disconnected needs the local API to connect: set an API socket`
-- `API socket %q: want an absolute path`
-- `egress allowed %q: want IPv4 or IPv6 prefixes like 203.0.113.0/24`
-- `DNS upstream %q: want an IP or IP:port`
-- `map poll interval %v: want at least 100ms`
-- `log level %q: want debug, info, warn or error`
-- interface name errors
+So do `a device that starts disconnected needs the local API to connect: set an API socket` and `API socket %q: want an absolute path`.
 
 Later errors come from the state directory and the host, for example `another thinkpol agent is running on this host (it holds /run/thinkpol/agent.lock)`, or a `rules.local` that can't be parsed (`…; fix it or remove it (the device then follows the space's rules)`). Exit codes: 0 after a clean stop, 1 for a failure, 2 for an extra argument.
 
@@ -155,7 +121,7 @@ time=2026-10-28T11:50:14.854Z level=INFO msg=connected service=thinkpol space=74
 
 ### Local API clients: `status`, `connect`, `disconnect`, `spaces`, `rules preset`, `logs`, `diag`
 
-Every one of these takes `-socket path`. Its default is `THINKPOL_API_SOCKET` if that is set, else the platform's default socket, the same one `up -api-socket` defaults to. The client probes the socket first, so a missing service or a caller without access gets a plain message. All of them exit 0 on success, 1 on any refusal or failure, and 2 on a usage error.
+Every one of these takes `-socket path`. Its default is the platform's default socket, the same one `up -api-socket` defaults to. The client probes the socket first, so a missing service or a caller without access gets a plain message. All of them exit 0 on success, 1 on any refusal or failure, and 2 on a usage error.
 
 Errors that every client can print (`internal/agent/localapi/client.go`, `errors.go`):
 
@@ -531,18 +497,16 @@ The unit it writes (the whole file; thinkpol writes nothing else for the service
 
 ```ini
 # Written by thinkpol service install; thinkpol service uninstall removes it.
-# Connect-on-boot: thinkpol service connect-on-boot on|off.
 [Unit]
 Description=thinkpol node agent
 After=network.target systemd-resolved.service
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart=/usr/local/bin/thinkpol up
+ExecStart=/usr/local/bin/thinkpol up -service
 # SIGHUP to the agent alone re-reads the map at once; a server's workers
 # don't handle it, so never signal the whole unit.
 ExecReload=/bin/kill -HUP $MAINPID
-Environment=THINKPOL_CONNECT_ON_BOOT=off
 Restart=always
 RestartSec=5
 KillMode=mixed
@@ -552,7 +516,7 @@ TimeoutStopSec=60
 WantedBy=multi-user.target
 ```
 
-The launchd plist carries the same settings: `ProgramArguments` `up`, `EnvironmentVariables` with only `THINKPOL_CONNECT_ON_BOOT`, `RunAtLoad`, `KeepAlive`, `ThrottleInterval` 5 and `ExitTimeOut` 60. It has no `StandardOutPath`; since TP-141 a device's has `StandardErrorPath`, its crash trace (a device's unit `StandardError=append:`), and a server's has none ([API overview](api-overview.md#tp-141-a-devices-crash-trace)).
+The launchd plist carries the same settings: `ProgramArguments` `up -service`, `RunAtLoad`, `KeepAlive`, `ThrottleInterval` 5 and `ExitTimeOut` 60. It has no `StandardOutPath`; since TP-141 a device's has `StandardErrorPath`, its crash trace (a device's unit `StandardError=append:`), and a server's has none ([API overview](api-overview.md#tp-141-a-devices-crash-trace)).
 
 Errors:
 
@@ -630,7 +594,7 @@ It:
 
 A run killed outright (SIGKILL, power loss) leaves the node running the old binary or the new one, the old one's bytes in `/usr/local/bin/thinkpol` or `thinkpol.previous`, and its record. A binary it was running (an install, in a process group of its own) runs on to its end and holds the lock until then: the next update or rollback exits 75 meanwhile. The next update or rollback settles the killed run first, under the lock: where it had held, its record is cleared and the aside copy removed; where the installed binary is still (or again) the one it replaced, the previous is put back as it was and the run goes on; where it had installed its binary but never saw the agent back, an update refuses (exit 1), naming both binaries, and a rollback drops the aside copy and the record (even if it then refuses) and puts back the replaced one. A staged copy a killed run left is removed.
 
-`-rollback` does the same with `/usr/local/bin/thinkpol.previous` as the new binary (run from aside once the installed one is linked in its place), the installed one becoming the previous, so a second rollback undoes the first; a previous that doesn't run, is the installed binary, or isn't a regular file only root can change, is refused. `-force` installing the installed binary again keeps nothing: `thinkpol.previous` stays as it was, and a failure there exits 69 with nothing to put back. Neither touches `node.json`, `device.json`, the state directory, the map or the keys: a binary that wants a newer `device.json` than an older one reads is the configuration's concern ([configuration.md](configuration.md)).
+`-rollback` does the same with `/usr/local/bin/thinkpol.previous` as the new binary (run from aside once the installed one is linked in its place), the installed one becoming the previous, so a second rollback undoes the first; a previous that doesn't run, is the installed binary, or isn't a regular file only root can change, is refused. `-force` installing the installed binary again keeps nothing: `thinkpol.previous` stays as it was, and a failure there exits 69 with nothing to put back. Neither touches `config.json`, `device.json`, the state directory, the map or the keys: a binary that wants a newer `device.json` than an older one reads is the configuration's concern ([configuration.md](configuration.md)).
 
 ```
 $ sudo thinkpol service update ./thinkpol
@@ -835,7 +799,7 @@ Warnings go to stderr, for example `warning: zz: left out 1 IPv6 entries overlap
 
 ### `worker` (hidden)
 
-Synopsis: `thinkpol worker -space <id>`. It runs one space's sandboxed worker. Only a server's supervisor starts it, with its pipe on stdin and stdout, and `THINKPOL_LOG_LEVEL` in its environment. It is left out of every listing but runs if typed, and without `-space` it prints its synopsis and exits 2. It reads the whole node config from the environment and uses only the log level.
+Synopsis: `thinkpol worker -space <id>`. It runs one space's sandboxed worker. Only a server's supervisor starts it, with its pipe on stdin and stdout, an empty environment and the node's level as `-log-level`. It is left out of every listing but runs if typed, and without `-space` it prints its synopsis and exits 2.
 
 ## Local API
 
@@ -901,7 +865,7 @@ Refusals travel as go-kernel domain error codes over gRPC status codes. The clie
 - `rule_preset`, `rules_enforced`, `rule_preset_unavailable`, `connect_on_boot`: a device's toggles (TP-048 adds the kill switch and allow-LAN here); `rules_enforced` is set only while the data plane's router enforces `rule_preset` (unset while disconnected, and while the router still enforces the preset it had; a router that enforces it while the rest of its layout is retried leaves it set, with the problem `rule_preset_incomplete`);
 - `maps_refused`, `last_run_crashed`, `last_run_unreadable`;
 - `agent_version`: the running agent's `thinkpol version` (TP-298), empty from an older agent;
-- `route_scope`: a device's node setting `routes`, `all` or `overlay` (TP-296: the route table takes the other nodes' overlay addresses alone, the rules and the rule preset route nothing, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard); `unspecified` on a server;
+- `route_scope`: `all` for a device in `tunnel` mode, `overlay` in `network` mode (TP-296: the route table takes the other nodes' overlay addresses alone, the rules and the rule preset route nothing, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard); `unspecified` on a server;
 - no `schema_version` on the wire: the CLI's JSON adds its own (the localapi package doc's "JSON").
 
 `data_plane` also has `interface`, the TUN's name.

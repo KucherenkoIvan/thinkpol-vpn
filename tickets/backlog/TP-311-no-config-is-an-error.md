@@ -16,12 +16,12 @@ branch: ""
 A node without `config.json` doesn't start on silent defaults. `thinkpol config init` writes the defaults as a real file, `config check` says what `up` would refuse, and `-no-config` runs on the built-in defaults on purpose.
 
 ## Scope
-1. `up` without `config.json` exits 78 (docs/design/config-revision.md#sources-and-precedence).
+1. `up` without `config.json` exits 78; until then it runs on the flags over the defaults, as TP-310 built it (docs/design/config-revision.md#sources-and-precedence).
 2. `thinkpol config init -mode tunnel|network|server`: writes root's 0600 file and refuses to overwrite one; `tunnel` and `network` get both transports; `server` requires `-roles` and `-transports`, and on a bare host (the container check fails) is refused unless `-isolation supervisor` is given. It is the only command that writes `config.json`.
 3. `thinkpol config check`: reads the file and the flags as `up` would and exits 78 on what `up` would refuse.
 4. `-no-config`: runs on the built-in defaults (`mode: tunnel`, both transports, every preference default); refused if a `config.json` exists.
 5. `service install` takes init's flags, passes them to init when there is no file, and is refused without them then.
-6. The lab's and the tests' node start helpers pass `-no-config` (or write a `config.json`), so the lab stays green once a missing file is an error.
+6. The lab's nodes already start from a written `config.json` (TP-310); what still starts without one, the tests and the device-test kit included, passes `-no-config` or writes one.
 
 ## Out of scope
 - The file's format and reading: TP-310.
@@ -33,7 +33,7 @@ A node without `config.json` doesn't start on silent defaults. `thinkpol config 
 - [ ] `config init -mode server` without `-roles` or `-transports` is refused; on a bare host without `-isolation supervisor` it is refused (the container check behind a fake); tested
 - [ ] `config check` exits 78 on each start refusal of TP-310 and 0 on a good file; tested
 - [ ] `service install` without a file and without init's flags is refused, and with them writes the file before installing; tested with the injected service runner, no real launchctl or systemctl
-- [ ] the lab runs green on this ticket's branch: `make lab-test` passes, with the node start helpers on `-no-config` or a written file
+- [ ] the lab runs green on this ticket's branch: `make lab-test` passes, with no node started on a missing file but by `-no-config`
 - [ ] `go test ./...`, `make lint` and `GOOS=linux go vet ./...` pass on the Mac; `make test` passes on the remote Linux machine
 
 ## Notes
@@ -44,3 +44,4 @@ A node without `config.json` doesn't start on silent defaults. `thinkpol config 
 ## Log
 - 2026-12-11 created in backlog (configuration revision r6, approved by the owner 2026-12-11)
 - 2026-12-12 the lab's and tests' start helpers added, so a missing file doesn't break the lab
+- 2026-12-17 scope 6 corrected: the lab runs on a written config.json since TP-310 took TP-319 in

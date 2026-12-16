@@ -96,7 +96,7 @@
 // writer (a reality link's unsent bytes): under a saturating upload at
 // 2–20 Mbit/s the lab measured 0.1–1.2 MB unsent with the kernel's own
 // bound, 0.4–0.8 s at the rate, whatever the link queue. So reality
-// bounds it (TCP_NOTSENT_LOWAT, the node's notsent_lowat: the reality
+// bounds it (TCP_NOTSENT_LOWAT, its unsent_limit_bytes: the reality
 // package doc), and the packets that would have waited there wait in
 // these lanes instead: with it, at 2 Mbit/s and a 100 ms round trip,
 // handshakes complete about 0.3 s after falling due rather than 7 s, and
@@ -108,7 +108,7 @@
 // 78.4 Mbit/s with the order balanced (16 runs each) and 78.3 against
 // 76.6 (6 each); pooled with two labs that ran the bound first every
 // time, 76.4 against 78.6 (25 each, −2.8 %, single runs 61–82). Off
-// (notsent_lowat 0), at 2 Mbit/s the lanes still halve the median round
+// (unsent_limit_bytes 0), at 2 Mbit/s the lanes still halve the median round
 // trip under load (0.73–0.79 s against 1.58–1.68 s with the legacy queue)
 // and cut the inner TCP's retransmits to a third, but handshakes wait
 // behind the outer buffer; at 5 Mbit/s goodput was about 8% lower (one

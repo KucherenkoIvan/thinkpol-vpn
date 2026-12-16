@@ -19,34 +19,34 @@ A **node** (server or device) holds only:
   space.pub                 # the space's id and public keys: what every map is verified against
   map.bin                   # the latest map; the node can open only its own section
   blobs/                    # GeoIP list blobs, files named by their SHA-256
-  node.json                 # optional: the operator's settings (0600), see below
+  config.json               # the operator's settings (0600), see below
   device.json               # a device's member toggles, written by the service only (0600)
 ```
 
-A node's settings go in `node.json`, one JSON object, root's, 0600. Every
-key is optional; a flag on `up` or a `THINKPOL_*` variable wins over it.
-For example, a server whose network has a smaller MTU, logging at debug:
+A node's settings go in `config.json`, one JSON object, root's, 0600; a
+flag on `up` wins over it. A device needs:
 
 ```json
-{"mode": "server", "link_mtu": 1400, "log_level": "debug"}
+{"mode": "tunnel", "transports": {"reality": {}, "udp": {}}}
 ```
 
-The keys are `mode`, `isolation` (a server's: `"namespaces"`, the
-default, or `"container"`, see "Running a relay in a container"),
-`interface`, `link_mtu`, `log_level`, `map_poll`,
-`dns`, `dns_upstream` and `egress_allowed` (the last two are lists of
-strings), the kill switch's `kill_switch`, `allow_lan` and
-`fail_closed_after_crash`, `routes`, and how links redial:
-`redial_on_loss`, `redial_loss_threshold`, `redial_min_wait`,
-`redial_max_per_hour` and `connect_timeout`; how much a link's TCP
-connection holds unsent: `notsent_lowat`;
-docs/design/configuration.md "Node level" has their types and defaults. **A server needs `"mode": "server"`**: a node runs as a device
-unless its node file (or `-mode server`, or `THINKPOL_MODE=server`) says
-otherwise, whatever its kind in the map, and a device runs no server's
-section: a server left without its mode opens no listener, takes no
+A server lists the roles it may take and, outside a container, says so:
+
+```json
+{
+  "mode": "server",
+  "server": {"isolation": "supervisor", "ingress": {}, "relay": {}, "egress": {}},
+  "transports": {"reality": {}, "udp": {}}
+}
+```
+
+Every key, its type and its default is in
+[docs/design/config-revision.md](design/config-revision.md#configjson)
+(`thinkpol up -help` lists them too). **A server needs `"mode": "server"`**:
+without a `config.json` a node runs as a device, whatever its kind in the
+map, and a device runs no server's section: it opens no listener, takes no
 link, relays and forwards nothing, and leaves the box's network alone;
 `thinkpol status` shows `mode_mismatch` and its log says to set the mode.
-`"auto"` is no longer a mode.
 An unknown key, a key given twice, a null, a wrong type or a bad value
 stops `up` with exit status 78 and a message naming the file and the key;
 so does a file that isn't root's or isn't 0600 (`chmod 600` it).
@@ -106,8 +106,9 @@ SYS_ADMIN, no AppArmor or seccomp exception and no writable /proc/sys. One
 container serves one space; a second space is another container. The
 image holds the `thinkpol` binary at `/usr/local/bin/thinkpol`, mode 0755
 (the worker runs it as another user); the state directory is a volume
-holding `node.key`, `space.pub` and `map.bin` as on any node, root's,
-0700. This is the run line the lab proves (lab tests
+holding `node.key`, `space.pub`, `map.bin` and `config.json` as on any
+node, root's, 0700. The `config.json` is a server's as above, with
+`"isolation": "container"` (the default, so it can be left out). This is the run line the lab proves (lab tests
 `TestRelayInAPlainContainer` and `TestExitInAPlainContainer`), for a relay
 or an exit with a `reality` listener.
 
@@ -144,7 +145,6 @@ docker run -d --name thinkpol-relay --restart unless-stopped \
   --memory 512m --pids-limit 512 \
   -v thinkpol-state:/var/lib/thinkpol \
   -p 443:443/tcp \
-  -e THINKPOL_MODE=server -e THINKPOL_ISOLATION=container \
   thinkpol thinkpol up
 ```
 
@@ -252,8 +252,7 @@ every node.
      a half-written file; the dev tooling writes its own output the same
      way. The file must end up owned by root (or the agent's user) and
      not group- or world-writable.
-4. Each node takes the new map within its map poll (5 s by default,
-   `THINKPOL_MAP_POLL`) and says so in `thinkpol status` (the map
+4. Each node takes the new map within its map poll (5 s) and says so in `thinkpol status` (the map
    version). To take it at once, `ssh root@<node> systemctl reload
    thinkpol` with the service's unit, which sends SIGHUP to the agent's main
    process only. Don't use `systemctl kill -s HUP thinkpol`: it signals
@@ -300,7 +299,7 @@ binary runs on the node, keeps the installed one, installs the new one and
 restarts the agent, waits up to a minute (`-wait`) for the agent to be
 back as it was (a device connected if it was, a server serving with its
 workers ready), and puts the installed binary back if it isn't. It never
-touches `node.json`, `device.json`, the keys or the map. A relay that runs
+touches `config.json`, `device.json`, the keys or the map. A relay that runs
 in a container is updated by replacing its image instead (TP-297).
 
 1. Build or download the binary for the node's platform (`make build` from
@@ -312,22 +311,16 @@ in a container is updated by replacing its image instead (TP-297).
    scp bin/thinkpol root@<node>:"$staging/thinkpol"
    ```
 
-   A binary from before TP-111 picked a server's mode by its kind in the
-   map. Updating a server from one: first make sure its `node.json` has
-   `"mode": "server"` (create the file, root's, 0600, if there is none),
-   and that no drop-in or definition sets `THINKPOL_MODE=auto` or
-   `-mode auto`, which now stop `up` with exit status 78:
+   Make sure the node has its `config.json` before the new binary runs
+   ("What lives where"): a binary reads its settings from nowhere else. A
+   server without one comes back as a device and runs nothing of its map
+   (no listener, link, relay or exit; its network left alone), its status
+   shows `mode_mismatch`, and `service install` warns of it. Look at it, or
+   write one first:
 
    ```sh
-   ssh root@<node> 'cd /var/lib/thinkpol && if [ -e node.json ]; then cat node.json; else (umask 077 && printf "{\"mode\": \"server\"}\n" >node.json); fi'
+   ssh root@<node> cat /var/lib/thinkpol/config.json
    ```
-
-   With no file it writes `{"mode": "server"}` (root's, 0600). If it
-   printed a file without `"mode": "server"`, add that key to it. Without
-   it the server comes back in device mode and runs nothing of its map
-   (no listener, link, relay or exit; its network left alone), its status
-   shows `mode_mismatch`, and `service install` warns that the map makes
-   it a server while node.json sets no mode.
 
 2. Update. The installed binary runs the update, by its full path (root's
    `PATH` over ssh on macOS doesn't include `/usr/local/bin`). A binary

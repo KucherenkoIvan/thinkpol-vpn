@@ -4313,7 +4313,7 @@ type Link struct {
 	ResentShare *wrapperspb.DoubleValue `protobuf:"bytes,15,opt,name=resent_share,json=resentShare,proto3" json:"resent_share,omitempty"`
 	// The most bytes its outer connection may hold not yet sent
 	// (TCP_NOTSENT_LOWAT), as its transport last set it: under
-	// notsent_lowat "auto" it follows the link's measured rate and round
+	// unsent_limit_bytes "auto" it follows the link's measured rate and round
 	// trip. 0: the kernel's own bound, or a transport without one (udp). A
 	// socket that refused the bound counts in path.unsent_bound_refused.
 	UnsentBound   uint64 `protobuf:"varint,16,opt,name=unsent_bound,json=unsentBound,proto3" json:"unsent_bound,omitempty"`

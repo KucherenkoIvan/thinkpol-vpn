@@ -37,3 +37,4 @@ The lab, the tests and the device-test kit set node settings through flags or a 
 ## Log
 - 2026-12-11 created in backlog (configuration revision r6, approved by the owner 2026-12-11)
 - 2026-12-12 the `THINKPOL_*` refusal moved here from TP-310 (owner approved), in the same change as the lab move
+- 2026-12-17 folded into TP-310 (owner, 2026-12-13)
