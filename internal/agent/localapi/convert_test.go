@@ -128,17 +128,28 @@ func TestEveryCounterHasAName(t *testing.T) {
 	var dp dataplane.Status
 	dp.RouteTable.Enforced = true
 	n := uint64(0)
-	for _, v := range []reflect.Value{reflect.ValueOf(&dp.Router).Elem(), reflect.ValueOf(&dp.Path).Elem(), reflect.ValueOf(&dp.RouteTable).Elem()} {
+	// number gives every counter, nested ones too, a value of its own.
+	var number func(v reflect.Value)
+	number = func(v reflect.Value) {
 		for i := range v.NumField() {
-			switch f := v.Field(i); f.Kind() {
+			f := v.Field(i)
+			if !f.CanSet() {
+				continue
+			}
+			switch f.Kind() {
 			case reflect.Uint64:
 				n++
 				f.SetUint(n)
 			case reflect.Int:
 				n++
 				f.SetInt(int64(n))
+			case reflect.Struct:
+				number(f)
 			}
 		}
+	}
+	for _, v := range []reflect.Value{reflect.ValueOf(&dp.Router).Elem(), reflect.ValueOf(&dp.Path).Elem(), reflect.ValueOf(&dp.RouteTable).Elem()} {
+		number(v)
 	}
 	dp.InterfaceReapplies = n + 1
 	got := dataPlaneProto(&dp, 0, "").GetCounters()
@@ -389,6 +400,54 @@ func TestRedialsHealthAndDiagReachStatusAndCLI(t *testing.T) {
 		"reality (up; unsent_bound=0)", "redialed on loss 3 (moved 1, kept 2)"} {
 		if !strings.Contains(text.String(), want) {
 			t.Errorf("status text has no %q:\n%s", want, text.String())
+		}
+	}
+}
+
+// The route table's line splits its re-applies by trigger and lists the
+// routing events behind them, each only where nonzero; with none, the
+// line is as it was.
+func TestTheRouteTableLineSaysWhatTriggeredItsReapplies(t *testing.T) {
+	for _, tc := range []struct {
+		rt   dataplane.RouteTableStatus
+		want []string
+		not  []string
+	}{
+		{
+			rt: dataplane.RouteTableStatus{
+				Enforced: true, Routes: 16, Reapplies: 9,
+				ReappliesBy: dataplane.RouteTableTriggers{Change: 6, Backstop: 2, Resume: 1},
+				Events:      dataplane.RouteTableEvents{Links: 40, Routes: 12, OwnRoutes: 3, Lost: 1},
+			},
+			want: []string{
+				"16 routes, re-applied 9 times (change 6, backstop 2, resume 1)\n",
+				"routing events seen: links 40, routes 12, own_routes 3, lost 1\n",
+			},
+		},
+		{
+			rt:   dataplane.RouteTableStatus{Enforced: true, Routes: 4, Reapplies: 3, ReappliesBy: dataplane.RouteTableTriggers{Retry: 2, Guard: 1}, Events: dataplane.RouteTableEvents{Addresses: 5, Rules: 2}},
+			want: []string{"4 routes, re-applied 3 times (retry 2, guard 1)\n", "routing events seen: addresses 5, rules 2\n"},
+		},
+		{
+			rt:   dataplane.RouteTableStatus{Enforced: true, Routes: 4},
+			want: []string{"4 routes, re-applied 0 times\n"},
+			not:  []string{"routing events", "times ("},
+		},
+	} {
+		out := statusProto(agent.Status{Connection: agent.Connected, DataPlane: &dataplane.Status{RouteTable: tc.rt}}, "")
+		var text bytes.Buffer
+		if err := WriteStatus(&text, out, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(text.String(), w) {
+				t.Errorf("%+v: no %q in\n%s", tc.rt, w, text.String())
+			}
+		}
+		for _, n := range tc.not {
+			if strings.Contains(text.String(), n) {
+				t.Errorf("%+v: %q in\n%s", tc.rt, n, text.String())
+			}
 		}
 	}
 }

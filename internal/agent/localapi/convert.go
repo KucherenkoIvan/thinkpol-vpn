@@ -139,13 +139,16 @@ const (
 	refusedCounter
 )
 
-// dataPlaneCounters are the data plane's counters as the local API names
-// them.
-var dataPlaneCounters = []struct {
+// dataPlaneCounter is a data plane counter as the local API names it.
+type dataPlaneCounter struct {
 	name string
 	kind counterKind
 	of   func(dp *dataplane.Status) uint64
-}{
+}
+
+// dataPlaneCounters are the data plane's counters as the local API names
+// them.
+var dataPlaneCounters = append([]dataPlaneCounter{
 	{"router.routed", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Router.Routed }},
 	{"router.delivered", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Router.Delivered }},
 	{"router.not_local", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Router.NotLocal }},
@@ -186,7 +189,7 @@ var dataPlaneCounters = []struct {
 	{"route_table.overlay_routes_ahead", routeTableCounter, func(dp *dataplane.Status) uint64 { return uint64(dp.RouteTable.OverlayAhead) }},
 	{"route_table.corrupt_records", routeTableCounter, func(dp *dataplane.Status) uint64 { return uint64(dp.RouteTable.CorruptRecords) }},
 	{"route_table.unowned_routes", routeTableCounter, func(dp *dataplane.Status) uint64 { return uint64(dp.RouteTable.UnownedRoutes) }},
-}
+}, routeTableSplitCounters()...)
 
 // idString is an id in hex, empty for the zero id.
 func idString[ID interface {

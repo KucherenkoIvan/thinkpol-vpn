@@ -58,5 +58,5 @@ func Subscribe(ctx context.Context, e *Enforcer) { e.subscribe(ctx, &watches{}) 
 // SubscribeGuard is e's subscribe to the guard's changes.
 func SubscribeGuard(ctx context.Context, e *Enforcer) { e.subscribeGuard(ctx, &watches{}) }
 
-// Reapply is e's re-apply of the last Want.
-func Reapply(ctx context.Context, e *Enforcer) { e.reapply(ctx) }
+// Reapply is e's re-apply of the last Want, as after a change.
+func Reapply(ctx context.Context, e *Enforcer) { e.reapply(ctx, TriggerChange) }

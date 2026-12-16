@@ -279,9 +279,15 @@
 // of the Apply under way when it came (one that comes during an Apply
 // that fails waits for [RetryAfter] after that Apply ends). A failing
 // guard alone doesn't hold events back. A re-apply that finds everything
-// in place changes nothing. [Status] says when the table isn't enforced
-// (the TUN down included: [ErrorTUNDown]) and the agent's health then
-// says `route_table_not_enforced` (down).
+// in place changes nothing: no route or rule is removed and put back.
+// [Status] says when the table isn't enforced (the TUN down included: [ErrorTUNDown]) and the agent's health then
+// says `route_table_not_enforced` (down). It counts the re-applies, and
+// splits them by trigger ([Status.ReappliesBy]: a burst of events, the
+// backstop, a retry, the check after an Enforce, the guard's own event),
+// with the configurator's routing events by kind ([Status.Events]); the
+// agent's status shows both (`route_table.reapplies.*`,
+// `route_table.events.*`), and a re-apply that changes the number of
+// routes logs its trigger.
 //
 // # The leak guard
 //

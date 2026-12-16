@@ -216,7 +216,8 @@ peers:
   431756c42f1667bf  100.64.0.1 fded:8bed:923::1  direct       handshake 2s ago  rx 220 B  tx 276 B
 neighbors:
   431756c42f1667bf  up 3s  rtt 27.6ms  udp (dialed active up healthy)
-route table:        159 routes, re-applied 1 times
+route table:        159 routes, re-applied 1 times (resume 1)
+                    routing events seen: links 4, routes 2, own_routes 1
 dropped:            router.foreign_source 1
 ```
 
@@ -245,6 +246,7 @@ Other lines appear when they apply:
 - `rule preset: everything (unavailable in this space: failing closed)`;
 - `uplink: none (<code>): no space has egress`;
 - on a neighbor's line, after a link's flags its health as its transport last reported it (`healthy`, `degraded: loss`; a dialed link the node holds is asked every 2 s, an accepted one never: none shown) and, after `; `, its transport's diagnostics as `key=value` (a `reality` link's `unsent_bound=16384`, and `resent_share=0.051234` once its outer connection's share was judged), and `redialed on loss N (moved M, kept K)` once a loss-driven redial was tried ([path-liveness](path-liveness.md#loss), [link-health](link-health.md));
+- on the `route table:` line, its re-applies split by trigger where nonzero (`change`: a burst of routing events; `backstop`: a minute without one; `retry`: while the routes or the IPv6 guard fail; `resume`: the check after each new enforcement; `guard`: the guard's own event), and under it `routing events seen:` with the routing events the watcher counted, by kind (`links`, `addresses` on macOS, `routes` of other software or the kernel, `own_routes`, a route of thinkpol's gone or, on macOS, changed, by its own write or by other software removing it, `rules` on Linux, `lost`); the counters are `route_table.reapplies.<trigger>` and `route_table.events.<kind>`;
 - under `route table:`, the notes `N policy rules of other software come first and may route around the tunnel` and `N routes of other software take overlay addresses around the tunnel`.
 
 `dropped:` lists only drop counters that are nonzero; `status -json` has every counter.
@@ -324,6 +326,9 @@ Other lines appear when they apply:
     "listeners": 0,
     "counters": {
       "route_table.routes": "159",
+      "route_table.reapplies": "1",
+      "route_table.reapplies.resume": "1",
+      "route_table.events.links": "4",
       "router.foreign_source": "1",
       ...
     },
