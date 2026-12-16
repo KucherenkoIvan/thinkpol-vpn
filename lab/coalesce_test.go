@@ -386,9 +386,14 @@ func pings(from *lab.Node, to netip.Addr, d time.Duration) []time.Duration {
 }
 
 // TestCoalescingKeepsLightLoadLatency: an overlay ping through the relay,
-// on an idle link and beside a transfer held to 50 Mbit/s, takes as long
-// with coalescing as without: the median within the larger of 0.2 ms and
+// on an idle link and beside a transfer held to 50 Mbit/s, takes no longer
+// with coalescing than without: the median within the larger of 0.2 ms and
 // 10 %, the 95th percentile within 25 %, each the median of the runs'.
+//
+// Judged with the CPUs kept from sleeping. Left alone, a ping's round trip is
+// mostly CPUs waking up, and the arm that writes a record per packet keeps
+// them awake by its own work: its ping beside the transfer is then faster
+// than on an idle link. Those cells are logged, not judged.
 func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 	runs := coalesceRuns(t)
 	k := newCoalesceLab(t)
@@ -431,6 +436,9 @@ func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 		m, m0 := medianOf(p50[key{"on", load}]), medianOf(p50[key{"off", load}])
 		q, q0 := medianOf(p95[key{"on", load}]), medianOf(p95[key{"off", load}])
 		t.Logf("TP304 %s: ping median on %v, off %v; p95 on %v, off %v", load, m, m0, q, q0)
+		if !strings.HasSuffix(load, "CPUs awake") {
+			continue
+		}
 		if m0 == 0 || m > m0+max(200*time.Microsecond, m0/10) || q > q0+q0/4 {
 			t.Errorf("%s: coalescing's ping median %v and p95 %v, want near %v and %v", load, m, q, m0, q0)
 		}

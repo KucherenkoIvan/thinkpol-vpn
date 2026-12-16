@@ -36,7 +36,7 @@ The lab measures how much shaping is enough per transport and tunes the defaults
 
 ## Writing what is already queued
 
-(TP-304, approved by the owner 2026-12-13. Each transport's own choice; `reality`'s is `transports.reality.options.coalesce`, off until TP-304's record-size gate passes.)
+(TP-304, approved by the owner 2026-12-13, built 2026-12-17. Each transport's own choice; `reality`'s is `transports.reality.options.coalesce`, off until TP-304's record-size gate passes.)
 
 **Why `reality` refused batching.** Until TP-304 a `reality` link wrote each packet with a write of its own: one TLS record and one TCP `write` per packet. The contract's only kind of batching is the map's batching window (`Shaping.BatchWindow`): holding packets for up to a time so that they fill a record. A window adds delay to every packet it holds, and its timer is a rhythm of its own that a censor can see. `reality` never built one, and under "refuse, never weaken" it refused the field rather than honour it in part. One record per packet had a cost the lab measured: a link's single writer, one goroutine, spends a whole core in the `write` syscall once the link is fast enough. A LAN upload over one `reality` link reached about 230 Mbit/s that way, and about 875 Mbit/s with the queued frames written as full records (TP-304's Notes).
 

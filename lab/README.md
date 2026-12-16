@@ -233,7 +233,7 @@ Several checkouts, and several runs from one checkout, can run `make lab-test` (
 | `LAB_LONG_PARALLEL` | how many of the long stream's tests run at once (default 3), so that it leaves the default stream its lab slots (see "Streams") |
 | `THINKPOL_LAB_TRACES` | a directory the censor matrix's rhythm cells keep `wireguard-rhythm`'s whole trace of the held connection in (`<row>_-_<case>.jsonl`, one JSON line per record), for analysis offline |
 | `THINKPOL_LAB_THROUGHPUT` | set to 1, `TestLinkThroughputUnderDelay` measures throughput over reality under delay and logs a table, judging nothing; unset, it skips |
-| `THINKPOL_LAB_COALESCE` | set to 1, the tests of `reality`'s coalescing that judge rates and round trips run (`TestCoalescingThroughputFloor`, `TestCoalescingKeepsLightLoadLatency`, `TestCoalescingOnASlowLink`, `TestCoalescingInterop`; 5 to 15 minutes each), alone on the machine; unset, they skip, and `TestCoalescingReachesEveryWriter`, which counts records, still runs |
+| `THINKPOL_LAB_COALESCE` | set to 1, the tests of `reality`'s coalescing that judge rates and round trips run (`TestCoalescingThroughputFloor`, `TestCoalescingKeepsLightLoadLatency`, `TestCoalescingOnASlowLink`, `TestCoalescingInterop`; 5 to 30 minutes each), alone on the machine; unset, they skip, and `TestCoalescingReachesEveryWriter`, which counts records, still runs |
 | `THINKPOL_LAB_COALESCE_RUNS` | their runs per arm (default 3) |
 | `THINKPOL_LAB_COALESCE_PEER` | a checkout of the commit before coalescing, whose `thinkpol` device-b runs in `TestCoalescingInterop`; unset, it skips |
 | `THINKPOL_LAB_THROUGHPUT_ROWS` | its rows, `rtt[/loss[/jitter]],...` (default `0,25ms,50ms,100ms,50ms/0.5%`) |
