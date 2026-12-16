@@ -12,7 +12,7 @@ Amended 2026-12-13 by the owner: the old sources are ignored, not refused; C10 i
 
 | Kind | Files | Written by | Linux | Wiping it means |
 |---|---|---|---|---|
-| Config | `config.json` | the operator, by hand or with `config init` (root, 0600); never the agent | `/etc/thinkpol/config.json` | the node won't start until a new one is written |
+| Config | `config.json` | the operator, by hand, with `config init` or by `service install` with its flags (root, 0600); never the agent | `/etc/thinkpol/config.json` | the node won't start until a new one is written |
 | The pass and the contract | `node.key`, `space.pub`, `map.bin` | keygen or enrollment; map distribution | `/var/lib/thinkpol/space/` | leaving the space |
 | Preferences | `preferences.pb` | the service only | `/var/lib/thinkpol/preferences.pb` | every member choice back to its default |
 | Cache (devices only) | `blobs/` | the agent | `/var/cache/thinkpol/blobs/` | nothing: refetched from peers |
@@ -97,10 +97,10 @@ No old name is read anywhere: not in `config.json`, the key files, the map or th
 - **No setting variable is read** (owner, 2026-12-13; it was: `up` refuses any `THINKPOL_*` variable). A node reads nothing from its environment and says nothing about a variable it finds there: the owner, "new version doesn't need to understand old format at all". Compatibility isn't needed while there are no clients; a later change may need it. The test switches are `THINKPOL_LAB_*`, read by a node only with `THINKPOL_LAB=1`, and change a period or a size, never what is checked or allowed.
 - **Server workers** get their settings in the worker's config from the supervisor, as today, now with the allowlists (Map against config).
 - **`-no-config`** runs on the built-in defaults: `mode: tunnel`, both transports, every preference default. Flags go over them as over a file; with `-mode server`, the roles and the transports still have to be given. It is refused if a `config.json` exists, so it never hides one.
-- **`thinkpol config init -mode tunnel|network|server`** writes the defaults as a real file, every key of the mode that has one, root's 0600, and refuses to overwrite one. `tunnel` and `network` get both transports. `server` requires `-roles` and `-transports`; on a bare host (the container check fails) it is refused unless `-isolation supervisor` is given. `service install` takes the same flags and passes them to init when there is no file, and is refused without them then; with a file they aren't used, and it says so. `config init` is the only command that writes `config.json`, run by root; the agent never does.
-- **`thinkpol config check`** reads the file and the flags as `up` would and exits 78 on what `up` would refuse in them: the same code (the keys, the map and the host aren't checked).
+- **`thinkpol config init -mode tunnel|network|server`** writes the defaults as a real file, every key of the mode that has one, root's 0600, and refuses to overwrite one. `tunnel` and `network` get both transports. `server` requires `-roles` and `-transports`; on a bare host (the container check fails) it is refused unless `-isolation supervisor` is given. `service install` takes the same flags and passes them to init when there is no file, and is refused without them then; with a file they aren't used, and it says so. Nothing else writes `config.json`: these two, run by root, never the agent.
+- **`thinkpol config check`** reads the file and the flags as `up` would and exits 78 on what `up` would refuse in them: the same code. It also runs `up`'s container check for a server in `container` isolation, so a container's file is checked in its container. Not checked: the keys, the map, `device.json` and the rest of the host (capabilities, sysctls, ports, another agent).
 - **A change takes effect** at the next start of `up`, as today.
-- **Who reads the mode.** `service install`, `rollback` and the crash trace's device check (`ServiceMode`, `readNextStart`, `KeepOnlyOnADevice`) read `mode` from `config.json` at the default `-config` path. Without one none of them guesses it from the map (TP-311).
+- **Who reads the mode.** `service install`, `rollback` and the crash trace's device check (`PrepareService`, `readNextStart`, `KeepOnlyOnADevice`) read `mode` from `config.json` at the default `-config` path. Without one none of them guesses it from the map (TP-311).
 
 ## config.json
 

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,6 +99,45 @@ func TestUpAndConfigCheckRefuseTheSame(t *testing.T) {
 				t.Errorf("config check says %q, up %q", said[0], said[1])
 			}
 		})
+	}
+}
+
+// A server to be isolated by its container, said or by default, is refused
+// (78) where there is no container, as up refuses it, and taken in one; what
+// isn't isolated by one is taken without asking.
+func TestConfigCheckRefusesAContainersServerOnAHost(t *testing.T) {
+	real := checkConfined
+	t.Cleanup(func() { checkConfined = real })
+	state := trusteddirtest.TempDir(t)
+	const server = `{"mode": "server", "server": {%s"relay": {}}, "transports": {"udp": {}}}`
+	onlyInAContainer := map[string]string{
+		"by default": fmt.Sprintf(server, ""),
+		"said":       fmt.Sprintf(server, `"isolation": "container", `),
+	}
+	anywhere := map[string]string{
+		"supervisor": fmt.Sprintf(server, `"isolation": "supervisor", `),
+		"a device":   `{"mode": "tunnel", "transports": {"udp": {}}}`,
+	}
+	check := func(config string) (int, string, string) {
+		writeConfigFile(t, state, config)
+		return runCLI(t, "config", "check", "-state", state)
+	}
+	checkConfined = func() error { return errors.New("this is a host") }
+	for name, config := range onlyInAContainer {
+		if code, stdout, stderr := check(config); code != exitConfig || stdout != "" || !strings.Contains(stderr, `"server.isolation": this is a host`) {
+			t.Errorf("%s, on a host: exit %d, %q, %q", name, code, stdout, stderr)
+		}
+	}
+	for name, config := range anywhere {
+		if code, stdout, stderr := check(config); code != exitOK || stdout != "ok\n" {
+			t.Errorf("%s, on a host: exit %d, %q, %q", name, code, stdout, stderr)
+		}
+	}
+	checkConfined = func() error { return nil }
+	for name, config := range onlyInAContainer {
+		if code, stdout, stderr := check(config); code != exitOK || stdout != "ok\n" {
+			t.Errorf("%s, in a container: exit %d, %q, %q", name, code, stdout, stderr)
+		}
 	}
 }
 

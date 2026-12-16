@@ -21,7 +21,7 @@ func init() {
 	register(command{
 		path:        "up",
 		args:        "[-state dir] [-map file] [-no-config] [flags]",
-		summary:     "run this node from the keys and map in its state directory (each setting: its flag, else config.json's there, else the default); exits 78 without a config.json, but with -no-config",
+		summary:     "run this node from the keys and map in its state directory (each setting: its flag, else config.json's there, else the default); exits 78 without a config.json, unless -no-config is given",
 		ownsSignals: true,
 		run:         runUp,
 	})
@@ -89,7 +89,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 
 // upConfig is up's configuration: how the node runs from the flags over
 // agent.DefaultConfig, and its settings (agent.ApplySettings), validated.
-// name is the command's: up, or config check, which is this and no more.
+// name is the command's: up, or config check.
 func upConfig(name string, e env, args []string) (agent.Config, error) {
 	cfg := agent.DefaultConfig()
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)

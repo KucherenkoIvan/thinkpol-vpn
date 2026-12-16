@@ -65,13 +65,12 @@ type Installer struct {
 	// Executable is the running thinkpol, which install copies to
 	// BinaryPath.
 	Executable string
-	// Ready says whether the node can run (its state directory), checked
-	// before anything is installed, and which mode the service is
-	// installed for (agent.ServiceMode, which writes the config.json init
-	// describes where there is none, and whose note is told): a device's
-	// definition sends the agent's stderr to CrashTrace, a server's sends
-	// it nowhere on disk.
-	Ready func(init *agent.ConfigInit) (mode agent.Mode, note string, err error)
+	// Prepare writes the config.json init describes where there is none
+	// (agent.PrepareService, whose note is told), and says whether the node
+	// can run (its state directory), before anything is installed, and which
+	// mode the service is installed for: a device's definition sends the
+	// agent's stderr to CrashTrace, a server's sends it nowhere on disk.
+	Prepare func(init *agent.ConfigInit) (mode agent.Mode, note string, err error)
 	// CrashTrace is the device's crash trace file (agent.CrashTracePath),
 	// as the definition names it. A device's install makes it anew, 0600,
 	// before the service starts (agent.CreateCrashTrace); a server's
@@ -122,22 +121,35 @@ func (in Installer) say(format string, args ...any) {
 
 // Install copies the binary, makes the group (adding opts.User), writes
 // the definition and (re)starts the service. Run again, it replaces the
-// binary and restarts the service. The binary directory's trust check, the
-// group steps, then the binary, then the definition, all run before
-// anything is stopped: a failure there leaves the installed service running
-// as it was (a failure after the binary leaves the new binary for the old
+// binary and restarts the service. The binary directory's trust check (it
+// makes a missing one), the node's (Prepare, which writes a missing
+// config.json from opts.Config), the group steps, then the binary, then the
+// definition, all run before anything is stopped: a failure there leaves
+// the installed service running as it was (a failure after the binary leaves the new binary for the old
 // definition's next restart; the binary is renamed over, so the old agent runs on from
 // its file, and the definition is read by the manager only at Start). With
 // no service installed, an agent holding the host lock (one run by hand)
-// refuses the install before anything changes. With one, its agent holds
-// the lock, so the check comes after the stop. A refusal there, or a
+// refuses the install before anything changes, the config.json included. A
+// failure after Prepare leaves the config.json it wrote: the one the
+// operator asked for, which the next install uses. With a service, its
+// agent holds the lock, so the check comes after the stop. A refusal there, or a
 // failed start, says what install knows first (leftAfter): the installed
 // service stopped, the definition on disk, what the manager reports now.
 func (in Installer) Install(ctx context.Context, opts Options) error {
 	if err := in.System.Present(in.Root); err != nil {
 		return err
 	}
-	mode, note, err := in.Ready(opts.Config)
+	_, err := os.Lstat(in.path(in.System.DefinitionPath()))
+	defined := err == nil
+	if !defined {
+		if err := in.noAgent(); err != nil {
+			return err
+		}
+	}
+	if err := in.binaryDirTrusted(); err != nil {
+		return err
+	}
+	mode, note, err := in.Prepare(opts.Config)
 	if err != nil {
 		return fmt.Errorf("this node can't run yet: %w", err)
 	}
@@ -145,19 +157,9 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 		in.say("%s", note)
 	}
 	def := in.definition(mode)
-	_, err = os.Lstat(in.path(in.System.DefinitionPath()))
-	defined := err == nil
-	if !defined {
-		if err := in.noAgent(); err != nil {
-			return err
-		}
-	}
 	err = in.installed()
 	if err != nil && !errors.Is(err, ErrNotInstalled) {
 		in.say("warning: %v; installing anew", err)
-	}
-	if err := in.binaryDirTrusted(); err != nil {
-		return err
 	}
 	if err := in.System.EnsureGroup(ctx, in.Run, Group); err != nil {
 		return fmt.Errorf("group %s: %w", Group, err)

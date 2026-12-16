@@ -79,10 +79,55 @@ func TestInitWritesTheDefaults(t *testing.T) {
 					t.Errorf("no %s in\n%s", k.path, data)
 				}
 			}
-			if strings.Contains(string(data), "2m0s") {
-				t.Errorf("a duration not as its default is written:\n%s", data)
-			}
 		})
+	}
+}
+
+// A setting that isn't its default is written as it is, a false one too.
+func TestEncodeConfigFileWritesTheSettings(t *testing.T) {
+	const file = `{"mode": "tunnel", "dns": {"enabled": false}, "device": {"fail_closed_after_crash": false}, "links": {"return_after": "off"},
+		"transports": {"reality": {"redial": "off"}, "udp": {"redial": {"min_wait": "90s", "max_attempts_h": 7}}}}`
+	want, err := resolveConfig([]byte(file), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.Server = ServerConfig{}
+	data, err := encodeConfigFile(want.FileConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := resolveConfig(data, nil)
+	got.Server = ServerConfig{}
+	if err != nil || !reflect.DeepEqual(got.FileConfig, want.FileConfig) {
+		t.Errorf("%v: wrote\n%s\nfor\n%s", err, data, file)
+	}
+}
+
+// Of inits run at once one writes its file, whole, the rest find it there,
+// and nothing else is left.
+func TestInitsAtOnceWriteOneWholeFile(t *testing.T) {
+	dir := configDir(t, nil)
+	want, _, err := initFlags(t, nil, "-mode", "tunnel").file()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 16
+	errs := make(chan error, n)
+	for range n {
+		go func() { errs <- createConfigFile(dir, want) }()
+	}
+	wrote := 0
+	for range n {
+		if err := <-errs; err == nil {
+			wrote++
+		} else if !errors.Is(err, fs.ErrExist) {
+			t.Error(err)
+		}
+	}
+	got, err := os.ReadFile(filepath.Join(dir, ConfigFile))
+	entries, derr := os.ReadDir(dir)
+	if wrote != 1 || err != nil || string(got) != string(want) || derr != nil || len(entries) != 1 {
+		t.Errorf("%d wrote; %v, %v, left %v\n%s", wrote, err, derr, entries, got)
 	}
 }
 
@@ -100,8 +145,9 @@ func TestInitRefuses(t *testing.T) {
 		"an unknown mode":             {nil, []string{"-mode", "device"}, "want tunnel, network, server"},
 		"a server without roles":      {nil, []string{"-mode", "server", "-transports", "udp"}, "a server needs -roles"},
 		"a server without transports": {nil, []string{"-mode", "server", "-roles", "relay"}, "-transports"},
-		"a server with an empty role": {nil, []string{"-mode", "server", "-roles", "", "-transports", "udp"}, "no role listed"},
-		"an unknown role":             {nil, []string{"-mode", "server", "-roles", "exit", "-transports", "udp"}, `"exit"`},
+		"a server with an empty role": {nil, []string{"-mode", "server", "-roles", "", "-transports", "udp"}, "(in the file or with -roles)"},
+		"an unknown role":             {nil, []string{"-mode", "server", "-roles", "exit", "-transports", "udp"}, `flag -roles: "exit"`},
+		"an unknown isolation":        {nil, []string{"-mode", "server", "-roles", "relay", "-transports", "udp", "-isolation", "jail"}, `flag -isolation: "jail"`},
 		"a device with roles":         {nil, []string{"-mode", "tunnel", "-roles", "relay"}, "a server's section"},
 		"a device with an isolation":  {nil, []string{"-mode", "network", "-isolation", "supervisor"}, "a server's section"},
 		"a server on a bare host":     {bareHost, []string{"-mode", "server", "-roles", "relay", "-transports", "udp"}, "needs -isolation supervisor: a host"},

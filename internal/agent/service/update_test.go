@@ -68,7 +68,7 @@ type updateHost struct {
 	// makes the agent of a binary not answer; onRead runs at each read of
 	// the agent.
 	refuseInstall func(path string) bool
-	// ready, when set, is an install's check of the node (Installer.Ready).
+	// ready, when set, is an install's check of the node (Installer.Prepare).
 	ready  func(*agent.ConfigInit) (agent.Mode, string, error)
 	down   func(bin []byte) bool
 	onRead func()
@@ -147,7 +147,7 @@ func (h *updateHost) binary(ctx context.Context, path string, args ...string) (s
 		in, out := h.installer(h.sys)
 		in.Executable = path
 		if h.ready != nil {
-			in.Ready = h.ready
+			in.Prepare = h.ready
 		}
 		if f[3] == "other-unit" {
 			in.CrashTrace = testCrashTrace + ".other"
@@ -559,7 +559,7 @@ func TestAnUpdateWithoutAConfigLeavesTheAgentAlone(t *testing.T) {
 	h := newUpdateHost(t, Systemd{}, v1)
 	h.write(PreviousPath, v0)
 	state := trusteddirtest.TempDir(t)
-	h.ready = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.ServiceMode(state, init) }
+	h.ready = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(state, init) }
 	h.onRead = func() {
 		if !h.running() {
 			t.Error("the agent was stopped")
@@ -569,7 +569,8 @@ func TestAnUpdateWithoutAConfigLeavesTheAgentAlone(t *testing.T) {
 		"update": func() error {
 			return h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
 		},
-		"rollback": func() error { return h.up.Rollback(context.Background()) },
+		"update -force": func() error { return h.up.Update(context.Background(), h.candidate("v1", v1), true) },
+		"rollback":      func() error { return h.up.Rollback(context.Background()) },
 	} {
 		h.stops = 0
 		err := run()
@@ -648,6 +649,17 @@ func TestForceInstallsTheSameBinaryAgain(t *testing.T) {
 		t.Fatalf("said:\n%s", h.out)
 	}
 	h.noStaging()
+}
+
+// A forced install of the installed binary that fails with the agent
+// stopped says the node isn't back.
+func TestAForcedInstallThatLeavesTheAgentDownSaysSo(t *testing.T) {
+	v1 := fakeBinary("v1", "linux/amd64", "works")
+	h := newUpdateHost(t, Systemd{}, v1)
+	h.failNext["systemctl restart"] = 1
+	if err := h.up.Update(context.Background(), h.candidate("v1", v1), true); !errors.Is(err, ErrNotBack) {
+		t.Fatalf("got %v\n%s", err, h.out)
+	}
 }
 
 // Two updates at once: the second is refused while the first holds the

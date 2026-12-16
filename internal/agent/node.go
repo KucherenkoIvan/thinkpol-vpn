@@ -185,14 +185,14 @@ func (n *Node) record(pick func() bool) {
 	}
 }
 
-// ServiceMode reads the node's state directory as `thinkpol up` would (an
-// error: the node can't run yet) and returns the mode its service is
-// installed for, its config.json's. A server in container isolation is an
+// PrepareService writes the node's config.json where there is none and init's
+// flags were given, and returns the mode the node's service is installed
+// for, its config.json's. It reads the state directory as `thinkpol up`
+// would (an error: the node can't run yet). A server in container isolation is an
 // error: the host's service manager never runs it in that container, so
-// every start would be refused. Where there is no config.json and init's
-// flags were given, it writes the one they describe, once all of the above
+// every start would be refused. The file is written last, once all of that
 // holds of it; note says so, or that the flags weren't used.
-func ServiceMode(dir string, init *ConfigInit) (mode Mode, note string, err error) {
+func PrepareService(dir string, init *ConfigInit) (mode Mode, note string, err error) {
 	path := filepath.Join(dir, ConfigFile)
 	cfg, err := readOperatorSettings(dir)
 	var file []byte

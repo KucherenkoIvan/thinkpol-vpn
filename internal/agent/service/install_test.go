@@ -293,7 +293,7 @@ func (h *fakeHost) installer(sys System) (Installer, *bytes.Buffer) {
 	}
 	var out bytes.Buffer
 	return Installer{
-		Root: h.root, System: sys, Run: h.run, Executable: exe, Ready: func(*agent.ConfigInit) (agent.Mode, string, error) { return agent.ModeDevice, "", nil },
+		Root: h.root, System: sys, Run: h.run, Executable: exe, Prepare: func(*agent.ConfigInit) (agent.Mode, string, error) { return agent.ModeDevice, "", nil },
 		CrashTrace: testCrashTrace,
 		LockHost:   h.lock,
 		ClearHost: func() ([]string, error) {
@@ -690,7 +690,7 @@ func TestLaunchdWaitsForTheDaemonToGo(t *testing.T) {
 func TestInstallRefusesBeforeChangingAnything(t *testing.T) {
 	for name, change := range map[string]func(*fakeHost, *Installer){
 		"a node that can't run": func(_ *fakeHost, in *Installer) {
-			in.Ready = func(*agent.ConfigInit) (agent.Mode, string, error) { return "", "", errors.New("no node.key") }
+			in.Prepare = func(*agent.ConfigInit) (agent.Mode, string, error) { return "", "", errors.New("no node.key") }
 		},
 		"a host without systemd": func(h *fakeHost, _ *Installer) {
 			if err := os.Remove(filepath.Join(h.root, "run/systemd/system")); err != nil {
@@ -857,7 +857,7 @@ func TestOnlyADevicesDefinitionKeepsACrashTrace(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.crashOnStop = true
-			in.Ready = func(*agent.ConfigInit) (agent.Mode, string, error) { return agent.ModeServer, "", nil }
+			in.Prepare = func(*agent.ConfigInit) (agent.Mode, string, error) { return agent.ModeServer, "", nil }
 			if err := in.Install(ctx, Options{}); err != nil {
 				t.Fatal(err)
 			}
@@ -873,7 +873,7 @@ func TestOnlyADevicesDefinitionKeepsACrashTrace(t *testing.T) {
 			}
 			h.crashOnStop = false
 
-			in.Ready = func(*agent.ConfigInit) (agent.Mode, string, error) { return agent.ModeDevice, "", nil }
+			in.Prepare = func(*agent.ConfigInit) (agent.Mode, string, error) { return agent.ModeDevice, "", nil }
 			out.Reset()
 			if err := in.Install(ctx, Options{}); err != nil {
 				t.Fatal(err)
@@ -906,7 +906,7 @@ func TestInstallRefusesAServerOfAContainer(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(state, agent.ConfigFile), []byte(file), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			in.Ready = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.ServiceMode(state, init) }
+			in.Prepare = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(state, init) }
 			in.Run = func(_ context.Context, tool string, args ...string) (string, error) {
 				t.Errorf("ran %s %v", tool, args)
 				return "", nil

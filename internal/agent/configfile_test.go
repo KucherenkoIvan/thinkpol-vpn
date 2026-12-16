@@ -603,7 +603,7 @@ func TestSettingsOfAStateDirectory(t *testing.T) {
 		args []string
 		want string
 	}{
-		"no file":                      {Config{StateDir: none}, nil, "no " + filepath.Join(none, ConfigFile) + ": write one with `thinkpol config init -state " + none + " -mode tunnel|network|server`"},
+		"no file":                      {Config{StateDir: none}, nil, "no " + filepath.Join(none, ConfigFile) + ": write one with `thinkpol config init -state " + none + " -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up -state " + none + " -no-config`"},
 		"no file, every flag":          {Config{StateDir: none}, []string{"-mode", "tunnel", "-transports", "udp"}, "thinkpol config init"},
 		"-no-config beside a file":     {Config{StateDir: good, NoConfig: true}, nil, filepath.Join(good, ConfigFile) + " exists"},
 		"-no-config beside a bad file": {Config{StateDir: bad, NoConfig: true}, nil, filepath.Join(bad, ConfigFile) + " exists"},
@@ -613,7 +613,7 @@ func TestSettingsOfAStateDirectory(t *testing.T) {
 		}
 	}
 	// The service's state directory goes without saying.
-	if got, want := (noConfigError{DefaultStateDir}).Error(), "`thinkpol config init -mode tunnel|network|server`"; !strings.Contains(got, want) {
+	if got, want := (noConfigError{DefaultStateDir}).Error(), "`thinkpol config init -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up -no-config`"; !strings.Contains(got, want) {
 		t.Errorf("no file in the default state directory: %q, want %q", got, want)
 	}
 }

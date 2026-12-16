@@ -36,7 +36,7 @@ func serverConfig(dir string) Config {
 // config.json or one up refuses, and one of a server isolated by a
 // container, which no host's service manager runs it in, are errors. Crash
 // tracing (knownDevice) follows the same rule.
-func TestServiceModeIsTheNodesMode(t *testing.T) {
+func TestPrepareServiceGivesTheNodesMode(t *testing.T) {
 	s := newTestSpace(t)
 	withConfig := func(dir, file string) string {
 		writeFile(t, filepath.Join(dir, ConfigFile), []byte(file), 0o600)
@@ -57,7 +57,7 @@ func TestServiceModeIsTheNodesMode(t *testing.T) {
 		"a server's map, network":      {withConfig(s.stateDir(t, s.a, 1), network), ModeDevice},
 		"missing from the map, tunnel": {withConfig(removed, tunnel), ModeDevice},
 	} {
-		mode, note, err := ServiceMode(tc.dir, nil)
+		mode, note, err := PrepareService(tc.dir, nil)
 		if err != nil || mode != tc.mode || note != "" {
 			t.Errorf("%s: %q, note %q, %v", name, mode, note, err)
 		}
@@ -65,7 +65,7 @@ func TestServiceModeIsTheNodesMode(t *testing.T) {
 			t.Errorf("%s: known to be a device: %v", name, knownDevice(tc.dir))
 		}
 	}
-	if _, _, err := ServiceMode(configDir(t, []byte(tunnel)), nil); err == nil {
+	if _, _, err := PrepareService(configDir(t, []byte(tunnel)), nil); err == nil {
 		t.Error("a node without keys can run")
 	}
 	for name, tc := range map[string]struct{ dir, want string }{
@@ -74,7 +74,7 @@ func TestServiceModeIsTheNodesMode(t *testing.T) {
 		"a container's server":           {withConfig(s.stateDir(t, s.a, 1), `{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`), `set "server": {"isolation": "supervisor"}`},
 		"a bad transport option":         {withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel", "transports": {"udp": {"options": {"mtu": 1}}}}`), `transports.udp.options.mtu`},
 	} {
-		if _, _, err := ServiceMode(tc.dir, nil); !errors.As(err, new(*ConfigError)) || !strings.Contains(err.Error(), tc.want) {
+		if _, _, err := PrepareService(tc.dir, nil); !errors.As(err, new(*ConfigError)) || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want a config error with %q", name, err, tc.want)
 		}
 		if knownDevice(tc.dir) {
@@ -86,7 +86,7 @@ func TestServiceModeIsTheNodesMode(t *testing.T) {
 // With init's flags the service's config.json is written where there is
 // none, once the node could run on it, and one that is there is left alone,
 // said so.
-func TestServiceModeWritesAMissingConfig(t *testing.T) {
+func TestPrepareServiceWritesAMissingConfig(t *testing.T) {
 	s := newTestSpace(t)
 	keyless := configDir(t, nil)
 	for name, tc := range map[string]struct {
@@ -101,7 +101,7 @@ func TestServiceModeWritesAMissingConfig(t *testing.T) {
 		"none, a refused flag":       {s.stateDir(t, s.b, 1), []string{"-mode", "tunnel", "-transports", "tls"}, "", `"tls"`},
 		"none, no keys":              {keyless, []string{"-mode", "tunnel"}, "", NodeKeyFile},
 	} {
-		mode, note, err := ServiceMode(tc.dir, initFlags(t, nil, tc.args...))
+		mode, note, err := PrepareService(tc.dir, initFlags(t, nil, tc.args...))
 		data, rerr := os.ReadFile(filepath.Join(tc.dir, ConfigFile))
 		if tc.mode == "" {
 			if err == nil || !strings.Contains(err.Error(), tc.says) || rerr == nil {
@@ -113,7 +113,7 @@ func TestServiceModeWritesAMissingConfig(t *testing.T) {
 			t.Errorf("%s: %q, note %q, %v, %v", name, mode, note, err, rerr)
 		}
 		// Run again with other flags: the file is the operator's now.
-		again, note, err := ServiceMode(tc.dir, initFlags(t, nil, "-mode", "tunnel"))
+		again, note, err := PrepareService(tc.dir, initFlags(t, nil, "-mode", "tunnel"))
 		now, rerr := os.ReadFile(filepath.Join(tc.dir, ConfigFile))
 		if err != nil || again != tc.mode || !strings.Contains(note, "weren't used") || rerr != nil || !bytes.Equal(now, data) {
 			t.Errorf("%s, again: %q, note %q, %v, file %q, %v", name, again, note, err, now, rerr)

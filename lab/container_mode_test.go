@@ -41,6 +41,7 @@ func TestRelayInAPlainContainer(t *testing.T) {
 	// container for one, and what it writes starts the server.
 	server.MustExec(t, "rm", stateDir+"/config.json")
 	server.MustExec(t, "thinkpol", "config", "init", "-mode", "server", "-roles", "ingress,relay", "-transports", "reality")
+	server.MustExec(t, "thinkpol", "config", "check")
 
 	up := startUp(t, server)
 	waitStatus(t, server, inMode("server"), mapApplied(version))

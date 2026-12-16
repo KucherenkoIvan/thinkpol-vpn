@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -118,11 +119,12 @@ func (d *trustedDir) write(name string, data []byte, perm os.FileMode) error {
 
 // create is write for a file that must not be there yet: anything of that
 // name, a symlink too, is fs.ErrExist and stays as it is. The new file is
-// linked into place whole. Its name aside is this process's own, so two at
-// once can't write into each other's.
+// linked into place whole. Its name aside is random: two at once, in two
+// containers of one volume with the same pid too, can't write into each
+// other's.
 func (d *trustedDir) create(name string, data []byte, perm os.FileMode) error {
 	dirfd := int(d.f.Fd())
-	tmp, err := d.writeAside(fmt.Sprintf(".%s.%d.new", name, os.Getpid()), data, perm)
+	tmp, err := d.writeAside("."+name+"."+rand.Text()+".new", data, perm)
 	if err == nil {
 		err = unix.Linkat(dirfd, tmp, dirfd, name, 0)
 	}

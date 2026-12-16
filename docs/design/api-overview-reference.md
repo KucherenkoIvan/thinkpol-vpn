@@ -123,7 +123,7 @@ time=2026-10-28T11:50:14.854Z level=INFO msg=connected service=thinkpol space=74
 
 ### `config init`
 
-Writes `config.json`, root's 0600, with every default of its mode shown, and prints `wrote <path>`. It never replaces anything of that name (exit 1) and leaves nothing behind when it fails.
+Writes `config.json`, root's 0600, with every key of its mode that has a default, and prints `wrote <path>`. It never replaces anything of that name (exit 1) and leaves nothing behind when it fails.
 
 Synopsis: `thinkpol config init [-state dir] -mode tunnel|network|server [-roles list] [-transports list] [-isolation container|supervisor]`.
 
@@ -138,7 +138,7 @@ Exit codes: 0, 1 (there is one already), 64, 66 or 77 for a state directory that
 
 ### `config check`
 
-Reads `config.json` and the flags exactly as `up` does, with `up`'s flags, and prints `ok`, or exits 78 with `up`'s message. The keys, the map and the host aren't checked. Synopsis: `thinkpol config check [-state dir] [up's flags]`.
+Reads `config.json` and the flags exactly as `up` does, with `up`'s flags, and prints `ok`, or exits 78 with `up`'s message. A server in `container` isolation is refused outside a container, so check its file in its own. Not checked: the keys, the map, `device.json` and the rest of the host (capabilities, sysctls, ports, another agent). Synopsis: `thinkpol config check [-state dir] [up's flags]`.
 
 ### Local API clients: `status`, `connect`, `disconnect`, `spaces`, `rules preset`, `logs`, `diag`
 
@@ -148,7 +148,7 @@ Errors that every client can print (`internal/agent/localapi/client.go`, `errors
 
 | Situation | Message (after `thinkpol <cmd>: `) |
 |---|---|
-| nothing listens at the socket | `the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock)` |
+| nothing listens at the socket | ``the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock): `sudo thinkpol config check` says whether its settings stop it`` |
 | the socket's directory refuses the caller | `permission denied: the local API at /run/thinkpol-api/api.sock is for root and the members of its group` |
 | a call the caller's level doesn't allow | `permission denied: only root may do that` |
 | a server refusing a device-only call | `this node is a server: it serves its spaces whenever it runs` |
@@ -625,7 +625,7 @@ It:
 
 A run killed outright (SIGKILL, power loss) leaves the node running the old binary or the new one, the old one's bytes in `/usr/local/bin/thinkpol` or `thinkpol.previous`, and its record. A binary it was running (an install, in a process group of its own) runs on to its end and holds the lock until then: the next update or rollback exits 75 meanwhile. The next update or rollback settles the killed run first, under the lock: where it had held, its record is cleared and the aside copy removed; where the installed binary is still (or again) the one it replaced, the previous is put back as it was and the run goes on; where it had installed its binary but never saw the agent back, an update refuses (exit 1), naming both binaries, and a rollback drops the aside copy and the record (even if it then refuses) and puts back the replaced one. A staged copy a killed run left is removed.
 
-`-rollback` does the same with `/usr/local/bin/thinkpol.previous` as the new binary (run from aside once the installed one is linked in its place), the installed one becoming the previous, so a second rollback undoes the first; a previous that doesn't run, is the installed binary, or isn't a regular file only root can change, is refused. `-force` installing the installed binary again keeps nothing: `thinkpol.previous` stays as it was, and a failure there exits 69 with nothing to put back. Neither touches `config.json`, `device.json`, the state directory, the map or the keys: a binary that wants a newer `device.json` than an older one reads is the configuration's concern ([configuration.md](configuration.md)).
+`-rollback` does the same with `/usr/local/bin/thinkpol.previous` as the new binary (run from aside once the installed one is linked in its place), the installed one becoming the previous, so a second rollback undoes the first; a previous that doesn't run, is the installed binary, or isn't a regular file only root can change, is refused. `-force` installing the installed binary again keeps nothing: `thinkpol.previous` stays as it was, and a failure there exits 69 with nothing to put back, or 1 if the install failed and the agent runs as it did. Neither touches `config.json`, `device.json`, the state directory, the map or the keys: a binary that wants a newer `device.json` than an older one reads is the configuration's concern ([configuration.md](configuration.md)).
 
 ```
 $ sudo thinkpol service update ./thinkpol
@@ -644,7 +644,7 @@ Two builds of one version (a `-dirty` one) print `v0.3.0 → v0.3.0 (another bui
 $ sudo thinkpol service update ./thinkpol
 update: v0.2.0 → v0.3.0
   installed and started /etc/systemd/system/thinkpol.service
-update failed: the agent wasn't back as it was within 1m0s: its local API doesn't answer: the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock); putting v0.2.0 back
+update failed: the agent wasn't back as it was within 1m0s: its local API doesn't answer: the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock): `sudo thinkpol config check` says whether its settings stop it; putting v0.2.0 back
   installed and started /etc/systemd/system/thinkpol.service
 thinkpol service update: update to v0.3.0 failed: the agent wasn't back as it was within 1m0s: …; rolled back: the binary it replaced runs again, back as it was
 ```

@@ -22,7 +22,7 @@ The signed map, as designed. Each node opens only its own section (S1). Nothing 
 
 Operator settings, in one file (owner, 2026-11-07): how this machine runs, nothing about members, no history (S1). It is **`config.json`** in the state directory (`/etc/thinkpol/` with TP-313), root's, 0600, written by hand, by `thinkpol config init` or by provisioning, never by the agent; `up` refuses (exit 78) one others may read or another user owns, and reads it once, at start. Its keys, their types, bounds and defaults are in [config-revision](config-revision.md#configjson); `thinkpol up -help` lists each with its flag.
 
-Without the file `up` exits 78 (TP-311). `thinkpol config init -mode tunnel|network|server` writes one with every default shown, `thinkpol config check` says what `up` would refuse, and `up -no-config` runs on the flags over the built-in defaults on purpose: a tunnel device with both transports, or, with `-mode server`, a server that must still be given its roles and transports by flags.
+Without the file `up` exits 78 (TP-311). `thinkpol config init -mode tunnel|network|server` writes one with every key that has a default, `thinkpol config check` says what `up` would refuse in it, and `up -no-config` runs on the flags over the built-in defaults on purpose: a tunnel device with both transports, or, with `-mode server`, a server that must still be given its roles and transports by flags.
 
 What says where the node's files are (`-state`, `-map`, `-api-socket`, `-api-group`) or how it is run (`-service`, `-connect`) is a flag, never in the file.
 

@@ -12,7 +12,7 @@ func init() {
 	register(command{
 		path:    "config init",
 		args:    "[-state dir] -mode tunnel|network|server [-roles list] [-transports list] [-isolation container|supervisor]",
-		summary: "write this node's config.json, every setting at its default, where there is none; as root",
+		summary: "write this node's config.json, with every key that has a default, where there is none; as root",
 		run:     runConfigInit,
 	})
 }

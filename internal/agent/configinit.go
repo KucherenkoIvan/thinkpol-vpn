@@ -1,15 +1,13 @@
 package agent
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
 	"path/filepath"
-	"reflect"
-	"time"
+	"strings"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 )
@@ -36,6 +34,9 @@ func BindInitFlags(fs *flag.FlagSet) *ConfigInit {
 	}
 	return ci
 }
+
+// initFlagNames turns up's flags in an error into init's.
+var initFlagNames = strings.NewReplacer("-server.roles", "-roles", "-server.isolation", "-isolation")
 
 // given is whether any of init's flags was.
 func (ci *ConfigInit) given() bool {
@@ -77,12 +78,12 @@ func (ci *ConfigInit) render() ([]byte, error) {
 	}
 	r, err := resolveConfig(builtinConfig(ci.flags), ci.flags)
 	if err != nil {
-		return nil, err
+		return nil, errors.New(initFlagNames.Replace(err.Error()))
 	}
 	c := r.FileConfig
 	if !server {
 		c.Server = ServerConfig{}
-		return encodeConfigFile(c), nil
+		return encodeConfigFile(c)
 	}
 	if c.Server.Isolation == string(supervisor.IsolationContainer) {
 		if err := ci.confined(); err != nil {
@@ -90,58 +91,13 @@ func (ci *ConfigInit) render() ([]byte, error) {
 		}
 	}
 	c.Device = DeviceConfig{}
-	return encodeConfigFile(c), nil
+	return encodeConfigFile(c)
 }
 
-// encodeConfigFile writes c as a ConfigFile, keys in FileConfig's order. A
-// key left at no value (the platform's, none, an entry not listed, the
-// other mode's section) is left out: up refuses it written empty.
-func encodeConfigFile(c FileConfig) []byte {
-	var out bytes.Buffer
-	if err := json.Indent(&out, encodeSection(reflect.ValueOf(c)), "", "  "); err != nil {
-		panic("agent: encoding config.json: " + err.Error())
-	}
-	out.WriteByte('\n')
-	return out.Bytes()
-}
-
-func encodeSection(v reflect.Value) []byte {
-	b := []byte{'{'}
-	for i := range v.NumField() {
-		f, fv := v.Type().Field(i), v.Field(i)
-		name := jsonName(f)
-		if name == "-" || fv.IsZero() && fv.Kind() != reflect.Bool {
-			continue
-		}
-		if len(b) > 1 {
-			b = append(b, ',')
-		}
-		b = append(b, `"`+name+`":`...)
-		b = append(b, encodeValue(f, reflect.Indirect(fv))...)
-	}
-	return append(b, '}')
-}
-
-func encodeValue(f reflect.StructField, v reflect.Value) []byte {
-	value := v.Interface()
-	switch t := value.(type) {
-	case Redial:
-		if t.Off {
-			value = "off"
-		}
-	case time.Duration, OffDuration:
-		// Init sets none, so it is the default: as its tag says it (2m,
-		// not 2m0s).
-		value = f.Tag.Get("default")
-	}
-	if v = reflect.ValueOf(value); isSection(v.Type()) {
-		return encodeSection(v)
-	}
-	b, err := json.Marshal(value)
-	if err != nil {
-		panic("agent: encoding config.json's " + f.Name + ": " + err.Error())
-	}
-	return b
+// encodeConfigFile writes c as a ConfigFile, keys in FileConfig's order.
+func encodeConfigFile(c FileConfig) ([]byte, error) {
+	data, err := json.MarshalIndent(c, "", "  ")
+	return append(data, '\n'), err
 }
 
 // InitConfig writes the ConfigFile ci describes into the state directory

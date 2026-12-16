@@ -55,8 +55,8 @@ func (e noConfigError) Error() string {
 	if e.dir != DefaultStateDir {
 		state = " -state " + e.dir
 	}
-	return fmt.Sprintf("no %s: write one with `thinkpol config init%s -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up -no-config`",
-		filepath.Join(e.dir, ConfigFile), state)
+	return fmt.Sprintf("no %s: write one with `thinkpol config init%s -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up%s -no-config`",
+		filepath.Join(e.dir, ConfigFile), state, state)
 }
 
 // readSettings resolves ConfigFile in the state directory dir, or with
@@ -81,6 +81,19 @@ func readSettings(dir string, noConfig bool, cf *ConfigFlags) (resolvedConfig, e
 		return r, &ConfigError{fmt.Errorf("%s: %w", from, err)}
 	}
 	return r, nil
+}
+
+// CheckIsolation refuses cfg where a server is to be isolated by its
+// container and confined (supervisor.CheckConfined) says the process runs in
+// none, as up's supervisor does: a *ConfigError.
+func CheckIsolation(cfg Config, confined func() error) error {
+	if cfg.Mode != ModeServer || cfg.Isolation != supervisor.IsolationContainer {
+		return nil
+	}
+	if err := confined(); err != nil {
+		return &ConfigError{fmt.Errorf("key %q: %w", "server.isolation", err)}
+	}
+	return nil
 }
 
 // readOperatorSettings reads the settings of the node of state directory

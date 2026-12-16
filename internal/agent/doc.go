@@ -82,13 +82,15 @@
 // (builtinConfig): a tunnel device with both transports, or with -mode
 // server a server, which must still be given its roles and transports.
 // `config init` ([InitConfig]) resolves the same document under its few
-// flags, up's under shorter names, and writes the result out whole, every
-// default shown, linked into place so it never replaces a file or leaves a
-// part of one. `config check` is up's reading of the file and the flags and
-// nothing else, so the two refuse the same. What else reads the settings
+// flags (-mode, -roles, -transports, -isolation: up's, two of them under
+// shorter names), and writes the result out whole, every key that has a
+// default shown, so it never replaces a file or, on Unix, where it is linked
+// into place, leaves a part of one. `config check` reads the file and the
+// flags with up's own code, so the two refuse the same. What else reads the settings
 // from the state directory reads them the same way with no flag given
 // (readOperatorSettings): rollback's next start, the crash trace's device
-// check, [ServiceMode].
+// check, [PrepareService]. The check that a container's server runs in one is the
+// host's: up's supervisor makes it, and config check too ([CheckIsolation]).
 //
 // Each transport's options object is its plugin's: core checks the file
 // down to it and passes it unread to the transport's Configure

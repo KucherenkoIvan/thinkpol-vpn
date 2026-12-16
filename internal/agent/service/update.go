@@ -353,11 +353,15 @@ func (u Updater) undoKeep(j *journal, err error) error {
 }
 
 // reinstall is a forced update of the installed binary itself: nothing
-// to keep, so nothing to put back if it fails.
+// to keep, so nothing to put back if it fails. After an install that failed
+// the agent may still run (refused before the stop): it is waited on as it
+// runs, as putBack does.
 func (u Updater) reinstall(ctx context.Context, o op, before AgentState, berr error, next binaryVersion, from string) error {
 	failed := u.install(context.WithoutCancel(ctx), from)
 	if failed == nil {
 		failed = u.waitBack(ctx, before, berr, next.version, true)
+	} else if u.waitBack(context.WithoutCancel(ctx), before, berr, next.version, false) == nil {
+		return fmt.Errorf("%s of the installed binary itself failed: %v; its agent runs as it did", o, failed)
 	}
 	if failed != nil {
 		return fmt.Errorf("%w: %s of the installed binary itself failed: %v; there is nothing to put back (%s stays as it was)", ErrNotBack, o, failed, PreviousPath)
