@@ -470,8 +470,8 @@ func tally(b []byte, events *watchTally) bool {
 // Apply, eventNone if not: an interface that changed or whose addresses
 // changed (its subnets), an unscoped route that came, went or changed,
 // but for thinkpol's own adds, or a scoped route of thinkpol's that went.
-// A route of thinkpol's (routeFlag) is eventOwnRoute, mostly the echo of
-// its own writes; other software's is eventRoute.
+// A route of thinkpol's (routeFlag) is eventOwnRoute, whoever changed it;
+// other software's is eventRoute.
 // The kernel's clones (neighbours, host caches) come and go all the time
 // and never matter.
 func eventOf(m route.Message) watchEvent {

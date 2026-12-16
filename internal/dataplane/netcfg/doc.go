@@ -211,6 +211,6 @@
 // coalescing ([EventCounter], [WatchEvents]: links, addresses, routes,
 // own routes, rules, lost), so a device can say what drives its owner's
 // re-applies; own routes (a route of thinkpol's gone, or changed in place
-// on macOS) are mostly the echo of thinkpol's own writes, so a loop
-// through them is told apart from other software's route churn.
+// on macOS) are the echo of thinkpol's own writes or other software
+// removing its routes, which the event doesn't tell apart.
 package netcfg

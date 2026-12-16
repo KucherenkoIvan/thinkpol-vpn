@@ -17,9 +17,9 @@ type WatchEvents struct {
 	// watches came, went or changed.
 	Routes uint64
 	// OwnRoutes: a route of thinkpol's went (Linux: this owner's), or on
-	// macOS changed in place: mostly the echo of thinkpol's own writes, so
-	// a loop through them shows here, other software's route churn under
-	// Routes.
+	// macOS changed in place, by thinkpol's own write or by other software
+	// removing it: the event doesn't say which. Other software's own
+	// routes are under Routes.
 	OwnRoutes uint64
 	// Rules: a rule of this owner came or went, or one that couldn't be
 	// read (Linux).

@@ -86,8 +86,7 @@ func (c *linuxConfigurator) WatchEvents() WatchEvents { return c.events.events()
 // eventNone if not: a link that came, went or changed flags (a TUN going
 // down takes its routes along without a word for IPv4), a main-table
 // default route of no owner or an on-link route of the kernel's that
-// changed, our routes deleted (eventOwnRoute: mostly the echo of our own
-// writes), or a rule with our protocol added or deleted (a twin someone
+// changed, our routes deleted (eventOwnRoute, whoever deleted them), or a rule with our protocol added or deleted (a twin someone
 // added beside ours, which an Apply removes). A rule event that can't be
 // read counts; another protocol's rule never does, so other software's
 // rule churn drives no Apply. Our own adds count too: a re-Apply that

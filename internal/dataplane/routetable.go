@@ -99,7 +99,7 @@ type RouteTableTriggers struct {
 // went or changed flags; Addresses, an address came or went (macOS);
 // Routes, a route of other software's (or the kernel's) it watches
 // changed; OwnRoutes, a route of thinkpol's went or (macOS) changed,
-// mostly the echo of its own writes; Rules, a rule of its own changed
+// by its own write or other software's; Rules, a rule of its own changed
 // (Linux); Lost, events assumed to matter unseen: the kernel dropped them
 // or (macOS) a read couldn't be parsed.
 type RouteTableEvents struct {
