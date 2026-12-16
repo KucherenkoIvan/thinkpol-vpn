@@ -177,6 +177,11 @@ func inInitialNetns(sys netSysctls) bool {
 // prints, for the lab to check the tell against a real kernel.
 func InInitialNetns() bool { return inInitialNetns(procSysFS{root: "/proc/sys"}) }
 
+// CheckConfined is container mode's check that the process runs in a
+// container of its own (checkConfined), for a caller that only asks: nil
+// where a server may be isolated by its container.
+func CheckConfined() error { return checkConfined(procSysFS{root: "/proc/sys"}) }
+
 // checkConfined refuses container mode where it could change a host's
 // network rather than a container's: where /proc/sys/net is writable (a
 // host, or a privileged container), or in the initial network namespace

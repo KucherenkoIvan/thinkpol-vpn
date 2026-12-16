@@ -17,7 +17,7 @@ import (
 //	space.pub  the space's id and public keys: what every map is verified against
 //	map.bin    the latest map of the space: only the node's own section is readable
 //	blobs/     blobs the map names, each in a file named by its SHA-256 (hex)
-//	config.json  the operator's settings (ConfigFile), if any
+//	config.json  the operator's settings (ConfigFile)
 //	device.json  a member's toggles on a device (DeviceFile), once one was set
 //	crash-trace  a device's service's stderr: its last run's crash (CrashTraceFile)
 //

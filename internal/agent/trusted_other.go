@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -61,6 +62,20 @@ func (d *trustedDir) write(name string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp, filepath.Join(d.path, name))
+}
+
+// create is write for a file that must not be there yet (fs.ErrExist).
+func (d *trustedDir) create(name string, data []byte, perm os.FileMode) error {
+	path := filepath.Join(d.path, name)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		_ = os.Remove(path)
+	}
+	return err
 }
 
 func (d *trustedDir) mkdir(name string) error {

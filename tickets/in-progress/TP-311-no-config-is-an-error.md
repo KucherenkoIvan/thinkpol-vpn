@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-310]
 refs: [docs/design/config-revision.md#sources-and-precedence]
-owner: ""
-branch: ""
+owner: "tp-311-impl"
+branch: "tp-311-no-config"
 ---
 
 ## Goal
@@ -45,3 +45,10 @@ A node without `config.json` doesn't start on silent defaults. `thinkpol config 
 - 2026-12-11 created in backlog (configuration revision r6, approved by the owner 2026-12-11)
 - 2026-12-12 the lab's and tests' start helpers added, so a missing file doesn't break the lab
 - 2026-12-17 scope 6 corrected: the lab runs on a written config.json since TP-310 took TP-319 in
+- 2026-12-17 backlog → in-progress — owner: tp-311-impl, branch: tp-311-no-config, cut from tp-310-config-json (48a0b508), which is in review, not done: the orchestrator's call, they ship together
+- 2026-12-17 built: `config init` (internal/agent/configinit.go), `config check` (up's own upConfig and no more), `-no-config`, a missing file an error in readSettings, the one reader, so `up`, `config check`, `service install`, rollback's next start and the crash trace say the same. Removed: ModeUnknown, knownMode, the map-shows-a-server and not-in-the-map guesses of `service install` and rollback
+- 2026-12-17 decisions, the note being silent: init writes every key of the mode that has a default, in the struct's order, and leaves out those without one (interface_name, dns.upstream, egress lists), which up refuses empty; `-transports` is taken for a device too (left out: both); bad init flags exit 78, an existing file 1, a missing state directory 66 (never created); init has no root check of its own, the state directory's trust check decides; `config check` covers the file and the flags, not the keys, the map or the host; flags go over the defaults under `-no-config`, so `-no-config -mode server` still needs roles and transports
+- 2026-12-17 decisions, `service install`: with a file there, init's flags are ignored with a warning; a missing file is written only once the node could run on it (keys, map, not a container's server). An update or a rollback of the service needs no code of its own: the binary's `service install` refuses before any stop; tested
+- 2026-12-17 a device's service whose config.json is gone keeps no crash trace, so its start error goes nowhere there: `thinkpol config check` says it (PRD S2's rule: only a known device keeps one)
+- 2026-12-17 lab: TestEgressThroughAnExit's servers set to no mode start with `-no-config`; TestRelayInAPlainContainer writes its config.json with `config init -mode server` inside the confined container, the real container check and the runbook's command; no container added
+- 2026-12-17 mutations, each failing its test, restored: a missing file runs on the defaults (in agent, the CLI and service update); not a ConfigError; -no-config beside a file ignored; `-state` always or never in the error; init: transports flag dropped, false keys left out, durations as Go prints them, the other mode's section kept, 0644, mode not required, roles and transports not required, container check skipped, container check for supervisor too, replacing a file, temp file left, the overwrite hint dropped; check: errors swallowed, its own words; init's missing directory not 66; ServiceMode: file written before the node checks out, never written, unused flags unsaid, a container's server accepted, knownDevice true for a server and for a missing file; rollback's mismatch case off; install: init's flags dropped, the note dropped, Ready's error ignored

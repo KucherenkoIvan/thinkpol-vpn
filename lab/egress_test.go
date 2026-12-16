@@ -177,8 +177,8 @@ func TestEgressThroughAnExit(t *testing.T) {
 		t.Fatalf("%d packets reached the internet with egress off, the first from %s", len(leaked), leaked[0].Src)
 	}
 
-	// No mode set (TP-111): a server restarted with no config.json and no
-	// -mode runs in device mode, which runs no server's section. First
+	// No mode set (TP-111): a server restarted on the built-in defaults
+	// (-no-config) runs in device mode, which runs no server's section. First
 	// server-1, the relay device-a links to (the map makes server-2 the
 	// exit again), then server-2, the exit: neither listens, so no link
 	// comes up to it and nothing is relayed or forwarded; its status says
@@ -220,7 +220,7 @@ func TestEgressThroughAnExit(t *testing.T) {
 		}
 		n.MustExec(t, "rm", stateDir+"/config.json")
 		before := netState(n)
-		up[name] = startUp(t, n)
+		up[name] = startUp(t, n, "-no-config")
 		waitStatus(t, n, inMode("device"), problem("mode_mismatch"))
 		if out := n.MustExec(t, "ss", "-Hlntu", "sport = :4500"); out != "" {
 			t.Errorf("%s listens:\n%s", name, out)

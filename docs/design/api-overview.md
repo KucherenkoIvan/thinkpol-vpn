@@ -11,6 +11,7 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 - **One binary, `thinkpol`, with 23 visible commands and two hidden ones.** There are four groups:
   - the node: `up`, `rollback`;
   - local API clients: `status`, `connect`, `disconnect`, `spaces`, `rules preset`, `connect-on-boot`, `kill-switch`, `allow-lan`, `logs`, `diag`;
+  - the operator's file: `config init|check` (TP-311);
   - the service: `service install|uninstall|update`;
   - development tooling: `dev keygen|map|lists …`.
   
@@ -52,11 +53,12 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 
 ### Node keys
 
-Every setting is a key of `config.json` and has a flag named after its path, which wins over the file; without either, the built-in default holds ([config-revision](config-revision.md#sources-and-precedence), TP-310). [config-revision](config-revision.md#configjson) lists the keys; `thinkpol up -help` every flag with its default. What says where the files are or how the node is run is a flag only:
+Every setting is a key of `config.json` and has a flag named after its path, which wins over the file; without either, the built-in default holds. Without the file `up` exits 78, unless `-no-config` is given ([config-revision](config-revision.md#sources-and-precedence), TP-310). [config-revision](config-revision.md#configjson) lists the keys; `thinkpol up -help` every flag with its default. What says where the files are or how the node is run is a flag only:
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `-state` | `/var/lib/thinkpol`; macOS `/private/var/lib/thinkpol` | the state directory, `config.json` in it |
+| `-no-config` | `false` | run on the flags over the built-in defaults, without a `config.json`; refused beside one |
 | `-map` | `<state>/map.bin` | the map file |
 | `-connect` | `true` | a device run by hand connects when it starts |
 | `-service` | `false` | run as the host's service: the device's connect-on-boot and connect record decide |
@@ -114,7 +116,7 @@ The operator creates it, or the dev runbook does. It must be owned by root or th
 | `map.bin` | operator (`dev map build`/`rotate`, copied in) | 0644 root | node, polled every 5 s and on SIGHUP |
 | `blobs/` | node (a device: lists fetched from peers) | dir 0700, files 0600 | node (a server only reads its seeds) |
 | `blobs/index` | node | 0600 | node, after a restart |
-| `config.json` | operator | 0600 root | node at start, `service install`, `rollback`; one others may read is refused |
+| `config.json` | operator, by hand, `config init` or `service install` with its flags (which never replace one) | 0600 root | node at start, `config check`, `service install`, `rollback`; one others may read is refused |
 | `device.json` | node, when the local API sets a toggle | 0600 root | node at start; one that can't be parsed stops the node |
 | `rules.local` | an older build | — | a device's first start, which carries it into `device.json` and removes it |
 | `crash-trace` | a device's `service install`, created 0600 before the service starts; then its service manager: the agent's stderr (TP-141) | 0600 root (the agent fixes a wider one) | node at start, which empties it once it has the trace; removed by a server's `service install` (after the stop), by `service uninstall`, and by an agent that runs as a server under a device's definition |
@@ -207,9 +209,9 @@ The device file `device.json` exists, `rules.local` is carried into `device.json
 
 | Surface | Behaviour |
 |---|---|
-| `config.json` `mode`, flag `-mode` | `tunnel` (a device's default without a `config.json`), `network` or `server`; the map's node kind never picks how a node runs (PRD A4). Any other value exits 78 |
+| `config.json` `mode`, flag `-mode` | `tunnel` (the default under `-no-config`), `network` or `server`; the map's node kind never picks how a node runs (PRD A4). Any other value exits 78 |
 | a server section run as a device | runs nothing of the map: no listener, link, relay or egress, and the host's network is left alone; status shows `mode_mismatch`, and the log says to set `"mode": "server"` in `config.json` and restart. A map that makes a running device a server stops its data plane the same way |
-| `service install` | a node without a `config.json` is installed as a device only while the map shows the node as one; otherwise a server's definition (no crash trace), warning that a server sets `"mode": "server"` |
+| `service install` | a node without a `config.json` is refused (78), unless `config init`'s flags are given, with which it writes one first (TP-311) |
 
 
 ### TP-048: the kill switch and allow-LAN
@@ -239,7 +241,7 @@ There is no captive-portal pause (owner, 2026-11-12): behind a portal the member
 | Surface | Behaviour |
 |---|---|
 | file | `crash-trace` in the state directory, chosen over the runtime directory because it survives a reboot (`/run` is a tmpfs on Linux) and exists before the agent makes any directory, so the manager can open it. A device's `service install` creates it 0600 root (exclusively, not through a symlink) before the service starts. A start that finds it wider, or someone else's, fixes it and logs what it fixed; one with another link isn't read (emptied, removed, the run's stderr sent to the null device); one it can't fix, cut or empty stops the start without writing to it. Holds what the runtime writes to stderr and the error `up` exits with, never the log (which then goes only to the ring) and nothing on a clean stop. A start reads its head (64 KiB, kept in memory as valid UTF-8) and cuts the file to it; the node empties it once it has the trace, so a start that fails before keeps the trace and adds its error |
-| service definition | a device's plist gets `StandardErrorPath`, its unit `StandardError=append:` (systemd 240+; an older one ignores the line and keeps no trace); a server's is unchanged. `service install` picks one by the mode the node will run in: `config.json`'s; with none, a device's only while the map shows the node as one, else a server's, with a warning (TP-111). An agent that runs as a server under a device's definition detaches from the file and removes it, and warns to reinstall; right after reading it, before anything else can fail, unless the node is known to be a device (its `config.json` says so, or it has none and its map shows a device), so a failing start of a server, or of a node the map makes a server or doesn't hold, adds nothing to it |
+| service definition | a device's plist gets `StandardErrorPath`, its unit `StandardError=append:` (systemd 240+; an older one ignores the line and keeps no trace); a server's is unchanged. `service install` picks one by the mode the node will run in: `config.json`'s, without which it is refused (TP-311). An agent that runs as a server under a device's definition detaches from the file and removes it, and warns to reinstall; right after reading it, before anything else can fail, unless the node is known to be a device (its `config.json` says so), so a failing start of a server, or of a node without a `config.json`, adds nothing to it |
 | `diag` | `last_run`: `unreadable`, `lines` (the trace's head, line by line) and `truncated`. Root only: the group's snapshot has it unreadable, "root only", when there is one. Schema 2 at head (`localapi.SchemaVersion`) |
 | `status` | `last_run_crashed` and `last_run_unreadable` (`-json`), and a `last run:` line in the text for each. No health problem: health is the node's state now, and a code would hold until the next restart |
 
@@ -267,7 +269,7 @@ Every command exits by BSD `sysexits.h` ([verdict](#exit-codes-f4)). One table m
 | 69 | the service isn't running | `service update` that failed and couldn't put the node back as it was (the replaced binary's install failed, or its agent isn't back either: the message says where the replaced binary is); `service_down` (nothing listens at the socket), `not_running` (the service answers, its node doesn't run; a kill switch toggle or a rule preset is kept for its next start); root's `diag` with the host read but short of the agent's snapshot: `service_not_answering` (something holds the socket and gives no snapshot within a minute), `service_restarted_during_read` (an agent answers once the host was read) |
 | 75 | busy, try again | another agent holds the host (`up`, `rollback`: while the installed service runs, retrying doesn't clear it); another `service update` runs; `membership_unknown` (the OS didn't say in time whether the caller is in the group) |
 | 77 | permission denied | `permission_denied`, `root_only`; `rollback` and `service install`, `service uninstall` not run as root, and `diag` with no agent answering not run as root, which reads the host itself (`agent.NeedsRootError`, `agent.ErrDiagNeedsRoot`); a named input the caller may not read (`up`'s state directory as a member). An `EACCES` deep in a command is 1 |
-| 78 | bad configuration | a `config.json` or flag value `up` can't run with (`agent.ConfigError`) |
+| 78 | bad configuration | no `config.json` (without `-no-config`), or one or a flag value `up` can't run with (`agent.ConfigError`): `up`, `config check`, `config init`, `service install` |
 
 | Surface | Behaviour |
 |---|---|

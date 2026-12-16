@@ -120,11 +120,10 @@ func InstallingUser() string {
 }
 
 // nodeReady checks the node's default state directory as `thinkpol up`
-// would read it: without keys and a map, or with a config.json it refuses,
-// the service would only restart. It returns the mode the service is
-// installed for (agent.ServiceMode).
-func nodeReady() (agent.Mode, agent.ModeUnknown, error) {
-	return agent.ServiceMode(agent.DefaultStateDir)
+// would read it: without keys and a map, or with no config.json or one it
+// refuses, the service would only restart (agent.ServiceMode).
+func nodeReady(init *agent.ConfigInit) (agent.Mode, string, error) {
+	return agent.ServiceMode(agent.DefaultStateDir, init)
 }
 
 func runTool(ctx context.Context, tool string, args ...string) (string, error) {

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
 // The samples of docs/design/config-revision.md "config.json".
@@ -46,23 +47,83 @@ func writeConfigFile(t *testing.T, state, data string) {
 	}
 }
 
-// What config.json can't start with exits EX_CONFIG (78), naming the
+// What up can't start with in its config.json and flags exits EX_CONFIG
+// (78) from up and from config check alike, in the same words, naming the
 // file and the key, or the flag.
-func TestUpRefusesABadConfigFile(t *testing.T) {
+func TestUpAndConfigCheckRefuseTheSame(t *testing.T) {
 	state, _ := m0State(t, "device-a")
+	file := filepath.Join(state, agent.ConfigFile)
+	const good = `{"mode": "tunnel", "transports": {"udp": {}}}`
 	for name, tc := range map[string]struct {
-		file string
+		file string // "": none
 		args []string
-		want string
+		want []string
 	}{
-		"a key":  {`{"mode": "tunnel", "dns": {"enable": true}, "transports": {"udp": {}}}`, nil, `unknown key "dns.enable"`},
-		"a flag": {`{"mode": "tunnel", "transports": {"udp": {}}}`, []string{"-log-level", "loud"}, `flag -log-level: "loud"`},
+		"no file":                  {"", nil, []string{"no " + file, "thinkpol config init", "-no-config"}},
+		"-no-config beside a file": {good, []string{"-no-config"}, []string{file, "-no-config"}},
+		"no mode":                  {`{"transports": {"udp": {}}}`, nil, []string{file, `key "mode"`}},
+		"an unknown key":           {`{"mode": "tunnel", "dns": {"enable": true}, "transports": {"udp": {}}}`, nil, []string{file, `unknown key "dns.enable"`}},
+		"a key twice":              {`{"mode": "tunnel", "mode": "tunnel", "transports": {"udp": {}}}`, nil, []string{file, `"mode"`}},
+		"a null":                   {`{"mode": "tunnel", "log_level": null, "transports": {"udp": {}}}`, nil, []string{file, `"log_level"`}},
+		"a wrong type":             {`{"mode": "tunnel", "log_level": 1, "transports": {"udp": {}}}`, nil, []string{file, `"log_level"`}},
+		"an empty file":            {" ", nil, []string{file, "empty"}},
+		"the other mode's section": {`{"mode": "tunnel", "server": {}, "transports": {"udp": {}}}`, nil, []string{file, `"server"`}},
+		"no transport":             {`{"mode": "tunnel"}`, nil, []string{file, "no transport listed"}},
+		"a server with no role":    {`{"mode": "server", "transports": {"udp": {}}}`, nil, []string{file, "no role listed"}},
+		"network's kill switch":    {`{"mode": "network", "device": {"defaults": {"kill_switch": true}}, "transports": {"udp": {}}}`, nil, []string{file, `"device.defaults.kill_switch"`}},
+		"a transport's option":     {`{"mode": "tunnel", "transports": {"udp": {"options": {"mtu": 1}}}}`, nil, []string{file, "transports.udp.options.mtu"}},
+		"an unlisted entry's flag": {good, []string{"-transports.reality.redial", "off"}, []string{file, "transports.reality isn't listed"}},
+		"a bad flag":               {good, []string{"-log-level", "loud"}, []string{file, `flag -log-level: "loud"`}},
+		"how it is run":            {good, []string{"-api-socket", "api.sock"}, []string{"want an absolute path"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			writeConfigFile(t, state, tc.file)
-			code, _, stderr := runCLI(t, append([]string{"up", "-state", state, "-api-socket", ""}, tc.args...)...)
-			if code != exitConfig || !strings.Contains(stderr, tc.want) || !strings.Contains(stderr, filepath.Join(state, agent.ConfigFile)) {
-				t.Errorf("exit %d, stderr %q", code, stderr)
+			if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if tc.file != "" {
+				writeConfigFile(t, state, tc.file)
+			}
+			var said []string
+			for _, cmd := range []string{"config check", "up"} {
+				code, stdout, stderr := runCLI(t, append(append(strings.Fields(cmd), "-state", state), tc.args...)...)
+				for _, want := range tc.want {
+					if code != exitConfig || stdout != "" || !strings.Contains(stderr, want) {
+						t.Errorf("%s: exit %d, stdout %q, stderr %q, want %q", cmd, code, stdout, stderr, want)
+					}
+				}
+				said = append(said, strings.TrimPrefix(stderr, "thinkpol "+cmd+": "))
+			}
+			if said[0] != said[1] {
+				t.Errorf("config check says %q, up %q", said[0], said[1])
+			}
+		})
+	}
+}
+
+// What config init writes in each mode config check takes, and it writes
+// none over it.
+func TestConfigCheckTakesWhatConfigInitWrites(t *testing.T) {
+	for mode, args := range map[string][]string{
+		"tunnel":  nil,
+		"network": nil,
+		"server":  {"-roles", "ingress,relay,egress", "-transports", "reality,udp", "-isolation", "supervisor"},
+	} {
+		t.Run(mode, func(t *testing.T) {
+			state := trusteddirtest.TempDir(t)
+			file := filepath.Join(state, agent.ConfigFile)
+			initArgs := append([]string{"config", "init", "-state", state, "-mode", mode}, args...)
+			if out := mustRunCLI(t, initArgs...); out != "wrote "+file+"\n" {
+				t.Errorf("init says %q", out)
+			}
+			if out := mustRunCLI(t, "config", "check", "-state", state); out != "ok\n" {
+				t.Errorf("check says %q", out)
+			}
+			before := readTestFile(t, file)
+			if code, _, stderr := runCLI(t, initArgs...); code != exitFailure || !strings.Contains(stderr, file) || !strings.Contains(stderr, "never overwritten") {
+				t.Errorf("init again: exit %d, %q", code, stderr)
+			}
+			if after := readTestFile(t, file); string(after) != string(before) {
+				t.Errorf("init again left\n%s", after)
 			}
 		})
 	}

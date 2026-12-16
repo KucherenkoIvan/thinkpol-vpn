@@ -1303,7 +1303,7 @@ func (h *hostTouches) count(plat *Platform) {
 	plat.RestoreDNS = func() error { h.n.Add(1); return nil }
 }
 
-// With no config.json and no flag, a node whose map
+// On the built-in defaults, a node whose map
 // makes it an exit (and a server devices link to) runs in device mode,
 // which runs no server's section (PRD A4): it opens no listener, so the
 // device that links to it gets no link and nothing is relayed or
@@ -1317,7 +1317,7 @@ func TestAServerWithNoModeSetRunsNothing(t *testing.T) {
 		dir := s.stateDir(t, s.a, 1)
 		writeFile(t, filepath.Join(dir, MapFileName), s.buildEditing(t, 1, s.a, func(sec *netmap.Section) { sec.Node.AllowEgress = true }), 0o644)
 		loaded := DefaultConfig()
-		loaded.StateDir = dir
+		loaded.StateDir, loaded.NoConfig = dir, true
 		if err := ApplySettings(&loaded, configFlags(t)); err != nil {
 			t.Fatal(err)
 		}

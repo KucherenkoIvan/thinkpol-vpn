@@ -39,8 +39,7 @@ type mapFollower struct {
 }
 
 // modeMismatchMsg is what a device-mode node says when the map makes it a
-// server: a server box whose config.json is gone, or says otherwise, is
-// left alone.
+// server: a server box whose config.json says otherwise is left alone.
 const modeMismatchMsg = `the map makes this node a server, but it runs in device mode, which runs no server: ` +
 	`it carries nothing and leaves the host's network alone; set "mode": "server" in config.json and restart`
 

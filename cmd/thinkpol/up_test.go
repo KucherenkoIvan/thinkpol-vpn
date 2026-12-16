@@ -48,7 +48,7 @@ func m0State(t *testing.T, node string) (state, keys string) {
 }
 
 // `thinkpol up` reads what `dev keygen` and `dev map build` write, and
-// runs each node in its own mode: with no config.json and no -mode, a
+// runs each node in its own mode: with -no-config and no -mode, a
 // device, even the node the map makes a server.
 func TestUpRunsANodeAsADeviceUnlessToldOtherwise(t *testing.T) {
 	for _, tc := range []struct {
@@ -56,18 +56,18 @@ func TestUpRunsANodeAsADeviceUnlessToldOtherwise(t *testing.T) {
 		args             []string
 		want             agent.Mode
 	}{
-		{"a server, no mode", "server-1", "", nil, agent.ModeDevice},
-		{"a device, no mode", "device-a", "", nil, agent.ModeDevice},
+		{"a server, no mode", "server-1", "", []string{"-no-config"}, agent.ModeDevice},
+		{"a device, no mode", "device-a", "", []string{"-no-config"}, agent.ModeDevice},
 		{"a device by its config.json", "device-a", deviceSampleConfig, nil, agent.ModeDevice},
 		{"a server by its config.json", "server-1", serverSampleConfig, nil, agent.ModeServer},
-		{"a server by its flags", "server-1", "", []string{"-mode", "server", "-server.roles", "relay", "-transports", "udp"}, agent.ModeServer},
+		{"a server by its flags", "server-1", "", []string{"-no-config", "-mode", "server", "-server.roles", "relay", "-transports", "udp"}, agent.ModeServer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state, _ := m0State(t, tc.node)
 			if tc.file != "" {
 				writeConfigFile(t, state, tc.file)
 			}
-			cfg, err := upConfig(env{}, append([]string{"-state", state, "-api-socket", ""}, tc.args...))
+			cfg, err := upConfig("up", env{}, append([]string{"-state", state, "-api-socket", ""}, tc.args...))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,7 +90,7 @@ func TestUpRefusesAnInvalidMap(t *testing.T) {
 	if err := os.WriteFile(path, env, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, stdout, stderr := runCLI(t, "up", "-state", state)
+	code, stdout, stderr := runCLI(t, "up", "-state", state, "-no-config")
 	if code != 1 || !strings.Contains(stderr, "is not a valid map") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
@@ -109,7 +109,7 @@ func TestUpRefusesAnUnsupportedHost(t *testing.T) {
 	}
 	for _, node := range nodes {
 		state, keys := m0State(t, node)
-		args := []string{"up", "-state", state}
+		args := []string{"up", "-state", state, "-no-config"}
 		if node == "server-1" {
 			// Without it, a device: one that would run here.
 			args = append(args, "-mode", "server", "-server.roles", "relay", "-transports", "udp")
@@ -155,7 +155,7 @@ func TestUpHelpListsTheFlags(t *testing.T) {
 // up reads no variable for a setting or a location.
 func TestUpReadsNoVariables(t *testing.T) {
 	state, _ := m0State(t, "device-a")
-	want, err := upConfig(env{}, []string{"-state", state})
+	want, err := upConfig("up", env{}, []string{"-state", state, "-no-config"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestUpReadsNoVariables(t *testing.T) {
 	} {
 		t.Setenv(k, v)
 	}
-	if got, err := upConfig(env{}, []string{"-state", state}); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := upConfig("up", env{}, []string{"-state", state, "-no-config"}); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("with old variables set: %+v, %v, want %+v", got, err, want)
 	}
 }
@@ -188,7 +188,7 @@ func TestUpRefusesBadFlags(t *testing.T) {
 		"an old setting flag":                         {[]string{"-link-mtu", "1400"}, exitUsage, "-link-mtu"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			code, _, stderr := runCLI(t, append([]string{"up", "-state", state, "-api-socket", "api.sock"}, tc.args...)...)
+			code, _, stderr := runCLI(t, append([]string{"up", "-state", state, "-no-config", "-api-socket", "api.sock"}, tc.args...)...)
 			if code != tc.code || !strings.Contains(stderr, tc.want) {
 				t.Errorf("exit %d, stderr %q", code, stderr)
 			}
@@ -202,7 +202,7 @@ func TestUpRefusesBadFlags(t *testing.T) {
 func TestTheServiceRunsOnConfigJSON(t *testing.T) {
 	state, _ := m0State(t, "device-a")
 	writeConfigFile(t, state, deviceSampleConfig)
-	want, err := upConfig(env{}, []string{"-state", state, "-service"})
+	want, err := upConfig("up", env{}, []string{"-state", state, "-service"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestTheServiceRunsOnConfigJSON(t *testing.T) {
 		if len(args) < 2 || args[0] != service.BinaryPath || args[1] != "up" {
 			t.Fatalf("%s runs %q", name, args)
 		}
-		if got, err := upConfig(env{}, append(args[2:], "-state", state)); err != nil || !reflect.DeepEqual(got, want) {
+		if got, err := upConfig("up", env{}, append(args[2:], "-state", state)); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %q gives %+v, %v, want %+v", name, args, got, err, want)
 		}
 	}

@@ -14,9 +14,10 @@ import (
 
 // ConfigFile is the operator's config.json (docs/design/config-revision.md
 // "config.json"): one strict JSON file with sections, root's, 0600,
-// written by hand, never by the agent. Until its own location and -config
-// come (TP-313) it is read from the state directory; a node without one
-// runs on its flags over the built-in defaults (builtinConfig).
+// written by hand or by `thinkpol config init` (InitConfig), never by the
+// agent. Until its own location and -config come (TP-313) it is read from
+// the state directory. A node without one doesn't start, but with
+// -no-config.
 const ConfigFile = "config.json"
 
 // configFileLimit bounds the file.
@@ -42,7 +43,7 @@ const configFileLimit = 64 << 10
 // passes it on unread; its flag takes a JSON object whose keys override
 // the file's, key by key.
 type FileConfig struct {
-	Mode          string           `json:"mode" enum:"tunnel,network,server" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json; without one, tunnel unless given"`
+	Mode          string           `json:"mode" enum:"tunnel,network,server" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json; with -no-config, tunnel unless given"`
 	InterfaceName string           `json:"interface_name" check:"interface" default:"" help:"the overlay TUN's name; left out: the platform's"`
 	LogLevel      string           `json:"log_level" enum:"debug,info,warn,error" default:"info" help:"debug, info, warn or error; logs go to stderr only"`
 	DNS           DNSConfig        `json:"dns"`

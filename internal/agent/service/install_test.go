@@ -35,6 +35,8 @@ type fakeHost struct {
 	// unit the running agent was started from (nil: not running), enabled.
 	unitLoaded, unitRunning []byte
 	enabled                 bool
+	// stops counts systemd's stops of a loaded unit.
+	stops int
 	// launchd: the daemon loaded, from which plist; goneAfter: prints that
 	// still show it after a bootout; disabled: an override someone set;
 	// overridden: an override was written (enable or disable).
@@ -141,6 +143,7 @@ func (h *fakeHost) systemctl(args []string) (string, error) {
 		h.unitRunning = h.unitLoaded
 	case slices.Equal(args, []string{"stop", UnitName}) && h.unitLoaded != nil:
 		h.unitRunning = nil
+		h.stops++
 	case slices.Equal(args, []string{"disable", "--now", UnitName}) && h.unitLoaded != nil:
 		h.enabled, h.unitRunning = false, nil
 	case slices.Equal(args, []string{"disable", "--now", UnitName}) && h.unitFile() != nil:
@@ -290,7 +293,7 @@ func (h *fakeHost) installer(sys System) (Installer, *bytes.Buffer) {
 	}
 	var out bytes.Buffer
 	return Installer{
-		Root: h.root, System: sys, Run: h.run, Executable: exe, Ready: func() (agent.Mode, agent.ModeUnknown, error) { return agent.ModeDevice, agent.ModeKnown, nil },
+		Root: h.root, System: sys, Run: h.run, Executable: exe, Ready: func(*agent.ConfigInit) (agent.Mode, string, error) { return agent.ModeDevice, "", nil },
 		CrashTrace: testCrashTrace,
 		LockHost:   h.lock,
 		ClearHost: func() ([]string, error) {
@@ -687,7 +690,7 @@ func TestLaunchdWaitsForTheDaemonToGo(t *testing.T) {
 func TestInstallRefusesBeforeChangingAnything(t *testing.T) {
 	for name, change := range map[string]func(*fakeHost, *Installer){
 		"a node that can't run": func(_ *fakeHost, in *Installer) {
-			in.Ready = func() (agent.Mode, agent.ModeUnknown, error) { return "", agent.ModeKnown, errors.New("no node.key") }
+			in.Ready = func(*agent.ConfigInit) (agent.Mode, string, error) { return "", "", errors.New("no node.key") }
 		},
 		"a host without systemd": func(h *fakeHost, _ *Installer) {
 			if err := os.Remove(filepath.Join(h.root, "run/systemd/system")); err != nil {
@@ -825,8 +828,7 @@ func TestADefinitionChangedByHandIsReported(t *testing.T) {
 // and its install removes a trace a device left (PRD S2), after the old
 // service stopped (its agent may write one as it dies). A node whose mode
 // changed is installed anew without a warning: its definition is
-// this version's. A node whose mode isn't known is installed as a
-// server, and told why.
+// this version's.
 func TestOnlyADevicesDefinitionKeepsACrashTrace(t *testing.T) {
 	for name, sys := range map[string]System{"systemd": Systemd{}, "launchd": Launchd{}} {
 		t.Run(name, func(t *testing.T) {
@@ -855,7 +857,7 @@ func TestOnlyADevicesDefinitionKeepsACrashTrace(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.crashOnStop = true
-			in.Ready = func() (agent.Mode, agent.ModeUnknown, error) { return agent.ModeServer, agent.ModeKnown, nil }
+			in.Ready = func(*agent.ConfigInit) (agent.Mode, string, error) { return agent.ModeServer, "", nil }
 			if err := in.Install(ctx, Options{}); err != nil {
 				t.Fatal(err)
 			}
@@ -871,28 +873,13 @@ func TestOnlyADevicesDefinitionKeepsACrashTrace(t *testing.T) {
 			}
 			h.crashOnStop = false
 
-			in.Ready = func() (agent.Mode, agent.ModeUnknown, error) { return agent.ModeDevice, agent.ModeKnown, nil }
+			in.Ready = func(*agent.ConfigInit) (agent.Mode, string, error) { return agent.ModeDevice, "", nil }
 			out.Reset()
 			if err := in.Install(ctx, Options{}); err != nil {
 				t.Fatal(err)
 			}
 			if def, _, _ = h.file(sys.DefinitionPath()); !bytes.Equal(def, sys.Render(deviceDefinition)) || strings.Contains(out.String(), "warning: ") {
 				t.Fatalf("a device's definition again:\n%s\nsaid\n%s", def, out)
-			}
-
-			for why, hint := range map[agent.ModeUnknown]string{
-				agent.UnknownMapShowsServer: `until a config.json sets "mode": "server"`,
-				agent.UnknownNotInMap:       "a device installs again once a map includes it",
-			} {
-				in.Ready = func() (agent.Mode, agent.ModeUnknown, error) { return agent.ModeServer, why, nil }
-				out.Reset()
-				if err := in.Install(ctx, Options{}); err != nil {
-					t.Fatal(err)
-				}
-				if def, _, _ = h.file(sys.DefinitionPath()); !bytes.Equal(def, sys.Render(Definition{Binary: BinaryPath})) ||
-					!strings.Contains(out.String(), hint) || strings.Count(out.String(), "warning: ") != 1 {
-					t.Fatalf("an unknown mode's definition (%d):\n%s\nsaid\n%s", why, def, out)
-				}
 			}
 		})
 	}
@@ -919,7 +906,7 @@ func TestInstallRefusesAServerOfAContainer(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(state, agent.ConfigFile), []byte(file), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			in.Ready = func() (agent.Mode, agent.ModeUnknown, error) { return agent.ServiceMode(state) }
+			in.Ready = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.ServiceMode(state, init) }
 			in.Run = func(_ context.Context, tool string, args ...string) (string, error) {
 				t.Errorf("ran %s %v", tool, args)
 				return "", nil

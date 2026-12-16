@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
 // A fake thinkpol binary is a file whose content says what it is:
@@ -67,8 +68,10 @@ type updateHost struct {
 	// makes the agent of a binary not answer; onRead runs at each read of
 	// the agent.
 	refuseInstall func(path string) bool
-	down          func(bin []byte) bool
-	onRead        func()
+	// ready, when set, is an install's check of the node (Installer.Ready).
+	ready  func(*agent.ConfigInit) (agent.Mode, string, error)
+	down   func(bin []byte) bool
+	onRead func()
 }
 
 func newUpdateHost(t *testing.T, sys System, installed []byte) *updateHost {
@@ -143,6 +146,9 @@ func (h *updateHost) binary(ctx context.Context, path string, args ...string) (s
 		}
 		in, out := h.installer(h.sys)
 		in.Executable = path
+		if h.ready != nil {
+			in.Ready = h.ready
+		}
 		if f[3] == "other-unit" {
 			in.CrashTrace = testCrashTrace + ".other"
 		}
@@ -543,6 +549,38 @@ func TestARefusedInstallLeavesTheAgentAlone(t *testing.T) {
 	}
 	h.expect(v1, older)
 	h.noStaging()
+}
+
+// On a node without a config.json an update and a rollback say so, with
+// what to run, and the running agent is never stopped: its next start would
+// be refused.
+func TestAnUpdateWithoutAConfigLeavesTheAgentAlone(t *testing.T) {
+	v1, v0 := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
+	h := newUpdateHost(t, Systemd{}, v1)
+	h.write(PreviousPath, v0)
+	state := trusteddirtest.TempDir(t)
+	h.ready = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.ServiceMode(state, init) }
+	h.onRead = func() {
+		if !h.running() {
+			t.Error("the agent was stopped")
+		}
+	}
+	for name, run := range map[string]func() error{
+		"update": func() error {
+			return h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
+		},
+		"rollback": func() error { return h.up.Rollback(context.Background()) },
+	} {
+		h.stops = 0
+		err := run()
+		if err == nil || errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "no "+filepath.Join(state, agent.ConfigFile)+": write one with `thinkpol config init") {
+			t.Errorf("%s: %v\n%s", name, err, h.out)
+		}
+		if h.stops != 0 {
+			t.Errorf("%s stopped the agent %d times", name, h.stops)
+		}
+		h.expect(v1, v0)
+	}
 }
 
 // Ctrl-C (ctx cancelled) during the wait puts the replaced binary back,
