@@ -254,10 +254,10 @@ func (b *bounding) ObservePath(transport.PathView) (int, error) {
 	return b.n, err
 }
 
-// The unsent bound a link's transport reports goes into the link's
-// status; a refusal it reports is counted once, and logged without the
-// socket's address.
-func TestTheStatusShowsTheUnsentBound(t *testing.T) {
+// A refusal of the unsent bound a link's transport reports is counted
+// once, and logged without the socket's address. (The bound itself is
+// the transport's to show: reality's Diag.)
+func TestARefusedUnsentBoundIsCountedOnceAndLogged(t *testing.T) {
 	bubble(t, func(t *testing.T) {
 		var log bytes.Buffer
 		h := newHarness(t, func(o *Options) { o.Log = slog.New(slog.NewTextHandler(&log, nil)) })
@@ -269,9 +269,6 @@ func TestTheStatusShowsTheUnsentBound(t *testing.T) {
 		h.b.addLink(h.a.id, y, false, "reality", -1, transport.Shaping{})
 		for range 3 {
 			la.observe()
-		}
-		if got := la.nb.status(h.a.now())[0].UnsentBound; got != 65536 {
-			t.Errorf("status unsent bound %d, want 65536", got)
 		}
 		if got := h.a.Counters().UnsentBoundRefused; got != 1 {
 			t.Errorf("%d refusals counted, want 1", got)

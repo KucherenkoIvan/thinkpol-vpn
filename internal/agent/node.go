@@ -578,7 +578,7 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	notsent, auto := n.cfg.NotSentLowat.Bound()
 	reg, err := n.plat.Transports(TransportOptions{
 		MarkSockets: n.cfg.RouteScope != routetable.RouteScopeOverlay, ConnectTimeout: n.cfg.ConnectTimeout,
-		NotSentLowat: notsent, NotSentAuto: auto, Log: n.logs.Logger,
+		NotSentLowat: notsent, NotSentAuto: auto, LossThreshold: n.cfg.LossRedial().Threshold, Log: n.logs.Logger,
 	})
 	if err != nil {
 		unlock()

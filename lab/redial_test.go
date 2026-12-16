@@ -173,8 +173,8 @@ func deviceRedials(t *testing.T, dev *lab.Node) (tried, moved, kept uint64, shar
 	n := st.DataPlane.Neighbors[0]
 	num := func(s string) uint64 { v, _ := strconv.ParseUint(s, 10, 64); return v }
 	for _, l := range n.Links {
-		if l.Active && l.ResentShare != nil {
-			share = *l.ResentShare
+		if s, ok := l.resentShare(); l.Active && ok {
+			share = s
 		}
 	}
 	return num(n.RedialsTried), num(n.RedialsMoved), num(n.RedialsKept), share, len(n.Links)

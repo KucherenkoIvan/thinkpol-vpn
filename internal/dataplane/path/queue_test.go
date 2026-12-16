@@ -22,7 +22,7 @@ func queueLink(t *testing.T, tune func(*Options)) (*link, *lclock) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = n.Close() })
-	return &link{node: n, nb: &neighbor{id: NodeID{2}}, lanes: newLanes(n.opts), done: make(chan struct{})}, c
+	return &link{node: n, nb: &neighbor{id: NodeID{2}}, tl: &fakeLink{done: make(chan struct{})}, lanes: newLanes(n.opts), done: make(chan struct{})}, c
 }
 
 // Sizes of WireGuard's messages: a data message's is 32 bytes over its

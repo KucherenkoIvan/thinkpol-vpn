@@ -72,6 +72,12 @@ func (dl *dialLink) Sent() transport.SendStats { return dl.meter.Stats() }
 // Counters reports what the link dropped and why.
 func (dl *dialLink) Counters() Counters { return dl.counters.snapshot() }
 
+// Health implements transport.Link: udp has no loss view, so no rule yet.
+func (dl *dialLink) Health() transport.Report { return transport.Report{} }
+
+// Diag implements transport.Link: none yet.
+func (dl *dialLink) Diag() map[string]string { return nil }
+
 func (dl *dialLink) ReadPacket(p []byte) (int, error) {
 	dl.readMu.Lock()
 	defer dl.readMu.Unlock()

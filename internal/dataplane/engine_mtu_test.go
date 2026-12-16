@@ -90,7 +90,10 @@ func TestAnApplyNeverRaisesTheOverlayMTU(t *testing.T) {
 	s1.start(t, net)
 	a.start(t, net)
 	waitMTU(t, a, small, false)
-	eventually(t, "device-a's link to server-1 is up", func() bool { return a.engine.Status().Neighbors[0].Up })
+	eventually(t, "device-a's link to server-1 is up", func() bool {
+		st := a.engine.Status()
+		return len(st.Neighbors) == 1 && st.Neighbors[0].Up
+	})
 
 	a.section.Links[0].Endpoints[0].LinkMTU = 0
 	applied := time.Now()

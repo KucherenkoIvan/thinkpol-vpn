@@ -309,9 +309,8 @@
 //   - every field present: an unset one as its zero value (`false`, `0`,
 //     `""`, `[]`, `{}`) or, a message's, `null` (`data_plane` while the
 //     data plane is down, `uplink` on a device, a peer's `last_handshake`
-//     before the first, a neighbor's `up_since` while it is down, a link's
-//     `resent_share` before its first judged window and on a transport
-//     with no counters to read);
+//     before the first, a neighbor's `up_since` while it is down; a
+//     link's `diag` is `{}` on a transport that shows nothing);
 //   - a top-level `schema_version`, [SchemaVersion], the one number for
 //     every document, and always the CLI's: the CLI decides the JSON's
 //     names and spellings, so the version is the CLI's whatever the
@@ -345,8 +344,11 @@
 // other free text are not part of it, and enumerated values (an enum, a
 // health problem, a route's type, an Apply's step) may grow without a
 // bump. Counters' names (`data_plane.counters`) may come and go: a reader
-// takes a missing one as 0. Version 2 spelled the enum values as above;
-// version 1 had protojson's full names, in diag's status.
+// takes a missing one as 0. A link's `diag` keys are its transport's:
+// renaming a built-in transport's key bumps it, adding one doesn't.
+// Version 3 moved a link's `resent_share` and `unsent_bound` into its
+// `diag` (strings, its transport's); version 2 spelled the enum values as
+// above; version 1 had protojson's full names, in diag's status.
 //
 // # What it reports
 //

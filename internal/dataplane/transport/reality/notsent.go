@@ -103,6 +103,7 @@ func (l *link) ObservePath(v transport.PathView) (int, error) {
 		return b.n, err
 	}
 	b.n = next
+	l.unsent.Store(int64(next))
 	return next, nil
 }
 

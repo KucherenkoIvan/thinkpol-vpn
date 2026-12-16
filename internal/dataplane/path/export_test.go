@@ -55,6 +55,9 @@ func (r LossRule) Apply(o Options) Options {
 	return o
 }
 
+// LossWindowOf is the bytes of a loss window under o.
+func LossWindowOf(o Options) uint64 { return o.loss.withDefaults().window }
+
 // LossMeter and Redials are the loss rule's parts, for their unit tests.
 type (
 	LossMeter = lossMeter

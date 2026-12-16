@@ -5,11 +5,11 @@ import (
 
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
-	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
@@ -101,10 +101,10 @@ func dataPlaneProto(dp *dataplane.Status, listeners int, iface string) *localapi
 				Transport: agent.Sanitize(l.Transport), Dialed: l.Dialed, Endpoint: int32(l.Endpoint), Active: l.Active, Up: l.Up,
 				UpFor: duration(l.UpFor), Rtt: duration(l.RTT), PacketsIn: l.PacketsIn, PacketsOut: l.PacketsOut,
 				BytesIn: l.BytesIn, BytesOut: l.BytesOut, QueueFull: l.QueueFull,
-				WgControlQueueFull: l.WGControlQueueFull, QueueExpired: l.QueueExpired, UnsentBound: uint64(max(l.UnsentBound, 0)),
+				WgControlQueueFull: l.WGControlQueueFull, QueueExpired: l.QueueExpired, Diag: diag(l.Diag),
 			}
-			if l.ResentMeasured {
-				lp.ResentShare = wrapperspb.Double(l.ResentShare)
+			if l.HealthPulled {
+				lp.Health, lp.HealthReason = linkHealth(l.Health.Health), agent.Sanitize(l.Health.Reason)
 			}
 			np.Links = append(np.Links, lp)
 		}
@@ -293,4 +293,30 @@ func healthProto(l agent.HealthLevel) localapiv1.HealthLevel {
 		return localapiv1.HealthLevel_HEALTH_LEVEL_DOWN
 	}
 	return localapiv1.HealthLevel_HEALTH_LEVEL_UNSPECIFIED
+}
+
+// linkHealth is a transport's verdict as the local API spells it.
+func linkHealth(h transport.Health) localapiv1.LinkHealth {
+	switch h {
+	case transport.Healthy:
+		return localapiv1.LinkHealth_LINK_HEALTH_HEALTHY
+	case transport.Degraded:
+		return localapiv1.LinkHealth_LINK_HEALTH_DEGRADED
+	case transport.Down:
+		return localapiv1.LinkHealth_LINK_HEALTH_DOWN
+	}
+	return localapiv1.LinkHealth_LINK_HEALTH_UNSPECIFIED
+}
+
+// diag is a link's transport's diagnostics, sanitized: a transport's
+// strings reach a terminal.
+func diag(d map[string]string) map[string]string {
+	if len(d) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(d))
+	for k, v := range d {
+		out[agent.Sanitize(k)] = agent.Sanitize(v)
+	}
+	return out
 }

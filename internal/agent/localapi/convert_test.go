@@ -19,6 +19,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
@@ -271,13 +272,13 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 	}
 }
 
-// A link's own drops, by lane, and its unsent bound reach its Link: the
-// node's totals alone don't say which link a congested path is. A refused
-// bound is a node counter, shown as refused, not dropped.
+// A link's own drops, by lane, reach its Link: the node's totals alone
+// don't say which link a congested path is. A refused unsent bound is a
+// node counter, shown as refused, not dropped.
 func TestLinkDropsReachTheStatus(t *testing.T) {
 	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Links: []path.LinkStatus{
-			{Transport: "reality", QueueFull: 3, WGControlQueueFull: 5, QueueExpired: 7, UnsentBound: 312500},
+			{Transport: "reality", QueueFull: 3, WGControlQueueFull: 5, QueueExpired: 7},
 		}}},
 		Path: path.Counters{UnsentBoundRefused: 2},
 	}}
@@ -286,8 +287,8 @@ func TestLinkDropsReachTheStatus(t *testing.T) {
 	if len(ls) != 1 {
 		t.Fatalf("links %v, want 1", ls)
 	}
-	if l := ls[0]; l.GetQueueFull() != 3 || l.GetWgControlQueueFull() != 5 || l.GetQueueExpired() != 7 || l.GetUnsentBound() != 312500 {
-		t.Errorf("queue_full %d, wg_control_queue_full %d, queue_expired %d, unsent_bound %d; want 3, 5, 7, 312500", l.GetQueueFull(), l.GetWgControlQueueFull(), l.GetQueueExpired(), l.GetUnsentBound())
+	if l := ls[0]; l.GetQueueFull() != 3 || l.GetWgControlQueueFull() != 5 || l.GetQueueExpired() != 7 {
+		t.Errorf("queue_full %d, wg_control_queue_full %d, queue_expired %d; want 3, 5, 7", l.GetQueueFull(), l.GetWgControlQueueFull(), l.GetQueueExpired())
 	}
 	if n := dp.GetCounters()["path.unsent_bound_refused"]; n != 2 {
 		t.Errorf("path.unsent_bound_refused %d, want 2", n)
@@ -351,15 +352,20 @@ func TestTheDNSRefusalsCausesAreSanitized(t *testing.T) {
 	}
 }
 
-// A dialed neighbor's loss-driven redials and each link's resent share
-// reach the status and the CLI; a link never judged has no share.
-func TestRedialsAndResentShareReachStatusAndCLI(t *testing.T) {
+// A dialed neighbor's loss-driven redials, each link's health as its
+// transport last reported it and its transport's diagnostics reach the
+// status and the CLI; a link never asked has no health, one with no
+// diagnostics none.
+func TestRedialsHealthAndDiagReachStatusAndCLI(t *testing.T) {
 	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Up: true, Dialed: true,
 			Redials: path.RedialCounts{Tried: 3, Moved: 1, Kept: 2},
 			Links: []path.LinkStatus{
-				{Transport: "reality", Dialed: true, Active: true, Up: true, ResentShare: 0.0531, ResentMeasured: true},
-				{Transport: "udp", Dialed: true},
+				{Transport: "reality", Dialed: true, Active: true, Up: true, HealthPulled: true,
+					Health: transport.Report{Health: transport.Degraded, Reason: "loss"},
+					Diag:   map[string]string{"resent_share": "0.053100", "unsent_bound": "312500"}},
+				{Transport: "udp", Dialed: true, HealthPulled: true},
+				{Transport: "reality", Up: true, Diag: map[string]string{"unsent_bound": "0"}},
 			}}},
 	}}
 	out := statusProto(st, "")
@@ -368,14 +374,19 @@ func TestRedialsAndResentShareReachStatusAndCLI(t *testing.T) {
 		t.Errorf("redials tried %d, moved %d, kept %d; want 3, 1, 2", n.GetRedialsTried(), n.GetRedialsMoved(), n.GetRedialsKept())
 	}
 	ls := n.GetLinks()
-	if ls[0].GetResentShare() == nil || ls[0].GetResentShare().GetValue() != 0.0531 || ls[1].GetResentShare() != nil {
-		t.Errorf("resent shares %v and %v, want 0.0531 and unset", ls[0].GetResentShare(), ls[1].GetResentShare())
+	if ls[0].GetHealth() != localapiv1.LinkHealth_LINK_HEALTH_DEGRADED || ls[0].GetHealthReason() != "loss" ||
+		ls[1].GetHealth() != localapiv1.LinkHealth_LINK_HEALTH_HEALTHY || ls[2].GetHealth() != localapiv1.LinkHealth_LINK_HEALTH_UNSPECIFIED {
+		t.Errorf("health %v %q, %v, %v; want degraded loss, healthy, unspecified", ls[0].GetHealth(), ls[0].GetHealthReason(), ls[1].GetHealth(), ls[2].GetHealth())
+	}
+	if d := ls[0].GetDiag(); d["resent_share"] != "0.053100" || d["unsent_bound"] != "312500" || len(ls[1].GetDiag()) != 0 {
+		t.Errorf("diag %v and %v, want reality's two keys and none", d, ls[1].GetDiag())
 	}
 	var text bytes.Buffer
 	if err := WriteStatus(&text, out, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"reality (dialed active up resent 5.3%)", "udp (dialed)", "redialed on loss 3 (moved 1, kept 2)"} {
+	for _, want := range []string{"reality (dialed active up degraded: loss; resent_share=0.053100 unsent_bound=312500)", "udp (dialed healthy)",
+		"reality (up; unsent_bound=0)", "redialed on loss 3 (moved 1, kept 2)"} {
 		if !strings.Contains(text.String(), want) {
 			t.Errorf("status text has no %q:\n%s", want, text.String())
 		}

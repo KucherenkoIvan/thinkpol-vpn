@@ -264,6 +264,12 @@ func (sl *serverLink) ReadPacket(p []byte) (int, error) {
 	return transport.ReadPacketFrom(sl.in, p)
 }
 
+// Health implements transport.Link: udp has no loss view, so no rule yet.
+func (sl *serverLink) Health() transport.Report { return transport.Report{} }
+
+// Diag implements transport.Link: none yet.
+func (sl *serverLink) Diag() map[string]string { return nil }
+
 // WritePacket implements transport.Link.
 func (sl *serverLink) WritePacket(p []byte) error {
 	if err := transport.CheckPacketSize(p); err != nil {

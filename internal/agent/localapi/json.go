@@ -24,7 +24,10 @@ import (
 // 2: enum values are spelled lower snake_case without their type's
 // prefix (`connected`, not `CONNECTION_CONNECTED`), as the text view
 // spells them; diag's status was 1's only enum-bearing part.
-const SchemaVersion = 2
+//
+// 3: a link's `resent_share` and `unsent_bound` moved into its `diag`,
+// strings under the same names.
+const SchemaVersion = 3
 
 // WriteJSON writes m in the JSON convention (the package doc's "JSON"),
 // indented, for a person or a script reading a whole document.

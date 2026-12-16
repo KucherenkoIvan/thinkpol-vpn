@@ -837,17 +837,16 @@ type LinkStatus struct {
 	QueueFull          uint64
 	WGControlQueueFull uint64
 	QueueExpired       uint64
-	// ResentShare is the share of the bytes its outer connection sent
-	// that were resent, over the latest window judged (the package doc,
-	// "Loss"; a candidate's, the mean of the windows it was judged on);
-	// ResentMeasured is false before one, and on transports with no
-	// counters to read.
-	ResentShare    float64
-	ResentMeasured bool
-	// UnsentBound is the most bytes its transport lets the link's socket
-	// hold not yet sent, as the transport last reported it (a
-	// transport.PathObserver; 0: the kernel's own, or none reported).
-	UnsentBound int
+	// Health is its transport's verdict on it as last pulled while it
+	// carried the traffic (transport.Link.Health); HealthPulled is false
+	// before the first pull, on a link the node never asks (one it
+	// accepted, or a dialed one it doesn't hold yet), and once the
+	// traffic moved off it.
+	Health       transport.Report
+	HealthPulled bool
+	// Diag is what its transport shows of it (transport.Link.Diag), read
+	// for this status.
+	Diag map[string]string
 }
 
 // Neighbors reports every adjacent node the node knows of: each one it
