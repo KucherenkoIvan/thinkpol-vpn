@@ -503,6 +503,8 @@ The unit it writes (the whole file; thinkpol writes nothing else for the service
 
 ```ini
 # Written by thinkpol service install; thinkpol service uninstall removes it.
+# Settings: config.json in the state directory; connect-on-boot:
+# thinkpol connect-on-boot on|off. Drop-ins are unsupported (thinkpol diag reports them).
 [Unit]
 Description=thinkpol node agent
 After=network.target systemd-resolved.service

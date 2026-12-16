@@ -99,8 +99,8 @@
 // redial and the device defaults but kill_switch and allow_lan are checked
 // and act with the tickets that use them.
 //
-// The lab's switches (THINKPOL_LAB_*, lab/README.md "Environment
-// variables") are no settings and can't weaken a real node: only
+// The lab's switches (THINKPOL_LAB_*, lab/README.md
+// "Environment") are no settings and can't weaken a real node: only
 // cmd/thinkpol's composition root reads one, and only with THINKPOL_LAB=1
 // beside it; no service definition sets a variable, and a worker starts
 // with an empty environment. Each changes a period, a size or a queue
