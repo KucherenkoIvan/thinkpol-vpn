@@ -10,8 +10,8 @@ import (
 )
 
 // udp's max_send_mtu caps the network MTU its links are budgeted on, the
-// map's for the link too, never raising it; unset (or 0), a link keeps the
-// map's, or udp's default.
+// map's for the link or udp's default, never raising either; unset
+// (or 0), a link keeps it.
 func TestUDPsMaxSendMTUCapsTheBudget(t *testing.T) {
 	budget := func(maxSend string, fromMap int) int {
 		t.Helper()
@@ -36,7 +36,7 @@ func TestUDPsMaxSendMTUCapsTheBudget(t *testing.T) {
 		{"", 0, udp.DefaultLinkMTU},
 		{"0", 0, udp.DefaultLinkMTU},
 		{"1400", 0, 1400},
-		{"1500", 0, 1500},
+		{"1500", 0, udp.DefaultLinkMTU},
 		{"0", 1400, 1400},
 		{"1400", 1300, 1300},
 		{"1300", 1400, 1300},

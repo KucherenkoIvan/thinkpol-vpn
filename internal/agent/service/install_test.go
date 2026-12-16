@@ -18,6 +18,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
 // fakeHost is a host's service manager and groups, in memory: what the
@@ -807,7 +808,7 @@ func TestADefinitionChangedByHandIsReported(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.root, UnitPath), edited, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := in.installed(); !errors.Is(err, ErrDefinitionChanged) {
+	if err := in.installed(); !errors.Is(err, ErrDefinitionChanged) || !strings.Contains(err.Error(), "or written by another version") {
 		t.Fatalf("got %v", err)
 	}
 	// Installed over it: anew, with a warning.
@@ -892,6 +893,43 @@ func TestOnlyADevicesDefinitionKeepsACrashTrace(t *testing.T) {
 					!strings.Contains(out.String(), hint) || strings.Count(out.String(), "warning: ") != 1 {
 					t.Fatalf("an unknown mode's definition (%d):\n%s\nsaid\n%s", why, def, out)
 				}
+			}
+		})
+	}
+}
+
+// A server that config.json isolates by its container, said or by default,
+// is refused before anything changes: the host's service manager never
+// runs it in one. The installed service stays as it was.
+func TestInstallRefusesAServerOfAContainer(t *testing.T) {
+	for name, isolation := range map[string]string{"said": `"isolation": "container", `, "by default": ""} {
+		t.Run(name, func(t *testing.T) {
+			h := newFakeHost(t)
+			in, _ := h.installer(Systemd{})
+			ctx := context.Background()
+			if err := in.Install(ctx, Options{}); err != nil {
+				t.Fatal(err)
+			}
+			unit := h.unitRunning
+			state := filepath.Join(trusteddirtest.TempDir(t), "state")
+			if err := os.Mkdir(state, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			file := `{"mode": "server", "server": {` + isolation + `"relay": {}}, "transports": {"udp": {}}}`
+			if err := os.WriteFile(filepath.Join(state, agent.ConfigFile), []byte(file), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			in.Ready = func() (agent.Mode, agent.ModeUnknown, error) { return agent.ServiceMode(state) }
+			in.Run = func(_ context.Context, tool string, args ...string) (string, error) {
+				t.Errorf("ran %s %v", tool, args)
+				return "", nil
+			}
+			err := in.Install(ctx, Options{User: "alice"})
+			if err == nil || !strings.Contains(err.Error(), `key "server.isolation"`) {
+				t.Errorf("install: %v, want the isolation refused", err)
+			}
+			if now, _, _ := h.file(UnitPath); !bytes.Equal(now, unit) || !bytes.Equal(h.unitRunning, unit) {
+				t.Errorf("the installed service changed: on disk\n%s\nrunning\n%s", now, h.unitRunning)
 			}
 		})
 	}

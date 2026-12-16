@@ -42,7 +42,7 @@ const configFileLimit = 64 << 10
 // the file's, key by key.
 type FileConfig struct {
 	Mode          string           `json:"mode" enum:"tunnel,network,server" required:"true" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json; without one, tunnel unless given"`
-	InterfaceName string           `json:"interface_name" check:"interface" default:"" help:"the overlay TUN's name; empty: the platform's"`
+	InterfaceName string           `json:"interface_name" check:"interface" default:"" help:"the overlay TUN's name; left out: the platform's"`
 	LogLevel      string           `json:"log_level" enum:"debug,info,warn,error" default:"info" help:"debug, info, warn or error; logs go to stderr only"`
 	DNS           DNSConfig        `json:"dns"`
 	Device        DeviceConfig     `json:"device"`
@@ -72,7 +72,7 @@ type DeviceDefaults struct {
 	RoutingRules  []string `json:"routing_rules" check:"rule" default:"" help:"a device's own rules ahead of the space's, each 'match -> action'"`
 	KillSwitch    bool     `json:"kill_switch" default:"false" help:"a device's kill switch until a member sets it; refused in network mode"`
 	AllowLAN      bool     `json:"allow_lan" default:"false" help:"whether the kill switch lets the LAN out, until a member sets it"`
-	Failover      string   `json:"failover" enum:"dial,probe,warm" default:"" help:"dial, probe or warm, until a member sets it; empty: links.failover"`
+	Failover      string   `json:"failover" enum:"dial,probe,warm" default:"" help:"dial, probe or warm, until a member sets it; left out: links.failover"`
 }
 
 // ServerConfig is a server's section, refused in tunnel and network

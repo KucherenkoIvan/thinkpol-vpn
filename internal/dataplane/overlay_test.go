@@ -61,13 +61,11 @@ func TestOverlayMTU(t *testing.T) {
 	if got := mtu(section(nil, nil), 0); got != 1280 {
 		t.Fatalf("unshaped udp on its default: %d, want 1280", got)
 	}
-	// The node's own setting replaces the default: 1500 − 180.
-	if got := mtu(section(nil, nil), 1500); got != 1320 {
-		t.Fatalf("unshaped udp over 1500: %d, want 1320", got)
-	}
-	// Jumbo links: as much as the path layer carries.
-	if got := mtu(section(nil, nil), 9000); got != path.MaxMessageSize-32 {
-		t.Fatalf("jumbo links: %d, want %d", got, path.MaxMessageSize-32)
+	// The node's own setting is a cap: it lowers the default, never raises it.
+	for node, want := range map[int]int{1450: 1270, 1500: 1280} {
+		if got := mtu(section(nil, nil), node); got != want {
+			t.Fatalf("unshaped udp, the node's %d: %d, want %d", node, got, want)
+		}
 	}
 	// Buckets cap what a link carries at the largest bucket that fits
 	// (1200), on either end of the node's links.
@@ -95,6 +93,7 @@ func TestOverlayMTU(t *testing.T) {
 		{"dialed link 1400", 1400, 0, 0, 1220},
 		{"accepted link 1400", 0, 1400, 0, 1220},
 		{"both links 1500", 1500, 1500, 0, 1320},
+		{"jumbo links, as much as the path layer carries", 9000, 9000, 0, path.MaxMessageSize - 32},
 		{"node 1450 below the map's 1500", 1500, 1500, 1450, 1270},
 		{"map 1400 below the node's 1450", 1400, 1500, 1450, 1220},
 	} {

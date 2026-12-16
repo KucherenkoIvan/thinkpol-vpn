@@ -66,34 +66,17 @@ func readSettings(dir string, cf *ConfigFlags) (resolvedConfig, bool, error) {
 	return r, ok, nil
 }
 
-// operatorSettings are what the operator's ConfigFile says of the node's
-// next start (readOperatorSettings).
-type operatorSettings struct {
-	// mode is the file's, its tunnel and network being ModeDevice; nil:
-	// no file, so nothing here says what the node runs as.
-	mode *Mode
-	// killSwitch is the kill switch's toggle until a member sets one
-	// (DeviceFile).
-	killSwitch bool
-}
-
 // readOperatorSettings reads the settings of the node of state directory
 // dir as `thinkpol up` would with no flag given (ApplySettings), as the
-// service runs it. Its errors are up's.
-func readOperatorSettings(dir string) (operatorSettings, error) {
+// service runs it, and reports whether a ConfigFile gives them. Its errors
+// are up's.
+func readOperatorSettings(dir string) (Config, bool, error) {
+	var cfg Config
 	r, ok, err := readSettings(dir, nil)
-	if err != nil {
-		return operatorSettings{}, err
+	if err == nil {
+		err = r.applyTo(&cfg)
 	}
-	s := operatorSettings{killSwitch: r.Device.Defaults.KillSwitch}
-	if ok {
-		mode := ModeDevice
-		if r.Mode == string(ModeServer) {
-			mode = ModeServer
-		}
-		s.mode = &mode
-	}
-	return s, nil
+	return cfg, ok, err
 }
 
 // resolveConfig is config.json's data under the flags given (cf; nil:
@@ -201,16 +184,13 @@ func configureTransports(c FileConfig) (map[string]json.RawMessage, float64, err
 // switch's and LAN's have nowhere to go yet: checked, not acted on, until
 // the tickets that use them.
 func (r resolvedConfig) applyTo(cfg *Config) error {
-	cfg.Mode, cfg.RouteScope, cfg.Isolation = ModeDevice, routetable.RouteScopeAll, supervisor.IsolationNamespaces
+	cfg.Mode, cfg.RouteScope = ModeDevice, routetable.RouteScopeAll
 	upstreams, allowed := r.DNS.Upstream, []string(nil)
 	switch r.Mode {
 	case "network":
 		cfg.RouteScope = routetable.RouteScopeOverlay
 	case string(ModeServer):
-		cfg.Mode = ModeServer
-		if r.Server.Isolation == "container" {
-			cfg.Isolation = supervisor.IsolationContainer
-		}
+		cfg.Mode, cfg.Isolation = ModeServer, supervisor.Isolation(r.Server.Isolation)
 		upstreams = nil
 		if e := r.Server.Egress; e != nil {
 			upstreams, allowed = e.DNSUpstream, e.PrivatePrefixes

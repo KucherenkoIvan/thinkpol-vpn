@@ -628,7 +628,7 @@ func (r *resolvConf) recordOriginal(original []byte, read bool) (tell func()) {
 			tell = func() { upstreams(nil) }
 		case r.cfg.Log != nil && !r.untold && !r.owed:
 			log := r.cfg.Log
-			tell = func() { log.Warn("DNS: no upstream to ask; set one with -dns-upstream") }
+			tell = func() { log.Warn("DNS: no upstream to ask; set one with dns.upstream in config.json") }
 		}
 	}
 	return tell

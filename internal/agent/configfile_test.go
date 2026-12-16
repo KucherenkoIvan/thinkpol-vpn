@@ -174,8 +174,13 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 		t.Errorf("defaults %+v", c)
 	}
 	// Each key's default, read as its flag's text would be, is a value the
-	// key takes.
+	// key takes; so is an empty one, where the help says what empty means.
 	for _, k := range configKeys() {
+		if strings.Contains(k.field.Tag.Get("help"), "empty:") {
+			if err := setText(reflect.New(k.field.Type).Elem(), k.field, ""); err != nil {
+				t.Errorf("key %s: the help gives empty a meaning: %v", k.path, err)
+			}
+		}
 		def := k.field.Tag.Get("default")
 		switch {
 		case k.kind == offKey:
@@ -222,7 +227,7 @@ func TestTheNotesSamplesResolve(t *testing.T) {
 		t.Errorf("network mode: %+v", net)
 	}
 	sup := mustResolve(t, `{"mode": "server", "server": {"isolation": "supervisor", "ingress": {}}, "transports": {"udp": {}}}`)
-	if sup.Isolation != supervisor.IsolationNamespaces {
+	if sup.Isolation != supervisor.IsolationSupervisor {
 		t.Errorf("supervisor isolation: %q", sup.Isolation)
 	}
 }
@@ -552,37 +557,6 @@ func TestSettingsOfAStateDirectory(t *testing.T) {
 	}
 }
 
-// What the service and a rollback know of a node is what its next `up
-// -service` runs with: config.json's mode and kill switch, and without one
-// no mode and the default's kill switch, off.
-func TestReadOperatorSettings(t *testing.T) {
-	for name, tc := range map[string]struct {
-		file       string // "": none
-		mode       Mode   // "": unknown
-		killSwitch bool
-	}{
-		"a device":       {deviceSample, ModeDevice, true},
-		"a server":       {serverSample, ModeServer, false},
-		"no config.json": {"", "", false},
-	} {
-		var data []byte
-		if tc.file != "" {
-			data = []byte(tc.file)
-		}
-		s, err := readOperatorSettings(configDir(t, data))
-		var mode Mode
-		if s.mode != nil {
-			mode = *s.mode
-		}
-		if err != nil || mode != tc.mode || s.killSwitch != tc.killSwitch {
-			t.Errorf("%s: mode %q, kill switch %v, %v", name, mode, s.killSwitch, err)
-		}
-	}
-	if _, err := readOperatorSettings(configDir(t, []byte(`{"mode": "tunnel"}`))); !errors.As(err, new(*ConfigError)) {
-		t.Errorf("a config.json up refuses: %v", err)
-	}
-}
-
 // The keys that act carry into the settings the node runs with when set
 // to other values than their defaults, each into its own field.
 func TestTheActingKeysCarryOver(t *testing.T) {
@@ -606,7 +580,7 @@ func TestTheActingKeysCarryOver(t *testing.T) {
   "server": { "isolation": "supervisor", "egress": { "private_prefixes": ["10.0.0.0/8", "fd00::/8"], "dns_upstream": ["192.0.2.53", "192.0.2.54:5353"] } },
   "transports": { "udp": {} }
 }`)
-	if srv.Mode != ModeServer || srv.Isolation != supervisor.IsolationNamespaces || text(srv.EgressAllowed) != "10.0.0.0/8,fd00::/8" || text(srv.DNSUpstreams) != "192.0.2.53:53,192.0.2.54:5353" {
+	if srv.Mode != ModeServer || srv.Isolation != supervisor.IsolationSupervisor || text(srv.EgressAllowed) != "10.0.0.0/8,fd00::/8" || text(srv.DNSUpstreams) != "192.0.2.53:53,192.0.2.54:5353" {
 		t.Errorf("server: %+v", srv)
 	}
 }

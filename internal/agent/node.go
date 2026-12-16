@@ -201,13 +201,13 @@ const (
 )
 
 // knownMode is the mode a node is known to run in: its config.json's
-// (set), whatever its map (a device whose map is broken is one still),
-// or, without a config.json, device by default while its map (st, unless
-// stErr) shows it as one.
-func knownMode(set *Mode, st State, stErr error) (Mode, ModeUnknown) {
+// (mode, inFile), whatever its map (a device whose map is broken is one
+// still), or, without a config.json, device by default while its map (st,
+// unless stErr) shows it as one.
+func knownMode(mode Mode, inFile bool, st State, stErr error) (Mode, ModeUnknown) {
 	switch {
-	case set != nil:
-		return *set, ModeKnown
+	case inFile:
+		return mode, ModeKnown
 	case stErr != nil || st.Removed:
 		return "", UnknownNotInMap
 	case st.Section.Node.Kind == netmap.NodeDevice:
@@ -219,17 +219,23 @@ func knownMode(set *Mode, st State, stErr error) (Mode, ModeUnknown) {
 // ServiceMode reads the node's state directory as `thinkpol up` would
 // (an error: the node can't run yet), and says which mode its service is
 // installed for: the known mode (knownMode), else server, whose
-// definition keeps no crash trace (PRD S2), with why it isn't known.
+// definition keeps no crash trace (PRD S2), with why it isn't known. A
+// server in container isolation is an error: the host's service manager
+// never runs it in that container, so every start would be refused.
 func ServiceMode(dir string) (Mode, ModeUnknown, error) {
-	s, err := readOperatorSettings(dir)
+	cfg, inFile, err := readOperatorSettings(dir)
 	if err != nil {
 		return "", ModeKnown, err
+	}
+	if cfg.Mode == ModeServer && cfg.Isolation == supervisor.IsolationContainer {
+		return "", ModeKnown, &ConfigError{fmt.Errorf("%s: key %q: container, the default, is a server run in a container, not by the host's service manager: "+
+			`set "server": {"isolation": "supervisor"}`, filepath.Join(dir, ConfigFile), "server.isolation")}
 	}
 	st, err := LoadState(dir, filepath.Join(dir, MapFileName))
 	if err != nil {
 		return "", ModeKnown, err
 	}
-	mode, why := knownMode(s.mode, st, nil)
+	mode, why := knownMode(cfg.Mode, inFile, st, nil)
 	if why != ModeKnown {
 		mode = ModeServer
 	}
@@ -240,15 +246,15 @@ func ServiceMode(dir string) (Mode, ModeUnknown, error) {
 // a device (knownMode); a config.json that can't be read
 // (readOperatorSettings) says nothing.
 func knownDevice(dir string) bool {
-	s, err := readOperatorSettings(dir)
+	cfg, inFile, err := readOperatorSettings(dir)
 	if err != nil {
 		return false
 	}
 	var st State
-	if s.mode == nil {
+	if !inFile {
 		st, err = LoadState(dir, filepath.Join(dir, MapFileName))
 	}
-	mode, why := knownMode(s.mode, st, err)
+	mode, why := knownMode(cfg.Mode, inFile, st, err)
 	return why == ModeKnown && mode == ModeDevice
 }
 
@@ -501,8 +507,8 @@ func (n *Node) KeepLastRun(ct *CrashTrace) error {
 }
 
 // keepNoTrace stops a server's stderr going to a crash trace (PRD S2: a
-// server keeps no logs on disk): under a device's definition (its node
-// file set device mode when it was installed), the file is emptied and
+// server keeps no logs on disk): under a device's definition (its
+// config.json set a device's mode when it was installed), the file is emptied and
 // removed, and stderr goes nowhere. A trace file left in the state
 // directory is warned about.
 func (n *Node) keepNoTrace() {

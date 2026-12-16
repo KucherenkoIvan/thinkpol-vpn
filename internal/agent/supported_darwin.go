@@ -7,7 +7,7 @@ import "fmt"
 // Linux's namespaces. Nothing is configured before this check.
 func supported(mode Mode) error {
 	if mode == ModeServer {
-		return fmt.Errorf("%w: server mode needs Linux; run this node as a device (-mode device)", ErrUnsupported)
+		return fmt.Errorf("%w: server mode needs Linux; run this node as a device (mode tunnel or network)", ErrUnsupported)
 	}
 	return nil
 }

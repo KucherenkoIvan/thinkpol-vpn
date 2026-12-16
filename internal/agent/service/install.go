@@ -104,9 +104,8 @@ var (
 	ErrNeedsRoot = &agent.NeedsRootError{Why: "the service is the host's"}
 	// ErrNotInstalled: no service definition.
 	ErrNotInstalled = errors.New("the service is not installed")
-	// ErrDefinitionChanged: a definition that isn't what install writes
-	// (edited by hand).
-	ErrDefinitionChanged = errors.New("the service's definition was changed by hand")
+	// ErrDefinitionChanged: a definition that isn't what install writes.
+	ErrDefinitionChanged = errors.New("the service's definition isn't this version's (edited by hand, or written by another version)")
 	// errAgentRuns: an agent holds the host lock where none may run.
 	errAgentRuns = errors.New("a thinkpol agent runs outside the service (it holds the host lock): stop it, then run this again")
 )
@@ -332,7 +331,7 @@ func (in Installer) installed() error {
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: %s isn't what thinkpol service install writes; install again", ErrDefinitionChanged, in.System.DefinitionPath())
+	return fmt.Errorf("%w: %s; install again", ErrDefinitionChanged, in.System.DefinitionPath())
 }
 
 // definition is what install writes for a node that runs in mode.

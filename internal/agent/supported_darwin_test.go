@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -28,8 +29,8 @@ func TestOnlyADeviceRunsOnMacOS(t *testing.T) {
 		}
 		seen[n.Mode()] = true
 		_, err = n.Adapters(nil)
-		if n.Mode() == ModeServer && !errors.Is(err, ErrUnsupported) {
-			t.Errorf("server: %v, want ErrUnsupported", err)
+		if n.Mode() == ModeServer && (!errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), "mode tunnel or network")) {
+			t.Errorf("server: %v, want ErrUnsupported naming a device's modes", err)
 		}
 		if n.Mode() == ModeDevice && err != nil {
 			t.Errorf("device: %v", err)

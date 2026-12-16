@@ -156,10 +156,10 @@ const DefaultRuntimeDir = "/run/thinkpol"
 type Isolation string
 
 const (
-	// IsolationNamespaces, the default, runs each space's worker in its own
+	// IsolationSupervisor, the default, runs each space's worker in its own
 	// user, network, mount, PID, IPC, UTS and cgroup namespaces, wired to
 	// the root namespace by a veth pair. It needs SYS_ADMIN.
-	IsolationNamespaces Isolation = "namespaces"
+	IsolationSupervisor Isolation = "supervisor"
 	// IsolationContainer takes the container the server runs in as the
 	// space's isolation: one space, its worker in the container's own
 	// namespaces as an unprivileged user, so the container needs no
@@ -170,19 +170,10 @@ const (
 // ErrOneSpace is SetSpaces given more than one space in container mode.
 var ErrOneSpace = errors.New("supervisor: container isolation serves one space: run a container per space")
 
-// ParseIsolation checks an isolation's name.
-func ParseIsolation(s string) (Isolation, error) {
-	switch i := Isolation(s); i {
-	case IsolationNamespaces, IsolationContainer:
-		return i, nil
-	}
-	return "", fmt.Errorf("isolation %q: want %s or %s", s, IsolationNamespaces, IsolationContainer)
-}
-
 // Options configures a supervisor. Zero values take the defaults; NewRoot
 // has none.
 type Options struct {
-	// Isolation is how the workers are kept apart (IsolationNamespaces
+	// Isolation is how the workers are kept apart (IsolationSupervisor
 	// when empty). IsolationContainer serves one space.
 	Isolation Isolation
 	// Command starts a worker; the supervisor appends "-space <id>".
@@ -333,10 +324,10 @@ func (b Backoff) next(prev, ran time.Duration) time.Duration {
 
 func (o Options) withDefaults() (Options, error) {
 	if o.Isolation == "" {
-		o.Isolation = IsolationNamespaces
+		o.Isolation = IsolationSupervisor
 	}
-	if _, err := ParseIsolation(string(o.Isolation)); err != nil {
-		return o, fmt.Errorf("supervisor: %w", err)
+	if o.Isolation != IsolationSupervisor && o.Isolation != IsolationContainer {
+		return o, fmt.Errorf("supervisor: isolation %q: want %s or %s", o.Isolation, IsolationSupervisor, IsolationContainer)
 	}
 	if o.TransitIPv4 == (netip.Prefix{}) {
 		o.TransitIPv4 = DefaultTransitIPv4

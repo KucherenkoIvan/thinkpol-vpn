@@ -58,7 +58,7 @@ type Config struct {
 	// server). config.json's tunnel and network are ModeDevice, told apart
 	// by RouteScope.
 	Mode Mode
-	// Isolation is a server's: namespaces gives its space's worker
+	// Isolation is a server's: supervisor gives its space's worker
 	// namespaces of its own; container takes the container the server
 	// runs in as its one space's isolation, needing no SYS_ADMIN
 	// (docs/design/server-agent.md "Container mode").

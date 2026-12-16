@@ -37,7 +37,8 @@ func serverConfig(dir string) Config {
 // installed as one only while its map shows it as one: one the map makes
 // a server or doesn't hold is installed for a server, which keeps no
 // crash trace, with why. A state directory the node can't run from, or a
-// config.json up refuses, is an error. Crash tracing (knownDevice) follows
+// config.json up refuses, or one of a server isolated by a container,
+// which no host's service manager runs it in, is an error. Crash tracing (knownDevice) follows
 // the same rule.
 func TestServiceModeIsTheNodesMode(t *testing.T) {
 	s := newTestSpace(t)
@@ -47,7 +48,7 @@ func TestServiceModeIsTheNodesMode(t *testing.T) {
 	}
 	const tunnel = `{"mode": "tunnel", "transports": {"udp": {}}}`
 	const network = `{"mode": "network", "transports": {"udp": {}}}`
-	const server = `{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`
+	const server = `{"mode": "server", "server": {"isolation": "supervisor", "relay": {}}, "transports": {"udp": {}}}`
 	removed := func(dir string, k NodeKeys) string {
 		writeFile(t, filepath.Join(dir, MapFileName), s.buildWithout(t, 1, k), 0o644)
 		return dir
@@ -84,6 +85,7 @@ func TestServiceModeIsTheNodesMode(t *testing.T) {
 	var cerr *ConfigError
 	for name, tc := range map[string]struct{ dir, want string }{
 		"a config.json up refuses": {withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel"}`), `key "transports": no transport listed`},
+		"a container's server":     {withConfig(s.stateDir(t, s.a, 1), `{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`), `set "server": {"isolation": "supervisor"}`},
 		"a bad transport option":   {withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel", "transports": {"udp": {"options": {"mtu": 1}}}}`), `transports.udp.options.mtu`},
 	} {
 		if _, _, err := ServiceMode(tc.dir); !errors.As(err, &cerr) || !strings.Contains(err.Error(), tc.want) {
