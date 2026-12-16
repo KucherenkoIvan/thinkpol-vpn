@@ -64,3 +64,4 @@ Seen on master in the lab's `TestLinksUnderTraffic/reality` (lab/liveness_test.g
 - 2026-12-17 at ae6a5cae: go test ./... on a Mac, make test on Linux, make lint, go vet for linux and windows: all exit 0
 - 2026-12-17 found, out of scope: TestARefusedUnsentBoundIsCountedOnceAndLogged is flaky on master too (4 of 60 000 runs there, 12 of 60 000 here): its two nodes log to one bytes.Buffer without a lock, and a "link up" line can overwrite the refusal's. For TP-307
 - 2026-12-17 in-progress → review
+- 2026-12-17 review → in-progress — review round 1 (J1 to J6): the begin and end of a write split from stamping, the held deadline derived, tests of a writer freed in time, the size of the change said
