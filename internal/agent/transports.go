@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -27,6 +29,10 @@ type TransportOptions struct {
 	// node's redial_loss_threshold, LossRedial.Threshold); zero is the
 	// default.
 	LossThreshold float64
+	// Options are the transports' own options objects by transport name
+	// (Config.TransportOptions), over the fields above: reality's go to
+	// its Configure.
+	Options map[string]json.RawMessage
 	// Log gets what the transports report on their own
 	// (reality.Options.Log).
 	Log *slog.Logger
@@ -49,5 +55,9 @@ func Transports(o TransportOptions) (*transport.Registry, error) {
 		uo.Control = routetable.SocketControl()
 		ro.Control = uo.Control
 	}
-	return transport.NewRegistry(udp.New(uo), reality.New(ro))
+	r := reality.New(ro)
+	if err := r.Configure(o.Options[reality.Name]); err != nil {
+		return nil, fmt.Errorf("agent: transport %s: %w", reality.Name, err)
+	}
+	return transport.NewRegistry(udp.New(uo), r)
 }

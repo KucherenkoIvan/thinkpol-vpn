@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-320]
 refs: [PRD#non-functional-requirements, docs/design/transports.md#transports, docs/design/transports.md#writing-what-is-already-queued, docs/design/overlay.md#data-plane-every-node-one-binary]
-owner: "agent-tp304"
-branch: "tp-304-coalesce"
+owner: "agent-tp304b"
+branch: "tp-304-build"
 ---
 
 ## Goal
@@ -246,3 +246,4 @@ The rule is in docs/design/transports.md, "Writing what is already queued". The 
 - 2026-12-13 design r5, approved by the owner: no core-wide switch; batching only to a transport that implements `BatchWriter` and turns it on in its own options (`transports.reality.options.coalesce`, false until gate 2); core's rules count the transport's unit on the wire; Q1–Q8 decided as recommended, Q6 (a)
 - 2026-12-13 design approved 2026-12-13; build waits on TP-320
 - 2026-12-13 gate tickets filed: TP-337 (gate 1), TP-338 (gate 2, flips the default); question 7 as RR93 and TP-339
+- 2026-12-17 backlog → in-progress — owner: agent-tp304b, branch: tp-304-build; phase 2, the build

@@ -3,10 +3,12 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -122,11 +124,12 @@ func (a *markAsks) got() []TransportOptions {
 // A device's sockets and the supervisor's (the root namespace's) are
 // marked past the route table; a worker's, in its namespace, are not,
 // nor a device's that routes the overlay alone (the OS routes its links).
-// Each gets the node's connect timeout, unsent bound and loss threshold,
-// a worker through its config.
+// Each gets the node's connect timeout, unsent bound, loss threshold and
+// transport options, a worker through its config.
 func TestTransportsMarkSocketsPerMode(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
+	options := map[string]json.RawMessage{reality.Name: json.RawMessage(`{"coalesce":true}`)}
 	for _, tc := range []struct {
 		name  string
 		keys  NodeKeys
@@ -146,7 +149,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.stateDir(t, tc.keys, 1))
 			cfg.Mode, cfg.RouteScope, cfg.ConnectTimeout, cfg.NotSentLowat = tc.mode, tc.scope, 3*time.Second, tc.lowat
-			cfg.RedialLossThreshold = 2.5
+			cfg.RedialLossThreshold, cfg.TransportOptions = 2.5, options
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {
 				t.Fatal(err)
@@ -160,11 +163,11 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := tc.want
-			want.MarkSockets, want.ConnectTimeout, want.LossThreshold = tc.mark, 3*time.Second, 0.025
+			want.MarkSockets, want.ConnectTimeout, want.LossThreshold, want.Options = tc.mark, 3*time.Second, 0.025, options
 			if asks.unloggedCalls() != 0 {
 				t.Error("transports asked for without the node's logger")
 			}
-			if got := asks.got(); !slices.Equal(got, []TransportOptions{want}) {
+			if got := asks.got(); !reflect.DeepEqual(got, []TransportOptions{want}) {
 				t.Errorf("transports asked %+v", got)
 			}
 		})
@@ -177,7 +180,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		base.Namespace.Transports = asks.transports(reg)
 		sess := newFakeSession(s.id)
 		wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1), ConnectTimeout: 3 * time.Second, NotSentAuto: true,
-			LossRedial: path.LossRedial{Threshold: 0.025}}.Encode()
+			LossRedial: path.LossRedial{Threshold: 0.025}, TransportOptions: options}.Encode()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +195,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		if asks.unloggedCalls() != 0 {
 			t.Error("a worker's transports asked for without its logger")
 		}
-		if got := asks.got(); !slices.Equal(got, []TransportOptions{{ConnectTimeout: 3 * time.Second, NotSentAuto: true, LossThreshold: 0.025}}) {
+		if got := asks.got(); !reflect.DeepEqual(got, []TransportOptions{{ConnectTimeout: 3 * time.Second, NotSentAuto: true, LossThreshold: 0.025, Options: options}}) {
 			t.Errorf("transports asked %+v", got)
 		}
 	})
@@ -326,6 +329,17 @@ func TestTransportsTakeTheConnectTimeout(t *testing.T) {
 		}
 		if got := tr.(*reality.Transport).ConnectTimeout(); got != want {
 			t.Errorf("connect timeout %v set: %v, want %v", set, got, want)
+		}
+	}
+}
+
+// Transports hands reality its own options object: one reality refuses
+// is an error, not a node running without it.
+func TestTransportsConfiguresReality(t *testing.T) {
+	for raw, ok := range map[string]bool{"": true, `{"coalesce":true}`: true, `{"coalesce":1}`: false, `{"coalesced":true}`: false} {
+		_, err := Transports(TransportOptions{Options: map[string]json.RawMessage{reality.Name: json.RawMessage(raw)}})
+		if (err == nil) != ok {
+			t.Errorf("reality's options %q: %v", raw, err)
 		}
 	}
 }

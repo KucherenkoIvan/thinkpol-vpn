@@ -824,10 +824,14 @@ type LinkStatus struct {
 	// -1 for a link the neighbor dialed.
 	Endpoint int
 	// Active: the link the neighbor's traffic goes out on.
-	Active     bool
-	Up         bool
-	UpFor      time.Duration
-	RTT        time.Duration
+	Active bool
+	Up     bool
+	UpFor  time.Duration
+	RTT    time.Duration
+	// MinRTT is the shortest round trip measured in the last few seconds
+	// (transport.PathView.MinRTT), 0 before one: RTT is the probes'
+	// smoothed one, which a busy link doesn't send.
+	MinRTT     time.Duration
 	PacketsIn  uint64
 	PacketsOut uint64
 	BytesIn    uint64

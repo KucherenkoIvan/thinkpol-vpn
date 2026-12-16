@@ -135,7 +135,7 @@ func (p *pace) bound(unsent int) {
 
 // view is the link's view for its transport.
 func (p *pace) view(minRTT int64) transport.PathView {
-	return transport.PathView{SendRate: uint64(max(p.rate.value(), 0)), MinRTT: time.Duration(minRTT)}
+	return transport.PathView{SendRate: uint64(max(p.rate.value(), 0)), CurrentRate: uint64(max(p.rate.cur, 0)), MinRTT: time.Duration(minRTT)}
 }
 
 // observe samples the link's rate and hands its transport the view, if

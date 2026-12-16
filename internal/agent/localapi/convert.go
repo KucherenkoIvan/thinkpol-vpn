@@ -99,7 +99,7 @@ func dataPlaneProto(dp *dataplane.Status, listeners int, iface string) *localapi
 		for _, l := range n.Links {
 			lp := &localapiv1.Link{
 				Transport: agent.Sanitize(l.Transport), Dialed: l.Dialed, Endpoint: int32(l.Endpoint), Active: l.Active, Up: l.Up,
-				UpFor: duration(l.UpFor), Rtt: duration(l.RTT), PacketsIn: l.PacketsIn, PacketsOut: l.PacketsOut,
+				UpFor: duration(l.UpFor), Rtt: duration(l.RTT), MinRtt: duration(l.MinRTT), PacketsIn: l.PacketsIn, PacketsOut: l.PacketsOut,
 				BytesIn: l.BytesIn, BytesOut: l.BytesOut, QueueFull: l.QueueFull,
 				WgControlQueueFull: l.WGControlQueueFull, QueueExpired: l.QueueExpired, Diag: diag(l.Diag),
 			}

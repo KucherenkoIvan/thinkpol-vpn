@@ -63,6 +63,11 @@ func runUp(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if set, err := labRealityCoalesce(os.Getenv, &cfg); err != nil {
+		return err
+	} else if set != "" {
+		logs.Warn("THINKPOL_LAB_REALITY_COALESCE sets reality's coalesce: a lab node only", "coalesce", set)
+	}
 	node, err := agent.Prepare(cfg, logs, plat)
 	if err != nil {
 		// Prepare reads the state directory and the map first: up's

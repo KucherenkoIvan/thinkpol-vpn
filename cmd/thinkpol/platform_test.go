@@ -1,8 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
 // TestLabKillSwitchReapply: the kill switch's timing changes only in a lab
@@ -87,6 +91,39 @@ func TestLabPathLegacyQueue(t *testing.T) {
 		got, err := labPathLegacyQueue(func(k string) string { return env[k] })
 		if got != c.want || (err != nil) != c.err {
 			t.Errorf("THINKPOL_LAB=%q THINKPOL_LAB_PATH_LEGACY_QUEUE=%q: %d, %v; want %d, error %t", c.lab, c.queue, got, err, c.want, c.err)
+		}
+	}
+}
+
+// TestLabRealityCoalesce: the variable turns reality's coalesce on or off
+// only in a lab node, beside the options already there; a value that is
+// neither is refused in one, and outside the lab nothing is read.
+func TestLabRealityCoalesce(t *testing.T) {
+	for _, c := range []struct {
+		lab, value, options string
+		want                string // reality's options after
+		set                 string
+		err                 bool
+	}{
+		{"1", "on", "", `{"coalesce":true}`, "on", false},
+		{"1", "off", "", `{"coalesce":false}`, "off", false},
+		{"1", "off", `{"coalesce":true}`, `{"coalesce":false}`, "off", false},
+		{"1", "on", `{"other":1}`, `{"coalesce":true,"other":1}`, "on", false},
+		{"1", "", "", "", "", false},
+		{"", "on", "", "", "", false},
+		{"0", "on", "", "", "", false},
+		{"", "yes", "", "", "", false},
+		{"1", "true", "", "", "", true},
+		{"1", "ON", "", "", "", true},
+	} {
+		env := map[string]string{"THINKPOL_LAB": c.lab, "THINKPOL_LAB_REALITY_COALESCE": c.value}
+		var cfg agent.Config
+		if c.options != "" {
+			cfg.TransportOptions = map[string]json.RawMessage{reality.Name: json.RawMessage(c.options)}
+		}
+		set, err := labRealityCoalesce(func(k string) string { return env[k] }, &cfg)
+		if got := string(cfg.TransportOptions[reality.Name]); got != c.want || set != c.set || (err != nil) != c.err {
+			t.Errorf("%+v: options %q, set %q, %v", c, got, set, err)
 		}
 	}
 }

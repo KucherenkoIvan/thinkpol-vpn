@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -125,6 +126,11 @@ type Config struct {
 	// NotSentLowat bounds what a reality link's TCP connection holds not
 	// yet sent (reality.Options.NotSentLowat).
 	NotSentLowat NotSentLowat `env:"THINKPOL_NOTSENT_LOWAT" default:"auto" flag:"notsent-lowat" help:"the most bytes a reality link's TCP connection holds not yet sent (TCP_NOTSENT_LOWAT), so packets queued behind a burst wait in the link's queue rather than the kernel's: auto (a quarter of each link's measured bandwidth-delay product, 16 KiB to 4 MiB), 4096 to 4194304 bytes, or 0 for the kernel's default"`
+	// TransportOptions are the transports' own options objects by
+	// transport name (TransportOptions.Options). No operator setting
+	// fills it yet (TP-310's config.json will): only the lab does
+	// (cmd/thinkpol's labRealityCoalesce).
+	TransportOptions map[string]json.RawMessage
 }
 
 // LossRedial is the configuration's loss rule for the path layer.

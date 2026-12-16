@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"strconv"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/tun"
 )
 
@@ -122,4 +125,40 @@ func labPathLegacyQueue(getenv func(string) string) (int, error) {
 		return 0, fmt.Errorf("THINKPOL_LAB_PATH_LEGACY_QUEUE=%q: want a number of packets from 1 to 65536", v)
 	}
 	return n, nil
+}
+
+// labRealityCoalesce sets reality's option coalesce in cfg, and returns
+// what it set, on a lab node (THINKPOL_LAB=1) whose
+// THINKPOL_LAB_REALITY_COALESCE is "on" or "off"; a server's workers get
+// it with the rest of cfg's transport options. Anywhere else, or unset, it
+// changes nothing; in a lab node any other value is refused, so an arm
+// never silently runs the other's writer. up warns when it is set, and a
+// coalescing link's diag shows records_at_cap: a node outside the lab
+// can't run with it unnoticed.
+func labRealityCoalesce(getenv func(string) string, cfg *agent.Config) (string, error) {
+	v := getenv("THINKPOL_LAB_REALITY_COALESCE")
+	if getenv("THINKPOL_LAB") != "1" || v == "" {
+		return "", nil
+	}
+	if v != "on" && v != "off" {
+		return "", fmt.Errorf("THINKPOL_LAB_REALITY_COALESCE=%q: want on or off", v)
+	}
+	options := map[string]json.RawMessage{}
+	if raw := cfg.TransportOptions[reality.Name]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &options); err != nil {
+			return "", fmt.Errorf("reality's options: %w", err)
+		}
+	}
+	options["coalesce"] = json.RawMessage(strconv.FormatBool(v == "on"))
+	raw, err := json.Marshal(options)
+	if err != nil {
+		return "", err
+	}
+	all := maps.Clone(cfg.TransportOptions)
+	if all == nil {
+		all = map[string]json.RawMessage{}
+	}
+	all[reality.Name] = raw
+	cfg.TransportOptions = all
+	return v, nil
 }

@@ -78,11 +78,13 @@ func (t *Transport) boundUnsent(tcp net.Conn) (unsentBound, error) {
 	}
 }
 
-// ObservePath re-sets an auto-bounded link's unsent bound from v
+// ObservePath sets the record cap of v's current rate (recordCap), and
+// re-sets an auto-bounded link's unsent bound from v
 // (NotSentFor) once it moved by a step, and returns the bound in force. A
 // bound the socket refuses ends the link's auto: it keeps the bound it
 // has, and the refusal is returned once.
 func (l *link) ObservePath(v transport.PathView) (int, error) {
+	l.co.cap.Store(int64(recordCap(v.CurrentRate)))
 	b := &l.bound
 	if err := b.refused; err != nil {
 		b.refused = nil

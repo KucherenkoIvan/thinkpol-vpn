@@ -3,10 +3,12 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -213,15 +215,17 @@ func TestTheWorkerConfigCarriesTheUpstreamsTheEgressDidNotRefuse(t *testing.T) {
 	}
 }
 
-// The worker's config carries the node's loss rule, connect timeout and
-// unsent bound, and the worker's data plane and engine take the loss rule
+// The worker's config carries the node's loss rule, connect timeout, unsent
+// bound and transport options, and the worker's data plane and engine take the loss rule
 // from it.
 func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	s := newTestSpace(t)
 	sup := &fakeSupervisor{}
 	redial := path.LossRedial{Off: true, Threshold: 0.025, MinWait: 5 * time.Minute, MaxPerHour: 2}
+	options := map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":true}`)}
 	runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
 		ss.lossRedial, ss.connectTimeout, ss.notSentLowat = redial, 3*time.Second, NotSentLowatAuto
+		ss.transportOptions = options
 	})
 	eventually(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
 	sp, _, _ := sup.last()
@@ -231,6 +235,9 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	}
 	if c.LossRedial != redial || c.ConnectTimeout != 3*time.Second || c.NotSentLowat != 0 || !c.NotSentAuto {
 		t.Fatalf("the worker config's loss rule %+v, connect timeout %v, unsent bound %d, auto %v", c.LossRedial, c.ConnectTimeout, c.NotSentLowat, c.NotSentAuto)
+	}
+	if !reflect.DeepEqual(c.TransportOptions, options) {
+		t.Fatalf("the worker config's transport options %s", c.TransportOptions)
 	}
 	dp := workerDataPlane(DataPlane{}, c, slog.New(slog.DiscardHandler), worker.NewSeeds())
 	if dp.LossRedial != redial {

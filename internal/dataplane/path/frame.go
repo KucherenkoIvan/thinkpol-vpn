@@ -212,6 +212,13 @@ func wgControlFrame(f []byte) bool {
 	return false
 }
 
+// handshakeFrame reports whether f is a packet frame carrying a WireGuard
+// handshake message: wgControlFrame's, but for keepalives.
+func handshakeFrame(f []byte) bool {
+	_, off, _ := parsePacket(f)
+	return wgControlFrame(f) && !keepalive(f[off:])
+}
+
 // MessageBudget is the largest WireGuard message a link of t with shaping
 // s carries in units of at most maxUnit bytes (for a datagram transport,
 // the path MTU less the IP and UDP headers): transport.MaxPacket less

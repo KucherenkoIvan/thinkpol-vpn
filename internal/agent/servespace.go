@@ -35,7 +35,7 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 			return err
 		}
 		reg, err := base.Namespace.Transports(TransportOptions{ConnectTimeout: first.ConnectTimeout, NotSentLowat: first.NotSentLowat, NotSentAuto: first.NotSentAuto,
-			LossThreshold: first.LossRedial.Threshold, Log: log})
+			LossThreshold: first.LossRedial.Threshold, Options: first.TransportOptions, Log: log})
 		if err != nil {
 			return err
 		}

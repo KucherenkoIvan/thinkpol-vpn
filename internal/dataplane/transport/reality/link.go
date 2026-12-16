@@ -45,6 +45,13 @@ type link struct {
 	wmu  sync.Mutex
 	wbuf []byte
 
+	// coalesce: frames are written through co (coalesce.go).
+	coalesce bool
+	co       coalescer
+	// records counts the records written, for Diag, and atCap those of
+	// the cap.
+	records, atCap atomic.Uint64
+
 	once    sync.Once
 	done    chan struct{}
 	cause   error // set before done closes
@@ -55,6 +62,7 @@ var (
 	_ transport.Link         = (*link)(nil)
 	_ transport.ResendReader = (*link)(nil)
 	_ transport.PathObserver = (*link)(nil)
+	_ transport.BatchWriter  = (*link)(nil)
 )
 
 // newLink makes a link of an established connection whose socket is
@@ -71,7 +79,9 @@ func (t *Transport) newLink(tlsConn, tcp net.Conn, s transport.Shaping, bound un
 		r:           bufio.NewReaderSize(tlsConn, maxPlaintext),
 		done:        make(chan struct{}),
 		onClose:     onClose,
+		coalesce:    t.coalesce,
 	}
+	l.co.cap.Store(1)
 	l.unsent.Store(int64(bound.n))
 	l.setShaping(s)
 	return l
@@ -132,16 +142,26 @@ func (l *link) WritePacket(p []byte) error {
 	if l.isClosed() {
 		return l.closedErr()
 	}
+	if err := l.flushLocked(); err != nil {
+		return err
+	}
 	l.wbuf = appendUnit(l.wbuf[:0], p, l.shaping.Load().Padding)
-	if _, err := l.tls.Write(l.wbuf); err != nil {
+	return l.writeRecordLocked(l.wbuf, 1, len(p))
+}
+
+// writeRecordLocked writes plaintext as one record: packets frames end in
+// it, and bytes of it are theirs, the rest headers and padding.
+func (l *link) writeRecordLocked(plaintext []byte, packets, bytes int) error {
+	if _, err := l.tls.Write(plaintext); err != nil {
 		if !l.isClosed() {
 			l.close(err)
 		}
 		return l.closedErr()
 	}
+	l.records.Add(1)
 	if l.meter != nil {
-		pad := len(l.wbuf) - frameHeader - len(p)
-		l.meter.Sent(1, len(p), pad, len(l.wbuf)+recordOverhead)
+		pad := len(plaintext) - packets*frameHeader - bytes
+		l.meter.Sent(packets, bytes, pad, len(plaintext)+recordOverhead)
 	}
 	return nil
 }
@@ -165,10 +185,18 @@ func (l *link) Resends() (transport.Resends, bool) {
 func (l *link) Health() transport.Report { return l.loss.Report() }
 
 // Diag implements transport.Link: `resent_share`, the latest judged
-// window's, once there is one, and `unsent_bound`, the bound in force
-// (0: the kernel's own).
+// window's, once there is one, `unsent_bound`, the bound in force
+// (0: the kernel's own), `records_out`, the records written, and, only
+// with coalescing on, `records_at_cap`, those of them that reached the
+// record cap.
 func (l *link) Diag() map[string]string {
-	d := map[string]string{"unsent_bound": strconv.FormatInt(l.unsent.Load(), 10)}
+	d := map[string]string{
+		"unsent_bound": strconv.FormatInt(l.unsent.Load(), 10),
+		"records_out":  strconv.FormatUint(l.records.Load(), 10),
+	}
+	if l.coalesce {
+		d["records_at_cap"] = strconv.FormatUint(l.atCap.Load(), 10)
+	}
 	if share, ok := l.loss.Share(); ok {
 		d["resent_share"] = FormatShare(share)
 	}
