@@ -389,6 +389,8 @@ func (l *link) closed() bool {
 func (l *link) close(why string, err error) {
 	l.closeOnce.Do(func() {
 		close(l.done)
+		// Read before the transport closes, which ends a blocked write.
+		rules := l.livenessAttrs(l.node.now())
 		l.lmu.Lock()
 		if l.timer != nil {
 			l.timer.Stop()
@@ -399,6 +401,7 @@ func (l *link) close(why string, err error) {
 		defer l.node.linksChanged()
 		now := l.node.now()
 		attrs := append([]any{"reason", why}, l.logAttrs(now)...)
+		attrs = append(attrs, rules...)
 		if err != nil {
 			attrs = append(attrs, "err", redact(err))
 		}
@@ -685,14 +688,17 @@ func (l *link) writeLoop() {
 	}
 }
 
-// stampLocked gives f, a frame with seq and ack, the next seq and the
-// latest ack at off, and returns the seq. Only the writer stamps.
-func (l *link) stampLocked(f []byte, off int) uint32 {
+// stampLocked gives f, a frame with seq and ack whose write begins now,
+// the next seq and the latest ack at off, and returns the seq and now.
+// Only the writer stamps.
+func (l *link) stampLocked(f []byte, off int) (seq uint32, w int64) {
 	lv := &l.lv
+	w = l.node.now()
+	lv.writing = w
 	lv.latest++
 	binary.BigEndian.PutUint32(f[off:], lv.latest)
 	binary.BigEndian.PutUint32(f[off+4:], lv.recv)
-	return lv.latest
+	return lv.latest, w
 }
 
 // written settles a stamped frame the transport took (err nil) or refused:
@@ -701,6 +707,7 @@ func (l *link) stampLocked(f []byte, off int) uint32 {
 func (l *link) written(seq uint32, w int64, expects bool, err error) {
 	l.lmu.Lock()
 	defer l.lmu.Unlock()
+	l.lv.writing = 0
 	if err != nil {
 		if l.lv.latest == seq {
 			l.lv.latest--
@@ -725,9 +732,8 @@ func (l *link) writeControl(f []byte, closing bool) ([]byte, error) {
 		// measured with them are upper bounds.
 		return f, transport.WriteControl(l.tl, f)
 	}
-	seq := l.stampLocked(f, probeSizeV1)
+	seq, w := l.stampLocked(f, probeSizeV1)
 	l.lmu.Unlock()
-	w := l.node.now()
 	err := transport.WriteControl(l.tl, f)
 	l.written(seq, w, f[0] == kindProbe && !closing, err)
 	return f, err
@@ -754,9 +760,8 @@ func (l *link) writePacket(f []byte) ([]byte, error) {
 		}
 		f = fromV1(f)
 	}
-	seq := l.stampLocked(f, headerSizeV1)
+	seq, w := l.stampLocked(f, headerSizeV1)
 	l.lmu.Unlock()
-	w := l.node.now()
 	err := l.tl.WritePacket(f)
 	if upgraded && errors.Is(err, transport.ErrPacketTooLong) {
 		l.written(seq, w, false, err)

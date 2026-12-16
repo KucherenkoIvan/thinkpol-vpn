@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: []
 refs: [docs/design/path-liveness.md#busy-links]
-owner: ""
-branch: ""
+owner: "agent-tp-341"
+branch: "tp-341-late-close"
 ---
 
 ## Goal
@@ -40,3 +40,4 @@ Seen on master in the lab's `TestLinksUnderTraffic/reality` (lab/liveness_test.g
 
 ## Log
 - 2026-12-17 created in backlog (seen in the full labs of TP-315 and TP-320, and on master alone)
+- 2026-12-17 backlog → in-progress — owner: agent-tp-341, branch: tp-341-late-close

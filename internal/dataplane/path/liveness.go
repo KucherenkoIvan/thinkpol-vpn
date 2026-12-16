@@ -53,8 +53,13 @@ type liveness struct {
 	suspectAt int64 // the earliest standing deadline for an answer
 	idleAt    int64 // the latest answer plus I
 
-	probing    bool // suspect: probed, waiting up to T
-	siblings   bool // the second probe goes to the siblings too
+	// writing is when the write in progress began (0: none), of a frame
+	// with seq and ack.
+	writing int64
+
+	probing    bool  // suspect: probed, waiting up to T
+	probingAt  int64 // since when, for the log
+	siblings   bool  // the second probe goes to the siblings too
 	secondSent bool
 	secondAt   int64
 	deadAt     int64
@@ -218,7 +223,7 @@ func (lv *liveness) due(t int64) {
 func (l *link) suspectLocked(now int64, siblings bool) {
 	t := l.holdLocked()
 	lv := &l.lv
-	lv.probing, lv.siblings, lv.secondSent = true, siblings, false
+	lv.probing, lv.probingAt, lv.siblings, lv.secondSent = true, now, siblings, false
 	lv.secondAt, lv.deadAt = now+t/2, now+t
 }
 
@@ -437,6 +442,27 @@ func (l *link) retire(why string) {
 	l.armLocked(now)
 	l.lmu.Unlock()
 	l.sendNotice()
+}
+
+// livenessAttrs describe in the log what the rules saw of a link that
+// closes at now: the S in force and, if any, how long it has been suspect
+// and how long its writer has been held in one write.
+func (l *link) livenessAttrs(now int64) []any {
+	l.lmu.Lock()
+	defer l.lmu.Unlock()
+	lv := &l.lv
+	if !lv.acks {
+		return nil
+	}
+	ms := func(d int64) time.Duration { return time.Duration(d).Round(time.Millisecond) }
+	attrs := []any{"burst_spacing", ms(lv.spacing)}
+	if lv.probing {
+		attrs = append(attrs, "suspect_for", ms(now-lv.probingAt))
+	}
+	if lv.writing != 0 {
+		attrs = append(attrs, "write_blocked", ms(now-lv.writing))
+	}
+	return attrs
 }
 
 // closeReason is why a dead link closes.
