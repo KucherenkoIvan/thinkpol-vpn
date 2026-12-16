@@ -360,9 +360,6 @@ func readKeyFile(path string, private bool, layout keyfile.File) (keyFields, err
 		if slices.ContainsFunc(want, func(w keyfile.Field) bool { return w.Name == name }) {
 			continue
 		}
-		if err := layout.OldName(name); err != nil {
-			return nil, &Error{File: path, Pos: at[name], Msg: err.Error(), Err: err}
-		}
 		return nil, &Error{File: path, Pos: at[name], Msg: fmt.Sprintf("unknown field %q", name)}
 	}
 	for _, w := range want {
@@ -610,8 +607,7 @@ func LoadKeys(dir string, s *Spec) (Keys, error) {
 type Names map[netmap.NodeID]string
 
 // ReadNames reads the ids in every <name>.pub in dir. Files that aren't
-// node public files are skipped, but one from before typed values is
-// refused: its node would go unnamed with no word why.
+// node public files are skipped.
 func ReadNames(dir string) (Names, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.pub"))
 	if err != nil {
@@ -623,11 +619,7 @@ func ReadNames(dir string) (Names, error) {
 		if CheckName(name) != nil {
 			continue
 		}
-		pub, err := ReadNodePublic(p)
-		switch {
-		case errors.Is(err, keyfile.ErrOldName):
-			return nil, err
-		case err == nil:
+		if pub, err := ReadNodePublic(p); err == nil {
 			names[pub.ID] = name
 		}
 	}

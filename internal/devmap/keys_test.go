@@ -3,7 +3,6 @@ package devmap
 import (
 	"bytes"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -260,7 +259,7 @@ func TestKeyFileErrorsNameTheirLocation(t *testing.T) {
 		pub                 bool
 	}{
 		{"a.key", id + sk("00") + wg, "a.key:2:18: map-private-key: node private key must be 32 hex bytes", false},
-		{"b.key", id + sk(key) + wg + "extra: 1\n", `b.key:4:1: unknown field "extra"`, false},
+		{"b.key", id + sk(key) + wg + "extra: " + key + "\n", `b.key:4:1: unknown field "extra"`, false},
 		{"c.key", id + sk(key), "c.key: wireguard-private-key is missing", false},
 		{"d.key", `node-id: "tpnid:0000000000000000"` + "\n" + sk(key) + wg, "d.key:1:10: node-id is zero", false},
 		{"e.pub", id + "map-public-key: tpmappk:" + strings.Repeat("00", 32) + "\nwireguard-public-key: tpwgpk:" + key + "\n", "e.pub:2:17: map-public-key: node public key", true}, // low-order
@@ -275,6 +274,8 @@ func TestKeyFileErrorsNameTheirLocation(t *testing.T) {
 		}
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v\nwant %q", tt.file, err, tt.want)
+		} else if strings.Contains(err.Error(), key) {
+			t.Errorf("%s: the error quotes a value: %v", tt.file, err)
 		}
 	}
 
@@ -299,13 +300,13 @@ func TestKeyFileErrorsNameTheirLocation(t *testing.T) {
 	}
 	// A field without a value is in file order too, at its key.
 	for range 20 {
-		_, err := ReadNodeKey(write("j.key", "zeta: 1\nwireguard-key:\n"+id+sk(key)+wg))
+		_, err := ReadNodeKey(write("j.key", "zeta: 1\nextra:\n"+id+sk(key)+wg))
 		if err == nil || !strings.Contains(err.Error(), `j.key:1:1: unknown field "zeta"`) {
 			t.Fatalf("a null field before the first wrong one: %v", err)
 		}
-		_, err = ReadNodeKey(write("k.key", id+"map-key:\nzeta: 1\n"+sk(key)+wg))
-		if err == nil || !strings.Contains(err.Error(), "k.key:2:1: map-key is the old name of map-private-key") {
-			t.Fatalf("a null old field: %v", err)
+		_, err = ReadNodeKey(write("k.key", id+"extra:\nzeta: 1\n"+sk(key)+wg))
+		if err == nil || !strings.Contains(err.Error(), `k.key:2:1: unknown field "extra"`) {
+			t.Fatalf("a null unknown field: %v", err)
 		}
 	}
 }
@@ -375,7 +376,7 @@ func TestKeyFilesRefuseAValueOfAnotherKind(t *testing.T) {
 	for prefix, v := range values {
 		kinds = append(kinds, kind{prefix, v})
 	}
-	kinds = append(kinds, kind{"", values[keyfile.SigningPrivateKey().Prefix]}) // bare hex, as before typed values
+	kinds = append(kinds, kind{"", values[keyfile.SigningPrivateKey().Prefix]}) // untyped
 	for _, c := range cases {
 		good := string(readFile(t, filepath.Join(dir, c.file)))
 		for _, f := range c.layout.Fields() {
@@ -405,43 +406,6 @@ func TestKeyFilesRefuseAValueOfAnotherKind(t *testing.T) {
 		}
 		if err := c.read(filepath.Join(dir, c.file)); err != nil {
 			t.Fatalf("%s as written: %v", c.file, err)
-		}
-	}
-}
-
-// A key file as keygen wrote it before typed values, old names and bare
-// hex, is refused naming its old field and the new one.
-func TestKeyFilesRefuseTheOldFormat(t *testing.T) {
-	dir, cases := generatedKeyFiles(t)
-	for _, c := range cases {
-		old := string(readFile(t, filepath.Join(dir, c.file)))
-		var renamed []keyfile.Field
-		for _, f := range c.layout.Fields() {
-			name := f.Name
-			if f.Was != "" {
-				name = f.Was
-				renamed = append(renamed, f)
-			}
-			old = strings.Replace(old, f.Name+`: "`+f.Prefix, name+`: "`, 1)
-		}
-		if len(renamed) == 0 {
-			t.Fatalf("%s has no renamed field", c.file)
-		}
-		path := filepath.Join(t.TempDir(), c.file)
-		if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		// The first renamed field in the file is the one reported.
-		err := c.read(path)
-		if err == nil || !errors.Is(err, keyfile.ErrOldName) || !strings.Contains(err.Error(), renamed[0].Was+" is the old name of "+renamed[0].Name) {
-			t.Errorf("%s: %v", c.file, err)
-		}
-		// inspect names nodes from the .pub files: an old one is refused
-		// there too, not skipped unnamed.
-		if c.layout.Name == keyfile.NodePublic().Name {
-			if _, err := ReadNames(filepath.Dir(path)); !errors.Is(err, keyfile.ErrOldName) {
-				t.Errorf("ReadNames over an old %s: %v", c.file, err)
-			}
 		}
 	}
 }

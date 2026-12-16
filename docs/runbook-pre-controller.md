@@ -75,8 +75,6 @@ line is refused, never used. `node.key` holds `node-id: "tpnid:…"`,
 `space.pub` holds `space-id: "tpsid:…"`, `signing-public-key:
 "tpsignpk:…"` and `recovery-public-key: "tprecpk:…"`. Every file's fields
 are in [the configuration revision's table](design/config-revision.md#the-space-directory-nodekey-spacepub-mapbin).
-Files from before typed values (`map-key`, `wireguard-key`, `signing-key`,
-`recovery-key`, bare hex) are not read: see "Key files from before typed values".
 
 The server agent is `thinkpol up`, run as root on the VPS. It serves the
 space whenever it runs; its log goes to stderr and an in-memory ring
@@ -339,9 +337,8 @@ in a container is updated by replacing its image instead (TP-297).
    shows `mode_mismatch`, and `service install` warns that the map makes
    it a server while node.json sets no mode.
 
-   Updating from a binary from before TP-315: rewrite the node's key
-   files now, between this step and the next, as "Key files from before
-   typed values" below says.
+   A binary from before TP-315 can't be updated this way: see "Moving a
+   space to this release" below.
 2. Update. The installed binary runs the update, by its full path (root's
    `PATH` over ssh on macOS doesn't include `/usr/local/bin`). A binary
    from before TP-298 has no `service update`: run the staged one's,
@@ -384,268 +381,50 @@ keys and map are on disk, and the agent refuses to start twice on one
 host, so a stray manual run changes nothing. On a device the restart's
 stop fails closed like a crash (docs/design/security.md, "Kill switch").
 
-### Key files from before typed values
+### Moving a space to this release
 
-A binary from before TP-315 wrote and read key files with the old field
-names (`map-key`, `wireguard-key`, `signing-key`, `recovery-key`) and bare
-hex; a newer one refuses them, and the older one refuses the new files:
-`up` stops at start, and `service install` refuses before it changes
-anything, naming the first field it can't take. So the files are rewritten
-in place, keys and ids kept, right before the update, and a copy of the old
-files is kept for going back.
+Keys, map and binary change together here: each binary refuses the other's
+files, so `service update` and `-rollback` can't cross this release by
+themselves. Nodes on different sides of it can't link.
 
-On a node, after step 1 (the new binary staged in `$staging`):
+1. On the build machine, with the new binary. In `spec.yaml`, servers that
+   paths go through need `relay: true`.
 
-**a. Copy and rewrite node.key and space.pub.** On a macOS device too:
-`/var/lib` is `/private/var/lib` there.
+   ```sh
+   thinkpol dev keygen space -out keys-new -recovery-out <offline dir>
+   thinkpol dev keygen node -out keys-new <name>...
+   thinkpol dev map build -keys keys-new -out map-new.bin spec.yaml
+   ```
+2. Reach every server by its public address or console, never through the
+   space: a node you can reach only that way needs another way in first. On
+   the device you work from, `thinkpol kill-switch off` and `thinkpol
+   disconnect`; it goes last.
+3. On each node, put the new `thinkpol`, `<name>.key` as `node.key`,
+   `space.pub` and `map-new.bin` as `map.bin` in a directory made with
+   `mktemp -d`, and there, as root (macOS: `launchctl bootout
+   system/org.thinkpol.agent` for the `systemctl` line):
 
-```sh
-ssh root@<node> sh -s <<'EOF'
-set -eu
-cd /var/lib/thinkpol
-sk='
-s/^node-id: "(?!tpnid:)/node-id: "tpnid:/;
-s/^space-id: "(?!tpsid:)/space-id: "tpsid:/;
-s/^(?:map-key|map-private-key): "(?!tpmapsk:)/map-private-key: "tpmapsk:/;
-s/^(?:wireguard-key|wireguard-private-key): "(?!tpwgsk:)/wireguard-private-key: "tpwgsk:/;
-s/^(?:signing-key|signing-private-key): "(?!tpsignsk:)/signing-private-key: "tpsignsk:/;
-s/^(?:recovery-key|recovery-private-key): "(?!tprecsk:)/recovery-private-key: "tprecsk:/;
-'
-pk='
-s/^node-id: "(?!tpnid:)/node-id: "tpnid:/;
-s/^space-id: "(?!tpsid:)/space-id: "tpsid:/;
-s/^(?:map-key|map-public-key): "(?!tpmappk:)/map-public-key: "tpmappk:/;
-s/^(?:wireguard-key|wireguard-public-key): "(?!tpwgpk:)/wireguard-public-key: "tpwgpk:/;
-s/^(?:signing-key|signing-public-key): "(?!tpsignpk:)/signing-public-key: "tpsignpk:/;
-s/^(?:recovery-key|recovery-public-key): "(?!tprecpk:)/recovery-public-key: "tprecpk:/;
-'
-list='
-next unless /\S/ && !/^\s*#/;
-if (/^(node-id|space-id|ipv6-network|(?:map|wireguard|signing|recovery)(?:-private|-public)?-key):(?:\s+"?(tp[a-z]+:))?/) {
-  if (defined $2) { print "$ARGV: $1: $2\n" }
-  elsif ($1 eq "ipv6-network") { print "$ARGV: $1: (not a key, no prefix)\n" }
-  else { print "$ARGV: $1: NOT TYPED\n"; $bad = 1 }
-} else { print "$ARGV: line $.: not a key file field\n"; $bad = 1 }
-close ARGV if eof;
-END { exit 1 if $bad }
-'
-old=/var/lib/thinkpol-old-keys
-mkdir -p -m 700 "$old"
-copied=
-for f in node.key space.pub; do
-  if ! grep -Eq '^[a-z-]+: "?tp[a-z]+:' "$f"; then
-    cp -p "$f" "$old/$f"
-    copied="$copied $f"
-  fi
-done
-sync
-if [ -n "$copied" ]; then echo "copied$copied to $old"; else echo "nothing needed copying: both files hold typed values"; fi
-echo "copies in $old:" $(ls "$old")
-for f in node.key space.pub; do
-  case $f in *.key) e=$sk ;; *) e=$pk ;; esac
-  cp -p "$f" "$f.new"
-  perl -pe "$e" "$f" >"$f.new"
-done
-sync
-for f in node.key space.pub; do
-  [ -s "$f.new" ] || { echo "$f.new is empty: nothing renamed"; exit 1; }
-  mv "$f.new" "$f"
-done
-sync
-perl -ne "$list" node.key space.pub
-EOF
-```
+   ```sh
+   (set -eu; umask 022; s=/var/lib/thinkpol; b=/usr/local/bin/thinkpol
+   test ! -e $s.old; chmod 755 thinkpol; install -d -m 700 $s.new
+   install -m 600 node.key $s.new/; install -m 644 space.pub map.bin $s.new/
+   systemctl stop thinkpol
+   for f in node.json device.json blobs; do test ! -e $s/$f || cp -Rp $s/$f $s.new/; done
+   mv $s $s.old; mv $b $b.old; mv $s.new $s
+   ./thinkpol service install); /usr/local/bin/thinkpol status
+   ```
 
-It copies each file that holds no typed value yet, and only those, into
-`/var/lib/thinkpol-old-keys` (root's only), and says which it copied, or
-that nothing needed copying, and what the directory holds. So running it
-again, or after a run stopped halfway, never copies a rewritten file over
-the old one, and changes nothing already rewritten. Each file is written
-beside, synced, checked not empty and renamed over the old one, never
-left half-written. The last lines list each file's fields with their
-prefixes only, never a value: `node.key: node-id: tpnid:` …
-`space.pub: recovery-public-key: tprecpk:`. A line it couldn't rewrite
-(a value not in double quotes) shows as `NOT TYPED`, by field, and the
-script exits 1: write that line's prefix by hand, after the field's new
-name. The running agent keeps the keys it loaded.
-
-**b. Check the files with the new binary:**
-
-```sh
-ssh root@<node> "$staging/thinkpol" dev map inspect -keys /var/lib/thinkpol -node-key /var/lib/thinkpol/node.key /var/lib/thinkpol/map.bin
-```
-
-It prints `valid map, signed by the space key in …/space.pub`, the
-header, and a `section for …/node.key` block: the map verifies against
-space.pub and node.key opens its section. This reads both files with the
-map builder's reader, not the agent's; the agent reads them with its own
-when it starts in step 2, and an update it refuses puts the older binary
-back. Anything else here: put the copy back (d) and stop.
-
-**c. Update (step 2), then step 3.** Once the node is back and you won't go
-back to the older binary, remove the copy, which holds the node's
-private keys: `ssh root@<node> rm -r /var/lib/thinkpol-old-keys`.
-
-**d. Going back to the older binary,** whenever step 2 doesn't end with
-`update done` or later: the older binary can't read the new files, so
-`service update` can't put it back by itself (exit 69: its `service
-install` refuses the files). Put the copy back first, then the binary:
-
-```sh
-ssh root@<node> sh -s <<'EOF'
-set -eu
-cd /var/lib/thinkpol
-old=/var/lib/thinkpol-old-keys
-for f in node.key space.pub; do
-  if [ -e "$old/$f" ]; then
-    cp -p "$old/$f" "$f.back"
-  else
-    echo "no copy of $f in $old: it held typed values before; left as it is"
-  fi
-done
-sync
-for f in node.key space.pub; do
-  if [ -e "$f.back" ]; then
-    [ -s "$f.back" ] || { echo "$f.back is empty: not renamed"; exit 1; }
-    mv "$f.back" "$f"
-    echo "put back $f"
-  fi
-done
-sync
-EOF
-ssh root@<node> /usr/local/bin/thinkpol version
-```
-
-Each file is copied beside, synced, checked and renamed, as in a; run
-again, it puts the same copy back. If `version` is still the new one,
-`ssh root@<node> /usr/local/bin/thinkpol service update -rollback` puts
-the older one back. If it is the older one, the update had put it back
-already, and its agent runs on the keys it had loaded; with the copy
-back, it starts again too. Keep the copy until the node runs a binary
-that reads typed values.
-
-The machine that builds maps rewrites its `keys/` directory the same way,
-before its next `dev map build` with a newer binary (an older one can't
-build from it afterwards). From the directory that holds `keys/`:
-
-```sh
-sh -s <<'EOF'
-set -eu
-sk='
-s/^node-id: "(?!tpnid:)/node-id: "tpnid:/;
-s/^space-id: "(?!tpsid:)/space-id: "tpsid:/;
-s/^(?:map-key|map-private-key): "(?!tpmapsk:)/map-private-key: "tpmapsk:/;
-s/^(?:wireguard-key|wireguard-private-key): "(?!tpwgsk:)/wireguard-private-key: "tpwgsk:/;
-s/^(?:signing-key|signing-private-key): "(?!tpsignsk:)/signing-private-key: "tpsignsk:/;
-s/^(?:recovery-key|recovery-private-key): "(?!tprecsk:)/recovery-private-key: "tprecsk:/;
-'
-pk='
-s/^node-id: "(?!tpnid:)/node-id: "tpnid:/;
-s/^space-id: "(?!tpsid:)/space-id: "tpsid:/;
-s/^(?:map-key|map-public-key): "(?!tpmappk:)/map-public-key: "tpmappk:/;
-s/^(?:wireguard-key|wireguard-public-key): "(?!tpwgpk:)/wireguard-public-key: "tpwgpk:/;
-s/^(?:signing-key|signing-public-key): "(?!tpsignpk:)/signing-public-key: "tpsignpk:/;
-s/^(?:recovery-key|recovery-public-key): "(?!tprecpk:)/recovery-public-key: "tprecpk:/;
-'
-list='
-next unless /\S/ && !/^\s*#/;
-if (/^(node-id|space-id|ipv6-network|(?:map|wireguard|signing|recovery)(?:-private|-public)?-key):(?:\s+"?(tp[a-z]+:))?/) {
-  if (defined $2) { print "$ARGV: $1: $2\n" }
-  elsif ($1 eq "ipv6-network") { print "$ARGV: $1: (not a key, no prefix)\n" }
-  else { print "$ARGV: $1: NOT TYPED\n"; $bad = 1 }
-} else { print "$ARGV: line $.: not a key file field\n"; $bad = 1 }
-close ARGV if eof;
-END { exit 1 if $bad }
-'
-mkdir -p -m 700 keys-old
-copied=
-for f in keys/*.key keys/*.pub; do
-  if ! grep -Eq '^[a-z-]+: "?tp[a-z]+:' "$f"; then
-    cp -p "$f" keys-old/
-    copied="$copied ${f#keys/}"
-  fi
-done
-sync
-if [ -n "$copied" ]; then echo "copied$copied to $PWD/keys-old"; else echo "nothing needed copying: every file holds typed values"; fi
-echo "copies in $PWD/keys-old:" $(ls keys-old)
-for f in keys/*.key keys/*.pub; do
-  case $f in *.key) e=$sk ;; *) e=$pk ;; esac
-  cp -p "$f" "$f.new"
-  perl -pe "$e" "$f" >"$f.new"
-done
-sync
-for f in keys/*.key keys/*.pub; do
-  [ -s "$f.new" ] || { echo "$f.new is empty: not renamed"; exit 1; }
-  mv "$f.new" "$f"
-done
-sync
-perl -ne "$list" keys/*.key keys/*.pub
-EOF
-```
-
-It copies, per file, as on a node, into `keys-old` beside `keys/` (yours
-only), and lists the fields as on a node, `ipv6-network` without a prefix.
-Check with the newer binary: `thinkpol dev map inspect -keys keys
--node-key keys/<name>.key map.bin` prints the map and `<name>`'s
-section, as above. To go back to an older binary, put the copy back the
-same way, from the same directory:
-
-```sh
-sh -s <<'EOF'
-set -eu
-for c in keys-old/*; do
-  cp -p "$c" "keys/${c#keys-old/}.back"
-done
-sync
-for c in keys-old/*; do
-  f="keys/${c#keys-old/}"
-  [ -s "$f.back" ] || { echo "$f.back is empty: not renamed"; exit 1; }
-  mv "$f.back" "$f"
-  echo "put back $f"
-done
-sync
-EOF
-```
-
-Once no older binary builds maps from `keys/` again, remove the copy,
-which holds the signing seed and every node's private keys: `rm -r
-keys-old`.
-
-`recovery.key`, kept offline, is rewritten where it is kept, from the
-directory that holds it; the first run copies it to `recovery.key.old`
-beside it, and a later run copies nothing once it holds a typed value:
-
-```sh
-sh -s <<'EOF'
-set -eu
-if ! grep -Eq '^[a-z-]+: "?tp[a-z]+:' recovery.key; then
-  cp -p recovery.key recovery.key.old
-  sync
-  echo "copied recovery.key to recovery.key.old"
-else
-  echo "nothing needed copying: recovery.key holds typed values"
-fi
-cp -p recovery.key recovery.key.new
-perl -pe '
-s/^space-id: "(?!tpsid:)/space-id: "tpsid:/;
-s/^(?:recovery-key|recovery-private-key): "(?!tprecsk:)/recovery-private-key: "tprecsk:/;
-' recovery.key >recovery.key.new
-sync
-[ -s recovery.key.new ] || { echo "recovery.key.new is empty: not renamed"; exit 1; }
-mv recovery.key.new recovery.key
-sync
-perl -ne '
-next unless /\S/ && !/^\s*#/;
-if (/^(space-id|recovery-key|recovery-private-key):(?:\s+"?(tp[a-z]+:))?/) {
-  if (defined $2) { print "$ARGV: $1: $2\n" } else { print "$ARGV: $1: NOT TYPED\n"; $bad = 1 }
-} else { print "$ARGV: line $.: not a key file field\n"; $bad = 1 }
-END { exit 1 if $bad }
-' recovery.key
-EOF
-```
-
-Going back: `mv recovery.key.old recovery.key`. Once no older binary
-needs it, `rm recovery.key.old`, a copy of the recovery key.
+   Once the space works, remove both `.old` copies and the staging directory.
+   **Going back:** stop the same way, then `mv /var/lib/thinkpol
+   /var/lib/thinkpol.failed`, `mv /var/lib/thinkpol.old /var/lib/thinkpol`
+   and `/usr/local/bin/thinkpol.old service install`.
+4. A relay in a container: lay out `state/` as root on the host (the three
+   files, modes as above, and `blobs/` if it seeds lists), `docker stop thinkpol-relay`, `docker rename
+   thinkpol-relay thinkpol-relay-old`, then its run line with the new image,
+   `docker create` for `docker run -d` and `-v thinkpol-state-new:…`, `docker
+   cp state/. thinkpol-relay:/var/lib/thinkpol/`, `docker start
+   thinkpol-relay`. Going back: `docker rm -f thinkpol-relay`, rename the old
+   one back, start it.
 
 ## Clocks
 

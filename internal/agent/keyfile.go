@@ -17,18 +17,12 @@ import (
 // nothing else.
 
 // keyFields reads a key file laid out as layout; each of its fields must
-// be there, once, and nothing else may be. Names are checked before
-// values, so an old key file is reported by its renamed fields. The values
-// come back untyped: a value typed as another field's is refused.
+// be there, once, and nothing else may be. The values come back without
+// their prefix: an untyped one, or one typed as another field's, is
+// refused.
 func keyFields(path string, data []byte, layout keyfile.File) (map[string]string, error) {
 	want := layout.Fields()
-	type line struct {
-		at    string
-		field keyfile.Field
-		value string
-	}
-	var lines []line
-	seen := map[string]bool{}
+	fields := make(map[string]string, len(want))
 	for i, text := range strings.Split(string(data), "\n") {
 		text = strings.TrimSpace(text)
 		if text == "" || strings.HasPrefix(text, "#") {
@@ -45,32 +39,24 @@ func keyFields(path string, data []byte, layout keyfile.File) (map[string]string
 		}
 		w := slices.IndexFunc(want, func(f keyfile.Field) bool { return f.Name == name })
 		if w < 0 {
-			if err := layout.OldName(name); err != nil {
-				return nil, fmt.Errorf("%s: %w", at, err)
-			}
 			return nil, fmt.Errorf("%s: unknown field %q", at, name)
 		}
-		switch {
-		case seen[name]:
+		if _, seen := fields[name]; seen {
 			return nil, fmt.Errorf("%s: %s given twice", at, name)
-		case value == "":
+		}
+		if value == "" {
 			return nil, fmt.Errorf("%s: %s is empty", at, name)
 		}
-		seen[name] = true
-		lines = append(lines, line{at, want[w], value})
+		v, err := want[w].Value(value)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %s: %w", at, name, err)
+		}
+		fields[name] = v
 	}
 	for _, f := range want {
-		if !seen[f.Name] {
+		if _, seen := fields[f.Name]; !seen {
 			return nil, fmt.Errorf("%s: %s is missing", path, f.Name)
 		}
-	}
-	fields := make(map[string]string, len(want))
-	for _, l := range lines {
-		v, err := l.field.Value(l.value)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %s: %w", l.at, l.field.Name, err)
-		}
-		fields[l.field.Name] = v
 	}
 	return fields, nil
 }

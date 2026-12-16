@@ -441,7 +441,7 @@ func TestNodeKeySecretsReadsEveryKey(t *testing.T) {
 		t.Fatalf("%v, %v", keys, err)
 	}
 	for _, broken := range []struct{ file, from, to string }{
-		{"node.key", "map-private-key", "map-key"},
+		{"node.key", "map-private-key", "map-secret-key"},
 		{"node.key", "tpwgsk:", ""},
 		{"space.pub", "tprecpk:", "tpsignpk:"},
 	} {

@@ -1,33 +1,32 @@
 package keyfile
 
 import (
-	"errors"
 	"strings"
 	"testing"
 )
 
-// The design's table: every field's name, old name and prefix.
+// The design's table: every field's name and prefix.
 func TestFieldsAreTheDesignsTable(t *testing.T) {
-	want := map[string][2]string{ // name: old name, prefix
-		"node-id":               {"", "tpnid:"},
-		"map-private-key":       {"map-key", "tpmapsk:"},
-		"map-public-key":        {"map-key", "tpmappk:"},
-		"wireguard-private-key": {"wireguard-key", "tpwgsk:"},
-		"wireguard-public-key":  {"wireguard-key", "tpwgpk:"},
-		"space-id":              {"", "tpsid:"},
-		"ipv6-network":          {"", ""},
-		"signing-private-key":   {"signing-key", "tpsignsk:"},
-		"signing-public-key":    {"signing-key", "tpsignpk:"},
-		"recovery-private-key":  {"recovery-key", "tprecsk:"},
-		"recovery-public-key":   {"recovery-key", "tprecpk:"},
+	want := map[string]string{ // name: prefix
+		"node-id":               "tpnid:",
+		"map-private-key":       "tpmapsk:",
+		"map-public-key":        "tpmappk:",
+		"wireguard-private-key": "tpwgsk:",
+		"wireguard-public-key":  "tpwgpk:",
+		"space-id":              "tpsid:",
+		"ipv6-network":          "",
+		"signing-private-key":   "tpsignsk:",
+		"signing-public-key":    "tpsignpk:",
+		"recovery-private-key":  "tprecsk:",
+		"recovery-public-key":   "tprecpk:",
 	}
 	all := Fields()
 	if len(all) != len(want) {
 		t.Fatalf("%d fields, want %d", len(all), len(want))
 	}
 	for _, f := range all {
-		if w, ok := want[f.Name]; !ok || f.Was != w[0] || f.Prefix != w[1] {
-			t.Errorf("%+v, want was %q prefix %q", f, w[0], w[1])
+		if w, ok := want[f.Name]; !ok || f.Prefix != w {
+			t.Errorf("%+v, want prefix %q", f, w)
 		}
 		delete(want, f.Name)
 	}
@@ -88,31 +87,6 @@ func TestValueTakesOnlyItsOwnKind(t *testing.T) {
 			case o.Prefix == "" && !strings.Contains(err.Error(), "must start with "+f.Prefix):
 				t.Errorf("%s untyped: %v", f.Name, err)
 			}
-		}
-	}
-}
-
-func TestOldNameNamesTheNewField(t *testing.T) {
-	err := NodeKey().OldName("map-key")
-	if !errors.Is(err, ErrOldName) || !strings.HasPrefix(err.Error(), "map-key is the old name of map-private-key:") {
-		t.Fatalf("map-key: %v", err)
-	}
-	// The fix: every line of the file with its typed value, and where the
-	// commands are.
-	for _, line := range []string{`node-id: "tpnid:<hex>"`, `map-private-key: "tpmapsk:<hex>"`, `wireguard-private-key: "tpwgsk:<hex>"`, "docs/runbook-pre-controller.md"} {
-		if !strings.Contains(err.Error(), line) {
-			t.Errorf("no %s in %q", line, err)
-		}
-	}
-	if err := SpaceKey().OldName("signing-key"); err == nil || !strings.Contains(err.Error(), `ipv6-network: "<network>"`) || !strings.Contains(err.Error(), `signing-private-key: "tpsignsk:<hex>"`) {
-		t.Errorf("signing-key in space.key: %v", err)
-	}
-	if err := NodePublic().OldName("map-key"); err == nil || !strings.HasPrefix(err.Error(), "map-key is the old name of map-public-key:") {
-		t.Errorf("map-key in a .pub: %v", err)
-	}
-	for _, name := range []string{"node-id", "extra", "", "signing-key"} {
-		if err := NodeKey().OldName(name); err != nil {
-			t.Errorf("%q: %v", name, err)
 		}
 	}
 }
