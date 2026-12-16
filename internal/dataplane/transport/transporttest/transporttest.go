@@ -4,7 +4,7 @@
 // middle the harness provides), table changes and revocations (also racing
 // a dial), closing links and listeners (also racing traffic, without leaking
 // goroutines), writes unblocked by Close, listener restarts, control
-// packets, and shaping: links shaped at one end only, shaping changed on a
+// packets, batches (of a link that batches), and shaping: links shaped at one end only, shaping changed on a
 // live link, and shaping the adapter can't honour refused everywhere. An
 // adapter's test calls Run with a Harness, once without shaping and once
 // per kind of shaping it implements; adapter-specific behaviour (wire
@@ -100,6 +100,7 @@ func Run(t *testing.T, h Harness) {
 		{"CloseRacesLeakNothing", testCloseRacesLeakNothing},
 		{"AcceptContext", testAcceptContext},
 		{"ControlPackets", testControlPackets},
+		{"Batches", testBatches},
 		{"ShapingOneSided", testShapingOneSided},
 		{"ShapingChange", testShapingChange},
 		{"ShapingRefused", testShapingRefused},
@@ -1173,6 +1174,81 @@ func testControlPackets(t *testing.T, h Harness) {
 		}
 		client.expect(p)
 	}
+}
+
+// testBatches writes frames of every size through a link that batches
+// (transport.BatchWriter), at every rate its units may depend on: they
+// arrive whole and in order, WritePacket's among them, each is reported
+// written once, and after a frame with none behind it, or the end mark,
+// nothing is held.
+func testBatches(t *testing.T, h Harness) {
+	pl := h.peer()
+	e := newEnv(t, h, pl)
+	client, server := e.connect(pl)
+	if w, ok := client.Link.(transport.BatchWriter); !ok || !w.Batching() {
+		t.Skip("the transport doesn't batch")
+	}
+	for _, rate := range []uint64{0, 250_000, 625_000, 1 << 20, 100 << 20} {
+		t.Logf("at %d B/s", rate)
+		writeBatches(t, client, server, rate)
+		writeBatches(t, server, client, rate)
+	}
+}
+
+// writeBatches is testBatches one way at one rate.
+func writeBatches(t *testing.T, from, to *link, rate uint64) {
+	w := from.Link.(transport.BatchWriter)
+	if o, ok := from.Link.(transport.PathObserver); ok {
+		if _, err := o.ObservePath(transport.PathView{SendRate: rate, CurrentRate: rate, MinRTT: 50 * time.Millisecond}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sizes := []int{1, 64, 1400, 1428, 1280, 1428, 2, 1428, 1428, transport.MaxPacketSize, 300, 1428, 1428, 1428}
+	for round, n := range []int{1, 2, 3, 14, 60} {
+		var sent [][]byte
+		handed, written := 0, 0
+		hand := func(p []byte, more bool) {
+			t.Helper()
+			got, _, err := w.WriteFrame(p, more)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(p) > 0 {
+				handed++
+			}
+			if written += got; written > handed || !more && written != handed {
+				t.Fatalf("%d frames reported written of %d handed over, more %v", written, handed, more)
+			}
+		}
+		for i := range n {
+			p := randomPacket(sizes[(round+i)%len(sizes)])
+			sent = append(sent, p)
+			// Every seventh is WritePacket's, every eleventh followed by
+			// the end mark; the last round ends in one.
+			if i%7 == 5 {
+				from.write(p)
+				continue
+			}
+			mark := i%11 == 8 || round == 4 && i == n-1
+			hand(p, mark || i < n-1)
+			if mark {
+				hand(nil, false)
+			}
+		}
+		for _, p := range sent {
+			to.expect(p)
+		}
+	}
+	// A packet no frame carries is refused alone.
+	n, _, err := w.WriteFrame([]byte("held"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := w.WriteFrame(make([]byte, transport.MaxPacketSize+1), false)
+	if !errors.Is(err, transport.ErrPacketSize) || n+m != 1 {
+		t.Fatalf("a packet over the maximum: %d written, %v; want the one before it written and ErrPacketSize", n+m, err)
+	}
+	to.expect([]byte("held"))
 }
 
 // exchangeSizes sends packets of every interesting size both ways.

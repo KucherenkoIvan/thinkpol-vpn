@@ -193,6 +193,9 @@ func TestPaceMeasuresTheLink(t *testing.T) {
 		if v.MinRTT < 100*time.Millisecond || v.MinRTT > 100*time.Millisecond+2*h.step {
 			t.Errorf("minimum round trip %v, want the path's 100 ms and at most two steps' wait for the ack", v.MinRTT)
 		}
+		if st := h.a.Neighbors()[0].Links[0]; st.MinRTT != v.MinRTT {
+			t.Errorf("the link's status has a minimum round trip of %v, want its view's %v", st.MinRTT, v.MinRTT)
+		}
 		// A frame of HeaderSize+100 bytes a step, probes aside.
 		perStep := float64(HeaderSize+100) / h.step.Seconds()
 		if r := float64(v.SendRate); r < perStep || r > 1.5*perStep {
@@ -302,5 +305,36 @@ func TestPaceRateIsTheWindowsHighest(t *testing.T) {
 	}
 	if r := p.rate.value(); r != 0 {
 		t.Fatalf("rate %d B/s after a window of silence, want 0", r)
+	}
+}
+
+// The view's current rate is the current half window's: once a link
+// slows from 30 to 3 Mbit/s, or stops, it follows within a half window and
+// a tick, where the window's highest stays.
+func TestPaceCurrentRateFollowsADrop(t *testing.T) {
+	const tick = int64(500 * time.Millisecond)
+	const fast, slow = 30_000_000 / 8, 3_000_000 / 8
+	for _, after := range []uint64{slow, 0} {
+		var p pace
+		p.rate.max = true
+		if v := p.view(0); v.CurrentRate != 0 {
+			t.Fatalf("current rate %d before a sample, want 0", v.CurrentRate)
+		}
+		var out uint64
+		now := tick
+		sample := func(rate uint64, d time.Duration) {
+			for end := now + int64(d); now < end; now += tick {
+				p.sampleRate(out, now)
+				out += rate * uint64(tick) / uint64(time.Second)
+			}
+		}
+		sample(fast, 12*time.Second)
+		if v := p.view(0); v.CurrentRate != fast || v.SendRate != fast {
+			t.Fatalf("current rate %d and send rate %d at %d B/s", v.CurrentRate, v.SendRate, fast)
+		}
+		sample(after, paceWindow/2+time.Duration(tick))
+		if v := p.view(0); v.CurrentRate != after || v.SendRate != fast {
+			t.Errorf("a half window and a tick after the rate fell to %d: current rate %d, want it; send rate %d, want %d still", after, v.CurrentRate, v.SendRate, fast)
+		}
 	}
 }

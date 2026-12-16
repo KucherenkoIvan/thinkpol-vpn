@@ -784,13 +784,14 @@ func expectsAnswer(f []byte) bool {
 // queued) in the format the link writes, and returns what it wrote.
 func (l *link) writeControl(f []byte) ([]byte, error) {
 	f, seq, stamped := l.stamp(f)
-	w := l.node.now()
 	// A transport that shapes may hold these a while; round trips
 	// measured with them are upper bounds.
-	err := transport.WriteControl(l.tl, f)
-	if stamped {
-		l.written(seq, w, expectsAnswer(f), err)
+	if !stamped {
+		return f, transport.WriteControl(l.tl, f)
 	}
+	w := l.node.now()
+	err := transport.WriteControl(l.tl, f)
+	l.written(seq, w, expectsAnswer(f), err)
 	return f, err
 }
 
@@ -801,11 +802,11 @@ func (l *link) writeControl(f []byte) ([]byte, error) {
 func (l *link) writePacket(f []byte) ([]byte, error) {
 	v1 := f[0] == kindPacketV1
 	f, seq, stamped := l.stamp(f)
+	if !stamped {
+		return f, l.tl.WritePacket(f)
+	}
 	w := l.node.now()
 	err := l.tl.WritePacket(f)
-	if !stamped {
-		return f, err
-	}
 	if v1 && errors.Is(err, transport.ErrPacketTooLong) {
 		l.written(seq, w, false, err)
 		f = toV1(f)
