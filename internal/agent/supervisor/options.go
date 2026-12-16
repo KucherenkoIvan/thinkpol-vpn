@@ -188,6 +188,8 @@ type Options struct {
 	// Command starts a worker; the supervisor appends "-space <id>".
 	// Default: the running binary's `worker` command (/proc/self/exe).
 	Command []string
+	// WorkerArgs go after Command, before "-space <id>".
+	WorkerArgs []string
 	// NewRoot builds the supervisor's network configurator, the root
 	// namespace's owner. Required.
 	NewRoot func() (netcfg.Configurator, error)

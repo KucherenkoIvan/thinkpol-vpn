@@ -100,7 +100,6 @@ type apiCommandLine struct {
 // here, and every command that changes the node has a row where the
 // change fails at the node and the status is printed.
 func TestEveryCommandExitsBySysexits(t *testing.T) {
-	unsetTHINKPOL(t)
 	keepUpGlobals(t)
 	root := os.Geteuid() == 0
 	me := uint32(os.Geteuid())

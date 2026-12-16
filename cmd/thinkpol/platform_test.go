@@ -90,3 +90,31 @@ func TestLabPathLegacyQueue(t *testing.T) {
 		}
 	}
 }
+
+// TestLabMapPoll: the map file's check period only in a lab node, only
+// for a duration in range; anything else set there is refused rather than
+// run at the agent's own.
+func TestLabMapPoll(t *testing.T) {
+	for _, c := range []struct {
+		lab, poll string
+		want      time.Duration
+		err       bool
+	}{
+		{"1", "200ms", 200 * time.Millisecond, false},
+		{"1", "100ms", 100 * time.Millisecond, false},
+		{"1", "1h", time.Hour, false},
+		{"1", "", 0, false},
+		{"", "200ms", 0, false},
+		{"0", "200ms", 0, false},
+		{"1", "99ms", 0, true},
+		{"1", "0", 0, true},
+		{"1", "1h1ns", 0, true},
+		{"1", "5", 0, true},
+	} {
+		env := map[string]string{"THINKPOL_LAB": c.lab, "THINKPOL_LAB_MAP_POLL": c.poll}
+		got, err := labMapPoll(func(k string) string { return env[k] })
+		if got != c.want || (err != nil) != c.err {
+			t.Errorf("THINKPOL_LAB=%q THINKPOL_LAB_MAP_POLL=%q: %v, %v; want %v, error %t", c.lab, c.poll, got, err, c.want, c.err)
+		}
+	}
+}

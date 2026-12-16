@@ -359,20 +359,12 @@ func TestTheRollbackReportSaysWhatIsLeftAndWhatComesNext(t *testing.T) {
 
 // The report's next start is read from the node's state directory: a
 // server where its map shows one, else the device's kill-switch toggle,
-// the member's over the node file's.
+// the member's over config.json's.
 func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	s := newTestSpace(t)
 	device := s.stateDir(t, s.b, 1)
 	if got := readNextStart(device); got != (nextStart{}) {
 		t.Errorf("a device with no toggle set: %+v", got)
-	}
-	writeFile(t, filepath.Join(device, NodeFile), []byte(`{"kill_switch": true}`), 0o600)
-	if got := readNextStart(device); got != (nextStart{killSwitch: true}) {
-		t.Errorf("the node file's toggle on: %+v", got)
-	}
-	writeFile(t, filepath.Join(device, DeviceFile), []byte(`{"kill_switch": false}`), 0o600)
-	if got := readNextStart(device); got != (nextStart{}) {
-		t.Errorf("the member's toggle off over the node file's on: %+v", got)
 	}
 	if got := readNextStart(s.stateDir(t, s.a, 1)); got != (nextStart{server: true}) {
 		t.Errorf("a server's: %+v", got)
@@ -380,9 +372,8 @@ func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	if got := readNextStart(filepath.Join(t.TempDir(), "none")); got.err == nil {
 		t.Errorf("no state directory: %+v, want an error", got)
 	}
-	// A config.json, when there, is read instead of the node file: its
-	// kill switch default, under the member's toggle; its mode, whatever
-	// the map.
+	// config.json's kill switch default, under the member's toggle; its
+	// mode, whatever the map.
 	withConfig := func(dir, file string) string {
 		writeFile(t, filepath.Join(dir, ConfigFile), []byte(file), 0o600)
 		return dir
@@ -402,10 +393,8 @@ func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	if got := readNextStart(withConfig(s.stateDir(t, s.b, 1), `{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`)); got != (nextStart{server: true}) {
 		t.Errorf("a device's map, config.json server: %+v", got)
 	}
-	beside := withConfig(s.stateDir(t, s.b, 1), killSwitchOn)
-	writeFile(t, filepath.Join(beside, NodeFile), []byte(`{}`), 0o600)
-	if got := readNextStart(beside); got.err == nil {
-		t.Errorf("config.json beside node.json: %+v, want an error", got)
+	if got := readNextStart(withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel"}`)); got.err == nil {
+		t.Errorf("a config.json up refuses: %+v, want an error", got)
 	}
 }
 

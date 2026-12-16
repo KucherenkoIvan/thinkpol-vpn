@@ -33,7 +33,7 @@ const (
 )
 
 // Definition is what the service runs: the agent, `thinkpol up -service`,
-// with no other setting: the node's are in its node file, the member's
+// with no other setting: the node's are in its config.json, the member's
 // (connect-on-boot among them) in the device's settings file.
 type Definition struct {
 	// Binary is the thinkpol binary's absolute path.
@@ -49,7 +49,7 @@ type Definition struct {
 func SystemdUnit(d Definition) []byte {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, `# Written by thinkpol service install; thinkpol service uninstall removes it.
-# Settings: the node file (node.json in the state directory); connect-on-boot:
+# Settings: config.json in the state directory; connect-on-boot:
 # thinkpol connect-on-boot on|off. Drop-ins are unsupported (thinkpol diag reports them).
 [Unit]
 Description=thinkpol node agent
@@ -91,7 +91,7 @@ func LaunchdPlist(d Definition) []byte {
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Written by thinkpol service install; thinkpol service uninstall removes it. -->
-<!-- Settings: the node file (node.json in the state directory); connect-on-boot: thinkpol connect-on-boot on|off. -->
+<!-- Settings: config.json in the state directory; connect-on-boot: thinkpol connect-on-boot on|off. -->
 <plist version="1.0">
 <dict>
 	<key>Label</key>

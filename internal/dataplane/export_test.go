@@ -72,18 +72,17 @@ func FailRouterTablesForTest(e *Engine, fail *atomic.Bool) {
 	}
 }
 
-// LinkBudgetsOf budgets the links of pc and in as the engine does, on a
-// node whose own link MTU setting is nodeMTU, and drops the ones too small.
-func LinkBudgetsOf(pc *PathConfig, in *InboundConfig, reg *transport.Registry, nodeMTU int) LinkBudgets {
-	b := newLinkBudgets(reg, nodeMTU)
+// LinkBudgetsOf budgets the links of pc and in as the engine does, and drops the ones too small.
+func LinkBudgetsOf(pc *PathConfig, in *InboundConfig, reg *transport.Registry) LinkBudgets {
+	b := newLinkBudgets(reg)
 	b.budgetAndDropTooSmall(pc, in)
 	return b
 }
 
 // OverlayMTU is the overlay MTU a node starts with, before any of its
 // links carries traffic.
-func OverlayMTU(pc *PathConfig, in *InboundConfig, reg *transport.Registry, nodeMTU int) int {
-	return LinkBudgetsOf(pc, in, reg, nodeMTU).Initial()
+func OverlayMTU(pc *PathConfig, in *InboundConfig, reg *transport.Registry) int {
+	return LinkBudgetsOf(pc, in, reg).Initial()
 }
 
 // Budget is LinkBudgets.budget.

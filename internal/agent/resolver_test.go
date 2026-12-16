@@ -140,16 +140,16 @@ func TestADevicePointsTheSystemAtItsResolverWhileConnected(t *testing.T) {
 	}
 }
 
-func TestParseUpstreams(t *testing.T) {
-	got, err := ParseUpstreams(" 192.0.2.53, [2001:db8::53]:5353,::ffff:192.0.2.1 ,")
-	want := []netip.AddrPort{
-		netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353"), netip.MustParseAddrPort("192.0.2.1:53"),
-	}
-	if err != nil || !slices.Equal(got, want) {
-		t.Fatalf("%v, %v", got, err)
+func TestParseUpstream(t *testing.T) {
+	for s, want := range map[string]string{
+		"192.0.2.53": "192.0.2.53:53", "[2001:db8::53]:5353": "[2001:db8::53]:5353", "::ffff:192.0.2.1": "192.0.2.1:53",
+	} {
+		if got, err := parseUpstream(s); err != nil || got != netip.MustParseAddrPort(want) {
+			t.Errorf("%q: %v, %v", s, got, err)
+		}
 	}
 	for _, bad := range []string{"resolver.example", "192.0.2.53:0", "fe80::1%eth0", "192.0.2.53:x"} {
-		if _, err := ParseUpstreams(bad); err == nil {
+		if _, err := parseUpstream(bad); err == nil {
 			t.Errorf("%q parsed", bad)
 		}
 	}
@@ -750,7 +750,7 @@ func TestAConfiguredUpstreamReachesTheRouteTableWithItsPort(t *testing.T) {
 	up := netip.MustParseAddrPort("[2001:db8::53]:5353")
 	b := startDevice(t, s, reg, true, deviceOpt{
 		prepare: func(c *Config, p *Platform) {
-			c.DNS, c.DNSUpstream = true, up.String()
+			c.DNS, c.DNSUpstreams = true, []netip.AddrPort{up}
 			p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return table, nil }
 			p.SetSystemDNS = (&fakeSystem{}).Set
 		},
@@ -980,7 +980,7 @@ func TestAConfiguredUpstreamIsNoProblem(t *testing.T) {
 	b := startDevice(t, s, reg, true, deviceOpt{
 		prepare: func(c *Config, p *Platform) {
 			c.DNS = true
-			c.DNSUpstream = "192.0.2.53"
+			c.DNSUpstreams = []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}
 			p.SetSystemDNS = sys.Set
 			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
 		},

@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// decodeSettings reads a settings file (NodeFile, DeviceFile) into v, a
+// decodeSettings reads a settings file (DeviceFile) into v, a
 // pointer to a struct of json-tagged fields. Stricter than encoding/json,
 // so a typo never reads as a default: the file must hold one JSON object,
 // and an unknown key (keys match exactly, where encoding/json ignores

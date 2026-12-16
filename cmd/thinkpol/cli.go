@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -83,15 +82,6 @@ func parseFlags(fs *flag.FlagSet, e env, args []string) error {
 	return nil
 }
 
-// apiSocket is the local API's socket: THINKPOL_API_SOCKET if set (empty
-// for none), else the platform's default.
-func apiSocket() string {
-	if p, ok := os.LookupEnv("THINKPOL_API_SOCKET"); ok {
-		return p
-	}
-	return agent.DefaultAPISocket()
-}
-
 // apiCommand is the flag set of a command that talks to the running
 // node's local API: its own flags, and the API's -socket.
 type apiCommand struct {
@@ -101,7 +91,7 @@ type apiCommand struct {
 
 func newAPICommand(name string) apiCommand {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	return apiCommand{fs, fs.String("socket", apiSocket(), "the local API's socket (THINKPOL_API_SOCKET)")}
+	return apiCommand{fs, fs.String("socket", agent.DefaultAPISocket(), "the local API's socket")}
 }
 
 // dial parses args, refuses them (errUsage) unless argsOK says the

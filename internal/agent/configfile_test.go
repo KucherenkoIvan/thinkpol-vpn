@@ -2,9 +2,11 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -65,20 +67,21 @@ func configFlags(t *testing.T, args ...string) *ConfigFlags {
 // the defaults, as ApplySettings does after reading the file.
 func resolve(t *testing.T, data string, args ...string) (Config, error) {
 	t.Helper()
-	cfg, err := LoadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	fc, err := ResolveFileConfig([]byte(data), configFlags(t, args...))
+	cfg := DefaultConfig()
+	r, err := resolveConfig([]byte(data), configFlags(t, args...))
 	if err != nil {
 		return cfg, err
 	}
-	options, loss, err := configureTransports(fc)
-	if err != nil {
-		return cfg, err
+	return cfg, r.applyTo(&cfg)
+}
+
+// text is a resolved list as its flag takes it.
+func text[T fmt.Stringer](list []T) string {
+	var out []string
+	for _, v := range list {
+		out = append(out, v.String())
 	}
-	fc.applyTo(&cfg, options, loss)
-	return cfg, nil
+	return strings.Join(out, ",")
 }
 
 func mustResolve(t *testing.T, data string, args ...string) Config {
@@ -200,18 +203,18 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 // server's into a container-isolated exit.
 func TestTheNotesSamplesResolve(t *testing.T) {
 	dev := mustResolve(t, deviceSample)
-	if dev.Mode != ModeDevice || dev.RouteScope != routetable.RouteScopeAll || !dev.KillSwitch || dev.DNSUpstream != "192.0.2.53" || !dev.FailClosedAfterCrash ||
-		!dev.RedialOnLoss || dev.RedialMinWait != 2*time.Minute || dev.RedialMaxPerHour != 4 || dev.RedialLossThreshold != 4 {
+	if dev.Mode != ModeDevice || dev.RouteScope != routetable.RouteScopeAll || !dev.KillSwitch || text(dev.DNSUpstreams) != "192.0.2.53:53" || !dev.FailClosedAfterCrash ||
+		dev.LossRedial != (path.LossRedial{Threshold: 0.04, MinWait: 2 * time.Minute, MaxPerHour: 4}) {
 		t.Errorf("device sample: %+v", dev)
 	}
 	if got := dev.TransportOptions; len(got) != 2 || string(got["reality"]) != `{"connect_timeout":"2s"}` || string(got["udp"]) != "{}" {
 		t.Errorf("device sample's options %q", got)
 	}
 	srv := mustResolve(t, serverSample)
-	if srv.Mode != ModeServer || srv.Isolation != supervisor.IsolationContainer || srv.DNSUpstream != "192.0.2.53" || srv.EgressAllowed != "" || srv.KillSwitch {
+	if srv.Mode != ModeServer || srv.Isolation != supervisor.IsolationContainer || text(srv.DNSUpstreams) != "192.0.2.53:53" || srv.EgressAllowed != nil || srv.KillSwitch {
 		t.Errorf("server sample: %+v", srv)
 	}
-	if err := srv.Validate(); err != nil && !strings.Contains(err.Error(), "state directory") {
+	if err := srv.Validate(); err != nil {
 		t.Errorf("server sample: %v", err)
 	}
 	net := mustResolve(t, `{"mode": "network", "transports": {"udp": {}}}`)
@@ -257,36 +260,27 @@ func TestLinkHealthKeysChangeNothingYet(t *testing.T) {
 // loss_threshold_percent comes back as its threshold; udp's redial, off
 // or on, leaves reality's alone.
 func TestRealitysRedialIsTheLossRule(t *testing.T) {
-	type rule struct {
-		off        bool
-		minWait    time.Duration
-		maxPerHour int
-		threshold  float64 // percent
-	}
-	on := rule{false, 2 * time.Minute, 4, 4}
-	off := rule{true, 2 * time.Minute, 4, 4}
+	on := path.LossRedial{Threshold: 0.04, MinWait: 2 * time.Minute, MaxPerHour: 4}
+	off := path.LossRedial{Off: true, Threshold: 0.04, MinWait: 2 * time.Minute, MaxPerHour: 4}
 	for name, tc := range map[string]struct {
 		file string
 		args []string
-		want rule
+		want path.LossRedial
 	}{
 		"defaults": {`{"mode": "tunnel", "transports": {"reality": {}}}`, nil, on},
 		"off":      {`{"mode": "tunnel", "transports": {"reality": {"redial": "off"}}}`, nil, off},
 		"object": {`{"mode": "tunnel", "transports": {"reality": {"redial": {"min_wait": "5m", "max_attempts_h": 2}, "options": {"loss_threshold_percent": 7.5}}}}`, nil,
-			rule{false, 5 * time.Minute, 2, 7.5}},
+			path.LossRedial{Threshold: 0.075, MinWait: 5 * time.Minute, MaxPerHour: 2}},
 		"udp off, reality on":     {`{"mode": "tunnel", "transports": {"reality": {}, "udp": {"redial": "off"}}}`, nil, on},
 		"udp on, reality off":     {`{"mode": "tunnel", "transports": {"reality": {"redial": "off"}, "udp": {"redial": {"min_wait": "1m"}}}}`, nil, off},
 		"reality not listed":      {`{"mode": "tunnel", "transports": {"udp": {}}}`, nil, on},
 		"a flag turns it off":     {`{"mode": "tunnel", "transports": {"reality": {}}}`, []string{"-transports.reality.redial", "off"}, off},
-		"a limit's flag turns on": {`{"mode": "tunnel", "transports": {"reality": {"redial": "off"}}}`, []string{"-transports.reality.redial.min-wait", "3m"}, rule{false, 3 * time.Minute, 4, 4}},
+		"a limit's flag turns on": {`{"mode": "tunnel", "transports": {"reality": {"redial": "off"}}}`, []string{"-transports.reality.redial.min-wait", "3m"}, path.LossRedial{Threshold: 0.04, MinWait: 3 * time.Minute, MaxPerHour: 4}},
 		"the options flag's threshold": {`{"mode": "tunnel", "transports": {"reality": {"options": {"loss_threshold_percent": 5}}}}`,
-			[]string{"-transports.reality.options", `{"loss_threshold_percent": 9}`}, rule{false, 2 * time.Minute, 4, 9}},
+			[]string{"-transports.reality.options", `{"loss_threshold_percent": 9}`}, path.LossRedial{Threshold: 0.09, MinWait: 2 * time.Minute, MaxPerHour: 4}},
 	} {
-		cfg := mustResolve(t, tc.file, tc.args...)
-		lr := cfg.LossRedial()
-		got := rule{lr.Off, lr.MinWait, lr.MaxPerHour, cfg.RedialLossThreshold}
-		if got != tc.want || lr.Threshold != cfg.RedialLossThreshold/100 {
-			t.Errorf("%s: %+v (%+v), want %+v", name, got, lr, tc.want)
+		if got := mustResolve(t, tc.file, tc.args...).LossRedial; got != tc.want {
+			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
 		}
 	}
 }
@@ -298,27 +292,31 @@ func TestConfigPrecedence(t *testing.T) {
 	none := mustResolve(t, `{"mode": "tunnel", "transports": {"udp": {}}}`)
 	fromFile := mustResolve(t, file)
 	fromFlag := mustResolve(t, file, "-log-level", "debug", "-dns.upstream", "198.51.100.1, 198.51.100.2:53")
-	if none.LogLevel != "info" || none.DNSUpstream != "" {
-		t.Errorf("defaults: %q %q", none.LogLevel, none.DNSUpstream)
+	if none.LogLevel != "info" || text(none.DNSUpstreams) != "" {
+		t.Errorf("defaults: %q %q", none.LogLevel, text(none.DNSUpstreams))
 	}
-	if fromFile.LogLevel != "warn" || fromFile.DNSUpstream != "192.0.2.53,192.0.2.54:5353" {
-		t.Errorf("file: %q %q", fromFile.LogLevel, fromFile.DNSUpstream)
+	if fromFile.LogLevel != "warn" || text(fromFile.DNSUpstreams) != "192.0.2.53:53,192.0.2.54:5353" {
+		t.Errorf("file: %q %q", fromFile.LogLevel, text(fromFile.DNSUpstreams))
 	}
-	if fromFlag.LogLevel != "debug" || fromFlag.DNSUpstream != "198.51.100.1,198.51.100.2:53" {
-		t.Errorf("flags: %q %q", fromFlag.LogLevel, fromFlag.DNSUpstream)
+	if fromFlag.LogLevel != "debug" || text(fromFlag.DNSUpstreams) != "198.51.100.1:53,198.51.100.2:53" {
+		t.Errorf("flags: %q %q", fromFlag.LogLevel, text(fromFlag.DNSUpstreams))
 	}
 	// A list flag set empty empties the list.
-	if c := mustResolve(t, file, "-dns.upstream", ""); c.DNSUpstream != "" {
-		t.Errorf("an empty list flag: %q", c.DNSUpstream)
+	if c := mustResolve(t, file, "-dns.upstream", ""); c.DNSUpstreams != nil {
+		t.Errorf("an empty list flag: %q", c.DNSUpstreams)
 	}
 }
 
-// config.json is read as strictly as node.json: each refusal names the
-// key's path.
+// config.json is read strictly: each refusal names the key's path.
 func TestConfigFileIsStrict(t *testing.T) {
 	for name, tc := range map[string]struct{ file, want string }{
 		"empty":                     {" \n", "empty"},
 		"not an object":             {`["mode"]`, "want a JSON object"},
+		"invalid JSON":              {`{"mode": }`, "invalid JSON at byte"},
+		"a trailing comma":          {`{"mode": "tunnel", "transports": {"udp": {}},}`, "invalid JSON"},
+		"cut short":                 {`{"mode": "tunnel", "transports": {"udp": {}`, "invalid JSON"},
+		"a key of another case":     {`{"Mode": "tunnel", "transports": {"udp": {}}}`, `unknown key "Mode"`},
+		"two upstreams in one":      {`{"mode": "tunnel", "dns": {"upstream": ["192.0.2.53,192.0.2.54"]}, "transports": {"udp": {}}}`, `key "dns.upstream": DNS upstream "192.0.2.53,192.0.2.54"`},
 		"unknown key":               {`{"mode": "tunnel", "modes": 1, "transports": {"udp": {}}}`, `unknown key "modes"`},
 		"unknown nested key":        {`{"mode": "tunnel", "dns": {"upstreams": []}, "transports": {"udp": {}}}`, `unknown key "dns.upstreams"`},
 		"unknown transport":         {`{"mode": "tunnel", "transports": {"tls": {}}}`, `unknown key "transports.tls"`},
@@ -433,7 +431,7 @@ func TestOnlyTheListFlagsGrant(t *testing.T) {
 	}
 	// The flag's list replaces the file's: reality's settings go with it.
 	cfg := mustResolve(t, `{"mode": "tunnel", "transports": {"reality": {"redial": "off"}}}`, "-transports", "udp")
-	if _, ok := cfg.TransportOptions["reality"]; ok || !cfg.RedialOnLoss {
+	if _, ok := cfg.TransportOptions["reality"]; ok || cfg.LossRedial.Off {
 		t.Errorf("reality delisted by the flag: %+v", cfg)
 	}
 	// A list flag's entry gets its defaults.
@@ -497,53 +495,91 @@ func TestTransportOptionsGoToTheTransport(t *testing.T) {
 	}
 }
 
-// Each setting of Config, a field that config.json replaces (all but how
-// the node is located and run), names with its key: tag the config.json
-// key that takes its place, or a real option of a listed transport
-// (transports.<name>.options.<key>): the refusals beside a config.json
-// quote it as what to use.
-func TestEverySettingNamesARealKey(t *testing.T) {
-	run := []string{"StateDir", "MapFile", "MapPoll", "Connect", "Service", "APISocket", "APIGroup", "TransportOptions", "SettingsFile"}
-	keys := map[string]bool{}
-	for _, k := range configKeys() {
-		keys[k.path] = true
-	}
-	reg, err := Transports(TransportOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ct := reflect.TypeFor[Config]()
-	for i := range ct.NumField() {
-		f := ct.Field(i)
-		key, tagged := f.Tag.Lookup("key")
-		if slices.Contains(run, f.Name) {
-			if tagged {
-				t.Errorf("%s, a run setting, has a key tag %q", f.Name, key)
+// `up` reads its state directory's config.json, under its flags. A node
+// without one is a tunnel device with every transport at the defaults, its
+// flags over them; a server also has to be given its transports and roles.
+// Nothing else in the directory is read for a setting: a node.json of an
+// earlier build is a stranger.
+func TestSettingsOfAStateDirectory(t *testing.T) {
+	const file = `{"mode": "server", "log_level": "warn", "server": {"relay": {}}, "transports": {"udp": {}}}`
+	for name, tc := range map[string]struct {
+		file string // "": none
+		args []string
+		want func(Config) bool
+		err  string
+	}{
+		"the file": {file, nil, func(c Config) bool {
+			return c.Mode == ModeServer && c.LogLevel == "warn" && len(c.TransportOptions) == 1
+		}, ""},
+		"a flag over the file": {file, []string{"-log-level", "debug"}, func(c Config) bool {
+			return c.Mode == ModeServer && c.LogLevel == "debug"
+		}, ""},
+		"a file refused": {`{"mode": "tunnel"}`, nil, nil, "config.json: key \"transports\": no transport listed"},
+		"no file": {"", nil, func(c Config) bool {
+			return c.Mode == ModeDevice && c.RouteScope == routetable.RouteScopeAll && !c.KillSwitch && c.FailClosedAfterCrash && c.DNS &&
+				c.LogLevel == "info" && len(c.TransportOptions) == 2 && c.LossRedial == path.LossRedial{Threshold: 0.04, MinWait: 2 * time.Minute, MaxPerHour: 4}
+		}, ""},
+		"no file, flags": {"", []string{"-mode", "network", "-transports", "reality", "-log-level", "warn"}, func(c Config) bool {
+			return c.Mode == ModeDevice && c.RouteScope == routetable.RouteScopeOverlay && len(c.TransportOptions) == 1 && c.LogLevel == "warn"
+		}, ""},
+		"no file, a server": {"", []string{"-mode", "server", "-transports", "udp", "-server.roles", "relay"}, func(c Config) bool {
+			return c.Mode == ModeServer && c.Isolation == supervisor.IsolationContainer && len(c.TransportOptions) == 1
+		}, ""},
+		"no file, a server without its transports": {"", []string{"-mode", "server", "-server.roles", "relay"}, nil, "no transport listed"},
+		"no file, a server without its roles":      {"", []string{"-mode", "server", "-transports", "udp"}, nil, "a server with no role listed"},
+		"no file, a mode of earlier builds":        {"", []string{"-mode", "device"}, nil, `flag -mode: "device": want tunnel, network, server`},
+		"no file, a section of the other mode":     {"", []string{"-server.isolation", "container"}, nil, "a server's section, and the mode is tunnel"},
+	} {
+		var data []byte
+		if tc.file != "" {
+			data = []byte(tc.file)
+		}
+		dir := configDir(t, data)
+		writeFile(t, filepath.Join(dir, "node.json"), []byte(`{"mode": "server", "log_level": "error", "kill_switch": true}`), 0o600)
+		t.Setenv("THINKPOL_LOG_LEVEL", "error")
+		cfg := DefaultConfig()
+		cfg.StateDir = dir
+		err := ApplySettings(&cfg, configFlags(t, tc.args...))
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), filepath.Join(dir, ConfigFile)) || !errors.As(err, new(*ConfigError)) {
+				t.Errorf("%s: %v, want a ConfigError naming the file and %q", name, err, tc.err)
 			}
 			continue
 		}
-		if !tagged {
-			t.Errorf("%s has no key tag", f.Name)
-			continue
+		if err != nil || !tc.want(cfg) {
+			t.Errorf("%s: %v, %+v", name, err, cfg)
 		}
-		before, option, isOption := strings.Cut(key, ".options.")
-		if !isOption {
-			if !keys[key] {
-				t.Errorf("%s: key %q is no config.json key", f.Name, key)
-			}
-			continue
+	}
+}
+
+// What the service and a rollback know of a node is what its next `up
+// -service` runs with: config.json's mode and kill switch, and without one
+// no mode and the default's kill switch, off.
+func TestReadOperatorSettings(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file       string // "": none
+		mode       Mode   // "": unknown
+		killSwitch bool
+	}{
+		"a device":       {deviceSample, ModeDevice, true},
+		"a server":       {serverSample, ModeServer, false},
+		"no config.json": {"", "", false},
+	} {
+		var data []byte
+		if tc.file != "" {
+			data = []byte(tc.file)
 		}
-		name, ok := strings.CutPrefix(before, "transports.")
-		tr, listed := reg.Get(name)
-		if !ok || !listed || !keys[before+".options"] {
-			t.Errorf("%s: key %q: no transport %q", f.Name, key, name)
-			continue
+		s, err := readOperatorSettings(configDir(t, data))
+		var mode Mode
+		if s.mode != nil {
+			mode = *s.mode
 		}
-		// A real option is refused for its null, an unknown one as unknown.
-		err := tr.Configure(json.RawMessage(`{"` + option + `": null}`))
-		if err == nil || strings.Contains(err.Error(), "unknown option") {
-			t.Errorf("%s: key %q: %s has no option %q (%v)", f.Name, key, name, option, err)
+		if err != nil || mode != tc.mode || s.killSwitch != tc.killSwitch {
+			t.Errorf("%s: mode %q, kill switch %v, %v", name, mode, s.killSwitch, err)
 		}
+	}
+	if _, err := readOperatorSettings(configDir(t, []byte(`{"mode": "tunnel"}`))); !errors.As(err, new(*ConfigError)) {
+		t.Errorf("a config.json up refuses: %v", err)
 	}
 }
 
@@ -570,11 +606,8 @@ func TestTheActingKeysCarryOver(t *testing.T) {
   "server": { "isolation": "supervisor", "egress": { "private_prefixes": ["10.0.0.0/8", "fd00::/8"], "dns_upstream": ["192.0.2.53", "192.0.2.54:5353"] } },
   "transports": { "udp": {} }
 }`)
-	if srv.Mode != ModeServer || srv.Isolation != supervisor.IsolationNamespaces || srv.EgressAllowed != "10.0.0.0/8,fd00::/8" || srv.DNSUpstream != "192.0.2.53,192.0.2.54:5353" {
+	if srv.Mode != ModeServer || srv.Isolation != supervisor.IsolationNamespaces || text(srv.EgressAllowed) != "10.0.0.0/8,fd00::/8" || text(srv.DNSUpstreams) != "192.0.2.53:53,192.0.2.54:5353" {
 		t.Errorf("server: %+v", srv)
-	}
-	if got, err := srv.EgressAllowedPrefixes(); err != nil || len(got) != 2 {
-		t.Errorf("server's prefixes %v, %v", got, err)
 	}
 }
 

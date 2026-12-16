@@ -45,15 +45,9 @@ type DataPlane struct {
 	// macOS the kernel may pick the name ("utun" is the next free utunN):
 	// the data plane goes by the TUN's own name once it exists.
 	Interface string
-	// LinkMTU is the MTU of the network under the links, capping what the
-	// map says of each (dataplane.EngineConfig.LinkMTU); 0 for none.
-	LinkMTU int
 	// LossRedial is the path layer's loss rule (path.Options.LossRedial):
-	// the node's redial_* settings.
+	// the node's Config.LossRedial.
 	LossRedial path.LossRedial
-	// SettingsFile is the operator's file the node's settings come from
-	// (Config.SettingsFile), named in what the data plane advises.
-	SettingsFile string
 	// Log gets the data plane's events. It may quote the map at debug
 	// level: keep it local (stderr and the in-memory ring).
 	Log *slog.Logger
@@ -195,7 +189,7 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 		follow: mapFollower{
 			log: dp.Log, keys: dp.Keys, report: dp.report, cur: dp.Map, section: section,
 			removedMsg: "the data plane stops until a map includes it again",
-			device:     dp.Device != nil, settingsFile: dp.SettingsFile,
+			device:     dp.Device != nil,
 		},
 	}
 	if r.follow.checkKind(); r.follow.mismatch {
@@ -309,8 +303,7 @@ type failedApply struct {
 	step    dataplane.Step
 }
 
-// tunMTU is the TUN's MTU: the overlay's, below the engine's per-link
-// MTU (LinkMTU).
+// tunMTU is the TUN's MTU: the overlay's, below its links' network MTU.
 const tunMTU = 1420
 
 // start brings the data plane up on the current section. It fails with a
@@ -431,7 +424,6 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		WireGuardKey: r.dp.Keys.WireGuard,
 		Registry:     r.dp.Registry,
 		TUN:          p.tun,
-		LinkMTU:      r.dp.LinkMTU,
 		Path:         r.dp.tuning.path,
 		Log:          r.dp.Log,
 		Forward:      r.dp.Forward,
@@ -725,7 +717,7 @@ func (r *runner) connect(ctx context.Context, connect bool) error {
 		}
 		if r.conn.state == connRemoved {
 			if r.follow.mismatch {
-				r.dp.Log.Warn("connecting once the map makes this node a device; " + modeMismatchMsg(r.follow.settingsFile))
+				r.dp.Log.Warn("connecting once the map makes this node a device; " + modeMismatchMsg)
 			} else {
 				r.dp.Log.Info("connecting once a map includes this node")
 			}

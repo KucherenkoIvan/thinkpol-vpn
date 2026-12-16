@@ -7,21 +7,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
 func testConfig(dir string) Config {
-	return Config{StateDir: dir, Mode: ModeDevice, LogLevel: "info", Interface: "thinkpol0", LinkMTU: 1500, MapPoll: time.Second,
+	return Config{StateDir: dir, Mode: ModeDevice, LogLevel: "info", Interface: "thinkpol0",
 		Connect: true, APISocket: "/run/thinkpol-api/api.sock", RouteScope: routetable.RouteScopeAll,
-		RedialOnLoss: true, RedialLossThreshold: 4, RedialMinWait: 2 * time.Minute, RedialMaxPerHour: 4, ConnectTimeout: 2 * time.Second, NotSentLowat: NotSentLowatAuto}
+		LossRedial: path.LossRedial{Threshold: 0.04, MinWait: 2 * time.Minute, MaxPerHour: 4}}
 }
 
 // serverConfig is testConfig for a server: a's section runs in server
@@ -32,21 +32,15 @@ func serverConfig(dir string) Config {
 	return c
 }
 
-// The service is installed for the node file's mode; a node file that
-// sets none leaves the node a device, installed as one only while its map
-// shows it as one: one the map makes a server or doesn't hold is
-// installed for a server, which keeps no crash trace, with why. A state
-// directory the node can't run from, or a node file asking for the gone
-// auto, is an error. A config.json, when there, is read instead: its
-// mode, tunnel and network a device's, whatever the map; beside a node
-// file, or refused as up refuses it, it is an error too. Crash tracing
-// (knownDevice) follows the same rule.
+// The service is installed for config.json's mode, tunnel and network a
+// device's, whatever the map. A node without one runs as a device, and is
+// installed as one only while its map shows it as one: one the map makes
+// a server or doesn't hold is installed for a server, which keeps no
+// crash trace, with why. A state directory the node can't run from, or a
+// config.json up refuses, is an error. Crash tracing (knownDevice) follows
+// the same rule.
 func TestServiceModeIsTheNodesMode(t *testing.T) {
 	s := newTestSpace(t)
-	withMode := func(dir, mode string) string {
-		writeFile(t, filepath.Join(dir, NodeFile), []byte(`{"mode": "`+mode+`"}`), 0o600)
-		return dir
-	}
 	withConfig := func(dir, file string) string {
 		writeFile(t, filepath.Join(dir, ConfigFile), []byte(file), 0o600)
 		return dir
@@ -63,13 +57,10 @@ func TestServiceModeIsTheNodesMode(t *testing.T) {
 		mode Mode
 		why  ModeUnknown
 	}{
-		"a server set to server":        {withMode(s.stateDir(t, s.a, 1), "server"), ModeServer, ModeKnown},
-		"a server, no mode":             {s.stateDir(t, s.a, 1), ModeServer, UnknownMapShowsServer},
-		"a device, no mode":             {s.stateDir(t, s.b, 1), ModeDevice, ModeKnown},
-		"a server set to device":        {withMode(s.stateDir(t, s.a, 1), "device"), ModeDevice, ModeKnown},
-		"a device set to server":        {withMode(s.stateDir(t, s.b, 1), "server"), ModeServer, ModeKnown},
+		"a server, config.json server":  {withConfig(s.stateDir(t, s.a, 1), server), ModeServer, ModeKnown},
+		"a server, no config.json":      {s.stateDir(t, s.a, 1), ModeServer, UnknownMapShowsServer},
+		"a device, no config.json":      {s.stateDir(t, s.b, 1), ModeDevice, ModeKnown},
 		"a device missing from the map": {removed(s.stateDir(t, s.b, 1), s.b), ModeServer, UnknownNotInMap},
-		"one missing, set to device":    {withMode(removed(s.stateDir(t, s.b, 1), s.b), "device"), ModeDevice, ModeKnown},
 		"a device, config.json server":  {withConfig(s.stateDir(t, s.b, 1), server), ModeServer, ModeKnown},
 		"a server, config.json tunnel":  {withConfig(s.stateDir(t, s.a, 1), tunnel), ModeDevice, ModeKnown},
 		"a server, config.json network": {withConfig(s.stateDir(t, s.a, 1), network), ModeDevice, ModeKnown},
@@ -91,13 +82,9 @@ func TestServiceModeIsTheNodesMode(t *testing.T) {
 		t.Error("a node without keys can run")
 	}
 	var cerr *ConfigError
-	if _, _, err := ServiceMode(withMode(s.stateDir(t, s.a, 1), "auto")); !errors.As(err, &cerr) || !strings.Contains(err.Error(), "gone") {
-		t.Errorf("a node file asking for auto: %v", err)
-	}
 	for name, tc := range map[string]struct{ dir, want string }{
-		"config.json beside node.json": {withMode(withConfig(s.stateDir(t, s.b, 1), tunnel), "device"), "node.json is there too"},
-		"a config.json up refuses":     {withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel"}`), `key "transports": no transport listed`},
-		"a bad transport option":       {withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel", "transports": {"udp": {"options": {"mtu": 1}}}}`), `transports.udp.options.mtu`},
+		"a config.json up refuses": {withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel"}`), `key "transports": no transport listed`},
+		"a bad transport option":   {withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel", "transports": {"udp": {"options": {"mtu": 1}}}}`), `transports.udp.options.mtu`},
 	} {
 		if _, _, err := ServiceMode(tc.dir); !errors.As(err, &cerr) || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want a config error with %q", name, err, tc.want)
@@ -146,57 +133,17 @@ func TestPrepareChecksTheConfig(t *testing.T) {
 		want   string
 	}{
 		{func(c *Config) { c.Mode = "client" }, `mode "client"`},
-		{func(c *Config) { c.Mode = "auto" }, `mode "auto" is gone`},
-		{func(c *Config) { c.Isolation = "chroot" }, `isolation "chroot": want namespaces or container`},
-		{func(c *Config) { c.Mode, c.Isolation = ModeDevice, "container" }, `isolation "container" is a server's`},
-		{func(c *Config) { c.LogLevel = "loud" }, `log level "loud"`},
-		{func(c *Config) { c.Interface = "a/b" }, `interface name "a/b"`},
-		{func(c *Config) { c.Interface = "much-too-long-name" }, "1 to 15"},
-		{func(c *Config) { c.LinkMTU = 100 }, "link MTU 100"},
-		{func(c *Config) { c.LinkMTU = 755 }, "link MTU 755: want 756 to 65535"},
-		{func(c *Config) { c.MapPoll = 0 }, "map poll interval"},
 		{func(c *Config) { c.StateDir = "" }, "no state directory"},
+		{func(c *Config) { c.Service, c.APISocket = true, "" }, "set an API socket"},
+		{func(c *Config) { c.Connect, c.APISocket = false, "" }, "set an API socket"},
 		{func(c *Config) { c.APISocket = "api.sock" }, "absolute path"},
 		{func(c *Config) { c.MapFile = filepath.Join(dir, "none") }, "none"},
-		{func(c *Config) { c.RouteScope = "direct" }, `routes "direct": want all or overlay`},
-		{func(c *Config) { c.RouteScope = "" }, `routes "": want all or overlay`},
-		{func(c *Config) { c.Mode, c.RouteScope = ModeServer, routetable.RouteScopeOverlay }, `routes "overlay": a device's setting`},
-		{func(c *Config) { c.KillSwitch, c.RouteScope = true, routetable.RouteScopeOverlay }, `kill switch on with routes "overlay"`},
 	} {
 		cfg := testConfig(dir)
 		tc.change(&cfg)
 		if _, err := Prepare(cfg, Logs{}, testPlatform()); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("got %v, want an error with %q", err, tc.want)
 		}
-	}
-}
-
-func TestLoadConfig(t *testing.T) {
-	for _, kv := range os.Environ() {
-		if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "THINKPOL_") {
-			t.Setenv(k, "")
-			_ = os.Unsetenv(k)
-		}
-	}
-	// StateDir and APISocket stay empty: the platform defaults are not the load's.
-	cfg, err := LoadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := Config{Mode: ModeDevice, Isolation: "namespaces", LogLevel: "info", MapPoll: 5 * time.Second, Connect: true, APIGroup: "thinkpol", DNS: true, FailClosedAfterCrash: true, RouteScope: routetable.RouteScopeAll,
-		RedialOnLoss: true, RedialLossThreshold: 4, RedialMinWait: 2 * time.Minute, RedialMaxPerHour: 4, ConnectTimeout: 2 * time.Second, NotSentLowat: NotSentLowatAuto}
-	if !reflect.DeepEqual(cfg, want) {
-		t.Fatalf("defaults %+v", cfg)
-	}
-	t.Setenv("THINKPOL_MODE", "server")
-	t.Setenv("THINKPOL_MAP", "/x/m.bin")
-	t.Setenv("THINKPOL_MAP_POLL", "2s")
-	t.Setenv("THINKPOL_CONNECT", "false")
-	if cfg, err = LoadConfig(); err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Mode != ModeServer || cfg.MapPath() != "/x/m.bin" || cfg.MapPoll != 2*time.Second || cfg.Connect {
-		t.Fatalf("from the environment %+v", cfg)
 	}
 }
 

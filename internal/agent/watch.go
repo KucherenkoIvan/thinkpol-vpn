@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+// mapPoll is how often a node checks its map file (Platform.MapPoll).
+const mapPoll = 5 * time.Second
+
 // mapWatcher notices a new map: the file at path changed (checked every
 // interval: replaced, resized or touched), or reload fired (SIGHUP). The
 // map is all a node takes; it never asks a controller

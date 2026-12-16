@@ -498,7 +498,7 @@ func (u Updater) checkInstalled() error {
 	in := u.Installer
 	if err := in.installed(); errors.Is(err, ErrNotInstalled) {
 		return fmt.Errorf("%w (no %s): thinkpol service install installs it", ErrNotInstalled, in.System.DefinitionPath())
-	} else if err != nil && !errors.Is(err, ErrDefinitionChanged) && !errors.Is(err, errOldDefinition) {
+	} else if err != nil && !errors.Is(err, ErrDefinitionChanged) {
 		return err
 	}
 	fi, err := os.Lstat(u.path(BinaryPath))

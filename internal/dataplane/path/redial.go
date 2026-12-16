@@ -41,7 +41,7 @@ const lossTrial = 2 * time.Minute
 const shadowAfter = lossTrial + maxKeep + time.Minute
 
 // LossRedial is the loss rule's operator settings (the package doc,
-// "Loss"; the node file's redial_* keys). Zero values are the defaults.
+// "Loss"; config.json's transports.reality.redial and loss_threshold_percent). Zero values are the defaults.
 type LossRedial struct {
 	// Off still measures each link's resent share and shows it, but never
 	// redials.

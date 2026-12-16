@@ -2,15 +2,19 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"time"
 )
 
 // ConfigFile is the operator's config.json (docs/design/config-revision.md
 // "config.json"): one strict JSON file with sections, root's, 0600,
 // written by hand, never by the agent. Until its own location and -config
-// come (TP-313) it is read from the state directory, beside NodeFile,
-// and only when it is there: a node without one runs on NodeFile and the
-// THINKPOL_* variables as before. A node may not have both.
+// come (TP-313) it is read from the state directory; a node without one
+// runs on its flags over the built-in defaults (builtinConfig).
 const ConfigFile = "config.json"
 
 // configFileLimit bounds the file.
@@ -37,7 +41,7 @@ const configFileLimit = 64 << 10
 // passes it on unread; its flag takes a JSON object whose keys override
 // the file's, key by key.
 type FileConfig struct {
-	Mode          string           `json:"mode" enum:"tunnel,network,server" required:"true" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json. Without a config.json: device or server, as before"`
+	Mode          string           `json:"mode" enum:"tunnel,network,server" required:"true" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json; without one, tunnel unless given"`
 	InterfaceName string           `json:"interface_name" check:"interface" default:"" help:"the overlay TUN's name; empty: the platform's"`
 	LogLevel      string           `json:"log_level" enum:"debug,info,warn,error" default:"info" help:"debug, info, warn or error; logs go to stderr only"`
 	DNS           DNSConfig        `json:"dns"`
@@ -141,4 +145,47 @@ func (d OffDuration) String() string {
 		return "off"
 	}
 	return d.D.String()
+}
+
+// readConfigFile reads ConfigFile in the state directory dir: a regular
+// file (no symlink) of the service's user (root), readable by no one else
+// (checkConfigFileOwnerMode); false when there is none. Every error but a
+// state directory that can't be opened is a *ConfigError naming the file.
+func readConfigFile(dir string) ([]byte, bool, error) {
+	d, err := openTrustedDir(dir)
+	if err != nil {
+		return nil, false, fmt.Errorf("state directory: %w", err)
+	}
+	defer func() { _ = d.Close() }()
+	data, fi, err := d.read(ConfigFile, false, configFileLimit)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, &ConfigError{err}
+	}
+	if uid, ok := fileOwner(fi); ok {
+		if err := checkConfigFileOwnerMode(filepath.Join(dir, ConfigFile), uid, os.Geteuid(), fi.Mode().Perm()); err != nil {
+			return nil, false, &ConfigError{err}
+		}
+	}
+	return data, true, nil
+}
+
+// checkConfigFileOwnerMode refuses a ConfigFile that isn't the agent's
+// user's (euid: root, as the service runs) or that others may read: the
+// operator's settings are root's alone, 0600. A non-root agent (a test)
+// can't read a root file of 0600, so its own uid stands in for root.
+func checkConfigFileOwnerMode(path string, uid, euid int, perm fs.FileMode) error {
+	if uid != euid {
+		want := "root's (chown root it)"
+		if euid != 0 {
+			want = fmt.Sprintf("uid %d's", euid)
+		}
+		return fmt.Errorf("%s: owned by uid %d: want %s", path, uid, want)
+	}
+	if perm&0o077 != 0 {
+		return fmt.Errorf("%s: mode %04o: want 0600 (chmod 600 it)", path, perm)
+	}
+	return nil
 }

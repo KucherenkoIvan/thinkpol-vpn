@@ -21,7 +21,7 @@ func init() {
 	register(command{
 		path:        "up",
 		args:        "[-state dir] [-map file] [-mode tunnel|network|server] [flags]",
-		summary:     "run this node from the keys and map in its state directory (settings: flags, then config.json in it; without one, THINKPOL_* and node.json, and -mode device|server)",
+		summary:     "run this node from the keys and map in its state directory (each setting: its flag, else config.json's there, else the default)",
 		ownsSignals: true,
 		run:         runUp,
 	})
@@ -48,7 +48,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 		return fmt.Errorf("%w; and %v", derr, err)
 	}
 	if err != nil {
-		// The node file is read from the state directory, up's input.
+		// config.json is read from the state directory, up's input.
 		return inputAt(err, nil, []string{cfg.StateDir})
 	}
 	logs, err := agent.NewLogs(cfg.LogLevel, trace.LogOutput(e.stderr, cfg.Service))
@@ -88,19 +88,10 @@ func runUp(ctx context.Context, e env, args []string) error {
 	return agent.CleanStop(app.RunWith(ctx, app.Options{Logger: logs.Logger}, adapters...))
 }
 
-// upConfig is up's configuration: the flags', then the state directory's
-// config.json, or without one the environment's and the node file's
-// (agent.ApplySettings), validated; the zero Config when the
-// environment's can't be read.
+// upConfig is up's configuration: how the node runs from the flags over
+// agent.DefaultConfig, and its settings (agent.ApplySettings), validated.
 func upConfig(e env, args []string) (agent.Config, error) {
-	if err := agent.CheckEnvironment(); err != nil {
-		return agent.Config{}, err
-	}
-	cfg, err := agent.LoadConfig()
-	if err != nil {
-		return cfg, err
-	}
-	agent.ApplyOSDefaults(&cfg)
+	cfg := agent.DefaultConfig()
 	fs := flag.NewFlagSet("up", flag.ContinueOnError)
 	if err := config.BindFlags(fs, &cfg); err != nil {
 		return cfg, err
@@ -112,7 +103,7 @@ func upConfig(e env, args []string) (agent.Config, error) {
 	if fs.NArg() > 0 {
 		return cfg, errUsage
 	}
-	if err := agent.ApplySettings(&cfg, fs, cf); err != nil {
+	if err := agent.ApplySettings(&cfg, cf); err != nil {
 		return cfg, err
 	}
 	return cfg, config.Validate(&cfg)

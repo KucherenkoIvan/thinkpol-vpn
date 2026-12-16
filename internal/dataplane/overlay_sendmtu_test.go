@@ -7,14 +7,13 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// udp's max_send_mtu caps the network MTU its links are budgeted on as the
-// node's own link MTU does, the smaller of the two winning; unset, a link
-// keeps udp's default.
+// udp's max_send_mtu caps the network MTU its links are budgeted on, the
+// map's for the link too, never raising it; unset (or 0), a link keeps the
+// map's, or udp's default.
 func TestUDPsMaxSendMTUCapsTheBudget(t *testing.T) {
-	initial := func(maxSend string, nodeMTU int) int {
+	budget := func(maxSend string, fromMap int) int {
 		t.Helper()
 		u := udp.New(udp.Options{})
 		if maxSend != "" {
@@ -26,25 +25,24 @@ func TestUDPsMaxSendMTUCapsTheBudget(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, b := dataplane.AcceptedInbound(netmap.Section{}, reg, transport.SpaceID{}, nodeMTU)
-		return b.Initial()
-	}
-	byDefault, node1400, node1300 := initial("", 0), initial("", 1400), initial("", 1300)
-	if byDefault <= node1400 || node1400 <= node1300 {
-		t.Fatalf("budgets %d, %d, %d: want them falling with the link MTU", byDefault, node1400, node1300)
+		m, _ := dataplane.LinkBudgetsOf(&dataplane.PathConfig{}, &dataplane.InboundConfig{}, reg).Budget("udp", transport.Shaping{}, fromMap)
+		return m
 	}
 	for _, tc := range []struct {
 		maxSend string
-		node    int
-		want    int
+		fromMap int
+		want    int // the network MTU budgeted on
 	}{
-		{"0", 0, byDefault},
-		{"1400", 0, node1400},
-		{"1400", 1300, node1300},
-		{"1300", 1400, node1300},
+		{"", 0, udp.DefaultLinkMTU},
+		{"0", 0, udp.DefaultLinkMTU},
+		{"1400", 0, 1400},
+		{"1500", 0, 1500},
+		{"0", 1400, 1400},
+		{"1400", 1300, 1300},
+		{"1300", 1400, 1300},
 	} {
-		if got := initial(tc.maxSend, tc.node); got != tc.want {
-			t.Errorf("max_send_mtu %s, node %d: budget %d, want %d", tc.maxSend, tc.node, got, tc.want)
+		if got, want := budget(tc.maxSend, tc.fromMap), tc.want-180; got != want {
+			t.Errorf("max_send_mtu %q, the map's %d: budget %d, want %d", tc.maxSend, tc.fromMap, got, want)
 		}
 	}
 }

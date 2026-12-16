@@ -38,7 +38,7 @@
 // Each link's budget ([LinkBudgets]) is what it leaves after the
 // transport, the path header and WireGuard, on the network MTU under it.
 // For a datagram transport that is the map's for the link, capped by the
-// node's own setting ([EngineConfig.LinkMTU]), else the transport's
+// transport's own setting (transport.SendMTULimiter: udp's max_send_mtu), else the transport's
 // default (transport.LinkMTUDefaulter: 1460 for udp), else
 // [DefaultLinkMTU]; a stream transport (reality), whose packets TCP
 // segments to fit the path, is always budgeted on [DefaultLinkMTU], so a

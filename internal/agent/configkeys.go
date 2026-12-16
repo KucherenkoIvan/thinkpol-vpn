@@ -267,10 +267,7 @@ func checkString(f reflect.StructField, s string) error {
 	case "interface":
 		return checkInterfaceName(s)
 	case "upstream":
-		ups, err := ParseUpstreams(s)
-		if err == nil && len(ups) != 1 {
-			err = fmt.Errorf("DNS upstream %q: want one IP or IP:port", s)
-		}
+		_, err := parseUpstream(s)
 		return err
 	case "prefix":
 		_, err := parseEgressPrefix(s)
@@ -386,7 +383,7 @@ func setJSON(fv reflect.Value, f reflect.StructField, raw json.RawMessage) error
 }
 
 // decodeConfigFile reads config.json's data over c (its defaults): strict
-// as NodeFile (decodeSettings's rules), and every value checked and
+// (no unknown key, none twice, no null), and every value checked and
 // bounded, each error naming the key path. It records each key the file
 // holds in set.
 func decodeConfigFile(data []byte, c *FileConfig, set map[string]bool) error {
@@ -529,11 +526,7 @@ func BindConfigFlags(fs *flag.FlagSet) *ConfigFlags {
 		fs.Lookup(name).DefValue = def
 	}
 	for _, k := range configKeys() {
-		help := "config.json's " + k.path + ": " + k.field.Tag.Get("help")
-		if env := legacyEnv(k.flag); env != "" {
-			help += "; without a config.json also (env " + env + ")"
-		}
-		add(k.flag, help, k.field.Tag.Get("default"), k.kind == leafKey && k.field.Type.Kind() == reflect.Bool)
+		add(k.flag, "config.json's "+k.path+": "+k.field.Tag.Get("help"), k.field.Tag.Get("default"), k.kind == leafKey && k.field.Type.Kind() == reflect.Bool)
 	}
 	lists := map[string][]string{}
 	var order []string
@@ -553,18 +546,6 @@ func BindConfigFlags(fs *flag.FlagSet) *ConfigFlags {
 func (cf *ConfigFlags) Given(name string) bool {
 	f := cf.byName[name]
 	return f != nil && f.set
-}
-
-// GivenNames are the names of the flags given, sorted.
-func (cf *ConfigFlags) GivenNames() []string {
-	var names []string
-	for name, f := range cf.byName {
-		if f.set {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
-	return names
 }
 
 // apply takes the flags given over c (the file's over the defaults):
