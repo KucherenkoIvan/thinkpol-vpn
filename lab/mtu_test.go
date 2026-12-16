@@ -45,13 +45,13 @@ nft add rule inet tp300 out icmpv6 type packet-too-big drop`, router.Interface(l
 		cross bool
 	}{
 		{"udp's default", nil, 1280, true},
-		{"the old 1500", []string{"-link-mtu", "1500"}, 1320, false},
+		{"the old 1500", []string{"-transports.udp.options", maxSendMTU(1500)}, 1320, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			srv := startUp(t, server, c.args...)
 			waitStatusFor(t, server, 90*time.Second, nil, mapApplied(version))
 			waitLog(t, srv, workerApplied(version))
-			d := dev.Start(t, upCommand(dev, nil, c.args...)...)
+			d := startUp(t, dev, c.args...)
 			st := waitStatusFor(t, dev, 90*time.Second, nil, connection("connected"), linkUp)
 			if st.DataPlane.MTU != c.mtu {
 				t.Fatalf("overlay MTU %d, want %d", st.DataPlane.MTU, c.mtu)

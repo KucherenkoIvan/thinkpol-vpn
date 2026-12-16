@@ -370,7 +370,7 @@ func TestCacheSetupNeverFailsARun(t *testing.T) {
 
 // exitZeroEnv makes TestExitZeroFailsTheRun, run again as a child, call
 // os.Exit(0) the way a broken test or the code under it can.
-const exitZeroEnv = "THINKPOL_TEST_EXIT_ZERO"
+const exitZeroEnv = "THINKPOL_LAB_EXIT_ZERO"
 
 // A test binary run as goTest runs it fails when a test calls os.Exit(0),
 // as under go test; otherwise it exits 0 with the rest of its tests unrun,

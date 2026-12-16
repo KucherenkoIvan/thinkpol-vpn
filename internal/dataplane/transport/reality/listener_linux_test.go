@@ -22,7 +22,7 @@ import (
 const (
 	// slowRootsChild names the child's part: slowRootsListen or
 	// slowRootsCancel.
-	slowRootsChild  = "THINKPOL_TEST_SLOW_ROOTS_CHILD"
+	slowRootsChild  = "THINKPOL_LAB_SLOW_ROOTS_CHILD"
 	slowRootsListen = "listen"
 	slowRootsCancel = "cancel"
 	// slowRootsWait is the child's detectWait; the parent holds the child's

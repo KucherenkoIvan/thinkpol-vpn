@@ -420,11 +420,11 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 	// is the router's far address, where nothing answers.
 	startResolved(t, dev, router.IPv4(lab.NetServers))
 
-	srv := startUp(t, server, "-map-poll", "1s")
+	srv := startUp(t, server)
 	// The crash posture (TP-048) would put the kill switch in place under
 	// "all but domestic", and its chain would refuse the guard's test
 	// ping before the guard's counts it: both are last at output.
-	up := startUp(t, dev, "-map-poll", "1s", "-fail-closed-after-crash=false")
+	up := startUp(t, dev, "-device.fail-closed-after-crash=false")
 	waitLog(t, srv, workerApplied(v1))
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced)
 	waitLog(t, up, `msg="blob fetched" .*name=dm`)

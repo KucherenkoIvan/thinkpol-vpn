@@ -49,13 +49,12 @@ func TestIngressOffAdmitsOnlyServers(t *testing.T) {
 	for name, n := range nodes {
 		space.install(t, n, name, v1)
 	}
-	up := map[string]*lab.Process{
-		// server-1's worker dials server-2 out of its namespace, on the
-		// lab's private network, which dials refuse unless allowed.
-		"server-1": startUp(t, s1, "-map-poll", "1s", "-egress-allowed", netip.PrefixFrom(s1.IPv4(lab.NetServers), 24).Masked().String()),
-		"server-2": startUp(t, s2, "-map-poll", "1s"),
-		"device-a": startUp(t, devA, "-map-poll", "1s"),
-		"device-b": startUp(t, devB, "-map-poll", "1s"),
+	// server-1's worker dials server-2 out of its namespace, on the lab's
+	// private network, which dials refuse unless allowed.
+	configure(t, s1, egressTo(netip.PrefixFrom(s1.IPv4(lab.NetServers), 24).Masked()))
+	up := map[string]*lab.Process{}
+	for name, n := range nodes {
+		up[name] = startUp(t, n)
 	}
 	waitLog(t, up["server-2"], `msg="map applied" .*version=`+version1+` .*ingress=on egress=off`)
 

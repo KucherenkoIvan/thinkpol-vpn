@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,37 +17,81 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
+// onSIGHUPOnly has a node read a new map at a SIGHUP alone (startUp's env).
+const onSIGHUPOnly = "THINKPOL_LAB_MAP_POLL=1h"
+
 // upCommand is the command line of `thinkpol up` with args on node n, after
-// env (NAME=value) if any. A server-* runs in server mode unless args name
-// a mode: a node runs in server mode only when told to, whatever its kind
-// in the map (TP-111). Every lab test starts its nodes' `thinkpol up`
-// through here, so a change to how a node starts is made once.
-func upCommand(n *lab.Node, env []string, args ...string) []string {
-	var cmd []string
-	if len(env) > 0 {
-		cmd = append([]string{"env"}, env...)
-	}
-	cmd = append(cmd, "thinkpol", "up")
-	if strings.HasPrefix(n.Name, "server-") && !slices.ContainsFunc(args, func(a string) bool { return a == "-mode" || strings.HasPrefix(a, "-mode=") }) {
-		cmd = append(cmd, "-mode", "server")
-	}
-	return append(cmd, args...)
+// env (NAME=value) if any: the node's settings are its config.json's
+// (configure), and it checks its map file every second, not every five.
+// Every lab test starts its nodes' `thinkpol up` through here, so a change
+// to how a node starts is made once.
+func upCommand(env []string, args ...string) []string {
+	return slices.Concat([]string{"env", "THINKPOL_LAB_MAP_POLL=1s"}, env, []string{"thinkpol", "up"}, args)
 }
 
 // startUp starts `thinkpol up` with args on node n (upCommand), stopped when
 // the test ends.
 func startUp(t *testing.T, n *lab.Node, args ...string) *lab.Process {
 	t.Helper()
-	return n.Start(t, upCommand(n, nil, args...)...)
+	return n.Start(t, upCommand(nil, args...)...)
 }
 
-// startUpWithoutMode starts `thinkpol up` with args and no -mode on node n,
-// stopped when the test ends: TP-111's case, a server-* started without
-// -mode runs as a device.
-func startUpWithoutMode(t *testing.T, n *lab.Node, args ...string) *lab.Process {
+// configure writes node n's config.json: the lab's default for a node of
+// its name, with each of over, a JSON object of what the test sets
+// otherwise, merged into it in turn (objects key by key, anything else
+// replaced). A server-* is a server with every role and a namespace per
+// worker, any other node a tunnel device; both have every transport. A
+// node runs as a server only when its config.json says so, whatever its
+// kind in the map (TP-111).
+func configure(t *testing.T, n *lab.Node, over ...string) {
 	t.Helper()
-	return n.Start(t, append([]string{"thinkpol", "up"}, args...)...)
+	base := `{"mode": "tunnel", "transports": {"reality": {}, "udp": {}}}`
+	if strings.HasPrefix(n.Name, "server-") {
+		base = `{"mode": "server", "server": {"isolation": "supervisor", "ingress": {}, "relay": {}, "egress": {}}, "transports": {"reality": {}, "udp": {}}}`
+	}
+	var config map[string]any
+	for _, s := range append([]string{base}, over...) {
+		var o map[string]any
+		if err := json.Unmarshal([]byte(s), &o); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+		config = merge(config, o)
+	}
+	data, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.WriteFile(t, stateDir+"/config.json", data)
+	n.MustExec(t, "chmod", "600", stateDir+"/config.json")
 }
+
+func merge(into, over map[string]any) map[string]any {
+	if into == nil {
+		return over
+	}
+	for k, v := range over {
+		a, aok := into[k].(map[string]any)
+		b, bok := v.(map[string]any)
+		if aok && bok {
+			v = merge(a, b)
+		}
+		into[k] = v
+	}
+	return into
+}
+
+// containerIsolation is a server in container mode (configure).
+const containerIsolation = `{"server": {"isolation": "container"}}`
+
+// egressTo is a server whose egress and dials may reach prefixes
+// (configure): the lab's networks are private, which both refuse.
+func egressTo(prefixes ...netip.Prefix) string {
+	b, _ := json.Marshal(prefixes)
+	return `{"server": {"egress": {"private_prefixes": ` + string(b) + `}}}`
+}
+
+// maxSendMTU is udp's options object capping its links' network MTU.
+func maxSendMTU(mtu int) string { return fmt.Sprintf(`{"max_send_mtu": %d}`, mtu) }
 
 // nodeStatus is the part of `thinkpol status -json` the lab reads
 // (the localapi package doc, "JSON"; the Status message in

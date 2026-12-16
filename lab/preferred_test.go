@@ -57,7 +57,7 @@ func TestALinkReturnsToRealityAfterFallingBackToUDP(t *testing.T) {
 	srv := startUp(t, server)
 	waitStatusFor(t, server, 90*time.Second, nil, mapApplied(version))
 	waitLog(t, srv, workerApplied(version))
-	dev.Start(t, upCommand(dev, []string{"THINKPOL_LAB=1", "THINKPOL_LAB_MTU_RAISE_HOLD=" + raiseHold.String()})...)
+	dev.Start(t, upCommand([]string{"THINKPOL_LAB=1", "THINKPOL_LAB_MTU_RAISE_HOLD=" + raiseHold.String()})...)
 	s4, _ := space.overlay(1)
 	waitStatusFor(t, dev, 90*time.Second, nil, connection("connected"), activeLink("reality"), overlayMTU(1370))
 	ping(t, dev, s4)

@@ -60,11 +60,12 @@ func osResolvConf(resolver netip.Addr) []byte {
 // them; the zero Prefix covers none.
 func startServerExit(t *testing.T, server *lab.Node, upstream netip.Addr, version string, egressAllowed netip.Prefix) *lab.Process {
 	t.Helper()
-	args := []string{"-dns-upstream", upstream.String() + ":5353"}
+	over := []string{fmt.Sprintf(`{"server": {"egress": {"dns_upstream": ["%s:5353"]}}}`, upstream)}
 	if egressAllowed.IsValid() {
-		args = append(args, "-egress-allowed", egressAllowed.String())
+		over = append(over, egressTo(egressAllowed))
 	}
-	exit := startUp(t, server, args...)
+	configure(t, server, over...)
+	exit := startUp(t, server)
 	waitLog(t, exit, workerApplied(version))
 	return exit
 }
