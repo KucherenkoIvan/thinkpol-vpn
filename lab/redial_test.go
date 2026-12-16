@@ -381,7 +381,7 @@ const (
 // TCP goes over a clean link shaped to 1 and then 2 Mbit/s makes the
 // outer TCP lose some of its own segments at the router's queue (TP-302's
 // sweep: 1.62 % at 1 Mbit/s, 0.60–1.66 % at 2), below the 4 % threshold:
-// device-a never tries a fresh connection.
+// device-a never tries a fresh connection, and neither end closes the link.
 func TestASaturatedCleanUplinkDoesNotRedial(t *testing.T) {
 	lab.LongTest(t)
 	t.Parallel()
@@ -397,6 +397,11 @@ func TestASaturatedCleanUplinkDoesNotRedial(t *testing.T) {
 			t.Errorf("%g Mbit/s: no redial counts read", rate)
 		} else if c.tried != 0 {
 			t.Errorf("%g Mbit/s: redials %s on a clean link, want none", rate, c.redials)
+		}
+		// The writer waits on the unsent bound nearly all the time: no
+		// liveness rule may take that for a dead link.
+		if len(c.closed) != 0 {
+			t.Errorf("%g Mbit/s: links closed on a clean link, want none:\n%s", rate, strings.Join(c.closed, "\n"))
 		}
 	}
 }

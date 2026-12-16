@@ -1,11 +1,14 @@
 package path
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -300,47 +303,196 @@ func holdAfter(w *wire, n int) {
 	}
 }
 
+// slowAfter makes w hold its writer until free closes, and from then on d
+// in each write, as a stream does whose full send buffer drains again.
+func (h *harness) slowAfter(w *wire, free <-chan struct{}, d time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.hold = func() <-chan struct{} {
+		select {
+		case <-free:
+		default:
+			return free
+		}
+		held := make(chan struct{})
+		h.clock.AfterFunc(d, func() { close(held) })
+		return held
+	}
+}
+
+// busyBounds are S + R + T with the shortest and the longest draws.
+var busyBounds = []struct {
+	name string
+	tune func(*Options)
+	want time.Duration
+}{
+	{"shortest", nil, 2 * time.Second},
+	{"longest", slowest, 4500 * time.Millisecond},
+}
+
 // A link that dies under traffic on a stream whose buffer fills before S is
 // over: the writer is held in one write, so no frame written S after the
 // last answer ever tells the rules. The held write counts as one: closed
 // S + R + T after the last answer all the same, not after the idle wait. A
-// burst's first frame that is held (the buffer filled as the link fell
-// quiet) counts from its own write, S + R + T after it.
+// frame held S or more after the last answer (the buffer filled as the link
+// fell quiet) counts from its own write, S + R + T after it, whatever the
+// frame: a keepalive, which expects no answer, and a V1 packet with no room
+// for seq and ack, too. The close line says how long the write was held.
 func TestALinkWhoseWriterIsHeldClosesWithinTheBusyBound(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		tune func(*Options)
-		want time.Duration
-	}{
-		{"shortest", nil, 2 * time.Second},
-		{"longest", slowest, 4500 * time.Millisecond},
-	} {
-		t.Run(tc.name+", held before S", func(t *testing.T) {
+	const quiet = 4 * time.Second
+	packet := func(f []byte) func(*link) {
+		return func(l *link) {
+			b := getBuf()
+			*b = (*b)[:copy(*b, f)]
+			l.send(b)
+		}
+	}
+	v1 := func(n int) []byte { return v1Packet(NodeID{9}, NodeID{2}, n) }
+	for _, tc := range busyBounds {
+		for _, held := range []struct {
+			name  string
+			after int // writes the wire still takes
+			quiet time.Duration
+			limit int // the wire's, if any
+			send  func(*link)
+		}{
+			{"held before S", 5, 0, 0, data},
+			{"a burst's first frame held", 0, quiet, 0, data},
+			{"a keepalive held", 0, quiet, 0, packet(v1(keepaliveSize))},
+			{"a V1 packet that fills its buffer held", 0, quiet, 0, packet(v1(transport.MaxPacketSize - headerSizeV1))},
+			{"a V1 packet refused longer held", 1, quiet, headerSizeV1 + 1000 + seqAckSize - 1, packet(v1(1000))},
+		} {
+			t.Run(tc.name+", "+held.name, func(t *testing.T) {
+				t.Parallel()
+				bubble(t, func(t *testing.T) {
+					log := &closeLog{}
+					h := newHarness(t, func(o *Options) {
+						if tc.tune != nil {
+							tc.tune(o)
+						}
+						o.Log = slog.New(slog.NewTextHandler(log, nil))
+					})
+					la, lb, ab, ba := h.link("reality", transport.Shaping{})
+					h.run(3*time.Second, func() { data(la); data(lb) })
+					h.run(h.step, nil) // the last frames are written and answered
+					lose(ab, ba)
+					ab.mu.Lock()
+					ab.limit = held.limit
+					ab.mu.Unlock()
+					holdAfter(ab, held.after)
+					h.run(held.quiet, nil)
+					held.send(la)
+					var each func()
+					if held.quiet == 0 {
+						each = func() { data(la) }
+					}
+					got := h.closedAfterAnswer(la, 40*time.Second, each)
+					near(t, "A closed", got, held.quiet+tc.want+closeGrace, 4*h.step)
+					blocked := log.writeBlocked(t, h.b.id)
+					near(t, "A's write had been held", blocked, tc.want, time.Duration(held.after+5)*h.step)
+				})
+			})
+		}
+	}
+}
+
+// closeLog is a log both nodes write to.
+type closeLog struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *closeLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+// writeBlocked is what the close line of the link to neighbor says of its
+// writer.
+func (l *closeLog) writeBlocked(t *testing.T, neighbor NodeID) time.Duration {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for line := range strings.Lines(l.b.String()) {
+		if !strings.Contains(line, `msg="link closed"`) || !strings.Contains(line, fmt.Sprintf("neighbor=%v ", neighbor)) {
+			continue
+		}
+		_, after, _ := strings.Cut(line, "write_blocked=")
+		d, err := time.ParseDuration(strings.TrimSpace(strings.SplitN(after+" ", " ", 2)[0]))
+		if err != nil {
+			t.Fatalf("no write_blocked in %q", line)
+		}
+		return d
+	}
+	t.Fatalf("no close line of the link to %v in:\n%s", neighbor, l.b.String())
+	return 0
+}
+
+// A stall that ends before S + R + T is over closes nothing: the link
+// turned suspect behind its held writer, and the answers that come once the
+// stream moves again clear that, though the buffer still drains and the
+// writer is in a write nearly all the time.
+func TestALinkWhoseWriterIsFreedInTimeStaysUp(t *testing.T) {
+	for _, tc := range busyBounds {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			bubble(t, func(t *testing.T) {
 				h := newHarness(t, tc.tune)
 				la, lb, ab, ba := h.link("reality", transport.Shaping{})
-				h.run(3*time.Second, func() { data(la); data(lb) })
-				lose(ab, ba)
-				holdAfter(ab, 5)
-				got := h.closedAfterAnswer(la, 40*time.Second, func() { data(la) })
-				near(t, "A closed", got, tc.want, 3*h.step)
+				traffic := func() { data(la); data(lb) }
+				h.run(3*time.Second, traffic)
+				free := make(chan struct{})
+				h.slowAfter(ab, free, 200*time.Millisecond)
+				// The answers come in the middle of a later write.
+				ba.mu.Lock()
+				ba.delay = 100 * time.Millisecond
+				ba.mu.Unlock()
+				h.run(tc.want-500*time.Millisecond, traffic)
+				if !la.doubted() {
+					t.Fatal("the link isn't suspect with its writer held past S + R")
+				}
+				close(free)
+				h.run(10*time.Second, traffic)
+				if !la.up() || !lb.up() {
+					t.Fatal("the link closed though its writer was freed in time")
+				}
+				if la.doubted() {
+					t.Error("the link is still suspect under answered traffic")
+				}
 			})
 		})
-		t.Run(tc.name+", a burst's first frame held", func(t *testing.T) {
-			t.Parallel()
+	}
+}
+
+// A write begun before the far end showed that it reads acks, and held
+// since, counts once it has: the busy rules take over from the V1 rule with
+// the writer already stuck.
+func TestAWriteHeldSinceBeforeTheSwitchCounts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		send func(*link)
+		held time.Duration // the write's begin after the last answer
+	}{
+		{"a packet", data, 0},
+		{"a probe", func(*link) {}, probeEveryV1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			bubble(t, func(t *testing.T) {
-				h := newHarness(t, tc.tune)
-				la, lb, ab, ba := h.link("reality", transport.Shaping{})
-				h.run(3*time.Second, func() { data(la); data(lb) })
-				h.run(h.step, nil) // the last frames are written and answered
-				lose(ab, ba)
+				h := newHarness(t, nil)
+				x, y, ab, _ := h.pipe()
+				y.respond = olderNode
+				la := h.a.addLink(NodeID{9}, x, true, "reality", 0, transport.Shaping{})
+				h.until("the link up", time.Second, la.up, nil)
 				holdAfter(ab, 0)
-				const quiet = 4 * time.Second
-				h.run(quiet, nil)
-				data(la)
-				got := h.closedAfterAnswer(la, 40*time.Second, nil)
-				near(t, "A closed", got, quiet+tc.want, 4*h.step)
+				tc.send(la)
+				h.run(tc.held+h.step, nil)
+				if err := y.WritePacket([]byte{kindProbe, flagReadsAcks, 1, 2, 3, 4, 5, 6, 7, 8}); err != nil {
+					t.Fatal(err)
+				}
+				h.until("the switch", time.Second, la.acking, nil)
+				got := h.closedAfterAnswer(la, 20*time.Second, nil)
+				near(t, "closed", got, tc.held+2*time.Second, 5*h.step)
 			})
 		})
 	}
@@ -353,13 +505,9 @@ func TestAHeldWriterThatIsAnsweredSendsNoProbes(t *testing.T) {
 	bubble(t, func(t *testing.T) {
 		h := newHarness(t, nil)
 		la, lb, ab, ba := h.link("reality", transport.Shaping{})
-		ab.mu.Lock()
-		ab.hold = func() <-chan struct{} {
-			held := make(chan struct{})
-			h.clock.AfterFunc(400*time.Millisecond, func() { close(held) })
-			return held
-		}
-		ab.mu.Unlock()
+		free := make(chan struct{})
+		close(free)
+		h.slowAfter(ab, free, 400*time.Millisecond)
 		traffic := func() { data(la); data(lb) }
 		h.run(3*time.Second, traffic)
 		from := h.elapsed()
