@@ -53,6 +53,7 @@ func (c *linuxConfigurator) Watch(ctx context.Context) (<-chan struct{}, error) 
 				return
 			}
 			if errors.Is(err, unix.ENOBUFS) {
+				c.events.add(eventLost)
 				signal() // events were lost: assume they mattered
 				continue
 			}
@@ -66,7 +67,8 @@ func (c *linuxConfigurator) Watch(ctx context.Context) (<-chan struct{}, error) 
 				continue
 			}
 			for _, m := range msgs {
-				if c.relevant(m) {
+				if e := c.eventOf(m); e != eventNone {
+					c.events.add(e)
 					signal()
 				}
 			}
@@ -75,42 +77,54 @@ func (c *linuxConfigurator) Watch(ctx context.Context) (<-chan struct{}, error) 
 	return out, nil
 }
 
-// relevant reports whether an event may call for an Apply: a link that
-// came, went or changed flags (a TUN going down takes its routes along
-// without a word for IPv4), a main-table default route of no owner or an
-// on-link route of the kernel's that changed, our routes deleted, or a
-// rule with our protocol added or deleted (a twin someone added beside
-// ours, which an Apply removes). A rule event that can't be read counts;
-// another protocol's rule never does, so other software's rule churn
-// drives no Apply. Our own adds count too: a re-Apply that adds rules
-// brings one more, which finds nothing to do.
-func (c *linuxConfigurator) relevant(m syscall.NetlinkMessage) bool {
+var _ EventCounter = (*linuxConfigurator)(nil)
+
+// WatchEvents counts the events Watch signalled for (EventCounter).
+func (c *linuxConfigurator) WatchEvents() WatchEvents { return c.events.events() }
+
+// eventOf says what kind of event m is if it may call for an Apply,
+// eventNone if not: a link that came, went or changed flags (a TUN going
+// down takes its routes along without a word for IPv4), a main-table
+// default route of no owner or an on-link route of the kernel's that
+// changed, our routes deleted (eventOwnRoute, whoever deleted them), or a rule with our protocol added or deleted (a twin someone
+// added beside ours, which an Apply removes). A rule event that can't be
+// read counts; another protocol's rule never does, so other software's
+// rule churn drives no Apply. Our own adds count too: a re-Apply that
+// adds rules brings one more, which finds nothing to do.
+func (c *linuxConfigurator) eventOf(m syscall.NetlinkMessage) watchEvent {
 	switch m.Header.Type {
 	case unix.RTM_DELLINK:
-		return true
+		return eventLink
 	case unix.RTM_NEWLINK:
 		// Wireless events and statistics come with no flag changed.
-		return len(m.Data) >= unix.SizeofIfInfomsg && nl.DeserializeIfInfomsg(m.Data).Change != 0
+		if len(m.Data) >= unix.SizeofIfInfomsg && nl.DeserializeIfInfomsg(m.Data).Change != 0 {
+			return eventLink
+		}
+		return eventNone
 	case unix.RTM_NEWRULE, unix.RTM_DELRULE:
 		r, err := parseRawRule(m.Data)
-		return err != nil || r.protocol == c.proto // unreadable: assume it mattered
+		if err != nil || r.protocol == c.proto { // unreadable: assume it mattered
+			return eventRule
+		}
+		return eventNone
 	}
 	if len(m.Data) < unix.SizeofRtMsg {
-		return false
+		return eventNone
 	}
 	h := nl.DeserializeRtMsg(m.Data)
 	switch m.Header.Type {
 	case unix.RTM_DELROUTE:
 		if h.Protocol == uint8(c.proto) {
-			return true
+			return eventOwnRoute
 		}
 		fallthrough
 	case unix.RTM_NEWROUTE:
 		if h.Table != unix.RT_TABLE_MAIN || h.Type != unix.RTN_UNICAST {
-			return false
+			return eventNone
 		}
-		return h.Protocol == unix.RTPROT_KERNEL ||
-			h.Dst_len == 0 && !isOwnerProtocol(netlink.RouteProtocol(h.Protocol))
+		if h.Protocol == unix.RTPROT_KERNEL || h.Dst_len == 0 && !isOwnerProtocol(netlink.RouteProtocol(h.Protocol)) {
+			return eventRoute
+		}
 	}
-	return false
+	return eventNone
 }

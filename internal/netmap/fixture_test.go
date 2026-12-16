@@ -143,7 +143,7 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 	}
 	for _, e := range entries {
 		s := &sections[e]
-		s.Node.AllowIngress = true
+		s.Node.AllowIngress, s.Node.AllowRelay = true, true
 		for d := servers; d < n; d++ {
 			s.Inbound = append(s.Inbound,
 				InboundLink{Peer: ids[d], PeerKind: NodeDevice, Transport: "udp", Credential: cred(e, d, "udp"), LinkMTU: 1400},

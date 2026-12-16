@@ -263,7 +263,7 @@ func (k *fakeKernel) setUp(name string, up bool) error {
 	return nil
 }
 
-func (k *fakeKernel) watch(context.Context) (<-chan struct{}, error) {
+func (k *fakeKernel) watch(context.Context, *watchTally) (<-chan struct{}, error) {
 	return nil, errors.ErrUnsupported
 }
 

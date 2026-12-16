@@ -139,6 +139,8 @@ func (t *routeTable) Status() dataplane.RouteTableStatus {
 		Routes: st.Routes, LastApply: st.LastApply,
 		Reapplies: st.Reapplies, RulesAhead: st.RulesAhead, OverlayAhead: st.OverlayAhead,
 		CorruptRecords: st.CorruptRecords, UnownedRoutes: st.UnownedRoutes,
+		ReappliesBy: dataplane.RouteTableTriggers(st.ReappliesBy),
+		Events:      dataplane.RouteTableEvents(st.Events),
 	}
 }
 

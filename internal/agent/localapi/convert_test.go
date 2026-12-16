@@ -19,6 +19,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
@@ -127,17 +128,28 @@ func TestEveryCounterHasAName(t *testing.T) {
 	var dp dataplane.Status
 	dp.RouteTable.Enforced = true
 	n := uint64(0)
-	for _, v := range []reflect.Value{reflect.ValueOf(&dp.Router).Elem(), reflect.ValueOf(&dp.Path).Elem(), reflect.ValueOf(&dp.RouteTable).Elem()} {
+	// number gives every counter, nested ones too, a value of its own.
+	var number func(v reflect.Value)
+	number = func(v reflect.Value) {
 		for i := range v.NumField() {
-			switch f := v.Field(i); f.Kind() {
+			f := v.Field(i)
+			if !f.CanSet() {
+				continue
+			}
+			switch f.Kind() {
 			case reflect.Uint64:
 				n++
 				f.SetUint(n)
 			case reflect.Int:
 				n++
 				f.SetInt(int64(n))
+			case reflect.Struct:
+				number(f)
 			}
 		}
+	}
+	for _, v := range []reflect.Value{reflect.ValueOf(&dp.Router).Elem(), reflect.ValueOf(&dp.Path).Elem(), reflect.ValueOf(&dp.RouteTable).Elem()} {
+		number(v)
 	}
 	dp.InterfaceReapplies = n + 1
 	got := dataPlaneProto(&dp, 0, "").GetCounters()
@@ -271,13 +283,13 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 	}
 }
 
-// A link's own drops, by lane, and its unsent bound reach its Link: the
-// node's totals alone don't say which link a congested path is. A refused
-// bound is a node counter, shown as refused, not dropped.
+// A link's own drops, by lane, reach its Link: the node's totals alone
+// don't say which link a congested path is. A refused unsent bound is a
+// node counter, shown as refused, not dropped.
 func TestLinkDropsReachTheStatus(t *testing.T) {
 	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Links: []path.LinkStatus{
-			{Transport: "reality", QueueFull: 3, WGControlQueueFull: 5, QueueExpired: 7, UnsentBound: 312500},
+			{Transport: "reality", QueueFull: 3, WGControlQueueFull: 5, QueueExpired: 7},
 		}}},
 		Path: path.Counters{UnsentBoundRefused: 2},
 	}}
@@ -286,8 +298,8 @@ func TestLinkDropsReachTheStatus(t *testing.T) {
 	if len(ls) != 1 {
 		t.Fatalf("links %v, want 1", ls)
 	}
-	if l := ls[0]; l.GetQueueFull() != 3 || l.GetWgControlQueueFull() != 5 || l.GetQueueExpired() != 7 || l.GetUnsentBound() != 312500 {
-		t.Errorf("queue_full %d, wg_control_queue_full %d, queue_expired %d, unsent_bound %d; want 3, 5, 7, 312500", l.GetQueueFull(), l.GetWgControlQueueFull(), l.GetQueueExpired(), l.GetUnsentBound())
+	if l := ls[0]; l.GetQueueFull() != 3 || l.GetWgControlQueueFull() != 5 || l.GetQueueExpired() != 7 {
+		t.Errorf("queue_full %d, wg_control_queue_full %d, queue_expired %d; want 3, 5, 7", l.GetQueueFull(), l.GetWgControlQueueFull(), l.GetQueueExpired())
 	}
 	if n := dp.GetCounters()["path.unsent_bound_refused"]; n != 2 {
 		t.Errorf("path.unsent_bound_refused %d, want 2", n)
@@ -351,15 +363,20 @@ func TestTheDNSRefusalsCausesAreSanitized(t *testing.T) {
 	}
 }
 
-// A dialed neighbor's loss-driven redials and each link's resent share
-// reach the status and the CLI; a link never judged has no share.
-func TestRedialsAndResentShareReachStatusAndCLI(t *testing.T) {
+// A dialed neighbor's loss-driven redials, each link's health as its
+// transport last reported it and its transport's diagnostics reach the
+// status and the CLI; a link never asked has no health, one with no
+// diagnostics none.
+func TestRedialsHealthAndDiagReachStatusAndCLI(t *testing.T) {
 	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Up: true, Dialed: true,
 			Redials: path.RedialCounts{Tried: 3, Moved: 1, Kept: 2},
 			Links: []path.LinkStatus{
-				{Transport: "reality", Dialed: true, Active: true, Up: true, ResentShare: 0.0531, ResentMeasured: true},
-				{Transport: "udp", Dialed: true},
+				{Transport: "reality", Dialed: true, Active: true, Up: true, HealthPulled: true,
+					Health: transport.Report{Health: transport.Degraded, Reason: "loss"},
+					Diag:   map[string]string{"resent_share": "0.053100", "unsent_bound": "312500"}},
+				{Transport: "udp", Dialed: true, HealthPulled: true},
+				{Transport: "reality", Up: true, Diag: map[string]string{"unsent_bound": "0"}},
 			}}},
 	}}
 	out := statusProto(st, "")
@@ -368,16 +385,69 @@ func TestRedialsAndResentShareReachStatusAndCLI(t *testing.T) {
 		t.Errorf("redials tried %d, moved %d, kept %d; want 3, 1, 2", n.GetRedialsTried(), n.GetRedialsMoved(), n.GetRedialsKept())
 	}
 	ls := n.GetLinks()
-	if ls[0].GetResentShare() == nil || ls[0].GetResentShare().GetValue() != 0.0531 || ls[1].GetResentShare() != nil {
-		t.Errorf("resent shares %v and %v, want 0.0531 and unset", ls[0].GetResentShare(), ls[1].GetResentShare())
+	if ls[0].GetHealth() != localapiv1.LinkHealth_LINK_HEALTH_DEGRADED || ls[0].GetHealthReason() != "loss" ||
+		ls[1].GetHealth() != localapiv1.LinkHealth_LINK_HEALTH_HEALTHY || ls[2].GetHealth() != localapiv1.LinkHealth_LINK_HEALTH_UNSPECIFIED {
+		t.Errorf("health %v %q, %v, %v; want degraded loss, healthy, unspecified", ls[0].GetHealth(), ls[0].GetHealthReason(), ls[1].GetHealth(), ls[2].GetHealth())
+	}
+	if d := ls[0].GetDiag(); d["resent_share"] != "0.053100" || d["unsent_bound"] != "312500" || len(ls[1].GetDiag()) != 0 {
+		t.Errorf("diag %v and %v, want reality's two keys and none", d, ls[1].GetDiag())
 	}
 	var text bytes.Buffer
 	if err := WriteStatus(&text, out, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"reality (dialed active up resent 5.3%)", "udp (dialed)", "redialed on loss 3 (moved 1, kept 2)"} {
+	for _, want := range []string{"reality (dialed active up degraded: loss; resent_share=0.053100 unsent_bound=312500)", "udp (dialed healthy)",
+		"reality (up; unsent_bound=0)", "redialed on loss 3 (moved 1, kept 2)"} {
 		if !strings.Contains(text.String(), want) {
 			t.Errorf("status text has no %q:\n%s", want, text.String())
+		}
+	}
+}
+
+// The route table's line splits its re-applies by trigger and lists the
+// routing events behind them, each only where nonzero; with none, the
+// line is as it was.
+func TestTheRouteTableLineSaysWhatTriggeredItsReapplies(t *testing.T) {
+	for _, tc := range []struct {
+		rt   dataplane.RouteTableStatus
+		want []string
+		not  []string
+	}{
+		{
+			rt: dataplane.RouteTableStatus{
+				Enforced: true, Routes: 16, Reapplies: 9,
+				ReappliesBy: dataplane.RouteTableTriggers{Change: 6, Backstop: 2, Resume: 1},
+				Events:      dataplane.RouteTableEvents{Links: 40, Routes: 12, OwnRoutes: 3, Lost: 1},
+			},
+			want: []string{
+				"16 routes, re-applied 9 times (change 6, backstop 2, resume 1)\n",
+				"routing events seen: links 40, routes 12, own_routes 3, lost 1\n",
+			},
+		},
+		{
+			rt:   dataplane.RouteTableStatus{Enforced: true, Routes: 4, Reapplies: 3, ReappliesBy: dataplane.RouteTableTriggers{Retry: 2, Guard: 1}, Events: dataplane.RouteTableEvents{Addresses: 5, Rules: 2}},
+			want: []string{"4 routes, re-applied 3 times (retry 2, guard 1)\n", "routing events seen: addresses 5, rules 2\n"},
+		},
+		{
+			rt:   dataplane.RouteTableStatus{Enforced: true, Routes: 4},
+			want: []string{"4 routes, re-applied 0 times\n"},
+			not:  []string{"routing events", "times ("},
+		},
+	} {
+		out := statusProto(agent.Status{Connection: agent.Connected, DataPlane: &dataplane.Status{RouteTable: tc.rt}}, "")
+		var text bytes.Buffer
+		if err := WriteStatus(&text, out, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(text.String(), w) {
+				t.Errorf("%+v: no %q in\n%s", tc.rt, w, text.String())
+			}
+		}
+		for _, n := range tc.not {
+			if strings.Contains(text.String(), n) {
+				t.Errorf("%+v: %q in\n%s", tc.rt, n, text.String())
+			}
 		}
 	}
 }

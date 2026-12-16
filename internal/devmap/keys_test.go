@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
@@ -47,6 +49,11 @@ func TestKeyFilesRoundTrip(t *testing.T) {
 	names, err := ReadNames(dir)
 	if err != nil || len(names) != 2 || names[nodes[0].ID] != "device-a" || names[nodes[1].ID] != "server-1" {
 		t.Fatalf("names %v, %v", names, err)
+	}
+
+	rk, err := ReadRecoveryKey(filepath.Join(offline, RecoveryKeyFile))
+	if err != nil || rk.ID != space.ID || !rk.Recovery.Equal(space.Recovery) || strings.Contains(fmt.Sprint(rk), hex.EncodeToString(space.Recovery.Seed())) {
+		t.Fatalf("recovery key %v, %v", rk, err)
 	}
 
 	// The recovery key went where it was told, and only there.
@@ -243,18 +250,20 @@ func TestKeyFileErrorsNameTheirLocation(t *testing.T) {
 		}
 		return p
 	}
-	id := `node-id: "0102030405060708"` + "\n"
+	id := `node-id: "tpnid:0102030405060708"` + "\n"
 	key := strings.Repeat("11", 32)
+	sk := func(hex string) string { return "map-private-key: tpmapsk:" + hex + "\n" }
+	wg := "wireguard-private-key: tpwgsk:" + key + "\n"
 	for _, tt := range []struct {
 		file, content, want string
 		pub                 bool
 	}{
-		{"a.key", id + "map-key: 00\nwireguard-key: " + key + "\n", "a.key:2:10: map-key: node private key must be 32 hex bytes", false},
-		{"b.key", id + "map-key: " + key + "\nwireguard-key: " + key + "\nextra: 1\n", `b.key:4:8: unknown field "extra"`, false},
-		{"c.key", id + "map-key: " + key + "\n", "c.key: wireguard-key is missing", false},
-		{"d.key", `node-id: "0000000000000000"` + "\nmap-key: " + key + "\nwireguard-key: " + key + "\n", "d.key:1:10: node-id is zero", false},
-		{"e.pub", id + "map-key: " + strings.Repeat("00", 32) + "\nwireguard-key: " + key + "\n", "e.pub:2:10: map-key: node public key", true}, // low-order
-		{"f.key", id + "map-key: [1]\nwireguard-key: " + key + "\n", "f.key:2:10: expected a single value", false},
+		{"a.key", id + sk("00") + wg, "a.key:2:18: map-private-key: node private key must be 32 hex bytes", false},
+		{"b.key", id + sk(key) + wg + "extra: " + key + "\n", `b.key:4:1: unknown field "extra"`, false},
+		{"c.key", id + sk(key), "c.key: wireguard-private-key is missing", false},
+		{"d.key", `node-id: "tpnid:0000000000000000"` + "\n" + sk(key) + wg, "d.key:1:10: node-id is zero", false},
+		{"e.pub", id + "map-public-key: tpmappk:" + strings.Repeat("00", 32) + "\nwireguard-public-key: tpwgpk:" + key + "\n", "e.pub:2:17: map-public-key: node public key", true}, // low-order
+		{"f.key", id + "map-private-key: [1]\n" + wg, "f.key:2:18: expected a single value", false},
 	} {
 		path := write(tt.file, tt.content)
 		var err error
@@ -265,16 +274,138 @@ func TestKeyFileErrorsNameTheirLocation(t *testing.T) {
 		}
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v\nwant %q", tt.file, err, tt.want)
+		} else if strings.Contains(err.Error(), key) {
+			t.Errorf("%s: the error quotes a value: %v", tt.file, err)
 		}
 	}
 
-	// Hex that YAML would take for a number is read as written.
-	digits, float := strings.Repeat("12", 32), "1e"+strings.Repeat("0", 62)
-	k, err := ReadNodeKey(write("g.key", "node-id: 1234567812345678\nmap-key: "+digits+"\nwireguard-key: "+float+"\n"))
-	if err != nil || hex.EncodeToString(k.Map[:]) != digits || hex.EncodeToString(k.WireGuard[:]) != float || k.ID.String() != "1234567812345678" {
-		t.Errorf("numeric-looking hex: %v", err)
+	// Unquoted values read as written.
+	k, err := ReadNodeKey(write("g.key", "node-id: tpnid:1234567812345678\nmap-private-key: tpmapsk:"+key+"\n"+wg))
+	if err != nil || hex.EncodeToString(k.Map[:]) != key || k.ID.String() != "1234567812345678" {
+		t.Errorf("unquoted values: %v", err)
 	}
-	if _, err := netmap.ParseNodeID(k.ID.String()); err != nil {
+
+	// A field given twice is refused, whichever value comes last.
+	if _, err := ReadNodeKey(write("h.key", id+sk(key)+wg+sk(key))); err == nil || !strings.Contains(err.Error(), "h.key:4:1:") || !strings.Contains(err.Error(), `"map-private-key" already defined`) {
+		t.Errorf("a field twice: %v", err)
+	}
+
+	// The first wrong field in the file is the one reported, whatever the
+	// map's order.
+	for range 20 {
+		_, err := ReadNodeKey(write("i.key", "zeta: 1\nalpha: 1\nbeta: 1\n"+id+sk(key)+wg))
+		if err == nil || !strings.Contains(err.Error(), `i.key:1:1: unknown field "zeta"`) {
+			t.Fatalf("first unknown field: %v", err)
+		}
+	}
+	// A field without a value is in file order too, at its key.
+	for range 20 {
+		_, err := ReadNodeKey(write("j.key", "zeta: 1\nextra:\n"+id+sk(key)+wg))
+		if err == nil || !strings.Contains(err.Error(), `j.key:1:1: unknown field "zeta"`) {
+			t.Fatalf("a null field before the first wrong one: %v", err)
+		}
+		_, err = ReadNodeKey(write("k.key", id+"extra:\nzeta: 1\n"+sk(key)+wg))
+		if err == nil || !strings.Contains(err.Error(), `k.key:2:1: unknown field "extra"`) {
+			t.Fatalf("a null unknown field: %v", err)
+		}
+	}
+}
+
+// keyFileCase is one file keygen writes, its layout, and its reader.
+type keyFileCase struct {
+	file   string
+	layout keyfile.File
+	read   func(string) error
+}
+
+func generatedKeyFiles(t *testing.T) (dir string, cases []keyFileCase) {
+	t.Helper()
+	dir = t.TempDir()
+	if _, err := GenerateSpace(dir, dir); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := GenerateNodes(dir, []string{"n"}); err != nil {
+		t.Fatal(err)
+	}
+	return dir, []keyFileCase{
+		{"n.key", keyfile.NodeKey(), func(p string) error { _, err := ReadNodeKey(p); return err }},
+		{"n.pub", keyfile.NodePublic(), func(p string) error { _, err := ReadNodePublic(p); return err }},
+		{SpaceKeyFile, keyfile.SpaceKey(), func(p string) error { _, err := ReadSpaceKeys(p); return err }},
+		{TrustFile, keyfile.SpacePublic(), func(p string) error { _, err := ReadTrust(p); return err }},
+		{RecoveryKeyFile, keyfile.RecoveryKey(), func(p string) error { _, err := ReadRecoveryKey(p); return err }},
+	}
+}
+
+// Every file keygen writes holds exactly its fields, in order, each value
+// typed with its field's prefix.
+func TestKeygenWritesTypedValues(t *testing.T) {
+	dir, cases := generatedKeyFiles(t)
+	for _, c := range cases {
+		lines := strings.Split(strings.TrimSuffix(string(readFile(t, filepath.Join(dir, c.file))), "\n"), "\n")
+		fields := c.layout.Fields()
+		if len(lines) != len(fields)+1 || !strings.HasPrefix(lines[0], "# ") {
+			t.Fatalf("%s:\n%s", c.file, strings.Join(lines, "\n"))
+		}
+		for i, f := range fields {
+			if want := f.Name + `: "` + f.Prefix; !strings.HasPrefix(lines[i+1], want) || len(lines[i+1]) <= len(want)+1 {
+				t.Errorf("%s line %d: %q, want %s<value>", c.file, i+2, lines[i+1], want)
+			}
+		}
+	}
+}
+
+// A value typed as any other field's, or not typed at all, is refused,
+// naming the field: for every field of every file, the IPv6 network
+// included. The value put there is another line's of the key directory,
+// private keys included, and no error quotes any value of the directory.
+func TestKeyFilesRefuseAValueOfAnotherKind(t *testing.T) {
+	dir, cases := generatedKeyFiles(t)
+	values := map[string]string{} // prefix: the directory's value of that kind
+	var secrets []string
+	for _, c := range cases {
+		for _, m := range regexp.MustCompile(`(?m)^[a-z0-9-]+: "(tp[a-z]+:)?([^"]+)"$`).FindAllStringSubmatch(string(readFile(t, filepath.Join(dir, c.file))), -1) {
+			values[m[1]] = m[2]
+			secrets = append(secrets, m[2])
+		}
+	}
+	if len(values) != len(keyfile.Fields()) {
+		t.Fatalf("values of %d kinds, want %d", len(values), len(keyfile.Fields()))
+	}
+	type kind struct{ prefix, value string }
+	var kinds []kind
+	for prefix, v := range values {
+		kinds = append(kinds, kind{prefix, v})
+	}
+	kinds = append(kinds, kind{"", values[keyfile.SigningPrivateKey().Prefix]}) // untyped
+	for _, c := range cases {
+		good := string(readFile(t, filepath.Join(dir, c.file)))
+		for _, f := range c.layout.Fields() {
+			line := regexp.MustCompile(`(?m)^` + f.Name + `: ".*"$`)
+			for i, k := range kinds {
+				prefix, v := k.prefix, k.value
+				if prefix == f.Prefix && (prefix != "" || i < len(kinds)-1) {
+					continue
+				}
+				t.Run(fmt.Sprintf("%s/%s/%d%s", c.file, f.Name, i, prefix), func(t *testing.T) {
+					path := filepath.Join(t.TempDir(), c.file)
+					text := line.ReplaceAllLiteralString(good, f.Name+`: "`+prefix+v+`"`)
+					if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					err := c.read(path)
+					if err == nil || !strings.Contains(err.Error(), f.Name+": ") {
+						t.Fatalf("got %v, want a refusal naming %s", err, f.Name)
+					}
+					for _, s := range secrets {
+						if strings.Contains(err.Error(), s) {
+							t.Fatalf("the error quotes a value: %v", err)
+						}
+					}
+				})
+			}
+		}
+		if err := c.read(filepath.Join(dir, c.file)); err != nil {
+			t.Fatalf("%s as written: %v", c.file, err)
+		}
 	}
 }

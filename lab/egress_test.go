@@ -162,7 +162,7 @@ func TestEgressThroughAnExit(t *testing.T) {
 	v3, version3 := space.build(t)
 	putMap(t, s1, v3)
 	putMap(t, s2, v3)
-	waitLog(t, up["server-2"], `msg="map applied" .*version=`+version3+` .*ingress=off egress=off`)
+	waitLog(t, up["server-2"], `msg="map applied" .*version=`+version3+` .*ingress=off relay=off egress=off`)
 	waitStatus(t, s1, mapApplied(version3))
 	web = inet.Capture(t, "tcp port 80 or icmp")
 	for range 3 {

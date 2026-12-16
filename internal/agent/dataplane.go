@@ -905,9 +905,9 @@ func (r *runner) applied() {
 	r.dp.Log.Info("map applied", attrs...)
 }
 
-// serverSettings are a server's ingress and egress settings, for its log.
+// serverSettings are a server's roles, for its log.
 func serverSettings(n netmap.NodeSettings) []any {
-	return []any{"ingress", onOff(n.AllowIngress), "egress", onOff(n.AllowEgress)}
+	return []any{"ingress", onOff(n.AllowIngress), "relay", onOff(n.AllowRelay), "egress", onOff(n.AllowEgress)}
 }
 
 func onOff(on bool) string {

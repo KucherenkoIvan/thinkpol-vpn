@@ -19,6 +19,7 @@ nodes:
     endpoints:
       - udp://${SERVER_1_IPV4}:4500
     ingress: true
+    relay: true
     egress: true
   - name: device-a
     kind: device

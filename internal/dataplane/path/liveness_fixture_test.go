@@ -155,6 +155,9 @@ func (e *pend) ReadPacket(p []byte) (int, error) {
 	}
 }
 
+func (e *pend) Health() transport.Report { return transport.Report{} }
+func (e *pend) Diag() map[string]string  { return nil }
+
 func (e *pend) WritePacket(p []byte) error {
 	select {
 	case <-e.done:

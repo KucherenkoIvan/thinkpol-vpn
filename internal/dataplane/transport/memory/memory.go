@@ -429,6 +429,12 @@ func (e *end) ReadPacket(p []byte) (int, error) {
 	return transport.ReadPacketFrom(e.in, p)
 }
 
+// Health implements transport.Link: memory links judge nothing.
+func (e *end) Health() transport.Report { return transport.Report{} }
+
+// Diag implements transport.Link: none.
+func (e *end) Diag() map[string]string { return nil }
+
 // WritePacket implements transport.Link.
 func (e *end) WritePacket(p []byte) error {
 	if err := transport.CheckPacketSize(p); err != nil {

@@ -30,6 +30,7 @@
 //	      target: 192.0.2.80:443
 //	      server_names: [www.example.net]
 //	    ingress: true           # devices may connect (servers; default false)
+//	    relay: true             # paths may go through it (servers; default false)
 //	    egress: true            # internet traffic may leave (servers; default false)
 //	  - name: device-a
 //	    kind: device
@@ -61,8 +62,8 @@
 //     neighbour on the path as a candidate first hop; several paths between
 //     the same ends add first hops in the order the paths are written,
 //     which is the order failover follows.
-//   - Routes: each node inside a path (a server: devices don't relay)
-//     routes to both ends through its neighbours. Routes in which a packet
+//   - Routes: each node inside a path (a server with relay: true; devices
+//     don't relay) routes to both ends through its neighbours. Routes in which a packet
 //     could go round in circles, following any next hop toward one
 //     destination, are refused.
 //   - Links: every pair of neighbours on a path is linked once. A device
@@ -100,7 +101,10 @@
 // builder reads). recovery.key (private) belongs offline. Private files are
 // written 0600 and refused when others can read them; no file is ever
 // replaced, and a keygen run writes all its files or none. Each file is a
-// few `field: "value"` lines.
+// few `field: "value"` lines laid out as internal/keyfile says, each key
+// value typed with a prefix naming its kind (tpmapsk:, tpwgpk:, …): a
+// value of another kind or an untyped one is refused, naming the field, and
+// no error quotes a value.
 //
 // This package is development tooling for cmd/thinkpol only (depguard):
 // the node agent reads its keys and maps with its own code.

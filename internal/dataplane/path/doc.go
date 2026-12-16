@@ -281,7 +281,8 @@
 // (its probes and replies don't count), and its bytes sent are cut into
 // windows of 512 KiB, each judged by its resent share; a window that
 // takes over a minute starts over. Two windows in a row resending the
-// threshold or more ([LossRedial], default 4 %) make the dial loop try a
+// threshold or more ([LossRedial], default 4 %), with the link's transport
+// reporting it degraded (below), make the dial loop try a
 // fresh connection to the same endpoint: it must come up and stay up for
 // [Options.PreferProof], then the traffic is handed over to it as on a
 // return to a preferred endpoint (handOver, one machine for both, here
@@ -310,8 +311,8 @@
 // over. [LossRedial.Off] measures and shows the share, and never tries. A
 // try stops a return's background dials (a candidate they had up closes
 // without a strike), which start over once it ends. [NeighborStatus]
-// counts a dial loop's tries and where the traffic went ([RedialCounts]),
-// [LinkStatus] has each link's latest judged share. Each try logs one
+// counts a dial loop's tries and where the traffic went ([RedialCounts]);
+// a link's share is its transport's to show (reality's Diag). Each try logs one
 // line once it ends: the old link's baseline, and the candidate's mean
 // when it was judged. The accepting end retires a neighbor's accepted
 // links of a transport but one, the one it sends on if that is open
@@ -322,6 +323,38 @@
 // on a link older than that bound is judged like any other. Datagram
 // links have no counters: what they lose is never resent, and only
 // liveness judges them.
+//
+// # Health
+//
+// A link's transport judges it too ([transport.Link] Health:
+// docs/design/link-health.md): healthy, degraded or down, with a short
+// reason. The dial loop pulls the verdict of the link it holds every
+// 2 s, and nothing else's: the accepting end acts through liveness and
+// the shadow rule above, and a dial loop's candidates are judged by
+// their trial. No pull happens while a hand-over or a try runs (up to
+// keepFallback, 30 s, or a trial, 2 minutes): a down then waits for its
+// end. A held link its transport reports down is closed, and the dial
+// loop counts that as a failed dial: the next endpoint, after a backoff,
+// so a transport that reports every link down isn't redialed at once,
+// forever.
+//
+// A try needs the transport to report the link degraded besides the
+// meter above, until TP-323 drops the meter. reality's verdict is its
+// own loss windows (reality.LossWindows), with the node's threshold and
+// the meter's numbers, cut from the very reads the meter takes: each link
+// has one meter for its life, and only its meter's reads read its
+// counters, so both see the same windows at the same shares. What
+// differs is the run: hold starts the meter's run over whenever it takes
+// a link on (a new one held, a hand-back, a candidate kept), while the
+// transport's lossy windows in a row go on, so a link that reads degraded
+// may wait for the run, at most two windows, before a try; the run also
+// sets the waits and the judge's baseline. The two clocks (the node's,
+// the transport's) are read a moment apart, so a window that completes
+// exactly at its age may start over in one and be judged in the other.
+// [LinkStatus] has the verdict as last pulled while the link carried the
+// traffic (none on a link never asked, nor once the traffic moved off
+// it) and the transport's diagnostics ([transport.Link] Diag), read for
+// each status.
 //
 // # Paths
 //

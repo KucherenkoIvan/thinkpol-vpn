@@ -399,7 +399,7 @@ func (k *osKernel) setUp(name string, up bool) error {
 // signals too).
 const watchBuffer = 4 << 20
 
-func (k *osKernel) watch(ctx context.Context) (<-chan struct{}, error) {
+func (k *osKernel) watch(ctx context.Context, events *watchTally) (<-chan struct{}, error) {
 	fd, err := socket(unix.AF_ROUTE, unix.SOCK_RAW, unix.AF_UNSPEC)
 	if err != nil {
 		return nil, err
@@ -421,60 +421,91 @@ func (k *osKernel) watch(ctx context.Context) (<-chan struct{}, error) {
 		defer close(out)
 		defer func() { _ = unix.Close(fd) }()
 		buf := make([]byte, 16<<10)
-		for ctx.Err() == nil {
+		for {
 			n, err := unix.Read(fd, buf)
+			// A watcher whose ctx ended (paused for an Enforce) still
+			// reads for up to a second: it must not count that Apply's
+			// own messages, or the next watcher's too.
+			if ctx.Err() != nil {
+				return
+			}
 			switch {
 			case errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR):
 				continue
 			case errors.Is(err, unix.ENOBUFS):
+				events.add(eventLost)
 				signal() // events were lost: assume they mattered
 				continue
 			case err != nil:
 				return
 			}
-			msgs, err := route.ParseRIB(route.RIBTypeRoute, buf[:n])
-			if err != nil {
+			if tally(buf[:n], events) {
 				signal()
-				continue
-			}
-			for _, m := range msgs {
-				if relevant(m) {
-					signal()
-					break
-				}
 			}
 		}
 	}()
 	return out, nil
 }
 
-// relevant reports whether a routing message may call for an Apply: an
-// interface that changed or whose addresses changed (its subnets), an
-// unscoped route that came, went or changed, but for thinkpol's own adds,
-// or a scoped route of thinkpol's that went.
+// tally counts the routing messages of one read (b) into events, and
+// says whether any calls for an Apply; one that can't be parsed counts as
+// lost and does.
+func tally(b []byte, events *watchTally) bool {
+	msgs, err := route.ParseRIB(route.RIBTypeRoute, b)
+	if err != nil {
+		events.add(eventLost)
+		return true
+	}
+	apply := false
+	for _, m := range msgs {
+		if e := eventOf(m); e != eventNone {
+			events.add(e)
+			apply = true
+		}
+	}
+	return apply
+}
+
+// eventOf says what kind of routing message m is if it may call for an
+// Apply, eventNone if not: an interface that changed or whose addresses
+// changed (its subnets), an unscoped route that came, went or changed,
+// but for thinkpol's own adds, or a scoped route of thinkpol's that went.
+// A route of thinkpol's (routeFlag) is eventOwnRoute, whoever changed it;
+// other software's is eventRoute.
 // The kernel's clones (neighbours, host caches) come and go all the time
 // and never matter.
-func relevant(m route.Message) bool {
+func eventOf(m route.Message) watchEvent {
 	switch m := m.(type) {
-	case *route.InterfaceMessage, *route.InterfaceAddrMessage:
-		return true
+	case *route.InterfaceMessage:
+		return eventLink
+	case *route.InterfaceAddrMessage:
+		return eventAddress
 	case *route.RouteMessage:
 		switch m.Type {
 		case unix.RTM_ADD, unix.RTM_DELETE, unix.RTM_CHANGE:
 		default:
-			return false
+			return eventNone
 		}
 		if m.Flags&unix.RTF_WASCLONED != 0 {
-			return false
+			return eventNone
 		}
+		ours := m.Flags&routeFlag != 0
 		if m.Flags&unix.RTF_IFSCOPE != 0 {
 			// Only a thinkpol route's going matters: another's scoped
 			// routes never compete with the tunnel's.
-			return m.Type == unix.RTM_DELETE && m.Flags&routeFlag != 0
+			if m.Type == unix.RTM_DELETE && ours {
+				return eventOwnRoute
+			}
+			return eventNone
 		}
-		return m.Type != unix.RTM_ADD || m.Flags&routeFlag == 0
+		switch {
+		case !ours:
+			return eventRoute
+		case m.Type != unix.RTM_ADD:
+			return eventOwnRoute
+		}
 	}
-	return false
+	return eventNone
 }
 
 // getSeq numbers DefaultInterface's lookups.

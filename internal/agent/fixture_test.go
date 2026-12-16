@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,12 +10,17 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/nacl/box"
+	"google.golang.org/protobuf/encoding/protowire"
+
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
@@ -130,6 +136,56 @@ func (s *testSpace) buildBoth(t *testing.T, version uint64, edit func(a, b *netm
 	return env
 }
 
+// buildReaderOne signs a map at version whose section for who is marked
+// as a reader-1 builder's: the sealed section opened, its min_reader (its
+// first field) set to 1, and sealed and signed again. The schema is
+// netmap's alone, so this edits the wire bytes.
+func (s *testSpace) buildReaderOne(t *testing.T, version uint64, who NodeKeys) []byte {
+	t.Helper()
+	env := s.build(t, version)
+	_, _, n := protowire.ConsumeTag(env)
+	body, _ := protowire.ConsumeBytes(env[n:])
+	pub, marked := who.Map.Public(), false
+	for rest := body; len(rest) > 0; {
+		num, typ, n := protowire.ConsumeTag(rest)
+		size := protowire.ConsumeFieldValue(num, typ, rest[n:])
+		if size < 0 {
+			t.Fatal(protowire.ParseError(size))
+		}
+		field := rest[n : n+size]
+		rest = rest[n+size:]
+		if num != 3 { // Body.sections
+			continue
+		}
+		msg, _ := protowire.ConsumeBytes(field)
+		_, _, n = protowire.ConsumeTag(msg)
+		sealed, _ := protowire.ConsumeBytes(msg[n:])
+		plain, ok := box.OpenAnonymous(nil, sealed, (*[32]byte)(&pub), (*[32]byte)(&who.Map))
+		if !ok {
+			continue
+		}
+		if !bytes.HasPrefix(plain, []byte{1 << 3, netmap.SectionReader}) {
+			t.Fatalf("the section starts with % x, not its min_reader", plain[:2])
+		}
+		plain[1] = 1
+		again, err := box.SealAnonymous(nil, plain, (*[32]byte)(&pub), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copy(sealed, again) // the same length, inside body
+		marked = true
+	}
+	if !marked {
+		t.Fatalf("no section for %v", who.ID)
+	}
+	sig, err := s.signing.Sign(nil, body, &ed25519.Options{Context: "thinkpol-vpn netmap v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env = protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), body)
+	return protowire.AppendBytes(protowire.AppendTag(env, 2, protowire.BytesType), sig)
+}
+
 // buildWithout signs a map at version from which gone was removed: the
 // other node alone, without its links to gone.
 func (s *testSpace) buildWithout(t *testing.T, version uint64, gone NodeKeys) []byte {
@@ -161,14 +217,27 @@ func (s *testSpace) verified(t *testing.T, version uint64) *netmap.Map {
 
 // nodeKeyFile is a node.key as `thinkpol dev keygen node` writes it.
 func nodeKeyFile(k NodeKeys) string {
-	return fmt.Sprintf("# Keys of node x: private, only x gets this file\nnode-id: %q\nmap-key: %q\nwireguard-key: %q\n",
-		k.ID.String(), hex.EncodeToString(k.Map[:]), hex.EncodeToString(k.WireGuard[:]))
+	return keyFileText("# Keys of node x: private, only x gets this file", keyfile.NodeKey(), map[keyfile.Field]string{
+		keyfile.NodeID(): k.ID.String(), keyfile.MapPrivateKey(): hex.EncodeToString(k.Map[:]), keyfile.WireGuardPrivateKey(): hex.EncodeToString(k.WireGuard[:]),
+	})
 }
 
 // trustFile is a space.pub as `thinkpol dev keygen space` writes it.
 func trustFile(tr netmap.Trust) string {
-	return fmt.Sprintf("# Space public keys: every node verifies its maps with them\nspace-id: %q\nsigning-key: %q\nrecovery-key: %q\n",
-		tr.SpaceID.String(), hex.EncodeToString(tr.SigningKey), hex.EncodeToString(tr.RecoveryKey))
+	return keyFileText("# Space public keys: every node verifies its maps with them", keyfile.SpacePublic(), map[keyfile.Field]string{
+		keyfile.SpaceID(): tr.SpaceID.String(), keyfile.SigningPublicKey(): hex.EncodeToString(tr.SigningKey), keyfile.RecoveryPublicKey(): hex.EncodeToString(tr.RecoveryKey),
+	})
+}
+
+// keyFileText lays a key file out as keygen does: a comment, then each of
+// layout's fields with its typed value.
+func keyFileText(comment string, layout keyfile.File, values map[keyfile.Field]string) string {
+	var b strings.Builder
+	b.WriteString(comment + "\n")
+	for _, f := range layout.Fields() {
+		fmt.Fprintf(&b, "%s: %q\n", f.Name, f.Format(values[f]))
+	}
+	return b.String()
 }
 
 // stateDir lays out node k's state directory with a map at version.

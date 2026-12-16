@@ -13,19 +13,24 @@ import (
 // SectionReader is the section reader this package implements. Build marks
 // every section with the lowest reader that understands it, and Open
 // refuses sections that need a newer one. Raise it, and mark the sections
-// that use a new field, when older nodes must not silently ignore the field.
-// A node that refuses its section keeps its last map and stops taking newer
-// ones (revocations included), so a field whose absence fails open (a node
-// admitting what it shouldn't) is better kept out of the map by Build than
-// left to newer readers: ingress is (devices' links to a server with
-// ingress off are never written).
-//
-// Routing rules, chains and rule presets don't raise it: a node too old to
-// know them ignores them and routes nothing outside the overlay, so its
-// internet traffic never enters the tunnel, as on M0. Marking them would
-// prevent no leak and would freeze such nodes on their last map, with its
-// revocations.
-const SectionReader = 1
+// that use a new field, when older nodes must not silently ignore the
+// field. A node that refuses its section keeps its last map and stops
+// taking newer ones (revocations included), so a field whose absence fails
+// open (a node admitting what it shouldn't) is better kept out of the map
+// by Build than left to newer readers: ingress is (devices' links to a
+// server with ingress off are never written).
+const SectionReader = 2
+
+// MinSectionReader is the oldest section this package reads. Reader 2 is
+// the configuration revision's section (r6): addresses with their
+// network's length, a server's roles and listeners under node.server,
+// names under Section.dns, and reader 1's field numbers reserved. The two
+// layouts don't overlap, so neither side reads the other's sections: a
+// reader-1 node refuses a reader-2 section (it needs a newer reader), and
+// this package refuses a reader-1 section (from an older builder) rather
+// than read it as a node with no addresses or roles
+// (docs/design/config-revision.md).
+const MinSectionReader = 2
 
 // Section is one node's need-to-know part of the map: its own settings and
 // the nodes it talks to, every one known by an opaque id. New needs (rules,
@@ -41,7 +46,8 @@ type Section struct {
 	Peers []Peer
 	// Links are adjacent nodes this node dials.
 	Links []Link
-	// Inbound are adjacent nodes allowed to connect to this node's listeners.
+	// Inbound are adjacent nodes allowed to connect to this node's listeners
+	// (inbound_allowlist on the wire).
 	Inbound []InboundLink
 	// Routes are the forwarding table for relayed packets.
 	Routes []Route
@@ -49,19 +55,22 @@ type Section struct {
 	Blobs []BlobRef
 	// Rules are the space's default routing rules, in order: the first
 	// that matches a destination decides it. A device may override them
-	// locally (dataplane/rules).
+	// locally (dataplane/rules). routing_rules on the wire.
 	Rules []Rule
 	// Chains are the chains rules send traffic through.
 	Chains []Chain
-	// Presets are what a device's rule presets are built from.
+	// Presets are what a device's rule presets are built from
+	// (device_presets on the wire).
 	Presets RulePresets
 	// SpaceName is the zone of the space's overlay names,
-	// `<node>.<space>.internal`. Names are in devices' sections only (a
-	// server's holds no member names); empty: no overlay names.
+	// `<node>.<space>.internal`, dns.space_name on the wire. Names are in
+	// devices' sections only (a server's holds no member names); empty: no
+	// overlay names.
 	SpaceName string
 }
 
-// NodeKind is what a node is: a server (a VPS that relays) or a device.
+// NodeKind is what a node is: a server (a VPS, whose roles are its
+// settings: ingress, relay, egress) or a device.
 type NodeKind uint8
 
 const (
@@ -83,23 +92,31 @@ func (k NodeKind) String() string {
 
 // NodeSettings are the recipient node's own settings.
 type NodeSettings struct {
-	ID   NodeID
+	ID NodeID
+	// Kind is not on the wire: a node is a server exactly when its section
+	// has server settings.
 	Kind NodeKind
-	// The node's overlay addresses.
+	// The node's overlay addresses. On the wire each is one field with its
+	// network's length, address_v4 `100.64.0.7/10` and address_v6.
 	IPv4, IPv6 netip.Addr
-	// The space's overlay ranges: inside 100.64.0.0/10, and a ULA /48.
+	// The space's overlay ranges: inside 100.64.0.0/10, and a ULA /48. Not
+	// on the wire: the masked network of address_v4 and address_v6.
 	IPv4Network, IPv6Network netip.Prefix
-	// Listeners are the transports this node listens on.
+	// Listeners are the transports this node listens on, server.listeners
+	// on the wire (a server's only).
 	Listeners []Listener
 	// AllowIngress lets devices connect to this server, so it can start a
 	// chain. With it off, Build keeps every link between it and devices out
 	// of the map, its address out of devices' sections, and the node itself
 	// accepts only other servers' inbound links (AcceptsInbound).
 	// AllowEgress lets internet traffic leave the space from this server,
-	// so it can end a chain. Both are server settings, off by default.
-	AllowIngress, AllowEgress bool
+	// so it can end a chain. AllowRelay lets it forward other nodes'
+	// packets, so it can sit inside a path: only a relay has routes. All
+	// three are server settings, off by default; on the wire, the presence
+	// of server.ingress, server.egress and server.relay.
+	AllowIngress, AllowEgress, AllowRelay bool
 	// Name is the node's own name in its space's zone, a DNS label;
-	// devices' sections only.
+	// devices' sections only. dns.hostname on the wire.
 	Name string
 }
 
@@ -190,7 +207,8 @@ type Endpoint struct {
 // InboundLink lets an adjacent node connect to this node's listener for a
 // transport.
 type InboundLink struct {
-	Peer     NodeID
+	Peer NodeID
+	// PeerKind is the presence of peer_server on the wire.
 	PeerKind NodeKind
 	// Transport names the listener.
 	Transport string
@@ -245,23 +263,23 @@ func IsOverlayIPv6(p netip.Prefix) bool {
 		ULA.Contains(p.Addr()) && p.Bits() == 48
 }
 
-// errUnknownKind makes Open report a section for a node kind this reader
-// doesn't know as a format it doesn't support.
-var errUnknownKind = fmt.Errorf("%w: unknown node kind", ErrUnsupportedFormat)
-
 // wellFormed is what every reader checks: a section a node can use without
-// tripping over itself. Ids are set, nothing names the node itself where it
-// can't, and keyed lists have no repeated keys. Lengths and canonical
-// encodings are checked when decoding. Policy is Build's (see validate).
+// tripping over itself or acting outside the space. Ids are set, nothing
+// names the node itself where it can't, keyed lists have no repeated keys,
+// the node's addresses are host addresses of an overlay network, and only
+// a relay has routes. Lengths and canonical encodings are checked when
+// decoding. Policy is Build's (see validate).
 func (s *Section) wellFormed() error {
 	if s.Node.ID.IsZero() {
 		return errors.New("node id is zero")
 	}
-	switch {
-	case s.Node.Kind == 0:
-		return errors.New("node kind unspecified")
-	case !s.Node.Kind.known():
-		return fmt.Errorf("%w %d", errUnknownKind, s.Node.Kind)
+	if err := s.Node.addressesWellFormed(); err != nil {
+		return err
+	}
+	// Relaying is explicit: a node never forwards for others unless its
+	// section says it may, whatever routes it carries.
+	if len(s.Routes) > 0 && !s.Node.AllowRelay {
+		return errors.New("routes on a node that doesn't relay")
 	}
 	if err := s.peersWellFormed(); err != nil {
 		return err
@@ -279,6 +297,28 @@ func (s *Section) wellFormed() error {
 		return err
 	}
 	return blobsWellFormed(s.Blobs)
+}
+
+// addressesWellFormed checks the node's overlay addresses: each a host
+// address of the space's overlay network, which is a masked prefix of the
+// overlay ranges. A section read off the wire can't hold an address
+// outside its network (the network is the address masked); Build's
+// contents can, and are refused here. The network's own address is no
+// host's, as the builder's spec has it, so a /32 network has none.
+func (n *NodeSettings) addressesWellFormed() error {
+	if !IsOverlayIPv4(n.IPv4Network) {
+		return fmt.Errorf("IPv4 network %v is not a prefix inside %v", n.IPv4Network, CGNAT)
+	}
+	if !IsOverlayIPv6(n.IPv6Network) {
+		return fmt.Errorf("IPv6 network %v is not a /48 inside %v", n.IPv6Network, ULA)
+	}
+	if !n.IPv4Network.Contains(n.IPv4) || !n.IPv6Network.Contains(n.IPv6) {
+		return fmt.Errorf("node addresses %v, %v are outside the overlay networks", n.IPv4, n.IPv6)
+	}
+	if n.IPv4 == n.IPv4Network.Addr() || n.IPv6 == n.IPv6Network.Addr() {
+		return fmt.Errorf("node addresses %v, %v: a network's own address is no host's", n.IPv4, n.IPv6)
+	}
+	return nil
 }
 
 // otherNode checks that id, named by what, is set and isn't the section's
@@ -427,21 +467,15 @@ type transportAddr struct {
 	address   netip.AddrPort
 }
 
-// validateNode checks the node's own settings: its overlay networks and
-// addresses, its kind's settings, and its listeners.
+// validateNode checks the node's own settings beyond wellFormed: its
+// kind's settings and its listeners.
 func (s *Section) validateNode() error {
 	n := &s.Node
-	if !IsOverlayIPv4(n.IPv4Network) {
-		return fmt.Errorf("IPv4 network %v is not a prefix inside %v", n.IPv4Network, CGNAT)
+	if !n.Kind.known() {
+		return fmt.Errorf("node kind %v", n.Kind)
 	}
-	if !IsOverlayIPv6(n.IPv6Network) {
-		return fmt.Errorf("IPv6 network %v is not a /48 inside %v", n.IPv6Network, ULA)
-	}
-	if !n.IPv4Network.Contains(n.IPv4) || !n.IPv6Network.Contains(n.IPv6) {
-		return fmt.Errorf("node addresses %v, %v are outside the overlay networks", n.IPv4, n.IPv6)
-	}
-	if n.Kind != NodeServer && (n.AllowIngress || n.AllowEgress) {
-		return errors.New("ingress and egress are server settings")
+	if n.Kind != NodeServer && (n.AllowIngress || n.AllowEgress || n.AllowRelay) {
+		return errors.New("ingress, relay and egress are server settings")
 	}
 	// Devices don't listen until direct paths between devices exist: a
 	// device's listener would take links the ingress rules don't cover.
@@ -663,21 +697,15 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		KeyEpoch:   h.KeyEpoch,
 		MapVersion: h.Version,
 		Node: &netmapv1.NodeSettings{
-			Id:           idBytes(s.Node.ID),
-			Kind:         netmapv1.NodeKind(s.Node.Kind),
-			Ipv4:         addrString(s.Node.IPv4),
-			Ipv6:         addrString(s.Node.IPv6),
-			Ipv4Network:  prefixString(s.Node.IPv4Network),
-			Ipv6Network:  prefixString(s.Node.IPv6Network),
-			AllowIngress: s.Node.AllowIngress,
-			AllowEgress:  s.Node.AllowEgress,
-			Name:         s.Node.Name,
+			Id:        idBytes(s.Node.ID),
+			AddressV4: hostPrefixString(s.Node.IPv4, s.Node.IPv4Network),
+			AddressV6: hostPrefixString(s.Node.IPv6, s.Node.IPv6Network),
+			Server:    serverToProto(&s.Node),
 		},
-		Blobs:     blobsToProto(s.Blobs),
-		SpaceName: s.SpaceName,
+		Blobs: blobsToProto(s.Blobs),
 	}
-	for _, l := range s.Node.Listeners {
-		pb.Node.Listeners = append(pb.Node.Listeners, &netmapv1.Listener{Transport: l.Transport, Address: addrPortString(l.Address), Settings: l.Settings})
+	if s.Node.Name != "" || s.SpaceName != "" {
+		pb.Dns = &netmapv1.DNS{Hostname: s.Node.Name, SpaceName: s.SpaceName}
 	}
 	for _, p := range s.Peers {
 		pp := &netmapv1.Peer{Id: idBytes(p.ID), WireguardPublicKey: p.WireGuardKey[:], Name: p.Name}
@@ -699,8 +727,8 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		pb.Links = append(pb.Links, pl)
 	}
 	for _, in := range s.Inbound {
-		pb.Inbound = append(pb.Inbound, &netmapv1.InboundLink{
-			Peer: idBytes(in.Peer), PeerKind: netmapv1.NodeKind(in.PeerKind), Transport: in.Transport,
+		pb.InboundAllowlist = append(pb.InboundAllowlist, &netmapv1.InboundLink{
+			Peer: idBytes(in.Peer), PeerServer: presence[netmapv1.PeerServer](in.PeerKind == NodeServer), Transport: in.Transport,
 			Credential: in.Credential, Settings: in.Settings, Shaping: in.Shaping, LinkMtu: in.LinkMTU,
 		})
 	}
@@ -711,9 +739,43 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 	return pb
 }
 
+// serverToProto writes a server's roles and listeners; nil for a device,
+// whose section then reads as a device's. A server with no roles and no
+// listeners is still written, as empty server settings. A device with
+// server settings never passed validate: writing it would drop them.
+func serverToProto(n *NodeSettings) *netmapv1.ServerSettings {
+	if n.Kind != NodeServer {
+		if n.AllowIngress || n.AllowRelay || n.AllowEgress || len(n.Listeners) > 0 {
+			panic("netmap: a device's section with server settings reached the encoder unvalidated")
+		}
+		return nil
+	}
+	pb := &netmapv1.ServerSettings{
+		Ingress: presence[netmapv1.Ingress](n.AllowIngress),
+		Relay:   presence[netmapv1.Relay](n.AllowRelay),
+		Egress:  presence[netmapv1.Egress](n.AllowEgress),
+	}
+	for _, l := range n.Listeners {
+		pb.Listeners = append(pb.Listeners, &netmapv1.Listener{Transport: l.Transport, Address: addrPortString(l.Address), Settings: l.Settings})
+	}
+	return pb
+}
+
+// presence is an empty marker message when on is set, nil otherwise: the
+// map's on/off settings are message presence.
+func presence[T any](on bool) *T {
+	if !on {
+		return nil
+	}
+	return new(T)
+}
+
 // sectionFromProto decodes strictly: every id and key has its exact length
-// and every address its canonical text form, so a section has one encoding.
-// The caller checks wellFormed.
+// and every address its canonical text form, so a value has one encoding.
+// Unknown fields are ignored, as everywhere in the map: new fields are
+// added without a reader bump (doc.go "Format changes"), and a section
+// whose fields a node must not ignore needs a newer reader. The caller
+// checks wellFormed.
 func sectionFromProto(pb *netmapv1.Section) (Section, error) {
 	var s Section
 	n := pb.GetNode()
@@ -724,14 +786,14 @@ func sectionFromProto(pb *netmapv1.Section) (Section, error) {
 	if s.Node, err = nodeFromProto(n); err != nil {
 		return s, err
 	}
-	s.SpaceName = pb.GetSpaceName()
+	s.Node.Name, s.SpaceName = pb.GetDns().GetHostname(), pb.GetDns().GetSpaceName()
 	if s.Peers, err = peersFromProto(pb.GetPeers()); err != nil {
 		return s, err
 	}
 	if s.Links, err = linksFromProto(pb.GetLinks()); err != nil {
 		return s, err
 	}
-	if s.Inbound, err = inboundFromProto(pb.GetInbound()); err != nil {
+	if s.Inbound, err = inboundFromProto(pb.GetInboundAllowlist()); err != nil {
 		return s, err
 	}
 	if s.Routes, err = routesFromProto(pb.GetRoutes()); err != nil {
@@ -753,24 +815,20 @@ func nodeFromProto(n *netmapv1.NodeSettings) (NodeSettings, error) {
 	if node.ID, err = toArray[NodeID]("node id", n.GetId()); err != nil {
 		return node, err
 	}
-	if node.Kind, err = kindFromProto(n.GetKind()); err != nil {
+	if node.IPv4, node.IPv4Network, err = parseHostPrefix(n.GetAddressV4()); err != nil {
 		return node, err
 	}
-	if node.IPv4, err = parseAddr(n.GetIpv4()); err != nil {
+	if node.IPv6, node.IPv6Network, err = parseHostPrefix(n.GetAddressV6()); err != nil {
 		return node, err
 	}
-	if node.IPv6, err = parseAddr(n.GetIpv6()); err != nil {
-		return node, err
+	server := n.GetServer()
+	if server == nil {
+		node.Kind = NodeDevice
+		return node, nil
 	}
-	if node.IPv4Network, err = parsePrefix(n.GetIpv4Network()); err != nil {
-		return node, err
-	}
-	if node.IPv6Network, err = parsePrefix(n.GetIpv6Network()); err != nil {
-		return node, err
-	}
-	node.AllowIngress, node.AllowEgress = n.GetAllowIngress(), n.GetAllowEgress()
-	node.Name = n.GetName()
-	for _, l := range n.GetListeners() {
+	node.Kind = NodeServer
+	node.AllowIngress, node.AllowRelay, node.AllowEgress = server.GetIngress() != nil, server.GetRelay() != nil, server.GetEgress() != nil
+	for _, l := range server.GetListeners() {
 		addr, err := parseAddrPort(l.GetAddress())
 		if err != nil {
 			return node, fmt.Errorf("listener: %w", err)
@@ -844,8 +902,10 @@ func inboundFromProto(pbs []*netmapv1.InboundLink) ([]InboundLink, error) {
 		if in.Peer, err = toArray[NodeID]("inbound peer", pin.GetPeer()); err != nil {
 			return nil, err
 		}
-		// An unknown peer kind is the builder's concern; a reader keeps it.
-		in.PeerKind = NodeKind(min(uint32(pin.GetPeerKind()), 255))
+		in.PeerKind = NodeDevice
+		if pin.GetPeerServer() != nil {
+			in.PeerKind = NodeServer
+		}
 		inbound = append(inbound, in)
 	}
 	return inbound, nil
@@ -866,13 +926,6 @@ func routesFromProto(pbs []*netmapv1.Route) ([]Route, error) {
 		routes = append(routes, r)
 	}
 	return routes, nil
-}
-
-func kindFromProto(k netmapv1.NodeKind) (NodeKind, error) {
-	if k < 0 || k > 255 {
-		return 0, fmt.Errorf("%w %d", errUnknownKind, k)
-	}
-	return NodeKind(k), nil
 }
 
 func blobsToProto(blobs []BlobRef) []*netmapv1.BlobRef {
@@ -942,6 +995,15 @@ func prefixString(p netip.Prefix) string {
 	return p.String()
 }
 
+// hostPrefixString writes an address with its network's length,
+// `100.64.0.7/10`.
+func hostPrefixString(a netip.Addr, network netip.Prefix) string {
+	if !a.IsValid() || !network.IsValid() {
+		return ""
+	}
+	return netip.PrefixFrom(a, network.Bits()).String()
+}
+
 func parseAddr(s string) (netip.Addr, error) {
 	if s == "" {
 		return netip.Addr{}, nil
@@ -982,4 +1044,17 @@ func parsePrefix(s string) (netip.Prefix, error) {
 		return netip.Prefix{}, fmt.Errorf("prefix %q is not in canonical form", s)
 	}
 	return p, nil
+}
+
+// parseHostPrefix reads an address with its network's length, in canonical
+// text form, as the address and its masked network.
+func parseHostPrefix(s string) (netip.Addr, netip.Prefix, error) {
+	if s == "" {
+		return netip.Addr{}, netip.Prefix{}, nil
+	}
+	p, err := netip.ParsePrefix(s)
+	if err != nil || p.String() != s {
+		return netip.Addr{}, netip.Prefix{}, fmt.Errorf("address %q is not an address and length in canonical form", s)
+	}
+	return p.Addr(), p.Masked(), nil
 }

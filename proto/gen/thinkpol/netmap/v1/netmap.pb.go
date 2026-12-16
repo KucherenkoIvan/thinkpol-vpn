@@ -196,55 +196,6 @@ func (ActionKind) EnumDescriptor() ([]byte, []int) {
 	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{2}
 }
 
-type NodeKind int32
-
-const (
-	NodeKind_NODE_KIND_UNSPECIFIED NodeKind = 0
-	NodeKind_NODE_KIND_SERVER      NodeKind = 1
-	NodeKind_NODE_KIND_DEVICE      NodeKind = 2
-)
-
-// Enum value maps for NodeKind.
-var (
-	NodeKind_name = map[int32]string{
-		0: "NODE_KIND_UNSPECIFIED",
-		1: "NODE_KIND_SERVER",
-		2: "NODE_KIND_DEVICE",
-	}
-	NodeKind_value = map[string]int32{
-		"NODE_KIND_UNSPECIFIED": 0,
-		"NODE_KIND_SERVER":      1,
-		"NODE_KIND_DEVICE":      2,
-	}
-)
-
-func (x NodeKind) Enum() *NodeKind {
-	p := new(NodeKind)
-	*p = x
-	return p
-}
-
-func (x NodeKind) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (NodeKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_thinkpol_netmap_v1_netmap_proto_enumTypes[3].Descriptor()
-}
-
-func (NodeKind) Type() protoreflect.EnumType {
-	return &file_thinkpol_netmap_v1_netmap_proto_enumTypes[3]
-}
-
-func (x NodeKind) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use NodeKind.Descriptor instead.
-func (NodeKind) EnumDescriptor() ([]byte, []int) {
-	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{3}
-}
-
 // Envelope is what is stored and gossiped. The signature is Ed25519ctx
 // (RFC 8032) by the space's signing key, context "thinkpol-vpn netmap v1",
 // over the exact bytes of `body`: verifiers never re-encode Body.
@@ -620,25 +571,23 @@ type Section struct {
 	// Adjacent nodes this node dials.
 	Links []*Link `protobuf:"bytes,7,rep,name=links,proto3" json:"links,omitempty"`
 	// Adjacent nodes allowed to connect to this node's listeners.
-	Inbound []*InboundLink `protobuf:"bytes,8,rep,name=inbound,proto3" json:"inbound,omitempty"`
+	InboundAllowlist []*InboundLink `protobuf:"bytes,8,rep,name=inbound_allowlist,json=inboundAllowlist,proto3" json:"inbound_allowlist,omitempty"`
 	// Forwarding table: where this node sends relayed packets, by destination.
+	// Only a relay has routes: a reader refuses routes without node.server.relay.
 	Routes []*Route `protobuf:"bytes,9,rep,name=routes,proto3" json:"routes,omitempty"`
 	// The blobs this node uses, named; each is in the header.
 	Blobs []*BlobRef `protobuf:"bytes,10,rep,name=blobs,proto3" json:"blobs,omitempty"`
 	// The space's default routing rules, in order: the first that matches a
 	// destination decides it (docs/design/routing.md "Routing rules and DNS"). A device
-	// may override them locally. Older readers ignore rules, chains and
-	// presets, and route nothing outside the overlay through the tunnel.
-	Rules []*Rule `protobuf:"bytes,11,rep,name=rules,proto3" json:"rules,omitempty"`
+	// may override them locally.
+	RoutingRules []*Rule `protobuf:"bytes,11,rep,name=routing_rules,json=routingRules,proto3" json:"routing_rules,omitempty"`
 	// The chains rules send traffic through.
 	Chains []*Chain `protobuf:"bytes,12,rep,name=chains,proto3" json:"chains,omitempty"`
 	// What a device's rule presets are built from.
-	Presets *RulePresets `protobuf:"bytes,13,opt,name=presets,proto3" json:"presets,omitempty"`
-	// The space's name, the zone of its overlay names
-	// (`<node>.<space>.internal`, docs/design/routing.md "Routing rules and DNS"). Only
-	// devices' sections have names: a server's holds no member names
-	// (docs/design/security.md "Node safety"). Empty: no overlay names.
-	SpaceName     string `protobuf:"bytes,14,opt,name=space_name,json=spaceName,proto3" json:"space_name,omitempty"`
+	DevicePresets *RulePresets `protobuf:"bytes,13,opt,name=device_presets,json=devicePresets,proto3" json:"device_presets,omitempty"`
+	// Overlay names; devices' sections only: a server's holds no member names
+	// (docs/design/security.md "Node safety"). Absent: no overlay names.
+	Dns           *DNS `protobuf:"bytes,15,opt,name=dns,proto3" json:"dns,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -722,9 +671,9 @@ func (x *Section) GetLinks() []*Link {
 	return nil
 }
 
-func (x *Section) GetInbound() []*InboundLink {
+func (x *Section) GetInboundAllowlist() []*InboundLink {
 	if x != nil {
-		return x.Inbound
+		return x.InboundAllowlist
 	}
 	return nil
 }
@@ -743,9 +692,9 @@ func (x *Section) GetBlobs() []*BlobRef {
 	return nil
 }
 
-func (x *Section) GetRules() []*Rule {
+func (x *Section) GetRoutingRules() []*Rule {
 	if x != nil {
-		return x.Rules
+		return x.RoutingRules
 	}
 	return nil
 }
@@ -757,14 +706,70 @@ func (x *Section) GetChains() []*Chain {
 	return nil
 }
 
-func (x *Section) GetPresets() *RulePresets {
+func (x *Section) GetDevicePresets() *RulePresets {
 	if x != nil {
-		return x.Presets
+		return x.DevicePresets
 	}
 	return nil
 }
 
-func (x *Section) GetSpaceName() string {
+func (x *Section) GetDns() *DNS {
+	if x != nil {
+		return x.Dns
+	}
+	return nil
+}
+
+// DNS is what a device needs for overlay names (`<node>.<space>.internal`,
+// docs/design/routing.md "Routing rules and DNS").
+type DNS struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The node's own name in its space's zone, a DNS label.
+	Hostname string `protobuf:"bytes,1,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	// The space's name, the zone of its overlay names.
+	SpaceName     string `protobuf:"bytes,2,opt,name=space_name,json=spaceName,proto3" json:"space_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DNS) Reset() {
+	*x = DNS{}
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DNS) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DNS) ProtoMessage() {}
+
+func (x *DNS) ProtoReflect() protoreflect.Message {
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DNS.ProtoReflect.Descriptor instead.
+func (*DNS) Descriptor() ([]byte, []int) {
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *DNS) GetHostname() string {
+	if x != nil {
+		return x.Hostname
+	}
+	return ""
+}
+
+func (x *DNS) GetSpaceName() string {
 	if x != nil {
 		return x.SpaceName
 	}
@@ -787,7 +792,7 @@ type Rule struct {
 
 func (x *Rule) Reset() {
 	*x = Rule{}
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[6]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -799,7 +804,7 @@ func (x *Rule) String() string {
 func (*Rule) ProtoMessage() {}
 
 func (x *Rule) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[6]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -812,7 +817,7 @@ func (x *Rule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Rule.ProtoReflect.Descriptor instead.
 func (*Rule) Descriptor() ([]byte, []int) {
-	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{6}
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Rule) GetMatch() MatchKind {
@@ -856,7 +861,7 @@ type Chain struct {
 
 func (x *Chain) Reset() {
 	*x = Chain{}
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[7]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -868,7 +873,7 @@ func (x *Chain) String() string {
 func (*Chain) ProtoMessage() {}
 
 func (x *Chain) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[7]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -881,7 +886,7 @@ func (x *Chain) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Chain.ProtoReflect.Descriptor instead.
 func (*Chain) Descriptor() ([]byte, []int) {
-	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{7}
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Chain) GetName() string {
@@ -912,7 +917,7 @@ type RulePresets struct {
 
 func (x *RulePresets) Reset() {
 	*x = RulePresets{}
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[8]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -924,7 +929,7 @@ func (x *RulePresets) String() string {
 func (*RulePresets) ProtoMessage() {}
 
 func (x *RulePresets) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[8]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -937,7 +942,7 @@ func (x *RulePresets) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RulePresets.ProtoReflect.Descriptor instead.
 func (*RulePresets) Descriptor() ([]byte, []int) {
-	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{8}
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RulePresets) GetDomestic() string {
@@ -957,33 +962,22 @@ func (x *RulePresets) GetChain() string {
 type NodeSettings struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 8 random bytes, unique within the space.
-	Id   []byte   `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Kind NodeKind `protobuf:"varint,2,opt,name=kind,proto3,enum=thinkpol.netmap.v1.NodeKind" json:"kind,omitempty"`
-	// The node's overlay addresses: one IPv4, one IPv6, canonical text form.
-	Ipv4 string `protobuf:"bytes,3,opt,name=ipv4,proto3" json:"ipv4,omitempty"`
-	Ipv6 string `protobuf:"bytes,4,opt,name=ipv6,proto3" json:"ipv6,omitempty"`
-	// The space's overlay ranges: an IPv4 prefix inside 100.64.0.0/10 and a
-	// ULA /48, canonical text form.
-	Ipv4Network string `protobuf:"bytes,5,opt,name=ipv4_network,json=ipv4Network,proto3" json:"ipv4_network,omitempty"`
-	Ipv6Network string `protobuf:"bytes,6,opt,name=ipv6_network,json=ipv6Network,proto3" json:"ipv6_network,omitempty"`
-	// Transports this node listens on.
-	Listeners []*Listener `protobuf:"bytes,7,rep,name=listeners,proto3" json:"listeners,omitempty"`
-	// Server settings, both off by default (devices have neither). With
-	// ingress off, the node's listeners accept only other servers and no
-	// device's section has its address; with egress off, no internet traffic
-	// leaves the space from it. With both off the node only relays.
-	AllowIngress bool `protobuf:"varint,8,opt,name=allow_ingress,json=allowIngress,proto3" json:"allow_ingress,omitempty"`
-	AllowEgress  bool `protobuf:"varint,9,opt,name=allow_egress,json=allowEgress,proto3" json:"allow_egress,omitempty"`
-	// The node's own name in its space's zone, a DNS label; devices' sections
-	// only, like every name.
-	Name          string `protobuf:"bytes,10,opt,name=name,proto3" json:"name,omitempty"`
+	Id []byte `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The node's overlay addresses with the overlay network's length,
+	// canonical text form: `100.64.0.7/10`, `fd00:1:2::7/48`. The masked
+	// network is the space's (an IPv4 prefix inside 100.64.0.0/10 and a ULA
+	// /48), the address inside it.
+	AddressV4 string `protobuf:"bytes,11,opt,name=address_v4,json=addressV4,proto3" json:"address_v4,omitempty"`
+	AddressV6 string `protobuf:"bytes,12,opt,name=address_v6,json=addressV6,proto3" json:"address_v6,omitempty"`
+	// Present exactly when the node is a server; a device has none.
+	Server        *ServerSettings `protobuf:"bytes,13,opt,name=server,proto3" json:"server,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *NodeSettings) Reset() {
 	*x = NodeSettings{}
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[9]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -995,7 +989,7 @@ func (x *NodeSettings) String() string {
 func (*NodeSettings) ProtoMessage() {}
 
 func (x *NodeSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[9]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1008,7 +1002,7 @@ func (x *NodeSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeSettings.ProtoReflect.Descriptor instead.
 func (*NodeSettings) Descriptor() ([]byte, []int) {
-	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{9}
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *NodeSettings) GetId() []byte {
@@ -1018,67 +1012,208 @@ func (x *NodeSettings) GetId() []byte {
 	return nil
 }
 
-func (x *NodeSettings) GetKind() NodeKind {
+func (x *NodeSettings) GetAddressV4() string {
 	if x != nil {
-		return x.Kind
-	}
-	return NodeKind_NODE_KIND_UNSPECIFIED
-}
-
-func (x *NodeSettings) GetIpv4() string {
-	if x != nil {
-		return x.Ipv4
+		return x.AddressV4
 	}
 	return ""
 }
 
-func (x *NodeSettings) GetIpv6() string {
+func (x *NodeSettings) GetAddressV6() string {
 	if x != nil {
-		return x.Ipv6
+		return x.AddressV6
 	}
 	return ""
 }
 
-func (x *NodeSettings) GetIpv4Network() string {
+func (x *NodeSettings) GetServer() *ServerSettings {
 	if x != nil {
-		return x.Ipv4Network
+		return x.Server
 	}
-	return ""
+	return nil
 }
 
-func (x *NodeSettings) GetIpv6Network() string {
-	if x != nil {
-		return x.Ipv6Network
-	}
-	return ""
+// ServerSettings are a server's roles, one to one with config.json's, and
+// its listeners. A role is on when its message is present.
+type ServerSettings struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Devices may connect. Absent: the node's listeners accept only other
+	// servers and no device's section has its address.
+	Ingress *Ingress `protobuf:"bytes,1,opt,name=ingress,proto3" json:"ingress,omitempty"`
+	// The node forwards other nodes' packets (has routes).
+	Relay *Relay `protobuf:"bytes,2,opt,name=relay,proto3" json:"relay,omitempty"`
+	// Internet traffic may leave the space from the node.
+	Egress *Egress `protobuf:"bytes,3,opt,name=egress,proto3" json:"egress,omitempty"`
+	// Transports this node listens on.
+	Listeners     []*Listener `protobuf:"bytes,4,rep,name=listeners,proto3" json:"listeners,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
-func (x *NodeSettings) GetListeners() []*Listener {
+func (x *ServerSettings) Reset() {
+	*x = ServerSettings{}
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ServerSettings) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ServerSettings) ProtoMessage() {}
+
+func (x *ServerSettings) ProtoReflect() protoreflect.Message {
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ServerSettings.ProtoReflect.Descriptor instead.
+func (*ServerSettings) Descriptor() ([]byte, []int) {
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ServerSettings) GetIngress() *Ingress {
+	if x != nil {
+		return x.Ingress
+	}
+	return nil
+}
+
+func (x *ServerSettings) GetRelay() *Relay {
+	if x != nil {
+		return x.Relay
+	}
+	return nil
+}
+
+func (x *ServerSettings) GetEgress() *Egress {
+	if x != nil {
+		return x.Egress
+	}
+	return nil
+}
+
+func (x *ServerSettings) GetListeners() []*Listener {
 	if x != nil {
 		return x.Listeners
 	}
 	return nil
 }
 
-func (x *NodeSettings) GetAllowIngress() bool {
-	if x != nil {
-		return x.AllowIngress
-	}
-	return false
+type Ingress struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
-func (x *NodeSettings) GetAllowEgress() bool {
-	if x != nil {
-		return x.AllowEgress
-	}
-	return false
+func (x *Ingress) Reset() {
+	*x = Ingress{}
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
 }
 
-func (x *NodeSettings) GetName() string {
+func (x *Ingress) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Ingress) ProtoMessage() {}
+
+func (x *Ingress) ProtoReflect() protoreflect.Message {
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[12]
 	if x != nil {
-		return x.Name
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
 	}
-	return ""
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Ingress.ProtoReflect.Descriptor instead.
+func (*Ingress) Descriptor() ([]byte, []int) {
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{12}
+}
+
+type Relay struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Relay) Reset() {
+	*x = Relay{}
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Relay) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Relay) ProtoMessage() {}
+
+func (x *Relay) ProtoReflect() protoreflect.Message {
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Relay.ProtoReflect.Descriptor instead.
+func (*Relay) Descriptor() ([]byte, []int) {
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{13}
+}
+
+type Egress struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Egress) Reset() {
+	*x = Egress{}
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Egress) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Egress) ProtoMessage() {}
+
+func (x *Egress) ProtoReflect() protoreflect.Message {
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Egress.ProtoReflect.Descriptor instead.
+func (*Egress) Descriptor() ([]byte, []int) {
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{14}
 }
 
 type Listener struct {
@@ -1096,7 +1231,7 @@ type Listener struct {
 
 func (x *Listener) Reset() {
 	*x = Listener{}
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[10]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1108,7 +1243,7 @@ func (x *Listener) String() string {
 func (*Listener) ProtoMessage() {}
 
 func (x *Listener) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[10]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1121,7 +1256,7 @@ func (x *Listener) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Listener.ProtoReflect.Descriptor instead.
 func (*Listener) Descriptor() ([]byte, []int) {
-	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{10}
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Listener) GetTransport() string {
@@ -1163,7 +1298,7 @@ type Peer struct {
 
 func (x *Peer) Reset() {
 	*x = Peer{}
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[11]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1175,7 +1310,7 @@ func (x *Peer) String() string {
 func (*Peer) ProtoMessage() {}
 
 func (x *Peer) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[11]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1188,7 +1323,7 @@ func (x *Peer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Peer.ProtoReflect.Descriptor instead.
 func (*Peer) Descriptor() ([]byte, []int) {
-	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{11}
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Peer) GetId() []byte {
@@ -1238,7 +1373,7 @@ type Path struct {
 
 func (x *Path) Reset() {
 	*x = Path{}
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[12]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1250,7 +1385,7 @@ func (x *Path) String() string {
 func (*Path) ProtoMessage() {}
 
 func (x *Path) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[12]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1263,7 +1398,7 @@ func (x *Path) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Path.ProtoReflect.Descriptor instead.
 func (*Path) Descriptor() ([]byte, []int) {
-	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{12}
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Path) GetFirstHop() []byte {
@@ -1284,7 +1419,7 @@ type Link struct {
 
 func (x *Link) Reset() {
 	*x = Link{}
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[13]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1296,7 +1431,7 @@ func (x *Link) String() string {
 func (*Link) ProtoMessage() {}
 
 func (x *Link) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[13]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1309,7 +1444,7 @@ func (x *Link) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Link.ProtoReflect.Descriptor instead.
 func (*Link) Descriptor() ([]byte, []int) {
-	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{13}
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Link) GetPeer() []byte {
@@ -1349,7 +1484,7 @@ type Endpoint struct {
 
 func (x *Endpoint) Reset() {
 	*x = Endpoint{}
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[14]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1361,7 +1496,7 @@ func (x *Endpoint) String() string {
 func (*Endpoint) ProtoMessage() {}
 
 func (x *Endpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[14]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1374,7 +1509,7 @@ func (x *Endpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Endpoint.ProtoReflect.Descriptor instead.
 func (*Endpoint) Descriptor() ([]byte, []int) {
-	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{14}
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Endpoint) GetTransport() string {
@@ -1422,9 +1557,10 @@ func (x *Endpoint) GetLinkMtu() uint32 {
 type InboundLink struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Peer  []byte                 `protobuf:"bytes,1,opt,name=peer,proto3" json:"peer,omitempty"`
-	// What the peer is, so a listener can tell devices from other nodes.
-	PeerKind  NodeKind `protobuf:"varint,2,opt,name=peer_kind,json=peerKind,proto3,enum=thinkpol.netmap.v1.NodeKind" json:"peer_kind,omitempty"`
-	Transport string   `protobuf:"bytes,3,opt,name=transport,proto3" json:"transport,omitempty"`
+	// Present exactly when the peer is a server, so a listener can tell
+	// devices from other nodes.
+	PeerServer *PeerServer `protobuf:"bytes,8,opt,name=peer_server,json=peerServer,proto3" json:"peer_server,omitempty"`
+	Transport  string      `protobuf:"bytes,3,opt,name=transport,proto3" json:"transport,omitempty"`
 	// The transport's verifier for the peer's credential: a hash or public
 	// key where the transport allows, so a seized node can't impersonate its
 	// peers (PRD S1); for a symmetric transport, the shared secret itself.
@@ -1442,7 +1578,7 @@ type InboundLink struct {
 
 func (x *InboundLink) Reset() {
 	*x = InboundLink{}
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[15]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1454,7 +1590,7 @@ func (x *InboundLink) String() string {
 func (*InboundLink) ProtoMessage() {}
 
 func (x *InboundLink) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[15]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1467,7 +1603,7 @@ func (x *InboundLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InboundLink.ProtoReflect.Descriptor instead.
 func (*InboundLink) Descriptor() ([]byte, []int) {
-	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{15}
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *InboundLink) GetPeer() []byte {
@@ -1477,11 +1613,11 @@ func (x *InboundLink) GetPeer() []byte {
 	return nil
 }
 
-func (x *InboundLink) GetPeerKind() NodeKind {
+func (x *InboundLink) GetPeerServer() *PeerServer {
 	if x != nil {
-		return x.PeerKind
+		return x.PeerServer
 	}
-	return NodeKind_NODE_KIND_UNSPECIFIED
+	return nil
 }
 
 func (x *InboundLink) GetTransport() string {
@@ -1519,6 +1655,46 @@ func (x *InboundLink) GetLinkMtu() uint32 {
 	return 0
 }
 
+// PeerServer marks an inbound link's peer as a server. An empty message,
+// not a bool, like ServerSettings' role markers: presence is the setting,
+// read the same way everywhere in the section, and a marker can take
+// fields later without a new field number.
+type PeerServer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PeerServer) Reset() {
+	*x = PeerServer{}
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PeerServer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PeerServer) ProtoMessage() {}
+
+func (x *PeerServer) ProtoReflect() protoreflect.Message {
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PeerServer.ProtoReflect.Descriptor instead.
+func (*PeerServer) Descriptor() ([]byte, []int) {
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{21}
+}
+
 // Route sends relayed packets for one destination to adjacent next hops.
 type Route struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
@@ -1532,7 +1708,7 @@ type Route struct {
 
 func (x *Route) Reset() {
 	*x = Route{}
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[16]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1544,7 +1720,7 @@ func (x *Route) String() string {
 func (*Route) ProtoMessage() {}
 
 func (x *Route) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[16]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1557,7 +1733,7 @@ func (x *Route) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Route.ProtoReflect.Descriptor instead.
 func (*Route) Descriptor() ([]byte, []int) {
-	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{16}
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Route) GetDestination() []byte {
@@ -1588,7 +1764,7 @@ type SignedRecoveryRecord struct {
 
 func (x *SignedRecoveryRecord) Reset() {
 	*x = SignedRecoveryRecord{}
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[17]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1600,7 +1776,7 @@ func (x *SignedRecoveryRecord) String() string {
 func (*SignedRecoveryRecord) ProtoMessage() {}
 
 func (x *SignedRecoveryRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[17]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1613,7 +1789,7 @@ func (x *SignedRecoveryRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedRecoveryRecord.ProtoReflect.Descriptor instead.
 func (*SignedRecoveryRecord) Descriptor() ([]byte, []int) {
-	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{17}
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *SignedRecoveryRecord) GetRecord() []byte {
@@ -1643,7 +1819,7 @@ type RecoveryRecord struct {
 
 func (x *RecoveryRecord) Reset() {
 	*x = RecoveryRecord{}
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[18]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1655,7 +1831,7 @@ func (x *RecoveryRecord) String() string {
 func (*RecoveryRecord) ProtoMessage() {}
 
 func (x *RecoveryRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[18]
+	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1668,7 +1844,7 @@ func (x *RecoveryRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecoveryRecord.ProtoReflect.Descriptor instead.
 func (*RecoveryRecord) Descriptor() ([]byte, []int) {
-	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{18}
+	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *RecoveryRecord) GetSpaceId() []byte {
@@ -1718,7 +1894,7 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\x04size\x18\x03 \x01(\x04R\x04size\x12\x12\n" +
 	"\x04name\x18\x04 \x01(\tR\x04name\"'\n" +
 	"\rSealedSection\x12\x16\n" +
-	"\x06sealed\x18\x01 \x01(\fR\x06sealed\"\xf5\x04\n" +
+	"\x06sealed\x18\x01 \x01(\fR\x06sealed\"\xb6\x05\n" +
 	"\aSection\x12\x1d\n" +
 	"\n" +
 	"min_reader\x18\x01 \x01(\rR\tminReader\x12\x19\n" +
@@ -1728,16 +1904,19 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"mapVersion\x124\n" +
 	"\x04node\x18\x05 \x01(\v2 .thinkpol.netmap.v1.NodeSettingsR\x04node\x12.\n" +
 	"\x05peers\x18\x06 \x03(\v2\x18.thinkpol.netmap.v1.PeerR\x05peers\x12.\n" +
-	"\x05links\x18\a \x03(\v2\x18.thinkpol.netmap.v1.LinkR\x05links\x129\n" +
-	"\ainbound\x18\b \x03(\v2\x1f.thinkpol.netmap.v1.InboundLinkR\ainbound\x121\n" +
+	"\x05links\x18\a \x03(\v2\x18.thinkpol.netmap.v1.LinkR\x05links\x12L\n" +
+	"\x11inbound_allowlist\x18\b \x03(\v2\x1f.thinkpol.netmap.v1.InboundLinkR\x10inboundAllowlist\x121\n" +
 	"\x06routes\x18\t \x03(\v2\x19.thinkpol.netmap.v1.RouteR\x06routes\x121\n" +
 	"\x05blobs\x18\n" +
-	" \x03(\v2\x1b.thinkpol.netmap.v1.BlobRefR\x05blobs\x12.\n" +
-	"\x05rules\x18\v \x03(\v2\x18.thinkpol.netmap.v1.RuleR\x05rules\x121\n" +
-	"\x06chains\x18\f \x03(\v2\x19.thinkpol.netmap.v1.ChainR\x06chains\x129\n" +
-	"\apresets\x18\r \x01(\v2\x1f.thinkpol.netmap.v1.RulePresetsR\apresets\x12\x1d\n" +
+	" \x03(\v2\x1b.thinkpol.netmap.v1.BlobRefR\x05blobs\x12=\n" +
+	"\rrouting_rules\x18\v \x03(\v2\x18.thinkpol.netmap.v1.RuleR\froutingRules\x121\n" +
+	"\x06chains\x18\f \x03(\v2\x19.thinkpol.netmap.v1.ChainR\x06chains\x12F\n" +
+	"\x0edevice_presets\x18\r \x01(\v2\x1f.thinkpol.netmap.v1.RulePresetsR\rdevicePresets\x12)\n" +
+	"\x03dns\x18\x0f \x01(\v2\x17.thinkpol.netmap.v1.DNSR\x03dnsJ\x04\b\x0e\x10\x0f\"@\n" +
+	"\x03DNS\x12\x1a\n" +
+	"\bhostname\x18\x01 \x01(\tR\bhostname\x12\x1d\n" +
 	"\n" +
-	"space_name\x18\x0e \x01(\tR\tspaceName\"\x9f\x01\n" +
+	"space_name\x18\x02 \x01(\tR\tspaceName\"\x9f\x01\n" +
 	"\x04Rule\x123\n" +
 	"\x05match\x18\x01 \x01(\x0e2\x1d.thinkpol.netmap.v1.MatchKindR\x05match\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x126\n" +
@@ -1748,19 +1927,22 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\x04exit\x18\x02 \x01(\fR\x04exit\"?\n" +
 	"\vRulePresets\x12\x1a\n" +
 	"\bdomestic\x18\x01 \x01(\tR\bdomestic\x12\x14\n" +
-	"\x05chain\x18\x02 \x01(\tR\x05chain\"\xd6\x02\n" +
+	"\x05chain\x18\x02 \x01(\tR\x05chain\"\x9e\x01\n" +
 	"\fNodeSettings\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\fR\x02id\x120\n" +
-	"\x04kind\x18\x02 \x01(\x0e2\x1c.thinkpol.netmap.v1.NodeKindR\x04kind\x12\x12\n" +
-	"\x04ipv4\x18\x03 \x01(\tR\x04ipv4\x12\x12\n" +
-	"\x04ipv6\x18\x04 \x01(\tR\x04ipv6\x12!\n" +
-	"\fipv4_network\x18\x05 \x01(\tR\vipv4Network\x12!\n" +
-	"\fipv6_network\x18\x06 \x01(\tR\vipv6Network\x12:\n" +
-	"\tlisteners\x18\a \x03(\v2\x1c.thinkpol.netmap.v1.ListenerR\tlisteners\x12#\n" +
-	"\rallow_ingress\x18\b \x01(\bR\fallowIngress\x12!\n" +
-	"\fallow_egress\x18\t \x01(\bR\vallowEgress\x12\x12\n" +
-	"\x04name\x18\n" +
-	" \x01(\tR\x04name\"^\n" +
+	"\x02id\x18\x01 \x01(\fR\x02id\x12\x1d\n" +
+	"\n" +
+	"address_v4\x18\v \x01(\tR\taddressV4\x12\x1d\n" +
+	"\n" +
+	"address_v6\x18\f \x01(\tR\taddressV6\x12:\n" +
+	"\x06server\x18\r \x01(\v2\".thinkpol.netmap.v1.ServerSettingsR\x06serverJ\x04\b\x02\x10\v\"\xe8\x01\n" +
+	"\x0eServerSettings\x125\n" +
+	"\aingress\x18\x01 \x01(\v2\x1b.thinkpol.netmap.v1.IngressR\aingress\x12/\n" +
+	"\x05relay\x18\x02 \x01(\v2\x19.thinkpol.netmap.v1.RelayR\x05relay\x122\n" +
+	"\x06egress\x18\x03 \x01(\v2\x1a.thinkpol.netmap.v1.EgressR\x06egress\x12:\n" +
+	"\tlisteners\x18\x04 \x03(\v2\x1c.thinkpol.netmap.v1.ListenerR\tlisteners\"\t\n" +
+	"\aIngress\"\a\n" +
+	"\x05Relay\"\b\n" +
+	"\x06Egress\"^\n" +
 	"\bListener\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x1a\n" +
@@ -1784,17 +1966,20 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"credential\x12\x1a\n" +
 	"\bsettings\x18\x04 \x01(\fR\bsettings\x12\x18\n" +
 	"\ashaping\x18\x05 \x01(\fR\ashaping\x12\x19\n" +
-	"\blink_mtu\x18\x06 \x01(\rR\alinkMtu\"\xeb\x01\n" +
+	"\blink_mtu\x18\x06 \x01(\rR\alinkMtu\"\xf7\x01\n" +
 	"\vInboundLink\x12\x12\n" +
-	"\x04peer\x18\x01 \x01(\fR\x04peer\x129\n" +
-	"\tpeer_kind\x18\x02 \x01(\x0e2\x1c.thinkpol.netmap.v1.NodeKindR\bpeerKind\x12\x1c\n" +
+	"\x04peer\x18\x01 \x01(\fR\x04peer\x12?\n" +
+	"\vpeer_server\x18\b \x01(\v2\x1e.thinkpol.netmap.v1.PeerServerR\n" +
+	"peerServer\x12\x1c\n" +
 	"\ttransport\x18\x03 \x01(\tR\ttransport\x12\x1e\n" +
 	"\n" +
 	"credential\x18\x04 \x01(\fR\n" +
 	"credential\x12\x1a\n" +
 	"\bsettings\x18\x05 \x01(\fR\bsettings\x12\x18\n" +
 	"\ashaping\x18\x06 \x01(\fR\ashaping\x12\x19\n" +
-	"\blink_mtu\x18\a \x01(\rR\alinkMtu\"F\n" +
+	"\blink_mtu\x18\a \x01(\rR\alinkMtuJ\x04\b\x02\x10\x03\"\f\n" +
+	"\n" +
+	"PeerServer\"F\n" +
 	"\x05Route\x12 \n" +
 	"\vdestination\x18\x01 \x01(\fR\vdestination\x12\x1b\n" +
 	"\tnext_hops\x18\x02 \x03(\fR\bnextHops\"L\n" +
@@ -1823,11 +2008,7 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\x17ACTION_KIND_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12ACTION_KIND_DIRECT\x10\x01\x12\x15\n" +
 	"\x11ACTION_KIND_CHAIN\x10\x02\x12\x15\n" +
-	"\x11ACTION_KIND_BLOCK\x10\x03*Q\n" +
-	"\bNodeKind\x12\x19\n" +
-	"\x15NODE_KIND_UNSPECIFIED\x10\x00\x12\x14\n" +
-	"\x10NODE_KIND_SERVER\x10\x01\x12\x14\n" +
-	"\x10NODE_KIND_DEVICE\x10\x02B\xdd\x01\n" +
+	"\x11ACTION_KIND_BLOCK\x10\x03B\xdd\x01\n" +
 	"\x16com.thinkpol.netmap.v1B\vNetmapProtoP\x01ZLgithub.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap/v1;netmapv1\xa2\x02\x03TNX\xaa\x02\x12Thinkpol.Netmap.V1\xca\x02\x12Thinkpol\\Netmap\\V1\xe2\x02\x1eThinkpol\\Netmap\\V1\\GPBMetadata\xea\x02\x14Thinkpol::Netmap::V1b\x06proto3"
 
 var (
@@ -1842,60 +2023,69 @@ func file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP() []byte {
 	return file_thinkpol_netmap_v1_netmap_proto_rawDescData
 }
 
-var file_thinkpol_netmap_v1_netmap_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_thinkpol_netmap_v1_netmap_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_thinkpol_netmap_v1_netmap_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_thinkpol_netmap_v1_netmap_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_thinkpol_netmap_v1_netmap_proto_goTypes = []any{
 	(BlobKind)(0),                // 0: thinkpol.netmap.v1.BlobKind
 	(MatchKind)(0),               // 1: thinkpol.netmap.v1.MatchKind
 	(ActionKind)(0),              // 2: thinkpol.netmap.v1.ActionKind
-	(NodeKind)(0),                // 3: thinkpol.netmap.v1.NodeKind
-	(*Envelope)(nil),             // 4: thinkpol.netmap.v1.Envelope
-	(*Body)(nil),                 // 5: thinkpol.netmap.v1.Body
-	(*Header)(nil),               // 6: thinkpol.netmap.v1.Header
-	(*BlobRef)(nil),              // 7: thinkpol.netmap.v1.BlobRef
-	(*SealedSection)(nil),        // 8: thinkpol.netmap.v1.SealedSection
-	(*Section)(nil),              // 9: thinkpol.netmap.v1.Section
+	(*Envelope)(nil),             // 3: thinkpol.netmap.v1.Envelope
+	(*Body)(nil),                 // 4: thinkpol.netmap.v1.Body
+	(*Header)(nil),               // 5: thinkpol.netmap.v1.Header
+	(*BlobRef)(nil),              // 6: thinkpol.netmap.v1.BlobRef
+	(*SealedSection)(nil),        // 7: thinkpol.netmap.v1.SealedSection
+	(*Section)(nil),              // 8: thinkpol.netmap.v1.Section
+	(*DNS)(nil),                  // 9: thinkpol.netmap.v1.DNS
 	(*Rule)(nil),                 // 10: thinkpol.netmap.v1.Rule
 	(*Chain)(nil),                // 11: thinkpol.netmap.v1.Chain
 	(*RulePresets)(nil),          // 12: thinkpol.netmap.v1.RulePresets
 	(*NodeSettings)(nil),         // 13: thinkpol.netmap.v1.NodeSettings
-	(*Listener)(nil),             // 14: thinkpol.netmap.v1.Listener
-	(*Peer)(nil),                 // 15: thinkpol.netmap.v1.Peer
-	(*Path)(nil),                 // 16: thinkpol.netmap.v1.Path
-	(*Link)(nil),                 // 17: thinkpol.netmap.v1.Link
-	(*Endpoint)(nil),             // 18: thinkpol.netmap.v1.Endpoint
-	(*InboundLink)(nil),          // 19: thinkpol.netmap.v1.InboundLink
-	(*Route)(nil),                // 20: thinkpol.netmap.v1.Route
-	(*SignedRecoveryRecord)(nil), // 21: thinkpol.netmap.v1.SignedRecoveryRecord
-	(*RecoveryRecord)(nil),       // 22: thinkpol.netmap.v1.RecoveryRecord
+	(*ServerSettings)(nil),       // 14: thinkpol.netmap.v1.ServerSettings
+	(*Ingress)(nil),              // 15: thinkpol.netmap.v1.Ingress
+	(*Relay)(nil),                // 16: thinkpol.netmap.v1.Relay
+	(*Egress)(nil),               // 17: thinkpol.netmap.v1.Egress
+	(*Listener)(nil),             // 18: thinkpol.netmap.v1.Listener
+	(*Peer)(nil),                 // 19: thinkpol.netmap.v1.Peer
+	(*Path)(nil),                 // 20: thinkpol.netmap.v1.Path
+	(*Link)(nil),                 // 21: thinkpol.netmap.v1.Link
+	(*Endpoint)(nil),             // 22: thinkpol.netmap.v1.Endpoint
+	(*InboundLink)(nil),          // 23: thinkpol.netmap.v1.InboundLink
+	(*PeerServer)(nil),           // 24: thinkpol.netmap.v1.PeerServer
+	(*Route)(nil),                // 25: thinkpol.netmap.v1.Route
+	(*SignedRecoveryRecord)(nil), // 26: thinkpol.netmap.v1.SignedRecoveryRecord
+	(*RecoveryRecord)(nil),       // 27: thinkpol.netmap.v1.RecoveryRecord
 }
 var file_thinkpol_netmap_v1_netmap_proto_depIdxs = []int32{
-	21, // 0: thinkpol.netmap.v1.Envelope.recovery_records:type_name -> thinkpol.netmap.v1.SignedRecoveryRecord
-	6,  // 1: thinkpol.netmap.v1.Body.header:type_name -> thinkpol.netmap.v1.Header
-	8,  // 2: thinkpol.netmap.v1.Body.sections:type_name -> thinkpol.netmap.v1.SealedSection
-	7,  // 3: thinkpol.netmap.v1.Header.blobs:type_name -> thinkpol.netmap.v1.BlobRef
+	26, // 0: thinkpol.netmap.v1.Envelope.recovery_records:type_name -> thinkpol.netmap.v1.SignedRecoveryRecord
+	5,  // 1: thinkpol.netmap.v1.Body.header:type_name -> thinkpol.netmap.v1.Header
+	7,  // 2: thinkpol.netmap.v1.Body.sections:type_name -> thinkpol.netmap.v1.SealedSection
+	6,  // 3: thinkpol.netmap.v1.Header.blobs:type_name -> thinkpol.netmap.v1.BlobRef
 	0,  // 4: thinkpol.netmap.v1.BlobRef.kind:type_name -> thinkpol.netmap.v1.BlobKind
 	13, // 5: thinkpol.netmap.v1.Section.node:type_name -> thinkpol.netmap.v1.NodeSettings
-	15, // 6: thinkpol.netmap.v1.Section.peers:type_name -> thinkpol.netmap.v1.Peer
-	17, // 7: thinkpol.netmap.v1.Section.links:type_name -> thinkpol.netmap.v1.Link
-	19, // 8: thinkpol.netmap.v1.Section.inbound:type_name -> thinkpol.netmap.v1.InboundLink
-	20, // 9: thinkpol.netmap.v1.Section.routes:type_name -> thinkpol.netmap.v1.Route
-	7,  // 10: thinkpol.netmap.v1.Section.blobs:type_name -> thinkpol.netmap.v1.BlobRef
-	10, // 11: thinkpol.netmap.v1.Section.rules:type_name -> thinkpol.netmap.v1.Rule
+	19, // 6: thinkpol.netmap.v1.Section.peers:type_name -> thinkpol.netmap.v1.Peer
+	21, // 7: thinkpol.netmap.v1.Section.links:type_name -> thinkpol.netmap.v1.Link
+	23, // 8: thinkpol.netmap.v1.Section.inbound_allowlist:type_name -> thinkpol.netmap.v1.InboundLink
+	25, // 9: thinkpol.netmap.v1.Section.routes:type_name -> thinkpol.netmap.v1.Route
+	6,  // 10: thinkpol.netmap.v1.Section.blobs:type_name -> thinkpol.netmap.v1.BlobRef
+	10, // 11: thinkpol.netmap.v1.Section.routing_rules:type_name -> thinkpol.netmap.v1.Rule
 	11, // 12: thinkpol.netmap.v1.Section.chains:type_name -> thinkpol.netmap.v1.Chain
-	12, // 13: thinkpol.netmap.v1.Section.presets:type_name -> thinkpol.netmap.v1.RulePresets
-	1,  // 14: thinkpol.netmap.v1.Rule.match:type_name -> thinkpol.netmap.v1.MatchKind
-	2,  // 15: thinkpol.netmap.v1.Rule.action:type_name -> thinkpol.netmap.v1.ActionKind
-	3,  // 16: thinkpol.netmap.v1.NodeSettings.kind:type_name -> thinkpol.netmap.v1.NodeKind
-	14, // 17: thinkpol.netmap.v1.NodeSettings.listeners:type_name -> thinkpol.netmap.v1.Listener
-	16, // 18: thinkpol.netmap.v1.Peer.paths:type_name -> thinkpol.netmap.v1.Path
-	18, // 19: thinkpol.netmap.v1.Link.endpoints:type_name -> thinkpol.netmap.v1.Endpoint
-	3,  // 20: thinkpol.netmap.v1.InboundLink.peer_kind:type_name -> thinkpol.netmap.v1.NodeKind
-	21, // [21:21] is the sub-list for method output_type
-	21, // [21:21] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	12, // 13: thinkpol.netmap.v1.Section.device_presets:type_name -> thinkpol.netmap.v1.RulePresets
+	9,  // 14: thinkpol.netmap.v1.Section.dns:type_name -> thinkpol.netmap.v1.DNS
+	1,  // 15: thinkpol.netmap.v1.Rule.match:type_name -> thinkpol.netmap.v1.MatchKind
+	2,  // 16: thinkpol.netmap.v1.Rule.action:type_name -> thinkpol.netmap.v1.ActionKind
+	14, // 17: thinkpol.netmap.v1.NodeSettings.server:type_name -> thinkpol.netmap.v1.ServerSettings
+	15, // 18: thinkpol.netmap.v1.ServerSettings.ingress:type_name -> thinkpol.netmap.v1.Ingress
+	16, // 19: thinkpol.netmap.v1.ServerSettings.relay:type_name -> thinkpol.netmap.v1.Relay
+	17, // 20: thinkpol.netmap.v1.ServerSettings.egress:type_name -> thinkpol.netmap.v1.Egress
+	18, // 21: thinkpol.netmap.v1.ServerSettings.listeners:type_name -> thinkpol.netmap.v1.Listener
+	20, // 22: thinkpol.netmap.v1.Peer.paths:type_name -> thinkpol.netmap.v1.Path
+	22, // 23: thinkpol.netmap.v1.Link.endpoints:type_name -> thinkpol.netmap.v1.Endpoint
+	24, // 24: thinkpol.netmap.v1.InboundLink.peer_server:type_name -> thinkpol.netmap.v1.PeerServer
+	25, // [25:25] is the sub-list for method output_type
+	25, // [25:25] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_thinkpol_netmap_v1_netmap_proto_init() }
@@ -1908,8 +2098,8 @@ func file_thinkpol_netmap_v1_netmap_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_thinkpol_netmap_v1_netmap_proto_rawDesc), len(file_thinkpol_netmap_v1_netmap_proto_rawDesc)),
-			NumEnums:      4,
-			NumMessages:   19,
+			NumEnums:      3,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

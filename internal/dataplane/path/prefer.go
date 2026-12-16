@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
 // A dialed link on a fallback endpoint returns to an earlier one (the
@@ -32,6 +34,7 @@ type holdOutcome int
 const (
 	holdNeverUp holdOutcome = iota // the link closed before it was answered
 	holdDied                       // a link it held came up and died since
+	holdDown                       // its transport reported the link it held down
 	holdStopped                    // dialing stopped; hold closed what it held
 )
 
@@ -107,14 +110,18 @@ const notNeeded = "no longer needed (dialing stopped)"
 // the background (prefer); once one's link proves itself, traffic moves to
 // it make before break (handOver) and hold keeps that link instead. If
 // the fallback dies while a candidate is up but still on probation, the
-// candidate takes over at once. While the link it holds sends data, its
-// outer connection's loss is judged (watchLoss), and a lossy one is
-// replaced by a fresh connection to the same endpoint if that resends
-// clearly less (redialLossy), within rd's waits and cap. A try stops
-// prefer first, closing a candidate it may have up without a strike, and
-// prefer starts over once the try ends. When a held link dies,
-// hold returns the endpoint to dial next: the first, or, after a moved
-// link died young, the one it replaced.
+// candidate takes over at once. hold pulls the held link's health from
+// its transport every lossTuning.sample, and closes it if the transport
+// reports it down (a handOver or a try blocks those pulls while it runs).
+// While the link sends data, its outer connection's loss is judged
+// (lossWatch), and a lossy one its transport reports degraded is replaced
+// by a fresh connection to the same endpoint if that resends clearly less
+// (redialLossy), within rd's waits and cap. A try stops prefer first,
+// closing a candidate it may have up without a strike, and prefer starts
+// over once the try ends. When a held link dies, hold returns the
+// endpoint to dial next: the first, or, after a moved link died young,
+// the one it replaced; when it closed a link reported down, holdDown and
+// that link's endpoint, which the dial loop counts as a failed dial.
 func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *returns, rd *redials) (holdOutcome, int) {
 	select {
 	case <-l.upCh:
@@ -129,8 +136,9 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 	var movedAt int64
 	from := 0
 	rd.reset()
-	watch := n.watchLoss(l)
+	watch := n.watchLoss()
 	defer func() { watch.stop() }()
+	down := false // l was closed for a down
 	for {
 		var run *preferRun
 		if js := preferred(eps, i); len(js) > 0 {
@@ -144,9 +152,15 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 					n.opts.Log.Info("link moved to a preferred endpoint early: the link it was to replace closed",
 						append(p.link.logAttrs(n.now()), "from_transport", l.transport, "from_endpoint", l.endpoint)...)
 					l.nb.promote(p.link, l)
-					movedAt, from, l, i = n.now(), i, p.link, p.endpoint
-					watch = n.rewatch(watch, l, rd)
+					movedAt, from, l, i, down = n.now(), i, p.link, p.endpoint, false
+					watch = n.rewatch(watch, rd)
 					break held
+				}
+				if down {
+					if movedAt != 0 {
+						r.moved(n.now()-movedAt, n.opts)
+					}
+					return holdDown, i
 				}
 				if movedAt != 0 && r.moved(n.now()-movedAt, n.opts) {
 					return holdDied, from
@@ -162,7 +176,7 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 				switch n.handOver(ctx, l, p.link, nil) {
 				case handedOver:
 					movedAt, from, l, i = n.now(), i, p.link, p.endpoint
-					watch = n.rewatch(watch, l, rd)
+					watch = n.rewatch(watch, rd)
 				case handedBack:
 					r.moved(0, n.opts)
 				case handoverStopped:
@@ -172,8 +186,9 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 				}
 				break held
 			case <-watch.c():
-				share, ok := watch.sample(n, l)
-				if !ok || !rd.shouldTry(share, n.now()) {
+				closed, try := n.checkHeld(watch, l, rd)
+				down = down || closed
+				if !try {
 					continue
 				}
 				// One hand-over at a time: a return's candidate is closed
@@ -185,21 +200,37 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 					l.close("no longer dialed (the table changed, or the node stopped)", nil)
 					return holdStopped, 0
 				}
-				if c != l {
-					l = c
-				}
-				watch = n.rewatch(watch, l, rd)
+				l = c
+				watch = n.rewatch(watch, rd)
 				break held
 			}
 		}
 	}
 }
 
-// rewatch stops w and watches l, which hold took on, afresh.
-func (n *Node) rewatch(w *lossWatch, l *link, rd *redials) *lossWatch {
+// checkHeld samples l, the link hold holds, on watch's tick and pulls its
+// health: it closes l if its transport reports it down, and reports
+// whether to try a redial for loss: the meter's run calls for one and the
+// transport reports l degraded. The verdict rests on the same reads as
+// the meter's run, which still sets the waits and the judge's baseline
+// until TP-323 drops the meter (docs/design/link-health.md).
+func (n *Node) checkHeld(watch *lossWatch, l *link, rd *redials) (down, try bool) {
+	share, ok := watch.sample(n, l)
+	lossy := ok && rd.shouldTry(share, n.now())
+	h := l.pullHealth()
+	if h.Health == transport.Down {
+		l.close("its transport reports it "+h.String(), nil)
+		return true, false
+	}
+	return false, lossy && h.Health == transport.Degraded
+}
+
+// rewatch stops w and starts a watch for the link hold took on: the
+// meter's run starts over, the links' meters go on.
+func (n *Node) rewatch(w *lossWatch, rd *redials) *lossWatch {
 	w.stop()
 	rd.reset()
-	return n.watchLoss(l)
+	return n.watchLoss()
 }
 
 // preferRun is one prefer running beside a held link. A nil one runs
@@ -355,7 +386,7 @@ const (
 // handOver moves the neighbor's traffic from old to its successor nl,
 // make before break: both ends send on nl at once (neighbor.promote).
 // old stays open, idle but probed, so what the far end sent on it before
-// it followed is still read. If nl closes first, old takes the traffic
+// it followed is still read; its health, no longer pulled, is cleared. If nl closes first, old takes the traffic
 // back: a move that dies young costs a hand-back, not a dead link.
 //
 // With no judge (a return to a preferred endpoint), old closes
@@ -368,6 +399,9 @@ const (
 func (n *Node) handOver(ctx context.Context, old, nl *link, j *judge) handover {
 	nb := nl.nb
 	nb.promote(nl, old)
+	// Its verdict was pulled while it carried; the status shows none on a
+	// link the traffic left.
+	old.health.Store(nil)
 	movedAt := n.now()
 	var keep <-chan time.Time
 	if j == nil {

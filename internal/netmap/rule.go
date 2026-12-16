@@ -459,7 +459,7 @@ func rulesToProto(s *Section, pb *netmapv1.Section) {
 		if r.Match.Kind == MatchCIDR {
 			value = prefixString(r.Match.Prefix)
 		}
-		pb.Rules = append(pb.Rules, &netmapv1.Rule{
+		pb.RoutingRules = append(pb.RoutingRules, &netmapv1.Rule{
 			Match: netmapv1.MatchKind(r.Match.Kind), Value: value,
 			Action: netmapv1.ActionKind(r.Action.Kind), Chain: r.Action.Chain,
 		})
@@ -468,14 +468,14 @@ func rulesToProto(s *Section, pb *netmapv1.Section) {
 		pb.Chains = append(pb.Chains, &netmapv1.Chain{Name: c.Name, Exit: idBytes(c.Exit)})
 	}
 	if s.Presets != (RulePresets{}) {
-		pb.Presets = &netmapv1.RulePresets{Domestic: s.Presets.Domestic, Chain: s.Presets.Chain}
+		pb.DevicePresets = &netmapv1.RulePresets{Domestic: s.Presets.Domestic, Chain: s.Presets.Chain}
 	}
 }
 
 // rulesFromProto keeps unknown matcher and action kinds (the node reports
 // such rules as not enforced); a cidr's prefix must be in canonical form.
 func rulesFromProto(pb *netmapv1.Section, s *Section) error {
-	for i, pr := range pb.GetRules() {
+	for i, pr := range pb.GetRoutingRules() {
 		r := Rule{
 			Match:  Match{Kind: MatchKind(min(uint32(pr.GetMatch()), 255)), Value: pr.GetValue()},
 			Action: Action{Kind: ActionKind(min(uint32(pr.GetAction()), 255)), Chain: pr.GetChain()},
@@ -496,7 +496,7 @@ func rulesFromProto(pb *netmapv1.Section, s *Section) error {
 		}
 		s.Chains = append(s.Chains, Chain{Name: pc.GetName(), Exit: exit})
 	}
-	if p := pb.GetPresets(); p != nil {
+	if p := pb.GetDevicePresets(); p != nil {
 		s.Presets = RulePresets{Domestic: p.GetDomestic(), Chain: p.GetChain()}
 	}
 	return nil

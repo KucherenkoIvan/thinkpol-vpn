@@ -258,7 +258,7 @@ func TestServerWithIngressOffAcceptsNoDevice(t *testing.T) {
 	if sp, _, _ := sup.last(); len(sp) != 1 || len(sp[0].Inbound["memory"]) != 0 {
 		t.Fatalf("spaces %+v: the device's link is accepted", sp)
 	}
-	if !strings.Contains(r.log.String(), "inbound_skipped=1 ingress=off egress=off") {
+	if !strings.Contains(r.log.String(), "inbound_skipped=1 ingress=off relay=off egress=off") {
 		t.Fatalf("log:\n%s", r.log)
 	}
 
@@ -771,6 +771,19 @@ func TestServerEgressAndDials(t *testing.T) {
 				t.Fatalf("log, want %q:\n%s", tc.wantLog, r.log)
 			}
 		})
+	}
+}
+
+// The "map applied" line names every role a server's section gives it,
+// relay included.
+func TestMapAppliedLogsTheServersRoles(t *testing.T) {
+	s := newTestSpace(t)
+	r := runServerSpaces(t, s, &fakeSupervisor{}, func(sec *netmap.Section) {
+		sec.Node.AllowIngress, sec.Node.AllowRelay, sec.Node.AllowEgress = false, true, false
+	})
+	r.served(t, 1)
+	if !strings.Contains(r.log.String(), "ingress=off relay=on egress=off") {
+		t.Fatalf("log:\n%s", r.log)
 	}
 }
 

@@ -2,7 +2,7 @@
 
 r6, 2026-12-12, approved by the owner
 
-How a node judges its links and what it does about them. Nothing here is built. It reworks what [path-liveness](path-liveness.md) (TP-080), TP-300 (return to the preferred endpoint) and TP-303 (loss-driven redial) built, and keeps their numbers unless a change is named. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
+How a node judges its links and what it does about them. Only H1 is built (TP-320: health, diagnostics, `reality`'s absolute loss rule, a redial that needs `degraded`, a `down` carrier closed); the rest is not. It reworks what [path-liveness](path-liveness.md) (TP-080), TP-300 (return to the preferred endpoint) and TP-303 (loss-driven redial) built, and keeps their numbers unless a change is named. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
 ## Summary
 
@@ -57,7 +57,7 @@ type Link interface {
 
 - The sketch shows what changes. Today's optional parts stay as they are (`transport.go`, `registry.go`): `ControlWriter`, `PathObserver` (core's rate and round trip handed in, `pathview.go:35`), the map checks, `Overhead`.
 - `PathView` gains `CurrentRate` (added by TP-304): the rate written in the pace estimator's current half window, beside `SendRate`, the 10 s maximum; `reality` sets its record cap from it, so core keeps no record sizes.
-- **Core pulls `Health()` every 2 s on dialed links only** (the carrier, a move's candidate, a backup); an accepted link's only on a status request. The accepting end ignores health: it acts through liveness and the shadow rule, as built (`redial.go:527`).
+- **Core pulls `Health()` every 2 s on dialed links only** (the carrier, a move's candidate, a backup); an accepted link's never: the accepting end ignores health; its status shows none (TP-320). The accepting end ignores health: it acts through liveness and the shadow rule, as built (`redial.go:527`).
 - **No trial question.** A transport that wants a baseline keeps it inside its own judgement (`reality`'s, below). Cost: trials are slightly cruder, since core no longer pairs the old link with the new one.
 - `ResendReader` (`resends.go:20`) becomes `reality`'s internal once path's judge goes (H3b). Its rule stays: a listener of a transport that may be redialed keeps a credential's two newest links (`reality/listener.go:197`).
 - Every call is a small message (an enum, a short string, a string map), so it can cross a process boundary later.
@@ -217,7 +217,7 @@ Serial. Each keeps master working: defaults equal today's behaviour until the ti
 Filed as TP-320 (H1), TP-321 (H2), TP-322 (H3a), TP-323 (H3b), TP-324 (H4), TP-325 (H5).
 
 - **The configuration revision first:** TP-310 parses and bounds-checks every key of this note with its default, `links.*` and `skip_when_degraded` included, with no effect until the ticket that makes each act (so its sample config doesn't exit 78), and adds `Transport.Configure`. Until H3b only `transports.reality.redial` feeds today's node-wide `LossRedial` (`node.go:78`–`:80`); `udp`'s is checked and ignored. TP-314 stores and validates `failover`, with no effect until H5.
-- H1 and H2 need neither: until TP-310 lands, `reality` gets today's `redial_loss_threshold` from the agent; after, its `options`. Until H3b the threshold also reaches path's judge.
+- H1 and H2 need neither: `reality` gets its loss threshold from its `options` (TP-310). Until H3b the threshold also reaches path's judge.
 
 ## Decided
 

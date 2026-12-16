@@ -154,7 +154,6 @@ func (l *link) observe() {
 	l.lmu.Unlock()
 	unsent, err := po.ObservePath(l.pace.view(minRTT))
 	l.pace.bound(unsent)
-	l.unsent.Store(int64(unsent))
 	if err != nil {
 		l.node.counters.unsentBoundRefused.Add(1)
 		l.node.opts.Log.Warn("a link's socket refused its unsent bound: the link keeps the bound it had", append(l.logAttrs(now), "unsent_bound", unsent, "err", redact(err))...)

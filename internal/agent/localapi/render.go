@@ -165,10 +165,25 @@ func writeNeighbors(line func(string, ...any), ns []*localapiv1.Neighbor) {
 			if l.GetUp() {
 				flags = append(flags, "up")
 			}
-			if r := l.GetResentShare(); r != nil {
-				flags = append(flags, fmt.Sprintf("resent %.1f%%", 100*r.GetValue()))
+			if h := l.GetHealth(); h != localapiv1.LinkHealth_LINK_HEALTH_UNSPECIFIED {
+				health := displayName(h)
+				if r := l.GetHealthReason(); r != "" {
+					health += ": " + r
+				}
+				flags = append(flags, health)
 			}
-			links = append(links, l.GetTransport()+" ("+strings.Join(flags, " ")+")")
+			desc := strings.Join(flags, " ")
+			if d := l.GetDiag(); len(d) > 0 {
+				var kv []string
+				for _, k := range slices.Sorted(maps.Keys(d)) {
+					kv = append(kv, k+"="+d[k])
+				}
+				if desc != "" {
+					desc += "; "
+				}
+				desc += strings.Join(kv, " ")
+			}
+			links = append(links, l.GetTransport()+" ("+desc+")")
 		}
 		if tried := n.GetRedialsTried(); tried > 0 {
 			links = append(links, fmt.Sprintf("redialed on loss %d (moved %d, kept %d)", tried, n.GetRedialsMoved(), n.GetRedialsKept()))
@@ -177,10 +192,34 @@ func writeNeighbors(line func(string, ...any), ns []*localapiv1.Neighbor) {
 	}
 }
 
+// nonzero lists the counters prefix+name that aren't zero, as "name n",
+// in the order given; "" if all are.
+func nonzero(counters map[string]uint64, prefix string, names ...string) string {
+	var parts []string
+	for _, name := range names {
+		if v := counters[prefix+name]; v > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d", name, v))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// parenthesized is s in parentheses after a space, "" for "".
+func parenthesized(s string) string {
+	if s == "" {
+		return ""
+	}
+	return " (" + s + ")"
+}
+
 // writeCounters writes the route table's counters, and the nonzero drops.
 func writeCounters(line func(string, ...any), counters map[string]uint64) {
 	if n := counters["route_table.routes"]; n > 0 {
-		line("route table:\t%d routes, re-applied %d times", n, counters["route_table.reapplies"])
+		line("route table:\t%d routes, re-applied %d times%s", n, counters["route_table.reapplies"],
+			parenthesized(nonzero(counters, ReappliesPrefix, RouteTableTriggers()...)))
+		if events := nonzero(counters, EventsPrefix, RouteTableEvents()...); events != "" {
+			line("\trouting events seen: %s", events)
+		}
 		if ahead := counters["route_table.rules_ahead"]; ahead > 0 {
 			line("\t%d policy rules of other software come first and may route around the tunnel", ahead)
 		}

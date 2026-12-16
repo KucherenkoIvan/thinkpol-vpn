@@ -20,6 +20,8 @@ Four tests that fail now and then on master pass every time, because they run on
 - internal/dataplane/path TestAReattachedFarEndIsAckedAfresh (liveness_test.go) fails about 3 of 40 runs ("2 probes under two-way traffic after A re-attached").
 - internal/dataplane/transport/memory TestLatencyDelaysPacketsAndTheClose (memory_test.go) failed in full test runs during TP-305 ("use of closed network connection" for the second packet) and passed alone.
 - internal/dataplane/path TestATryOnALinkOlderThanTheShadowBoundIsJudged (redial_test.go) failed once in a full `make test` run on 2026-12-02 (1 of 436 packets lost) and passed on rerun.
+- lab TestNotSentLowatKeepsThroughput (lab/notsent_test.go) fails alone on master, not only under load: its unsent bound settles at 55–134 KiB, and the test wants 128–640 KiB. So it may be a wrong expectation or a real defect.
+- lab/agentlock_test.go has a marker race: the test adds and deletes its marker rule once, so a monitor that isn't listening yet never shows it. TP-301 fixed the same race in its own test (lab/routechurn_test.go), which repeats the marker until the monitor shows it.
 
 ## Scope
 - Move the four tests onto the fake clock (testing/synctest).
@@ -39,3 +41,4 @@ Four tests that fail now and then on master pass every time, because they run on
 ## Log
 - 2026-12-02 created in backlog (from TP-305's review)
 - 2026-12-02 added a fourth flaky test, TestATryOnALinkOlderThanTheShadowBoundIsJudged (from TP-299's merge)
+- 2026-12-17 Context: TestNotSentLowatKeepsThroughput fails alone on master, and lab/agentlock_test.go has the marker race TP-301 fixed in its own test

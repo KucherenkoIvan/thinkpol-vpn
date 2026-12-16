@@ -63,7 +63,7 @@ func TestBlobDistribution(t *testing.T) {
 	sum := sha256.Sum256(list)
 	blobFile := stateDir + "/blobs/" + hex.EncodeToString(sum[:])
 	nodeID := func(name string) string {
-		m := regexp.MustCompile(`node-id: "([0-9a-f]+)"`).FindSubmatch(file("keys/" + name + ".pub"))
+		m := regexp.MustCompile(`node-id: "tpnid:([0-9a-f]+)"`).FindSubmatch(file("keys/" + name + ".pub"))
 		if m == nil {
 			t.Fatalf("no node id for %s", name)
 		}

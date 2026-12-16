@@ -23,9 +23,6 @@ const (
 	MaxNotSentLowat = 4 << 20
 )
 
-// DefaultLossThresholdPercent is loss_threshold_percent's default.
-const DefaultLossThresholdPercent = 4
-
 // options is reality's options object (transports.reality.options).
 type options struct {
 	// ConnectTimeout bounds each TCP connect of a dial, 500ms to under
@@ -97,13 +94,13 @@ func unsentLimit(raw json.RawMessage) (n int, auto bool, err error) {
 	return n, false, nil
 }
 
-// LossThreshold is the loss_threshold_percent option as a share of bytes
-// (0.04 for 4 %). A stopgap until link health's H3b removes the path
+// LossThreshold is the share of bytes resent that makes its links' loss
+// windows lossy: the loss_threshold_percent option's. Exported as a stopgap until link health's H3b removes the path
 // layer's judge: the node gives it to that judge (path.LossRedial's
-// Threshold), so the plugin and the judge read loss alike.
+// Threshold), so the links and the judge read loss alike.
 func (t *Transport) LossThreshold() float64 {
 	if t.lossThreshold == 0 {
-		return DefaultLossThresholdPercent / 100.0
+		return DefaultLossThreshold
 	}
 	return t.lossThreshold
 }

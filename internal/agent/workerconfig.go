@@ -43,6 +43,9 @@ type WorkerConfig struct {
 // always one build, so a mismatch is a bug, refused.
 const workerConfigVersion = 5
 
+// workerConfigJSON is the worker socket's encoding, not a key file's: its
+// field names and untyped hex are the socket's own, and change with
+// workerConfigVersion only.
 type workerConfigJSON struct {
 	Version      int                        `json:"version"`
 	NodeID       string                     `json:"node-id"`

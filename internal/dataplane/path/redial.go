@@ -2,7 +2,6 @@ package path
 
 import (
 	"context"
-	"math"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -13,17 +12,25 @@ import (
 // A dialed link whose outer connection keeps losing packets moves to a
 // fresh connection to the same endpoint (the package doc, "Loss"): hold
 // reads the held link's resend counters while it sends data, and once
-// its resent share stays over the threshold, redialLossy dials a
-// candidate and hands the traffic over to it (handOver) with a judge,
-// which keeps it only if it resends clearly less; otherwise the old link
-// takes the traffic back. Liveness closes a silent link; loss only
-// replaces a working one.
+// its resent share stays over the threshold and its transport reports it
+// degraded, redialLossy dials a candidate and hands the traffic over to
+// it (handOver) with a judge, which keeps it only if it resends clearly
+// less; otherwise the old link takes the traffic back. Liveness closes a
+// silent link; loss only replaces a working one.
 
 // The loss rule's operator settings' defaults (LossRedial).
 const (
 	DefaultLossThreshold      = 0.04
 	DefaultLossRedialMinWait  = 2 * time.Minute
 	DefaultLossRedialsPerHour = 4
+)
+
+// The loss rule's internal numbers (lossTuning): reality judges its own
+// windows by the same (reality.LossWindows), until TP-323 drops the meter.
+const (
+	defaultLossWindow    = 512 << 10
+	defaultLossWindowAge = time.Minute
+	defaultLossRun       = 2
 )
 
 // lossTrial caps how long a candidate carries the traffic before it is
@@ -41,7 +48,8 @@ const lossTrial = 2 * time.Minute
 const shadowAfter = lossTrial + maxKeep + time.Minute
 
 // LossRedial is the loss rule's operator settings (the package doc,
-// "Loss"; config.json's transports.reality.redial and loss_threshold_percent). Zero values are the defaults.
+// "Loss"; config.json's transports.reality.redial and
+// loss_threshold_percent). Zero values are the defaults.
 type LossRedial struct {
 	// Off still measures each link's resent share and shows it, but never
 	// redials.
@@ -94,7 +102,7 @@ type lossTuning struct {
 
 func (t lossTuning) withDefaults() lossTuning {
 	d := lossTuning{
-		off: t.off, threshold: DefaultLossThreshold, window: 512 << 10, windowAge: time.Minute, windows: 2,
+		off: t.off, threshold: DefaultLossThreshold, window: defaultLossWindow, windowAge: defaultLossWindowAge, windows: defaultLossRun,
 		sample: 2 * time.Second, trial: lossTrial, gap: DefaultLossRedialMinWait, uniform: 3,
 		uniformWait: time.Hour, perHour: DefaultLossRedialsPerHour, shadow: shadowAfter,
 	}
@@ -143,7 +151,10 @@ func (t lossTuning) withOperator(o LossRedial) lossTuning {
 }
 
 // lossMeter cuts one link's resend counters into windows of at least
-// lossTuning.window bytes sent and gives each one's resent share.
+// lossTuning.window bytes sent and gives each one's resent share. Each
+// link has one (link.meter) for its life, fed by every read of its
+// counters (lossWatch.sample), so its windows are the ones its transport
+// cuts from the same reads (reality.LossWindows).
 type lossMeter struct {
 	base   transport.Resends
 	baseAt int64 // node time of base; 0 before the first reading
@@ -289,9 +300,6 @@ func mean(xs []float64) float64 {
 	return s / float64(len(xs))
 }
 
-// unmeasured is a link's resentPPM before its first judged window.
-const unmeasured = -1
-
 // resends reads l's outer connection's counters, if its transport gives
 // them.
 func (l *link) resends() (transport.Resends, bool) {
@@ -302,42 +310,32 @@ func (l *link) resends() (transport.Resends, bool) {
 	return rr.Resends()
 }
 
-// setResent shows share as l's latest judged one.
-func (l *link) setResent(share float64) {
-	l.resentPPM.Store(int64(math.Round(share * 1e6)))
-}
-
 // lossWatch samples a link's counters every lossTuning.sample while it
-// sends data; a nil one (a transport without counters) never fires.
+// sends data. A link whose transport gives no counters is never read,
+// but the watch ticks all the same: hold pulls the held link's health on
+// its ticks.
 type lossWatch struct {
-	tick  *time.Ticker
-	meter lossMeter
-	out   uint64 // the link's dataOut at the last sample
+	tick *time.Ticker
+	out  uint64 // the link's dataOut at the last sample
 }
 
-func (n *Node) watchLoss(l *link) *lossWatch {
-	if _, ok := l.resends(); !ok {
-		return nil
-	}
+// watchLoss starts a watch. It reads nothing: every read of a link's
+// counters goes into its transport's windows too, so only a sample, which
+// feeds the link's meter as well, may read them.
+func (n *Node) watchLoss() *lossWatch {
 	return &lossWatch{tick: time.NewTicker(n.opts.loss.sample)}
 }
 
-func (w *lossWatch) c() <-chan time.Time {
-	if w == nil {
-		return nil
-	}
-	return w.tick.C
-}
+func (w *lossWatch) c() <-chan time.Time { return w.tick.C }
 
-func (w *lossWatch) stop() {
-	if w != nil {
-		w.tick.Stop()
-	}
-}
+func (w *lossWatch) stop() { w.tick.Stop() }
 
-// sample reads l if it sent data since the last sample (probes don't
-// count), and returns the share of a window that completed, which l
-// then shows. A link that sends no data is never read.
+// sample reads l's counters if it sent data since the last sample
+// (probes don't count), and returns the share of a window that
+// completed. A link that sends no data is never read. The read is also
+// the one l's transport judges its own windows by (reality.LossWindows).
+// Only the dial loop that dialed l samples it, so l's meter has one
+// writer.
 func (w *lossWatch) sample(n *Node, l *link) (float64, bool) {
 	out := l.dataOut.Load()
 	if out == w.out {
@@ -348,11 +346,7 @@ func (w *lossWatch) sample(n *Node, l *link) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
-	share, ok := w.meter.add(s, n.now(), n.opts.loss)
-	if ok {
-		l.setResent(share)
-	}
-	return share, ok
+	return l.meter.add(s, n.now(), n.opts.loss)
 }
 
 // judge judges a candidate carrying the traffic of a lossy link in a
@@ -376,7 +370,7 @@ type judge struct {
 }
 
 func (n *Node) newJudge(c *link, base float64) *judge {
-	return &judge{n: n, c: c, base: base, watch: n.watchLoss(c), end: time.NewTimer(n.opts.loss.trial)}
+	return &judge{n: n, c: c, base: base, watch: n.watchLoss(), end: time.NewTimer(n.opts.loss.trial)}
 }
 
 func (j *judge) stop() {
@@ -407,11 +401,7 @@ func (j *judge) sample() (done, keepNew bool) {
 	if !ok {
 		return false, false
 	}
-	done, keepNew = j.take(share)
-	if done {
-		j.c.setResent(mean(j.shares))
-	}
-	return done, keepNew
+	return j.take(share)
 }
 
 // take judges the candidate's next window, of share.
