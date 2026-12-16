@@ -28,13 +28,13 @@ A node without `config.json` doesn't start on silent defaults. `thinkpol config 
 - The file's location and its checks: TP-313.
 
 ## Acceptance
-- [ ] `up` without a file exits 78; with `-no-config` it starts on the defaults; `-no-config` beside an existing file exits 78; tested
-- [ ] `config init` writes a 0600 file that `config check` accepts, and refuses to overwrite an existing one; tested for each mode
-- [ ] `config init -mode server` without `-roles` or `-transports` is refused; on a bare host without `-isolation supervisor` it is refused (the container check behind a fake); tested
-- [ ] `config check` exits 78 on each start refusal of TP-310 and 0 on a good file; tested
-- [ ] `service install` without a file and without init's flags is refused, and with them writes the file before installing; tested with the injected service runner, no real launchctl or systemctl
+- [x] `up` without a file exits 78; with `-no-config` it starts on the defaults; `-no-config` beside an existing file exits 78; tested
+- [x] `config init` writes a 0600 file that `config check` accepts, and refuses to overwrite an existing one; tested for each mode
+- [x] `config init -mode server` without `-roles` or `-transports` is refused; on a bare host without `-isolation supervisor` it is refused (the container check behind a fake); tested
+- [x] `config check` exits 78 on each start refusal of TP-310 and 0 on a good file; tested
+- [x] `service install` without a file and without init's flags is refused, and with them writes the file before installing; tested with the injected service runner, no real launchctl or systemctl
 - [ ] the lab runs green on this ticket's branch: `make lab-test` passes, with no node started on a missing file but by `-no-config`
-- [ ] `go test ./...`, `make lint` and `GOOS=linux go vet ./...` pass on the Mac; `make test` passes on the remote Linux machine
+- [x] `go test ./...`, `make lint` and `GOOS=linux go vet ./...` pass on the Mac; `make test` passes on the remote Linux machine
 
 ## Notes
 - 2026-12-11: `config init -mode server` lists no roles; `-roles` is required (Q4).
@@ -52,3 +52,7 @@ A node without `config.json` doesn't start on silent defaults. `thinkpol config 
 - 2026-12-17 a device's service whose config.json is gone keeps no crash trace, so its start error goes nowhere there: `thinkpol config check` says it (PRD S2's rule: only a known device keeps one)
 - 2026-12-17 lab: TestEgressThroughAnExit's servers set to no mode start with `-no-config`; TestRelayInAPlainContainer writes its config.json with `config init -mode server` inside the confined container, the real container check and the runbook's command; no container added
 - 2026-12-17 mutations, each failing its test, restored: a missing file runs on the defaults (in agent, the CLI and service update); not a ConfigError; -no-config beside a file ignored; `-state` always or never in the error; init: transports flag dropped, false keys left out, durations as Go prints them, the other mode's section kept, 0644, mode not required, roles and transports not required, container check skipped, container check for supervisor too, replacing a file, temp file left, the overwrite hint dropped; check: errors swallowed, its own words; init's missing directory not 66; ServiceMode: file written before the node checks out, never written, unused flags unsaid, a container's server accepted, knownDevice true for a server and for a missing file; rollback's mismatch case off; install: init's flags dropped, the note dropped, Ready's error ignored
+- 2026-12-17 checks on 9fe8a8d5 (origin/master 7da5d2d4 is its ancestor): Mac `make lint` 0, `GOOS=linux go vet ./...` 0, `GOOS=windows go vet ./...` 0; `go test ./...` 1, then 0: the first run failed only TestARefusedUnsentBoundIsCountedOnceAndLogged (internal/dataplane/path, untouched here, the chance failure TP-310's log describes), which then passed alone 20 of 20. Remote `make test` 0
+- 2026-12-17 full `make lab-test` on 9fe8a8d5: exit 2. The default stream passed in 16m52s, over its 15m budget; the node phase passed (47 packages, 37 of them cached); the long stream, 25m16s, failed only TestNotSentLowatKeepsThroughput (376s). Both happen on master too. NOT JUDGED: 1 (reality / active prober, by design, TP-029). TestRelayInAPlainContainer and TestEgressThroughAnExit, changed here, ran in the default stream. No node failed to start for want of a config.json. The lab box stays open
+- 2026-12-17 non-test Go, +419 -167: the new commands, init's writer and the container check for callers +285 -12; node.go, rollback.go, service and the crash trace, the guesses removed, +62 -104; the rest the reader, the flag and comments. Tests +511 -132
+- 2026-12-17 in-progress → review (the lab box open, as above)
