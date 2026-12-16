@@ -17,7 +17,8 @@ Every key file keygen writes names what each value is, and each value carries a 
 
 ## Scope
 1. The field names of the note's key-file table and the prefixes `tpnid:` … `tprecpk:` (docs/design/config-revision.md#the-space-directory-nodekey-spacepub-mapbin), for `node.key`, `space.pub`, `<name>.pub`, `space.key` and `recovery.key`.
-2. The reader refuses a value whose prefix doesn't match its field, and an old key file, naming the field.
+2. The reader refuses a value whose prefix doesn't match its field, an untyped value and an unknown field, naming the field and never the value. An older key file is refused that way, with no message of its own.
+3. The runbook's "Moving a space to this release": new keys, map and binary together, no file converted.
 
 ## Out of scope
 - Enrollment and the key files' long-term format.
@@ -25,7 +26,8 @@ Every key file keygen writes names what each value is, and each value carries a 
 ## Acceptance
 - [x] keygen writes every file with the new names and typed values; a round-trip test reads each back
 - [x] a value with the wrong prefix for its field is refused naming the field; table test over every field
-- [x] an old-format key file is refused naming the field; tested
+- [x] a key file with an unknown field or an untyped value is refused naming the field, never the value; tested
+- [x] the runbook says how a space moves to this release and back, with new keys
 - [x] `go test ./...`, `make lint` and `GOOS=linux go vet ./...` pass on the Mac; `make test` passes on the remote Linux machine
 
 ## Notes
@@ -58,3 +60,9 @@ Every key file keygen writes names what each value is, and each value carries a 
 - 2026-12-13 runbook test, in a throwaway labelled container (no network, removed): the five scripts extracted verbatim from the doc (dash -n, bash -n clean; zsh -n and sh -n of every block clean); old files and map from master's binary (e7dc6421), new binary at c9454f32. Node: full forward (both copied, copy equal to the originals, dir 700, modes 600/644 kept, layout as the new keygen's, values kept, new binary's inspect equal to the old one's on the old files, old binary refuses) and back (files equal to the originals, the old binary's view identical); stopped after node.key's rename then run twice (space.pub copied alone, node.key's copy still the original, second rerun byte-identical, says nothing needed copying); put-back stopped after the first rename then rerun (both back); space.pub pre-typed (node.key copied and named, space.pub not, put-back says it had no copy); an unquoted map-key and a bare hex line (exit 1, field or line number named). keys/: the same cases, plus the new binary builds and inspects a map from the rewritten keys and the old one builds again after the put-back. recovery.key: forward, rerun identical, stopped before its rename then run twice, put back, unquoted line. No script output held a value (no 16+ hex run). 108 checks, 0 failed.
 - 2026-12-13 checks at c9454f32: Mac go test ./... exit 0; make lint exit 0; GOOS=linux and GOOS=windows go vet ./... exit 0; make test on Linux exit 0; lab-gotest PKG=./lab of TestLocalAPI (309 s) and TestNodeKeySecretsReadsEveryKey exit 0.
 - 2026-12-13 in-progress → review
+- 2026-12-17 review → in-progress (review round 3)
+- 2026-12-17 review round 3 (a6eabdf7), on the owner's decision: nothing knows the old key files. The runbook's rewrite scripts are removed: the design has no migration, there are no clients, and each review still found a way for them to lose a key. Their tests logged above are history, as are the old-name ones. Removed from the code: File.OldName, ErrOldName, the old-name list, the runbook pointer in the untyped-value message; ReadNames skips any file that isn't a node's public file again; the agent's reader checks each line's name and value in one pass, so the first wrong line is the one reported. Non-test Go against f1642c43: +27 −92; the runbook +41 −262.
+- 2026-12-17 runbook: "Moving a space to this release" (new keys and map, per-node swap with both old copies kept, going back, a relay in a container, reaching nodes without the space). It covers TP-316's cutover too: `relay: true` in the spec is TP-316's key, so this section is right once both are merged. The per-node block, taken from the doc, ran in a throwaway container with stub systemctl and thinkpol: files, modes and node.json/blobs as meant, a second run changes nothing, going back restores the old files. `docker cp` into a created read-only container's volume works and keeps the files' owner, hence `state/` laid out as root. Not run: a real service or a macOS device.
+- 2026-12-17 tests: TestKeyFileErrorsNameTheirLocation and TestKeyFilesParse give an unknown field a key's value and fail if an error quotes it. Mutations, each killed: the agent's unknown-field error quotes the line; devmap's quotes the value.
+- 2026-12-17 checks at a6eabdf7 (only this ticket changed after it): Mac go test ./... exit 0; make lint exit 0; GOOS=linux and GOOS=windows go vet ./... exit 0; make test on Linux exit 0; lab-gotest PKG=./lab of TestLocalAPI (35 s) and TestNodeKeySecretsReadsEveryKey exit 0.
+- 2026-12-17 in-progress → review
