@@ -401,24 +401,31 @@ func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 			t.Errorf("coalesce %s, %s: %d of %d pings answered", arm, load, len(rtts), want)
 			return
 		}
-		at := key{arm, load}
-		p50[at] = append(p50[at], rtts[len(rtts)/2])
-		p95[at] = append(p95[at], rtts[len(rtts)*95/100])
-		t.Logf("TP304 coalesce %s, %s: ping median %v, p95 %v", arm, load, rtts[len(rtts)/2], rtts[len(rtts)*95/100])
+		at := func(pct int) time.Duration { return rtts[len(rtts)*pct/100] }
+		cell := key{arm, load}
+		p50[cell] = append(p50[cell], at(50))
+		p95[cell] = append(p95[cell], at(95))
+		t.Logf("TP304 coalesce %s, %s: ping p10 %v, p25 %v, median %v, p75 %v, p90 %v, p95 %v", arm, load, at(10), at(25), at(50), at(75), at(90), at(95))
 	}
-	abba(runs, []string{"on", "off"}, func(arm string) {
-		k.start(arm)
-		measure(arm, "idle")
+	loaded := func(arm, load string) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
 			k.iperf(k.devA, k.devB, k.b4, d+4*time.Second, "-b", "50M")
 		}()
 		time.Sleep(2 * time.Second)
-		measure(arm, "50 Mbit/s")
+		measure(arm, load)
 		<-done
+	}
+	abba(runs, []string{"on", "off"}, func(arm string) {
+		k.start(arm)
+		measure(arm, "idle")
+		loaded(arm, "50 Mbit/s")
+		awake := k.router.Start(t, "sh", "-c", fmt.Sprintf(`for i in $(seq $(nproc)); do timeout %d chrt -i 0 sh -c "while :; do :; done" & done; wait`, int(d.Seconds())+8))
+		loaded(arm, "50 Mbit/s, CPUs awake")
+		_ = awake.Stop()
 	})
-	for _, load := range []string{"idle", "50 Mbit/s"} {
+	for _, load := range []string{"idle", "50 Mbit/s", "50 Mbit/s, CPUs awake"} {
 		m, m0 := medianOf(p50[key{"on", load}]), medianOf(p50[key{"off", load}])
 		q, q0 := medianOf(p95[key{"on", load}]), medianOf(p95[key{"off", load}])
 		t.Logf("TP304 %s: ping median on %v, off %v; p95 on %v, off %v", load, m, m0, q, q0)
