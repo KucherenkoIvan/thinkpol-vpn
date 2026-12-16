@@ -174,7 +174,7 @@ Core checks `config.json` down to each `options` object and passes that object t
 | `reality` `options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304 |
 | `reality` `options.loss_threshold_percent` | number | `5` | `4` | 0.5 to 50 (was `redial_loss_threshold`) |
 | `reality` `options.coalesce` | bool | `true` | `false` | TP-304; its record-size gate's ticket flips the default to `true` |
-| `udp` `options.max_send_mtu` | int | `1420` | 0: the map's, else 1460 | 0, or 756–65535 (RR70) |
+| `udp` `options.max_send_mtu` | int | `1420` | 0: no cap | 0, or 756–65535; a cap on the map's, else on 1460, never raising either (RR70) |
 | `preferences.pb` `failover` | enum | `warm` | unset: `links.failover` | `dial`, `probe`, `warm`; was `transport_standby`; capped as above |
 
 Built in, not keys: the proof (3 s), the keep and the young window (30 s), the redial failure window (2 min), the shadow bound (3.5 min, `redial.go:41`), the cooldown ladder, the give-up backoff (250 ms → 5 s), the dial timeout (6 s), the ±25 % spread, the `probe` period, `reality`'s windows (512 KiB, 2 s, 1 min) and its 2 relative windows.

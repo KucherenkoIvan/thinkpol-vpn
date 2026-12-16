@@ -29,8 +29,8 @@ type SystemConfig struct {
 	// name is never retried under a domain the rules send elsewhere.
 	Search []string
 	// Supplemental sends the names under Search alone to Servers, beside
-	// the OS's own resolvers, which keep every other name (a device whose
-	// routes are "overlay", beside another VPN that may own them): macOS
+	// the OS's own resolvers, which keep every other name (a device in
+	// network mode, beside another VPN that may own them): macOS
 	// a resolver of the node's own service for those domains, never the
 	// default and no other service's DNS changed; Linux routing-only
 	// domains on Interface in systemd-resolved, not its default route,

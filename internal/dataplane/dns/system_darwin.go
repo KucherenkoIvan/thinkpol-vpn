@@ -650,7 +650,7 @@ func (s *dynamicStore) keyLabel(key string) string {
 func (s *dynamicStore) primaryOriginal() (addrs []netip.Addr, read bool) {
 	if s.cfg.Upstreams == nil {
 		// The system's servers aren't used as the direct upstreams
-		// (-dns-upstream set): never read, and never stale.
+		// (dns.upstream set): never read, and never stale.
 		s.primaryFailed, s.untold = false, false
 		return nil, true
 	}

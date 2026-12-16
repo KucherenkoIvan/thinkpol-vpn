@@ -71,9 +71,9 @@ type LinkMTUDefaulter interface {
 }
 
 // SendMTULimiter is a datagram transport whose options cap the network MTU
-// its links assume for what this node sends (udp's max_send_mtu): below
-// the map's MTU and the transport's default, never above the map's. Zero
-// is no cap.
+// its links assume for what this node sends (udp's max_send_mtu): never
+// above the map's MTU or the transport's default, which only the map
+// raises. Zero is no cap.
 type SendMTULimiter interface {
 	MaxSendMTU() int
 }

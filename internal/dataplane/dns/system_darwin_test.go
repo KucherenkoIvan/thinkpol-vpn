@@ -794,7 +794,7 @@ func TestStaleUpstreamsAreReportedAlongsideUnprotected(t *testing.T) {
 	}
 }
 
-// With the upstreams configured (-dns-upstream) the system's servers
+// With the upstreams configured (dns.upstream) the system's servers
 // aren't used as the direct upstreams: they aren't read, and a failed
 // read reports nothing.
 func TestUnusedUpstreamsArentReadOrReported(t *testing.T) {
@@ -1320,7 +1320,7 @@ func TestAFailedSetSystemIsANilSystem(t *testing.T) {
 	}
 }
 
-// A Supplemental configuration (a device whose routes are "overlay")
+// A Supplemental configuration (a device in mode network)
 // publishes the node's own service alone, a resolver for the space's
 // domain: never the default (no empty match domain), no service's DNS
 // overridden, and another VPN's resolvers (its default one too) are no

@@ -114,7 +114,9 @@ The operator creates it, or the dev runbook does. It must be owned by root or th
 | `map.bin` | operator (`dev map build`/`rotate`, copied in) | 0644 root | node, polled every 5 s and on SIGHUP |
 | `blobs/` | node (a device: lists fetched from peers) | dir 0700, files 0600 | node (a server only reads its seeds) |
 | `blobs/index` | node | 0600 | node, after a restart |
-| `rules.local` | node, when the local API sets a preset | 0644 root | node at start; a file that can't be parsed stops the node |
+| `config.json` | operator | 0600 root | node at start, `service install`, `rollback`; one others may read is refused |
+| `device.json` | node, when the local API sets a toggle | 0600 root | node at start; one that can't be parsed stops the node |
+| `rules.local` | an older build | — | a device's first start, which carries it into `device.json` and removes it |
 | `crash-trace` | a device's `service install`, created 0600 before the service starts; then its service manager: the agent's stderr (TP-141) | 0600 root (the agent fixes a wider one) | node at start, which empties it once it has the trace; removed by a server's `service install` (after the stop), by `service uninstall`, and by an agent that runs as a server under a device's definition |
 
 ### Runtime directory: `/run/thinkpol` (`/private/var/db/thinkpol`)
@@ -145,8 +147,8 @@ A server's worker gets a private tmpfs mounted at `/run/thinkpol` inside its san
 | `/usr/local/bin/thinkpol.previous` | `service update`: the binary its last update or rollback replaced, kept (a hard link of the installed file) before anything is installed (TP-298) | the installed binary's file: root's, only root can write (0755 as `service install` writes it) | `service update -rollback`, which installs it and keeps the binary it replaces here |
 | `/usr/local/bin/.thinkpol.update.lock` | `service update`: its lock (`flock`, exit 75 while held, by the run and by every binary it runs, which inherit it: an install outlives a killed run with the lock) and the record of the run in flight, empty when none; a symlink there is refused | 0600 root | `service update`, which settles a killed run from it; stays |
 | `/usr/local/bin/.thinkpol.staged-*`, `.thinkpol.previous.aside` | `service update`, while it runs: the binary being installed (a name of its own), and the older previous while the replaced one is linked in its place | 0700 root; the older previous's | `service update`; removed when it ends, and by the next run after one killed midway |
-| `/etc/systemd/system/thinkpol.service` | `service install`, `service connect-on-boot` | 0644 | systemd; `service connect-on-boot` refuses one that isn't byte for byte what install writes; `service install` warns and writes it over; `service uninstall` removes it without comparing |
-| `/Library/LaunchDaemons/org.thinkpol.agent.plist` (macOS) | same | 0644 | launchd; `service *`, the same way |
+| `/etc/systemd/system/thinkpol.service` | `service install` | 0644 | systemd; `service install` warns of one that isn't byte for byte what it writes and writes it over; `service uninstall` removes it without comparing |
+| `/Library/LaunchDaemons/org.thinkpol.agent.plist` (macOS) | same | 0644 | launchd; `service install`, the same way |
 | `/etc/systemd/system/thinkpol.service.d/*.conf` (Linux) | no thinkpol command: only an operator, by hand | — | systemd only. thinkpol never reads, reports or removes drop-ins (F1) |
 | the `thinkpol` group | `service install` | — | the local API's policy |
 
@@ -199,7 +201,7 @@ Answered (F5): `no_link_up` is reused; the new code is snake_case.
 
 ### TP-166: device.json and connect-on-boot
 
-The device file `device.json` exists, `rules.local` is carried into `device.json` and removed, connect-on-boot is the member's toggle (`thinkpol connect-on-boot on|off`, local API `SetConnectOnBoot`), the service runs `up -service`, `service connect-on-boot` and `service install -connect-on-boot` are refused, a bad configuration exits 78, and `diag` reports systemd drop-ins. [Configuration](configuration.md) is current; the rest of this file, the reference and the findings are not updated for TP-166.
+The device file `device.json` exists, `rules.local` is carried into `device.json` and removed, connect-on-boot is the member's toggle (`thinkpol connect-on-boot on|off`, local API `SetConnectOnBoot`), the service runs `up -service`, `service connect-on-boot` and `service install -connect-on-boot` are refused, a bad configuration exits 78, and `diag` reports systemd drop-ins. [Configuration](configuration.md) is current; the findings below are the 2026-10-28 snapshot's.
 
 ### TP-111: `-mode` defaults to `device`
 
@@ -296,7 +298,7 @@ Split from TP-111 (owner's MVP cut, 2026-11-07); TP-111 built the `device` defau
 | Surface | Proposal |
 |---|---|
 | setting | a preset, `device` (the default) or `server`; within `server`, separate switches for ingress, egress (with `EgressAllowed`) and relaying |
-| where | "the root-owned file from TP-046", plus flags for the lab and development. **That file doesn't exist**: TP-046 shipped env plus flags, and a service definition that the `service` commands compare byte for byte (F1) |
+| where | `config.json` (TP-312 compares the map with its `transports` and `server` sections), plus its flags |
 | at start | a map that asks for more than the ceiling leaves the node down, with a health problem naming what was asked and what is allowed (code not named yet) |
 | while running | a map asking for more keeps the last accepted capabilities, takes the rest, and reports the refusal in health and the log. The accepted capabilities are saved, so a restart comes back to them. **Where they are saved isn't named** (a new on-disk file?) |
 | ceiling lowered | "the owner lowering the ceiling under a running map is handled the same way" (the ticket's words), so it is refused and reported in health and the log as in the row above. **Not spelled out:** what happens to capabilities already in use that the lower ceiling no longer allows |

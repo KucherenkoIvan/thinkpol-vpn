@@ -56,13 +56,13 @@ Nothing is read from the environment (TP-310). A flag given its default value st
 
 The levels then combine by narrowing:
 
-- **The map can only narrow what the node allows.** A map that asks for more than the node's ceiling is refused, as the owner decided (2026-10-18), built in TP-183 (PRD Decisions, "The node's own configuration caps the map").
+- **The map can only narrow what the node allows.** A map that asks for more than the node's ceiling is refused, as the owner decided (2026-10-18); not built yet (TP-312; PRD Decisions, "The node's own configuration caps the map").
 - **Device toggles choose within what the node and the map allow** (owner, 2026-11-07).
 
 ## File formats
 
-- **One format, JSON,** for `config.json` and the device file alike (owner, 2026-11-07). Nesting is expected (TP-183's ceiling holds lists, a node that serves several spaces needs settings per space, allow-LAN takes prefixes), and one format is simpler than two. JSON has no comments, so the CLI reference lists every key and its default (TP-181).
-- **An unknown key is an error** (TP-166): `up` exits with EX_CONFIG (78) and names the key, so a typo never reads as a default. So are a key given twice (encoding/json would keep the last), a key of another case (encoding/json would match it), a null (encoding/json would read it as the default: leave the key out instead), a value of the wrong type or out of range, invalid JSON, more than one object, and an empty file (`{}` is a file without settings). The same strict reading applies to `device.json`, where a mistake stops the node from starting.
+- **One format, JSON,** for `config.json` and the device file alike (owner, 2026-11-07). `config.json` nests and holds lists, and one format is simpler than two. JSON has no comments, so `thinkpol up -help` lists every key and its default.
+- **An unknown key is an error** (TP-166): `up` exits with EX_CONFIG (78) and names the key, so a typo never reads as a default. So are a key given twice (encoding/json would keep the last), a key of another case (encoding/json would match it), a null (encoding/json would read it as the default: leave the key out instead), a value of the wrong type or out of range, invalid JSON, more than one object, and an empty file. `config.json` needs at least its `mode` and its transports; `{}` is a `device.json` without settings. The same strict reading applies to `device.json`, where a mistake stops the node from starting.
 - **Linux systemd drop-ins are unsupported** (owner, 2026-11-07). `diag` reports one if it finds it, since a drop-in can replace the command line, and with it what `config.json` says: `service_drop_ins.paths` lists every `thinkpol.service.d/*.conf` and `service.d/*.conf` on systemd's system unit search path, in its order (`systemctl set-property` writes under `/etc/systemd/system.control`) (TP-166), to the group too.
 
 ## When a change takes effect
@@ -73,7 +73,7 @@ The levels then combine by narrowing:
 | connect-on-boot | device | at the next boot; a start later in the same boot, and the running node, are left as they are |
 | kill switch, allow-LAN | device | at once: the call returns once the node put the kill switch in place or removed it (TP-048) |
 | `config.json`'s settings | node | at the next start of `up` (TP-166: none is reloaded while running; SIGHUP re-reads only the map) |
-| capability ceiling lowered under a running map | node | refused and reported, as TP-183 handles a map asking for more |
+| capability ceiling lowered under a running map | node | not built yet (TP-312) |
 
 A binary update (`thinkpol service update`, TP-298) changes no setting: it replaces `/usr/local/bin/thinkpol`, keeps the replaced binary at `/usr/local/bin/thinkpol.previous` for `-rollback`, and restarts the agent, which reads `config.json` and `device.json` as any start does. It never writes `config.json`, `device.json`, the state directory, the map or the keys, so a rollback to a binary that refuses a newer `device.json` still needs the file fixed as above ([api-overview-reference.md](api-overview-reference.md#service-update)).
 

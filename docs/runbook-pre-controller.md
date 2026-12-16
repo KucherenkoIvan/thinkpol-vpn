@@ -330,6 +330,9 @@ in a container is updated by replacing its image instead (TP-297).
    ssh root@<node> cat /var/lib/thinkpol/config.json
    ```
 
+   A device's kill switch is off unless `config.json` or the member's own
+   toggle turns it on: see the next section's `config.json`.
+
    A binary from before TP-315 can't be updated this way: see "Moving a
    space to this release" below.
 
@@ -393,9 +396,34 @@ themselves. Nodes on different sides of it can't link.
    space: a node you can reach only that way needs another way in first. On
    the device you work from, `thinkpol kill-switch off` and `thinkpol
    disconnect`; it goes last.
-3. On each node, put the new `thinkpol`, `<name>.key` as `node.key`,
-   `space.pub`, `map-new.bin` as `map.bin` and the node's `config.json`
-   ("What lives where") in a directory made with `mktemp -d`, and there, as
+3. Write each node's `config.json`. **A device's kill switch is off after
+   the move** unless its `config.json` sets `device.defaults.kill_switch`,
+   or the member's own toggle (`thinkpol kill-switch on`, kept in
+   `device.json`, which moves along) is on; nothing else an earlier release
+   was set with is read. A device whose kill switch was on:
+
+   ```json
+   {
+     "mode": "tunnel",
+     "device": {"defaults": {"kill_switch": true}},
+     "transports": {"reality": {}, "udp": {}}
+   }
+   ```
+
+   On the device you worked from, whose toggle step 2 turned off, run
+   `thinkpol kill-switch on` again once the space works.
+
+   A server on its own host, with the roles it has in `spec.yaml`:
+
+   ```json
+   {
+     "mode": "server",
+     "server": {"isolation": "supervisor", "ingress": {}, "relay": {}, "egress": {}},
+     "transports": {"reality": {}, "udp": {}}
+   }
+   ```
+4. On each node, put the new `thinkpol`, `<name>.key` as `node.key`,
+   `space.pub`, `map-new.bin` as `map.bin` and its `config.json` in a directory made with `mktemp -d`, and there, as
    root (macOS: `launchctl bootout
    system/org.thinkpol.agent` for the `systemctl` line):
 
@@ -413,7 +441,7 @@ themselves. Nodes on different sides of it can't link.
    **Going back:** stop the same way, then `mv /var/lib/thinkpol
    /var/lib/thinkpol.failed`, `mv /var/lib/thinkpol.old /var/lib/thinkpol`
    and `/usr/local/bin/thinkpol.old service install`.
-4. A relay in a container: lay out `state/` as root on the host (the four
+5. A relay in a container: lay out `state/` as root on the host (the four
    files, modes as above, and `blobs/` if it seeds lists), `docker stop thinkpol-relay`, `docker rename
    thinkpol-relay thinkpol-relay-old`, then its run line with the new image,
    `docker create` for `docker run -d` and `-v thinkpol-state-new:…`, `docker

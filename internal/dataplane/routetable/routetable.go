@@ -51,8 +51,8 @@ const (
 	unreachableMetric = 2048
 )
 
-// RouteScope is what a device's route table takes into the tunnel: the
-// node's `routes` setting.
+// RouteScope is what a device's route table takes into the tunnel: config.json's
+// mode tunnel or network.
 type RouteScope string
 
 const (

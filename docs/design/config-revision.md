@@ -132,7 +132,7 @@ JSON, read strictly: an unknown key, a key twice, a null, a wrong type or an emp
 | `transports.reality.options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304; was `notsent_lowat`, values unchanged |
 | `transports.reality.options.loss_threshold_percent` | number | `4` | `4` | 0.5 to 50; was `redial_loss_threshold` |
 | `transports.reality.options.coalesce` | bool | `true` | `false` | writes queued frames as full records (TP-304); its record-size gate's ticket flips the default to `true` |
-| `transports.udp.options.max_send_mtu` | int | `1420` | 0: the map's, else 1460 | 0, or 756–65535, IPv6 terms (an IPv4 path MTU plus 20). Caps the outer datagrams of `udp` links only, and only what this node sends (RR70) |
+| `transports.udp.options.max_send_mtu` | int | `1420` | 0: no cap | 0, or 756–65535, IPv6 terms (an IPv4 path MTU plus 20). A cap on what the map gives the link, else on 1460: it never raises either (the map's `link_mtu` does). Caps the outer datagrams of `udp` links only, and only what this node sends (RR70) |
 
 **Refused at start (exit 78):** no `transports` listed; a server with no role listed; `device.defaults.kill_switch: true` in `network` mode (as `routes: overlay` with `kill_switch` today).
 
