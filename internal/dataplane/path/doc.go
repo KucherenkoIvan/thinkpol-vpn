@@ -190,8 +190,9 @@
 // due one within R. A write the transport holds (a stream whose send buffer
 // is full, behind a blackhole) counts as a frame written when it began, or S
 // after the latest answer if it began sooner: the frames queued behind it
-// are never written, so nothing else would start the clock. S is drawn per answer from [Options.Burst], its top
-// shrunk by D, both ends' shaping delay; R is the probes' smoothed round
+// are never written, so nothing else would start the clock. S is drawn per
+// answer from [Options.Burst], its top shrunk by D, both ends' shaping
+// delay; R is the probes' smoothed round
 // trip plus four deviations, clamped to [Options.Response]. Under two-way
 // traffic acks keep coming and no probe goes. A link past its deadline is
 // suspect: it probes at once, ahead of queued packets and through
