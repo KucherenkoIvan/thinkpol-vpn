@@ -52,17 +52,17 @@ func coalesceRuns(t *testing.T) int {
 	return 3
 }
 
-// abba runs f for each of two arms runs times, in the order a b b a a b …,
-// so that a drift of the machine falls on both alike.
-func abba(runs int, a, b string, f func(arm string)) {
+// abba runs f for each arm runs times, in the order a b b a a b …, so that
+// a drift of the machine falls on them alike.
+func abba(runs int, arms []string, f func(arm string)) {
 	for i := range runs {
+		order := slices.Clone(arms)
 		if i%2 == 1 {
-			f(b)
-			f(a)
-			continue
+			slices.Reverse(order)
 		}
-		f(a)
-		f(b)
+		for _, arm := range order {
+			f(arm)
+		}
 	}
 }
 
@@ -337,7 +337,7 @@ func TestCoalescingThroughputFloor(t *testing.T) {
 	k := newCoalesceLab(t)
 	const d = 20 * time.Second
 	ab, ba := map[string][]float64{}, map[string][]float64{}
-	abba(runs, "on", "off", func(arm string) {
+	abba(runs, []string{"on", "off"}, func(arm string) {
 		k.start(arm)
 		for _, way := range []struct {
 			name     string
@@ -406,7 +406,7 @@ func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 		p95[at] = append(p95[at], rtts[len(rtts)*95/100])
 		t.Logf("TP304 coalesce %s, %s: ping median %v, p95 %v", arm, load, rtts[len(rtts)/2], rtts[len(rtts)*95/100])
 	}
-	abba(runs, "on", "off", func(arm string) {
+	abba(runs, []string{"on", "off"}, func(arm string) {
 		k.start(arm)
 		measure(arm, "idle")
 		done := make(chan struct{})
@@ -442,7 +442,7 @@ func TestCoalescingOnASlowLink(t *testing.T) {
 		most int // a record's size
 	}{{2, 1 * 1452}, {5, 1452 + 1430}} {
 		got := map[string][]time.Duration{}
-		abba(runs, "on", "off", func(arm string) {
+		abba(runs, []string{"on", "off"}, func(arm string) {
 			c := k.router.Capture(t, "ip and tcp port 443")
 			done := make(chan struct{})
 			var rtts, mins []string
@@ -497,8 +497,10 @@ func commonest(sizes []int, n int) string {
 
 // TestCoalescingInterop: device-b on the thinkpol of another checkout
 // (THINKPOL_LAB_COALESCE_PEER, the commit before coalescing), the rest
-// coalescing: both ways of a transfer carry what they do with device-b on
-// this one, within 10 %, and no node reports a read error or a link lost.
+// coalescing: no node reports a read error or a link lost, and each way of a
+// transfer carries, within 10 %, what it does with device-b on this build.
+// From device-b that is this build with the option off: the old one writes a
+// record per packet, so it can't send as fast as one that coalesces.
 func TestCoalescingInterop(t *testing.T) {
 	runs := coalesceRuns(t)
 	peer := os.Getenv("THINKPOL_LAB_COALESCE_PEER")
@@ -518,11 +520,8 @@ func TestCoalescingInterop(t *testing.T) {
 	k.devB.MustExec(t, "chmod", "755", "/opt/peer/thinkpol")
 	path := strings.TrimSpace(k.devB.MustExec(t, "printenv", "PATH"))
 	down, up := map[string][]float64{}, map[string][]float64{}
-	abba(runs, "this", "the peer's", func(arm string) {
-		k.peerEnv = nil
-		if arm != "this" {
-			k.peerEnv = []string{"PATH=/opt/peer:" + path}
-		}
+	abba(runs, []string{"this", "this, off", "the peer's"}, func(arm string) {
+		k.peerEnv = map[string][]string{"this, off": coalesceEnv("off"), "the peer's": {"PATH=/opt/peer:" + path}}[arm]
 		k.start("on")
 		was := linksUpSince(t, k.devA, k.devB)
 		to := k.iperf(k.devA, k.devB, k.b4, 20*time.Second)
@@ -551,11 +550,15 @@ func TestCoalescingInterop(t *testing.T) {
 			}
 		}
 	})
-	for name, got := range map[string]map[string][]float64{"to device-b": down, "from device-b": up} {
-		ours, theirs := medianOf(got["this"]), medianOf(got["the peer's"])
-		t.Logf("TP304 %s: %.0f Mbit/s with the peer's build, %.0f with this; runs %.0f, %.0f", name, theirs, ours, got["the peer's"], got["this"])
+	for _, way := range []struct {
+		name, like string
+		got        map[string][]float64
+	}{{"to device-b", "this", down}, {"from device-b", "this, off", up}} {
+		ours, theirs := medianOf(way.got[way.like]), medianOf(way.got["the peer's"])
+		t.Logf("TP304 %s: %.0f Mbit/s with the peer's build, %.0f with %s; runs: peer's %.0f, this %.0f, this off %.0f",
+			way.name, theirs, ours, way.like, way.got["the peer's"], way.got["this"], way.got["this, off"])
 		if ours == 0 || math.Abs(theirs-ours) > ours/10 {
-			t.Errorf("%s: %.0f Mbit/s with the peer's build, want within 10 %% of %.0f", name, theirs, ours)
+			t.Errorf("%s: %.0f Mbit/s with the peer's build, want within 10 %% of %.0f (%s)", way.name, theirs, ours, way.like)
 		}
 	}
 }
