@@ -286,6 +286,93 @@ func TestALinkDeadUnderTrafficClosesWithinTheBusyBound(t *testing.T) {
 	}
 }
 
+// holdAfter makes w take n more frames and then hold its writer in the next
+// write for good, as a stream's full send buffer does behind a blackhole.
+func holdAfter(w *wire, n int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	never := make(chan struct{})
+	w.hold = func() <-chan struct{} {
+		if n--; n >= 0 {
+			return nil
+		}
+		return never
+	}
+}
+
+// A link that dies under traffic on a stream whose buffer fills before S is
+// over: the writer is held in one write, so no frame written S after the
+// last answer ever tells the rules. The held write counts as one: closed
+// S + R + T after the last answer all the same, not after the idle wait. A
+// burst's first frame that is held (the buffer filled as the link fell
+// quiet) counts from its own write, S + R + T after it.
+func TestALinkWhoseWriterIsHeldClosesWithinTheBusyBound(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tune func(*Options)
+		want time.Duration
+	}{
+		{"shortest", nil, 2 * time.Second},
+		{"longest", slowest, 4500 * time.Millisecond},
+	} {
+		t.Run(tc.name+", held before S", func(t *testing.T) {
+			t.Parallel()
+			bubble(t, func(t *testing.T) {
+				h := newHarness(t, tc.tune)
+				la, lb, ab, ba := h.link("reality", transport.Shaping{})
+				h.run(3*time.Second, func() { data(la); data(lb) })
+				lose(ab, ba)
+				holdAfter(ab, 5)
+				got := h.closedAfterAnswer(la, 40*time.Second, func() { data(la) })
+				near(t, "A closed", got, tc.want, 3*h.step)
+			})
+		})
+		t.Run(tc.name+", a burst's first frame held", func(t *testing.T) {
+			t.Parallel()
+			bubble(t, func(t *testing.T) {
+				h := newHarness(t, tc.tune)
+				la, lb, ab, ba := h.link("reality", transport.Shaping{})
+				h.run(3*time.Second, func() { data(la); data(lb) })
+				h.run(h.step, nil) // the last frames are written and answered
+				lose(ab, ba)
+				holdAfter(ab, 0)
+				const quiet = 4 * time.Second
+				h.run(quiet, nil)
+				data(la)
+				got := h.closedAfterAnswer(la, 40*time.Second, nil)
+				near(t, "A closed", got, quiet+tc.want, 4*h.step)
+			})
+		})
+	}
+}
+
+// A stream that holds each write a while, as a saturated uplink's does, is
+// no dead one: while answers come, no probe goes, though a write is in
+// progress nearly all the time.
+func TestAHeldWriterThatIsAnsweredSendsNoProbes(t *testing.T) {
+	bubble(t, func(t *testing.T) {
+		h := newHarness(t, nil)
+		la, lb, ab, ba := h.link("reality", transport.Shaping{})
+		ab.mu.Lock()
+		ab.hold = func() <-chan struct{} {
+			held := make(chan struct{})
+			h.clock.AfterFunc(400*time.Millisecond, func() { close(held) })
+			return held
+		}
+		ab.mu.Unlock()
+		traffic := func() { data(la); data(lb) }
+		h.run(3*time.Second, traffic)
+		from := h.elapsed()
+		h.run(30*time.Second, traffic)
+		if n := probes(ab, from) + probes(ba, from); n != 0 {
+			t.Errorf("%d probes while a slow writer's frames were answered", n)
+		}
+		if !la.up() || !lb.up() {
+			t.Error("the link went down")
+		}
+	})
+}
+
 // A receive-only end whose sending side broke hears the far end's close
 // notice within the busy bound on udp; without the notice (reality, where
 // it waits behind a stalled stream) it finds the link dead by the idle

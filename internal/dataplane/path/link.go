@@ -694,7 +694,7 @@ func (l *link) writeLoop() {
 func (l *link) stampLocked(f []byte, off int) (seq uint32, w int64) {
 	lv := &l.lv
 	w = l.node.now()
-	lv.writing = w
+	l.writingLocked(w)
 	lv.latest++
 	binary.BigEndian.PutUint32(f[off:], lv.latest)
 	binary.BigEndian.PutUint32(f[off+4:], lv.recv)

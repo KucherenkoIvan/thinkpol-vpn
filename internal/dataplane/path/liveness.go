@@ -54,8 +54,10 @@ type liveness struct {
 	idleAt    int64 // the latest answer plus I
 
 	// writing is when the write in progress began (0: none), of a frame
-	// with seq and ack.
-	writing int64
+	// with seq and ack. heldAt is when a write still in progress makes the
+	// link suspect (0: no such deadline): a full send buffer holds it, and
+	// the frames queued behind it never reach the rules.
+	writing, heldAt int64
 
 	probing    bool  // suspect: probed, waiting up to T
 	probingAt  int64 // since when, for the log
@@ -119,12 +121,15 @@ func (l *link) initLiveness(now int64) {
 	l.waitsLocked(now, b[4:])
 }
 
-// waitsLocked draws S and the idle wait from now, from 8 random bytes.
+// waitsLocked draws S and the idle wait from now, from 8 random bytes. A
+// write begun before now + S and still held then counts as a frame written
+// then, due an answer within R.
 func (l *link) waitsLocked(now int64, b []byte) {
 	o := &l.node.opts
 	s := Range{o.Burst.Min, max(o.Burst.Min, o.Burst.Max-time.Duration(l.delay))}
 	l.lv.spacing = within(s, binary.BigEndian.Uint32(b[:4]))
 	l.lv.idleAt = now + within(l.idle, binary.BigEndian.Uint32(b[4:8]))
+	l.lv.heldAt = now + l.lv.spacing + l.responseLocked()
 }
 
 // responseLocked is R: the probes' smoothed round trip plus four
@@ -201,20 +206,41 @@ func (l *link) wroteLocked(w int64) {
 	if !lv.acks {
 		return
 	}
-	s := lv.spacing
-	switch {
-	case w-lv.clock >= s && w-lv.prev >= s:
-		lv.clock = w
-		lv.due(w + s + l.responseLocked())
-	case w-lv.clock >= s:
-		lv.due(w + l.responseLocked())
+	if due := l.dueLocked(w); due != 0 {
+		if w-lv.prev >= lv.spacing {
+			lv.clock = w
+		}
+		if lv.suspectAt == 0 || due < lv.suspectAt {
+			lv.suspectAt = due
+		}
+		lv.heldAt = 0
 	}
 	lv.prev = w
 }
 
-func (lv *liveness) due(t int64) {
-	if lv.suspectAt == 0 || t < lv.suspectAt {
-		lv.suspectAt = t
+// dueLocked is when a frame written at w is due an answer, or 0 if it
+// starts no deadline.
+func (l *link) dueLocked(w int64) int64 {
+	lv := &l.lv
+	switch {
+	case w-lv.clock < lv.spacing:
+		return 0
+	case w-lv.prev >= lv.spacing:
+		return w + lv.spacing + l.responseLocked()
+	}
+	return w + l.responseLocked()
+}
+
+// writingLocked notes that the write of a frame with seq and ack begins at
+// w. One begun S or more after the clock is due an answer as if written at
+// w, even while the transport holds it; for one begun sooner, waitsLocked's
+// deadline stands.
+func (l *link) writingLocked(w int64) {
+	lv := &l.lv
+	lv.writing = w
+	if due := l.dueLocked(w); due != 0 && lv.suspectAt == 0 {
+		lv.heldAt = due
+		l.armLocked(w)
 	}
 }
 
@@ -256,6 +282,7 @@ func (l *link) nextLocked() int64 {
 		at(lv.deadAt)
 	default:
 		at(lv.suspectAt)
+		at(lv.heldAt)
 		at(lv.idleAt)
 	}
 	return next
@@ -321,9 +348,12 @@ func (l *link) checkLocked(now int64) actions {
 			lv.secondSent = true
 			a.probe, a.siblings = true, lv.siblings
 		}
-	case lv.suspectAt != 0 && now >= lv.suspectAt, now >= lv.idleAt:
+	case lv.suspectAt != 0 && now >= lv.suspectAt, now >= lv.idleAt,
+		lv.heldAt != 0 && now >= lv.heldAt && lv.writing != 0:
 		l.suspectLocked(now, true)
 		a.probe = true
+	case lv.heldAt != 0 && now >= lv.heldAt:
+		lv.heldAt = 0
 	}
 	return a
 }
