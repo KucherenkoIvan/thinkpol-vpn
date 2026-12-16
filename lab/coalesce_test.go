@@ -330,7 +330,8 @@ func recordSizes(packets []lab.Packet, src, dst netip.Addr) (sizes []int) {
 // TestCoalescingThroughputFloor: through a relay at LAN speed, with
 // nothing shaping the links, coalescing at every node carries at least
 // twice what one record per packet does, each way. UDP offered at
-// 400 Mbit/s, the relay's CPU and the records are logged.
+// 400 Mbit/s, the relay's CPU and the sender's records are logged (the
+// relay's own links aren't in its status).
 func TestCoalescingThroughputFloor(t *testing.T) {
 	runs := coalesceRuns(t)
 	k := newCoalesceLab(t)
@@ -350,9 +351,9 @@ func TestCoalescingThroughputFloor(t *testing.T) {
 			cpu := float64(cpuTicks(k.relay)-ticks) / d.Seconds()
 			t.Logf("TP304 %s %s: TCP %.0f Mbit/s, the relay at %.0f%% of a CPU; the sender wrote %s", arm, way.name, c.mbit, cpu, writtenBy(t, way.from).since(before))
 		}
-		full := queueFull(k.relay)
+		full := queueFull(k.devA)
 		u := k.iperf(k.devA, k.devB, k.b4, 10*time.Second, "-u", "-b", "400M", "-l", "1200")
-		t.Logf("TP304 %s UDP 400 Mbit/s offered: %.0f received, %.1f%% lost; server-1's queue_full +%d", arm, u.mbit, u.lost, queueFull(k.relay)-full)
+		t.Logf("TP304 %s UDP 400 Mbit/s offered: %.0f received, %.1f%% lost; device-a's queue_full +%d", arm, u.mbit, u.lost, queueFull(k.devA)-full)
 	})
 	for name, got := range map[string]map[string][]float64{"a→b": ab, "b→a": ba} {
 		on, off := medianOf(got["on"]), medianOf(got["off"])
