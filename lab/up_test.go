@@ -163,7 +163,7 @@ func TestUpRunsTheM0Space(t *testing.T) {
 		"server-1": startUp(t, server),
 		"device-a": startUp(t, devA),
 		// device-b takes new maps on SIGHUP only.
-		"device-b": devB.Start(t, upCommand([]string{onSIGHUPOnly})...),
+		"device-b": startUpEnv(t, devB, onSIGHUPOnly),
 	}
 	waitStatus(t, server, inMode("server"))
 	waitStatus(t, devA, inMode("device"))

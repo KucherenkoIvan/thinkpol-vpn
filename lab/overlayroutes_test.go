@@ -37,7 +37,7 @@ var otherVPNRules = [][]string{
 }
 
 // markCounter is an nftables table on device-a that counts the packets it
-// sends with the links' firewall mark (0x7470): with routes "overlay" the
+// sends with the links' firewall mark (0x7470): in mode network the
 // links' sockets must carry none.
 const markCounter = "tp296mark"
 

@@ -72,33 +72,6 @@ func TestTheConfigFileIsRootsAlone(t *testing.T) {
 	}
 }
 
-// Keys are checked at every depth (TP-183's ceiling and TP-048's toggles
-// will nest): exactly, and once per object, each named by its path.
-func TestSettingsKeysAreCheckedAtEveryDepth(t *testing.T) {
-	type nested struct {
-		A *struct {
-			B *int `json:"b"`
-		} `json:"a"`
-		L []struct {
-			C int `json:"c"`
-		} `json:"l"`
-	}
-	for file, want := range map[string]string{
-		`{"a": {"b": 1}, "l": [{"c": 1}, {"c": 2}]}`: "",
-		`{"a": {"b": 1, "b": 2}}`:                    `key "a.b" given twice`,
-		`{"a": {"B": 1}}`:                            `unknown key "a.B"`,
-		`{"l": [{"c": 1}, {"C": 2}]}`:                `unknown key "l.C"`,
-		`{"l": [{"c": 1, "c": 2}]}`:                  `key "l.c" given twice`,
-		`{"a": {"b": "1"}}`:                          `key "a.b": want a whole number, not string`,
-	} {
-		var v nested
-		err := decodeSettings([]byte(file), &v)
-		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
-			t.Errorf("%s: got %v, want %q", file, err, want)
-		}
-	}
-}
-
 // The device file is JSON, read strictly, and one that
 // can't be read stops the node from starting rather than reading as none.
 func TestTheDeviceFileIsStrictJSON(t *testing.T) {
@@ -114,6 +87,9 @@ func TestTheDeviceFileIsStrictJSON(t *testing.T) {
 		{"invalid JSON", `{"connect_on_boot": tru}`, "invalid JSON"},
 		{"a duplicate key", `{"connect_on_boot": true, "connect_on_boot": false}`, `key "connect_on_boot" given twice`},
 		{"an unknown key", `{"kill_swich": true}`, `unknown key "kill_swich"`},
+		{"a key of another case", `{"Kill_Switch": true}`, `unknown key "Kill_Switch"`},
+		{"more after the object", `{"kill_switch": true} {}`, "more after the object"},
+		{"cut short", `{"kill_switch": true`, "it ends too early"},
 		{"a null toggle", `{"kill_switch": null}`, `key "kill_switch": null`},
 		{"on for true", `{"connect_on_boot": "on"}`, `key "connect_on_boot": want true or false, not string`},
 		{"a bad preset", `{"rule_preset": "sometimes"}`, `key "rule_preset"`},

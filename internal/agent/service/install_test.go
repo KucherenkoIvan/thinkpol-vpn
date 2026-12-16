@@ -824,8 +824,8 @@ func TestADefinitionChangedByHandIsReported(t *testing.T) {
 // anew, empty and 0600, before the service starts; a server's names none,
 // and its install removes a trace a device left (PRD S2), after the old
 // service stopped (its agent may write one as it dies). A node whose mode
-// changed is installed anew without a warning: its definition wasn't
-// changed by hand. A node whose mode isn't known is installed as a
+// changed is installed anew without a warning: its definition is
+// this version's. A node whose mode isn't known is installed as a
 // server, and told why.
 func TestOnlyADevicesDefinitionKeepsACrashTrace(t *testing.T) {
 	for name, sys := range map[string]System{"systemd": Systemd{}, "launchd": Launchd{}} {

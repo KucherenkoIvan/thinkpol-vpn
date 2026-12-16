@@ -6,29 +6,62 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 )
 
-// decodeSettings reads a settings file (DeviceFile) into v, a
+// decodeSettings reads a settings file of one level (DeviceFile) into v, a
 // pointer to a struct of json-tagged fields. Stricter than encoding/json,
-// so a typo never reads as a default: the file must hold one JSON object,
-// and an unknown key (keys match exactly, where encoding/json ignores
-// case), a key given twice (at any depth), a null (encoding/json reads it
-// as the default) or a value of the wrong type is an error naming the
-// key. An empty file is an error too: `{}` is a file
-// with no settings.
+// so a typo never reads as a default: besides checkJSONKeys' refusals, an
+// unknown key (keys match exactly, where encoding/json ignores case) and a
+// value of the wrong type are errors naming the key. An empty file is an
+// error too: `{}` is a file with no settings.
 func decodeSettings(data []byte, v any) error {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return errors.New("empty: write {} for a file without settings")
 	}
-	if err := checkJSONKeys(data, reflect.TypeOf(v).Elem()); err != nil {
+	if err := checkJSONKeys(data); err != nil {
 		return err
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
+	obj, err := jsonObject(data)
+	if err != nil {
+		return err
+	}
+	fields := jsonFields(reflect.TypeOf(v).Elem())
+	for _, key := range slices.Sorted(maps.Keys(obj)) {
+		if _, ok := fields[key]; !ok {
+			return fmt.Errorf("unknown key %q", key)
+		}
+	}
+	if err := json.Unmarshal(data, v); err != nil {
 		return settingsError(err)
+	}
+	return nil
+}
+
+// jsonFields are the indexes of struct t's fields by json key.
+func jsonFields(t reflect.Type) map[string]int {
+	fields := map[string]int{}
+	for i := range t.NumField() {
+		if name := jsonName(t.Field(i)); name != "" && name != "-" {
+			fields[name] = i
+		}
+	}
+	return fields
+}
+
+// checkJSONKeys checks that data is one JSON object and nothing after it,
+// with no key given twice (encoding/json keeps the last silently) and no
+// null (it reads one as the default), at any depth.
+func checkJSONKeys(data []byte) error {
+	if !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
+		return errors.New("want a JSON object ({...})")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := checkJSONValue(dec, "", false); err != nil {
+		return err
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return errors.New("invalid JSON: more after the object")
@@ -36,143 +69,49 @@ func decodeSettings(data []byte, v any) error {
 	return nil
 }
 
-// checkJSONKeys checks that data is one JSON object whose keys are typ's
-// json tags exactly, in nested objects too, none given twice:
-// encoding/json keeps the last of two silently, and takes a key of
-// another case.
-func checkJSONKeys(data []byte, typ reflect.Type) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	var stack []*jsonLevel
-	open := func(object bool, t reflect.Type) {
-		stack = append(stack, &jsonLevel{object: object, keys: map[string]bool{}, expectKey: object, typ: deref(t), path: childPath(stack)})
+// checkJSONValue is checkJSONKeys of dec's next value, the one at key path
+// path, or an element of the list there.
+func checkJSONValue(dec *json.Decoder, path string, inList bool) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return settingsError(err)
 	}
-	for first := true; ; first = false {
-		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			return nil
+	switch tok {
+	case nil:
+		if inList {
+			return fmt.Errorf("key %q: null in a list", path)
 		}
-		if err != nil {
-			return settingsError(err)
-		}
-		if first && tok != json.Delim('{') {
-			return errors.New("want a JSON object ({...})")
-		}
-		var top *jsonLevel
-		if len(stack) > 0 {
-			top = stack[len(stack)-1]
-		}
-		if top != nil && top.object && top.expectKey {
-			if key, ok := tok.(string); ok {
-				if top.keys[key] {
-					return fmt.Errorf("key %q given twice", joinKey(top.path, key))
-				}
-				top.keys[key] = true
-				top.lastKey = key
-				top.expectKey = false
-				top.elem = nil
-				if top.typ != nil && top.typ.Kind() == reflect.Struct {
-					f, ok := fieldByJSONKey(top.typ, key)
-					if !ok {
-						return fmt.Errorf("unknown key %q", joinKey(top.path, key))
-					}
-					top.elem = f
-				}
-				continue
+		return fmt.Errorf("key %q: null: leave the key out for the default", path)
+	case json.Delim('['):
+		for dec.More() {
+			if err := checkJSONValue(dec, path, true); err != nil {
+				return err
 			}
 		}
-		// A value: the file's object, the open object's last key's, or an
-		// element of the open array.
-		t := typ
-		if top != nil {
-			t = top.elem
-			if top.object {
-				top.expectKey = true
+	case json.Delim('{'):
+		keys := map[string]bool{}
+		for dec.More() {
+			tok, err := dec.Token()
+			if err != nil {
+				return settingsError(err)
+			}
+			key, _ := tok.(string) // a key is always a string
+			at := joinKey(path, key)
+			if keys[key] {
+				return fmt.Errorf("key %q given twice", at)
+			}
+			keys[key] = true
+			if err := checkJSONValue(dec, at, false); err != nil {
+				return err
 			}
 		}
-		if tok == nil {
-			return nullError(stack)
-		}
-		switch tok {
-		case json.Delim('{'):
-			open(true, t)
-		case json.Delim('['):
-			open(false, t)
-			if t := deref(t); t != nil && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) {
-				stack[len(stack)-1].elem = t.Elem()
-			}
-		case json.Delim('}'), json.Delim(']'):
-			stack = stack[:len(stack)-1]
-			if len(stack) == 0 {
-				// The top object closed; decodeSettings refuses anything
-				// after it.
-				return nil
-			}
-		}
+	default:
+		return nil
 	}
-}
-
-// jsonLevel is checkJSONKeys' open object or array: an object's keys seen
-// so far, the last, and whether a key comes next; typ is what it decodes
-// into (a struct's keys are checked; nil: anything), elem what its values
-// decode into; path is its key path (dns, transports.reality), empty for
-// the file's own object.
-type jsonLevel struct {
-	path      string
-	object    bool
-	keys      map[string]bool
-	lastKey   string
-	expectKey bool
-	typ       reflect.Type
-	elem      reflect.Type
-}
-
-// childPath is the key path of a level opened inside stack's top: an
-// object's value is under its last key, an array's element under the
-// array's own path.
-func childPath(stack []*jsonLevel) string {
-	if len(stack) == 0 {
-		return ""
+	if _, err := dec.Token(); err != nil { // the closing bracket
+		return settingsError(err)
 	}
-	top := stack[len(stack)-1]
-	if top.object {
-		return joinKey(top.path, top.lastKey)
-	}
-	return top.path
-}
-
-// nullError refuses a null inside the open levels (the file's own null
-// fails as not an object before): encoding/json would read it as the
-// default.
-func nullError(stack []*jsonLevel) error {
-	top := stack[len(stack)-1]
-	if top.object {
-		return fmt.Errorf("key %q: null: leave the key out for the default", joinKey(top.path, top.lastKey))
-	}
-	for i := len(stack) - 2; i >= 0; i-- {
-		if stack[i].object {
-			return fmt.Errorf("key %q: null in a list", joinKey(stack[i].path, stack[i].lastKey))
-		}
-	}
-	return errors.New("null in a list")
-}
-
-// fieldByJSONKey is the type of the field of struct t tagged json:"key".
-func fieldByJSONKey(t reflect.Type, key string) (reflect.Type, bool) {
-	for i := range t.NumField() {
-		f := t.Field(i)
-		if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name == key {
-			return f.Type, true
-		}
-	}
-	return nil, false
-}
-
-func deref(t reflect.Type) reflect.Type {
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	return t
+	return nil
 }
 
 // settingsError says what encoding/json found, in the file's terms: the
@@ -183,19 +122,12 @@ func settingsError(err error) error {
 	switch {
 	case errors.As(err, &syntax):
 		return fmt.Errorf("invalid JSON at byte %d: %s", syntax.Offset, strings.TrimPrefix(syntax.Error(), "json: "))
-	case errors.Is(err, io.ErrUnexpectedEOF):
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return errors.New("invalid JSON: it ends too early")
 	case errors.As(err, &typ):
-		if typ.Field == "" {
-			return fmt.Errorf("want a JSON object, not %s", typ.Value)
-		}
 		return fmt.Errorf("key %q: want %s, not %s", typ.Field, jsonKind(typ.Type.Kind().String()), typ.Value)
 	}
-	msg := err.Error()
-	if key, ok := strings.CutPrefix(msg, "json: unknown field "); ok {
-		return fmt.Errorf("unknown key %s", key)
-	}
-	return errors.New(strings.TrimPrefix(msg, "json: "))
+	return errors.New(strings.TrimPrefix(err.Error(), "json: "))
 }
 
 // jsonKind names a Go kind as JSON calls it.

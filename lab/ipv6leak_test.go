@@ -158,7 +158,7 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 	if err := wantGuard(dev, execTimeout, guardAbsent); err != nil {
 		t.Fatal(err)
 	}
-	up = dev.Start(t, upCommand([]string{onSIGHUPOnly}, "-transports.udp.options", maxSendMTU(1300))...)
+	up = startUpEnv(t, dev, onSIGHUPOnly, "-transports.udp.options", maxSendMTU(1300))
 	waitStatus(t, dev, mapApplied(v1), ipv6Off)
 	ping(t, dev, s4)
 	check("IPv6 off in the overlay", func() { attempts("IPv6 off in the overlay") })
@@ -171,7 +171,7 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("after a crash", func() { attempts("after a crash") })
-	up = dev.Start(t, upCommand([]string{onSIGHUPOnly}, "-connect=false")...)
+	up = startUpEnv(t, dev, onSIGHUPOnly, "-connect=false")
 	waitStatus(t, dev, inMode("device"), connection("disconnected"))
 	lab.Eventually(t, 30*time.Second, func() error { return wantGuard(dev, pollTimeout, guardAbsent) })
 	// The negative control: disconnected, with no guard, the same

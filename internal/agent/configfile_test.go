@@ -125,7 +125,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 			_, def := f.Tag.Lookup("default")
 			switch {
 			case ft.Kind() == reflect.Struct && ft != reflect.TypeFor[OffDuration]():
-				if _, ok := reflect.New(ft).Interface().(interface{ offable() }); ok {
+				if ft == reflect.TypeFor[Redial]() {
 					keys = append(keys, key{path, def})
 				}
 				walk(ft, path)
@@ -175,7 +175,16 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 	}
 	// Each key's default, read as its flag's text would be, is a value the
 	// key takes; so is an empty one, where the help says what empty means.
+	// A number or a duration has both bounds, a string an enum or a check.
 	for _, k := range configKeys() {
+		_, lo := k.field.Tag.Lookup("min")
+		_, hi := k.field.Tag.Lookup("max")
+		_, enum := k.field.Tag.Lookup("enum")
+		_, check := k.field.Tag.Lookup("check")
+		bounded := k.field.Type.Kind() == reflect.Int || k.field.Type == durationType || k.field.Type == offDurationType
+		if bounded && (!lo || !hi) || enum && check {
+			t.Errorf("key %s: tags %q", k.path, k.field.Tag)
+		}
 		if strings.Contains(k.field.Tag.Get("help"), "empty:") {
 			if err := setText(reflect.New(k.field.Type).Elem(), k.field, ""); err != nil {
 				t.Errorf("key %s: the help gives empty a meaning: %v", k.path, err)
@@ -183,7 +192,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 		}
 		def := k.field.Tag.Get("default")
 		switch {
-		case k.kind == offKey:
+		case k.field.Type == redialType:
 			if def != "on" && def != "off" {
 				t.Errorf("key %s: default %q, want on or off", k.path, def)
 			}
@@ -288,6 +297,11 @@ func TestRealitysRedialIsTheLossRule(t *testing.T) {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
 		}
 	}
+	// An object turns on a redial that is off by default, udp's.
+	r, err := resolveConfig([]byte(`{"mode": "tunnel", "transports": {"udp": {"redial": {"min_wait": "1m"}}}}`), nil)
+	if err != nil || r.Transports.UDP.Redial != (Redial{MinWait: time.Minute, MaxAttemptsH: 4}) {
+		t.Errorf("udp's redial object: %+v, %v", r.Transports.UDP, err)
+	}
 }
 
 // A flag beats the file, which beats the default, for a scalar key and a
@@ -329,6 +343,7 @@ func TestConfigFileIsStrict(t *testing.T) {
 		"duplicate key":             {`{"mode": "tunnel", "mode": "network", "transports": {"udp": {}}}`, `key "mode" given twice`},
 		"duplicate nested key":      {`{"mode": "tunnel", "links": {"failover": "dial", "failover": "warm"}, "transports": {"udp": {}}}`, `key "links.failover" given twice`},
 		"duplicate option":          {`{"mode": "tunnel", "transports": {"reality": {"options": {"coalesce": true, "coalesce": false}}}}`, `key "transports.reality.options.coalesce" given twice`},
+		"duplicate in a list":       {`{"mode": "tunnel", "transports": {"udp": {"options": {"l": [{"a": 1}, {"a": 1, "a": 2}]}}}}`, `key "transports.udp.options.l.a" given twice`},
 		"null":                      {`{"mode": "tunnel", "log_level": null, "transports": {"udp": {}}}`, `key "log_level": null`},
 		"nested null":               {`{"mode": "tunnel", "server": null, "transports": {"udp": {}}}`, `key "server": null`},
 		"null option":               {`{"mode": "tunnel", "transports": {"reality": {"options": {"connect_timeout": null}}}}`, `key "transports.reality.options.connect_timeout": null`},
@@ -496,6 +511,25 @@ func TestTransportOptionsGoToTheTransport(t *testing.T) {
 		_, err := resolve(t, tc.file, tc.args...)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+// Each transport a config.json can list hands its options object to the
+// transport the node builds: a key it doesn't know is refused by it.
+func TestEveryListedTransportGetsItsOptions(t *testing.T) {
+	for _, e := range grantEntries() {
+		if e.flag != "transports" {
+			continue
+		}
+		file := func(options string) string {
+			return fmt.Sprintf(`{"mode": "tunnel", "transports": {%q: {"options": %s}}}`, e.name, options)
+		}
+		if got := mustResolve(t, file("{}")).TransportOptions; len(got) != 1 || string(got[e.name]) != "{}" {
+			t.Errorf("%s listed: options %q", e.name, got)
+		}
+		if _, err := resolve(t, file(`{"no_such": 1}`)); err == nil || !strings.Contains(err.Error(), `key "`+e.path+`.options.no_such": unknown option`) {
+			t.Errorf("%s: an unknown option: %v", e.name, err)
 		}
 	}
 }

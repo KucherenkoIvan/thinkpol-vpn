@@ -879,8 +879,8 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 		// space's ring; only the node owner's space's also goes into the
 		// node's log stream, never a guest's
 		// (docs/design/security.md "Rules", rule 6).
-		WorkerArgs: []string{"-log-level", level.String()},
-		Output:     ownerOutput(own, out),
+		Command: []string{"/proc/self/exe", "worker", "-log-level", level.String()},
+		Output:  ownerOutput(own, out),
 		// The root namespace's owner, from the same host adapters the
 		// device's data plane would take.
 		NewRoot: func() (netcfg.Configurator, error) { return n.plat.NewConfigurator(netcfg.OwnerSupervisor) },

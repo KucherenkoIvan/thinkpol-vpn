@@ -82,7 +82,7 @@ func (g *closedGuard) count() int {
 }
 
 // overlayScope is device b's view of its route table, TUN configurator
-// and leak guard, with the node's routes "overlay".
+// and leak guard, in mode network.
 type overlayScope struct {
 	table *wantsTable
 	ifc   *addrsConfigurator
@@ -321,7 +321,7 @@ func TestAnOverlayScopeRaisesNoProblemOfTheRules(t *testing.T) {
 	}
 }
 
-// With routes "overlay" and dns on, the OS gets the node's resolver for
+// In mode network with dns on, the OS gets the node's resolver for
 // the space's names alone (Supplemental): another VPN's resolvers keep
 // every other name, so what the OS configuration reports of them (and a
 // failure to publish the node's) is no unprotected DNS: no status flag,

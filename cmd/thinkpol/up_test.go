@@ -58,6 +58,7 @@ func TestUpRunsANodeAsADeviceUnlessToldOtherwise(t *testing.T) {
 	}{
 		{"a server, no mode", "server-1", "", nil, agent.ModeDevice},
 		{"a device, no mode", "device-a", "", nil, agent.ModeDevice},
+		{"a device by its config.json", "device-a", deviceSampleConfig, nil, agent.ModeDevice},
 		{"a server by its config.json", "server-1", serverSampleConfig, nil, agent.ModeServer},
 		{"a server by its flags", "server-1", "", []string{"-mode", "server", "-server.roles", "relay", "-transports", "udp"}, agent.ModeServer},
 	} {

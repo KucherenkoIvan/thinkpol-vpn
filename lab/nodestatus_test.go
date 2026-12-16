@@ -17,7 +17,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// onSIGHUPOnly has a node read a new map at a SIGHUP alone (startUp's env).
+// onSIGHUPOnly has a node read a new map at a SIGHUP alone, not by its
+// map poll (startUpEnv).
 const onSIGHUPOnly = "THINKPOL_LAB_MAP_POLL=1h"
 
 // upCommand is the command line of `thinkpol up` with args on node n, after
@@ -34,6 +35,12 @@ func upCommand(env []string, args ...string) []string {
 func startUp(t *testing.T, n *lab.Node, args ...string) *lab.Process {
 	t.Helper()
 	return n.Start(t, upCommand(nil, args...)...)
+}
+
+// startUpEnv is startUp with env (NAME=value) over the lab's own.
+func startUpEnv(t *testing.T, n *lab.Node, env string, args ...string) *lab.Process {
+	t.Helper()
+	return n.Start(t, upCommand([]string{env}, args...)...)
 }
 
 // configure writes node n's config.json: the lab's default for a node of

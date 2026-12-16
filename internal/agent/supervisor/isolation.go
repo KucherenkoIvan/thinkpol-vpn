@@ -26,7 +26,7 @@ var egressBlocked = []netip.Prefix{
 }
 
 // egressNotWorthAllowing are the addresses the refusal hint never
-// suggests opening with -egress-allowed: the cloud metadata services
+// suggests opening with server.egress.private_prefixes: the cloud metadata services
 // (AWS's fd00:ec2::254, Azure's 168.63.129.16, Alibaba's 100.100.100.200),
 // whose credentials no space should read by any route, and the
 // never-routable ranges. Each is also inside egressBlocked.
@@ -39,7 +39,7 @@ var egressNotWorthAllowing = []netip.Prefix{
 }
 
 // EgressNotWorthAllowing says whether an address the refusal hint never
-// suggests opening with -egress-allowed: the metadata services and
+// suggests opening with server.egress.private_prefixes: the metadata services and
 // never-routable ranges above, loopback, link-local, multicast, the
 // unspecified address, and anything zoned. Nothing stops an operator from
 // allowing one of them anyway (Options.EgressAllowed takes any

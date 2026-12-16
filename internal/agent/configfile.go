@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
 // ConfigFile is the operator's config.json (docs/design/config-revision.md
@@ -31,7 +33,6 @@ const configFileLimit = 64 << 10
 //   - enum: the values a string takes. min, max: a number's or a
 //     duration's bounds. check: a named check of a string or of each list
 //     entry (interface, upstream, prefix, rule).
-//   - required:"true": the key must be in the file.
 //   - grant: the list flag that lists the entry (a transport, a server
 //     role): a pointer, nil when neither the file nor that flag lists it.
 //     Listing it is the permission to use it; only the list flags grant.
@@ -41,7 +42,7 @@ const configFileLimit = 64 << 10
 // passes it on unread; its flag takes a JSON object whose keys override
 // the file's, key by key.
 type FileConfig struct {
-	Mode          string           `json:"mode" enum:"tunnel,network,server" required:"true" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json; without one, tunnel unless given"`
+	Mode          string           `json:"mode" enum:"tunnel,network,server" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json; without one, tunnel unless given"`
 	InterfaceName string           `json:"interface_name" check:"interface" default:"" help:"the overlay TUN's name; left out: the platform's"`
 	LogLevel      string           `json:"log_level" enum:"debug,info,warn,error" default:"info" help:"debug, info, warn or error; logs go to stderr only"`
 	DNS           DNSConfig        `json:"dns"`
@@ -107,6 +108,18 @@ type TransportsConfig struct {
 	UDP     *UDPConfig     `json:"udp" grant:"transports"`
 }
 
+// listed are the options objects of the transports c lists, by name.
+func (c TransportsConfig) listed() map[string]json.RawMessage {
+	options := map[string]json.RawMessage{}
+	if c.Reality != nil {
+		options[reality.Name] = c.Reality.Options
+	}
+	if c.UDP != nil {
+		options["udp"] = c.UDP.Options
+	}
+	return options
+}
+
 // RealityConfig is transports.reality. Until link health's H3b its redial
 // is the node-wide loss rule (path.LossRedial).
 type RealityConfig struct {
@@ -130,9 +143,6 @@ type Redial struct {
 	MinWait      time.Duration `json:"min_wait" min:"10s" max:"1h" default:"2m" help:"the wait after a redial, 10s to 1h; doubled per failed redial in a row"`
 	MaxAttemptsH int           `json:"max_attempts_h" min:"1" max:"60" default:"4" help:"the most redials started in any hour, 1 to 60"`
 }
-
-// offable marks a section that may be the string "off" instead.
-func (*Redial) offable() {}
 
 // OffDuration is a duration or "off".
 type OffDuration struct {

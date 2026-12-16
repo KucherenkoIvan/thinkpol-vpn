@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"maps"
 	"reflect"
 	"slices"
@@ -19,26 +18,12 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// keyKind is what a config.json key holds.
-type keyKind int
-
-const (
-	// leafKey holds one value: a string, a bool, a number, a duration or a
-	// list.
-	leafKey keyKind = iota
-	// offKey is a section that may be "off" instead (Redial): its own
-	// flag takes off or on.
-	offKey
-	// optionsKey is a transport's options object, the plugin's.
-	optionsKey
-)
-
 // configKey is one key of FileConfig, found by walking its tags.
 type configKey struct {
 	path  string // the key path: dns.upstream
 	flag  string // its flag's name: dns.upstream
-	kind  keyKind
 	field reflect.StructField
+	index []int // the field's, from FileConfig (reflect.Value.FieldByIndexErr)
 	// entry is the listed entry the key belongs to (transports.reality),
 	// grant the list flag that lists it; both empty outside one.
 	entry, grant string
@@ -49,73 +34,55 @@ type grantEntry struct {
 	flag string // the list flag: transports, server.roles
 	name string // what the flag lists it as: reality, egress
 	path string // its key: transports.reality, server.egress
+	// index is its field's, from FileConfig.
+	index []int
 }
 
 var (
-	offableType     = reflect.TypeFor[interface{ offable() }]()
+	redialType      = reflect.TypeFor[Redial]()
 	rawMessageType  = reflect.TypeFor[json.RawMessage]()
 	durationType    = reflect.TypeFor[time.Duration]()
 	offDurationType = reflect.TypeFor[OffDuration]()
-	fileConfigType  = reflect.TypeFor[FileConfig]()
 )
 
 // walkedConfig is FileConfig walked once: its keys and its entries.
-var walkedConfig = sync.OnceValues(func() ([]configKey, []grantEntry) { return walkConfig(fileConfigType) })
+var walkedConfig = sync.OnceValues(walkConfig)
 
 // configKeys and grantEntries are FileConfig's, in field order.
 func configKeys() []configKey { keys, _ := walkedConfig(); return keys }
 
 func grantEntries() []grantEntry { _, entries := walkedConfig(); return entries }
 
-// walkConfig lists t's keys and entries. It panics on tags that can't
-// work: a number or a duration without both bounds, a string with both an
-// enum and a check.
-func walkConfig(t reflect.Type) (keys []configKey, entries []grantEntry) {
-	var walk func(t reflect.Type, prefix, entry, grant string)
-	walk = func(t reflect.Type, prefix, entry, grant string) {
+// walkConfig lists FileConfig's keys and entries.
+func walkConfig() (keys []configKey, entries []grantEntry) {
+	var walk func(t reflect.Type, at []int, prefix, entry, grant string)
+	walk = func(t reflect.Type, at []int, prefix, entry, grant string) {
 		for i := range t.NumField() {
 			f := t.Field(i)
 			name := jsonName(f)
 			if name == "" || name == "-" {
 				continue
 			}
-			path := joinKey(prefix, name)
+			path, index := joinKey(prefix, name), append(slices.Clone(at), i)
 			e, g := entry, grant
 			if lg, ok := f.Tag.Lookup("grant"); ok {
 				e, g = path, lg
-				entries = append(entries, grantEntry{flag: lg, name: name, path: path})
+				entries = append(entries, grantEntry{flag: lg, name: name, path: path, index: index})
 			}
-			k := configKey{path: path, flag: flagName(path), field: f, entry: e, grant: g}
-			switch ft := deref(f.Type); {
-			case f.Type == rawMessageType:
-				k.kind = optionsKey
-				keys = append(keys, k)
-			case isSection(ft):
-				if offable(ft) {
-					k.kind = offKey
-					keys = append(keys, k)
-				}
-				walk(ft, path, e, g)
-			default:
-				checkKeyTags(path, f)
-				keys = append(keys, k)
+			ft := f.Type
+			if ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			if !isSection(ft) || ft == redialType {
+				keys = append(keys, configKey{path: path, flag: flagName(path), field: f, index: index, entry: e, grant: g})
+			}
+			if isSection(ft) {
+				walk(ft, index, path, e, g)
 			}
 		}
 	}
-	walk(t, "", "", "")
+	walk(reflect.TypeFor[FileConfig](), nil, "", "", "")
 	return keys, entries
-}
-
-// checkKeyTags panics on a leaf's tags that can't work (walkConfig).
-func checkKeyTags(path string, f reflect.StructField) {
-	_, lo := f.Tag.Lookup("min")
-	_, hi := f.Tag.Lookup("max")
-	switch _, enum := f.Tag.Lookup("enum"); {
-	case (f.Type.Kind() == reflect.Int || f.Type == durationType || f.Type == offDurationType) && (!lo || !hi):
-		panic("agent: config.json key " + path + ": a number or a duration needs min and max tags")
-	case enum && f.Tag.Get("check") != "":
-		panic("agent: config.json key " + path + ": both an enum and a check")
-	}
 }
 
 func jsonName(f reflect.StructField) string {
@@ -135,8 +102,6 @@ func flagName(path string) string { return strings.ReplaceAll(path, "_", "-") }
 
 // isSection: a struct walked into, not a value of its own.
 func isSection(t reflect.Type) bool { return t.Kind() == reflect.Struct && t != offDurationType }
-
-func offable(t reflect.Type) bool { return reflect.PointerTo(t).Implements(offableType) }
 
 // defaultFileConfig is FileConfig with every default tag applied: no
 // entry listed.
@@ -162,8 +127,8 @@ func applyDefaults(v reflect.Value, prefix string) {
 			// A listed entry: nil until listed.
 		case isSection(f.Type):
 			applyDefaults(fv, path)
-			if offable(f.Type) {
-				fv.FieldByName("Off").SetBool(def == "off")
+			if r, ok := fv.Addr().Interface().(*Redial); ok {
+				r.Off = def == "off"
 			}
 		case def == "" && f.Type.Kind() != reflect.Bool:
 			// None, or the platform's: the zero value.
@@ -296,22 +261,15 @@ func setList(fv reflect.Value, f reflect.StructField, items []string) error {
 }
 
 // optionsObject checks that b is one JSON object, with no key twice and no
-// null at any depth (the plugin would never see either: encoding/json
-// keeps the last of two keys, and reads a null as the default), and
-// returns it compacted.
+// null at any depth (checkJSONKeys: the plugin would never see either),
+// and returns it compacted.
 func optionsObject(b []byte) (json.RawMessage, error) {
-	if !bytes.HasPrefix(bytes.TrimSpace(b), []byte("{")) {
-		return nil, errors.New("want a JSON object ({...})")
-	}
-	if err := checkJSONKeys(b, nil); err != nil {
+	if err := checkJSONKeys(b); err != nil {
 		return nil, err
 	}
 	var out bytes.Buffer
 	if err := json.Compact(&out, b); err != nil {
 		return nil, settingsError(err)
-	}
-	if _, err := jsonObject(out.Bytes()); err != nil {
-		return nil, err
 	}
 	return out.Bytes(), nil
 }
@@ -391,18 +349,10 @@ func decodeConfigFile(data []byte, c *FileConfig, set map[string]bool) error {
 		return errors.New("empty: a config.json needs at least its mode")
 	}
 	// Keys twice and nulls; decodeSection refuses an unknown key.
-	if err := checkJSONKeys(data, nil); err != nil {
+	if err := checkJSONKeys(data); err != nil {
 		return err
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	var top json.RawMessage
-	if err := dec.Decode(&top); err != nil {
-		return settingsError(err)
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errors.New("invalid JSON: more after the object")
-	}
-	obj, err := jsonObject(top)
+	obj, err := jsonObject(data)
 	if err != nil {
 		return err
 	}
@@ -410,21 +360,19 @@ func decodeConfigFile(data []byte, c *FileConfig, set map[string]bool) error {
 }
 
 func decodeSection(v reflect.Value, obj map[string]json.RawMessage, prefix string, set map[string]bool) error {
-	fields := map[string]int{}
-	for i := range v.NumField() {
-		fields[jsonName(v.Type().Field(i))] = i
-	}
+	fields := jsonFields(v.Type())
 	for _, key := range slices.Sorted(maps.Keys(obj)) {
 		path := joinKey(prefix, key)
 		i, ok := fields[key]
-		if !ok || key == "-" {
+		if !ok {
 			return fmt.Errorf("unknown key %q", path)
 		}
 		f, fv, raw := v.Type().Field(i), v.Field(i), obj[key]
 		set[path] = true
 		var sub map[string]json.RawMessage
 		var err error
-		switch ft := deref(f.Type); {
+		redial, isRedial := fv.Addr().Interface().(*Redial)
+		switch {
 		case f.Type.Kind() == reflect.Pointer:
 			if sub, err = jsonObject(raw); err != nil {
 				return fmt.Errorf("key %q: %w", path, err)
@@ -433,17 +381,17 @@ func decodeSection(v reflect.Value, obj map[string]json.RawMessage, prefix strin
 				fv.Set(newEntry(f.Type))
 			}
 			fv = fv.Elem()
-		case isSection(ft) && offable(ft):
+		case isRedial:
 			var s string
 			if json.Unmarshal(raw, &s) == nil && s == "off" {
-				fv.FieldByName("Off").SetBool(true)
+				redial.Off = true
 				continue
 			}
 			if sub, err = jsonObject(raw); err != nil {
 				return fmt.Errorf(`key %q: want "off" or an object, not %s`, path, bytes.TrimSpace(raw))
 			}
-			fv.FieldByName("Off").SetBool(false)
-		case isSection(ft):
+			redial.Off = false
+		case isSection(f.Type):
 			if sub, err = jsonObject(raw); err != nil {
 				return fmt.Errorf("key %q: %w", path, err)
 			}
@@ -458,38 +406,6 @@ func decodeSection(v reflect.Value, obj map[string]json.RawMessage, prefix strin
 		}
 	}
 	return nil
-}
-
-// configField is the field at key path in c, and whether it is there: a
-// key under an entry that isn't listed isn't.
-func configField(c *FileConfig, path string) (reflect.Value, reflect.StructField, bool) {
-	v := reflect.ValueOf(c).Elem()
-	var f reflect.StructField
-	for _, name := range strings.Split(path, ".") {
-		if v.Kind() == reflect.Pointer {
-			if v.IsNil() {
-				return reflect.Value{}, f, false
-			}
-			v = v.Elem()
-		}
-		found := false
-		for i := range v.NumField() {
-			if jsonName(v.Type().Field(i)) == name {
-				f, v, found = v.Type().Field(i), v.Field(i), true
-				break
-			}
-		}
-		if !found {
-			return reflect.Value{}, f, false
-		}
-	}
-	if v.Kind() == reflect.Pointer {
-		if v.IsNil() {
-			return reflect.Value{}, f, false
-		}
-		v = v.Elem()
-	}
-	return v, f, true
 }
 
 // ConfigFlags are config.json's flags on up: one per key (configKeys)
@@ -526,7 +442,7 @@ func BindConfigFlags(fs *flag.FlagSet) *ConfigFlags {
 		fs.Lookup(name).DefValue = def
 	}
 	for _, k := range configKeys() {
-		add(k.flag, "config.json's "+k.path+": "+k.field.Tag.Get("help"), k.field.Tag.Get("default"), k.kind == leafKey && k.field.Type.Kind() == reflect.Bool)
+		add(k.flag, "config.json's "+k.path+": "+k.field.Tag.Get("help"), k.field.Tag.Get("default"), k.field.Type.Kind() == reflect.Bool)
 	}
 	lists := map[string][]string{}
 	var order []string
@@ -540,12 +456,6 @@ func BindConfigFlags(fs *flag.FlagSet) *ConfigFlags {
 		add(name, "config.json's "+name+" listed, comma-separated, over the file's: any of "+strings.Join(lists[name], ", ")+"; only this list and the file's grant one", "", false)
 	}
 	return cf
-}
-
-// Given is whether the flag of that name was given.
-func (cf *ConfigFlags) Given(name string) bool {
-	f := cf.byName[name]
-	return f != nil && f.set
 }
 
 // apply takes the flags given over c (the file's over the defaults):
@@ -562,8 +472,7 @@ func (cf *ConfigFlags) apply(c *FileConfig, set map[string]bool) error {
 		if err != nil {
 			return err
 		}
-		fv, _, _ := configField(c, parentKey(e.path))
-		ev := fv.FieldByName(fieldNameOf(fv.Type(), e.name))
+		ev := reflect.ValueOf(c).Elem().FieldByIndex(e.index)
 		switch {
 		case listed[e.name] && ev.IsNil():
 			ev.Set(newEntry(ev.Type()))
@@ -586,42 +495,37 @@ func (cf *ConfigFlags) apply(c *FileConfig, set map[string]bool) error {
 }
 
 func (cf *ConfigFlags) applyKey(c *FileConfig, k configKey, text string, set map[string]bool) error {
-	if k.entry != "" {
-		if _, _, ok := configField(c, k.entry); !ok {
-			return fmt.Errorf("%s isn't listed: list it in config.json's %s or with -%s", k.entry, parentKey(k.entry), k.grant)
-		}
+	root := reflect.ValueOf(c).Elem()
+	fv, err := root.FieldByIndexErr(k.index)
+	if err != nil { // through the nil pointer of an entry not listed
+		return fmt.Errorf("%s isn't listed: list it in config.json or with -%s", k.entry, k.grant)
 	}
-	fv, _, _ := configField(c, k.path)
-	switch k.kind {
-	case offKey:
-		switch text {
-		case "off", "on":
-		default:
+	switch k.field.Type {
+	case redialType:
+		if text != "off" && text != "on" {
 			return fmt.Errorf("%q: want off or on", text)
 		}
 		if text == "off" {
 			for _, sub := range configKeys() {
-				if strings.HasPrefix(sub.path, k.path+".") && cf.Given(sub.flag) {
+				if strings.HasPrefix(sub.path, k.path+".") && cf.byName[sub.flag].set {
 					return fmt.Errorf("off, with -%s", sub.flag)
 				}
 			}
 		}
-		fv.FieldByName("Off").SetBool(text == "off")
-	case optionsKey:
+		fv.Addr().Interface().(*Redial).Off = text == "off"
+	case rawMessageType:
 		over, err := optionsObject([]byte(text))
 		if err != nil {
 			return err
 		}
-		// Both objects passed optionsObject: neither fails here.
+		// Both objects passed optionsObject: nothing fails here.
 		merged, err := jsonObject(fv.Bytes())
 		if err != nil {
 			return err
 		}
-		overKeys, err := jsonObject(over)
-		if err != nil {
+		if err := json.Unmarshal(over, &merged); err != nil { // its keys over the file's
 			return err
 		}
-		maps.Copy(merged, overKeys)
 		b, err := json.Marshal(merged)
 		if err != nil {
 			return err
@@ -631,9 +535,9 @@ func (cf *ConfigFlags) applyKey(c *FileConfig, k configKey, text string, set map
 		if err := setText(fv, k.field, text); err != nil {
 			return err
 		}
-		// A limit of an offable section turns it on.
-		if pv, pf, ok := configField(c, parentKey(k.path)); ok && pf.Type != nil && isSection(pv.Type()) && offable(pv.Type()) {
-			pv.FieldByName("Off").SetBool(false)
+		// A redial's limit turns it on.
+		if r, ok := root.FieldByIndex(k.index[:len(k.index)-1]).Addr().Interface().(*Redial); ok {
+			r.Off = false
 		}
 	}
 	set[k.path] = true
@@ -659,22 +563,4 @@ func (cf *ConfigFlags) listed(name string) (map[string]bool, error) {
 		listed[item] = true
 	}
 	return listed, nil
-}
-
-func parentKey(path string) string {
-	i := strings.LastIndexByte(path, '.')
-	if i < 0 {
-		return ""
-	}
-	return path[:i]
-}
-
-// fieldNameOf is the Go name of struct t's field tagged json:"key".
-func fieldNameOf(t reflect.Type, key string) string {
-	for i := range t.NumField() {
-		if jsonName(t.Field(i)) == key {
-			return t.Field(i).Name
-		}
-	}
-	panic("agent: no config.json key " + key + " in " + t.String())
 }

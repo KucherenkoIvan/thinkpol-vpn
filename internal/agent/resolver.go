@@ -109,7 +109,7 @@ func (r *runner) noUpstream() func() bool {
 // any goroutine.
 type dnsGuard struct {
 	// supplemental: the OS gets the node's resolver for the space's names
-	// alone (routes "overlay"), every other name staying the OS's own; no
+	// alone (mode network), every other name staying the OS's own; no
 	// name is meant to resolve through the node only, so none is
 	// unprotected.
 	supplemental bool
@@ -164,7 +164,7 @@ func (g *dnsGuard) systemProblem() error {
 
 // systemConfig is how a device's OS should resolve now: through the
 // resolver on its overlay addresses, short names in the space's zone;
-// with routes "overlay", the space's names alone (Supplemental), and
+// in mode network, the space's names alone (Supplemental), and
 // nothing without a zone. Unless upstreams are configured, the resolver
 // follows the OS's own resolvers when another program changes them. A
 // worker (no Device) leaves the OS alone whatever its section's kind.

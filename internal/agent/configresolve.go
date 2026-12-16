@@ -103,17 +103,15 @@ func resolveConfig(data []byte, cf *ConfigFlags) (resolvedConfig, error) {
 	return r, err
 }
 
-// check refuses what config.json can't start with: a required key the
-// file lacks, a section of the other mode, a device's DNS upstream on a
+// check refuses what config.json can't start with: no mode in the
+// file, a section of the other mode, a device's DNS upstream on a
 // server, no transport listed, a server with no role, and the kill switch
 // in network mode. inFile are the keys the file holds, set those the file
 // or a flag set.
 func (c FileConfig) check(inFile, set map[string]bool) error {
 	var errs []error
-	for _, k := range configKeys() {
-		if k.field.Tag.Get("required") == "true" && !inFile[k.path] {
-			errs = append(errs, fmt.Errorf("key %q: required in %s", k.path, ConfigFile))
-		}
+	if !inFile["mode"] {
+		errs = append(errs, fmt.Errorf("key %q: required in %s", "mode", ConfigFile))
 	}
 	anySet := func(prefix string) bool {
 		for k, ok := range set {
@@ -133,7 +131,7 @@ func (c FileConfig) check(inFile, set map[string]bool) error {
 	if server && set["dns.upstream"] {
 		errs = append(errs, fmt.Errorf("key %q: a device's; a server's resolvers are server.egress.dns_upstream", "dns.upstream"))
 	}
-	if c.Transports.Reality == nil && c.Transports.UDP == nil {
+	if len(c.Transports.listed()) == 0 {
 		errs = append(errs, fmt.Errorf("key %q: no transport listed: list reality, udp or both (in the file or with -transports)", "transports"))
 	}
 	if server && c.Server.Ingress == nil && c.Server.Relay == nil && c.Server.Egress == nil {
@@ -153,13 +151,7 @@ func (c FileConfig) check(inFile, set map[string]bool) error {
 // back for the path layer's judge: an in-tree stopgap until link health's
 // H3b removes the judge.
 func configureTransports(c FileConfig) (map[string]json.RawMessage, float64, error) {
-	listed := map[string]json.RawMessage{}
-	if c.Transports.Reality != nil {
-		listed[reality.Name] = c.Transports.Reality.Options
-	}
-	if c.Transports.UDP != nil {
-		listed["udp"] = c.Transports.UDP.Options
-	}
+	listed := c.Transports.listed()
 	reg, err := Transports(TransportOptions{Options: listed})
 	if te := (*TransportConfigError)(nil); errors.As(err, &te) {
 		key := "transports." + te.Name + ".options"

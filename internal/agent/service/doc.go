@@ -135,7 +135,7 @@
 //
 // `-rollback` is the same with PreviousPath as the new binary (installed
 // from asidePath once the installed one is linked in its place), the
-// installed one becoming the previous, so it toggles. Neither touches the
+// installed one becoming the previous, so it toggles. Neither touches
 // config.json, the device file, the state directory, the map or the keys.
 //
 // # The definitions
@@ -185,9 +185,11 @@
 // journal (RESIDUAL-RISKS.md RR40). Neither sets stdout (StandardOutPath,
 // StandardOutput): the agent writes nothing there. Install picks the
 // definition by the mode the node will run in ([Installer].Ready,
-// agent.ServiceMode: config.json's mode, tunnel and network a device's;
+// agent.ServiceMode: config.json's mode, tunnel and network a device's, a
+// server's only with isolation supervisor: one isolated by its container is
+// refused, since the host's service manager never runs it in one;
 // with no config.json, device, the default), and a definition of the other
-// mode isn't taken for one changed by hand, so a node whose mode changed
+// mode isn't taken for a changed one, so a node whose mode changed
 // is installed anew without a warning. A node without a config.json is
 // installed as a device only while its map shows it as one: one the map
 // makes a server or doesn't hold yet gets a server's definition, with a

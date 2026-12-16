@@ -61,7 +61,7 @@
 // -server.roles, which replace the file's list; only those grant, so a
 // sub-key flag of an entry neither lists is refused.
 //
-// The file is strict ([decodeSettings], shared with [DeviceFile]): keys
+// The file is strict (decodeConfigFile; [DeviceFile] is too): keys
 // match exactly (encoding/json alone ignores case), and an unknown key, a
 // key twice, a null (leave the key out for the default), a wrong type or a
 // bad value, invalid JSON, an empty file and a section of the other mode
@@ -258,7 +258,7 @@
 //
 // # Taking a new map
 //
-// The map watcher checks the map file every -map-poll (5 s by default)
+// The map watcher checks the map file every 5 s ([Platform.MapPoll] in a lab)
 // for a change (replaced, resized or touched), and reads it at once on
 // SIGHUP; what it reads goes to the node latest-wins. The node takes it
 // only through [netmap.Map.Next]: valid, signed by the space and newer
@@ -552,7 +552,7 @@
 //     with the overlay resolver's addresses and the space's zone, the
 //     original kept inside the file and put back when the device
 //     disconnects or stops; on macOS overrides in configd's in-memory
-//     store, the originals kept there. With routes "overlay" only a
+//     store, the originals kept there. In network mode only a
 //     resolver for the space's names: resolved's routing-only domain on
 //     the TUN, or the node's own service in configd's store; nothing else
 //     is overridden, and no dns_not_protected is raised.
