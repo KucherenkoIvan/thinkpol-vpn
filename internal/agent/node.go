@@ -866,7 +866,12 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	// Cleared before the supervisor closes (deferred calls run last first).
 	n.report.set(func(p *report) { p.workers = sup })
 	defer n.report.set(func(p *report) { p.workers, p.dnsUpstreamsRefused = nil, 0 })
-	s := &serverSpaces{
+	return n.serverSpaces(sup, reg).run(ctx, maps)
+}
+
+// serverSpaces is the node's serverSpaces over sup.
+func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpaces {
+	return &serverSpaces{
 		sup: sup, reg: reg, trust: n.state.Trust,
 		iface: n.cfg.Interface, lossRedial: n.cfg.LossRedial,
 		transportOptions: n.cfg.TransportOptions,
@@ -879,7 +884,6 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 		},
 		events: n.emit,
 	}
-	return s.run(ctx, maps)
 }
 
 // ownerOutput copies the node owner's space's worker output to out; a

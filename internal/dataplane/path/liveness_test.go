@@ -338,6 +338,8 @@ var busyBounds = []struct {
 // fell quiet) counts from its own write, S + R + T after it, whatever the
 // frame: a keepalive, which expects no answer, and a V1 packet with no room
 // for seq and ack, too. The close line says how long the write was held.
+// So it is on a link that batches, whose held call may bring no frame: the
+// end mark before a lone handshake.
 func TestALinkWhoseWriterIsHeldClosesWithinTheBusyBound(t *testing.T) {
 	const quiet = 4 * time.Second
 	packet := func(f []byte) func(*link) {
@@ -355,41 +357,97 @@ func TestALinkWhoseWriterIsHeldClosesWithinTheBusyBound(t *testing.T) {
 			quiet time.Duration
 			limit int // the wire's, if any
 			send  func(*link)
+			only  string // the writer it is of, if not both
 		}{
-			{"held before S", 5, 0, 0, data},
-			{"a burst's first frame held", 0, quiet, 0, data},
-			{"a keepalive held", 0, quiet, 0, packet(v1(keepaliveSize))},
-			{"a V1 packet that fills its buffer held", 0, quiet, 0, packet(v1(transport.MaxPacketSize - headerSizeV1))},
-			{"a V1 packet refused longer held", 1, quiet, headerSizeV1 + 1000 + seqAckSize - 1, packet(v1(1000))},
+			{"held before S", 5, 0, 0, data, ""},
+			{"a burst's first frame held", 0, quiet, 0, data, ""},
+			{"a keepalive held", 0, quiet, 0, packet(v1(keepaliveSize)), ""},
+			{"a V1 packet that fills its buffer held", 0, quiet, 0, packet(v1(transport.MaxPacketSize - headerSizeV1)), ""},
+			{"a V1 packet refused longer held", 1, quiet, headerSizeV1 + 1000 + seqAckSize - 1, packet(v1(1000)), "one by one"},
+			{"an end mark held", 1, quiet, 0, endMark(packet(v1(keepaliveSize))), "batching"},
 		} {
-			t.Run(tc.name+", "+held.name, func(t *testing.T) {
-				t.Parallel()
-				bubble(t, func(t *testing.T) {
-					log := &closeLog{}
-					h := newHarness(t, func(o *Options) {
-						if tc.tune != nil {
-							tc.tune(o)
+			for _, writer := range []string{"one by one", "batching"} {
+				if held.only != "" && held.only != writer {
+					continue
+				}
+				t.Run(tc.name+", "+held.name+", "+writer, func(t *testing.T) {
+					t.Parallel()
+					bubble(t, func(t *testing.T) {
+						log := &closeLog{}
+						h := newHarness(t, func(o *Options) {
+							if tc.tune != nil {
+								tc.tune(o)
+							}
+							o.Log = slog.New(slog.NewTextHandler(log, nil))
+						})
+						h.batches = writer == "batching"
+						la, lb, ab, ba := h.link("reality", transport.Shaping{})
+						h.run(3*time.Second, func() { data(la); data(lb) })
+						h.run(h.step, nil) // the last frames are written and answered
+						lose(ab, ba)
+						ab.mu.Lock()
+						ab.limit = held.limit
+						ab.mu.Unlock()
+						holdAfter(ab, held.after)
+						h.run(held.quiet, nil)
+						held.send(la)
+						var each func()
+						if held.quiet == 0 {
+							each = func() { data(la) }
 						}
-						o.Log = slog.New(slog.NewTextHandler(log, nil))
+						got := h.closedAfterAnswer(la, 40*time.Second, each)
+						near(t, "A closed", got, held.quiet+tc.want+closeGrace, 4*h.step)
+						blocked := log.writeBlocked(t, h.b.id)
+						near(t, "A's write had been held", blocked, tc.want, time.Duration(held.after+5)*h.step)
 					})
-					la, lb, ab, ba := h.link("reality", transport.Shaping{})
-					h.run(3*time.Second, func() { data(la); data(lb) })
-					h.run(h.step, nil) // the last frames are written and answered
-					lose(ab, ba)
+				})
+			}
+		}
+	}
+}
+
+// endMark sends by first, a frame that expects no answer, and has the
+// writer take a handshake while it holds a packet: it ends that unit first,
+// in a call that brings no frame.
+func endMark(first func(*link)) func(*link) {
+	return func(l *link) {
+		n := 0
+		l.tl.(*batchEnd).taking = func([]byte) {
+			switch n++; n {
+			case 1:
+				data(l)
+				data(l)
+			case 2:
+				queueHandshake(l, 1)
+			}
+		}
+		first(l)
+	}
+}
+
+// Once its last write returned, a link whose frames expect no answer is
+// idle, not held: not suspect until the idle rule, whether the write was of
+// a frame without seq and ack or one the transport refused.
+func TestALinkIsNotHeldOnceItsWriteReturned(t *testing.T) {
+	for _, batches := range []bool{false, true} {
+		for name, limit := range map[string]int{"a V1 packet that fills its buffer": 0, "refused": 1000} {
+			t.Run(fmt.Sprintf("%s, batching %v", name, batches), func(t *testing.T) {
+				bubble(t, func(t *testing.T) {
+					h := newHarness(t, nil)
+					h.batches = batches
+					la, _, ab, _ := h.link("reality", transport.Shaping{})
+					h.run(2*time.Second, nil)
 					ab.mu.Lock()
-					ab.limit = held.limit
+					ab.limit = limit
 					ab.mu.Unlock()
-					holdAfter(ab, held.after)
-					h.run(held.quiet, nil)
-					held.send(la)
-					var each func()
-					if held.quiet == 0 {
-						each = func() { data(la) }
+					from := h.elapsed()
+					b := getBuf()
+					*b = (*b)[:copy(*b, v1Packet(NodeID{9}, NodeID{2}, transport.MaxPacketSize-headerSizeV1))]
+					la.send(b)
+					h.run(4*time.Second, nil)
+					if n := probes(ab, from); n != 0 || la.doubted() {
+						t.Errorf("%d probes, suspect %v, 4s after the link's only write", n, la.doubted())
 					}
-					got := h.closedAfterAnswer(la, 40*time.Second, each)
-					near(t, "A closed", got, held.quiet+tc.want+closeGrace, 4*h.step)
-					blocked := log.writeBlocked(t, h.b.id)
-					near(t, "A's write had been held", blocked, tc.want, time.Duration(held.after+5)*h.step)
 				})
 			})
 		}

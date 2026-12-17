@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,15 +50,20 @@ func startUpEnv(t *testing.T, n *lab.Node, env string, args ...string) *lab.Proc
 // replaced). A server-* is a server with every role and a namespace per
 // worker, any other node a tunnel device; both have every transport. A
 // node runs as a server only when its config.json says so, whatever its
-// kind in the map (TP-111).
+// kind in the map (TP-111). THINKPOL_LAB_COALESCE_ALL=1 turns reality's
+// option coalesce on wherever over doesn't say.
 func configure(t *testing.T, n *lab.Node, over ...string) {
 	t.Helper()
 	base := `{"mode": "tunnel", "transports": {"reality": {}, "udp": {}}}`
 	if strings.HasPrefix(n.Name, "server-") {
 		base = `{"mode": "server", "server": {"isolation": "supervisor", "ingress": {}, "relay": {}, "egress": {}}, "transports": {"reality": {}, "udp": {}}}`
 	}
+	coalesce := ""
+	if os.Getenv("THINKPOL_LAB_COALESCE_ALL") != "" {
+		coalesce = "on"
+	}
 	var config map[string]any
-	for _, s := range append([]string{base}, over...) {
+	for _, s := range append([]string{base, coalesceConfig(coalesce)}, over...) {
 		var o map[string]any
 		if err := json.Unmarshal([]byte(s), &o); err != nil {
 			t.Fatalf("%s: %v", s, err)
@@ -164,8 +170,14 @@ type linkStatus struct {
 	// a link never asked), HealthReason why it isn't healthy.
 	Health       string `json:"health"`
 	HealthReason string `json:"health_reason"`
+	// RTT and MinRTT are durations as protojson writes them, "0.0276s".
+	RTT        string `json:"rtt"`
+	MinRTT     string `json:"min_rtt"`
+	PacketsOut string `json:"packets_out"`
+	BytesOut   string `json:"bytes_out"`
 	// Diag is its transport's diagnostics: reality's resent_share (once a
-	// window was judged) and unsent_bound.
+	// window was judged), unsent_bound and records_out, and with
+	// coalescing on records_at_cap.
 	Diag map[string]string `json:"diag"`
 }
 

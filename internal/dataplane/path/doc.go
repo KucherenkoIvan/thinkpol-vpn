@@ -64,7 +64,7 @@
 // losses.
 //
 // To a link whose transport implements transport.BatchWriter and has
-// coalescing on in its own options (reality's coalesce, off until TP-304's
+// coalescing on in its own options (reality's coalesce, off until TP-338's
 // record-size gate passes; docs/design/transports.md "Writing what is
 // already queued"), the writer hands the transport each
 // frame it takes, in the lanes' order, and says whether frames still wait
@@ -121,7 +121,10 @@
 //     half windows of 5 s), from the link's bytes out, sampled with the
 //     clock on each tick at least 250 ms after the last, except over an
 //     interval in which the transport changed its bound (the socket took
-//     a raise up at once, which isn't the rate the link carries);
+//     a raise up at once, which isn't the rate the link carries). Beside
+//     it goes the current half window's own (CurrentRate), which follows
+//     a drop within a half window and a tick and reads 0 on a link idle
+//     that long: what a batching transport caps its units by;
 //   - the round trip: the shortest in the window, from probes (the far end
 //     replies at once) and from one frame at a time that expects an answer
 //     (liveness's rule: no replies, no keepalives), timed from its write

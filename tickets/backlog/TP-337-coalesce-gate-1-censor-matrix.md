@@ -24,7 +24,7 @@ Show that `reality` with coalescing on (`transports.reality.options.coalesce`, T
 - The record-size histogram against a browser and flipping the default: TP-338.
 
 ## Acceptance
-- [ ] `make lab-test` and `make lab-test-rhythm-real` with `THINKPOL_LAB_REALITY_COALESCE=on` for every node give every cell master's result; `reality`'s rhythm cell is still the known tell (by count or burst only), the idle cells pass; RESULTS.md regenerated from a cited run and committed
+- [ ] `make lab-test` and `make lab-test-rhythm-real` with `reality`'s option `coalesce` on in every node's config.json give every cell master's result; `reality`'s rhythm cell is still the known tell (by count or burst only), the idle cells pass; RESULTS.md regenerated from a cited run and committed
 - [ ] the light check: in the held cells, each link's record count equals its frame count (one record per frame)
 - [ ] the small-in-bulk signal: an event is a record of at most 600 bytes on the wire with 32 KiB of records the same way within 20 ms before and after; it flags when events recur at the rekey period (wgRekeys times within wgPairWindow); every event is traced
 - [ ] its unit tests: a lone 512-byte record every 120 s inside 16,406-byte records flags; the same without the 512s doesn't; 1,452-byte records with a 512 at each rekey flags

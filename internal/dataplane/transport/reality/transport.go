@@ -74,6 +74,7 @@ type Transport struct {
 	lossThreshold float64
 	lossWindow    uint64
 	readResends   func(net.Conn) (transport.Resends, bool)
+	coalesce      bool // the option coalesce (Configure)
 	log           *slog.Logger
 }
 

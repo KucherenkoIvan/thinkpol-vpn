@@ -34,8 +34,7 @@ type options struct {
 	// LossThresholdPercent is the share of bytes resent, in percent,
 	// that makes a loss window lossy: 0.5 to 50.
 	LossThresholdPercent *float64 `json:"loss_threshold_percent"`
-	// Coalesce writes queued frames as full records: checked here, read
-	// by no one until TP-304's record-size gate.
+	// Coalesce writes queued frames as full records (link.WriteFrame).
 	Coalesce *bool `json:"coalesce"`
 }
 
@@ -73,6 +72,9 @@ func (t *Transport) Configure(raw json.RawMessage) error {
 		}
 	}
 	t.connect, t.notSent, t.notSentAuto, t.lossThreshold = connect, notSent, auto, loss/100
+	if o.Coalesce != nil {
+		t.coalesce = *o.Coalesce
+	}
 	return nil
 }
 

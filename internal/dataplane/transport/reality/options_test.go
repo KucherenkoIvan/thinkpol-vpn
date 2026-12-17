@@ -17,23 +17,26 @@ func TestConfigureTakesRealitysOptions(t *testing.T) {
 	if err := tr.Configure(json.RawMessage(`{"connect_timeout": "3s", "unsent_limit_bytes": 65536, "loss_threshold_percent": 7.5, "coalesce": true}`)); err != nil {
 		t.Fatal(err)
 	}
-	if n, auto := tr.NotSent(); tr.connect != 3*time.Second || n != 65536 || auto || tr.LossThreshold() != 0.075 {
-		t.Errorf("connect %v, unsent %d %v, loss %v", tr.connect, n, auto, tr.LossThreshold())
+	if n, auto := tr.NotSent(); tr.connect != 3*time.Second || n != 65536 || auto || tr.LossThreshold() != 0.075 || !tr.coalesce {
+		t.Errorf("connect %v, unsent %d %v, loss %v, coalesce %v", tr.connect, n, auto, tr.LossThreshold(), tr.coalesce)
 	}
 	// A later Configure leaves what it doesn't name.
-	if err := tr.Configure(json.RawMessage(`{"coalesce": false}`)); err != nil {
-		t.Fatal(err)
-	}
-	if n, auto := tr.NotSent(); tr.connect != 3*time.Second || n != 65536 || auto || tr.LossThreshold() != 0.075 {
-		t.Errorf("a second Configure: connect %v, unsent %d %v, loss %v", tr.connect, n, auto, tr.LossThreshold())
+	for _, coalesce := range []bool{true, false} {
+		options := map[bool]string{true: `{}`, false: `{"coalesce": false}`}[coalesce]
+		if err := tr.Configure(json.RawMessage(options)); err != nil {
+			t.Fatal(err)
+		}
+		if n, auto := tr.NotSent(); tr.connect != 3*time.Second || n != 65536 || auto || tr.LossThreshold() != 0.075 || tr.coalesce != coalesce {
+			t.Errorf("then %s: connect %v, unsent %d %v, loss %v, coalesce %v", options, tr.connect, n, auto, tr.LossThreshold(), tr.coalesce)
+		}
 	}
 	for _, empty := range []string{"", "{}"} {
 		tr := New(Options{ConnectTimeout: 4 * time.Second, NotSentLowat: 8192})
 		if err := tr.Configure(json.RawMessage(empty)); err != nil {
 			t.Fatal(err)
 		}
-		if n, auto := tr.NotSent(); tr.connect != 4*time.Second || n != 8192 || auto || tr.LossThreshold() != 0.04 {
-			t.Errorf("%q: connect %v, unsent %d %v, loss %v", empty, tr.connect, n, auto, tr.LossThreshold())
+		if n, auto := tr.NotSent(); tr.connect != 4*time.Second || n != 8192 || auto || tr.LossThreshold() != 0.04 || tr.coalesce {
+			t.Errorf("%q: connect %v, unsent %d %v, loss %v, coalesce %v", empty, tr.connect, n, auto, tr.LossThreshold(), tr.coalesce)
 		}
 	}
 	if err := tr.Configure(json.RawMessage(`{"unsent_limit_bytes": 0}`)); err != nil {

@@ -313,7 +313,7 @@
 // # Writes
 //
 // With coalescing on (the option coalesce, false by default until
-// TP-304's record-size gate passes), a link writes the
+// TP-338's record-size gate passes), a link writes the
 // frames the path layer already has queued as one stream of records, and
 // nothing waits at the writer (docs/design/transports.md "Writing what is
 // already queued"). The path layer's writer hands it each frame it takes
@@ -335,7 +335,12 @@
 // alone: at most 5 ms below about 26 Mbit/s, where the cap binds, and
 // 1.3 ms at 100 Mbit/s for a frame at the head of a full record.
 //
-// The unsent bound below meets the records at its 16 KiB floor, where a
+// A link's Diag counts the records it wrote (`records_out`) and, only
+// with coalescing on, those that reached the cap (`records_at_cap`). The
+// rest are the ends of the writer's runs, and what a lone handshake
+// message or liveness frame ended early.
+//
+// The unsent bound above meets the records at its 16 KiB floor, where a
 // slow or LAN link's bound sits: a write is taken while the unsent bytes
 // are under the bound, and on Linux a writer blocked on it is woken once
 // they fall under half of it. So a coalescing link holds 8 to about 24
@@ -350,7 +355,9 @@
 // record) or at random (at most MaxRandomPadding bytes, and never past a
 // full record). Padding is per record, whatever the record carries: a
 // record of several frames is padded once, as a record of its size, and a
-// full record needs none. The map's batching window, jitter and cover
+// full record needs none. Under a map's buckets a record takes only the
+// whole frames that the largest bucket holds, so that its size is always a
+// bucket's; a frame longer than that is alone in its record. The map's batching window, jitter and cover
 // traffic are refused (transport.ErrUnsupportedShaping); the writes above
 // hold nothing back and are not a batching window. Overhead is 24 bytes
 // per packet (record header, inner content type, AEAD tag and frame
@@ -392,8 +399,8 @@
 //   - loss_threshold_percent: the share of bytes resent, 0.5 to 50, that
 //     makes a loss window lossy; 4 by default
 //     (DefaultLossThreshold).
-//   - coalesce: the writes above, false by default; checked, read by no
-//     one until TP-304's record-size gate.
+//   - coalesce: the writes above; false by default until TP-338's
+//     record-size gate passes.
 //
 // Configure starts from the transport as New built it (Options), so a
 // key it leaves out changes nothing, and a key it holds overrides what

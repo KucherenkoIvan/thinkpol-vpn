@@ -199,6 +199,9 @@ func (nb *neighbor) status(now int64) []LinkStatus {
 		if h := l.health.Load(); h != nil {
 			s.Health, s.HealthPulled = *h, true
 		}
+		l.lmu.Lock()
+		s.MinRTT = time.Duration(l.pace.rtt.value())
+		l.lmu.Unlock()
 		out = append(out, s)
 	}
 	nb.mu.Unlock()
@@ -636,6 +639,10 @@ func (l *link) pop() queuedFrame { return <-l.queue }
 // control lanes, which a close notice, on the control lane, would pass.
 func (l *link) drained() bool { return len(l.queue) == 0 && len(l.wgControl) == 0 }
 
+// waiting reports whether a frame waits in any lane: next then returns
+// one at once.
+func (l *link) waiting() bool { return len(l.control) > 0 || !l.drained() }
+
 // more reports whether packets wait in the queue.
 func (l *link) more() bool { return len(l.queue) > 0 }
 
@@ -647,6 +654,10 @@ func (l *link) expire(q queuedFrame) {
 }
 
 func (l *link) writeLoop() {
+	if w, ok := l.tl.(transport.BatchWriter); ok && w.Batching() {
+		l.writeBatches(w)
+		return
+	}
 	for {
 		b, ok := l.next()
 		if !ok {
@@ -654,39 +665,52 @@ func (l *link) writeLoop() {
 		}
 		f := *b
 		var err error
-		closing := f[0] == kindProbe && f[1]&flagClosing != 0
-		control := f[0] == kindProbe || f[0] == kindProbeReply
+		closing, control := closeNotice(f), livenessFrame(f)
 		if control {
-			f, err = l.writeControl(f, closing)
+			f, err = l.writeControl(f)
 		} else {
 			f, err = l.writePacket(f)
 		}
 		size := len(f)
 		putBuf(b)
-		switch {
-		case err == nil:
-			l.packetsOut.Add(1)
-			l.bytesOut.Add(uint64(size))
-			if control {
-				l.node.counters.controlSent.Add(1)
-			} else {
-				l.dataOut.Add(1)
-			}
-		case errors.Is(err, net.ErrClosed):
-			l.close("the transport closed it", err)
+		if err == nil {
+			l.countOut(size, control)
+		} else if !l.writeFailed(size, err) {
 			return
-		case errors.Is(err, transport.ErrPacketTooLong) || errors.Is(err, transport.ErrPacketSize):
-			l.node.counters.tooLarge.Add(1)
-			l.refusedTooLong(size, err)
-		default:
-			l.node.counters.writeFailed.Add(1)
-			l.failed("write", &l.writeFailures, err)
 		}
 		if closing {
 			l.close(l.closeReason(), nil)
 			return
 		}
 	}
+}
+
+// countOut counts a frame of size bytes written.
+func (l *link) countOut(size int, control bool) {
+	l.packetsOut.Add(1)
+	l.bytesOut.Add(uint64(size))
+	if control {
+		l.node.counters.controlSent.Add(1)
+	} else {
+		l.dataOut.Add(1)
+	}
+}
+
+// writeFailed takes the error of a frame of size bytes that wasn't
+// written, and reports whether the link is still open.
+func (l *link) writeFailed(size int, err error) bool {
+	switch {
+	case errors.Is(err, net.ErrClosed):
+		l.close("the transport closed it", err)
+		return false
+	case errors.Is(err, transport.ErrPacketTooLong) || errors.Is(err, transport.ErrPacketSize):
+		l.node.counters.tooLarge.Add(1)
+		l.refusedTooLong(size, err)
+	default:
+		l.node.counters.writeFailed.Add(1)
+		l.failed("write", &l.writeFailures, err)
+	}
+	return true
 }
 
 // stampLocked gives f, a frame with seq and ack, the next seq and the
@@ -699,34 +723,76 @@ func (l *link) stampLocked(f []byte, off int) uint32 {
 	return lv.latest
 }
 
-// unstamped makes write's transport call, of a frame without seq and ack:
-// the rules learn only that the writer is in it.
-func (l *link) unstamped(write func([]byte) error, f []byte) error {
-	l.lmu.Lock()
-	l.beginWriteLocked()
-	l.lmu.Unlock()
-	err := write(f)
-	l.lmu.Lock()
-	l.endWriteLocked()
-	l.lmu.Unlock()
-	return err
+// stamp is what a frame's write is settled by: its seq, if the link's
+// format has one (ok), and whether it expects an answer.
+type stamp struct {
+	seq         uint32
+	ok, expects bool
 }
 
-// written settles a stamped frame, its write begun at w, that the transport
-// took (err nil) or refused: a refused one never happened; one that expects
-// an answer meets the busy rules.
-func (l *link) written(seq uint32, w int64, expects bool, err error) {
+// begin puts f, a queued frame, into the format the link writes
+// (formatLocked) for a transport call that begins now, at w
+// (beginWriteLocked); end follows once the call returned.
+func (l *link) begin(f []byte) (out []byte, s stamp, w int64) {
+	l.lmu.Lock()
+	defer l.lmu.Unlock()
+	w = l.beginWriteLocked()
+	out, s = l.formatLocked(f)
+	return out, s, w
+}
+
+// end settles the frame stamped s once its transport call, begun at w,
+// returned err.
+func (l *link) end(s stamp, w int64, err error) {
 	l.lmu.Lock()
 	defer l.lmu.Unlock()
 	l.endWriteLocked()
+	l.settleLocked(s, w, err)
+}
+
+// formatLocked puts a queued frame into the format the link writes, and
+// stamps it with the next seq and the latest ack where that format has
+// them. A V1 packet with no room for seq and ack (it already fills a
+// buffer) goes as it came, neither counting nor answering.
+func (l *link) formatLocked(f []byte) ([]byte, stamp) {
+	control := livenessFrame(f)
+	if !l.lv.acks {
+		switch {
+		case control:
+			f = f[:probeSizeV1]
+		case f[0] == kindPacket:
+			f = toV1(f)
+		}
+		return f, stamp{}
+	}
+	if control {
+		seq := l.stampLocked(f, probeSizeV1)
+		return f, stamp{seq: seq, ok: true, expects: f[0] == kindProbe && !closeNotice(f)}
+	}
+	if f[0] == kindPacketV1 {
+		if len(f)+seqAckSize > cap(f) {
+			return f, stamp{}
+		}
+		f = fromV1(f)
+	}
+	return f, stamp{seq: l.stampLocked(f, headerSizeV1), ok: true, expects: !keepalive(f[HeaderSize:])}
+}
+
+// settleLocked settles the frame stamped s that the transport wrote in a
+// call begun at w (err nil) or refused: a refused one, the newest stamped,
+// never happened; one that expects an answer meets the busy rules.
+func (l *link) settleLocked(s stamp, w int64, err error) {
+	if !s.ok {
+		return
+	}
 	if err != nil {
-		if l.lv.latest == seq {
+		if l.lv.latest == s.seq {
 			l.lv.latest--
 		}
 		return
 	}
-	l.pace.timeLocked(seq, w, expects, int64(l.node.opts.Response.Max))
-	if expects {
+	l.pace.timeLocked(s.seq, w, s.expects, int64(l.node.opts.Response.Max))
+	if s.expects {
 		l.wroteLocked(w)
 		l.armLocked(w)
 	}
@@ -734,54 +800,32 @@ func (l *link) written(seq uint32, w int64, expects bool, err error) {
 
 // writeControl writes a probe, reply or close notice (probeSize bytes as
 // queued) in the format the link writes, and returns what it wrote.
-func (l *link) writeControl(f []byte, closing bool) ([]byte, error) {
-	l.lmu.Lock()
-	if !l.lv.acks {
-		l.lmu.Unlock()
-		f = f[:probeSizeV1]
-		// A transport that shapes may hold these a while; round trips
-		// measured with them are upper bounds.
-		return f, l.unstamped(func(f []byte) error { return transport.WriteControl(l.tl, f) }, f)
-	}
-	w := l.beginWriteLocked()
-	seq := l.stampLocked(f, probeSizeV1)
-	l.lmu.Unlock()
+func (l *link) writeControl(f []byte) ([]byte, error) {
+	f, s, w := l.begin(f)
+	// A transport that shapes may hold these a while; round trips
+	// measured with them are upper bounds.
 	err := transport.WriteControl(l.tl, f)
-	l.written(seq, w, f[0] == kindProbe && !closing, err)
+	l.end(s, w, err)
 	return f, err
 }
 
 // writePacket writes a packet frame of either format in the format the
-// link writes, and returns what it wrote. A V1 packet with no room
-// for seq and ack (it already fills a buffer, or the transport refuses it
-// longer) goes as it came, neither counting nor answering.
+// link writes, and returns what it wrote. A V1 packet the transport
+// refuses with seq and ack goes as it came, neither counting nor
+// answering.
 func (l *link) writePacket(f []byte) ([]byte, error) {
-	l.lmu.Lock()
-	if !l.lv.acks {
-		l.lmu.Unlock()
-		if f[0] == kindPacket {
-			f = toV1(f)
-		}
-		return f, l.unstamped(l.tl.WritePacket, f)
-	}
-	upgraded := f[0] == kindPacketV1
-	if upgraded {
-		if len(f)+seqAckSize > cap(f) {
-			l.lmu.Unlock()
-			return f, l.unstamped(l.tl.WritePacket, f)
-		}
-		f = fromV1(f)
-	}
-	w := l.beginWriteLocked()
-	seq := l.stampLocked(f, headerSizeV1)
-	l.lmu.Unlock()
+	v1 := f[0] == kindPacketV1
+	f, s, w := l.begin(f)
 	err := l.tl.WritePacket(f)
-	if upgraded && errors.Is(err, transport.ErrPacketTooLong) {
-		l.written(seq, w, false, err)
+	l.end(s, w, err)
+	if v1 && s.ok && errors.Is(err, transport.ErrPacketTooLong) {
 		f = toV1(f)
-		return f, l.unstamped(l.tl.WritePacket, f)
+		l.lmu.Lock()
+		l.beginWriteLocked()
+		l.lmu.Unlock()
+		err = l.tl.WritePacket(f)
+		l.end(stamp{}, 0, err)
 	}
-	l.written(seq, w, !keepalive(f[HeaderSize:]), err)
 	return f, err
 }
 

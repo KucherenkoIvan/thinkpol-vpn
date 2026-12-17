@@ -372,7 +372,7 @@ func TestRedialsHealthAndDiagReachStatusAndCLI(t *testing.T) {
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Up: true, Dialed: true,
 			Redials: path.RedialCounts{Tried: 3, Moved: 1, Kept: 2},
 			Links: []path.LinkStatus{
-				{Transport: "reality", Dialed: true, Active: true, Up: true, HealthPulled: true,
+				{Transport: "reality", Dialed: true, Active: true, Up: true, HealthPulled: true, RTT: 90 * time.Millisecond, MinRTT: 80 * time.Millisecond,
 					Health: transport.Report{Health: transport.Degraded, Reason: "loss"},
 					Diag:   map[string]string{"resent_share": "0.053100", "unsent_bound": "312500"}},
 				{Transport: "udp", Dialed: true, HealthPulled: true},
@@ -388,6 +388,9 @@ func TestRedialsHealthAndDiagReachStatusAndCLI(t *testing.T) {
 	if ls[0].GetHealth() != localapiv1.LinkHealth_LINK_HEALTH_DEGRADED || ls[0].GetHealthReason() != "loss" ||
 		ls[1].GetHealth() != localapiv1.LinkHealth_LINK_HEALTH_HEALTHY || ls[2].GetHealth() != localapiv1.LinkHealth_LINK_HEALTH_UNSPECIFIED {
 		t.Errorf("health %v %q, %v, %v; want degraded loss, healthy, unspecified", ls[0].GetHealth(), ls[0].GetHealthReason(), ls[1].GetHealth(), ls[2].GetHealth())
+	}
+	if got := ls[0].GetMinRtt().AsDuration(); got != 80*time.Millisecond {
+		t.Errorf("min rtt %v, want the link's 80ms", got)
 	}
 	if d := ls[0].GetDiag(); d["resent_share"] != "0.053100" || d["unsent_bound"] != "312500" || len(ls[1].GetDiag()) != 0 {
 		t.Errorf("diag %v and %v, want reality's two keys and none", d, ls[1].GetDiag())

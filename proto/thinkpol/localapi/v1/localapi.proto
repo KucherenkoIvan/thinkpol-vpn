@@ -746,6 +746,10 @@ message Link {
   // Moved into diag under the same names (reality's).
   reserved 15, 16;
   reserved "resent_share", "unsent_bound";
+  // The shortest round trip of its latest few seconds of samples, zero
+  // before one: tens of seconds old on an idle link. rtt is the probes'
+  // smoothed one, which a link busy both ways doesn't send.
+  google.protobuf.Duration min_rtt = 17;
   // Its transport's verdict on it as the node last asked
   // (docs/design/link-health.md): only a dialed link the node holds is
   // asked, and its verdict is cleared once the traffic moves off it;
@@ -760,7 +764,9 @@ message Link {
   // before one and where the OS gives no counters); unsent_bound, the
   // most bytes its outer connection may hold not yet sent
   // (TCP_NOTSENT_LOWAT) as set now, 0 for the kernel's own (a socket that
-  // refused the bound counts in path.unsent_bound_refused).
+  // refused the bound counts in path.unsent_bound_refused); records_out,
+  // the TLS records it wrote, and, with the option coalesce on,
+  // records_at_cap, those of them that reached the record cap.
   map<string, string> diag = 20;
 }
 

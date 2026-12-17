@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -214,24 +215,33 @@ func TestTheWorkerConfigCarriesTheUpstreamsTheEgressDidNotRefuse(t *testing.T) {
 	}
 }
 
-// The worker's config carries the node's loss rule and transport
-// options, and the worker's data plane and engine take the loss rule
-// from it.
+// The worker's config carries the loss rule and the transport options of
+// the node's configuration, reality's coalesce among them, and the
+// worker's data plane and engine take the loss rule from it.
 func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	s := newTestSpace(t)
-	sup := &fakeSupervisor{}
+	_, reg := memoryRegistry(t)
 	redial := path.LossRedial{Off: true, Threshold: 0.025, MinWait: 5 * time.Minute, MaxPerHour: 2}
-	runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
-		ss.lossRedial = redial
-		ss.transportOptions = map[string]json.RawMessage{"udp": json.RawMessage(`{"max_send_mtu":1400}`)}
-	})
-	eventually(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
+	cfg := serverConfig(s.stateDir(t, s.a, 1))
+	cfg.LossRedial = redial
+	cfg.TransportOptions = map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":true}`), "udp": json.RawMessage(`{"max_send_mtu":1400}`)}
+	n, err := Prepare(cfg, Logs{}, testPlatform())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sup := &fakeSupervisor{}
+	if err := n.serverSpaces(sup, reg).apply(); err != nil {
+		t.Fatal(err)
+	}
 	sp, _, _ := sup.last()
+	if len(sp) != 1 {
+		t.Fatalf("%d spaces", len(sp))
+	}
 	c, err := DecodeWorkerConfig(sp[0].Config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(c.TransportOptions["udp"]) != `{"max_send_mtu":1400}` || len(c.TransportOptions) != 1 {
+	if !reflect.DeepEqual(c.TransportOptions, cfg.TransportOptions) {
 		t.Fatalf("the worker config's transport options %q", c.TransportOptions)
 	}
 	if c.LossRedial != redial {
