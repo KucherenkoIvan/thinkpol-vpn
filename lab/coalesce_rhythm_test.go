@@ -342,9 +342,6 @@ func holdUnderLoad(t *testing.T, load rhythmLoad, arm string, batch int) rhythmH
 	t.Logf("TP337 %s %s: %d transfers, median %.0f Mbit/s; rekeys %s; flags %q; small records in bulk %d to the server and %d from it (10 ms each); the log leads the trace by %v; device-a wrote %s, on its latest link %s; the queue dropped %d and the censor's socket %d",
 		load.name, arm, len(transfers), medianOf(mbit), strings.Join(says, ", "), r.flags, r.events, r.back, off,
 		wrote.since(before), wrote, stats.QueueDropped-c.start.QueueDropped, stats.UserDropped-c.start.UserDropped)
-	for _, v := range tr.verdicts {
-		t.Logf("the censor: %s", v)
-	}
 	if len(tr.unframed) > 0 {
 		t.Errorf("the censor couldn't frame %v: what it missed there is unknown", tr.unframed)
 	}
@@ -412,7 +409,6 @@ type rhythmTraced struct {
 	flags    []tracedFlag
 	records  int      // all records to the server
 	unframed []string // flows the module or the censor gave up on
-	verdicts []string // what the censor did to the links' flows
 }
 
 type tracedEvent struct {
@@ -426,7 +422,7 @@ type tracedFlag struct {
 }
 
 // readRhythmTrace reads the trace in the router: the node picks its small
-// records and flags, merging repeats of one size, way and 10 ms, and counts
+// records, merging repeats of one size, way and 10 ms, and counts
 // every record to the server, those the trace left out included.
 func readRhythmTrace(router *lab.Node) (rhythmTraced, error) {
 	const pick = `[ -s "$1" ] || { echo "no trace in $1"; exit 1; }
@@ -436,7 +432,6 @@ grep -E ':443","end":"[^"]*","size":([0-9]|[0-9][0-9]|[1-5][0-9][0-9])[,}]' "$1"
 n=$(grep -cE ':443","end":"[^"]*","size":[1-9]' "$1")
 while IFS= read -r s; do n=$((n+s)); done < <(sed -nE 's/^\{"flow":"[^"]*:443","end".*"skipped":([0-9]+).*/\1/p' "$1")
 echo "records $n"
-grep -h '"flagged"' "$1"
 exit 0`
 	out, err := execRead(router, 5*time.Minute, "env", "LC_ALL=C", "bash", "-c", pick, "pick", rhythmTrace)
 	if err != nil {
@@ -450,26 +445,28 @@ exit 0`
 	if err != nil {
 		return tr, err
 	}
-	_, err = matchVerdicts(completeLines(log), func(e verdictLine) bool {
+	err = readLinkVerdicts(&tr, completeLines(log))
+	return tr, err
+}
+
+// readLinkVerdicts reads off the verdict log what the censor did to the
+// links' flows: each connection's cut (the trace lacks those of the signals
+// that judge a record once it has traced it), once, not again as its other
+// direction's next packet is dropped, and the streams it couldn't follow.
+func readLinkVerdicts(tr *rhythmTraced, log string) error {
+	cut := map[censor.FlowKey]bool{}
+	_, err := matchVerdicts(log, func(e verdictLine) bool {
 		link := e.Key.Proto == censor.ProtoTCP && (e.Key.DstPort == 443 || e.Key.SrcPort == 443)
-		if link && e.Event != censor.EventSummary && e.Event != censor.EventWatermark {
-			tr.verdicts = append(tr.verdicts, fmt.Sprintf("%s %s %s %s: %s", e.Time.Format("15:04:05.000"), e.Flow, e.Event, e.Verdict, e.Reason))
+		if link && e.Event == censor.EventDecision && e.Verdict != censor.Accept && !cut[e.Key] {
+			cut[e.Key], cut[e.Key.Reverse()] = true, true
+			tr.flags = append(tr.flags, tracedFlag{e.Time, e.Reason})
 		}
-		if lostStream(e) {
-			tr.unframed = append(tr.unframed, e.Flow)
-		}
-		if e.Event == censor.EventTag && e.Key.Proto == censor.ProtoTCP && strings.HasSuffix(e.Reason, "stream not framed") && (e.Key.DstPort == 443 || e.Key.SrcPort == 443) {
+		if link && (e.Event == censor.EventIgnore && e.Reason == censor.IgnoreEvicted || e.Event == censor.EventTag && strings.HasSuffix(e.Reason, "stream not framed")) {
 			tr.unframed = append(tr.unframed, e.Flow)
 		}
 		return false
 	})
-	return tr, err
-}
-
-// lostStream reports a verdict log entry of a link's stream the censor
-// can't follow to its end: it dropped bytes the receiver has.
-func lostStream(e verdictLine) bool {
-	return e.Event == censor.EventIgnore && e.Reason == censor.IgnoreEvicted && e.Key.Proto == censor.ProtoTCP && (e.Key.DstPort == 443 || e.Key.SrcPort == 443)
+	return err
 }
 
 // parsePicked reads readRhythmTrace's picked lines.
@@ -477,17 +474,6 @@ func parsePicked(out string) (rhythmTraced, error) {
 	var tr rhythmTraced
 	for line := range strings.Lines(out) {
 		line = strings.TrimSuffix(line, "\n")
-		if strings.HasPrefix(line, "{") {
-			var l censor.WGTraceLine
-			if err := json.Unmarshal([]byte(line), &l); err != nil {
-				return tr, fmt.Errorf("trace line %q: %w", line, err)
-			}
-			if l.Flagged == "" {
-				return tr, fmt.Errorf("trace line %q: picked for no flag", line)
-			}
-			tr.flags = append(tr.flags, tracedFlag{l.End, l.Flagged})
-			continue
-		}
 		kind, rest, _ := strings.Cut(line, " ")
 		if kind == "records" {
 			n, err := strconv.Atoi(rest)
@@ -607,24 +593,45 @@ func TestTransfersIn(t *testing.T) {
 }
 
 // TestParsePicked: the picked trace's events and small records by way and
-// time, and its flags; a line of another shape is an error.
+// time, and the count of all; a line of another shape is an error.
 func TestParsePicked(t *testing.T) {
 	tr, err := parsePicked(`event 2026-12-01T10:02:00.20Z tcp 192.0.2.1:40000->203.0.113.9:443
 event 2026-12-01T10:02:00Z tcp 203.0.113.9:443->192.0.2.1:40000
 small 2026-12-01T10:02:00.2Z tcp 192.0.2.1:40000->203.0.113.9:443
 records 42
-{"flow":"tcp 192.0.2.1:40000->203.0.113.9:443","end":"2026-12-01T10:06:00.5Z","size":507,"flagged":"why"}
 `)
 	base := time.Date(2026, 12, 1, 10, 2, 0, 0, time.UTC)
 	at := base.Add(200 * time.Millisecond)
-	if err != nil || tr.records != 42 || !slices.Equal(tr.events, []tracedEvent{{at, true}, {base, false}}) || !slices.Equal(tr.small, []time.Time{at}) ||
-		!slices.Equal(tr.flags, []tracedFlag{{base.Add(4*time.Minute + 500*time.Millisecond), "why"}}) {
+	if err != nil || tr.records != 42 || !slices.Equal(tr.events, []tracedEvent{{at, true}, {base, false}}) || !slices.Equal(tr.small, []time.Time{at}) {
 		t.Errorf("got %+v, %v", tr, err)
 	}
-	for _, bad := range []string{"records \n", "event now tcp a->b\n", "other 2026-12-01T10:02:00Z x\n", `{"flow":"x","end":"2026-12-01T10:06:00Z","size":0,"smallInBulk":512}` + "\n", "{\n"} {
+	for _, bad := range []string{"records \n", "event now tcp a->b\n", "other 2026-12-01T10:02:00Z x\n", "{\n"} {
 		if tr, err := parsePicked(bad); err == nil {
 			t.Errorf("%q: %+v, want an error", bad, tr)
 		}
+	}
+}
+
+// TestReadLinkVerdicts: a connection's cut is read once, at its first
+// direction's, and one after a redial again; a stream the censor lost or
+// couldn't frame is read, and what isn't a link's is left out.
+func TestReadLinkVerdicts(t *testing.T) {
+	const log = `{"time":"2026-12-01T10:00:00Z","event":"decision","flow":"tcp 192.0.2.1:40000->203.0.113.9:443","verdict":"accept"}
+{"time":"2026-12-01T10:06:00Z","event":"decision","flow":"tcp 192.0.2.1:40000->203.0.113.9:443","verdict":"drop","reason":"why"}
+{"time":"2026-12-01T10:06:03Z","event":"decision","flow":"tcp 203.0.113.9:443->192.0.2.1:40000","verdict":"drop","reason":"why"}
+{"time":"2026-12-01T10:07:00Z","event":"decision","flow":"tcp 203.0.113.9:443->192.0.2.1:40001","verdict":"reset","reason":"again"}
+{"time":"2026-12-01T10:07:00Z","event":"decision","flow":"tcp 192.0.2.1:40002->203.0.113.9:80","verdict":"drop","reason":"not a link"}
+{"time":"2026-12-01T10:08:00Z","event":"ignore","flow":"tcp 192.0.2.1:40003->203.0.113.9:443","verdict":"accept","reason":"out-of-order buffer full"}
+{"time":"2026-12-01T10:08:00Z","event":"ignore","flow":"tcp 192.0.2.1:40004->203.0.113.9:443","verdict":"accept","reason":"bad checksum"}
+{"time":"2026-12-01T10:08:00Z","event":"tag","flow":"tcp 203.0.113.9:443->192.0.2.1:40005","verdict":"accept","reason":"wireguard-rhythm: stream not framed"}
+{"time":"2026-12-01T10:09:00Z","event":"summary","flow":"tcp 192.0.2.1:40006->203.0.113.9:443","verdict":"drop","reason":"why"}
+`
+	var tr rhythmTraced
+	err := readLinkVerdicts(&tr, log)
+	at := func(m int) time.Time { return time.Date(2026, 12, 1, 10, m, 0, 0, time.UTC) }
+	if err != nil || !slices.Equal(tr.flags, []tracedFlag{{at(6), "why"}, {at(7), "again"}}) ||
+		!slices.Equal(tr.unframed, []string{"tcp 192.0.2.1:40003->203.0.113.9:443", "tcp 203.0.113.9:443->192.0.2.1:40005"}) {
+		t.Errorf("got %+v, %v", tr, err)
 	}
 }
 
