@@ -35,6 +35,14 @@
 // the host's rmem_max: the router's root may), a TCP window or more: an
 // unpaced sender's burst waits for the censor instead of being dropped,
 // which under load stalled links long enough to be redialed (TP-337).
+// censord reads the socket's buffer back and refuses to start with less:
+// without the right to force it, setting it falls back to rmem_max
+// without a word.
+//
+// The engine times each packet when censord reads it ([Flow.Last]), not
+// when it crossed: a backlog in the queue gives many packets, and the
+// records they end, about one time. wireguard-rhythm measures that lag
+// from the senders' TCP timestamps ([Packet.TSval]) and traces it.
 //
 // # Flows and streams
 //
@@ -344,7 +352,9 @@
 //     flagged. The 32 KiB count records of any size, so above about
 //     13 Mbit/s of small records alone (the acks of a fast transfer
 //     inside a tunnel, each in a padded record) every one of them is in
-//     bulk. Each is traced, flagged or not.
+//     bulk. Each is traced, flagged or not, with the size of the record
+//     before it the same way (a full record's there says a frame's tail
+//     written alone, TP-337's count by cause).
 //
 // A shorter rekey period (the module's rekey setting) is for a WireGuard
 // whose timers run sped up, as the lab's thinkpol runs wireguard-go's
@@ -533,9 +543,13 @@
 // every record it judges ([WGTraceLine]: size, end, whether it followed
 // quiet or was new, how often in a row the exchange it answered had stood
 // out), so a lab cell can say what a connection showed, flagged or not.
-// With traceUpTo it leaves the longer records out, counted in their
-// direction's next line: a saturated link judges ten thousand records a
-// second. A flag the steady or keepalive signals raise comes after its
+// With traceUpTo it leaves the records with a longer payload (a TLS
+// record's length, its header not counted) out, counted in their
+// direction's next line, or every 1,000 in a line of their own (size 0):
+// a saturated link judges ten thousand records a second. Each line has the
+// most a packet of its direction was read late since the line before
+// (lagMs), by the sender's TCP timestamps against the least delay the
+// direction showed; a censor that falls behind shows there. A flag the steady or keepalive signals raise comes after its
 // record's line, so the verdict log, not the trace, has every flag.
 //
 // # Fully encrypted traffic, the prober and the server hello

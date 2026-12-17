@@ -209,6 +209,7 @@ func TestCoalescingRekeysUnderLoad(t *testing.T) {
 			break
 		}
 		var mu sync.Mutex
+		failed := 0
 		t.Run(fmt.Sprintf("batch %d", batch+1), func(t *testing.T) {
 			for _, l := range loads {
 				for _, arm := range []string{"on", "off"} {
@@ -226,6 +227,7 @@ func TestCoalescingRekeysUnderLoad(t *testing.T) {
 							switch {
 							case t.Failed():
 								a.failed++
+								failed++
 							case n < rhythmCounted:
 								a.fewRekeys++
 							default:
@@ -241,6 +243,12 @@ func TestCoalescingRekeysUnderLoad(t *testing.T) {
 				}
 			}
 		})
+		// Every hold failing is the lab or the check, not chance: running
+		// the batch again would fail alike.
+		if failed == 2*len(loads) {
+			t.Errorf("every hold of batch %d failed: no more batches", batch+1)
+			break
+		}
 	}
 	for _, l := range rhythmLoads {
 		for _, arm := range []string{"on", "off"} {
@@ -533,7 +541,7 @@ func controlSent(t *testing.T, dev *lab.Node) uint64 {
 // system.
 func censordCPU(router *lab.Node) (time.Duration, error) {
 	out, err := execRead(router, pollTimeout, "sh", "-c",
-		`for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = censord ] && { getconf CLK_TCK; cat "$p/stat"; }; done`)
+		`for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = censord ] && { getconf CLK_TCK; cat "$p/stat"; }; done; exit 0`)
 	if err != nil {
 		return 0, err
 	}
