@@ -26,3 +26,17 @@ func TestParseQueueStats(t *testing.T) {
 		t.Error("a queue that isn't there parsed")
 	}
 }
+
+// TestReceiveBufferHolds: the buffer read back holds what was set, as
+// Linux doubles it or not, and one capped at rmem_max's default doesn't.
+func TestReceiveBufferHolds(t *testing.T) {
+	const want = 16 << 20
+	for _, c := range []struct {
+		got int
+		ok  bool
+	}{{2 * want, true}, {want, true}, {want - 1, false}, {2 * 212992, false}} {
+		if err := receiveBufferHolds(c.got, want); (err == nil) != c.ok {
+			t.Errorf("%d bytes: %v, want ok %v", c.got, err, c.ok)
+		}
+	}
+}

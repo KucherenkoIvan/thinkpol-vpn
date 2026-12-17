@@ -44,3 +44,14 @@ func ParseQueueStats(proc string, queue uint16) (QueueStats, error) {
 	}
 	return QueueStats{}, fmt.Errorf("queue %d not in nfnetlink_queue", queue)
 }
+
+// receiveBufferHolds checks a socket's receive buffer as SO_RCVBUF reads it
+// back against the want it was set to: the kernel doubles what it was set
+// to, and a SetReadBuffer without the right to SO_RCVBUFFORCE falls back
+// to SO_RCVBUF, capped at the host's rmem_max, without a word.
+func receiveBufferHolds(got, want int) error {
+	if got < want {
+		return fmt.Errorf("%d bytes, want %d or more (SO_RCVBUFFORCE refused?)", got, want)
+	}
+	return nil
+}

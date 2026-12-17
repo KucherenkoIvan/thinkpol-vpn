@@ -47,7 +47,12 @@ type Packet struct {
 	// other protocols.
 	Seq, Ack uint32
 	// Flags are the TCP header flags, 0 for other protocols.
-	Flags   uint8
+	Flags uint8
+	// TSval is the TCP timestamp option's value, the sender's clock in
+	// its own units (Linux: milliseconds) when it sent the segment; HasTS
+	// says the segment carries the option.
+	TSval   uint32
+	HasTS   bool
 	Payload []byte
 	// BadChecksum is set when the TCP or UDP checksum is wrong: the
 	// receiver discards the packet, so the censor reads none of it into a
@@ -94,10 +99,33 @@ func decodePacket(b []byte) (Packet, bool) {
 		if off < 20 || off > len(h.Payload) {
 			return Packet{}, false
 		}
+		pkt.TSval, pkt.HasTS = tcpTimestamp(h.Payload[20:off])
 		pkt.Payload = h.Payload[off:]
 	}
 	pkt.BadChecksum = !transportChecksumOK(pkt.Src, pkt.Dst, pkt.Proto, h.Payload)
 	return pkt, true
+}
+
+// tcpTimestamp finds the timestamp option's TSval in a TCP header's
+// options.
+func tcpTimestamp(opts []byte) (uint32, bool) {
+	for len(opts) > 0 {
+		switch opts[0] {
+		case 0: // end of the options
+			return 0, false
+		case 1: // no-op
+			opts = opts[1:]
+			continue
+		}
+		if len(opts) < 2 || opts[1] < 2 || int(opts[1]) > len(opts) {
+			return 0, false
+		}
+		if opts[0] == 8 && opts[1] == 10 {
+			return binary.BigEndian.Uint32(opts[2:]), true
+		}
+		opts = opts[opts[1]:]
+	}
+	return 0, false
 }
 
 // transportChecksumOK verifies a TCP or UDP checksum over the pseudo-header

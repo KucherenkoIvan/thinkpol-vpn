@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"net/netip"
+	"slices"
 	"testing"
 )
 
@@ -219,5 +220,39 @@ func TestDecodePacketChecksum(t *testing.T) {
 		if p, ok := decodePacket(append(ipb, udp...)); !ok || !p.BadChecksum {
 			t.Errorf("%s: a UDP datagram with one changed byte: ok=%v %+v", src, ok, p)
 		}
+	}
+}
+
+// TestTCPTimestamp: the timestamp option's TSval is read past no-ops and
+// other options, as Linux lays them out; a header without one, or whose
+// options end or break before it, has none.
+func TestTCPTimestamp(t *testing.T) {
+	ts := []byte{8, 10, 0x01, 0x02, 0x03, 0x04, 0, 0, 0, 9}
+	for _, c := range []struct {
+		name string
+		opts []byte
+		want uint32
+		ok   bool
+	}{
+		{"an ack's", slices.Concat([]byte{1, 1}, ts), 0x01020304, true},
+		{"a SYN's", slices.Concat([]byte{2, 4, 0x05, 0xb4, 4, 2}, ts, []byte{1, 3, 3, 7}), 0x01020304, true},
+		{"none", []byte{2, 4, 0x05, 0xb4, 1, 1, 1, 0}, 0, false},
+		{"after the end", slices.Concat([]byte{0, 2}, ts), 0, false},
+		{"cut short", ts[:9], 0, false},
+		{"a length past the options", []byte{5, 40, 0, 0}, 0, false},
+		{"a length under two", slices.Concat([]byte{5, 1}, ts), 0, false},
+		{"a timestamp of another length", []byte{8, 6, 1, 2, 3, 4}, 0, false},
+	} {
+		if got, ok := tcpTimestamp(c.opts); got != c.want || ok != c.ok {
+			t.Errorf("%s: %#x, %v; want %#x, %v", c.name, got, ok, c.want, c.ok)
+		}
+	}
+	// Through decodePacket: the option sits in the header, not the payload.
+	src, dst := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("198.51.100.2")
+	seg := make([]byte, 20, 20+12+2)
+	seg[12], seg[13] = 8<<4, Ack
+	seg = append(append(append(seg, 1, 1), ts...), "hi"...)
+	if p, ok := decodePacket(buildTCP4(src, dst, seg)); !ok || !p.HasTS || p.TSval != 0x01020304 || string(p.Payload) != "hi" {
+		t.Errorf("decoded %+v, %v", p, ok)
 	}
 }

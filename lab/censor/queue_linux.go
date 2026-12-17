@@ -84,6 +84,13 @@ func serveQueue(ctx context.Context, cfg Config, eng *Engine, queueRule func() e
 	if err := nf.Con.SetReadBuffer(queueBuffer); err != nil {
 		return fmt.Errorf("censor: the queue's receive buffer: %w", err)
 	}
+	got, err := nf.Con.ReadBuffer()
+	if err != nil {
+		return fmt.Errorf("censor: reading the queue's receive buffer: %w", err)
+	}
+	if err := receiveBufferHolds(got, queueBuffer); err != nil {
+		return fmt.Errorf("censor: the queue's receive buffer: %w", err)
+	}
 	// ENOBUFS on a full socket buffer must not stop the receive loop.
 	if err := nf.SetOption(netlink.NoENOBUFS, true); err != nil {
 		return fmt.Errorf("censor: netlink option: %w", err)

@@ -168,13 +168,13 @@ func TestCensorMatrix(t *testing.T) {
 			if cc.trace != "" {
 				t.Logf("%s's trace of the connection %s for %v:\n%s", cc.watch, cc.heldHow(), cc.hold, c.traceSummary(t, cc.trace, tr.name+" - "+cc.name))
 			}
-			if err := c.framesAlone(t, l, cc, tr, samples); err != nil {
-				cell.result, cell.detail = "error", "the held link didn't write one record per frame"
-				t.Fatalf("%s against %s: %v", tr.name, cc.name, err)
-			}
 			if err := judgedFromTheStart(t, l, c, cc, tr); err != nil {
 				cell.result, cell.detail = "error", "the censor didn't read the held connection from its start"
 				t.Fatal(err)
+			}
+			if err := c.framesAlone(t, l, cc, tr, samples); err != nil {
+				cell.result, cell.detail = "error", "the held link didn't write one record per frame"
+				t.Fatalf("%s against %s: %v", tr.name, cc.name, err)
 			}
 		}
 
@@ -939,10 +939,10 @@ func TestKnownFlake(t *testing.T) {
 	if got := knownFlakes(cells[:1]); got != "" {
 		t.Errorf("the summary of a run without a flake: %q, want none", got)
 	}
-	if md := resultsMarkdown(slices.Clone(cells), 1); !strings.Contains(md, "\nKNOWN FLAKES: 1 (udp / fully-encrypted).\n") {
+	if md := resultsMarkdown(slices.Clone(cells), 1, false); !strings.Contains(md, "\nKNOWN FLAKES: 1 (udp / fully-encrypted).\n") {
 		t.Errorf("RESULTS.md doesn't count the known flake:\n%s", md)
 	}
-	if md := resultsMarkdown(slices.Clone(cells[:1]), 1); strings.Contains(md, "KNOWN FLAKES:") {
+	if md := resultsMarkdown(slices.Clone(cells[:1]), 1, false); strings.Contains(md, "KNOWN FLAKES:") {
 		t.Errorf("RESULTS.md of a run without a flake counts one:\n%s", md)
 	}
 
@@ -1188,13 +1188,28 @@ func TestNotJudgedCounted(t *testing.T) {
 	if got := notJudgedCount(cells[1:2]); got != "" {
 		t.Errorf("the summary of a run without a cell not judged: %q, want none", got)
 	}
-	md := resultsMarkdown(slices.Clone(cells), 1)
+	md := resultsMarkdown(slices.Clone(cells), 1, false)
 	if !strings.Contains(md, "\nKNOWN FLAKES: 1 (udp / fully-encrypted).\n\n"+want+".\n\n| transport |") {
 		t.Errorf("RESULTS.md doesn't count both, flakes first, before the table:\n%s", md)
 	}
-	if md := resultsMarkdown(slices.Clone(cells[1:2]), 1); strings.Contains(md, "NOT JUDGED:") {
+	// The run says how reality coalesced.
+	if !strings.Contains(md, "; `reality`'s option `coalesce` as the product's default, off; ") {
+		t.Errorf("RESULTS.md doesn't say coalescing was the default:\n%s", md)
+	}
+	if md := resultsMarkdown(slices.Clone(cells), 1, true); !strings.Contains(md, "; `reality`'s option `coalesce` on in every node (`THINKPOL_LAB_COALESCE_ALL=1`); ") {
+		t.Errorf("RESULTS.md doesn't say coalescing was on:\n%s", md)
+	}
+	if md := resultsMarkdown(slices.Clone(cells[1:2]), 1, false); strings.Contains(md, "NOT JUDGED:") {
 		t.Errorf("RESULTS.md of a run without a cell not judged counts one:\n%s", md)
 	}
+}
+
+// coalesceHow is what RESULTS.md says of reality's option coalesce.
+func coalesceHow(all bool) string {
+	if all {
+		return "`reality`'s option `coalesce` on in every node (`THINKPOL_LAB_COALESCE_ALL=1`)"
+	}
+	return "`reality`'s option `coalesce` as the product's default, off"
 }
 
 // heldHow says how the case held the tunnel, and at what speed its
@@ -1731,7 +1746,7 @@ func TestWithRowSettings(t *testing.T) {
 // a targeted default-stream matrix run (2026-11-19).
 var transports = []transport{
 	realityRow,
-	{name: rowUDP, setup: setupUDP, probe: probeWithDevice, sawFlows: sawUDP, udp: true, oneUnderlay: true, hold: holdWithDevice, tunnel: udpFlow, frames: true, labs: 2, cellTime: 16 * time.Second},
+	{name: rowUDP, setup: setupUDP, probe: probeWithDevice, sawFlows: sawUDP, udp: true, oneUnderlay: true, hold: holdWithDevice, tunnel: udpFlow, labs: 2, cellTime: 16 * time.Second},
 	{name: rowPlainTCP, setup: setupPlainTCP, probe: probePlainTCP, sawFlows: sawPlainTCP, cellTime: 8 * time.Second},
 	{name: rowHTTPS, setup: setupHTTPS, probe: probeHTTPSOn(443), sawFlows: sawHTTPS, tls: true, cellTime: 11 * time.Second,
 		hold: holdPinger, tunnel: pingerFlow, idleOnly: true},
@@ -2042,7 +2057,8 @@ func (c *censorRun) framesAlone(t *testing.T, l *lab.Lab, cc censorCase, tr tran
 // judgedFromTheStart checks that the held cell's censor read the row's
 // held connection (transport.tunnel) from its first packet, without which
 // a pass would mean nothing: the module never tagged a TCP one "stream
-// not framed" (not TLS, or joined midstream), and the censor saw a UDP
+// not framed" (not TLS, or joined midstream), the censor never lost one
+// (its out-of-order buffer full), and the censor saw a UDP
 // one, which has no stream to frame, before device-a's link came up
 // (seenBeforeUp, deferredDevice.upSince).
 func judgedFromTheStart(t *testing.T, l *lab.Lab, c *censorRun, cc censorCase, tr transport) error {
@@ -2053,6 +2069,11 @@ func judgedFromTheStart(t *testing.T, l *lab.Lab, c *censorRun, cc censorCase, t
 		return tr.tunnel(l, e.Key) && e.Event == censor.EventTag && e.Module == cc.watch && strings.HasSuffix(e.Reason, "stream not framed")
 	}) {
 		return fmt.Errorf("%s couldn't frame the transport's connection: its pass would mean nothing", cc.watch)
+	}
+	if c.logged(t, func(e verdictLine) bool {
+		return tr.tunnel(l, e.Key) && censorLost(e)
+	}) {
+		return fmt.Errorf("the censor lost the transport's connection (%s): what came after the loss went unread", censor.IgnoreEvicted)
 	}
 	if !tr.udp {
 		return nil
@@ -2703,14 +2724,15 @@ func writeResults(t *testing.T, cells []matrixCell, expected, scale int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "lab", "RESULTS.md"), []byte(resultsMarkdown(cells, scale)), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "lab", "RESULTS.md"), []byte(resultsMarkdown(cells, scale, os.Getenv("THINKPOL_LAB_COALESCE_ALL") != "")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // resultsMarkdown is RESULTS.md for the matrix's cells, sorted in place,
-// run with WireGuard's timers sped up by scale.
-func resultsMarkdown(cells []matrixCell, scale int) string {
+// run with WireGuard's timers sped up by scale and, with coalesceAll,
+// reality's option coalesce on in every node.
+func resultsMarkdown(cells []matrixCell, scale int, coalesceAll bool) string {
 	slices.SortFunc(cells, func(a, b matrixCell) int {
 		if c := strings.Compare(a.transport, b.transport); c != 0 {
 			return c
@@ -2732,8 +2754,8 @@ func resultsMarkdown(cells []matrixCell, scale int) string {
 		"A cell whose detail starts `KNOWN FLAKE` was expected to fail and let one family through by a known chance, which its ticket measured: it is reported, not a failure, and the run counts it. " +
 		"A cell `not judged` crossed, but its module couldn't judge what the cell is for: the prober's upstream tell, unattributable when server-1 dialed the site outside the probes at half their rate or more, " +
 		"or reported rather than flagged (the reality row's), which is scored on the tell alone over any baseline, its counts and times kept as evidence (owner, 2026-11-19: a); the run counts these cells too.\n\n")
-	fmt.Fprintf(&b, "This run: %s (`%s`, lab/README.md \"WireGuard's timers\"); the `wireguard-rhythm` cells held their tunnels %v, a ping every %v, the module's rekey period %v.\n\n",
-		wgTimersHow(scale), lab.WGTimerScaleEnv, rhythmHold(scale), rhythmPing(scale), censor.WGRekeyAfterTime/time.Duration(scale))
+	fmt.Fprintf(&b, "This run: %s (`%s`, lab/README.md \"WireGuard's timers\"); %s; the `wireguard-rhythm` cells held their tunnels %v, a ping every %v, the module's rekey period %v.\n\n",
+		wgTimersHow(scale), lab.WGTimerScaleEnv, coalesceHow(coalesceAll), rhythmHold(scale), rhythmPing(scale), censor.WGRekeyAfterTime/time.Duration(scale))
 	for _, n := range []string{knownFlakes(cells), notJudgedCount(cells)} {
 		if n != "" {
 			fmt.Fprintf(&b, "%s.\n\n", n)

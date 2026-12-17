@@ -1982,6 +1982,15 @@ func bulkFor(from, to, step time.Duration, wire int) []wireRecord {
 	return out
 }
 
+// bulkAround is bulkFor 100 ms either side of each of at.
+func bulkAround(step time.Duration, wire int, at ...time.Duration) []wireRecord {
+	var out []wireRecord
+	for _, a := range at {
+		out = append(out, bulkFor(a-100*time.Millisecond, a+100*time.Millisecond, step, wire)...)
+	}
+	return out
+}
+
 // among puts small, records to the server of wire bytes on the wire, into
 // recs, after any that end at the same time.
 func among(recs []wireRecord, wire int, small ...time.Duration) []wireRecord {
@@ -2001,7 +2010,10 @@ func among(recs []wireRecord, wire int, small ...time.Duration) []wireRecord {
 func TestWGRhythmSmallInBulk(t *testing.T) {
 	s, ms := time.Second, time.Millisecond
 	full := bulkFor(0, 245*s, 5*ms, 16406)
-	packets := bulkFor(0, 245*s, 500*time.Microsecond, 1452)
+	// Records of a packet, at 23 Mbit/s: only around the small records,
+	// a whole transfer would be 490,000 of them.
+	rekeys := []time.Duration{1 * s, 121400 * ms, 242100 * ms}
+	packets := bulkAround(500*time.Microsecond, 1452, rekeys...)
 	for _, c := range []struct {
 		name     string
 		recs     []wireRecord
@@ -2012,7 +2024,7 @@ func TestWGRhythmSmallInBulk(t *testing.T) {
 		{"a lone 512 every 120 s in full records", among(full, 512, 1*s, 121*s, 241*s), `{}`, 241*s + 10*ms},
 		{"full records alone", full, `{}`, 0},
 		// The 23rd packet after it makes 32 KiB.
-		{"a 512 at each rekey in records of a packet", among(packets, 512, 1*s, 121400*ms, 242100*ms), `{}`, 242100*ms + 23*500*time.Microsecond},
+		{"a 512 at each rekey in records of a packet", among(packets, 512, rekeys...), `{}`, 242100*ms + 23*500*time.Microsecond},
 		{"records of a packet alone", packets, `{}`, 0},
 		// The keepalive that confirms the session is the same occurrence.
 		{"two at each rekey", among(full, 512, 1*s, 1050*ms, 121*s, 121050*ms, 241*s, 241050*ms), `{}`, 241*s + 10*ms},
@@ -2058,21 +2070,26 @@ func TestWGRhythmSmallInBulkTrace(t *testing.T) {
 	}
 	ahead := both(20*ms, 20*ms, 16384)
 	ahead[2].toServer, ahead[3].toServer = false, false
+	// The record just before the small one a size of its own.
+	nearer := both(20*ms, 20*ms, 16384)
+	nearer[1].size = 16390 - 5
 	for _, c := range []struct {
 		name string
 		recs []wireRecord
 		udp  bool
 		want []int
+		prev int // the record before it on the wire, where there is one
 	}{
-		{"32 KiB within 20 ms each side", both(20*ms, 20*ms, 16384), false, []int{512}},
-		{"a byte short each side", both(20*ms, 20*ms, 16383), false, nil},
-		{"21 ms before", both(21*ms, 20*ms, 16384), false, nil},
-		{"21 ms after", both(20*ms, 21*ms, 16384), false, nil},
-		{"the bulk the other way", otherWay, false, nil},
-		{"the bulk after the other way", ahead, false, nil},
+		{"32 KiB within 20 ms each side", both(20*ms, 20*ms, 16384), false, []int{512}, 16384},
+		{"the record before it", nearer, false, []int{512}, 16390},
+		{"a byte short each side", both(20*ms, 20*ms, 16383), false, nil, 0},
+		{"21 ms before", both(21*ms, 20*ms, 16384), false, nil, 0},
+		{"21 ms after", both(20*ms, 21*ms, 16384), false, nil, 0},
+		{"the bulk the other way", otherWay, false, nil, 0},
+		{"the bulk after the other way", ahead, false, nil, 0},
 		// A datagram has no TLS header: 507 bytes are 507.
-		{"datagrams", both(20*ms, 20*ms, 16384+5), true, []int{507}},
-		{"datagrams, a byte short", both(20*ms, 20*ms, 16384+4), true, nil},
+		{"datagrams", both(20*ms, 20*ms, 16384+5), true, []int{507}, 16384},
+		{"datagrams, a byte short", both(20*ms, 20*ms, 16384+4), true, nil, 0},
 	} {
 		path := t.TempDir() + "/rhythm.jsonl"
 		m, err := newWGRhythm(json.RawMessage(`{"trace": "` + path + `"}`))
@@ -2101,6 +2118,7 @@ func TestWGRhythmSmallInBulkTrace(t *testing.T) {
 		}
 		var got []int
 		records := 0
+		prev := 0
 		for l := range strings.Lines(string(b)) {
 			var tl WGTraceLine
 			if err := json.Unmarshal([]byte(l), &tl); err != nil {
@@ -2113,12 +2131,16 @@ func TestWGRhythmSmallInBulkTrace(t *testing.T) {
 				continue
 			}
 			got = append(got, tl.SmallInBulk)
+			prev = tl.Prev
 			if at := tl.End.Sub(time.Unix(1_700_000_000, 0)); at != time.Second || tl.Size != 0 {
 				t.Errorf("%s: the event's line %+v is %v in, want 1 s and no record", c.name, tl, at)
 			}
 		}
 		if !slices.Equal(got, c.want) || records != len(recs) {
 			t.Errorf("%s: small records in bulk %v and %d records traced, want %v and %d", c.name, got, records, c.want, len(recs))
+		}
+		if prev != c.prev {
+			t.Errorf("%s: the record before the small one is %d bytes on the wire, want %d", c.name, prev, c.prev)
 		}
 	}
 }
@@ -2169,6 +2191,18 @@ func TestWGRhythmTraceUpTo(t *testing.T) {
 	if n := len(lines("", recs)); n != len(recs) {
 		t.Errorf("no limit: %d lines for %d records", n, len(recs))
 	}
+	// A run of long records makes a line of no record every 1,000.
+	var long []wireRecord
+	for i := range 2500 {
+		long = append(long, wireRecord{time.Duration(i) * ms, true, 900})
+	}
+	got = got[:0]
+	for _, l := range lines(`, "traceUpTo": 600`, append(long, wireRecord{3 * time.Second, true, 500})) {
+		got = append(got, line{l.Size, l.Skipped})
+	}
+	if want := []line{{0, 1000}, {0, 1000}, {500, 500}}; !slices.Equal(got, want) {
+		t.Errorf("2,500 long records: got %v, want %v", got, want)
+	}
 	var small []wireRecord
 	for i := range 4 {
 		at := time.Second + time.Duration(i)*WGRekeyAfterTime
@@ -2183,5 +2217,63 @@ func TestWGRhythmTraceUpTo(t *testing.T) {
 	}
 	if _, err := newWGRhythm(json.RawMessage(`{"traceUpTo": -1}`)); err == nil {
 		t.Error("a negative limit is taken")
+	}
+}
+
+// TestWGRhythmTraceLag: each line has the most a packet of its direction
+// was read late since the line before, by the sender's TCP timestamps
+// against the least delay seen: a record read 80 ms late, a delay that
+// drops below the first's, and a long record left out of the trace, whose
+// lag the next line carries. Packets without the option change nothing.
+func TestWGRhythmTraceLag(t *testing.T) {
+	path := t.TempDir() + "/rhythm.jsonl"
+	m, err := newWGRhythm(json.RawMessage(`{"trace": "` + path + `", "traceUpTo": 600}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newWGRun(t, `{}`, 20000)
+	r.eng = NewEngine([]Passive{m}, nil, &r.log)
+	r.eng.now = func() time.Time { return r.clock }
+	r.clientSeq, r.serverSeq = 1001, 5001
+	r.eng.Handle(tcpPacket(clientAddr, serverAddr, 40000, 443, 1000, 0, Syn, nil))
+	r.eng.Handle(tcpPacket(serverAddr, clientAddr, 443, 40000, 5000, 1001, Syn|Ack, nil))
+	ms := time.Millisecond
+	send := func(at time.Duration, size int, ts uint32, stamped bool) {
+		r.clock = time.Unix(1_700_000_000, 0).Add(at)
+		b := tlsRecord(0x17, size)
+		p := tcpPacket(clientAddr, serverAddr, 40000, 443, r.clientSeq, r.serverSeq, Ack|Psh, b)
+		p.TSval, p.HasTS = ts, stamped
+		r.clientSeq += uint32(len(b))
+		r.eng.Handle(p)
+	}
+	var base uint32 = 4_294_965_000 // the sender's clock wraps on the way
+	send(1000*ms, 512, base, true)
+	send(2000*ms, 512, base+1000, true)
+	send(3080*ms, 512, base+2000, true) // 80 ms late
+	send(4000*ms, 512, base+2990, true)
+	send(4500*ms, 512, 0, false)        // no timestamp
+	send(5000*ms, 512, base+4005, true) // 5 ms ahead of the first: the new least
+	send(6000*ms, 512, base+4995, true)
+	send(7055*ms, 900, base+6000, true) // left out, 60 ms late against the new least
+	send(8000*ms, 512, base+7000, true)
+	if err := m.(*wgRhythm).closeTrace(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int64
+	for l := range strings.Lines(string(b)) {
+		var tl WGTraceLine
+		if err := json.Unmarshal([]byte(l), &tl); err != nil {
+			t.Fatal(err)
+		}
+		if tl.Size == 512 {
+			got = append(got, tl.LagMs)
+		}
+	}
+	if want := []int64{0, 0, 80, 10, 0, 0, 10, 60}; !slices.Equal(got, want) {
+		t.Errorf("lags %v, want %v", got, want)
 	}
 }

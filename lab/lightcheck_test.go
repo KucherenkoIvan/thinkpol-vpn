@@ -22,7 +22,11 @@ type frameSample struct {
 	out, in  uint64 // frames, liveness's included
 }
 
-// sampleFrames reads device-a's active link every half second until the
+// frameSampleEvery is how often sampleFrames reads the counters: each read
+// is a docker exec and a status call, 90 of them in a 7.5-minute hold.
+const frameSampleEvery = 5 * time.Second
+
+// sampleFrames reads device-a's active link every frameSampleEvery until the
 // function it returns, which gives the samples, is called. The status is
 // timed in the node: docker exec's own time would blur it.
 func sampleFrames(t *testing.T, dev *lab.Node) func() []frameSample {
@@ -37,7 +41,7 @@ func sampleFrames(t *testing.T, dev *lab.Node) func() []frameSample {
 			}
 			select {
 			case <-ctx.Done():
-			case <-time.After(500 * time.Millisecond):
+			case <-time.After(frameSampleEvery):
 			}
 		}
 		done <- samples
@@ -88,8 +92,9 @@ func parseFrameSample(out string) (frameSample, bool) {
 }
 
 // lightCheckSlack is how long after a frame is counted at one end its
-// record may be traced, or the reverse.
-const lightCheckSlack = 50 * time.Millisecond
+// record may be traced, or the reverse: room for the censor's queue and a
+// loaded machine.
+const lightCheckSlack = 250 * time.Millisecond
 
 // lightCheckSamples is how many quiet samples the check needs, the last
 // with half the connection's records behind it.
@@ -102,7 +107,8 @@ const lightCheckSamples = 3
 // tracing it) or another takes over. What records it carried before its
 // first frame (TLS's handshake) is unknown, so the check is that the
 // records traced less the frames counted stay the same; only samples with
-// no record near them are read, whose counts are exact.
+// no record near them are read, whose counts are exact. A trace that left
+// records of the link out (traceUpTo) can't be counted.
 func oneRecordPerFrame(trace string, samples []frameSample, tunnel func(censor.FlowKey) bool) (string, error) {
 	type record struct {
 		end time.Time
@@ -130,6 +136,9 @@ func oneRecordPerFrame(trace string, samples []frameSample, tunnel func(censor.F
 		}
 		if link == nil {
 			link = &key
+		}
+		if key == *link && l.Skipped > 0 {
+			return "", fmt.Errorf("the trace left %d records of the link out: its records can't be counted", l.Skipped)
 		}
 		if key != *link || l.Flagged != "" {
 			end = l.End
@@ -233,11 +242,20 @@ func TestOneRecordPerFrame(t *testing.T) {
 		{"a sample beside a record", trace, changed(func(s []frameSample) []frameSample {
 			return append(s, sample(10*time.Second+40*time.Millisecond, 9, 9))
 		}), ""},
+		{"a sample 240 ms after a record", trace, changed(func(s []frameSample) []frameSample {
+			return append(s, sample(10*time.Second+250*time.Millisecond, 9, 9))
+		}), ""},
+		{"a sample 251 ms after a record", trace, changed(func(s []frameSample) []frameSample {
+			return append(s, sample(10*time.Second+261*time.Millisecond, 9, 9))
+		}), "not one record per frame"},
 		{"after the flag", trace + line(out, 11*time.Second, 0, "flagged"), changed(func(s []frameSample) []frameSample { return append(s, sample(12*time.Second, 1, 0)) }), ""},
 		{"after the link was replaced", trace + next, changed(func(s []frameSample) []frameSample { return append(s, sample(12*time.Second, 1, 0)) }), ""},
 		{"samples of the first half", trace, good[:3], "too few"},
 		{"two samples", trace, good[8:], "too few"},
 		{"another connection's trace", strings.ReplaceAll(trace, ":443", ":8443"), good, "no record of the link"},
+		{"records left out", strings.Replace(trace, `"size":507}`, `"size":507,"skipped":1}`, 1), good, "left 1 records of the link out"},
+		{"records left out before the flag", trace + strings.ReplaceAll(line(out, 11*time.Second, 900, "flagged"), `"size":900`, `"size":900,"skipped":1`), good, "left 1 records of the link out"},
+		{"another link's records left out", trace + strings.ReplaceAll(next, `"size":507`, `"size":507,"skipped":1`), good, ""},
 	} {
 		got, err := oneRecordPerFrame(c.trace, c.samples, tunnel)
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
