@@ -129,7 +129,7 @@ func TestStreamBounds(t *testing.T) {
 	for i := 1; i <= reorderBytes/1000+1; i++ {
 		why = s.add(seq+uint32(i)*1000, Ack, seg) // the segment at seq comes last
 	}
-	if !s.Broken() || s.pendingBytes != reorderBytes || why != ignoreEvicted {
+	if !s.Broken() || s.pendingBytes != reorderBytes || why != IgnoreEvicted {
 		t.Errorf("%d bytes waiting out of order: broken %v, %q", s.pendingBytes, s.Broken(), why)
 	}
 	s.add(seq, Ack, seg)
@@ -152,7 +152,7 @@ func TestStreamFarSegments(t *testing.T) {
 		wantGone bool
 	}{
 		{"past the window", 1 << 30, ignoreWindow, false},
-		{"inside the window", 1 << 20, ignoreEvicted, true},
+		{"inside the window", 1 << 20, IgnoreEvicted, true},
 	} {
 		var s Stream
 		s.add(1000, Syn, nil)

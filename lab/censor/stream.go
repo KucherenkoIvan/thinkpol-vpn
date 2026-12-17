@@ -34,7 +34,7 @@ const (
 	// IgnoreEvicted isn't a discard by the receiver: the censor's own
 	// out-of-order buffer was full and dropped its farthest bytes
 	// (Stream.Broken).
-	ignoreEvicted = "out-of-order buffer full"
+	IgnoreEvicted = "out-of-order buffer full"
 )
 
 // Stream is one direction of a TCP connection as a Linux receiver reads
@@ -220,5 +220,5 @@ func (s *Stream) evict() string {
 		s.pending = s.pending[:len(s.pending)-1]
 	}
 	s.broken = true
-	return ignoreEvicted
+	return IgnoreEvicted
 }
