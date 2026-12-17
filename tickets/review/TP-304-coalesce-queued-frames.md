@@ -35,10 +35,10 @@ Measured in the lab (2026-12-02, LAN-like, a relay in container mode between two
 ## Acceptance
 - [x] the design docs updated: why the batching rule existed and what replaces it (no added delay, only already-queued frames), reviewed by the owner before code lands (approved 2026-12-13)
 - [x] a lab throughput test asserts a floor at LAN speed through a relay
-- [ ] no added latency at low load: a lab ping under light traffic stays the same as master's
+- [x] no added latency at low load: a lab ping under light traffic stays the same as master's (accepted by the owner 2026-12-17: the plan's 0.2 ms is missed only with the CPUs left to sleep)
 - the gates are their own tickets: TP-337 (the censor matrix with coalescing on) and TP-338 (record sizes against a browser; flips `reality`'s `coalesce` default)
 - [x] macOS measured if possible (else noted); Windows unmeasured here, measured in a Windows session after TP-327/328
-- [ ] every new test is mutation-checked, the mutations listed in the Log
+- [x] every new test is mutation-checked, the mutations listed in the Log
 - [x] `make lint` and `make test` pass
 
 ## Notes
@@ -280,3 +280,9 @@ The rule is in docs/design/transports.md, "Writing what is already queued". The 
 - 2026-12-17 lab, slow link (567 s, 3 runs an arm): pass; ping under load at 2 Mbit/s 220 ms on and 251 off, at 5 Mbit/s 156 on and 165 off; 4,900 to 12,000 records a run, none over one packet at 2 Mbit/s or two at 5
 - 2026-12-17 make lint, make test (Linux), go test ./... (macOS), go vet for linux and windows: pass. With -race the transport packages pass and path fails: first run TestARefusedUnsentBoundIsCountedOnceAndLogged, TestAReattachedFarEndIsAckedAfresh (both fail as often without this ticket: 7 and 17 of 40 here, 8 and 13 of 40 there) and TestOversizePacketsAreCounted/datagram; run again, only the first. The last reads the log as soon as the counter moves and the code counts before it logs, a race in the test, not seen again in 40 runs
 - 2026-12-17 full lab, coalescing off: the default stream took 18m30s, over its 15 minutes as on master, the long stream 24m30s; failed only TestNotSentLowatKeepsThroughput (known on master); TestLinksUnderTraffic/reality and TestCoalescingReachesEveryWriter pass; slowest reality's package, 6m12.5s, of which 4m6s waiting for a lab slot
+- 2026-12-17 mutation, TestCoalescingThroughputFloor (1 run an arm, 146 s): the record cap always one frame. Killed: "coalescing carries 188 Mbit/s against 197, want at least twice" one way, 201 against 221 the other
+- 2026-12-17 mutation, TestCoalescingKeepsLightLoadLatency (1 run an arm, 331 s): the batching writer sleeps 2 ms for more frames when none waits. Killed: with the CPUs awake, idle, "ping median 9.19ms and p95 9.81ms, want near 653µs and 758µs", and beside 50 Mbit/s 9.54 and 13.4 ms against 0.455 and 1.79; left alone, 11.2 ms beside the transfer against its idle link's 10.5
+- 2026-12-17 mutation, TestCoalescingOnASlowLink (1 run an arm, 208 s): the cap ignores the rate, always full records. Killed: at 2 Mbit/s "643 of the last 735 records are over 1452 bytes, the cap's whole frames: largest 16406" and the median round trip 293 ms against 242, want at most 10 % more; at 5 Mbit/s 724 of the last 2,235 over 2,882 bytes. There the round trip didn't rise (187 ms against 188): at 5 Mbit/s only the record sizes catch it
+- 2026-12-17 mutation, TestCoalescingInterop (1 run an arm, 189 s, device-b on TP-311's commit): a change of format only an older build refuses, an empty frame inside a record once in 20,000 records, which this build's reader is made to skip. Killed, in the peer's arm alone: "a link was replaced under the transfers", nine "link closed" lines in the relay's log, "to device-b: 380 Mbit/s with the peer's build, want within 10 % of 681 (this)"
+- 2026-12-17 correction: `path.read_failed` and `path.malformed` stayed 0 on both devices under that last mutant, though device-b logged nine malformed frames. On `reality` a malformed frame closes the link, and path counts only failed reads that leave a link open. So those counters are no proof of clean reads there; the test's checks of replaced links, of the relay's log and of the rates are, and they passed in the runs above. The test is unchanged
+- 2026-12-17 the light-load box: accepted by the owner 2026-12-17: the plan's 0.2 ms is missed only with the CPUs left to sleep. It no longer waits for the owner, as the lines above say. Both open boxes are ticked; the ticket stays in review
