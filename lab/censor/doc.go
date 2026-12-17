@@ -31,6 +31,11 @@
 // a flow's first byte starts that flow after the line: every censor
 // matrix row starts its client in the cell, after censord is ready.
 //
+// The queue holds 8192 packets and its netlink socket 16 MiB (forced past
+// the host's rmem_max: the router's root may), a TCP window or more: an
+// unpaced sender's burst waits for the censor instead of being dropped,
+// which under load stalled links long enough to be redialed (TP-337).
+//
 // # Flows and streams
 //
 // A [Flow] is one direction of a connection ([FlowKey]); the engine links
@@ -528,6 +533,10 @@
 // every record it judges ([WGTraceLine]: size, end, whether it followed
 // quiet or was new, how often in a row the exchange it answered had stood
 // out), so a lab cell can say what a connection showed, flagged or not.
+// With traceUpTo it leaves the longer records out, counted in their
+// direction's next line: a saturated link judges ten thousand records a
+// second. A flag the steady or keepalive signals raise comes after its
+// record's line, so the verdict log, not the trace, has every flag.
 //
 // # Fully encrypted traffic, the prober and the server hello
 //
