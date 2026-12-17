@@ -119,11 +119,15 @@ func (s *seededRand) Read(p []byte) (int, error) { return s.r.Read(p) }
 
 // wire is one direction of a pipe; mu also guards its writer's peer.
 type wire struct {
-	mu      sync.Mutex
-	lost    bool
-	delay   time.Duration
-	drop    func(f []byte) bool // frames that vanish
-	limit   int                 // longer frames are refused as too long; 0: none
+	mu    sync.Mutex
+	lost  bool
+	delay time.Duration
+	drop  func(f []byte) bool // frames that vanish
+	limit int                 // longer frames are refused as too long; 0: none
+	// hold, if set, is asked before each write for what the writer waits
+	// on (nil: nothing), as a stream's full send buffer holds it; the
+	// link's close ends the wait.
+	hold    func() <-chan struct{}
 	written []record
 }
 
@@ -166,6 +170,18 @@ func (e *pend) WritePacket(p []byte) error {
 	}
 	w := e.out
 	w.mu.Lock()
+	if w.hold != nil {
+		held := w.hold()
+		w.mu.Unlock()
+		if held != nil {
+			select {
+			case <-held:
+			case <-e.done:
+				return net.ErrClosed
+			}
+		}
+		w.mu.Lock()
+	}
 	if w.limit > 0 && len(p) > w.limit {
 		w.mu.Unlock()
 		return transport.ErrPacketTooLong

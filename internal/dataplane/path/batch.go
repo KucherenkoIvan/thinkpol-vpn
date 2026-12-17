@@ -40,9 +40,9 @@ type batch struct {
 
 // heldFrame is what is settled of a frame once it is written.
 type heldFrame struct {
-	seq                       uint32
-	size                      int
-	stamped, expects, control bool
+	stamp
+	size    int
+	control bool
 }
 
 // writeBatches is writeLoop on a link whose transport batches: it hands
@@ -102,8 +102,10 @@ func (l *link) hand(b *batch, f []byte, more bool) bool {
 	var h heldFrame
 	if len(f) > 0 {
 		h.control = f[0] == kindProbe || f[0] == kindProbeReply
-		f, h.seq, h.stamped = l.stamp(f)
-		h.size, h.expects = len(f), h.stamped && expectsAnswer(f)
+		l.lmu.Lock()
+		f, h.stamp = l.formatLocked(f)
+		l.lmu.Unlock()
+		h.size = len(f)
 	}
 	at := l.node.now()
 	written, capped, err := b.w.WriteFrame(f, more)
@@ -112,17 +114,13 @@ func (l *link) hand(b *batch, f []byte, more bool) bool {
 	}
 	b.behind = b.behind || capped
 	for _, w := range b.held[:written] {
-		if w.stamped {
-			l.written(w.seq, at, w.expects, nil)
-		}
+		l.end(w.stamp, at, nil)
 		l.countOut(w.size, w.control)
 	}
 	b.held = b.held[:copy(b.held, b.held[written:])]
 	if err == nil {
 		return true
 	}
-	if h.stamped {
-		l.written(h.seq, at, false, err)
-	}
+	l.end(h.stamp, at, err)
 	return l.writeFailed(h.size, err)
 }

@@ -60,7 +60,7 @@ func TestALinksLifeIsLoggedAtInfoLevel(t *testing.T) {
 			closed = l
 		}
 	}
-	for _, want := range []string{"reason=\"no answer within T of turning suspect\"", "dialed=true", "proven_for=", "last_in=", "last_answer=", "local_port=", "remote="} {
+	for _, want := range []string{"reason=\"no answer within T of turning suspect\"", "dialed=true", "proven_for=", "last_in=", "last_answer=", "burst_spacing=", "suspect_for=", "local_port=", "remote="} {
 		if !strings.Contains(closed, want) {
 			t.Errorf("A's link closed line %q lacks %s", closed, want)
 		}

@@ -349,7 +349,7 @@ func (l *link) up() bool { return l.upSince.Load() != 0 && !l.closed() }
 func (l *link) doubted() bool {
 	l.lmu.Lock()
 	defer l.lmu.Unlock()
-	return l.lv.probing || l.lv.closeAt != 0
+	return l.lv.suspectSince != 0 || l.lv.closeAt != 0
 }
 
 // logAttrs describe the link in logs: whose it is, how it came, what it
@@ -392,6 +392,9 @@ func (l *link) closed() bool {
 func (l *link) close(why string, err error) {
 	l.closeOnce.Do(func() {
 		close(l.done)
+		now := l.node.now()
+		// Read before the transport closes, which ends a blocked write.
+		rules := l.livenessAttrs(now)
 		l.lmu.Lock()
 		if l.timer != nil {
 			l.timer.Stop()
@@ -400,8 +403,8 @@ func (l *link) close(why string, err error) {
 		_ = l.tl.Close()
 		l.nb.remove(l)
 		defer l.node.linksChanged()
-		now := l.node.now()
 		attrs := append([]any{"reason", why}, l.logAttrs(now)...)
+		attrs = append(attrs, rules...)
 		if err != nil {
 			attrs = append(attrs, "err", redact(err))
 		}
@@ -721,32 +724,38 @@ func (l *link) stampLocked(f []byte, off int) uint32 {
 	return lv.latest
 }
 
-// written settles a stamped frame the transport took (err nil) or refused:
-// a refused one never happened; one that expects an answer, written at w,
-// meets the busy rules.
-func (l *link) written(seq uint32, w int64, expects bool, err error) {
-	l.lmu.Lock()
-	defer l.lmu.Unlock()
-	if err != nil {
-		if l.lv.latest == seq {
-			l.lv.latest--
-		}
-		return
-	}
-	l.pace.timeLocked(seq, w, expects, int64(l.node.opts.Response.Max))
-	if expects {
-		l.wroteLocked(w)
-		l.armLocked(w)
-	}
+// stamp is what a frame's write is settled by: its seq, if the link's
+// format has one (ok), and whether it expects an answer.
+type stamp struct {
+	seq         uint32
+	ok, expects bool
 }
 
-// stamp puts a queued frame into the format the link writes, and gives it
-// the next seq and the latest ack where that format has them (stamped). A
-// V1 packet with no room for seq and ack (it already fills a buffer) goes
-// as it came, neither counting nor answering.
-func (l *link) stamp(f []byte) (out []byte, seq uint32, stamped bool) {
+// begin puts f, a queued frame, into the format the link writes
+// (formatLocked) for a transport call that begins now, at w
+// (beginWriteLocked); end follows once the call returned.
+func (l *link) begin(f []byte) (out []byte, s stamp, w int64) {
 	l.lmu.Lock()
 	defer l.lmu.Unlock()
+	w = l.beginWriteLocked()
+	out, s = l.formatLocked(f)
+	return out, s, w
+}
+
+// end settles the frame stamped s once its transport call, begun at w,
+// returned err.
+func (l *link) end(s stamp, w int64, err error) {
+	l.lmu.Lock()
+	defer l.lmu.Unlock()
+	l.endWriteLocked()
+	l.settleLocked(s, w, err)
+}
+
+// formatLocked puts a queued frame into the format the link writes, and
+// stamps it with the next seq and the latest ack where that format has
+// them. A V1 packet with no room for seq and ack (it already fills a
+// buffer) goes as it came, neither counting nor answering.
+func (l *link) formatLocked(f []byte) ([]byte, stamp) {
 	control := f[0] == kindProbe || f[0] == kindProbeReply
 	if !l.lv.acks {
 		switch {
@@ -755,44 +764,49 @@ func (l *link) stamp(f []byte) (out []byte, seq uint32, stamped bool) {
 		case f[0] == kindPacket:
 			f = toV1(f)
 		}
-		return f, 0, false
+		return f, stamp{}
 	}
 	if control {
-		return f, l.stampLocked(f, probeSizeV1), true
+		seq := l.stampLocked(f, probeSizeV1)
+		return f, stamp{seq: seq, ok: true, expects: f[0] == kindProbe && f[1]&flagClosing == 0}
 	}
 	if f[0] == kindPacketV1 {
 		if len(f)+seqAckSize > cap(f) {
-			return f, 0, false
+			return f, stamp{}
 		}
 		f = fromV1(f)
 	}
-	return f, l.stampLocked(f, headerSizeV1), true
+	return f, stamp{seq: l.stampLocked(f, headerSizeV1), ok: true, expects: !keepalive(f[HeaderSize:])}
 }
 
-// expectsAnswer reports whether f, a stamped frame, expects an answer:
-// any but replies, close notices and WireGuard keepalives.
-func expectsAnswer(f []byte) bool {
-	switch f[0] {
-	case kindProbe:
-		return f[1]&flagClosing == 0
-	case kindProbeReply:
-		return false
+// settleLocked settles the frame stamped s that the transport wrote in a
+// call begun at w (err nil) or refused: a refused one, the newest stamped,
+// never happened; one that expects an answer meets the busy rules.
+func (l *link) settleLocked(s stamp, w int64, err error) {
+	if !s.ok {
+		return
 	}
-	return !keepalive(f[HeaderSize:])
+	if err != nil {
+		if l.lv.latest == s.seq {
+			l.lv.latest--
+		}
+		return
+	}
+	l.pace.timeLocked(s.seq, w, s.expects, int64(l.node.opts.Response.Max))
+	if s.expects {
+		l.wroteLocked(w)
+		l.armLocked(w)
+	}
 }
 
 // writeControl writes a probe, reply or close notice (probeSize bytes as
 // queued) in the format the link writes, and returns what it wrote.
 func (l *link) writeControl(f []byte) ([]byte, error) {
-	f, seq, stamped := l.stamp(f)
+	f, s, w := l.begin(f)
 	// A transport that shapes may hold these a while; round trips
 	// measured with them are upper bounds.
-	if !stamped {
-		return f, transport.WriteControl(l.tl, f)
-	}
-	w := l.node.now()
 	err := transport.WriteControl(l.tl, f)
-	l.written(seq, w, expectsAnswer(f), err)
+	l.end(s, w, err)
 	return f, err
 }
 
@@ -802,18 +816,17 @@ func (l *link) writeControl(f []byte) ([]byte, error) {
 // answering.
 func (l *link) writePacket(f []byte) ([]byte, error) {
 	v1 := f[0] == kindPacketV1
-	f, seq, stamped := l.stamp(f)
-	if !stamped {
-		return f, l.tl.WritePacket(f)
-	}
-	w := l.node.now()
+	f, s, w := l.begin(f)
 	err := l.tl.WritePacket(f)
-	if v1 && errors.Is(err, transport.ErrPacketTooLong) {
-		l.written(seq, w, false, err)
+	l.end(s, w, err)
+	if v1 && s.ok && errors.Is(err, transport.ErrPacketTooLong) {
 		f = toV1(f)
-		return f, l.tl.WritePacket(f)
+		l.lmu.Lock()
+		l.beginWriteLocked()
+		l.lmu.Unlock()
+		err = l.tl.WritePacket(f)
+		l.end(stamp{}, 0, err)
 	}
-	l.written(seq, w, expectsAnswer(f), err)
 	return f, err
 }
 
