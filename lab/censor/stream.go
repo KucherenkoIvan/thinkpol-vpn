@@ -5,10 +5,15 @@ import (
 	"sort"
 )
 
-// retainBytes bounds what the censor keeps of one direction of a flow:
-// the stream prefix, and the out-of-order bytes waiting for a gap to
-// fill. A ClientHello with a post-quantum key share is under 2 KB.
+// retainBytes bounds the stream prefix the censor keeps of one direction
+// of a flow. A ClientHello with a post-quantum key share is under 2 KB.
 const retainBytes = 16 << 10
+
+// reorderBytes bounds the out-of-order bytes waiting for a gap to fill:
+// more than a lab receiver's window (6 MiB at most), so one lost packet
+// never ends the stream for the censor, however much was in flight behind
+// it.
+const reorderBytes = 8 << 20
 
 // windowBound is the farthest past the next in-order byte a segment may
 // start and still be read: 32 MiB, several times the 6 MiB receive buffer
@@ -26,8 +31,9 @@ const (
 	ignoreRSTData     = "data on an RST"
 	ignoreNoACK       = "data without ACK"
 	ignoreWindow      = "beyond the receive window"
-	// Not a discard by the receiver: the censor's own out-of-order buffer
-	// was full and dropped its farthest bytes (Stream.Broken).
+	// IgnoreEvicted isn't a discard by the receiver: the censor's own
+	// out-of-order buffer was full and dropped its farthest bytes
+	// (Stream.Broken).
 	ignoreEvicted = "out-of-order buffer full"
 )
 
@@ -83,7 +89,7 @@ func (s *Stream) Delivered() uint64 { return s.delivered }
 // the first byte it saw, not the connection's first.
 func (s *Stream) Midstream() bool { return s.midstream }
 
-// Broken reports a stream whose out-of-order bytes outgrew retainBytes, so
+// Broken reports a stream whose out-of-order bytes outgrew reorderBytes, so
 // the farthest of them were dropped: Prefix and Fresh stay right up to the
 // first dropped byte, and delivery stops there if the gap before it fills
 // and its sender never sends it again.
@@ -195,16 +201,16 @@ func (s *Stream) hold(off uint64, b []byte) string {
 	return s.evict()
 }
 
-// evict drops the farthest out-of-order bytes past retainBytes: the bytes
+// evict drops the farthest out-of-order bytes past reorderBytes: the bytes
 // nearest the gap are the next to be read, so far junk never displaces
 // them.
 func (s *Stream) evict() string {
-	if s.pendingBytes <= retainBytes {
+	if s.pendingBytes <= reorderBytes {
 		return ""
 	}
-	for s.pendingBytes > retainBytes {
+	for s.pendingBytes > reorderBytes {
 		last := &s.pending[len(s.pending)-1]
-		over := s.pendingBytes - retainBytes
+		over := s.pendingBytes - reorderBytes
 		if over < len(last.data) {
 			last.data = last.data[:len(last.data)-over]
 			s.pendingBytes -= over

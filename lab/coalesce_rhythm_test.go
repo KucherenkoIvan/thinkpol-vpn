@@ -341,6 +341,11 @@ func holdUnderLoad(t *testing.T, load rhythmLoad, arm string, batch int) rhythmH
 	if len(tr.unframed) > 0 {
 		t.Errorf("the censor couldn't frame %v: what it missed there is unknown", tr.unframed)
 	}
+	// A flag ends its link's trace; without one, the trace has what the
+	// device wrote.
+	if len(tr.flags) == 0 && tr.records < int(wrote.records)*99/100 {
+		t.Errorf("the trace has %d records to the server of %d the link wrote", tr.records, wrote.records)
+	}
 	return r
 }
 
@@ -398,7 +403,8 @@ type rhythmTraced struct {
 	events   []tracedEvent // small records in bulk
 	small    []time.Time   // records of their size to the server, in bulk or not
 	flags    []tracedFlag
-	unframed []string // flows the module gave up on
+	records  int      // all records to the server
+	unframed []string // flows the module or the censor gave up on
 }
 
 type tracedEvent struct {
@@ -419,6 +425,7 @@ func readRhythmTrace(router *lab.Node) (rhythmTraced, error) {
 t='s/^\{"flow":"([^"]*)","end":"([^".Z]*)(\.[0-9]{1,2})?[0-9]*Z"'
 grep -E '"smallInBulk"' "$1" | sed -E "$t"',"size":0.*"smallInBulk":([0-9]+).*/event \2\3Z \1/' | uniq
 grep -E ':443","end":"[^"]*","size":([0-9]|[0-9][0-9]|[1-5][0-9][0-9])[,}]' "$1" | grep -v '"size":0[,}]' | sed -E "$t"'.*/small \2\3Z \1/' | uniq
+echo "records $(grep -cE ':443","end":"[^"]*","size":[1-9]' "$1")"
 grep -h '"flagged"' "$1"
 exit 0`
 	out, err := execRead(router, 5*time.Minute, "env", "LC_ALL=C", "bash", "-c", pick, "pick", rhythmTrace)
@@ -434,12 +441,21 @@ exit 0`
 		return tr, err
 	}
 	_, err = matchVerdicts(completeLines(log), func(e verdictLine) bool {
+		if lostStream(e) {
+			tr.unframed = append(tr.unframed, e.Flow)
+		}
 		if e.Event == censor.EventTag && e.Key.Proto == censor.ProtoTCP && strings.HasSuffix(e.Reason, "stream not framed") && (e.Key.DstPort == 443 || e.Key.SrcPort == 443) {
 			tr.unframed = append(tr.unframed, e.Flow)
 		}
 		return false
 	})
 	return tr, err
+}
+
+// lostStream reports a verdict log entry of a link's stream the censor
+// can't follow to its end: it dropped bytes the receiver has.
+func lostStream(e verdictLine) bool {
+	return e.Event == censor.EventIgnore && e.Reason == censor.IgnoreEvicted && e.Key.Proto == censor.ProtoTCP && (e.Key.DstPort == 443 || e.Key.SrcPort == 443)
 }
 
 // parsePicked reads readRhythmTrace's picked lines.
@@ -459,6 +475,14 @@ func parsePicked(out string) (rhythmTraced, error) {
 			continue
 		}
 		kind, rest, _ := strings.Cut(line, " ")
+		if kind == "records" {
+			n, err := strconv.Atoi(rest)
+			if err != nil {
+				return tr, fmt.Errorf("picked line %q: %w", line, err)
+			}
+			tr.records = n
+			continue
+		}
 		when, flow, ok := strings.Cut(rest, " ")
 		at, err := time.Parse(time.RFC3339Nano, when)
 		if !ok || err != nil || kind != "event" && kind != "small" {
@@ -574,15 +598,16 @@ func TestParsePicked(t *testing.T) {
 	tr, err := parsePicked(`event 2026-12-01T10:02:00.20Z tcp 192.0.2.1:40000->203.0.113.9:443
 event 2026-12-01T10:02:00Z tcp 203.0.113.9:443->192.0.2.1:40000
 small 2026-12-01T10:02:00.2Z tcp 192.0.2.1:40000->203.0.113.9:443
+records 42
 {"flow":"tcp 192.0.2.1:40000->203.0.113.9:443","end":"2026-12-01T10:06:00.5Z","size":507,"flagged":"why"}
 `)
 	base := time.Date(2026, 12, 1, 10, 2, 0, 0, time.UTC)
 	at := base.Add(200 * time.Millisecond)
-	if err != nil || !slices.Equal(tr.events, []tracedEvent{{at, true}, {base, false}}) || !slices.Equal(tr.small, []time.Time{at}) ||
+	if err != nil || tr.records != 42 || !slices.Equal(tr.events, []tracedEvent{{at, true}, {base, false}}) || !slices.Equal(tr.small, []time.Time{at}) ||
 		!slices.Equal(tr.flags, []tracedFlag{{base.Add(4*time.Minute + 500*time.Millisecond), "why"}}) {
 		t.Errorf("got %+v, %v", tr, err)
 	}
-	for _, bad := range []string{"event now tcp a->b\n", "other 2026-12-01T10:02:00Z x\n", `{"flow":"x","end":"2026-12-01T10:06:00Z","size":0,"smallInBulk":512}` + "\n", "{\n"} {
+	for _, bad := range []string{"records \n", "event now tcp a->b\n", "other 2026-12-01T10:02:00Z x\n", `{"flow":"x","end":"2026-12-01T10:06:00Z","size":0,"smallInBulk":512}` + "\n", "{\n"} {
 		if tr, err := parsePicked(bad); err == nil {
 			t.Errorf("%q: %+v, want an error", bad, tr)
 		}

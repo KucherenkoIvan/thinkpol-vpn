@@ -111,7 +111,7 @@ func TestStreamMidstream(t *testing.T) {
 }
 
 // TestStreamBounds keeps retainBytes of prefix while still delivering past
-// it, and keeps the nearest retainBytes out of order, dropping the
+// it, and keeps the nearest reorderBytes out of order, dropping the
 // farthest, rather than buffer more or stop.
 func TestStreamBounds(t *testing.T) {
 	var s Stream
@@ -126,14 +126,14 @@ func TestStreamBounds(t *testing.T) {
 		t.Errorf("prefix %d, delivered %d, fresh %d", len(s.Prefix()), s.Delivered(), len(s.Fresh()))
 	}
 	var why string
-	for i := 1; i <= retainBytes/1000+1; i++ {
+	for i := 1; i <= reorderBytes/1000+1; i++ {
 		why = s.add(seq+uint32(i)*1000, Ack, seg) // the segment at seq comes last
 	}
-	if !s.Broken() || s.pendingBytes != retainBytes || why != ignoreEvicted {
+	if !s.Broken() || s.pendingBytes != reorderBytes || why != ignoreEvicted {
 		t.Errorf("%d bytes waiting out of order: broken %v, %q", s.pendingBytes, s.Broken(), why)
 	}
 	s.add(seq, Ack, seg)
-	if want := 1000 + retainBytes; len(s.Fresh()) != want || s.Delivered() != uint64(20000+want) {
+	if want := 1000 + reorderBytes; len(s.Fresh()) != want || s.Delivered() != uint64(20000+want) {
 		t.Errorf("the gap filled: fresh %d, delivered %d, want the nearest %d bytes", len(s.Fresh()), s.Delivered(), want)
 	}
 }
@@ -157,7 +157,7 @@ func TestStreamFarSegments(t *testing.T) {
 		var s Stream
 		s.add(1000, Syn, nil)
 		var why string
-		for i := uint32(0); i < 13; i++ { // 18200 bytes
+		for i := uint32(0); i <= reorderBytes/1400; i++ {
 			if w := s.add(1001+c.ahead+i*1400, Ack, junk); w != "" {
 				why = w
 			}

@@ -59,7 +59,8 @@
 // packet, the bytes it made readable in order ([Stream.Fresh]), past the
 // prefix too, so a module can follow a whole stream over time (TLS record
 // sizes, say) while the censor keeps only the prefix. Out-of-order bytes
-// wait in at most 16 KiB; past that the farthest are dropped
+// wait in at most 8 MiB, more than a receiver's window, so a lost packet
+// never ends the stream here; past that the farthest are dropped
 // ([Stream.Broken]), so junk sent far ahead never displaces the bytes
 // next to be read. A UDP flow keeps its first datagram with a good
 // checksum instead. That retained payload ([Flow.Payload]) is what active
@@ -811,7 +812,7 @@
 //     SO_OOBINLINE takes its last byte out of the stream;
 //   - a receiver with TCP Fast Open on reads data on a SYN, which the
 //     censor keeps out;
-//   - past 16 KiB waiting out of order, the censor drops the farthest
+//   - past 8 MiB waiting out of order, the censor drops the farthest
 //     bytes: if the gap before them fills and the sender never resends
 //     them (the receiver kept them), the stream stops there.
 //
