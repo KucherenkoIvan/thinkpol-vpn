@@ -132,8 +132,14 @@ func TestCensorMatrix(t *testing.T) {
 			budget.watch = c.watchBlocked(t, l, cc.blocker, tr.oneUnderlay)
 		}
 		held := heldCell(tr, cc)
+		var samples []frameSample
 		if held {
+			frames := func() []frameSample { return nil }
+			if tr.frames {
+				frames = sampleFrames(t, l.Node(lab.DeviceA))
+			}
 			tr.hold(t, l, target, cc.hold, cc.idle, func() int { return c.blocks(t, cc.watch) })
+			samples = frames()
 		}
 		if cc.settle {
 			// An active module judges a connection after it has crossed:
@@ -161,6 +167,10 @@ func TestCensorMatrix(t *testing.T) {
 			}
 			if cc.trace != "" {
 				t.Logf("%s's trace of the connection %s for %v:\n%s", cc.watch, cc.heldHow(), cc.hold, c.traceSummary(t, cc.trace, tr.name+" - "+cc.name))
+			}
+			if err := c.framesAlone(t, l, cc, tr, samples); err != nil {
+				cell.result, cell.detail = "error", "the held link didn't write one record per frame"
+				t.Fatalf("%s against %s: %v", tr.name, cc.name, err)
 			}
 			if err := judgedFromTheStart(t, l, c, cc, tr); err != nil {
 				cell.result, cell.detail = "error", "the censor didn't read the held connection from its start"
@@ -1555,6 +1565,9 @@ type transport struct {
 	// idleOnly: only idle cases hold the row (the https row's pinger, the
 	// idle case's control).
 	idleOnly bool
+	// frames says the held tunnel is a thinkpol link's, whose frames
+	// device-a counts (framesAlone).
+	frames bool
 	// tunnel, on a held row, matches the held connection's flows from
 	// device-a to server-1, either family: what judgedFromTheStart reads.
 	tunnel func(l *lab.Lab, k censor.FlowKey) bool
@@ -1718,7 +1731,7 @@ func TestWithRowSettings(t *testing.T) {
 // a targeted default-stream matrix run (2026-11-19).
 var transports = []transport{
 	realityRow,
-	{name: rowUDP, setup: setupUDP, probe: probeWithDevice, sawFlows: sawUDP, udp: true, oneUnderlay: true, hold: holdWithDevice, tunnel: udpFlow, labs: 2, cellTime: 16 * time.Second},
+	{name: rowUDP, setup: setupUDP, probe: probeWithDevice, sawFlows: sawUDP, udp: true, oneUnderlay: true, hold: holdWithDevice, tunnel: udpFlow, frames: true, labs: 2, cellTime: 16 * time.Second},
 	{name: rowPlainTCP, setup: setupPlainTCP, probe: probePlainTCP, sawFlows: sawPlainTCP, cellTime: 8 * time.Second},
 	{name: rowHTTPS, setup: setupHTTPS, probe: probeHTTPSOn(443), sawFlows: sawHTTPS, tls: true, cellTime: 11 * time.Second,
 		hold: holdPinger, tunnel: pingerFlow, idleOnly: true},
@@ -2005,6 +2018,25 @@ func holdWithDevice(t *testing.T, l *lab.Lab, to probeTarget, d time.Duration, i
 		t.Fatal(err)
 	}
 	holdTunnel(t, l, to, d, idle, blocks)
+}
+
+// framesAlone checks that the held thinkpol link wrote one record per frame
+// (oneRecordPerFrame), as any link does whose writer is idle when each frame
+// comes, with coalescing or without: a held cell's result says nothing of
+// coalescing unless its records are known to be single frames.
+func (c *censorRun) framesAlone(t *testing.T, l *lab.Lab, cc censorCase, tr transport, samples []frameSample) error {
+	if !tr.frames || cc.trace == "" {
+		return nil
+	}
+	trace, err := execRead(c.router, pollTimeout, "cat", cc.trace)
+	if err != nil {
+		return err
+	}
+	says, err := oneRecordPerFrame(completeLines(trace), samples, func(k censor.FlowKey) bool { return tr.tunnel(l, k) })
+	if err == nil {
+		t.Logf("%s against %s: %s", tr.name, cc.name, says)
+	}
+	return err
 }
 
 // judgedFromTheStart checks that the held cell's censor read the row's
