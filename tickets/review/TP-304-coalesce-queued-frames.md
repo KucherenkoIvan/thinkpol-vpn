@@ -34,12 +34,12 @@ Measured in the lab (2026-12-02, LAN-like, a relay in container mode between two
 
 ## Acceptance
 - [x] the design docs updated: why the batching rule existed and what replaces it (no added delay, only already-queued frames), reviewed by the owner before code lands (approved 2026-12-13)
-- [ ] a lab throughput test asserts a floor at LAN speed through a relay
+- [x] a lab throughput test asserts a floor at LAN speed through a relay
 - [ ] no added latency at low load: a lab ping under light traffic stays the same as master's
 - the gates are their own tickets: TP-337 (the censor matrix with coalescing on) and TP-338 (record sizes against a browser; flips `reality`'s `coalesce` default)
-- [ ] macOS measured if possible (else noted); Windows unmeasured here, measured in a Windows session after TP-327/328
+- [x] macOS measured if possible (else noted); Windows unmeasured here, measured in a Windows session after TP-327/328
 - [ ] every new test is mutation-checked, the mutations listed in the Log
-- [ ] `make lint` and `make test` pass
+- [x] `make lint` and `make test` pass
 
 ## Notes
 **Status: built 2026-12-17 (phase 2); the design is r5, 2026-12-13, approved by the owner. What was measured is in docs/design/transports.md "As built" and the Log.**
@@ -261,3 +261,7 @@ The rule is in docs/design/transports.md, "Writing what is already queued". The 
 - 2026-12-17 lab, light load (TestCoalescingKeepsLightLoadLatency, 1847 s, 6 runs an arm): idle 1.39 ms on and 1.41 off. Beside a 50 Mbit/s transfer the median is 1.19 ms on and 0.68 off, the 95th percentile 4.5 and 7.0, so the plan's bar (the median within 0.2 ms) fails there, in every run. The cause is CPUs waking, not a wait at the writer: each arm's ping beside the transfer beats its own idle one, and with the CPUs kept from sleeping (a process on each that sleeps 50 µs at a time) it is 0.47 on and 0.46 off, the 95th percentile 1.7 and 3.2, idle 0.67 in both. The test now judges the cells with the CPUs awake and logs the others. The acceptance box stays open: whether that answers it is the owner's call
 - 2026-12-17 an earlier run of that lab (3 runs an arm, the awake cells after a transfer) failed its idle awake cell at the 95th percentile, 1.29 ms on against 0.77 off; not seen again in 6 runs an arm with those cells before any transfer
 - 2026-12-17 unmeasured: macOS throughput and Windows
+- 2026-12-17 make lint, make test (Linux), go test ./... (macOS), go vet for linux and windows: pass; the 34 new unit tests pass under -race, 3 times each. Failing now and then on master alike: TestAReattachedFarEndIsAckedAfresh (14 of 300 here, 11 of 300 there), TestALinkWhoseOldConnectionKeepsClosingMidTrialDoesntChurn (9 of 100, 7 of 100; it failed an earlier make test), and only under -race TestARefusedUnsentBoundIsCountedOnceAndLogged (5 of 40, 5 of 40), TestDiagWithoutAnAgentExitsBySysexits and TestAKilledUpdatesChildHoldsTheLock
+- 2026-12-17 full lab, first run, coalescing off: default stream 23m38s, long stream 28m45s; failed TestNotSentLowatKeepsThroughput and TestLinksUnderTraffic/reality (both known on master) and TestCoalescingReachesEveryWriter, whose capture lost 276 of 113,410 packets on the busy machine. It now captures only the two senders' packets: 5 of 5 alone, about 47 s each
+- 2026-12-17 full lab, second run, the final code, coalescing off: default stream 16m51s, over its 15 minutes as on master, long stream 21m41s; failed only TestNotSentLowatKeepsThroughput (known on master); slowest TestCensorMatrix/plain-tcp, 6m18s
+- 2026-12-17 in-progress → review; open: the light-load box (the CPU wake-up above) and the mutation box (the lab tests and the supervisor's hand-over have none)
