@@ -380,6 +380,7 @@ type wgDirection struct {
 	// skipped counts the records left out of the trace since its last line.
 	skipped int
 	lag     wgLag
+	lined   time.Time // the direction's last trace line
 	// seen holds when the latest record of each size ended, for good: at
 	// most one entry a size.
 	seen map[int]time.Time
@@ -414,6 +415,11 @@ type wgSmallInBulk struct {
 // isn't lost with its end.
 const wgTraceSkipLine = 1000
 
+// wgTraceLagEvery is the longest a direction whose packets carry TCP
+// timestamps goes without a trace line: a direction that traces no record
+// for long (its records all left out, or only acks) still shows its lag.
+const wgTraceLagEvery = time.Second
+
 // wgLag is how late the censor reads a direction's packets, by the
 // sender's TCP timestamps (Linux's: milliseconds): a packet's delay is the
 // censor's time since the direction's first stamped packet less the
@@ -426,12 +432,14 @@ type wgLag struct {
 	set     bool
 	least   time.Duration
 	worst   time.Duration // the most since the direction's last trace line
+	stamped bool          // a packet with the option since that line
 }
 
 func (l *wgLag) take(now time.Time, ts uint32) {
 	if !l.set {
 		l.first, l.firstTS, l.set = now, ts, true
 	}
+	l.stamped = true
 	d := now.Sub(l.first) - time.Duration(int32(ts-l.firstTS))*time.Millisecond
 	l.least = min(l.least, d)
 	l.worst = max(l.worst, d-l.least)
@@ -548,8 +556,9 @@ func (m *wgRhythm) closeTrace() error {
 // WGTraceLine is one line of wireguard-rhythm's trace: a record the module
 // judged, on the flow of its direction, and what it made of it. A line of
 // size 0 is no record: the flag the count or burst signal raised in the
-// quiet after a record, at the packet that ended the quiet, or a small
-// record in bulk, which has its own line already.
+// quiet after a record, at the packet that ended the quiet, a small
+// record in bulk, which has its own line already, wgTraceSkipLine records
+// left out, or the direction's lag, wgTraceLagEvery after its last line.
 type WGTraceLine struct {
 	Flow string    `json:"flow"`
 	End  time.Time `json:"end"`
@@ -570,12 +579,12 @@ type WGTraceLine struct {
 	Prev int `json:"prev,omitempty"`
 	// Skipped is how many records of the direction were left out since its
 	// last line for being longer than traceUpTo; a line of size 0 with
-	// wgTraceSkipLine of them is no record.
+	// wgTraceSkipLine of them, or written for its lag, is no record.
 	Skipped int `json:"skipped,omitempty"`
 	// LagMs is the most, in milliseconds, that a packet of the direction
-	// was read late since its last line (wgLag): 0 also without TCP
-	// timestamps.
-	LagMs int64 `json:"lagMs,omitempty"`
+	// was read late since its last line (wgLag); absent if no packet since
+	// had TCP timestamps.
+	LagMs *int64 `json:"lagMs,omitempty"`
 	// Flagged is the connection's flag, once this record showed the
 	// rhythm.
 	Flagged string `json:"flagged,omitempty"`
@@ -590,8 +599,9 @@ func (m *wgRhythm) Inspect(p *Packet, f *Flow) Decision {
 		return Decision{Verdict: Accept}
 	}
 	c, dir := m.conn(f)
+	d := &c.dirs[dir]
 	if p.HasTS {
-		c.dirs[dir].lag.take(f.Last, p.TSval)
+		d.lag.take(f.Last, p.TSval)
 	}
 	if c.flagged == "" {
 		m.settle(c, f, f.Last)
@@ -604,6 +614,9 @@ func (m *wgRhythm) Inspect(p *Packet, f *Flow) Decision {
 		return Decision{Verdict: Accept, Tag: "wireguard-rhythm: stream not framed"}
 	}
 	if c.flagged == "" {
+		if m.trace != nil && d.lag.stamped && f.Last.Sub(d.lined) >= wgTraceLagEvery {
+			m.traced(f, d, 0, f.Last, false, false, 0, "")
+		}
 		return Decision{Verdict: Accept}
 	}
 	return Decision{Verdict: m.verdict, Flow: true, Reason: c.flagged}
@@ -814,7 +827,7 @@ func (m *wgRhythm) idleExchange(c *wgConn, r wgRecord, afterQuiet bool) {
 // traced writes the record's trace line, if the module traces records of
 // its size; otherwise it counts it in skipped, its direction's d, whose
 // wgTraceSkipLine'th makes a line of no record. d is nil for a flag's own
-// line.
+// line; size 0 with d is a line for d's lag.
 func (m *wgRhythm) traced(f *Flow, d *wgDirection, size int, end time.Time, quiet, fresh bool, stood int, flagged string) {
 	if m.trace == nil {
 		return
@@ -827,8 +840,12 @@ func (m *wgRhythm) traced(f *Flow, d *wgDirection, size int, end time.Time, quie
 			}
 			l = WGTraceLine{Flow: l.Flow, End: end}
 		}
-		l.Skipped, l.LagMs = d.skipped, d.lag.worst.Milliseconds()
-		d.skipped, d.lag.worst = 0, 0
+		l.Skipped = d.skipped
+		if d.lag.stamped {
+			ms := d.lag.worst.Milliseconds()
+			l.LagMs = &ms
+		}
+		d.skipped, d.lag.worst, d.lag.stamped, d.lined = 0, 0, false, end
 	}
 	m.writeTrace(l)
 }

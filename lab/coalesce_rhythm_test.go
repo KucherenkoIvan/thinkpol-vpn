@@ -47,8 +47,13 @@ const (
 	// rhythmExtraBatches is how many batches may repeat runs.
 	rhythmExtraBatches = 2
 	// rhythmDirectWithin is the direct measure's: a small record in bulk
-	// from the initiation's own write to this after it is its record.
+	// from rhythmDirectLead before the initiation to this after it, plus
+	// the censor's worst lag near it, is its record.
 	rhythmDirectWithin = 100 * time.Millisecond
+	// rhythmDirectLead is how far the censor's record may come before the
+	// device logged the initiation: the log is written after the write it
+	// reports (the trace led it by up to 8 ms).
+	rhythmDirectLead = 10 * time.Millisecond
 	// rhythmMaxLag is the most the censor may read a packet late in a
 	// kept hold (by TCP timestamps): the signal's 20 ms windows, the
 	// direct measure's 100 ms and the timing of rekeys all assume it reads
@@ -84,14 +89,20 @@ type rhythmHoldRun struct {
 	mb        float64       // what device-a's link wrote over the hold, in MB
 	lag       time.Duration // the most the censor read a packet late
 	cpu       time.Duration // censord's CPU time over the hold
+	// unhealthy: the censor's health failed the hold (censorTrusted), and
+	// nothing else did; a hold that failed otherwise, its checks of the
+	// trace included, ends the run.
+	unhealthy bool
 }
 
 // rekey is one of device-a's handshakes after the first: when WireGuard
 // sent its first initiation, whether it counts, and whether a small record
 // in bulk was within rhythmHitWithin of it, to the server (the way of the
 // load and of the initiation) or either way; direct and directEither are
-// the same within 0 to rhythmDirectWithin after it. A rekey in a transfer
-// on a link the censor cut earlier in it counts, hit every way.
+// the same from rhythmDirectLead before it to rhythmDirectWithin plus lag
+// after it. A rekey after the censor cut a link of the hold is hit every
+// way: the cut is what the censor saw, and until the link's next
+// connection is traced the trace shows only part of the rekey.
 type rekey struct {
 	at                     time.Time
 	counts, hit, hitEither bool
@@ -103,7 +114,8 @@ type rekey struct {
 // smallCauses sorts a hold's small records in bulk to the server by what
 // most likely wrote them: a full record's last frame's tail written alone
 // (the record before it full), else one within rhythmDirectWithin after
-// device-a logged a WireGuard handshake message or keepalive, else lone
+// device-a logged a WireGuard handshake message or keepalive (from
+// rhythmDirectLead before it, the log's own lag), else lone
 // (a liveness frame, or anything else written alone); control is the
 // liveness frames device-a wrote over the hold, all of them.
 type smallCauses struct {
@@ -144,9 +156,11 @@ func (r rhythmHoldRun) countedDirect() (n, hit, hitEither int) {
 	return n, hit, hitEither
 }
 
-// rhythmArmTally is what became of a load and arm's holds.
+// rhythmArmTally is what became of a load and arm's holds: run, repeated
+// for too few rekeys, repeated for the censor's health, or failed
+// otherwise, which ends the run.
 type rhythmArmTally struct {
-	run, fewRekeys, failed int
+	run, fewRekeys, failed, broken int
 }
 
 // TestCoalescingRekeysUnderLoad holds reality, device-a to server-1, under
@@ -163,7 +177,15 @@ type rhythmArmTally struct {
 // is reported beside it and judges nothing.
 //
 // A hold fails, and isn't kept, if the censor read a packet more than
-// rhythmMaxLag late, the queue dropped one, or the censor lost a stream.
+// rhythmMaxLag late or its trace has no lag at all, the queue dropped one,
+// or the censor lost a stream: the next batch runs it again. A hold that
+// fails anything else, the off arm's timing of rekeys or the trace's count
+// of records included, ends the run: those say the check's own reading is
+// wrong, and a rerun would keep only the holds where it happened to hold.
+// A load at which the off arm hits every rekey is not decided (ceiling).
+//
+// THINKPOL_LAB_COALESCE_LOADS, a comma-separated list of the loads' names
+// (20M, saturating), runs only those.
 //
 // A measurement (THINKPOL_LAB_COALESCE=1): 7.5 minutes a hold at real
 // time, four holds at once, each batch one of every load and arm, so what
@@ -183,9 +205,13 @@ func TestCoalescingRekeysUnderLoad(t *testing.T) {
 	if wgTimerScale != 1 || want < rhythmRuns {
 		t.Logf("a trial, not the gate: WireGuard's timers sped up by %d, %d runs an arm; the gate is THINKPOL_LAB_WG_TIMER_SCALE=1 and %d", wgTimerScale, want, rhythmRuns)
 	}
+	loadsRun, err := rhythmLoadsNamed(os.Getenv("THINKPOL_LAB_COALESCE_LOADS"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var kept []rhythmHoldRun
 	tally := map[[2]string]*rhythmArmTally{}
-	for _, l := range rhythmLoads {
+	for _, l := range loadsRun {
 		for _, arm := range []string{"on", "off"} {
 			tally[[2]string{l.name, arm}] = &rhythmArmTally{}
 		}
@@ -198,9 +224,10 @@ func TestCoalescingRekeysUnderLoad(t *testing.T) {
 		}
 		return n
 	}
+	ended := false
 	for batch := range want + rhythmExtraBatches {
 		var loads []rhythmLoad
-		for _, l := range rhythmLoads {
+		for _, l := range loadsRun {
 			if min(has(l.name, "on"), has(l.name, "off")) < want {
 				loads = append(loads, l)
 			}
@@ -209,7 +236,7 @@ func TestCoalescingRekeysUnderLoad(t *testing.T) {
 			break
 		}
 		var mu sync.Mutex
-		failed := 0
+		failed, broken := 0, 0
 		t.Run(fmt.Sprintf("batch %d", batch+1), func(t *testing.T) {
 			for _, l := range loads {
 				for _, arm := range []string{"on", "off"} {
@@ -217,17 +244,22 @@ func TestCoalescingRekeysUnderLoad(t *testing.T) {
 						t.Parallel()
 						n := 0
 						var r rhythmHoldRun
-						// A hold that failed (lag, drops, a lost stream)
-						// isn't kept: the next batch runs it again.
+						// A hold the censor's health failed (lag, drops,
+						// a lost stream) isn't kept: the next batch runs
+						// it again. One that failed otherwise, before it
+						// returned too, ends the run.
 						defer func() {
 							mu.Lock()
 							defer mu.Unlock()
 							a := tally[[2]string{l.name, arm}]
 							a.run++
 							switch {
-							case t.Failed():
+							case t.Failed() && r.unhealthy:
 								a.failed++
 								failed++
+							case t.Failed():
+								a.broken++
+								broken++
 							case n < rhythmCounted:
 								a.fewRekeys++
 							default:
@@ -243,6 +275,11 @@ func TestCoalescingRekeysUnderLoad(t *testing.T) {
 				}
 			}
 		})
+		if broken > 0 {
+			t.Errorf("batch %d: %d holds failed on more than the censor's health: the run ends, nothing judged", batch+1, broken)
+			ended = true
+			break
+		}
 		// Every hold failing is the lab or the check, not chance: running
 		// the batch again would fail alike.
 		if failed == 2*len(loads) {
@@ -250,12 +287,16 @@ func TestCoalescingRekeysUnderLoad(t *testing.T) {
 			break
 		}
 	}
-	for _, l := range rhythmLoads {
+	for _, l := range loadsRun {
 		for _, arm := range []string{"on", "off"} {
-			if n := has(l.name, arm); n < want {
+			if n := has(l.name, arm); n < want && !ended {
 				t.Errorf("%s, coalescing %s: %d runs kept, want %d", l.name, arm, n, want)
 			}
 			t.Logf("TP337 %s %s: %s", l.name, arm, armSummary(kept, l.name, arm, *tally[[2]string{l.name, arm}]))
+		}
+		if ended {
+			t.Logf("TP337 %s: not judged, the run ended", l.name)
+			continue
 		}
 		says, err := judgeRekeys(kept, l.name)
 		t.Logf("TP337 %s: %s", l.name, says)
@@ -266,8 +307,30 @@ func TestCoalescingRekeysUnderLoad(t *testing.T) {
 	}
 }
 
+// rhythmLoadsNamed is the loads names lists, comma-separated, in
+// rhythmLoads' order; every load for "".
+func rhythmLoadsNamed(names string) ([]rhythmLoad, error) {
+	if names == "" {
+		return rhythmLoads, nil
+	}
+	want := strings.Split(names, ",")
+	for _, n := range want {
+		if !slices.ContainsFunc(rhythmLoads, func(l rhythmLoad) bool { return l.name == n }) {
+			return nil, fmt.Errorf("THINKPOL_LAB_COALESCE_LOADS=%q: no load %q (20M, saturating)", names, n)
+		}
+	}
+	var out []rhythmLoad
+	for _, l := range rhythmLoads {
+		if slices.Contains(want, l.name) {
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
 // armSummary is what a load and arm's kept holds showed, and how many
-// were run, repeated for counting too few rekeys, or failed.
+// were run, repeated for counting too few rekeys or for the censor's
+// health, or failed otherwise.
 func armSummary(runs []rhythmHoldRun, load, arm string, a rhythmArmTally) string {
 	var tails, hs, kas, lone, control, lag, cpu []float64
 	for _, r := range runs {
@@ -289,8 +352,8 @@ func armSummary(runs []rhythmHoldRun, load, arm string, a rhythmArmTally) string
 		}
 		return fmt.Sprintf(f+"–"+f, slices.Min(v), slices.Max(v))
 	}
-	return fmt.Sprintf("%d holds run, %d repeated for fewer than %d counted rekeys, %d failed; per MB written, small records in bulk to the server: tails %s, handshakes %s, keepalives %s, lone %s (liveness frames written %s); the censor's lag %s ms, its CPU %s s a hold",
-		a.run, a.fewRekeys, rhythmCounted, a.failed, span(tails, "%.2f"), span(hs, "%.3f"), span(kas, "%.3f"), span(lone, "%.2f"), span(control, "%.2f"), span(lag, "%.0f"), span(cpu, "%.0f"))
+	return fmt.Sprintf("%d holds run, %d repeated for fewer than %d counted rekeys, %d failed the censor's health and were repeated, %d failed otherwise; per MB written, small records in bulk to the server: tails %s, handshakes %s, keepalives %s, lone %s (liveness frames written %s); the censor's lag %s ms, its CPU %s s a hold",
+		a.run, a.fewRekeys, rhythmCounted, a.failed, a.broken, span(tails, "%.2f"), span(hs, "%.3f"), span(kas, "%.3f"), span(lone, "%.2f"), span(control, "%.2f"), span(lag, "%.0f"), span(cpu, "%.0f"))
 }
 
 // judgeRekeys compares the arms' pooled shares of hit rekeys at a load.
@@ -327,6 +390,11 @@ func judgeShares(runs []rhythmHoldRun, load string, count func(rhythmHoldRun) (n
 		return says, fmt.Errorf("%s: not decided, an arm counted no rekey: %s", load, says)
 	case either[0]*n[1] > either[1]*n[0], hit[0]*n[1] > hit[1]*n[0]:
 		return says, fmt.Errorf("%s: coalescing shows a larger share of rekeys as small records in bulk: %s", load, says)
+	case either[1] == n[1]:
+		// The off arm hits every rekey, either way (to the server too, a
+		// hit there being one either way): no share of the on arm's can be
+		// above it, so a pass would say nothing.
+		return says, fmt.Errorf("%s: not decided (ceiling), coalescing off hits every rekey: %s", load, says)
 	}
 	return says, nil
 }
@@ -470,6 +538,8 @@ func holdUnderLoad(t *testing.T, load rhythmLoad, arm string, batch int) rhythmH
 	}
 	var says []string
 	var off []time.Duration
+	// checks are the hold's own reading failing: they end the run.
+	var checks []error
 	for _, k := range r.rekeys {
 		near := "no small record to the server near it"
 		if d, ok := nearestAfter(tr.small, k.at); ok && d <= rhythmHitWithin {
@@ -478,7 +548,7 @@ func holdUnderLoad(t *testing.T, load rhythmLoad, arm string, batch int) rhythmH
 		} else if arm == "off" {
 			// Each handshake has a record of its own there: one the trace
 			// lacks says the log doesn't time what the censor sees.
-			t.Errorf("the rekey device-a logged at %.1fs has no small record in the trace within %v: the rekeys aren't timed", k.at.Sub(start).Seconds(), rhythmHitWithin)
+			checks = append(checks, fmt.Errorf("the rekey device-a logged at %.1fs has no small record in the trace within %v: the rekeys aren't timed", k.at.Sub(start).Seconds(), rhythmHitWithin))
 		}
 		says = append(says, fmt.Sprintf("%.2fs %s, the censor's lag %v (counts %v, hit %v, either way %v, within 100 ms %v, either way %v, cut %v)",
 			k.at.Sub(start).Seconds(), near, k.lag, k.counts, k.hit, k.hitEither, k.direct, k.directEither, k.cut))
@@ -494,21 +564,34 @@ func holdUnderLoad(t *testing.T, load rhythmLoad, arm string, batch int) rhythmH
 	if len(r.flags) > 0 {
 		keepRhythmTrace(t, router, fmt.Sprintf("TP337-%s-%s-batch%d", load.name, arm, batch+1))
 	}
-	for _, err := range censorTrusted(c.start, stats, r.lag, tr.unframed) {
-		t.Error(err)
-	}
 	// A flag ends its link's trace; without one, the trace has what the
 	// device wrote.
 	if len(tr.flags) == 0 && tr.records < int(wrote.records)*99/100 {
-		t.Errorf("the trace has %d records to the server of %d the link wrote", tr.records, wrote.records)
+		checks = append(checks, fmt.Errorf("the trace has %d records to the server of %d the link wrote", tr.records, wrote.records))
 	}
+	health := censorTrusted(c.start, stats, r.lag, len(tr.lags) > 0, tr.unframed)
+	for _, err := range health {
+		t.Errorf("the censor's health (the hold is run again): %v", err)
+	}
+	for _, err := range checks {
+		t.Errorf("the check (the run ends): %v", err)
+	}
+	r.unhealthy = rerunFor(health, checks)
 	return r
+}
+
+// rerunFor says a failed hold is run again: the censor's health failed it
+// and none of the hold's checks did.
+func rerunFor(health, checks []error) bool {
+	return len(health) > 0 && len(checks) == 0
 }
 
 // censorTrusted is what makes a hold's censor untrustworthy: the kernel
 // dropped packets on their way to it (from to to), it read a packet more
-// than rhythmMaxLag late, or it couldn't follow a link's stream.
-func censorTrusted(from, to censor.QueueStats, lag time.Duration, unframed []string) []error {
+// than rhythmMaxLag late, its trace has no lag (sampled false: no TCP
+// timestamps, so the bound checked nothing), or it couldn't follow a
+// link's stream.
+func censorTrusted(from, to censor.QueueStats, lag time.Duration, sampled bool, unframed []string) []error {
 	var errs []error
 	if to.QueueDropped > from.QueueDropped || to.UserDropped > from.UserDropped {
 		errs = append(errs, fmt.Errorf("the kernel dropped packets on their way to the censor (queue %d → %d, socket %d → %d): what it judged is incomplete",
@@ -516,6 +599,9 @@ func censorTrusted(from, to censor.QueueStats, lag time.Duration, unframed []str
 	}
 	if lag > rhythmMaxLag {
 		errs = append(errs, fmt.Errorf("the censor read a packet %v late, more than %v: its records' times are off by as much", lag, rhythmMaxLag))
+	}
+	if !sampled {
+		errs = append(errs, fmt.Errorf("the trace has no lag: without TCP timestamps how late the censor read is unknown"))
 	}
 	if len(unframed) > 0 {
 		errs = append(errs, fmt.Errorf("the censor couldn't frame %v: what it missed there is unknown", unframed))
@@ -648,7 +734,7 @@ func causesOf(events []tracedEvent, sends []wgSend) smallCauses {
 		after := func(keepalive bool) bool {
 			return slices.ContainsFunc(sends, func(s wgSend) bool {
 				d := e.at.Sub(s.at)
-				return s.keepalive == keepalive && d >= 0 && d <= rhythmDirectWithin
+				return s.keepalive == keepalive && d >= -rhythmDirectLead && d <= rhythmDirectWithin
 			})
 		}
 		switch {
@@ -752,19 +838,19 @@ function cut(t, n,   i) {
   if (i == 0) return t
   return substr(substr(t, 1, length(t) - 1), 1, i + n) "Z"
 }
-function flush(f) { if (lm[f] > 0) print "lag", lb[f], lm[f], f; lm[f] = 0 }
+function flush(f) { if (f in lm) print "lag", lb[f], lm[f], f; delete lm[f] }
 {
-  flow = val("flow"); end = val("end"); size = val("size") + 0; lag = val("lagMs") + 0
+  flow = val("flow"); end = val("end"); size = val("size") + 0; lag = val("lagMs")
   out = flow ~ /:443$/
   if (val("smallInBulk") != "") print "event", end, val("prev") + 0, flow
   if (out && size > 0 && size <= 595 && cut(end, 2) != last) { last = cut(end, 2); print "small", last, flow }
   if (out) n += (size > 0) + val("skipped")
-  if (lag > 0) {
+  if (lag != "") {
     if (cut(end, 1) != lb[flow]) { flush(flow); lb[flow] = cut(end, 1) }
-    if (lag > lm[flow]) lm[flow] = lag
+    if (!(flow in lm) || lag + 0 > lm[flow]) lm[flow] = lag + 0
   }
 }
-END { for (f in lm) flush(f); print "records", n + 0 }' "$1"`
+END { for (f in lm) print "lag", lb[f], lm[f], f; print "records", n + 0 }' "$1"`
 
 // readLinkVerdicts reads off the verdict log what the censor did to the
 // links' flows: each connection's cut (the trace lacks those of the signals
@@ -841,9 +927,11 @@ func parsePicked(out string) (rhythmTraced, error) {
 
 // judgeHold is the handshakes after the first as rekeys: one counts if it
 // falls in a transfer, from its start for rhythmLoadOn, rhythmEdge or more
-// from its edges; on a link the censor had cut in that transfer before it,
-// which no load then crossed, it counts as hit, every way, since the
-// censor saw something there.
+// from its edges; one after a cut of the hold is hit, every way, since the
+// censor saw something there (from the cut until the link's next
+// connection is traced; simplest, every later rekey). The direct measure's
+// window reaches past the rekey rhythmDirectWithin plus the censor's worst
+// lag within rhythmHitWithin of it.
 func judgeHold(hs []handshake, transfers []time.Time, tr rhythmTraced) []rekey {
 	var out []rekey
 	for i, h := range hs {
@@ -857,13 +945,18 @@ func judgeHold(hs []handshake, transfers []time.Time, tr rhythmTraced) []rekey {
 				continue
 			}
 			k.counts = true
-			k.cut = k.cut || slices.ContainsFunc(tr.flags, func(f tracedFlag) bool { return !f.at.Before(x) && f.at.Before(h.sent) })
+		}
+		k.cut = slices.ContainsFunc(tr.flags, func(f tracedFlag) bool { return f.at.Before(h.sent) })
+		for _, x := range tr.lags {
+			if x.at.Sub(h.sent).Abs() <= rhythmHitWithin {
+				k.lag = max(k.lag, x.lag)
+			}
 		}
 		for _, e := range tr.events {
 			if d := e.at.Sub(h.sent); d.Abs() <= rhythmHitWithin {
 				k.hitEither = true
 				k.hit = k.hit || e.toServer
-				if d >= 0 && d <= rhythmDirectWithin {
+				if d >= -rhythmDirectLead && d <= rhythmDirectWithin+k.lag {
 					k.directEither = true
 					k.direct = k.direct || e.toServer
 				}
@@ -871,11 +964,6 @@ func judgeHold(hs []handshake, transfers []time.Time, tr rhythmTraced) []rekey {
 		}
 		if k.cut {
 			k.hit, k.hitEither, k.direct, k.directEither = true, true, true, true
-		}
-		for _, x := range tr.lags {
-			if x.at.Sub(h.sent).Abs() <= rhythmHitWithin {
-				k.lag = max(k.lag, x.lag)
-			}
 		}
 		out = append(out, k)
 	}
@@ -949,9 +1037,10 @@ func TestTransfersIn(t *testing.T) {
 
 // TestRhythmPick: the node's pick of a trace, read back: small records to
 // the server once per 10 ms, events both ways each with the record before
-// it, the most lag of each flow's 100 ms, and every record to the server
-// counted, those left out of the trace included; records from the server
-// and lines of no record aren't. The pick runs in a Linux node.
+// it, the most lag of each flow's 100 ms, a lag of 0 too (a line without
+// one has none), and every record to the server counted, those left out of
+// the trace included; records from the server and lines of no record
+// aren't. The pick runs in a Linux node.
 func TestRhythmPick(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the pick runs in a Linux node: its awk, sed and bash")
@@ -964,7 +1053,8 @@ func TestRhythmPick(t *testing.T) {
 {"flow":"tcp 203.0.113.9:443-\u003e192.0.2.1:40000","end":"2026-12-01T10:02:01Z","size":0,"smallInBulk":512,"prev":1452}
 {"flow":"tcp 203.0.113.9:443-\u003e192.0.2.1:40000","end":"2026-12-01T10:02:01Z","size":507,"skipped":9,"lagMs":120}
 {"flow":"tcp 192.0.2.1:40000-\u003e203.0.113.9:443","end":"2026-12-01T10:02:02Z","size":0,"skipped":1000,"lagMs":2}
-{"flow":"tcp 192.0.2.1:40000-\u003e203.0.113.9:443","end":"2026-12-01T10:02:03Z","size":0}
+{"flow":"tcp 192.0.2.1:40000-\u003e203.0.113.9:443","end":"2026-12-01T10:02:03Z","size":0,"lagMs":0}
+{"flow":"tcp 192.0.2.1:40000-\u003e203.0.113.9:443","end":"2026-12-01T10:02:04Z","size":0}
 `
 	path := filepath.Join(t.TempDir(), "rhythm.jsonl")
 	if err := os.WriteFile(path, []byte(trace), 0o644); err != nil {
@@ -981,7 +1071,7 @@ func TestRhythmPick(t *testing.T) {
 	slices.SortFunc(tr.lags, func(a, b tracedLag) int { return a.at.Compare(b.at) })
 	if err != nil || tr.records != 1044 || !slices.Equal(tr.small, []time.Time{at(200), at(250)}) ||
 		!slices.Equal(tr.events, []tracedEvent{{at(201), true, 16406}, {at(1000), false, 1452}}) ||
-		!slices.Equal(tr.lags, []tracedLag{{at(200), 9 * time.Millisecond}, {at(1000), 120 * time.Millisecond}, {at(2000), 2 * time.Millisecond}}) {
+		!slices.Equal(tr.lags, []tracedLag{{at(200), 9 * time.Millisecond}, {at(1000), 120 * time.Millisecond}, {at(2000), 2 * time.Millisecond}, {at(3000), 0}}) {
 		t.Errorf("got %+v, %v, from %q", tr, err, out)
 	}
 }
@@ -1028,9 +1118,9 @@ time=2026-12-01T10:02:00.201Z level=DEBUG msg="peer(AAAA…AAAA) - Sending hands
 }
 
 // TestCausesOf: a small record in bulk to the server after a full record
-// is a tail, whatever else is near; else one 0 to 100 ms after a handshake
-// message, else after a keepalive; else lone; those from the server don't
-// count.
+// is a tail, whatever else is near; else one from 10 ms before to 100 ms
+// after a handshake message, else after a keepalive; else lone; those from
+// the server don't count.
 func TestCausesOf(t *testing.T) {
 	base := time.Unix(1_700_000_000, 0)
 	ms := func(n int) time.Time { return base.Add(time.Duration(n) * time.Millisecond) }
@@ -1040,12 +1130,13 @@ func TestCausesOf(t *testing.T) {
 		{ms(1000), true, 1452},                 // with the handshake
 		{ms(1100), true, 1452},                 // 100 ms after
 		{ms(1101), true, 1452},                 // 101 ms after: lone
-		{ms(999), true, 1452},                  // before it: lone
+		{ms(990), true, 1452},                  // 10 ms before: the log's lag
+		{ms(989), true, 1452},                  // 11 ms before: lone
 		{ms(5050), true, 1452},                 // after the keepalive
 		{ms(5050), true, rhythmFullRecord - 1}, // not full: after the keepalive
 		{ms(1000), false, rhythmFullRecord},    // from the server
 	}, sends)
-	if want := (smallCauses{tails: 1, handshakes: 2, keepalives: 2, lone: 2}); got != want {
+	if want := (smallCauses{tails: 1, handshakes: 3, keepalives: 2, lone: 2}); got != want {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
@@ -1092,9 +1183,10 @@ func TestReadLinkVerdicts(t *testing.T) {
 
 // TestJudgeHold: the handshakes after the first count from 300 ms into a
 // transfer to 300 ms before its end; each is hit by a small record in bulk
-// within a second, and directly by one 0 to 100 ms after it, whose way it
-// went kept apart; one on a link cut earlier in its transfer is hit every
-// way; the most lag within a second of it is kept.
+// within a second, and directly by one from 10 ms before it to 100 ms and
+// the most lag within a second of it after, whose way it went kept apart;
+// one after a cut of the hold is hit every way, in a later transfer too;
+// the most lag within a second of it is kept.
 func TestJudgeHold(t *testing.T) {
 	start := time.Unix(1_700_000_000, 0)
 	ms := func(n int) time.Time { return start.Add(time.Duration(n) * time.Millisecond) }
@@ -1123,12 +1215,18 @@ func TestJudgeHold(t *testing.T) {
 		{"hit directly with it", ms(1000), []tracedEvent{{ms(1000), true, 0}}, nil, nil, rekey{counts: true, hit: true, hitEither: true, direct: true, directEither: true}},
 		{"hit directly 100 ms after", ms(1000), []tracedEvent{{ms(1100), true, 0}}, nil, nil, rekey{counts: true, hit: true, hitEither: true, direct: true, directEither: true}},
 		{"101 ms after", ms(1000), []tracedEvent{{ms(1101), true, 0}}, nil, nil, rekey{counts: true, hit: true, hitEither: true}},
-		{"1 ms before", ms(1000), []tracedEvent{{ms(999), true, 0}}, nil, nil, rekey{counts: true, hit: true, hitEither: true}},
+		{"directly 1 ms before", ms(1000), []tracedEvent{{ms(999), true, 0}}, nil, nil, rekey{counts: true, hit: true, hitEither: true, direct: true, directEither: true}},
 		{"directly from the server", ms(1000), []tracedEvent{{ms(1050), false, 0}}, nil, nil, rekey{counts: true, hitEither: true, directEither: true}},
 		{"the cut it caused", ms(1000), nil, []tracedFlag{{ms(1010), "x"}}, nil, rekey{counts: true}},
 		{"cut before it in the transfer", ms(1000), nil, []tracedFlag{{ms(900), "x"}}, nil, cut},
-		{"cut in the transfer before", ms(4333), nil, []tracedFlag{{ms(900), "x"}}, nil, rekey{counts: true}},
-		{"cut, in the quiet", ms(2500), nil, []tracedFlag{{ms(900), "x"}}, nil, rekey{}},
+		{"cut in the transfer before", ms(4333), nil, []tracedFlag{{ms(900), "x"}}, nil, cut},
+		{"cut, in the quiet", ms(2500), nil, []tracedFlag{{ms(900), "x"}}, nil, rekey{hit: true, hitEither: true, direct: true, directEither: true, cut: true}},
+		{"directly 10 ms before", ms(1000), []tracedEvent{{ms(990), true, 0}}, nil, nil, rekey{counts: true, hit: true, hitEither: true, direct: true, directEither: true}},
+		{"11 ms before", ms(1000), []tracedEvent{{ms(989), true, 0}}, nil, nil, rekey{counts: true, hit: true, hitEither: true}},
+		{"directly 100 ms and the lag after", ms(1000), []tracedEvent{{ms(1140), true, 0}}, nil, []tracedLag{{ms(1500), 40 * time.Millisecond}},
+			rekey{counts: true, hit: true, hitEither: true, direct: true, directEither: true, lag: 40 * time.Millisecond}},
+		{"1 ms past the lag", ms(1000), []tracedEvent{{ms(1141), true, 0}}, nil, []tracedLag{{ms(1500), 40 * time.Millisecond}},
+			rekey{counts: true, hit: true, hitEither: true, lag: 40 * time.Millisecond}},
 		{"the lag near it", ms(1000), nil, nil, []tracedLag{{ms(0), 40 * time.Millisecond}, {ms(1500), 30 * time.Millisecond}, {ms(2001), 90 * time.Millisecond}, {ms(-1), 80 * time.Millisecond}},
 			rekey{counts: true, lag: 40 * time.Millisecond}},
 	} {
@@ -1143,8 +1241,9 @@ func TestJudgeHold(t *testing.T) {
 // TestJudgeRekeys: the check passes while coalescing's share of hit rekeys,
 // pooled over a load's runs, is at most the other arm's, to the server and
 // either way; rekeys that don't count and other loads' are left out, and an
-// arm without a counted rekey decides nothing. The direct measure judges
-// its own hits alike.
+// arm without a counted rekey decides nothing, nor does an off arm that
+// hits every rekey, either measure (ceiling). The direct measure judges its
+// own hits alike.
 func TestJudgeRekeys(t *testing.T) {
 	// n rekeys counted, hit of them to the server and either of them
 	// either way, and one hit that doesn't count; direct sets the direct
@@ -1166,8 +1265,17 @@ func TestJudgeRekeys(t *testing.T) {
 		want string // in the error, "" for a pass
 	}{
 		{"fewer", func(d bool) []rhythmHoldRun {
-			return []rhythmHoldRun{run("a", "on", 3, 0, 1, d), run("a", "off", 3, 3, 3, d)}
+			return []rhythmHoldRun{run("a", "on", 3, 0, 1, d), run("a", "off", 3, 2, 2, d)}
 		}, ""},
+		{"off hits every rekey", func(d bool) []rhythmHoldRun {
+			return []rhythmHoldRun{run("a", "on", 3, 1, 1, d), run("a", "off", 3, 3, 3, d)}
+		}, "not decided (ceiling)"},
+		{"off hits every rekey either way", func(d bool) []rhythmHoldRun {
+			return []rhythmHoldRun{run("a", "on", 3, 0, 1, d), run("a", "off", 3, 1, 3, d)}
+		}, "not decided (ceiling)"},
+		{"a larger share, off at the ceiling either way", func(d bool) []rhythmHoldRun {
+			return []rhythmHoldRun{run("a", "on", 3, 2, 3, d), run("a", "off", 3, 1, 3, d)}
+		}, "larger share"},
 		{"as many", func(d bool) []rhythmHoldRun {
 			return []rhythmHoldRun{run("a", "on", 3, 2, 2, d), run("a", "off", 3, 2, 2, d)}
 		}, ""},
@@ -1207,8 +1315,8 @@ func TestJudgeRekeys(t *testing.T) {
 
 // TestCensorTrusted: a hold's censor is trusted unless the kernel dropped a
 // packet on its way to it, either counter, it read one over 100 ms late,
-// or it couldn't follow a stream; counters that went down (a new queue)
-// aren't drops.
+// its trace has no lag at all, or it couldn't follow a stream; counters
+// that went down (a new queue) aren't drops.
 func TestCensorTrusted(t *testing.T) {
 	q := func(queue, user uint64) censor.QueueStats {
 		return censor.QueueStats{QueueDropped: queue, UserDropped: user}
@@ -1217,24 +1325,61 @@ func TestCensorTrusted(t *testing.T) {
 		name     string
 		from, to censor.QueueStats
 		lag      time.Duration
+		sampled  bool
 		unframed []string
 		want     []string
 	}{
-		{"none", q(3, 4), q(3, 4), 100 * time.Millisecond, nil, nil},
-		{"the queue dropped", q(3, 4), q(4, 4), 0, nil, []string{"dropped"}},
-		{"the socket dropped", q(3, 4), q(3, 5), 0, nil, []string{"dropped"}},
-		{"counters down", q(3, 4), q(0, 0), 0, nil, nil},
-		{"101 ms late", q(0, 0), q(0, 0), 101 * time.Millisecond, nil, []string{"late"}},
-		{"a stream lost", q(0, 0), q(0, 0), 0, []string{"tcp a->b"}, []string{"couldn't frame"}},
-		{"all", q(0, 0), q(1, 1), time.Second, []string{"tcp a->b"}, []string{"dropped", "late", "couldn't frame"}},
+		{"none", q(3, 4), q(3, 4), 100 * time.Millisecond, true, nil, nil},
+		{"the queue dropped", q(3, 4), q(4, 4), 0, true, nil, []string{"dropped"}},
+		{"the socket dropped", q(3, 4), q(3, 5), 0, true, nil, []string{"dropped"}},
+		{"counters down", q(3, 4), q(0, 0), 0, true, nil, nil},
+		{"101 ms late", q(0, 0), q(0, 0), 101 * time.Millisecond, true, nil, []string{"late"}},
+		{"no lag sampled", q(0, 0), q(0, 0), 0, false, nil, []string{"no lag"}},
+		{"a stream lost", q(0, 0), q(0, 0), 0, true, []string{"tcp a->b"}, []string{"couldn't frame"}},
+		{"all", q(0, 0), q(1, 1), time.Second, false, []string{"tcp a->b"}, []string{"dropped", "late", "no lag", "couldn't frame"}},
 	} {
-		errs := censorTrusted(c.from, c.to, c.lag, c.unframed)
+		errs := censorTrusted(c.from, c.to, c.lag, c.sampled, c.unframed)
 		ok := len(errs) == len(c.want)
 		for i := range errs {
 			ok = ok && strings.Contains(errs[i].Error(), c.want[i])
 		}
 		if !ok {
 			t.Errorf("%s: %v, want errors with %q", c.name, errs, c.want)
+		}
+	}
+}
+
+// TestRerunFor: a hold the censor's health failed is run again, unless a
+// check of its own failed too; one only a check failed isn't.
+func TestRerunFor(t *testing.T) {
+	e := []error{fmt.Errorf("x")}
+	for _, c := range []struct {
+		health, checks []error
+		want           bool
+	}{{e, nil, true}, {e, e, false}, {nil, e, false}, {nil, nil, false}} {
+		if got := rerunFor(c.health, c.checks); got != c.want {
+			t.Errorf("health %v, checks %v: %v, want %v", c.health, c.checks, got, c.want)
+		}
+	}
+}
+
+// TestRhythmLoadsNamed: the loads a list names, in their own order; none
+// listed is all; a name of no load is an error.
+func TestRhythmLoadsNamed(t *testing.T) {
+	names := func(ls []rhythmLoad) (out []string) {
+		for _, l := range ls {
+			out = append(out, l.name)
+		}
+		return out
+	}
+	for in, want := range map[string][]string{"": {"20M", "saturating"}, "20M": {"20M"}, "saturating,20M": {"20M", "saturating"}} {
+		if got, err := rhythmLoadsNamed(in); err != nil || !slices.Equal(names(got), want) {
+			t.Errorf("%q: %v, %v; want %v", in, names(got), err, want)
+		}
+	}
+	for _, bad := range []string{"20m", "20M,", "20M,other"} {
+		if got, err := rhythmLoadsNamed(bad); err == nil {
+			t.Errorf("%q: %v, want an error", bad, names(got))
 		}
 	}
 }

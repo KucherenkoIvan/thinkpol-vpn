@@ -46,12 +46,14 @@ func ParseQueueStats(proc string, queue uint16) (QueueStats, error) {
 }
 
 // receiveBufferHolds checks a socket's receive buffer as SO_RCVBUF reads it
-// back against the want it was set to: the kernel doubles what it was set
-// to, and a SetReadBuffer without the right to SO_RCVBUFFORCE falls back
-// to SO_RCVBUF, capped at the host's rmem_max, without a word.
+// back against the want it was set to: Linux doubles what it was set to
+// (its bookkeeping), so a buffer that holds want reads back 2 × want; a
+// SetReadBuffer without the right to SO_RCVBUFFORCE falls back to
+// SO_RCVBUF, capped at the host's rmem_max, without a word, and reads back
+// twice that cap.
 func receiveBufferHolds(got, want int) error {
-	if got < want {
-		return fmt.Errorf("%d bytes, want %d or more (SO_RCVBUFFORCE refused?)", got, want)
+	if got < 2*want {
+		return fmt.Errorf("%d bytes read back, want %d or more, twice the %d set (SO_RCVBUFFORCE refused?)", got, 2*want, want)
 	}
 	return nil
 }

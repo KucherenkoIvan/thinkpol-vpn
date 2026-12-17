@@ -2223,8 +2223,10 @@ func TestWGRhythmTraceUpTo(t *testing.T) {
 // TestWGRhythmTraceLag: each line has the most a packet of its direction
 // was read late since the line before, by the sender's TCP timestamps
 // against the least delay seen: a record read 80 ms late, a delay that
-// drops below the first's, and a long record left out of the trace, whose
-// lag the next line carries. Packets without the option change nothing.
+// drops below the first's, and a long record left out of the trace a
+// second after the direction's last line, which writes a line of no
+// record for its lag. A line since which no packet had the option has no
+// lag, and such a packet writes no line of its own.
 func TestWGRhythmTraceLag(t *testing.T) {
 	path := t.TempDir() + "/rhythm.jsonl"
 	m, err := newWGRhythm(json.RawMessage(`{"trace": "` + path + `", "traceUpTo": 600}`))
@@ -2254,8 +2256,11 @@ func TestWGRhythmTraceLag(t *testing.T) {
 	send(4500*ms, 512, 0, false)        // no timestamp
 	send(5000*ms, 512, base+4005, true) // 5 ms ahead of the first: the new least
 	send(6000*ms, 512, base+4995, true)
-	send(7055*ms, 900, base+6000, true) // left out, 60 ms late against the new least
+	send(7000*ms, 900, base+5940, true) // left out, 65 ms late against the new least, 1 s after the last line
 	send(8000*ms, 512, base+7000, true)
+	send(9500*ms, 900, 0, false) // left out, no timestamp: no line of its own
+	send(10000*ms, 512, base+9000, true)
+	send(10500*ms, 900, base+9500, true) // left out, 0.5 s after the last line: no line
 	if err := m.(*wgRhythm).closeTrace(); err != nil {
 		t.Fatal(err)
 	}
@@ -2263,17 +2268,25 @@ func TestWGRhythmTraceLag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got []int64
+	// lag is -1 for a line without one.
+	type line struct {
+		size, skipped int
+		lag           int64
+	}
+	var got []line
 	for l := range strings.Lines(string(b)) {
 		var tl WGTraceLine
 		if err := json.Unmarshal([]byte(l), &tl); err != nil {
 			t.Fatal(err)
 		}
-		if tl.Size == 512 {
-			got = append(got, tl.LagMs)
+		lag := int64(-1)
+		if tl.LagMs != nil {
+			lag = *tl.LagMs
 		}
+		got = append(got, line{tl.Size, tl.Skipped, lag})
 	}
-	if want := []int64{0, 0, 80, 10, 0, 0, 10, 60}; !slices.Equal(got, want) {
-		t.Errorf("lags %v, want %v", got, want)
+	want := []line{{512, 0, 0}, {512, 0, 0}, {512, 0, 80}, {512, 0, 10}, {512, 0, -1}, {512, 0, 0}, {512, 0, 10}, {0, 1, 65}, {512, 0, 5}, {512, 1, 5}}
+	if !slices.Equal(got, want) {
+		t.Errorf("lines %v, want %v", got, want)
 	}
 }

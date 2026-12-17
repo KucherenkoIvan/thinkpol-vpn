@@ -35,9 +35,9 @@
 // the host's rmem_max: the router's root may), a TCP window or more: an
 // unpaced sender's burst waits for the censor instead of being dropped,
 // which under load stalled links long enough to be redialed (TP-337).
-// censord reads the socket's buffer back and refuses to start with less:
-// without the right to force it, setting it falls back to rmem_max
-// without a word.
+// censord reads the socket's buffer back and refuses to start with less
+// (Linux reads back twice what was set: 32 MiB): without the right to
+// force it, setting it falls back to rmem_max without a word.
 //
 // The engine times each packet when censord reads it ([Flow.Last]), not
 // when it crossed: a backlog in the queue gives many packets, and the
@@ -549,7 +549,10 @@
 // a saturated link judges ten thousand records a second. Each line has the
 // most a packet of its direction was read late since the line before
 // (lagMs), by the sender's TCP timestamps against the least delay the
-// direction showed; a censor that falls behind shows there. A flag the steady or keepalive signals raise comes after its
+// direction showed, absent when no packet since had the option; a
+// direction whose packets have it and that traced no line for 1 s writes
+// a line of no record (size 0) for its lag, and its records left out, at
+// its next packet; a censor that falls behind shows there. A flag the steady or keepalive signals raise comes after its
 // record's line, so the verdict log, not the trace, has every flag.
 //
 // # Fully encrypted traffic, the prober and the server hello
