@@ -88,6 +88,7 @@ func (t *Transport) newLink(tlsConn, tcp net.Conn, s transport.Shaping, bound un
 }
 
 func (l *link) setShaping(s transport.Shaping) {
+	l.co.room.Store(int64(recordRoom(s.Padding)))
 	s = effectiveShaping(s)
 	l.shaping.Store(&s)
 }
@@ -104,10 +105,11 @@ func effectiveShaping(s transport.Shaping) transport.Shaping {
 
 // MinRecord is the smallest record a link writes when its shaping asks for
 // no padding: every record, however many frames it carries, is padded to
-// at least this size, header and tag included, so WireGuard's handshake messages never show in records
-// of their own sizes, and a rekey's exchange falls out of the sizes the
-// lab's wireguard-rhythm censor watches (up to a handshake message plus
-// 256 bytes). Bigger records go as they are.
+// at least this size, header and tag included, so WireGuard's handshake
+// messages never show in records of their own sizes, and a rekey's
+// exchange falls out of the sizes the lab's wireguard-rhythm censor
+// watches (up to a handshake message plus 256 bytes). Bigger records go as
+// they are.
 const MinRecord = 512
 
 var defaultPadding = func() transport.Padding {

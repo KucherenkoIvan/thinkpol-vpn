@@ -1178,9 +1178,8 @@ func testControlPackets(t *testing.T, h Harness) {
 
 // testBatches writes frames of every size through a link that batches
 // (transport.BatchWriter), at every rate its units may depend on: they
-// arrive whole and in order, WritePacket's among them, each is reported
-// written once, and after a frame with none behind it, or the end mark,
-// nothing is held.
+// arrive whole and in order, WritePacket's among them, and after a frame
+// with none behind it, or the end mark, nothing is held.
 func testBatches(t *testing.T, h Harness) {
 	pl := h.peer()
 	e := newEnv(t, h, pl)
@@ -1206,19 +1205,17 @@ func writeBatches(t *testing.T, from, to *link, rate uint64) {
 	sizes := []int{1, 64, 1400, 1428, 1280, 1428, 2, 1428, 1428, transport.MaxPacketSize, 300, 1428, 1428, 1428}
 	for round, n := range []int{1, 2, 3, 14, 60} {
 		var sent [][]byte
-		handed, written := 0, 0
+		was := 0
 		hand := func(p []byte, more bool) {
 			t.Helper()
-			got, _, err := w.WriteFrame(p, more)
+			held, _, err := w.WriteFrame(p, more)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(p) > 0 {
-				handed++
+			if held < 0 || held > was+1 || !more && held != 0 {
+				t.Fatalf("%d frames reported held after one more than %d, more %v", held, was, more)
 			}
-			if written += got; written > handed || !more && written != handed {
-				t.Fatalf("%d frames reported written of %d handed over, more %v", written, handed, more)
-			}
+			was = held
 		}
 		for i := range n {
 			p := randomPacket(sizes[(round+i)%len(sizes)])
@@ -1240,13 +1237,12 @@ func writeBatches(t *testing.T, from, to *link, rate uint64) {
 		}
 	}
 	// A packet no frame carries is refused alone.
-	n, _, err := w.WriteFrame([]byte("held"), true)
-	if err != nil {
+	if _, _, err := w.WriteFrame([]byte("held"), true); err != nil {
 		t.Fatal(err)
 	}
-	m, _, err := w.WriteFrame(make([]byte, transport.MaxPacketSize+1), false)
-	if !errors.Is(err, transport.ErrPacketSize) || n+m != 1 {
-		t.Fatalf("a packet over the maximum: %d written, %v; want the one before it written and ErrPacketSize", n+m, err)
+	held, _, err := w.WriteFrame(make([]byte, transport.MaxPacketSize+1), false)
+	if !errors.Is(err, transport.ErrPacketSize) || held != 0 {
+		t.Fatalf("a packet over the maximum: %d held, %v; want the one before it written and ErrPacketSize", held, err)
 	}
 	to.expect([]byte("held"))
 }

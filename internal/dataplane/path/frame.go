@@ -110,7 +110,7 @@ func seqAck(f []byte) int {
 	switch {
 	case f[0] == kindPacket && len(f) > HeaderSize:
 		return headerSizeV1
-	case (f[0] == kindProbe || f[0] == kindProbeReply) && len(f) == probeSize:
+	case livenessFrame(f) && len(f) == probeSize:
 		return probeSizeV1
 	}
 	return -1
@@ -211,6 +211,13 @@ func wgControlFrame(f []byte) bool {
 	}
 	return false
 }
+
+// livenessFrame reports whether f is liveness's own: a probe, a reply or a
+// close notice.
+func livenessFrame(f []byte) bool { return f[0] == kindProbe || f[0] == kindProbeReply }
+
+// closeNotice reports whether f says that its sender closes the link.
+func closeNotice(f []byte) bool { return f[0] == kindProbe && f[1]&flagClosing != 0 }
 
 // handshakeFrame reports whether f is a packet frame carrying a WireGuard
 // handshake message: wgControlFrame's, but for keepalives.

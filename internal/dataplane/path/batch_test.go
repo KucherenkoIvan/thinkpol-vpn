@@ -37,7 +37,7 @@ func (u *unitLink) WritePacket(f []byte) error {
 	return nil
 }
 
-func (u *unitLink) WriteFrame(f []byte, more bool) (written int, capped bool, err error) {
+func (u *unitLink) WriteFrame(f []byte, more bool) (held int, capped bool, err error) {
 	u.calls++
 	if u.each != nil {
 		err = u.each(u.calls, f)
@@ -55,14 +55,12 @@ func (u *unitLink) WriteFrame(f []byte, more bool) (written int, capped bool, er
 	case capped && u.straddles && more:
 		// The frame's tail stays held.
 		u.units = append(u.units, u.frames[:len(u.frames):len(u.frames)])
-		written = len(u.frames) - 1
 		u.frames = u.frames[len(u.frames)-1:]
 	case (capped || !more) && len(u.frames) > 0:
 		u.units = append(u.units, u.frames)
-		written = len(u.frames)
 		u.frames = nil
 	}
-	return written, capped, err
+	return len(u.frames), capped, err
 }
 
 // wrote names the units written, each frame as whatOf does.

@@ -665,8 +665,7 @@ func (l *link) writeLoop() {
 		}
 		f := *b
 		var err error
-		closing := f[0] == kindProbe && f[1]&flagClosing != 0
-		control := f[0] == kindProbe || f[0] == kindProbeReply
+		closing, control := closeNotice(f), livenessFrame(f)
 		if control {
 			f, err = l.writeControl(f)
 		} else {
@@ -756,7 +755,7 @@ func (l *link) end(s stamp, w int64, err error) {
 // them. A V1 packet with no room for seq and ack (it already fills a
 // buffer) goes as it came, neither counting nor answering.
 func (l *link) formatLocked(f []byte) ([]byte, stamp) {
-	control := f[0] == kindProbe || f[0] == kindProbeReply
+	control := livenessFrame(f)
 	if !l.lv.acks {
 		switch {
 		case control:
@@ -768,7 +767,7 @@ func (l *link) formatLocked(f []byte) ([]byte, stamp) {
 	}
 	if control {
 		seq := l.stampLocked(f, probeSizeV1)
-		return f, stamp{seq: seq, ok: true, expects: f[0] == kindProbe && f[1]&flagClosing == 0}
+		return f, stamp{seq: seq, ok: true, expects: f[0] == kindProbe && !closeNotice(f)}
 	}
 	if f[0] == kindPacketV1 {
 		if len(f)+seqAckSize > cap(f) {

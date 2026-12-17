@@ -17,11 +17,12 @@ type BatchWriter interface {
 	// false is the end mark: what is held is written, ending the unit
 	// there. WritePacket too writes what is held first.
 	//
-	// written is how many frames, the oldest held first, are wholly
-	// written since the last call, and capped whether this call wrote a
-	// unit that reached the transport's cap. An error matching
-	// net.ErrClosed is final, and what was held is lost. Any other is
-	// f's alone: f didn't join, and what was held goes on, or out, as if
-	// the call had brought no frame.
-	WriteFrame(f []byte, more bool) (written int, capped bool, err error)
+	// held is how many of the frames taken, the newest ones, aren't
+	// wholly written yet, and capped whether this call wrote a unit that
+	// reached the transport's cap. An error matching net.ErrClosed is
+	// final: what was held is lost, and the frames the call wrote before
+	// it failed are not reported. Any other is f's alone: f wasn't taken,
+	// and what was held goes on, or out, as if the call had brought no
+	// frame.
+	WriteFrame(f []byte, more bool) (held int, capped bool, err error)
 }

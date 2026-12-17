@@ -202,6 +202,40 @@ func (e *pend) WritePacket(p []byte) error {
 	return nil
 }
 
+// batchEnd is a pend that batches (transport.BatchWriter): it holds the
+// frames it takes while more wait, and writes each as the pend does.
+type batchEnd struct {
+	*pend
+	frames [][]byte
+	// taking, if set, hears of every frame as it is handed over.
+	taking func(f []byte)
+}
+
+func (e *batchEnd) Batching() bool { return true }
+
+func (e *batchEnd) WriteFrame(f []byte, more bool) (held int, capped bool, err error) {
+	if len(f) > 0 {
+		if e.taking != nil {
+			e.taking(f)
+		}
+		e.out.mu.Lock()
+		limit := e.out.limit
+		e.out.mu.Unlock()
+		if limit > 0 && len(f) > limit {
+			err = transport.ErrPacketTooLong
+		} else {
+			e.frames = append(e.frames, slices.Clone(f))
+		}
+	}
+	for !more && len(e.frames) > 0 {
+		if err := e.WritePacket(e.frames[0]); err != nil {
+			return 0, false, err
+		}
+		e.frames = e.frames[1:]
+	}
+	return len(e.frames), false, err
+}
+
 func (e *pend) arrive(f []byte) {
 	if e.respond != nil {
 		for _, r := range e.respond(f) {
@@ -235,6 +269,8 @@ type harness struct {
 	step   time.Duration
 	a, b   *Node
 	nodeAt map[*Node]string
+	// batches: link's ends batch (batchEnd).
+	batches bool
 }
 
 func newHarness(t *testing.T, tune func(*Options)) *harness {
@@ -281,8 +317,12 @@ func (h *harness) link(transportName string, s transport.Shaping) (la, lb *link,
 	h.t.Helper()
 	x, y, ab, ba := h.pipe()
 	y.shaping = s
-	la = h.a.addLink(h.b.id, x, true, transportName, 0, s)
-	lb = h.b.addLink(h.a.id, y, false, transportName, -1, transport.Shaping{})
+	ends := []transport.Link{x, y}
+	if h.batches {
+		ends = []transport.Link{&batchEnd{pend: x}, &batchEnd{pend: y}}
+	}
+	la = h.a.addLink(h.b.id, ends[0], true, transportName, 0, s)
+	lb = h.b.addLink(h.a.id, ends[1], false, transportName, -1, transport.Shaping{})
 	h.until("the link up", 5*time.Second, func() bool { return la.up() && lb.up() && la.acking() && lb.acking() }, nil)
 	h.run(h.step, nil) // the frames that brought it up are behind
 	return la, lb, ab, ba

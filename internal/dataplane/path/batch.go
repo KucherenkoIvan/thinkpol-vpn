@@ -1,6 +1,8 @@
 package path
 
 import (
+	"errors"
+	"net"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -59,7 +61,7 @@ func (l *link) writeBatches(w transport.BatchWriter) {
 		// Read only now: CoDel may have dropped, in next, what waited
 		// behind p.
 		more := l.waiting()
-		closing := (*p)[0] == kindProbe && (*p)[1]&flagClosing != 0
+		closing := closeNotice(*p)
 		// Nothing follows a close notice.
 		ok = l.writeBatched(b, *p, more && !closing)
 		putBuf(p)
@@ -80,7 +82,7 @@ func (l *link) writeBatches(w transport.BatchWriter) {
 // message or a liveness frame and the writer isn't behind. It reports
 // whether the link is still open.
 func (l *link) writeBatched(b *batch, f []byte, more bool) bool {
-	live := f[0] == kindProbe || f[0] == kindProbeReply
+	live := livenessFrame(f)
 	if !b.behind && (live || handshakeFrame(f)) {
 		switch {
 		case len(b.held) == 0:
@@ -96,31 +98,42 @@ func (l *link) writeBatched(b *batch, f []byte, more bool) bool {
 }
 
 // hand gives the transport f, or with none the end mark, and settles what
-// that wrote: frames are timed from the write that completed them. It
-// reports whether the link is still open.
+// that wrote: frames are timed from the write that completed them. Every
+// call counts as a write begun and ended, one that only holds f or writes
+// what was held included, since each can block. It reports whether the link
+// is still open.
 func (l *link) hand(b *batch, f []byte, more bool) bool {
 	var h heldFrame
+	l.lmu.Lock()
+	w := l.beginWriteLocked()
 	if len(f) > 0 {
-		h.control = f[0] == kindProbe || f[0] == kindProbeReply
-		l.lmu.Lock()
+		h.control = livenessFrame(f)
 		f, h.stamp = l.formatLocked(f)
-		l.lmu.Unlock()
 		h.size = len(f)
 	}
-	at := l.node.now()
-	written, capped, err := b.w.WriteFrame(f, more)
+	l.lmu.Unlock()
+	held, capped, err := b.w.WriteFrame(f, more)
+	b.behind = b.behind || capped
+	l.lmu.Lock()
+	l.endWriteLocked()
+	if errors.Is(err, net.ErrClosed) {
+		l.lmu.Unlock()
+		return l.writeFailed(h.size, err)
+	}
 	if len(f) > 0 && err == nil {
 		b.held = append(b.held, h)
 	}
-	b.behind = b.behind || capped
-	for _, w := range b.held[:written] {
-		l.end(w.stamp, at, nil)
-		l.countOut(w.size, w.control)
+	done := b.held[:len(b.held)-held]
+	for _, d := range done {
+		l.settleLocked(d.stamp, w, nil)
 	}
-	b.held = b.held[:copy(b.held, b.held[written:])]
-	if err == nil {
-		return true
+	if err != nil {
+		l.settleLocked(h.stamp, w, err)
 	}
-	l.end(h.stamp, at, err)
-	return l.writeFailed(h.size, err)
+	l.lmu.Unlock()
+	for _, d := range done {
+		l.countOut(d.size, d.control)
+	}
+	b.held = b.held[:copy(b.held, b.held[len(done):])]
+	return err == nil || l.writeFailed(h.size, err)
 }

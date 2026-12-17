@@ -81,19 +81,19 @@ func observe(t testing.TB, l *link, rate uint64) {
 // it, and returns how often a record reached the cap.
 func hand(t testing.TB, l *link, sizes ...int) (capped int) {
 	t.Helper()
-	written := 0
+	held := 0
 	for i, n := range sizes {
-		w, c, err := l.WriteFrame(make([]byte, n), i < len(sizes)-1)
+		h, c, err := l.WriteFrame(make([]byte, n), i < len(sizes)-1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		written += w
+		held = h
 		if c {
 			capped++
 		}
 	}
-	if written != len(sizes) {
-		t.Fatalf("%d of %d frames reported written", written, len(sizes))
+	if held != 0 {
+		t.Fatalf("%d of %d frames reported held after the last", held, len(sizes))
 	}
 	return capped
 }
@@ -107,7 +107,7 @@ func fullPackets(n int) []int { return slices.Repeat([]int{fullPacket}, n) }
 
 func TestConformanceCoalescing(t *testing.T) {
 	tr := coalescing(t, Options{})
-	for name, s := range map[string]transport.Shaping{"plain": {}, "random": shapings["random"]} {
+	for name, s := range map[string]transport.Shaping{"plain": {}, "random": shapings["random"], "buckets": shapings["buckets"]} {
 		t.Run(name, func(t *testing.T) { transporttest.Run(t, harness(t, tr, s)) })
 	}
 }
@@ -159,8 +159,8 @@ func TestARunIsWrittenInRecordsOfTheCap(t *testing.T) {
 	}
 }
 
-// A frame straddling two records is reported written with the second.
-func TestAStraddlingFrameIsReportedWithItsLastByte(t *testing.T) {
+// A frame straddling two records is held until the second is written.
+func TestAStraddlingFrameIsHeldUntilItsLastByte(t *testing.T) {
 	l, _ := recorded(t, transport.Shaping{}, 100*mbit)
 	var got []int
 	for i := range 13 {
@@ -171,8 +171,8 @@ func TestAStraddlingFrameIsReportedWithItsLastByte(t *testing.T) {
 		got = append(got, n)
 	}
 	// 12 frames are 17,160 bytes: the twelfth ends in the second record.
-	if want := []int{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 2}; !slices.Equal(got, want) {
-		t.Errorf("frames reported written %v, want %v", got, want)
+	if want := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 0}; !slices.Equal(got, want) {
+		t.Errorf("frames reported held %v, want %v", got, want)
 	}
 }
 
@@ -264,6 +264,35 @@ func TestARecordIsPaddedOnce(t *testing.T) {
 	}
 }
 
+// A map that pads to buckets has every record in one, however fast the
+// link: a record takes the whole frames its largest bucket holds, and one
+// that took them reached the cap. A frame longer than that is alone in its
+// record, as without coalescing. The buckets are those of netmap's fixture.
+func TestARecordStaysWithinTheLargestBucket(t *testing.T) {
+	fixture := transport.Shaping{Padding: transporttest.Buckets(128, 256, 512, 1024, 1452)}
+	for _, rate := range []uint64{0, 5 * mbit, 20 * mbit, 100 * mbit} {
+		l, r := recorded(t, fixture, rate)
+		hand(t, l, fullPacket, 40, 700, 700, fullPacket, 40, 40, fullPacket)
+		for _, n := range r.sizes() {
+			if !slices.Contains(fixture.Padding.Buckets[:], uint16(n)) {
+				t.Errorf("at %d B/s a record of %d bytes, in no bucket: %v", rate, n, r.sizes())
+				break
+			}
+		}
+	}
+	l, r := recorded(t, fixture, 100*mbit)
+	atCap := hand(t, l, 40, 700, 700, 40, fullPacket+1, 40)
+	if got, want := r.sizes(), []int{1024, 1024, fullPacket + 1 + Overhead, 128}; !slices.Equal(got, want) || atCap != 3 {
+		t.Errorf("records of %v bytes, %d at the cap; want %v, 3", got, atCap, want)
+	}
+	// The largest bucket is a full record: frames straddle as ever.
+	l, r = recorded(t, transport.Shaping{Padding: transporttest.Buckets(512, maxUnit)}, 100*mbit)
+	hand(t, l, fullPackets(24)...)
+	if got, want := r.sizes(), []int{maxUnit, maxUnit, maxUnit}; !slices.Equal(got, want) {
+		t.Errorf("with a full record's bucket: records of %v bytes, want %v", got, want)
+	}
+}
+
 // The script TestWithCoalesceOffTheWireIsAsBefore compares with master's
 // is one coalescing changes: its bursts go out as full records. With the
 // option off, the path's rate changes nothing.
@@ -311,18 +340,18 @@ func TestTheMeterCountsRecords(t *testing.T) {
 	}
 }
 
-// WritePacket writes what is held first, reported with the next frame.
+// WritePacket writes what is held first; the next call reports it.
 func TestWritePacketFlushesWhatIsHeld(t *testing.T) {
 	l, r := recorded(t, transport.Shaping{}, 100*mbit)
-	if n, _, err := l.WriteFrame([]byte("held"), true); n != 0 || err != nil {
-		t.Fatalf("%d written, %v", n, err)
+	if n, _, err := l.WriteFrame([]byte("held"), true); n != 1 || err != nil {
+		t.Fatalf("%d held, %v", n, err)
 	}
 	if err := l.WritePacket([]byte("packet")); err != nil {
 		t.Fatal(err)
 	}
 	n, capped, err := l.WriteFrame(nil, false)
-	if n != 1 || capped || err != nil || len(r.got) != 2 {
-		t.Errorf("%d written, capped %v, %v, %d records; want 1, false, none, 2", n, capped, err, len(r.got))
+	if n != 0 || capped || err != nil || len(r.got) != 2 {
+		t.Errorf("%d held, capped %v, %v, %d records; want 0, false, none, 2", n, capped, err, len(r.got))
 	}
 }
 
@@ -340,8 +369,8 @@ func TestAFailedLinkLosesWhatItHolds(t *testing.T) {
 			}
 			fail(l, r)
 			for range 2 {
-				if n, _, err := l.WriteFrame(nil, false); n != 0 || !errors.Is(err, net.ErrClosed) {
-					t.Errorf("%d written, %v; want 0, net.ErrClosed", n, err)
+				if _, _, err := l.WriteFrame(nil, false); !errors.Is(err, net.ErrClosed) {
+					t.Errorf("%v, want net.ErrClosed", err)
 				}
 			}
 			if !l.isClosed() || len(r.got) != 0 {
