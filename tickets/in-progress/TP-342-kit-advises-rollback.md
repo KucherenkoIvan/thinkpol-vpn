@@ -9,8 +9,8 @@ size: S
 depends_on: [TP-311]
 refs: []
 needs_human: macos
-owner: ""
-branch: ""
+owner: "agent-tp-342"
+branch: "tp-342-kit-advises-rollback"
 ---
 
 ## Goal
@@ -24,8 +24,8 @@ What the device-test kit tells the tester to run when thinkpol's guard is left b
 - The core's `lo` comments: TP-295.
 
 ## Acceptance
-- [ ] both texts name `sudo thinkpol rollback`, and no text of the kit names `thinkpol up -connect=false`
-- [ ] `FROZEN` is updated for those two files alone, its imports unchanged
+- [x] both texts name `sudo thinkpol rollback`, and no text of the kit names `thinkpol up -connect=false`
+- [x] `FROZEN` is updated for those two files alone, its imports unchanged
 - [ ] the core's tests pass in the lab (safety doc.go, "Frozen")
 - [ ] one `devicetest selftest` on a Mac passes before the merge (safety doc.go, "Frozen"), or the owner waives it
 
@@ -35,3 +35,4 @@ What the device-test kit tells the tester to run when thinkpol's guard is left b
 
 ## Log
 - 2026-12-17 created in backlog (found by TP-311)
+- 2026-12-17 backlog → in-progress — owner: agent-tp-342, branch: tp-342-kit-advises-rollback; both texts changed, `FROZEN` updated for settle_darwin.go and surfaces_darwin.go, imports unchanged; no plan pins the core; `go test ./lab/devicetest/...` on a Mac exits 0

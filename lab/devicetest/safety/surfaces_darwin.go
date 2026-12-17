@@ -19,8 +19,8 @@ const (
 		"A debug level another app set comes back when that app sets it again. Never enable, disable or load pf by hand"
 	nextPfOtherRuleset = "another app's ruleset is loaded now (perhaps with skips of its own): stop that app, reboot, " +
 		"then run devicetest restore; never load, flush or disable pf by hand"
-	nextGuard = "thinkpol's guard anchor holds rules: a reboot clears it; or start thinkpol and stop it again " +
-		"(thinkpol up -connect=false, then stop it), which removes its guard; never pfctl -X a reference that isn't thinkpol's"
+	nextGuard = "thinkpol's guard anchor holds rules: a reboot clears it, and so does " +
+		"sudo thinkpol rollback, which removes its guard; never pfctl -X a reference that isn't thinkpol's"
 	nextPfSettings = "pf's limits or timeouts differ from the baseline: loading /etc/pf.conf replaced what another app set; " +
 		"restart that app, or reboot"
 	nextPfDummynet = "information only: pf's dummynet rules differ from the baseline (another app's shaping); " +
