@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
@@ -682,7 +683,7 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &d); err != nil {
 			t.Fatalf("diag's JSON: %v\n%s", err, out)
 		}
-		const why = "the agent is not running: only it knows this"
+		const why = agent.UnreadableAgentNotRunning
 		if d.SchemaVersion != localapi.SchemaVersion || d.Agent != "not_running" || d.Status != nil || d.StatusUnreadable != why || d.Tun.Unreadable != why ||
 			d.LastApply.Unreadable != why || !d.HostParts {
 			t.Fatalf("without the agent:\n%s", out)

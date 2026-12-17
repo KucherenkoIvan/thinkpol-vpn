@@ -18,19 +18,19 @@ import (
 
 // ApplySettings takes the node's settings into cfg: each is cf's flag if
 // given, else the state directory's ConfigFile's, else the built-in
-// default. A node without a ConfigFile reads builtinConfig in its place.
+// default. With cfg.NoConfig builtinConfig is read in the file's place.
 func ApplySettings(cfg *Config, cf *ConfigFlags) error {
-	r, _, err := readSettings(cfg.StateDir, cf)
+	r, err := readSettings(cfg.StateDir, cfg.NoConfig, cf)
 	if err != nil {
 		return err
 	}
 	return r.applyTo(cfg)
 }
 
-// builtinConfig is what a node without a ConfigFile reads in its place: a
-// tunnel device with every transport, or the mode -mode names. A server
-// still has to be given its transports and roles: a machine forwards
-// nothing unless its operator said so.
+// builtinConfig is the built-in defaults as a ConfigFile, what -no-config
+// runs on and `config init` starts from: a tunnel device with every
+// transport. A server (-mode server) still has to be given its transports
+// and roles: a machine forwards nothing unless its operator said so.
 func builtinConfig(cf *ConfigFlags) []byte {
 	if cf != nil && cf.byName["mode"].text == string(ModeServer) {
 		return []byte(`{"mode": "server"}`)
@@ -47,36 +47,62 @@ type resolvedConfig struct {
 	lossThreshold float64
 }
 
-// readSettings resolves ConfigFile in the state directory dir, or
-// builtinConfig where there is none, under the flags given (cf; nil:
-// none), and reports whether there is one.
-func readSettings(dir string, cf *ConfigFlags) (resolvedConfig, bool, error) {
+// noConfigError is a state directory (dir) without a ConfigFile.
+type noConfigError struct{ dir string }
+
+func (e noConfigError) Error() string {
+	state := ""
+	if e.dir != DefaultStateDir {
+		state = " -state " + e.dir
+	}
+	return fmt.Sprintf("no %s: write one with `thinkpol config init%s -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up%s -no-config`",
+		filepath.Join(e.dir, ConfigFile), state, state)
+}
+
+// readSettings resolves ConfigFile in the state directory dir, or with
+// noConfig builtinConfig, under the flags given (cf; nil: none). No file
+// (noConfigError) and one beside noConfig are each a *ConfigError.
+func readSettings(dir string, noConfig bool, cf *ConfigFlags) (resolvedConfig, error) {
 	data, ok, err := readConfigFile(dir)
 	if err != nil {
-		return resolvedConfig{}, false, err
+		return resolvedConfig{}, err
 	}
 	from := filepath.Join(dir, ConfigFile)
-	if !ok {
-		data, from = builtinConfig(cf), "no "+from+", so the flags and the defaults"
+	switch {
+	case ok && noConfig:
+		return resolvedConfig{}, &ConfigError{fmt.Errorf("%s exists, and -no-config would ignore it: leave the flag out, or remove the file", from)}
+	case noConfig:
+		data, from = builtinConfig(cf), "-no-config, the flags over the defaults"
+	case !ok:
+		return resolvedConfig{}, &ConfigError{noConfigError{dir}}
 	}
 	r, err := resolveConfig(data, cf)
 	if err != nil {
-		return r, ok, &ConfigError{fmt.Errorf("%s: %w", from, err)}
+		return r, &ConfigError{fmt.Errorf("%s: %w", from, err)}
 	}
-	return r, ok, nil
+	return r, nil
+}
+
+// CheckIsolation refuses cfg where a server is to be isolated by its
+// container and confined (supervisor.CheckConfined) says the process runs in
+// none, as up's supervisor does: a *ConfigError (up itself exits 1 on it).
+func CheckIsolation(cfg Config, confined func() error) error {
+	if cfg.Mode != ModeServer || cfg.Isolation != supervisor.IsolationContainer {
+		return nil
+	}
+	if err := confined(); err != nil {
+		return &ConfigError{fmt.Errorf("key %q: %w", "server.isolation", err)}
+	}
+	return nil
 }
 
 // readOperatorSettings reads the settings of the node of state directory
 // dir as `thinkpol up` would with no flag given (ApplySettings), as the
-// service runs it, and reports whether a ConfigFile gives them. Its errors
-// are up's.
-func readOperatorSettings(dir string) (Config, bool, error) {
-	var cfg Config
-	r, ok, err := readSettings(dir, nil)
-	if err == nil {
-		err = r.applyTo(&cfg)
-	}
-	return cfg, ok, err
+// service runs it. Its errors are up's.
+func readOperatorSettings(dir string) (Config, error) {
+	cfg := Config{StateDir: dir}
+	err := ApplySettings(&cfg, nil)
+	return cfg, err
 }
 
 // resolveConfig is config.json's data under the flags given (cf; nil:

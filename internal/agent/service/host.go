@@ -50,7 +50,7 @@ func HostInstaller(out io.Writer, plat agent.Platform) (Installer, error) {
 		System:      hostSystem(),
 		Run:         runTool,
 		Executable:  exe,
-		Ready:       nodeReady,
+		Prepare:     prepareNode,
 		CrashTrace:  agent.CrashTracePath(),
 		LockHost:    plat.LockHost,
 		ClearHost:   plat.ClearHost,
@@ -119,12 +119,12 @@ func InstallingUser() string {
 	return ""
 }
 
-// nodeReady checks the node's default state directory as `thinkpol up`
-// would read it: without keys and a map, or with a config.json it refuses,
-// the service would only restart. It returns the mode the service is
-// installed for (agent.ServiceMode).
-func nodeReady() (agent.Mode, agent.ModeUnknown, error) {
-	return agent.ServiceMode(agent.DefaultStateDir)
+// prepareNode writes the node's config.json from init if it has none, in its
+// default state directory, and checks that directory as `thinkpol up` would
+// read it: without keys and a map, or with no config.json or one it refuses,
+// the service would only restart (agent.PrepareService).
+func prepareNode(init *agent.ConfigInit) (agent.Mode, string, error) {
+	return agent.PrepareService(agent.DefaultStateDir, init)
 }
 
 func runTool(ctx context.Context, tool string, args ...string) (string, error) {

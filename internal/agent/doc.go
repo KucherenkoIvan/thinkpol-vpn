@@ -51,7 +51,7 @@
 // [ConfigFile] (config.json in the state directory, until TP-313 gives it
 // its own place and -config; docs/design/config-revision.md "config.json")
 // is the operator's settings: one JSON object, root's, 0600, written by
-// hand or by provisioning, never by the agent. Its keys, sections, types,
+// hand, by provisioning or by `thinkpol config init`, never by the agent. Its keys, sections, types,
 // bounds, defaults and flags come from one tagged struct, [FileConfig]:
 // walking its tags lists every key (configKeys), applies the defaults,
 // reads the file, and generates each key's flag, its path in kebab-case
@@ -76,14 +76,21 @@
 // that would start disconnected without the local API. The file is read
 // once, at start: a change takes effect at the next one.
 //
-// Without a config.json a node runs on the flags over the built-in
-// defaults, resolved from a stand-in document by the same code
+// Without a config.json `up` doesn't start (78), and says what to run.
+// With -no-config, refused beside a file, it runs on the flags over the
+// built-in defaults, resolved from a document of them by the same code
 // (builtinConfig): a tunnel device with both transports, or with -mode
 // server a server, which must still be given its roles and transports.
-// TP-311 makes a missing file an error. What else reads the settings from
-// the state directory reads them the same way with no flag given
+// `config init` ([InitConfig]) resolves the same document under its few
+// flags (-mode, -roles, -transports, -isolation: up's, two of them under
+// shorter names), and writes the result out whole, every key that has a
+// default shown, so it never replaces a file or, on Unix, where it is linked
+// into place, leaves a part of one. `config check` reads the file and the
+// flags with up's own code, so the two refuse the same. What else reads the settings
+// from the state directory reads them the same way with no flag given
 // (readOperatorSettings): rollback's next start, the crash trace's device
-// check, [ServiceMode].
+// check, [PrepareService]. The check that a container's server runs in one is the
+// host's: up's supervisor makes it, and config check too ([CheckIsolation]).
 //
 // Each transport's options object is its plugin's: core checks the file
 // down to it and passes it unread to the transport's Configure
@@ -150,12 +157,10 @@
 // reading the file, before anything else that can fail, `up` detaches
 // stderr from it (emptied, removed, stderr to the null device) unless the
 // node is known to be a device: its config.json says so (tunnel or
-// network), whatever its map, or it has none and its map shows the node as
-// a device ([CrashTrace.KeepOnlyOnADevice]). A device mode given only by a
-// flag isn't enough (the default can't be told from one given), and a node
-// the map makes a server or doesn't hold, or whose state directory or
-// config.json can't be read as `up` reads it, keeps none, even of the
-// start's own error. A
+// network), whatever its map ([CrashTrace.KeepOnlyOnADevice]). A device
+// mode given only by a flag or by -no-config isn't enough, and a node
+// whose config.json is missing or can't be read as `up` reads it keeps
+// none, even of the start's own error: `thinkpol config check` says it. A
 // server's start detaches the same way once the node is prepared
 // ([Node.KeepLastRun]), warning that a device's definition runs it, and
 // warns of a crash-trace it finds in its state directory otherwise. A
@@ -211,7 +216,7 @@
 // Device mode runs no server's section (kind server, an entry or an exit
 // alike): it would open the map's public listeners, admit links and relay
 // other nodes' packets. A node in device mode whose map makes it a server (a
-// server with no config.json, or one whose mode is a device's) is handled
+// server whose config.json says a device's mode) is handled
 // like a removed one: no listener, link, relay or egress, and the host's
 // network left alone (no TUN, route, resolver configuration or firewall, not
 // even a crashed run's clean-up: the box is a server's). The agent stays up
@@ -478,8 +483,8 @@
 //     updates the node puts it there (-map names another file). Not yet:
 //     the node replacing it atomically whenever it takes a newer map from
 //     the network (TP-037);
-//   - config.json ([ConfigFile]), if the operator wrote one: the node's
-//     settings (above), never written by the agent;
+//   - config.json ([ConfigFile]): the node's settings (above), the
+//     operator's, never written by the agent;
 //   - device.json ([DeviceFile]), once a member set a toggle: the
 //     member's toggles, written atomically by the service when the local
 //     API changes them, and by nothing else;

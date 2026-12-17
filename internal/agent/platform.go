@@ -181,7 +181,7 @@ type HostPart struct {
 // clearHost is ClearHost part by part, in the order they are cleared.
 func (p Platform) clearHost() []HostPart {
 	var parts []HostPart
-	if supported(ModeServer) == nil {
+	if Supported(ModeServer) == nil {
 		undone, err := supervisor.ClearLeftovers(supervisor.Options{
 			NewRoot: func() (netcfg.Configurator, error) { return p.NewConfigurator(netcfg.OwnerSupervisor) },
 		})

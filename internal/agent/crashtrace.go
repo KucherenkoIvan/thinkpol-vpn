@@ -148,12 +148,11 @@ func (ct *CrashTrace) Release() error {
 
 // KeepOnlyOnADevice detaches stderr from the trace file (Detach) unless
 // cfg's node is known to be a device: it runs in device mode, and the
-// config.json of its state directory says so (whatever its map), or there
-// is none and the map shows the node a device (knownDevice). A mode given
-// only by a flag isn't enough: the service's next start isn't given it.
-// A server, a node without a config.json that the map makes a server
-// or doesn't hold, and a state directory or config.json that can't be
-// read keep no trace (PRD S2), so call it as soon as cfg is read, before
+// config.json of its state directory says so, whatever its map
+// (knownDevice). A mode given only by a flag, or by -no-config, isn't
+// enough: the service's next start isn't given it. A server, and a node
+// whose config.json is missing or can't be read, keep no trace (PRD S2),
+// so call it as soon as cfg is read, before
 // anything that can fail or panic: a server under a device's definition
 // otherwise adds each failed start's error to the file. A cfg that
 // couldn't be read is the zero Config: the trace file's directory is

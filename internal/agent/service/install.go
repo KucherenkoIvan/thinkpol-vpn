@@ -65,13 +65,12 @@ type Installer struct {
 	// Executable is the running thinkpol, which install copies to
 	// BinaryPath.
 	Executable string
-	// Ready says whether the node can run (its state directory), checked
-	// before anything is installed, and which mode the service is
-	// installed for (agent.ServiceMode; with why the node's mode isn't
-	// known, it is installed as a server, and told why): a device's
-	// definition sends the agent's stderr to CrashTrace, a server's sends
-	// it nowhere on disk.
-	Ready func() (mode agent.Mode, why agent.ModeUnknown, err error)
+	// Prepare writes the config.json init describes where there is none
+	// (agent.PrepareService, whose note is told), and says whether the node
+	// can run (its state directory), before anything is installed, and which
+	// mode the service is installed for: a device's definition sends the
+	// agent's stderr to CrashTrace, a server's sends it nowhere on disk.
+	Prepare func(init *agent.ConfigInit) (mode agent.Mode, note string, err error)
 	// CrashTrace is the device's crash trace file (agent.CrashTracePath),
 	// as the definition names it. A device's install makes it anew, 0600,
 	// before the service starts (agent.CreateCrashTrace); a server's
@@ -97,6 +96,8 @@ type Options struct {
 	// User is added to Group, so it may use the local API; "" adds no
 	// one.
 	User string
+	// Config is the config.json to write if the node has none.
+	Config *agent.ConfigInit
 }
 
 var (
@@ -120,47 +121,45 @@ func (in Installer) say(format string, args ...any) {
 
 // Install copies the binary, makes the group (adding opts.User), writes
 // the definition and (re)starts the service. Run again, it replaces the
-// binary and restarts the service. The binary directory's trust check, the
-// group steps, then the binary, then the definition, all run before
-// anything is stopped: a failure there leaves the installed service running
-// as it was (a failure after the binary leaves the new binary for the old
+// binary and restarts the service. The binary directory's trust check (it
+// makes a missing one), the node's (Prepare, which writes a missing
+// config.json from opts.Config), the group steps, then the binary, then the
+// definition, all run before anything is stopped: a failure there leaves
+// the installed service running as it was (a failure after the binary leaves the new binary for the old
 // definition's next restart; the binary is renamed over, so the old agent runs on from
 // its file, and the definition is read by the manager only at Start). With
 // no service installed, an agent holding the host lock (one run by hand)
-// refuses the install before anything changes. With one, its agent holds
-// the lock, so the check comes after the stop. A refusal there, or a
+// refuses the install before anything changes, the config.json included. A
+// failure after Prepare leaves the config.json it wrote: the one the
+// operator asked for, which the next install uses. With a service, its
+// agent holds the lock, so the check comes after the stop. A refusal there, or a
 // failed start, says what install knows first (leftAfter): the installed
 // service stopped, the definition on disk, what the manager reports now.
 func (in Installer) Install(ctx context.Context, opts Options) error {
 	if err := in.System.Present(in.Root); err != nil {
 		return err
 	}
-	mode, why, err := in.Ready()
-	if err != nil {
-		return fmt.Errorf("this node can't run yet: %w", err)
-	}
-	// Only a node without a config.json, which always sets the mode, gets
-	// here with it unknown.
-	switch why {
-	case agent.UnknownMapShowsServer:
-		in.say("warning: the map makes this node a server, but there is no config.json, so it runs as a device, which runs no server: it carries nothing until a config.json sets \"mode\": \"server\" (installing a server's definition, which keeps no crash trace)")
-	case agent.UnknownNotInMap:
-		in.say("warning: there is no config.json, and the map doesn't include this node yet: installing a definition that keeps no crash trace; a device installs again once a map includes it, or a config.json says it is one")
-	}
-	def := in.definition(mode)
-	_, err = os.Lstat(in.path(in.System.DefinitionPath()))
+	_, err := os.Lstat(in.path(in.System.DefinitionPath()))
 	defined := err == nil
 	if !defined {
 		if err := in.noAgent(); err != nil {
 			return err
 		}
 	}
+	if err := in.binaryDirTrusted(); err != nil {
+		return err
+	}
+	mode, note, err := in.Prepare(opts.Config)
+	if err != nil {
+		return fmt.Errorf("this node can't run yet: %w", err)
+	}
+	if note != "" {
+		in.say("%s", note)
+	}
+	def := in.definition(mode)
 	err = in.installed()
 	if err != nil && !errors.Is(err, ErrNotInstalled) {
 		in.say("warning: %v; installing anew", err)
-	}
-	if err := in.binaryDirTrusted(); err != nil {
-		return err
 	}
 	if err := in.System.EnsureGroup(ctx, in.Run, Group); err != nil {
 		return fmt.Errorf("group %s: %w", Group, err)

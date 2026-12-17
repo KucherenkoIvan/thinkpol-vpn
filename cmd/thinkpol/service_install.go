@@ -4,14 +4,15 @@ import (
 	"context"
 	"flag"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
 )
 
 func init() {
 	register(command{
 		path:    "service install",
-		args:    "[-user name]",
-		summary: "run this node as a service (systemd, launchd), started at boot; as root",
+		args:    "[-user name] [-mode tunnel|network|server [-roles list] [-transports list] [-isolation container|supervisor]]",
+		summary: "run this node as a service (systemd, launchd), started at boot, first writing its config.json as config init does if it has none; as root",
 		run:     runServiceInstall,
 	})
 }
@@ -20,6 +21,7 @@ func runServiceInstall(ctx context.Context, e env, args []string) error {
 	fs := flag.NewFlagSet("service install", flag.ContinueOnError)
 	connect := fs.String("connect-on-boot", "", "removed: thinkpol connect-on-boot on|off, once the service runs")
 	user := fs.String("user", service.InstallingUser(), "added to the thinkpol group, which may use the local API; empty: no one")
+	config := agent.BindInitFlags(fs)
 	if err := parseFlags(fs, e, args); err != nil {
 		return err
 	}
@@ -36,5 +38,5 @@ func runServiceInstall(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	return in.Install(ctx, service.Options{User: *user})
+	return in.Install(ctx, service.Options{User: *user, Config: config})
 }

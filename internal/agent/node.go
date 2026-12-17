@@ -185,77 +185,47 @@ func (n *Node) record(pick func() bool) {
 	}
 }
 
-// ModeUnknown says why a node's mode isn't known from its state
-// directory (knownMode), ModeKnown when it is. Only a node without a
-// config.json, which always sets the mode, can have one unknown.
-type ModeUnknown int
-
-const (
-	ModeKnown ModeUnknown = iota
-	// UnknownMapShowsServer: no config.json, and the map makes the node a
-	// server.
-	UnknownMapShowsServer
-	// UnknownNotInMap: no config.json, and the map holds no section for
-	// the node (removed, or not in it yet), or can't be read.
-	UnknownNotInMap
-)
-
-// knownMode is the mode a node is known to run in: its config.json's
-// (mode, inFile), whatever its map (a device whose map is broken is one
-// still), or, without a config.json, device by default while its map (st,
-// unless stErr) shows it as one.
-func knownMode(mode Mode, inFile bool, st State, stErr error) (Mode, ModeUnknown) {
+// PrepareService writes the node's config.json where there is none and init's
+// flags were given, and returns the mode the node's service is installed
+// for, its config.json's. It reads the state directory as `thinkpol up`
+// would (an error: the node can't run yet). A server in container isolation is an
+// error: the host's service manager never runs it in that container, so
+// every start would be refused. The file is written last, once all of that
+// holds of it; note says so, or that the flags weren't used.
+func PrepareService(dir string, init *ConfigInit) (mode Mode, note string, err error) {
+	path := filepath.Join(dir, ConfigFile)
+	cfg, err := readOperatorSettings(dir)
+	var file []byte
 	switch {
-	case inFile:
-		return mode, ModeKnown
-	case stErr != nil || st.Removed:
-		return "", UnknownNotInMap
-	case st.Section.Node.Kind == netmap.NodeDevice:
-		return ModeDevice, ModeKnown
+	case init.given() && errors.As(err, new(noConfigError)):
+		file, cfg, err = init.file()
+		note = "wrote " + path
+	case init.given():
+		note = "warning: " + path + " is there already: -mode, -roles, -transports and -isolation are for a new one, and weren't used"
 	}
-	return "", UnknownMapShowsServer
-}
-
-// ServiceMode reads the node's state directory as `thinkpol up` would
-// (an error: the node can't run yet), and says which mode its service is
-// installed for: the known mode (knownMode), else server, whose
-// definition keeps no crash trace (PRD S2), with why it isn't known. A
-// server in container isolation is an error: the host's service manager
-// never runs it in that container, so every start would be refused.
-func ServiceMode(dir string) (Mode, ModeUnknown, error) {
-	cfg, inFile, err := readOperatorSettings(dir)
 	if err != nil {
-		return "", ModeKnown, err
+		return "", "", err
 	}
 	if cfg.Mode == ModeServer && cfg.Isolation == supervisor.IsolationContainer {
-		return "", ModeKnown, &ConfigError{fmt.Errorf("%s: key %q: container, the default, is a server run in a container, not by the host's service manager: "+
-			`set "server": {"isolation": "supervisor"}`, filepath.Join(dir, ConfigFile), "server.isolation")}
+		return "", "", &ConfigError{fmt.Errorf("%s: key %q: container, the default, is a server run in a container, not by the host's service manager: "+
+			`set "server": {"isolation": "supervisor"} (for a new file, -isolation supervisor)`, path, "server.isolation")}
 	}
-	st, err := LoadState(dir, filepath.Join(dir, MapFileName))
-	if err != nil {
-		return "", ModeKnown, err
+	if _, err := LoadState(dir, filepath.Join(dir, MapFileName)); err != nil {
+		return "", "", err
 	}
-	mode, why := knownMode(cfg.Mode, inFile, st, nil)
-	if why != ModeKnown {
-		mode = ModeServer
+	if file != nil {
+		if err := createConfigFile(dir, file); err != nil {
+			return "", "", err
+		}
 	}
-	return mode, why, nil
+	return cfg.Mode, note, nil
 }
 
 // knownDevice is whether the node of state directory dir is known to be
-// a device (knownMode); a config.json that can't be read
-// (readOperatorSettings) says nothing.
+// a device: its config.json, read as up reads it, says so.
 func knownDevice(dir string) bool {
-	cfg, inFile, err := readOperatorSettings(dir)
-	if err != nil {
-		return false
-	}
-	var st State
-	if !inFile {
-		st, err = LoadState(dir, filepath.Join(dir, MapFileName))
-	}
-	mode, why := knownMode(cfg.Mode, inFile, st, err)
-	return why == ModeKnown && mode == ModeDevice
+	cfg, err := readOperatorSettings(dir)
+	return err == nil && cfg.Mode == ModeDevice
 }
 
 // Status reports the node's state; safe to call from any goroutine.
@@ -560,7 +530,7 @@ func (n *Node) State() State { return n.state }
 // anything changed. The lock is held until the node adapter returns, or
 // the process ends. Call it once.
 func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
-	if err := supported(n.Mode()); err != nil {
+	if err := Supported(n.Mode()); err != nil {
 		return nil, err
 	}
 	// One node agent per host, taken before anything of this node (or the
@@ -613,7 +583,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
 	// A server's section in device mode (a server whose config.json
-	// is gone) leaves the host alone: nothing is put back or taken over
+	// says otherwise) leaves the host alone: nothing is put back or taken over
 	// until a map makes the node a device.
 	mismatch := modeMismatch(n.Mode(), n.state)
 	// The kill switch is narrowed first: until then a crashed run's lets

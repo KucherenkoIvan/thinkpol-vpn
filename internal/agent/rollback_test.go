@@ -138,7 +138,7 @@ func serverPartErr(t *testing.T, r *RollbackReport) error {
 	if r == nil || len(r.Parts) == 0 {
 		t.Fatalf("the report has no parts: %+v", r)
 	}
-	if canServe := supported(ModeServer) == nil; r.Parts[0].server != canServe {
+	if canServe := Supported(ModeServer) == nil; r.Parts[0].server != canServe {
 		t.Fatalf("a server's part in the report: %v, want %v (where a server runs)", r.Parts[0].server, canServe)
 	}
 	if !r.Parts[0].server {
@@ -263,7 +263,7 @@ func TestClearHostNamesEachPartLeftOnce(t *testing.T) {
 	_, err := h.platform().ClearHost()
 	want := "the OS's resolver configuration (what a crashed run changed, put back): a backup it can't read\n" +
 		"the kill switch (" + firewall.KillSwitchPlace + "): nft refused"
-	server := supported(ModeServer) == nil
+	server := Supported(ModeServer) == nil
 	if server {
 		want += "\na server's leftovers (the spaces' veths, the forwarding its supervisor turned on, its nftables tables): "
 	}
@@ -343,8 +343,8 @@ func TestTheRollbackReportSaysWhatIsLeftAndWhatComesNext(t *testing.T) {
 		{"network mode, not recorded", &RollbackReport{Parts: left, RecordErr: readOnly, next: nextStart{network: true}}, dns + "LEFT: the kill switch (the table): nft refused\n" +
 			"NOT RECORDED: this boot's connect choice: a read-only /run; a service's next start in this boot may connect\n",
 			[]error{errRollbackLeft, errRollbackNotRecorded}},
-		{"a server without a config.json", &RollbackReport{Parts: clear, next: nextStart{idle: true}}, dns + ks + recorded + direct + idle, nil},
-		{"a server without a config.json, not recorded", &RollbackReport{Parts: clear, RecordErr: readOnly, next: nextStart{idle: true}}, dns + ks +
+		{"a server configured as a device", &RollbackReport{Parts: clear, next: nextStart{idle: true}}, dns + ks + recorded + direct + idle, nil},
+		{"a server configured as a device, not recorded", &RollbackReport{Parts: clear, RecordErr: readOnly, next: nextStart{idle: true}}, dns + ks +
 			"NOT RECORDED: this boot's connect choice: a read-only /run; a service's next start in this boot may connect\n" + direct + idle,
 			[]error{errRollbackNotRecorded}},
 		{"a server, not recorded", &RollbackReport{Parts: clear, RecordErr: readOnly, next: nextStart{server: true}}, dns + ks +
@@ -369,16 +369,14 @@ func TestTheRollbackReportSaysWhatIsLeftAndWhatComesNext(t *testing.T) {
 
 // The report's next start is read from the node's state directory: the
 // mode config.json sets, and a device's kill-switch toggle, the member's
-// over config.json's, which network mode doesn't have. With no
-// config.json, a node its map makes a server runs nothing.
+// over config.json's, which network mode doesn't have. A device its
+// map makes a server runs nothing; without a config.json nothing is known.
 func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	s := newTestSpace(t)
-	device := s.stateDir(t, s.b, 1)
-	if got := readNextStart(device); got != (nextStart{}) {
-		t.Errorf("a device with no toggle set: %+v", got)
-	}
-	if got := readNextStart(s.stateDir(t, s.a, 1)); got != (nextStart{idle: true}) {
-		t.Errorf("a server's map, no config.json: %+v", got)
+	for name, k := range map[string]NodeKeys{"device": s.b, "server": s.a} {
+		if got := readNextStart(s.stateDir(t, k, 1)); !errors.As(got.err, new(noConfigError)) {
+			t.Errorf("a %s's map, no config.json: %+v, want that error", name, got)
+		}
 	}
 	if got := readNextStart(filepath.Join(t.TempDir(), "none")); got.err == nil {
 		t.Errorf("no state directory: %+v, want an error", got)
@@ -388,6 +386,9 @@ func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	withConfig := func(dir, file string) string {
 		writeFile(t, filepath.Join(dir, ConfigFile), []byte(file), 0o600)
 		return dir
+	}
+	if got := readNextStart(withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel", "transports": {"udp": {}}}`)); got != (nextStart{}) {
+		t.Errorf("a device with no toggle set: %+v", got)
 	}
 	const killSwitchOn = `{"mode": "tunnel", "device": {"defaults": {"kill_switch": true}}, "transports": {"udp": {}}}`
 	on := withConfig(s.stateDir(t, s.b, 1), killSwitchOn)

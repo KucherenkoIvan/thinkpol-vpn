@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -104,16 +105,8 @@ func trusted(path string, fi os.FileInfo, private bool) error {
 // over it, and the directory synced, so a crash leaves the old file or the
 // new one, never a part.
 func (d *trustedDir) write(name string, data []byte, perm os.FileMode) error {
-	tmp := "." + name + ".new"
 	dirfd := int(d.f.Fd())
-	_ = unix.Unlinkat(dirfd, tmp, 0)
-	fd, err := unix.Openat(dirfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(perm))
-	if err != nil {
-		return &os.PathError{Op: "create", Path: d.path + string(os.PathSeparator) + tmp, Err: err}
-	}
-	f := os.NewFile(uintptr(fd), tmp)
-	err = errors.Join(func() error { _, err := f.Write(data); return err }(), f.Chmod(perm), f.Sync())
-	err = errors.Join(err, f.Close())
+	tmp, err := d.writeAside("."+name+".new", data, perm)
 	if err == nil {
 		err = unix.Renameat(dirfd, tmp, dirfd, name)
 	}
@@ -122,6 +115,38 @@ func (d *trustedDir) write(name string, data []byte, perm os.FileMode) error {
 		return fmt.Errorf("%s: %w", d.path+string(os.PathSeparator)+name, err)
 	}
 	return d.f.Sync()
+}
+
+// create is write for a file that must not be there yet: anything of that
+// name, a symlink too, is fs.ErrExist and stays as it is. The new file is
+// linked into place whole. Its name aside is random: two at once, in two
+// containers of one volume with the same pid too, can't write into each
+// other's.
+func (d *trustedDir) create(name string, data []byte, perm os.FileMode) error {
+	dirfd := int(d.f.Fd())
+	tmp, err := d.writeAside("."+name+"."+rand.Text()+".new", data, perm)
+	if err == nil {
+		err = unix.Linkat(dirfd, tmp, dirfd, name, 0)
+	}
+	_ = unix.Unlinkat(dirfd, tmp, 0)
+	if err != nil {
+		return fmt.Errorf("%s: %w", d.path+string(os.PathSeparator)+name, err)
+	}
+	return d.f.Sync()
+}
+
+// writeAside writes data, synced, to a new file tmp in the directory, for
+// the caller to move into place or remove, and returns tmp.
+func (d *trustedDir) writeAside(tmp string, data []byte, perm os.FileMode) (string, error) {
+	dirfd := int(d.f.Fd())
+	_ = unix.Unlinkat(dirfd, tmp, 0)
+	fd, err := unix.Openat(dirfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(perm))
+	if err != nil {
+		return tmp, &os.PathError{Op: "create", Path: d.path + string(os.PathSeparator) + tmp, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), tmp)
+	err = errors.Join(func() error { _, err := f.Write(data); return err }(), f.Chmod(perm), f.Sync())
+	return tmp, errors.Join(err, f.Close())
 }
 
 // mkdir makes the directory name in d (0700, as the umask allows) unless it

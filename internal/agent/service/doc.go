@@ -26,7 +26,8 @@
 // starting (never daemon-reloaded) doesn't block the next one: systemd 252
 // loads it for the stop (seen in the lab), and one that doesn't answers
 // "not loaded" (exit 5), read as stopped. With no service installed,
-// install refuses while an agent holds the host lock (one run by hand,
+// install refuses, before it writes a config.json, while an agent holds the
+// host lock (one run by hand,
 // which the service's agent would only restart against, every
 // RestartAfterSeconds, forever); with one, whose agent holds the lock
 // itself, the check comes after the service is stopped (systemctl stop,
@@ -98,7 +99,8 @@
 // installed binary's `version` (this process's, when that one doesn't
 // answer), or is byte for byte the installed binary, unless forced; a
 // forced one is installed again keeping nothing, [PreviousPath] left
-// alone.
+// alone; if its install fails, the agent is looked at as it runs, and the
+// node isn't back ([ErrNotBack]) only if it isn't.
 //
 // Before it installs anything, the replaced binary is made durable as
 // PreviousPath: the run is recorded, an older PreviousPath moved aside
@@ -184,18 +186,18 @@
 // sets no stderr: launchd's goes nowhere on disk, systemd's to the
 // journal (RESIDUAL-RISKS.md RR40). Neither sets stdout (StandardOutPath,
 // StandardOutput): the agent writes nothing there. Install picks the
-// definition by the mode the node will run in ([Installer].Ready,
-// agent.ServiceMode: config.json's mode, tunnel and network a device's, a
+// definition by the mode the node will run in ([Installer].Prepare,
+// agent.PrepareService: config.json's mode, tunnel and network a device's, a
 // server's only with isolation supervisor: one isolated by its container is
-// refused, since the host's service manager never runs it in one;
-// with no config.json, device, the default), and a definition of the other
-// mode isn't taken for a changed one, so a node whose mode changed
-// is installed anew without a warning. A node without a config.json is
-// installed as a device only while its map shows it as one: one the map
-// makes a server or doesn't hold yet gets a server's definition, with a
-// warning to set "mode": "server" in config.json or to install again once
-// a map includes it: a server must never keep a trace, and a device
-// installed so only lacks one. Should a server run under a device's
+// refused, since the host's service manager never runs it in one), and a
+// definition of the other mode isn't taken for a changed one, so a node
+// whose mode changed is installed anew without a warning. A node without a
+// config.json is refused before anything changes, so an update or a
+// rollback of its service, which runs an install, says so and leaves the
+// running agent alone; given config init's flags ([Options].Config), the
+// install first writes the file, once no agent runs by hand and the binary's
+// directory is trusted; one that then fails in a later step (the group, the
+// user) leaves it, as the operator asked for it. Should a server run under a device's
 // definition all the same (its config.json changed since), its agent
 // detaches from the file and removes it (package agent).
 //

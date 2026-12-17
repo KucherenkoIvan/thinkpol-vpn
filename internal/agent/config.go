@@ -36,6 +36,9 @@ type Config struct {
 	StateDir string `flag:"state" help:"state directory: node.key, space.pub, map.bin and config.json"`
 	// MapFile is the map's path; empty means map.bin in StateDir.
 	MapFile string `flag:"map" help:"the map file, if not map.bin in the state directory"`
+	// NoConfig runs the node on its flags over the built-in defaults
+	// (builtinConfig), with no ConfigFile; refused beside one.
+	NoConfig bool `flag:"no-config" help:"run on the built-in defaults (mode tunnel, both transports) with no config.json; refused if there is one"`
 	// Connect brings a device's data plane up when the node starts;
 	// otherwise it waits for the local API's Connect. Not read with
 	// Service. A server always serves its spaces.

@@ -74,7 +74,7 @@ func (r rollbackRefused) Unwrap() error { return r.Err }
 // report, and the error says what is left (errRollbackLeft) or that the
 // choice wasn't recorded (errRollbackNotRecorded).
 func Rollback(p Platform, stateDir string) (*RollbackReport, error) {
-	if err := supported(ModeDevice); err != nil {
+	if err := Supported(ModeDevice); err != nil {
 		return nil, err
 	}
 	if os.Geteuid() != 0 {
@@ -114,8 +114,8 @@ func (r *RollbackReport) err() error {
 // rollback, as far as the report says: a server's runs the server again,
 // and a device's, recorded down, puts the kill switch back (in the down
 // shape) only with its toggle on, and never in network mode. idle: the map
-// makes the node a server and no config.json does, so it runs as a device
-// that carries nothing and leaves the host alone. err: the node's settings
+// makes the node a server and its config.json a device, which carries
+// nothing then and leaves the host alone. err: the node's settings
 // can't be read, so none of it is known.
 type nextStart struct {
 	server, idle, network bool
@@ -127,7 +127,7 @@ type nextStart struct {
 // start would: its mode, and the kill switch's toggle, the member's
 // (DeviceFile) else the operator's file's (readOperatorSettings).
 func readNextStart(dir string) nextStart {
-	cfg, inFile, err := readOperatorSettings(dir)
+	cfg, err := readOperatorSettings(dir)
 	if err != nil {
 		return nextStart{err: err}
 	}
@@ -135,14 +135,10 @@ func readNextStart(dir string) nextStart {
 	if err != nil {
 		return nextStart{err: err}
 	}
-	switch mode, why := knownMode(cfg.Mode, inFile, st, nil); {
-	case why == UnknownNotInMap:
-		return nextStart{err: errors.New("its mode isn't known: its map has no section for it")}
-	case why == UnknownMapShowsServer:
-		return nextStart{idle: true}
-	case mode == ModeServer:
+	switch {
+	case cfg.Mode == ModeServer:
 		return nextStart{server: true}
-	case modeMismatch(mode, st):
+	case modeMismatch(cfg.Mode, st):
 		return nextStart{idle: true}
 	case cfg.RouteScope == routetable.RouteScopeOverlay:
 		return nextStart{network: true}

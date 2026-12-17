@@ -536,15 +536,17 @@ func TestEveryListedTransportGetsItsOptions(t *testing.T) {
 	}
 }
 
-// `up` reads its state directory's config.json, under its flags. A node
-// without one is a tunnel device with every transport at the defaults, its
-// flags over them; a server also has to be given its transports and roles.
+// `up` reads its state directory's config.json, under its flags; without
+// one it is refused, whatever the flags, with what to run. With -no-config,
+// refused beside a file, good or bad, it is a tunnel device with every
+// transport at the defaults, its flags over them; a server also has to be
+// given its transports and roles.
 // Nothing else in the directory is read for a setting: a node.json of an
 // earlier build is a stranger.
 func TestSettingsOfAStateDirectory(t *testing.T) {
 	const file = `{"mode": "server", "log_level": "warn", "server": {"relay": {}}, "transports": {"udp": {}}}`
 	for name, tc := range map[string]struct {
-		file string // "": none
+		file string // "": none, and -no-config
 		args []string
 		want func(Config) bool
 		err  string
@@ -556,20 +558,20 @@ func TestSettingsOfAStateDirectory(t *testing.T) {
 			return c.Mode == ModeServer && c.LogLevel == "debug"
 		}, ""},
 		"a file refused": {`{"mode": "tunnel"}`, nil, nil, "config.json: key \"transports\": no transport listed"},
-		"no file": {"", nil, func(c Config) bool {
+		"-no-config": {"", nil, func(c Config) bool {
 			return c.Mode == ModeDevice && c.RouteScope == routetable.RouteScopeAll && !c.KillSwitch && c.FailClosedAfterCrash && c.DNS &&
 				c.LogLevel == "info" && len(c.TransportOptions) == 2 && c.LossRedial == path.LossRedial{Threshold: 0.04, MinWait: 2 * time.Minute, MaxPerHour: 4}
 		}, ""},
-		"no file, flags": {"", []string{"-mode", "network", "-transports", "reality", "-log-level", "warn"}, func(c Config) bool {
+		"-no-config, flags": {"", []string{"-mode", "network", "-transports", "reality", "-log-level", "warn"}, func(c Config) bool {
 			return c.Mode == ModeDevice && c.RouteScope == routetable.RouteScopeOverlay && len(c.TransportOptions) == 1 && c.LogLevel == "warn"
 		}, ""},
-		"no file, a server": {"", []string{"-mode", "server", "-transports", "udp", "-server.roles", "relay"}, func(c Config) bool {
+		"-no-config, a server": {"", []string{"-mode", "server", "-transports", "udp", "-server.roles", "relay"}, func(c Config) bool {
 			return c.Mode == ModeServer && c.Isolation == supervisor.IsolationContainer && len(c.TransportOptions) == 1
 		}, ""},
-		"no file, a server without its transports": {"", []string{"-mode", "server", "-server.roles", "relay"}, nil, "no transport listed"},
-		"no file, a server without its roles":      {"", []string{"-mode", "server", "-transports", "udp"}, nil, "a server with no role listed"},
-		"no file, a mode of earlier builds":        {"", []string{"-mode", "device"}, nil, `flag -mode: "device": want tunnel, network, server`},
-		"no file, a section of the other mode":     {"", []string{"-server.isolation", "container"}, nil, "a server's section, and the mode is tunnel"},
+		"-no-config, a server without its transports": {"", []string{"-mode", "server", "-server.roles", "relay"}, nil, "no transport listed"},
+		"-no-config, a server without its roles":      {"", []string{"-mode", "server", "-transports", "udp"}, nil, "a server with no role listed"},
+		"-no-config, a mode of earlier builds":        {"", []string{"-mode", "device"}, nil, `flag -mode: "device": want tunnel, network, server`},
+		"-no-config, a section of the other mode":     {"", []string{"-server.isolation", "container"}, nil, "a server's section, and the mode is tunnel"},
 	} {
 		var data []byte
 		if tc.file != "" {
@@ -579,17 +581,40 @@ func TestSettingsOfAStateDirectory(t *testing.T) {
 		writeFile(t, filepath.Join(dir, "node.json"), []byte(`{"mode": "server", "log_level": "error", "kill_switch": true}`), 0o600)
 		t.Setenv("THINKPOL_LOG_LEVEL", "error")
 		cfg := DefaultConfig()
-		cfg.StateDir = dir
+		cfg.StateDir, cfg.NoConfig = dir, tc.file == ""
+		from := "-no-config"
+		if tc.file != "" {
+			from = filepath.Join(dir, ConfigFile)
+		}
 		err := ApplySettings(&cfg, configFlags(t, tc.args...))
 		if tc.err != "" {
-			if err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), filepath.Join(dir, ConfigFile)) || !errors.As(err, new(*ConfigError)) {
-				t.Errorf("%s: %v, want a ConfigError naming the file and %q", name, err, tc.err)
+			if err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), from) || !errors.As(err, new(*ConfigError)) {
+				t.Errorf("%s: %v, want a ConfigError naming %s and %q", name, err, from, tc.err)
 			}
 			continue
 		}
 		if err != nil || !tc.want(cfg) {
 			t.Errorf("%s: %v, %+v", name, err, cfg)
 		}
+	}
+	none, good, bad := configDir(t, nil), configDir(t, []byte(deviceSample)), configDir(t, []byte("{"))
+	for name, tc := range map[string]struct {
+		cfg  Config
+		args []string
+		want string
+	}{
+		"no file":                      {Config{StateDir: none}, nil, "no " + filepath.Join(none, ConfigFile) + ": write one with `thinkpol config init -state " + none + " -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up -state " + none + " -no-config`"},
+		"no file, every flag":          {Config{StateDir: none}, []string{"-mode", "tunnel", "-transports", "udp"}, "thinkpol config init"},
+		"-no-config beside a file":     {Config{StateDir: good, NoConfig: true}, nil, filepath.Join(good, ConfigFile) + " exists"},
+		"-no-config beside a bad file": {Config{StateDir: bad, NoConfig: true}, nil, filepath.Join(bad, ConfigFile) + " exists"},
+	} {
+		if err := ApplySettings(&tc.cfg, configFlags(t, tc.args...)); !errors.As(err, new(*ConfigError)) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want a ConfigError with %q", name, err, tc.want)
+		}
+	}
+	// The service's state directory goes without saying.
+	if got, want := (noConfigError{DefaultStateDir}).Error(), "`thinkpol config init -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up -no-config`"; !strings.Contains(got, want) {
+		t.Errorf("no file in the default state directory: %q, want %q", got, want)
 	}
 }
 

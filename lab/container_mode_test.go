@@ -37,7 +37,11 @@ func TestRelayInAPlainContainer(t *testing.T) {
 	for name, n := range nodes {
 		space.install(t, n, name, envelope)
 	}
-	configure(t, server, containerIsolation)
+	// The runbook's command for a container's config.json: it takes the
+	// container for one, and what it writes starts the server.
+	server.MustExec(t, "rm", stateDir+"/config.json")
+	server.MustExec(t, "thinkpol", "config", "init", "-mode", "server", "-roles", "ingress,relay", "-transports", "reality")
+	server.MustExec(t, "thinkpol", "config", "check")
 
 	up := startUp(t, server)
 	waitStatus(t, server, inMode("server"), mapApplied(version))

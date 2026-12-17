@@ -1,6 +1,6 @@
 # thinkpol-vpn — API overview: CLI and local API reference
 
-> **Since this snapshot:** every setting is `config.json`'s or a flag's, and no environment variable is read (TP-310, [`up`](#up) below is current); `device.json` exists (TP-166), `rules.local` moved into `device.json`, connect-on-boot is the member's toggle (`connect-on-boot on|off`, `SetConnectOnBoot`), the service runs `up -service` and sets no variable, old connect-on-boot forms are refused, `diag` reports systemd drop-ins and (TP-133) [works with no agent](api-overview.md#tp-133-diag-without-a-running-agent), and (TP-167) [exit codes](api-overview.md#tp-167-exit-codes-and-the-setting-shape) are sysexits. [Configuration](configuration.md) is current; what follows is not updated.
+> **Since this snapshot:** every setting is `config.json`'s or a flag's, and no environment variable is read (TP-310), and `config init` and `config check` are new and a `config.json` is required (TP-311; [`up`](#up), [`config init`](#config-init) and [`config check`](#config-check) below are current); `device.json` exists (TP-166), `rules.local` moved into `device.json`, connect-on-boot is the member's toggle (`connect-on-boot on|off`, `SetConnectOnBoot`), the service runs `up -service` and sets no variable, old connect-on-boot forms are refused, `diag` reports systemd drop-ins and (TP-133) [works with no agent](api-overview.md#tp-133-diag-without-a-running-agent), and (TP-167) [exit codes](api-overview.md#tp-167-exit-codes-and-the-setting-shape) are sysexits. [Configuration](configuration.md) is current; what follows is not updated.
 
 The CLI and local API half of the [API overview](api-overview.md) (TP-139), split out to keep each file under the design docs' 50 KB limit. The overview has the summary, the configuration, the on-disk state, the planned surface and the consistency findings (`Fn` below). Where the examples come from: [API overview](api-overview.md), first paragraphs. As there, the code wins where this file disagrees with it.
 
@@ -92,9 +92,9 @@ Errors: an extra argument is a usage error (exit 2).
 
 ### `up`
 
-Runs the node from its state directory: a device's data plane, or a server's supervisor and workers. It also serves the local API unless `-api-socket` is empty. Its settings are `config.json`'s keys, each with a flag that overrides it ([Node keys](api-overview.md#node-keys)).
+Runs the node from its state directory: a device's data plane, or a server's supervisor and workers. It also serves the local API unless `-api-socket` is empty. Its settings are `config.json`'s keys, each with a flag that overrides it ([Node keys](api-overview.md#node-keys)). Without a `config.json` it exits 78; `-no-config` runs on the built-in defaults instead (a tunnel device with both transports), and exits 78 beside a `config.json`.
 
-Synopsis: `thinkpol up [-state dir] [-map file] [-mode tunnel|network|server] [flags]`. `-h` prints every flag; a setting's help names its key:
+Synopsis: `thinkpol up [-state dir] [-map file] [-no-config] [flags]`. `-h` prints every flag; a setting's help names its key:
 
 ```
   -log-level value
@@ -105,8 +105,10 @@ A setting `up` can't run with exits 78, every fault of the file or of the flags 
 
 ```
 $ thinkpol up -mode bogus -log-level loud
-thinkpol up: no /var/lib/thinkpol/config.json, so the flags and the defaults: flag -mode: "bogus": want tunnel, network, server
+thinkpol up: /var/lib/thinkpol/config.json: flag -mode: "bogus": want tunnel, network, server
 flag -log-level: "loud": want debug, info, warn, error
+$ thinkpol up
+thinkpol up: no /var/lib/thinkpol/config.json: write one with `thinkpol config init -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up -no-config`
 ```
 
 So do `a device that starts disconnected needs the local API to connect: set an API socket` and `API socket %q: want an absolute path`.
@@ -119,6 +121,25 @@ Its output is logfmt lines on stderr, and the same lines go into the in-memory r
 time=2026-10-28T11:50:14.854Z level=INFO msg=connected service=thinkpol space=740e402e696b17850eebc1d43a451bd1
 ```
 
+### `config init`
+
+Writes `config.json`, root's 0600, with every key of its mode that has a default, and prints `wrote <path>`. It never replaces anything of that name (exit 1) and leaves nothing behind when it fails.
+
+Synopsis: `thinkpol config init [-state dir] -mode tunnel|network|server [-roles list] [-transports list] [-isolation container|supervisor]`.
+
+`tunnel` and `network` get both transports unless `-transports` names fewer. `server` needs `-roles` (`ingress`, `relay`, `egress`) and `-transports` given, and, outside a container, `-isolation supervisor`:
+
+```
+$ sudo thinkpol config init -mode server -roles relay -transports reality
+thinkpol config init: a server on this host itself needs -isolation supervisor: container isolation refuses to run where /proc/sys/net is writable (a host, or a privileged container): …
+```
+
+Exit codes: 0, 1 (there is one already), 64, 66 or 77 for a state directory that is missing or not the caller's, 78 for flags no `config.json` can be made of.
+
+### `config check`
+
+Reads `config.json` and the flags exactly as `up` does, with `up`'s flags, and prints `ok`, or exits 78 with `up`'s message. A server is refused on an OS other than Linux, and one in `container` isolation outside a container, so check its file in its own. Not checked: the keys, the map, `device.json` and the rest of the host (capabilities, sysctls, ports, another agent). Synopsis: `thinkpol config check [-state dir] [up's flags]`.
+
 ### Local API clients: `status`, `connect`, `disconnect`, `spaces`, `rules preset`, `logs`, `diag`
 
 Every one of these takes `-socket path`. Its default is the platform's default socket, the same one `up -api-socket` defaults to. The client probes the socket first, so a missing service or a caller without access gets a plain message. All of them exit 0 on success, 1 on any refusal or failure, and 2 on a usage error.
@@ -127,7 +148,7 @@ Errors that every client can print (`internal/agent/localapi/client.go`, `errors
 
 | Situation | Message (after `thinkpol <cmd>: `) |
 |---|---|
-| nothing listens at the socket | `the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock)` |
+| nothing listens at the socket | ``the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock): `sudo thinkpol config check` says whether its settings stop it`` |
 | the socket's directory refuses the caller | `permission denied: the local API at /run/thinkpol-api/api.sock is for root and the members of its group` |
 | a call the caller's level doesn't allow | `permission denied: only root may do that` |
 | a server refusing a device-only call | `this node is a server: it serves its spaces whenever it runs` |
@@ -541,6 +562,8 @@ Errors:
 
 A failed stop or start says what is left: whether the installed service was stopped, that the new definition is on disk, and what the manager reports.
 
+Since TP-311 it also takes `config init`'s `-mode`, `-roles`, `-transports` and `-isolation`: on a node without a `config.json` it writes one from them first, and without them exits 78 before anything changes. A node with a `config.json` keeps it, and the install says the flags weren't used.
+
 ### `service uninstall`
 
 Run as root, it does the following:
@@ -602,7 +625,7 @@ It:
 
 A run killed outright (SIGKILL, power loss) leaves the node running the old binary or the new one, the old one's bytes in `/usr/local/bin/thinkpol` or `thinkpol.previous`, and its record. A binary it was running (an install, in a process group of its own) runs on to its end and holds the lock until then: the next update or rollback exits 75 meanwhile. The next update or rollback settles the killed run first, under the lock: where it had held, its record is cleared and the aside copy removed; where the installed binary is still (or again) the one it replaced, the previous is put back as it was and the run goes on; where it had installed its binary but never saw the agent back, an update refuses (exit 1), naming both binaries, and a rollback drops the aside copy and the record (even if it then refuses) and puts back the replaced one. A staged copy a killed run left is removed.
 
-`-rollback` does the same with `/usr/local/bin/thinkpol.previous` as the new binary (run from aside once the installed one is linked in its place), the installed one becoming the previous, so a second rollback undoes the first; a previous that doesn't run, is the installed binary, or isn't a regular file only root can change, is refused. `-force` installing the installed binary again keeps nothing: `thinkpol.previous` stays as it was, and a failure there exits 69 with nothing to put back. Neither touches `config.json`, `device.json`, the state directory, the map or the keys: a binary that wants a newer `device.json` than an older one reads is the configuration's concern ([configuration.md](configuration.md)).
+`-rollback` does the same with `/usr/local/bin/thinkpol.previous` as the new binary (run from aside once the installed one is linked in its place), the installed one becoming the previous, so a second rollback undoes the first; a previous that doesn't run, is the installed binary, or isn't a regular file only root can change, is refused. `-force` installing the installed binary again keeps nothing: `thinkpol.previous` stays as it was, and a failure there exits 69 with nothing to put back, or 1 if the install failed and the agent runs as it did. Neither touches `config.json`, `device.json`, the state directory, the map or the keys: a binary that wants a newer `device.json` than an older one reads is the configuration's concern ([configuration.md](configuration.md)).
 
 ```
 $ sudo thinkpol service update ./thinkpol
@@ -621,7 +644,7 @@ Two builds of one version (a `-dirty` one) print `v0.3.0 → v0.3.0 (another bui
 $ sudo thinkpol service update ./thinkpol
 update: v0.2.0 → v0.3.0
   installed and started /etc/systemd/system/thinkpol.service
-update failed: the agent wasn't back as it was within 1m0s: its local API doesn't answer: the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock); putting v0.2.0 back
+update failed: the agent wasn't back as it was within 1m0s: its local API doesn't answer: the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock): `sudo thinkpol config check` says whether its settings stop it; putting v0.2.0 back
   installed and started /etc/systemd/system/thinkpol.service
 thinkpol service update: update to v0.3.0 failed: the agent wasn't back as it was within 1m0s: …; rolled back: the binary it replaced runs again, back as it was
 ```
@@ -667,12 +690,12 @@ recorded: disconnected, as this boot's connect choice: a service's next start in
 the host has no tunnel: traffic goes direct, and stays so at a service's next start in this boot: the kill switch's toggle is off
 ```
 
-`none left` means none of that part is on the host now, whether or not the dead agent left any of it. A server's part prints an `undid: …` line for each thing it undid, as uninstall's. The last line depends on the node's settings in its state directory: with the toggle on, ``the host has no tunnel: traffic goes direct until a service's next start in this boot puts the kill switch back, in the down shape: its toggle is on (`thinkpol kill-switch off` once the agent runs)``; on a server, `recorded: …; a server's start doesn't read it` and `… traffic goes direct until a service's next start runs the server again`; in network mode, `…: network mode has no kill switch`; on a node its map makes a server, without a `config.json`, `…; a service's next start carries nothing: the map makes this node a server, and it serves once config.json sets "mode": "server"`; settings that can't be read say so, and that the toggle decides.
+`none left` means none of that part is on the host now, whether or not the dead agent left any of it. A server's part prints an `undid: …` line for each thing it undid, as uninstall's. The last line depends on the node's settings in its state directory: with the toggle on, ``the host has no tunnel: traffic goes direct until a service's next start in this boot puts the kill switch back, in the down shape: its toggle is on (`thinkpol kill-switch off` once the agent runs)``; on a server, `recorded: …; a server's start doesn't read it` and `… traffic goes direct until a service's next start runs the server again`; in network mode, `…: network mode has no kill switch`; on a node its map makes a server and its `config.json` a device, `…; a service's next start carries nothing: the map makes this node a server, and it serves once config.json sets "mode": "server"`; settings that can't be read, a missing `config.json` included, say so, and that the toggle decides.
 
 Exit codes:
 
 - 0: nothing of a dead agent's is left, and the choice is recorded.
-- 1: a part failed: it prints `LEFT: <part>: <error>` instead of `none left`, the last line is missing, and the error is ``part of what a dead agent left is still on the host (above): fix what failed and run `sudo thinkpol rollback` again``. Or, on a device, the record failed: `NOT RECORDED: this boot's connect choice: <error>; a service's next start in this boot may connect and put the kill switch back` (without the kill switch where it never comes back: network mode, or a server without a `config.json`), with ``this boot's connect choice wasn't recorded (above): a service's next start in this boot may connect; fix what failed and run `sudo thinkpol rollback` again``. A human looks at what failed.
+- 1: a part failed: it prints `LEFT: <part>: <error>` instead of `none left`, the last line is missing, and the error is ``part of what a dead agent left is still on the host (above): fix what failed and run `sudo thinkpol rollback` again``. Or, on a device, the record failed: `NOT RECORDED: this boot's connect choice: <error>; a service's next start in this boot may connect and put the kill switch back` (without the kill switch where it never comes back: network mode, or a server whose `config.json` says a device), with ``this boot's connect choice wasn't recorded (above): a service's next start in this boot may connect; fix what failed and run `sudo thinkpol rollback` again``. A human looks at what failed.
 - 75 (EX_TEMPFAIL): refused, nothing touched, nothing on stdout; the error ends with the host lock's own, naming the lock file; stop the service (or wait for the install, uninstall or rollback) and run it again:
 
 ```

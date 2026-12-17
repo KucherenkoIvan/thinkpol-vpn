@@ -14,9 +14,10 @@ import (
 
 // ConfigFile is the operator's config.json (docs/design/config-revision.md
 // "config.json"): one strict JSON file with sections, root's, 0600,
-// written by hand, never by the agent. Until its own location and -config
-// come (TP-313) it is read from the state directory; a node without one
-// runs on its flags over the built-in defaults (builtinConfig).
+// written by hand or by `thinkpol config init` (InitConfig), never by the
+// agent. Until its own location and -config come (TP-313) it is read from
+// the state directory. A node without one doesn't start, unless
+// -no-config is given.
 const ConfigFile = "config.json"
 
 // configFileLimit bounds the file.
@@ -28,6 +29,8 @@ const configFileLimit = 64 << 10
 //
 //   - json: the key; the flag is the key path in kebab-case
 //     (transports.reality.redial.min_wait: -transports.reality.redial.min-wait).
+//     omitzero: a value with no default, or an entry or a section that may
+//     be left out, which `config init` then leaves out: up refuses it empty.
 //   - default: the built-in default, as a flag would give it; every key has
 //     one, empty where the default is "none" or the platform's.
 //   - enum: the values a string takes. min, max: a number's or a
@@ -42,12 +45,12 @@ const configFileLimit = 64 << 10
 // passes it on unread; its flag takes a JSON object whose keys override
 // the file's, key by key.
 type FileConfig struct {
-	Mode          string           `json:"mode" enum:"tunnel,network,server" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json; without one, tunnel unless given"`
-	InterfaceName string           `json:"interface_name" check:"interface" default:"" help:"the overlay TUN's name; left out: the platform's"`
+	Mode          string           `json:"mode" enum:"tunnel,network,server" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json; with -no-config, tunnel unless given"`
+	InterfaceName string           `json:"interface_name,omitzero" check:"interface" default:"" help:"the overlay TUN's name; left out: the platform's"`
 	LogLevel      string           `json:"log_level" enum:"debug,info,warn,error" default:"info" help:"debug, info, warn or error; logs go to stderr only"`
 	DNS           DNSConfig        `json:"dns"`
-	Device        DeviceConfig     `json:"device"`
-	Server        ServerConfig     `json:"server"`
+	Device        DeviceConfig     `json:"device,omitzero"`
+	Server        ServerConfig     `json:"server,omitzero"`
 	Links         LinksConfig      `json:"links"`
 	Transports    TransportsConfig `json:"transports"`
 }
@@ -55,7 +58,7 @@ type FileConfig struct {
 // DNSConfig is the node's resolver.
 type DNSConfig struct {
 	Enabled  bool     `json:"enabled" default:"true" help:"run the node's resolver: in tunnel mode the OS resolves through it, in network mode the space's names; an exit serves devices with it"`
-	Upstream []string `json:"upstream" check:"upstream" default:"" help:"a device's domestic resolvers, IPs or IP:ports; empty: what the OS used; refused on a server (server.egress.dns-upstream)"`
+	Upstream []string `json:"upstream,omitzero" check:"upstream" default:"" help:"a device's domestic resolvers, IPs or IP:ports; empty: what the OS used; refused on a server (server.egress.dns-upstream)"`
 }
 
 // DeviceConfig is a device's section, refused in server mode.
@@ -70,19 +73,19 @@ type DeviceConfig struct {
 type DeviceDefaults struct {
 	ConnectOnBoot bool     `json:"connect_on_boot" default:"false" help:"a device's connect-on-boot until a member sets it"`
 	SplitTunnel   string   `json:"split_tunnel" enum:"space,off,domestic-direct" default:"space" help:"space, off or domestic-direct, until a member sets it"`
-	RoutingRules  []string `json:"routing_rules" check:"rule" default:"" help:"a device's own rules ahead of the space's, each 'match -> action'"`
+	RoutingRules  []string `json:"routing_rules,omitzero" check:"rule" default:"" help:"a device's own rules ahead of the space's, each 'match -> action'"`
 	KillSwitch    bool     `json:"kill_switch" default:"false" help:"a device's kill switch until a member sets it; refused in network mode"`
 	AllowLAN      bool     `json:"allow_lan" default:"false" help:"whether the kill switch lets the LAN out, until a member sets it"`
-	Failover      string   `json:"failover" enum:"dial,probe,warm" default:"" help:"dial, probe or warm, until a member sets it; left out: links.failover"`
+	Failover      string   `json:"failover,omitzero" enum:"dial,probe,warm" default:"" help:"dial, probe or warm, until a member sets it; left out: links.failover"`
 }
 
 // ServerConfig is a server's section, refused in tunnel and network
 // mode. Its roles are allowed by being listed.
 type ServerConfig struct {
 	Isolation string        `json:"isolation" enum:"supervisor,container" default:"container" help:"container (the container the agent runs in isolates its one space) or supervisor (namespaces per space; needs SYS_ADMIN)"`
-	Ingress   *RoleConfig   `json:"ingress" grant:"server.roles"`
-	Relay     *RoleConfig   `json:"relay" grant:"server.roles"`
-	Egress    *EgressConfig `json:"egress" grant:"server.roles"`
+	Ingress   *RoleConfig   `json:"ingress,omitzero" grant:"server.roles"`
+	Relay     *RoleConfig   `json:"relay,omitzero" grant:"server.roles"`
+	Egress    *EgressConfig `json:"egress,omitzero" grant:"server.roles"`
 }
 
 // RoleConfig is a server role with no keys yet.
@@ -90,8 +93,8 @@ type RoleConfig struct{}
 
 // EgressConfig is the exit role's.
 type EgressConfig struct {
-	PrivatePrefixes []string `json:"private_prefixes" check:"prefix" default:"" help:"private prefixes the exit may still reach"`
-	DNSUpstream     []string `json:"dns_upstream" check:"upstream" default:"" help:"the exit's resolvers, IPs or IP:ports; empty: the public resolvers"`
+	PrivatePrefixes []string `json:"private_prefixes,omitzero" check:"prefix" default:"" help:"private prefixes the exit may still reach"`
+	DNSUpstream     []string `json:"dns_upstream,omitzero" check:"upstream" default:"" help:"the exit's resolvers, IPs or IP:ports; empty: the public resolvers"`
 }
 
 // LinksConfig is link health's (docs/design/link-health.md
@@ -104,8 +107,8 @@ type LinksConfig struct {
 // TransportsConfig lists the transports the node may use. Each has the
 // same core keys; only their redial defaults differ.
 type TransportsConfig struct {
-	Reality *RealityConfig `json:"reality" grant:"transports"`
-	UDP     *UDPConfig     `json:"udp" grant:"transports"`
+	Reality *RealityConfig `json:"reality,omitzero" grant:"transports"`
+	UDP     *UDPConfig     `json:"udp,omitzero" grant:"transports"`
 }
 
 // listed are the options objects of the transports c lists, by name.
@@ -144,6 +147,17 @@ type Redial struct {
 	MaxAttemptsH int           `json:"max_attempts_h" min:"1" max:"60" default:"4" help:"the most redials started in any hour, 1 to 60"`
 }
 
+// MarshalJSON writes r as config.json holds it.
+func (r Redial) MarshalJSON() ([]byte, error) {
+	if r.Off {
+		return []byte(`"off"`), nil
+	}
+	return json.Marshal(struct {
+		MinWait      string `json:"min_wait"`
+		MaxAttemptsH int    `json:"max_attempts_h"`
+	}{r.MinWait.String(), r.MaxAttemptsH})
+}
+
 // OffDuration is a duration or "off".
 type OffDuration struct {
 	Off bool
@@ -156,6 +170,9 @@ func (d OffDuration) String() string {
 	}
 	return d.D.String()
 }
+
+// MarshalJSON writes d as config.json holds it.
+func (d OffDuration) MarshalJSON() ([]byte, error) { return json.Marshal(d.String()) }
 
 // readConfigFile reads ConfigFile in the state directory dir: a regular
 // file (no symlink) of the service's user (root), readable by no one else
