@@ -19,41 +19,58 @@ A **node** (server or device) holds only:
   space.pub                 # the space's id and public keys: what every map is verified against
   map.bin                   # the latest map; the node can open only its own section
   blobs/                    # GeoIP list blobs, files named by their SHA-256
-  node.json                 # optional: the operator's settings (0600), see below
+  config.json               # the operator's settings (0600), see below
   device.json               # a device's member toggles, written by the service only (0600)
 ```
 
-A node's settings go in `node.json`, one JSON object, root's, 0600. Every
-key is optional; a flag on `up` or a `THINKPOL_*` variable wins over it.
-For example, a server whose network has a smaller MTU, logging at debug:
+A node's settings go in `config.json`, one JSON object, root's, 0600; a
+flag on `up` wins over it. `thinkpol config init`, as root, writes one with
+every key that has a default, and never over an existing one. For a device
+(`-mode network` for one that routes only the overlay), and for a server
+on its own host, with the roles it may take:
 
-```json
-{"mode": "server", "link_mtu": 1400, "log_level": "debug"}
+```sh
+thinkpol config init -mode tunnel
+thinkpol config init -mode server -roles ingress,relay,egress \
+  -transports reality,udp -isolation supervisor
 ```
 
-The keys are `mode`, `isolation` (a server's: `"namespaces"`, the
-default, or `"container"`, see "Running a relay in a container"),
-`interface`, `link_mtu`, `log_level`, `map_poll`,
-`dns`, `dns_upstream` and `egress_allowed` (the last two are lists of
-strings), the kill switch's `kill_switch`, `allow_lan` and
-`fail_closed_after_crash`, `routes`, and how links redial:
-`redial_on_loss`, `redial_loss_threshold`, `redial_min_wait`,
-`redial_max_per_hour` and `connect_timeout`; how much a link's TCP
-connection holds unsent: `notsent_lowat`;
-docs/design/configuration.md "Node level" has their types and defaults. **A server needs `"mode": "server"`**: a node runs as a device
-unless its node file (or `-mode server`, or `THINKPOL_MODE=server`) says
-otherwise, whatever its kind in the map, and a device runs no server's
-section: a server left without its mode opens no listener, takes no
-link, relays and forwards nothing, and leaves the box's network alone;
-`thinkpol status` shows `mode_mismatch` and its log says to set the mode.
-`"auto"` is no longer a mode.
-An unknown key, a key given twice, a null, a wrong type or a bad value
-stops `up` with exit status 78 and a message naming the file and the key;
-so does a file that isn't root's or isn't 0600 (`chmod 600` it).
+Written by hand, a device needs:
+
+```json
+{"mode": "tunnel", "transports": {"reality": {}, "udp": {}}}
+```
+
+and a server:
+
+```json
+{
+  "mode": "server",
+  "server": {"isolation": "supervisor", "ingress": {}, "relay": {}, "egress": {}},
+  "transports": {"reality": {}, "udp": {}}
+}
+```
+
+Every key, its type and its default is in
+[docs/design/config-revision.md](design/config-revision.md#configjson)
+(`thinkpol up -help` lists them too). `thinkpol config check`, as root,
+prints `ok`, or what `up` would refuse in it; run it where the node runs, a
+container's in its container. The keys, the map, `device.json` and the rest
+of the host aren't checked. Without a `config.json` `up` exits 78, and so
+does `service install`, unless it is given `config init`'s flags, from which
+it writes one; `up -no-config` runs a device on the defaults, for a try by
+hand. While `up` refuses to start, a device has no kill switch after a
+reboot: it sends in the clear. **A server needs `"mode": "server"`**: a
+device, whatever its kind in the map, runs no server's section: it opens no
+listener, takes no link, relays and forwards nothing, and leaves the box's
+network alone; `thinkpol status` shows `mode_mismatch` and its log says to
+set the mode. An unknown key, a key given twice, a null, a wrong type or a
+bad value stops `up` with exit status 78 and a message naming the file and
+the key; so does a file that isn't root's or isn't 0600 (`chmod 600` it).
 `up` reads the file at start: restart the service after changing it
 (`systemctl restart thinkpol`). Don't put settings in a systemd drop-in
-(`thinkpol.service.d/`): drop-ins are unsupported, and `thinkpol diag`
-lists any it finds.
+(`thinkpol.service.d/`): drop-ins are unsupported, and `thinkpol diag` lists
+any it finds.
 
 The **admin's build machine** holds the `keys/` directory from
 `thinkpol dev keygen space` and `thinkpol dev keygen node`: `space.key`
@@ -114,10 +131,16 @@ SYS_ADMIN, no AppArmor or seccomp exception and no writable /proc/sys. One
 container serves one space; a second space is another container. The
 image holds the `thinkpol` binary at `/usr/local/bin/thinkpol`, mode 0755
 (the worker runs it as another user); the state directory is a volume
-holding `node.key`, `space.pub` and `map.bin` as on any node, root's,
-0700. This is the run line the lab proves (lab tests
-`TestRelayInAPlainContainer` and `TestExitInAPlainContainer`), for a relay
-or an exit with a `reality` listener.
+holding `node.key`, `space.pub`, `map.bin` and `config.json` as on any
+node, root's, 0700. The `config.json` is a server's as above, with
+`"isolation": "container"` (the default, so it can be left out): write it by
+hand, or run `thinkpol config init -mode server -roles ingress,relay
+-transports reality` in the container, with the run line below, `--rm` in
+place of `-d --restart unless-stopped` and that command in place of
+`thinkpol up` (on the host itself it refuses to write a container's). This
+is the run line the lab proves (lab tests `TestRelayInAPlainContainer` and
+`TestExitInAPlainContainer`), for a relay or an exit with a `reality`
+listener.
 
 It is for Docker or Podman (the lab runs Docker; Podman takes the same
 flags but is untested). Under LXC (`proc:mixed`) or systemd-nspawn with a
@@ -152,7 +175,6 @@ docker run -d --name thinkpol-relay --restart unless-stopped \
   --memory 512m --pids-limit 512 \
   -v thinkpol-state:/var/lib/thinkpol \
   -p 443:443/tcp \
-  -e THINKPOL_MODE=server -e THINKPOL_ISOLATION=container \
   thinkpol thinkpol up
 ```
 
@@ -260,8 +282,7 @@ every node.
      a half-written file; the dev tooling writes its own output the same
      way. The file must end up owned by root (or the agent's user) and
      not group- or world-writable.
-4. Each node takes the new map within its map poll (5 s by default,
-   `THINKPOL_MAP_POLL`) and says so in `thinkpol status` (the map
+4. Each node takes the new map within its map poll (5 s) and says so in `thinkpol status` (the map
    version). To take it at once, `ssh root@<node> systemctl reload
    thinkpol` with the service's unit, which sends SIGHUP to the agent's main
    process only. Don't use `systemctl kill -s HUP thinkpol`: it signals
@@ -308,7 +329,7 @@ binary runs on the node, keeps the installed one, installs the new one and
 restarts the agent, waits up to a minute (`-wait`) for the agent to be
 back as it was (a device connected if it was, a server serving with its
 workers ready), and puts the installed binary back if it isn't. It never
-touches `node.json`, `device.json`, the keys or the map. A relay that runs
+touches `config.json`, `device.json`, the keys or the map. A relay that runs
 in a container is updated by replacing its image instead (TP-297).
 
 1. Build or download the binary for the node's platform (`make build` from
@@ -320,25 +341,22 @@ in a container is updated by replacing its image instead (TP-297).
    scp bin/thinkpol root@<node>:"$staging/thinkpol"
    ```
 
-   A binary from before TP-111 picked a server's mode by its kind in the
-   map. Updating a server from one: first make sure its `node.json` has
-   `"mode": "server"` (create the file, root's, 0600, if there is none),
-   and that no drop-in or definition sets `THINKPOL_MODE=auto` or
-   `-mode auto`, which now stop `up` with exit status 78:
+   Make sure the node has its `config.json` before the new binary runs
+   ("What lives where"): a binary reads its settings from nowhere else.
+   Without one the update stops before it touches the running agent, and
+   says to write one. Check it with the new binary, which says what it
+   would refuse:
 
    ```sh
-   ssh root@<node> 'cd /var/lib/thinkpol && if [ -e node.json ]; then cat node.json; else (umask 077 && printf "{\"mode\": \"server\"}\n" >node.json); fi'
+   ssh root@<node> "chmod 755 \"$staging/thinkpol\" && \"$staging/thinkpol\" config check"
    ```
 
-   With no file it writes `{"mode": "server"}` (root's, 0600). If it
-   printed a file without `"mode": "server"`, add that key to it. Without
-   it the server comes back in device mode and runs nothing of its map
-   (no listener, link, relay or exit; its network left alone), its status
-   shows `mode_mismatch`, and `service install` warns that the map makes
-   it a server while node.json sets no mode.
+   A device's kill switch is off unless `config.json` or the member's own
+   toggle turns it on: see the next section's `config.json`.
 
    A binary from before TP-315 can't be updated this way: see "Moving a
    space to this release" below.
+
 2. Update. The installed binary runs the update, by its full path (root's
    `PATH` over ssh on macOS doesn't include `/usr/local/bin`). A binary
    from before TP-298 has no `service update`: run the staged one's,
@@ -399,32 +417,90 @@ themselves. Nodes on different sides of it can't link.
    space: a node you can reach only that way needs another way in first. On
    the device you work from, `thinkpol kill-switch off` and `thinkpol
    disconnect`; it goes last.
-3. On each node, put the new `thinkpol`, `<name>.key` as `node.key`,
-   `space.pub` and `map-new.bin` as `map.bin` in a directory made with
-   `mktemp -d`, and there, as root (macOS: `launchctl bootout
-   system/org.thinkpol.agent` for the `systemctl` line):
+3. Write each node's `config.json`, by hand or with the new binary's
+   `thinkpol config init -state <a directory of yours>` ("What lives
+   where"), which shows every key that has a default. A container relay's is
+   by hand, or `config init`'s in the container: on a host it is refused. **A device's kill switch is off after
+   the move** unless its `config.json` sets `device.defaults.kill_switch`,
+   or the member's own toggle (`thinkpol kill-switch on`, kept in
+   `device.json`, which moves along) is on; nothing else an earlier release
+   was set with is read. A device whose kill switch was on:
+
+   ```json
+   {
+     "mode": "tunnel",
+     "device": {"defaults": {"kill_switch": true}},
+     "transports": {"reality": {}, "udp": {}}
+   }
+   ```
+
+   A device that routed only the overlay takes `"mode": "network"`, without
+   the `device` section. A relay in a container leaves `isolation` out
+   ("Running a relay in a container"). Every other setting's new name:
+   docs/design/config-revision.md, "What changed from today".
+
+   A server on its own host, with the roles it has in `spec.yaml`:
+
+   ```json
+   {
+     "mode": "server",
+     "server": {"isolation": "supervisor", "ingress": {}, "relay": {}, "egress": {}},
+     "transports": {"reality": {}, "udp": {}}
+   }
+   ```
+4. On each node, put the new `thinkpol`, `<name>.key` as `node.key`,
+   `space.pub`, `map-new.bin` as `map.bin` and its `config.json` in a
+   directory made with `mktemp -d`, and there, as root (macOS:
+   `s=/private/var/lib/thinkpol`, and the line further down for the
+   `systemctl` one). It stops at a `config.json`, a key or a map the new binary refuses, before it stops the
+   old agent (then `rm -r` the `thinkpol.new` it made, fix the file and run
+   it again):
 
    ```sh
    (set -eu; umask 022; s=/var/lib/thinkpol; b=/usr/local/bin/thinkpol
    test ! -e $s.old; chmod 755 thinkpol; install -d -m 700 $s.new
-   install -m 600 node.key $s.new/; install -m 644 space.pub map.bin $s.new/
+   install -m 600 node.key config.json $s.new/; install -m 644 space.pub map.bin $s.new/
+   ./thinkpol config check -state $s.new
+   ./thinkpol dev map inspect -keys $s.new -node-key $s.new/node.key $s.new/map.bin
    systemctl stop thinkpol
-   for f in node.json device.json blobs; do test ! -e $s/$f || cp -Rp $s/$f $s.new/; done
+   for f in device.json blobs; do test ! -e $s/$f || cp -Rp $s/$f $s.new/; done
    mv $s $s.old; mv $b $b.old; mv $s.new $s
    ./thinkpol service install); /usr/local/bin/thinkpol status
    ```
 
+   macOS (`bootout` may fail or return while the agent still ends):
+
+   ```sh
+   launchctl bootout system/org.thinkpol.agent || true; while launchctl print system/org.thinkpol.agent >/dev/null 2>&1; do sleep 1; done
+   ```
+
+   On the device you worked from, step 2's choices outlive the move: run
+   `thinkpol connect`, check that `thinkpol status` says connected, and only
+   then `thinkpol kill-switch on`, if it was on before.
+
    Once the space works, remove both `.old` copies and the staging directory.
    **Going back:** stop the same way, then `mv /var/lib/thinkpol
    /var/lib/thinkpol.failed`, `mv /var/lib/thinkpol.old /var/lib/thinkpol`
-   and `/usr/local/bin/thinkpol.old service install`.
-4. A relay in a container: lay out `state/` as root on the host (the three
-   files, modes as above, and `blobs/` if it seeds lists), `docker stop thinkpol-relay`, `docker rename
-   thinkpol-relay thinkpol-relay-old`, then its run line with the new image,
-   `docker create` for `docker run -d` and `-v thinkpol-state-new:…`, `docker
-   cp state/. thinkpol-relay:/var/lib/thinkpol/`, `docker start
-   thinkpol-relay`. Going back: `docker rm -f thinkpol-relay`, rename the old
-   one back, start it.
+   and `/usr/local/bin/thinkpol.old service install`. If the script stopped
+   before it moved anything (there is no `/var/lib/thinkpol.old`), only
+   `/usr/local/bin/thinkpol service install`.
+5. A relay in a container: lay out `state/` as root on the host (the four
+   files, modes as above, and `blobs/` if it seeds lists), `docker rename
+   thinkpol-relay thinkpol-relay-old` (it runs on), then its run line with the
+   new image, `docker create` for `docker run -d` and `-v
+   thinkpol-state-new:…`, and `docker cp state/.
+   thinkpol-relay:/var/lib/thinkpol/`. Check the files with the new image,
+   before the old relay stops:
+
+   ```sh
+   new="docker run --rm --network none -v thinkpol-state-new:/var/lib/thinkpol <new image> thinkpol"
+   $new config check && $new dev map inspect -keys /var/lib/thinkpol \
+     -node-key /var/lib/thinkpol/node.key /var/lib/thinkpol/map.bin
+   ```
+
+   If it refuses a file, fix it in `state/` and copy again. Then `docker stop
+   thinkpol-relay-old` and `docker start thinkpol-relay`. Going back: `docker
+   rm -f thinkpol-relay`, rename the old one back, start it.
 
 ## Clocks
 

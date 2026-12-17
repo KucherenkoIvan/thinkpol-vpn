@@ -61,7 +61,7 @@ const (
 // scale (0.5 s) under any link queue (TestSendQueueUnderSaturation). A
 // component check, not what the product runs: the cap stood in for
 // TCP_NOTSENT_LOWAT before TP-305, whose own bound is left at the
-// kernel's (-notsent-lowat 0) here, so the cell measures what it
+// kernel's (unsent_limit_bytes 0) here, so the cell measures what it
 // measured then (TestNotSentLowatUnderSaturation is the product's).
 // WireGuard's handshakes must complete on time (sendQueueHandshakeLate)
 // and the pings' median round trip stay under sendQueueCappedRTT: a link
@@ -85,7 +85,7 @@ func TestSendQueueBelowCappedOuterBuffer(t *testing.T) {
 }
 
 // TestSendQueueUnderSaturation (TP-302) is the same upload with the
-// kernel's default buffers and its own unsent bound (-notsent-lowat 0,
+// kernel's default buffers and its own unsent bound (unsent_limit_bytes 0,
 // what the product ran before TP-305). The pings' median round trip must
 // stay under sendQueueDefaultRTT and the inner TCP's retransmits under
 // sendQueueDefaultRetrans, both of which the legacy queue of 256 packets
@@ -163,8 +163,8 @@ type sendQueueLab struct {
 	target              netip.Addr
 	version             string
 	iperf               *lab.Process
-	// serverUp is server-1's agent, and serverLowat the notsent_lowat in
-	// its node file ("" the product's default).
+	// serverUp is server-1's agent, and serverLowat its
+	// reality's unsent_limit_bytes ("" the product's default).
 	serverUp    *lab.Process
 	serverLowat string
 }
@@ -203,8 +203,8 @@ func newSendQueueLab(t *testing.T, wmem string) *sendQueueLab {
 	return k
 }
 
-// startServer (re)starts server-1's agent with notsent_lowat in its node
-// file ("" leaves the product's default), and waits for its worker.
+// startServer (re)starts server-1's agent with lowat as reality's
+// unsent_limit_bytes ("" leaves the product's default), and waits for its worker.
 func (k *sendQueueLab) startServer(lowat string) {
 	t := k.t
 	k.serverLowat = lowat
@@ -215,18 +215,23 @@ func (k *sendQueueLab) startServer(lowat string) {
 			k.iperf = nil
 		}
 	}
-	file := containerNodeFile
+	over := []string{containerIsolation}
 	if lowat != "" {
-		if _, err := strconv.Atoi(lowat); err != nil {
-			lowat = strconv.Quote(lowat)
-		}
-		file = strings.TrimSuffix(strings.TrimSpace(containerNodeFile), "}") + `, "notsent_lowat": ` + lowat + "}\n"
+		over = append(over, `{"transports": {"reality": {"options": `+unsentLimit(lowat)+`}}}`)
 	}
-	k.server.WriteFile(t, stateDir+"/node.json", []byte(file))
-	k.server.MustExec(t, "chmod", "600", stateDir+"/node.json")
+	configure(t, k.server, over...)
 	k.serverUp = startUp(t, k.server)
 	waitStatus(t, k.server, inMode("server"), mapApplied(k.version))
 	waitLog(t, k.serverUp, workerApplied(k.version))
+}
+
+// unsentLimit is reality's options object with lowat, bytes or "auto", as
+// its unsent_limit_bytes.
+func unsentLimit(lowat string) string {
+	if _, err := strconv.Atoi(lowat); err != nil {
+		lowat = strconv.Quote(lowat)
+	}
+	return `{"unsent_limit_bytes": ` + lowat + `}`
 }
 
 // cell measures one cell: the link shaped to rate Mbit/s, device-a's
@@ -240,10 +245,10 @@ func (k *sendQueueLab) cell(rate float64, policy string, d time.Duration) sendQu
 // sendQueueSpec is one cell's setup: the link shaped to rate Mbit/s with
 // rtt's round trip; device-a's link queue (policy, as cell's) and its
 // outer TCP's unsent bound (lowat: "" for the product's default, else
-// the bytes given to -notsent-lowat, "0" the kernel's default), and its
+// the bytes given to unsent_limit_bytes, "0" the kernel's default), and its
 // TCP send buffer capped at wmem bytes for this cell if set; a saturating
 // upload for d. With down the transfer is a download instead, server-1
-// writing: lowat is then server-1's notsent_lowat (its agent restarted
+// writing: lowat is then server-1's (its agent restarted
 // when it changes), and device-a keeps the product's.
 type sendQueueSpec struct {
 	rate   float64
@@ -251,10 +256,10 @@ type sendQueueSpec struct {
 	policy string
 	lowat  string
 	wmem   string
-	// env is added to device-a's agent's environment.
-	env  []string
-	down bool
-	d    time.Duration
+	// coalesce is device-a's reality option coalesce, set with no lowat.
+	coalesce bool
+	down     bool
+	d        time.Duration
 }
 
 // run measures one cell.
@@ -268,12 +273,14 @@ func (k *sendQueueLab) run(s sendQueueSpec) sendQueueCell {
 		}
 		env = []string{"THINKPOL_LAB=1", "THINKPOL_LAB_PATH_LEGACY_QUEUE=" + n}
 	}
-	env = append(env, s.env...)
 	if s.down && s.lowat != k.serverLowat {
 		k.startServer(s.lowat)
 	}
 	if s.lowat != "" && !s.down {
-		args = []string{"-notsent-lowat", s.lowat}
+		args = []string{"-transports.reality.options", unsentLimit(s.lowat)}
+	}
+	if s.coalesce {
+		args = []string{"-transports.reality.options", `{"coalesce": true}`}
 	}
 	// A cell starts from what the kernel learned of none before it: each
 	// cell's outer TCP would otherwise start from the ssthresh and round
@@ -303,7 +310,7 @@ func (k *sendQueueLab) run(s sendQueueSpec) sendQueueCell {
 func (k *sendQueueLab) up(rate float64, rtt time.Duration, env []string, args ...string) (stop func()) {
 	t := k.t
 	shapeLink(t, k.router, k.ifaces, rate, rtt)
-	up := k.dev.Start(t, upCommand(k.dev, env, args...)...)
+	up := k.dev.Start(t, upCommand(env, args...)...)
 	waitStatus(t, k.dev, mapApplied(k.version), linkUp)
 	ping(t, k.dev, k.target)
 	if k.iperf == nil {

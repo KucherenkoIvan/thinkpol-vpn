@@ -18,7 +18,7 @@ import (
 // buffers and the product's unsent bound. Measured (TP-305's Notes, 3
 // runs each): 243–267 ms with auto (which stays at its 16 KiB floor
 // there), 236–253 ms with a fixed 16 KiB; with the kernel's own bound
-// (-notsent-lowat 0, master's socket) 718–764 ms (TP-302: 720 ms).
+// (unsent_limit_bytes 0, master's socket) 718–764 ms (TP-302: 720 ms).
 const notsentRTT = 400 * time.Millisecond
 
 // notsentHandshakeLate bounds how long after falling due each handshake
@@ -62,7 +62,7 @@ const (
 // CoDel act, not in the kernel's: WireGuard's handshakes complete on time
 // (notsentHandshakeLate) and the pings' median round trip stays under
 // notsentRTT. THINKPOL_LAB_TP305_LOWAT, if set, is given to
-// -notsent-lowat instead: 0, the kernel's own bound, fails both.
+// unsent_limit_bytes instead: 0, the kernel's own bound, fails both.
 func TestNotSentLowatUnderSaturation(t *testing.T) {
 	t.Parallel()
 	k := newSendQueueLab(t, "")
@@ -84,7 +84,7 @@ func TestNotSentLowatUnderSaturation(t *testing.T) {
 // notsentBoundAt100Lo and notsentBoundAt100Hi over the second half of
 // every run (device-a's link reports it in its status), and keeps at
 // least notsentGoodputShare of the goodput the kernel's own bound
-// (-notsent-lowat 0, master's socket) gets, each the median of
+// (unsent_limit_bytes 0, master's socket) gets, each the median of
 // notsentGoodputRuns uploads, the arms in ABBA order so that neither runs
 // first more often. THINKPOL_LAB_TP305_LOWAT, if set, is the bound measured
 // instead of the product's: 16384, a fixed 16 KiB, fails the first check;
@@ -141,7 +141,7 @@ func median(vs []float64) float64 {
 // outer TCP's unsent bound (TP-305) on the send queue's lab, the kernel's
 // default buffers: every cell of THINKPOL_LAB_TP305_CELLS (rate in Mbit/s
 // @ round trip, default 2@100ms,20@100ms,100@100ms,1000@1ms) with every
-// bound of THINKPOL_LAB_TP305_LOWATS (bytes given to -notsent-lowat, 0
+// bound of THINKPOL_LAB_TP305_LOWATS (bytes given to unsent_limit_bytes, 0
 // the kernel's default; "default" the product's; default
 // 0,8192,16384,32768,131072), THINKPOL_LAB_TP305_RUNS times each (default
 // 1), the upload THINKPOL_LAB_TP305_FOR long (default 25s), a download

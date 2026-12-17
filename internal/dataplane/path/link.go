@@ -429,7 +429,8 @@ func (l *link) failed(op string, count *atomic.Uint64, err error) {
 // refusedTooLong logs a frame of size bytes the transport refused as too
 // long for the link: the first of a link at warning level, since what the
 // overlay sends at that size is lost until the link's network MTU is set
-// lower (the map's link_mtu, or the node's), the rest at debug.
+// lower (the map's link_mtu, or the node's
+// transports.udp.options.max_send_mtu), the rest at debug.
 func (l *link) refusedTooLong(size int, err error) {
 	level := slog.LevelDebug
 	if l.tooLong.Add(1) == 1 {

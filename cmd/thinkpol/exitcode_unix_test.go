@@ -100,7 +100,6 @@ type apiCommandLine struct {
 // here, and every command that changes the node has a row where the
 // change fails at the node and the status is printed.
 func TestEveryCommandExitsBySysexits(t *testing.T) {
-	unsetTHINKPOL(t)
 	keepUpGlobals(t)
 	root := os.Geteuid() == 0
 	me := uint32(os.Geteuid())
@@ -233,9 +232,18 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		exitRow{name: "version: bad arguments", args: []string{"version", "now"}, code: exitUsage},
 		exitRow{name: "up: help", args: []string{"up", "-h"}, code: exitOK},
 		exitRow{name: "up: bad arguments", args: []string{"up", "-state", state, "now"}, code: exitUsage},
-		exitRow{name: "up: bad configuration", args: []string{"up", "-state", state, "-mode", "auto"}, code: exitConfig},
-		exitRow{name: "up: missing map", args: []string{"up", "-state", noMap}, code: exitNoInput},
+		exitRow{name: "up: bad configuration", args: []string{"up", "-state", state, "-no-config", "-mode", "auto"}, code: exitConfig},
+		exitRow{name: "up: no config.json", args: []string{"up", "-state", state}, code: exitConfig, stderr: "thinkpol config init"},
+		exitRow{name: "up: missing map", args: []string{"up", "-state", noMap, "-no-config"}, code: exitNoInput},
 		exitRow{name: "up: missing state directory", args: []string{"up", "-state", filepath.Join(dir, "nostate")}, code: exitNoInput},
+		exitRow{name: "config init: success", args: []string{"config", "init", "-state", trusteddirtest.TempDir(t), "-mode", "tunnel"}, code: exitOK},
+		exitRow{name: "config init: bad arguments", args: []string{"config", "init", "-mode", "tunnel", "now"}, code: exitUsage},
+		exitRow{name: "config init: bad configuration", args: []string{"config", "init", "-state", state}, code: exitConfig},
+		exitRow{name: "config init: missing state directory", args: []string{"config", "init", "-state", filepath.Join(dir, "nostate"), "-mode", "tunnel"}, code: exitNoInput},
+		exitRow{name: "config check: success", args: []string{"config", "check", "-state", state, "-no-config"}, code: exitOK},
+		exitRow{name: "config check: bad arguments", args: []string{"config", "check", "-state", state, "now"}, code: exitUsage},
+		exitRow{name: "config check: bad configuration", args: []string{"config", "check", "-state", state}, code: exitConfig},
+		exitRow{name: "config check: missing state directory", args: []string{"config", "check", "-state", filepath.Join(dir, "nostate")}, code: exitNoInput},
 		exitRow{name: "rollback: bad arguments", args: []string{"rollback", "now"}, code: exitUsage},
 		exitRow{name: "service install: bad arguments", args: []string{"service", "install", "now"}, code: exitUsage},
 		exitRow{name: "service install: a removed flag", args: []string{"service", "install", "-connect-on-boot", "on"}, code: exitUsage, stderr: `thinkpol connect-on-boot \[on\|off\]`},

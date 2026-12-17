@@ -97,10 +97,12 @@ func TestHealthWithAnExitThatNeverHandshakes(t *testing.T) {
 
 	nodes := map[string]*lab.Node{"server-1": s1, "server-2": s2, "device-a": devA}
 	up := map[string]*lab.Process{}
-	servers := netip.PrefixFrom(inet4, 24).Masked().String()
 	for name, n := range nodes {
 		space.install(t, n, name, envelope)
-		up[name] = startUp(t, n, "-egress-allowed", servers)
+		if n != devA {
+			configure(t, n, egressTo(netip.PrefixFrom(inet4, 24).Masked()))
+		}
+		up[name] = startUp(t, n)
 	}
 	waitStatus(t, devA, mapApplied(version), linkUp)
 	firstHopUp := time.Now()

@@ -15,9 +15,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// containerNodeFile is a confined server's node.json: container mode.
-const containerNodeFile = `{"mode": "server", "isolation": "container"}` + "\n"
-
 // TestRelayInAPlainContainer runs server-1 in container mode in a container
 // started with the runbook's run line (lab.NodeSpec.Confined: every
 // capability dropped but lab.ConfinedCaps, no new privileges, Docker's
@@ -40,8 +37,11 @@ func TestRelayInAPlainContainer(t *testing.T) {
 	for name, n := range nodes {
 		space.install(t, n, name, envelope)
 	}
-	server.WriteFile(t, stateDir+"/node.json", []byte(containerNodeFile))
-	server.MustExec(t, "chmod", "600", stateDir+"/node.json")
+	// The runbook's command for a container's config.json: it takes the
+	// container for one, and what it writes starts the server.
+	server.MustExec(t, "rm", stateDir+"/config.json")
+	server.MustExec(t, "thinkpol", "config", "init", "-mode", "server", "-roles", "ingress,relay", "-transports", "reality")
+	server.MustExec(t, "thinkpol", "config", "check")
 
 	up := startUp(t, server)
 	waitStatus(t, server, inMode("server"), mapApplied(version))
@@ -78,7 +78,7 @@ func TestExitInAPlainContainer(t *testing.T) {
 	// The lab's networks are private, which egress and dials refuse
 	// unless the node says otherwise: the internet's, and server-2's for
 	// server-1's dial to it.
-	allowed := netip.PrefixFrom(inet4, 24).Masked().String() + "," + netip.PrefixFrom(exit4, 24).Masked().String()
+	allowed := egressTo(netip.PrefixFrom(inet4, 24).Masked(), netip.PrefixFrom(exit4, 24).Masked())
 	space := &m0Space{builder: inet, spec: "/src/lab/maps/egress.yaml", flags: []string{"-insecure-secrets-seed", "egress-lab"}, env: []string{
 		"SERVER_1_IPV4=" + s1.IPv4(lab.NetServers).String(), "SERVER_2_IPV4=" + exit4.String(),
 		"SERVER_2_EGRESS=true", "EXIT=server-2",
@@ -92,11 +92,11 @@ func TestExitInAPlainContainer(t *testing.T) {
 	for name, n := range nodes {
 		space.install(t, n, name, envelope)
 	}
-	s2.WriteFile(t, stateDir+"/node.json", []byte(containerNodeFile))
-	s2.MustExec(t, "chmod", "600", stateDir+"/node.json")
+	configure(t, s1, allowed)
+	configure(t, s2, allowed, containerIsolation)
 	up := map[string]*lab.Process{}
 	for name, n := range nodes {
-		up[name] = startUp(t, n, "-map-poll", "1s", "-egress-allowed", allowed)
+		up[name] = startUp(t, n)
 	}
 	waitLog(t, up["server-2"], `msg="map applied" .*version=`+version+` .*egress=on `)
 	waitStatus(t, s2, mapApplied(version))

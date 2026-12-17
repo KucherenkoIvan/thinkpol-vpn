@@ -56,8 +56,8 @@ type Diagnostics struct {
 }
 
 // DropInReport lists drop-ins for the service's systemd unit
-// (thinkpol.service.d/*.conf and service.d/*.conf), which are unsupported: one can set
-// THINKPOL_* variables behind the node file's back
+// (thinkpol.service.d/*.conf and service.d/*.conf), which are unsupported: one can change
+// what the service runs behind config.json's back
 // (docs/design/configuration.md "File formats"). Unreadable says why they
 // couldn't be listed.
 type DropInReport struct {
@@ -105,9 +105,13 @@ const (
 // Why a part only the agent knows (the status, the TUN, the last Apply)
 // is unreadable in a snapshot taken without it.
 const (
-	UnreadableAgentNotRunning   = "the agent is not running: only it knows this"
+	UnreadableAgentNotRunning   = "the agent is not running: only it knows this; " + ConfigCheckHint
 	UnreadableAgentNotAnswering = "the agent didn't answer: only it knows this"
 )
+
+// ConfigCheckHint is what to run when the service isn't running: a start its
+// settings stop says why nowhere else (no crash trace: CrashTrace.KeepOnlyOnADevice).
+const ConfigCheckHint = "`sudo thinkpol config check` says whether its settings stop it"
 
 // ErrDiagNeedsRoot: diag found no agent to answer, and its caller isn't
 // root, who alone may read the host's parts itself.

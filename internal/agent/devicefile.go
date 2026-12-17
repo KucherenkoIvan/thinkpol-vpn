@@ -10,7 +10,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// DeviceFile, in the state directory next to NodeFile, is the member's
+// DeviceFile, in the state directory next to ConfigFile, is the member's
 // toggles on this device (docs/design/configuration.md "Device level"):
 // JSON, 0600, written only by the service, when a member of the API group
 // changes a toggle through the local API, and by nothing else. It is read

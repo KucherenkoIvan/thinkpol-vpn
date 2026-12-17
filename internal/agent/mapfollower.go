@@ -39,9 +39,9 @@ type mapFollower struct {
 }
 
 // modeMismatchMsg is what a device-mode node says when the map makes it a
-// server: a server box whose node file lost its mode is left alone.
+// server: a server box whose config.json says otherwise is left alone.
 const modeMismatchMsg = `the map makes this node a server, but it runs in device mode, which runs no server: ` +
-	`it carries nothing and leaves the host's network alone; set "mode": "server" in node.json (or -mode server) and restart`
+	`it carries nothing and leaves the host's network alone; set "mode": "server" in config.json and restart`
 
 // take takes a newer map if it is one (valid, signed by the space,
 // newer), and reports whether it did; removed when that map removes the
@@ -77,7 +77,7 @@ func (f *mapFollower) take(envelope []byte) (taken, removed, back bool) {
 	// change means there. Kind 0 is no kind held yet, a follower that
 	// starts while the node is out of its space.
 	if !f.device && f.section.Node.Kind != 0 && section.Node.Kind != f.section.Node.Kind {
-		f.log.Warn("the map changes this node's kind; the node's mode is its own (-mode, node.json) and doesn't follow it", "kind", section.Node.Kind)
+		f.log.Warn("the map changes this node's kind; the node's mode is its own (config.json) and doesn't follow it", "kind", section.Node.Kind)
 	}
 	back = f.removed
 	f.cur, f.section, f.removed = m, section, false

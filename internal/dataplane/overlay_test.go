@@ -43,22 +43,29 @@ func TestOverlayMTU(t *testing.T) {
 			Inbound: []netmap.InboundLink{{Peer: nid(3), Transport: "udp", Credential: secret, Shaping: acceptShaping}},
 		}
 	}
-	mtu := func(s netmap.Section, linkMTU int) int {
+	// nodeMTU is the node's own cap on what its udp links send (0: none).
+	mtu := func(s netmap.Section, nodeMTU int) int {
+		u := udp.New(udp.Options{})
+		if err := u.Configure(fmt.Appendf(nil, `{"max_send_mtu": %d}`, nodeMTU)); err != nil {
+			t.Fatal(err)
+		}
+		reg, err := transport.NewRegistry(u)
+		if err != nil {
+			t.Fatal(err)
+		}
 		pc, in := dataplane.PathConfigFrom(s, reg), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
-		return dataplane.OverlayMTU(&pc, &in, reg, linkMTU)
+		return dataplane.OverlayMTU(&pc, &in, reg)
 	}
 	// udp's default network MTU, 1460 − 48 − 74 (udp) − 26 (path) − 32:
 	// IPv6's minimum.
 	if got := mtu(section(nil, nil), 0); got != 1280 {
 		t.Fatalf("unshaped udp on its default: %d, want 1280", got)
 	}
-	// The node's own setting replaces the default: 1500 − 180.
-	if got := mtu(section(nil, nil), 1500); got != 1320 {
-		t.Fatalf("unshaped udp over 1500: %d, want 1320", got)
-	}
-	// Jumbo links: as much as the path layer carries.
-	if got := mtu(section(nil, nil), 9000); got != path.MaxMessageSize-32 {
-		t.Fatalf("jumbo links: %d, want %d", got, path.MaxMessageSize-32)
+	// The node's own setting is a cap: it lowers the default, never raises it.
+	for node, want := range map[int]int{1450: 1270, 1500: 1280} {
+		if got := mtu(section(nil, nil), node); got != want {
+			t.Fatalf("unshaped udp, the node's %d: %d, want %d", node, got, want)
+		}
 	}
 	// Buckets cap what a link carries at the largest bucket that fits
 	// (1200), on either end of the node's links.
@@ -86,6 +93,7 @@ func TestOverlayMTU(t *testing.T) {
 		{"dialed link 1400", 1400, 0, 0, 1220},
 		{"accepted link 1400", 0, 1400, 0, 1220},
 		{"both links 1500", 1500, 1500, 0, 1320},
+		{"jumbo links, as much as the path layer carries", 9000, 9000, 0, path.MaxMessageSize - 32},
 		{"node 1450 below the map's 1500", 1500, 1500, 1450, 1270},
 		{"map 1400 below the node's 1450", 1400, 1500, 1450, 1220},
 	} {
@@ -101,7 +109,7 @@ func TestOverlayMTU(t *testing.T) {
 	}
 	for name, s := range map[string]netmap.Section{"dialed": section(tiny, nil), "accepted": section(nil, tiny)} {
 		pc, in := dataplane.PathConfigFrom(s, reg), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
-		if got := dataplane.OverlayMTU(&pc, &in, reg, 0); got != 1280 {
+		if got := dataplane.OverlayMTU(&pc, &in, reg); got != 1280 {
 			t.Fatalf("%s link too small: MTU %d, want the other link's 1280", name, got)
 		}
 		skipped := append(pc.Skipped, in.Skipped...)
@@ -128,7 +136,7 @@ func TestOverlayMTUStartsFromTheFirstEndpoints(t *testing.T) {
 		}}},
 	}
 	pc, in := dataplane.PathConfigFrom(s, reg), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
-	b := dataplane.LinkBudgetsOf(&pc, &in, reg, 0)
+	b := dataplane.LinkBudgetsOf(&pc, &in, reg)
 	// memory adds nothing: 1500 − 48 − 26 − 32.
 	if want := []int{1394, 1280}; b.Initial() != 1394 || !slices.Equal(b.Dialed[path.NodeID(nid(2))], want) {
 		t.Fatalf("initial %d, endpoints %v; want 1394 and %v", b.Initial(), b.Dialed[path.NodeID(nid(2))], want)
@@ -157,7 +165,7 @@ func TestALinkOnProbationDoesNotLowerTheOverlayMTU(t *testing.T) {
 		},
 	}
 	pc, in := dataplane.PathConfigFrom(s, reg), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
-	b := dataplane.LinkBudgetsOf(&pc, &in, reg, 0)
+	b := dataplane.LinkBudgetsOf(&pc, &in, reg)
 	neighbors := func(dialedActive, acceptedActive string) []path.NeighborStatus {
 		return []path.NeighborStatus{
 			{Node: path.NodeID(nid(2)), Up: true, Links: []path.LinkStatus{
@@ -188,7 +196,7 @@ func TestALinkOnProbationDoesNotLowerTheOverlayMTU(t *testing.T) {
 	}
 }
 
-// A link MTU, the map's or the node's, is the path MTU of datagram
+// The map's link MTU is the path MTU of datagram
 // transports: it lowers a udp link's budget, never a stream transport's,
 // whose packets TCP segments to fit (reality's stays 1500 − 130).
 func TestALinkMTUBindsDatagramTransportsOnly(t *testing.T) {
@@ -196,16 +204,13 @@ func TestALinkMTUBindsDatagramTransportsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	full := dataplane.LinkBudgetsOf(&dataplane.PathConfig{}, &dataplane.InboundConfig{}, reg, 0)
-	capped := dataplane.LinkBudgetsOf(&dataplane.PathConfig{}, &dataplane.InboundConfig{}, reg, 1300)
-	want, _ := full.Budget("reality", transport.Shaping{}, 0)
-	for name, b := range map[string]dataplane.LinkBudgets{"the map's": full, "the node's": capped} {
-		if m, _ := b.Budget("reality", transport.Shaping{}, 1300); m != want {
-			t.Errorf("reality under %s link MTU 1300: %d for the overlay, want %d as without one", name, m, want)
-		}
-		if m, _ := b.Budget("udp", transport.Shaping{}, 1300); m != 1300-180 {
-			t.Errorf("udp under %s link MTU 1300: %d for the overlay, want %d", name, m, 1300-180)
-		}
+	b := dataplane.LinkBudgetsOf(&dataplane.PathConfig{}, &dataplane.InboundConfig{}, reg)
+	want, _ := b.Budget("reality", transport.Shaping{}, 0)
+	if m, _ := b.Budget("reality", transport.Shaping{}, 1300); m != want {
+		t.Errorf("reality under a link MTU of 1300: %d for the overlay, want %d as without one", m, want)
+	}
+	if m, _ := b.Budget("udp", transport.Shaping{}, 1300); m != 1300-180 {
+		t.Errorf("udp under a link MTU of 1300: %d for the overlay, want %d", m, 1300-180)
 	}
 }
 
@@ -217,7 +222,7 @@ func TestMinLinkMTU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := dataplane.LinkBudgetsOf(&dataplane.PathConfig{}, &dataplane.InboundConfig{}, reg, 0)
+	b := dataplane.LinkBudgetsOf(&dataplane.PathConfig{}, &dataplane.InboundConfig{}, reg)
 	for _, name := range reg.Names() {
 		if m, _ := b.Budget(name, transport.Shaping{}, dataplane.MinLinkMTU); m < dataplane.MinOverlayMTU {
 			t.Errorf("%s on %d: %d for the overlay, want at least %d", name, dataplane.MinLinkMTU, m, dataplane.MinOverlayMTU)
@@ -245,7 +250,7 @@ func TestAcceptedInbound(t *testing.T) {
 			{Peer: nid(3), Transport: "udp", Credential: secret(3), Shaping: tiny},
 		},
 	}
-	in, b := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9}, 0)
+	in, b := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9})
 	if m, ok := b.Accepted["udp"][path.NodeID(nid(2))]; !ok || m != 1280 || len(b.Accepted["udp"]) != 1 {
 		t.Fatalf("budgets %v, want 1280 for the link kept alone", b.Accepted)
 	}
@@ -432,7 +437,7 @@ func TestAcceptedInboundHonoursIngress(t *testing.T) {
 	}
 	accepted := func() []transport.NodeID {
 		var ids []transport.NodeID
-		in, _ := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9}, 0)
+		in, _ := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9})
 		for _, l := range in.Links["udp"] {
 			ids = append(ids, l.Peer.Node)
 		}
@@ -442,7 +447,7 @@ func TestAcceptedInboundHonoursIngress(t *testing.T) {
 	if got := accepted(); !slices.Equal(got, []transport.NodeID{transport.NodeID(nid(2))}) {
 		t.Fatalf("ingress off accepts %v, want only the server", got)
 	}
-	in, _ := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9}, 0)
+	in, _ := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9})
 	if len(in.Skipped) != 2 || in.Skipped[0].Reason != dataplane.ReasonIngressOff || in.Skipped[1].Reason != dataplane.ReasonIngressOff {
 		t.Fatalf("skipped %v", in.Skipped)
 	}

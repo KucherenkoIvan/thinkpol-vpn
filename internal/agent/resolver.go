@@ -52,7 +52,7 @@ func (r *runner) newResolver() *dns.Server {
 			}
 			say("DNS: no upstream to ask: the egress refuses every configured one; tunnel-bound names won't resolve")
 		} else if !r.upstreamsUnknown.Load() { // a failed read warned already
-			r.dp.Log.Warn("DNS: no upstream to ask; set one with -dns-upstream")
+			r.dp.Log.Warn("DNS: no upstream to ask; set one with dns.upstream in config.json")
 		}
 	}
 	r.upstreams = slices.Clone(upstreams)
@@ -109,7 +109,7 @@ func (r *runner) noUpstream() func() bool {
 // any goroutine.
 type dnsGuard struct {
 	// supplemental: the OS gets the node's resolver for the space's names
-	// alone (routes "overlay"), every other name staying the OS's own; no
+	// alone (mode network), every other name staying the OS's own; no
 	// name is meant to resolve through the node only, so none is
 	// unprotected.
 	supplemental bool
@@ -164,7 +164,7 @@ func (g *dnsGuard) systemProblem() error {
 
 // systemConfig is how a device's OS should resolve now: through the
 // resolver on its overlay addresses, short names in the space's zone;
-// with routes "overlay", the space's names alone (Supplemental), and
+// in mode network, the space's names alone (Supplemental), and
 // nothing without a zone. Unless upstreams are configured, the resolver
 // follows the OS's own resolvers when another program changes them. A
 // worker (no Device) leaves the OS alone whatever its section's kind.
@@ -285,7 +285,7 @@ func sameSystem(a, b dns.SystemConfig) bool {
 }
 
 // defaultWorkerUpstreams are the upstreams an exit's resolver asks when
-// -dns-upstream is unset: Quad9 then Cloudflare over IPv4, then both
+// server.egress.dns_upstream is unset: Quad9 then Cloudflare over IPv4, then both
 // over IPv6 (docs/design/routing.md "Upstreams"). workerUpstreams puts the family the
 // uplink carries first when it carries exactly one, so a single-family
 // exit doesn't wait out a dead family's timeout.
@@ -350,9 +350,9 @@ func (s *serverSpaces) workerUpstreams(e supervisor.EgressInfo) []netip.AddrPort
 	}
 	if !slices.Equal(refused, s.refusedLogged) {
 		for _, a := range refused {
-			hint := "-dns-upstream or -egress-allowed"
+			hint := "server.egress.dns_upstream or server.egress.private_prefixes"
 			if supervisor.EgressNotWorthAllowing(a.Addr()) {
-				hint = "-dns-upstream"
+				hint = "server.egress.dns_upstream"
 			}
 			s.log.Warn("DNS: the worker's egress refuses the upstream; not configured for the resolver",
 				"upstream", a, "hint", hint)

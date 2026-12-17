@@ -112,26 +112,6 @@ func TestConformanceCoalescing(t *testing.T) {
 	}
 }
 
-// The option coalesce is off unless the options object turns it on, and
-// an object that says anything else is refused.
-func TestConfigure(t *testing.T) {
-	for _, c := range []struct {
-		options string
-		want    bool
-		ok      bool
-	}{
-		{"", false, true}, {"{}", false, true}, {`{"coalesce":false}`, false, true}, {`{"coalesce":true}`, true, true},
-		{`{"coalesce":"on"}`, false, false}, {`{"coalesced":true}`, false, false}, {`[]`, false, false},
-	} {
-		tr := newTransport(Options{})
-		err := tr.Configure(json.RawMessage(c.options))
-		l := tr.newLink(&records{}, nil, transport.Shaping{}, unsentBound{}, nil)
-		if (err == nil) != c.ok || l.Batching() != c.want {
-			t.Errorf("options %q: %v, batching %v; want ok %v, %v", c.options, err, l.Batching(), c.ok, c.want)
-		}
-	}
-}
-
 // The cap is what the link sends in 5 ms: full records from 26.2 Mbit/s,
 // whole full packets' frames below, at least one, and one before a rate.
 func TestRecordCap(t *testing.T) {

@@ -93,7 +93,7 @@
 //
 // `direct` names go to the domestic upstream, [Options.Upstreams] until
 // [Server.SetUpstreams] replaces them (the OS's resolvers changed, or a
-// worker's later config named others): on a device, `-dns-upstream`, else
+// worker's later config named others): on a device, config.json's `dns.upstream`, else
 // the resolvers the OS used before the node took over ([SystemUpstreams],
 // read before the OS is pointed at the node, never the node's own
 // addresses). While the OS's resolvers are followed, a change of them
@@ -110,7 +110,7 @@
 // or not at all.
 //
 // Every exit (a server that allows egress) runs that resolver for the
-// space's overlay, asking its own upstream: `-dns-upstream`, else the
+// space's overlay, asking its own upstream: `server.egress.dns_upstream`, else the
 // well-known public resolvers, Quad9 then Cloudflare over IPv4, then both
 // over IPv6, port 53. When the uplink carries only one family, that
 // family's go first, as of the last map applied: a later map's order and
@@ -120,8 +120,8 @@
 // refuses, and widening it would open the provider's private network,
 // metadata services included, to every space. An upstream the worker's
 // egress refuses is not asked; on an exit it is named in health
-// (`dns_upstream_refused`) and in the log, with a hint (`-dns-upstream`,
-// or `-egress-allowed` where allowing it is worth it), while a server
+// (`dns_upstream_refused`) and in the log, with a hint (`server.egress.dns_upstream`,
+// or `server.egress.private_prefixes` where allowing it is worth it), while a server
 // whose section allows no egress reports nothing: it is not an exit, and
 // no device asks its resolver. With none left, tunnel-bound names fail.
 //
@@ -158,8 +158,8 @@
 // lock: one agent per host), puts back what a node that crashed or a
 // machine that went down while connected left behind.
 //
-// A [SystemConfig.Supplemental] configuration (a device whose routes
-// are "overlay", beside another VPN) sends the names under Search alone
+// A [SystemConfig.Supplemental] configuration (a device in
+// network mode, beside another VPN) sends the names under Search alone
 // to the node: macOS gets the node's own service with those match
 // domains, never the default resolver and no other service overridden;
 // Linux gets them as routing-only domains on the TUN in systemd-resolved,
@@ -172,7 +172,7 @@
 // OS's own search domains, which the rules may send elsewhere, at the
 // cost of short LAN names (`printer` for `printer.lan`) while connected.
 //
-// Unless `-dns-upstream` is set, the OS's own resolvers are followed:
+// Unless `dns.upstream` is set, the OS's own resolvers are followed:
 // [SystemConfig.Upstreams] is told whenever another program changes them
 // while the node runs, and they become the direct upstream. A failed
 // read keeps the previous upstreams. A failed first read (before the OS
@@ -242,7 +242,8 @@
 // resolvers it names the domestic upstream.
 // resolved's stubs (127.0.0.53, 127.0.0.54) are never used as a direct
 // upstream: a file naming only them falls back to resolved's uplink
-// file, and if that yields nothing the previous upstreams are kept (and the log says to set `-dns-upstream`). Behind
+// file, and if that yields nothing the previous upstreams are kept (and the log says
+// to set `dns.upstream`). Behind
 // the stub, a read of the OS's resolvers is a read of the uplink file;
 // a missing uplink file, a dangling link or an empty file is a failed
 // read. A rewrite whose read fails is still the new original, so no
@@ -250,7 +251,7 @@
 // can't be read, the previous upstreams are kept and reported stale
 // ([ErrUpstreamsStale]) until a read works. A file or an uplink that
 // reads but names no server keeps them too, the log says to set
-// `-dns-upstream`, and Problem reports [ErrNoSystemUpstream] (not
+// `dns.upstream`, and Problem reports [ErrNoSystemUpstream] (not
 // unprotected) until a read names one again.
 //
 // How another program's write is taken back depends on how it was
@@ -410,7 +411,7 @@
 // published, the originals where overridden) become the domestic
 // upstream. A failed read of them keeps the last ones (warned once) and
 // makes the health say `dns_upstreams_stale`. No primary service
-// (offline) empties them; with `-dns-upstream` they aren't read at all.
+// (offline) empties them; with `dns.upstream` set they aren't read at all.
 //
 // Supplemental resolvers of other software (another VPN's per-domain DNS
 // or its own default, /etc/resolver files) still take the names under

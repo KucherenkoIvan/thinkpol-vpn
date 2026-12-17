@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
@@ -421,11 +422,11 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 	// is the router's far address, where nothing answers.
 	startResolved(t, dev, router.IPv4(lab.NetServers))
 
-	srv := startUp(t, server, "-map-poll", "1s")
+	srv := startUp(t, server)
 	// The crash posture (TP-048) would put the kill switch in place under
 	// "all but domestic", and its chain would refuse the guard's test
 	// ping before the guard's counts it: both are last at output.
-	up := startUp(t, dev, "-map-poll", "1s", "-fail-closed-after-crash=false")
+	up := startUp(t, dev, "-device.fail-closed-after-crash=false")
 	waitLog(t, srv, workerApplied(v1))
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced)
 	waitLog(t, up, `msg="blob fetched" .*name=dm`)
@@ -682,7 +683,7 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &d); err != nil {
 			t.Fatalf("diag's JSON: %v\n%s", err, out)
 		}
-		const why = "the agent is not running: only it knows this"
+		const why = agent.UnreadableAgentNotRunning
 		if d.SchemaVersion != localapi.SchemaVersion || d.Agent != "not_running" || d.Status != nil || d.StatusUnreadable != why || d.Tun.Unreadable != why ||
 			d.LastApply.Unreadable != why || !d.HostParts {
 			t.Fatalf("without the agent:\n%s", out)

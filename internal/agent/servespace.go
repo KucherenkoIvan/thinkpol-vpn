@@ -34,8 +34,7 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		if err != nil || m == nil {
 			return err
 		}
-		reg, err := base.Namespace.Transports(TransportOptions{ConnectTimeout: first.ConnectTimeout, NotSentLowat: first.NotSentLowat, NotSentAuto: first.NotSentAuto,
-			LossThreshold: first.LossRedial.Threshold, Options: first.TransportOptions, Log: log})
+		reg, err := base.Namespace.Transports(TransportOptions{Options: first.TransportOptions, Log: log})
 		if err != nil {
 			return err
 		}
@@ -206,7 +205,7 @@ func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds
 	dp := base
 	dp.Device, dp.RouteTable = nil, false
 	dp.Keys = first.Keys
-	dp.Interface, dp.LinkMTU, dp.Log = first.Interface, first.LinkMTU, log
+	dp.Interface, dp.Log = first.Interface, log
 	dp.LossRedial = first.LossRedial
 	// The worker's namespace forwards and SNATs, and the supervisor's
 	// tables confine it, so a server allowing egress is an exit here.

@@ -34,7 +34,7 @@ import (
 // a crash would (crash-and-stop); the live agent renews the direct
 // destinations and repairs its table within a re-apply period
 // (live-agent); with the switch off the "everything" preset holds it
-// across a crash (the crash posture), a disconnect removes it, node.json
+// across a crash (the crash posture), a disconnect removes it, config.json
 // opts out of it, and uninstall removes the switch after all that
 // (crash-posture).
 func TestKillSwitchUnderSystemd(t *testing.T) {
@@ -204,7 +204,7 @@ done`)
 
 // killSwitchCrashPosture: the switch off under "everything" is in place
 // while the tunnel is meant up, held across a crash until the restarted
-// agent is connected, and removed by a deliberate disconnect; node.json's
+// agent is connected, and removed by a deliberate disconnect; config.json's
 // opt-out makes a crash leave traffic direct. Then uninstall removes the
 // switch, turned on, from an agent that has crashed and restarted.
 func killSwitchCrashPosture(k *killSwitchLab) {
@@ -229,8 +229,7 @@ func killSwitchCrashPosture(k *killSwitchLab) {
 	k.wantTable("everything, disconnected", false, false)
 	k.open("everything, disconnected")
 
-	k.dev.WriteFile(t, stateDir+"/node.json", []byte(`{"fail_closed_after_crash": false}`))
-	k.dev.MustExec(t, "chmod", "600", stateDir+"/node.json")
+	configure(t, k.dev, `{"device": {"fail_closed_after_crash": false}}`)
 	k.dev.MustExec(t, "systemctl", "restart", "thinkpol.service")
 	k.state("disconnected")
 	k.thinkpol("connect")

@@ -1309,8 +1309,8 @@ type Diagnostics struct {
 	// scutil --dns). A host part.
 	Dns *DiagDns `protobuf:"bytes,12,opt,name=dns,proto3" json:"dns,omitempty"`
 	// Drop-ins for the service's systemd unit (thinkpol.service.d/*.conf):
-	// unsupported, since one can set THINKPOL_* variables behind the node
-	// file's back. None on macOS, where launchd has no drop-ins.
+	// unsupported, since one can replace the command line behind
+	// config.json's back. None on macOS, where launchd has no drop-ins.
 	ServiceDropIns *DiagDropIns `protobuf:"bytes,13,opt,name=service_drop_ins,json=serviceDropIns,proto3" json:"service_drop_ins,omitempty"`
 	// What the previous run under a device's service left on its stderr
 	// (the crash trace file, emptied at each start once read): a panic's or
@@ -3546,8 +3546,8 @@ type Status struct {
 	// The running agent's version, as `thinkpol version` prints it: after
 	// `thinkpol service update`, the installed binary's.
 	AgentVersion string `protobuf:"bytes,20,opt,name=agent_version,json=agentVersion,proto3" json:"agent_version,omitempty"`
-	// What a device's route table takes into the tunnel, its node's
-	// `routes` setting; unspecified on a server.
+	// What a device's route table takes into the tunnel, by config.json's
+	// mode, tunnel or network; unspecified on a server.
 	RouteScope    RouteScope `protobuf:"varint,21,opt,name=route_scope,json=routeScope,proto3,enum=thinkpol.localapi.v1.RouteScope" json:"route_scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

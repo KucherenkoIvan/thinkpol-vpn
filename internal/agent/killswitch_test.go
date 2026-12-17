@@ -733,16 +733,15 @@ func TestTheKillSwitchStatusFollowsAMismatchAtOnce(t *testing.T) {
 	inPlace(t, host, "down")
 }
 
-// The node file's kill switch keys are the defaults until a member sets a
+// config.json's kill switch keys are the defaults until a member sets a
 // toggle; the device file keeps a member's toggles, and writes them only
 // once set.
 func TestKillSwitchSettingsComeFromTheNodeThenTheMember(t *testing.T) {
 	s := newTestSpace(t)
 	dir := s.stateDir(t, s.b, 1)
-	writeFile(t, filepath.Join(dir, NodeFile), []byte(`{"kill_switch": true, "allow_lan": true, "fail_closed_after_crash": false}`), 0o600)
+	writeFile(t, filepath.Join(dir, ConfigFile), []byte(`{"mode": "tunnel", "device": {"fail_closed_after_crash": false, "defaults": {"kill_switch": true, "allow_lan": true}}, "transports": {"udp": {}}}`), 0o600)
 	cfg := testConfig(dir)
-	cfg.FailClosedAfterCrash = true
-	if err := ApplyNodeFile(&cfg, nil); err != nil {
+	if err := ApplySettings(&cfg, configFlags(t)); err != nil {
 		t.Fatal(err)
 	}
 	if !cfg.KillSwitch || !cfg.AllowLAN || cfg.FailClosedAfterCrash {

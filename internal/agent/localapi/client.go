@@ -232,7 +232,7 @@ func dialError(path string, err error) error {
 	case errors.Is(err, fs.ErrPermission):
 		return &clientError{fmt.Sprintf("%s (%s)", refusalMsg(ErrPermissionDenied, ""), path), ErrPermissionDenied}
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ECONNREFUSED):
-		return &clientError{fmt.Sprintf("%s (nothing listens at %s)", refusalMsg(ErrServiceDown, ""), path), ErrServiceDown}
+		return &clientError{fmt.Sprintf("%s (nothing listens at %s): %s", refusalMsg(ErrServiceDown, ""), path, agent.ConfigCheckHint), ErrServiceDown}
 	}
 	return fmt.Errorf("connecting to the local API at %s: %w", path, err)
 }

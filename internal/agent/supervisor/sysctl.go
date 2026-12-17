@@ -177,6 +177,11 @@ func inInitialNetns(sys netSysctls) bool {
 // prints, for the lab to check the tell against a real kernel.
 func InInitialNetns() bool { return inInitialNetns(procSysFS{root: "/proc/sys"}) }
 
+// CheckConfined is container mode's check that the process runs in a
+// container of its own (checkConfined), for a caller that only asks: nil
+// where a server may be isolated by its container.
+func CheckConfined() error { return checkConfined(procSysFS{root: "/proc/sys"}) }
+
 // checkConfined refuses container mode where it could change a host's
 // network rather than a container's: where /proc/sys/net is writable (a
 // host, or a privileged container), or in the initial network namespace
@@ -190,7 +195,7 @@ func checkConfined(sys netSysctls) error {
 	}
 	if !ro {
 		return errors.New("container isolation refuses to run where /proc/sys/net is writable (a host, or a privileged container): " +
-			"run it in a container started as docs/runbook-pre-controller.md says, or leave isolation at namespaces")
+			"run it in a container started as docs/runbook-pre-controller.md says, or set \"server\": {\"isolation\": \"supervisor\"} in config.json")
 	}
 	if inInitialNetns(sys) {
 		return errors.New("container isolation refuses to run in the host's network namespace (docker run --network host): " +

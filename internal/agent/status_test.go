@@ -1303,26 +1303,22 @@ func (h *hostTouches) count(plat *Platform) {
 	plat.RestoreDNS = func() error { h.n.Add(1); return nil }
 }
 
-// With no mode set anywhere (environment, node file), a node whose map
+// On the built-in defaults, a node whose map
 // makes it an exit (and a server devices link to) runs in device mode,
 // which runs no server's section (PRD A4): it opens no listener, so the
 // device that links to it gets no link and nothing is relayed or
 // forwarded, and it leaves the host alone: no TUN, route, resolver or
 // clean-up. Its status and log say why and what to set.
 func TestAServerWithNoModeSetRunsNothing(t *testing.T) {
-	unsetTHINKPOL(t)
 	s := newTestSpace(t)
 	net, reg := memoryRegistry(t)
 	var host hostTouches
 	a := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, plat *Platform) {
 		dir := s.stateDir(t, s.a, 1)
 		writeFile(t, filepath.Join(dir, MapFileName), s.buildEditing(t, 1, s.a, func(sec *netmap.Section) { sec.Node.AllowEgress = true }), 0o644)
-		loaded, err := LoadConfig()
-		if err != nil {
-			t.Fatal(err)
-		}
-		loaded.StateDir = dir
-		if err := ApplyNodeFile(&loaded, nil); err != nil {
+		loaded := DefaultConfig()
+		loaded.StateDir, loaded.NoConfig = dir, true
+		if err := ApplySettings(&loaded, configFlags(t)); err != nil {
 			t.Fatal(err)
 		}
 		c.StateDir, c.Mode = dir, loaded.Mode
@@ -1334,7 +1330,7 @@ func TestAServerWithNoModeSetRunsNothing(t *testing.T) {
 		h.Level != HealthDown || !slices.Equal(h.Problems, []Problem{ProblemModeMismatch}) {
 		t.Fatalf("status %+v, health %+v", st, h)
 	}
-	eventually(t, func() bool { return strings.Contains(a.log.String(), `in node.json (or -mode server) and restart`) })
+	eventually(t, func() bool { return strings.Contains(a.log.String(), `in config.json and restart`) })
 	if _, err := net.Dial(context.Background(), s.listen.String(), transport.DialConfig{Credential: s.secret}); err == nil ||
 		!strings.Contains(err.Error(), "connection refused") {
 		t.Fatalf("its listener: %v", err)
@@ -1351,8 +1347,7 @@ func TestAServerWithNoModeSetRunsNothing(t *testing.T) {
 }
 
 // A device the map makes a server stops its data plane, as on a removal,
-// says so (mode_mismatch), and starts again once the map makes it a
-// device again.
+// says so (mode_mismatch) and what to set, and starts again once the map makes it a device again.
 func TestADeviceTheMapMakesAServerStops(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
@@ -1366,7 +1361,7 @@ func TestADeviceTheMapMakesAServerStops(t *testing.T) {
 		!slices.Equal(h.Problems, []Problem{ProblemModeMismatch}) {
 		t.Fatalf("status %+v, health %+v", st, h)
 	}
-	if !strings.Contains(b.log.String(), `in node.json (or -mode server) and restart`) {
+	if !strings.Contains(b.log.String(), `in config.json and restart`) {
 		t.Fatalf("log:\n%s", b.log)
 	}
 	b.maps <- s.build(t, 3)

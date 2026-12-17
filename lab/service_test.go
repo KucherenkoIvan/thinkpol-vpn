@@ -373,7 +373,7 @@ esac
 	// A drop-in for the unit is unsupported: diag reports it, to the
 	// group too.
 	dropIn := "/etc/systemd/system/thinkpol.service.d/lab-diag.conf"
-	dev.WriteFile(t, dropIn, []byte("[Service]\nEnvironment=THINKPOL_LOG_LEVEL=debug\n"))
+	dev.WriteFile(t, dropIn, []byte("[Service]\nNice=5\n"))
 	res, err = execResult(dev, execTimeout, asAlice("diag")...)
 	if err != nil || !regexp.MustCompile(`"service_drop_ins":\s*\{\s*"unreadable":\s*"",\s*"paths":\s*\[\s*"`+regexp.QuoteMeta(dropIn)+`"\s*\]`).MatchString(res.Stdout) {
 		t.Fatalf("diag: %v\n%s%s", err, res.Stdout, res.Stderr)

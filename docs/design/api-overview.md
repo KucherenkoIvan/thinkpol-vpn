@@ -11,14 +11,15 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 - **One binary, `thinkpol`, with 23 visible commands and two hidden ones.** There are four groups:
   - the node: `up`, `rollback`;
   - local API clients: `status`, `connect`, `disconnect`, `spaces`, `rules preset`, `connect-on-boot`, `kill-switch`, `allow-lan`, `logs`, `diag`;
+  - the operator's file: `config init|check` (TP-311);
   - the service: `service install|uninstall|update`;
   - development tooling: `dev keygen|map|lists …`.
   
   Plus `version`, the hidden `worker`, and the hidden `service connect-on-boot`, kept only to refuse with a message (TP-166).
 - **A gRPC local API, `LocalService`, with 11 calls,** over a Unix socket in a directory that only root and the `thinkpol` group can reach. The group may call everything except `TailLogs`. `Diagnose` gives the group its snapshot without the host parts.
-- **Configuration is flags, environment and a node file.** There are 17 `THINKPOL_*` keys, all read by `up`, and `THINKPOL_API_SOCKET` by every local API client too; `up` reads them over the root-owned node file `node.json` in the state directory, which can carry 11 of them (TP-166, [Configuration](configuration.md)); a member's toggles live in `device.json`. A lab node's `thinkpol` also reads two lab variables (below). The installed service runs `thinkpol up -service` and sets none of them.
+- **Configuration is flags and one file, `config.json`** (TP-310, [config-revision](config-revision.md#configjson)), in the state directory until TP-313. Nothing is read from the environment; a member's toggles live in `device.json`. A lab node's `thinkpol` also reads the lab variables below. The installed service runs `thinkpol up -service` and sets nothing.
 - **On-disk state:**
-  - the state directory: `node.key`, `space.pub`, `map.bin`, `blobs/`, `node.json`, `device.json` (an old `rules.local` is carried into it and removed), and a device's `crash-trace`;
+  - the state directory: `node.key`, `space.pub`, `map.bin`, `blobs/`, `config.json`, `device.json` (an old `rules.local` is carried into it and removed), and a device's `crash-trace`;
   - runtime locks and records under `/run/thinkpol` (macOS: `/private/var/db/thinkpol`);
   - the API's socket directory;
   - the service unit or plist;
@@ -52,34 +53,20 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 
 ### Node keys
 
-There is no node config file. `up` reads the environment (`agent.LoadConfig`, with no `.env` files) and its flags override it. The state directory and the socket take their defaults from the OS (`ApplyOSDefaults`), and a variable set to empty stays empty.
+Every setting is a key of `config.json` and has a flag named after its path, which wins over the file; without either, the built-in default holds. Without the file `up` exits 78, unless `-no-config` is given ([config-revision](config-revision.md#sources-and-precedence), TP-310). [config-revision](config-revision.md#configjson) lists the keys; `thinkpol up -help` every flag with its default. What says where the files are or how the node is run is a flag only:
 
-| Env key | Flag | Default | Documented in |
-|---|---|---|---|
-| `THINKPOL_STATE_DIR` | `-state` | `/var/lib/thinkpol`; macOS `/private/var/lib/thinkpol` | flag help; `agent` doc (as `-state`) |
-| `THINKPOL_MAP` | `-map` | `<state>/map.bin` | flag help; `agent` doc (as `-map`) |
-| `THINKPOL_MODE` | `-mode` | `device` (`auto` until TP-111) | flag help; `agent` doc; configuration.md; runbook; RESIDUAL-RISKS.md RR42 (as server mode) |
-| `THINKPOL_LOG_LEVEL` | `-log-level` | `info` | flag help; `agent` doc |
-| `THINKPOL_INTERFACE` | `-interface` | platform default | flag help only |
-| `THINKPOL_LINK_MTU` | `-link-mtu` | `0` (the map's, else 1460 `udp`, 1500 stream) | flag help only |
-| `THINKPOL_MAP_POLL` | `-map-poll` | `5s` | flag help; runbook; `agent` doc (as `-map-poll`) |
-| `THINKPOL_CONNECT` | `-connect` | `true` | flag help; `agent` doc; `localapi` doc (as `-connect`) |
-| `THINKPOL_CONNECT_ON_BOOT` | `-connect-on-boot` | empty (the service sets `on` or `off`) | flag help; `agent`, `service` docs |
-| `THINKPOL_API_SOCKET` | `-api-socket` (`up`), `-socket` (clients) | see [Socket and gates](api-overview-reference.md#socket-and-gates) | flag help; `localapi` doc (as `-api-socket`) |
-| `THINKPOL_API_GROUP` | `-api-group` | `thinkpol` | flag help; `localapi`, `service` docs (as `-api-group`) |
-| `THINKPOL_DNS` | `-dns` | `true` | flag help only |
-| `THINKPOL_DNS_UPSTREAM` | `-dns-upstream` | empty | flag help; `dns` doc (as `-dns-upstream`) |
-| `THINKPOL_EGRESS_ALLOWED` | `-egress-allowed` | empty | flag help; `dns` doc, RESIDUAL-RISKS.md (as `-egress-allowed`) |
-| `THINKPOL_REDIAL_ON_LOSS` | `-redial-on-loss` | `true` | flag help; `agent` doc; configuration.md; path-liveness.md "Loss" |
-| `THINKPOL_REDIAL_LOSS_THRESHOLD` | `-redial-loss-threshold` | `4` (percent) | flag help; `agent` doc; configuration.md; path-liveness.md "Loss" |
-| `THINKPOL_REDIAL_MIN_WAIT` | `-redial-min-wait` | `2m` | flag help; `agent` doc; configuration.md; path-liveness.md "Loss" |
-| `THINKPOL_REDIAL_MAX_PER_HOUR` | `-redial-max-per-hour` | `4` | flag help; `agent` doc; configuration.md; path-liveness.md "Loss" |
-| `THINKPOL_CONNECT_TIMEOUT` | `-connect-timeout` | `2s` | flag help; `agent` doc; configuration.md; `reality` doc |
-| `THINKPOL_NOTSENT_LOWAT` | `-notsent-lowat` | `auto` | flag help; `agent` doc; configuration.md; `reality` doc |
+| Flag | Default | Meaning |
+|---|---|---|
+| `-state` | `/var/lib/thinkpol`; macOS `/private/var/lib/thinkpol` | the state directory, `config.json` in it |
+| `-no-config` | `false` | run on the flags over the built-in defaults, without a `config.json`; refused beside one |
+| `-map` | `<state>/map.bin` | the map file |
+| `-connect` | `true` | a device run by hand connects when it starts |
+| `-service` | `false` | run as the host's service: the device's connect-on-boot and connect record decide |
+| `-api-socket` (`up`), `-socket` (clients) | see [Socket and gates](api-overview-reference.md#socket-and-gates) | the local API's socket |
+| `-api-group` | `thinkpol` | the group that may use it |
 
-Other variables the binary reads:
+Variables the binary reads:
 
-- `THINKPOL_API_SOCKET`: also read by every local API client, as the `-socket` default (`cmd/thinkpol/cli.go`).
 - `SUDO_USER`: `service install -user`'s default.
 - `DBUS_SYSTEM_BUS_ADDRESS`: the DNS reader's bus on Linux.
 - the spec's `${NAME}` values, read by `dev map build` and `dev map rotate`.
@@ -98,10 +85,11 @@ These are not user-facing. They are read by the lab tooling and by tests, and by
 
 | Variable | Read by | Effect |
 |---|---|---|
-| `THINKPOL_LAB` | tests, `thinkpol` | set in lab nodes; tests that need root or namespaces skip without it; `thinkpol` reads the next one only with it set to 1 |
+| `THINKPOL_LAB` | tests, `thinkpol` | set in lab nodes; tests that need root or namespaces skip without it; `thinkpol` reads the next four only with it set to 1 |
+| `THINKPOL_LAB_MAP_POLL` | `thinkpol`, in a lab node only | how often the map file is checked, 100 ms to 1 h; another value stops `up`; SIGHUP still reads it at once |
+| `THINKPOL_LAB_PATH_LEGACY_QUEUE` | `thinkpol`, in a lab node only | the path layer's older send queue, for the lab's comparison |
 | `THINKPOL_LAB_MTU_RAISE_HOLD` | `thinkpol`, in a lab node only | a device's overlay MTU raise hold, 100 ms to under 10 s; anything else is the default (10 s) |
 | `THINKPOL_LAB_KILL_SWITCH_REAPPLY` | `thinkpol`, in a lab node only | the kill switch's re-apply period, 1 s to under 10 s, its direct destinations expiring after three periods; anything else is the defaults (10 s, 30 s) |
-| `THINKPOL_LAB_REALITY_COALESCE` | `thinkpol up`, in a lab node only | `on` or `off` sets `reality`'s option `coalesce` (write queued frames as full records, [transports](transports.md#writing-what-is-already-queued)), on a server's workers too, with a warning in the log; anything else is refused |
 | `THINKPOL_LAB_PROJECT` | lab | replaces the checkout part of Compose project names |
 | `THINKPOL_LAB_RUN` | lab, Makefile | the run id in test and gotest labs' names; `make lab-test` sets one |
 | `THINKPOL_LAB_KEEP` | lab, Makefile | a failed test's lab stays up |
@@ -125,10 +113,12 @@ The operator creates it, or the dev runbook does. It must be owned by root or th
 | directory | operator | 0700 root | node |
 | `node.key` | operator (from `dev keygen node`) | 0600 root | node; refused if `space.key` or `recovery.key` sits beside it |
 | `space.pub` | operator | 0644 root | node: every map is verified against it |
-| `map.bin` | operator (`dev map build`/`rotate`, copied in) | 0644 root | node, polled every `-map-poll` and on SIGHUP |
+| `map.bin` | operator (`dev map build`/`rotate`, copied in) | 0644 root | node, polled every 5 s and on SIGHUP |
 | `blobs/` | node (a device: lists fetched from peers) | dir 0700, files 0600 | node (a server only reads its seeds) |
 | `blobs/index` | node | 0600 | node, after a restart |
-| `rules.local` | node, when the local API sets a preset | 0644 root | node at start; a file that can't be parsed stops the node |
+| `config.json` | operator, by hand, `config init` or `service install` with its flags (which never replace one) | 0600 root | node at start, `config check`, `service install`, `rollback`; one others may read is refused |
+| `device.json` | node, when the local API sets a toggle | 0600 root | node at start; one that can't be parsed stops the node |
+| `rules.local` | an older build | — | a device's first start, which carries it into `device.json` and removes it |
 | `crash-trace` | a device's `service install`, created 0600 before the service starts; then its service manager: the agent's stderr (TP-141) | 0600 root (the agent fixes a wider one) | node at start, which empties it once it has the trace; removed by a server's `service install` (after the stop), by `service uninstall`, and by an agent that runs as a server under a device's definition |
 
 ### Runtime directory: `/run/thinkpol` (`/private/var/db/thinkpol`)
@@ -159,8 +149,8 @@ A server's worker gets a private tmpfs mounted at `/run/thinkpol` inside its san
 | `/usr/local/bin/thinkpol.previous` | `service update`: the binary its last update or rollback replaced, kept (a hard link of the installed file) before anything is installed (TP-298) | the installed binary's file: root's, only root can write (0755 as `service install` writes it) | `service update -rollback`, which installs it and keeps the binary it replaces here |
 | `/usr/local/bin/.thinkpol.update.lock` | `service update`: its lock (`flock`, exit 75 while held, by the run and by every binary it runs, which inherit it: an install outlives a killed run with the lock) and the record of the run in flight, empty when none; a symlink there is refused | 0600 root | `service update`, which settles a killed run from it; stays |
 | `/usr/local/bin/.thinkpol.staged-*`, `.thinkpol.previous.aside` | `service update`, while it runs: the binary being installed (a name of its own), and the older previous while the replaced one is linked in its place | 0700 root; the older previous's | `service update`; removed when it ends, and by the next run after one killed midway |
-| `/etc/systemd/system/thinkpol.service` | `service install`, `service connect-on-boot` | 0644 | systemd; `service connect-on-boot` refuses one that isn't byte for byte what install writes; `service install` warns and writes it over; `service uninstall` removes it without comparing |
-| `/Library/LaunchDaemons/org.thinkpol.agent.plist` (macOS) | same | 0644 | launchd; `service *`, the same way |
+| `/etc/systemd/system/thinkpol.service` | `service install` | 0644 | systemd; `service install` warns of one that isn't byte for byte what it writes and writes it over; `service uninstall` removes it without comparing |
+| `/Library/LaunchDaemons/org.thinkpol.agent.plist` (macOS) | same | 0644 | launchd; `service install`, the same way |
 | `/etc/systemd/system/thinkpol.service.d/*.conf` (Linux) | no thinkpol command: only an operator, by hand | — | systemd only. thinkpol never reads, reports or removes drop-ins (F1) |
 | the `thinkpol` group | `service install` | — | the local API's policy |
 
@@ -211,18 +201,17 @@ Answered (F5): `no_link_up` is reused; the new code is snake_case.
 
 **What `health: ok` covers.** The neighbor check is about the first hop only; TP-195 grades exits, direct or behind it, by their WireGuard handshake.
 
-### TP-166: node.json, device.json and connect-on-boot
+### TP-166: device.json and connect-on-boot
 
-The node file `node.json` and the device file `device.json` exist, `rules.local` is carried into `device.json` and removed, connect-on-boot is the member's toggle (`thinkpol connect-on-boot on|off`, local API `SetConnectOnBoot`), the service runs `up -service` with no `THINKPOL_CONNECT_ON_BOOT`, `service connect-on-boot` and `service install -connect-on-boot` are refused, a bad configuration exits 78, and `diag` reports systemd drop-ins. [Configuration](configuration.md) is current; the rest of this file, the reference and the findings are not updated for TP-166.
+The device file `device.json` exists, `rules.local` is carried into `device.json` and removed, connect-on-boot is the member's toggle (`thinkpol connect-on-boot on|off`, local API `SetConnectOnBoot`), the service runs `up -service`, `service connect-on-boot` and `service install -connect-on-boot` are refused, a bad configuration exits 78, and `diag` reports systemd drop-ins. [Configuration](configuration.md) is current; the findings below are the 2026-10-28 snapshot's.
 
 ### TP-111: `-mode` defaults to `device`
 
 | Surface | Behaviour |
 |---|---|
-| `-mode` / `THINKPOL_MODE` / node file `mode` | `device` (the default) or `server`; flags over the environment over the node file over the default. `auto` is gone: the map's node kind no longer picks how a node runs (PRD A4). `auto`, or any other value, exits 78 (`mode "auto" is gone: want device or server (a server sets mode server)`) |
-| a server section run as a device | runs nothing of the map: no listener, link, relay or egress, and the host's network is left alone; status shows `mode_mismatch`, and the log says to set `"mode": "server"` in `node.json` (or `-mode server`) and restart. A map that makes a running device a server stops its data plane the same way |
-| `service install` | a node file without `mode` is installed as a device only while the map shows the node as one; otherwise a server's definition (no crash trace), warning that a server sets `"mode": "server"` |
-| upgrade | a server that relied on `auto` needs `"mode": "server"` in `node.json` (or `-mode server`) before it runs the new binary (runbook, "Updating a binary over SSH") |
+| `config.json` `mode`, flag `-mode` | `tunnel` (the default under `-no-config`), `network` or `server`; the map's node kind never picks how a node runs (PRD A4). Any other value exits 78 |
+| a server section run as a device | runs nothing of the map: no listener, link, relay or egress, and the host's network is left alone; status shows `mode_mismatch`, and the log says to set `"mode": "server"` in `config.json` and restart. A map that makes a running device a server stops its data plane the same way |
+| `service install` | a node without a `config.json` is refused (78), unless `config init`'s flags are given, with which it writes one first (TP-311) |
 
 
 ### TP-048: the kill switch and allow-LAN
@@ -231,7 +220,7 @@ The node file `node.json` and the device file `device.json` exist, `rules.local`
 |---|---|
 | `thinkpol kill-switch [on\|off]`, local API `SetKillSwitch` | no value shows it (`kill-switch: on, allow-LAN off (in place)`); a value sets it, stored in `device.json` (`kill_switch`), in effect before the call returns; the status follows. The access group may call it; a server refuses it (`server_mode`) |
 | `thinkpol allow-lan [on\|off]`, local API `SetAllowLAN` | the same shape for allow-LAN (`allow_lan`): private and link-local unicast, broadcast, and link-local and site-local multicast of both families pass the kill switch; while the tunnel is down DNS to them doesn't (RR62) |
-| `node.json` `kill_switch`, `allow_lan`, `fail_closed_after_crash`; flags `-kill-switch`, `-allow-lan`, `-fail-closed-after-crash` | the node's defaults until a member sets a toggle; `fail_closed_after_crash` (default true) is the crash posture's opt-out |
+| `config.json` `device.defaults.kill_switch`, `.allow_lan`, `device.fail_closed_after_crash`, and their flags | the node's defaults until a member sets a toggle; `fail_closed_after_crash` (default true) is the crash posture's opt-out |
 | `status`, `Status.kill_switch` | `kill switch: on, allow-LAN off (in place)`, or `(held by the crash posture while the connection is meant up)`, or `(not enforced: apply_failed, retrying)` (the codes: `apply_failed`, `remove_failed`, `unsupported`), or `(not applied yet)` before the agent's first apply (`not_applied`, which the health leaves to the start); JSON `on`, `allow_lan`, `active`, `enforced`, `error` |
 | health | `kill_switch_not_enforced` (degraded): putting it in place or removing it failed, or it is in place but not whole (on macOS pf skips an interface, which the agent's log names), retried at the node's next event or tick (a pf skip at the first one at least 5 s, half the 10 s re-apply period, after the attempt: at worst about 15 s later; a toggle at once); `kill_switch_unsupported` (degraded): the OS can't hold it while it should be in |
 
@@ -241,9 +230,9 @@ There is no captive-portal pause (owner, 2026-11-12): behind a portal the member
 
 | Surface | Behaviour |
 |---|---|
-| `node.json` `routes`, flag `-routes`, `THINKPOL_ROUTES` | `"all"` (the default) or `"overlay"`: the device's route table takes the other nodes' overlay addresses alone, and everything else follows the OS's routing, another VPN's included ([routing](routing.md#overlay-only-routes)). Another value exits 78; so does `"overlay"` on a server (`routes "overlay": a device's setting; ...`) and `"overlay"` with `kill_switch` true (`kill switch on with routes "overlay": ...`) |
-| `status`, `Status.route_scope` | a device's `routes`: `ROUTE_SCOPE_ALL` or `ROUTE_SCOPE_OVERLAY` (JSON `route_scope`; unspecified on a server). The text view adds `routes: overlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; no kill switch or IPv6 guard)`, and the rule preset line says `(doesn't apply: this device routes the overlay alone)`; the preset's (`rule_preset_*`) and the exits' (`exit_no_handshake`) problems aren't raised |
-| `thinkpol kill-switch on`, local API `SetKillSwitch` | refused while `routes` is `"overlay"`, nothing stored: `kill_switch_overlay_routes` (FailedPrecondition; exit 1). `off` is taken |
+| `config.json` `mode` `"network"` (it replaced `routes` `"overlay"`, TP-310) | the device's route table takes the other nodes' overlay addresses alone, and everything else follows the OS's routing, another VPN's included ([routing](routing.md#overlay-only-routes)). `device.defaults.kill_switch` true with it exits 78 |
+| `status`, `Status.route_scope` | `ROUTE_SCOPE_ALL` (mode `tunnel`) or `ROUTE_SCOPE_OVERLAY` (`network`; JSON `route_scope`; unspecified on a server). The text view adds `routes: overlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; no kill switch or IPv6 guard)`, and the rule preset line says `(doesn't apply: this device routes the overlay alone)`; the preset's (`rule_preset_*`) and the exits' (`exit_no_handshake`) problems aren't raised |
+| `thinkpol kill-switch on`, local API `SetKillSwitch` | refused in `network` mode, nothing stored: `kill_switch_overlay_routes` (FailedPrecondition; exit 1). `off` is taken |
 | `Status.kill_switch` | the device file's stored "on" is never applied: `on` true, `enforced` false, `error` `overlay_routes`, text `(not applied: this device routes the overlay alone; turn it off)`, health `kill_switch_not_enforced` (degraded); `thinkpol allow-lan` is then refused as `kill_switch_not_enforced:overlay_routes` |
 | log | the start says once that the routes are overlay only and what doesn't apply |
 
@@ -252,7 +241,7 @@ There is no captive-portal pause (owner, 2026-11-12): behind a portal the member
 | Surface | Behaviour |
 |---|---|
 | file | `crash-trace` in the state directory, chosen over the runtime directory because it survives a reboot (`/run` is a tmpfs on Linux) and exists before the agent makes any directory, so the manager can open it. A device's `service install` creates it 0600 root (exclusively, not through a symlink) before the service starts. A start that finds it wider, or someone else's, fixes it and logs what it fixed; one with another link isn't read (emptied, removed, the run's stderr sent to the null device); one it can't fix, cut or empty stops the start without writing to it. Holds what the runtime writes to stderr and the error `up` exits with, never the log (which then goes only to the ring) and nothing on a clean stop. A start reads its head (64 KiB, kept in memory as valid UTF-8) and cuts the file to it; the node empties it once it has the trace, so a start that fails before keeps the trace and adds its error |
-| service definition | a device's plist gets `StandardErrorPath`, its unit `StandardError=append:` (systemd 240+; an older one ignores the line and keeps no trace); a server's is unchanged. `service install` picks one by the mode the node will run in: the node file's; with none, a device's only while the map shows the node as one, else a server's, with a warning (TP-111). An agent that runs as a server under a device's definition detaches from the file and removes it, and warns to reinstall; right after reading it, before anything else can fail, unless the node is known to be a device (its node file says so, or sets no mode and its map shows a device), so a failing start of a server, or of a node the map makes a server or doesn't hold, adds nothing to it |
+| service definition | a device's plist gets `StandardErrorPath`, its unit `StandardError=append:` (systemd 240+; an older one ignores the line and keeps no trace); a server's is unchanged. `service install` picks one by the mode the node will run in: `config.json`'s, without which it is refused (TP-311). An agent that runs as a server under a device's definition detaches from the file and removes it, and warns to reinstall; right after reading it, before anything else can fail, unless the node is known to be a device (its `config.json` says so), so a failing start of a server, or of a node without a `config.json`, adds nothing to it |
 | `diag` | `last_run`: `unreadable`, `lines` (the trace's head, line by line) and `truncated`. Root only: the group's snapshot has it unreadable, "root only", when there is one. Schema 2 at head (`localapi.SchemaVersion`) |
 | `status` | `last_run_crashed` and `last_run_unreadable` (`-json`), and a `last run:` line in the text for each. No health problem: health is the node's state now, and a code would hold until the next restart |
 
@@ -280,7 +269,7 @@ Every command exits by BSD `sysexits.h` ([verdict](#exit-codes-f4)). One table m
 | 69 | the service isn't running | `service update` that failed and couldn't put the node back as it was (the replaced binary's install failed, or its agent isn't back either: the message says where the replaced binary is); `service_down` (nothing listens at the socket), `not_running` (the service answers, its node doesn't run; a kill switch toggle or a rule preset is kept for its next start); root's `diag` with the host read but short of the agent's snapshot: `service_not_answering` (something holds the socket and gives no snapshot within a minute), `service_restarted_during_read` (an agent answers once the host was read) |
 | 75 | busy, try again | another agent holds the host (`up`, `rollback`: while the installed service runs, retrying doesn't clear it); another `service update` runs; `membership_unknown` (the OS didn't say in time whether the caller is in the group) |
 | 77 | permission denied | `permission_denied`, `root_only`; `rollback` and `service install`, `service uninstall` not run as root, and `diag` with no agent answering not run as root, which reads the host itself (`agent.NeedsRootError`, `agent.ErrDiagNeedsRoot`); a named input the caller may not read (`up`'s state directory as a member). An `EACCES` deep in a command is 1 |
-| 78 | bad configuration | a node file, environment or flag value `up` can't run with (`agent.ConfigError`) |
+| 78 | bad configuration | no `config.json` (without `-no-config`), or one or a flag value `up` can't run with (`agent.ConfigError`): `up`, `config check`, `config init`, `service install` |
 
 | Surface | Behaviour |
 |---|---|
@@ -311,7 +300,7 @@ Split from TP-111 (owner's MVP cut, 2026-11-07); TP-111 built the `device` defau
 | Surface | Proposal |
 |---|---|
 | setting | a preset, `device` (the default) or `server`; within `server`, separate switches for ingress, egress (with `EgressAllowed`) and relaying |
-| where | "the root-owned file from TP-046", plus flags for the lab and development. **That file doesn't exist**: TP-046 shipped env plus flags, and a service definition that the `service` commands compare byte for byte (F1) |
+| where | `config.json` (TP-312 compares the map with its `transports` and `server` sections), plus its flags |
 | at start | a map that asks for more than the ceiling leaves the node down, with a health problem naming what was asked and what is allowed (code not named yet) |
 | while running | a map asking for more keeps the last accepted capabilities, takes the rest, and reports the refusal in health and the log. The accepted capabilities are saved, so a restart comes back to them. **Where they are saved isn't named** (a new on-disk file?) |
 | ceiling lowered | "the owner lowering the ceiling under a running map is handled the same way" (the ticket's words), so it is refused and reported in health and the log as in the row above. **Not spelled out:** what happens to capabilities already in use that the lower ceiling no longer allows |
@@ -328,7 +317,7 @@ Open naming questions:
 
 ## Consistency findings
 
-Nothing here is fixed by TP-139. They are ordered by what each would cost to change once M2 builds on it: most expensive first. Each finding has a suggested verdict: keep, change or drop. The owner's verdicts go into the ticket's Notes.
+Nothing here is fixed by TP-139. They are a record of the CLI as it was on 2026-10-28: the variables they name are gone (TP-310). They are ordered by what each would cost to change once M2 builds on it: most expensive first. Each finding has a suggested verdict: keep, change or drop. The owner's verdicts go into the ticket's Notes.
 
 ### F1. There is no place for a node setting except the environment and flags
 
@@ -527,7 +516,7 @@ The owner's session on the findings above. The findings stay as they were found:
 ### Configuration (F1, F2, F8)
 
 - **Three levels.** Network: the signed map, each node getting only its own part. Node: operator settings (mode, interface, MTU, DNS upstream, TP-111's capability ceiling, kill-switch defaults) in one root-owned file in the state directory, 0600 in a 0700 directory, operating settings only, read by `up`. Device: a member's toggles on a device (connect-on-boot, kill switch, allow-LAN, rule preset), changed through the local API by a member of the access group and stored by the service in a small file next to the node file, replacing `rules.local`.
-- **Precedence:** flags, then env, then the node file, then defaults. The map can only narrow what the node allows; device toggles choose within what the node and the map allow.
+- **Precedence:** flags, then env, then the node file, then defaults (since TP-310: flags, `config.json`, defaults; [config-revision](config-revision.md)). The map can only narrow what the node allows; device toggles choose within what the node and the map allow.
 - **Connect-on-boot** is a member's toggle: the service always starts at boot, and the stored toggle decides whether it connects. No root needed.
 - **File format:** JSON, one format for both files (owner, 2026-11-07; this revises the session's first answer, `key = value` lines, because nesting is expected).
 - **Linux systemd drop-ins** are unsupported; `diag` reports one if present.

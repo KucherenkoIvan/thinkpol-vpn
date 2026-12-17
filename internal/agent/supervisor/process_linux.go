@@ -102,8 +102,8 @@ func (s *Supervisor) run(w *worker, log *slog.Logger) error {
 }
 
 // startWorker builds the worker's command for its space and starts it: the
-// command is the supervisor's own with -space appended, the pair's child
-// fds are its ControlFD and DataFD. The worker is fork+exec'd (not cloned),
+// command is the supervisor's own with -space appended, the pair's child fds
+// are its ControlFD and DataFD. The worker is fork+exec'd (not cloned),
 // as the isolator says (sysProcAttr).
 func (s *Supervisor) startWorker(w *worker, child [2]*os.File) (*process, error) {
 	cmd := exec.Command(s.opts.Command[0], append(slices.Clone(s.opts.Command[1:]), "-space", w.space.String())...)

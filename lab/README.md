@@ -58,7 +58,7 @@ func TestRelayPing(t *testing.T) {
 	envelope, version := space.build(t)
 	space.install(t, srv, "server-1", envelope)
 	space.install(t, dev, "device-a", envelope)
-	startUp(t, srv) // `thinkpol up -mode server`, stopped at the end
+	startUp(t, srv) // `thinkpol up` on the config.json install wrote, stopped at the end
 	startUp(t, dev)
 	waitStatus(t, dev, mapApplied(version), linkUp)
 	s4, _ := space.overlay(1)
@@ -70,7 +70,7 @@ func TestRelayPing(t *testing.T) {
 - **systemd:** a node with `Systemd: true` runs systemd as its PID 1 (unprivileged: its own cgroup namespace, made writable before systemd starts; `/run` a tmpfs; systemd-resolved, systemd-networkd and nginx masked), for tests of the service (`thinkpol service install`). `WaitBooted(ctx)` waits for its boot; `Restart(ctx)` is a reboot: the node seals itself again before systemd starts (its sealing script is kept in `/etc/lab/seal.sh`), and Restart checks it did (its addresses, frame filters, blackholed bridges, default routes), and `/run` is fresh, though the kernel's boot id is the Docker VM's and stays. Processes `Start` ran in it are gone after a restart.
 - **Files and disks:** tests read and write nodes' files through these helpers only. They never touch block devices or the Docker VM's disks, and never write to `/src` or `/opt/thinkpol/bin`: the `:ro` mounts don't stop root with `SYS_ADMIN` from remounting them, and they are the checkout.
 - **Waiting:** `lab.Eventually(t, timeout, func() error)` polls until nil.
-- **Starting nodes and reading what they do** (`nodestatus_test.go`): every test starts `thinkpol up` through `startUp(t, node, args...)`, or `upCommand(node, env, args...)` for a command line it runs another way; a `server-*` runs in server mode unless the args name a mode (`startUpWithoutMode` is the one exception, for TP-111's case: a server started without `-mode` runs as a device). A fact `thinkpol status -json` reports (mode, connection, the map version applied, health and its problems, the overlay's MTU, links, counters, a server's uplink) is read from it, never from a log line: `waitStatus(t, node, checks...)` with checks such as `mapApplied(version)` (on a server, also its workers ready, which exist only after its first serve), `inMode`, `connection`, `health`, `problem`, or `readStatus` for one read. A log line is asserted only where the line is what the test is about or the status doesn't report the fact (a server's worker applying a map, `workerApplied`; a blob fetched; the map's ingress and egress flags), and a check of the status's text view only where that view is what is tested.
+- **Starting nodes and reading what they do** (`nodestatus_test.go`): a node runs on a `config.json`, written by `configure(t, node, over...)` (which `m0Space.install` calls): the lab's default for the node's name (a `server-*` is a server with every role, anything else a tunnel device, both with every transport) with the JSON objects `over` merged in, so a test writes only what it sets otherwise. It then starts `thinkpol up` through `startUp(t, node, args...)`, or `upCommand(env, args...)` for a command line it runs another way, both checking the map file every second. Without a `config.json` `up` exits 78, unless `-no-config` is given (`startUp(t, node, "-no-config")`), which runs on the built-in defaults. A fact `thinkpol status -json` reports (mode, connection, the map version applied, health and its problems, the overlay's MTU, links, counters, a server's uplink) is read from it, never from a log line: `waitStatus(t, node, checks...)` with checks such as `mapApplied(version)` (on a server, also its workers ready, which exist only after its first serve), `inMode`, `connection`, `health`, `problem`, or `readStatus` for one read. A log line is asserted only where the line is what the test is about or the status doesn't report the fact (a server's worker applying a map, `workerApplied`; a blob fetched; the map's ingress and egress flags), and a check of the status's text view only where that view is what is tested.
 - **Failing tests** print the containers' logs. With `THINKPOL_LAB_KEEP=1` a failed test's lab stays up for inspection (`docker compose -p <project> exec <node> bash`, the project is in the log); `make lab-down` removes it.
 
 ### Pools
@@ -210,6 +210,8 @@ Several checkouts, and several runs from one checkout, can run `make lab-test` (
 
 ## Environment
 
+A real node can't be changed by any of these: `thinkpol` reads one only with `THINKPOL_LAB=1`, which nothing sets outside the lab (the service's definition sets no variable, a server's worker starts with an empty environment), and each changes a period, a size or a queue, never what is verified, allowed or refused.
+
 | Variable | Effect |
 |---|---|
 | `THINKPOL_LAB_PROJECT` | replaces the checkout part of project names |
@@ -221,9 +223,10 @@ Several checkouts, and several runs from one checkout, can run `make lab-test` (
 | `THINKPOL_LAB_START_TIMES` | n: `TestLabStartTimes` measures n lab starts of each size (`THINKPOL_LAB_START_TIMES_PARALLEL`: k at once); unset, it skips |
 | `THINKPOL_LAB_PERF` | set to 1 in the nodes by `make lab-perf`; tests check their performance targets only then |
 | `THINKPOL_LAB_GOARCH` | architecture to build for (default: the Docker server's) |
+| `THINKPOL_LAB_MAP_POLL` | read by `thinkpol` in a lab node (with `THINKPOL_LAB=1`) only: how often it checks its map file, 100 ms to 1 h; another value stops `up`, unset is the agent's 5 s. SIGHUP reads the file at once whatever it is, and what a map is checked for never changes. `startUp` sets 1 s; a test of SIGHUP itself sets 1 h |
+| `THINKPOL_LAB_PATH_LEGACY_QUEUE` | read by `thinkpol` in a lab node (with `THINKPOL_LAB=1`) only: the path layer's send queue as it was before CoDel, this many packets long, 1 to 65536; another value stops `up`, unset is the product's queue. The send-queue test sets it for its baseline |
 | `THINKPOL_LAB_MTU_RAISE_HOLD` | read by `thinkpol` in a lab node (with `THINKPOL_LAB=1`) only: a device's overlay MTU raise hold, 100 ms to under 10 s; anything else is the default (10 s). The return-to-reality test sets 2 s on device-a's command line |
 | `THINKPOL_LAB_KILL_SWITCH_REAPPLY` | read by `thinkpol` in a lab node (with `THINKPOL_LAB=1`) only: its kill switch's re-apply period, 1 s to under 10 s, its direct destinations expiring after three of them; anything else is the defaults (10 s, 30 s). The kill-switch test sets 2 s through a systemd drop-in |
-| `THINKPOL_LAB_REALITY_COALESCE` | read by `thinkpol up` in a lab node (with `THINKPOL_LAB=1`) only: `on` or `off` sets `reality`'s option `coalesce`, on a server's workers too; anything else is refused. The coalescing tests set it on each agent's command line |
 | `LAB_NOCACHE` | set to 1, `labctl gotest` runs every package it runs in a node, none served from its cache of passes, and records nothing (packages run on the host follow go test's own cache) |
 | `THINKPOL_LAB_WG_TIMER_SCALE` | the factor the lab's `thinkpol` divides WireGuard's timers by, 1 to 10 (default 10; 1 runs them at real time, as `make lab-test-rhythm-real` does); read by the build and by the matrix's rhythm cells, so set it for the whole run. See [WireGuard's timers](#wireguards-timers) |
 | `THINKPOL_LAB_STREAM` | the stream a lab test runs in, `default` or `long`, as `make lab-test` sets it; unset, every test runs whole (see "Streams") |

@@ -84,13 +84,14 @@ func (s *m0Space) file(t *testing.T, name string) []byte {
 }
 
 // install gives a node its state directory: its own key, the space's
-// trust and the map, nothing else.
+// trust, the map and the lab's default config.json for it (configure).
 func (s *m0Space) install(t *testing.T, n *lab.Node, name string, envelope []byte) {
 	t.Helper()
 	n.MustExec(t, "install", "-d", "-m", "700", stateDir)
 	n.WriteFile(t, stateDir+"/node.key", s.file(t, "keys/"+name+".key"))
 	n.WriteFile(t, stateDir+"/space.pub", s.file(t, "keys/space.pub"))
 	n.MustExec(t, "chmod", "600", stateDir+"/node.key")
+	configure(t, n)
 	putMap(t, n, envelope)
 }
 
@@ -159,10 +160,10 @@ func TestUpRunsTheM0Space(t *testing.T) {
 	}
 
 	up := map[string]*lab.Process{
-		"server-1": startUp(t, server, "-map-poll", "1s"),
-		"device-a": startUp(t, devA, "-map-poll", "1s"),
+		"server-1": startUp(t, server),
+		"device-a": startUp(t, devA),
 		// device-b takes new maps on SIGHUP only.
-		"device-b": startUp(t, devB, "-map-poll", "1h"),
+		"device-b": startUpEnv(t, devB, onSIGHUPOnly),
 	}
 	waitStatus(t, server, inMode("server"))
 	waitStatus(t, devA, inMode("device"))
@@ -241,7 +242,7 @@ func TestUpRunsTheM0Space(t *testing.T) {
 			if out := n.MustExec(t, "ip", "netns", "list"); out != "" {
 				t.Errorf("namespaces left:\n%s", out)
 			}
-			if out := n.MustExec(t, "ls", "-A", stateDir); out != "map.bin\nnode.key\nspace.pub\n" {
+			if out := n.MustExec(t, "ls", "-A", stateDir); out != "config.json\nmap.bin\nnode.key\nspace.pub\n" {
 				t.Errorf("the state directory holds:\n%s", out)
 			}
 			// A device's OS resolved through the node while it ran, and

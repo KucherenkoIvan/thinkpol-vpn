@@ -249,7 +249,7 @@ func TestContainerModeRefusesAHost(t *testing.T) {
 		says     string // empty: allowed
 	}{
 		{name: "a container", says: ""},
-		{name: "a host, or a privileged container", writable: true, says: "/proc/sys/net is writable"},
+		{name: "a host, or a privileged container", writable: true, says: `or set "server": {"isolation": "supervisor"} in config.json`},
 		{name: "a host's network namespace (--network host)", initOnly: initNetnsOnly[:], says: "--network host"},
 		{name: "a container where the backlog is per namespace", initOnly: initNetnsOnly[:1]},
 		{name: "a container where the budget is per namespace", initOnly: initNetnsOnly[1:]},

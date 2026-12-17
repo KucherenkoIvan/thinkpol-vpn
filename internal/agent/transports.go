@@ -2,9 +2,11 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
-	"time"
+	"maps"
+	"slices"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -16,22 +18,8 @@ import (
 type TransportOptions struct {
 	// MarkSockets marks the links' sockets past the route table (below).
 	MarkSockets bool
-	// ConnectTimeout bounds each TCP connect of a reality dial
-	// (reality.Options.ConnectTimeout; the node's connect_timeout); zero
-	// is the default.
-	ConnectTimeout time.Duration
-	// NotSentLowat and NotSentAuto bound a reality link's unsent bytes
-	// (reality.Options; the node's notsent_lowat, NotSentLowat.Bound).
-	NotSentLowat int
-	NotSentAuto  bool
-	// LossThreshold is the resent share at or over which a reality
-	// link's loss window is lossy (reality.Options.LossThreshold; the
-	// node's redial_loss_threshold, LossRedial.Threshold); zero is the
-	// default.
-	LossThreshold float64
-	// Options are the transports' own options objects by transport name
-	// (Config.TransportOptions), over the fields above: reality's go to
-	// its Configure.
+	// Options are config.json's options objects by transport name, each
+	// passed to its transport's Configure, over the built-in options.
 	Options map[string]json.RawMessage
 	// Log gets what the transports report on their own
 	// (reality.Options.Log).
@@ -50,14 +38,34 @@ type TransportOptions struct {
 // CAP_NET_ADMIN over the namespace). Never WireGuard: it has no sockets.
 func Transports(o TransportOptions) (*transport.Registry, error) {
 	var uo udp.Options
-	ro := reality.Options{ConnectTimeout: o.ConnectTimeout, NotSentLowat: o.NotSentLowat, NotSentAuto: o.NotSentAuto, LossThreshold: o.LossThreshold, Log: o.Log}
+	ro := reality.Options{NotSentAuto: true, Log: o.Log}
 	if o.MarkSockets {
 		uo.Control = routetable.SocketControl()
 		ro.Control = uo.Control
 	}
-	r := reality.New(ro)
-	if err := r.Configure(o.Options[reality.Name]); err != nil {
-		return nil, fmt.Errorf("agent: transport %s: %w", reality.Name, err)
+	reg, err := transport.NewRegistry(udp.New(uo), reality.New(ro))
+	if err != nil {
+		return nil, err
 	}
-	return transport.NewRegistry(udp.New(uo), r)
+	for _, name := range slices.Sorted(maps.Keys(o.Options)) {
+		t, ok := reg.Get(name)
+		if !ok {
+			return nil, &TransportConfigError{Name: name, Err: errors.New("no such transport in this build")}
+		}
+		if err := t.Configure(o.Options[name]); err != nil {
+			return nil, &TransportConfigError{Name: name, Err: err}
+		}
+	}
+	return reg, nil
 }
+
+// TransportConfigError is a transport's refusal of its options object
+// (Transport.Configure, a *transport.OptionError for one key), or options
+// for a transport the build doesn't have.
+type TransportConfigError struct {
+	Name string
+	Err  error
+}
+
+func (e *TransportConfigError) Error() string { return fmt.Sprintf("transport %s: %v", e.Name, e.Err) }
+func (e *TransportConfigError) Unwrap() error { return e.Err }

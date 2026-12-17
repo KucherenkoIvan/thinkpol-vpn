@@ -138,7 +138,7 @@ func serverPartErr(t *testing.T, r *RollbackReport) error {
 	if r == nil || len(r.Parts) == 0 {
 		t.Fatalf("the report has no parts: %+v", r)
 	}
-	if canServe := supported(ModeServer) == nil; r.Parts[0].server != canServe {
+	if canServe := Supported(ModeServer) == nil; r.Parts[0].server != canServe {
 		t.Fatalf("a server's part in the report: %v, want %v (where a server runs)", r.Parts[0].server, canServe)
 	}
 	if !r.Parts[0].server {
@@ -263,7 +263,7 @@ func TestClearHostNamesEachPartLeftOnce(t *testing.T) {
 	_, err := h.platform().ClearHost()
 	want := "the OS's resolver configuration (what a crashed run changed, put back): a backup it can't read\n" +
 		"the kill switch (" + firewall.KillSwitchPlace + "): nft refused"
-	server := supported(ModeServer) == nil
+	server := Supported(ModeServer) == nil
 	if server {
 		want += "\na server's leftovers (the spaces' veths, the forwarding its supervisor turned on, its nftables tables): "
 	}
@@ -308,6 +308,7 @@ func TestTheRollbackReportSaysWhatIsLeftAndWhatComesNext(t *testing.T) {
 		ks       = "none left: the kill switch (the table)\n"
 		recorded = "recorded: disconnected, as this boot's connect choice: a service's next start in this boot comes up disconnected (`thinkpol connect` connects it again)\n"
 		direct   = "the host has no tunnel: traffic goes direct"
+		idle     = "; a service's next start carries nothing: the map makes this node a server, and it serves once config.json sets \"mode\": \"server\"\n"
 	)
 	clear := []HostPart{{What: "the OS's resolver configuration"}, {What: "the kill switch (the table)"}}
 	left := []HostPart{{What: "the OS's resolver configuration"}, {What: "the kill switch (the table)", Err: errors.New("nft refused")}}
@@ -337,6 +338,15 @@ func TestTheRollbackReportSaysWhatIsLeftAndWhatComesNext(t *testing.T) {
 			"undid: the space link tp-space1\nnone left: a server's leftovers\n" + dns + ks +
 				"recorded: disconnected, as this boot's connect choice; a server's start doesn't read it\n" +
 				direct + " until a service's next start runs the server again\n", nil},
+		{"network mode", &RollbackReport{Parts: clear, next: nextStart{network: true}}, dns + ks + recorded +
+			direct + ", and stays so at a service's next start in this boot: network mode has no kill switch\n", nil},
+		{"network mode, not recorded", &RollbackReport{Parts: left, RecordErr: readOnly, next: nextStart{network: true}}, dns + "LEFT: the kill switch (the table): nft refused\n" +
+			"NOT RECORDED: this boot's connect choice: a read-only /run; a service's next start in this boot may connect\n",
+			[]error{errRollbackLeft, errRollbackNotRecorded}},
+		{"a server configured as a device", &RollbackReport{Parts: clear, next: nextStart{idle: true}}, dns + ks + recorded + direct + idle, nil},
+		{"a server configured as a device, not recorded", &RollbackReport{Parts: clear, RecordErr: readOnly, next: nextStart{idle: true}}, dns + ks +
+			"NOT RECORDED: this boot's connect choice: a read-only /run; a service's next start in this boot may connect\n" + direct + idle,
+			[]error{errRollbackNotRecorded}},
 		{"a server, not recorded", &RollbackReport{Parts: clear, RecordErr: readOnly, next: nextStart{server: true}}, dns + ks +
 			"not recorded: this boot's connect choice: a read-only /run; a server's start doesn't read it\n" +
 			direct + " until a service's next start runs the server again\n", nil},
@@ -357,28 +367,51 @@ func TestTheRollbackReportSaysWhatIsLeftAndWhatComesNext(t *testing.T) {
 	}
 }
 
-// The report's next start is read from the node's state directory: a
-// server where its map shows one, else the device's kill-switch toggle,
-// the member's over the node file's.
+// The report's next start is read from the node's state directory: the
+// mode config.json sets, and a device's kill-switch toggle, the member's
+// over config.json's, which network mode doesn't have. A device its
+// map makes a server runs nothing; without a config.json nothing is known.
 func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	s := newTestSpace(t)
-	device := s.stateDir(t, s.b, 1)
-	if got := readNextStart(device); got != (nextStart{}) {
-		t.Errorf("a device with no toggle set: %+v", got)
-	}
-	writeFile(t, filepath.Join(device, NodeFile), []byte(`{"kill_switch": true}`), 0o600)
-	if got := readNextStart(device); got != (nextStart{killSwitch: true}) {
-		t.Errorf("the node file's toggle on: %+v", got)
-	}
-	writeFile(t, filepath.Join(device, DeviceFile), []byte(`{"kill_switch": false}`), 0o600)
-	if got := readNextStart(device); got != (nextStart{}) {
-		t.Errorf("the member's toggle off over the node file's on: %+v", got)
-	}
-	if got := readNextStart(s.stateDir(t, s.a, 1)); got != (nextStart{server: true}) {
-		t.Errorf("a server's: %+v", got)
+	for name, k := range map[string]NodeKeys{"device": s.b, "server": s.a} {
+		if got := readNextStart(s.stateDir(t, k, 1)); !errors.As(got.err, new(noConfigError)) {
+			t.Errorf("a %s's map, no config.json: %+v, want that error", name, got)
+		}
 	}
 	if got := readNextStart(filepath.Join(t.TempDir(), "none")); got.err == nil {
 		t.Errorf("no state directory: %+v, want an error", got)
+	}
+	// config.json's kill switch default, under the member's toggle; its
+	// mode, whatever the map.
+	withConfig := func(dir, file string) string {
+		writeFile(t, filepath.Join(dir, ConfigFile), []byte(file), 0o600)
+		return dir
+	}
+	if got := readNextStart(withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel", "transports": {"udp": {}}}`)); got != (nextStart{}) {
+		t.Errorf("a device with no toggle set: %+v", got)
+	}
+	const killSwitchOn = `{"mode": "tunnel", "device": {"defaults": {"kill_switch": true}}, "transports": {"udp": {}}}`
+	on := withConfig(s.stateDir(t, s.b, 1), killSwitchOn)
+	if got := readNextStart(on); got != (nextStart{killSwitch: true}) {
+		t.Errorf("config.json's kill switch on: %+v", got)
+	}
+	writeFile(t, filepath.Join(on, DeviceFile), []byte(`{"kill_switch": false}`), 0o600)
+	if got := readNextStart(on); got != (nextStart{}) {
+		t.Errorf("the member's toggle off over config.json's on: %+v", got)
+	}
+	network := withConfig(s.stateDir(t, s.b, 1), `{"mode": "network", "transports": {"udp": {}}}`)
+	writeFile(t, filepath.Join(network, DeviceFile), []byte(`{"kill_switch": true}`), 0o600)
+	if got := readNextStart(network); got != (nextStart{network: true}) {
+		t.Errorf("the member's toggle on in network mode: %+v", got)
+	}
+	if got := readNextStart(withConfig(s.stateDir(t, s.a, 1), killSwitchOn)); got != (nextStart{idle: true}) {
+		t.Errorf("a server's map, config.json tunnel with the kill switch on: %+v", got)
+	}
+	if got := readNextStart(withConfig(s.stateDir(t, s.b, 1), `{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`)); got != (nextStart{server: true}) {
+		t.Errorf("a device's map, config.json server: %+v", got)
+	}
+	if got := readNextStart(withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel"}`)); got.err == nil {
+		t.Errorf("a config.json up refuses: %+v, want an error", got)
 	}
 }
 

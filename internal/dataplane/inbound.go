@@ -82,11 +82,10 @@ func peerLink(in netmap.InboundLink, reg *transport.Registry, space transport.Sp
 // server's supervisor authenticates its shared listeners against each
 // space's AcceptedInbound, so the two can't disagree. It is InboundFrom
 // (which applies the node's ingress setting) less the links too small for
-// the overlay (LinkBudgets' rule, linkMTU the node's own setting, 0 for
-// none), with the budgets of the links kept.
-func AcceptedInbound(s netmap.Section, reg *transport.Registry, space transport.SpaceID, linkMTU int) (InboundConfig, LinkBudgets) {
+// the overlay (LinkBudgets' rule), with the budgets of the links kept.
+func AcceptedInbound(s netmap.Section, reg *transport.Registry, space transport.SpaceID) (InboundConfig, LinkBudgets) {
 	in := InboundFrom(s, reg, space)
-	b := newLinkBudgets(reg, linkMTU)
+	b := newLinkBudgets(reg)
 	b.budgetAndDropTooSmall(nil, &in)
 	return in, b
 }

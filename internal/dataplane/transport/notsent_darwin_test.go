@@ -92,7 +92,7 @@ func buffered(t *testing.T, bound int) (most, mean int) {
 	return most, sum / n
 }
 
-// TestTCPNotSentLowatOnDarwin measures, with THINKPOL_TP305_MEASURE=1,
+// TestTCPNotSentLowatOnDarwin measures, with THINKPOL_LAB_TP305_MEASURE=1,
 // what TCP_NOTSENT_LOWAT does to a Go writer on macOS: a writer
 // outpacing its loopback reader, the kernel's own bound against 16 KiB,
 // the send buffer's bytes to the log. Measured on a Mac (TP-305, six
@@ -103,8 +103,8 @@ func buffered(t *testing.T, bound int) (most, mean int) {
 // only makes the writer wait for the buffer to drain below it before it
 // fills the buffer again. Loopback only: no path's round trip.
 func TestTCPNotSentLowatOnDarwin(t *testing.T) {
-	if os.Getenv("THINKPOL_TP305_MEASURE") == "" {
-		t.Skip("a measurement: THINKPOL_TP305_MEASURE=1 runs it")
+	if os.Getenv("THINKPOL_LAB_TP305_MEASURE") == "" {
+		t.Skip("a measurement: THINKPOL_LAB_TP305_MEASURE=1 runs it")
 	}
 	offMost, offMean := buffered(t, 0)
 	onMost, onMean := buffered(t, 16<<10)

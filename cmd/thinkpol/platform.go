@@ -1,10 +1,9 @@
 package main
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"os"
 	"strconv"
 	"time"
@@ -16,7 +15,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/tun"
 )
 
@@ -59,13 +57,32 @@ func platform() agent.Platform {
 	}
 }
 
-// runPlatform is platform with the lab's path queue
-// (labPathLegacyQueue): what up and worker run a data plane with.
+// runPlatform is platform with the lab's path queue and map poll
+// (labPathLegacyQueue, labMapPoll): what up and worker run a data plane
+// with.
 func runPlatform() (agent.Platform, error) {
 	p := platform()
-	n, err := labPathLegacyQueue(os.Getenv)
-	p.PathLegacyQueue = n
-	return p, err
+	var queueErr, pollErr error
+	p.PathLegacyQueue, queueErr = labPathLegacyQueue(os.Getenv)
+	p.MapPoll, pollErr = labMapPoll(os.Getenv)
+	return p, errors.Join(queueErr, pollErr)
+}
+
+// labMapPoll is how often a lab node (THINKPOL_LAB=1) checks its map file:
+// THINKPOL_LAB_MAP_POLL, a duration from 100 ms to 1 h, which the lab's
+// tests set to see a map taken soon, or only at a SIGHUP. Zero, the
+// agent's own period, anywhere else or unset; in a lab node any other
+// value is refused, so no test waits on a period it didn't set.
+func labMapPoll(getenv func(string) string) (time.Duration, error) {
+	v := getenv("THINKPOL_LAB_MAP_POLL")
+	if getenv("THINKPOL_LAB") != "1" || v == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 100*time.Millisecond || d > time.Hour {
+		return 0, fmt.Errorf("THINKPOL_LAB_MAP_POLL=%q: want a duration from 100ms to 1h", v)
+	}
+	return d, nil
 }
 
 // newRouteTable takes route-table enforcement, with its leak guard
@@ -125,40 +142,4 @@ func labPathLegacyQueue(getenv func(string) string) (int, error) {
 		return 0, fmt.Errorf("THINKPOL_LAB_PATH_LEGACY_QUEUE=%q: want a number of packets from 1 to 65536", v)
 	}
 	return n, nil
-}
-
-// labRealityCoalesce sets reality's option coalesce in cfg, and returns
-// what it set, on a lab node (THINKPOL_LAB=1) whose
-// THINKPOL_LAB_REALITY_COALESCE is "on" or "off"; a server's workers get
-// it with the rest of cfg's transport options. Anywhere else, or unset, it
-// changes nothing; in a lab node any other value is refused, so an arm
-// never silently runs the other's writer. up warns when it is set, and a
-// coalescing link's diag shows records_at_cap: a node outside the lab
-// can't run with it unnoticed.
-func labRealityCoalesce(getenv func(string) string, cfg *agent.Config) (string, error) {
-	v := getenv("THINKPOL_LAB_REALITY_COALESCE")
-	if getenv("THINKPOL_LAB") != "1" || v == "" {
-		return "", nil
-	}
-	if v != "on" && v != "off" {
-		return "", fmt.Errorf("THINKPOL_LAB_REALITY_COALESCE=%q: want on or off", v)
-	}
-	options := map[string]json.RawMessage{}
-	if raw := cfg.TransportOptions[reality.Name]; len(raw) > 0 {
-		if err := json.Unmarshal(raw, &options); err != nil {
-			return "", fmt.Errorf("reality's options: %w", err)
-		}
-	}
-	options["coalesce"] = json.RawMessage(strconv.FormatBool(v == "on"))
-	raw, err := json.Marshal(options)
-	if err != nil {
-		return "", err
-	}
-	all := maps.Clone(cfg.TransportOptions)
-	if all == nil {
-		all = map[string]json.RawMessage{}
-	}
-	all[reality.Name] = raw
-	cfg.TransportOptions = all
-	return v, nil
 }

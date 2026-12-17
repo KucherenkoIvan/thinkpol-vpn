@@ -31,3 +31,4 @@ Changing which values are accepted, or how the service definition is written. Th
 
 ## Log
 - 2026-11-07 created in backlog
+- 2026-12-17 moot since TP-310: `up` reads no setting variable and has no such refusal left; kept open for the owner to close

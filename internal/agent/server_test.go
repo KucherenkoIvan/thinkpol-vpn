@@ -215,29 +215,37 @@ func TestTheWorkerConfigCarriesTheUpstreamsTheEgressDidNotRefuse(t *testing.T) {
 	}
 }
 
-// The worker's config carries the node's loss rule, connect timeout, unsent
-// bound and transport options, and the worker's data plane and engine take the loss rule
-// from it.
+// The worker's config carries the loss rule and the transport options of
+// the node's configuration, reality's coalesce among them, and the
+// worker's data plane and engine take the loss rule from it.
 func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	s := newTestSpace(t)
-	sup := &fakeSupervisor{}
+	_, reg := memoryRegistry(t)
 	redial := path.LossRedial{Off: true, Threshold: 0.025, MinWait: 5 * time.Minute, MaxPerHour: 2}
-	options := map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":true}`)}
-	runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
-		ss.lossRedial, ss.connectTimeout, ss.notSentLowat = redial, 3*time.Second, NotSentLowatAuto
-		ss.transportOptions = options
-	})
-	eventually(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
+	cfg := serverConfig(s.stateDir(t, s.a, 1))
+	cfg.LossRedial = redial
+	cfg.TransportOptions = map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":true}`), "udp": json.RawMessage(`{"max_send_mtu":1400}`)}
+	n, err := Prepare(cfg, Logs{}, testPlatform())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sup := &fakeSupervisor{}
+	if err := n.serverSpaces(sup, reg).apply(); err != nil {
+		t.Fatal(err)
+	}
 	sp, _, _ := sup.last()
+	if len(sp) != 1 {
+		t.Fatalf("%d spaces", len(sp))
+	}
 	c, err := DecodeWorkerConfig(sp[0].Config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.LossRedial != redial || c.ConnectTimeout != 3*time.Second || c.NotSentLowat != 0 || !c.NotSentAuto {
-		t.Fatalf("the worker config's loss rule %+v, connect timeout %v, unsent bound %d, auto %v", c.LossRedial, c.ConnectTimeout, c.NotSentLowat, c.NotSentAuto)
+	if !reflect.DeepEqual(c.TransportOptions, cfg.TransportOptions) {
+		t.Fatalf("the worker config's transport options %q", c.TransportOptions)
 	}
-	if !reflect.DeepEqual(c.TransportOptions, options) {
-		t.Fatalf("the worker config's transport options %s", c.TransportOptions)
+	if c.LossRedial != redial {
+		t.Fatalf("the worker config's loss rule %+v", c.LossRedial)
 	}
 	dp := workerDataPlane(DataPlane{}, c, slog.New(slog.DiscardHandler), worker.NewSeeds())
 	if dp.LossRedial != redial {

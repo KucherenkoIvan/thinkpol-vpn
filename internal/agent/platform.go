@@ -115,7 +115,7 @@ type RouteEnforcer interface {
 // Platform is what a node needs of its host: one data plane's Host, and
 // what touches the host outside one (the agent lock, a crashed run's
 // resolver configuration, the last connect request). The agent only
-// sequences what is here. Every field is set.
+// sequences what is here. Every field but MapPoll is set.
 type Platform struct {
 	Host
 	// LockHost takes the agent lock: one node agent per host, held until
@@ -129,6 +129,10 @@ type Platform struct {
 	ConnectRecord ConnectRecord
 	// Inspect reads what the host shows of the node, for Diagnose.
 	Inspect Inspector
+	// MapPoll is how often the map file is checked for a change (a SIGHUP
+	// checks at once); zero, what production runs, is mapPoll. The lab
+	// sets it through the composition root (cmd/thinkpol).
+	MapPoll time.Duration
 }
 
 // ClearHost undoes what a crashed run left on the host: a server's, as
@@ -177,7 +181,7 @@ type HostPart struct {
 // clearHost is ClearHost part by part, in the order they are cleared.
 func (p Platform) clearHost() []HostPart {
 	var parts []HostPart
-	if supported(ModeServer) == nil {
+	if Supported(ModeServer) == nil {
 		undone, err := supervisor.ClearLeftovers(supervisor.Options{
 			NewRoot: func() (netcfg.Configurator, error) { return p.NewConfigurator(netcfg.OwnerSupervisor) },
 		})

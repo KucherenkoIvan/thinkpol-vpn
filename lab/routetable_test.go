@@ -76,8 +76,8 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 	}
 	tablesBefore := dev.MustExec(t, "sh", "-c", "ip route show table all; ip -6 route show table all")
 
-	srv := startUp(t, server, "-map-poll", "1s")
-	up := startUp(t, dev, "-map-poll", "1s")
+	srv := startUp(t, server)
+	up := startUp(t, dev)
 	waitLog(t, srv, workerApplied(v1))
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced)
 	waitLog(t, up, `msg="blob fetched" .*name=dm`)
@@ -322,7 +322,7 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 	// An overlay too small for IPv6 (a 1300-byte link): IPv6 is dropped,
 	// not sent around the tunnel, but domestic IPv6 still goes direct.
 	// The preset and the list are the device's from before.
-	up = startUp(t, dev, "-map-poll", "1h", "-link-mtu", "1300")
+	up = startUpEnv(t, dev, onSIGHUPOnly, "-transports.udp.options", maxSendMTU(1300))
 	waitStatus(t, dev, mapApplied(v1), ipv6Off)
 	ping(t, dev, s4)
 	atRouter = router.Capture(t, "icmp6")
@@ -360,7 +360,7 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 	} else if !routeTableRulesUp(rules4, rules6) {
 		t.Fatal("no rules left by the crash: the test proves nothing")
 	}
-	up = startUp(t, dev, "-map-poll", "1h", "-connect=false")
+	up = startUpEnv(t, dev, onSIGHUPOnly, "-connect=false")
 	waitStatus(t, dev, inMode("device"), connection("disconnected"))
 	lab.Eventually(t, 30*time.Second, func() error {
 		v4, v6, err := policyRules(dev, pollTimeout)
@@ -377,7 +377,7 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 	// A crash while connected, then a start that fails before the route
 	// table is taken over (no TUN): the leftovers go anyway, rather than
 	// keep the device's traffic blocked while it fails.
-	up = startUp(t, dev, "-map-poll", "1h")
+	up = startUpEnv(t, dev, onSIGHUPOnly)
 	waitStatus(t, dev, mapApplied(v1))
 	dev.MustExec(t, "pkill", "-KILL", "-f", "thinkpol up")
 	<-up.Done()
@@ -387,7 +387,7 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 		t.Fatal("no rules left by the second crash: the test proves nothing")
 	}
 	// eth0 exists and isn't a TUN: creating the TUN fails at run time.
-	failing := startUp(t, dev, "-map-poll", "1h", "-interface", dev.Interface(lab.NetDevices))
+	failing := startUpEnv(t, dev, onSIGHUPOnly, "-interface-name", dev.Interface(lab.NetDevices))
 	<-failing.Done()
 	if failing.Err() == nil || !strings.Contains(failing.Output(), "tun") {
 		t.Fatalf("thinkpol up didn't fail at the TUN: %v\n%s", failing.Err(), failing.Output())

@@ -37,7 +37,7 @@ var otherVPNRules = [][]string{
 }
 
 // markCounter is an nftables table on device-a that counts the packets it
-// sends with the links' firewall mark (0x7470): with routes "overlay" the
+// sends with the links' firewall mark (0x7470): in mode network the
 // links' sockets must carry none.
 const markCounter = "tp296mark"
 
@@ -158,8 +158,8 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 			dev.MustExec(t, "ip", "-6", "route", "show", "table", "main", "proto", "86")
 	}
 
-	srv := startUp(t, server, "-map-poll", "1s")
-	up := startUp(t, dev, "-map-poll", "1s", "-routes", "overlay")
+	srv := startUp(t, server)
+	up := startUp(t, dev, "-mode", "network")
 	waitLog(t, srv, workerApplied(v1))
 	st := waitStatus(t, dev, mapApplied(v1), routeTableEnforced, linkUp)
 	if st.RouteScope != "overlay" {
@@ -235,9 +235,9 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		t.Errorf("the TUN gone, no unreachable routes left in main:\n%s\n%s", v4, v6)
 	}
 
-	// A start with routes "all" takes over the crashed run's routes:
+	// A start in tunnel mode takes over the crashed run's routes:
 	// none of the node routes in main is left.
-	all := startUp(t, dev, "-map-poll", "1s")
+	all := startUp(t, dev)
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced)
 	if v4, v6 := mainRoutes(); v4 != "" || v6 != "" {
 		t.Errorf("routes all: the overlay mode's routes left in main:\n%s\n%s", v4, v6)
@@ -247,7 +247,7 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	}
 	allMarked := marked() // routes "all" marks its links' packets
 
-	up = startUp(t, dev, "-map-poll", "1s", "-routes", "overlay")
+	up = startUp(t, dev, "-mode", "network")
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced, linkUp)
 	ping(t, dev, s4)
 	if v4, v6 := mainRoutes(); !strings.Contains(v4, b4.String()+" dev thinkpol0") || !strings.Contains(v4, "unreachable "+b4.String()) {

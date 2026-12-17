@@ -337,7 +337,7 @@ func TestARewrittenResolvConfFiltersStubUpstreams(t *testing.T) {
 
 // The read owed after a failed change is told as a change's: an uplink
 // that reads but names no server (resolved's header-only file) keeps the
-// previous upstreams and says to set -dns-upstream, as a change straight
+// previous upstreams and says to set dns.upstream, as a change straight
 // to it would; only the first read's is told whatever it finds.
 func TestResolvConfAnOwedReadThatNamesNoServerKeepsTheUpstreams(t *testing.T) {
 	dir := t.TempDir()
@@ -367,8 +367,8 @@ func TestResolvConfAnOwedReadThatNamesNoServerKeepsTheUpstreams(t *testing.T) {
 	if p := r.Problem(); !errors.Is(p, ErrNoSystemUpstream) || errors.Is(p, ErrUpstreamsStale) || Unprotected(p) {
 		t.Errorf("header-only uplink: problem %v, want no system upstream only", p)
 	}
-	if !strings.Contains(log.String(), "no upstream to ask") {
-		t.Errorf("header-only uplink: no -dns-upstream hint logged:\n%s", log.String())
+	if !strings.Contains(log.String(), "set one with dns.upstream in config.json") {
+		t.Errorf("header-only uplink: no dns.upstream hint logged:\n%s", log.String())
 	}
 }
 

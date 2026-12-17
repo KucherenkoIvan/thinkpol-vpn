@@ -20,8 +20,8 @@ import (
 func init() {
 	register(command{
 		path:        "up",
-		args:        "[-state dir] [-map file] [-mode device|server] [flags]",
-		summary:     "run this node from the keys and map in its state directory (settings: flags, THINKPOL_*, node.json)",
+		args:        "[-state dir] [-map file] [-no-config] [flags]",
+		summary:     "run this node from the keys and map in its state directory (each setting: its flag, else config.json's there, else the default); exits 78 without a config.json, unless -no-config is given",
 		ownsSignals: true,
 		run:         runUp,
 	})
@@ -38,7 +38,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := upConfig(e, args)
+	cfg, err := upConfig("up", e, args)
 	if derr := trace.KeepOnlyOnADevice(cfg); derr != nil {
 		// derr decides the exit: -h (0) or a usage error (64) would hide
 		// it, exiting as if the trace were kept.
@@ -48,8 +48,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 		return fmt.Errorf("%w; and %v", derr, err)
 	}
 	if err != nil {
-		// The node file is read from the state directory, up's input.
-		return inputAt(err, nil, []string{cfg.StateDir})
+		return err
 	}
 	logs, err := agent.NewLogs(cfg.LogLevel, trace.LogOutput(e.stderr, cfg.Service))
 	if err != nil {
@@ -62,11 +61,6 @@ func runUp(ctx context.Context, e env, args []string) error {
 	plat, err := runPlatform()
 	if err != nil {
 		return err
-	}
-	if set, err := labRealityCoalesce(os.Getenv, &cfg); err != nil {
-		return err
-	} else if set != "" {
-		logs.Warn("THINKPOL_LAB_REALITY_COALESCE sets reality's coalesce: a lab node only", "coalesce", set)
 	}
 	node, err := agent.Prepare(cfg, logs, plat)
 	if err != nil {
@@ -93,30 +87,25 @@ func runUp(ctx context.Context, e env, args []string) error {
 	return agent.CleanStop(app.RunWith(ctx, app.Options{Logger: logs.Logger}, adapters...))
 }
 
-// upConfig is up's configuration: the environment's, the flags' and the
-// node file's, validated; the zero Config when the environment's can't be
-// read.
-func upConfig(e env, args []string) (agent.Config, error) {
-	if err := agent.CheckEnvironment(); err != nil {
-		return agent.Config{}, err
-	}
-	cfg, err := agent.LoadConfig()
-	if err != nil {
-		return cfg, err
-	}
-	agent.ApplyOSDefaults(&cfg)
-	fs := flag.NewFlagSet("up", flag.ContinueOnError)
+// upConfig is up's configuration: how the node runs from the flags over
+// agent.DefaultConfig, and its settings (agent.ApplySettings), validated.
+// name is the command's: up, or config check.
+func upConfig(name string, e env, args []string) (agent.Config, error) {
+	cfg := agent.DefaultConfig()
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	if err := config.BindFlags(fs, &cfg); err != nil {
 		return cfg, err
 	}
+	cf := agent.BindConfigFlags(fs)
 	if err := parseFlags(fs, e, args); err != nil {
 		return cfg, err
 	}
 	if fs.NArg() > 0 {
 		return cfg, errUsage
 	}
-	if err := agent.ApplyNodeFile(&cfg, fs); err != nil {
-		return cfg, err
+	if err := agent.ApplySettings(&cfg, cf); err != nil {
+		// config.json is read from the state directory, the input.
+		return cfg, inputAt(err, nil, []string{cfg.StateDir})
 	}
 	return cfg, config.Validate(&cfg)
 }

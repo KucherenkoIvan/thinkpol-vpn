@@ -1,12 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
-
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
 // TestLabKillSwitchReapply: the kill switch's timing changes only in a lab
@@ -95,35 +91,30 @@ func TestLabPathLegacyQueue(t *testing.T) {
 	}
 }
 
-// TestLabRealityCoalesce: the variable turns reality's coalesce on or off
-// only in a lab node, beside the options already there; a value that is
-// neither is refused in one, and outside the lab nothing is read.
-func TestLabRealityCoalesce(t *testing.T) {
+// TestLabMapPoll: the map file's check period only in a lab node, only
+// for a duration in range; anything else set there is refused rather than
+// run at the agent's own.
+func TestLabMapPoll(t *testing.T) {
 	for _, c := range []struct {
-		lab, value, options string
-		want                string // reality's options after
-		set                 string
-		err                 bool
+		lab, poll string
+		want      time.Duration
+		err       bool
 	}{
-		{"1", "on", "", `{"coalesce":true}`, "on", false},
-		{"1", "off", "", `{"coalesce":false}`, "off", false},
-		{"1", "off", `{"coalesce":true}`, `{"coalesce":false}`, "off", false},
-		{"1", "on", `{"other":1}`, `{"coalesce":true,"other":1}`, "on", false},
-		{"1", "", "", "", "", false},
-		{"", "on", "", "", "", false},
-		{"0", "on", "", "", "", false},
-		{"", "yes", "", "", "", false},
-		{"1", "true", "", "", "", true},
-		{"1", "ON", "", "", "", true},
+		{"1", "200ms", 200 * time.Millisecond, false},
+		{"1", "100ms", 100 * time.Millisecond, false},
+		{"1", "1h", time.Hour, false},
+		{"1", "", 0, false},
+		{"", "200ms", 0, false},
+		{"0", "200ms", 0, false},
+		{"1", "99ms", 0, true},
+		{"1", "0", 0, true},
+		{"1", "1h1ns", 0, true},
+		{"1", "5", 0, true},
 	} {
-		env := map[string]string{"THINKPOL_LAB": c.lab, "THINKPOL_LAB_REALITY_COALESCE": c.value}
-		var cfg agent.Config
-		if c.options != "" {
-			cfg.TransportOptions = map[string]json.RawMessage{reality.Name: json.RawMessage(c.options)}
-		}
-		set, err := labRealityCoalesce(func(k string) string { return env[k] }, &cfg)
-		if got := string(cfg.TransportOptions[reality.Name]); got != c.want || set != c.set || (err != nil) != c.err {
-			t.Errorf("%+v: options %q, set %q, %v", c, got, set, err)
+		env := map[string]string{"THINKPOL_LAB": c.lab, "THINKPOL_LAB_MAP_POLL": c.poll}
+		got, err := labMapPoll(func(k string) string { return env[k] })
+		if got != c.want || (err != nil) != c.err {
+			t.Errorf("THINKPOL_LAB=%q THINKPOL_LAB_MAP_POLL=%q: %v, %v; want %v, error %t", c.lab, c.poll, got, err, c.want, c.err)
 		}
 	}
 }

@@ -6,7 +6,7 @@ area: agent
 stream: core
 repo: thinkpol-vpn
 size: S
-depends_on: [TP-310, TP-311, TP-312, TP-313, TP-314, TP-315, TP-316, TP-317, TP-319]
+depends_on: [TP-310, TP-311, TP-312, TP-313, TP-314, TP-315, TP-316, TP-317]
 refs: [docs/design/config-revision.md#tickets]
 owner: ""
 branch: ""
@@ -33,3 +33,4 @@ The docs describe the built revision: docs/design/configuration.md is rewritten 
 
 ## Log
 - 2026-12-11 created in backlog (configuration revision r6, approved by the owner 2026-12-11)
+- 2026-12-17 depends_on: TP-319 dropped, TP-310 (already listed) did its work

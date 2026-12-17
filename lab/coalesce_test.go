@@ -26,13 +26,13 @@ import (
 // TestCoalescingReachesEveryWriter, which counts records, and
 // THINKPOL_LAB_COALESCE=1 runs the rest, alone.
 
-// coalesceEnv is the switch of an agent's reality coalescing: arm is on,
-// off, or empty for the product's default.
-func coalesceEnv(arm string) []string {
+// coalesceConfig is a node's reality option coalesce (configure): arm is
+// on, off, or empty for the product's default.
+func coalesceConfig(arm string) string {
 	if arm == "" {
-		return nil
+		return `{}`
 	}
-	return []string{"THINKPOL_LAB=1", "THINKPOL_LAB_REALITY_COALESCE=" + arm}
+	return fmt.Sprintf(`{"transports": {"reality": {"options": {"coalesce": %t}}}}`, arm == "on")
 }
 
 // coalesceRuns skips a measurement nobody asked for, and says how many
@@ -82,7 +82,9 @@ type coalesceLab struct {
 	a4, b4                    netip.Addr
 	version                   string
 	procs                     []*lab.Process
-	peerEnv                   []string // device-b's agent's, in every arm
+	// device-b's coalescing, if not the arm's, and its agent's environment.
+	peerArm string
+	peerEnv []string
 }
 
 func newCoalesceLab(t *testing.T) *coalesceLab {
@@ -98,8 +100,6 @@ func newCoalesceLab(t *testing.T) *coalesceLab {
 	space.install(t, k.relay, "server-1", envelope)
 	space.install(t, k.devA, "device-a", envelope)
 	space.install(t, k.devB, "device-b", envelope)
-	k.relay.WriteFile(t, stateDir+"/node.json", []byte(containerNodeFile))
-	k.relay.MustExec(t, "chmod", "600", stateDir+"/node.json")
 	k.a4, _ = space.overlay(2)
 	k.b4, _ = space.overlay(3)
 	return k
@@ -111,11 +111,13 @@ func (k *coalesceLab) start(arm string) {
 	t := k.t
 	t.Helper()
 	k.stop()
-	env := coalesceEnv(arm)
-	relay := k.relay.Start(t, upCommand(k.relay, env)...)
+	configure(t, k.relay, containerIsolation, coalesceConfig(arm))
+	configure(t, k.devA, coalesceConfig(arm))
+	configure(t, k.devB, coalesceConfig(cmp.Or(k.peerArm, arm)))
+	relay := startUp(t, k.relay)
 	waitStatus(t, k.relay, inMode("server"), mapApplied(k.version))
 	waitLog(t, relay, workerApplied(k.version))
-	k.procs = []*lab.Process{relay, k.devA.Start(t, upCommand(k.devA, env)...), k.devB.Start(t, upCommand(k.devB, append(slices.Clone(env), k.peerEnv...))...)}
+	k.procs = []*lab.Process{relay, startUp(t, k.devA), k.devB.Start(t, upCommand(k.peerEnv)...)}
 	waitStatus(t, k.devA, mapApplied(k.version), linkUp)
 	waitStatus(t, k.devB, mapApplied(k.version), linkUp)
 	ping(t, k.devA, k.b4)
@@ -213,11 +215,12 @@ func (w written) String() string {
 		w.packets, w.records, per(w.packets, w.records), 1e6*per(w.records, w.bytes), 100*per(w.atCap, w.records), per(w.packets, w.records-w.atCap))
 }
 
-// TestCoalescingReachesEveryWriter: with the lab's switch on, device-a's
-// writer and the relay's, a worker's that gets the option in its config,
-// write records of several frames each under a saturating transfer, and
-// device-a's full ones; by default every record is one frame's. Read from the router's capture, so a node that says one thing
-// and writes another fails.
+// TestCoalescingReachesEveryWriter: with reality's option coalesce in each
+// node's config.json, device-a's writer and the relay's, a worker's that
+// gets the option from its supervisor, write records of several frames
+// each under a saturating transfer, and device-a's full ones; by default
+// every record is one frame's. Read from the router's capture, so a node
+// that says one thing and writes another fails.
 func TestCoalescingReachesEveryWriter(t *testing.T) {
 	t.Parallel()
 	k := newCoalesceLab(t)
@@ -476,7 +479,7 @@ func TestCoalescingOnASlowLink(t *testing.T) {
 					}
 				}
 			}()
-			r := k.run(sendQueueSpec{rate: cell.rate, rtt: sendQueueRTT, env: coalesceEnv(arm), d: 30 * time.Second})
+			r := k.run(sendQueueSpec{rate: cell.rate, rtt: sendQueueRTT, coalesce: arm == "on", d: 30 * time.Second})
 			<-done
 			sizes := recordSizes(c.Stop(), dev, relay)
 			got[arm] = append(got[arm], r.pingMedian)
@@ -542,7 +545,13 @@ func TestCoalescingInterop(t *testing.T) {
 	path := strings.TrimSpace(k.devB.MustExec(t, "printenv", "PATH"))
 	down, up := map[string][]float64{}, map[string][]float64{}
 	abba(runs, []string{"this", "this, off", "the peer's"}, func(arm string) {
-		k.peerEnv = map[string][]string{"this, off": coalesceEnv("off"), "the peer's": {"PATH=/opt/peer:" + path}}[arm]
+		k.peerArm, k.peerEnv = "on", nil
+		switch arm {
+		case "this, off":
+			k.peerArm = "off"
+		case "the peer's":
+			k.peerEnv = []string{"PATH=/opt/peer:" + path}
+		}
 		k.start("on")
 		was := linksUpSince(t, k.devA, k.devB)
 		to := k.iperf(k.devA, k.devB, k.b4, 20*time.Second)

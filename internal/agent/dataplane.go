@@ -45,11 +45,8 @@ type DataPlane struct {
 	// macOS the kernel may pick the name ("utun" is the next free utunN):
 	// the data plane goes by the TUN's own name once it exists.
 	Interface string
-	// LinkMTU is the MTU of the network under the links, capping what the
-	// map says of each (dataplane.EngineConfig.LinkMTU); 0 for none.
-	LinkMTU int
 	// LossRedial is the path layer's loss rule (path.Options.LossRedial):
-	// the node's redial_* settings.
+	// the node's Config.LossRedial.
 	LossRedial path.LossRedial
 	// Log gets the data plane's events. It may quote the map at debug
 	// level: keep it local (stderr and the in-memory ring).
@@ -306,8 +303,7 @@ type failedApply struct {
 	step    dataplane.Step
 }
 
-// tunMTU is the TUN's MTU: the overlay's, below the engine's per-link
-// MTU (LinkMTU).
+// tunMTU is the TUN's MTU: the overlay's, below its links' network MTU.
 const tunMTU = 1420
 
 // start brings the data plane up on the current section. It fails with a
@@ -428,7 +424,6 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		WireGuardKey: r.dp.Keys.WireGuard,
 		Registry:     r.dp.Registry,
 		TUN:          p.tun,
-		LinkMTU:      r.dp.LinkMTU,
 		Path:         r.dp.tuning.path,
 		Log:          r.dp.Log,
 		Forward:      r.dp.Forward,
