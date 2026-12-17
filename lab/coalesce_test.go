@@ -227,7 +227,7 @@ func TestCoalescingReachesEveryWriter(t *testing.T) {
 	relay, devA, devB := k.relay.IPv4(lab.NetRelay), k.devA.IPv4(lab.NetDevices), k.devB.IPv4(lab.NetDevices)
 	// Only what is read below: on a busy machine a capture of it all loses
 	// packets, which fails the test.
-	sent := fmt.Sprintf("outbound and tcp port 443 and (src host %s and dst host %s or src host %s and dst host %s)", devA, relay, relay, devB)
+	sent := fmt.Sprintf("outbound and tcp port 443 and ((src host %s and dst host %s) or (src host %s and dst host %s))", devA, relay, relay, devB)
 	for _, arm := range []string{"on", ""} {
 		c := k.router.Capture(t, sent)
 		k.start(arm)
