@@ -371,7 +371,8 @@ func handshakesIn(log string) ([]handshake, error) {
 }
 
 var (
-	transferStart = regexp.MustCompile(`(?m)^([0-9]+)\.([0-9]{6}) \[ *[0-9]+\] local .* connected to `)
+	// iperf3's first report, at 1 s: it flushes nothing before it.
+	transferStart = regexp.MustCompile(`(?m)^([0-9]+)\.([0-9]{6}) \[ *[0-9]+\] +0\.00-(1\.[0-9]+) +sec .* Mbits/sec`)
 	transferRate  = regexp.MustCompile(`(?m) ([0-9.]+) Mbits/sec .*receiver$`)
 )
 
@@ -381,7 +382,8 @@ func transfersIn(out string) ([]time.Time, []float64) {
 	var ts []time.Time
 	for _, m := range transferStart.FindAllStringSubmatch(out, -1) {
 		us, _ := strconv.ParseInt(m[1]+m[2], 10, 64)
-		ts = append(ts, time.UnixMicro(us))
+		sec, _ := strconv.ParseFloat(m[3], 64)
+		ts = append(ts, time.UnixMicro(us).Add(-time.Duration(sec*float64(time.Second))))
 	}
 	var rates []float64
 	for _, m := range transferRate.FindAllStringSubmatch(out, -1) {
@@ -550,12 +552,12 @@ time=2026-12-01T10:04:05.500Z level=DEBUG msg="peer(AAAA…AAAA) - Sending hands
 	}
 }
 
-// TestTransfersIn: a transfer starts when iperf3's stream is connected, not
-// when iperf3 starts.
+// TestTransfersIn: a transfer starts an interval before iperf3's first
+// report, which its first lines wait for.
 func TestTransfersIn(t *testing.T) {
-	const out = `1700000000.000100 Connecting to host 10.1.0.1, port 5201
-1700000000.250200 [  5] local 10.1.0.2 port 40000 connected to 10.1.0.1 port 5201
-1700000001.251000 [  5]   0.00-1.00   sec  2.50 MBytes  21.0 Mbits/sec    0    300 KBytes
+	const out = `1700000001.250100 Connecting to host 10.1.0.1, port 5201
+1700000001.250150 [  5] local 10.1.0.2 port 40000 connected to 10.1.0.1 port 5201
+1700000001.260200 [  5]   0.00-1.01   sec  2.50 MBytes  21.0 Mbits/sec    0    300 KBytes
 1700000002.310000 [  5]   0.00-2.00   sec  4.88 MBytes  20.5 Mbits/sec    0             sender
 1700000002.310100 [  5]   0.00-2.05   sec  4.75 MBytes  19.4 Mbits/sec                  receiver
 1700000003.400000 iperf3: error - unable to connect to server
