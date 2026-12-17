@@ -386,10 +386,12 @@ func (k *livenessLink) recovered(t *testing.T) {
 
 // linkClosed matches a node's log line for a link it closed, with how
 // long before the close its last answer came and why.
-var linkClosed = regexp.MustCompile(`msg="link closed" .*?reason="([^"]*)".* last_answer=(\S+)`)
+var linkClosed = regexp.MustCompile(`msg="link closed" .*?reason="([^"]*)".* last_answer=(\S+).*`)
 
 // closed waits up to within for p's log, past offset from, to say the
-// link closed, and returns how long after its last answer and why.
+// link closed, and returns how long after its last answer and why. It logs
+// the line whole: what it says of the writer and the rules names the cause
+// of a late close.
 func closed(t *testing.T, p *lab.Process, name string, from int, within time.Duration) (time.Duration, string) {
 	t.Helper()
 	var m []string
@@ -400,6 +402,7 @@ func closed(t *testing.T, p *lab.Process, name string, from int, within time.Dur
 		}
 		return nil
 	})
+	t.Logf("%s: %s", name, m[0])
 	d, err := time.ParseDuration(m[2])
 	if err != nil {
 		t.Fatalf("%s's link closed with last_answer=%q: %v", name, m[2], err)

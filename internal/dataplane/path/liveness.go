@@ -53,11 +53,13 @@ type liveness struct {
 	suspectAt int64 // the earliest standing deadline for an answer
 	idleAt    int64 // the latest answer plus I
 
-	probing    bool // suspect: probed, waiting up to T
-	siblings   bool // the second probe goes to the siblings too
-	secondSent bool
-	secondAt   int64
-	deadAt     int64
+	writing int64 // when the transport call in progress began (heldLocked)
+
+	suspectSince int64 // suspect since then: probed, waiting up to T
+	siblings     bool  // the second probe goes to the siblings too
+	secondSent   bool
+	secondAt     int64
+	deadAt       int64
 
 	closeAt  int64 // dead: closes then, notice sent or not
 	closeWhy string
@@ -177,7 +179,7 @@ func (l *link) answeredLocked(now int64) bool {
 	lv := &l.lv
 	l.lastAnswer.Store(now)
 	lv.clock = now
-	lv.suspectAt, lv.probing, lv.secondAt, lv.deadAt = 0, false, 0, 0
+	lv.suspectAt, lv.suspectSince, lv.secondAt, lv.deadAt = 0, 0, 0, 0
 	l.waitsLocked(now, b[:])
 	if l.upSince.Load() == 0 {
 		l.upSince.Store(now)
@@ -196,21 +198,57 @@ func (l *link) wroteLocked(w int64) {
 	if !lv.acks {
 		return
 	}
-	s := lv.spacing
-	switch {
-	case w-lv.clock >= s && w-lv.prev >= s:
-		lv.clock = w
-		lv.due(w + s + l.responseLocked())
-	case w-lv.clock >= s:
-		lv.due(w + l.responseLocked())
+	if due := l.dueLocked(w); due != 0 {
+		if w-lv.prev >= lv.spacing {
+			lv.clock = w
+		}
+		if lv.suspectAt == 0 || due < lv.suspectAt {
+			lv.suspectAt = due
+		}
 	}
 	lv.prev = w
 }
 
-func (lv *liveness) due(t int64) {
-	if lv.suspectAt == 0 || t < lv.suspectAt {
-		lv.suspectAt = t
+// dueLocked is when a frame written at w is due an answer, or 0 if it
+// starts no deadline.
+func (l *link) dueLocked(w int64) int64 {
+	lv := &l.lv
+	switch {
+	case w-lv.clock < lv.spacing:
+		return 0
+	case w-lv.prev >= lv.spacing:
+		return w + lv.spacing + l.responseLocked()
 	}
+	return w + l.responseLocked()
+}
+
+// beginWriteLocked notes that a transport call that can block begins now,
+// and returns now. Only the writer calls it, before every such call,
+// whatever the frames in it; endWriteLocked follows once the call returned.
+func (l *link) beginWriteLocked() int64 {
+	w := l.node.now()
+	l.lv.writing = w
+	l.armLocked(w)
+	return w
+}
+
+func (l *link) endWriteLocked() { l.lv.writing = 0 }
+
+// heldLocked is when the write in progress, if the transport still holds it
+// then, makes the link suspect (0: never): a full send buffer holds it, and
+// the frames queued behind it never reach the busy rules. It is due an
+// answer like a frame written when it began, or, begun sooner than S after
+// the clock, like one written S after it. Never before suspectAt, if that
+// stands: the frame that set it was written earlier.
+func (l *link) heldLocked() int64 {
+	lv := &l.lv
+	if lv.writing == 0 {
+		return 0
+	}
+	if due := l.dueLocked(lv.writing); due != 0 {
+		return due
+	}
+	return lv.clock + lv.spacing + l.responseLocked()
 }
 
 // suspectLocked starts probing at now: dead unless an answer comes within
@@ -218,7 +256,7 @@ func (lv *liveness) due(t int64) {
 func (l *link) suspectLocked(now int64, siblings bool) {
 	t := l.holdLocked()
 	lv := &l.lv
-	lv.probing, lv.siblings, lv.secondSent = true, siblings, false
+	lv.suspectSince, lv.siblings, lv.secondSent = now, siblings, false
 	lv.secondAt, lv.deadAt = now+t/2, now+t
 }
 
@@ -244,22 +282,25 @@ func (l *link) nextLocked() int64 {
 			at(answered + int64(deadAfterV1))
 		}
 		at(max(lv.lastProbe, answered) + int64(probeEveryV1))
-	case lv.probing:
+	case lv.suspectSince != 0:
 		if !lv.secondSent {
 			at(lv.secondAt)
 		}
 		at(lv.deadAt)
 	default:
 		at(lv.suspectAt)
+		at(l.heldLocked())
 		at(lv.idleAt)
 	}
 	return next
 }
 
-// armLocked sets the link's one timer to its earliest deadline.
+// armLocked has the link's one timer go off by its earliest deadline. It
+// only ever moves the timer earlier: a deadline that moved later costs one
+// early fire, which sets the timer anew, not a reset per frame.
 func (l *link) armLocked(now int64) {
 	next := l.nextLocked()
-	if next == 0 || next == l.armed || l.closed() {
+	if next == 0 || l.armed != 0 && next >= l.armed || l.closed() {
 		return
 	}
 	l.armed = next
@@ -307,7 +348,7 @@ func (l *link) checkLocked(now int64) actions {
 		case now-max(lv.lastProbe, answered) >= int64(probeEveryV1):
 			a.probe = true
 		}
-	case lv.probing:
+	case lv.suspectSince != 0:
 		switch {
 		case now >= lv.deadAt:
 			lv.closeAt, lv.closeWhy = now+int64(closeGrace), "no answer within T of turning suspect"
@@ -316,9 +357,12 @@ func (l *link) checkLocked(now int64) actions {
 			lv.secondSent = true
 			a.probe, a.siblings = true, lv.siblings
 		}
-	case lv.suspectAt != 0 && now >= lv.suspectAt, now >= lv.idleAt:
-		l.suspectLocked(now, true)
-		a.probe = true
+	default:
+		held := l.heldLocked()
+		if lv.suspectAt != 0 && now >= lv.suspectAt || held != 0 && now >= held || now >= lv.idleAt {
+			l.suspectLocked(now, true)
+			a.probe = true
+		}
 	}
 	return a
 }
@@ -347,7 +391,7 @@ func (l *link) act(a actions, now int64) {
 func (l *link) nudge(now int64, siblings bool) {
 	l.lmu.Lock()
 	lv := &l.lv
-	if !lv.acks || lv.probing || lv.closeAt != 0 || l.lastAnswer.Load() == 0 {
+	if !lv.acks || lv.suspectSince != 0 || lv.closeAt != 0 || l.lastAnswer.Load() == 0 {
 		l.lmu.Unlock()
 		return
 	}
@@ -437,6 +481,27 @@ func (l *link) retire(why string) {
 	l.armLocked(now)
 	l.lmu.Unlock()
 	l.sendNotice()
+}
+
+// livenessAttrs describe in the log what the rules saw of a link that
+// closes at now: the S in force and, if any, how long it has been suspect
+// and how long its writer has been held in one write.
+func (l *link) livenessAttrs(now int64) []any {
+	l.lmu.Lock()
+	defer l.lmu.Unlock()
+	lv := &l.lv
+	if !lv.acks {
+		return nil
+	}
+	ms := func(d int64) time.Duration { return time.Duration(d).Round(time.Millisecond) }
+	attrs := []any{"burst_spacing", ms(lv.spacing)}
+	if lv.suspectSince != 0 {
+		attrs = append(attrs, "suspect_for", ms(now-lv.suspectSince))
+	}
+	if lv.writing != 0 {
+		attrs = append(attrs, "write_blocked", ms(now-lv.writing))
+	}
+	return attrs
 }
 
 // closeReason is why a dead link closes.

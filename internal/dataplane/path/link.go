@@ -346,7 +346,7 @@ func (l *link) up() bool { return l.upSince.Load() != 0 && !l.closed() }
 func (l *link) doubted() bool {
 	l.lmu.Lock()
 	defer l.lmu.Unlock()
-	return l.lv.probing || l.lv.closeAt != 0
+	return l.lv.suspectSince != 0 || l.lv.closeAt != 0
 }
 
 // logAttrs describe the link in logs: whose it is, how it came, what it
@@ -389,6 +389,9 @@ func (l *link) closed() bool {
 func (l *link) close(why string, err error) {
 	l.closeOnce.Do(func() {
 		close(l.done)
+		now := l.node.now()
+		// Read before the transport closes, which ends a blocked write.
+		rules := l.livenessAttrs(now)
 		l.lmu.Lock()
 		if l.timer != nil {
 			l.timer.Stop()
@@ -397,8 +400,8 @@ func (l *link) close(why string, err error) {
 		_ = l.tl.Close()
 		l.nb.remove(l)
 		defer l.node.linksChanged()
-		now := l.node.now()
 		attrs := append([]any{"reason", why}, l.logAttrs(now)...)
+		attrs = append(attrs, rules...)
 		if err != nil {
 			attrs = append(attrs, "err", redact(err))
 		}
@@ -696,12 +699,26 @@ func (l *link) stampLocked(f []byte, off int) uint32 {
 	return lv.latest
 }
 
-// written settles a stamped frame the transport took (err nil) or refused:
-// a refused one never happened; one that expects an answer, written at w,
-// meets the busy rules.
+// unstamped makes write's transport call, of a frame without seq and ack:
+// the rules learn only that the writer is in it.
+func (l *link) unstamped(write func([]byte) error, f []byte) error {
+	l.lmu.Lock()
+	l.beginWriteLocked()
+	l.lmu.Unlock()
+	err := write(f)
+	l.lmu.Lock()
+	l.endWriteLocked()
+	l.lmu.Unlock()
+	return err
+}
+
+// written settles a stamped frame, its write begun at w, that the transport
+// took (err nil) or refused: a refused one never happened; one that expects
+// an answer meets the busy rules.
 func (l *link) written(seq uint32, w int64, expects bool, err error) {
 	l.lmu.Lock()
 	defer l.lmu.Unlock()
+	l.endWriteLocked()
 	if err != nil {
 		if l.lv.latest == seq {
 			l.lv.latest--
@@ -724,11 +741,11 @@ func (l *link) writeControl(f []byte, closing bool) ([]byte, error) {
 		f = f[:probeSizeV1]
 		// A transport that shapes may hold these a while; round trips
 		// measured with them are upper bounds.
-		return f, transport.WriteControl(l.tl, f)
+		return f, l.unstamped(func(f []byte) error { return transport.WriteControl(l.tl, f) }, f)
 	}
+	w := l.beginWriteLocked()
 	seq := l.stampLocked(f, probeSizeV1)
 	l.lmu.Unlock()
-	w := l.node.now()
 	err := transport.WriteControl(l.tl, f)
 	l.written(seq, w, f[0] == kindProbe && !closing, err)
 	return f, err
@@ -745,24 +762,24 @@ func (l *link) writePacket(f []byte) ([]byte, error) {
 		if f[0] == kindPacket {
 			f = toV1(f)
 		}
-		return f, l.tl.WritePacket(f)
+		return f, l.unstamped(l.tl.WritePacket, f)
 	}
 	upgraded := f[0] == kindPacketV1
 	if upgraded {
 		if len(f)+seqAckSize > cap(f) {
 			l.lmu.Unlock()
-			return f, l.tl.WritePacket(f)
+			return f, l.unstamped(l.tl.WritePacket, f)
 		}
 		f = fromV1(f)
 	}
+	w := l.beginWriteLocked()
 	seq := l.stampLocked(f, headerSizeV1)
 	l.lmu.Unlock()
-	w := l.node.now()
 	err := l.tl.WritePacket(f)
 	if upgraded && errors.Is(err, transport.ErrPacketTooLong) {
 		l.written(seq, w, false, err)
 		f = toV1(f)
-		return f, l.tl.WritePacket(f)
+		return f, l.unstamped(l.tl.WritePacket, f)
 	}
 	l.written(seq, w, !keepalive(f[HeaderSize:]), err)
 	return f, err

@@ -163,6 +163,7 @@ type sendQueueLab struct {
 	target              netip.Addr
 	version             string
 	iperf               *lab.Process
+	devUp               *lab.Process // device-a's agent, the cell's
 	// serverUp is server-1's agent, and serverLowat its
 	// reality's unsent_limit_bytes ("" the product's default).
 	serverUp    *lab.Process
@@ -292,8 +293,13 @@ func (k *sendQueueLab) run(s sendQueueSpec) sendQueueCell {
 	}
 	stop := k.up(s.rate, s.rtt, env, args...)
 	defer stop()
+	devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
 	c := measureSendQueue(t, k.dev, k.target.String(), s.down, s.d)
 	c.rate, c.rtt, c.policy, c.lowat, c.down = s.rate, s.rtt, s.policy, s.lowat, s.down
+	// Read before the agent stops, which closes its link.
+	for _, out := range []string{k.devUp.Output()[devFrom:], k.serverUp.Output()[serverFrom:]} {
+		c.closed = append(c.closed, linkClosed.FindAllString(out, -1)...)
+	}
 	return c
 }
 
@@ -306,6 +312,7 @@ func (k *sendQueueLab) up(rate float64, rtt time.Duration, env []string, args ..
 	t := k.t
 	shapeLink(t, k.router, k.ifaces, rate, rtt)
 	up := k.dev.Start(t, upCommand(env, args...)...)
+	k.devUp = up
 	waitStatus(t, k.dev, mapApplied(k.version), linkUp)
 	ping(t, k.dev, k.target)
 	if k.iperf == nil {
@@ -362,9 +369,10 @@ type sendQueueCell struct {
 	handshakes  int           // completed during the upload
 	hsExtra     time.Duration // the longest gap between handshakes, less rekeyAfter
 	counters    map[string]uint64
-	redials     string  // device-a's loss-driven redials (TP-303) after the upload
-	tried       uint64  // of which tries
-	resent      float64 // its outer connection's latest judged resent share
+	redials     string   // device-a's loss-driven redials (TP-303) after the upload
+	tried       uint64   // of which tries
+	closed      []string // both ends' close lines of links closed meanwhile
+	resent      float64  // its outer connection's latest judged resent share
 }
 
 func (c sendQueueCell) String() string {
