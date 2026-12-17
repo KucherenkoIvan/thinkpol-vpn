@@ -138,6 +138,24 @@ func TestStreamBounds(t *testing.T) {
 	}
 }
 
+// TestStreamWaitsOutALoss: a lost segment with a window's worth behind it
+// waits, the stream not broken, and its resend delivers all of it.
+func TestStreamWaitsOutALoss(t *testing.T) {
+	var s Stream
+	s.add(0, Syn, nil)
+	seg := bytes.Repeat([]byte{7}, 1400)
+	const behind = 4 << 20 / 1400
+	for i := uint32(1); i <= behind; i++ {
+		if why := s.add(1+i*1400, Ack, seg); why != "" {
+			t.Fatalf("segment %d behind the loss kept out: %s", i, why)
+		}
+	}
+	s.add(1, Ack, seg)
+	if s.Broken() || s.Delivered() != (behind+1)*1400 {
+		t.Errorf("broken %v, delivered %d, want %d", s.Broken(), s.Delivered(), (behind+1)*1400)
+	}
+}
+
 // TestStreamFarSegments: a segment past the receive window is kept out, as
 // the receiver discards it, and far junk inside the window, more than the
 // out-of-order buffer holds, never keeps the stream from reading what

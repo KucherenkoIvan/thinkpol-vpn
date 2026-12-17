@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -425,15 +427,7 @@ type tracedFlag struct {
 // records, merging repeats of one size, way and 10 ms, and counts
 // every record to the server, those the trace left out included.
 func readRhythmTrace(router *lab.Node) (rhythmTraced, error) {
-	const pick = `[ -s "$1" ] || { echo "no trace in $1"; exit 1; }
-t='s/^\{"flow":"([^"]*)","end":"([^".Z]*)(\.[0-9]{1,2})?[0-9]*Z"'
-grep -E '"smallInBulk"' "$1" | sed -E "$t"',"size":0.*"smallInBulk":([0-9]+).*/event \2\3Z \1/' | uniq
-grep -E ':443","end":"[^"]*","size":([0-9]|[0-9][0-9]|[1-5][0-9][0-9])[,}]' "$1" | grep -v '"size":0[,}]' | sed -E "$t"'.*/small \2\3Z \1/' | uniq
-n=$(grep -cE ':443","end":"[^"]*","size":[1-9]' "$1")
-while IFS= read -r s; do n=$((n+s)); done < <(sed -nE 's/^\{"flow":"[^"]*:443","end".*"skipped":([0-9]+).*/\1/p' "$1")
-echo "records $n"
-exit 0`
-	out, err := execRead(router, 5*time.Minute, "env", "LC_ALL=C", "bash", "-c", pick, "pick", rhythmTrace)
+	out, err := execRead(router, 5*time.Minute, "env", "LC_ALL=C", "bash", "-c", rhythmPick, "pick", rhythmTrace)
 	if err != nil {
 		return rhythmTraced{}, fmt.Errorf("reading the trace: %w", err)
 	}
@@ -448,6 +442,16 @@ exit 0`
 	err = readLinkVerdicts(&tr, completeLines(log))
 	return tr, err
 }
+
+// rhythmPick picks from the trace $1 what parsePicked reads.
+const rhythmPick = `[ -s "$1" ] || { echo "no trace in $1"; exit 1; }
+t='s/^\{"flow":"([^"]*)","end":"([^".Z]*)(\.[0-9]{1,2})?[0-9]*Z"'
+grep -E '"smallInBulk"' "$1" | sed -E "$t"',"size":0.*"smallInBulk":([0-9]+).*/event \2\3Z \1/' | uniq
+grep -E ':443","end":"[^"]*","size":([0-9]|[0-9][0-9]|[1-4][0-9][0-9]|5[0-8][0-9]|59[0-5])[,}]' "$1" | grep -v '"size":0[,}]' | sed -E "$t"'.*/small \2\3Z \1/' | uniq
+n=$(grep -cE ':443","end":"[^"]*","size":[1-9]' "$1")
+while IFS= read -r s; do n=$((n+s)); done < <(sed -nE 's/^\{"flow":"[^"]*:443","end".*"skipped":([0-9]+).*/\1/p' "$1")
+echo "records $n"
+exit 0`
 
 // readLinkVerdicts reads off the verdict log what the censor did to the
 // links' flows: each connection's cut (the trace lacks those of the signals
@@ -589,6 +593,38 @@ func TestTransfersIn(t *testing.T) {
 	starts, rates := transfersIn(out)
 	if !slices.Equal(starts, []time.Time{time.UnixMicro(1_700_000_000_250_200)}) || !slices.Equal(rates, []float64{19.4}) {
 		t.Errorf("got %v and %v", starts, rates)
+	}
+}
+
+// TestRhythmPick: the node's pick of a trace, read back: small records to
+// the server once per 10 ms and way, events both ways, and every record to
+// the server counted, those left out of the trace included; records from
+// the server and size-0 lines aren't.
+func TestRhythmPick(t *testing.T) {
+	const trace = `{"flow":"tcp 192.0.2.1:40000-\u003e203.0.113.9:443","end":"2026-12-01T10:02:00.201Z","size":507}
+{"flow":"tcp 192.0.2.1:40000-\u003e203.0.113.9:443","end":"2026-12-01T10:02:00.209Z","size":507}
+{"flow":"tcp 192.0.2.1:40000-\u003e203.0.113.9:443","end":"2026-12-01T10:02:00.25Z","size":595,"skipped":40}
+{"flow":"tcp 192.0.2.1:40000-\u003e203.0.113.9:443","end":"2026-12-01T10:02:00.3Z","size":596,"flagged":"why"}
+{"flow":"tcp 192.0.2.1:40000-\u003e203.0.113.9:443","end":"2026-12-01T10:02:00.201Z","size":0,"smallInBulk":512}
+{"flow":"tcp 203.0.113.9:443-\u003e192.0.2.1:40000","end":"2026-12-01T10:02:01Z","size":0,"smallInBulk":512}
+{"flow":"tcp 203.0.113.9:443-\u003e192.0.2.1:40000","end":"2026-12-01T10:02:01Z","size":507,"skipped":9}
+{"flow":"tcp 192.0.2.1:40000-\u003e203.0.113.9:443","end":"2026-12-01T10:02:02Z","size":0}
+`
+	path := filepath.Join(t.TempDir(), "rhythm.jsonl")
+	if err := os.WriteFile(path, []byte(trace), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", rhythmPick, "pick", path)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := parsePicked(string(out))
+	at := func(ms int) time.Time { return time.Date(2026, 12, 1, 10, 2, 0, ms*1e6, time.UTC) }
+	if err != nil || tr.records != 44 || !slices.Equal(tr.small, []time.Time{at(200), at(250)}) ||
+		!slices.Equal(tr.events, []tracedEvent{{at(200), true}, {at(1000), false}}) {
+		t.Errorf("got %+v, %v, from %q", tr, err, out)
 	}
 }
 
