@@ -257,8 +257,9 @@ type sendQueueSpec struct {
 	policy string
 	lowat  string
 	wmem   string
-	// coalesce is device-a's reality option coalesce, set with no lowat.
-	coalesce bool
+	// coalesce is device-a's reality option coalesce, "on" or "off", set
+	// with no lowat; "" leaves it as configure wrote it.
+	coalesce string
 	down     bool
 	d        time.Duration
 }
@@ -280,8 +281,8 @@ func (k *sendQueueLab) run(s sendQueueSpec) sendQueueCell {
 	if s.lowat != "" && !s.down {
 		args = []string{"-transports.reality.options", unsentLimit(s.lowat)}
 	}
-	if s.coalesce {
-		args = []string{"-transports.reality.options", `{"coalesce": true}`}
+	if s.coalesce != "" {
+		args = []string{"-transports.reality.options", fmt.Sprintf(`{"coalesce": %t}`, s.coalesce == "on")}
 	}
 	// A cell starts from what the kernel learned of none before it: each
 	// cell's outer TCP would otherwise start from the ssthresh and round

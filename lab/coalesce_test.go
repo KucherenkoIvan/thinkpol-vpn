@@ -489,7 +489,7 @@ func TestCoalescingOnASlowLink(t *testing.T) {
 					}
 				}
 			}()
-			r := k.run(sendQueueSpec{rate: cell.rate, rtt: sendQueueRTT, coalesce: arm == "on", d: 30 * time.Second})
+			r := k.run(sendQueueSpec{rate: cell.rate, rtt: sendQueueRTT, coalesce: arm, d: 30 * time.Second})
 			<-done
 			sizes := recordSizes(c.Stop(), dev, relay)
 			got[arm] = append(got[arm], r.pingMedian)
