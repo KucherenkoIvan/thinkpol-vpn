@@ -451,9 +451,8 @@ themselves. Nodes on different sides of it can't link.
 4. On each node, put the new `thinkpol`, `<name>.key` as `node.key`,
    `space.pub`, `map-new.bin` as `map.bin` and its `config.json` in a
    directory made with `mktemp -d`, and there, as root (macOS:
-   `s=/private/var/lib/thinkpol`, and `launchctl bootout
-   system/org.thinkpol.agent` for the `systemctl` line). It stops at a
-   `config.json`, a key or a map the new binary refuses, before it stops the
+   `s=/private/var/lib/thinkpol`, and the line further down for the
+   `systemctl` one). It stops at a `config.json`, a key or a map the new binary refuses, before it stops the
    old agent (then `rm -r` the `thinkpol.new` it made, fix the file and run
    it again):
 
@@ -469,6 +468,12 @@ themselves. Nodes on different sides of it can't link.
    ./thinkpol service install); /usr/local/bin/thinkpol status
    ```
 
+   macOS (`bootout` may fail or return while the agent still ends):
+
+   ```sh
+   launchctl bootout system/org.thinkpol.agent || true; while launchctl print system/org.thinkpol.agent >/dev/null 2>&1; do sleep 1; done
+   ```
+
    On the device you worked from, step 2's choices outlive the move: run
    `thinkpol connect`, check that `thinkpol status` says connected, and only
    then `thinkpol kill-switch on`, if it was on before.
@@ -476,7 +481,9 @@ themselves. Nodes on different sides of it can't link.
    Once the space works, remove both `.old` copies and the staging directory.
    **Going back:** stop the same way, then `mv /var/lib/thinkpol
    /var/lib/thinkpol.failed`, `mv /var/lib/thinkpol.old /var/lib/thinkpol`
-   and `/usr/local/bin/thinkpol.old service install`.
+   and `/usr/local/bin/thinkpol.old service install`. If the script stopped
+   before it moved anything (there is no `/var/lib/thinkpol.old`), only
+   `/usr/local/bin/thinkpol service install`.
 5. A relay in a container: lay out `state/` as root on the host (the four
    files, modes as above, and `blobs/` if it seeds lists), `docker rename
    thinkpol-relay thinkpol-relay-old` (it runs on), then its run line with the

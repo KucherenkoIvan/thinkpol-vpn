@@ -74,7 +74,7 @@ func (r rollbackRefused) Unwrap() error { return r.Err }
 // report, and the error says what is left (errRollbackLeft) or that the
 // choice wasn't recorded (errRollbackNotRecorded).
 func Rollback(p Platform, stateDir string) (*RollbackReport, error) {
-	if err := supported(ModeDevice); err != nil {
+	if err := Supported(ModeDevice); err != nil {
 		return nil, err
 	}
 	if os.Geteuid() != 0 {

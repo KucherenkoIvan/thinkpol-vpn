@@ -18,13 +18,20 @@ func init() {
 	})
 }
 
-// checkConfined is the container check (a test's: a fake).
-var checkConfined = supervisor.CheckConfined
+// What config check asks of the host it runs on (a test's: fakes): whether
+// its OS runs a node in the mode, and whether this is a container.
+var (
+	supportedMode = agent.Supported
+	checkConfined = supervisor.CheckConfined
+)
 
 func runConfigCheck(_ context.Context, e env, args []string) error {
 	cfg, err := upConfig("config check", e, args)
 	if err != nil {
 		return err
+	}
+	if err := supportedMode(cfg.Mode); err != nil {
+		return &agent.ConfigError{Err: err}
 	}
 	if err := agent.CheckIsolation(cfg, checkConfined); err != nil {
 		return err

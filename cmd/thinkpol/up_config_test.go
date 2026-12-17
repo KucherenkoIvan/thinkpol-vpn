@@ -102,10 +102,39 @@ func TestUpAndConfigCheckRefuseTheSame(t *testing.T) {
 	}
 }
 
+// fakeSupported has config check take the OS's word from supported.
+func fakeSupported(t *testing.T, supported func(agent.Mode) error) {
+	real := supportedMode
+	t.Cleanup(func() { supportedMode = real })
+	supportedMode = supported
+}
+
+func everyMode(agent.Mode) error { return nil }
+
+// A mode this OS can't run, a server on macOS say, is refused (78).
+func TestConfigCheckRefusesAModeTheOSCannotRun(t *testing.T) {
+	fakeSupported(t, func(m agent.Mode) error {
+		if m == agent.ModeServer {
+			return errors.New("not on this OS")
+		}
+		return nil
+	})
+	state := trusteddirtest.TempDir(t)
+	writeConfigFile(t, state, `{"mode": "server", "server": {"isolation": "supervisor", "relay": {}}, "transports": {"udp": {}}}`)
+	if code, stdout, stderr := runCLI(t, "config", "check", "-state", state); code != exitConfig || stdout != "" || !strings.Contains(stderr, "not on this OS") {
+		t.Errorf("a server: exit %d, %q, %q", code, stdout, stderr)
+	}
+	writeConfigFile(t, state, `{"mode": "tunnel", "transports": {"udp": {}}}`)
+	if code, stdout, stderr := runCLI(t, "config", "check", "-state", state); code != exitOK {
+		t.Errorf("a device: exit %d, %q, %q", code, stdout, stderr)
+	}
+}
+
 // A server to be isolated by its container, said or by default, is refused
-// (78) where there is no container, as up refuses it, and taken in one; what
-// isn't isolated by one is taken without asking.
+// (78) where there is no container, where up refuses it too, and taken in
+// one; what isn't isolated by one is taken without asking.
 func TestConfigCheckRefusesAContainersServerOnAHost(t *testing.T) {
+	fakeSupported(t, everyMode)
 	real := checkConfined
 	t.Cleanup(func() { checkConfined = real })
 	state := trusteddirtest.TempDir(t)
@@ -144,6 +173,7 @@ func TestConfigCheckRefusesAContainersServerOnAHost(t *testing.T) {
 // What config init writes in each mode config check takes, and it writes
 // none over it.
 func TestConfigCheckTakesWhatConfigInitWrites(t *testing.T) {
+	fakeSupported(t, everyMode)
 	for mode, args := range map[string][]string{
 		"tunnel":  nil,
 		"network": nil,

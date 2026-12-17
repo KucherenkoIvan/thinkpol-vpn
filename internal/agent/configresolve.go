@@ -85,7 +85,7 @@ func readSettings(dir string, noConfig bool, cf *ConfigFlags) (resolvedConfig, e
 
 // CheckIsolation refuses cfg where a server is to be isolated by its
 // container and confined (supervisor.CheckConfined) says the process runs in
-// none, as up's supervisor does: a *ConfigError.
+// none, as up's supervisor does: a *ConfigError (up itself exits 1 on it).
 func CheckIsolation(cfg Config, confined func() error) error {
 	if cfg.Mode != ModeServer || cfg.Isolation != supervisor.IsolationContainer {
 		return nil

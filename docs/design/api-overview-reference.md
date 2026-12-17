@@ -138,7 +138,7 @@ Exit codes: 0, 1 (there is one already), 64, 66 or 77 for a state directory that
 
 ### `config check`
 
-Reads `config.json` and the flags exactly as `up` does, with `up`'s flags, and prints `ok`, or exits 78 with `up`'s message. A server in `container` isolation is refused outside a container, so check its file in its own. Not checked: the keys, the map, `device.json` and the rest of the host (capabilities, sysctls, ports, another agent). Synopsis: `thinkpol config check [-state dir] [up's flags]`.
+Reads `config.json` and the flags exactly as `up` does, with `up`'s flags, and prints `ok`, or exits 78 with `up`'s message. A server is refused on an OS other than Linux, and one in `container` isolation outside a container, so check its file in its own. Not checked: the keys, the map, `device.json` and the rest of the host (capabilities, sysctls, ports, another agent). Synopsis: `thinkpol config check [-state dir] [up's flags]`.
 
 ### Local API clients: `status`, `connect`, `disconnect`, `spaces`, `rules preset`, `logs`, `diag`
 
