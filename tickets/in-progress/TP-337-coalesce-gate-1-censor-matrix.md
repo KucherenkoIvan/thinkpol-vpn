@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-304]
 refs: [RR65, docs/design/transports.md#writing-what-is-already-queued]
-owner: ""
-branch: ""
+owner: "agent-tp337"
+branch: "tp-337-coalesce-gate-1"
 ---
 
 ## Goal
@@ -38,3 +38,4 @@ Show that `reality` with coalescing on (`transports.reality.options.coalesce`, T
 
 ## Log
 - 2026-12-13 created in backlog (TP-304 design r5, approved by the owner 2026-12-13)
+- 2026-12-17 backlog → in-progress — owner: agent-tp337, branch: tp-337-coalesce-gate-1, cut from TP-304's branch before its merge (owner's go)

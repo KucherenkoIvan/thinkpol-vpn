@@ -1971,3 +1971,154 @@ func TestWGRhythmSteadyDrawnIdle(t *testing.T) {
 		})
 	}
 }
+
+// bulkFor is a bulk transfer to the server: records of wire bytes on the
+// wire, one every step, from from to to.
+func bulkFor(from, to, step time.Duration, wire int) []wireRecord {
+	var out []wireRecord
+	for at := from; at < to; at += step {
+		out = append(out, wireRecord{at, true, wire - 5})
+	}
+	return out
+}
+
+// among puts small, records to the server of wire bytes on the wire, into
+// recs, after any that end at the same time.
+func among(recs []wireRecord, wire int, small ...time.Duration) []wireRecord {
+	out := slices.Clone(recs)
+	for _, at := range small {
+		out = append(out, wireRecord{at, true, wire - 5})
+	}
+	slices.SortStableFunc(out, func(a, b wireRecord) int { return int(a.at - b.at) })
+	return out
+}
+
+// TestWGRhythmSmallInBulk: a small record at each rekey inside a bulk
+// transfer, whose records are full or one packet each, is caught at the
+// third, once the bulk after it is in; the same transfer without the small
+// records passes, and so does one whose small records don't recur at the
+// rekey period.
+func TestWGRhythmSmallInBulk(t *testing.T) {
+	s, ms := time.Second, time.Millisecond
+	full := bulkFor(0, 245*s, 5*ms, 16406)
+	packets := bulkFor(0, 245*s, 500*time.Microsecond, 1452)
+	for _, c := range []struct {
+		name     string
+		recs     []wireRecord
+		settings string
+		wantAt   time.Duration // 0 when it passes
+	}{
+		// Two full records are over 32 KiB.
+		{"a lone 512 every 120 s in full records", among(full, 512, 1*s, 121*s, 241*s), `{}`, 241*s + 10*ms},
+		{"full records alone", full, `{}`, 0},
+		// The 23rd packet after it makes 32 KiB.
+		{"a 512 at each rekey in records of a packet", among(packets, 512, 1*s, 121400*ms, 242100*ms), `{}`, 242100*ms + 23*500*time.Microsecond},
+		{"records of a packet alone", packets, `{}`, 0},
+		// The keepalive that confirms the session is the same occurrence.
+		{"two at each rekey", among(full, 512, 1*s, 1050*ms, 121*s, 121050*ms, 241*s, 241050*ms), `{}`, 241*s + 10*ms},
+		{"twice", among(full, 512, 1*s, 121*s), `{}`, 0},
+		{"117 s apart", among(full, 512, 1*s, 118*s, 235*s), `{}`, 0},
+		{"123 s apart", among(bulkFor(0, 260*s, 5*ms, 16406), 512, 1*s, 124*s, 247*s), `{}`, 0},
+		{"one more in between", among(full, 512, 1*s, 60*s, 121*s, 241*s), `{}`, 0},
+		{"601 bytes", among(full, 601, 1*s, 121*s, 241*s), `{}`, 0},
+		{"600 bytes", among(full, 600, 1*s, 121*s, 241*s), `{}`, 241*s + 10*ms},
+		{"the rekey period scaled", among(bulkFor(0, 30*s, 5*ms, 16406), 512, 1*s, 13*s, 25*s), `{"rekey": "12s"}`, 25*s + 10*ms},
+	} {
+		r := newWGRun(t, c.settings, 20000)
+		r.carry(c.recs)
+		a, blocked := r.firstBlocked()
+		switch {
+		case c.wantAt == 0 && blocked:
+			t.Errorf("%s: blocked at %s: %+v", c.name, a.at, a)
+		case c.wantAt != 0 && (!blocked || a.at != c.wantAt || !strings.HasPrefix(a.Reason, WGRhythmBySmallInBulk+": 3 times")):
+			t.Errorf("%s: first blocked %+v (blocked %v), want a drop at %s for small records in bulk", c.name, a, blocked, c.wantAt)
+		}
+	}
+}
+
+// TestWGRhythmSmallInBulkTrace: every small record with 32 KiB the same way
+// within 20 ms before it and within 20 ms after has a line of its own in
+// the trace, with its size on the wire and its time, whether or not it
+// recurs; one short of either, or with the bulk the other way, has none.
+func TestWGRhythmSmallInBulkTrace(t *testing.T) {
+	ms := time.Millisecond
+	// Two records of half the bulk each, the farther one gap away, on one
+	// side of 1 s.
+	half := func(gap time.Duration, wire int) []wireRecord {
+		return []wireRecord{{time.Second + gap, true, wire - 5}, {time.Second + gap/2, true, wire - 5}}
+	}
+	both := func(before, after time.Duration, wire int) []wireRecord {
+		recs := slices.Concat(half(-before, wire), half(after, wire))
+		slices.SortStableFunc(recs, func(a, b wireRecord) int { return int(a.at - b.at) })
+		return recs
+	}
+	otherWay := both(20*ms, 20*ms, 16384)
+	for i := range otherWay {
+		otherWay[i].toServer = false
+	}
+	ahead := both(20*ms, 20*ms, 16384)
+	ahead[2].toServer, ahead[3].toServer = false, false
+	for _, c := range []struct {
+		name string
+		recs []wireRecord
+		udp  bool
+		want []int
+	}{
+		{"32 KiB within 20 ms each side", both(20*ms, 20*ms, 16384), false, []int{512}},
+		{"a byte short each side", both(20*ms, 20*ms, 16383), false, nil},
+		{"21 ms before", both(21*ms, 20*ms, 16384), false, nil},
+		{"21 ms after", both(20*ms, 21*ms, 16384), false, nil},
+		{"the bulk the other way", otherWay, false, nil},
+		{"the bulk after the other way", ahead, false, nil},
+		// A datagram has no TLS header: 507 bytes are 507.
+		{"datagrams", both(20*ms, 20*ms, 16384+5), true, []int{507}},
+		{"datagrams, a byte short", both(20*ms, 20*ms, 16384+4), true, nil},
+	} {
+		path := t.TempDir() + "/rhythm.jsonl"
+		m, err := newWGRhythm(json.RawMessage(`{"trace": "` + path + `"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := newWGUDPRun(t, `{}`)
+		if !c.udp {
+			r = newWGRun(t, `{}`, 20000)
+		}
+		r.eng = NewEngine([]Passive{m}, nil, &r.log)
+		r.eng.now = func() time.Time { return r.clock }
+		if !c.udp {
+			r.clientSeq, r.serverSeq = 1001, 5001
+			r.eng.Handle(tcpPacket(clientAddr, serverAddr, 40000, 443, 1000, 0, Syn, nil))
+			r.eng.Handle(tcpPacket(serverAddr, clientAddr, 443, 40000, 5000, 1001, Syn|Ack, nil))
+		}
+		recs := among(c.recs, 512, time.Second)
+		r.carry(recs)
+		if err := m.(*wgRhythm).closeTrace(); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int
+		records := 0
+		for l := range strings.Lines(string(b)) {
+			var tl WGTraceLine
+			if err := json.Unmarshal([]byte(l), &tl); err != nil {
+				t.Fatal(err)
+			}
+			if tl.Size > 0 {
+				records++
+			}
+			if tl.SmallInBulk == 0 {
+				continue
+			}
+			got = append(got, tl.SmallInBulk)
+			if at := tl.End.Sub(time.Unix(1_700_000_000, 0)); at != time.Second || tl.Size != 0 {
+				t.Errorf("%s: the event's line %+v is %v in, want 1 s and no record", c.name, tl, at)
+			}
+		}
+		if !slices.Equal(got, c.want) || records != len(recs) {
+			t.Errorf("%s: small records in bulk %v and %d records traced, want %v and %d", c.name, got, records, c.want, len(recs))
+		}
+	}
+}

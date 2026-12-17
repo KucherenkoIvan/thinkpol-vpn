@@ -22,8 +22,9 @@ func init() {
 // interval wg(8) suggests, which thinkpol doesn't set
 // (internal/dataplane/wg). The thresholds below derive from them, but for
 // wgPairWindow, wgSteadyJitter, wgRekeys, wgCountSettle, wgCountHold,
-// wgBurstGap, wgBurstMax, wgSteadyExchanges and the keepalive count: those
-// are the module's choices, no WireGuard timer.
+// wgBurstGap, wgBurstMax, wgSteadyExchanges, wgSmallRecord, wgBulk,
+// wgBulkWindow and the keepalive count: those are the module's choices, no
+// WireGuard timer.
 //
 // A shorter rekey period (the module's rekey setting, as a lab whose
 // wireguard-go runs its timers sped up sets it) scales wireguard-go's
@@ -97,6 +98,15 @@ const (
 	// random (the chance by draws in doc.go), that a pinger 6 s apart
 	// still shows within the matrix's 4-minute idle hold.
 	wgSteadyExchanges = 16
+	// wgSmallRecord, wgBulk and wgBulkWindow are the small-in-bulk
+	// signal's: choices (TP-304's gate 1). A record of at most
+	// wgSmallRecord bytes on the wire, room over reality's 512-byte floor,
+	// is in bulk when its way carried wgBulk bytes of records within
+	// wgBulkWindow before it and as much within wgBulkWindow after:
+	// 13 Mbit/s and more, on both sides of it.
+	wgSmallRecord = 600
+	wgBulk        = 32 << 10
+	wgBulkWindow  = 20 * time.Millisecond
 )
 
 // WGRhythmByCount and WGRhythmByBurst start the count and burst
@@ -104,6 +114,8 @@ const (
 const (
 	WGRhythmByCount = "WireGuard rekey by record count"
 	WGRhythmByBurst = "WireGuard rekey by burst"
+	// WGRhythmBySmallInBulk starts the small-in-bulk signal's.
+	WGRhythmBySmallInBulk = "WireGuard rekey by a small record in bulk"
 	// WGRhythmBySteady starts the steady signal's block reason: idle
 	// exchanges at a fixed rhythm, no WireGuard timer.
 	WGRhythmBySteady = "steady exchanges"
@@ -135,6 +147,7 @@ const (
 //     first packet past REKEY_AFTER_TIME when it sends, past
 //     REJECT_AFTER_TIME - KEEPALIVE_TIMEOUT - REKEY_TIMEOUT when it only
 //     receives), and again a period after that: wgRekeys in all.
+//
 //   - keepalive: an idle run, records of one size each sent after the
 //     quiet with no record either way, none answered by a record the other
 //     way within the pair window, at one steady interval: at least
@@ -142,6 +155,7 @@ const (
 //     connection has carried an exchange, two more without. A record
 //     counts once its pair window has passed, judged on the connection's
 //     next packet either way.
+//
 //   - count: each WireGuard handshake leaves the initiator one record
 //     ahead (initiation and confirming keepalive against the response;
 //     what triggered it is answered or not as any data), so with traffic
@@ -158,6 +172,7 @@ const (
 //     wgRekeys times in a row, each step ending a rekey period or more
 //     after the one before began and beginning within the rekey window
 //     of its end, with no other change in between.
+//
 //   - burst: the same handshake seen whole, as a burst (records each
 //     within wgBurstGap of the one before, either way) with one record
 //     more one way than the other, at least one each way and at most
@@ -165,6 +180,7 @@ const (
 //     with the same counts wgRekeys times in a row, each a rekey period to
 //     the rekey window after the one before; a burst of those counts
 //     sooner than a rekey period starts the chain over.
+//
 //   - steady: idle exchanges at a fixed rhythm, which no WireGuard timer
 //     makes but a keepalive of a protocol on top of it or beside it
 //     does: an exchange of one record each way, its first sent after the
@@ -174,6 +190,14 @@ const (
 //     to the next's) all within wgSteadyJitter of each other. An
 //     exchange is judged once the quiet after it has passed, on the
 //     connection's next packet; any other record ends the run.
+//
+//   - small in bulk: a small record (wgSmallRecord) inside a bulk
+//     transfer (wgBulk the same way within wgBulkWindow before it and
+//     after it), recurring at the rekey period: wgRekeys times in a row,
+//     each a rekey period after the one before, within the pair window.
+//     Such records within the pair window of one another are one
+//     occurrence (an initiation and what follows it); one at any other
+//     time starts the chain over. Each way has a chain of its own.
 //
 // With a shorter rekey period the windows that are wireguard-go's timers
 // (the rekey window but its persistent keepalive, the quiet, the pair
@@ -351,9 +375,33 @@ type wgDirection struct {
 	// age, not count, so a burst of data around a handshake never pushes
 	// it out.
 	recent map[int]wgRecentRecord
+	bulk   wgBulkRun
 	// seen holds when the latest record of each size ended, for good: at
 	// most one entry a size.
 	seen map[int]time.Time
+}
+
+// wgBulkRun is one direction's records as the small-in-bulk signal reads
+// them: those within wgBulkWindow before the latest and their bytes, the
+// small ones still short of their bulk after, and the chain of those that
+// had it.
+type wgBulkRun struct {
+	before  []wgWireRecord
+	bytes   int
+	waiting []wgSmallInBulk
+	chain   wgChain
+}
+
+// wgWireRecord is a record by its size on the wire.
+type wgWireRecord struct {
+	end  time.Time
+	wire int
+}
+
+// wgSmallInBulk is a small record with bulk before it, and the bytes since.
+type wgSmallInBulk struct {
+	wgWireRecord
+	after int
 }
 
 type wgRecentRecord struct {
@@ -459,7 +507,8 @@ func (m *wgRhythm) closeTrace() error {
 // WGTraceLine is one line of wireguard-rhythm's trace: a record the module
 // judged, on the flow of its direction, and what it made of it. A line of
 // size 0 is no record: the flag the count or burst signal raised in the
-// quiet after a record, at the packet that ended the quiet.
+// quiet after a record, at the packet that ended the quiet, or a small
+// record in bulk, which has its own line already.
 type WGTraceLine struct {
 	Flow string    `json:"flow"`
 	End  time.Time `json:"end"`
@@ -472,6 +521,9 @@ type WGTraceLine struct {
 	// exchange the record answered had then stood out (0: it answered
 	// none that stood out).
 	StoodOut int `json:"stoodOut,omitempty"`
+	// SmallInBulk is the size on the wire of a small record found to be in
+	// bulk; End is when it ended, up to wgBulkWindow before the line.
+	SmallInBulk int `json:"smallInBulk,omitempty"`
 	// Flagged is the connection's flag, once this record showed the
 	// rhythm.
 	Flagged string `json:"flagged,omitempty"`
@@ -619,6 +671,7 @@ func (m *wgRhythm) record(c *wgConn, dir int, f *Flow, size int, end time.Time) 
 			break
 		}
 	}
+	m.smallInBulk(c, dir, f, size, end)
 	m.traced(f, size, end, quiet, fresh, stood, c.flagged)
 	if c.flagged != "" {
 		return
@@ -636,6 +689,47 @@ func (m *wgRhythm) record(c *wgConn, dir int, f *Flow, size int, end time.Time) 
 	if idle {
 		c.pending = &r
 	}
+}
+
+// smallInBulk takes a record for the small-in-bulk signal: it counts into
+// the bulk after the small records before it, each of which is traced and
+// chained once that is wgBulk, and into the bulk before those to come.
+func (m *wgRhythm) smallInBulk(c *wgConn, dir int, f *Flow, size int, end time.Time) {
+	wire := size
+	if f.Key.Proto == ProtoTCP {
+		wire += 5 // its TLS header
+	}
+	b := &c.dirs[dir].bulk
+	old := 0
+	for old < len(b.before) && end.Sub(b.before[old].end) > wgBulkWindow {
+		b.bytes -= b.before[old].wire
+		old++
+	}
+	b.before = b.before[old:]
+	waiting := b.waiting[:0]
+	for _, w := range b.waiting {
+		if end.Sub(w.end) > wgBulkWindow {
+			continue
+		}
+		if w.after += wire; w.after < wgBulk {
+			waiting = append(waiting, w)
+			continue
+		}
+		m.writeTrace(WGTraceLine{Flow: f.Key.String(), End: w.end, SmallInBulk: w.wire})
+		if b.chain.n > 0 && w.end.Sub(b.chain.at) <= m.pairWindow() {
+			continue // the occurrence the chain has
+		}
+		b.chain.next(w.end, m.rekey-m.pairWindow(), m.rekey+m.pairWindow())
+		if b.chain.n >= wgRekeys && c.flagged == "" {
+			c.flagged = fmt.Sprintf(WGRhythmBySmallInBulk+": %d times, the last of %d bytes, %s after the one before",
+				b.chain.n, w.wire, b.chain.gap.Round(time.Second))
+		}
+	}
+	b.waiting = waiting
+	if wire <= wgSmallRecord && b.bytes >= wgBulk {
+		b.waiting = append(b.waiting, wgSmallInBulk{wgWireRecord: wgWireRecord{end, wire}})
+	}
+	b.before, b.bytes = append(b.before, wgWireRecord{end, wire}), b.bytes+wire
 }
 
 // idleExchange takes a record for the steady signal: one after the quiet
@@ -664,11 +758,14 @@ func (m *wgRhythm) idleExchange(c *wgConn, r wgRecord, afterQuiet bool) {
 
 // traced writes the record's trace line, if the module traces.
 func (m *wgRhythm) traced(f *Flow, size int, end time.Time, quiet, fresh bool, stood int, flagged string) {
+	m.writeTrace(WGTraceLine{Flow: f.Key.String(), End: end, Size: size, AfterQuiet: quiet, Fresh: fresh, StoodOut: stood, Flagged: flagged})
+}
+
+func (m *wgRhythm) writeTrace(l WGTraceLine) {
 	if m.trace == nil {
 		return
 	}
-	b, err := json.Marshal(WGTraceLine{Flow: f.Key.String(), End: end, Size: size, AfterQuiet: quiet, Fresh: fresh, StoodOut: stood, Flagged: flagged})
-	if err == nil {
+	if b, err := json.Marshal(l); err == nil {
 		_, _ = m.trace.Write(append(b, '\n'))
 	}
 }

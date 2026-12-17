@@ -188,7 +188,7 @@
 // wireguard-go defines them, REKEY_AFTER_TIME (120 s), REJECT_AFTER_TIME
 // (180 s), REKEY_TIMEOUT (5 s) and KEEPALIVE_TIMEOUT (10 s), and the
 // persistent keepalive interval wg(8) suggests (25 s), never what a
-// transport was measured to do. Seven numbers are the module's own
+// transport was measured to do. Ten numbers are the module's own
 // choices, no WireGuard timer: the 2 s an answer has (also how long
 // after the records that moved it the record count must read a value off
 // its level again to have stepped, and how far apart a run of records
@@ -197,9 +197,10 @@
 // run's intervals may differ by, the three occurrences (rekeys, or idle
 // keepalives once the connection has carried an exchange) it needs, the
 // 300 ms of quiet after which it reads the record count, the 10 ms that
-// make records one burst, the three records a way a burst may hold, and
-// the sixteen idle exchanges the steady signal needs. Five signals each show
-// the rhythm, the last no WireGuard timer's but any fixed beat's:
+// make records one burst, the three records a way a burst may hold, the
+// sixteen idle exchanges the steady signal needs, and the 600 bytes,
+// 32 KiB and 20 ms of a small record in bulk. Six signals each show the
+// rhythm, the steady one no WireGuard timer's but any fixed beat's:
 //
 //   - rekey: an exchange, a record one way answered within 2 s by one the
 //     other way, that stands out: each of its two sizes new to its
@@ -324,6 +325,20 @@
 //     about 10⁻⁴ of its runs. Drift between consecutive intervals
 //     instead of a band would flag about 200 times as often (about 10⁻⁷
 //     per fifteen intervals on udp).
+//   - small in bulk (TP-337): a record of at most 600 bytes on the wire
+//     (a TLS record's 5-byte header included) with at least 32 KiB of
+//     records the same way within 20 ms before it and 32 KiB within 20 ms
+//     after: a handshake written in a record of its own inside a bulk
+//     transfer, whatever size the transfer's records have. It shows the
+//     rhythm when such records recur at the rekey period three times in a
+//     row, each REKEY_AFTER_TIME after the one before, within 2 s either
+//     way. Those within 2 s of one another are one occurrence; one at any
+//     other time starts the chain over, so a connection with other small
+//     records in its bulk is missed, and a steady stream of them is never
+//     flagged. The 32 KiB count records of any size, so above about
+//     13 Mbit/s of small records alone (the acks of a fast transfer
+//     inside a tunnel, each in a padded record) every one of them is in
+//     bulk. Each is traced, flagged or not.
 //
 // A shorter rekey period (the module's rekey setting) is for a WireGuard
 // whose timers run sped up, as the lab's thinkpol runs wireguard-go's
