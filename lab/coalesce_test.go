@@ -225,8 +225,11 @@ func TestCoalescingReachesEveryWriter(t *testing.T) {
 	// their sockets, fast enough for full records (26 Mbit/s).
 	shapeLink(t, k.router, []string{k.router.Interface(lab.NetDevices), k.router.Interface(lab.NetRelay)}, 60, 20*time.Millisecond)
 	relay, devA, devB := k.relay.IPv4(lab.NetRelay), k.devA.IPv4(lab.NetDevices), k.devB.IPv4(lab.NetDevices)
+	// Only what is read below: on a busy machine a capture of it all loses
+	// packets, which fails the test.
+	sent := fmt.Sprintf("outbound and tcp port 443 and (src host %s and dst host %s or src host %s and dst host %s)", devA, relay, relay, devB)
 	for _, arm := range []string{"on", ""} {
-		c := k.router.Capture(t, "ip and tcp port 443")
+		c := k.router.Capture(t, sent)
 		k.start(arm)
 		got := k.iperf(k.devA, k.devB, k.b4, 4*time.Second)
 		l, err := activeLinkOf(k.devA)
