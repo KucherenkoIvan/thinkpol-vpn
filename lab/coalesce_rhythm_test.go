@@ -611,6 +611,7 @@ func TestJudgeHold(t *testing.T) {
 		{"hit a second after", ms(1000), []tracedEvent{{ms(2000), true}}, nil, rekey{counts: true, hit: true, hitEither: true}},
 		{"hit a second before", ms(1000), []tracedEvent{{ms(0), true}}, nil, rekey{counts: true, hit: true, hitEither: true}},
 		{"missed by 1 ms", ms(1000), []tracedEvent{{ms(2001), true}}, nil, rekey{counts: true}},
+		{"missed by 1 ms before", ms(1000), []tracedEvent{{ms(-1), true}}, nil, rekey{counts: true}},
 		{"hit from the server", ms(1000), []tracedEvent{{ms(1010), false}}, nil, rekey{counts: true, hitEither: true}},
 		{"hit both ways", ms(1000), []tracedEvent{{ms(1005), true}, {ms(1010), false}}, nil, rekey{counts: true, hit: true, hitEither: true}},
 		{"the cut it caused", ms(1000), nil, []tracedFlag{{ms(1010), "x"}}, rekey{counts: true}},
