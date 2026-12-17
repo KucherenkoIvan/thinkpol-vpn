@@ -1,0 +1,37 @@
+---
+id: TP-342
+title: "The device-test kit's advice to clear the guard is `thinkpol rollback`"
+milestone: M3
+area: lab/devicetest
+stream: verification
+repo: thinkpol-vpn
+size: S
+depends_on: [TP-311]
+refs: []
+needs_human: macos
+owner: ""
+branch: ""
+---
+
+## Goal
+What the device-test kit tells the tester to run when thinkpol's guard is left behind works on a Mac without a `config.json`. Today it says `thinkpol up -connect=false`, then stop it, which exits 78 there since TP-311.
+
+## Scope
+- The two texts of the frozen safety core that say it, `waitGuardReleased` (lab/devicetest/safety/settle_darwin.go) and `nextGuard` (surfaces_darwin.go), say `sudo thinkpol rollback` instead. Text only, no behaviour.
+- `FROZEN` as `TestTheSafetyCoreIsFrozen` prints it.
+
+## Out of scope
+- The core's `lo` comments: TP-295.
+
+## Acceptance
+- [ ] both texts name `sudo thinkpol rollback`, and no text of the kit names `thinkpol up -connect=false`
+- [ ] `FROZEN` is updated for those two files alone, its imports unchanged
+- [ ] the core's tests pass in the lab (safety doc.go, "Frozen")
+- [ ] one `devicetest selftest` on a Mac passes before the merge (safety doc.go, "Frozen"), or the owner waives it
+
+## Notes
+- Owner, 2026-12-17: the change of the two texts is approved (safety doc.go, "Frozen").
+- `rollback` clears the same guard, read in the code: it clears the route table's leftovers with the guard (`DeviceHost.clearRouteTable`), whose `Close` flushes the anchor and releases the reference the record names (`pfctl -X`), then removes the record. That is the record the kit reads (`firewall.GuardReferenceHeld`, the same directory). It needs no `config.json`. It also removes the kill switch and records this boot disconnected, and is refused while an agent runs; the kit waits for none to run first.
+
+## Log
+- 2026-12-17 created in backlog (found by TP-311)
