@@ -342,6 +342,9 @@ func holdUnderLoad(t *testing.T, load rhythmLoad, arm string, batch int) rhythmH
 	t.Logf("TP337 %s %s: %d transfers, median %.0f Mbit/s; rekeys %s; flags %q; small records in bulk %d to the server and %d from it (10 ms each); the log leads the trace by %v; device-a wrote %s, on its latest link %s; the queue dropped %d and the censor's socket %d",
 		load.name, arm, len(transfers), medianOf(mbit), strings.Join(says, ", "), r.flags, r.events, r.back, off,
 		wrote.since(before), wrote, stats.QueueDropped-c.start.QueueDropped, stats.UserDropped-c.start.UserDropped)
+	for _, v := range tr.verdicts {
+		t.Logf("the censor: %s", v)
+	}
 	if len(tr.unframed) > 0 {
 		t.Errorf("the censor couldn't frame %v: what it missed there is unknown", tr.unframed)
 	}
@@ -409,6 +412,7 @@ type rhythmTraced struct {
 	flags    []tracedFlag
 	records  int      // all records to the server
 	unframed []string // flows the module or the censor gave up on
+	verdicts []string // what the censor did to the links' flows
 }
 
 type tracedEvent struct {
@@ -447,6 +451,10 @@ exit 0`
 		return tr, err
 	}
 	_, err = matchVerdicts(completeLines(log), func(e verdictLine) bool {
+		link := e.Key.Proto == censor.ProtoTCP && (e.Key.DstPort == 443 || e.Key.SrcPort == 443)
+		if link && e.Event != censor.EventSummary && e.Event != censor.EventWatermark {
+			tr.verdicts = append(tr.verdicts, fmt.Sprintf("%s %s %s %s: %s", e.Time.Format("15:04:05.000"), e.Flow, e.Event, e.Verdict, e.Reason))
+		}
 		if lostStream(e) {
 			tr.unframed = append(tr.unframed, e.Flow)
 		}
