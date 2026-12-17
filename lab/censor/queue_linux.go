@@ -19,6 +19,15 @@ import (
 // again on shutdown; a stale one from an unclean stop is deleted at start.
 const table = "censor"
 
+// A sender's burst reaches the queue as fast as the host runs, unpaced: the
+// queue and the socket behind it hold a whole TCP window (6 MiB at most),
+// so the censor falling behind delays packets instead of losing them. The
+// kernel counts a full-size packet as about 2.3 KB of the socket's buffer.
+const (
+	queueLen    = 8192
+	queueBuffer = 16 << 20
+)
+
 // Run drives the censor: it serves the queue with the engine until ctx is
 // done, installing the router's queue rule once the queue is bound, and
 // removes the rule after. It logs "censor ready" once packets are being
@@ -63,6 +72,7 @@ func serveQueue(ctx context.Context, cfg Config, eng *Engine, queueRule func() e
 	nf, err := nfqueue.Open(&nfqueue.Config{
 		NfQueue:      cfg.Queue,
 		MaxPacketLen: 0xffff,
+		MaxQueueLen:  queueLen,
 		Copymode:     nfqueue.NfQnlCopyPacket,
 		WriteTimeout: 100 * time.Millisecond,
 	})
@@ -70,6 +80,10 @@ func serveQueue(ctx context.Context, cfg Config, eng *Engine, queueRule func() e
 		return fmt.Errorf("censor: open queue %d: %w", cfg.Queue, err)
 	}
 	defer func() { _ = nf.Close() }()
+	// Past the host's rmem_max: the router's root may (SO_RCVBUFFORCE).
+	if err := nf.Con.SetReadBuffer(queueBuffer); err != nil {
+		return fmt.Errorf("censor: the queue's receive buffer: %w", err)
+	}
 	// ENOBUFS on a full socket buffer must not stop the receive loop.
 	if err := nf.SetOption(netlink.NoENOBUFS, true); err != nil {
 		return fmt.Errorf("censor: netlink option: %w", err)

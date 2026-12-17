@@ -2122,3 +2122,66 @@ func TestWGRhythmSmallInBulkTrace(t *testing.T) {
 		}
 	}
 }
+
+// TestWGRhythmTraceUpTo: the trace leaves longer records out, counted in
+// their direction's next line; one that flags is traced whatever its size.
+func TestWGRhythmTraceUpTo(t *testing.T) {
+	lines := func(settings string, recs []wireRecord) []WGTraceLine {
+		path := t.TempDir() + "/rhythm.jsonl"
+		m, err := newWGRhythm(json.RawMessage(`{"trace": "` + path + `"` + settings + `}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := newWGUDPRun(t, `{}`)
+		r.eng = NewEngine([]Passive{m}, nil, &r.log)
+		r.eng.now = func() time.Time { return r.clock }
+		r.carry(recs)
+		if err := m.(*wgRhythm).closeTrace(); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []WGTraceLine
+		for line := range strings.Lines(string(b)) {
+			var l WGTraceLine
+			if err := json.Unmarshal([]byte(line), &l); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, l)
+		}
+		return out
+	}
+	ms := time.Millisecond
+	recs := []wireRecord{
+		{0, true, 600}, {100 * ms, true, 601}, {200 * ms, false, 601}, {300 * ms, true, 900},
+		{400 * ms, true, 500}, {500 * ms, false, 500}, {600 * ms, true, 500},
+	}
+	type line struct{ size, skipped int }
+	var got []line
+	for _, l := range lines(`, "traceUpTo": 600`, recs) {
+		got = append(got, line{l.Size, l.Skipped})
+	}
+	if want := []line{{600, 0}, {500, 2}, {500, 1}, {500, 0}}; !slices.Equal(got, want) {
+		t.Errorf("up to 600 bytes: got %v, want %v", got, want)
+	}
+	if n := len(lines("", recs)); n != len(recs) {
+		t.Errorf("no limit: %d lines for %d records", n, len(recs))
+	}
+	var small []wireRecord
+	for i := range 4 {
+		at := time.Second + time.Duration(i)*WGRekeyAfterTime
+		small = append(small, among(bulkFor(at-100*ms, at+100*ms, ms, 5005), 512, at)...)
+	}
+	flagged := false
+	for _, l := range lines(`, "traceUpTo": 600`, small) {
+		flagged = flagged || l.Flagged != "" && l.Size > 600
+	}
+	if !flagged {
+		t.Error("the long record that flagged isn't in the trace")
+	}
+	if _, err := newWGRhythm(json.RawMessage(`{"traceUpTo": -1}`)); err == nil {
+		t.Error("a negative limit is taken")
+	}
+}

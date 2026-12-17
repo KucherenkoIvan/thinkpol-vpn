@@ -34,6 +34,9 @@ const (
 	// rhythmHitWithin is how far from a rekey a small record in bulk is
 	// its doing.
 	rhythmHitWithin = time.Second
+	// rhythmSmall is the length of the longest record the signal calls
+	// small, 600 bytes with its header.
+	rhythmSmall = 595
 	// rhythmCounted is the least rekeys a run must count to be kept.
 	rhythmCounted = 2
 	// rhythmRuns is the runs kept per arm and load.
@@ -254,7 +257,8 @@ func holdUnderLoad(t *testing.T, load rhythmLoad, arm string, batch int) rhythmH
 	server.Start(t, "iperf3", "-s", "-B", target.String())
 	waitListeners(t, server, 5201, 1)
 
-	settings := map[string]string{"trace": rhythmTrace}
+	// Every record the signal calls small; the rest only counted.
+	settings := map[string]any{"trace": rhythmTrace, "traceUpTo": rhythmSmall}
 	if wgTimerScale > 1 {
 		settings["rekey"] = rekeyAfter().String()
 	}
@@ -335,9 +339,9 @@ func holdUnderLoad(t *testing.T, load rhythmLoad, arm string, batch int) rhythmH
 	if err != nil {
 		t.Error(err)
 	}
-	t.Logf("TP337 %s %s: %d transfers, median %.0f Mbit/s; rekeys %s; flags %q; small records in bulk %d to the server and %d from it (10 ms each); the log leads the trace by %v; device-a wrote %s, on its latest link %s; the queue dropped %d",
+	t.Logf("TP337 %s %s: %d transfers, median %.0f Mbit/s; rekeys %s; flags %q; small records in bulk %d to the server and %d from it (10 ms each); the log leads the trace by %v; device-a wrote %s, on its latest link %s; the queue dropped %d and the censor's socket %d",
 		load.name, arm, len(transfers), medianOf(mbit), strings.Join(says, ", "), r.flags, r.events, r.back, off,
-		wrote.since(before), wrote, stats.QueueDropped+stats.UserDropped-c.start.QueueDropped-c.start.UserDropped)
+		wrote.since(before), wrote, stats.QueueDropped-c.start.QueueDropped, stats.UserDropped-c.start.UserDropped)
 	if len(tr.unframed) > 0 {
 		t.Errorf("the censor couldn't frame %v: what it missed there is unknown", tr.unframed)
 	}
@@ -417,15 +421,17 @@ type tracedFlag struct {
 	reason string
 }
 
-// readRhythmTrace reads the trace in the router: a saturating hold's is
-// over a gigabyte, so the node picks its small records and flags, and
-// merges repeats of one size, way and 10 ms.
+// readRhythmTrace reads the trace in the router: the node picks its small
+// records and flags, merging repeats of one size, way and 10 ms, and counts
+// every record to the server, those the trace left out included.
 func readRhythmTrace(router *lab.Node) (rhythmTraced, error) {
 	const pick = `[ -s "$1" ] || { echo "no trace in $1"; exit 1; }
 t='s/^\{"flow":"([^"]*)","end":"([^".Z]*)(\.[0-9]{1,2})?[0-9]*Z"'
 grep -E '"smallInBulk"' "$1" | sed -E "$t"',"size":0.*"smallInBulk":([0-9]+).*/event \2\3Z \1/' | uniq
 grep -E ':443","end":"[^"]*","size":([0-9]|[0-9][0-9]|[1-5][0-9][0-9])[,}]' "$1" | grep -v '"size":0[,}]' | sed -E "$t"'.*/small \2\3Z \1/' | uniq
-echo "records $(grep -cE ':443","end":"[^"]*","size":[1-9]' "$1")"
+n=$(grep -cE ':443","end":"[^"]*","size":[1-9]' "$1")
+while IFS= read -r s; do n=$((n+s)); done < <(sed -nE 's/^\{"flow":"[^"]*:443","end".*"skipped":([0-9]+).*/\1/p' "$1")
+echo "records $n"
 grep -h '"flagged"' "$1"
 exit 0`
 	out, err := execRead(router, 5*time.Minute, "env", "LC_ALL=C", "bash", "-c", pick, "pick", rhythmTrace)

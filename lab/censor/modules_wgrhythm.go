@@ -217,7 +217,8 @@ type wgRhythm struct {
 	// trace, when set, gets a line for every record the module judges:
 	// a synchronous write in the packet path, a few hundred bytes a
 	// record, fine at the lab's rates.
-	trace io.WriteCloser
+	trace     io.WriteCloser
+	traceUpTo int // the longest record traced; 0: every one
 }
 
 // wgConn is one connection's state, both directions, keyed by the flow
@@ -376,6 +377,8 @@ type wgDirection struct {
 	// it out.
 	recent map[int]wgRecentRecord
 	bulk   wgBulkRun
+	// skipped counts the records left out of the trace since its last line.
+	skipped int
 	// seen holds when the latest record of each size ended, for good: at
 	// most one entry a size.
 	seen map[int]time.Time
@@ -441,7 +444,7 @@ type wgIdleRun struct {
 // newWGRhythm builds the module from its settings:
 //
 //	{"verdict": "drop", "rekey": "120s", "keepalives": 3,
-//	 "trace": "/run/censor/rhythm.jsonl"}
+//	 "trace": "/run/censor/rhythm.jsonl", "traceUpTo": 600}
 //
 // verdict is drop (default) or reset; rekey is WireGuard's rekey period,
 // REKEY_AFTER_TIME (tests, and a lab whose WireGuard runs its timers sped
@@ -450,18 +453,24 @@ type wgIdleRun struct {
 // once the connection has carried an exchange (without one, two more);
 // trace, if set, is a file the module appends a JSON line to for every
 // record it judges ([WGTraceLine]), so a lab test can say what a
-// connection showed, flagged or not.
+// connection showed, flagged or not; traceUpTo, if set, leaves the records
+// longer than that out of it, counted in their direction's next line,
+// unless one flags: a saturated link writes ten thousand lines a second.
 func newWGRhythm(settings json.RawMessage) (Passive, error) {
 	var s struct {
 		Verdict    string `json:"verdict"`
 		Rekey      string `json:"rekey"`
 		Keepalives *int   `json:"keepalives"`
 		Trace      string `json:"trace"`
+		TraceUpTo  int    `json:"traceUpTo"`
 	}
 	if err := unmarshalSettings(settings, &s); err != nil {
 		return nil, err
 	}
-	m := &wgRhythm{rekey: WGRekeyAfterTime, keepalives: 3, conns: map[FlowKey]*wgConn{}}
+	if s.TraceUpTo < 0 {
+		return nil, fmt.Errorf("traceUpTo %d: want 0 (every record) or more", s.TraceUpTo)
+	}
+	m := &wgRhythm{rekey: WGRekeyAfterTime, keepalives: 3, traceUpTo: s.TraceUpTo, conns: map[FlowKey]*wgConn{}}
 	switch s.Verdict {
 	case "", "drop":
 		m.verdict = Drop
@@ -524,6 +533,9 @@ type WGTraceLine struct {
 	// SmallInBulk is the size on the wire of a small record found to be in
 	// bulk; End is when it ended, up to wgBulkWindow before the line.
 	SmallInBulk int `json:"smallInBulk,omitempty"`
+	// Skipped is how many records of the direction were left out since its
+	// last line for being longer than traceUpTo.
+	Skipped int `json:"skipped,omitempty"`
 	// Flagged is the connection's flag, once this record showed the
 	// rhythm.
 	Flagged string `json:"flagged,omitempty"`
@@ -672,7 +684,7 @@ func (m *wgRhythm) record(c *wgConn, dir int, f *Flow, size int, end time.Time) 
 		}
 	}
 	m.smallInBulk(c, dir, f, size, end)
-	m.traced(f, size, end, quiet, fresh, stood, c.flagged)
+	m.traced(f, &d.skipped, size, end, quiet, fresh, stood, c.flagged)
 	if c.flagged != "" {
 		return
 	}
@@ -756,9 +768,18 @@ func (m *wgRhythm) idleExchange(c *wgConn, r wgRecord, afterQuiet bool) {
 	c.opener, c.idle, c.steady = nil, nil, wgSteadyRun{}
 }
 
-// traced writes the record's trace line, if the module traces.
-func (m *wgRhythm) traced(f *Flow, size int, end time.Time, quiet, fresh bool, stood int, flagged string) {
-	m.writeTrace(WGTraceLine{Flow: f.Key.String(), End: end, Size: size, AfterQuiet: quiet, Fresh: fresh, StoodOut: stood, Flagged: flagged})
+// traced writes the record's trace line, if the module traces records of
+// its size; otherwise it counts it in skipped, its direction's.
+func (m *wgRhythm) traced(f *Flow, skipped *int, size int, end time.Time, quiet, fresh bool, stood int, flagged string) {
+	if m.trace == nil {
+		return
+	}
+	if m.traceUpTo > 0 && size > m.traceUpTo && flagged == "" {
+		*skipped++
+		return
+	}
+	m.writeTrace(WGTraceLine{Flow: f.Key.String(), End: end, Size: size, AfterQuiet: quiet, Fresh: fresh, StoodOut: stood, Skipped: *skipped, Flagged: flagged})
+	*skipped = 0
 }
 
 func (m *wgRhythm) writeTrace(l WGTraceLine) {
@@ -790,7 +811,7 @@ func (m *wgRhythm) settle(c *wgConn, f *Flow, now time.Time) {
 	}
 	if c.flagged != "" {
 		// The flag's own line: no record, the packet it came on.
-		m.traced(f, 0, now, false, false, 0, c.flagged)
+		m.traced(f, new(int), 0, now, false, false, 0, c.flagged)
 		return
 	}
 	p := c.pending
