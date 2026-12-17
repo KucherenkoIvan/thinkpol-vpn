@@ -33,7 +33,7 @@ const (
 	// under it.
 	redialGapBound = time.Second
 	// redialMinWait is device-a's wait after a try in the uniform-loss
-	// test, the node setting's least (redial_min_wait), so it sees its
+	// test, the setting's least (redial.min_wait), so it sees its
 	// three tries (waits of 20 s and 40 s after the first two) within two
 	// minutes or so, then the hour's wait.
 	redialMinWait = "10s"
@@ -61,13 +61,9 @@ type redialLab struct {
 	flowStart    time.Time
 }
 
-func startRedialLab(t *testing.T, args ...string) *redialLab {
-	return startRedialLabWith(t, "", args...)
-}
-
-// startRedialLabWith is startRedialLab with nodeFile as device-a's
-// node.json, if not empty.
-func startRedialLabWith(t *testing.T, nodeFile string, args ...string) *redialLab {
+// startRedialLab starts the redial lab, device-a's config.json the lab's
+// with over merged into it (configure).
+func startRedialLab(t *testing.T, over ...string) *redialLab {
 	t.Helper()
 	l := censorPool.Acquire(t)
 	router, dev, server := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1)
@@ -81,11 +77,8 @@ func startRedialLabWith(t *testing.T, nodeFile string, args ...string) *redialLa
 	srv := startUp(t, server)
 	waitStatusFor(t, server, 90*time.Second, nil, mapApplied(version))
 	waitLog(t, srv, workerApplied(version))
-	if nodeFile != "" {
-		dev.WriteFile(t, stateDir+"/node.json", []byte(nodeFile))
-		dev.MustExec(t, "chmod", "600", stateDir+"/node.json")
-	}
-	dev.Start(t, upCommand(dev, nil, args...)...)
+	configure(t, dev, over...)
+	startUp(t, dev)
 	s4, _ := space.overlay(1)
 	waitStatusFor(t, dev, 90*time.Second, nil, connection("connected"), activeLink("reality"))
 	ping(t, dev, s4)
@@ -278,15 +271,14 @@ func (k *redialLab) checkLossyMove(t *testing.T, name string) float64 {
 	return share
 }
 
-// TestTheNodeFileSetsTheLossRule (TP-303): device-a's node.json sets
-// every key of the loss rule and the connect timeout, redials off among
-// them: under 6 % loss on its one connection the link is judged lossy and
+// TestTheConfigFileSetsTheLossRule (TP-303): device-a's config.json turns
+// redials off and sets the loss threshold and the connect timeout: under 6 % loss on its one connection the link is judged lossy and
 // shows its share, and no fresh connection is tried within a minute (a
 // lossy connection that liveness closes, silent past its deadline, is
 // redialed as any other: that is no try).
-func TestTheNodeFileSetsTheLossRule(t *testing.T) {
+func TestTheConfigFileSetsTheLossRule(t *testing.T) {
 	t.Parallel()
-	k := startRedialLabWith(t, `{"redial_on_loss": false, "redial_loss_threshold": 2.5, "redial_min_wait": "30s", "redial_max_per_hour": 2, "connect_timeout": "1500ms"}`+"\n")
+	k := startRedialLab(t, `{"transports": {"reality": {"redial": "off", "options": {"loss_threshold_percent": 2.5, "connect_timeout": "1500ms"}}}}`)
 	ports := k.ports(t)
 	if len(ports) != 1 {
 		t.Fatalf("device-a's reality connections: %v, want 1", ports)
@@ -309,7 +301,7 @@ func TestTheNodeFileSetsTheLossRule(t *testing.T) {
 	if err := k.flow.Stop(); err != nil {
 		t.Logf("ping: %v", err)
 	}
-	t.Logf("TP303 node file, redials off: judged lossy at %v %v after the loss started; a minute later tried %d, moved %d, kept %d, resent %v, %d links, connections %v then %v",
+	t.Logf("TP303 config.json, redials off: judged lossy at %v %v after the loss started; a minute later tried %d, moved %d, kept %d, resent %v, %d links, connections %v then %v",
 		share, judged.Round(time.Millisecond), tried, moved, kept, share2, links, ports, after)
 	if tried != 0 || links != 1 || len(after) != 1 {
 		t.Errorf("redials tried %d, %d links, connections %v; want none tried, one link", tried, links, after)
@@ -325,7 +317,7 @@ func TestTheNodeFileSetsTheLossRule(t *testing.T) {
 func TestUniformLossDoesNotChurn(t *testing.T) {
 	lab.LongTest(t)
 	t.Parallel()
-	k := startRedialLab(t, "-redial-min-wait", redialMinWait)
+	k := startRedialLab(t, `{"transports": {"reality": {"redial": {"min_wait": "`+redialMinWait+`"}}}}`)
 	time.Sleep(3 * time.Second)
 	k.lose(t, "dport", 443)
 	lost := time.Now()

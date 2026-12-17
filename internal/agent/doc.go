@@ -39,76 +39,79 @@
 // # Configuration and logs
 //
 // `thinkpol up` uses go-kernel's config, app and observability (and the
-// local API, grpckit and ddd). Its environment variables (THINKPOL_*) and
-// flags come from one tagged struct, [Config]: [LoadConfig] reads the
-// environment and the defaults and no .env files, [ApplyOSDefaults] fills
-// the defaults that vary by OS (which a tag can't), config.BindFlags makes
-// the flags from the same tags, [ApplyNodeFile] then takes what the node
-// file sets and neither a flag nor a variable did, and the result is
-// validated once ([Config.Validate]). For each setting the first source
-// that sets it wins: a flag, the environment (a variable set, even empty),
-// the node file, the default (docs/design/configuration.md "Precedence and
-// narrowing"). app.RunWith runs the adapters with the agent's logger; a
-// first SIGINT or SIGTERM shuts the node down, a second one force-quits a
-// hung shutdown.
+// local API, grpckit and ddd). A node reads no setting from the environment.
+// What says where its files are and how it is run (-state, -map,
+// -api-socket, -api-group, -service, -connect) comes from flags alone, the
+// tagged fields of [Config] over [DefaultConfig]; every other setting from a
+// flag, then config.json, then the built-in default ([ApplySettings]). The
+// result is validated once ([Config.Validate]). app.RunWith runs the
+// adapters with the agent's logger; a first SIGINT or SIGTERM shuts the node
+// down, a second one force-quits a hung shutdown.
 //
-// The node file ([NodeFile], node.json in the state directory) is the
-// operator's settings: one JSON object, root's, 0600, written by hand or
-// by provisioning, never by the agent ([ReadNodeFile]). Its keys, each
-// optional, are the flags' settings in snake_case:
+// [ConfigFile] (config.json in the state directory, until TP-313 gives it
+// its own place and -config; docs/design/config-revision.md "config.json")
+// is the operator's settings: one JSON object, root's, 0600, written by
+// hand or by provisioning, never by the agent. Its keys, sections, types,
+// bounds, defaults and flags come from one tagged struct, [FileConfig]:
+// walking its tags lists every key (configKeys), applies the defaults,
+// reads the file, and generates each key's flag, its path in kebab-case
+// (-transports.reality.redial.min-wait), so the three can't drift; a test
+// walks the struct against the flags. A transport or a server role is
+// listed by its key in the file or by the list flags -transports and
+// -server.roles, which replace the file's list; only those grant, so a
+// sub-key flag of an entry neither lists is refused.
 //
-//	mode            "device" (the default) or "server" (-mode)
-//	interface       the TUN's name (-interface)
-//	link_mtu        the MTU under the links in IPv6 terms, 756 to 65535; caps
-//	                what this node sends; 0: the map's or the transports'
-//	                defaults (-link-mtu)
-//	log_level       "debug", "info", "warn" or "error" (-log-level)
-//	map_poll        how often to check the map file, a duration like "5s" (-map-poll)
-//	dns             whether a device runs its resolver, true or false (-dns)
-//	dns_upstream    a list of resolvers, each "IP" or "IP:port" (-dns-upstream)
-//	egress_allowed  a list of private prefixes an exit's spaces may reach (-egress-allowed)
-//	kill_switch     a device's kill switch until a member sets it, true or false (-kill-switch)
-//	allow_lan       whether the kill switch lets the LAN out, until a member sets it (-allow-lan)
-//	fail_closed_after_crash  the crash posture, true (the default) or false to opt out (-fail-closed-after-crash)
-//	routes          "all" (the default) or "overlay": a device's route table takes the other nodes' overlay addresses alone (-routes)
-//	redial_on_loss  whether a dialed link whose outer TCP keeps resending moves to a
-//	                fresh connection, true (the default) or false: measured and shown
-//	                only (-redial-on-loss)
-//	redial_loss_threshold  the lossy share, a percentage, 0.5 to 50; 4 (-redial-loss-threshold)
-//	redial_min_wait the wait after a loss-driven redial, "10s" to "1h"; "2m" (-redial-min-wait)
-//	redial_max_per_hour  the most loss-driven redials an hour, 1 to 60; 4 (-redial-max-per-hour)
-//	connect_timeout one TCP connect of a reality dial, "500ms" to under "6s"; "2s" (-connect-timeout)
-//	notsent_lowat   the most bytes a reality link's TCP connection holds unsent: "auto"
-//	                (a quarter of each link's measured bandwidth-delay product, 16 KiB
-//	                to 4 MiB), 4096 to 4194304, or 0 for the kernel's default; "auto"
-//	                (-notsent-lowat)
+// The file is strict (decodeConfigFile; [DeviceFile] is too): keys
+// match exactly (encoding/json alone ignores case), and an unknown key, a
+// key twice, a null (leave the key out for the default), a wrong type or a
+// bad value, invalid JSON, an empty file and a section of the other mode
+// (server in tunnel or network, device in server) are each refused, naming
+// the key's path. So is what can't start: no transport listed, a server
+// with no role, the kill switch in network mode. A bad value is refused
+// even when a flag overrides it: the file is the operator's, and a mistake
+// in it is never passed over. So is a file that isn't the service's user's
+// (root's) or that others may read, the message saying what to chmod or
+// chown. Each stops `up` with a [*ConfigError], which the CLI exits with
+// as EX_CONFIG (78), as it does for a bad flag value, and for a device
+// that would start disconnected without the local API. The file is read
+// once, at start: a change takes effect at the next one.
 //
-// What says where the node's files are (-state, -map, -api-socket,
-// -api-group) or how it is run (-service, -connect) is not in it. The file
-// is strict ([decodeSettings], shared with [DeviceFile]): keys match
-// exactly (encoding/json alone ignores case), a key given twice, an
-// unknown key, a value of the wrong type or a bad value, invalid JSON and
-// an empty file (`{}` is a file without settings) each stop `up` with a
-// [*ConfigError] naming the file and the key or the value, which the CLI
-// exits with as EX_CONFIG (78). A bad value is refused even when a flag or
-// a variable overrides it: the file is the operator's, and a mistake in it
-// is never passed over. So is a null (leave the key out for the default),
-// and a file that isn't the service's user's (root's) or that others may
-// read: 0600 is enforced, the message saying what to chmod or chown. None
-// is fine: every setting has its default. It is read once, at start: a
-// change takes effect at the next start.
+// Without a config.json a node runs on the flags over the built-in
+// defaults, resolved from a stand-in document by the same code
+// (builtinConfig): a tunnel device with both transports, or with -mode
+// server a server, which must still be given its roles and transports.
+// TP-311 makes a missing file an error. What else reads the settings from
+// the state directory reads them the same way with no flag given
+// (readOperatorSettings): rollback's next start, the crash trace's device
+// check, [ServiceMode].
 //
-// `up` refuses to start, with a [*ConfigError], while
-// THINKPOL_CONNECT_ON_BOOT is in its environment ([CheckEnvironment]): only
-// a service definition older than the binary sets it, and such a
-// definition, run without -service, would connect at every start. A
-// variable that doesn't parse (THINKPOL_LINK_MTU=abc) is a *ConfigError
-// too, as is a device that would start disconnected without the local API.
+// Each transport's options object is its plugin's: core checks the file
+// down to it and passes it unread to the transport's Configure
+// (transport.Transport), which validates its own keys; a refusal names
+// transports.<name>.options.<key>. -transports.<name>.options takes a JSON
+// object whose keys override the file's, key by key. The objects travel
+// as [Config.TransportOptions] to every place the node builds its
+// transports ([Transports]: a device's, the supervisor's, and a worker's
+// through [WorkerConfig]). Until link health's H3b, reality hands its
+// loss_threshold_percent back for the path layer's judge (the stopgap in
+// configureTransports), and transports.reality.redial is the node-wide
+// loss rule ([Config.LossRedial]); links.*, skip_when_degraded, udp's
+// redial and the device defaults but kill_switch and allow_lan are checked
+// and act with the tickets that use them.
+//
+// The lab's switches (THINKPOL_LAB_*, lab/README.md
+// "Environment") are no settings and can't weaken a real node: only
+// cmd/thinkpol's composition root reads one, and only with THINKPOL_LAB=1
+// beside it; no service definition sets a variable, and a worker starts
+// with an empty environment. Each changes a period, a size or a queue
+// (how often the map file is checked, [Platform.MapPoll]: SIGHUP and
+// every check on a map stay as they are), never what is verified, allowed
+// or refused.
 //
 // The agent's log ([NewLogs]) is observability's text logger, writing to
 // stderr and to an in-memory [logring.Ring] of [LogRingSize], at the
-// node's own level ([Config.LogLevel]: -log-level, THINKPOL_LOG_LEVEL),
-// never go-kernel's LOG_LEVEL. grpc's own log joins it
+// node's own level ([Config.LogLevel]: config.json's log_level or
+// -log-level), never go-kernel's LOG_LEVEL. grpc's own log joins it
 // (localapi.RouteGRPCLog) instead of going to stderr. The agent writes it
 // to no file (PRD S2): under a device's service stderr is the crash trace
 // and the log goes only to the ring ([CrashTrace.LogOutput]), as it does
@@ -146,13 +149,13 @@
 // regular file with a single link. A server keeps no trace: right after
 // reading the file, before anything else that can fail, `up` detaches
 // stderr from it (emptied, removed, stderr to the null device) unless the
-// node is known to be a device: its node file says "device" (whatever
-// its map), or sets no mode and its map shows the node as a device
-// ([CrashTrace.KeepOnlyOnADevice]). A device mode given only by a flag or
-// the environment isn't enough (the default can't be told from one
-// given: a device that wants one set node.json's "mode"), and a node the
-// map makes a server or doesn't hold, or whose state directory or node
-// file can't be read, keeps none, even of the start's own error. A
+// node is known to be a device: its config.json says so (tunnel or
+// network), whatever its map, or it has none and its map shows the node as
+// a device ([CrashTrace.KeepOnlyOnADevice]). A device mode given only by a
+// flag isn't enough (the default can't be told from one given), and a node
+// the map makes a server or doesn't hold, or whose state directory or
+// config.json can't be read as `up` reads it, keeps none, even of the
+// start's own error. A
 // server's start detaches the same way once the node is prepared
 // ([Node.KeepLastRun]), warning that a device's definition runs it, and
 // warns of a crash-trace it finds in its state directory otherwise. A
@@ -199,27 +202,24 @@
 // Linux, and on macOS the node refuses to start in it.
 //
 // The mode is the node's own, never its kind in the map (PRD A4: a node
-// starts with ingress and egress off): -mode, THINKPOL_MODE or the node
-// file's "mode", in that order, and device when none sets it. A server
-// sets "mode": "server" in its node file (or runs with -mode server); a
-// value other than device or server, the gone "auto" among them, exits
-// EX_CONFIG. A node that starts removed from its space runs in its mode
-// all the same, and a newer map that changes its kind changes nothing of
-// the mode.
+// starts with ingress and egress off): config.json's "mode", or -mode over
+// it. Its "tunnel" and "network" are device mode, its "server" server
+// mode; any other value exits EX_CONFIG. A node that starts removed from
+// its space runs in its mode all the same, and a newer map that changes
+// its kind changes nothing of the mode.
 //
 // Device mode runs no server's section (kind server, an entry or an exit
 // alike): it would open the map's public listeners, admit links and relay
-// other nodes' packets. A node in device mode whose map makes it a server
-// (a server whose node file lost its mode, say after an upgrade from when
-// the map's kind picked it) is handled like a removed one: no listener,
-// link, relay or egress, and the host's network left alone (no TUN,
-// route, resolver configuration or firewall, not even a crashed run's
-// clean-up: the box is a server's). The agent stays up following the
-// space's maps, the local API answers, Status has ModeMismatch (health
-// problem mode_mismatch), and the log says to set "mode": "server" in
-// node.json (or -mode server) and restart. A newer map that makes a
-// running device a server stops its data plane the same way; one that
-// makes it a device again starts it.
+// other nodes' packets. A node in device mode whose map makes it a server (a
+// server with no config.json, or one whose mode is a device's) is handled
+// like a removed one: no listener, link, relay or egress, and the host's
+// network left alone (no TUN, route, resolver configuration or firewall, not
+// even a crashed run's clean-up: the box is a server's). The agent stays up
+// following the space's maps, the local API answers, Status has ModeMismatch
+// (health problem mode_mismatch), and the log says to set "mode": "server"
+// in config.json and restart. A newer map that makes a running device a
+// server stops its data plane the same way; one that makes it a device again
+// starts it.
 //
 // Failing closed costs this: a device that crashed while connected and
 // comes back on a map that makes it a server keeps what the crashed run
@@ -258,7 +258,7 @@
 //
 // # Taking a new map
 //
-// The map watcher checks the map file every -map-poll (5 s by default)
+// The map watcher checks the map file every 5 s ([Platform.MapPoll] in a lab)
 // for a change (replaced, resized or touched), and reads it at once on
 // SIGHUP; what it reads goes to the node latest-wins. The node takes it
 // only through [netmap.Map.Next]: valid, signed by the space and newer
@@ -291,7 +291,7 @@
 // space's maps. Connect starts it at once on the current map and returns
 // once it is up, or with the step it failed at (a [*StartError]); out of
 // its space, it comes up once a map includes the node again. -connect=false
-// (THINKPOL_CONNECT) starts a device disconnected, which then needs the
+// starts a device disconnected, which then needs the
 // local API to connect. A server serves its spaces whenever it runs and
 // refuses both ([ErrServerMode]). Its Status reads [Connecting] until its
 // first serve of the map has ended, then [Serving] if at least one of the
@@ -307,28 +307,27 @@
 // that isn't running (stopped, or its first start failed) reads
 // [Disconnected].
 //
-// The service runs `up -service` ([Config.Service], THINKPOL_SERVICE).
-// Connect-on-boot is the member's toggle in the device file ([DeviceFile]),
-// set through the local API ([Node.SetConnectOnBoot]; PRD D5: off unless
-// the member turns it on); it takes effect at the next boot. Under the
-// service a device keeps its connect choice for the boot ([ConnectRecord]: [ConnectRecordFile]
-// next to the host's agent lock, stamped with the boot session): the
-// first start of a boot (no record, or one of an earlier boot) connects
-// if connect-on-boot is on and records that; each Connect and Disconnect
-// is recorded before it is acted on, and a Connect that fails, leaving the
-// device down, records it down again; `thinkpol rollback` records it
-// down too ([Rollback]). A later start in the same boot follows the
-// record: a crash and the service's restart neither drop a connected
-// member (whose traffic would go direct) nor undo their disconnect or
-// rollback, whatever connect-on-boot says by then. A start reads the
-// record under the host's agent lock ([Node.Adapters]), which rollback
-// writes it under: a start whose process began while a rollback ran
-// either is refused the lock or reads the rollback's record. -service needs the
-// local API, without which nothing could change the choice (Validate
-// refuses it). Run by hand, without it, -connect decides every start and
-// nothing is recorded. A record that can't be written is logged and the
-// node goes ahead; one that can't be read is logged and connect-on-boot
-// decides.
+// The service runs `up -service` ([Config.Service]). Connect-on-boot is the
+// member's toggle in the device file ([DeviceFile]), set through the local
+// API ([Node.SetConnectOnBoot]; PRD D5: off unless the member turns it on);
+// it takes effect at the next boot. Under the service a device keeps its
+// connect choice for the boot ([ConnectRecord]: [ConnectRecordFile] next to
+// the host's agent lock, stamped with the boot session): the first start of
+// a boot (no record, or one of an earlier boot) connects if connect-on-boot
+// is on and records that; each Connect and Disconnect is recorded before it
+// is acted on, and a Connect that fails, leaving the device down, records it
+// down again; `thinkpol rollback` records it down too ([Rollback]). A later
+// start in the same boot follows the record: a crash and the service's
+// restart neither drop a connected member (whose traffic would go direct)
+// nor undo their disconnect or rollback, whatever connect-on-boot says by
+// then. A start reads the record under the host's agent lock
+// ([Node.Adapters]), which rollback writes it under: a start whose process
+// began while a rollback ran either is refused the lock or reads the
+// rollback's record. -service needs the local API, without which nothing
+// could change the choice (Validate refuses it). Run by hand, without it,
+// -connect decides every start and nothing is recorded. A record that can't
+// be written is logged and the node goes ahead; one that can't be read is
+// logged and connect-on-boot decides.
 //
 // A rule preset chosen through the local API ([Node.SetRulePreset]) is
 // taken by the goroutine that runs the data plane: it stores the preset
@@ -357,7 +356,7 @@
 // Apply, which lays out the preset the engine kept.
 //
 // The device file ([DeviceFile], device.json in the state directory) is
-// the member's toggles ([DeviceSettings]), as strict as the node file, 0600:
+// the member's toggles ([DeviceSettings]), as strict as config.json, 0600:
 //
 //	connect_on_boot  true or false: the service connects at a boot's first start
 //	rule_preset      "space", "everything" or "all-but-domestic"
@@ -383,7 +382,7 @@
 // toggle is on (the device file's kill_switch, else the node's), and,
 // the toggle off, under the "everything" and "all but domestic" presets
 // while the connection is meant up (connecting, connected, retrying,
-// removed), unless the node file opts out (fail_closed_after_crash): the
+// removed), unless config.json opts out (device.fail_closed_after_crash): the
 // crash posture, so a crash leaves it. Otherwise it is removed, and
 // always on a device whose node routes the overlay alone
 // ([Config.RouteScope] [routetable.RouteScopeOverlay]): there it would
@@ -404,52 +403,51 @@
 // table exempts (routetable.GuardFor of the last Want) on top, and with
 // allow-LAN the whole LAN, DNS included.
 //
-// When: at start, before connecting and before the resolver configuration
-// a crash left is put back (a crashed or stopped run's rules are narrowed
-// to the down shape, or removed if not meant); at every turn of the
-// node's loop (a connect, a disconnect, a map, a preset, a retry); at
-// every 10 s tick (a re-apply checks it is whole, and on Linux renews the
-// direct destinations, which expire 30 s after the last one; an apply
-// between ticks can push the next re-apply a tick later, so they are
-// renewed, and a change from outside repaired, at most about 15 s apart,
-// and a node loop stalled for about 15 s lets them expire; a lab node
-// may shorten the tick, [DeviceHost.KillSwitchReapply], and the kill
-// switch's keeper sets the expiry to three ticks, 30 s by default); and
-// when a member changes a toggle ([Node.SetKillSwitch], [Node.SetAllowLAN]),
-// which return once it was acted on, with a [KillSwitchNotEnforcedError]
-// if the kill switch is then not as meant (the toggle stays), or
-// [ErrNotRunning] from a stopped node (stored for its next start). A
-// connect, a disconnect and a rule preset ([Node.Connect],
-// [Node.Disconnect], [Node.SetRulePreset]) also return only once the
-// kill switch followed them, so the Status a caller reads then (and the
-// CLI prints) is the kill switch after the change, a failed apply or
-// remove included; their error doesn't say it. A stop is no deliberate
-// disconnect: the node returning leaves the down shape in place if it was
-// meant up or the toggle is on, as a crash would, and warns so
-// ([KillSwitchStopNote]) whenever rules are in place, an apply that put
-// them there but failed ([firewall.ErrKillSwitchInPlace]) included.
-// Only a deliberate disconnect with the toggle off (or no crash posture),
-// a start that comes up so, `rollback` ([Rollback]) or `service
-// uninstall` ([Platform.ClearHost]) removes it. A disconnect is recorded for the boot before the node hears
-// of it ([Node.Disconnect]), so one sent while a slow first start hangs,
-// and waited on until it fails, is honoured by the next start; one whose
-// caller gives up while the node runs puts the node's own choice back. A
-// start that fails at once serves the local API for milliseconds, so
-// there the way out is `sudo thinkpol rollback` ([Rollback]: under the
-// host lock, the boot's connect choice recorded down, so the service's
-// next start comes up disconnected, then the agent's start-time cleanup,
-// the kill switch with it; the member choosing no tunnel over failing
-// closed) or `service uninstall`. A mode mismatch leaves a previous run's kill switch alone
-// (above); until the node applies it, the status says it isn't applied
-// yet (`not_applied`, which the health leaves to the start). A failure is
-// logged, retried at the next turn or within 10 s (a pf skip on macOS,
-// [firewall.ErrKillSwitchSkipped], with the same rules asked, only at the
-// first turn at least half that period after the attempt, at worst about
-// 15 s later; the stop and a toggle apply at once), and in the status
-// ([KillSwitchStatus], health `kill_switch_not_enforced`, or
-// `kill_switch_unsupported` where the OS can't hold it); it never fails a
-// connect. A server has none, and removes at its start what a device run
-// on the host left: it would refuse the server's traffic.
+// When: at start, before connecting and before the resolver configuration a
+// crash left is put back (a crashed or stopped run's rules are narrowed to
+// the down shape, or removed if not meant); at every turn of the node's loop
+// (a connect, a disconnect, a map, a preset, a retry); at every 10 s tick (a
+// re-apply checks it is whole, and on Linux renews the direct destinations,
+// which expire 30 s after the last one; an apply between ticks can push the
+// next re-apply a tick later, so they are renewed, and a change from outside
+// repaired, at most about 15 s apart, and a node loop stalled for about 15 s
+// lets them expire; a lab node may shorten the tick,
+// [DeviceHost.KillSwitchReapply], and the kill switch's keeper sets the
+// expiry to three ticks, 30 s by default); and when a member changes a
+// toggle ([Node.SetKillSwitch], [Node.SetAllowLAN]), which return once it
+// was acted on, with a [KillSwitchNotEnforcedError] if the kill switch is
+// then not as meant (the toggle stays), or [ErrNotRunning] from a stopped
+// node (stored for its next start). A connect, a disconnect and a rule
+// preset ([Node.Connect], [Node.Disconnect], [Node.SetRulePreset]) also
+// return only once the kill switch followed them, so the Status a caller
+// reads then (and the CLI prints) is the kill switch after the change, a
+// failed apply or remove included; their error doesn't say it. A stop is no
+// deliberate disconnect: the node returning leaves the down shape in place
+// if it was meant up or the toggle is on, as a crash would, and warns so
+// ([KillSwitchStopNote]) whenever rules are in place, an apply that put them
+// there but failed ([firewall.ErrKillSwitchInPlace]) included. Only a
+// deliberate disconnect with the toggle off (or no crash posture), a start
+// that comes up so, `rollback` ([Rollback]) or `service uninstall`
+// ([Platform.ClearHost]) removes it. A disconnect is recorded for the boot
+// before the node hears of it ([Node.Disconnect]), so one sent while a slow
+// first start hangs, and waited on until it fails, is honoured by the next
+// start; one whose caller gives up while the node runs puts the node's own
+// choice back. A start that fails at once serves the local API for
+// milliseconds, so there the way out is `sudo thinkpol rollback`
+// ([Rollback]: under the host lock, the boot's connect choice recorded down,
+// so the service's next start comes up disconnected, then the agent's
+// start-time cleanup, the kill switch with it; the member choosing no tunnel
+// over failing closed) or `service uninstall`. A mode mismatch leaves a
+// previous run's kill switch alone (above); until the node applies it, the
+// status says it isn't applied yet (`not_applied`, which the health leaves
+// to the start). A failure is logged, retried at the next turn or within 10
+// s (a pf skip on macOS, [firewall.ErrKillSwitchSkipped], with the same
+// rules asked, only at the first turn at least half that period after the
+// attempt, at worst about 15 s later; the stop and a toggle apply at once),
+// and in the status ([KillSwitchStatus], health `kill_switch_not_enforced`,
+// or `kill_switch_unsupported` where the OS can't hold it); it never fails a
+// connect. A server has none, and removes at its start what a device run on
+// the host left: it would refuse the server's traffic.
 //
 // # Events
 //
@@ -480,7 +478,7 @@
 //     updates the node puts it there (-map names another file). Not yet:
 //     the node replacing it atomically whenever it takes a newer map from
 //     the network (TP-037);
-//   - node.json ([NodeFile]), if the operator wrote one: the node's
+//   - config.json ([ConfigFile]), if the operator wrote one: the node's
 //     settings (above), never written by the agent;
 //   - device.json ([DeviceFile]), once a member set a toggle: the
 //     member's toggles, written atomically by the service when the local
@@ -554,7 +552,7 @@
 //     with the overlay resolver's addresses and the space's zone, the
 //     original kept inside the file and put back when the device
 //     disconnects or stops; on macOS overrides in configd's in-memory
-//     store, the originals kept there. With routes "overlay" only a
+//     store, the originals kept there. In network mode only a
 //     resolver for the space's names: resolved's routing-only domain on
 //     the TUN, or the node's own service in configd's store; nothing else
 //     is overridden, and no dns_not_protected is raised.

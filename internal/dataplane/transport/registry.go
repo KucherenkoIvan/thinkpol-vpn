@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"slices"
@@ -31,6 +32,14 @@ type Admission struct {
 type Transport interface {
 	// Name is the transport's name in the map ("udp", "tls", …).
 	Name() string
+	// Configure sets the transport's own options from its options object
+	// in the node's configuration (transports.<name>.options), which core
+	// passes unread: the transport decodes and validates its own keys, and
+	// a key left out keeps the transport's value as built (its
+	// constructor's, else its default). A refused key is an
+	// *OptionError (DecodeOptions). Called in the composition root, before
+	// the transport dials or listens; nil or empty options are {}.
+	Configure(options json.RawMessage) error
 	// Network is the IP protocol its links use on the wire: "udp" or
 	// "tcp" (a server's firewall lets a space dial its endpoints in it).
 	Network() string
@@ -59,6 +68,14 @@ type Transport interface {
 // packets TCP segments to fit) is budgeted on a 1500-byte network.
 type LinkMTUDefaulter interface {
 	DefaultLinkMTU() int
+}
+
+// SendMTULimiter is a datagram transport whose options cap the network MTU
+// its links assume for what this node sends (udp's max_send_mtu): never
+// above the map's MTU or the transport's default, which only the map
+// raises. Zero is no cap.
+type SendMTULimiter interface {
+	MaxSendMTU() int
 }
 
 // Registry is the set of transports a node can use, built explicitly in the

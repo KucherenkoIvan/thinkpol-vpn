@@ -61,11 +61,6 @@ type EngineConfig struct {
 	// tests, and platforms where the OS configures the TUN it hands over
 	// (Android's VpnService, Apple's NetworkExtension).
 	Interface InterfaceConfigurator
-	// LinkMTU is the MTU of the network under the node's links, IP header
-	// included, when the node knows it: it caps what the map says of each
-	// link. 0 leaves each link the map's, or its transport's default
-	// (LinkBudgets).
-	LinkMTU int
 	// MTURaiseHold is how long the links that carry traffic must allow a
 	// larger overlay MTU before it is raised (default
 	// DefaultMTURaiseHold).
@@ -415,7 +410,7 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, er
 // level.
 func (e *Engine) configsOf(s netmap.Section, mtu int) (PathConfig, InboundConfig, OverlayConfig, error) {
 	pc := PathConfigFrom(s, e.cfg.Registry)
-	in, b := AcceptedInbound(s, e.cfg.Registry, e.cfg.Space, e.cfg.LinkMTU)
+	in, b := AcceptedInbound(s, e.cfg.Registry, e.cfg.Space)
 	b.budgetAndDropTooSmall(&pc, nil)
 	if mtu == 0 {
 		mtu = e.mapMTU(b)

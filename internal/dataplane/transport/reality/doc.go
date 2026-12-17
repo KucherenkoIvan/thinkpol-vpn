@@ -243,7 +243,7 @@
 // every connection, its ServerHello against the target's) is RR31's.
 //
 // The dialer's TCP connect gets Options.ConnectTimeout (default 2 s, the
-// node's connect_timeout) per attempt: on a path that drops some 5-tuples'
+// option connect_timeout) per attempt: on a path that drops some 5-tuples'
 // SYNs, the kernel's own retries reuse the 5-tuple and share its fate, so
 // an attempt that times out is retried on a fresh socket, from a new
 // source port, within the dial's context; a refusal isn't retried.
@@ -251,8 +251,8 @@
 // Every link's TCP connection, dialled or accepted (a worker's included,
 // on the descriptor its supervisor handed over), holds at most a bound of
 // bytes not yet sent (TCP_NOTSENT_LOWAT: transport.SetTCPNotSentLowat),
-// the node's notsent_lowat: past it the link's writer waits, and what the
-// path layer sends meanwhile waits in the link's queue, where its
+// the option unsent_limit_bytes: past it the link's writer waits, and what
+// the path layer sends meanwhile waits in the link's queue, where its
 // WireGuard control lane and CoDel act (internal/dataplane/path, "Send
 // queue"), rather than behind the kernel's own buffer. The bound adds at
 // most its size at the path's rate to a packet's wait and doesn't limit
@@ -260,7 +260,7 @@
 // Go writer back little (measured on loopback: the send buffer still
 // fills), and Windows has none.
 //
-// By default (Options.NotSentAuto, notsent_lowat "auto") each link's bound
+// By default (Options.NotSentAuto, unsent_limit_bytes "auto") each link's bound
 // is its own: 16 KiB from the start, then a quarter of its bandwidth-delay
 // product from the path layer's view of it (link.ObservePath, NotSentFor),
 // 16 KiB to 4 MiB, set again when it moves by a step. The round trip the
@@ -290,8 +290,8 @@
 // docs/design/link-health.md): each read the path layer takes while the
 // link sends data goes into its loss windows (LossWindows:
 // 512 KiB each, a window older than a minute starting over), and two in a
-// row resending Options.LossThreshold or more (the node's
-// redial_loss_threshold, default 4 %) make it degraded for loss, until a
+// row resending the option loss_threshold_percent or more (default 4 %)
+// make it degraded for loss, until a
 // window under it. Its Diag shows the latest window's share as
 // `resent_share`. A link whose counters nobody reads (an accepted one) or
 // can't be read (Windows) stays healthy and shows no share. It never
@@ -376,6 +376,31 @@
 // fingerprint: only "chrome" so far); a peer link's a
 // RealityInboundSettings, empty. The target is an IP literal: nodes never
 // resolve names.
+//
+// # Options
+//
+// The node's own settings for reality are its options object
+// (config.json's transports.reality.options), which core passes unread
+// to Configure (transport.Transport): four keys, each bounded, a refusal
+// a transport.OptionError naming it.
+//
+//   - connect_timeout: each TCP connect of a dial, from 500ms to under the
+//     path layer's whole dial (path.DefaultDialTimeout, 6s); 2s by default
+//     (DefaultConnectTimeout).
+//   - unsent_limit_bytes: the unsent bound above: "auto" (the default), 0
+//     for the kernel's, or MinNotSentLowat to MaxNotSentLowat bytes.
+//   - loss_threshold_percent: the share of bytes resent, 0.5 to 50, that
+//     makes a loss window lossy; 4 by default
+//     (DefaultLossThreshold).
+//   - coalesce: the writes above, false by default; checked, read by no
+//     one until TP-304's record-size gate.
+//
+// Configure starts from the transport as New built it (Options), so a
+// key it leaves out changes nothing, and a key it holds overrides what
+// Options said. Until link health's H3b removes the path layer's loss
+// judge, reality hands loss_threshold_percent back ([Transport.LossThreshold]),
+// and the node gives it to that judge, an in-tree stopgap: core reads no
+// other option.
 //
 // # Behind a shared listener
 //

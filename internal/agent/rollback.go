@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
 // RollbackReport is what Rollback did: the host's parts it cleared, in
@@ -36,7 +38,7 @@ var (
 	errRollbackLeft = errors.New("part of what a dead agent left is still on the host (above): fix what failed and run `sudo thinkpol rollback` again")
 	// errRollbackNotRecorded: a device's connect choice wasn't recorded
 	// down, so a start in this boot may still follow one recorded up.
-	errRollbackNotRecorded = errors.New("this boot's connect choice wasn't recorded (above): a service's next start in this boot may connect and put the kill switch back; fix what failed and run `sudo thinkpol rollback` again")
+	errRollbackNotRecorded = errors.New("this boot's connect choice wasn't recorded (above): a service's next start in this boot may connect; fix what failed and run `sudo thinkpol rollback` again")
 )
 
 // rollbackRefused is Rollback's error while another process holds the
@@ -111,20 +113,21 @@ func (r *RollbackReport) err() error {
 // nextStart is what a service's next start on the host does after a
 // rollback, as far as the report says: a server's runs the server again,
 // and a device's, recorded down, puts the kill switch back (in the down
-// shape) only with its toggle on. err: the node's settings can't be read,
-// so neither is known.
+// shape) only with its toggle on, and never in network mode. idle: the map
+// makes the node a server and no config.json does, so it runs as a device
+// that carries nothing and leaves the host alone. err: the node's settings
+// can't be read, so none of it is known.
 type nextStart struct {
-	server     bool
-	killSwitch bool
-	err        error
+	server, idle, network bool
+	killSwitch            bool
+	err                   error
 }
 
 // readNextStart reads the node of state directory dir as a service's
-// start would: its mode (a server where its map shows one, as
-// ServiceMode installs it), and the kill switch's toggle, the member's
-// (DeviceFile) else the node file's.
+// start would: its mode, and the kill switch's toggle, the member's
+// (DeviceFile) else the operator's file's (readOperatorSettings).
 func readNextStart(dir string) nextStart {
-	s, err := ReadNodeFile(dir)
+	cfg, inFile, err := readOperatorSettings(dir)
 	if err != nil {
 		return nextStart{err: err}
 	}
@@ -132,13 +135,19 @@ func readNextStart(dir string) nextStart {
 	if err != nil {
 		return nextStart{err: err}
 	}
-	switch mode, why := knownMode(s.Mode, st, nil); {
+	switch mode, why := knownMode(cfg.Mode, inFile, st, nil); {
 	case why == UnknownNotInMap:
 		return nextStart{err: errors.New("its mode isn't known: its map has no section for it")}
-	case why != ModeKnown || mode == ModeServer:
+	case why == UnknownMapShowsServer:
+		return nextStart{idle: true}
+	case mode == ModeServer:
 		return nextStart{server: true}
+	case modeMismatch(mode, st):
+		return nextStart{idle: true}
+	case cfg.RouteScope == routetable.RouteScopeOverlay:
+		return nextStart{network: true}
 	}
-	on := s.KillSwitch != nil && *s.KillSwitch
+	on := cfg.KillSwitch
 	if st.Device.KillSwitch != nil {
 		on = *st.Device.KillSwitch
 	}
@@ -183,8 +192,11 @@ func (r *RollbackReport) recordLine() string {
 	case r.next.server:
 		return "recorded: disconnected, as this boot's connect choice; a server's start doesn't read it"
 	case r.RecordErr != nil:
-		return fmt.Sprintf("NOT RECORDED: this boot's connect choice: %v; "+
-			"a service's next start in this boot may connect and put the kill switch back", r.RecordErr)
+		line := fmt.Sprintf("NOT RECORDED: this boot's connect choice: %v; a service's next start in this boot may connect", r.RecordErr)
+		if r.next.network || r.next.idle {
+			return line
+		}
+		return line + " and put the kill switch back"
 	}
 	return "recorded: disconnected, as this boot's connect choice: " +
 		"a service's next start in this boot comes up disconnected (`thinkpol connect` connects it again)"
@@ -197,6 +209,9 @@ func (r *RollbackReport) directLine() string {
 	switch {
 	case r.next.server:
 		return direct + " until a service's next start runs the server again"
+	case r.next.idle:
+		return direct + "; a service's next start carries nothing: the map makes this node a server, " +
+			"and it serves once config.json sets \"mode\": \"server\""
 	case r.RecordErr != nil:
 		return direct
 	case r.next.err != nil:
@@ -206,5 +221,9 @@ func (r *RollbackReport) directLine() string {
 		return direct + " until a service's next start in this boot puts the kill switch back, in the down shape: " +
 			"its toggle is on (`thinkpol kill-switch off` once the agent runs)"
 	}
-	return direct + ", and stays so at a service's next start in this boot: the kill switch's toggle is off"
+	why := "the kill switch's toggle is off"
+	if r.next.network {
+		why = "network mode has no kill switch"
+	}
+	return direct + ", and stays so at a service's next start in this boot: " + why
 }

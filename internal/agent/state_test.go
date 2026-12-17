@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -40,13 +42,16 @@ func TestLoadStateReportsUnexpectedEntries(t *testing.T) {
 	s := newTestSpace(t)
 	dir := s.stateDir(t, s.b, 1)
 	writeFile(t, filepath.Join(dir, "notes.txt"), []byte("x"), 0o600)
-	// A device's crash trace is the node's: not reported.
+	// A device's crash trace and the operator's config.json are the
+	// node's: not reported. An earlier build's settings file is neither.
 	writeFile(t, filepath.Join(dir, CrashTraceFile), []byte("panic: boom\n"), 0o600)
+	writeFile(t, filepath.Join(dir, ConfigFile), []byte(`{"mode": "tunnel"}`), 0o600)
+	writeFile(t, filepath.Join(dir, "node.json"), []byte(`{"mode": "server"}`), 0o600)
 	st, err := LoadState(dir, filepath.Join(dir, MapFileName))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(st.Unexpected, []string{"notes.txt"}) {
+	if got := slices.Sorted(slices.Values(st.Unexpected)); !slices.Equal(got, []string{"node.json", "notes.txt"}) {
 		t.Fatalf("unexpected %v", st.Unexpected)
 	}
 }
@@ -218,8 +223,9 @@ func TestNodeKeysNeverPrint(t *testing.T) {
 func TestWorkerConfigRoundTrip(t *testing.T) {
 	s := newTestSpace(t)
 	redial := path.LossRedial{Off: true, Threshold: 0.025, MinWait: 5 * time.Minute, MaxPerHour: 2}
-	c := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 3), Interface: "tp0", LinkMTU: 1400,
-		LossRedial: redial, ConnectTimeout: 3 * time.Second, NotSentLowat: 65536, NotSentAuto: true, DNS: true, DNSUpstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353")}}
+	c := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 3), Interface: "tp0",
+		LossRedial:       redial,
+		TransportOptions: map[string]json.RawMessage{"reality": json.RawMessage(`{"connect_timeout":"3s"}`), "udp": json.RawMessage(`{}`)}, DNS: true, DNSUpstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353")}}
 	b, err := c.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -228,8 +234,9 @@ func TestWorkerConfigRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.sameNode(c) || !bytes.Equal(got.Map, c.Map) || got.Interface != "tp0" || got.LinkMTU != 1400 ||
-		got.LossRedial != redial || got.ConnectTimeout != 3*time.Second || got.NotSentLowat != 65536 || !got.NotSentAuto || !got.DNS || !slices.Equal(got.DNSUpstreams, c.DNSUpstreams) {
+	if !got.sameNode(c) || !bytes.Equal(got.Map, c.Map) || got.Interface != "tp0" ||
+		got.LossRedial != redial || !got.DNS || !slices.Equal(got.DNSUpstreams, c.DNSUpstreams) ||
+		!reflect.DeepEqual(got.TransportOptions, c.TransportOptions) {
 		t.Fatalf("round trip: %v", got)
 	}
 	other := c

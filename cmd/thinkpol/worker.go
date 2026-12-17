@@ -13,7 +13,7 @@ import (
 func init() {
 	register(command{
 		path:    "worker",
-		args:    "-space <id>",
+		args:    "-space <id> [-log-level level]",
 		summary: "run one space's worker (started by the supervisor, never by hand)",
 		hidden:  true,
 		run:     runWorker,
@@ -23,6 +23,7 @@ func init() {
 func runWorker(ctx context.Context, e env, args []string) error {
 	fs := flag.NewFlagSet("worker", flag.ContinueOnError)
 	space := fs.String("space", "", "the space's id, hex")
+	logLevel := fs.String("log-level", "info", "the node's log level")
 	if err := parseFlags(fs, e, args); err != nil {
 		return err
 	}
@@ -33,16 +34,12 @@ func runWorker(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	// The supervisor passes THINKPOL_LOG_LEVEL; the worker's stderr goes to
-	// its space's in-memory ring (and the owner space's to the node's log).
-	cfg, err := agent.LoadConfig()
+	level, err := agent.ParseLevel(*logLevel)
 	if err != nil {
 		return err
 	}
-	level, err := agent.ParseLevel(cfg.LogLevel)
-	if err != nil {
-		return err
-	}
+	// The worker's stderr goes to its space's in-memory ring (and the owner
+	// space's to the node's log).
 	log := slog.New(slog.NewTextHandler(e.stderr, &slog.HandlerOptions{Level: level}))
 	plat, err := runPlatform()
 	if err != nil {

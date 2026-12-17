@@ -97,7 +97,7 @@ func secondAgentChangesNothing(t *testing.T, n *lab.Node, exit netip.Addr, extra
 
 	before := state()
 	from := marker("31998")
-	for _, args := range [][]string{upCommand(n, nil), upCommand(n, nil, "-connect=false"), {"thinkpol", "rollback"}} {
+	for _, args := range [][]string{upCommand(nil), upCommand(nil, "-connect=false"), {"thinkpol", "rollback"}} {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		res, err := n.Exec(ctx, args...)
 		cancel()

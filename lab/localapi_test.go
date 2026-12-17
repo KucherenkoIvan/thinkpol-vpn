@@ -94,7 +94,7 @@ func TestLocalAPI(t *testing.T) {
 	up := map[string]*lab.Process{
 		"server-1": startUp(t, server),
 		"device-a": startUp(t, devA, "-connect=false"),
-		"device-b": devB.Start(t, upCommand(devB, []string{"THINKPOL_API_SOCKET=/run/foreign-api/api.sock"})...),
+		"device-b": startUp(t, devB, "-api-socket", "/run/foreign-api/api.sock"),
 	}
 	waitLog(t, up["server-1"], workerApplied(""))
 	waitStatus(t, devA, inMode("device"))

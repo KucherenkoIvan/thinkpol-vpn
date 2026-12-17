@@ -37,3 +37,5 @@ The lab, the tests and the device-test kit set node settings through flags or a 
 ## Log
 - 2026-12-11 created in backlog (configuration revision r6, approved by the owner 2026-12-11)
 - 2026-12-12 the `THINKPOL_*` refusal moved here from TP-310 (owner approved), in the same change as the lab move
+- 2026-12-17 folded into TP-310 (owner, 2026-12-13)
+- 2026-12-17 backlog → done — closed as folded into TP-310, merged into master on the owner's go. Its boxes stay unticked here: TP-310's acceptance covers the first two and the checks. The third wasn't built, by the owner's decision of 2026-12-13: a `THINKPOL_*` variable is ignored, not refused. TP-310's lab box stays open until the full lab that comes with TP-304

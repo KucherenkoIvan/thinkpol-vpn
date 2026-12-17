@@ -24,7 +24,7 @@ import (
 const rowReality = "reality"
 
 // realityRow is the matrix's reality row: server-1 serves reality through
-// its shared listener (`thinkpol up -mode server`), its target the lab's
+// its shared listener (`thinkpol up`, its config.json a server's), its target the lab's
 // camouflage site, from lab/maps/reality.yaml; device-a dials it. Its
 // ClientHello names the camouflage site, which the prober and the
 // server-hello comparison point at. The device comes up in the cell's

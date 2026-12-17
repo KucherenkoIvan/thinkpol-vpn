@@ -46,6 +46,20 @@
 // one, which path counts and logs. The OS-specific part is the one socket
 // option ([SetTCPNotSentLowat]).
 //
+// # Options
+//
+// A transport's own settings in the node's configuration are its options
+// object (config.json's transports.<name>.options), which core passes
+// unread to [Transport.Configure] before the transport dials or listens:
+// the transport decodes and validates its own keys ([DecodeOptions]) and
+// refuses a bad one with an [*OptionError] naming it, and a key left out
+// keeps its default. reality takes connect_timeout, unsent_limit_bytes,
+// loss_threshold_percent and coalesce; udp max_send_mtu, which caps the
+// network MTU its links assume ([SendMTULimiter]). Core never parses an
+// options object, with one stopgap until link health's H3b: reality hands
+// its loss_threshold_percent back to the node for the path layer's loss
+// judge (reality's Transport.LossThreshold).
+//
 // # Dialing and listening
 //
 // A [Dialer] opens a link to an endpoint with the [DialConfig] the map gives

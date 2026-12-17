@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -43,8 +44,6 @@ type Node struct {
 	// configuration says by then).
 	conn       connection
 	bootChoice bool
-	// dnsUpstreams are cfg.DNSUpstream's.
-	dnsUpstreams []netip.AddrPort
 
 	// report holds the node's status, its mode included.
 	report   report
@@ -97,10 +96,6 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	if logs.Logger == nil {
 		logs.Logger = slog.New(slog.DiscardHandler)
 	}
-	upstreams, err := ParseUpstreams(cfg.DNSUpstream)
-	if err != nil {
-		return nil, err
-	}
 	st, err := LoadState(cfg.StateDir, cfg.MapPath())
 	if err != nil {
 		return nil, err
@@ -115,7 +110,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 		return nil, errors.New("agent: the platform keeps no connect record")
 	}
 	n := &Node{
-		cfg: cfg, state: st, logs: logs, plat: plat, dnsUpstreams: upstreams,
+		cfg: cfg, state: st, logs: logs, plat: plat,
 		requests: make(chan connectRequest), stopped: make(chan struct{}), rulesRequests: make(chan rulesRequest), presetTurn: make(chan struct{}, 1),
 		killSwitchRequests: make(chan chan struct{}),
 		ks:                 killSwitchKeeper{newKS: plat.NewKillSwitch, every: plat.reapplyEvery(), log: logs.Logger},
@@ -191,27 +186,28 @@ func (n *Node) record(pick func() bool) {
 }
 
 // ModeUnknown says why a node's mode isn't known from its state
-// directory (knownMode), ModeKnown when it is.
+// directory (knownMode), ModeKnown when it is. Only a node without a
+// config.json, which always sets the mode, can have one unknown.
 type ModeUnknown int
 
 const (
 	ModeKnown ModeUnknown = iota
-	// UnknownMapShowsServer: the node file sets no mode and the map makes
-	// the node a server, say a server whose node file lost its mode.
+	// UnknownMapShowsServer: no config.json, and the map makes the node a
+	// server.
 	UnknownMapShowsServer
-	// UnknownNotInMap: the node file sets no mode and the map holds no
-	// section for the node (removed, or not in it yet), or can't be read.
+	// UnknownNotInMap: no config.json, and the map holds no section for
+	// the node (removed, or not in it yet), or can't be read.
 	UnknownNotInMap
 )
 
-// knownMode is the mode a node is known to run in: its node file's (set),
-// whatever its map (a device whose map is broken is one still), or, with
-// none set, device by default while its map (st, unless stErr) shows it
-// as one.
-func knownMode(set *Mode, st State, stErr error) (Mode, ModeUnknown) {
+// knownMode is the mode a node is known to run in: its config.json's
+// (mode, inFile), whatever its map (a device whose map is broken is one
+// still), or, without a config.json, device by default while its map (st,
+// unless stErr) shows it as one.
+func knownMode(mode Mode, inFile bool, st State, stErr error) (Mode, ModeUnknown) {
 	switch {
-	case set != nil:
-		return *set, ModeKnown
+	case inFile:
+		return mode, ModeKnown
 	case stErr != nil || st.Removed:
 		return "", UnknownNotInMap
 	case st.Section.Node.Kind == netmap.NodeDevice:
@@ -223,17 +219,23 @@ func knownMode(set *Mode, st State, stErr error) (Mode, ModeUnknown) {
 // ServiceMode reads the node's state directory as `thinkpol up` would
 // (an error: the node can't run yet), and says which mode its service is
 // installed for: the known mode (knownMode), else server, whose
-// definition keeps no crash trace (PRD S2), with why it isn't known.
+// definition keeps no crash trace (PRD S2), with why it isn't known. A
+// server in container isolation is an error: the host's service manager
+// never runs it in that container, so every start would be refused.
 func ServiceMode(dir string) (Mode, ModeUnknown, error) {
-	s, err := ReadNodeFile(dir)
+	cfg, inFile, err := readOperatorSettings(dir)
 	if err != nil {
 		return "", ModeKnown, err
+	}
+	if cfg.Mode == ModeServer && cfg.Isolation == supervisor.IsolationContainer {
+		return "", ModeKnown, &ConfigError{fmt.Errorf("%s: key %q: container, the default, is a server run in a container, not by the host's service manager: "+
+			`set "server": {"isolation": "supervisor"}`, filepath.Join(dir, ConfigFile), "server.isolation")}
 	}
 	st, err := LoadState(dir, filepath.Join(dir, MapFileName))
 	if err != nil {
 		return "", ModeKnown, err
 	}
-	mode, why := knownMode(s.Mode, st, nil)
+	mode, why := knownMode(cfg.Mode, inFile, st, nil)
 	if why != ModeKnown {
 		mode = ModeServer
 	}
@@ -241,17 +243,18 @@ func ServiceMode(dir string) (Mode, ModeUnknown, error) {
 }
 
 // knownDevice is whether the node of state directory dir is known to be
-// a device (knownMode); a node file that can't be read says nothing.
+// a device (knownMode); a config.json that can't be read
+// (readOperatorSettings) says nothing.
 func knownDevice(dir string) bool {
-	s, err := ReadNodeFile(dir)
+	cfg, inFile, err := readOperatorSettings(dir)
 	if err != nil {
 		return false
 	}
 	var st State
-	if s.Mode == nil {
+	if !inFile {
 		st, err = LoadState(dir, filepath.Join(dir, MapFileName))
 	}
-	mode, why := knownMode(s.Mode, st, err)
+	mode, why := knownMode(cfg.Mode, inFile, st, err)
 	return why == ModeKnown && mode == ModeDevice
 }
 
@@ -504,8 +507,8 @@ func (n *Node) KeepLastRun(ct *CrashTrace) error {
 }
 
 // keepNoTrace stops a server's stderr going to a crash trace (PRD S2: a
-// server keeps no logs on disk): under a device's definition (its node
-// file set device mode when it was installed), the file is emptied and
+// server keeps no logs on disk): under a device's definition (its
+// config.json set a device's mode when it was installed), the file is emptied and
 // removed, and stderr goes nowhere. A trace file left in the state
 // directory is warned about.
 func (n *Node) keepNoTrace() {
@@ -575,16 +578,18 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	}
 	// Overlay-only routes leave the links to the OS's routing, another
 	// VPN's included: nothing would route them into the TUN.
-	notsent, auto := n.cfg.NotSentLowat.Bound()
 	reg, err := n.plat.Transports(TransportOptions{
-		MarkSockets: n.cfg.RouteScope != routetable.RouteScopeOverlay, ConnectTimeout: n.cfg.ConnectTimeout,
-		NotSentLowat: notsent, NotSentAuto: auto, LossThreshold: n.cfg.LossRedial().Threshold, Log: n.logs.Logger,
+		MarkSockets: n.cfg.RouteScope != routetable.RouteScopeOverlay, Options: n.cfg.TransportOptions, Log: n.logs.Logger,
 	})
 	if err != nil {
 		unlock()
 		return nil, err
 	}
-	watcher := &mapWatcher{path: n.state.MapPath, interval: n.cfg.MapPoll, reload: reload, log: n.logs.Logger, last: n.state.mapFile}
+	poll := n.plat.MapPoll
+	if poll == 0 {
+		poll = mapPoll
+	}
+	watcher := &mapWatcher{path: n.state.MapPath, interval: poll, reload: reload, log: n.logs.Logger, last: n.state.mapFile}
 	maps := make(chan []byte, 1)
 	return []app.Adapter{
 		{Name: "map watcher", Run: func(ctx context.Context) error { return watcher.run(ctx, maps) }},
@@ -607,8 +612,8 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the rule preset don't apply, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard",
 			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
-	// A server's section in device mode (a server whose node file lost
-	// its mode) leaves the host alone: nothing is put back or taken over
+	// A server's section in device mode (a server whose config.json
+	// is gone) leaves the host alone: nothing is put back or taken over
 	// until a map makes the node a device.
 	mismatch := modeMismatch(n.Mode(), n.state)
 	// The kill switch is narrowed first: until then a crashed run's lets
@@ -636,12 +641,11 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		Registry:     reg,
 		Inbound:      DirectInbound(reg),
 		Interface:    n.cfg.Interface,
-		LinkMTU:      n.cfg.LinkMTU,
-		LossRedial:   n.cfg.LossRedial(),
+		LossRedial:   n.cfg.LossRedial,
 		Log:          log,
 		Blobs:        blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.StateDir, log: log}, Log: log}, n.plat.BlobNet),
 		DNS:          n.cfg.DNS,
-		DNSUpstreams: n.dnsUpstreams,
+		DNSUpstreams: n.cfg.DNSUpstreams,
 		RouteTable:   true,
 		RouteScope:   n.cfg.RouteScope,
 		Namespace:    n.plat.WorkerHost,
@@ -866,21 +870,17 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	level, _ := ParseLevel(n.cfg.LogLevel)
 	own := n.state.Trust.SpaceID
 	out := &workerOutput{w: logOutput(n.logs)}
-	allowed, err := n.cfg.EgressAllowedPrefixes()
-	if err != nil {
-		return err
-	}
 	sup, err := supervisor.New(supervisor.Options{
 		Isolation:     n.cfg.Isolation,
 		Transports:    reg,
-		EgressAllowed: allowed,
+		EgressAllowed: n.cfg.EgressAllowed,
 		Log:           n.logs.With("component", "supervisor"),
 		// Workers log at the node's level. Their output goes to their
 		// space's ring; only the node owner's space's also goes into the
 		// node's log stream, never a guest's
 		// (docs/design/security.md "Rules", rule 6).
-		Env:    []string{"THINKPOL_LOG_LEVEL=" + level.String()},
-		Output: ownerOutput(own, out),
+		Command: []string{"/proc/self/exe", "worker", "-log-level", level.String()},
+		Output:  ownerOutput(own, out),
 		// The root namespace's owner, from the same host adapters the
 		// device's data plane would take.
 		NewRoot: func() (netcfg.Configurator, error) { return n.plat.NewConfigurator(netcfg.OwnerSupervisor) },
@@ -898,8 +898,9 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	defer n.report.set(func(p *report) { p.workers, p.dnsUpstreamsRefused = nil, 0 })
 	s := &serverSpaces{
 		sup: sup, reg: reg, trust: n.state.Trust,
-		iface: n.cfg.Interface, linkMTU: n.cfg.LinkMTU, lossRedial: n.cfg.LossRedial(), connectTimeout: n.cfg.ConnectTimeout, notSentLowat: n.cfg.NotSentLowat,
-		dns: n.cfg.DNS, dnsUpstreams: n.dnsUpstreams, egressAllowed: allowed,
+		iface: n.cfg.Interface, lossRedial: n.cfg.LossRedial,
+		transportOptions: n.cfg.TransportOptions,
+		dns:              n.cfg.DNS, dnsUpstreams: n.cfg.DNSUpstreams, egressAllowed: n.cfg.EgressAllowed,
 		retryAfter: RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
 		stateDir: n.cfg.StateDir, log: n.logs.Logger,
 		follow: mapFollower{
@@ -933,17 +934,16 @@ type spaceServer interface {
 // serverSpaces keeps the supervisor serving the node's current map; the
 // map it follows is its follow.
 type serverSpaces struct {
-	sup     spaceServer
-	reg     *transport.Registry
-	trust   netmap.Trust
-	iface   string
-	linkMTU int
-	// lossRedial, connectTimeout and notSentLowat are the links'
-	// (WorkerConfig).
-	lossRedial     path.LossRedial
-	connectTimeout time.Duration
-	notSentLowat   NotSentLowat
-	retryAfter     time.Duration
+	sup   spaceServer
+	reg   *transport.Registry
+	trust netmap.Trust
+	iface string
+	// lossRedial is the links' (WorkerConfig).
+	lossRedial path.LossRedial
+	// transportOptions are config.json's (Config.TransportOptions), for
+	// the transports the worker builds.
+	transportOptions map[string]json.RawMessage
+	retryAfter       time.Duration
 	// after is the retry's timer (nil: time.After); tests move a fake
 	// clock with it.
 	after func(time.Duration) <-chan time.Time
@@ -998,15 +998,15 @@ func (s *serverSpaces) apply() error {
 	// The worker config's upstream order comes from this snapshot, taken
 	// before SetSpaces finds the uplink again.
 	e := s.sup.Egress()
-	notsent, auto := s.notSentLowat.Bound()
 	config, err := WorkerConfig{
-		Keys: s.follow.keys, Trust: s.trust, Map: s.follow.cur.Bytes(), Interface: s.iface, LinkMTU: s.linkMTU,
-		LossRedial: s.lossRedial, ConnectTimeout: s.connectTimeout, NotSentLowat: notsent, NotSentAuto: auto, DNS: s.dns, DNSUpstreams: s.workerUpstreams(e),
+		Keys: s.follow.keys, Trust: s.trust, Map: s.follow.cur.Bytes(), Interface: s.iface,
+		LossRedial: s.lossRedial, TransportOptions: s.transportOptions,
+		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e),
 	}.Encode()
 	if err != nil {
 		return err
 	}
-	inbound, _ := dataplane.AcceptedInbound(s.follow.section, s.reg, transport.SpaceID(id), s.linkMTU)
+	inbound, _ := dataplane.AcceptedInbound(s.follow.section, s.reg, transport.SpaceID(id))
 	// The seeds are read when the supervisor sends them (a worker's start,
 	// a new map), never held here.
 	var seeds func() [][]byte

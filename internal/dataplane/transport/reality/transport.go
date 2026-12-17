@@ -45,7 +45,7 @@ type Options struct {
 	NotSentAuto bool
 	// LossThreshold is the resent share at or over which a link's loss
 	// window is lossy (Link.Health; LossWindows); zero is
-	// DefaultLossThreshold. The node's redial_loss_threshold.
+	// DefaultLossThreshold. The option loss_threshold_percent.
 	LossThreshold float64
 	// Log gets what the adapter can report to no caller: an accepted
 	// connection closed because its socket refused NotSentLowat. Nil
@@ -97,11 +97,6 @@ func New(o Options) *Transport {
 	t.checks.now = t.now
 	return t
 }
-
-// LossThreshold is the threshold of its links' loss windows
-// (Options.LossThreshold; 0: the default). Only tests call it: the
-// agent's, that a node's settings reach its transports.
-func (t *Transport) LossThreshold() float64 { return t.lossThreshold }
 
 func (t *Transport) Name() string { return Name }
 

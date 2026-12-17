@@ -77,12 +77,11 @@ type LinkBudgets struct {
 	// Accepted are by transport, then by adjacent node.
 	Accepted map[string]map[path.NodeID]int
 
-	reg     *transport.Registry
-	nodeMTU int // EngineConfig.LinkMTU
+	reg *transport.Registry
 }
 
-func newLinkBudgets(reg *transport.Registry, nodeMTU int) LinkBudgets {
-	return LinkBudgets{Dialed: make(map[path.NodeID][]int), Accepted: make(map[string]map[path.NodeID]int), reg: reg, nodeMTU: nodeMTU}
+func newLinkBudgets(reg *transport.Registry) LinkBudgets {
+	return LinkBudgets{Dialed: make(map[path.NodeID][]int), Accepted: make(map[string]map[path.NodeID]int), reg: reg}
 }
 
 // Initial is the overlay MTU while no link carries traffic: the smallest
@@ -147,29 +146,28 @@ func (b LinkBudgets) upMTU(nbs []path.NeighborStatus) (int, bool) {
 
 // networkMTU is the network MTU, IP header included, a link of t is
 // budgeted on. For a datagram transport, whose packets the network must
-// carry whole, it is the map's for the link (fromMap) and the node's own
-// (EngineConfig.LinkMTU), the smaller where both are set; else the
-// transport's default (transport.LinkMTUDefaulter); else DefaultLinkMTU.
+// carry whole, it is the map's for the link (fromMap), else the transport's
+// default (transport.LinkMTUDefaulter), else DefaultLinkMTU, and no more
+// than the transport's own cap (transport.SendMTULimiter).
 // It is in IPv6 terms (the docs' link_mtu): the largest IPv6 packet the
 // network carries, which is 20 bytes more than the IPv4 path MTU a ping
 // measures on it. A stream transport's packets TCP segments to fit the
 // path, so neither setting applies to it: DefaultLinkMTU.
-func networkMTU(t transport.Transport, fromMap, node int) int {
+func networkMTU(t transport.Transport, fromMap int) int {
 	if t.Network() != "udp" {
 		return DefaultLinkMTU
 	}
-	switch {
-	case fromMap > 0 && node > 0:
-		return min(fromMap, node)
-	case fromMap > 0:
-		return fromMap
-	case node > 0:
-		return node
-	}
+	mtu := DefaultLinkMTU
 	if d, ok := t.(transport.LinkMTUDefaulter); ok {
-		return d.DefaultLinkMTU()
+		mtu = d.DefaultLinkMTU()
 	}
-	return DefaultLinkMTU
+	if fromMap > 0 {
+		mtu = fromMap
+	}
+	if l, ok := t.(transport.SendMTULimiter); ok && l.MaxSendMTU() > 0 {
+		mtu = min(mtu, l.MaxSendMTU())
+	}
+	return mtu
 }
 
 // budget is the overlay MTU a link of transport name with shaping s leaves
@@ -180,7 +178,7 @@ func (b LinkBudgets) budget(name string, s transport.Shaping, fromMap int) (int,
 	if !ok {
 		return 0, false
 	}
-	return path.MessageBudget(t, s, networkMTU(t, fromMap, b.nodeMTU)-linkHeaders) - wg.Overhead, true
+	return path.MessageBudget(t, s, networkMTU(t, fromMap)-linkHeaders) - wg.Overhead, true
 }
 
 // budgetAndDropTooSmall budgets the links of pc and in (either may be

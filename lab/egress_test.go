@@ -39,7 +39,7 @@ func TestEgressThroughAnExit(t *testing.T) {
 	s2.MustExec(t, "ip", "-6", "route", "replace", "default", "via", inet6.String(), "dev", s2.Interface(lab.NetServers))
 	// The lab's networks are private, which egress and dials refuse
 	// unless the node says otherwise.
-	servers := netip.PrefixFrom(inet4, 24).Masked().String()
+	servers := egressTo(netip.PrefixFrom(inet4, 24).Masked())
 	space := &m0Space{builder: inet, spec: "/src/lab/maps/egress.yaml", flags: []string{"-insecure-secrets-seed", "egress-lab"}}
 	settings := func(egress, exit string) {
 		space.env = []string{
@@ -58,9 +58,11 @@ func TestEgressThroughAnExit(t *testing.T) {
 	for name, n := range nodes {
 		space.install(t, n, name, v1)
 	}
+	configure(t, s1, servers)
+	configure(t, s2, servers)
 	up := map[string]*lab.Process{}
 	for name, n := range nodes {
-		up[name] = startUp(t, n, "-map-poll", "1s", "-egress-allowed", servers)
+		up[name] = startUp(t, n)
 	}
 	// The map's egress flag is in server-2's log alone.
 	waitLog(t, up["server-2"], `msg="map applied" .*version=`+version1+` .*egress=on `)
@@ -175,8 +177,8 @@ func TestEgressThroughAnExit(t *testing.T) {
 		t.Fatalf("%d packets reached the internet with egress off, the first from %s", len(leaked), leaked[0].Src)
 	}
 
-	// No mode set (TP-111): a server restarted with no -mode and no node
-	// file runs in device mode, which runs no server's section. First
+	// No mode set (TP-111): a server restarted with no config.json and no
+	// -mode runs in device mode, which runs no server's section. First
 	// server-1, the relay device-a links to (the map makes server-2 the
 	// exit again), then server-2, the exit: neither listens, so no link
 	// comes up to it and nothing is relayed or forwarded; its status says
@@ -216,9 +218,9 @@ func TestEgressThroughAnExit(t *testing.T) {
 		if err := up[name].Stop(); err != nil {
 			t.Fatalf("%s: thinkpol up exited with %v:\n%s", name, err, up[name].Output())
 		}
-		n.MustExec(t, "sh", "-ec", "! test -e "+stateDir+"/node.json")
+		n.MustExec(t, "rm", stateDir+"/config.json")
 		before := netState(n)
-		up[name] = startUpWithoutMode(t, n, "-map-poll", "1s", "-egress-allowed", servers)
+		up[name] = startUp(t, n)
 		waitStatus(t, n, inMode("device"), problem("mode_mismatch"))
 		if out := n.MustExec(t, "ss", "-Hlntu", "sport = :4500"); out != "" {
 			t.Errorf("%s listens:\n%s", name, out)
@@ -246,7 +248,8 @@ func TestEgressThroughAnExit(t *testing.T) {
 	if err := up["server-1"].Stop(); err != nil {
 		t.Fatalf("server-1: thinkpol up exited with %v:\n%s", err, up["server-1"].Output())
 	}
-	up["server-1"] = startUp(t, s1, "-map-poll", "1s", "-egress-allowed", servers)
+	configure(t, s1, servers)
+	up["server-1"] = startUp(t, s1)
 	ping(t, devA, server2) // the relay is back
 	egressWorks()
 	runsNothing("server-2", s2)

@@ -47,8 +47,8 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 	server.WriteFile(t, seed, list)
 	server.MustExec(t, "chmod", "600", seed)
 
-	srv := startUp(t, server, "-map-poll", "1s")
-	up := startUp(t, dev, "-map-poll", "1s")
+	srv := startUp(t, server)
+	up := startUp(t, dev)
 	waitLog(t, srv, workerApplied(v1))
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced)
 	waitLog(t, up, `msg="blob fetched" .*name=dm`)
@@ -158,7 +158,7 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 	if err := wantGuard(dev, execTimeout, guardAbsent); err != nil {
 		t.Fatal(err)
 	}
-	up = startUp(t, dev, "-map-poll", "1h", "-link-mtu", "1300")
+	up = startUpEnv(t, dev, onSIGHUPOnly, "-transports.udp.options", maxSendMTU(1300))
 	waitStatus(t, dev, mapApplied(v1), ipv6Off)
 	ping(t, dev, s4)
 	check("IPv6 off in the overlay", func() { attempts("IPv6 off in the overlay") })
@@ -171,7 +171,7 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("after a crash", func() { attempts("after a crash") })
-	up = startUp(t, dev, "-map-poll", "1h", "-connect=false")
+	up = startUpEnv(t, dev, onSIGHUPOnly, "-connect=false")
 	waitStatus(t, dev, inMode("device"), connection("disconnected"))
 	lab.Eventually(t, 30*time.Second, func() error { return wantGuard(dev, pollTimeout, guardAbsent) })
 	// The negative control: disconnected, with no guard, the same

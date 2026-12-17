@@ -424,7 +424,7 @@ func (l *listener) admit(tlsConn, tcp net.Conn, id shortID, peer transport.Ident
 		if errors.As(err, &errno) {
 			reason = errno.Error()
 		}
-		l.t.log.Warn("reality: closing an accepted connection: its socket refused the unsent bound (notsent_lowat)", "err", reason)
+		l.t.log.Warn("reality: closing an accepted connection: its socket refused the unsent bound (unsent_limit_bytes)", "err", reason)
 		_ = tlsConn.Close()
 		return
 	}

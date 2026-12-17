@@ -76,6 +76,7 @@ func TestBlobDistribution(t *testing.T) {
 		n.WriteFile(t, stateDir+"/node.key", file("keys/"+name+".key"))
 		n.WriteFile(t, stateDir+"/space.pub", file("keys/space.pub"))
 		n.MustExec(t, "chmod", "600", stateDir+"/node.key")
+		configure(t, n)
 		putMap(t, n, envelope)
 	}
 	// server-1's seed: the list, under its hash, where provisioning puts it.
@@ -119,7 +120,7 @@ EOF`)
 	}
 	// A server keeps what it fetches in memory only: server-1's state
 	// directory is as it was.
-	if got := server1.MustExec(t, "sh", "-c", "cd "+stateDir+" && find . | sort"); got != ".\n./blobs\n./blobs/"+hex.EncodeToString(sum[:])+"\n./map.bin\n./node.key\n./space.pub\n" {
+	if got := server1.MustExec(t, "sh", "-c", "cd "+stateDir+" && find . | sort"); got != ".\n./blobs\n./blobs/"+hex.EncodeToString(sum[:])+"\n./config.json\n./map.bin\n./node.key\n./space.pub\n" {
 		t.Errorf("server-1's state directory:\n%s", got)
 	}
 

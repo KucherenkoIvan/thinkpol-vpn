@@ -89,7 +89,7 @@
 //
 // # Overlay-only routes
 //
-// A Want with [RouteScopeOverlay] (the node's `routes` "overlay": a
+// A Want with [RouteScopeOverlay] (config.json's mode network: a
 // device beside another VPN that keeps everything else;
 // docs/design/routing.md "Overlay-only routes") routes the other nodes'
 // overlay addresses alone ([Want.Nodes], from the map, following its

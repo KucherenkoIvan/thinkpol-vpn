@@ -140,24 +140,24 @@ func TestADevicePointsTheSystemAtItsResolverWhileConnected(t *testing.T) {
 	}
 }
 
-func TestParseUpstreams(t *testing.T) {
-	got, err := ParseUpstreams(" 192.0.2.53, [2001:db8::53]:5353,::ffff:192.0.2.1 ,")
-	want := []netip.AddrPort{
-		netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353"), netip.MustParseAddrPort("192.0.2.1:53"),
-	}
-	if err != nil || !slices.Equal(got, want) {
-		t.Fatalf("%v, %v", got, err)
+func TestParseUpstream(t *testing.T) {
+	for s, want := range map[string]string{
+		"192.0.2.53": "192.0.2.53:53", "[2001:db8::53]:5353": "[2001:db8::53]:5353", "::ffff:192.0.2.1": "192.0.2.1:53",
+	} {
+		if got, err := parseUpstream(s); err != nil || got != netip.MustParseAddrPort(want) {
+			t.Errorf("%q: %v, %v", s, got, err)
+		}
 	}
 	for _, bad := range []string{"resolver.example", "192.0.2.53:0", "fe80::1%eth0", "192.0.2.53:x"} {
-		if _, err := ParseUpstreams(bad); err == nil {
+		if _, err := parseUpstream(bad); err == nil {
 			t.Errorf("%q parsed", bad)
 		}
 	}
 }
 
-// With no -dns-upstream an exit's resolver asks the default public
+// With no dns_upstream an exit's resolver asks the default public
 // resolvers: both families, IPv4 first, port 53, every one passing the
-// worker's egress; with -dns-upstream, the configured ones. The uplink
+// worker's egress; with dns_upstream, the configured ones. The uplink
 // here carries neither family, so the static order stands.
 func TestAWorkerResolvesThroughTheDefaultPublicUpstreams(t *testing.T) {
 	s := &serverSpaces{dns: true, follow: mapFollower{log: slog.New(slog.DiscardHandler)}}
@@ -229,7 +229,7 @@ func exitSpaces(t *testing.T, ups ...netip.AddrPort) (*serverSpaces, *bytes.Buff
 // An exit whose every upstream the worker's egress refuses resolves
 // nothing rather than asking the host's resolvers: only a worker may
 // not fall back to those. The log says so without pointing at
-// -dns-upstream, which was set and refused.
+// dns_upstream, which was set and refused.
 func TestAWorkerWithEveryUpstreamRefusedHasNone(t *testing.T) {
 	s, buf := exitSpaces(t, netip.MustParseAddrPort("192.168.1.53:53"), netip.MustParseAddrPort("169.254.169.254:53"))
 	ups := s.workerUpstreams(supervisor.EgressInfo{})
@@ -263,13 +263,13 @@ func TestAWorkerWithEveryUpstreamRefusedHasNone(t *testing.T) {
 		t.Errorf("the resolver doesn't say it has no upstream:\n%s", buf.String())
 	}
 	for _, line := range strings.Split(buf.String(), "\n") {
-		if strings.Contains(line, "no upstream to ask") && strings.Contains(line, "-dns-upstream") {
-			t.Errorf("the no-upstream line points at -dns-upstream: %s", line)
+		if strings.Contains(line, "no upstream to ask") && strings.Contains(line, "upstream in config.json") {
+			t.Errorf("the no-upstream line points at a setting: %s", line)
 		}
 	}
 }
 
-// A device with no -dns-upstream asks the host's resolvers, never its
+// A device with no dns.upstream asks the host's resolvers, never its
 // own overlay addresses (where its resolver listens).
 func TestADeviceWithNoUpstreamFallsBackToTheSystemResolvers(t *testing.T) {
 	sp := newTestSpace(t)
@@ -278,10 +278,12 @@ func TestADeviceWithNoUpstreamFallsBackToTheSystemResolvers(t *testing.T) {
 		t.Fatal(err)
 	}
 	var excluded []netip.Addr
-	r := &runner{dp: DataPlane{DNS: true, Log: slog.New(slog.DiscardHandler),
+	var buf bytes.Buffer
+	system := []netip.Addr{netip.MustParseAddr("192.0.2.53")}
+	r := &runner{dp: DataPlane{DNS: true, Log: slog.New(slog.NewTextHandler(&buf, nil)),
 		Device: &DeviceHost{SystemUpstreams: func(exclude []netip.Addr) ([]netip.Addr, error) {
 			excluded = exclude
-			return []netip.Addr{netip.MustParseAddr("192.0.2.53")}, nil
+			return system, nil
 		}},
 	}, follow: mapFollower{section: section}}
 	if res := r.newResolver(); res == nil {
@@ -293,10 +295,15 @@ func TestADeviceWithNoUpstreamFallsBackToTheSystemResolvers(t *testing.T) {
 	if len(r.upstreams) != 1 || r.upstreams[0] != netip.MustParseAddrPort("192.0.2.53:53") {
 		t.Errorf("upstreams %v", r.upstreams)
 	}
+	// A system without one: the log names the key that sets one.
+	system = nil
+	if r.newResolver(); !strings.Contains(buf.String(), "set one with dns.upstream in config.json") {
+		t.Errorf("no upstream, logged:\n%s", buf.String())
+	}
 }
 
 // An upstream the worker's egress refuses is not asked: it is named in
-// the log, counted in the status and the health, and -egress-allowed
+// the log, counted in the status and the health, and private_prefixes
 // opens it. The log says each refused address once per change of the
 // refused set, not on every apply.
 func TestAnUpstreamTheEgressRefusesIsNotAskedAndNamed(t *testing.T) {
@@ -317,18 +324,18 @@ func TestAnUpstreamTheEgressRefusesIsNotAskedAndNamed(t *testing.T) {
 			t.Errorf("the log doesn't name the refused upstream %s:\n%s", a, buf.String())
 		}
 	}
-	// The hint suggests -egress-allowed for a private upstream, never
+	// The hint suggests private_prefixes for a private upstream, never
 	// for a metadata one, mapped form included.
 	for _, l := range strings.Split(buf.String(), "\n") {
 		if !strings.Contains(l, "refuses the upstream") {
 			continue
 		}
 		if strings.Contains(l, "169.254.169.254") || strings.Contains(l, "168.63.129.16") {
-			if strings.Contains(l, "egress-allowed") {
-				t.Errorf("the hint suggests opening a metadata address: %s", l)
+			if !strings.HasSuffix(l, "hint=server.egress.dns_upstream") {
+				t.Errorf("the hint for a metadata address isn't the upstreams' key alone: %s", l)
 			}
-		} else if !strings.Contains(l, "hint=\"-dns-upstream or -egress-allowed\"") {
-			t.Errorf("the hint for a private upstream doesn't name -egress-allowed: %s", l)
+		} else if !strings.Contains(l, `hint="server.egress.dns_upstream or server.egress.private_prefixes"`) {
+			t.Errorf("the hint for a private upstream doesn't name private_prefixes: %s", l)
 		}
 	}
 	if st := s.report.status(); st.DNSUpstreamsRefused != 4 {
@@ -350,10 +357,10 @@ func TestAnUpstreamTheEgressRefusesIsNotAskedAndNamed(t *testing.T) {
 	// A change of the refused set logs the refused ones again.
 	s.egressAllowed = []netip.Prefix{netip.MustParsePrefix("192.168.0.0/16")}
 	if got := s.workerUpstreams(supervisor.EgressInfo{}); !slices.Equal(got, []netip.AddrPort{private, public}) {
-		t.Fatalf("with -egress-allowed kept: %v", got)
+		t.Fatalf("with the prefix allowed, kept: %v", got)
 	}
 	if st := s.report.status(); st.DNSUpstreamsRefused != 3 {
-		t.Fatalf("with -egress-allowed status: %d", st.DNSUpstreamsRefused)
+		t.Fatalf("with the prefix allowed, status: %d", st.DNSUpstreamsRefused)
 	}
 	if got := buf.String(); got == before {
 		t.Errorf("the changed refused set was not logged again:\n%s", got)
@@ -750,7 +757,7 @@ func TestAConfiguredUpstreamReachesTheRouteTableWithItsPort(t *testing.T) {
 	up := netip.MustParseAddrPort("[2001:db8::53]:5353")
 	b := startDevice(t, s, reg, true, deviceOpt{
 		prepare: func(c *Config, p *Platform) {
-			c.DNS, c.DNSUpstream = true, up.String()
+			c.DNS, c.DNSUpstreams = true, []netip.AddrPort{up}
 			p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return table, nil }
 			p.SetSystemDNS = (&fakeSystem{}).Set
 		},
@@ -980,7 +987,7 @@ func TestAConfiguredUpstreamIsNoProblem(t *testing.T) {
 	b := startDevice(t, s, reg, true, deviceOpt{
 		prepare: func(c *Config, p *Platform) {
 			c.DNS = true
-			c.DNSUpstream = "192.0.2.53"
+			c.DNSUpstreams = []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}
 			p.SetSystemDNS = sys.Set
 			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
 		},

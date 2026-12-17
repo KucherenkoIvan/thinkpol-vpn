@@ -47,12 +47,15 @@ type Transport struct {
 	// a step of the wall clock doesn't count. A test stands in for such a
 	// step with it.
 	elapsed func(start, now time.Time) time.Duration
+	// maxSendMTU is the max_send_mtu option (Configure).
+	maxSendMTU int
 }
 
 var (
 	_ transport.Transport        = (*Transport)(nil)
 	_ transport.PacketRoutable   = (*Transport)(nil)
 	_ transport.LinkMTUDefaulter = (*Transport)(nil)
+	_ transport.SendMTULimiter   = (*Transport)(nil)
 )
 
 // New returns the udp adapter.

@@ -46,27 +46,24 @@ func keepUpGlobals(t *testing.T) {
 // A start of a node that isn't known to be a device, under a device's
 // definition, keeps no trace even when it fails before the node runs:
 // the file is gone and its error goes nowhere. A device's failed start
-// keeps the previous run's trace: one its node file names a device,
+// keeps the previous run's trace: one its config.json names a device,
 // whatever its map. A device mode by flag alone, or by default, doesn't
 // name one: the map that would show it can't be read.
 func TestOnlyAKnownDevicesFailedStartKeepsTheTrace(t *testing.T) {
-	unsetTHINKPOL(t)
 	keepUpGlobals(t)
-	withNodeFile := func(state, mode string) string {
-		if err := os.WriteFile(filepath.Join(state, agent.NodeFile), []byte(`{"mode": "`+mode+`"}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	withConfig := func(state, file string) string {
+		writeConfigFile(t, state, file)
 		return state
 	}
 	for name, tc := range map[string]struct {
 		args []string
 		kept bool
 	}{
-		"a server by its flag":      {[]string{"-state", failingState(t, "device-a"), "-mode", "server"}, false},
-		"a server by its node file": {[]string{"-state", withNodeFile(failingState(t, "device-a"), "server")}, false},
-		"a device by default":       {[]string{"-state", failingState(t, "device-a")}, false},
-		"a device by its flag":      {[]string{"-state", failingState(t, "device-a"), "-mode", "device"}, false},
-		"a device by its node file": {[]string{"-state", withNodeFile(failingState(t, "server-1"), "device")}, true},
+		"a server by its flag":        {[]string{"-state", failingState(t, "device-a"), "-mode", "server", "-server.roles", "relay", "-transports", "udp"}, false},
+		"a server by its config.json": {[]string{"-state", withConfig(failingState(t, "device-a"), serverSampleConfig)}, false},
+		"a device by default":         {[]string{"-state", failingState(t, "device-a")}, false},
+		"a device by its flag":        {[]string{"-state", failingState(t, "device-a"), "-mode", "tunnel"}, false},
+		"a device by its config.json": {[]string{"-state", withConfig(failingState(t, "server-1"), deviceSampleConfig)}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(trusteddirtest.TempDir(t), agent.CrashTraceFile)
@@ -102,7 +99,6 @@ func TestUpExitsByATraceItCouldNotDrop(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root removes the file from a read-only directory")
 	}
-	unsetTHINKPOL(t)
 	keepUpGlobals(t)
 	for _, args := range [][]string{{"-h"}, {"-bogus"}, {"now"}} {
 		t.Run(args[0], func(t *testing.T) {
@@ -135,7 +131,6 @@ func TestUpExitsByATraceItCouldNotDrop(t *testing.T) {
 // up sends grpc's log to the agent's, and under -service sends nothing
 // to a regular file stderr that isn't the trace (PRD S2).
 func TestUpRoutesItsLog(t *testing.T) {
-	unsetTHINKPOL(t)
 	keepUpGlobals(t)
 	up := func(t *testing.T, stderr io.Writer, extra ...string) {
 		t.Helper()

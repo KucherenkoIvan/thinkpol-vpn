@@ -89,8 +89,7 @@ func TestLinkThroughputUnderDelay(t *testing.T) {
 	for name, n := range map[string]*lab.Node{"server-1": server, "device-a": devA, "device-b": devB} {
 		space.install(t, n, name, envelope)
 	}
-	server.WriteFile(t, stateDir+"/node.json", []byte(containerNodeFile))
-	server.MustExec(t, "chmod", "600", stateDir+"/node.json")
+	configure(t, server, containerIsolation)
 	up := startUp(t, server)
 	waitStatus(t, server, inMode("server"), mapApplied(version))
 	waitLog(t, up, workerApplied(version))

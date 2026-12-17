@@ -104,12 +104,8 @@ var (
 	ErrNeedsRoot = &agent.NeedsRootError{Why: "the service is the host's"}
 	// ErrNotInstalled: no service definition.
 	ErrNotInstalled = errors.New("the service is not installed")
-	// ErrDefinitionChanged: a definition that isn't what install writes
-	// (edited by hand).
-	ErrDefinitionChanged = errors.New("the service's definition was changed by hand")
-	// errOldDefinition: a definition from before connect-on-boot moved to
-	// the device's settings.
-	errOldDefinition = errors.New("the service's definition carries connect-on-boot")
+	// ErrDefinitionChanged: a definition that isn't what install writes.
+	ErrDefinitionChanged = errors.New("the service's definition isn't this version's (edited by hand, or written by another version)")
 	// errAgentRuns: an agent holds the host lock where none may run.
 	errAgentRuns = errors.New("a thinkpol agent runs outside the service (it holds the host lock): stop it, then run this again")
 )
@@ -124,11 +120,11 @@ func (in Installer) say(format string, args ...any) {
 
 // Install copies the binary, makes the group (adding opts.User), writes
 // the definition and (re)starts the service. Run again, it replaces the
-// binary and restarts the service. The binary directory's trust check, the group steps, then the
-// binary, then the definition, all run before anything is stopped: a
-// failure there leaves the installed service running as it was (a
-// failure after the binary leaves the new binary for the old definition's
-// next restart; the binary is renamed over, so the old agent runs on from
+// binary and restarts the service. The binary directory's trust check, the
+// group steps, then the binary, then the definition, all run before
+// anything is stopped: a failure there leaves the installed service running
+// as it was (a failure after the binary leaves the new binary for the old
+// definition's next restart; the binary is renamed over, so the old agent runs on from
 // its file, and the definition is read by the manager only at Start). With
 // no service installed, an agent holding the host lock (one run by hand)
 // refuses the install before anything changes. With one, its agent holds
@@ -143,11 +139,13 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("this node can't run yet: %w", err)
 	}
+	// Only a node without a config.json, which always sets the mode, gets
+	// here with it unknown.
 	switch why {
 	case agent.UnknownMapShowsServer:
-		in.say("warning: the map makes this node a server, but node.json sets no mode, so it runs as a device, which runs no server: it carries nothing until node.json sets \"mode\": \"server\" (installing a server's definition, which keeps no crash trace)")
+		in.say("warning: the map makes this node a server, but there is no config.json, so it runs as a device, which runs no server: it carries nothing until a config.json sets \"mode\": \"server\" (installing a server's definition, which keeps no crash trace)")
 	case agent.UnknownNotInMap:
-		in.say("warning: node.json sets no mode and the map doesn't include this node yet: installing a definition that keeps no crash trace; a device installs again once a map includes it, or sets \"mode\": \"device\" in node.json")
+		in.say("warning: there is no config.json, and the map doesn't include this node yet: installing a definition that keeps no crash trace; a device installs again once a map includes it, or a config.json says it is one")
 	}
 	def := in.definition(mode)
 	_, err = os.Lstat(in.path(in.System.DefinitionPath()))
@@ -158,10 +156,7 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 		}
 	}
 	err = in.installed()
-	if errors.Is(err, errOldDefinition) {
-		in.say("connect-on-boot is no longer in the service's definition: it is the device's setting now, off until a member turns it on (thinkpol connect-on-boot on)")
-	}
-	if errors.Is(err, ErrDefinitionChanged) || err != nil && !errors.Is(err, errOldDefinition) && !errors.Is(err, ErrNotInstalled) {
+	if err != nil && !errors.Is(err, ErrNotInstalled) {
 		in.say("warning: %v; installing anew", err)
 	}
 	if err := in.binaryDirTrusted(); err != nil {
@@ -321,10 +316,7 @@ func (in Installer) onDisk(defined bool) string {
 }
 
 // installed checks the installed definition is exactly what install
-// writes: none is ErrNotInstalled, one written before connect-on-boot
-// moved to the device's settings errOldDefinition (and also
-// ErrDefinitionChanged when it isn't what the older install wrote either),
-// anything else ErrDefinitionChanged.
+// writes: none is ErrNotInstalled, anything else ErrDefinitionChanged.
 func (in Installer) installed() error {
 	data, err := os.ReadFile(in.path(in.System.DefinitionPath()))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -339,28 +331,8 @@ func (in Installer) installed() error {
 			return nil
 		}
 	}
-	changed := fmt.Errorf("%w: %s isn't what thinkpol service install writes; install again", ErrDefinitionChanged, in.System.DefinitionPath())
-	if !bytes.Contains(data, []byte(oldConnectOnBootVariable)) {
-		return changed
-	}
-	for _, old := range oldDefinitions(in.System) {
-		if bytes.Equal(data, old) {
-			return errOldDefinition
-		}
-	}
-	return &oldChangedError{changed}
+	return fmt.Errorf("%w: %s; install again", ErrDefinitionChanged, in.System.DefinitionPath())
 }
-
-// oldChangedError is an old definition (errOldDefinition) that was also
-// changed by hand (ErrDefinitionChanged, its message).
-type oldChangedError struct{ changed error }
-
-func (e *oldChangedError) Error() string   { return e.changed.Error() }
-func (e *oldChangedError) Unwrap() []error { return []error{errOldDefinition, e.changed} }
-
-// oldConnectOnBootVariable is how definitions carried connect-on-boot
-// before it moved to the device's settings (agent.DeviceFile).
-const oldConnectOnBootVariable = "THINKPOL_CONNECT_ON_BOOT"
 
 // definition is what install writes for a node that runs in mode.
 func (in Installer) definition(mode agent.Mode) Definition {

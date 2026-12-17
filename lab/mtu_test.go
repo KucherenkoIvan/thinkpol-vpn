@@ -18,7 +18,7 @@ import (
 // too big" leaves it, as on a path where those are filtered). On udp's
 // default network MTU the overlay is 1280 and its full-size packets cross:
 // a ping of 1280 bytes with DF set, and a TCP upload at the default MSS.
-// The control is the old budget, a link MTU of 1500 on both ends (the
+// The control is the old budget, 1500 in the map for its links (the
 // default before TP-300): an overlay of 1320, whose full-size datagrams
 // (1480 bytes over IPv4) the path loses, so the ping fails and the upload
 // stalls.
@@ -33,25 +33,28 @@ nft add rule inet tp300 out icmp type destination-unreachable icmp code frag-nee
 nft add rule inet tp300 out icmpv6 type packet-too-big drop`, router.Interface(lab.NetServers)))
 
 	space := newM0Space(t, router, server)
-	envelope, version := space.build(t)
-	space.install(t, server, "server-1", envelope)
-	space.install(t, dev, "device-a", envelope)
+	router.MustExec(t, "sh", "-ec", `sed 's/^    relay: true$/&\n    link_mtu: 1500/' /src/lab/maps/m0.yaml > /tmp/m0/mtu1500.yaml
+grep -q 'link_mtu: 1500' /tmp/m0/mtu1500.yaml`)
 	s4, _ := space.overlay(1)
 
 	for _, c := range []struct {
 		name  string
-		args  []string
+		spec  string
 		mtu   int
 		cross bool
 	}{
-		{"udp's default", nil, 1280, true},
-		{"the old 1500", []string{"-link-mtu", "1500"}, 1320, false},
+		{"udp's default", space.spec, 1280, true},
+		{"the old 1500", "/tmp/m0/mtu1500.yaml", 1320, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			srv := startUp(t, server, c.args...)
+			space.spec = c.spec
+			envelope, version := space.build(t)
+			space.install(t, server, "server-1", envelope)
+			space.install(t, dev, "device-a", envelope)
+			srv := startUp(t, server)
 			waitStatusFor(t, server, 90*time.Second, nil, mapApplied(version))
 			waitLog(t, srv, workerApplied(version))
-			d := dev.Start(t, upCommand(dev, nil, c.args...)...)
+			d := startUp(t, dev)
 			st := waitStatusFor(t, dev, 90*time.Second, nil, connection("connected"), linkUp)
 			if st.DataPlane.MTU != c.mtu {
 				t.Fatalf("overlay MTU %d, want %d", st.DataPlane.MTU, c.mtu)

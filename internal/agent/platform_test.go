@@ -3,10 +3,12 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -19,7 +21,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
@@ -122,8 +123,7 @@ func (a *markAsks) got() []TransportOptions {
 // A device's sockets and the supervisor's (the root namespace's) are
 // marked past the route table; a worker's, in its namespace, are not,
 // nor a device's that routes the overlay alone (the OS routes its links).
-// Each gets the node's connect timeout, unsent bound and loss threshold,
-// a worker through its config.
+// Each gets config.json's transport options, a worker through its config.
 func TestTransportsMarkSocketsPerMode(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
@@ -133,20 +133,18 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		mode  Mode
 		scope routetable.RouteScope
 		mark  bool
-		lowat NotSentLowat
-		want  TransportOptions // the unsent bound's part
 	}{
-		{"device", s.b, ModeDevice, routetable.RouteScopeAll, true, NotSentLowatAuto, TransportOptions{NotSentAuto: true}},
-		{"supervisor", s.a, ModeServer, routetable.RouteScopeAll, true, "65536", TransportOptions{NotSentLowat: 65536}},
-		{"device, overlay only", s.b, ModeDevice, routetable.RouteScopeOverlay, false, "0", TransportOptions{}},
+		{"device", s.b, ModeDevice, routetable.RouteScopeAll, true},
+		{"supervisor", s.a, ModeServer, routetable.RouteScopeAll, true},
+		{"device, overlay only", s.b, ModeDevice, routetable.RouteScopeOverlay, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var asks markAsks
 			plat := testPlatform()
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.stateDir(t, tc.keys, 1))
-			cfg.Mode, cfg.RouteScope, cfg.ConnectTimeout, cfg.NotSentLowat = tc.mode, tc.scope, 3*time.Second, tc.lowat
-			cfg.RedialLossThreshold = 2.5
+			cfg.Mode, cfg.RouteScope = tc.mode, tc.scope
+			cfg.TransportOptions = map[string]json.RawMessage{"udp": json.RawMessage(`{"max_send_mtu":1400}`)}
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {
 				t.Fatal(err)
@@ -159,12 +157,11 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			want := tc.want
-			want.MarkSockets, want.ConnectTimeout, want.LossThreshold = tc.mark, 3*time.Second, 0.025
+			want := TransportOptions{MarkSockets: tc.mark, Options: cfg.TransportOptions}
 			if asks.unloggedCalls() != 0 {
 				t.Error("transports asked for without the node's logger")
 			}
-			if got := asks.got(); !slices.Equal(got, []TransportOptions{want}) {
+			if got := asks.got(); !reflect.DeepEqual(got, []TransportOptions{want}) {
 				t.Errorf("transports asked %+v", got)
 			}
 		})
@@ -176,8 +173,8 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		base := w.dataPlane(reg, NodeKeys{}, nil)
 		base.Namespace.Transports = asks.transports(reg)
 		sess := newFakeSession(s.id)
-		wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1), ConnectTimeout: 3 * time.Second, NotSentAuto: true,
-			LossRedial: path.LossRedial{Threshold: 0.025}}.Encode()
+		wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1),
+			TransportOptions: map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":false}`)}}.Encode()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +189,8 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		if asks.unloggedCalls() != 0 {
 			t.Error("a worker's transports asked for without its logger")
 		}
-		if got := asks.got(); !slices.Equal(got, []TransportOptions{{ConnectTimeout: 3 * time.Second, NotSentAuto: true, LossThreshold: 0.025}}) {
+		if got := asks.got(); !reflect.DeepEqual(got, []TransportOptions{{
+			Options: map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":false}`)}}}) {
 			t.Errorf("transports asked %+v", got)
 		}
 	})
@@ -276,56 +274,33 @@ func TestDeviceHostMTURaiseHold(t *testing.T) {
 	}
 }
 
-// The node's unsent bound reaches the reality transport: zero leaves the
-// kernel's default, auto each link's own.
-func TestTransportsTakeTheUnsentBound(t *testing.T) {
-	for _, set := range []TransportOptions{{}, {NotSentLowat: 65536}, {NotSentAuto: true}} {
-		reg, err := Transports(set)
+// reality's options are the node's where config.json sets them, else the
+// product's defaults: its connect timeout and an unsent bound of each
+// link's own (auto).
+func TestRealitysOptionsDefaultToTheProducts(t *testing.T) {
+	for options, want := range map[string]struct {
+		connect time.Duration
+		notSent int
+		auto    bool
+		loss    float64
+	}{
+		"":   {reality.DefaultConnectTimeout, 0, true, 0.04},
+		"{}": {reality.DefaultConnectTimeout, 0, true, 0.04},
+		`{"connect_timeout": "3s", "unsent_limit_bytes": 65536}`:   {3 * time.Second, 65536, false, 0.04},
+		`{"unsent_limit_bytes": 0, "loss_threshold_percent": 2.5}`: {reality.DefaultConnectTimeout, 0, false, 0.025},
+	} {
+		var o TransportOptions
+		if options != "" {
+			o.Options = map[string]json.RawMessage{reality.Name: json.RawMessage(options)}
+		}
+		reg, err := Transports(o)
 		if err != nil {
 			t.Fatal(err)
 		}
-		tr, ok := reg.Get(reality.Name)
-		if !ok {
-			t.Fatal("no reality transport")
-		}
-		if n, auto := tr.(*reality.Transport).NotSent(); n != set.NotSentLowat || auto != set.NotSentAuto {
-			t.Errorf("unsent bound %+v set: %d, auto %v", set, n, auto)
-		}
-	}
-}
-
-// The node's loss threshold reaches the reality transport, which judges
-// its links' loss windows by it.
-func TestTransportsTakeTheLossThreshold(t *testing.T) {
-	for _, set := range []float64{0, 0.025} {
-		reg, err := Transports(TransportOptions{LossThreshold: set})
-		if err != nil {
-			t.Fatal(err)
-		}
-		tr, ok := reg.Get(reality.Name)
-		if !ok {
-			t.Fatal("no reality transport")
-		}
-		if got := tr.(*reality.Transport).LossThreshold(); got != set {
-			t.Errorf("loss threshold %v set: %v", set, got)
-		}
-	}
-}
-
-// The node's connect timeout reaches the reality transport; zero is its
-// default.
-func TestTransportsTakeTheConnectTimeout(t *testing.T) {
-	for set, want := range map[time.Duration]time.Duration{0: reality.DefaultConnectTimeout, 3 * time.Second: 3 * time.Second} {
-		reg, err := Transports(TransportOptions{ConnectTimeout: set})
-		if err != nil {
-			t.Fatal(err)
-		}
-		tr, ok := reg.Get(reality.Name)
-		if !ok {
-			t.Fatal("no reality transport")
-		}
-		if got := tr.(*reality.Transport).ConnectTimeout(); got != want {
-			t.Errorf("connect timeout %v set: %v, want %v", set, got, want)
+		tr, _ := reg.Get(reality.Name)
+		r := tr.(*reality.Transport)
+		if n, auto := r.NotSent(); r.ConnectTimeout() != want.connect || n != want.notSent || auto != want.auto || r.LossThreshold() != want.loss {
+			t.Errorf("options %q: connect timeout %v, unsent bound %d, auto %v, loss %v, want %+v", options, r.ConnectTimeout(), n, auto, r.LossThreshold(), want)
 		}
 	}
 }

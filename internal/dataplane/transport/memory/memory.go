@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -103,6 +104,11 @@ func NewNetwork(sem Semantics, opts ...Option) *Network {
 func (n *Network) Name() string                   { return Name }
 func (n *Network) Dialer() transport.Dialer       { return n }
 func (n *Network) Overhead(transport.Shaping) int { return 0 }
+
+// Configure implements transport.Transport: memory has no options.
+func (n *Network) Configure(options json.RawMessage) error {
+	return transport.DecodeOptions(options, &struct{}{})
+}
 
 // Network implements transport.Transport: memory links stand in for
 // datagrams on the wire.

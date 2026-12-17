@@ -70,8 +70,8 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 		}
 	})
 
-	srv := startUp(t, server, "-map-poll", "1s")
-	startUp(t, dev, "-map-poll", "1s")
+	srv := startUp(t, server)
+	startUp(t, dev)
 	waitLog(t, srv, workerApplied(v1))
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced)
 	s4, s6 := space.overlay(1)

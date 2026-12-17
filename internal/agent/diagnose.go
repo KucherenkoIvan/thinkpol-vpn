@@ -56,8 +56,8 @@ type Diagnostics struct {
 }
 
 // DropInReport lists drop-ins for the service's systemd unit
-// (thinkpol.service.d/*.conf and service.d/*.conf), which are unsupported: one can set
-// THINKPOL_* variables behind the node file's back
+// (thinkpol.service.d/*.conf and service.d/*.conf), which are unsupported: one can change
+// what the service runs behind config.json's back
 // (docs/design/configuration.md "File formats"). Unreadable says why they
 // couldn't be listed.
 type DropInReport struct {

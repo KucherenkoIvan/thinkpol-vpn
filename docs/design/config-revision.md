@@ -2,8 +2,9 @@
 
 r6, 2026-12-11, approved by the owner.
 Amended 2026-12-11 by link-health r4 and r5: transport options and link settings.
+Amended 2026-12-13 by the owner: the old sources are ignored, not refused; C10 is built with C1.
 
-**Approved, not yet built** (tickets TP-310 to TP-319). It replaces [configuration](configuration.md)'s model as those land. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
+**Approved, being built** (tickets TP-310 to TP-319). TP-310 (C1, with C10 folded in) is built: `config.json` is read from the state directory until TP-313 (C4) gives it `/etc/thinkpol/` and `-config`; it and its flags are a node's only settings; a node without one runs on the flags over the defaults until TP-311 (C2) makes that an error. It replaces [configuration](configuration.md)'s model as those land. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
 ## Summary
 
@@ -93,17 +94,17 @@ No old name is read anywhere: not in `config.json`, the key files, the map or th
 - **A transport's `options` are its plugin's,** not core's: core checks the file down to each `options` object and passes it, unread, to the transport, which validates it (a refusal exits 78 naming the key). Their flag is one per transport, `-transports.<name>.options`, taking a JSON object whose keys override the file's, key by key: `-transports.reality.options '{"connect_timeout":"3s"}'`.
 - **Only the list flags grant.** A flag that sets a sub-key of a transport or role that neither the file nor `-transports` / `-server.roles` lists exits 78.
 - **Run and location settings are flags only**, never in the file: `-config` (was part of `-state`), `-data` (holds `space/`, `preferences.pb` and `crash-trace`; was `-state`), `-cache`, `-map` (default `<data>/space/map.bin`), `-api-socket`, `-api-group`, `-service`, `-connect`. Client commands take `-socket`; `THINKPOL_API_SOCKET` is dropped, for `up` and the clients both.
-- **A setting variable is refused.** `up` exits 78 on any `THINKPOL_*` variable but `THINKPOL_LAB*`, naming the flag or key to use. A typo or a leftover never reads as a default. `THINKPOL_CONNECT_ON_BOOT` keeps its own message. The test switches (`THINKPOL_TEST_*`, `THINKPOL_TP305_MEASURE`) become `THINKPOL_LAB_*`.
+- **No setting variable is read** (owner, 2026-12-13; it was: `up` refuses any `THINKPOL_*` variable). A node reads nothing from its environment and says nothing about a variable it finds there: the owner, "new version doesn't need to understand old format at all". Compatibility isn't needed while there are no clients; a later change may need it. The test switches are `THINKPOL_LAB_*`, read by a node only with `THINKPOL_LAB=1`, and change a period or a size, never what is checked or allowed.
 - **Server workers** get their settings in the worker's config from the supervisor, as today, now with the allowlists (Map against config).
 - **`-no-config`** runs on the built-in defaults: `mode: tunnel`, both transports, every preference default. It is refused if a `config.json` exists, so it never hides one.
 - **`thinkpol config init -mode tunnel|network|server`** writes the defaults as a real file, root's 0600, and refuses to overwrite one. `tunnel` and `network` get both transports. `server` requires `-roles` and `-transports`; on a bare host (the container check fails) it is refused unless `-isolation supervisor` is given. `service install` takes the same flags and passes them to init when there is no file, and is refused without them then. `config init` is the only command that writes `config.json`, run by root; the agent never does.
 - **`thinkpol config check`** reads the file and the flags as `up` would and exits 78 on what `up` would refuse.
 - **A change takes effect** at the next start of `up`, as today.
-- **Who reads the mode.** `service install`, `rollback` and the crash trace's device check (`ServiceMode`, `readNextStart`, `KeepOnlyOnADevice`) read `mode` from `config.json` at the default `-config` path. Guessing it from an optional file and the map (`knownMode`, `UnknownMapShowsServer`) goes.
+- **Who reads the mode.** `service install`, `rollback` and the crash trace's device check (`ServiceMode`, `readNextStart`, `KeepOnlyOnADevice`) read `mode` from `config.json` at the default `-config` path. Guessing it from an optional file and the map (`knownMode`) goes once the file is required (TP-311).
 
 ## config.json
 
-JSON, strict as `node.json` is today: an unknown key, a key twice, a null, a wrong type or an empty file exits 78 naming the key. Key order means nothing; the map decides endpoint priority. A section of the other mode is refused: `server` in `tunnel` or `network`, `device` in `server`.
+JSON, read strictly: an unknown key, a key twice, a null, a wrong type or an empty file exits 78 naming the key. Key order means nothing; the map decides endpoint priority. A section of the other mode is refused: `server` in `tunnel` or `network`, `device` in `server`.
 
 | Key | Type | Example | Default | Bounds, notes |
 |---|---|---|---|---|
@@ -131,7 +132,7 @@ JSON, strict as `node.json` is today: an unknown key, a key twice, a null, a wro
 | `transports.reality.options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304; was `notsent_lowat`, values unchanged |
 | `transports.reality.options.loss_threshold_percent` | number | `4` | `4` | 0.5 to 50; was `redial_loss_threshold` |
 | `transports.reality.options.coalesce` | bool | `true` | `false` | writes queued frames as full records (TP-304); its record-size gate's ticket flips the default to `true` |
-| `transports.udp.options.max_send_mtu` | int | `1420` | 0: the map's, else 1460 | 0, or 756–65535, IPv6 terms (an IPv4 path MTU plus 20). Caps the outer datagrams of `udp` links only, and only what this node sends (RR70) |
+| `transports.udp.options.max_send_mtu` | int | `1420` | 0: no cap | 0, or 756–65535, IPv6 terms (an IPv4 path MTU plus 20). A cap on what the map gives the link, else on 1460: it never raises either (the map's `link_mtu` does). Caps the outer datagrams of `udp` links only, and only what this node sends (RR70) |
 
 **Refused at start (exit 78):** no `transports` listed; a server with no role listed; `device.defaults.kill_switch: true` in `network` mode (as `routes: overlay` with `kill_switch` today).
 
@@ -248,11 +249,11 @@ macOS's `/Library/Caches` is world-writable (sticky), so it fails the trusted-di
 
 ## No migration
 
-A clean break: there are no deployments and no clients yet. Nothing reads `node.json`, `device.json`, the old key-file names or the old map fields, and no command converts them. An operator of a lab or test node wipes its state directory and runs `config init` and enrollment (or keygen) again.
+A clean break (owner, 2026-12-13: "no, just ignore old formats"; there are no clients yet). Nothing reads `node.json`, `device.json`, the old key-file names or the old map fields, no command converts them, and nothing looks for them: a leftover `node.json` is a file the state directory doesn't know, reported like any other. An operator of a lab or test node wipes its state directory and runs `config init` and enrollment (or keygen) again.
 
 **Rollback between two binaries after the revision:** `config.json` is read strictly, so rolling back to a binary that doesn't know a key the newer one added needs that key removed. `preferences.pb` needs nothing.
 
-**The lab and the tests** set `THINKPOL_MODE`, `THINKPOL_LINK_MTU`, `THINKPOL_MAP_POLL` and others today (lab/settings_test.go, cmd/thinkpol/up_test.go, internal/agent/node_test.go, and the device-test kit). They move to flags or a written `config.json` in their own ticket (C10), which also adds the refusal of `THINKPOL_*` variables, so the lab never runs on a binary that refuses what it still sets; until then C1 adds the file and the variables keep working, and C2's lab and tests pass `-no-config` or write a `config.json`. A faster map poll for the lab becomes `THINKPOL_LAB_MAP_POLL`.
+**The lab and the tests** (amended 2026-12-13) moved with C1: a lab node runs on a written `config.json`, its map poll the lab's `THINKPOL_LAB_MAP_POLL`.
 
 ## Tickets
 
@@ -260,7 +261,7 @@ Sized as filed; past estimates ran about twice optimistic, so plan with that buf
 
 | # | Ticket | Size | Depends on | What |
 |---|---|---|---|---|
-| C1 | config.json | L | — | the struct and its flags from one set of tags; sections, strict reading, mode `tunnel`/`network`/`server` (required), isolation rename and `container` default, `links` and each transport's `redial`, `skip_when_degraded` and `options` parsed (`options` passed to the transport's `Configure`); sub-key flags of unlisted entries refused; `THINKPOL_*` variables still read |
+| C1 | config.json | L | — | the struct and its flags from one set of tags; sections, strict reading, mode `tunnel`/`network`/`server` (required), isolation rename and `container` default, `links` and each transport's `redial`, `skip_when_degraded` and `options` parsed (`options` passed to the transport's `Configure`); sub-key flags of unlisted entries refused; with C10 folded in (owner, 2026-12-13), the node file, the setting variables and their flags deleted |
 | C2 | No config is an error | S | C1 | exit 78 without a file; `config init` (`-roles`, `-transports`, `-isolation`), `config check`, `-no-config`; `service install` passes the same flags |
 | C3 | Map ∩ config | L | C1, C7 | D1's table at start and while running, on devices and in server workers (`WorkerConfig`); folds in TP-183 as changed above, its macOS server refusal included; lab test of a server whose map asks for more |
 | C4 | Four places | M | C1 | `-config`, `-data`, `-cache`; the checks and modes for each; the cache for devices only; seeds in `space/seeds/`; `crash-trace` in `<data>/`; the mode read from `config.json`; `rules.local` no longer read |
@@ -269,7 +270,7 @@ Sized as filed; past estimates ran about twice optimistic, so plan with that buf
 | C7 | Map sections | M | — | the new fields in one change, `kind` gone, old numbers `reserved`, `min_reader` 2; `relay` in the spec and the reader; builder and reader |
 | C8 | Need-to-know exits | M | — | the builder's chains per device; spec `nodes[].chains`; paths and peers to other exits dropped; no plan failure for a chain not received |
 | C9 | Docs | S | C1–C8, C10 | configuration.md rewritten for r6; the CLI reference |
-| C10 | Lab and tests off `THINKPOL_*` | M | C1, C2 | the lab, the tests and the device-test kit on flags and written files; test switches renamed `THINKPOL_LAB_*`; `THINKPOL_*` no longer read, and `up` refuses them |
+| C10 | Lab and tests off `THINKPOL_*` | M | — | folded into C1 (owner, 2026-12-13): the lab, the tests and the device-test kit on flags and written files; test switches renamed `THINKPOL_LAB_*`; `THINKPOL_*` no longer read, and not refused |
 
 Filed as C1 TP-310, C2 TP-311, C3 TP-312, C4 TP-313, C5 TP-314, C6 TP-315, C7 TP-316, C8 TP-317, C9 TP-318, C10 TP-319.
 
@@ -290,6 +291,6 @@ C6, C7 and C8 can land on their own; C3 needs C7 first. C1 to C5 and C10 are one
 - **`config init`:** a device gets both transports; a server needs `-roles` and `-transports`, and on a bare host `-isolation supervisor`; `service install` passes them.
 - **Permissions:** files 0600, directories 0700; group- or world-readable state is refused.
 - **preferences.pb:** edited as a proto message; an unknown `split_tunnel` is `off`; a corrupt file exits 78.
-- **Tickets:** C3 is L after C1 and C7; the lab move is C10 (M) after C1 and C2; the docs ticket comes last.
+- **Tickets:** C3 is L after C1 and C7; the lab move is C10, folded into C1 (2026-12-13); the docs ticket comes last.
 
 **Link health:** its keys are [link-health](link-health.md#configuration)'s (amended by its r4 and r5).

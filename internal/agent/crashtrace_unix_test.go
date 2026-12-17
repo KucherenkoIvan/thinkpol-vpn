@@ -445,31 +445,35 @@ func TestTheTraceIsMadeRoots(t *testing.T) {
 	}
 }
 
-// A start keeps tracing only on a node known to be a device: by its node
-// file's mode, else, with none set, by its kind in the map; a server, a
+// A start keeps tracing only on a node known to be a device: by its
+// config.json's mode, else, without one, by its kind in the map; a server, a
 // node the map makes a server that runs as a device by default, one the
-// map doesn't hold and a state directory that can't be read stop tracing
-// at once, and so does a device mode the node file doesn't give.
+// map doesn't hold and a state directory or a config.json that can't be
+// read stop tracing at once, and so does a device mode config.json doesn't give.
 func TestOnlyAKnownDeviceKeepsTracing(t *testing.T) {
 	s := newTestSpace(t)
 	removed := s.stateDir(t, s.b, 1)
 	writeFile(t, filepath.Join(removed, MapFileName), s.buildWithout(t, 1, s.b), 0o644)
 	withMode := func(dir string, mode Mode) string {
-		writeFile(t, filepath.Join(dir, NodeFile), []byte(`{"mode": "`+string(mode)+`"}`), 0o600)
+		file := map[Mode]string{ModeDevice: deviceSample, ModeServer: serverSample}[mode]
+		writeFile(t, filepath.Join(dir, ConfigFile), []byte(file), 0o600)
 		return dir
 	}
+	refused := s.stateDir(t, s.b, 1)
+	writeFile(t, filepath.Join(refused, ConfigFile), []byte(`{"mode": "tunnel"}`), 0o600)
 	for name, tc := range map[string]struct {
 		cfg  Config
 		kept bool
 	}{
-		"a device by its node file":          {Config{Mode: ModeDevice, StateDir: withMode(s.stateDir(t, s.a, 1), ModeDevice)}, true},
-		"a server by its node file":          {Config{Mode: ModeServer, StateDir: withMode(s.stateDir(t, s.b, 1), ModeServer)}, false},
+		"a device by its config.json":        {Config{Mode: ModeDevice, StateDir: withMode(s.stateDir(t, s.a, 1), ModeDevice)}, true},
+		"a server by its config.json":        {Config{Mode: ModeServer, StateDir: withMode(s.stateDir(t, s.b, 1), ModeServer)}, false},
 		"a server by its flag":               {Config{Mode: ModeServer, StateDir: s.stateDir(t, s.b, 1)}, false},
 		"a device by its kind":               {Config{Mode: ModeDevice, StateDir: s.stateDir(t, s.b, 1)}, true},
-		"a server's kind, no mode":           {Config{Mode: ModeDevice, StateDir: s.stateDir(t, s.a, 1)}, false},
+		"a server's kind, no config.json":    {Config{Mode: ModeDevice, StateDir: s.stateDir(t, s.a, 1)}, false},
 		"of unknown kind":                    {Config{Mode: ModeDevice, StateDir: removed}, false},
 		"a device flag over a server's file": {Config{Mode: ModeDevice, StateDir: withMode(s.stateDir(t, s.b, 1), ModeServer)}, false},
 		"a config that wasn't read":          {Config{}, false},
+		"a config.json up refuses":           {Config{StateDir: refused}, false},
 		"a device's, unread config":          {Config{StateDir: s.stateDir(t, s.b, 1)}, true},
 	} {
 		t.Run(name, func(t *testing.T) {

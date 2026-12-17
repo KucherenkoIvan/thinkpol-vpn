@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -56,13 +57,32 @@ func platform() agent.Platform {
 	}
 }
 
-// runPlatform is platform with the lab's path queue
-// (labPathLegacyQueue): what up and worker run a data plane with.
+// runPlatform is platform with the lab's path queue and map poll
+// (labPathLegacyQueue, labMapPoll): what up and worker run a data plane
+// with.
 func runPlatform() (agent.Platform, error) {
 	p := platform()
-	n, err := labPathLegacyQueue(os.Getenv)
-	p.PathLegacyQueue = n
-	return p, err
+	var queueErr, pollErr error
+	p.PathLegacyQueue, queueErr = labPathLegacyQueue(os.Getenv)
+	p.MapPoll, pollErr = labMapPoll(os.Getenv)
+	return p, errors.Join(queueErr, pollErr)
+}
+
+// labMapPoll is how often a lab node (THINKPOL_LAB=1) checks its map file:
+// THINKPOL_LAB_MAP_POLL, a duration from 100 ms to 1 h, which the lab's
+// tests set to see a map taken soon, or only at a SIGHUP. Zero, the
+// agent's own period, anywhere else or unset; in a lab node any other
+// value is refused, so no test waits on a period it didn't set.
+func labMapPoll(getenv func(string) string) (time.Duration, error) {
+	v := getenv("THINKPOL_LAB_MAP_POLL")
+	if getenv("THINKPOL_LAB") != "1" || v == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 100*time.Millisecond || d > time.Hour {
+		return 0, fmt.Errorf("THINKPOL_LAB_MAP_POLL=%q: want a duration from 100ms to 1h", v)
+	}
+	return d, nil
 }
 
 // newRouteTable takes route-table enforcement, with its leak guard
