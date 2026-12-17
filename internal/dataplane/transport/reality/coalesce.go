@@ -85,7 +85,8 @@ func (l *link) WriteFrame(f []byte, more bool) (held int, capped bool, err error
 		c.buf = append(c.buf, f...)
 		c.frames++
 	}
-	// A frame adds less than a full record, so one is all it fills.
+	// f adds less than a full record, so it fills one at most: a second
+	// beside the one it found no room in.
 	switch {
 	case straddle && len(c.buf) >= maxPlaintext:
 		err = l.writeHeldLocked(maxPlaintext)

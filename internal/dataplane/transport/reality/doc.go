@@ -313,7 +313,7 @@
 // # Writes
 //
 // With coalescing on (the option coalesce, false by default until
-// TP-304's record-size gate passes), a link writes the
+// TP-338's record-size gate passes), a link writes the
 // frames the path layer already has queued as one stream of records, and
 // nothing waits at the writer (docs/design/transports.md "Writing what is
 // already queued"). The path layer's writer hands it each frame it takes
@@ -340,7 +340,7 @@
 // rest are the ends of the writer's runs, and what a lone handshake
 // message or liveness frame ended early.
 //
-// The unsent bound below meets the records at its 16 KiB floor, where a
+// The unsent bound above meets the records at its 16 KiB floor, where a
 // slow or LAN link's bound sits: a write is taken while the unsent bytes
 // are under the bound, and on Linux a writer blocked on it is woken once
 // they fall under half of it. So a coalescing link holds 8 to about 24
@@ -355,7 +355,9 @@
 // record) or at random (at most MaxRandomPadding bytes, and never past a
 // full record). Padding is per record, whatever the record carries: a
 // record of several frames is padded once, as a record of its size, and a
-// full record needs none. The map's batching window, jitter and cover
+// full record needs none. Under a map's buckets a record takes only the
+// whole frames that the largest bucket holds, so that its size is always a
+// bucket's; a frame longer than that is alone in its record. The map's batching window, jitter and cover
 // traffic are refused (transport.ErrUnsupportedShaping); the writes above
 // hold nothing back and are not a batching window. Overhead is 24 bytes
 // per packet (record header, inner content type, AEAD tag and frame

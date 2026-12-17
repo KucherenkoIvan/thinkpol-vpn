@@ -134,7 +134,7 @@
 //     "Writing what is already queued", TP-304): each transport's own
 //     choice. The path layer batches only to a link whose transport
 //     implements the optional BatchWriter and has batching on in its own
-//     options (reality: coalesce, off until TP-304's gate); every other
+//     options (reality: coalesce, off until TP-338's gate); every other
 //     link gets one frame per write. A stream transport may take
 //     the frames the path layer already has queued and write them as one
 //     stream of records, filling records while the backlog lasts and

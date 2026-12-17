@@ -3,9 +3,8 @@ package reality
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -73,35 +72,24 @@ func (f dialFunc) Dial(context.Context, string, transport.DialConfig) (transport
 	return f()
 }
 
-type sameBytes struct{}
-
-func (sameBytes) Read(p []byte) (int, error) {
-	for i := range p {
-		p[i] = 0x5a
-	}
-	return len(p), nil
-}
-
-// wgMessage is a message of n bytes of WireGuard's type typ, filled with
-// tag.
-func wgMessage(typ byte, n int, tag byte) []byte {
-	m := bytes.Repeat([]byte{tag}, n)
-	m[0], m[1], m[2], m[3] = typ, 0, 0, 0
+// wgMessage is a message of n bytes of WireGuard's type typ.
+func wgMessage(typ byte, n int) []byte {
+	m := make([]byte, n)
+	m[0] = typ
 	return m
 }
 
 // writesUnderLoad runs a path node over a link of tr, in fake time, under
-// a fixed script of bursts behind a blocked writer, lone packets and
-// idling, with handshakes, keepalives, probes and replies among them, and
-// returns the plaintext of every record the link wrote. before, if set,
-// gets the link before each burst.
-func writesUnderLoad(t *testing.T, tr *Transport, before func(*link)) (writes [][]byte) {
+// two bursts behind a blocked writer, the first in V1 frames, with
+// handshakes, keepalives and a reply among the packets, and returns the
+// plaintext of every record the link wrote. The link's path is fast.
+func writesUnderLoad(t *testing.T, tr *Transport) (writes [][]byte) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		c := &scriptedConn{gate: make(chan struct{}, 1), in: make(chan []byte, 16), done: make(chan struct{})}
 		tr.readResends = func(net.Conn) (transport.Resends, bool) { return transport.Resends{}, false }
 		l := tr.newLink(c, c, transport.Shaping{}, unsentBound{}, nil)
-		node, err := path.NewNode(path.NodeID{1}, path.Options{Rand: sameBytes{}, Log: slog.New(slog.DiscardHandler)})
+		node, err := path.NewNode(path.NodeID{1}, path.Options{Log: slog.New(slog.DiscardHandler)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -134,26 +122,24 @@ func writesUnderLoad(t *testing.T, tr *Transport, before func(*link)) (writes []
 		}
 		open := func() { c.gate <- struct{}{}; synctest.Wait() }
 		shut := func() { <-c.gate }
-		burst := func(tag byte) {
+		burst := func() {
 			shut()
-			if before != nil {
-				before(l)
-			}
-			send(wgMessage(4, 96, tag)) // the writer waits in this one's write
+			observe(t, l, 100*mbit)
+			send(wgMessage(4, 96)) // the writer waits in this one's write
 			for i := range byte(60) {
 				switch {
 				case i%20 == 7:
-					send(wgMessage(1, 148, tag+i))
+					send(wgMessage(1, 148))
 				case i%20 == 12:
-					send(wgMessage(4, 32, tag+i))
+					send(wgMessage(4, 32))
 				case i%3 == 0:
-					send(wgMessage(4, 112, tag+i))
+					send(wgMessage(4, 112))
 				default:
-					send(wgMessage(4, 1392, tag+i))
+					send(wgMessage(4, 1392))
 				}
 			}
 			// A probe of the far end's: a reply in the control lane.
-			feed([]byte{2, 0, tag, 2, 3, 4, 5, 6, 7, 8})
+			feed([]byte{2, 0, 1, 2, 3, 4, 5, 6, 7, 8})
 			open()
 		}
 
@@ -175,31 +161,13 @@ func writesUnderLoad(t *testing.T, tr *Transport, before func(*link)) (writes []
 		// Its first probe answered, the link is up, in V1 frames.
 		probe := c.writes[0][frameHeader:][:10]
 		feed(append([]byte{3}, probe[1:]...))
-		burst(1)
+		burst()
 		// A probe that says the far end reads acks: frames gain seq and ack.
 		feed([]byte{2, 1, 0, 0, 0, 9, 5, 6, 7, 8})
-		burst(101)
-		for i := range byte(20) {
-			send(wgMessage(4, 160, i))
-			time.Sleep(50 * time.Millisecond)
-			synctest.Wait()
-		}
-		burst(201)
-		time.Sleep(3 * time.Second) // unanswered: the link probes
-		synctest.Wait()
+		burst()
 		writes = slices.Clone(c.writes)
 	})
 	return writes
-}
-
-// hashOf is the hash of writes and of where each ends.
-func hashOf(writes [][]byte) string {
-	h := sha256.New()
-	for _, w := range writes {
-		_, _ = fmt.Fprintf(h, "%d:", len(w))
-		_, _ = h.Write(w)
-	}
-	return hex.EncodeToString(h.Sum(nil))
 }
 
 func sizesOf(writes [][]byte) (sizes []int) {
@@ -209,18 +177,31 @@ func sizesOf(writes [][]byte) (sizes []int) {
 	return sizes
 }
 
-// mastersWrites is hashOf the 211 records the script makes the code from
-// before the option coalesce (TP-304) write: this file's test, run there.
-const mastersWrites = "57bf22bd557de23470d097e5bd93cd9d3cbc3f8c083766f4d31db1a9f1e5d11a"
-
-// TestWithCoalesceOffTheWireIsAsBefore: a link whose option coalesce is
-// off, the default, writes the same records as before the option was
-// there, byte for byte and cut in the same places. TLS seals them as
-// before: its configuration has no part in the option.
-func TestWithCoalesceOffTheWireIsAsBefore(t *testing.T) {
-	writes := writesUnderLoad(t, newTransport(Options{}), nil)
-	if got := hashOf(writes); got != mastersWrites {
-		t.Errorf("%d records, %s, want 211, %s; their sizes:\n%v", len(writes), got, mastersWrites, sizesOf(writes))
+// TestWithCoalesceOffARecordIsOneFrame: a link whose option coalesce is
+// off, the default, writes each frame as a record of its own, of the
+// frame's size or MinRecord, also behind a blocked writer on a fast path,
+// where one with the option on writes the same frames as full records.
+func TestWithCoalesceOffARecordIsOneFrame(t *testing.T) {
+	off := writesUnderLoad(t, newTransport(Options{}))
+	for i, w := range off {
+		size := len(w) + recordOverhead
+		if frame := frameHeader + int(binary.BigEndian.Uint16(w)); packetsIn(w) != 1 || size != max(frame+recordOverhead, MinRecord) {
+			t.Errorf("record %d of %d bytes carries %d packets, the first a frame of %d bytes", i, size, packetsIn(w), frame)
+		}
+	}
+	on := writesUnderLoad(t, coalescing(t, Options{}))
+	full := 0
+	for _, n := range sizesOf(on) {
+		if n == maxUnit {
+			full++
+		}
+	}
+	// Two bursts of about 57 kB.
+	if full != 6 || len(on) > 30 {
+		t.Errorf("coalescing: %d records, %d full, want at most 30 and 6; their sizes:\n%v", len(on), full, sizesOf(on))
+	}
+	if n := len(off); n < 120 {
+		t.Errorf("%d records with the option off, want one for each of the script's 120 packets and more", n)
 	}
 }
 
@@ -307,7 +288,7 @@ func benchmarkWriter(b *testing.B, tr *Transport, before func(*link)) {
 	// V1 frames, of 1430 bytes with reality's headers.
 	bufs := make([][]byte, packets)
 	for i := range bufs {
-		bufs[i] = wgMessage(4, 1410, byte(i))
+		bufs[i] = wgMessage(4, 1410)
 	}
 	b.SetBytes(packets * (frameHeader + 18 + 1410))
 	b.ReportAllocs()

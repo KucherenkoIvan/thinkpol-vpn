@@ -4365,9 +4365,9 @@ type Link struct {
 	QueueFull          uint64 `protobuf:"varint,12,opt,name=queue_full,json=queueFull,proto3" json:"queue_full,omitempty"`
 	WgControlQueueFull uint64 `protobuf:"varint,13,opt,name=wg_control_queue_full,json=wgControlQueueFull,proto3" json:"wg_control_queue_full,omitempty"`
 	QueueExpired       uint64 `protobuf:"varint,14,opt,name=queue_expired,json=queueExpired,proto3" json:"queue_expired,omitempty"`
-	// The shortest round trip of the frames it wrote in the last few
-	// seconds, zero before one: rtt is the probes' smoothed one, which a
-	// link busy both ways doesn't send.
+	// The shortest round trip of its latest few seconds of samples, zero
+	// before one: tens of seconds old on an idle link. rtt is the probes'
+	// smoothed one, which a link busy both ways doesn't send.
 	MinRtt *durationpb.Duration `protobuf:"bytes,17,opt,name=min_rtt,json=minRtt,proto3" json:"min_rtt,omitempty"`
 	// Its transport's verdict on it as the node last asked
 	// (docs/design/link-health.md): only a dialed link the node holds is

@@ -746,9 +746,9 @@ message Link {
   // Moved into diag under the same names (reality's).
   reserved 15, 16;
   reserved "resent_share", "unsent_bound";
-  // The shortest round trip of the frames it wrote in the last few
-  // seconds, zero before one: rtt is the probes' smoothed one, which a
-  // link busy both ways doesn't send.
+  // The shortest round trip of its latest few seconds of samples, zero
+  // before one: tens of seconds old on an idle link. rtt is the probes'
+  // smoothed one, which a link busy both ways doesn't send.
   google.protobuf.Duration min_rtt = 17;
   // Its transport's verdict on it as the node last asked
   // (docs/design/link-health.md): only a dialed link the node holds is

@@ -44,7 +44,7 @@ Measured in the lab (2026-12-02, LAN-like, a relay in container mode between two
 ## Notes
 **Status: built 2026-12-17 (phase 2); the design is r5, 2026-12-13, approved by the owner. What was measured is in docs/design/transports.md "As built" and the Log.**
 
-- **Batching is each transport's own choice (r5, owner, 2026-12-13).** Large records mimic a browser, which suits `reality` and may not suit other transports, so core has no switch: it batches only to a link whose transport implements `BatchWriter` and has batching on in its own options; every other link gets one frame per write. `reality`'s option is `transports.reality.options.coalesce`, `false` until both gates pass; the gate-2 ticket flips it to `true`. The lab switch sets it.
+- **Batching is each transport's own choice (r5, owner, 2026-12-13).** Large records mimic a browser, which suits `reality` and may not suit other transports, so core has no switch: it batches only to a link whose transport implements `BatchWriter` and has batching on in its own options; every other link gets one frame per write. `reality`'s option is `transports.reality.options.coalesce`, `false` until both gates pass; the gate-2 ticket flips it to `true`. The lab sets it in config.json.
 - TP-305 changed the same reality write path and is merged; how the two meet is in the design (below), now measured.
 - Found by the TP-299 research; the research branch is never merged. Its numbers predate TP-302 and TP-305.
 
@@ -112,7 +112,7 @@ The rule is in docs/design/transports.md, "Writing what is already queued". The 
   - The reverse direction's inner acks stay a tell (question 7).
 
 ### Gate 1: the censor matrix with coalescing on
-1. **The matrix as is.** Run `make lab-test` and `make lab-test-rhythm-real` on the branch with `THINKPOL_LAB_REALITY_COALESCE=on` for every node: the lab passes it to `thinkpol up`, which sets `transports.reality.options.coalesce`, and `up` passes that to its server workers with the transport's options in their worker config.
+1. **The matrix as is.** Run `make lab-test` and `make lab-test-rhythm-real` on the branch with `transports.reality.options.coalesce` on in every node's config.json (TP-310), which a server's workers get in their worker config.
    - Pass: every cell has the result master's RESULTS.md has. `reality`'s rhythm cell is still the known tell, blocked by count or by burst only, and the idle cells pass. RESULTS.md is regenerated from a cited run and committed.
    - **The light check.** From the held cells' traces (`THINKPOL_LAB_TRACES`), compare each link's record count with its frame count (the link's packets and control frames out, from its status). They must be equal, one record per frame: the matrix doesn't load the link, and a green matrix alone doesn't prove coalescing safe. (A count of records longer than one frame's would read 0 even when two small frames shared one 512-byte record.)
 2. **A new signal in the lab's censor: a small record inside a bulk window.** It is part of wireguard-rhythm, with its own block reason.
@@ -168,7 +168,7 @@ The rule is in docs/design/transports.md, "Writing what is already queued". The 
   - the writer: `more` after `admit()`, a flush before any wait, `PathView.CurrentRate` from the pace estimator's current half window, the control-lane rule (its run state from `capped`) for handshakes and liveness frames, the cut budget for handshakes, and a too-long frame refused alone before it joins;
   - `written` once a frame's last byte is written, seqs stamped in order;
   - the pace estimator's minimum round trip in the link's status (`min_rtt`, a `LinkStatus` field numbered after H1's reserved 15–16), for the slow-link lab. TP-304 lands after TP-320 (H1).
-- The option: `reality`'s `Configure` validates `coalesce` (bool, default false); path batches only to a link whose transport implements `BatchWriter` and reports batching on. The lab switch: cmd/thinkpol/platform.go reads `THINKPOL_LAB_REALITY_COALESCE=on|off` under `THINKPOL_LAB=1` (as `labPathLegacyQueue` does) and sets the option; `WorkerConfig` carries it to server workers with the transport's options, because workers start with an empty environment.
+- The option: `reality`'s `Configure` validates `coalesce` (bool, default false); path batches only to a link whose transport implements `BatchWriter` and reports batching on. The lab sets it in each node's config.json (TP-310); `WorkerConfig` carries it to server workers with the transport's options, because workers start with an empty environment.
 - lab: coalesce_test.go (throughput, latency, slow link), coalesce_interop_test.go, lab/README.md, the Makefile's LAB_LONG_TESTS. Gate 1 and gate 2 files go with their tickets (below).
 - docs: drop "owner's design review pending" and add the phase 2 measurements.
 

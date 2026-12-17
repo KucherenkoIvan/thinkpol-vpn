@@ -828,9 +828,10 @@ type LinkStatus struct {
 	Up     bool
 	UpFor  time.Duration
 	RTT    time.Duration
-	// MinRTT is the shortest round trip measured in the last few seconds
-	// (transport.PathView.MinRTT), 0 before one: RTT is the probes'
-	// smoothed one, which a busy link doesn't send.
+	// MinRTT is the shortest round trip of the link's latest few seconds
+	// of samples (transport.PathView.MinRTT), 0 before one. RTT is the
+	// probes' smoothed one, which a busy link doesn't send; an idle link's
+	// MinRTT may be tens of seconds old.
 	MinRTT     time.Duration
 	PacketsIn  uint64
 	PacketsOut uint64

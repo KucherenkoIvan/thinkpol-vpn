@@ -238,7 +238,7 @@ A real node can't be changed by any of these: `thinkpol` reads one only with `TH
 | `THINKPOL_LAB_THROUGHPUT` | set to 1, `TestLinkThroughputUnderDelay` measures throughput over reality under delay and logs a table, judging nothing; unset, it skips |
 | `THINKPOL_LAB_COALESCE` | set to 1, the tests of `reality`'s coalescing that judge rates and round trips run (`TestCoalescingThroughputFloor`, `TestCoalescingKeepsLightLoadLatency`, `TestCoalescingOnASlowLink`, `TestCoalescingInterop`; 5 to 30 minutes each), alone on the machine; unset, they skip, and `TestCoalescingReachesEveryWriter`, which counts records, still runs |
 | `THINKPOL_LAB_COALESCE_RUNS` | their runs per arm (default 3) |
-| `THINKPOL_LAB_COALESCE_PEER` | a checkout of the commit before coalescing, whose `thinkpol` device-b runs in `TestCoalescingInterop`; unset, it skips |
+| `THINKPOL_LAB_COALESCE_PEER` | a checkout from before coalescing that reads `config.json`, whose `thinkpol` device-b runs in `TestCoalescingInterop`; unset, it skips |
 | `THINKPOL_LAB_THROUGHPUT_ROWS` | its rows, `rtt[/loss[/jitter]],...` (default `0,25ms,50ms,100ms,50ms/0.5%`) |
 | `THINKPOL_LAB_THROUGHPUT_MODES` | its devices' TUN offloads per row, `on` and/or `off` (default `on,off`) |
 | `THINKPOL_LAB_THROUGHPUT_LATE` | set, its first row's delay goes on under live links instead of before the agents start |

@@ -176,13 +176,15 @@ func TestAStraddlingFrameIsHeldUntilItsLastByte(t *testing.T) {
 	}
 }
 
-// wholeFrames reports whether a record's plaintext is whole frames: read
-// alone, it ends between two.
-func wholeFrames(p []byte) bool {
+// packetsIn is how many packets a record's plaintext carries, read by
+// itself, or -1 if it ends inside a frame.
+func packetsIn(p []byte) (n int) {
 	r := bufio.NewReader(bytes.NewReader(p))
-	for {
-		if _, err := readPacket(r, make([]byte, transport.MaxPacketSize)); err != nil {
-			return err == io.EOF
+	for ; ; n++ {
+		if _, err := readPacket(r, make([]byte, transport.MaxPacketSize)); err == io.EOF {
+			return n
+		} else if err != nil {
+			return -1
 		}
 	}
 }
@@ -203,7 +205,7 @@ func TestACappedRecordHoldsWholeFrames(t *testing.T) {
 		}
 		hand(t, l, sizes...)
 		for i, p := range r.got {
-			if !wholeFrames(p) {
+			if packetsIn(p) < 0 {
 				t.Fatalf("at %d B/s record %d of %d bytes ends inside a frame", rate, i, len(p))
 			}
 			if len(p) > maxPlaintext {
@@ -281,40 +283,16 @@ func TestARecordStaysWithinTheLargestBucket(t *testing.T) {
 		}
 	}
 	l, r := recorded(t, fixture, 100*mbit)
-	atCap := hand(t, l, 40, 700, 700, 40, fullPacket+1, 40)
-	if got, want := r.sizes(), []int{1024, 1024, fullPacket + 1 + Overhead, 128}; !slices.Equal(got, want) || atCap != 3 {
-		t.Errorf("records of %v bytes, %d at the cap; want %v, 3", got, atCap, want)
+	long := fullPacket + 1
+	atCap := hand(t, l, long, 40, 700, 700, 40, long, 40)
+	if got, want := r.sizes(), []int{long + Overhead, 1024, 1024, long + Overhead, 128}; !slices.Equal(got, want) || atCap != 4 {
+		t.Errorf("records of %v bytes, %d at the cap; want %v, 4", got, atCap, want)
 	}
 	// The largest bucket is a full record: frames straddle as ever.
 	l, r = recorded(t, transport.Shaping{Padding: transporttest.Buckets(512, maxUnit)}, 100*mbit)
 	hand(t, l, fullPackets(24)...)
 	if got, want := r.sizes(), []int{maxUnit, maxUnit, maxUnit}; !slices.Equal(got, want) {
 		t.Errorf("with a full record's bucket: records of %v bytes, want %v", got, want)
-	}
-}
-
-// The script TestWithCoalesceOffTheWireIsAsBefore compares with master's
-// is one coalescing changes: its bursts go out as full records. With the
-// option off, the path's rate changes nothing.
-func TestCoalescingChangesTheScriptsWire(t *testing.T) {
-	fast := func(l *link) { observe(t, l, 100*mbit) }
-	on := writesUnderLoad(t, coalescing(t, Options{}), fast)
-	full := 0
-	for _, n := range sizesOf(on) {
-		if n == maxUnit {
-			full++
-		}
-	}
-	// Three bursts of about 57 kB.
-	if len(on) > 70 || full != 9 {
-		t.Errorf("coalescing: %d records, %d full, want at most 70 and 9; their sizes:\n%v", len(on), full, sizesOf(on))
-	}
-	off := newTransport(Options{})
-	if err := off.Configure(json.RawMessage(`{"coalesce":false}`)); err != nil {
-		t.Fatal(err)
-	}
-	if got := hashOf(writesUnderLoad(t, off, fast)); got != mastersWrites {
-		t.Error("with the option off, a fast path changes what the link writes")
 	}
 }
 

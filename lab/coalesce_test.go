@@ -396,10 +396,11 @@ func pings(from *lab.Node, to netip.Addr, d time.Duration) []time.Duration {
 // with coalescing than without: the median within the larger of 0.2 ms and
 // 10 %, the 95th percentile within 25 %, each the median of the runs'.
 //
-// Judged with the CPUs kept from sleeping. Left alone, a ping's round trip is
-// mostly CPUs waking up, and the arm that writes a record per packet keeps
-// them awake by its own work: its ping beside the transfer is then faster
-// than on an idle link. Those cells are logged, not judged.
+// The arms are compared with the CPUs kept from sleeping. Left alone, a
+// ping's round trip is likely mostly CPUs waking up, and the arm that
+// writes a record per packet keeps them awake by its own work. There each
+// arm is held to itself: its ping beside the transfer takes no longer than
+// on its idle link.
 func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 	runs := coalesceRuns(t)
 	k := newCoalesceLab(t)
@@ -407,7 +408,9 @@ func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 	type key struct{ arm, load string }
 	p50, p95 := map[key][]time.Duration{}, map[key][]time.Duration{}
 	measure := func(arm, load string) {
+		before := writtenBy(t, k.devA)
 		rtts := pings(k.devA, k.b4, d)
+		wrote := writtenBy(t, k.devA).since(before)
 		if want := int(d / (200 * time.Millisecond)); len(rtts) < want*9/10 {
 			t.Errorf("coalesce %s, %s: %d of %d pings answered", arm, load, len(rtts), want)
 			return
@@ -416,7 +419,7 @@ func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 		cell := key{arm, load}
 		p50[cell] = append(p50[cell], at(50))
 		p95[cell] = append(p95[cell], at(95))
-		t.Logf("TP304 coalesce %s, %s: ping p10 %v, p25 %v, median %v, p75 %v, p90 %v, p95 %v", arm, load, at(10), at(25), at(50), at(75), at(90), at(95))
+		t.Logf("TP304 coalesce %s, %s: ping p10 %v, p25 %v, median %v, p75 %v, p90 %v, p95 %v; device-a wrote %s", arm, load, at(10), at(25), at(50), at(75), at(90), at(95), wrote)
 	}
 	loaded := func(arm, load string) {
 		done := make(chan struct{})
@@ -443,6 +446,13 @@ func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 		m, m0 := medianOf(p50[key{"on", load}]), medianOf(p50[key{"off", load}])
 		q, q0 := medianOf(p95[key{"on", load}]), medianOf(p95[key{"off", load}])
 		t.Logf("TP304 %s: ping median on %v, off %v; p95 on %v, off %v", load, m, m0, q, q0)
+		if load == "50 Mbit/s" {
+			for _, arm := range []string{"on", "off"} {
+				if busy, idle := medianOf(p50[key{arm, load}]), medianOf(p50[key{arm, "idle"}]); busy == 0 || busy > idle {
+					t.Errorf("coalesce %s: ping median %v beside the transfer, want no more than its idle link's %v", arm, busy, idle)
+				}
+			}
+		}
 		if !strings.HasSuffix(load, "CPUs awake") {
 			continue
 		}
@@ -485,6 +495,9 @@ func TestCoalescingOnASlowLink(t *testing.T) {
 			got[arm] = append(got[arm], r.pingMedian)
 			t.Logf("TP304 coalesce %s %s", arm, r)
 			t.Logf("TP304 coalesce %s at %g Mbit/s: %s, commonest %s; rtt %v, min_rtt %v", arm, cell.rate, sizeSummary(sizes), commonest(sizes, 6), rtts, mins)
+			if len(sizes) < 1000 {
+				t.Fatalf("coalesce %s at %g Mbit/s: %d records captured, want 1000 or more: the upload didn't load the link", arm, cell.rate, len(sizes))
+			}
 			if arm == "on" {
 				late := sizes[len(sizes)/2:]
 				if over := countOver(late, cell.most); over > 0 {
@@ -520,9 +533,10 @@ func commonest(sizes []int, n int) string {
 }
 
 // TestCoalescingInterop: device-b on the thinkpol of another checkout
-// (THINKPOL_LAB_COALESCE_PEER, the commit before coalescing), the rest
-// coalescing: no node reports a read error or a link lost, and each way of a
-// transfer carries, within 10 %, what it does with device-b on this build.
+// (THINKPOL_LAB_COALESCE_PEER, from before coalescing), the rest
+// coalescing: no device counts a failed read or a malformed frame, the
+// relay logs no failed read, no link is lost, and each way of a transfer
+// carries, within 10 %, what it does with device-b on this build.
 // From device-b that is this build with the option off: the old one writes a
 // record per packet, so it can't send as fast as one that coalesces.
 func TestCoalescingInterop(t *testing.T) {
@@ -553,7 +567,7 @@ func TestCoalescingInterop(t *testing.T) {
 			k.peerEnv = []string{"PATH=/opt/peer:" + path}
 		}
 		k.start("on")
-		was := linksUpSince(t, k.devA, k.devB)
+		was, relayFrom := linksUpSince(t, k.devA, k.devB), len(k.procs[0].Output())
 		to := k.iperf(k.devA, k.devB, k.b4, 20*time.Second)
 		from := k.iperf(k.devB, k.devA, k.a4, 20*time.Second)
 		down[arm], up[arm] = append(down[arm], to.mbit), append(up[arm], from.mbit)
@@ -570,13 +584,21 @@ func TestCoalescingInterop(t *testing.T) {
 		if now := linksUpSince(t, k.devA, k.devB); now != was {
 			t.Errorf("a link was replaced under the transfers: up since %s, then %s", was, now)
 		}
-		for _, n := range []*lab.Node{k.devA, k.devB, k.relay} {
+		for _, n := range []*lab.Node{k.devA, k.devB} {
 			c, err := deviceCounters(n, 10*time.Second)
-			if err != nil && n != k.relay {
-				t.Error(err)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if c["path.read_errors"] != 0 || c["path.malformed"] != 0 {
-				t.Errorf("%s: %d read errors, %d malformed frames", n.Name, c["path.read_errors"], c["path.malformed"])
+			for _, name := range []string{"path.read_failed", "path.malformed"} {
+				if v, ok := c[name]; !ok || v != 0 {
+					t.Errorf("%s: %s is %d (in its status: %v), want 0", n.Name, name, v, ok)
+				}
+			}
+		}
+		// The relay's links are its worker's, whose counters no status has.
+		for line := range strings.Lines(k.procs[0].Output()[relayFrom:]) {
+			if strings.Contains(line, "link read failed") || strings.Contains(line, "link closed") {
+				t.Errorf("server-1 under the transfers: %s", line)
 			}
 		}
 	})

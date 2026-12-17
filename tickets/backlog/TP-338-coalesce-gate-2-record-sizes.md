@@ -30,6 +30,7 @@ Measure the tunnel's record sizes with coalescing on against a browser's bulk tr
 - [ ] the 20 Mbit/s path-limited cell judged against master: the on arm's L1 distance to the browser's bin shares is at most the off arm's
 - [ ] medium: the histograms side by side; the on arm's L1 distance is at most the off arm's
 - [ ] reverse direction: on has no more records per MB of loaded data and no larger floor share than off; both documented against the browser's
+- [ ] seconds 0 to 2 of a transfer that follows 10 s of idle judged too, beside the browser's: the record cap falls back to one frame after any idle spell, not only on a new link
 - [ ] the 5 Mbit/s cell writes only 1,452 and 2,882 among full-size records
 - [ ] the LAN sizes from the writer's counter agree with the capture within 1 % in the 20 Mbit/s cells; a run with an incomplete capture is invalid
 - [ ] the comb trigger: if in any cell the on arm's comb share is 50 % or more while the browser's is under 5 %, a follow-up ticket that shapes partial records is filed and lands before the flip
@@ -45,3 +46,4 @@ Measure the tunnel's record sizes with coalescing on against a browser's bulk tr
 ## Log
 - 2026-12-13 created in backlog (TP-304 design r5, approved by the owner 2026-12-13)
 - 2026-12-13 docs: depends on TP-310 (owner, 2026-12-13: the order coalescing, configuration revision, Windows)
+- 2026-12-17 from TP-304's review: the start of a transfer after an idle spell is judged too

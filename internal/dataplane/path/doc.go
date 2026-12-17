@@ -64,7 +64,7 @@
 // losses.
 //
 // To a link whose transport implements transport.BatchWriter and has
-// coalescing on in its own options (reality's coalesce, off until TP-304's
+// coalescing on in its own options (reality's coalesce, off until TP-338's
 // record-size gate passes; docs/design/transports.md "Writing what is
 // already queued"), the writer hands the transport each
 // frame it takes, in the lanes' order, and says whether frames still wait
