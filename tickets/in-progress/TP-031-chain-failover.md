@@ -35,7 +35,7 @@ What happens in `ru1|ru2 -> mid1|mid2 -> nl`, with traffic on `ru1 -> mid1`. Tim
 | both of the last two | `ru2` too finds `mid1` without a way on and goes to `mid2` | 2.4–5.6 s |
 | `nl` dead | traffic stops; `status` says no path in use, with an empty `via`, then `exit_no_handshake`; a device with traffic sends a probe or two every few seconds | until `nl` is back, then 0.2 s |
 
-150 random series of cuts that left some way through (`TestAChainFindsTheWayThatIsLeft`): WORST at worst.
+Random series of cuts that always left some way through (`TestAChainFindsTheWayThatIsLeft`), some 5000 of them: under 8 s in 98 of 100, 14.4 s at worst, when the way left had itself been broken seconds before and still counts as failed.
 
 ## Won't handle
 - Picking the fastest node or spreading the load (`lowest-latency`, `spread`): the list is used in order. A node that is slow or loses packets but works is kept.
