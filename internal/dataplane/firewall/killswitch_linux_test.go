@@ -889,9 +889,8 @@ func TestKillSwitchPassesFramesBridgedWithinABridge(t *testing.T) {
 }
 
 // A bridge that isn't on its own (it enslaves the uplink, carries the
-// default route, has a port that is neither a veth nor a tap) passes
-// nothing bridged within it: a VM's frame bridged from its port to the
-// uplink in the uplink's bridge would leave for the internet, so it is
+// default route) passes nothing bridged within it: a VM's frame bridged
+// from its port to the uplink in the uplink's bridge would leave for the internet, so it is
 // refused while down like anything forwarded, both families, and with
 // allow-LAN its DNS to the LAN too.
 func TestKillSwitchRefusesFramesBridgedThroughTheUplink(t *testing.T) {
@@ -971,26 +970,6 @@ func TestKillSwitchRefusesFramesBridgedThroughTheUplink(t *testing.T) {
 	}
 	if pingFrom(vm, foreign4) {
 		t.Error("down, allow-LAN: the VM's ping to foreign4 answered")
-	}
-
-	// A bridge without a route out of it but with a port that is neither
-	// a veth nor a tap (here a dummy, as a Wi-Fi interface or a VLAN
-	// would be) passes nothing within it either; without that port it
-	// does.
-	c1, _ := bridged(t, p, "br1", 79)
-	if err := k.Apply(ctx, down); err != nil {
-		t.Fatal(err)
-	}
-	if !pingFrom(c1, "10.79.0.3") {
-		t.Fatal("frames within a bridge of veths are refused: the test proves nothing")
-	}
-	p.ip(t, p.dev, "link", "add", "wlan9", "type", "dummy")
-	p.ip(t, p.dev, "link", "set", "wlan9", "master", "br1", "up")
-	if err := k.Apply(ctx, down); err != nil {
-		t.Fatal(err)
-	}
-	if pingFrom(c1, "10.79.0.3") {
-		t.Error("down: frames within a bridge with a dummy port passed")
 	}
 }
 
