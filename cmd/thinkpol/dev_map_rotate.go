@@ -19,10 +19,8 @@ func init() {
 	})
 }
 
-// Rotating is the pre-controller way to change a running network: the spec
-// is rebuilt with fresh link secrets and a version past the map the nodes
-// hold, so they take it. Copying the file to the nodes is the runbook's
-// (docs/runbook-pre-controller.md); the controller publishes maps from M4.
+// The pre-controller way to change a running network; copying the file to
+// the nodes is docs/runbook-pre-controller.md's.
 func runDevMapRotate(_ context.Context, e env, args []string) error {
 	fs := flag.NewFlagSet("dev map rotate", flag.ContinueOnError)
 	dir := fs.String("keys", "keys", "key directory: space.key, space.pub and <name>.pub for every node")

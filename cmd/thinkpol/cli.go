@@ -17,19 +17,17 @@ import (
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-// command is one subcommand. Its path is space-separated ("version",
-// "dev map build"): a command group is nothing but a shared prefix, so
-// adding `dev lists build` is one new file that registers that path.
+// A command's path is space-separated ("dev map build"); a group is nothing
+// but a shared prefix.
 type command struct {
 	path        string
-	args        string // argument synopsis, e.g. "[-out file] <spec.yaml>"
+	args        string // synopsis, e.g. "[-out file] <spec.yaml>"
 	summary     string
-	hidden      bool // runs, but is left out of the usage listings (internal commands)
-	ownsSignals bool // long-running under app.RunWith, which owns SIGINT/SIGTERM: main installs no NotifyContext for it
+	hidden      bool // left out of the usage listings
+	ownsSignals bool // runs under app.RunWith, which owns SIGINT/SIGTERM
 	run         func(ctx context.Context, e env, args []string) error
 }
 
-// env is the process's standard streams, swapped for buffers in tests.
 type env struct {
 	stdin  io.Reader
 	stdout io.Writer
@@ -56,17 +54,14 @@ func register(c command) {
 }
 
 var (
-	// errUsage from a command makes run print the command's synopsis and
-	// exit with exitUsage.
+	// errUsage makes run print the command's synopsis.
 	errUsage = errors.New("usage")
 	// errUsagePrinted is errUsage after parseFlags already printed it.
 	errUsagePrinted = errors.New("usage printed")
 )
 
 // parseFlags parses args into fs, which must be named after the command's
-// path. -h prints the synopsis and the flags and returns flag.ErrHelp (exit
-// 0); a bad flag prints the error and the same help (exitUsage, where Go's
-// flag package would exit 2).
+// path. A bad flag exits with exitUsage, where Go's flag package would exit 2.
 func parseFlags(fs *flag.FlagSet, e env, args []string) error {
 	fs.SetOutput(e.stderr)
 	fs.Usage = func() {
@@ -82,8 +77,6 @@ func parseFlags(fs *flag.FlagSet, e env, args []string) error {
 	return nil
 }
 
-// apiCommand is the flag set of a command that talks to the running
-// node's local API: its own flags, and the API's -socket.
 type apiCommand struct {
 	*flag.FlagSet
 	socket *string
@@ -94,9 +87,7 @@ func newAPICommand(name string) apiCommand {
 	return apiCommand{fs, fs.String("socket", agent.DefaultAPISocket(), "the local API's socket")}
 }
 
-// dial parses args, refuses them (errUsage) unless argsOK says the
-// command takes what they hold, and dials the local API. The caller
-// closes the client.
+// dial's caller closes the client.
 func (c apiCommand) dial(e env, args []string, argsOK func(*flag.FlagSet) bool) (*localapi.Client, error) {
 	if err := parseFlags(c.FlagSet, e, args); err != nil {
 		return nil, err
@@ -107,15 +98,10 @@ func (c apiCommand) dial(e env, args []string, argsOK func(*flag.FlagSet) bool) 
 	return localapi.Dial(*c.socket)
 }
 
-// printOutcome prints the status a call that changes the node returned
-// with no error. A call that failed with exitFailure (the state not
-// reached, or reached in part: connected without DNS protection, a
-// toggle kept while the kill switch isn't enforced, a preset kept and
-// enforced failing closed) prints the status as it is now, if the service
-// still answers within statusAfterFailure: the verdict's 1 is "not
-// reached, with the status printed", so the failure is read with where
-// it left the node. err is returned either way, with the status's
-// printing error, if any.
+// printOutcome prints the status after a call that changes the node. A
+// failure with exitFailure may have changed the node in part (connected
+// without DNS protection, a preset kept but failing closed), so it prints
+// the current status too, if the service still answers.
 func printOutcome(ctx context.Context, e env, c *localapi.Client, st *localapiv1.Status, err error) error {
 	if err == nil {
 		return localapi.WriteStatus(e.stdout, st, time.Now())
@@ -132,21 +118,15 @@ func printOutcome(ctx context.Context, e env, c *localapi.Client, st *localapiv1
 	return errors.Join(err, localapi.WriteStatus(e.stdout, now, time.Now()))
 }
 
-// statusAfterFailure bounds printOutcome's second call: the failure is
-// told whether or not the status comes.
 const statusAfterFailure = 5 * time.Second
 
-// noArgs and oneArg are apiCommand.dial's usual argsOK.
 func noArgs(fs *flag.FlagSet) bool { return fs.NArg() == 0 }
 func oneArg(fs *flag.FlagSet) bool { return fs.NArg() == 1 }
 
-// onOffArgs takes no argument or one, on or off: a toggle's command.
 func onOffArgs(fs *flag.FlagSet) bool {
 	return fs.NArg() == 0 || fs.NArg() == 1 && (fs.Arg(0) == "on" || fs.Arg(0) == "off")
 }
 
-// commandWords counts args' leading words: the command path's candidate
-// words. Flags and arguments with spaces end a path.
 func commandWords(args []string) int {
 	words := 0
 	for words < len(args) && !strings.HasPrefix(args[words], "-") && !strings.ContainsAny(args[words], " \t\n") {
@@ -155,8 +135,6 @@ func commandWords(args []string) int {
 	return words
 }
 
-// matchCommand resolves args' leading words to a registered command,
-// with the arguments after its path.
 func matchCommand(args []string) (command, []string, bool) {
 	for n := commandWords(args); n > 0; n-- {
 		if c, ok := commands[strings.Join(args[:n], " ")]; ok {
@@ -210,8 +188,8 @@ func run(ctx context.Context, e env, args []string) int {
 	return exitUsage
 }
 
-// codeSuffix is the local API's code for err, " [code]", so a script
-// reads which refusal it was from stderr; empty when the API named none.
+// codeSuffix is the local API's code for err, " [code]", for scripts to read
+// from stderr.
 func codeSuffix(err error) string {
 	var refusal localapi.Error
 	if !errors.As(err, &refusal) || refusal.Code() == "" {
@@ -233,7 +211,6 @@ func isGroup(prefix string) bool {
 	return false
 }
 
-// synopsis prints one command's usage line and summary.
 func synopsis(w io.Writer, path string) {
 	c, ok := commands[path]
 	if !ok {
@@ -249,7 +226,6 @@ func synopsis(w io.Writer, path string) {
 	_, _ = fmt.Fprintln(w, line)
 }
 
-// listCommands prints the visible commands under group ("" for all).
 func listCommands(w io.Writer, group string) {
 	prefix, head := "", "thinkpol"
 	if group != "" {

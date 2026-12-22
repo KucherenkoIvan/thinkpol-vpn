@@ -18,8 +18,7 @@ func init() {
 	})
 }
 
-// What config check asks of the host it runs on (a test's: fakes): whether
-// its OS runs a node in the mode, and whether this is a container.
+// Variables so that tests can fake the host.
 var (
 	supportedMode = agent.Supported
 	checkConfined = supervisor.CheckConfined

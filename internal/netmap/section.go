@@ -10,67 +10,43 @@ import (
 	netmapv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap/v1"
 )
 
-// SectionReader is the section reader this package implements. Build marks
-// every section with the lowest reader that understands it, and Open
-// refuses sections that need a newer one. Raise it, and mark the sections
-// that use a new field, when older nodes must not silently ignore the
-// field. A node that refuses its section keeps its last map and stops
-// taking newer ones (revocations included), so a field whose absence fails
-// open (a node admitting what it shouldn't) is better kept out of the map
-// by Build than left to newer readers: ingress is (devices' links to a
-// server with ingress off are never written).
+// SectionReader is the section reader this package implements. Raise it, and
+// mark the sections that use a new field, when older nodes must not silently
+// ignore the field. A node that refuses its section keeps its last map and
+// stops taking newer ones (revocations included), so a field whose absence
+// fails open is better kept out of the map by Build, as ingress is.
 const SectionReader = 2
 
-// MinSectionReader is the oldest section this package reads. Reader 2 is
-// the configuration revision's section (r6): addresses with their
-// network's length, a server's roles and listeners under node.server,
-// names under Section.dns, and reader 1's field numbers reserved. The two
-// layouts don't overlap, so neither side reads the other's sections: a
-// reader-1 node refuses a reader-2 section (it needs a newer reader), and
-// this package refuses a reader-1 section (from an older builder) rather
-// than read it as a node with no addresses or roles
-// (docs/design/config-revision.md).
+// MinSectionReader is the oldest section this package reads. Reader 1's layout
+// doesn't overlap reader 2's: an old section must be refused, or it would read
+// as a node with no addresses or roles (docs/design/config-revision.md).
 const MinSectionReader = 2
 
-// Section is one node's need-to-know part of the map: its own settings and
-// the nodes it talks to, every one known by an opaque id. New needs (rules,
-// guest spaces, telemetry) are new fields here and in the schema.
+// Section is one node's need-to-know part of the map.
 type Section struct {
-	// MinReader is the reader level the section was marked with, as Open
-	// read it (for inspection). Build ignores it: it marks every section
-	// itself.
+	// MinReader is what Open read, for inspection; Build ignores it.
 	MinReader uint32
 
 	Node NodeSettings
-	// Peers are end-to-end WireGuard peers.
-	Peers []Peer
-	// Links are adjacent nodes this node dials.
-	Links []Link
-	// Inbound are adjacent nodes allowed to connect to this node's listeners
-	// (inbound_allowlist on the wire).
+	// Peers are end-to-end WireGuard peers; Links and Inbound are adjacent nodes.
+	Peers   []Peer
+	Links   []Link
 	Inbound []InboundLink
-	// Routes are the forwarding table for relayed packets.
+	// Routes are for relayed packets.
 	Routes []Route
-	// Blobs are the blobs this node uses, named; each is in the header.
+	// Each blob is in the header too.
 	Blobs []BlobRef
-	// Rules are the space's default routing rules, in order: the first
-	// that matches a destination decides it. A device may override them
-	// locally (dataplane/rules). routing_rules on the wire.
-	Rules []Rule
-	// Chains are the chains rules send traffic through.
-	Chains []Chain
-	// Presets are what a device's rule presets are built from
-	// (device_presets on the wire).
+	// Rules are in order: the first that matches a destination decides it. A
+	// device may override them locally (dataplane/rules).
+	Rules   []Rule
+	Chains  []Chain
 	Presets RulePresets
 	// SpaceName is the zone of the space's overlay names,
-	// `<node>.<space>.internal`, dns.space_name on the wire. Names are in
-	// devices' sections only (a server's holds no member names); empty: no
-	// overlay names.
+	// `<node>.<space>.internal`. In devices' sections only: a server's holds
+	// no member names.
 	SpaceName string
 }
 
-// NodeKind is what a node is: a server (a VPS, whose roles are its
-// settings: ingress, relay, egress) or a device.
 type NodeKind uint8
 
 const (
@@ -90,68 +66,49 @@ func (k NodeKind) String() string {
 	return "NodeKind(" + strconv.Itoa(int(k)) + ")"
 }
 
-// NodeSettings are the recipient node's own settings.
 type NodeSettings struct {
 	ID NodeID
 	// Kind is not on the wire: a node is a server exactly when its section
 	// has server settings.
-	Kind NodeKind
-	// The node's overlay addresses. On the wire each is one field with its
-	// network's length, address_v4 `100.64.0.7/10` and address_v6.
+	Kind       NodeKind
 	IPv4, IPv6 netip.Addr
-	// The space's overlay ranges: inside 100.64.0.0/10, and a ULA /48. Not
-	// on the wire: the masked network of address_v4 and address_v6.
+	// The space's overlay ranges. Not on the wire: the masked network of each
+	// address, which is sent with its network's length.
 	IPv4Network, IPv6Network netip.Prefix
-	// Listeners are the transports this node listens on, server.listeners
-	// on the wire (a server's only).
-	Listeners []Listener
+	Listeners                []Listener
 	// AllowIngress lets devices connect to this server, so it can start a
-	// chain. With it off, Build keeps every link between it and devices out
-	// of the map, its address out of devices' sections, and the node itself
-	// accepts only other servers' inbound links (AcceptsInbound).
-	// AllowEgress lets internet traffic leave the space from this server,
-	// so it can end a chain. AllowRelay lets it forward other nodes'
-	// packets, so it can sit inside a path: only a relay has routes. All
-	// three are server settings, off by default; on the wire, the presence
-	// of server.ingress, server.egress and server.relay.
+	// chain. AllowEgress lets internet traffic leave the space from it, so it
+	// can end one. AllowRelay lets it forward other nodes' packets, so it can
+	// sit inside one. Server settings, off by default.
 	AllowIngress, AllowEgress, AllowRelay bool
-	// Name is the node's own name in its space's zone, a DNS label;
-	// devices' sections only. dns.hostname on the wire.
+	// Name is a DNS label, in devices' sections only.
 	Name string
 }
 
-// AcceptsInbound reports whether a node with these settings accepts the
-// inbound link in: a server with ingress off accepts only other servers,
-// whatever its section lists (Build never lists devices there; readers
-// check anyway, and a guest space's map is not the node owner's to trust).
-// Devices have no ingress setting.
+// AcceptsInbound is checked by readers too, though Build never lists devices on
+// a server with ingress off: a guest space's map is not the node owner's to
+// trust.
 func (n *NodeSettings) AcceptsInbound(in InboundLink) bool {
 	return !n.HiddenFromDevices() || in.PeerKind == NodeServer
 }
 
-// HiddenFromDevices reports whether the server is kept out of devices'
-// reach: a server with ingress off has no links with devices, whichever
-// of them dials, and devices' sections hold no address of it.
+// HiddenFromDevices means no links with devices, whichever of them dials, and
+// no address of the server in devices' sections.
 func (n *NodeSettings) HiddenFromDevices() bool {
 	return n.Kind == NodeServer && !n.AllowIngress
 }
 
-// MayLink reports whether a link between the two may be in the map: none
-// may, between a device and a server hidden from devices, whichever of
-// them dials.
 func MayLink(a, b *NodeSettings) bool {
 	return (a.Kind != NodeDevice || !b.HiddenFromDevices()) &&
 		(b.Kind != NodeDevice || !a.HiddenFromDevices())
 }
 
-// Listener is a transport a node listens on.
 type Listener struct {
 	Transport string
-	// Address is the IP and port to bind; an unspecified IP (0.0.0.0, ::)
-	// binds every address of its family.
+	// Address may have an unspecified IP: every address of its family.
 	Address netip.AddrPort
-	// Settings are transport-owned (camouflage target, certificate source),
-	// encoded by the transport.
+	// Settings are transport-owned, encoded by the transport (camouflage
+	// target, certificate source).
 	Settings []byte
 }
 
@@ -159,20 +116,16 @@ type Listener struct {
 type Peer struct {
 	ID           NodeID
 	WireGuardKey WireGuardKey
-	// Addresses are the peer's overlay addresses.
-	Addresses []netip.Addr
-	// Paths are the candidate paths to the peer in priority order, which is
-	// the order failover follows.
+	Addresses    []netip.Addr
+	// Paths are in priority order, which is the order failover follows.
 	Paths []Path
-	// Name is the peer's name in the space's zone, a DNS label; devices'
-	// sections only, so a node is named only to the devices that have it
-	// as a peer.
+	// Name is a DNS label, in devices' sections only, so a node is named only
+	// to the devices that have it as a peer.
 	Name string
 }
 
-// Path is a candidate way to reach a peer, named by its first hop: an
-// adjacent node, or the peer itself for a direct link. Relays route the
-// rest of the way by destination; no node holds a whole path.
+// Path is named by its first hop: an adjacent node, or the peer itself for a
+// direct link. Relays route the rest by destination; no node holds a whole path.
 type Path struct {
 	FirstHop NodeID
 }
@@ -180,58 +133,45 @@ type Path struct {
 // Link is an adjacent node this node dials.
 type Link struct {
 	Peer NodeID
-	// Endpoints are the ways to reach the peer, in priority order.
+	// Endpoints are in priority order.
 	Endpoints []Endpoint
 }
 
-// Endpoint is one way to reach an adjacent node.
 type Endpoint struct {
 	Transport string
-	// Address is the IP and port to dial. Never a host name: the controller
-	// resolves names, so nodes never ask DNS at dial time, past the tunnel.
-	Address netip.AddrPort
-	// Credential is the transport-specific credential for this link.
+	// Address is never a host name: the controller resolves names, so nodes
+	// never ask DNS at dial time, past the tunnel.
+	Address    netip.AddrPort
 	Credential []byte
-	// Settings are transport-owned (certificate pin, SNI, WebSocket path),
-	// encoded by the transport.
+	// Settings are transport-owned, encoded by the transport (certificate pin,
+	// SNI, WebSocket path).
 	Settings []byte
-	// Shaping is how this node shapes what it sends on the link, an
-	// encoded thinkpol.transport.v1.Shaping (empty for none) that the
-	// data-plane engine decodes.
+	// Shaping is for what this node sends on the link, an encoded
+	// thinkpol.transport.v1.Shaping (empty for none).
 	Shaping []byte
-	// LinkMTU is the MTU of the network under the link, IP header
-	// included, when the map knows it; 0 for the transport's default.
+	// LinkMTU is the MTU of the network under the link, IP header included; 0
+	// for the transport's default.
 	LinkMTU uint32
 }
 
-// InboundLink lets an adjacent node connect to this node's listener for a
-// transport.
+// InboundLink lets an adjacent node connect to this node's listener.
 type InboundLink struct {
-	Peer NodeID
-	// PeerKind is the presence of peer_server on the wire.
-	PeerKind NodeKind
-	// Transport names the listener.
+	Peer      NodeID
+	PeerKind  NodeKind
 	Transport string
 	// Credential is the transport's verifier for the peer's credential: a
 	// hash or public key where the transport allows, so a seized node can't
 	// impersonate its peers; for a symmetric transport, the shared secret.
 	Credential []byte
-	// Settings are transport-owned settings for this link, encoded by the
-	// transport.
-	Settings []byte
-	// Shaping is how this node shapes what it sends on the link, as on an
-	// Endpoint.
-	Shaping []byte
-	// LinkMTU is the MTU of the network under the link, as on an Endpoint.
-	LinkMTU uint32
+	Settings   []byte
+	Shaping    []byte
+	LinkMTU    uint32
 }
 
-// Route sends relayed packets for Destination to an adjacent next hop.
 type Route struct {
 	Destination NodeID
-	// NextHops are adjacent nodes in priority order; several for a hop group
-	// in the middle of a chain. A next hop equal to Destination delivers
-	// directly.
+	// NextHops are in priority order; several for a hop group in the middle of
+	// a chain. One equal to Destination delivers directly.
 	NextHops []NodeID
 }
 
@@ -241,34 +181,26 @@ const (
 	maxSettings      = 4096
 )
 
-// CGNAT and ULA are the ranges a space's overlay networks live in: an
-// IPv4 prefix inside CGNAT (RFC 6598), and an IPv6 /48 inside the ULA
-// range (RFC 4193, locally assigned).
+// The ranges a space's overlay networks live in: RFC 6598, and RFC 4193's
+// locally assigned half.
 var (
 	CGNAT = netip.MustParsePrefix("100.64.0.0/10")
 	ULA   = netip.MustParsePrefix("fd00::/8")
 )
 
-// IsOverlayIPv4 reports whether p can be a space's overlay IPv4 network:
-// a masked IPv4 prefix inside CGNAT, itself included.
 func IsOverlayIPv4(p netip.Prefix) bool {
 	return p.IsValid() && p.Addr().Is4() && p == p.Masked() &&
 		CGNAT.Contains(p.Addr()) && p.Bits() >= CGNAT.Bits()
 }
 
-// IsOverlayIPv6 reports whether p can be a space's overlay IPv6 network:
-// a masked IPv6 /48 inside the ULA range.
 func IsOverlayIPv6(p netip.Prefix) bool {
 	return p.IsValid() && p.Addr().Is6() && !p.Addr().Is4In6() && p == p.Masked() &&
 		ULA.Contains(p.Addr()) && p.Bits() == 48
 }
 
 // wellFormed is what every reader checks: a section a node can use without
-// tripping over itself or acting outside the space. Ids are set, nothing
-// names the node itself where it can't, keyed lists have no repeated keys,
-// the node's addresses are host addresses of an overlay network, and only
-// a relay has routes. Lengths and canonical encodings are checked when
-// decoding. Policy is Build's (see validate).
+// tripping over itself or acting outside the space. Lengths and canonical
+// encodings are checked when decoding. Policy is Build's (see validate).
 func (s *Section) wellFormed() error {
 	if s.Node.ID.IsZero() {
 		return errors.New("node id is zero")
@@ -299,12 +231,8 @@ func (s *Section) wellFormed() error {
 	return blobsWellFormed(s.Blobs)
 }
 
-// addressesWellFormed checks the node's overlay addresses: each a host
-// address of the space's overlay network, which is a masked prefix of the
-// overlay ranges. A section read off the wire can't hold an address
-// outside its network (the network is the address masked); Build's
-// contents can, and are refused here. The network's own address is no
-// host's, as the builder's spec has it, so a /32 network has none.
+// addressesWellFormed can only fail on Build's contents for an address outside
+// its network: off the wire the network is the address masked.
 func (n *NodeSettings) addressesWellFormed() error {
 	if !IsOverlayIPv4(n.IPv4Network) {
 		return fmt.Errorf("IPv4 network %v is not a prefix inside %v", n.IPv4Network, CGNAT)
@@ -321,8 +249,6 @@ func (n *NodeSettings) addressesWellFormed() error {
 	return nil
 }
 
-// otherNode checks that id, named by what, is set and isn't the section's
-// own node.
 func (s *Section) otherNode(what string, id NodeID) error {
 	if id.IsZero() {
 		return fmt.Errorf("%s: node id is zero", what)
@@ -333,8 +259,6 @@ func (s *Section) otherNode(what string, id NodeID) error {
 	return nil
 }
 
-// peersWellFormed checks that peers and their paths' first hops name other
-// nodes, and that no peer is listed twice.
 func (s *Section) peersWellFormed() error {
 	peers := make(map[NodeID]bool, len(s.Peers))
 	for _, p := range s.Peers {
@@ -354,8 +278,6 @@ func (s *Section) peersWellFormed() error {
 	return nil
 }
 
-// linksWellFormed checks that links name other nodes, at most one link
-// each.
 func (s *Section) linksWellFormed() error {
 	links := make(map[NodeID]bool, len(s.Links))
 	for _, l := range s.Links {
@@ -370,8 +292,6 @@ func (s *Section) linksWellFormed() error {
 	return nil
 }
 
-// inboundWellFormed checks that inbound links come from other nodes, at
-// most one per peer and transport.
 func (s *Section) inboundWellFormed() error {
 	type inboundKey struct {
 		peer      NodeID
@@ -391,8 +311,6 @@ func (s *Section) inboundWellFormed() error {
 	return nil
 }
 
-// routesWellFormed checks that routes and their next hops name other
-// nodes, with no destination or next hop of a route listed twice.
 func (s *Section) routesWellFormed() error {
 	routes := make(map[NodeID]bool, len(s.Routes))
 	for _, r := range s.Routes {
@@ -431,9 +349,8 @@ func blobsWellFormed(blobs []BlobRef) error {
 	return nil
 }
 
-// validate is Build's check: well-formed, plus the policy and consistency a
-// map builder must keep. Readers don't repeat it, so it can tighten without
-// breaking maps already out there.
+// validate is Build's check: well-formed, plus policy. Readers don't repeat it,
+// so it can tighten without breaking maps already out there.
 func (s *Section) validate(headerBlobs []BlobRef) error {
 	if err := s.wellFormed(); err != nil {
 		return err
@@ -460,15 +377,11 @@ func (s *Section) validate(headerBlobs []BlobRef) error {
 	return s.validateRules()
 }
 
-// transportAddr identifies a listener or an endpoint by transport and
-// address: the same pair twice is refused.
 type transportAddr struct {
 	transport string
 	address   netip.AddrPort
 }
 
-// validateNode checks the node's own settings beyond wellFormed: its
-// kind's settings and its listeners.
 func (s *Section) validateNode() error {
 	n := &s.Node
 	if !n.Kind.known() {
@@ -503,8 +416,7 @@ func (s *Section) validateNode() error {
 	return nil
 }
 
-// validateLinks checks the node's links and inbound links, and returns
-// the set of adjacent nodes the two name together.
+// validateLinks returns the nodes adjacent by a link either way.
 func (s *Section) validateLinks() (map[NodeID]bool, error) {
 	n := &s.Node
 	adjacent := make(map[NodeID]bool, len(s.Links)+len(s.Inbound))
@@ -567,8 +479,6 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 	return adjacent, nil
 }
 
-// validatePeers checks the peers: keys, overlay addresses of their own,
-// and first hops that are adjacent.
 func (s *Section) validatePeers(adjacent map[NodeID]bool) error {
 	n := &s.Node
 	inOverlay := func(a netip.Addr) bool { return n.IPv4Network.Contains(a) || n.IPv6Network.Contains(a) }
@@ -606,8 +516,6 @@ func (s *Section) validatePeers(adjacent map[NodeID]bool) error {
 	return nil
 }
 
-// validateRoutes checks the forwarding table: every route has next hops,
-// and they are adjacent.
 func (s *Section) validateRoutes(adjacent map[NodeID]bool) error {
 	for _, r := range s.Routes {
 		if len(r.NextHops) == 0 {
@@ -622,8 +530,6 @@ func (s *Section) validateRoutes(adjacent map[NodeID]bool) error {
 	return nil
 }
 
-// validateBlobs checks the section's blobs against the header's: a
-// section names only blobs the header carries, with their kind and size.
 func (s *Section) validateBlobs(headerBlobs []BlobRef) error {
 	available := make(map[[32]byte]BlobRef, len(headerBlobs))
 	for _, b := range headerBlobs {
@@ -651,8 +557,6 @@ func checkTransport(name string) error {
 	return nil
 }
 
-// checkAddrPort is the builder's rule for addresses: an IP literal (no
-// zone, no IPv4-mapped IPv6) and a non-zero port.
 func checkAddrPort(a netip.AddrPort) error {
 	ip := a.Addr()
 	if !ip.IsValid() || ip.Zone() != "" || ip.Is4In6() || a.Port() == 0 {
@@ -668,10 +572,8 @@ func checkCredential(c []byte) error {
 	return nil
 }
 
-// checkSettings bounds transport-owned bytes: settings, and shaping where
-// there is one. Shaping must also decode under internal/shaping's rules
-// (the same the transport port applies), so the builder never publishes
-// shaping that every node would refuse.
+// checkSettings decodes shaping with the transport port's rules, so the builder
+// never publishes shaping that every node would refuse.
 func checkSettings(settings []byte, shapingBytes ...[]byte) error {
 	if len(settings) > maxSettings {
 		return fmt.Errorf("transport settings of %d bytes", len(settings))
@@ -739,10 +641,9 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 	return pb
 }
 
-// serverToProto writes a server's roles and listeners; nil for a device,
-// whose section then reads as a device's. A server with no roles and no
-// listeners is still written, as empty server settings. A device with
-// server settings never passed validate: writing it would drop them.
+// serverToProto writes a server with no roles and no listeners as empty server
+// settings: their presence is what makes it a server. It panics rather than
+// drop a device's server settings, which validate refuses.
 func serverToProto(n *NodeSettings) *netmapv1.ServerSettings {
 	if n.Kind != NodeServer {
 		if n.AllowIngress || n.AllowRelay || n.AllowEgress || len(n.Listeners) > 0 {
@@ -761,8 +662,7 @@ func serverToProto(n *NodeSettings) *netmapv1.ServerSettings {
 	return pb
 }
 
-// presence is an empty marker message when on is set, nil otherwise: the
-// map's on/off settings are message presence.
+// presence: the map's on/off settings are message presence, not bools.
 func presence[T any](on bool) *T {
 	if !on {
 		return nil
@@ -770,12 +670,10 @@ func presence[T any](on bool) *T {
 	return new(T)
 }
 
-// sectionFromProto decodes strictly: every id and key has its exact length
-// and every address its canonical text form, so a value has one encoding.
-// Unknown fields are ignored, as everywhere in the map: new fields are
-// added without a reader bump (doc.go "Format changes"), and a section
-// whose fields a node must not ignore needs a newer reader. The caller
-// checks wellFormed.
+// sectionFromProto decodes strictly: exact lengths and canonical text forms, so
+// a value has one encoding. Unknown fields are ignored: new fields are added
+// without a reader bump (doc.go "Format changes"). The caller checks
+// wellFormed.
 func sectionFromProto(pb *netmapv1.Section) (Section, error) {
 	var s Section
 	n := pb.GetNode()
@@ -808,7 +706,6 @@ func sectionFromProto(pb *netmapv1.Section) (Section, error) {
 	return s, nil
 }
 
-// nodeFromProto decodes the node's own settings and listeners.
 func nodeFromProto(n *netmapv1.NodeSettings) (NodeSettings, error) {
 	var node NodeSettings
 	var err error
@@ -838,7 +735,6 @@ func nodeFromProto(n *netmapv1.NodeSettings) (NodeSettings, error) {
 	return node, nil
 }
 
-// peersFromProto decodes the peers with their addresses and paths.
 func peersFromProto(pbs []*netmapv1.Peer) ([]Peer, error) {
 	var peers []Peer
 	var err error
@@ -869,7 +765,6 @@ func peersFromProto(pbs []*netmapv1.Peer) ([]Peer, error) {
 	return peers, nil
 }
 
-// linksFromProto decodes the outbound links with their endpoints.
 func linksFromProto(pbs []*netmapv1.Link) ([]Link, error) {
 	var links []Link
 	var err error
@@ -893,7 +788,6 @@ func linksFromProto(pbs []*netmapv1.Link) ([]Link, error) {
 	return links, nil
 }
 
-// inboundFromProto decodes the inbound links.
 func inboundFromProto(pbs []*netmapv1.InboundLink) ([]InboundLink, error) {
 	var inbound []InboundLink
 	var err error
@@ -911,7 +805,6 @@ func inboundFromProto(pbs []*netmapv1.InboundLink) ([]InboundLink, error) {
 	return inbound, nil
 }
 
-// routesFromProto decodes the routes.
 func routesFromProto(pbs []*netmapv1.Route) ([]Route, error) {
 	var routes []Route
 	var err error
@@ -995,8 +888,6 @@ func prefixString(p netip.Prefix) string {
 	return p.String()
 }
 
-// hostPrefixString writes an address with its network's length,
-// `100.64.0.7/10`.
 func hostPrefixString(a netip.Addr, network netip.Prefix) string {
 	if !a.IsValid() || !network.IsValid() {
 		return ""
@@ -1022,8 +913,7 @@ func addrPortString(a netip.AddrPort) string {
 	return a.String()
 }
 
-// parseAddrPort accepts only ip:port in canonical text form, so a host name
-// can't reach a node through its map.
+// parseAddrPort accepts no host name, so none can reach a node through its map.
 func parseAddrPort(s string) (netip.AddrPort, error) {
 	if s == "" {
 		return netip.AddrPort{}, nil
@@ -1046,8 +936,6 @@ func parsePrefix(s string) (netip.Prefix, error) {
 	return p, nil
 }
 
-// parseHostPrefix reads an address with its network's length, in canonical
-// text form, as the address and its masked network.
 func parseHostPrefix(s string) (netip.Addr, netip.Prefix, error) {
 	if s == "" {
 		return netip.Addr{}, netip.Prefix{}, nil
