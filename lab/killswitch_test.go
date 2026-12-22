@@ -112,7 +112,7 @@ func killSwitchCrashAndStop(k *killSwitchLab) {
 		k.expired("on, crashed")
 		k.confined("on, crashed", false)
 	})
-	k.state("connected")
+	k.state(tunnelRunning)
 	ping(t, k.dev, k.s4)
 	k.wantTable("on, restarted", true, true)
 
@@ -120,7 +120,7 @@ func killSwitchCrashAndStop(k *killSwitchLab) {
 	k.wantTable("on, stopped", true, false)
 	k.confined("on, stopped", false)
 	k.dev.MustExec(t, "systemctl", "start", "thinkpol.service")
-	k.state("connected")
+	k.state(tunnelRunning)
 	ping(t, k.dev, k.s4)
 	k.wantTable("on, started again", true, true)
 }
@@ -223,7 +223,7 @@ func killSwitchCrashPosture(k *killSwitchLab) {
 		k.expired("everything, crashed")
 		k.confined("everything, crashed", false)
 	})
-	k.state("connected")
+	k.state(tunnelRunning)
 	ping(t, k.dev, k.s4)
 	k.thinkpol("disconnect")
 	k.wantTable("everything, disconnected", false, false)
@@ -231,14 +231,14 @@ func killSwitchCrashPosture(k *killSwitchLab) {
 
 	configure(t, k.dev, `{"device": {"fail_closed_after_crash": false}}`)
 	k.dev.MustExec(t, "systemctl", "restart", "thinkpol.service")
-	k.state("disconnected")
+	k.state(tunnelStopped)
 	k.thinkpol("connect")
 	ping(t, k.dev, k.s4)
 	k.crashHeld(func() {
 		k.wantTable("opted out, crashed", false, false)
 		k.open("opted out, crashed")
 	})
-	k.state("connected")
+	k.state(tunnelRunning)
 
 	// Uninstall removes it, whatever left it: a crashed run's trace, locks
 	// and stale sockets too (internal/agent/service's package doc).
@@ -318,7 +318,7 @@ func startKillSwitchLab(t *testing.T) *killSwitchLab {
 
 	k.dev.WriteFile(t, dropIns+"/lab-timing.conf", []byte(fmt.Sprintf("[Service]\nEnvironment=THINKPOL_LAB=1 THINKPOL_LAB_KILL_SWITCH_REAPPLY=%s\n", killSwitchReapply)))
 	k.dev.MustExec(t, "/opt/thinkpol/bin/thinkpol", "service", "install")
-	k.state("disconnected")
+	k.state(tunnelStopped)
 	return k
 }
 
@@ -331,9 +331,9 @@ func (k *killSwitchLab) thinkpol(args ...string) string {
 	return res.Stdout
 }
 
-func (k *killSwitchLab) state(want string) {
+func (k *killSwitchLab) state(want statusCheck) {
 	k.t.Helper()
-	waitStatusFor(k.t, k.dev, 90*time.Second, nil, connection(want))
+	waitStatusFor(k.t, k.dev, 90*time.Second, nil, want)
 }
 
 // table says whether the kill switch's table is there, and whether its

@@ -49,9 +49,9 @@ var (
 // AgentState is what an update compares of the running agent, before and after.
 type AgentState struct {
 	// Version is "" from an agent too old to report it.
-	Version    string
-	Mode       agent.Mode
-	Connection agent.Connection
+	Version string
+	Mode    agent.Mode
+	Tunnel  agent.Tunnel
 	// ReadySpaces are the spaces whose worker is ready (a server's);
 	// WorkerStarts counts all their workers' starts.
 	ReadySpaces  []string
@@ -514,8 +514,8 @@ func (u Updater) waitBack(ctx context.Context, before AgentState, berr error, ve
 	}
 }
 
-// notBackReason is nil if the agent is back as it was. A device that was still
-// connecting may come back connected. An agent that doesn't report its version
+// notBackReason is nil if the agent is back as it was. One that was
+// still on its way up may come back anything but stopped. An agent that doesn't report its version
 // is taken for any.
 func notBackReason(before AgentState, known bool, now AgentState, version string, installed bool) error {
 	if now.Version != "" && version != "" && now.Version != version {
@@ -530,10 +530,9 @@ func notBackReason(before AgentState, known bool, now AgentState, version string
 	if now.Mode != before.Mode {
 		return fmt.Errorf("it runs as a %s, it was a %s", now.Mode, before.Mode)
 	}
-	ok := now.Connection == before.Connection ||
-		before.Connection == agent.Connecting && (now.Connection == agent.Connected || now.Connection == agent.Serving)
-	if !ok {
-		return fmt.Errorf("it is %s, it was %s", now.Connection, before.Connection)
+	up := before.Tunnel == agent.TunnelRunning || before.Tunnel == agent.TunnelServing
+	if now.Tunnel != before.Tunnel && (up || before.Tunnel == agent.TunnelStopped || now.Tunnel == agent.TunnelStopped) {
+		return fmt.Errorf("its tunnel is %s, it was %s", now.Tunnel, before.Tunnel)
 	}
 	for _, s := range before.ReadySpaces {
 		if !slices.Contains(now.ReadySpaces, s) {

@@ -328,7 +328,7 @@ func TestDataPlaneStopsWhileRemoved(t *testing.T) {
 	without := s.buildWithout(t, 2, s.a)
 	a.maps <- without
 	b.maps <- without
-	a.events.are(t, Event{EventConnected, 1}, Event{EventRemovedFromSpace, 2})
+	a.events.are(t, Event{EventTunnelRunning, 1}, Event{EventRemovedFromSpace, 2})
 	if st := a.status(); !st.Removed || st.DataPlane != nil {
 		t.Fatalf("removed: %+v", st)
 	}
@@ -350,7 +350,7 @@ func TestDataPlaneStopsWhileRemoved(t *testing.T) {
 	v4 := s.build(t, 4)
 	a.maps <- v4
 	b.maps <- v4
-	a.events.are(t, Event{EventConnected, 1}, Event{EventRemovedFromSpace, 2}, Event{EventBackInSpace, 4}, Event{EventConnected, 4})
+	a.events.are(t, Event{EventTunnelRunning, 1}, Event{EventRemovedFromSpace, 2}, Event{EventBackInSpace, 4}, Event{EventTunnelRunning, 4})
 	a.applied(t, 4)
 	b.ping(t, b4, a4)
 	if a.tuns.Load() != 2 {
@@ -429,7 +429,7 @@ func TestAShutdownDuringTheFirstApplyIsNoFailure(t *testing.T) {
 	}
 	// Its connection is down with it.
 	n.noRefusals(t)
-	if n.conn.state != connDisconnected {
+	if n.conn.state != TunnelStopped {
 		t.Errorf("connection %s after a shutdown during the first start", n.conn.state)
 	}
 }
@@ -567,7 +567,7 @@ func TestAFailedStartClearsACrashedRunsRouteTable(t *testing.T) {
 		t.Fatal("RunDataPlane started without a TUN")
 	}
 	n.noRefusals(t)
-	if n.conn.state != connDisconnected {
+	if n.conn.state != TunnelStopped {
 		t.Errorf("connection %s after a failed first start", n.conn.state)
 	}
 	if cleared.Load() == 0 {

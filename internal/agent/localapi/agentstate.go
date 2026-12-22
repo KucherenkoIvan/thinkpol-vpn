@@ -22,7 +22,7 @@ func ReadAgentState(ctx context.Context, socket string) (service.AgentState, err
 
 func agentState(st *localapiv1.Status) service.AgentState {
 	out := service.AgentState{
-		Version: st.GetAgentVersion(), Mode: ModeOf(st.GetMode()), Connection: ConnectionOf(st.GetConnection()),
+		Version: st.GetAgentVersion(), Mode: ModeOf(st.GetMode()), Tunnel: TunnelOf(st.GetTunnel()),
 		Crashed: st.GetLastRunCrashed(),
 	}
 	for _, w := range st.GetWorkers() {

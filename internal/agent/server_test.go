@@ -64,6 +64,8 @@ func (f *fakeSupervisor) Egress() supervisor.EgressInfo {
 	return f.egress
 }
 
+func (f *fakeSupervisor) Report(netmap.SpaceID) ([]byte, error) { return nil, supervisor.ErrNoReport }
+
 func (f *fakeSupervisor) SetSpaces(sp []supervisor.Space) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -295,14 +297,14 @@ func TestServerSaysAppliedOnceItsListenersServe(t *testing.T) {
 	}
 	<-sup.holding
 	time.Sleep(50 * time.Millisecond) // nothing may show it meanwhile
-	if st := r.report.status(); st.Connection != Connecting || applied(1) {
-		t.Fatalf("while the listeners open: connection %v, want %v, and no map applied line; log:\n%s", st.Connection, Connecting, r.log)
+	if st := r.report.status(); st.Tunnel != TunnelStarting || applied(1) {
+		t.Fatalf("while the listeners open: tunnel %v, want %v, and no map applied line; log:\n%s", st.Tunnel, TunnelStarting, r.log)
 	}
 	if h := r.report.status().Health(); !slices.Contains(h.Problems, ProblemStarting) {
 		t.Fatalf("health while the listeners open: %+v, want %q among its problems", h, ProblemStarting)
 	}
 	sup.hold <- struct{}{}
-	eventually(t, func() bool { st := r.report.status(); return st.Connection == Serving && !st.Retrying })
+	eventually(t, func() bool { st := r.report.status(); return st.Tunnel == TunnelServing && !st.Retrying })
 	if !applied(1) {
 		t.Fatalf("no map applied line for version 1 once served; log:\n%s", r.log)
 	}
@@ -320,7 +322,7 @@ func TestServerSaysAppliedOnceItsListenersServe(t *testing.T) {
 	}
 }
 
-// statusReads waits until r's status is want's (Connection, Retrying,
+// statusReads waits until r's status is want's (Tunnel, Retrying,
 // MapVersion, Removed) with the health level and problems given.
 func (r *runningServer) statusReads(t *testing.T, what string, want Status, level HealthLevel, problems ...Problem) {
 	t.Helper()
@@ -329,14 +331,14 @@ func (r *runningServer) statusReads(t *testing.T, what string, want Status, leve
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		st = r.report.status()
 		h = st.Health()
-		if st.Connection == want.Connection && st.Retrying == want.Retrying && st.MapVersion == want.MapVersion && st.Removed == want.Removed &&
+		if st.Tunnel == want.Tunnel && st.Retrying == want.Retrying && st.MapVersion == want.MapVersion && st.Removed == want.Removed &&
 			h.Level == level && slices.Equal(h.Problems, problems) {
 			return
 		}
 	}
 	t.Fatalf("%s: connection %v, retrying %v, version %d, removed %v, health %v %v; want %v, %v, %d, %v, %v %v",
-		what, st.Connection, st.Retrying, st.MapVersion, st.Removed, h.Level, h.Problems,
-		want.Connection, want.Retrying, want.MapVersion, want.Removed, level, problems)
+		what, st.Tunnel, st.Retrying, st.MapVersion, st.Removed, h.Level, h.Problems,
+		want.Tunnel, want.Retrying, want.MapVersion, want.Removed, level, problems)
 }
 
 // A running server reads serving while at least one of its map's
@@ -359,29 +361,29 @@ func TestServerConnectionSaysWhetherItsListenersServe(t *testing.T) {
 		defer sup.mu.Unlock()
 		sup.failLists, sup.servedOnFailure = 1, served
 	}
-	r.statusReads(t, "every listener failed at the start", Status{Connection: Connecting, Retrying: true, MapVersion: 1}, HealthDown, ProblemRetrying)
+	r.statusReads(t, "every listener failed at the start", Status{Tunnel: TunnelRetrying, Retrying: true, MapVersion: 1}, HealthDown, ProblemRetrying)
 	retry <- time.Now()
-	r.statusReads(t, "retried, all serving", Status{Connection: Serving, MapVersion: 1}, HealthOK)
+	r.statusReads(t, "retried, all serving", Status{Tunnel: TunnelServing, MapVersion: 1}, HealthOK)
 
 	failNext(1)
 	r.maps <- s.buildEditing(t, 2, s.a, second)
-	r.statusReads(t, "one of map 2's listeners failed", Status{Connection: Serving, Retrying: true, MapVersion: 2}, HealthDegraded, ProblemRetrying)
+	r.statusReads(t, "one of map 2's listeners failed", Status{Tunnel: TunnelServing, Retrying: true, MapVersion: 2}, HealthDegraded, ProblemRetrying)
 	retry <- time.Now()
-	r.statusReads(t, "map 2 retried", Status{Connection: Serving, MapVersion: 2}, HealthOK)
+	r.statusReads(t, "map 2 retried", Status{Tunnel: TunnelServing, MapVersion: 2}, HealthOK)
 
 	failNext(0)
 	r.maps <- s.buildEditing(t, 3, s.a, second)
-	r.statusReads(t, "every listener of map 3 failed", Status{Connection: Connecting, Retrying: true, MapVersion: 3}, HealthDown, ProblemRetrying)
+	r.statusReads(t, "every listener of map 3 failed", Status{Tunnel: TunnelRetrying, Retrying: true, MapVersion: 3}, HealthDown, ProblemRetrying)
 	retry <- time.Now()
-	r.statusReads(t, "map 3 retried", Status{Connection: Serving, MapVersion: 3}, HealthOK)
+	r.statusReads(t, "map 3 retried", Status{Tunnel: TunnelServing, MapVersion: 3}, HealthOK)
 
 	r.maps <- s.buildWithout(t, 4, s.a)
-	r.statusReads(t, "out of its space", Status{Connection: Connecting, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved)
+	r.statusReads(t, "out of its space", Status{Tunnel: TunnelRemoved, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved)
 
 	r.stop()
 	err := <-r.done
 	r.done <- err // for the cleanup
-	r.statusReads(t, "stopped", Status{Connection: Disconnected, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved, ProblemDisconnected)
+	r.statusReads(t, "stopped", Status{Tunnel: TunnelStopped, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved, ProblemStopped)
 }
 
 // Listeners that fail at the start are retried; the node runs on.
@@ -590,6 +592,24 @@ func TestServeSpace(t *testing.T) {
 		n.applied(t, 1)
 		sess.config <- s.workerConfig(t, s.a, 2)
 		n.applied(t, 2)
+		n.stop()
+		if err := wait(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("it reports its links and counters", func(t *testing.T) {
+		sess := newFakeSession(s.id)
+		sess.config <- s.workerConfig(t, s.a, 1)
+		asked, reports := make(chan struct{}), make(chan []byte)
+		sess.ReportAsked, sess.Report = asked, func(b []byte) error { reports <- b; return nil }
+		n, wait := serve(t, sess)
+		n.applied(t, 1)
+		asked <- struct{}{}
+		sup := stubWorkerReporter{workers: []supervisor.WorkerInfo{{Space: s.id, Ready: true}}, reports: map[netmap.SpaceID][]byte{s.id: <-reports}}
+		st := (&report{mode: ModeServer, space: s.id, workers: sup}).status()
+		if st.DataPlane == nil || st.DataPlane.MTU == 0 || len(st.DataPlane.Neighbors) != 1 || st.DataPlane.Neighbors[0].Node != path.NodeID(s.b.ID) {
+			t.Errorf("status %+v, data plane %+v", st, st.DataPlane)
+		}
 		n.stop()
 		if err := wait(); err != nil {
 			t.Fatal(err)
@@ -887,7 +907,7 @@ func TestServerWithoutListenersServesUntilRemoved(t *testing.T) {
 	s := newTestSpace(t)
 	none := func(sec *netmap.Section) { sec.Node.Listeners = nil }
 	r := runServerSpacesIn(t, s, &fakeSupervisor{}, "", func(ss *serverSpaces) { ss.report.mode = ModeServer }, none)
-	r.statusReads(t, "no listener listed", Status{Connection: Serving, MapVersion: 1}, HealthOK)
+	r.statusReads(t, "no listener listed", Status{Tunnel: TunnelServing, MapVersion: 1}, HealthOK)
 	r.maps <- s.buildWithout(t, 2, s.a)
-	r.statusReads(t, "out of its space", Status{Connection: Connecting, MapVersion: 2, Removed: true}, HealthDown, ProblemRemoved)
+	r.statusReads(t, "out of its space", Status{Tunnel: TunnelRemoved, MapVersion: 2, Removed: true}, HealthDown, ProblemRemoved)
 }

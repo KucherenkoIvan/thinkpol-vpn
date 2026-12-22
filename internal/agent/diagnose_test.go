@@ -96,7 +96,7 @@ func TestTheHostPartsAreRoots(t *testing.T) {
 		dropIns: DropInReport{Paths: []string{"/etc/systemd/system/thinkpol.service.d/override.conf"}},
 	}
 	b := startDevice(t, s, reg, false, withInspector(insp))
-	b.connection(t, Disconnected)
+	b.tunnel(t, TunnelStopped)
 	ctx := context.Background()
 
 	d := b.node.Diagnose(ctx, false)
@@ -124,7 +124,7 @@ func TestThePreviousRunsTraceShows(t *testing.T) {
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
 	b := startDevice(t, s, reg, false, withInspector(&inspected{}))
-	b.connection(t, Disconnected)
+	b.tunnel(t, TunnelStopped)
 	ctx := context.Background()
 
 	if err := b.node.KeepLastRun(&CrashTrace{}); err != nil {
@@ -185,12 +185,12 @@ func TestDiagnoseReadsTheTUNTheDataPlaneRuns(t *testing.T) {
 
 	// Disconnected: no TUN to read, and the snapshot says so rather than
 	// showing an empty one.
-	b.connection(t, Disconnected)
+	b.tunnel(t, TunnelStopped)
 	d := b.node.Diagnose(ctx, true)
 	if d.TUN.Unreadable != UnreadableNoTUN || d.TUN.Name != "" || len(insp.names()) != 0 {
 		t.Fatalf("disconnected: TUN %+v, inspector asked for %q", d.TUN, insp.names())
 	}
-	if d.Status.Connection != Disconnected || d.Status.Space != s.id {
+	if d.Status.Tunnel != TunnelStopped || d.Status.Space != s.id {
 		t.Fatalf("disconnected: status %+v", d.Status)
 	}
 	if d.LastApply.Unreadable != UnreadableNoApply || len(d.LastApply.Trace.Steps) != 0 {
@@ -200,9 +200,9 @@ func TestDiagnoseReadsTheTUNTheDataPlaneRuns(t *testing.T) {
 	if err := b.node.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
-	b.connection(t, Connected)
+	b.tunnel(t, TunnelRunning)
 	d = b.node.Diagnose(ctx, true)
-	if d.Status.Connection != Connected || d.Status.DataPlane == nil {
+	if d.Status.Tunnel != TunnelRunning || d.Status.DataPlane == nil {
 		t.Fatalf("connected: status %+v", d.Status)
 	}
 	asked := insp.names()
@@ -234,7 +234,7 @@ func TestDiagnosticsHoldNoSecret(t *testing.T) {
 	startNode(t, reg, s.a, s.verified(t, 1))
 	insp := &inspected{report: netcfg.InterfaceReport{MTU: 1328, Up: true}}
 	b := startDevice(t, s, reg, true, withInspector(insp))
-	b.connection(t, Connected)
+	b.tunnel(t, TunnelRunning)
 	d := b.node.Diagnose(context.Background(), true)
 	if d.Status.DataPlane == nil || d.TUN.Name == "" {
 		t.Fatalf("the snapshot holds no data plane to look in: %+v", d)

@@ -168,7 +168,7 @@ func TestTheKillSwitchFollowsItsToggle(t *testing.T) {
 	b := startDevice(t, s, reg, false, withKillSwitch(host, nil))
 	ctx := context.Background()
 
-	b.connection(t, Disconnected)
+	b.tunnel(t, TunnelStopped)
 	if host.rules() != nil {
 		t.Fatal("a kill switch in place with the toggle off, disconnected")
 	}
@@ -221,7 +221,7 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 
 	host := &memKillSwitches{}
 	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withPreset(rules.PresetEverything))
-	b.connection(t, Connected)
+	b.tunnel(t, TunnelRunning)
 	inPlace(t, host, "connected")
 	if st := b.node.Status().KillSwitch; st.On || !st.Active {
 		t.Errorf("status %+v, want held by the posture", st)
@@ -250,7 +250,7 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 
 	out := &memKillSwitches{}
 	o := startDevice(t, s, reg, true, withKillSwitch(out, func(c *Config) { c.FailClosedAfterCrash = false }), withPreset(rules.PresetEverything))
-	o.connection(t, Connected)
+	o.tunnel(t, TunnelRunning)
 	time.Sleep(100 * time.Millisecond)
 	if st := o.node.Status().KillSwitch; out.rules() != nil || st.Active {
 		t.Errorf("opted out, the kill switch went in: %+v", st)
@@ -290,7 +290,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 	t.Run("running", func(t *testing.T) {
 		host := &memKillSwitches{}
 		b := startDevice(t, s, reg, true, withKillSwitch(host, nil))
-		b.connection(t, Connected)
+		b.tunnel(t, TunnelRunning)
 		inPlace(t, host, "none")
 		host.slowBy(300 * time.Millisecond)
 
@@ -327,7 +327,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 		host := &memKillSwitches{}
 		b := startDevice(t, s, reg, true, withKillSwitch(host, nil))
 		t.Cleanup(func() { host.failWith(nil); host.failCloseWith(nil); host.slowBy(0) })
-		b.connection(t, Connected)
+		b.tunnel(t, TunnelRunning)
 		inPlace(t, host, "none")
 		host.slowBy(300 * time.Millisecond)
 		notEnforced := func(t *testing.T, step string, active bool, want KillSwitchError) {
@@ -397,7 +397,7 @@ func TestAFailingKillSwitchIsReportedAndRetried(t *testing.T) {
 	host := &memKillSwitches{}
 	host.failWith(errors.New("nftables says no"))
 	b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.KillSwitch = true }))
-	b.connection(t, Connected)
+	b.tunnel(t, TunnelRunning)
 	eventually(t, func() bool {
 		st := b.node.Status().KillSwitch
 		return !st.Enforced && st.Error == KillSwitchApplyFailed
@@ -431,7 +431,7 @@ func TestAKillSwitchPfSkipsIsReported(t *testing.T) {
 	host.failWith(pfSkip("en0"))
 	b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.KillSwitch = true }),
 		deviceOpt{prepare: func(_ *Config, p *Platform) { p.KillSwitchReapply = 200 * time.Millisecond }})
-	b.connection(t, Connected)
+	b.tunnel(t, TunnelRunning)
 	eventually(t, func() bool {
 		st := b.node.Status().KillSwitch
 		return st.Active && !st.Enforced && st.Error == KillSwitchApplyFailed
@@ -617,7 +617,7 @@ func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
 	host := &memKillSwitches{}
 	b := startDevice(t, s, reg, false, withKillSwitch(host, nil))
 	ctx := context.Background()
-	b.connection(t, Disconnected)
+	b.tunnel(t, TunnelStopped)
 
 	notEnforced := func(err error, want KillSwitchError) bool {
 		var ne *KillSwitchNotEnforcedError
@@ -966,7 +966,7 @@ func TestAStartNarrowsTheKillSwitchBeforeRestoringTheHost(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the start restored no resolver configuration")
 	}
-	b.connection(t, Connected)
+	b.tunnel(t, TunnelRunning)
 }
 
 // A slow first start (here a TUN that hangs, then fails) under the crash
@@ -1017,7 +1017,7 @@ func TestADisconnectWaitedOutThroughAFailingStartIsHonouredAtTheNextStart(t *tes
 	inPlace(t, host, "down") // the crash posture holds while the agent is down
 
 	next := startDevice(t, s, reg, true, withKillSwitch(host, nil), withPreset(rules.PresetEverything), deviceOpt{prepare: service})
-	next.connection(t, Disconnected)
+	next.tunnel(t, TunnelStopped)
 	inPlace(t, host, "none")
 }
 
@@ -1057,7 +1057,7 @@ func TestADisconnectTheCallerAbandonsLeavesTheNodesChoiceRecorded(t *testing.T) 
 		t.Error("the record says disconnected while the node goes on connecting")
 	}
 	released()
-	b.connection(t, Connected)
+	b.tunnel(t, TunnelRunning)
 	if c, _, _ := rec.Load(); !c {
 		t.Error("the record says disconnected with the node connected")
 	}

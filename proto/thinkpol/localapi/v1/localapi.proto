@@ -524,11 +524,14 @@ message Status {
   uint64 map_version = 3;
   // The map has no section for the node: it was removed from the space.
   bool removed = 4;
-  Connection connection = 5;
+  // What the node's own side does; reach says whether anything answers.
+  Tunnel tunnel = 5;
   // A start, an Apply or serving the map failed and is retried.
   bool retrying = 6;
   Health health = 7;
-  // A device's data plane, while it is up.
+  // A device's data plane, while it is up. A server's is its space's
+  // worker's report of itself, taken for this status: unset, with
+  // data_plane_error saying why, when a ready worker gives none.
   DataPlane data_plane = 8;
   // A server's workers, one per space, and its public listeners.
   repeated Worker workers = 9;
@@ -564,6 +567,21 @@ message Status {
   // What a device's route table takes into the tunnel, by config.json's
   // mode, tunnel or network; unspecified on a server.
   RouteScope route_scope = 21;
+  // Which of a device's relays answer, while its data plane is up.
+  Reach reach = 22;
+  // Why a ready worker's data plane isn't shown: "no_answer" (it gave
+  // none in time) or "bad_report" (what it gave can't be read).
+  string data_plane_error = 23;
+}
+
+// Reach counts a device's relays: the nodes it links to itself.
+message Reach {
+  uint32 relays_up = 1;
+  uint32 relays = 2;
+  // The relay the traffic no other rule names goes through now, by name
+  // (its id where the map names none); empty before the first packet and
+  // where that traffic stays outside the tunnel.
+  string via = 3;
 }
 
 // KillSwitch is a device's kill switch.
@@ -620,20 +638,26 @@ enum Mode {
   MODE_SERVER = 2;
 }
 
-enum Connection {
-  CONNECTION_UNSPECIFIED = 0;
-  CONNECTION_DISCONNECTED = 1;
-  // Meant to be connected, data plane not up (removed, or retrying).
-  CONNECTION_CONNECTING = 2;
-  CONNECTION_CONNECTED = 3;
-  // A server, which serves its spaces whenever it runs.
-  CONNECTION_SERVING = 4;
+enum Tunnel {
+  TUNNEL_UNSPECIFIED = 0;
+  // Down on purpose.
+  TUNNEL_STOPPED = 1;
+  // Meant to be up, on its way there for the first time.
+  TUNNEL_STARTING = 2;
+  // A device's data plane is up, whether or not a relay answers.
+  TUNNEL_RUNNING = 3;
+  // A server serves its space.
+  TUNNEL_SERVING = 4;
+  // Meant to be up, but starting it failed; it is tried again.
+  TUNNEL_RETRYING = 5;
+  // Meant to be up, but the map has no place for the node.
+  TUNNEL_REMOVED = 6;
 }
 
 message Health {
   HealthLevel level = 1;
   // What is wrong, worst first, from a fixed vocabulary (e.g.
-  // "disconnected", "no_link_up", "apply_failed", "worker_down").
+  // "stopped", "no_link_up", "apply_failed", "worker_down").
   repeated string problems = 2;
   // Why "dns_not_protected", while it is a problem: short causes for a
   // person (e.g. `DNS set by hand on "Wi-Fi"`), naming no server address,
@@ -695,6 +719,8 @@ message Peer {
   google.protobuf.Timestamp last_handshake = 5;
   uint64 rx_bytes = 6;
   uint64 tx_bytes = 7;
+  // Its name in the space; empty on a server, which knows ids only.
+  string name = 8;
 }
 
 // An adjacent node and the links to it.

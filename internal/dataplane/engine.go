@@ -481,7 +481,9 @@ type Status struct {
 }
 
 type PeerStatus struct {
-	ID        netmap.NodeID
+	ID netmap.NodeID
+	// Name is empty in a server's status: its section holds no names.
+	Name      string
 	Device    string
 	Addresses []netip.Addr
 	// FirstHop is zero before the first packet or without a path.
@@ -558,7 +560,7 @@ func (e *Engine) statusLocked() Status {
 		for _, p := range d.peers {
 			r := reported[p.Key]
 			ps := PeerStatus{
-				ID: p.ID, Device: name, Addresses: slices.Clone(p.Addresses), Exit: name == exitDevice(p.ID),
+				ID: p.ID, Name: e.peerNames[p.ID], Device: name, Addresses: slices.Clone(p.Addresses), Exit: name == exitDevice(p.ID),
 				LastHandshake: r.LastHandshake, HandshakePendingSince: r.HandshakePendingSince, RxBytes: r.RxBytes, TxBytes: r.TxBytes,
 			}
 			if hop, _, ok := d.wg.Bind().Current(path.NodeID(p.ID)); ok {

@@ -193,14 +193,14 @@ func TestStatusAsksTheHostAndTheNetworkNothing(t *testing.T) {
 		},
 		tuning: func(t *tuning) { t.dnsPort = 5353 },
 	})
-	b.connection(t, Connected)
+	b.tunnel(t, TunnelRunning)
 	eventually(t, func() bool {
 		st := b.node.Status()
 		return st.Health().Level == HealthOK && st.Interface != ""
 	})
 	before := h.list()
 	for range 100 {
-		if st := b.node.Status(); st.Connection != Connected || st.DataPlane == nil {
+		if st := b.node.Status(); st.Tunnel != TunnelRunning || st.DataPlane == nil {
 			t.Fatalf("status %+v", st)
 		}
 	}

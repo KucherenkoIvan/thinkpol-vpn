@@ -58,8 +58,12 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		var counters atomic.Pointer[ipc.SharedCounters]
 		go followCounters(ctx, s, &counters)
 
+		rep := &report{mode: ModeServer}
+		go answerReports(ctx, s, rep, log)
+
 		dp := workerDataPlane(base, first, log, seeds)
 		dp.Map, dp.Maps, dp.Registry = m, maps, reg
+		dp.report = rep
 		dp.Inbound = SharedInbound(ctx, reg, s.Listeners)
 		dp.dnsUpstreams = ups.changed
 		// The space's own figures only.

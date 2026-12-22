@@ -18,6 +18,8 @@ import (
 
 var ErrUnsupported = errors.New("supervisor: needs Linux")
 
+var ErrNoReport = errors.New("supervisor: the worker gave no report")
+
 const (
 	// LinkPrefix starts the name of every space's veth end in the root
 	// namespace; links with it are a dead supervisor's leftovers.

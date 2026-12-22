@@ -24,12 +24,15 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		SpaceId:    idString(st.Space),
 		MapVersion: st.MapVersion, MapsRefused: st.MapsRefused,
 		Removed:    st.Removed,
-		Connection: connectionProto(st.Connection),
+		Tunnel:     tunnelProto(st.Tunnel),
 		Retrying:   st.Retrying,
 		Health:     &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st)},
 		RulePreset: st.RulePreset, RulesEnforced: st.RulesEnforced, RulePresetUnavailable: st.PresetUnavailable,
 		ConnectOnBoot: st.ConnectOnBoot, RouteScope: routeScopeProto(st.RouteScope), LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
-		AgentVersion: version,
+		AgentVersion: version, DataPlaneError: string(st.DataPlaneError),
+	}
+	if r := st.Reach(); r != nil {
+		out.Reach = &localapiv1.Reach{RelaysUp: uint32(r.Up), Relays: uint32(r.Total), Via: agent.Sanitize(r.Via)}
 	}
 	if st.Mode != agent.ModeServer {
 		k := st.KillSwitch
@@ -82,7 +85,7 @@ func dataPlaneProto(dp *dataplane.Status, listeners int, iface string) *localapi
 	}
 	for _, p := range dp.Peers {
 		pp := &localapiv1.Peer{
-			NodeId: idString(p.ID), Device: agent.Sanitize(p.Device), FirstHop: idString(p.FirstHop),
+			NodeId: idString(p.ID), Name: agent.Sanitize(p.Name), Device: agent.Sanitize(p.Device), FirstHop: idString(p.FirstHop),
 			LastHandshake: timestamp(p.LastHandshake), RxBytes: p.RxBytes, TxBytes: p.TxBytes,
 		}
 		for _, a := range p.Addresses {
@@ -125,12 +128,11 @@ type counterKind uint8
 
 const (
 	dropCounter counterKind = iota
+	// trafficCounter counts nothing dropped.
 	trafficCounter
 	// routeTableCounter is sent only in route-table mode, enforced or failing
 	// to be.
 	routeTableCounter
-	// refusedCounter counts what the OS refused, nothing dropped.
-	refusedCounter
 )
 
 type dataPlaneCounter struct {
@@ -172,7 +174,7 @@ var dataPlaneCounters = append([]dataPlaneCounter{
 	{"path.read_failed", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.ReadFailed }},
 	{"path.control_sent", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Path.ControlSent }},
 	{"path.control_received", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Path.ControlReceived }},
-	{"path.unsent_bound_refused", refusedCounter, func(dp *dataplane.Status) uint64 { return dp.Path.UnsentBoundRefused }},
+	{"path.unsent_bound_refused", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Path.UnsentBoundRefused }},
 	{"interface.reapplies", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.InterfaceReapplies }},
 	{"route_table.routes", routeTableCounter, func(dp *dataplane.Status) uint64 { return uint64(dp.RouteTable.Routes) }},
 	{"route_table.reapplies", routeTableCounter, func(dp *dataplane.Status) uint64 { return dp.RouteTable.Reapplies }},
@@ -193,10 +195,12 @@ func idString[ID interface {
 }
 
 func timestamp(t time.Time) *timestamppb.Timestamp {
-	if t.IsZero() {
+	ts := timestamppb.New(t)
+	// A worker's may be anything, and one invalid fails the whole JSON.
+	if t.IsZero() || !ts.IsValid() {
 		return nil
 	}
-	return timestamppb.New(t)
+	return ts
 }
 
 func duration(d time.Duration) *durationpb.Duration {
@@ -233,30 +237,38 @@ func ModeOf(m localapiv1.Mode) agent.Mode {
 	return agent.ModeDevice
 }
 
-func ConnectionOf(c localapiv1.Connection) agent.Connection {
-	switch c {
-	case localapiv1.Connection_CONNECTION_CONNECTING:
-		return agent.Connecting
-	case localapiv1.Connection_CONNECTION_CONNECTED:
-		return agent.Connected
-	case localapiv1.Connection_CONNECTION_SERVING:
-		return agent.Serving
+func TunnelOf(t localapiv1.Tunnel) agent.Tunnel {
+	switch t {
+	case localapiv1.Tunnel_TUNNEL_STARTING:
+		return agent.TunnelStarting
+	case localapiv1.Tunnel_TUNNEL_RUNNING:
+		return agent.TunnelRunning
+	case localapiv1.Tunnel_TUNNEL_SERVING:
+		return agent.TunnelServing
+	case localapiv1.Tunnel_TUNNEL_RETRYING:
+		return agent.TunnelRetrying
+	case localapiv1.Tunnel_TUNNEL_REMOVED:
+		return agent.TunnelRemoved
 	}
-	return agent.Disconnected
+	return agent.TunnelStopped
 }
 
-func connectionProto(c agent.Connection) localapiv1.Connection {
-	switch c {
-	case agent.Disconnected:
-		return localapiv1.Connection_CONNECTION_DISCONNECTED
-	case agent.Connecting:
-		return localapiv1.Connection_CONNECTION_CONNECTING
-	case agent.Connected:
-		return localapiv1.Connection_CONNECTION_CONNECTED
-	case agent.Serving:
-		return localapiv1.Connection_CONNECTION_SERVING
+func tunnelProto(t agent.Tunnel) localapiv1.Tunnel {
+	switch t {
+	case agent.TunnelStopped:
+		return localapiv1.Tunnel_TUNNEL_STOPPED
+	case agent.TunnelStarting:
+		return localapiv1.Tunnel_TUNNEL_STARTING
+	case agent.TunnelRunning:
+		return localapiv1.Tunnel_TUNNEL_RUNNING
+	case agent.TunnelServing:
+		return localapiv1.Tunnel_TUNNEL_SERVING
+	case agent.TunnelRetrying:
+		return localapiv1.Tunnel_TUNNEL_RETRYING
+	case agent.TunnelRemoved:
+		return localapiv1.Tunnel_TUNNEL_REMOVED
 	}
-	return localapiv1.Connection_CONNECTION_UNSPECIFIED
+	return localapiv1.Tunnel_TUNNEL_UNSPECIFIED
 }
 
 func dnsCauses(st agent.Status) []string {

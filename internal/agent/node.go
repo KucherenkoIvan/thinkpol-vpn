@@ -122,7 +122,7 @@ func (n *Node) takeConnectChoice() {
 	connect, recorded := startConnected(n.cfg, n.state.Device.ConnectOnBoot, n.plat.ConnectRecord, n.logs)
 	n.conn = newConnection(connect, n.state.Removed || modeMismatch(n.cfg.Mode, n.state))
 	n.bootChoice = !recorded && keepsConnect(n.cfg)
-	n.choice = !n.conn.disconnected()
+	n.choice = !n.conn.stopped()
 	n.report.set(func(p *report) { p.conn = n.conn.state })
 }
 
@@ -506,7 +506,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	h := n.state.Map.Header()
 	n.logs.Info("starting", "mode", n.Mode(), "space", h.SpaceID, "node", n.state.Keys.ID, "version", h.Version, "map", n.state.MapPath)
 	if n.bootChoice && n.Mode() != ModeServer {
-		n.remember(!n.conn.disconnected())
+		n.remember(!n.conn.stopped())
 	}
 	if n.cfg.RouteScope == routetable.RouteScopeOverlay {
 		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the rule preset don't apply, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard",
@@ -576,7 +576,7 @@ func (n *Node) startKillSwitch(ctx context.Context) {
 		n.removeDeviceKillSwitch()
 		return
 	}
-	v := killSwitchView{meantUp: !n.conn.disconnected()}
+	v := killSwitchView{meantUp: !n.conn.stopped()}
 	if !n.state.Removed {
 		v.entries = entries(n.state.Section)
 	}
@@ -597,7 +597,7 @@ func (n *Node) removeDeviceKillSwitch() {
 }
 
 func (n *Node) restoreHost() {
-	if n.Mode() != ModeServer && n.conn.state != connConnecting {
+	if n.Mode() != ModeServer && n.conn.state != TunnelStarting {
 		// A device that starts without connecting has nothing holding what a
 		// crash left in the host's routing; connecting takes it over anyway.
 		n.plat.clearNetwork(n.logs.Logger)
@@ -647,9 +647,9 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 			publish()
 			return false
 		case <-reapply.C:
-			keepKillSwitch(ctx, !n.conn.disconnected(), false)
+			keepKillSwitch(ctx, !n.conn.stopped(), false)
 		case done := <-n.killSwitchRequests:
-			keepKillSwitch(ctx, !n.conn.disconnected(), true)
+			keepKillSwitch(ctx, !n.conn.stopped(), true)
 			publish()
 			close(done)
 		case req := <-n.rulesRequests:
@@ -658,13 +658,13 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 			n.remember(req.connect)
 			var err error
 			switch {
-			case req.connect && n.conn.disconnected():
+			case req.connect && n.conn.stopped():
 				err = n.conn.connect(false)
-			case !req.connect && !n.conn.disconnected():
+			case !req.connect && !n.conn.stopped():
 				err = n.conn.disconnect()
 			}
 			logRefused(n.logs.Logger, err)
-			keepKillSwitch(ctx, !n.conn.disconnected(), false)
+			keepKillSwitch(ctx, !n.conn.stopped(), false)
 			publish()
 			req.done <- err
 		case env, ok := <-maps:
@@ -684,7 +684,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 				continue
 			}
 			n.state.Map, n.state.Section, n.state.Removed = f.cur, f.section, false
-			if n.Mode() != ModeServer && n.conn.state == connRemoved {
+			if n.Mode() != ModeServer && n.conn.state == TunnelRemoved {
 				logRefused(n.logs.Logger, n.conn.resume())
 			}
 			publish()
@@ -703,7 +703,7 @@ func (n *Node) takeWaitingMap(ctx context.Context, f *mapFollower, env []byte) (
 	wasMismatch := f.mismatch
 	taken, _, back = f.take(env)
 	if taken && f.out() && f.mismatch != wasMismatch {
-		n.keepRemovedKillSwitch(ctx, f.mismatch, !n.conn.disconnected(), false)
+		n.keepRemovedKillSwitch(ctx, f.mismatch, !n.conn.stopped(), false)
 	}
 	return taken, back
 }
@@ -712,7 +712,7 @@ func (n *Node) takeWaitingMap(ctx context.Context, f *mapFollower, env []byte) (
 // takeRules does.
 func (n *Node) takeWaitingRules(ctx context.Context, req rulesRequest, mismatch bool) {
 	err := n.takeIdle(req)
-	n.keepRemovedKillSwitch(ctx, mismatch, !n.conn.disconnected(), false)
+	n.keepRemovedKillSwitch(ctx, mismatch, !n.conn.stopped(), false)
 	req.done <- err
 }
 
@@ -732,7 +732,7 @@ func (n *Node) keepRemovedKillSwitch(ctx context.Context, mismatch, meantUp, due
 
 // dropConnection says whether the connection was meant up.
 func (n *Node) dropConnection() bool {
-	meantUp := !n.conn.disconnected()
+	meantUp := !n.conn.stopped()
 	if meantUp {
 		logRefused(n.logs.Logger, n.conn.disconnect())
 	}

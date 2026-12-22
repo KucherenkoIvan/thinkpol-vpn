@@ -4,6 +4,7 @@ package lab_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"regexp"
@@ -128,38 +129,38 @@ func TestLocalAPI(t *testing.T) {
 
 	t.Run("a device starts disconnected and connects", func(t *testing.T) {
 		res, err := cli(t, devA, as(aliceUID, apiGID, "status"))
-		if err != nil || !regexp.MustCompile(`state: +disconnected`).MatchString(res.Stdout) {
+		if err != nil {
 			t.Fatalf("%v\n%s", err, res.Stdout)
 		}
+		checkStatus(t, devA, tunnelStopped)
 		noPing(t, devA, "-c", "2", "-W", "1", s4.String())
 		res, err = cli(t, devA, as(aliceUID, apiGID, "connect"))
-		if err != nil || !regexp.MustCompile(`state: +connected`).MatchString(res.Stdout) {
+		if err != nil {
 			t.Fatalf("connect: %v\n%s", err, res.Stdout)
 		}
+		checkStatus(t, devA, tunnelRunning)
 		ping(t, devA, s4)
 		ping(t, devA, s6)
 		ping(t, devA, b4)
 		// The lab's WireGuard runs its timers sped up, and with them the
 		// exit handshake deadline health reads (1.5 s at a factor of 10):
 		// a rekey under load can flip health for a moment.
-		healthy := regexp.MustCompile(`health: +ok`)
-		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(500 * time.Millisecond) {
-			res, err = cli(t, devA, as(aliceUID, apiGID, "status"))
-			if err != nil {
-				t.Fatal(err)
+		waitStatusFor(t, devA, 30*time.Second, nil, health("ok"), reach(1, 1), activeLink("udp"), func(st nodeStatus) error {
+			for _, p := range st.DataPlane.Peers {
+				if p.LastHandshake != nil {
+					return nil
+				}
 			}
-			if healthy.MatchString(res.Stdout) || time.Now().After(deadline) {
-				break
-			}
+			return errors.New("no peer with a handshake")
+		})
+		res, err = cli(t, devA, as(aliceUID, apiGID, "status"))
+		if err != nil {
+			t.Fatal(err)
 		}
-		for _, want := range []string{`health: +ok`, `peers:`, `handshake [0-9hms]+ ago`, `neighbors:`, `udp \(dialed active up\)`} {
-			if !regexp.MustCompile(want).MatchString(res.Stdout) {
-				t.Errorf("no %q in\n%s", want, res.Stdout)
-			}
-		}
+		t.Logf("device-a, all up:\n%s", res.Stdout)
 		clean(t, "device-a's status", res.Stdout)
 		res, err = cli(t, devA, as("", "", "status", "-json"))
-		if err != nil || !regexp.MustCompile(`"connection":\s+"connected"`).MatchString(res.Stdout) {
+		if err != nil {
 			t.Fatalf("json: %v\n%s", err, res.Stdout)
 		}
 		clean(t, "device-a's JSON status", res.Stdout)
@@ -185,7 +186,7 @@ func TestLocalAPI(t *testing.T) {
 			t.Fatalf("alice read the log: %v\n%s", err, res.Stdout)
 		}
 		res, err = cli(t, devA, as("", "", "logs", "-n", "1000"))
-		if err != nil || !strings.Contains(res.Stdout, `msg=connected`) {
+		if err != nil || !strings.Contains(res.Stdout, `msg="tunnel running"`) {
 			t.Fatalf("root: %v\n%s", err, res.Stdout)
 		}
 		// The refusal above, logged with alice's uid and the group checked.
@@ -207,14 +208,16 @@ func TestLocalAPI(t *testing.T) {
 		if got := devA.MustExec(t, "cat", stateDir+"/device.json"); !strings.Contains(got, `"rule_preset": "everything"`) {
 			t.Errorf("device.json holds %q", got)
 		}
-		res, err = cli(t, devA, as(aliceUID, apiGID, "status"))
-		if err != nil || !regexp.MustCompile(`rule preset: +everything \(unavailable in this space: failing closed\)`).MatchString(res.Stdout) {
-			t.Fatalf("status: %v\n%s", err, res.Stdout)
+		if st := checkStatus(t, devA); st.RulePreset != "everything" || !st.RuleUnavailable {
+			t.Fatalf("preset %q, unavailable %v:\n%s", st.RulePreset, st.RuleUnavailable, st.raw)
 		}
 		ping(t, devA, s4) // the overlay is never routed by the rules
 		res, err = cli(t, devA, as(aliceUID, apiGID, "rules", "preset", "space"))
-		if err != nil || !regexp.MustCompile(`rule preset: +space\n`).MatchString(res.Stdout) {
+		if err != nil {
 			t.Fatalf("back to the space's rules: %v\n%s%s", err, res.Stdout, res.Stderr)
+		}
+		if st := checkStatus(t, devA); st.RulePreset != "space" || !st.RulesEnforced {
+			t.Fatalf("preset %q, enforced %v, want the space's", st.RulePreset, st.RulesEnforced)
 		}
 		res, err = cli(t, devA, as(aliceUID, apiGID, "rules", "preset", "sometimes"))
 		if err == nil || !strings.Contains(res.Stderr, "no such rule preset") {
@@ -228,9 +231,10 @@ func TestLocalAPI(t *testing.T) {
 
 	t.Run("a device disconnects and leaves nothing up", func(t *testing.T) {
 		res, err := cli(t, devA, as(aliceUID, apiGID, "disconnect"))
-		if err != nil || !regexp.MustCompile(`state: +disconnected`).MatchString(res.Stdout) {
+		if err != nil {
 			t.Fatalf("disconnect: %v\n%s", err, res.Stdout)
 		}
+		checkStatus(t, devA, tunnelStopped)
 		noPing(t, devA, "-c", "2", "-W", "1", s4.String())
 		if err := wantTUNGone(devA, execTimeout); err != nil {
 			t.Fatal(err)
@@ -247,16 +251,28 @@ func TestLocalAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{`state: +serving`, `mode: +server`, `workers:`, `\d+ starts`, `public listeners:`, `udp +routed [1-9]`} {
-			if !regexp.MustCompile(want).MatchString(res.Stdout) {
-				t.Errorf("no %q in\n%s", want, res.Stdout)
-			}
+		st := checkStatus(t, server, inMode("server"), tunnelServing, activeLink("udp"))
+		if ls := st.PublicListeners; len(ls) == 0 || ls[0].Transport != "udp" || ls[0].Routed == "0" {
+			t.Errorf("public listeners %+v, want udp routing datagrams", ls)
 		}
+		if _, ok := st.counter("path.queue_full"); !ok {
+			t.Errorf("no drop counters:\n%s", st.raw)
+		}
+		t.Logf("server-1:\n%s", res.Stdout)
 		clean(t, "server-1's status", res.Stdout)
 		res, err = cli(t, server, as("", "", "connect"))
 		if err == nil || !strings.Contains(res.Stderr, "this node is a server") {
 			t.Fatalf("connect on a server: %v\n%s%s", err, res.Stdout, res.Stderr)
 		}
+	})
+
+	t.Run("a device no relay answers says so", func(t *testing.T) {
+		if err := up["server-1"].Stop(); err != nil {
+			t.Errorf("server-1: thinkpol up exited with %v:\n%s", err, up["server-1"].Output())
+		}
+		delete(up, "server-1")
+		waitStatus(t, devA, tunnelRunning, reach(0, 1), problem("no_link_up"))
+		t.Logf("device-a, nothing answering:\n%s", devA.MustExec(t, "thinkpol", "status"))
 	})
 
 	for name, p := range up {
@@ -355,9 +371,10 @@ func TestDisconnectLeavesNothingBehind(t *testing.T) {
 	}
 
 	res, err := cli(t, devA, as("", "", "connect"))
-	if err != nil || !regexp.MustCompile(`state: +connected`).MatchString(res.Stdout) {
+	if err != nil {
 		t.Fatalf("connect: %v\n%s", err, res.Stdout)
 	}
+	checkStatus(t, devA, tunnelRunning)
 	ping(t, devA, s4)
 	lab.Eventually(t, 30*time.Second, func() error { return wantConnected(true) })
 	capture := devA.Capture(t, "")
@@ -371,18 +388,20 @@ func TestDisconnectLeavesNothingBehind(t *testing.T) {
 	noLeaks(t, capture.Stop(), inetIP)
 
 	res, err = cli(t, devA, as("", "", "disconnect"))
-	if err != nil || !regexp.MustCompile(`state: +disconnected`).MatchString(res.Stdout) {
+	if err != nil {
 		t.Fatalf("disconnect: %v\n%s", err, res.Stdout)
 	}
+	checkStatus(t, devA, tunnelStopped)
 	lab.Eventually(t, 30*time.Second, func() error { return wantConnected(false) })
 	noPing(t, devA, "-c", "2", "-W", "1", s4.String())
 	ping(t, devB, s4) // the others carry on
 
 	// And everything is back on connect.
 	res, err = cli(t, devA, as("", "", "connect"))
-	if err != nil || !regexp.MustCompile(`state: +connected`).MatchString(res.Stdout) {
+	if err != nil {
 		t.Fatalf("reconnect: %v\n%s", err, res.Stdout)
 	}
+	checkStatus(t, devA, tunnelRunning)
 	ping(t, devA, s4)
 	lab.Eventually(t, 30*time.Second, func() error { return wantConnected(true) })
 	capture = devA.Capture(t, "")
