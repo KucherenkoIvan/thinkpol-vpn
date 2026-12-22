@@ -13,10 +13,9 @@ import (
 	"time"
 )
 
-// dict is a dynamic store dictionary as scutil shows and sets it: string
-// values and arrays of strings. Numbers are written back as numbers for
-// the keys known to hold them; anything else scutil can't set (nested
-// dictionaries, data) makes a dict opaque.
+// Numbers are written back as numbers for the keys known to hold them;
+// anything else scutil can't set (nested dictionaries, data) makes a dict
+// opaque.
 type dict struct {
 	strs   map[string]string
 	arrays map[string][]string
@@ -50,19 +49,16 @@ var numeric = map[string]bool{
 	"SupplementalMatchDomainsNoSearch": true, "ServiceIdentifier": true, "ServerTimeout": true,
 }
 
-// store is the SystemConfiguration dynamic store, the configuration
-// configd keeps in memory per boot (what `scutil` shows).
+// store is configd's dynamic store, kept in memory per boot.
 type store interface {
-	// keys lists the keys matching a regular expression.
+	// pattern is a regular expression.
 	keys(pattern string) ([]string, error)
-	// get reads a dictionary; false if there is no such key.
 	get(key string) (dict, bool, error)
 	set(key string, d dict) error
 	remove(key string) error
 }
 
-// scutil is the store through /usr/sbin/scutil's command language: pure
-// Go, no SystemConfiguration framework (cgo) needed.
+// scutil's command language needs no SystemConfiguration framework (cgo).
 type scutil struct{ path string }
 
 const scutilPath = "/usr/sbin/scutil"
@@ -71,9 +67,7 @@ func (s scutil) run(script string) (string, error) {
 	return s.exec(context.Background(), script, nil)
 }
 
-// exec runs scutil with args and stdin, bounded at 10 s and by ctx, in
-// env (nil: the agent's own, as the store's commands always ran), and
-// returns what it printed.
+// A nil env is the agent's own.
 func (s scutil) exec(ctx context.Context, stdin string, env []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -150,10 +144,8 @@ func (s scutil) remove(key string) error {
 	return nil
 }
 
-// watch subscribes to changes of the store's keys matching patterns
-// through a long-lived scutil (`n.add <pattern> pattern`, `n.watch`), which
-// prints a notification for every change: each line it prints signals.
-// It runs until ctx ends; the channel closes when scutil exits.
+// watch runs a long-lived scutil until ctx ends: each line it prints is a
+// change. The channel closes when scutil exits.
 func (s scutil) watch(ctx context.Context, patterns []string) (<-chan struct{}, error) {
 	var script strings.Builder
 	for _, p := range patterns {
@@ -205,7 +197,6 @@ func checkToken(s string) error {
 	return nil
 }
 
-// setScript is the scutil commands that set key to d.
 func setScript(key string, d dict) (string, error) {
 	if d.opaque {
 		return "", errors.New("scutil: the dictionary holds values scutil can't set")
@@ -272,11 +263,9 @@ func sortedKeys[V any](m map[string]V) []string {
 	return out
 }
 
-// parseList reads `list`'s output: "  subKey [0] = <key>" per key, or
-// "  no keys." when nothing matches (real scutil always prints it for
-// none, so completely empty output is a failed listing). scutil answers
-// a command it doesn't know in text and exits 0, so any other line is a
-// failed listing, not an empty one.
+// scutil prints "no keys." when nothing matches, and answers a command it
+// doesn't know in text with exit 0: empty output or any other line is a failed
+// listing, not an empty one.
 func parseList(out string) ([]string, error) {
 	var keys []string
 	sawLine := false
@@ -307,7 +296,6 @@ func parseList(out string) ([]string, error) {
 	return keys, nil
 }
 
-// parseShow reads `show`'s output: a dictionary, or "No such key".
 func parseShow(out string) (dict, bool, error) {
 	trimmed := strings.TrimSpace(out)
 	// "No such key" names an absent key; a key whose value contains the
@@ -372,7 +360,6 @@ func parseShow(out string) (dict, bool, error) {
 	return dict{}, false, errors.New("unterminated dictionary")
 }
 
-// skipBlock returns the index of the line closing the block opened at i.
 func skipBlock(lines []string, i int) int {
 	depth := 1
 	for i++; i < len(lines); i++ {

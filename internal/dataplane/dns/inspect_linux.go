@@ -17,8 +17,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Inspect reads /etc/resolv.conf and, while it runs, systemd-resolved's
-// global and per-link servers and domains (over D-Bus, read only).
 func Inspect(ctx context.Context) HostReport {
 	return HostReport{Sources: []HostSource{inspectResolvConf(etcResolvConf), inspectResolved(ctx, dbus.ConnectSystemBus, systemBusSocket)}}
 }
@@ -42,9 +40,8 @@ func inspectResolvConf(path string) HostSource {
 	return src
 }
 
-// inspectResolved reads systemd-resolved's Manager properties DNS and
-// Domains, per link (0: global). No system bus (its socket isn't there
-// and no address is set), or no resolved on it, is no resolved.
+// No system bus (its socket isn't there and no address is set), or no resolved
+// on it, is no resolved.
 func inspectResolved(ctx context.Context, connect func(...dbus.ConnOption) (*dbus.Conn, error), socket string) HostSource {
 	src := HostSource{Name: "systemd-resolved"}
 	if _, err := os.Stat(socket); errors.Is(err, fs.ErrNotExist) && os.Getenv("DBUS_SYSTEM_BUS_ADDRESS") == "" {
@@ -88,10 +85,7 @@ func inspectResolved(ctx context.Context, connect func(...dbus.ConnOption) (*dbu
 	return src
 }
 
-// resolvedLinks groups resolved's servers and domains by link, global
-// (index 0, Interface "") first: the domains as resolved reports them,
-// "~" before a routing-only one. A server address it can't read makes
-// them unreadable.
+// Index 0 is global.
 func resolvedLinks(servers []resolvedLinkAddr, domains []resolvedLinkDomain) ([]HostResolver, error) {
 	byLink := map[int32]*HostResolver{}
 	link := func(i int32) *HostResolver {
