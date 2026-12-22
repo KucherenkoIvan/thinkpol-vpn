@@ -47,7 +47,7 @@
 // together, and those already waiting are read together ([transport.BatchConn];
 // on Linux recvmmsg and sendmmsg, with UDP_GRO and UDP_SEGMENT). On the wire
 // they are the same datagrams, DF included, only closer together, and none waits
-// for another.
+// for another; the ids in their IPv4 headers show where a run starts.
 //
 // # Shaping
 //
@@ -62,7 +62,8 @@
 // padding; transport.MaxPacket gives the MTU budget under buckets. A link
 // assumes a network MTU of DefaultLinkMTU unless the map says otherwise,
 // and never more than the node's max_send_mtu option (Configure): udp
-// neither fragments nor learns the path's MTU, and a datagram too long for the path is lost on the way. A table
+// neither fragments nor learns the path's MTU, and a datagram too long for the path is lost on the way,
+// unless ICMP tells the sender's kernel, which then fragments the next ones. A table
 // change to shaping udp refuses closes the live link with
 // transport.ErrSettingsRefused.
 //

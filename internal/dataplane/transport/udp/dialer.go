@@ -81,7 +81,7 @@ func (dl *dialLink) ReadPacket(p []byte) (int, error) {
 			}
 			return copy(p, packet), nil
 		}
-		if len(dl.batch) > 0 {
+		if len(dl.batch) > 0 && !dl.isClosed.Load() {
 			d := dl.batch[0].B
 			dl.batch = dl.batch[1:]
 			dl.pending = dl.receive(d)

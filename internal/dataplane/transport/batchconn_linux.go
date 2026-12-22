@@ -26,8 +26,11 @@ type udpConn struct {
 	batches *ipv4.PacketConn
 	msgs    []ipv4.Message
 	read    []Datagram
-	// tooLong is held while the socket lets the kernel fragment.
-	tooLong sync.Mutex
+	// splits is whether the kernel knows UDP_SEGMENT: one that doesn't would send a
+	// run as one datagram.
+	splits bool
+	// whole is held to read by writes that set DF, to write by one that doesn't.
+	whole sync.RWMutex
 }
 
 // NewBatchConn owns c from then on.
@@ -37,18 +40,26 @@ func NewBatchConn(c *net.UDPConn) BatchConn {
 		u.msgs[i].Buffers = [][]byte{make([]byte, maxUDPPayload)}
 		u.msgs[i].OOB = make([]byte, unix.CmsgSpace(4))
 	}
-	// A kernel without it hands over each datagram as its own message.
-	u.set(unix.IPPROTO_UDP, unix.UDP_GRO, 1)
+	u.control(func(fd int) {
+		// A kernel without it hands over each datagram as its own message.
+		_ = unix.SetsockoptInt(fd, unix.IPPROTO_UDP, unix.UDP_GRO, 1)
+		_, err := unix.GetsockoptInt(fd, unix.IPPROTO_UDP, unix.UDP_SEGMENT)
+		u.splits = err == nil
+	})
 	// By default (WANT) the datagrams of a run would go without DF, unlike those
 	// sent alone.
-	u.set(unix.IPPROTO_IP, unix.IP_MTU_DISCOVER, unix.IP_PMTUDISC_DO)
+	u.discoverMTU(unix.IP_PMTUDISC_DO)
 	return u
 }
 
-func (u *udpConn) set(level, option, value int) {
+func (u *udpConn) control(f func(fd int)) {
 	if raw, err := u.SyscallConn(); err == nil {
-		_ = raw.Control(func(fd uintptr) { _ = unix.SetsockoptInt(int(fd), level, option, value) })
+		_ = raw.Control(func(fd uintptr) { f(int(fd)) })
 	}
+}
+
+func (u *udpConn) discoverMTU(how int) {
+	u.control(func(fd int) { _ = unix.SetsockoptInt(fd, unix.IPPROTO_IP, unix.IP_MTU_DISCOVER, how) })
 }
 
 func (u *udpConn) ReadBatch() ([]Datagram, error) {
@@ -84,35 +95,30 @@ func joinedSize(oob []byte) int {
 
 var writePool = sync.Pool{New: func() any { return new([]ipv4.Message) }}
 
-func (u *udpConn) WriteBatch(ds [][]byte, to net.Addr) error { return u.write(ds, to, true) }
-
-func (u *udpConn) write(ds [][]byte, to net.Addr, runs bool) (last error) {
+func (u *udpConn) WriteBatch(ds [][]byte, to net.Addr) (last error) {
 	mp := writePool.Get().(*[]ipv4.Message)
 	defer func() {
-		clear((*mp)[:cap(*mp)]) // they hold the caller's buffers
+		clear(*mp) // they hold the caller's buffers
 		writePool.Put(mp)
 	}()
+	*mp = (*mp)[:0]
 	for len(ds) > 0 {
-		msgs := (*mp)[:0]
-		for rest := ds; len(rest) > 0; {
-			m := ipv4.Message{Addr: to}
-			n := 1
-			if runs {
-				n = runOf(rest)
-			}
-			if n > 1 {
-				m.OOB = splitInto(len(rest[0]))
-			}
-			m.Buffers, rest = rest[:n], rest[n:]
-			msgs = append(msgs, m)
+		m, n := ipv4.Message{Addr: to}, 1
+		if u.splits {
+			n = runOf(ds)
 		}
-		*mp = msgs
+		if n > 1 {
+			m.OOB = splitInto(len(ds[0]))
+		}
+		m.Buffers, ds = ds[:n], ds[n:]
+		*mp = append(*mp, m)
+	}
+	for msgs := *mp; len(msgs) > 0; {
+		u.whole.RLock()
 		n, err := u.batches.WriteBatch(msgs, 0)
+		u.whole.RUnlock()
 		if err == nil {
-			for _, m := range msgs[:n] {
-				ds = ds[len(m.Buffers):]
-			}
-			last = nil
+			msgs, last = msgs[n:], nil
 			continue
 		}
 		if errors.Is(err, net.ErrClosed) {
@@ -120,31 +126,30 @@ func (u *udpConn) write(ds [][]byte, to net.Addr, runs bool) (last error) {
 		}
 		// The first message was refused. A run may be only because the kernel, the
 		// device or the path's MTU won't have it split.
-		first := len(msgs[0].Buffers)
-		switch last = err; {
-		case first > 1:
-			last = u.write(ds[:first], to, false)
-		case errors.Is(err, unix.EMSGSIZE):
-			last = u.writeFragmented(ds[0], to)
+		last = err
+		if first := msgs[0].Buffers; len(first) > 1 || errors.Is(err, unix.EMSGSIZE) {
+			last = u.writeEach(first, to)
 		}
-		ds = ds[first:]
+		msgs = msgs[1:]
 	}
 	return last
 }
 
-// writeFragmented sends d as a socket does by default: in fragments if it is longer
-// than the kernel knows the path to carry. A run written meanwhile only lacks DF.
-func (u *udpConn) writeFragmented(d []byte, to net.Addr) (err error) {
-	u.tooLong.Lock()
-	defer u.tooLong.Unlock()
-	u.set(unix.IPPROTO_IP, unix.IP_MTU_DISCOVER, unix.IP_PMTUDISC_WANT)
-	defer u.set(unix.IPPROTO_IP, unix.IP_MTU_DISCOVER, unix.IP_PMTUDISC_DO)
-	if to == nil {
-		_, err = u.Write(d)
-	} else {
-		_, err = u.WriteTo(d, to)
+// writeEach writes ds one by one as a socket does by default: in fragments where one
+// is longer than the kernel knows the path to carry.
+func (u *udpConn) writeEach(ds [][]byte, to net.Addr) (last error) {
+	u.whole.Lock()
+	defer u.whole.Unlock()
+	u.discoverMTU(unix.IP_PMTUDISC_WANT)
+	defer u.discoverMTU(unix.IP_PMTUDISC_DO)
+	for _, d := range ds {
+		if to == nil {
+			_, last = u.Write(d)
+		} else {
+			_, last = u.WriteTo(d, to)
+		}
 	}
-	return err
+	return last
 }
 
 // runOf is how many datagrams from the first on the kernel can split from one

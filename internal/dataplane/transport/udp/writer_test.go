@@ -86,3 +86,18 @@ func TestALongRunIsWrittenAsItFills(t *testing.T) {
 		expectPacket(t, got, []byte{byte(i)})
 	}
 }
+
+func TestAClosedDialerDeliversNothingItReadBefore(t *testing.T) {
+	f := newFixture(t)
+	client := f.dial().(*dialLink)
+	write(t, client, "hello")
+	server := f.accept().(*serverLink)
+	if _, _, err := server.WriteFrame([]byte("late"), true); err != nil {
+		t.Fatal(err)
+	}
+	client.batch = []transport.Datagram{{B: server.held[0]}}
+	_ = client.Close()
+	if n, err := client.ReadPacket(make([]byte, transport.MaxPacketSize)); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("read %d bytes, %v", n, err)
+	}
+}
