@@ -82,8 +82,8 @@ type Config struct {
 	// crash under the "everything" and "all but domestic" presets even with
 	// the toggle off (PRD D4, "Crash posture").
 	FailClosedAfterCrash bool
-	// LossRedial covers the links this node dials
-	// (docs/design/path-liveness.md "Loss").
+	// LossRedial is transports.reality.redial
+	// (docs/design/link-health.md "The endpoint rule and cooldowns").
 	LossRedial path.LossRedial
 	// TransportOptions are each transport's options, passed unread to its
 	// Configure; ApplySettings checked them.

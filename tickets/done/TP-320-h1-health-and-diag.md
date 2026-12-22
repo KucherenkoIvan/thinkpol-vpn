@@ -7,7 +7,7 @@ stream: core
 repo: thinkpol-vpn
 size: M
 depends_on: []
-refs: [docs/design/link-health.md#health-and-cores-reactions, docs/design/link-health.md#the-plugin-interface, docs/design/link-health.md#status-and-diagnostics]
+refs: [docs/design/link-health.md#the-endpoint-rule-and-cooldowns, docs/design/link-health.md#the-plugin-interface]
 owner: "tp-320-fix"
 branch: "tp-320-link-health-h1"
 ---

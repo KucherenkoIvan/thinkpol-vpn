@@ -48,8 +48,7 @@
 // MTU, as a ping measures it, is 20 less than the link MTU that fits it.
 // No link MTU below [MinLinkMTU] is accepted. The engine runs the overlay
 // at the smallest budget of the links that carry traffic (each adjacent
-// node's active link: one on probation for a return to a preferred
-// endpoint doesn't count), starting from [LinkBudgets.Initial] (the
+// node's active link), starting from [LinkBudgets.Initial] (the
 // links' first endpoints and the links it accepts): a smaller budget
 // applies as soon as traffic moves to its link, a larger one only once it
 // has held for [EngineConfig.MTURaiseHold], and with no link carrying

@@ -832,8 +832,9 @@ func TestADetectionGivenUpOnIsAwaitedThenDoneAgain(t *testing.T) {
 	if err := detect(t.Context(), upstreamRecords{}, f.addr(), names, detectWait); err != nil {
 		t.Fatal(err)
 	}
-	// REALITY's detection dials twice per server name and ALPN.
-	if want := 2 * len(names) * detectedALPNs; f.connections()-before < want {
+	// REALITY's detection dials twice per server name and ALPN, the second time
+	// maybe after detect returned.
+	if want := len(names) * detectedALPNs; f.connections()-before < want {
 		t.Errorf("detected again with %d connections, want %d", f.connections()-before, want)
 	}
 }

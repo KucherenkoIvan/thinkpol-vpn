@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
@@ -92,33 +91,35 @@ func (f *fakeLink) RemoteAddr() net.Addr {
 // A listener's link following its dialer to a new address (a NAT rebind)
 // is logged at info level, the addresses by their tags only.
 func TestARemoteThatMovesIsLoggedByItsTag(t *testing.T) {
-	var out bytes.Buffer
-	// The node's watcher stays out of the way: the test calls it itself.
-	n, err := NewNode(NodeID{1}, Options{Log: slog.New(slog.NewTextHandler(&out, nil)), watchEvery: time.Hour})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = n.Close() })
-	before := net.UDPAddrFromAddrPort(netip.MustParseAddrPort("198.51.100.20:61000"))
-	after := net.UDPAddrFromAddrPort(netip.MustParseAddrPort("198.51.100.20:61999"))
-	tl := &fakeLink{remote: before, done: make(chan struct{})}
-	l := n.addLink(NodeID{2}, tl, false, "udp", -1, transport.Shaping{})
-	l.watchRemote()
-	if strings.Contains(out.String(), "moved") {
-		t.Fatalf("logged a move that didn't happen:\n%s", out.String())
-	}
-	tl.mu.Lock()
-	tl.remote = after
-	tl.mu.Unlock()
-	l.watchRemote()
-	line := out.String()
-	want := []string{`msg="link remote moved"`, "local_port=4500", "remote=" + remoteTag(after.String()), "previous=" + remoteTag(before.String())}
-	for _, w := range want {
-		if !strings.Contains(line, w) {
-			t.Errorf("log lacks %s:\n%s", w, line)
+	// The node's watcher stays out of the way: no time passes in the bubble.
+	bubble(t, func(t *testing.T) {
+		var out bytes.Buffer
+		n, err := NewNode(NodeID{1}, Options{Log: slog.New(slog.NewTextHandler(&out, nil))})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if strings.Contains(line, "198.51.100.20") || strings.Contains(line, "61999") {
-		t.Errorf("log quotes the address:\n%s", line)
-	}
+		t.Cleanup(func() { _ = n.Close() })
+		before := net.UDPAddrFromAddrPort(netip.MustParseAddrPort("198.51.100.20:61000"))
+		after := net.UDPAddrFromAddrPort(netip.MustParseAddrPort("198.51.100.20:61999"))
+		tl := &fakeLink{remote: before, done: make(chan struct{})}
+		l := n.addLink(NodeID{2}, tl, false, "udp", -1, transport.Shaping{})
+		l.watchRemote()
+		if strings.Contains(out.String(), "moved") {
+			t.Fatalf("logged a move that didn't happen:\n%s", out.String())
+		}
+		tl.mu.Lock()
+		tl.remote = after
+		tl.mu.Unlock()
+		l.watchRemote()
+		line := out.String()
+		want := []string{`msg="link remote moved"`, "local_port=4500", "remote=" + remoteTag(after.String()), "previous=" + remoteTag(before.String())}
+		for _, w := range want {
+			if !strings.Contains(line, w) {
+				t.Errorf("log lacks %s:\n%s", w, line)
+			}
+		}
+		if strings.Contains(line, "198.51.100.20") || strings.Contains(line, "61999") {
+			t.Errorf("log quotes the address:\n%s", line)
+		}
+	})
 }

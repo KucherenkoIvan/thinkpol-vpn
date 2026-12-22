@@ -736,14 +736,11 @@ message Neighbor {
   // clock; unset while down. Compare it with other instants rather than
   // subtracting up_for from a later clock reading.
   google.protobuf.Timestamp up_since = 7;
-  // Loss-driven redials of a dialed node (path's doc, "Loss"): fresh
-  // connections tried because the link's outer connection kept losing
-  // packets, how many carried on (moved: judged cleaner, or not judged
-  // within the trial), and how many were no cleaner or never came up, so
-  // the old connection carried on (kept).
-  uint64 redials_tried = 8;
-  uint64 redials_moved = 9;
-  uint64 redials_kept = 10;
+  // Fresh connections dialed to a dialed node because the link was degraded
+  // (path's doc, "Switching").
+  uint64 redials = 8;
+  reserved 9, 10;
+  reserved "redials_moved", "redials_kept";
 }
 
 message Link {
@@ -777,9 +774,8 @@ message Link {
   // smoothed one, which a link busy both ways doesn't send.
   google.protobuf.Duration min_rtt = 17;
   // Its transport's verdict on it as the node last asked
-  // (docs/design/link-health.md): only a dialed link the node holds is
-  // asked, and its verdict is cleared once the traffic moves off it;
-  // unspecified on any other.
+  // (docs/design/link-health.md): only a dialed link that carries the
+  // traffic is asked.
   LinkHealth health = 18;
   // Why it isn't healthy, as its transport says: "loss".
   string health_reason = 19;
@@ -798,8 +794,8 @@ message Link {
 
 // A link's health, its transport's verdict.
 enum LinkHealth {
-  // Not asked: a link the neighbor dialed, one this node dialed but
-  // doesn't hold yet, or one the traffic moved off.
+  // Not asked: a link the neighbor dialed, or one that hasn't carried the
+  // traffic yet.
   LINK_HEALTH_UNSPECIFIED = 0;
   LINK_HEALTH_HEALTHY = 1;
   // It works, worse than a fresh one may (health_reason says why).

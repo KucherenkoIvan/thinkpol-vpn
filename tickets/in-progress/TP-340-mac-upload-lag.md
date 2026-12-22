@@ -9,8 +9,8 @@ size: M
 depends_on: []
 refs: [docs/design/transports.md#transports, RR65]
 needs_human: macos
-owner: ""
-branch: ""
+owner: agent-tp-340
+branch: tp-340-mac-upload-lag
 ---
 
 ## Goal
@@ -33,3 +33,4 @@ On the owner's Mac on a slow uplink: tunnel ping during an upload at least as go
 ## Log
 - 2026-12-13 created in backlog (owner, 2026-12-13)
 - 2026-12-22 rewritten as one feature; absorbs TP-306
+- 2026-12-23 backlog → in-progress — owner: agent-tp-340, branch: tp-340-mac-upload-lag

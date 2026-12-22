@@ -11,7 +11,6 @@ import (
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -63,17 +62,6 @@ type DeviceHost struct {
 	// KillSwitchReapply replaces the default period when set and shorter; zero
 	// in production. The lab's kill-switch test shortens it.
 	KillSwitchReapply time.Duration
-	// MTURaiseHold is how long the links must allow a larger overlay MTU
-	// before it is raised. It replaces the default when set and shorter; zero
-	// in production. A lab test shortens it.
-	MTURaiseHold time.Duration
-}
-
-func (h DeviceHost) mtuRaiseHold() time.Duration {
-	if h.MTURaiseHold > 0 && h.MTURaiseHold < dataplane.DefaultMTURaiseHold {
-		return h.MTURaiseHold
-	}
-	return dataplane.DefaultMTURaiseHold
 }
 
 func (h DeviceHost) reapplyEvery() time.Duration {

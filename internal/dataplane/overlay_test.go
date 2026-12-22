@@ -143,7 +143,7 @@ func TestOverlayMTUStartsFromTheFirstEndpoints(t *testing.T) {
 	}
 }
 
-// Only links that carry traffic set the overlay MTU: a link on probation
+// Only links that carry traffic set the overlay MTU: a link just dialed
 // (a return to a udp endpoint that a censor keeps killing, say) is up but
 // not active, and never lowers it; once traffic moves to it, it does. An
 // accepted link counts the same way.
@@ -183,7 +183,7 @@ func TestALinkOnProbationDoesNotLowerTheOverlayMTU(t *testing.T) {
 		dialed, accepted string
 		want             int
 	}{
-		{"both on the fallback, udp on probation", memory.Name, memory.Name, 1394},
+		{"both on the fallback, udp just dialed", memory.Name, memory.Name, 1394},
 		{"the dialed link moved to udp", "udp", memory.Name, 1280},
 		{"the accepted link moved to udp", memory.Name, "udp", 1280},
 	} {

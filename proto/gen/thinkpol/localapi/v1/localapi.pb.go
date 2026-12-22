@@ -261,8 +261,8 @@ func (HealthLevel) EnumDescriptor() ([]byte, []int) {
 type LinkHealth int32
 
 const (
-	// Not asked: a link the neighbor dialed, one this node dialed but
-	// doesn't hold yet, or one the traffic moved off.
+	// Not asked: a link the neighbor dialed, or one that hasn't carried the
+	// traffic yet.
 	LinkHealth_LINK_HEALTH_UNSPECIFIED LinkHealth = 0
 	LinkHealth_LINK_HEALTH_HEALTHY     LinkHealth = 1
 	// It works, worse than a fresh one may (health_reason says why).
@@ -4334,14 +4334,9 @@ type Neighbor struct {
 	// clock; unset while down. Compare it with other instants rather than
 	// subtracting up_for from a later clock reading.
 	UpSince *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=up_since,json=upSince,proto3" json:"up_since,omitempty"`
-	// Loss-driven redials of a dialed node (path's doc, "Loss"): fresh
-	// connections tried because the link's outer connection kept losing
-	// packets, how many carried on (moved: judged cleaner, or not judged
-	// within the trial), and how many were no cleaner or never came up, so
-	// the old connection carried on (kept).
-	RedialsTried  uint64 `protobuf:"varint,8,opt,name=redials_tried,json=redialsTried,proto3" json:"redials_tried,omitempty"`
-	RedialsMoved  uint64 `protobuf:"varint,9,opt,name=redials_moved,json=redialsMoved,proto3" json:"redials_moved,omitempty"`
-	RedialsKept   uint64 `protobuf:"varint,10,opt,name=redials_kept,json=redialsKept,proto3" json:"redials_kept,omitempty"`
+	// Fresh connections dialed to a dialed node because the link was degraded
+	// (path's doc, "Switching").
+	Redials       uint64 `protobuf:"varint,8,opt,name=redials,proto3" json:"redials,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4425,23 +4420,9 @@ func (x *Neighbor) GetUpSince() *timestamppb.Timestamp {
 	return nil
 }
 
-func (x *Neighbor) GetRedialsTried() uint64 {
+func (x *Neighbor) GetRedials() uint64 {
 	if x != nil {
-		return x.RedialsTried
-	}
-	return 0
-}
-
-func (x *Neighbor) GetRedialsMoved() uint64 {
-	if x != nil {
-		return x.RedialsMoved
-	}
-	return 0
-}
-
-func (x *Neighbor) GetRedialsKept() uint64 {
-	if x != nil {
-		return x.RedialsKept
+		return x.Redials
 	}
 	return 0
 }
@@ -4475,9 +4456,8 @@ type Link struct {
 	// smoothed one, which a link busy both ways doesn't send.
 	MinRtt *durationpb.Duration `protobuf:"bytes,17,opt,name=min_rtt,json=minRtt,proto3" json:"min_rtt,omitempty"`
 	// Its transport's verdict on it as the node last asked
-	// (docs/design/link-health.md): only a dialed link the node holds is
-	// asked, and its verdict is cleared once the traffic moves off it;
-	// unspecified on any other.
+	// (docs/design/link-health.md): only a dialed link that carries the
+	// traffic is asked.
 	Health LinkHealth `protobuf:"varint,18,opt,name=health,proto3,enum=thinkpol.localapi.v1.LinkHealth" json:"health,omitempty"`
 	// Why it isn't healthy, as its transport says: "loss".
 	HealthReason string `protobuf:"bytes,19,opt,name=health_reason,json=healthReason,proto3" json:"health_reason,omitempty"`
@@ -5337,7 +5317,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x0elast_handshake\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\rlastHandshake\x12\x19\n" +
 	"\brx_bytes\x18\x06 \x01(\x04R\arxBytes\x12\x19\n" +
 	"\btx_bytes\x18\a \x01(\x04R\atxBytes\x12\x12\n" +
-	"\x04name\x18\b \x01(\tR\x04name\"\x80\x03\n" +
+	"\x04name\x18\b \x01(\tR\x04name\"\xd6\x02\n" +
 	"\bNeighbor\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x0e\n" +
 	"\x02up\x18\x02 \x01(\bR\x02up\x120\n" +
@@ -5345,11 +5325,10 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x03rtt\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\x03rtt\x12\x16\n" +
 	"\x06dialed\x18\x05 \x01(\bR\x06dialed\x120\n" +
 	"\x05links\x18\x06 \x03(\v2\x1a.thinkpol.localapi.v1.LinkR\x05links\x125\n" +
-	"\bup_since\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aupSince\x12#\n" +
-	"\rredials_tried\x18\b \x01(\x04R\fredialsTried\x12#\n" +
-	"\rredials_moved\x18\t \x01(\x04R\fredialsMoved\x12!\n" +
-	"\fredials_kept\x18\n" +
-	" \x01(\x04R\vredialsKept\"\xfc\x05\n" +
+	"\bup_since\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aupSince\x12\x18\n" +
+	"\aredials\x18\b \x01(\x04R\aredialsJ\x04\b\t\x10\n" +
+	"J\x04\b\n" +
+	"\x10\vR\rredials_movedR\fredials_kept\"\xfc\x05\n" +
 	"\x04Link\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x16\n" +
 	"\x06dialed\x18\x02 \x01(\bR\x06dialed\x12\x1a\n" +

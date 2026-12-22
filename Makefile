@@ -152,7 +152,7 @@ LAB_P ?= 4
 LAB_BUDGET ?= 15m
 # The tests under lab/ the long stream runs: exactly those that call
 # lab.LongTest (TestLongTestsNamed checks it).
-LAB_LONG_TESTS := ^(TestIdleLinksProbeAtRandom|TestLinksUnderTraffic|TestUniformLossDoesNotChurn|TestALossyConnectionOlderThanTheShadowBoundMoves|TestASaturatedCleanUplinkDoesNotRedial|TestNotSentLowatKeepsThroughput)$$
+LAB_LONG_TESTS := ^(TestIdleLinksProbeAtRandom|TestLinksUnderTraffic|TestASaturatedCleanUplinkDoesNotRedial|TestNotSentLowatKeepsThroughput)$$
 # The long stream's tests running at once, under LAB_SLOTS: it shares the
 # slot cap with the default stream, which must keep enough of its slots to
 # stay within LAB_BUDGET while the long stream's labs hold theirs for minutes.
