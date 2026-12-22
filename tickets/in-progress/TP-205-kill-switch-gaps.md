@@ -9,8 +9,8 @@ size: M
 depends_on: [TP-048]
 refs: []
 needs_human: macos
-owner: ""
-branch: ""
+owner: agent-tp-205
+branch: tp-205-kill-switch-gaps
 ---
 
 ## Goal
@@ -34,3 +34,4 @@ macOS: after `pfctl -F all` the kill switch is enforced again without a reboot. 
 ## Log
 - 2026-11-12 created in backlog (from TP-048's review)
 - 2026-12-22 rewritten as one feature; absorbs TP-209
+- 2026-12-22 backlog → in-progress — owner: agent-tp-205, branch: tp-205-kill-switch-gaps
