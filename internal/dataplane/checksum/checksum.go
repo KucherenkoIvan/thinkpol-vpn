@@ -18,8 +18,8 @@ const (
 	maxIPv6Ext = 8
 )
 
-// Fix leaves alone what it doesn't recognise. A fragment's transport checksum
-// covers the whole datagram, so fragments keep theirs.
+// Fix always fixes the IPv4 header checksum. It leaves the transport checksum of
+// fragments and unknown protocols alone.
 func Fix(p []byte) {
 	if len(p) == 0 {
 		return
