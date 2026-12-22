@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
-COLUMNS = ["backlog", "in-progress", "blocked", "review", "has-errors", "done"]
+COLUMNS = ["backlog", "in-progress", "blocked", "review", "done"]
 REQUIRED = ["id", "title", "milestone", "area", "repo", "size", "depends_on"]
 SIZES = {"S", "M", "L", "epic"}
 STREAMS = ["core", "transports", "administration", "clients", "verification"]

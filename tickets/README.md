@@ -5,14 +5,13 @@ A kanban board in plain files. **A ticket's status is the directory it sits in**
 ```
 tickets/
   backlog/       not started (ready once every dependency is in done/)
-  in-progress/   being worked on, has an owner and a branch
+  in-progress/   being built and reviewed, has an owner and a branch
   blocked/       can't move until something outside the ticket happens (usually a decision)
-  review/        implementation finished, acceptance criteria met, waiting for review
-  has-errors/    review or verification found problems, listed in the ticket
+  review/        built, reviewed and answered; waiting to be merged
   done/          reviewed and merged into the `master` branch
 ```
 
-`python3 tickets/board.py` prints the board, the tickets that need a human, and the tickets that are ready to start. `--next-id` prints the next free TP id, counting ids that exist only on local or remote branches (`--next-id KRN` does the same for the separate KRN series); `--check` validates frontmatter and dependencies; `--waves` groups unfinished tickets by what can run in parallel; `--streams` groups open tickets by stream, then milestone. Suggestions for running several tickets at once are in [ORCHESTRATION.md](ORCHESTRATION.md).
+`python3 tickets/board.py` prints the board, the tickets that need a human, and the tickets that are ready to start. `--next-id` prints the next free TP id, counting ids that exist only on local or remote branches (`--next-id KRN` does the same for the separate KRN series); `--check` validates frontmatter and dependencies; `--waves` groups unfinished tickets by what can run in parallel; `--streams` groups open tickets by stream, then milestone. How features are planned, built and merged is in [ORCHESTRATION.md](ORCHESTRATION.md).
 
 ## Ticket files
 
@@ -36,14 +35,16 @@ branch: ""                # set when moved to in-progress
 ---
 
 ## Goal          one paragraph: what exists when this is done, and why
-## Scope         what to build
-## Out of scope  what not to build here, and where it goes instead
-## Acceptance    checkboxes; all checked before review
-## Notes         decisions, pointers, gotchas
+## Decisions     what the owner decided, or a pointer to the design file that says it
+## Won't handle  cases left out on purpose, and what happens in each
+## Done when     what someone will see working, in a few lines
+## Notes         pointers and gotchas, if any
 ## Log           append-only, one dated line per move
 ```
 
-**Sizes.** `S`: a small change. `M`: one focused branch. `L`: several days of work but still one coherent change. `epic`: too big to start; split it first (see below).
+**One feature, one ticket.** A ticket is a whole feature that works on its own, built by one agent, and small enough to fit in that agent's context. Tickets filed before 2026-12-22 have Scope and Acceptance sections instead; whoever plans one rewrites it in this form first.
+
+**Sizes.** `S`: a small change. `M`: an ordinary feature. `L`: about as much as fits in one agent's context. `epic`: more than that; split it first (see below).
 
 **`stream`** says which development stream the ticket belongs to: a lens on the one board, not a separate plan. `core`: the node runtime (agent, data plane, paths, health, kill switch, config, per-OS network code, the local API's server side, the CLI's code). `transports`: transports and anti-censorship on the wire. `administration`: controller, map and its schema, signing, spaces, invites, grants, provisioning, hosting, the admin panel, key rotation. `clients`: what a member uses (tray, the CLI's surface, installers' user side). `verification`: the labs, device-test kit, CI, test hygiene, release pipeline, measurements. One stream per ticket: where most of the work lands. `--check` rejects other values and requires `stream` on every ticket, `done/` included.
 
@@ -56,7 +57,7 @@ branch: ""                # set when moved to in-progress
 | `windows` | Run something on a real Windows machine or VM. |
 | `person` | Something only a real person can do (e.g. a hand-off test with a non-technical member). |
 
-For `macos`, `windows` and `person`, the policy is: agents build and test everything they can in the lab, then hand the author a short checklist of what is left to run by hand. Acceptance boxes that depend on the checklist are checked once the author has run it and the results are recorded in `## Notes`. A `needs_human` ticket is not `blocked`: it stays in its normal column, and the field only says that a human is needed somewhere along the way.
+For `macos`, `windows` and `person`, the policy is: agents build and test everything they can in the lab, then hand the author a short checklist of what is left to run by hand. The results go into `## Notes`. A `needs_human` ticket is not `blocked`: it stays in its normal column, and the field only says that a human is needed somewhere along the way.
 
 ## Moving a ticket
 
@@ -69,16 +70,13 @@ Always `git mv`, and append a line to `## Log` in the same commit:
 | From → to | Allowed when |
 |---|---|
 | backlog → in-progress | every `depends_on` ticket is in `done/`; `owner` and `branch` are set |
-| in-progress → review | every acceptance box is checked, each with evidence produced in the ticket's branch, except boxes that depend on a `needs_human` checklist: they stay unchecked, with the checklist in `## Notes`; the Log says what couldn't be verified (device-only behaviour, platform assumptions); `make lint` and `make test` pass (and the lab checks the ticket names) |
-| review → done | review found nothing blocking, every box is checked (a box that waits on a device run may stay open only if the owner agreed to merge before the run; the Log says so), and the branch is merged into `master` |
-| review → has-errors | review found problems; they are written into a `## Review findings` section as checkboxes |
-| has-errors → in-progress | someone picks the findings up; every finding is checked before review again |
+| in-progress → review | the feature does what "Done when" says; the review's findings are answered; `make lint`, `make test` and the lab checks it needs pass; the Log says what couldn't be verified |
+| review → done | the branch is merged into `master` |
+| review → in-progress | the change needs more work; the Log says why |
 | any → blocked | a `## Blocked by` section says exactly what is missing and who can provide it |
 | blocked → previous column | the blocker is resolved; the resolution is written into `## Notes` |
 
 Waiting for a dependency is **not** blocked: such tickets stay in `backlog/` and simply aren't ready yet.
-
-**Work in progress:** at most 4 tickets in `in-progress/` at once, each on its own branch (and its own git worktree when worked in parallel).
 
 ## Branches
 

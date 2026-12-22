@@ -291,7 +291,7 @@ thinkpol diag: no agent answered, and reading the host without it is root's: its
 
 ## Planned, not built
 
-**Planned, not built.** These come from the tickets' scopes. Each needs the owner's verdict before it starts (ORCHESTRATION.md, "Pre-M2 phase"). The open naming questions are listed last in each part, and the findings they touch are named.
+**Planned, not built.** These come from the tickets' scopes. Each needs the owner's verdict before it starts. The open naming questions are listed last in each part, and the findings they touch are named.
 
 ### TP-183: the node's capability ceiling (planned, not built)
 
