@@ -8,25 +8,18 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// InboundConfig is what a node's listeners take from its section: the
-// links each transport's listeners accept.
 type InboundConfig struct {
 	// Links are keyed by transport name.
 	Links map[string][]transport.PeerLink
-	// LinkMTU is the map's network MTU of the links that set one, by
-	// transport name, then peer.
+	// LinkMTU is by transport name, then peer; only links that set one.
 	LinkMTU map[string]map[transport.NodeID]int
-	// Skipped says what was left out of the section, and why.
 	Skipped []SkipDetail
 }
 
-// InboundFrom converts a node's inbound links for its listeners, stamping
-// every link with space: the space whose map it came from, never anything
-// the map says. It skips links the node's settings don't accept (on a
-// server with ingress off, anything but another server's, so a device's
-// credential is unauthenticated there and gets the camouflage), links from
-// no node or from the node itself, of unknown transports, with shaping that
-// doesn't decode, and those the transport refuses.
+// InboundFrom stamps every link with space: the space whose map it came from,
+// never anything the map says. With ingress off only other servers' links are
+// accepted, so a device's credential is unauthenticated there and gets the
+// camouflage.
 func InboundFrom(s netmap.Section, reg *transport.Registry, space transport.SpaceID) InboundConfig {
 	c := InboundConfig{Links: make(map[string][]transport.PeerLink)}
 	for _, in := range s.Inbound {
@@ -77,12 +70,9 @@ func peerLink(in netmap.InboundLink, reg *transport.Registry, space transport.Sp
 	return pl, 0, nil
 }
 
-// AcceptedInbound is the one source of every inbound table: what a node's
-// listeners accept, per transport, for space. The engine serves it, and a
-// server's supervisor authenticates its shared listeners against each
-// space's AcceptedInbound, so the two can't disagree. It is InboundFrom
-// (which applies the node's ingress setting) less the links too small for
-// the overlay (LinkBudgets' rule), with the budgets of the links kept.
+// AcceptedInbound is the one source of every inbound table: the engine serves
+// it, and a server's supervisor authenticates its shared listeners against
+// each space's, so the two can't disagree.
 func AcceptedInbound(s netmap.Section, reg *transport.Registry, space transport.SpaceID) (InboundConfig, LinkBudgets) {
 	in := InboundFrom(s, reg, space)
 	b := newLinkBudgets(reg)

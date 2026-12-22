@@ -15,54 +15,41 @@ import (
 	"golang.zx2c4.com/wireguard/conn"
 )
 
-// Peer is one of a WireGuard device's peers, as the path layer sees it.
 type Peer struct {
 	ID NodeID
-	// FirstHops are the candidate first hops in priority order: adjacent
-	// nodes that route the rest of the way, or the peer itself when it is
-	// adjacent.
+	// FirstHops are in priority order: adjacent nodes that route the rest of the
+	// way, or the peer itself when it is adjacent.
 	FirstHops []NodeID
-	// Selector picks among them; nil means the node's. Its state, if any,
-	// is its own: pass the same value again to keep it.
+	// Nil means the node's. Its state, if any, is its own: pass the same value
+	// again to keep it.
 	Selector Selector
 }
 
 var (
-	// ErrUnknownPeer: Send was given an endpoint of no peer of this Bind.
 	ErrUnknownPeer = errors.New("path: not a peer of this bind")
-	// ErrNoPath: no candidate first hop of the peer has a link.
-	ErrNoPath = errors.New("path: no path to the peer")
-	// ErrPeerTaken: another Bind of the node has the peer.
-	ErrPeerTaken = errors.New("path: peer belongs to another bind")
-	// ErrMessageSize: a message is empty or larger than MaxMessageSize.
+	ErrNoPath      = errors.New("path: no path to the peer")
+	ErrPeerTaken   = errors.New("path: peer belongs to another bind")
 	ErrMessageSize = errors.New("path: message size out of range")
-	// ErrReleased: the Bind was released from its node.
-	ErrReleased = errors.New("path: bind released")
-	// ErrNoSocket: SetMark with a mark. A Bind has no socket to mark;
-	// links' sockets are marked by their transport adapters.
-	ErrNoSocket = errors.New("path: a bind has no socket to mark")
+	ErrReleased    = errors.New("path: bind released")
+	ErrNoSocket    = errors.New("path: a bind has no socket to mark")
 )
 
-// bindBatch is how many messages WireGuard hands a Bind at once. wireguard-go
-// keeps a buffer of 64 KiB per message of a batch, per receive routine.
+// wireguard-go keeps a buffer of 64 KiB per message of a batch, per receive
+// routine.
 const bindBatch = 16
 
-// Bind is a WireGuard device's conn.Bind on top of a Node. WireGuard sees
-// one stable endpoint per peer, named by the peer's node id
-// (ParseEndpoint takes it in hex); underneath, each batch leaves through
-// one of the peer's candidate first hops, as its Selector picks, so
-// switching paths never touches WireGuard's session. The Bind opens no
-// socket: everything goes over the node's transport links.
+// Bind is a WireGuard device's conn.Bind on top of a Node. WireGuard sees one
+// stable endpoint per peer, its node id; underneath, each batch leaves through
+// one of the peer's first hops, so switching paths never touches WireGuard's
+// session.
 //
-// The endpoints a Bind hands WireGuard with received packets also carry
-// the first hop they came through. WireGuard adopts an endpoint only from
-// a packet it authenticated, so the endpoint it sends to tells the Bind
-// which path the peer is using; the end of a pair with the higher node id
-// follows it.
+// Endpoints handed up with received packets also carry the first hop they came
+// through. WireGuard adopts an endpoint only from a packet it authenticated,
+// so the endpoint it sends to tells the Bind which path the peer is using; the
+// end of a pair with the higher node id follows it.
 //
-// Failover reacts to this node's own links: a first hop whose links are up
-// but that can't reach the peer further on goes unnoticed until paths are
-// probed end to end (TP-031).
+// Failover reacts to this node's own links: a first hop that is up but can't
+// reach the peer further on goes unnoticed.
 type Bind struct {
 	node  *Node
 	in    chan inbound
@@ -82,8 +69,6 @@ type inbound struct {
 	ep  *peerEndpoint
 }
 
-// NewBind returns a Bind for one WireGuard device; give it the device's
-// peers with SetPeers.
 func (n *Node) NewBind() *Bind {
 	b := &Bind{node: n, in: make(chan inbound, 1024)}
 	b.peers.Store(&map[NodeID]*peerState{})
@@ -93,16 +78,13 @@ func (n *Node) NewBind() *Bind {
 	return b
 }
 
-// SetPeers replaces the Bind's peers; see Node.SetPeers.
 func (b *Bind) SetPeers(peers []Peer) error {
 	return b.node.SetPeers(map[*Bind][]Peer{b: peers})
 }
 
 // SetPeers replaces the peers of several Binds at once, so a peer can move
-// from one Bind to another in one step. A peer belongs to one Bind: it
-// fails, changing nothing, if two Binds would have the same peer. A peer
-// that stays in its Bind keeps its path state; a moved peer starts afresh.
-// Peers and first hops naming no node or this node are skipped.
+// between them in one step. It changes nothing if two Binds would have the
+// same peer. A peer that stays in its Bind keeps its path state.
 func (n *Node) SetPeers(set map[*Bind][]Peer) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -166,9 +148,8 @@ func (n *Node) indexPeersLocked() {
 	n.peers.Store(&all)
 }
 
-// Release takes the Bind off its node: its peers are freed for other
-// Binds, and nothing more is delivered to it. Close it (its WireGuard
-// device does) as well.
+// Release frees the Bind's peers for other Binds. Close it as well (its
+// WireGuard device does).
 func (b *Bind) Release() {
 	n := b.node
 	n.mu.Lock()
@@ -179,8 +160,6 @@ func (b *Bind) Release() {
 	n.indexPeersLocked()
 }
 
-// Current reports the first hop the Bind sends to peer through, and since
-// when.
 func (b *Bind) Current(peer NodeID) (hop NodeID, since time.Time, ok bool) {
 	ps := (*b.peers.Load())[peer]
 	if ps == nil {
@@ -194,7 +173,7 @@ func (b *Bind) Current(peer NodeID) (hop NodeID, since time.Time, ok bool) {
 	return ps.current, b.node.wall(ps.since), true
 }
 
-// Open implements conn.Bind. There is no port: it reports 0.
+// Open reports port 0: there is none.
 func (b *Bind) Open(uint16) ([]conn.ReceiveFunc, uint16, error) {
 	b.rmu.Lock()
 	defer b.rmu.Unlock()
@@ -206,7 +185,7 @@ func (b *Bind) Open(uint16) ([]conn.ReceiveFunc, uint16, error) {
 	return []conn.ReceiveFunc{b.receiveFunc(open)}, 0, nil
 }
 
-// Close implements conn.Bind. Packets arriving while closed are dropped.
+// Packets arriving while closed are dropped.
 func (b *Bind) Close() error {
 	b.rmu.Lock()
 	defer b.rmu.Unlock()
@@ -268,10 +247,9 @@ func (b *Bind) receiveFunc(open chan struct{}) conn.ReceiveFunc {
 	}
 }
 
-// deliver queues a packet from ps that arrived through via, any adjacent
-// node: maps need not route both ways alike, so a reply may come through a
-// hop that isn't one of the peer's first hops. Only one that is counts as
-// a sign of the peer's path, for following and HeardVia.
+// deliver takes packets through any adjacent node: maps need not route both
+// ways alike, so a reply may come through a hop that isn't one of the peer's
+// first hops. Only one that is counts as a sign of the peer's path.
 func (b *Bind) deliver(ps *peerState, via NodeID, buf *[]byte, off int, now int64) {
 	c := &b.node.counters
 	b.rmu.RLock()
@@ -281,7 +259,7 @@ func (b *Bind) deliver(ps *peerState, via NodeID, buf *[]byte, off int, now int6
 		return
 	}
 	ep := ps.endpoint(via)
-	// Nor do cookie replies and junk.
+	// Cookie replies and junk are no sign of it either.
 	if t := wgType((*buf)[off:]); t != 0 && t != wgCookie && slices.Contains(*ps.hops.Load(), via) {
 		ep.lastSeen.Store(now)
 		b.node.peerVia(ps, via, now)
@@ -294,8 +272,6 @@ func (b *Bind) deliver(ps *peerState, via NodeID, buf *[]byte, off int, now int6
 	}
 }
 
-// Send implements conn.Bind: every message goes to ep's peer through the
-// first hop its Selector picks.
 func (b *Bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 	pe, ok := ep.(*peerEndpoint)
 	if !ok {
@@ -337,8 +313,8 @@ func (b *Bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 	return err
 }
 
-// SetMark implements conn.Bind. Never mark WireGuard's device: links'
-// sockets are marked by their transport adapters (udp.Options.Control).
+// Never mark WireGuard's device: links' sockets are marked by their transport
+// adapters (udp.Options.Control).
 func (b *Bind) SetMark(mark uint32) error {
 	if mark != 0 {
 		return ErrNoSocket
@@ -346,11 +322,9 @@ func (b *Bind) SetMark(mark uint32) error {
 	return nil
 }
 
-// BatchSize implements conn.Bind.
 func (b *Bind) BatchSize() int { return bindBatch }
 
-// ParseEndpoint implements conn.Bind: an endpoint is a peer's node id in
-// hex. Network addresses are refused; WireGuard never gets to name one.
+// An endpoint is a peer's node id in hex. Network addresses are refused.
 func (b *Bind) ParseEndpoint(s string) (conn.Endpoint, error) {
 	raw, err := hex.DecodeString(s)
 	if err != nil || len(raw) != len(NodeID{}) {
@@ -364,7 +338,6 @@ func (b *Bind) ParseEndpoint(s string) (conn.Endpoint, error) {
 	return &peerEndpoint{peer: id}, nil
 }
 
-// peerState is one peer's paths and the endpoints handed to WireGuard.
 type peerState struct {
 	id      NodeID
 	follows bool // this node's id is the higher of the pair
@@ -382,9 +355,8 @@ type peerState struct {
 	lastVia atomic.Pointer[NodeID] // the first hop the peer's latest packet came through
 }
 
-// peerVia notes that ps's packets came through via: if they came through
-// another first hop before, that hop's links may have gone silent (a hint,
-// liveness.go).
+// When ps's packets start coming through another first hop, the links of the
+// one before may have gone silent.
 func (n *Node) peerVia(ps *peerState, via NodeID, now int64) {
 	prev := ps.lastVia.Load()
 	if prev != nil && *prev == via {
@@ -409,9 +381,8 @@ func (ps *peerState) endpoint(via NodeID) *peerEndpoint {
 	return ep.(*peerEndpoint)
 }
 
-// route picks the peer's first hop and the link to send on. Cookie replies
-// go out without following or moving current: WireGuard sends them to the
-// endpoint of a packet it hasn't authenticated.
+// Cookie replies go out without following or moving current: WireGuard sends
+// them to the endpoint of a packet it hasn't authenticated.
 func (ps *peerState) route(n *Node, pe *peerEndpoint, cookies bool) *link {
 	now := n.now()
 	o := &n.opts
@@ -450,15 +421,12 @@ func (ps *peerState) route(n *Node, pe *peerEndpoint, cookies bool) *link {
 	return l
 }
 
-// peerEndpoint is what WireGuard holds for a peer: the peer's node id, and
-// the first hop the packet it came with arrived through (zero for an
-// endpoint from ParseEndpoint). WireGuard sees the same address for every
-// path to a peer.
+// via is zero for an endpoint from ParseEndpoint. WireGuard sees the same
+// address for every path to a peer.
 type peerEndpoint struct {
 	peer, via NodeID
-	// lastSeen is the node time of the last WireGuard-shaped message, not
-	// a cookie reply, from the peer through via, if via is one of its
-	// first hops.
+	// lastSeen counts WireGuard-shaped messages but cookie replies, and only if
+	// via is one of the peer's first hops.
 	lastSeen atomic.Int64
 }
 

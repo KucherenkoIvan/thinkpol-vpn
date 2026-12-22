@@ -6,16 +6,15 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// Item is the kind of section entry a Skip is about.
 type Item uint8
 
 const (
-	ItemLink     Item = iota + 1 // a link the node dials
-	ItemEndpoint                 // one endpoint of such a link
-	ItemInbound                  // a link the node accepts
-	ItemRoute                    // a route the node relays by
-	ItemHop                      // a first hop of a peer, or a next hop of a route
-	ItemPeer                     // a WireGuard peer
+	ItemLink Item = iota + 1 // a link the node dials
+	ItemEndpoint
+	ItemInbound // a link the node accepts
+	ItemRoute
+	ItemHop // a first hop of a peer, or a next hop of a route
+	ItemPeer
 )
 
 func (i Item) String() string {
@@ -42,24 +41,24 @@ func (i Item) String() string {
 type Reason uint8
 
 const (
-	ReasonNotANode         Reason = iota + 1 // no node id, or the node itself
-	ReasonUnknownTransport                   // no such transport in the registry
-	ReasonUnusableAddress                    // not an IP and port a node can dial
-	ReasonBadShaping                         // shaping that doesn't decode, or this node doesn't support
-	ReasonRefused                            // the transport refused the entry
-	ReasonNoEndpoint                         // a link left without a usable endpoint
-	ReasonMTUTooSmall                        // a link that leaves less than MinOverlayMTU for the overlay
-	ReasonNotAdjacent                        // a hop that is neither dialed nor allowed to connect
-	ReasonNoNextHop                          // a route left without a next hop
-	ReasonNoPath                             // a peer left without a first hop (it stays, unreachable)
-	ReasonZeroKey                            // a peer without a WireGuard key
-	ReasonOwnKey                             // a peer with the node's own WireGuard key
-	ReasonOwnAddress                         // a peer with one of the node's own overlay addresses
-	ReasonOutsideOverlay                     // a peer address outside the space's overlay networks
-	ReasonNoAddress                          // a peer without an address the overlay carries
-	ReasonKeyClaimed                         // a WireGuard key two peers claim
-	ReasonAddressClaimed                     // an overlay address two peers claim
-	ReasonIngressOff                         // a device's link to a server with ingress off
+	ReasonNotANode Reason = iota + 1 // no node id, or the node itself
+	ReasonUnknownTransport
+	ReasonUnusableAddress
+	ReasonBadShaping // shaping that doesn't decode, or this node doesn't support
+	ReasonRefused
+	ReasonNoEndpoint
+	ReasonMTUTooSmall // a link that leaves less than MinOverlayMTU for the overlay
+	ReasonNotAdjacent // a hop that is neither dialed nor allowed to connect
+	ReasonNoNextHop
+	ReasonNoPath // a peer left without a first hop (it stays, unreachable)
+	ReasonZeroKey
+	ReasonOwnKey
+	ReasonOwnAddress
+	ReasonOutsideOverlay
+	ReasonNoAddress
+	ReasonKeyClaimed
+	ReasonAddressClaimed
+	ReasonIngressOff // a device's link to a server with ingress off
 )
 
 func (r Reason) String() string {
@@ -104,9 +103,8 @@ func (r Reason) String() string {
 	return fmt.Sprintf("Reason(%d)", uint8(r))
 }
 
-// Skip is an entry of a node's section left out, or cut down: the node it
-// is about (the link's or inbound link's peer, the route's destination,
-// the peer), what it was and why.
+// Node is the link's or inbound link's peer, the route's destination, or the
+// peer.
 type Skip struct {
 	Node   netmap.NodeID
 	What   Item
@@ -134,7 +132,6 @@ func skipOf(node netmap.NodeID, what Item, reason Reason, err error) SkipDetail 
 	return SkipDetail{Skip: Skip{Node: node, What: what, Reason: reason}, Err: err}
 }
 
-// skips drops the details.
 func skips(details []SkipDetail) []Skip {
 	out := make([]Skip, 0, len(details))
 	for _, d := range details {

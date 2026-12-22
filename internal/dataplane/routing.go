@@ -12,34 +12,27 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// RuleStatus is how the routing rules are enforced. Like the rest of
-// Status it quotes nothing from the rules: skipped rules are named by
-// origin and position.
+// RuleStatus quotes nothing from the rules: skipped rules are named by origin
+// and position.
 type RuleStatus struct {
-	// Preset is the base under the device's own rules: its choice, or the
-	// space's rules when the map can't build that preset
+	// Preset is the device's own choice, even when the map can't build it
 	// (PresetUnavailable).
 	Preset            rules.Preset
 	PresetUnavailable bool
-	// Direct4 and Direct6 count the prefixes that go around the tunnel,
-	// which route-table mode installs as routes.
+	// Direct4 and Direct6 count the prefixes that go around the tunnel.
 	Direct4, Direct6 int
-	// Skipped are the rules not enforced as written, and why.
+	// Skipped are the rules not enforced as written.
 	Skipped []rules.Skip
-	// DefaultExits are, per family (IPv4, IPv6), the exit of the chain
-	// that carries the background (/0) route (rules.Table.Background):
-	// the internet no other route names. That isn't always the default
-	// rule's chain: rules before it may take every address. Zero for a
-	// family whose background goes direct, is blocked or isn't routed.
+	// DefaultExits are, per family (IPv4, IPv6), the exit that carries the
+	// internet no other route names. That isn't always the default rule's chain:
+	// rules before it may take every address. Zero for a family whose background
+	// isn't a chain's.
 	DefaultExits [2]netmap.NodeID
 }
 
-// exitDevice names the WireGuard device (and router egress) of a chain's
-// exit: one per exit, since each claims the internet as allowed IPs.
+// One device per exit, since each claims the internet as allowed IPs.
 func exitDevice(exit netmap.NodeID) string { return "exit-" + exit.String() }
 
-// chainExits are the chains that can carry traffic, by name: those whose
-// exit is a usable WireGuard peer.
 func chainExits(chains []netmap.Chain, peers []OverlayPeer) map[string]netmap.NodeID {
 	usable := make(map[netmap.NodeID]bool, len(peers))
 	for _, p := range peers {
@@ -54,8 +47,6 @@ func chainExits(chains []netmap.Chain, peers []OverlayPeer) map[string]netmap.No
 	return out
 }
 
-// layout puts the exit of each chain the rules use on a device of its
-// own, allowed the internet, and every other peer on the overlay device.
 func (e *Engine) layout(oc OverlayConfig) map[string][]devicePeer {
 	want := overlayOnly(oc)
 	exits := e.usedExits
@@ -75,10 +66,8 @@ func (e *Engine) layout(oc OverlayConfig) map[string][]devicePeer {
 	return want
 }
 
-// exitAllowedIPs are what WireGuard sends an exit and accepts from it: the
-// internet, and of the overlay only the exit's own addresses, so an exit
-// can't pass its packets off as another peer's. IPv6 only while the
-// overlay carries it.
+// exitAllowedIPs hold, of the overlay, only the exit's own addresses, so an
+// exit can't pass its packets off as another peer's.
 func exitAllowedIPs(own []netip.Addr, oc OverlayConfig) []netip.Prefix {
 	var b lists.Builder
 	b.AddSet(lists.All().Minus(prefixSet(oc.Networks)))
@@ -102,7 +91,6 @@ func prefixSet(prefixes []netip.Prefix) *lists.Set {
 	return s
 }
 
-// ruleInput is what a section gives the rules.
 type ruleInput struct {
 	rules   []netmap.Rule
 	presets netmap.RulePresets
@@ -113,11 +101,9 @@ func ruleInputOf(s netmap.Section) *ruleInput {
 	return &ruleInput{rules: s.Rules, presets: s.Presets, blobs: s.Blobs}
 }
 
-// compileRules compiles the device's rules from a section's, with the
-// space's overlay networks, against the chains e.chainExit can carry. The
-// result routes nothing until the next layout and router table. A preset
-// the map can't build, or whose chain can't carry traffic, is compiled
-// failing closed and reported as ErrPresetUnavailable.
+// compileRules's result routes nothing until the next layout and router table.
+// A preset the map can't build, or whose chain can't carry traffic, fails
+// closed and is reported as ErrPresetUnavailable.
 func (e *Engine) compileRules(s *ruleInput, networks []netip.Prefix) error {
 	entries, err := rules.Effective(s.rules, s.presets, e.ownRules)
 	if _, ok := e.chainExit[s.presets.Chain]; err == nil && e.ownRules.Preset != rules.PresetSpace && !ok {
@@ -162,11 +148,8 @@ func (e *Engine) compileRules(s *ruleInput, networks []netip.Prefix) error {
 	return err
 }
 
-// geoip resolves a list name to the section's geoip blob of that name, as
-// cfg.Blobs has it, or while it hasn't, the previous version cfg.StandIn
-// has (noted in standIns), checked and decoded once per hash. A name two
-// blobs claim, a blob the node doesn't have or one that doesn't check out
-// resolves to nothing.
+// geoip falls back to the previous version cfg.StandIn has, noted in standIns
+// so its decoded set is kept. A name two blobs claim resolves to nothing.
 func (e *Engine) geoip(blobs []netmap.BlobRef, standIns map[[32]byte]bool) func(string) (*lists.Set, bool) {
 	named := make(map[string][]netmap.BlobRef)
 	for _, b := range blobs {
@@ -217,11 +200,9 @@ func (e *Engine) geoip(blobs []netmap.BlobRef, standIns map[[32]byte]bool) func(
 	}
 }
 
-// ruleRoutes are the router's rule routes for the compiled rules: a
-// chain's destinations to its exit's egress, blocked ones (and a chain's
-// whose egress isn't there) to none. Direct destinations get Direct
-// routes: in route-table mode they never enter the TUN, and one that does
-// anyway is dropped and counted rather than sent through an exit.
+// In route-table mode direct destinations never enter the TUN; one that does
+// anyway is dropped and counted rather than sent through an exit. A chain's
+// without an egress is blocked.
 func (e *Engine) ruleRoutes(egresses map[string]*router.Egress) []router.Route {
 	if e.ruleTable == nil {
 		return nil
@@ -238,13 +219,10 @@ func (e *Engine) ruleRoutes(egresses map[string]*router.Egress) []router.Route {
 	return out
 }
 
-// SetRules replaces the device's own rule choice (its local file) and
-// enforces the result at once, without waiting for a map. A preset the
-// map can't build is enforced failing closed (see rules.PresetRules) and
-// reported with rules.ErrPresetUnavailable. When laying the result out
-// fails, the engine keeps l all the same: the next Apply lays it out.
-// Where the failure leaves the router (on the previous rules, or on l
-// with the rest of the layout missing) is in Status's Rules.
+// SetRules enforces l at once, without waiting for a map. A preset the map
+// can't build fails closed and is reported with rules.ErrPresetUnavailable.
+// When laying the result out fails, the engine keeps l all the same for the
+// next Apply; Status's Rules say what the router enforces meanwhile.
 func (e *Engine) SetRules(l rules.Local) error {
 	e.serial.Lock()
 	defer e.serial.Unlock()
@@ -258,8 +236,7 @@ func (e *Engine) SetRules(l rules.Local) error {
 	return e.recompileRules()
 }
 
-// ReloadRules compiles the rules again with the blobs cfg.Blobs has now:
-// call it when a list the rules use arrives.
+// Call ReloadRules when a list the rules use arrives.
 func (e *Engine) ReloadRules() error {
 	e.serial.Lock()
 	defer e.serial.Unlock()
@@ -272,8 +249,6 @@ func (e *Engine) ReloadRules() error {
 	return e.recompileRules()
 }
 
-// recompileRules compiles the rules again and lays the devices out for
-// them: a chain the rules start or stop using moves its exit.
 func (e *Engine) recompileRules() error {
 	if e.ruleInput == nil || e.overlay == nil {
 		return nil // the first Apply that can run compiles them
@@ -295,8 +270,6 @@ func (e *Engine) recompileRules() error {
 	return unavailable
 }
 
-// setTable gives the router the table for what runs now; Status reports
-// the rules that table enforces.
 func (e *Engine) setTable() error {
 	if f := e.cfg.TableFault; f != nil {
 		if err := f(); err != nil {

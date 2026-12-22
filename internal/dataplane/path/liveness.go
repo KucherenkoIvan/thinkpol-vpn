@@ -12,29 +12,22 @@ import (
 	"time"
 )
 
-// Liveness of one link, as docs/design/path-liveness.md sets it out: acks
-// in the frames prove that the far end reads what this end writes, so
-// busy links need no probes, and idle links probe after a drawn wait.
-//
-// Until the far end shows it reads acks (a probe with flagReadsAcks, or
-// a frame with seq and ack), a link writes the V1 frames and keeps the V1
-// rule: a probe every probeEveryV1 while unanswered that long, closed
-// deadAfterV1 after its last answer.
+// The rules are docs/design/path-liveness.md's. Until the far end shows it
+// reads acks, a link keeps the V1 rule: a probe every probeEveryV1 while
+// unanswered that long, closed deadAfterV1 after its last answer.
 const (
 	probeEveryV1 = 2 * time.Second
 	deadAfterV1  = 6 * time.Second
-	// closeGrace is how long a dead link waits for its close notice to
-	// leave before it closes anyway (a write blocked on a stalled stream).
+	// closeGrace is how long a dead link waits for its close notice to leave (a
+	// write may be blocked on a stalled stream).
 	closeGrace = 50 * time.Millisecond
-	// reorderWindow is how far behind the newest seq read a frame may
-	// come and still count as reordered: one further behind is from a new
-	// link at the far end (a redial onto this one, its seq drawn afresh),
-	// and its seq is acked from then on.
+	// A frame further than reorderWindow behind the newest seq read isn't
+	// reordered but from a new link at the far end (a redial onto this one, its
+	// seq drawn afresh), and its seq is acked from then on.
 	reorderWindow = 1024
 )
 
-// liveness is a link's state for the rules; the link's lmu guards it.
-// Times are node times (zero: never).
+// The link's lmu guards it. Times are node times (zero: never).
 type liveness struct {
 	acks bool // the far end reads acks: write frames with seq and ack
 
@@ -70,8 +63,6 @@ type liveness struct {
 	lastProbe int64 // the V1 rule's cadence
 }
 
-// linkRand is a new link's source of draws: a generator of its own,
-// seeded once from crypto/rand, or Options.Rand under the node's lock.
 func (n *Node) linkRand() io.Reader {
 	if n.opts.Rand != nil {
 		return &lockedReader{mu: &n.randMu, r: n.opts.Rand}
@@ -92,22 +83,20 @@ func (r *lockedReader) Read(p []byte) (int, error) {
 	return io.ReadFull(r.r, p)
 }
 
-// drawLocked fills b from the link's draws. A failing Options.Rand
-// panics: zeros would draw every range's bottom, a fixed rhythm.
+// A failing Options.Rand panics: zeros would draw every range's bottom, a
+// fixed rhythm.
 func (l *link) drawLocked(b []byte) {
 	if _, err := io.ReadFull(l.rand, b); err != nil {
 		panic("path: Options.Rand failed: " + err.Error())
 	}
 }
 
-// within maps u uniformly onto r: from r.Min up to r.Max.
 func within(r Range, u uint32) int64 {
 	hi, _ := bits.Mul64(uint64(r.Max-r.Min), uint64(u)<<32)
 	return int64(r.Min) + int64(hi)
 }
 
-// initLiveness starts the rules for a link created at now, before anyone
-// else can see it.
+// initLiveness runs before anyone else can see the link.
 func (l *link) initLiveness(now int64) {
 	var b [12]byte
 	l.drawLocked(b[:])
@@ -116,7 +105,7 @@ func (l *link) initLiveness(now int64) {
 	l.waitsLocked(now, b[4:])
 }
 
-// waitsLocked draws S and the idle wait from now, from 8 random bytes.
+// b is 8 random bytes.
 func (l *link) waitsLocked(now int64, b []byte) {
 	o := &l.node.opts
 	s := Range{o.Burst.Min, max(o.Burst.Min, o.Burst.Max-time.Duration(l.delay))}
@@ -124,8 +113,7 @@ func (l *link) waitsLocked(now int64, b []byte) {
 	l.lv.idleAt = now + within(l.idle, binary.BigEndian.Uint32(b[4:8]))
 }
 
-// responseLocked is R: the probes' smoothed round trip plus four
-// deviations, clamped to Options.Response; its top until measured.
+// responseLocked is R.
 func (l *link) responseLocked() int64 {
 	r := l.node.opts.Response
 	if !l.lv.measured {
@@ -155,9 +143,8 @@ func (l *link) sampleLocked(rtt int64) {
 	l.rtt.Store(max(lv.srtt, 1))
 }
 
-// ackAnswerLocked reports whether ack makes a frame an answer: newer than
-// any ack before, or covering the latest frame written. An ack ahead of
-// that frame, or 2³¹ behind it, is ignored.
+// An answer's ack is newer than any before, or covers the latest frame
+// written. One ahead of that frame, or 2³¹ behind it, is ignored.
 func (l *link) ackAnswerLocked(ack uint32) bool {
 	lv := &l.lv
 	if d := int32(ack - lv.latest); d > 0 || d == math.MinInt32 {
@@ -170,9 +157,7 @@ func (l *link) ackAnswerLocked(ack uint32) bool {
 	return ack == lv.latest
 }
 
-// answeredLocked takes an answer read at now: the clock restarts, every
-// deadline is cleared, S and I are drawn anew. It reports whether the link
-// came up with it.
+// answeredLocked reports whether the link came up with this answer.
 func (l *link) answeredLocked(now int64) bool {
 	var b [8]byte
 	l.drawLocked(b[:])
@@ -189,10 +174,8 @@ func (l *link) answeredLocked(now int64) bool {
 	return false
 }
 
-// wroteLocked applies the busy rules to a frame that expects an answer,
-// written at w: one written S after both the clock and the previous such
-// frame opens a burst, due within S + R; one written S after the clock
-// within a burst is due within R. A deadline stands until an answer.
+// wroteLocked applies the busy rules to a frame that expects an answer. A
+// deadline stands until an answer.
 func (l *link) wroteLocked(w int64) {
 	lv := &l.lv
 	if !lv.acks {
@@ -209,8 +192,8 @@ func (l *link) wroteLocked(w int64) {
 	lv.prev = w
 }
 
-// dueLocked is when a frame written at w is due an answer, or 0 if it
-// starts no deadline.
+// dueLocked returns 0 for a frame that starts no deadline. One that opens a
+// burst is due within S + R, one within a burst within R.
 func (l *link) dueLocked(w int64) int64 {
 	lv := &l.lv
 	switch {
@@ -222,9 +205,8 @@ func (l *link) dueLocked(w int64) int64 {
 	return w + l.responseLocked()
 }
 
-// beginWriteLocked notes that a transport call that can block begins now,
-// and returns now. Only the writer calls it, before every such call,
-// whatever the frames in it; endWriteLocked follows once the call returned.
+// Only the writer calls beginWriteLocked, before every transport call that can
+// block; endWriteLocked follows once the call returned.
 func (l *link) beginWriteLocked() int64 {
 	w := l.node.now()
 	l.lv.writing = w
@@ -234,12 +216,10 @@ func (l *link) beginWriteLocked() int64 {
 
 func (l *link) endWriteLocked() { l.lv.writing = 0 }
 
-// heldLocked is when the write in progress, if the transport still holds it
-// then, makes the link suspect (0: never): a full send buffer holds it, and
-// the frames queued behind it never reach the busy rules. It is due an
-// answer like a frame written when it began, or, begun sooner than S after
-// the clock, like one written S after it. Never before suspectAt, if that
-// stands: the frame that set it was written earlier.
+// heldLocked is when the write in progress makes the link suspect if the
+// transport still holds it (0: never): a full send buffer holds it, and the
+// frames queued behind it never reach the busy rules. One begun sooner than S
+// after the clock counts as written S after it.
 func (l *link) heldLocked() int64 {
 	lv := &l.lv
 	if lv.writing == 0 {
@@ -251,8 +231,7 @@ func (l *link) heldLocked() int64 {
 	return lv.clock + lv.spacing + l.responseLocked()
 }
 
-// suspectLocked starts probing at now: dead unless an answer comes within
-// T, a second probe at T/2 (to the siblings too, if siblings).
+// siblings: the second probe goes to them too.
 func (l *link) suspectLocked(now int64, siblings bool) {
 	t := l.holdLocked()
 	lv := &l.lv
@@ -260,7 +239,6 @@ func (l *link) suspectLocked(now int64, siblings bool) {
 	lv.secondAt, lv.deadAt = now+t/2, now+t
 }
 
-// nextLocked is the earliest pending deadline, or 0.
 func (l *link) nextLocked() int64 {
 	lv := &l.lv
 	if lv.closeAt != 0 {
@@ -295,9 +273,8 @@ func (l *link) nextLocked() int64 {
 	return next
 }
 
-// armLocked has the link's one timer go off by its earliest deadline. It
-// only ever moves the timer earlier: a deadline that moved later costs one
-// early fire, which sets the timer anew, not a reset per frame.
+// armLocked only ever moves the timer earlier: a deadline that moved later
+// costs one early fire, which sets the timer anew, not a reset per frame.
 func (l *link) armLocked(now int64) {
 	next := l.nextLocked()
 	if next == 0 || l.armed != 0 && next >= l.armed || l.closed() {
@@ -312,13 +289,12 @@ func (l *link) armLocked(now int64) {
 	l.timer.Reset(d)
 }
 
-// actions are what a deadline asks for, done outside the link's lock.
+// actions are done outside the link's lock.
 type actions struct {
 	probe, siblings, notice bool
 	close                   string
 }
 
-// fire runs when the link's timer goes off.
 func (l *link) fire() {
 	now := l.node.now()
 	l.lmu.Lock()
@@ -329,7 +305,6 @@ func (l *link) fire() {
 	l.act(a, now)
 }
 
-// checkLocked applies the deadlines due at now.
 func (l *link) checkLocked(now int64) actions {
 	lv := &l.lv
 	var a actions
@@ -385,9 +360,8 @@ func (l *link) act(a actions, now int64) {
 	}
 }
 
-// nudge makes an up link that reads acks suspect at once, unless it is
-// already: siblings get one when a link's second probe goes out (no
-// siblings of their own), and hints make a link silent for R suspect.
+// nudge makes an up link that reads acks suspect at once. A sibling nudged by
+// a link's second probe nudges none of its own.
 func (l *link) nudge(now int64, siblings bool) {
 	l.lmu.Lock()
 	lv := &l.lv
@@ -401,8 +375,8 @@ func (l *link) nudge(now int64, siblings bool) {
 	l.probe(now)
 }
 
-// hint makes the link suspect if it has been silent for R: frames of its
-// neighbor, or of a peer it carried, now arrive another way.
+// Call hint when frames of the link's neighbor, or of a peer it carried,
+// arrive another way.
 func (l *link) hint(now int64) {
 	l.lmu.Lock()
 	silent := now-l.lastIn.Load() >= l.responseLocked()
@@ -412,9 +386,8 @@ func (l *link) hint(now int64) {
 	}
 }
 
-// onFrame takes a frame read at now for liveness: off is where its seq
-// and ack sit (-1: a V1 frame without them), probeSent when the probe
-// a reply answers was sent (0: it answers none).
+// off is where f's seq and ack sit (-1: it has none); probeSent is when the
+// probe f answers was sent (0: it answers none).
 func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	l.lmu.Lock()
 	lv := &l.lv
@@ -443,11 +416,10 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	}
 }
 
-// readsAcks takes a V1 probe that says its sender reads acks: the link
-// switches to frames with seq and ack, acking the sender's first seq less
-// one (the token's first four bytes) until a frame with a seq arrives. On
-// a link that reads seqs already, the probe is a new link's at the far end
-// (a redial onto this one): its seq starts over from there.
+// The token of a V1 probe that says its sender reads acks starts with the
+// sender's first seq less one. On a link that reads seqs already, the probe is
+// a new link's at the far end (a redial onto this one): its seq starts over
+// from there.
 func (l *link) readsAcks(token []byte, now int64) {
 	l.lmu.Lock()
 	lv := &l.lv
@@ -457,8 +429,8 @@ func (l *link) readsAcks(token []byte, now int64) {
 	l.lmu.Unlock()
 }
 
-// sendNotice queues a close notice; the writer closes the link once it is
-// out, or closeGrace closes it without.
+// The writer closes the link once the notice is out, or closeGrace closes it
+// without.
 func (l *link) sendNotice() {
 	b := getBuf()
 	f := (*b)[:probeSize]
@@ -470,8 +442,8 @@ func (l *link) sendNotice() {
 	}
 }
 
-// retire closes a live link for why, with a close notice first, so the far
-// end closes its end at once instead of waiting for its liveness rules.
+// The notice lets the far end close at once instead of waiting for its
+// liveness rules.
 func (l *link) retire(why string) {
 	now := l.node.now()
 	l.lmu.Lock()
@@ -483,9 +455,6 @@ func (l *link) retire(why string) {
 	l.sendNotice()
 }
 
-// livenessAttrs describe in the log what the rules saw of a link that
-// closes at now: the S in force and, if any, how long it has been suspect
-// and how long its writer has been held in one write.
 func (l *link) livenessAttrs(now int64) []any {
 	l.lmu.Lock()
 	defer l.lmu.Unlock()
@@ -504,7 +473,6 @@ func (l *link) livenessAttrs(now int64) []any {
 	return attrs
 }
 
-// closeReason is why a dead link closes.
 func (l *link) closeReason() string {
 	l.lmu.Lock()
 	defer l.lmu.Unlock()
@@ -512,8 +480,8 @@ func (l *link) closeReason() string {
 }
 
 // siblings are the links a suspect link's second probe also goes to: its
-// neighbor's other links, and for each peer and route whose current hop
-// is its neighbor, the next up candidate's link.
+// neighbor's other links, and the next ones of the peers and routes it
+// carries.
 func (n *Node) siblings(l *link) []*link {
 	var out []*link
 	add := func(s *link) {

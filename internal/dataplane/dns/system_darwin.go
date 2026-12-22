@@ -19,58 +19,40 @@ import (
 )
 
 // macOS: the resolver configuration lives in configd's dynamic store, per
-// network service: State:/Network/Service/<id>/DNS (what DHCP or a VPN
-// published) and, where DNS servers were set by hand,
-// Setup:/Network/Service/<id>/DNS, which wins over it.
+// network service: State:/Network/Service/<id>/DNS (published by DHCP or a
+// VPN) and Setup:/Network/Service/<id>/DNS (set by hand), which wins over it.
 //
-// The node's resolver is published as a service of its own (resolverKey):
-// a DNS dictionary whose supplemental match domain is empty, which configd
-// turns into an additional default resolver, asked before the services'
-// own (SearchOrder below their 200000), and unscoped. It has no IPv4 or
-// IPv6 entity on purpose: configd copies such an entity's InterfaceName
-// onto the service's resolver, and mDNSResponder sends to a resolver of an
-// interface bound to it (IP_BOUND_IF). That is what broke the first device
-// run, whose override sat on en0's service: a query bound to en0 can't
-// reach the overlay address, which only the utun routes. Tailscale's
-// tailscaled publishes the same key.
+// The node's resolver is a service of its own (resolverKey) with an empty
+// supplemental match domain, which configd turns into an additional default
+// resolver, asked before the services' own. It has no IPv4 or IPv6 entity on
+// purpose: configd copies such an entity's InterfaceName onto the resolver,
+// and mDNSResponder binds to that interface (IP_BOUND_IF): a query bound to
+// en0 can't reach the overlay address, which only the utun routes.
 //
-// Failing closed, every active service's State: DNS key is overridden with
-// the node's resolver too, so the services' own resolvers (asked after the
-// node's, or for questions scoped to an interface) lead nowhere but the
-// node. Setup: keys are never written: they are configd's copy of the
-// network preferences, republished from them whenever the preferences
-// change. A service with DNS set by hand (its Setup: key wins over State:)
-// keeps its own servers as a fallback: Problem says so.
+// Failing closed, every active service's State: DNS key is overridden too, so
+// the services' own resolvers lead nowhere but the node. Setup: keys are never
+// written: configd republishes them from the network preferences. A service
+// with DNS set by hand keeps its own servers as a fallback, and Problem says
+// so.
 //
 // The originals are kept in the store itself (backupKey), which, like the
-// overrides, lives until the machine restarts: a node that crashed puts
-// them back when it starts again (RestoreSystem), and a reboot has the
-// system publish its own again. Supplemental resolvers other software adds
-// (another VPN's per-domain DNS or its own default, /etc/resolver files)
-// still take the names under their domains: Problem says so too.
+// overrides, lives until the machine restarts: a node that crashed puts them
+// back when it starts again, and after a reboot the system publishes its own.
 //
-// A Supplemental configuration publishes the node's own service alone,
-// its match domains the space's (SystemConfig.Search) instead of the
-// empty one: configd asks it for those names only, and every other name
-// goes to the resolvers the services published, another VPN's default
-// among them. No service's key is overridden, and other resolvers are
-// not reported.
+// A Supplemental configuration publishes the node's own service alone, for the
+// space's domains.
 const (
 	backupKey  = "State:/Network/thinkpol/DNS"
 	backupProp = "Originals"
-	// resolverKey is the node's own service's DNS: a fixed id of
-	// thinkpol's, no other service's.
+	// A fixed id of thinkpol's, no other service's.
 	resolverKey = "State:/Network/Service/8E3C1F52-6B0D-4E7A-9C25-0D4B7A61F3E9/DNS"
-	// resolverOrder puts the node's resolver ahead of the services'
-	// (configd's default order is 200000).
+	// Ahead of the services' (configd's default order is 200000).
 	resolverOrder = "100000"
 	// overrideProp marks a DNS dictionary as the node's.
 	overrideProp = "ThinkpolOverride"
-	// The overrides are checked whenever the store says a service's keys
-	// changed (DHCP renewing a lease, the user editing DNS settings, a new
-	// network service publish the system's configuration over them), and
-	// every backstop anyway; every checkEvery while the store can't be
-	// watched.
+	// The overrides are checked whenever the store says a service's keys changed
+	// (a DHCP renewal or a settings edit publishes over them), and every
+	// backstop anyway; every checkEvery while the store can't be watched.
 	checkEvery = 2 * time.Second
 	backstop   = 30 * time.Second
 	// settle gathers a burst of the store's notifications into one check.
@@ -78,33 +60,25 @@ const (
 )
 
 var (
-	serviceStatePattern = `State:/Network/Service/[^/]+/(IPv4|IPv6|DNS)`
-	serviceDNSPattern   = `State:/Network/Service/[^/]+/DNS`
-	// serviceSetupDNSPattern is the Setup: twin of serviceDNSPattern:
-	// watched, and listed when counting the services whose DNS was set
-	// by hand.
+	serviceStatePattern    = `State:/Network/Service/[^/]+/(IPv4|IPv6|DNS)`
+	serviceDNSPattern      = `State:/Network/Service/[^/]+/DNS`
 	serviceSetupDNSPattern = `Setup:/Network/Service/[^/]+/DNS`
 	globalIPv4Key          = "State:/Network/Global/IPv4"
 	globalIPv6Key          = "State:/Network/Global/IPv6"
-	// globalIPPattern is both globals, globalIPv4Key and globalIPv6Key:
-	// watched for the primary service.
-	globalIPPattern = `State:/Network/Global/IPv[46]`
-	serviceKey      = regexp.MustCompile(`^(State|Setup):/Network/Service/([^/]+)/(IPv4|IPv6|DNS)$`)
-	resolverDir     = "/etc/resolver"
+	globalIPPattern        = `State:/Network/Global/IPv[46]`
+	serviceKey             = regexp.MustCompile(`^(State|Setup):/Network/Service/([^/]+)/(IPv4|IPv6|DNS)$`)
+	resolverDir            = "/etc/resolver"
 )
 
-// resolverFiles names resolverDir's resolvers in a cause, whatever
-// directory a test reads.
+// What a cause calls resolverDir, whatever directory a test reads.
 const resolverFiles = "/etc/resolver"
 
-// errNoPrimary is the absence of a primary network service (offline): an
-// empty answer, not a failed read.
+// Offline: an empty answer, not a failed read.
 var errNoPrimary = errors.New("dns: no primary network service")
 
-// SetSystem points the OS resolver at c.Servers, searching c.Search
-// only, until Restore; it keeps doing so as the system republishes its
-// own configuration. On failure the System is nil, not a nil
-// *dynamicStore inside a non-nil System.
+// SetSystem keeps the OS pointed at c.Servers as the system republishes its
+// own configuration. On failure the System is nil, not a nil *dynamicStore
+// inside a non-nil System.
 func SetSystem(c SystemConfig) (System, error) {
 	st, notify := systemStore()
 	s, err := setDynamicStore(st, c, notify, checkEvery)
@@ -114,8 +88,7 @@ func SetSystem(c SystemConfig) (System, error) {
 	return s, nil
 }
 
-// systemStore is the store SetSystem changes and its watch; tests swap
-// in a fake so that no test runs the real scutil.
+// Tests swap in a fake so that none runs the real scutil.
 var systemStore = func() (store, storeWatch) {
 	sc := scutil{path: scutilPath}
 	return sc, sc.watch
@@ -125,9 +98,8 @@ var systemStore = func() (store, storeWatch) {
 // overridden. Call it when the node starts.
 func RestoreSystem() error { return restoreBackup(scutil{path: scutilPath}) }
 
-// SystemUpstreams are the resolvers the OS uses on its own: the primary
-// service's DNS servers (set by hand, else published), as they were
-// before the node overrode them. Addresses in exclude are left out.
+// SystemUpstreams are the primary service's DNS servers, as they were before
+// the node overrode them.
 func SystemUpstreams(exclude []netip.Addr) ([]netip.Addr, error) {
 	return systemUpstreams(scutil{path: scutilPath}, exclude)
 }
@@ -138,12 +110,11 @@ type original struct {
 	Present bool                `json:"present"`
 	Strs    map[string]string   `json:"strs,omitempty"`
 	Arrays  map[string][]string `json:"arrays,omitempty"`
-	// Unrestorable: scutil couldn't set the original back as it was
-	// (nested values, values with spaces); it is put back by removing
-	// the key, so the system publishes its own again (State: at the next
-	// DHCP renewal or network change, Setup: when the network settings
-	// are saved again or at reboot), resolving nothing meanwhile rather
-	// than through the overlay's resolver. Only its servers are kept.
+	// Unrestorable: scutil couldn't set the original back as it was (nested
+	// values, values with spaces). It is put back by removing the key, so the
+	// system publishes its own again (State: at the next DHCP renewal or network
+	// change, Setup: when the network settings are saved again or at reboot),
+	// resolving nothing meanwhile rather than through the overlay's resolver.
 	Unrestorable bool `json:"unrestorable,omitempty"`
 }
 
@@ -201,14 +172,13 @@ func writeBackup(st store, b map[string]original) error {
 
 func isOverride(d dict) bool { return d.strs[overrideProp] == "1" }
 
-// restorable reports whether scutil can set d back as it is: no nested
-// values, nothing with spaces or quotes (`Options : ndots:2 timeout:1`).
+// scutil can't set back nested values, or anything with spaces or quotes
+// (`Options : ndots:2 timeout:1`).
 func restorable(key string, d dict) bool {
 	_, err := setScript(key, d)
 	return !d.opaque && err == nil
 }
 
-// dynamicStore is the OS's resolver configuration while overridden.
 type dynamicStore struct {
 	st store
 
@@ -217,30 +187,26 @@ type dynamicStore struct {
 	backup map[string]original
 	err    error // the last check's failure
 	others []otherResolver
-	// manual names the active services whose DNS was set by hand
-	// (Setup:), which can't be overridden (serviceLabel).
+	// manual names the active services whose DNS was set by hand, which can't be
+	// overridden.
 	manual []string
-	// labels are the services' last good names (serviceLabel), by id.
+	// By id, the last good names (serviceLabel).
 	labels  map[string]string
 	stopped bool
 	stop    chan struct{}
 	done    chan struct{}
-	// primary is the primary service's original servers, last told to
-	// cfg.Upstreams.
+	// The primary service's original servers, as last told to cfg.Upstreams.
 	primary []netip.Addr
-	// primaryFailed marks a read of the primary service's servers that
-	// failed at the last check: warned about once, not at every check,
-	// and it drives Problem's ErrUpstreamsStale.
+	// primaryFailed: the last check's read of the primary service's servers
+	// failed. Warned about once, not at every check.
 	primaryFailed bool
 	// untold: the first good read is still owed (startsUntold).
 	untold bool
 }
 
-// storeWatch subscribes to changes of the store's keys matching patterns;
-// nil (tests) or a failure leaves polling alone.
+// A nil storeWatch (tests) or a failure leaves polling alone.
 type storeWatch func(ctx context.Context, patterns []string) (<-chan struct{}, error)
 
-// watchedKeys are what a check depends on.
 var watchedKeys = []string{serviceStatePattern, serviceSetupDNSPattern, globalIPPattern}
 
 func setDynamicStore(st store, c SystemConfig, notify storeWatch, every time.Duration) (*dynamicStore, error) {
@@ -298,9 +264,6 @@ func setDynamicStore(st store, c SystemConfig, notify storeWatch, every time.Dur
 	return s, nil
 }
 
-// resolver is the node's own service's DNS dictionary: an unscoped
-// default resolver, asked first; Supplemental, a resolver for the
-// space's domains alone.
 func (s *dynamicStore) resolver() dict {
 	d := newDict()
 	for _, a := range s.cfg.Servers {
@@ -315,7 +278,6 @@ func (s *dynamicStore) resolver() dict {
 	return d
 }
 
-// override is the DNS dictionary every service gets.
 func (s *dynamicStore) override() dict {
 	d := newDict()
 	for _, a := range s.cfg.Servers {
@@ -329,11 +291,8 @@ func (s *dynamicStore) override() dict {
 	return d
 }
 
-// targets are the DNS keys to write: every active service's State key,
-// then the node's own service's (published last so a crash mid-apply
-// never leaves only the supplemental resolver); manual names the active
-// services whose DNS was set by hand. Supplemental: the node's own
-// service's alone.
+// targets has the node's own service last, so a crash mid-apply never leaves
+// only the supplemental resolver.
 func (s *dynamicStore) targets() (out, manual []string, err error) {
 	if s.cfg.Supplemental {
 		return []string{resolverKey}, nil, nil
@@ -365,8 +324,8 @@ func (s *dynamicStore) targets() (out, manual []string, err error) {
 	return out, manual, nil
 }
 
-// restoreKeys orders backup keys for teardown: drop the supplemental
-// resolver before putting the services' overrides back.
+// restoreKeys has the supplemental resolver dropped before the services'
+// overrides are put back.
 func restoreKeys(backup map[string]original) []string {
 	var rest []string
 	for k := range backup {
@@ -381,10 +340,8 @@ func restoreKeys(backup map[string]original) []string {
 	return rest
 }
 
-// apply overrides every target that isn't overridden yet, taking what is
-// there as its original (written to the backup before it is replaced),
-// and puts back the targets that are gone from the list. Called with mu
-// held.
+// apply writes each original to the backup before replacing it, and puts back
+// the targets that are gone. mu held.
 func (s *dynamicStore) apply() error {
 	// What a failed step couldn't read is unknown, not as it was: an
 	// early return mustn't report the previous check's services.
@@ -421,16 +378,12 @@ func (s *dynamicStore) apply() error {
 	return errors.Join(errs...)
 }
 
-// pendingWrite is a DNS key to set to want.
 type pendingWrite struct {
 	key  string
 	want dict
 }
 
-// pendingWrites are the targets whose key doesn't hold the override it
-// should: a key overridden with other servers (Update's), or one not
-// overridden yet, whose original goes into s.backup (in memory only).
-// mu held.
+// pendingWrites puts new originals into s.backup, in memory only. mu held.
 func (s *dynamicStore) pendingWrites(targets []string) (writes []pendingWrite, errs []error) {
 	override, resolver := s.override(), s.resolver()
 	for _, k := range targets {
@@ -461,7 +414,6 @@ func (s *dynamicStore) pendingWrites(targets []string) (writes []pendingWrite, e
 	return writes, errs
 }
 
-// writeOverrides sets each key, checking it reads back as an override.
 // mu held.
 func (s *dynamicStore) writeOverrides(writes []pendingWrite) (errs []error) {
 	for _, w := range writes {
@@ -482,8 +434,7 @@ func (s *dynamicStore) writeOverrides(writes []pendingWrite) (errs []error) {
 	return errs
 }
 
-// putBackGone puts back the backed-up keys that are no longer targets:
-// services that went (or went inactive). mu held.
+// Services went, or went inactive. mu held.
 func (s *dynamicStore) putBackGone(targets []string) (errs []error) {
 	putBack := false
 	for _, k := range restoreKeys(s.backup) {
@@ -502,8 +453,7 @@ func (s *dynamicStore) putBackGone(targets []string) (errs []error) {
 	return errs
 }
 
-// putBack restores one key's original if the override is still there
-// (the system may have published its own since), and forgets it.
+// The system may have published its own over the override since.
 func (s *dynamicStore) putBack(k string) error {
 	o := s.backup[k]
 	have, present, err := s.st.get(k)
@@ -524,18 +474,15 @@ func (s *dynamicStore) putBack(k string) error {
 	return nil
 }
 
-// otherResolver is a domain other software sends to a resolver of its
-// own, and where that resolver is set: a service's label (serviceLabel)
-// or resolverFiles. An empty domain is every name: another default
-// resolver.
+// source is a service's label (serviceLabel) or resolverFiles. An empty domain
+// is every name: another default resolver.
 type otherResolver struct {
 	domain, source string
 }
 
-// otherResolvers are the domains other software sends to resolvers of
-// its own: supplemental match domains of services that aren't overridden
-// (another VPN's split DNS) and /etc/resolver files. A failed read is an
-// error, not an empty answer: what can't be read may hold a resolver.
+// otherResolvers finds another VPN's split DNS and /etc/resolver files. A
+// failed read is an error, not an empty answer: what can't be read may hold a
+// resolver.
 func (s *dynamicStore) otherResolvers() ([]otherResolver, error) {
 	var out []otherResolver
 	keys, err := s.st.keys(serviceDNSPattern)
@@ -579,8 +526,6 @@ func (s *dynamicStore) otherResolvers() ([]otherResolver, error) {
 	return slices.Compact(out), nil
 }
 
-// otherResolverCauses are others' causes: per source, every name if it
-// takes them all, else its domains.
 func otherResolverCauses(others []otherResolver) []error {
 	var errs []error
 	for i := 0; i < len(others); {
@@ -604,11 +549,10 @@ func otherResolverCauses(others []otherResolver) []error {
 	return errs
 }
 
-// serviceLabel names service id for a person: its name in the network
-// settings, quoted ("Wi-Fi"), else "a network service". Never a server
-// address. A failed read keeps the last name read, so one bad scutil
-// answer doesn't change the causes for a check; services without a name
-// share one label, and so one cause. mu held.
+// serviceLabel names service id for a person, never by a server address. A
+// failed read keeps the last name read, so one bad scutil answer doesn't
+// change the causes for a check; services without a name share one label, and
+// so one cause. mu held.
 func (s *dynamicStore) serviceLabel(id string) string {
 	const unnamed = "a network service"
 	d, ok, err := s.st.get("Setup:/Network/Service/" + id)
@@ -630,7 +574,6 @@ func (s *dynamicStore) serviceLabel(id string) string {
 	return l
 }
 
-// keyLabel names a DNS key's service (serviceLabel), or the node's own.
 func (s *dynamicStore) keyLabel(key string) string {
 	if key == resolverKey {
 		return "the node's own resolver entry"
@@ -641,12 +584,9 @@ func (s *dynamicStore) keyLabel(key string) string {
 	return "a network service"
 }
 
-// primaryOriginal is the primary service's servers as the system has
-// them: set by hand, else published; read is false when reading them
-// failed. A failed read is not an empty answer: the last one is kept and
-// the failure logged once, so one unreadable scutil answer doesn't wipe
-// the direct upstreams; no primary network service (offline) is a real
-// empty answer and is told as such. Called with mu held.
+// primaryOriginal keeps the last answer when a read fails, so one unreadable
+// scutil answer doesn't wipe the direct upstreams; no primary network service
+// (offline) is a real empty answer. mu held.
 func (s *dynamicStore) primaryOriginal() (addrs []netip.Addr, read bool) {
 	if s.cfg.Upstreams == nil {
 		// The system's servers aren't used as the direct upstreams
@@ -697,9 +637,6 @@ func (s *dynamicStore) watch(events <-chan struct{}, every time.Duration) {
 	}
 }
 
-// check overrides again what the system published since, and tells
-// cfg.Upstreams when the primary service's own servers changed, or at
-// the first good read while it has none.
 func (s *dynamicStore) check() {
 	s.mu.Lock()
 	if s.stopped {
@@ -751,8 +688,6 @@ func (s *dynamicStore) Problem() error {
 		// node's, and for questions scoped to its interface.
 		errs = append(errs, unprotectedf("DNS set by hand on %s", name))
 	}
-	// Not instead of the unprotected cause above but with it:
-	// Unprotected sorts a joined problem back out.
 	if err := staleUpstreams(s.untold); err != nil {
 		errs = append(errs, err)
 	} else if s.primaryFailed {
@@ -774,8 +709,7 @@ func (s *dynamicStore) Restore() error {
 	return s.restore()
 }
 
-// restore puts every original back; called with mu held (or before the
-// watcher started).
+// Called with mu held, or before the watcher started.
 func (s *dynamicStore) restore() error {
 	if len(s.backup) == 0 {
 		return nil
@@ -801,8 +735,6 @@ func restoreBackup(st store) error {
 	return s.restore()
 }
 
-// primaryServers are the primary service's DNS servers as the system has
-// them, the originals where the node overrode them.
 func primaryServers(st store, backup map[string]original) ([]netip.Addr, error) {
 	g, ok, err := st.get(globalIPv4Key)
 	if err != nil {

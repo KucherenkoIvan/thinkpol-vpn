@@ -14,9 +14,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// devicePeer is a peer of one device: the router sends it the peer's
-// overlay addresses, and WireGuard accepts AllowedIPs from it (a chain's
-// exit also has the default routes there).
+// The router sends a peer its Addresses only; a chain's exit also has the
+// default routes in AllowedIPs.
 type devicePeer struct {
 	OverlayPeer
 	AllowedIPs []netip.Prefix
@@ -28,11 +27,9 @@ type egressDevice struct {
 	peers  []devicePeer // what WireGuard has
 }
 
-// deviceSet is the engine's WireGuard devices, one per router egress, by
-// name, and the peers each has. It keeps a peer key on one device at a
-// time: remove takes peers, and addresses of peers, off the devices they
-// leave before add puts them anywhere, so every Bind's peers change in one
-// step. The engine's mu guards it.
+// deviceSet keeps a peer key on one device at a time: remove takes peers and
+// addresses off the devices they leave before add puts them anywhere. The
+// engine's mu guards it.
 type deviceSet struct {
 	key    netmap.WireGuardPrivateKey
 	router *router.Router
@@ -41,8 +38,8 @@ type deviceSet struct {
 	byName map[string]*egressDevice
 }
 
-// sectionPeers is what a section that can't run allows the running
-// devices: their peers whose id, key and addresses it still lists.
+// sectionPeers is what a section that can't run still allows the running
+// devices.
 func (ds *deviceSet) sectionPeers(s netmap.Section) map[string][]devicePeer {
 	listed := make(map[netmap.NodeID]netmap.Peer, len(s.Peers))
 	for _, p := range s.Peers {
@@ -64,11 +61,9 @@ func (ds *deviceSet) sectionPeers(s netmap.Section) map[string][]devicePeer {
 	return want
 }
 
-// remove takes from every device the peers, and the addresses of peers,
-// that want no longer gives it, and closes the devices want has none for
-// (when known). Nothing is added. setTable gives the router the table
-// without the departing devices, before they close; when it fails they
-// stay in the set, still open, for the next remove to take away.
+// remove adds nothing. Devices want doesn't name close only when known.
+// setTable gives the router the table without them before they close; when it
+// fails they stay in the set, still open, for the next remove.
 func (ds *deviceSet) remove(want map[string][]devicePeer, known bool, paths []path.Peer, setTable func() error) error {
 	departing, changed, err := ds.shrink(want, known)
 	if err != nil {
@@ -86,7 +81,6 @@ func (ds *deviceSet) remove(want map[string][]devicePeer, known bool, paths []pa
 	if err := ds.node.SetPeers(binds); err != nil {
 		return err
 	}
-	// The router stops using departing egresses before their devices close.
 	for name := range departing {
 		delete(ds.byName, name)
 	}
@@ -101,9 +95,6 @@ func (ds *deviceSet) remove(want map[string][]devicePeer, known bool, paths []pa
 	return errors.Join(errs...)
 }
 
-// shrink configures each staying device with the peers it keeps of want,
-// and returns the devices that depart (want has none for them, when
-// known) and whether any peers changed.
 func (ds *deviceSet) shrink(want map[string][]devicePeer, known bool) (departing map[string]*egressDevice, changed bool, err error) {
 	departing = make(map[string]*egressDevice)
 	for name, d := range ds.byName {
@@ -125,8 +116,6 @@ func (ds *deviceSet) shrink(want map[string][]devicePeer, known bool) (departing
 	return departing, changed, nil
 }
 
-// keptPeers are the peers of have that next still has, with only the
-// addresses and allowed IPs next still gives them.
 func keptPeers(have, next []devicePeer) []devicePeer {
 	byID := make(map[netmap.NodeID]devicePeer, len(next))
 	for _, p := range next {
@@ -147,8 +136,7 @@ func keptPeers(have, next []devicePeer) []devicePeer {
 	return kept
 }
 
-// add gives each device all of want, creating the devices it lacks. Call
-// it after remove took peers off the devices they leave.
+// Call add only after remove took peers off the devices they leave.
 func (ds *deviceSet) add(want map[string][]devicePeer, paths []path.Peer, mtu int) error {
 	for name := range want {
 		if ds.byName[name] != nil {
@@ -179,16 +167,13 @@ func (ds *deviceSet) add(want map[string][]devicePeer, paths []path.Peer, mtu in
 	return nil
 }
 
-// all are the devices by name.
 func (ds *deviceSet) all() iter.Seq2[string, *egressDevice] { return maps.All(ds.byName) }
 
-// get is the device named name, nil if there is none.
 func (ds *deviceSet) get(name string) *egressDevice { return ds.byName[name] }
 
-// len is how many devices there are.
 func (ds *deviceSet) len() int { return len(ds.byName) }
 
-// take empties the set and returns its devices, for the caller to close.
+// The caller closes the devices.
 func (ds *deviceSet) take() map[string]*egressDevice {
 	devices := ds.byName
 	ds.byName = map[string]*egressDevice{}
