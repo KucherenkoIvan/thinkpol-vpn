@@ -60,6 +60,8 @@ type fakePF struct {
 	// interfaces, if set, is what -s Interfaces -v prints, verbatim, in
 	// place of the listing skip makes.
 	interfaces []byte
+	// noInsert: the kernel refuses insertHook (a pfioc_rule of another size).
+	noInsert bool
 	// hits are packets each rule of the guard's anchor matched, by index,
 	// as `-s rules -v` counts them.
 	hits map[int]uint64
@@ -481,6 +483,18 @@ func (f *fakePF) run(ctx context.Context, stdin []byte, args ...string) (pfOutpu
 	}
 	out.stdout = []byte(b.String())
 	return out, nil
+}
+
+// insertHook appends, as XNU's DIOCINSERTRULE does among rules of one priority.
+func (f *fakePF) insertHook() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, []string{"insertHook"})
+	if f.noInsert {
+		return errFake
+	}
+	f.main = append(slices.Clone(f.main), stockMain[1])
+	return nil
 }
 
 func fakeHost(ap netip.AddrPort) string {

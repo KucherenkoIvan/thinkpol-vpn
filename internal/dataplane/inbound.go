@@ -76,6 +76,7 @@ func peerLink(in netmap.InboundLink, reg *transport.Registry, space transport.Sp
 func AcceptedInbound(s netmap.Section, reg *transport.Registry, space transport.SpaceID) (InboundConfig, LinkBudgets) {
 	in := InboundFrom(s, reg, space)
 	b := newLinkBudgets(reg)
+	b.max = int(min(s.Node.MaxOverlayMTU, math.MaxInt32))
 	b.budgetAndDropTooSmall(nil, &in)
 	return in, b
 }

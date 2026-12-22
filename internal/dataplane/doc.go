@@ -62,14 +62,12 @@
 // ([MinIPv6MTU]), the overlay carries IPv4 only and the node's status
 // says so (Status.IPv6Off).
 //
-// The overlay MTU is meant to be space-wide, computed by the map builder
-// from every link's budget (TP-030); until then each node runs its own, so
-// nodes on links of different budgets differ (a device on reality at
-// 1370, its peer on udp at 1280), and a relay drops what is too long for
-// its next link: a relayed non-TCP packet above the smaller MTU is lost
-// (TCP fits each end's MSS to its own MTU), and on a chain whose servers
-// are linked over udp, so is full-size TCP from a device on reality
-// (RESIDUAL-RISKS.md RR72).
+// A relay drops what is too long for its next link without a word back, and
+// a node can't see the links beyond its own. So the map names the smallest
+// budget of the servers' links further on the node's paths
+// (netmap.NodeSettings.MaxOverlayMTU), and the overlay never runs above it.
+// Devices' links further on aren't counted: a relayed non-TCP packet above
+// the smaller MTU of two devices is lost (RESIDUAL-RISKS.md RR72).
 //
 // # The overlay interface after a link event
 //

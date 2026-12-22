@@ -115,7 +115,7 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 		a := addrs(i)
 		sections[i].Node = NodeSettings{
 			ID: ids[i], IPv4: a[0], IPv6: a[1],
-			IPv4Network: testIPv4Net, IPv6Network: testIPv6Net,
+			IPv4Network: testIPv4Net, IPv6Network: testIPv6Net, MaxOverlayMTU: 1280,
 		}
 	}
 	peer := func(i int, paths []Path) Peer {

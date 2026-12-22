@@ -112,9 +112,9 @@ func writeDataPlane(line func(string, ...any), dp *localapiv1.DataPlane, now tim
 	writePeers(line, dp.GetPeers(), now)
 	writeNeighbors(line, dp.GetNeighbors())
 	if ss := dp.GetSkipped(); len(ss) > 0 {
-		line("skipped from the map:")
+		line("not applied as written:")
 		for _, s := range ss {
-			line("  %s %s:\t%s", s.GetItem(), s.GetNodeId(), s.GetReason())
+			line("  %s:\t%s", strings.TrimSpace(s.GetItem()+" "+s.GetNodeId()), s.GetReason())
 		}
 	}
 	writeCounters(line, dp.GetCounters())

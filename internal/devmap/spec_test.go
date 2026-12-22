@@ -94,6 +94,8 @@ func TestSpecErrorsNameTheirLocation(t *testing.T) {
 		{"rule with a geosite list", nodes + "rules:\n  - geosite:ru -> direct\n  - default -> block\n", []string{"spec.yaml:8:5: rule geosite:ru -> direct: geosite lists aren't in specs yet"}},
 		{"last rule not default", nodes + "rules:\n  - local -> direct\n", []string{"spec.yaml:8:5: the last rule must match default"}},
 		{"chain exit without egress", nodes + "chains:\n  - {name: nl, exit: s}\n", []string{"spec.yaml:8:22: chain nl: s is not a server with egress: true"}},
+		{"node with an unknown chain", nodes + "  - {name: b, kind: device, chains: [nl]}\n", []string{`b: unknown chain "nl"`}},
+		{"server with chains", nodes + "  - {name: b, kind: server, chains: [nl]}\n", []string{"b: a server has no chains setting"}},
 		{"chain exit unknown", nodes + "chains:\n  - {name: nl, exit: x}\n", []string{`spec.yaml:8:22: chain nl: unknown node "x"`}},
 		{"chain without an exit", nodes + "chains:\n  - {name: nl}\n", []string{"spec.yaml:8:6: chain nl: exit is missing"}},
 		{"preset unknown list", nodes + "presets:\n  domestic: ru\n", []string{"spec.yaml:8:13: presets: no list ru"}},

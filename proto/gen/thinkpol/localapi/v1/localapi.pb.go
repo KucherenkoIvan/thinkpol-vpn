@@ -4631,7 +4631,8 @@ func (x *Egress) GetTooLarge() uint64 {
 type Skip struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	NodeId string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	// "link", "endpoint", "inbound link", "route", "hop", "peer".
+	// "link", "endpoint", "inbound link", "route", "hop", "peer", or, without a
+	// node_id, a rule: "local rule 1".
 	Item          string `protobuf:"bytes,2,opt,name=item,proto3" json:"item,omitempty"`
 	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields

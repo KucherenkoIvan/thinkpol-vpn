@@ -311,6 +311,24 @@ func TestSkipped(t *testing.T) {
 	}
 }
 
+// A listing of interfaces without lo0 can't clear pf's skips: the guard reads
+// as not enforced, in place all the same, and the poll asks for another Apply.
+func TestAListingWithoutLo0FailsTheGuard(t *testing.T) {
+	r := newRig(t)
+	g := r.guard()
+	if err := g.Apply(context.Background(), exempt(t)); err != nil {
+		t.Fatal(err)
+	}
+	r.pf.set(func(f *fakePF) { f.interfaces = []byte("all\nen0\nutun7\n") })
+	if !g.broken(context.Background()) {
+		t.Error("the poll took the listing for one without skips")
+	}
+	if err := g.Apply(context.Background(), exempt(t)); err == nil || errors.Is(err, routetable.ErrGuardUnsupported) {
+		t.Errorf("Apply: %v, want an ordinary failure", err)
+	}
+	r.whole(t, exempt(t))
+}
+
 // The hook evaluates the anchors under com.apple in path order: any that
 // sorts before the guard's runs first. The listing is read as any
 // wildcard's (childAnchors): com.apple missing lists none, and a line
@@ -542,13 +560,13 @@ func TestApplyPutsTheGuardInPlace(t *testing.T) {
 
 // withoutNone is a pfctl that drops `-o none` from its runs: a load then
 // goes in with pfctl's default optimizer, which reorders the rules.
-type withoutNone struct{ pf pfctl }
+type withoutNone struct{ pfctl }
 
 func (w withoutNone) run(ctx context.Context, stdin []byte, args ...string) (pfOutput, error) {
 	if i := slices.Index(args, "-o"); i >= 0 && i+1 < len(args) && args[i+1] == "none" {
 		args = append(args[:i:i], args[i+2:]...)
 	}
-	return w.pf.run(ctx, stdin, args...)
+	return w.pfctl.run(ctx, stdin, args...)
 }
 
 // A load the optimizer reordered is refused: rule 1 is then the
@@ -803,7 +821,7 @@ func TestOnlyAFailureThatLetIPv6PastKillsAgain(t *testing.T) {
 		t.Error("the retry after a failure that let nothing past killed again")
 	}
 	b := state()
-	r.pf.set(func(f *fakePF) { f.main = stockMain[:1] })
+	r.pf.set(func(f *fakePF) { f.main, f.noInsert = stockMain[:1], true })
 	if err := g.Apply(ctx, exempt(t)); err == nil {
 		t.Fatal("applied without the hook")
 	}
@@ -2001,7 +2019,10 @@ func TestParseReferencesByTheHeadersColumns(t *testing.T) {
 }
 
 // cannedPfctl answers every run with the same listing.
-type cannedPfctl struct{ out []byte }
+type cannedPfctl struct {
+	pfctl
+	out []byte
+}
 
 func (c cannedPfctl) run(context.Context, []byte, ...string) (pfOutput, error) {
 	return pfOutput{stdout: c.out}, nil
@@ -2013,7 +2034,7 @@ func (c cannedPfctl) run(context.Context, []byte, ...string) (pfOutput, error) {
 func TestResolveReadsNoTokenFromAListingItCantRead(t *testing.T) {
 	cut := "TOKENS:\nPID      Process Name                 TOKEN                 TIMESTAMP\n" +
 		"4130     pfctl                        9000000000000000008   0 days 00:00:05\n" + strings.Repeat("x", 1<<20) + "\n"
-	g := newIPv6Guard(cannedPfctl{[]byte(cut)}, newRig(t).store(), time.Hour, ownAddrs)
+	g := newIPv6Guard(cannedPfctl{out: []byte(cut)}, newRig(t).store(), time.Hour, ownAddrs)
 	if v, ok, err := g.resolve(context.Background(), pfToken{pid: 4130}); ok || v != 0 || !errors.Is(err, errUnreadReferences) {
 		t.Fatalf("%d, %v, %v", v, ok, err)
 	}

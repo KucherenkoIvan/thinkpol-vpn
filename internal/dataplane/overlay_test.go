@@ -143,7 +143,7 @@ func TestOverlayMTUStartsFromTheFirstEndpoints(t *testing.T) {
 	}
 }
 
-// Only links that carry traffic set the overlay MTU: a link on probation
+// Only links that carry traffic set the overlay MTU: a link just dialed
 // (a return to a udp endpoint that a censor keeps killing, say) is up but
 // not active, and never lowers it; once traffic moves to it, it does. An
 // accepted link counts the same way.
@@ -183,7 +183,7 @@ func TestALinkOnProbationDoesNotLowerTheOverlayMTU(t *testing.T) {
 		dialed, accepted string
 		want             int
 	}{
-		{"both on the fallback, udp on probation", memory.Name, memory.Name, 1394},
+		{"both on the fallback, udp just dialed", memory.Name, memory.Name, 1394},
 		{"the dialed link moved to udp", "udp", memory.Name, 1280},
 		{"the accepted link moved to udp", memory.Name, "udp", 1280},
 	} {
@@ -193,6 +193,14 @@ func TestALinkOnProbationDoesNotLowerTheOverlayMTU(t *testing.T) {
 	}
 	if _, ok := b.UpMTU(neighbors("", "")); ok {
 		t.Error("no link carries traffic, yet an MTU")
+	}
+
+	s.Node.MaxOverlayMTU = 1300
+	_, limited := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9})
+	for active, want := range map[string]int{memory.Name: 1300, "udp": 1280} {
+		if got, ok := limited.UpMTU(neighbors("", active)); !ok || got != want {
+			t.Errorf("the map's limit is 1300 and %s carries traffic: %d (%v), want %d", active, got, ok, want)
+		}
 	}
 }
 
@@ -251,6 +259,10 @@ func TestAcceptedInbound(t *testing.T) {
 		},
 	}
 	in, b := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9})
+	s.Node.MaxOverlayMTU = 1200
+	if _, capped := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9}); b.Initial() != 1280 || capped.Initial() != 1200 {
+		t.Fatalf("starts at %d, and at %d with the map's limit of 1200; want 1280 and 1200", b.Initial(), capped.Initial())
+	}
 	if m, ok := b.Accepted["udp"][path.NodeID(nid(2))]; !ok || m != 1280 || len(b.Accepted["udp"]) != 1 {
 		t.Fatalf("budgets %v, want 1280 for the link kept alone", b.Accepted)
 	}

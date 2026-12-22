@@ -196,6 +196,10 @@ message NodeSettings {
   string address_v6 = 12;
   // Present exactly when the node is a server; a device has none.
   ServerSettings server = 13;
+  // The largest overlay MTU that fits the links between servers further on
+  // the node's paths, which the node can't see; 0 when it has none. The
+  // node goes lower when its own links need it.
+  uint32 max_overlay_mtu = 14;
 
   // Were kind, ipv4, ipv6, ipv4_network, ipv6_network, listeners,
   // allow_ingress, allow_egress and name, before the configuration revision.

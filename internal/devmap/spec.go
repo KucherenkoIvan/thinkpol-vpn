@@ -39,7 +39,8 @@ type Spec struct {
 	SpaceName string
 	Nodes     []Node
 	Paths     []Path
-	// Rules and Chains go into every device's section.
+	// Rules and Presets go into every device's section, each with the chains
+	// it needs (chainsOf).
 	Rules   []netmap.Rule
 	Chains  []Chain
 	Presets netmap.RulePresets
@@ -79,6 +80,9 @@ type Node struct {
 	Ingress, Relay, Egress bool
 	// Lists are indexes into Spec.Lists.
 	Lists []int
+	// Chains are indexes into Spec.Chains: those a device gets besides the
+	// ones the space's rules and presets use.
+	Chains []int
 	// LinkMTU is the MTU of the network under the node's links in IPv6
 	// terms (the largest IPv6 packet it carries: an IPv4 path MTU plus
 	// 20); 0 when not written. Only datagram transports (udp) budget on it.
@@ -247,6 +251,7 @@ type rawNode struct {
 	Relay     scalar      `yaml:"relay"`
 	Egress    scalar      `yaml:"egress"`
 	Lists     []scalar    `yaml:"lists"`
+	Chains    []scalar    `yaml:"chains"`
 	LinkMTU   scalar      `yaml:"link_mtu"`
 }
 
@@ -411,7 +416,7 @@ func (c *checker) spec(raw *rawSpec) *Spec {
 	ipv4s, ipv6s := map[netip.Addr]string{}, map[netip.Addr]string{}
 	for _, rn := range raw.Nodes {
 		n := c.node(s, rn, ipv4s, ipv6s)
-		n.Lists = c.nodeLists(n.Name, rn.Lists, listByName)
+		n.Lists = c.nodeRefs(n.Name, "list", rn.Lists, listByName)
 		if n.Name != "" {
 			if _, dup := byName[n.Name]; dup {
 				c.errorf(rn.Name.pos, "node %q is declared twice", n.Name)
@@ -446,6 +451,14 @@ func (c *checker) spaceName(s *Spec, raw *rawSpec) {
 
 func (c *checker) rules(s *Spec, raw *rawSpec, byName, listByName map[string]int) {
 	chains := c.chains(s, raw.Chains, byName)
+	for i, rn := range raw.Nodes {
+		n := &s.Nodes[i]
+		if len(rn.Chains) > 0 && n.Kind == netmap.NodeServer {
+			c.errorf(rn.Chains[0].pos, "%s: a server has no chains setting: it is a device's", n.Name)
+			continue
+		}
+		n.Chains = c.nodeRefs(n.Name, "chain", rn.Chains, chains)
+	}
 	for _, v := range raw.Rules {
 		text, ok := c.value(v)
 		if !ok {
@@ -459,7 +472,7 @@ func (c *checker) rules(s *Spec, raw *rawSpec, byName, listByName map[string]int
 			c.errorf(v.pos, "rule %s: geosite lists aren't in specs yet", r)
 		case r.Match.NamesAList() && !hasKey(listByName, r.Match.Value):
 			c.errorf(v.pos, "rule %s: no list %s (declare it under lists)", r, r.Match.Value)
-		case r.Action.Kind == netmap.ActionChain && !chains[r.Action.Chain]:
+		case r.Action.Kind == netmap.ActionChain && !hasKey(chains, r.Action.Chain):
 			c.errorf(v.pos, "rule %s: no chain %s (declare it under chains)", r, r.Action.Chain)
 		default:
 			s.Rules = append(s.Rules, r)
@@ -470,10 +483,10 @@ func (c *checker) rules(s *Spec, raw *rawSpec, byName, listByName map[string]int
 	}
 }
 
-// chains returns the names declared. A chain whose exit is wrong still counts, so
-// the rules naming it aren't reported too.
-func (c *checker) chains(s *Spec, raw []rawChain, byName map[string]int) map[string]bool {
-	chains := map[string]bool{}
+// chains returns the indexes of the names declared. A chain whose exit is wrong
+// still counts, so what names it isn't reported too.
+func (c *checker) chains(s *Spec, raw []rawChain, byName map[string]int) map[string]int {
+	chains := map[string]int{}
 	for _, rc := range raw {
 		ch := Chain{Pos: rc.pos}
 		name, nameOK := c.value(rc.Name)
@@ -485,7 +498,7 @@ func (c *checker) chains(s *Spec, raw []rawChain, byName map[string]int) map[str
 		case netmap.CheckChainName(name) != nil:
 			c.errorf(rc.Name.pos, "%v", netmap.CheckChainName(name))
 			nameOK = false
-		case chains[name]:
+		case hasKey(chains, name):
 			c.errorf(rc.Name.pos, "chain %q is declared twice", name)
 			nameOK = false
 		}
@@ -504,7 +517,7 @@ func (c *checker) chains(s *Spec, raw []rawChain, byName map[string]int) map[str
 			exitOK = false
 		}
 		if nameOK {
-			chains[name] = true
+			chains[name] = len(chains)
 		}
 		if nameOK && exitOK {
 			ch.Name, ch.Exit = name, i
@@ -547,7 +560,8 @@ func (c *checker) lists(s *Spec, raw []rawList) map[string]int {
 	return byName
 }
 
-func (c *checker) nodeLists(label string, raw []scalar, byName map[string]int) []int {
+// nodeRefs are a node's lists or chains (what), as indexes.
+func (c *checker) nodeRefs(label, what string, raw []scalar, byName map[string]int) []int {
 	var out []int
 	for _, v := range raw {
 		name, ok := c.value(v)
@@ -557,9 +571,9 @@ func (c *checker) nodeLists(label string, raw []scalar, byName map[string]int) [
 		i, known := byName[name]
 		switch {
 		case !known:
-			c.errorf(v.pos, "%s: unknown list %q (declare it under lists)", label, name)
+			c.errorf(v.pos, "%s: unknown %s %q (declare it under %ss)", label, what, name, what)
 		case slices.Contains(out, i):
-			c.errorf(v.pos, "%s: list %q is named twice", label, name)
+			c.errorf(v.pos, "%s: %s %q is named twice", label, what, name)
 		default:
 			out = append(out, i)
 		}

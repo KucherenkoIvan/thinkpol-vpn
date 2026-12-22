@@ -65,6 +65,7 @@ type LinkBudgets struct {
 	Accepted map[string]map[path.NodeID]int
 
 	reg *transport.Registry
+	max int // the section's MaxOverlayMTU
 }
 
 func newLinkBudgets(reg *transport.Registry) LinkBudgets {
@@ -92,6 +93,13 @@ func (b LinkBudgets) Initial() int {
 			m, _ := b.budget(name, transport.Shaping{}, 0)
 			use(m)
 		}
+	}
+	return b.capped(mtu)
+}
+
+func (b LinkBudgets) capped(mtu int) int {
+	if b.max > 0 {
+		return min(mtu, b.max)
 	}
 	return mtu
 }
@@ -123,7 +131,7 @@ func (b LinkBudgets) upMTU(nbs []path.NeighborStatus) (int, bool) {
 			}
 		}
 	}
-	return mtu, ok
+	return b.capped(mtu), ok
 }
 
 // networkMTU includes the IP header, in IPv6 terms (the docs' link_mtu): 20
@@ -153,7 +161,13 @@ func (b LinkBudgets) budget(name string, s transport.Shaping, fromMap int) (int,
 	if !ok {
 		return 0, false
 	}
-	return path.MessageBudget(t, s, networkMTU(t, fromMap)-linkHeaders) - wg.Overhead, true
+	return OverlayBudget(t, s, fromMap), true
+}
+
+// OverlayBudget is the overlay MTU one link leaves; fromMap is its link_mtu, 0
+// for none.
+func OverlayBudget(t transport.Transport, s transport.Shaping, fromMap int) int {
+	return path.MessageBudget(t, s, networkMTU(t, fromMap)-linkHeaders) - wg.Overhead
 }
 
 // A link that leaves less than MinOverlayMTU is dropped rather than holding

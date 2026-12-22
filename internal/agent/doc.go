@@ -443,7 +443,7 @@
 // previous run's kill switch alone (above); until the node applies it, the
 // status says it isn't applied yet (`not_applied`, which the health leaves
 // to the start). A failure is logged, retried at the next turn or within 10
-// s (a pf skip on macOS, [firewall.ErrKillSwitchSkipped], with the same
+// s (a pf skip or flush on macOS, [firewall.ErrKillSwitchOverridden], with the same
 // rules asked, only at the first turn at least half that period after the
 // attempt, at worst about 15 s later; the stop and a toggle apply at once),
 // and in the status ([KillSwitchStatus], health `kill_switch_not_enforced`,

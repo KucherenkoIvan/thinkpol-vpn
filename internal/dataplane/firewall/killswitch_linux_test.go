@@ -4,19 +4,24 @@ package firewall_test
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/google/nftables"
 	"github.com/vishvananda/netns"
+	"golang.org/x/net/ipv4"
 	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -835,10 +840,7 @@ func bridged(t *testing.T, p *pair, bridge string, n int) (string, string) {
 // from the next one.
 func TestKillSwitchPassesFramesBridgedWithinABridge(t *testing.T) {
 	p := ksPair(t)
-	if exec.Command("ip", "netns", "exec", p.dev, "test", "-d", "/proc/sys/net/bridge").Run() != nil {
-		t.Skip("no br_netfilter in this kernel: bridged frames never meet the forward hook")
-	}
-	sysctl(t, p.dev, "net.bridge.bridge-nf-call-iptables=1", "net.bridge.bridge-nf-call-ip6tables=1", "net.ipv4.ip_forward=1")
+	needsBridgeNetfilter(t, p)
 	p.ip(t, p.gw, "route", "add", "10.78.0.0/24", "via", "192.0.2.2")
 	c1, c2 := bridged(t, p, "br0", 78)
 	for _, dst := range []string{"10.78.0.3", "2001:db8:78::3", foreign4} {
@@ -887,18 +889,14 @@ func TestKillSwitchPassesFramesBridgedWithinABridge(t *testing.T) {
 }
 
 // A bridge that isn't on its own (it enslaves the uplink, carries the
-// default route, has a port that is neither a veth nor a tap) passes
-// nothing bridged within it: a VM's frame bridged from its port to the
-// uplink in the uplink's bridge would leave for the internet, so it is
-// refused while down like anything forwarded, both families, and with
-// allow-LAN its DNS to the LAN too.
+// default route) passes nothing bridged within it: a VM's frame bridged
+// from its port to the uplink in the uplink's bridge would leave for the
+// internet, so it is refused while down like anything forwarded, both
+// families, and with allow-LAN its DNS to the LAN too.
 func TestKillSwitchRefusesFramesBridgedThroughTheUplink(t *testing.T) {
 	p := ksPair(t)
-	if exec.Command("ip", "netns", "exec", p.dev, "test", "-d", "/proc/sys/net/bridge").Run() != nil {
-		t.Skip("no br_netfilter in this kernel: bridged frames never meet the forward hook")
-	}
-	sysctl(t, p.dev, "net.bridge.bridge-nf-call-iptables=1", "net.bridge.bridge-nf-call-ip6tables=1",
-		"net.ipv4.ip_forward=1", "net.ipv6.conf.all.forwarding=1")
+	needsBridgeNetfilter(t, p)
+	sysctl(t, p.dev, "net.ipv6.conf.all.forwarding=1")
 	// eth0 (the veth to the gateway) enslaved in brup, the device's
 	// addresses and default routes on brup; a VM's port in brup with an
 	// address of the uplink's network, routed by the gateway.
@@ -973,26 +971,259 @@ func TestKillSwitchRefusesFramesBridgedThroughTheUplink(t *testing.T) {
 	if pingFrom(vm, foreign4) {
 		t.Error("down, allow-LAN: the VM's ping to foreign4 answered")
 	}
+}
 
-	// A bridge without a route out of it but with a port that is neither
-	// a veth nor a tap (here a dummy, as a Wi-Fi interface or a VLAN
-	// would be) passes nothing within it either; without that port it
-	// does.
-	c1, _ := bridged(t, p, "br1", 79)
-	if err := k.Apply(ctx, down); err != nil {
+// ruleRemovals signals each time a rule of a table of the device's is deleted.
+func (p *pair) ruleRemovals(t *testing.T) <-chan struct{} {
+	t.Helper()
+	ns, err := netns.GetFromName(p.dev)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !pingFrom(c1, "10.79.0.3") {
-		t.Fatal("frames within a bridge of veths are refused: the test proves nothing")
+	t.Cleanup(func() { _ = ns.Close() })
+	c, err := nftables.New(nftables.WithNetNSFd(int(ns)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := nftables.NewMonitor(nftables.WithMonitorEventBuffer(64))
+	events, err := c.AddGenerationalMonitor(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	removed := make(chan struct{}, 64)
+	go func() {
+		for e := range events {
+			for _, change := range e.Changes {
+				if change.Type == nftables.MonitorEventTypeDelRule {
+					removed <- struct{}{}
+				}
+			}
+		}
+	}()
+	return removed
+}
+
+func await(t *testing.T, removed <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-removed:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s: still passed 10 s later, with no Apply", what)
+	}
+}
+
+// udpConn is an IPv4 UDP socket in namespace ns.
+func udpConn(t *testing.T, ns string, port int) *net.UDPConn {
+	t.Helper()
+	var c *net.UDPConn
+	var err error
+	inNS(t, ns, func() { c, err = net.ListenUDP("udp4", &net.UDPAddr{Port: port}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+func needsBridgeNetfilter(t *testing.T, p *pair) {
+	t.Helper()
+	if exec.Command("ip", "netns", "exec", p.dev, "test", "-d", "/proc/sys/net/bridge").Run() != nil {
+		t.Skip("no br_netfilter in this kernel: bridged frames never meet the forward hook")
+	}
+	sysctl(t, p.dev, "net.bridge.bridge-nf-call-iptables=1", "net.bridge.bridge-nf-call-ip6tables=1", "net.ipv4.ip_forward=1")
+}
+
+// A bridge on its own that becomes the uplink stops passing what it bridges
+// with no Apply: a VM on it that never stops sending to the internet, by the
+// gateway's address it already knows, gets nothing out once the rule is gone.
+// What left in between is logged.
+func TestKillSwitchRefusesABridgeAsSoonAsItBecomesTheUplink(t *testing.T) {
+	const port = 9999
+	for _, c := range []struct {
+		name string
+		// before the Apply, and the change that makes br0 the uplink
+		before, change [][]string
+	}{
+		{"the uplink, its default route on it, enslaved", nil, [][]string{{"link", "set", "eth0", "master", "br0"}}},
+		{
+			"the default route comes after the listing (DHCP pending)",
+			[][]string{
+				{"addr", "flush", "dev", "eth0"}, {"-6", "route", "flush", "default"},
+				{"link", "set", "eth0", "master", "br0"}, {"addr", "add", "192.0.2.2/24", "dev", "br0"},
+			},
+			[][]string{{"route", "add", "default", "via", "192.0.2.1"}},
+		},
+		{
+			"a VLAN on the bridge takes the default route",
+			[][]string{
+				{"addr", "flush", "dev", "eth0"}, {"-6", "route", "flush", "default"},
+				{"link", "set", "eth0", "master", "br0"},
+				{"link", "add", "link", "br0", "name", "br0.7", "type", "vlan", "id", "7"}, {"link", "set", "br0.7", "up"},
+				{"addr", "add", "192.0.2.2/24", "dev", "br0.7"},
+			},
+			[][]string{{"route", "add", "default", "via", "192.0.2.1"}},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := ksPair(t)
+			needsBridgeNetfilter(t, p)
+			vm, neighbour := bridged(t, p, "br0", 78)
+			mac := regexp.MustCompile(`link/ether (\S+)`).FindStringSubmatch(p.ip(t, p.gw, "link", "show", "gw0"))[1]
+			for _, args := range [][]string{
+				{"addr", "add", "192.0.2.9/24", "dev", "eth0"},
+				{"route", "replace", "default", "via", "192.0.2.1", "src", "192.0.2.9"},
+				{"neigh", "replace", "192.0.2.1", "lladdr", mac, "dev", "eth0"},
+			} {
+				p.ip(t, vm, args...)
+			}
+			for _, args := range c.before {
+				p.ip(t, p.dev, args...)
+			}
+			k := p.killSwitch(t)
+			down := firewall.KillSwitchRules{Mark: routetable.Mark, Allow: set(t, entry4+"/32")}
+			if err := k.Apply(context.Background(), down); err != nil {
+				t.Fatal(err)
+			}
+			if !pingFrom(vm, "10.78.0.3") {
+				t.Fatalf("%s doesn't reach %s in the bridge on its own: the test proves nothing", vm, neighbour)
+			}
+
+			removed := p.ruleRemovals(t)
+			out, in := udpConn(t, vm, 0), udpConn(t, p.gw, port)
+			send := func(dst string) {
+				_, _ = out.WriteTo(binary.BigEndian.AppendUint64(nil, uint64(time.Now().UnixNano())), //nolint:gosec // a time after 1970
+					&net.UDPAddr{IP: net.ParseIP(dst), Port: port})
+			}
+			stop, stopped := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(stopped)
+				every := time.NewTicker(100 * time.Microsecond)
+				defer every.Stop()
+				for {
+					select {
+					case <-stop:
+						return
+					case <-every.C:
+						send(foreign4)
+					}
+				}
+			}()
+			changed := time.Now()
+			for _, args := range c.change {
+				p.ip(t, p.dev, args...)
+			}
+			await(t, removed, "br0, now the uplink")
+			refused := time.Now()
+			close(stop)
+			<-stopped
+			for range 100 {
+				send(foreign4)
+			}
+			send(entry4) // allowed, and behind all the others: the last to arrive
+
+			left, last := 0, time.Time{}
+			buf, oob := make([]byte, 64), make([]byte, 64)
+			if err := ipv4.NewPacketConn(in).SetControlMessage(ipv4.FlagDst, true); err != nil {
+				t.Fatal(err)
+			}
+			_ = in.SetReadDeadline(time.Now().Add(10 * time.Second))
+			for {
+				n, on, _, _, err := in.ReadMsgUDP(buf, oob)
+				if err != nil {
+					t.Fatalf("the datagram to the entry never arrived, so nothing sent before it can be judged: %v", err)
+				}
+				var cm ipv4.ControlMessage
+				if err := cm.Parse(oob[:on]); err != nil || n != 8 {
+					t.Fatalf("%d bytes, %v", n, err)
+				}
+				if cm.Dst.String() == entry4 {
+					break
+				}
+				sent := time.Unix(0, int64(binary.BigEndian.Uint64(buf))) //nolint:gosec // as sent above
+				if sent.After(changed) {
+					left++
+				}
+				last = sent
+			}
+			if last.After(refused) {
+				t.Errorf("a datagram sent %v after the rule was gone left by the uplink", last.Sub(refused))
+			}
+			t.Logf("the rule was gone %v after the change was asked for; %d datagrams left in between", refused.Sub(changed), left)
+		})
+	}
+}
+
+// Containers starting (twenty ports added to a bridge on its own) rewrite
+// nothing: the same rules stay, by handle, and only the bridge that got another
+// kind of port loses its own.
+func TestKillSwitchABurstOfLinkChangesRewritesNothing(t *testing.T) {
+	p := ksPair(t)
+	needsBridgeNetfilter(t, p)
+	c1, _ := bridged(t, p, "br0", 78)
+	bridged(t, p, "br1", 79)
+	k := p.killSwitch(t)
+	if err := k.Apply(context.Background(), firewall.KillSwitchRules{Mark: routetable.Mark, Allow: set(t, entry4+"/32")}); err != nil {
+		t.Fatal(err)
+	}
+	handles := func() map[string]string {
+		got := map[string]string{}
+		for _, m := range regexp.MustCompile(`(?m)^\s*(\S.*?) # handle (\d+)$`).FindAllStringSubmatch(p.nft(t, "-a", "list", "chain", "inet", firewall.KillSwitchTable, "forward"), -1) {
+			got[m[2]] = m[1]
+		}
+		return got
+	}
+	before := handles()
+	removed := p.ruleRemovals(t)
+	for i := range 20 {
+		port := fmt.Sprintf("burst%d", i)
+		p.ip(t, p.dev, "link", "add", port, "type", "veth", "peer", "name", port+"p")
+		p.ip(t, p.dev, "link", "set", port, "master", "br0", "up")
 	}
 	p.ip(t, p.dev, "link", "add", "wlan9", "type", "dummy")
 	p.ip(t, p.dev, "link", "set", "wlan9", "master", "br1", "up")
-	if err := k.Apply(ctx, down); err != nil {
+	await(t, removed, "br1, with a port that is neither a veth nor a tap")
+	after := handles()
+	for h := range before {
+		if _, kept := after[h]; kept {
+			delete(before, h)
+			delete(after, h)
+		}
+	}
+	if len(after) != 0 || len(before) != 1 || !strings.Contains(strings.Join(slices.Collect(maps.Values(before)), ""), `"br1"`) {
+		t.Errorf("rules gone %v, new %v: want br1's gone alone", before, after)
+	}
+	if !pingFrom(c1, "10.78.0.3") {
+		t.Error("frames within br0 are refused after the burst")
+	}
+}
+
+// Without its watch the kill switch can't tell a bridge that becomes the
+// uplink, so none passes; the next Apply watches again.
+func TestKillSwitchPassesNoBridgeUnwatched(t *testing.T) {
+	p := ksPair(t)
+	needsBridgeNetfilter(t, p)
+	c1, _ := bridged(t, p, "br0", 78)
+	k := p.killSwitch(t)
+	down := firewall.KillSwitchRules{Mark: routetable.Mark, Allow: set(t, entry4+"/32")}
+	removed := p.ruleRemovals(t)
+	if err := k.Apply(context.Background(), down); err != nil {
 		t.Fatal(err)
 	}
-	if pingFrom(c1, "10.79.0.3") {
-		t.Error("down: frames within a bridge with a dummy port passed")
+	firewall.EndWatch(k)
+	await(t, removed, "br0, unwatched")
+	if pingFrom(c1, "10.78.0.3") {
+		t.Error("frames within a bridge no one watches passed")
 	}
+	if err := k.Apply(context.Background(), down); err != nil {
+		t.Fatal(err)
+	}
+	if !pingFrom(c1, "10.78.0.3") {
+		t.Fatal("frames within the bridge are refused after the next Apply")
+	}
+	removed = p.ruleRemovals(t) // anew: the Apply rebuilt the table
+	p.ip(t, p.dev, "link", "set", "eth0", "master", "br0")
+	await(t, removed, "br0, the uplink enslaved after the watch was made again")
 }
 
 // When the bridges can't be listed, Apply still puts the rules in place
