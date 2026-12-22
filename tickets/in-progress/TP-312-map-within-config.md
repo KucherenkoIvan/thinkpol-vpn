@@ -21,6 +21,9 @@ A node runs only what both the network map and its own `config.json` allow, and 
 
 ## Won't handle
 - The controller refusing such a map in advance: M4.
+- A relay whose config stops listing `relay` before the map does: it still takes its links and drops what it should relay, and devices don't route around it (RR48). Nothing leaks.
+- A device's link left with no endpoint shows as `entries_skipped` beside `transport_not_allowed`.
+- On a server each thing left out is logged twice, by the supervisor and by the worker.
 
 ## Done when
 In the lab: a server whose map asks for a role its config doesn't list runs without it, says so in status, and still takes the map's other changes.

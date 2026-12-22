@@ -68,7 +68,7 @@ A device's `config.json`:
 | a start carries `rules.local` into `device.json` | dropped: nothing reads `rules.local` |
 | `THINKPOL_*` variable for every setting | none; flags and the file only |
 | no file: every default | no file: exit 78, unless `-no-config` |
-| a map may use any transport, and a server any role it asks | the map ∩ `config.json`, at start and while running (D1) |
+| a map may use any transport, and a server any role it asks | the map ∩ `config.json`, at start and with each new map (D1) |
 | `mode: device` + `routes: all` / `overlay` | `mode: tunnel` / `network` |
 | `isolation: namespaces` (default) / `container` | `server.isolation: supervisor` / `container` (default) |
 | `interface`, `link_mtu` | `interface_name`, `transports.udp.options.max_send_mtu` |

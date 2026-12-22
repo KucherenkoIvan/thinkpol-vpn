@@ -508,22 +508,8 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the rule preset don't apply, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard",
 			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
-	// A section the mode doesn't run leaves the host alone: nothing is put
-	// back or taken over until a map has one it runs.
-	mismatch := modeMismatch(n.Mode(), n.state.Section.Node.Kind)
-	// The kill switch is narrowed first: until then a crashed run's lets
-	// out what it let out connected (on macOS DNS to the direct upstreams
-	// from any socket), and restoring the host points the OS at them.
-	if !mismatch {
-		n.startKillSwitch(ctx)
-		n.restoreHost()
-	}
-	if (n.state.Removed || mismatch) && !n.awaitSection(ctx, maps) {
+	if !n.takeHost(ctx, maps) {
 		return nil
-	}
-	if mismatch {
-		n.startKillSwitch(ctx)
-		n.restoreHost()
 	}
 	if n.Mode() == ModeServer {
 		return n.runServer(ctx, reg, maps)
@@ -562,6 +548,33 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	n.settingsMu.Unlock()
 	dp.tuning = n.tuning
 	return RunDataPlane(ctx, dp)
+}
+
+// takeHost puts back what an earlier run left on the host and waits for a map
+// with a section the node runs; false once ctx ends.
+func (n *Node) takeHost(ctx context.Context, maps <-chan []byte) bool {
+	mismatch := modeMismatch(n.Mode(), n.state.Section.Node.Kind)
+	// The map says the box is a server's, so a device leaves it alone until a
+	// map makes it a device. A server's own box is cleaned at once: a device
+	// run's kill switch would refuse its traffic.
+	leave := mismatch && n.Mode() == ModeDevice
+	// The kill switch is narrowed first: until then a crashed run's lets
+	// out what it let out connected (on macOS DNS to the direct upstreams
+	// from any socket), and restoring the host points the OS at them.
+	clean := func() {
+		n.startKillSwitch(ctx)
+		n.restoreHost()
+	}
+	if !leave {
+		clean()
+	}
+	if (n.state.Removed || mismatch) && !n.awaitSection(ctx, maps) {
+		return false
+	}
+	if leave {
+		clean()
+	}
+	return true
 }
 
 // startKillSwitch narrows a crashed or stopped run's kill switch to the down

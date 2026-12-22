@@ -239,7 +239,8 @@
 // (nothing subscribes in production yet), only Status and the log.
 //
 // Server mode runs no device's section either: a server whose map has no
-// server part stops its workers and idles with the same problem.
+// server part stops its workers and idles with the same problem. Its host is
+// its own, so what a device run left there is cleared at start all the same.
 //
 // config.json also caps what a map can ask within the mode
 // (docs/design/config-revision.md "Map against config (D1)"): [Allowed] is its

@@ -33,7 +33,10 @@ type Status struct {
 	// LeftOut is what the map asks of the node and its config.json doesn't
 	// allow.
 	LeftOut []LeftOut
-	Tunnel  Tunnel
+	// NoEndpoint: the map gives a device links, and none of them has an endpoint
+	// left to dial.
+	NoEndpoint bool
+	Tunnel     Tunnel
 	// Retrying: a start, an Apply or (on a server) serving the map failed and
 	// waits to be retried.
 	Retrying bool
@@ -156,6 +159,7 @@ type report struct {
 	removed     bool
 	mismatch    bool
 	leftOut     []LeftOut
+	noEndpoint  bool
 	conn        Tunnel
 	retrying    bool
 	// serverRunning: a server follows its maps. serving is set once each serve
@@ -235,7 +239,7 @@ func (p *report) lastRunTrace() LastRun {
 
 // statusWith takes the engine's status if it was read already (nil: read it now).
 func (p *report) statusWith(dp *dataplane.Status) Status {
-	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
+	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != ""}
 	if p.mode != ModeServer {
 		s.RulePreset, s.ConnectOnBoot = p.preset, p.connectOnBoot
@@ -569,9 +573,7 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 		}
 	}
 	switch {
-	// All a device can have left out is links' endpoints: with no neighbor
-	// besides, no link is left.
-	case up == 0 && len(dp.Neighbors)+len(s.LeftOut) > 0:
+	case up == 0 && (len(dp.Neighbors) > 0 || s.NoEndpoint):
 		add(HealthDown, ProblemNoLinkUp)
 	case up < len(dp.Neighbors):
 		add(HealthDegraded, ProblemNeighborDown)

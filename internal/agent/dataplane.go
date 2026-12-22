@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -579,10 +580,12 @@ func (r *runner) publish() {
 	if r.listeners != nil {
 		n = len(r.listeners.serving)
 	}
+	links := r.follow.section.Links
+	noEndpoint := len(links) > 0 && !slices.ContainsFunc(links, func(l netmap.Link) bool { return len(l.Endpoints) > 0 })
 	r.dp.report.set(func(p *report) {
 		p.engine, p.version, p.removed, p.retrying, p.listeners, p.conn, p.dns =
 			r.engine, r.follow.cur.Header().Version, r.follow.removed, !r.retryAt.IsZero(), n, r.conn.state, r.guard.problem
-		p.mismatch, p.leftOut, p.layoutFailed = r.follow.mismatch, r.follow.notAllowed(), r.rulesPending
+		p.mismatch, p.leftOut, p.noEndpoint, p.layoutFailed = r.follow.mismatch, r.follow.notAllowed(), noEndpoint, r.rulesPending
 		p.dnsNoUpstream = r.noUpstream()
 		p.exitDeadline = r.dp.tuning.exitDeadline
 	})

@@ -189,7 +189,7 @@ func startServer(t *testing.T, s *testSpace, dir string, allowed Allowed) (*Node
 	sup, maps, done := &fakeSupervisor{}, make(chan []byte, 1), make(chan error, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
-		if modeMismatch(n.Mode(), n.state.Section.Node.Kind) && !n.awaitSection(ctx, maps) {
+		if !n.takeHost(ctx, maps) {
 			done <- nil
 			return
 		}
