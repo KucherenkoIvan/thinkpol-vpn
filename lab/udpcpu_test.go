@@ -4,6 +4,8 @@ package lab_test
 
 import (
 	"os"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,8 +44,9 @@ func TestUDPRelayCPU(t *testing.T) {
 		nodes := []*lab.Node{k.devA, k.relay, k.devB}
 		before := writtenBy(t, k.devA)
 		var ticks [3]int64
+		var drops [3]int
 		for i, n := range nodes {
-			ticks[i] = cpuTicks(n)
+			ticks[i], drops[i] = cpuTicks(n), udpDrops(t, n)
 		}
 		rtts := make(chan []time.Duration, 1)
 		go func() { rtts <- pings(k.devA, k.b4, d-2*time.Second) }()
@@ -54,9 +57,14 @@ func TestUDPRelayCPU(t *testing.T) {
 			cpu := float64(cpuTicks(n)-ticks[i]) / 100 // USER_HZ
 			us[i] = cpu * 1e6 / packets
 			core[i] = c.mbit * d.Seconds() / cpu
+			drops[i] = udpDrops(t, n) - drops[i]
 		}
-		t.Logf("UDPCPU %s %s: %.1f Mbit/s; sender, relay, receiver: %.1f µs/packet, %.0f Mbit/s per core; ping median %v",
-			link, rate, c.mbit, us, core, medianOf(<-rtts))
+		t.Logf("UDPCPU %s %s: %.1f Mbit/s; sender, relay, receiver: %.1f µs/packet, %.0f Mbit/s per core, %d dropped at a full socket; %d of %.0f resent; ping median %v",
+			link, rate, c.mbit, us, core, drops, c.resent, packets, medianOf(<-rtts))
+		for _, n := range []*lab.Node{k.devA, k.devB} {
+			counters, _ := deviceCounters(n, 10*time.Second)
+			t.Logf("UDPCPU %s queues: %d full, %d expired", n.Name, counters["path.queue_full"], counters["path.queue_expired"])
+		}
 	}
 	k.iperf(k.devA, k.devB, k.b4, 4*time.Second) // sessions and the rate estimate
 	idle("LAN")
@@ -69,4 +77,18 @@ func TestUDPRelayCPU(t *testing.T) {
 	}
 	idle("30M/40ms/0.2%")
 	load("30M/40ms/0.2%", "full")
+}
+
+// udpDrops is how many datagrams n's own sockets had no room for.
+func udpDrops(t *testing.T, n *lab.Node) int {
+	t.Helper()
+	udp := strings.Split(n.MustExec(t, "grep", "^Udp:", "/proc/net/snmp"), "\n")
+	for i, name := range strings.Fields(udp[0]) {
+		if name == "RcvbufErrors" {
+			v, _ := strconv.Atoi(strings.Fields(udp[1])[i])
+			return v
+		}
+	}
+	t.Fatalf("no RcvbufErrors in %q", udp)
+	return 0
 }
