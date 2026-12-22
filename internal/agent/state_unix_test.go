@@ -213,3 +213,10 @@ func chown(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
+
+func chmod(t *testing.T, path string, perm os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(path, perm); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -113,13 +113,6 @@ func remove(t *testing.T, dir, name string) {
 	}
 }
 
-func chmod(t *testing.T, path string, perm os.FileMode) {
-	t.Helper()
-	if err := os.Chmod(path, perm); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestKeyFilesParse(t *testing.T) {
 	k := NodeKeys{ID: netmap.NodeID{1, 2, 3}, Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
 	got, err := parseNodeKeys("node.key", []byte(nodeKeyFile(k)))
