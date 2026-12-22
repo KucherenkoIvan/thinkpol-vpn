@@ -127,6 +127,9 @@ func (c *chain) recovers(dir flow, limit time.Duration) time.Duration {
 		} else if run++; run == 1 {
 			since = time.Since(start)
 		} else if run == 10 {
+			if since > limit {
+				c.t.Errorf("answered again after %v, want within %v", since, limit)
+			}
 			return since
 		}
 		if time.Since(start) > limit+4*time.Second {
@@ -152,16 +155,17 @@ func TestAChainSurvivesABreakAnywhere(t *testing.T) {
 		name   string
 		breaks func(c *chain)
 		entry  string // the device ends up on it
+		within time.Duration
 	}{
-		{"entry dead", func(c *chain) { c.kill("RU1", c.dev, "MID1", "MID2") }, "RU2"},
-		{"entry cut from the device only", func(c *chain) { c.kill("RU1", c.dev) }, "RU2"},
-		{"entry cut from both relays", func(c *chain) { c.kill("RU1", "MID1", "MID2") }, "RU2"},
-		{"relay dead", func(c *chain) { c.kill("MID1", "RU1", "RU2", "NL") }, "RU1"},
-		{"relay cut from the exit", func(c *chain) { c.kill("MID1", "NL") }, "RU1"},
+		{"entry dead", func(c *chain) { c.kill("RU1", c.dev, "MID1", "MID2") }, "RU2", 5 * time.Second},
+		{"entry cut from the device only", func(c *chain) { c.kill("RU1", c.dev) }, "RU2", 5 * time.Second},
+		{"entry cut from both relays", func(c *chain) { c.kill("RU1", "MID1", "MID2") }, "RU2", 8 * time.Second},
+		{"relay dead", func(c *chain) { c.kill("MID1", "RU1", "RU2", "NL") }, "RU1", 5 * time.Second},
+		{"relay cut from the exit", func(c *chain) { c.kill("MID1", "NL") }, "RU1", 8 * time.Second},
 		{"entry cut from both relays, relay cut from the exit", func(c *chain) {
 			c.kill("RU1", "MID1", "MID2")
 			c.kill("MID1", "NL")
-		}, "RU2"},
+		}, "RU2", 8 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, dir := range []flow{upload, download} {
@@ -174,7 +178,7 @@ func TestAChainSurvivesABreakAnywhere(t *testing.T) {
 							t.Fatalf("starts on %s, want RU1", hop)
 						}
 						tc.breaks(c)
-						took := c.recovers(dir, 8*time.Second)
+						took := c.recovers(dir, tc.within)
 						t.Logf("answered again after %v", took)
 						if hop := c.d.current("NL"); hop != tc.entry {
 							t.Errorf("ends on %s, want %s", hop, tc.entry)
@@ -184,7 +188,7 @@ func TestAChainSurvivesABreakAnywhere(t *testing.T) {
 						}
 						// It stays there: what is tried again meanwhile is probed, not
 						// used.
-						lost := 0
+						lost, probes := 0, c.written(c.dev)
 						for range 500 {
 							if !c.step(dir) {
 								lost++
@@ -192,6 +196,9 @@ func TestAChainSurvivesABreakAnywhere(t *testing.T) {
 						}
 						if hop := c.d.current("NL"); hop != tc.entry || lost > 60 {
 							t.Errorf("100 s later on %s with %d of 500 rounds lost, want %s and what the links lose", hop, lost, tc.entry)
+						}
+						if n := c.written(c.dev) - probes; n > 25 {
+							t.Errorf("%d probes in 100 s of answered traffic", n)
 						}
 					})
 				})

@@ -26,7 +26,8 @@ func server(name string) lab.NodeSpec {
 	return lab.NodeSpec{Name: name, Networks: []string{lab.NetServers}, Gateway: lab.Router, Forward: true}
 }
 
-// via: a device's internet traffic goes through relay now ("": it has no way).
+// via: a device's internet traffic goes through relay, a node id, now ("": it has
+// no way).
 func via(relay string) statusCheck {
 	return func(st nodeStatus) error {
 		if st.Reach == nil || st.Reach.Via != relay {
@@ -287,6 +288,7 @@ func TestAChainSwitchesUnderATransfer(t *testing.T) {
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
 		thinkpol dev keygen space -out keys >/dev/null
 		thinkpol dev keygen node -out keys server-ru1 server-ru2 server-mid server-nl device-a >/dev/null`)
+	ids := []string{space.nodeID(t, ru1), space.nodeID(t, ru2)} // the map names a device's peers only
 	envelope, version := space.build(t)
 	netem := func(n *lab.Node, network string) {
 		n.MustExec(t, "tc", "qdisc", "add", "dev", n.Interface(network), "root", "netem", "delay", "10ms", "loss", "0.5%", "rate", rate)
@@ -308,7 +310,7 @@ func TestAChainSwitchesUnderATransfer(t *testing.T) {
 		_, err := execRead(dev, 15*time.Second, "curl", "-sf", "--max-time", "10", site+"/")
 		return err
 	})
-	checkStatus(t, dev, via(ru1))
+	checkStatus(t, dev, via(ids[0]))
 
 	// breakDuring runs transfer, which fills file on the node to, breaks the
 	// path in the middle of it and wants it to finish through ru2.
@@ -347,7 +349,7 @@ func TestAChainSwitchesUnderATransfer(t *testing.T) {
 		if err := running.Err(); err != nil {
 			t.Fatalf("%s: %v\n%s", what, err, running.Output())
 		}
-		checkStatus(t, dev, via(ru2))
+		checkStatus(t, dev, via(ids[1]))
 		lab.Eventually(t, 30*time.Second, func() error {
 			if _, b := sizes(); b[len(b)-1] != size {
 				return fmt.Errorf("%s: %d of %d bytes arrived", what, b[len(b)-1], size)
@@ -385,7 +387,7 @@ func TestAChainSwitchesUnderATransfer(t *testing.T) {
 		defer cancel()
 		go func() { _, _ = dev.Exec(ctx, "ping", "-i", "0.5", "-w", "100", ip(inet)) }()
 		start := time.Now()
-		waitStatusFor(t, dev, returnTime, nil, via(ru1), reach(2, 2))
+		waitStatusFor(t, dev, returnTime, nil, via(ids[0]), reach(2, 2))
 		t.Logf("%s: back on the first entry after %v", what, time.Since(start).Round(time.Second))
 	}
 
