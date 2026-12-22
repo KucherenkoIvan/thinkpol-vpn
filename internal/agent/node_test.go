@@ -20,7 +20,8 @@ import (
 func testConfig(dir string) Config {
 	return Config{StateDir: dir, Mode: ModeDevice, LogLevel: "info", Interface: "thinkpol0",
 		Connect: true, APISocket: "/run/thinkpol-api/api.sock", RouteScope: routetable.RouteScopeAll,
-		LossRedial: path.LossRedial{Threshold: 0.04, MinWait: 2 * time.Minute, MaxPerHour: 4}}
+		LossRedial: path.LossRedial{Threshold: 0.04, MinWait: 2 * time.Minute, MaxPerHour: 4},
+		Allowed:    everything}
 }
 
 // serverConfig is testConfig for a server: a's section runs in server

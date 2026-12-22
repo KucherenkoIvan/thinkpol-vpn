@@ -148,10 +148,9 @@ func (g *dnsGuard) systemProblem() error {
 
 // systemConfig is how a device's OS should resolve now. Unless upstreams are
 // configured, the resolver follows the OS's own resolvers when another program
-// changes them. A worker (no Device) leaves the OS alone whatever its section's
-// kind.
+// changes them. A worker (no Device) leaves the OS alone.
 func (r *runner) systemConfig() (dns.SystemConfig, bool) {
-	if r.dp.Device == nil || r.resolver == nil || r.follow.section.Node.Kind != netmap.NodeDevice {
+	if r.dp.Device == nil || r.resolver == nil {
 		return dns.SystemConfig{}, false
 	}
 	c := dns.SystemConfig{Interface: r.tun, Servers: []netip.Addr{r.follow.section.Node.IPv4}, Log: r.dp.Log}

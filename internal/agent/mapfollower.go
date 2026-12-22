@@ -24,15 +24,23 @@ type mapFollower struct {
 	// removedMsg completes the removal warning with what stopping means here.
 	removedMsg string
 
-	// device is a follower in device mode, which never runs a server's
-	// section (PRD A4): mismatch is set while the section held is one,
-	// and the node runs nothing of the map, as while removed.
-	device   bool
+	// allowed narrows each section taken, and leftOut is what it cut from
+	// section.
+	allowed Allowed
+	leftOut []LeftOut
+
+	// mismatch is set while the section held isn't one mode runs
+	// (modeMismatch): the node runs nothing of the map, as while removed.
+	mode     Mode
 	mismatch bool
 }
 
-const modeMismatchMsg = `the map makes this node a server, but it runs in device mode, which runs no server: ` +
-	`it carries nothing and leaves the host's network alone; set "mode": "server" in config.json and restart`
+const (
+	modeMismatchMsg = `the map makes this node a server, but it runs in device mode, which runs no server: ` +
+		`it carries nothing and leaves the host's network alone; set "mode": "server" in config.json and restart`
+	serverMismatchMsg = `the map makes this node a device, but it runs in server mode, which runs no device: ` +
+		`it carries nothing; set "mode": "tunnel" or "network" in config.json and restart`
+)
 
 // take takes a newer map. removed is only for the map that removes the node, not
 // when it was out already; back when the node returns after a removal: the caller
@@ -59,29 +67,39 @@ func (f *mapFollower) take(envelope []byte) (taken, removed, back bool) {
 		f.refused()
 		return false, false, false
 	}
-	// Kind 0 is no kind held yet: a follower that starts while the node is out
-	// of its space. A device's mismatch says what a change means there.
-	if !f.device && f.section.Node.Kind != 0 && section.Node.Kind != f.section.Node.Kind {
-		f.log.Warn("the map changes this node's kind; the node's mode is its own (config.json) and doesn't follow it", "kind", section.Node.Kind)
-	}
 	back = f.removed
-	f.cur, f.section, f.removed = m, section, false
-	f.checkKind()
+	f.cur, f.removed = m, false
+	f.section, f.leftOut = f.allowed.narrow(section)
+	f.check()
 	return true, false, back
 }
 
 // out is whether the node runs nothing of the map.
 func (f *mapFollower) out() bool { return f.removed || f.mismatch }
 
-func (f *mapFollower) checkKind() {
-	was := f.mismatch
-	f.mismatch = f.device && f.section.Node.Kind == netmap.NodeServer
+// check compares the section with the node's mode, and says what isn't run of it.
+func (f *mapFollower) check() {
+	was, version := f.mismatch, f.cur.Header().Version
+	f.mismatch = modeMismatch(f.mode, f.section.Node.Kind)
 	switch {
+	case f.mismatch && !was && f.mode == ModeServer:
+		f.log.Error(serverMismatchMsg, "version", version)
 	case f.mismatch && !was:
-		f.log.Error(modeMismatchMsg, "version", f.cur.Header().Version)
+		f.log.Error(modeMismatchMsg, "version", version)
 	case was && !f.mismatch:
-		f.log.Info("the map makes this node a device again", "version", f.cur.Header().Version)
+		f.log.Info("the map fits this node's mode again", "version", version, "mode", f.mode)
 	}
+	for _, l := range f.notAllowed() {
+		f.log.Warn("left out of the map: config.json doesn't allow it", "what", l.What, "problem", l.Why, "version", version)
+	}
+}
+
+// notAllowed is empty while the node runs nothing of the map anyway.
+func (f *mapFollower) notAllowed() []LeftOut {
+	if f.out() {
+		return nil
+	}
+	return f.leftOut
 }
 
 func (f *mapFollower) refused() { f.report.set(func(p *report) { p.mapsRefused++ }) }

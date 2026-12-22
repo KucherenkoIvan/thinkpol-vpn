@@ -21,7 +21,10 @@ type WorkerConfig struct {
 	Keys  NodeKeys
 	Trust netmap.Trust
 	// The worker verifies Map again.
-	Map              []byte
+	Map []byte
+	// Allowed is what of Map the worker runs: the supervisor can't cut a
+	// signed map itself.
+	Allowed          Allowed
 	Interface        string
 	LossRedial       path.LossRedial
 	TransportOptions map[string]json.RawMessage
@@ -33,7 +36,7 @@ type WorkerConfig struct {
 
 // workerConfigVersion changes with the encoding; supervisor and worker are
 // always one build, so a mismatch is a bug, refused.
-const workerConfigVersion = 5
+const workerConfigVersion = 6
 
 // workerConfigJSON is the worker socket's own encoding, not a key file's; it
 // changes with workerConfigVersion only.
@@ -46,6 +49,7 @@ type workerConfigJSON struct {
 	SigningKey   string                     `json:"signing-key"`
 	RecoveryKey  string                     `json:"recovery-key"`
 	Map          []byte                     `json:"map"`
+	Allowed      Allowed                    `json:"allowed"`
 	Interface    string                     `json:"interface"`
 	RedialOff    bool                       `json:"redial-off"`
 	RedialShare  float64                    `json:"redial-threshold"`
@@ -71,6 +75,7 @@ func (c WorkerConfig) Encode() ([]byte, error) {
 		SigningKey:   hex.EncodeToString(c.Trust.SigningKey),
 		RecoveryKey:  hex.EncodeToString(c.Trust.RecoveryKey),
 		Map:          c.Map,
+		Allowed:      c.Allowed,
 		Interface:    c.Interface,
 		RedialOff:    c.LossRedial.Off,
 		RedialShare:  c.LossRedial.Threshold,
@@ -121,7 +126,7 @@ func DecodeWorkerConfig(b []byte) (WorkerConfig, error) {
 	if len(errs) > 0 {
 		return WorkerConfig{}, fmt.Errorf("worker config: bad %w", errors.Join(errs...))
 	}
-	c.Map, c.Interface = j.Map, j.Interface
+	c.Map, c.Allowed, c.Interface = j.Map, j.Allowed, j.Interface
 	c.LossRedial = path.LossRedial{Off: j.RedialOff, Threshold: j.RedialShare, MinWait: j.RedialWait, MaxPerHour: j.RedialHourly}
 	c.TransportOptions = j.Options
 	c.DNS, c.DNSUpstreams = j.DNS, j.DNSUpstreams

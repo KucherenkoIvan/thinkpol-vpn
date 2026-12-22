@@ -88,6 +88,8 @@ type Config struct {
 	// TransportOptions are each transport's options, passed unread to its
 	// Configure; ApplySettings checked them.
 	TransportOptions map[string]json.RawMessage
+	// Allowed are the transports and roles config.json lists.
+	Allowed Allowed
 }
 
 func DefaultConfig() Config {

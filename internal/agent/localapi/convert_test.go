@@ -2,6 +2,7 @@ package localapi
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/netip"
 	"reflect"
@@ -382,6 +383,26 @@ func TestDNSCausesReachStatusDiagAndCLI(t *testing.T) {
 	st.DNSUnprotected = false
 	if got := statusProto(st, "").GetHealth().GetDnsCauses(); len(got) != 0 {
 		t.Errorf("causes while protected: %q", got)
+	}
+}
+
+// What config.json doesn't allow is named beside its problem, sanitized: a
+// peer's name is the map's.
+func TestTheStatusNamesWhatTheConfigDoesNotAllow(t *testing.T) {
+	st := agent.Status{Mode: agent.ModeServer, Tunnel: agent.TunnelServing, LeftOut: []agent.LeftOut{
+		{What: "relay", Why: agent.ProblemRoleNotAllowed},
+		{What: "link to evil\x1b over udp", Why: agent.ProblemTransportNotAllowed}, {What: "udp listener", Why: agent.ProblemTransportNotAllowed},
+	}}
+	out := statusProto(st, "")
+	var text, js bytes.Buffer
+	if err := errors.Join(WriteStatus(&text, out, time.Now()), WriteJSON(&js, out)); err != nil {
+		t.Fatal(err)
+	}
+	if want := `degraded: role_not_allowed (relay), transport_not_allowed (link to evil\x1b over udp; udp listener)`; !strings.Contains(text.String(), want) {
+		t.Errorf("no %q in\n%s", want, text.String())
+	}
+	if na := out.GetHealth().GetNotAllowed(); len(na) != 3 || na[0].GetItem() != "relay" || na[0].GetReason() != "role_not_allowed" || !strings.Contains(js.String(), `"not_allowed": [`) {
+		t.Errorf("not_allowed %v, JSON:\n%s", na, js.String())
 	}
 }
 

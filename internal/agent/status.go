@@ -27,10 +27,13 @@ type Status struct {
 	// started; one merely not newer isn't counted.
 	MapsRefused uint64
 	Removed     bool
-	// ModeMismatch: the map makes a node run in device mode a server; it runs
-	// nothing of the map, as while removed.
+	// ModeMismatch: the map makes a node run in device mode a server, or the
+	// reverse; it runs nothing of the map, as while removed.
 	ModeMismatch bool
-	Tunnel       Tunnel
+	// LeftOut is what the map asks of the node and its config.json doesn't
+	// allow.
+	LeftOut []LeftOut
+	Tunnel  Tunnel
 	// Retrying: a start, an Apply or (on a server) serving the map failed and
 	// waits to be retried.
 	Retrying bool
@@ -152,6 +155,7 @@ type report struct {
 	mapsRefused uint64
 	removed     bool
 	mismatch    bool
+	leftOut     []LeftOut
 	conn        Tunnel
 	retrying    bool
 	// serverRunning: a server follows its maps. serving is set once each serve
@@ -231,7 +235,7 @@ func (p *report) lastRunTrace() LastRun {
 
 // statusWith takes the engine's status if it was read already (nil: read it now).
 func (p *report) statusWith(dp *dataplane.Status) Status {
-	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
+	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != ""}
 	if p.mode != ModeServer {
 		s.RulePreset, s.ConnectOnBoot = p.preset, p.connectOnBoot
@@ -244,7 +248,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		s.Tunnel = TunnelStopped
 	case p.serving:
 		s.Tunnel = TunnelServing
-	case p.removed:
+	case p.removed, p.mismatch:
 		s.Tunnel = TunnelRemoved
 	case p.retrying:
 		s.Tunnel = TunnelRetrying
@@ -398,9 +402,14 @@ type Problem string
 const (
 	ProblemStopped Problem = "stopped"
 	ProblemRemoved Problem = "removed_from_space"
-	// The map makes a node run in device mode a server; it carries nothing
-	// until its operator sets server mode.
-	ProblemModeMismatch   Problem = "mode_mismatch"
+	// The map makes a node run in device mode a server, or the reverse; it
+	// carries nothing until its operator sets the other mode.
+	ProblemModeMismatch Problem = "mode_mismatch"
+	// The map has a link's endpoint or a listener on a transport, or gives a
+	// server a role, that config.json doesn't list: it isn't used (LeftOut).
+	ProblemTransportNotAllowed Problem = "transport_not_allowed"
+	ProblemRoleNotAllowed      Problem = "role_not_allowed"
+
 	ProblemStarting       Problem = "starting"
 	ProblemRetrying       Problem = "retrying"
 	ProblemApplyFailed    Problem = "apply_failed"    // DataPlane.LastApplyError says where
@@ -514,6 +523,11 @@ func (s Status) Health() Health {
 	default:
 		add(HealthDegraded, ProblemKillSwitch)
 	}
+	for _, l := range s.LeftOut {
+		if !slices.Contains(h.Problems, l.Why) {
+			add(HealthDegraded, l.Why)
+		}
+	}
 	return h
 }
 
@@ -555,7 +569,9 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 		}
 	}
 	switch {
-	case len(dp.Neighbors) > 0 && up == 0:
+	// All a device can have left out is links' endpoints: with no neighbor
+	// besides, no link is left.
+	case up == 0 && len(dp.Neighbors)+len(s.LeftOut) > 0:
 		add(HealthDown, ProblemNoLinkUp)
 	case up < len(dp.Neighbors):
 		add(HealthDegraded, ProblemNeighborDown)
