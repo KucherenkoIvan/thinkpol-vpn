@@ -435,6 +435,9 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, down bool, d t
 		for time.Since(start) < d && !down {
 			at := time.Since(start)
 			res, _ := execResult(dev, 10*time.Second, "ss", "-tin", "( dport = :443 )")
+			if at > d-3*time.Second {
+				t.Logf("TP340 ss %s", res.Stdout)
+			}
 			if m := notsentRe.FindStringSubmatch(res.Stdout); m != nil {
 				n, _ := strconv.Atoi(m[1])
 				if at >= d/2 && !half {
