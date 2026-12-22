@@ -89,6 +89,8 @@ func TestChains(t *testing.T) {
 		}
 	}
 	badNetwork(l.Node(lab.Router), lab.NetDevices, lab.NetServers)
+	// What udp's default link MTU counts on (1460 in IPv6 terms) and no more.
+	mid.MustExec(t, "ip", "link", "set", mid.Interface(lab.NetServers), "mtu", "1440")
 	up := map[*lab.Node]*lab.Process{}
 	for _, n := range servers {
 		badNetwork(n, lab.NetServers)
@@ -148,7 +150,9 @@ func TestChains(t *testing.T) {
 		t.Errorf("a rule naming a chain the device doesn't have let its traffic through: %q", out)
 	}
 	wantNoAnswer(t, devA, "www.us.test", "a name of a chain the device doesn't have")
-	waitStatus(t, devA, problem("rule_chain_unavailable"))
+	if st, err := readStatus(devA, execTimeout); err != nil || !st.hasProblem("rule_chain_unavailable") {
+		t.Errorf("status doesn't say a rule names a chain the device doesn't have: %v, %v", st.Health, err)
+	}
 
 	nl.MustExec(t, "pkill", "-KILL", "-f", "thinkpol")
 	<-up[nl].Done()
