@@ -14,24 +14,17 @@ import (
 )
 
 var (
-	// errProtocol is a peer answering outside the protocol: a status it
-	// can't send, or a length other than the blob's.
 	errProtocol = errors.New("blobs: the peer broke the protocol")
 	errNotHere  = errors.New("blobs: the peer doesn't hold it")
 	errBusy     = errors.New("blobs: the peer is busy")
 	errNoSource = errors.New("blobs: no overlay address of the peer's family")
-	// errTooSlow is a transfer that didn't finish within its time: dial
-	// timeout plus its size at the minimum rate.
-	errTooSlow = errors.New("blobs: the transfer was too slow")
+	errTooSlow  = errors.New("blobs: the transfer was too slow")
 )
 
-// resumes bounds how often a transfer that broke after making progress is
-// resumed from the same peer.
+// resumes is per peer address, for a transfer that broke after making progress.
 const resumes = 3
 
-// fetchFrom gets ref from one peer, trying its addresses in order, and
-// resuming a transfer that breaks after making progress. What it returns
-// is unchecked.
+// fetchFrom returns unchecked data.
 func (s *Service) fetchFrom(ctx context.Context, p Plan, peer Peer, ref netmap.BlobRef) ([]byte, error) {
 	var buf []byte
 	err := errNoSource
@@ -60,7 +53,6 @@ func (s *Service) fetchFrom(ctx context.Context, p Plan, peer Peer, ref netmap.B
 	return nil, err
 }
 
-// sourceFor picks the node's overlay address of addr's family.
 func sourceFor(own []netip.Addr, addr netip.Addr) (netip.Addr, bool) {
 	for _, a := range own {
 		if a.Is4() == addr.Is4() {
@@ -70,9 +62,8 @@ func sourceFor(own []netip.Addr, addr netip.Addr) (netip.Addr, bool) {
 	return netip.Addr{}, false
 }
 
-// fetchOnce makes one request for ref from len(*buf) on, appending what
-// arrives to *buf, within DialTimeout plus what is left at MinRate: a peer
-// that trickles can't hold the fetch loop up for longer.
+// fetchOnce appends what arrives to *buf, within DialTimeout plus what is left at
+// MinRate: a peer that trickles can't hold the fetch loop up for longer.
 func (s *Service) fetchOnce(ctx context.Context, iface string, local netip.Addr, remote netip.AddrPort, ref netmap.BlobRef, buf *[]byte) (err error) {
 	parent := ctx
 	ctx, stopAll := context.WithTimeout(ctx, s.limits.transferTimeout(ref.Size-uint64(len(*buf)), s.limits.MinRate))
@@ -105,9 +96,6 @@ func (s *Service) fetchOnce(ctx context.Context, iface string, local netip.Addr,
 	return readBlob(conn, ref.Size, buf, idle)
 }
 
-// readResponseHeader reads the answer to a request for ref from offset
-// on: its status, as an error unless OK, then the length to follow, which
-// must be what is left of ref.
 func readResponseHeader(conn net.Conn, ref netmap.BlobRef, offset uint64) error {
 	var st [1]byte
 	if _, err := io.ReadFull(conn, st[:]); err != nil {
@@ -132,8 +120,6 @@ func readResponseHeader(conn net.Conn, ref netmap.BlobRef, offset uint64) error 
 	return nil
 }
 
-// readBlob appends what conn sends to *buf until it holds size bytes,
-// calling idle before each read to push the connection's deadline on.
 func readBlob(conn net.Conn, size uint64, buf *[]byte, idle func()) error {
 	if *buf == nil {
 		*buf = make([]byte, 0, min(size, 64<<10))
@@ -156,9 +142,6 @@ func readBlob(conn net.Conn, size uint64, buf *[]byte, idle func()) error {
 	return nil
 }
 
-// openConn opens the connection to remote: the test's overlay, or the
-// node's real one, bound to the overlay's TUN (iface) and to the local
-// overlay address.
 func (s *Service) openConn(ctx context.Context, iface string, local netip.Addr, remote netip.AddrPort) (net.Conn, error) {
 	if s.net.Dial != nil {
 		return s.net.Dial(ctx, local, remote)
