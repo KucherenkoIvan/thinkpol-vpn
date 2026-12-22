@@ -34,6 +34,9 @@ links:
   - peer: f2b29856eb44337c (server-2)
     endpoints:
       - udp://198.51.100.2:4500, credential 32 bytes, sha256 9aefd093…
+  - peer: 9690eaa1b21dbf34 (server-4)
+    endpoints:
+      - udp://203.0.113.4:4500, credential 32 bytes, sha256 c58a710a…
 inbound:
   - peer: 91b4bda70e2b99f3 (device-a), device
     udp, credential 32 bytes, sha256 e65c5ff4…
@@ -56,6 +59,9 @@ routes:
   - to: 982fe5e68ec4fe9d (server-3)
     next hops:
       - f2b29856eb44337c (server-2)
+  - to: 9690eaa1b21dbf34 (server-4)
+    next hops:
+      - 9690eaa1b21dbf34 (server-4)
 blobs: none
 
 # section of server-2
@@ -158,6 +164,12 @@ peers:
     addresses: 100.64.0.3, fd12:3456:789a::3
     first hops:
       - a1e2d7676663f3d4 (server-1)
+  - id: 9690eaa1b21dbf34 (server-4)
+    name: server-4
+    wireguard key: addeed7dccf8815fad33732ff5b9cbd8c8b6ba554d87b20259db0c47a425da49
+    addresses: 100.64.0.6, fd12:3456:789a::6
+    first hops:
+      - a1e2d7676663f3d4 (server-1)
 links:
   - peer: a1e2d7676663f3d4 (server-1)
     endpoints:
@@ -177,6 +189,7 @@ rules:
   - default -> chain:nl
 chains:
   - nl: exit 982fe5e68ec4fe9d (server-3)
+  - spare: exit 9690eaa1b21dbf34 (server-4)
 presets: domestic "ru", chain "nl"
 
 # section of device-b
@@ -227,3 +240,25 @@ rules:
 chains:
   - nl: exit 982fe5e68ec4fe9d (server-3)
 presets: domestic "ru", chain "nl"
+
+# section of server-4
+node: 9690eaa1b21dbf34 (server-4)
+kind: server
+ingress: off, relay: off, egress: on
+min reader: 2
+ipv4: 100.64.0.6 in 100.64.0.0/10
+ipv6: fd12:3456:789a::6 in fd12:3456:789a::/48
+listeners:
+  - udp://0.0.0.0:4500
+peers:
+  - id: 91b4bda70e2b99f3 (device-a)
+    wireguard key: 63b1c5d54d1130b223d7549ec7408ad1064328e75c03e7cd0f659c6e29d11152
+    addresses: 100.64.0.4, fd12:3456:789a::4
+    first hops:
+      - a1e2d7676663f3d4 (server-1)
+links: none
+inbound:
+  - peer: a1e2d7676663f3d4 (server-1), server
+    udp, credential 32 bytes, sha256 c58a710a…
+routes: none
+blobs: none

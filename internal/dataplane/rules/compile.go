@@ -38,7 +38,7 @@ const (
 func (r Reason) String() string {
 	switch r {
 	case ReasonByName:
-		return "not enforced in route-table mode"
+		return "its names' traffic follows the address rules"
 	case ReasonNoList:
 		return "list not available"
 	case ReasonUnknownMatch:
@@ -46,11 +46,11 @@ func (r Reason) String() string {
 	case ReasonUnknownAction:
 		return "unknown action, blocked"
 	case ReasonNoChain:
-		return "chain unavailable, blocked"
+		return "chain unavailable, what it matches is blocked"
 	case ReasonAfterUnknown:
 		return "direct after a rule with unknown addresses, off"
 	case ReasonByNameUndercut:
-		return "not enforced in route-table mode, and a later direct rule may route its names around the tunnel"
+		return "its names' traffic follows the address rules, and a later direct rule may send it around the tunnel"
 	}
 	return fmt.Sprintf("Reason(%d)", uint8(r))
 }
@@ -166,6 +166,10 @@ func (t *Table) claimRules(entries []Entry, o Options, p *partition) {
 		skip := func(reason Reason) {
 			t.skipped = append(t.skipped, Skip{Origin: e.Origin, Index: e.Index, Reason: reason})
 		}
+		noChain := r.Action.Kind == netmap.ActionChain && r.Action.Chain != "" && o.Chain != nil && !o.Chain(r.Action.Chain)
+		if noChain {
+			skip(ReasonNoChain)
+		}
 		if r.Match.Kind.ByName() {
 			if r.Action.Kind != netmap.ActionDirect {
 				byName = append(byName, len(t.skipped))
@@ -184,8 +188,7 @@ func (t *Table) claimRules(entries []Entry, o Options, p *partition) {
 		case action != netmap.Direct && action != netmap.Block && (action.Kind != netmap.ActionChain || action.Chain == ""):
 			skip(ReasonUnknownAction)
 			action = netmap.Block
-		case action.Kind == netmap.ActionChain && o.Chain != nil && !o.Chain(action.Chain):
-			skip(ReasonNoChain)
+		case noChain:
 			action = netmap.Block
 		case action == netmap.Direct && unknown:
 			skip(ReasonAfterUnknown)

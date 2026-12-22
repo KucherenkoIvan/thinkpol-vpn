@@ -19,6 +19,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
@@ -452,5 +453,21 @@ func TestTheRouteTableLineSaysWhatTriggeredItsReapplies(t *testing.T) {
 				t.Errorf("%+v: %q in\n%s", tc.rt, n, text.String())
 			}
 		}
+	}
+}
+
+// Status names each rule that isn't applied as written, and why, unless only
+// the overlay is routed: then no rule is.
+func TestRulesNotAppliedReachStatus(t *testing.T) {
+	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{Rules: dataplane.RuleStatus{Skipped: []rules.Skip{
+		{Origin: rules.OriginLocal, Index: 1, Reason: rules.ReasonNoChain}, {Origin: rules.OriginSpace, Reason: rules.ReasonByName},
+	}}}}
+	s := statusProto(st, "").GetDataPlane().GetSkipped()
+	if len(s) != 2 || s[0].GetItem() != "local rule 2" || s[0].GetReason() != rules.ReasonNoChain.String() || s[1].GetItem() != "space rule 1" {
+		t.Errorf("skipped %v", s)
+	}
+	st.RouteScope = routetable.RouteScopeOverlay
+	if s := statusProto(st, "").GetDataPlane().GetSkipped(); len(s) != 0 {
+		t.Errorf("with only the overlay routed: skipped %v", s)
 	}
 }
