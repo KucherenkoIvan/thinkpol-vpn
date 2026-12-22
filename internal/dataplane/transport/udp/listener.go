@@ -16,10 +16,10 @@ const (
 	linkQueue   = 256
 )
 
-// Listener accepts udp links on one packet socket. It never answers a
-// datagram that fails authentication; those go to the camouflage. The
-// accept inbox is the listener's lifecycle: it closes first, so a closing
-// listener never hands out a link from Accept.
+// Listener accepts udp links on one packet socket. It never answers a datagram
+// that fails authentication; those go to the camouflage. The accept inbox is its
+// lifecycle: it closes first, so a closing listener never hands out a link from
+// Accept.
 type Listener struct {
 	t     *Transport
 	pc    net.PacketConn
@@ -40,9 +40,9 @@ type Listener struct {
 	closeErr  error
 }
 
-// flow is the listener's state for one credential's link. The credential's
-// sender history is the listener table's, not the flow's, so it outlives
-// the link and a settings change doesn't reopen the replay filter.
+// flow is the listener's state for one credential's link. The sender history is
+// the listener table's, so it outlives the link and a settings change doesn't
+// reopen the replay filter.
 type flow struct {
 	entry atomic.Pointer[peerEntry]
 	link  *serverLink // nil until a datagram opens one
@@ -67,8 +67,7 @@ func newListener(t *Transport, pc net.PacketConn, peers transport.Peers, camoufl
 	return l
 }
 
-// Accept implements transport.Listener. A link is accepted when the first
-// datagram of its credential arrives.
+// Accept returns a link when the first datagram of its credential arrives.
 func (l *Listener) Accept(ctx context.Context) (transport.Link, transport.Identity, error) {
 	sl, err := l.accept.Recv(ctx)
 	if err != nil {
@@ -77,26 +76,20 @@ func (l *Listener) Accept(ctx context.Context) (transport.Link, transport.Identi
 	return sl, sl.peer, nil
 }
 
-// Addr implements transport.Listener.
 func (l *Listener) Addr() net.Addr { return l.pc.LocalAddr() }
 
-// Counters reports what the listener dropped and why.
 func (l *Listener) Counters() Counters { return l.counters.snapshot() }
 
-// Sent reports what the listener's links sent and what their padding cost.
 func (l *Listener) Sent() transport.SendStats { return l.meter.Stats() }
 
-// Rejected lists the peer links of the table the listener can't use.
 func (l *Listener) Rejected() []transport.PeerError {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.set.problems()
 }
 
-// Close implements transport.Listener. The accept inbox closes first, so
-// Accept hands out no link of a closing listener, and a Close that lost
-// the race waits for the winner. Dialers' links outlive it: they carry on
-// with a listener restarted on the same address.
+// Close leaves the dialers' links open: they carry on with a listener restarted on
+// the same address. A Close that lost the race waits for the winner.
 func (l *Listener) Close() error {
 	l.closeOnce.Do(func() {
 		l.accept.Close(nil)
@@ -126,8 +119,6 @@ func (l *Listener) watchPeers(changed <-chan struct{}) {
 	}
 }
 
-// reindex swaps in a new peer table. Links whose secret left it, or now
-// names someone else, close; the others pick up their new settings.
 func (l *Listener) reindex(links []transport.PeerLink) {
 	now := l.t.now()
 	set := indexPeers(links, epochOf(now))
@@ -181,8 +172,6 @@ func (l *Listener) readLoop() {
 	}
 }
 
-// receive delivers an authenticated, fresh datagram to its credential's
-// link, opening the link if there is none, and reports whether it did.
 func (l *Listener) receive(d []byte, from net.Addr) bool {
 	now := l.t.now()
 	l.mu.Lock()
@@ -196,8 +185,8 @@ func (l *Listener) receive(d []byte, from net.Addr) bool {
 	}
 	f := l.flows[string(e.link.Verifier)]
 	if o.packets == 0 {
-		// Cover: it keeps a link's address current, as data does, but
-		// carries nothing to open one for.
+		// Cover keeps a link's address current, as data does, but carries
+		// nothing to open one for.
 		if f.link != nil && v == deliverNewest {
 			f.link.remote.Store(&from)
 		}
@@ -205,11 +194,10 @@ func (l *Listener) receive(d []byte, from net.Addr) bool {
 		return true
 	}
 	if f.link == nil {
-		// Only the current sender's newest counter opens a link, the same
-		// rule that moves an open one: a reordered or replayed datagram
-		// opens nothing toward the port it came from, however it got
-		// there, while a dialer whose link the app closed keeps sending
-		// newest counters and opens one at once.
+		// Only the current sender's newest counter opens a link: a reordered or
+		// replayed datagram opens nothing toward the port it came from, while a
+		// dialer whose link the app closed keeps sending newest counters and opens
+		// one at once.
 		if v != deliverNewest {
 			l.counters.noLink.Add(1)
 			return false
@@ -220,9 +208,9 @@ func (l *Listener) receive(d []byte, from net.Addr) bool {
 		}
 		f.link = link
 	} else if v == deliverNewest {
-		// Only the current sender's newest counter moves the link: an
-		// on-path attacker can still race a datagram it holds ahead of the
-		// original, as with WireGuard's own roaming.
+		// Only the current sender's newest counter moves the link: an on-path
+		// attacker can still race a datagram it holds ahead of the original, as
+		// with WireGuard's own roaming.
 		f.link.remote.Store(&from)
 	}
 	for packet, rest := nextFrame(o.frames); packet != nil; packet, rest = nextFrame(rest) {
@@ -232,7 +220,6 @@ func (l *Listener) receive(d []byte, from net.Addr) bool {
 	return true
 }
 
-// serverLink is the listener's end of one credential's link.
 type serverLink struct {
 	l      *Listener
 	flow   *flow
@@ -254,23 +241,20 @@ func newServerLink(l *Listener, f *flow, from net.Addr) *serverLink {
 	return sl
 }
 
-// deliver queues a copy of a packet that lives in the listener's scratch.
+// deliver copies the packet, which lives in the listener's scratch.
 func (sl *serverLink) deliver(packet []byte) {
 	sl.in.TrySend(append([]byte(nil), packet...))
 }
 
-// ReadPacket implements transport.Link: the packets the listener queued.
 func (sl *serverLink) ReadPacket(p []byte) (int, error) {
 	return transport.ReadPacketFrom(sl.in, p)
 }
 
-// Health implements transport.Link: udp has no loss view, so no rule yet.
+// Health: udp has no loss view, so no rule yet.
 func (sl *serverLink) Health() transport.Report { return transport.Report{} }
 
-// Diag implements transport.Link: none yet.
 func (sl *serverLink) Diag() map[string]string { return nil }
 
-// WritePacket implements transport.Link.
 func (sl *serverLink) WritePacket(p []byte) error {
 	if err := transport.CheckPacketSize(p); err != nil {
 		return err
@@ -293,8 +277,7 @@ func (sl *serverLink) WritePacket(p []byte) error {
 	return nil
 }
 
-// Close closes this link only. The dialer's next datagram — its newest
-// counter — opens a new link; a reordered older one opens nothing.
+// Close closes this link only: the dialer's next datagram opens a new one.
 func (sl *serverLink) Close() error {
 	sl.l.mu.Lock()
 	if sl.flow.link == sl {

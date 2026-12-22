@@ -7,7 +7,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// peerEntry is one usable inbound credential, with its keys derived once.
 type peerEntry struct {
 	link transport.PeerLink
 	recv cipher.AEAD
@@ -29,8 +28,7 @@ var (
 	errConnIDCollision = errors.New("udp: connection id collides with another peer link's")
 )
 
-// peerSet is a peer table indexed for receiving: entries by secret, and by
-// the connection ids of the epochs around the current one.
+// peerSet's byID covers the epochs around the current one.
 type peerSet struct {
 	bySecret map[string]*peerEntry
 	epoch    int64
@@ -40,7 +38,6 @@ type peerSet struct {
 	collided []transport.PeerError // by the latest reindex
 }
 
-// refusal is a peer link the table holds but udp can't use as it says.
 type refusal struct {
 	peer transport.Identity
 	err  error
@@ -50,8 +47,8 @@ func (ps *peerSet) problems() []transport.PeerError {
 	return append(append([]transport.PeerError(nil), ps.rejected...), ps.collided...)
 }
 
-// indexPeers checks every link, and drops (and reports) both links of a
-// duplicate secret rather than guessing which one is meant.
+// indexPeers drops (and reports) both links of a duplicate secret rather than
+// guessing which one is meant.
 func indexPeers(links []transport.PeerLink, epoch int64) *peerSet {
 	ps := &peerSet{bySecret: make(map[string]*peerEntry, len(links)), refused: map[string]refusal{}}
 	dup := map[string]bool{}
@@ -77,8 +74,7 @@ func indexPeers(links []transport.PeerLink, epoch int64) *peerSet {
 	return ps
 }
 
-// reindex derives the connection ids for epoch and its neighbours. Should
-// two secrets ever derive the same id, both lose it.
+// reindex: should two secrets ever derive the same id, both lose it.
 func (ps *peerSet) reindex(epoch int64) {
 	ps.epoch = epoch
 	ps.byID = make(map[connID]*peerEntry, 3*len(ps.bySecret))
@@ -101,7 +97,6 @@ func (ps *peerSet) reindex(epoch int64) {
 	}
 }
 
-// lookup finds the entry for a datagram's connection id at epoch.
 func (ps *peerSet) lookup(id connID, epoch int64) *peerEntry {
 	if epoch != ps.epoch {
 		ps.reindex(epoch)

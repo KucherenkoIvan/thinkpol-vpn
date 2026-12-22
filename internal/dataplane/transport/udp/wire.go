@@ -23,7 +23,7 @@ import (
 //	conn id [8] | nonce [24] | XChaCha20-Poly1305(sender [12] | sent [4] | counter [8] | frames | padding)
 //	frame: length [2] | packet [length]
 //
-// See the package documentation for what each part is for.
+// The package documentation says what each part is for.
 const (
 	connIDSize  = 8
 	nonceSize   = chacha20poly1305.NonceSizeX
@@ -36,19 +36,18 @@ const (
 	clearSize = connIDSize + nonceSize
 	innerSize = senderSize + sentSize + counterSize
 
-	// Overhead is what udp adds to a packet sent alone and unpadded,
-	// before IP and UDP headers.
+	// Overhead is for a packet sent alone and unpadded, before IP and UDP
+	// headers.
 	Overhead = clearSize + innerSize + frameHeader + tagSize
 
-	// MaxRandomPadding is the most random padding udp adds. It keeps the
-	// largest datagram under macOS's default limit of 9216 bytes.
+	// MaxRandomPadding keeps the largest datagram under macOS's default limit
+	// of 9216 bytes.
 	MaxRandomPadding = 512
 
-	// minDatagram carries no packet (cover); maxDatagram is the largest
-	// datagram udp sends or accepts, and the largest bucket it pads to.
-	minDatagram = clearSize + innerSize + tagSize
-	maxDatagram = Overhead + transport.MaxPacketSize + MaxRandomPadding
-	// connIDPeriod is how often connection ids change.
+	// minDatagram carries no packet (cover); maxDatagram is also the largest
+	// bucket udp pads to.
+	minDatagram  = clearSize + innerSize + tagSize
+	maxDatagram  = Overhead + transport.MaxPacketSize + MaxRandomPadding
 	connIDPeriod = time.Hour
 )
 
@@ -79,7 +78,6 @@ func connIDFor(secret []byte, dir direction, epoch int64) connID {
 	return id
 }
 
-// rotatingID is a sender's connection id, rederived when the hour turns.
 type rotatingID struct {
 	secret []byte
 	dir    direction
@@ -100,8 +98,8 @@ func (r *rotatingID) at(epoch int64) connID {
 	return c.id
 }
 
-// idWindow is a receiver's connection ids for the epochs around the current
-// one, so clocks a little apart still agree. Not safe for concurrent use.
+// idWindow is a receiver's connection ids for the epochs around the current one,
+// so clocks a little apart still agree. Not safe for concurrent use.
 type idWindow struct {
 	valid bool
 	epoch int64
@@ -126,8 +124,8 @@ func newAEAD(secret []byte, dir direction) cipher.AEAD {
 	return aead
 }
 
-// senderID names one end of a link for the receiver's replay filter. Its
-// creation time orders senders of the same credential.
+// senderID names one end of a link for the receiver's replay filter. Its creation
+// time orders senders of the same credential.
 type senderID [senderSize]byte
 
 func (s senderID) created() int64 { return int64(binary.BigEndian.Uint64(s[:8])) }
@@ -148,7 +146,6 @@ func newSenderID(now time.Time) senderID {
 	return s
 }
 
-// idOf accepts only datagrams of a size udp sends.
 func idOf(d []byte) (connID, bool) {
 	var id connID
 	if len(d) < minDatagram || len(d) > maxDatagram {
@@ -160,17 +157,14 @@ func idOf(d []byte) (connID, bool) {
 
 var plainPool = sync.Pool{New: func() any { b := make([]byte, 0, maxDatagram); return &b }}
 
-// support is the shaping udp implements: padding. Batching, jitter and
-// cover traffic it refuses; receivers already take several packets, or
-// none, per datagram.
+// Receivers already take several packets, or none, per datagram, though udp
+// refuses to send batches or cover.
 var support = transport.ShapingSupport{Padding: true}
 
 func checkShaping(s transport.Shaping) error {
 	return support.CheckBounds(Name, s, MaxRandomPadding, maxDatagram)
 }
 
-// seal appends the datagram carrying packet, padded as padding says, to
-// dst.
 func seal(dst []byte, aead cipher.AEAD, id connID, sender senderID, now time.Time, counter uint64, packet []byte, padding transport.Padding) []byte {
 	dst = append(dst, id[:]...)
 	start := len(dst)
@@ -184,8 +178,8 @@ func seal(dst []byte, aead cipher.AEAD, id connID, sender senderID, now time.Tim
 	plain = binary.BigEndian.AppendUint16(plain, uint16(len(packet)))
 	plain = append(plain, packet...)
 	if pad := padding.Size(Overhead+len(packet)) - Overhead - len(packet); pad > 0 {
-		// zeros: a zero length ends the frames. The pool's buffers hold
-		// maxDatagram, so this never allocates.
+		// A zero length ends the frames. The pool's buffers hold maxDatagram,
+		// so this never allocates.
 		n := len(plain)
 		plain = slices.Grow(plain, pad)[:n+pad]
 		clear(plain[n:])
@@ -199,7 +193,6 @@ var (
 	errMalformed = errors.New("udp: malformed frames")
 )
 
-// opened is an authenticated datagram.
 type opened struct {
 	sender  senderID
 	sent    uint32 // Unix seconds mod 2^32
@@ -208,18 +201,15 @@ type opened struct {
 	packets int    // in frames; none is a cover datagram
 }
 
-// later reports whether the sealed send time a is after b, both uint32
-// Unix seconds that wrap in 2106.
+// later compares uint32 Unix seconds, which wrap in 2106.
 func later(a, b uint32) bool { return int32(a-b) > 0 }
 
-// fresh reports whether the datagram was sent within the clock skew of
-// now, by the arithmetic the receiver's memory of senders uses too
+// fresh must use the same arithmetic as the receiver's memory of senders
 // (transport.FreshUnix), so the two never disagree.
 func (o opened) fresh(now time.Time) bool { return transport.FreshUnix(o.sent, now) }
 
-// open authenticates datagram d and appends its plaintext to dst. dst must
-// not overlap d unless it is exactly d's ciphertext: on failure Open may
-// scribble over dst's capacity.
+// open appends d's plaintext to dst, which must not overlap d unless it is
+// exactly d's ciphertext: on failure Open may scribble over dst's capacity.
 func open(dst []byte, aead cipher.AEAD, d []byte) (opened, error) {
 	plain, err := aead.Open(dst, d[connIDSize:clearSize], d[clearSize:], d[:connIDSize])
 	if err != nil {
@@ -246,8 +236,8 @@ func open(dst []byte, aead cipher.AEAD, d []byte) (opened, error) {
 	return o, nil
 }
 
-// frameLen reads the length of the next frame. The frames end at a zero
-// length or with fewer than two bytes left; what follows is padding.
+// frameLen: the frames end at a zero length or with fewer than two bytes left;
+// what follows is padding.
 func frameLen(frames []byte) (int, bool) {
 	if len(frames) < frameHeader {
 		return 0, false
@@ -256,8 +246,7 @@ func frameLen(frames []byte) (int, bool) {
 	return n, n != 0
 }
 
-// nextFrame splits the next packet off frames that open checked; packet is
-// nil once they end.
+// nextFrame takes only frames that open checked; packet is nil once they end.
 func nextFrame(frames []byte) (packet, rest []byte) {
 	n, ok := frameLen(frames)
 	if !ok {
