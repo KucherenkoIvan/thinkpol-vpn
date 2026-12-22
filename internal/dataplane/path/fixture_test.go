@@ -518,10 +518,12 @@ func (b *rawBind) current(peer string) string {
 
 func trimID(id path.NodeID) []byte { return bytes.TrimRight(id[:], "\x00") }
 
+// expect returns once the nodes that passed msg on have counted it too.
 func (b *rawBind) expect(t *testing.T, msg string) received {
 	t.Helper()
 	select {
 	case r := <-b.got:
+		synctest.Wait()
 		if tagOf(r.msg) != msg {
 			t.Fatalf("got %q, want %q", tagOf(r.msg), msg)
 		}
@@ -540,6 +542,7 @@ func (b *rawBind) await(t *testing.T, msg string) received {
 		select {
 		case r := <-b.got:
 			if tagOf(r.msg) == msg {
+				synctest.Wait()
 				return r
 			}
 		case <-deadline:

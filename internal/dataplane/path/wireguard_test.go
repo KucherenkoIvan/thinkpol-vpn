@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.zx2c4.com/wireguard/device"
@@ -81,6 +82,7 @@ func ping(t *testing.T, from, to *wgEnd) {
 			if !bytes.Equal(got, want) {
 				t.Fatalf("got %x, want the ping %x", got, want)
 			}
+			synctest.Wait() // counted wherever it passed
 			return
 		case <-time.After(100 * time.Millisecond):
 		}

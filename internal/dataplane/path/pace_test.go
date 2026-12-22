@@ -1,7 +1,6 @@
 package path
 
 import (
-	"bytes"
 	"errors"
 	"log/slog"
 	"net"
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -257,7 +257,7 @@ func (b *bounding) ObservePath(transport.PathView) (int, error) {
 // the transport's to show: reality's Diag.)
 func TestARefusedUnsentBoundIsCountedOnceAndLogged(t *testing.T) {
 	bubble(t, func(t *testing.T) {
-		var log bytes.Buffer
+		var log closeLog
 		h := newHarness(t, func(o *Options) { o.Log = slog.New(slog.NewTextHandler(&log, nil)) })
 		x, y, _, _ := h.pipe()
 		refused := &net.OpError{Op: "raw-control", Net: "tcp",
@@ -268,14 +268,15 @@ func TestARefusedUnsentBoundIsCountedOnceAndLogged(t *testing.T) {
 		for range 3 {
 			la.observe()
 		}
+		synctest.Wait() // the log is written to no more
 		if got := h.a.Counters().UnsentBoundRefused; got != 1 {
 			t.Errorf("%d refusals counted, want 1", got)
 		}
-		if !strings.Contains(log.String(), "refused its unsent bound") {
-			t.Errorf("no refusal logged: %q", log.String())
+		if !strings.Contains(log.b.String(), "refused its unsent bound") {
+			t.Errorf("no refusal logged: %q", log.b.String())
 		}
-		if strings.Contains(log.String(), "192.0.2.10") || strings.Contains(log.String(), "50123") {
-			t.Errorf("the refusal's log quotes the socket's address: %q", log.String())
+		if strings.Contains(log.b.String(), "192.0.2.10") || strings.Contains(log.b.String(), "50123") {
+			t.Errorf("the refusal's log quotes the socket's address: %q", log.b.String())
 		}
 	})
 }

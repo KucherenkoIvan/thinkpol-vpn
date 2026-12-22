@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -677,6 +678,7 @@ func TestASYNSoonAfterAnAnswerOpensABurstOnItsSecondRetry(t *testing.T) {
 		h.run(time.Second, func() { data(la); data(lb) })
 		h.run(2*time.Second, nil) // both quiet: the next frame opens a burst
 		data(la)
+		synctest.Wait() // B's frame answers it
 		data(lb)
 		h.run(h.step, nil)
 		lose(ab, ba)
