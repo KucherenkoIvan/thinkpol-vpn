@@ -35,6 +35,7 @@
 //	  - name: device-a
 //	    kind: device
 //	    lists: [ru]             # optional: the lists the node uses
+//	    chains: [us]            # optional: chains besides those the rules and presets use
 //	paths:                      # [one end, relays..., other end]
 //	  - [device-a, server-1]
 //	  - [device-a, server-1, device-b]
@@ -43,6 +44,7 @@
 //	  - default -> chain:nl
 //	chains:
 //	  - {name: nl, exit: server-3}   # a server with egress: true
+//	  - {name: us, exit: server-4}
 //	presets: {domestic: ru, chain: nl}   # optional: what the presets use
 //
 // Values may use ${NAME}, filled from the environment by `dev map build`,
@@ -83,8 +85,15 @@
 //   - Names: with a space name, each device's section holds it, the
 //     device's own name and its peers' (a node is named only to the
 //     devices that have it as a peer); servers' sections hold no names.
-//   - Rules: every device's section gets the space's rules and chains;
-//     each device needs a path to every chain's exit.
+//   - Rules: every device's section gets the space's rules.
+//   - Chains: a device gets those the rules and presets use and those its
+//     node names, and needs a path to the exit of each. Its paths to other
+//     chains' exits are left out before anything is derived from them, so
+//     neither section knows of the other node; an exit that is also inside
+//     a path the device keeps stays visible as what it is there.
+//   - Overlay MTU: both ends of a path get the smallest budget of the links
+//     between servers further on, over all their endpoints: the ends can't
+//     see those links, and a relay drops what is too long for one.
 //   - Ids: random, made by `dev keygen node` and kept in the node's files.
 //   - Lists: ReadLists reads each list's file and checks it is a GeoIP list
 //     blob. The header lists every list, unnamed (the availability set

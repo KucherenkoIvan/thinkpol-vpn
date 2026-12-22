@@ -14,7 +14,7 @@ import (
 )
 
 // PutPeerOnDeviceForTest makes later Applies put peer on its own device,
-// as a chain's exit will be (TP-030).
+// as a chain's exit is.
 func PutPeerOnDeviceForTest(e *Engine, peer netmap.NodeID, device string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

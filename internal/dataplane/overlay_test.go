@@ -194,6 +194,14 @@ func TestALinkOnProbationDoesNotLowerTheOverlayMTU(t *testing.T) {
 	if _, ok := b.UpMTU(neighbors("", "")); ok {
 		t.Error("no link carries traffic, yet an MTU")
 	}
+
+	s.Node.MaxOverlayMTU = 1300
+	_, limited := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9})
+	for active, want := range map[string]int{memory.Name: 1300, "udp": 1280} {
+		if got, ok := limited.UpMTU(neighbors("", active)); !ok || got != want {
+			t.Errorf("the map's limit is 1300 and %s carries traffic: %d (%v), want %d", active, got, ok, want)
+		}
+	}
 }
 
 // The map's link MTU is the path MTU of datagram
@@ -251,6 +259,10 @@ func TestAcceptedInbound(t *testing.T) {
 		},
 	}
 	in, b := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9})
+	s.Node.MaxOverlayMTU = 1200
+	if _, capped := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9}); b.Initial() != 1280 || capped.Initial() != 1200 {
+		t.Fatalf("starts at %d, and at %d with the map's limit of 1200; want 1280 and 1200", b.Initial(), capped.Initial())
+	}
 	if m, ok := b.Accepted["udp"][path.NodeID(nid(2))]; !ok || m != 1280 || len(b.Accepted["udp"]) != 1 {
 		t.Fatalf("budgets %v, want 1280 for the link kept alone", b.Accepted)
 	}

@@ -970,7 +970,11 @@ type NodeSettings struct {
 	AddressV4 string `protobuf:"bytes,11,opt,name=address_v4,json=addressV4,proto3" json:"address_v4,omitempty"`
 	AddressV6 string `protobuf:"bytes,12,opt,name=address_v6,json=addressV6,proto3" json:"address_v6,omitempty"`
 	// Present exactly when the node is a server; a device has none.
-	Server        *ServerSettings `protobuf:"bytes,13,opt,name=server,proto3" json:"server,omitempty"`
+	Server *ServerSettings `protobuf:"bytes,13,opt,name=server,proto3" json:"server,omitempty"`
+	// The largest overlay MTU that fits the links between servers further on
+	// the node's paths, which the node can't see; 0 when it has none. The
+	// node goes lower when its own links need it.
+	MaxOverlayMtu uint32 `protobuf:"varint,14,opt,name=max_overlay_mtu,json=maxOverlayMtu,proto3" json:"max_overlay_mtu,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1031,6 +1035,13 @@ func (x *NodeSettings) GetServer() *ServerSettings {
 		return x.Server
 	}
 	return nil
+}
+
+func (x *NodeSettings) GetMaxOverlayMtu() uint32 {
+	if x != nil {
+		return x.MaxOverlayMtu
+	}
+	return 0
 }
 
 // ServerSettings are a server's roles, one to one with config.json's, and
@@ -1927,14 +1938,15 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\x04exit\x18\x02 \x01(\fR\x04exit\"?\n" +
 	"\vRulePresets\x12\x1a\n" +
 	"\bdomestic\x18\x01 \x01(\tR\bdomestic\x12\x14\n" +
-	"\x05chain\x18\x02 \x01(\tR\x05chain\"\x9e\x01\n" +
+	"\x05chain\x18\x02 \x01(\tR\x05chain\"\xc6\x01\n" +
 	"\fNodeSettings\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\fR\x02id\x12\x1d\n" +
 	"\n" +
 	"address_v4\x18\v \x01(\tR\taddressV4\x12\x1d\n" +
 	"\n" +
 	"address_v6\x18\f \x01(\tR\taddressV6\x12:\n" +
-	"\x06server\x18\r \x01(\v2\".thinkpol.netmap.v1.ServerSettingsR\x06serverJ\x04\b\x02\x10\v\"\xe8\x01\n" +
+	"\x06server\x18\r \x01(\v2\".thinkpol.netmap.v1.ServerSettingsR\x06server\x12&\n" +
+	"\x0fmax_overlay_mtu\x18\x0e \x01(\rR\rmaxOverlayMtuJ\x04\b\x02\x10\v\"\xe8\x01\n" +
 	"\x0eServerSettings\x125\n" +
 	"\aingress\x18\x01 \x01(\v2\x1b.thinkpol.netmap.v1.IngressR\aingress\x12/\n" +
 	"\x05relay\x18\x02 \x01(\v2\x19.thinkpol.netmap.v1.RelayR\x05relay\x122\n" +

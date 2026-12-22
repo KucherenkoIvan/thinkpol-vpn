@@ -81,6 +81,9 @@ type NodeSettings struct {
 	// can end one. AllowRelay lets it forward other nodes' packets, so it can
 	// sit inside one. Server settings, off by default.
 	AllowIngress, AllowEgress, AllowRelay bool
+	// MaxOverlayMTU is what the links between servers further on the node's
+	// paths carry, 0 when there are none.
+	MaxOverlayMTU uint32
 	// Name is a DNS label, in devices' sections only.
 	Name string
 }
@@ -603,6 +606,8 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 			AddressV4: hostPrefixString(s.Node.IPv4, s.Node.IPv4Network),
 			AddressV6: hostPrefixString(s.Node.IPv6, s.Node.IPv6Network),
 			Server:    serverToProto(&s.Node),
+
+			MaxOverlayMtu: s.Node.MaxOverlayMTU,
 		},
 		Blobs: blobsToProto(s.Blobs),
 	}
@@ -718,6 +723,7 @@ func nodeFromProto(n *netmapv1.NodeSettings) (NodeSettings, error) {
 	if node.IPv6, node.IPv6Network, err = parseHostPrefix(n.GetAddressV6()); err != nil {
 		return node, err
 	}
+	node.MaxOverlayMTU = n.GetMaxOverlayMtu()
 	server := n.GetServer()
 	if server == nil {
 		node.Kind = NodeDevice
