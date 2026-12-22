@@ -1,6 +1,7 @@
 package localapi
 
 import (
+	"fmt"
 	"time"
 
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -9,6 +10,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
@@ -37,6 +39,13 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 	}
 	if dp := st.DataPlane; dp != nil {
 		out.DataPlane = dataPlaneProto(dp, st.Listeners, st.Interface)
+		if st.RouteScope != routetable.RouteScopeOverlay {
+			for _, s := range dp.Rules.Skipped {
+				if s.Reason != rules.ReasonByName { // DNS enforces it
+					out.DataPlane.Skipped = append(out.DataPlane.Skipped, &localapiv1.Skip{Item: fmt.Sprintf("%v rule %d", s.Origin, s.Index+1), Reason: s.Reason.String()})
+				}
+			}
+		}
 	}
 	for _, w := range st.Workers {
 		out.Workers = append(out.Workers, &localapiv1.Worker{

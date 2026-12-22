@@ -251,6 +251,10 @@ func TestAcceptedInbound(t *testing.T) {
 		},
 	}
 	in, b := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9})
+	s.Node.MaxOverlayMTU = 1200
+	if _, capped := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9}); b.Initial() != 1280 || capped.Initial() != 1200 {
+		t.Fatalf("starts at %d, and at %d with the map's limit of 1200; want 1280 and 1200", b.Initial(), capped.Initial())
+	}
 	if m, ok := b.Accepted["udp"][path.NodeID(nid(2))]; !ok || m != 1280 || len(b.Accepted["udp"]) != 1 {
 		t.Fatalf("budgets %v, want 1280 for the link kept alone", b.Accepted)
 	}

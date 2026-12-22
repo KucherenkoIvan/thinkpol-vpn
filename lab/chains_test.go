@@ -111,18 +111,19 @@ func TestChains(t *testing.T) {
 	waitStatus(t, devA, mapApplied(version))
 	waitLog(t, up[devA], "the system resolves through the node")
 
-	fetch := func(a netip.Addr, path string) (bool, string) {
+	fetch := func(a netip.Addr, path string, timeout time.Duration) (bool, string) {
 		t.Helper()
-		connected, out, err := curlFrom(devA, 10*time.Second, "-g", "http://"+netip.AddrPortFrom(a, 80).String()+path)
+		connected, out, err := curlFrom(devA, timeout, "-g", "http://"+netip.AddrPortFrom(a, 80).String()+path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return connected, out
 	}
+	const blocked = 3 * time.Second // the captures show what leaves after it
 	works := func(site netip.Addr) {
 		t.Helper()
 		lab.Eventually(t, 60*time.Second, func() error {
-			if ok, out := fetch(site, "/"); !ok || strings.TrimSpace(out) != marker {
+			if ok, out := fetch(site, "/", 10*time.Second); !ok || strings.TrimSpace(out) != marker {
 				return fmt.Errorf("%s: %q", site, out)
 			}
 			return nil
@@ -136,7 +137,7 @@ func TestChains(t *testing.T) {
 		// Full-size packets both ways: the device's first link carries larger
 		// ones than the links behind it.
 		for _, a := range []netip.Addr{s.v4, s.v6} {
-			if ok, out := fetch(a, "/big"); !ok || len(out) != 300_000 {
+			if ok, out := fetch(a, "/big", 10*time.Second); !ok || len(out) != 300_000 {
 				t.Errorf("a 300 KB download from %s brought %d bytes", a, len(out))
 			}
 			res, err := execResult(devA, 40*time.Second, "sh", "-c", "head -c 300000 /dev/zero | timeout 30 socat -t 30 - TCP:"+netip.AddrPortFrom(a, 5001).String())
@@ -146,7 +147,7 @@ func TestChains(t *testing.T) {
 		}
 	}
 
-	if ok, out := fetch(unavailable, "/"); ok {
+	if ok, out := fetch(unavailable, "/", blocked); ok {
 		t.Errorf("a rule naming a chain the device doesn't have let its traffic through: %q", out)
 	}
 	wantNoAnswer(t, devA, "www.us.test", "a name of a chain the device doesn't have")
@@ -157,7 +158,7 @@ func TestChains(t *testing.T) {
 	nl.MustExec(t, "pkill", "-KILL", "-f", "thinkpol")
 	<-up[nl].Done()
 	for _, a := range []netip.Addr{sites[0].v4, sites[0].v6} {
-		if ok, out := fetch(a, "/"); ok {
+		if ok, out := fetch(a, "/", blocked); ok {
 			t.Errorf("%s answered with its exit dead: %q", a, out)
 		}
 	}
@@ -189,8 +190,8 @@ func TestChains(t *testing.T) {
 
 	relayed := map[netip.Addr]int{}
 	for _, p := range relay.Stop() {
-		if p.Network != lab.NetServers {
-			continue
+		if p.Network != lab.NetServers || p.Dst.IsMulticast() {
+			continue // neighbour discovery on the shared network
 		}
 		relayed[p.Src]++
 		if outside(p.Src) || outside(p.Dst) || bytes.Contains(p.Payload, []byte(marker)) || bytes.Contains(p.Payload, []byte("\x02nl\x04test")) {
@@ -209,7 +210,7 @@ func TestChains(t *testing.T) {
 		left[what][src]++
 	}
 	for _, p := range internet.Stop() {
-		if !p.Outgoing && outside(p.Dst) && p.DstPort != 5353 {
+		if !p.Outgoing && outside(p.Dst) && p.DstPort != 5353 && !p.Src.IsLinkLocalUnicast() {
 			saw(p.Dst.String(), p.Src)
 		}
 	}

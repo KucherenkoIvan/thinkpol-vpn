@@ -171,6 +171,13 @@ func TestCompile(t *testing.T) {
 			skipped: []Skip{{OriginSpace, 0, ReasonNoList}, {OriginSpace, 1, ReasonAfterUnknown}, {OriginSpace, 2, ReasonAfterUnknown}},
 		},
 		{
+			name:    "a name rule's missing chain is reported too",
+			rules:   "domain:a.test -> chain:de\ndomain:b.test -> chain:nl\ndefault -> chain:nl",
+			chains:  []string{"nl"},
+			want:    want{nl: outRU},
+			skipped: []Skip{{OriginSpace, 0, ReasonNoChain}, {OriginSpace, 0, ReasonByName}, {OriginSpace, 1, ReasonByName}},
+		},
+		{
 			name:    "a chain that can't carry traffic blocks",
 			rules:   "geoip:ru -> chain:de\nlocal -> direct\ndefault -> chain:nl",
 			lists:   map[string][]string{"ru": ruList},

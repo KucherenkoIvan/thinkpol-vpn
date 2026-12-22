@@ -166,7 +166,11 @@ func (t *Table) claimRules(entries []Entry, o Options, p *partition) {
 		skip := func(reason Reason) {
 			t.skipped = append(t.skipped, Skip{Origin: e.Origin, Index: e.Index, Reason: reason})
 		}
+		noChain := r.Action.Kind == netmap.ActionChain && r.Action.Chain != "" && o.Chain != nil && !o.Chain(r.Action.Chain)
 		if r.Match.Kind.ByName() {
+			if noChain {
+				skip(ReasonNoChain)
+			}
 			if r.Action.Kind != netmap.ActionDirect {
 				byName = append(byName, len(t.skipped))
 			}
@@ -184,7 +188,7 @@ func (t *Table) claimRules(entries []Entry, o Options, p *partition) {
 		case action != netmap.Direct && action != netmap.Block && (action.Kind != netmap.ActionChain || action.Chain == ""):
 			skip(ReasonUnknownAction)
 			action = netmap.Block
-		case action.Kind == netmap.ActionChain && o.Chain != nil && !o.Chain(action.Chain):
+		case noChain:
 			skip(ReasonNoChain)
 			action = netmap.Block
 		case action == netmap.Direct && unknown:
