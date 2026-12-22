@@ -19,7 +19,7 @@ import (
 // back. The devices' network delays, loses and limits.
 func TestAServerDoesNoMoreThanItsConfigAllows(t *testing.T) {
 	t.Parallel()
-	l := standardPool.Acquire(t)
+	l := lab.Start(t, lab.Upstream().Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Camouflage))
 	router, server, devA, devB := l.Node(lab.Router), l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB)
 	for _, network := range []string{lab.NetDevices, lab.NetServers} {
 		router.MustExec(t, "tc", "qdisc", "add", "dev", router.Interface(network), "root", "netem", "delay", "10ms", "loss", "0.5%", "rate", "20mbit")
