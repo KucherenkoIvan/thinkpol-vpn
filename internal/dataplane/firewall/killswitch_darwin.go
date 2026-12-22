@@ -91,8 +91,11 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 		return errKillSwitchClosed
 	}
 	defer func() { err = killSwitchUnsupported(err) }()
-	if _, err := checkHook(ctx, k.pf); err != nil {
-		k.killStates = true // pf may evaluate no anchor meanwhile
+	_, restored, err := ensureHook(ctx, k.pf)
+	if err != nil || restored != nil {
+		k.killStates = true // pf may have evaluated no anchor
+	}
+	if err != nil {
 		return err
 	}
 	if a := k.applied; a == nil || !a.rules.Equal(r) || !k.intact(ctx, a) {
@@ -117,7 +120,7 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 					k.killStates, k.uncheckedKilled = false, a.text
 				}
 			}
-			return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, errors.Join(err, kerr, after))
+			return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, errors.Join(restored, err, kerr, after))
 		}
 		if err != nil {
 			return err
@@ -131,35 +134,22 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 		}
 	}
 	if err == nil {
-		if serr := k.checkSkipped(ctx, r.TUN); serr != nil {
+		if serr := errors.Join(restored, k.checkSkipped(ctx, r.TUN)); serr != nil {
 			if after == nil {
-				return fmt.Errorf("%w: %w", ErrKillSwitchSkipped, serr)
+				return fmt.Errorf("%w: %w", ErrKillSwitchOverridden, serr)
 			}
-			// Not ErrKillSwitchSkipped: the agent would hold off the retry
-			// that releases or reads pf's reference (after) with the skip.
+			// Not ErrKillSwitchOverridden: the agent would hold off the retry
+			// that releases or reads pf's reference (after) with it.
 			return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, errors.Join(serr, after))
 		}
 	}
 	return errors.Join(err, after)
 }
 
-// checkSkipped fails when pf skips an interface but lo0 and tun: pf evaluates
-// no rule for its packets. A listing without lo0, which every Mac lists,
-// skipped or not, proves nothing. It only reports: a skip is someone else's
-// pf.conf.
+// checkSkipped fails when pf skips an interface but lo0 and tun. It only
+// reports: a skip is someone else's pf.conf.
 func (k *KillSwitch) checkSkipped(ctx context.Context, tun string) error {
-	out, err := k.pf.run(ctx, nil, "-s", "Interfaces", "-v")
-	if err != nil {
-		return err
-	}
-	skipped, err := SkippedNames(out.stdout)
-	listsLo0 := slices.ContainsFunc(lines(out.stdout), func(l string) bool {
-		f := strings.Fields(l)
-		return len(f) > 0 && f[0] == "lo0"
-	})
-	if err == nil && !listsLo0 {
-		err = errors.New("firewall: pfctl -s Interfaces -v lists no lo0")
-	}
+	skipped, err := readSkipped(ctx, k.pf)
 	if err != nil {
 		return err
 	}

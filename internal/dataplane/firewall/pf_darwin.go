@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 )
 
 // errNoPfctl: each owner wraps it into its own unsupported error.
@@ -46,9 +47,8 @@ func hostAddrs() ([]netip.Addr, error) {
 	return out, nil
 }
 
-// checkHook fails with an ordinary error, retried: the system may not have
-// loaded /etc/pf.conf yet (an agent started at boot), or whoever replaced it
-// may put the hook back.
+var errNoHook = fmt.Errorf("firewall: pf's main ruleset has no `anchor %s`: the system hasn't loaded /etc/pf.conf yet, or it was flushed or replaced", appleHook)
+
 func checkHook(ctx context.Context, pf pfctl) ([]byte, error) {
 	out, err := pf.run(ctx, nil, "-s", "rules")
 	if err != nil {
@@ -58,9 +58,33 @@ func checkHook(ctx context.Context, pf pfctl) ([]byte, error) {
 		return nil, err
 	}
 	if hooked(out.stdout) == hookMissing {
-		return nil, fmt.Errorf("firewall: pf's main ruleset has no `anchor %s`: the system hasn't loaded /etc/pf.conf yet, or it was replaced; waiting for the hook", appleHook)
+		return out.stdout, errNoHook
 	}
 	return out.stdout, nil
+}
+
+// ensureHook puts the hook back into a main ruleset without it. restored says
+// it had to: pf evaluated none of thinkpol's rules until now, so the caller goes
+// on enforcing and then fails with it. Whoever keeps flushing pf thus keeps the
+// failure in the status, and gets the hook back once per Apply.
+func ensureHook(ctx context.Context, pf pfctl) (main []byte, restored, err error) {
+	main, err = checkHook(ctx, pf)
+	if !errors.Is(err, errNoHook) {
+		return main, nil, err
+	}
+	for _, l := range lines(main) {
+		// A narrowed hook, or one pfctl lists in a form isHook can't read:
+		// the latter would get another line at every Apply.
+		if strings.HasPrefix(l, "anchor ") && strings.Contains(l, appleAnchor+"/*") {
+			return nil, nil, fmt.Errorf("%w, but one thinkpol can't use: %q", err, l)
+		}
+	}
+	if ierr := pf.insertHook(); ierr != nil {
+		return nil, nil, fmt.Errorf("%w; putting it back failed: %w", err, ierr)
+	}
+	restored = fmt.Errorf("%w; put back now, but until then nothing was refused", err)
+	main, err = checkHook(ctx, pf)
+	return main, restored, err
 }
 
 func rulesOf(ctx context.Context, pf pfctl, anchor string, verbose bool) (rules []byte, exists bool, err error) {

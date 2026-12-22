@@ -47,6 +47,10 @@ type pfOutput struct {
 // run's output is returned with the error.
 type pfctl interface {
 	run(ctx context.Context, stdin []byte, args ...string) (pfOutput, error)
+	// insertHook adds `anchor "com.apple/*" all` after the main ruleset's
+	// other rules and changes none of them. pfctl can't: it only replaces a
+	// ruleset whole.
+	insertHook() error
 }
 
 type execPfctl struct {
@@ -388,6 +392,22 @@ func SkippedNames(ifaces []byte) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// readSkipped fails on a listing without lo0: every Mac lists it, skipped or
+// not, so such a listing proves nothing.
+func readSkipped(ctx context.Context, pf pfctl) ([]string, error) {
+	out, err := pf.run(ctx, nil, "-s", "Interfaces", "-v")
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(lines(out.stdout), func(l string) bool {
+		f := strings.Fields(l)
+		return len(f) > 0 && f[0] == "lo0"
+	}) {
+		return nil, errors.New("firewall: pfctl -s Interfaces -v lists no lo0")
+	}
+	return SkippedNames(out.stdout)
 }
 
 func mainUpToHook(rules []byte) []string {

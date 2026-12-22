@@ -104,18 +104,19 @@ func (g *IPv6Guard) Apply(ctx context.Context, e routetable.Exempt) (err error) 
 	}
 	defer func() { g.failing = err != nil && !errors.Is(err, routetable.ErrGuardUnsupported) }()
 	defer func() { err = guardUnsupported(err) }() // runs first
-	main, err := g.checkHook(ctx)
-	if err != nil {
-		// pf may evaluate no hook meanwhile: what got past the anchor is
-		// unknown.
+	main, restored, err := ensureHook(ctx, g.pf)
+	if err != nil || restored != nil {
+		// pf may have evaluated no hook: what got past the anchor is unknown.
 		g.statesStale()
+	}
+	if err != nil {
 		return err
 	}
 	if a := g.applied; a == nil || !a.exempt.Equal(e) || !g.intact(ctx, a) {
 		g.applied = nil
 		a, err := g.load(ctx, e)
 		if err != nil {
-			return err
+			return errors.Join(restored, err)
 		}
 		g.applied = a
 		g.statesStale()
@@ -130,7 +131,7 @@ func (g *IPv6Guard) Apply(ctx context.Context, e routetable.Exempt) (err error) 
 		b := g.checkBypass(ctx, main, e.TUN)
 		err = errors.Join(g.killIfDue(ctx, b), b.asError())
 	}
-	return errors.Join(err, after)
+	return errors.Join(restored, err, after)
 }
 
 func (g *IPv6Guard) statesStale() {
@@ -160,11 +161,6 @@ func (g *IPv6Guard) killIfDue(ctx context.Context, b bypasses) error {
 	g.killedUnder.seen, g.killedUnder.valid = b, b.err == nil
 	return nil
 }
-
-// checkHook fails with an ordinary error, retried: the system may not have
-// loaded /etc/pf.conf yet (an agent started at boot), or whoever replaced it
-// may put the hook back.
-func (g *IPv6Guard) checkHook(ctx context.Context) ([]byte, error) { return checkHook(ctx, g.pf) }
 
 // bypass is one way past the guard's anchor; at is set only for a rule: the
 // anchor calls that lead to it, and the rule as pfctl lists it.
@@ -388,11 +384,7 @@ type bypassListing struct {
 // readBypass lists none when com.apple is missing: the guard's anchor, under
 // it, is missing too, which load and intact see.
 func (g *IPv6Guard) readBypass(ctx context.Context) (bypassListing, error) {
-	ifcs, err := g.pf.run(ctx, nil, "-s", "Interfaces", "-v")
-	if err != nil {
-		return bypassListing{}, err
-	}
-	skips, err := SkippedNames(ifcs.stdout)
+	skips, err := readSkipped(ctx, g.pf)
 	if err != nil {
 		return bypassListing{}, err
 	}
@@ -551,7 +543,7 @@ func (g *IPv6Guard) broken(ctx context.Context) bool {
 	if g.failing || (onErr == nil && !on) {
 		return true
 	}
-	main, err := g.checkHook(ctx)
+	main, err := checkHook(ctx, g.pf)
 	if err != nil {
 		g.statesStale() // pf may run no hook meanwhile
 		return true

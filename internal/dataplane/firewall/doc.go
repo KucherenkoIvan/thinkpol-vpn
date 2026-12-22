@@ -171,18 +171,26 @@
 // the guard is unsupported.
 //
 // An anchor nothing evaluates guards nothing, so every apply and every
-// check reads the main ruleset (`pfctl -s rules`) first. Without a line
-// `anchor "com.apple/*"`, alone or with `all` (a narrowed one, `in`, `on
-// en0`, `inet`, doesn't count), nothing is loaded or enabled and the
-// apply fails, an ordinary failure: the health says
-// `ipv6_guard_not_enforced`, and the route table retries (every 5 s, and
-// on the guard's 10 s poll, which reports a failed apply), so the guard
-// goes in within seconds of the hook being there. The system loads
-// /etc/pf.conf as it boots, and an agent its service starts then
-// (connect-on-boot) may come first; a main ruleset replaced without the
-// hook may get it back. The device stays connected meanwhile, its routes
-// in place: only interface-bound IPv6 is unconfined until the hook is
-// there, where waiting to connect would send everything direct.
+// check reads the main ruleset (`pfctl -s rules`) first. An apply that
+// finds no `anchor "com.apple/*"` in it (`pfctl -F all`, a pf.conf loaded
+// without the hook, an agent that starts at boot before the system loads
+// /etc/pf.conf) puts that one line back, after the others, by an ioctl on
+// /dev/pf (DIOCINSERTRULE): the kernel changes no other rule, table or
+// state, while a `pfctl -f` of what `-s rules` lists would replace
+// whatever came in between and what the listing doesn't show. It goes on
+// to load the anchor and kill the states made meanwhile, then fails all
+// the same, so the health says `ipv6_guard_not_enforced` until a retry
+// (every 5 s) finds the hook still there; software that keeps flushing pf
+// keeps it saying so, and gets one line back per apply. Two applies at
+// once (the kill switch's) could leave two such lines, which changes
+// nothing. Where the hook is there but narrowed (`in`, `on en0`, `inet`)
+// or listed in a form the guard can't read, or pf refuses the line,
+// nothing is loaded or enabled and the apply fails, retried. The device
+// stays connected throughout, its routes in place: only interface-bound
+// IPv6 is unconfined, where waiting to connect would send everything
+// direct. Apple documents none of this: the ioctl is read from XNU's
+// source, the same from macOS 11 to 26, and hasn't run on a Mac yet
+// (TP-205).
 //
 // With the hook there, four things still let IPv6 past the anchor, and
 // while one lasts the guard isn't enforced (`ipv6_guard_not_enforced`,
@@ -229,7 +237,8 @@
 //     interface has included, which a Mac wasn't measured for. A skip on
 //     a group's name (`set skip on lo`) marked no interface on that Mac,
 //     so neither sees it; whether pf still skips the group's members is
-//     unmeasured (TP-293; RESIDUAL-RISKS.md RR12);
+//     unmeasured (TP-293; RESIDUAL-RISKS.md RR12). A listing without lo0,
+//     which every Mac lists, proves nothing and counts as unread;
 //   - an anchor under com.apple whose name sorts before the guard's
 //     (`pfctl -a com.apple -s Anchors`): pf keeps anchors sorted by path,
 //     so it runs first, and a quick pass in it ends evaluation there. Its
@@ -441,10 +450,8 @@
 // poll holds the guard's lock throughout, so at worst (22 runs, each
 // hung until its 15 s bound) an Apply waits about 5.5 minutes behind it.
 // The Enforcer then puts back what changed: `pfctl -d`, a flush, an entry
-// added, a replaced main ruleset that still has the hook are undone within
-// about 10 s, not a second as on Linux; a bypass is reported within as
-// long. A main ruleset replaced without the hook fails the guard until the
-// hook is back.
+// added, a main ruleset flushed or replaced are undone within about 10 s,
+// not a second as on Linux; a bypass is reported within as long.
 //
 // # macOS: crashes and reboots
 //
@@ -513,9 +520,6 @@
 //   - Show in diagnostics what the anchors above the hook hold (TP-151).
 //   - Undo what lets IPv6 past it (above): it reports it.
 //   - Confine IPv4: that is the kill switch's (TP-048).
-//   - Confine interface-bound IPv6 while the main ruleset has no hook (at
-//     boot, before the system has loaded /etc/pf.conf; or replaced): it
-//     waits for the hook.
 //
 // On a device the guard loads and passes its own check; that it blocks
 // its leak paths is not yet proven on a device (TP-096).
@@ -603,14 +607,20 @@
 // leave for the internet. A unicast route that names no interface (one
 // by a nexthop object, dumped as RTA_NH_ID alone with
 // nexthop_compat_mode=0, which netlink doesn't read) can't be placed:
-// then no bridge passes. What it can't see: a bridge whose veth uplink
-// has no default route yet when listed (DHCP pending) passes until the
-// next Apply after the route appears. There is a rule per such bridge
-// as the namespace has them at the Apply (nftables' inet family has no
-// bridge-port key, and an xt physdev match would leave the table
-// unlistable by nft): a bridge made, or a port or route changed, since
-// counts from the next Apply. When the links or routes can't be listed,
-// the rest goes in with no bridge passing, and Apply fails, wrapping
+// then no bridge passes. There is a rule per such bridge (nftables' inet
+// family has no bridge-port key, and an xt physdev match would leave the
+// table unlistable by nft). An Apply lists the bridges and puts the rules
+// in; from before that until Close the kill switch also listens to the
+// kernel's link and route messages, and at each one that may lead a
+// bridge out (a link new or changed, a unicast route added, messages
+// lost) lists them again and deletes the rules of those no longer on
+// their own: within milliseconds, tunnel up or down, whatever the node
+// loop is doing. It only deletes, so containers starting write nothing; a
+// bridge that is new, or on its own again, passes from the next Apply.
+// What it can't see: a bridge whose veth uplink has no default route yet
+// (DHCP pending) passes until the route appears. When the messages end or
+// the links or routes can't be listed, no bridge passes; an Apply that
+// can't listen or list puts the rest in and fails, wrapping
 // [ErrKillSwitchInPlace], so the agent reports it and tries again. A forward
 // chain, not postrouting: reject is refused at postrouting, and output
 // already holds what the device sends itself. What it refuses, a
@@ -648,11 +658,12 @@
 //	block return out quick all
 //
 // pf can't match a hop limit: neighbour discovery passes by its ICMPv6
-// type to any destination, MLD only to multicast. Every Apply checks the
-// main ruleset has the hook (without it: an ordinary failure, retried;
-// a main ruleset flushed, or replaced by a pf.conf without the hook,
-// leaves the anchor unevaluated until someone puts the hook back, which
-// the kill switch doesn't), reads the anchor back (the rules checked for
+// type to any destination, MLD only to multicast. Every Apply puts Apple's
+// hook back into a main ruleset without it, as the guard does (above):
+// until then pf evaluated nothing of the anchor. Such an Apply kills the
+// states made meanwhile, enforces, and still fails, with
+// [ErrKillSwitchOverridden], so the status says so until the next one finds
+// the hook. It then reads the anchor back (the rules checked for
 // their words, as the guard's, the tables entry for entry) and reloads
 // what differs (a load pf took is enabled even when its read-back fails:
 // with pf off, its rules would be evaluated not at all; Apply then fails
@@ -668,17 +679,17 @@
 // switch. So last, every Apply that loads (or finds its anchor intact),
 // enables pf and kills the refused states cleanly reads `pfctl -s
 // Interfaces -v` as the guard does (SkippedNames) and fails with
-// [ErrKillSwitchSkipped] (which wraps [ErrKillSwitchInPlace]) while pf
+// [ErrKillSwitchOverridden] (which wraps [ErrKillSwitchInPlace]) while pf
 // skips any name but lo0 and, connected, the TUN, naming them: the
 // agent's status then says the kill switch isn't enforced
 // (`kill_switch_not_enforced`) and its log names the interfaces, until
 // an Apply finds the skip gone (the agent applies again no sooner than
-// 5 s after, at worst about 15 s). It never edits pf.conf or the main ruleset:
-// the skip is someone else's. A Mac's listing names lo0, skipped or not
+// 5 s after, at worst about 15 s). It never edits pf.conf or removes a skip:
+// that is someone else's. A Mac's listing names lo0, skipped or not
 // (one recorded on a Mac lists it among its interfaces; a device run on
 // macOS 26, 2026-11-29, listed a skip on it as "lo0 (skip)", even with
 // pf disabled), so a listing without lo0 fails Apply, in place, as one
-// pfctl refuses does (both [ErrKillSwitchSkipped] too, unless pf's
+// pfctl refuses does (both [ErrKillSwitchOverridden] too, unless pf's
 // reference is still to be released or read: then [ErrKillSwitchInPlace]
 // alone, retried at once). A name listed skipped
 // counts whether an interface has it or not: a Mac wasn't measured for a

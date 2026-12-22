@@ -416,7 +416,7 @@ func TestAFailingKillSwitchIsReportedAndRetried(t *testing.T) {
 // pfSkip is the error the macOS kill switch returns while pf skips name
 // (firewall.KillSwitch.Apply): the rules in place, passed around.
 func pfSkip(name string) error {
-	return fmt.Errorf("%w: firewall: pf skips %s (`set skip on`), so the kill switch never sees its packets", firewall.ErrKillSwitchSkipped, name)
+	return fmt.Errorf("%w: firewall: pf skips %s (`set skip on`), so the kill switch never sees its packets", firewall.ErrKillSwitchOverridden, name)
 }
 
 // A kill switch pf passes around (macOS: an interface it skips) is
