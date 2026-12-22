@@ -152,7 +152,7 @@ func TestLocalAPI(t *testing.T) {
 				break
 			}
 		}
-		for _, want := range []string{`health: +ok`, `peers:`, `handshake [0-9hms]+ ago`, `neighbors:`, `udp \(dialed active up\)`} {
+		for _, want := range []string{`health: +ok`, `peers:`, `handshake [0-9hms]+ ago`, `neighbors:`, `udp \(dialed active up( healthy)?\)`} {
 			if !regexp.MustCompile(want).MatchString(res.Stdout) {
 				t.Errorf("no %q in\n%s", want, res.Stdout)
 			}
