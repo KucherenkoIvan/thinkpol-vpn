@@ -4,8 +4,7 @@ package agent
 
 import "errors"
 
-// HostConnectRecord keeps nothing here: no data plane on this OS yet
-// (Supported refuses before a request is made).
+// HostConnectRecord keeps nothing: there is no data plane on this OS yet.
 func HostConnectRecord() ConnectRecord { return noConnectRecord{} }
 
 type noConnectRecord struct{}
