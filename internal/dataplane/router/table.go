@@ -6,57 +6,43 @@ import (
 	"slices"
 )
 
-// Route sends the destinations in Prefix to Egress; a nil Egress blocks
-// them, unless the route is Direct.
+// Route with a nil Egress blocks its destinations, unless it is Direct.
 type Route struct {
 	Prefix netip.Prefix
 	Egress *Egress
-	// Direct marks destinations the rules send around the tunnel: route
-	// tables keep them out of the TUN, so one that enters it anyway is
-	// dropped and counted (Counters.Direct), never sent through an exit.
-	// A Direct route has no Egress.
+	// Direct destinations go around the tunnel: OS routes keep them out of
+	// the TUN, so one that enters it anyway is dropped (Counters.Direct),
+	// never sent through an exit. A Direct route has no Egress.
 	Direct bool
 }
 
-// direct is what a Direct route resolves to.
 var direct = &Egress{name: "(direct)"}
 
-// Table is what the router classifies packets by. Within each list the
-// longest matching prefix wins, so first-match rules must be compiled into
-// disjoint prefixes before they get here.
+// Table: within each list the longest matching prefix wins, so first-match
+// rules must be compiled into disjoint prefixes before they get here.
 type Table struct {
-	// Overlay are the space's overlay networks (its IPv4 range and its ULA
-	// /48). A destination inside one is classified by Peers alone.
+	// Overlay networks: a destination inside one is classified by Peers alone.
 	Overlay []netip.Prefix
-	// Peers route overlay addresses, each peer's own, to the egress whose
-	// WireGuard device has the peer.
-	Peers []Route
-	// Rules route every other destination (TP-015's rule table).
+	Peers   []Route
+	// Rules route every destination outside Overlay.
 	Rules []Route
-	// Local are the node's own overlay addresses: the only destinations
-	// an egress writes to the TUN. Whatever a WireGuard device decrypts
-	// for anything else is dropped, so a peer can't use the node as a
-	// router into its other networks.
+	// Local are the node's own overlay addresses. An egress drops what it
+	// decrypts for anything else, so a peer can't use the node as a router
+	// into its other networks.
 	Local []netip.Addr
-	// Forward are the egresses that also write packets for destinations
-	// outside the overlay networks to the TUN, for the node to forward to
-	// the internet: the node is its space's exit (TP-014). Overlay
-	// destinations other than Local are dropped all the same.
+	// Forward egresses also write packets for destinations outside the
+	// overlay to the TUN: the node is its space's exit.
 	Forward []*Egress
 	// ReflectLocal writes packets read from the TUN for a Local address
-	// back into the TUN (Counters.Reflected), for the OS to deliver to
-	// itself. macOS routes its own address on a point-to-point utun
-	// into the utun instead of delivering it locally, so without this
-	// the node's processes never reach a service on its overlay address
-	// (its resolver). Elsewhere the OS never hands the TUN such packets.
+	// back into it. macOS routes its own address on a point-to-point utun
+	// into the utun, so without this the node's processes never reach a
+	// service on its overlay address (its resolver).
 	ReflectLocal bool
-	// LocalSourcesOnly drops packets read from the TUN whose source isn't
-	// a Local address (Counters.ForeignSource): a node that never forwards
-	// the OS's traffic, a device. Link-local sources are dropped always.
+	// LocalSourcesOnly is for a node that never forwards the OS's traffic, a
+	// device. Link-local sources are dropped always.
 	LocalSourcesOnly bool
 }
 
-// compiled is a Table ready for lookups.
 type compiled struct {
 	overlay, peers, rules lpm
 	local                 map[netip.Addr]bool
@@ -64,10 +50,7 @@ type compiled struct {
 	reflect, localOnly    bool
 }
 
-// sendsFrom reports whether a packet the OS wrote to the TUN with source
-// src may go on to WireGuard: never from a link-local address, and with
-// LocalSourcesOnly only from a Local one. WireGuard's peers would drop
-// anything else anyway.
+// sendsFrom keeps back sources WireGuard's peers would drop anyway.
 func (c *compiled) sendsFrom(src netip.Addr) bool {
 	if src.IsLinkLocalUnicast() {
 		return false
@@ -75,9 +58,8 @@ func (c *compiled) sendsFrom(src netip.Addr) bool {
 	return !c.localOnly || c.local[src]
 }
 
-// delivers reports whether egress e writes a packet for dst to the TUN:
-// the node's own address, or, for a forwarding egress, an address outside
-// the overlay (never an IPv4-mapped one, which no network routes).
+// delivers never takes an IPv4-mapped address outside the overlay: no
+// network routes one.
 func (c *compiled) delivers(e *Egress, dst netip.Addr) bool {
 	if c.local[dst] {
 		return true
@@ -131,11 +113,9 @@ func (r *Router) compile(t Table) (*compiled, error) {
 	return c, nil
 }
 
-// classify returns the egress for a destination; ok is false when nothing
-// routes it. A nil egress with ok blocks it; direct is a Direct route's.
+// classify: ok is false when nothing routes dst; a nil e with ok blocks it.
 func (c *compiled) classify(dst netip.Addr) (e *Egress, ok bool) {
-	// An IPv4-mapped destination goes by its IPv4 address: tables hold
-	// IPv4 only as IPv4, so ::/0 never swallows it.
+	// Tables hold IPv4 only as IPv4, so ::/0 never swallows a mapped address.
 	dst = dst.Unmap()
 	if _, inOverlay := c.overlay.lookup(dst); inOverlay {
 		return c.peers.lookup(dst)
@@ -144,9 +124,8 @@ func (c *compiled) classify(dst netip.Addr) (e *Egress, ok bool) {
 }
 
 // lpm is a longest-prefix-match table: one map per prefix length in use,
-// tried from the longest. That is at most 33 or 129 map lookups and usually
-// a handful; a trie can replace it behind the same methods if rule tables
-// with many lengths make it matter.
+// at most 33 or 129 lookups and usually a handful. A trie can replace it if
+// rule tables with many lengths make it matter.
 type lpm struct {
 	v4, v6 lengths
 }

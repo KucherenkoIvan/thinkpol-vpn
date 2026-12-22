@@ -17,25 +17,20 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/checksum"
 )
 
-// MaxPacket is the longest packet the router reads from the TUN and the
-// largest MTU an egress takes. The overlay's MTU is always below it: a
-// WireGuard message the path layer carries is at most path.MaxMessageSize,
-// less WireGuard's own 32 bytes.
+// MaxPacket bounds packets read from the TUN and egress MTUs. The overlay's
+// MTU is always below it: a WireGuard message is at most
+// path.MaxMessageSize, less WireGuard's own 32 bytes.
 const MaxPacket = 8192
 
-// readOffset is the headroom left in front of each packet read from the
-// TUN: Linux TUNs with offloads put a virtio header there.
+// readOffset is headroom: Linux TUNs with offloads put a virtio header there.
 const readOffset = 16
 
-// QueueLen is how many packets wait for an egress's WireGuard device before
-// the router drops new ones for it.
 const QueueLen = 512
 
-// ErrClosed is returned by a closed router or egress.
 var ErrClosed = errors.New("router: closed")
 
 // Router moves packets between the TUN and the egresses' WireGuard
-// devices. All its methods are safe for concurrent use.
+// devices. Its methods are safe for concurrent use.
 type Router struct {
 	tun   tun.Device
 	table atomic.Pointer[compiled]
@@ -44,35 +39,32 @@ type Router struct {
 	egresses map[*Egress]struct{}
 	closed   bool
 
-	stop chan struct{} // closed by Close
+	stop chan struct{}
 	done chan struct{} // closed when the read loop exits
-	// linkUp is signalled, coalesced, when the TUN reports its link up;
-	// linkDown is set while its last report was down.
+	// Signalled, coalesced.
 	linkUp   chan struct{}
 	linkDown atomic.Bool
 
 	c counters
 }
 
-// Counters are packet counts since the router started.
 type Counters struct {
-	Routed     uint64 // read from the TUN and queued on an egress
-	Delivered  uint64 // written to the TUN by egresses (a failed write counts none)
-	Forwarded  uint64 // of Delivered, for the internet: the node forwards them (Table.Forward)
-	NotLocal   uint64 // decrypted by a WireGuard device for a destination not the node's own
-	NoRoute    uint64 // nothing routes the destination, an overlay address no peer has, or a closed egress
+	Routed     uint64
+	Delivered  uint64 // a failed write counts none
+	Forwarded  uint64 // of Delivered, for the internet (Table.Forward)
+	NotLocal   uint64 // decrypted for a destination not the node's own
+	NoRoute    uint64 // no route, an overlay address no peer has, or a closed egress
 	Blocked    uint64 // routed by a route without an egress
-	Direct     uint64 // routed by a Direct route: a destination meant to go around the tunnel
-	Malformed  uint64 // not an IPv4 or IPv6 packet
+	Direct     uint64 // routed by a Direct route
+	Malformed  uint64
 	TooLarge   uint64 // longer than MaxPacket, or than the WireGuard device's buffer
-	QueueFull  uint64 // the egress's queue was full
-	ReadErrors uint64 // the TUN failed a read
-	Reflected  uint64 // read from the TUN from and for Local addresses and written back to it (Table.ReflectLocal)
-	// ReflectFailed: to be reflected, but the TUN failed the write.
+	QueueFull  uint64
+	ReadErrors uint64
+	Reflected  uint64 // see Table.ReflectLocal
+	// ReflectFailed: the TUN failed the write of a reflected packet.
 	ReflectFailed uint64
-	// ForeignSource: read from the TUN with a source no peer accepts
-	// from this node, so never handed to WireGuard: a link-local one
-	// (the OS's own neighbour and multicast traffic on the TUN), or,
+	// ForeignSource: from the TUN with a source no peer accepts from this
+	// node: link-local (the OS's own neighbour and multicast traffic), or,
 	// with Table.LocalSourcesOnly, any but a Local address.
 	ForeignSource uint64
 }
@@ -82,8 +74,8 @@ type counters struct {
 	reflected, reflectFailed, foreignSource                                                                      atomic.Uint64
 }
 
-// New starts a router reading t, with an empty table: every packet is
-// dropped until SetTable. The router owns t and closes it on Close.
+// New starts a router with an empty table, which drops every packet. The
+// router owns t and closes it on Close.
 func New(t tun.Device) *Router {
 	r := &Router{
 		tun:      t,
@@ -95,8 +87,7 @@ func New(t tun.Device) *Router {
 	r.table.Store(&compiled{})
 	go r.read()
 	go func() {
-		// A TUN blocks its own goroutines when nobody takes its events;
-		// the router sets MTUs itself, and passes on only the link up.
+		// A TUN blocks its own goroutines when nobody takes its events.
 		for ev := range t.Events() {
 			if ev&tun.EventDown != 0 {
 				r.linkDown.Store(true)
@@ -113,20 +104,18 @@ func New(t tun.Device) *Router {
 	return r
 }
 
-// LinkUp is signalled, coalesced, when the TUN reports its link up
-// (tun.EventUp). Linux's TUN reports it when the link comes up and again
-// on later changes of a running link (its MTU, say), so it says "check
+// LinkUp is signalled, coalesced, on tun.EventUp. Linux's TUN also reports
+// it on later changes of a running link (its MTU, say), so it says "check
 // the interface", not "it was down".
 func (r *Router) LinkUp() <-chan struct{} { return r.linkUp }
 
-// LinkDown reports whether the TUN's last link report was down (false
-// before any). Linux's TUN may report a quick bounce as up alone, and a
-// link that stays down only within a second.
+// LinkDown reports whether the TUN's last link report was down. Linux's TUN
+// may report a quick bounce as up alone, and a link that stays down only
+// within a second.
 func (r *Router) LinkDown() bool { return r.linkDown.Load() }
 
-// SetTable replaces the routing table; packets already queued on an egress
-// stay there. It fails, changing nothing, on an invalid prefix, a prefix
-// routed twice in one list, or an egress of another router.
+// SetTable leaves packets already queued on an egress there. On an error the
+// old table stays.
 func (r *Router) SetTable(t Table) error {
 	c, err := r.compile(t)
 	if err != nil {
@@ -136,7 +125,6 @@ func (r *Router) SetTable(t Table) error {
 	return nil
 }
 
-// Counters returns the router's packet counts.
 func (r *Router) Counters() Counters {
 	return Counters{
 		Routed:     r.c.routed.Load(),
@@ -157,7 +145,6 @@ func (r *Router) Counters() Counters {
 	}
 }
 
-// Close closes the TUN and every egress, and waits for the read loop.
 func (r *Router) Close() error {
 	r.mu.Lock()
 	if r.closed {
@@ -211,7 +198,6 @@ func (r *Router) read() {
 		if errors.Is(err, tun.ErrTooManySegments) {
 			continue
 		}
-		// Back off so a persistently failing TUN doesn't spin.
 		failures = min(failures+1, 8)
 		select {
 		case <-r.stop:
@@ -221,8 +207,6 @@ func (r *Router) read() {
 	}
 }
 
-// route classifies the packet at buf[readOffset:]; readOffset is virtio
-// headroom on Linux TUNs with offloads.
 func (r *Router) route(buf []byte) {
 	p := buf[readOffset:]
 	src, dst, ok := addresses(p)
@@ -240,7 +224,7 @@ func (r *Router) route(buf []byte) {
 	// never delivered as if WireGuard had authenticated it.
 	if c.reflect && c.local[dst] && c.local[src] {
 		// One packet at a time: a TUN with offloads may coalesce a batch
-		// in place, and these are rare (the node talking to itself).
+		// in place, and these are rare.
 		checksum.Fix(p)
 		if _, err := r.tun.Write([][]byte{buf}, readOffset); err != nil {
 			r.c.reflectFailed.Add(1)
@@ -264,7 +248,6 @@ func (r *Router) route(buf []byte) {
 	}
 }
 
-// Egresses reports on every egress, by name.
 func (r *Router) Egresses() []EgressStatus {
 	r.mu.Lock()
 	out := make([]EgressStatus, 0, len(r.egresses))
@@ -276,8 +259,6 @@ func (r *Router) Egresses() []EgressStatus {
 	return out
 }
 
-// addresses reads the source and destination addresses of an IPv4 or
-// IPv6 packet.
 func addresses(p []byte) (src, dst netip.Addr, ok bool) {
 	if len(p) == 0 {
 		return src, dst, false
@@ -295,7 +276,6 @@ func addresses(p []byte) (src, dst netip.Addr, ok bool) {
 	return src, dst, false
 }
 
-// destination reads the destination address of an IPv4 or IPv6 packet.
 func destination(p []byte) (netip.Addr, bool) {
 	if len(p) == 0 {
 		return netip.Addr{}, false

@@ -8,27 +8,16 @@ import (
 )
 
 // Names is a rule list compiled for DNS names (docs/design/routing.md "DNS is
-// routing"): the action of the first rule that matches a name, which
-// decides where the name is resolved: direct names by the domestic
-// upstream, a chain's through the tunnel at its exit, blocked ones
-// nowhere.
+// routing"). A name's action decides only which upstream answers it: the
+// addresses in the answer are routed by the address rules, like any other.
 //
-// It follows the same list as Compile, with the same fail-closed rules,
-// seen from names:
+// It fails closed as Compile does, seen from names:
 //
-//   - domain matches the name exactly, domain-suffix the name and every
-//     name under it, default every name;
 //   - address matchers (local, cidr, geoip) can't decide a name and are
 //     passed over;
-//   - a matcher whose names aren't known (geosite, until there is a
-//     geosite list format; an unknown matcher) matches nothing and, unless
-//     it is direct itself, turns off every later direct rule;
-//   - an unknown action, or a chain that can't carry traffic, blocks;
-//   - a name no rule matches is blocked; with no rules at all, every name
-//     is direct, as every address is.
-//
-// A name's action decides only which upstream answers it: the addresses in
-// the answer are routed by the address rules, like any other.
+//   - a matcher whose names aren't known (geosite, which has no list format
+//     yet; an unknown matcher) matches nothing and, unless it is direct
+//     itself, turns off every later direct rule.
 type Names struct {
 	exact, suffix map[string]nameRule
 	rest          nameRule
@@ -39,8 +28,7 @@ type nameRule struct {
 	action netmap.Action
 }
 
-// CompileNames compiles an effective rule list for names. Of the options
-// only Chain is used.
+// CompileNames uses only Chain of the options.
 func CompileNames(entries []Entry, o Options) *Names {
 	n := &Names{exact: map[string]nameRule{}, suffix: map[string]nameRule{}, rest: nameRule{index: math.MaxInt, action: netmap.Block}}
 	if len(entries) == 0 {
@@ -86,8 +74,7 @@ func CompileNames(entries []Entry, o Options) *Names {
 	return n
 }
 
-// Lookup returns the action for a name, lowercase and without the
-// trailing dot.
+// Lookup takes the name lowercase and without the trailing dot.
 func (n *Names) Lookup(name string) netmap.Action {
 	best := n.rest
 	if r, ok := n.exact[name]; ok && r.index < best.index {
