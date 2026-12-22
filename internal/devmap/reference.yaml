@@ -4,7 +4,7 @@
 # in the map is derived from them.
 #
 #   thinkpol dev keygen space -out keys -recovery-out /media/offline
-#   thinkpol dev keygen node -out keys server-1 server-2 server-3 device-a device-b
+#   thinkpol dev keygen node -out keys server-1 server-2 server-3 server-4 device-a device-b
 #   thinkpol dev map build -keys keys -out map.bin spec.yaml
 #   thinkpol dev map inspect -keys keys -node-key keys/device-a.key map.bin
 #
@@ -107,10 +107,19 @@ nodes:
   - name: device-a
     kind: device
     lists: [ru]               # the lists this node's rules use
+    # Optional, on a device: chains it gets besides those the space's rules
+    # and presets use, for its own rules to name.
+    chains: [spare]
 
   - name: device-b
     kind: device
     lists: [ru]
+
+  - name: server-4            # the exit of a chain only device-a gets
+    kind: server
+    endpoints:
+      - udp://203.0.113.4:4500
+    egress: true
 
 # Paths: [one end, the relays in between, the other end]. The ends become
 # WireGuard peers of each other, each with its neighbour on the path as a
@@ -131,22 +140,27 @@ paths:
   - [device-a, server-1, server-2]      # server-2 reached through server-1
   - [device-a, server-1, server-2, server-3]   # three hops: two relays
   - [device-b, server-2, server-3]
+  - [device-a, server-1, server-4]
 
 # Routing rules: optional. The space's rules, in order (the first that
 # matches decides), as `<match> -> <action>`; the last must match default.
 # Matchers: default, local, cidr:<prefix>, geoip:<list>, domain:<name>,
 # domain-suffix:<name>; actions: direct, block, chain:<name>. Every device's
-# section gets them and the chains, so every device needs a path to each
-# chain's exit, and a geoip rule's list in its lists.
+# section gets them, so every device needs a geoip rule's list in its lists.
 rules:
   - local -> direct
   - domain-suffix:example.ru -> direct
   - default -> chain:nl
 
-# Chains: a name and the exit, a server with egress: true.
+# Chains: a name and the exit, a server with egress: true. A device gets the
+# chains the rules and presets use and those in its own `chains`, and needs a
+# path to the exit of each. Its paths to other chains' exits are left out of
+# the map, so its section doesn't tell that they exist.
 chains:
   - name: nl
     exit: server-3
+  - name: spare
+    exit: server-4
 
 # Presets: optional. What a device's "everything" and "all but domestic"
 # presets (its own choice, `thinkpol rules preset`) are built from: the

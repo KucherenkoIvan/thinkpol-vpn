@@ -11,6 +11,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
@@ -413,6 +414,9 @@ const (
 	// (retried): a chain's exit without its device drops that chain's
 	// traffic.
 	ProblemPresetIncomplete Problem = "rule_preset_incomplete"
+	// A rule names a chain the device doesn't have, or whose exit it can't use:
+	// what the rule matches is blocked.
+	ProblemRuleChain Problem = "rule_chain_unavailable"
 	// The OS routing table doesn't hold the rules now: traffic may go around
 	// the tunnel.
 	ProblemRouteTable Problem = "route_table_not_enforced"
@@ -561,6 +565,9 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 	}
 	if routesAll {
 		s.presetProblems(add)
+		if slices.ContainsFunc(dp.Rules.Skipped, func(r rules.Skip) bool { return r.Reason == rules.ReasonNoChain }) {
+			add(HealthDegraded, ProblemRuleChain)
+		}
 	}
 	routeTableProblems(dp.RouteTable, add)
 	if s.DNSUnprotected {

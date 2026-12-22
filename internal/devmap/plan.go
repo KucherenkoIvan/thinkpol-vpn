@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
@@ -79,6 +81,7 @@ func Plan(s *Spec, k Keys, version uint64, secrets Secrets) (netmap.Contents, Na
 	if version == 0 || version > netmap.MaxVersion {
 		return netmap.Contents{}, nil, fmt.Errorf("map version %d: must be from 1 to %d", version, uint64(netmap.MaxVersion))
 	}
+	s = s.withNeededPaths()
 	p := &planner{s: s, k: k, secrets: secrets}
 	// Each phase needs what the one before it built.
 	if err := p.resolveNodes(); err != nil {
@@ -104,6 +107,7 @@ func Plan(s *Spec, k Keys, version uint64, secrets Secrets) (netmap.Contents, Na
 	if err := p.addLinkSecrets(); err != nil {
 		return netmap.Contents{}, nil, err
 	}
+	p.limitOverlayMTUs()
 	if err := p.addDeviceSettings(); err != nil {
 		return netmap.Contents{}, nil, err
 	}
@@ -132,12 +136,43 @@ type planner struct {
 	ipv6     []netip.Addr
 	sections []netmap.Section
 	header   []netmap.BlobRef
+	// budgets are the overlay MTUs the links leave, by both ends in both orders.
+	budgets map[[2]int]int
 	// By node index: fresh per build, like link secrets.
 	realityKeys map[int]*ecdh.PrivateKey
 }
 
 func (p *planner) fail(n Node, format string, args ...any) error {
 	return &Error{File: p.s.File, Pos: n.Pos, Msg: n.Name + ": " + fmt.Sprintf(format, args...)}
+}
+
+// chainsOf are the chains a device gets: those the space's rules and presets use,
+// and those the spec allows it.
+func (s *Spec) chainsOf(n Node) []Chain {
+	var out []Chain
+	for i, ch := range s.Chains {
+		if ch.Name == s.Presets.Chain || slices.Contains(n.Chains, i) ||
+			slices.ContainsFunc(s.Rules, func(r netmap.Rule) bool { return r.Action == netmap.ToChain(ch.Name) }) {
+			out = append(out, ch)
+		}
+	}
+	return out
+}
+
+// withNeededPaths leaves out devices' paths to the exits of chains they don't
+// get, so a seized device gives away no exit it had no use for.
+func (s *Spec) withNeededPaths() *Spec {
+	hidden := func(dev, peer int) bool {
+		endsAtPeer := func(ch Chain) bool { return ch.Exit == peer }
+		return s.Nodes[dev].Kind == netmap.NodeDevice && slices.ContainsFunc(s.Chains, endsAtPeer) &&
+			!slices.ContainsFunc(s.chainsOf(s.Nodes[dev]), endsAtPeer)
+	}
+	out := *s
+	out.Paths = slices.DeleteFunc(slices.Clone(s.Paths), func(p Path) bool {
+		a, b := p.Nodes[0], p.Nodes[len(p.Nodes)-1]
+		return hidden(a, b) || hidden(b, a)
+	})
+	return &out
 }
 
 func (p *planner) resolveNodes() error {
@@ -304,12 +339,15 @@ func linkMTU(a, b Node) uint32 {
 // reality's short id are both credential and verifier.
 func (p *planner) addLinkSecrets() error {
 	s := p.s
+	p.budgets = map[[2]int]int{}
 	for _, l := range p.links {
 		from, to := s.Nodes[l.From], s.Nodes[l.To]
 		mtu := linkMTU(from, to)
+		budget := math.MaxInt
 		made := map[string][]byte{}
 		link := netmap.Link{Peer: p.ids[l.To]}
 		for _, e := range to.Endpoints {
+			budget = min(budget, dataplane.OverlayBudget(transports[e.Transport].t, transport.Shaping{}, int(mtu)))
 			secret, ok := made[e.Transport]
 			if !ok {
 				var err error
@@ -328,8 +366,32 @@ func (p *planner) addLinkSecrets() error {
 			link.Endpoints = append(link.Endpoints, netmap.Endpoint{Transport: e.Transport, Address: e.AddrPort, Credential: secret, Settings: settings, LinkMTU: mtu})
 		}
 		p.sections[l.From].Links = append(p.sections[l.From].Links, link)
+		p.budgets[[2]int{l.From, l.To}], p.budgets[[2]int{l.To, l.From}] = budget, budget
 	}
 	return nil
+}
+
+// limitOverlayMTUs gives both ends of a path what the links between servers
+// beyond their own carry: a relay drops what is too long for its next link
+// without a word back. Devices' links further on are left out: TCP fits both
+// ends' own MTUs.
+func (p *planner) limitOverlayMTUs() {
+	for _, path := range p.s.Paths {
+		back := slices.Clone(path.Nodes)
+		slices.Reverse(back)
+		for _, hops := range [][]int{path.Nodes, back} {
+			node := &p.sections[hops[0]].Node
+			for h := 1; h < len(hops)-1; h++ {
+				if p.s.Nodes[hops[h+1]].Kind == netmap.NodeDevice {
+					continue
+				}
+				budget := uint32(p.budgets[[2]int{hops[h], hops[h+1]}]) //nolint:gosec // a link's MTU, checked above dataplane.MinLinkMTU
+				if node.MaxOverlayMTU == 0 || budget < node.MaxOverlayMTU {
+					node.MaxOverlayMTU = budget
+				}
+			}
+		}
+	}
 }
 
 // addDeviceSettings skips servers: their sections hold neither names nor rules.
@@ -346,9 +408,6 @@ func (p *planner) addDeviceSettings() error {
 				sec.Peers[j].Name = p.names[sec.Peers[j].ID]
 			}
 		}
-		if len(s.Rules) == 0 {
-			continue
-		}
 		for _, r := range s.Rules {
 			if r.Match.NamesAList() && !slices.ContainsFunc(n.Lists, func(l int) bool { return s.Lists[l].Name == r.Match.Value }) {
 				return p.fail(n, "rule %s needs the list: add it to the node's lists", r)
@@ -359,7 +418,7 @@ func (p *planner) addDeviceSettings() error {
 		}
 		sec.Rules = slices.Clone(s.Rules)
 		sec.Presets = s.Presets
-		for _, ch := range s.Chains {
+		for _, ch := range s.chainsOf(n) {
 			if !slices.ContainsFunc(sec.Peers, func(pp netmap.Peer) bool { return pp.ID == p.ids[ch.Exit] }) {
 				return p.fail(n, "no path to %s, the exit of chain %s", s.Nodes[ch.Exit].Name, ch.Name)
 			}

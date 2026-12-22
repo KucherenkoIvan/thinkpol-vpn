@@ -20,6 +20,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
@@ -425,5 +426,21 @@ func TestRedialsHealthAndDiagReachTheStatus(t *testing.T) {
 	}
 	if d := ls[0].GetDiag(); d["resent_share"] != "0.053100" || d["unsent_bound"] != "312500" || len(ls[1].GetDiag()) != 0 {
 		t.Errorf("diag %v and %v, want reality's two keys and none", d, ls[1].GetDiag())
+	}
+}
+
+// Status names each rule that isn't applied as written, and why, unless only
+// the overlay is routed: then no rule is.
+func TestRulesNotAppliedReachStatus(t *testing.T) {
+	st := agent.Status{Mode: agent.ModeDevice, Tunnel: agent.TunnelRunning, DataPlane: &dataplane.Status{Rules: dataplane.RuleStatus{Skipped: []rules.Skip{
+		{Origin: rules.OriginLocal, Index: 1, Reason: rules.ReasonNoChain}, {Origin: rules.OriginSpace, Reason: rules.ReasonByName},
+	}}}}
+	s := statusProto(st, "").GetDataPlane().GetSkipped()
+	if len(s) != 2 || s[0].GetItem() != "local rule 2" || s[0].GetReason() != rules.ReasonNoChain.String() || s[1].GetItem() != "space rule 1" {
+		t.Errorf("skipped %v", s)
+	}
+	st.RouteScope = routetable.RouteScopeOverlay
+	if s := statusProto(st, "").GetDataPlane().GetSkipped(); len(s) != 0 {
+		t.Errorf("with only the overlay routed: skipped %v", s)
 	}
 }

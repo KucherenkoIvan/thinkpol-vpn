@@ -821,7 +821,8 @@ message Egress {
 
 message Skip {
   string node_id = 1;
-  // "link", "endpoint", "inbound link", "route", "hop", "peer".
+  // "link", "endpoint", "inbound link", "route", "hop", "peer", or, without a
+  // node_id, a rule: "local rule 1".
   string item = 2;
   string reason = 3;
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
@@ -645,6 +646,11 @@ func TestHealth(t *testing.T) {
 		{"another exit unanswered", Status{Tunnel: TunnelRunning, ExitsUnanswered: 1, DataPlane: &dataplane.Status{
 			Neighbors: []path.NeighborStatus{up}}},
 			Health{HealthDegraded, []Problem{ProblemExitNoHandshake}}},
+		{"a rule naming a chain the device doesn't have", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{
+			Rules: dataplane.RuleStatus{Skipped: []rules.Skip{{Origin: rules.OriginLocal, Reason: rules.ReasonNoChain}}}}},
+			Health{HealthDegraded, []Problem{ProblemRuleChain}}},
+		{"the same with only the overlay routed", Status{Tunnel: TunnelRunning, RouteScope: routetable.RouteScopeOverlay, DataPlane: &dataplane.Status{
+			Rules: dataplane.RuleStatus{Skipped: []rules.Skip{{Origin: rules.OriginLocal, Reason: rules.ReasonNoChain}}}}}, Health{}},
 		{"server", Status{Tunnel: TunnelServing, Workers: []WorkerStatus{{Ready: true, Starts: 1}}}, Health{}},
 		{"server worker down", Status{Tunnel: TunnelServing, Workers: []WorkerStatus{{Ready: true, Starts: 3}, {}},
 			PublicListeners: []PublicListenerStatus{{Rejected: 1}}},

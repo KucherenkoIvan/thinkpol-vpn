@@ -249,7 +249,7 @@ func TestTheRecordedSkipListingIsReadAsListed(t *testing.T) {
 			if c.allowed && err != nil {
 				t.Errorf("kill switch Apply: %v, want none", err)
 			}
-			if !c.allowed && (!errors.Is(err, ErrKillSwitchSkipped) || !strings.Contains(err.Error(), "pf skips en0 (`set skip on`)")) {
+			if !c.allowed && (!errors.Is(err, ErrKillSwitchOverridden) || !strings.Contains(err.Error(), "pf skips en0 (`set skip on`)")) {
 				t.Errorf("kill switch Apply: %v, want it to name en0 alone", err)
 			}
 		})
@@ -402,7 +402,7 @@ func TestInspectMakesNoRecordDirectory(t *testing.T) {
 }
 
 // noPfctl is a host without pfctl.
-type noPfctl struct{}
+type noPfctl struct{ pfctl }
 
 func (noPfctl) run(context.Context, []byte, ...string) (pfOutput, error) {
 	return pfOutput{}, fmt.Errorf("%w: /sbin/pfctl: no such file", errNoPfctl)
