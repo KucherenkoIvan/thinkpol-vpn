@@ -890,9 +890,9 @@ func TestKillSwitchPassesFramesBridgedWithinABridge(t *testing.T) {
 
 // A bridge that isn't on its own (it enslaves the uplink, carries the
 // default route) passes nothing bridged within it: a VM's frame bridged
-// from its port to the uplink in the uplink's bridge would leave for the internet, so it is
-// refused while down like anything forwarded, both families, and with
-// allow-LAN its DNS to the LAN too.
+// from its port to the uplink in the uplink's bridge would leave for the
+// internet, so it is refused while down like anything forwarded, both
+// families, and with allow-LAN its DNS to the LAN too.
 func TestKillSwitchRefusesFramesBridgedThroughTheUplink(t *testing.T) {
 	p := ksPair(t)
 	needsBridgeNetfilter(t, p)
