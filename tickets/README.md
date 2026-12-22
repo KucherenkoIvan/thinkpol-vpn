@@ -8,10 +8,11 @@ tickets/
   in-progress/   being built and reviewed, has an owner and a branch
   blocked/       can't move until something outside the ticket happens (usually a decision)
   review/        built, reviewed and answered; waiting to be merged
+  later/         not on the way to v1.0.0; starts only when the owner says so
   done/          reviewed and merged into the `master` branch
 ```
 
-`python3 tickets/board.py` prints the board, the tickets that need a human, and the tickets that are ready to start. `--next-id` prints the next free TP id, counting ids that exist only on local or remote branches (`--next-id KRN` does the same for the separate KRN series); `--check` validates frontmatter and dependencies; `--waves` groups unfinished tickets by what can run in parallel; `--streams` groups open tickets by stream, then milestone. How features are planned, built and merged is in [ORCHESTRATION.md](ORCHESTRATION.md).
+`python3 tickets/board.py` prints the board (`--all` also lists `later/` and `done/`), the tickets that need a human, and the tickets that are ready to start. `--next-id` prints the next free TP id, counting ids that exist only on local or remote branches (`--next-id KRN` does the same for the separate KRN series); `--check` validates frontmatter and dependencies; `--waves` groups unfinished tickets by what can run in parallel; `--streams` groups open tickets by stream, then milestone. How features are planned, built and merged is in [ORCHESTRATION.md](ORCHESTRATION.md).
 
 ## Ticket files
 

@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
-COLUMNS = ["backlog", "in-progress", "blocked", "review", "done"]
+COLUMNS = ["backlog", "in-progress", "blocked", "review", "later", "done"]
 REQUIRED = ["id", "title", "milestone", "area", "repo", "size", "depends_on"]
 SIZES = {"S", "M", "L", "epic"}
 STREAMS = ["core", "transports", "administration", "clients", "verification"]
@@ -264,6 +264,7 @@ def main():
     parser.add_argument("--next-id", nargs="?", const="TP", choices=["TP", "KRN"],
                         help="next free id of the series (TP by default; KRN ids are separate)")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--all", action="store_true", help="also list later/ and done/")
     parser.add_argument("--waves", action="store_true")
     parser.add_argument("--streams", action="store_true")
     args = parser.parse_args()
@@ -295,13 +296,15 @@ def main():
     for column in COLUMNS:
         items = [t for t in shown if t["column"] == column]
         print(f"\n{column.upper()} ({len(items)})")
+        if column in ("later", "done") and not args.all:
+            continue
         for t in items:
             extra = f"  [{t['owner']}]" if t.get("owner") else ""
             print(f"  {t['id']:8} {t['milestone']:5} {t['size']:5} {t['title']}{extra}")
 
     print("\nNEEDS HUMAN")
     for t in sorted(shown, key=lambda t: t["id"]):
-        if t.get("needs_human") and t["column"] != "done":
+        if t.get("needs_human") and t["column"] not in ("later", "done"):
             print(f"  {t['id']:8} {t['milestone']:5} {t['needs_human']:8} {t['title']}")
 
     print("\nREADY")

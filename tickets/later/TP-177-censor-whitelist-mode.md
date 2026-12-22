@@ -6,7 +6,7 @@ area: lab/censor
 stream: verification
 repo: thinkpol-vpn
 size: M
-depends_on: [TP-032]
+depends_on: [TP-345]
 split_from: TP-032
 refs: [C4]
 owner: ""

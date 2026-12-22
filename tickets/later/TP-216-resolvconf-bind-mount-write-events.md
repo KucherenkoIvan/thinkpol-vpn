@@ -1,7 +1,7 @@
 ---
 id: TP-216
 title: "Linux DNS: does a write to a bind-mounted resolv.conf raise an event on the /etc watch?"
-milestone: M3
+milestone: later
 area: dataplane/dns
 stream: verification
 repo: thinkpol-vpn
@@ -32,3 +32,4 @@ RR4's suspicion is settled: whether a write in place to a bind-mounted /etc/reso
 
 ## Log
 - 2026-11-14 created in backlog (from TP-117)
+- 2026-12-22 backlog → later: a rare case with no known real problem behind it

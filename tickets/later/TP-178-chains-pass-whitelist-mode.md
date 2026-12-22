@@ -6,7 +6,7 @@ area: lab
 stream: verification
 repo: thinkpol-vpn
 size: S
-depends_on: [TP-033, TP-177]
+depends_on: [TP-031, TP-177]
 split_from: TP-033
 refs: [docs/design/milestones.md#milestones]
 owner: ""

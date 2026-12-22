@@ -1,7 +1,7 @@
 ---
 id: TP-295
 title: "Cleanup from the M2 device sittings: the guard's skip read, the safety core's lo comments, and four loose ends"
-milestone: M3
+milestone: later
 area: dataplane/firewall
 stream: core
 repo: thinkpol-vpn
@@ -43,3 +43,4 @@ The six small findings of the M2 device sittings on a Mac (2026-11-29 and 2026-1
 
 ## Log
 - 2026-12-01 created in backlog (findings of the M2 device sittings, from TP-144; owner)
+- 2026-12-22 backlog → later: a rare case with no known real problem behind it; items 1 and 4 moved to TP-205 and TP-308

@@ -6,7 +6,7 @@ area: build
 stream: core
 repo: thinkpol-vpn
 size: M
-depends_on: [TP-318]
+depends_on: [TP-313]
 refs: [docs/design/windows.md#tickets, docs/design/windows.md#the-first-reach, docs/design/windows.md#files-and-paths, docs/design/windows.md#crash-posture-boot-session-recovery]
 needs_human: windows
 owner: ""

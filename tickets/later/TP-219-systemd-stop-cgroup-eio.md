@@ -1,7 +1,7 @@
 ---
 id: TP-219
 title: "systemd 252 on Linux 7.0: does `systemctl stop` or `restart thinkpol` hit the same cgroup.procs EIO as `systemctl kill`?"
-milestone: M3
+milestone: later
 area: lab
 stream: verification
 repo: thinkpol-vpn
@@ -33,3 +33,4 @@ Know whether stopping or restarting the thinkpol unit under systemd 252 on a Lin
 
 ## Log
 - 2026-11-15 created (TP-211 review round 1, R1.3)
+- 2026-12-22 backlog → later: a rare case with no known real problem behind it

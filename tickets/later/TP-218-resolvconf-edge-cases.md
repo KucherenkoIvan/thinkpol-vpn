@@ -1,7 +1,7 @@
 ---
 id: TP-218
 title: "Linux DNS: resolv.conf edge cases from TP-117's round 1"
-milestone: M3
+milestone: later
 area: dataplane/dns
 stream: core
 repo: thinkpol-vpn
@@ -34,3 +34,4 @@ Four resolv.conf edge cases found in TP-117's first review are either handled or
 
 ## Log
 - 2026-11-14 created in backlog (from TP-117 round 1)
+- 2026-12-22 backlog → later: a rare case with no known real problem behind it

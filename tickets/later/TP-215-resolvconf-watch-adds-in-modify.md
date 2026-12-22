@@ -1,7 +1,7 @@
 ---
 id: TP-215
 title: "Linux DNS: the resolv.conf watch adds IN_MODIFY"
-milestone: M3
+milestone: later
 area: dataplane/dns
 stream: core
 repo: thinkpol-vpn
@@ -35,3 +35,4 @@ The /etc watch hears a truncating open and every write to /etc/resolv.conf as th
 
 ## Log
 - 2026-11-14 created in backlog (from TP-117)
+- 2026-12-22 backlog → later: a rare case with no known real problem behind it
