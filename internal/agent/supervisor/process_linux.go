@@ -19,18 +19,14 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 )
 
-// workerAmbientCaps are the capabilities a worker carries across exec, all
-// confined to its own namespaces: SYS_ADMIN for the mounts and pivot_root in
-// sandbox, SETPCAP to drop the capability bounding set afterwards, NET_ADMIN
-// for its TUN, routes and nftables, NET_RAW for the data plane and
-// NET_BIND_SERVICE for its DNS resolver on port 53. sandbox drops SYS_ADMIN
-// and SETPCAP once it is done with them.
+// workerAmbientCaps are the capabilities a worker carries across exec: SYS_ADMIN for
+// the sandbox's mounts and pivot_root, SETPCAP to drop the bounding set afterwards
+// (the sandbox then drops both), NET_ADMIN for its TUN, routes and nftables, NET_RAW
+// for the data plane and NET_BIND_SERVICE for its DNS resolver on port 53.
 var workerAmbientCaps = []uintptr{
 	unix.CAP_SYS_ADMIN, unix.CAP_SETPCAP, unix.CAP_NET_ADMIN, unix.CAP_NET_RAW, unix.CAP_NET_BIND_SERVICE,
 }
 
-// supervise runs w's processes one after another until w is stopped,
-// pausing between them by the backoff.
 func (s *Supervisor) supervise(w *worker) {
 	defer close(w.done)
 	log := s.log.With("space", w.space.String(), "link", w.link)
@@ -61,8 +57,7 @@ func (s *Supervisor) supervise(w *worker) {
 	}
 }
 
-// run is one worker process, from exec to cleanup. It returns why the
-// process ended: nil only when it exited cleanly after Stop.
+// run returns why the process ended: nil only when it exited cleanly after Stop.
 func (s *Supervisor) run(w *worker, log *slog.Logger) error {
 	ends, child, err := ipc.NewPair()
 	if err != nil {
@@ -74,8 +69,6 @@ func (s *Supervisor) run(w *worker, log *slog.Logger) error {
 	if err != nil {
 		return exitWith(ExitSpawnFailed, err)
 	}
-	// The namespace fd was opened before Wait could reap the process, so the
-	// pid can't have been recycled under it.
 	defer func() {
 		p.kill()
 		if p.netns != nil {
@@ -101,10 +94,6 @@ func (s *Supervisor) run(w *worker, log *slog.Logger) error {
 	return sn.serve()
 }
 
-// startWorker builds the worker's command for its space and starts it: the
-// command is the supervisor's own with -space appended, the pair's child fds
-// are its ControlFD and DataFD. The worker is fork+exec'd (not cloned),
-// as the isolator says (sysProcAttr).
 func (s *Supervisor) startWorker(w *worker, child [2]*os.File) (*process, error) {
 	cmd := exec.Command(s.opts.Command[0], append(slices.Clone(s.opts.Command[1:]), "-space", w.space.String())...)
 	if cmd.Path == selfExe {
@@ -136,8 +125,6 @@ func (s *Supervisor) startWorker(w *worker, child [2]*os.File) (*process, error)
 	return p, nil
 }
 
-// markStarted records the process as the worker's current incarnation and
-// logs it; from here on the log names the pid.
 func (s *Supervisor) markStarted(w *worker, p *process, log *slog.Logger) *slog.Logger {
 	w.mu.Lock()
 	w.pid = p.pid
@@ -150,8 +137,7 @@ func (s *Supervisor) markStarted(w *worker, p *process, log *slog.Logger) *slog.
 	return log
 }
 
-// awaitExit gives the process StopTimeout to exit, then kills it; false if
-// it had to.
+// awaitExit is false if it had to kill the process.
 func (s *Supervisor) awaitExit(p *process) bool {
 	timer := time.NewTimer(s.opts.StopTimeout)
 	defer timer.Stop()
@@ -164,51 +150,41 @@ func (s *Supervisor) awaitExit(p *process) bool {
 	}
 }
 
-// process is a started worker process, with its network namespace held
-// open in namespaces mode.
 type process struct {
 	cmd *exec.Cmd
 	pid int
-	// netns is the process's network namespace (startHoldingNS), nil
-	// where it is the supervisor's own (start).
+	// netns is nil where the process's network namespace is the supervisor's
+	// own.
 	netns *os.File
 	gone  chan struct{} // closed once reaped
 	err   error         // Wait's result, set before gone closes
 }
 
-// forkMu serializes worker starts in the process. Go writes a child's
-// /proc/<pid>/{uid_map,setgroups,gid_map} through fds opened without
-// O_CLOEXEC after its clone, and lets several forks run at once
-// (syscall.acquireForkLock), so a worker cloned meanwhile inherits them:
-// another worker's uid_map, open read-write, inside its sandbox. Every
-// fork in the process with SysProcAttr UidMappings or GidMappings must
-// Start under forkMu. A Start stuck on its exec (a hung filesystem) holds
-// up every worker start until it returns.
+// forkMu serializes worker starts. Go writes a child's
+// /proc/<pid>/{uid_map,setgroups,gid_map} through fds opened without O_CLOEXEC after
+// its clone, and lets several forks run at once (syscall.acquireForkLock), so a worker
+// cloned meanwhile would inherit another worker's uid_map, open read-write. Every fork
+// in the process with SysProcAttr UidMappings or GidMappings must Start under forkMu.
 var forkMu sync.Mutex
 
-// startLocked runs cmd.Start under forkMu.
 func startLocked(cmd *exec.Cmd) error {
 	forkMu.Lock()
 	defer forkMu.Unlock()
 	return cmd.Start()
 }
 
-// start starts cmd from a goroutine locked to its OS thread for the
-// process's whole life: the parent-death signal fires when the thread that
-// forked the child exits, and Go ends a thread whose goroutine exits while
-// locked.
+// start starts cmd from a goroutine locked to its OS thread for the process's whole
+// life: the parent-death signal fires when the thread that forked the child exits.
 func start(cmd *exec.Cmd) (*process, error) { return startOpening(cmd, nil) }
 
-// startHoldingNS is start, opening the child's network namespace before
-// Wait can reap it, so the pid can't be recycled under the open.
+// startHoldingNS opens the child's network namespace before Wait can reap it, so the
+// pid can't be recycled under the open.
 func startHoldingNS(cmd *exec.Cmd) (*process, error) {
 	return startOpening(cmd, func(pid int) (*os.File, error) {
 		return os.Open(fmt.Sprintf("/proc/%d/ns/net", pid))
 	})
 }
 
-// startOpening is start, with openNS, if set, run on the child before
-// Wait can reap it.
 func startOpening(cmd *exec.Cmd, openNS func(pid int) (*os.File, error)) (*process, error) {
 	p := &process{cmd: cmd, gone: make(chan struct{})}
 	started := make(chan error, 1)
@@ -240,7 +216,6 @@ func startOpening(cmd *exec.Cmd, openNS func(pid int) (*os.File, error)) (*proce
 	return p, nil
 }
 
-// kill kills the process unless it is gone already, and reaps it.
 func (p *process) kill() {
 	select {
 	case <-p.gone:
@@ -250,7 +225,7 @@ func (p *process) kill() {
 	}
 }
 
-// exit is why a process that is gone ended, never nil: it wasn't asked to.
+// exit is never nil: the process wasn't asked to end.
 func (p *process) exit() error {
 	if p.err == nil {
 		return errors.New("exited")
