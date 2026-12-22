@@ -17,7 +17,6 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
@@ -258,20 +257,6 @@ func (r *memConnectRecord) Save(connect bool) error {
 	defer r.mu.Unlock()
 	r.connect, r.ok = connect, true
 	return nil
-}
-
-// A device's overlay MTU raise hold is the engine's default unless a
-// shorter one is set (the lab's).
-func TestDeviceHostMTURaiseHold(t *testing.T) {
-	for set, want := range map[time.Duration]time.Duration{
-		0:               dataplane.DefaultMTURaiseHold,
-		2 * time.Second: 2 * time.Second,
-		time.Hour:       dataplane.DefaultMTURaiseHold,
-	} {
-		if d := (DeviceHost{MTURaiseHold: set}).mtuRaiseHold(); d != want {
-			t.Errorf("the hold set to %v: %v, want %v", set, d, want)
-		}
-	}
 }
 
 // reality's options are the node's where config.json sets them, else the

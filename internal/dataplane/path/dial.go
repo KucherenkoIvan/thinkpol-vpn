@@ -232,7 +232,7 @@ func (d *dialLoop) move(old *link, i int, why string) *link {
 		n.opts.Log.Debug("link kept: no new connection", append(old.logAttrs(n.now()), "to_endpoint", i, "why", why, "err", redact(err))...)
 		return old
 	}
-	old.nb.promote(l, old)
+	old.nb.moveTo(l, old)
 	n.opts.Log.Info("link moved", append(l.logAttrs(n.now()), "from_transport", old.transport, "from_endpoint", old.endpoint, "from_local_port", old.localPort, "why", why)...)
 	t := time.NewTimer(overlap)
 	defer t.Stop()
@@ -245,7 +245,7 @@ func (d *dialLoop) move(old *link, i int, why string) *link {
 	}
 	if l.closed() && old.up() {
 		d.cool(i, n.now()-l.upSince.Load())
-		old.nb.promote(old, l)
+		old.nb.moveTo(old, l)
 		n.opts.Log.Info("link moved back: the new connection closed", append(old.logAttrs(n.now()), "to_endpoint", i)...)
 		return old
 	}

@@ -74,10 +74,10 @@ func (nb *neighbor) setActiveLocked(l *link) {
 	}
 }
 
-// promote moves the traffic from prev to l. A follower pins l until the
+// moveTo moves the traffic from prev to l. A follower pins l until the
 // leader's packets come on it too, so both ends move before prev closes. The
 // neighbor counts as up since prev came up, if it did.
-func (nb *neighbor) promote(l, prev *link) {
+func (nb *neighbor) moveTo(l, prev *link) {
 	nb.mu.Lock()
 	defer nb.mu.Unlock()
 	nb.setActiveLocked(l)
@@ -105,7 +105,7 @@ func (nb *neighbor) upSince(l *link) int64 {
 
 // pick: the leader (the lower node id) keeps its active link while it is up,
 // but moves to an accepted one the follower's packets come on if that is newer
-// (promote, or a redial) or the active one is in doubt (the follower took the
+// (moveTo, or a redial) or the active one is in doubt (the follower took the
 // traffic back: dialLoop.move). The follower sends on a
 // pinned link while that is up, else where the leader's latest packet came
 // from, not its latest answer: an idle link's probe reply would draw it there.

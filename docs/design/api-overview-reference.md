@@ -232,7 +232,7 @@ Other lines appear when they apply:
 - `skipped from the map:`;
 - `rule preset: everything (unavailable in this space: failing closed)`;
 - `uplink: none (<code>): no space has egress`;
-- on a neighbor's line, after a link's flags its health as its transport last reported it (`healthy`, `degraded: loss`; a dialed link the node holds is asked every 2 s, an accepted one never: none shown) and, after `; `, its transport's diagnostics as `key=value` (a `reality` link's `records_out=1204`, the TLS records it wrote, `unsent_bound=16384`, and `resent_share=0.051234` once its outer connection's share was judged), and `redialed on loss N (moved M, kept K)` once a loss-driven redial was tried ([path-liveness](path-liveness.md#loss), [link-health](link-health.md));
+- on a neighbor's line, after a link's flags its health as its transport last reported it (`healthy`, `degraded: loss`; a dialed link the node holds is asked every 2 s, an accepted one never: none shown) and, after `; `, its transport's diagnostics as `key=value` (a `reality` link's `records_out=1204`, the TLS records it wrote, `unsent_bound=16384`, and `resent_share=0.051234` once its outer connection's share was judged), and `redialed while degraded N times` once a degraded link was replaced ([link-health](link-health.md));
 - on the `route table:` line, its re-applies split by trigger where nonzero (`change`: a burst of routing events; `backstop`: a minute without one; `retry`: while the routes or the IPv6 guard fail; `resume`: the check after each new enforcement; `guard`: the guard's own event), and under it `routing events seen:` with the routing events the watcher counted, by kind (`links`, `addresses` on macOS, `routes` of other software or the kernel, `own_routes`, a route of thinkpol's gone or, on macOS, changed, by its own write or by other software removing it, `rules` on Linux, `lost`); the counters are `route_table.reapplies.<trigger>` and `route_table.events.<kind>`;
 - under `route table:`, the notes `N policy rules of other software come first and may route around the tunnel` and `N routes of other software take overlay addresses around the tunnel`.
 
@@ -304,9 +304,7 @@ Other lines appear when they apply:
           }
         ],
         "up_since": "2026-10-28T11:50:13.100Z",
-        "redials_tried": "0",
-        "redials_moved": "0",
-        "redials_kept": "0"
+        "redials": "0"
       }
     ],
     "egresses": [ ... ],

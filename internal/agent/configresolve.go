@@ -166,8 +166,8 @@ func configureTransports(c FileConfig) (map[string]json.RawMessage, error) {
 	return listed, nil
 }
 
-// applyTo leaves out links.*, skip_when_degraded and the device defaults but the kill switch's and LAN's: they are checked, but nothing uses
-// them yet.
+// applyTo leaves out links.failover, skip_when_degraded and the device defaults
+// but the kill switch's and LAN's: they are checked, but nothing uses them yet.
 func (r resolvedConfig) applyTo(cfg *Config) error {
 	cfg.Mode, cfg.RouteScope = ModeDevice, routetable.RouteScopeAll
 	upstreams, allowed := r.DNS.Upstream, []string(nil)

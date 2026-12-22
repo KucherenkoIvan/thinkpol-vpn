@@ -109,8 +109,8 @@ func (b LinkBudgets) of(node path.NodeID, l path.LinkStatus) (int, bool) {
 	return m, ok
 }
 
-// A link on probation (a return to a preferred endpoint, not yet moved to)
-// carries no traffic and doesn't count.
+// Links that carry no traffic don't count: one just dialed, or left open beside
+// its replacement.
 func (b LinkBudgets) upMTU(nbs []path.NeighborStatus) (int, bool) {
 	mtu, ok := 0, false
 	for _, nb := range nbs {

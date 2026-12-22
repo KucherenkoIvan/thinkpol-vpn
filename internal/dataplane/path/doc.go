@@ -207,34 +207,8 @@
 // siblings too (its neighbor's other links, and the next up candidate of
 // every peer and route on its neighbor), which turn suspect themselves.
 // With no answer within T = 2·[Options.ControlHold] + D + R it closes,
-// sending a close notice the far end obeys, and a dialed link is redialed
-// through its endpoints in priority order with a backoff
-// ([Options.RedialMin], [Options.RedialMax]). A dialed link up on a
-// fallback endpoint dials the earlier endpoints of other transports in the
-// background (prefer.go), a round after each wait in
-// [Options.PreferRetry], spread ±25 %; endpoints of its own transport
-// aren't dialed beside it, since they may share the far end's listener
-// and the link's credential, and a listener keeps at most two links per
-// credential (a stream listener; a datagram one, one), the second slot
-// left to loss-driven redial (Loss). The first whose link stays up for
-// [Options.PreferProof] takes the traffic, make before break: both ends send on it while the
-// fallback is still open (a follower that dialed it sends there until the
-// leader's packets follow, and the leader follows a link it accepted once
-// the follower's packets come on it, if that link is newer or its own is
-// suspect), and the fallback stays open, idle but probed, while the move
-// is young (10·PreferProof, at most 30 s), then closes with a close
-// notice: for that window the node holds two links to the neighbor. If
-// the new link dies young, the fallback takes the traffic back, and the
-// move is a strike: the next return waits PreferRetry.Max, doubled for
-// each further strike in a row (up to 16·PreferRetry.Max), so a censor
-// that passes probes and kills bulk traffic can't make a link swing
-// between the two (RESIDUAL-RISKS.md RR71 says what the attempts show);
-// one that dies young with the fallback gone is replaced through the
-// fallback's endpoint. If the fallback dies while a link is on probation,
-// that link takes over at once; while a background dial still waits for
-// an answer, that dial is given up, so the link is redialed no later than
-// without one. The neighbor counts as up from the fallback's first answer
-// on.
+// sending a close notice the far end obeys, and the dialing end opens
+// another ("Switching").
 // So a link dying under traffic is found within S + R + T of its last
 // answer, 2.0–4.5 s unshaped. Packets moving to another of a neighbor's
 // links, or a peer's to another first hop, make a link silent for R
@@ -282,90 +256,42 @@
 // comparisons belong on traffic nobody holds, such as WireGuard's
 // handshake round trip.
 //
-// # Loss
+// # Switching
 //
-// Liveness closes a link that went silent; a link that works but keeps
-// losing packets under it is replaced, never closed (redial.go,
-// docs/design/path-liveness.md "Loss"). A dialed link whose transport
-// reads its outer connection's resend counters ([transport.ResendReader]:
-// reality, on Linux and macOS) is read every 2 s while it sends data
-// (its probes and replies don't count), and its bytes sent are cut into
-// windows of 512 KiB, each judged by its resent share; a window that
-// takes over a minute starts over. Two windows in a row resending the
-// threshold or more ([LossRedial], default 4 %), with the link's transport
-// reporting it degraded (below), make the dial loop try a
-// fresh connection to the same endpoint: it must come up and stay up for
-// [Options.PreferProof], then the traffic is handed over to it as on a
-// return to a preferred endpoint (handOver, one machine for both, here
-// with a judge): both ends send on it, the old link open and idle beside
-// it. Its first window, slow start, is skipped; if the mean of its next
-// two is under the threshold and at most half the baseline (the mean of
-// the two windows that started the try), it carries on and the old link
-// is retired; otherwise the old link takes the traffic back and the
-// candidate is retired. Either way the loser stays open, reading, until
-// the far end's packets come on the winner and twice its round trip has
-// passed (or keepFallback), and what is queued on it has gone out, so
-// nothing either end sent on it is lost; a candidate judged better that
-// closes before then, or as keepFallback runs out, hands the traffic
-// back, the try no better. A
-// candidate not judged within 2 minutes (too little traffic) carries on.
-// The next try waits [LossRedial.MinWait] (default 2 minutes) after a
-// judged better candidate, doubled for each try in a row whose candidate
-// was no better (judged so, never up, closed, or unjudged), and an hour
-// once three in a row were, each wait spread ±25 %; at most
-// [LossRedial.MaxPerHour] (default 4) tries start in any hour. A try
-// whose old link closed first learned nothing and is in none of the
-// counters, but it dialed: it counts toward the hour's cap and waits as
-// the last try did. The waits never pass the hour's, however long
-// [LossRedial.MinWait]. The waits live as long as
-// the dial loop: a restart or a table change that redials starts them
-// over. [LossRedial.Off] measures and shows the share, and never tries. A
-// try stops a return's background dials (a candidate they had up closes
-// without a strike), which start over once it ends. [NeighborStatus]
-// counts a dial loop's tries and where the traffic went ([RedialCounts]);
-// a link's share is its transport's to show (reality's Diag). Each try logs one
-// line once it ends: the old link's baseline, and the candidate's mean
-// when it was judged. The accepting end retires a neighbor's accepted
-// links of a transport but one, the one it sends on if that is open
-// (else the newest), once the newest of them has been up past a try's
-// length (shadowAfter): a stream listener keeps a credential's two newest
-// links for these tries, and what outlives one is a credential holder's
-// link beside the far end's own. Only the newest's age counts, so a try
-// on a link older than that bound is judged like any other. Datagram
-// links have no counters: what they lose is never resent, and only
-// liveness judges them.
+// One loop per dialed neighbor (dial.go; the decisions are in
+// docs/design/link-health.md) holds the link that carries its traffic:
 //
-// # Health
+//   - The link closed, or its transport reports it down ([transport.Link]
+//     Health): the loop dials the next endpoint in the map's order,
+//     whatever its transport, passing over those that failed lately. With
+//     nothing carrying it goes around all of them, with a backoff
+//     ([Options.RedialMin] to [Options.RedialMax]).
+//   - Its transport reports it degraded: a fresh link to the same endpoint
+//     replaces it, within [LossRedial]'s limits. The two aren't compared.
+//   - It is on a later endpoint: the earlier ones of other transports are
+//     tried, and the first that answers takes over.
+//   - An endpoint fails when its dial does while another link carries, or
+//     when the link on it closes. It is then left alone for 2 s, doubled
+//     per failure in a row up to 5 minutes; a link that carried for
+//     5 minutes ends the row.
 //
-// A link's transport judges it too ([transport.Link] Health:
-// docs/design/link-health.md): healthy, degraded or down, with a short
-// reason. The dial loop pulls the verdict of the link it holds every
-// 2 s, and nothing else's: the accepting end acts through liveness and
-// the shadow rule above, and a dial loop's candidates are judged by
-// their trial. No pull happens while a hand-over or a try runs (up to
-// keepFallback, 30 s, or a trial, 2 minutes): a down then waits for its
-// end. A held link its transport reports down is closed, and the dial
-// loop counts that as a failed dial: the next endpoint, after a backoff,
-// so a transport that reports every link down isn't redialed at once,
-// forever.
+// The last two moves are make before break: both ends send on the new link
+// once it was answered, the old one stays open and reading for 10 s, and if
+// the new one closes in that time the old one carries on. A follower that
+// dialed the new link sends there until the leader's packets follow; the
+// leader follows a link it accepted once the follower's packets come on it,
+// if that link is newer or its own is suspect. The neighbor counts as up
+// from the old link's first answer on.
 //
-// A try needs the transport to report the link degraded besides the
-// meter above, until TP-323 drops the meter. reality's verdict is its
-// own loss windows (reality.LossWindows), with the node's threshold and
-// the meter's numbers, cut from the very reads the meter takes: each link
-// has one meter for its life, and only its meter's reads read its
-// counters, so both see the same windows at the same shares. What
-// differs is the run: hold starts the meter's run over whenever it takes
-// a link on (a new one held, a hand-back, a candidate kept), while the
-// transport's lossy windows in a row go on, so a link that reads degraded
-// may wait for the run, at most two windows, before a try; the run also
-// sets the waits and the judge's baseline. The two clocks (the node's,
-// the transport's) are read a moment apart, so a window that completes
-// exactly at its age may start over in one and be judged in the other.
-// [LinkStatus] has the verdict as last pulled while the link carried the
-// traffic (none on a link never asked, nor once the traffic moved off
-// it) and the transport's diagnostics ([transport.Link] Diag), read for
-// each status.
+// An endpoint of the link's own transport is never tried beside it, since
+// they may share the far end's listener and the link's credential: a stream
+// listener keeps a credential's two newest links, for the replacement of a
+// degraded one, and a datagram listener one. So a link that moved on to an
+// endpoint of the same transport stays there until it closes.
+//
+// Only the dialing end judges a link this way. [LinkStatus] has the verdict
+// last read while the link carried the traffic. The waits and counts belong
+// to the loop: a map change of the neighbor's endpoints starts them over.
 //
 // # Paths
 //
