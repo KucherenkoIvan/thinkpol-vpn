@@ -56,17 +56,16 @@ func TestAStrangerGetsTheSitesAnswer(t *testing.T) {
 		t.Fatal("the member sent nothing after its hello")
 	}
 
-	ccs := []byte{20, 3, 3, 0, 1, 1}
 	hello := clientHello(t, lab.CamouflageName)
 	probes := map[string][]byte{
 		"plain HTTP":                           []byte("GET / HTTP/1.1\r\nHost: " + lab.CamouflageName + "\r\n\r\n"),
 		"a hello":                              hello,
 		"a hello for another name":             clientHello(t, "elsewhere.example.net"),
-		"a hello and 1 ChangeCipherSpec":       append(bytes.Clone(hello), ccs...),
-		"a hello and 2 ChangeCipherSpecs":      append(bytes.Clone(hello), bytes.Repeat(ccs, 2)...),
-		"a hello and 40 ChangeCipherSpecs":     append(bytes.Clone(hello), bytes.Repeat(ccs, 40)...),
 		"the member's hello":                   memberHello,
 		"the member's hello and what followed": stream,
+	}
+	for _, n := range []int{1, 32, 33} {
+		probes[fmt.Sprintf("a hello and %d ChangeCipherSpecs", n)] = append(bytes.Clone(hello), bytes.Repeat([]byte{20, 3, 3, 0, 1, 1}, n)...)
 	}
 	for _, n := range []int{3, 16, 49, 221, 1000} {
 		b := make([]byte, n)

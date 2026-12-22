@@ -54,8 +54,8 @@ func TestOutsideTools(t *testing.T) {
 			k := newDPILab(t, &r)
 			site := k.site.Addr()
 			k.measure(carrierBrowser, site, k.site, func() {})
-			k.measure(carrierWireGuard, k.server4, k.startWireGuard(), func() {})
 			k.measure(carrierTLSinTLS, k.server4, k.startTLSTunnel(), func() {})
+			k.measure(carrierWireGuard, k.server4, k.startWireGuard(), func() {}) // last: it goes on sending after its load
 		})
 		t.Run("udp", func(t *testing.T) {
 			t.Parallel()
@@ -350,9 +350,10 @@ func (k *dpiLab) askNDPI() (c toolCalls) {
 	for line := range strings.Lines(k.router.MustExec(t, "cat", "/tmp/dpi/ndpi.json")) {
 		var flow struct {
 			NDPI struct {
-				Proto    string `json:"proto"`
-				Category string `json:"category"`
-				Risks    map[string]struct {
+				Proto      string            `json:"proto"`
+				Category   string            `json:"category"`
+				Confidence map[string]string `json:"confidence"`
+				Risks      map[string]struct {
 					Risk string `json:"risk"`
 				} `json:"flow_risk"`
 			} `json:"ndpi"`
@@ -360,7 +361,13 @@ func (k *dpiLab) askNDPI() (c toolCalls) {
 		if err := json.Unmarshal([]byte(line), &flow); err != nil {
 			t.Fatalf("nDPI's flow %q: %v", line, err)
 		}
-		c.add(flow.NDPI.Proto, flow.NDPI.Category == "VPN")
+		name := flow.NDPI.Proto
+		for _, how := range flow.NDPI.Confidence {
+			if how != "DPI" {
+				name += " (" + how + ")" // guessed from the port, not read from the packets
+			}
+		}
+		c.add(name, flow.NDPI.Category == "VPN")
 		for _, r := range flow.NDPI.Risks {
 			c.add("risk: "+r.Risk, r.Risk == "Obfuscated Traffic")
 		}
