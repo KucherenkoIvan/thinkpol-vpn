@@ -457,8 +457,8 @@ func TestAStartPreparedBeforeARollbackFollowsTheRollback(t *testing.T) {
 		}
 	}
 	eventually(t, func() bool { return n.Status().KillSwitch.Error != KillSwitchNotApplied })
-	if st := n.Status(); st.Connection != Disconnected {
-		t.Errorf("the start after the rollback: %s, want disconnected", st.Connection)
+	if st := n.Status(); st.Tunnel != TunnelStopped {
+		t.Errorf("the start after the rollback: %s, want disconnected", st.Tunnel)
 	}
 	if r := h.ks.rules(); r != nil {
 		t.Errorf("the start after the rollback put the kill switch back: %+v", r)

@@ -29,24 +29,24 @@ func TestJSONIsByteStable(t *testing.T) {
 	}
 }
 
-// The text view says `connected`; so does the JSON, in status -json and
+// The text view says `running`; so does the JSON, in status -json and
 // in diag's status alike.
 func TestJSONSpellsEnumsAsTheTextDoes(t *testing.T) {
 	st := &localapiv1.Status{
-		Mode:       localapiv1.Mode_MODE_DEVICE,
-		Connection: localapiv1.Connection_CONNECTION_CONNECTED,
-		Health:     &localapiv1.Health{Level: localapiv1.HealthLevel_HEALTH_LEVEL_DEGRADED, Problems: []string{"no_link_up"}},
-		SpaceId:    "CONNECTION_CONNECTED", // a string, not an enum: left as it is
+		Mode:    localapiv1.Mode_MODE_DEVICE,
+		Tunnel:  localapiv1.Tunnel_TUNNEL_RUNNING,
+		Health:  &localapiv1.Health{Level: localapiv1.HealthLevel_HEALTH_LEVEL_DEGRADED, Problems: []string{"no_link_up"}},
+		SpaceId: "TUNNEL_RUNNING", // a string, not an enum: left as it is
 	}
 	type status struct {
-		Mode       string `json:"mode"`
-		Connection string `json:"connection"`
-		SpaceID    string `json:"space_id"`
-		Health     struct {
+		Mode    string `json:"mode"`
+		Tunnel  string `json:"tunnel"`
+		SpaceID string `json:"space_id"`
+		Health  struct {
 			Level string `json:"level"`
 		} `json:"health"`
 	}
-	want := status{Mode: "device", Connection: "connected", SpaceID: "CONNECTION_CONNECTED"}
+	want := status{Mode: "device", Tunnel: "running", SpaceID: "TUNNEL_RUNNING"}
 	want.Health.Level = "degraded"
 
 	var out bytes.Buffer
@@ -74,7 +74,7 @@ func TestJSONSpellsEnumsAsTheTextDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = status{}
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Mode != "unspecified" || got.Connection != "unspecified" {
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Mode != "unspecified" || got.Tunnel != "unspecified" {
 		t.Errorf("unset: %+v (%v):\n%s", got, err, out.String())
 	}
 }
@@ -173,11 +173,13 @@ func testEnumMessage(t *testing.T) protoreflect.MessageDescriptor {
 // (the lab reads it); the JSON spells them the same way.
 func TestTheTextViewNamesTheStatusEnumsAsBefore(t *testing.T) {
 	want := map[protoreflect.FullName]string{
-		"thinkpol.localapi.v1.CONNECTION_UNSPECIFIED":   "unspecified",
-		"thinkpol.localapi.v1.CONNECTION_DISCONNECTED":  "disconnected",
-		"thinkpol.localapi.v1.CONNECTION_CONNECTING":    "connecting",
-		"thinkpol.localapi.v1.CONNECTION_CONNECTED":     "connected",
-		"thinkpol.localapi.v1.CONNECTION_SERVING":       "serving",
+		"thinkpol.localapi.v1.TUNNEL_UNSPECIFIED":       "unspecified",
+		"thinkpol.localapi.v1.TUNNEL_STOPPED":           "stopped",
+		"thinkpol.localapi.v1.TUNNEL_STARTING":          "starting",
+		"thinkpol.localapi.v1.TUNNEL_RUNNING":           "running",
+		"thinkpol.localapi.v1.TUNNEL_SERVING":           "serving",
+		"thinkpol.localapi.v1.TUNNEL_RETRYING":          "retrying",
+		"thinkpol.localapi.v1.TUNNEL_REMOVED":           "removed",
 		"thinkpol.localapi.v1.HEALTH_LEVEL_UNSPECIFIED": "unspecified",
 		"thinkpol.localapi.v1.HEALTH_LEVEL_OK":          "ok",
 		"thinkpol.localapi.v1.HEALTH_LEVEL_DEGRADED":    "degraded",
@@ -186,7 +188,7 @@ func TestTheTextViewNamesTheStatusEnumsAsBefore(t *testing.T) {
 		"thinkpol.localapi.v1.MODE_DEVICE":              "device",
 		"thinkpol.localapi.v1.MODE_SERVER":              "server",
 	}
-	enums := []protoreflect.Enum{localapiv1.Connection(0), localapiv1.HealthLevel(0), localapiv1.Mode(0)}
+	enums := []protoreflect.Enum{localapiv1.Tunnel(0), localapiv1.HealthLevel(0), localapiv1.Mode(0)}
 	seen := 0
 	for _, e := range enums {
 		values := e.Descriptor().Values()
@@ -281,7 +283,7 @@ func TestANilStatusIsAnEmptyDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got map[string]any
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got["schema_version"] != float64(SchemaVersion) || got["connection"] != "unspecified" {
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got["schema_version"] != float64(SchemaVersion) || got["tunnel"] != "unspecified" {
 		t.Errorf("%v:\n%s", err, out.String())
 	}
 }

@@ -365,7 +365,7 @@ func TestADisconnectedDeviceKeepsItsLists(t *testing.T) {
 		}
 	}})
 	stored := filepath.Join(b.node.cfg.StateDir, BlobDir, blobFileName(ref.SHA256))
-	b.connection(t, Connected)
+	b.tunnel(t, TunnelRunning)
 	eventually(t, func() bool { return b.node.Status().DataPlane != nil })
 	if err := b.node.Disconnect(context.Background()); err != nil {
 		t.Fatal(err)

@@ -61,7 +61,7 @@ func (sn *session) awaitReady() (stopped bool, err error) {
 		default:
 		}
 		return nil
-	})
+	}, sn.w.reported)
 	timer := time.NewTimer(sn.sup.opts.ReadyTimeout)
 	defer timer.Stop()
 	select {
@@ -146,6 +146,10 @@ func (sn *session) serve() error {
 			// For the worker's telemetry; skipped when the socket is full.
 			if m, err := ipc.CountersMessage(sn.sup.shared.counters(transport.SpaceID(sn.w.space))); err == nil {
 				_ = sn.control.TrySend(m)
+			}
+		case <-sn.w.reportWanted:
+			if sn.control.TrySend(ipc.Message{Kind: ipc.KindReport}) != nil {
+				sn.w.reported(nil)
 			}
 		case err := <-sn.gone:
 			if errors.Is(err, io.EOF) {
@@ -299,7 +303,7 @@ func (sn *session) readReplies(gone chan<- error) {
 
 // readControl reports the first message's outcome on ready, and later on gone what
 // ended it, EOF included.
-func readControl(conn *ipc.Conn, ready, gone chan<- error, known func([]uint32) error) {
+func readControl(conn *ipc.Conn, ready, gone chan<- error, known func([]uint32) error, reported func([]byte)) {
 	m, err := conn.Receive()
 	if err == nil && m.Kind != ipc.KindReady {
 		m.CloseFiles()
@@ -315,6 +319,10 @@ func readControl(conn *ipc.Conn, ready, gone chan<- error, known func([]uint32) 
 			break
 		}
 		m.CloseFiles()
+		if m.Kind == ipc.KindReport {
+			reported(m.Payload)
+			continue
+		}
 		if m.Kind != ipc.KindListenersKnown {
 			err = fmt.Errorf("unexpected %v message", m.Kind)
 			break

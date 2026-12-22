@@ -32,12 +32,12 @@ func tp085() plan.Plan {
 		Budget:  15 * time.Minute,
 		Capture: plan.Capture{Iface: plan.Physical},
 		Steps: []plan.Step{
-			ask("connect", "With the kill switch off, connect over reality; wait until thinkpol status says connected.",
+			ask("connect", "With the kill switch off, connect over reality; wait until thinkpol status says tunnel: running.",
 				plan.Read("scutil", "--dns"), plan.Read("netstat", "-rn")),
 			ask("direct-name", "Look up a short name, new this run, that a domain or domain-suffix rule sends direct; the note is that name."),
 			ask("tunnel-name", "Look up a short name, new this run, under example.net (no rule sends it direct); the note is that name."),
 			ask("browse", "Browse one light page (no video) for about 30 s; the note is which."),
-			ask("disconnect", "Disconnect; wait until thinkpol status says disconnected."),
+			ask("disconnect", "Disconnect; wait until thinkpol status says tunnel: stopped."),
 		},
 	}
 }

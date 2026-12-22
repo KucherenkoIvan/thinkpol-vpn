@@ -62,7 +62,7 @@ grep -q 'link_mtu: 1500' /tmp/m0/mtu1500.yaml`)
 			waitStatusFor(t, server, 90*time.Second, nil, mapApplied(version))
 			waitLog(t, srv, workerApplied(version))
 			d := startUp(t, dev)
-			st := waitStatusFor(t, dev, 90*time.Second, nil, connection("connected"), linkUp)
+			st := waitStatusFor(t, dev, 90*time.Second, nil, tunnelRunning, linkUp)
 			if st.DataPlane.MTU != c.mtu {
 				t.Fatalf("overlay MTU %d, want %d", st.DataPlane.MTU, c.mtu)
 			}

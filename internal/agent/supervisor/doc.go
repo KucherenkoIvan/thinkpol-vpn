@@ -70,7 +70,10 @@
 // sends Init, waits for Ready (ReadyTimeout, 10 s by default) and only then
 // routes traffic to the worker, once it has also answered for the shared
 // listeners ("Shared listeners"; [WorkerInfo.Ready] is set from then on);
-// Stop gives it StopTimeout (5 s) before a kill.
+// Stop gives it StopTimeout (5 s) before a kill. [Supervisor.Report] asks a
+// ready worker what it says of its data plane, one question outstanding at a
+// time, and waits a second at most: a worker that doesn't answer is not
+// killed for it.
 //
 // A worker that exits is restarted with backoff ([DefaultBackoff]: 500 ms,
 // doubling up to 30 s, back to 500 ms after a run of a minute), each time

@@ -206,14 +206,14 @@ func (h *updateHost) agent(context.Context) (AgentState, error) {
 	works := f[3] != "never-connects"
 	switch {
 	case h.mode == agent.ModeServer:
-		st.Connection = agent.Serving
+		st.Tunnel = agent.TunnelServing
 		if works {
 			st.ReadySpaces = h.spaces
 		}
 	case h.connected && works:
-		st.Connection = agent.Connected
+		st.Tunnel = agent.TunnelRunning
 	case h.connected:
-		st.Connection = agent.Connecting
+		st.Tunnel = agent.TunnelStarting
 	}
 	return st, nil
 }
@@ -269,7 +269,7 @@ func TestAnUpdateToABinaryThatWorksHolds(t *testing.T) {
 			if now, _, _ := h.file(sys.DefinitionPath()); !bytes.Equal(now, def) {
 				t.Fatalf("the definition changed:\n%s", now)
 			}
-			if st, err := h.agent(context.Background()); err != nil || st.Connection != agent.Connected || st.Version != "v2" {
+			if st, err := h.agent(context.Background()); err != nil || st.Tunnel != agent.TunnelRunning || st.Version != "v2" {
 				t.Fatalf("the agent: %+v, %v", st, err)
 			}
 			h.noStaging()
@@ -303,11 +303,11 @@ func TestAFailedUpdatePutsTheInstalledBinaryBack(t *testing.T) {
 					}
 					h.expect(v1, older)
 					st, err := h.agent(context.Background())
-					want := agent.Connected
+					want := agent.TunnelRunning
 					if mode == agent.ModeServer {
-						want = agent.Serving
+						want = agent.TunnelServing
 					}
-					if err != nil || st.Connection != want || st.Version != "v1" {
+					if err != nil || st.Tunnel != want || st.Version != "v1" {
 						t.Fatalf("the agent after the rollback: %+v, %v", st, err)
 					}
 					h.noStaging()
@@ -388,7 +388,7 @@ func TestAnUpdateKeepsADisconnectedDeviceDisconnected(t *testing.T) {
 	if err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false); err != nil {
 		t.Fatalf("%v\n%s", err, h.out)
 	}
-	if st, err := h.agent(context.Background()); err != nil || st.Connection != agent.Disconnected {
+	if st, err := h.agent(context.Background()); err != nil || st.Tunnel != agent.TunnelStopped {
 		t.Fatalf("the agent: %+v, %v", st, err)
 	}
 }
@@ -413,20 +413,20 @@ func checkBack(t *testing.T, cases map[string]backCase) {
 	}
 }
 
-func device(c agent.Connection) AgentState { return AgentState{Mode: agent.ModeDevice, Connection: c} }
+func device(c agent.Tunnel) AgentState { return AgentState{Mode: agent.ModeDevice, Tunnel: c} }
 
-// A device is back as the member left it: connected or disconnected as it
-// was, connecting may come back connected; never as a server.
-func TestBackAsItWasIsTheDevicesConnection(t *testing.T) {
+// A device is back as the member left it: running or stopped as it was; one
+// still on its way up may come back anything but stopped; never as a server.
+func TestBackAsItWasIsTheDevicesTunnel(t *testing.T) {
 	checkBack(t, map[string]backCase{
-		"connected comes back connected":       {before: device(agent.Connected), now: device(agent.Connected), known: true, back: true},
-		"disconnected comes back disconnected": {before: device(agent.Disconnected), now: device(agent.Disconnected), known: true, back: true},
-		"disconnected comes back connected":    {before: device(agent.Disconnected), now: device(agent.Connected), known: true},
-		"connected comes back connecting":      {before: device(agent.Connected), now: device(agent.Connecting), known: true},
-		"connecting comes back connected":      {before: device(agent.Connecting), now: device(agent.Connected), known: true, back: true},
-		"a device comes back a server": {before: device(agent.Connected), now: AgentState{Mode: agent.ModeServer, Connection: agent.Serving},
+		"running comes back running":  {before: device(agent.TunnelRunning), now: device(agent.TunnelRunning), known: true, back: true},
+		"stopped comes back stopped":  {before: device(agent.TunnelStopped), now: device(agent.TunnelStopped), known: true, back: true},
+		"stopped comes back running":  {before: device(agent.TunnelStopped), now: device(agent.TunnelRunning), known: true},
+		"running comes back starting": {before: device(agent.TunnelRunning), now: device(agent.TunnelStarting), known: true},
+		"starting comes back running": {before: device(agent.TunnelStarting), now: device(agent.TunnelRunning), known: true, back: true},
+		"a device comes back a server": {before: device(agent.TunnelRunning), now: AgentState{Mode: agent.ModeServer, Tunnel: agent.TunnelServing},
 			known: true},
-		"connecting comes back a server connecting": {before: device(agent.Connecting), now: AgentState{Mode: agent.ModeServer, Connection: agent.Connecting},
+		"starting comes back a server starting": {before: device(agent.TunnelStarting), now: AgentState{Mode: agent.ModeServer, Tunnel: agent.TunnelStarting},
 			known: true},
 	})
 }
@@ -434,7 +434,7 @@ func TestBackAsItWasIsTheDevicesConnection(t *testing.T) {
 // A server is back serving with every worker that was ready ready again.
 func TestBackAsItWasIsTheServersReadyWorkers(t *testing.T) {
 	server := func(ready ...string) AgentState {
-		return AgentState{Mode: agent.ModeServer, Connection: agent.Serving, ReadySpaces: ready}
+		return AgentState{Mode: agent.ModeServer, Tunnel: agent.TunnelServing, ReadySpaces: ready}
 	}
 	checkBack(t, map[string]backCase{
 		"every ready worker ready again":   {before: server("a", "b"), now: server("b", "a"), known: true, back: true},
@@ -447,15 +447,15 @@ func TestBackAsItWasIsTheServersReadyWorkers(t *testing.T) {
 // new version (any, if it doesn't say); one that crashed since the binary
 // was installed, or since before, isn't.
 func TestBackAsItWasIsTheVersionAndNoCrash(t *testing.T) {
-	crashed := AgentState{Mode: agent.ModeDevice, Connection: agent.Connected, Crashed: true}
+	crashed := AgentState{Mode: agent.ModeDevice, Tunnel: agent.TunnelRunning, Crashed: true}
 	checkBack(t, map[string]backCase{
-		"unknown before, answering":              {now: device(agent.Disconnected), back: true},
+		"unknown before, answering":              {now: device(agent.TunnelStopped), back: true},
 		"unknown before, another version":        {now: AgentState{Mode: agent.ModeDevice, Version: "v0"}},
-		"another version":                        {before: device(agent.Connected), now: AgentState{Mode: agent.ModeDevice, Connection: agent.Connected, Version: "v1"}, known: true},
-		"no version reported":                    {before: device(agent.Connected), now: device(agent.Connected), known: true, back: true},
-		"crashed since the install":              {before: device(agent.Connected), now: crashed, known: true, installed: true},
+		"another version":                        {before: device(agent.TunnelRunning), now: AgentState{Mode: agent.ModeDevice, Tunnel: agent.TunnelRunning, Version: "v1"}, known: true},
+		"no version reported":                    {before: device(agent.TunnelRunning), now: device(agent.TunnelRunning), known: true, back: true},
+		"crashed since the install":              {before: device(agent.TunnelRunning), now: crashed, known: true, installed: true},
 		"crashed, and had before, not installed": {before: crashed, now: crashed, known: true, back: true},
-		"crashed, not before, not installed":     {before: device(agent.Connected), now: crashed, known: true},
+		"crashed, not before, not installed":     {before: device(agent.TunnelRunning), now: crashed, known: true},
 	})
 }
 
@@ -602,7 +602,7 @@ func TestAnUpdateInterruptedDuringTheWaitRollsBack(t *testing.T) {
 		t.Fatalf("got %v\n%s", err, h.out)
 	}
 	h.expect(v1, older)
-	if st, err := h.agent(context.Background()); err != nil || st.Version != "v1" || st.Connection != agent.Connected {
+	if st, err := h.agent(context.Background()); err != nil || st.Version != "v1" || st.Tunnel != agent.TunnelRunning {
 		t.Fatalf("the agent: %+v, %v", st, err)
 	}
 	h.noStaging()

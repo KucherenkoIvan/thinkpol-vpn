@@ -95,6 +95,8 @@ func runTestWorker() int {
 		serve = probe
 	case os.Getenv(envShared) != "":
 		serve = sharedServe
+	case os.Getenv(envReport) != "":
+		serve = reportServe
 	case os.Getenv(envReality) != "":
 		serve = realityServe
 	}

@@ -1,6 +1,7 @@
 package localapi
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"maps"
@@ -19,25 +20,24 @@ import (
 
 // The renderers write what a Client returned, which is already sanitized.
 
+// WriteStatus leaves out what nobody can act on; WriteJSON has it all.
 func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	line := func(format string, args ...any) { _, _ = fmt.Fprintf(tw, format+"\n", args...) }
 
-	line("state:\t%s", displayName(st.GetConnection()))
+	line("tunnel:\t%s", displayName(st.GetTunnel()))
+	if r := st.GetReach(); r != nil {
+		line("reach:\t%s", reachText(r))
+	}
 	health := displayName(st.GetHealth().GetLevel())
 	if p := st.GetHealth().GetProblems(); len(p) > 0 {
 		health += ": " + strings.Join(problemsWithCauses(p, st.GetHealth().GetDnsCauses()), ", ")
 	}
 	line("health:\t%s", health)
-	space := st.GetSpaceId()
-	if st.GetRemoved() {
-		space += " (removed from it)"
-	}
-	line("space:\t%s, map version %d", space, st.GetMapVersion())
+	line("space:\t%s, map version %d", st.GetSpaceId(), st.GetMapVersion())
 	if n := st.GetMapsRefused(); n > 0 {
 		line("maps refused:\t%d since the node started (the service's log says why)", n)
 	}
-	line("mode:\t%s", displayName(st.GetMode()))
 	if v := st.GetAgentVersion(); v != "" {
 		line("version:\t%s", v)
 	}
@@ -51,23 +51,8 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 	if st.GetRetrying() {
 		line("retrying:\tyes, see the service's log")
 	}
-	if dp := st.GetDataPlane(); dp != nil {
-		writeDataPlane(line, dp, now)
-	}
-	if ws := st.GetWorkers(); len(ws) > 0 {
-		line("workers:")
-		for _, wk := range ws {
-			s := "not ready"
-			if wk.GetReady() {
-				s = "ready " + ago(wk.GetReadySince(), now)
-			} else if wk.GetRestartAt() != nil {
-				s = "restarting in " + round(wk.GetRestartAt().AsTime().Sub(now)).String()
-			}
-			if !wk.GetReady() && wk.GetLastExit() != "" {
-				s += " (" + wk.GetLastExit() + ")"
-			}
-			line("  %s\t%s\t%d starts", wk.GetSpaceId(), s, wk.GetStarts())
-		}
+	for _, wk := range st.GetWorkers() {
+		line("worker:\t%s", workerText(wk, now))
 	}
 	if e := st.GetUplink(); e != nil {
 		if e.GetInterface() == "" {
@@ -78,74 +63,119 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 		}
 	}
 	if ls := st.GetPublicListeners(); len(ls) > 0 {
-		line("public listeners:")
+		line("listeners:")
 		for _, l := range ls {
-			line("  %s\trouted %d\tunauthenticated %d\tno space %d\toverloaded %d\tbound-closed %d\trejected links %d",
-				l.GetTransport(), l.GetRouted(), l.GetUnauthenticated(), l.GetNoSpace(), l.GetStreamsOverloaded(), l.GetStreamsBoundClosed(), l.GetRejected())
+			line("  %s\t%s", l.GetTransport(), listenerText(l))
 		}
+	}
+	if dp := st.GetDataPlane(); dp != nil {
+		writeDataPlane(line, dp, now)
+	}
+	switch st.GetDataPlaneError() {
+	case "":
+	case string(agent.DataPlaneNoAnswer):
+		line("links:\tunknown, the worker did not answer")
+	default:
+		line("links:\tunknown, the worker's report can't be read")
 	}
 	return tw.Flush()
 }
 
-func writeDataPlane(line func(string, ...any), dp *localapiv1.DataPlane, now time.Time) {
-	ipv6 := "on"
-	if !dp.GetIpv6() {
-		ipv6 = "off"
-		if dp.GetIpv6Off() != "" {
-			ipv6 += " (" + dp.GetIpv6Off() + ")"
+func reachText(r *localapiv1.Reach) string {
+	if r.GetRelaysUp() == 0 {
+		return "none (no relay answers)"
+	}
+	s := fmt.Sprintf("%d of %d relays", r.GetRelaysUp(), r.GetRelays())
+	if r.GetVia() != "" {
+		s += ", via " + r.GetVia()
+	}
+	return s
+}
+
+func workerText(wk *localapiv1.Worker, now time.Time) string {
+	s := "not ready"
+	if wk.GetReady() {
+		s = "ready " + ago(wk.GetReadySince(), now)
+	} else if wk.GetRestartAt() != nil {
+		s = "restarting in " + round(wk.GetRestartAt().AsTime().Sub(now)).String()
+	}
+	if !wk.GetReady() && wk.GetLastExit() != "" {
+		s += " (" + wk.GetLastExit() + ")"
+	}
+	if n := wk.GetStarts(); n > 1 {
+		s += fmt.Sprintf(", restarts: %d", n-1)
+	}
+	return s
+}
+
+func listenerText(l *localapiv1.PublicListener) string {
+	s := fmt.Sprintf("routed %d", l.GetRouted())
+	for _, c := range []struct {
+		what string
+		n    uint64
+	}{
+		{"unauthenticated", l.GetUnauthenticated()},
+		{"no space", l.GetNoSpace()},
+		{"overloaded", l.GetStreamsOverloaded()},
+		{"bound-closed", l.GetStreamsBoundClosed()},
+		{"rejected links", uint64(l.GetRejected())},
+	} {
+		if c.n > 0 {
+			s += fmt.Sprintf(", %s %d", c.what, c.n)
 		}
 	}
-	if name := dp.GetInterface(); name != "" {
-		line("interface:\t%s", name)
+	return s
+}
+
+func writeDataPlane(line func(string, ...any), dp *localapiv1.DataPlane, now time.Time) {
+	if !dp.GetIpv6() && dp.GetIpv6Off() != "" {
+		line("ipv6:\toff in the tunnel (%s)", dp.GetIpv6Off())
 	}
-	line("overlay:\tmtu %d, ipv6 %s, %d listeners", dp.GetMtu(), ipv6, dp.GetListeners())
 	if e := dp.GetLastApplyError(); e != "" {
 		line("last apply:\tfailed at %s", e)
 	}
-	if es := dp.GetEgresses(); len(es) > 0 {
-		names := make([]string, 0, len(es))
-		for _, e := range es {
-			names = append(names, fmt.Sprintf("%s (mtu %d)", e.GetName(), e.GetMtu()))
-		}
-		line("egresses:\t%s", strings.Join(names, ", "))
+	names := map[string]string{}
+	for _, p := range dp.GetPeers() {
+		names[p.GetNodeId()] = p.GetName()
 	}
-	writePeers(line, dp.GetPeers(), now)
-	writeNeighbors(line, dp.GetNeighbors())
+	name := func(id string) string { return cmp.Or(names[id], id) }
+	writeLinks(line, dp.GetNeighbors(), name)
+	writePeers(line, dp.GetPeers(), name, now)
 	if ss := dp.GetSkipped(); len(ss) > 0 {
 		line("not applied as written:")
 		for _, s := range ss {
-			line("  %s:\t%s", strings.TrimSpace(s.GetItem()+" "+s.GetNodeId()), s.GetReason())
+			line("  %s:\t%s", strings.TrimSpace(s.GetItem()+" "+name(s.GetNodeId())), s.GetReason())
 		}
 	}
 	writeCounters(line, dp.GetCounters())
 }
 
-func writePeers(line func(string, ...any), ps []*localapiv1.Peer, now time.Time) {
+func writePeers(line func(string, ...any), ps []*localapiv1.Peer, name func(id string) string, now time.Time) {
 	if len(ps) == 0 {
 		return
 	}
 	line("peers:")
 	for _, p := range ps {
-		via := "no path yet"
+		via := "no path in use"
 		if hop := p.GetFirstHop(); hop == p.GetNodeId() {
 			via = "direct"
 		} else if hop != "" {
-			via = "via " + hop
+			via = "via " + name(hop)
 		}
 		hs := "no handshake"
 		if p.GetLastHandshake() != nil {
 			hs = "handshake " + ago(p.GetLastHandshake(), now)
 		}
-		line("  %s\t%s\t%s\t%s\trx %s\ttx %s", p.GetNodeId(), strings.Join(p.GetAddresses(), " "), via, hs,
+		line("  %s\t%s\t%s\t%s\trx %s\ttx %s", name(p.GetNodeId()), strings.Join(p.GetAddresses(), " "), via, hs,
 			byteCount(p.GetRxBytes()), byteCount(p.GetTxBytes()))
 	}
 }
 
-func writeNeighbors(line func(string, ...any), ns []*localapiv1.Neighbor) {
+func writeLinks(line func(string, ...any), ns []*localapiv1.Neighbor, name func(id string) string) {
 	if len(ns) == 0 {
 		return
 	}
-	line("neighbors:")
+	line("links:")
 	for _, n := range ns {
 		state := "down"
 		if n.GetUp() {
@@ -153,51 +183,30 @@ func writeNeighbors(line func(string, ...any), ns []*localapiv1.Neighbor) {
 		}
 		var links []string
 		for _, l := range n.GetLinks() {
-			var flags []string
-			if l.GetDialed() {
-				flags = append(flags, "dialed")
-			}
-			if l.GetActive() {
-				flags = append(flags, "active")
-			}
-			if l.GetUp() {
-				flags = append(flags, "up")
-			}
-			if h := l.GetHealth(); h != localapiv1.LinkHealth_LINK_HEALTH_UNSPECIFIED {
-				health := displayName(h)
-				if r := l.GetHealthReason(); r != "" {
-					health += ": " + r
-				}
-				flags = append(flags, health)
-			}
-			desc := strings.Join(flags, " ")
-			if d := l.GetDiag(); len(d) > 0 {
-				var kv []string
-				for _, k := range slices.Sorted(maps.Keys(d)) {
-					kv = append(kv, k+"="+d[k])
-				}
-				if desc != "" {
-					desc += "; "
-				}
-				desc += strings.Join(kv, " ")
-			}
-			links = append(links, l.GetTransport()+" ("+desc+")")
+			links = append(links, linkText(l, n.GetUp()))
 		}
-		if tried := n.GetRedialsTried(); tried > 0 {
-			links = append(links, fmt.Sprintf("redialed on loss %d (moved %d, kept %d)", tried, n.GetRedialsMoved(), n.GetRedialsKept()))
-		}
-		line("  %s\t%s\trtt %s\t%s", n.GetNodeId(), state, rtt(n.GetRtt()), strings.Join(links, ", "))
+		line("  %s\t%s\trtt %s\t%s", name(n.GetNodeId()), state, rtt(n.GetRtt()), strings.Join(links, ", "))
 	}
 }
 
-func nonzero(counters map[string]uint64, prefix string, names ...string) string {
-	var parts []string
-	for _, name := range names {
-		if v := counters[prefix+name]; v > 0 {
-			parts = append(parts, fmt.Sprintf("%s %d", name, v))
-		}
+// linkText says of a link what its neighbor's line doesn't.
+func linkText(l *localapiv1.Link, neighborUp bool) string {
+	var notes []string
+	switch {
+	case !neighborUp:
+	case !l.GetUp():
+		notes = append(notes, "down")
+	case !l.GetActive():
+		notes = append(notes, "standby")
 	}
-	return strings.Join(parts, ", ")
+	if h := l.GetHealth(); h == localapiv1.LinkHealth_LINK_HEALTH_DEGRADED || h == localapiv1.LinkHealth_LINK_HEALTH_DOWN && l.GetUp() {
+		health := displayName(h)
+		if r := l.GetHealthReason(); r != "" {
+			health += ": " + r
+		}
+		notes = append(notes, health)
+	}
+	return l.GetTransport() + parenthesized(strings.Join(notes, ", "))
 }
 
 func parenthesized(s string) string {
@@ -208,18 +217,11 @@ func parenthesized(s string) string {
 }
 
 func writeCounters(line func(string, ...any), counters map[string]uint64) {
-	if n := counters["route_table.routes"]; n > 0 {
-		line("route table:\t%d routes, re-applied %d times%s", n, counters["route_table.reapplies"],
-			parenthesized(nonzero(counters, ReappliesPrefix, RouteTableTriggers()...)))
-		if events := nonzero(counters, EventsPrefix, RouteTableEvents()...); events != "" {
-			line("\trouting events seen: %s", events)
-		}
-		if ahead := counters["route_table.rules_ahead"]; ahead > 0 {
-			line("\t%d policy rules of other software come first and may route around the tunnel", ahead)
-		}
-		if ahead := counters["route_table.overlay_routes_ahead"]; ahead > 0 {
-			line("\t%d routes of other software take overlay addresses around the tunnel", ahead)
-		}
+	if n := counters["route_table.rules_ahead"]; n > 0 {
+		line("route table:\t%d policy rules of other software come first and may route around the tunnel", n)
+	}
+	if n := counters["route_table.overlay_routes_ahead"]; n > 0 {
+		line("route table:\t%d routes of other software take overlay addresses around the tunnel", n)
 	}
 	if n := counters["route_table.corrupt_records"]; n > 0 {
 		left := "no route left that no record names"
@@ -230,21 +232,14 @@ func writeCounters(line func(string, ...any), counters map[string]uint64) {
 		}
 		line("route records:\t%d corrupt (see the log for which and why); %s", n, left)
 	}
-	var drops, refusals []string
+	var drops []string
 	for _, name := range slices.Sorted(maps.Keys(counters)) {
-		v := counters[name]
-		switch {
-		case v > 0 && counterKinds[name] == dropCounter:
+		if v := counters[name]; v > 0 && counterKinds[name] == dropCounter {
 			drops = append(drops, fmt.Sprintf("%s %d", name, v))
-		case v > 0 && counterKinds[name] == refusedCounter:
-			refusals = append(refusals, fmt.Sprintf("%s %d", name, v))
 		}
 	}
 	if len(drops) > 0 {
 		line("dropped:\t%s", strings.Join(drops, ", "))
-	}
-	if len(refusals) > 0 {
-		line("refused:\t%s", strings.Join(refusals, ", "))
 	}
 }
 
@@ -342,7 +337,7 @@ func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 		case slices.Contains(st.GetHealth().GetProblems(), string(agent.ProblemPresetIncomplete)):
 			p += " (in place; laying out the rest of it failed, retrying)"
 		case !st.GetRulesEnforced():
-			p += " (applies once connected)"
+			p += " (applies once the tunnel runs)"
 		}
 		line("rule preset:\t%s", p)
 	}
@@ -372,7 +367,7 @@ func KillSwitchText(k *localapiv1.KillSwitch) string {
 	case !k.GetEnforced():
 		s += " (not enforced: " + k.GetError() + ", retrying)"
 	case k.GetActive() && !k.GetOn():
-		s += " (held by the crash posture while the connection is meant up)"
+		s += " (held by the crash posture while the tunnel is meant up)"
 	case k.GetActive():
 		s += " (in place)"
 	}

@@ -3,7 +3,6 @@
 package lab_test
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 
@@ -34,13 +33,14 @@ func TestTheCLIExitsBySysexits(t *testing.T) {
 	startResolved(t, devB, router.IPv4(lab.NetServers))
 	devB.MustExec(t, "resolvectl", "domain", devB.Interface(lab.NetDevices), "~example.org")
 	up := startUp(t, devB, "-connect=false")
-	waitStatus(t, devB, inMode("device"), connection("disconnected"))
+	waitStatus(t, devB, inMode("device"), tunnelStopped)
 	s4, _ := space.overlay(1)
 
 	res, err := cli(t, devB, as("", "", "connect"))
-	if err == nil || res.ExitCode != 1 || !regexp.MustCompile(`state: +connected`).MatchString(res.Stdout) || !strings.Contains(res.Stderr, "[dns_not_protected]") {
+	if err == nil || res.ExitCode != 1 || res.Stdout == "" || !strings.Contains(res.Stderr, "[dns_not_protected]") {
 		t.Fatalf("connect without DNS protection: %v (exit %d)\n%s%s", err, res.ExitCode, res.Stdout, res.Stderr)
 	}
+	checkStatus(t, devB, tunnelRunning)
 	ping(t, devB, s4) // the tunnel stays up
 
 	for _, cmd := range [][]string{{"status"}, {"connect"}, {"disconnect"}, {"kill-switch"}, {"kill-switch", "on"}, {"connect-on-boot", "on"}} {

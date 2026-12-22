@@ -186,7 +186,7 @@ Built in, not keys: the proof (3 s), the keep and the young window (30 s), the r
 `NeighborStatus` and `Neighbor` gain: the effective `failover`; the last action (redial, skip, return, death, hand-back), its reason and time; per endpoint, its cooldown's end and failure counts; and the redial counts as today (`RedialCounts`, `redial.go:273`), per transport. `thinkpol status`:
 
 ```
-neighbors:
+links:
   2f6c8a01d4e9b730	up 2h13m	rtt 41ms	reality (carrier degraded: loss), udp (backup healthy)
 	last: redial 14:02 (degraded: loss); next redial after 14:31; udp cooldown till 14:05
 ```

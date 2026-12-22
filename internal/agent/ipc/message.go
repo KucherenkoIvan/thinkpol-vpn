@@ -30,6 +30,9 @@ const (
 	KindBlob      Kind = 9 // one blob seed, a sealed memfd attached
 	// The worker's answer to each Listeners: JSON []uint32, the ids it has now.
 	KindListenersKnown Kind = 10
+	// Empty from the supervisor, which asks; the worker's answer is JSON, opaque
+	// here.
+	KindReport Kind = 11
 )
 
 func (k Kind) String() string {
@@ -54,6 +57,8 @@ func (k Kind) String() string {
 		return "blob"
 	case KindListenersKnown:
 		return "listeners known"
+	case KindReport:
+		return "report"
 	}
 	return fmt.Sprintf("Kind(%d)", uint8(k))
 }

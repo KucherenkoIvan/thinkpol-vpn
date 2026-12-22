@@ -59,8 +59,9 @@ func TestALinkReturnsToRealityAfterFallingBackToUDP(t *testing.T) {
 	waitLog(t, srv, workerApplied(version))
 	dev.Start(t, upCommand([]string{"THINKPOL_LAB=1", "THINKPOL_LAB_MTU_RAISE_HOLD=" + raiseHold.String()})...)
 	s4, _ := space.overlay(1)
-	waitStatusFor(t, dev, 90*time.Second, nil, connection("connected"), activeLink("reality"), overlayMTU(1370))
+	waitStatusFor(t, dev, 90*time.Second, nil, tunnelRunning, activeLink("reality"), overlayMTU(1370))
 	ping(t, dev, s4)
+	waitStatus(t, server, tunnelServing, activeLink("reality"), unsentBounds)
 	flow := dev.Start(t, "ping", "-D", "-i", "0.2", "-W", "1", s4.String())
 
 	// Reality between device-a and server-1 only: server-1's own
@@ -116,6 +117,18 @@ func activeLink(transport string) statusCheck {
 		}
 		return fmt.Errorf("no active %s link", transport)
 	}
+}
+
+// unsentBounds: every reality link that is up shows its connection's bound.
+func unsentBounds(st nodeStatus) error {
+	for _, n := range st.DataPlane.Neighbors {
+		for _, l := range n.Links {
+			if _, ok := l.unsentBound(); l.Transport == "reality" && l.Up && !ok {
+				return fmt.Errorf("the link to %s shows no unsent_bound", n.NodeID)
+			}
+		}
+	}
+	return nil
 }
 
 // linksTo: a device has n links to its neighbors, all told.

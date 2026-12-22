@@ -211,9 +211,6 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	if err == nil || res.ExitCode != 1 || !strings.Contains(res.Stderr, "[kill_switch_overlay_routes]") {
 		t.Errorf("kill-switch on: exit %d, stderr %q", res.ExitCode, res.Stderr)
 	}
-	if out := dev.MustExec(t, "thinkpol", "status"); !strings.Contains(out, "overlay only") {
-		t.Errorf("the status doesn't say overlay only:\n%s", out)
-	}
 
 	// A crash takes the TUN along: the node addresses stay unreachable,
 	// whatever the other VPN routes around them or on one of them.
