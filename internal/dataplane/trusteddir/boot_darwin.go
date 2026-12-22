@@ -8,9 +8,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// BootSession names this boot of the machine. A directory outlives a
-// reboot and what its records name (routes, pf references) doesn't, so a
-// record stamped with another boot session holds nothing.
+// BootSession names this boot of the machine. A directory outlives a reboot and
+// what its records name (routes, pf references) doesn't, so a record stamped with
+// another boot session holds nothing.
 func BootSession() (string, error) { return bootSession() }
 
 var bootSession = sync.OnceValues(func() (string, error) {
