@@ -187,37 +187,27 @@ func (c *Conn) TrySend(m Message) error {
 	return nil
 }
 
-func (c *Conn) TrySendDatagram(h DatagramHeader, d []byte) error {
-	return c.sendDatagram(h, d, false)
-}
+// TrySendDatagrams drops them all if there is no room, as TrySend does.
+func (c *Conn) TrySendDatagrams(m *Datagrams) error { return c.sendDatagrams(m, false) }
 
-func (c *Conn) SendDatagram(h DatagramHeader, d []byte) error {
-	return c.sendDatagram(h, d, true)
-}
+func (c *Conn) SendDatagrams(m *Datagrams) error { return c.sendDatagrams(m, true) }
 
-func (c *Conn) sendDatagram(h DatagramHeader, d []byte, block bool) error {
-	if len(d) > MaxDatagramSize {
-		return fmt.Errorf("ipc: datagram of %d bytes is over %d", len(d), MaxDatagramSize)
-	}
-	var head [1 + DatagramHeaderSize]byte
-	head[0] = byte(KindDatagram)
-	h.Put(head[1:])
-	bufs := [][]byte{head[:], d}
+func (c *Conn) sendDatagrams(m *Datagrams, block bool) error {
 	var sendErr error
 	ctrlErr := c.raw.Write(func(fd uintptr) bool {
-		_, sendErr = unix.SendmsgBuffers(int(fd), bufs, nil, nil, unix.MSG_DONTWAIT)
+		sendErr = unix.Sendmsg(int(fd), m.b, nil, nil, unix.MSG_DONTWAIT)
 		// Returning false waits for writability and calls again.
 		return !block || !errors.Is(sendErr, unix.EAGAIN)
 	})
 	if ctrlErr != nil {
-		return fmt.Errorf("ipc: send %v: %w", KindDatagram, ctrlErr)
+		return fmt.Errorf("ipc: send %v: %w", KindDatagrams, ctrlErr)
 	}
 	if errors.Is(sendErr, unix.EAGAIN) {
 		c.drops.Add(1)
 		return ErrFull
 	}
 	if sendErr != nil {
-		return fmt.Errorf("ipc: send %v: %w", KindDatagram, sendErr)
+		return fmt.Errorf("ipc: send %v: %w", KindDatagrams, sendErr)
 	}
 	return nil
 }

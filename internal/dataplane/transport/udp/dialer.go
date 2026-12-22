@@ -29,38 +29,34 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 		return nil, fmt.Errorf("udp: dial: %w", err)
 	}
 	secret := cfg.Credential
-	return &dialLink{
-		t:       t,
-		conn:    conn,
-		secret:  secret,
-		out:     &rotatingID{secret: secret, dir: toListener},
-		sender:  newSenderID(t.now()),
-		send:    newAEAD(secret, toListener),
-		recv:    newAEAD(secret, toDialer),
-		padding: cfg.Shaping.Padding,
-		rbuf:    make([]byte, maxDatagram+1),
-	}, nil
+	dl := &dialLink{
+		conn:   conn,
+		secret: secret,
+		recv:   newAEAD(secret, toDialer),
+	}
+	send, out := newAEAD(secret, toListener), &rotatingID{secret: secret, dir: toListener}
+	dl.writer = writer{
+		t: t, pc: transport.NewBatchConn(conn.(*net.UDPConn)), meter: new(transport.SendMeter), sender: newSenderID(t.now()),
+		seals:  func() (cipher.AEAD, *rotatingID, transport.Padding) { return send, out, cfg.Shaping.Padding },
+		to:     func() net.Addr { return nil },
+		closed: dl.closedErr,
+	}
+	return dl, nil
 }
 
 type dialLink struct {
-	t       *Transport
-	conn    net.Conn
-	secret  []byte
-	out     *rotatingID
-	sender  senderID
-	send    cipher.AEAD
-	recv    cipher.AEAD
-	padding transport.Padding
+	conn   net.Conn // read and written through the writer's pc
+	secret []byte
+	recv   cipher.AEAD
+	writer
 
-	counter atomic.Uint64
-	closed  atomic.Bool
+	isClosed atomic.Bool
 	admitLadder
-	meter transport.SendMeter
 
 	readMu  sync.Mutex
-	rbuf    []byte
-	pending []byte  // frames of the last datagram not yet read, in rbuf
-	senders senders // a restarted listener is a new sender
+	batch   []transport.Datagram // read, not yet opened
+	pending []byte               // frames of the last datagram opened, not yet read, in batch's memory
+	senders senders              // a restarted listener is a new sender
 	in      idWindow
 }
 
@@ -78,16 +74,22 @@ func (dl *dialLink) ReadPacket(p []byte) (int, error) {
 	defer dl.readMu.Unlock()
 	var b backoff
 	for {
-		if packet, rest := nextFrame(dl.pending); packet != nil {
-			dl.pending = rest
+		var packet []byte
+		if packet, dl.pending = nextFrame(dl.pending); packet != nil {
 			if len(packet) > len(p) {
 				return 0, io.ErrShortBuffer
 			}
 			return copy(p, packet), nil
 		}
-		n, err := dl.conn.Read(dl.rbuf)
-		if err != nil {
-			if dl.closed.Load() || errors.Is(err, net.ErrClosed) {
+		if len(dl.batch) > 0 {
+			d := dl.batch[0].B
+			dl.batch = dl.batch[1:]
+			dl.pending = dl.receive(d)
+			continue
+		}
+		var err error
+		if dl.batch, err = dl.pc.ReadBatch(); err != nil {
+			if dl.isClosed.Load() || errors.Is(err, net.ErrClosed) {
 				return 0, transport.ClosedError(nil)
 			}
 			var netErr net.Error
@@ -99,7 +101,6 @@ func (dl *dialLink) ReadPacket(p []byte) (int, error) {
 			return 0, transport.ClosedError(fmt.Errorf("udp: read: %w", err))
 		}
 		b.reset()
-		dl.pending = dl.receive(dl.rbuf[:n])
 	}
 }
 
@@ -119,29 +120,15 @@ func (dl *dialLink) receive(d []byte) []byte {
 	return o.frames
 }
 
-func (dl *dialLink) WritePacket(p []byte) error {
-	if err := transport.CheckPacketSize(p); err != nil {
-		return err
-	}
-	if dl.closed.Load() {
+func (dl *dialLink) closedErr() error {
+	if dl.isClosed.Load() {
 		return transport.ClosedError(nil)
 	}
-	now := dl.t.now()
-	bp := datagramPool.Get().(*[]byte)
-	defer datagramPool.Put(bp)
-	*bp = seal((*bp)[:0], dl.send, dl.out.at(epochOf(now)), dl.sender, now, dl.counter.Add(1)-1, p, dl.padding)
-	if _, err := dl.conn.Write(*bp); err != nil {
-		if dl.closed.Load() {
-			return transport.ClosedError(nil)
-		}
-		return writeError(err)
-	}
-	dl.meter.Sent(1, len(p), len(*bp)-Overhead-len(p), len(*bp))
 	return nil
 }
 
 func (dl *dialLink) Close() error {
-	if dl.closed.Swap(true) {
+	if dl.isClosed.Swap(true) {
 		return nil
 	}
 	return dl.conn.Close()

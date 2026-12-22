@@ -254,5 +254,3 @@ func nextFrame(frames []byte) (packet, rest []byte) {
 	}
 	return frames[frameHeader : frameHeader+n], frames[frameHeader+n:]
 }
-
-var datagramPool = sync.Pool{New: func() any { b := make([]byte, 0, maxDatagram); return &b }}

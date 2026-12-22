@@ -124,11 +124,11 @@ func readData(data *ipc.Conn, shared *sharedListeners, cancel context.CancelCaus
 			return
 		}
 		m.CloseFiles()
-		if m.Kind != ipc.KindDatagram {
+		if m.Kind != ipc.KindDatagrams {
 			cancel(fmt.Errorf("worker: unexpected %v message on the data socket", m.Kind))
 			return
 		}
-		if err := shared.datagram(m.Payload); err != nil {
+		if err := shared.datagrams(m.Payload); err != nil {
 			cancel(fmt.Errorf("worker: %w", err))
 			return
 		}

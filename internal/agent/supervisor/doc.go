@@ -414,6 +414,12 @@
 // within one supervisor's lifetime and, but for RESIDUAL-RISKS.md RR34,
 // across its restarts. The worker decrypts and filters again.
 //
+// Datagrams that already wait at the public socket are read together
+// ([transport.BatchConn]), each is judged alone, and neighbours of one space go
+// to its worker as one message; replies come back and leave the same way.
+// Nothing waits for more to come. A message holds one space's datagrams only,
+// and a full socket drops it whole.
+//
 // The worker's replies come back over the same socket and leave through
 // the public socket it names, but only to a source address that one of the
 // space's own authenticated, fresh, non-replayed datagrams came from,
@@ -483,7 +489,7 @@
 // buckets per space, or tc classes per veth) and for splitting spare
 // capacity under load: the shared listeners ask Allow before forwarding a
 // datagram or sending a reply, and Charge once the worker's socket
-// accepted it or it went out. A handed-over stream's bytes never pass
+// accepted it or it went out, for a whole message (at most 64 KiB) at once. A handed-over stream's bytes never pass
 // through the supervisor, so its cap sits elsewhere: a pacing rate set on
 // the socket before the handoff limits only what the node sends on it;
 // uploads need policing (tc ingress, or an IFB device) or a read-rate

@@ -43,6 +43,11 @@
 // current, but opens no link), so batching and cover traffic can come
 // later without changing what receivers accept.
 //
+// The datagrams of packets the path layer already has queued are written
+// together, and those already waiting are read together ([transport.BatchConn];
+// on Linux recvmmsg and sendmmsg, with UDP_GRO and UDP_SEGMENT). On the wire
+// they are the same datagrams, only closer together, and none waits for another.
+//
 // # Shaping
 //
 // Each end pads what it sends as its transport.Shaping says (the dialer's
@@ -177,7 +182,7 @@
 // transport's Router finds each datagram's credential by connection id,
 // authenticates it (tag and timestamp) and filters replays per credential,
 // then names its space; the supervisor forwards it as is to that space's
-// worker, whose Listener ([Transport.ListenForwarded] over a net.PacketConn
+// worker, whose Listener ([Transport.ListenForwarded] over a transport.BatchConn
 // fed by the supervisor) decrypts and filters again. So a replay, which
 // anyone with a passive tap can send, never reaches a worker or costs its
 // space anything while that supervisor runs. The supervisor keeps one

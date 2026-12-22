@@ -47,6 +47,7 @@ var (
 	_ transport.PacketRoutable   = (*Transport)(nil)
 	_ transport.LinkMTUDefaulter = (*Transport)(nil)
 	_ transport.SendMTULimiter   = (*Transport)(nil)
+	_ transport.BatchWriter      = (*writer)(nil)
 )
 
 func New(o Options) *Transport {
@@ -128,7 +129,7 @@ func (t *Transport) ListenPacket(ctx context.Context, cfg transport.ListenConfig
 // and refuses what was sealed before then. The rule here would refuse no replay
 // the Router lets through, only a dialer whose clock runs behind and the datagrams
 // queued before it started.
-func (t *Transport) ListenForwarded(pc net.PacketConn, admission transport.Admission) (transport.Listener, error) {
+func (t *Transport) ListenForwarded(pc transport.BatchConn, admission transport.Admission) (transport.Listener, error) {
 	return newListener(t, pc, admission.Peers, admission.Camouflage, transport.StartRule{}), nil
 }
 
@@ -143,8 +144,8 @@ func listenNetwork(ap netip.AddrPort) string {
 
 // ListenOn owns pc from now on. A worker behind a shared listener uses
 // ListenForwarded instead.
-func (t *Transport) ListenOn(pc net.PacketConn, admission transport.Admission) *Listener {
-	return newListener(t, pc, admission.Peers, admission.Camouflage, startedAt(t))
+func (t *Transport) ListenOn(pc *net.UDPConn, admission transport.Admission) *Listener {
+	return newListener(t, transport.NewBatchConn(pc), admission.Peers, admission.Camouflage, startedAt(t))
 }
 
 func (t *Transport) PacketRouter(peers transport.Peers) transport.PacketRouter {

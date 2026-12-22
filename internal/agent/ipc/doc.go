@@ -9,7 +9,7 @@
 //     control message is never queued behind bulk data. The supervisor hands a stream over without
 //     blocking (Conn.TrySend): a full socket refuses the connection.
 //   - the data socket (DataFD = 4): forwarded datagrams both ways. The
-//     supervisor sends without blocking (Conn.TrySendDatagram), so a
+//     supervisor sends without blocking (Conn.TrySendDatagrams), so a
 //     slow or stuck worker drops datagrams instead of blocking the
 //     supervisor; the drops are counted. The worker sends its replies
 //     blocking, which holds up only itself.
@@ -35,9 +35,10 @@
 //	supervisor → worker  Blob    (a sealed memfd attached) each of the space's blob seeds, once per worker, before the Config that names it
 //	supervisor → worker  Stop    (empty) shut down and exit 0
 //
-// The data socket carries only Datagram messages, both ways: a
-// DatagramHeader (the shared listener's id and the remote address: where
-// it came from, or where the reply goes), then the datagram, untouched.
+// The data socket carries only Datagrams messages, both ways: one or more
+// datagrams that were read or written together, each behind a DatagramHeader
+// (the shared listener's id and the remote address: where it came from, or
+// where the reply goes) and its length, untouched.
 //
 // EOF on the control socket means the other side is gone. Kinds a side
 // doesn't know are errors, not ignored: both ends are always the same

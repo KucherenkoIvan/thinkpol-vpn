@@ -284,16 +284,16 @@ func (sn *session) readReplies(gone chan<- error) {
 			return
 		}
 		m.CloseFiles()
-		if m.Kind != ipc.KindDatagram {
+		if m.Kind != ipc.KindDatagrams {
 			gone <- fmt.Errorf("unexpected %v message", m.Kind)
 			return
 		}
-		h, d, err := ipc.ParseDatagram(m.Payload)
-		if err != nil {
+		if err := ipc.EachRun(m.Payload, func(h ipc.DatagramHeader, ds [][]byte) {
+			sn.sup.shared.reply(transport.SpaceID(sn.w.space), h, ds)
+		}); err != nil {
 			gone <- err
 			return
 		}
-		sn.sup.shared.reply(transport.SpaceID(sn.w.space), h, d)
 	}
 }
 
