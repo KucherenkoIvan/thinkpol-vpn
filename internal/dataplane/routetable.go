@@ -13,59 +13,49 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// RouteTable enforces the rules in the OS routing table (route-table
-// mode): everything but the direct destinations and the links' endpoints
-// into the TUN. Enforce puts w in place, all or nothing, and keeps trying
-// the last w it was given while that fails; Close removes everything.
+// RouteTable enforces the rules in the OS routing table: everything but the
+// direct destinations and the links' endpoints into the TUN. Enforce is all or
+// nothing, and keeps trying the last w it was given while that fails; Close
+// removes everything.
 type RouteTable interface {
 	Enforce(ctx context.Context, w RouteTableWant) error
 	Status() RouteTableStatus
 	Close() error
 }
 
-// RouteTableWant is what route-table enforcement puts in place.
 type RouteTableWant struct {
-	// TUN is the overlay interface: everything not direct goes there.
 	TUN string
-	// Overlay are the space's overlay networks, routed into the TUN ahead
-	// of everything else.
+	// Overlay is routed into the TUN ahead of everything else.
 	Overlay []netip.Prefix
-	// Direct are the destinations that go around the tunnel, through the
-	// physical default route (the rules' direct set). Nil is none.
+	// Direct goes around the tunnel, through the physical default route. Nil is
+	// none.
 	Direct *lists.Set
-	// Bypass are the link endpoints: always around the tunnel, so links
-	// never loop into it.
+	// Bypass are the link endpoints: always around the tunnel, so links never
+	// loop into it.
 	Bypass []netip.Addr
 	// IPv6 says the TUN carries IPv6. Without it IPv6 is unreachable but
 	// for direct destinations and endpoints.
 	IPv6 bool
-	// Nodes are the other nodes' overlay addresses the map gives, inside
-	// the overlay's networks: what a device that routes the overlay
-	// alone takes into the TUN (the agent's choice).
+	// Nodes are the other nodes' overlay addresses: what a device that routes
+	// the overlay alone takes into the TUN.
 	Nodes []netip.Addr
 }
 
-// RouteTableStatus is how route-table enforcement stands: numbers and
-// codes only.
+// RouteTableStatus holds numbers and codes only.
 type RouteTableStatus struct {
-	// Enforced says the OS routing table holds the rules now; false
-	// without a RouteTable, before its first enforcement, and while
-	// putting it (back) in place fails, which Error then says.
+	// Enforced says the OS routing table holds the rules now; Error says why
+	// putting them in place fails.
 	Enforced bool
 	Error    RouteTableError
-	// GuardEnforced says the leak guard is in place (what routing can't
-	// confine, interface-bound sockets); false without one, and while
-	// applying it fails, which GuardError then says.
+	// GuardEnforced says the leak guard is in place: it confines interface-bound
+	// sockets, which routing can't.
 	GuardEnforced bool
 	GuardError    RouteTableError
-	// Routes is how many routes the tunnel's table holds, LastApply how
-	// long putting the last change in place took, Reapplies how often it
-	// was checked again, after any trigger (ReappliesBy).
-	Routes    int
-	LastApply time.Duration
-	Reapplies uint64
-	// ReappliesBy splits Reapplies by what triggered each; Events counts
-	// the routing events the watcher was told of, by kind.
+	// Routes is how many the tunnel's table holds, LastApply how long putting
+	// the last change in place took.
+	Routes      int
+	LastApply   time.Duration
+	Reapplies   uint64
 	ReappliesBy RouteTableTriggers
 	Events      RouteTableEvents
 	// RulesAhead counts other software's policy rules ahead of the
@@ -75,53 +65,44 @@ type RouteTableStatus struct {
 	// table can't outrank (macOS): those peers' traffic leaves in the
 	// clear.
 	OverlayAhead int
-	// CorruptRecords counts the route records found corrupt in this boot
-	// (macOS; the log names each and says why): the routes they named
-	// count as foreign (an owner already running when its record went bad
-	// still removes its own).
+	// CorruptRecords counts the route records found corrupt in this boot (macOS;
+	// the log says why): the routes they named count as foreign.
 	CorruptRecords int
 	// UnownedRoutes counts the routes with thinkpol's route flag that no
 	// record names (macOS): with a corrupt record, its leftovers.
 	UnownedRoutes int
 }
 
-// RouteTableTriggers counts the route table's re-applies by trigger:
-// Change, a burst of routing events; Backstop, a minute without one;
-// Retry, while putting it back or the leak guard failed; Resume, the check
-// after each new enforcement; Guard, the leak guard's own event or its
-// watch subscribed again (the guard alone is put back).
+// RouteTableTriggers counts re-applies: Change, a burst of routing events;
+// Backstop, a minute without one; Retry, while putting it back or the leak
+// guard failed; Resume, the check after each new enforcement; Guard, the leak
+// guard's own event or a renewed watch (only the guard is put back).
 type RouteTableTriggers struct {
 	Change, Backstop, Retry, Resume, Guard uint64
 }
 
-// RouteTableEvents counts the routing events the route table's watcher
-// was told of, each before a burst is coalesced: Links, an interface came,
-// went or changed flags; Addresses, an address came or went (macOS);
-// Routes, a route of other software's (or the kernel's) it watches
-// changed; OwnRoutes, a route of thinkpol's went or (macOS) changed,
-// by its own write or other software's; Rules, a rule of its own changed
-// (Linux); Lost, events assumed to matter unseen: the kernel dropped them
-// or (macOS) a read couldn't be parsed.
+// RouteTableEvents counts routing events before a burst is coalesced.
+// OwnRoutes are changes to thinkpol's routes, by its own write or other
+// software's. Addresses is macOS only, Rules Linux only. Lost are events
+// assumed to matter unseen: the kernel dropped them or (macOS) a read couldn't
+// be parsed.
 type RouteTableEvents struct {
 	Links, Addresses, Routes, OwnRoutes, Rules, Lost uint64
 }
 
-// RouteTableError says what is wrong with the OS routing table or its
-// leak guard (RouteTableStatus): a code; the log has the detail.
+// RouteTableError is a code; the log has the detail.
 type RouteTableError string
 
 const (
-	RouteTableApplyFailed   RouteTableError = "apply_failed"   // putting the rules in place failed
-	RouteTableReapplyFailed RouteTableError = "reapply_failed" // putting them back failed
-	RouteTableUnsupported   RouteTableError = "unsupported"    // the OS can't hold them
-	RouteTableTUNDown       RouteTableError = "tun_down"       // the TUN is down: traffic is blocked
-	RouteTableGuardFailed   RouteTableError = "guard_failed"   // applying the leak guard failed
-	// RouteTableGuardUnsupported: the OS can't hold the leak guard;
-	// interface-bound sockets aren't confined.
+	RouteTableApplyFailed   RouteTableError = "apply_failed"
+	RouteTableReapplyFailed RouteTableError = "reapply_failed"
+	RouteTableUnsupported   RouteTableError = "unsupported"
+	RouteTableTUNDown       RouteTableError = "tun_down" // traffic is blocked
+	RouteTableGuardFailed   RouteTableError = "guard_failed"
+	// Interface-bound sockets aren't confined.
 	RouteTableGuardUnsupported RouteTableError = "guard_unsupported"
 )
 
-// endpointsOf are the addresses the node dials its links on.
 func endpointsOf(pc PathConfig) []netip.Addr {
 	var out []netip.Addr
 	for _, l := range pc.Table.Links {
@@ -135,23 +116,18 @@ func endpointsOf(pc PathConfig) []netip.Addr {
 	return slices.Compact(out)
 }
 
-// osRoutes is the engine's side of the OS routing table: its RouteTable
-// (nil leaves the OS routing alone) and the last Want it was given. It
-// keeps one order: the direct routes shrink before the router's table
-// changes and grow after (around), so a destination the rules stop
-// sending direct never leaves in the clear meanwhile.
+// osRoutes keeps one order: the direct routes shrink before the router's table
+// changes and grow after, so a destination the rules stop sending direct never
+// leaves in the clear meanwhile. A nil table leaves the OS routing alone.
 type osRoutes struct {
 	table RouteTable
 	want  *RouteTableWant
-	// mu is the engine's, let go while the table changes; warn logs.
+	// mu is the engine's, let go while the table changes.
 	mu   *sync.Mutex
 	warn func(msg string, err error)
 }
 
-// around changes the router's table (change, failing at the step it
-// returns) between shrinking the OS table's direct routes to what direct
-// keeps and putting want in place, read once change is done. trace (nil:
-// none) marks the shrink and the growth, where there is a route table.
+// want is read once change is done.
 func (o *osRoutes) around(ctx context.Context, direct *lists.Set, change func() (Step, error), want func() RouteTableWant, trace *applyTrace) (Step, error) {
 	shrinkErr := o.shrink(ctx, direct)
 	if o.table != nil {
@@ -170,10 +146,9 @@ func (o *osRoutes) around(ctx context.Context, direct *lists.Set, change func() 
 	return "", nil
 }
 
-// shrink takes out of the OS routing table the direct prefixes direct no
-// longer holds. If that fails it falls back to nothing direct (everything
-// into the TUN, where the router drops what it calls direct): fail
-// closed. What is still wrong is returned, for grow.
+// shrink falls back to nothing direct when removing routes fails (the router
+// drops what it calls direct): fail closed. What is still wrong is returned,
+// for grow.
 func (o *osRoutes) shrink(ctx context.Context, direct *lists.Set) error {
 	if o.table == nil || o.want == nil {
 		return nil
@@ -202,7 +177,6 @@ func (o *osRoutes) shrink(ctx context.Context, direct *lists.Set) error {
 	return errors.Join(err, ferr)
 }
 
-// grow puts w, the compiled rules, into the OS routing table.
 func (o *osRoutes) grow(ctx context.Context, w RouteTableWant, shrinkErr error) error {
 	if o.table == nil {
 		return nil
@@ -222,16 +196,14 @@ func (o *osRoutes) status() RouteTableStatus {
 	return o.table.Status()
 }
 
-// enforce puts w in place with mu let go meanwhile (the engine's serial
-// keeps everything else that changes it out).
+// enforce lets mu go meanwhile; the engine's serial keeps everything else that
+// changes o.want out.
 func (o *osRoutes) enforce(ctx context.Context, w RouteTableWant) error {
 	o.mu.Unlock()
 	defer o.mu.Lock()
 	return o.table.Enforce(ctx, w)
 }
 
-// routeTableWant is what the OS routing table should hold for what runs
-// now.
 func (e *Engine) routeTableWant() RouteTableWant {
 	return RouteTableWant{
 		TUN:     e.tunName,
@@ -243,10 +215,8 @@ func (e *Engine) routeTableWant() RouteTableWant {
 	}
 }
 
-// nodesOf are the overlay addresses s gives its peers inside oc's
-// networks, but oc's own, sorted: every peer's, skipped ones too (the
-// router drops what it can't carry), IPv6 ones whether or not the
-// overlay carries IPv6.
+// nodesOf includes skipped peers' addresses (the router drops what it can't
+// carry), and IPv6 ones whether or not the overlay carries IPv6.
 func nodesOf(s netmap.Section, oc OverlayConfig) []netip.Addr {
 	var out []netip.Addr
 	for _, p := range s.Peers {
@@ -260,7 +230,7 @@ func nodesOf(s netmap.Section, oc OverlayConfig) []netip.Addr {
 	return slices.Compact(out)
 }
 
-// warn logs msg, and err (which may quote the map) at debug level only.
+// err may quote the map, so it goes to debug level only.
 func (e *Engine) warn(msg string, err error) {
 	if e.cfg.Log != nil {
 		e.cfg.Log.Warn(msg)

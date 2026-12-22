@@ -13,12 +13,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/nsthread"
 )
 
-// baselineSysctls are the network sysctls every space's namespace gets. The
-// supervisor sets them (the worker has no /proc and can't): loose reverse-path
+// baselineSysctls are what every space's namespace gets: loose reverse-path
 // filtering, so the overlay's and relays' asymmetric paths aren't dropped, and
-// forwarding, for egress. Whether anything is forwarded is the space's
-// own table's to say (applySpaceTable: nothing without egress), and the root
-// namespace's tables enforce it whatever the space does with its own.
+// forwarding, for egress. Whether anything is forwarded is the tables' to say.
 var baselineSysctls = map[string]string{
 	"net/ipv4/conf/all/rp_filter":     "2",
 	"net/ipv4/conf/default/rp_filter": "2",
@@ -26,11 +23,9 @@ var baselineSysctls = map[string]string{
 	"net/ipv6/conf/all/forwarding":    "1",
 }
 
-// setNetSysctls sets kv (keys relative to /proc/sys) in the network namespace
-// nsFd. A thread of its own enters a private mount namespace and the target
-// network namespace, mounts a fresh proc there (the supervisor is in the
-// initial user namespace, so no masked-proc restriction applies) and writes
-// the values; nsthread moves it back and keeps it off the scheduler.
+// setNetSysctls sets kv (keys relative to /proc/sys) in the network namespace nsFd,
+// through a proc mounted for it in a private mount namespace. The supervisor is in
+// the initial user namespace, so no masked-proc restriction applies.
 func setNetSysctls(nsFd int, kv map[string]string) error {
 	if len(kv) == 0 {
 		return nil

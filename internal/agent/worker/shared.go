@@ -13,34 +13,24 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// SharedListener is one of the supervisor's public listeners, as this
-// worker is served by it: the datagrams or connections the supervisor
-// authenticated as this space's.
+// SharedListener is one of the supervisor's public listeners; it brings only
+// what the supervisor authenticated as this space's.
 type SharedListener struct {
-	// ID tags what the supervisor forwards; never reused for another
-	// listener.
-	ID uint32
-	// Transport is the transport's name in the map; Stream is set for a
-	// stream transport.
+	// ID is never reused for another listener.
+	ID        uint32
 	Transport string
 	Stream    bool
-	// Address is the public address the supervisor listens on.
-	Address string
-	// Handoff is a stream transport's handoff settings for the listener,
-	// from the supervisor's public listener.
-	Handoff []byte
+	Address   string
+	Handoff   []byte
 	// Done is closed when the supervisor no longer has the listener.
 	Done <-chan struct{}
 
-	packets *forwardedConn               // a datagram transport's
-	streams chan transport.StreamHandoff // a stream transport's
+	packets *forwardedConn
+	streams chan transport.StreamHandoff
 }
 
-// Listen is the transport's listener for what the supervisor forwards on
-// this listener: the worker's counterpart of Transport.Listen, so the data
-// plane serves it like any other listener. Listen once per listener: the
-// listener ends when the supervisor drops it (Done) and closing it is
-// final.
+// Listen is the worker's counterpart of Transport.Listen. Call it once per
+// listener: closing what it returns is final.
 func (l SharedListener) Listen(reg *transport.Registry, admission transport.Admission) (transport.Listener, error) {
 	t, ok := reg.Get(l.Transport)
 	if !ok {
@@ -75,32 +65,23 @@ func (l SharedListener) Listen(reg *transport.Registry, admission transport.Admi
 	return hl, nil
 }
 
-// SharedDrops are what the worker dropped of what the supervisor forwarded.
 type SharedDrops struct {
-	// QueueFull counts datagrams and connections dropped because the
-	// listener's reader fell behind.
+	// QueueFull: the listener's reader fell behind.
 	QueueFull uint64
-	// UnknownListener counts those for a listener the worker doesn't have
-	// (any more), or of the wrong kind.
+	// UnknownListener: the worker doesn't have the listener (any more), or
+	// it is of the wrong kind.
 	UnknownListener uint64
 }
 
 const (
-	// forwardedQueue bounds the datagrams waiting for a shared listener's
-	// reader; more are dropped, as the network would.
 	forwardedQueue = 1024
-	// streamQueue bounds the connections waiting to be taken.
-	streamQueue = 64
+	streamQueue    = 64
 )
 
-// replySender is the worker's data socket, as its listeners write to it.
 type replySender interface {
 	SendDatagram(ipc.DatagramHeader, []byte) error
 }
 
-// sharedListeners is the worker's side of the shared listeners: it keeps
-// one entry per listener the supervisor announced, and dispatches what the
-// supervisor forwards to it.
 type sharedListeners struct {
 	send replySender
 
@@ -124,8 +105,7 @@ func newSharedListeners(send replySender) *sharedListeners {
 	return s
 }
 
-// update makes the set ls, keeping the entries of listeners that stay (the
-// supervisor never reuses an id), and returns it.
+// The supervisor never reuses an id, so an entry with the same id stays.
 func (s *sharedListeners) update(ls []ipc.Listener) []SharedListener {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -170,7 +150,6 @@ func (e *sharedEntry) close() {
 	e.closing.Do(func() { close(e.done) })
 }
 
-// datagram dispatches one Datagram message's payload from the data socket.
 func (s *sharedListeners) datagram(payload []byte) error {
 	h, d, err := ipc.ParseDatagram(payload)
 	if err != nil {
@@ -184,8 +163,6 @@ func (s *sharedListeners) datagram(payload []byte) error {
 	return nil
 }
 
-// stream takes over a connection the supervisor handed over; its
-// connections are closed if nobody can take it.
 func (s *sharedListeners) stream(listener uint32, h transport.StreamHandoff) {
 	e := (*s.byID.Load())[listener]
 	if e == nil || e.streams == nil {
@@ -204,20 +181,17 @@ func (s *sharedListeners) stream(listener uint32, h transport.StreamHandoff) {
 	}
 }
 
-// forwardedConn is a worker's view of one public datagram socket: it reads
-// what the supervisor forwarded and sends replies back to it, to go out
-// through the public socket.
+// forwardedConn is a worker's view of one public datagram socket: replies go
+// back to the supervisor, out through the public socket.
 type forwardedConn struct {
-	id    uint32
-	local net.Addr
-	send  replySender
-	in    chan forwarded
-	done  <-chan struct{} // the listener went
-	// closed is closed by Close.
+	id        uint32
+	local     net.Addr
+	send      replySender
+	in        chan forwarded
+	done      <-chan struct{} // the listener went
 	closed    chan struct{}
 	closeOnce sync.Once
-	// dropped counts datagrams dropped because the reader fell behind.
-	dropped *atomic.Uint64
+	dropped   *atomic.Uint64
 }
 
 type forwarded struct {
@@ -235,7 +209,7 @@ func newForwardedConn(l ipc.Listener, send replySender, done <-chan struct{}, dr
 	return &forwardedConn{id: l.ID, local: local, send: send, in: make(chan forwarded, forwardedQueue), done: done, closed: make(chan struct{}), dropped: dropped}
 }
 
-// deliver queues a datagram; d is the conn's from now on.
+// deliver takes ownership of d.
 func (fc *forwardedConn) deliver(from netip.AddrPort, d []byte) {
 	if fc.isClosed() {
 		return
@@ -286,8 +260,6 @@ func (fc *forwardedConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 	return len(p), nil
 }
 
-// Close ends reads and writes for good; what the supervisor forwards to the
-// listener from then on is dropped.
 func (fc *forwardedConn) Close() error {
 	fc.closeOnce.Do(func() { close(fc.closed) })
 	return nil

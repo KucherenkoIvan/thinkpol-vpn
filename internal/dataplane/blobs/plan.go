@@ -6,17 +6,12 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// PlanFrom is what a node's map asks of its service: a node that only
-// fetches (a device) holds the blobs its section names; one that serves
-// (a server's worker) every blob of the header, the availability set it
-// passes on, named where its section names them. A
-// section's blob the header doesn't list with the same kind and size, or
-// whose kind and name (or hash) an earlier one has, is left out and
-// reported in Skipped (readers don't check this, the builder does). Peers
-// are the section's WireGuard peers in order, at their overlay addresses
-// (IPv4 first, IPv6 only while the overlay carries it). Only a node that
-// serves listens, on its own overlay addresses: on a device nothing
-// answers on the blob port. iface is the overlay's TUN.
+// PlanFrom is what a node's map asks of its service: a node that only fetches (a
+// device) holds the blobs its section names; one that serves holds every blob of
+// the header, the availability set it passes on. A bad reference in the section
+// is left out and reported in Skipped: readers don't check this, the builder
+// does. Only a node that serves listens: on a device nothing answers on the blob
+// port. iface is the overlay's TUN.
 func PlanFrom(header []netmap.BlobRef, s netmap.Section, ipv6 bool, iface string, serve bool) Plan {
 	inHeader := make(map[[32]byte]netmap.BlobRef, len(header))
 	for _, ref := range header {

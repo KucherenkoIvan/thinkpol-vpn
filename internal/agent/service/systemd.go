@@ -14,15 +14,11 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 )
 
-// Systemd is the service manager of most Linux distributions: the unit
-// UnitPath, the group made with groupadd.
 type Systemd struct{}
 
-// errNoSystemd: the host doesn't run systemd (OpenRC, a container, WSL1).
 var errNoSystemd = errors.New("this host doesn't run systemd (no /run/systemd/system): run thinkpol up under your own service manager")
 
-// Present looks for /run/systemd/system, which systemd makes as it boots
-// (sd_booted).
+// Present looks for the directory sd_booted(3) checks.
 func (Systemd) Present(root string) error {
 	if fi, err := os.Stat(filepath.Join(root, "/run/systemd/system")); err != nil || !fi.IsDir() {
 		return errNoSystemd
@@ -43,23 +39,17 @@ func (Systemd) Start(ctx context.Context, run Runner) error {
 	return nil
 }
 
-// Stop stops the unit, still enabled, waiting for the agent to exit
-// (TimeoutStopSec, then systemd kills it). systemd loads a unit file it
-// hasn't read yet for the stop (an install that died between writing it
-// and starting it): systemd 252 answers 0 (seen in the lab). One that
-// doesn't load it answers "Unit … not loaded" (exit 5): nothing of the
-// unit runs, which is what was asked.
+// Stop counts a unit systemd doesn't have as stopped. An install that died
+// before its daemon-reload is fine too: systemd (252) loads the unit file for
+// the stop and answers 0.
 func (Systemd) Stop(ctx context.Context, run Runner) error {
 	return stopped(run(ctx, "systemctl", "stop", UnitName))
 }
 
-// Remove disables the unit and stops it, as Stop waits and reads "not
-// loaded".
 func (Systemd) Remove(ctx context.Context, run Runner) error {
 	return stopped(run(ctx, "systemctl", "disable", "--now", UnitName))
 }
 
-// stopped is a stop's outcome, "not loaded" read as stopped.
 func stopped(out string, err error) error {
 	if err == nil || notLoaded(out, err) {
 		return nil
@@ -67,9 +57,8 @@ func stopped(out string, err error) error {
 	return err
 }
 
-// notLoaded says whether systemctl failed for a unit it doesn't have:
-// exit status 5; its " not loaded" text counts only when no exit status
-// is known.
+// notLoaded: exit status 5 is systemctl's answer for a unit it doesn't have;
+// the text counts only when no exit status is known.
 func notLoaded(out string, err error) bool {
 	var x *exec.ExitError
 	if errors.As(err, &x) {
@@ -78,12 +67,9 @@ func notLoaded(out string, err error) bool {
 	return strings.Contains(out+" "+err.Error(), " not loaded")
 }
 
-// State reads `systemctl is-enabled` and `is-active`. Each prints its
-// state with a non-zero exit too, on the output's last line (a warning,
-// such as a unit file changed on disk, may come before it); only a word
-// systemd uses for that read counts, anything else (no systemctl, no
-// bus) is said to be unread. A unit whose start failed may be started
-// again by systemd itself (Restart=always): "activating" says so.
+// State: is-enabled and is-active print the state with a non-zero exit too, on
+// the last line (a warning may come before it), so only a word systemd uses for
+// that read counts.
 func (Systemd) State(ctx context.Context, run Runner) string {
 	read := func(verb string, words []string) (string, bool) {
 		out, _ := run(ctx, "systemctl", verb, UnitName)
@@ -111,14 +97,13 @@ func retried(active string) string {
 	return ""
 }
 
-// The words `systemctl is-enabled` and `is-active` answer with.
 var (
 	enabledStates = []string{"enabled", "enabled-runtime", "linked", "linked-runtime", "alias", "masked", "masked-runtime",
 		"static", "indirect", "disabled", "generated", "transient", "bad", "not-found"}
 	activeStates = []string{"active", "reloading", "inactive", "failed", "activating", "deactivating", "maintenance", "refreshing"}
 )
 
-// Forget reloads the units without it, and forgets a failed state it had.
+// Forget also drops a failed state the unit had.
 func (Systemd) Forget(ctx context.Context, run Runner) error {
 	if _, err := run(ctx, "systemctl", "daemon-reload"); err != nil {
 		return err
@@ -127,13 +112,13 @@ func (Systemd) Forget(ctx context.Context, run Runner) error {
 	return nil
 }
 
-// EnsureGroup makes a system group; -f succeeds if it exists.
+// EnsureGroup: -f succeeds if the group exists.
 func (Systemd) EnsureGroup(ctx context.Context, run Runner, group string) error {
 	_, err := run(ctx, "groupadd", "-f", "-r", group)
 	return err
 }
 
-// AddToGroup appends the group to the user's (-a: a member stays one).
+// AddToGroup: without -a, the user would lose their other groups.
 func (Systemd) AddToGroup(ctx context.Context, run Runner, user, group string) error {
 	_, err := run(ctx, "usermod", "-a", "-G", group, user)
 	return err
@@ -157,15 +142,11 @@ var dropInDirs = []string{
 	"/run/systemd/generator.late",
 }
 
-// HostDropIns lists the drop-ins for the service's unit on this host:
-// unsupported, and reported by `thinkpol diag`.
+// HostDropIns lists the drop-ins for the service's unit: they are unsupported.
 func HostDropIns() agent.DropInReport { return dropIns("/") }
 
-// dropIns lists the *.conf files systemd applies to the service's unit,
-// under root: in each unit directory, thinkpol.service.d's, then
-// service.d's (every service's; distributions ship some there). A
-// directory that can't be read (but for a missing one) makes the report
-// unreadable.
+// dropIns includes service.d's, which apply to every service; distributions ship
+// some there.
 func dropIns(root string) agent.DropInReport {
 	var r agent.DropInReport
 	var unreadable []string
@@ -173,9 +154,8 @@ func dropIns(root string) agent.DropInReport {
 	for _, dir := range dropInDirs {
 		for _, name := range []string{UnitName + ".d", "service.d"} {
 			d := filepath.Join(dir, name)
-			// /lib is /usr/lib on most distributions: a directory is
-			// listed once. One that can't be resolved is left to ReadDir
-			// to report.
+			// /lib is /usr/lib on most distributions: a directory is listed
+			// once. One that can't be resolved is left to ReadDir to report.
 			resolved, err := filepath.EvalSymlinks(filepath.Join(root, d))
 			if errors.Is(err, fs.ErrNotExist) {
 				continue

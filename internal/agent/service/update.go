@@ -16,29 +16,20 @@ import (
 )
 
 const (
-	// PreviousPath is the binary an update or a rollback replaced:
-	// `service update -rollback` puts it back.
+	// PreviousPath is the binary the last update or rollback replaced.
 	PreviousPath = BinaryPath + ".previous"
-	// UpdateWait is how long an update waits for the agent to be back
-	// as it was. An agent under the service answers its local API about a
-	// second after the start, a device is connected a few seconds after
-	// (its data plane is local: no handshake is waited on), a server's
-	// workers are ready within seconds; a start that fails is retried
-	// every RestartAfterSeconds: a minute is about ten such starts.
+	// UpdateWait: an agent is normally back within seconds, and a failed start
+	// is retried every RestartAfterSeconds: a minute is about ten such starts.
 	UpdateWait = time.Minute
-	// versionTimeout bounds `<binary> version`; installTimeout `<binary>
-	// service install`, whose stop alone may take StopTimeoutSeconds.
-	versionTimeout = 10 * time.Second
-	installTimeout = 5 * time.Minute
-	// agentReadTimeout bounds one read of the agent's state.
+	// installTimeout covers a stop, which alone may take StopTimeoutSeconds.
+	versionTimeout   = 10 * time.Second
+	installTimeout   = 5 * time.Minute
 	agentReadTimeout = 5 * time.Second
 )
 
-// The update's own files, beside BinaryPath in its trusted directory,
-// root's: journalPath, 0600, is both the lock two updates take and the
-// record of the one in flight; asidePath is where PreviousPath waits
-// while one runs; a staged binary is a copy of the one to install, 0700,
-// named by os.CreateTemp after stagedPattern.
+// The update's own files, in BinaryPath's trusted directory. journalPath is both
+// the lock two updates take and the record of the one in flight; asidePath is
+// where PreviousPath waits while one runs.
 var (
 	binaryDir     = filepath.Dir(BinaryPath)
 	journalPath   = filepath.Join(binaryDir, ".thinkpol.update.lock")
@@ -49,56 +40,41 @@ var (
 var (
 	errSameBinary = errors.New("it is the installed binary")
 	errNoPrevious = errors.New("there is no previous binary to roll back to (" + PreviousPath + "): only an update keeps one")
-	// ErrNotBack: an update or a rollback failed and the node isn't back
-	// as it was: putting the replaced binary back failed, or its agent
-	// didn't come back either. The error says what is installed and where
-	// the replaced binary is.
-	ErrNotBack = errors.New("the node isn't back as it was")
-	// ErrUpdateRunning: another update or rollback holds the lock.
+	// ErrNotBack: an update or a rollback failed, and putting the replaced
+	// binary back failed or its agent didn't come back either.
+	ErrNotBack       = errors.New("the node isn't back as it was")
 	ErrUpdateRunning = errors.New("another thinkpol service update runs on this host")
 )
 
-// AgentState is what an update compares of the running agent, before
-// and after: as the local API reports it.
+// AgentState is what an update compares of the running agent, before and after.
 type AgentState struct {
-	// Version is the agent's `thinkpol version`; "" from an agent that
-	// doesn't report it (older than service update).
+	// Version is "" from an agent too old to report it.
 	Version    string
 	Mode       agent.Mode
 	Connection agent.Connection
 	// ReadySpaces are the spaces whose worker is ready (a server's);
-	// WorkerStarts is how many times its workers were started, all told.
+	// WorkerStarts counts all their workers' starts.
 	ReadySpaces  []string
 	WorkerStarts uint64
-	// Crashed: the run before this one under the service crashed (a
-	// device's; agent.Status.LastRunCrashed).
+	// Crashed: the run before this one under the service crashed (a device's).
 	Crashed bool
 }
 
-// Updater replaces the service's binary with another and back.
 type Updater struct {
-	// Installer is where the host's paths are (Root), its service manager
-	// (System) and who hears what was done (Out).
 	Installer Installer
-	// RunBinary runs a thinkpol binary (by its full path) with args, as
-	// root, and returns what it printed; a non-zero exit is an error that
-	// carries it. lock is the update's locked journal, which the child
-	// inherits: another update stays out until the child ends, even if
-	// this one is killed first.
+	// RunBinary runs a thinkpol binary (by its full path) as root. The child
+	// inherits lock, the locked journal: another update stays out until the
+	// child ends, even if this one is killed first.
 	RunBinary func(ctx context.Context, lock *os.File, path string, args ...string) (string, error)
-	// ReadAgent reads the running agent's state through the local API.
 	ReadAgent func(ctx context.Context) (AgentState, error)
-	// Platform is this host's GOOS/GOARCH, as `thinkpol version` prints
-	// it: what a new binary must be built for when the installed one
-	// doesn't say.
+	// Platform is this host's GOOS/GOARCH: what a new binary must be built
+	// for when the installed one doesn't say.
 	Platform string
-	// Wait bounds the wait for the agent (UpdateWait); Settle is how long
-	// it must stay back (updateSettle); Poll how often it is read.
+	// Settle is how long the agent must stay back within Wait.
 	Wait, Settle, Poll time.Duration
 	// step, when set (tests), is called after each step that changes the
-	// disk, with its name: a test stops the update there as a crash would.
+	// disk: a test stops the update there as a crash would.
 	step func(name string)
-	// lock is the run's journal file once begin has locked it.
 	lock *os.File
 }
 
@@ -120,15 +96,12 @@ func (u Updater) stepped(name string) {
 	}
 }
 
-// binaryVersion is what `thinkpol version` printed: "thinkpol <version>
-// <go version> <os>/<arch>", or why it couldn't be read.
+// binaryVersion is parsed from "thinkpol <version> <go version> <os>/<arch>".
 type binaryVersion struct {
 	version, platform string
 	err               error
 }
 
-// String is the version, or, when it couldn't be read, what the binary
-// is and why.
 func (v binaryVersion) String() string {
 	if v.err != nil {
 		return "the installed binary (its version: " + v.err.Error() + ")"
@@ -136,7 +109,6 @@ func (v binaryVersion) String() string {
 	return v.version
 }
 
-// versionOf runs path's `version`.
 func (u Updater) versionOf(ctx context.Context, path string) binaryVersion {
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
@@ -152,14 +124,10 @@ func (u Updater) versionOf(ctx context.Context, path string) binaryVersion {
 	return binaryVersion{version: f[1], platform: f[3]}
 }
 
-// Update installs the binary at candidate as the service's, keeping the
-// installed one at PreviousPath, and waits until the agent is back as it
-// was; if it isn't, it puts the installed one back. It refuses, changing
-// nothing, without a service, while another update runs, after an update
-// that was interrupted with its binary installed (a rollback settles
-// that), a candidate that doesn't run `version` or is built for another
-// platform than the installed binary (this host's, when that one doesn't
-// say), and the installed binary itself unless force.
+// Update installs the binary at candidate, keeping the installed one at
+// PreviousPath, and puts that back unless the agent comes back as it was. It
+// refuses after an update that was interrupted with its binary installed: a
+// rollback settles that.
 func (u Updater) Update(ctx context.Context, candidate string, force bool) error {
 	j, err := u.begin(opUpdate)
 	if err != nil {
@@ -194,9 +162,8 @@ func (u Updater) Update(ctx context.Context, candidate string, force bool) error
 	return u.replace(ctx, j, opUpdate, installed, next, staged)
 }
 
-// Rollback installs PreviousPath as the service's binary, as Update does
-// (the installed one becomes the previous, so a second rollback undoes
-// the first). After an interrupted update or rollback that left its
+// Rollback installs PreviousPath; the installed binary becomes the previous, so
+// a second rollback undoes the first. After an interrupted run that left its
 // binary installed, it puts back the binary that one replaced.
 func (u Updater) Rollback(ctx context.Context) error {
 	j, err := u.begin(opRollback)
@@ -229,8 +196,6 @@ func (u Updater) Rollback(ctx context.Context) error {
 	return u.replace(ctx, j, opRollback, u.versionOf(ctx, BinaryPath), prev, PreviousPath)
 }
 
-// begin checks the service is installed, takes the lock and settles what
-// an interrupted update or rollback left (recoverFrom).
 func (u Updater) begin(o op) (*journal, error) {
 	if err := u.checkInstalled(); err != nil {
 		return nil, err
@@ -246,16 +211,9 @@ func (u Updater) begin(o op) (*journal, error) {
 	return j, nil
 }
 
-// replace installs from (the staged candidate, or PreviousPath for a
-// rollback) over the installed binary and waits for the agent. The
-// replaced binary is made durable before anything is installed: the
-// journal records the run, PreviousPath moves aside (asidePath) and the
-// installed binary is linked in its place, so from then on the replaced
-// bytes are PreviousPath, whatever happens to the process. Once the
-// agent is back, the aside copy is dropped; if it isn't, putBack runs.
-// The candidate's install runs to its end even when ctx is cancelled:
-// killed midway, it would leave the service stopped. A forced update of
-// the installed binary itself leaves PreviousPath alone.
+// replace makes the replaced binary durable as PreviousPath before anything is
+// installed, whatever happens to the process then. The install runs to its end
+// even when ctx is cancelled: killed midway, it would leave the service stopped.
 func (u Updater) replace(ctx context.Context, j *journal, o op, installed, next binaryVersion, from string) error {
 	same, err := u.same(from, BinaryPath)
 	if err != nil {
@@ -299,10 +257,9 @@ func (u Updater) replace(ctx context.Context, j *journal, o op, installed, next 
 	return nil
 }
 
-// drop ends a run that held: the record marked held (the next run then
-// clears it rather than take it for one that never saw its agent back),
-// the aside copy removed, the record cleared. What fails here is told, not
-// returned: the update holds all the same, and the next run finishes it.
+// drop ends a run that held. It marks the record held first, so that the next
+// run doesn't take it for one that never saw its agent back. Failures are told,
+// not returned: the update holds all the same, and the next run finishes this.
 func (u Updater) drop(j *journal, o op, hadPrevious bool) {
 	if err := j.write(entry{op: o, hadPrevious: hadPrevious, held: true}); err != nil {
 		u.say("warning: the %s holds, but recording so in %s failed: %v", o, journalPath, err)
@@ -318,8 +275,6 @@ func (u Updater) drop(j *journal, o op, hadPrevious bool) {
 	}
 }
 
-// keepReplaced records the run, then moves PreviousPath aside and links
-// the installed binary in its place.
 func (u Updater) keepReplaced(j *journal, o op, hadPrevious bool) error {
 	// The directory is synced too: a journal made by this run must be on
 	// disk before the renames it records are.
@@ -343,8 +298,6 @@ func (u Updater) keepReplaced(j *journal, o op, hadPrevious bool) error {
 	return nil
 }
 
-// undoKeep puts back what keepReplaced did before it failed with err,
-// nothing installed yet.
 func (u Updater) undoKeep(j *journal, err error) error {
 	if rerr := u.restorePrevious(j); rerr != nil {
 		return fmt.Errorf("%w; putting %s back failed too: %v (the next update or rollback does)", err, PreviousPath, rerr)
@@ -352,10 +305,9 @@ func (u Updater) undoKeep(j *journal, err error) error {
 	return err
 }
 
-// reinstall is a forced update of the installed binary itself: nothing
-// to keep, so nothing to put back if it fails. After an install that failed
-// the agent may still run (refused before the stop): it is waited on as it
-// runs, as putBack does.
+// reinstall is a forced update of the installed binary itself: there is nothing
+// to put back. After a failed install the agent may still run (refused before
+// the stop), so it is waited on.
 func (u Updater) reinstall(ctx context.Context, o op, before AgentState, berr error, next binaryVersion, from string) error {
 	failed := u.install(context.WithoutCancel(ctx), from)
 	if failed == nil {
@@ -370,16 +322,12 @@ func (u Updater) reinstall(ctx context.Context, o op, before AgentState, berr er
 	return nil
 }
 
-// putBack puts the replaced binary (PreviousPath, linked there by
-// keepReplaced) back after the run failed. It is not cancelled with ctx:
-// a Ctrl-C during the wait is what sends an update here. A candidate whose
-// install refused before it replaced the installed binary changed nothing
-// worth undoing: the agent is waited on as it runs, and installed again
-// only if it isn't back. Once the installed binary is the replaced one
-// again, PreviousPath is put back as it was; until then the replaced
-// binary stays PreviousPath and the run's record stays for the next one.
-// The failures are told, not wrapped: a local API refusal in one (the
-// service down) would decide the exit status, which is ErrNotBack's or 1.
+// putBack is not cancelled with ctx: a Ctrl-C during the wait is what sends an
+// update here. If the install failed before it replaced the binary, the agent is
+// waited on as it runs and installed again only if it isn't back. Until the
+// replaced binary is installed again it stays PreviousPath, and the record stays
+// for the next run. The failures are told, not wrapped: a local API refusal in
+// one would decide the exit status.
 func (u Updater) putBack(ctx context.Context, j *journal, o op, before AgentState, berr error, installed, next binaryVersion, failed error) error {
 	if ctx.Err() != nil {
 		failed = fmt.Errorf("interrupted (%v)", failed)
@@ -421,9 +369,6 @@ func (u Updater) putBack(ctx context.Context, j *journal, o op, before AgentStat
 	return fmt.Errorf("%s to %s failed: %v; rolled back: the binary it replaced runs again, back as it was", o, next.version, failed)
 }
 
-// restorePrevious undoes keepReplaced once the installed binary is the
-// replaced one: the aside copy back as PreviousPath, or, with none, the
-// link removed; then the record cleared.
 func (u Updater) restorePrevious(j *journal) error {
 	var err error
 	if u.exists(asidePath) {
@@ -438,20 +383,15 @@ func (u Updater) restorePrevious(j *journal) error {
 	return j.write(entry{})
 }
 
-// recoverFrom settles what an update or rollback that didn't finish (the
-// process killed, the power gone) left, by its record and the disk:
+// recoverFrom settles what an unfinished update or rollback left:
 //
-//   - it had held (its record says so): the aside copy is removed and the
-//     record cleared;
-//   - nothing moved yet, or it had put the older previous back (the aside
-//     copy gone): its record is cleared;
-//   - the installed binary is still the one it replaced (or is it again):
+//   - it had held: the aside copy and the record are removed;
+//   - nothing moved yet, or the older previous was put back already (the
+//     aside copy gone): the record is cleared;
+//   - the installed binary is still, or again, the one it replaced:
 //     PreviousPath is put back as it was;
 //   - it installed its binary but never saw the agent back: an update
-//     refuses, naming both binaries; a rollback drops the aside copy and
-//     goes on, putting back the replaced binary.
-//
-// Staged copies a killed run left are removed.
+//     refuses; a rollback goes on, putting back the replaced binary.
 func (u Updater) recoverFrom(j *journal, o op) error {
 	if left, err := filepath.Glob(filepath.Join(u.path(binaryDir), stagedPattern)); err == nil {
 		for _, p := range left {
@@ -494,10 +434,8 @@ func (u Updater) recoverFrom(j *journal, o op) error {
 	return j.write(entry{})
 }
 
-// checkInstalled refuses without an installed service: its definition,
-// and its binary, a regular file only root can change, in a directory no
-// one else can change (the staged binary is checked, then run, from
-// there).
+// checkInstalled also checks the binary's directory: the staged binary is
+// checked, then run, from there.
 func (u Updater) checkInstalled() error {
 	in := u.Installer
 	if err := in.installed(); errors.Is(err, ErrNotInstalled) {
@@ -518,9 +456,6 @@ func (u Updater) checkInstalled() error {
 	return in.checkBinaryDir()
 }
 
-// install runs the binary at p's `service install`, which copies itself
-// over BinaryPath, writes its own definition and restarts the agent. No
-// one is added to the group: the child gets no SUDO_USER.
 func (u Updater) install(ctx context.Context, p string) error {
 	ctx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
@@ -534,18 +469,16 @@ func (u Updater) install(ctx context.Context, p string) error {
 	return nil
 }
 
-// readAgent reads the agent's state, bounded.
 func (u Updater) readAgent(ctx context.Context) (AgentState, error) {
 	ctx, cancel := context.WithTimeout(ctx, agentReadTimeout)
 	defer cancel()
 	return u.ReadAgent(ctx)
 }
 
-// waitBack waits, up to Wait, until the agent answers back as it was
-// (before; berr: it wasn't read, so answering is enough) running version,
-// and stays so for Settle, its workers not restarted meanwhile. installed:
-// the binary was installed for this wait, which empties the crash trace,
-// so a crashed last run is this binary's.
+// waitBack waits until the agent has been back as it was for Settle, its workers
+// not restarted meanwhile. berr: before wasn't read, so answering is enough.
+// installed: the binary was installed for this wait, which empties the crash
+// trace, so a crashed last run is this binary's.
 func (u Updater) waitBack(ctx context.Context, before AgentState, berr error, version string, installed bool) error {
 	deadline := time.Now().Add(u.Wait)
 	var backSince time.Time
@@ -581,13 +514,9 @@ func (u Updater) waitBack(ctx context.Context, before AgentState, berr error, ve
 	}
 }
 
-// notBackReason says why the agent (now) isn't back as it was (before, if
-// known), running version, nil if it is: a device as connected or
-// disconnected as it was (one meant to be connected but not yet,
-// connecting, may come back connected), a server serving if it served,
-// with every space whose worker was ready ready again, and no crash since
-// the binary was installed (installed), or since before. An agent that
-// doesn't report its version is taken for any.
+// notBackReason is nil if the agent is back as it was. A device that was still
+// connecting may come back connected. An agent that doesn't report its version
+// is taken for any.
 func notBackReason(before AgentState, known bool, now AgentState, version string, installed bool) error {
 	if now.Version != "" && version != "" && now.Version != version {
 		return fmt.Errorf("the agent answering runs %s, not %s", now.Version, version)
@@ -614,10 +543,8 @@ func notBackReason(before AgentState, known bool, now AgentState, version string
 	return nil
 }
 
-// stage copies src, a regular file (not a FIFO, a device or a symlink),
-// to a new file beside BinaryPath, root's 0700, so that what is checked
-// is what runs and no one else can change it meanwhile, and returns its
-// path under Root's paths.
+// stage copies src beside BinaryPath, root's 0700, so that what is checked is
+// what runs and no one else can change it meanwhile.
 func (u Updater) stage(src string) (string, error) {
 	f, err := openRegular(src)
 	if err != nil {
@@ -652,7 +579,6 @@ func sameContents(a, b string) (bool, error) {
 	return bytes.Equal(da, db), nil
 }
 
-// sameFile says whether a and b are one file (a link of the other).
 func (u Updater) sameFile(a, b string) bool {
 	fa, err := os.Lstat(u.path(a))
 	if err != nil {
@@ -675,9 +601,8 @@ func (u Updater) remove(p string) {
 	}
 }
 
-// entry is the journal's record of the update or rollback in flight: its
-// op ("" for none), whether PreviousPath existed when it began, and
-// whether its agent was seen back (held).
+// entry is the journal's record of the run in flight. hadPrevious: PreviousPath
+// existed when it began; held: its agent was seen back.
 type entry struct {
 	op          op
 	hadPrevious bool
@@ -709,7 +634,6 @@ func parseEntry(data []byte) (entry, error) {
 	return entry{}, fmt.Errorf("%s holds %q, not an update's record: move it away once %s and %s are as they should be", journalPath, data, BinaryPath, PreviousPath)
 }
 
-// journal is journalPath, open and locked.
 type journal struct{ f *os.File }
 
 func (j *journal) read() (entry, error) {
@@ -720,7 +644,6 @@ func (j *journal) read() (entry, error) {
 	return parseEntry(data)
 }
 
-// write replaces the record with e, durably.
 func (j *journal) write(e entry) error {
 	if err := j.f.Truncate(0); err != nil {
 		return err
@@ -731,5 +654,4 @@ func (j *journal) write(e entry) error {
 	return j.f.Sync()
 }
 
-// close releases the lock.
 func (j *journal) close() { _ = j.f.Close() }

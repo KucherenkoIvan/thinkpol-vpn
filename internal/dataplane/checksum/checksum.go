@@ -18,11 +18,8 @@ const (
 	maxIPv6Ext = 8
 )
 
-// Fix overwrites checksum fields in p when it recognises IPv4 or IPv6 with
-// TCP, UDP or ICMP(v6). Extension headers are skipped on IPv6; if the next
-// header is not one of those, the packet is left unchanged (except IPv4
-// header checksum, which is always fixed). Fragmented IPv4 keeps L4 alone;
-// IPv6 with a fragment header is left completely unchanged.
+// Fix always fixes the IPv4 header checksum. It leaves the transport checksum of
+// fragments and unknown protocols alone.
 func Fix(p []byte) {
 	if len(p) == 0 {
 		return

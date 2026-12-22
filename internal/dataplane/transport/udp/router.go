@@ -7,23 +7,16 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// Router routes datagrams for a shared listener (docs/design/server-agent.md "Server agent:
-// one worker per space"): it finds the credential by connection id,
-// authenticates the datagram, checks its timestamp and filters replays per
-// credential exactly as a Listener does, then the supervisor forwards it
-// untouched to the worker of the space it belongs to. The worker's
-// Listener decrypts again and filters again; at our packet rates the
-// second decryption costs nothing worth saving. Filtering here means a
-// replay, which anyone with a passive tap can send, never reaches a worker
-// or costs its space anything.
+// Router routes datagrams for a shared listener (docs/design/server-agent.md
+// "Server agent: one worker per space"), admitting them exactly as a Listener
+// does. The worker's Listener decrypts and filters again; at our packet rates that
+// costs nothing worth saving, and filtering here keeps a replay, which anyone with
+// a passive tap can send, from costing a space anything.
 //
-// Its sender history is per credential and outlives table changes, as a
-// Listener's does. One Router serves every socket of the transport (the
-// supervisor keeps one per transport, across its listeners' reopens), so a
-// datagram replayed to another listener is still a replay. A new Router (a
-// supervisor restart) starts with no history, so it refuses whatever was
-// sealed before the second it started in; what that still lets in is in
-// the package doc (RESIDUAL-RISKS.md RR34).
+// One Router serves every socket of the transport, across its listeners' reopens,
+// so a datagram replayed to another listener is still a replay. A new Router (a
+// supervisor restart) has no history, so it refuses whatever was sealed before the
+// second it started in; RESIDUAL-RISKS.md RR34 is what that still lets in.
 // A Router is safe for concurrent use.
 type Router struct {
 	t     *Transport
@@ -44,7 +37,6 @@ func newRouter(t *Transport, peers transport.Peers) *Router {
 	return &Router{t: t, peers: peers, admitLadder: admitLadder{start: startedAt(t)}, table: newSenderHistories(), scratch: make([]byte, 0, maxDatagram)}
 }
 
-// RouteDatagram implements transport.PacketRouter.
 func (r *Router) RouteDatagram(d []byte) (transport.Identity, transport.Verdict) {
 	now := r.t.now()
 	r.mu.Lock()
@@ -53,9 +45,8 @@ func (r *Router) RouteDatagram(d []byte) (transport.Identity, transport.Verdict)
 	e, o, v := r.admit(r.scratch[:0], r.set, r.table, d, now)
 	switch v {
 	case dropUnauthenticated:
-		// No connection id in the table, or the tag failed under the one
-		// it matched: not routed anywhere, and not named even when the
-		// id matched.
+		// The tag may have failed under an id that matched: the peer isn't named
+		// even then.
 		return transport.Identity{}, transport.Unknown
 	case dropStaleTimestamp, dropStale:
 		return e.link.Peer, transport.Stale
@@ -66,11 +57,9 @@ func (r *Router) RouteDatagram(d []byte) (transport.Identity, transport.Verdict)
 	return e.link.Peer, transport.Routed
 }
 
-// Counters reports what the router routed (Delivered and Cover, as a
-// listener counts them) and what it turned away and why.
+// Counters counts what the router routed as Delivered and Cover.
 func (r *Router) Counters() Counters { return r.counters.snapshot() }
 
-// Rejected implements transport.PacketRouter.
 func (r *Router) Rejected() []transport.PeerError {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -78,9 +67,8 @@ func (r *Router) Rejected() []transport.PeerError {
 	return r.set.problems()
 }
 
-// refresh picks up a changed table, keeping each secret's sender history
-// (and a removed one's for as long as its datagrams stay fresh), so neither
-// a table change nor taking a secret out and back reopens it to replays.
+// refresh keeps each secret's sender history (a removed one's for as long as its
+// datagrams stay fresh), so no table change reopens it to replays.
 func (r *Router) refresh(now time.Time) {
 	if r.set != nil {
 		select {

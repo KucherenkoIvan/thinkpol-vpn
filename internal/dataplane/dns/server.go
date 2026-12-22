@@ -18,7 +18,6 @@ import (
 // Port is the port the resolver serves on and asks exits' resolvers at.
 const Port = 53
 
-// RouteKind is where a name's query goes.
 type RouteKind uint8
 
 const (
@@ -30,19 +29,14 @@ const (
 	RouteBlock
 )
 
-// Route is where one name's query goes.
 type Route struct {
 	Kind RouteKind
-	// Via are the exit's overlay addresses, for RouteTunnel: its resolver
-	// is there, at Options.TunnelPort.
+	// Via are the exit's overlay addresses, for RouteTunnel.
 	Via []netip.Addr
 }
 
-// Config is what the server serves; the engine gives it a new one with
-// every map and rule change (Server.Update).
 type Config struct {
-	// Listen are the addresses to serve on, Options.Port on each: the
-	// node's overlay addresses. None: the server doesn't listen.
+	// Empty: the server doesn't listen.
 	Listen []netip.Addr
 	// Clients are the sources that may ask; anyone else is refused.
 	Clients []netip.Prefix
@@ -62,17 +56,14 @@ type Config struct {
 	RouteAddr func(netip.Addr) Route
 }
 
-// Options are the server's for life.
 type Options struct {
-	// Upstreams are the direct upstream resolvers, tried in order, until
-	// SetUpstreams replaces them.
+	// Upstreams are tried in order, until SetUpstreams replaces them.
 	Upstreams []netip.AddrPort
 	// Control marks the direct upstream's sockets, as the links' are, so
 	// they leave around the tunnel in route-table mode.
 	Control func(network, address string, c syscall.RawConn) error
-	// TunnelControl binds the sockets asking exits to the overlay
-	// interface (BindToInterface), so those queries can leave through the
-	// tunnel only.
+	// TunnelControl binds the sockets asking exits to the overlay interface, so
+	// those queries can leave through the tunnel only.
 	TunnelControl func(network, address string, c syscall.RawConn) error
 	// Port is the port to serve on; 0 is Port.
 	Port uint16
@@ -87,24 +78,23 @@ type Options struct {
 	Log *slog.Logger
 }
 
-// DefaultCacheSize is how many answers a server caches by default.
 const DefaultCacheSize = 2048
 
-// maxInflight bounds the queries forwarded at once, and maxPerClient
-// those of one client; more are answered SERVFAIL.
+// Queries forwarded at once, in all and for one client; more are answered
+// SERVFAIL.
 const (
 	maxInflight  = 256
 	maxPerClient = 32
 )
 
-// Counters are what a server reports: figures only, never a name.
+// Figures only, never a name.
 type Counters struct {
-	Queries   uint64 // queries taken
+	Queries   uint64
 	Refused   uint64 // from a source that may not ask, or not a query
 	Overlay   uint64 // answered from the overlay's names (or not found there)
 	Direct    uint64 // for the direct upstream (cache hits included)
 	Tunnel    uint64 // for an exit, through the tunnel (cache hits included)
-	Blocked   uint64 // blocked by the rules
+	Blocked   uint64
 	CacheHits uint64
 	Failed    uint64 // no upstream answered, or too many queries at once
 }
@@ -113,7 +103,6 @@ type counters struct {
 	queries, refused, overlay, direct, tunnel, blocked, cacheHits, failed atomic.Uint64
 }
 
-// Server is a DNS server on the node's overlay addresses.
 type Server struct {
 	opts      Options
 	upstreams atomic.Pointer[[]netip.AddrPort]
@@ -161,9 +150,6 @@ func New(o Options) *Server {
 	return s
 }
 
-// SetUpstreams replaces the direct upstreams (the OS's own resolvers
-// changed, or a worker's config named others), dropping what the old
-// ones answered.
 func (s *Server) SetUpstreams(u []netip.AddrPort) {
 	u = slices.Clone(u)
 	if old := s.upstreams.Swap(&u); old != nil && !slices.Equal(*old, u) {
@@ -171,12 +157,10 @@ func (s *Server) SetUpstreams(u []netip.AddrPort) {
 	}
 }
 
-// HasUpstreams says whether the server has a direct upstream to ask now.
 func (s *Server) HasUpstreams() bool {
 	return len(*s.upstreams.Load()) > 0
 }
 
-// takeClient counts a forwarded query of src, false if it has too many.
 func (s *Server) takeClient(src netip.Addr) bool {
 	s.clientsMu.Lock()
 	defer s.clientsMu.Unlock()
@@ -195,9 +179,8 @@ func (s *Server) releaseClient(src netip.Addr) {
 	}
 }
 
-// Update replaces the configuration: the cache is flushed (answers were
-// cached under the old routes) and the server listens on c.Listen and no
-// longer elsewhere. An address it can't listen on yet is retried.
+// Update flushes the cache: its answers were cached under the old routes. An
+// address it can't listen on yet is retried.
 func (s *Server) Update(c Config) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -216,7 +199,7 @@ func (s *Server) config() *Config {
 	return s.cfg
 }
 
-// reconcile listens on the configured addresses; s.mu is held.
+// s.mu is held.
 func (s *Server) reconcile() {
 	want := make(map[netip.Addr]bool, len(s.cfg.Listen))
 	for _, a := range s.cfg.Listen {
@@ -299,7 +282,6 @@ func (l *listening) shutdown() {
 	}
 }
 
-// Counters reports what the server did.
 func (s *Server) Counters() Counters {
 	return Counters{
 		Queries: s.n.queries.Load(), Refused: s.n.refused.Load(), Overlay: s.n.overlay.Load(),
@@ -308,7 +290,6 @@ func (s *Server) Counters() Counters {
 	}
 }
 
-// Close stops serving.
 func (s *Server) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

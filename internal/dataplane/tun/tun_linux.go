@@ -11,11 +11,10 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/nsthread"
 )
 
-// DefaultName is the overlay interface's name.
 const DefaultName = "thinkpol0"
 
-// Create creates a TUN named name with an MTU of mtu in the calling
-// thread's network namespace. Closing it removes the interface.
+// Create works in the calling thread's network namespace. Closing the device
+// removes the interface.
 func Create(name string, mtu int) (wgtun.Device, error) {
 	d, err := wgtun.CreateTUN(name, mtu)
 	if err != nil {
@@ -25,11 +24,10 @@ func Create(name string, mtu int) (wgtun.Device, error) {
 }
 
 // CreateInNamespace is Create inside the network namespace at nsPath (e.g.
-// /run/netns/<name>), from a process in another one. Reads, writes, Events
-// and Close work from any thread: the device's file and netlink socket
-// belong to that namespace. MTU doesn't: wireguard-go looks the interface
-// up by name in the calling thread's namespace, so never call it on a
-// device made here.
+// /run/netns/<name>), from a process in another one. Reads, writes, Events and
+// Close work from any thread: the device's file and netlink socket belong to that
+// namespace. MTU doesn't: wireguard-go looks the interface up by name in the
+// calling thread's namespace, so never call it on a device made here.
 func CreateInNamespace(nsPath, name string, mtu int) (wgtun.Device, error) {
 	var d wgtun.Device
 	err := nsthread.Do(func() error {

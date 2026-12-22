@@ -8,11 +8,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 )
 
-// WriteListsReport writes, for lists built from a source of format f, the
-// evidence for each list's blob to out (a table: SHA-256, size, and
-// entries in, prefixes or DB-IP's ranges, against prefixes out), then the
-// attribution the source's license asks for; warnings goes what a list
-// left out.
+// WriteListsReport writes the evidence for each list's blob, then the
+// attribution the source's license asks for.
 func WriteListsReport(out, warnings io.Writer, f lists.Format, built []lists.List) error {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', tabwriter.AlignRight)
 	_, _ = fmt.Fprintln(tw, "name\tsha256\tbytes\tv4 in\tv4 out\tv6 in\tv6 out\t")

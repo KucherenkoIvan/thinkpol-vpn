@@ -13,8 +13,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// Dial implements transport.Dialer: each link gets its own connected
-// socket. There is no handshake: Dial only opens the socket, and the
+// Dial only opens a socket of the link's own: there is no handshake, and the
 // listener learns of the link from its first packet. A redial with the same
 // credential carries on the listener's existing link.
 func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
@@ -43,7 +42,6 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 	}, nil
 }
 
-// dialLink is the dialer's end of a link.
 type dialLink struct {
 	t       *Transport
 	conn    net.Conn
@@ -66,16 +64,13 @@ type dialLink struct {
 	in      idWindow
 }
 
-// Sent reports what the link sent and what its padding cost.
 func (dl *dialLink) Sent() transport.SendStats { return dl.meter.Stats() }
 
-// Counters reports what the link dropped and why.
 func (dl *dialLink) Counters() Counters { return dl.counters.snapshot() }
 
-// Health implements transport.Link: udp has no loss view, so no rule yet.
+// Health: udp has no loss view, so no rule yet.
 func (dl *dialLink) Health() transport.Report { return transport.Report{} }
 
-// Diag implements transport.Link: none yet.
 func (dl *dialLink) Diag() map[string]string { return nil }
 
 func (dl *dialLink) ReadPacket(p []byte) (int, error) {
@@ -108,7 +103,6 @@ func (dl *dialLink) ReadPacket(p []byte) (int, error) {
 	}
 }
 
-// receive returns the frames of an authenticated datagram, or nil.
 func (dl *dialLink) receive(d []byte) []byte {
 	now := dl.t.now()
 	id, ok := idOf(d)

@@ -10,29 +10,26 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// Framing inside the TLS records. Each unit, one write and so one record,
-// is a packet frame and, when shaping pads it, a padding frame:
+// Framing inside the TLS records. Each unit is a packet frame and, when shaping pads
+// it, a padding frame:
 //
 //	packet:  length [2] (1 to 8192, top bit clear) | packet
 //	padding: 0b11 | length [14 bits] | zeros [length]   or   0x80 (one byte)
 //
-// The receiver reads frames off the stream and never needs record
-// boundaries, so it undoes padding from the wire alone.
+// The receiver never needs record boundaries, so it undoes padding from the wire
+// alone.
 const (
 	frameHeader = 2
 	padOne      = 0x80
 	padMark     = 0xc0
 
-	// recordOverhead is what TLS 1.3 adds to a record's plaintext: the
-	// header, the inner content type and the AEAD tag.
+	// recordOverhead: the header, the inner content type and the AEAD tag.
 	recordOverhead = recordHeaderSize + 1 + 16
-	// maxPlaintext is the most a TLS record carries.
+	// maxPlaintext is TLS's limit.
 	maxPlaintext = 1 << 14
 
-	// Overhead is what reality adds to a packet sent unpadded, before IP
-	// and TCP headers.
-	Overhead = recordOverhead + frameHeader
-	// MaxRandomPadding is the most random padding reality adds.
+	// Overhead is for a packet sent unpadded, before IP and TCP headers.
+	Overhead         = recordOverhead + frameHeader
 	MaxRandomPadding = 1024
 	// maxUnit is the largest record reality writes, and the largest bucket
 	// it pads to.
@@ -41,8 +38,6 @@ const (
 
 var errMalformed = errors.New("reality: malformed frame")
 
-// appendUnit appends the plaintext of the record carrying packet, padded
-// as padding says.
 func appendUnit(dst, packet []byte, padding transport.Padding) []byte {
 	dst = binary.BigEndian.AppendUint16(dst, uint16(len(packet)))
 	dst = append(dst, packet...)
@@ -62,9 +57,8 @@ func appendPadding(dst []byte, n int) []byte {
 	return append(dst, make([]byte, zeros)...)
 }
 
-// readPacket reads frames off r until a packet, copying it into p. A
-// packet that doesn't fit is skipped and io.ErrShortBuffer returned; any
-// other error ends the stream.
+// readPacket skips a packet that doesn't fit p and returns io.ErrShortBuffer; any other
+// error ends the stream.
 func readPacket(r *bufio.Reader, p []byte) (int, error) {
 	for {
 		b, err := r.ReadByte()

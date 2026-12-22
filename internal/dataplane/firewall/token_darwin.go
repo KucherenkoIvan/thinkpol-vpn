@@ -15,34 +15,26 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
 
-// tokenRecord is the guard's record, in its state directory, of the pf
-// enable reference it holds: written as soon as `pfctl -E` returns,
-// removed once the reference is released. The firewall's own file, not
-// one of netcfg's route records: they are the route table's, and this is
-// no route.
+// tokenRecord is written as soon as `pfctl -E` returns, and removed once the
+// reference is released.
 const tokenRecord = "pf-guard.token"
 
 const tokenHeader = "# thinkpol firewall: the pf enable reference (pfctl -E) the IPv6 guard holds; released with pfctl -X"
 
-// pfToken is a pf enable reference: the token `pfctl -E` printed and
-// the pid of that pfctl, which `pfctl -s References` lists with it. A
-// zero value is a token not known yet (recorded as "unknown").
+// pfToken is a pf enable reference: pid is the `pfctl -E` that took it. A zero
+// value is a token not known yet.
 type pfToken struct {
 	value uint64
 	pid   int
 }
 
-// tokenStore keeps the record in dir (made 0700 if missing, opened
-// through trusteddir, every file reached relative to its descriptor).
 type tokenStore struct {
 	dir  string
 	boot func() (string, error)
-	// record and header name the record and head it; empty: the guard's
-	// (tokenRecord, tokenHeader).
+	// record and header are the guard's when empty.
 	record, header string
 }
 
-// name is the record's file name.
 func (s tokenStore) name() string {
 	if s.record == "" {
 		return tokenRecord
@@ -50,7 +42,6 @@ func (s tokenStore) name() string {
 	return s.record
 }
 
-// head is the record's first line.
 func (s tokenStore) head() string {
 	if s.header == "" {
 		return tokenHeader
@@ -58,16 +49,14 @@ func (s tokenStore) head() string {
 	return s.header
 }
 
-// recordState is what read found.
 type recordState int
 
 const (
-	recordNone  recordState = iota // no record: no reference held
-	recordHeld                     // a reference this boot's guard took
-	recordStale                    // a record of another boot, or one that can't be read: it holds nothing that can be released
+	recordNone recordState = iota
+	recordHeld
+	recordStale // it holds nothing that can be released
 )
 
-// read reads the record. A stale one should be removed.
 func (s tokenStore) read() (pfToken, recordState, error) {
 	d, err := trusteddir.Make(s.dir)
 	if err != nil {
@@ -78,8 +67,7 @@ func (s tokenStore) read() (pfToken, recordState, error) {
 	return t, state, err
 }
 
-// peek is read without making the record's directory (one that isn't
-// there holds no record), saying why a stale record is stale.
+// peek is read without making the record's directory.
 func (s tokenStore) peek() (pfToken, recordState, staleWhy, error) {
 	d, err := trusteddir.Open(s.dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -92,8 +80,7 @@ func (s tokenStore) peek() (pfToken, recordState, staleWhy, error) {
 	return s.readIn(d)
 }
 
-// staleWhy is why a record holds nothing: fixed text, never its content
-// (it may hold a token).
+// staleWhy is fixed text, never the record's content (it may hold a token).
 type staleWhy string
 
 const (
@@ -103,7 +90,6 @@ const (
 	staleBody       staleWhy = "a body that isn't one token line"
 )
 
-// readIn reads the record in d.
 func (s tokenStore) readIn(d *os.File) (pfToken, recordState, staleWhy, error) {
 	boot, err := s.boot()
 	if err != nil {
@@ -129,8 +115,7 @@ func (s tokenStore) readIn(d *os.File) (pfToken, recordState, staleWhy, error) {
 	return t, recordHeld, "", nil
 }
 
-// parseTokenRecord reads a record's body: "token <value|unknown> pid <pid>",
-// comments and blank lines aside; anything else is no record.
+// parseTokenRecord reads "token <value|unknown> pid <pid>".
 func parseTokenRecord(body []byte) (pfToken, bool) {
 	var t pfToken
 	n := 0
@@ -161,7 +146,6 @@ func parseTokenRecord(body []byte) (pfToken, bool) {
 	return t, n == 1 && sc.Err() == nil
 }
 
-// write replaces the record with t, stamped with this boot, atomically.
 func (s tokenStore) write(t pfToken) error {
 	boot, err := s.boot()
 	if err != nil {
@@ -183,7 +167,6 @@ func (s tokenStore) write(t pfToken) error {
 	return nil
 }
 
-// remove removes the record, if any.
 func (s tokenStore) remove() error {
 	d, err := trusteddir.Make(s.dir)
 	if err != nil {

@@ -12,12 +12,9 @@ import (
 	"strings"
 )
 
-// decodeSettings reads a settings file of one level (DeviceFile) into v, a
-// pointer to a struct of json-tagged fields. Stricter than encoding/json,
-// so a typo never reads as a default: besides checkJSONKeys' refusals, an
-// unknown key (keys match exactly, where encoding/json ignores case) and a
-// value of the wrong type are errors naming the key. An empty file is an
-// error too: `{}` is a file with no settings.
+// decodeSettings reads a one-level settings file into v, a pointer to a struct. It
+// is stricter than encoding/json, so a typo never reads as a default: keys match
+// exactly, where encoding/json ignores case, and an unknown key is an error.
 func decodeSettings(data []byte, v any) error {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return errors.New("empty: write {} for a file without settings")
@@ -41,7 +38,6 @@ func decodeSettings(data []byte, v any) error {
 	return nil
 }
 
-// jsonFields are the indexes of struct t's fields by json key.
 func jsonFields(t reflect.Type) map[string]int {
 	fields := map[string]int{}
 	for i := range t.NumField() {
@@ -52,9 +48,8 @@ func jsonFields(t reflect.Type) map[string]int {
 	return fields
 }
 
-// checkJSONKeys checks that data is one JSON object and nothing after it,
-// with no key given twice (encoding/json keeps the last silently) and no
-// null (it reads one as the default), at any depth.
+// checkJSONKeys refuses, at any depth, a key given twice (encoding/json keeps the
+// last silently) and a null (it reads one as the default).
 func checkJSONKeys(data []byte) error {
 	if !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
 		return errors.New("want a JSON object ({...})")
@@ -70,8 +65,8 @@ func checkJSONKeys(data []byte) error {
 	return nil
 }
 
-// checkJSONValue is checkJSONKeys of dec's next value, the one at key path
-// path, or an element of the list there.
+// checkJSONValue's path is the key path of dec's next value, or of the list it is
+// in.
 func checkJSONValue(dec *json.Decoder, path string, inList bool) error {
 	tok, err := dec.Token()
 	if err != nil {
@@ -96,7 +91,7 @@ func checkJSONValue(dec *json.Decoder, path string, inList bool) error {
 			if err != nil {
 				return settingsError(err)
 			}
-			key, _ := tok.(string) // a key is always a string
+			key, _ := tok.(string)
 			at := joinKey(path, key)
 			if keys[key] {
 				return fmt.Errorf("key %q given twice", at)
@@ -115,8 +110,6 @@ func checkJSONValue(dec *json.Decoder, path string, inList bool) error {
 	return nil
 }
 
-// settingsError says what encoding/json found, in the file's terms: the
-// key, the value's type, where the JSON broke.
 func settingsError(err error) error {
 	var syntax *json.SyntaxError
 	var typ *json.UnmarshalTypeError
@@ -131,7 +124,6 @@ func settingsError(err error) error {
 	return errors.New(strings.TrimPrefix(err.Error(), "json: "))
 }
 
-// jsonKind names a Go kind as JSON calls it.
 func jsonKind(kind string) string {
 	switch {
 	case kind == "bool":

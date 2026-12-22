@@ -38,8 +38,7 @@ func runWorker(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	// The worker's stderr goes to its space's in-memory ring (and the owner
-	// space's to the node's log).
+	// The supervisor reads the worker's stderr into its space's log ring.
 	log := slog.New(slog.NewTextHandler(e.stderr, &slog.HandlerOptions{Level: level}))
 	plat, err := runPlatform()
 	if err != nil {

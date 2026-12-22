@@ -14,9 +14,8 @@ import (
 // Kinds are the namespaces a helper may move a thread into.
 var Kinds = []string{"net", "mnt"}
 
-// CheckThreadsHome fails t for every thread of this process whose network
-// or mount namespace differs from the lab node's own, which are its init's
-// (pid 1's): lab tests run in the node's namespaces.
+// CheckThreadsHome compares every thread of this process with the lab node's init
+// (pid 1): lab tests run in the node's namespaces.
 func CheckThreadsHome(t testing.TB) {
 	t.Helper()
 	want := map[string]string{}

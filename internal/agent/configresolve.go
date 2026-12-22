@@ -16,9 +16,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
-// ApplySettings takes the node's settings into cfg: each is cf's flag if
-// given, else the state directory's ConfigFile's, else the built-in
-// default. With cfg.NoConfig builtinConfig is read in the file's place.
+// ApplySettings takes each setting from its flag if given, else the
+// ConfigFile, else the built-in default.
 func ApplySettings(cfg *Config, cf *ConfigFlags) error {
 	r, err := readSettings(cfg.StateDir, cfg.NoConfig, cf)
 	if err != nil {
@@ -27,10 +26,9 @@ func ApplySettings(cfg *Config, cf *ConfigFlags) error {
 	return r.applyTo(cfg)
 }
 
-// builtinConfig is the built-in defaults as a ConfigFile, what -no-config
-// runs on and `config init` starts from: a tunnel device with every
-// transport. A server (-mode server) still has to be given its transports
-// and roles: a machine forwards nothing unless its operator said so.
+// builtinConfig is what -no-config runs on and `config init` starts from. A
+// server still has to be given its transports and roles: a machine forwards
+// nothing unless its operator said so.
 func builtinConfig(cf *ConfigFlags) []byte {
 	if cf != nil && cf.byName["mode"].text == string(ModeServer) {
 		return []byte(`{"mode": "server"}`)
@@ -38,16 +36,13 @@ func builtinConfig(cf *ConfigFlags) []byte {
 	return []byte(`{"mode": "tunnel", "transports": {"reality": {}, "udp": {}}}`)
 }
 
-// resolvedConfig is a config.json resolved (resolveConfig).
 type resolvedConfig struct {
 	FileConfig
-	// options are the listed transports' options objects, each checked by
-	// its transport, and lossThreshold reality's (configureTransports).
+	// options are checked by their transports; lossThreshold is reality's.
 	options       map[string]json.RawMessage
 	lossThreshold float64
 }
 
-// noConfigError is a state directory (dir) without a ConfigFile.
 type noConfigError struct{ dir string }
 
 func (e noConfigError) Error() string {
@@ -59,9 +54,6 @@ func (e noConfigError) Error() string {
 		filepath.Join(e.dir, ConfigFile), state, state)
 }
 
-// readSettings resolves ConfigFile in the state directory dir, or with
-// noConfig builtinConfig, under the flags given (cf; nil: none). No file
-// (noConfigError) and one beside noConfig are each a *ConfigError.
 func readSettings(dir string, noConfig bool, cf *ConfigFlags) (resolvedConfig, error) {
 	data, ok, err := readConfigFile(dir)
 	if err != nil {
@@ -83,9 +75,8 @@ func readSettings(dir string, noConfig bool, cf *ConfigFlags) (resolvedConfig, e
 	return r, nil
 }
 
-// CheckIsolation refuses cfg where a server is to be isolated by its
-// container and confined (supervisor.CheckConfined) says the process runs in
-// none, as up's supervisor does: a *ConfigError (up itself exits 1 on it).
+// CheckIsolation refuses a server isolated by its container where confined
+// (supervisor.CheckConfined) says there is none.
 func CheckIsolation(cfg Config, confined func() error) error {
 	if cfg.Mode != ModeServer || cfg.Isolation != supervisor.IsolationContainer {
 		return nil
@@ -96,19 +87,14 @@ func CheckIsolation(cfg Config, confined func() error) error {
 	return nil
 }
 
-// readOperatorSettings reads the settings of the node of state directory
-// dir as `thinkpol up` would with no flag given (ApplySettings), as the
-// service runs it. Its errors are up's.
+// readOperatorSettings reads the settings as the service runs with them: no
+// flag given.
 func readOperatorSettings(dir string) (Config, error) {
 	cfg := Config{StateDir: dir}
 	err := ApplySettings(&cfg, nil)
 	return cfg, err
 }
 
-// resolveConfig is config.json's data under the flags given (cf; nil:
-// none) over the built-in defaults, each value checked, the transports'
-// options by their transports, and what a node can't start with refused
-// (FileConfig.check). Errors name the key path, or the flag.
 func resolveConfig(data []byte, cf *ConfigFlags) (resolvedConfig, error) {
 	r := resolvedConfig{FileConfig: defaultFileConfig()}
 	inFile := map[string]bool{}
@@ -129,11 +115,7 @@ func resolveConfig(data []byte, cf *ConfigFlags) (resolvedConfig, error) {
 	return r, err
 }
 
-// check refuses what config.json can't start with: no mode in the
-// file, a section of the other mode, a device's DNS upstream on a
-// server, no transport listed, a server with no role, and the kill switch
-// in network mode. inFile are the keys the file holds, set those the file
-// or a flag set.
+// check's inFile are the keys the file holds, set those the file or a flag set.
 func (c FileConfig) check(inFile, set map[string]bool) error {
 	var errs []error
 	if !inFile["mode"] {
@@ -169,13 +151,9 @@ func (c FileConfig) check(inFile, set map[string]bool) error {
 	return errors.Join(errs...)
 }
 
-// configureTransports passes each listed transport's options object,
-// unread, to that transport's Configure, which refuses a bad key, and
-// returns the objects by transport name, for the transports the node
-// builds (TransportOptions.Options, WorkerConfig.TransportOptions). It
-// also returns reality's loss threshold, a share, which reality hands
-// back for the path layer's judge: an in-tree stopgap until link health's
-// H3b removes the judge.
+// configureTransports passes each listed transport's options, unread, to its
+// Configure, which refuses a bad key. The loss threshold reality hands back is
+// for the path layer's judge: a stopgap until link health replaces the judge.
 func configureTransports(c FileConfig) (map[string]json.RawMessage, float64, error) {
 	listed := c.Transports.listed()
 	reg, err := Transports(TransportOptions{Options: listed})
@@ -197,10 +175,9 @@ func configureTransports(c FileConfig) (map[string]json.RawMessage, float64, err
 	return listed, r.LossThreshold(), nil
 }
 
-// applyTo carries r into cfg, the settings the node runs with. links.*,
-// skip_when_degraded, udp's redial and the device defaults but the kill
-// switch's and LAN's have nowhere to go yet: checked, not acted on, until
-// the tickets that use them.
+// applyTo leaves out links.*, skip_when_degraded, udp's redial and the device
+// defaults but the kill switch's and LAN's: they are checked, but nothing uses
+// them yet.
 func (r resolvedConfig) applyTo(cfg *Config) error {
 	cfg.Mode, cfg.RouteScope = ModeDevice, routetable.RouteScopeAll
 	upstreams, allowed := r.DNS.Upstream, []string(nil)
@@ -233,7 +210,6 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 	return nil
 }
 
-// parseAll parses each of in, which its check tag accepted.
 func parseAll[T any](in []string, parse func(string) (T, error)) ([]T, error) {
 	var out []T
 	for _, s := range in {

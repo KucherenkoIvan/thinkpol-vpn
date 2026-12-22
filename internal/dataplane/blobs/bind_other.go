@@ -7,9 +7,8 @@ import (
 	"syscall"
 )
 
-// bindTo refuses an interface: binding sockets to the TUN keeps the service
-// to the tunnel, and Windows brings its own with its data plane (TP-047,
-// IP_UNICAST_IF).
+// bindTo refuses an interface: binding sockets to the TUN keeps the service to
+// the tunnel, and isn't implemented here.
 func bindTo(iface string) func(network, address string, c syscall.RawConn) error {
 	if iface == "" {
 		return nil

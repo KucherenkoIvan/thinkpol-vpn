@@ -12,24 +12,19 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ErrLocked: another process holds the lock.
 var ErrLocked = errors.New("locked by another process")
 
-// Open opens the directory at path, checked on the way.
 func Open(path string) (*os.File, error) { return walk(path, false, os.Geteuid(), false) }
 
-// Make is Open, making each missing directory on the way first (0700, as
-// the umask allows), checked like the rest.
+// Make is Open, making each missing directory on the way (0700, less the umask).
 func Make(path string) (*os.File, error) { return walk(path, true, os.Geteuid(), false) }
 
-// OpenOwnedBy is Open for a directory of user uid's: the directory itself
-// is uid's (never root's), every directory on the way uid's or root's.
-// It is for root writing what a user keeps, as the device-test harness's
-// helper writes the owner's evidence (lab/devicetest).
+// OpenOwnedBy is Open for a directory of user uid's, never root's; those on the
+// way are uid's or root's. It is for root writing what a user keeps.
 func OpenOwnedBy(path string, uid int) (*os.File, error) { return walk(path, false, uid, true) }
 
-// walk opens path, each directory on the way root's or uid's; with
-// lastUID, the directory itself uid's alone.
+// walk wants each directory on the way root's or uid's; with lastUID, the last one
+// uid's alone.
 func walk(path string, create bool, uid int, lastUID bool) (*os.File, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -76,8 +71,6 @@ func openDir(dirfd int, name string) (int, error) {
 	return unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 }
 
-// check checks one directory of the walk: root's or uid's (uid's alone
-// with onlyUID).
 func check(fd int, path string, last bool, uid int, onlyUID bool) error {
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
@@ -93,11 +86,9 @@ func check(fd int, path string, last bool, uid int, onlyUID bool) error {
 	return nil
 }
 
-// Lock takes an exclusive flock on the regular file name in dir (made,
-// 0600, if missing; never a symlink), held until the returned file is
-// closed or the process ends; ErrLocked if another process holds it. The
-// descriptor is close-on-exec, so no process this one starts holds the
-// lock after it.
+// Lock takes an exclusive flock on name in dir (made if missing), held until the
+// returned file is closed or the process ends. The descriptor is close-on-exec,
+// so no process this one starts holds the lock after it.
 func Lock(dir *os.File, name string) (*os.File, error) {
 	f, err := openRegular(dir, name, unix.O_RDWR|unix.O_CREAT, 0o600)
 	if err != nil {

@@ -16,44 +16,35 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// isolator is how the supervisor keeps a space's worker apart from the
-// node (Options.Isolation): namespaces of the worker's own
-// (namespacesIsolation), or the container the server runs in
-// (containerIsolation). New picks one; nothing else asks the mode.
+// isolator is how a space's worker is kept apart from the node. New picks one; nothing
+// else asks the mode.
 type isolator interface {
-	// start is New's part for the mode, once the supervisor holds the
-	// root configurator: what must be in place before any space.
+	// start puts in place what must be there before any space.
 	start() error
-	// place gives a new worker what its slot holds in this mode.
 	place(w *worker)
 	// checkSpaces refuses spaces the mode can't serve, before anything
 	// changes; the caller holds s.mu.
 	checkSpaces(want map[netmap.SpaceID]Space) error
-	// sysProcAttr is how w's process starts.
 	sysProcAttr(w *worker) *syscall.SysProcAttr
-	// holdsNS: the process's network namespace is its own, held open
-	// for the process's life.
+	// holdsNS: the process's network namespace is its own, held open for the
+	// process's life.
 	holdsNS() bool
-	// wire connects a started process's namespace to the node; nil
-	// where there is nothing to wire.
+	// wire is nil where there is nothing to wire.
 	wire(w *worker, p *process) (*wiring, error)
-	// initFor is w's Init message.
 	initFor(w *worker) ipc.Init
-	// apply rebuilds the tables for what the supervisor serves now;
-	// before is what each running space's table forwarded. The caller
-	// holds setMu.
+	// apply rebuilds the tables; before is what each running space's table
+	// forwarded. The caller holds setMu.
 	apply(before map[*worker]spaceEgress) error
-	// release is what w's slot may not carry over once w is stopped.
+	// release undoes what w's slot may not carry over once w is stopped.
 	release(w *worker)
-	// close puts back what the mode changed in the node, once every
-	// worker is stopped.
+	// close puts back what the mode changed in the node, once every worker is
+	// stopped.
 	close() error
 }
 
-// isolatorFor picks opts' isolator. Container mode checks its container
-// here, reading only, before New takes the root configurator (which
-// removes a predecessor's routes): a host or a privileged container is
-// refused untouched.
+// isolatorFor checks the container before New takes the root configurator (which
+// removes a predecessor's routes), so a host or a privileged container is refused
+// untouched.
 func isolatorFor(opts Options) (func(*Supervisor) isolator, error) {
 	if opts.Isolation != IsolationContainer {
 		return func(s *Supervisor) isolator { return &namespacesIsolation{s: s} }, nil
@@ -65,15 +56,11 @@ func isolatorFor(opts Options) (func(*Supervisor) isolator, error) {
 	return func(s *Supervisor) isolator { return &containerIsolation{s: s, workerCaps: workerCaps} }, nil
 }
 
-// workerProcAttr is what every worker's start shares: a session of its
-// own, and killed with the supervisor's thread that forked it.
+// workerProcAttr: Pdeathsig fires when the thread that forked the worker exits.
 func workerProcAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setsid: true, Pdeathsig: syscall.SIGKILL}
 }
 
-// namespacesIsolation runs each space's worker in its own user, network,
-// mount, PID, IPC, UTS and cgroup namespaces, wired to the root namespace
-// by a veth pair, kept apart there by the supervisor's tables.
 type namespacesIsolation struct{ s *Supervisor }
 
 func (n *namespacesIsolation) start() error {
@@ -89,7 +76,7 @@ func (n *namespacesIsolation) start() error {
 		}
 		return err
 	}
-	// The predecessor's routes, if any; the supervisor adds none yet.
+	// This removes a predecessor's routes.
 	if err := s.root.Apply(context.Background(), netcfg.Config{}); err != nil {
 		return fail(err)
 	}
@@ -103,8 +90,7 @@ func (n *namespacesIsolation) start() error {
 	if err := s.forwarding.ensure([2]bool{}); err != nil {
 		s.log.Warn("restoring the forwarding sysctls", "err", err)
 	}
-	// Resource limits are best-effort: where cgroup v2 can't be delegated
-	// the worker falls back to its own rlimits.
+	// Best-effort: without cgroup v2 the worker falls back to its own rlimits.
 	if cg, err := newCgroupParent(); err != nil {
 		s.log.Warn("cgroup v2 unavailable, workers limited by rlimits only", "err", err)
 	} else {
@@ -135,26 +121,21 @@ func (n *namespacesIsolation) checkSpaces(want map[netmap.SpaceID]Space) error {
 
 func (n *namespacesIsolation) sysProcAttr(w *worker) *syscall.SysProcAttr {
 	a := workerProcAttr()
-	// A new user namespace first, with every other namespace created
-	// inside it, so the worker's capabilities (NET_ADMIN and the rest)
-	// apply only to its own namespaces: it maps to an unprivileged host
-	// uid and has no power over the root namespace's links.
+	// The other namespaces are created inside the new user namespace, so the
+	// worker's capabilities apply only to them: it has no power over the root
+	// namespace's links.
 	a.Cloneflags = syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS | syscall.CLONE_NEWPID |
 		syscall.CLONE_NEWNET | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS | unix.CLONE_NEWCGROUP
 	a.UidMappings = []syscall.SysProcIDMap{{ContainerID: 0, HostID: int(w.uid), Size: 1}}
 	a.GidMappings = []syscall.SysProcIDMap{{ContainerID: 0, HostID: int(w.uid), Size: 1}}
 	a.GidMappingsEnableSetgroups = true
-	// The child inherits host uid 0, which the map above doesn't cover, so
-	// without this it would be the overflow "nobody" uid inside its
-	// namespace. Becoming uid 0 there (host w.uid) makes it the namespace
-	// root that owns its mounts and interfaces; an empty Groups clears the
-	// supplementary groups it would otherwise inherit.
+	// The child inherits host uid 0, which the map doesn't cover, so it would be
+	// "nobody" inside. Uid 0 there makes it the namespace root that owns its
+	// mounts and interfaces; an empty Groups clears the inherited supplementary
+	// groups.
 	a.Credential = &syscall.Credential{Uid: 0, Gid: 0, Groups: []uint32{}}
-	// Ambient capabilities survive the exec; a process that is uid 0 in a
-	// new user namespace (mapped to an unprivileged host uid) would
-	// otherwise lose all capabilities, because the kernel's "root keeps
-	// caps across exec" shortcut checks the global root uid. These apply
-	// only inside the worker's own namespaces.
+	// Without ambient capabilities the exec would drop them all: the kernel's
+	// "root keeps caps across exec" shortcut checks the global root uid.
 	a.AmbientCaps = workerAmbientCaps
 	if w.cg != nil {
 		a.UseCgroupFD = true
@@ -181,10 +162,7 @@ func (n *namespacesIsolation) initFor(w *worker) ipc.Init {
 	}
 }
 
-// apply rebuilds the root namespace's tables and forwarding for what the
-// supervisor serves now; then each space whose egress differs from before
-// has its namespace's table rewritten (by its run loop) and its old flows
-// flushed.
+// apply also flushes the old flows of each space whose egress differs from before.
 func (n *namespacesIsolation) apply(before map[*worker]spaceEgress) error {
 	s := n.s
 	s.mu.Lock()

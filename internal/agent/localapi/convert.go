@@ -14,10 +14,9 @@ import (
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-// statusProto is st on the wire, from an agent of version. It copies only what agent.Status holds,
-// which is free of public addresses, keys and secrets by construction.
-// Names that come from the map or a transport (egresses, devices,
-// transports) are sanitized here too, besides by every client.
+// statusProto copies only what agent.Status holds, which is free of public
+// addresses, keys and secrets by construction. Names that come from the map or a
+// transport are sanitized here too, besides by every client.
 func statusProto(st agent.Status, version string) *localapiv1.Status {
 	h := st.Health()
 	out := &localapiv1.Status{
@@ -122,32 +121,24 @@ func dataPlaneProto(dp *dataplane.Status, listeners int, iface string) *localapi
 	return out
 }
 
-// counterKind is what a data plane counter counts.
 type counterKind uint8
 
 const (
-	// dropCounter counts what was dropped: WriteStatus lists the nonzero
-	// ones apart.
 	dropCounter counterKind = iota
-	// trafficCounter counts what went through, or is in place.
 	trafficCounter
-	// routeTableCounter is the route table's, sent only in route-table
-	// mode (enforced, or failing to be); WriteStatus shows them apart.
+	// routeTableCounter is sent only in route-table mode, enforced or failing
+	// to be.
 	routeTableCounter
-	// refusedCounter counts what the OS refused, nothing dropped:
-	// WriteStatus lists the nonzero ones apart.
+	// refusedCounter counts what the OS refused, nothing dropped.
 	refusedCounter
 )
 
-// dataPlaneCounter is a data plane counter as the local API names it.
 type dataPlaneCounter struct {
 	name string
 	kind counterKind
 	of   func(dp *dataplane.Status) uint64
 }
 
-// dataPlaneCounters are the data plane's counters as the local API names
-// them.
 var dataPlaneCounters = append([]dataPlaneCounter{
 	{"router.routed", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Router.Routed }},
 	{"router.delivered", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Router.Delivered }},
@@ -191,7 +182,6 @@ var dataPlaneCounters = append([]dataPlaneCounter{
 	{"route_table.unowned_routes", routeTableCounter, func(dp *dataplane.Status) uint64 { return uint64(dp.RouteTable.UnownedRoutes) }},
 }, routeTableSplitCounters()...)
 
-// idString is an id in hex, empty for the zero id.
 func idString[ID interface {
 	String() string
 	IsZero() bool
@@ -236,8 +226,6 @@ func routeScopeProto(r routetable.RouteScope) localapiv1.RouteScope {
 	return localapiv1.RouteScope_ROUTE_SCOPE_UNSPECIFIED
 }
 
-// ModeOf is the mode m on the wire names: a device unless it says
-// server.
 func ModeOf(m localapiv1.Mode) agent.Mode {
 	if m == localapiv1.Mode_MODE_SERVER {
 		return agent.ModeServer
@@ -245,8 +233,6 @@ func ModeOf(m localapiv1.Mode) agent.Mode {
 	return agent.ModeDevice
 }
 
-// ConnectionOf is the connection c on the wire names: disconnected unless
-// it says otherwise.
 func ConnectionOf(c localapiv1.Connection) agent.Connection {
 	switch c {
 	case localapiv1.Connection_CONNECTION_CONNECTING:
@@ -273,8 +259,6 @@ func connectionProto(c agent.Connection) localapiv1.Connection {
 	return localapiv1.Connection_CONNECTION_UNSPECIFIED
 }
 
-// dnsCauses are st's DNS causes, sanitized, while its health says
-// dns_not_protected.
 func dnsCauses(st agent.Status) []string {
 	if !st.DNSUnprotected || st.DataPlane == nil {
 		return nil
@@ -298,7 +282,6 @@ func healthProto(l agent.HealthLevel) localapiv1.HealthLevel {
 	return localapiv1.HealthLevel_HEALTH_LEVEL_UNSPECIFIED
 }
 
-// linkHealth is a transport's verdict as the local API spells it.
 func linkHealth(h transport.Health) localapiv1.LinkHealth {
 	switch h {
 	case transport.Healthy:
@@ -311,8 +294,7 @@ func linkHealth(h transport.Health) localapiv1.LinkHealth {
 	return localapiv1.LinkHealth_LINK_HEALTH_UNSPECIFIED
 }
 
-// diag is a link's transport's diagnostics, sanitized: a transport's
-// strings reach a terminal.
+// diag sanitizes a transport's strings: they reach a terminal.
 func diag(d map[string]string) map[string]string {
 	if len(d) == 0 {
 		return nil

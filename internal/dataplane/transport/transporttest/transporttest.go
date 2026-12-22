@@ -1,16 +1,7 @@
-// Package transporttest is the conformance suite every transport passes:
-// delivery both ways, packet sizes, bad credentials, dial deadlines, many
-// concurrent links, concurrent writes, redials, replays (with a man in the
-// middle the harness provides), table changes and revocations (also racing
-// a dial), closing links and listeners (also racing traffic, without leaking
-// goroutines), writes unblocked by Close, listener restarts, control
-// packets, batches (of a link that batches), and shaping: links shaped at one end only, shaping changed on a
-// live link, and shaping the adapter can't honour refused everywhere. An
-// adapter's test calls Run with a Harness, once without shaping and once
-// per kind of shaping it implements; adapter-specific behaviour (wire
-// format, what shaping looks like on it, probes, clocks) is tested next to
-// the adapter. Buckets is the padding constructor tests across the data
-// plane and the map share.
+// Package transporttest is the conformance suite every transport passes. An
+// adapter's test calls Run with a Harness, once without shaping and once per
+// kind of shaping it implements; adapter-specific behaviour (wire format, what
+// shaping looks like on it, probes, clocks) is tested next to the adapter.
 package transporttest
 
 import (
@@ -37,44 +28,37 @@ const (
 	quiet = 300 * time.Millisecond
 )
 
-// Harness is the transport under test.
 type Harness struct {
-	// Listen starts a listener accepting peers and sending what fails
-	// authentication to camouflage, and returns it with the endpoint dialers
-	// use. address is "" for a fresh endpoint, or the Address of one whose
-	// listener the suite closed (a restart). The suite closes the listener.
+	// Listen returns the listener with the endpoint dialers use. address is ""
+	// for a fresh endpoint, or the Address of one whose listener the suite
+	// closed (a restart). The suite closes the listener.
 	Listen func(t *testing.T, address string, peers transport.Peers, camouflage transport.Camouflage) (transport.Listener, Endpoint)
-	// Dialer dials the listeners Listen starts.
 	Dialer transport.Dialer
 	// Credentials, if set, makes a dialer's credential and the listener's
 	// verifier for it; otherwise both are the same random 32-byte secret.
 	Credentials func() (credential, verifier []byte)
 	// Interpose, if set, puts a man in the middle in front of address. It
-	// returns the address to dial instead, and replay, which sends the
-	// listener again everything dialers sent through it so far. Transports
-	// with a wire set it; without it the Replay test is skipped.
+	// returns the address to dial instead, and replay, which sends the listener
+	// again everything dialers sent through it so far. Transports with a wire
+	// set it.
 	Interpose func(t *testing.T, address string) (front string, replay func())
-	// Shaping is applied at both ends of every link the suite opens.
-	Shaping transport.Shaping
-	// Refused are shapings the adapter can't honour: dials and peer links
-	// asking for them must be refused. Invalid shapings are always tried.
+	Shaping   transport.Shaping
+	// Refused are shapings the adapter can't honour. Invalid shapings are
+	// always tried.
 	Refused []transport.Shaping
-	// Transport, if set, is the adapter: the suite checks its
-	// CheckEndpoint, CheckInbound and Overhead too.
+	// Transport, if set, is the adapter: the suite checks its CheckEndpoint,
+	// CheckInbound and Overhead too.
 	Transport transport.Transport
-	// KeepsTwo says the listener keeps a credential's two newest links
-	// (stream transports): a redial must not supersede the link before
-	// it. A transport whose links are ResendReaders must keep two.
+	// KeepsTwo says the listener keeps a credential's two newest links. A
+	// transport whose links are ResendReaders must.
 	KeepsTwo bool
 }
 
-// Endpoint is where and how dialers reach a listener the harness started.
 type Endpoint struct {
 	Address  string
 	Settings []byte // the transport's dial settings
 }
 
-// Run runs the conformance suite.
 func Run(t *testing.T, h Harness) {
 	tests := []struct {
 		name string
@@ -111,14 +95,11 @@ func Run(t *testing.T, h Harness) {
 	}
 }
 
-// Peer is a dialer as the suite sees it: the listener's entry for it and
-// the credential it dials with.
 type Peer struct {
 	transport.PeerLink
 	Credential []byte
 }
 
-// RandomIdentity returns random space and node ids.
 func RandomIdentity() transport.Identity {
 	var id transport.Identity
 	_, _ = rand.Read(id.Space[:])
@@ -126,8 +107,7 @@ func RandomIdentity() transport.Identity {
 	return id
 }
 
-// SymmetricPeer returns a peer with a random identity whose credential and
-// verifier are the same random 32-byte secret.
+// SymmetricPeer's credential and verifier are the same random 32-byte secret.
 func SymmetricPeer() Peer {
 	secret := make([]byte, 32)
 	_, _ = rand.Read(secret)
@@ -152,7 +132,6 @@ func links(peers ...Peer) []transport.PeerLink {
 	return out
 }
 
-// Recorder is a camouflage that drops everything and counts what it got.
 type Recorder struct {
 	datagrams atomic.Int64
 	streams   atomic.Int64
@@ -165,7 +144,6 @@ func (r *Recorder) Stream(conn net.Conn, _ []byte) {
 	_ = conn.Close()
 }
 
-// Calls is how many datagrams and streams the camouflage got.
 func (r *Recorder) Calls() int64 { return r.datagrams.Load() + r.streams.Load() }
 
 type env struct {
@@ -195,7 +173,6 @@ func (e *env) listen(address string) {
 	e.t.Cleanup(func() { _ = l.Close() })
 }
 
-// restart closes the listener and starts a new one at the same endpoint.
 func (e *env) restart() {
 	e.t.Helper()
 	if err := e.listener.Close(); err != nil {
@@ -240,7 +217,6 @@ func (e *env) expectNoAccept() {
 	}
 }
 
-// connect dials pl, sends a first packet and accepts the link it opens.
 func (e *env) connect(pl Peer) (client, server *link) {
 	e.t.Helper()
 	client = e.dial(pl)
@@ -253,12 +229,10 @@ func (e *env) connect(pl Peer) (client, server *link) {
 	return client, server
 }
 
-// connectAdmitted is connect for a peer link a table change has just
-// admitted. Listeners may take the change in the background, and until
-// they have, a dial is camouflaged: it gets a link that is never accepted,
-// or, where the transport decides when it dials (a stream transport whose
-// camouflage closes the connection mid-handshake), it fails. Either way
-// it dials again until a link is accepted, waiting longer each time.
+// connectAdmitted is connect for a peer link a table change has just admitted.
+// Listeners may take the change in the background, and until they have, a dial is
+// camouflaged: it gets a link that is never accepted, or, on a stream transport
+// whose camouflage closes the connection mid-handshake, it fails.
 func (e *env) connectAdmitted(pl Peer) (client, server *link) {
 	e.t.Helper()
 	deadline := time.Now().Add(wait)
@@ -292,14 +266,10 @@ func (e *env) connectAdmitted(pl Peer) (client, server *link) {
 	}
 }
 
-// firstRedial is how long dialPastCamouflage waits after the first
-// camouflaged dial; it doubles with each one after.
 const firstRedial = 5 * time.Millisecond
 
-// dialPastCamouflage dials until a dial succeeds or fails on its own. A
-// dial that failed while camo took a connection was refused before the
-// listener had the table admitting it: it dials again, waiting longer
-// each time, until deadline. Any other failure returns at once.
+// dialPastCamouflage redials only while camo takes the connections: such a dial was
+// refused before the listener had the table admitting it.
 func dialPastCamouflage(dial func() (transport.Link, error), camo *Recorder, deadline time.Time) (transport.Link, error) {
 	for backoff := firstRedial; ; backoff *= 2 {
 		before := camo.Calls()
@@ -344,8 +314,8 @@ func (l *link) write(p []byte) {
 	}
 }
 
-// receive waits for the next packet; unlike the methods that fail the
-// test, it is safe to call from any goroutine.
+// receive, unlike the methods that fail the test, is safe to call from any
+// goroutine.
 func (l *link) receive() ([]byte, error) {
 	select {
 	case p := <-l.packets:
@@ -393,8 +363,6 @@ func (l *link) expectNothing() {
 	}
 }
 
-// expectClosed waits for reads to fail with net.ErrClosed and, if given,
-// reason.
 func (l *link) expectClosed(reason error) {
 	l.t.Helper()
 	select {
@@ -410,8 +378,7 @@ func (l *link) expectClosed(reason error) {
 	}
 }
 
-// closedWithin reports whether the link closed within d, leaving its
-// error for expectClosed.
+// closedWithin leaves the link's error for expectClosed.
 func (l *link) closedWithin(d time.Duration) bool {
 	select {
 	case err := <-l.err:
@@ -523,8 +490,8 @@ func testBadCredential(t *testing.T, h Harness) {
 	good := h.peer()
 	e := newEnv(t, h, good)
 
-	// Right identity, wrong secret: what a prober who knows everything but
-	// the secret would send.
+	// Right identity, wrong secret: what a prober who knows everything but the
+	// secret would send.
 	bad := h.peer()
 	bad.Peer = good.Peer
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
@@ -548,11 +515,9 @@ func testBadCredential(t *testing.T, h Harness) {
 	client.expect([]byte("still serving"))
 }
 
-// testManyConcurrentLinks ping-pongs on many links at once. A datagram
-// transport may lose a packet as any network may (a socket buffer
-// overflowing while a loaded machine holds its reader up), so a client
-// whose echo is late sends the round again; a transport that loses packets
-// itself still fails (see maxLost).
+// A datagram transport may lose a packet as any network may (a socket buffer
+// overflowing while a loaded machine holds its reader up), so a client whose echo is
+// late sends the round again; one that loses packets itself still fails (maxLost).
 func testManyConcurrentLinks(t *testing.T, h Harness) {
 	const links, rounds = 32, 16
 	peers := make([]Peer, links)
@@ -561,8 +526,7 @@ func testManyConcurrentLinks(t *testing.T, h Harness) {
 	}
 	e := newEnv(t, h, peers...)
 
-	// Server: echo every packet back on the link it came from, after
-	// checking that the link's identity matches the hello it starts with.
+	// Echo, once the link's identity matches the hello it starts with.
 	go func() {
 		for range links {
 			l, id, err := e.listener.Accept(context.Background())
@@ -615,19 +579,15 @@ func testManyConcurrentLinks(t *testing.T, h Harness) {
 	}
 }
 
-// resendAfter is how long a ping-pong client waits for an echo before it
-// sends the round again.
 const resendAfter = time.Second
 
-// maxLost is how many of testManyConcurrentLinks' 544 or more round trips
-// may never come back: the odd datagram a loaded machine's socket buffer
-// drops. An absolute bound, not a share, so a transport losing even 1% per
-// direction (about 11 round trips) fails.
+// maxLost allows, of testManyConcurrentLinks' 544 or more round trips, the odd datagram
+// a loaded machine's socket buffer drops. An absolute bound, not a share, so a transport
+// losing even 1% per direction (about 11 round trips) fails.
 const maxLost = 3
 
-// pingPong is one client of testManyConcurrentLinks. A round's resend is a
-// new packet of the same size, so each echo says which one came back. It
-// returns how many packets it sent and how many of them never came back.
+// pingPong is one client of testManyConcurrentLinks. A round's resend is a new packet of
+// the same size, so each echo says which one came back.
 func pingPong(e *env, pl Peer, i, rounds int) (sent, lost int, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
@@ -766,10 +726,9 @@ func testRedial(t *testing.T, h Harness) {
 		l, id, err := e.listener.Accept(ctx)
 		accepted <- acceptResult{l, id, err}
 	}()
-	// Either the old link carries on, following the dialer, or a new one
-	// is accepted: the old one then closes superseded, or stays open
-	// beside it (a credential keeps two links, so a dialer can move make
-	// before break) until a third dial supersedes it.
+	// Either the old link carries on, following the dialer, or a new one is
+	// accepted: the old one then closes superseded, or stays open beside it (so
+	// a dialer can move make before break) until a third dial supersedes it.
 	var server *link
 	select {
 	case p := <-oldServer.packets:
@@ -919,11 +878,10 @@ func testListenerRestart(t *testing.T, h Harness) {
 		l, id, err := e.listener.Accept(ctx)
 		accepted <- acceptResult{l, id, err}
 	}()
-	// The dialer's link carries on with the new listener, or reports closed
-	// so the layer above redials. A stream link learns that its peer closed
-	// only when it reads the close, so a write just before may succeed and
-	// be lost with the link (delivery is best effort): a link that closes
-	// instead of delivering is redialed too.
+	// The dialer's link carries on with the new listener, or reports closed so
+	// the layer above redials. A stream link learns that its peer closed only when
+	// it reads the close, so a write just before may succeed and be lost: a link
+	// that closes instead of delivering is redialed too.
 	redial := func(err error) {
 		if !errors.Is(err, net.ErrClosed) {
 			t.Fatalf("the dialer's link after the listener restarted: %v", err)
@@ -956,8 +914,6 @@ func testListenerRestart(t *testing.T, h Harness) {
 	}
 }
 
-// testRevocationRacingDial revokes a credential while it is dialing and
-// sending: whatever link it got must close, and no new one may open.
 func testRevocationRacingDial(t *testing.T, h Harness) {
 	kept := h.peer()
 	e := newEnv(t, h, kept)
@@ -1000,8 +956,8 @@ func testRevocationRacingDial(t *testing.T, h Harness) {
 			}
 			watch(t, l).expectClosed(transport.ErrRevoked)
 		}
-		// The drain ended with a quiet period while the dialer kept sending:
-		// no new link opened.
+		// The drain ended with a quiet period while the dialer kept sending: no
+		// new link opened.
 		close(stop)
 		wg.Wait()
 	}
@@ -1010,8 +966,6 @@ func testRevocationRacingDial(t *testing.T, h Harness) {
 	client.expect([]byte("kept"))
 }
 
-// testCloseRacesLeakNothing closes links and listeners while packets are in
-// flight both ways, and checks that every goroutine involved goes away.
 func testCloseRacesLeakNothing(t *testing.T, h Harness) {
 	base := settledGoroutines()
 	for i := range 10 {
@@ -1057,8 +1011,7 @@ func testCloseRacesLeakNothing(t *testing.T, h Harness) {
 	}
 }
 
-// settledGoroutines waits for the goroutine count to stop changing, so
-// earlier tests' goroutines that are on their way out don't count.
+// settledGoroutines lets earlier tests' goroutines that are on their way out go.
 func settledGoroutines() int {
 	n := runtime.NumGoroutine()
 	for range 50 {
@@ -1100,8 +1053,6 @@ func testDialDeadline(t *testing.T, h Harness) {
 	}
 }
 
-// testTableChangeKeepsLinks replaces the table with one that still holds a
-// link's credential: the link stays open and keeps working.
 func testTableChangeKeepsLinks(t *testing.T, h Harness) {
 	pl := h.peer()
 	e := newEnv(t, h, pl)
@@ -1119,10 +1070,7 @@ func testTableChangeKeepsLinks(t *testing.T, h Harness) {
 	}
 }
 
-// testWriteUnblocksOnClose writes as fast as possible with nobody reading,
-// which blocks transports with backpressure, then closes the writing end:
-// the writer must stop with net.ErrClosed. Transports whose writes never
-// block pass trivially.
+// Transports whose writes never block pass trivially.
 func testWriteUnblocksOnClose(t *testing.T, h Harness) {
 	pl := h.peer()
 	e := newEnv(t, h, pl)
@@ -1157,8 +1105,6 @@ func testWriteUnblocksOnClose(t *testing.T, h Harness) {
 	}
 }
 
-// testControlPackets sends packets marked as control both ways: whatever
-// the transport does with their rhythm, they arrive as ordinary packets.
 func testControlPackets(t *testing.T, h Harness) {
 	pl := h.peer()
 	e := newEnv(t, h, pl)
@@ -1176,10 +1122,8 @@ func testControlPackets(t *testing.T, h Harness) {
 	}
 }
 
-// testBatches writes frames of every size through a link that batches
-// (transport.BatchWriter), at every rate its units may depend on: they
-// arrive whole and in order, WritePacket's among them, and after a frame
-// with none behind it, or the end mark, nothing is held.
+// testBatches: frames arrive whole and in order, WritePacket's among them, and after a
+// frame with none behind it, or the end mark, nothing is held.
 func testBatches(t *testing.T, h Harness) {
 	pl := h.peer()
 	e := newEnv(t, h, pl)
@@ -1194,7 +1138,6 @@ func testBatches(t *testing.T, h Harness) {
 	}
 }
 
-// writeBatches is testBatches one way at one rate.
 func writeBatches(t *testing.T, from, to *link, rate uint64) {
 	w := from.Link.(transport.BatchWriter)
 	if o, ok := from.Link.(transport.PathObserver); ok {
@@ -1220,8 +1163,8 @@ func writeBatches(t *testing.T, from, to *link, rate uint64) {
 		for i := range n {
 			p := randomPacket(sizes[(round+i)%len(sizes)])
 			sent = append(sent, p)
-			// Every seventh is WritePacket's, every eleventh followed by
-			// the end mark; the last round ends in one.
+			// Every seventh is WritePacket's, every eleventh followed by the end
+			// mark; the last round ends in one.
 			if i%7 == 5 {
 				from.write(p)
 				continue
@@ -1247,7 +1190,6 @@ func writeBatches(t *testing.T, from, to *link, rate uint64) {
 	to.expect([]byte("held"))
 }
 
-// exchangeSizes sends packets of every interesting size both ways.
 func exchangeSizes(client, server *link) {
 	for _, size := range []int{1, 31, 32, 33, 148, 255, 1280, 1420, transport.MaxPacketSize} {
 		up, down := randomPacket(size), randomPacket(size)
@@ -1258,8 +1200,7 @@ func exchangeSizes(client, server *link) {
 	}
 }
 
-// testShapingOneSided shapes one end of a link only: receivers undo
-// shaping from the wire alone, so the ends need not agree.
+// Receivers undo shaping from the wire alone, so the ends need not agree.
 func testShapingOneSided(t *testing.T, h Harness) {
 	if h.Shaping.IsZero() {
 		t.Skip("no shaping to apply")
@@ -1282,8 +1223,6 @@ func testShapingOneSided(t *testing.T, h Harness) {
 	})
 }
 
-// testShapingChange changes the listening end's shaping in its table: the
-// link stays open and carries on, shaped anew.
 func testShapingChange(t *testing.T, h Harness) {
 	if h.Shaping.IsZero() {
 		t.Skip("no shaping to apply")
@@ -1306,7 +1245,6 @@ func testShapingChange(t *testing.T, h Harness) {
 	e.expectNoAccept()
 }
 
-// invalidShapings make no sense on any transport.
 func invalidShapings() []transport.Shaping {
 	return []transport.Shaping{
 		{Padding: Buckets(512, 256)},
@@ -1318,11 +1256,6 @@ func invalidShapings() []transport.Shaping {
 	}
 }
 
-// testShapingRefused asks for shaping the adapter can't honour, at either
-// end: the dial fails, the listener skips the peer link (and accepts it
-// once its shaping is fixed), the Check methods say so, and a live link
-// changed to it closes with ErrSettingsRefused. Nothing is ever shaped
-// less than asked.
 func testShapingRefused(t *testing.T, h Harness) {
 	for i, s := range append(invalidShapings(), h.Refused...) {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
@@ -1352,7 +1285,6 @@ func testShapingRefused(t *testing.T, h Harness) {
 				}
 			}
 
-			// The listening end asked for it: the peer link is skipped.
 			bad := h.peer()
 			bad.Shaping = s
 			e.table.Set(links(good, bad))
@@ -1365,8 +1297,8 @@ func testShapingRefused(t *testing.T, h Harness) {
 			server.write([]byte("still serving"))
 			client.expect([]byte("still serving"))
 
-			// Positive control: the same peer link with shaping the
-			// adapter takes is accepted, so the shaping was the reason.
+			// Positive control: the same peer link with shaping the adapter takes
+			// is accepted, so the shaping was the reason.
 			fixed := bad
 			fixed.Shaping = h.Shaping
 			e.table.Set(links(good, fixed))
@@ -1374,8 +1306,6 @@ func testShapingRefused(t *testing.T, h Harness) {
 			fixedServer.write([]byte("accepted"))
 			fixedClient.expect([]byte("accepted"))
 
-			// A live link whose shaping changes to s closes, saying why,
-			// while its credential stays in the table.
 			refusedNow := fixed
 			refusedNow.Shaping = s
 			e.table.Set(links(good, refusedNow))
@@ -1386,8 +1316,6 @@ func testShapingRefused(t *testing.T, h Harness) {
 	}
 }
 
-// testOverhead checks the MTU budget: shaping never lowers Overhead, and
-// MaxPacket keeps padded packets within the unit size.
 func testOverhead(t *testing.T, h Harness) {
 	if h.Transport == nil {
 		t.Skip("no Transport in the harness")

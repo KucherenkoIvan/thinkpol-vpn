@@ -15,32 +15,24 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// session is one worker process and its sockets, from the Init message to
-// the event loop that keeps it current.
 type session struct {
 	sup *Supervisor
 	w   *worker
 	p   *process
-	// wired is the process's wiring (isolator.wire), nil where there is
-	// none.
+	// wired is nil where there is nothing to wire.
 	wired   *wiring
 	control *ipc.Conn
 	data    *ipc.Conn
-	// ws is the process's sockets as the shared listeners route to them,
-	// with the listeners it answered with.
-	ws    *workerSockets
-	log   *slog.Logger
-	ready chan error // the worker's Ready
-	gone  chan error // anything on the control socket after Ready
+	ws      *workerSockets
+	log     *slog.Logger
+	ready   chan error // the worker's Ready
+	gone    chan error // anything on the control socket after Ready
 	// answered is signalled, coalesced, at each answer to a Listeners
 	// message.
-	answered chan struct{}
-	// sentSeeds are the seeds the current process has had.
+	answered  chan struct{}
 	sentSeeds map[[32]byte]bool
 }
 
-// newSession starts a session for the worker's process p, its sockets
-// open.
 func newSession(sup *Supervisor, w *worker, p *process, wired *wiring, control, data *ipc.Conn, log *slog.Logger) *session {
 	return &session{
 		sup: sup, w: w, p: p, wired: wired, control: control, data: data, log: log,
@@ -50,11 +42,8 @@ func newSession(sup *Supervisor, w *worker, p *process, wired *wiring, control, 
 	}
 }
 
-// awaitReady sends the worker its Init message and waits for its Ready
-// message (WorkerInfo.Ready waits for the listeners too: serve): a
-// read or protocol failure or the process's own exit end it before it is
-// ready, the ready timeout ends it after; a worker being stopped while not
-// yet ready is simply torn down (stopped, no error).
+// awaitReady returns stopped, with no error, for a worker being stopped before it is
+// ready.
 func (sn *session) awaitReady() (stopped bool, err error) {
 	m, err := ipc.InitMessage(sn.sup.iso.initFor(sn.w))
 	if err != nil {
@@ -90,8 +79,6 @@ func (sn *session) awaitReady() (stopped bool, err error) {
 	return false, nil
 }
 
-// markReady marks the worker ready (WorkerInfo.Ready): sandboxed, and the
-// shared listeners route to it.
 func (sn *session) markReady() {
 	sn.w.mu.Lock()
 	sn.w.ready = true
@@ -100,15 +87,11 @@ func (sn *session) markReady() {
 	sn.log.Info("worker ready")
 }
 
-// serve is one ready worker process's event loop, until it stops or ends:
-// it keeps the listeners, the seeds and the config current, forwards the
-// shared listeners' counters, follows the space's egress and sends the
-// stop. It returns why the process ended: nil only when it exited cleanly
-// after Stop.
+// serve is a ready worker process's event loop. It returns why the process ended: nil
+// only when it exited cleanly after Stop.
 func (sn *session) serve() error {
-	// The listeners and the current config once, then whenever they
-	// change; datagrams and connections once the worker has answered with
-	// every listener it may be routed (attachKnowing).
+	// Datagrams and connections are routed only once the worker has answered
+	// with every listener it may be routed (attachKnowing).
 	if err := sn.sendInitial(); err != nil {
 		return err
 	}
@@ -166,13 +149,13 @@ func (sn *session) serve() error {
 			}
 		case err := <-sn.gone:
 			if errors.Is(err, io.EOF) {
-				// The worker's control socket closed: it has exited or is
-				// exiting, so its own exit is the reason.
+				// The worker has exited or is exiting: its own exit is the
+				// reason.
 				sn.sup.awaitExit(sn.p)
 				return sn.p.exit()
 			}
-			// A protocol break while the worker is still running: that is the
-			// reason, whatever its incidental exit code.
+			// A protocol break while the worker still runs is the reason,
+			// whatever its incidental exit code.
 			_ = sn.control.Close()
 			sn.sup.awaitExit(sn.p)
 			return exitWith(ExitProtocolError, fmt.Errorf("socket: %w", err))
@@ -196,8 +179,6 @@ func (sn *session) serve() error {
 	}
 }
 
-// sendInitial sends what a fresh worker needs first: the listeners, the
-// seeds its config names, and the config.
 func (sn *session) sendInitial() error {
 	for _, step := range []struct {
 		what string
@@ -214,9 +195,6 @@ func (sn *session) sendInitial() error {
 	return nil
 }
 
-// stop tells the worker to stop and waits for it to, killing it at the
-// stop timeout. It returns why the process ended: nil when it exited
-// cleanly within the timeout.
 func (sn *session) stop() error {
 	if err := sn.control.SendTimeout(ipc.Message{Kind: ipc.KindStop}, sn.sup.opts.StopTimeout); err != nil {
 		sn.log.Warn("sending stop", "err", err)
@@ -229,10 +207,9 @@ func (sn *session) stop() error {
 	return sn.p.err
 }
 
-// stuck is what a control send that can't finish within StopTimeout means:
-// the worker stopped reading its socket, so it is killed (and restarted)
-// rather than hold up SetSpaces, SetListeners or Close. Anything else is
-// the worker's own exit, the reason.
+// stuck: a control send that can't finish within StopTimeout means the worker stopped
+// reading its socket, so it is killed rather than hold up SetSpaces, SetListeners or
+// Close. After any other error the worker's own exit is the reason.
 func (sn *session) stuck(what string, err error) error {
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
 		sn.sup.awaitExit(sn.p)
@@ -241,15 +218,12 @@ func (sn *session) stuck(what string, err error) error {
 	return sn.unresponsive(fmt.Errorf("sending %s: %w", what, err))
 }
 
-// unresponsive kills a worker that stopped reading or answering its
-// control socket, to be restarted.
 func (sn *session) unresponsive(err error) error {
 	_ = sn.control.Close()
 	sn.p.kill()
 	return exitWith(ExitUnresponsive, err)
 }
 
-// sendListeners tells a worker which shared listeners it is forwarded from.
 func (sn *session) sendListeners() error {
 	m, err := ipc.ListenersMessage(sn.sup.shared.ipcListeners(transport.SpaceID(sn.w.space)))
 	if err != nil {
@@ -260,8 +234,7 @@ func (sn *session) sendListeners() error {
 	})
 }
 
-// sendSeeds sends the worker each of its space's current seeds it hasn't
-// had, one sealed memfd per seed; nothing of them is kept here.
+// sendSeeds sends each seed the process hasn't had; nothing of them is kept here.
 func (sn *session) sendSeeds() error {
 	seeds := sn.w.currentSeeds()
 	if seeds == nil {
@@ -286,8 +259,6 @@ func (sn *session) sendSeeds() error {
 	return nil
 }
 
-// sendConfig sends the worker's current configuration, as a sealed memfd
-// when it is too large for one packet.
 func (sn *session) sendConfig() error {
 	config := sn.w.currentConfig()
 	if len(config) == 0 {
@@ -304,9 +275,7 @@ func (sn *session) sendConfig() error {
 	return sn.control.SendTimeout(ipc.Message{Kind: ipc.KindConfig, Files: []*os.File{f}}, sn.sup.opts.StopTimeout)
 }
 
-// readReplies sends out the datagrams the worker writes to its data
-// socket, until the socket closes or the worker breaks the protocol
-// (reported on gone; io.EOF when it closed).
+// readReplies reports on gone why it ended: io.EOF when the socket closed.
 func (sn *session) readReplies(gone chan<- error) {
 	for {
 		m, err := sn.data.Receive()
@@ -328,9 +297,8 @@ func (sn *session) readReplies(gone chan<- error) {
 	}
 }
 
-// readControl reports the worker's Ready on ready, then passes each
-// ListenersKnown to known, and reports anything else, or known's error, on
-// gone (a protocol error, EOF included).
+// readControl reports the first message's outcome on ready, and later on gone what
+// ended it, EOF included.
 func readControl(conn *ipc.Conn, ready, gone chan<- error, known func([]uint32) error) {
 	m, err := conn.Receive()
 	if err == nil && m.Kind != ipc.KindReady {

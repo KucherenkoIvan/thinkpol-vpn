@@ -11,20 +11,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Do runs fn on an OS thread locked to it for the call. fn may move that
-// thread into another network namespace and into another mount namespace
-// (setns, unshare), and nothing else of the thread's state. Afterwards Do
-// moves the thread back into the namespaces it started in and returns fn's
-// error, joined with the restore's if that failed.
+// Do runs fn on an OS thread locked to it for the call, and moves the thread back
+// afterwards. fn may change the thread's network and mount namespaces (setns,
+// unshare), and nothing else of its state.
 //
-// The thread goes back to the scheduler only if it is exactly as it was.
-// Leaving the process's mount namespace unshares the thread's filesystem
-// attributes (root, working directory, umask) for good, so a thread whose
-// mount namespace moved is never reused, and neither is one that couldn't be
-// moved back: its goroutine ends still locked and Go ends the thread with
-// it. Except the process's main thread, which Go parks instead of ending:
-// that is why the namespaces are restored even for a thread that won't be
-// reused, and why a main thread that couldn't be restored is logged.
+// The thread goes back to the scheduler only if it is exactly as it was. Leaving
+// the process's mount namespace unshares the thread's filesystem attributes
+// (root, working directory, umask) for good, so such a thread is never reused:
+// its goroutine ends still locked and Go ends the thread with it. Except the
+// process's main thread, which Go parks instead: that is why the namespaces are
+// restored even for a thread that won't be reused, and why a main thread that
+// couldn't be restored is logged.
 func Do(fn func() error) error {
 	done := make(chan error, 1)
 	go func() { done <- run(fn) }()
@@ -53,7 +50,6 @@ func run(fn func() error) error {
 	return err
 }
 
-// home is the namespaces a thread started in.
 type home struct {
 	dir int // the thread's own /proc/<pid>/task/<tid>/ns
 	ns  []homeNS
@@ -94,8 +90,7 @@ func openHome() (*home, error) {
 	return h, nil
 }
 
-// restore moves the thread back into every namespace it left. reusable
-// reports whether the thread is as it was before fn.
+// restore's reusable says whether the thread is as it was before fn.
 func (h *home) restore() (reusable bool, err error) {
 	reusable = true
 	var errs []error

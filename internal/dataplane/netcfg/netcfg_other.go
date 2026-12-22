@@ -8,9 +8,8 @@ import (
 	"runtime"
 )
 
-// New fails on OSes without an adapter yet (macOS: TP-019, Windows: TP-047),
-// rather than half-configuring the host. On Android the VpnService builder
-// sets addresses and routes, so there is never a netcfg adapter there.
+// New fails rather than half-configure the host. On Android the VpnService
+// builder sets addresses and routes, so there is never an adapter there.
 func New(owner Owner) (Configurator, error) {
 	return nil, errNoAdapter
 }

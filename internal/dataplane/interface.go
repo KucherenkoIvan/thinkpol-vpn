@@ -8,40 +8,30 @@ import (
 	"time"
 )
 
-// InterfaceConfigurator sets the overlay interface's addresses, MTU and
-// link state. Apply converges the interface to c, all or nothing;
-// re-applying the same configuration changes nothing. Close removes the
-// addresses it added and restores what it changed. Safe for concurrent
-// use.
+// InterfaceConfigurator is safe for concurrent use. Apply is all or nothing,
+// and changes nothing when c is already in place. Close removes the addresses
+// Apply added and restores what it changed.
 type InterfaceConfigurator interface {
 	Apply(ctx context.Context, c InterfaceConfig) error
 	Close() error
 }
 
-// InterfaceConfig is the overlay interface's configuration.
 type InterfaceConfig struct {
 	Name string
-	// Addrs are the interface's addresses with their on-link prefix
-	// length.
+	// Addrs have their on-link prefix length.
 	Addrs []netip.Prefix
-	// MTU is set when non-zero; zero leaves the interface's MTU alone.
+	// Zero leaves the interface's MTU alone.
 	MTU int
-	// Up brings the interface up; false leaves its state alone.
+	// False leaves the link's state alone.
 	Up bool
 }
 
-// interfaceTiming paces the interface's re-applies.
 type interfaceTiming struct {
-	// debounce gathers the link events of one bounce (or a flapping link)
-	// into one re-apply, as the route table's watcher does.
+	// debounce gathers the link events of one bounce into one re-apply.
 	debounce time.Duration
-	// cooldown is the least time between two re-applies: events meanwhile
-	// wait for it, so a link that keeps changing costs a re-apply per
-	// cooldown at most.
+	// cooldown is the least time between two re-applies.
 	cooldown time.Duration
-	// retry re-applies again while the last re-apply failed and the link
-	// is up.
-	retry time.Duration
+	retry    time.Duration
 }
 
 var defaultInterfaceTiming = interfaceTiming{
@@ -50,11 +40,9 @@ var defaultInterfaceTiming = interfaceTiming{
 	retry:    5 * time.Second,
 }
 
-// watchInterface re-applies the overlay interface's configuration whenever
-// the TUN's link comes up: Linux drops a TUN's IPv6 addresses when its link
-// goes down (and something may have changed its MTU meanwhile), and the
-// next map may be far off. A link that is down is left down, and isn't
-// retried until it comes up. It stops with Close.
+// watchInterface is needed because Linux drops a TUN's IPv6 addresses when its
+// link goes down (and something may have changed its MTU meanwhile), and the
+// next map may be far off. A link that is down is left down.
 func (e *Engine) watchInterface() {
 	defer close(e.interfaceWatched)
 	var retry <-chan time.Time
@@ -97,9 +85,7 @@ func (e *Engine) watchInterface() {
 	}
 }
 
-// settleLinkEvents lets a burst of link events pass, debounce from the
-// first and no earlier than coolUntil; false if the engine closed
-// meanwhile.
+// settleLinkEvents returns false if the engine closed meanwhile.
 func (e *Engine) settleLinkEvents(coolUntil time.Time) bool {
 	wait := e.timing().debounce
 	if d := time.Until(coolUntil); d > wait {
@@ -118,9 +104,8 @@ func (e *Engine) settleLinkEvents(coolUntil time.Time) bool {
 	}
 }
 
-// reapplyInterface applies the interface configuration in place again,
-// between Applies, and returns it; applied is false when there was nothing
-// to do (no Apply has configured it yet, or the engine is closing).
+// applied is false when no Apply has configured the interface yet, or the
+// engine is closing.
 func (e *Engine) reapplyInterface() (applied bool, ifc InterfaceConfig, err error) {
 	e.serial.Lock()
 	defer e.serial.Unlock()

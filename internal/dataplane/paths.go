@@ -9,27 +9,19 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// PathConfig is what the path layer takes from a node's section: the table
-// for its Node, and the peers for its Binds.
 type PathConfig struct {
 	Table path.Table
 	Peers []path.Peer
-	// LinkMTU is the map's network MTU of the dialed links' endpoints that
-	// set one, by adjacent node, then by endpoint in Table's order (0:
-	// none); nil for a link with none set.
+	// LinkMTU is the map's, by adjacent node, then by endpoint in Table's order
+	// (0: none); nil for a link with none set.
 	LinkMTU map[path.NodeID][]int
-	// Skipped says what was left out of the section, and why.
 	Skipped []SkipDetail
 }
 
-// PathConfigFrom converts a node's section for the path layer. The map's
-// reader checks only that a section is well formed, so this skips what
-// only the map builder rules out: endpoints of unknown transports, with no
-// usable address, with shaping that doesn't decode, or that the transport
-// refuses (shaping included); first and next hops that are not adjacent
-// (neither dialed nor allowed to connect) or name the node itself; routes
-// left with no next hop. A peer whose first hops are all skipped stays,
-// with none: its packets are dropped until a map gives it a path.
+// PathConfigFrom skips what only the map builder rules out: the map's reader
+// checks only that a section is well formed. A peer whose first hops are all
+// skipped stays, with none: its packets are dropped until a map gives it a
+// path.
 func PathConfigFrom(s netmap.Section, reg *transport.Registry) PathConfig {
 	b := pathConfigBuilder{self: s.Node.ID, adjacent: make(map[netmap.NodeID]bool)}
 	for _, in := range s.Inbound {
@@ -43,8 +35,7 @@ func PathConfigFrom(s netmap.Section, reg *transport.Registry) PathConfig {
 	return b.c
 }
 
-// pathConfigBuilder is PathConfigFrom's work: the node's own id, the nodes
-// adjacent to it (dialed, or allowed to connect), and the config so far.
+// adjacent are the nodes dialed, or allowed to connect.
 type pathConfigBuilder struct {
 	c        PathConfig
 	self     netmap.NodeID
@@ -55,7 +46,6 @@ func (b *pathConfigBuilder) skip(node netmap.NodeID, what Item, reason Reason, e
 	b.c.Skipped = append(b.c.Skipped, skipOf(node, what, reason, err))
 }
 
-// links adds the links with a usable endpoint; their peers are adjacent.
 func (b *pathConfigBuilder) links(links []netmap.Link, reg *transport.Registry) {
 	for _, l := range links {
 		if l.Peer.IsZero() || l.Peer == b.self {
@@ -90,8 +80,6 @@ func (b *pathConfigBuilder) links(links []netmap.Link, reg *transport.Registry) 
 	}
 }
 
-// hops are the ids of the adjacent nodes, other than the node itself, in
-// ids: the hops of of's route or paths.
 func (b *pathConfigBuilder) hops(of netmap.NodeID, ids []netmap.NodeID) []path.NodeID {
 	var out []path.NodeID
 	for _, h := range ids {
@@ -104,7 +92,6 @@ func (b *pathConfigBuilder) hops(of netmap.NodeID, ids []netmap.NodeID) []path.N
 	return out
 }
 
-// routes adds the routes left with a next hop.
 func (b *pathConfigBuilder) routes(routes []netmap.Route) {
 	for _, r := range routes {
 		if r.Destination.IsZero() || r.Destination == b.self {
@@ -120,7 +107,6 @@ func (b *pathConfigBuilder) routes(routes []netmap.Route) {
 	}
 }
 
-// peers adds the peers, each with its usable first hops (perhaps none).
 func (b *pathConfigBuilder) peers(peers []netmap.Peer) {
 	for _, p := range peers {
 		if p.ID.IsZero() || p.ID == b.self {

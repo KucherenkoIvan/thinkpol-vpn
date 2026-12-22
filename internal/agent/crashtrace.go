@@ -12,77 +12,57 @@ import (
 	"unicode/utf8"
 )
 
-// CrashTraceFile, in the state directory, is where a device's service
-// sends the agent's stderr (PRD S2's one exception; package service, "The
-// definitions"): root's, 0600, emptied by each start once the node has
-// taken what the runs before left there. A server's service names none.
+// CrashTraceFile, in the state directory, is where a device's service sends
+// the agent's stderr (PRD S2's one exception; package service, "The
+// definitions"). A server's service names none.
 const CrashTraceFile = "crash-trace"
 
-// CrashTraceLimit bounds what a start keeps of the previous run's trace:
-// its head, where a panic's message and its goroutine are (a fatal
-// error's dump of every goroutine can run far longer). The file itself
-// is cut to it when a start finds it longer.
+// CrashTraceLimit keeps the trace's head, where a panic's message and its
+// goroutine are: a fatal error's dump of every goroutine can run far longer.
 const CrashTraceLimit = 64 << 10
 
-// CrashTracePath is the crash trace file of the node's default state
-// directory, the one the service's definition names.
 func CrashTracePath() string { return filepath.Join(DefaultStateDir, CrashTraceFile) }
 
-// LastRun is what the runs before under the service left on their
-// stderr (TakeCrashTrace): a panic's or a fatal error's trace, or the
-// error a start exited with. The zero value is none: the last run stopped
-// cleanly, was killed without a word, or the agent doesn't run as a
-// device's service.
+// LastRun is what the runs before under the service left on their stderr: a
+// panic's or a fatal error's trace, or the error a start exited with. The zero
+// value also stands for a run killed without a word.
 type LastRun struct {
-	// Trace is the head of what they wrote, up to CrashTraceLimit bytes,
-	// as valid UTF-8; Truncated says there was more.
+	// Trace is valid UTF-8, at most CrashTraceLimit bytes.
 	Trace     string
 	Truncated bool
 	// Unreadable says why the file wasn't read ("" when it was).
 	Unreadable string
 }
 
-// Crashed says the previous run left something on its stderr.
 func (r LastRun) Crashed() bool { return r.Trace != "" }
 
-// CrashTrace is what TakeCrashTrace found, and the trace file while this
-// run writes to it.
 type CrashTrace struct {
 	// Tracing: stderr is the trace file, so the agent's log must not go
 	// there too (the file would hold the whole run's log, PRD S2).
 	Tracing bool
 	LastRun LastRun
-	// Fixed says what was wrong with the file's owner or mode and was
-	// put right ("" when nothing was), for the log.
+	// Fixed says what was wrong with the file's owner or mode and was put
+	// right, for the log.
 	Fixed string
 
-	path   string
-	stderr *os.File
-	file   os.FileInfo
-	// emptied: Release ran.
+	path    string
+	stderr  *os.File
+	file    os.FileInfo
 	emptied bool
 	// device: the node is known to be a device (KeepOnlyOnADevice).
 	device bool
 }
 
-// TakeCrashTrace reads what the runs before left in the trace file at
-// path when stderr is that file: the service manager opened it for this
-// run, appending (launchd's StandardErrorPath, systemd's
-// StandardError=append:), so it still holds their output. It must run
-// before anything of this run writes to stderr. It makes the file root's
-// and 0600 whatever the manager created it with, and cuts it to its head
-// (CrashTraceLimit), but empties it only once the node has the trace
-// (Release): a start that fails before that adds its error after the
-// trace instead of losing it. A stderr that is anything else (a terminal,
-// the journal, a server's service) leaves the file alone and reports
-// Tracing false.
+// TakeCrashTrace reads what the runs before left in the trace file at path when
+// stderr is that file: the service manager opened it for this run, appending,
+// so it still holds their output. It must run before anything of this run
+// writes to stderr. Except when it detaches (below), it empties nothing: a
+// start that fails before Release adds its error after the trace instead of
+// losing it.
 //
-// A file with more than one link isn't read: it is emptied, removed, and
-// stderr goes to the null device for this run (Detach), LastRun saying
-// why. When the file can't be fixed or cut, stderr
-// is detached the same way before the error is returned, so the error a
-// failed start prints, and every restart's after it, lands nowhere
-// instead of growing the file.
+// When the file has more than one link, or can't be fixed or cut, stderr is
+// detached and the file emptied and removed, so a failed start's error, and
+// every restart's after it, lands nowhere instead of growing the file.
 func TakeCrashTrace(path string, stderr *os.File) (*CrashTrace, error) {
 	ct := &CrashTrace{path: path, stderr: stderr}
 	if stderr == nil {
@@ -101,10 +81,10 @@ func TakeCrashTrace(path string, stderr *os.File) (*CrashTrace, error) {
 		ct.LastRun.Unreadable = fmt.Sprintf("the trace file had %d links, not read: this run's stderr goes nowhere", n)
 		return ct, ct.Detach()
 	}
-	// Through stderr itself, so what is read, fixed and cut is the file
-	// this run writes to, whatever replaced the name meanwhile. Its
-	// descriptor is write-only: reading goes through a second open,
-	// checked to be the same file.
+	// Through stderr itself, so what is fixed and cut is the file this run
+	// writes to, whatever replaced the name meanwhile. Its descriptor is
+	// write-only: reading goes through a second open, checked to be the same
+	// file.
 	if ct.Fixed, err = fixCrashTraceFile(stderr, errStat); err != nil {
 		return ct, ct.fail(err)
 	}
@@ -114,24 +94,20 @@ func TakeCrashTrace(path string, stderr *os.File) (*CrashTrace, error) {
 			return ct, ct.fail(fmt.Errorf("cutting it to its head: %w", err))
 		}
 	}
-	// Appending, writes go to the end; a descriptor opened without
-	// O_APPEND would write at its old offset, past the end or over the
-	// trace.
+	// A descriptor opened without O_APPEND would write at its old offset, past
+	// the end or over the trace.
 	if _, err := stderr.Seek(0, io.SeekEnd); err != nil && !errors.Is(err, fs.ErrInvalid) {
 		return ct, ct.fail(err)
 	}
 	return ct, nil
 }
 
-// fail detaches stderr from the trace file, and returns err about it.
 func (ct *CrashTrace) fail(err error) error {
 	return errors.Join(fmt.Errorf("crash trace %s: %w", ct.path, err), ct.Detach())
 }
 
-// Release empties the trace file this run writes to, once the node has
-// what the runs before left (Node.KeepLastRun). It does nothing when
-// stderr isn't the file. When the file can't be emptied, stderr is
-// detached (Detach).
+// Release empties the trace file, once the node has what the runs before left
+// (Node.KeepLastRun).
 func (ct *CrashTrace) Release() error {
 	if ct == nil || !ct.Tracing || ct.emptied {
 		return nil
@@ -146,17 +122,14 @@ func (ct *CrashTrace) Release() error {
 	return nil
 }
 
-// KeepOnlyOnADevice detaches stderr from the trace file (Detach) unless
-// cfg's node is known to be a device: it runs in device mode, and the
-// config.json of its state directory says so, whatever its map
-// (knownDevice). A mode given only by a flag, or by -no-config, isn't
-// enough: the service's next start isn't given it. A server, and a node
-// whose config.json is missing or can't be read, keep no trace (PRD S2),
-// so call it as soon as cfg is read, before
-// anything that can fail or panic: a server under a device's definition
-// otherwise adds each failed start's error to the file. A cfg that
-// couldn't be read is the zero Config: the trace file's directory is
-// taken for the state directory.
+// KeepOnlyOnADevice detaches stderr from the trace file unless the config.json
+// of cfg's state directory says the node is a device and it doesn't run in
+// server mode: a server keeps no trace (PRD S2). A mode given only by a flag, or
+// by -no-config, isn't enough: the service's next start isn't given it. Call it
+// as soon as cfg is read, before anything that can fail or panic, or a server
+// under a device's definition adds each failed start's error to the file. A cfg
+// that couldn't be read is the zero Config: the trace file's directory is taken
+// for the state directory.
 func (ct *CrashTrace) KeepOnlyOnADevice(cfg Config) error {
 	if ct == nil || !ct.Tracing {
 		return nil
@@ -174,14 +147,11 @@ func (ct *CrashTrace) KeepOnlyOnADevice(cfg Config) error {
 	return ct.Detach()
 }
 
-// Detach stops tracing: stderr's descriptor is pointed at the null
-// device, and the trace file, while its name is still that file, is
-// emptied and removed; on a node known to be a device
-// (KeepOnlyOnADevice) it is made anew instead (CreateCrashTrace), so the
-// service manager's next start doesn't create it with its own mode. A
-// server keeps no trace (Node.KeepLastRun): its service's next start
-// opens a new file, which it detaches from again until the service is
-// installed anew with a server's definition.
+// Detach points stderr at the null device and removes the trace file. On a
+// device the file is made anew instead, so the service manager's next start
+// doesn't create it with its own mode. On a server the service's next start
+// opens a new file, and detaches again, until the service is installed anew
+// with a server's definition.
 func (ct *CrashTrace) Detach() error { return ct.detach(ct.device) }
 
 func (ct *CrashTrace) detach(device bool) error {
@@ -191,8 +161,8 @@ func (ct *CrashTrace) detach(device bool) error {
 	ct.Tracing = false
 	var errs []error
 	if !device {
-		// A file Remove can't remove (an append-only flag, a read-only
-		// file system) must not keep the trace either.
+		// A file Remove can't remove (an append-only flag, a read-only file
+		// system) must not keep the trace either.
 		if err := ct.stderr.Truncate(0); err != nil {
 			errs = append(errs, fmt.Errorf("emptying it: %w", err))
 		}
@@ -211,10 +181,9 @@ func (ct *CrashTrace) detach(device bool) error {
 	return nil
 }
 
-// LogOutput is where the agent's log goes: nowhere while stderr is the
-// trace file, nor while it is any other regular file under the service
-// (a definition install didn't write: PRD S2's servers keep no disk
-// log), else stderr.
+// LogOutput discards the log also when stderr is any other regular file under
+// the service (a definition install didn't write): PRD S2's servers keep no
+// disk log.
 func (ct *CrashTrace) LogOutput(stderr io.Writer, service bool) io.Writer {
 	if ct.Tracing {
 		return io.Discard
@@ -227,11 +196,9 @@ func (ct *CrashTrace) LogOutput(stderr io.Writer, service bool) io.Writer {
 	return stderr
 }
 
-// CreateCrashTrace makes a new, empty trace file at path, the caller's
-// (root's, as `service install` runs) and 0600, in place of whatever was
-// there: the service manager then opens it as it is instead of creating
-// it with its own mode, which another user could open in the moment
-// before the agent fixes it.
+// CreateCrashTrace makes the file 0600 before the service manager opens it: one
+// the manager creates has its own mode, which another user could open in the
+// moment before the agent fixes it.
 func CreateCrashTrace(path string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -244,9 +211,8 @@ func CreateCrashTrace(path string) error {
 	return errors.Join(f.Chmod(0o600), f.Close())
 }
 
-// CleanStop is err without a clean stop's cancellation: an agent stopped
-// by a signal returns nil, so its service's stderr (a device's trace)
-// gets nothing.
+// CleanStop drops a clean stop's cancellation, so its service's stderr (a
+// device's trace) gets nothing.
 func CleanStop(err error) error {
 	if err != nil && onlyCanceled(err) {
 		return nil
@@ -266,8 +232,7 @@ func onlyCanceled(err error) bool {
 	return errors.Is(err, context.Canceled)
 }
 
-// readCrashTrace reads the head of the trace file at path, which must be
-// want (stderr's file).
+// want is stderr's file.
 func readCrashTrace(path string, want os.FileInfo) LastRun {
 	f, err := os.OpenFile(path, os.O_RDONLY|noFollow, 0)
 	if err != nil {

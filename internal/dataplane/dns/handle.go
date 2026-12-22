@@ -12,12 +12,10 @@ import (
 	"github.com/miekg/dns"
 )
 
-// overlayTTL is the TTL of overlay names' answers: they change only with
-// the map.
+// Overlay names change only with the map.
 const overlayTTL = 30
 
-// upstreamUDPSize is the EDNS buffer size asked of upstreams (the DNS
-// flag day's).
+// The DNS flag day's EDNS buffer size.
 const upstreamUDPSize = 1232
 
 func (s *Server) serveDNS(w dns.ResponseWriter, req *dns.Msg) {
@@ -56,8 +54,7 @@ func (s *Server) answer(cfg *Config, src netip.Addr, req *dns.Msg) *dns.Msg {
 	return s.forward(req, src, name, route, ups)
 }
 
-// refuse answers what the resolver doesn't take: clients outside
-// cfg.Clients, anything but one query, escaped names. Nil for the rest.
+// refuse returns nil for a query the resolver takes.
 func (s *Server) refuse(cfg *Config, src netip.Addr, req *dns.Msg) *dns.Msg {
 	if !slices.ContainsFunc(cfg.Clients, func(p netip.Prefix) bool { return p.Contains(src) }) {
 		s.n.refused.Add(1)
@@ -76,9 +73,7 @@ func (s *Server) refuse(cfg *Config, src netip.Addr, req *dns.Msg) *dns.Msg {
 	return nil
 }
 
-// routeOrAnswer says where the name with labels goes, or answers it here
-// (a non-nil message): the overlay's names, the resolver's own, the
-// overlay's reverse names.
+// routeOrAnswer returns a message for a name it answers here.
 func (s *Server) routeOrAnswer(cfg *Config, req *dns.Msg, labels []string, name string) (Route, *dns.Msg) {
 	// Anything with an `internal` label is the overlay's or a search-list
 	// retry of an overlay name: never forwarded.
@@ -105,9 +100,7 @@ func (s *Server) routeOrAnswer(cfg *Config, req *dns.Msg, labels []string, name 
 	return Route{Kind: RouteDirect}, nil
 }
 
-// reverseRoute routes a reverse name, of prefix p (full: an address),
-// where the address goes; the overlay's (and any covering part of it) are
-// answered here.
+// full: p is a whole address, not a zone.
 func (s *Server) reverseRoute(cfg *Config, req *dns.Msg, p netip.Prefix, full bool) (Route, *dns.Msg) {
 	switch {
 	case slices.ContainsFunc(cfg.Overlay, p.Overlaps):
@@ -124,15 +117,12 @@ func (s *Server) reverseRoute(cfg *Config, req *dns.Msg, p netip.Prefix, full bo
 	return Route{Kind: RouteBlock}, nil // a reverse zone, not an address: no rule says where
 }
 
-// upstreamSet is the servers a query is forwarded to, and the Control of
-// the sockets asking them.
 type upstreamSet struct {
 	servers []netip.AddrPort
 	control func(string, string, syscall.RawConn) error
 }
 
-// pickUpstreams counts the query under its route's kind and picks the
-// servers the route sends it to; false for a route that blocks it.
+// pickUpstreams returns false for a route that blocks the query.
 func (s *Server) pickUpstreams(route Route) (upstreamSet, bool) {
 	switch route.Kind {
 	case RouteDirect:
@@ -150,8 +140,6 @@ func (s *Server) pickUpstreams(route Route) (upstreamSet, bool) {
 	return upstreamSet{}, false
 }
 
-// forward answers req for name from the cache, or else from ups, within
-// the client's and the resolver's limits on queries under way.
 func (s *Server) forward(req *dns.Msg, src netip.Addr, name string, route Route, ups upstreamSet) *dns.Msg {
 	q := req.Question[0]
 	do := false
@@ -192,9 +180,7 @@ func (s *Server) forward(req *dns.Msg, src netip.Addr, name string, route Route,
 	return resp
 }
 
-// exchange asks each server in turn until one answers with something
-// other than a failure (exchangeWith: only srv's own answer counts). Nil
-// if none answered.
+// exchange returns nil if no server answered.
 func (s *Server) exchange(m *dns.Msg, servers []netip.AddrPort, control func(string, string, syscall.RawConn) error) *dns.Msg {
 	var last *dns.Msg
 	for _, srv := range servers {
@@ -222,17 +208,13 @@ func reply(req *dns.Msg, rcode int) *dns.Msg {
 	return m
 }
 
-// nameError is an authoritative NXDOMAIN: a name the resolver answers for
-// itself doesn't exist.
+// For names the resolver answers for itself.
 func nameError(req *dns.Msg) *dns.Msg {
 	m := reply(req, dns.RcodeNameError)
 	m.Authoritative = true
 	return m
 }
 
-// fit makes resp the answer to req: its id and question as the client
-// wrote them, EDNS only if the client spoke it, and over UDP no larger
-// than the client takes.
 func fit(resp, req *dns.Msg, udp bool) {
 	resp.Id = req.Id
 	resp.Compress = true
@@ -308,9 +290,8 @@ func reverseAnswer(cfg *Config, req *dns.Msg, a netip.Addr, qtype uint16) *dns.M
 	return m
 }
 
-// reversePrefix reads a reverse name (labels of in-addr.arpa or
-// ip6.arpa, lowercase) as the prefix it stands for, and whether that is a
-// whole address. Not ok for any other name.
+// full: the name stands for a whole address, not a zone. labels must be
+// lowercase.
 func reversePrefix(labels []string) (p netip.Prefix, full, ok bool) {
 	n := len(labels)
 	switch {

@@ -8,21 +8,18 @@ import (
 )
 
 const (
-	// maxRemembered bounds one space's replay cache: a hello that would
-	// grow it past that goes to the camouflage, like any other it can't
-	// vouch for. Only authenticated hellos enter it, so filling it takes
-	// at least maxRemembered/replayShare of the space's own credentials,
-	// and refuses only that space's hellos.
+	// maxRemembered bounds one space's replay cache; a hello past it goes to
+	// the camouflage. Only authenticated hellos enter it, so filling it takes
+	// at least maxRemembered/replayShare of the space's own credentials, and
+	// refuses only that space's hellos.
 	maxRemembered = 1 << 16
-	// replayShare is the most one short id has remembered at once: a
-	// credential that dials faster than that fills its own share of its
-	// space's cache only. A legitimate dialer needs a few per window.
+	// replayShare is the most one short id has remembered at once. A
+	// legitimate dialer needs a few per window.
 	replayShare = 1 << 10
 )
 
-// replays is a replay cache per space, so one space's hellos, however
-// many credentials its map lists, neither fill another space's cache nor
-// tell anything of its traffic.
+// replays is a replay cache per space, so one space's hellos neither fill another
+// space's cache nor tell anything of its traffic.
 type replays struct {
 	window  time.Duration
 	mu      sync.Mutex
@@ -33,11 +30,10 @@ func newReplays(window time.Duration) *replays {
 	return &replays{window: window, bySpace: map[transport.SpaceID]*replayCache{}}
 }
 
-// admit is replayCache.admit in space's cache, under that cache's lock
-// only: one space's full scan doesn't hold up another's hellos. A cache
-// prune dropped between the lookup and the admit is dead, and the hello
-// is admitted into the space's next one, never into a cache nothing reads
-// (where it would be free to replay once if the space came back).
+// admit holds only the space's own cache lock while it scans, so one space doesn't hold
+// up another's hellos. A cache prune dropped between the lookup and the admit is dead,
+// and the hello goes into the space's next one, never into a cache nothing reads (where
+// it would be free to replay once if the space came back).
 func (r *replays) admit(space transport.SpaceID, id shortID, sessionID []byte, sent uint32, now time.Time) bool {
 	for {
 		r.mu.Lock()
@@ -53,8 +49,8 @@ func (r *replays) admit(space transport.SpaceID, id shortID, sessionID []byte, s
 	}
 }
 
-// prune drops the caches of spaces not in keep once all they remember
-// left the window: until then a space that comes back still has them.
+// prune drops the caches of spaces not in keep once all they remember left the window:
+// until then a space that comes back still has them.
 func (r *replays) prune(keep map[transport.SpaceID]bool, now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -65,11 +61,9 @@ func (r *replays) prune(keep map[transport.SpaceID]bool, now time.Time) {
 	}
 }
 
-// replayCache remembers the sealed session ids of one space's
-// authenticated hellos, per short id, while they could still be fresh,
-// so each is admitted once. An entry is forgotten once its own sealed time leaves the window,
-// whatever else is remembered (a hello sealed ahead of the clock holds
-// only itself).
+// replayCache remembers the sealed session ids of one space's authenticated hellos while
+// they could still be fresh. An entry goes once its own sealed time leaves the window,
+// so a hello sealed ahead of the clock holds only itself.
 type replayCache struct {
 	mu     sync.Mutex
 	window time.Duration
@@ -82,9 +76,7 @@ func newReplayCache(window time.Duration) *replayCache {
 	return &replayCache{window: window, byID: map[shortID]map[[sessionIDSize]byte]uint32{}}
 }
 
-// admit reports whether a hello from id whose session id is sessionID,
-// sealed at sent, is fresh and new, and remembers it if so; live is false
-// on a cache prune retired, which admits nothing.
+// admit's live is false on a cache prune retired, which admits nothing.
 func (c *replayCache) admit(id shortID, sessionID []byte, sent uint32, now time.Time) (admitted, live bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -94,7 +86,6 @@ func (c *replayCache) admit(id shortID, sessionID []byte, sent uint32, now time.
 	return c.admitLocked(id, sessionID, sent, now), true
 }
 
-// admitLocked is admit, c.mu held.
 func (c *replayCache) admitLocked(id shortID, sessionID []byte, sent uint32, now time.Time) bool {
 	if !transport.FreshWithin(sent, now, c.window) {
 		return false
@@ -111,9 +102,9 @@ func (c *replayCache) admitLocked(id shortID, sessionID []byte, sent uint32, now
 		}
 	}
 	if c.total >= maxRemembered {
-		// A scan of the space's whole cache under its lock: reaching it
-		// takes maxRemembered/replayShare (64) of the space's credentials
-		// filling their shares.
+		// A scan of the space's whole cache under its lock: reaching it takes
+		// maxRemembered/replayShare (64) of the space's credentials filling
+		// their shares.
 		for other := range c.byID {
 			c.forget(other, now)
 		}
@@ -131,8 +122,8 @@ func (c *replayCache) admitLocked(id shortID, sessionID []byte, sent uint32, now
 	return true
 }
 
-// retire forgets every entry that left the window and, if that left the
-// cache empty, retires it for good and reports true.
+// retire retires the cache for good, and reports true, if nothing in it is still in the
+// window.
 func (c *replayCache) retire(now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -143,7 +134,6 @@ func (c *replayCache) retire(now time.Time) bool {
 	return c.dead
 }
 
-// forget drops id's entries that left the window.
 func (c *replayCache) forget(id shortID, now time.Time) {
 	seen := c.byID[id]
 	for sid, sent := range seen {

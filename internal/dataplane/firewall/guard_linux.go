@@ -22,22 +22,21 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 )
 
-// The guard's nftables table: owned by its name, like the route table's
-// routes by their protocol, so a successor finds what a crashed run left.
+// The table is owned by its name, so a successor finds what a crashed run
+// left.
 const (
 	GuardTable  = "thinkpol-guard"
 	outputChain = "output"
 	guardSet    = "exempt6"
 )
 
-// lastPriority hooks a chain after every other chain at its hook
-// (NF_IP_PRI_LAST): a route chain that re-marks or reroutes a packet does
-// so before ours sees it, never after.
+// lastPriority hooks a chain after every other at its hook (NF_IP_PRI_LAST),
+// so a route chain that re-marks or reroutes a packet does so before ours sees
+// it.
 const lastPriority = nftables.ChainPriority(math.MaxInt32)
 
-// IPv6Guard is routetable's Guard on Linux: it keeps IPv6 from leaving
-// around the tunnel (routetable.Exempt) with one nftables table in a
-// network namespace:
+// IPv6Guard keeps IPv6 from leaving around the tunnel with one nftables table
+// in a network namespace:
 //
 //	table inet thinkpol-guard {
 //	  set exempt6 { type ipv6_addr; flags interval; elements = <Exempt.Ranges6> }
@@ -54,39 +53,31 @@ const lastPriority = nftables.ChainPriority(math.MaxInt32)
 //	  }
 //	}
 //
-// Refused, not dropped: an app learns at once (a reset, an ICMPv6 error
-// to its own socket) and falls back to IPv4 or the tunnel. Neighbour
-// discovery and MLD pass whatever their destination (a neighbour
-// solicitation to a global address) only with the hop limit they must
-// carry (255, 1), so they can't leave the link. Only locally generated
-// traffic is guarded: forwarded traffic is never bound to an interface,
-// and routing (rule 5301) keeps it in the tunnel. Exempt.Upstreams are
-// left to Mark: the direct DNS upstream's sockets carry it here.
+// Refused, not dropped, so an app falls back to IPv4 or the tunnel at once.
+// Neighbour discovery and MLD pass to any destination, but only with the hop
+// limit they must carry, so they can't leave the link. Forwarded traffic isn't
+// guarded: it is never bound to an interface, and routing (rule 5301) keeps it
+// in the tunnel. Exempt.Upstreams need no rule: the direct DNS upstream's
+// sockets carry Mark here.
 //
-// The table stays when the process dies (a crash leaves IPv6 confined,
-// as the route table's unreachable default does); the next start removes
-// it (routetable.Clear with a fresh guard) or replaces it.
+// The table stays when the process dies, so a crash leaves IPv6 confined; the
+// next start removes or replaces it.
 type IPv6Guard struct {
 	mu      sync.Mutex
-	netns   int // the namespace's fd; -1 is the calling thread's
+	netns   int // -1 is the calling thread's
 	applied *routetable.Exempt
 	closed  bool
-	// capable: the probe saw nf_tables in the kernel.
 	capable bool
 }
 
 var _ routetable.Guard = (*IPv6Guard)(nil)
 
-// errClosed: the guard was closed.
 var errClosed = errors.New("firewall: the IPv6 guard is closed")
 
-// NewIPv6Guard returns the guard of the calling thread's network
-// namespace. Nothing is in place until Apply; Close removes what is
-// there, a crashed run's table included.
 func NewIPv6Guard() *IPv6Guard { return &IPv6Guard{netns: -1} }
 
-// NewIPv6GuardInNamespace returns the guard of the network namespace at
-// path (/run/netns/<name>, /proc/<pid>/ns/net), without entering it.
+// NewIPv6GuardInNamespace takes a path like /run/netns/<name> or
+// /proc/<pid>/ns/net, and doesn't enter the namespace.
 func NewIPv6GuardInNamespace(path string) (*IPv6Guard, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -95,20 +86,20 @@ func NewIPv6GuardInNamespace(path string) (*IPv6Guard, error) {
 	return &IPv6Guard{netns: fd}, nil
 }
 
-// sockbuf holds a batch with a country-sized set (about 40 bytes an
-// element, two elements a range): the default socket buffers (~200 KiB)
-// refuse one sendmsg that big, and overflow on the acks of a failing
-// one. The watcher's socket gets it too, against bursts of events.
+// sockbuf holds a batch with a country-sized set (about 40 bytes an element,
+// two elements a range): the default socket buffers (~200 KiB) refuse one
+// sendmsg that big, and overflow on the acks of a failing one. The watcher's
+// socket gets it too, against bursts of events.
 const sockbuf = 8 << 20
 
-// elementsPerMessage keeps each message's element list, one netlink
-// attribute, under its 64 KiB length limit (an IPv6 element takes up to
-// 36 bytes): google/nftables doesn't check, and an overlong list arrives
-// as garbage the kernel answers with ENOENT.
+// elementsPerMessage keeps each message's element list under a netlink
+// attribute's 64 KiB limit (an IPv6 element takes up to 36 bytes):
+// google/nftables doesn't check, and the kernel answers an overlong list with
+// ENOENT.
 const elementsPerMessage = 1024
 
-// forceBuffers sets c's socket buffers to sockbuf past the sysctl limits
-// (SO_*BUFFORCE needs CAP_NET_ADMIN, which nftables needs anyway).
+// forceBuffers goes past the sysctl limits (SO_*BUFFORCE needs CAP_NET_ADMIN,
+// which nftables needs anyway).
 func forceBuffers(c *netlink.Conn) error {
 	raw, err := c.SyscallConn()
 	if err != nil {
@@ -127,8 +118,6 @@ func forceBuffers(c *netlink.Conn) error {
 
 func (g *IPv6Guard) conn() (*nftables.Conn, error) { return nftConn(g.netns) }
 
-// nftConn is an nftables connection in the namespace netns (-1: the
-// calling thread's), its buffers forced to sockbuf.
 func nftConn(netns int) (*nftables.Conn, error) {
 	opts := []nftables.ConnOption{nftables.WithSockOptions(forceBuffers)}
 	if netns >= 0 {
@@ -141,11 +130,9 @@ func nftConn(netns int) (*nftables.Conn, error) {
 	return c, nil
 }
 
-// probe asks the kernel, once, whether it has nf_tables at all: a dump
-// of the inet tables, the lightest request there is. Its answer is the
-// only one that can make the guard unsupported; an error from any later
-// request (an EOPNOTSUPP ack to a batch included) is an ordinary failure,
-// retried. Before an answer, probe asks again each time.
+// probe's answer is the only one that can make the guard unsupported: an error
+// from any later request (an EOPNOTSUPP ack to a batch included) is an
+// ordinary failure, retried.
 func (g *IPv6Guard) probe(c *nftables.Conn) error {
 	if g.capable {
 		return nil
@@ -161,10 +148,8 @@ func (g *IPv6Guard) probe(c *nftables.Conn) error {
 	return fmt.Errorf("firewall: nftables: %w", err)
 }
 
-// noNFTables says whether err, from the probe's dump, means the kernel
-// has no nf_tables: no netfilter netlink (the socket's protocol), or no
-// nftables subsystem behind it, which nfnetlink answers with EINVAL to a
-// plain request and EOPNOTSUPP inside a batch.
+// noNFTables reads the probe's error: without an nftables subsystem, nfnetlink
+// answers a plain request with EINVAL, and one inside a batch with EOPNOTSUPP.
 func noNFTables(err error) bool {
 	for _, errno := range []unix.Errno{unix.EPROTONOSUPPORT, unix.EAFNOSUPPORT, unix.EOPNOTSUPP, unix.EINVAL} {
 		if errors.Is(err, errno) {
@@ -174,10 +159,9 @@ func noNFTables(err error) bool {
 	return false
 }
 
-// Apply puts e in place, replacing whatever the table held in one
-// transaction: there is never a moment without a guard. Applying what is
-// in place again only checks the table holds exactly that (whole: someone
-// may have deleted, replaced or added to it), and rebuilds it if not.
+// Apply replaces the table in one transaction, so there is never a moment
+// without a guard. Applying what is in place again still checks it: someone
+// may have changed the table.
 func (g *IPv6Guard) Apply(ctx context.Context, e routetable.Exempt) error {
 	if e.TUN == "" {
 		return errors.New("firewall: no TUN")
@@ -202,8 +186,8 @@ func (g *IPv6Guard) Apply(ctx context.Context, e routetable.Exempt) error {
 	}
 	g.applied = nil
 	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: GuardTable}
-	// Add-then-delete-then-add replaces the table atomically whether or
-	// not it (or a crashed run's) was there.
+	// Add-then-delete-then-add replaces the table atomically whether or not it
+	// was there.
 	c.AddTable(table)
 	c.DelTable(table)
 	c.AddTable(table)
@@ -235,35 +219,28 @@ func (g *IPv6Guard) Apply(ctx context.Context, e routetable.Exempt) error {
 	return nil
 }
 
-// whole reports whether the table holds exactly what Apply put there for
-// e (wholeTable).
 func whole(c *nftables.Conn, e routetable.Exempt) bool {
 	return wholeTable(c, GuardTable, []wantChain{{outputChain, *nftables.ChainHookOutput, guardRules(e, guardSet, 0)}},
 		wantSet{guardSet, nftables.TypeIP6Addr, intervals(e.Ranges6())})
 }
 
-// wantSet is one interval set of a table as Apply builds it.
 type wantSet struct {
 	name     string
 	keyType  nftables.SetDatatype
 	elements []nftables.SetElement
 }
 
-// wantChain is one base chain of a table as Apply builds it: hooked at
-// hook, lastPriority, policy accept.
+// wantChain is one base chain; its priority is always lastPriority and its
+// policy accept.
 type wantChain struct {
 	name  string
 	hook  nftables.ChainHook
 	rules [][]expr.Any
 }
 
-// wholeTable reports whether the inet table name holds exactly what an
-// Apply put there: no flags (a dormant table's chains are unhooked: no
-// filter at all), exactly its chains, each as hooked (another base chain
-// in it, one setting the links' mark, would run before ours), each
-// rule's expressions (counters aside) in order, and each set's elements,
-// an element added (a leak) or removed (a refusal) included. It dumps the
-// sets: tens of milliseconds for a country-sized one, on each re-apply.
+// wholeTable refuses any table flag (a dormant table filters nothing) and any
+// extra chain (one setting the links' mark would run before ours). It dumps
+// the sets: tens of milliseconds for a country-sized one, on each re-apply.
 func wholeTable(c *nftables.Conn, name string, chains []wantChain, sets ...wantSet) bool {
 	table, err := c.ListTableOfFamily(name, nftables.TableFamilyINet)
 	if err != nil || table.Flags != 0 {
@@ -306,7 +283,6 @@ func wholeTable(c *nftables.Conn, name string, chains []wantChain, sets ...wantS
 	return true
 }
 
-// tableChains are the chains of our inet table name.
 func tableChains(c *nftables.Conn, name string) ([]*nftables.Chain, error) {
 	chains, err := c.ListChainsOfTableFamily(nftables.TableFamilyINet)
 	if err != nil {
@@ -321,9 +297,8 @@ func tableChains(c *nftables.Conn, name string) ([]*nftables.Chain, error) {
 	return ours, nil
 }
 
-// sameExprs compares a rule as the kernel dumps it with one as Apply
-// builds it: counters' values and the set's batch id don't count, nor do
-// fields a dump fills in that Apply leaves at zero.
+// sameExprs ignores what a dump and Apply always differ in: counters' values,
+// the set's batch id, fields a dump fills in.
 func sameExprs(got, want []expr.Any) bool {
 	return len(got) == len(want) && reflect.DeepEqual(canonical(got), canonical(want))
 }
@@ -349,8 +324,6 @@ func canonical(exprs []expr.Any) []expr.Any {
 	return out
 }
 
-// sameElements compares a set's dumped elements with what Apply added,
-// in any order.
 func sameElements(got, want []nftables.SetElement) bool {
 	if len(got) != len(want) {
 		return false
@@ -370,10 +343,8 @@ func sameElements(got, want []nftables.SetElement) bool {
 	return true
 }
 
-// Close removes the table and lets go of the namespace. A failure leaves
-// the guard in place for the next run's routetable.Clear, under the route
-// table's owner lock. On a kernel without nf_tables there is nothing to
-// remove.
+// Close leaves the guard in place on a failure, for the next run's
+// routetable.Clear.
 func (g *IPv6Guard) Close() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -409,20 +380,13 @@ func removeGuard(c *nftables.Conn) error {
 	return nil
 }
 
-// recheckAfterOverflow is when Watch signals again after the socket
-// overflowed: what was lost may have come after the re-apply the first
-// signal started.
+// recheckAfterOverflow: what an overflow lost may have come after the re-apply
+// the first signal started.
 const recheckAfterOverflow = time.Second
 
-// Watch signals, coalesced, when anything of the guard's table changes
-// from outside: a deletion (`nft flush ruleset`, a firewall service's
-// reload), the table updated (made dormant), a chain added or updated (a
-// policy), a rule added or replaced, a set element added or deleted; and
-// when events may have been lost (the socket overflowed: at once and
-// again recheckAfterOverflow later). The guard's own Apply shows up too,
-// and finds the table whole. The channel closes when ctx ends or the
-// subscription breaks. On a kernel without nf_tables it fails with
-// routetable.ErrGuardUnsupported.
+// Watch signals, coalesced, when the guard's table changes or events may have
+// been lost. The guard's own Apply shows up too, and finds the table whole.
+// The channel closes when ctx ends or the subscription breaks.
 func (g *IPv6Guard) Watch(ctx context.Context) (<-chan struct{}, error) {
 	ns, err := g.watchNamespace()
 	if err != nil {
@@ -435,8 +399,6 @@ func (g *IPv6Guard) Watch(ctx context.Context) (<-chan struct{}, error) {
 	return guardChanges(ctx, nl), nil
 }
 
-// watchNamespace is the namespace fd Watch subscribes in, once the guard
-// is open and the probe saw nf_tables. It takes g.mu.
 func (g *IPv6Guard) watchNamespace() (int, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -453,8 +415,6 @@ func (g *IPv6Guard) watchNamespace() (int, error) {
 	return g.netns, nil
 }
 
-// dialTableEvents subscribes to the nftables events of the namespace ns
-// (-1: the calling thread's).
 func dialTableEvents(ns int) (*netlink.Conn, error) {
 	cfg := &netlink.Config{}
 	if ns >= 0 {
@@ -471,8 +431,7 @@ func dialTableEvents(ns int) (*netlink.Conn, error) {
 	return nl, nil
 }
 
-// guardChanges is Watch's channel over the subscription nl, which it
-// owns and closes when ctx ends or the subscription breaks.
+// guardChanges owns nl.
 func guardChanges(ctx context.Context, nl *netlink.Conn) <-chan struct{} {
 	out := make(chan struct{}, 1)
 	signal := func() {
@@ -505,10 +464,6 @@ func guardChanges(ctx context.Context, nl *netlink.Conn) <-chan struct{} {
 	return out
 }
 
-// receiveGuardEvents reads nl until ctx ends or the subscription breaks,
-// calling signal for each event that touches the guard's table, and when
-// the socket overflowed signal at once and recheck after
-// recheckAfterOverflow.
 func receiveGuardEvents(ctx context.Context, nl *netlink.Conn, signal, recheck func()) {
 	for {
 		msgs, err := nl.Receive()
@@ -530,12 +485,9 @@ func receiveGuardEvents(ctx context.Context, nl *netlink.Conn, signal, recheck f
 	}
 }
 
-// touchesGuard says whether m, an nftables event, changes the guard's
-// table: deletes something of it, adds or updates the table (its flags:
-// dormant) or a chain (another base chain, a policy), adds or replaces a
-// rule (a replacement is a NEWRULE too), adds or deletes set elements.
-// Each of these messages starts with the family (nfgenmsg) and has the
-// table's name as attribute 1.
+// touchesGuard relies on each of these messages starting with the family
+// (nfgenmsg) and having the table's name as attribute 1. Replacing a rule is a
+// NEWRULE too.
 func touchesGuard(m netlink.Message) bool {
 	if m.Header.Type>>8 != unix.NFNL_SUBSYS_NFTABLES || len(m.Data) < 4 || m.Data[0] != unix.NFPROTO_INET {
 		return false
@@ -559,10 +511,9 @@ func touchesGuard(m netlink.Message) bool {
 	return false
 }
 
-// intervals are ranges as an interval set's elements: each range's first
-// address, and the address after its last flagged as an interval's end
-// (none for a range up to the last address: an interval with no end runs
-// to the top).
+// intervals makes an interval set's elements: each range's first address, and
+// the address after its last flagged as an end. An interval with no end runs
+// to the top.
 func intervals(ranges []lists.Range) []nftables.SetElement {
 	out := make([]nftables.SetElement, 0, 2*len(ranges))
 	for _, r := range ranges {
@@ -574,8 +525,6 @@ func intervals(ranges []lists.Range) []nftables.SetElement {
 	return out
 }
 
-// guardRules are the output chain's rules, in order (see IPv6Guard),
-// looking the set up by name and batch id.
 func guardRules(e routetable.Exempt, setName string, setID uint32) [][]expr.Any {
 	accept := &expr.Verdict{Kind: expr.VerdictAccept}
 	rules := [][]expr.Any{
@@ -617,11 +566,9 @@ func guardRules(e routetable.Exempt, setName string, setID uint32) [][]expr.Any 
 	return rules
 }
 
-// oifname is "oifname == name" (the whole name and its NUL, as nft
-// compares an exact name).
+// oifname compares the whole name and its NUL, as nft does for an exact name.
 func oifname(name string) []expr.Any { return ifname(expr.MetaKeyOIFNAME, name) }
 
-// iifname is "iifname == name".
 func iifname(name string) []expr.Any { return ifname(expr.MetaKeyIIFNAME, name) }
 
 func ifname(key expr.MetaKey, name string) []expr.Any {
@@ -631,7 +578,6 @@ func ifname(key expr.MetaKey, name string) []expr.Any {
 	}
 }
 
-// icmpv6Type loads an ICMPv6 packet's type into register 1.
 func icmpv6Type() []expr.Any {
 	return []expr.Any{
 		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
@@ -640,7 +586,6 @@ func icmpv6Type() []expr.Any {
 	}
 }
 
-// hopLimit is "ip6 hoplimit == n", then the verdict.
 func hopLimit(n byte, verdict expr.Any) []expr.Any {
 	return []expr.Any{
 		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 7, Len: 1},

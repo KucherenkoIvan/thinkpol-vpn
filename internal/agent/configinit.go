@@ -12,16 +12,14 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 )
 
-// ConfigInit is the ConfigFile `thinkpol config init` writes, as its flags
-// (BindInitFlags) say: config.json's own flags, four of them, under short
-// names, so init takes and refuses what up does.
+// ConfigInit holds init's flags: four of config.json's own under short names,
+// so init takes and refuses what up does.
 type ConfigInit struct {
 	flags *ConfigFlags
-	// confined is supervisor.CheckConfined (a test's: a fake).
+	// confined is supervisor.CheckConfined, or a test's fake.
 	confined func() error
 }
 
-// BindInitFlags adds init's flags to fs.
 func BindInitFlags(fs *flag.FlagSet) *ConfigInit {
 	ci := &ConfigInit{flags: BindConfigFlags(flag.NewFlagSet("", flag.ContinueOnError)), confined: supervisor.CheckConfined}
 	for _, f := range [...]struct{ name, key, help string }{
@@ -38,7 +36,6 @@ func BindInitFlags(fs *flag.FlagSet) *ConfigInit {
 // initFlagNames turns up's flags in an error into init's.
 var initFlagNames = strings.NewReplacer("-server.roles", "-roles", "-server.isolation", "-isolation")
 
-// given is whether any of init's flags was.
 func (ci *ConfigInit) given() bool {
 	if ci == nil {
 		return false
@@ -51,7 +48,6 @@ func (ci *ConfigInit) given() bool {
 	return false
 }
 
-// file is the ConfigFile to write and the settings up reads from it.
 func (ci *ConfigInit) file() ([]byte, Config, error) {
 	var cfg Config
 	data, err := ci.render()
@@ -94,14 +90,12 @@ func (ci *ConfigInit) render() ([]byte, error) {
 	return encodeConfigFile(c)
 }
 
-// encodeConfigFile writes c as a ConfigFile, keys in FileConfig's order.
 func encodeConfigFile(c FileConfig) ([]byte, error) {
 	data, err := json.MarshalIndent(c, "", "  ")
 	return append(data, '\n'), err
 }
 
-// InitConfig writes the ConfigFile ci describes into the state directory
-// dir, 0600, and returns its path. It never replaces one.
+// InitConfig never replaces an existing ConfigFile.
 func InitConfig(dir string, ci *ConfigInit) (string, error) {
 	path := filepath.Join(dir, ConfigFile)
 	data, _, err := ci.file()

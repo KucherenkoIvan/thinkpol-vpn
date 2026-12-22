@@ -22,28 +22,21 @@ import (
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-// Client is a local API client: the CLI's, later the tray app's. What it
-// returns is sanitized (every string disarmed for a terminal) and its
-// errors are explained for a person; errors.Is finds ErrPermissionDenied,
-// ErrRootOnly, ErrNotRunning, ErrServerMode and the other refusals in them
-// ([IsPermission] either of the first two; [Refusals] lists them all), and
-// Dial's ErrServiceDown.
+// Client is a local API client. What it returns is sanitized for a terminal, and
+// its errors are explained for a person; errors.Is finds the [Refusals] in them.
 type Client struct {
 	conn *grpc.ClientConn
 	api  localapiv1.LocalServiceClient
 	path string
 }
 
-// Dial connects to the local API at path. It tries the socket first, so
-// that a missing service or a caller without access is told so plainly.
+// Dial tries the socket first, so that a missing service or a caller without
+// access is told so plainly.
 //
-// The client doesn't authenticate the server: the socket's directory is
-// the trust anchor. Listen keeps it the service user's (root's, as
-// installed), writable by that user alone, in a parent no one else can
-// write to (ownDir, checkParent), so only the service can have put a
-// socket at the default path. Those checks are all that keeps another
-// process from posing as the service; they must stay exact. A path given
-// by hand is trusted as given.
+// The client doesn't authenticate the server: the socket's directory is the trust
+// anchor. The checks in Listen (ownDir, checkParent) are all that keeps another
+// process from posing as the service at the default path; they must stay exact. A
+// path given by hand is trusted as given.
 func Dial(path string) (*Client, error) {
 	probe, err := net.DialTimeout("unix", path, 5*time.Second)
 	if err != nil {
@@ -61,10 +54,8 @@ func Dial(path string) (*Client, error) {
 	return &Client{conn: conn, api: localapiv1.NewLocalServiceClient(conn), path: path}, nil
 }
 
-// Close closes the connection.
 func (c *Client) Close() error { return c.conn.Close() }
 
-// Status is the node's status.
 func (c *Client) Status(ctx context.Context) (*localapiv1.Status, error) {
 	resp, err := c.api.GetStatus(ctx, &localapiv1.GetStatusRequest{})
 	if err != nil {
@@ -73,8 +64,8 @@ func (c *Client) Status(ctx context.Context) (*localapiv1.Status, error) {
 	return sanitized(resp).GetStatus(), nil
 }
 
-// WatchStatus calls fn with the status every interval (0: the service's
-// default) until ctx ends (nil), fn fails, or the service stops.
+// WatchStatus calls fn every interval (0: the service's default) until ctx ends
+// (nil), fn fails, or the service stops.
 func (c *Client) WatchStatus(ctx context.Context, interval time.Duration, fn func(*localapiv1.Status) error) error {
 	req := &localapiv1.WatchStatusRequest{}
 	if interval > 0 {
@@ -95,7 +86,7 @@ func (c *Client) WatchStatus(ctx context.Context, interval time.Duration, fn fun
 	}
 }
 
-// Connect connects the device and returns its status once it is up.
+// Connect returns once the device is up.
 func (c *Client) Connect(ctx context.Context) (*localapiv1.Status, error) {
 	resp, err := c.api.Connect(ctx, &localapiv1.ConnectRequest{})
 	if err != nil {
@@ -104,8 +95,7 @@ func (c *Client) Connect(ctx context.Context) (*localapiv1.Status, error) {
 	return sanitized(resp).GetStatus(), nil
 }
 
-// Disconnect disconnects the device and returns its status once it is
-// down.
+// Disconnect returns once the device is down.
 func (c *Client) Disconnect(ctx context.Context) (*localapiv1.Status, error) {
 	resp, err := c.api.Disconnect(ctx, &localapiv1.DisconnectRequest{})
 	if err != nil {
@@ -114,7 +104,6 @@ func (c *Client) Disconnect(ctx context.Context) (*localapiv1.Status, error) {
 	return sanitized(resp).GetStatus(), nil
 }
 
-// Spaces are the spaces the node is enrolled in.
 func (c *Client) Spaces(ctx context.Context) ([]*localapiv1.Space, error) {
 	resp, err := c.api.ListSpaces(ctx, &localapiv1.ListSpacesRequest{})
 	if err != nil {
@@ -123,8 +112,6 @@ func (c *Client) Spaces(ctx context.Context) ([]*localapiv1.Space, error) {
 	return sanitized(resp).GetSpaces(), nil
 }
 
-// SetRulePreset switches the device's routing rules to preset and
-// returns its status.
 func (c *Client) SetRulePreset(ctx context.Context, preset string) (*localapiv1.Status, error) {
 	resp, err := c.api.SetRulePreset(ctx, &localapiv1.SetRulePresetRequest{Preset: preset})
 	if err != nil {
@@ -133,8 +120,7 @@ func (c *Client) SetRulePreset(ctx context.Context, preset string) (*localapiv1.
 	return sanitized(resp).GetStatus(), nil
 }
 
-// ConnectOnBoot is the device's connect-on-boot, from its status;
-// ErrServerMode on a server, as SetConnectOnBoot refuses there.
+// ConnectOnBoot fails with ErrServerMode on a server.
 func (c *Client) ConnectOnBoot(ctx context.Context) (bool, error) {
 	st, err := c.Status(ctx)
 	if err != nil {
@@ -146,8 +132,6 @@ func (c *Client) ConnectOnBoot(ctx context.Context) (bool, error) {
 	return st.GetConnectOnBoot(), nil
 }
 
-// SetConnectOnBoot sets the device's connect-on-boot and returns its
-// status.
 func (c *Client) SetConnectOnBoot(ctx context.Context, on bool) (*localapiv1.Status, error) {
 	resp, err := c.api.SetConnectOnBoot(ctx, &localapiv1.SetConnectOnBootRequest{On: on})
 	if err != nil {
@@ -156,8 +140,7 @@ func (c *Client) SetConnectOnBoot(ctx context.Context, on bool) (*localapiv1.Sta
 	return sanitized(resp).GetStatus(), nil
 }
 
-// KillSwitch is the device's kill switch, from its status; ErrServerMode
-// on a server, as SetKillSwitch refuses there.
+// KillSwitch fails with ErrServerMode on a server.
 func (c *Client) KillSwitch(ctx context.Context) (*localapiv1.KillSwitch, error) {
 	st, err := c.Status(ctx)
 	if err != nil {
@@ -169,8 +152,6 @@ func (c *Client) KillSwitch(ctx context.Context) (*localapiv1.KillSwitch, error)
 	return st.GetKillSwitch(), nil
 }
 
-// SetKillSwitch turns the device's kill switch on or off and returns its
-// status.
 func (c *Client) SetKillSwitch(ctx context.Context, on bool) (*localapiv1.Status, error) {
 	resp, err := c.api.SetKillSwitch(ctx, &localapiv1.SetKillSwitchRequest{On: on})
 	if err != nil {
@@ -179,8 +160,6 @@ func (c *Client) SetKillSwitch(ctx context.Context, on bool) (*localapiv1.Status
 	return sanitized(resp).GetStatus(), nil
 }
 
-// SetAllowLAN sets whether the device's kill switch lets the LAN out and
-// returns its status.
 func (c *Client) SetAllowLAN(ctx context.Context, on bool) (*localapiv1.Status, error) {
 	resp, err := c.api.SetAllowLAN(ctx, &localapiv1.SetAllowLANRequest{On: on})
 	if err != nil {
@@ -189,10 +168,9 @@ func (c *Client) SetAllowLAN(ctx context.Context, on bool) (*localapiv1.Status, 
 	return sanitized(resp).GetStatus(), nil
 }
 
-// TailLogs calls fn with the agent's last lines (0: the service's
-// default), then, when following, with new lines as they come, until ctx
-// ends (nil), fn fails, or the service stops. missed counts lines the ring
-// dropped before they could be sent.
+// TailLogs calls fn with the last lines (0: the service's default), then, when
+// following, with new ones, until ctx ends (nil), fn fails, or the service stops.
+// missed counts lines the ring dropped before they could be sent.
 func (c *Client) TailLogs(ctx context.Context, lines int, follow bool, fn func(lines []string, missed uint64) error) error {
 	stream, err := c.api.TailLogs(ctx, &localapiv1.TailLogsRequest{Lines: uint32(min(uint64(max(lines, 0)), math.MaxUint32)), Follow: follow})
 	if err != nil {
@@ -210,7 +188,6 @@ func (c *Client) TailLogs(ctx context.Context, lines int, follow bool, fn func(l
 	}
 }
 
-// streamEnd is a stream's end: io.EOF or ctx's end is a clean one.
 func (c *Client) streamEnd(ctx context.Context, err error) error {
 	if errors.Is(err, io.EOF) || ctx.Err() != nil {
 		return nil
@@ -218,7 +195,6 @@ func (c *Client) streamEnd(ctx context.Context, err error) error {
 	return c.explain(err)
 }
 
-// clientError is an error explained for a person, wrapping what it is.
 type clientError struct {
 	msg string
 	err error
@@ -237,16 +213,12 @@ func dialError(path string, err error) error {
 	return fmt.Errorf("connecting to the local API at %s: %w", path, err)
 }
 
-// explain turns what a call failed with into something a person can act
-// on. Anything the service said is sanitized.
 func (c *Client) explain(err error) error {
 	if err == nil {
 		return nil
 	}
 	var remote *grpckit.RemoteDomainError
 	if errors.As(err, &remote) {
-		// Any refusal, with a detail or without: none reaches the caller
-		// as a bare code.
 		for _, r := range refusals {
 			if detail, ok := r.err.detail(remote.Code); ok || remote.Code == r.err.code {
 				return &clientError{refusalMsg(r.err, detail), r.err}

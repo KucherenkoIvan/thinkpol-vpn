@@ -13,12 +13,12 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// closeNotifyWait bounds how long Close waits to send TLS's close_notify
-// to a peer that isn't reading.
+// closeNotifyWait bounds Close's wait to send TLS's close_notify to a peer that
+// isn't reading.
 const closeNotifyWait = time.Second
 
-// link is one end of a reality link: frames over an established TLS
-// connection (uTLS's on the dialing end, REALITY's on the listening end).
+// link is one end of a reality link: frames over an established TLS connection
+// (uTLS's on the dialing end, REALITY's on the listening end).
 type link struct {
 	tls  net.Conn
 	tcp  net.Conn
@@ -32,9 +32,6 @@ type link struct {
 	bound  unsentBound
 	unsent atomic.Int64
 
-	// loss judges the outer connection's resends as Resends reads them
-	// (Health); readResends is transport.TCPResends, and now the
-	// transport's clock.
 	loss        LossWindows
 	readResends func(net.Conn) (transport.Resends, bool)
 	now         func() time.Time
@@ -45,11 +42,9 @@ type link struct {
 	wmu  sync.Mutex
 	wbuf []byte
 
-	// coalesce: frames are written through co (coalesce.go).
 	coalesce bool
 	co       coalescer
-	// records counts the records written, for Diag, and atCap those of
-	// the cap.
+	// For Diag; atCap counts the records that reached the record cap.
 	records, atCap atomic.Uint64
 
 	once    sync.Once
@@ -65,8 +60,6 @@ var (
 	_ transport.BatchWriter  = (*link)(nil)
 )
 
-// newLink makes a link of an established connection whose socket is
-// bounded as bound.
 func (t *Transport) newLink(tlsConn, tcp net.Conn, s transport.Shaping, bound unsentBound, onClose func(*link)) *link {
 	l := &link{
 		tls:         tlsConn,
@@ -93,9 +86,8 @@ func (l *link) setShaping(s transport.Shaping) {
 	l.shaping.Store(&s)
 }
 
-// effectiveShaping is the shaping a link with shaping s writes with: s,
-// but padded to MinRecord where it asks for no padding. A link never
-// writes unpadded records, so PadNone can't be asked for on reality.
+// effectiveShaping pads to MinRecord where s asks for no padding: a link never
+// writes unpadded records.
 func effectiveShaping(s transport.Shaping) transport.Shaping {
 	if s.Padding.Mode == transport.PadNone {
 		s.Padding = defaultPadding
@@ -103,13 +95,11 @@ func effectiveShaping(s transport.Shaping) transport.Shaping {
 	return s
 }
 
-// MinRecord is the smallest record a link writes when its shaping asks for
-// no padding: every record, however many frames it carries, is padded to
-// at least this size, header and tag included, so WireGuard's handshake
-// messages never show in records of their own sizes, and a rekey's
-// exchange falls out of the sizes the lab's wireguard-rhythm censor
-// watches (up to a handshake message plus 256 bytes). Bigger records go as
-// they are.
+// MinRecord is the smallest record, header and tag included, a link writes when its
+// shaping asks for no padding, so WireGuard's handshake messages never show in
+// records of their own sizes, and a rekey's exchange falls out of the sizes the
+// lab's wireguard-rhythm censor watches (up to a handshake message plus 256
+// bytes).
 const MinRecord = 512
 
 var defaultPadding = func() transport.Padding {
@@ -151,8 +141,8 @@ func (l *link) WritePacket(p []byte) error {
 	return l.writeRecordLocked(l.wbuf, 1, len(p))
 }
 
-// writeRecordLocked writes plaintext as one record: packets frames end in
-// it, and bytes of it are theirs, the rest headers and padding.
+// writeRecordLocked writes plaintext as one record: packets frames end in it, and
+// bytes of it are theirs, the rest headers and padding.
 func (l *link) writeRecordLocked(plaintext []byte, packets, bytes int) error {
 	if _, err := l.tls.Write(plaintext); err != nil {
 		if !l.isClosed() {
@@ -168,9 +158,8 @@ func (l *link) writeRecordLocked(plaintext []byte, packets, bytes int) error {
 	return nil
 }
 
-// Resends reads the TCP connection's send counters (transport.TCPResends),
-// and judges them for Health: the link's loss windows are cut from these
-// reads, which the path layer takes while the link sends data.
+// Resends also feeds the link's loss windows: they are cut from these reads, which
+// the path layer takes while the link sends data.
 func (l *link) Resends() (transport.Resends, bool) {
 	if l.isClosed() {
 		return transport.Resends{}, false
@@ -182,15 +171,9 @@ func (l *link) Resends() (transport.Resends, bool) {
 	return s, ok
 }
 
-// Health implements transport.Link: degraded on loss, by the windows
-// Resends judged (LossWindows' absolute rule).
 func (l *link) Health() transport.Report { return l.loss.Report() }
 
-// Diag implements transport.Link: `resent_share`, the latest judged
-// window's, once there is one, `unsent_bound`, the bound in force
-// (0: the kernel's own), `records_out`, the records written, and, only
-// with coalescing on, `records_at_cap`, those of them that reached the
-// record cap.
+// Diag's unsent_bound is 0 for the kernel's own.
 func (l *link) Diag() map[string]string {
 	d := map[string]string{
 		"unsent_bound": strconv.FormatInt(l.unsent.Load(), 10),
@@ -210,7 +193,7 @@ func (l *link) Close() error {
 	return nil
 }
 
-// close closes the link once, with cause: nil when closed on purpose.
+// close's cause is nil when the link is closed on purpose.
 func (l *link) close(cause error) {
 	l.once.Do(func() {
 		l.cause = cause

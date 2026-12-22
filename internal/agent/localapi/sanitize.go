@@ -7,9 +7,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 )
 
-// sanitized disarms every string in m, in place (agent.Sanitize), and
-// returns it: whatever the service sends is shown to a person, and a
-// worker's or a map's bytes must not act on their terminal.
+// sanitized disarms every string in m, in place: a worker's or a map's bytes must
+// not act on the terminal of whoever reads them.
 func sanitized[M proto.Message](m M) M {
 	sanitizeMessage(m.ProtoReflect())
 	return m

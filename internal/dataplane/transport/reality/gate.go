@@ -10,28 +10,21 @@ import (
 )
 
 const (
-	// maxMirrors bounds the connections one listener is deciding at once
-	// (from before the target is dialled until the hello is decided, at
-	// most the router's deadline behind a shared listener); more are
-	// closed, as an overloaded site would close them.
+	// maxMirrors bounds the connections one listener is deciding at once;
+	// more are closed, as an overloaded site would close them.
 	maxMirrors = 1024
 	// maxSplices bounds the connections one listener keeps spliced to its
-	// target at once, each for as long as both ends keep it going (a
-	// write without progress for spliceWriteTimeout, or one side idle
-	// past spliceLinger once the other ended, closes it); more are closed.
-	// Apart from maxMirrors, so strangers holding splices open never stop
-	// a member's hello being decided.
+	// target at once; more are closed. Apart from maxMirrors, so strangers
+	// holding splices open never stop a member's hello being decided.
 	maxSplices = 1024
 )
 
-// gateBounds are the bounds a listener opened now gets: maxMirrors and
-// maxSplices, smaller in tests.
+// gateBounds are smaller in tests.
 var gateBounds = struct{ mirrors, splices int }{maxMirrors, maxSplices}
 
-// liveSet is what a listener holds that isn't a link (connections being
-// decided, spliced to the target or in REALITY's handshake) and the
-// goroutines it started for them: closing it closes those connections,
-// cancels ctx (the dials to the target) and waits for those goroutines.
+// liveSet is what a listener holds that isn't a link (connections being decided,
+// spliced to the target or in REALITY's handshake) and the goroutines it started for
+// them. Closing it also cancels ctx, the dials to the target.
 type liveSet struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -47,8 +40,7 @@ func newLiveSet() *liveSet {
 	return &liveSet{ctx: ctx, cancel: cancel, conns: map[io.Closer]struct{}{}}
 }
 
-// track has close close cs; it reports false, and leaves cs to the
-// caller, once the set is closed.
+// track reports false, and leaves cs to the caller, once the set is closed.
 func (s *liveSet) track(cs ...io.Closer) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -69,8 +61,8 @@ func (s *liveSet) untrack(cs ...io.Closer) {
 	}
 }
 
-// spawn runs f on a goroutine close waits for; it reports false, and
-// doesn't run f, once the set is closed.
+// spawn runs f on a goroutine close waits for; it reports false, and doesn't run f,
+// once the set is closed.
 func (s *liveSet) spawn(f func()) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -97,11 +89,9 @@ func (s *liveSet) close() {
 	s.wg.Wait()
 }
 
-// gate is what a reality listener does with a connection before its hello
-// is decided, the same for a standalone listener and a supervisor's public
-// one, and where whatever it turns away is spliced to the target. Its
-// slots bound the connections being decided (mirrors) and spliced
-// (splices) apart; each costs two descriptors.
+// gate is what a reality listener does with a connection before its hello is decided,
+// and where whatever it turns away is spliced to the target. Each slot costs two
+// descriptors.
 type gate struct {
 	t            *Transport
 	target       netip.AddrPort
@@ -134,16 +124,14 @@ func (g *gate) dialTarget() (net.Conn, error) {
 	return d.DialContext(g.live.ctx, "tcp", g.target.String())
 }
 
-// passed is a hello the gate let through: the whole record, the target
-// connection dialled for it, which has all of it but the held-back tail,
-// and what the target sent after the decision, not yet passed on.
+// passed is a hello the gate let through. target has all of record but the held-back
+// tail; held is what the target sent after the decision, not yet passed on.
 type passed struct {
 	record []byte
 	target net.Conn
 	held   []byte
 }
 
-// decision is what the gate did with a connection.
 type decision uint8
 
 const (
@@ -152,14 +140,10 @@ const (
 	boundClosed                 // closed past the gate's bounds
 )
 
-// decide dials the target for conn and mirrors conn's hello to it, as
-// REALITY's own server does, calling waiting (if set) once the mirror is
-// up, and asks auth once the hello is whole. What auth lets through comes
-// back with conn and its target still tracked, for the caller to untrack
-// once it hands them on or is done with them. Anything else is spliced
-// to the target, raw and whole, on a goroutine of the gate's; with the
-// target unreachable conn is closed; past the gate's bounds too, and
-// decide says so.
+// decide mirrors conn's hello to the target, as REALITY's own server does, and asks
+// auth once the hello is whole. waiting, if set, is called once the mirror is up. What
+// auth lets through comes back with conn and its target still tracked, for the caller
+// to untrack; anything else decide spliced or closed itself.
 func (g *gate) decide(conn net.Conn, auth func(record []byte) bool, waiting func()) (passed, decision) {
 	if !take(g.mirrors) {
 		_ = conn.Close()
@@ -196,8 +180,7 @@ func (g *gate) decide(conn net.Conn, auth func(record []byte) bool, waiting func
 	return passed{}, turnedAway
 }
 
-// turnAway splices conn to a target dialled now, consumed sent to it
-// first: a public listener's camouflage.
+// turnAway splices conn to a target dialled now, consumed sent to it first.
 func (g *gate) turnAway(conn net.Conn, consumed []byte) {
 	if !take(g.splices) {
 		_ = conn.Close()
@@ -228,10 +211,8 @@ func (g *gate) turnAway(conn net.Conn, consumed []byte) {
 	}
 }
 
-// splice joins conn to target, a connection to the target that already
-// has what conn sent but toTarget, toTarget sent to the target and
-// toClient to conn first: a hello a worker refuses after the router let
-// it through.
+// splice joins conn to target, which already has what conn sent but toTarget: a hello
+// a worker refuses after the router let it through.
 func (g *gate) splice(conn, target net.Conn, toTarget, toClient []byte) {
 	if !g.live.track(conn, target) {
 		_ = conn.Close()
@@ -244,10 +225,9 @@ func (g *gate) splice(conn, target net.Conn, toTarget, toClient []byte) {
 	})
 }
 
-// keepSpliced runs splice, which returns once conn and target (both
-// tracked) are closed, on a goroutine of the gate's under a splice slot;
-// without a free slot, or once the gate is closed, it runs drop instead.
-// It reports false when it found no free slot.
+// keepSpliced runs splice, which must return only once conn and target (both tracked)
+// are closed, under a splice slot; without a free slot, or once the gate is closed, it
+// runs drop instead. It reports false when it found no free slot.
 func (g *gate) keepSpliced(conn, target net.Conn, splice, drop func()) bool {
 	if !take(g.splices) {
 		drop()
@@ -266,5 +246,4 @@ func (g *gate) keepSpliced(conn, target net.Conn, splice, drop func()) bool {
 	return true
 }
 
-// close closes everything the gate holds and waits for its splices.
 func (g *gate) close() { g.live.close() }

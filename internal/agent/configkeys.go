@@ -18,23 +18,21 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// configKey is one key of FileConfig, found by walking its tags.
 type configKey struct {
-	path  string // the key path: dns.upstream
-	flag  string // its flag's name: dns.upstream
+	path  string // dns.upstream
+	flag  string // the path in kebab-case
 	field reflect.StructField
-	index []int // the field's, from FileConfig (reflect.Value.FieldByIndexErr)
+	index []int // from FileConfig, for reflect.Value.FieldByIndexErr
 	// entry is the listed entry the key belongs to (transports.reality),
 	// grant the list flag that lists it; both empty outside one.
 	entry, grant string
 }
 
-// grantEntry is an entry a list flag lists: a transport or a server role.
 type grantEntry struct {
 	flag string // the list flag: transports, server.roles
-	name string // what the flag lists it as: reality, egress
-	path string // its key: transports.reality, server.egress
-	// index is its field's, from FileConfig.
+	name string // reality, egress
+	path string // transports.reality, server.egress
+	// from FileConfig
 	index []int
 }
 
@@ -45,15 +43,12 @@ var (
 	offDurationType = reflect.TypeFor[OffDuration]()
 )
 
-// walkedConfig is FileConfig walked once: its keys and its entries.
 var walkedConfig = sync.OnceValues(walkConfig)
 
-// configKeys and grantEntries are FileConfig's, in field order.
 func configKeys() []configKey { keys, _ := walkedConfig(); return keys }
 
 func grantEntries() []grantEntry { _, entries := walkedConfig(); return entries }
 
-// walkConfig lists FileConfig's keys and entries.
 func walkConfig() (keys []configKey, entries []grantEntry) {
 	var walk func(t reflect.Type, at []int, prefix, entry, grant string)
 	walk = func(t reflect.Type, at []int, prefix, entry, grant string) {
@@ -97,22 +92,18 @@ func joinKey(prefix, name string) string {
 	return prefix + "." + name
 }
 
-// flagName is a key path's flag: the path in kebab-case.
 func flagName(path string) string { return strings.ReplaceAll(path, "_", "-") }
 
 // isSection: a struct walked into, not a value of its own.
 func isSection(t reflect.Type) bool { return t.Kind() == reflect.Struct && t != offDurationType }
 
-// defaultFileConfig is FileConfig with every default tag applied: no
-// entry listed.
+// defaultFileConfig lists no entry (no transport, no role).
 func defaultFileConfig() FileConfig {
 	var c FileConfig
 	applyDefaults(reflect.ValueOf(&c).Elem(), "")
 	return c
 }
 
-// applyDefaults sets each default tag in v, the section at key path
-// prefix.
 func applyDefaults(v reflect.Value, prefix string) {
 	for i := range v.NumField() {
 		f, fv := v.Type().Field(i), v.Field(i)
@@ -140,16 +131,16 @@ func applyDefaults(v reflect.Value, prefix string) {
 	}
 }
 
-// newEntry is a listed entry with its defaults. Its keys' paths aren't
-// known here: a bad default panics naming the entry's type.
+// newEntry doesn't know its keys' paths: a bad default panics naming the
+// entry's type.
 func newEntry(t reflect.Type) reflect.Value {
 	p := reflect.New(t.Elem())
 	applyDefaults(p.Elem(), t.Elem().Name())
 	return p
 }
 
-// setText sets a leaf from its text form, a flag's or a default's: a list
-// is comma-separated, an options object JSON.
+// setText sets a leaf from a flag's or a default's text: a list is
+// comma-separated, an options object JSON.
 func setText(fv reflect.Value, f reflect.StructField, text string) error {
 	switch {
 	case fv.Type() == rawMessageType:
@@ -219,7 +210,6 @@ func boundedDuration(f reflect.StructField, text string) (time.Duration, error) 
 	return d, nil
 }
 
-// checkString checks a string against its enum or its named check.
 func checkString(f reflect.StructField, s string) error {
 	if enum, ok := f.Tag.Lookup("enum"); ok {
 		values := strings.Split(enum, ",")
@@ -260,9 +250,8 @@ func setList(fv reflect.Value, f reflect.StructField, items []string) error {
 	return nil
 }
 
-// optionsObject checks that b is one JSON object, with no key twice and no
-// null at any depth (checkJSONKeys: the plugin would never see either),
-// and returns it compacted.
+// optionsObject refuses a repeated key or a null at any depth: the plugin
+// would never see either.
 func optionsObject(b []byte) (json.RawMessage, error) {
 	if err := checkJSONKeys(b); err != nil {
 		return nil, err
@@ -274,7 +263,6 @@ func optionsObject(b []byte) (json.RawMessage, error) {
 	return out.Bytes(), nil
 }
 
-// jsonObject splits a JSON object into its keys' raw values.
 func jsonObject(b []byte) (map[string]json.RawMessage, error) {
 	var obj map[string]json.RawMessage
 	if !bytes.HasPrefix(bytes.TrimSpace(b), []byte("{")) || json.Unmarshal(b, &obj) != nil {
@@ -283,7 +271,6 @@ func jsonObject(b []byte) (map[string]json.RawMessage, error) {
 	return obj, nil
 }
 
-// jsonKindOf names the JSON kind a leaf takes.
 func jsonKindOf(t reflect.Type) string {
 	switch t {
 	case rawMessageType:
@@ -294,8 +281,8 @@ func jsonKindOf(t reflect.Type) string {
 	return jsonKind(t.Kind().String())
 }
 
-// setJSON sets a leaf from the file's raw value, which must be of the
-// leaf's JSON kind: a string for a duration, a number for a number.
+// setJSON sets a leaf from the file's raw value, which must be of the leaf's
+// JSON kind: a string for a duration.
 func setJSON(fv reflect.Value, f reflect.StructField, raw json.RawMessage) error {
 	raw = bytes.TrimSpace(raw)
 	wrong := fmt.Errorf("want %s, not %s", jsonKindOf(fv.Type()), raw)
@@ -340,10 +327,9 @@ func setJSON(fv reflect.Value, f reflect.StructField, raw json.RawMessage) error
 	return setText(fv, f, s)
 }
 
-// decodeConfigFile reads config.json's data over c (its defaults): strict
-// (no unknown key, none twice, no null), and every value checked and
-// bounded, each error naming the key path. It records each key the file
-// holds in set.
+// decodeConfigFile reads data over c, which holds the defaults, and records
+// each key the file holds in set. It is strict: no unknown key, none twice, no
+// null.
 func decodeConfigFile(data []byte, c *FileConfig, set map[string]bool) error {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return errors.New("empty: a config.json needs at least its mode")
@@ -408,10 +394,8 @@ func decodeSection(v reflect.Value, obj map[string]json.RawMessage, prefix strin
 	return nil
 }
 
-// ConfigFlags are config.json's flags on up: one per key (configKeys)
-// and the list flags that grant (grantEntries). Each keeps its text,
-// read when the configuration is resolved, so a bad value is refused
-// with the configuration's exit (78) naming the flag.
+// ConfigFlags keep their text until the configuration is resolved, so a bad
+// value is refused with the configuration's exit (78) naming the flag.
 type ConfigFlags struct {
 	byName map[string]*configFlag
 }
@@ -432,7 +416,6 @@ func (f *configFlag) String() string {
 func (f *configFlag) Set(s string) error { f.text, f.set = s, true; return nil }
 func (f *configFlag) IsBoolFlag() bool   { return f.isBool }
 
-// BindConfigFlags adds config.json's flags to fs.
 func BindConfigFlags(fs *flag.FlagSet) *ConfigFlags {
 	cf := &ConfigFlags{byName: map[string]*configFlag{}}
 	add := func(name, help, def string, isBool bool) {
@@ -458,10 +441,9 @@ func BindConfigFlags(fs *flag.FlagSet) *ConfigFlags {
 	return cf
 }
 
-// apply takes the flags given over c (the file's over the defaults):
-// first the list flags, which replace the file's lists, then each key's.
-// A key's flag under an entry that isn't listed then is refused: only the
-// list flags grant. It records each key a flag set in set.
+// apply takes the flags given over c. The list flags come first and replace the
+// file's lists; a key's flag under an entry that isn't listed then is refused,
+// because only the list flags grant.
 func (cf *ConfigFlags) apply(c *FileConfig, set map[string]bool) error {
 	for _, e := range grantEntries() {
 		f := cf.byName[e.flag]
@@ -544,7 +526,6 @@ func (cf *ConfigFlags) applyKey(c *FileConfig, k configKey, text string, set map
 	return nil
 }
 
-// listed reads a list flag: each name must be one it lists.
 func (cf *ConfigFlags) listed(name string) (map[string]bool, error) {
 	var known []string
 	for _, e := range grantEntries() {

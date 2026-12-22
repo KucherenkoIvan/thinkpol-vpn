@@ -8,10 +8,7 @@ import (
 	"strings"
 )
 
-// Inspect reads the resolvers the OS uses as `scutil --dns` lists them:
-// configd's resolver configuration, the node's own resolver, the
-// services' (overridden or not) and other software's (another VPN's,
-// /etc/resolver files) included. scutil only prints it.
+// Inspect only has scutil print configd's resolver configuration.
 func Inspect(ctx context.Context) HostReport {
 	return inspectWith(ctx, scutil{path: scutilPath})
 }
@@ -33,9 +30,8 @@ func inspectWith(ctx context.Context, s scutil) HostReport {
 	return HostReport{Sources: []HostSource{src}}
 }
 
-// scutilDNSHeader starts a section of `scutil --dns`: "DNS configuration",
-// and "DNS configuration (for scoped queries)" for the resolvers only
-// queries scoped to their interface use.
+// "DNS configuration", or "DNS configuration (for scoped queries)" for the
+// resolvers only queries scoped to their interface use.
 var scutilDNSHeader = regexp.MustCompile(`^DNS configuration( \(for scoped queries\))?$`)
 
 // scutilResolver starts a resolver: "resolver #3".
@@ -48,9 +44,8 @@ var scutilEntry = regexp.MustCompile(`^([a-z_]+(?: [a-z_]+)*)(?:\[[0-9]+\])?\s*:
 // scutilIndex is if_index's value: "15 (en0)".
 var scutilIndex = regexp.MustCompile(`^[0-9]+ \((.+)\)$`)
 
-// parseScutilDNS reads `scutil --dns`. A line it can't place (outside a
-// section or a resolver, not "key : value") makes the listing unreadable,
-// naming the line: a resolver read in part could hide where names go.
+// A line it can't place makes the listing unreadable: a resolver read in part
+// could hide where names go.
 func parseScutilDNS(b []byte) ([]HostResolver, error) {
 	var out []HostResolver
 	section, scoped := false, false
@@ -96,9 +91,8 @@ func parseScutilDNS(b []byte) ([]HostResolver, error) {
 	return out, nil
 }
 
-// setScutil sets what a `scutil --dns` entry says of r; other keys
-// (timeout, port, ...) say nothing the snapshot keeps. It returns why the
-// value can't be read, or "".
+// setScutil returns why the value can't be read, or "". Other keys (timeout,
+// port, ...) aren't kept.
 func (r *HostResolver) setScutil(key, value string) string {
 	switch key {
 	case "nameserver":

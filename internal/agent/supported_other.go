@@ -7,9 +7,8 @@ import (
 	"runtime"
 )
 
-// Supported reports whether this OS can run a node's data plane. Nothing
-// is configured before this check, so an unsupported host is left as it
-// was (Windows' data plane is TP-047, Android's runs in its VpnService).
+// Supported runs before anything is configured, so an unsupported host is left as
+// it was.
 func Supported(Mode) error {
 	return errNoDataPlane
 }

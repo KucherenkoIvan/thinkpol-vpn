@@ -1,18 +1,13 @@
 // Package memory is an in-process transport: links between listeners and
-// dialers of one Network, with no sockets. A network behaves like a datagram
-// transport or like a stream transport (Semantics), so the layers above can
-// be tested against both; either way it passes the conformance suite and
-// nothing answers a bad credential. It refuses any shaping.
+// dialers of one Network, with no sockets, behaving like a datagram or a stream
+// transport (Semantics) so the layers above can be tested against both.
 //
-// Datagram: packets are dropped when a reader falls behind, a redial with
-// the same credential replaces the old link at the listener, and closing one
-// end leaves the other open. Stream: writes block until the reader takes
-// the packet (backpressure), nothing is lost or reordered, closing either
-// end closes both, and a credential keeps its two newest links, as
-// reality's listener does (a redial supersedes the one before the last);
-// Latency puts a wire between the ends. With both, closing a listener
-// closes the dialers' ends too: there is no wire for a restarted
-// listener to pick them up from.
+// Datagram: packets are dropped when a reader falls behind, a redial with the
+// same credential replaces the old link, and closing one end leaves the other
+// open. Stream: writes block until the reader takes the packet, closing either
+// end closes both, and a credential keeps its two newest links, as reality's
+// listener does. With both, closing a listener closes the dialers' ends too: there
+// is no wire for a restarted listener to pick them up from.
 package memory
 
 import (
@@ -36,10 +31,8 @@ const (
 	linkQueue   = 1024
 )
 
-// Name is the transport's name in a registry.
 const Name = "memory"
 
-// Semantics is how a network's links behave.
 type Semantics int
 
 const (
@@ -54,14 +47,11 @@ func (s Semantics) String() string {
 	return "datagram"
 }
 
-// Addr is an address on a Network.
 type Addr string
 
 func (Addr) Network() string  { return "memory" }
 func (a Addr) String() string { return string(a) }
 
-// Network is a set of endpoints, and the transport.Transport that reaches
-// them.
 type Network struct {
 	sem       Semantics
 	shaping   transport.ShapingSupport
@@ -73,26 +63,21 @@ type Network struct {
 
 var _ transport.Transport = (*Network)(nil)
 
-// Option configures a Network.
 type Option func(*Network)
 
-// AcceptShaping makes a network accept any valid shaping instead of
-// refusing it, so maps whose links are shaped can be tested in-process.
-// There is no wire, so accepted shaping changes nothing and Overhead stays
-// 0.
+// AcceptShaping makes a network accept any valid shaping, so maps whose links are
+// shaped can be tested in-process. It changes nothing: there is no wire.
 func AcceptShaping() Option {
 	return func(n *Network) { n.shaping = transport.AllShaping }
 }
 
-// Latency makes a stream network's links carry every packet, and a
-// close, d on its way, as a wire would: what an end wrote before it
-// closed still reaches the other, which closes after it, and what was on
-// its way to an end that closed is lost. A datagram network ignores it.
+// Latency makes a stream network's links carry every packet, and a close, d on
+// its way: what an end wrote before it closed still reaches the other, and what
+// was on its way to an end that closed is lost. A datagram network ignores it.
 func Latency(d time.Duration) Option {
 	return func(n *Network) { n.latency = d }
 }
 
-// NewNetwork returns an empty network whose links behave as sem says.
 func NewNetwork(sem Semantics, opts ...Option) *Network {
 	n := &Network{sem: sem, listeners: make(map[string]*Listener)}
 	for _, o := range opts {
@@ -105,20 +90,16 @@ func (n *Network) Name() string                   { return Name }
 func (n *Network) Dialer() transport.Dialer       { return n }
 func (n *Network) Overhead(transport.Shaping) int { return 0 }
 
-// Configure implements transport.Transport: memory has no options.
 func (n *Network) Configure(options json.RawMessage) error {
 	return transport.DecodeOptions(options, &struct{}{})
 }
 
-// Network implements transport.Transport: memory links stand in for
-// datagrams on the wire.
+// Network: memory links stand in for datagrams on the wire.
 func (n *Network) Network() string { return "udp" }
 
 var errEmpty = errors.New("memory: empty credential")
 
-// checkShaping refuses shaping unless the network was made with
-// AcceptShaping: there is no wire to shape, so by default memory refuses
-// rather than pretend.
+// There is no wire to shape, so by default memory refuses rather than pretend.
 func (n *Network) checkShaping(s transport.Shaping) error {
 	if err := n.shaping.Check(s); err != nil {
 		return fmt.Errorf("memory: %w", err)
@@ -143,7 +124,7 @@ func (n *Network) CheckInbound(pl transport.PeerLink) error {
 	return n.checkShaping(pl.Shaping)
 }
 
-// Listen implements transport.Transport: cfg.Address is any free name.
+// Listen takes any free name as cfg.Address.
 func (n *Network) Listen(_ context.Context, cfg transport.ListenConfig, admission transport.Admission) (transport.Listener, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -161,8 +142,8 @@ func (n *Network) Listen(_ context.Context, cfg transport.ListenConfig, admissio
 	return l, nil
 }
 
-// Dial implements transport.Dialer. With a credential the listener doesn't
-// accept, it returns a link whose packets go to the listener's camouflage.
+// Dial with a credential the listener doesn't accept returns a link whose
+// packets go to the listener's camouflage.
 func (n *Network) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("memory: dial %s: %w", endpoint, err)
@@ -180,9 +161,8 @@ func (n *Network) Dial(ctx context.Context, endpoint string, cfg transport.DialC
 	return l.connect(ctx, local, cfg.Credential)
 }
 
-// Listener is a memory transport listener. The accept inbox is its
-// lifecycle: it closes first, so a closing listener never hands out a
-// link from Accept.
+// Listener's accept inbox is its lifecycle: it closes first, so a closing
+// listener never hands out a link from Accept.
 type Listener struct {
 	net   *Network
 	addr  Addr
@@ -222,7 +202,6 @@ func (l *Listener) connect(ctx context.Context, local Addr, cred []byte) (transp
 		l.live = slices.DeleteFunc(l.live, func(le liveEnd) bool { return le.e == server })
 		l.mu.Unlock()
 	}
-	// Ends closed from the dialer's side go.
 	l.live = slices.DeleteFunc(l.live, func(le liveEnd) bool { return le.e.in.Closed() })
 	l.live = append(l.live, liveEnd{server, pl})
 	l.mu.Unlock()
@@ -237,8 +216,8 @@ func (l *Listener) connect(ctx context.Context, local Addr, cred []byte) (transp
 		_ = server.Close()
 		return nil, ctx.Err()
 	case l.accept.Queue() <- server:
-		// The older links go only once the newer one is in; a stream
-		// network keeps the newest of them too.
+		// The older links go only once the newer one is in; a stream network
+		// keeps the newest of them too.
 		l.mu.Lock()
 		keep := 1
 		if l.net.sem == Stream {
@@ -268,8 +247,6 @@ func (l *Listener) connect(ctx context.Context, local Addr, cred []byte) (transp
 	return nil, fmt.Errorf("memory: dial %s: %w", l.addr, transport.ClosedError(nil))
 }
 
-// lookup finds the peer link for cred and whether CheckInbound refuses
-// it; ok is false when the table has none.
 func (n *Network) lookup(links []transport.PeerLink, cred []byte) (pl transport.PeerLink, refused error, ok bool) {
 	for _, pl := range links {
 		if len(pl.Verifier) > 0 && subtle.ConstantTimeCompare(pl.Verifier, cred) == 1 {
@@ -314,7 +291,6 @@ func (l *Listener) watchPeers(changed <-chan struct{}) {
 	}
 }
 
-// Accept implements transport.Listener.
 func (l *Listener) Accept(ctx context.Context) (transport.Link, transport.Identity, error) {
 	e, err := l.accept.Recv(ctx)
 	if err != nil {
@@ -323,12 +299,9 @@ func (l *Listener) Accept(ctx context.Context) (transport.Link, transport.Identi
 	return e, e.peer, nil
 }
 
-// Addr implements transport.Listener.
 func (l *Listener) Addr() net.Addr { return l.addr }
 
-// Close implements transport.Listener and frees the endpoint. The accept
-// inbox closes first, so Accept hands out no link of a closing listener,
-// and a Close that lost the race waits for the winner.
+// Close frees the endpoint. One that lost the race waits for the winner.
 func (l *Listener) Close() error {
 	l.closeOnce.Do(func() {
 		l.accept.Close(nil)
@@ -346,7 +319,6 @@ func (l *Listener) Close() error {
 	return nil
 }
 
-// end is one end of a memory link.
 type end struct {
 	sem           Semantics
 	local, remote Addr
@@ -360,28 +332,22 @@ type end struct {
 	in *transport.Inbox[[]byte]
 }
 
-// liveEnd is an accepted end and the peer link it was accepted for.
 type liveEnd struct {
 	e  *end
 	pl transport.PeerLink
 }
 
-// wired is a packet, or a close, on its way to the other end.
 type wired struct {
 	p       []byte
 	due     time.Time
 	closing bool
 }
 
-// startWire makes e's packets and close reach the other end d after they
-// were written.
 func (e *end) startWire(d time.Duration) {
 	e.latency, e.wire = d, make(chan wired, linkQueue)
 	go e.carry()
 }
 
-// carry delivers what is on e's wire when it is due, until it delivers
-// the close or the other end closes.
 func (e *end) carry() {
 	gone := e.other.in.Done()
 	for {
@@ -424,18 +390,14 @@ func newEnd(sem Semantics, local, remote Addr) *end {
 	return &end{sem: sem, local: local, remote: remote, in: transport.NewInbox[[]byte](linkQueue)}
 }
 
-// ReadPacket implements transport.Link: the packets the other end wrote.
 func (e *end) ReadPacket(p []byte) (int, error) {
 	return transport.ReadPacketFrom(e.in, p)
 }
 
-// Health implements transport.Link: memory links judge nothing.
 func (e *end) Health() transport.Report { return transport.Report{} }
 
-// Diag implements transport.Link: none.
 func (e *end) Diag() map[string]string { return nil }
 
-// WritePacket implements transport.Link.
 func (e *end) WritePacket(p []byte) error {
 	if err := transport.CheckPacketSize(p); err != nil {
 		return err
@@ -477,8 +439,8 @@ func (e *end) Close() error {
 }
 
 func (e *end) shut(reason error) {
-	// Only the first closer propagates: the other end's shut comes back
-	// here, and its Inbox turns the second Close away.
+	// Only the first closer propagates: the other end's shut comes back here,
+	// and its Inbox turns the second Close away.
 	if !e.in.Close(reason) || e.sem != Stream || e.other == nil {
 		return
 	}
@@ -486,8 +448,7 @@ func (e *end) shut(reason error) {
 		e.other.shut(nil)
 		return
 	}
-	// The close follows what was written before it, without blocking a
-	// closer that holds the listener's lock.
+	// Don't block a closer that holds the listener's lock.
 	w := wired{due: time.Now().Add(e.latency), closing: true}
 	go func() {
 		select {

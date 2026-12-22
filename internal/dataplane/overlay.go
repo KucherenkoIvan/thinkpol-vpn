@@ -16,41 +16,34 @@ const (
 	// stream transport, and of a datagram transport without a default of
 	// its own (transport.LinkMTUDefaulter).
 	DefaultLinkMTU = 1500
-	// MinOverlayMTU is the smallest overlay MTU a node runs with: every
-	// IPv4 host must take 576-byte packets.
+	// Every IPv4 host must take 576-byte packets.
 	MinOverlayMTU = path.MinOverlayMTU
-	// MinIPv6MTU is IPv6's minimum link MTU; below it the overlay carries
-	// IPv4 only.
+	// Below IPv6's minimum link MTU the overlay carries IPv4 only.
 	MinIPv6MTU = 1280
-	// MinLinkMTU is the smallest link MTU a node or the map may set: the
-	// one that leaves MinOverlayMTU on an unshaped udp link, the built-in
-	// transport with the most overhead (overlay_test.go checks it). A
-	// shaped link needs more; one that doesn't get it is skipped.
+	// MinLinkMTU leaves MinOverlayMTU on an unshaped udp link, the built-in
+	// transport with the most overhead (overlay_test.go checks it). A shaped
+	// link needs more; one that doesn't get it is skipped.
 	MinLinkMTU = 756
-	// linkHeaders is what a link's own packets carry under the transport:
-	// an IPv6 header (the larger family, whatever the endpoint's) and UDP.
+	// An IPv6 header (the larger family, whatever the endpoint's) and UDP.
 	linkHeaders = 40 + 8
 )
 
 var (
 	// ErrMTUTooSmall: not even the transports' unshaped budget leaves
 	// MinOverlayMTU for the overlay.
-	ErrMTUTooSmall = errors.New("dataplane: overlay MTU below the minimum")
-	// ErrIPv6MTU and ErrNoIPv6Address say why an overlay carries no IPv6.
+	ErrMTUTooSmall   = errors.New("dataplane: overlay MTU below the minimum")
 	ErrIPv6MTU       = errors.New("overlay MTU below IPv6's minimum of 1280")
 	ErrNoIPv6Address = errors.New("no usable overlay IPv6 address")
 )
 
-// IPv6Off says why an overlay carries no IPv6 (Status.IPv6Off): a code.
 type IPv6Off string
 
 const (
-	IPv6OffMTU       IPv6Off = "mtu_below_1280"  // ErrIPv6MTU
-	IPv6OffNoAddress IPv6Off = "no_ipv6_address" // ErrNoIPv6Address
-	IPv6OffOther     IPv6Off = "other"           // any other reason
+	IPv6OffMTU       IPv6Off = "mtu_below_1280"
+	IPv6OffNoAddress IPv6Off = "no_ipv6_address"
+	IPv6OffOther     IPv6Off = "other"
 )
 
-// ipv6OffCode is the code for err, why the overlay carries no IPv6.
 func ipv6OffCode(err error) IPv6Off {
 	switch {
 	case errors.Is(err, ErrIPv6MTU):
@@ -61,20 +54,14 @@ func ipv6OffCode(err error) IPv6Off {
 	return IPv6OffOther
 }
 
-// LinkBudgets are the overlay MTUs a node's links allow: each link's
-// WireGuard message budget (path.MessageBudget), with its own transport
-// and shaping, on the network MTU under it (networkMTU), less WireGuard's
-// overhead. Links are budgeted as IPv6 whatever the family of their
-// endpoint, so the two ends of a link agree: 1280 for unshaped udp on its
-// default of 1460, 1370 for reality on 1500. The engine runs the overlay
-// at the smallest budget of the links that carry traffic (upMTU;
-// docs/design/transports.md "MTU"); a relay drops and counts what is too
-// long for its next link (path.Counters.TooLarge).
+// LinkBudgets are the overlay MTUs a node's links allow
+// (docs/design/transports.md "MTU"). Links are budgeted as IPv6 whatever the
+// family of their endpoint, so the two ends of a link agree: 1280 for unshaped
+// udp on its default of 1460, 1370 for reality on 1500.
 type LinkBudgets struct {
-	// Dialed are by adjacent node, then by endpoint, in the path table's
-	// order.
+	// By adjacent node, then by endpoint in the path table's order.
 	Dialed map[path.NodeID][]int
-	// Accepted are by transport, then by adjacent node.
+	// By transport, then by adjacent node.
 	Accepted map[string]map[path.NodeID]int
 
 	reg *transport.Registry
@@ -84,9 +71,7 @@ func newLinkBudgets(reg *transport.Registry) LinkBudgets {
 	return LinkBudgets{Dialed: make(map[path.NodeID][]int), Accepted: make(map[string]map[path.NodeID]int), reg: reg}
 }
 
-// Initial is the overlay MTU while no link carries traffic: the smallest
-// budget of the first endpoint of every link dialed and of every link
-// accepted; with neither, of the registry's transports, unshaped.
+// Initial is the overlay MTU while no link carries traffic.
 func (b LinkBudgets) Initial() int {
 	mtu := -1
 	use := func(m int) {
@@ -111,8 +96,7 @@ func (b LinkBudgets) Initial() int {
 	return mtu
 }
 
-// of is the budget of an adjacent node's link; false for a link the
-// section doesn't have (any more).
+// of returns false for a link the section doesn't have (any more).
 func (b LinkBudgets) of(node path.NodeID, l path.LinkStatus) (int, bool) {
 	if l.Dialed {
 		eps := b.Dialed[node]
@@ -125,10 +109,8 @@ func (b LinkBudgets) of(node path.NodeID, l path.LinkStatus) (int, bool) {
 	return m, ok
 }
 
-// upMTU is the smallest budget of the links in nbs that carry traffic:
-// each neighbor's active link, while it is up. A link on probation (a
-// return to a preferred endpoint, not yet moved to) carries none, and
-// doesn't count. False while no link of the section carries traffic.
+// A link on probation (a return to a preferred endpoint, not yet moved to)
+// carries no traffic and doesn't count.
 func (b LinkBudgets) upMTU(nbs []path.NeighborStatus) (int, bool) {
 	mtu, ok := 0, false
 	for _, nb := range nbs {
@@ -144,15 +126,10 @@ func (b LinkBudgets) upMTU(nbs []path.NeighborStatus) (int, bool) {
 	return mtu, ok
 }
 
-// networkMTU is the network MTU, IP header included, a link of t is
-// budgeted on. For a datagram transport, whose packets the network must
-// carry whole, it is the map's for the link (fromMap), else the transport's
-// default (transport.LinkMTUDefaulter), else DefaultLinkMTU, and no more
-// than the transport's own cap (transport.SendMTULimiter).
-// It is in IPv6 terms (the docs' link_mtu): the largest IPv6 packet the
-// network carries, which is 20 bytes more than the IPv4 path MTU a ping
-// measures on it. A stream transport's packets TCP segments to fit the
-// path, so neither setting applies to it: DefaultLinkMTU.
+// networkMTU includes the IP header, in IPv6 terms (the docs' link_mtu): 20
+// bytes more than the IPv4 path MTU a ping measures on the same network. TCP
+// segments a stream transport's packets to fit the path, so no setting applies
+// to it.
 func networkMTU(t transport.Transport, fromMap int) int {
 	if t.Network() != "udp" {
 		return DefaultLinkMTU
@@ -170,9 +147,7 @@ func networkMTU(t transport.Transport, fromMap int) int {
 	return mtu
 }
 
-// budget is the overlay MTU a link of transport name with shaping s leaves
-// on the map's network MTU fromMap (0: none); false for a transport the
-// registry doesn't have.
+// fromMap 0 means the map sets none.
 func (b LinkBudgets) budget(name string, s transport.Shaping, fromMap int) (int, bool) {
 	t, ok := b.reg.Get(name)
 	if !ok {
@@ -181,11 +156,8 @@ func (b LinkBudgets) budget(name string, s transport.Shaping, fromMap int) (int,
 	return path.MessageBudget(t, s, networkMTU(t, fromMap)-linkHeaders) - wg.Overhead, true
 }
 
-// budgetAndDropTooSmall budgets the links of pc and in (either may be
-// nil). An endpoint or an accepted link that leaves less than
-// MinOverlayMTU is dropped from pc or in (skipped as ReasonMTUTooSmall)
-// rather than holding the node back: the rest of the section still
-// applies, revocations included.
+// A link that leaves less than MinOverlayMTU is dropped rather than holding
+// the node back: the rest of the section still applies, revocations included.
 func (b *LinkBudgets) budgetAndDropTooSmall(pc *PathConfig, in *InboundConfig) {
 	if pc != nil {
 		b.budgetDialed(pc)
@@ -254,47 +226,32 @@ func (b *LinkBudgets) budgetAccepted(in *InboundConfig) {
 	}
 }
 
-// OverlayConfig is what the overlay takes from a node's section.
 type OverlayConfig struct {
-	// Addrs are the node's own overlay addresses the overlay carries, with
-	// the length of their network, for the TUN.
+	// Addrs have the length of their network, for the TUN.
 	Addrs []netip.Prefix
-	// Local are the same addresses: the only destinations WireGuard may
-	// deliver to.
+	// Local are the same addresses: the only destinations WireGuard may deliver
+	// to.
 	Local []netip.Addr
-	// Networks are the space's overlay networks, carried or not: the
-	// router decides every destination inside them by peers alone.
+	// Networks are here carried or not: the router decides every destination
+	// inside them by peers alone.
 	Networks []netip.Prefix
 	MTU      int
-	// IPv6Off says why the overlay carries no IPv6, when it doesn't
-	// (ErrIPv6MTU, ErrNoIPv6Address).
+	// IPv6Off is nil while the overlay carries IPv6.
 	IPv6Off error
 	Peers   []OverlayPeer
-	// Skipped says what was left out of the section, and why.
 	Skipped []SkipDetail
 }
 
-// OverlayPeer is a WireGuard peer on the overlay.
 type OverlayPeer struct {
 	ID  netmap.NodeID
 	Key netmap.WireGuardKey
-	// Addresses are the peer's overlay addresses, of the families the
-	// overlay carries.
+	// Only of the families the overlay carries.
 	Addresses []netip.Addr
 }
 
-// OverlayConfigFrom converts a node's section for the overlay, with own
-// as the node's WireGuard public key and mtu its overlay MTU (OverlayMTU).
-// It fails on an MTU below MinOverlayMTU and without a usable IPv4 overlay
-// address. IPv6 is off below MinIPv6MTU or without a usable IPv6 address,
-// and IPv6Off says so.
-//
-// The map's reader leaves a section's peers unchecked against each other,
-// and WireGuard silently moves an allowed IP shared by two peers to the
-// last one, so peers that can't be configured safely are skipped: those
-// with the node's own or a zero key, an address outside the overlay
-// networks or of the node itself, and every peer of a key or an address
-// that two peers claim (either might be the wrong one).
+// OverlayConfigFrom skips peers that can't be configured safely: the map's
+// reader leaves a section's peers unchecked against each other, and WireGuard
+// silently moves an allowed IP shared by two peers to the last one.
 func OverlayConfigFrom(s netmap.Section, own netmap.WireGuardKey, mtu int) (OverlayConfig, error) {
 	c, err := nodeOverlay(s.Node, mtu)
 	if err != nil {
@@ -313,8 +270,6 @@ func OverlayConfigFrom(s netmap.Section, own netmap.WireGuardKey, mtu int) (Over
 	return c, nil
 }
 
-// nodeOverlay is the overlay of node n at mtu, without its peers: the
-// node's addresses and the overlay networks, IPv6 off when it can't run.
 func nodeOverlay(n netmap.NodeSettings, mtu int) (OverlayConfig, error) {
 	if mtu < MinOverlayMTU {
 		return OverlayConfig{}, fmt.Errorf("%w: %d, less than %d", ErrMTUTooSmall, mtu, MinOverlayMTU)
@@ -341,9 +296,6 @@ func nodeOverlay(n netmap.NodeSettings, mtu int) (OverlayConfig, error) {
 	return c, nil
 }
 
-// peer is p as a peer of node n, whose WireGuard key is own, on c's
-// overlay, with the addresses of the families c carries; or why it is
-// skipped (false).
 func (c *OverlayConfig) peer(p netmap.Peer, n netmap.NodeSettings, own netmap.WireGuardKey) (OverlayPeer, SkipDetail, bool) {
 	skip := func(reason Reason, err error) (OverlayPeer, SkipDetail, bool) {
 		return OverlayPeer{}, skipOf(p.ID, ItemPeer, reason, err), false
@@ -383,9 +335,8 @@ func (c *OverlayConfig) inOverlay(a netip.Addr) bool {
 	return false
 }
 
-// addUnclaimed adds the candidates whose key and addresses no other
-// candidate claims, and skips the rest: either claimant might be the
-// wrong one.
+// addUnclaimed skips every claimant of a shared key or address: either might
+// be the wrong one.
 func (c *OverlayConfig) addUnclaimed(candidates []OverlayPeer) {
 	keys := make(map[netmap.WireGuardKey]int)
 	claims := make(map[netip.Addr]int)
@@ -414,8 +365,6 @@ func (c *OverlayConfig) addUnclaimed(candidates []OverlayPeer) {
 	}
 }
 
-// usable reports whether a is an address of the right family inside
-// network.
 func usable(a netip.Addr, network netip.Prefix, v4 bool) bool {
 	return a.IsValid() && network.IsValid() && a.Is4() == v4 && network.Addr().Is4() == v4 &&
 		a.Zone() == "" && network.Contains(a)

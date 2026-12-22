@@ -20,11 +20,8 @@ var (
 	errSupervisorGone = errors.New("worker: the supervisor is gone")
 )
 
-// Run is a worker's whole life: it takes the supervisor's control and data
-// sockets (ipc.ControlFD, ipc.DataFD), waits for Init, sandboxes itself,
-// reports Ready, then runs serve, delivering each Config the supervisor
-// sends, until the supervisor says Stop (nil) or goes away, ctx ends, or
-// serve returns.
+// Run returns nil only when the supervisor says Stop. serve returning on its
+// own is an error.
 func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 	control, err := connFromFD(ipc.ControlFD, "control")
 	if err != nil {
@@ -59,7 +56,7 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	shared := newSharedListeners(data)
-	defer shared.update(nil) // every listener done
+	defer shared.update(nil)
 	ch := channels{config: make(chan []byte, 1), listeners: make(chan []SharedListener, 1), counters: make(chan ipc.SharedCounters, 1)}
 	seeds := NewSeeds()
 	go readControl(control, shared, ch, seeds, cancel)
@@ -100,14 +97,13 @@ func connFromFD(fd int, name string) (*ipc.Conn, error) {
 	return conn, nil
 }
 
-// channels are where readControl delivers, latest-wins.
 type channels struct {
 	config    chan []byte
 	listeners chan []SharedListener
 	counters  chan ipc.SharedCounters
 }
 
-// latest replaces a pending value the serve loop hasn't taken; only the
+// latest replaces a pending value the serve loop hasn't taken. Only the
 // control reader sends, so it never blocks.
 func latest[T any](ch chan T, v T) {
 	select {
@@ -117,8 +113,7 @@ func latest[T any](ch chan T, v T) {
 	ch <- v
 }
 
-// readData dispatches the datagrams the supervisor forwards; EOF is left to
-// the control socket, anything malformed ends the worker.
+// readData leaves EOF to the control socket; anything malformed ends the worker.
 func readData(data *ipc.Conn, shared *sharedListeners, cancel context.CancelCauseFunc) {
 	for {
 		m, err := data.Receive()
@@ -140,9 +135,6 @@ func readData(data *ipc.Conn, shared *sharedListeners, cancel context.CancelCaus
 	}
 }
 
-// readControl delivers each Config and Listeners the supervisor sends
-// (latest-wins; each Listeners answered) and each stream it hands
-// over, and ends the worker on Stop, EOF or anything unexpected.
 func readControl(control *ipc.Conn, shared *sharedListeners, ch channels, seeds *Seeds, cancel context.CancelCauseFunc) {
 	for {
 		m, err := control.Receive()
@@ -161,8 +153,7 @@ func readControl(control *ipc.Conn, shared *sharedListeners, ch channels, seeds 
 	}
 }
 
-// deliver acts on one control message; an error ends the worker, with it
-// as the cause (errStopped on Stop).
+// An error from deliver ends the worker, with it as the cause.
 func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch channels, seeds *Seeds) error {
 	switch m.Kind {
 	case ipc.KindStop:
@@ -189,9 +180,9 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 		}
 		known := shared.update(ls)
 		latest(ch.listeners, known)
-		// Answered once taken in: the supervisor routes to this process,
-		// and serves a new listener, only once it has the answer (or, for
-		// the listener, StopTimeout passed).
+		// The supervisor routes to this process, and serves a new listener,
+		// only once it has the answer (or, for the listener, StopTimeout
+		// passed).
 		ids := make([]uint32, len(known))
 		for i, l := range known {
 			ids[i] = l.ID
@@ -226,9 +217,8 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 	return nil
 }
 
-// readConfig returns a config message's payload, reading it from the attached
-// sealed memfd when it came that way. A memfd is read from offset 0 for its
-// whole size, not from the file's current position (the supervisor wrote it).
+// A memfd is read from offset 0, not from the file's current position: the
+// supervisor wrote it.
 func readConfig(m ipc.Message) ([]byte, error) {
 	defer m.CloseFiles()
 	if len(m.Files) == 0 {
@@ -242,8 +232,6 @@ func readConfig(m ipc.Message) ([]byte, error) {
 	return io.ReadAll(io.NewSectionReader(f, 0, fi.Size()))
 }
 
-// readBlob reads a Blob message's memfd from offset 0, at most
-// ipc.MaxBlobSize bytes.
 func readBlob(m ipc.Message) ([]byte, error) {
 	defer m.CloseFiles()
 	if len(m.Files) != 1 {
@@ -259,8 +247,7 @@ func readBlob(m ipc.Message) ([]byte, error) {
 	return io.ReadAll(io.NewSectionReader(m.Files[0], 0, fi.Size()))
 }
 
-// streamHandoff makes connections of a Stream message's descriptors,
-// closing the files either way.
+// streamHandoff closes the files either way.
 func streamHandoff(st ipc.Stream, f, tf *os.File) (transport.StreamHandoff, error) {
 	h := transport.StreamHandoff{Consumed: st.Consumed, TargetRead: st.TargetRead}
 	conn, err := net.FileConn(f)

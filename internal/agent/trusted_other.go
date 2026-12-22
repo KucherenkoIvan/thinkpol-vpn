@@ -10,9 +10,8 @@ import (
 	"path/filepath"
 )
 
-// trustedDir reads a node's files. Owners and modes aren't checked here:
-// there is no data plane on these hosts yet (Windows' is TP-047, which
-// brings its ACL checks).
+// trustedDir doesn't check owners and modes: there is no data plane on these hosts
+// yet.
 type trustedDir struct {
 	f    *os.File
 	path string
@@ -54,8 +53,6 @@ func (d *trustedDir) read(name string, _ bool, limit int64) ([]byte, os.FileInfo
 	return b, fi, nil
 }
 
-// write replaces the file name in the directory with data: written aside,
-// then renamed over it.
 func (d *trustedDir) write(name string, data []byte, perm os.FileMode) error {
 	tmp := filepath.Join(d.path, "."+name+".new")
 	if err := os.WriteFile(tmp, data, perm); err != nil {
@@ -87,5 +84,4 @@ func (d *trustedDir) mkdir(name string) error {
 
 func (d *trustedDir) remove(name string, _ bool) error { return os.Remove(filepath.Join(d.path, name)) }
 
-// fileOwner: none here (see trustedDir).
 func fileOwner(os.FileInfo) (int, bool) { return 0, false }

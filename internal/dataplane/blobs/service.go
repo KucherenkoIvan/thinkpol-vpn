@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	// MaxBlobSize bounds one blob: lists are a few hundred KB (TP-016).
+	// MaxBlobSize is well above real lists: a few hundred KB.
 	MaxBlobSize = 16 << 20
 	// MaxHeldSize bounds a device's blobs of the current map together.
 	MaxHeldSize = 64 << 20
@@ -23,37 +23,30 @@ const (
 	// a worker's memory per space it serves. A map builder keeps the
 	// header within it.
 	ServerMaxHeldSize = 16 << 20
-	// DefaultServeRate is what a node serves to all its peers together,
-	// in bytes per second.
+	// DefaultServeRate is bytes per second to all peers together.
 	DefaultServeRate = 2 << 20
-	// DefaultMinRate is the slowest a transfer may go, on average, before
-	// it is given up.
+	// DefaultMinRate is the slowest average, in bytes per second, before a
+	// transfer is given up.
 	DefaultMinRate = 16 << 10
 )
 
-// Limits bound what a Service holds, serves and how hard it tries; zero
-// fields take the defaults.
+// Zero fields take the defaults (withDefaults).
 type Limits struct {
-	// MaxBlob bounds one blob (MaxBlobSize), MaxHeld the current map's
-	// blobs together (MaxHeldSize): larger ones, and those past the bound
-	// in the map's order, are skipped.
+	// MaxBlob bounds one blob, MaxHeld the current map's blobs together:
+	// larger ones, and those past the bound in the map's order, are skipped.
 	MaxBlob, MaxHeld int64
-	// ServeRate is bytes per second served to all peers together
-	// (DefaultServeRate). MinRate is the average rate below which a
-	// transfer is abandoned, either way (DefaultMinRate): a transfer of n
-	// bytes gets DialTimeout + n/MinRate in all.
+	// ServeRate is bytes per second to all peers together. MinRate is the
+	// average rate below which a transfer is abandoned, either way.
 	ServeRate, MinRate int64
-	// MaxConns bounds the connections served at once (16),
-	// MaxConnsPerPeer those from one peer (2). Past either, a request is
+	// Past either bound on the connections served at once, a request is
 	// answered busy.
 	MaxConns, MaxConnsPerPeer int
-	// RetryMin and RetryMax pace the rounds of fetching while a blob is
-	// missing: 2 s doubling to 1 min. ListenRetry is how soon a listener
-	// that couldn't open is tried again (5 s).
+	// RetryMin doubles to RetryMax between rounds of fetching while a blob is
+	// missing. ListenRetry is how soon a listener that couldn't open is tried
+	// again.
 	RetryMin, RetryMax, ListenRetry time.Duration
-	// DialTimeout bounds a connection's setup through the tunnel (15 s,
-	// which leaves room for WireGuard's handshake); IdleTimeout any wait
-	// for the other end during a transfer (30 s).
+	// DialTimeout's default leaves room for WireGuard's handshake. IdleTimeout
+	// bounds any wait for the other end during a transfer.
 	DialTimeout, IdleTimeout time.Duration
 }
 
@@ -88,115 +81,91 @@ func (l Limits) withDefaults() Limits {
 	return l
 }
 
-// transferTimeout is how long moving n bytes may take in all.
 func (l Limits) transferTimeout(n uint64, rate int64) time.Duration {
 	return l.DialTimeout + time.Duration(float64(n)/float64(rate)*float64(time.Second))
 }
 
-// Store keeps the blobs a node uses (named in its section) across its
-// restarts; the set a server only passes on stays in memory. The Service
-// checks whatever the store returns against the map before using it, and
-// calls the store from one goroutine at a time.
+// Store keeps the blobs a node uses (named in its section) across its restarts;
+// the set a server only passes on stays in memory. The Service checks what the
+// store returns before using it, and calls it from one goroutine at a time.
 type Store interface {
-	// Load returns what the store has for ref, nil if nothing.
+	// Load returns nil if the store has nothing for ref.
 	Load(ref netmap.BlobRef) []byte
-	// Save keeps a checked, named blob.
+	// Save gets only checked, named blobs.
 	Save(ref netmap.BlobRef, data []byte) error
-	// Prune drops every blob but keep's.
 	Prune(keep []netmap.BlobRef) error
 	// Index is what the store holds, as named when saved: where the
-	// previous version of a list comes from after a restart, while the
-	// current map's isn't held yet.
+	// previous version of a list comes from after a restart.
 	Index() []netmap.BlobRef
 }
 
-// Options configure a Service.
 type Options struct {
-	// Store keeps blobs across restarts; nil holds them in memory only.
-	Store Store
-	// Log gets the service's events; local only.
+	// Store may be nil: blobs are held in memory only.
+	Store  Store
 	Log    *slog.Logger
 	Limits Limits
 }
 
-// Peer is a node the service may fetch from: a WireGuard peer, reached at
-// its overlay addresses (tried in order).
+// Peer is a WireGuard peer, reached at its overlay addresses (tried in order).
 type Peer struct {
 	ID    netmap.NodeID
 	Addrs []netip.Addr
 }
 
-// Plan is what the node's current map asks of the service.
 type Plan struct {
-	// Want are the blobs to hold, in priority order: a device's own (its
-	// section's, named), a server's every blob of the header (the set it
-	// passes on). Only blobs the header lists, with the same kind and
-	// size, belong here.
+	// Want is in priority order. Only blobs the header lists, with the same
+	// kind and size, belong here.
 	Want []netmap.BlobRef
-	// Peers are where to fetch from, in order.
+	// Peers are in the order to try them.
 	Peers []Peer
-	// Local are the node's own overlay addresses, the sources of fetches.
+	// Local are the sources of fetches.
 	Local []netip.Addr
-	// Listen are the addresses served on Port: a server's overlay
-	// addresses; none on a device, which only fetches.
+	// Listen is empty on a device, which only fetches.
 	Listen []netip.Addr
 	// Interface is the overlay's TUN, to which every socket is bound.
 	Interface string
-	// Skipped are the section's blobs PlanFrom left out, and why: for the
-	// log.
+	// Skipped is for the log.
 	Skipped []Skipped
 }
 
-// Skipped is a blob of the section a plan leaves out.
 type Skipped struct {
 	Ref    netmap.BlobRef
 	Reason string
 }
 
-// Status is what a service holds and did: counts only, nothing from the
-// map or about peers, so it may go into telemetry.
+// Status is counts only, nothing from the map or about peers, so it may go into
+// telemetry.
 type Status struct {
-	// Wanted is how many blobs the map asks for (within the limits),
-	// Held how many of them the node holds, StandIns how many previous
-	// versions it holds while their successors aren't, Skipped how many
-	// it won't (over a limit), Failed how many the map names wrongly
-	// (they match their reference but don't decode).
+	// StandIns are previous versions held while their successors aren't,
+	// Skipped blobs over a limit, Failed blobs the map names wrongly (they
+	// match their reference but don't decode).
 	Wanted, Held, StandIns, Skipped, Failed int
-	// Fetched counts blobs fetched from peers, Loaded those taken from
-	// the store, Rejected what peers sent that didn't check, and
-	// StoreRejected what the store had that didn't. Abandoned counts
-	// transfers given up as too slow or overtaken by a new map.
+	// Rejected is what peers sent that didn't check, StoreRejected what the
+	// store had that didn't. Abandoned counts transfers given up as too slow
+	// or overtaken by a new map.
 	Fetched, Loaded, Rejected, StoreRejected, Abandoned uint64
-	// Served counts blobs (ServedBytes their bytes) sent to peers,
-	// NotHere requests for what the node doesn't hold, Busy requests
-	// refused for lack of room, NotPeer connections from no peer, closed
-	// unanswered.
+	// NotPeer counts connections from no peer, closed unanswered.
 	Served, ServedBytes, NotHere, Busy, NotPeer uint64
 }
 
-// Net replaces the node's network for a service (tests and labs): a
-// loopback overlay stands in for the overlay's TUN, whose sockets Listen
-// and Dial would otherwise be bound to (see openListener and openConn).
-// The zero value is the node's real network.
+// Net replaces the node's network for a service (tests and labs) with a loopback
+// overlay. The zero value is the node's real network.
 type Net struct {
 	Listen func(addr netip.AddrPort) (net.Listener, error)
 	Dial   func(ctx context.Context, local netip.Addr, remote netip.AddrPort) (net.Conn, error)
 }
 
-// Service holds, fetches and serves the blobs a node's map asks for.
 type Service struct {
 	store  Store
 	limits Limits
 	log    *slog.Logger
-	// net is the service's network: a loopback overlay in tests and labs,
-	// the node's real network (both functions nil) in production.
-	net  Net
-	rate *limiter
+	net    Net
+	rate   *limiter
 
 	mu   sync.Mutex
 	plan Plan
-	// peerOf is the plan's peers by overlay address, built with the plan
-	// in Update: who may be served (admit, and every chunk after).
+	// By overlay address, built with the plan: who may be served (admit, and
+	// every chunk after).
 	peerOf  map[netip.Addr]string
 	gen     uint64
 	want    map[[32]byte]netmap.BlobRef
@@ -209,7 +178,7 @@ type Service struct {
 	// decode: not fetched again for this plan.
 	failed map[[32]byte]bool
 	// stored are wanted blobs already looked for in the store under this
-	// plan, standIns whether its index was searched: once per plan.
+	// plan.
 	stored   map[[32]byte]bool
 	standIns uint64 // the generation whose stand-ins were looked for
 	// cancelFetch ends the transfer under way when the plan changes.
@@ -222,15 +191,12 @@ type Service struct {
 	wakeFetch, wakeListen chan struct{}
 }
 
-// New makes a service on the node's real network; Update gives it a plan,
-// Run runs it.
 func New(o Options) *Service {
 	return NewOnNet(o, Net{})
 }
 
-// NewOnNet is New on n instead of the node's real network: the listener
-// and dialer of a lab's loopback overlay. A Net with exactly one of the
-// two functions set has no meaning and panics.
+// NewOnNet is New on n instead of the node's real network. n sets both functions
+// or neither.
 func NewOnNet(o Options, n Net) *Service {
 	if (n.Listen == nil) != (n.Dial == nil) {
 		panic("blobs: a Net sets both Listen and Dial, or neither")
@@ -263,9 +229,8 @@ func signal(ch chan struct{}) {
 	}
 }
 
-// Subscribe returns a channel of its own, signalled (coalescing) whenever
-// what Get or Latest return changes: a blob held or dropped, or a held
-// blob renamed by a new map.
+// Subscribe returns a channel of its own, signalled (coalescing) whenever what Get
+// or Latest return changes, a held blob renamed by a new map included.
 func (s *Service) Subscribe() <-chan struct{} {
 	ch := make(chan struct{}, 1)
 	s.mu.Lock()
@@ -286,9 +251,8 @@ func (s *Service) dropLocked(sha [32]byte) {
 	s.changedLocked()
 }
 
-// Update replaces the plan: what to hold, where to fetch it, where to
-// serve. Blobs the previous plan held stay held, and served, until every
-// blob of the new one is held. A transfer under way is abandoned.
+// Update replaces the plan. Blobs the previous plan held stay held, and served,
+// until every blob of the new one is held. A transfer under way is abandoned.
 func (s *Service) Update(p Plan) {
 	p.Want = slices.Clone(p.Want)
 	p.Peers = slices.Clone(p.Peers)
@@ -319,8 +283,7 @@ func (s *Service) Update(p Plan) {
 	s.dropUnwantedLocked(previous)
 }
 
-// peersByAddr maps each peer's overlay addresses, unmapped, to its ID; an
-// address two peers list stays the first one's.
+// peersByAddr gives an address two peers list to the first one.
 func peersByAddr(peers []Peer) map[netip.Addr]string {
 	byAddr := map[netip.Addr]string{}
 	for _, peer := range peers {
@@ -333,9 +296,8 @@ func peersByAddr(peers []Peer) map[netip.Addr]string {
 	return byAddr
 }
 
-// wantLocked adds refs to s.want in order, skipping a blob larger than
-// MaxBlob and those past MaxHeld together, and gives what is held of them
-// their current kind and name; s.mu held.
+// wantLocked skips blobs over the limits, and gives what is held of refs their
+// current kind and name.
 func (s *Service) wantLocked(refs []netmap.BlobRef) {
 	var total int64
 	for _, ref := range refs {
@@ -362,16 +324,15 @@ func (s *Service) wantLocked(refs []netmap.BlobRef) {
 			// The same bytes under another kind are checked as that kind.
 			s.dropLocked(ref.SHA256)
 		default:
-			s.held[ref.SHA256] = ref // the current kind and name
+			s.held[ref.SHA256] = ref
 			s.changedLocked()
 		}
 	}
 }
 
-// dropUnwantedLocked drops the held blobs the new plan doesn't want unless
-// they stand in: a named blob while the plan wants one of its kind and
-// name, an unnamed one (a server's) for one plan, previous being the
-// plan's before; s.mu held.
+// dropUnwantedLocked keeps stand-ins: a named blob while the plan wants one of its
+// kind and name, an unnamed one (a server's) for one plan. previous is what the
+// plan before wanted.
 func (s *Service) dropUnwantedLocked(previous map[[32]byte]netmap.BlobRef) {
 	for sha, ref := range s.held {
 		if _, ok := s.want[sha]; ok {
@@ -385,8 +346,6 @@ func (s *Service) dropUnwantedLocked(previous map[[32]byte]netmap.BlobRef) {
 	}
 }
 
-// Run fetches, keeps and serves blobs until ctx ends, then closes its
-// listeners and the connections it serves.
 func (s *Service) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -395,8 +354,7 @@ func (s *Service) Run(ctx context.Context) {
 	wg.Wait()
 }
 
-// Get returns the blob with this SHA-256 if the service holds it (checked;
-// the caller must not modify it).
+// Get's caller must not modify the blob.
 func (s *Service) Get(sha [32]byte) ([]byte, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -404,10 +362,9 @@ func (s *Service) Get(sha [32]byte) ([]byte, bool) {
 	return d, ok
 }
 
-// Latest returns the blob the current plan names name, of that kind, or,
-// while that one isn't held yet, the one of the same kind and name held
-// before (from the previous map, or from the store's index after a
-// restart): a list in use is replaced only once its successor is verified.
+// Latest returns the blob the current plan names name, or, while that one isn't
+// held yet, the one of that kind and name held before: a list in use is replaced
+// only once its successor is verified.
 func (s *Service) Latest(kind netmap.BlobKind, name string) (netmap.BlobRef, []byte, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -428,7 +385,6 @@ func (s *Service) Latest(kind netmap.BlobKind, name string) (netmap.BlobRef, []b
 	return fallback, s.data[fallback.SHA256], true
 }
 
-// Status is what the service holds and did.
 func (s *Service) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -444,12 +400,10 @@ func (s *Service) Status() Status {
 	return st
 }
 
-// short names a blob in the log by the start of its hash.
 func short(ref netmap.BlobRef) string { return hex.EncodeToString(ref.SHA256[:6]) }
 
-// missing is what the plan of generation gen still needs: the wanted
-// blobs neither held nor failed, in the plan's order, and whether the
-// plan is complete (everything held; failed blobs keep it incomplete).
+// missing is what the plan of generation gen still needs, in the plan's order.
+// Failed blobs aren't in refs, but keep the plan incomplete.
 func (s *Service) missing() (refs []netmap.BlobRef, gen uint64, complete bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -474,9 +428,8 @@ func (s *Service) current(gen uint64) bool {
 	return s.gen == gen
 }
 
-// hold adds a checked blob if the current plan still wants it, applying
-// count to the status in the same critical section: a blob Get returns is
-// already counted in Status.
+// hold applies count in the same critical section: a blob Get returns is already
+// counted in Status.
 func (s *Service) hold(ref netmap.BlobRef, data []byte, count func(st *Status)) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -497,9 +450,8 @@ func (s *Service) hold(ref netmap.BlobRef, data []byte, count func(st *Status)) 
 	return true
 }
 
-// holdStandIn adds a checked blob from the store's index as the stand-in
-// for a named blob the plan of generation gen wants and doesn't hold yet,
-// unless something of that kind and name is held already.
+// holdStandIn holds nothing if the plan changed since gen, or something of that
+// kind and name is held already.
 func (s *Service) holdStandIn(gen uint64, ref netmap.BlobRef, data []byte) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -528,8 +480,7 @@ func (s *Service) wantsNameLocked(kind netmap.BlobKind, name string) bool {
 	return false
 }
 
-// firstLook reports whether the store is yet to be asked for ref under
-// the plan of generation gen, and notes that it now is.
+// firstLook is true once per blob and plan, for the caller to ask the store.
 func (s *Service) firstLook(gen uint64, ref netmap.BlobRef) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -548,9 +499,8 @@ func (s *Service) fail(gen uint64, ref netmap.BlobRef) {
 	}
 }
 
-// complete drops what the previous plans left once the plan of generation
-// gen holds everything, and returns what is kept and named, what the
-// store keeps (false: the plan changed meanwhile).
+// complete drops what the previous plans left, and returns what the store keeps
+// (false: the plan changed meanwhile).
 func (s *Service) complete(gen uint64) ([]netmap.BlobRef, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -580,8 +530,8 @@ func (s *Service) count(f func(st *Status)) {
 	s.mu.Unlock()
 }
 
-// fetchContext is ctx, ended also when the plan of generation gen is
-// replaced (false: it already was).
+// fetchContext's context also ends when the plan of generation gen is replaced
+// (false: it already was).
 func (s *Service) fetchContext(ctx context.Context, gen uint64) (context.Context, context.CancelFunc, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -593,10 +543,8 @@ func (s *Service) fetchContext(ctx context.Context, gen uint64) (context.Context
 	return fctx, cancel, true
 }
 
-// fetchLoop gets what the plan lacks, a round at a time: stand-ins from
-// the store's index once per plan, then each missing blob from the store,
-// else from the peers in order. Rounds that leave something missing are
-// repeated with backoff; a new plan starts one at once.
+// fetchLoop works in rounds. Rounds that leave something missing are repeated with
+// backoff; a new plan starts one at once.
 func (s *Service) fetchLoop(ctx context.Context) {
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
@@ -657,9 +605,8 @@ func (s *Service) fetchLoop(ctx context.Context) {
 	}
 }
 
-// loadStandIns holds, once per plan, the previous versions the store's
-// index has of the named blobs the plan wants and doesn't hold: after a
-// restart they stand in until their successors are verified.
+// loadStandIns runs once per plan: after a restart, the previous versions in the
+// store stand in until their successors are verified.
 func (s *Service) loadStandIns(gen uint64) {
 	s.mu.Lock()
 	first := s.standIns != gen
@@ -689,8 +636,6 @@ func (s *Service) loadStandIns(gen uint64) {
 	}
 }
 
-// obtain gets one blob: from the store if it has a good copy, else from
-// the first peer that sends one that checks.
 func (s *Service) obtain(ctx context.Context, gen uint64, ref netmap.BlobRef) {
 	if s.store != nil && s.firstLook(gen, ref) {
 		if data := s.store.Load(ref); data != nil {

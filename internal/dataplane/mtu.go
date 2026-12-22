@@ -8,23 +8,19 @@ import (
 // a larger overlay MTU before the engine raises it (EngineConfig.MTURaiseHold).
 const DefaultMTURaiseHold = 10 * time.Second
 
-// StepMTU names, in logs, a re-apply of the last section at a new overlay
-// MTU (followLinks). It is not an Apply: LastApply and
-// Status.LastApplyError keep the last Apply's.
+// StepMTU appears in logs only: a re-apply by followLinks is not an Apply, and
+// LastApply and Status.LastApplyError keep the last Apply's.
 const StepMTU Step = "mtu"
 
-// A re-apply at a new MTU that failed is tried again after a backoff in
-// this range.
+// A failed MTU re-apply is retried with this backoff: until one works, the
+// overlay may run above its links' budget and lose packets.
 const (
 	mtuRetryMin = time.Second
 	mtuRetryMax = 30 * time.Second
 )
 
-// mapMTU is the overlay MTU an Apply runs its section at, b its links'
-// budgets: the smallest budget of the links that carry traffic, never
-// above the MTU running now (raising is followLinks', after its hold);
-// with no link carrying traffic, the MTU running now, or b.Initial before
-// there is one.
+// mapMTU never goes above the MTU running now: raising is followLinks', after
+// its hold.
 func (e *Engine) mapMTU(b LinkBudgets) int {
 	m, ok := b.upMTU(e.node.Neighbors())
 	switch {
@@ -38,17 +34,11 @@ func (e *Engine) mapMTU(b LinkBudgets) int {
 	return min(m, e.mtu)
 }
 
-// followLinks keeps the overlay MTU at what the links that carry traffic
-// allow (docs/design/transports.md "MTU"): it lowers it as soon as such a
-// link has a smaller budget, since what the overlay sends past that budget
-// is lost; it raises it only once a larger one has held for the raise
-// hold, so a link that flaps changes it at most once per hold; and with no
-// link carrying traffic it leaves it alone. A change applies the last
-// section again at the new MTU (reapplyLocked), which turns the overlay's
-// IPv6 off below 1280 and back on above it; one that fails is tried again
-// after a backoff, so the overlay doesn't keep a larger MTU than its links
-// carry. After an Apply that failed it only lowers the MTU. It stops with
-// Close.
+// followLinks keeps the overlay MTU at what the links that carry traffic allow
+// (docs/design/transports.md "MTU"). It lowers it at once, since what the
+// overlay sends past a link's budget is lost, and raises it only once a larger
+// one has held for MTURaiseHold, so a flapping link changes it at most once
+// per hold. After an Apply that failed it only lowers it.
 func (e *Engine) followLinks() {
 	defer close(e.linksFollowed)
 	raise, retry := stoppedTimer(), stoppedTimer()
@@ -109,15 +99,13 @@ func (e *Engine) followLinks() {
 	}
 }
 
-// reapplyLocked applies the last section again at overlay MTU mtu, with
-// the engine locked, outside any Apply's trace.
+// The engine must be locked. It is outside any Apply's trace.
 func (e *Engine) reapplyLocked(mtu int) (Step, error) {
 	step, err := e.apply(e.ctx, *e.section, mtu)
 	e.updateDNS()
 	return step, err
 }
 
-// stoppedTimer is a timer that hasn't been started.
 func stoppedTimer() *time.Timer {
 	t := time.NewTimer(time.Hour)
 	t.Stop()

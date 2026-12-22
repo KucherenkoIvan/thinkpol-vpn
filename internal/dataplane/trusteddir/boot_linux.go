@@ -8,12 +8,11 @@ import (
 	"sync"
 )
 
-// bootIDPath is the kernel's random id of this boot.
 const bootIDPath = "/proc/sys/kernel/random/boot_id"
 
-// BootSession names this boot of the machine: the kernel's boot id. A
-// directory under /run is gone after a reboot anyway, but nothing makes
-// /run a tmpfs, so a record there is stamped as macOS's are.
+// BootSession names this boot of the machine. A directory under /run is gone
+// after a reboot anyway, but nothing makes /run a tmpfs, so a record there is
+// stamped as macOS's are.
 func BootSession() (string, error) { return bootSession() }
 
 var bootSession = sync.OnceValues(func() (string, error) { return readBootID(bootIDPath) })

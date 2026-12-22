@@ -11,12 +11,11 @@ import (
 	"time"
 )
 
-// targetReset waits on c, whose FIN was read, until its peer resets it
-// (true) or it is closed, times out or fails otherwise (false). Reading
-// past a FIN returns at once, so it waits on the descriptor: a reset is
-// a new event on it. Linux keeps reading EOF after the FIN even once
-// reset, so the socket's pending error is what tells (EPIPE there, the
-// reset coming in CLOSE_WAIT).
+// targetReset waits on c, whose FIN was read, until its peer resets it (true) or it
+// ends otherwise (false). Reading past a FIN returns at once, so it waits on the
+// descriptor: a reset is a new event on it. Linux keeps reading EOF after the FIN even
+// once reset, so the socket's pending error is what tells (EPIPE there, the reset
+// coming in CLOSE_WAIT).
 func targetReset(c net.Conn) bool {
 	sc, ok := c.(syscall.Conn)
 	if !ok {
@@ -46,16 +45,12 @@ func targetReset(c net.Conn) bool {
 	return reset
 }
 
-// writeRearming writes p to c, each write(2) that makes progress
-// re-arming c's write deadline to timeout from then, as nginx's
-// send_timeout runs between two successive writes: a deadline set once
-// for all of p would bound the time a slow reader takes to drain it,
-// cutting one that keeps reading. Capping each write instead would be
-// exact only below the share of the send buffer whose freeing wakes a
-// writer (a third on Linux), and the kernel resizes that buffer as it
-// goes. The poller still does the waiting, so c's Close ends it as it
-// ends c.Write. A write is cancelled by closing c, not by a deadline: the
-// next progress would overwrite it.
+// writeRearming writes p to c, each write(2) that makes progress re-arming the write
+// deadline, as nginx's send_timeout does: one deadline for all of p would cut a slow
+// reader that keeps reading. Capping each write instead would be exact only below the
+// share of the send buffer whose freeing wakes a writer (a third on Linux), and the
+// kernel resizes that buffer as it goes. Cancel a write by closing c, not by a
+// deadline: the next progress would overwrite it.
 func writeRearming(c net.Conn, p []byte, timeout time.Duration) (int, error) {
 	sc, ok := c.(syscall.Conn)
 	if !ok {

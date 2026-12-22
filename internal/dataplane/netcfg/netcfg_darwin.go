@@ -17,29 +17,22 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
 
-// StateDir holds what thinkpol keeps on macOS outside the node's state
-// directory: the agent's lock and LockDir. /private/var/db is root's alone
-// all the way up (/var is a symlink to /private/var, which the walk would
-// refuse), unlike /var/run, which is root:daemon 0775 and not sticky:
-// there anyone of group daemon could rename a lock's directory away from
-// under its holder, or swap it for a symlink.
+// StateDir is under /private/var/db, which is root's alone all the way up
+// (/var is a symlink, which trusteddir's walk would refuse). /var/run is
+// root:daemon 0775 and not sticky: anyone of group daemon could rename a
+// lock's directory away from under its holder, or swap it for a symlink.
 const StateDir = "/private/var/db/thinkpol"
 
-// LockDir holds, per owner, the lock that keeps one configurator per owner
-// alive and the record of the routes it owns. Both outlive a reboot,
-// which the routes don't: a record carries its boot session, and one of
-// an earlier boot holds nothing.
+// LockDir holds each owner's lock and route record. Both outlive a reboot,
+// which the routes don't, so a record of an earlier boot holds nothing.
 const LockDir = StateDir + "/netcfg"
 
-// routeFlag tags every route a thinkpol configurator adds. It alone isn't
-// ownership: other software uses the protocol flags too (RTF_PROTO1 is
-// common among VPN clients, RTF_PROTO3 is the kernel's mark on cloned
-// routes it expires). A route is an owner's only if it carries routeFlag
-// and is in that owner's record.
+// routeFlag alone isn't ownership: other software uses the protocol flags too
+// (RTF_PROTO1 is common among VPN clients, RTF_PROTO3 is the kernel's mark on
+// cloned routes it expires). A route is an owner's only if it is in that
+// owner's record as well.
 const routeFlag = unix.RTF_PROTO2
 
-// New returns a configurator for owner on this host's routing table:
-// overlay and route table (a supervisor needs Linux).
 func New(owner Owner) (Configurator, error) {
 	if owner != OwnerOverlay && owner != OwnerRouteTable {
 		return nil, fmt.Errorf("netcfg: %v on darwin: %w", owner, errors.ErrUnsupported)
@@ -56,33 +49,26 @@ func New(owner Owner) (Configurator, error) {
 	return c, nil
 }
 
-// kroute is a route as the kernel's routing table holds it. Its identity
-// is its destination (with its mask) and, for a scoped route
-// (RTF_IFSCOPE: only sockets bound to the interface use it), its
-// interface (rkey).
 type kroute struct {
 	dst netip.Prefix
-	// gw is the gateway's address (RTF_GATEWAY, or a reject route's
-	// loopback) without a zone; gwZone is the interface index of an
-	// IPv6 link-local gateway.
+	// gw is the gateway's address (RTF_GATEWAY, or a reject route's loopback);
+	// gwZone is the interface index of an IPv6 link-local one.
 	gw     netip.Addr
 	gwZone int
-	// link is the interface index of an interface route's link-layer
-	// gateway (`route add -interface`).
+	// link is the interface index of an interface route's link-layer gateway
+	// (`route add -interface`).
 	link int
-	// index is the route's interface (rtm_index).
+	// index is rtm_index.
 	index int
 	flags int
 }
 
-// ignored reports routes that are no one's to own or conflict with: the
-// kernel's clones (neighbours, host caches; they inherit their parent's
-// flags, routeFlag included).
+// ignored routes are the kernel's clones (neighbours, host caches), no one's
+// to own: they inherit their parent's flags, routeFlag included.
 func (r kroute) ignored() bool { return r.flags&unix.RTF_WASCLONED != 0 }
 
-// rkey is a route's identity: its destination and, for a scoped route,
-// its interface's index (0: unscoped). A scoped route never shares an
-// identity with an unscoped one.
+// rkey is a route's identity: its destination and, for a scoped route, its
+// interface's index (0: unscoped).
 type rkey struct {
 	dst   netip.Prefix
 	scope int
@@ -117,35 +103,27 @@ func (r kroute) String() string {
 	return s
 }
 
-// kifc is an interface as the kernel reports it.
 type kifc struct {
 	name              string
 	index, mtu        int
 	up, p2p, loopback bool
 }
 
-// kernel is what the configurator asks of the OS (routing socket, RIB
-// dumps, interface ioctls), so its logic is tested against a fake.
 type kernel interface {
-	// routes dumps the routing table, both families.
 	routes() ([]kroute, error)
-	// add adds a route; an existing route with its identity fails with
-	// EEXIST.
+	// add fails with EEXIST for an existing route with its identity.
 	add(kroute) error
-	// del deletes the route with r's identity; ESRCH if there is none.
+	// del fails with ESRCH if there is no route with r's identity.
 	del(r kroute) error
-	// change points the route with r's identity where r says
-	// (RTM_CHANGE); ESRCH if there is none.
+	// change is RTM_CHANGE; ESRCH if there is no route with r's identity.
 	change(r kroute) error
 	interfaces() ([]kifc, error)
-	// addrs are an interface's addresses with their prefix lengths.
 	addrs(index int) ([]netip.Prefix, error)
 	addAddr(ifc kifc, p netip.Prefix) error
 	delAddr(ifc kifc, p netip.Prefix) error
 	setMTU(name string, mtu int) error
 	setUp(name string, up bool) error
-	// watch signals routing changes (see Configurator.Watch) until ctx
-	// ends; the channel closes then or when watching fails.
+	// watch's channel closes when ctx ends or watching fails.
 	watch(ctx context.Context, events *watchTally) (<-chan struct{}, error)
 	close() error
 }
@@ -154,31 +132,25 @@ type darwinConfigurator struct {
 	mu     sync.Mutex
 	k      kernel
 	owner  Owner
-	dir    *os.File  // the lock directory, opened by trusteddir
-	boot   string    // the boot session, stamped on records
-	booted time.Time // when this boot began: older corrupt records go unreported
+	dir    *os.File
+	boot   string
+	booted time.Time // older corrupt records go unreported
 	lock   *ownerLock
 	closed bool
 
-	// owned are the identities of the routes this owner has (or may
-	// have, while an Apply runs) in the kernel; the record is its copy
-	// on disk, read only at start.
+	// owned are the routes this owner has, or may have while an Apply runs, in
+	// the kernel; the record is its copy on disk, read only at start.
 	owned map[rkey]bool
-	// pinned are routes an Apply's undo failed to remove: they stay in
-	// the record, whatever the write-ahead's undo says.
+	// pinned are routes an Apply's undo failed to remove: they stay in the
+	// record, whatever the write-ahead's undo says.
 	pinned map[rkey]bool
 	links  ledger
-	// events counts what Watch signalled for, by kind.
 	events watchTally
 }
 
-// newDarwin takes owner's place in path (its lock and its record; the
-// directory is made if missing, and it and everything above it must pass
-// trusteddir, since the record decides which routes are deleted) and
-// returns its configurator on k. A corrupt record is set aside, and the
-// configurator starts owning nothing: the routes it named are left alone,
-// as foreign ones, never removed on a guess. The owner's records set
-// aside in earlier boots are removed.
+// newDarwin requires path and everything above it to pass trusteddir, since
+// the record decides which routes are deleted. With a corrupt record it starts
+// owning nothing: the routes it named are never removed on a guess.
 func newDarwin(owner Owner, k kernel, path string) (*darwinConfigurator, error) {
 	boot, err := trusteddir.BootSession()
 	if err != nil {
@@ -213,8 +185,6 @@ func newDarwin(owner Owner, k kernel, path string) (*darwinConfigurator, error) 
 	}, nil
 }
 
-// checkDarwin rejects what macOS routing can't hold: there are no route
-// metrics, tables, throw routes or policy rules.
 func checkDarwin(cfg Config) error {
 	if len(cfg.Rules) > 0 {
 		return fmt.Errorf("netcfg: policy rules on darwin: %w", errors.ErrUnsupported)
@@ -264,7 +234,6 @@ func (c *darwinConfigurator) Apply(ctx context.Context, cfg Config) error {
 	return err
 }
 
-// view is the kernel's routing table as Apply and Survey see it.
 type view struct {
 	routes map[rkey]kroute // not cloned
 	ifcs   map[string]kifc
@@ -292,7 +261,6 @@ func (c *darwinConfigurator) view() (view, error) {
 	return v, nil
 }
 
-// ours reports whether the kernel's route r is this owner's.
 func (c *darwinConfigurator) ours(r kroute) bool {
 	return r.flags&routeFlag != 0 && c.owned[r.key()]
 }
@@ -302,8 +270,8 @@ func (c *darwinConfigurator) apply(ctx context.Context, cfg Config, u *undoLog) 
 	if err != nil {
 		return err
 	}
-	// Recorded routes that aren't there (or aren't ours any more) are
-	// forgotten: a crashed predecessor's, gone with an interface.
+	// Recorded routes that aren't there any more: a crashed predecessor's,
+	// gone with an interface.
 	for k := range c.owned {
 		if r, ok := v.routes[k]; !ok || r.flags&routeFlag == 0 {
 			c.forget(k, u)
@@ -332,20 +300,18 @@ func (c *darwinConfigurator) apply(ctx context.Context, cfg Config, u *undoLog) 
 	return c.links.release(ops, kept, u)
 }
 
-// routePlan is the routes one Apply wants, as the kernel's.
 type routePlan struct {
 	routes  []Route
-	wants   []kroute      // routes[i] as the kernel's route
-	desired map[rkey]bool // their identities
+	wants   []kroute
+	desired map[rkey]bool
 	// prior is the record before this Apply: ownership is decided on it.
 	prior map[rkey]bool
 }
 
 func (p routePlan) ours(r kroute) bool { return r.flags&routeFlag != 0 && p.prior[r.key()] }
 
-// planRoutes turns routes into the kernel's. Two with one identity are an
-// error, and so is an identity someone else's route holds, before anything
-// is recorded: the record must never name another's route.
+// planRoutes finds conflicts before anything is recorded: the record must
+// never name another's route.
 func (c *darwinConfigurator) planRoutes(v view, routes []Route) (routePlan, error) {
 	p := routePlan{routes: routes, desired: make(map[rkey]bool, len(routes)), wants: make([]kroute, len(routes))}
 	for i, r := range routes {
@@ -367,8 +333,8 @@ func (c *darwinConfigurator) planRoutes(v view, routes []Route) (routePlan, erro
 	return p, nil
 }
 
-// writeAhead records every route p may leave before any is added, so a
-// crash halfway leaves none unrecorded.
+// writeAhead records every route before any is added, so a crash halfway
+// leaves none unrecorded.
 func (c *darwinConfigurator) writeAhead(p routePlan, u *undoLog) error {
 	for k := range p.desired {
 		if !c.owned[k] {
@@ -384,8 +350,6 @@ func (c *darwinConfigurator) writeAhead(p routePlan, u *undoLog) error {
 	return c.saveRecord()
 }
 
-// reconcileRoutes adds or changes the routes p wants and removes the
-// owner's routes it doesn't.
 func (c *darwinConfigurator) reconcileRoutes(ctx context.Context, v view, p routePlan, u *undoLog) error {
 	for i, r := range p.routes {
 		if err := ctx.Err(); err != nil {
@@ -410,8 +374,7 @@ func (c *darwinConfigurator) reconcileRoutes(ctx context.Context, v view, p rout
 			return err
 		}
 	}
-	// Ours but not wanted: dropped from the config, or a dead
-	// predecessor's leftovers.
+	// Dropped from the config, or a dead predecessor's leftovers.
 	for k := range c.owned {
 		if p.desired[k] {
 			continue
@@ -429,13 +392,10 @@ func (c *darwinConfigurator) reconcileRoutes(ctx context.Context, v view, p rout
 	return nil
 }
 
-// connected are the routes a point-to-point interface (a utun) needs for
-// the networks of its addresses, which macOS doesn't add for it (it routes
-// only the peer address): owned like any other route, unless the kernel
-// already routes the network through the interface. They are each
-// network's two halves (ConnectedRoutes), so that a route for the whole
-// network, such as route-table enforcement's reject route that outlives
-// the utun, can sit behind them.
+// connected are the routes for the networks of a utun's addresses: macOS
+// routes only the peer address. They are each network's two halves, so that a
+// route for the whole network, such as route-table enforcement's reject route
+// that outlives the utun, can sit behind them.
 func (c *darwinConfigurator) connected(v view, l kifc, ifc Interface) []Route {
 	if !l.p2p {
 		return nil
@@ -464,7 +424,6 @@ func loopback(f Family) netip.Addr {
 	return netip.IPv6Loopback()
 }
 
-// toKernel is r as the kernel's route to add.
 func (c *darwinConfigurator) toKernel(v view, r Route) (kroute, error) {
 	k := kroute{dst: r.Dst, flags: unix.RTF_UP | unix.RTF_STATIC | routeFlag}
 	if r.Dst.Bits() == r.Dst.Addr().BitLen() {
@@ -483,8 +442,6 @@ func (c *darwinConfigurator) toKernel(v view, r Route) (kroute, error) {
 		index = l.index
 	}
 	if r.Scope != "" {
-		// route(8)'s -ifscope: the flag, and the scope's index in
-		// rtm_index.
 		k.flags |= unix.RTF_IFSCOPE
 	}
 	switch {
@@ -504,8 +461,7 @@ func (c *darwinConfigurator) toKernel(v view, r Route) (kroute, error) {
 	return k, nil
 }
 
-// sameRoute reports whether the kernel's route is what want asks for;
-// flags the kernel adds on its own (cloning, global) don't count.
+// sameRoute ignores flags the kernel adds on its own (cloning, global).
 func sameRoute(kr, want kroute) bool {
 	const kind = unix.RTF_REJECT | unix.RTF_GATEWAY | unix.RTF_HOST | unix.RTF_BLACKHOLE
 	if kr.flags&kind != want.flags&kind || kr.gw != want.gw {
@@ -527,7 +483,7 @@ func sameRoute(kr, want kroute) bool {
 func (c *darwinConfigurator) addRoute(r Route, k kroute, u *undoLog) error {
 	if err := c.k.add(k); err != nil {
 		if exists(err) {
-			delete(c.owned, k.key()) // whoever it is, it isn't ours
+			delete(c.owned, k.key()) // whoever's it is, it isn't ours
 			return fmt.Errorf("%w: route %v: another owner's or a foreign route has the same destination", ErrConflict, r)
 		}
 		return fmt.Errorf("netcfg: add route %v: %w", r, err)
@@ -543,10 +499,8 @@ func (c *darwinConfigurator) addRoute(r Route, k kroute, u *undoLog) error {
 	return nil
 }
 
-// changeRoute moves the kernel's route kr, ours, to want in place
-// (RTM_CHANGE), so traffic never falls through to the next route
-// meanwhile: a new gateway or interface for a route of the same kind. Its
-// undo moves it back.
+// changeRoute uses RTM_CHANGE, so traffic never falls through to the next
+// route meanwhile.
 func (c *darwinConfigurator) changeRoute(kr, want kroute, u *undoLog) error {
 	if err := c.k.change(want); err != nil {
 		return err
@@ -555,13 +509,11 @@ func (c *darwinConfigurator) changeRoute(kr, want kroute, u *undoLog) error {
 	return nil
 }
 
-// sameKind reports whether two routes differ only in where they lead.
 func sameKind(a, b kroute) bool {
 	const kind = unix.RTF_REJECT | unix.RTF_GATEWAY | unix.RTF_HOST | unix.RTF_BLACKHOLE
 	return a.flags&kind == b.flags&kind
 }
 
-// delRoute deletes the kernel's route kr, ours; its undo adds it back.
 func (c *darwinConfigurator) delRoute(kr kroute, u *undoLog) error {
 	err := c.k.del(kr)
 	if gone(err) {
@@ -574,7 +526,6 @@ func (c *darwinConfigurator) delRoute(kr kroute, u *undoLog) error {
 	return nil
 }
 
-// forget drops k from the record; its undo puts it back.
 func (c *darwinConfigurator) forget(k rkey, u *undoLog) {
 	if !c.owned[k] {
 		return
@@ -603,10 +554,8 @@ func (c *darwinConfigurator) DefaultRoute(ctx context.Context, f Family) (Route,
 	return defaultRoute(v, thinkpol, f)
 }
 
-// thinkpolRoutes are the identities every owner holds: this one's as it
-// knows them, the others' as their records say (recordOf: a corrupt one
-// holds nothing, and is among corrupt). Any other failure to read a
-// record is an error, not an empty record.
+// thinkpolRoutes are the identities every owner holds. A record that can't be
+// read is an error, not an empty record; a corrupt one holds nothing.
 func (c *darwinConfigurator) thinkpolRoutes() (out map[rkey]bool, corrupt []CorruptRecord, err error) {
 	out = maps.Clone(c.owned)
 	for _, o := range Owners {
@@ -627,11 +576,9 @@ func (c *darwinConfigurator) thinkpolRoutes() (out map[rkey]bool, corrupt []Corr
 	return out, corrupt, nil
 }
 
-// recordOf is another owner's record. A corrupt one says nothing of which
-// routes are o's, so it holds nothing (why says why it is corrupt): o's
-// routes count as foreign, which no owner removes or changes. It is left
-// where it is, never touched: o's configurator sets it aside at its next
-// start, under its own lock, or rewrites it at its next change.
+// recordOf is another owner's record. A corrupt one holds nothing (why says
+// why it is corrupt), so o's routes count as foreign. It is never touched:
+// only o's configurator may, under its own lock.
 func (c *darwinConfigurator) recordOf(o Owner) (rec map[rkey]bool, why, err error) {
 	rec, err = readRecord(c.dir, recordName(o), c.boot)
 	if isCorrupt(err) {
@@ -644,15 +591,12 @@ func isThinkpol(r kroute, thinkpol map[rkey]bool) bool {
 	return r.flags&routeFlag != 0 && thinkpol[r.key()]
 }
 
-// usable reports a route packets can take: up, neither reject nor
-// blackhole.
 func usable(r kroute) bool {
 	return r.flags&unix.RTF_UP != 0 && r.flags&(unix.RTF_REJECT|unix.RTF_BLACKHOLE) == 0
 }
 
-// defaultRoute is the family's unscoped default route: the primary
-// service's, which macOS keeps unscoped (the others' are scoped to their
-// interfaces).
+// defaultRoute is the primary service's, which macOS keeps unscoped; the
+// others' are scoped to their interfaces.
 func defaultRoute(v view, thinkpol map[rkey]bool, f Family) (Route, error) {
 	dst := netip.PrefixFrom(netip.IPv4Unspecified(), 0)
 	if f == IPv6 {
@@ -665,7 +609,6 @@ func defaultRoute(v view, thinkpol map[rkey]bool, f Family) (Route, error) {
 	return routeOf(v, r), nil
 }
 
-// routeOf is the kernel's route as a Route.
 func routeOf(v view, r kroute) Route {
 	out := Route{Dst: r.dst}
 	if r.flags&unix.RTF_GATEWAY != 0 && r.gw.IsValid() {
@@ -684,16 +627,9 @@ func routeOf(v view, r kroute) Route {
 	return out
 }
 
-// Survey reports, besides the interfaces: OnLink, the interfaces' subnets
-// (the kernel's cloning routes for their addresses); Defaults, the
-// unscoped default routes; and Routes, every other unscoped route no
-// thinkpol owner added that could take traffic ahead of the tunnel's split
-// routes (another VPN's, a DHCP server's classless routes, static ones).
-// Loopback's routes, reject and blackhole routes (they leak nothing), the
-// kernel's clones, local and broadcast entries and ICMP redirects' host
-// routes are left out. It also reports CorruptRecords, this boot's
-// corrupt records (set aside, or another owner's in place; a stat each),
-// and UnownedRoutes, the routes with routeFlag no record names.
+// Survey leaves out of Routes what leaks nothing: loopback's routes, reject
+// and blackhole routes, the kernel's clones, local and broadcast entries, and
+// ICMP redirects' host routes.
 func (c *darwinConfigurator) Survey(ctx context.Context) (Survey, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -712,9 +648,8 @@ func (c *darwinConfigurator) Survey(ctx context.Context) (Survey, error) {
 		return Survey{}, err
 	}
 	s := survey(v, thinkpol)
-	// One record may be counted twice here, until the next survey: read in
-	// place above, then set aside by its owner's start before this stats
-	// the set-aside name. The other order would miss it instead.
+	// A record its owner sets aside meanwhile may be counted twice, until the
+	// next survey; the other order would miss it instead.
 	for _, o := range Owners {
 		if r, ok := corruptRecord(c.dir, setAsideName(o, c.boot), c.boot, c.booted, nil); ok {
 			s.CorruptRecords = append(s.CorruptRecords, r)
@@ -799,7 +734,6 @@ func (c *darwinConfigurator) Watch(ctx context.Context) (<-chan struct{}, error)
 
 var _ EventCounter = (*darwinConfigurator)(nil)
 
-// WatchEvents counts the events Watch signalled for (EventCounter).
 func (c *darwinConfigurator) WatchEvents() WatchEvents { return c.events.events() }
 
 func (c *darwinConfigurator) Close() error {
@@ -809,9 +743,9 @@ func (c *darwinConfigurator) Close() error {
 		return nil
 	}
 	c.closed = true
-	// Whatever happens, the owner's place is freed: a configurator that
-	// failed to close is dropped by its caller, and its record lets the
-	// next one of the owner take over what is left.
+	// Whatever happens, the owner's place is freed: a caller drops a
+	// configurator that failed to close, and the record lets the owner's next
+	// one take over what is left.
 	defer func() {
 		_ = c.k.close()
 		_ = c.lock.release()
@@ -847,8 +781,7 @@ func (c *darwinConfigurator) saveRecord() error {
 	return nil
 }
 
-// viewLinks is the ledger's linkOps on the kernel, with the interfaces
-// as the view of one Apply or Close saw them.
+// viewLinks answers from the view one Apply or Close took.
 type viewLinks struct {
 	k kernel
 	v view
@@ -898,14 +831,10 @@ func (o viewLinks) delAddr(index int, p netip.Prefix) error {
 	return o.k.delAddr(l, p)
 }
 
-// exists reports an add's error meaning what it adds is there already.
 func exists(err error) bool { return errors.Is(err, unix.EEXIST) }
 
-// errNoInterface: the interface doesn't exist (any more).
 var errNoInterface = errors.New("no such interface")
 
-// gone reports errors meaning the thing to remove or restore no longer
-// exists, which for cleanup is success.
 func gone(err error) bool {
 	return errors.Is(err, errNoInterface) || errors.Is(err, unix.ESRCH) || errors.Is(err, unix.ENOENT) ||
 		errors.Is(err, unix.ENXIO) || errors.Is(err, unix.EADDRNOTAVAIL) || errors.Is(err, unix.ENODEV)

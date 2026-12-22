@@ -6,8 +6,8 @@ import (
 	"net/netip"
 )
 
-// u128 is an address as a number: IPv6 uses all 128 bits, IPv4 the low 32.
-// One code path serves both families; only the width differs.
+// u128 is an address as a number, so one code path serves both families: IPv6
+// uses all 128 bits, IPv4 the low 32.
 type u128 struct{ hi, lo uint64 }
 
 const (
@@ -15,7 +15,6 @@ const (
 	width6 = 128
 )
 
-// family indexes per-family slices: 0 is IPv4, 1 is IPv6.
 type family int
 
 const (
@@ -53,7 +52,6 @@ func (a u128) trailingZeros() int {
 	return 64 + bits.TrailingZeros64(a.hi) // 128 for zero
 }
 
-// lowMask has the low k bits set, 0 <= k <= 128.
 func lowMask(k int) u128 {
 	switch {
 	case k >= 128:
@@ -65,8 +63,7 @@ func lowMask(k int) u128 {
 	}
 }
 
-// split is a valid address's family and value as written: an IPv4-mapped
-// IPv6 address stays IPv6.
+// split keeps an IPv4-mapped IPv6 address IPv6.
 func split(a netip.Addr) (family, u128) {
 	if a.Is4() {
 		b := a.As4()
