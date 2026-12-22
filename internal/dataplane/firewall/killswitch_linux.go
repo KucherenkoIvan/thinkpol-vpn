@@ -18,7 +18,6 @@ import (
 	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
 	"github.com/vishvananda/netlink"
-	"github.com/vishvananda/netlink/nl"
 	vnetns "github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
 
@@ -273,10 +272,7 @@ func (k *KillSwitch) watch() error {
 // mayLeadABridgeOut leaves out what can only make a bridge an inner one (a link
 // or a route removed): that waits for the next Apply.
 func mayLeadABridgeOut(m *syscall.NetlinkMessage) bool {
-	if m == nil || m.Header.Type == unix.RTM_NEWLINK {
-		return true
-	}
-	return m.Header.Type == unix.RTM_NEWROUTE && len(m.Data) >= unix.SizeofRtMsg && nl.DeserializeRtMsg(m.Data).Type == unix.RTN_UNICAST
+	return m == nil || m.Header.Type == unix.RTM_NEWLINK || m.Header.Type == unix.RTM_NEWROUTE
 }
 
 // refuseOuterBridges deletes the rules in place that pass frames within a bridge

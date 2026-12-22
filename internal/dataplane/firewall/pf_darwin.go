@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
 
 // errNoPfctl: each owner wraps it into its own unsupported error.
@@ -21,6 +22,8 @@ type pfEnabler struct {
 	tokens tokenStore
 	// stale is told whenever pf's states need checking anew.
 	stale func()
+	// hookInserts is the count this owner last enforced after.
+	hookInserts uint64
 	// token is the reference held; a zero value in it is one known by its pid
 	// only. recorded says the record has it as it is.
 	token    *pfToken
@@ -63,14 +66,28 @@ func checkHook(ctx context.Context, pf pfctl) ([]byte, error) {
 	return out.stdout, nil
 }
 
+var errHookRestored = fmt.Errorf("%w; it was put back, but until then nothing was refused", errNoHook)
+
+// hookInserts counts the hooks put back, by the guard or the kill switch: each
+// has states to kill and a gap to report after the other's too.
+var hookInserts atomic.Uint64
+
 // ensureHook puts the hook back into a main ruleset without it. restored says
-// it had to: pf evaluated none of thinkpol's rules until now, so the caller goes
-// on enforcing and then fails with it. Whoever keeps flushing pf thus keeps the
-// failure in the status, and gets the hook back once per Apply.
-func ensureHook(ctx context.Context, pf pfctl) (main []byte, restored, err error) {
-	main, err = checkHook(ctx, pf)
+// this owner enforced nothing for a while, whoever put the hook back: the caller
+// goes on enforcing and then fails with it. Whoever keeps flushing pf thus keeps
+// the failure in the status, and gets the hook back once per Apply.
+func (pe *pfEnabler) ensureHook(ctx context.Context) (main []byte, restored, err error) {
+	main, err = checkHook(ctx, pe.pf)
+	if err == nil {
+		if n := hookInserts.Load(); n != pe.hookInserts {
+			pe.hookInserts, restored = n, errHookRestored
+			pe.stale()
+		}
+		return main, restored, nil
+	}
+	pe.stale() // pf may have evaluated no hook
 	if !errors.Is(err, errNoHook) {
-		return main, nil, err
+		return nil, nil, err
 	}
 	for _, l := range lines(main) {
 		// A narrowed hook, or one pfctl lists in a form isHook can't read:
@@ -79,12 +96,12 @@ func ensureHook(ctx context.Context, pf pfctl) (main []byte, restored, err error
 			return nil, nil, fmt.Errorf("%w, but one thinkpol can't use: %q", err, l)
 		}
 	}
-	if ierr := pf.insertHook(); ierr != nil {
+	if ierr := pe.pf.insertHook(); ierr != nil {
 		return nil, nil, fmt.Errorf("%w; putting it back failed: %w", err, ierr)
 	}
-	restored = fmt.Errorf("%w; put back now, but until then nothing was refused", err)
-	main, err = checkHook(ctx, pf)
-	return main, restored, err
+	pe.hookInserts = hookInserts.Add(1)
+	main, err = checkHook(ctx, pe.pf)
+	return main, errHookRestored, err
 }
 
 func rulesOf(ctx context.Context, pf pfctl, anchor string, verbose bool) (rules []byte, exists bool, err error) {

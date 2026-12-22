@@ -70,21 +70,105 @@ func TestTheHookIsPutBack(t *testing.T) {
 			if err := apply(); err != nil || r.pf.ran("insertHook") != 1 {
 				t.Errorf("%s: the next Apply %v, %d inserts in all, want none and 1", u.name, err, r.pf.ran("insertHook"))
 			}
+			r.pf.set(func(f *fakePF) { f.main = main })
+			if err := apply(); !u.restored(err) || r.pf.ran("insertHook") != 2 {
+				t.Errorf("%s, flushed again: %v, %d inserts in all, want the failure again and 2", u.name, err, r.pf.ran("insertHook"))
+			}
 		}
 	}
 }
 
-// Software that keeps flushing pf keeps the failure: each Apply puts the hook
-// back once and says so.
-func TestAHookThatKeepsGoingKeepsFailing(t *testing.T) {
-	for _, u := range hookUsers {
+// The guard and the kill switch each enforced nothing while the hook was gone,
+// so the one that finds it put back by the other fails too, with the states pf
+// passed meanwhile killed: the guard's own kill takes no IPv4 state.
+func TestEachTellsOfTheHookTheOtherPutBack(t *testing.T) {
+	for i, first := range hookUsers {
+		then := hookUsers[1-i]
 		r := newRig(t)
-		apply := u.start(r, t)
-		for i := range 3 {
-			r.pf.set(func(f *fakePF) { f.main = nil })
-			if err := apply(); !u.restored(err) || r.pf.ran("insertHook") != i+1 {
-				t.Errorf("%s, flush %d: %v, %d inserts", u.name, i+1, err, r.pf.ran("insertHook"))
+		applyFirst, applyThen := first.start(r, t), then.start(r, t)
+		if err := errors.Join(applyFirst(), applyThen()); err != nil {
+			t.Fatal(err)
+		}
+		r.pf.set(func(f *fakePF) {
+			f.main = nil
+			f.states = []fakeState{
+				{"tcp", netip.AddrPortFrom(ownV6, 50000), netip.MustParseAddrPort("[2001:db8:ab::7]:443"), true},
+				{"tcp", netip.AddrPortFrom(ownV4, 50000), netip.MustParseAddrPort("203.0.113.7:443"), true},
 			}
+		})
+		if err := applyFirst(); !first.restored(err) {
+			t.Errorf("%s: %v", first.name, err)
+		}
+		if err := applyThen(); !then.restored(err) || r.pf.ran("insertHook") != 1 {
+			t.Errorf("%s after %s: %v, %d inserts, want a failure that says the hook was missing, and 1", then.name, first.name, err, r.pf.ran("insertHook"))
+		}
+		if left := r.pf.stateList(); len(left) != 0 {
+			t.Errorf("%s first: states made while pf ran no hook survived: %v", first.name, left)
+		}
+		if err := errors.Join(applyFirst(), applyThen()); err != nil {
+			t.Errorf("%s first: the next Applies: %v", first.name, err)
+		}
+	}
+}
+
+// The guard's poll applies it again when the kill switch put the hook back.
+func TestTheGuardsPollSeesTheHookTheKillSwitchPutBack(t *testing.T) {
+	r := newRig(t)
+	g, k := r.guard(), r.killSwitch()
+	if err := errors.Join(g.Apply(context.Background(), exempt(t)), k.Apply(context.Background(), upRules(t))); err != nil {
+		t.Fatal(err)
+	}
+	r.pf.set(func(f *fakePF) { f.main = nil })
+	if err := k.Apply(context.Background(), upRules(t)); !errors.Is(err, errNoHook) {
+		t.Fatal(err)
+	}
+	if !g.broken(context.Background()) {
+		t.Error("the guard's poll finds nothing to do")
+	}
+}
+
+// Another program's `pass quick` ahead of the hook takes packets past the kill
+// switch, so Apply says so for as long as it is there; the states it made are
+// killed once it is gone.
+func TestKillSwitchTellsOfAPassAheadOfTheHook(t *testing.T) {
+	for rule, told := range map[string]bool{
+		"pass out quick all flags S/SA keep state":              true,
+		"pass quick inet proto tcp from any to any":             true,
+		"pass out log quick on en0 inet all no state":           true,
+		"pass out quick on ! lo0 all":                           true,
+		"pass in quick all":                                     false,
+		"pass out all":                                          false,
+		"block drop out quick inet proto udp all":               false,
+		"pass quick on lo0 all flags S/SA keep state":           false,
+		"pass out quick on utun7 all no state":                  false,
+		`pass out quick inet all label "on lo0" flags S/SA`:     true,
+		`pass out quick on utun70 inet all flags S/SA no state`: true,
+	} {
+		r := newRig(t)
+		k := r.killSwitch()
+		apply := func() error { return k.Apply(context.Background(), upRules(t)) }
+		if err := apply(); err != nil {
+			t.Fatal(err)
+		}
+		r.pf.set(func(f *fakePF) { f.main = []string{rule} })
+		if err := apply(); !errors.Is(err, errNoHook) {
+			t.Errorf("%s: %v, want a failure that says the hook was missing", rule, err)
+		}
+		if err := apply(); (err != nil) != told || told && !errors.Is(err, ErrKillSwitchOverridden) {
+			t.Errorf("%s, then the hook: %v, want a failure: %v", rule, err, told)
+		}
+		if !told {
+			continue
+		}
+		r.pf.set(func(f *fakePF) {
+			f.main = stockMain
+			f.states = []fakeState{{"tcp", netip.AddrPortFrom(ownV4, 50000), netip.MustParseAddrPort("203.0.113.7:443"), true}}
+		})
+		if err := apply(); err != nil {
+			t.Errorf("%s, gone: %v", rule, err)
+		}
+		if left := r.pf.stateList(); len(left) != 0 {
+			t.Errorf("%s, gone: its states survived: %v", rule, left)
 		}
 	}
 }

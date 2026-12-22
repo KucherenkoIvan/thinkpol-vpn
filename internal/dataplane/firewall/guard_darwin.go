@@ -76,7 +76,7 @@ func NewIPv6Guard() *IPv6Guard {
 }
 
 func newIPv6Guard(pf pfctl, tokens tokenStore, poll time.Duration, own func() ([]netip.Addr, error)) *IPv6Guard {
-	g := &IPv6Guard{poll: poll, own: own, pfEnabler: pfEnabler{pf: pf, tokens: tokens}}
+	g := &IPv6Guard{poll: poll, own: own, pfEnabler: pfEnabler{pf: pf, tokens: tokens, hookInserts: hookInserts.Load()}}
 	g.stale = g.statesStale
 	return g
 }
@@ -104,11 +104,7 @@ func (g *IPv6Guard) Apply(ctx context.Context, e routetable.Exempt) (err error) 
 	}
 	defer func() { g.failing = err != nil && !errors.Is(err, routetable.ErrGuardUnsupported) }()
 	defer func() { err = guardUnsupported(err) }() // runs first
-	main, restored, err := ensureHook(ctx, g.pf)
-	if err != nil || restored != nil {
-		// pf may have evaluated no hook: what got past the anchor is unknown.
-		g.statesStale()
-	}
+	main, restored, err := g.ensureHook(ctx)
 	if err != nil {
 		return err
 	}
@@ -540,7 +536,7 @@ func (g *IPv6Guard) broken(ctx context.Context) bool {
 	if onErr == nil && !on {
 		g.statesStale()
 	}
-	if g.failing || (onErr == nil && !on) {
+	if g.failing || g.hookInserts != hookInserts.Load() || (onErr == nil && !on) {
 		return true
 	}
 	main, err := checkHook(ctx, g.pf)

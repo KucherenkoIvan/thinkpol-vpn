@@ -23,6 +23,9 @@ On macOS, the kill switch comes back by itself after another program flushes the
 - Linux: the frames a bridge passes between the change that makes it the uplink and the kernel's message about it (3 to 8 ms in the lab) leave.
 - Linux: a bridge whose veth uplink has no default route yet passes what it bridges until the route appears. Nothing tells such an uplink from a container's port before that.
 - macOS: from a flush of pf's main ruleset until the next re-apply (at most about 15 s; the IPv6 guard's, about 10 s) nothing is refused. Software that flushes again and again opens this window each time; the status says so, and the hook goes back once per apply.
+- macOS: another program's `pass quick` in a main ruleset without the hook stays ahead of the hook, which goes in last, so what it matches leaves. The status says so (RR57).
+- Linux: if the kernel refuses to delete a bridge's rule, it goes at the next re-apply. No realistic cause is known.
+- Linux: each route added on a host with bridges lists all routes again (coalesced): CPU, no leak.
 - macOS: Apple's other lines in /etc/pf.conf (scrub, nat, rdr, dummynet and load anchors) aren't put back, only the one the kill switch and the guard hang under.
 
 ## Done when

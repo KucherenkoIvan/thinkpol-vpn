@@ -181,9 +181,10 @@
 // to load the anchor and kill the states made meanwhile, then fails all
 // the same, so the health says `ipv6_guard_not_enforced` until a retry
 // (every 5 s) finds the hook still there; software that keeps flushing pf
-// keeps it saying so, and gets one line back per apply. Two applies at
-// once (the kill switch's) could leave two such lines, which changes
-// nothing. Where the hook is there but narrowed (`in`, `on en0`, `inet`)
+// keeps it saying so, and gets one line back per apply. Where the kill
+// switch put the line back first, the guard's next poll applies it all
+// the same, to kill and to say so, and the other way round. Two applies
+// at once could leave two such lines, which changes nothing. Where the hook is there but narrowed (`in`, `on en0`, `inet`)
 // or listed in a form the guard can't read, or pf refuses the line,
 // nothing is loaded or enabled and the apply fails, retried. The device
 // stays connected throughout, its routes in place: only interface-bound
@@ -612,7 +613,7 @@
 // table unlistable by nft). An Apply lists the bridges and puts the rules
 // in; from before that until Close the kill switch also listens to the
 // kernel's link and route messages, and at each one that may lead a
-// bridge out (a link new or changed, a unicast route added, messages
+// bridge out (a link new or changed, a route added, messages
 // lost) lists them again and deletes the rules of those no longer on
 // their own: within milliseconds, tunnel up or down, whatever the node
 // loop is doing. It only deletes, so containers starting write nothing; a
@@ -691,13 +692,16 @@
 // pf disabled), so a listing without lo0 fails Apply, in place, as one
 // pfctl refuses does (both [ErrKillSwitchOverridden] too, unless pf's
 // reference is still to be released or read: then [ErrKillSwitchInPlace]
-// alone, retried at once). A name listed skipped
+// alone, retried at once). A `pass ... quick` in the main ruleset above
+// the hook, but one for `in`, lo0 or the TUN alone, is told the same way
+// (the hook goes in after such a rule when another program's ruleset came
+// without it), and its states are killed once it is gone. A name listed skipped
 // counts whether an interface has it or not: a Mac wasn't measured for a
 // name no interface has, and counting it over-reports, the safe side. A
 // skip on a group's name (`set skip on lo`) listed nothing on that Mac,
 // so it isn't seen; whether pf still skips the group's members is
-// unmeasured (TP-293). It doesn't look for the other ways past its
-// anchor (RESIDUAL-RISKS.md RR57):
+// unmeasured (TP-293). It doesn't look into the anchors above the hook or
+// before its own, nor for the other ways past its anchor (RESIDUAL-RISKS.md RR57):
 // while the guard is in place, its quick passes decide IPv6 first, and
 // what they pass is what the connected shape passes, but link-local
 // unicast and multicast, which the guard passes whole. With no pfctl at
