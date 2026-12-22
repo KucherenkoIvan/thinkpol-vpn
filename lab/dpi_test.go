@@ -249,11 +249,19 @@ func datagrams(packets []lab.Packet, src, dst netip.Addr) (out []message) {
 func (k *dpiLab) browse(load string, to netip.AddrPort) {
 	k.t.Helper()
 	k.runs++
+	netLog := fmt.Sprintf("/tmp/chrome-%d.json", k.runs)
 	p := k.dev.Start(k.t, "/usr/lib/chrome/chrome-headless-shell", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
 		"--disable-background-networking", "--ignore-certificate-errors", "--enable-logging=stderr", "--remote-debugging-port=0",
 		fmt.Sprintf("--user-data-dir=/tmp/chrome-%d", k.runs),
+		"--log-net-log="+netLog,
 		fmt.Sprintf("--host-resolver-rules=MAP %s %s", lab.CamouflageName, to),
 		"https://"+lab.CamouflageName+"/"+load+".html")
+	k.t.Cleanup(func() {
+		if k.t.Failed() { // Chrome doesn't log why a page didn't load
+			out, _ := execRead(k.dev, time.Minute, "sh", "-c", "grep net_error "+netLog+" | cut -c1-300 | tail -20; wc -l "+netLog)
+			k.t.Logf("%s over %s: Chrome's network errors:\n%s", load, to, out)
+		}
+	})
 	waitLog(k.t, p, "lab: the page is done")
 	_ = p.Stop()
 }
