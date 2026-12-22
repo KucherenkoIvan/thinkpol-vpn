@@ -17,12 +17,10 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// ErrNotAuthenticated is a dial whose far end didn't prove it holds the
-// listener's key: it answered with a certificate of its own (a real site
-// the connection was spliced to, or a man in the middle).
+// ErrNotAuthenticated: the far end answered with a certificate of its own (a real
+// site the connection was spliced to, or a man in the middle).
 var ErrNotAuthenticated = errors.New("reality: the server didn't authenticate")
 
-// Dial implements transport.Dialer.
 func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
 	dt, err := checkDial(endpoint, cfg)
 	if err != nil {
@@ -45,28 +43,22 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 	return t.newLink(tlsConn, tcp, cfg.Shaping, bound, nil), nil
 }
 
-// DefaultConnectTimeout bounds one TCP connect (Options.ConnectTimeout).
-// The kernel retries an unanswered SYN on the same 5-tuple (after 1 s,
-// then 2 s more), and on a path that blackholes some 5-tuples the retry
-// shares the first one's fate, while a fresh socket, from a new source
-// port, is a fresh draw: 2 s leaves a SYN lost once its retry plus a
-// round trip of up to a second.
+// DefaultConnectTimeout bounds one TCP connect. The kernel retries an unanswered SYN
+// on the same 5-tuple (after 1 s, then 2 s more), and on a path that blackholes some
+// 5-tuples the retry shares the first one's fate, while a fresh socket's new source
+// port is a fresh draw. 2 s leaves a SYN lost once its retry plus a round trip of up
+// to a second.
 const DefaultConnectTimeout = 2 * time.Second
 
-// dialTCP connects to addr, each attempt on a fresh socket bounded by
-// the transport's connect timeout.
 func (t *Transport) dialTCP(ctx context.Context, addr string) (net.Conn, error) {
 	d := net.Dialer{Control: t.control}
 	return connect(ctx, d.DialContext, addr, t.connect)
 }
 
-// ConnectTimeout is the bound on each TCP connect of a dial
-// (Options.ConnectTimeout).
 func (t *Transport) ConnectTimeout() time.Duration { return t.connect }
 
-// connect dials addr over TCP with dial, each attempt on a fresh socket
-// given at most attempt, until one connects, one fails for another
-// reason than its time running out, or ctx ends.
+// connect gives each attempt a fresh socket, and retries only one whose time ran
+// out.
 func connect(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), addr string, attempt time.Duration) (net.Conn, error) {
 	for {
 		actx, cancel := context.WithTimeout(ctx, attempt)
@@ -79,12 +71,10 @@ func connect(ctx context.Context, dial func(context.Context, string, string) (ne
 	}
 }
 
-// handshake runs the client side: a Chrome ClientHello with the short id
-// sealed in its session id, and a server certificate that must prove the
-// listener's key. A real certificate fails the dial only after the
-// handshake completes, as a browser's preconnect it never used would end,
-// rather than with an alert no browser sends to a site whose certificate
-// is valid.
+// handshake sends a Chrome ClientHello with the short id sealed in its session id. A
+// real certificate fails the dial only after the handshake completes, as a browser's
+// preconnect it never used would end, rather than with an alert no browser sends to
+// a site whose certificate is valid.
 func (t *Transport) handshake(ctx context.Context, tcp net.Conn, ds dialSettings, id shortID) (*utls.UConn, error) {
 	var authKey []byte
 	authenticated := false
@@ -115,9 +105,8 @@ func (t *Transport) handshake(ctx context.Context, tcp net.Conn, ds dialSettings
 	return uc, nil
 }
 
-// sealHello seals id and sent into the session id of uc's ClientHello,
-// built but not yet sent, and returns the auth key the listener's
-// certificate must prove.
+// sealHello seals id and sent into uc's ClientHello, built but not yet sent, and
+// returns the auth key the listener's certificate must prove.
 func sealHello(uc *utls.UConn, serverKey *ecdh.PublicKey, id shortID, sent uint32) ([]byte, error) {
 	hello := uc.HandshakeState.Hello
 	if len(hello.Raw) < sessionIDOffset+sessionIDSize || hello.Raw[sessionIDOffset-1] != sessionIDSize {
@@ -141,9 +130,7 @@ func sealHello(uc *utls.UConn, serverKey *ecdh.PublicKey, id shortID, sent uint3
 	return authKey, nil
 }
 
-// clientShare is the private half of the share the seal is keyed with,
-// chosen by the listener's rule (parseHello): the standalone X25519 share,
-// else X25519MLKEM768's X25519 half.
+// clientShare must choose the share by the listener's rule (readShare).
 func clientShare(uc *utls.UConn) *ecdh.PrivateKey {
 	keys := uc.HandshakeState.State13.KeyShareKeys
 	if keys == nil {
@@ -155,8 +142,8 @@ func clientShare(uc *utls.UConn) *ecdh.PrivateKey {
 	return keys.MlkemEcdhe
 }
 
-// provesKey reports whether the leaf is REALITY's: an Ed25519 key whose
-// certificate signature is HMAC-SHA512(auth key, public key).
+// provesKey: REALITY's leaf is an Ed25519 key whose certificate signature is
+// HMAC-SHA512(auth key, public key).
 func provesKey(rawCerts [][]byte, authKey []byte) bool {
 	if len(rawCerts) == 0 || authKey == nil {
 		return false

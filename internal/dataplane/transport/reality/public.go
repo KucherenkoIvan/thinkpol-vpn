@@ -9,18 +9,13 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// This file is the supervisor's side of reality behind a shared listener:
-// the public listener, which decides each connection with its router
-// (router.go) and splices what it turns away to the target.
+// This file is the supervisor's side of reality behind a shared listener.
 
 var _ transport.StreamRoutable = (*Transport)(nil)
 
-// ListenStream implements transport.StreamRoutable: the public listener a
-// server node's supervisor accepts on, routing with sr, a router of this
-// transport. It checks the target as Listen does (its certificate, then
-// REALITY's detection of its post-handshake records) and keeps what
-// REALITY learned for the workers' handoff settings: a worker's sandbox
-// can neither verify the target nor, in a guest space, reach it.
+// ListenStream checks the target as Listen does and keeps what REALITY learned
+// of its records for the workers' handoff settings: a worker's sandbox can neither
+// verify the target nor, in a guest space, reach it.
 func (t *Transport) ListenStream(ctx context.Context, cfg transport.ListenConfig, sr transport.StreamRouter) (transport.StreamListener, error) {
 	r, ok := sr.(*router)
 	if !ok || r.t != t {
@@ -43,18 +38,15 @@ func (t *Transport) ListenStream(ctx context.Context, cfg transport.ListenConfig
 	return &publicListener{Listener: ln, r: r, settings: ls, handoff: handoff, gate: newGate(t, ls.target)}, nil
 }
 
-// handoffSettings is what a worker's Handoff gets from the supervisor's
-// public listener: its settings and what REALITY learned of the target's
-// post-handshake records, by REALITY's key. It never leaves the node: the
-// supervisor and its workers are one binary (the IPC version says so), so
-// the encoding is plain JSON.
+// handoffSettings never leaves the node, and the supervisor and its workers are
+// one binary (the IPC version says so), so the encoding is plain JSON. Records are
+// by REALITY's key.
 type handoffSettings struct {
 	Listener []byte           `json:"listener"`
 	Records  map[string][]int `json:"records"`
 }
 
-// learnedRecords reads what REALITY learned of dest's post-handshake
-// records for every server name and ALPN; detect must have succeeded.
+// learnedRecords may be called only once detect succeeded.
 func learnedRecords(store recordsStore, dest string, names map[string]bool) (map[string][]int, error) {
 	out := map[string][]int{}
 	for name := range names {
@@ -71,9 +63,6 @@ func learnedRecords(store recordsStore, dest string, names map[string]bool) (map
 	return out, nil
 }
 
-// publicListener is a supervisor's public reality listener: the settings
-// its router opens hellos with, and its gate, which holds the connections
-// being decided or spliced to the target and closes them with it.
 type publicListener struct {
 	net.Listener
 	r        *router
@@ -86,8 +75,6 @@ var _ transport.StreamListener = (*publicListener)(nil)
 
 func (pl *publicListener) HandoffSettings() []byte { return pl.handoff }
 
-// Camouflage is reality's own: a connection turned away is spliced to the
-// target, what was read of it sent first.
 func (pl *publicListener) Camouflage() transport.Camouflage { return targetSplice{pl.gate} }
 
 func (pl *publicListener) Close() error {
@@ -96,15 +83,10 @@ func (pl *publicListener) Close() error {
 	return err
 }
 
-// RouteStream implements transport.StreamListener as a standalone
-// listener serves a connection up to the decision: the target is dialled
-// at accept and gets the hello as it arrives, all of it but the last
-// byte until the router decided; what fails is spliced to the target by
-// the gate. What authenticates is handed over with that target
-// connection. waiting is called once the mirror is up. A read deadline on
-// conn (the supervisor's bound) passing before the hello was whole leaves
-// the connection spliced to the target, which can then end it as the
-// site would.
+// RouteStream decides a connection as a standalone listener does, then hands over
+// what authenticates with the target connection dialled at accept. A read deadline
+// on conn (the supervisor's bound) passing before the hello was whole leaves the
+// connection spliced to the target, which can then end it as the site would.
 func (pl *publicListener) RouteStream(conn net.Conn, serves func(transport.Identity) bool, waiting func()) (transport.StreamHandoff, transport.StreamVerdict) {
 	var (
 		peer    transport.Identity
@@ -127,9 +109,6 @@ func (pl *publicListener) RouteStream(conn net.Conn, serves func(transport.Ident
 	return transport.StreamHandoff{Peer: peer, Conn: conn, Consumed: p.record, Target: p.target, TargetRead: p.held}, transport.StreamRouted
 }
 
-// targetSplice is a public listener's camouflage: the connection is
-// spliced to the target, raw and whole, under the listener's splice
-// bound.
 type targetSplice struct{ g *gate }
 
 func (targetSplice) Datagram([]byte, net.Addr) {}

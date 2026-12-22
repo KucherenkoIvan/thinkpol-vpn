@@ -7,19 +7,17 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// MinSendMTU is the smallest max_send_mtu: the overlay's own minimum
-// (dataplane.MinLinkMTU), which an unshaped link leaves at it.
+// MinSendMTU leaves an unshaped link's overlay at its own minimum
+// (dataplane.MinLinkMTU).
 const MinSendMTU = 756
 
-// options is udp's options object (transports.udp.options).
 type options struct {
-	// MaxSendMTU caps the network MTU this node's udp links assume for
-	// what they send (the map's, else DefaultLinkMTU), never raising it, in
-	// IPv6 terms (an IPv4 path MTU plus 20): 0 for none, else MinSendMTU to 65535.
+	// MaxSendMTU caps the network MTU this node's links assume for what they
+	// send, never raising it, in IPv6 terms (an IPv4 path MTU plus 20). 0 is no
+	// cap.
 	MaxSendMTU *int `json:"max_send_mtu"`
 }
 
-// Configure implements transport.Transport.
 func (t *Transport) Configure(raw json.RawMessage) error {
 	var o options
 	if err := transport.DecodeOptions(raw, &o); err != nil {
@@ -36,5 +34,4 @@ func (t *Transport) Configure(raw json.RawMessage) error {
 	return nil
 }
 
-// MaxSendMTU implements transport.SendMTULimiter: the max_send_mtu option.
 func (t *Transport) MaxSendMTU() int { return t.maxSendMTU }

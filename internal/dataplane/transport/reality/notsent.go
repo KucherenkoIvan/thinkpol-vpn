@@ -6,31 +6,25 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// The bounds NotSentFor keeps to. A link starts at the lower one until it
-// is measured. Exported, with NotSentFor, for the path package's pace
-// model, the rule's only caller outside reality. Below 16 KiB a fast
-// writer may not refill the socket before the kernel has sent it all. Past 4 MiB the bound holds seconds at the
-// rates where it still matters.
+// The bounds NotSentFor keeps to; exported for the path package's pace model. Below
+// 16 KiB a fast writer may not refill the socket before the kernel has sent it all.
+// Past 4 MiB the bound holds seconds at the rates where it still matters.
 const (
 	NotSentAutoMin = 16 << 10
 	NotSentAutoMax = 4 << 20
 )
 
-// NotSentFor is the unsent bound for a link that the path layer sees as v,
-// where cur is the bound set now (0: none yet). The bound is a quarter of
-// the link's bandwidth-delay product (v.SendRate × v.MinRTT), clamped to
-// NotSentAutoMin–NotSentAutoMax, and NotSentAutoMin until both are
-// measured. The round trip the path layer measures includes the bound's
-// own wait (bound ÷ rate), and under a two-way load the far end's too
-// (its acks wait behind its own bound), so the rule's fixed point is a
-// third of the rate times the path's own round trip under a one-way load
-// and a half under a two-way one; below about 0.5 Mbit/s at 100 ms the
-// floor holds more. cur is kept while the new value is within a step of
-// it (more than 2/3 and less than 3/2 of cur), so the option is set again
-// only when the estimate moves; the bound then rests anywhere within a
-// step of the fixed point: a step past a quarter when it climbs from the
-// floor, up to 0.6 (one-way) or 1.5 (two-way) of rate × round trip after
-// the round trip falls (the path package's pace model).
+// NotSentFor is the unsent bound for a link that the path layer sees as v, where cur
+// is the bound set now (0: none yet): a quarter of the link's bandwidth-delay
+// product, clamped.
+//
+// The measured round trip includes the bound's own wait (bound ÷ rate), and under a
+// two-way load the far end's too, so the rule's fixed point is a third of the rate
+// times the path's own round trip under a one-way load and a half under a two-way
+// one. cur is kept while the new value is within a step of it, so the option is set
+// again only when the estimate moves; the bound then rests within a step of the fixed
+// point: up to 0.6 (one-way) or 1.5 (two-way) of rate × round trip after the round
+// trip falls.
 func NotSentFor(cur int, v transport.PathView) int {
 	want := NotSentAutoMin
 	if v.SendRate > 0 && v.MinRTT > 0 {
@@ -43,23 +37,17 @@ func NotSentFor(cur int, v transport.PathView) int {
 	return want
 }
 
-// unsentBound is a link's unsent bound: the bytes set on its socket (0:
-// the kernel's own, also where nothing can set one), whether the path
-// layer's view re-sets it, and a refusal its first ObservePath reports.
+// unsentBound's n is 0 for the kernel's own bound; refused is a refusal its first
+// ObservePath reports.
 type unsentBound struct {
 	n       int
 	auto    bool
 	refused error
-	set     func(net.Conn, int) (bool, error) // Transport.setNotSent
+	set     func(net.Conn, int) (bool, error)
 }
 
-// boundUnsent sets a new link's unsent bound on its socket:
-// Options.NotSentLowat, or under Options.NotSentAuto NotSentAutoMin until
-// the path layer's view of the link arrives (ObservePath). A fixed bound
-// the socket refuses is an error: the link isn't made. Under auto the link
-// keeps the kernel's own bound instead, and reports the refusal later.
-// Where nothing sets a bound (no such option, or no socket), the link
-// keeps the kernel's own and reports 0.
+// boundUnsent: a fixed bound the socket refuses is an error, so the link isn't made.
+// Under auto the link keeps the kernel's own bound and reports the refusal later.
 func (t *Transport) boundUnsent(tcp net.Conn) (unsentBound, error) {
 	n := t.notSent
 	if t.notSentAuto {
@@ -78,11 +66,8 @@ func (t *Transport) boundUnsent(tcp net.Conn) (unsentBound, error) {
 	}
 }
 
-// ObservePath sets the record cap of v's current rate (recordCap), and
-// re-sets an auto-bounded link's unsent bound from v
-// (NotSentFor) once it moved by a step, and returns the bound in force. A
-// bound the socket refuses ends the link's auto: it keeps the bound it
-// has, and the refusal is returned once.
+// ObservePath: a bound the socket refuses ends the link's auto; the refusal is
+// returned once.
 func (l *link) ObservePath(v transport.PathView) (int, error) {
 	l.co.cap.Store(int64(recordCap(v.CurrentRate)))
 	b := &l.bound
@@ -109,7 +94,5 @@ func (l *link) ObservePath(v transport.PathView) (int, error) {
 	return next, nil
 }
 
-// NotSent is the unsent bound the transport gives its links
-// (Options.NotSentLowat, Options.NotSentAuto). Only tests call it: the
-// agent's, that a node's settings reach its transports.
+// NotSent is for tests: the agent's, that a node's settings reach its transports.
 func (t *Transport) NotSent() (bytes int, auto bool) { return t.notSent, t.notSentAuto }

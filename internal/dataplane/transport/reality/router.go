@@ -6,14 +6,11 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// This file is the decision on a hello: the router's table and replay
-// cache behind a shared listener (in the supervisor), and the check every
-// reality listener runs on a whole hello. public.go is the rest of the
-// supervisor's side, handoff.go the worker's.
+// This file is the decision on a hello. public.go is the rest of the supervisor's side,
+// handoff.go the worker's.
 
-// StreamRouter implements transport.StreamRoutable: one router serves
-// every reality listener of a supervisor, so the replay cache is per
-// credential, not per listener, and outlives a listener's reopening.
+// StreamRouter's one router serves every reality listener of a supervisor, so the replay
+// cache is per credential, not per listener, and outlives a listener's reopening.
 func (t *Transport) StreamRouter(peers transport.Peers) transport.StreamRouter {
 	return &router{t: t, peers: peers, check: helloCheck{
 		t:      t,
@@ -22,9 +19,6 @@ func (t *Transport) StreamRouter(peers transport.Peers) transport.StreamRouter {
 	}}
 }
 
-// router is the supervisor's half of reality behind a shared listener:
-// the merged table and the replay cache its public listeners decide each
-// hello against, before anything is answered or any TLS terminated.
 type router struct {
 	t     *Transport
 	peers transport.Peers
@@ -42,8 +36,7 @@ func (r *router) Rejected() []transport.PeerError {
 	return r.tab.rejected
 }
 
-// refresh rebuilds the table if the peers changed since it was read; r.mu
-// held.
+// refresh needs r.mu held.
 func (r *router) refresh() {
 	if r.changed != nil {
 		select {
@@ -70,20 +63,15 @@ func (r *router) lookup(id shortID) (transport.PeerLink, bool) {
 	return pl, ok
 }
 
-// helloCheck decides a whole hello for a listener: a router's, a
-// standalone listener's, or a worker's behind a router, which admitted
-// the hello once already and so has neither a replay cache nor a start
-// rule.
+// helloCheck decides a whole hello for a listener. A worker's, behind a router that
+// admitted the hello once already, has neither a replay cache nor a start rule.
 type helloCheck struct {
 	t      *Transport
 	replay *replays            // nil behind a router
 	start  transport.StartRule // the zero rule behind a router
 }
 
-// check decides record, a whole hello, for a listener with settings ls:
-// its seal opens under ls's key and names a short id lookup finds, whose
-// space serves (nil: any), sealed within ls's window and not before the
-// start rule's second, and, with a replay cache, not seen before.
+// check: a nil serves is any space.
 func (c helloCheck) check(ls listenSettings, record []byte, lookup func(shortID) (transport.PeerLink, bool), serves func(transport.Identity) bool) (shortID, transport.Identity, transport.StreamVerdict) {
 	h, sh, ok := ls.openHello(record)
 	if !ok {

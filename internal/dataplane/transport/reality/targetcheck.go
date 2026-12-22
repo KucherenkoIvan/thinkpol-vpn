@@ -10,30 +10,21 @@ import (
 	"time"
 )
 
-// checkBackoffMin and checkBackoffMax bound how long a listener waits
-// before checking again a target whose last check failed: the first wait
-// is up to checkBackoffMin, each later one doubles, up to checkBackoffMax,
-// and each is drawn at random from its upper half. The agent retries a
-// failed listener every few seconds (agent.RetryAfter); unbacked, each
-// retry would dial the target, from the server's address, for as long as
-// the check fails. checkBackoffMax is how late a server serves once its
-// target is reachable again (one that started before its uplink, say), and
-// about how often a target that stays down is dialled: the package doc's
-// trade-off.
+// How long a listener waits before checking again a target whose last check failed. The
+// agent retries a failed listener every few seconds; unbacked, each retry would dial the
+// target from the server's address. checkBackoffMax is how late a server serves once its
+// target is reachable again, and about how often a target that stays down is dialled: the
+// package doc's trade-off.
 var (
 	checkBackoffMin = 10 * time.Second
 	checkBackoffMax = 2 * time.Minute
 )
 
-// targetChecks gates a transport's checks of its targets (verifyTarget,
-// then detect): a target whose last check failed isn't dialled again
-// before its wait ends, and Listen fails meanwhile with the last check's
-// error. A check that passed leaves nothing behind: a listener that
-// opened is kept across the agent's retries, so it isn't checked again
-// until the map changes it.
+// targetChecks fails a check of a target whose wait hasn't ended with the last check's
+// error, without dialling.
 type targetChecks struct {
 	mu     sync.Mutex
-	now    func() time.Time // the transport's clock (Options.Now)
+	now    func() time.Time
 	failed map[string]*failedCheck
 }
 
@@ -47,9 +38,8 @@ func newTargetChecks() *targetChecks {
 	return &targetChecks{now: time.Now, failed: map[string]*failedCheck{}}
 }
 
-// run runs check for the target dest with names, unless dest's last check
-// failed and its wait hasn't ended. A check that failed because ctx ended
-// isn't counted: it didn't learn anything about the target.
+// run doesn't count a check that failed because ctx ended: it learned nothing about the
+// target.
 func (c *targetChecks) run(ctx context.Context, dest string, names map[string]bool, check func() error) error {
 	key := checkKey(dest, names)
 	c.mu.Lock()

@@ -7,31 +7,20 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// admitLadder is the authenticate-and-admit ladder the package doc describes
-// under "What a receiver accepts", and the counters for everything it turns
-// away. admit runs it whole for a table receiver (the listener, the router):
-// the connection id, the lookup, the open, the freshness check, the sender
-// rules. admitOne runs it from the open on, for the dialer, which checks its
-// own connection id. The caller holds its lock across the call and delivers
-// the packets itself.
+// admitLadder is the ladder the package doc describes under "What a receiver
+// accepts". The caller holds its lock across the call and delivers the packets
+// itself.
 type admitLadder struct {
 	counters counters
 	start    transport.StartRule
 }
 
-// startedAt is the start rule of a receiver started now (a Router, or a
-// Listener of its own socket): its memory of senders starts empty (the
-// package doc, "What a receiver accepts"). The zero transport.StartRule,
-// refusing nothing, is the dialer's and that of a Listener behind a
-// Router.
+// startedAt is for a receiver whose memory of senders starts empty. The dialer
+// and a Listener behind a Router have the zero StartRule, refusing nothing.
 func startedAt(t *Transport) transport.StartRule { return transport.StartedAt(t.now(), t.elapsed) }
 
-// admit runs the ladder over a datagram of a table receiver (a Listener
-// or a Router): it takes the datagram's connection id, finds the
-// credential in set, which the caller keeps current, opens the datagram
-// into dst, and puts it to the sender rules of the secret's history in
-// table. It reports the entry the datagram authenticated under, the
-// opened datagram, and how far it got.
+// admit opens d into dst; the caller keeps set current. The entry it returns is
+// the one d authenticated under.
 func (a *admitLadder) admit(dst []byte, set *peerSet, table *senderHistories, d []byte, now time.Time) (*peerEntry, opened, verdict) {
 	id, ok := idOf(d)
 	if !ok {
@@ -47,10 +36,9 @@ func (a *admitLadder) admit(dst []byte, set *peerSet, table *senderHistories, d 
 	return e, o, v
 }
 
-// admitOne is admit for a receiver of one credential, the dialer's: it
-// opens the datagram into dst under recv and puts it to the sender rules
-// of s. It counts what it turns away; the packets delivered are the
-// caller's to count, when it has delivered them.
+// admitOne is admit from the open on, for the dialer, which checks its own
+// connection id. It counts only what it turns away: packets are counted by the
+// caller, once delivered.
 func (a *admitLadder) admitOne(dst []byte, s *senders, recv cipher.AEAD, d []byte, now time.Time) (opened, verdict) {
 	o, err := open(dst, recv, d)
 	switch {
@@ -73,24 +61,19 @@ func (a *admitLadder) admitOne(dst []byte, s *senders, recv cipher.AEAD, d []byt
 	return o, v
 }
 
-// senderHistories is a receiver's memory of the senders of every secret in
-// its peer table. A secret's history outlives its stay in the table for
-// as long as one of its datagrams could still be fresh, so taking a
-// secret out of the table and putting it back doesn't reopen it to
-// replays. The listener and the router own one each, and serialize it
-// under their own lock.
+// senderHistories keeps a secret's history after it leaves the peer table for as
+// long as one of its datagrams could still be fresh, so taking a secret out and
+// putting it back doesn't reopen it to replays. Guarded by its owner's lock.
 type senderHistories struct {
 	histories map[string]*senders // by secret
-	retired   map[string]*senders // senders of secrets gone from the table
+	retired   map[string]*senders // of secrets gone from the table
 }
 
 func newSenderHistories() *senderHistories {
 	return &senderHistories{histories: make(map[string]*senders), retired: make(map[string]*senders)}
 }
 
-// historyOf returns the secret's sender history: the one it has, a retired
-// one the last table change left, or a new one. The lookup m[string(secret)]
-// doesn't copy secret; only inserting a new history does.
+// historyOf: m[string(secret)] lookups don't copy secret.
 func (t *senderHistories) historyOf(secret []byte) *senders {
 	if s, ok := t.histories[string(secret)]; ok {
 		return s
@@ -105,10 +88,7 @@ func (t *senderHistories) historyOf(secret []byte) *senders {
 	return s
 }
 
-// follow re-ties the histories to a peer table just indexed: a secret that
-// stays keeps its history, one that left has it retired while its
-// datagrams could still be fresh, and retired ones past that are
-// forgotten.
+// follow re-ties the histories to a peer table just indexed.
 func (t *senderHistories) follow(set *peerSet, now time.Time) {
 	for key, s := range t.retired {
 		if !transport.FreshUnix(s.newest, now) {
