@@ -45,7 +45,7 @@ func TestTheConfigFileSetsUp(t *testing.T) {
 	overlayMTU := func() int {
 		t.Helper()
 		p := startUp(t, dev)
-		st := waitStatusFor(t, dev, 90*time.Second, nil, connection("connected"), dataPlaneUp)
+		st := waitStatusFor(t, dev, 90*time.Second, nil, tunnelRunning, dataPlaneUp)
 		ping(t, dev, s4)
 		if err := p.Stop(); err != nil {
 			t.Fatalf("up exited with %v:\n%s", err, p.Output())

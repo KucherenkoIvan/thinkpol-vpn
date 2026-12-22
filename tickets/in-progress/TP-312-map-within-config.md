@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-310, TP-316, TP-308]
 refs: [docs/design/config-revision.md#map-against-config-d1]
-owner: ""
-branch: ""
+owner: agent-tp-312
+branch: tp-312-map-within-config
 ---
 
 ## Goal
@@ -31,3 +31,4 @@ In the lab: a server whose map asks for a role its config doesn't list runs with
 ## Log
 - 2026-12-11 created in backlog (configuration revision r6, approved by the owner 2026-12-11)
 - 2026-12-22 rewritten as one feature
+- 2026-12-23 backlog → in-progress — owner: agent-tp-312, branch: tp-312-map-within-config

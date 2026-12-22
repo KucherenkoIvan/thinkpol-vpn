@@ -279,35 +279,41 @@
 //
 // # A device's connection
 //
-// A device's connection is one state with its transitions (connection):
-// disconnected (down on purpose, still following the space's maps),
-// connecting, connected, removed (meant to be up while its map has no
-// section for the node) and retrying (meant to be up, but a start failed:
+// A device's connection is one state with its transitions (connection), the
+// [Tunnel] its [Status] shows: stopped (down on purpose, still following the
+// space's maps), starting, running, removed (meant to be up while its map has
+// no section for the node) and retrying (meant to be up, but a start failed:
 // it starts again after [RetryAfter], on a newer map, or on a Connect). A
 // move its state can't make is refused, logged as a bug, and leaves it
-// where it was. [Status] shows it as [Disconnected], [Connecting] (which
-// covers removed and retrying), [Connected], or [Serving] on a server.
+// where it was. Running says nothing of whether a relay answers:
+// [Status.Reach] does.
 //
 // [Node.Connect] and [Node.Disconnect] (the local API's) bring a device's
 // data plane up and down while the service keeps running and following its
 // space's maps. Connect starts it at once on the current map and returns
 // once it is up, or with the step it failed at (a [*StartError]); out of
 // its space, it comes up once a map includes the node again. -connect=false
-// starts a device disconnected, which then needs the
+// starts a device stopped, which then needs the
 // local API to connect. A server serves its spaces whenever it runs and
-// refuses both ([ErrServerMode]). Its Status reads [Connecting] until its
-// first serve of the map has ended, then [Serving] if at least one of the
+// refuses both ([ErrServerMode]). Its tunnel reads starting until its
+// first serve of the map has ended, then serving if at least one of the
 // map's listeners serves (or it lists none), any other failed being
 // retried ([Status.Retrying], health degraded); with every listener
-// failed, or out of its space, it reads [Connecting] (health down:
-// retrying, removed_from_space). A listener serves once the worker of
+// failed, or out of its space, it reads retrying
+// or removed (health down). A listener serves once the worker of
 // each space it may be routed to is routed to and knows it, or after the
 // supervisor's StopTimeout, when a worker not routed to yet reads not
 // ready (health down: worker_down). A later map shows its version once its
 // serve has ended, served or retried, and the "map applied" log line
 // comes once one has served every listener. A node, device or server,
 // that isn't running (stopped, or its first start failed) reads
-// [Disconnected].
+// stopped.
+//
+// A server's engine runs in its space's worker, so its Status.DataPlane is
+// what the worker answers when the status is read, in JSON, within a second. It
+// is the worker's word: shown, and beyond a failed Apply nothing follows
+// from it. A worker that gives none leaves DataPlane nil and
+// Status.DataPlaneError saying so.
 //
 // The service runs `up -service` ([Config.Service]). Connect-on-boot is the
 // member's toggle in the device file ([DeviceFile]), set through the local

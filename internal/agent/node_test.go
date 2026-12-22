@@ -312,6 +312,7 @@ func TestARemovedServerRefusesConnect(t *testing.T) {
 	if st := n.Status(); !st.Removed || st.Mode != ModeServer {
 		t.Fatalf("status %+v", st)
 	}
+	eventually(t, func() bool { return n.Status().Tunnel == TunnelRemoved })
 	maps <- s.build(t, 2)
 	if !<-result {
 		t.Fatalf("gave up:\n%s", out.String())

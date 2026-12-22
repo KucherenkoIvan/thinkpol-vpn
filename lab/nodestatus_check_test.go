@@ -34,7 +34,7 @@ func statusJSON(t *testing.T, st *localapiv1.Status) nodeStatus {
 func TestStatusChecksFailWithoutTheirFact(t *testing.T) {
 	t.Parallel()
 	device := &localapiv1.Status{
-		Mode: localapiv1.Mode_MODE_DEVICE, MapVersion: 7, Connection: localapiv1.Connection_CONNECTION_CONNECTED,
+		Mode: localapiv1.Mode_MODE_DEVICE, MapVersion: 7, Tunnel: localapiv1.Tunnel_TUNNEL_RUNNING,
 		Health: &localapiv1.Health{Level: localapiv1.HealthLevel_HEALTH_LEVEL_DOWN, Problems: []string{"no_link_up", "dns_not_protected"}},
 		DataPlane: &localapiv1.DataPlane{
 			Mtu: 1380, Ipv6Off: "mtu_below_1280", Interface: "thinkpol0",
@@ -42,9 +42,10 @@ func TestStatusChecksFailWithoutTheirFact(t *testing.T) {
 			Counters:  map[string]uint64{"route_table.routes": 12, "router.no_route": 1 << 40},
 		},
 		LastRunCrashed: true,
+		Reach:          &localapiv1.Reach{RelaysUp: 1, Relays: 2},
 	}
 	server := &localapiv1.Status{
-		Mode: localapiv1.Mode_MODE_SERVER, MapVersion: 7, Connection: localapiv1.Connection_CONNECTION_SERVING,
+		Mode: localapiv1.Mode_MODE_SERVER, MapVersion: 7, Tunnel: localapiv1.Tunnel_TUNNEL_SERVING,
 		Uplink:  &localapiv1.Uplink{Interface: "eth0", Ipv4: true},
 		Workers: []*localapiv1.Worker{{SpaceId: "0a1b2c3d4e5f6071", Ready: true}},
 	}
@@ -60,7 +61,7 @@ func TestStatusChecksFailWithoutTheirFact(t *testing.T) {
 			func(s *localapiv1.Status) { s.Removed = true },
 			func(s *localapiv1.Status) { s.DataPlane.LastApplyError = "router" },
 			func(s *localapiv1.Status) { s.DataPlane = nil },
-			func(s *localapiv1.Status) { s.Connection = localapiv1.Connection_CONNECTION_CONNECTING },
+			func(s *localapiv1.Status) { s.Tunnel = localapiv1.Tunnel_TUNNEL_STARTING },
 		}},
 		{"a server's map applied", server, mapApplied("7"), []func(*localapiv1.Status){
 			func(s *localapiv1.Status) { s.MapVersion = 8 },
@@ -68,13 +69,18 @@ func TestStatusChecksFailWithoutTheirFact(t *testing.T) {
 			func(s *localapiv1.Status) { s.Workers = nil },
 			func(s *localapiv1.Status) { s.Workers[0].Ready = false },
 			// its first serve still opening listeners
-			func(s *localapiv1.Status) { s.Connection = localapiv1.Connection_CONNECTION_CONNECTING },
+			func(s *localapiv1.Status) { s.Tunnel = localapiv1.Tunnel_TUNNEL_STARTING },
 		}},
 		{"mode", device, inMode("device"), []func(*localapiv1.Status){
 			func(s *localapiv1.Status) { s.Mode = localapiv1.Mode_MODE_SERVER },
 		}},
-		{"connection", device, connection("connected"), []func(*localapiv1.Status){
-			func(s *localapiv1.Status) { s.Connection = localapiv1.Connection_CONNECTION_DISCONNECTED },
+		{"tunnel", device, tunnelRunning, []func(*localapiv1.Status){
+			func(s *localapiv1.Status) { s.Tunnel = localapiv1.Tunnel_TUNNEL_STOPPED },
+		}},
+		{"reach", device, reach(1, 2), []func(*localapiv1.Status){
+			func(s *localapiv1.Status) { s.Reach.RelaysUp = 0 },
+			func(s *localapiv1.Status) { s.Reach.Relays = 1 },
+			func(s *localapiv1.Status) { s.Reach = nil },
 		}},
 		{"health", device, health("down", "no_link_up"), []func(*localapiv1.Status){
 			func(s *localapiv1.Status) { s.Health.Problems = []string{"neighbor_down"} },

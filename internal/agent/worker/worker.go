@@ -31,6 +31,10 @@ type Session struct {
 	// SharedCounters delivers, every few seconds and latest-wins, what the
 	// shared listeners did for this space.
 	SharedCounters <-chan ipc.SharedCounters
+	// ReportAsked delivers each time the supervisor wants to know how the data
+	// plane does; Report answers.
+	ReportAsked <-chan struct{}
+	Report      func(b []byte) error
 	// Seeds holds each blob before the config whose map names it is delivered.
 	Seeds *Seeds
 }

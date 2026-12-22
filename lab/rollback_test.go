@@ -108,9 +108,9 @@ func TestRollbackPutsTheHostBackAfterACrashAndTheRestartStaysDown(t *testing.T) 
 		}
 		return res.Stdout
 	}
-	state := func(want string) {
+	state := func(want statusCheck) {
 		t.Helper()
-		waitStatusFor(t, dev, 90*time.Second, nil, connection(want))
+		waitStatusFor(t, dev, 90*time.Second, nil, want)
 	}
 	killSwitch := func() bool {
 		_, err := execResult(dev, execTimeout, "nft", "list", "table", "inet", "thinkpol-killswitch")
@@ -135,7 +135,7 @@ func TestRollbackPutsTheHostBackAfterACrashAndTheRestartStaysDown(t *testing.T) 
 		return strings.Join(missing, "; ")
 	}
 
-	state("disconnected")
+	state(tunnelStopped)
 	thinkpol("rules", "preset", "everything")
 	thinkpol("connect")
 	ping(t, dev, s4)
@@ -204,7 +204,7 @@ func TestRollbackPutsTheHostBackAfterACrashAndTheRestartStaysDown(t *testing.T) 
 	dev.MustExec(t, "rm", "-r", "/run/systemd/system/thinkpol.service.d")
 	dev.MustExec(t, "systemctl", "daemon-reload")
 	dev.MustExec(t, "systemctl", "restart", "thinkpol.service")
-	state("disconnected")
+	state(tunnelStopped)
 	if killSwitch() {
 		t.Error("the restarted agent put the kill switch back: rollback's disconnect wasn't recorded")
 	}

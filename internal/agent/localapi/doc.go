@@ -7,15 +7,16 @@
 // # What it serves
 //
 //   - GetStatus, and WatchStatus as a stream: the node's mode and
-//     connection, its space and map version, whether it was removed from
-//     the space, its health and problems, its rule preset and
-//     connect-on-boot (the JSON schema's version is the CLI's, in its
-//     JSON only: "JSON" below); a running data
-//     plane's TUN, MTU and IPv6 state (and why IPv6 is off), the last Apply's
-//     failed step, its counters, its peers with the entry each one's
+//     tunnel, which of a device's relays answer, its space and map
+//     version, whether it was removed from the space, its health and
+//     problems, its rule preset and connect-on-boot (the JSON schema's
+//     version is the CLI's, in its JSON only: "JSON" below); a running
+//     data plane's TUN, MTU and IPv6 state (and why IPv6 is off), the last
+//     Apply's failed step, its counters, its peers with the entry each one's
 //     packets leave through, its neighbors and their links, its egresses,
-//     and what the map held that the node skipped; on a server, its
-//     workers, its uplink and its public listeners.
+//     and what the map held that the node skipped (on a server, as its
+//     worker reports them); on a server, its workers, its uplink and its
+//     public listeners.
 //   - Connect and Disconnect.
 //   - ListSpaces: the enrolled spaces (one per node until a device enrolls
 //     in several, TP-049).
@@ -319,8 +320,8 @@
 //     older than the CLI, a field that service never sends reads as its
 //     zero value under the CLI's version;
 //   - an enum value in lower snake_case without its type's prefix, as the
-//     text view spells it: `connected`, `device`, `ok`, not protojson's
-//     `CONNECTION_CONNECTED`, `MODE_DEVICE`, `HEALTH_LEVEL_OK`; the zero
+//     text view spells it: `running`, `device`, `ok`, not protojson's
+//     `TUNNEL_RUNNING`, `MODE_DEVICE`, `HEALTH_LEVEL_OK`; the zero
 //     value is `unspecified`. Every enum field the schema has is spelled
 //     so, nested, in a list or as a map's value, so a new enum follows it
 //     with no code. A value the CLI's schema doesn't know (a newer
@@ -346,17 +347,20 @@
 // bump. Counters' names (`data_plane.counters`) may come and go: a reader
 // takes a missing one as 0. A link's `diag` keys are its transport's:
 // renaming a built-in transport's key bumps it, adding one doesn't.
-// Version 4 replaced a neighbor's `redials_tried`, `redials_moved` and
-// `redials_kept` with `redials`; version 3 moved a link's `resent_share` and `unsent_bound` into its
-// `diag` (strings, its transport's); version 2 spelled the enum values as
-// above; version 1 had protojson's full names, in diag's status.
+// Version 5 replaced a neighbor's `redials_tried`, `redials_moved` and
+// `redials_kept` with `redials`; version 4 renamed `connection` to `tunnel`,
+// with new values (and the problem `disconnected` to `stopped`); version 3
+// moved a link's `resent_share` and `unsent_bound` into its `diag` (strings,
+// its transport's); version 2 spelled the enum values as above; version 1 had
+// protojson's full names, in diag's status.
 //
 // # What it reports
 //
 // Nothing the API reports is a public address, a key or a secret (PRD
 // S1, S4), but Diagnose's host parts, root's only, which name public
 // addresses (never a key or a secret). Elsewhere nodes and spaces are
-// opaque ids, addresses are the overlay's, links name their endpoint by
+// opaque ids (a device's peers also have the names its own section gives
+// them), addresses are the overlay's, links name their endpoint by
 // its index, and a server's listeners are shown without their addresses.
 // Failures are named from fixed
 // vocabularies: refusals are [Error] values (go-kernel ddd.DomainError

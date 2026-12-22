@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"sync"
@@ -15,9 +16,9 @@ import (
 )
 
 // Status is a node's state as the local API reports it. It holds no public address,
-// key or secret and nothing quoted from the map (PRD S1, S4): nodes are the
-// space's opaque ids, addresses are the overlay's, and whatever failed is named
-// from fixed vocabularies.
+// key or secret (PRD S1, S4): nodes are the space's opaque ids, with the names a
+// device's own section gives them, addresses are the overlay's, and whatever
+// failed is named from fixed vocabularies.
 type Status struct {
 	Mode       Mode
 	Space      netmap.SpaceID
@@ -29,12 +30,15 @@ type Status struct {
 	// ModeMismatch: the map makes a node run in device mode a server; it runs
 	// nothing of the map, as while removed.
 	ModeMismatch bool
-	Connection   Connection
+	Tunnel       Tunnel
 	// Retrying: a start, an Apply or (on a server) serving the map failed and
 	// waits to be retried.
 	Retrying bool
-	// DataPlane is a device's, nil while its data plane is down.
-	DataPlane *dataplane.Status
+	// DataPlane is a device's own, or what a server's worker says of its: not to
+	// be trusted further than to show it. Nil while the data plane is down, or
+	// when the worker gave none (DataPlaneError).
+	DataPlane      *dataplane.Status
+	DataPlaneError DataPlaneError
 	// Listeners counts a device's.
 	Listeners int
 	// Interface is a device's TUN while its data plane runs.
@@ -89,36 +93,6 @@ type Status struct {
 	// lost.
 	ExitsUnanswered       int
 	DefaultExitUnanswered bool
-}
-
-type Connection uint8
-
-const (
-	// A device whose data plane is down on purpose, or a node that isn't
-	// running.
-	Disconnected Connection = iota
-	// A device meant to be connected whose data plane isn't up, or a running
-	// server that serves none of its map's listeners.
-	Connecting
-	Connected
-	// A running server whose first serve of its map has ended with at least
-	// one listener serving, or with none listed. A listener serves once each
-	// space's worker knows it, or after the supervisor's StopTimeout.
-	Serving
-)
-
-func (c Connection) String() string {
-	switch c {
-	case Disconnected:
-		return "disconnected"
-	case Connecting:
-		return "connecting"
-	case Connected:
-		return "connected"
-	case Serving:
-		return "serving"
-	}
-	return "unknown"
 }
 
 type WorkerStatus struct {
@@ -178,9 +152,9 @@ type report struct {
 	mapsRefused uint64
 	removed     bool
 	mismatch    bool
-	conn        connState
+	conn        Tunnel
 	retrying    bool
-	// serverRunning: a server's map loop runs. serving is set once each serve
+	// serverRunning: a server follows its maps. serving is set once each serve
 	// of a map has ended.
 	serverRunning, serving bool
 	// engine is cleared before the engine closes, and Status calls it under
@@ -207,6 +181,7 @@ type report struct {
 
 type workerReporter interface {
 	Workers() []supervisor.WorkerInfo
+	Report(netmap.SpaceID) ([]byte, error)
 	Listeners() []supervisor.ListenerInfo
 	Egress() supervisor.EgressInfo
 }
@@ -222,24 +197,30 @@ func (p *report) set(f func(p *report)) {
 
 func (p *report) status() Status {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.statusLocked()
+	s, workers := p.statusWith(nil), p.workers
+	p.mu.Unlock()
+	s.askWorker(workers)
+	return s
 }
 
 // forDiagnostics takes the status, the TUN's name ("" while down) and the last Apply
 // (nil before one) together.
 func (p *report) forDiagnostics() (Status, string, *dataplane.ApplyTrace) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.engine == nil {
-		return p.statusLocked(), "", nil
-	}
-	st, tr, ok := p.engine.StatusAndLastApply()
+	var dp *dataplane.Status
+	var tun string
 	var last *dataplane.ApplyTrace
-	if ok {
-		last = &tr
+	if p.engine != nil {
+		st, tr, ok := p.engine.StatusAndLastApply()
+		dp, tun = &st, p.engine.TUNName()
+		if ok {
+			last = &tr
+		}
 	}
-	return p.statusWith(&st), p.engine.TUNName(), last
+	s, workers := p.statusWith(dp), p.workers
+	p.mu.Unlock()
+	s.askWorker(workers)
+	return s, tun, last
 }
 
 func (p *report) lastRunTrace() LastRun {
@@ -247,8 +228,6 @@ func (p *report) lastRunTrace() LastRun {
 	defer p.mu.Unlock()
 	return p.lastRun
 }
-
-func (p *report) statusLocked() Status { return p.statusWith(nil) }
 
 // statusWith takes the engine's status if it was read already (nil: read it now).
 func (p *report) statusWith(dp *dataplane.Status) Status {
@@ -259,16 +238,18 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		s.KillSwitch, s.RouteScope = p.killSwitch, p.routeScope
 	}
 	switch {
-	case p.mode == ModeServer && !p.serverRunning:
-		s.Connection = Disconnected
-	case p.mode == ModeServer && p.serving:
-		s.Connection = Serving
-	case p.mode == ModeServer:
-		s.Connection = Connecting
-	case p.conn == connConnected:
-		s.Connection = Connected
-	case p.conn != connDisconnected:
-		s.Connection = Connecting
+	case p.mode != ModeServer:
+		s.Tunnel = p.conn
+	case !p.serverRunning:
+		s.Tunnel = TunnelStopped
+	case p.serving:
+		s.Tunnel = TunnelServing
+	case p.removed:
+		s.Tunnel = TunnelRemoved
+	case p.retrying:
+		s.Tunnel = TunnelRetrying
+	default:
+		s.Tunnel = TunnelStarting
 	}
 	if p.engine != nil {
 		if dp == nil {
@@ -321,6 +302,44 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		}
 	}
 	return s
+}
+
+// Reach counts a device's relays, the nodes it links to itself.
+type Reach struct {
+	Up, Total int
+	// Via names the relay that carries the background traffic now: the first
+	// hop of the exit that takes it, by id where the map names none. Empty before the first
+	// packet, and where that traffic stays outside the tunnel.
+	Via string
+}
+
+// Reach is nil while a device's data plane is down, and on a server, whose
+// neighbors come and go.
+func (s Status) Reach() *Reach {
+	if s.Mode == ModeServer || s.DataPlane == nil {
+		return nil
+	}
+	r := &Reach{Total: len(s.DataPlane.Neighbors)}
+	up, names := map[netmap.NodeID]bool{}, map[netmap.NodeID]string{}
+	for _, n := range s.DataPlane.Neighbors {
+		if n.Up {
+			r.Up++
+			up[netmap.NodeID(n.Node)] = true
+		}
+	}
+	for _, p := range s.DataPlane.Peers {
+		names[p.ID] = p.Name
+	}
+	if s.RouteScope == routetable.RouteScopeOverlay {
+		return r
+	}
+	for _, p := range s.DataPlane.Peers {
+		if p.Exit && up[p.FirstHop] && slices.Contains(s.DataPlane.Rules.DefaultExits[:], p.ID) {
+			r.Via = cmp.Or(names[p.FirstHop], p.FirstHop.String())
+			break
+		}
+	}
+	return r
 }
 
 // exitHandshakes counts the unanswered exits. Ages are measured to st.ReadAt, never
@@ -377,8 +396,8 @@ type Health struct {
 type Problem string
 
 const (
-	ProblemDisconnected Problem = "disconnected"
-	ProblemRemoved      Problem = "removed_from_space"
+	ProblemStopped Problem = "stopped"
+	ProblemRemoved Problem = "removed_from_space"
 	// The map makes a node run in device mode a server; it carries nothing
 	// until its operator sets server mode.
 	ProblemModeMismatch   Problem = "mode_mismatch"
@@ -469,20 +488,24 @@ func (s Status) Health() Health {
 	if s.ModeMismatch {
 		add(HealthDown, ProblemModeMismatch)
 	}
-	switch s.Connection {
-	case Disconnected:
-		add(HealthDown, ProblemDisconnected)
-	case Connecting:
-		if s.Retrying {
-			add(HealthDown, ProblemRetrying)
-		} else if !s.Removed && !s.ModeMismatch {
-			add(HealthDown, ProblemStarting)
-		}
-	case Serving:
+	switch s.Tunnel {
+	case TunnelStopped:
+		add(HealthDown, ProblemStopped)
+	case TunnelStarting:
+		add(HealthDown, ProblemStarting)
+	case TunnelRetrying:
+		add(HealthDown, ProblemRetrying)
+	case TunnelServing:
 		s.serverProblems(add)
 	}
-	if s.DataPlane != nil {
+	switch {
+	case s.DataPlane == nil:
+	case s.Mode != ModeServer:
 		s.dataPlaneProblems(add)
+	case s.DataPlane.LastApplyError != "":
+		// A device that is off is no problem of the server's, so none of the
+		// links' are.
+		add(HealthDegraded, ProblemApplyFailed)
 	}
 	switch s.KillSwitch.Error {
 	case "", KillSwitchNotApplied:

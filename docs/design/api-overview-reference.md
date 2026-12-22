@@ -47,7 +47,7 @@ commands:
   service uninstall        stop the service and remove it and its binary (its group and the node's keys and map stay); as root
   service update           install another thinkpol binary as the service's, keeping the installed one, and put it back unless the agent comes back as it was; as root
   spaces                   list the spaces this node is enrolled in
-  status                   show the running node's state: connection, space, health, peers
+  status                   show the running node's state: tunnel, relays that answer, health, links, peers
   up                       run this node from the keys and map in its state directory (environment: THINKPOL_*)
   version                  print the version
 ```
@@ -118,7 +118,7 @@ Later errors come from the state directory and the host, for example `another th
 Its output is logfmt lines on stderr, and the same lines go into the in-memory ring that `thinkpol logs` reads (from a lab run):
 
 ```
-time=2026-10-28T11:50:14.854Z level=INFO msg=connected service=thinkpol space=740e402e696b17850eebc1d43a451bd1
+time=2026-10-28T11:50:14.854Z level=INFO msg="tunnel running" service=thinkpol space=740e402e696b17850eebc1d43a451bd1
 ```
 
 ### `config init`
@@ -156,6 +156,7 @@ Errors that every client can print (`internal/agent/localapi/client.go`, `errors
 | a data plane that failed to start | `starting the data plane failed at step "tun"; the service's log has the details` |
 | the socket can't be reached for another reason | `connecting to the local API at /run/thinkpol-api/api.sock: <err>` |
 | a code the client doesn't know (a newer service) | `refused: <code>` |
+| the service stops during a call | ``the thinkpol service is not running: `sudo thinkpol config check` says whether its settings stop it`` |
 | any other gRPC failure | `<grpc code>: <message, sanitized>` |
 
 #### `status`
@@ -169,72 +170,88 @@ Shows the node's state. Synopsis: `thinkpol status [-socket path] [-json] [-watc
 | `-watch` | false | keep printing until interrupted: a blank line between statuses, or one JSON object after another |
 | `-interval` | `1s` | how often with `-watch`; the service clamps it to at least 250ms |
 
-`status` reads the service's state only: it asks the local API over its socket and nothing else, and the service answers from what it holds, with no network access and no look at the host (that is `diag`).
+`status` reads the service's state only: it asks the local API over its socket and nothing else, and the service answers from what it holds, with no network access and no look at the host (that is `diag`). A server's service asks its worker for the links and counters, for at most a second.
 
-A device, disconnected (alice):
+The text leaves out what nobody can act on; `-json` has everything.
+
+A device, stopped (alice):
 
 ```
 $ thinkpol status
-state:            disconnected
-health:           down: disconnected
+tunnel:           stopped
+health:           down: stopped
 space:            740e402e696b17850eebc1d43a451bd1, map version 1793188210
-mode:             device
 version:          v0.2.0
-rule preset:      space (applies once connected)
+rule preset:      space (applies once the tunnel runs)
 connect-on-boot:  off
+kill switch:      off, allow-LAN off
 ```
 
-A device, connected, a few seconds later:
+Running:
 
 ```
 $ thinkpol status
-state:            connected
+tunnel:           running
+reach:            2 of 2 relays, via relay-1
 health:           ok
 space:            740e402e696b17850eebc1d43a451bd1, map version 1793188210
-mode:             device
 version:          v0.2.0
 rule preset:      space
 connect-on-boot:  off
-interface:        tun0
-overlay:          mtu 1328, ipv6 on, 0 listeners
-egresses:         overlay (mtu 1328)
+kill switch:      off, allow-LAN off
+links:
+  relay-1  up 3m4s  rtt 27.6ms  reality
+  relay-2  up 3m4s  rtt 31.4ms  reality (degraded: loss), udp (standby)
 peers:
-  3c9da4619392d106  100.64.0.3 fded:8bed:923::3  no path yet  no handshake      rx 0 B    tx 0 B
-  431756c42f1667bf  100.64.0.1 fded:8bed:923::1  direct       handshake 2s ago  rx 220 B  tx 276 B
-neighbors:
-  431756c42f1667bf  up 3s  rtt 27.6ms  udp (dialed active up healthy)
-route table:        159 routes, re-applied 1 times (resume 1)
-                    routing events seen: links 4, routes 2, own_routes 1
-dropped:            router.foreign_source 1
+  relay-1  100.64.0.1 fded:8bed:923::1  direct          handshake 3s ago   rx 220 B    tx 276 B
+  relay-2  100.64.0.2 fded:8bed:923::2  no path in use  no handshake       rx 0 B      tx 0 B
+  exit-1   100.64.0.3 fded:8bed:923::3  via relay-1     handshake 42s ago  rx 5.0 MiB  tx 700.0 KiB
+dropped:   router.foreign_source 1
 ```
 
-A server (root):
+`tunnel` is what the node's own side does:
+
+- `stopped`: down on purpose, or the node isn't running;
+- `starting`: on its way up;
+- `running`: a device's data plane is up, whether or not anything answers;
+- `retrying`: a device's start failed, or a server serves none of its listeners, and it is tried again;
+- `removed`: the map has no place for the node; it starts once a map has one;
+- `serving`: a server.
+
+`reach` is which of a running device's relays (the nodes it links to itself) answer: `none (no relay answers)`, `1 of 2 relays`, and, once traffic flows, `via` the relay that carries what no other rule names. The names are those of the space's map; a node without one shows its id.
+
+A server (root), which knows its nodes by id only:
 
 ```
 $ thinkpol status
-state:   serving
-health:  ok
-space:   740e402e696b17850eebc1d43a451bd1, map version 1793188210
-mode:    server
-workers:
-  740e402e696b17850eebc1d43a451bd1  ready 12s ago  1 starts
-uplink:                             eth0, ipv4 on, ipv6 off, forwarding on/on
-public listeners:
-  udp  routed 12  unauthenticated 0  no space 0  overloaded 0  rejected links 0
-  udp  routed 0   unauthenticated 0  no space 0  overloaded 0  rejected links 0
+tunnel:   serving
+health:   ok
+space:    740e402e696b17850eebc1d43a451bd1, map version 1793188210
+version:  v0.2.0
+worker:   ready 1h0m0s ago
+uplink:   eth0, ipv4 on, ipv6 off, forwarding on/on
+listeners:
+  reality  routed 12, unauthenticated 3
+links:
+  431756c42f1667bf  up 1h0m0s  rtt 31ms  reality
+  3c9da4619392d106  down       rtt -
+dropped:            router.blocked 4
 ```
+
+A device that is off is `down` here and no health problem of the server's.
 
 Other lines appear when they apply:
 
 - `maps refused: N since the node started (the service's log says why)`;
 - `retrying: yes, see the service's log`;
 - `last apply: failed at <step>`;
+- `ipv6: off in the tunnel (<code>)`;
 - `not applied as written:`, with the map's entries left out and the rules not enforced as written, each with its reason;
 - `rule preset: everything (unavailable in this space: failing closed)`;
 - `uplink: none (<code>): no space has egress`;
-- on a neighbor's line, after a link's flags its health as its transport last reported it (`healthy`, `degraded: loss`; a dialed link the node holds is asked every 2 s, an accepted one never: none shown) and, after `; `, its transport's diagnostics as `key=value` (a `reality` link's `records_out=1204`, the TLS records it wrote, `unsent_bound=16384`, and `resent_share=0.051234` once its outer connection's share was judged), and `redialed while degraded N times` once a degraded link was replaced ([link-health](link-health.md));
-- on the `route table:` line, its re-applies split by trigger where nonzero (`change`: a burst of routing events; `backstop`: a minute without one; `retry`: while the routes or the IPv6 guard fail; `resume`: the check after each new enforcement; `guard`: the guard's own event), and under it `routing events seen:` with the routing events the watcher counted, by kind (`links`, `addresses` on macOS, `routes` of other software or the kernel, `own_routes`, a route of thinkpol's gone or, on macOS, changed, by its own write or by other software removing it, `rules` on Linux, `lost`); the counters are `route_table.reapplies.<trigger>` and `route_table.events.<kind>`;
-- under `route table:`, the notes `N policy rules of other software come first and may route around the tunnel` and `N routes of other software take overlay addresses around the tunnel`.
+- `links: unknown, the worker did not answer` (or its report can't be read), on a server whose worker gives none;
+- in parentheses after a link's transport, what sets it apart: `down`, `standby`, or its health as its transport last reported it (`degraded: loss`; a dialed link the node holds is asked every 2 s, an accepted one never);
+- `route table:`, with `N policy rules of other software come first and may route around the tunnel` or `N routes of other software take overlay addresses around the tunnel`.
 
 `dropped:` lists only drop counters that are nonzero; `status -json` has every counter.
 
@@ -242,8 +259,8 @@ Other lines appear when they apply:
 
 - the schema's own field names, snake_case, the same as the local API's `Status`, so the tray reading the API and a script reading the CLI see the same names;
 - every field present: an unset one as its zero value, or `null` for a message (`data_plane` while the data plane is down, `uplink` on a device, a peer's `last_handshake` before the first, a neighbor's `up_since` while it is down; a link's `diag` is `{}` on a transport that shows nothing, and `reality`'s has no `resent_share` before its first judged window or where the OS gives no counters);
-- `schema_version` (3: 3 moved a link's `resent_share` and `unsent_bound` into its `diag`), the CLI's own, in every document whatever the service sent: bumped when a field is removed or renamed or changes type or meaning, not when one is added; a link's `diag` keys are its transport's, and renaming a built-in transport's key bumps it. Enumerated values (enums, health problems) may grow without a bump, and counters come and go (a missing one is 0). With a service older than the CLI, a field the service never sends reads as its zero value under the CLI's version;
-- enum values in lower snake_case without their type's prefix, as the text view spells them (`connected`, `ok`, `device`; the zero value is `unspecified`); otherwise protojson's value spelling: 64-bit integers as strings, timestamps in RFC 3339 UTC, durations as seconds with 0, 3, 6 or 9 fractional digits, as protojson writes them (`"3s"`, `"3.200s"`, `"0.027600s"`); an enum value the CLI's schema doesn't know (a newer service's) is `unknown`, as in the text view;
+- `schema_version` (5: 5 replaced a neighbor's `redials_tried`, `redials_moved` and `redials_kept` with `redials`, 4 renamed `connection` to `tunnel`, with new values), the CLI's own, in every document whatever the service sent: bumped when a field is removed or renamed or changes type or meaning, not when one is added; a link's `diag` keys are its transport's, and renaming a built-in transport's key bumps it. Enumerated values (enums, health problems) may grow without a bump, and counters come and go (a missing one is 0). With a service older than the CLI, a field the service never sends reads as its zero value under the CLI's version;
+- enum values in lower snake_case without their type's prefix, as the text view spells them (`running`, `ok`, `device`; the zero value is `unspecified`); otherwise protojson's value spelling: 64-bit integers as strings, timestamps in RFC 3339 UTC, durations as seconds with 0, 3, 6 or 9 fractional digits, as protojson writes them (`"3s"`, `"3.200s"`, `"0.027600s"`); an enum value the CLI's schema doesn't know (a newer service's) is `unknown`, as in the text view;
 - two-space indent, the same bytes for the same state; with `-watch`, one compact object per line (NDJSON), for line readers.
 
 ```json
@@ -252,7 +269,7 @@ Other lines appear when they apply:
   "space_id": "740e402e696b17850eebc1d43a451bd1",
   "map_version": "1793188210",
   "removed": false,
-  "connection": "connected",
+  "tunnel": "running",
   "retrying": false,
   "health": {
     "level": "ok",
@@ -271,7 +288,8 @@ Other lines appear when they apply:
         "first_hop": "431756c42f1667bf",
         "last_handshake": "2026-10-28T11:50:15.085267719Z",
         "rx_bytes": "220",
-        "tx_bytes": "276"
+        "tx_bytes": "276",
+        "name": "relay-1"
       }
     ],
     "neighbors": [
@@ -331,43 +349,31 @@ Other lines appear when they apply:
   "last_run_crashed": false,
   "last_run_unreadable": false,
   "route_scope": "all",
-  "schema_version": 3
+  "reach": { "relays_up": 1, "relays": 1, "via": "relay-1" },
+  "data_plane_error": "",
+  "schema_version": 5
 }
 ```
 
-The health problem vocabulary (`internal/agent/status.go`): `disconnected`, `removed_from_space`, `mode_mismatch` (the map makes a node run in device mode a server: it runs nothing of the map), `starting`, `retrying`, `apply_failed`, `no_link_up`, `neighbor_down`, `entries_skipped`, `worker_down`, `worker_restarted`, `links_rejected`, `rule_preset_unavailable`, `rule_preset_not_enforced` (laying out the stored preset failed before the router took it, and is retried: the router keeps the preset it had meanwhile), `rule_preset_incomplete` (the router enforces the stored preset, but laying out the rest of it, an exit's device or the OS routing table, failed and is retried), `rule_chain_unavailable` (a rule names a chain this device doesn't have, or whose exit it can't use: what the rule matches is blocked), `route_table_not_enforced`, `policy_rules_ahead`, `overlay_routes_ahead`, `ipv6_guard_not_enforced`, `ipv6_guard_unsupported`, `dns_not_protected`, `dns_upstreams_stale`, `dns_upstream_refused`, `dns_no_upstream`, `exit_no_handshake`. `dns_not_protected` comes with its causes, `health.dns_causes` (owner, 2026-11-29): short texts for a person, each one thing the user may fix, e.g. `DNS set by hand on "Wi-Fi"`, `another resolver takes names under corp.example.net ("Corp VPN")`, `another resolver takes every name (/etc/resolver)`, `the DNS override on "Wi-Fi" didn't hold`, `systemd-resolved link eth1 has domain ~example.net`, `systemd-resolved has global domain ~example.net`, `rewriting /etc/resolv.conf failed`, `pointing the system's DNS at the node failed`; a failure the OS adapter doesn't name is `unexpected, the service's log says more`. A cause names a network service by its name in the network settings, quoted, as Go quotes strings (a label the user typed may hold anything; what acts on a terminal is escaped besides, as in every string the API sends), a link by its interface name, and match domains (the first three of a longer list, each cut to 64 bytes, then how many more); never a DNS server's address, which stays in the service's log. A match domain may be a reverse zone (`2.0.192.in-addr.arpa`): it names a range of addresses another resolver answers for, never the address of a server. The text view prints them beside the problem, `degraded: dns_not_protected (DNS set by hand on "Wi-Fi"; …)`. While pointing the OS at the node fails part way, `dns_upstreams_stale` may stand beside it: the failure's causes and what the OS configuration still says of itself are both reported. The list is free-form text and may grow; a script branches on the problem code, not on a cause. A device in `network` mode never raises `dns_not_protected`: the OS gets the node's resolver for the space's names alone, every other name staying with the OS's resolvers ([routing](routing.md#overlay-only-routes)). A dialed node that never linked is listed as a neighbor, down, once a dial attempt has failed or the path layer's dial timeout (6 s) has passed since the dial started: `no_link_up` when no other neighbor is up, `neighbor_down` when another one is. `dns_no_upstream` also covers an OS that names no DNS server now (the resolver keeps asking the previous ones), and isn't raised beside `dns_upstreams_stale`. `exit_no_handshake` is an exit the device routes through (the exit of a chain its rules use), directly or behind a relay, that has left a WireGuard handshake initiation unanswered for 15 s (three of WireGuard's initiations, 5 s apart) while its first hop was up: down when the exit of the chain carrying either address family's background (`/0`) route is unanswered (a chain has one exit, so none of its exits answers), degraded for any other exit unanswered. The background route is the action with the most addresses in its family, not necessarily the default rule's: rules before it may take every address. Only a completed handshake clears it, even if the device goes idle after. While the exit's first hop is down only `no_link_up` or `neighbor_down` is raised, and when it comes back the 15 s start over from the first initiation sent since, never from one pending from before: an exit sent no initiation since its first hop came up (WireGuard stops retrying 90 s after traffic stops) isn't graded until one is, and then from that one. An exit nothing was sent to isn't graded, nor is any peer that isn't an exit (RR48).
+The health problem vocabulary (`internal/agent/status.go`): `stopped`, `removed_from_space`, `mode_mismatch` (the map makes a node run in device mode a server: it runs nothing of the map), `starting`, `retrying`, `apply_failed`, `no_link_up`, `neighbor_down`, `entries_skipped`, `worker_down`, `worker_restarted`, `links_rejected`, `rule_preset_unavailable`, `rule_preset_not_enforced` (laying out the stored preset failed before the router took it, and is retried: the router keeps the preset it had meanwhile), `rule_preset_incomplete` (the router enforces the stored preset, but laying out the rest of it, an exit's device or the OS routing table, failed and is retried), `rule_chain_unavailable` (a rule names a chain this device doesn't have, or whose exit it can't use: what the rule matches is blocked), `route_table_not_enforced`, `policy_rules_ahead`, `overlay_routes_ahead`, `ipv6_guard_not_enforced`, `ipv6_guard_unsupported`, `dns_not_protected`, `dns_upstreams_stale`, `dns_upstream_refused`, `dns_no_upstream`, `exit_no_handshake`. `dns_not_protected` comes with its causes, `health.dns_causes` (owner, 2026-11-29): short texts for a person, each one thing the user may fix, e.g. `DNS set by hand on "Wi-Fi"`, `another resolver takes names under corp.example.net ("Corp VPN")`, `another resolver takes every name (/etc/resolver)`, `the DNS override on "Wi-Fi" didn't hold`, `systemd-resolved link eth1 has domain ~example.net`, `systemd-resolved has global domain ~example.net`, `rewriting /etc/resolv.conf failed`, `pointing the system's DNS at the node failed`; a failure the OS adapter doesn't name is `unexpected, the service's log says more`. A cause names a network service by its name in the network settings, quoted, as Go quotes strings (a label the user typed may hold anything; what acts on a terminal is escaped besides, as in every string the API sends), a link by its interface name, and match domains (the first three of a longer list, each cut to 64 bytes, then how many more); never a DNS server's address, which stays in the service's log. A match domain may be a reverse zone (`2.0.192.in-addr.arpa`): it names a range of addresses another resolver answers for, never the address of a server. The text view prints them beside the problem, `degraded: dns_not_protected (DNS set by hand on "Wi-Fi"; …)`. While pointing the OS at the node fails part way, `dns_upstreams_stale` may stand beside it: the failure's causes and what the OS configuration still says of itself are both reported. The list is free-form text and may grow; a script branches on the problem code, not on a cause. A device in `network` mode never raises `dns_not_protected`: the OS gets the node's resolver for the space's names alone, every other name staying with the OS's resolvers ([routing](routing.md#overlay-only-routes)). A dialed node that never linked is listed as a neighbor, down, once a dial attempt has failed or the path layer's dial timeout (6 s) has passed since the dial started: `no_link_up` when no other neighbor is up, `neighbor_down` when another one is. `dns_no_upstream` also covers an OS that names no DNS server now (the resolver keeps asking the previous ones), and isn't raised beside `dns_upstreams_stale`. `exit_no_handshake` is an exit the device routes through (the exit of a chain its rules use), directly or behind a relay, that has left a WireGuard handshake initiation unanswered for 15 s (three of WireGuard's initiations, 5 s apart) while its first hop was up: down when the exit of the chain carrying either address family's background (`/0`) route is unanswered (a chain has one exit, so none of its exits answers), degraded for any other exit unanswered. The background route is the action with the most addresses in its family, not necessarily the default rule's: rules before it may take every address. Only a completed handshake clears it, even if the device goes idle after. While the exit's first hop is down only `no_link_up` or `neighbor_down` is raised, and when it comes back the 15 s start over from the first initiation sent since, never from one pending from before: an exit sent no initiation since its first hop came up (WireGuard stops retrying 90 s after traffic stops) isn't graded until one is, and then from that one. An exit nothing was sent to isn't graded, nor is any peer that isn't an exit (RR48).
 
 #### `connect` and `disconnect`
 
-Bring a device's data plane up or down. The service keeps running and keeps following the map. Both print the status once the change is done, the kill switch included: its line shows it as the new connection leaves it (the crash posture's hold comes with a connect and goes with a disconnect). The only flag is `-socket`.
+Bring a device's data plane up or down. The service keeps running and keeps following the map. Both print the status once the change is done, the kill switch included: its line shows it as the change leaves it (the crash posture's hold comes with a connect and goes with a disconnect). The only flag is `-socket`.
 
 ```
 $ thinkpol connect
-state:            connected
+tunnel:           running
+reach:            1 of 1 relays
 health:           ok
-space:            740e402e696b17850eebc1d43a451bd1, map version 1793188210
-mode:             device
-rule preset:      space
-connect-on-boot:  off
-interface:        tun0
-overlay:          mtu 1328, ipv6 on, 0 listeners
-egresses:         overlay (mtu 1328)
-peers:
-  3c9da4619392d106  100.64.0.3 fded:8bed:923::3  no path yet  no handshake  rx 0 B  tx 0 B
-  431756c42f1667bf  100.64.0.1 fded:8bed:923::1  no path yet  no handshake  rx 0 B  tx 0 B
-neighbors:
-  431756c42f1667bf  up 0s  rtt 31.4ms  udp (dialed active up)
-route table:        159 routes, re-applied 0 times
-dropped:            router.foreign_source 1
+…
 ```
 
 ```
 $ thinkpol disconnect
-state:        disconnected
-health:       down: disconnected
-space:        740e402e696b17850eebc1d43a451bd1, map version 1793188210
-mode:         device
-rule preset:  space (applies once connected)
+tunnel:           stopped
+health:           down: stopped
+…
 ```
 
 Calling either one twice is harmless: a second `disconnect` prints the same block and exits 0.
@@ -393,7 +399,7 @@ Switches a device's routing rules to a preset: `space` (the space's own rules), 
 
 ```
 $ thinkpol rules preset space
-state:        connected
+tunnel:       running
 health:       ok
 …
 rule preset:  space
@@ -439,16 +445,16 @@ Writes a JSON snapshot of the node's state and of what it changed on the host. I
 |---|---|---|
 | `-o` | `-` | write to this file, mode 0600, written beside it and renamed over it; `-` (or empty) prints it |
 
-The JSON is part of the v1 contract, at `schema_version` 3 (3 moved a link's `resent_share` and `unsent_bound` into its `diag`; 2 spelled the enum values in diag's `status` the text view's way, `connected` and no longer `CONNECTION_CONNECTED`), in the same convention as `status -json` (above): the schema's snake_case names, every field present, an unset one as its zero value or null, the same bytes for the same state; its `status` is the service's, and the top-level `schema_version` is the CLI's, as in `status -json`. A part the agent couldn't read has only `unreadable` set. Root and the service's user get everything. The group gets `host_parts: false`, with the routes, policy rules, guard, kill switch and DNS marked unreadable. The group's snapshot, abridged:
+The JSON is part of the v1 contract, at `schema_version` 5 (above), in the same convention as `status -json` (above): the schema's snake_case names, every field present, an unset one as its zero value or null, the same bytes for the same state; its `status` is the service's, and the top-level `schema_version` is the CLI's, as in `status -json`. A part the agent couldn't read has only `unreadable` set. Root and the service's user get everything. The group gets `host_parts: false`, with the routes, policy rules, guard, kill switch and DNS marked unreadable. The group's snapshot, abridged:
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 5,
   "taken_at": "2026-10-28T11:50:23.009313333Z",
   "os": "linux",
   "agent_version": "dev",
   "host_parts": false,
-  "status": { "mode": "device", "space_id": "740e402e696b17850eebc1d43a451bd1", "map_version": "1793188210", "connection": "connected", "…": "…" },
+  "status": { "mode": "device", "space_id": "740e402e696b17850eebc1d43a451bd1", "map_version": "1793188210", "tunnel": "running", "…": "…" },
   "tun": { "unreadable": "", "name": "thinkpol0", "index": 11, "mtu": 1328, "up": true, "running": true,
             "addresses": ["100.64.0.2/10", "fded:8bed:923::2/48", "fe80::21e2:a03c:5b23:ce92/64"] },
   "last_apply": {
@@ -887,12 +893,13 @@ Refusals travel as go-kernel domain error codes over gRPC status codes. The clie
 
 - `mode`: `device` or `server` (`unspecified`, not set, is never reported);
 - `space_id`, `map_version`, `removed`;
-- `connection`: `disconnected`, `connecting`, `connected` or `serving`;
+- `tunnel`: `stopped`, `starting`, `running`, `retrying`, `removed` or `serving`;
+- `reach`: how many of a device's relays answer, of how many, and the one carrying the background traffic; null on a server and while the data plane is down;
 - `retrying`;
 - `health`: a level (`ok`, `degraded`, `down`), its problems, and `dns_causes`, why `dns_not_protected` (empty without it; owner, 2026-11-29);
-- `data_plane`: MTU, IPv6 and why it is off, last Apply error, peers, neighbors and their links, egresses, skipped entries, listeners, and counters by name;
+- `data_plane`: MTU, IPv6 and why it is off, last Apply error, peers, neighbors and their links, egresses, skipped entries, listeners, and counters by name; a server's is its worker's report, null with `data_plane_error` (`no_answer`, `bad_report`) when a ready worker gives none;
 - `workers`, `public_listeners`, `uplink`: on a server;
-- `rule_preset`, `rules_enforced`, `rule_preset_unavailable`, `connect_on_boot`: a device's toggles (TP-048 adds the kill switch and allow-LAN here); `rules_enforced` is set only while the data plane's router enforces `rule_preset` (unset while disconnected, and while the router still enforces the preset it had; a router that enforces it while the rest of its layout is retried leaves it set, with the problem `rule_preset_incomplete`);
+- `rule_preset`, `rules_enforced`, `rule_preset_unavailable`, `connect_on_boot`: a device's toggles (TP-048 adds the kill switch and allow-LAN here); `rules_enforced` is set only while the data plane's router enforces `rule_preset` (unset while stopped, and while the router still enforces the preset it had; a router that enforces it while the rest of its layout is retried leaves it set, with the problem `rule_preset_incomplete`);
 - `maps_refused`, `last_run_crashed`, `last_run_unreadable`;
 - `agent_version`: the running agent's `thinkpol version` (TP-298), empty from an older agent;
 - `route_scope`: `all` for a device in `tunnel` mode, `overlay` in `network` mode (TP-296: the route table takes the other nodes' overlay addresses alone, the rules and the rule preset route nothing, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard); `unspecified` on a server;
@@ -900,8 +907,8 @@ Refusals travel as go-kernel domain error codes over gRPC status codes. The clie
 
 `data_plane` also has `interface`, the TUN's name.
 
-Nothing in it is a public address, a key or a secret. Nodes and spaces are opaque hex ids, and the addresses are the overlay's. Every string is sanitized by the server and again by the client.
+Nothing in it is a public address, a key or a secret. Nodes and spaces are opaque hex ids (on a device a peer also has its name in the space), and the addresses are the overlay's. Every string is sanitized by the server and again by the client.
 
 ### `Diagnostics`
 
-`schema_version` (3, the service's; `diag`'s JSON says the CLI's), `taken_at`, `os`, `agent_version`, `host_parts`, `status`, `tun`, `last_apply`, `routes`, `policy_rules`, `guard`, `kill_switch`, `dns`, `service_drop_ins`, `last_run`. `routes`, `policy_rules`, `guard`, `kill_switch` and `dns` are host parts: root's only, because they name public addresses (`kill_switch` gives its sets' sizes, not their entries); `last_run` is root's too. The schema version is bumped when a field is removed or renamed or changes type or meaning. An added field doesn't bump it.
+`schema_version` (5, the service's; `diag`'s JSON says the CLI's), `taken_at`, `os`, `agent_version`, `host_parts`, `status`, `tun`, `last_apply`, `routes`, `policy_rules`, `guard`, `kill_switch`, `dns`, `service_drop_ins`, `last_run`. `routes`, `policy_rules`, `guard`, `kill_switch` and `dns` are host parts: root's only, because they name public addresses (`kill_switch` gives its sets' sizes, not their entries); `last_run` is root's too. The schema version is bumped when a field is removed or renamed or changes type or meaning. An added field doesn't bump it.

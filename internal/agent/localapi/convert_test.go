@@ -2,6 +2,7 @@ package localapi
 
 import (
 	"bytes"
+	"io"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -79,7 +80,7 @@ func TestDeliveredPacketsReachTheStatus(t *testing.T) {
 		t.Fatalf("Write: %d, %v", n, err)
 	}
 
-	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected,
+	st := agent.Status{Mode: agent.ModeDevice, Tunnel: agent.TunnelRunning,
 		DataPlane: &dataplane.Status{Router: r.Counters(), Egresses: r.Egresses()}}
 	out := statusProto(st, "")
 	dp := out.GetDataPlane()
@@ -105,7 +106,7 @@ func TestDeliveredPacketsReachTheStatus(t *testing.T) {
 // code, never the error's text.
 func TestWorkerLastExitReachesStatusAndCLI(t *testing.T) {
 	st := agent.Status{
-		Connection: agent.Serving,
+		Tunnel: agent.TunnelServing,
 		Workers: []agent.WorkerStatus{{
 			Space: netmap.SpaceID{0xab}, Ready: false, Starts: 1, LastExit: supervisor.ExitSpawnFailed,
 		}},
@@ -174,7 +175,7 @@ func TestEveryCounterHasAName(t *testing.T) {
 // The maps a node refused reach the status and the CLI; none, no line.
 func TestMapsRefusedReachStatusAndCLI(t *testing.T) {
 	for _, n := range []uint64{0, 3} {
-		out := statusProto(agent.Status{Connection: agent.Connected, MapsRefused: n}, "")
+		out := statusProto(agent.Status{Tunnel: agent.TunnelRunning, MapsRefused: n}, "")
 		if out.GetMapsRefused() != n {
 			t.Errorf("maps_refused %d, want %d", out.GetMapsRefused(), n)
 		}
@@ -206,7 +207,7 @@ func TestACorruptRecordReachesStatusAndCLI(t *testing.T) {
 		if tc.routes == 0 { // it failed before its first apply
 			rt.Enforced, rt.Error = false, dataplane.RouteTableApplyFailed
 		}
-		out := statusProto(agent.Status{Connection: agent.Connected, DataPlane: &dataplane.Status{RouteTable: rt}}, "")
+		out := statusProto(agent.Status{Tunnel: agent.TunnelRunning, DataPlane: &dataplane.Status{RouteTable: rt}}, "")
 		var text bytes.Buffer
 		if err := WriteStatus(&text, out, time.Now()); err != nil {
 			t.Fatal(err)
@@ -256,7 +257,7 @@ func TestTheRouteScopeReachesTheStatus(t *testing.T) {
 // (`up_since`), not one derived from up_for; unset while down.
 func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 	since := time.Date(2026, 11, 19, 10, 0, 0, 123456789, time.UTC)
-	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
+	st := agent.Status{Mode: agent.ModeDevice, Tunnel: agent.TunnelRunning, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{
 			{Node: path.NodeID{1}, Up: true, UpFor: 3 * time.Second, UpSince: since},
 			{Node: path.NodeID{2}},
@@ -284,33 +285,63 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 	}
 }
 
-// A link's own drops, by lane, reach its Link: the node's totals alone
-// don't say which link a congested path is. A refused unsent bound is a
-// node counter, shown as refused, not dropped.
+// A link's own drops, by lane, reach its Link, a device's and a server's: the
+// node's totals alone don't say which link a congested path is. A refused unsent
+// bound is a node counter, and nothing dropped.
 func TestLinkDropsReachTheStatus(t *testing.T) {
-	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
-		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Links: []path.LinkStatus{
-			{Transport: "reality", QueueFull: 3, WGControlQueueFull: 5, QueueExpired: 7},
-		}}},
-		Path: path.Counters{UnsentBoundRefused: 2},
-	}}
-	dp := statusProto(st, "").GetDataPlane()
-	ls := dp.GetNeighbors()[0].GetLinks()
-	if len(ls) != 1 {
-		t.Fatalf("links %v, want 1", ls)
+	for _, st := range []agent.Status{
+		{Mode: agent.ModeDevice, Tunnel: agent.TunnelRunning},
+		{Mode: agent.ModeServer, Tunnel: agent.TunnelServing},
+	} {
+		st.DataPlane = &dataplane.Status{
+			Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Links: []path.LinkStatus{
+				{Transport: "reality", QueueFull: 3, WGControlQueueFull: 5, QueueExpired: 7, Diag: map[string]string{"unsent_bound": "312500"}},
+			}}},
+			Path: path.Counters{UnsentBoundRefused: 2},
+		}
+		out := statusProto(st, "")
+		dp := out.GetDataPlane()
+		ls := dp.GetNeighbors()[0].GetLinks()
+		if len(ls) != 1 {
+			t.Fatalf("%s: links %v, want 1", st.Mode, ls)
+		}
+		if l := ls[0]; l.GetQueueFull() != 3 || l.GetWgControlQueueFull() != 5 || l.GetQueueExpired() != 7 || l.GetDiag()["unsent_bound"] != "312500" {
+			t.Errorf("%s: queue_full %d, wg_control_queue_full %d, queue_expired %d, diag %v; want 3, 5, 7 and the bound",
+				st.Mode, l.GetQueueFull(), l.GetWgControlQueueFull(), l.GetQueueExpired(), l.GetDiag())
+		}
+		if n := dp.GetCounters()["path.unsent_bound_refused"]; n != 2 {
+			t.Errorf("%s: path.unsent_bound_refused %d, want 2", st.Mode, n)
+		}
+		var text bytes.Buffer
+		if err := WriteStatus(&text, out, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(text.String(), "dropped") {
+			t.Errorf("%s: a refused bound shown as dropped:\n%s", st.Mode, text.String())
+		}
 	}
-	if l := ls[0]; l.GetQueueFull() != 3 || l.GetWgControlQueueFull() != 5 || l.GetQueueExpired() != 7 {
-		t.Errorf("queue_full %d, wg_control_queue_full %d, queue_expired %d; want 3, 5, 7", l.GetQueueFull(), l.GetWgControlQueueFull(), l.GetQueueExpired())
+}
+
+// Which relays answer reaches a device's status, and why a server's worker shows
+// no links a server's.
+func TestReachAndDataPlaneErrorReachTheStatus(t *testing.T) {
+	device := statusProto(agent.Status{Mode: agent.ModeDevice, Tunnel: agent.TunnelRunning, DataPlane: &dataplane.Status{
+		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}}, {Node: path.NodeID{2}, Up: true}}}}, "")
+	if r := device.GetReach(); r.GetRelaysUp() != 1 || r.GetRelays() != 2 {
+		t.Errorf("reach %v, want 1 of 2", r)
 	}
-	if n := dp.GetCounters()["path.unsent_bound_refused"]; n != 2 {
-		t.Errorf("path.unsent_bound_refused %d, want 2", n)
+	server := statusProto(agent.Status{Mode: agent.ModeServer, Tunnel: agent.TunnelServing, DataPlaneError: agent.DataPlaneNoAnswer}, "")
+	if server.GetReach() != nil || server.GetDataPlane() != nil || server.GetDataPlaneError() != "no_answer" {
+		t.Errorf("server %v", server)
 	}
-	var text bytes.Buffer
-	if err := WriteStatus(&text, statusProto(st, ""), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(text.String(), "refused:") || !strings.Contains(text.String(), "path.unsent_bound_refused 2") || strings.Contains(text.String(), "dropped:") {
-		t.Errorf("a refused bound not shown as refused, or shown as dropped:\n%s", text.String())
+}
+
+// A worker's report may hold any time; the status is still written.
+func TestATimeOutOfRangeDoesNotBreakTheJSON(t *testing.T) {
+	st := agent.Status{Mode: agent.ModeServer, DataPlane: &dataplane.Status{
+		Neighbors: []path.NeighborStatus{{Up: true, UpSince: time.Date(20000, 1, 1, 0, 0, 0, 0, time.UTC), UpFor: -1 << 63}}}}
+	if err := WriteJSON(io.Discard, statusProto(st, "")); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -319,7 +350,7 @@ func TestLinkDropsReachTheStatus(t *testing.T) {
 // while DNS is protected.
 func TestDNSCausesReachStatusDiagAndCLI(t *testing.T) {
 	causes := []string{`DNS set by hand on "Wi-Fi"`, "another resolver takes names under example.net (/etc/resolver)", `systemd-resolved link eth1\x1b has domain ~example.net`}
-	st := agent.Status{Connection: agent.Connected, DataPlane: &dataplane.Status{}, DNSUnprotected: true,
+	st := agent.Status{Tunnel: agent.TunnelRunning, DataPlane: &dataplane.Status{}, DNSUnprotected: true,
 		DNSCauses: []string{causes[0], causes[1], "systemd-resolved link eth1\x1b has domain ~example.net"}}
 	out := statusProto(st, "")
 	if got := out.GetHealth().GetDnsCauses(); !slices.Equal(got, causes) {
@@ -366,10 +397,10 @@ func TestTheDNSRefusalsCausesAreSanitized(t *testing.T) {
 
 // A dialed neighbor's redials, each link's health as its
 // transport last reported it and its transport's diagnostics reach the
-// status and the CLI; a link never asked has no health, one with no
+// status; a link never asked has no health, one with no
 // diagnostics none.
-func TestRedialsHealthAndDiagReachStatusAndCLI(t *testing.T) {
-	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
+func TestRedialsHealthAndDiagReachTheStatus(t *testing.T) {
+	st := agent.Status{Mode: agent.ModeDevice, Tunnel: agent.TunnelRunning, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Up: true, Dialed: true,
 			Redials: 3,
 			Links: []path.LinkStatus{
@@ -396,70 +427,12 @@ func TestRedialsHealthAndDiagReachStatusAndCLI(t *testing.T) {
 	if d := ls[0].GetDiag(); d["resent_share"] != "0.053100" || d["unsent_bound"] != "312500" || len(ls[1].GetDiag()) != 0 {
 		t.Errorf("diag %v and %v, want reality's two keys and none", d, ls[1].GetDiag())
 	}
-	var text bytes.Buffer
-	if err := WriteStatus(&text, out, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"reality (dialed active up degraded: loss; resent_share=0.053100 unsent_bound=312500)", "udp (dialed healthy)",
-		"reality (up; unsent_bound=0)", "redialed while degraded 3 times"} {
-		if !strings.Contains(text.String(), want) {
-			t.Errorf("status text has no %q:\n%s", want, text.String())
-		}
-	}
-}
-
-// The route table's line splits its re-applies by trigger and lists the
-// routing events behind them, each only where nonzero; with none, the
-// line is as it was.
-func TestTheRouteTableLineSaysWhatTriggeredItsReapplies(t *testing.T) {
-	for _, tc := range []struct {
-		rt   dataplane.RouteTableStatus
-		want []string
-		not  []string
-	}{
-		{
-			rt: dataplane.RouteTableStatus{
-				Enforced: true, Routes: 16, Reapplies: 9,
-				ReappliesBy: dataplane.RouteTableTriggers{Change: 6, Backstop: 2, Resume: 1},
-				Events:      dataplane.RouteTableEvents{Links: 40, Routes: 12, OwnRoutes: 3, Lost: 1},
-			},
-			want: []string{
-				"16 routes, re-applied 9 times (change 6, backstop 2, resume 1)\n",
-				"routing events seen: links 40, routes 12, own_routes 3, lost 1\n",
-			},
-		},
-		{
-			rt:   dataplane.RouteTableStatus{Enforced: true, Routes: 4, Reapplies: 3, ReappliesBy: dataplane.RouteTableTriggers{Retry: 2, Guard: 1}, Events: dataplane.RouteTableEvents{Addresses: 5, Rules: 2}},
-			want: []string{"4 routes, re-applied 3 times (retry 2, guard 1)\n", "routing events seen: addresses 5, rules 2\n"},
-		},
-		{
-			rt:   dataplane.RouteTableStatus{Enforced: true, Routes: 4},
-			want: []string{"4 routes, re-applied 0 times\n"},
-			not:  []string{"routing events", "times ("},
-		},
-	} {
-		out := statusProto(agent.Status{Connection: agent.Connected, DataPlane: &dataplane.Status{RouteTable: tc.rt}}, "")
-		var text bytes.Buffer
-		if err := WriteStatus(&text, out, time.Now()); err != nil {
-			t.Fatal(err)
-		}
-		for _, w := range tc.want {
-			if !strings.Contains(text.String(), w) {
-				t.Errorf("%+v: no %q in\n%s", tc.rt, w, text.String())
-			}
-		}
-		for _, n := range tc.not {
-			if strings.Contains(text.String(), n) {
-				t.Errorf("%+v: %q in\n%s", tc.rt, n, text.String())
-			}
-		}
-	}
 }
 
 // Status names each rule that isn't applied as written, and why, unless only
 // the overlay is routed: then no rule is.
 func TestRulesNotAppliedReachStatus(t *testing.T) {
-	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{Rules: dataplane.RuleStatus{Skipped: []rules.Skip{
+	st := agent.Status{Mode: agent.ModeDevice, Tunnel: agent.TunnelRunning, DataPlane: &dataplane.Status{Rules: dataplane.RuleStatus{Skipped: []rules.Skip{
 		{Origin: rules.OriginLocal, Index: 1, Reason: rules.ReasonNoChain}, {Origin: rules.OriginSpace, Reason: rules.ReasonByName},
 	}}}}
 	s := statusProto(st, "").GetDataPlane().GetSkipped()

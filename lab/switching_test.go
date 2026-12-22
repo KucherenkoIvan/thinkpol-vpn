@@ -39,8 +39,9 @@ func TestConnectionsSwitchOnABadNetwork(t *testing.T) {
 	k := newSendQueueLabOn(t, "fallback.yaml", "")
 	badNetwork(t, k, 0)
 	k.devUp = startUp(t, k.dev)
-	waitStatus(t, k.dev, activeLink("reality"), overlayMTU(1370))
+	waitStatus(t, k.dev, activeLink("reality"), overlayMTU(1370), unsentBounds)
 	ping(t, k.dev, k.target)
+	waitStatus(t, k.server, activeLink("reality"), unsentBounds)
 	k.server.Start(t, "iperf3", "-s", "-B", k.target.String())
 	waitListeners(t, k.server, 5201, 1)
 	pings := k.dev.Start(t, "ping", "-D", "-i", "0.1", "-W", "1", k.target.String())
@@ -197,6 +198,18 @@ func activeLink(transport string) statusCheck {
 		}
 		return fmt.Errorf("no active %s link", transport)
 	}
+}
+
+// unsentBounds: every reality link that is up shows its connection's bound.
+func unsentBounds(st nodeStatus) error {
+	for _, n := range st.DataPlane.Neighbors {
+		for _, l := range n.Links {
+			if _, ok := l.unsentBound(); l.Transport == "reality" && l.Up && !ok {
+				return fmt.Errorf("the link to %s shows no unsent_bound", n.NodeID)
+			}
+		}
+	}
+	return nil
 }
 
 // linksTo: a device has n links to its neighbors, all told.
