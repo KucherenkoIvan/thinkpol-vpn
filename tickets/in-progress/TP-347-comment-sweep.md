@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: []
-owner: ""
-branch: ""
+owner: agent-tp-347
+branch: tp-347-comments
 ---
 
 ## Goal
@@ -31,3 +31,4 @@ The comments that restate code are gone, the ones that give a reason, a limit or
 
 ## Log
 - 2026-12-22 created in backlog
+- 2026-12-22 backlog → in-progress — owner: agent-tp-347, branch: tp-347-comments (six groups of packages, one agent each, merged into it)
