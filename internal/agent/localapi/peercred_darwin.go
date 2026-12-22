@@ -6,8 +6,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// callerOf reads the credentials of c's peer (LOCAL_PEERCRED): its uid and
-// its groups, the effective one first, as they were when it connected.
+// callerOf reads LOCAL_PEERCRED: the uid and at most 16 groups, the effective one
+// first, as they were when c connected.
 func callerOf(c syscall.Conn) (Caller, error) {
 	raw, err := c.SyscallConn()
 	if err != nil {

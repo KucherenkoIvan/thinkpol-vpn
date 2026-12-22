@@ -7,14 +7,10 @@ import (
 	"time"
 )
 
-// How long a Directory Services query may take (a membership lookup, or
-// finding the group's gid), and how long a membership answer is kept: a
-// user removed from the group whose session never carried it loses control
-// within membershipCacheTTL. A failure is kept briefly too, so that while
-// Directory Services is down each caller is refused at once rather than
-// after its own timeout: longer than dsTimeout, so that during an outage a
-// steady poller is refused at once more often than it waits, and shorter
-// than an answer. At most membershipCacheMax answers are kept.
+// A user removed from the group whose session never carried it loses control
+// within membershipCacheTTL. Failures are kept so that during a Directory Services
+// outage callers are refused at once: longer than dsTimeout, so that a steady poller
+// is refused more often than it waits.
 const (
 	dsTimeout            = 3 * time.Second
 	membershipCacheTTL   = 10 * time.Second
@@ -22,12 +18,8 @@ const (
 	membershipCacheMax   = 64
 )
 
-// cachedMembership is a [Membership] that asks inner, one lookup at a time
-// and each bounded by timeout whoever waits for it, and keeps each answer
-// for ttl and each failure (an error, a timeout) for failureTTL; a failure
-// is not a member. A caller that leaves stops waiting; its lookup runs on
-// and is kept. Past membershipCacheMax answers, the expired ones are
-// dropped, then all.
+// cachedMembership asks inner one lookup at a time and keeps answers and failures. A
+// caller that leaves stops waiting; its lookup runs on and is kept.
 type cachedMembership struct {
 	inner      Membership
 	timeout    time.Duration
@@ -89,10 +81,9 @@ func (m *cachedMembership) IsMember(ctx context.Context, uid, gid uint32) (bool,
 	}
 }
 
-// lookup asks inner about k, bounded by timeout, and keeps the answer.
-// What Directory Services says doesn't depend on who asked, so the lookup
-// doesn't end with its caller. inner must not panic: lookup runs on its
-// own goroutine, which grpckit's panic recovery doesn't cover.
+// lookup doesn't end with its caller: the answer doesn't depend on who asked. inner
+// must not panic: lookup runs on its own goroutine, which grpckit's panic recovery
+// doesn't cover.
 func (m *cachedMembership) lookup(k membershipKey) membershipAnswer {
 	ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
 	defer cancel()

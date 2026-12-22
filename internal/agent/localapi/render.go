@@ -17,10 +17,8 @@ import (
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-// The renderers write what a Client returned, already sanitized, for a
-// person; json.go's write it for a script.
+// The renderers write what a Client returned, which is already sanitized.
 
-// WriteStatus writes st as of now.
 func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	line := func(format string, args ...any) { _, _ = fmt.Fprintf(tw, format+"\n", args...) }
@@ -192,8 +190,6 @@ func writeNeighbors(line func(string, ...any), ns []*localapiv1.Neighbor) {
 	}
 }
 
-// nonzero lists the counters prefix+name that aren't zero, as "name n",
-// in the order given; "" if all are.
 func nonzero(counters map[string]uint64, prefix string, names ...string) string {
 	var parts []string
 	for _, name := range names {
@@ -204,7 +200,6 @@ func nonzero(counters map[string]uint64, prefix string, names ...string) string 
 	return strings.Join(parts, ", ")
 }
 
-// parenthesized is s in parentheses after a space, "" for "".
 func parenthesized(s string) string {
 	if s == "" {
 		return ""
@@ -212,7 +207,6 @@ func parenthesized(s string) string {
 	return " (" + s + ")"
 }
 
-// writeCounters writes the route table's counters, and the nonzero drops.
 func writeCounters(line func(string, ...any), counters map[string]uint64) {
 	if n := counters["route_table.routes"]; n > 0 {
 		line("route table:\t%d routes, re-applied %d times%s", n, counters["route_table.reapplies"],
@@ -254,8 +248,7 @@ func writeCounters(line func(string, ...any), counters map[string]uint64) {
 	}
 }
 
-// counterKinds are dataPlaneCounters' kinds by name; a counter the table
-// doesn't know (a newer service's) is a drop.
+// A counter the table doesn't know (a newer service's) reads as a drop.
 var counterKinds = func() map[string]counterKind {
 	m := make(map[string]counterKind, len(dataPlaneCounters))
 	for _, c := range dataPlaneCounters {
@@ -264,7 +257,6 @@ var counterKinds = func() map[string]counterKind {
 	return m
 }()
 
-// WriteSpaces writes the spaces, the active one marked.
 func WriteSpaces(w io.Writer, spaces []*localapiv1.Space) error {
 	for _, s := range spaces {
 		mark := ""
@@ -278,7 +270,6 @@ func WriteSpaces(w io.Writer, spaces []*localapiv1.Space) error {
 	return nil
 }
 
-// WriteLogLines writes log lines, after a note of how many were missed.
 func WriteLogLines(w io.Writer, lines []string, missed uint64) error {
 	if missed > 0 {
 		if _, err := fmt.Fprintf(w, "... %d lines dropped from the log before they could be sent\n", missed); err != nil {
@@ -293,8 +284,6 @@ func WriteLogLines(w io.Writer, lines []string, missed uint64) error {
 	return nil
 }
 
-// problemsWithCauses are problems with dns_not_protected followed by its
-// causes in parentheses, when the status names any.
 func problemsWithCauses(problems, dnsCauses []string) []string {
 	if len(dnsCauses) == 0 {
 		return problems
@@ -308,9 +297,6 @@ func problemsWithCauses(problems, dnsCauses []string) []string {
 	return out
 }
 
-// displayName is e's name as WriteStatus prints it, the JSON's
-// spelling: a value the schema doesn't know (a newer service's) is
-// "unknown".
 func displayName(e protoreflect.Enum) string {
 	return enumValueName(e.Descriptor(), e.Number())
 }
@@ -344,7 +330,6 @@ func byteCount(n uint64) string {
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
-// writeDeviceSettings writes a device's rule preset and toggles.
 func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 	if p := st.GetRulePreset(); p != "" {
 		switch {
@@ -372,8 +357,6 @@ func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 	}
 }
 
-// KillSwitchText says what the kill switch does now: its toggles, and
-// whether its rules are in place as meant.
 func KillSwitchText(k *localapiv1.KillSwitch) string {
 	s := onOff(k.GetOn())
 	if k.GetAllowLan() {

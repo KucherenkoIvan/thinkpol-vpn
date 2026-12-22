@@ -16,9 +16,8 @@ import (
 
 var groupName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,63}$`)
 
-// systemGroup looks a group up in Directory Services (`dscl . -read
-// /Groups/<name> PrimaryGroupID`), where macOS keeps groups made with
-// dscl or System Settings.
+// systemGroup looks in Directory Services, where macOS keeps groups made with dscl
+// or System Settings.
 func systemGroup(name string) (uint32, bool) {
 	if !groupName.MatchString(name) {
 		return 0, false
@@ -32,7 +31,6 @@ func systemGroup(name string) (uint32, bool) {
 	return parsePrimaryGroupID(string(out))
 }
 
-// parsePrimaryGroupID reads dscl's "PrimaryGroupID: 501".
 func parsePrimaryGroupID(out string) (uint32, bool) {
 	for _, line := range strings.Split(out, "\n") {
 		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "PrimaryGroupID:"); ok {
@@ -43,28 +41,21 @@ func parsePrimaryGroupID(out string) (uint32, bool) {
 	return 0, false
 }
 
-// systemMembership asks Directory Services (`dsmemberutil
-// checkmembership`), which the file system's group checks also ask:
-// unlike LOCAL_PEERCRED, it isn't limited to the login's groups or to
-// their first 16.
+// systemMembership asks dsmemberutil, as the file system's group checks do: unlike
+// LOCAL_PEERCRED, it isn't limited to the login's groups or to their first 16.
 func systemMembership() Membership {
 	return newCachedMembership(dsmemberutil{run: runBounded})
 }
 
-// runBounded runs name, killed when ctx ends; dsWaitDelay after that it
-// kills it again and stops reading its output.
+// runBounded stops reading a killed tool's output after dsWaitDelay.
 func runBounded(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.WaitDelay = dsWaitDelay
 	return cmd.Output()
 }
 
-// dsWaitDelay bounds the wait for a Directory Services tool that was
-// killed at its deadline.
 const dsWaitDelay = time.Second
 
-// dsmemberutil is a [Membership] that asks dsmemberutil by numbers,
-// through run.
 type dsmemberutil struct {
 	run func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
@@ -81,8 +72,6 @@ func (d dsmemberutil) IsMember(ctx context.Context, uid, gid uint32) (bool, erro
 	return parseCheckMembership(string(out))
 }
 
-// parseCheckMembership reads dsmemberutil's answer; anything but its two
-// sentences is an error, which quotes at most unexpectedMax bytes of it.
 func parseCheckMembership(out string) (bool, error) {
 	out = strings.TrimSpace(out)
 	switch out {
@@ -94,8 +83,6 @@ func parseCheckMembership(out string) (bool, error) {
 	return false, fmt.Errorf("dsmemberutil: unexpected answer %q", clip(out))
 }
 
-// clip cuts what dsmemberutil printed to unexpectedMax bytes, so an error
-// quoting it stays one log line.
 func clip(s string) string {
 	if len(s) > unexpectedMax {
 		return s[:unexpectedMax] + "…"

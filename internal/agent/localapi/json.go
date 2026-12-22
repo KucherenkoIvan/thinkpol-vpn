@@ -14,23 +14,13 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-// SchemaVersion is the schema of the JSON the CLI writes (`status -json`,
-// `diag`), its top-level `schema_version`. It is bumped when a field is
-// removed or renamed or its type or meaning changes, not when one is
-// added; `unreadable` texts are free-form, and enumerated string values
-// (a health problem, a route's type, an Apply's step) may grow without a
+// SchemaVersion is the JSON's top-level `schema_version`. It is bumped when a field
+// is removed or renamed or its type or meaning changes, not when one is added;
+// `unreadable` texts are free-form, and enumerated string values may grow without a
 // bump.
-//
-// 2: enum values are spelled lower snake_case without their type's
-// prefix (`connected`, not `CONNECTION_CONNECTED`), as the text view
-// spells them; diag's status was 1's only enum-bearing part.
-//
-// 3: a link's `resent_share` and `unsent_bound` moved into its `diag`,
-// strings under the same names.
 const SchemaVersion = 3
 
-// WriteJSON writes m in the JSON convention (the package doc's "JSON"),
-// indented, for a person or a script reading a whole document.
+// WriteJSON writes m in the JSON convention (the package doc's "JSON"), indented.
 func WriteJSON(w io.Writer, m proto.Message) error {
 	b, err := conventionJSON(m)
 	if err != nil {
@@ -43,8 +33,7 @@ func WriteJSON(w io.Writer, m proto.Message) error {
 	return err
 }
 
-// WriteJSONLine writes m in the JSON convention as one line, for a stream
-// of documents (`status -watch -json`) that line readers split.
+// WriteJSONLine writes m in the JSON convention as one line.
 func WriteJSONLine(w io.Writer, m proto.Message) error {
 	b, err := conventionJSON(m)
 	if err != nil {
@@ -54,12 +43,9 @@ func WriteJSONLine(w io.Writer, m proto.Message) error {
 	return err
 }
 
-// conventionJSON is m in the JSON convention, compact: the schema's own
-// names, every field present, enum values as enumValueName spells them,
-// and the top-level `schema_version` this client's SchemaVersion. The
-// version goes into the JSON, not the message, so a nil message (a
-// response without its status) is written whole, as an empty one; an
-// untyped nil, which has no schema, is an empty document.
+// conventionJSON is m in the JSON convention, compact. The version goes into the
+// JSON, not the message, so a nil message (a response without its status) is
+// written whole, as an empty one; an untyped nil has no schema.
 func conventionJSON(m proto.Message) ([]byte, error) {
 	if m == nil {
 		m = &emptypb.Empty{}
@@ -89,11 +75,8 @@ func conventionJSON(m proto.Message) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// enumValueName is the name of value n of enum ed as the JSON and the
-// text view spell it: lower case without the prefix the type gives its
-// values (HealthLevel's HEALTH_LEVEL_OK is `ok`, the zero value
-// `unspecified`). A number the schema doesn't know (a newer service's) is
-// `unknown`.
+// enumValueName is HEALTH_LEVEL_OK as `ok`. A number the schema doesn't know (a
+// newer service's) is `unknown`.
 func enumValueName(ed protoreflect.EnumDescriptor, n protoreflect.EnumNumber) string {
 	v := ed.Values().ByNumber(n)
 	if v == nil {
@@ -102,10 +85,9 @@ func enumValueName(ed protoreflect.EnumDescriptor, n protoreflect.EnumNumber) st
 	return strings.ToLower(strings.TrimPrefix(string(v.Name()), enumPrefix(ed)))
 }
 
-// enumPrefix is the prefix ed's values share: its zero value's name
-// without UNSPECIFIED (buf lint has every zero value end so), which
-// splitting the type's CamelCase name can't give for acronyms
-// (IPv6State's values start IPV6_STATE_).
+// enumPrefix takes the zero value's name without UNSPECIFIED (buf lint has every zero
+// value end so): splitting the type's CamelCase name fails for acronyms (IPv6State's
+// values start IPV6_STATE_).
 func enumPrefix(ed protoreflect.EnumDescriptor) string {
 	zero := ed.Values().ByNumber(0)
 	if zero == nil {
@@ -118,13 +100,11 @@ func enumPrefix(ed protoreflect.EnumDescriptor) string {
 	return prefix
 }
 
-// object is a JSON object with its keys in order.
 type object struct {
 	keys []string
 	vals map[string]any
 }
 
-// set sets key to v, in its place if it is there, else last.
 func (o *object) set(key string, v any) {
 	if _, ok := o.vals[key]; !ok {
 		o.keys = append(o.keys, key)
@@ -134,8 +114,7 @@ func (o *object) set(key string, v any) {
 
 func rewriteMessage(v any, md protoreflect.MessageDescriptor) {
 	obj, ok := v.(*object)
-	// The well-known types (Timestamp, Duration, Struct's NullValue) have
-	// JSON forms of their own.
+	// The well-known types have JSON forms of their own.
 	if !ok || md.ParentFile().Package() == "google.protobuf" {
 		return
 	}
@@ -166,8 +145,6 @@ func rewriteMessage(v any, md protoreflect.MessageDescriptor) {
 	}
 }
 
-// rewriteValue rewrites one value of fd's type (a list's element, a map's
-// value).
 func rewriteValue(v any, fd protoreflect.FieldDescriptor) any {
 	switch fd.Kind() {
 	case protoreflect.EnumKind:
@@ -262,8 +239,7 @@ func encodeOrdered(out *bytes.Buffer, v any) error {
 	case json.Number:
 		out.WriteString(string(v))
 	default:
-		// strings, bools and null; protojson doesn't escape HTML, so
-		// neither does this.
+		// protojson doesn't escape HTML, so neither does this.
 		enc := json.NewEncoder(out)
 		enc.SetEscapeHTML(false)
 		if err := enc.Encode(v); err != nil {
@@ -274,9 +250,8 @@ func encodeOrdered(out *bytes.Buffer, v any) error {
 	return nil
 }
 
-// stableJSON is b indented by two spaces, with a newline. protojson
-// randomizes its whitespace on purpose, differently from build to build,
-// so its output is re-indented to make it byte-stable.
+// stableJSON re-indents b: protojson randomizes its whitespace on purpose,
+// differently from build to build.
 func stableJSON(b []byte) ([]byte, error) {
 	var out bytes.Buffer
 	if err := json.Indent(&out, b, "", "  "); err != nil {

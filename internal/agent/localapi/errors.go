@@ -12,11 +12,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 )
 
-// Error is an expected refusal, sent to clients by its code. The code
-// can't be set outside this file's list: every Error is one of the values
-// declared below, all of them in [refusals] (which [Refusals] returns), or
-// one of them with a detail ([Error.withDetail]); a test fails on an Error
-// built, or a code set, anywhere else in the package.
+// Error is an expected refusal, sent to clients by its code. Every Error is one of
+// [refusals], or one of them with a detail; a test fails on one built anywhere
+// else in the package.
 type Error struct {
 	ddd.DomainError
 	code string
@@ -24,86 +22,62 @@ type Error struct {
 
 func (e Error) Error() string { return e.code }
 
-// Code is what the server sends the refusal as.
 func (e Error) Code() string { return e.code }
 
-// withDetail is e with detail riding in its code (`start_failed:tun`):
-// the interceptor sends the code alone, so the detail can't go beside it.
-// A client finds e in it ([Error.detail]).
+// withDetail puts detail in the code (`start_failed:tun`): the interceptor sends
+// the code alone, so the detail can't go beside it.
 func (e Error) withDetail(detail string) Error { return Error{code: e.code + ":" + detail} }
 
-// detail is the detail of code, when code is e's with one.
 func (e Error) detail(code string) (string, bool) { return strings.CutPrefix(code, e.code+":") }
 
-// The refusals.
 var (
-	// ErrPermissionDenied: the caller is neither root nor in the local
-	// API's group (by its credentials, or on macOS by Directory Services).
 	ErrPermissionDenied = Error{code: "permission_denied"}
-	// ErrRootOnly: the call is root's, and the caller is neither root nor
-	// the service's user. Its groups aren't asked: none grants the call.
+	// ErrRootOnly: the caller's groups aren't asked, none grants the call.
 	ErrRootOnly = Error{code: "root_only"}
-	// ErrMembershipUnknown: the call needs the group, and the OS didn't
-	// say in time whether the caller is in it (macOS: Directory Services
-	// timed out). It is refused all the same; trying again may pass.
+	// ErrMembershipUnknown: the OS didn't say in time whether the caller is
+	// in the group; trying again may pass.
 	ErrMembershipUnknown = Error{code: "membership_unknown"}
-	// ErrMembershipCheckFailed: the call needs the group, and asking the
-	// OS failed otherwise (macOS: dsmemberutil missing, failing, or
-	// answering what it never says). It is refused; trying again won't
-	// help until the OS is fixed.
+	// ErrMembershipCheckFailed: asking the OS failed otherwise; trying again
+	// won't help until the OS is fixed.
 	ErrMembershipCheckFailed = Error{code: "membership_check_failed"}
 	ErrServerMode            = Error{code: "server_mode"}
 	// ErrNotRunning: the service answers, but its node isn't running.
 	ErrNotRunning        = Error{code: "not_running"}
 	ErrPresetUnavailable = Error{code: "rule_preset_unavailable"}
-	// ErrPresetNotEnforced: the preset is stored, but laying it out failed
-	// before the router took it; the router keeps the preset it had until
-	// a retry lays it out.
+	// ErrPresetNotEnforced: the preset is stored, but the router keeps the one
+	// it had until a retry lays it out.
 	ErrPresetNotEnforced = Error{code: "rule_preset_not_enforced"}
-	// ErrPresetIncomplete: the preset is stored and the router enforces
-	// it, but laying out the rest of it failed; retried.
+	// ErrPresetIncomplete: the router enforces the preset, but laying out the
+	// rest of it failed; retried.
 	ErrPresetIncomplete = Error{code: "rule_preset_incomplete"}
 	ErrUnknownPreset    = Error{code: "unknown_rule_preset"}
-	// ErrDNSUnprotected is Connect bringing the device up while its OS
-	// may resolve names outside the node, sent with the causes
-	// (dns.Causes, joined by "; ") as the detail when it names any.
+	// ErrDNSUnprotected: the device is up, but its OS may resolve names outside
+	// the node. Its detail is the causes, if any.
 	ErrDNSUnprotected = Error{code: "dns_not_protected"}
-	// ErrStartFailed is a data plane that failed to start on Connect, sent
-	// with its step as the detail (`start_failed:<step>`); the failure
-	// itself stays in the service's log.
+	// ErrStartFailed's detail is only the step: the failure itself stays in the
+	// service's log.
 	ErrStartFailed = Error{code: "start_failed"}
-	// ErrKillSwitchNotEnforced is a kill switch toggle the node stored and
-	// acted on while the kill switch is left not as meant, sent with the
-	// reason (agent.KillSwitchError) as the detail.
+	// ErrKillSwitchNotEnforced: the toggle is stored, but the kill switch isn't
+	// as meant. Its detail is the reason (agent.KillSwitchError).
 	ErrKillSwitchNotEnforced = Error{code: "kill_switch_not_enforced"}
-	// ErrKillSwitchOverlayRoutes is turning the kill switch on while the
-	// node routes the overlay alone (config.json's mode "network"): refused,
-	// nothing stored.
+	// ErrKillSwitchOverlayRoutes: refused with nothing stored.
 	ErrKillSwitchOverlayRoutes = Error{code: "kill_switch_overlay_routes"}
-	// ErrServiceDown is nothing listening at the local API's socket: what
-	// the client finds when it dials, never sent by the server.
+	// ErrServiceDown: nothing listens at the socket. Found by the client, never
+	// sent.
 	ErrServiceDown = Error{code: "service_down"}
-	// ErrServiceNotAnswering is something accepting the local API's
-	// connection without answering diag in time (DiagnoseOrReadHost):
-	// what the client finds, never sent by the server.
+	// ErrServiceNotAnswering: something accepted diag's connection but didn't
+	// answer in time. Found by the client, never sent.
 	ErrServiceNotAnswering = Error{code: "service_not_answering"}
-	// ErrServiceRestarted is an agent answering once diag has read the
-	// host without one (DiagnoseOrReadHost): what the client finds, never
-	// sent by the server.
+	// ErrServiceRestarted: an agent answered once diag had read the host
+	// without one. Found by the client, never sent.
 	ErrServiceRestarted = Error{code: "service_restarted_during_read"}
 )
 
-// refusals are every refusal: its gRPC code, which the server sends it
-// with, and what a client tells a person of it, a detail filling the %s
-// of a refusal sent with one (detailed). A detailed refusal's code varies,
-// so it goes as grpckit's default, FailedPrecondition, the code its row
-// says; the client's own (service_down, service_not_answering,
-// service_restarted_during_read) are never sent. A refusal's wording
-// lives here only; the client's dial-time refusal reuses
-// ErrPermissionDenied's.
-// Both permission refusals ([IsPermission]) begin with "permission
-// denied", and service_down's with "the thinkpol service" (the lab checks
-// it), which stay; the rest of any message may change.
+// refusals: msg is what a client tells a person, a detail filling the %s of a
+// detailed one. A detailed refusal's code varies, so it goes as grpckit's default,
+// FailedPrecondition.
+// The lab checks how messages begin: both permission refusals with "permission
+// denied", service_down's with "the thinkpol service". The rest may change.
 var refusals = []struct {
 	err      Error
 	code     codes.Code
@@ -129,9 +103,7 @@ var refusals = []struct {
 	{ErrServiceRestarted, codes.Unavailable, "the thinkpol service came up while diag read the host", false},
 }
 
-// Refusals are every refusal a client may find in an error (errors.Is):
-// those the server sends, and the client's own ([ErrServiceDown],
-// [ErrServiceNotAnswering], [ErrServiceRestarted]).
+// Refusals are every refusal a client may find in an error with errors.Is.
 func Refusals() []Error {
 	out := make([]Error, 0, len(refusals))
 	for _, r := range refusals {
@@ -140,10 +112,7 @@ func Refusals() []Error {
 	return out
 }
 
-// refusalMsg is what a client tells a person of e, sent with detail if
-// it has one. A refusal whose message has no place for a detail takes
-// one it was sent with after it, in parentheses ([ErrDNSUnprotected]'s
-// causes): optional, so a server that sends none reads as before.
+// refusalMsg puts a detail the message has no place for after it, in parentheses.
 func refusalMsg(e Error, detail string) string {
 	for _, r := range refusals {
 		if r.err == e {
@@ -159,20 +128,14 @@ func refusalMsg(e Error, detail string) string {
 	return e.code
 }
 
-// IsPermission reports whether err is a refusal by who the caller is
-// ([ErrPermissionDenied] or [ErrRootOnly]), not a failure to find out
-// ([ErrMembershipUnknown], [ErrMembershipCheckFailed]). A UI that acts on the refusal tells the two
-// apart with errors.Is: the first asks for the group, the second for root.
+// IsPermission reports a refusal by who the caller is, not a failure to find out.
 func IsPermission(err error) bool {
 	return errors.Is(err, ErrPermissionDenied) || errors.Is(err, ErrRootOnly)
 }
 
-// startFailed is a start failure's refusal at step.
 func startFailed(step dataplane.Step) Error { return ErrStartFailed.withDetail(string(step)) }
 
-// dnsUnprotected is the refusal for causes: ErrDNSUnprotected with them,
-// sanitized (they hold names the OS was given), as its detail, alone when
-// there are none.
+// dnsUnprotected sanitizes the causes: they hold names the OS was given.
 func dnsUnprotected(causes []string) Error {
 	if len(causes) == 0 {
 		return ErrDNSUnprotected
@@ -184,7 +147,6 @@ func dnsUnprotected(causes []string) Error {
 	return ErrDNSUnprotected.withDetail(strings.Join(clean, "; "))
 }
 
-// killSwitchNotEnforced is the refusal for reason.
 func killSwitchNotEnforced(reason agent.KillSwitchError) Error {
 	return ErrKillSwitchNotEnforced.withDetail(string(reason))
 }

@@ -2,10 +2,8 @@ package localapi
 
 import "github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 
-// The route table's re-applies split by trigger and its routing events by
-// kind, counted as ReappliesPrefix+<trigger> and EventsPrefix+<kind>, in
-// the order the status shows them. One list for the counters, the text
-// status and the lab.
+// The prefixes of the route table's counters by trigger and by event kind. The lab
+// uses them too.
 const (
 	ReappliesPrefix = "route_table.reapplies."
 	EventsPrefix    = "route_table.events."
@@ -34,7 +32,6 @@ var routeTableEvents = []struct {
 	{"lost", func(e dataplane.RouteTableEvents) uint64 { return e.Lost }},
 }
 
-// RouteTableTriggers names the route table's re-apply triggers.
 func RouteTableTriggers() []string {
 	names := make([]string, len(routeTableTriggers))
 	for i, t := range routeTableTriggers {
@@ -43,8 +40,6 @@ func RouteTableTriggers() []string {
 	return names
 }
 
-// RouteTableEvents names the kinds of routing events the route table's
-// watcher counts.
 func RouteTableEvents() []string {
 	names := make([]string, len(routeTableEvents))
 	for i, e := range routeTableEvents {
@@ -53,8 +48,6 @@ func RouteTableEvents() []string {
 	return names
 }
 
-// routeTableSplitCounters are the route table's counters by trigger and
-// by event kind, as dataPlaneCounters lists counters.
 func routeTableSplitCounters() []dataPlaneCounter {
 	var cs []dataPlaneCounter
 	for _, t := range routeTableTriggers {
