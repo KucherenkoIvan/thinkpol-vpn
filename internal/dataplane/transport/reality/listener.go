@@ -21,33 +21,26 @@ import (
 )
 
 const (
-	// targetDialTimeout bounds the dial to the target at accept. A target
-	// that can't be reached closes the connection.
 	targetDialTimeout = 10 * time.Second
-	// handshakeTimeout bounds REALITY's handshake, which has no deadline
-	// of its own, once the ClientHello authenticated: a dialer holding a
-	// credential that stalls there would hold the connection for good.
+	// handshakeTimeout bounds REALITY's handshake, which has no deadline of
+	// its own: a dialer holding a credential that stalls there would hold the
+	// connection for good.
 	handshakeTimeout = 15 * time.Second
 )
 
-// detectWait bounds Listen's check of the target's certificate, and how
-// long it waits for REALITY to learn the target's post-handshake records.
-// A listener reads it at Listen.
+// detectWait bounds Listen's check of the target's certificate, and then its wait for
+// REALITY to learn the target's post-handshake records.
 var detectWait = 10 * time.Second
 
-// helloTimeout bounds reading the ClientHello, from accept: what doesn't
-// arrive in time stays spliced to the target, whose own timeouts end it
-// (no timer of the listener's shows), and frees its slot among the
-// connections being decided; with an Admission.Camouflage it goes there
-// with whatever did arrive. A listener reads it at Listen.
+// helloTimeout bounds reading the ClientHello, from accept. What doesn't arrive in time
+// stays spliced to the target, whose own timeouts end it, so no timer of the listener's
+// shows.
 var helloTimeout = 10 * time.Second
 
-// Listen implements transport.Transport. Whatever fails authentication
-// goes to the admission's camouflage; without one, the connection is
-// mirrored to the listener's target from accept and spliced to it, raw and
-// whole, which is reality's disguise. Listen fails unless the target's
-// certificate verifies for every server name and REALITY learned the
-// target's post-handshake records first.
+// Listen fails unless the target's certificate verifies for every server name and REALITY
+// learned the target's post-handshake records first. Without an admission's camouflage,
+// a connection is mirrored to the target from accept and, if it fails authentication,
+// spliced to it: reality's disguise.
 func (t *Transport) Listen(ctx context.Context, cfg transport.ListenConfig, admission transport.Admission) (transport.Listener, error) {
 	ln, ls, err := t.openListener(ctx, cfg)
 	if err != nil {
@@ -58,10 +51,8 @@ func (t *Transport) Listen(ctx context.Context, cfg transport.ListenConfig, admi
 	return l, nil
 }
 
-// openListener checks that a listener of the map can bind its address,
-// then checks its target (the target's certificate, then REALITY's
-// detection of its records), then listens: a listener that can't bind
-// never dials the target.
+// openListener checks that the address can be bound before it checks the target: a
+// listener that can't bind never dials the target.
 func (t *Transport) openListener(ctx context.Context, cfg transport.ListenConfig) (net.Listener, listenSettings, error) {
 	addr, err := netip.ParseAddrPort(cfg.Address)
 	if err != nil || !addr.Addr().IsValid() {
@@ -73,11 +64,9 @@ func (t *Transport) openListener(ctx context.Context, cfg transport.ListenConfig
 	}
 	lc := net.ListenConfig{Control: t.control}
 	network := listenNetwork(addr)
-	// Closed at once rather than held through the check: held, the port
-	// would take connections it doesn't answer for as long as the check
-	// runs (seconds), and a prober would see that; what a server's
-	// supervisor does with connections accepted before its workers know
-	// the listener is TP-278's.
+	// Closed at once rather than held through the check: held, the port would
+	// take connections it doesn't answer for as long as the check runs
+	// (seconds), and a prober would see that.
 	probe, err := lc.Listen(ctx, network, addr.String())
 	if err != nil {
 		return nil, ls, fmt.Errorf("reality: %w", err)
@@ -93,9 +82,8 @@ func (t *Transport) openListener(ctx context.Context, cfg transport.ListenConfig
 	return ln, ls, nil
 }
 
-// listenNetwork binds one address family, as the map's listeners mean it:
-// on plain "tcp", Go makes a wildcard address one dual-stack socket, so
-// 0.0.0.0:p and [::]:p would collide.
+// listenNetwork binds one address family: on plain "tcp", Go makes a wildcard address one
+// dual-stack socket, so 0.0.0.0:p and [::]:p would collide.
 func listenNetwork(ap netip.AddrPort) string {
 	if ap.Addr().Is4() || ap.Addr().Is4In6() {
 		return "tcp4"
@@ -103,14 +91,11 @@ func listenNetwork(ap netip.AddrPort) string {
 	return "tcp6"
 }
 
-// checkTarget checks a listener's target, through the transport's
-// backoff of failed checks.
 func (t *Transport) checkTarget(ctx context.Context, ls listenSettings) error {
-	// REALITY's detection verifies the target against the system roots,
-	// as verifyTarget does without targetRoots; on Linux and the BSDs
-	// crypto/x509 reads them from disk once per process, on first use,
-	// which on a loaded disk can take longer than the bounds below allow
-	// the target.
+	// REALITY's detection verifies the target against the system roots, which
+	// on Linux and the BSDs crypto/x509 reads from disk once per process, on
+	// first use. On a loaded disk that can take longer than the bounds below
+	// allow the target.
 	if err := readSystemRoots(ctx); err != nil {
 		return err
 	}
@@ -123,16 +108,14 @@ func (t *Transport) checkTarget(ctx context.Context, ls listenSettings) error {
 	})
 }
 
-// systemRoots is the process's first read of the system roots: done is
-// closed once it ended, after took is set (tests log it).
+// systemRoots is the process's first read of the system roots; took is for tests.
 var systemRoots = struct {
 	once sync.Once
 	done chan struct{}
 	took time.Duration
 }{done: make(chan struct{})}
 
-// readSystemRoots has crypto/x509 read the system roots, with no bound;
-// if ctx ends first it returns, the read going on.
+// readSystemRoots returns if ctx ends first, the read going on.
 func readSystemRoots(ctx context.Context) error {
 	systemRoots.once.Do(func() {
 		go func() {
@@ -150,8 +133,7 @@ func readSystemRoots(ctx context.Context) error {
 	}
 }
 
-// newListener is a listener on ln (nil for a worker's Handoff, which is
-// handed its connections) at addr, deciding hellos with check.
+// newListener's ln is nil for a worker's Handoff, which is handed its connections.
 func newListener(t *Transport, ln net.Listener, addr net.Addr, ls listenSettings, admission transport.Admission, check helloCheck) *listener {
 	l := &listener{
 		t:        t,
@@ -191,9 +173,8 @@ type listener struct {
 	links map[shortID][]*link // oldest first, at most linksPerCredential
 }
 
-// linksPerCredential is how many links one credential keeps: a dialer
-// replacing its link make before break (path's loss-driven redial) holds
-// the old one open beside the new until the new one proved itself.
+// linksPerCredential: a dialer replacing its link make before break (path's loss-driven
+// redial) holds the old one open beside the new until the new one proved itself.
 const linksPerCredential = 2
 
 type accepted struct {
@@ -235,8 +216,6 @@ func (l *listener) Close() error {
 	return err
 }
 
-// Rejected lists the peer links of the table the listener can't use: ones
-// reality refuses, and those sharing a short id with another (newTable).
 func (l *listener) Rejected() []transport.PeerError {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -256,9 +235,7 @@ func (l *listener) watch(changed <-chan struct{}) {
 	}
 }
 
-// apply takes a new table: links whose credential left it close
-// (ErrRevoked), links whose entry is now refused close
-// (ErrSettingsRefused), the rest pick up their new shaping.
+// apply takes a new table: links that stay pick up their new shaping.
 func (l *listener) apply(links []transport.PeerLink) {
 	l.mu.Lock()
 	prev := l.table.links
@@ -310,10 +287,6 @@ func (l *listener) acceptLoop() {
 	}
 }
 
-// serve authenticates one connection: its ClientHello, read before
-// anything is answered, must carry a sealed short id in the table, fresh
-// and not seen before. An authenticated connection's TLS handshake is
-// REALITY's, which imitates the target's.
 func (l *listener) serve(conn net.Conn) {
 	if l.camo != nil {
 		l.serveCamouflaged(conn)
@@ -335,10 +308,8 @@ func (l *listener) serve(conn net.Conn) {
 	l.handshake(conn, p.record, id, peer, func(context.Context, string, string) (net.Conn, error) { return ht, nil })
 }
 
-// serveCamouflaged is serve with an Admission.Camouflage: the hello is
-// read whole, or for helloTimeout, before anything is dialled, and what
-// fails goes to the camouflage. It counts against the gate's bound on
-// connections being decided.
+// serveCamouflaged reads the hello whole, or for helloTimeout, before anything is
+// dialled.
 func (l *listener) serveCamouflaged(conn net.Conn) {
 	if !take(l.gate.mirrors) {
 		_ = conn.Close()
@@ -372,8 +343,6 @@ func (l *listener) serveCamouflaged(conn net.Conn) {
 	l.handshake(conn, record, id, peer, d.DialContext)
 }
 
-// handshake runs REALITY's server on conn, whose ClientHello, record,
-// authenticated, with dial giving it the target, and admits the result.
 func (l *listener) handshake(conn net.Conn, record []byte, id shortID, peer transport.Identity, dial func(ctx context.Context, network, address string) (net.Conn, error)) {
 	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
 	tlsConn, err := xreality.Server(context.Background(), &replayConn{Conn: conn, prefix: record}, l.realityConfig(id, dial))
@@ -384,8 +353,6 @@ func (l *listener) handshake(conn net.Conn, record []byte, id shortID, peer tran
 	l.admit(tlsConn, conn, id, peer)
 }
 
-// authenticate checks a whole hello against the listener's own table
-// (helloCheck.check).
 func (l *listener) authenticate(record []byte) (shortID, transport.Identity, bool) {
 	id, peer, v := l.check.check(l.settings, record, l.lookup, nil)
 	return id, peer, v == transport.StreamRouted
@@ -398,8 +365,6 @@ func (l *listener) lookup(id shortID) (transport.PeerLink, bool) {
 	return pl, ok
 }
 
-// openHello opens a whole hello's seal: one ClientHello for one of the
-// server names, whose seal opens under the listener's key.
 func (ls listenSettings) openHello(record []byte) (*clientHello, sealedHello, bool) {
 	h, err := parseHello(record)
 	if err != nil || !ls.names[h.serverName] {
@@ -412,10 +377,8 @@ func (ls listenSettings) openHello(record []byte) (*clientHello, sealedHello, bo
 	return h, s, true
 }
 
-// admit makes an established connection a link and waits for Accept. The
-// credential's oldest link closes (superseded) if it would keep more than
-// linksPerCredential. A connection whose fixed unsent bound can't be set
-// is closed, and logged without its address: logs may leave the device.
+// admit makes an established connection a link and waits for Accept. A refused unsent
+// bound is logged without the address: logs may leave the device.
 func (l *listener) admit(tlsConn, tcp net.Conn, id shortID, peer transport.Identity) {
 	bound, err := l.t.boundUnsent(tcp)
 	if err != nil {
@@ -484,14 +447,11 @@ func (l *listener) realityConfig(id shortID, dial func(ctx context.Context, netw
 	}
 }
 
-// verifyTarget completes a TLS 1.3 handshake with the target for each
-// server name, through control, within wait, and fails unless its
-// certificate verifies against roots (nil: the system roots). REALITY's
-// own detection stores the same empty result for a target whose
-// certificate doesn't verify as for one that can't be reached, and the
-// target would then be imitated without its post-handshake records; and
-// REALITY imitates only a target's TLS 1.3 ServerHello, so with a target
-// that doesn't speak TLS 1.3 every authenticated handshake would fail.
+// verifyTarget completes a TLS 1.3 handshake with the target for each server name.
+// REALITY's own detection stores the same empty result for a target whose certificate
+// doesn't verify as for one that can't be reached, and the target would then be imitated
+// without its post-handshake records. And REALITY imitates only a TLS 1.3 ServerHello, so
+// with a target that doesn't speak it every authenticated handshake would fail.
 func verifyTarget(ctx context.Context, dest string, names map[string]bool, roots *x509.CertPool, wait time.Duration, control func(network, address string, c syscall.RawConn) error) error {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
@@ -501,8 +461,8 @@ func verifyTarget(ctx context.Context, dest string, names map[string]bool, roots
 			Config:    &tls.Config{ServerName: name, RootCAs: roots, MinVersion: tls.VersionTLS13},
 		}
 		c, err := d.DialContext(ctx, "tcp", dest)
-		// crypto/tls has no typed error for a version mismatch; both its
-		// own and the target's (an alert) say "protocol version".
+		// crypto/tls has no typed error for a version mismatch; both its own and
+		// the target's (an alert) say "protocol version".
 		if err != nil && strings.Contains(err.Error(), "protocol version") {
 			return fmt.Errorf("reality: target %s for %q doesn't speak TLS 1.3: %w", dest, name, err)
 		}
@@ -514,27 +474,21 @@ func verifyTarget(ctx context.Context, dest string, names map[string]bool, roots
 	return nil
 }
 
-// detect has REALITY learn the target's post-handshake records, which its
-// handshake imitates, and waits up to wait for it. REALITY keeps what it
-// learned per process; detect fails unless REALITY's detection ended for
-// every server name and ALPN: left pending (the target stalled), REALITY
-// would hold every authenticated handshake in 5-second sleeps for good.
+// detect has REALITY learn the target's post-handshake records, which its handshake
+// imitates, and waits up to wait for it. It fails unless the detection ended for every
+// server name and ALPN: left pending, REALITY would hold every authenticated handshake in
+// 5-second sleeps for good.
 //
-// REALITY's detection runs on with no deadline of its own once detect
-// gave up, and stores an empty result when it ends if its key still holds
-// a pending one, so it would overwrite a later detection's pending key.
-// Detections of a target are serialized, and a key detect gave up on is
-// left pending and marked stale: a later detect waits for that earlier
-// detection to end (failing while it runs), then forgets its result and
-// detects again.
+// REALITY's detection runs on with no deadline once detect gave up, and stores an empty
+// result when it ends if its key still holds a pending one, so it would overwrite a later
+// detection's pending key. So detections of a target are serialized, and a key detect gave
+// up on is marked stale: a later detect waits for the earlier detection to end, forgets
+// its result and detects again.
 //
-// A result on a stale key isn't yet the detection's last write: one that
-// read the target's records stores them, then closes its connection and
-// only then checks for a pending key, and that check, run on a fresh
-// detection's pending key, would store an empty result over it. So a
-// stale key's result is forgotten only once it has stood for staleGrace;
-// only detect deletes keys, so a result seen twice that far apart is the
-// same one.
+// A result on a stale key isn't yet the detection's last write: it stores the records,
+// closes its connection and only then checks for a pending key. So a stale key's result is
+// forgotten only once it has stood for staleGrace. Only detect deletes keys, so a result
+// seen twice that far apart is the same one.
 func detect(ctx context.Context, store recordsStore, dest string, names map[string]bool, wait time.Duration) error {
 	dd := detectionOf(dest)
 	dd.mu.Lock()
@@ -555,8 +509,8 @@ func detect(ctx context.Context, store recordsStore, dest string, names map[stri
 		for _, key := range keys {
 			v, ok := store.load(key)
 			if !ok {
-				// Only detect deletes keys, holding dd.mu, and
-				// store.detect ran since.
+				// Only detect deletes keys, holding dd.mu, and store.detect ran
+				// since.
 				return fmt.Errorf("%w: nothing under %q", errRecordsKeyFormat, key)
 			}
 			_, done := v.([]int)
@@ -600,20 +554,17 @@ func detect(ctx context.Context, store recordsStore, dest string, names map[stri
 	}
 }
 
-// staleGrace is how long a result on a stale key stands before detect
-// forgets it: far longer than REALITY's detection takes from storing its
-// result to its last check of the key.
+// staleGrace is far longer than REALITY's detection takes from storing its result to its
+// last check of the key.
 const staleGrace = time.Second
 
-// recordsStore is where REALITY's detection keeps a target's records:
-// upstreamRecords, or a fake in tests.
+// recordsStore is where REALITY's detection keeps a target's records; tests fake it.
 type recordsStore interface {
 	detect(cfg *xreality.Config)
 	load(key string) (any, bool)
 	delete(key string)
 }
 
-// upstreamRecords is REALITY's own detection and its per-process store.
 type upstreamRecords struct{}
 
 func (upstreamRecords) detect(cfg *xreality.Config) { xreality.DetectPostHandshakeRecordsLens(cfg) }
@@ -624,13 +575,11 @@ func (upstreamRecords) load(key string) (any, bool) {
 
 func (upstreamRecords) delete(key string) { xreality.GlobalPostHandshakeRecordsLens.Delete(key) }
 
-// errRecordsKeyFormat is detect finding nothing where REALITY keeps a
-// target's records: the pinned module's key format changed.
+// errRecordsKeyFormat: the pinned REALITY module's key format changed.
 var errRecordsKeyFormat = errors.New("reality: REALITY's records key format changed")
 
-// targetDetection serializes detect for one target and keeps the keys
-// whose detection detect gave up on, each with when a result was first
-// seen on it (zero: not yet).
+// targetDetection serializes detect for one target. stale has the keys detect gave up on,
+// each with when a result was first seen on it (zero: not yet).
 type targetDetection struct {
 	mu    sync.Mutex
 	stale map[string]time.Time
@@ -652,19 +601,16 @@ func detectionOf(dest string) *targetDetection {
 	return dd
 }
 
-// detectedALPNs is how many ALPN cases REALITY detects per server name: no
-// ALPN, http/1.1, h2.
+// detectedALPNs is REALITY's ALPN cases per server name: no ALPN, http/1.1, h2.
 const detectedALPNs = 3
 
-// recordsKey is REALITY's key for a target's records in
-// GlobalPostHandshakeRecordsLens, as record_detect.go builds it at the
-// pinned commit; TestRecordsKeyIsREALITYs fails if it changes.
+// recordsKey is REALITY's key in GlobalPostHandshakeRecordsLens, as record_detect.go
+// builds it at the pinned commit; TestRecordsKeyIsREALITYs fails if it changes.
 func recordsKey(dest, serverName string, alpn int) string {
 	return fmt.Sprintf("%s %s %d", dest, serverName, alpn)
 }
 
-// readRecord reads one TLS record of at most maxHelloRecord bytes; on
-// error it returns what it consumed.
+// readRecord returns what it consumed on an error too.
 func readRecord(conn net.Conn) ([]byte, error) {
 	buf := make([]byte, recordHeaderSize, recordHeaderSize+maxHelloRecord)
 	if n, err := io.ReadFull(conn, buf); err != nil {
@@ -679,9 +625,8 @@ func readRecord(conn net.Conn) ([]byte, error) {
 	return buf[:recordHeaderSize+n], err
 }
 
-// replayConn hands REALITY a connection whose first bytes, the ClientHello
-// the listener already read, are read again. REALITY splices through
-// CloseWrite, so it has one.
+// replayConn hands REALITY a connection whose ClientHello, already read, is read again.
+// REALITY splices through CloseWrite, so it has one.
 type replayConn struct {
 	net.Conn
 	prefix []byte

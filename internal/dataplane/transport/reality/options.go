@@ -10,40 +10,28 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// dialTimeout is the path layer's bound on a whole dial
-// (path.DefaultDialTimeout): a connect bound at or past it would never
-// retry.
+// dialTimeout is the path layer's bound on a whole dial (path.DefaultDialTimeout):
+// a connect bound at or past it would never retry.
 const dialTimeout = 6 * time.Second
 
-// MaxNotSentLowat is the largest unsent_limit_bytes: past 4 MiB the bound
-// holds seconds at the rates it is for. MinNotSentLowat is the smallest
-// but 0: below a few segments every write waits on the kernel.
+// Past 4 MiB the bound holds seconds at the rates it is for; below a few segments
+// every write waits on the kernel.
 const (
 	MinNotSentLowat = 4096
 	MaxNotSentLowat = 4 << 20
 )
 
-// options is reality's options object (transports.reality.options).
 type options struct {
-	// ConnectTimeout bounds each TCP connect of a dial, 500ms to under
-	// the dial's own timeout (Options.ConnectTimeout).
 	ConnectTimeout *string `json:"connect_timeout"`
 	// UnsentLimitBytes is "auto" or a whole number of bytes, 0 for the
-	// kernel's default (Options.NotSentLowat, NotSentAuto).
-	UnsentLimitBytes *json.RawMessage `json:"unsent_limit_bytes"`
-	// LossThresholdPercent is the share of bytes resent, in percent,
-	// that makes a loss window lossy: 0.5 to 50.
-	LossThresholdPercent *float64 `json:"loss_threshold_percent"`
-	// Coalesce writes queued frames as full records (link.WriteFrame).
-	Coalesce *bool `json:"coalesce"`
+	// kernel's default.
+	UnsentLimitBytes     *json.RawMessage `json:"unsent_limit_bytes"`
+	LossThresholdPercent *float64         `json:"loss_threshold_percent"`
+	Coalesce             *bool            `json:"coalesce"`
 }
 
-// Configure implements transport.Transport. It starts from the
-// transport as it is, so a key left out changes nothing: New's Options
-// (connect_timeout from ConnectTimeout, unsent_limit_bytes from
-// NotSentLowat and NotSentAuto), else the defaults, connect_timeout 2s,
-// loss_threshold_percent 4 and coalesce false. The node builds its
-// transports with unsent_limit_bytes "auto", its default.
+// Configure starts from the transport as it is, so a key left out keeps what New's
+// Options set.
 func (t *Transport) Configure(raw json.RawMessage) error {
 	var o options
 	if err := transport.DecodeOptions(raw, &o); err != nil {
@@ -78,8 +66,6 @@ func (t *Transport) Configure(raw json.RawMessage) error {
 	return nil
 }
 
-// unsentLimit reads unsent_limit_bytes: "auto", or 0 (the kernel's), or
-// MinNotSentLowat to MaxNotSentLowat bytes.
 func unsentLimit(raw json.RawMessage) (n int, auto bool, err error) {
 	want := fmt.Errorf("%s: want \"auto\", %d to %d bytes, or 0 for the kernel's default", raw, MinNotSentLowat, MaxNotSentLowat)
 	if bytes.HasPrefix(raw, []byte(`"`)) {
@@ -96,10 +82,8 @@ func unsentLimit(raw json.RawMessage) (n int, auto bool, err error) {
 	return n, false, nil
 }
 
-// LossThreshold is the share of bytes resent that makes its links' loss
-// windows lossy: the loss_threshold_percent option's. Exported as a stopgap until link health's H3b removes the path
-// layer's judge: the node gives it to that judge (path.LossRedial's
-// Threshold), so the links and the judge read loss alike.
+// LossThreshold is exported as a stopgap until the path layer's own loss judge is
+// gone: the node gives it to that judge, so the links and the judge read loss alike.
 func (t *Transport) LossThreshold() float64 {
 	if t.lossThreshold == 0 {
 		return DefaultLossThreshold

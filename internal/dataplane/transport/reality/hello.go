@@ -15,8 +15,7 @@ import (
 const (
 	recordHeaderSize = 5
 	handshakeHeader  = 4
-	// sessionIDOffset is where the session id starts in the handshake
-	// message: header [4], legacy version [2], random [32], length [1].
+	// header [4], legacy version [2], random [32], length [1]
 	sessionIDOffset = handshakeHeader + 2 + 32 + 1
 	sessionIDSize   = 32
 	sealedSize      = 16
@@ -36,14 +35,11 @@ const (
 	mlkem768KeySize      = 1184
 )
 
-// sealedVersion is what the client puts in the seal's version bytes. The
-// listener sets no version bounds, so it only has to be fixed.
+// sealedVersion only has to be fixed: the listener sets no version bounds.
 var sealedVersion = [3]byte{0, 0, 0}
 
 var errHello = errors.New("reality: not a ClientHello the listener takes")
 
-// clientHello is what the listener reads from a ClientHello before
-// answering anything.
 type clientHello struct {
 	msg        []byte // the handshake message, header included
 	random     []byte
@@ -51,14 +47,13 @@ type clientHello struct {
 	serverName string
 	tls13      bool
 	// share is the client's X25519 public key the seal is keyed with: the
-	// standalone X25519 share if there is one, else the X25519 half of
-	// X25519MLKEM768. A hello without X25519MLKEM768 before its X25519
-	// share is refused, as the REALITY server it meets refuses it.
+	// standalone share if there is one, else the X25519 half of
+	// X25519MLKEM768. A hello without X25519MLKEM768 before its X25519 share
+	// is refused, as the REALITY server it meets refuses it.
 	share []byte
 }
 
-// parseHello reads a ClientHello from record, one whole TLS record that
-// holds it alone.
+// parseHello takes one whole TLS record that holds the ClientHello alone.
 func parseHello(record []byte) (*clientHello, error) {
 	if len(record) < recordHeaderSize || record[0] != recordTypeHandshake ||
 		int(binary.BigEndian.Uint16(record[3:5])) != len(record)-recordHeaderSize {
@@ -143,8 +138,7 @@ func offersTLS13(data cryptobyte.String) (bool, bool) {
 	return found, true
 }
 
-// readShare picks the X25519 key the seal is keyed with; nil means none
-// usable, which refuses the hello.
+// readShare's key is nil when none is usable, which refuses the hello.
 func readShare(data cryptobyte.String) ([]byte, bool) {
 	var list cryptobyte.String
 	if !data.ReadUint16LengthPrefixed(&list) || !data.Empty() {
@@ -176,7 +170,6 @@ func readShare(data cryptobyte.String) ([]byte, bool) {
 	return hybrid, true
 }
 
-// sealKey derives the seal's AEAD from the X25519 shared secret.
 func sealKey(shared, random []byte) (authKey []byte, aead cipher.AEAD, err error) {
 	authKey, err = hkdf.Key(sha256.New, shared, random[:20], kdfInfo, 32)
 	if err != nil {
@@ -190,14 +183,11 @@ func sealKey(shared, random []byte) (authKey []byte, aead cipher.AEAD, err error
 	return authKey, aead, err
 }
 
-// sealedHello is what an opened session id says.
 type sealedHello struct {
 	shortID shortID
 	sent    uint32 // Unix seconds, wraps in 2106
 }
 
-// open authenticates h's session id with the listener's key: the seal
-// below, undone.
 func open(key *ecdh.PrivateKey, h *clientHello) (sealedHello, error) {
 	var s sealedHello
 	pub, err := ecdh.X25519().NewPublicKey(h.share)
@@ -227,9 +217,8 @@ func open(key *ecdh.PrivateKey, h *clientHello) (sealedHello, error) {
 	return s, nil
 }
 
-// seal writes the session id into msg, a ClientHello handshake message
-// whose session id is still zero. The seal is REALITY's wire format
-// (TP-064's Notes):
+// seal writes the session id into msg, a ClientHello handshake message whose
+// session id is still zero, in REALITY's wire format:
 //
 //	session id [32] = AES-256-GCM(key, nonce = Random[20:32],
 //	    version [3] | 0 | Unix seconds [4] | short id [8],

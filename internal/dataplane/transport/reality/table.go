@@ -2,22 +2,16 @@ package reality
 
 import "github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 
-// table is a peer table as reality reads it: the links it accepts by short
-// id, the short ids whose entry it refuses (each with why), and every peer
-// link it can't use.
+// table is a peer table as reality reads it; refused says why, by short id.
 type table struct {
 	links    map[shortID]transport.PeerLink
 	refused  map[shortID]error
 	rejected []transport.PeerError
 }
 
-// newTable checks every peer link, prev being the links of the table it
-// replaces. One reality refuses is dropped. Links sharing a short id
-// (refused ones included) are all dropped, not one guessed, with one
-// exception that keeps one space's map from knocking out another's link:
-// when they belong to different spaces and one of them, alone in its
-// space, was in prev, that one stays and only the newcomers are dropped.
-// With none in prev (both new, or a fresh start) all are dropped.
+// newTable drops every link sharing a short id (refused ones included), not one guessed.
+// The exception keeps one space's map from knocking out another's link: when they belong
+// to different spaces and one of them, alone in its space, was in prev, that one stays.
 func newTable(t *Transport, links []transport.PeerLink, prev map[shortID]transport.PeerLink) table {
 	tab := table{links: make(map[shortID]transport.PeerLink, len(links)), refused: map[shortID]error{}}
 	var order []shortID
@@ -67,8 +61,8 @@ func newTable(t *Transport, links []transport.PeerLink, prev map[shortID]transpo
 	return tab
 }
 
-// incumbent is the link of group, the usable links sharing short id id,
-// that was prev's and is the only claim on id of its space, if any.
+// incumbent is the link of group that was prev's and is its space's only claim on id, if
+// any.
 func incumbent(group []transport.PeerLink, spaces []transport.SpaceID, prev map[shortID]transport.PeerLink, id shortID) (transport.PeerLink, bool) {
 	old, ok := prev[id]
 	if !ok {
