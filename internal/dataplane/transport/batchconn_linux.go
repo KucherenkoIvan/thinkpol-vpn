@@ -26,6 +26,8 @@ type udpConn struct {
 	batches *ipv4.PacketConn
 	msgs    []ipv4.Message
 	read    []Datagram
+	// tooLong is held while the socket lets the kernel fragment.
+	tooLong sync.Mutex
 }
 
 // NewBatchConn owns c from then on.
@@ -35,11 +37,18 @@ func NewBatchConn(c *net.UDPConn) BatchConn {
 		u.msgs[i].Buffers = [][]byte{make([]byte, maxUDPPayload)}
 		u.msgs[i].OOB = make([]byte, unix.CmsgSpace(4))
 	}
-	if raw, err := c.SyscallConn(); err == nil {
-		// A kernel without it hands over each datagram as its own message.
-		_ = raw.Control(func(fd uintptr) { _ = unix.SetsockoptInt(int(fd), unix.IPPROTO_UDP, unix.UDP_GRO, 1) })
-	}
+	// A kernel without it hands over each datagram as its own message.
+	u.set(unix.IPPROTO_UDP, unix.UDP_GRO, 1)
+	// By default (WANT) the datagrams of a run would go without DF, unlike those
+	// sent alone.
+	u.set(unix.IPPROTO_IP, unix.IP_MTU_DISCOVER, unix.IP_PMTUDISC_DO)
 	return u
+}
+
+func (u *udpConn) set(level, option, value int) {
+	if raw, err := u.SyscallConn(); err == nil {
+		_ = raw.Control(func(fd uintptr) { _ = unix.SetsockoptInt(int(fd), level, option, value) })
+	}
 }
 
 func (u *udpConn) ReadBatch() ([]Datagram, error) {
@@ -112,12 +121,30 @@ func (u *udpConn) write(ds [][]byte, to net.Addr, runs bool) (last error) {
 		// The first message was refused. A run may be only because the kernel, the
 		// device or the path's MTU won't have it split.
 		first := len(msgs[0].Buffers)
-		if last = err; first > 1 {
+		switch last = err; {
+		case first > 1:
 			last = u.write(ds[:first], to, false)
+		case errors.Is(err, unix.EMSGSIZE):
+			last = u.writeFragmented(ds[0], to)
 		}
 		ds = ds[first:]
 	}
 	return last
+}
+
+// writeFragmented sends d as a socket does by default: in fragments if it is longer
+// than the kernel knows the path to carry. A run written meanwhile only lacks DF.
+func (u *udpConn) writeFragmented(d []byte, to net.Addr) (err error) {
+	u.tooLong.Lock()
+	defer u.tooLong.Unlock()
+	u.set(unix.IPPROTO_IP, unix.IP_MTU_DISCOVER, unix.IP_PMTUDISC_WANT)
+	defer u.set(unix.IPPROTO_IP, unix.IP_MTU_DISCOVER, unix.IP_PMTUDISC_DO)
+	if to == nil {
+		_, err = u.Write(d)
+	} else {
+		_, err = u.WriteTo(d, to)
+	}
+	return err
 }
 
 // runOf is how many datagrams from the first on the kernel can split from one

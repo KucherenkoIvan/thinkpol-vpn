@@ -21,7 +21,8 @@ import (
 // The control is the old budget, 1500 in the map for its links (the
 // default before TP-300): an overlay of 1320, whose full-size datagrams
 // (1480 bytes over IPv4) the path loses, so the ping fails and the upload
-// stalls.
+// stalls. Where the router's word does come back, the sender's kernel fragments
+// them and they cross.
 func TestTCPCrossesAUDPLinkOnAnMTU1450Underlay(t *testing.T) {
 	t.Parallel()
 	l := tunnelPool.Acquire(t)
@@ -36,17 +37,23 @@ nft add rule inet tp300 out icmpv6 type packet-too-big drop`, router.Interface(l
 	router.MustExec(t, "sh", "-ec", `sed 's/^    relay: true$/&\n    link_mtu: 1500/' /src/lab/maps/m0.yaml > /tmp/m0/mtu1500.yaml
 grep -q 'link_mtu: 1500' /tmp/m0/mtu1500.yaml`)
 	s4, _ := space.overlay(1)
+	t.Cleanup(func() { dev.MustExec(t, "ip", "route", "flush", "cache") }) // what it was told
 
 	for _, c := range []struct {
 		name  string
 		spec  string
 		mtu   int
+		told  bool
 		cross bool
 	}{
-		{"udp's default", space.spec, 1280, true},
-		{"the old 1500", "/tmp/m0/mtu1500.yaml", 1320, false},
+		{"udp's default", space.spec, 1280, false, true},
+		{"the old 1500", "/tmp/m0/mtu1500.yaml", 1320, false, false},
+		{"the old 1500, told", "/tmp/m0/mtu1500.yaml", 1320, true, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			if c.told {
+				router.MustExec(t, "nft", "delete", "table", "inet", "tp300")
+			}
 			space.spec = c.spec
 			envelope, version := space.build(t)
 			space.install(t, server, "server-1", envelope)
@@ -60,6 +67,10 @@ grep -q 'link_mtu: 1500' /tmp/m0/mtu1500.yaml`)
 				t.Fatalf("overlay MTU %d, want %d", st.DataPlane.MTU, c.mtu)
 			}
 			ping(t, dev, s4) // small packets cross either way
+			if c.told {
+				// The first datagram too long is lost, and brings the router's word.
+				_, _ = execResult(dev, 30*time.Second, "ping", "-M", "do", "-s", fmt.Sprint(c.mtu-28), "-c", "1", "-W", "1", s4.String())
+			}
 
 			res, err := execResult(dev, 30*time.Second, "ping", "-M", "do", "-s", fmt.Sprint(c.mtu-28), "-c", "3", "-i", "0.3", "-W", "1", s4.String())
 			if crossed := err == nil; crossed != c.cross {
