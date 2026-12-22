@@ -14,9 +14,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// watchBuffer is the subscription's receive buffer: an Apply of tens of
-// thousands of routes floods it, which is still only a change (ENOBUFS
-// signals too).
+// watchBuffer: an Apply of tens of thousands of routes floods the
+// subscription. An overflow (ENOBUFS) still signals.
 const watchBuffer = 4 << 20
 
 func (c *linuxConfigurator) Watch(ctx context.Context) (<-chan struct{}, error) {
@@ -60,9 +59,9 @@ func (c *linuxConfigurator) Watch(ctx context.Context) (<-chan struct{}, error) 
 			if err != nil {
 				return
 			}
-			// Only the kernel's events count: a process with CAP_NET_ADMIN
-			// can send to the groups too, and a malformed rule message
-			// would panic the attribute parser.
+			// Only the kernel's events count: a process with CAP_NET_ADMIN can
+			// send to the groups too, and a malformed rule message would panic
+			// the attribute parser.
 			if from == nil || from.Pid != 0 {
 				continue
 			}
@@ -79,18 +78,12 @@ func (c *linuxConfigurator) Watch(ctx context.Context) (<-chan struct{}, error) 
 
 var _ EventCounter = (*linuxConfigurator)(nil)
 
-// WatchEvents counts the events Watch signalled for (EventCounter).
 func (c *linuxConfigurator) WatchEvents() WatchEvents { return c.events.events() }
 
-// eventOf says what kind of event m is if it may call for an Apply,
-// eventNone if not: a link that came, went or changed flags (a TUN going
-// down takes its routes along without a word for IPv4), a main-table
-// default route of no owner or an on-link route of the kernel's that
-// changed, our routes deleted (eventOwnRoute, whoever deleted them), or a rule with our protocol added or deleted (a twin someone
-// added beside ours, which an Apply removes). A rule event that can't be
-// read counts; another protocol's rule never does, so other software's
-// rule churn drives no Apply. Our own adds count too: a re-Apply that
-// adds rules brings one more, which finds nothing to do.
+// eventOf is eventNone if m can't call for an Apply. A link going down takes
+// its IPv4 routes along without a word. Another protocol's rule never counts,
+// so other software's rule churn drives no Apply; one with our protocol counts
+// even when added, as it may be a twin someone put beside ours.
 func (c *linuxConfigurator) eventOf(m syscall.NetlinkMessage) watchEvent {
 	switch m.Header.Type {
 	case unix.RTM_DELLINK:

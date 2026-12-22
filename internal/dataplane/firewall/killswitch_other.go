@@ -2,5 +2,5 @@
 
 package firewall
 
-// KillSwitchPlace: no kill switch on this OS yet (Windows: TP-076).
+// KillSwitchPlace: no kill switch on this OS yet.
 const KillSwitchPlace = "none on this OS"
