@@ -19,6 +19,13 @@ func SetBridgeListing(k *KillSwitch, list func(netns int) ([]string, error)) {
 	k.listBridges = list
 }
 
+// EndWatch ends k's watch of the links and routes, as a failed socket would.
+func EndWatch(k *KillSwitch) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.stopWatch()
+}
+
 // Frames pass bridged within a bridge only when it is on its own: veth
 // and tap ports alone, and no default or gatewayed route out of it, of
 // either family, in any table, by the bridge, a port or a device on top
