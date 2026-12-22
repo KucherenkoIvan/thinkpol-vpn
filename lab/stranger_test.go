@@ -42,7 +42,7 @@ func TestAStrangerGetsTheSitesAnswer(t *testing.T) {
 	// The member connects, seen from the router, and goes.
 	c := router.Capture(t, "outbound and tcp port 443")
 	member := startUp(t, dev)
-	waitStatusFor(t, dev, 90*time.Second, nil, connection("connected"), activeLink("reality"))
+	waitStatusFor(t, dev, 90*time.Second, nil, tunnelRunning, activeLink("reality"))
 	s4, _ := space.overlay(1)
 	ping(t, dev, s4)
 	_ = member.Stop()
