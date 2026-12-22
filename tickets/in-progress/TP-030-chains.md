@@ -23,13 +23,17 @@ A rule can send traffic through a chain of nodes (entry, relays, exit), and diff
 ## Won't handle
 - Backup exits. Traffic of that chain stops; the member can pick another chain.
 - Backup entries and relays: TP-031.
+- A `geoip:` rule whose list the device doesn't have, its chain missing or not. Its addresses aren't known, so they take the next rule that isn't direct: another chain's exit, never directly. Status names the rule and the chain (RR94).
+- A name rule's traffic: only its names' DNS follows the chain, the flow follows the address rules, as before (RR29). Status says so for each such rule.
+- An exit that is also a relay or entry on a path the device keeps: the device sees it as that.
+- Large non-TCP packets toward a device whose own link is the narrowest are lost (RR72).
 
 ## Done when
 In the lab, on a bad network: one rule leaves through `ru → nl` while another goes straight to `de`. A capture on the middle relay shows only ciphertext. A rule naming a chain the device doesn't have blocks its traffic, and status says so.
 
 ## Notes
 - Most of this exists: chains and hop lists in the map, `chain:<name>` rules, one WireGuard device per exit, the check that two chains end at different exits, and a lab test with one relay (`TestEgressThroughAnExit`).
-- What is missing: a device getting only its own chains (today every device gets all of them), and proof that two chains with different exits, one of them with two relays, work at the same time.
+- What was missing: a device getting only its own chains (every device got all of them), and proof that two chains with different exits, one of them with two relays, work at the same time.
 - The older, longer notes: `git show 6005a763:tickets/backlog/TP-030-chains.md`, `git show 6005a763:tickets/backlog/TP-317-need-to-know-exits.md`. Where they differ, this ticket wins.
 
 ## Log
