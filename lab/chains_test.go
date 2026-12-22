@@ -4,7 +4,6 @@ package lab_test
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"net/netip"
 	"strconv"
@@ -381,12 +380,11 @@ func TestAChainSwitchesUnderATransfer(t *testing.T) {
 	// The chain returns only under traffic.
 	returns := func(what string) {
 		t.Helper()
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		go func() { _, _ = dev.Exec(ctx, "ping", "-i", "0.5", "-w", "100", ip(inet)) }()
+		pings := dev.Start(t, "ping", "-i", "0.5", ip(inet))
 		start := time.Now()
 		waitStatusFor(t, dev, returnTime, nil, via(ids[0]), reach(2, 2))
 		t.Logf("%s: back on the first entry after %v", what, time.Since(start).Round(time.Second))
+		_ = pings.Stop()
 	}
 
 	dev.MustExec(t, "sh", "-c", "curl -sf -o /tmp/up "+site+"/big")
