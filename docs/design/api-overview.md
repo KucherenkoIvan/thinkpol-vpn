@@ -45,7 +45,6 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 | [Configuration](#configuration) | every key, its default and where it is documented; input files; lab variables |
 | [On-disk state](#on-disk-state) | every file the node, the service and the dev tools write or read |
 | [Built since the snapshot](#built-since-the-snapshot) | what TP-140, TP-166, TP-111, TP-048, TP-141, TP-195, TP-167 and TP-133 added |
-| [Planned, not built](#planned-not-built) | what TP-183 proposes |
 | [Consistency findings](#consistency-findings) | F1–F21 with suggested verdicts |
 | [Verdicts (owner, 2026-11-07)](#verdicts-owner-2026-11-07) | the decided conventions: configuration levels, status versus diag, exit codes, naming |
 
@@ -288,32 +287,6 @@ $ thinkpol diag; echo $?      # as alice, no agent
 thinkpol diag: no agent answered, and reading the host without it is root's: its parts name public addresses: run it as root (sudo)
 77
 ```
-
-## Planned, not built
-
-**Planned, not built.** These come from the tickets' scopes. Each needs the owner's verdict before it starts. The open naming questions are listed last in each part, and the findings they touch are named.
-
-### TP-183: the node's capability ceiling (planned, not built)
-
-Split from TP-111 (owner's MVP cut, 2026-11-07); TP-111 built the `device` default, above.
-
-| Surface | Proposal |
-|---|---|
-| setting | a preset, `device` (the default) or `server`; within `server`, separate switches for ingress, egress (with `EgressAllowed`) and relaying |
-| where | `config.json` (TP-312 compares the map with its `transports` and `server` sections), plus its flags |
-| at start | a map that asks for more than the ceiling leaves the node down, with a health problem naming what was asked and what is allowed (code not named yet) |
-| while running | a map asking for more keeps the last accepted capabilities, takes the rest, and reports the refusal in health and the log. The accepted capabilities are saved, so a restart comes back to them. **Where they are saved isn't named** (a new on-disk file?) |
-| ceiling lowered | "the owner lowering the ceiling under a running map is handled the same way" (the ticket's words), so it is refused and reported in health and the log as in the row above. **Not spelled out:** what happens to capabilities already in use that the lower ceiling no longer allows |
-| macOS | a `server` preset is refused: "server nodes need Linux" |
-| docs | runbook: the operator sets the ceiling on each server |
-
-Open naming questions:
-
-- the setting's name (keep `-mode`, or something new);
-- the capability switches' spelling (F7);
-- the problem code (F5);
-- the file name and location (F1);
-- where accepted capabilities are kept.
 
 ## Consistency findings
 
