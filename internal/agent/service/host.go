@@ -17,26 +17,19 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 )
 
-// toolDirs are where the host's tools are looked up, never $PATH: install
-// runs as root.
+// Tools are never looked up in $PATH: install runs as root.
 var toolDirs = []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin"}
 
 const (
-	// updatePoll is how often an update's wait reads the agent.
 	updatePoll = 500 * time.Millisecond
 	// updateSettle is how long the agent must stay back before the update
 	// holds: one that crashes right after it is up isn't taken.
 	updateSettle = 3 * time.Second
 )
 
-// toolTimeout bounds one tool's run; stopping the agent can take
-// StopTimeoutSeconds.
+// toolTimeout leaves room for stopping the agent, up to StopTimeoutSeconds.
 const toolTimeout = 2 * StopTimeoutSeconds * time.Second
 
-// HostInstaller is the Installer for this host: its service manager, the
-// running binary, the node's default state directory, the host's agent
-// lock and plat's cleanup of a crashed agent, and the agent's runtime
-// directories.
 func HostInstaller(out io.Writer, plat agent.Platform) (Installer, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -59,11 +52,8 @@ func HostInstaller(out io.Writer, plat agent.Platform) (Installer, error) {
 	}, nil
 }
 
-// HostUpdater is the Updater for this host: its service manager, the
-// binaries run as root with the tools' environment (no SUDO_USER, so an
-// install adds no one to the group), readAgent, the running agent's
-// state through the local API, and wait, how long the agent is waited
-// on.
+// HostUpdater is the Updater for this host; wait is how long the agent is
+// waited on.
 func HostUpdater(out io.Writer, readAgent func(context.Context) (AgentState, error), wait time.Duration) (Updater, error) {
 	return Updater{
 		Installer: Installer{Root: "/", System: hostSystem(), CrashTrace: agent.CrashTracePath(), Out: out},
@@ -76,14 +66,11 @@ func HostUpdater(out io.Writer, readAgent func(context.Context) (AgentState, err
 	}, nil
 }
 
-// runBinary runs a thinkpol binary, as runTool runs a tool, in a process
-// group of its own: a Ctrl-C at the terminal reaches the update, which
-// decides what to do, not an install halfway through its stop and start.
-// lock, the update's locked journal, is the child's fd 3: the flock is
-// the open file's, so the child holds it for as long as it lives, past
-// an update killed meanwhile. The tools the child runs inherit it too
-// (an inherited descriptor isn't close-on-exec); the agent the service
-// manager starts doesn't (it is launchd's or systemd's child).
+// runBinary runs a thinkpol binary in a process group of its own: a Ctrl-C at
+// the terminal reaches the update, not an install halfway through its stop and
+// start. SUDO_USER isn't passed on, so an install adds no one to the group. The
+// child inherits lock, whose flock is the open file's: it holds until the child
+// ends, past an update killed meanwhile.
 func runBinary(ctx context.Context, lock *os.File, path string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Env = []string{"PATH=" + strings.Join(toolDirs, ":"), "LANG=C", "LC_ALL=C"}
@@ -101,8 +88,6 @@ func runBinary(ctx context.Context, lock *os.File, path string, args ...string) 
 	return string(out), nil
 }
 
-// CheckRoot refuses unless the process runs as root: the service is
-// installed for the whole host.
 func CheckRoot() error {
 	if os.Geteuid() != 0 {
 		return ErrNeedsRoot
@@ -110,8 +95,6 @@ func CheckRoot() error {
 	return nil
 }
 
-// InstallingUser is who ran sudo, to be added to the group: sudo's
-// SUDO_USER, unless that is root.
 func InstallingUser() string {
 	if u := os.Getenv("SUDO_USER"); u != "root" {
 		return u
@@ -119,10 +102,6 @@ func InstallingUser() string {
 	return ""
 }
 
-// prepareNode writes the node's config.json from init if it has none, in its
-// default state directory, and checks that directory as `thinkpol up` would
-// read it: without keys and a map, or with no config.json or one it refuses,
-// the service would only restart (agent.PrepareService).
 func prepareNode(init *agent.ConfigInit) (agent.Mode, string, error) {
 	return agent.PrepareService(agent.DefaultStateDir, init)
 }
