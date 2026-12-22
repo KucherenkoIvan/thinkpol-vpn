@@ -37,6 +37,8 @@ What happens in `ru1|ru2 -> mid1|mid2 -> nl`, with traffic on `ru1 -> mid1`. Tim
 
 Random series of cuts that always left some way through (`TestAChainFindsTheWayThatIsLeft`), some 5000 of them: under 8 s in 98 of 100, 14.4 s at worst, when the way left had itself been broken seconds before and still counts as failed.
 
+In the lab (`TestAChainSwitchesUnderATransfer`: 10 ms, 0.5% loss and 4 Mbit/s on every link, three runs), the longest time a running TCP transfer brought nothing: 2.7 to 5.0 s with the active entry killed (upload), 4.9 and 5.3 s with the entry cut from the relay behind it (download). Both transfers finished, and the chain was back on the first entry 22 to 31 s after it worked again. An idle device's capture held only its links' own probes.
+
 ## Won't handle
 - Picking the fastest node or spreading the load (`lowest-latency`, `spread`): the list is used in order. A node that is slow or loses packets but works is kept.
 - A list at the exit: a chain has one exit, and waits for it.
