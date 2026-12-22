@@ -26,8 +26,6 @@ const (
 // packet of a chain leaves anywhere but at its exit.
 func TestChains(t *testing.T) {
 	t.Parallel()
-	t0 := time.Now()
-	lap := func(w string) { t.Logf("LAP %s %v", w, time.Since(t0).Round(100*time.Millisecond)) }
 	server := func(name string) lab.NodeSpec {
 		return lab.NodeSpec{Name: name, Networks: []string{lab.NetServers}, Gateway: lab.Router, Forward: true}
 	}
@@ -36,7 +34,6 @@ func TestChains(t *testing.T) {
 	devA, inet, mid, nl := l.Node(lab.DeviceA), l.Node(lab.Internet), l.Node(serverMid), l.Node(serverNL)
 	servers := []*lab.Node{l.Node(serverRU), mid, nl, l.Node(serverDE)}
 
-	lap("started")
 	// The internet's addresses aren't private, which an exit would refuse.
 	addr := netip.MustParseAddr
 	resolver := addr("203.0.113.1")
@@ -84,7 +81,6 @@ func TestChains(t *testing.T) {
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
 		thinkpol dev keygen space -out keys >/dev/null
 		thinkpol dev keygen node -out keys server-ru server-mid server-nl server-de server-us device-a >/dev/null`)
-	lap("keys")
 	envelope, version := space.build(t)
 
 	badNetwork := func(n *lab.Node, networks ...string) {
@@ -103,7 +99,6 @@ func TestChains(t *testing.T) {
 			fmt.Sprintf(`{"server": {"egress": {"dns_upstream": ["%s:5353"]}}}`, resolver))
 		up[n] = startUp(t, n)
 	}
-	lap("servers up")
 	space.install(t, devA, "device-a", envelope)
 	devA.WriteFile(t, stateDir+"/device.json", []byte(fmt.Sprintf(`{"rules": ["cidr:%s/32 -> chain:us", "domain-suffix:us.test -> chain:us"]}`, unavailable)))
 	devA.MustExec(t, "chmod", "600", stateDir+"/device.json")
@@ -134,7 +129,6 @@ func TestChains(t *testing.T) {
 			return nil
 		})
 	}
-	lap("device up")
 	for _, s := range sites {
 		works(s.v4)
 		works(s.v6)
@@ -153,7 +147,6 @@ func TestChains(t *testing.T) {
 		}
 	}
 
-	lap("transfers")
 	if ok, out := fetch(unavailable, "/", blocked); ok {
 		t.Errorf("a rule naming a chain the device doesn't have let its traffic through: %q", out)
 	}
@@ -162,7 +155,6 @@ func TestChains(t *testing.T) {
 		t.Errorf("status doesn't say a rule names a chain the device doesn't have: %v, %v", st.Health, err)
 	}
 
-	lap("blocked")
 	nl.MustExec(t, "pkill", "-KILL", "-f", "thinkpol")
 	<-up[nl].Done()
 	for _, a := range []netip.Addr{sites[0].v4, sites[0].v6} {
@@ -171,20 +163,16 @@ func TestChains(t *testing.T) {
 		}
 	}
 	wantNoAnswer(t, devA, "down.nl.test", "a name of a chain whose exit is dead")
-	lap("dead checked")
 	works(sites[1].v4)
 	works(sites[1].v6)
 	mustResolve(t, devA, "up.de.test", false, foreignA)
-	lap("de works")
 	waitStatusFor(t, devA, exitNoHandshakeBound(), nil, problem("exit_no_handshake"))
 
-	lap("no handshake")
 	up[nl] = startUp(t, nl)
 	works(sites[0].v4)
 	works(sites[0].v6)
 	mustResolve(t, devA, "again.nl.test", false, foreignA)
 
-	lap("nl back")
 	for _, c := range []*lab.Capture{device, relay, internet} {
 		if err := c.Complete(); err != nil {
 			t.Fatal(err)
@@ -249,11 +237,9 @@ func TestChains(t *testing.T) {
 			}
 		}
 	}
-	lap("judged")
 	for n, p := range up {
 		if err := p.Stop(); err != nil {
 			t.Errorf("%s: thinkpol up exited with %v:\n%s", n.Name, err, p.Output())
 		}
 	}
-	lap("end")
 }
