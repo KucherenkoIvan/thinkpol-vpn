@@ -16,14 +16,6 @@ RUN git init -q /ndpi && cd /ndpi \
  && git checkout -q FETCH_HEAD \
  && ./autogen.sh && ./configure && make -j4 && cp example/ndpiReader /go/bin/
 
-# The real browser our traffic is compared with: Chrome for Testing's
-# headless shell, pinned.
-FROM scratch AS chrome-amd64
-ADD --checksum=sha256:698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802 https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-headless-shell-linux64.zip /chrome.zip
-FROM scratch AS chrome-arm64
-ADD --checksum=sha256:c9133d3f2ab193c266b6b5611e65d30813c8168896e15d00440df4030757bd00 https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux-arm64/chrome-headless-shell-linux-arm64.zip /chrome.zip
-FROM chrome-${TARGETARCH} AS chrome
-
 FROM debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
 # Not org.thinkpol.lab: containers inherit image labels, and that one marks
 # what tear-down may remove.
@@ -49,13 +41,26 @@ RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends iperf3 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=dpi /go/bin/OpenGFW /go/bin/ndpiReader /usr/bin/
-RUN --mount=type=bind,from=chrome,target=/chrome \
-    apt-get update && apt-get install -y --no-install-recommends unzip \
+# The real browser our traffic is compared with: Chrome for Testing's
+# headless shell, pinned. A download that crawls goes on from another
+# address of the host's.
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+      amd64) dir=linux64 sum=698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802 ;; \
+      arm64) dir=linux-arm64 sum=c9133d3f2ab193c266b6b5611e65d30813c8168896e15d00440df4030757bd00 ;; \
+      *) echo "no headless Chrome for $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && for i in $(seq 40); do \
+      curl -fsSL -C - -o /tmp/chrome.zip --connect-timeout 5 --speed-limit 300000 --speed-time 10 \
+        "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/$dir/chrome-headless-shell-$dir.zip" && break; \
+    done \
+ && echo "$sum  /tmp/chrome.zip" | sha256sum -c - \
+ && apt-get update && apt-get install -y --no-install-recommends unzip \
       libnss3 libnspr4 libglib2.0-0 libdbus-1-3 libexpat1 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 \
       libgbm1 libasound2 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 \
- && unzip -q /chrome/chrome.zip -d /usr/lib && mv /usr/lib/chrome-headless-shell-* /usr/lib/chrome \
+ && unzip -q /tmp/chrome.zip -d /usr/lib && mv "/usr/lib/chrome-headless-shell-$dir" /usr/lib/chrome \
  && ! ldd /usr/lib/chrome/chrome-headless-shell | grep 'not found' \
- && apt-get purge -y unzip && rm -rf /var/lib/apt/lists/*
+ && apt-get purge -y unzip && rm -rf /tmp/chrome.zip /var/lib/apt/lists/*
 # The lab CA, made when the image is built and private to it, and the
 # camouflage site's certificate it signs (lab.StartCamouflage): every node
 # trusts the CA as a system root, so a reality listener's certificate
