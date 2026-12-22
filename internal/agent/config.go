@@ -81,7 +81,7 @@ type Config struct {
 	// switch or IPv6 leak guard.
 	RouteScope routetable.RouteScope
 	// FailClosedAfterCrash keeps the kill switch's rules in place after a
-	// crash under the "off" and "domestic-direct" presets even with
+	// crash with split tunnel "off" or "domestic-direct" even with
 	// the toggle off (PRD D4, "Crash posture").
 	FailClosedAfterCrash bool
 	// LossRedial covers the links this node dials

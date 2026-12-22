@@ -23,7 +23,7 @@ type Node interface {
 	Status() agent.Status
 	Connect(ctx context.Context) error
 	Disconnect(ctx context.Context) error
-	SetSplitTunnel(ctx context.Context, preset string) error
+	SetSplitTunnel(ctx context.Context, splitTunnel string) error
 	SetConnectOnBoot(on bool) error
 	SetKillSwitch(ctx context.Context, on bool) error
 	SetAllowLAN(ctx context.Context, on bool) error

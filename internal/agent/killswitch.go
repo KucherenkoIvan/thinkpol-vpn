@@ -26,7 +26,7 @@ type KillSwitch interface {
 }
 
 type KillSwitchStatus struct {
-	// On and AllowLAN are the device file's toggles, else the node's
+	// On and AllowLAN are the member's choices, else config.json's
 	// defaults.
 	On, AllowLAN bool
 	// Active: the rules are meant to be in place now (On, or the crash

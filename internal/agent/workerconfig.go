@@ -16,7 +16,7 @@ import (
 
 // WorkerConfig comes over the worker's control socket, never through a file: the
 // worker runs as an unprivileged user in its own mount namespace and can't read the
-// state directory.
+// node's files.
 type WorkerConfig struct {
 	Keys  NodeKeys
 	Trust netmap.Trust

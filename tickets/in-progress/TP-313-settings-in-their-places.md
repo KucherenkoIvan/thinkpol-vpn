@@ -7,7 +7,7 @@ stream: core
 repo: thinkpol-vpn
 size: L
 depends_on: [TP-310]
-refs: [docs/design/config-revision.md#locations]
+refs: [docs/design/configuration.md#four-places]
 owner: agent-tp-313
 branch: tp-313-settings-places
 ---

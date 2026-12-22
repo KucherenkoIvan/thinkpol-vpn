@@ -40,17 +40,16 @@
 //
 // `thinkpol up` uses go-kernel's config, app and observability (and the
 // local API, grpckit and ddd). A node reads no setting from the environment.
-// What says where its files are and how it is run (-state, -map,
-// -api-socket, -api-group, -service, -connect) comes from flags alone, the
-// tagged fields of [Config] over [DefaultConfig]; every other setting from a
+// What says where its files are and how it is run (-config, -data, -cache,
+// -map, -api-socket, -api-group, -service, -connect) comes from flags alone,
+// the tagged fields of [Config] over [DefaultConfig]; every other setting from a
 // flag, then config.json, then the built-in default ([ApplySettings]). The
 // result is validated once ([Config.Validate]). app.RunWith runs the
 // adapters with the agent's logger; a first SIGINT or SIGTERM shuts the node
 // down, a second one force-quits a hung shutdown.
 //
-// [ConfigFile] (config.json in the state directory, until TP-313 gives it
-// its own place and -config; docs/design/config-revision.md "config.json")
-// is the operator's settings: one JSON object, root's, 0600, written by
+// [ConfigFile] (docs/design/configuration.md "config.json") is the
+// operator's settings: one JSON object, root's, 0600, written by
 // hand, by provisioning or by `thinkpol config init`, never by the agent. Its keys, sections, types,
 // bounds, defaults and flags come from one tagged struct, [FileConfig]:
 // walking its tags lists every key (configKeys), applies the defaults,
@@ -61,7 +60,7 @@
 // -server.roles, which replace the file's list; only those grant, so a
 // sub-key flag of an entry neither lists is refused.
 //
-// The file is strict (decodeConfigFile; [DeviceFile] is too): keys
+// The file is strict (decodeConfigFile): keys
 // match exactly (encoding/json alone ignores case), and an unknown key, a
 // key twice, a null (leave the key out for the default), a wrong type or a
 // bad value, invalid JSON, an empty file and a section of the other mode
@@ -87,8 +86,7 @@
 // default shown, so it never replaces a file or, on Unix, where it is linked
 // into place, leaves a part of one. `config check` reads the file and the
 // flags with up's own code, so the two refuse the same. What else reads the settings
-// from the state directory reads them the same way with no flag given
-// (readOperatorSettings): rollback's next start, the crash trace's device
+// reads them the same way, with no flag given (readOperatorSettings): rollback's next start, the crash trace's device
 // check, [PrepareService]. The check that a container's server runs in one is the
 // host's: up's supervisor makes it, and config check too ([CheckIsolation]).
 //
@@ -102,9 +100,8 @@
 // through [WorkerConfig]). Until link health's H3b, reality hands its
 // loss_threshold_percent back for the path layer's judge (the stopgap in
 // configureTransports), and transports.reality.redial is the node-wide
-// loss rule ([Config.LossRedial]); links.*, skip_when_degraded, udp's
-// redial and the device defaults but kill_switch and allow_lan are checked
-// and act with the tickets that use them.
+// loss rule ([Config.LossRedial]); links.*, skip_when_degraded and
+// udp's redial are checked and act with the tickets that use them.
 //
 // The lab's switches (THINKPOL_LAB_*, lab/README.md
 // "Environment") are no settings and can't weaken a real node: only
@@ -129,7 +126,7 @@
 // root only, since debug lines may quote the map.
 //
 // A device's crash trace is PRD S2's one exception: under a device's
-// service, stderr is [CrashTraceFile] in the state directory, which the
+// service, stderr is [CrashTraceFile] in the data directory, which the
 // service manager opens for each run, appending (package service, "The
 // definitions"). `up` first thing, before anything of the run writes to
 // stderr, makes the file root's and 0600 whatever the manager created it
@@ -163,7 +160,7 @@
 // none, even of the start's own error: `thinkpol config check` says it. A
 // server's start detaches the same way once the node is prepared
 // ([Node.KeepLastRun]), warning that a device's definition runs it, and
-// warns of a crash-trace it finds in its state directory otherwise. A
+// warns of a crash-trace it finds in its data directory otherwise. A
 // device that detaches (a file it couldn't empty) makes the file anew,
 // root's 0600, so its manager's next start doesn't create it with its
 // own mode. grpc's fatal errors are written to stderr
@@ -319,7 +316,7 @@
 // Status.DataPlaneError saying so.
 //
 // The service runs `up -service` ([Config.Service]). Connect-on-boot is the
-// member's toggle in the device file ([DeviceFile]), set through the local
+// member's toggle in [PreferencesFile], set through the local
 // API ([Node.SetConnectOnBoot]; PRD D5: off unless the member turns it on);
 // it takes effect at the next boot. Under the service a device keeps its
 // connect choice for the boot ([ConnectRecord]: [ConnectRecordFile] next to
@@ -341,8 +338,8 @@
 // logged and connect-on-boot decides.
 //
 // A split tunnel chosen through the local API ([Node.SetSplitTunnel]) is
-// taken by the goroutine that runs the data plane: it stores the preset
-// in [DeviceFile], hands it to the engine ([dataplane.Engine.SetRules])
+// taken by the goroutine that runs the data plane: it stores the choice
+// in [PreferencesFile], hands it to the engine ([dataplane.Engine.SetRules])
 // at once, and only then has Status show it. With no data plane running
 // (the node waits for a section, or stopped) it is stored and shown, and
 // the next start takes it (a stopped node says [ErrNotRunning], as a kill
@@ -366,32 +363,18 @@
 // [ErrSplitTunnelIncomplete]. Either way the data plane retries with its next
 // Apply, which lays out the preset the engine kept.
 //
-// The device file ([DeviceFile], device.json in the state directory) is
-// the member's toggles ([DeviceSettings]), as strict as config.json, 0600:
-//
-//	connect_on_boot  true or false: the service connects at a boot's first start
-//	split_tunnel      "space", "off" or "domestic-direct"
-//	rules            the device's own rules, ahead of the preset's, each "match -> action"
-//	kill_switch      true or false: the kill switch (below); once a member set it
-//	allow_lan        true or false: whether the kill switch lets the LAN out; once set
-//
-// Only the service writes it, atomically, every key (the kill switch's
-// once a member set them: until then the node's defaults hold), when a
-// member of the API group changes a toggle; a key left out is its
-// default. A device kept
-// its rules in rules.local ([LocalRulesFile]) before: the first start that
-// finds one (under the host lock, [Node.Adapters]) writes its preset and
-// own rules into the device file, removes rules.local and logs it; a
-// directory holding both (a start stopped between the two) keeps the
-// device file and only removes rules.local.
+// What the member chose ([PreferencesFile], docs/design/configuration.md
+// "preferences.pb") is written only by the service, atomically, when a member of
+// the API group changes a choice. One the member hasn't made is config.json's
+// device.defaults, else the built-in default ([DeviceSettings]).
 //
 // # The kill switch
 //
 // A device's kill switch ([KillSwitch], the host's: package firewall) is
 // kept by the goroutine that runs the node, never by the route table: it
 // outlives a disconnect, a stop and a crash. It is in place when the
-// toggle is on (the device file's kill_switch, else the node's), and,
-// the toggle off, under the "off" and "domestic-direct" presets
+// toggle is on (the member's, else config.json's default), and,
+// the toggle off, with split tunnel "off" or "domestic-direct"
 // while the connection is meant up (connecting, connected, retrying,
 // removed), unless config.json opts out (device.fail_closed_after_crash): the
 // crash posture, so a crash leaves it. Otherwise it is removed, and
@@ -400,7 +383,7 @@
 // refuse everything outside the overlay, which the OS routes (another
 // VPN), so the node's own kill_switch true is refused with it (exit 78),
 // [Node.SetKillSwitch] refuses to turn it on
-// ([ErrKillSwitchOverlayRoutes]), and the device file's stored "on"
+// ([ErrKillSwitchOverlayRoutes]), and the member's stored "on"
 // reads on, not enforced, [KillSwitchOverlayRoutes] (health
 // kill_switch_not_enforced): never applied. Its rules
 // ([firewall.KillSwitchRules]) are the down shape (the endpoints of the
@@ -428,8 +411,8 @@
 // toggle ([Node.SetKillSwitch], [Node.SetAllowLAN]), which return once it
 // was acted on, with a [KillSwitchNotEnforcedError] if the kill switch is
 // then not as meant (the toggle stays), or [ErrNotRunning] from a stopped
-// node (stored for its next start). A connect, a disconnect and a rule
-// preset ([Node.Connect], [Node.Disconnect], [Node.SetSplitTunnel]) also
+// node (stored for its next start). A connect, a disconnect and a split
+// tunnel ([Node.Connect], [Node.Disconnect], [Node.SetSplitTunnel]) also
 // return only once the kill switch followed them, so the Status a caller
 // reads then (and the CLI prints) is the kill switch after the change, a
 // failed apply or remove included; their error doesn't say it. A stop is no
@@ -472,60 +455,36 @@
 // retry that fails again, and again only once the status said otherwise or
 // the data plane went down.
 //
-// # The state directory
+// # A node's files
 //
-// Of its own, a node keeps its state directory ([DefaultStateDir]:
-// /var/lib/thinkpol, /private/var/lib/thinkpol on macOS; -state) on disk,
-// and on macOS the records listed under "Outside the state directory"
-// (PRD S1). [LoadState] reads it:
+// Of its own, a node keeps the four places of docs/design/configuration.md
+// "Four places" on disk, and on macOS the records listed under "What else is on
+// the host" (PRD S1). [LoadState] reads and checks them; the comment at
+// [SpaceDir] says what each file is and why nobody else may write one. A space's
+// private key found there (space.key, recovery.key) stops the node; anything
+// else unexpected is reported and not used.
 //
-//   - node.key ([NodeKeyFile]): the node's id and private keys, 0600,
-//     written once, on the node, when it is provisioned;
-//   - space.pub ([TrustFile]): the space's id and public keys, what every
-//     map is verified against;
-//   - map.bin ([MapFileName]): the newest map of the space, of which the
-//     node can open only its own section. `thinkpol up` reads and watches
-//     it and won't start without a valid one; whoever provisions or
-//     updates the node puts it there (-map names another file). Not yet:
-//     the node replacing it atomically whenever it takes a newer map from
-//     the network (TP-037);
-//   - config.json ([ConfigFile]): the node's settings (above), the
-//     operator's, never written by the agent;
-//   - device.json ([DeviceFile]), once a member set a toggle: the
-//     member's toggles, written atomically by the service when the local
-//     API changes them, and by nothing else;
-//   - blobs/ ([BlobDir]): files named by their SHA-256.
+// `thinkpol up` reads and watches the map and won't start without a valid
+// one; whoever provisions or updates the node puts it there. Not yet: the node
+// replacing it atomically whenever it takes a newer map from the network
+// (TP-037).
 //
-// A server only reads blobs/: the seeds of its space's lists that
-// provisioning put there, which the supervisor reads when it sends them to
-// a worker (one sealed memfd each, kept nowhere else). What a worker
-// fetches from peers stays in its memory, since a server uses no list
-// itself and fetches the set again after a restart. A device keeps there
-// the lists its rules use, with an index of their names, fetched from
-// peers and pruned when the map stops naming them, because it needs them
-// from the moment it starts, before any peer is reachable; the previous
-// version of a list stays until its successor is verified. Either way the
-// contents are public lists the map already names by hash, checked against
+// A server only reads its seeds: the lists of its space that provisioning put
+// there, which the supervisor reads when it sends them to a worker (one sealed
+// memfd each, kept nowhere else). What a worker fetches from peers stays in its
+// memory, since a server uses no list itself and fetches the set again after a
+// restart. A device caches the lists its rules use, with an index of their
+// names, fetched from peers and pruned when the map stops naming them, because
+// it needs them from the moment it starts, before any peer is reachable; the
+// previous version of a list stays until its successor is verified. Either way
+// the contents are public lists the map already names by hash, checked against
 // the map whenever they are read.
 //
-// The directory and its files (and the map's directory, when -map names
-// another) belong to the node's user (or root), are writable by no one
-// else and are never symlinks, and so is every directory on the way from /
-// ([trusteddir]): whoever could replace space.pub would choose the maps
-// the node trusts, and whoever could replace map.bin could put back an
-// older signed map for the node's next start (a running node refuses
-// anything older than what it has; a starting one has only the file). A
-// space's private key found there (space.key, recovery.key) stops the node;
-// anything else unexpected is reported and not used. A device file (or a
-// rules.local still to carry over) that can't be read or parsed stops the
-// node from starting rather than reading as no settings.
+// A server's workers get their keys and map from the supervisor over their
+// sockets, since they can't read the files. The agent writes no pid or log
+// file.
 //
-// `thinkpol up` writes nothing else there (a device's blobs/ aside). A
-// server's workers get their keys and map from the supervisor over their
-// sockets, since they can't read the directory. The agent writes no pid
-// or log file.
-//
-// # Outside the state directory
+// # What else is on the host
 //
 // What else a node changes on the host, each owned so that a crashed run's
 // is found and undone or taken over at the next start:

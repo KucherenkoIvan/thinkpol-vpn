@@ -21,7 +21,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 )
 
-// The device sample of docs/design/config-revision.md "config.json".
+// The device sample of docs/design/configuration.md "config.json".
 const deviceSample = `{
   "mode": "tunnel",
   "log_level": "info",

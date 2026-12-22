@@ -781,7 +781,7 @@ func TestASplitTunnelSetBeforeTheNodeRunsIsTaken(t *testing.T) {
 }
 
 // A preset request whose caller gives up before the data plane takes it
-// changes nothing: Status, the device file and the next start all keep
+// changes nothing: Status, preferences.pb and the next start all keep
 // the preset the data plane enforces.
 func TestASplitTunnelRequestTheNodeNeverTookChangesNothing(t *testing.T) {
 	s := newTestSpace(t)

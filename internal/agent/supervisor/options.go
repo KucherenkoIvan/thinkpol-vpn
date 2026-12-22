@@ -50,7 +50,7 @@ type Space struct {
 	// after Init and to the running worker when it changes.
 	Config []byte
 	// Seeds, if set, returns the space's blob seeds: the lists its map names
-	// that the state directory holds. The supervisor keeps no copy: it is
+	// that the node was provisioned with. The supervisor keeps no copy: it is
 	// called at each worker process's start and config change, and each seed
 	// goes to a process once, before the config.
 	Seeds func() [][]byte `json:"-"`

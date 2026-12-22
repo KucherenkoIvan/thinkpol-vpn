@@ -44,10 +44,10 @@ var (
 	// ErrNotRunning: the service answers, but its node isn't running.
 	ErrNotRunning             = Error{code: "not_running"}
 	ErrSplitTunnelUnavailable = Error{code: "split_tunnel_unavailable"}
-	// ErrSplitTunnelNotEnforced: the preset is stored, but the router keeps the one
+	// ErrSplitTunnelNotEnforced: the choice is stored, but the router keeps the one
 	// it had until a retry lays it out.
 	ErrSplitTunnelNotEnforced = Error{code: "split_tunnel_not_enforced"}
-	// ErrSplitTunnelIncomplete: the router enforces the preset, but laying out the
+	// ErrSplitTunnelIncomplete: the router enforces the choice, but laying out the
 	// rest of it failed; retried.
 	ErrSplitTunnelIncomplete = Error{code: "split_tunnel_incomplete"}
 	ErrUnknownSplitTunnel    = Error{code: "unknown_split_tunnel"}

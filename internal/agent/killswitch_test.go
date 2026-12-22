@@ -157,7 +157,7 @@ func inPlace(t *testing.T, host *memKillSwitches, want string) *firewall.KillSwi
 
 // The toggle puts the kill switch in place at once and keeps it across
 // a disconnect; connected it lets the TUN and the direct destinations
-// out too; off removes it. The toggles go into the device file.
+// out too; off removes it. The toggles go into preferences.pb.
 func TestTheKillSwitchFollowsItsToggle(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)

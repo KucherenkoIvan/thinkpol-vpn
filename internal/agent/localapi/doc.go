@@ -43,7 +43,7 @@
 //
 // SetKillSwitch and SetAllowLAN set a device's kill switch toggles
 // (`thinkpol kill-switch on|off`, `thinkpol allow-lan on|off`), stored in
-// its device file, and return once the node acted on them: the kill
+// its preferences, and return once the node acted on them: the kill
 // switch put in place (applied anew, so a pf skip gone since is seen),
 // changed or removed as the toggles and the crash posture say, or the
 // attempt failed (Status.kill_switch says which:
@@ -163,16 +163,13 @@
 //
 // # Split tunnels
 //
-// A preset chosen through SetSplitTunnel is stored by the service in the
-// device file ([agent.DeviceFile], device.json, with the device's own
-// rules and connect-on-boot), then handed to the engine; nothing else
-// writes it (see [agent.Node.SetSplitTunnel]). It is read like the node's
-// other files, and one that can't be read or parsed stops the node from
-// starting rather than reading as no settings. A preset the map can't build is kept
+// A split tunnel chosen through SetSplitTunnel is stored by the service in
+// [agent.PreferencesFile], then handed to the engine (see
+// [agent.Node.SetSplitTunnel]). One the map can't build is kept
 // and enforced failing closed, and the API says so
 // (`split_tunnel_unavailable`, and the status). One whose layout fails is
 // kept and retried, refused by where the failure left the router
-// (`split_tunnel_not_enforced`: the preset it had; `split_tunnel_incomplete`:
+// (`split_tunnel_not_enforced`: the one it had; `split_tunnel_incomplete`:
 // the new one, the rest missing). A node that isn't running stores it for
 // its next start, refused as not_running.
 //

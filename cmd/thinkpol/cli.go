@@ -100,7 +100,7 @@ func (c apiCommand) dial(e env, args []string, argsOK func(*flag.FlagSet) bool) 
 
 // printOutcome prints the status after a call that changes the node. A
 // failure with exitFailure may have changed the node in part (connected
-// without DNS protection, a preset kept but failing closed), so it prints
+// without DNS protection, a split tunnel kept but failing closed), so it prints
 // the current status too, if the service still answers.
 func printOutcome(ctx context.Context, e env, c *localapi.Client, st *localapiv1.Status, err error) error {
 	if err == nil {

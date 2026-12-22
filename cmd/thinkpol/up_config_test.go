@@ -12,7 +12,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
-// The samples of docs/design/config-revision.md "config.json".
+// The samples of docs/design/configuration.md "config.json".
 const (
 	deviceSampleConfig = `{
   "mode": "tunnel",

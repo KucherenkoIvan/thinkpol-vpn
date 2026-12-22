@@ -17,7 +17,7 @@ How a Windows device meets what a macOS or Linux device does on master today (TP
 | the local API over a named pipe; status, logs, diag (online and offline), rollback, the crash trace | |
 | every transport: `reality`, `udp` | |
 
-**Commands.** `up`, `connect`, `disconnect`, `status`, `spaces`, `logs`, `diag`, `rollback`, `kill-switch`, `allow-lan`, `connect-on-boot`, `rules preset`, `service install|update|uninstall`, `version`. The `dev` tools build on Windows already and aren't device commands; `worker` and `dev netns` are a Linux server's. Windows has no SIGHUP: a new map is taken within the map poll (5 s), which needs nothing new.
+**Commands.** `up`, `connect`, `disconnect`, `status`, `spaces`, `logs`, `diag`, `rollback`, `kill-switch`, `allow-lan`, `connect-on-boot`, `split-tunnel`, `service install|update|uninstall`, `version`. The `dev` tools build on Windows already and aren't device commands; `worker` and `dev netns` are a Linux server's. Windows has no SIGHUP: a new map is taken within the map poll (5 s), which needs nothing new.
 
 **Testing** (decided 2026-11-15, unchanged). The owner proves Windows on one real device: no CI runners, no VMs. Each adapter has a pure half (layouts, rule rendering, policies, definitions), unit-tested with fakes on every OS, and a thin OS half proven in device sessions: an elevated test binary built on the development machine (`GOOS=windows go test -c -tags windowsdevice`) that prints evidence and undoes its changes. Nothing is built on WFP behaviour A0 hasn't shown; where A0 says no, plan B says what changes.
 
@@ -46,12 +46,12 @@ Windows code goes in `_windows.go` files of the package that owns each seam, whe
 
 ## Files and paths
 
-Windows is built on the configuration revision's files and locations ([config-revision.md](config-revision.md#locations); owner, 2026-12-13), not on master's device file and state directory; [below](#what-the-configuration-revision-changes).
+Windows keeps its files as Linux and macOS do ([configuration](configuration.md#four-places)), at the [places approved for it](config-revision.md#locations-on-windows) (owner, 2026-12-13); [below](#what-the-configuration-revision-changes).
 
 | What | Linux (macOS) on master | Windows |
 |---|---|---|
 | binary | `/usr/local/bin/thinkpol`, `thinkpol.previous`, `.thinkpol.update.lock`, `.thinkpol.previous.aside`, `.thinkpol.staged-*` | `%ProgramFiles%\thinkpol\thinkpol.exe`, `thinkpol.previous.exe`, the same dot files; `wintun.dll` beside them (decision 12) |
-| state | `/var/lib/thinkpol` (`/private/var/lib/thinkpol`): `config.json`, `device.json`, `node.key`, `space.pub`, `map.bin`, `blobs/`, `crash-trace` (the revision: `config.json`, `space/`, `preferences.pb`, `crash-trace`, the cache's `blobs/`) | the revision's (owner, 2026-12-13): `%ProgramData%\thinkpol\config.json`, `space\` (`node.key`, `space.pub`, `map.bin`), `preferences.pb`, `crash-trace`, `cache\blobs\` |
+| the node's files | [four places](configuration.md#four-places) | `%ProgramData%\thinkpol\config.json`, `space\` (`node.key`, `space.pub`, `map.bin`), `preferences.pb`, `crash-trace`, `cache\blobs\` |
 | runtime | `/run/thinkpol` (`/private/var/db/thinkpol`): `agent.lock`, the connect record, route and resolver records | `%ProgramData%\thinkpol\run\`, every record stamped with the boot session |
 | boot session | the kernel's boot id | a nonce in the volatile key `HKLM\SOFTWARE\thinkpol\Boot` |
 | local API | `/run/thinkpol-api/api.sock` | `\\.\pipe\ProtectedPrefix\Administrators\thinkpol\api` |
@@ -139,7 +139,7 @@ Windows is built on the configuration revision's files and locations ([config-re
 
 **Going down** (a tunnel drop or a disconnect) **closes the dynamic session** (`FwpmEngineClose0`): BFE deletes all of it at once [17], where deletes by key could half-fail and leave the old `Direct` open. Then the static sets change by key: on a disconnect the guard goes, and the kill switch too unless the toggle or the crash posture holds it. The next connect opens a new dynamic session.
 - **Leaks:** between the drop and the close, as on every OS. A close that errs still drops the handle; if enumeration then finds a dynamic filter of ours, the agent exits non-zero and BFE ends the session as after a crash.
-- **Blocks:** between the close and the static change, the down shape plus the guard's static set; under the "space" preset with the toggle off, a tunnel drop keeps the guard without its direct IPv6 permits until the reconnect.
+- **Blocks:** between the close and the static change, the down shape plus the guard's static set; with split tunnel `space` and the toggle off, a tunnel drop keeps the guard without its direct IPv6 permits until the reconnect.
 
 - **Watches.** Each owner subscribes (`FwpmFilterSubscribeChanges0`) to its own provider's filters only; a notification triggers a re-apply under the lock, a compare that writes only differences, so the watches can't undo each other.
 - **Engine errors** are exactly a dead handle (`ERROR_INVALID_HANDLE`), `RPC_S_SERVER_UNAVAILABLE` and `FWP_E_SESSION_ABORTED`: what a BFE stop or crash produces, with every object, session and subscription gone [17][33]. On one the adapter drops both sessions, reopens with backoff, re-subscribes, and re-applies each owner's last wanted set at once, not waiting for the keeper (its gate, `agent/killswitch.go:283`, would leave up to 10 s unenforced). Any other error (`FWP_E_TIMEOUT` behind another product's transaction) fails that change alone. While BFE is down nothing is enforced (RR78).
@@ -153,7 +153,7 @@ Windows is built on the configuration revision's files and locations ([config-re
 - **Start:** the agent reports RUNNING once it holds the host lock, before the node starts, so a slow connect is not a start timeout. Its first engine open backs off until BFE answers.
 - **Stops restart.** Every stop but a shutdown exits with a non-zero service code unless install, uninstall or update marked it intended (a marker in `run\`, stamped with the boot session), so any stop is followed by a restart 5 s later; to keep it stopped, disable it first ([recovery](#recovery)). The reason is BFE: `net stop bfe` stops its dependents first, thinkpol among them, while BFE still runs; the restart starts BFE again. A0 proves the order; failing that, `sc.exe start thinkpol` or a restart brings it back (RR78).
 - **Shutdown.** Stop and preshutdown are accepted at Windows' default 10 s preshutdown timeout [35]; a stop cut short aborts any WFP transaction in flight, leaving the static set whole. A stop leaves the down shape ("a stop is not a disconnect").
-- **Connect-on-boot** is a preference in `preferences.pb` (the device file's toggle on master; owner, 2026-12-13): the boot session tells a boot's first start from a restart. A Fast Startup power-on resumes the hibernated agent rather than starting it, so connect-on-boot doesn't fire there: the agent comes back as it was left, as after sleep (A0 confirms).
+- **Connect-on-boot** is a preference in `preferences.pb`: the boot session tells a boot's first start from a restart. A Fast Startup power-on resumes the hibernated agent rather than starting it, so connect-on-boot doesn't fire there: the agent comes back as it was left, as after sleep (A0 confirms).
 
 - **Update** (TP-298 as built, W7): the same command and crash matrix, plus one step. `service install` writes the binary before it stops the service (`install.go:179`, `:186`), and the CLI itself may run from the installed path; Windows refuses to rename over a running image but renames the image itself (A0). So on Windows `replaceFile` first renames `BinaryPath` aside (`.thinkpol.displaced-*`, its name in the journal first), then renames the new file in; running processes keep their image under the new name. `wintun.dll` takes the same step (the old agent still maps it), with its own journal name. The rest holds: the previous is a hard link (NTFS has them), install stops with the intended-stop marker and starts, `syncDir` is `FlushFileBuffers` on the directory handle.
 - **New crash rows** (W7, on every OS with a fake rename): killed between the two renames, `BinaryPath` (or `wintun.dll`) is missing and the displaced copy is the replaced file; the next update, rollback or install renames it back first, and SCM's restarts fail until then (RR87: fails closed). Killed after: master's "installed" row. A displaced copy no process maps is removed by the next run, as staged copies are; a missing or stale DLL is also rewritten by the agent at start. Uninstall run from the installed binary renames it and the DLL aside and deletes it at the next boot (`MOVEFILE_DELAY_UNTIL_REBOOT`).
@@ -203,7 +203,7 @@ The gates, codes and access levels (`AccessControl`, `AccessAdmin`) are [desktop
 
 ## What the configuration revision changes
 
-[config-revision.md](config-revision.md) (approved, built before the detour: owner, 2026-12-13) lists Windows' locations, and its Q7 approved them: `config.json` and `preferences.pb` in `%ProgramData%\thinkpol\`, the space in `space\`, the cache in `cache\blobs\`, runtime records under `run\` keyed by boot. On Windows it changes only paths and file names: each is a constant in a `_windows.go` file, the trusted-directory check takes any directory, and install applies the same DACL to each new one. Nothing Windows-only reads `config.json` or `preferences.pb` itself (the agent's files do), so the Windows tickets take the revision's files as they find them.
+[config-revision.md](config-revision.md) lists Windows' locations, approved by its Q7: `config.json` and `preferences.pb` in `%ProgramData%\thinkpol\`, the space in `space\`, the cache in `cache\blobs\`, runtime records under `run\` keyed by boot. On Windows only the paths differ: each is a constant in a `_windows.go` file, the trusted-directory check takes any directory, and install applies the same DACL to each new one. Nothing Windows-only reads `config.json` or `preferences.pb` itself (the agent's files do), so the Windows tickets take the files as they find them.
 
 ## Tickets
 
@@ -230,7 +230,7 @@ Filed (2026-12-12): W1 TP-326, W2 TP-327, W3 TP-328, W4 TP-329, W5 TP-330, W6 TP
 ### The first reach
 
 W3's session B1, in order:
-0. On Windows, in an elevated terminal: the harness's `prepare` (W1) creates `%ProgramFiles%\thinkpol` and `%ProgramData%\thinkpol` with owner Administrators and the protected DACL, copies `thinkpol.exe` and `wintun.dll` in, and the node key, `space.pub` and the map into `space\`, from a given folder, and sets each file's owner to Administrators. `up` only opens the state directory (`agent/node.go:403`, `nodefile.go:185`), and a folder made by hand gets the user as owner and `%ProgramData%`'s Users ACEs, which `trusteddir` refuses.
+0. On Windows, in an elevated terminal: the harness's `prepare` (W1) creates `%ProgramFiles%\thinkpol` and `%ProgramData%\thinkpol` with owner Administrators and the protected DACL, copies `thinkpol.exe` and `wintun.dll` in, and the node key, `space.pub` and the map into `space\`, from a given folder, and sets each file's owner to Administrators. `up` only opens these directories, and a folder made by hand gets the user as owner and `%ProgramData%`'s Users ACEs, which `trusteddir` refuses.
 1. On the development machine: `thinkpol dev keygen node` for the Windows node; its device section in the map spec, with links over `reality` and over `udp` to an existing Linux server with ingress on, which the Mac also links to (devices don't listen, `netmap/section.go:447`; a server with ingress off refuses devices, `section.go:106-119`; macOS can't be a server); `thinkpol dev map build` re-signs the map.
 2. The new map goes to the server, the Mac and the folder step 0 reads; each running node takes it within its map poll. A Mac on the old map has no route to Windows.
 3. `"%ProgramFiles%\thinkpol\thinkpol.exe" up -mode network -connect` (the default `tunnel` is refused until W9, decision 20).
@@ -304,7 +304,7 @@ Layers: C = `ALE_AUTH_CONNECT`, R = `ALE_AUTH_RECV_ACCEPT`, F = `IPFORWARD` (ICS
   | by source, `ct direction reply` (:634-639) | 10, 9: from the set to the LAN ranges (`firewall.LAN`) | no direction: not replies only (below) |
   | reject (:640) | 0 block | dropped, not refused |
 
-  So a routed client reaches the TUN and back, the entries and `Direct` but its local ranges (any port, DNS included), no other LAN address, connected or not, allow-LAN or not. Both presets send `local` direct (`rules/rules.go:58-74`). A crash or the down shape drops forwarded `Direct` at once (F is per packet).
+  So a routed client reaches the TUN and back, the entries and `Direct` but its local ranges (any port, DNS included), no other LAN address, connected or not, allow-LAN or not. Split tunnels `off` and `domestic-direct` both send `local` direct (`rules.go`, `PresetRules`). A crash or the down shape drops forwarded `Direct` at once (F is per packet).
 - **Replies and NAT.** ICS and hotspot replies arrive addressed to the machine, so F can meet them only after translation; no Microsoft page says where ICS or WinNAT translate; A0 records it (plan B). Without NAT the source filters pass any packet from an entry or `Direct` to a LAN address, unsolicited too (RR88).
 - **Address sets** are one filter with consecutive remote-address conditions: conditions AND, but "consecutive conditions with the same fieldKey will be evaluated using the OR operator" [41], as wireguard-windows relies on [42]. If 10,000 don't fit one filter (A0 times it), the set is chunked into filters at the same weight and action.
 - ND and MLD can't be limited by hop limit at ALE (RR81); kernel-generated ND may never meet ALE, which A0 shows on native IPv6.

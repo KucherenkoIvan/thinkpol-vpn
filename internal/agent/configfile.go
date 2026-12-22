@@ -10,7 +10,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
-// ConfigFile is the operator's (docs/design/config-revision.md "config.json"),
+// ConfigFile is the operator's (docs/design/configuration.md "config.json"),
 // written by hand or by `thinkpol config init`, never by the agent.
 const ConfigFile = "config.json"
 

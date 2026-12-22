@@ -130,7 +130,7 @@ func killSwitchCrashAndStop(k *killSwitchLab) {
 // table back within a re-apply period when it is removed from outside.
 func killSwitchLiveAgent(k *killSwitchLab) {
 	t := k.t
-	// A member's explicit off in the device file, as in the unsplit
+	// A member's explicit off in preferences.pb, as in the unsplit
 	// sequence, not the node's default: the "off" posture must hold
 	// against it (internal/agent's package doc, "The kill switch").
 	k.thinkpol("kill-switch", "off")
@@ -209,7 +209,7 @@ done`)
 // switch, turned on, from an agent that has crashed and restarted.
 func killSwitchCrashPosture(k *killSwitchLab) {
 	t := k.t
-	// A member's explicit off in the device file, as in the unsplit
+	// A member's explicit off in preferences.pb, as in the unsplit
 	// sequence, not the node's default: the crash posture and the opt-out
 	// must hold against it (internal/agent's package doc, "The kill
 	// switch").

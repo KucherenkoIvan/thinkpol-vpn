@@ -326,8 +326,8 @@ func TestTheRollbackReportSaysWhatIsLeftAndWhatComesNext(t *testing.T) {
 			direct + ", and stays so at a service's next start in this boot: the kill switch's toggle is off\n", nil},
 		{"clear, toggle on", &RollbackReport{Parts: clear, next: nextStart{killSwitch: true}}, dns + ks + recorded +
 			direct + " until a service's next start in this boot puts the kill switch back, in the down shape: its toggle is on (`thinkpol kill-switch off` once the agent runs)\n", nil},
-		{"clear, settings unreadable", &RollbackReport{Parts: clear, next: nextStart{err: errors.New("no state directory")}}, dns + ks + recorded +
-			direct + "; a service's next start in this boot puts the kill switch back, in the down shape, if its toggle is on (the node's settings can't be read: no state directory)\n", nil},
+		{"clear, settings unreadable", &RollbackReport{Parts: clear, next: nextStart{err: errors.New("no such file")}}, dns + ks + recorded +
+			direct + "; a service's next start in this boot puts the kill switch back, in the down shape, if its toggle is on (the node's settings can't be read: no such file)\n", nil},
 		{"a part left", &RollbackReport{Parts: left}, dns + "LEFT: the kill switch (the table): nft refused\n" + recorded, []error{errRollbackLeft}},
 		{"not recorded", &RollbackReport{Parts: clear, RecordErr: readOnly}, dns + ks +
 			"NOT RECORDED: this boot's connect choice: a read-only /run; a service's next start in this boot may connect and put the kill switch back\n" +
