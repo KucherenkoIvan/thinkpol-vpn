@@ -40,8 +40,8 @@ type KillSwitchError string
 
 const (
 	// Putting it in place failed, or it is in place but not whole
-	// (firewall.ErrKillSwitchInPlace: on macOS pf skips an interface, which
-	// the log names); retried.
+	// (firewall.ErrKillSwitchInPlace: on macOS pf skips an interface, or its
+	// main ruleset was flushed, which the log says); retried.
 	KillSwitchApplyFailed KillSwitchError = "apply_failed"
 	// Retried.
 	KillSwitchRemoveFailed KillSwitchError = "remove_failed"
@@ -56,10 +56,9 @@ const (
 
 // killSwitchReapply is how often the kill switch in place is applied again, which
 // puts back what someone removed of its own table or anchor (`nft flush
-// ruleset`), and on Linux renews the direct destinations. On macOS a flush of the
-// main ruleset (`pfctl -F all`, a pf.conf loaded without `anchor "com.apple/*"`)
-// removes Apple's hook, under which the anchor is evaluated at all: that isn't
-// repaired here, and the kill switch stays not enforced until the hook is back.
+// ruleset`; on macOS also Apple's hook, under which the anchor is evaluated, after
+// `pfctl -F all` or a pf.conf loaded without it), and on Linux renews the direct
+// destinations.
 const killSwitchReapply = 10 * time.Second
 
 // directTimeout keeps the direct destinations for as many re-apply periods as
@@ -189,9 +188,8 @@ type killSwitchKeeper struct {
 	applied *firewall.KillSwitchRules
 	removed bool
 	// held is what the last Apply put in place, without error or with
-	// firewall.ErrKillSwitchSkipped (a pf skip, which lasts as long as
-	// someone else's setting does): applied again only at reapplyAt. Nil is
-	// applied at the next call.
+	// firewall.ErrKillSwitchOverridden (other software's doing): applied again
+	// only at reapplyAt. Nil is applied at the next call.
 	held *firewall.KillSwitchRules
 	// inPlace: an Apply put rules in place, with an error or not
 	// (firewall.ErrKillSwitchInPlace), and no Close succeeded since. Any
@@ -204,8 +202,8 @@ type killSwitchKeeper struct {
 }
 
 // keep puts r in place (want), or removes what any run left (!want). Rules in
-// place, a pf skip included, are applied again only after half a period; any
-// other failure is retried at the next call. due skips the wait. A removal that
+// place, if overridden by other software too, are applied again only after half
+// a period; any other failure is retried at the next call. due skips the wait. A removal that
 // succeeded isn't repeated, due or not.
 func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillSwitchRules, due bool) {
 	if k.newKS == nil {
@@ -267,7 +265,7 @@ func (k *killSwitchKeeper) keep(ctx context.Context, want bool, r firewall.KillS
 		if errors.Is(err, firewall.ErrKillSwitchInPlace) {
 			k.inPlace, k.removed = true, false
 		}
-		if errors.Is(err, firewall.ErrKillSwitchSkipped) {
+		if errors.Is(err, firewall.ErrKillSwitchOverridden) {
 			k.held = &r
 		}
 		k.fail(err)
