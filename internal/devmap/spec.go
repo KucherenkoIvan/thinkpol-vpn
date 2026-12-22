@@ -517,7 +517,7 @@ func (c *checker) chains(s *Spec, raw []rawChain, byName map[string]int) map[str
 			exitOK = false
 		}
 		if nameOK {
-			chains[name] = len(s.Chains)
+			chains[name] = len(chains)
 		}
 		if nameOK && exitOK {
 			ch.Name, ch.Exit = name, i

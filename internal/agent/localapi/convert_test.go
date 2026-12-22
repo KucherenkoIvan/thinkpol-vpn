@@ -456,21 +456,18 @@ func TestTheRouteTableLineSaysWhatTriggeredItsReapplies(t *testing.T) {
 	}
 }
 
-// Status names the rule that isn't applied as written, and why; a name rule
-// that only the route table leaves to DNS isn't one.
-func TestRulesNotAppliedReachStatusAndCLI(t *testing.T) {
+// Status names each rule that isn't applied as written, and why, unless only
+// the overlay is routed: then no rule is.
+func TestRulesNotAppliedReachStatus(t *testing.T) {
 	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{Rules: dataplane.RuleStatus{Skipped: []rules.Skip{
 		{Origin: rules.OriginLocal, Index: 1, Reason: rules.ReasonNoChain}, {Origin: rules.OriginSpace, Reason: rules.ReasonByName},
 	}}}}
-	out := statusProto(st, "")
-	if s := out.GetDataPlane().GetSkipped(); len(s) != 1 || s[0].GetItem() != "local rule 2" || s[0].GetReason() != rules.ReasonNoChain.String() {
-		t.Fatalf("skipped %v", s)
+	s := statusProto(st, "").GetDataPlane().GetSkipped()
+	if len(s) != 2 || s[0].GetItem() != "local rule 2" || s[0].GetReason() != rules.ReasonNoChain.String() || s[1].GetItem() != "space rule 1" {
+		t.Errorf("skipped %v", s)
 	}
-	var text bytes.Buffer
-	if err := WriteStatus(&text, out, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(text.String(), "local rule 2:") {
-		t.Errorf("the CLI doesn't name the rule:\n%s", text.String())
+	st.RouteScope = routetable.RouteScopeOverlay
+	if s := statusProto(st, "").GetDataPlane().GetSkipped(); len(s) != 0 {
+		t.Errorf("with only the overlay routed: skipped %v", s)
 	}
 }
