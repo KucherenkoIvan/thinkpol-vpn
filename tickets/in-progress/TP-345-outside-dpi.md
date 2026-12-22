@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: [docs/design/lab.md#censor-lab]
-owner: ""
-branch: ""
+owner: agent-verification
+branch: tp-345-outside-dpi
 ---
 
 ## Goal
@@ -32,3 +32,4 @@ One command shows, for each transport, what each outside tool calls it, and how 
 
 ## Log
 - 2026-12-22 created in backlog; absorbs TP-032, TP-343, TP-257
+- 2026-12-22 backlog → in-progress — owner: agent-verification, branch: tp-345-outside-dpi
