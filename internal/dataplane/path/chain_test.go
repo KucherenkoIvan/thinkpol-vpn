@@ -181,14 +181,19 @@ func TestAChainSurvivesABreakAnywhere(t *testing.T) {
 						if hop := c.d.current("NL"); hop != "RU1" {
 							t.Fatalf("starts on %s, want RU1", hop)
 						}
+						_, before, _ := c.d.Current(id("NL"))
 						tc.breaks(c)
 						took := c.recovers(dir, tc.within)
 						t.Logf("answered again after %v", took)
 						if hop := c.d.current("NL"); hop != tc.entry {
 							t.Errorf("ends on %s, want %s", hop, tc.entry)
 						}
-						if _, _, works := c.d.Current(id("NL")); !works {
+						_, since, works := c.d.Current(id("NL"))
+						if !works {
 							t.Error("the path in use doesn't count as working")
+						}
+						if tc.entry == "RU1" && since != before {
+							t.Error("the device left an entry that still had a way on")
 						}
 						// It stays there: what is tried again meanwhile is probed, not
 						// used.
