@@ -1,7 +1,6 @@
 package path
 
 import (
-	"bytes"
 	"errors"
 	"log/slog"
 	"net"
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -178,14 +178,9 @@ func TestPaceMeasuresTheLink(t *testing.T) {
 		la := h.a.addLink(h.b.id, vx, true, "reality", 0, transport.Shaping{})
 		lb := h.b.addLink(h.a.id, y, false, "reality", -1, transport.Shaping{})
 		h.until("the link up", 5*time.Second, func() bool { return la.up() && lb.up() && la.acking() && lb.acking() }, nil)
-		var observed time.Duration
 		both := func() {
 			data(la)
 			data(lb)
-			if e := h.elapsed(); e-observed >= 500*time.Millisecond {
-				observed = e
-				la.observe()
-			}
 		}
 		h.run(4*time.Second, both)
 		v := vx.last()
@@ -222,13 +217,13 @@ func TestPaceMeasuresTheLink(t *testing.T) {
 // tick, the dialled end's and the accepted end's alike.
 func TestTheWatcherHandsEveryLinkItsView(t *testing.T) {
 	bubble(t, func(t *testing.T) {
-		h := newHarness(t, func(o *Options) { o.watchEvery = 100 * time.Millisecond })
+		h := newHarness(t, nil)
 		x, y, _, _ := h.pipe()
 		vx, vy := &viewing{pend: x}, &viewing{pend: y}
 		la := h.a.addLink(h.b.id, vx, true, "reality", 0, transport.Shaping{})
 		lb := h.b.addLink(h.a.id, vy, false, "reality", -1, transport.Shaping{})
 		h.until("the link up", 5*time.Second, func() bool { return la.up() && lb.up() }, nil)
-		time.Sleep(time.Second)
+		pass(5 * time.Second)
 		for _, c := range []struct {
 			name string
 			v    *viewing
@@ -237,7 +232,7 @@ func TestTheWatcherHandsEveryLinkItsView(t *testing.T) {
 			n := len(c.v.views)
 			c.v.mu.Unlock()
 			if n < 9 {
-				t.Errorf("%s end: %d views in a second of 100 ms ticks, want about 10", c.name, n)
+				t.Errorf("%s end: %d views in 5 s of 500 ms ticks, want about 10", c.name, n)
 			}
 		}
 	})
@@ -262,7 +257,7 @@ func (b *bounding) ObservePath(transport.PathView) (int, error) {
 // the transport's to show: reality's Diag.)
 func TestARefusedUnsentBoundIsCountedOnceAndLogged(t *testing.T) {
 	bubble(t, func(t *testing.T) {
-		var log bytes.Buffer
+		var log closeLog
 		h := newHarness(t, func(o *Options) { o.Log = slog.New(slog.NewTextHandler(&log, nil)) })
 		x, y, _, _ := h.pipe()
 		refused := &net.OpError{Op: "raw-control", Net: "tcp",
@@ -273,14 +268,15 @@ func TestARefusedUnsentBoundIsCountedOnceAndLogged(t *testing.T) {
 		for range 3 {
 			la.observe()
 		}
+		synctest.Wait() // the log is written to no more
 		if got := h.a.Counters().UnsentBoundRefused; got != 1 {
 			t.Errorf("%d refusals counted, want 1", got)
 		}
-		if !strings.Contains(log.String(), "refused its unsent bound") {
-			t.Errorf("no refusal logged: %q", log.String())
+		if !strings.Contains(log.b.String(), "refused its unsent bound") {
+			t.Errorf("no refusal logged: %q", log.b.String())
 		}
-		if strings.Contains(log.String(), "192.0.2.10") || strings.Contains(log.String(), "50123") {
-			t.Errorf("the refusal's log quotes the socket's address: %q", log.String())
+		if strings.Contains(log.b.String(), "192.0.2.10") || strings.Contains(log.b.String(), "50123") {
+			t.Errorf("the refusal's log quotes the socket's address: %q", log.b.String())
 		}
 	})
 }

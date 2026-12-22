@@ -74,7 +74,7 @@ func TestInitWritesTheDefaults(t *testing.T) {
 				if file.Mode == "server" {
 					other = "device."
 				}
-				optional := k.field.Tag.Get("default") == "" || strings.HasPrefix(k.path, other) || k.entry != "" && !inFile[k.entry] || strings.HasPrefix(k.path, "transports.udp.redial.")
+				optional := k.field.Tag.Get("default") == "" || strings.HasPrefix(k.path, other) || k.entry != "" && !inFile[k.entry]
 				if !optional && !inFile[k.path] {
 					t.Errorf("no %s in\n%s", k.path, data)
 				}
@@ -85,8 +85,8 @@ func TestInitWritesTheDefaults(t *testing.T) {
 
 // A setting that isn't its default is written as it is, a false one too.
 func TestEncodeConfigFileWritesTheSettings(t *testing.T) {
-	const file = `{"mode": "tunnel", "dns": {"enabled": false}, "device": {"fail_closed_after_crash": false}, "links": {"return_after": "off"},
-		"transports": {"reality": {"redial": "off"}, "udp": {"redial": {"min_wait": "90s", "max_attempts_h": 7}}}}`
+	const file = `{"mode": "tunnel", "dns": {"enabled": false}, "device": {"fail_closed_after_crash": false}, "links": {"failover": "warm"},
+		"transports": {"reality": {"redial": {"min_wait": "90s", "max_attempts_h": 7}}, "udp": {"skip_when_degraded": true}}}`
 	want, err := resolveConfig([]byte(file), nil)
 	if err != nil {
 		t.Fatal(err)

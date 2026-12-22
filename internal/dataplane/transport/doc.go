@@ -27,9 +27,7 @@
 // A link judges itself too: Health is its transport's verdict ([Health]:
 // healthy, degraded or down, with a short reason such as "loss"), which
 // the path layer pulls only on the links it dialed and acts on, never on
-// the numbers behind it (docs/design/link-health.md); until TP-323, a
-// redial for loss also needs the path layer's own meter of the link's
-// resends to agree. How a transport judges is its own (reality's loss
+// the numbers behind it (docs/design/link-health.md). How a transport judges is its own (reality's loss
 // windows: reality.LossWindows). Diag is what the transport shows of a
 // link in the status, keyed by name; the path layer never reads it. Both are cheap
 // and never block. The built-in transports report no down yet: the path
@@ -56,9 +54,7 @@
 // keeps its default. reality takes connect_timeout, unsent_limit_bytes,
 // loss_threshold_percent and coalesce; udp max_send_mtu, which caps the
 // network MTU its links assume ([SendMTULimiter]). Core never parses an
-// options object, with one stopgap until link health's H3b: reality hands
-// its loss_threshold_percent back to the node for the path layer's loss
-// judge (reality's Transport.LossThreshold).
+// options object.
 //
 // # Dialing and listening
 //
@@ -78,10 +74,9 @@
 // follows the dialer (datagram transports without a handshake), or the
 // new link is accepted beside it (stream transports): a listener keeps a
 // credential's two newest links, so a dialer can replace its link make
-// before break (the path layer's loss-driven redial, which needs it of
-// any transport whose links are a [ResendReader]), and a third
-// supersedes the oldest, which closes with [ErrSuperseded]. The path
-// layer retires a second link that outlives a redial's try. When the
+// before break (the path layer does so with a degraded link, so any
+// transport that reports one must keep two), and a third supersedes the
+// oldest, which closes with [ErrSuperseded]. When the
 // table changes, links whose credential is gone are closed ([ErrRevoked]);
 // links whose credential stays pick up their new settings, or close with
 // [ErrSettingsRefused] if the transport refuses them. A listener may take

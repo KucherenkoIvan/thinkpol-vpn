@@ -12,11 +12,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// The liveness tests run two nodes over a pipe on a fake clock: the test
-// steps the clock, the links' timers go off as it passes them, and each
-// direction of the pipe can lose, hold back, refuse or answer frames. They
-// run in a synctest bubble (bubble), where the harness waits after each
-// timer and step until every frame in flight has been handled.
+// The liveness tests run two nodes over a pipe on a bubble's fake clock, where
+// each direction of the pipe can lose, hold back, refuse or answer frames.
 
 // bubble runs f, a liveness test's body, in a synctest bubble.
 func bubble(t *testing.T, f func(t *testing.T)) {
@@ -24,78 +21,10 @@ func bubble(t *testing.T, f func(t *testing.T)) {
 	synctest.Test(t, f)
 }
 
-type lclock struct {
-	mu     sync.Mutex
-	now    time.Time
-	timers []*ltimer
-}
-
-type ltimer struct {
-	c  *lclock
-	at time.Time // zero: stopped or gone off
-	f  func()
-}
-
-func (c *lclock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *lclock) AfterFunc(d time.Duration, f func()) timer {
-	t := &ltimer{c: c, f: f}
-	t.Reset(d)
-	return t
-}
-
-func (t *ltimer) Reset(d time.Duration) bool {
-	c := t.c
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	was := !t.at.IsZero()
-	t.at = c.now.Add(max(d, 0))
-	if !was {
-		c.timers = append(c.timers, t)
-	}
-	return was
-}
-
-func (t *ltimer) Stop() bool {
-	c := t.c
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	was := !t.at.IsZero()
-	t.at = time.Time{}
-	c.timers = slices.DeleteFunc(c.timers, func(x *ltimer) bool { return x == t })
-	return was
-}
-
-// add moves the clock on by d, running the timers due meanwhile at their
-// own times, earliest first.
-func (c *lclock) add(d time.Duration) {
-	c.mu.Lock()
-	end := c.now.Add(d)
-	c.mu.Unlock()
-	for {
-		c.mu.Lock()
-		var due *ltimer
-		for _, t := range c.timers {
-			if !t.at.After(end) && (due == nil || t.at.Before(due.at)) {
-				due = t
-			}
-		}
-		if due == nil {
-			c.now = end
-			c.mu.Unlock()
-			return
-		}
-		c.now = due.at
-		due.at = time.Time{}
-		c.timers = slices.DeleteFunc(c.timers, func(x *ltimer) bool { return x == due })
-		c.mu.Unlock()
-		due.f()
-		synctest.Wait() // what the timer queued goes out at its time
-	}
+// pass lets d go by in a bubble, and what it sets off finish.
+func pass(d time.Duration) {
+	time.Sleep(d)
+	synctest.Wait()
 }
 
 // constRand is an Options.Rand of one byte repeated: 0x00 draws every
@@ -195,7 +124,7 @@ func (e *pend) WritePacket(p []byte) error {
 		return nil
 	}
 	if delay > 0 {
-		e.h.clock.AfterFunc(delay, func() { peer.arrive(f) })
+		time.AfterFunc(delay, func() { peer.arrive(f) })
 		return nil
 	}
 	peer.arrive(f)
@@ -264,7 +193,6 @@ func (e *pend) Shaping() transport.Shaping { return e.shaping }
 // a bubble.
 type harness struct {
 	t      *testing.T
-	clock  *lclock
 	start  time.Time
 	step   time.Duration
 	a, b   *Node
@@ -275,10 +203,9 @@ type harness struct {
 
 func newHarness(t *testing.T, tune func(*Options)) *harness {
 	t.Helper()
-	c := &lclock{now: time.Unix(1_000_000, 0)}
-	h := &harness{t: t, clock: c, start: c.now, step: 20 * time.Millisecond, nodeAt: map[*Node]string{}}
+	h := &harness{t: t, start: time.Now(), step: 20 * time.Millisecond, nodeAt: map[*Node]string{}}
 	opts := func() Options {
-		o := Options{Now: c.Now, afterFunc: c.AfterFunc, watchEvery: time.Hour, Rand: constRand(0)}
+		o := Options{Rand: constRand(0)}
 		if tune != nil {
 			tune(&o)
 		}
@@ -298,7 +225,7 @@ func newHarness(t *testing.T, tune func(*Options)) *harness {
 	return h
 }
 
-func (h *harness) elapsed() time.Duration { return h.clock.Now().Sub(h.start) }
+func (h *harness) elapsed() time.Duration { return time.Since(h.start) }
 
 // pipe returns two connected ends and the wires they write on: xy carries
 // what x writes, yx what y writes.
@@ -342,6 +269,9 @@ func (l *link) acking() bool {
 // its first seq afresh.
 func (h *harness) reattach(l *link) *link {
 	h.t.Helper()
+	// The old link's last frame is through: one that came after the new link's
+	// first would pass for the new link's own.
+	synctest.Wait()
 	old := l.tl.(*pend)
 	far := old.peer
 	l.close("re-attached", nil)
@@ -355,8 +285,7 @@ func (h *harness) reattach(l *link) *link {
 // run steps the clock for d, calling each (if any) after every step.
 func (h *harness) run(d time.Duration, each func()) {
 	for done := time.Duration(0); done < d; done += h.step {
-		h.clock.add(h.step)
-		synctest.Wait()
+		pass(h.step)
 		if each != nil {
 			each()
 		}
@@ -374,8 +303,7 @@ func (h *harness) until(what string, limit time.Duration, cond func() bool, each
 		if took > limit {
 			h.t.Fatalf("%s: not within %v", what, limit)
 		}
-		h.clock.add(h.step)
-		synctest.Wait()
+		pass(h.step)
 		if each != nil {
 			each()
 		}
