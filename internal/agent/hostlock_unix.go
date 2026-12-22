@@ -10,20 +10,16 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
 
-// HostLock takes the host's agent lock: an exclusive flock on the host's
-// lock path, held until the release or the process dies. A node agent
-// changes host-wide state outside any namespace (routes, the resolver
-// configuration), and its start-time cleanups would undo a running
-// agent's: one agent per host.
+// HostLock allows one agent per host: a node agent changes host-wide state
+// outside any namespace (routes, the resolver configuration), and its start-time
+// cleanups would undo a running agent's.
 func HostLock() (func(), error) { return lockHostAt(hostLockPath) }
 
-// lockHostAt takes an exclusive flock on path, held until the release or
-// the process's end. Its directory is made if missing and, with every
-// directory above it, must be this user's (or root's) and writable by no
-// one else, so no one can rename it away from under a running agent's
-// lock and have the next agent lock a fresh file. The descriptor is
-// close-on-exec, so no process the agent starts (a server's workers) holds
-// the lock after it.
+// lockHostAt takes an exclusive flock on path, held until the release or the
+// process's end. trusteddir checks every directory above it, so no one can rename
+// it away from under a running agent's lock and have the next agent lock a fresh
+// file. The descriptor is close-on-exec, so no process the agent starts (a
+// server's workers) holds the lock after it.
 func lockHostAt(path string) (func(), error) {
 	dir, err := trusteddir.Make(filepath.Dir(path))
 	if err != nil {
@@ -40,6 +36,5 @@ func lockHostAt(path string) (func(), error) {
 	return func() { _ = f.Close() }, nil
 }
 
-// HostLockDir is the directory of the host's agent lock, where the agent
-// keeps its other host-wide locks and boot records too.
+// HostLockDir also holds the agent's other host-wide locks and boot records.
 func HostLockDir() string { return filepath.Dir(hostLockPath) }

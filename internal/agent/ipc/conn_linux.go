@@ -31,14 +31,10 @@ type Conn struct {
 	wmu sync.Mutex // SendTimeout's deadline
 }
 
-// SocketBuffer is the send and receive buffer of each socket of a pair: room
-// for about a thousand full-size forwarded datagrams, so a burst rides out a
-// worker's scheduling delay instead of being dropped.
+// SocketBuffer has room for about a thousand full-size forwarded datagrams, so
+// a burst rides out a worker's scheduling delay instead of being dropped.
 const SocketBuffer = 2 << 20
 
-// pairFor makes a socket pair and returns the supervisor's Conn and the
-// worker's end as a file (for exec.Cmd.ExtraFiles). The caller closes the
-// file once the worker has it.
 func pairFor() (*Conn, *os.File, error) {
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
@@ -58,14 +54,13 @@ func pairFor() (*Conn, *os.File, error) {
 	return c, remote, nil
 }
 
-// Ends is a supervisor's two Conns to one worker.
 type Ends struct {
 	Control, Data *Conn
 }
 
-// NewPair makes a worker's control and data socket pairs. child[0] is the
-// worker's control end (ControlFD), child[1] its data end (DataFD); pass
-// them as exec.Cmd.ExtraFiles in that order and close them once started.
+// NewPair makes a worker's control and data socket pairs. Pass the files as
+// exec.Cmd.ExtraFiles in the order returned (they become ControlFD and
+// DataFD) and close them once the worker started.
 func NewPair() (Ends, [2]*os.File, error) {
 	ctrl, ctrlChild, err := pairFor()
 	if err != nil {
@@ -80,9 +75,7 @@ func NewPair() (Ends, [2]*os.File, error) {
 	return Ends{Control: ctrl, Data: data}, [2]*os.File{ctrlChild, dataChild}, nil
 }
 
-// FromFile makes a Conn of a SOCK_SEQPACKET Unix socket, e.g. a worker's
-// inherited ControlFD or DataFD. It duplicates the descriptor; the caller
-// closes f.
+// FromFile duplicates the descriptor; the caller closes f.
 func FromFile(f *os.File) (*Conn, error) {
 	typ, err := unix.GetsockoptInt(int(f.Fd()), unix.SOL_SOCKET, unix.SO_TYPE)
 	if err != nil {
@@ -134,8 +127,7 @@ func (m Message) marshal() ([]byte, []byte, error) {
 	return b, oob, nil
 }
 
-// setBuffers sizes a socket's buffers, past the system's maximum where the
-// caller may (CAP_NET_ADMIN); best effort, the kernel's defaults otherwise.
+// The FORCE options go past the system's maximum but need CAP_NET_ADMIN.
 func setBuffers(fd, size int) {
 	for _, o := range [][2]int{{unix.SO_SNDBUFFORCE, unix.SO_SNDBUF}, {unix.SO_RCVBUFFORCE, unix.SO_RCVBUF}} {
 		if unix.SetsockoptInt(fd, unix.SOL_SOCKET, o[0], size) != nil {
@@ -144,8 +136,7 @@ func setBuffers(fd, size int) {
 	}
 }
 
-// SendTimeout sends m as one packet, blocking for backpressure for at most
-// d: a peer that stops reading can't hold the sender up for longer.
+// A peer that stops reading can't hold the sender up for longer than d.
 func (c *Conn) SendTimeout(m Message, d time.Duration) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
@@ -156,7 +147,7 @@ func (c *Conn) SendTimeout(m Message, d time.Duration) error {
 	return c.Send(m)
 }
 
-// Send sends m as one packet, blocking for backpressure.
+// Send blocks for backpressure.
 func (c *Conn) Send(m Message) error {
 	b, oob, err := m.marshal()
 	if err != nil {
@@ -170,9 +161,8 @@ func (c *Conn) Send(m Message) error {
 	return nil
 }
 
-// TrySend sends m without blocking: if the send buffer is full it returns
-// ErrFull and counts a drop. For the data socket, where a stuck worker must
-// not block the supervisor.
+// TrySend never blocks, because a stuck worker must not block the supervisor:
+// a full send buffer is ErrFull and a counted drop.
 func (c *Conn) TrySend(m Message) error {
 	b, oob, err := m.marshal()
 	if err != nil {
@@ -181,7 +171,6 @@ func (c *Conn) TrySend(m Message) error {
 	var sendErr error
 	ctrlErr := c.raw.Write(func(fd uintptr) bool {
 		sendErr = unix.Sendmsg(int(fd), b, oob, nil, unix.MSG_DONTWAIT)
-		// Return true unconditionally: never wait for writability.
 		return true
 	})
 	runtime.KeepAlive(m.Files)
@@ -198,13 +187,10 @@ func (c *Conn) TrySend(m Message) error {
 	return nil
 }
 
-// TrySendDatagram sends a Datagram message without blocking or copying d:
-// ErrFull, counted as a drop, when the send buffer is full.
 func (c *Conn) TrySendDatagram(h DatagramHeader, d []byte) error {
 	return c.sendDatagram(h, d, false)
 }
 
-// SendDatagram sends a Datagram message, blocking for backpressure.
 func (c *Conn) SendDatagram(h DatagramHeader, d []byte) error {
 	return c.sendDatagram(h, d, true)
 }
@@ -236,24 +222,20 @@ func (c *Conn) sendDatagram(h DatagramHeader, d []byte, block bool) error {
 	return nil
 }
 
-// Drops is how many messages TrySend dropped because the buffer was full.
+// Drops counts the messages dropped because the send buffer was full.
 func (c *Conn) Drops() uint64 { return c.drops.Load() }
 
-// Receive blocks for the next message. io.EOF means the other end is gone
-// (closed, or reset by closing with messages unread).
+// Receive returns io.EOF when the other end is gone.
 func (c *Conn) Receive() (Message, error) {
 	c.rmu.Lock()
 	defer c.rmu.Unlock()
-	// The kernel sets close-on-exec on received descriptors
-	// (MSG_CMSG_CLOEXEC, which the net package passes on Linux).
 	n, oobn, flags, _, err := c.c.ReadMsgUnix(c.buf, c.oob)
 	files, ferr := parseRights(c.oob[:oobn])
 	m := Message{Files: files}
 	switch {
 	case err != nil:
 		m.CloseFiles()
-		// A peer that closes with messages unread resets the socket: gone
-		// all the same.
+		// A peer that closes with messages unread resets the socket.
 		if errors.Is(err, io.EOF) || errors.Is(err, unix.ECONNRESET) {
 			return Message{}, io.EOF
 		}
@@ -262,7 +244,6 @@ func (c *Conn) Receive() (Message, error) {
 		m.CloseFiles()
 		return Message{}, ferr
 	case n == 0:
-		// Every message has a kind byte, so an empty read is the end.
 		m.CloseFiles()
 		return Message{}, io.EOF
 	case flags&unix.MSG_TRUNC != 0 || n > MaxMessageSize:
@@ -300,6 +281,4 @@ func parseRights(oob []byte) ([]*os.File, error) {
 	return files, bad
 }
 
-// Close closes the socket; a Receive blocked on it returns an error, and
-// the other end sees EOF.
 func (c *Conn) Close() error { return c.c.Close() }

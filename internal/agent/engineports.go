@@ -14,15 +14,11 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
-// The engine's ports (dataplane.InterfaceConfigurator, dataplane.RouteTable,
-// dataplane.Resolver) over the host's adapters, which know nothing of the
-// engine.
+// The engine's ports over the host's adapters, which know nothing of the engine.
 
-// overlayInterface is netcfg's configurator of the overlay as the
-// engine's interface port. With routetable.RouteScopeOverlay the TUN's
-// addresses are host routes (/32, /128): no network of theirs is routed
-// into it (on macOS the utun's halves, on Linux the kernel's prefix
-// route), only the route table's node addresses.
+// overlayInterface, with RouteScopeOverlay, makes the TUN's addresses host
+// routes (/32, /128): otherwise a network of theirs is routed into it (on macOS
+// the utun's halves, on Linux the kernel's prefix route).
 type overlayInterface struct {
 	c     netcfg.Configurator
 	scope routetable.RouteScope
@@ -42,10 +38,8 @@ func (o overlayInterface) Apply(ctx context.Context, c dataplane.InterfaceConfig
 
 func (o overlayInterface) Close() error { return o.c.Close() }
 
-// routeTable is route-table enforcement as the engine's port, with what
-// the engine doesn't know: the resolver's direct upstreams
-// (routetable.Want.Upstreams: macOS's scoped routes, and the leak guard's
-// exemption), set by SetDirectUpstreams.
+// routeTable adds what the engine doesn't know: the resolver's direct upstreams
+// (macOS's scoped routes, and the leak guard's exemption).
 type routeTable struct {
 	rt    RouteEnforcer
 	scope routetable.RouteScope
@@ -56,12 +50,11 @@ type routeTable struct {
 	closed    bool
 	want      *dataplane.RouteTableWant // last given; nil before the first
 	upstreams []netip.AddrPort
-	// exempted is GuardFor of the last want with its upstreams, built once
-	// per change (a country-sized direct set takes a while).
+	// exempted caches GuardFor of the last want with its upstreams: a
+	// country-sized direct set takes a while.
 	exempted *routetable.Exempt
 }
 
-// errRouteTableClosed is SetDirectUpstreams's error after Close.
 var errRouteTableClosed = errors.New("route table closed")
 
 func newRouteTable(rt RouteEnforcer, scope routetable.RouteScope) *routeTable {
@@ -78,8 +71,6 @@ func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) er
 	return t.rt.Enforce(ctx, t.wantOf(w))
 }
 
-// wantOf is the route table's Want for w: with RouteScopeOverlay the
-// node addresses alone, none of what only routing everything needs.
 func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	if t.scope == routetable.RouteScopeOverlay {
 		return routetable.Want{RouteScope: t.scope, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6}
@@ -90,10 +81,9 @@ func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	}
 }
 
-// SetDirectUpstreams says which direct DNS upstreams the node's resolver
-// asks, so the route table keeps them reachable from the sockets bound to
-// the physical interface. It re-enforces what is in place if they
-// changed; before the first Enforce they are kept for it.
+// SetDirectUpstreams keeps the direct DNS upstreams reachable from the sockets
+// bound to the physical interface. Before the first Enforce they are kept for
+// it.
 func (t *routeTable) SetDirectUpstreams(ctx context.Context, addrs []netip.AddrPort) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -116,9 +106,8 @@ func (t *routeTable) SetDirectUpstreams(ctx context.Context, addrs []netip.AddrP
 	return nil
 }
 
-// exempt is what the leak guard exempts for the last Want and the
-// upstreams (routetable.GuardFor): the kill switch's connected shape.
-// False before the first Enforce.
+// exempt is what the leak guard exempts, which is also the kill switch's
+// connected shape. False before the first Enforce.
 func (t *routeTable) exempt() (routetable.Exempt, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -144,8 +133,7 @@ func (t *routeTable) Status() dataplane.RouteTableStatus {
 	}
 }
 
-// routeTableError is the engine's code for the route table's error code p:
-// none for none, and a failed apply for one the table doesn't know, so a
+// routeTableError reports a code it doesn't know as a failed apply, so a
 // problem is never lost.
 func routeTableError(p routetable.ErrorCode) dataplane.RouteTableError {
 	if p == "" {
@@ -157,7 +145,6 @@ func routeTableError(p routetable.ErrorCode) dataplane.RouteTableError {
 	return dataplane.RouteTableApplyFailed
 }
 
-// routeTableErrors are the engine's codes for the route table's problems.
 var routeTableErrors = map[routetable.ErrorCode]dataplane.RouteTableError{
 	routetable.ErrorApply:            dataplane.RouteTableApplyFailed,
 	routetable.ErrorReapply:          dataplane.RouteTableReapplyFailed,
@@ -174,11 +161,10 @@ func (t *routeTable) Close() error {
 	return t.rt.Close()
 }
 
-// dnsResolver is the node's resolver as the engine's Resolver; listen, if
-// valid, replaces where it listens and whom it answers (DataPlane's
-// tuning.dnsListen). With routetable.RouteScopeOverlay every name outside
-// the space resolves direct, whatever the rules say: they route nothing
-// there, so a name they send to an exit or block would only fail.
+// dnsResolver is the engine's Resolver; a valid listen replaces where it listens
+// and whom it answers. With RouteScopeOverlay every name outside the space
+// resolves direct, whatever the rules say: they route nothing there, so a name
+// they send to an exit or block would only fail.
 type dnsResolver struct {
 	s      *dns.Server
 	listen netip.Addr
@@ -187,7 +173,6 @@ type dnsResolver struct {
 
 func (r dnsResolver) Update(c dataplane.ResolverConfig) { r.s.Update(r.config(c)) }
 
-// config is the resolver's configuration for the engine's c.
 func (r dnsResolver) config(c dataplane.ResolverConfig) dns.Config {
 	if r.scope == routetable.RouteScopeOverlay {
 		c.Route, c.RouteAddr = nil, nil // nil: direct

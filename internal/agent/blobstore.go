@@ -17,8 +17,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// blobFileName is a blob's file in the state directory's BlobDir: the hex
-// SHA-256 of its content.
 func blobFileName(sha [32]byte) string { return hex.EncodeToString(sha[:]) }
 
 func isBlobFileName(name string) bool {
@@ -26,20 +24,17 @@ func isBlobFileName(name string) bool {
 	return err == nil && len(b) == sha256.Size && name == strings.ToLower(name)
 }
 
-// blobIndexFile, in BlobDir, names the stored blobs: one line per blob,
-// "<kind> <name> <hex sha256> <size>", as named when stored. It is where
-// the previous version of a list comes from after a restart.
+// blobIndexFile, in BlobDir, has one line per blob, "<kind> <name>
+// <hex sha256> <size>", as named when stored. It is where the previous version
+// of a list comes from after a restart.
 const blobIndexFile = "index"
 
-// blobIndexLimit bounds what is read of the index.
 const blobIndexLimit = 64 << 10
 
-// diskBlobs keeps a device's blobs in its state directory's BlobDir
-// (blobs.Store): the lists its rules use must be there from the moment it
-// starts, before any peer is reachable. What it reads is checked against
-// the map before use, so a file there can't make the node use anything
-// the map doesn't name. The directory is made with the first blob and
-// removed with the last.
+// diskBlobs is a device's blobs.Store: the lists its rules use must be there
+// from the moment it starts, before any peer is reachable. What it reads is
+// checked against the map before use, so a file there can't make the node use
+// anything the map doesn't name.
 type diskBlobs struct {
 	dir string // the state directory
 	log *slog.Logger
@@ -53,8 +48,7 @@ func (d diskBlobs) Load(ref netmap.BlobRef) []byte {
 	return data
 }
 
-// readBlob reads ref's file from the state directory's BlobDir: nil, nil
-// when there is none.
+// readBlob returns nil, nil when there is no such file.
 func readBlob(stateDir string, ref netmap.BlobRef) ([]byte, error) {
 	bd, err := openTrustedDir(filepath.Join(stateDir, BlobDir))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -112,8 +106,8 @@ func (d diskBlobs) Index() []netmap.BlobRef {
 	return readBlobIndex(bd)
 }
 
-// readBlobIndex reads BlobDir's index; lines it can't read are skipped:
-// whatever it names is checked against the map before use anyway.
+// readBlobIndex skips lines it can't read: whatever the index names is checked
+// against the map before use anyway.
 func readBlobIndex(bd *trustedDir) []netmap.BlobRef {
 	data, _, err := bd.read(blobIndexFile, false, blobIndexLimit)
 	if err != nil {
@@ -140,7 +134,7 @@ func encodeBlobIndex(refs []netmap.BlobRef) []byte {
 	var b strings.Builder
 	for _, r := range refs {
 		if netmap.CheckListName(r.Name) != nil {
-			continue // a name the index can't hold stands in for nothing
+			continue
 		}
 		fmt.Fprintf(&b, "%d %s %s %d\n", r.Kind, r.Name, blobFileName(r.SHA256), r.Size)
 	}
@@ -193,10 +187,9 @@ func (d diskBlobs) Prune(keep []netmap.BlobRef) error {
 	return errors.Join(errs...)
 }
 
-// seedBlobs reads the blobs of header a server's state directory holds,
-// put there by whoever provisions the node: checked against the map, and
-// within the limits a worker holds. A server keeps no blob it fetched on
-// disk (docs/design/security.md "Node safety"); these are its seeds, read and never written.
+// seedBlobs reads the blobs of header that whoever provisions a server put in
+// its state directory. A server keeps no blob it fetched on disk
+// (docs/design/security.md "Node safety"), so these are never written.
 func seedBlobs(stateDir string, header []netmap.BlobRef, log *slog.Logger) [][]byte {
 	var out [][]byte
 	var total uint64
@@ -222,16 +215,14 @@ func seedBlobs(stateDir string, header []netmap.BlobRef, log *slog.Logger) [][]b
 	return out
 }
 
-// seedStore is a worker's blobs.Store: the seeds its supervisor sent
-// (worker.Seeds), in memory; a worker keeps nothing on disk.
+// seedStore is a worker's blobs.Store: a worker keeps nothing on disk.
 type seedStore struct{ seeds *worker.Seeds }
 
 func (s seedStore) Load(ref netmap.BlobRef) []byte { return s.seeds.Get(ref.SHA256) }
 
 func (s seedStore) Save(netmap.BlobRef, []byte) error { return nil }
 
-// Prune leaves the seeds alone: the worker drops those a new map doesn't
-// name when the map arrives (retainSeeds).
+// Prune leaves the seeds alone: retainSeeds drops those a new map doesn't name.
 func (s seedStore) Prune([]netmap.BlobRef) error { return nil }
 
 // Index is empty: a server needs no stand-ins, it uses no list itself.

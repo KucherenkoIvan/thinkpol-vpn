@@ -14,27 +14,19 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// WorkerConfig is what a server's supervisor gives a space's worker
-// (supervisor.Space.Config): the worker runs as an unprivileged user in
-// its own mount namespace and can't read the state directory, so its
-// keys, its space's trust and the map come over its control socket (a
-// sealed memfd when large), never through a file.
+// WorkerConfig comes over the worker's control socket, never through a file: the
+// worker runs as an unprivileged user in its own mount namespace and can't read the
+// state directory.
 type WorkerConfig struct {
 	Keys  NodeKeys
 	Trust netmap.Trust
-	// Map is the newest envelope; the worker verifies it again.
-	Map       []byte
-	Interface string
-	// LossRedial is the node's for the links the worker dials
-	// (Config.LossRedial).
-	LossRedial path.LossRedial
-	// TransportOptions are config.json's options objects by transport
-	// (Config.TransportOptions), which the worker's transports take
-	// (TransportOptions.Options).
+	// The worker verifies Map again.
+	Map              []byte
+	Interface        string
+	LossRedial       path.LossRedial
 	TransportOptions map[string]json.RawMessage
-	// DNS runs the space's resolver, asking DNSUpstreams, which the node
-	// picks (serverSpaces.workerUpstreams); the worker never falls back
-	// (see docs/design/routing.md "Upstreams").
+	// The node picks DNSUpstreams (serverSpaces.workerUpstreams); the worker
+	// never falls back to others (docs/design/routing.md "Upstreams").
 	DNS          bool
 	DNSUpstreams []netip.AddrPort
 }
@@ -43,9 +35,8 @@ type WorkerConfig struct {
 // always one build, so a mismatch is a bug, refused.
 const workerConfigVersion = 5
 
-// workerConfigJSON is the worker socket's encoding, not a key file's: its
-// field names and untyped hex are the socket's own, and change with
-// workerConfigVersion only.
+// workerConfigJSON is the worker socket's own encoding, not a key file's; it
+// changes with workerConfigVersion only.
 type workerConfigJSON struct {
 	Version      int                        `json:"version"`
 	NodeID       string                     `json:"node-id"`
@@ -70,7 +61,6 @@ func (c WorkerConfig) String() string {
 	return fmt.Sprintf("WorkerConfig(%v, space %v, map %d bytes)", c.Keys, c.Trust.SpaceID, len(c.Map))
 }
 
-// Encode is the config as the supervisor sends it.
 func (c WorkerConfig) Encode() ([]byte, error) {
 	return json.Marshal(workerConfigJSON{
 		Version:      workerConfigVersion,
@@ -92,7 +82,6 @@ func (c WorkerConfig) Encode() ([]byte, error) {
 	})
 }
 
-// DecodeWorkerConfig reads what Encode wrote.
 func DecodeWorkerConfig(b []byte) (WorkerConfig, error) {
 	var j workerConfigJSON
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -139,8 +128,7 @@ func DecodeWorkerConfig(b []byte) (WorkerConfig, error) {
 	return c, nil
 }
 
-// sameNode reports whether two configs are for the same node of the same
-// space: a worker keeps its keys and trust for life.
+// A worker keeps its keys and trust for life.
 func (c WorkerConfig) sameNode(o WorkerConfig) bool {
 	return c.Keys == o.Keys && c.Trust.SpaceID == o.Trust.SpaceID &&
 		c.Trust.SigningKey.Equal(o.Trust.SigningKey) && c.Trust.RecoveryKey.Equal(o.Trust.RecoveryKey)
