@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-015, TP-023]
 refs: [R5, N9, docs/design/overlay.md#data-plane-every-node-one-binary]
-owner: ""
-branch: ""
+owner: agent-tp-030
+branch: tp-030-chains
 ---
 
 ## Goal
@@ -41,3 +41,4 @@ In the lab, on a bad network: one rule leaves through `ru → nl` while another 
 - 2026-10-15 docs (backlog grooming): split note
 - 2026-12-22 rewritten as one feature; absorbs TP-317
 - 2026-12-22 size L → M and dependencies on TP-199 and TP-322 dropped: the code already does most of it
+- 2026-12-22 backlog → in-progress — owner: agent-tp-030, branch: tp-030-chains

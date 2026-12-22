@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: [docs/design/transports.md#transports]
-owner: ""
-branch: ""
+owner: agent-tp-344
+branch: tp-344-udp-cpu
 ---
 
 ## Goal
@@ -29,3 +29,4 @@ The same relay, before and after, with the same load: CPU per packet and Mbit/s 
 
 ## Log
 - 2026-12-22 created in backlog
+- 2026-12-22 backlog → in-progress — owner: agent-tp-344, branch: tp-344-udp-cpu
