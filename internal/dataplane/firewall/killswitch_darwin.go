@@ -44,6 +44,8 @@ type KillSwitch struct {
 	applied *appliedKillSwitch
 	// killStates: pf passes a state without rules.
 	killStates bool
+	// passed: passedBefore found a rule at the last Apply.
+	passed bool
 	// uncheckedKilled is the text of the last load whose read-back failed and
 	// whose refused states were killed since.
 	uncheckedKilled string
@@ -72,7 +74,7 @@ func NewKillSwitch() *KillSwitch {
 func (k *KillSwitch) SetDirectTimeout(time.Duration) {}
 
 func newKillSwitch(pf pfctl, tokens tokenStore, own func() ([]netip.Addr, error)) *KillSwitch {
-	k := &KillSwitch{own: own, pfEnabler: pfEnabler{pf: pf, tokens: tokens}}
+	k := &KillSwitch{own: own, pfEnabler: pfEnabler{pf: pf, tokens: tokens, hookInserts: hookInserts.Load()}}
 	k.stale = func() { k.killStates = true }
 	return k
 }
@@ -91,10 +93,16 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 		return errKillSwitchClosed
 	}
 	defer func() { err = killSwitchUnsupported(err) }()
-	if _, err := checkHook(ctx, k.pf); err != nil {
-		k.killStates = true // pf may evaluate no anchor meanwhile
+	main, overridden, err := k.ensureHook(ctx)
+	if err != nil {
 		return err
 	}
+	passed := passedBefore(main, r.TUN)
+	if k.passed && passed == nil {
+		k.killStates = true // the rule is gone, not the states it made
+	}
+	k.passed = passed != nil
+	overridden = errors.Join(overridden, passed)
 	if a := k.applied; a == nil || !a.rules.Equal(r) || !k.intact(ctx, a) {
 		k.applied = nil
 		a, loaded, err := k.load(ctx, r)
@@ -117,7 +125,7 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 					k.killStates, k.uncheckedKilled = false, a.text
 				}
 			}
-			return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, errors.Join(err, kerr, after))
+			return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, errors.Join(overridden, err, kerr, after))
 		}
 		if err != nil {
 			return err
@@ -131,35 +139,41 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 		}
 	}
 	if err == nil {
-		if serr := k.checkSkipped(ctx, r.TUN); serr != nil {
+		if serr := errors.Join(overridden, k.checkSkipped(ctx, r.TUN)); serr != nil {
 			if after == nil {
-				return fmt.Errorf("%w: %w", ErrKillSwitchSkipped, serr)
+				return fmt.Errorf("%w: %w", ErrKillSwitchOverridden, serr)
 			}
-			// Not ErrKillSwitchSkipped: the agent would hold off the retry
-			// that releases or reads pf's reference (after) with the skip.
+			// Not ErrKillSwitchOverridden: the agent would hold off the retry
+			// that releases or reads pf's reference (after) with it.
 			return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, errors.Join(serr, after))
 		}
 	}
 	return errors.Join(err, after)
 }
 
-// checkSkipped fails when pf skips an interface but lo0 and tun: pf evaluates
-// no rule for its packets. A listing without lo0, which every Mac lists,
-// skipped or not, proves nothing. It only reports: a skip is someone else's
-// pf.conf.
-func (k *KillSwitch) checkSkipped(ctx context.Context, tun string) error {
-	out, err := k.pf.run(ctx, nil, "-s", "Interfaces", "-v")
-	if err != nil {
-		return err
-	}
-	skipped, err := SkippedNames(out.stdout)
-	listsLo0 := slices.ContainsFunc(lines(out.stdout), func(l string) bool {
+// passedBefore fails when a rule of the main ruleset above the hook lets
+// outgoing packets go before the kill switch sees them (lo0's and tun's it
+// passes anyway): another program's, which the hook went in after. pfctl prints
+// the direction, `quick` and the interface first.
+func passedBefore(main []byte, tun string) error {
+	for _, l := range mainUpToHook(main) {
 		f := strings.Fields(l)
-		return len(f) > 0 && f[0] == "lo0"
-	})
-	if err == nil && !listsLo0 {
-		err = errors.New("firewall: pfctl -s Interfaces -v lists no lo0")
+		q := slices.Index(f, "quick")
+		if q < 0 || f[0] != "pass" || f[1] == "in" {
+			continue
+		}
+		if len(f) > q+2 && f[q+1] == "on" && (f[q+2] == "lo0" || f[q+2] == tun) {
+			continue
+		}
+		return fmt.Errorf("firewall: pf lets packets out by `%s` before the kill switch sees them", l)
 	}
+	return nil
+}
+
+// checkSkipped fails when pf skips an interface but lo0 and tun. It only
+// reports: a skip is someone else's pf.conf.
+func (k *KillSwitch) checkSkipped(ctx context.Context, tun string) error {
+	skipped, err := readSkipped(ctx, k.pf)
 	if err != nil {
 		return err
 	}
