@@ -7,7 +7,7 @@ How work on thinkpol-vpn is planned, built and merged. The ticket format and mov
 1. **Questions first.** Before building, the owner gets the feature's design questions together: product behaviour, architecture, dependencies and tradeoffs, each with options, costs and a recommendation, plus the cases the first version won't handle. Reversible work may start on a confident pick; the owner is told what was picked.
 2. **One feature, one ticket, one agent,** from start to finish. A ticket has to fit in one agent's context. It is split only for that, or when two agents can really work at the same time, and then each part works on its own.
 3. **Nothing is pushed to another ticket** if it can be done within the current one. The exceptions are a decision that is the owner's, a device the agent doesn't have, and work that would no longer fit in one context. They are raised before the ticket closes. Agents don't file tickets.
-4. **One review, at the end,** on the whole change: what breaks, and what can go. The author answers each finding with "fixed", "real, but not worth it" or "wrong". Security-sensitive code also gets a reviewer from another model family.
+4. **One review, at the end,** on the whole change, always by two reviewers from two model families: what breaks, and what can go. The author answers each finding with "fixed", "real, but not worth it" or "wrong".
 5. **Merge** into `master`, one ticket at a time, moving the ticket to `done/` in the merge commit.
 6. **Afterwards** the owner gets a demo, and the product page shows what changed.
 
