@@ -8,15 +8,14 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// The cut budget: lone handshakes end a record early at most once per
-// cutEvery, with a burst of cutBurst, since a relayed peer can shape any
-// packet like one.
+// Lone handshakes end a record early only this often, since a relayed peer can
+// shape any packet like one.
 const (
 	cutEvery = int64(100 * time.Millisecond)
 	cutBurst = 2
 )
 
-// cutBudget is a token bucket of cuts; fullAt is when it is full again.
+// fullAt is when the bucket is full again.
 type cutBudget struct{ fullAt int64 }
 
 func (c *cutBudget) take(now int64) bool {
@@ -28,11 +27,10 @@ func (c *cutBudget) take(now int64) bool {
 	return true
 }
 
-// batch is the writer's state on a link it batches to.
 type batch struct {
 	w transport.BatchWriter
-	// held are the frames the transport took and hasn't wholly written,
-	// oldest first: none means it holds nothing.
+	// held are the frames the transport took and hasn't wholly written, oldest
+	// first.
 	held []heldFrame
 	// behind: the run (the frames taken since the lanes were last empty)
 	// has written a unit of the transport's cap.
@@ -40,17 +38,14 @@ type batch struct {
 	cuts   cutBudget
 }
 
-// heldFrame is what is settled of a frame once it is written.
 type heldFrame struct {
 	stamp
 	size    int
 	control bool
 }
 
-// writeBatches is writeLoop on a link whose transport batches: it hands
-// on each frame with whether another waits, and so never waits in next
-// while the transport holds part of a unit (the package doc, "Send
-// queue").
+// writeBatches never waits in next while the transport holds part of a unit
+// (the package doc, "Send queue").
 func (l *link) writeBatches(w transport.BatchWriter) {
 	b := &batch{w: w}
 	for {
@@ -78,9 +73,8 @@ func (l *link) writeBatches(w transport.BatchWriter) {
 	}
 }
 
-// writeBatched hands f on, in a unit of its own if it is a handshake
-// message or a liveness frame and the writer isn't behind. It reports
-// whether the link is still open.
+// writeBatched gives a handshake message or a liveness frame a unit of its own
+// unless the writer is behind. It reports whether the link is still open.
 func (l *link) writeBatched(b *batch, f []byte, more bool) bool {
 	live := livenessFrame(f)
 	if !b.behind && (live || handshakeFrame(f)) {
@@ -97,11 +91,10 @@ func (l *link) writeBatched(b *batch, f []byte, more bool) bool {
 	return l.hand(b, f, more)
 }
 
-// hand gives the transport f, or with none the end mark, and settles what
-// that wrote: frames are timed from the write that completed them. Every
-// call counts as a write begun and ended, one that only holds f or writes
-// what was held included, since each can block. It reports whether the link
-// is still open.
+// hand with no f gives the transport the end mark. Frames are timed from the
+// write that completed them. Every call counts as a write begun, even one that
+// only holds f, since each can block. It reports whether the link is still
+// open.
 func (l *link) hand(b *batch, f []byte, more bool) bool {
 	var h heldFrame
 	l.lmu.Lock()

@@ -18,7 +18,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// Range is a span of durations a node draws from: Min up to Max.
 type Range struct{ Min, Max time.Duration }
 
 func (r Range) check(name string) error {
@@ -28,24 +27,21 @@ func (r Range) check(name string) error {
 	return nil
 }
 
-// Options tune liveness, failover and queues. The zero value of a field
-// DefaultDialTimeout is Options.DialTimeout's default.
 const DefaultDialTimeout = 6 * time.Second
 
-// means its default. The liveness terms are docs/design/path-liveness.md's.
+// The zero value of a field means its default. The liveness terms are
+// docs/design/path-liveness.md's.
 type Options struct {
-	// Burst is S's range (default 500 ms–1.5 s), drawn at each answer: a
-	// frame written S after both the latest answer and the previous frame
-	// opens a burst. On a shaped link the top shrinks by D, never below
-	// Min.
+	// Burst is S's range (default 500 ms–1.5 s): a frame written S after both
+	// the latest answer and the previous frame opens a burst. On a shaped link
+	// the top shrinks by D, never below Min.
 	Burst Range
 	// Response bounds R, the time a link waits for an answer before it
 	// turns suspect: the probes' smoothed round trip plus four deviations,
 	// clamped to it (default 250 ms–1 s); Max until measured.
 	Response Range
-	// Idle is I's range per transport name: a link that got no answer for
-	// I probes. Transports it doesn't list take the defaults, 8–24 s for
-	// "reality" and IdleDefault for the rest.
+	// Idle is I's range per transport name: a link that got no answer for I
+	// probes. "reality" has 8–24 s by default.
 	Idle map[string]Range
 	// IdleDefault is I's range for transports Idle doesn't list (default
 	// 5–14 s, udp's).
@@ -54,66 +50,50 @@ type Options struct {
 	// frame (default transport.MaxControlHold). A suspect link waits
 	// T = 2·ControlHold + D + R for an answer before it is closed.
 	ControlHold time.Duration
-	// DialTimeout is how long a dial, and a link that was never answered,
-	// may take (default DefaultDialTimeout). Neighbors lists a dialed node that never
-	// gave a link as down once it has passed.
+	// DialTimeout is how long a dial, and a link that was never answered, may
+	// take (default DefaultDialTimeout).
 	DialTimeout time.Duration
-	// Rand, if set, is where every link's draws (S, I, its first seq) come
-	// from, read under one lock for the node: for tests. By default each
-	// link draws from a generator of its own, seeded once from
-	// crypto/rand. A Rand that fails panics.
+	// Rand, for tests, is where every link's draws come from. A Rand that fails
+	// panics.
 	Rand io.Reader
 	// FollowFor is how long the leader's latest path stays worth following
 	// after its last packet (default DialTimeout).
 	FollowFor time.Duration
-	// RedialMin and RedialMax bound the backoff between dials of one
-	// adjacent node (defaults 250 ms and 5 s); RedialMax ≥ RedialMin.
+	// Between dials of one adjacent node (defaults 250 ms and 5 s).
 	RedialMin, RedialMax time.Duration
-	// PreferRetry is the backoff's range between attempts to move a link
-	// on a fallback endpoint back to an earlier one (default 2 s–60 s),
-	// and PreferProof how long the earlier endpoint's link must stay up
-	// before traffic moves to it (default 3 s).
+	// PreferRetry is the backoff between attempts to return from a fallback
+	// endpoint (default 2 s–60 s), PreferProof how long the earlier endpoint's
+	// link must stay up before traffic moves to it (default 3 s).
 	PreferRetry Range
 	PreferProof time.Duration
-	// LossRedial is the loss rule's operator settings (the package doc,
-	// "Loss").
-	LossRedial LossRedial
-	// OnLinks, if set, is called each time a link comes up or closes, or
-	// a neighbor's traffic moves to another link, on the goroutine that
-	// saw it: it must neither block nor call into the node.
+	LossRedial  LossRedial
+	// OnLinks is called each time a link comes up or closes, or a neighbor's
+	// traffic moves to another link, on the goroutine that saw it: it must
+	// neither block nor call into the node.
 	OnLinks func()
 	// HopLimit is what this node's packets start with and the most a
 	// packet it relays may keep (default DefaultHopLimit).
 	HopLimit uint8
-	// QueueLen is each link's packet queue, in packets (default 256). A
-	// full queue drops, and CoDel drops packets that wait too long before
-	// it fills (the package doc, "Send queue").
+	// QueueLen is per link, in packets (default 256).
 	QueueLen int
-	// LegacyQueue, above 0, is the lab's baseline only: each link sends
-	// every packet frame through one queue of LegacyQueue packets that
-	// drops only when full, with no WireGuard control lane and no CoDel
-	// (the package doc, "Send queue"). Production leaves it 0. Negative,
-	// or set with QueueLen, is refused.
+	// LegacyQueue, above 0, is the lab's baseline only: one queue per link that
+	// drops only when full, with no WireGuard control lane and no CoDel.
+	// Production leaves it 0.
 	LegacyQueue int
-	// Selector picks first hops for peers and next hops for routes that
-	// don't bring their own (default Failover with a 20 s hold-down).
+	// Selector is for peers and routes that don't bring their own (default
+	// Failover with a 20 s hold-down).
 	Selector Selector
-	// Space is the node's space: Serve refuses links whose listener says
-	// they belong to another.
+	// Serve refuses links of another space.
 	Space transport.SpaceID
-	// Now is the clock (default time.Now). It must be monotonic: the node
-	// only ever subtracts its readings. Timers (liveness deadlines, dial
-	// backoff) run on the wall clock.
+	// Now must be monotonic: the node only ever subtracts its readings. Timers
+	// run on the wall clock.
 	Now func() time.Time
-	// Log gets the links' lives at info level: up, closed and why, the
-	// first failed dial of a run and the first failed read or write of a
-	// link (the rest at debug). Nil discards them.
+	// Nil discards.
 	Log *slog.Logger
 
 	watchEvery time.Duration // how often links' remotes are checked (tests)
 	loss       lossTuning    // the loss rule's numbers (tests shorten them)
-	// afterFunc starts the links' deadline timers (tests run them on a
-	// fake clock).
+	// For tests: links' deadline timers on a fake clock.
 	afterFunc func(time.Duration, func()) timer
 }
 
@@ -127,14 +107,12 @@ func (o Options) checkLegacyQueue() error {
 	return nil
 }
 
-// timer is the part of *time.Timer a link's deadline needs.
 type timer interface {
 	Reset(time.Duration) bool
 	Stop() bool
 }
 
-// defaultIdle are the idle ranges of transports with their own
-// (docs/design/path-liveness.md, owner's decision 2).
+// docs/design/path-liveness.md, owner's decision 2.
 var defaultIdle = map[string]Range{"reality": {8 * time.Second, 24 * time.Second}}
 
 func (o Options) withDefaults() (Options, error) {
@@ -198,55 +176,45 @@ func (o Options) withDefaults() (Options, error) {
 	return o, errors.Join(errs...)
 }
 
-// Table is what a node's map section says about adjacency and forwarding.
-// The engine builds it from the section (see package dataplane).
 type Table struct {
-	// Links are the adjacent nodes this node dials. Adjacent nodes that
-	// dial this node arrive through Serve instead.
+	// Links are the nodes this node dials. Those that dial it arrive through
+	// Serve instead.
 	Links []Link
-	// Routes are the forwarding table. A node relays a packet only along
-	// a route for its destination, and only from a source it knows: one it
-	// has a route to, or an adjacent node.
+	// A node relays a packet only along a route for its destination, and only
+	// from a source it has a route to, or an adjacent node.
 	Routes []Route
 }
 
-// Link is an adjacent node this node keeps a link to.
 type Link struct {
 	Node NodeID
-	// Endpoints are the ways to reach it, in priority order. The order
-	// applies when dialing: a link carries on through the endpoint it got;
-	// while that is a fallback, earlier endpoints of other transports are
-	// dialed in the background and traffic moves to the first whose link
-	// stays up for Options.PreferProof (make before break), and once a
-	// link dies the first endpoint is tried again.
+	// Endpoints are in priority order. While a link is on a fallback, earlier
+	// endpoints of other transports are dialed in the background and traffic
+	// moves to the first that stays up for Options.PreferProof; once a link dies
+	// the first endpoint is tried again.
 	Endpoints []Endpoint
 }
 
-// Endpoint is one way to dial an adjacent node: a transport's dialer, the
-// address, and what the map says about the link.
 type Endpoint struct {
-	// Transport is the transport's name in the registry, for status.
+	// Transport is the name in the registry.
 	Transport string
 	Dialer    transport.Dialer
 	Address   string
 	Config    transport.DialConfig
 }
 
-// Route sends packets for Destination through one of NextHops, adjacent
-// nodes in priority order; a next hop may be the destination itself.
+// NextHops are adjacent nodes in priority order; one may be the destination
+// itself.
 type Route struct {
 	Destination NodeID
 	NextHops    []NodeID
-	// Selector picks among NextHops; nil means the node's. Its state, if
-	// any, is its own: pass the same value again to keep it.
+	// Nil means the node's. Its state, if any, is its own: pass the same value
+	// again to keep it.
 	Selector Selector
 }
 
-// Node is one node's path layer: its links to adjacent nodes, its
-// forwarding table, and the Binds of its WireGuard devices. It relays
-// packets addressed to other nodes along its routes, delivers packets
-// addressed to it to the Bind that has their source as a peer, and drops
-// everything else.
+// Node is one node's path layer. It relays packets addressed to other nodes
+// along its routes, delivers its own to the Bind that has their source as a
+// peer, and drops everything else.
 type Node struct {
 	id    NodeID
 	opts  Options
@@ -272,8 +240,6 @@ type Node struct {
 	randMu sync.Mutex // Options.Rand, if set
 }
 
-// NewNode starts the path layer of node id. Give it a Table with Update and
-// its listeners with Serve.
 func NewNode(id NodeID, opts Options) (*Node, error) {
 	if id == (NodeID{}) {
 		return nil, errors.New("path: zero node id")
@@ -296,24 +262,20 @@ func NewNode(id NodeID, opts Options) (*Node, error) {
 	return n, nil
 }
 
-// ID is the node's id.
 func (n *Node) ID() NodeID { return n.id }
 
-// now is nanoseconds on the node's clock since it started, never zero,
-// which means "never" in the timestamps below.
+// now is never zero, which means "never" in the timestamps below.
 func (n *Node) now() int64 { return max(int64(n.opts.Now().Sub(n.start)), 0) + 1 }
 
 func (n *Node) wall(t int64) time.Time { return n.start.Add(time.Duration(t - 1)) }
 
-// linksChanged tells Options.OnLinks that a link came up or closed, or
-// traffic moved to another.
 func (n *Node) linksChanged() {
 	if n.opts.OnLinks != nil {
 		n.opts.OnLinks()
 	}
 }
 
-// spawn runs f on a goroutine Close waits for, unless the node is closed.
+// spawn runs nothing once the node is closed. Close waits for f.
 func (n *Node) spawn(f func()) bool {
 	n.life.Lock()
 	defer n.life.Unlock()
@@ -328,11 +290,9 @@ func (n *Node) spawn(f func()) bool {
 	return true
 }
 
-// Update replaces the node's table. Links whose endpoints didn't change
-// carry on, the rest are closed and dialed anew; routes that stay keep
-// their state. Entries naming no node, the node itself, or nowhere to go
-// are skipped: the map's reader doesn't rule them out. Adjacent nodes
-// nothing refers to any more, and with no link left, are forgotten.
+// Update keeps links whose endpoints didn't change, and the state of routes
+// that stay. Entries naming no node, the node itself, or nowhere to go are
+// skipped: the map's reader doesn't rule them out.
 func (n *Node) Update(t Table) {
 	want := make(map[NodeID][]Endpoint, len(t.Links))
 	for _, l := range t.Links {
@@ -400,8 +360,7 @@ func (n *Node) cleanHops(in []NodeID) []NodeID {
 	return hops
 }
 
-// pruneLocked forgets adjacent nodes with no link that neither the table
-// nor a Bind refers to. Callers hold n.mu.
+// Callers hold n.mu.
 func (n *Node) pruneLocked() {
 	used := make(map[NodeID]bool)
 	for id := range n.dials {
@@ -435,17 +394,15 @@ func sameEndpoints(a, b []Endpoint) bool {
 	})
 }
 
-// sameDialer compares dialers without panicking on types == can't compare;
-// such dialers are never the same, so their links are redialed.
+// Dialers of a type == can't compare are never the same, so their links are
+// redialed.
 func sameDialer(a, b transport.Dialer) bool {
 	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
 	return ta == tb && (ta == nil || ta.Comparable() && a == b)
 }
 
-// Serve accepts links from l, a listener of the named transport, until l
-// or the node is closed, and returns nil when the node closed first. Each
-// accepted link belongs to the adjacent node the listener authenticated;
-// links of another space are closed.
+// Serve returns nil when the node closed first. Links of another space are
+// closed.
 func (n *Node) Serve(transportName string, l transport.Listener) error {
 	n.life.Lock()
 	if n.ctx.Err() != nil {
@@ -484,8 +441,7 @@ func (n *Node) Serve(transportName string, l transport.Listener) error {
 	}
 }
 
-// Close stops the node and closes every link. Binds stop delivering;
-// closing them stays with their WireGuard devices.
+// Close leaves closing the Binds to their WireGuard devices.
 func (n *Node) Close() error {
 	n.life.Lock()
 	n.cancel()
@@ -513,7 +469,6 @@ func (n *Node) lookupNeighbor(id NodeID) *neighbor {
 	return n.neighbors[id]
 }
 
-// candidate describes hop h from this node's links to it.
 func (n *Node) candidate(h NodeID, now int64) Candidate {
 	c := Candidate{Hop: h, HeardVia: -1}
 	if nb := n.lookupNeighbor(h); nb != nil {
@@ -522,10 +477,7 @@ func (n *Node) candidate(h NodeID, now int64) Candidate {
 	return c
 }
 
-// watch logs links' far ends moving, hands each link's transport path's
-// view of it (observe), retires accepted links a far end's redial left
-// behind (retireShadows), and now and then forgets adjacent nodes no
-// longer used. Liveness runs on each link's own timer.
+// Liveness isn't watch's: it runs on each link's own timer.
 func (n *Node) watch() {
 	tick := time.NewTicker(n.opts.watchEvery)
 	defer tick.Stop()
@@ -559,7 +511,7 @@ func (n *Node) watch() {
 	}
 }
 
-// handle takes one frame read from l and owns b from then on.
+// handle owns b from then on.
 func (n *Node) handle(l *link, b *[]byte) {
 	f := *b
 	now := n.now()
@@ -616,9 +568,7 @@ func (n *Node) handle(l *link, b *[]byte) {
 	putBuf(b)
 }
 
-// reply turns a probe in b into its reply and queues it. A link that reads
-// acks says so; one that doesn't echoes the probe's flags, as V1 nodes
-// do.
+// A link that doesn't read acks echoes the probe's flags, as V1 nodes do.
 func (l *link) reply(b *[]byte) {
 	f := (*b)[:probeSize]
 	if len(*b) == probeSizeV1 {
@@ -644,11 +594,9 @@ func (n *Node) deliver(src, via NodeID, b *[]byte, off int) {
 	ps.bind.Load().deliver(ps, via, b, off, n.now())
 }
 
-// forward relays a packet along this node's route for its destination,
-// never back to the neighbor it came from. Its source must be a node this
-// node knows (a loose reverse-path check): one it has a route to, or an
-// adjacent node. A strict check would drop legitimate traffic on maps whose
-// routes aren't symmetric.
+// forward never sends a packet back to the neighbor it came from. The source
+// check is a loose reverse-path check: a strict one would drop legitimate
+// traffic on maps whose routes aren't symmetric.
 func (n *Node) forward(from *link, h header, b *[]byte) {
 	routes := *n.routes.Load()
 	rs := routes[h.dst]
@@ -675,7 +623,6 @@ func (n *Node) forward(from *link, h header, b *[]byte) {
 	putBuf(b)
 }
 
-// routeState is one route and the next hop in use.
 type routeState struct {
 	dst NodeID
 
@@ -687,8 +634,7 @@ type routeState struct {
 	cands    []Candidate
 }
 
-// pick chooses the next hop's link, never exclude (split horizon), by the
-// route's selector on link liveness alone: relays don't follow.
+// exclude is split horizon. Relays don't follow.
 func (rs *routeState) pick(n *Node, exclude NodeID) *link {
 	now := n.now()
 	rs.mu.Lock()
@@ -721,8 +667,7 @@ func (rs *routeState) pick(n *Node, exclude NodeID) *link {
 	return l
 }
 
-// Route reports the next hop the node last relayed packets for dst
-// through, and since when.
+// Route is the next hop last used for dst, and since when.
 func (n *Node) Route(dst NodeID) (hop NodeID, since time.Time, ok bool) {
 	rs := (*n.routes.Load())[dst]
 	if rs == nil {
@@ -736,7 +681,7 @@ func (n *Node) Route(dst NodeID) (hop NodeID, since time.Time, ok bool) {
 	return rs.current, n.wall(rs.since), true
 }
 
-// Counters are what a node did with packets since it started.
+// Counters count since the node started.
 type Counters struct {
 	Sent      uint64 // packets this node's Binds queued on a link
 	Delivered uint64 // packets a WireGuard device took from a Bind
@@ -747,30 +692,24 @@ type Counters struct {
 	HopLimit    uint64 // would have reached the next node with no hops left
 	NoPath      uint64 // no link to any next or first hop
 	UnknownPeer uint64 // for this node, from a node no Bind has as a peer
-	// QueueFull: a link's packet or control lane was full, or a Bind's
-	// receive queue; a full WireGuard control lane is WGControlQueueFull.
+	// A link's packet or control lane, or a Bind's receive queue, was full.
 	QueueFull uint64
-	// WGControlQueueFull: a link's lane for WireGuard handshake messages
-	// and keepalives was full.
+	// A link's lane for WireGuard handshake messages and keepalives was full.
 	WGControlQueueFull uint64
-	// QueueExpired: dropped by a link's send queue's CoDel, for waiting
-	// too long (path's doc, "Send queue").
+	// Dropped by CoDel for waiting too long.
 	QueueExpired uint64
 	Malformed    uint64 // not a frame this node understands, or too long for WireGuard
 	OtherSpace   uint64 // links refused: their listener put them in another space
-	// TooLarge: longer than a WireGuard message may be, or than the
-	// network under a link carries (its transport said so), sent or
-	// relayed. Overlay MTUs above what the links carry show up here.
+	// Longer than a WireGuard message may be, or than the network under a link
+	// carries. Overlay MTUs above what the links carry show up here.
 	TooLarge    uint64
 	WriteFailed uint64 // a link's transport failed to write a packet for another reason
 	ReadFailed  uint64 // a link's transport failed a read (a packet lost, the link kept)
 	// Liveness's own frames, not packets: probes, their replies and close
-	// notices written to links, and read from them.
+	// notices.
 	ControlSent     uint64
 	ControlReceived uint64
-	// UnsentBoundRefused: a link's socket refused the unsent bound its
-	// transport set, at the dial or accept (reported with the link's first
-	// view) or later from path's view of it (transport.PathObserver).
+	// A link's socket refused the unsent bound its transport set.
 	UnsentBoundRefused uint64
 }
 
@@ -784,7 +723,6 @@ type counters struct {
 	unsentBoundRefused                              atomic.Uint64
 }
 
-// Counters returns the node's counters.
 func (n *Node) Counters() Counters {
 	c := &n.counters
 	return Counters{
@@ -798,67 +736,55 @@ func (n *Node) Counters() Counters {
 	}
 }
 
-// NeighborStatus is the state of the links to one adjacent node. Status
-// holds no network addresses, so it may go into telemetry.
+// NeighborStatus holds no network addresses, so it may go into telemetry.
 type NeighborStatus struct {
 	Node  NodeID
 	Up    bool
 	UpFor time.Duration
-	// UpSince is when it came up (UpFor ago), on the node's clock; zero
-	// when down. Compare it with other instants rather than subtracting
-	// UpFor from a later clock reading, which moves it by the time
+	// UpSince is on the node's clock; zero when down. Use it rather than
+	// subtracting UpFor from a later clock reading, which moves it by the time
 	// between the two.
 	UpSince time.Time
 	RTT     time.Duration
-	Dialed  bool // this node dials it (it is in the table's Links)
-	// Redials are the dial loop's loss-driven redials, while it dials.
+	Dialed  bool
+	// Redials are zero unless this node dials it.
 	Redials RedialCounts
 	Links   []LinkStatus
 }
 
-// LinkStatus is one link to an adjacent node.
 type LinkStatus struct {
 	Dialed    bool
 	Transport string
-	// Endpoint is the index of the dialed endpoint in the table's Link;
-	// -1 for a link the neighbor dialed.
+	// Endpoint is the dialed endpoint's index in the table's Link; -1 for a link
+	// the neighbor dialed.
 	Endpoint int
 	// Active: the link the neighbor's traffic goes out on.
 	Active bool
 	Up     bool
 	UpFor  time.Duration
 	RTT    time.Duration
-	// MinRTT is the shortest round trip of the link's latest few seconds
-	// of samples (transport.PathView.MinRTT), 0 before one. RTT is the
-	// probes' smoothed one, which a busy link doesn't send; an idle link's
-	// MinRTT may be tens of seconds old.
+	// MinRTT is the shortest of the latest few seconds of samples, 0 before one.
+	// RTT is the probes' smoothed one, which a busy link doesn't send; an idle
+	// link's MinRTT may be tens of seconds old.
 	MinRTT     time.Duration
 	PacketsIn  uint64
 	PacketsOut uint64
 	BytesIn    uint64
 	BytesOut   uint64
-	// QueueFull, WGControlQueueFull and QueueExpired are this link's
-	// share of Counters' (a Bind's receive queue isn't a link's).
+	// This link's share of Counters' (a Bind's receive queue isn't a link's).
 	QueueFull          uint64
 	WGControlQueueFull uint64
 	QueueExpired       uint64
-	// Health is its transport's verdict on it as last pulled while it
-	// carried the traffic (transport.Link.Health); HealthPulled is false
-	// before the first pull, on a link the node never asks (one it
-	// accepted, or a dialed one it doesn't hold yet), and once the
-	// traffic moved off it.
+	// Health is as last pulled while the link carried the traffic; HealthPulled
+	// is false before the first pull, on a link the node never asks, and once
+	// the traffic moved off it.
 	Health       transport.Report
 	HealthPulled bool
-	// Diag is what its transport shows of it (transport.Link.Diag), read
-	// for this status.
-	Diag map[string]string
+	Diag         map[string]string
 }
 
-// Neighbors reports every adjacent node the node knows of: each one it
-// has or had a link to, and each one it dials without ever getting a link
-// (down, with no links) once a dial attempt has failed or it has been
-// dialed for DialTimeout. A first dial still waiting for an answer isn't
-// listed yet: it gets its chance.
+// Neighbors lists a node it dials without ever getting a link (down, with no
+// links) only once a dial has failed or DialTimeout has passed.
 func (n *Node) Neighbors() []NeighborStatus {
 	now := n.now()
 	n.mu.Lock()
