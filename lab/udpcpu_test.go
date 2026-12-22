@@ -23,12 +23,14 @@ func TestUDPRelayCPU(t *testing.T) {
 	}
 	l := lab.Start(t, lab.Standard().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1))
 	k := &coalesceLab{t: t, router: l.Node(lab.Router), relay: l.Node(lab.Server1), devA: l.Node(lab.DeviceA), devB: l.Node(lab.DeviceB)}
-	// One datagram per skb between the nodes, as on a real path: netem drops and
-	// queues datagrams, and no node gets a run already joined.
+	// One datagram per skb between the nodes, as on a real path, so netem drops and
+	// queues datagrams, not runs; each node's card joins what arrives (GRO), as a
+	// network card's driver does.
 	for _, n := range []*lab.Node{k.devA, k.devB, k.relay} {
 		for _, nw := range []string{lab.NetDevices, lab.NetRelay} {
 			if i := n.Interface(nw); i != "" {
 				n.MustExec(t, "ip", "link", "set", "dev", i, "gso_max_segs", "1")
+				n.MustExec(t, "labperf", "offload", "-dev", i, "-set", "on")
 			}
 		}
 	}
