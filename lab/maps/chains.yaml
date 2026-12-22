@@ -1,0 +1,60 @@
+# The lab's chains map: device-a reaches the internet through two chains at
+# once, nl by two relays (server-ru, server-mid) and de straight.
+# server-us never runs: it is the exit of a chain device-a doesn't get.
+# Development tooling; the format is in `thinkpol dev map spec`.
+
+nodes:
+  - name: server-ru
+    kind: server
+    endpoints:
+      - reality://${RU_IPV4}:443
+    reality:
+      target: ${CAMOUFLAGE_IPV4}:443
+      server_names: [camouflage.example.net]
+    ingress: true
+    relay: true
+  - name: server-mid
+    kind: server
+    endpoints:
+      - udp://${MID_IPV4}:4500
+    relay: true
+  - name: server-nl
+    kind: server
+    endpoints:
+      - udp://${NL_IPV4}:4500
+    egress: true
+  - name: server-de
+    kind: server
+    endpoints:
+      - reality://${DE_IPV4}:443
+    reality:
+      target: ${CAMOUFLAGE_IPV4}:443
+      server_names: [camouflage.example.net]
+    ingress: true
+    egress: true
+  - name: server-us
+    kind: server
+    endpoints:
+      - udp://192.0.2.5:4500
+    egress: true
+  - name: device-a
+    kind: device
+
+paths:
+  - [device-a, server-ru, server-mid, server-nl]
+  - [device-a, server-de]
+  - [device-a, server-ru, server-us]
+
+rules:
+  - cidr:203.0.113.90/32 -> chain:de
+  - cidr:2001:db8:5::90/128 -> chain:de
+  - domain-suffix:de.test -> chain:de
+  - default -> chain:nl
+
+chains:
+  - name: nl
+    exit: server-nl
+  - name: de
+    exit: server-de
+  - name: us
+    exit: server-us
