@@ -81,8 +81,8 @@ The lab measures how much shaping is enough per transport and tunes the defaults
 - On a LAN the auto bound (a quarter of rate × minimum round trip, `reality.NotSentFor`) is under its 16 KiB floor, so it sits at the floor, which is one record.
 - Linux takes a write while the unsent bytes are under the bound, and wakes a writer blocked on it once they fall under half of it. So a coalescing link holds 8 to about 24 KiB unsent, where it held 8 KiB to 16 KiB plus a packet before. While the writer waits for the socket, the next record's frames wait in the lanes, where CoDel and the control lane act on them as before.
 - Measured: the floor doesn't leave the socket empty at LAN rate. Coalesced LAN throughput was the same with the auto bound and with the kernel's own (median 876.8 against 872.7 Mbit/s), so the floor stays as it is; a higher bound, if ever needed, would scale with the rate rather than raise the floor, since the floor is the bound on slow links.
-- On macOS the bound holds a Go writer back little, so batches form only when the writer falls behind the frames coming in.
-- Windows has no unsent bound (`TCP_NOTSENT_LOWAT` doesn't exist there; [windows](windows.md)). The socket buffer takes what the writer writes, so batches form only when the writer falls behind, as on macOS or less often, and RR65's deep-buffer redial applies. Unmeasured.
+- On macOS the writer waits at the bound itself, before each record (TP-340), and is woken as soon as the unsent bytes are back under it: a coalescing link holds 16 to about 32 KiB unsent at the floor, and batches form as on Linux.
+- Windows has no unsent bound (`TCP_NOTSENT_LOWAT` doesn't exist there; [windows](windows.md)). The socket buffer takes what the writer writes, so batches form only when the writer falls behind the frames coming in, and RR65's deep-buffer redial applies. Unmeasured.
 
 **What a censor on the path sees, by load** (measured on a Linux sender, TP-304's Notes):
 
