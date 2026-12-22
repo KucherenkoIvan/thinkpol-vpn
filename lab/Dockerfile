@@ -45,15 +45,16 @@ COPY --from=dpi /go/bin/OpenGFW /go/bin/ndpiReader /usr/bin/
 # headless shell, pinned.
 ARG TARGETARCH
 RUN case "$TARGETARCH" in \
-      amd64) dir=linux64 ;; \
-      arm64) dir=linux-arm64 ;; \
+      amd64) dir=linux64 sum=698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802 ;; \
+      arm64) dir=linux-arm64 sum=c9133d3f2ab193c266b6b5611e65d30813c8168896e15d00440df4030757bd00 ;; \
       *) echo "no headless Chrome for $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && apt-get update && apt-get install -y --no-install-recommends unzip \
       libnss3 libnspr4 libglib2.0-0 libdbus-1-3 libexpat1 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 \
       libgbm1 libasound2 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 \
- && for d in linux64 linux-arm64; do curl -fsSL "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/$d/chrome-headless-shell-$d.zip" | sha256sum; done \
- && curl -fsSLo /tmp/chrome.zip "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/$dir/chrome-headless-shell-$dir.zip" \
+ && curl -fsSLo /tmp/chrome.zip --retry 5 --speed-limit 10000 --speed-time 30 \
+      "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/$dir/chrome-headless-shell-$dir.zip" \
+ && echo "$sum  /tmp/chrome.zip" | sha256sum -c - \
  && unzip -q /tmp/chrome.zip -d /usr/lib && mv "/usr/lib/chrome-headless-shell-$dir" /usr/lib/chrome \
  && ! ldd /usr/lib/chrome/chrome-headless-shell | grep 'not found' \
  && apt-get purge -y unzip && rm -rf /tmp/chrome.zip /var/lib/apt/lists/*
