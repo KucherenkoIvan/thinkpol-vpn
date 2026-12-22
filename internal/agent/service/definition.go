@@ -7,45 +7,31 @@ import (
 	"strconv"
 )
 
-// The service's names and paths on the host.
 const (
-	// BinaryPath is where install puts the thinkpol binary the service
-	// runs, in a directory root owns that no one else can write to.
+	// BinaryPath's directory must be root's, writable by no one else.
 	BinaryPath = "/usr/local/bin/thinkpol"
-	// UnitPath is the systemd unit.
-	UnitPath = "/etc/systemd/system/" + UnitName
-	// UnitName is the systemd unit's name.
-	UnitName = "thinkpol.service"
-	// PlistPath is the launchd daemon's definition.
-	PlistPath = "/Library/LaunchDaemons/" + Label + ".plist"
-	// Label is the launchd daemon's label.
-	Label = "org.thinkpol.agent"
-	// Group is the local API's group (agent.Config.APIGroup's default):
-	// install creates it and adds the installing user.
-	Group = "thinkpol"
-	// RestartAfterSeconds is how long the service manager waits before it
-	// starts the agent again after it exited.
+	UnitPath   = "/etc/systemd/system/" + UnitName
+	UnitName   = "thinkpol.service"
+	PlistPath  = "/Library/LaunchDaemons/" + Label + ".plist"
+	Label      = "org.thinkpol.agent"
+	// Group is the local API's group (agent.Config.APIGroup's default).
+	Group               = "thinkpol"
 	RestartAfterSeconds = 5
-	// StopTimeoutSeconds is how long a stop waits for the agent to take
-	// its data plane down before it is killed (TimeoutStopSec, launchd's
-	// ExitTimeOut).
+	// StopTimeoutSeconds is how long the agent has to take its data plane
+	// down before the manager kills it.
 	StopTimeoutSeconds = 60
 )
 
-// Definition is what the service runs: the agent, `thinkpol up -service`,
-// with no other setting: the node's are in its config.json, the member's
-// (connect-on-boot among them) in the device's settings file.
+// Definition is what the service runs. It holds no settings: the node's are in
+// its config.json, the member's in the device's settings file.
 type Definition struct {
-	// Binary is the thinkpol binary's absolute path.
 	Binary string
-	// CrashTrace is where a device's agent's stderr goes, appended to
-	// (agent.CrashTraceFile, which the agent empties at each start once it
-	// has read it); "" for a server, whose stderr is the manager's: nowhere
-	// under launchd, the journal under systemd (RESIDUAL-RISKS.md RR40).
+	// CrashTrace is where a device's agent's stderr is appended; "" for a
+	// server, whose stderr is the manager's: nowhere under launchd, the
+	// journal under systemd (RESIDUAL-RISKS.md RR40).
 	CrashTrace string
 }
 
-// SystemdUnit is the definition as a systemd unit.
 func SystemdUnit(d Definition) []byte {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, `# Written by thinkpol service install; thinkpol service uninstall removes it.
@@ -72,9 +58,8 @@ WantedBy=multi-user.target
 	return b.Bytes()
 }
 
-// systemdStderr is the unit's stderr setting: a device's goes to its crash
-// trace, appended (truncate: would empty it before the agent reads it);
-// a server's stays the journal (RESIDUAL-RISKS.md RR40).
+// systemdStderr uses append: because truncate: would empty the trace before the
+// agent reads it. A server's stderr stays the journal (RESIDUAL-RISKS.md RR40).
 func systemdStderr(crashTrace string) string {
 	if crashTrace == "" {
 		return ""
@@ -82,10 +67,8 @@ func systemdStderr(crashTrace string) string {
 	return "# The crash trace: the agent reads the previous run's, then empties it.\nStandardError=append:" + crashTrace + "\n"
 }
 
-// LaunchdPlist is the definition as a launchd daemon's property list. It
-// sets no StandardOutPath, and StandardErrorPath (launchd appends) only
-// for a device's crash trace: the agent writes no log to disk (PRD S2),
-// and its log is the local API's.
+// LaunchdPlist sets no StandardOutPath, and StandardErrorPath only for a
+// device's crash trace: the agent writes no log to disk (PRD S2).
 func LaunchdPlist(d Definition) []byte {
 	var b bytes.Buffer
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>

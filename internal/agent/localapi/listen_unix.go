@@ -15,24 +15,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// MaxConns bounds the local API's open connections: the CLI and a tray
-// app need a handful, and a local client opening more only waits.
+// MaxConns is more than the CLI and a tray app need; a client over it only waits.
 const MaxConns = 32
 
 // LockFile, next to the socket, is held while a service serves it, so
 // two services starting at once can't both take the socket over.
 const LockFile = "api.lock"
 
-// Listen opens the local API's socket at path (absolute), in a directory
-// of its own that admits only the service's user and the policy's group:
-// 0750 with that group, 0700 without one. Access control is the
-// directory's, in place before the socket exists. The directory's parent
-// must be root's (or the service user's) and writable by no one else; the
-// directory is created, or, when it is a real directory of the service's
-// user left from an earlier run, given the right group and mode through
-// its own descriptor. Symlinks and directories of other users are refused.
-// A socket left behind by a service that crashed is removed only when
-// nothing answers on it, under LockFile.
+// Listen opens the socket in a directory of its own, whose mode is the access
+// control: in place before the socket exists. The checks refuse symlinks and
+// other users' directories. A stale socket is removed only under LockFile.
 func Listen(path string, p Policy) (net.Listener, error) {
 	if !filepath.IsAbs(path) {
 		return nil, fmt.Errorf("local API socket %q: want an absolute path", path)
@@ -71,9 +63,9 @@ func listen(path string, p Policy, gid int) (*net.UnixListener, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Connecting needs write on the socket too: the group gets it. The
-	// directory already admits only the user and the group, so for a
-	// moment after Listen the socket may only admit fewer.
+	// Connecting needs write on the socket too. The directory already admits
+	// only the user and the group, so until the chmod the socket may only admit
+	// fewer.
 	sockMode := os.FileMode(0o600)
 	if p.HasGroup {
 		sockMode = 0o660
@@ -89,9 +81,7 @@ func listen(path string, p Policy, gid int) (*net.UnixListener, error) {
 	return l, nil
 }
 
-// checkParent accepts the socket directory's parent only if root or the
-// service's user owns it and no one else may write to it, so no one else
-// can swap the socket's directory.
+// checkParent makes sure no one else can swap the socket's directory.
 func checkParent(parent string) error {
 	fi, err := os.Stat(parent)
 	if err != nil {
@@ -104,8 +94,7 @@ func checkParent(parent string) error {
 	return nil
 }
 
-// ownDir checks dir on its own descriptor (not a symlink, a directory of
-// the service's user) and gives it gid and mode if it lacks them.
+// ownDir works on dir's own descriptor, so what it checks is what it changes.
 func ownDir(dir string, mode os.FileMode, gid int) error {
 	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -132,7 +121,6 @@ func ownDir(dir string, mode os.FileMode, gid int) error {
 	return nil
 }
 
-// lockDir takes LockFile in dir, or fails if another service holds it.
 func lockDir(dir string) (*os.File, error) {
 	path := filepath.Join(dir, LockFile)
 	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
@@ -149,7 +137,6 @@ func lockDir(dir string) (*os.File, error) {
 	return os.NewFile(uintptr(fd), path), nil
 }
 
-// removeStale removes a socket at path that nobody listens on.
 func removeStale(path string) error {
 	fi, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -173,9 +160,9 @@ func removeStale(path string) error {
 	}
 }
 
-// limitListener holds at most cap(slots) connections open: Accept waits
-// for one to close. Its connections stay *net.UnixConn underneath (for
-// their peer credentials). Closing it releases the lock.
+// limitListener holds at most cap(slots) connections open: Accept waits for one to
+// close. Its connections stay *net.UnixConn underneath, for their peer
+// credentials.
 type limitListener struct {
 	*net.UnixListener
 	lock  *os.File

@@ -14,20 +14,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// cgroupRoot is the cgroup v2 mount; a server's provisioning puts the agent
-// on the unified hierarchy.
 const cgroupRoot = "/sys/fs/cgroup"
 
-// cgroupParent is the supervisor's own cgroup directory, under which each
-// worker gets a leaf cgroup. It is best-effort: where cgroup v2 can't be
-// delegated (an old host, a container without it), New reports it and the
-// supervisor falls back to the workers' own rlimits.
+// cgroupParent is best-effort: where cgroup v2 can't be delegated (an old host, a
+// container without it), the workers' own rlimits stand in.
 type cgroupParent struct {
 	dir string
 }
 
-// newCgroupParent creates the parent cgroup and enables the controllers a
-// worker leaf needs (memory, pids).
 func newCgroupParent() (*cgroupParent, error) {
 	if !isCgroup2(cgroupRoot) {
 		return nil, errors.New("not a cgroup v2 unified hierarchy")
@@ -36,8 +30,7 @@ func newCgroupParent() (*cgroupParent, error) {
 	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, fmt.Errorf("create %s: %w", dir, err)
 	}
-	// Enable the controllers for the parent's children; harmless if already
-	// enabled, an error if the host didn't delegate them.
+	// Harmless if already enabled; an error if the host didn't delegate them.
 	avail, err := os.ReadFile(filepath.Join(dir, "cgroup.controllers"))
 	if err != nil {
 		return nil, err
@@ -60,9 +53,8 @@ func (p *cgroupParent) remove() error {
 	return nil
 }
 
-// child creates a worker's leaf cgroup with the given caps (0 leaves a limit
-// unset) and opens it, so the worker can be clone'd straight into it
-// (UseCgroupFD).
+// child opens the leaf cgroup, so the worker can be cloned straight into it
+// (UseCgroupFD). A cap of 0 leaves that limit unset.
 func (p *cgroupParent) child(name string, memoryMax, pidsMax int64) (*cgroup, error) {
 	dir := filepath.Join(p.dir, name)
 	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
@@ -98,9 +90,7 @@ func (c *cgroup) fd() int { return int(c.f.Fd()) }
 
 func (c *cgroup) remove() error {
 	_ = c.f.Close()
-	// The cgroup empties when the worker dies; removing it may need a
-	// retry while the kernel reaps: retries every 2 ms, about 100 ms in
-	// all.
+	// The kernel may still be reaping the worker: retry for about 100 ms.
 	var err error
 	for i := range 50 {
 		if i > 0 {
@@ -124,8 +114,7 @@ func isCgroup2(path string) bool {
 	return st.Type == unix.CGROUP2_SUPER_MAGIC
 }
 
-// sealedMemfd writes data to an anonymous memory file sealed against changes,
-// for passing a payload too large for one packet over the socket without ever
+// sealedMemfd passes a payload too large for one packet over the socket without ever
 // touching a disk.
 func sealedMemfd(name string, data []byte) (*os.File, error) {
 	fd, err := unix.MemfdCreate(name, unix.MFD_CLOEXEC|unix.MFD_ALLOW_SEALING)
@@ -137,8 +126,6 @@ func sealedMemfd(name string, data []byte) (*os.File, error) {
 		_ = f.Close()
 		return nil, err
 	}
-	// Rewind, so a reader that reads from the current offset still gets the
-	// whole file (the worker reads from offset 0 regardless).
 	if _, err := f.Seek(0, 0); err != nil {
 		_ = f.Close()
 		return nil, err

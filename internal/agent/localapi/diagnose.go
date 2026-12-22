@@ -28,8 +28,7 @@ import (
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-// Diagnose serves the snapshot: whole to root and the service's user, to
-// the group without the parts that name public addresses.
+// Diagnose leaves out the host's parts, which name public addresses, for the group.
 func (s *server) Diagnose(ctx context.Context, _ *localapiv1.DiagnoseRequest) (*localapiv1.DiagnoseResponse, error) {
 	c, ok := callerFrom(ctx)
 	d := s.node.Diagnose(ctx, ok && s.policy.isAdmin(c))
@@ -37,7 +36,6 @@ func (s *server) Diagnose(ctx context.Context, _ *localapiv1.DiagnoseRequest) (*
 	return &localapiv1.DiagnoseResponse{Diagnostics: diagnosticsProto(d, time.Now(), s.version)}, nil
 }
 
-// diagnosticsProto is d on the wire, taken at now by an agent of version.
 func diagnosticsProto(d agent.Diagnostics, now time.Time, version string) *localapiv1.Diagnostics {
 	out := &localapiv1.Diagnostics{
 		SchemaVersion:    SchemaVersion,
@@ -63,7 +61,6 @@ func diagnosticsProto(d agent.Diagnostics, now time.Time, version string) *local
 	return out
 }
 
-// traceLines is a trace's lines, without the newline that ends the last.
 func traceLines(trace string) []string {
 	if trace == "" {
 		return nil
@@ -144,9 +141,8 @@ func rulesProto(in netcfg.Inspection) *localapiv1.DiagRules {
 	return out
 }
 
-// guardProto is g on the wire. A guard read in part has each part as it
-// was read: rules and exempt are there (empty when there is no guard),
-// present unset (left out of the JSON) when it couldn't be told.
+// guardProto keeps each part of a guard read in part: present is unset (left out of
+// the JSON) when it couldn't be told.
 func guardProto(g routetable.GuardReport) *localapiv1.DiagGuard {
 	if g.Unreadable != "" {
 		return &localapiv1.DiagGuard{Unreadable: g.Unreadable, Where: g.Where}
@@ -173,9 +169,7 @@ func guardProto(g routetable.GuardReport) *localapiv1.DiagGuard {
 	return out
 }
 
-// killSwitchProto is k on the wire, read in part as guardProto's guard
-// is: rules and sets there (empty when there is no kill switch), present
-// unset when it couldn't be told.
+// killSwitchProto keeps a partial read's parts as guardProto does.
 func killSwitchProto(k firewall.KillSwitchReport) *localapiv1.DiagKillSwitch {
 	if k.Unreadable != "" {
 		return &localapiv1.DiagKillSwitch{Unreadable: k.Unreadable, Where: k.Where}
@@ -222,7 +216,6 @@ func pfProto(pf *routetable.PFReport) *localapiv1.DiagPf {
 	return out
 }
 
-// guardRulesProto is the guard's or the kill switch's rules on the wire.
 func guardRulesProto(rules []routetable.GuardRuleReport, unreadable string) *localapiv1.DiagGuardRules {
 	out := &localapiv1.DiagGuardRules{Unreadable: unreadable}
 	if unreadable != "" {
@@ -267,7 +260,6 @@ func referenceProto(r *routetable.PFReferenceReport, unreadable string) *localap
 	return out
 }
 
-// prefixString and addrString are "" for the zero value.
 func prefixString(p netip.Prefix) string {
 	if !p.IsValid() {
 		return ""
@@ -295,7 +287,6 @@ func interfaceProto(r netcfg.InterfaceReport) *localapiv1.DiagInterface {
 	return out
 }
 
-// Diagnose is the node's diagnostics snapshot.
 func (c *Client) Diagnose(ctx context.Context) (*localapiv1.Diagnostics, error) {
 	resp, err := c.api.Diagnose(ctx, &localapiv1.DiagnoseRequest{})
 	if err != nil {
@@ -304,36 +295,21 @@ func (c *Client) Diagnose(ctx context.Context) (*localapiv1.Diagnostics, error) 
 	return sanitized(resp).GetDiagnostics(), nil
 }
 
-// DiagnoseWait bounds how long `thinkpol diag` waits for an agent that
-// holds the socket before it reads the host itself (DiagnoseOrReadHost).
-// It is not sized to outlast the agent's own reads (a slow pf is up to
-// 12 pfctl calls at 15 s each): it is how long a person at the prompt
-// waits on an agent that may be hung or stopped, after which the host's
-// snapshot is the evidence kept.
+// DiagnoseWait isn't sized to outlast the agent's own reads (a slow pf is up to 12
+// pfctl calls at 15 s each): it is how long a person at the prompt waits on an
+// agent that may be hung.
 const DiagnoseWait = time.Minute
 
-// HostReader takes the snapshot of the host without the agent
-// (agent.DiagnoseHost with the agent's readers), saying which it was of
-// not running and not answering.
+// HostReader takes the snapshot of the host without the agent, marked with
+// presence.
 type HostReader func(ctx context.Context, presence agent.AgentPresence) (agent.Diagnostics, error)
 
-// DiagnoseOrReadHost is `thinkpol diag`'s snapshot (TP-133): the
-// agent's at socket; or, when nothing accepts the connection
-// (ErrServiceDown: no socket, or a dead agent's), readHost's, read from
-// the host itself, with no error; or, when something accepts it but no
-// snapshot comes within wait (or the connection can't be made in time),
-// readHost's too, returned with an ErrServiceNotAnswering: the evidence
-// is kept, and the agent that didn't answer is still a failure. While it
-// waits on an agent that holds the socket, it says so on waiting, once,
-// after a short grace. When an agent answers at socket once the host has
-// been read (launchd or systemd restarted it during the read, or the
-// silent one came back), the snapshot says agent restarted_during_read
-// and comes with an ErrServiceRestarted: the agent may have put the host
-// back while it was read, so the snapshot is no dead run's. version is
-// the reader's own, the snapshot's agent_version. readHost's error
-// (root's alone: agent.ErrDiagNeedsRoot) comes with no snapshot. Any
-// other failure, a refusal or the caller's ctx ending, is as Diagnose
-// gives it.
+// DiagnoseOrReadHost is the agent's snapshot, or readHost's when no agent gives one:
+// with no error if none runs, with an ErrServiceNotAnswering if one holds the socket
+// but stays silent for wait.
+// If an agent answers once the host has been read, it may have put the host back
+// meanwhile, so the snapshot is no dead run's: it is marked, and comes with an
+// ErrServiceRestarted. version is the reader's own.
 func DiagnoseOrReadHost(ctx context.Context, socket string, wait time.Duration, readHost HostReader, version string, waiting io.Writer) (*localapiv1.Diagnostics, error) {
 	presence := agent.AgentNotRunning
 	var notAnswering error
@@ -366,19 +342,14 @@ func DiagnoseOrReadHost(ctx context.Context, socket string, wait time.Duration, 
 	return sanitized(diagnosticsProto(hd, time.Now(), version)), notAnswering
 }
 
-// recheckWait bounds the call that asks, once the host is read, whether
-// an agent answers now: a status, which a started agent gives at once.
+// recheckWait bounds a status call, which a started agent answers at once.
 const recheckWait = 3 * time.Second
 
-// waitingGrace is how long diag waits on an agent that holds the socket
-// before saying it is waiting: an answering agent's snapshot usually
-// comes first, and then nothing is said.
+// waitingGrace passes before diag says it is waiting: an answering agent's snapshot
+// usually comes first.
 const waitingGrace = 2 * time.Second
 
-// answersNow reports whether an agent at socket answers a status call
-// within limit: with the status, or with any refusal (a running
-// service's not_running among them). A socket nothing accepts, or one
-// that accepts and stays silent (a stopped agent's), does not answer.
+// answersNow counts any refusal as an answer.
 func answersNow(ctx context.Context, socket string, limit time.Duration) bool {
 	if ctx.Err() != nil {
 		return false
@@ -394,21 +365,15 @@ func answersNow(ctx context.Context, socket string, limit time.Duration) bool {
 	return !isSilent(err)
 }
 
-// isSilent: a call that got no answer at all, no reply in time or the
-// connection failing with nothing said; a refusal is an answer.
+// isSilent reports a call that got no answer at all; a refusal is an answer.
 func isSilent(err error) bool {
 	var remote *grpckit.RemoteDomainError
 	code := status.Code(err)
 	return err != nil && !errors.As(err, &remote) && (code == codes.DeadlineExceeded || code == codes.Unavailable)
 }
 
-// diagnoseWithin is Diagnose bounded by wait. A call that got no answer
-// at all fails with a silentAgent: no snapshot in time, or the
-// connection failing with nothing said (no gRPC handshake within its own
-// connect timeout, or the agent dying mid-call). A refusal, the service's
-// own not_running among them, is explained as Diagnose explains it. Past
-// min(waitingGrace, wait/2) with no answer, it writes one line to waiting
-// (nil: none) saying how long it waits.
+// diagnoseWithin is Diagnose bounded by wait, a call with no answer failing with a
+// silentAgent. After a grace it says on waiting (nil: no one) how long it waits.
 func (c *Client) diagnoseWithin(ctx context.Context, wait time.Duration, waiting io.Writer) (*localapiv1.Diagnostics, error) {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
@@ -436,7 +401,6 @@ func (c *Client) diagnoseWithin(ctx context.Context, wait time.Duration, waiting
 	return sanitized(resp).GetDiagnostics(), nil
 }
 
-// silentAgent is a Diagnose call that got no answer (diagnoseWithin).
 type silentAgent struct{ code codes.Code }
 
 func (s silentAgent) Error() string { return s.code.String() }
@@ -448,36 +412,23 @@ func (s silentAgent) why(socket string) string {
 	return "the connection to " + socket + " failed with no answer"
 }
 
-// dialTimedOut: Dial found a socket that something holds but couldn't
-// connect in time, or (Linux) its backlog full, EAGAIN, which
-// syscall.Errno counts as a timeout: a listener not accepting. macOS
-// refuses a full backlog (ECONNREFUSED), which can't be told from a dead
+// dialTimedOut: on Linux a full backlog is EAGAIN, which syscall.Errno counts as a
+// timeout. macOS refuses it with ECONNREFUSED, which can't be told from a dead
 // agent's socket: that is not running.
 func dialTimedOut(err error) bool {
 	var ne net.Error
 	return errors.As(err, &ne) && ne.Timeout()
 }
 
-// WriteDiagnostics writes d as `thinkpol diag` prints it, the snapshot's
-// v1 form: JSON with the schema's own field names (snake_case) and every
-// field present, an unset one as its zero value or null.
 func WriteDiagnostics(w io.Writer, d *localapiv1.Diagnostics) error {
 	return WriteJSON(w, d)
 }
 
-// ErrNotAFile: -o names something there that isn't a regular file (a
-// device, /dev/null, a directory, a symlink): replacing it could change
-// the host.
+// ErrNotAFile: replacing a device, a directory or a symlink could change the host.
 var ErrNotAFile = errors.New("not a regular file: refusing to replace it")
 
-// WriteDiagnosticsFile writes d as WriteDiagnostics does to a new file at
-// path, mode 0600, synced, replacing what is there only if that is a
-// regular file. Anything else there is refused (ErrNotAFile): a device
-// (/dev/null), a directory, and any symlink, whatever it points to
-// (/dev/stdout is a link through /proc/self/fd/1 to whatever stdout is,
-// a file included); whoever means to replace a link removes it first. It
-// is written beside path and renamed over it, so a reader never sees half
-// of it.
+// WriteDiagnosticsFile refuses any symlink, whatever it points to: /dev/stdout is one
+// to whatever stdout is, a file included.
 func WriteDiagnosticsFile(path string, d *localapiv1.Diagnostics) (err error) {
 	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
 		return fmt.Errorf("%s: %w", path, ErrNotAFile)

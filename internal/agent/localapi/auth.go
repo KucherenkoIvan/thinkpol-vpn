@@ -21,17 +21,13 @@ import (
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-// Access is what a caller may do.
 type Access uint8
 
 const (
-	// AccessNone: nothing.
 	AccessNone Access = iota
-	// AccessControl: the status, the spaces, connect and disconnect, the
-	// member's toggles (rule preset, connect-on-boot), the diagnostics'
-	// parts without public addresses.
+	// AccessControl leaves out the agent's log and the diagnostics' parts that
+	// name public addresses.
 	AccessControl
-	// AccessAdmin: everything, the agent's log too.
 	AccessAdmin
 )
 
@@ -47,8 +43,7 @@ func (a Access) String() string {
 	return "Access(" + strconv.Itoa(int(a)) + ")"
 }
 
-// methodAccess is the level each call needs; a call not listed needs
-// AccessAdmin.
+// methodAccess is the level each call needs; a call not listed needs AccessAdmin.
 var methodAccess = map[string]Access{
 	localapiv1.LocalService_GetStatus_FullMethodName:        AccessControl,
 	localapiv1.LocalService_WatchStatus_FullMethodName:      AccessControl,
@@ -63,8 +58,7 @@ var methodAccess = map[string]Access{
 	localapiv1.LocalService_TailLogs_FullMethodName:         AccessAdmin,
 }
 
-// Caller is a local API client's process by its credentials, as the
-// kernel reported them when it connected.
+// Caller is a client's credentials, as the kernel recorded them when it connected.
 type Caller struct {
 	UID uint32
 	// GIDs are its effective group and its supplementary groups.
@@ -73,33 +67,25 @@ type Caller struct {
 
 func (Caller) AuthType() string { return "peer credentials" }
 
-// Membership tells whether a user is a member of a group by the OS's
-// group database, which the caller's recorded groups can fall short of.
+// Membership asks the OS's group database, which the caller's recorded groups can
+// fall short of.
 type Membership interface {
 	IsMember(ctx context.Context, uid, gid uint32) (bool, error)
 }
 
-// Policy decides what callers may do: root and the service's own user may
-// do everything, the group's members may control the node, and no one else
-// may do anything.
+// Policy: root and the service's own user may do everything, the group's members
+// may control the node, no one else may do anything.
 type Policy struct {
-	// ServiceUID is the user the service runs as.
 	ServiceUID uint32
-	// Group is the gid whose members control the node; meaningful only
-	// with HasGroup.
-	Group    uint32
-	HasGroup bool
-	// Membership, if set, is asked about a caller whose recorded groups
-	// lack Group (macOS: Directory Services, as the file system asks); an
-	// error means not a member. nil: the recorded groups only.
+	Group      uint32
+	HasGroup   bool
+	// Membership, if set, is asked about a caller whose recorded groups lack
+	// Group; an error means not a member.
 	Membership Membership
 }
 
-// NewPolicy is the policy of a service running as this process, with the
-// group named group (in /etc/group, or on macOS in Directory Services), or
-// numbered (a gid): none if group is empty or no such group exists (then
-// only root and the service's user may use the API). On macOS, with a
-// group, its Membership asks Directory Services.
+// NewPolicy takes a group's name or gid. With none, or one that doesn't exist,
+// only root and the service's user may use the API.
 func NewPolicy(group string) (Policy, error) {
 	p, err := policyFor(group)
 	if err != nil {
@@ -140,11 +126,10 @@ func policyFor(group string) (Policy, error) {
 	return p, nil
 }
 
-// isAdmin reports whether c may do everything: by its uid alone.
 func (p Policy) isAdmin(c Caller) bool { return c.UID == 0 || c.UID == p.ServiceUID }
 
-// access is what c may do, and why Membership couldn't say, if it was
-// asked and failed: then c is not a member.
+// access also returns why Membership couldn't say, if it failed: then c is not a
+// member.
 func (p Policy) access(ctx context.Context, c Caller) (Access, error) {
 	switch {
 	case p.isAdmin(c):
@@ -163,14 +148,8 @@ func (p Policy) access(ctx context.Context, c Caller) (Access, error) {
 	return AccessControl, nil
 }
 
-// allow checks the caller of method, from ctx, against the policy, and
-// logs a refusal with the caller's uid and the group it was checked
-// against (not its groups: only how many the kernel recorded). A root-only
-// call is refused as ErrRootOnly before any group is looked up; a caller
-// whose membership the OS didn't settle in time is refused as
-// ErrMembershipUnknown, and one it failed to settle otherwise as
-// ErrMembershipCheckFailed; a caller that left during the lookup is
-// refused nothing, and gets its context's end.
+// allow logs a refusal without the caller's groups: only how many the kernel
+// recorded.
 func (p Policy) allow(ctx context.Context, log *slog.Logger, method string) error {
 	need, ok := methodAccess[method]
 	if !ok {
@@ -182,7 +161,6 @@ func (p Policy) allow(ctx context.Context, log *slog.Logger, method string) erro
 		return ErrPermissionDenied
 	}
 	if need == AccessAdmin && !p.isAdmin(c) {
-		// No membership grants this one: the OS isn't asked.
 		p.logRefusal(ctx, log, ErrRootOnly, method, c, need)
 		return ErrRootOnly
 	}
@@ -199,7 +177,6 @@ func (p Policy) allow(ctx context.Context, log *slog.Logger, method string) erro
 	if err != nil {
 		refusal := ErrMembershipCheckFailed
 		if errors.Is(err, context.DeadlineExceeded) {
-			// No answer in time: the next lookup may get one.
 			refusal = ErrMembershipUnknown
 		}
 		p.logRefusal(ctx, log, refusal, method, c, need, "has", got.String(), "membership_err", err)
@@ -209,9 +186,6 @@ func (p Policy) allow(ctx context.Context, log *slog.Logger, method string) erro
 	return ErrPermissionDenied
 }
 
-// logRefusal logs c's call of method refused as refusal, with what was
-// looked up, if anything (extra: what c has, why the OS couldn't say).
-// The membership refusals are warnings, the others are routine.
 func (p Policy) logRefusal(ctx context.Context, log *slog.Logger, refusal Error, method string, c Caller, need Access, extra ...any) {
 	attrs := []any{"method", method, "refusal", refusal.code, "uid", c.UID, "needs", need.String(), "recorded_groups", len(c.GIDs)}
 	if p.HasGroup {
@@ -225,7 +199,6 @@ func (p Policy) logRefusal(ctx context.Context, log *slog.Logger, refusal Error,
 	log.Log(ctx, level, "local API call refused", attrs...)
 }
 
-// callerFrom is the caller of ctx, as the transport recorded it.
 func callerFrom(ctx context.Context) (Caller, bool) {
 	pr, ok := peer.FromContext(ctx)
 	if !ok {
@@ -235,9 +208,6 @@ func callerFrom(ctx context.Context) (Caller, bool) {
 	return c, ok
 }
 
-// serverOptions are the policy's interceptors, unary and streaming, which
-// log refusals to log, and the transport credentials that put each
-// caller's credentials on its connection.
 func (p Policy) serverOptions(log *slog.Logger) []grpckit.ServerOption {
 	return []grpckit.ServerOption{
 		grpckit.WithUnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
@@ -256,8 +226,8 @@ func (p Policy) serverOptions(log *slog.Logger) []grpckit.ServerOption {
 	}
 }
 
-// peerCredentials are transport credentials that only read who connected:
-// the connection stays a plain local socket.
+// peerCredentials only read who connected: the connection stays a plain local
+// socket.
 type peerCredentials struct{}
 
 func (peerCredentials) ServerHandshake(conn net.Conn) (net.Conn, credentials.AuthInfo, error) {

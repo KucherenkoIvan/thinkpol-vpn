@@ -7,8 +7,6 @@ import (
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-// ReadAgentState is the running agent's state as `service update`
-// compares it, read from the local API at socket.
 func ReadAgentState(ctx context.Context, socket string) (service.AgentState, error) {
 	c, err := Dial(socket)
 	if err != nil {

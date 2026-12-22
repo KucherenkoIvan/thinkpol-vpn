@@ -12,22 +12,14 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 )
 
-// ClearLeftovers undoes what a dead supervisor left in the root namespace,
-// as New does when it starts, then what Close would have: for a service
-// uninstall, which leaves no next start to do it. While it holds the
-// node's supervisor role (Options.NewRoot, whose close removes the routes
-// the dead one's configurator recorded) it removes the spaces' veths, puts
-// back the forwarding sysctls the record in Options.RuntimeDir names that
-// still hold what the dead one wrote, then deletes those of its tables
-// that are there (none on a node that never served: nothing is asked of
-// nftables then). Nothing is touched while a live supervisor holds the
-// role (netcfg.ErrBusy), and a veth it can't remove stops it there, the
-// forwarding and tables as they were.
+// ClearLeftovers undoes what a dead supervisor left in the root namespace, for a
+// service uninstall, which leaves no next start to do it. It holds the node's
+// supervisor role meanwhile, so it fails with netcfg.ErrBusy, touching nothing, while
+// a live supervisor runs.
 //
-// The tables stay while any forwarding the dead one turned on stays on,
-// or while its record can't be read, so the root still forwards nothing
-// but the spaces' (no space is left). It returns what it undid, and as the
-// error what it couldn't.
+// The tables stay while any forwarding the dead one turned on stays on, or while its
+// record can't be read, so the root still forwards nothing but the spaces'. It
+// returns what it undid, and as the error what it couldn't.
 func ClearLeftovers(opts Options) ([]string, error) {
 	opts, err := opts.withDefaults()
 	if err != nil {
@@ -83,7 +75,6 @@ func ClearLeftovers(opts Options) ([]string, error) {
 	return undone, nil
 }
 
-// isolationTables are the supervisor's tables that are there now.
 func isolationTables() ([]*nftables.Table, error) {
 	c, err := nftables.New()
 	if err != nil {
@@ -103,8 +94,8 @@ func isolationTables() ([]*nftables.Table, error) {
 	return ours, nil
 }
 
-// removeTables deletes tables in one flush; none touches nothing, so a
-// kernel without a family's nf_tables never sees it asked for.
+// removeTables touches nothing for no tables, so a kernel without a family's
+// nf_tables is never asked for it.
 func removeTables(tables []*nftables.Table) error {
 	if len(tables) == 0 {
 		return nil

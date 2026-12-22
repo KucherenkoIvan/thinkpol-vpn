@@ -14,21 +14,15 @@ import (
 )
 
 // netSysctls are the root namespace's sysctls, keyed relative to /proc/sys.
-// The supervisor's own /proc is it (it runs in the root namespace); tests
-// stand in for the kernel.
 type netSysctls interface {
-	// Read is a sysctl's trimmed value.
 	Read(key string) (string, error)
-	// Write writes a sysctl.
 	Write(key, value string) error
-	// Glob matches keys by pattern.
 	Glob(pattern string) ([]string, error)
-	// ReadOnly reports whether the network sysctls (net/) are mounted
-	// read-only, as in a container that isn't privileged.
+	// ReadOnly reports whether net/ is mounted read-only, as in a container
+	// that isn't privileged.
 	ReadOnly() (bool, error)
 }
 
-// procSysFS is the real sysctls: /proc/sys.
 type procSysFS struct{ root string }
 
 func (sys procSysFS) Read(key string) (string, error) {
@@ -39,8 +33,7 @@ func (sys procSysFS) Read(key string) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
-// Write writes a sysctl; one whose interface went away meanwhile is nothing
-// to write.
+// Write ignores a sysctl whose interface went away meanwhile.
 func (sys procSysFS) Write(key, value string) error {
 	err := os.WriteFile(filepath.Join(sys.root, key), []byte(value), 0)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -65,46 +58,36 @@ func (sys procSysFS) Glob(pattern string) ([]string, error) {
 // supervisor changed, so a successor (after a crash) restores them.
 const forwardingFile = "forwarding.json"
 
-// rootForwarding turns on the root namespace's forwarding for the families
-// the spaces' egress and dials need, and only when it is off: a node that
-// forwards already (a container runtime, its own routing) is left alone,
-// and its forwarding isn't the supervisor's to confine. What it turned on
-// (owned) it confines to the spaces (applyIsolation), turns off again when
-// no space needs it any more and on Close, and records in a runtime file, so
-// a successor adopts it after a crash.
+// rootForwarding turns on the root namespace's forwarding only when it is off: a node
+// that forwards already (a container runtime, its own routing) is left alone, and its
+// forwarding isn't the supervisor's to confine.
 //
-// Turning forwarding on changes other sysctls as a side effect (IPv4 resets
-// accept_redirects and every interface's forwarding, IPv6 every interface's
-// forwarding), and turning it off resets them again: each family's record
-// keeps their earlier values to put back. IPv6 forwarding makes Linux ignore
-// router advertisements on interfaces with accept_ra 1, which would cost an
-// RA-configured VPS its IPv6 default route; those get accept_ra 2 first. A
-// value is put back only if it still holds what the supervisor left there.
+// Turning forwarding on, or off again, resets other sysctls (IPv4: accept_redirects
+// and every interface's forwarding; IPv6: every interface's forwarding), so the
+// record keeps their earlier values. IPv6 forwarding also makes Linux ignore router
+// advertisements on interfaces with accept_ra 1, which would cost an RA-configured
+// VPS its default route; those get accept_ra 2 first. A value is put back only if it
+// still holds what the supervisor left there.
 //
-// Every write is recorded before it is made, so a crash at any point leaves
-// a record that names it: the accept_ra values before they are written, the
-// switch (with the side values it is about to reset) before it is flipped.
-// A record that can't be saved fails the attempt, which puts back what it
-// wrote. An accept_ra value that can't be put back stays in the record,
-// for the next try or a successor.
+// Every write is recorded before it is made, so a crash at any point leaves a record
+// that names it.
 type rootForwarding struct {
 	mu   sync.Mutex
 	sys  netSysctls
 	file string
-	// fams are what the supervisor changed, IPv4 then IPv6: nil when
-	// nothing, and not its forwarding (owned) until Main.Written is set.
+	// fams are what the supervisor changed, IPv4 then IPv6; a family's
+	// forwarding is the supervisor's (owned) only once Main.Written is set.
 	fams [2]*forwardingChange
 }
 
 type forwardingChange struct {
-	// Main is the family's forwarding switch. Its Written is empty until
-	// the switch is about to be written, and again once it is put back
-	// with accept_ra values left to put back: such a family is never
-	// adopted.
+	// Main is the family's forwarding switch. Its Written is empty until the
+	// switch is about to be written, and again once it is put back with
+	// accept_ra values left to put back: such a family is never adopted.
 	Main sysctlChange `json:"main"`
-	// Side are what writing Main resets (to be set back after Main is);
-	// Before what the supervisor changed before it (accept_ra).
-	// A Side entry's Written is empty until the switch is written.
+	// Side are what writing Main resets, to be set back after Main is; their
+	// Written is empty until the switch is written. Before is what was changed
+	// before Main (accept_ra).
 	Side   []sysctlChange `json:"side,omitempty"`
 	Before []sysctlChange `json:"before,omitempty"`
 }
@@ -117,7 +100,6 @@ type sysctlChange struct {
 
 var forwardingKeys = [2]string{"net/ipv4/ip_forward", "net/ipv6/conf/all/forwarding"}
 
-// sideKeys are the sysctls writing a family's forwarding switch resets.
 func (f *rootForwarding) sideKeys(fam int) ([]string, error) {
 	pattern := []string{"net/ipv4/conf/*/accept_redirects", "net/ipv4/conf/*/forwarding"}
 	if fam == 1 {
@@ -138,15 +120,10 @@ func (f *rootForwarding) sideKeys(fam int) ([]string, error) {
 	return keys, nil
 }
 
-// switched reports whether c's switch is the supervisor's: written, or
-// about to be.
 func (c *forwardingChange) switched() bool { return c != nil && c.Main.Written != "" }
 
-// load adopts the record a predecessor left: the families whose switch
-// still holds what it wrote. A family it doesn't adopt (its switch never
-// flipped, or turned off since) gets back the accept_ra values that still
-// hold what the predecessor wrote; the rest of it isn't the supervisor's
-// any more.
+// load adopts the record a predecessor left: the families whose switch still holds
+// what it wrote. A family it doesn't adopt gets back only its accept_ra values.
 func (f *rootForwarding) load(dir string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -173,16 +150,15 @@ func (f *rootForwarding) load(dir string) error {
 			errs = append(errs, err)
 			continue
 		}
-		// The predecessor died after flipping the switch and before
-		// recording what it reset: those still hold what the switch left,
-		// as far as anyone can tell.
+		// The predecessor may have died after flipping the switch and before
+		// recording what it reset: those still hold what the switch left, as
+		// far as anyone can tell.
 		f.recordSide(c)
 		f.fams[i] = c
 	}
 	return errors.Join(append(errs, f.save())...)
 }
 
-// save writes the record, or removes it when nothing is the supervisor's.
 func (f *rootForwarding) save() error {
 	if f.file == "" {
 		return nil
@@ -207,16 +183,14 @@ func (f *rootForwarding) save() error {
 	return os.Rename(tmp, f.file)
 }
 
-// owned are the families whose forwarding the supervisor turned on.
 func (f *rootForwarding) owned() [2]bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return [2]bool{f.fams[0].switched(), f.fams[1].switched()}
 }
 
-// willOwn are the families the supervisor will own once want is ensured:
-// those it owns, and those it is about to turn on. The tables confine them
-// before the switch is flipped.
+// willOwn are the families the supervisor will own once want is ensured: the tables
+// confine them before the switch is flipped.
 func (f *rootForwarding) willOwn(want [2]bool) [2]bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -231,8 +205,6 @@ func (f *rootForwarding) willOwn(want [2]bool) [2]bool {
 	return out
 }
 
-// ensure turns forwarding on for the families in want that are off, and
-// off for those the supervisor turned on that want no longer has.
 func (f *rootForwarding) ensure(want [2]bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -259,16 +231,13 @@ func (f *rootForwarding) enable(fam int) error {
 	}
 	c := &forwardingChange{Main: sysctlChange{Key: main, Original: was}}
 	if left := f.fams[fam]; left != nil {
-		// accept_ra values an earlier put-back failed on: those still at
-		// 2, which this attempt wants anyway, stay its own.
+		// accept_ra values an earlier put-back failed on: this attempt wants
+		// them at 2 anyway.
 		c.Before = slices.DeleteFunc(left.Before, func(s sysctlChange) bool { return !f.held(s) })
 	}
 	f.fams[fam] = c
-	// undo puts back the accept_ra values this attempt wrote, or they'd
-	// outlive it, and gives the family up: before the switch is flipped
-	// nothing else is the supervisor's, and a switch at 1 now is someone
-	// else's, left alone. The caller's save drops the family's record, or
-	// keeps what couldn't be put back.
+	// Before the switch is flipped only the accept_ra values are the
+	// supervisor's: a switch at 1 now is someone else's, left alone.
 	undo := func(err error) error {
 		left, perr := f.putBackBefore(c)
 		f.fams[fam] = left
@@ -322,8 +291,7 @@ func (f *rootForwarding) enable(fam int) error {
 	return nil
 }
 
-// recordSide sets the Written of c's Side entries that have none to what
-// they hold now; one that can't be read is dropped, nothing to put back.
+// recordSide drops an entry that can't be read: nothing to put back.
 func (f *rootForwarding) recordSide(c *forwardingChange) {
 	for i, s := range c.Side {
 		if s.Written != "" {
@@ -331,15 +299,13 @@ func (f *rootForwarding) recordSide(c *forwardingChange) {
 		}
 		if v, err := f.sys.Read(s.Key); err == nil {
 			c.Side[i].Written = v
-		} // unreadable: dropped below
+		}
 	}
 	c.Side = slices.DeleteFunc(c.Side, func(s sysctlChange) bool { return s.Written == "" })
 }
 
-// putBackBefore puts back c's accept_ra values that still hold what the
-// supervisor wrote. What it returns is what is left of c: nil, or the
-// entries whose write failed, under a switch that isn't the supervisor's
-// (never adopted), to be tried again.
+// putBackBefore puts back c's accept_ra values. It returns the entries whose write
+// failed, to be tried again, under a switch that isn't the supervisor's, or nil.
 func (f *rootForwarding) putBackBefore(c *forwardingChange) (*forwardingChange, error) {
 	var failed []sysctlChange
 	var errs []error
@@ -359,12 +325,10 @@ func (f *rootForwarding) putBackBefore(c *forwardingChange) (*forwardingChange, 
 	return left, errors.Join(errs...)
 }
 
-// restoreFamily puts back what enable changed: the switch, then what writing
-// it reset (which the switch's own write resets again), then accept_ra;
-// each only if it still holds what the supervisor left there. A switch that
-// can't be turned off stays the supervisor's, with all it changed: still to
-// be confined (applyIsolation) and recorded for the next try or successor;
-// and IPv6's accept_ra stays 2 while its forwarding is on.
+// restoreFamily puts back the switch first, since its write resets the side values
+// again. A switch that can't be turned off stays the supervisor's, with all it
+// changed: still confined and recorded for the next try or successor, and IPv6's
+// accept_ra stays 2 while its forwarding is on.
 func (f *rootForwarding) restoreFamily(fam int) error {
 	c := f.fams[fam]
 	if c == nil {
@@ -385,14 +349,13 @@ func (f *rootForwarding) restoreFamily(fam int) error {
 	return errors.Join(append(errs, err)...)
 }
 
-// held reports whether s's sysctl still holds what the supervisor wrote:
-// only then is it the supervisor's to put back.
+// held reports whether s's sysctl still holds what the supervisor wrote: only then is
+// it the supervisor's to put back.
 func (f *rootForwarding) held(s sysctlChange) bool {
 	v, err := f.sys.Read(s.Key)
 	return err == nil && v == s.Written
 }
 
-// restore puts back everything the supervisor changed (Close).
 func (f *rootForwarding) restore() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -401,8 +364,6 @@ func (f *rootForwarding) restore() error {
 	return errors.Join(errs...)
 }
 
-// maxFlows is the per-space flow cap: MaxFlowsPerSpace, or a quarter of
-// the node's conntrack table.
 func maxFlows(opt int, sys netSysctls) int {
 	switch {
 	case opt < 0:

@@ -8,7 +8,6 @@ import (
 	"runtime"
 )
 
-// Listen refuses: the local API on Windows is a named pipe (TP-047).
 func Listen(string, Policy) (net.Listener, error) {
 	return nil, errNoSocket
 }

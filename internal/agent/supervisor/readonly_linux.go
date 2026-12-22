@@ -9,7 +9,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ReadOnly reports whether net/ under the tree is on a read-only mount.
 func (sys procSysFS) ReadOnly() (bool, error) {
 	var st unix.Statfs_t
 	path := filepath.Join(sys.root, "net")

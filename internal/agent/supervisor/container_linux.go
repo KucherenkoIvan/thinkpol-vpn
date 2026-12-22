@@ -22,12 +22,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// Container mode (Options.Isolation IsolationContainer): the container the
-// server runs in is its one space's isolation. The worker runs in the
-// container's own namespaces as an unprivileged user, and the supervisor's
-// table in the same namespace confines what the space forwards and what the
-// worker's own sockets send, as the root namespace's tables do in
-// namespaces mode:
+// Container mode's table confines what the space forwards and what the
+// worker's own sockets send, as the root namespace's tables do in namespaces
+// mode:
 //
 //	table inet thinkpol-supervisor {
 //	  chain forward { hook forward priority filter; policy drop;
@@ -66,35 +63,24 @@ import (
 //	    meta mark & spaceMark != 0 oifname <uplink> masquerade to :MasqueradePorts }
 //	}
 //
-// The space's interfaces are the worker's TUN and WireGuard devices, the
-// only ones of type "none" (ARPHRD_NONE) in a container: Docker's are
-// Ethernet (veth) and loopback, so the table needs no interface name of
-// the worker's. Postrouting has no input interface to match, so the
-// forward chain marks the space's packets (spaceMark, one bit of the
-// packet mark) for the masquerade. Every packet the space forwards out (not only a flow's
-// first) goes through space_out, so a grant taken back stops its flows at
-// once, with no conntrack flush. The input chain holds the container's
-// own interfaces to the strong host model: a packet that comes in on one
-// (a neighbour on the Docker network) reaches only that interface's own
-// addresses, never an overlay address on the worker's devices, which
-// Linux would otherwise accept on any interface. The worker holds
-// NET_ADMIN in the same namespace, so unlike the root namespace's tables
-// this one binds a worker that follows its map, not one taken over
-// (RESIDUAL-RISKS.md RR68).
+// The space's interfaces are the worker's TUN and WireGuard devices, the only
+// ones of type "none" (ARPHRD_NONE) in a container: Docker's are Ethernet and
+// loopback. Postrouting has no input interface to match, so the forward chain
+// marks the space's packets for the masquerade. Every packet the space forwards
+// goes through space_out, not only a flow's first, so a grant taken back needs
+// no conntrack flush. The input chain keeps a neighbour on the Docker network
+// from reaching an overlay address on the worker's devices, which Linux would
+// otherwise accept on any interface. The worker holds NET_ADMIN in the same
+// namespace, so this table binds a worker that follows its map, not one taken
+// over (RESIDUAL-RISKS.md RR68).
 
-// containerIsolation runs the one space's worker in the container's own
-// namespaces as an unprivileged user, kept by the container's table.
 type containerIsolation struct {
-	s *Supervisor
-	// workerCaps are the capabilities the worker carries
-	// (containerWorkerCaps).
+	s          *Supervisor
 	workerCaps []uintptr
 }
 
-// checkContainer is what container mode checks before it touches
-// anything: that it runs confined (checkConfined), holds the capabilities
-// it needs, and finds every sysctl it could ever need already set. It
-// returns the capabilities the worker carries.
+// checkContainer runs before container mode touches anything. It returns the
+// capabilities the worker carries.
 func checkContainer(sys netSysctls) ([]uintptr, error) {
 	if err := checkConfined(sys); err != nil {
 		return nil, err
@@ -113,9 +99,7 @@ func checkContainer(sys netSysctls) ([]uintptr, error) {
 	return workerCaps, nil
 }
 
-// start shares the lock directory with the worker and puts the
-// container's table in place: no veths, forwarding record or cgroups (the
-// container's own cgroup is the space's), and no sysctl written.
+// start: the container's own cgroup is the space's, and no sysctl is written.
 func (c *containerIsolation) start() error {
 	s := c.s
 	fail := func(err error) error {
@@ -137,14 +121,11 @@ func (c *containerIsolation) start() error {
 	return nil
 }
 
-// place: no veth pair, no transit addresses, no cgroup: the container's
-// namespaces and cgroup are the space's.
+// place does nothing: the container's namespaces and cgroup are the space's.
 func (c *containerIsolation) place(*worker) {}
 
-// checkSpaces refuses a second space, and a space whose egress the
-// container doesn't forward (checkContainerForwarding): refused here, the
-// map changes nothing, neither the inbound credentials nor the worker's
-// config nor the grant the table is built from.
+// checkSpaces also refuses a space whose egress the container doesn't forward: here,
+// before the map has changed anything.
 func (c *containerIsolation) checkSpaces(want map[netmap.SpaceID]Space) error {
 	if len(want) > 1 {
 		return fmt.Errorf("%w (%d asked)", ErrOneSpace, len(want))
@@ -157,10 +138,8 @@ func (c *containerIsolation) checkSpaces(want map[netmap.SpaceID]Space) error {
 	return nil
 }
 
-// sysProcAttr starts the worker in the container's own namespaces, as its
-// unprivileged user and group with no supplementary groups (SETUID,
-// SETGID), carrying workerCaps as ambient capabilities (Go keeps them
-// across the uid change, PR_SET_KEEPCAPS).
+// sysProcAttr: Go keeps the ambient capabilities across the uid change
+// (PR_SET_KEEPCAPS).
 func (c *containerIsolation) sysProcAttr(w *worker) *syscall.SysProcAttr {
 	a := workerProcAttr()
 	a.Credential = &syscall.Credential{Uid: w.uid, Gid: w.uid, Groups: []uint32{}}
@@ -178,10 +157,7 @@ func (c *containerIsolation) initFor(w *worker) ipc.Init {
 	return ipc.Init{Space: w.space.String(), UID: w.uid, GID: w.uid, PidsMax: c.s.opts.PidsMax, Container: true}
 }
 
-// apply rebuilds the container's table for what the supervisor serves
-// now, once the container forwards the families the space has egress in.
-// Every packet the space forwards meets the table, so old flows need no
-// flush.
+// apply flushes no old flows: every packet the space forwards meets the table.
 func (c *containerIsolation) apply(map[*worker]spaceEgress) error {
 	s := c.s
 	s.mu.Lock()
@@ -205,11 +181,8 @@ func (c *containerIsolation) release(*worker) {}
 
 func (c *containerIsolation) close() error { return removeIsolation() }
 
-// containerCaps are the capabilities the supervisor needs in container
-// mode, each with what for: NET_ADMIN for its table and routes (and the
-// worker's TUN, routes and tables), SETUID and SETGID to start the worker as
-// its own unprivileged user, KILL to stop a worker of another user that
-// doesn't stop when asked.
+// containerCaps: NET_ADMIN for the table and routes, SETUID and SETGID to start the
+// worker as its own unprivileged user, KILL to stop a worker of another user.
 var containerCaps = []struct {
 	cap  uintptr
 	name string
@@ -220,11 +193,9 @@ var containerCaps = []struct {
 	{unix.CAP_KILL, "KILL"},
 }
 
-// containerWorkerCaps are the capabilities the worker may carry in container
-// mode: workerAmbientCaps less SYS_ADMIN and SETPCAP (it sets up no
-// sandbox), and of those only the ones the container gives the supervisor
-// (ambient capabilities must be permitted to the parent): NET_ADMIN always,
-// NET_RAW and NET_BIND_SERVICE where the container adds them.
+// containerWorkerCaps leaves out SYS_ADMIN and SETPCAP (the worker sets up no
+// sandbox namespaces), and what the container doesn't give the supervisor: ambient
+// capabilities must be permitted to the parent.
 func containerWorkerCaps(permitted uint64) []uintptr {
 	var caps []uintptr
 	for _, c := range []uintptr{unix.CAP_NET_ADMIN, unix.CAP_NET_RAW, unix.CAP_NET_BIND_SERVICE} {
@@ -235,7 +206,6 @@ func containerWorkerCaps(permitted uint64) []uintptr {
 	return caps
 }
 
-// permittedCaps reads the process's permitted capability set.
 func permittedCaps() (uint64, error) {
 	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
 	var data [2]unix.CapUserData
@@ -245,8 +215,6 @@ func permittedCaps() (uint64, error) {
 	return uint64(data[0].Permitted) | uint64(data[1].Permitted)<<32, nil
 }
 
-// checkContainerCaps refuses container mode without a capability it needs,
-// naming it and the docker run flag that adds it.
 func checkContainerCaps(permitted uint64) error {
 	var missing []string
 	for _, c := range containerCaps {
@@ -265,12 +233,9 @@ func checkContainerCaps(permitted uint64) error {
 		strings.Join(missing, ", "), strings.Join(flags, " "))
 }
 
-// shareLockDir lets the worker, another user, take its own configurator's
-// lock in netcfg.LockDir, which only root could write: in namespaces mode
-// the worker has a /run of its own. The directory becomes sticky and
-// writable but not readable by others (1733), so the worker can create its
-// lock file but not list, remove or replace root's; its parent, the
-// supervisor's runtime directory, only searchable (0711).
+// shareLockDir lets the worker, another user, take its own configurator's lock in
+// netcfg.LockDir: it can create its lock file (1733) but not list, remove or replace
+// root's.
 func shareLockDir() error {
 	if err := os.MkdirAll(netcfg.LockDir, 0o700); err != nil {
 		return err
@@ -281,26 +246,21 @@ func shareLockDir() error {
 	return os.Chmod(netcfg.LockDir, 0o1733)
 }
 
-// containerState is what the container's table is built from.
 type containerState struct {
 	// uplink is the container's uplink; empty: no egress, no dials.
-	uplink string
-	// uid is the worker's user.
-	uid uint32
-	// workers is how many there are: none, or the one.
+	uplink  string
+	uid     uint32
 	workers int
-	// egress are the families the space may send to the internet (granted
-	// and carried); granted those it was granted, carried or not.
+	// egress are the families granted and carried; granted those granted,
+	// carried or not.
 	egress, granted [2]bool
 	dials           []Dial
 	maxFlows        int
 	egressAllowed   []netip.Prefix
 }
 
-// containerState snapshots what the table needs; the caller holds s.mu.
-// Container mode serves one space (checkSpaces), whose worker is in slot
-// 0 and so runs as UIDBase: the table names that user before the worker
-// runs, and the worker's own uid once it does, refusing any other.
+// containerState: the caller holds s.mu. The one worker is in slot 0 and so runs as
+// UIDBase: the table names that user before the worker runs.
 func (s *Supervisor) containerState() (containerState, error) {
 	st := containerState{uplink: s.uplink.Name, uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed}
 	if st.workers > 1 {
@@ -318,7 +278,6 @@ func (s *Supervisor) containerState() (containerState, error) {
 	return st, nil
 }
 
-// buildContainerTable installs the container's table for st in one flush.
 func buildContainerTable(st containerState) error {
 	c, err := nftables.New()
 	if err != nil {
@@ -398,7 +357,6 @@ func buildContainerTable(st containerState) error {
 	return nil
 }
 
-// addFlowCap drops a chain's new flows over maxFlows (0: no cap).
 func addFlowCap(add func(*nftables.Chain, ...expr.Any), chain *nftables.Chain, maxFlows int) {
 	if maxFlows > 0 {
 		add(chain, drop(all(ctState(expr.CtStateBitNEW),
@@ -406,8 +364,7 @@ func addFlowCap(add func(*nftables.Chain, ...expr.Any), chain *nftables.Chain, m
 	}
 }
 
-// spaceMark is the packet mark bit the container's forward chain sets on
-// what the space forwards, for its masquerade.
+// spaceMark is the packet mark bit the forward chain sets for the masquerade.
 const spaceMark = 1 << 30
 
 // setMarkBit is "meta mark set meta mark | bit".
@@ -429,9 +386,9 @@ func markBit(bit uint32) []expr.Any {
 	}
 }
 
-// ifType is "meta iiftype|oiftype none": the worker's TUN and WireGuard
-// devices (ARPHRD_NONE). A packet without that interface doesn't match
-// (none has an input interface at postrouting).
+// ifType is "meta iiftype|oiftype none": the worker's TUN and WireGuard devices. A
+// packet without that interface doesn't match (none has an input interface at
+// postrouting).
 func ifType(key expr.MetaKey) []expr.Any {
 	return []expr.Any{
 		&expr.Meta{Key: key, Register: 1},
@@ -447,8 +404,8 @@ func ifTypeNot(key expr.MetaKey) []expr.Any {
 	}
 }
 
-// pktTypeHost is "meta pkttype host": a frame sent to this host's own
-// link address, not a broadcast or multicast (ARP, neighbour discovery).
+// pktTypeHost is "meta pkttype host": it leaves out broadcast and multicast (ARP,
+// neighbour discovery).
 func pktTypeHost() []expr.Any {
 	return []expr.Any{
 		&expr.Meta{Key: expr.MetaKeyPKTTYPE, Register: 1},
@@ -473,7 +430,6 @@ func skuid(uid uint32) []expr.Any {
 	}
 }
 
-// linkNot matches packets whose interface isn't link, by its whole name.
 func linkNot(key expr.MetaKey, link string) []expr.Any {
 	return []expr.Any{
 		&expr.Meta{Key: key, Register: 1},
