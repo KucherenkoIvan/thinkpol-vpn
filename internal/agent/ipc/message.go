@@ -31,7 +31,7 @@ const (
 	// The worker's answer to each Listeners: JSON []uint32, the ids it has now.
 	KindListenersKnown Kind = 10
 	// Empty from the supervisor, which asks; the worker's answer is JSON, opaque
-	// here, or empty when it has none that fits.
+	// here.
 	KindReport Kind = 11
 )
 

@@ -623,6 +623,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 	publish := func() {
 		n.report.set(func(p *report) {
 			p.version, p.removed, p.mismatch, p.conn = f.cur.Header().Version, f.removed, f.mismatch, n.conn.state
+			p.serverRunning = ctx.Err() == nil
 		})
 	}
 	keepKillSwitch := func(ctx context.Context, meantUp, due bool) { n.keepRemovedKillSwitch(ctx, f.mismatch, meantUp, due) }

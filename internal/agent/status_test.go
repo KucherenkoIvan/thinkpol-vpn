@@ -523,7 +523,6 @@ func TestAServersDataPlaneIsItsWorkersReport(t *testing.T) {
 		"data plane down":       {own, true, []byte("null"), 0, ""},
 		"no answer":             {own, true, nil, 0, DataPlaneNoAnswer},
 		"not JSON":              {own, true, []byte("too large"), 0, DataPlaneBadReport},
-		"empty":                 {own, true, []byte{}, 0, DataPlaneBadReport},
 		"other types":           {own, true, []byte(`{"MTU":"wide"}`), 0, DataPlaneBadReport},
 		"not ready":             {own, false, good, 0, ""},
 		"another space's alone": {other, true, good, 0, ""},
@@ -587,7 +586,8 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 		"through one without name": {device(true, true, relay2), &Reach{2, 2, relay2.String()}},
 		"its first hop just died":  {device(false, true, relay1), &Reach{1, 2, ""}},
 		"none answers":             {device(false, false, relay1), &Reach{0, 2, ""}},
-		"no relay":                 {Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{}}, &Reach{}},
+		"none dialed out yet":      {Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{}}, &Reach{}},
+		"only the overlay routed":  {Status{Tunnel: TunnelRunning, RouteScope: routetable.RouteScopeOverlay, DataPlane: device(true, true, relay1).DataPlane}, &Reach{2, 2, ""}},
 		"stopped":                  {Status{Tunnel: TunnelStopped}, nil},
 		"a server's come and go":   {Status{Mode: ModeServer, DataPlane: device(true, true, relay1).DataPlane}, nil},
 	} {

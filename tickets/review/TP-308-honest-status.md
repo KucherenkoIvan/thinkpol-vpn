@@ -22,6 +22,9 @@ Status says whether anything answers, not only that the local side is up, and a 
 ## Won't handle
 - A worker's report over 64 KiB (a space of some 45 nodes, the PRD stops at 30): status says the worker's report can't be read. The rest of the status is there.
 - A server's links are named by node id: its section holds no names of its peers.
+- In the first 6 s of a dial, a relay that hasn't linked yet isn't counted: with two relays, `1 of 1` may show before `2 of 2`, and `none` before the first link.
+- `via` names one relay, also where IPv4 and IPv6 leave through different ones; the peers' lines show both.
+- A status read in the moment between a server's worker being ready and its data plane being up shows no links and no reason; the next one does.
 - `reach` names a relay (`via`) only once a packet went to the internet through the tunnel, and never while that traffic stays outside it.
 
 ## Done when
@@ -41,3 +44,4 @@ With no relay answering, a device shows `tunnel: running` and `reach: none (no r
 - 2026-12-22 rewritten as one feature; absorbs TP-336
 - 2026-12-22 backlog → in-progress — owner: agent-tp-308, branch: tp-308-honest-status
 - 2026-12-22 **breaking** for whoever reads `thinkpol status -json`: `connection` is now `tunnel` with new values, health's `disconnected` is `stopped`, `schema_version` is 4. The event `connected` is `tunnel_running`.
+- 2026-12-23 in-progress → review — reviewed twice, findings fixed or listed in "Won't handle"

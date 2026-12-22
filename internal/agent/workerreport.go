@@ -40,6 +40,7 @@ func (s *Status) askWorker(workers workerReporter) {
 			return
 		}
 		s.DataPlane = dp
+		return
 	}
 }
 
@@ -51,13 +52,10 @@ func answerReports(ctx context.Context, s worker.Session, rep *report, log *slog
 		case <-s.ReportAsked:
 		}
 		b, err := json.Marshal(rep.dataPlane())
-		if err == nil && 1+len(b) > ipc.MaxMessageSize {
+		if err != nil || 1+len(b) > ipc.MaxMessageSize {
 			b = []byte("too large") // read as a bad report
 		}
-		if err == nil {
-			err = s.Report(b)
-		}
-		if err != nil {
+		if err := s.Report(b); err != nil {
 			log.Warn("reporting to the supervisor", "err", err)
 		}
 	}

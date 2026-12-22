@@ -154,7 +154,7 @@ type report struct {
 	mismatch    bool
 	conn        Tunnel
 	retrying    bool
-	// serverRunning: a server's map loop runs. serving is set once each serve
+	// serverRunning: a server follows its maps. serving is set once each serve
 	// of a map has ended.
 	serverRunning, serving bool
 	// engine is cleared before the engine closes, and Status calls it under
@@ -207,17 +207,20 @@ func (p *report) status() Status {
 // (nil before one) together.
 func (p *report) forDiagnostics() (Status, string, *dataplane.ApplyTrace) {
 	p.mu.Lock()
-	if p.engine == nil {
-		p.mu.Unlock()
-		return p.status(), "", nil
-	}
-	defer p.mu.Unlock()
-	st, tr, ok := p.engine.StatusAndLastApply()
+	var dp *dataplane.Status
+	var tun string
 	var last *dataplane.ApplyTrace
-	if ok {
-		last = &tr
+	if p.engine != nil {
+		st, tr, ok := p.engine.StatusAndLastApply()
+		dp, tun = &st, p.engine.TUNName()
+		if ok {
+			last = &tr
+		}
 	}
-	return p.statusWith(&st), p.engine.TUNName(), last
+	s, workers := p.statusWith(dp), p.workers
+	p.mu.Unlock()
+	s.askWorker(workers)
+	return s, tun, last
 }
 
 func (p *report) lastRunTrace() LastRun {
@@ -326,6 +329,9 @@ func (s Status) Reach() *Reach {
 	}
 	for _, p := range s.DataPlane.Peers {
 		names[p.ID] = p.Name
+	}
+	if s.RouteScope == routetable.RouteScopeOverlay {
+		return r
 	}
 	for _, p := range s.DataPlane.Peers {
 		if p.Exit && up[p.FirstHop] && slices.Contains(s.DataPlane.Rules.DefaultExits[:], p.ID) {

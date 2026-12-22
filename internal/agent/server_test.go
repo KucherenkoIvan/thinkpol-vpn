@@ -64,8 +64,6 @@ func (f *fakeSupervisor) Egress() supervisor.EgressInfo {
 	return f.egress
 }
 
-func (f *fakeSupervisor) Report(netmap.SpaceID) ([]byte, error) { return nil, supervisor.ErrNoReport }
-
 func (f *fakeSupervisor) SetSpaces(sp []supervisor.Space) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

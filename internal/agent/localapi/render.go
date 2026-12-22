@@ -82,10 +82,7 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 }
 
 func reachText(r *localapiv1.Reach) string {
-	switch {
-	case r.GetRelays() == 0:
-		return "none (the map lists no relay)"
-	case r.GetRelaysUp() == 0:
+	if r.GetRelaysUp() == 0 {
 		return "none (no relay answers)"
 	}
 	s := fmt.Sprintf("%d of %d relays", r.GetRelaysUp(), r.GetRelays())

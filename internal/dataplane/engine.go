@@ -453,7 +453,8 @@ func (e *Engine) Inbound(transportName string) transport.Peers {
 }
 
 // Status holds no network addresses but the overlay's, and nothing quoted from
-// the map: what was skipped and what failed come from fixed vocabularies.
+// the map but its peers' names: what was skipped and what failed come from fixed
+// vocabularies.
 type Status struct {
 	// ReadAt is when the status was read, before any of it. Measure ages in it
 	// to ReadAt, never to a later clock reading, which would add the time in
