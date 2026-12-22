@@ -44,4 +44,4 @@ With no relay answering, a device shows `tunnel: running` and `reach: none (no r
 - 2026-12-22 rewritten as one feature; absorbs TP-336
 - 2026-12-22 backlog → in-progress — owner: agent-tp-308, branch: tp-308-honest-status
 - 2026-12-22 **breaking** for whoever reads `thinkpol status -json`: `connection` is now `tunnel` with new values, health's `disconnected` is `stopped`, `schema_version` is 4. The event `connected` is `tunnel_running`.
-- 2026-12-23 in-progress → review — reviewed twice, findings fixed or listed in "Won't handle"
+- 2026-12-23 in-progress → review — reviewed by Grok and go-paranoid, findings fixed or listed in "Won't handle"
