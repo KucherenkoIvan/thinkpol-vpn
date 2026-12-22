@@ -248,7 +248,7 @@ func TestPlanNeedsEveryNodesKeys(t *testing.T) {
 
 func TestReferenceIsTheFormat(t *testing.T) {
 	// Every field the parser knows appears in the reference spec.
-	for _, field := range []string{"space:", "ipv4:", "ipv6:", "lists:", "file:", "nodes:", "name:", "kind:", "endpoints:", "listen:", "reality:", "target:", "server_names:", "ingress:", "relay:", "egress:", "paths:", "rules:", "chains:", "exit:", "presets:", "domestic:", "chain:"} {
+	for _, field := range []string{"space:", "ipv4:", "ipv6:", "lists:", "file:", "nodes:", "name:", "kind:", "endpoints:", "listen:", "reality:", "target:", "server_names:", "ingress:", "relay:", "egress:", "paths:", "rules:", "chains: [", "chains:", "exit:", "presets:", "domestic:", "chain:"} {
 		if !bytes.Contains([]byte(Reference), []byte("\n"+field)) && !bytes.Contains([]byte(Reference), []byte(" "+field)) {
 			t.Errorf("reference spec lacks %s", field)
 		}
@@ -669,5 +669,123 @@ paths:
 		default:
 			t.Errorf("unknown recipient %v", n.ID)
 		}
+	}
+}
+
+// Two chains with exits of their own, and a third only device b is allowed.
+const chainsSpec = `nodes:
+  - {name: a, kind: device}
+  - {name: b, kind: device, chains: [us]}
+  - name: entry
+    kind: server
+    endpoints: [reality://192.0.2.1:443]
+    reality: {target: 192.0.2.80:443, server_names: [www.example.net]}
+    ingress: true
+    relay: true
+  - name: middle
+    kind: server
+    endpoints: [udp://192.0.2.2:4500]
+    relay: true
+  - name: nl
+    kind: server
+    endpoints: [udp://192.0.2.3:4500]
+    egress: true
+  - name: de
+    kind: server
+    endpoints: [udp://192.0.2.4:4500]
+    egress: true
+  - name: us
+    kind: server
+    endpoints: [udp://192.0.2.5:4500]
+    egress: true
+paths:
+  - [a, entry, middle, nl]
+  - [b, entry, middle, nl]
+  - [a, entry, de]
+  - [b, entry, de]
+  - [a, entry, us]
+  - [b, entry, us]
+rules:
+  - cidr:203.0.113.0/24 -> chain:de
+  - default -> direct
+chains:
+  - {name: nl, exit: nl}
+  - {name: de, exit: de}
+  - {name: us, exit: us}
+presets:
+  chain: nl
+`
+
+func chainNames(s netmap.Section) []string {
+	var out []string
+	for _, c := range s.Chains {
+		out = append(out, c.Name)
+	}
+	return out
+}
+
+// A seized device gives away only the exits it uses: nothing in its section says
+// that another one exists, and that exit doesn't know the device either.
+func TestADeviceGetsOnlyItsChains(t *testing.T) {
+	f := newFixture(t, "spec.yaml", []byte(chainsSpec), nil)
+	_, secs, _ := f.sections(t, 1)
+	for dev, want := range map[string][]string{"a": {"nl", "de"}, "b": {"nl", "de", "us"}} {
+		if got := chainNames(secs[dev]); !slices.Equal(got, want) {
+			t.Errorf("%s has chains %v, want %v", dev, got, want)
+		}
+	}
+	section := func(name string) []byte { return fmt.Appendf(nil, "%+v", secs[name]) }
+	// How many of a node's id, key and two addresses a section holds.
+	mentions := func(in, of string) int {
+		found := 0
+		k, n, text := f.keys.Nodes[of], secs[of].Node, section(in)
+		for _, v := range []any{k.ID, k.WireGuard, n.IPv4, n.IPv6} {
+			if bytes.Contains(text, fmt.Appendf(nil, "%+v", v)) {
+				found++
+			}
+		}
+		return found
+	}
+	for _, c := range []struct {
+		in, of string
+		want   int
+	}{{"a", "us", 0}, {"us", "a", 0}, {"b", "us", 4}, {"us", "b", 4}, {"a", "middle", 0}, {"a", "nl", 4}} {
+		if got := mentions(c.in, c.of); got != c.want {
+			t.Errorf("%s's section holds %d of %s's id, key and addresses, want %d", c.in, got, c.of, c.want)
+		}
+	}
+	if bytes.Contains(section("a"), []byte("192.0.2.5")) {
+		t.Error("a's section has us's address")
+	}
+	if p := secs["middle"].Peers; len(p) != 0 {
+		t.Errorf("the middle relay has WireGuard peers: %v", p)
+	}
+}
+
+// A preset's chain reaches the devices of a space that has no rules of its own.
+func TestPresetsNeedNoSpaceRules(t *testing.T) {
+	spec := strings.Replace(chainsSpec, "rules:\n  - cidr:203.0.113.0/24 -> chain:de\n  - default -> direct\n", "", 1)
+	_, secs, _ := newFixture(t, "spec.yaml", []byte(spec), nil).sections(t, 1)
+	if got := chainNames(secs["a"]); !slices.Equal(got, []string{"nl"}) || secs["a"].Presets.Chain != "nl" {
+		t.Errorf("a has chains %v, presets %+v", got, secs["a"].Presets)
+	}
+}
+
+// Both ends of a path keep to what the servers' links between them carry: a
+// relay drops a longer packet without a word back.
+func TestPathEndsKnowTheMTUOfTheServersLinks(t *testing.T) {
+	_, secs, _ := newFixture(t, "spec.yaml", []byte(chainsSpec), nil).sections(t, 1)
+	for name, want := range map[string]uint32{"a": 1280, "entry": 0, "middle": 0, "nl": 1280, "de": 0} {
+		if got := secs[name].Node.MaxOverlayMTU; got != want {
+			t.Errorf("%s: %d, want %d", name, got, want)
+		}
+	}
+	narrow := strings.Replace(chainsSpec, "udp://192.0.2.3:4500]", "udp://192.0.2.3:4500]\n    link_mtu: 1400", 1)
+	_, secs, _ = newFixture(t, "spec.yaml", []byte(narrow), nil).sections(t, 1)
+	if got := secs["a"].Node.MaxOverlayMTU; got != 1220 {
+		t.Errorf("a with a narrower last link: %d, want 1220", got)
+	}
+	if got := secs["nl"].Node.MaxOverlayMTU; got != 1280 {
+		t.Errorf("nl, whose own link is the narrower one: %d, want 1280", got)
 	}
 }
