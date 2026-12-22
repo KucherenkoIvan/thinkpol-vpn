@@ -121,9 +121,9 @@ func (o Options) withDefaults() (Options, error) {
 	def(&o.FollowFor, o.DialTimeout)
 	def(&o.RedialMin, 250*time.Millisecond)
 	def(&o.RedialMax, max(5*time.Second, o.RedialMin))
-	def(&o.LossRedial.MinWait, DefaultLossRedialMinWait)
+	def(&o.LossRedial.MinWait, defaultLossRedialMinWait)
 	if o.LossRedial.MaxPerHour <= 0 {
-		o.LossRedial.MaxPerHour = DefaultLossRedialsPerHour
+		o.LossRedial.MaxPerHour = defaultLossRedialsPerHour
 	}
 	if o.HopLimit == 0 {
 		o.HopLimit = DefaultHopLimit

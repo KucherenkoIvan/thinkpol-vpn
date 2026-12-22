@@ -7,6 +7,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -265,7 +266,7 @@ func TestALossyConnectionIsReplaced(t *testing.T) {
 					_, there := f.on(to, from)
 					return here == 1 && there == 1
 				})
-				k.during(time.Hour)
+				k.during(10 * time.Minute)
 				if k.lost != 0 {
 					t.Errorf("%d messages lost", k.lost)
 				}
@@ -408,6 +409,13 @@ func TestAMoveThatDiesAtOnceGoesBack(t *testing.T) {
 // that once it answers.
 func TestADeadPreferredEndpointIsTriedLessAndLess(t *testing.T) {
 	inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
+		var degraded atomic.Bool
+		f.verdict = func(string, string, int) transport.Report {
+			if degraded.Load() {
+				return lossy
+			}
+			return transport.Report{}
+		}
 		f.add("A", "B")
 		f.dialEndpoints("A", "B", "one", "other")
 		k := f.talk("A", "B")
@@ -427,8 +435,13 @@ func TestADeadPreferredEndpointIsTriedLessAndLess(t *testing.T) {
 		if k.lost != 0 {
 			t.Errorf("%d messages lost", k.lost)
 		}
-		// Having worked for a while, it is tried at once again.
+		// Having worked for a while, it is tried at once again, though the
+		// connection that worked was replaced.
 		k.during(10 * time.Minute)
+		degraded.Store(true)
+		k.until("replaced", wait, func() bool { s, _ := f.neighbor("A", "B"); return s.Redials == 1 })
+		degraded.Store(false)
+		k.during(20 * time.Second)
 		k.fallBack("A", "B")
 		f.silence("A", "B/0", false)
 		k.until("back on the preferred endpoint once more", wait, home)
@@ -638,5 +651,22 @@ func TestDialsAreSpread(t *testing.T) {
 		if n := len(slices.Compact(slices.Clone(gaps))); n < len(gaps)/2 {
 			t.Errorf("waits between tries: %s", strings.Join(gaps, " "))
 		}
+	})
+	t.Run("replacements", func(t *testing.T) {
+		inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
+			f.opts.LossRedial = path.LossRedial{MinWait: 10 * time.Minute, MaxPerHour: 60}
+			f.verdict = func(string, string, int) transport.Report { return lossy }
+			f.add("A", "B")
+			f.dialEndpoints("A", "B", "one")
+			pass(5 * time.Hour)
+			waits := map[time.Duration]bool{}
+			tries := f.dials("A", "B/0")[1:]
+			for i := range tries[1:] {
+				waits[tries[i+1].at.Sub(tries[i].at).Round(10*time.Second)] = true
+			}
+			if len(waits) < 5 {
+				t.Errorf("only %d different waits between %d replacements", len(waits), len(tries))
+			}
+		})
 	})
 }

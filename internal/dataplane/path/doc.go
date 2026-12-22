@@ -272,18 +272,18 @@
 //     tried, and the first that answers takes over.
 //   - An endpoint fails when its dial does while another link carries, or
 //     when the link on it closes. It is then left alone for 2 s, doubled
-//     per failure in a row up to 5 minutes; a link that carried for
-//     5 minutes ends the row.
+//     per failure in a row up to 5 minutes; carrying for 5 minutes ends
+//     the row.
 //
-// The last two moves are make before break: both ends send on the new link
-// once it was answered, the old one stays open and reading for 10 s, and if
-// the new one closes in that time the old one carries on. A follower that
-// dialed the new link sends there until the leader's packets follow; the
+// Replacing a degraded link and going back are make before break: both ends
+// send on the new link once it was answered, the old one stays open and
+// reading for 10 s, and if the new one closes in that time the old one carries
+// on. A follower that dialed the new link sends there until the leader's packets follow; the
 // leader follows a link it accepted once the follower's packets come on it,
 // if that link is newer or its own is suspect. The neighbor counts as up
 // from the old link's first answer on.
 //
-// An endpoint of the link's own transport is never tried beside it, since
+// Another endpoint of the link's own transport is never tried beside it, since
 // they may share the far end's listener and the link's credential: a stream
 // listener keeps a credential's two newest links, for the replacement of a
 // degraded one, and a datagram listener one. So a link that moved on to an

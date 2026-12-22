@@ -20,22 +20,22 @@ const (
 	// longer than a busy link needs to notice that it is dead.
 	overlap = 10 * time.Second
 	// An endpoint that failed waits coolMin, doubled for each failure in a row up to
-	// coolMax. A link that carried for coolMax ends the row.
+	// coolMax. Carrying for coolMax ends the row.
 	coolMin = 2 * time.Second
 	coolMax = 5 * time.Minute
 )
 
 const (
-	DefaultLossRedialMinWait  = 2 * time.Minute
-	DefaultLossRedialsPerHour = 4
+	defaultLossRedialMinWait  = 2 * time.Minute
+	defaultLossRedialsPerHour = 4
 )
 
 // LossRedial limits how often a degraded link is replaced by a fresh one to the
 // same endpoint. Zero values are the defaults.
 type LossRedial struct {
 	Off        bool
-	MinWait    time.Duration // between two (default DefaultLossRedialMinWait)
-	MaxPerHour int           // default DefaultLossRedialsPerHour
+	MinWait    time.Duration // between two (default 2 minutes)
+	MaxPerHour int           // default 4
 }
 
 // jitter keeps a device's dials from a rhythm an observer could match.
@@ -60,7 +60,7 @@ type dialLoop struct {
 
 	// Only the loop touches these.
 	cooldowns []cooldown // per endpoint
-	redialed  []int64    // when, the last hour's
+	redialed  []int64    // when, the last hour's, each up to a quarter of MinWait late
 }
 
 type cooldown struct {
@@ -83,12 +83,12 @@ func (d *dialLoop) run() {
 	backoff, at, failures := o.RedialMin, 0, 0
 	for d.ctx.Err() == nil {
 		l, err := d.open(d.ctx, at)
-		wait := jitter(backoff)
 		if err == nil {
 			at = d.after(d.carry(l))
 			backoff, failures = o.RedialMin, 0
-			wait = jitter(backoff)
-		} else if d.ctx.Err() == nil {
+		}
+		wait := jitter(backoff)
+		if err != nil && d.ctx.Err() == nil {
 			d.failed.Store(true)
 			level := slog.LevelDebug
 			if failures++; failures == 1 {
@@ -149,12 +149,9 @@ func (d *dialLoop) after(i int) int {
 	return first
 }
 
-// cool: endpoint i failed, after its link was up for lived.
-func (d *dialLoop) cool(i int, lived int64) {
+// cool: endpoint i failed.
+func (d *dialLoop) cool(i int) {
 	c := &d.cooldowns[i]
-	if lived >= int64(coolMax) {
-		c.failures = 0
-	}
 	wait := min(coolMin<<min(c.failures, 10), coolMax)
 	c.failures++
 	c.until = d.node.now() + int64(jitter(wait))
@@ -168,12 +165,15 @@ func (d *dialLoop) carry(l *link) int {
 	for {
 		select {
 		case <-l.done:
-			d.cool(l.endpoint, d.node.now()-l.upSince.Load())
+			d.cool(l.endpoint)
 			return l.endpoint
 		case <-d.ctx.Done():
 			l.close(noLongerDialed, nil)
 			return l.endpoint
 		case <-check.C:
+		}
+		if d.node.now()-l.upSince.Load() >= int64(coolMax) {
+			d.cooldowns[l.endpoint].failures = 0
 		}
 		h := l.pullHealth()
 		if h.Health == transport.Down {
@@ -206,7 +206,7 @@ func (d *dialLoop) better(l *link, h transport.Report) (int, string) {
 	if k := len(d.redialed); k >= o.MaxPerHour || k > 0 && now-d.redialed[k-1] < int64(o.MinWait) {
 		return 0, ""
 	}
-	d.redialed = append(d.redialed, now)
+	d.redialed = append(d.redialed, now+rand.N(int64(o.MinWait)/4+1)) //nolint:gosec // timing spread, not a secret
 	d.redials.Add(1)
 	return l.endpoint, "the old connection was " + h.String()
 }
@@ -228,7 +228,7 @@ func (d *dialLoop) move(old *link, i int, why string) *link {
 	})
 	l, err := d.open(ctx, i)
 	if err != nil {
-		d.cool(i, 0)
+		d.cool(i)
 		n.opts.Log.Debug("link kept: no new connection", append(old.logAttrs(n.now()), "to_endpoint", i, "why", why, "err", redact(err))...)
 		return old
 	}
@@ -244,7 +244,7 @@ func (d *dialLoop) move(old *link, i int, why string) *link {
 		old.close(noLongerDialed, nil)
 	}
 	if l.closed() && old.up() {
-		d.cool(i, n.now()-l.upSince.Load())
+		d.cool(i)
 		old.nb.moveTo(old, l)
 		n.opts.Log.Info("link moved back: the new connection closed", append(old.logAttrs(n.now()), "to_endpoint", i)...)
 		return old

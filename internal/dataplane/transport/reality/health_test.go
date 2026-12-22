@@ -33,14 +33,14 @@ func (f *fakeResends) send(sent uint64, share float64) {
 
 // A link judges its own outer connection's loss, in windows cut from the
 // counters it reads each time it is asked: two windows in a row at or over
-// the node's threshold (Options.LossThreshold) and it reports degraded for
+// the node's threshold (loss_threshold_percent) and it reports degraded for
 // loss, a window under it and it is healthy again; never down. Its Diag
 // shows the latest window's share and its unsent bound. A link nobody asked
 // shows no share.
 func TestALinkReportsLossPastItsThreshold(t *testing.T) {
 	counters := &fakeResends{}
-	dialer := newTransport(Options{LossThreshold: 0.05})
-	dialer.lossWindow, dialer.readResends = 1000, counters.read
+	dialer := newTransport(Options{})
+	dialer.lossThreshold, dialer.lossWindow, dialer.readResends = 0.05, 1000, counters.read
 	server := newTransport(Options{})
 	server.readResends = counters.read
 	k := newKeys(t)

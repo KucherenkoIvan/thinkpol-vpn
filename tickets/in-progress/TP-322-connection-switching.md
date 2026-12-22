@@ -23,6 +23,9 @@ One small piece of code decides when a node moves to another connection: when on
 ## Won't handle
 - A replacement that turns out just as lossy: it stays until the next try.
 - Different failover modes and moving off a degraded transport: TP-325.
+- A transport that reports `down` while a move is under way (up to 16 s): the link is closed once the move is over. None reports it yet (RR75).
+- A link that dies while an earlier endpoint is being tried: that endpoint counts as failed, so it may be passed over once.
+- An endpoint that lets connections up and then swallows their packets: a pause of 2.0–4.5 s per try, at most every 5 minutes or so (RR71).
 
 ## Done when
 In the lab, on a bad network: a dead connection moves on by itself, a lossy one is replaced, and a transfer survives both. The path package has fewer lines than before and its tests run on a fake clock with no sleeps.
