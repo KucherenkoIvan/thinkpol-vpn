@@ -15,18 +15,13 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// inWorker says the data plane runs in a server's worker: the only one
-// without a Device (workerDataPlane), whose upstreams come from its
-// config as workerUpstreams kept them.
+// Only a worker's data plane has no Device.
 func (dp *DataPlane) inWorker() bool { return dp.Device == nil }
 
-// newResolver makes the node's resolver for a start of its data plane:
-// it asks the configured upstreams. A device with none asks the
-// resolvers the OS uses now (read before the OS is pointed at the
-// resolver; what the node itself wrote there is never taken for one); a
-// worker (no Device) never falls back to those
-// (see docs/design/routing.md "Upstreams"). A device asks exits through the
-// overlay TUN only.
+// newResolver reads the OS's resolvers when a device has no upstreams configured,
+// so it must run before the OS is pointed at the resolver; own keeps out what the
+// node itself wrote there. A worker never falls back to those
+// (docs/design/routing.md "Upstreams").
 func (r *runner) newResolver() *dns.Server {
 	upstreams := r.dp.DNSUpstreams
 	if len(upstreams) == 0 && r.dp.Device != nil {
@@ -42,10 +37,9 @@ func (r *runner) newResolver() *dns.Server {
 	}
 	if len(upstreams) == 0 {
 		if r.dp.inWorker() {
-			// workerUpstreams dropped every one: the egress refuses each.
-			// An exit's are counted and logged there; a non-exit's
-			// resolver reports nothing about them (MayEndAChain: only an
-			// exit's resolver do devices ask), so it says this at debug.
+			// The egress refuses each one. An exit's are counted and logged by
+			// workerUpstreams; no device asks a non-exit's resolver, so it says
+			// this at debug.
 			say := r.dp.Log.Warn
 			if !r.follow.section.Node.MayEndAChain() {
 				say = r.dp.Log.Debug
@@ -64,15 +58,12 @@ func (r *runner) newResolver() *dns.Server {
 	return dns.New(o)
 }
 
-// upstreamControl is the direct upstreams' sockets' Control: with a route
-// table their queries carry the links' mark, so they leave around the
-// tunnel whatever the table holds. On macOS they are bound to the
-// physical interface instead, which reaches only what a route on it
-// reaches: the route table gives each upstream a route scoped to it, and
-// the leak guard exempts them (routeTable.SetDirectUpstreams, the one
-// source of both). None without a route table, or with overlay-only
-// routes, which leave them to the OS's routing (bound, they would reach
-// nothing another VPN's routes cover).
+// upstreamControl marks the direct upstreams' queries as the links' are, so they
+// leave around the tunnel whatever the route table holds. On macOS they are bound
+// to the physical interface instead, which reaches only what a route on it
+// reaches: routeTable.SetDirectUpstreams gives each upstream one, and exempts them
+// from the leak guard. Overlay-only routes leave them to the OS's routing: bound,
+// they would reach nothing another VPN's routes cover.
 func (dp *DataPlane) upstreamControl() func(network, address string, c syscall.RawConn) error {
 	if !dp.RouteTable || dp.RouteScope == routetable.RouteScopeOverlay {
 		return nil
@@ -80,9 +71,6 @@ func (dp *DataPlane) upstreamControl() func(network, address string, c syscall.R
 	return routetable.SocketControl()
 }
 
-// setUpstreams gives the data plane a later config's upstream list: a
-// resolver started later reads it (newResolver), a running one is
-// switched to it at once.
 func (r *runner) setUpstreams(ups []netip.AddrPort) {
 	r.dp.DNSUpstreams = ups
 	if r.resolver == nil {
@@ -93,9 +81,8 @@ func (r *runner) setUpstreams(ups []netip.AddrPort) {
 	r.dp.Log.Info("DNS: the resolver's upstreams changed", "upstreams", len(ups))
 }
 
-// noUpstream is what a device's status reads to say its running
-// resolver has no direct upstream to ask; nil without one. A worker's
-// resolver reports its upstreams as dns_upstream_refused instead.
+// noUpstream is nil for a worker, which reports its upstreams as
+// dns_upstream_refused instead.
 func (r *runner) noUpstream() func() bool {
 	if r.resolver == nil || r.dp.inWorker() {
 		return nil
@@ -104,20 +91,17 @@ func (r *runner) noUpstream() func() bool {
 	return func() bool { return !srv.HasUpstreams() }
 }
 
-// dnsGuard is a device's OS resolver configuration while it should
-// resolve through the node, and why it may not: read by the status from
-// any goroutine.
+// dnsGuard is a device's OS resolver configuration while it should resolve through
+// the node, and why it may not. The status reads it from any goroutine.
 type dnsGuard struct {
 	// supplemental: the OS gets the node's resolver for the space's names
-	// alone (mode network), every other name staying the OS's own; no
-	// name is meant to resolve through the node only, so none is
-	// unprotected.
+	// alone (mode network), so no other name is unprotected.
 	supplemental bool
 
 	mu  sync.Mutex
 	on  bool // the OS should resolve through the node now
 	sys dns.System
-	err error // pointing the OS failed (SetSystemDNS's or Update's error)
+	err error // pointing the OS failed
 }
 
 func (g *dnsGuard) set(on bool, sys dns.System, err error) {
@@ -132,10 +116,9 @@ func (g *dnsGuard) system() dns.System {
 	return g.sys
 }
 
-// problem says why the OS may resolve names outside the node while it
-// should not (or that the direct upstreams may be stale,
-// dns.ErrUpstreamsStale, which isn't unprotected); nil when neither, or
-// when it isn't meant to. Supplemental, only the upstreams' part.
+// problem says why the OS may resolve names outside the node while it should not,
+// or that the direct upstreams may be stale (dns.ErrUpstreamsStale, which isn't
+// unprotected).
 func (g *dnsGuard) problem() error {
 	p := g.systemProblem()
 	if g.supplemental {
@@ -162,12 +145,10 @@ func (g *dnsGuard) systemProblem() error {
 	return nil
 }
 
-// systemConfig is how a device's OS should resolve now: through the
-// resolver on its overlay addresses, short names in the space's zone;
-// in mode network, the space's names alone (Supplemental), and
-// nothing without a zone. Unless upstreams are configured, the resolver
-// follows the OS's own resolvers when another program changes them. A
-// worker (no Device) leaves the OS alone whatever its section's kind.
+// systemConfig is how a device's OS should resolve now. Unless upstreams are
+// configured, the resolver follows the OS's own resolvers when another program
+// changes them. A worker (no Device) leaves the OS alone whatever its section's
+// kind.
 func (r *runner) systemConfig() (dns.SystemConfig, bool) {
 	if r.dp.Device == nil || r.resolver == nil || r.follow.section.Node.Kind != netmap.NodeDevice {
 		return dns.SystemConfig{}, false
@@ -209,10 +190,8 @@ func (r *runner) systemConfig() (dns.SystemConfig, bool) {
 	return c, true
 }
 
-// pointSystem points a device's OS resolver at its resolver, or updates
-// it over the current configuration when what it should point at
-// changed. A failure is retried on the retry timer, and reported
-// (Status.DNSUnprotected) meanwhile.
+// pointSystem points a device's OS resolver at the node's, or updates it. A
+// failure is retried on the retry timer.
 func (r *runner) pointSystem() {
 	want, ok := r.systemConfig()
 	if !ok {
@@ -284,11 +263,8 @@ func sameSystem(a, b dns.SystemConfig) bool {
 		a.Supplemental == b.Supplemental
 }
 
-// defaultWorkerUpstreams are the upstreams an exit's resolver asks when
-// server.egress.dns_upstream is unset: Quad9 then Cloudflare over IPv4, then both
-// over IPv6 (docs/design/routing.md "Upstreams"). workerUpstreams puts the family the
-// uplink carries first when it carries exactly one, so a single-family
-// exit doesn't wait out a dead family's timeout.
+// defaultWorkerUpstreams are Quad9 then Cloudflare over IPv4, then both over IPv6
+// (docs/design/routing.md "Upstreams").
 var defaultWorkerUpstreams = []netip.AddrPort{
 	netip.AddrPortFrom(netip.MustParseAddr("9.9.9.9"), dns.Port),
 	netip.AddrPortFrom(netip.MustParseAddr("1.1.1.1"), dns.Port),
@@ -296,10 +272,8 @@ var defaultWorkerUpstreams = []netip.AddrPort{
 	netip.AddrPortFrom(netip.MustParseAddr("2606:4700:4700::1111"), dns.Port),
 }
 
-// orderForUplink returns the defaults stable-sorted so the family the
-// uplink carries comes first when it carries exactly one, the static
-// order kept within a family; with both or neither carried, the static
-// order stands. It always returns a copy.
+// orderForUplink puts the family the uplink carries first when it carries exactly
+// one, so a single-family exit doesn't wait out a dead family's timeout.
 func orderForUplink(ups []netip.AddrPort, e supervisor.EgressInfo) []netip.AddrPort {
 	out := slices.Clone(ups)
 	if e.IPv4 == e.IPv6 {
@@ -318,13 +292,9 @@ func orderForUplink(ups []netip.AddrPort, e supervisor.EgressInfo) []netip.AddrP
 	return out
 }
 
-// workerUpstreams are the upstreams a worker's resolver asks: the
-// configured ones, else the default public resolvers
-// (docs/design/routing.md "Upstreams"), ordered for the uplink's families. One the worker's
-// egress refuses is not configured: only an exit's (a server allowing
-// egress, MayEndAChain) are counted and logged, since no device asks
-// another server's resolver. e is the uplink snapshot the caller's
-// config is built from.
+// workerUpstreams leaves out the upstreams the worker's egress refuses. Only an
+// exit's are counted and logged, since no device asks another server's resolver.
+// e is the uplink snapshot the caller's config is built from.
 func (s *serverSpaces) workerUpstreams(e supervisor.EgressInfo) []netip.AddrPort {
 	if !s.dns {
 		return nil
@@ -342,8 +312,8 @@ func (s *serverSpaces) workerUpstreams(e supervisor.EgressInfo) []netip.AddrPort
 		out = append(out, a)
 	}
 	if !s.follow.section.Node.MayEndAChain() {
-		// Nothing remembered as logged, so a map that makes the node an
-		// exit reports from scratch.
+		// Forgotten, so a map that makes the node an exit reports from
+		// scratch.
 		s.refusedLogged = nil
 		s.report.set(func(p *report) { p.dnsUpstreamsRefused = 0 })
 		return out

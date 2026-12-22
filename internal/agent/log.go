@@ -15,24 +15,19 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// LogRingSize bounds the agent's in-memory log.
 const LogRingSize = 256 << 10
 
-// LogService is the service attribute on every line of the agent's log.
 const LogService = "thinkpol"
 
-// Logs are where a node's agent logs: text lines to the process's stderr
-// and to an in-memory ring, never to a file (PRD S2; under systemd stderr
-// is the journal, which provisioning makes volatile). The ring is what the
-// local API serves (TP-022).
+// Logs go to the process's stderr and an in-memory ring, never to a file (PRD S2;
+// under systemd stderr is the journal, which provisioning makes volatile).
 type Logs struct {
 	*slog.Logger
 	Ring *logring.Ring
-	// out is where the logger writes: stderr and Ring.
+	// out is stderr and Ring.
 	out io.Writer
 }
 
-// NewLogs returns the agent's logs at level, writing to stderr.
 func NewLogs(level string, stderr io.Writer) (Logs, error) {
 	lvl, err := ParseLevel(level)
 	if err != nil {
@@ -48,7 +43,6 @@ func NewLogs(level string, stderr io.Writer) (Logs, error) {
 	return Logs{Logger: logger, Ring: ring, out: out}, nil
 }
 
-// ParseLevel parses debug, info, warn or error.
 func ParseLevel(s string) (slog.Level, error) {
 	switch strings.ToLower(s) {
 	case "debug":
@@ -63,9 +57,6 @@ func ParseLevel(s string) (slog.Level, error) {
 	return 0, fmt.Errorf("log level %q: want debug, info, warn or error", s)
 }
 
-// workerOutput copies each worker's output to w, line by line, each line
-// prefixed with its space, so the workers' logs show up in the node's own
-// log stream next to the supervisor's.
 type workerOutput struct {
 	mu sync.Mutex // one whole line at a time to w
 	w  io.Writer
@@ -77,9 +68,8 @@ func (o *workerOutput) forSpace(space netmap.SpaceID) io.Writer {
 
 const hexDigits = "0123456789abcdef"
 
-// Sanitize returns s with nothing left in it that acts on a terminal or a
-// log viewer (see appendSanitized), for rendering text that came from
-// elsewhere: a worker's output, or anything a local API client received.
+// Sanitize is for rendering text that came from elsewhere: nothing left in it acts
+// on a terminal or a log viewer.
 func Sanitize(s string) string {
 	for i := 0; i < len(s); i++ {
 		if c := s[i]; c < 0x20 && c != '\t' || c >= 0x7f {
@@ -89,9 +79,8 @@ func Sanitize(s string) string {
 	return s
 }
 
-// appendSanitized appends a space's bytes so that nothing in them acts on
-// a terminal or a log viewer: invalid UTF-8 and C0 controls (but tab) as
-// \xNN, DEL as \x7f, C1 controls and bidirectional overrides as \uNNNN.
+// appendSanitized escapes invalid UTF-8 and C0 controls (but tab) as \xNN, DEL as
+// \x7f, C1 controls and bidirectional overrides as \uNNNN.
 func appendSanitized(dst, b []byte) []byte {
 	for len(b) > 0 {
 		r, n := utf8.DecodeRune(b)
@@ -108,8 +97,6 @@ func appendSanitized(dst, b []byte) []byte {
 	return dst
 }
 
-// prefixedLines buffers a worker's partial line until it ends; a line
-// longer than logring.MaxLine is cut there.
 type prefixedLines struct {
 	out     *workerOutput
 	prefix  string

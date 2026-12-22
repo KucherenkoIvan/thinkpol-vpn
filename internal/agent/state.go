@@ -10,8 +10,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// The state directory (DefaultStateDir) holds exactly what a node needs to
-// run (PRD S1) and nothing else:
+// The state directory holds exactly what a node needs to run (PRD S1) and nothing
+// else:
 //
 //	node.key   the node's id and private keys in its space (0600)
 //	space.pub  the space's id and public keys: what every map is verified against
@@ -21,26 +21,17 @@ import (
 //	device.json  a member's toggles on a device (DeviceFile), once one was set
 //	crash-trace  a device's service's stderr: its last run's crash (CrashTraceFile)
 //
-// `thinkpol up` writes nothing there but device.json, when the local API
-// changes a toggle (or a start carries rules.local, LocalRulesFile, over
-// into it, and removes that), and blobs/ on a device: the lists its rules
-// use, fetched from peers, with an index of their names, replaced when the
-// map changes once the successor is verified (diskBlobs). A server only
-// reads blobs/, its seeds, when the supervisor sends them to a worker:
-// what it fetches stays in its workers' memory. Every blob is checked
-// against the map before use, wherever it was read. The service manager
-// writes crash-trace, a device's only, which `up` reads and empties
-// (TakeCrashTrace); a server warns of one (Node.KeepLastRun). No pid, lock or log file there or anywhere else on
-// disk (the agent's, netcfg's and the local
-// API's locks are on /run, a tmpfs; macOS has none: /private/var/db).
+// `thinkpol up` writes only device.json there, and on a device blobs/. A server
+// only reads blobs/, its seeds: what it fetches stays in its workers' memory. The
+// service manager writes crash-trace. No pid, lock or log file there or anywhere
+// else on disk (locks are on /run, a tmpfs; macOS has none: /private/var/db).
 //
-// The directory, the key files, the map and the map's directory must be
-// owned by the node's user (or root) and writable by nobody else, and are
-// never symlinks: whoever could replace space.pub would decide which maps
-// the node takes, and whoever could replace map.bin could put back an
-// older signed map, which the node takes at its next start (a running node
-// refuses anything older than what it has, a starting one has only the
-// file).
+// The directory, the key files, the map and the map's directory must be owned by
+// the node's user (or root) and writable by nobody else, and are never symlinks:
+// whoever could replace space.pub would decide which maps the node takes, and
+// whoever could replace map.bin could put back an older signed map, which the node
+// takes at its next start (a running node refuses anything older than what it has,
+// a starting one has only the file).
 const (
 	NodeKeyFile = "node.key"
 	TrustFile   = "space.pub"
@@ -48,48 +39,35 @@ const (
 	BlobDir     = "blobs"
 )
 
-// keyFileLimit bounds what is read of a key file.
 const keyFileLimit = 4 << 10
 
 // neverOnANode are files a space's admin keeps: a node holding one could
 // sign its space's maps.
 var neverOnANode = []string{"space.key", "recovery.key"}
 
-// State is what a node runs from: its keys, its space's trust and the
-// newest map it has, verified, with the node's section opened.
+// State is what a node runs from, checked: Map is verified.
 type State struct {
-	Keys  NodeKeys
-	Trust netmap.Trust
-	Map   *netmap.Map
-	// Section is the node's own section of Map.
+	Keys    NodeKeys
+	Trust   netmap.Trust
+	Map     *netmap.Map
 	Section netmap.Section
-	// MapPath is where Map was read from; mapFile is what was read, for
-	// noticing a change.
+	// mapFile is what was read at MapPath, for noticing a change.
 	MapPath string
 	mapFile os.FileInfo
-	// Unexpected names entries of the state directory that aren't the
-	// node's: reported, not used.
+	// Unexpected entries of the state directory are reported, not used.
 	Unexpected []string
-	// Removed is set when Map, valid, has no section for the node: it was
-	// removed from the space (Section is empty).
+	// Removed: Map is valid but has no section for the node (Section is
+	// empty).
 	Removed bool
-	// OwnMapUnused is set when MapPath is elsewhere but the state
-	// directory holds a map.bin too.
-	OwnMapUnused bool
-	// Device is the member's toggles: DeviceFile's, else what a
-	// LocalRulesFile left from before it holds, else the defaults. A file
-	// that can't be read or parsed fails LoadState, never reads as none.
-	Device DeviceSettings
-	// hasDeviceFile and hasLocalRules say which of the two the directory
-	// holds: a LocalRulesFile is carried over into DeviceFile at the start
-	// (Node.Adapters).
+	// OwnMapUnused: MapPath is elsewhere but the state directory holds a
+	// map.bin too.
+	OwnMapUnused                 bool
+	Device                       DeviceSettings
 	hasDeviceFile, hasLocalRules bool
 }
 
-// LoadState reads and checks a node's state: the keys in dir, the trust in
-// dir, and the map at mapPath, which must verify against the trust and
-// hold a section for the node's keys, or else says it was removed. It
-// changes nothing.
+// LoadState changes nothing. A valid map without a section for the node is no error:
+// State.Removed is set.
 func LoadState(dir, mapPath string) (State, error) {
 	var st State
 	d, err := openTrustedDir(dir)
@@ -145,14 +123,12 @@ func LoadState(dir, mapPath string) (State, error) {
 	}
 	st.Section, err = openSection(st.Map, st.Keys)
 	if errors.Is(err, netmap.ErrNotRecipient) {
-		// A valid map of the space without the node: it was removed, and
-		// waits for a map that includes it again.
 		st.Removed = true
 		return st, nil
 	}
 	if errors.Is(err, netmap.ErrUnsupportedFormat) {
 		// Said at a start only: a running node that refuses such a map
-		// (mapFollower.take) keeps its own and needs just a map it reads.
+		// keeps its own and needs just a map it reads.
 		return st, fmt.Errorf("%s: %w; the map and this binary are from releases that can't read each other's maps: stop the node, replace the binary and the map together, start it", mapPath, err)
 	}
 	if err != nil {
@@ -161,10 +137,8 @@ func LoadState(dir, mapPath string) (State, error) {
 	return st, nil
 }
 
-// loadDevice reads the member's toggles: DeviceFile, else LocalRulesFile,
-// which a device kept its rules in before DeviceFile. With both, DeviceFile
-// is what a start carried rules.local over into (one that stopped before
-// removing it): rules.local is not read.
+// loadDevice prefers DeviceFile: with both files, a start carried rules.local over
+// into it and stopped before removing it.
 func (st *State) loadDevice(d *trustedDir) error {
 	switch {
 	case st.hasDeviceFile:
@@ -193,9 +167,7 @@ func samePath(a, b string) bool {
 	return errA == nil && errB == nil && a == b
 }
 
-// openSection opens the node's section of m and checks it is the node's.
-// A map without a section for the node's key is ErrNotRecipient: the node
-// was removed from the space.
+// openSection's ErrNotRecipient means the node was removed from the space.
 func openSection(m *netmap.Map, keys NodeKeys) (netmap.Section, error) {
 	s, err := m.Open(keys.Map)
 	if errors.Is(err, netmap.ErrNotRecipient) {
@@ -210,10 +182,7 @@ func openSection(m *netmap.Map, keys NodeKeys) (netmap.Section, error) {
 	return s, nil
 }
 
-// readMap reads a map file (at most netmap.MaxEnvelopeSize) under the
-// state directory's rules: file and directory owned by the node's user or
-// root and writable by no one else, no symlink, a regular file (a FIFO is
-// refused without blocking).
+// readMap applies the state directory's rules to the map file and its directory.
 func readMap(path string) ([]byte, os.FileInfo, error) {
 	d, err := openTrustedDir(filepath.Dir(path))
 	if err != nil {
@@ -223,9 +192,7 @@ func readMap(path string) ([]byte, os.FileInfo, error) {
 	return d.read(filepath.Base(path), false, netmap.MaxEnvelopeSize)
 }
 
-// mapChanged reports whether the file at path is no longer what was read
-// as old (replaced, resized or touched). It only decides whether to read:
-// readMap checks what is read.
+// mapChanged only decides whether to read: readMap checks what is read.
 func mapChanged(old os.FileInfo, path string) (bool, error) {
 	fi, err := os.Lstat(path)
 	if err != nil {
