@@ -11,12 +11,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
 
-// Inspect reads the owners' routes from the routing table: those carrying
-// routeFlag that their owner's record names, as the kernel holds them,
-// and apart the ones carrying it that no record names (another program's,
-// or an agent's it didn't record). macOS has no policy rules, so that
-// list is always empty. It opens LockDir without making it, and takes no
-// lock.
+// Inspect opens LockDir without making it, and takes no lock.
 func Inspect() Inspection {
 	k, err := openKernel()
 	if err != nil {
@@ -70,8 +65,6 @@ func inspectDarwin(k kernel, dirPath string) Inspection {
 	return out
 }
 
-// readRecords reads every owner's record in dirPath; a directory that
-// isn't there holds none.
 func readRecords(dirPath string) (map[Owner]map[rkey]bool, error) {
 	out := map[Owner]map[rkey]bool{}
 	boot, err := trusteddir.BootSession()

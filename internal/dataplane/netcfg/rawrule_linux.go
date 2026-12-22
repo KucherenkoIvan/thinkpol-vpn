@@ -19,33 +19,28 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Policy rules go through raw RTM_*RULE messages, read and written here:
-// vishvananda/netlink's rule dump drops a rule's action, and its delete
-// sends none (which matches any).
+// Policy rules go through raw RTM_*RULE messages: vishvananda/netlink's rule
+// dump drops a rule's action, and its delete sends none (which matches any).
 
-// fibRuleHdrLen is the size of struct fib_rule_hdr, which starts every
-// rule message: family, dst_len, src_len, tos, table, two reserved bytes,
-// action, flags.
+// fibRuleHdrLen is the size of struct fib_rule_hdr: family, dst_len, src_len,
+// tos, table, two reserved bytes, action, flags.
 const fibRuleHdrLen = 12
 
-// rawRule is a rule as the raw dump gives it.
 type rawRule struct {
 	protocol netlink.RouteProtocol
-	// action is the header's (FR_ACT_*): rule.Action is its display name.
+	// action is the header's (FR_ACT_*); rule.Action is its display name.
 	action uint8
 	rule   HostRule
-	// msg is the rule's message, to delete the rule (or add it back)
-	// with every field the kernel holds.
+	// msg is the rule's message, to delete the rule or add it back with every
+	// field the kernel holds.
 	msg []byte
 }
 
-// ruleSocketTimeout bounds each receive on a rule socket: a dump's, or
-// the answer to a sendRule.
+// ruleSocketTimeout bounds each receive on a rule socket.
 const ruleSocketTimeout = 5 * time.Second
 
-// newRuleSocket opens a socket for rule dumps and requests in ns
-// (netns.None(): the calling thread's, without switching). The socket
-// stays in the namespace it was opened in, whatever thread uses it.
+// newRuleSocket's socket stays in the namespace it was opened in, whatever
+// thread uses it; netns.None() is the calling thread's.
 func newRuleSocket(ns netns.NsHandle) (*nl.SocketHandle, error) {
 	s, err := nl.GetNetlinkSocketAt(ns, netns.None(), unix.NETLINK_ROUTE)
 	if err != nil {
@@ -63,13 +58,10 @@ func newRuleSocket(ns netns.NsHandle) (*nl.SocketHandle, error) {
 	return &nl.SocketHandle{Socket: s}, nil
 }
 
-// dumpAllRules dumps both families' rules, each family's as dumpRules
-// takes it (until two dumps in a row agree).
 func dumpAllRules(s *nl.SocketHandle) ([]rawRule, error) {
 	return dumpFamilies(s, dumpRules)
 }
 
-// dumpFamilies dumps both families' rules with dump.
 func dumpFamilies(s *nl.SocketHandle, dump func(*nl.SocketHandle, int) ([]rawRule, error)) ([]rawRule, error) {
 	var out []rawRule
 	for _, fam := range []int{netlink.FAMILY_V4, netlink.FAMILY_V6} {
@@ -82,18 +74,12 @@ func dumpFamilies(s *nl.SocketHandle, dump func(*nl.SocketHandle, int) ([]rawRul
 	return out, nil
 }
 
-// dumpRules dumps fam's rules until two dumps in a row agree
-// (dumpUntilAgreed). A dump that spans several reads is not consistent:
-// the kernel resumes each part at an index into the rule list and never
-// sets NLM_F_DUMP_INTR for rules, so a rule inserted ahead of the resume
-// point between two parts repeats the rule at the boundary, and one
-// deleted ahead skips a rule, without a word. A single dump can therefore
-// show one of our rules twice (deleting both copies deletes the only
-// rule) or miss one (an Apply would add it again and fail with
-// ErrConflict). Two dumps that agree mean no such change raced them,
-// unless two changes produced the same error twice in a row (RR55). The
-// price: rules that someone keeps changing through all five dumps (15
-// ms of pauses between them) fail them with errDumpsDisagree.
+// dumpRules doesn't trust one dump. The kernel resumes a dump that spans
+// several reads at an index into the rule list and never sets NLM_F_DUMP_INTR
+// for rules, so a rule inserted or deleted meanwhile silently repeats or skips
+// another. A repeat could delete our only copy; a miss would add it again and
+// fail with ErrConflict. Two dumps that agree mean no such change raced them,
+// unless two changes produced the same error twice (RR55).
 func dumpRules(s *nl.SocketHandle, fam int) ([]rawRule, error) {
 	rules, err := dumpUntilAgreed(func() ([]rawRule, error) { return dumpRulesOnce(s, fam) }, time.Sleep)
 	if err != nil {
@@ -102,15 +88,10 @@ func dumpRules(s *nl.SocketHandle, fam int) ([]rawRule, error) {
 	return rules, nil
 }
 
-// dumpUntilAgreed takes dumps until two in a row hold the same rule
-// messages and returns the last. Order is ignored: what callers act on
-// is the set of rules, and a rule moved among equal priorities changes
-// nothing they decide. So are the flags the kernel only reports (a link
-// going away or coming back flips them, the rule is the same). An
-// interrupted dump (should a kernel flag one) agrees with nothing.
-// Before each dump but the first it sleeps a growing while (1, 2, 4, 8
-// ms), so that a burst of someone else's changes can end. After
-// dumpRetries dumps without agreement it fails with errDumpsDisagree.
+// dumpUntilAgreed ignores order and the flags the kernel only reports: neither
+// changes what callers decide. It sleeps a growing while (1, 2, 4, 8 ms)
+// before each dump but the first, so that a burst of someone else's changes
+// can end.
 func dumpUntilAgreed(dump func() ([]rawRule, error), sleep func(time.Duration)) ([]rawRule, error) {
 	var prev []string // the last whole dump's messages, sorted
 	havePrev := false
@@ -144,9 +125,8 @@ var (
 	errDumpsDisagree   = errors.New("netcfg: list rules: no two dumps in a row agreed (the rules kept changing while they were read)")
 )
 
-// dumpRulesOnce dumps fam's rules once. The request is matched to its
-// answer by sequence number, so a reply left on the socket by an earlier
-// request that timed out is skipped.
+// dumpRulesOnce skips a reply left on the socket by an earlier request that
+// timed out: answers are matched by sequence number.
 func dumpRulesOnce(s *nl.SocketHandle, fam int) ([]rawRule, error) {
 	req := nl.NewNetlinkRequest(unix.RTM_GETRULE, unix.NLM_F_DUMP)
 	req.Sockets = map[int]*nl.SocketHandle{unix.NETLINK_ROUTE: s}
@@ -173,12 +153,8 @@ func dumpRulesOnce(s *nl.SocketHandle, fam int) ([]rawRule, error) {
 	return out, nil
 }
 
-// dumpErr is what a rule dump's error means. EAFNOSUPPORT is a kernel
-// without the family's policy rules (booted with ipv6.disable=1, or
-// built without IPV6_MULTIPLE_TABLES), which has none: no error. It comes
-// in the NLMSG_DONE that ends the dump, or, from older kernels, in an
-// NLMSG_ERROR; the netlink library reads the errno from either. A dump
-// the kernel interrupted is errDumpInterrupted.
+// dumpErr: EAFNOSUPPORT is a kernel without the family's policy rules (booted
+// with ipv6.disable=1, or built without IPV6_MULTIPLE_TABLES), so it has none.
 func dumpErr(err error) error {
 	switch {
 	case err == nil, errors.Is(err, unix.EAFNOSUPPORT):
@@ -189,16 +165,10 @@ func dumpErr(err error) error {
 	return fmt.Errorf("netcfg: list rules: %w", err)
 }
 
-// sendRule sends msg, a rule message (one from the dump, or ruleMsg's),
-// as typ (RTM_DELRULE, or RTM_NEWRULE with flags) and waits for the
-// kernel's answer. The flags the kernel only reports (a detached
-// interface, an unresolved goto) are cleared: an add would keep them.
-//
-// A delete removes the first rule in the kernel's list that matches every
-// field msg sets: its action, protocol, priority, table, and each
-// selector it carries. A selector msg doesn't carry (no oif, no mark, no
-// destination) matches any value, and the invert flag isn't compared, so
-// an earlier rule with the same fields and more can go instead (RR54).
+// sendRule waits for the kernel's answer. A delete removes the first rule in
+// the kernel's list that matches every field msg sets. A selector msg doesn't
+// carry matches any value, and the invert flag isn't compared, so an earlier
+// rule with the same fields and more can go instead (RR54).
 func sendRule(s *nl.SocketHandle, typ, flags int, msg []byte) error {
 	if len(msg) < fibRuleHdrLen {
 		return errors.New("netcfg: a rule message too short")
@@ -210,10 +180,8 @@ func sendRule(s *nl.SocketHandle, typ, flags int, msg []byte) error {
 	return err
 }
 
-// withoutReportedFlags is a copy of msg, a rule message at least
-// fibRuleHdrLen long, without the flags the kernel only reports (a
-// detached iif or oif, an unresolved goto): the message as sendRule sends
-// it.
+// withoutReportedFlags clears the flags the kernel only reports (a detached
+// iif or oif, an unresolved goto): an add would keep them.
 func withoutReportedFlags(msg []byte) []byte {
 	body := slices.Clone(msg)
 	ruleFlags := binary.NativeEndian.Uint32(body[8:12])
@@ -222,9 +190,8 @@ func withoutReportedFlags(msg []byte) []byte {
 	return body
 }
 
-// ruleMsg is r as netcfg adds it, with proto: the fields parseRawRule
-// reads back, so the kernel's copy reads as r again (a mark is sent with
-// its whole mask, as the kernel would set it, and the dump reports).
+// ruleMsg sends a mark with its whole mask, as the kernel would set it, so
+// that parseRawRule reads the kernel's copy as r again.
 func ruleMsg(r Rule, proto netlink.RouteProtocol) []byte {
 	b := make([]byte, fibRuleHdrLen)
 	b[0] = unix.AF_INET
@@ -259,12 +226,8 @@ func ruleMsg(r Rule, proto netlink.RouteProtocol) []byte {
 	return b
 }
 
-// parseRawRule reads a rule message: a fib_rule_hdr and its attributes.
-// Only the attributes netcfg sets, or the kernel dumps for every rule,
-// are read; any other (a source, an iif, ports, a DSCP of a newer
-// kernel...) marks the rule Other, as do a source prefix or TOS in the
-// header, a known attribute too short for its value, and anything
-// plainRule refuses. A destination that can't be read fails the read.
+// parseRawRule marks a rule Other for anything netcfg never sets, attributes
+// of newer kernels included.
 func parseRawRule(b []byte) (rawRule, error) {
 	if len(b) < fibRuleHdrLen {
 		return rawRule{}, errors.New("netcfg: list rules: a rule message too short")
@@ -327,10 +290,8 @@ func parseRawRule(b []byte) (rawRule, error) {
 	return out, nil
 }
 
-// plainRule says whether r's suppress_prefixlength and mark are ones
-// netcfg sets: suppress none or 0, and a mark set whole (mask 0xffffffff)
-// or none. The selectors netcfg never sets are parseRawRule's to find;
-// the action is apart (asRule judges it).
+// plainRule doesn't judge the selectors netcfg never sets (parseRawRule does)
+// or the action (asRule does).
 func plainRule(r HostRule) bool {
 	return (r.SuppressPrefixlen == -1 || r.SuppressPrefixlen == 0) &&
 		(r.Mark == 0 && r.Mask == 0 || r.Mark != 0 && r.Mask == math.MaxUint32)

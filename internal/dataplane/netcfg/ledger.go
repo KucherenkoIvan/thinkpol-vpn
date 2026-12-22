@@ -9,8 +9,8 @@ import (
 	"net/netip"
 )
 
-// undoLog collects the inverse of every change Apply makes, so a failed
-// Apply can put everything back. A nil log records nothing (Close).
+// undoLog collects the inverse of every change Apply makes. A nil log records
+// nothing (Close).
 type undoLog []func() error
 
 func (u *undoLog) push(f func() error) {
@@ -29,37 +29,32 @@ func (u undoLog) run() error {
 	return errors.Join(errs...)
 }
 
-// linkState is an interface as the ledger sees it.
 type linkState struct {
 	name       string
 	index, mtu int
 	up         bool
 }
 
-// linkOps is what the ledger asks of the OS about interfaces and their
-// addresses, for one Apply or Close. Errors that mean the interface or
-// address is gone satisfy gone; addAddr's for an address that is there
-// already satisfies exists.
+// linkOps errors that mean the interface or address is gone satisfy gone;
+// addAddr's for an address that is there already satisfies exists.
 type linkOps interface {
 	// linkByName's error names the interface.
 	linkByName(name string) (linkState, error)
 	linkByIndex(index int) (linkState, error)
 	setMTU(l linkState, mtu int) error
 	setUp(l linkState, up bool) error
-	// addrs are the addresses of the interface with index, with their
-	// prefix lengths. Addresses go by index: an owned address's index is
-	// all the ledger keeps of where it was added.
+	// Addresses go by index: it is all the ledger keeps of where an owned
+	// address was added.
 	addrs(index int) ([]netip.Prefix, error)
 	addAddr(index int, p netip.Prefix) error
 	delAddr(index int, p netip.Prefix) error
 }
 
-// ledger is what a configurator changed on interfaces: their MTU and
-// state, and the addresses it owns. Routes aren't in it: each OS knows
-// its own routes apart (Linux by their protocol, macOS by its record).
+// ledger holds no routes: each OS knows its own routes apart (Linux by their
+// protocol, macOS by its record).
 type ledger struct {
-	changed    map[string]linkChange // interfaces whose MTU or state we changed
-	ownedAddrs map[addrKey]int       // owned addresses → index they were added to
+	changed    map[string]linkChange // whose MTU or state we changed
+	ownedAddrs map[addrKey]int       // the index they were added to
 }
 
 type linkChange struct {
@@ -79,15 +74,13 @@ func newLedger() ledger {
 	return ledger{changed: make(map[string]linkChange), ownedAddrs: make(map[addrKey]int)}
 }
 
-// wanted are the interfaces and addresses a config names: release keeps
-// what the ledger has of them and gives the rest up.
+// wanted are the interfaces and addresses a config names; release gives the
+// rest up.
 type wanted struct {
 	links map[string]bool
 	addrs map[addrKey]bool
 }
 
-// configure sets the MTU and state of each interface of ifcs and adds its
-// addresses (configureLink, configureAddrs), and returns what ifcs name.
 func (l *ledger) configure(ctx context.Context, ops linkOps, ifcs []Interface, u *undoLog) (wanted, error) {
 	w := wanted{links: make(map[string]bool), addrs: make(map[addrKey]bool)}
 	for _, ifc := range ifcs {
@@ -109,10 +102,8 @@ func (l *ledger) configure(ctx context.Context, ops linkOps, ifcs []Interface, u
 	return w, nil
 }
 
-// configureLink sets the MTU and brings the link up as asked. Zero values
-// leave the link alone; what was changed is restored when the interface
-// leaves the config or on Close. The change is kept under the name the
-// config gives (on Linux it may be an altname of s).
+// configureLink leaves the link alone for zero values. The change is kept
+// under the name the config gives (on Linux it may be an altname of s).
 func (l *ledger) configureLink(ops linkOps, s linkState, ifc Interface, u *undoLog) error {
 	name := ifc.Name
 	if ch, ok := l.changed[name]; ok && ch.index != s.index {
@@ -141,8 +132,8 @@ func (l *ledger) configureLink(ops linkOps, s linkState, ifc Interface, u *undoL
 	return nil
 }
 
-// configureAddrs adds ifc's addresses to the interface with index, adding
-// each to want. An address already there is used, not owned.
+// configureAddrs adds each address to want. One already there is used, not
+// owned.
 func (l *ledger) configureAddrs(ops linkOps, index int, ifc Interface, want map[addrKey]bool, u *undoLog) error {
 	have, err := ops.addrs(index)
 	if err != nil {
@@ -157,7 +148,7 @@ func (l *ledger) configureAddrs(ops linkOps, index int, ifc Interface, want map[
 		}
 		switch {
 		case present && l.ownsAddr(k, index):
-		case present: // someone else's: used, not owned
+		case present:
 			if _, owned := l.ownedAddrs[k]; owned {
 				l.dropOwnedAddr(k, u)
 			}
@@ -170,8 +161,6 @@ func (l *ledger) configureAddrs(ops linkOps, index int, ifc Interface, want map[
 	return nil
 }
 
-// release removes the owned addresses and restores the interfaces w
-// doesn't keep.
 func (l *ledger) release(ops linkOps, w wanted, u *undoLog) error {
 	for k, idx := range l.ownedAddrs {
 		if w.addrs[k] {
@@ -198,8 +187,7 @@ func (l *ledger) release(ops linkOps, w wanted, u *undoLog) error {
 	return nil
 }
 
-// closeAll removes every owned address and restores every interface,
-// going on past failures; what fails stays in the ledger.
+// closeAll goes on past failures; what fails stays in the ledger.
 func (l *ledger) closeAll(ops linkOps) []error {
 	var errs []error
 	for k, idx := range l.ownedAddrs {
@@ -224,10 +212,8 @@ func (l *ledger) closeAll(ops linkOps) []error {
 	return errs
 }
 
-// restoreLink undoes our MTU and state changes on an interface, each only if
-// it still is what we set. The interface is the one at the recorded index
-// while it keeps the kernel name it had; renamed, or another one at that
-// index, it is left alone.
+// restoreLink undoes a change only if it still is what we set. An interface
+// renamed since, or another one at that index, is left alone.
 func (l *ledger) restoreLink(ops linkOps, name string, u *undoLog) error {
 	ch := l.changed[name]
 	s, err := ops.linkByIndex(ch.index)
@@ -256,16 +242,12 @@ func (l *ledger) restoreLink(ops linkOps, name string, u *undoLog) error {
 	return nil
 }
 
-// adoptLinkChange files what the ledger has of the interface at s's index
-// under name, with s's kernel name: the config may name the interface by
-// another of its names than before (kernel name or altname), and under
-// the same name it may have been renamed since. A record under another
-// name moves only while the kernel name is the recorded one: otherwise
-// the index may have gone to a new interface, and the record is dropped
-// unrestored, as restoreLink would. Its undo moves the record back to
-// the other name, keeping what a failed revert left, and keeps the
-// fresh kernel name: the Apply found the interface by name and index,
-// and its failing doesn't make that wrong.
+// adoptLinkChange files the ledger's record for s's index under name: the
+// config may now use another of the interface's names, or it may have been
+// renamed. A record under another name moves only while the kernel name is the
+// recorded one: otherwise the index may have gone to a new interface. The undo
+// keeps what a failed revert left and the fresh kernel name, which the Apply's
+// failing doesn't make wrong.
 func (l *ledger) adoptLinkChange(name string, s linkState, u *undoLog) {
 	from, found := name, false
 	if ch, ok := l.changed[name]; ok && ch.index == s.index {
@@ -289,8 +271,8 @@ func (l *ledger) adoptLinkChange(name string, s linkState, u *undoLog) {
 		l.dropLinkChange(from, u)
 		return
 	}
-	// configureLink dropped any record under name at another index, so
-	// from != name means nothing is filed under name.
+	// configureLink dropped any record under name at another index, so from !=
+	// name means nothing is filed under name.
 	delete(l.changed, from)
 	ch.kname = s.name
 	l.changed[name] = ch
@@ -308,8 +290,8 @@ func (l *ledger) adoptLinkChange(name string, s linkState, u *undoLog) {
 	})
 }
 
-// updateLinkChange notes a change made to a link in l.changed. Its undo
-// reverts the change and only then the note, so a failed revert keeps it.
+// updateLinkChange's undo reverts the change and only then the note, so a
+// failed revert keeps it.
 func (l *ledger) updateLinkChange(name string, s linkState, change func(*linkChange), u *undoLog, revert func() error) {
 	prev, had := l.changed[name]
 	ch := prev
@@ -365,7 +347,6 @@ func (l *ledger) addAddr(ops linkOps, k addrKey, index int, u *undoLog) error {
 	return nil
 }
 
-// delAddr deletes an address that is there; its undo adds it back.
 func (l *ledger) delAddr(ops linkOps, k addrKey, index int, u *undoLog) error {
 	err := ops.delAddr(index, k.prefix)
 	if gone(err) {
@@ -392,8 +373,8 @@ func (l *ledger) restoreOwnedAddr(k addrKey, index int, had bool) {
 	}
 }
 
-// findAddr reports whether p is in addrs, or else the same address with
-// another prefix length (a conflict: an address has one prefix length).
+// findAddr's other is the same address with another prefix length: a conflict,
+// as an address has only one.
 func findAddr(addrs []netip.Prefix, p netip.Prefix) (present bool, other netip.Prefix) {
 	for _, a := range addrs {
 		if a == p {

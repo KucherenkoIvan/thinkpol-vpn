@@ -19,32 +19,28 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// RouteProtocol returns the rtnetlink protocol number on every route the
-// owner's configurators add (`ip route show proto 84`): 84 overlay, 85
-// supervisor, 86 route-table, all unassigned in iproute2's rt_protos. It is
-// how routes are told apart from everyone else's, also after a crash.
+// RouteProtocol is the rtnetlink protocol number on every route the owner's
+// configurators add: 84 overlay, 85 supervisor, 86 route-table, all unassigned
+// in iproute2's rt_protos. It tells their routes apart, also after a crash.
 func (o Owner) RouteProtocol() netlink.RouteProtocol { return netlink.RouteProtocol(83 + int(o)) }
 
 func (o Owner) valid() bool { return o >= OwnerOverlay && o <= OwnerRouteTable }
 
-// isOwnerProtocol reports whether p is any owner's route protocol.
 func isOwnerProtocol(p netlink.RouteProtocol) bool {
 	_, ok := ownerOf(p)
 	return ok
 }
 
-// LockDir holds the lock files that keep one configurator per owner and
-// namespace; they are empty and outlive their configurators harmlessly.
+// LockDir's lock files are empty and outlive their configurators harmlessly.
 const LockDir = "/run/thinkpol/netcfg"
 
 // The kernel stores IPv6 routes added with metric 0 under this metric.
 const ipv6DefaultMetric = 1024
 
-// New returns a configurator for owner in the network namespace of the
-// calling thread.
+// New works in the calling thread's network namespace.
 func New(owner Owner) (Configurator, error) {
-	// The namespace handle and the netlink socket must come from one
-	// thread's namespace.
+	// The namespace handle and the netlink socket must come from one thread's
+	// namespace.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	ns, err := currentNamespace()
@@ -54,9 +50,8 @@ func New(owner Owner) (Configurator, error) {
 	return newLinux(ns, "the current namespace", true, owner)
 }
 
-// currentNamespace opens the calling (locked) thread's network namespace. Without
-// /proc (a sandboxed server worker has none) it asks a socket of this
-// thread for its namespace (SIOCGSKNS, which needs CAP_NET_ADMIN there).
+// currentNamespace asks a socket for its namespace when there is no /proc (a
+// sandboxed server worker has none); SIOCGSKNS needs CAP_NET_ADMIN there.
 func currentNamespace() (netns.NsHandle, error) {
 	ns, err := netns.Get()
 	if err == nil {
@@ -75,9 +70,8 @@ func currentNamespace() (netns.NsHandle, error) {
 	return netns.NsHandle(fd), nil
 }
 
-// NewInNamespace returns a configurator for owner in the network namespace
-// at path (e.g. /run/netns/<name> or /proc/<pid>/ns/net), without the
-// caller entering it.
+// NewInNamespace takes a path like /run/netns/<name> or /proc/<pid>/ns/net,
+// and doesn't enter the namespace.
 func NewInNamespace(path string, owner Owner) (Configurator, error) {
 	ns, err := netns.GetFromPath(path)
 	if err != nil {
@@ -86,10 +80,9 @@ func NewInNamespace(path string, owner Owner) (Configurator, error) {
 	return newLinux(ns, path, false, owner)
 }
 
-// newLinux makes owner's configurator for ns; current says ns is the calling
-// thread's, where the netlink sockets are opened without switching
-// namespaces (netlink's switch needs /proc to find its way back). The
-// sockets stay in ns whatever thread uses them later.
+// newLinux: current says ns is the calling thread's. Its sockets are then
+// opened without switching namespaces, since netlink's switch needs /proc to
+// find its way back. They stay in ns whatever thread uses them later.
 func newLinux(ns netns.NsHandle, name string, current bool, owner Owner) (Configurator, error) {
 	defer func() { _ = ns.Close() }()
 	if !owner.valid() {
@@ -135,9 +128,8 @@ func newLinux(ns netns.NsHandle, name string, current bool, owner Owner) (Config
 	}, nil
 }
 
-// lockOwner takes the exclusive flock for (namespace, owner), held until
-// the configurator closes or its process dies. Namespaces are told apart by
-// their nsfs inode, the same for every path to one namespace.
+// lockOwner tells namespaces apart by their nsfs inode, the same for every
+// path to one.
 func lockOwner(ns netns.NsHandle, owner Owner) (int, error) {
 	var st unix.Stat_t
 	if err := unix.Fstat(int(ns), &st); err != nil {
@@ -147,8 +139,8 @@ func lockOwner(ns netns.NsHandle, owner Owner) (int, error) {
 		return -1, err
 	}
 	path := filepath.Join(LockDir, fmt.Sprintf("%d-%d.%s.lock", st.Dev, st.Ino, owner))
-	// O_NOFOLLOW: in container mode another user (the worker) may create
-	// files in LockDir (supervisor.shareLockDir), a symlink among them.
+	// O_NOFOLLOW: in container mode another user (the worker) may create files
+	// in LockDir, a symlink among them.
 	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return -1, err
@@ -166,33 +158,26 @@ func lockOwner(ns netns.NsHandle, owner Owner) (int, error) {
 type linuxConfigurator struct {
 	mu sync.Mutex
 	h  *netlink.Handle
-	// rules is the socket for rule dumps and requests (rawrule_linux.go),
-	// opened in the namespace with h; mu serialises its use.
+	// rules is the socket for rule dumps and requests; mu serialises its use.
 	rules  *nl.SocketHandle
-	ns     netns.NsHandle // the namespace, for Watch
-	lock   int            // the owner's lock file, flocked
+	ns     netns.NsHandle // for Watch
+	lock   int
 	proto  netlink.RouteProtocol
 	closed bool
-	// protoKept: a check of added rules (judgeAdded) has seen them come
-	// back with proto, so this kernel keeps rule protocols.
+	// protoKept: added rules have come back with proto, so this kernel keeps
+	// rule protocols.
 	protoKept bool
-	// closeDump is the rule dump Close's rules step takes, dumpRulesOnce;
-	// a field so a test can make that step fail.
-	closeDump func(*nl.SocketHandle, int) ([]rawRule, error)
-	// closeRoutes and closeLinks are Close's listings of the owner's
-	// routes (ownKernelRoutes) and of the links' addresses
-	// (newNetlinkOps); fields so a test can make either fail.
+	// closeDump, closeRoutes and closeLinks are fields so a test can make a
+	// step of Close fail.
+	closeDump   func(*nl.SocketHandle, int) ([]rawRule, error)
 	closeRoutes func(*linuxConfigurator) (map[routeKey]netlink.Route, error)
 	closeLinks  func(*linuxConfigurator) (*netlinkOps, error)
 
 	// Every route with proto is ours, so routes need no records.
-	links ledger
-	// events counts what Watch signalled for, by kind.
+	links  ledger
 	events watchTally
 }
 
-// routeKey is a route's identity in the kernel: two routes with the same
-// key can't coexist.
 type routeKey struct {
 	table  int
 	metric int
@@ -203,7 +188,6 @@ func keyOf(r Route) routeKey {
 	return routeKey{table: kernelTable(r.Table), metric: kernelMetric(r), dst: r.Dst}
 }
 
-// kernelTable is the kernel's number for a Route's or Rule's table.
 func kernelTable(t int) int {
 	if t == 0 {
 		return unix.RT_TABLE_MAIN
@@ -274,8 +258,6 @@ func (c *linuxConfigurator) apply(ctx context.Context, cfg Config, u *undoLog) e
 	return c.links.release(ops, want, u)
 }
 
-// reconcileRoutes adds or changes the routes cfg wants and removes the
-// owner's routes it doesn't.
 func (c *linuxConfigurator) reconcileRoutes(ctx context.Context, ops *netlinkOps, routes []Route, kroutes map[routeKey]netlink.Route, u *undoLog) error {
 	wantRoutes := make(map[routeKey]bool)
 	for _, r := range routes {
@@ -305,8 +287,7 @@ func (c *linuxConfigurator) reconcileRoutes(ctx context.Context, ops *netlinkOps
 			return err
 		}
 	}
-	// Ours but not wanted: dropped from the config, or a dead
-	// predecessor's leftovers.
+	// Dropped from the config, or a dead predecessor's leftovers.
 	for k, kr := range kroutes {
 		if wantRoutes[k] {
 			continue
@@ -321,9 +302,8 @@ func (c *linuxConfigurator) reconcileRoutes(ctx context.Context, ops *netlinkOps
 	return nil
 }
 
-// newNetlinkOps returns the ledger's linkOps for one Apply or Close: c's
-// netlink handle and the namespace's addresses, dumped once here, so every
-// decision is made against that dump.
+// newNetlinkOps dumps the addresses once, so every decision is made against
+// that dump.
 func (c *linuxConfigurator) newNetlinkOps() (*netlinkOps, error) {
 	kaddrs, err := c.kernelAddrs()
 	if err != nil {
@@ -332,14 +312,12 @@ func (c *linuxConfigurator) newNetlinkOps() (*netlinkOps, error) {
 	return &netlinkOps{h: c.h, kaddrs: kaddrs, byName: make(map[string]netlink.Link)}, nil
 }
 
-// netlinkOps is linkOps over netlink for one Apply or Close.
 type netlinkOps struct {
 	h      *netlink.Handle
-	kaddrs map[int][]netip.Prefix // the namespace's addresses by interface index
+	kaddrs map[int][]netip.Prefix // by interface index
 	byName map[string]netlink.Link
 }
 
-// link looks an interface up by name once per Apply.
 func (o *netlinkOps) link(name string) (netlink.Link, error) {
 	if l, ok := o.byName[name]; ok {
 		return l, nil
@@ -394,8 +372,8 @@ func (o *netlinkOps) delAddr(index int, p netip.Prefix) error {
 	return o.h.AddrDel(linkAt(index), toNetlinkAddr(p))
 }
 
-// addKernelRoute adds a route with EXCL: an existing route with the same
-// identity is someone else's (ours were in the dump), so that's a conflict.
+// addKernelRoute adds with EXCL: ours were in the dump, so an existing route
+// with the same identity is someone else's.
 func (c *linuxConfigurator) addKernelRoute(r Route, nr netlink.Route, u *undoLog) error {
 	if err := c.h.RouteAdd(&nr); err != nil {
 		if exists(err) {
@@ -412,8 +390,8 @@ func (c *linuxConfigurator) addKernelRoute(r Route, nr netlink.Route, u *undoLog
 	return nil
 }
 
-// delKernelRoute deletes exactly the kernel's entry kr (scope, metric,
-// nexthop, protocol), so no other route can match; its undo adds it back.
+// delKernelRoute deletes exactly the kernel's entry, so no other route can
+// match.
 func (c *linuxConfigurator) delKernelRoute(k routeKey, kr netlink.Route, u *undoLog) error {
 	del := exactRoute(k, kr)
 	err := c.h.RouteDel(&del)
@@ -427,8 +405,7 @@ func (c *linuxConfigurator) delKernelRoute(k routeKey, kr netlink.Route, u *undo
 	return nil
 }
 
-// ownKernelRoutes dumps every table's routes with our protocol once per
-// Apply or Close: every decision is made against it, so a reconcile is
+// ownKernelRoutes dumps every table once per Apply or Close, so a reconcile is
 // O(routes).
 func (c *linuxConfigurator) ownKernelRoutes() (map[routeKey]netlink.Route, error) {
 	out := make(map[routeKey]netlink.Route)
@@ -445,7 +422,6 @@ func (c *linuxConfigurator) ownKernelRoutes() (map[routeKey]netlink.Route, error
 	return out, nil
 }
 
-// kernelAddrs returns every address in the namespace by interface index.
 func (c *linuxConfigurator) kernelAddrs() (map[int][]netip.Prefix, error) {
 	var err error
 	for range dumpRetries {
@@ -545,9 +521,9 @@ func (c *linuxConfigurator) Close() error {
 	c.closed = true
 	err := c.removeOwned()
 	// Whatever happens, the owner's place is freed. Rules and routes left
-	// carry the owner's protocol, so the owner's next configurator removes
-	// them, as after a crash; addresses and interface changes left go with
-	// the ledger's memory of them and stay until the interface goes.
+	// carry the owner's protocol, so its next configurator removes them;
+	// addresses and interface changes left are forgotten, and stay until the
+	// interface goes.
 	c.h.Close()
 	c.h = nil
 	c.rules.Close()
@@ -558,16 +534,8 @@ func (c *linuxConfigurator) Close() error {
 	return err
 }
 
-// removeOwned removes every rule, route and address of the owner and
-// restores every interface it changed, going on past failures to remove
-// one. Each kind stands alone: rules go by removeOwnRules, whose failure
-// (someone's rule churn can't cause it) skips nothing else; a failure to
-// list the routes skips only the route deletes, and one to build the link
-// ops (the address dump) only the addresses and interfaces. Rules and
-// routes a failure leaves carry the owner's protocol, for the owner's
-// next configurator to remove, as after a crash; addresses and interface
-// changes it leaves carry nothing and stay until the interface goes (see
-// doc.go). Every error is returned, joined.
+// removeOwned goes on past every failure: each kind stands alone, so one that
+// can't be listed skips nothing else.
 func (c *linuxConfigurator) removeOwned() error {
 	var errs []error
 	// Rules leave before the routes they lead to.
@@ -592,14 +560,10 @@ func (c *linuxConfigurator) removeOwned() error {
 	return errors.Join(errs...)
 }
 
-// dumpRetries is how many times a dump the kernel interrupted (what it
-// lists changed underneath it) is taken before it fails, how many rule
-// dumps dumpRules takes at most to find two in a row that agree, and how
-// many rounds of deletes removeOwnRules makes room for.
+// dumpRetries bounds the dumps taken when the kernel interrupts one, and those
+// dumpRules takes to find two in a row that agree.
 const dumpRetries = 5
 
-// listRoutes lists routes through h, retrying dumps the kernel
-// interrupted.
 func listRoutes(h *netlink.Handle, fam int, filter *netlink.Route, mask uint64) ([]netlink.Route, error) {
 	var err error
 	for range dumpRetries {
@@ -615,10 +579,9 @@ func listRoutes(h *netlink.Handle, fam int, filter *netlink.Route, mask uint64) 
 	return nil, fmt.Errorf("netcfg: list routes: %w", err)
 }
 
-// gone reports errors meaning the thing to remove or restore no longer
-// exists, which for cleanup is success. ENXIO is an IPv6 address on an
-// interface the kernel has turned IPv6 off on (an MTU below 1280 does that,
-// taking the addresses along).
+// gone means the thing to remove or restore no longer exists. ENXIO is an IPv6
+// address on an interface the kernel has turned IPv6 off on (an MTU below 1280
+// does that, taking the addresses along).
 func gone(err error) bool {
 	var nf netlink.LinkNotFoundError
 	return errors.As(err, &nf) ||
@@ -627,7 +590,6 @@ func gone(err error) bool {
 		errors.Is(err, unix.ENXIO)
 }
 
-// exists reports an add's error meaning what it adds is there already.
 func exists(err error) bool { return errors.Is(err, unix.EEXIST) }
 
 func linkAt(index int) netlink.Link {
@@ -673,9 +635,8 @@ func (c *linuxConfigurator) toNetlinkRoute(r Route, linkIndex int) netlink.Route
 	return nr
 }
 
-// exactRoute is the part of a dumped route that identifies it in a delete.
-// netlink sends the route's own scope (not "any"), so it must be the
-// kernel's.
+// exactRoute keeps the kernel's scope: netlink sends the route's own, not
+// "any", in a delete.
 func exactRoute(k routeKey, kr netlink.Route) netlink.Route {
 	return netlink.Route{
 		Dst:       ipNet(k.dst),
@@ -689,7 +650,6 @@ func exactRoute(k routeKey, kr netlink.Route) netlink.Route {
 	}
 }
 
-// sameRoute reports whether the kernel's route kr is what nr asks for.
 func sameRoute(kr, nr netlink.Route) bool {
 	if kr.Type != nr.Type {
 		return false
@@ -701,8 +661,7 @@ func sameRoute(kr, nr netlink.Route) bool {
 		(nr.LinkIndex == 0 || kr.LinkIndex == nr.LinkIndex) && kr.Type == unix.RTN_UNICAST
 }
 
-// dstOf returns a kernel route's destination; the kernel may leave it out
-// for default routes.
+// dstOf allows for the kernel leaving out a default route's destination.
 func dstOf(r netlink.Route, fam int) netip.Prefix {
 	if r.Dst == nil {
 		if fam == netlink.FAMILY_V6 {
