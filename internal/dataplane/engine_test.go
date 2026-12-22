@@ -62,11 +62,9 @@ type node struct {
 	routes  dataplane.RouteTable                // for EngineConfig.RouteTable
 	standIn func(netmap.BlobKind, string) (netmap.BlobRef, []byte, bool)
 	dns     dataplane.Resolver    // for EngineConfig.DNS
-	clock   func() time.Time      // for path.Options.Now; nil: the real one
 	mtuHold time.Duration         // for EngineConfig.MTURaiseHold
 	ifc     *fakeInterface        // for EngineConfig.Interface; nil: none
 	more    []transport.Transport // registered beside the network
-	paths   func(*path.Options)   // changes fastPaths for the node
 	engine  *dataplane.Engine
 	stack   *stack
 }
@@ -121,13 +119,8 @@ func (nd *node) start(t *testing.T, net *memory.Network) {
 		t.Fatal(err)
 	}
 	ch := tuntest.NewChannelTUN()
-	paths := fastPaths
-	paths.Now = nd.clock
-	if nd.paths != nil {
-		nd.paths(&paths)
-	}
 	cfg := dataplane.EngineConfig{
-		ID: nd.id, Space: testSpace, WireGuardKey: nd.key, Registry: reg, TUN: ch.TUN(), Path: paths, Blobs: nd.blobs, StandIn: nd.standIn, DNS: nd.dns,
+		ID: nd.id, Space: testSpace, WireGuardKey: nd.key, Registry: reg, TUN: ch.TUN(), Path: fastPaths, Blobs: nd.blobs, StandIn: nd.standIn, DNS: nd.dns,
 		Forward:      nd.forward,
 		RouteTable:   nd.routes,
 		MTURaiseHold: nd.mtuHold,
@@ -145,8 +138,8 @@ func (nd *node) start(t *testing.T, net *memory.Network) {
 	// Applied before listening, so the listener admits the section's
 	// inbound links from its first dial: a running listener learns of a
 	// table change on its own goroutine, and a dial that comes first gets
-	// a link nothing answers, which only the dialer's DialTimeout on its path
-	// clock closes (never, while a test holds that clock still).
+	// a link nothing answers, which only the dialer's DialTimeout
+	// closes.
 	nd.apply(t)
 	if nd.listen.IsValid() {
 		l, err := net.Listen(context.Background(), transport.ListenConfig{Address: nd.listen.String()}, transport.Admission{Peers: e.Inbound(memory.Name)})
@@ -434,17 +427,13 @@ func TestStatusQuotesNothingFromTheMap(t *testing.T) {
 }
 
 // A peer's first initiation since its first hop came up is asked from the
-// neighbor's UpSince, never from the read's clock less UpFor: the path
-// clock stands still, so the link stays up for zero time while real time
-// passes, and only UpSince still predates the initiation sent since.
+// neighbor's UpSince.
 func TestTheFirstInitiationSinceLinkUpIsFromTheNeighborsUpSince(t *testing.T) {
 	net := memory.NewNetwork(memory.Datagram)
 	a := newSpaceNode("device-a", 1, "")
 	s := newSpaceNode("server-1", 2, "192.0.2.2:4500")
 	link(a, s)
 	peer(a, s, s) // s doesn't peer a back: a's initiations go unanswered
-	frozen := time.Now()
-	a.clock = func() time.Time { return frozen }
 	s.start(t, net)
 	a.start(t, net)
 	if tryPing(a, s.v4, 100*time.Millisecond) {
@@ -462,9 +451,9 @@ func TestTheFirstInitiationSinceLinkUpIsFromTheNeighborsUpSince(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if n, p := st.Neighbors[0], st.Peers[0]; n.UpFor != 0 || !n.UpSince.Before(p.HandshakePendingSince) || p.FirstInitiationSinceLinkUp != p.HandshakePendingSince {
-		t.Fatalf("up for %v since %v; initiation pending since %v, first since the link came up %v",
-			n.UpFor, n.UpSince, p.HandshakePendingSince, p.FirstInitiationSinceLinkUp)
+	if n, p := st.Neighbors[0], st.Peers[0]; !n.UpSince.Before(p.HandshakePendingSince) || p.FirstInitiationSinceLinkUp != p.HandshakePendingSince {
+		t.Fatalf("up since %v; initiation pending since %v, first since the link came up %v",
+			n.UpSince, p.HandshakePendingSince, p.FirstInitiationSinceLinkUp)
 	}
 }
 

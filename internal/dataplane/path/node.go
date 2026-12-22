@@ -61,12 +61,7 @@ type Options struct {
 	FollowFor time.Duration
 	// Between dials of one adjacent node (defaults 250 ms and 5 s).
 	RedialMin, RedialMax time.Duration
-	// PreferRetry is the backoff between attempts to return from a fallback
-	// endpoint (default 2 s–60 s), PreferProof how long the earlier endpoint's
-	// link must stay up before traffic moves to it (default 3 s).
-	PreferRetry Range
-	PreferProof time.Duration
-	LossRedial  LossRedial
+	LossRedial           LossRedial
 	// OnLinks is called each time a link comes up or closes, or a neighbor's
 	// traffic moves to another link, on the goroutine that saw it: it must
 	// neither block nor call into the node.
@@ -85,17 +80,11 @@ type Options struct {
 	Selector Selector
 	// Serve refuses links of another space.
 	Space transport.SpaceID
-	// Now must be monotonic: the node only ever subtracts its readings. Timers
-	// run on the wall clock.
-	Now func() time.Time
 	// Nil discards.
 	Log *slog.Logger
-
-	watchEvery time.Duration // how often links' remotes are checked (tests)
-	loss       lossTuning    // the loss rule's numbers (tests shorten them)
-	// For tests: links' deadline timers on a fake clock.
-	afterFunc func(time.Duration, func()) timer
 }
+
+const watchEvery = 500 * time.Millisecond
 
 func (o Options) checkLegacyQueue() error {
 	switch {
@@ -105,11 +94,6 @@ func (o Options) checkLegacyQueue() error {
 		return fmt.Errorf("path: LegacyQueue %d and QueueLen %d both set; the legacy queue's length is LegacyQueue", o.LegacyQueue, o.QueueLen)
 	}
 	return nil
-}
-
-type timer interface {
-	Reset(time.Duration) bool
-	Stop() bool
 }
 
 // docs/design/path-liveness.md, owner's decision 2.
@@ -137,12 +121,9 @@ func (o Options) withDefaults() (Options, error) {
 	def(&o.FollowFor, o.DialTimeout)
 	def(&o.RedialMin, 250*time.Millisecond)
 	def(&o.RedialMax, max(5*time.Second, o.RedialMin))
-	defRange(&o.PreferRetry, Range{2 * time.Second, time.Minute})
-	def(&o.PreferProof, 3*time.Second)
-	def(&o.watchEvery, 500*time.Millisecond)
-	o.loss = o.loss.withOperator(o.LossRedial).withDefaults()
-	if o.afterFunc == nil {
-		o.afterFunc = func(d time.Duration, f func()) timer { return time.AfterFunc(d, f) }
+	def(&o.LossRedial.MinWait, DefaultLossRedialMinWait)
+	if o.LossRedial.MaxPerHour <= 0 {
+		o.LossRedial.MaxPerHour = DefaultLossRedialsPerHour
 	}
 	if o.HopLimit == 0 {
 		o.HopLimit = DefaultHopLimit
@@ -154,13 +135,10 @@ func (o Options) withDefaults() (Options, error) {
 	if o.Selector == nil {
 		o.Selector = Failover{HoldDown: 20 * time.Second}
 	}
-	if o.Now == nil {
-		o.Now = time.Now
-	}
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	errs := []error{o.Burst.check("Burst"), legacyErr, o.Response.check("Response"), o.IdleDefault.check("IdleDefault"), o.PreferRetry.check("PreferRetry")}
+	errs := []error{o.Burst.check("Burst"), legacyErr, o.Response.check("Response"), o.IdleDefault.check("IdleDefault")}
 	for name, r := range o.Idle {
 		errs = append(errs, r.check("Idle["+name+"]"))
 		if r.Min <= o.Burst.Max {
@@ -187,10 +165,7 @@ type Table struct {
 
 type Link struct {
 	Node NodeID
-	// Endpoints are in priority order. While a link is on a fallback, earlier
-	// endpoints of other transports are dialed in the background and traffic
-	// moves to the first that stays up for Options.PreferProof; once a link dies
-	// the first endpoint is tried again.
+	// Endpoints are in priority order (doc.go, "Switching").
 	Endpoints []Endpoint
 }
 
@@ -250,7 +225,7 @@ func NewNode(id NodeID, opts Options) (*Node, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	n := &Node{
-		id: id, opts: opts, start: opts.Now(),
+		id: id, opts: opts, start: time.Now(),
 		ctx: ctx, cancel: cancel,
 		dials:     make(map[NodeID]*dialLoop),
 		binds:     make(map[*Bind]struct{}),
@@ -265,7 +240,7 @@ func NewNode(id NodeID, opts Options) (*Node, error) {
 func (n *Node) ID() NodeID { return n.id }
 
 // now is never zero, which means "never" in the timestamps below.
-func (n *Node) now() int64 { return max(int64(n.opts.Now().Sub(n.start)), 0) + 1 }
+func (n *Node) now() int64 { return max(int64(time.Since(n.start)), 0) + 1 }
 
 func (n *Node) wall(t int64) time.Time { return n.start.Add(time.Duration(t - 1)) }
 
@@ -479,7 +454,7 @@ func (n *Node) candidate(h NodeID, now int64) Candidate {
 
 // Liveness isn't watch's: it runs on each link's own timer.
 func (n *Node) watch() {
-	tick := time.NewTicker(n.opts.watchEvery)
+	tick := time.NewTicker(watchEvery)
 	defer tick.Stop()
 	var pruned int64
 	for {
@@ -506,7 +481,6 @@ func (n *Node) watch() {
 				l.watchRemote()
 				l.observe()
 			}
-			nb.retireShadows(now, n.opts.loss.shadow)
 		}
 	}
 }
@@ -551,7 +525,6 @@ func (n *Node) handle(l *link, b *[]byte) {
 		if k := seqAck(f); k >= 0 {
 			l.onFrame(now, f, k, 0)
 		}
-		l.dataIn.Store(now)
 		// Packets moving to another of the neighbor's links hint that the
 		// one they came on before went silent.
 		if prev := l.nb.lastRecv.Swap(l); prev != nil && prev != l && !prev.closed() {
@@ -747,8 +720,9 @@ type NeighborStatus struct {
 	UpSince time.Time
 	RTT     time.Duration
 	Dialed  bool
-	// Redials are zero unless this node dials it.
-	Redials RedialCounts
+	// Redials counts the fresh connections this node dialed because the link was
+	// degraded.
+	Redials uint64
 	Links   []LinkStatus
 }
 
@@ -776,8 +750,7 @@ type LinkStatus struct {
 	WGControlQueueFull uint64
 	QueueExpired       uint64
 	// Health is as last pulled while the link carried the traffic; HealthPulled
-	// is false before the first pull, on a link the node never asks, and once
-	// the traffic moved off it.
+	// is false before the first pull and on a link the node never asks.
 	Health       transport.Report
 	HealthPulled bool
 	Diag         map[string]string
@@ -806,7 +779,7 @@ func (n *Node) Neighbors() []NeighborStatus {
 		d, dialed := dialing[nb.id]
 		st := NeighborStatus{Node: nb.id, Up: c.Up, UpFor: c.UpFor, RTT: c.RTT, Dialed: dialed, Links: nb.status(now)}
 		if dialed {
-			st.Redials = d.redials.counts()
+			st.Redials = d.redials.Load()
 		}
 		if c.Up {
 			st.UpSince = n.wall(now - int64(c.UpFor))
@@ -818,7 +791,7 @@ func (n *Node) Neighbors() []NeighborStatus {
 	// dialed nodes), so what is left never linked since its dial started.
 	for id, d := range dialing {
 		if d.failed.Load() || now-d.started >= int64(n.opts.DialTimeout) {
-			out = append(out, NeighborStatus{Node: id, Dialed: true, Redials: d.redials.counts()})
+			out = append(out, NeighborStatus{Node: id, Dialed: true, Redials: d.redials.Load()})
 		}
 	}
 	slices.SortFunc(out, func(a, b NeighborStatus) int { return bytes.Compare(a.Node[:], b.Node[:]) })

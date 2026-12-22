@@ -25,11 +25,13 @@ func TestOversizePacketsAreCounted(t *testing.T) {
 		if err := a.Send([][]byte{long}, toB); err != nil {
 			t.Fatal(err)
 		}
-		eventually(t, "the long packet counted", func() bool { return f.node("A").Counters().TooLarge == 1 })
+		b.expectNothing(t)
+		if c := f.node("A").Counters(); c.TooLarge != 1 {
+			t.Fatalf("counters %+v, want the long packet counted", c)
+		}
 		if lines := log.lines("link refused a packet as too long for its network"); len(lines) != 1 {
 			t.Fatalf("logged %q, want one warning", lines)
 		}
-		b.expectNothing(t, 50*wait/1000)
 
 		if err := a.Send([][]byte{make([]byte, path.MaxMessageSize+1)}, toB); !errors.Is(err, path.ErrMessageSize) {
 			t.Fatalf("send of a message longer than WireGuard's: %v", err)

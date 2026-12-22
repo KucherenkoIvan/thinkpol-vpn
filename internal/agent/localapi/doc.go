@@ -346,7 +346,8 @@
 // bump. Counters' names (`data_plane.counters`) may come and go: a reader
 // takes a missing one as 0. A link's `diag` keys are its transport's:
 // renaming a built-in transport's key bumps it, adding one doesn't.
-// Version 3 moved a link's `resent_share` and `unsent_bound` into its
+// Version 4 replaced a neighbor's `redials_tried`, `redials_moved` and
+// `redials_kept` with `redials`; version 3 moved a link's `resent_share` and `unsent_bound` into its
 // `diag` (strings, its transport's); version 2 spelled the enum values as
 // above; version 1 had protojson's full names, in diag's status.
 //

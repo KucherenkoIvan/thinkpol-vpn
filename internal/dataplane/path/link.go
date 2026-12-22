@@ -9,7 +9,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -107,7 +106,7 @@ func (nb *neighbor) upSince(l *link) int64 {
 // pick: the leader (the lower node id) keeps its active link while it is up,
 // but moves to an accepted one the follower's packets come on if that is newer
 // (promote, or a redial) or the active one is in doubt (the follower took the
-// traffic back to its fallback: handOver). The follower sends on a
+// traffic back: dialLoop.move). The follower sends on a
 // pinned link while that is up, else where the leader's latest packet came
 // from, not its latest answer: an idle link's probe reply would draw it there.
 func (nb *neighbor) pick() (*link, bool) {
@@ -200,8 +199,7 @@ func (nb *neighbor) status(now int64) []LinkStatus {
 	return out
 }
 
-// Only links this node dialed are asked (docs/design/link-health.md): the
-// accepting end acts through liveness and the shadow rule.
+// Only the link a dial loop carries the traffic on is asked.
 func (l *link) pullHealth() transport.Report {
 	h := l.tl.Health()
 	l.health.Store(&h)
@@ -238,27 +236,19 @@ type link struct {
 	lmu    sync.Mutex
 	lv     liveness
 	rand   io.Reader // the link's draws (linkRand)
-	timer  timer
+	timer  *time.Timer
 	armed  int64  // the deadline the timer is set for
 	probed uint32 // probes sent: the next one's token
 
 	pmu    sync.Mutex
 	probes map[uint64]int64 // token → when sent
 
-	// health is nil before the first pull, once the traffic moved off the link
-	// (handOver), and on links never asked.
+	// health is nil on links never asked.
 	health atomic.Pointer[transport.Report]
-	// Only the dial loop that dialed the link touches meter.
-	meter lossMeter
 
 	packetsIn, packetsOut, bytesIn, bytesOut, queueFull atomic.Uint64
 	wgControlQueueFull, queueExpired                    atomic.Uint64
 	readFailures, writeFailures, tooLong                atomic.Uint64
-
-	// dataOut leaves out probes, replies and close notices.
-	dataOut atomic.Uint64
-	// dataIn is the node time a packet, not a probe or reply, last came in.
-	dataIn atomic.Int64
 
 	pace pace
 
@@ -576,10 +566,9 @@ func (l *link) admit(q queuedFrame) *[]byte {
 
 func (l *link) pop() queuedFrame { return <-l.queue }
 
-// A close notice, on the control lane, would pass what waits in the other two.
-func (l *link) drained() bool { return len(l.queue) == 0 && len(l.wgControl) == 0 }
-
-func (l *link) waiting() bool { return len(l.control) > 0 || !l.drained() }
+func (l *link) waiting() bool {
+	return len(l.control) > 0 || len(l.queue) > 0 || len(l.wgControl) > 0
+}
 
 func (l *link) more() bool { return len(l.queue) > 0 }
 
@@ -626,8 +615,6 @@ func (l *link) countOut(size int, control bool) {
 	l.bytesOut.Add(uint64(size))
 	if control {
 		l.node.counters.controlSent.Add(1)
-	} else {
-		l.dataOut.Add(1)
 	}
 }
 
@@ -831,74 +818,4 @@ func (l *link) awaited(f []byte) int64 {
 	}
 	delete(l.probes, token)
 	return sent
-}
-
-type dialLoop struct {
-	endpoints []Endpoint
-	cancel    context.CancelFunc
-	started   int64       // n.now() when the loop started
-	failed    atomic.Bool // a dial attempt has failed since started
-	redials   *redials    // the loop's loss rule
-}
-
-func (d *dialLoop) stop() { d.cancel() }
-
-// A link that was never proven, or that its transport reported down, counts as
-// a failed dial: the next attempt tries the next endpoint, after a backoff.
-func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
-	ctx, cancel := context.WithCancel(n.ctx)
-	d := &dialLoop{endpoints: eps, cancel: cancel, started: n.now(), redials: &redials{t: n.opts.loss}}
-	n.spawn(func() {
-		backoff, next, failures := n.opts.RedialMin, 0, 0
-		var r returns
-		for ctx.Err() == nil {
-			ep := eps[next]
-			tl, err := n.dialEndpoint(ctx, ep)
-			heard := false
-			if err == nil {
-				l := n.addLink(id, tl, true, ep.Transport, next, ep.Config.Shaping)
-				switch outcome, resume := n.hold(ctx, eps, l, next, &r, d.redials); outcome {
-				case holdStopped:
-					return
-				case holdDied:
-					heard = true
-					backoff, next, failures = n.opts.RedialMin, resume, 0
-				case holdDown:
-					// As a failed dial: a transport that reports every link
-					// down must not have it redialed at once, forever.
-					next, err = resume, errors.New("its transport reported the link down")
-				case holdNeverUp:
-					err = fmt.Errorf("no answer within %v", n.opts.DialTimeout)
-				}
-			}
-			if !heard {
-				if ctx.Err() != nil {
-					return
-				}
-				d.failed.Store(true)
-				level := slog.LevelDebug
-				if failures++; failures == 1 {
-					level = slog.LevelInfo
-				}
-				n.opts.Log.Log(ctx, level, "dial failed", "neighbor", id, "transport", ep.Transport, "endpoint", next,
-					"failures", failures, "retry_in", backoff, "err", redact(err))
-				next = (next + 1) % len(eps)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-			}
-			if !heard {
-				backoff = min(2*backoff, n.opts.RedialMax)
-			}
-		}
-	})
-	return d
-}
-
-func (n *Node) dialEndpoint(ctx context.Context, ep Endpoint) (transport.Link, error) {
-	dctx, cancel := context.WithTimeout(ctx, n.opts.DialTimeout)
-	defer cancel()
-	return ep.Dialer.Dial(dctx, ep.Address, ep.Config)
 }

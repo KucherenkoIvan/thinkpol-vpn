@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 )
 
 // twoRelays sets up A and B (A has the lower id, so A leads and B follows)
@@ -22,40 +24,15 @@ func twoRelays(t *testing.T, f *fabric, aHops, bHops []string) (a, b *rawBind) {
 
 var r1r2 = []string{"R1", "R2"}
 
-// The NFR on the wall clock: a first hop that dies silently is replaced
-// within a few dial timeouts.
+// Under traffic, the switch comes within S + R + T of
+// the last answer (2.0–4.5 s), not before.
 func TestSwitchesPathWhenTheFirstHopGoesSilent(t *testing.T) {
 	eachSemantics(t, func(t *testing.T, f *fabric) {
 		a, b := twoRelays(t, f, r1r2, r1r2)
 		toB := a.endpoint(t, "B")
-		keepSending(t, a, b, toB, "before")
-		reachesHop(t, a, toB, "B", "R1")
-
-		// R1 dies without a word: nothing reports it, its links just go quiet.
-		f.silence("A", "R1", true)
-		f.silence("B", "R1", true)
-		start := time.Now()
-		got := keepSending(t, a, b, toB, "after")
-		took := time.Since(start)
-		reachesHop(t, a, toB, "B", "R2")
-		keepSending(t, b, a, got.ep, "and back")
-		reachesHop(t, b, got.ep, "A", "R2")
-		if limit := 10 * f.opts.DialTimeout; took > limit {
-			t.Fatalf("switching took %v, more than %v", took, limit)
-		}
-		t.Logf("switched to R2 %v after R1 went silent", took)
-	})
-}
-
-// On the fake clock, under traffic: the switch comes within S + R + T of
-// the last answer (2.0–4.5 s), not before.
-func TestSwitchTimingOnTheFakeClock(t *testing.T) {
-	eachSemanticsFake(t, func(t *testing.T, f *fabric) {
-		a, b := twoRelays(t, f, r1r2, r1r2)
-		toB := a.endpoint(t, "B")
 		a.send(t, toB, "before")
 		b.expect(t, "before")
-		f.advance(5*time.Second, func() { exchange(a, b, toB, wgMsg("steady")) })
+		during(5*time.Second, func() { exchange(a, b, toB, wgMsg("steady")) })
 		if hop := a.current("B"); hop != "R1" {
 			t.Fatalf("A is on %q before anything failed, want R1", hop)
 		}
@@ -63,14 +40,14 @@ func TestSwitchTimingOnTheFakeClock(t *testing.T) {
 		f.silence("A", "R1", true)
 		f.silence("B", "R1", true)
 		var elapsed, switchedAt time.Duration
-		f.advance(2*fakeDeadBusy, func() {
-			elapsed += fakeStep
+		during(2*deadBusy, func() {
+			elapsed += step
 			exchange(a, b, toB, wgMsg("traffic"))
 			if switchedAt == 0 && a.current("B") == "R2" {
 				switchedAt = elapsed
 			}
 		})
-		if lo, hi := 2*time.Second-2*fakeStep, fakeDeadBusy+2*fakeStep; switchedAt < lo || switchedAt > hi {
+		if lo, hi := 2*time.Second-2*step, deadBusy+2*step; switchedAt < lo || switchedAt > hi {
 			t.Fatalf("switched %v after R1 went silent, want between %v and %v", switchedAt, lo, hi)
 		}
 	})
@@ -80,11 +57,15 @@ func TestSwitchesPathWhenTheRelayCloses(t *testing.T) {
 	eachSemantics(t, func(t *testing.T, f *fabric) {
 		a, b := twoRelays(t, f, r1r2, r1r2)
 		toB := a.endpoint(t, "B")
-		keepSending(t, a, b, toB, "before")
-		reachesHop(t, a, toB, "B", "R1")
+		if aHop, bHop := pingPong(t, a, b, toB, "before"); aHop != "R1" || bHop != "R1" {
+			t.Fatalf("A on %q, B on %q, want R1", aHop, bHop)
+		}
 		_ = f.node("R1").Close()
-		keepSending(t, a, b, toB, "after")
-		reachesHop(t, a, toB, "B", "R2")
+		// A datagram relay closes without a word.
+		during(deadBusy, func() { exchange(a, b, toB, wgMsg("traffic")) })
+		if aHop, bHop := pingPong(t, a, b, toB, "after"); aHop != "R2" || bHop != "R2" {
+			t.Fatalf("with R1 closed, A on %q, B on %q, want R2", aHop, bHop)
+		}
 	})
 }
 
@@ -101,7 +82,7 @@ func pingPong(t *testing.T, a, b *rawBind, toB conn.Endpoint, tag string) (aHop,
 
 // Ends that start on different hops converge on the leader's and stay.
 func TestTheFollowerConvergesOnTheLeadersPath(t *testing.T) {
-	eachSemanticsFake(t, func(t *testing.T, f *fabric) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
 		a, b := twoRelays(t, f, r1r2, []string{"R2", "R1"})
 		// B speaks first, by its own order.
 		b.send(t, b.endpoint(t, "A"), "hello from B")
@@ -120,7 +101,7 @@ func TestTheFollowerConvergesOnTheLeadersPath(t *testing.T) {
 		_, aSince, _ := a.Current(id("B"))
 		_, bSince, _ := b.Current(id("A"))
 		for i := range 20 {
-			f.clock.add(fakeStep)
+			pass(step)
 			aHop, bHop := pingPong(t, a, b, a.endpoint(t, "B"), "round")
 			if aHop != "R1" || bHop != "R1" {
 				t.Fatalf("round %d: A on %q, B on %q, want both on R1", i, aHop, bHop)
@@ -137,13 +118,13 @@ func TestTheFollowerConvergesOnTheLeadersPath(t *testing.T) {
 // When only A, the leader, loses R1, B can still reach R1 but R1 can't
 // reach A: B must answer the way A's packets came, not by its own order.
 func TestTheFollowerTakesTheLeadersPath(t *testing.T) {
-	eachSemanticsFake(t, func(t *testing.T, f *fabric) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
 		a, b := twoRelays(t, f, r1r2, r1r2)
 		toB, toA := a.endpoint(t, "B"), b.endpoint(t, "A")
 		pingPong(t, a, b, toB, "before")
 
 		f.silence("A", "R1", true)
-		f.advance(fakeDeadIdle+fakeStep, nil)
+		pass(deadIdle + step)
 		a.send(t, toB, "through R2")
 		b.expect(t, "through R2")
 		if hop := a.current("B"); hop != "R2" {
@@ -152,7 +133,7 @@ func TestTheFollowerTakesTheLeadersPath(t *testing.T) {
 
 		// By its own order B would pick R1, which can't deliver to A.
 		b.send(t, toA, "own choice")
-		a.expectNothing(t, 100*time.Millisecond)
+		a.expectNothing(t)
 		if hop := b.current("A"); hop != "R1" {
 			t.Fatalf("B's own choice is %q, want R1", hop)
 		}
@@ -170,13 +151,13 @@ func TestTheFollowerTakesTheLeadersPath(t *testing.T) {
 // failed over stays on the backup for the hold-down after the primary is
 // back; then the leader returns to the primary and the follower comes along.
 func TestAFailedOverPairReturnsAfterTheHoldDown(t *testing.T) {
-	eachSemanticsFake(t, func(t *testing.T, f *fabric) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
 		a, b := twoRelays(t, f, r1r2, r1r2)
 		toB := a.endpoint(t, "B")
 		traffic := func() { exchange(a, b, toB, wgMsg("traffic")) }
 		f.silence("A", "R1", true)
 		f.silence("B", "R1", true)
-		f.advance(fakeDeadIdle+fakeStep, traffic)
+		during(deadIdle+step, traffic)
 		if aHop, bHop := pingPong(t, a, b, toB, "failed over"); aHop != "R2" || bHop != "R2" {
 			t.Fatalf("after R1 died: A on %q, B on %q, want R2", aHop, bHop)
 		}
@@ -186,21 +167,21 @@ func TestAFailedOverPairReturnsAfterTheHoldDown(t *testing.T) {
 		f.waitUp("A", "R1")
 		f.waitUp("B", "R1")
 		s, _ := f.neighbor("A", "R1")
-		hold := 10*time.Second - s.UpFor // what is left of fakeOptions' hold-down
+		hold := 10*time.Second - s.UpFor // what is left of testOptions' hold-down
 		var elapsed, aBack time.Duration
-		f.advance(hold+2*time.Second, func() {
-			elapsed += fakeStep
+		during(hold+2*time.Second, func() {
+			elapsed += step
 			aHop, bHop := pingPong(t, a, b, toB, "traffic")
 			switch {
 			case aBack == 0 && aHop == "R1":
 				aBack = elapsed
 			case aBack == 0 && bHop != "R2":
 				t.Fatalf("%v after R1 came back, B left the backup before A: on %q", elapsed, bHop)
-			case aBack != 0 && elapsed > aBack+fakeStep && bHop != "R1":
+			case aBack != 0 && elapsed > aBack+step && bHop != "R1":
 				t.Fatalf("B stays on %q after A returned to R1", bHop)
 			}
 		})
-		if aBack < hold || aBack > hold+2*fakeStep {
+		if aBack < hold || aBack > hold+2*step {
 			t.Fatalf("A returned to R1 %v later, want just after the %v left of the hold-down", aBack, hold)
 		}
 	})
@@ -210,12 +191,12 @@ func TestAFailedOverPairReturnsAfterTheHoldDown(t *testing.T) {
 // failed over and the primary came back, a follower that hears nothing from
 // the leader for longer than FollowFor and then talks stays on the backup.
 func TestAnIdleFollowerDoesNotSwitchBack(t *testing.T) {
-	eachSemanticsFake(t, func(t *testing.T, f *fabric) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
 		a, b := twoRelays(t, f, r1r2, r1r2)
 		toB, toA := a.endpoint(t, "B"), b.endpoint(t, "A")
 		f.silence("A", "R1", true)
 		f.silence("B", "R1", true)
-		f.advance(fakeDeadIdle+fakeStep, func() { exchange(a, b, toB, wgMsg("traffic")) })
+		during(deadIdle+step, func() { exchange(a, b, toB, wgMsg("traffic")) })
 		if aHop, bHop := pingPong(t, a, b, toB, "failed over"); aHop != "R2" || bHop != "R2" {
 			t.Fatalf("after R1 died: A on %q, B on %q, want R2", aHop, bHop)
 		}
@@ -223,7 +204,7 @@ func TestAnIdleFollowerDoesNotSwitchBack(t *testing.T) {
 		f.silence("B", "R1", false)
 		f.waitUp("B", "R1")
 
-		f.advance(fakeHold+f.opts.FollowFor+time.Second, nil) // nothing from A
+		pass(holdDown + path.DefaultDialTimeout + time.Second) // nothing from A
 		b.send(t, toA, "B talks first")
 		a.await(t, "B talks first")
 		if hop := b.current("A"); hop != "R2" {
@@ -237,23 +218,24 @@ func TestAnIdleFollowerDoesNotSwitchBack(t *testing.T) {
 func TestOneWayFlowsFailOver(t *testing.T) {
 	for _, dir := range []struct{ name, from, to string }{{"leader to follower", "A", "B"}, {"follower to leader", "B", "A"}} {
 		t.Run(dir.name, func(t *testing.T) {
-			f := newFakeFabric(t, 0)
-			a, b := twoRelays(t, f, r1r2, r1r2)
-			from, to := a, b
-			if dir.from == "B" {
-				from, to = b, a
-			}
-			ep := from.endpoint(t, dir.to)
-			from.send(t, ep, "before")
-			to.await(t, "before")
-			f.silence("A", "R1", true)
-			f.silence("B", "R1", true)
-			f.advance(fakeDeadIdle+fakeStep, func() { _ = from.Send([][]byte{wgMsg("lost")}, ep) })
-			from.send(t, ep, "after")
-			to.await(t, "after")
-			if hop := from.current(dir.to); hop != "R2" {
-				t.Fatalf("%s sends through %q, want R2", dir.from, hop)
-			}
+			inBubble(t, 0, func(t *testing.T, f *fabric) {
+				a, b := twoRelays(t, f, r1r2, r1r2)
+				from, to := a, b
+				if dir.from == "B" {
+					from, to = b, a
+				}
+				ep := from.endpoint(t, dir.to)
+				from.send(t, ep, "before")
+				to.await(t, "before")
+				f.silence("A", "R1", true)
+				f.silence("B", "R1", true)
+				during(deadIdle+step, func() { _ = from.Send([][]byte{wgMsg("lost")}, ep) })
+				from.send(t, ep, "after")
+				to.await(t, "after")
+				if hop := from.current(dir.to); hop != "R2" {
+					t.Fatalf("%s sends through %q, want R2", dir.from, hop)
+				}
+			})
 		})
 	}
 }
@@ -262,20 +244,20 @@ func TestOneWayFlowsFailOver(t *testing.T) {
 // accepting end's packets are lost on the way. The dialer finds it by the
 // idle rule and its close notice reaches R, or R finds it the same way.
 func TestOneWayLossOnAnAcceptedLinkIsDetected(t *testing.T) {
-	eachSemanticsFake(t, func(t *testing.T, f *fabric) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
 		f.add("A", "R")
 		f.dial("A", "R")
 		f.waitUp("R", "A")
 		f.silenceInbound("A", "R") // what R sends to A is lost
 		var elapsed, down time.Duration
-		f.advance(fakeDeadIdle+time.Second, func() {
-			elapsed += fakeStep
+		during(deadIdle+time.Second, func() {
+			elapsed += step
 			if down == 0 && !f.isUp("R", "A") {
 				down = elapsed
 			}
 		})
-		if lo := fakeOptions.IdleDefault.Min; down == 0 || down < lo || down > fakeDeadIdle+2*fakeStep {
-			t.Fatalf("R saw its link to A down %v after the loss began, want between %v and %v", down, lo, fakeDeadIdle+2*fakeStep)
+		if lo := testOptions.IdleDefault.Min; down == 0 || down < lo || down > deadIdle+2*step {
+			t.Fatalf("R saw its link to A down %v after the loss began, want between %v and %v", down, lo, deadIdle+2*step)
 		}
 	})
 }
@@ -284,51 +266,52 @@ func TestOneWayLossOnAnAcceptedLinkIsDetected(t *testing.T) {
 // whatever the ends choose, and fails over on its own links with the
 // hold-down: no following, no alternation.
 func TestMidChainRelayFailsOverOnItsOwnLinks(t *testing.T) {
-	f := newFakeFabric(t, 0)
-	f.add("D", "N", "M1", "M2", "C")
-	f.dial("D", "N")
-	for _, m := range []string{"M1", "M2"} {
-		f.dial("N", m)
-		f.dial(m, "C")
-		f.route(m, "C", "C")
-		f.route(m, "D", "N")
-	}
-	f.route("N", "C", "M1", "M2")
-	f.route("N", "D", "D")
-	d := f.bind("D", peer("C", "N"))
-	c := f.bind("C", peer("D", "M2", "M1")) // the exit prefers the other middle
-	toC := d.endpoint(t, "C")
-	round := func(tag string) string {
-		t.Helper()
-		d.send(t, toC, tag)
-		got := c.await(t, tag)
-		c.send(t, got.ep, tag+" back")
-		d.await(t, tag+" back")
-		hop, _, _ := f.node("N").Route(id("C"))
-		return string(trimID(hop))
-	}
-	for i := range 20 {
-		if hop := round("steady"); hop != "M1" {
-			t.Fatalf("round %d: N relays to C through %s, want M1 throughout", i, hop)
+	inBubble(t, 0, func(t *testing.T, f *fabric) {
+		f.add("D", "N", "M1", "M2", "C")
+		f.dial("D", "N")
+		for _, m := range []string{"M1", "M2"} {
+			f.dial("N", m)
+			f.dial(m, "C")
+			f.route(m, "C", "C")
+			f.route(m, "D", "N")
 		}
-	}
-	if m2 := f.node("M2").Counters().Forwarded; m2 != 20 {
-		t.Fatalf("M2 forwarded %d, want only C's 20 replies", m2)
-	}
+		f.route("N", "C", "M1", "M2")
+		f.route("N", "D", "D")
+		d := f.bind("D", peer("C", "N"))
+		c := f.bind("C", peer("D", "M2", "M1")) // the exit prefers the other middle
+		toC := d.endpoint(t, "C")
+		round := func(tag string) string {
+			t.Helper()
+			d.send(t, toC, tag)
+			got := c.await(t, tag)
+			c.send(t, got.ep, tag+" back")
+			d.await(t, tag+" back")
+			hop, _, _ := f.node("N").Route(id("C"))
+			return string(trimID(hop))
+		}
+		for i := range 20 {
+			if hop := round("steady"); hop != "M1" {
+				t.Fatalf("round %d: N relays to C through %s, want M1 throughout", i, hop)
+			}
+		}
+		if m2 := f.node("M2").Counters().Forwarded; m2 != 20 {
+			t.Fatalf("M2 forwarded %d, want only C's 20 replies", m2)
+		}
 
-	f.silence("N", "M1", true)
-	f.advance(fakeDeadIdle+fakeStep, func() { _ = d.Send([][]byte{wgMsg("lost")}, toC) })
-	if hop := round("failed over"); hop != "M2" {
-		t.Fatalf("after N lost M1: through %s, want M2", hop)
-	}
-	f.silence("N", "M1", false)
-	f.waitUp("N", "M1")
-	f.advance(fakeHold-time.Second, func() { round("held") })
-	if hop := round("held"); hop != "M2" {
-		t.Fatalf("N went back to %s before the hold-down", hop)
-	}
-	f.advance(2*time.Second, func() { round("back") })
-	if hop := round("back"); hop != "M1" {
-		t.Fatalf("after the hold-down N relays through %s, want M1", hop)
-	}
+		f.silence("N", "M1", true)
+		during(deadIdle+step, func() { _ = d.Send([][]byte{wgMsg("lost")}, toC) })
+		if hop := round("failed over"); hop != "M2" {
+			t.Fatalf("after N lost M1: through %s, want M2", hop)
+		}
+		f.silence("N", "M1", false)
+		f.waitUp("N", "M1")
+		during(holdDown-time.Second, func() { round("held") })
+		if hop := round("held"); hop != "M2" {
+			t.Fatalf("N went back to %s before the hold-down", hop)
+		}
+		during(2*time.Second, func() { round("back") })
+		if hop := round("back"); hop != "M1" {
+			t.Fatalf("after the hold-down N relays through %s, want M1", hop)
+		}
+	})
 }

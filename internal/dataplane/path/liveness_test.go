@@ -315,7 +315,7 @@ func (h *harness) slowAfter(w *wire, free <-chan struct{}, d time.Duration) {
 			return free
 		}
 		held := make(chan struct{})
-		h.clock.AfterFunc(d, func() { close(held) })
+		time.AfterFunc(d, func() { close(held) })
 		return held
 	}
 }
@@ -917,12 +917,12 @@ func TestAProbeFlaggingAcksSwitches(t *testing.T) {
 		if la.acking() {
 			t.Fatal("acking before the far end said it reads acks")
 		}
+		from := h.elapsed()
 		probe := []byte{kindProbe, flagReadsAcks, 0x12, 0x34, 0x56, 0x78, 1, 2, 3, 4}
 		if err := y.WritePacket(probe); err != nil {
 			t.Fatal(err)
 		}
 		h.until("the switch", time.Second, la.acking, nil)
-		from := h.elapsed()
 		data(la)
 		h.run(2*h.step, nil)
 		ab.mu.Lock()
@@ -1038,12 +1038,12 @@ func TestTheFollowerSendsWhereTheLeadersPacketsCame(t *testing.T) {
 // panics rather than draw every range's bottom.
 func TestEachLinkDrawsApart(t *testing.T) {
 	bubble(t, func(t *testing.T) {
-		n, err := NewNode(NodeID{1}, Options{watchEvery: time.Hour})
+		n, err := NewNode(NodeID{1}, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = n.Close() }()
-		h := &harness{t: t, clock: &lclock{now: time.Unix(1_000_000, 0)}}
+		h := &harness{t: t}
 		var ls []*link
 		for range 2 {
 			x, _, _, _ := h.pipe()
@@ -1055,7 +1055,7 @@ func TestEachLinkDrawsApart(t *testing.T) {
 		}
 	})
 	t.Run("a failing Rand", func(t *testing.T) {
-		n, err := NewNode(NodeID{1}, Options{watchEvery: time.Hour, Rand: failingRand{}})
+		n, err := NewNode(NodeID{1}, Options{Rand: failingRand{}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1065,7 +1065,7 @@ func TestEachLinkDrawsApart(t *testing.T) {
 				t.Fatal("a link drew from a failing Rand without a panic")
 			}
 		}()
-		h := &harness{t: t, clock: &lclock{now: time.Unix(1_000_000, 0)}}
+		h := &harness{t: t}
 		x, _, _, _ := h.pipe()
 		n.addLink(NodeID{9}, x, true, "udp", 0, transport.Shaping{})
 	})

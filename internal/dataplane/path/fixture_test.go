@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
@@ -19,145 +20,52 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 )
 
-// Wall-clock timings: a link silent under traffic is closed within
-// 220 ms (S + R + T: 60 + 40 + 2·40 + 40 ms), an idle one within 320 ms
-// (I + T: 200 + 120 ms).
-var fastOptions = path.Options{
-	Burst:       path.Range{Min: 30 * time.Millisecond, Max: 60 * time.Millisecond},
-	Response:    path.Range{Min: 20 * time.Millisecond, Max: 40 * time.Millisecond},
-	IdleDefault: path.Range{Min: 100 * time.Millisecond, Max: 200 * time.Millisecond},
-	ControlHold: 40 * time.Millisecond,
-	DialTimeout: 150 * time.Millisecond,
-	FollowFor:   150 * time.Millisecond,
-	RedialMin:   10 * time.Millisecond,
-	RedialMax:   100 * time.Millisecond,
-	Selector:    path.Failover{HoldDown: 500 * time.Millisecond},
-}
-
-// Timings for a fake clock, which tests step by fakeStep, giving the nodes
-// fakeSlack of wall time per step: liveness at its defaults but for idle
-// waits of 2–4 s, so a link silent under traffic is closed within 4.5 s
-// (S + R + T), an idle one within 6 s (I + T); dials time out after 5 s
-// and are retried on the wall clock.
-var fakeOptions = path.Options{
+// testOptions close a link silent under traffic within deadBusy (S + R + T),
+// an idle one within deadIdle (I + T; T is 2 s unshaped).
+var testOptions = path.Options{
 	IdleDefault: path.Range{Min: 2 * time.Second, Max: 4 * time.Second},
-	DialTimeout: 5 * time.Second,
-	FollowFor:   5 * time.Second,
-	RedialMin:   5 * time.Millisecond, // wall clock
-	RedialMax:   20 * time.Millisecond,
-	Selector:    path.Failover{HoldDown: 10 * time.Second},
+	Selector:    path.Failover{HoldDown: holdDown},
 }
 
-// fakeDeadBusy and fakeDeadIdle bound when fakeOptions close a link that
-// went silent: S + R + T under traffic, I + T idle (T = 2 s unshaped).
 const (
-	fakeDeadBusy = 4500 * time.Millisecond
-	fakeDeadIdle = 6 * time.Second
+	deadBusy = 4500 * time.Millisecond
+	deadIdle = 6 * time.Second
+	holdDown = 10 * time.Second
+
+	step = 100 * time.Millisecond // between two rounds of a test's traffic
 )
 
-const (
-	fakeStep  = 100 * time.Millisecond
-	fakeSlack = 5 * time.Millisecond
-	fakeHold  = 10 * time.Second // fakeOptions' hold-down
-)
+// wait bounds every wait for something that should happen. Fabric tests run
+// in a synctest bubble, whose clock moves only while everything waits.
+const wait = time.Minute
 
-// wait bounds every wall-clock wait for something that should happen.
-const wait = 10 * time.Second
+// inBubble runs test in a bubble, over a memory network of sem.
+func inBubble(t *testing.T, sem memory.Semantics, test func(t *testing.T, f *fabric)) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) { test(t, newFabric(t, sem)) })
+}
 
 // eachSemantics runs a test over a datagram and a stream memory transport.
 func eachSemantics(t *testing.T, test func(t *testing.T, f *fabric)) {
 	for _, sem := range []memory.Semantics{memory.Datagram, memory.Stream} {
 		t.Run(sem.String(), func(t *testing.T) {
 			t.Parallel()
-			test(t, newFabric(t, sem))
+			inBubble(t, sem, test)
 		})
 	}
 }
 
-// eachSemanticsFake is eachSemantics with a fake clock.
-func eachSemanticsFake(t *testing.T, test func(t *testing.T, f *fabric)) {
-	for _, sem := range []memory.Semantics{memory.Datagram, memory.Stream} {
-		t.Run(sem.String(), func(t *testing.T) {
-			t.Parallel()
-			test(t, newFakeFabric(t, sem))
-		})
-	}
+// pass lets d go by, and what it sets off finish.
+func pass(d time.Duration) {
+	time.Sleep(d)
+	synctest.Wait()
 }
 
-// fakeClock is a clock tests step, with timers that go off as it passes
-// their time.
-type fakeClock struct {
-	mu     sync.Mutex
-	now    time.Time
-	timers []*fakeTimer
-}
-
-type fakeTimer struct {
-	c  *fakeClock
-	at time.Time // zero: stopped or gone off
-	f  func()
-}
-
-func (c *fakeClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *fakeClock) AfterFunc(d time.Duration, f func()) path.Timer {
-	t := &fakeTimer{c: c, f: f}
-	t.Reset(d)
-	return t
-}
-
-func (t *fakeTimer) Reset(d time.Duration) bool {
-	c := t.c
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	was := !t.at.IsZero()
-	t.at = c.now.Add(max(d, 0))
-	if !was {
-		c.timers = append(c.timers, t)
-	}
-	return was
-}
-
-func (t *fakeTimer) Stop() bool {
-	c := t.c
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	was := !t.at.IsZero()
-	t.at = time.Time{}
-	c.timers = slices.DeleteFunc(c.timers, func(x *fakeTimer) bool { return x == t })
-	return was
-}
-
-// add moves the clock on by d and runs the timers due by then, earliest
-// first, each with the clock at its time.
-func (c *fakeClock) add(d time.Duration) {
-	c.mu.Lock()
-	end := c.now.Add(d)
-	c.mu.Unlock()
-	for {
-		c.mu.Lock()
-		var due *fakeTimer
-		for _, t := range c.timers {
-			if !t.at.After(end) && (due == nil || t.at.Before(due.at)) {
-				due = t
-			}
-		}
-		if due == nil {
-			c.now = end
-			c.mu.Unlock()
-			return
-		}
-		if due.at.After(c.now) {
-			c.now = due.at
-		}
-		due.at = time.Time{}
-		c.timers = slices.DeleteFunc(c.timers, func(x *fakeTimer) bool { return x == due })
-		c.mu.Unlock()
-		due.f()
+// during calls each after every step of d.
+func during(d time.Duration, each func()) {
+	for done := time.Duration(0); done < d; done += step {
+		pass(step)
+		each()
 	}
 }
 
@@ -165,33 +73,24 @@ func (c *fakeClock) add(d time.Duration) {
 // their packets vanish in both directions without an error, as on a
 // datagram transport whose far end died or a censor started dropping.
 type fabric struct {
-	t     *testing.T
-	tr    *memory.Network
-	opts  path.Options
-	clock *fakeClock // nil on the wall clock
+	t       *testing.T
+	tr      *memory.Network
+	opts    path.Options
+	changed chan struct{} // a node's links changed (path.Options.OnLinks)
 
 	mu       sync.Mutex
 	silenced map[string]bool // "from>to" for what from sends, "from<to" for what it receives
 	limits   map[string]int  // "from>to": the longest packet from's links to to carry
 	nodes    map[string]*fnode
-	dialed   map[string][]transport.Link // "from>to": the links from dialed to to
+	dialed   map[string][]dialedLink // "from>to", oldest first
 
-	// accepted, if set, wraps each link a listener of listenFor accepts.
-	accepted func(at string, l transport.Link) transport.Link
+	// verdict, if set, is the health of from's n'th link to to (from 0).
+	verdict func(from, to string, n int) transport.Report
 }
 
-// wrapListener wraps each link its Listener accepts.
-type wrapListener struct {
-	transport.Listener
-	wrap func(transport.Link) transport.Link
-}
-
-func (w wrapListener) Accept(ctx context.Context) (transport.Link, transport.Identity, error) {
-	l, id, err := w.Listener.Accept(ctx)
-	if err != nil {
-		return l, id, err
-	}
-	return w.wrap(l), id, nil
+type dialedLink struct {
+	transport.Link
+	at time.Time
 }
 
 type fnode struct {
@@ -203,25 +102,35 @@ type fnode struct {
 }
 
 func newFabric(t *testing.T, sem memory.Semantics) *fabric {
-	return &fabric{t: t, tr: memory.NewNetwork(sem), opts: fastOptions, silenced: map[string]bool{}, limits: map[string]int{}, nodes: map[string]*fnode{}}
-}
-
-func newFakeFabric(t *testing.T, sem memory.Semantics) *fabric {
-	f := newFabric(t, sem)
-	f.clock = &fakeClock{now: time.Unix(1_000_000, 0)}
-	f.opts = path.FakeTimers(path.WatchEvery(fakeOptions, time.Millisecond), f.clock.AfterFunc)
-	f.opts.Now = f.clock.Now
+	f := &fabric{
+		t: t, tr: memory.NewNetwork(sem), opts: testOptions, changed: make(chan struct{}, 1),
+		silenced: map[string]bool{}, limits: map[string]int{}, nodes: map[string]*fnode{},
+		dialed: map[string][]dialedLink{},
+	}
+	f.opts.OnLinks = func() {
+		select {
+		case f.changed <- struct{}{}:
+		default:
+		}
+	}
 	return f
 }
 
-// advance steps the fake clock by d, giving the nodes time to probe and
-// answer at every step, and calls each (if any) after every step.
-func (f *fabric) advance(d time.Duration, each func()) {
-	for done := time.Duration(0); done < d; done += fakeStep {
-		f.clock.add(fakeStep)
-		time.Sleep(fakeSlack)
-		if each != nil {
-			each()
+// until waits for a change of some node's links that makes cond hold, and
+// returns how long that took.
+func (f *fabric) until(what string, cond func() bool) time.Duration {
+	f.t.Helper()
+	start := time.Now()
+	limit := time.After(wait)
+	for {
+		synctest.Wait()
+		if cond() {
+			return time.Since(start)
+		}
+		select {
+		case <-f.changed:
+		case <-limit:
+			f.t.Fatalf("not within %v: %s", wait, what)
 		}
 	}
 }
@@ -282,6 +191,7 @@ func (f *fabric) accept(to, from string, space transport.SpaceID) []byte {
 	secret := []byte("secret " + from + ">" + to)
 	b.inbound = append(b.inbound, transport.PeerLink{Peer: transport.Identity{Space: space, Node: id(from)}, Verifier: secret})
 	b.peers.Set(b.inbound)
+	synctest.Wait() // the listener takes the table on a goroutine of its own
 	return secret
 }
 
@@ -346,69 +256,44 @@ func (f *fabric) isUp(at, of string) bool {
 	return ok && s.Up
 }
 
-// waitUp waits until at's link to of is up. On a fake clock it steps the
-// clock meanwhile: a first dial can race the listener's table update and
-// open a link that never hears back, which goes only when DialTimeout passes.
 func (f *fabric) waitUp(at, of string) {
 	f.t.Helper()
-	eventually(f.t, at+" sees "+of+" up", func() bool {
-		if f.clock != nil {
-			f.clock.add(fakeStep)
-		}
-		return f.isUp(at, of)
-	})
+	f.until(at+" sees "+of+" up", func() bool { return f.isUp(at, of) })
 }
 
-// rawLink dials to as from, outside any node, and returns the link once
-// to answers a probe on it. Like any adjacent node it answers to's probes,
-// so to keeps counting the link as up.
+// rawLink dials to as from, outside any node. Like any adjacent node it
+// answers to's probes, so to keeps counting the link as up.
 func (f *fabric) rawLink(from, to string) transport.Link {
 	f.t.Helper()
 	secret := f.accept(to, from, transport.SpaceID{})
-	probe := []byte{2, 0, 1, 2, 3, 4, 5, 6, 7, 8}
-	var l transport.Link
-	// The listener takes up a table change on its own time: redial until
-	// a probe is answered, as the path layer does.
-	eventually(f.t, to+" answers a probe", func() bool {
-		try, err := f.tr.Dial(context.Background(), to, transport.DialConfig{Credential: secret})
-		if err != nil {
-			f.t.Fatal(err)
-		}
-		replies := make(chan []byte, 1)
-		go func() {
-			buf := make([]byte, transport.MaxPacketSize)
-			for {
-				n, err := try.ReadPacket(buf)
-				if err != nil {
-					return
-				}
-				switch buf[0] {
-				case 2:
-					_ = try.WritePacket(append([]byte{3}, buf[1:n]...))
-				case 3:
-					select {
-					case replies <- append([]byte(nil), buf[:n]...):
-					default:
-					}
-				}
-			}
-		}()
-		if err := try.WritePacket(probe); err != nil {
-			f.t.Fatal(err)
-		}
-		select {
-		case got := <-replies:
-			if want := append([]byte{3}, probe[1:]...); !bytes.Equal(got, want) {
-				f.t.Fatalf("probe answered with %x, want %x", got, want)
-			}
-			l = try
-			return true
-		case <-time.After(50 * time.Millisecond):
-			_ = try.Close()
-			return false
-		}
-	})
+	l, err := f.tr.Dial(context.Background(), to, transport.DialConfig{Credential: secret})
+	if err != nil {
+		f.t.Fatal(err)
+	}
 	f.t.Cleanup(func() { _ = l.Close() })
+	replies := make(chan []byte, 1)
+	go func() {
+		buf := make([]byte, transport.MaxPacketSize)
+		for {
+			n, err := l.ReadPacket(buf)
+			if err != nil {
+				return
+			}
+			switch buf[0] {
+			case 2:
+				_ = l.WritePacket(append([]byte{3}, buf[1:n]...))
+			case 3:
+				replies <- bytes.Clone(buf[:n])
+			}
+		}
+	}()
+	probe := []byte{2, 0, 1, 2, 3, 4, 5, 6, 7, 8}
+	if err := l.WritePacket(probe); err != nil {
+		f.t.Fatal(err)
+	}
+	if got, want := <-replies, append([]byte{3}, probe[1:]...); !bytes.Equal(got, want) {
+		f.t.Fatalf("probe answered with %x, want %x", got, want)
+	}
 	return l
 }
 
@@ -442,17 +327,6 @@ func tagOf(m []byte) string {
 	return string(bytes.TrimRight(m[16:], "\x00"))
 }
 
-func eventually(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(wait)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting until %s", what)
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-}
-
 // exchange is one round of traffic that tolerates loss: A sends, B answers
 // whatever reached it to the endpoint it came with, as WireGuard does, and
 // A takes what came back. It returns the hops each end is on.
@@ -477,17 +351,22 @@ func (d silenceable) Dial(ctx context.Context, endpoint string, cfg transport.Di
 	if err != nil {
 		return nil, err
 	}
+	key := d.from + ">" + d.to
 	d.f.mu.Lock()
-	if d.f.dialed == nil {
-		d.f.dialed = map[string][]transport.Link{}
-	}
-	d.f.dialed[d.from+">"+d.to] = append(d.f.dialed[d.from+">"+d.to], l)
+	n := len(d.f.dialed[key])
+	d.f.dialed[key] = append(d.f.dialed[key], dialedLink{l, time.Now()})
 	d.f.mu.Unlock()
 	return &silenceableLink{
 		Link:  l,
-		out:   func() bool { return d.f.isSilenced(d.from + ">" + d.to) },
+		out:   func() bool { return d.f.isSilenced(key) },
 		in:    func() bool { return d.f.isSilenced(d.from + "<" + d.to) },
-		limit: func() int { return d.f.limit(d.from + ">" + d.to) },
+		limit: func() int { return d.f.limit(key) },
+		health: func() transport.Report {
+			if d.f.verdict == nil {
+				return transport.Report{}
+			}
+			return d.f.verdict(d.from, d.to, n)
+		},
 	}, nil
 }
 
@@ -495,7 +374,10 @@ type silenceableLink struct {
 	transport.Link
 	out, in func() bool
 	limit   func() int
+	health  func() transport.Report
 }
+
+func (l *silenceableLink) Health() transport.Report { return l.health() }
 
 func (l *silenceableLink) WritePacket(p []byte) error {
 	if max := l.limit(); max > 0 && len(p) > max {
@@ -511,13 +393,15 @@ func (l *silenceableLink) WritePacket(p []byte) error {
 // local error would, with no word to the far end: on a datagram transport
 // the far end's stays open until its liveness rules close it.
 func (f *fabric) cut(from, to string) {
-	f.mu.Lock()
-	links := f.dialed[from+">"+to]
-	delete(f.dialed, from+">"+to)
-	f.mu.Unlock()
-	for _, l := range links {
+	for _, l := range f.dials(from, to) {
 		_ = l.Close()
 	}
+}
+
+func (f *fabric) dials(from, to string) []dialedLink {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.dialed[from+">"+to])
 }
 
 // limitPath makes the links from dials to refuse packets longer than max,
@@ -664,12 +548,11 @@ func (b *rawBind) await(t *testing.T, msg string) received {
 	}
 }
 
-func (b *rawBind) expectNothing(t *testing.T, within time.Duration) {
+func (b *rawBind) expectNothing(t *testing.T) {
 	t.Helper()
-	select {
-	case r := <-b.got:
+	synctest.Wait()
+	if r, ok := b.drain(); ok {
 		t.Fatalf("got %q, want nothing", tagOf(r.msg))
-	case <-time.After(within):
 	}
 }
 
@@ -685,37 +568,4 @@ func (b *rawBind) drain() (received, bool) {
 			return last, got
 		}
 	}
-}
-
-// reachesHop sends from from to ep until a Send picks hop toward peer. The
-// hop is chosen per Send, and on the wall clock a load stall past T can
-// close a link and leave every hop unproven for a moment: Failover then takes
-// the first hop with any link, or none (ErrNoPath), until probes are
-// answered again. The "settle" packets it sends stay in the receiver's
-// got: a strict expect on that bind afterwards must drain it first.
-func reachesHop(t *testing.T, from *rawBind, ep conn.Endpoint, peer, hop string) {
-	t.Helper()
-	eventually(t, "the hop toward "+peer+" is "+hop, func() bool {
-		_ = from.Send([][]byte{wgMsg("settle")}, ep)
-		return from.current(peer) == hop
-	})
-}
-
-// keepSending sends msg every few milliseconds until it arrives: on the wall
-// clock a send can find no path (see reachesHop) or be lost with its link.
-func keepSending(t *testing.T, from, to *rawBind, ep conn.Endpoint, msg string) received {
-	t.Helper()
-	deadline := time.Now().Add(wait)
-	for time.Now().Before(deadline) {
-		_ = from.Send([][]byte{wgMsg(msg)}, ep)
-		select {
-		case r := <-to.got:
-			if tagOf(r.msg) == msg {
-				return r
-			}
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
-	t.Fatalf("%q never arrived", msg)
-	return received{}
 }

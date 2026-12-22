@@ -183,8 +183,8 @@ func writeNeighbors(line func(string, ...any), ns []*localapiv1.Neighbor) {
 			}
 			links = append(links, l.GetTransport()+" ("+desc+")")
 		}
-		if tried := n.GetRedialsTried(); tried > 0 {
-			links = append(links, fmt.Sprintf("redialed on loss %d (moved %d, kept %d)", tried, n.GetRedialsMoved(), n.GetRedialsKept()))
+		if redials := n.GetRedials(); redials > 0 {
+			links = append(links, fmt.Sprintf("redialed while degraded %d times", redials))
 		}
 		line("  %s\t%s\trtt %s\t%s", n.GetNodeId(), state, rtt(n.GetRtt()), strings.Join(links, ", "))
 	}

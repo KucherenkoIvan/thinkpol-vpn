@@ -178,14 +178,9 @@ func TestPaceMeasuresTheLink(t *testing.T) {
 		la := h.a.addLink(h.b.id, vx, true, "reality", 0, transport.Shaping{})
 		lb := h.b.addLink(h.a.id, y, false, "reality", -1, transport.Shaping{})
 		h.until("the link up", 5*time.Second, func() bool { return la.up() && lb.up() && la.acking() && lb.acking() }, nil)
-		var observed time.Duration
 		both := func() {
 			data(la)
 			data(lb)
-			if e := h.elapsed(); e-observed >= 500*time.Millisecond {
-				observed = e
-				la.observe()
-			}
 		}
 		h.run(4*time.Second, both)
 		v := vx.last()
@@ -222,13 +217,13 @@ func TestPaceMeasuresTheLink(t *testing.T) {
 // tick, the dialled end's and the accepted end's alike.
 func TestTheWatcherHandsEveryLinkItsView(t *testing.T) {
 	bubble(t, func(t *testing.T) {
-		h := newHarness(t, func(o *Options) { o.watchEvery = 100 * time.Millisecond })
+		h := newHarness(t, nil)
 		x, y, _, _ := h.pipe()
 		vx, vy := &viewing{pend: x}, &viewing{pend: y}
 		la := h.a.addLink(h.b.id, vx, true, "reality", 0, transport.Shaping{})
 		lb := h.b.addLink(h.a.id, vy, false, "reality", -1, transport.Shaping{})
 		h.until("the link up", 5*time.Second, func() bool { return la.up() && lb.up() }, nil)
-		time.Sleep(time.Second)
+		pass(5 * time.Second)
 		for _, c := range []struct {
 			name string
 			v    *viewing
@@ -237,7 +232,7 @@ func TestTheWatcherHandsEveryLinkItsView(t *testing.T) {
 			n := len(c.v.views)
 			c.v.mu.Unlock()
 			if n < 9 {
-				t.Errorf("%s end: %d views in a second of 100 ms ticks, want about 10", c.name, n)
+				t.Errorf("%s end: %d views in 5 s of 500 ms ticks, want about 10", c.name, n)
 			}
 		}
 	})

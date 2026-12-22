@@ -93,7 +93,7 @@ func dataPlaneProto(dp *dataplane.Status, listeners int, iface string) *localapi
 	for _, n := range dp.Neighbors {
 		np := &localapiv1.Neighbor{
 			NodeId: idString(netmap.NodeID(n.Node)), Up: n.Up, UpFor: duration(n.UpFor), UpSince: timestamp(n.UpSince), Rtt: duration(n.RTT), Dialed: n.Dialed,
-			RedialsTried: n.Redials.Tried, RedialsMoved: n.Redials.Moved, RedialsKept: n.Redials.Kept,
+			Redials: n.Redials,
 		}
 		for _, l := range n.Links {
 			lp := &localapiv1.Link{

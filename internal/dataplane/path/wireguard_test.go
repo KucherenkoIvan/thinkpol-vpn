@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,6 +43,13 @@ func (f *fabric) wireguard(name, ip string, p path.Peer) *wgEnd {
 	return e
 }
 
+// peers keeps every WireGuard peer reachable: wireguard-go drains a peer's queues
+// in a finalizer, which panics on a channel made in a bubble.
+var peers struct {
+	sync.Mutex
+	kept []*device.Peer
+}
+
 // pair configures two ends as each other's only peer, with the peer's node
 // id as WireGuard's endpoint, and brings them up.
 func pair(t *testing.T, a, b *wgEnd) {
@@ -56,6 +64,9 @@ func pair(t *testing.T, a, b *wgEnd) {
 		if err := e.own.dev.Up(); err != nil {
 			t.Fatal(err)
 		}
+		peers.Lock()
+		peers.kept = append(peers.kept, e.own.dev.LookupPeer(device.NoisePublicKey(e.other.key.PublicKey().Bytes())))
+		peers.Unlock()
 	}
 }
 
@@ -63,8 +74,7 @@ func pair(t *testing.T, a, b *wgEnd) {
 func ping(t *testing.T, from, to *wgEnd) {
 	t.Helper()
 	want := tuntest.Ping(to.ip, from.ip)
-	deadline := time.Now().Add(3 * wait)
-	for time.Now().Before(deadline) {
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); {
 		from.tun.Outbound <- tuntest.Ping(to.ip, from.ip)
 		select {
 		case got := <-to.tun.Inbound:

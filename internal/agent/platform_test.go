@@ -282,12 +282,11 @@ func TestRealitysOptionsDefaultToTheProducts(t *testing.T) {
 		connect time.Duration
 		notSent int
 		auto    bool
-		loss    float64
 	}{
-		"":   {reality.DefaultConnectTimeout, 0, true, 0.04},
-		"{}": {reality.DefaultConnectTimeout, 0, true, 0.04},
-		`{"connect_timeout": "3s", "unsent_limit_bytes": 65536}`:   {3 * time.Second, 65536, false, 0.04},
-		`{"unsent_limit_bytes": 0, "loss_threshold_percent": 2.5}`: {reality.DefaultConnectTimeout, 0, false, 0.025},
+		"":   {reality.DefaultConnectTimeout, 0, true},
+		"{}": {reality.DefaultConnectTimeout, 0, true},
+		`{"connect_timeout": "3s", "unsent_limit_bytes": 65536}`: {3 * time.Second, 65536, false},
+		`{"unsent_limit_bytes": 0}`:                              {reality.DefaultConnectTimeout, 0, false},
 	} {
 		var o TransportOptions
 		if options != "" {
@@ -299,8 +298,8 @@ func TestRealitysOptionsDefaultToTheProducts(t *testing.T) {
 		}
 		tr, _ := reg.Get(reality.Name)
 		r := tr.(*reality.Transport)
-		if n, auto := r.NotSent(); r.ConnectTimeout() != want.connect || n != want.notSent || auto != want.auto || r.LossThreshold() != want.loss {
-			t.Errorf("options %q: connect timeout %v, unsent bound %d, auto %v, loss %v, want %+v", options, r.ConnectTimeout(), n, auto, r.LossThreshold(), want)
+		if n, auto := r.NotSent(); r.ConnectTimeout() != want.connect || n != want.notSent || auto != want.auto {
+			t.Errorf("options %q: connect timeout %v, unsent bound %d, auto %v, want %+v", options, r.ConnectTimeout(), n, auto, want)
 		}
 	}
 }

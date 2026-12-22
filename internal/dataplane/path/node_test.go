@@ -2,7 +2,7 @@ package path_test
 
 import (
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 )
@@ -55,8 +55,7 @@ func TestRelayRefusesDestinationsNotInItsTable(t *testing.T) {
 		a, b := f.bind("A", peer("B", "R")), f.bind("B", peer("A", "R"))
 
 		a.send(t, a.endpoint(t, "B"), "for B")
-		eventually(t, "the relay drops the packet", func() bool { return f.node("R").Counters().NoRoute == 1 })
-		b.expectNothing(t, 100*time.Millisecond)
+		b.expectNothing(t)
 
 		b.send(t, b.endpoint(t, "A"), "for A") // the listed destination
 		a.expect(t, "for A")
@@ -76,11 +75,10 @@ func TestEndpointsDropWhatIsNotForThem(t *testing.T) {
 
 		a.send(t, a.endpoint(t, "C"), "for C")
 		a.send(t, a.endpoint(t, "B"), "for B")
-		eventually(t, "B drops both", func() bool {
-			c := f.node("B").Counters()
-			return c.NoRoute == 1 && c.UnknownPeer == 1
-		})
-		b.expectNothing(t, 50*time.Millisecond)
+		b.expectNothing(t)
+		if c := f.node("B").Counters(); c.NoRoute != 1 || c.UnknownPeer != 1 {
+			t.Fatalf("B's counters %+v, want both packets dropped", c)
+		}
 	})
 }
 
@@ -114,8 +112,7 @@ func TestHopLimitEndsRoutingLoops(t *testing.T) {
 		}
 		check := func(round uint64) {
 			t.Helper()
-			eventually(t, "the packet dies", func() bool { return total().HopLimit == round })
-			time.Sleep(50 * time.Millisecond)
+			synctest.Wait()
 			want := round * (path.DefaultHopLimit - 1)
 			if c := total(); c.Forwarded != want || c.HopLimit != round || c.Spoofed != 0 {
 				t.Fatalf("relays forwarded %d times and dropped %d (%d spoofed), want %d and %d", c.Forwarded, c.HopLimit, c.Spoofed, want, round)
@@ -146,7 +143,10 @@ func TestRelaysDropSourcesTheyDontKnow(t *testing.T) {
 		if err := toR.WritePacket(packet(8, "B", "Q", wgMsg("from nowhere"))); err != nil {
 			t.Fatal(err)
 		}
-		eventually(t, "the relay drops it", func() bool { return f.node("R").Counters().Spoofed == 1 })
+		synctest.Wait()
+		if c := f.node("R").Counters(); c.Spoofed != 1 {
+			t.Fatalf("relay counters %+v, want the packet dropped as spoofed", c)
+		}
 		if err := toR.WritePacket(packet(8, "B", "A", wgMsg("A, says X"))); err != nil {
 			t.Fatal(err)
 		}
@@ -205,30 +205,33 @@ func TestAsymmetricRoutesDeliverBothWays(t *testing.T) {
 }
 
 func TestFramesOnTheLink(t *testing.T) {
-	f := newFabric(t, 0)
-	f.add("R", "B")
-	f.dial("B", "R")
-	f.route("R", "B", "B")
-	l := f.rawLink("X", "R")
-	for _, frame := range [][]byte{
-		{0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0},      // unknown kind
-		packet(0, "B", "X", wgMsg("no hops")),  // no hops left
-		packet(5, "B", "X", nil),               // no message
-		packet(1, "B", "X", wgMsg("last hop")), // would reach B with none left
-		{3, 0, 1, 2, 3, 4, 5, 6, 7, 8},         // a reply to no probe of R's
-	} {
-		if err := l.WritePacket(frame); err != nil {
+	inBubble(t, 0, func(t *testing.T, f *fabric) {
+		f.add("R", "B")
+		f.dial("B", "R")
+		f.route("R", "B", "B")
+		l := f.rawLink("X", "R")
+		for _, frame := range [][]byte{
+			{0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0},      // unknown kind
+			packet(0, "B", "X", wgMsg("no hops")),  // no hops left
+			packet(5, "B", "X", nil),               // no message
+			packet(1, "B", "X", wgMsg("last hop")), // would reach B with none left
+			{3, 0, 1, 2, 3, 4, 5, 6, 7, 8},         // a reply to no probe of R's
+		} {
+			if err := l.WritePacket(frame); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r := f.node("R")
+		synctest.Wait()
+		if c := r.Counters(); c.Malformed != 3 || c.HopLimit != 1 {
+			t.Fatalf("R's counters %+v, want 3 malformed and 1 out of hops", c)
+		}
+		if err := l.WritePacket(packet(2, "B", "X", wgMsg("for B"))); err != nil {
 			t.Fatal(err)
 		}
-	}
-	r := f.node("R")
-	eventually(t, "R drops all four", func() bool {
-		c := r.Counters()
-		return c.Malformed == 3 && c.HopLimit == 1
+		synctest.Wait()
+		if c, b := r.Counters(), f.node("B").Counters(); c.Forwarded != 1 || b.UnknownPeer != 1 {
+			t.Fatalf("R's counters %+v, B's %+v: want 1 forwarded, and dropped by B: X is a stranger", c, b)
+		}
 	})
-	if err := l.WritePacket(packet(2, "B", "X", wgMsg("for B"))); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "R forwards to B", func() bool { return r.Counters().Forwarded == 1 })
-	eventually(t, "B gets it from X, a stranger", func() bool { return f.node("B").Counters().UnknownPeer == 1 })
 }

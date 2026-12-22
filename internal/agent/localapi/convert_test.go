@@ -363,14 +363,14 @@ func TestTheDNSRefusalsCausesAreSanitized(t *testing.T) {
 	}
 }
 
-// A dialed neighbor's loss-driven redials, each link's health as its
+// A dialed neighbor's redials, each link's health as its
 // transport last reported it and its transport's diagnostics reach the
 // status and the CLI; a link never asked has no health, one with no
 // diagnostics none.
 func TestRedialsHealthAndDiagReachStatusAndCLI(t *testing.T) {
 	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.Connected, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Up: true, Dialed: true,
-			Redials: path.RedialCounts{Tried: 3, Moved: 1, Kept: 2},
+			Redials: 3,
 			Links: []path.LinkStatus{
 				{Transport: "reality", Dialed: true, Active: true, Up: true, HealthPulled: true, RTT: 90 * time.Millisecond, MinRTT: 80 * time.Millisecond,
 					Health: transport.Report{Health: transport.Degraded, Reason: "loss"},
@@ -381,8 +381,8 @@ func TestRedialsHealthAndDiagReachStatusAndCLI(t *testing.T) {
 	}}
 	out := statusProto(st, "")
 	n := out.GetDataPlane().GetNeighbors()[0]
-	if n.GetRedialsTried() != 3 || n.GetRedialsMoved() != 1 || n.GetRedialsKept() != 2 {
-		t.Errorf("redials tried %d, moved %d, kept %d; want 3, 1, 2", n.GetRedialsTried(), n.GetRedialsMoved(), n.GetRedialsKept())
+	if n.GetRedials() != 3 {
+		t.Errorf("%d redials, want 3", n.GetRedials())
 	}
 	ls := n.GetLinks()
 	if ls[0].GetHealth() != localapiv1.LinkHealth_LINK_HEALTH_DEGRADED || ls[0].GetHealthReason() != "loss" ||
@@ -400,7 +400,7 @@ func TestRedialsHealthAndDiagReachStatusAndCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"reality (dialed active up degraded: loss; resent_share=0.053100 unsent_bound=312500)", "udp (dialed healthy)",
-		"reality (up; unsent_bound=0)", "redialed on loss 3 (moved 1, kept 2)"} {
+		"reality (up; unsent_bound=0)", "redialed while degraded 3 times"} {
 		if !strings.Contains(text.String(), want) {
 			t.Errorf("status text has no %q:\n%s", want, text.String())
 		}

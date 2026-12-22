@@ -32,12 +32,11 @@ func (f *fakeResends) send(sent uint64, share float64) {
 }
 
 // A link judges its own outer connection's loss, in windows cut from the
-// counters each read of its Resends takes (the path layer's, while the
-// link sends data): two windows in a row at or over the node's threshold
-// (Options.LossThreshold) and it reports degraded for loss, a window
-// under it and it is healthy again; never down. Its Diag shows the
-// latest window's share and its unsent bound. An accepted link whose
-// counters nobody reads stays healthy and shows no share.
+// counters it reads each time it is asked: two windows in a row at or over
+// the node's threshold (Options.LossThreshold) and it reports degraded for
+// loss, a window under it and it is healthy again; never down. Its Diag
+// shows the latest window's share and its unsent bound. A link nobody asked
+// shows no share.
 func TestALinkReportsLossPastItsThreshold(t *testing.T) {
 	counters := &fakeResends{}
 	dialer := newTransport(Options{LossThreshold: 0.05})
@@ -54,9 +53,7 @@ func TestALinkReportsLossPastItsThreshold(t *testing.T) {
 	accepted, _ := accept(t, l)
 
 	degraded := transport.Report{Health: transport.Degraded, Reason: ReasonLoss}
-	rr := client.(transport.ResendReader)
-	rr.Resends() // the first window's start
-	var prev transport.Report
+	client.Health() // the first window's start
 	for i, c := range []struct {
 		share float64
 		want  transport.Report
@@ -69,14 +66,9 @@ func TestALinkReportsLossPastItsThreshold(t *testing.T) {
 		{0.05, degraded},
 	} {
 		counters.send(1000, c.share)
-		if got := client.Health(); got != prev {
-			t.Fatalf("window %d: %v before its read, want %v: a verdict moves on reads alone", i, got, prev)
-		}
-		rr.Resends()
 		if got := client.Health(); got != c.want {
 			t.Fatalf("window %d at %v resent: %v, want %v", i, c.share, got, c.want)
 		}
-		prev = c.want
 		d := client.Diag()
 		if got, err := strconv.ParseFloat(d["resent_share"], 64); err != nil || got != c.share {
 			t.Fatalf("window %d: diag %v, want resent_share %v", i, d, c.share)
@@ -85,16 +77,11 @@ func TestALinkReportsLossPastItsThreshold(t *testing.T) {
 			t.Fatalf("window %d: diag %v, want unsent_bound 0: the kernel's own", i, d)
 		}
 	}
-	if got := accepted.Health(); got != (transport.Report{}) {
-		t.Fatalf("the accepted link: %v, want healthy", got)
-	}
 	if d := accepted.Diag(); d["unsent_bound"] != "0" || d["resent_share"] != "" {
 		t.Fatalf("the accepted link's diag %v: want its bound and no share", d)
 	}
 	_ = client.Close()
-	if _, ok := rr.Resends(); ok {
-		t.Fatal("a closed link read its counters")
-	}
+	counters.send(1000, 0)
 	if got := client.Health(); got != degraded {
 		t.Fatalf("the closed link: %v, want its last verdict", got)
 	}
