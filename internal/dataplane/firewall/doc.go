@@ -679,7 +679,7 @@
 // anchor passes them), any other carries everything past the kill
 // switch. So last, every Apply that loads (or finds its anchor intact),
 // enables pf and kills the refused states cleanly reads `pfctl -s
-// Interfaces -v` as the guard does (SkippedNames) and fails with
+// Interfaces -v` as the guard does and fails with
 // [ErrKillSwitchOverridden] (which wraps [ErrKillSwitchInPlace]) while pf
 // skips any name but lo0 and, connected, the TUN, naming them: the
 // agent's status then says the kill switch isn't enforced

@@ -20,7 +20,7 @@ On macOS, the kill switch comes back by itself after another program flushes the
 - These are leaks, so they are handled fully.
 
 ## Won't handle
-- Linux: the frames a bridge passes between the change that makes it the uplink and the kernel's message about it (3 to 8 ms in the lab) leave.
+- Linux: the frames a bridge passes between the change that makes it the uplink and the kernel's message about it (3 to 8 ms in the lab) leave. If a re-apply is running, it finishes first.
 - Linux: a bridge whose veth uplink has no default route yet passes what it bridges until the route appears. Nothing tells such an uplink from a container's port before that.
 - macOS: from a flush of pf's main ruleset until the next re-apply (at most about 15 s; the IPv6 guard's, about 10 s) nothing is refused. Software that flushes again and again opens this window each time; the status says so, and the hook goes back once per apply.
 - macOS: another program's `pass quick` in a main ruleset without the hook stays ahead of the hook, which goes in last, so what it matches leaves. The status says so (RR57).
@@ -44,3 +44,4 @@ macOS: after `pfctl -F all` the kill switch is enforced again without a reboot. 
 - 2026-11-12 created in backlog (from TP-048's review)
 - 2026-12-22 rewritten as one feature; absorbs TP-209
 - 2026-12-22 backlog → in-progress — owner: agent-tp-205, branch: tp-205-kill-switch-gaps
+- 2026-12-22 in-progress → review — reviewed by Grok and go-paranoid, every finding answered; the macOS part is not run on a Mac (Notes)
