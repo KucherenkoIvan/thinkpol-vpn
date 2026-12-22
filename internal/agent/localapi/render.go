@@ -159,7 +159,7 @@ func writePeers(line func(string, ...any), ps []*localapiv1.Peer, name func(id s
 	}
 	line("peers:")
 	for _, p := range ps {
-		via := "no path yet"
+		via := "no path in use"
 		if hop := p.GetFirstHop(); hop == p.GetNodeId() {
 			via = "direct"
 		} else if hop != "" {
