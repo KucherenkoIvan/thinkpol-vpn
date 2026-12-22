@@ -158,7 +158,7 @@ func (c *hopChoice) byToken(token uint64) NodeID {
 
 func (c *hopChoice) has(hop NodeID) bool { return slices.Contains(*c.hops.Load(), hop) }
 
-// prune forgets the hops that are gone.
+// setHops forgets what is known of the hops that are gone.
 func (c *hopChoice) setHops(hops []NodeID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

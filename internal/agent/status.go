@@ -353,13 +353,9 @@ func (s Status) Reach() *Reach {
 // so an exit carrying either family's background route unanswered is the internet
 // lost, whatever the other exits do.
 func exitHandshakes(st *dataplane.Status, deadline time.Duration) (unanswered int, defaultUnanswered bool) {
-	up := make(map[netmap.NodeID]bool, len(st.Neighbors))
-	for _, n := range st.Neighbors {
-		up[netmap.NodeID(n.Node)] = n.Up
-	}
 	for _, p := range st.Peers {
 		sent := p.FirstInitiationSinceLinkUp
-		if !p.Exit || !up[p.FirstHop] || sent.IsZero() || st.ReadAt.Sub(sent) < deadline {
+		if !p.Exit || sent.IsZero() || st.ReadAt.Sub(sent) < deadline {
 			continue
 		}
 		unanswered++

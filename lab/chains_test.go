@@ -4,8 +4,10 @@ package lab_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,15 +22,26 @@ const (
 	serverDE  = "server-de"
 )
 
+func server(name string) lab.NodeSpec {
+	return lab.NodeSpec{Name: name, Networks: []string{lab.NetServers}, Gateway: lab.Router, Forward: true}
+}
+
+// via: a device's internet traffic goes through relay now ("": it has no way).
+func via(relay string) statusCheck {
+	return func(st nodeStatus) error {
+		if st.Reach == nil || st.Reach.Via != relay {
+			return fmt.Errorf("reach %+v, want via %q", st.Reach, relay)
+		}
+		return nil
+	}
+}
+
 // TestChains runs lab/maps/chains.yaml on slow, lossy links: device-a's
 // traffic leaves at server-nl, behind two relays, and at server-de at the
 // same time, names included. Whatever happens, server-nl killed included, no
 // packet of a chain leaves anywhere but at its exit.
 func TestChains(t *testing.T) {
 	t.Parallel()
-	server := func(name string) lab.NodeSpec {
-		return lab.NodeSpec{Name: name, Networks: []string{lab.NetServers}, Gateway: lab.Router, Forward: true}
-	}
 	l := lab.Start(t, lab.Upstream().With(server(serverRU), server(serverMid), server(serverNL), server(serverDE)).
 		Only(lab.Router, lab.DeviceA, serverRU, serverMid, serverNL, serverDE, lab.Internet, lab.Camouflage))
 	devA, inet, mid, nl := l.Node(lab.DeviceA), l.Node(lab.Internet), l.Node(serverMid), l.Node(serverNL)
@@ -166,7 +179,7 @@ func TestChains(t *testing.T) {
 	works(sites[1].v4)
 	works(sites[1].v6)
 	mustResolve(t, devA, "up.de.test", false, foreignA)
-	waitStatusFor(t, devA, exitNoHandshakeBound(), nil, problem("exit_no_handshake"))
+	waitStatusFor(t, devA, exitNoHandshakeBound(), nil, problem("exit_no_handshake"), via(""))
 
 	up[nl] = startUp(t, nl)
 	works(sites[0].v4)
@@ -237,6 +250,186 @@ func TestChains(t *testing.T) {
 			}
 		}
 	}
+	for n, p := range up {
+		if err := p.Stop(); err != nil {
+			t.Errorf("%s: thinkpol up exited with %v:\n%s", n.Name, err, p.Output())
+		}
+	}
+}
+
+// TestAChainSwitchesUnderATransfer runs lab/maps/failover.yaml on slow, lossy
+// links. A TCP transfer goes on through the second entry when the first is
+// killed, and when the first is up but cut from the relay behind it; the chain
+// returns to the first after. In between, an idle device sends nothing but its
+// links' own probes.
+func TestAChainSwitchesUnderATransfer(t *testing.T) {
+	t.Parallel()
+	const (
+		ru1 = "server-ru1"
+		ru2 = "server-ru2"
+		// size takes 16 s at the links' rate, so a break comes in the middle.
+		size       = 8_000_000
+		rate       = "4mbit"
+		moveBound  = 15 * time.Second
+		returnTime = 90 * time.Second // the hold-down, a retry's spread and a redial
+	)
+	l := lab.Start(t, lab.Standard().With(server(ru1), server(ru2), server(serverMid), server(serverNL)).
+		Only(lab.Router, lab.DeviceA, ru1, ru2, serverMid, serverNL, lab.Internet))
+	dev, inet, mid := l.Node(lab.DeviceA), l.Node(lab.Internet), l.Node(serverMid)
+	servers := []*lab.Node{l.Node(ru1), l.Node(ru2), mid, l.Node(serverNL)}
+	ip := func(n *lab.Node) string { return n.IPv4(lab.NetServers).String() }
+
+	inet.MustExec(t, "sh", "-ec", fmt.Sprintf("head -c %d /dev/urandom > /var/www/html/big && echo hi > /var/www/html/index.html && nginx", size))
+	inet.Start(t, "socat", "-u", "TCP-LISTEN:5001,reuseaddr", "CREATE:/tmp/got")
+	space := &m0Space{builder: inet, spec: "/src/lab/maps/failover.yaml", env: []string{
+		"RU1_IPV4=" + ip(servers[0]), "RU2_IPV4=" + ip(servers[1]), "MID_IPV4=" + ip(mid), "NL_IPV4=" + ip(servers[3]),
+	}}
+	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
+		thinkpol dev keygen space -out keys >/dev/null
+		thinkpol dev keygen node -out keys server-ru1 server-ru2 server-mid server-nl device-a >/dev/null`)
+	envelope, version := space.build(t)
+	netem := func(n *lab.Node, network string) {
+		n.MustExec(t, "tc", "qdisc", "add", "dev", n.Interface(network), "root", "netem", "delay", "10ms", "loss", "0.5%", "rate", rate)
+	}
+	netem(l.Node(lab.Router), lab.NetDevices)
+	netem(l.Node(lab.Router), lab.NetServers)
+	up := map[*lab.Node]*lab.Process{}
+	for _, n := range servers {
+		netem(n, lab.NetServers)
+		space.install(t, n, n.Name, envelope)
+		configure(t, n, egressTo(netip.PrefixFrom(n.IPv4(lab.NetServers), 24).Masked()))
+		up[n] = startUp(t, n)
+	}
+	space.install(t, dev, lab.DeviceA, envelope)
+	up[dev] = startUp(t, dev)
+	waitStatus(t, dev, mapApplied(version), reach(2, 2))
+	site := "http://" + ip(inet)
+	lab.Eventually(t, 60*time.Second, func() error {
+		_, err := execRead(dev, 15*time.Second, "curl", "-sf", "--max-time", "10", site+"/")
+		return err
+	})
+	checkStatus(t, dev, via(ru1))
+
+	// breakDuring runs transfer, which fills file on the node to, breaks the
+	// path in the middle of it and wants it to finish through ru2.
+	breakDuring := func(what string, to *lab.Node, file, transfer string, cut func()) {
+		t.Helper()
+		// The file's size every 0.1 s: only the far end of a TCP connection knows
+		// when its bytes arrive, and nothing there tells of it.
+		watch := to.Start(t, "sh", "-c", "while :; do echo $(date +%s%N) $(stat -c %s "+file+" 2>/dev/null || echo 0); sleep 0.1; done")
+		sizes := func() (at []time.Time, bytes []int) {
+			for _, line := range strings.Split(watch.Output(), "\n") {
+				f := strings.Fields(line)
+				if len(f) != 2 {
+					continue
+				}
+				ns, err1 := strconv.ParseInt(f[0], 10, 64)
+				n, err2 := strconv.Atoi(f[1])
+				if err1 == nil && err2 == nil {
+					at, bytes = append(at, time.Unix(0, ns)), append(bytes, n)
+				}
+			}
+			return at, bytes
+		}
+		running := dev.Start(t, "sh", "-c", transfer)
+		lab.Eventually(t, 60*time.Second, func() error {
+			if _, b := sizes(); len(b) == 0 || b[len(b)-1] < size/8 {
+				return fmt.Errorf("%s: not under way", what)
+			}
+			return nil
+		})
+		cut()
+		select {
+		case <-running.Done():
+		case <-time.After(3 * time.Minute):
+			t.Fatalf("%s: not finished:\n%s", what, running.Output())
+		}
+		if err := running.Err(); err != nil {
+			t.Fatalf("%s: %v\n%s", what, err, running.Output())
+		}
+		checkStatus(t, dev, via(ru2))
+		lab.Eventually(t, 30*time.Second, func() error {
+			if _, b := sizes(); b[len(b)-1] != size {
+				return fmt.Errorf("%s: %d of %d bytes arrived", what, b[len(b)-1], size)
+			}
+			return nil
+		})
+		at, b := sizes()
+		var gap time.Duration
+		last := -1
+		for i := range at {
+			if b[i] == 0 || last >= 0 && b[i] == b[last] {
+				continue
+			}
+			if last >= 0 {
+				gap = max(gap, at[i].Sub(at[last]))
+			}
+			last = i
+		}
+		t.Logf("%s: the longest time without new bytes: %v", what, gap.Round(100*time.Millisecond))
+		if gap > moveBound {
+			t.Errorf("%s: nothing arrived for %v, want at most %v", what, gap, moveBound)
+		}
+		if err := watch.Stop(); err != nil {
+			t.Logf("the watcher: %v", err)
+		}
+		sum := func(n *lab.Node, f string) string { return strings.Fields(n.MustExec(t, "sha256sum", f))[0] }
+		if sum(to, file) != sum(inet, "/var/www/html/big") {
+			t.Errorf("%s: other bytes arrived", what)
+		}
+	}
+	// The chain returns only under traffic.
+	returns := func(what string) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() { _, _ = dev.Exec(ctx, "ping", "-i", "0.5", "-w", "100", ip(inet)) }()
+		start := time.Now()
+		waitStatusFor(t, dev, returnTime, nil, via(ru1), reach(2, 2))
+		t.Logf("%s: back on the first entry after %v", what, time.Since(start).Round(time.Second))
+	}
+
+	dev.MustExec(t, "sh", "-c", "curl -sf -o /tmp/up "+site+"/big")
+	breakDuring("the entry killed during an upload", inet, "/tmp/got", "socat -u -t 30 OPEN:/tmp/up TCP:"+ip(inet)+":5001", func() {
+		servers[0].MustExec(t, "pkill", "-KILL", "-f", "thinkpol")
+	})
+	up[servers[0]] = startUp(t, servers[0])
+	returns("the entry started again")
+
+	const drop = "/tmp/drop.nft"
+	servers[0].WriteFile(t, drop, []byte(fmt.Sprintf(`table inet cut {
+	chain in { type filter hook input priority -10; ip saddr %[1]s drop; }
+	chain out { type filter hook output priority -10; ip daddr %[1]s drop; }
+}`, ip(mid))))
+	breakDuring("the entry cut from the relay during a download", dev, "/tmp/down", "curl -sf -o /tmp/down "+site+"/big", func() {
+		servers[0].MustExec(t, "nft", "-f", drop)
+	})
+
+	// Idle, with the first entry known to lead nowhere. The first 15 s are for
+	// what the transfer left open: its last ACKs, WireGuard's keepalive, probes.
+	time.Sleep(15 * time.Second)
+	idle := dev.Capture(t, "outbound and udp port 4500")
+	time.Sleep(45 * time.Second)
+	if err := idle.Complete(); err != nil {
+		t.Fatal(err)
+	}
+	linkProbes := 0
+	for _, p := range idle.Stop() {
+		if p.Network != lab.NetDevices {
+			continue
+		}
+		if !probeSized(p) {
+			t.Errorf("the idle device sent %d bytes to %v", len(p.Payload), p.Dst)
+		}
+		linkProbes++
+	}
+	t.Logf("idle for 45 s, the device sent %d link probes and replies", linkProbes)
+	if linkProbes == 0 {
+		t.Error("the capture of the idle device saw nothing: it proves nothing")
+	}
+
+	servers[0].MustExec(t, "nft", "delete", "table", "inet", "cut")
+	returns("the link behind the entry back")
 	for n, p := range up {
 		if err := p.Stop(); err != nil {
 			t.Errorf("%s: thinkpol up exited with %v:\n%s", n.Name, err, p.Output())
