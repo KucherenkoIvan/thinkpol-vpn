@@ -19,7 +19,7 @@ On a slow uplink, uploading through the tunnel from a Mac no longer adds hundred
 ## Decisions
 - A writer on macOS holds data back itself, up to the bound Linux already uses (design approved by the owner, 2026-12-13). Before each record it asks the kernel whether the socket is writable under TCP_NOTSENT_LOWAT and, if not, waits for the kernel's notification on a descriptor of its own, 250 ms at most (`reality`'s `unsentGate`). No new diagnostics: the wait's effect shows in the measurement below.
 - On every system the bound now follows any drop of its estimate and still grows only by half or more. In the pace model it rests after a drain at 0.33 (one-way) and 0.50 (two-way) of rate × round trip, the rule's own fixed points, from 0.48 and 1.06. A band of 0.8 to 1.5 rested at 0.37 and 0.78 and is no simpler.
-- `TestNotSentLowatKeepsThroughput` is replaced by `TestNotSentLowatFollowsTheRate`. Its method and range were wrong, not the product: on a loaded machine both arms got 25–74 Mbit/s with nothing unsent in the socket, so it compared the CPU each run got.
+- `TestNotSentLowatKeepsThroughput` is replaced by `TestNotSentLowatFollowsTheRate`. Its method and range were wrong, not the product: on a loaded machine both arms got 25–74 Mbit/s, almost always with nothing unsent in the socket, so it compared the CPU each run got.
 
 ## Won't handle
 - Windows: the kernel has no such bound, so it keeps today's delay.

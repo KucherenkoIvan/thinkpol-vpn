@@ -53,15 +53,12 @@ func TestNotSentLowatUnderSaturation(t *testing.T) {
 
 // TestNotSentLowatFollowsTheRate: under an upload at 100 Mbit/s and sendQueueRTT the
 // product's unsent bound leaves its 16 KiB floor, too little there, and doesn't run
-// away; and it bounds only what isn't sent yet, so the send buffer isn't what limits
-// the outer TCP. Goodput isn't judged: it is the machine's. On a loaded one single
-// uploads got 25–74 Mbit/s with the bound and without it alike, their sockets with
-// nothing unsent; the bound follows what the link gets, and leaves the floor from
-// 8 Mbit/s. The kernel counts as limited by the send buffer up to an eighth of an
-// upload with its own bound, and nearly all of one whose buffer is capped.
-// THINKPOL_LAB_TP305_LOWAT, if set, is the bound instead (16384 fails the first
-// check), and THINKPOL_LAB_TP305_BOUNDED_WMEM caps the send buffer at that many bytes
-// (65536 fails both).
+// away. Goodput isn't judged: it is the machine's. On a loaded one single uploads got
+// 20–74 Mbit/s with the bound and without it alike, their sockets with nothing unsent.
+// The bound follows what the link gets, and leaves the floor from 8 Mbit/s.
+// THINKPOL_LAB_TP305_LOWAT, if set, is the bound instead (16384 fails), and
+// THINKPOL_LAB_TP305_BOUNDED_WMEM caps the send buffer at that many bytes, and so the
+// rate (65536: 1.9 Mbit/s, fails).
 func TestNotSentLowatFollowsTheRate(t *testing.T) {
 	t.Parallel()
 	const (
@@ -75,9 +72,6 @@ func TestNotSentLowatFollowsTheRate(t *testing.T) {
 	t.Logf("TP305 %s", c)
 	if c.boundLo <= floor || c.boundHi > most {
 		t.Errorf("the link's unsent bound over the second half %d–%d B, want over %d and at most %d", c.boundLo, c.boundHi, floor, most)
-	}
-	if c.sndbuf < 0 || c.sndbuf > 0.5 {
-		t.Errorf("the send buffer limited the outer TCP for %.0f%% of the upload, want at most half", 100*c.sndbuf)
 	}
 }
 

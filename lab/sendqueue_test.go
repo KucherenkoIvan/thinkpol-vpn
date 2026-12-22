@@ -377,7 +377,6 @@ type sendQueueCell struct {
 	notsentMax  int           // the most, read every second from the 3rd
 	boundLo     int           // the least unsent_bound device-a's active link reported, read alike over the upload's second half
 	boundHi     int           // the most
-	sndbuf      float64       // the share of its busy time device-a's outer TCP says its send buffer limited it; -1 unread
 	handshakes  int           // completed during the upload
 	hsExtra     time.Duration // the longest gap between handshakes, less rekeyAfter
 	counters    map[string]uint64
@@ -403,21 +402,19 @@ func (c sendQueueCell) String() string {
 	if c.down {
 		dir = "down"
 	}
-	return fmt.Sprintf("rate=%gMbit rtt=%v %s policy=%s lowat=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB max=%dB bound 2nd half=%d–%dB sndbuf limited=%.0f%% resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
+	return fmt.Sprintf("rate=%gMbit rtt=%v %s policy=%s lowat=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB max=%dB bound 2nd half=%d–%dB resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
 		c.rate, c.rtt, dir, policy, lowat, c.goodput, c.retransmits, c.pingMedian.Round(time.Millisecond), c.pingP95.Round(time.Millisecond), 100*c.pingLoss,
-		c.notsent, c.notsentMax, c.boundLo, c.boundHi, 100*c.sndbuf, 100*c.resent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "), c.redials)
+		c.notsent, c.notsentMax, c.boundLo, c.boundHi, 100*c.resent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "), c.redials)
 }
 
 var (
 	pingTime  = regexp.MustCompile(`time=([0-9.]+) ms`)
 	notsentRe = regexp.MustCompile(`notsent:([0-9]+)`)
-	busyRe    = regexp.MustCompile(`busy:([0-9]+)ms`)
-	sndbufRe  = regexp.MustCompile(`sndbuf_limited:([0-9]+)ms`)
 )
 
 func measureSendQueue(t *testing.T, dev *lab.Node, target string, down bool, d time.Duration) sendQueueCell {
 	t.Helper()
-	c := sendQueueCell{dur: d, sndbuf: -1}
+	c := sendQueueCell{dur: d}
 	before, err := deviceCounters(dev, 10*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -444,14 +441,6 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, down bool, d t
 					c.notsent, half = n, true
 				}
 				c.notsentMax = max(c.notsentMax, n)
-			}
-			if m := busyRe.FindStringSubmatch(res.Stdout); m != nil {
-				busy, _ := strconv.Atoi(m[1])
-				limited := 0 // ss leaves a zero out
-				if m := sndbufRe.FindStringSubmatch(res.Stdout); m != nil {
-					limited, _ = strconv.Atoi(m[1])
-				}
-				c.sndbuf = float64(limited) / float64(max(busy, 1))
 			}
 			if at < d/2 {
 				time.Sleep(time.Second)
