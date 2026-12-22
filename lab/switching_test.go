@@ -68,11 +68,14 @@ func TestConnectionsSwitchOnABadNetwork(t *testing.T) {
 	}
 	badNetwork(t, k, first[0])
 	lossy := time.Now()
-	st := waitStatusFor(t, k.dev, lossyBound, nil, activeLink("reality"), linksTo(1), redialed)
+	lab.Eventually(t, lossyBound, func() error {
+		if now := reality443Ports(t, k.dev); len(now) != 1 || now[0] == first[0] {
+			return fmt.Errorf("device-a's reality connections %v, want one other than the lossy %d", now, first[0])
+		}
+		return nil
+	})
 	replaced := time.Now()
-	if now := reality443Ports(t, k.dev); len(now) != 1 || now[0] == first[0] {
-		t.Errorf("device-a's reality connections %v, want one other than the lossy %d", now, first[0])
-	}
+	waitStatusFor(t, k.dev, 10*time.Second, nil, activeLink("reality"), linksTo(1), redialedOnce)
 	goesOn("after the lossy connection was replaced")
 
 	server4 := k.server.IPv4(lab.NetRelay)
@@ -97,9 +100,9 @@ nft add rule inet switching blocked ip saddr %[1]s tcp sport 443 drop`, server4)
 	replies := pings.Output()
 	moved := longestReplyGap(replies, lossy, replaced)
 	returned := longestReplyGap(replies, unblocked, settled)
-	t.Logf("lossy: replaced and closed in %v, longest pause %v; dead: on udp in %v; back on reality in %v, longest pause %v; %s redials",
+	t.Logf("lossy: replaced and closed in %v, longest pause %v; dead: on udp in %v; back on reality in %v, longest pause %v",
 		replaced.Sub(lossy).Round(time.Millisecond), moved.Round(time.Millisecond), onUDP.Sub(cut).Round(time.Millisecond),
-		back.Sub(unblocked).Round(time.Millisecond), returned.Round(time.Millisecond), st.DataPlane.Neighbors[0].Redials)
+		back.Sub(unblocked).Round(time.Millisecond), returned.Round(time.Millisecond))
 	if moved > movePause || returned > movePause {
 		t.Errorf("no ping reply for %v while the lossy connection was replaced and %v while going back, want at most %v", moved, returned, movePause)
 	}
@@ -129,10 +132,10 @@ func badNetwork(t *testing.T, k *sendQueueLab, lossy int) {
 	k.router.MustExec(t, "tc", "-batch", "/tmp/bad-network")
 }
 
-// redialed: a lossy connection to the one neighbor was replaced.
-func redialed(st nodeStatus) error {
-	if st.DataPlane == nil || len(st.DataPlane.Neighbors) != 1 || st.DataPlane.Neighbors[0].Redials == "0" {
-		return fmt.Errorf("no connection replaced yet")
+// redialedOnce: the link was replaced for its loss, not because it died.
+func redialedOnce(st nodeStatus) error {
+	if st.DataPlane == nil || len(st.DataPlane.Neighbors) != 1 || st.DataPlane.Neighbors[0].Redials != "1" {
+		return fmt.Errorf("not redialed once")
 	}
 	return nil
 }

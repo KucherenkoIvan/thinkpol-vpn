@@ -436,21 +436,18 @@ func TestTheFirstInitiationSinceLinkUpIsFromTheNeighborsUpSince(t *testing.T) {
 	peer(a, s, s) // s doesn't peer a back: a's initiations go unanswered
 	s.start(t, net)
 	a.start(t, net)
+	var st dataplane.Status
+	eventually(t, "the link comes up", func() bool {
+		st = a.engine.Status()
+		return len(st.Neighbors) == 1 && st.Neighbors[0].Up
+	})
 	if tryPing(a, s.v4, 100*time.Millisecond) {
 		t.Fatal("a peer s doesn't know answered")
 	}
-	var st dataplane.Status
-	deadline := time.Now().Add(wait)
-	for {
+	eventually(t, "an initiation goes unanswered", func() bool {
 		st = a.engine.Status()
-		if len(st.Peers) == 1 && st.Peers[0].FirstHop == s.id && !st.Peers[0].HandshakePendingSince.IsZero() && len(st.Neighbors) == 1 && st.Neighbors[0].Up {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no unanswered initiation over an up link: %+v", st)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return len(st.Peers) == 1 && st.Peers[0].FirstHop == s.id && !st.Peers[0].HandshakePendingSince.IsZero()
+	})
 	if n, p := st.Neighbors[0], st.Peers[0]; !n.UpSince.Before(p.HandshakePendingSince) || p.FirstInitiationSinceLinkUp != p.HandshakePendingSince {
 		t.Fatalf("up since %v; initiation pending since %v, first since the link came up %v",
 			n.UpSince, p.HandshakePendingSince, p.FirstInitiationSinceLinkUp)
