@@ -114,8 +114,8 @@ func isCgroup2(path string) bool {
 	return st.Type == unix.CGROUP2_SUPER_MAGIC
 }
 
-// sealedMemfd passes a payload too large for one packet over the socket without ever
-// touching a disk.
+// sealedMemfd holds a payload too large for one packet in a sealed memory file,
+// never on disk.
 func sealedMemfd(name string, data []byte) (*os.File, error) {
 	fd, err := unix.MemfdCreate(name, unix.MFD_CLOEXEC|unix.MFD_ALLOW_SEALING)
 	if err != nil {

@@ -10,7 +10,7 @@ import (
 // A user removed from the group whose session never carried it loses control
 // within membershipCacheTTL. Failures are kept so that during a Directory Services
 // outage callers are refused at once: longer than dsTimeout, so that a steady poller
-// is refused more often than it waits.
+// is refused more often than it waits, and shorter than membershipCacheTTL.
 const (
 	dsTimeout            = 3 * time.Second
 	membershipCacheTTL   = 10 * time.Second

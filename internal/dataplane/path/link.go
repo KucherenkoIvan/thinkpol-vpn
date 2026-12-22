@@ -107,9 +107,9 @@ func (nb *neighbor) upSince(l *link) int64 {
 // pick: the leader (the lower node id) keeps its active link while it is up,
 // but moves to an accepted one the follower's packets come on if that is newer
 // (promote, or a redial) or the active one is in doubt (the follower took the
-// traffic back to its fallback: handOver). The follower sends where the
-// leader's latest packet came from, not its latest answer: an idle link's
-// probe reply would draw it there.
+// traffic back to its fallback: handOver). The follower sends on a
+// pinned link while that is up, else where the leader's latest packet came
+// from, not its latest answer: an idle link's probe reply would draw it there.
 func (nb *neighbor) pick() (*link, bool) {
 	nb.mu.Lock()
 	defer nb.mu.Unlock()

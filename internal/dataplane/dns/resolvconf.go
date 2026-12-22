@@ -282,7 +282,8 @@ type resolvConf struct {
 	// failedWrite is the content of a rewrite in place that failed partway, nil
 	// once a rewrite succeeds: path may hold part of it, cut anywhere. Meanwhile
 	// no appended lines are taken, a prefix of it is the node's own
-	// (ownPartial), and the original is the one held here.
+	// (ownPartial), and the original is original and originalLink, never parsed
+	// from the file.
 	failedWrite  []byte
 	originalLink string // the symlink the original was, as last rendered
 	// A field so tests can make a write fail partway.
@@ -916,7 +917,7 @@ func putBackOriginal(path string, original []byte, symlink string) error {
 
 // writeFile replaces the file atomically. One that can't be renamed over (a
 // bind mount, as /etc/resolv.conf often is in containers: EBUSY, EXDEV) is
-// rewritten in place.
+// rewritten in place, without asking still again.
 func writeFile(path string, content []byte, still func() error) error {
 	err := replace(path, func(tmp string) error { return writeNew(tmp, content) }, still)
 	if errors.Is(err, syscall.EBUSY) || errors.Is(err, syscall.EXDEV) {

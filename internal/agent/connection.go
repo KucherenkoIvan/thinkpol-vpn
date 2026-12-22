@@ -97,8 +97,8 @@ func (c *connection) started() error {
 	return nil
 }
 
-// startFailed without retry is a Connect from disconnected, which reports the
-// error itself.
+// startFailed without retry leaves the connection down: a Connect from
+// disconnected, or the node's first start, reports the error itself.
 func (c *connection) startFailed(retry bool) error {
 	if c.state != connConnecting {
 		return c.refuse("start failed")

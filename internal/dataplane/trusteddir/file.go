@@ -16,8 +16,8 @@ import (
 
 var ErrNotRegular = errors.New("not a regular file")
 
-// openRegular never follows a symlink (ELOOP), blocks on a fifo or gains a
-// controlling terminal. The entry is looked at before the open too: a socket
+// openRegular never follows a symlink (ELOOP), never blocks on a fifo and never
+// gains a controlling terminal. The entry is looked at before the open too: a socket
 // can't be opened at all (EOPNOTSUPP on macOS, ENXIO on Linux). Those errors from
 // the open itself (a socket swapped in after the look) are ErrNotRegular too.
 func openRegular(dir *os.File, name string, flags int, perm uint32) (*os.File, error) {

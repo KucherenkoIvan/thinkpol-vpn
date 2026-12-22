@@ -155,6 +155,7 @@ func dumpRulesOnce(s *nl.SocketHandle, fam int) ([]rawRule, error) {
 
 // dumpErr: EAFNOSUPPORT is a kernel without the family's policy rules (booted
 // with ipv6.disable=1, or built without IPV6_MULTIPLE_TABLES), so it has none.
+// The errno comes in NLMSG_DONE (older kernels: NLMSG_ERROR); netlink reads both.
 func dumpErr(err error) error {
 	switch {
 	case err == nil, errors.Is(err, unix.EAFNOSUPPORT):

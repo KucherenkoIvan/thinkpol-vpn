@@ -277,7 +277,8 @@ func (sl *serverLink) WritePacket(p []byte) error {
 	return nil
 }
 
-// Close closes this link only: the dialer's next datagram opens a new one.
+// Close closes this link only: the dialer's next newest counter opens a new
+// one, a reordered or replayed datagram opens nothing.
 func (sl *serverLink) Close() error {
 	sl.l.mu.Lock()
 	if sl.flow.link == sl {

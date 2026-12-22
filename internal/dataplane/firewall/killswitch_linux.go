@@ -88,7 +88,9 @@ type ksSetIDs [6]uint32
 // source only in conntrack's reply direction, so a client can't get a packet
 // out by spoofing its source. ICMP errors from routers on the way aren't
 // replies, and are refused (path MTU discovery of a forwarded client's direct
-// flow included).
+// flow included). A refusal goes back by output, which lets it out only to an
+// allowed address (the client's, with allow-LAN); otherwise the client times
+// out.
 //
 // With br_netfilter (as Docker up to 27 and Kubernetes set it) a frame bridged
 // between two ports of one bridge meets the forward hook too, the bridge both

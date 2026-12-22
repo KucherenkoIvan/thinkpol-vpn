@@ -173,8 +173,8 @@ func (pe *pfEnabler) enable(ctx context.Context) (after, err error) {
 		}
 		return pe.releaseOwed(ctx), nil
 	}
-	// On without a reference of the owner's (someone else's, or a plain `pfctl
-	// -e`): states pf holds from then need checking.
+	// Off (marked above), or on without a reference of the owner's (someone
+	// else's, or a plain `pfctl -e`): states pf holds from then need checking.
 	pe.stale()
 	return pe.takeReference(ctx)
 }

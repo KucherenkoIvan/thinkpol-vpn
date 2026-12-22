@@ -81,10 +81,10 @@ func exchangeUDP(q *dns.Msg, srv netip.AddrPort, control func(string, string, sy
 		// An attacker off the path to srv must spoof its address and port and hit
 		// our source port (about 15 bits on Linux) to reach the socket at all; the
 		// first datagram that does with a wrong ID or question ends the UDP try.
-		// So a flood buys one ID guess per query, at 1 in 65536, and it must land
-		// before srv's answer. An attacker on the path can still answer first:
-		// plain DNS has no defense against that, only DoT or DNSSEC validation
-		// would.
+		// So a flood buys one ID guess per query, at 1 in 65536 only because
+		// dns.Id draws from crypto/rand, and it must land before srv's answer. An
+		// attacker on the path can still answer first: plain DNS has no defense
+		// against that, only DoT or DNSSEC validation would.
 		if !isAnswerTo(r, q) {
 			return nil, errNotAnAnswer
 		}

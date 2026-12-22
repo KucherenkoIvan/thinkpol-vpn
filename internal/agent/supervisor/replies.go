@@ -110,6 +110,7 @@ func (p *replyPeers) remember(node transport.NodeID, key replyKey, to netip.Addr
 	return evicted
 }
 
+// release needs p.mu held.
 func (p *replyPeers) release(key replyKey) {
 	if rm := p.remotes[key]; rm != nil {
 		if rm.holders--; rm.holders <= 0 {
@@ -118,6 +119,7 @@ func (p *replyPeers) release(key replyKey) {
 	}
 }
 
+// sweep needs p.mu held.
 func (p *replyPeers) sweep(now time.Time) {
 	if now.Sub(p.swept) < replySweep {
 		return

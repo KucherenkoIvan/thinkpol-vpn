@@ -51,8 +51,8 @@ type Node struct {
 	tuning     tuning
 	crashTrace *CrashTrace
 
-	// settingsMu serializes the changes to device, the member's toggles
-	// as DeviceFile holds them.
+	// settingsMu guards device, the member's toggles as DeviceFile holds
+	// them; reads take it too.
 	settingsMu sync.Mutex
 	device     DeviceSettings
 	// presetTurn (one slot) has one SetRulePreset at a time, waited for

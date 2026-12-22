@@ -127,8 +127,8 @@ const (
 	RouteUnicast RouteType = iota
 	// RouteThrow ends the lookup in this table: the next policy rule decides.
 	RouteThrow
-	// RouteUnreachable is for a table that must never fall through to the next
-	// rule; blocking traffic is the firewall's job.
+	// RouteUnreachable drops what it matches and tells the sender. Behind a
+	// route that may go (a TUN's), it keeps traffic from falling through.
 	RouteUnreachable
 )
 
@@ -450,6 +450,9 @@ type Link struct {
 //   - Apply compares cfg against what is actually there, not against what
 //     it did before, so it also adds back what someone else removed and
 //     removes a dead predecessor's leftovers.
+//   - Re-applying the same config changes nothing: Watch reports Apply's own
+//     deletes too, so an Apply that always deletes would call for itself
+//     forever.
 //   - Apply is all or nothing: when it fails, everything it changed is
 //     undone.
 //   - Only owned state is ever changed or removed. An address that already
@@ -467,7 +470,9 @@ type Configurator interface {
 	DefaultRoute(ctx context.Context, f Family) (Route, error)
 	// Watch reports, coalesced, changes that may call for an Apply, this
 	// owner's deleted routes and rules included, whoever deleted them. The
-	// channel closes when ctx ends or watching fails.
+	// channel closes when ctx ends or watching fails. An adapter that can't
+	// watch returns errors.ErrUnsupported: the caller then only re-applies on
+	// a timer.
 	Watch(ctx context.Context) (<-chan struct{}, error)
 	Survey(ctx context.Context) (Survey, error)
 	Close() error

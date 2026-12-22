@@ -12,6 +12,8 @@ const DefaultMTURaiseHold = 10 * time.Second
 // LastApply and Status.LastApplyError keep the last Apply's.
 const StepMTU Step = "mtu"
 
+// A failed MTU re-apply is retried with this backoff: until one works, the
+// overlay may run above its links' budget and lose packets.
 const (
 	mtuRetryMin = time.Second
 	mtuRetryMax = 30 * time.Second

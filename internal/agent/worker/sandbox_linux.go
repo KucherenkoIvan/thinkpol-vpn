@@ -72,7 +72,8 @@ func sandbox(init ipc.Init) error {
 // sandboxInContainer is sandbox where the container is the space's isolation
 // and the worker has no SYS_ADMIN. The bounding set stays the container's:
 // dropping from it takes SETPCAP, and under no_new_privs a non-root user's
-// exec can't raise a capability anyway.
+// exec can't raise a capability anyway. No pivot_root or hostname: its root,
+// /proc and /run are the container's.
 func sandboxInContainer(init ipc.Init) error {
 	if err := checkContainerUser(init.UID, init.GID); err != nil {
 		return err

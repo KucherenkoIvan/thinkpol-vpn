@@ -165,6 +165,7 @@ type process struct {
 // its clone, and lets several forks run at once (syscall.acquireForkLock), so a worker
 // cloned meanwhile would inherit another worker's uid_map, open read-write. Every fork
 // in the process with SysProcAttr UidMappings or GidMappings must Start under forkMu.
+// A Start stuck on its exec holds up every worker start.
 var forkMu sync.Mutex
 
 func startLocked(cmd *exec.Cmd) error {

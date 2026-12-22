@@ -52,6 +52,7 @@ func (r *runner) newResolver() *dns.Server {
 	r.upstreams = slices.Clone(upstreams)
 	o := dns.Options{Upstreams: upstreams, Port: r.dp.tuning.dnsPort, Log: r.dp.Log}
 	if r.follow.section.Node.Kind == netmap.NodeDevice {
+		// Queries to exits leave through the TUN only, never around it.
 		o.TunnelControl = dns.BindToInterface(r.tun)
 	}
 	o.Control = r.dp.upstreamControl()

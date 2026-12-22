@@ -130,6 +130,7 @@ func inputAt(err error, paths, dirs []string) error {
 	return err
 }
 
+// within reports whether path is p or a directory above it.
 func within(path, p string) bool {
 	for {
 		if path == p {

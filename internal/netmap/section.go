@@ -231,8 +231,8 @@ func (s *Section) wellFormed() error {
 	return blobsWellFormed(s.Blobs)
 }
 
-// addressesWellFormed can only fail on Build's contents for an address outside
-// its network: off the wire the network is the address masked.
+// addressesWellFormed is the readers' check too. Off the wire only "outside the
+// overlay networks" can't happen: the network is the address masked.
 func (n *NodeSettings) addressesWellFormed() error {
 	if !IsOverlayIPv4(n.IPv4Network) {
 		return fmt.Errorf("IPv4 network %v is not a prefix inside %v", n.IPv4Network, CGNAT)

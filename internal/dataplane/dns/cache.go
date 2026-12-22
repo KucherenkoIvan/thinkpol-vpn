@@ -10,11 +10,10 @@ import (
 
 const (
 	// Larger answers aren't cached, so the cache stays within a few megabytes.
-	maxCachedSize = 4096
-	// negativeTTL is for a negative answer without an SOA.
+	maxCachedSize  = 4096
 	maxTTL         = time.Hour
 	maxNegativeTTL = 5 * time.Minute
-	negativeTTL    = 30 * time.Second
+	negativeTTL    = 30 * time.Second // a negative answer without an SOA
 )
 
 // route keeps a direct upstream's answer from being served for a name that

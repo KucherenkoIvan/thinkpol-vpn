@@ -48,8 +48,9 @@ type Space struct {
 	// after Init and to the running worker when it changes.
 	Config []byte
 	// Seeds, if set, returns the space's blob seeds: the lists its map names
-	// that the state directory holds. The supervisor keeps no copy; each goes
-	// to a worker once, before the config.
+	// that the state directory holds. The supervisor keeps no copy: it is
+	// called at each worker process's start and config change, and each seed
+	// goes to a process once, before the config.
 	Seeds func() [][]byte `json:"-"`
 	// Egress is the families the space may reach the internet in, counted only
 	// where the uplink carries them.

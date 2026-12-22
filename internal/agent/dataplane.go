@@ -71,12 +71,13 @@ type DataPlane struct {
 	DNS          bool
 	DNSUpstreams []netip.AddrPort
 
+	// Namespace is what the data plane needs of its network namespace.
+	Namespace WorkerHost
 	// Device is a device's host adapters: required with RouteTable, nil in a
 	// server's worker, which then never asks or points the OS's resolvers.
 	// With Device set, a map that makes the node a server stops the data
 	// plane, as a removal does.
-	Namespace WorkerHost
-	Device    *DeviceHost
+	Device *DeviceHost
 
 	// conn is required. remember records each request before it is acted on
 	// (nil: nothing).
@@ -268,6 +269,7 @@ func (r *runner) start(ctx context.Context) error {
 		}
 		return err
 	}
+	// The resolver is the runner's: engine.Close leaves it open.
 	var resolver *dns.Server
 	if r.dp.DNS {
 		resolver = r.newResolver()

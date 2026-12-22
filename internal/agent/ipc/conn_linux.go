@@ -225,7 +225,8 @@ func (c *Conn) sendDatagram(h DatagramHeader, d []byte, block bool) error {
 // Drops counts the messages dropped because the send buffer was full.
 func (c *Conn) Drops() uint64 { return c.drops.Load() }
 
-// Receive returns io.EOF when the other end is gone.
+// Receive returns io.EOF when the other end is gone. Received descriptors are
+// close-on-exec: ReadMsgUnix passes MSG_CMSG_CLOEXEC.
 func (c *Conn) Receive() (Message, error) {
 	c.rmu.Lock()
 	defer c.rmu.Unlock()

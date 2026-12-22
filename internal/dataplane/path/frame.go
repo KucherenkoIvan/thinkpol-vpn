@@ -116,6 +116,7 @@ func fromV1(f []byte) []byte {
 	return f
 }
 
+// A buffer goes back once a link wrote it or WireGuard copied it out.
 var bufPool = sync.Pool{New: func() any {
 	b := make([]byte, transport.MaxPacketSize)
 	return &b

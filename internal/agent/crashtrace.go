@@ -56,12 +56,13 @@ type CrashTrace struct {
 // TakeCrashTrace reads what the runs before left in the trace file at path when
 // stderr is that file: the service manager opened it for this run, appending,
 // so it still holds their output. It must run before anything of this run
-// writes to stderr. It empties nothing: a start that fails before Release adds
-// its error after the trace instead of losing it.
+// writes to stderr. Except when it detaches (below), it empties nothing: a
+// start that fails before Release adds its error after the trace instead of
+// losing it.
 //
 // When the file has more than one link, or can't be fixed or cut, stderr is
-// detached, so a failed start's error, and every restart's after it, lands
-// nowhere instead of growing the file.
+// detached and the file emptied and removed, so a failed start's error, and
+// every restart's after it, lands nowhere instead of growing the file.
 func TakeCrashTrace(path string, stderr *os.File) (*CrashTrace, error) {
 	ct := &CrashTrace{path: path, stderr: stderr}
 	if stderr == nil {
@@ -122,12 +123,13 @@ func (ct *CrashTrace) Release() error {
 }
 
 // KeepOnlyOnADevice detaches stderr from the trace file unless the config.json
-// of cfg's state directory says the node is a device: a server keeps no trace
-// (PRD S2). A mode given only by a flag, or by -no-config, isn't enough: the
-// service's next start isn't given it. Call it as soon as cfg is read, before
-// anything that can fail or panic, or a server under a device's definition adds
-// each failed start's error to the file. A cfg that couldn't be read is the zero
-// Config: the trace file's directory is taken for the state directory.
+// of cfg's state directory says the node is a device and it doesn't run in
+// server mode: a server keeps no trace (PRD S2). A mode given only by a flag, or
+// by -no-config, isn't enough: the service's next start isn't given it. Call it
+// as soon as cfg is read, before anything that can fail or panic, or a server
+// under a device's definition adds each failed start's error to the file. A cfg
+// that couldn't be read is the zero Config: the trace file's directory is taken
+// for the state directory.
 func (ct *CrashTrace) KeepOnlyOnADevice(cfg Config) error {
 	if ct == nil || !ct.Tracing {
 		return nil
