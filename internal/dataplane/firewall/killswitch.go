@@ -71,10 +71,11 @@ var ErrKillSwitchUnsupported = errors.New("firewall: the OS can't hold the kill 
 // was in place before.
 var ErrKillSwitchInPlace = errors.New("firewall: the kill switch is in place, but")
 
-// ErrKillSwitchSkipped marks the ErrKillSwitchInPlace errors that come from
-// pf's skips alone (macOS). They last as long as someone else's setting does,
-// while any other in-place error may clear at the next Apply.
-var ErrKillSwitchSkipped = fmt.Errorf("%w", ErrKillSwitchInPlace)
+// ErrKillSwitchOverridden marks the ErrKillSwitchInPlace errors that come only
+// from what other software did to pf (macOS): it skips an interface, or its
+// flush took Apple's hook out, which is back now. The agent doesn't hurry the
+// next Apply for them, so it never races that software.
+var ErrKillSwitchOverridden = fmt.Errorf("%w", ErrKillSwitchInPlace)
 
 var errKillSwitchClosed = errors.New("firewall: the kill switch is closed") //nolint:unused // unused on Windows only
 

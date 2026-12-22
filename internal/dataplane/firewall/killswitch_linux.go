@@ -3,6 +3,7 @@
 package firewall
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/nftables"
@@ -19,6 +21,7 @@ import (
 	vnetns "github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 )
 
@@ -96,9 +99,10 @@ type ksSetIDs [6]uint32
 // between two ports of one bridge meets the forward hook too, the bridge both
 // its in and out interface. Only the bridges of innerBridges pass: one that
 // enslaves the uplink would let a VM's frame out to the internet. They are
-// named one by one, as listed at each Apply, because nftables' inet family has
-// no bridge-port key, and an xt physdev match would make nft unable to list
-// the table.
+// named one by one, because nftables' inet family has no bridge-port key, and an
+// xt physdev match would make nft unable to list the table. An Apply lists them;
+// between Applies one that comes to lead to the uplink is taken out as the
+// kernel tells of the link or route that did it.
 //
 // Not postrouting: reject is refused there. The table stays when the process
 // dies; a fresh kill switch's Close removes it.
@@ -108,6 +112,7 @@ type KillSwitch struct {
 	applied       *KillSwitchRules
 	closed        bool
 	capable       bool
+	stopWatch     context.CancelFunc // nil while no goroutine watches
 	listBridges   func(netns int) ([]string, error)
 	directTimeout time.Duration
 }
@@ -180,13 +185,14 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) error {
 	if err := k.probe(c); err != nil {
 		return err
 	}
-	list := innerBridges
-	if k.listBridges != nil {
-		list = k.listBridges
-	}
-	// Unlisted, the rest still goes in, with no bridge passing; the error is
+	// Watched before listed, so no change falls between. Unwatched or
+	// unlisted, the rest still goes in, with no bridge passing; the error is
 	// still Apply's, so the agent reports it and applies again.
-	bridges, listErr := list(k.netns)
+	var bridges []string
+	listErr := k.watch()
+	if listErr == nil {
+		bridges, listErr = k.inner()
+	}
 	if listErr != nil {
 		bridges, listErr = nil, fmt.Errorf("%w: %w", ErrKillSwitchInPlace, listErr)
 	}
@@ -239,6 +245,91 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) error {
 	return listErr
 }
 
+// watch has a goroutine take out each bridge that stops being an inner one,
+// until Close. k.mu is held.
+func (k *KillSwitch) watch() error {
+	if k.stopWatch != nil {
+		return nil
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	changes, err := netcfg.WatchNetlink(ctx, vnetns.NsHandle(k.netns), mayLeadABridgeOut,
+		unix.RTNLGRP_LINK, unix.RTNLGRP_IPV4_ROUTE, unix.RTNLGRP_IPV6_ROUTE)
+	if err != nil {
+		stop()
+		return fmt.Errorf("firewall: watch the bridges: %w", err)
+	}
+	k.stopWatch = stop
+	go func() {
+		defer stop()
+		for range changes {
+			k.refuseOuterBridges(true)
+		}
+		k.refuseOuterBridges(false)
+	}()
+	return nil
+}
+
+// mayLeadABridgeOut leaves out what can only make a bridge an inner one (a link
+// or a route removed): that waits for the next Apply.
+func mayLeadABridgeOut(m *syscall.NetlinkMessage) bool {
+	return m == nil || m.Header.Type == unix.RTM_NEWLINK || m.Header.Type == unix.RTM_NEWROUTE
+}
+
+// refuseOuterBridges deletes the rules in place that pass frames within a bridge
+// that is no longer an inner one, or, once the watch has ended, within any. It
+// adds none, so a burst of link changes (containers starting) writes nothing.
+// What it can't delete, the next Apply does.
+func (k *KillSwitch) refuseOuterBridges(watching bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.closed {
+		return
+	}
+	if !watching {
+		k.stopWatch = nil // the next Apply watches again
+	}
+	c, err := nftConn(k.netns)
+	if err != nil {
+		return
+	}
+	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: KillSwitchTable}
+	rules, err := c.GetRules(table, &nftables.Chain{Name: forwardChain, Table: table})
+	if err != nil {
+		return
+	}
+	rules = slices.DeleteFunc(rules, func(r *nftables.Rule) bool { return passedBridge(r) == "" })
+	if len(rules) == 0 {
+		return
+	}
+	var inner []string
+	if watching {
+		inner, _ = k.inner() // unlisted: none passes
+	}
+	for _, r := range rules {
+		if !slices.Contains(inner, passedBridge(r)) {
+			_ = c.DelRule(r) // fails only for a rule without a handle
+		}
+	}
+	_ = c.Flush()
+}
+
+// passedBridge is the bridge r passes frames within, "" if r is another of
+// forwardRules'.
+func passedBridge(r *nftables.Rule) string {
+	if len(r.Exprs) != 5 {
+		return ""
+	}
+	in, ok := r.Exprs[1].(*expr.Cmp)
+	if !ok {
+		return ""
+	}
+	name := string(bytes.TrimRight(in.Data, "\x00"))
+	if !sameExprs(r.Exprs, passWithin(name)) {
+		return ""
+	}
+	return name
+}
+
 // Close removes the table whichever run put it there. A failure leaves the
 // kill switch open for another Close.
 func (k *KillSwitch) Close() error {
@@ -265,6 +356,9 @@ func (k *KillSwitch) Close() error {
 		return err
 	}
 	k.closed, k.applied = true, nil
+	if k.stopWatch != nil {
+		k.stopWatch()
+	}
 	if k.netns >= 0 {
 		_ = unix.Close(k.netns)
 	}
@@ -329,6 +423,14 @@ func killSwitchChains(r KillSwitchRules, ids ksSetIDs, bridges []string) []wantC
 		{outputChain, *nftables.ChainHookOutput, outputRules(r, ids)},
 		{forwardChain, *nftables.ChainHookForward, forwardRules(r, ids, bridges)},
 	}
+}
+
+// k.mu is held.
+func (k *KillSwitch) inner() ([]string, error) {
+	if k.listBridges != nil {
+		return k.listBridges(k.netns)
+	}
+	return innerBridges(k.netns)
 }
 
 // innerBridges are the bridges whose frames may pass bridged within them:
@@ -548,7 +650,7 @@ func forwardRules(r KillSwitchRules, ids ksSetIDs, bridges []string) [][]expr.An
 		rules = append(rules, append(oifname(r.TUN), accept), append(iifname(r.TUN), accept))
 	}
 	for _, b := range bridges {
-		rules = append(rules, append(append(iifname(b), oifname(b)...), accept))
+		rules = append(rules, passWithin(b))
 	}
 	rules = append(rules, noDNS(ids)...)
 	rules = append(rules, ksLookups(ids, daddr)...)
@@ -562,6 +664,10 @@ func forwardRules(r KillSwitchRules, ids ksSetIDs, bridges []string) [][]expr.An
 		}, l...))
 	}
 	return append(rules, refused()...)
+}
+
+func passWithin(bridge string) []expr.Any {
+	return append(append(iifname(bridge), oifname(bridge)...), &expr.Verdict{Kind: expr.VerdictAccept})
 }
 
 // allDHCPServers is All_DHCP_Relay_Agents_and_Servers; a server may also be

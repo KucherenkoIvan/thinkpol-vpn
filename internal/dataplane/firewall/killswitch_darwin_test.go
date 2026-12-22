@@ -216,12 +216,12 @@ func TestKillSwitchOutlivesItsRun(t *testing.T) {
 	}
 }
 
-// Without Apple's hook nothing evaluates the anchor: Apply fails (retried
-// by the agent) and loads nothing; with no pfctl the kill switch is
+// Without Apple's hook nothing evaluates the anchor: when it can't be put
+// back, Apply fails (retried by the agent) and loads nothing; with no pfctl the kill switch is
 // unsupported, and Close has nothing to remove.
 func TestKillSwitchNeedsTheHookAndPfctl(t *testing.T) {
 	r := newRig(t)
-	r.pf.main = []string{`scrub-anchor "com.apple/*" all fragment reassemble`}
+	r.pf.main, r.pf.noInsert = stockMain[:1], true
 	k := r.killSwitch()
 	if err := k.Apply(context.Background(), downRules(t)); err == nil || r.pf.anchors[KillSwitchAnchor] != nil {
 		t.Errorf("Apply without the hook: %v, anchor %v", err, r.pf.anchors[KillSwitchAnchor])
@@ -342,7 +342,7 @@ func TestKillSwitchEnablesALoadItCantReadBack(t *testing.T) {
 			k := r.killSwitch()
 			for range 2 {
 				err := k.Apply(context.Background(), downRules(t))
-				if !errors.Is(err, ErrKillSwitchInPlace) || errors.Is(err, ErrKillSwitchSkipped) {
+				if !errors.Is(err, ErrKillSwitchInPlace) || errors.Is(err, ErrKillSwitchOverridden) {
 					t.Errorf("Apply: %v, want in place, not of the skips", err)
 				}
 			}
@@ -398,7 +398,7 @@ func TestKillSwitchKillsOncePerLoadItCantReadBack(t *testing.T) {
 }
 
 // A load pf took whose read-back and state kill both fail is in place,
-// but not of the skips (ErrKillSwitchSkipped): the agent retries it at
+// but not of the skips (ErrKillSwitchOverridden): the agent retries it at
 // once, as the states the table refuses keep passing meanwhile.
 func TestKillSwitchAFailedKillAfterAFailedReadBackIsNoSkip(t *testing.T) {
 	r := newRig(t)
@@ -406,7 +406,7 @@ func TestKillSwitchAFailedKillAfterAFailedReadBackIsNoSkip(t *testing.T) {
 	r.pf.states = []fakeState{{"tcp", netip.AddrPortFrom(ownV4, 50000), netip.MustParseAddrPort("203.0.113.7:443"), true}}
 	r.pf.failOn("-k", errors.New("DIOCBUSY: the device is busy"))
 	err := r.killSwitch().Apply(context.Background(), downRules(t))
-	if !errors.Is(err, ErrKillSwitchInPlace) || errors.Is(err, ErrKillSwitchSkipped) || !strings.Contains(err.Error(), "DIOCBUSY") {
+	if !errors.Is(err, ErrKillSwitchInPlace) || errors.Is(err, ErrKillSwitchOverridden) || !strings.Contains(err.Error(), "DIOCBUSY") {
 		t.Errorf("Apply: %v, want the failed kill, in place, not of the skips", err)
 	}
 }
@@ -455,7 +455,7 @@ func TestKillSwitchReportsASkippedInterface(t *testing.T) {
 				t.Helper()
 				switch {
 				case c.failing != "":
-					if err == nil || !errors.Is(err, ErrKillSwitchSkipped) || errors.Is(err, ErrKillSwitchUnsupported) || !strings.Contains(err.Error(), c.failing) {
+					if err == nil || !errors.Is(err, ErrKillSwitchOverridden) || errors.Is(err, ErrKillSwitchUnsupported) || !strings.Contains(err.Error(), c.failing) {
 						t.Fatalf("Apply: %v, want an ordinary failure, in place, of the skips, saying %q", err, c.failing)
 					}
 				case c.want == nil:
@@ -463,7 +463,7 @@ func TestKillSwitchReportsASkippedInterface(t *testing.T) {
 						t.Fatalf("Apply: %v, want none", err)
 					}
 				default:
-					if err == nil || !errors.Is(err, ErrKillSwitchSkipped) || errors.Is(err, ErrKillSwitchUnsupported) {
+					if err == nil || !errors.Is(err, ErrKillSwitchOverridden) || errors.Is(err, ErrKillSwitchUnsupported) {
 						t.Fatalf("Apply: %v, want an ordinary failure, in place, of the skips", err)
 					}
 					if !strings.Contains(err.Error(), "pf skips "+strings.Join(c.want, ", ")+" (`set skip on`)") {
@@ -504,7 +504,7 @@ func TestKillSwitchReadsTheSkipsOnlyAfterEnablingAndKilling(t *testing.T) {
 			r.pf.states = []fakeState{{"tcp", netip.AddrPortFrom(ownV4, 50000), netip.MustParseAddrPort("203.0.113.7:443"), true}}
 			r.pf.failOn(key, errors.New("DIOCBUSY: the device is busy"))
 			err := r.killSwitch().Apply(context.Background(), downRules(t))
-			if err == nil || !strings.Contains(err.Error(), "DIOCBUSY") || strings.Contains(err.Error(), "pf skips") || errors.Is(err, ErrKillSwitchSkipped) {
+			if err == nil || !strings.Contains(err.Error(), "DIOCBUSY") || strings.Contains(err.Error(), "pf skips") || errors.Is(err, ErrKillSwitchOverridden) {
 				t.Errorf("%s failing, %v skipped: Apply %v, want that failure alone", key, skip, err)
 			}
 			if r.pf.ran("-s Interfaces -v") != 0 {
@@ -547,11 +547,11 @@ func TestKillSwitchASkipWithAReferenceOwedIsNotHeld(t *testing.T) {
 	r.pf.noToken, r.pf.oddReferences, r.pf.skip = true, true, []string{"en0"}
 	k := r.killSwitch()
 	err := k.Apply(context.Background(), upRules(t))
-	if !errors.Is(err, ErrKillSwitchInPlace) || errors.Is(err, ErrKillSwitchSkipped) || !errors.Is(err, errUnreadToken) || !strings.Contains(err.Error(), "pf skips en0") {
+	if !errors.Is(err, ErrKillSwitchInPlace) || errors.Is(err, ErrKillSwitchOverridden) || !errors.Is(err, errUnreadToken) || !strings.Contains(err.Error(), "pf skips en0") {
 		t.Fatalf("Apply: %v, want in place, not of the skips, naming en0 and the unread token", err)
 	}
 	r.pf.set(func(f *fakePF) { f.oddReferences = false })
-	if err := k.Apply(context.Background(), upRules(t)); !errors.Is(err, ErrKillSwitchSkipped) || errors.Is(err, errUnreadToken) || !strings.Contains(err.Error(), "pf skips en0") {
+	if err := k.Apply(context.Background(), upRules(t)); !errors.Is(err, ErrKillSwitchOverridden) || errors.Is(err, errUnreadToken) || !strings.Contains(err.Error(), "pf skips en0") {
 		t.Fatalf("Apply with the token read: %v, want of the skips, naming en0", err)
 	}
 }

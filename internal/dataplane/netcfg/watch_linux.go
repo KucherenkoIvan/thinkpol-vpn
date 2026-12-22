@@ -20,13 +20,25 @@ const watchBuffer = 4 << 20
 
 func (c *linuxConfigurator) Watch(ctx context.Context) (<-chan struct{}, error) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.closed {
-		c.mu.Unlock()
 		return nil, ErrClosed
 	}
-	sock, err := nl.SubscribeAt(c.ns, netns.None(), unix.NETLINK_ROUTE, unix.RTNLGRP_LINK,
-		unix.RTNLGRP_IPV4_ROUTE, unix.RTNLGRP_IPV6_ROUTE, unix.RTNLGRP_IPV4_RULE, unix.RTNLGRP_IPV6_RULE)
-	c.mu.Unlock()
+	return WatchNetlink(ctx, c.ns, func(m *syscall.NetlinkMessage) bool {
+		e := eventLost
+		if m != nil {
+			e = c.eventOf(*m)
+		}
+		c.events.add(e)
+		return e != eventNone
+	}, unix.RTNLGRP_LINK, unix.RTNLGRP_IPV4_ROUTE, unix.RTNLGRP_IPV6_ROUTE, unix.RTNLGRP_IPV4_RULE, unix.RTNLGRP_IPV6_RULE)
+}
+
+// WatchNetlink signals, coalesced, for each message of the groups that
+// matters; nil stands for messages the kernel dropped. ns -1 is the calling
+// thread's namespace. The channel closes when ctx ends or the socket fails.
+func WatchNetlink(ctx context.Context, ns netns.NsHandle, matters func(*syscall.NetlinkMessage) bool, groups ...uint) (<-chan struct{}, error) {
+	sock, err := nl.SubscribeAt(ns, netns.None(), unix.NETLINK_ROUTE, groups...)
 	if err != nil {
 		return nil, fmt.Errorf("netcfg: watch routes: %w", err)
 	}
@@ -35,7 +47,10 @@ func (c *linuxConfigurator) Watch(ctx context.Context) (<-chan struct{}, error) 
 		return nil, fmt.Errorf("netcfg: watch routes: %w", err)
 	}
 	out := make(chan struct{}, 1)
-	signal := func() {
+	tell := func(m *syscall.NetlinkMessage) {
+		if !matters(m) {
+			return
+		}
 		select {
 		case out <- struct{}{}:
 		default:
@@ -52,8 +67,7 @@ func (c *linuxConfigurator) Watch(ctx context.Context) (<-chan struct{}, error) 
 				return
 			}
 			if errors.Is(err, unix.ENOBUFS) {
-				c.events.add(eventLost)
-				signal() // events were lost: assume they mattered
+				tell(nil)
 				continue
 			}
 			if err != nil {
@@ -65,11 +79,8 @@ func (c *linuxConfigurator) Watch(ctx context.Context) (<-chan struct{}, error) 
 			if from == nil || from.Pid != 0 {
 				continue
 			}
-			for _, m := range msgs {
-				if e := c.eventOf(m); e != eventNone {
-					c.events.add(e)
-					signal()
-				}
+			for i := range msgs {
+				tell(&msgs[i])
 			}
 		}
 	}()

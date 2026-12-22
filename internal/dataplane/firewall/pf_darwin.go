@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
+	"sync/atomic"
 )
 
 // errNoPfctl: each owner wraps it into its own unsupported error.
@@ -20,6 +22,8 @@ type pfEnabler struct {
 	tokens tokenStore
 	// stale is told whenever pf's states need checking anew.
 	stale func()
+	// hookInserts is the count this owner last enforced after.
+	hookInserts uint64
 	// token is the reference held; a zero value in it is one known by its pid
 	// only. recorded says the record has it as it is.
 	token    *pfToken
@@ -46,9 +50,8 @@ func hostAddrs() ([]netip.Addr, error) {
 	return out, nil
 }
 
-// checkHook fails with an ordinary error, retried: the system may not have
-// loaded /etc/pf.conf yet (an agent started at boot), or whoever replaced it
-// may put the hook back.
+var errNoHook = fmt.Errorf("firewall: pf's main ruleset has no `anchor %s`: the system hasn't loaded /etc/pf.conf yet, or it was flushed or replaced", appleHook)
+
 func checkHook(ctx context.Context, pf pfctl) ([]byte, error) {
 	out, err := pf.run(ctx, nil, "-s", "rules")
 	if err != nil {
@@ -58,9 +61,47 @@ func checkHook(ctx context.Context, pf pfctl) ([]byte, error) {
 		return nil, err
 	}
 	if hooked(out.stdout) == hookMissing {
-		return nil, fmt.Errorf("firewall: pf's main ruleset has no `anchor %s`: the system hasn't loaded /etc/pf.conf yet, or it was replaced; waiting for the hook", appleHook)
+		return out.stdout, errNoHook
 	}
 	return out.stdout, nil
+}
+
+var errHookRestored = fmt.Errorf("%w; it was put back, but until then nothing was refused", errNoHook)
+
+// hookInserts counts the hooks put back, by the guard or the kill switch: each
+// has states to kill and a gap to report after the other's too.
+var hookInserts atomic.Uint64
+
+// ensureHook puts the hook back into a main ruleset without it. restored says
+// this owner enforced nothing for a while, whoever put the hook back: the caller
+// goes on enforcing and then fails with it. Whoever keeps flushing pf thus keeps
+// the failure in the status, and gets the hook back once per Apply.
+func (pe *pfEnabler) ensureHook(ctx context.Context) (main []byte, restored, err error) {
+	main, err = checkHook(ctx, pe.pf)
+	if err == nil {
+		if n := hookInserts.Load(); n != pe.hookInserts {
+			pe.hookInserts, restored = n, errHookRestored
+			pe.stale()
+		}
+		return main, restored, nil
+	}
+	pe.stale() // pf may have evaluated no hook
+	if !errors.Is(err, errNoHook) {
+		return nil, nil, err
+	}
+	for _, l := range lines(main) {
+		// A narrowed hook, or one pfctl lists in a form isHook can't read:
+		// the latter would get another line at every Apply.
+		if strings.HasPrefix(l, "anchor ") && strings.Contains(l, appleAnchor+"/*") {
+			return nil, nil, fmt.Errorf("%w, but one thinkpol can't use: %q", err, l)
+		}
+	}
+	if ierr := pe.pf.insertHook(); ierr != nil {
+		return nil, nil, fmt.Errorf("%w; putting it back failed: %w", err, ierr)
+	}
+	pe.hookInserts = hookInserts.Add(1)
+	main, err = checkHook(ctx, pe.pf)
+	return main, errHookRestored, err
 }
 
 func rulesOf(ctx context.Context, pf pfctl, anchor string, verbose bool) (rules []byte, exists bool, err error) {
