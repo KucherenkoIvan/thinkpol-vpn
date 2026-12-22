@@ -171,7 +171,7 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 	}
 	// The first map must run: a node that can't carry it shouldn't look
 	// up. A shutdown meanwhile is no failure.
-	if r.conn.state == connConnecting {
+	if r.conn.state == TunnelStarting {
 		if err := r.start(ctx); err != nil {
 			logRefused(r.dp.Log, r.conn.startFailed(false))
 			r.publish()
@@ -181,7 +181,7 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 			return err
 		}
 		logRefused(r.dp.Log, r.conn.started())
-		r.tell(EventConnected)
+		r.tell(EventTunnelRunning)
 	}
 	defer r.shutdown()
 	if dp.Blobs != nil {
@@ -427,7 +427,7 @@ func (r *runner) stop() {
 }
 
 func (r *runner) shutdown() {
-	meantUp := !r.conn.disconnected()
+	meantUp := !r.conn.stopped()
 	if meantUp {
 		logRefused(r.dp.Log, r.conn.disconnect())
 	}
@@ -443,7 +443,7 @@ func (r *runner) shutdown() {
 
 func (r *runner) enforceKillSwitch(ctx context.Context, due bool) {
 	if r.dp.killSwitch != nil {
-		r.keepKillSwitch(ctx, !r.conn.disconnected(), due)
+		r.keepKillSwitch(ctx, !r.conn.stopped(), due)
 	}
 }
 
@@ -617,7 +617,7 @@ func (r *runner) request(ctx context.Context, req connectRequest) {
 
 func (r *runner) connect(ctx context.Context, connect bool) error {
 	switch {
-	case !connect && !r.conn.disconnected():
+	case !connect && !r.conn.stopped():
 		if err := r.conn.disconnect(); err != nil {
 			logRefused(r.dp.Log, err)
 			return err
@@ -625,14 +625,14 @@ func (r *runner) connect(ctx context.Context, connect bool) error {
 		r.stop()
 		r.retryAt = time.Time{}
 		r.updateBlobs()
-		r.dp.Log.Info("disconnected")
-	case connect && (r.conn.disconnected() || r.conn.state == connRetrying):
-		retry := !r.conn.disconnected()
+		r.dp.Log.Info("tunnel stopped")
+	case connect && (r.conn.stopped() || r.conn.state == TunnelRetrying):
+		retry := !r.conn.stopped()
 		if err := r.conn.connect(!r.follow.out()); err != nil {
 			logRefused(r.dp.Log, err)
 			return err
 		}
-		if r.conn.state == connRemoved {
+		if r.conn.state == TunnelRemoved {
 			if r.follow.mismatch {
 				r.dp.Log.Warn("connecting once the map makes this node a device; " + modeMismatchMsg)
 			} else {
@@ -642,7 +642,7 @@ func (r *runner) connect(ctx context.Context, connect bool) error {
 		}
 		if err := r.start(ctx); err != nil {
 			logRefused(r.dp.Log, r.conn.startFailed(retry))
-			if r.conn.disconnected() && r.dp.remember != nil {
+			if r.conn.stopped() && r.dp.remember != nil {
 				// The device is down: that is what a restart in this boot comes
 				// back to.
 				r.dp.remember(false)
@@ -654,10 +654,10 @@ func (r *runner) connect(ctx context.Context, connect bool) error {
 			return err
 		}
 		logRefused(r.dp.Log, r.conn.started())
-		r.tell(EventConnected)
-		r.dp.Log.Info("connected")
+		r.tell(EventTunnelRunning)
+		r.dp.Log.Info("tunnel running")
 	}
-	if connect && r.conn.state == connConnected {
+	if connect && r.conn.state == TunnelRunning {
 		if err := r.guard.problem(); dns.Unprotected(err) {
 			return fmt.Errorf("%w: %w", ErrDNSUnprotected, err)
 		}
@@ -690,9 +690,9 @@ func (r *runner) retry(ctx context.Context) {
 		return
 	}
 	switch r.conn.state {
-	case connRetrying:
+	case TunnelRetrying:
 		r.tryStart(ctx)
-	case connConnected:
+	case TunnelRunning:
 		r.apply(ctx)
 	}
 }
@@ -717,9 +717,9 @@ func (r *runner) next(ctx context.Context, envelope []byte) {
 		return
 	}
 	switch r.conn.state {
-	case connRemoved, connRetrying:
+	case TunnelRemoved, TunnelRetrying:
 		r.tryStart(ctx)
-	case connConnected:
+	case TunnelRunning:
 		r.apply(ctx)
 	}
 }
@@ -738,7 +738,7 @@ func (r *runner) tryStart(ctx context.Context) {
 		return
 	}
 	logRefused(r.dp.Log, r.conn.started())
-	r.tell(EventConnected)
+	r.tell(EventTunnelRunning)
 }
 
 // A successful Apply also lays out rules whose layout failed (rulesPending).

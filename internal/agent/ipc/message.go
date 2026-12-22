@@ -11,7 +11,7 @@ import (
 
 // Version is carried in Init, so a half-replaced binary can't mismatch its
 // supervisor. Bump it on any wire change here.
-const Version = 7
+const Version = 8
 
 var ErrFull = errors.New("ipc: send buffer full")
 
@@ -30,6 +30,9 @@ const (
 	KindBlob      Kind = 9 // one blob seed, a sealed memfd attached
 	// The worker's answer to each Listeners: JSON []uint32, the ids it has now.
 	KindListenersKnown Kind = 10
+	// Empty from the supervisor, which asks; the worker's answer is JSON, opaque
+	// here.
+	KindReport Kind = 11
 )
 
 func (k Kind) String() string {
@@ -54,6 +57,8 @@ func (k Kind) String() string {
 		return "blob"
 	case KindListenersKnown:
 		return "listeners known"
+	case KindReport:
+		return "report"
 	}
 	return fmt.Sprintf("Kind(%d)", uint8(k))
 }

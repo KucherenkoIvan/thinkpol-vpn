@@ -121,7 +121,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	membershipTimedOut := group(failingMembership{fmt.Errorf("no answer within 3s: %w", context.DeadlineExceeded)})
 	membershipFailed := group(failingMembership{errors.New("dsmemberutil: exit status 1")})
 	const down = "/nonexistent/thinkpol-api/api.sock"
-	const status = `state: +connected`
+	const status = `tunnel: +running`
 	applyFailed := &agent.KillSwitchStatus{On: true, Active: true, Error: agent.KillSwitchApplyFailed}
 	removeFailed := &agent.KillSwitchStatus{Error: agent.KillSwitchRemoveFailed}
 	notEnforced := func(reason agent.KillSwitchError, st *agent.KillSwitchStatus) partial {

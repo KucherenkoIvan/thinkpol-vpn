@@ -126,7 +126,7 @@ func secondAgentChangesNothing(t *testing.T, n *lab.Node, exit netip.Addr, extra
 
 	if st, err := readStatus(n, execTimeout); err != nil {
 		t.Error(err)
-	} else if err := st.check(connection("connected")); err != nil {
+	} else if err := st.check(tunnelRunning); err != nil {
 		t.Errorf("the first agent: %v", err)
 	}
 	mustResolve(t, n, "www2.tunnel.test", false, foreignA)

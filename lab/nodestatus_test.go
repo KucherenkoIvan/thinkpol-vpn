@@ -114,16 +114,24 @@ type nodeStatus struct {
 	SpaceID    string `json:"space_id"`
 	MapVersion string `json:"map_version"`
 	Removed    bool   `json:"removed"`
-	Connection string `json:"connection"`
+	Tunnel     string `json:"tunnel"`
 	Retrying   bool   `json:"retrying"`
 	Health     struct {
 		Level    string   `json:"level"`
 		Problems []string `json:"problems"`
 	} `json:"health"`
+	Reach *struct {
+		RelaysUp int    `json:"relays_up"`
+		Relays   int    `json:"relays"`
+		Via      string `json:"via"`
+	} `json:"reach"`
 	DataPlane *struct {
-		MTU            int               `json:"mtu"`
-		IPv6           bool              `json:"ipv6"`
-		IPv6Off        string            `json:"ipv6_off"`
+		MTU     int    `json:"mtu"`
+		IPv6    bool   `json:"ipv6"`
+		IPv6Off string `json:"ipv6_off"`
+		Peers   []struct {
+			LastHandshake *time.Time `json:"last_handshake"`
+		} `json:"peers"`
 		LastApplyError string            `json:"last_apply_error"`
 		Neighbors      []neighborStatus  `json:"neighbors"`
 		Counters       map[string]string `json:"counters"`
@@ -133,7 +141,13 @@ type nodeStatus struct {
 		SpaceID string `json:"space_id"`
 		Ready   bool   `json:"ready"`
 	} `json:"workers"`
-	RulePreset     string `json:"rule_preset"`
+	RulePreset      string `json:"rule_preset"`
+	RuleUnavailable bool   `json:"rule_preset_unavailable"`
+	AgentVersion    string `json:"agent_version"`
+	PublicListeners []struct {
+		Transport string `json:"transport"`
+		Routed    string `json:"routed"`
+	} `json:"public_listeners"`
 	RouteScope     string `json:"route_scope"`
 	LastRunCrashed bool   `json:"last_run_crashed"`
 	RulesEnforced  bool   `json:"rules_enforced"`
@@ -226,6 +240,19 @@ func readStatus(n *lab.Node, timeout time.Duration, flags ...string) (nodeStatus
 	return parseStatus(out)
 }
 
+// checkStatus fails the test unless node n's status passes every check now.
+func checkStatus(t *testing.T, n *lab.Node, checks ...statusCheck) nodeStatus {
+	t.Helper()
+	st, err := readStatus(n, execTimeout)
+	if err == nil {
+		err = st.check(checks...)
+	}
+	if err != nil {
+		t.Fatalf("%s: %v", n.Name, err)
+	}
+	return st
+}
+
 // statusCheck is a fact a status shows: nil when it does, else what it
 // shows instead.
 type statusCheck func(nodeStatus) error
@@ -311,12 +338,27 @@ func inMode(mode string) statusCheck {
 	}
 }
 
-// connection: the node's connection is c ("connected", "disconnected",
-// "connecting", "serving").
-func connection(c string) statusCheck {
+// What the node's own side does; no other test spells these out.
+var (
+	tunnelStopped = tunnel("stopped")
+	tunnelRunning = tunnel("running")
+	tunnelServing = tunnel("serving")
+)
+
+func tunnel(want string) statusCheck {
 	return func(st nodeStatus) error {
-		if st.Connection != c {
-			return fmt.Errorf("connection %q, want %q", st.Connection, c)
+		if st.Tunnel != want {
+			return fmt.Errorf("tunnel %q, want %q", st.Tunnel, want)
+		}
+		return nil
+	}
+}
+
+// reach: up of a device's relays answer, of all it has.
+func reach(up, relays int) statusCheck {
+	return func(st nodeStatus) error {
+		if st.Reach == nil || st.Reach.RelaysUp != up || st.Reach.Relays != relays {
+			return fmt.Errorf("reach %+v, want %d of %d relays", st.Reach, up, relays)
 		}
 		return nil
 	}
@@ -348,13 +390,13 @@ func mapApplied(version string) statusCheck {
 					return fmt.Errorf("map version %s, worker of space %s not ready", version, w.SpaceID)
 				}
 			}
-			return connection("serving")(st)
+			return tunnelServing(st)
 		case st.DataPlane == nil:
 			return fmt.Errorf("map version %s, no data plane", version)
 		case st.DataPlane.LastApplyError != "":
 			return fmt.Errorf("map version %s: applying it failed at %q", version, st.DataPlane.LastApplyError)
 		}
-		return connection("connected")(st)
+		return tunnelRunning(st)
 	}
 }
 
