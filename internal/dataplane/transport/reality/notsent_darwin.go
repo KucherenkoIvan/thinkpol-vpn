@@ -10,8 +10,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// unsentGiveUp ends a wait whose notification never came. A wait the bound justifies
-// is one record at the link's rate and an ack, at most a peer's delayed one (200 ms).
+// unsentGiveUp ends a wait whose notification never came. A live path may take longer
+// to open the gate (a long round trip, a delayed ack); that lets one record past the
+// bound each time, which adds up only on a link slower than a record per unsentGiveUp.
 const unsentGiveUp = 250 * time.Millisecond
 
 // unsentGate makes a link's writer keep to TCP_NOTSENT_LOWAT, which on macOS decides
@@ -45,10 +46,6 @@ func newUnsentGate(c net.Conn) (unsentGate, error) {
 // was called, or giveUp passed.
 func (g unsentGate) wait() {
 	if g.file == nil {
-		return
-	}
-	var ready bool
-	if err := g.raw.Control(func(fd uintptr) { ready = pollsWritable(fd) }); err != nil || ready {
 		return
 	}
 	_ = g.file.SetWriteDeadline(time.Now().Add(g.giveUp))

@@ -23,7 +23,7 @@ On a slow uplink, uploading through the tunnel from a Mac no longer adds hundred
 
 ## Won't handle
 - Windows: the kernel has no such bound, so it keeps today's delay.
-- A notification that never comes: the record goes out after 250 ms. Likewise a link whose peer stopped reading still takes a record every 250 ms, until liveness closes it.
+- A notification that comes late or never: the record goes out after 250 ms, one past the bound each time. That adds up only on a link that sends less than a record in 250 ms: under about 46 kbit/s, or about 0.5 Mbit/s for the few seconds a coalescing link that was fast keeps writing full records. Likewise a link whose peer stopped reading still takes a record every 250 ms, until liveness closes it.
 - Raising the bound doesn't wake a writer that waits; the next ack does.
 - No descriptor left for the wait: under `auto` the link is made without a bound and the refusal is logged and counted, as when the socket refuses the option; with a fixed size the link isn't made.
 
@@ -60,9 +60,9 @@ On the slow uplink, with nothing else uploading. `<server>` is the overlay addre
        "ping median $(grep -o 'time=[0-9.]*' ~/tp340/$1.ping | cut -d= -f2 | sort -n | awk '{a[NR]=$1} END {print a[int((NR+1)/2)]}') ms," \
        "$(grep -o '[0-9.]*% packet loss' ~/tp340/$1.ping), $(grep -o '"unsent_bound": *"[0-9]*"' ~/tp340/$1.json | tr '\n' ' ')"
    }
-   ping -i 0.2 -c 25 "$SERVER" | tail -2
+   ssh "$LOGIN@$SERVER" true && ping -i 0.2 -c 25 "$SERVER" | tail -2
    ```
-   Expect: the idle round trip, about 110 ms on the uplink measured before.
+   Expect: any ssh question answered now, and the idle round trip, about 110 ms on the uplink measured before.
 3. Before the change.
    ```sh
    sudo thinkpol service update -force ~/tp340/before && sleep 15 && measure before1

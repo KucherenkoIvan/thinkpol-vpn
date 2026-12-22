@@ -97,7 +97,7 @@ func TestLinksBoundTheirUnsentBytes(t *testing.T) {
 // Under Options.NotSentAuto a link, dialled or accepted, starts at
 // NotSentAutoMin and takes its bound from the path layer's view
 // (ObservePath): a quarter of the product, set on the socket and
-// returned, kept within a step, back to the floor once the rate is gone.
+// returned, kept until it is half as much again, back to the floor once the rate is gone.
 // A fixed bound ignores the view and returns itself; a closed link sets
 // nothing and reports no refusal.
 func TestAutoBoundFollowsThePathView(t *testing.T) {

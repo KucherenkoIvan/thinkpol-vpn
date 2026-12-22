@@ -14,7 +14,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// watchedWait is a gate's descriptor that tells the test how its waits go.
+// watchedWait is a gate's descriptor that tells the test how its waits go. Each
+// record is one, most over at once.
 type watchedWait struct {
 	syscall.RawConn
 	held  chan struct{} // the kernel refused a waiting writer
@@ -142,7 +143,7 @@ func TestAStalledPeerHoldsTheWriterAtTheBound(t *testing.T) {
 				// The kernel fills the last of a stalled peer's window
 				// later: far past the bound, that wakes nobody.
 				near.bound.gate.giveUp = time.Nanosecond
-				for inSendBuffer(t, near) < 8*NotSentAutoMin {
+				for inSendBuffer(t, near) < 6*NotSentAutoMin {
 					write()
 				}
 				near.bound.gate.giveUp = 20 * time.Second
