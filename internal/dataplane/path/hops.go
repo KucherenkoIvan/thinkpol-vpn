@@ -243,6 +243,10 @@ func (n *Node) handlePathMessage(l *link, h header, b *[]byte, off int) {
 	}
 	routes := *n.routes.Load()
 	back := routes[h.src]
+	if back == nil && m[0] == msgProbe { // its map or its own configuration makes this node no relay
+		n.answer(l, b, off, msgNoWay, n.opts.HopLimit)
+		return
+	}
 	if back == nil || !back.has(l.nb.id) {
 		n.counters.spoofed.Add(1)
 		putBuf(b)

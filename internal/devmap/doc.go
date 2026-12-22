@@ -39,6 +39,7 @@
 //	paths:                      # [one end, relays..., other end]
 //	  - [device-a, server-1]
 //	  - [device-a, server-1, device-b]
+//	  - [device-a, [server-1, server-2], server-3]   # a list: used in this order
 //	rules:                      # optional, every device's: first match wins
 //	  - domain-suffix:example.ru -> direct
 //	  - default -> chain:nl
@@ -63,7 +64,8 @@
 //   - Peers: the two ends of a path are WireGuard peers. Each gets its
 //     neighbour on the path as a candidate first hop; several paths between
 //     the same ends add first hops in the order the paths are written,
-//     which is the order failover follows.
+//     which is the order failover follows. A hop that is a list stands for
+//     one path per member, so everything below holds for each.
 //   - Routes: each node inside a path (a server with relay: true; devices
 //     don't relay) routes to both ends through its neighbours. Routes in which a packet
 //     could go round in circles, following any next hop toward one

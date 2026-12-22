@@ -1,6 +1,7 @@
 package path_test
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"sync"
 	"testing"
@@ -198,6 +199,56 @@ func TestAChainSurvivesABreakAnywhere(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Whatever set of links is cut, and whatever was before, traffic finds the way
+// that is left.
+func TestAChainFindsTheWayThatIsLeft(t *testing.T) {
+	links := [][2]string{{"dev", "RU1"}, {"dev", "RU2"}, {"RU1", "MID1"}, {"RU1", "MID2"}, {"RU2", "MID1"}, {"RU2", "MID2"}, {"MID1", "NL"}, {"MID2", "NL"}}
+	connected := func(cut []bool) bool {
+		reached := map[string]bool{"dev": true}
+		for i, l := range links { // in the order of the hops
+			reached[l[1]] = reached[l[1]] || reached[l[0]] && !cut[i]
+		}
+		return reached["NL"]
+	}
+	var worst time.Duration
+	for seed := range uint64(150) {
+		dev, dir := []string{"D", "Z"}[seed%2], flow(seed/2%2 == 1)
+		t.Run(fmt.Sprintf("%d", seed), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rng := rand.New(rand.NewPCG(seed, 0))
+				c := newChain(t, dev)
+				for range 10 {
+					c.step(dir)
+				}
+				for range 5 {
+					cut := make([]bool, len(links))
+					for ok := false; !ok; ok = connected(cut) {
+						for i := range cut {
+							cut[i] = rng.Float64() < 0.35
+						}
+					}
+					for i, l := range links {
+						a, b := l[0], l[1]
+						if a == "dev" {
+							a = dev
+						}
+						c.cutLink(a, b, cut[i])
+					}
+					took := c.recovers(dir, 60*time.Second)
+					worst = max(worst, took)
+					if took > 15*time.Second {
+						t.Errorf("%v with %v cut", took, cut)
+					}
+					for range rng.IntN(400) {
+						c.step(dir)
+					}
+				}
+			})
+		})
+	}
+	t.Logf("at worst %v", worst)
 }
 
 // With the exit dead there is nowhere to go. The device says so, tries rarely,
