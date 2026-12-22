@@ -8,13 +8,13 @@ The test suite: Docker containers for devices, servers, an "internet" target and
 
 The lab has no censor of its own (owner, 2026-12-22): one we write tests our own guesses. Three checks judge the disguise instead:
 
-- **Tools we didn't write.** nDPI, with its heuristics for obfuscated traffic, and OpenGFW read captures of a real browser's traffic, carried by each transport. Either one taking `reality` for a tunnel fails the run, and so does either one missing plain WireGuard, since a tool that misses it says nothing by its silence.
+- **Tools we didn't write.** nDPI, with its heuristics for obfuscated traffic, and OpenGFW read captures of a real browser's traffic, carried by each transport. Either one taking `reality` for a tunnel fails the run, and so does one that misses what it is known to catch (plain WireGuard; for nDPI, a plain TLS tunnel too), since its silence would say nothing.
 - **A real browser beside it.** The same pages loaded by the same Chrome without a tunnel: the sizes, rate and timing of our records next to the browser's own. There is no pass mark; a person reads it.
 - **A stranger's probes.** Whatever a non-member sends a `reality` server, it answers as the camouflage site does; anything else fails the run. That holds for connections the server hands to a worker too: a stranger's never reach one, and a worker takes as many ChangeCipherSpec records as the listener itself.
 
 `make lab-dpi` prints the first two ([lab/README.md](../../lab/README.md), "Outside tools").
 
-**What it proves is little.** These tools are not a real censor: they are public, look at one connection at a time, and name what their authors met. nDPI calls even a plain TLS tunnel obfuscated only in some runs, and OpenGFW never did. A pass says that `reality` isn't caught by what anyone can download, not that it can't be caught, and the browser's table shows plain differences no tool here looks for (RR65, RR93). A real censored network is tried by hand before a release, with the owner's yes each time.
+**What it proves is little.** These tools are not a real censor: they are public, look at one connection at a time, and name what their authors met. nDPI always notices that a plain TLS tunnel's hello names no web protocol, which `reality`'s does, but finds the TLS inside it only in some runs; OpenGFW never did, so its word on `reality` says little. A pass says that `reality` isn't caught by what anyone can download, not that it can't be caught, and the browser's table shows plain differences no tool here looks for (RR65, RR93). A real censored network is tried by hand before a release, with the owner's yes each time.
 
 The lab also checks two things that aren't about the disguise:
 - **Isolation:** two spaces share an entry, and every attempt to reach across fails.

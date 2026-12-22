@@ -21,7 +21,7 @@ import (
 // TestLongTestsNamed: the Makefile's LAB_LONG_TESTS, which the long stream
 // runs, names exactly the tests that call LongTest, in any
 // file of the module: a long test it misses would only skip in the
-// default stream, and a test it names without either would run whole in
+// default stream, and a test it names without one would run whole in
 // both streams. A call may only be one of a top-level test's own
 // statements in a package under lab/ (checkLongMarkers): one in a subtest
 // or a helper hides its test from the check, and a test outside lab/ runs
@@ -111,7 +111,8 @@ type longMarkerCheck struct {
 // checkLongMarkers finds every use of LongTest in files
 // (by slash path from the module's root; module is its path), by name in
 // package lab and under whatever name a file imports lab as. The only
-// allowed use is a call that is a top-level statement of a top-level test in a _test.go file of a package under lab/.
+// allowed use is a call that is a top-level statement of a top-level test
+// in a _test.go file of a package under lab/.
 func checkLongMarkers(fset *token.FileSet, module string, files map[string]*ast.File) longMarkerCheck {
 	var c longMarkerCheck
 	labPath := module + "/lab"

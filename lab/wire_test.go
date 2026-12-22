@@ -15,9 +15,8 @@ import (
 // tcpStream is what one end of a TCP connection sent, read from a router's
 // capture up to the first byte the capture lacks.
 type tcpStream struct {
-	srcPort, dstPort uint16
-	data             []byte
-	arrived          []arrival
+	data    []byte
+	arrived []arrival
 }
 
 // arrival: every byte before end had crossed the router by at.
@@ -64,7 +63,7 @@ func tcpStreams(packets []lab.Packet, src, dst netip.Addr) []tcpStream {
 	for _, flow := range order {
 		segs := flows[flow]
 		slices.SortStableFunc(segs, func(a, b segment) int { return cmp.Compare(a.at, b.at) })
-		s := tcpStream{srcPort: flow[0], dstPort: flow[1]}
+		var s tcpStream
 		var latest time.Time
 		for _, g := range segs {
 			at := uint32(len(s.data))

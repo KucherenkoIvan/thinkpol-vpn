@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,10 +48,11 @@ func TestAStrangerGetsTheSitesAnswer(t *testing.T) {
 	_ = member.Stop()
 	server4 := server.IPv4(lab.NetServers)
 	sent := tcpStreams(complete(t, c), dev.IPv4(lab.NetDevices), server4)
-	if len(sent) == 0 || len(sent[0].data) < 5 {
+	i := slices.IndexFunc(sent, func(s tcpStream) bool { return len(s.data) > 5 })
+	if i < 0 {
 		t.Fatal("the member's connection isn't in the capture")
 	}
-	stream := sent[0].data
+	stream := sent[i].data
 	memberHello := stream[:5+int(binary.BigEndian.Uint16(stream[3:]))]
 	if len(stream) == len(memberHello) {
 		t.Fatal("the member sent nothing after its hello")

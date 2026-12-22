@@ -23,10 +23,8 @@ import (
 const dpiLink = "delay 20ms rate 20mbit loss 0.2% limit 200"
 
 // The carriers. A real browser going straight to the camouflage site is
-// what ours are compared with. Plain WireGuard is what a tool must
-// recognise, or its silence about ours says nothing; the plain TLS tunnel
-// is what reality must look better than, and nDPI catches it only in some
-// runs, so nothing is asked of it.
+// what ours are compared with. The plain WireGuard and TLS tunnels are what
+// the tools must catch, or their silence about ours says nothing.
 const (
 	carrierBrowser   = "browser, no tunnel"
 	carrierWireGuard = "plain WireGuard"
@@ -45,8 +43,8 @@ var dpiLoads = []string{"browse", "bulk"}
 // call each transport's traffic, and puts its records beside a real
 // browser's. The same Chrome loads the same pages from the same site every
 // time, over a link with delay, loss and a rate limit: straight, or through
-// a tunnel. It fails when a tool takes reality for a tunnel, or doesn't
-// recognise plain WireGuard; the rest is for a person to read (make lab-dpi).
+// a tunnel. It fails when a tool takes reality for a tunnel, or misses
+// what it is known to catch; the rest is for a person to read (make lab-dpi).
 func TestOutsideTools(t *testing.T) {
 	t.Parallel()
 	var r dpiReport
@@ -76,15 +74,18 @@ func TestOutsideTools(t *testing.T) {
 	t.Logf("TLS records (datagrams for udp and WireGuard) as they crossed the link:\n%s", r.messages())
 	for _, row := range r.rows {
 		for tool, calls := range row.calls {
+			tunnel := row.carrier == carrierWireGuard
 			switch row.carrier {
-			case carrierReality, carrierCoalesce:
-				if calls.tunnel {
-					t.Errorf("%s takes %s for a tunnel (%s): %s", tool, row.carrier, row.load, calls)
+			case carrierUDP:
+				continue // whatever they call it
+			case carrierTLSinTLS:
+				if tool == "OpenGFW" {
+					continue // its analyzer for TLS in TLS misses this one
 				}
-			case carrierWireGuard:
-				if !calls.tunnel {
-					t.Errorf("%s doesn't recognise plain WireGuard (%s): %s", tool, row.load, calls)
-				}
+				tunnel = true
+			}
+			if calls.tunnel != tunnel || !tunnel && !calls.tls {
+				t.Errorf("%s calls %s (%s) %s, want a tunnel: %v", tool, row.carrier, row.load, calls, tunnel)
 			}
 		}
 	}
@@ -107,7 +108,7 @@ type dpiLab struct {
 
 func newDPILab(t *testing.T, r *dpiReport) *dpiLab {
 	t.Helper()
-	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.Server1, lab.Camouflage))
+	l := lab.StartOwnSlot(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.Server1, lab.Camouflage))
 	router, dev, server, camouflage := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1), l.Node(lab.Camouflage)
 	k := &dpiLab{t: t, report: r, router: router, dev: dev, server: server,
 		dev4: dev.IPv4(lab.NetDevices), server4: server.IPv4(lab.NetRelay), site: lab.StartCamouflage(t, l)[0]}
@@ -321,10 +322,10 @@ func (k *dpiLab) startTLSTunnel() netip.AddrPort {
 }
 
 // toolCalls is what a tool calls a capture: its names for the flows in it,
-// and whether one of them means a tunnel.
+// whether it read TLS there, and whether one of the names means a tunnel.
 type toolCalls struct {
-	names  []string
-	tunnel bool
+	names       []string
+	tls, tunnel bool
 }
 
 func (c toolCalls) String() string { return cmp.Or(strings.Join(c.names, ", "), "nothing") }
@@ -333,6 +334,7 @@ func (c *toolCalls) add(name string, tunnel bool) {
 	if !slices.Contains(c.names, name) {
 		c.names = append(c.names, name)
 	}
+	c.tls = c.tls || name == "TLS"
 	c.tunnel = c.tunnel || tunnel
 }
 
@@ -371,7 +373,7 @@ func (k *dpiLab) askNDPI() (c toolCalls) {
 		}
 		c.add(name, flow.NDPI.Category == "VPN")
 		for _, r := range flow.NDPI.Risks {
-			c.add("risk: "+r.Risk, r.Risk == "Obfuscated Traffic")
+			c.add("risk: "+r.Risk, r.Risk == "Obfuscated Traffic" || r.Risk == "TLS (probably) Not Carrying HTTPS")
 		}
 	}
 	slices.Sort(c.names)
@@ -387,7 +389,6 @@ var openGFWRules = []struct {
 	{"QUIC", "quic != nil && quic.req != nil", false},
 	{"WireGuard", "wireguard != nil", true},
 	{"OpenVPN", "openvpn != nil && openvpn.rx_pkt_cnt + openvpn.tx_pkt_cnt > 50", true},
-	{"SOCKS", "socks != nil", true},
 	{"fully encrypted", "fet != nil && fet.yes", true},
 	{"Trojan (TLS in TLS)", "trojan != nil && trojan.yes", true},
 }

@@ -12,9 +12,10 @@ import (
 	"time"
 )
 
-// A lab that serves more than one user (a pool's tests) is put back after each into the state recorded when it was clean
-// (Snapshot), and the reset is checked (Lab.Reset): what the reset can't
-// put back fails the check rather than being guessed at.
+// A lab that serves more than one user (a pool's tests) is put back after
+// each into the state recorded when it was clean (Snapshot), and the reset
+// is checked (Lab.Reset): what the reset can't put back fails the check
+// rather than being guessed at.
 
 // nodeStateScript prints what a user may leave behind in a node, one
 // "<kind> <what>" line each, and "error <kind>" for a kind it couldn't
@@ -626,9 +627,9 @@ func tcpAborted(node, aborted, left string, logf func(format string, args ...any
 
 // clearConntrack empties n's conntrack until no entry comes back
 // (clearUntilEmpty), within 30 s: every node has it on (Docker's DNS nat
-// table; a server's masquerade), and an entry left
-// from a flow of the last user would steer the next user's flow on the
-// same addresses (a NAT mapping, a TCP state).
+// table; a server's masquerade), and an entry left from a flow of the last
+// user would steer the next user's flow on the same addresses (a NAT
+// mapping, a TCP state).
 func (n *Node) clearConntrack(ctx context.Context) error {
 	return clearUntilEmpty(
 		func() error {
@@ -662,8 +663,9 @@ func conntrackLeft(node, n, how string, list func() (string, error)) error {
 
 // clearUntilEmpty clears, waits settle and reads the conntrack count, until
 // the count is 0. A killed process's orphaned TCP sockets go on
-// retransmitting for a while, so one flush can race a last retransmission. A count still above 0 after timeout is a flow that
-// keeps making entries: the error lists them.
+// retransmitting for a while, so one flush can race a last retransmission.
+// A count still above 0 after timeout is a flow that keeps making entries:
+// the error lists them.
 func clearUntilEmpty(clear func() error, count, list func() (string, error), settle, timeout time.Duration, node string) error {
 	deadline := time.Now().Add(timeout)
 	for {
