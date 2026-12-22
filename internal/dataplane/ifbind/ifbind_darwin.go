@@ -8,10 +8,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// bind sets IP_BOUND_IF or IPV6_BOUND_IF, by index: the socket then routes
-// by the interface's scoped routes only (its own subnet and default
-// route), never by an unscoped route to another interface such as the
-// utun's split routes.
+// bind makes the socket route by the interface's scoped routes only (its own
+// subnet and default route), never by an unscoped route to another interface such
+// as the utun's split routes.
 func bind(fd int, ipv6 bool, ifc Interface) error {
 	index := ifc.Index
 	if index == 0 {

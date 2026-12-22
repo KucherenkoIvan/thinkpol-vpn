@@ -17,92 +17,64 @@ import (
 	"time"
 )
 
-// SystemConfig is how the OS should resolve while the node runs.
 type SystemConfig struct {
-	// Interface is the overlay TUN: systemd-resolved configures it as the
-	// link every name is resolved through.
+	// Interface is the overlay TUN.
 	Interface string
-	// Servers are the resolver's addresses.
-	Servers []netip.Addr
-	// Search are domains short names are tried in (the space's zone); the
-	// OS's own search domains are left out while the node runs, so a
-	// name is never retried under a domain the rules send elsewhere.
+	Servers   []netip.Addr
+	// Search are the domains short names are tried in. The OS's own are left out
+	// while the node runs, so a name is never retried under a domain the rules
+	// send elsewhere.
 	Search []string
-	// Supplemental sends the names under Search alone to Servers, beside
-	// the OS's own resolvers, which keep every other name (a device in
-	// network mode, beside another VPN that may own them): macOS
-	// a resolver of the node's own service for those domains, never the
-	// default and no other service's DNS changed; Linux routing-only
-	// domains on Interface in systemd-resolved, not its default route,
-	// and resolv.conf left alone (without resolved nothing is set). No
-	// other resolver is reported (Problem): it is meant to stay.
+	// Supplemental sends the names under Search alone to Servers, beside the
+	// OS's own resolvers, which keep every other name (a device in network mode,
+	// beside another VPN that may own them). On Linux nothing is set without
+	// systemd-resolved. Other resolvers are no Problem: they are meant to stay.
 	Supplemental bool
-	// Upstreams, if set, is told the resolvers the OS would use on its
-	// own whenever another program changes them while the node runs (a
-	// DHCP client rewriting resolv.conf, resolved's uplink servers). It
-	// is called without the configuration's lock held, from the
-	// configuration's own goroutine or from Update's caller.
+	// Upstreams is told the resolvers the OS would use on its own whenever
+	// another program changes them. It is called without the configuration's
+	// lock held, from the configuration's own goroutine or from Update's caller.
 	Upstreams func([]netip.Addr)
-	// UpstreamsUnknown says the caller's own read of the OS's resolvers
-	// failed, so it has none: the first good read tells Upstreams, and
-	// until then Problem reports ErrUpstreamsStale. Read when the
-	// configuration is first set.
+	// UpstreamsUnknown: the caller's own read of the OS's resolvers failed. The
+	// first good read tells Upstreams, and until then Problem reports
+	// ErrUpstreamsStale. Read when the configuration is first set.
 	UpstreamsUnknown bool
-	// Log receives warnings from configuration watchers.
-	Log *slog.Logger
+	Log              *slog.Logger
 }
 
-// System is the OS's resolver configuration while the node points it at
-// its own resolver. Its methods are safe from any goroutine.
+// System's methods are safe from any goroutine.
 type System interface {
-	// Update points the OS at a new configuration, over the current one:
-	// there is no moment the OS's own configuration is back. Where
-	// another program's write of the configuration is settling (Linux's
-	// resolv.conf), the new one is applied when it settles, and a failure
-	// then shows in Problem, not here.
+	// Update leaves no moment the OS's own configuration is back. While another
+	// program's write of it settles (Linux's resolv.conf), the new one waits,
+	// and a failure then shows in Problem, not here.
 	Update(SystemConfig) error
-	// Problem says why names may still be resolved outside the node's
-	// resolver (another link's domains in systemd-resolved, a rewrite that
-	// failed, another program's write not taken back yet or taken back
-	// moments ago),
-	// nil when the OS resolves through it only. It may also report
-	// ErrUpstreamsStale or ErrNoSystemUpstream, which are not unprotected.
+	// Problem says why names may still be resolved outside the node's resolver.
+	// It may also report ErrUpstreamsStale or ErrNoSystemUpstream, which are not
+	// unprotected.
 	Problem() error
-	// Restore puts back what was there before.
 	Restore() error
 }
 
-// Deferred says s holds a configuration it hasn't applied yet: its last
-// Update waits for another program's write of the OS's configuration to
-// settle (System.Update). Problem reports unprotected meanwhile.
+// Deferred says s holds a configuration it hasn't applied yet (System.Update).
+// Problem reports unprotected meanwhile.
 func Deferred(s System) bool {
 	d, ok := s.(interface{ deferred() bool })
 	return ok && d.deferred()
 }
 
-// ErrUnprotected marks the Problems where the OS doesn't resolve only
-// through the node's resolver. A System's Problem may instead report
-// ErrUpstreamsStale, which is not unprotected; Unprotected tells the
-// two apart.
+// ErrUnprotected marks the Problems where the OS doesn't resolve only through
+// the node's resolver.
 var ErrUnprotected = errors.New("dns: names may be resolved outside the node")
 
-// ErrUpstreamsStale marks a Problem where the last read of the OS's own
-// resolvers failed: the direct upstreams are the ones read before, so
-// `direct` names may not resolve. The OS still resolves through the
-// node, so on its own it is not unprotected; Unprotected sorts a joined
-// Problem. Wrap a cause in it with %v: a %w'd cause is a part of its own,
-// and an untagged part is unprotected.
+// ErrUpstreamsStale: the direct upstreams are the ones read before, so
+// `direct` names may not resolve, but the OS still resolves through the node:
+// not unprotected. Wrap a cause in it with %v: a %w'd cause is a part of its
+// own, and an untagged part is unprotected.
 var ErrUpstreamsStale = errors.New("dns: the direct upstreams may be stale")
 
-// ErrNoSystemUpstream marks a Problem where the last good read of the
-// OS's own resolvers named none: the resolver keeps asking the previous
-// direct upstreams, which the OS no longer names. Like ErrUpstreamsStale
-// it is not unprotected.
+// ErrNoSystemUpstream: the resolver keeps asking the previous direct
+// upstreams, which the OS no longer names. Not unprotected either.
 var ErrNoSystemUpstream = errors.New("dns: the system names no resolver")
 
-// staleUpstreams is the Problem while a good read of the OS's own
-// resolvers is owed: the first one failed (UpstreamsUnknown) or, on the
-// resolv.conf path, the read of a change failed; nil once one has worked.
 func staleUpstreams(untold bool) error {
 	if !untold {
 		return nil
@@ -110,21 +82,16 @@ func staleUpstreams(untold bool) error {
 	return fmt.Errorf("%w: no read of the system's resolvers has worked since one failed", ErrUpstreamsStale)
 }
 
-// startsUntold says a new configuration starts untold: the caller's own
-// read of the OS's resolvers failed (UpstreamsUnknown) and it has none
-// of its own, so its first good read is told whatever it found, and
-// until then Problem reports ErrUpstreamsStale.
+// startsUntold: the caller has no read of its own, so the first good one is
+// told whatever it found.
 func startsUntold(c SystemConfig) bool {
 	return c.UpstreamsUnknown && c.Upstreams != nil
 }
 
-// Unprotected says whether a Problem leaves names resolving outside the
-// node's resolver: an ErrUnprotected problem, or anything else — a
-// System that reports a problem it doesn't name must read as
-// unprotected, never as protected. Only nil and a problem whose every
-// part is ErrUpstreamsStale or ErrNoSystemUpstream are not: a joined problem is unprotected if
-// any of its parts is, so an untagged part beside a stale one isn't
-// hidden by it.
+// Unprotected counts anything it doesn't know: a System that reports a problem
+// it doesn't name must never read as protected. A joined problem is
+// unprotected if any of its parts is, so a stale part doesn't hide an untagged
+// one.
 func Unprotected(problem error) bool {
 	if problem == nil {
 		return false
@@ -155,11 +122,9 @@ func Unprotected(problem error) bool {
 	return !errors.Is(problem, ErrUpstreamsStale) && !errors.Is(problem, ErrNoSystemUpstream)
 }
 
-// UpstreamsOnly is what of problem concerns the direct upstreams alone:
-// its parts that Unprotected doesn't count (ErrUpstreamsStale,
-// ErrNoSystemUpstream), nil when there are none. It is a Supplemental
-// configuration's problem, where names resolving outside the node are
-// meant and a failure to publish its resolver leaks none.
+// UpstreamsOnly is the parts of problem Unprotected doesn't count. It is a
+// Supplemental configuration's problem, where names resolving outside the node
+// are meant and a failure to publish its resolver leaks none.
 func UpstreamsOnly(problem error) error {
 	if problem == nil {
 		return nil
@@ -179,17 +144,14 @@ func UpstreamsOnly(problem error) error {
 	return problem
 }
 
-// A resolv.conf the node manages starts with resolvConfHeader and keeps
-// what it replaced in comment lines, so it can be put back even after a
-// crash or a reboot, with nothing kept anywhere else.
+// A managed resolv.conf keeps what it replaced in comment lines, so it can be
+// put back even after a crash or a reboot, with nothing kept anywhere else.
 const (
 	resolvConfHeader = "# thinkpol: generated while the node runs; the original below is put back when it stops."
 	originalLine     = "#thinkpol-original "
 	originalLink     = "#thinkpol-original-symlink "
 )
 
-// managedResolvConf is a parsed resolv.conf: what the node wrote, and the
-// original it replaced.
 type managedResolvConf struct {
 	managed  bool
 	original []byte
@@ -215,9 +177,7 @@ func parseResolvConf(content []byte) managedResolvConf {
 	return m
 }
 
-// render is the resolv.conf pointing at c.Servers, searching c.Search
-// only, keeping the original's options, and the original itself in
-// comments.
+// render leaves out the original's search domains and keeps its options.
 func render(c SystemConfig, original []byte, symlink string) []byte {
 	var b bytes.Buffer
 	b.WriteString(resolvConfHeader + "\n")
@@ -246,7 +206,6 @@ func render(c SystemConfig, original []byte, symlink string) []byte {
 	return b.Bytes()
 }
 
-// directives are a resolv.conf's lines split in fields, comments left out.
 func directives(content []byte) [][]string {
 	var out [][]string
 	sc := bufio.NewScanner(bytes.NewReader(content))
@@ -262,7 +221,6 @@ func directives(content []byte) [][]string {
 	return out
 }
 
-// nameservers are a resolv.conf's servers.
 func nameservers(content []byte) []netip.Addr {
 	var out []netip.Addr
 	for _, f := range directives(content) {
@@ -276,15 +234,12 @@ func nameservers(content []byte) []netip.Addr {
 	return out
 }
 
-// originalEqual says two originals are the same configuration: an
-// original parsed back from the managed file always ends in a newline,
-// one read from a file may not, and that is not a change.
+// An original parsed back from the managed file always ends in a newline, one
+// read from a file may not, and that is not a change.
 func originalEqual(a, b []byte) bool {
 	return string(originalLines(a)) == string(originalLines(b))
 }
 
-// originalLines are an original's lines joined back, so it is the same
-// with and without a trailing newline.
 func originalLines(b []byte) []byte {
 	var lines []string
 	sc := bufio.NewScanner(bytes.NewReader(b))
@@ -294,8 +249,6 @@ func originalLines(b []byte) []byte {
 	return []byte(strings.Join(lines, "\n"))
 }
 
-// originalResolvConf is the resolv.conf at path as it was before the node
-// managed it.
 func originalResolvConf(path string) ([]byte, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
@@ -304,8 +257,6 @@ func originalResolvConf(path string) ([]byte, error) {
 	return parseResolvConf(content).original, nil
 }
 
-// resolvConf manages a resolv.conf file: Set replaces it, a watcher puts
-// it back if something else rewrites it, Restore puts the original back.
 type resolvConf struct {
 	path   string
 	uplink string // systemd-resolved uplink resolv.conf for stub fallback
@@ -316,36 +267,31 @@ type resolvConf struct {
 	original []byte // the last original seen
 	seen     bool   // original is set
 	err      error  // the last apply's
-	// untold: the first good read is still owed (startsUntold), told
-	// whatever it finds.
+	// untold: the first good read is still owed (startsUntold).
 	untold bool
-	// owed: a change's read failed and a good read is owed; one that
-	// names no server keeps the previous upstreams, as on a change.
+	// owed: a change's read failed and a good read is owed; one that names no
+	// server keeps the previous upstreams, as on a change.
 	owed bool
-	// noServer: the last good read named no server (with Upstreams set),
-	// so the previous upstreams are kept though the OS names none.
+	// noServer: the last good read named no server, so the previous upstreams
+	// are kept.
 	noServer bool
-	// written is what the last apply left at path, and writtenInfo the
-	// file it left it in: any other content is another program's write.
+	// What the last apply left at path: any other content is another program's
+	// write.
 	written     []byte
 	writtenInfo fs.FileInfo
-	// failedWrite is the content of a rewrite in place that failed
-	// partway, nil once a rewrite succeeds: what is at path may be part
-	// of it, cut anywhere, not written followed by another program's
-	// lines. Meanwhile no appended lines are taken, a read that is a
-	// prefix of it is the node's own (ownPartial), and the original is
-	// original and originalLink, for apply and Restore alike.
+	// failedWrite is the content of a rewrite in place that failed partway, nil
+	// once a rewrite succeeds: path may hold part of it, cut anywhere. Meanwhile
+	// no appended lines are taken, a prefix of it is the node's own
+	// (ownPartial), and the original is original and originalLink, never parsed
+	// from the file.
 	failedWrite  []byte
 	originalLink string // the symlink the original was, as last rendered
-	// rewrite puts content at path (rewriteResolvConf; a field so tests can
-	// make a write fail partway).
+	// A field so tests can make a write fail partway.
 	rewrite func(path string, f resolvConfFile, content []byte, capped bool) error
-	// foreign is another program's write that may still be going on,
-	// while the watch waits for it to settle; nil when there is none. Update
-	// leaves the rewrite to the watch meanwhile.
+	// foreign is another program's write still settling, nil when there is none.
+	// Update leaves the rewrite to the watch meanwhile.
 	foreign *foreignWrite
-	// heldUntil: Problem reports unprotected until then, a hold after the
-	// last take-back of another program's write (resolvConfTiming.hold).
+	// Problem reports unprotected until heldUntil (resolvConfTiming.hold).
 	heldUntil time.Time
 	restored  bool          // Restore ran: there is no watch any more
 	wake      chan struct{} // Update began a settle the watch must time
@@ -353,50 +299,39 @@ type resolvConf struct {
 	stopped   chan struct{}
 }
 
-// foreignWrite is another program's write being settled.
 type foreignWrite struct {
 	began time.Time // when the settle began; it never runs past began+settleMax
 	last  fileState // the file as last read
-	// quietUntil is when the quiet timer, as last reset, fires, zero while
-	// it is stopped: tests read it to see that a change restarted the settle.
+	// quietUntil is when the quiet timer fires, zero while it is stopped. For
+	// tests.
 	quietUntil time.Time
 }
 
-// resolvConfTiming is how a managed resolv.conf is watched.
 type resolvConfTiming struct {
-	// check is how often the file is read for another program having
-	// rewritten it, besides the change notifications.
+	// check is the poll's period, besides the change notifications.
 	check time.Duration
-	// settle is how long another program's write into the file in place
-	// must stay quiet (no change event, the same file state) before it is
-	// read: an in-place writer truncates the file, then appends to it (the
+	// settle is how long another program's write in place must stay quiet before
+	// it is read: such a writer truncates the file, then appends to it (the
 	// package doc's "Linux: /etc/resolv.conf").
 	settle time.Duration
 	// settleMax bounds a settle from its start: a writer that never goes
 	// quiet is taken back anyway.
 	settleMax time.Duration
-	// hold is how long Problem still reports unprotected after the node
-	// took back another program's write, whether it was taken at once,
-	// settled or capped. Another program writing the file again within
-	// hold+settle of the last take-back is reported without a gap, at any
-	// period, with no model of how it writes.
+	// hold is how long Problem still reports unprotected after a take-back:
+	// another program writing the file again within hold+settle is reported
+	// without a gap.
 	hold time.Duration
 }
 
-// The product's hold is twice the cap: a writer that re-asserts its file
-// within 4.5 s of losing it (a settle and the hold) is reported for as
-// long as it fights, and one write (a DHCP renewal) is reported for at
-// most the settle's cap and the hold, 6 s, from when the watch sees it
-// (a change no event reports waits for the poll).
+// The hold is twice the cap: a writer that re-asserts its file within 4.5 s of
+// losing it (a settle and the hold) is reported for as long as it fights, and
+// one write (a DHCP renewal) for at most the settle's cap and the hold, 6 s.
 var resolvConfTimes = resolvConfTiming{check: 2 * time.Second, settle: 500 * time.Millisecond, settleMax: 2 * time.Second, hold: 4 * time.Second}
 
-// errRestored is Update's error once Restore has run.
 var errRestored = errors.New("dns: resolv.conf was restored")
 
-// setResolvConfTimed manages the resolv.conf at path with the given
-// timings (resolvConfTimes are the product's). The first
-// take-over reads the file as it is: with nothing written yet there is
-// no telling another program's write in progress from a finished one
+// The first take-over reads the file as it is: with nothing written yet there
+// is no telling another program's write in progress from a finished one
 // (RESIDUAL-RISKS.md RR5).
 func setResolvConfTimed(path, uplink string, c SystemConfig, timing resolvConfTiming) (*resolvConf, error) {
 	r := &resolvConf{path: path, uplink: uplink, timing: timing, cfg: c, untold: startsUntold(c), rewrite: newRewrite,
@@ -407,11 +342,9 @@ func setResolvConfTimed(path, uplink string, c SystemConfig, timing resolvConfTi
 	r.mu.Lock()
 	f, ferr := readResolvConfFile(r.path)
 	tell, err := r.apply(f, ferr, false)
-	// The state check below decides first, so the kind of the start's
-	// signal changes no outcome; own still keeps the take-over's own event
-	// from being signalled: that pending non-rename signal would merge
-	// with the first rename after the start (withPending) and turn its
-	// take-back at once into a settle.
+	// own keeps the take-over's own event from being signalled: that signal
+	// would merge with the first rename after the start (withPending) and turn
+	// its take-back at once into a settle.
 	own := 0 // the take-over's own write, if it wrote (rewriteResolvConf)
 	if err == nil && !bytes.Equal(r.written, f.content) {
 		own = 1
@@ -427,11 +360,9 @@ func setResolvConfTimed(path, uplink string, c SystemConfig, timing resolvConfTi
 		return nil, err
 	}
 	changes := startWatch(own)
-	// The start counts the changes queued during the take-over, and
-	// inotify merges an event into the one queued just before it (another
-	// program's rename into the path right after the take-over's own is
-	// one event): what is at the path once the watch has started says
-	// whether another program wrote it meanwhile.
+	// inotify merges an event into the one queued just before it, so another
+	// program's rename right after the take-over's own isn't counted: what is at
+	// the path now says whether there was one.
 	r.mu.Lock()
 	now, nerr := readResolvConfFile(r.path)
 	written := r.isWritten(now, nerr)
@@ -440,32 +371,25 @@ func setResolvConfTimed(path, uplink string, c SystemConfig, timing resolvConfTi
 	return r, nil
 }
 
-// isWritten says f is the file the last apply left at the path, as it
-// left it. r.mu is held.
+// isWritten: f is the file the last apply left, as it left it. r.mu is held.
 func (r *resolvConf) isWritten(f resolvConfFile, ferr error) bool {
 	return ferr == nil && f.read && bytes.Equal(f.content, r.written) &&
 		f.info != nil && r.writtenInfo != nil && os.SameFile(f.info, r.writtenInfo)
 }
 
-// watchResolvConf is watchFile; a variable so a test can see when the
-// watch is set up and started.
+// A variable so a test can see when the watch is set up and started.
 var watchResolvConf = watchFile
 
-// newRewrite is a new resolvConf's rewrite: rewriteResolvConf; a variable
-// so a test can write the file between the take-over's read and its
+// A variable so a test can write the file between the take-over's read and its
 // rewrite.
 var newRewrite = rewriteResolvConf
 
-// apply writes the managed resolv.conf over f, what a read of it found
-// (ferr its error), keeping f as the original unless it is the node's
-// own (left by a crash). Lines appended to the node's own file are
-// another program's (an in-place writer still appending after its settle
-// ended, or a hand edit) and join the original. After a rewrite in place
-// failed partway (failedWrite), the file may end anywhere in the node's
-// own content, so nothing is taken as appended, and a file that is part
-// of that rewrite or still parses as managed has the original held in
-// memory. capped is rewriteResolvConf's. It returns what to tell the
-// caller, run after unlocking, or nil. r.mu is held.
+// apply writes the managed resolv.conf over f, keeping f as the original
+// unless it is the node's own (left by a crash). Lines appended to the node's
+// own file are another program's (an in-place writer still appending after its
+// settle ended, or a hand edit) and join the original, except after a rewrite
+// failed partway (failedWrite). tell, unless nil, is to be run after
+// unlocking. r.mu is held.
 func (r *resolvConf) apply(f resolvConfFile, ferr error, capped bool) (tell func(), err error) {
 	defer func() {
 		if !errors.Is(err, errChangedSinceRead) {
@@ -488,10 +412,8 @@ func (r *resolvConf) apply(f resolvConfFile, ferr error, capped bool) (tell func
 	if m.managed {
 		symlink = m.symlink
 		if len(m.original) == 0 {
-			// Taken over while the file was missing, or over an empty
-			// one — a missing and an empty original look the same in the
-			// managed file: what the OS used before is unknown, not an
-			// empty answer.
+			// A missing and an empty original look the same in the managed file:
+			// what the OS used before is unknown, not an empty answer.
 			read = false
 			if b, ok := r.linkedOriginal(symlink); ok {
 				m.original, read = b, true
@@ -501,9 +423,8 @@ func (r *resolvConf) apply(f resolvConfFile, ferr error, capped bool) (tell func
 	content := render(r.cfg, m.original, symlink)
 	werr := r.rewrite(r.path, f, content, capped)
 	if errors.Is(werr, errChangedSinceRead) {
-		// f is stale: nothing is written or told. At the take-over it is
-		// still what later changes are told against, as the caller told
-		// what it read before.
+		// f is stale, but at the take-over still what later changes are told
+		// against, as the caller told what it read before.
 		if !r.seen {
 			r.original, r.seen = m.original, true
 		}
@@ -529,7 +450,6 @@ func (r *resolvConf) apply(f resolvConfFile, ferr error, capped bool) (tell func
 	return tell, nil
 }
 
-// resolvConfFile is what is at a resolv.conf's path.
 type resolvConfFile struct {
 	info    fs.FileInfo // nil: there is no file
 	content []byte
@@ -537,12 +457,11 @@ type resolvConfFile struct {
 	read    bool   // content was read: the OS's own resolvers
 }
 
-// readResolvConfFile reads the resolv.conf at path, a file or a symlink.
 // A missing file and a dangling link are no content, not an error.
 func readResolvConfFile(path string) (resolvConfFile, error) {
 	fi, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return resolvConfFile{}, nil // the file isn't there: nothing was read
+		return resolvConfFile{}, nil
 	}
 	if err != nil {
 		return resolvConfFile{}, err
@@ -568,13 +487,10 @@ func readResolvConfFile(path string) (resolvConfFile, error) {
 	return f, nil
 }
 
-// linkedOriginal is the original behind the link a managed file with no
-// original content names: while untold, the original may have been a
-// link whose target reads now (a dangling link's target may have
-// appeared since). A target that reads back as the node's own managed
-// file (a link to itself, directly or through another link) holds no
-// original, and an empty target is no read: the managed file can't tell
-// an empty original from a missing one, so taking it would end the
+// While untold, the original may have been a dangling link whose target has
+// appeared since. A target that is the node's own managed file (a link to
+// itself) holds no original, and an empty one is no read: the managed file
+// can't tell an empty original from a missing one, so taking it would end the
 // retries for good. r.mu is held.
 func (r *resolvConf) linkedOriginal(symlink string) ([]byte, bool) {
 	if !r.untold || symlink == "" {
@@ -591,9 +507,8 @@ func (r *resolvConf) linkedOriginal(symlink string) ([]byte, bool) {
 	return b, true
 }
 
-// recordOriginal keeps original as the last one seen and returns what to
-// tell Upstreams about it, or nil; read says original is the OS's own
-// resolvers, read just now. r.mu is held.
+// read says original is the OS's own resolvers, read just now. tell is nil
+// when there is nothing to tell Upstreams. r.mu is held.
 func (r *resolvConf) recordOriginal(original []byte, read bool) (tell func()) {
 	var ups []netip.Addr
 	ok := true // nothing read: no answer to lose
@@ -602,12 +517,10 @@ func (r *resolvConf) recordOriginal(original []byte, read bool) (tell func()) {
 		ups, uerr = upstreamsFromContent(original, r.uplink, r.cfg.Servers)
 		ok = uerr == nil
 	}
-	// Upstreams is told when the original changed, and at the first good
-	// read while one is owed (untold, owed). Behind the stub, an
-	// unreadable or empty uplink file is a failed read: no answer was had,
-	// so while untold it clears nothing, and on a change it makes a read
-	// owed: the changed original is recorded below, so no later tick sees
-	// it change.
+	// Behind the stub, an unreadable or empty uplink file is a failed read:
+	// while untold it clears nothing, and on a change it makes a read owed,
+	// since the changed original is recorded below and no later tick sees it
+	// change.
 	firstGoodRead := read && ok && r.untold
 	owedRead := read && ok && r.owed
 	changed := r.seen && !originalEqual(r.original, original)
@@ -634,16 +547,10 @@ func (r *resolvConf) recordOriginal(original []byte, read bool) (tell func()) {
 	return tell
 }
 
-// rewriteResolvConf puts content at path unless f, what is there, holds
-// it already: in place of a regular file, else (no file, a symlink) as a
-// new file replacing what is there. It writes only over f: when the
-// path holds anything else by the time content is ready to go in
-// (another program wrote it since f was read), it writes nothing and
-// returns errChangedSinceRead. Unless capped: a take-back past the
-// settle's cap writes over whatever is there, as the cap takes a write
-// that hasn't settled anyway, and a writer that writes again within
-// every rewrite (faster than the new file's sync) would otherwise never
-// be taken back.
+// rewriteResolvConf writes only over f: when the path holds anything else by
+// the time content is ready, it returns errChangedSinceRead. capped writes
+// over whatever is there: a writer that writes again within every rewrite
+// (faster than the new file's sync) would otherwise never be taken back.
 func rewriteResolvConf(path string, f resolvConfFile, content []byte, capped bool) error {
 	if string(content) == string(f.content) {
 		return nil
@@ -658,12 +565,9 @@ func rewriteResolvConf(path string, f resolvConfFile, content []byte, capped boo
 	return replace(path, func(tmp string) error { return writeNew(tmp, content) }, still)
 }
 
-// errChangedSinceRead is a rewrite that wrote nothing because another
-// program wrote the file after the read it was rendered from.
+// errChangedSinceRead: nothing was written.
 var errChangedSinceRead = errors.New("dns: resolv.conf changed since it was read")
 
-// stillAt says the path still holds f, as read: errChangedSinceRead if
-// anything else is there.
 func stillAt(path string, f resolvConfFile) error {
 	now, err := readResolvConfFile(path)
 	if err != nil {
@@ -678,11 +582,9 @@ func stillAt(path string, f resolvConfFile) error {
 	return nil
 }
 
-// watch takes the file back whenever another program writes it: a file
-// renamed into the path at once, any other write once it settles
-// (resolvConfTiming). changes are the file's change events from
-// watchFile's start; changed says the file changed before it, judged
-// first. watch calls closeWatch when it returns.
+// watch takes the file back whenever another program writes it: a file renamed
+// into the path at once, any other write once it settles (resolvConfTiming).
+// changed says the file changed before changes began.
 func (r *resolvConf) watch(first func(), changed bool, changes <-chan bool, closeWatch func()) {
 	defer close(r.stopped)
 	defer closeWatch()
@@ -691,8 +593,7 @@ func (r *resolvConf) watch(first func(), changed bool, changes <-chan bool, clos
 	}
 	poll := time.NewTicker(r.timing.check)
 	defer poll.Stop()
-	// quiet fires once a settling write has been quiet for the settle, or
-	// at the settle's cap.
+	// quiet fires once a settling write has been quiet, or at the settle's cap.
 	quiet := time.NewTimer(r.timing.settle)
 	quiet.Stop()
 	for ; ; changed = false {
@@ -726,9 +627,8 @@ func (r *resolvConf) watch(first func(), changed bool, changes <-chan bool, clos
 		prev := r.err
 		tell, err := r.apply(f, ferr, capped)
 		if errors.Is(err, errChangedSinceRead) {
-			// Another program wrote the file after the read: a write that
-			// may still be going on, judged at the next wake (its close's
-			// change event, or the poll), not retried at once.
+			// A write that may still be going on: judged at the next wake (its
+			// close's change event, or the poll), not retried at once.
 			if r.foreign = foreign; r.foreign == nil {
 				r.beginForeign(stateOf(f, ferr))
 			}
@@ -747,25 +647,20 @@ func (r *resolvConf) watch(first func(), changed bool, changes <-chan bool, clos
 	}
 }
 
-// event is what woke the watch.
 type event struct {
 	changed    bool // a change event, or Update's wake
 	renamed    bool // the change events were renames into the path only
 	quietEnded bool // the quiet timer fired
 }
 
-// maxRereads bounds readJudged's reads while change signals keep coming;
-// a signal left pending wakes the watch again, with the lock let go.
+// A signal left pending past maxRereads wakes the watch again, with the lock
+// let go.
 const maxRereads = 8
 
-// readJudged reads the file for a decision on ev, taking in the change
-// signals that came meanwhile, and reads the file again after each one
-// it takes: every signal the decision absorbs came before the read it
-// judges. A rename's event received before a read covers only the
-// changes so far: a write into the renamed file that closed meanwhile
-// makes the file read not the renamed one; and another program's file
-// renamed in after a read of the node's own must be judged by a read
-// that sees it.
+// readJudged reads the file again after each change signal it takes, so every
+// signal the decision absorbs came before the read it judges. A rename's event
+// covers only the changes so far: a write into the renamed file that closed
+// meanwhile makes the file read not the renamed one.
 func readJudged(read func() (resolvConfFile, error), ev event, changes <-chan bool) (event, resolvConfFile, error) {
 	f, ferr := read()
 	for range maxRereads {
@@ -779,8 +674,7 @@ func readJudged(read func() (resolvConfFile, error), ev event, changes <-chan bo
 	return ev, f, ferr
 }
 
-// withPending is ev with the change signal pending, if any, and whether
-// there was one.
+// A merged event is a rename only if every change was.
 func withPending(ev event, changes <-chan bool) (event, bool) {
 	select {
 	case renamed := <-changes:
@@ -792,24 +686,20 @@ func withPending(ev event, changes <-chan bool) (event, bool) {
 	return ev, false
 }
 
-// decide says whether the watch takes the file back now, and whether it
-// takes it past the settle's cap (rewriteResolvConf's capped). It starts
-// or moves the quiet timer of a write still settling. r.mu is held.
+// decide starts or moves the quiet timer of a write still settling. capped is
+// rewriteResolvConf's. r.mu is held.
 func (r *resolvConf) decide(f resolvConfFile, ferr error, ev event, quiet *time.Timer) (take, capped bool) {
 	now := stateOf(f, ferr)
 	switch kind := r.classify(f, ferr, ev.renamed); {
 	case kind == ownFile:
-		// Applied again all the same: it writes nothing unless a settle
-		// that ends this way held an Update's configuration, and it
-		// retries a read that is owed (the uplink behind the stub). After
-		// a rewrite failed partway, the change events are its own: it is
-		// retried on the poll, or one that keeps failing would retry as
-		// fast as its own events come.
+		// Applied again all the same: a settle that ends this way may have held an
+		// Update's configuration, and a read may be owed. After a rewrite failed
+		// partway, the change events are its own: it is retried on the poll, or
+		// one that keeps failing would retry as fast as its own events come.
 		return r.failedWrite == nil || !ev.changed, false
 	case kind == wholeWrite:
-		// A file renamed in over a settle past its cap: a take-back whose
-		// check found a newer rename each time (two programs fighting
-		// over the file by rename) would otherwise never write.
+		// Two programs fighting over the file by rename: each take-back's check
+		// would find a newer rename, and never write.
 		capped = r.foreign != nil && time.Since(r.foreign.began) >= r.timing.settleMax
 	case r.foreign == nil: // a write begins
 		r.beginForeign(now)
@@ -828,39 +718,34 @@ func (r *resolvConf) decide(f resolvConfFile, ferr error, ev event, quiet *time.
 		return false, false
 	default: // settled
 	}
-	// Another program's write is taken back: whole, past the cap, or
-	// settled.
 	r.heldUntil = time.Now().Add(r.timing.hold)
 	return true, capped
 }
 
-// beginForeign begins settling another program's write, found as now.
 // r.mu is held.
 func (r *resolvConf) beginForeign(now fileState) {
 	r.foreign = &foreignWrite{began: time.Now(), last: now}
 }
 
-// fileKind is whose write a read of the managed path found.
 type fileKind int
 
 const (
-	// ownFile is what the node last wrote, or part of a rewrite of its
-	// own that failed partway (ownPartial).
+	// ownFile is what the node last wrote, or part of a failed rewrite of its
+	// own (ownPartial).
 	ownFile fileKind = iota
-	// wholeWrite is another program's file, complete: one renamed into
-	// the path (a change event says so), or one that can't be read, which
-	// gives nothing to wait for.
+	// wholeWrite is another program's file, complete: one renamed into the path,
+	// or one that can't be read, which gives nothing to wait for.
 	wholeWrite
-	// inPlaceWrite is another program's write that may still be going on:
-	// into the file the node wrote, or into a file created at the path
-	// (created at the open, before its first write), or one whose kind
-	// can't be told (the poll and Update have no event; no file).
+	// inPlaceWrite may still be going on: into the file the node wrote, or into
+	// a file created at the path (its event comes at the open, before its first
+	// write), or one whose kind can't be told (the poll and Update have no
+	// event).
 	inPlaceWrite
 )
 
-// classify says whose write f is; renamed says the change events since
-// the last read were renames into the path only. On a bind mount every
-// write is in place, so every write there settles. r.mu is held.
+// renamed says the change events since the last read were renames into the
+// path only. On a bind mount every write is in place, so every write there
+// settles. r.mu is held.
 func (r *resolvConf) classify(f resolvConfFile, ferr error, renamed bool) fileKind {
 	switch {
 	case ferr != nil:
@@ -873,28 +758,25 @@ func (r *resolvConf) classify(f resolvConfFile, ferr error, renamed bool) fileKi
 	return inPlaceWrite
 }
 
-// ownPartial says f may be what a rewrite in place that failed partway
-// left: a regular file whose content, empty included, is a prefix of
-// that rewrite's. r.mu is held.
+// ownPartial: f may be what a rewrite in place that failed partway left, empty
+// included. r.mu is held.
 func (r *resolvConf) ownPartial(f resolvConfFile) bool {
 	return r.failedWrite != nil && f.read && f.symlink == "" && bytes.HasPrefix(r.failedWrite, f.content)
 }
 
-// restartQuiet starts the settling write's quiet over. r.mu is held.
+// r.mu is held.
 func (r *resolvConf) restartQuiet(quiet *time.Timer) {
 	d := r.quietFor()
 	r.foreign.quietUntil = time.Now().Add(d)
 	quiet.Reset(d)
 }
 
-// quietFor is how long the settling write must stay quiet, never past
-// the settle's cap. r.mu is held.
+// r.mu is held.
 func (r *resolvConf) quietFor() time.Duration {
 	return max(0, min(r.timing.settle, time.Until(r.foreign.began.Add(r.timing.settleMax))))
 }
 
-// fileState is what a read of a resolv.conf found, to tell whether a
-// write settled.
+// fileState is compared to tell whether a write settled.
 type fileState struct {
 	exists  bool
 	mode    fs.FileMode // the type bits
@@ -914,9 +796,7 @@ func stateOf(f resolvConfFile, err error) fileState {
 	return fileState{exists: true, mode: f.info.Mode().Type(), symlink: f.symlink, read: f.read, content: string(f.content)}
 }
 
-// Update writes c over the managed file, unless another program may be
-// writing the file: then c is written once that write settles, and a
-// failure then shows in Problem, not here.
+// Update leaves c to the watch while another program may be writing the file.
 func (r *resolvConf) Update(c SystemConfig) error {
 	r.mu.Lock()
 	if r.restored {
@@ -944,9 +824,7 @@ func (r *resolvConf) Update(c SystemConfig) error {
 	return err
 }
 
-// leaveToWatch begins settling another program's write found as f, and
-// wakes the watch to time it: the watch applies the configuration once
-// the write settles. r.mu is held.
+// The watch applies the configuration once the write settles. r.mu is held.
 func (r *resolvConf) leaveToWatch(f resolvConfFile, ferr error) {
 	r.beginForeign(stateOf(f, ferr))
 	select {
@@ -955,8 +833,6 @@ func (r *resolvConf) leaveToWatch(f resolvConfFile, ferr error) {
 	}
 }
 
-// deferred says r holds a configuration it hasn't written yet: Update
-// left it to the watch while another program's write settles.
 func (r *resolvConf) deferred() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -987,13 +863,11 @@ func (r *resolvConf) Problem() error {
 	return errors.Join(errs...)
 }
 
-// Restore puts the original back, as a file or the symlink it was. A
-// resolv.conf another program wrote before Restore read it is left alone;
-// one written between that read and the rename is renamed over (the path
-// isn't read again: RESIDUAL-RISKS.md RR5). After a rewrite
-// in place failed partway, what is left of the original in the file may
-// be cut short: the original held in memory is put back instead. Update
-// fails after it.
+// Restore leaves alone a resolv.conf another program wrote before Restore read
+// it; one written between that read and the rename is renamed over
+// (RESIDUAL-RISKS.md RR5). After a rewrite in place failed partway, the
+// original in the file may be cut short: the one held in memory is put back
+// instead.
 func (r *resolvConf) Restore() error {
 	select {
 	case <-r.stop:
@@ -1014,9 +888,7 @@ func (r *resolvConf) Restore() error {
 	return restoreResolvConf(r.path)
 }
 
-// restoreResolvConf puts back the original a managed resolv.conf holds;
-// any other file is left alone, and so is none at all: nothing to put
-// back.
+// restoreResolvConf leaves a file the node doesn't manage alone.
 func restoreResolvConf(path string) error {
 	fi, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -1036,7 +908,6 @@ func restoreResolvConf(path string) error {
 	return putBackOriginal(path, m.original, m.symlink)
 }
 
-// putBackOriginal puts original at path, or the symlink it was.
 func putBackOriginal(path string, original []byte, symlink string) error {
 	if symlink != "" {
 		return replace(path, func(tmp string) error { return os.Symlink(symlink, tmp) }, nil)
@@ -1044,11 +915,9 @@ func putBackOriginal(path string, original []byte, symlink string) error {
 	return writeFile(path, original, nil)
 }
 
-// writeFile replaces a file's content atomically: a new file, synced, then
-// renamed over it. A file that can't be renamed over (a bind mount, as
-// /etc/resolv.conf often is in containers: EBUSY, EXDEV) is rewritten in
-// place and synced. still is replace's: asked before the rename, so
-// before the in-place write too, a failed rename apart.
+// writeFile replaces the file atomically. One that can't be renamed over (a
+// bind mount, as /etc/resolv.conf often is in containers: EBUSY, EXDEV) is
+// rewritten in place, without asking still again.
 func writeFile(path string, content []byte, still func() error) error {
 	err := replace(path, func(tmp string) error { return writeNew(tmp, content) }, still)
 	if errors.Is(err, syscall.EBUSY) || errors.Is(err, syscall.EXDEV) {
@@ -1057,7 +926,6 @@ func writeFile(path string, content []byte, still func() error) error {
 	return err
 }
 
-// writeNew writes a new file and syncs it.
 func writeNew(path string, content []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
@@ -1073,9 +941,6 @@ func writeNew(path string, content []byte) error {
 	return err
 }
 
-// writeInPlace rewrites a file's content without replacing the file, and
-// syncs it. A failure once the file is open is a partialWriteError: it
-// was truncated, and may hold part of content.
 func writeInPlace(path string, content []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
 	if err != nil {
@@ -1101,10 +966,8 @@ type partialWriteError struct{ err error }
 func (e partialWriteError) Error() string { return e.err.Error() }
 func (e partialWriteError) Unwrap() error { return e.err }
 
-// replace puts what create makes at a temporary name next to path in its
-// place, atomically, and syncs the directory. still, unless nil, is asked
-// once the new file is made, right before the rename: its error leaves
-// the path alone. Asked any earlier, it would leave the new file's sync
+// still, unless nil, is asked right before the rename: its error leaves the
+// path alone. Asked any earlier, it would leave the new file's sync
 // (milliseconds on a disk, longer under load) between its answer and the
 // rename.
 func replace(path string, create func(tmp string) error, still func() error) error {
@@ -1139,11 +1002,8 @@ func onlyStubs(servers []netip.Addr) bool {
 	return len(servers) > 0 && !slices.ContainsFunc(servers, func(a netip.Addr) bool { return !slices.Contains(resolvedStubs, a) })
 }
 
-// readUplink reads resolved's uplink resolv.conf. A missing or unreadable
-// file is an error, and so is an empty one: a zero-byte read cannot be
-// told from a half-written file, and resolved's own writer writes its
-// header comment even with no servers and replaces the file atomically,
-// so an empty uplink is never an answer with no upstreams.
+// An empty uplink is an error: it can't be told from a half-written file, and
+// resolved's own writer writes its header comment even with no servers.
 func readUplink(path string) ([]byte, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -1155,11 +1015,8 @@ func readUplink(path string) ([]byte, error) {
 	return b, nil
 }
 
-// upstreamsFromContent are the servers a resolv.conf names, with the
-// same stub filtering and uplink fallback as upstreamsFrom. A conf that
-// names only resolved's stub is decided by the uplink file's read
-// (readUplink): a missing, unreadable or empty uplink is a failed read,
-// and the error names the cause.
+// Behind resolved's stub the uplink file decides: a failed read of it is an
+// error, not an empty answer.
 func upstreamsFromContent(content []byte, uplink string, exclude []netip.Addr) ([]netip.Addr, error) {
 	servers := nameservers(content)
 	if onlyStubs(servers) {
@@ -1174,11 +1031,8 @@ func upstreamsFromContent(content []byte, uplink string, exclude []netip.Addr) (
 	}), nil
 }
 
-// upstreamsFrom are the servers the resolv.conf at etc named before the
-// node managed it or, if those are systemd-resolved's stub, the servers
-// in resolved's own list at uplink; never the stub or exclude. A missing,
-// unreadable or empty uplink behind the stub is a failed read, not an
-// empty answer (readUplink).
+// upstreamsFrom reads etc as it was before the node managed it. It never
+// returns the stub or exclude.
 func upstreamsFrom(etc, uplink string, exclude []netip.Addr) ([]netip.Addr, error) {
 	content, err := originalResolvConf(etc)
 	if err != nil {

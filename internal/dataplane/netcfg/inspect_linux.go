@@ -15,8 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Inspect reads the routes (every table) and policy rules that carry an
-// owner's protocol in the calling thread's network namespace.
+// Inspect reads the calling thread's network namespace.
 func Inspect() Inspection {
 	// Both sockets must come from one thread's namespace.
 	runtime.LockOSThread()
@@ -24,8 +23,7 @@ func Inspect() Inspection {
 	return inspectIn(netns.None())
 }
 
-// InspectInNamespace is Inspect in the network namespace at path, without
-// entering it.
+// InspectInNamespace doesn't enter the namespace.
 func InspectInNamespace(path string) Inspection {
 	ns, err := netns.GetFromPath(path)
 	if err != nil {
@@ -36,7 +34,7 @@ func InspectInNamespace(path string) Inspection {
 	return inspectIn(ns)
 }
 
-// inspectIn reads in ns (netns.None(): the calling thread's).
+// ns is netns.None() for the calling thread's.
 func inspectIn(ns netns.NsHandle) Inspection {
 	var out Inspection
 	h, err := netlink.NewHandleAt(ns, unix.NETLINK_ROUTE)
@@ -65,10 +63,9 @@ func inspectIn(ns netns.NsHandle) Inspection {
 	return out
 }
 
-// ownedRules are both families' rules carrying an owner's protocol, read
-// from the raw dump: vishvananda/netlink's dump doesn't read a rule's
-// action, and pairing its rules with a second dump can't be done safely
-// (many rules share a priority and a protocol).
+// ownedRules reads the raw dump: vishvananda/netlink's doesn't read a rule's
+// action, and its rules can't be paired safely with a second dump (many rules
+// share a priority and a protocol).
 func ownedRules(ns netns.NsHandle) ([]HostRule, error) {
 	s, err := newRuleSocket(ns)
 	if err != nil {
@@ -99,8 +96,6 @@ func ownerOf(p netlink.RouteProtocol) (Owner, bool) {
 	return 0, false
 }
 
-// linkNames are the namespace's interfaces by index; a link that can't be
-// listed shows by its index.
 func linkNames(h *netlink.Handle) map[int]string {
 	out := map[int]string{}
 	links, err := h.LinkList()

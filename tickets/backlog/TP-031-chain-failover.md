@@ -6,7 +6,7 @@ area: dataplane/path
 stream: core
 repo: thinkpol-vpn
 size: L
-depends_on: [TP-030]
+depends_on: [TP-030, TP-322]
 refs: [R6, R7, docs/design/overlay.md#data-plane-every-node-one-binary]
 owner: ""
 branch: ""

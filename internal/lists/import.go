@@ -20,7 +20,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// Format is a source format an importer reads.
 type Format string
 
 const (
@@ -43,8 +42,6 @@ func (f Format) Attribution() string {
 	return ""
 }
 
-// FormatFromPath guesses a source's format from its file name: *.dat is
-// v2fly, *.csv is DB-IP, either optionally gzipped (*.gz).
 func FormatFromPath(path string) (Format, error) {
 	switch filepath.Ext(strings.TrimSuffix(strings.ToLower(path), ".gz")) {
 	case ".dat":
@@ -55,10 +52,9 @@ func FormatFromPath(path string) (Format, error) {
 	return "", fmt.Errorf("lists: can't tell the format of %q from its name", path)
 }
 
-// maxSourceSize caps how much an importer reads, after decompression, and
-// maxEntries how many entries (CSV rows, CIDRs of the v2fly lists kept). The
-// largest real sources are a few tens of MB and 1.4 million entries (all of
-// v2fly's geoip.dat).
+// maxSourceSize is after decompression; maxEntries counts CSV rows, or CIDRs of
+// the v2fly lists kept. The largest real sources are a few tens of MB and 1.4
+// million entries (all of v2fly's geoip.dat).
 var (
 	maxSourceSize int64 = 256 << 20
 	maxEntries          = 1 << 22
@@ -66,18 +62,14 @@ var (
 
 var errTooManyEntries = errors.New("lists: too many entries in the source")
 
-// ErrUnknownName is a requested list the source doesn't have.
 var ErrUnknownName = errors.New("lists: no such list in the source")
 
-// Import reads a source in format f, gzipped or not, into one Builder per
-// list name (a country code, lowercase; v2fly sources also have names such as
-// "private"). Entries with the same name merge. IPv6 entries stay IPv6, also
-// in IPv4-mapped notation; one overlapping ::ffff:0:0/96 is left out and
-// counted in [Stats.Skipped] ([ErrMappedIPv6]): DB-IP's reserved ZZ range
-// ::–1fff:… is one. With only non-empty, it keeps
-// just those names and fails with [ErrUnknownName] if one is missing; other
-// entries are skipped unchecked. Without it, a name netmap.CheckListName
-// rejects fails the import.
+// Import reads a source, gzipped or not, into one Builder per list name (a
+// country code, lowercase; v2fly sources also have names such as "private").
+// IPv6 entries stay IPv6, also in IPv4-mapped notation; one overlapping
+// ::ffff:0:0/96 is left out and counted in [Stats.Skipped]: DB-IP's reserved ZZ
+// range ::–1fff:… is one. With only non-empty, other entries are skipped
+// unchecked.
 func Import(r io.Reader, f Format, only []string) (map[string]*Builder, error) {
 	keep := func(string) bool { return true }
 	if len(only) > 0 {
@@ -122,8 +114,7 @@ func Import(r io.Reader, f Format, only []string) (map[string]*Builder, error) {
 	return out, nil
 }
 
-// List is one built list: what `thinkpol dev lists build` writes and the map
-// references as a blob.
+// List is one built list, a blob the map references.
 type List struct {
 	Name   string
 	Set    *Set
@@ -132,7 +123,7 @@ type List struct {
 	Stats  Stats
 }
 
-// BuildAll aggregates every imported list, in name order.
+// BuildAll returns the lists in name order.
 func BuildAll(lists map[string]*Builder) []List {
 	out := make([]List, 0, len(lists))
 	for _, name := range slices.Sorted(maps.Keys(lists)) {
@@ -236,8 +227,7 @@ func v2flyEntry(entry []byte, keep func(string) bool, out map[string]*Builder, e
 	return nil
 }
 
-// eachField calls fn with every field of a protobuf message: for varints, v
-// is the varint's encoding; for bytes, the contents.
+// eachField's v is a varint's encoding, or a bytes field's contents.
 func eachField(msg []byte, fn func(num protowire.Number, typ protowire.Type, v []byte) error) error {
 	for len(msg) > 0 {
 		num, typ, n := protowire.ConsumeTag(msg)
@@ -303,8 +293,6 @@ func importDBIP(r io.Reader, keep func(string) bool) (map[string]*Builder, error
 	}
 }
 
-// skipMapped counts an entry refused with [ErrMappedIPv6] in [Stats.Skipped]
-// instead of failing the import.
 func skipMapped(b *Builder, err error) error {
 	if errors.Is(err, ErrMappedIPv6) {
 		b.skipped++
@@ -315,11 +303,11 @@ func skipMapped(b *Builder, err error) error {
 
 var errSourceTooLarge = errors.New("lists: source too large")
 
-// capReader fails once more than n bytes were read, so a decompression
-// bomb stops instead of filling memory.
+// capReader fails past its cap, so a decompression bomb stops instead of
+// filling memory.
 type capReader struct {
 	r io.Reader
-	n int64 // bytes left before the cap
+	n int64 // left before the cap
 }
 
 func (c *capReader) Read(p []byte) (int, error) {

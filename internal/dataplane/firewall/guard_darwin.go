@@ -15,92 +15,49 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
 
-// guardPoll is how often Watch reads the guard back from pf: pf has no
-// event stream, so a flush, a disabled pf or a replaced main ruleset is
-// seen within guardPoll (and a debounce) rather than at once as on Linux.
-// Each poll runs pfctl six times, plus one per anchor (or wildcard
-// listing) checkBypass reads before the guard's, at most maxEarlierReads
-// more: none on a stock Mac.
+// guardPoll exists because pf has no event stream. Each poll runs pfctl six
+// times, plus at most maxEarlierReads more (none on a stock Mac).
 const guardPoll = 10 * time.Second
 
-// IPv6Guard is routetable's Guard on macOS: it keeps IPv6 from leaving
-// around the tunnel (routetable.Exempt) with a pf anchor, GuardAnchor,
-// under Apple's `anchor "com.apple/*"` (guardRules lists its rules), and
-// the anchor's table, loaded together by one `pfctl -a
-// com.apple/000.thinkpol -f - -o none`, pfctl's rule optimizer off so
-// that pf holds the rules in the order written (load):
+// IPv6Guard keeps IPv6 from leaving around the tunnel with a pf anchor under
+// Apple's com.apple/* hook; /etc/pf.conf is never edited. pf is enabled by
+// reference (`pfctl -E`), so the guard neither turns off a pf someone else
+// enabled nor leaves pf on after it. The anchor and the reference stay when
+// the process dies, so a crash leaves IPv6 confined; the next start removes or
+// takes them over.
 //
-//	table <thinkpol_exempt6> persist { <Exempt.Direct's IPv6>, LinkScoped }
-//
-// and DNS to each IPv6 direct upstream (Exempt.Upstreams) on its port.
-// An anchor nothing evaluates guards nothing: Apply first checks the main
-// ruleset still has the hook (without it the guard fails, retried, and the
-// health says ipv6_guard_not_enforced until the hook is there; /etc/pf.conf
-// is never edited), and last, once the anchor is in place, that nothing
-// lets IPv6 past it: a quick pass above the hook or in an anchor pf
-// evaluates before it, an interface pf skips, an anchor under com.apple pf
-// runs first (checkBypass: an ordinary failure, ipv6_guard_not_enforced,
-// retried). pf is enabled by reference (`pfctl -E`), so the guard neither
-// turns off a pf someone else enabled nor leaves pf on after it: the token
-// goes to a record in the state directory first thing (by the pfctl's pid
-// if its token can't be read, and then Apply, enforcing first while pf is
-// on, fails until `pfctl -s References` names it or no longer lists its
-// pid), and Close releases it
-// (`pfctl -X`), but only while that listing has it as taken by the pfctl
-// the record names. States pf already holds would pass without a rule
-// (pf's state policy is floating): after a load, an enable, pf seen off,
-// or a failed Apply (a quick pass above the hook may have made some
-// meanwhile), Apply kills the IPv6 ones whose other end isn't in the
-// exempt table; while the same bypasses last, only once.
-//
-// The anchor and the reference stay when the process dies: a crash leaves
-// IPv6 confined, as the route table's rejects do. The next start's
-// routetable.Clear, under the route table's owner lock, closes a fresh
-// guard, which flushes the anchor and releases a reference the record
-// holds from this boot (one from an earlier boot went with it); a guard
-// that applies instead takes the crashed run's reference over.
-//
-// Apply and Close change pf, and only the route table's Enforcer calls
-// them, holding its owner lock; Watch only reads.
+// Apply and Close are called only with the route table's owner lock held;
+// Watch only reads.
 type IPv6Guard struct {
 	mu   sync.Mutex
 	poll time.Duration
-	// pfEnabler holds pf on by the guard's reference (pf, its record).
 	pfEnabler
-	// own lists the host's addresses, to tell a state's local end.
 	own func() ([]netip.Addr, error)
 
-	// applied is what the last good load put in place, nil until then
-	// and after a failed one.
-	applied *appliedGuard
-	// killStates: pf's states still need checking against applied
-	// (statesStale, or a failed Apply).
+	// applied is nil until a good load and after a failed one.
+	applied    *appliedGuard
 	killStates bool
-	// killedUnder: what checkBypass read and found when the states were
-	// last killed; valid while every check since, an Apply's or the
-	// poll's, has read and found the same (false: never killed,
-	// statesStale, or a check that saw otherwise or couldn't read pf).
-	// While valid, they aren't killed again.
+	// killedUnder: what checkBypass saw when the states were last killed.
+	// While valid (every check since saw the same), they aren't killed again.
 	killedUnder struct {
 		seen  bypasses
 		valid bool
 	}
-	// failing: the last Apply failed (but for unsupported); Watch says so.
+	// failing: the last Apply failed, except for unsupported.
 	failing bool
 	closed  bool
 }
 
-// appliedGuard is a guard Apply put in place: for exempt, the table it
-// loaded, and the anchor's rules as pfctl listed them after the load.
+// appliedGuard's rules are as pfctl listed them after the load, which isn't
+// how they were written.
 type appliedGuard struct {
 	exempt routetable.Exempt
 	table  []netip.Prefix
 	rules  []string
 }
 
-// exempts reports whether the guard lets anything out to addr: it is in
-// the exempt table. An upstream's address isn't: only DNS to it is, and a
-// state names hosts, not ports.
+// exempts leaves out the upstreams' addresses: only DNS to them is exempt, and
+// a state names hosts, not ports.
 func (a *appliedGuard) exempts(addr netip.Addr) bool {
 	for _, p := range a.table {
 		if p.Contains(addr) {
@@ -112,38 +69,22 @@ func (a *appliedGuard) exempts(addr netip.Addr) bool {
 
 var _ routetable.Guard = (*IPv6Guard)(nil)
 
-// errClosed: the guard was closed.
 var errClosed = errors.New("firewall: the IPv6 guard is closed")
 
-// NewIPv6Guard returns the host's guard, its record in netcfg.StateDir.
-// Nothing is in place until Apply; Close removes what is there, a crashed
-// run's anchor and reference included.
 func NewIPv6Guard() *IPv6Guard {
 	return newIPv6Guard(execPfctl{path: pfctlPath, timeout: pfctlTimeout}, tokenStore{dir: netcfg.StateDir, boot: trusteddir.BootSession}, guardPoll, hostAddrs)
 }
 
 func newIPv6Guard(pf pfctl, tokens tokenStore, poll time.Duration, own func() ([]netip.Addr, error)) *IPv6Guard {
-	g := &IPv6Guard{poll: poll, own: own, pfEnabler: pfEnabler{pf: pf, tokens: tokens}}
+	g := &IPv6Guard{poll: poll, own: own, pfEnabler: pfEnabler{pf: pf, tokens: tokens, hookInserts: hookInserts.Load()}}
 	g.stale = g.statesStale
 	return g
 }
 
-// Apply puts e in place: the anchor (rules and tables in one load), then pf
-// enabled by a reference of its own, then whatever lets IPv6 past the anchor
-// checked (checkBypass), then states the anchor would have refused killed.
-// Applying what is in place again only reads it back (the hook and what
-// bypasses it, the rules exactly as listed after the load, every table
-// entry, pf enabled) and reloads if the anchor or pf differ. A failed load
-// leaves what was there (a pf transaction), a guard at least as strict as
-// either. A load pf took but load refuses on reading it back stays,
-// unverified, and the Apply fails and is retried. pf enforces it whenever pf
-// is on (on the guard's reference after an earlier good load, or on another
-// enabler's); the guard takes no reference for it. Flushing it would leave
-// an empty anchor, which passes all IPv6. The package doc (macOS: loading
-// and checking) has the reasoning: why it is never wider than the rules
-// written but for what someone changed in the anchor between the load and
-// the read-back (or a pfctl that optimized it anyway), and why the last
-// verified guard isn't reloaded instead.
+// Apply leaves what was there when a load fails (a pf transaction). A load pf
+// took but load refuses on reading back stays, unverified: flushing it would
+// leave an empty anchor, which passes all IPv6. The package doc (macOS:
+// loading and checking) has the reasoning.
 func (g *IPv6Guard) Apply(ctx context.Context, e routetable.Exempt) (err error) {
 	if !validInterface.MatchString(e.TUN) {
 		return fmt.Errorf("firewall: TUN %q isn't an interface name", e.TUN)
@@ -158,53 +99,42 @@ func (g *IPv6Guard) Apply(ctx context.Context, e routetable.Exempt) (err error) 
 	}
 	if g.failing {
 		// Whatever failed (a quick pass above the hook, pf on without the
-		// anchor) may have let states be made that the anchor would
-		// refuse.
+		// anchor) may have let states be made that the anchor would refuse.
 		g.killStates = true
 	}
 	defer func() { g.failing = err != nil && !errors.Is(err, routetable.ErrGuardUnsupported) }()
 	defer func() { err = guardUnsupported(err) }() // runs first
-	main, err := g.checkHook(ctx)
+	main, restored, err := g.ensureHook(ctx)
 	if err != nil {
-		// pf may evaluate no hook meanwhile: what got past the anchor is
-		// unknown.
-		g.statesStale()
 		return err
 	}
 	if a := g.applied; a == nil || !a.exempt.Equal(e) || !g.intact(ctx, a) {
 		g.applied = nil
 		a, err := g.load(ctx, e)
 		if err != nil {
-			return err
+			return errors.Join(restored, err)
 		}
 		g.applied = a
 		g.statesStale()
 	}
-	// After the load, so pf comes on with the guard in place; a failure
-	// here leaves the anchor applied, and the retry only enables. after
-	// (a failed release of an older reference, an unread token with pf
-	// on) doesn't stop enforcing: it is told at the end.
+	// After the load, so pf comes on with the guard in place. after (a failed
+	// release of an older reference, an unread token with pf on) doesn't stop
+	// enforcing, so it is told at the end.
 	after, err := g.enable(ctx)
 	if err == nil {
-		// Last, so the interfaces pf does filter are guarded while
-		// something lets IPv6 past the rest.
+		// Last, so the interfaces pf does filter are guarded while something
+		// lets IPv6 past the rest.
 		b := g.checkBypass(ctx, main, e.TUN)
 		err = errors.Join(g.killIfDue(ctx, b), b.asError())
 	}
-	return errors.Join(err, after)
+	return errors.Join(restored, err, after)
 }
 
-// statesStale says pf's states need checking against the anchor, and
-// that under which bypasses they were last killed no longer holds: after
-// a load, an enable, pf seen off, pf evaluating without the hook, or a
-// check that saw the bypasses change (sawBypasses).
 func (g *IPv6Guard) statesStale() {
 	g.killStates, g.killedUnder.valid = true, false
 }
 
-// sawBypasses records what a check saw: one that couldn't read pf, or saw
-// otherwise than the states were last killed under, leaves them stale.
-// An Apply's check and the poll's both report here, so a change the poll
+// sawBypasses gets both an Apply's check and the poll's, so a change the poll
 // saw kills at the next Apply even if it is gone by then.
 func (g *IPv6Guard) sawBypasses(b bypasses) {
 	if b.err != nil || !b.same(g.killedUnder.seen) {
@@ -212,15 +142,9 @@ func (g *IPv6Guard) sawBypasses(b bypasses) {
 	}
 }
 
-// killIfDue kills the states the anchor would refuse (kill) when they
-// need checking (killStates), unless every check since they were last
-// killed saw the same bypasses (sawBypasses): what a bypass lets through
-// needs no state, and the anchor lets nothing else make one, so the
-// retries while it lasts don't kill again. Any change to the rules'
-// text checkBypass read up to the hook, or to what it found, kills (a
-// bypass gone takes what it let be made), even one seen by an Apply that
-// didn't kill or by a poll, and so does a check that couldn't read pf:
-// it can't tell they are the same.
+// killIfDue doesn't kill again while the same bypasses last: what a bypass
+// lets through needs no state, and the anchor lets nothing else make one. A
+// check that couldn't read pf can't tell they are the same, so it kills.
 func (g *IPv6Guard) killIfDue(ctx context.Context, b bypasses) error {
 	g.sawBypasses(b)
 	if !g.killStates || g.killedUnder.valid {
@@ -234,35 +158,24 @@ func (g *IPv6Guard) killIfDue(ctx context.Context, b bypasses) error {
 	return nil
 }
 
-// checkHook reads pf's main ruleset (`pfctl -s rules`) and fails with an
-// ordinary error, retried, when it doesn't evaluate the anchors under
-// com.apple: the system may not have loaded /etc/pf.conf yet (an agent
-// started at boot), or someone replaced it and may put the hook back.
-func (g *IPv6Guard) checkHook(ctx context.Context) ([]byte, error) { return checkHook(ctx, g.pf) }
-
-// bypass is one way past the guard's anchor: what the guard's error says
-// of it (why), and, for a rule, where it is: the ruleset, the anchor
-// calls that lead to it, and the rule as pfctl lists it (at).
+// bypass is one way past the guard's anchor; at is set only for a rule: the
+// anchor calls that lead to it, and the rule as pfctl lists it.
 type bypass struct {
 	why, at string
 }
 
-// bypasses is what checkBypass found: every way past the anchor, in the
-// order pf meets them, and every rule it read on the way (each where it
-// is, as bypass.at), or, when pf couldn't be read, err alone.
+// bypasses is in the order pf meets them. read holds every rule read on the
+// way; when pf couldn't be read, err stands alone.
 type bypasses struct {
 	found []bypass
 	read  []string
 	err   error
 }
 
-// same says b and o found the same bypasses reading the same rules.
 func (b bypasses) same(o bypasses) bool {
 	return slices.Equal(b.found, o.found) && slices.Equal(b.read, o.read)
 }
 
-// asError is the guard's error for b: nil when nothing lets IPv6 past the
-// anchor, an ordinary failure naming each kind of way once otherwise.
 func (b bypasses) asError() error {
 	if b.err != nil {
 		return b.err
@@ -279,15 +192,10 @@ func (b bypasses) asError() error {
 	return errors.New("firewall: " + strings.Join(why, "; "))
 }
 
-// checkBypass finds every way pf, evaluating the hook, lets outgoing IPv6
-// past the anchor (an ordinary failure, the guard not enforced): a pass
-// that ends evaluation (endsEvaluation) above the hook, in the main
-// ruleset or in an anchor it calls there; an interface but lo0 and tun
-// skipped (`set skip on`); an anchor under com.apple that sorts before
-// the guard's. Such an anchor is a bypass by its existence (TP-126's
-// decision); its rules are walked as well, which adds what they hold to
-// the findings and to the kill's identity (killIfDue). The anchors are
-// read (anchorWalk) only when main or com.apple has one before the guard's.
+// checkBypass finds every way pf lets outgoing IPv6 past the anchor. An anchor
+// under com.apple that sorts before the guard's is a bypass by its existence;
+// its rules are walked only for what they add to the findings and to the
+// kill's identity (killIfDue).
 func (g *IPv6Guard) checkBypass(ctx context.Context, main []byte, tun string) bypasses {
 	w := &anchorWalk{pf: g.pf, seen: map[anchorWalkKey]bool{}}
 	if err := w.ruleset(ctx, "", "", lines(main), false); err != nil {
@@ -309,17 +217,13 @@ func (g *IPv6Guard) checkBypass(ctx context.Context, main []byte, tun string) by
 	return bypasses{found: w.found, read: w.read}
 }
 
-// maxEarlierReads bounds the pfctl runs one check spends on what pf
-// evaluates before the guard's anchor: each anchor's rules and each
-// wildcard's listing.
+// maxEarlierReads bounds the pfctl runs one check spends on what pf evaluates
+// before the guard's anchor.
 const maxEarlierReads = 16
 
-// anchorWalk reads the rulesets pf evaluates before the guard's anchor,
-// the main ruleset's down to the hook and every anchor they call, in
-// pf's order, for passes that end evaluation (endsEvaluation): each is a
-// bypass, as is an anchor it can't read, and more to read than
-// maxEarlierReads pfctl runs. It keeps every rule it read (read), where
-// each is, for the kill's identity.
+// anchorWalk reads the rulesets pf evaluates before the guard's anchor, in
+// pf's order, for passes that end evaluation. What it can't read, or has no
+// runs left for, counts as a bypass.
 type anchorWalk struct {
 	pf    pfctl
 	runs  int
@@ -333,11 +237,9 @@ type anchorWalkKey struct {
 	quick bool
 }
 
-// ruleset reads ls, the rules of the ruleset at base ("" for the main
-// ruleset, read down to the hook), which the anchor calls via led to,
-// inside quick anchors if inQuick.
+// ruleset reads ls, the rules of the ruleset at base ("" for the main one,
+// read down to the hook), which the anchor calls via led to.
 func (w *anchorWalk) ruleset(ctx context.Context, via, base string, ls []string, inQuick bool) error {
-	// name: the ruleset, as the error says it; where: how pf got to it.
 	name, where := "pf's main ruleset", "pf's main ruleset"
 	if base != "" {
 		name, where = "anchor "+base, "anchor "+via
@@ -379,8 +281,6 @@ func (w *anchorWalk) ruleset(ctx context.Context, via, base string, ls []string,
 	return nil
 }
 
-// call reads the anchor c leads to, or each of its children (listed).
-// via: the calls that led to the rule; quick: inside a quick anchor.
 func (w *anchorWalk) call(ctx context.Context, via string, c anchorCall, quick bool) error {
 	if !c.wildcard {
 		return w.anchor(ctx, via, c.path, quick, false)
@@ -396,13 +296,11 @@ func (w *anchorWalk) call(ctx context.Context, via string, c anchorCall, quick b
 	return w.listed(ctx, chain(via, c.path+"/*"), children, quick)
 }
 
-// listed reads each anchor a listing named, in order, up to the guard's
-// own: every outgoing IPv6 packet that reaches the guard's anchor ends
-// there, so the ones after it are never reached that way. pf's names are
-// unique, so a name listed twice is one whose newline broke the
-// listing's layout (`a\n` lists as `a` and a blank line, right after a
-// real `a`): a name the guard can't read, so a bypass, not a listing
-// error, which would fail every retry the same way.
+// listed stops at the guard's own anchor: every outgoing IPv6 packet that
+// reaches it ends there. pf's names are unique, so a name listed twice is one
+// whose newline broke the listing's layout (`a\n` lists as `a` and a blank
+// line, right after a real `a`): a bypass, not an error, which would fail
+// every retry the same way.
 func (w *anchorWalk) listed(ctx context.Context, via string, paths []string, quick bool) error {
 	for i, p := range paths {
 		if p == GuardAnchor {
@@ -419,12 +317,9 @@ func (w *anchorWalk) listed(ctx context.Context, via string, paths []string, qui
 	return nil
 }
 
-// anchor reads the anchor at path, called via the calls named, and what
-// it calls. One that doesn't exist holds nothing when a rule names it
-// (pf calls an empty one), but a listing named it, so one that reads as
-// missing is one the guard reads by another name than pf's: a bypass. A
-// path the guard can't read (nameable) is a bypass too. What was read
-// already (with quick alike) isn't read again: it holds what it held.
+// anchor treats a missing anchor as empty when a rule names it (pf calls an
+// empty one). One a listing named exists, so if it reads as missing, the guard
+// reads it by another name than pf's: a bypass.
 func (w *anchorWalk) anchor(ctx context.Context, via, path string, quick, listed bool) error {
 	if path == GuardAnchor {
 		return nil
@@ -452,7 +347,6 @@ func (w *anchorWalk) anchor(ctx context.Context, via, path string, quick, listed
 	return w.ruleset(ctx, via, path, ls, quick)
 }
 
-// chain is the anchor calls via, then name.
 func chain(via, name string) string {
 	if via == "" {
 		return name
@@ -460,8 +354,6 @@ func chain(via, name string) string {
 	return via + " > " + name
 }
 
-// markRead says c, read with quick, hasn't been read yet, and marks it
-// read.
 func (w *anchorWalk) markRead(c anchorCall, quick bool) bool {
 	k := anchorWalkKey{c, quick}
 	if w.seen[k] {
@@ -471,8 +363,6 @@ func (w *anchorWalk) markRead(c anchorCall, quick bool) bool {
 	return true
 }
 
-// spend counts one more pfctl run; past maxEarlierReads it says so, once,
-// as a bypass, and refuses.
 func (w *anchorWalk) spend() bool {
 	w.runs++
 	if w.runs == maxEarlierReads+1 {
@@ -481,23 +371,16 @@ func (w *anchorWalk) spend() bool {
 	return w.runs <= maxEarlierReads
 }
 
-// bypassListing is what pf lists of the ways past the anchor but the
-// main ruleset: every name it skips, and the anchors under com.apple that
-// sort before the guard's.
+// bypassListing: skipped is every name pf skips, lo0 and the TUN included;
+// before, the anchors under com.apple that sort before the guard's.
 type bypassListing struct {
 	skipped, before []string
 }
 
-// readBypass reads them, for checkBypass and for diagnostics. A listing
-// pf refuses, or one the guard can't read, is a failure. com.apple
-// missing (answerNoAnchors) lists none: the guard's anchor, under it, is
-// missing too, which Apply's load and the poll's intact see.
+// readBypass lists none when com.apple is missing: the guard's anchor, under
+// it, is missing too, which load and intact see.
 func (g *IPv6Guard) readBypass(ctx context.Context) (bypassListing, error) {
-	ifcs, err := g.pf.run(ctx, nil, "-s", "Interfaces", "-v")
-	if err != nil {
-		return bypassListing{}, err
-	}
-	skips, err := SkippedNames(ifcs.stdout)
+	skips, err := readSkipped(ctx, g.pf)
 	if err != nil {
 		return bypassListing{}, err
 	}
@@ -509,10 +392,9 @@ func (g *IPv6Guard) readBypass(ctx context.Context) (bypassListing, error) {
 	return bypassListing{skipped: skips, before: before}, nil
 }
 
-// load loads e's anchor and reads it back. The load runs with pfctl's
-// rule optimizer off (`-o none`): the default, `basic`, re-orders rules
-// (and may merge them into a table), and saneRules expects the listing
-// in the order and shape the guard wrote.
+// load runs with pfctl's rule optimizer off (`-o none`): the default, `basic`,
+// re-orders rules (and may merge them into a table), and saneRules expects the
+// order and shape the guard wrote.
 func (g *IPv6Guard) load(ctx context.Context, e routetable.Exempt) (*appliedGuard, error) {
 	table, upstreams := exemptPrefixes(e), upstreamTargets(e)
 	if _, err := g.pf.run(ctx, []byte(anchorText(e.TUN, table, upstreams)), "-a", GuardAnchor, "-f", "-", "-o", "none"); err != nil {
@@ -535,8 +417,6 @@ func (g *IPv6Guard) load(ctx context.Context, e routetable.Exempt) (*appliedGuar
 	return &appliedGuard{exempt: e, table: table, rules: rules}, nil
 }
 
-// listRules lists the guard's anchor's rules; an anchor that doesn't
-// exist has none (AnchorMissing), and any other failure is an error.
 func (g *IPv6Guard) listRules(ctx context.Context) ([]string, error) {
 	b, _, err := rulesOf(ctx, g.pf, GuardAnchor, false)
 	if err != nil {
@@ -549,9 +429,6 @@ func (g *IPv6Guard) listTable(ctx context.Context, name string) ([]netip.Prefix,
 	return listTable(ctx, g.pf, GuardAnchor, name, false, "IPv6 guard")
 }
 
-// intact reports whether the anchor still holds exactly a: its rules as
-// listed after the load, line for line, and the table, entry for entry
-// (an entry added is a leak, one removed a refusal).
 func (g *IPv6Guard) intact(ctx context.Context, a *appliedGuard) bool {
 	rules, err := g.listRules(ctx)
 	if err != nil || !slices.Equal(rules, a.rules) {
@@ -561,41 +438,25 @@ func (g *IPv6Guard) intact(ctx context.Context, a *appliedGuard) bool {
 	return err == nil && slices.Equal(table, a.table)
 }
 
-// kill kills the IPv6 states pf holds to or from an address outside a's
-// exempt table: they would pass without the anchor. A direct upstream's
-// address is outside it (only DNS to it is exempt, and `-k` names hosts,
-// not ports): its states go too, and DNS goes on through its stateless
-// rule. A state is named by its
-// two ends, the host's own address and the other one (`pfctl -k local -k
-// remote` for one the host opened, `-k remote -k local` for one opened to
-// it); exempt ones and IPv4 ones are left alone. Killing a tunnelled
+// kill also kills states to a direct upstream's address: `-k` names hosts, not
+// ports, and DNS goes on through its stateless rule. Killing a tunnelled
 // connection's state is harmless: the anchor passes it statelessly.
 func (g *IPv6Guard) kill(ctx context.Context, a *appliedGuard) error {
 	return killStates(ctx, g.pf, g.own, a.exempts, false, "the guard refuses")
 }
 
-// flush empties the anchor: its rules, then its tables (`-F all` would
-// also flush pf's global state table and statistics). Whatever each -F
-// answered, succeeded or failed (what pfctl answers for an anchor that
-// doesn't exist is unrecorded), the anchor's listing after it decides:
-// no rule listed (an anchor that doesn't exist lists none, AnchorMissing),
-// then no guard table (noTable), is empty; anything else, a listing that
-// fails included, fails it with the -F's error and the listing's.
+// flush avoids `-F all`, which would also flush pf's global state table and
+// statistics. What pfctl's -F answers for an anchor that doesn't exist is
+// unrecorded, so the listing after it decides.
 func (g *IPv6Guard) flush(ctx context.Context) error {
 	return flushAnchor(ctx, g.pf, GuardAnchor, false, "IPv6 guard", exemptTable)
 }
 
-// Close flushes the anchor's rules and table, then releases the
-// references the guard still owes (a record write or a release failed
-// after pf was enabled anew), then the one it holds, or the one its
-// record holds from this boot (a fresh guard's Close is how a crashed
-// run's guard goes), and removes the record. The owed go first: pf stays
-// on by the guard's own reference while they are released (pf refuses
-// -X while off). A failure, a reference whose token can't be found
-// included, leaves the guard and its record in place for the next run's
-// routetable.Clear, under the route table's owner lock; the anchor goes
-// before the reference, so pf is never left off with the anchor still
-// meant to be in place. With no pfctl at all there is nothing to remove.
+// Close flushes the anchor before releasing the reference, so pf is never left
+// off with the anchor still meant to be in place. References still owed go
+// before the guard's own, which keeps pf on meanwhile (pf refuses -X while
+// off). A failure leaves the guard and its record for the next run's
+// routetable.Clear.
 func (g *IPv6Guard) Close() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -618,8 +479,6 @@ func (g *IPv6Guard) Close() error {
 	return nil
 }
 
-// guardUnsupported is err, wrapping routetable.ErrGuardUnsupported too
-// when there is no pfctl (errNoPfctl).
 func guardUnsupported(err error) error {
 	if errors.Is(err, errNoPfctl) && !errors.Is(err, routetable.ErrGuardUnsupported) {
 		return fmt.Errorf("%w: %w", routetable.ErrGuardUnsupported, err)
@@ -627,7 +486,6 @@ func guardUnsupported(err error) error {
 	return err
 }
 
-// forget removes the record and closes the guard.
 func (g *IPv6Guard) forget() error {
 	if err := g.pfEnabler.forget(); err != nil {
 		return err
@@ -636,11 +494,7 @@ func (g *IPv6Guard) forget() error {
 	return nil
 }
 
-// Watch polls the guard every guardPoll and signals, coalesced, when it
-// isn't whole any more: the last Apply failed (so a retry is due even
-// without the Enforcer's own), or, applied, the hook is gone or bypassed
-// (checkBypass included), pf is off, the anchor's rules or table changed.
-// pf has no event stream. The channel closes when ctx ends.
+// Watch signals, coalesced, on every poll that finds the guard not whole.
 func (g *IPv6Guard) Watch(ctx context.Context) (<-chan struct{}, error) {
 	g.mu.Lock()
 	closed := g.closed
@@ -670,12 +524,8 @@ func (g *IPv6Guard) Watch(ctx context.Context) (<-chan struct{}, error) {
 	return out, nil
 }
 
-// broken reports whether the guard isn't whole now; reading it back
-// failing counts as not whole. It reads pf's status first, failing or
-// not: pf passes anything while off, and someone else may turn it back
-// on before the next Apply reads it (a persistent bypass keeps the guard
-// failing, its states killed under that bypass), so pf seen off marks
-// the states stale.
+// broken reads pf's status first, failing or not: pf passes anything while
+// off, and someone else may turn it back on before the next Apply reads it.
 func (g *IPv6Guard) broken(ctx context.Context) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -686,10 +536,10 @@ func (g *IPv6Guard) broken(ctx context.Context) bool {
 	if onErr == nil && !on {
 		g.statesStale()
 	}
-	if g.failing || (onErr == nil && !on) {
+	if g.failing || g.hookInserts != hookInserts.Load() || (onErr == nil && !on) {
 		return true
 	}
-	main, err := g.checkHook(ctx)
+	main, err := checkHook(ctx, g.pf)
 	if err != nil {
 		g.statesStale() // pf may run no hook meanwhile
 		return true

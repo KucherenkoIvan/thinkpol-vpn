@@ -6,7 +6,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// NodeID is the map's opaque node id, as the transport port names it.
 type NodeID = transport.NodeID
 
 // Frames are what the path layer puts inside a link's packets. The link
@@ -17,20 +16,17 @@ type NodeID = transport.NodeID
 //	V1 packet:       kind=1 | hop limit [1] | destination [8] | source [8] | WireGuard message
 //	V1 probe, reply: kind=2, 3 | flags [1] | token [8]
 //
-// Flags: bit 0, the sender reads acks; bit 1, a close notice (a probe the
-// far end obeys by closing the link, without a reply). Seq and ack are per
-// link and serial numbers (RFC 1982): seq counts the frames a link writes
-// with seq and ack, from a random start, and ack is the newest seq the
-// link has read from the far end (docs/design/path-liveness.md, "Acks in
-// the frames"). A link writes V1 frames, which V1 nodes (from before acks)
-// read, until the far end shows it reads acks. A V1 probe with bit 0 set
-// carries the sender's first seq less one in the first four bytes of its
-// token, so a far end that switches on it has an ack to send before any
-// frame with seq and ack arrives.
+// Flags: bit 0, the sender reads acks; bit 1, a close notice (a probe the far
+// end obeys by closing the link, without a reply). Seq and ack are per link
+// and serial numbers (RFC 1982): seq starts at random, ack is the newest seq
+// read (docs/design/path-liveness.md, "Acks in the frames"). A link writes V1
+// frames, which nodes from before acks read, until the far end shows it reads
+// acks. A V1 probe with bit 0 set carries the sender's first seq less one in
+// the first four bytes of its token, so the far end has an ack to send at
+// once.
 //
-// Packets travel end to end and relays forward them by destination; probes
-// and their replies stay on one link. A frame of any other kind is dropped,
-// so a kind added later is ignored by nodes from before it.
+// A frame of any other kind is dropped, so a kind added later is ignored by
+// nodes from before it.
 const (
 	kindPacketV1   = 1
 	kindProbe      = 2
@@ -40,32 +36,23 @@ const (
 	flagReadsAcks = 1 << 0
 	flagClosing   = 1 << 1
 
-	// HeaderSize is what the path layer adds to every WireGuard message.
-	HeaderSize = 26
-	// headerSizeV1 is the V1 packet's header: no seq or ack.
-	headerSizeV1 = 18
-	// seqAckSize is what seq and ack add to a frame.
-	seqAckSize = HeaderSize - headerSizeV1
-	// MaxMessageSize is the largest WireGuard message the path layer
-	// carries: a link's packet minus the header.
+	HeaderSize     = 26
+	headerSizeV1   = 18
+	seqAckSize     = HeaderSize - headerSizeV1
 	MaxMessageSize = transport.MaxPacketSize - HeaderSize
-	// DefaultHopLimit is the hop limit a sender starts a packet with. Each
-	// relay takes one off and none forwards a packet that would arrive with
-	// zero, so a loop in the maps' routes drops a packet after at most
-	// DefaultHopLimit-1 relays.
+	// A loop in the maps' routes drops a packet after at most DefaultHopLimit-1
+	// relays.
 	DefaultHopLimit = 8
 
 	probeSize   = 18
 	probeSizeV1 = 10
 
-	// keepaliveSize is a WireGuard keepalive's length: a data message with
-	// no payload. Relays tell keepalives by length alone, and a frame
-	// carrying one expects no answer.
+	// A WireGuard keepalive is a data message with no payload. Relays tell it by
+	// length alone, and a frame carrying one expects no answer.
 	keepaliveSize = 32
 
-	// MinOverlayMTU is the smallest overlay TUN MTU any node runs with;
-	// wireguard-go caps padding there, so path's data-frame length rule
-	// keys off it.
+	// MinOverlayMTU is the smallest overlay TUN MTU any node runs with:
+	// wireguard-go caps padding there, so wgDataLen keys off it.
 	MinOverlayMTU = 576
 )
 
@@ -81,9 +68,6 @@ func putHeader(b []byte, h header) {
 	copy(b[10:18], h.src[:])
 }
 
-// parsePacket reads a packet frame's header, of either format, and where
-// its message starts. It refuses frames too short to carry a message and
-// frames that arrive with no hops left.
 func parsePacket(f []byte) (header, int, bool) {
 	var off int
 	switch f[0] {
@@ -104,8 +88,7 @@ func parsePacket(f []byte) (header, int, bool) {
 	return h, off, true
 }
 
-// seqAck returns where a frame keeps its seq and ack, or -1 for a V1
-// frame.
+// seqAck returns -1 for a V1 frame.
 func seqAck(f []byte) int {
 	switch {
 	case f[0] == kindPacket && len(f) > HeaderSize:
@@ -116,16 +99,14 @@ func seqAck(f []byte) int {
 	return -1
 }
 
-// toV1 rewrites a packet frame in place into a V1 packet and returns it:
-// the header moves up over seq and ack. f must have seq and ack.
+// toV1 works in place. f must have seq and ack.
 func toV1(f []byte) []byte {
 	copy(f[seqAckSize:HeaderSize], f[:headerSizeV1])
 	f[seqAckSize] = kindPacketV1
 	return f[seqAckSize:]
 }
 
-// fromV1 rewrites a V1 packet frame into one with seq and ack, in the
-// same buffer (cap(f) must allow seqAckSize more), and returns it; seq and
+// fromV1 works in the same buffer: cap(f) must allow seqAckSize more. Seq and
 // ack are left for the writer.
 func fromV1(f []byte) []byte {
 	n := len(f)
@@ -135,8 +116,7 @@ func fromV1(f []byte) []byte {
 	return f
 }
 
-// Frame buffers: one size for every frame, recycled from the moment a link
-// has written them or a WireGuard device has copied them out.
+// A buffer goes back once a link wrote it or WireGuard copied it out.
 var bufPool = sync.Pool{New: func() any {
 	b := make([]byte, transport.MaxPacketSize)
 	return &b
@@ -150,8 +130,8 @@ func getBuf() *[]byte {
 
 func putBuf(b *[]byte) { bufPool.Put(b) }
 
-// WireGuard message types, read only to tell what a message is for: the
-// path layer never looks further into one.
+// Read only to tell what a message is for: the path layer never looks further
+// into one.
 const (
 	wgInitiation = 1
 	wgResponse   = 2
@@ -159,11 +139,9 @@ const (
 	wgData       = 4
 )
 
-// wgDataLen reports whether n is a plausible WireGuard data message length.
 // wireguard-go pads plaintext to min(roundup16(len), sender MTU) before
-// sealing, so lengths are a multiple of 16 or a capped full-MTU on the
-// sender (>= MinOverlayMTU); the receiver's own MTU does not appear on the
-// wire.
+// sealing, so lengths are a multiple of 16 or a capped full MTU of the
+// sender's (>= MinOverlayMTU).
 func wgDataLen(n int) bool {
 	if n < 32 {
 		return false
@@ -172,10 +150,9 @@ func wgDataLen(n int) bool {
 	return content%16 == 0 || content >= MinOverlayMTU
 }
 
-// wgType returns the type of a message shaped like a WireGuard message
-// (its type, three zero bytes, and its type's size), or 0. The shape is no
-// proof: anything can be shaped so. It keeps plainly malformed junk from
-// counting as a sign of life.
+// wgType returns 0 for a message not shaped like a WireGuard one. The shape is
+// no proof: it only keeps plainly malformed junk from counting as a sign of
+// life.
 func wgType(m []byte) byte {
 	if len(m) < 4 || m[1] != 0 || m[2] != 0 || m[3] != 0 {
 		return 0
@@ -190,14 +167,9 @@ func wgType(m []byte) byte {
 	return 0
 }
 
-// keepalive reports whether m, a packet frame's message, is a WireGuard
-// keepalive: told by length alone (keepaliveSize), which no data message
-// carrying an IP packet has.
+// Told by length alone, which no data message carrying an IP packet has.
 func keepalive(m []byte) bool { return len(m) == keepaliveSize }
 
-// wgControlFrame reports whether f is a packet frame (either format)
-// carrying a WireGuard handshake message (initiation, response, cookie
-// reply) or a keepalive.
 func wgControlFrame(f []byte) bool {
 	_, off, ok := parsePacket(f)
 	if !ok {
@@ -212,25 +184,18 @@ func wgControlFrame(f []byte) bool {
 	return false
 }
 
-// livenessFrame reports whether f is liveness's own: a probe, a reply or a
-// close notice.
 func livenessFrame(f []byte) bool { return f[0] == kindProbe || f[0] == kindProbeReply }
 
-// closeNotice reports whether f says that its sender closes the link.
 func closeNotice(f []byte) bool { return f[0] == kindProbe && f[1]&flagClosing != 0 }
 
-// handshakeFrame reports whether f is a packet frame carrying a WireGuard
-// handshake message: wgControlFrame's, but for keepalives.
 func handshakeFrame(f []byte) bool {
 	_, off, _ := parsePacket(f)
 	return wgControlFrame(f) && !keepalive(f[off:])
 }
 
-// MessageBudget is the largest WireGuard message a link of t with shaping
-// s carries in units of at most maxUnit bytes (for a datagram transport,
-// the path MTU less the IP and UDP headers): transport.MaxPacket less
-// HeaderSize, never more than MaxMessageSize, never negative. WireGuard's
-// own data overhead (32 bytes) comes off it for the TUN's MTU.
+// maxUnit is, for a datagram transport, the path MTU less the IP and UDP
+// headers. WireGuard's own data overhead (32 bytes) comes off the result for
+// the TUN's MTU.
 func MessageBudget(t transport.Transport, s transport.Shaping, maxUnit int) int {
 	return max(min(transport.MaxPacket(t, s, maxUnit)-HeaderSize, MaxMessageSize), 0)
 }

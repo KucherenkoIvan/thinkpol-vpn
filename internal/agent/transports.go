@@ -14,28 +14,19 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 )
 
-// TransportOptions are how the node's transports are built.
 type TransportOptions struct {
-	// MarkSockets marks the links' sockets past the route table (below).
 	MarkSockets bool
-	// Options are config.json's options objects by transport name, each
-	// passed to its transport's Configure, over the built-in options.
+	// Options are config.json's options objects by transport name.
 	Options map[string]json.RawMessage
-	// Log gets what the transports report on their own
-	// (reality.Options.Log).
-	Log *slog.Logger
+	Log     *slog.Logger
 }
 
-// Transports is the node's transport registry: every transport a map may
-// name (udp, reality).
+// Transports is the node's transport registry: every transport a map may name.
 //
-// With MarkSockets, every link's socket carries routetable.Mark on Linux
-// and is bound to the physical interface on macOS
-// (routetable.SocketControl), so it bypasses the TUN however the route
-// table routes its destination: a device's links, where route-table
-// mode sends everything else into the TUN. A server's workers don't mark
-// (their namespaces route nothing into the TUN, and marking needs
-// CAP_NET_ADMIN over the namespace). Never WireGuard: it has no sockets.
+// MarkSockets makes every link's socket bypass the TUN however the route table
+// routes its destination: routetable.Mark on Linux, bound to the physical
+// interface on macOS. A server's workers don't mark: their namespaces route
+// nothing into the TUN, and marking needs CAP_NET_ADMIN over the namespace.
 func Transports(o TransportOptions) (*transport.Registry, error) {
 	var uo udp.Options
 	ro := reality.Options{NotSentAuto: true, Log: o.Log}
@@ -59,9 +50,8 @@ func Transports(o TransportOptions) (*transport.Registry, error) {
 	return reg, nil
 }
 
-// TransportConfigError is a transport's refusal of its options object
-// (Transport.Configure, a *transport.OptionError for one key), or options
-// for a transport the build doesn't have.
+// TransportConfigError is a transport's refusal of its options, or options for a
+// transport the build doesn't have.
 type TransportConfigError struct {
 	Name string
 	Err  error

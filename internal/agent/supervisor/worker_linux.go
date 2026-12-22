@@ -13,39 +13,34 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// worker is one space's worker across its restarts.
 type worker struct {
-	space   netmap.SpaceID
-	slot    int
-	link    string
-	transit transit
-	uid     uint32
-	inbound map[string][]transport.PeerLink // under Supervisor.mu
-	output  *logring.Ring
-	cg      *cgroup // nil when cgroups are unavailable
-	ctx     context.Context
-	cancel  context.CancelFunc
-	done    chan struct{} // closed once stopped and cleaned up
-	notify  chan struct{} // config changed; coalesced
-	// listenersChanged: the shared listeners changed; coalesced
+	space            netmap.SpaceID
+	slot             int
+	link             string
+	transit          transit
+	uid              uint32
+	inbound          map[string][]transport.PeerLink // under Supervisor.mu
+	output           *logring.Ring
+	cg               *cgroup // nil when cgroups are unavailable
+	ctx              context.Context
+	cancel           context.CancelFunc
+	done             chan struct{} // closed once stopped and cleaned up
+	notify           chan struct{} // config changed; coalesced
 	listenersChanged chan struct{}
-	// egressChanged: the space's egress changed, for its namespace's
-	// table; coalesced
-	egressChanged chan struct{}
+	egressChanged    chan struct{}
 
-	mu        sync.Mutex
-	config    []byte
-	egress    EgressGrant
-	dials     []Dial
-	seeds     func() [][]byte
-	pid       int
-	ready     bool
-	starts    int
-	startedAt time.Time
-	readyAt   time.Time
-	nextStart time.Time
-	lastExit  string
-	// lastExitReason is lastExit's code.
+	mu             sync.Mutex
+	config         []byte
+	egress         EgressGrant
+	dials          []Dial
+	seeds          func() [][]byte
+	pid            int
+	ready          bool
+	starts         int
+	startedAt      time.Time
+	readyAt        time.Time
+	nextStart      time.Time
+	lastExit       string
 	lastExitReason ExitReason
 }
 
@@ -73,8 +68,6 @@ func (s *Supervisor) newWorker(sp Space, slot int) *worker {
 	return w
 }
 
-// setConfig stores a new config and its seeds, and signals the running
-// worker to send them.
 func (w *worker) setConfig(config []byte, seeds func() [][]byte) {
 	w.mu.Lock()
 	same := string(w.config) == string(config)
@@ -85,22 +78,19 @@ func (w *worker) setConfig(config []byte, seeds func() [][]byte) {
 	}
 }
 
-// setEgress stores the space's egress grant and dials; applyTables tells
-// the running worker's loop once the root's tables follow.
+// setEgress doesn't wake the worker: apply does, once the root's tables follow.
 func (w *worker) setEgress(e EgressGrant, dials []Dial) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.egress, w.dials = e, slices.Clone(dials)
 }
 
-// egressRules are the space's egress grant and dials.
 func (w *worker) egressRules() (EgressGrant, []Dial) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.egress, slices.Clone(w.dials)
 }
 
-// signal wakes the worker's run loop through ch, coalescing.
 func (w *worker) signal(ch chan struct{}) {
 	select {
 	case ch <- struct{}{}:

@@ -8,13 +8,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// ReasonLoss: the link's outer connection keeps resending (LossWindows).
 const ReasonLoss = "loss"
 
-// The loss rule's numbers (LossWindows' defaults): a window is
-// DefaultLossWindow bytes sent within DefaultLossWindowAge, and
-// DefaultLossRun windows in a row at or over DefaultLossThreshold make a
-// link degraded.
+// LossWindows' defaults.
 const (
 	DefaultLossThreshold = 0.04
 	DefaultLossWindow    = 512 << 10
@@ -22,14 +18,11 @@ const (
 	DefaultLossRun       = 2
 )
 
-// LossWindows is a link's loss rule, its absolute part
-// (docs/design/link-health.md, "The built-in transports' reports"): it
-// cuts the outer connection's send counters, as read (Add), into windows
-// of at least Window bytes sent and judges each by its resent share. Run
-// windows in a row at or over Threshold make the link degraded with
-// ReasonLoss; a window under it makes it healthy again. A window older
-// than Age when it completes, or counters that went back (another
-// connection), start a new window unjudged, so a verdict rests on recent
+// LossWindows is a link's loss rule (docs/design/link-health.md, "The built-in
+// transports' reports"): it cuts the outer connection's send counters into windows of
+// at least Window bytes sent, and Run windows in a row at or over Threshold make the
+// link degraded. A window older than Age when it completes, or counters that went back
+// (another connection), start a new one unjudged, so a verdict rests on recent
 // traffic. Zero fields take the defaults. It is safe for concurrent use.
 type LossWindows struct {
 	Threshold float64
@@ -45,8 +38,6 @@ type LossWindows struct {
 	judged bool
 }
 
-// Add takes a reading of the counters at now and judges the window it
-// completes, if it does.
 func (w *LossWindows) Add(s transport.Resends, now time.Time) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -67,7 +58,6 @@ func (w *LossWindows) Add(s transport.Resends, now time.Time) {
 	}
 }
 
-// Report is the verdict on the windows judged so far.
 func (w *LossWindows) Report() transport.Report {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -77,15 +67,13 @@ func (w *LossWindows) Report() transport.Report {
 	return transport.Report{}
 }
 
-// Share is the latest judged window's resent share; false before one.
+// Share is the latest judged window's; false before one.
 func (w *LossWindows) Share() (float64, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.share, w.judged
 }
 
-// FormatShare is a resent share as a link's Diag shows it
-// (`resent_share`): a fraction, to the millionth.
 func FormatShare(share float64) string { return strconv.FormatFloat(share, 'f', 6, 64) }
 
 func (w *LossWindows) threshold() float64 {

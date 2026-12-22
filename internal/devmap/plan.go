@@ -27,10 +27,8 @@ import (
 	transportv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/transport/v1"
 )
 
-// transports are the transports a spec can use, each with the length of the
-// link secret Plan makes for it: udp's is the shared secret, reality's the
-// short id (credential and verifier). Only reality has settings, from the
-// server's reality section.
+// secretSize is the length of the link secret Plan makes: udp's is the shared
+// secret, reality's the short id (credential and verifier).
 var transports = map[string]struct {
 	t          transport.Transport
 	secretSize int
@@ -44,10 +42,8 @@ func transportNames() []string { return slices.Sorted(maps.Keys(transports)) }
 // Link is a pair of neighbours on paths: From dials To.
 type Link struct{ From, To int }
 
-// Links derives who dials whom from a spec's paths: every pair of
-// neighbours once, in order of first use. The node without endpoints (a
-// device) dials the one with; when both have endpoints, the one declared
-// first dials.
+// Links derives who dials whom from a spec's paths: the node without endpoints
+// (a device) dials the one with; when both have them, the one declared first.
 func Links(s *Spec) ([]Link, error) {
 	var links []Link
 	var errs []error
@@ -74,10 +70,8 @@ func Links(s *Spec) ([]Link, error) {
 	return links, errors.Join(errs...)
 }
 
-// Plan derives every node's section from a spec (see the package doc for
-// the rules) and returns the map's contents, recipients in the spec's node
-// order, and the nodes' names by id. Link secrets come from secrets
-// (RandomSecrets(nil) when nil: fresh on every call).
+// Plan returns recipients in the spec's node order (see the package doc for the
+// rules). Nil secrets are fresh on every call.
 func Plan(s *Spec, k Keys, version uint64, secrets Secrets) (netmap.Contents, Names, error) {
 	if secrets == nil {
 		secrets = RandomSecrets(nil)
@@ -124,8 +118,6 @@ func Plan(s *Spec, k Keys, version uint64, secrets Secrets) (netmap.Contents, Na
 	return c, p.names, nil
 }
 
-// planner is one Plan run: the spec, its keys and what the phases have
-// built so far, in Plan's order.
 type planner struct {
 	s       *Spec
 	k       Keys
@@ -140,8 +132,7 @@ type planner struct {
 	ipv6     []netip.Addr
 	sections []netmap.Section
 	header   []netmap.BlobRef
-	// realityKeys are the reality listener keys of the servers with reality
-	// endpoints, by node index: fresh per build, like link secrets.
+	// By node index: fresh per build, like link secrets.
 	realityKeys map[int]*ecdh.PrivateKey
 }
 
@@ -149,8 +140,6 @@ func (p *planner) fail(n Node, format string, args ...any) error {
 	return &Error{File: p.s.File, Pos: n.Pos, Msg: n.Name + ": " + fmt.Sprintf(format, args...)}
 }
 
-// resolveNodes takes each node's public keys: ids and names by id, names
-// by map key, and no two nodes on one key or id.
 func (p *planner) resolveNodes() error {
 	s := p.s
 	p.ids = make([]netmap.NodeID, len(s.Nodes))
@@ -173,9 +162,6 @@ func (p *planner) resolveNodes() error {
 	return nil
 }
 
-// assignAddresses fixes the overlay networks (the space's IPv6 network
-// from the keys when the spec leaves it out) and gives every node without
-// a fixed address the lowest free one.
 func (p *planner) assignAddresses() error {
 	s := p.s
 	p.v4, p.v6 = s.IPv4Network, s.IPv6Network
@@ -192,8 +178,6 @@ func (p *planner) assignAddresses() error {
 	return nil
 }
 
-// writeSections starts every section with its node's settings and the
-// blobs it names, and collects the header's blob set.
 func (p *planner) writeSections() error {
 	s := p.s
 	p.sections = make([]netmap.Section, len(s.Nodes))
@@ -234,9 +218,8 @@ func (p *planner) writeSections() error {
 	return nil
 }
 
-// makeRealityKeys gives every server with reality endpoints its listener's
-// X25519 key, from the link secrets' source: fresh on every build, seeded
-// for a lab spec.
+// makeRealityKeys takes the listeners' X25519 keys from the link secrets'
+// source: fresh on every build, seeded for a lab spec.
 func (p *planner) makeRealityKeys() error {
 	p.realityKeys = map[int]*ecdh.PrivateKey{}
 	for i, n := range p.s.Nodes {
@@ -254,9 +237,6 @@ func (p *planner) makeRealityKeys() error {
 	return nil
 }
 
-// endpointSettings are what a dialer of to's endpoints over tr needs
-// besides the credential: for reality, the first server name, the
-// listener's public key and the fingerprint.
 func (p *planner) endpointSettings(to int, tr string) ([]byte, error) {
 	if tr != reality.Name {
 		return nil, nil
@@ -268,13 +248,10 @@ func (p *planner) endpointSettings(to int, tr string) ([]byte, error) {
 	})
 }
 
-// addPeersAndRoutes makes peers of every path's ends and routes the
-// relays need, refusing forwarding loops.
 func (p *planner) addPeersAndRoutes() error {
 	s := p.s
-	// Peers and routes come from the paths: the ends are peers, each with
-	// its neighbour on the path as a first hop; every node in between routes
-	// to both ends through its neighbours.
+	// A path's ends are peers, each with its neighbour on the path as a first
+	// hop; every node in between routes to both ends through its neighbours.
 	addPeer := func(at, peer, firstHop int) {
 		sec := &p.sections[at]
 		j := slices.IndexFunc(sec.Peers, func(pp netmap.Peer) bool { return pp.ID == p.ids[peer] })
@@ -313,8 +290,8 @@ func (p *planner) addPeersAndRoutes() error {
 	return nil
 }
 
-// linkMTU is the map's network MTU for a link between a and b: the smaller
-// link_mtu of the two that set one, 0 if neither does.
+// linkMTU is the smaller link_mtu of the two ends that set one, 0 if neither
+// does.
 func linkMTU(a, b Node) uint32 {
 	m := max(a.LinkMTU, b.LinkMTU)
 	if a.LinkMTU > 0 && b.LinkMTU > 0 {
@@ -323,10 +300,8 @@ func linkMTU(a, b Node) uint32 {
 	return uint32(m) //nolint:gosec // 0, or dataplane.MinLinkMTU to 65535 (checker.linkMTU)
 }
 
-// addLinkSecrets gives each link one secret per transport the dialed node
-// has endpoints for: the dialer's credential, and the listener's verifier
-// (udp's shared secret and reality's short id are the same bytes on both
-// ends).
+// addLinkSecrets gives both ends the same bytes: udp's shared secret and
+// reality's short id are both credential and verifier.
 func (p *planner) addLinkSecrets() error {
 	s := p.s
 	for _, l := range p.links {
@@ -357,8 +332,7 @@ func (p *planner) addLinkSecrets() error {
 	return nil
 }
 
-// addDeviceSettings gives the devices their names, rules, presets and chains:
-// a server's section holds neither names nor rules.
+// addDeviceSettings skips servers: their sections hold neither names nor rules.
 func (p *planner) addDeviceSettings() error {
 	s := p.s
 	for i, n := range s.Nodes {
@@ -395,9 +369,8 @@ func (p *planner) addDeviceSettings() error {
 	return nil
 }
 
-// forwarding is the relays' routes in order of first use: at node at, to
-// dest, through next (in priority order), each next hop from the path that
-// introduced it.
+// forwarding is the relays' routes in order of first use: at node at, to dest,
+// through next (in priority order); from is the path that introduced each hop.
 type forwarding []route
 
 type route struct {
@@ -418,10 +391,9 @@ func (f *forwarding) add(at, dest, next int, from Pos) {
 	}
 }
 
-// checkLoops refuses routes that can send a packet in a circle: with
-// failover a relay may use any of its next hops, so the next-hop graph
-// toward each destination must have no cycle. Two paths that cross the
-// same relays in opposite directions make one.
+// checkLoops: with failover a relay may use any of its next hops, so the
+// next-hop graph toward each destination must have no cycle. Two paths that
+// cross the same relays in opposite directions make one.
 func (f forwarding) checkLoops(s *Spec) error {
 	type edge struct{ at, dest int }
 	hops := map[edge]int{}
@@ -498,8 +470,6 @@ func uniqueDests(f forwarding) []int {
 	return dests
 }
 
-// assign gives every node without a fixed address the lowest free host
-// address of network, in spec order.
 func assign(s *Spec, network netip.Prefix, fixed func(Node) netip.Addr) ([]netip.Addr, error) {
 	taken := map[netip.Addr]bool{network.Addr(): true}
 	for _, n := range s.Nodes {
@@ -526,8 +496,7 @@ func assign(s *Spec, network netip.Prefix, fixed func(Node) netip.Addr) ([]netip
 	return out, nil
 }
 
-// checkWithTransports has each transport check what Plan made for it, the
-// way a node's engine will before using it.
+// checkWithTransports checks what Plan made the way a node's engine will.
 func checkWithTransports(sec netmap.Section) error {
 	for _, l := range sec.Links {
 		for _, e := range l.Endpoints {
@@ -545,9 +514,8 @@ func checkWithTransports(sec netmap.Section) error {
 	return nil
 }
 
-// NextVersion is the version for a new build: the current Unix time, or
-// one past previous (the map being replaced) when that is a map of the same
-// space with a version at least as high, so nodes always take the new map.
+// NextVersion is the current Unix time, or one past previous if that is as high,
+// so nodes always take the new map. Another space's previous doesn't count.
 func NextVersion(now time.Time, previous []byte, trust netmap.Trust) uint64 {
 	v := uint64(max(now.Unix(), 1))
 	if m, err := netmap.Verify(previous, trust); err == nil && m.Header().Version >= v {
@@ -556,11 +524,9 @@ func NextVersion(now time.Time, previous []byte, trust netmap.Trust) uint64 {
 	return v
 }
 
-// Secrets makes the secret of the link from one node to another (by name)
-// over a transport, size bytes long.
+// Secrets makes a link's secret; from and to are node names.
 type Secrets func(from, to, transport string, size int) ([]byte, error)
 
-// RandomSecrets draws every secret from r (crypto/rand when nil).
 func RandomSecrets(r io.Reader) Secrets {
 	r = orCryptoRand(r)
 	return func(_, _, _ string, size int) ([]byte, error) {
@@ -570,16 +536,12 @@ func RandomSecrets(r io.Reader) Secrets {
 	}
 }
 
-// ErrNotLab refuses an insecure secrets seed for a spec that isn't a
-// lab's.
 var ErrNotLab = errors.New("an insecure secrets seed is for lab specs only (lab: true): the seed gives away every link")
 
-// InsecureSeededSecrets derives each link's secret from seed and the link
-// (HMAC-SHA256 of its ends and transport), so builds of one space give a
-// link the same secret whatever else changed, and a lab test can hand some
-// nodes a newer map and keep others on an older one. Never for a real
-// space: the seed gives away every link, so it is refused (ErrNotLab)
-// unless the spec says `lab: true`.
+// InsecureSeededSecrets gives a link the same secret in every build of one space
+// whatever else changed, so a lab test can hand some nodes a newer map and keep
+// others on an older one. The seed gives away every link, so only lab specs may
+// use it.
 func InsecureSeededSecrets(s *Spec, seed string) (Secrets, error) {
 	if !s.Lab {
 		return nil, fmt.Errorf("%s: %w", s.File, ErrNotLab)
@@ -596,7 +558,6 @@ func InsecureSeededSecrets(s *Spec, seed string) (Secrets, error) {
 	}, nil
 }
 
-// Build plans a spec and seals and signs the map.
 func Build(s *Spec, k Keys, version uint64, secrets Secrets) ([]byte, error) {
 	c, _, err := Plan(s, k, version, secrets)
 	if err != nil {
@@ -611,8 +572,6 @@ func Build(s *Spec, k Keys, version uint64, secrets Secrets) ([]byte, error) {
 	return env, err
 }
 
-// Rotate replaces the deployed map at path with a freshly credentialed one
-// from spec at the next version past what is already there.
 func Rotate(s *Spec, k Keys, path string) (version uint64, nbytes int, err error) {
 	previous, err := os.ReadFile(path)
 	if err != nil {
@@ -632,9 +591,7 @@ func Rotate(s *Spec, k Keys, path string) (version uint64, nbytes int, err error
 	return version, len(env), nil
 }
 
-// ReadLists reads each of the spec's list files with read (a path relative
-// to the spec's directory unless absolute), checks it is a GeoIP list blob
-// a node would hold, and sets its reference.
+// ReadLists reads the spec's list files and sets their references.
 func ReadLists(s *Spec, read func(path string) ([]byte, error)) error {
 	var errs []error
 	fail := func(l List, format string, args ...any) {

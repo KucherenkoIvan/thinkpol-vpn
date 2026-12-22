@@ -9,20 +9,16 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 )
 
-// egressBatch is how many packets an egress hands its WireGuard device per
-// read.
 const egressBatch = 32
 
-// Egress is the virtual TUN of one WireGuard device: it reads the packets
-// the router queued for it, and its writes go to the router's TUN, for the
-// node's own addresses only (and the internet on an exit: Table.Forward). It implements tun.Device; the WireGuard device
-// owns it and closes it.
+// Egress is the virtual TUN of one WireGuard device, which owns it and
+// closes it.
 type Egress struct {
 	r     *Router
 	name  string
 	queue chan *[]byte
 	mtu   atomic.Int32
-	pool  sync.Pool // packet buffers with room for an MTU
+	pool  sync.Pool
 
 	emu    sync.Mutex // events against Close
 	events chan tun.Event
@@ -35,22 +31,19 @@ type Egress struct {
 
 var _ tun.Device = (*Egress)(nil)
 
-// EgressStatus is what an egress did since it was added.
 type EgressStatus struct {
 	Name      string
 	MTU       int
-	Queued    int    // packets waiting for the WireGuard device now
-	Routed    uint64 // queued for the WireGuard device
-	Delivered uint64 // decrypted by the device and written to the TUN (a failed write counts none)
-	Forwarded uint64 // of those, for the internet: the node forwards them (Table.Forward)
-	NotLocal  uint64 // decrypted for a destination not the node's own (nor the internet, forwarding), dropped
-	QueueFull uint64 // dropped: the device fell behind
+	Queued    int
+	Routed    uint64
+	Delivered uint64 // a failed write counts none
+	Forwarded uint64 // of Delivered, for the internet
+	NotLocal  uint64 // neither the node's own address nor, forwarding, the internet's
+	QueueFull uint64
 	TooLarge  uint64 // dropped: longer than the device's buffer
 }
 
-// NewEgress adds an egress named name, unique among the router's egresses,
-// whose WireGuard device sees an MTU of mtu. Route destinations to it with
-// SetTable.
+// NewEgress adds an egress; name is unique among the router's egresses.
 func (r *Router) NewEgress(name string, mtu int) (*Egress, error) {
 	if mtu <= 0 || mtu > MaxPacket {
 		return nil, fmt.Errorf("router: egress %q: MTU %d out of range (1 to %d)", name, mtu, MaxPacket)
@@ -81,8 +74,6 @@ func (r *Router) NewEgress(name string, mtu int) (*Egress, error) {
 	return e, nil
 }
 
-// SetMTU changes the MTU the egress's WireGuard device sees; it learns
-// of it from an event.
 func (e *Egress) SetMTU(mtu int) error {
 	if mtu <= 0 || mtu > MaxPacket {
 		return fmt.Errorf("router: egress %q: MTU %d out of range (1 to %d)", e.name, mtu, MaxPacket)
@@ -104,7 +95,6 @@ func (e *Egress) SetMTU(mtu int) error {
 	return nil
 }
 
-// Status reports on the egress.
 func (e *Egress) Status() EgressStatus {
 	return EgressStatus{
 		Name:      e.name,
@@ -138,8 +128,6 @@ func (e *Egress) enqueue(p []byte) {
 	}
 }
 
-// Read implements tun.Device: it blocks until a packet is queued, then
-// hands over as many queued packets as bufs hold.
 func (e *Egress) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	var first *[]byte
 	select {
@@ -168,10 +156,7 @@ func (e *Egress) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	}
 }
 
-// Write implements tun.Device: packets for the node's own addresses (and,
-// on a forwarding egress, for the internet: Table.Forward) go to the
-// router's TUN, anything else is dropped and counted (NotLocal). It reports
-// every packet as written.
+// Write reports every packet as written, those it dropped (NotLocal) too.
 func (e *Egress) Write(bufs [][]byte, offset int) (int, error) {
 	if e.isDone.Load() {
 		return 0, os.ErrClosed
@@ -198,8 +183,7 @@ func (e *Egress) Write(bufs [][]byte, offset int) (int, error) {
 		}
 	}
 	// Linux's TUN reports a write in bytes, not packets, and a failed one
-	// doesn't say which packets it took: count the packets handed over, and
-	// none of a write that failed.
+	// doesn't say which packets it took: a failed write counts none.
 	n, err := e.r.tun.Write(out, offset)
 	if err != nil {
 		return n, err
@@ -211,8 +195,6 @@ func (e *Egress) Write(bufs [][]byte, offset int) (int, error) {
 	return len(bufs), nil
 }
 
-// keepDelivered returns the packets of kept and rest the egress delivers,
-// counting the others.
 func (e *Egress) keepDelivered(kept, rest [][]byte, offset int, c *compiled) [][]byte {
 	out := make([][]byte, len(kept), len(kept)+len(rest))
 	copy(out, kept)
@@ -227,23 +209,16 @@ func (e *Egress) keepDelivered(kept, rest [][]byte, offset int, c *compiled) [][
 	return out
 }
 
-// MTU implements tun.Device.
 func (e *Egress) MTU() (int, error) { return int(e.mtu.Load()), nil }
 
-// Name implements tun.Device.
 func (e *Egress) Name() (string, error) { return e.name, nil }
 
-// Events implements tun.Device.
 func (e *Egress) Events() <-chan tun.Event { return e.events }
 
-// File implements tun.Device; an egress has no file.
 func (e *Egress) File() *os.File { return nil }
 
-// BatchSize implements tun.Device.
 func (e *Egress) BatchSize() int { return egressBatch }
 
-// Close implements tun.Device: the egress leaves the router, and packets
-// still routed to it are dropped.
 func (e *Egress) Close() error {
 	e.once.Do(func() {
 		e.isDone.Store(true)

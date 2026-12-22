@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: []
 refs: [docs/design/api-overview-reference.md#status]
-owner: ""
-branch: ""
+owner: agent-tp-308
+branch: tp-308-honest-status
 ---
 
 ## Goal
@@ -32,3 +32,4 @@ With no relay answering, a device shows `tunnel: running` and `reach: none (no r
 ## Log
 - 2026-12-05 created in backlog (owner decision on status wording)
 - 2026-12-22 rewritten as one feature; absorbs TP-336
+- 2026-12-22 backlog → in-progress — owner: agent-tp-308, branch: tp-308-honest-status

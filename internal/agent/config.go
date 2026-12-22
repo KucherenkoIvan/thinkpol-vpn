@@ -14,116 +14,93 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
-// Mode is how a node runs its data plane.
 type Mode string
 
 const (
-	// ModeDevice, the default, runs one space's engine in-process, on
-	// the node's own TUN and sockets.
+	// ModeDevice runs one space's engine in-process, on the node's own TUN
+	// and sockets.
 	ModeDevice Mode = "device"
 	// ModeServer runs a supervisor that owns the public listeners and one
 	// sandboxed worker per space (docs/design/server-agent.md "Server agent").
 	ModeServer Mode = "server"
 )
 
-// Config is what `thinkpol up` runs with: how the node is located and
-// run, whose flags are the flag: and help: tags (config.BindFlags over
-// DefaultConfig), and its settings, which ApplySettings carries over from
-// FileConfig, the one place they are named, bounded and defaulted.
+// Config is how the node is located and run (the fields with flag: and help:
+// tags, bound by config.BindFlags) and its settings, which ApplySettings
+// carries over from FileConfig, the one place they are named, bounded and
+// defaulted.
 type Config struct {
-	// StateDir holds the node's keys, its map (see LoadState) and its
-	// ConfigFile.
 	StateDir string `flag:"state" help:"state directory: node.key, space.pub, map.bin and config.json"`
-	// MapFile is the map's path; empty means map.bin in StateDir.
-	MapFile string `flag:"map" help:"the map file, if not map.bin in the state directory"`
-	// NoConfig runs the node on its flags over the built-in defaults
-	// (builtinConfig), with no ConfigFile; refused beside one.
-	NoConfig bool `flag:"no-config" help:"run on the built-in defaults (mode tunnel, both transports) with no config.json; refused if there is one"`
-	// Connect brings a device's data plane up when the node starts;
-	// otherwise it waits for the local API's Connect. Not read with
-	// Service. A server always serves its spaces.
+	MapFile  string `flag:"map" help:"the map file, if not map.bin in the state directory"`
+	NoConfig bool   `flag:"no-config" help:"run on the built-in defaults (mode tunnel, both transports) with no config.json; refused if there is one"`
+	// Connect is not read with Service, or on a server, which always serves
+	// its spaces.
 	Connect bool `flag:"connect" help:"a device connects when it starts; otherwise it waits for thinkpol connect (not read with -service)"`
-	// Service is set by the service's definition: the device keeps its
-	// connect choice for the boot (ConnectRecord), and the device's
-	// connect-on-boot (DeviceFile, a member's toggle) decides the boot's
-	// first start. It needs the local API, without which nothing could
-	// change the choice.
-	Service bool `flag:"service" help:"run as the host's service: the device's connect-on-boot decides a boot's first start, a later start in the same boot comes back as the device was left"`
-	// APISocket is the local API's Unix socket, in a directory of its own;
-	// empty serves no local API.
+	// Service: the device keeps its connect choice for the boot
+	// (ConnectRecord), and its connect-on-boot (DeviceFile) decides the
+	// boot's first start.
+	Service   bool   `flag:"service" help:"run as the host's service: the device's connect-on-boot decides a boot's first start, a later start in the same boot comes back as the device was left"`
 	APISocket string `flag:"api-socket" help:"the local API's socket, in a directory of its own; empty: no local API"`
-	// APIGroup is the group (a name or a gid) whose members may use the
-	// local API besides root; if no such group exists, only root may.
+	// APIGroup is a name or a gid; if no such group exists, only root may use
+	// the local API.
 	APIGroup string `flag:"api-group" help:"the group whose members may use the local API besides root"`
 
-	// Mode is the node's own: the map's node kind never picks it (PRD
-	// A4: a node forwards nothing unless its operator runs it as a
-	// server). config.json's tunnel and network are ModeDevice, told apart
-	// by RouteScope.
+	// Mode is the node's own: the map's node kind never picks it (PRD A4: a
+	// node forwards nothing unless its operator runs it as a server).
+	// config.json's tunnel and network are ModeDevice, told apart by
+	// RouteScope.
 	Mode Mode
-	// Isolation is a server's: supervisor gives its space's worker
-	// namespaces of its own; container takes the container the server
-	// runs in as its one space's isolation, needing no SYS_ADMIN
-	// (docs/design/server-agent.md "Container mode").
+	// Isolation is a server's: supervisor gives each worker namespaces of its
+	// own; container takes the container the server runs in as its one space's
+	// isolation, needing no SYS_ADMIN (docs/design/server-agent.md "Container
+	// mode").
 	Isolation supervisor.Isolation
-	// LogLevel is debug, info, warn or error. Logs go to stderr and an
-	// in-memory ring, never to a file (PRD S2).
+	// Logs go to stderr and an in-memory ring, never to a file (PRD S2).
 	LogLevel string
-	// Interface names the overlay TUN; empty is the platform's default
-	// (tun.DefaultName).
+	// Interface empty is the platform's default (tun.DefaultName).
 	Interface string
-	// DNS runs the node's resolver (docs/design/routing.md "DNS is routing"): a
-	// device's answers its overlay names and resolves the rest by its
-	// rules, and the OS resolves through it while the device is
-	// connected; an exit's is the resolver devices ask through the
-	// tunnel.
+	// DNS runs the node's resolver (docs/design/routing.md "DNS is routing"):
+	// a device's OS resolves through it while connected; an exit's is what
+	// devices ask through the tunnel.
 	DNS bool
-	// DNSUpstreams are what the node's resolver asks: a device's domestic
-	// resolver, an exit's upstream. Empty: a device asks what the OS used,
-	// an exit the public resolvers (Quad9, then Cloudflare).
+	// DNSUpstreams empty: a device asks what the OS used, an exit the public
+	// resolvers (Quad9, then Cloudflare).
 	DNSUpstreams []netip.AddrPort
-	// EgressAllowed are prefixes an exit's spaces may reach although they
-	// are private or provider networks, which egress otherwise refuses
-	// (supervisor.Options.EgressAllowed): a network that is this node's
-	// internet.
+	// EgressAllowed are prefixes an exit's spaces may reach although egress
+	// otherwise refuses them as private or provider networks: a network that
+	// is this node's internet.
 	EgressAllowed []netip.Prefix
-	// KillSwitch and AllowLAN are a device's kill switch toggles until a
-	// member sets them through the local API (DeviceFile).
+	// KillSwitch and AllowLAN hold until a member sets them through the local
+	// API (DeviceFile).
 	KillSwitch, AllowLAN bool
-	// RouteScope is what a device takes into the tunnel: everything
-	// (routetable.RouteScopeAll, mode tunnel) or the other nodes' overlay
-	// addresses alone (routetable.RouteScopeOverlay, mode network), where
-	// the rules, chains and rule preset don't apply and there is no kill
+	// RouteScope is what a device takes into the tunnel: everything (mode
+	// tunnel) or the other nodes' overlay addresses alone (mode network),
+	// where the rules, chains and rule preset don't apply and there is no kill
 	// switch or IPv6 leak guard.
 	RouteScope routetable.RouteScope
 	// FailClosedAfterCrash keeps the kill switch's rules in place after a
-	// crash under the "everything" and "all but domestic" presets with the
-	// toggle off (PRD D4, "Crash posture"); false is the opt-out.
+	// crash under the "everything" and "all but domestic" presets even with
+	// the toggle off (PRD D4, "Crash posture").
 	FailClosedAfterCrash bool
-	// LossRedial is the loss rule of the links this node dials
+	// LossRedial covers the links this node dials
 	// (docs/design/path-liveness.md "Loss").
 	LossRedial path.LossRedial
-	// TransportOptions are config.json's transports.<name>.options by
-	// transport, each passed unread to its transport's Configure
-	// (TransportOptions.Options; ApplySettings checked them).
+	// TransportOptions are each transport's options, passed unread to its
+	// Configure; ApplySettings checked them.
 	TransportOptions map[string]json.RawMessage
 }
 
-// DefaultConfig is how a node is located and run unless its flags say
-// otherwise, with no settings yet (ApplySettings).
 func DefaultConfig() Config {
 	return Config{StateDir: DefaultStateDir, Connect: true, APISocket: DefaultAPISocket(), APIGroup: "thinkpol"}
 }
 
-// ConfigError is a configuration `thinkpol up` can't run with: the
-// operator's file's, or what the flags set. The command exits with
-// EX_CONFIG (78).
+// ConfigError is a configuration `thinkpol up` can't run with. The command
+// exits with EX_CONFIG (78).
 type ConfigError struct{ Err error }
 
 func (e *ConfigError) Error() string { return e.Err.Error() }
 func (e *ConfigError) Unwrap() error { return e.Err }
 
-// parseEgressPrefix reads one prefix an exit may still reach, masked.
 func parseEgressPrefix(s string) (netip.Prefix, error) {
 	p, err := netip.ParsePrefix(s)
 	if err != nil || p.Addr().Zone() != "" || p.Addr().Is4In6() {
@@ -132,12 +109,11 @@ func parseEgressPrefix(s string) (netip.Prefix, error) {
 	return p.Masked(), nil
 }
 
-// DefaultAPISocket is where the local API listens by default; empty where
-// it has no socket yet (Windows: a named pipe, TP-047). On macOS not under
-// /var/run, which is group-writable (root:daemon 0775) and so fails the
-// API's parent check, and not under /var, a symlink: /private/var/db is
-// root's alone all the way up. Not inside netcfg.StateDir either, which is
-// 0700: the API group couldn't reach the socket.
+// DefaultAPISocket is empty where the local API has no socket yet (Windows).
+// On macOS not under /var/run, which is group-writable (root:daemon 0775) and
+// so fails the API's parent check, and not under /var, a symlink:
+// /private/var/db is root's alone all the way up. Not inside netcfg.StateDir
+// either, which is 0700: the API group couldn't reach the socket.
 func DefaultAPISocket() string {
 	switch runtime.GOOS {
 	case "windows":
@@ -148,7 +124,6 @@ func DefaultAPISocket() string {
 	return "/run/thinkpol-api/api.sock"
 }
 
-// MapPath is the map file's path.
 func (c Config) MapPath() string {
 	if c.MapFile != "" {
 		return c.MapFile
@@ -156,9 +131,8 @@ func (c Config) MapPath() string {
 	return filepath.Join(c.StateDir, MapFileName)
 }
 
-// Validate rejects how a node is located and run where `thinkpol up`
-// can't, as a *ConfigError. The settings are checked where they are
-// resolved (ApplySettings), each error naming its key or flag.
+// Validate checks how a node is located and run; the settings are checked in
+// ApplySettings.
 func (c Config) Validate() error {
 	var errs []error
 	if c.StateDir == "" {
@@ -182,8 +156,7 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// checkInterfaceName accepts what Linux takes as a link name: 1 to 15
-// bytes, no '/', ':' or whitespace.
+// checkInterfaceName accepts what Linux takes as a link name.
 func checkInterfaceName(name string) error {
 	if name == "" || len(name) > 15 || name == "." || name == ".." {
 		return fmt.Errorf("interface name %q: want 1 to 15 characters", name)
@@ -196,7 +169,6 @@ func checkInterfaceName(name string) error {
 	return nil
 }
 
-// parseUpstream reads one DNS upstream, an IP (port 53) or an IP:port.
 func parseUpstream(s string) (netip.AddrPort, error) {
 	if a, err := netip.ParseAddr(s); err == nil && a.Zone() == "" {
 		return netip.AddrPortFrom(a.Unmap(), dns.Port), nil

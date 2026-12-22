@@ -10,19 +10,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// watchFile watches the file at path for changes: written and closed,
-// created, or renamed into its directory (inotify on the directory). The
-// watch is set up at once and signals from start on. own is how many
-// changes the caller made to the file itself since the set-up (each
-// write, renamed in or in place, is one): the changes made before start
-// are dropped when they are no more than own, and are one signal
-// otherwise, never a rename, as whose rename it was can't be told. A
-// signal is true when every change it stands for was a rename into the
-// path: a file renamed in was complete before it got the name, while one
-// created at the path (IN_CREATE fires at the open) may still be being
-// written. start's channel may be nil where that can't be watched;
-// callers poll too. start is called at most once, and closeWatch ends
-// the watch, started or not.
+// watchFile watches path's directory (inotify) from the call on, and signals
+// from start on. own is how many changes the caller made to the file itself
+// since the call: the changes before start are dropped when they are no more
+// than own, and are one signal otherwise, never a rename, as whose rename it
+// was can't be told. A signal is true when every change it stands for was a
+// rename into the path: a file renamed in was complete before it got the name,
+// while one created there (IN_CREATE fires at the open) may still be being
+// written. start's channel is nil where the directory can't be watched:
+// callers poll too. start is called at most once; closeWatch ends the watch,
+// started or not.
 func watchFile(path string) (start func(own int) <-chan bool, closeWatch func()) {
 	unwatched := func(int) <-chan bool { return nil }
 	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
@@ -79,9 +76,8 @@ func watchFile(path string) (start func(own int) <-chan bool, closeWatch func())
 	return start, closeWatch
 }
 
-// eachChange calls change with the mask of each event in buf that may
-// have changed the file called name: one about name, or a queue overflow
-// (events were lost, a creation among them maybe).
+// A queue overflow counts as a change to name: the events lost may have been
+// about it.
 func eachChange(buf []byte, name string, change func(mask uint32)) {
 	for off := 0; off+unix.SizeofInotifyEvent <= len(buf); {
 		ev := (*unix.InotifyEvent)(unsafe.Pointer(&buf[off]))
@@ -93,10 +89,9 @@ func eachChange(buf []byte, name string, change func(mask uint32)) {
 	}
 }
 
-// signal sends renamed on ch, or merges it into the signal not yet
-// received: a merged signal is a rename only if every change was. One
-// goroutine at a time sends on ch (start, then its reader), so once its
-// buffer is emptied the send can't block.
+// A merged signal is a rename only if every change was. One goroutine at a
+// time sends on ch (start, then its reader), so once its buffer is emptied the
+// send can't block.
 func signal(ch chan bool, renamed bool) {
 	select {
 	case ch <- renamed:

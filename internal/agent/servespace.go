@@ -15,19 +15,15 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// ServeSpace is a server's data plane for one space in its worker: it
-// waits for the supervisor's WorkerConfig, then runs RunDataPlane on its
-// own TUN with the supervisor's shared listeners as its inbound, applying
-// each newer map the supervisor sends. A worker has no device adapters
-// (DeviceHost): whatever its section says, it never touches the host's
-// route table or resolver configuration.
+// ServeSpace is a server's data plane for one space in its worker. A worker has no
+// device adapters: whatever its section says, it never touches the host's route
+// table or resolver configuration.
 func ServeSpace(log *slog.Logger, h WorkerHost) worker.Serve {
 	return serveSpace(log, DataPlane{Namespace: h})
 }
 
-// serveSpace is ServeSpace on base: its Namespace and private fields are
-// kept (workerDataPlane drops a Device, which no worker has), the rest
-// comes from the supervisor.
+// serveSpace keeps base's Namespace and private fields; the rest comes from the
+// supervisor.
 func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 	return func(ctx context.Context, s worker.Session) error {
 		first, m, err := firstConfig(ctx, s)
@@ -48,12 +44,10 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		defer cancel()
 		var badConfig atomic.Pointer[error]
 		maps := make(chan []byte, 1)
-		// A later config's changed upstreams follow into the running
-		// resolver (the supervisor recomputes them for every map); a
-		// resolver started later gets the latest from the data plane
-		// itself, so a map that stops and starts it doesn't bring the
-		// first config's back. The order is the uplink's as of the last
-		// map applied: an uplink change alone re-runs nothing here.
+		// The supervisor recomputes the upstreams for every map. A resolver
+		// started later gets the latest from the data plane itself, so a map
+		// that stops and starts it doesn't bring the first config's back. An
+		// uplink change alone re-runs nothing here.
 		ups := newUpstreamChanges(first.DNSUpstreams)
 		go func() {
 			if err := followConfigs(ctx, s, first, seeds, maps, ups.offer); err != nil {
@@ -68,8 +62,7 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		dp.Map, dp.Maps, dp.Registry = m, maps, reg
 		dp.Inbound = SharedInbound(ctx, reg, s.Listeners)
 		dp.dnsUpstreams = ups.changed
-		// The space's own figures only (TP-041 seals them into its
-		// telemetry).
+		// The space's own figures only.
 		dp.StatusAttrs = func() []any { return sharedAttrs(s, counters.Load()) }
 		err = RunDataPlane(ctx, dp)
 		if bad := badConfig.Load(); bad != nil {
@@ -79,9 +72,8 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 	}
 }
 
-// upstreamChanges passes the upstream lists of a worker's later configs
-// to its data plane (changed, latest-wins): a list only when it differs
-// from the last one passed, the first config's to begin with.
+// upstreamChanges passes a list on only when it differs from the last one passed,
+// the first config's to begin with.
 type upstreamChanges struct {
 	last    []netip.AddrPort
 	changed chan []netip.AddrPort
@@ -91,7 +83,7 @@ func newUpstreamChanges(first []netip.AddrPort) *upstreamChanges {
 	return &upstreamChanges{last: first, changed: make(chan []netip.AddrPort, 1)}
 }
 
-// offer passes c's upstreams on if they changed; one goroutine offers.
+// offer is called by one goroutine only.
 func (u *upstreamChanges) offer(c WorkerConfig) {
 	if slices.Equal(c.DNSUpstreams, u.last) {
 		return
@@ -104,9 +96,7 @@ func (u *upstreamChanges) offer(c WorkerConfig) {
 	u.changed <- c.DNSUpstreams
 }
 
-// firstConfig waits for the supervisor's first WorkerConfig and checks it
-// is for the worker's space, with a map the space signed; a nil map with
-// no error is ctx ending first.
+// firstConfig returns a nil map with no error when ctx ended first.
 func firstConfig(ctx context.Context, s worker.Session) (WorkerConfig, *netmap.Map, error) {
 	var first WorkerConfig
 	select {
@@ -132,9 +122,8 @@ func firstConfig(ctx context.Context, s worker.Session) (WorkerConfig, *netmap.M
 	return first, m, nil
 }
 
-// followConfigs passes each later config to forward and its map to maps,
-// latest-wins, until ctx ends or the configs do; a config that doesn't
-// decode, or changes the worker's keys or trust, is its error.
+// followConfigs passes each later config to forward and its map to maps. A config
+// that doesn't decode, or changes the worker's keys or trust, is its error.
 func followConfigs(ctx context.Context, s worker.Session, first WorkerConfig, seeds *worker.Seeds, maps chan []byte, forward func(WorkerConfig)) error {
 	for {
 		select {
@@ -152,8 +141,7 @@ func followConfigs(ctx context.Context, s worker.Session, first WorkerConfig, se
 				return err
 			}
 			forward(c)
-			// Seeds the new map doesn't name go; the ones it names came
-			// ahead of this config.
+			// The seeds the new map names came ahead of this config.
 			if next, err := netmap.Verify(c.Map, first.Trust); err == nil {
 				retainSeeds(seeds, next)
 			}
@@ -166,8 +154,6 @@ func followConfigs(ctx context.Context, s worker.Session, first WorkerConfig, se
 	}
 }
 
-// followCounters keeps the supervisor's latest shared-listener counters
-// for the space in counters, until ctx ends or they do.
 func followCounters(ctx context.Context, s worker.Session, counters *atomic.Pointer[ipc.SharedCounters]) {
 	for {
 		select {
@@ -182,9 +168,6 @@ func followCounters(ctx context.Context, s worker.Session, counters *atomic.Poin
 	}
 }
 
-// sharedAttrs are the space's shared-listener figures for its status
-// line: the session's drops and the supervisor's counters (nil: none
-// yet).
 func sharedAttrs(s worker.Session, counters *ipc.SharedCounters) []any {
 	var attrs []any
 	if s.SharedDrops != nil {
@@ -197,10 +180,6 @@ func sharedAttrs(s worker.Session, counters *ipc.SharedCounters) []any {
 	return attrs
 }
 
-// workerDataPlane is base as a worker's data plane on first: its keys,
-// interface, resolver and blobs (served from seeds), an exit when its
-// section allows egress, always meant to be up, and never with a
-// device's host adapters.
 func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds *worker.Seeds) DataPlane {
 	dp := base
 	dp.Device, dp.RouteTable = nil, false
@@ -219,7 +198,6 @@ func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds
 	return dp
 }
 
-// retainSeeds drops the seeds m's header doesn't list.
 func retainSeeds(seeds *worker.Seeds, m *netmap.Map) {
 	listed := map[[32]byte]bool{}
 	for _, ref := range m.Header().Blobs {

@@ -16,9 +16,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 )
 
-// The kill switch's pf objects: an anchor under Apple's hook that sorts
-// after the guard's (the guard counts any anchor before its own as a
-// bypass), its table, and the record of its own enable reference.
+// The anchor sorts after the guard's, which counts any anchor before its own
+// as a bypass.
 const (
 	KillSwitchAnchor = "com.apple/001.thinkpol-killswitch"
 	killSwitchTable  = "thinkpol_killswitch"
@@ -27,89 +26,60 @@ const (
 	killSwitchHeader = "# thinkpol firewall: the pf enable reference (pfctl -E) the kill switch holds; released with pfctl -X"
 )
 
-// KillSwitchPlace is where the host holds the kill switch, as a report
-// names it: the anchor, and the pf reference that keeps pf enabled for
-// it with its record.
 const KillSwitchPlace = "the pf anchor " + KillSwitchAnchor + ", its pf reference and record"
 
-// KillSwitch keeps everything but KillSwitchRules from leaving the
-// device, both families, with a pf anchor, KillSwitchAnchor, and its two
-// tables (what passes, and NoDNS), loaded together by one `pfctl -a <anchor> -f - -o none`
-// (killSwitchRules lists the rules), with pf enabled by a reference of
-// its own, recorded in netcfg.StateDir as the guard's is. The anchor and
-// the reference stay when the process dies; Close removes the anchor's
-// rules and table and releases the reference, a fresh kill switch's a
-// previous run's (its record, this boot).
+// KillSwitch keeps everything but KillSwitchRules from leaving the device with
+// a pf anchor and its two tables, pf enabled by a reference of its own. The
+// anchor and the reference stay when the process dies; a fresh kill switch's
+// Close removes them.
 //
-// Apply checks the main ruleset has Apple's hook (without it nothing is
-// enforced: an ordinary failure, retried), loads the anchor unless it
-// holds exactly what the last load left (the rules as pfctl listed them,
-// the tables entry for entry), enables pf, and kills the states, of
-// either family, whose other end isn't in the table: pf passes a state
-// without rules. A load pf took is enabled even when its read-back
-// fails: its rules are in pf, unchecked, and with pf off (a stock Mac)
-// they would be evaluated not at all; Apply then returns an error
-// wrapping [ErrKillSwitchInPlace], loads again at the next Apply, and
-// kills states again only when the text loaded changed (or pf was found
-// stale), as a good load does. Last, once the load (or the anchor found
-// intact), pf's enabling and the kill went cleanly, it reads the names pf
-// skips (checkSkipped): one but lo0 and, connected, the TUN fails Apply
-// with [ErrKillSwitchSkipped] (in place); while pf's reference is still
-// owed (a release that failed, a token unread), with the plain
-// [ErrKillSwitchInPlace] instead, so the next pass retries the release.
-// Unlike the guard it doesn't look for the other ways past its anchor
-// (quick passes above the hook, earlier anchors): the guard's anchor
-// sorts before it on purpose.
+// Unlike the guard it doesn't look for the other ways past its anchor (quick
+// passes above the hook, earlier anchors): the guard's anchor sorts before it
+// on purpose.
 type KillSwitch struct {
 	mu sync.Mutex
 	pfEnabler
 	own func() ([]netip.Addr, error)
 
-	// applied is what the last good load put in place, nil until then.
 	applied *appliedKillSwitch
-	// killStates: pf's states still need checking against applied.
+	// killStates: pf passes a state without rules.
 	killStates bool
-	// uncheckedKilled is the text of the last load whose read-back failed
-	// and whose refused states were killed since.
+	// passed: passedBefore found a rule at the last Apply.
+	passed bool
+	// uncheckedKilled is the text of the last load whose read-back failed and
+	// whose refused states were killed since.
 	uncheckedKilled string
 	closed          bool
 }
 
-// appliedKillSwitch is a load: its rules, the table loaded and the
-// anchor's rules as pfctl listed them after it.
+// appliedKillSwitch's listed is the anchor's rules as pfctl listed them after
+// the load.
 type appliedKillSwitch struct {
 	rules        KillSwitchRules
 	table, noDNS []netip.Prefix
 	listed       []string
-	// text is what was loaded.
-	text string
+	text         string
 }
 
-// allows reports whether the table lets anything out to addr.
 func (a *appliedKillSwitch) allows(addr netip.Addr) bool {
 	return slices.ContainsFunc(a.table, func(p netip.Prefix) bool { return p.Contains(addr) })
 }
 
-// NewKillSwitch returns the host's kill switch, its record in
-// netcfg.StateDir. Nothing changes until Apply or Close.
 func NewKillSwitch() *KillSwitch {
 	return newKillSwitch(execPfctl{path: pfctlPath, timeout: pfctlTimeout},
 		tokenStore{dir: netcfg.StateDir, boot: trusteddir.BootSession, record: killSwitchRecord, header: killSwitchHeader}, hostAddrs)
 }
 
-// SetDirectTimeout does nothing: pf can't expire Direct (KillSwitchRules).
+// SetDirectTimeout does nothing: pf can't expire Direct.
 func (k *KillSwitch) SetDirectTimeout(time.Duration) {}
 
 func newKillSwitch(pf pfctl, tokens tokenStore, own func() ([]netip.Addr, error)) *KillSwitch {
-	k := &KillSwitch{own: own, pfEnabler: pfEnabler{pf: pf, tokens: tokens}}
+	k := &KillSwitch{own: own, pfEnabler: pfEnabler{pf: pf, tokens: tokens, hookInserts: hookInserts.Load()}}
 	k.stale = func() { k.killStates = true }
 	return k
 }
 
-// Apply puts r in place: the anchor, then pf enabled by the kill
-// switch's reference, then the states the anchor would refuse killed.
-// Applying what is in place again reads it back and reloads it if it
-// differs. A failed load leaves what was there (one pf transaction).
+// Apply leaves what was there when a load fails (one pf transaction).
 func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 	if r.TUN != "" && !validInterface.MatchString(r.TUN) {
 		return fmt.Errorf("firewall: TUN %q isn't an interface name", r.TUN)
@@ -123,21 +93,25 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 		return errKillSwitchClosed
 	}
 	defer func() { err = killSwitchUnsupported(err) }()
-	if _, err := checkHook(ctx, k.pf); err != nil {
-		k.killStates = true // pf may evaluate no anchor meanwhile
+	main, overridden, err := k.ensureHook(ctx)
+	if err != nil {
 		return err
 	}
+	passed := passedBefore(main, r.TUN)
+	if k.passed && passed == nil {
+		k.killStates = true // the rule is gone, not the states it made
+	}
+	k.passed = passed != nil
+	overridden = errors.Join(overridden, passed)
 	if a := k.applied; a == nil || !a.rules.Equal(r) || !k.intact(ctx, a) {
 		k.applied = nil
 		a, loaded, err := k.load(ctx, r)
 		if err != nil && loaded {
-			// pf took the text: kill the states its table refuses, as
-			// after a good load, or a read-back that keeps failing leaves
-			// them passing. Not recorded as applied: the next Apply
-			// loads it again, but kills again only for another text (or
-			// pf found stale): killing at every Apply would cut the
-			// TUN's flows and the direct upstreams' TCP DNS connected,
-			// which the table doesn't hold, every 10 s.
+			// pf took the text, so enforce it and kill the states its table
+			// refuses. It isn't recorded as applied, so the next Apply loads
+			// it again, but kills again only for another text (or pf found
+			// stale): killing every 10 s would cut the TUN's flows and the
+			// direct upstreams' TCP DNS, which the table doesn't hold.
 			if a.text != k.uncheckedKilled {
 				k.killStates = true
 			}
@@ -151,7 +125,7 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 					k.killStates, k.uncheckedKilled = false, a.text
 				}
 			}
-			return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, errors.Join(err, kerr, after))
+			return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, errors.Join(overridden, err, kerr, after))
 		}
 		if err != nil {
 			return err
@@ -165,39 +139,41 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 		}
 	}
 	if err == nil {
-		if serr := k.checkSkipped(ctx, r.TUN); serr != nil {
+		if serr := errors.Join(overridden, k.checkSkipped(ctx, r.TUN)); serr != nil {
 			if after == nil {
-				return fmt.Errorf("%w: %w", ErrKillSwitchSkipped, serr)
+				return fmt.Errorf("%w: %w", ErrKillSwitchOverridden, serr)
 			}
-			// Not of the skips: the agent would hold off the retry that
-			// releases or reads pf's reference (after) with the skip.
+			// Not ErrKillSwitchOverridden: the agent would hold off the retry
+			// that releases or reads pf's reference (after) with it.
 			return fmt.Errorf("%w: %w", ErrKillSwitchInPlace, errors.Join(serr, after))
 		}
 	}
 	return errors.Join(err, after)
 }
 
-// checkSkipped reads the names pf skips (`set skip on`), as the guard's
-// checkBypass does, and fails when pf skips any but lo0 and tun: pf
-// evaluates no rule for its packets, so they all pass the anchor in
-// place. A listing pfctl refuses fails it too, and so does one without
-// lo0, which every Mac has and pfctl lists, skipped or not: it isn't a
-// listing that shows no skip. Apply alone wraps its error in
-// ErrKillSwitchSkipped. It only reports: a skip is someone else's
-// pf.conf.
-func (k *KillSwitch) checkSkipped(ctx context.Context, tun string) error {
-	out, err := k.pf.run(ctx, nil, "-s", "Interfaces", "-v")
-	if err != nil {
-		return err
-	}
-	skipped, err := SkippedNames(out.stdout)
-	listsLo0 := slices.ContainsFunc(lines(out.stdout), func(l string) bool {
+// passedBefore fails when a rule of the main ruleset above the hook lets
+// outgoing packets go before the kill switch sees them (lo0's and tun's it
+// passes anyway): another program's, which the hook went in after. pfctl prints
+// the direction, `quick` and the interface first.
+func passedBefore(main []byte, tun string) error {
+	for _, l := range mainUpToHook(main) {
 		f := strings.Fields(l)
-		return len(f) > 0 && f[0] == "lo0"
-	})
-	if err == nil && !listsLo0 {
-		err = errors.New("firewall: pfctl -s Interfaces -v lists no lo0")
+		q := slices.Index(f, "quick")
+		if q < 0 || f[0] != "pass" || f[1] == "in" {
+			continue
+		}
+		if len(f) > q+2 && f[q+1] == "on" && (f[q+2] == "lo0" || f[q+2] == tun) {
+			continue
+		}
+		return fmt.Errorf("firewall: pf lets packets out by `%s` before the kill switch sees them", l)
 	}
+	return nil
+}
+
+// checkSkipped fails when pf skips an interface but lo0 and tun. It only
+// reports: a skip is someone else's pf.conf.
+func (k *KillSwitch) checkSkipped(ctx context.Context, tun string) error {
+	skipped, err := readSkipped(ctx, k.pf)
 	if err != nil {
 		return err
 	}
@@ -208,10 +184,8 @@ func (k *KillSwitch) checkSkipped(ctx context.Context, tun string) error {
 	return fmt.Errorf("firewall: pf skips %s (`set skip on`), so the kill switch never sees its packets", strings.Join(skipped, ", "))
 }
 
-// load loads r's anchor and reads it back: the rules checked for their
-// words (checkListed), the tables entry for entry. loaded says pf took
-// the load, whatever the read-back found; when it did and the read-back
-// failed, a holds what was loaded, unchecked (no listing).
+// load reports loaded once pf took the load, whatever the read-back found; if
+// that failed, a holds what was loaded, without a listing.
 func (k *KillSwitch) load(ctx context.Context, r KillSwitchRules) (a *appliedKillSwitch, loaded bool, err error) {
 	var b lists.Builder
 	b.AddSet(r.Allow)
@@ -255,7 +229,6 @@ func (k *KillSwitch) listRules(ctx context.Context) ([]string, error) {
 	return readLines(b)
 }
 
-// intact reports whether the anchor still holds exactly a.
 func (k *KillSwitch) intact(ctx context.Context, a *appliedKillSwitch) bool {
 	listed, err := k.listRules(ctx)
 	if err != nil || !slices.Equal(listed, a.listed) {
@@ -269,12 +242,8 @@ func (k *KillSwitch) intact(ctx context.Context, a *appliedKillSwitch) bool {
 	return err == nil && slices.Equal(noDNS, a.noDNS)
 }
 
-// Close flushes the anchor's rules and tables, then releases the
-// references the kill switch holds or owes, or the one its record holds
-// from this boot (a previous run's). A failure leaves the rest in place
-// for another Close; the anchor goes first, so pf is never left off with
-// it meant to be in place. With no pfctl at all there is nothing to
-// remove.
+// Close flushes the anchor before releasing the reference, so pf is never left
+// off with the anchor meant to be in place.
 func (k *KillSwitch) Close() error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -296,8 +265,6 @@ func (k *KillSwitch) Close() error {
 	return nil
 }
 
-// killSwitchUnsupported is err, wrapping ErrKillSwitchUnsupported too
-// when there is no pfctl (errNoPfctl).
 func killSwitchUnsupported(err error) error {
 	if errors.Is(err, errNoPfctl) {
 		return fmt.Errorf("%w: %w", ErrKillSwitchUnsupported, err)
@@ -305,9 +272,8 @@ func killSwitchUnsupported(err error) error {
 	return err
 }
 
-// killSwitchUpstreams are the direct DNS upstreams the kill switch passes
-// DNS to, on their ports: link-local ones aside (pf can't name them
-// without their interface; allow-LAN lets them out).
+// killSwitchUpstreams leaves link-local ones out: pf can't name them without
+// their interface, and allow-LAN lets them out.
 func killSwitchUpstreams(ups []netip.AddrPort) []netip.AddrPort {
 	var out []netip.AddrPort
 	for _, ap := range ups {
@@ -334,14 +300,8 @@ func killSwitchUpstreams(ups []netip.AddrPort) []netip.AddrPort {
 //	pass out quick inet6 proto ipv6-icmp from any to ff00::/8 icmp6-type { 130, 131, 132, 143 } no state
 //	block return out quick all
 //
-// Outgoing only and stateless, as the guard's. The two blocks refuse DNS
-// (plain, DNS over TLS and DNS over QUIC) to NoDNS (the LAN while down
-// with allow-LAN), which the table passes otherwise; they are there,
-// over an empty table, in every shape. pf
-// can't match a hop
-// limit: neighbour discovery passes to any destination by its ICMPv6
-// type (nothing else; a router could forward it), MLD only to
-// multicast.
+// pf can't match a hop limit, so neighbour discovery passes to any destination
+// by its ICMPv6 type (a router could forward it), and MLD only to multicast.
 func killSwitchRules(tun string, upstreams []netip.AddrPort) []guardRule {
 	pass := func(w ...string) []string { return append([]string{"pass", "out", "quick"}, w...) }
 	rules := []guardRule{{"pass out quick on lo0 all no state", 1, pass("on", "lo0")}}

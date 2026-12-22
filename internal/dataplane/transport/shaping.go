@@ -14,88 +14,65 @@ import (
 )
 
 var (
-	// ErrInvalidShaping marks shaping settings that make no sense on any
-	// transport.
+	// ErrInvalidShaping: the settings make no sense on any transport.
 	ErrInvalidShaping = shaping.ErrInvalid
-	// ErrUnsupportedShaping marks shaping settings a transport can't honour.
-	// It refuses the link rather than shaping less than asked.
+	// ErrUnsupportedShaping: the transport can't honour the settings. It refuses
+	// the link rather than shaping less than asked.
 	ErrUnsupportedShaping = shaping.ErrUnsupported
-	// ErrSettingsRefused marks a live link closed because the table changed
-	// its settings or shaping to something the transport refuses (the
-	// cause wraps why); its credential is still in the table.
+	// ErrSettingsRefused: the table changed a live link's settings or shaping to
+	// something the transport refuses; the credential is still in the table.
 	ErrSettingsRefused = errors.New("transport: new link settings refused")
 )
 
-// Shaping is how one end of a link shapes what it sends (C6): the sizes and
-// rhythm of the units the transport puts on the wire (datagrams, records).
-// Each end has its own: the dialing end's comes with its [DialConfig], the
-// listening end's with its [PeerLink]. Receivers undo any shaping from the
-// wire format alone, so the ends never negotiate and need not agree. The
-// zero value is no shaping; the map encodes it as the protobuf message
-// thinkpol.transport.v1.Shaping ([ParseShaping], [Shaping.Marshal]), whose
-// rules live in package internal/shaping.
+// Shaping is how one end of a link shapes the units it puts on the wire
+// (datagrams, records). Receivers undo any shaping from the wire format alone, so
+// the ends never negotiate and need not agree. The map encodes it as
+// thinkpol.transport.v1.Shaping, whose rules live in package internal/shaping.
 //
-// An adapter honours every setting it accepts and refuses, with
-// [ErrUnsupportedShaping], a link that asks for one it doesn't implement
-// ([ShapingSupport]). Padding and cover units are inside the transport's
-// encryption, so shaping never weakens its authentication or replay
-// protection.
-//
-// Batching, jitter and held control packets delay what a link carries, so
-// a round trip measured through a shaped link is an upper bound: see
-// [Shaping.MaxDelay] and [ControlWriter].
+// An adapter refuses a link that asks for a setting it doesn't implement
+// ([ErrUnsupportedShaping]). Padding and cover units are inside the transport's
+// encryption, so shaping never weakens its authentication or replay protection.
 type Shaping struct {
 	Padding Padding
-	// BatchWindow is how long the sender may hold a packet to send it
-	// together with the next ones in one unit. Zero: never.
+	// BatchWindow is how long the sender may hold a packet to send it with the
+	// next ones in one unit.
 	BatchWindow time.Duration
-	// Jitter is the most a unit is delayed, chosen uniformly at random per
-	// unit. Zero: never.
+	// Jitter is the most a unit is delayed, uniformly at random per unit.
 	Jitter time.Duration
-	// CoverInterval is how often, about, an idle link sends a unit that
-	// carries no packet. Zero: no cover traffic.
+	// CoverInterval is about how often an idle link sends a unit that carries no
+	// packet.
 	CoverInterval time.Duration
 }
 
-// PaddingMode is how a sender grows the units it sends.
 type PaddingMode uint8
 
 const (
-	// PadNone sends units as they are.
 	PadNone PaddingMode = iota
-	// PadToBuckets grows each unit to the smallest bucket that holds it;
-	// units larger than every bucket go as they are.
+	// PadToBuckets grows each unit to the smallest bucket that holds it; larger
+	// units go as they are.
 	PadToBuckets
-	// PadRandom grows each unit by a uniformly random number of bytes in
-	// [Min, Max].
+	// PadRandom adds a uniformly random number of bytes in [Min, Max].
 	PadRandom
 )
 
-// Shaping limits that hold for every transport; adapters may be stricter.
+// Limits that hold for every transport; adapters may be stricter.
 const (
-	// MaxBuckets is the most bucket sizes a padding has.
 	MaxBuckets = shaping.MaxBuckets
-	// MaxShapingDelay bounds BatchWindow and Jitter: more would stall the
-	// TCP connections inside the tunnel.
-	MaxShapingDelay = shaping.MaxDelay
-	// MinCoverInterval and MaxCoverInterval bound CoverInterval.
+	// More would stall the TCP connections inside the tunnel.
+	MaxShapingDelay  = shaping.MaxDelay
 	MinCoverInterval = shaping.MinCoverInterval
 	MaxCoverInterval = shaping.MaxCoverInterval
 )
 
-// Padding is how a sender grows the units it sends, inside their
-// encryption. Sizes are of the unit on the wire: for a datagram transport
-// the UDP payload, for a stream transport the record it writes.
+// Padding sizes are of the unit on the wire: the UDP payload, or the record a
+// stream transport writes.
 type Padding struct {
 	Mode PaddingMode
-	// Buckets are the unit sizes of PadToBuckets, strictly ascending; the
-	// entries after the last are zero.
-	Buckets [MaxBuckets]uint16
-	// Min and Max bound what PadRandom adds.
+	// Buckets are strictly ascending; the entries after the last are zero.
+	Buckets  [MaxBuckets]uint16
 	Min, Max uint16
 }
 
-// Size is the size of a unit of size bytes once padded.
 func (p Padding) Size(size int) int {
 	switch p.Mode {
 	case PadToBuckets:
@@ -108,16 +85,15 @@ func (p Padding) Size(size int) int {
 			}
 		}
 	case PadRandom:
-		// math/rand/v2's global source is ChaCha8, seeded by the runtime from
-		// the OS: an observer can't predict it, which is all a padding length
-		// needs, and it costs no system call per packet.
+		// math/rand/v2's global source is ChaCha8, seeded from the OS: an observer
+		// can't predict it, which is all a padding length needs, and it costs no
+		// system call per packet.
 		return size + int(p.Min) + rand.IntN(int(p.Max-p.Min)+1) //nolint:gosec // see above
 	}
 	return size
 }
 
-// Growth is the most padding adds to a unit that no bucket rounds up:
-// what a transport's Overhead counts for it.
+// Growth is the most padding adds to a unit, buckets aside.
 func (p Padding) Growth() int {
 	if p.Mode == PadRandom {
 		return int(p.Max)
@@ -125,8 +101,8 @@ func (p Padding) Growth() int {
 	return 0
 }
 
-// ceiling is the largest unit, at most maxUnit bytes, whose padded size
-// is at most maxUnit too, as far as buckets go.
+// ceiling is the largest unit whose padded size is still at most maxUnit, as
+// far as buckets go.
 func (p Padding) ceiling(maxUnit int) int {
 	if p.Mode != PadToBuckets {
 		return maxUnit
@@ -147,35 +123,27 @@ func (p Padding) ceiling(maxUnit int) int {
 	return below
 }
 
-// MaxPacket is the largest packet a link of t with shaping s sends in
-// units of at most maxUnit bytes: for a datagram transport, the path's MTU
-// less the IP and UDP headers. The path layer budgets WireGuard's MTU from
-// it. It is 0 when s pads every packet past maxUnit (a bucket above
-// maxUnit with none at or below it).
+// MaxPacket is the largest packet a link of t with shaping s sends in units of at
+// most maxUnit bytes: for a datagram transport, the path's MTU less the IP and
+// UDP headers. It is 0 when s pads every packet past maxUnit.
 //
-// Overhead(s) alone is not the budget under bucket padding: a packet that
-// fits maxUnit unpadded still goes to the next bucket, which may not.
+// Overhead(s) alone is not the budget under bucket padding: a packet that fits
+// maxUnit unpadded still goes to the next bucket, which may not.
 func MaxPacket(t Transport, s Shaping, maxUnit int) int {
 	return min(max(s.Padding.ceiling(maxUnit)-t.Overhead(s), 0), MaxPacketSize)
 }
 
-// MaxDelay is the most this end's shaping delays a packet before it leaves:
-// BatchWindow plus Jitter. A control packet ([ControlWriter]) may wait up to
-// MaxControlHold more. A round trip measured through shaped links is an
-// upper bound, off by up to both ends' MaxDelay.
+// MaxDelay is the most this end's shaping delays a packet; a control packet
+// ([ControlWriter]) may wait up to MaxControlHold more.
 func (s Shaping) MaxDelay() time.Duration { return s.BatchWindow + s.Jitter }
 
-// IsZero reports whether s is no shaping.
 func (s Shaping) IsZero() bool { return s == Shaping{} }
 
-// Validate checks s against the rules every transport shares; errors match
-// ErrInvalidShaping.
 func (s Shaping) Validate() error {
 	_, err := s.message()
 	return err
 }
 
-// message is s as the map's message, checked.
 func (s Shaping) message() (*transportv1.Shaping, error) {
 	invalid := func(format string, args ...any) error {
 		return fmt.Errorf("%w: %s", ErrInvalidShaping, fmt.Sprintf(format, args...))
@@ -232,16 +200,12 @@ func (s Shaping) message() (*transportv1.Shaping, error) {
 	return pb, nil
 }
 
-// ShapingSupport is what an adapter's shaping implements.
 type ShapingSupport struct {
 	Padding, Batching, Jitter, Cover bool
 }
 
-// AllShaping supports every setting.
 var AllShaping = ShapingSupport{Padding: true, Batching: true, Jitter: true, Cover: true}
 
-// Check returns an error unless s is valid and asks only for what the
-// adapter implements; unsupported settings match ErrUnsupportedShaping.
 func (sup ShapingSupport) Check(s Shaping) error {
 	if err := s.Validate(); err != nil {
 		return err
@@ -262,9 +226,8 @@ func (sup ShapingSupport) Check(s Shaping) error {
 	return nil
 }
 
-// CheckBounds is Check for the adapter called name, which adds at most
-// maxRandom bytes of random padding and sends units of at most maxUnit
-// bytes, so no bucket may be larger. Errors start with name.
+// CheckBounds is Check for the adapter called name, which adds at most maxRandom
+// bytes of random padding and sends units of at most maxUnit bytes.
 func (sup ShapingSupport) CheckBounds(name string, s Shaping, maxRandom, maxUnit int) error {
 	if err := sup.Check(s); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
@@ -281,10 +244,8 @@ func (sup ShapingSupport) CheckBounds(name string, s Shaping, maxRandom, maxUnit
 	return nil
 }
 
-// ParseShaping decodes the map's thinkpol.transport.v1.Shaping; empty
-// bytes are no shaping. It rejects fields it doesn't know
-// (ErrUnsupportedShaping), so a node too old for a setting refuses the link
-// instead of ignoring the setting.
+// ParseShaping rejects fields it doesn't know (ErrUnsupportedShaping), so a node
+// too old for a setting refuses the link instead of ignoring the setting.
 func ParseShaping(b []byte) (Shaping, error) {
 	var s Shaping
 	if len(b) == 0 {
@@ -309,8 +270,7 @@ func ParseShaping(b []byte) (Shaping, error) {
 	return s, nil
 }
 
-// Marshal encodes s as the map carries it, what the controller writes and
-// ParseShaping reads, or says why s is invalid. No shaping is empty.
+// Marshal encodes s as the map carries it. No shaping is empty.
 func (s Shaping) Marshal() ([]byte, error) {
 	pb, err := s.message()
 	if err != nil || s.IsZero() {
@@ -323,9 +283,8 @@ func (s Shaping) Marshal() ([]byte, error) {
 	return b, nil
 }
 
-// SendStats is what one end of a link, or a listener's links together,
-// put on the wire, and what shaping cost: the overhead the lab weighs
-// against what shaping hides.
+// SendStats is what shaping cost on the wire, for one link or a listener's links
+// together.
 type SendStats struct {
 	Units        uint64 // datagrams or records
 	Packets      uint64
@@ -334,8 +293,7 @@ type SendStats struct {
 	WireBytes    uint64 // whole units, before IP and UDP or TCP headers
 }
 
-// Overhead is the wire bytes per packet byte, less one: 0.25 means a
-// quarter more on the wire than the packets themselves.
+// Overhead is the wire bytes per packet byte, less one.
 func (s SendStats) Overhead() float64 {
 	if s.PacketBytes == 0 {
 		return 0
@@ -343,12 +301,10 @@ func (s SendStats) Overhead() float64 {
 	return float64(s.WireBytes)/float64(s.PacketBytes) - 1
 }
 
-// SendMeter counts SendStats; it is safe for concurrent use.
 type SendMeter struct {
 	units, packets, packetBytes, paddingBytes, wireBytes atomic.Uint64
 }
 
-// Sent counts one unit.
 func (m *SendMeter) Sent(packets, packetBytes, paddingBytes, wireBytes int) {
 	m.units.Add(1)
 	m.packets.Add(uint64(packets))
@@ -357,7 +313,6 @@ func (m *SendMeter) Sent(packets, packetBytes, paddingBytes, wireBytes int) {
 	m.wireBytes.Add(uint64(wireBytes))
 }
 
-// Stats returns the counts so far.
 func (m *SendMeter) Stats() SendStats {
 	return SendStats{
 		Units:        m.units.Load(),

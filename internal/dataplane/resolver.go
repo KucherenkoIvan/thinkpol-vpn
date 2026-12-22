@@ -7,15 +7,12 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// Resolver is the node's resolver: Update replaces what it serves.
 type Resolver interface {
 	Update(c ResolverConfig)
 }
 
-// ResolverConfig is what the node's resolver serves.
 type ResolverConfig struct {
-	// Listen are the addresses to serve on: the node's overlay addresses.
-	// None: the resolver doesn't listen.
+	// Empty: the resolver doesn't listen.
 	Listen []netip.Addr
 	// Clients are the sources that may ask; anyone else is refused.
 	Clients []netip.Prefix
@@ -35,7 +32,6 @@ type ResolverConfig struct {
 	RouteAddr func(netip.Addr) NameRoute
 }
 
-// NameRouteKind is where a name's query goes.
 type NameRouteKind uint8
 
 const (
@@ -47,11 +43,9 @@ const (
 	ResolveBlock
 )
 
-// NameRoute is where one name's query goes.
 type NameRoute struct {
 	Kind NameRouteKind
-	// Via are the exit's overlay addresses, for ResolveTunnel: its
-	// resolver is there.
+	// The exit's overlay addresses, for ResolveTunnel.
 	Via []netip.Addr
 }
 
@@ -61,17 +55,9 @@ func (e *Engine) updateDNS() {
 	}
 }
 
-// dnsConfig is what the node's resolver serves now (docs/design/routing.md "DNS is
-// routing"):
-//
-//   - a device's, on its overlay addresses, for itself only: the names of
-//     the space's zone it may know (its own, and its WireGuard peers' now,
-//     so a peer the map took away is gone from DNS with it), and every
-//     other name by the rules: direct to the domestic upstream, a chain's
-//     to the resolver at its exit's overlay address, the rest blocked;
-//   - an exit's (a server that allows egress), on its overlay addresses,
-//     for the space's overlay: every name to its own upstream;
-//   - any other server's: none.
+// dnsConfig follows docs/design/routing.md "DNS is routing". A device knows
+// its own name and its WireGuard peers' now, so a peer the map took away is
+// gone from DNS with it.
 func (e *Engine) dnsConfig() ResolverConfig {
 	c := ResolverConfig{Overlay: slices.Clone(e.networks)}
 	switch {
@@ -81,9 +67,8 @@ func (e *Engine) dnsConfig() ResolverConfig {
 	case e.kind != netmap.NodeDevice:
 		return c
 	}
-	// The node's own processes reach its own addresses from them; a
-	// peer's address (whatever its WireGuard device allows it) is never
-	// one of them.
+	// The node's own processes reach its own addresses from them; a peer's
+	// address is never one of them.
 	c.Listen = slices.Clone(e.local)
 	for _, a := range e.local {
 		c.Clients = append(c.Clients, netip.PrefixFrom(a, a.BitLen()))
@@ -102,9 +87,7 @@ func (e *Engine) dnsConfig() ResolverConfig {
 	return c
 }
 
-// zoneNames are the names of the space's zone a device may know: its own,
-// and its WireGuard peers' (peers, by id), each a single label; a name two
-// nodes claim names neither (Build never makes one).
+// A name two nodes claim names neither.
 func (e *Engine) zoneNames(peers map[netmap.NodeID][]netip.Addr) map[string][]netip.Addr {
 	names := make(map[string][]netip.Addr)
 	claims := make(map[string]int)
@@ -127,9 +110,8 @@ func (e *Engine) zoneNames(peers map[netmap.NodeID][]netip.Addr) map[string][]ne
 	return names
 }
 
-// nameRoutes route a name by the rules compiled for names, and a reverse
-// name where its address's packets go: direct, through a chain to the
-// resolver at its exit's overlay address (peers, by id), or blocked.
+// nameRoutes send a chain's names to the resolver at its exit's overlay
+// address.
 func (e *Engine) nameRoutes(peers map[netmap.NodeID][]netip.Addr) (byName func(string) NameRoute, byAddr func(netip.Addr) NameRoute) {
 	names := e.nameRules
 	via := make(map[string][]netip.Addr, len(e.chainExit))

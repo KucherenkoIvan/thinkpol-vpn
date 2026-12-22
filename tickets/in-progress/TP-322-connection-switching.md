@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-320]
 refs: [docs/design/link-health.md#the-endpoint-rule-and-cooldowns]
-owner: ""
-branch: ""
+owner: agent-tp-322
+branch: tp-322-connection-switching
 ---
 
 ## Goal
@@ -35,3 +35,4 @@ In the lab, on a bad network: a dead connection moves on by itself, a lossy one 
 - 2026-12-12 created in backlog (link-health r6, approved by the owner 2026-12-12)
 - 2026-12-17 three `down` orderings from TP-320's review added to the acceptance
 - 2026-12-22 rewritten as one feature; absorbs TP-321, TP-323
+- 2026-12-22 backlog → in-progress — owner: agent-tp-322, branch: tp-322-connection-switching

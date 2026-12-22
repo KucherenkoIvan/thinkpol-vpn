@@ -2,6 +2,5 @@
 
 package agent
 
-// HostLock takes nothing here: no data plane on this OS yet (Supported
-// refuses before it is called).
+// HostLock takes nothing: there is no data plane on this OS yet.
 func HostLock() (func(), error) { return func() {}, nil }

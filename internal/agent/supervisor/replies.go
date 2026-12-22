@@ -11,34 +11,26 @@ import (
 )
 
 const (
-	// replyWindow is how long a remote end a link's live datagram came from
-	// stays a destination for the worker's replies. It is refreshed by
-	// every authenticated, fresh, non-replayed datagram, so an active link
-	// never loses it: WireGuard sends at least every 2 minutes on a live
-	// session (rekeys, and keepalives when configured), and the path
-	// layer probes each link every 2 s. NAT mappings expire on a similar
-	// scale, so an address quiet for longer is likely gone anyway.
+	// replyWindow is how long a link's remote end stays a destination for the
+	// worker's replies. An active link never loses it: WireGuard sends at least
+	// every 2 minutes on a live session, and the path layer probes each link
+	// every 2 s. NAT mappings expire on a similar scale.
 	replyWindow = 2 * time.Minute
 	// replyPeersPerLink bounds the remote ends one link keeps; a new one
 	// evicts that link's oldest, never another link's.
 	replyPeersPerLink = 8
-	// replySweep is how often, at most, a space's expired remote ends are
-	// swept: expiry is exact to within this.
-	replySweep = 10 * time.Second
+	replySweep        = 10 * time.Second
 )
 
-// route is one space's way to its current worker, across the worker's
-// restarts.
+// route is one space's way to its current worker, across the worker's restarts.
 type route struct {
 	space    transport.SpaceID
 	end      atomic.Pointer[workerSockets] // nil while no worker runs
 	counters counters
-	// peers is the reply tracker: where the worker's replies may go.
-	peers replyPeers
+	peers    replyPeers
 }
 
-// replyPeers owns the space's reply tracker: the remote ends the worker
-// may answer, per link, bounded and expiring.
+// replyPeers are the remote ends the space's worker may answer.
 type replyPeers struct {
 	mu      sync.Mutex
 	links   map[transport.NodeID]*linkRemotes
@@ -50,8 +42,8 @@ func newReplyPeers() replyPeers {
 	return replyPeers{links: map[transport.NodeID]*linkRemotes{}, remotes: map[replyKey]*remote{}}
 }
 
-// replyKey is a remote end as the worker names it: the listener, and the
-// address unmapped and without a zone (the IPC header carries neither).
+// replyKey is a remote end as the worker names it: unmapped and without a zone,
+// since the IPC header carries neither.
 type replyKey struct {
 	listener uint32
 	addr     netip.AddrPort
@@ -61,14 +53,12 @@ func keyOf(listener uint32, a netip.AddrPort) replyKey {
 	return replyKey{listener, netip.AddrPortFrom(a.Addr().Unmap().WithZone(""), a.Port())}
 }
 
-// remote is a remote end some of the space's links came from.
 type remote struct {
-	holders int            // links holding it
-	at      time.Time      // its latest refresh by any of them
+	holders int // links holding it
+	at      time.Time
 	to      netip.AddrPort // as received, zone included: where replies go
 }
 
-// linkRemotes are one link's latest remote ends.
 type linkRemotes struct {
 	n       int
 	entries [replyPeersPerLink]struct {
@@ -77,10 +67,7 @@ type linkRemotes struct {
 	}
 }
 
-// remember makes the remote end of a live datagram of link node a
-// destination for the space's replies for replyWindow. The link keeps its
-// latest replyPeersPerLink remote ends; a new one evicts the link's
-// oldest, which remember reports.
+// remember makes the source of a link's live datagram a destination for replies.
 func (p *replyPeers) remember(node transport.NodeID, key replyKey, to netip.AddrPort, now time.Time) (evicted bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -123,7 +110,7 @@ func (p *replyPeers) remember(node transport.NodeID, key replyKey, to netip.Addr
 	return evicted
 }
 
-// release drops one link's hold on a remote end; p.mu held.
+// release needs p.mu held.
 func (p *replyPeers) release(key replyKey) {
 	if rm := p.remotes[key]; rm != nil {
 		if rm.holders--; rm.holders <= 0 {
@@ -132,7 +119,7 @@ func (p *replyPeers) release(key replyKey) {
 	}
 }
 
-// sweep drops expired remote ends, at most once per replySweep; p.mu held.
+// sweep needs p.mu held.
 func (p *replyPeers) sweep(now time.Time) {
 	if now.Sub(p.swept) < replySweep {
 		return
@@ -154,7 +141,6 @@ func (p *replyPeers) sweep(now time.Time) {
 	}
 }
 
-// replyTo is where a reply to key goes, if the worker may send one.
 func (p *replyPeers) replyTo(key replyKey, now time.Time) (netip.AddrPort, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -165,12 +151,10 @@ func (p *replyPeers) replyTo(key replyKey, now time.Time) (netip.AddrPort, bool)
 	return rm.to, true
 }
 
-// reply sends a datagram a space's worker wrote out through the public
-// socket it names. A worker may only answer: the destination must be a
-// remote end one of its own links' live (authenticated, fresh, not
-// replayed) datagrams came from, through that listener, within
-// replyWindow. So a worker can't use the node's public address to reach
-// anyone else, whatever egress its space has.
+// reply sends out a datagram a space's worker wrote. The destination must be one that
+// an authenticated, fresh, non-replayed datagram of the space came from, through
+// that listener, within replyWindow: a worker can't use the node's public address to
+// reach anyone else, whatever egress its space has.
 func (s *shared) reply(space transport.SpaceID, h ipc.DatagramHeader, d []byte) {
 	r := (*s.routes.Load())[space]
 	if r == nil {

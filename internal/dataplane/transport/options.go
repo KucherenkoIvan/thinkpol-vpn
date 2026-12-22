@@ -11,9 +11,8 @@ import (
 	"strings"
 )
 
-// OptionError is a transport's refusal of one key of its options object
-// (Transport.Configure). Key is the option's own name; the node's
-// configuration names it under transports.<name>.options.
+// OptionError is a transport's refusal of one key of its options object. Key is
+// the option's own name, without transports.<name>.options.
 type OptionError struct {
 	Key string
 	Err error
@@ -22,11 +21,9 @@ type OptionError struct {
 func (e *OptionError) Error() string { return fmt.Sprintf("option %q: %v", e.Key, e.Err) }
 func (e *OptionError) Unwrap() error { return e.Err }
 
-// DecodeOptions reads a transport's options object into v, a pointer to a
-// struct whose fields are pointers tagged json:"key", so a key left out
-// stays nil. Empty options are an empty object. An unknown key, a null or
-// a value of the wrong type is an *OptionError naming the key: a typo
-// must never read as the default.
+// DecodeOptions reads a transport's options into v, a pointer to a struct whose
+// fields are pointers tagged json:"key", so a key left out stays nil. An unknown
+// key or a null is refused: a typo must never read as the default.
 func DecodeOptions(options json.RawMessage, v any) error {
 	if len(bytes.TrimSpace(options)) == 0 {
 		return nil
@@ -59,7 +56,6 @@ func DecodeOptions(options json.RawMessage, v any) error {
 	return nil
 }
 
-// jsonKind names what a value of t is in JSON.
 func jsonKind(t reflect.Type) string {
 	switch t.Kind() {
 	case reflect.Bool:

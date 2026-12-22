@@ -14,7 +14,6 @@ import (
 	"time"
 )
 
-// listener is one served address.
 type listener struct {
 	l      net.Listener
 	iface  string
@@ -22,9 +21,8 @@ type listener struct {
 	done   chan struct{}
 }
 
-// listenLoop keeps a listener on each of the plan's addresses, reopening
-// those that fail to open or stop on their own after ListenRetry, and
-// serves what they accept, until ctx ends.
+// listenLoop reopens listeners that fail to open or stop on their own after
+// ListenRetry.
 func (s *Service) listenLoop(ctx context.Context) {
 	var conns sync.WaitGroup
 	active := &activeConns{m: map[net.Conn]struct{}{}}
@@ -64,17 +62,15 @@ func (s *Service) listenLoop(ctx context.Context) {
 	}
 }
 
-// close closes l for listenLoop, so its end isn't taken for a failure, and
-// waits for its accept loop to end.
+// close marks l closed first, so its end isn't taken for a failure.
 func (l *listener) close() {
 	l.closed.Store(true)
 	_ = l.l.Close()
 	<-l.done
 }
 
-// blobListeners are listenLoop's listeners: those open, by address, and
-// when to open again, retryAfter on, those that failed to open or stopped
-// on their own; listen opens one, serve serves what it accepts.
+// blobListeners' retryAt is when to open again those that failed to open or
+// stopped on their own.
 type blobListeners struct {
 	open       map[netip.AddrPort]*listener
 	retryAt    map[netip.AddrPort]time.Time
@@ -84,16 +80,12 @@ type blobListeners struct {
 	serve      func(*listener)
 }
 
-// closeAll closes every open listener.
 func (b *blobListeners) closeAll() {
 	for _, l := range b.open {
 		l.close()
 	}
 }
 
-// prune closes the open listeners not on want or not on iface, forgets
-// those that stopped on their own, retrying them after retryAfter, and
-// forgets the pending retries of addresses not on want.
 func (b *blobListeners) prune(want map[netip.AddrPort]bool, iface string, now time.Time) {
 	for addr, l := range b.open {
 		switch {
@@ -112,10 +104,7 @@ func (b *blobListeners) prune(want map[netip.AddrPort]bool, iface string, now ti
 	}
 }
 
-// openWanted opens a listener on iface for each address on want that has
-// none and whose retry is due, and serves it; one that fails is retried
-// after retryAfter. It returns when the earliest pending retry is due
-// (zero: none is).
+// openWanted returns when the earliest pending retry is due (zero: none is).
 func (b *blobListeners) openWanted(want map[netip.AddrPort]bool, iface string, now time.Time) time.Time {
 	open, retryAt := b.open, b.retryAt
 	var next time.Time
@@ -156,8 +145,6 @@ func isDone(ch chan struct{}) bool {
 	}
 }
 
-// openListener opens the listener for addr: the test's overlay, or the
-// node's real one, bound to the overlay's TUN (iface).
 func (s *Service) openListener(addr netip.AddrPort, iface string) (net.Listener, error) {
 	if s.net.Listen != nil {
 		return s.net.Listen(addr)
@@ -197,7 +184,6 @@ func (a *activeConns) closeAll() {
 	}
 }
 
-// accept serves l's connections until it closes.
 func (s *Service) accept(ctx context.Context, l *listener, conns *sync.WaitGroup, active *activeConns, ended chan struct{}) {
 	for {
 		c, err := l.l.Accept()
@@ -229,8 +215,7 @@ func (s *Service) accept(ctx context.Context, l *listener, conns *sync.WaitGroup
 	}
 }
 
-// remoteAddr is a connection's peer address: inside the tunnel, the
-// overlay address WireGuard authenticated.
+// remoteAddr is, inside the tunnel, the overlay address WireGuard authenticated.
 func remoteAddr(c net.Conn) netip.Addr {
 	if a, ok := c.RemoteAddr().(*net.TCPAddr); ok {
 		return a.AddrPort().Addr().Unmap()
@@ -238,20 +223,16 @@ func remoteAddr(c net.Conn) netip.Addr {
 	return netip.Addr{}
 }
 
-// peerOfLocked is the current plan's peer with that overlay address (a
-// peer has several): who a connection counts against. The plan is the
-// access control, and this is the one place it is asked: when a
-// connection is admitted and before each chunk it is sent. That covers a
-// transfer within one map transition, for an address the new map drops
-// or reassigns to another peer in the same map: it gets no chunk after
-// the new plan is in, and its connection is reset (abort), so nothing
-// already buffered reaches it either.
+// peerOfLocked: the plan is the access control, and this is the one place it is
+// asked: when a connection is admitted and before each chunk it is sent. So an
+// address a new map drops or gives to another peer gets no chunk after the new
+// plan is in, and its connection is reset (abort), so nothing already buffered
+// reaches it either.
 func (s *Service) peerOfLocked(remote netip.Addr) (string, bool) {
 	key, ok := s.peerOf[remote]
 	return key, ok
 }
 
-// stillPeer reports whether remote still is key's under the current plan.
 func (s *Service) stillPeer(remote netip.Addr, key string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -259,13 +240,11 @@ func (s *Service) stillPeer(remote netip.Addr, key string) bool {
 	return ok && k == key
 }
 
-// errNotPeer is a connection from no peer of the plan.
 var errNotPeer = errors.New("blobs: not a peer")
 
-// admit takes a connection slot for remote's peer, or says the service is
-// busy, or that remote is no peer: through the tunnel every source is a
-// peer's overlay address (WireGuard's allowed IPs), so anything else came
-// from elsewhere (a process on the node itself) and gets nothing.
+// admit refuses a remote that is no peer: through the tunnel every source is a
+// peer's overlay address (WireGuard's allowed IPs), so anything else came from
+// elsewhere (a process on the node itself) and gets nothing.
 func (s *Service) admit(remote netip.Addr) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -292,7 +271,6 @@ func (s *Service) release(key string) {
 	}
 }
 
-// serveConn answers one request.
 func (s *Service) serveConn(ctx context.Context, c net.Conn) {
 	remote := remoteAddr(c)
 	idle := func() { _ = c.SetDeadline(time.Now().Add(s.limits.IdleTimeout)) }
@@ -326,9 +304,8 @@ func (s *Service) serveConn(ctx context.Context, c net.Conn) {
 	s.log.Debug("blob served", "blob", hex.EncodeToString(req.sha256[:6]), "peer", remote)
 }
 
-// readRequest reads c's request and returns it with the part of the held
-// blob it asks for; when that can't be served it answers c itself (bad
-// request, not here) or not at all (read failed), and returns false.
+// readRequest answers c itself when the request can't be served, and returns
+// false.
 func (s *Service) readRequest(c net.Conn) (request, []byte, bool) {
 	var b [requestSize]byte
 	if _, err := io.ReadFull(c, b[:]); err != nil {
@@ -356,9 +333,7 @@ func (s *Service) readRequest(c net.Conn) (request, []byte, bool) {
 	return req, data[req.offset:], true
 }
 
-// sendBlob writes the OK header and then rest to c in chunks, at the
-// serving rate and only while remote still is key's (else c is aborted),
-// calling idle before each chunk. False: it stopped short.
+// sendBlob returns false if it stopped short.
 func (s *Service) sendBlob(ctx context.Context, c net.Conn, remote netip.Addr, key string, rest []byte, idle func()) bool {
 	var head [responseHeaderSize]byte
 	head[0] = byte(statusOK)
@@ -395,8 +370,7 @@ func abort(c net.Conn) {
 	_ = c.Close()
 }
 
-// limiter is a token bucket shared by every transfer: rate bytes per
-// second, bursts of one chunk.
+// limiter is a token bucket shared by every transfer, in bytes per second.
 type limiter struct {
 	mu     sync.Mutex
 	rate   float64
@@ -411,8 +385,7 @@ func newLimiter(rate int64, now func() time.Time) *limiter {
 	return &limiter{rate: float64(rate), burst: burst, tokens: burst, last: now(), now: now}
 }
 
-// wait takes n tokens, waiting until the bucket has them (it may go into
-// debt, which later callers wait out).
+// wait may take the bucket into debt, which later callers wait out.
 func (l *limiter) wait(ctx context.Context, n int) error {
 	l.mu.Lock()
 	now := l.now()

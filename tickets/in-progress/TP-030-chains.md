@@ -5,11 +5,11 @@ milestone: M3
 area: dataplane
 stream: core
 repo: thinkpol-vpn
-size: L
-depends_on: [TP-015, TP-023, TP-199, TP-322]
+size: M
+depends_on: [TP-015, TP-023]
 refs: [R5, N9, docs/design/overlay.md#data-plane-every-node-one-binary]
-owner: ""
-branch: ""
+owner: agent-tp-030
+branch: tp-030-chains
 ---
 
 ## Goal
@@ -28,7 +28,8 @@ A rule can send traffic through a chain of nodes (entry, relays, exit), and diff
 In the lab, on a bad network: one rule leaves through `ru → nl` while another goes straight to `de`. A capture on the middle relay shows only ciphertext. A rule naming a chain the device doesn't have blocks its traffic, and status says so.
 
 ## Notes
-- Multi-relay forwarding already works in the path layer (`netmap.Section.Routes`); what is missing is chains in the map, the router's `chain:<name>` action and one WireGuard device per exit.
+- Most of this exists: chains and hop lists in the map, `chain:<name>` rules, one WireGuard device per exit, the check that two chains end at different exits, and a lab test with one relay (`TestEgressThroughAnExit`).
+- What is missing: a device getting only its own chains (today every device gets all of them), and proof that two chains with different exits, one of them with two relays, work at the same time.
 - The older, longer notes: `git show 6005a763:tickets/backlog/TP-030-chains.md`, `git show 6005a763:tickets/backlog/TP-317-need-to-know-exits.md`. Where they differ, this ticket wins.
 
 ## Log
@@ -39,3 +40,5 @@ In the lab, on a bad network: one rule leaves through `ru → nl` while another 
 - 2026-10-12 docs (TP-014 review): notes from egress on Linux
 - 2026-10-15 docs (backlog grooming): split note
 - 2026-12-22 rewritten as one feature; absorbs TP-317
+- 2026-12-22 size L → M and dependencies on TP-199 and TP-322 dropped: the code already does most of it
+- 2026-12-22 backlog → in-progress — owner: agent-tp-030, branch: tp-030-chains

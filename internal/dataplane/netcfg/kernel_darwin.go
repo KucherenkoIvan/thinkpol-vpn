@@ -19,14 +19,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// osKernel is the kernel through a PF_ROUTE socket (routes), sysctl RIB
-// dumps (golang.org/x/net/route) and interface ioctls. One fallback execs
-// a tool: removing an IPv6 address (`ifconfig <if> inet6 <addr> -alias`),
-// because the size of the in6_ifreq that SIOCDIFADDR_IN6 takes isn't
-// stable across macOS releases.
+// osKernel execs a tool for one thing, removing an IPv6 address: the size of
+// the in6_ifreq that SIOCDIFADDR_IN6 takes isn't stable across macOS releases.
 type osKernel struct {
 	mu  sync.Mutex
-	rt  int // routing socket for writes; its read side is shut
+	rt  int // for writes; its read side is shut
 	seq atomic.Int32
 }
 
@@ -35,13 +32,13 @@ func openKernel() (*osKernel, error) {
 	if err != nil {
 		return nil, fmt.Errorf("netcfg: routing socket: %w", err)
 	}
-	// Writes only: every routing change would otherwise queue here.
+	// Every routing change would otherwise queue here.
 	_ = unix.Shutdown(fd, unix.SHUT_RD)
 	return &osKernel{rt: fd}, nil
 }
 
-// socket opens a socket that exec'd children don't inherit (macOS has no
-// SOCK_CLOEXEC; ForkLock keeps a fork from happening in between).
+// socket opens a socket that exec'd children don't inherit: macOS has no
+// SOCK_CLOEXEC, and ForkLock keeps a fork from happening in between.
 func socket(family, typ, proto int) (int, error) {
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
@@ -96,10 +93,10 @@ func (k *osKernel) write(m *route.RouteMessage) error {
 	return err
 }
 
-// routeMessage is the routing message that adds or deletes r, as route(8)
-// writes it: a host route without a netmask, an IPv6 link-local gateway
-// with its zone embedded in the address (the KAME form the kernel
-// keeps), an interface route with a link-layer gateway naming its index.
+// routeMessage builds what route(8) writes: a host route without a netmask, an
+// IPv6 link-local gateway with its zone embedded in the address (the KAME form
+// the kernel keeps), an interface route with a link-layer gateway naming its
+// index.
 func routeMessage(typ int, r kroute, seq int) *route.RouteMessage {
 	addrs := make([]route.Addr, unix.RTAX_MAX)
 	addrs[unix.RTAX_DST] = inetAddr(r.dst.Addr(), 0)
@@ -134,7 +131,6 @@ func inetAddr(a netip.Addr, zone int) route.Addr {
 	return &route.Inet6Addr{IP: ip}
 }
 
-// maskOf is p's netmask as an address.
 func maskOf(p netip.Prefix) netip.Addr {
 	if p.Addr().Is4() {
 		m := ^uint32(0) << (32 - p.Bits())
@@ -150,8 +146,8 @@ func maskOf(p netip.Prefix) netip.Addr {
 	return netip.AddrFrom16(b)
 }
 
-// kernelRoute reads a routing message's route; false for one that isn't
-// IPv4 or IPv6, or whose netmask isn't a prefix.
+// kernelRoute is false for a route that isn't IPv4 or IPv6, or whose netmask
+// isn't a prefix.
 func kernelRoute(m *route.RouteMessage) (kroute, bool) {
 	if len(m.Addrs) <= unix.RTAX_NETMASK {
 		return kroute{}, false
@@ -199,8 +195,7 @@ func kernelRoute(m *route.RouteMessage) (kroute, bool) {
 	return r, true
 }
 
-// maskBits is the prefix length of a netmask; the kernel may cut its
-// trailing zero bytes off.
+// maskBits allows for the kernel cutting a netmask's trailing zero bytes off.
 func maskBits(b []byte) (int, bool) {
 	n, ended := 0, false
 	for _, x := range b {
@@ -254,8 +249,8 @@ func (k *osKernel) addrs(index int) ([]netip.Prefix, error) {
 	return out, nil
 }
 
-// ifaliasreq is SIOCAIFADDR's argument; on a point-to-point interface
-// dst is the peer, here the address itself.
+// ifaliasreq is SIOCAIFADDR's argument; Dst is the peer on a point-to-point
+// interface.
 type ifaliasreq struct {
 	Name [unix.IFNAMSIZ]byte
 	Addr unix.RawSockaddrInet4
@@ -311,9 +306,8 @@ func ifname(name string) (b [unix.IFNAMSIZ]byte, err error) {
 	return b, nil
 }
 
-// ioctl runs req on a socket of family. x/sys has libSystem wrappers for a
-// few interface ioctls only (the MTU's), not for the address and flag
-// ones, so this one is a direct syscall, which still works on macOS.
+// ioctl is a direct syscall, which still works on macOS: x/sys has libSystem
+// wrappers for the MTU's ioctls only, not for the address and flag ones.
 func ioctl(family int, req uint, arg unsafe.Pointer) error {
 	fd, err := socket(family, unix.SOCK_DGRAM, 0)
 	if err != nil {
@@ -394,9 +388,8 @@ func (k *osKernel) setUp(name string, up bool) error {
 	return ioctl(unix.AF_INET, unix.SIOCSIFFLAGS, unsafe.Pointer(&req))
 }
 
-// watchBuffer is the subscription's receive buffer: an Apply of tens of
-// thousands of routes floods it, which is still only a change (ENOBUFS
-// signals too).
+// watchBuffer: an Apply of tens of thousands of routes floods the
+// subscription. An overflow (ENOBUFS) still signals.
 const watchBuffer = 4 << 20
 
 func (k *osKernel) watch(ctx context.Context, events *watchTally) (<-chan struct{}, error) {
@@ -423,9 +416,9 @@ func (k *osKernel) watch(ctx context.Context, events *watchTally) (<-chan struct
 		buf := make([]byte, 16<<10)
 		for {
 			n, err := unix.Read(fd, buf)
-			// A watcher whose ctx ended (paused for an Enforce) still
-			// reads for up to a second: it must not count that Apply's
-			// own messages, or the next watcher's too.
+			// A watcher whose ctx ended (paused for an Enforce) still reads
+			// for up to a second: it must not count that Apply's own messages,
+			// or the next watcher's too.
 			if ctx.Err() != nil {
 				return
 			}
@@ -447,9 +440,6 @@ func (k *osKernel) watch(ctx context.Context, events *watchTally) (<-chan struct
 	return out, nil
 }
 
-// tally counts the routing messages of one read (b) into events, and
-// says whether any calls for an Apply; one that can't be parsed counts as
-// lost and does.
 func tally(b []byte, events *watchTally) bool {
 	msgs, err := route.ParseRIB(route.RIBTypeRoute, b)
 	if err != nil {
@@ -466,14 +456,9 @@ func tally(b []byte, events *watchTally) bool {
 	return apply
 }
 
-// eventOf says what kind of routing message m is if it may call for an
-// Apply, eventNone if not: an interface that changed or whose addresses
-// changed (its subnets), an unscoped route that came, went or changed,
-// but for thinkpol's own adds, or a scoped route of thinkpol's that went.
-// A route of thinkpol's (routeFlag) is eventOwnRoute, whoever changed it;
-// other software's is eventRoute.
-// The kernel's clones (neighbours, host caches) come and go all the time
-// and never matter.
+// eventOf is eventNone if m can't call for an Apply. The kernel's clones
+// (neighbours, host caches) come and go all the time and never matter; nor do
+// thinkpol's own adds.
 func eventOf(m route.Message) watchEvent {
 	switch m := m.(type) {
 	case *route.InterfaceMessage:
@@ -491,8 +476,7 @@ func eventOf(m route.Message) watchEvent {
 		}
 		ours := m.Flags&routeFlag != 0
 		if m.Flags&unix.RTF_IFSCOPE != 0 {
-			// Only a thinkpol route's going matters: another's scoped
-			// routes never compete with the tunnel's.
+			// Another's scoped routes never compete with the tunnel's.
 			if m.Type == unix.RTM_DELETE && ours {
 				return eventOwnRoute
 			}
@@ -508,14 +492,12 @@ func eventOf(m route.Message) watchEvent {
 	return eventNone
 }
 
-// getSeq numbers DefaultInterface's lookups.
 var getSeq atomic.Int32
 
-// DefaultInterface is the interface of the family's unscoped default route
-// (the primary network service's): what the links' sockets are bound to
-// on macOS (IP_BOUND_IF), asked of the kernel per call (RTM_GET, as
-// `route -n get default` does), so a socket opened after the network
-// changed follows it. ErrNoDefaultRoute when the family has none.
+// DefaultInterface is what the links' sockets are bound to on macOS
+// (IP_BOUND_IF): the interface of the family's unscoped default route. It asks
+// the kernel per call, so a socket opened after the network changed follows
+// it.
 func DefaultInterface(f Family) (name string, index int, err error) {
 	fd, err := socket(unix.AF_ROUTE, unix.SOCK_RAW, unix.AF_UNSPEC)
 	if err != nil {
@@ -529,10 +511,9 @@ func DefaultInterface(f Family) (name string, index int, err error) {
 	if f == IPv6 {
 		unspecified = netip.IPv6Unspecified()
 	}
-	// Replies go to every routing socket of the process: each lookup
-	// takes only its own (sequence number and family). A flood of
-	// routing messages can overflow the socket (ENOBUFS) or hold the
-	// reply up: the question is asked again, a few times.
+	// Replies go to every routing socket of the process, so each lookup takes
+	// only its own. A flood of routing messages can overflow the socket
+	// (ENOBUFS) or hold the reply up: ask again, a few times.
 	buf := make([]byte, 4096)
 	for range 3 {
 		seq := int(getSeq.Add(1))

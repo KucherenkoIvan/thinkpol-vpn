@@ -14,92 +14,67 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 )
 
-// The policy routing layout (Linux). Mark is also what link sockets carry
-// (SocketControl), so they skip Table.
+// The policy routing layout (Linux).
 const (
-	// Mark is the firewall mark on the transports' sockets.
-	Mark = 0x7470
-	// Table holds the tunnel's routes: the defaults into the TUN, an
-	// unreachable default behind each, a throw route per direct prefix and
-	// per link endpoint.
+	// Mark is on the transports' sockets, so they skip Table.
+	Mark  = 0x7470
 	Table = 0x7470
-	// PriorityLinks looks up the main table, without its default routes,
-	// for lookups bound to a physical interface: the kernel resolving the
-	// gateway of a route given with its device (a DHCP client's default
-	// route, also one inside the overlay's range or on a subnet not
-	// mirrored yet), and sockets bound to it, which routing can't keep in
-	// the tunnel anyway (the firewall's job).
+	// PriorityLinks looks up the main table, without its default routes, for
+	// lookups bound to a physical interface: the kernel resolving the gateway
+	// of a route given with its device (a DHCP client's default route), and
+	// sockets bound to it, which routing can't keep in the tunnel anyway (the
+	// firewall's job).
 	PriorityLinks = 5298
-	// PriorityOverlay looks the overlay's networks up in Table, before
-	// anything else unbound: no route in main (a DHCP server's classless route
-	// into the overlay's range, an on-link subnet overlapping it) gets
+	// PriorityOverlay comes before anything else unbound, so no route in main
+	// (a DHCP server's classless route, an overlapping on-link subnet) gets
 	// overlay traffic.
 	PriorityOverlay = 5299
-	// PriorityMain looks up the main table for the subnets the physical
-	// interfaces reach on-link inside the local ranges, and nothing else:
-	// no other route there (a DHCP server's classless routes, another
-	// VPN's, an "on-link" public subnet a hostile network hands out) beats
-	// the tunnel.
+	// PriorityMain looks up the main table for trusted on-link subnets only
+	// (TrustedOnLink), so no other route there beats the tunnel.
 	PriorityMain = 5300
 	// PriorityTunnel sends every packet without Mark to Table; what Table
-	// throws, and marked packets, go on to the main table and its
-	// physical default route.
+	// throws, and marked packets, go on to the main table.
 	PriorityTunnel = 5301
 	// unreachableMetric puts the unreachable routes behind the TUN's, so
-	// traffic is dropped whenever the TUN can't take it (no IPv6; for the
-	// overlay, the TUN down or gone too).
+	// traffic is dropped whenever the TUN can't take it.
 	unreachableMetric = 2048
 )
 
-// RouteScope is what a device's route table takes into the tunnel: config.json's
-// mode tunnel or network.
 type RouteScope string
 
 const (
-	// RouteScopeAll, the default: everything but what the rules send
-	// direct (PolicyRouting, SplitRoutes).
+	// RouteScopeAll: everything but what the rules send direct.
 	RouteScopeAll RouteScope = "all"
-	// RouteScopeOverlay: the other nodes' overlay addresses alone
-	// (Want.Nodes), beside another VPN that keeps everything else.
+	// RouteScopeOverlay: the other nodes' overlay addresses alone, beside
+	// another VPN that keeps everything else.
 	RouteScopeOverlay RouteScope = "overlay"
 )
 
-// Want is what route-table enforcement puts in place.
 type Want struct {
-	// RouteScope is what goes into the TUN; anything but
-	// RouteScopeOverlay is RouteScopeAll. RouteScopeOverlay lays out TUN,
-	// Nodes and IPv6 alone (nodeRouting, nodeRoutes): not the overlay's
-	// networks, the direct set, the endpoints or the upstreams.
+	// RouteScope is RouteScopeAll unless RouteScopeOverlay, which uses TUN,
+	// Nodes and IPv6 alone.
 	RouteScope RouteScope
-	// Nodes are the other nodes' overlay addresses, from the map: with
-	// RouteScopeOverlay the only destinations routed into the TUN.
+	// Nodes are the other nodes' overlay addresses, used with
+	// RouteScopeOverlay only.
 	Nodes []netip.Addr
-	// TUN is the overlay interface: everything not direct goes there.
-	TUN string
-	// Overlay are the space's overlay networks, looked up in the main
-	// table (the TUN's own routes) ahead of everything else.
+	TUN   string
+	// Overlay are the space's overlay networks.
 	Overlay []netip.Prefix
-	// Direct are the destinations that go around the tunnel, through the
-	// physical default route (the rules' direct set). Nil is none.
+	// Direct are the destinations that go around the tunnel. Nil is none.
 	Direct *lists.Set
-	// Bypass are the link endpoints: always around the tunnel, so links
-	// never loop into it, whatever marks they carry.
+	// Bypass are the link endpoints: always around the tunnel, so links never
+	// loop into it, whatever marks they carry.
 	Bypass []netip.Addr
-	// IPv6 says the TUN carries IPv6. Without it IPv6 is unreachable but
-	// for direct destinations and endpoints: it never leaks around the
-	// tunnel.
+	// IPv6 says the TUN carries IPv6. Without it IPv6 is unreachable but for
+	// direct destinations and endpoints: it never leaks around the tunnel.
 	IPv6 bool
 	// Upstreams are the resolver's direct DNS upstreams. On macOS their
-	// sockets are bound to the physical interface (SocketControl), which
-	// reaches only what a route on that interface reaches: each gets a
-	// route scoped to the interface (one only such sockets use), unless
-	// it is on-link. Linux's sockets carry the mark instead: unused there.
-	// The guard exempts them too (GuardFor), for an OS without marks: to
-	// their port, so they carry it.
+	// sockets are bound to the physical interface, so each needs a route
+	// scoped to it unless it is on-link; Linux's sockets carry the mark
+	// instead. The guard exempts DNS to them, hence the ports.
 	Upstreams []netip.AddrPort
 }
 
-// Equal reports whether w and o put the same routes in place.
 func (w Want) Equal(o Want) bool {
 	return w.RouteScope == o.RouteScope && slices.Equal(bypass(w.Nodes), bypass(o.Nodes)) &&
 		w.TUN == o.TUN && w.IPv6 == o.IPv6 && w.Direct.Equal(o.Direct) &&
@@ -107,8 +82,6 @@ func (w Want) Equal(o Want) bool {
 		slices.Equal(upstreams(w.Upstreams), upstreams(o.Upstreams))
 }
 
-// upstreams sorts and deduplicates valid upstreams, unmapped and without
-// zones (as bypass does their addresses).
 func upstreams(aps []netip.AddrPort) []netip.AddrPort {
 	out := make([]netip.AddrPort, 0, len(aps))
 	for _, ap := range aps {
@@ -120,7 +93,6 @@ func upstreams(aps []netip.AddrPort) []netip.AddrPort {
 	return slices.Compact(out)
 }
 
-// upstreamAddrs are the addresses of upstreams(aps), each once.
 func upstreamAddrs(aps []netip.AddrPort) []netip.Addr {
 	var out []netip.Addr
 	for _, ap := range upstreams(aps) {
@@ -129,8 +101,6 @@ func upstreamAddrs(aps []netip.AddrPort) []netip.Addr {
 	return slices.Compact(out)
 }
 
-// bypass sorts and deduplicates valid addresses, unmapped and without
-// zones: endpoints, node addresses.
 func bypass(addrs []netip.Addr) []netip.Addr {
 	out := make([]netip.Addr, 0, len(addrs))
 	for _, a := range addrs {
@@ -142,7 +112,6 @@ func bypass(addrs []netip.Addr) []netip.Addr {
 	return slices.Compact(out)
 }
 
-// prefixes sorts and deduplicates masked, valid prefixes.
 func prefixes(ps []netip.Prefix) []netip.Prefix {
 	out := make([]netip.Prefix, 0, len(ps))
 	for _, p := range ps {
@@ -159,15 +128,10 @@ func prefixes(ps []netip.Prefix) []netip.Prefix {
 	return slices.Compact(out)
 }
 
-// TrustedOnLink is whether one of the physical interfaces' on-link
-// subnets keeps its main-table lookup ahead of the tunnel: only one lying
-// entirely inside the local ranges (lists.Local: RFC 1918 LANs,
-// link-local, ULA) and inside direct, the destinations the rules send
-// around the tunnel. Whatever public subnet a network makes "on-link" (a
-// DHCP address 1.1.1.50/24, a PPP peer, a router advertisement's prefix:
-// TunnelCrack's LocalNet) goes through the tunnel like any other
-// destination, and so does a private one the rules tunnel or block: a
-// hostile network can't widen what goes direct.
+// TrustedOnLink is whether an on-link subnet keeps its main-table lookup ahead
+// of the tunnel: only one entirely inside the local ranges and inside direct.
+// Any other goes through the tunnel, so a hostile network can't widen what
+// goes direct by making a public subnet "on-link" (TunnelCrack's LocalNet).
 func TrustedOnLink(p netip.Prefix, direct *lists.Set) bool {
 	if !p.IsValid() || p.Bits() == 0 {
 		return false
@@ -180,7 +144,6 @@ func TrustedOnLink(p netip.Prefix, direct *lists.Set) bool {
 	return set.Minus(lists.Local()).IsEmpty() && set.Minus(direct).IsEmpty()
 }
 
-// TUNUp reports whether s shows w's TUN up, able to hold its routes.
 func TUNUp(w Want, s netcfg.Survey) bool {
 	for _, l := range s.Links {
 		if l.Name == w.TUN {
@@ -199,8 +162,7 @@ func overlaps(p netip.Prefix, among []netip.Prefix) bool {
 	return false
 }
 
-// PolicyRouting is w as netcfg configuration for Linux, for each family,
-// given the OS's routing (s):
+// PolicyRouting is w as netcfg configuration for Linux, for each family:
 //
 //	rule 5298: oif <every link but the TUN and lo> lookup main suppress_prefixlength 0
 //	rule 5299: to <overlay network> lookup 0x7470
@@ -212,11 +174,9 @@ func overlaps(p netip.Prefix, among []netip.Prefix) bool {
 //	              unreachable default metric 2048 (IPv4 only while the TUN is down)
 //	              throw <direct prefix>, throw <endpoint>
 //
-// Direct traffic and endpoints are thrown on to the main table, so they
-// follow the physical default route wherever it points: nothing here names
-// the gateway. Everything else meets the TUN's default or, when the TUN
-// can't take it, the unreachable one: it never falls through to the main
-// table.
+// What is thrown follows the physical default route wherever it points:
+// nothing here names the gateway. Everything else never falls through to the
+// main table.
 func PolicyRouting(w Want, s netcfg.Survey) netcfg.Config {
 	var cfg netcfg.Config
 	overlay := prefixes(w.Overlay)
@@ -241,8 +201,8 @@ func PolicyRouting(w Want, s netcfg.Survey) netcfg.Config {
 		}
 		for _, p := range onLink {
 			if netcfg.FamilyOf(p.Addr()) == f {
-				// Without its default: a subnet whose own route is gone
-				// must not find main's default.
+				// Without its default: a subnet whose own route is gone must
+				// not find main's default.
 				cfg.Rules = append(cfg.Rules, netcfg.Rule{Family: f, Priority: PriorityMain, Dst: p, SuppressDefaultRoutes: true})
 			}
 		}
@@ -262,11 +222,11 @@ func PolicyRouting(w Want, s netcfg.Survey) netcfg.Config {
 	set, _ := thrown.Build()
 	throws := set.Prefixes()
 	all4 := netip.PrefixFrom(netip.IPv4Unspecified(), 0)
-	// (All of IPv4 direct, which the overlay's network never allows, is a
-	// throw default instead.) IPv4's unreachable default is there only
-	// while the TUN is down: a reject route answers the kernel's gateway
-	// lookups for a new interface before the rules for it exist, which
-	// the TUN's own default, bound to the TUN, lets through to main.
+	// All of IPv4 direct is a throw default instead. IPv4's unreachable
+	// default is there only while the TUN is down: a reject route answers the
+	// kernel's gateway lookups for a new interface before the rules for it
+	// exist, which the TUN's own default, bound to the TUN, lets through to
+	// main.
 	switch {
 	case slices.Contains(throws, all4):
 	case up:
@@ -285,28 +245,20 @@ func PolicyRouting(w Want, s netcfg.Survey) netcfg.Config {
 	return cfg
 }
 
-// nodeRouting is a RouteScopeOverlay Want as netcfg configuration for
-// Linux, for each family:
+// nodeRouting is a RouteScopeOverlay Want as netcfg configuration for Linux,
+// for each family:
 //
 //	rule 5299: lookup 0x7470
 //	table 0x7470: <node address>/32 dev <TUN>   (/128: only while the TUN carries IPv6)
 //	              unreachable <node address>/32 metric 2048
 //	table main:   the same two routes per node address
 //
-// A lookup that finds no node address in the table goes on to the rules
-// after it and main, so everything else follows the OS's routing and
-// whatever other software put ahead of it: another VPN's subnet inside
-// the space's network too. A node address meets the TUN or, while the TUN
-// is down or gone, its unreachable route: never main's other routes.
-//
-// The copies in main are for another VPN's rules ahead of 5299 that look
-// main up first and then their own table with a default in it (NetBird's
-// `lookup main suppress_prefixlength 0` and `not fwmark … lookup <its
-// table>`, wg-quick's pair): main's host routes answer for the node
-// addresses before that default does. A node address main holds a route
-// of no owner's for (s.Held) gets no copy: the kernel refuses a second
-// route with its destination and metric, and that route answers there
-// anyway.
+// The copies in main are for another VPN's rules ahead of 5299 that look main
+// up first and then their own table with a default in it (NetBird's,
+// wg-quick's): main's host routes answer before that default does. A node
+// address someone else's route in main holds (s.Held) gets no copy: the kernel
+// refuses a second route with its destination and metric, and that route
+// answers there anyway.
 func nodeRouting(w Want, s netcfg.Survey) netcfg.Config {
 	var cfg netcfg.Config
 	for _, f := range []netcfg.Family{netcfg.IPv4, netcfg.IPv6} {
@@ -330,142 +282,100 @@ func nodeRouting(w Want, s netcfg.Survey) netcfg.Config {
 }
 
 // Enforcer keeps Want in place through a netcfg configurator of
-// OwnerRouteTable: it applies each Want it is given, and applies it again
-// when Watch reports a change (an interface going down or up, its
-// subnets, the physical gateway, someone removing a route or rule of
-// ours or adding a rule with our protocol), every Backstop anyway, and
-// every RetryAfter while that fails: while the routes fail, events wait
-// for that retry, RetryAfter after the last attempt, rather than
-// re-applying a debounce later (a failing Apply's undo is itself an
-// event). Close removes everything, a crashed run's included. With a
-// Guard, the guard follows the routes at each step, never wider than the
-// routes in place nor the last Want (guardFor), with a status of its own:
-// its failure never undoes the routes or fails an Enforce.
+// OwnerRouteTable, re-applying on changes, every Backstop, and every
+// RetryAfter while that fails. The guard follows the routes at each step, with
+// a status of its own: its failure never undoes the routes or fails an
+// Enforce.
 type Enforcer struct {
 	cfg   netcfg.Configurator
 	guard Guard // nil: routes only
 	log   *slog.Logger
-	// now: the clock the warn rate limit reads.
-	now func() time.Time
+	now   func() time.Time
 
-	// enforcing serializes Enforce and Close, which pause the watcher (it
-	// re-applies on its own goroutine, never at the same time): so the
-	// configurator and the guard are used by one goroutine at a time, and
-	// the watcher doesn't wade through an Apply's own tens of thousands of
-	// events.
+	// enforcing serializes Enforce and Close, which pause the watcher: so one
+	// goroutine at a time uses the configurator and the guard, and the watcher
+	// doesn't wade through an Apply's own tens of thousands of events.
 	enforcing sync.Mutex
 	closed    bool // set under enforcing and mu: Status reads it under mu
 	stopWatch context.CancelFunc
 	watching  chan struct{} // closed when the watcher has stopped
 
-	// mu guards what Status and the watcher read; never held during an
-	// Apply.
+	// mu guards what Status and the watcher read; never held during an Apply.
 	mu   sync.Mutex
 	want *Want // last given
-	// applied is the last Want whose routes went in: what the last
-	// successful Apply put in place, which stays while want's fail (an
-	// Apply is all or nothing). The guard is never wider than it nor
-	// than want (guardFor). Non-nil only with want.
+	// applied is the last Want whose routes went in, which stay while want's
+	// fail. The guard is never wider than it nor than want (guardFor).
 	applied *Want
 	failing bool // the last Apply or re-Apply of want's routes failed
-	// lastAttempt is when the last Apply or re-Apply of the routes ended:
-	// while failing, the next comes RetryAfter later (retryIn).
+	// lastAttempt is when the last Apply or re-Apply of the routes ended.
 	lastAttempt time.Time
-	// unsupported: the OS can't enforce the table at all (a kernel without
-	// rule protocols); nothing is retried.
+	// unsupported: the OS can't enforce the table at all; nothing is retried.
 	unsupported bool
-	// guardFailing: the guard's last Apply failed (retried every
-	// RetryAfter); guardUnsupported: the OS can't hold it (terminal).
+	// guardUnsupported is terminal; guardFailing is retried every RetryAfter.
 	guardFailing, guardUnsupported bool
 
 	status Status
 
-	// The warns of the failures retried every RetryAfter, each limited on
-	// its own (warnLimit): the guard's apply, the routes' re-apply, and
-	// subscribing to the routes' and the guard's changes.
+	// Each failure retried every RetryAfter is limited on its own.
 	guardWarn, reapplyWarn, watchWarn, guardWatchWarn warnLimit
-	// corruptWarned are the corrupt route records the last survey found,
-	// each warned of once.
+	// corruptWarned are the corrupt route records the last survey found, each
+	// warned of once.
 	corruptWarned map[corruptSeen]bool
 }
 
-// Status is what an Enforcer reports: numbers and codes only.
+// Status holds numbers and codes only.
 type Status struct {
-	// Enforced says the last Want's routes are in place: false before the
-	// first Enforce and while putting them back fails.
+	// Enforced says the last Want's routes are in place.
 	Enforced bool
-	// Error says what is wrong with the routes: ErrorApply, ErrorReapply,
-	// ErrorUnsupported or ErrorTUNDown (then Enforced is false too); empty
-	// otherwise.
-	Error ErrorCode
-	// GuardEnforced says the leak guard is in place for the routes in
-	// place and the last Want (guardFor: what both exempt; the last
-	// Want's own once its routes are in): false without a Guard, before
-	// the first Enforce, and while applying it fails.
+	Error    ErrorCode
+	// GuardEnforced says the leak guard is in place, for what both the routes
+	// in place and the last Want exempt (guardFor).
 	GuardEnforced bool
-	// GuardError says what is wrong with the guard: ErrorGuard or
-	// ErrorGuardUnsupported; empty otherwise (no Guard included).
-	GuardError ErrorCode
-	// Routes is how many routes the last applied Want put in Table.
+	GuardError    ErrorCode
+	// Routes is how many routes the last applied Want put in place.
 	Routes int
-	// LastApply is how long the last successful Apply took.
+	// LastApply is how long the last logged Apply took.
 	LastApply time.Duration
-	// Reapplies counts re-Applies after any trigger (most change
-	// nothing), the guard's alone included: ReappliesBy.Total().
-	Reapplies uint64
-	// ReappliesBy splits Reapplies by what triggered each.
+	// Reapplies includes the guard's alone, and re-Applies that changed
+	// nothing.
+	Reapplies   uint64
 	ReappliesBy Triggers
-	// Events counts the routing events the configurator's Watch signalled
-	// for, by kind (netcfg.EventCounter); zero where it counts none, and
-	// after Close.
+	// Events is zero where the configurator counts none, and after Close.
 	Events netcfg.WatchEvents
-	// RulesAhead counts what other software has in place that may route
-	// around the tunnel and the layout can't override (Layout.Ahead): policy
-	// rules before ours (a mesh VPN's, say) on Linux, host routes over
-	// tunneled destinations on macOS.
+	// RulesAhead counts what other software has in place that may route around
+	// the tunnel and the layout can't override (Layout.Ahead).
 	RulesAhead int
-	// OverlayAhead counts foreign host routes inside the overlay's
-	// networks that nothing outranks (macOS, Layout.OverlayAhead): a peer's
-	// traffic leaves around the tunnel.
+	// OverlayAhead counts foreign host routes inside the overlay's networks
+	// that nothing outranks (macOS): a peer's traffic leaves around the
+	// tunnel.
 	OverlayAhead int
-	// CorruptRecords counts the route records netcfg found corrupt in
-	// this boot (macOS, netcfg.Survey.CorruptRecords), as of the last
-	// survey: the routes they named are left in place as foreign.
+	// CorruptRecords counts the route records found corrupt in this boot
+	// (macOS), as of the last survey.
 	CorruptRecords int
 	// UnownedRoutes counts the routes with thinkpol's route flag that no
-	// record names (macOS, netcfg.Survey.UnownedRoutes), as of the last
-	// survey: with a corrupt record, the routes it named that are still
-	// there.
+	// record names (macOS), as of the last survey.
 	UnownedRoutes int
 }
 
-// Triggers counts re-applies by what triggered them. Their sum (Total)
-// is Status.Reapplies.
 type Triggers struct {
 	// Change: a burst of the routing events Watch reports.
-	Change uint64
-	// Backstop: Backstop passed without one.
+	Change   uint64
 	Backstop uint64
-	// Retry: RetryAfter passed while the routes or the guard failed.
-	Retry uint64
-	// Resume: the check after an Enforce of a new Want, for what changed
-	// while the watcher was paused.
+	Retry    uint64
+	// Resume: the check after an Enforce of a new Want, for what changed while
+	// the watcher was paused.
 	Resume uint64
-	// Guard: the guard's own Watch, or its watch subscribed again after
-	// a failure; the guard alone is put back.
+	// Guard: the guard's own Watch, or its watch subscribed again after a
+	// failure; the guard alone is put back.
 	Guard uint64
 }
 
-// Total is the re-applies of every trigger.
 func (c Triggers) Total() uint64 { return c.Change + c.Backstop + c.Retry + c.Resume + c.Guard }
 
-// Trigger is what triggered a re-apply, as the log names it.
 type Trigger string
 
-// triggerEnforce is an Enforce's own Apply, which isn't a re-apply.
 const triggerEnforce Trigger = ""
 
-// The triggers.
 const (
 	TriggerChange   Trigger = "change"
 	TriggerBackstop Trigger = "backstop"
@@ -474,7 +384,6 @@ const (
 	TriggerGuard    Trigger = "guard"
 )
 
-// count adds one re-apply triggered by t.
 func (c *Triggers) count(t Trigger) {
 	switch t {
 	case TriggerChange:
@@ -492,54 +401,46 @@ func (c *Triggers) count(t Trigger) {
 	}
 }
 
-// ErrorCode is what Status.Error and Status.GuardError say is wrong: a
-// code; the log has the detail.
+// ErrorCode is only a code; the log has the detail.
 type ErrorCode string
 
-// The error codes.
 const (
-	ErrorApply   ErrorCode = "apply_failed"   // applying the route table failed
-	ErrorReapply ErrorCode = "reapply_failed" // putting the route table back failed
-	// ErrorUnsupported: the kernel can't hold the table (rules need
-	// Linux 4.17 or later); terminal.
+	ErrorApply   ErrorCode = "apply_failed"
+	ErrorReapply ErrorCode = "reapply_failed"
+	// ErrorUnsupported: rules need Linux 4.17 or later; terminal.
 	ErrorUnsupported ErrorCode = "unsupported"
-	// ErrorTUNDown: the TUN is down or gone; everything but direct
-	// destinations is unreachable until it is back.
+	// ErrorTUNDown: everything but direct destinations is unreachable until
+	// the TUN is back.
 	ErrorTUNDown ErrorCode = "tun_down"
-	// ErrorGuard: the routes may be in place, the leak guard isn't (or
-	// isn't up to date); retried every RetryAfter.
+	// ErrorGuard: the routes may be in place, the leak guard isn't; retried
+	// every RetryAfter.
 	ErrorGuard ErrorCode = "guard_failed"
-	// ErrorGuardUnsupported: the OS can't hold the leak guard (Linux: no
-	// nf_tables; macOS: pf's main ruleset has no `anchor "com.apple/*"`);
-	// terminal. Interface-bound sockets aren't confined.
+	// ErrorGuardUnsupported: the OS can't hold the leak guard
+	// (ErrGuardUnsupported); terminal. Interface-bound sockets aren't
+	// confined.
 	ErrorGuardUnsupported ErrorCode = "guard_unsupported"
 )
 
 const (
-	// debounce coalesces a burst of routing events into one re-Apply.
 	debounce = 200 * time.Millisecond
 	// Backstop re-applies even without an event: one dump of the table,
 	// changing nothing when nothing changed.
 	Backstop = time.Minute
-	// RetryAfter re-applies while the last attempt failed (a TUN that is
-	// down can't take its route back).
+	// RetryAfter re-applies while the last attempt failed.
 	RetryAfter = 5 * time.Second
 )
 
-// Open starts enforcing routes only through c, which it owns from now on
-// (Close closes it). Nothing is in place until the first Enforce.
+// Open enforces routes only. The Enforcer owns c; nothing is in place until
+// the first Enforce.
 func Open(c netcfg.Configurator, log *slog.Logger) *Enforcer {
 	return OpenWithGuard(c, nil, log)
 }
 
-// OpenWithGuard is Open with g enforced along with the routes (nil:
-// none); it owns g too.
+// OpenWithGuard is Open with g enforced along with the routes; it owns g too.
 func OpenWithGuard(c netcfg.Configurator, g Guard, log *slog.Logger) *Enforcer {
 	return openWithClock(c, g, log, time.Now)
 }
 
-// openWithClock is OpenWithGuard with now as the clock the warn rate
-// limit reads.
 func openWithClock(c netcfg.Configurator, g Guard, log *slog.Logger, now func() time.Time) *Enforcer {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -549,9 +450,8 @@ func openWithClock(c netcfg.Configurator, g Guard, log *slog.Logger, now func() 
 	return e
 }
 
-// New opens an Enforcer on this host's routing (the calling thread's
-// network namespace), with g (nil: none). errors.ErrUnsupported where
-// netcfg has no adapter.
+// New works in the calling thread's network namespace. errors.ErrUnsupported
+// where netcfg has no adapter.
 func New(g Guard, log *slog.Logger) (*Enforcer, error) {
 	c, err := netcfg.New(netcfg.OwnerRouteTable)
 	if err != nil {
@@ -560,19 +460,14 @@ func New(g Guard, log *slog.Logger) (*Enforcer, error) {
 	return OpenWithGuard(c, g, log), nil
 }
 
-// Clear removes what an Enforcer of this host left (a crash), with
-// nothing put in place: for a device that starts without connecting. g
-// (nil: none) is a fresh Guard of the host, whose Close removes the
-// crashed run's guard, only while this process holds the route table's
-// owner lock: whatever keeps netcfg from taking it (another live run,
-// or any failure on the way) may mean the guard there is live, so it is
-// left alone and the error returned. A Close of the routes that fails
-// still lets go of the lock (netcfg.Configurator).
+// Clear removes what a crashed Enforcer of this host left. g is a fresh Guard,
+// closed only while this process holds the route table's owner lock: otherwise
+// the guard there may be a live run's, so it is left alone and the error
+// returned.
 func Clear(g Guard) error {
 	return clearWith(func() (netcfg.Configurator, error) { return netcfg.New(netcfg.OwnerRouteTable) }, g)
 }
 
-// clearWith is Clear with the owner's configurator from open.
 func clearWith(open func() (netcfg.Configurator, error), g Guard) error {
 	var held func() error
 	if g != nil {
@@ -581,8 +476,8 @@ func clearWith(open func() (netcfg.Configurator, error), g Guard) error {
 	return netcfg.ClearWith(open, held)
 }
 
-// startWatching starts the watcher; with check it re-applies first, for
-// what changed while it wasn't watching.
+// startWatching with check re-applies first, for what changed while it wasn't
+// watching.
 func (e *Enforcer) startWatching(check bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -594,18 +489,15 @@ func (e *Enforcer) startWatching(check bool) {
 	}()
 }
 
-// pauseWatching stops the watcher, letting a re-Apply it started finish.
+// pauseWatching lets a re-Apply the watcher started finish.
 func (e *Enforcer) pauseWatching() {
 	e.stopWatch()
 	<-e.watching
 }
 
-// Enforce puts w's routes in place, all or nothing: on failure what was
-// in place stays, Enforce fails, and the watcher tries w again every
-// RetryAfter. The guard, if any, follows routes that went in: none
-// before the first (a crashed run's stays until Close removes it); its
-// own failure doesn't fail Enforce (Status.GuardError says it, and the
-// watcher retries it).
+// Enforce is all or nothing: on failure what was in place stays, and the
+// watcher tries w again every RetryAfter. The guard's own failure shows only
+// in Status.GuardError.
 func (e *Enforcer) Enforce(ctx context.Context, w Want) error {
 	if w.TUN == "" {
 		return errors.New("routetable: no TUN")
@@ -630,11 +522,8 @@ func (e *Enforcer) Enforce(ctx context.Context, w Want) error {
 	return e.apply(ctx, w, triggerEnforce)
 }
 
-// apply puts w in place against the OS's routing as it is now, records
-// it as the last Want (and the last applied one if its routes went in),
-// then puts the guard for that state in place (guardFor). The watcher is
-// paused or apply runs on it. A re-apply names its trigger; an Enforce's
-// own Apply has none. Only the routes' failure is returned.
+// apply runs with the watcher paused, or on it. Only the routes' failure is
+// returned.
 func (e *Enforcer) apply(ctx context.Context, w Want, trigger Trigger) error {
 	again := trigger != triggerEnforce
 	start := time.Now()
@@ -654,9 +543,9 @@ func (e *Enforcer) apply(ctx context.Context, w Want, trigger Trigger) error {
 	}
 	held := e.applied
 	e.mu.Unlock()
-	// None before the first routes go in: a first Apply that fails fails
-	// the agent's start, whose Close removes any guard, a crashed run's
-	// too (TP-157). One here would only reset IPv6 flows on each retry.
+	// None before the first routes go in: a first Apply that fails fails the
+	// agent's start, whose Close removes any guard. One here would only reset
+	// IPv6 flows on each retry.
 	if held != nil {
 		e.applyGuard(ctx, guardFor(*held, w))
 	}
@@ -677,8 +566,8 @@ func (e *Enforcer) apply(ctx context.Context, w Want, trigger Trigger) error {
 		return fmt.Errorf("routetable: %w", err)
 	}
 	e.status.Error = ""
-	// Whoever applied them, the routes are in: a re-apply failing next is
-	// a failure of its own.
+	// Whoever applied them, the routes are in: a re-apply failing next is a
+	// failure of its own.
 	e.logCleared(&e.reapplyWarn, "route table: the routes are in place again")
 	if !TUNUp(w, s) {
 		e.status.Enforced, e.status.Error = false, ErrorTUNDown
@@ -696,16 +585,9 @@ func (e *Enforcer) apply(ctx context.Context, w Want, trigger Trigger) error {
 	return nil
 }
 
-// guardFor is the one rule for the guard: for the routes in place
-// (held, the last applied Want) and the rules (want, the last given), it
-// is held's, its Direct and Upstreams cut to what want's guard exempts
-// too; TUN and Mark are held's. Never wider than either; once want's
-// routes are in, held == want and it is GuardFor(want). While they fail,
-// a failed shrink narrows it, a failed grow keeps held's, and a change
-// that adds some prefixes and drops others exempts only those it keeps.
-// What held routes direct and the guard no longer exempts is refused,
-// never leaked: the device's IPv6 that goes direct by routing still
-// leaves through a physical interface, where the guard refuses it.
+// guardFor is never wider than the routes in place (held) nor the rules
+// (want). While want's routes fail, what held routes direct and the guard no
+// longer exempts is refused, never leaked.
 func guardFor(held, want Want) Exempt {
 	g, w := GuardFor(held), GuardFor(want)
 	g.Direct = g.Direct.Intersect(w.Direct)
@@ -713,10 +595,8 @@ func guardFor(held, want Want) Exempt {
 	return g
 }
 
-// intersectUpstreams are the upstreams in both a and b. b is
-// binary-searched, so it must be as upstreams leaves it (sorted,
-// compacted), and a too, or its duplicates would repeat: both are put
-// through upstreams here rather than trusted to be.
+// intersectUpstreams puts both through upstreams: b is binary-searched, so it
+// must be sorted, and a's duplicates would repeat.
 func intersectUpstreams(a, b []netip.AddrPort) []netip.AddrPort {
 	b = upstreams(b)
 	var out []netip.AddrPort
@@ -728,18 +608,15 @@ func intersectUpstreams(a, b []netip.AddrPort) []netip.AddrPort {
 	return out
 }
 
-// corruptSeen is a corrupt route record as a survey found it: one that
-// comes back, or comes back changed, is another.
+// corruptSeen identifies a record as a survey found it: one that comes back
+// changed is another.
 type corruptSeen struct {
 	path, reason string
 	modified     int64
 }
 
-// noteCorrupt counts the corrupt route records and the unowned routes a
-// survey found, and warns of each record by its path, with why it is
-// corrupt: once while surveys keep finding it unchanged, again once it
-// goes and comes back or comes back with a new reason or mtime (an
-// overlay's record corrupted, rewritten and corrupted again).
+// noteCorrupt warns of each record once while surveys keep finding it
+// unchanged, and again once it comes back.
 func (e *Enforcer) noteCorrupt(s netcfg.Survey) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -755,8 +632,6 @@ func (e *Enforcer) noteCorrupt(s netcfg.Survey) {
 	e.corruptWarned = seen
 }
 
-// applyGuard puts guard x in place and says how that went in the
-// status; nothing once the OS turned out unable to hold it.
 func (e *Enforcer) applyGuard(ctx context.Context, x Exempt) {
 	if e.guard == nil {
 		return
@@ -789,7 +664,7 @@ func (e *Enforcer) applyGuard(ctx context.Context, x Exempt) {
 	}
 }
 
-// Status reports the enforcer's state; it never waits for an Apply.
+// Status never waits for an Apply.
 func (e *Enforcer) Status() Status {
 	e.mu.Lock()
 	st, closed := e.status, e.closed
@@ -801,12 +676,9 @@ func (e *Enforcer) Status() Status {
 	return st
 }
 
-// Close stops watching and removes everything in place: the guard first,
-// then the routes and rules, whose configurator lets go of the owner lock
-// last, even when it fails (what it leaves is the owner's next
-// configurator's). A second Close returns nil and touches nothing: the
-// guard is removed only while the owner lock is held, and after the
-// first Close the next run's live guard may be in its place.
+// Close removes the guard before the configurator lets go of the owner lock. A
+// second Close touches nothing: the next run's live guard may be in its place
+// by then.
 func (e *Enforcer) Close() error {
 	e.enforcing.Lock()
 	defer e.enforcing.Unlock()
@@ -825,19 +697,15 @@ func (e *Enforcer) Close() error {
 	return errors.Join(err, e.cfg.Close())
 }
 
-// watch re-applies the last Want after each burst of changes Watch
-// reports, every Backstop, and every RetryAfter while that fails; and the
-// guard alone after each burst of the guard's own Watch. While the routes
-// fail, a burst (and the check) is held until RetryAfter has passed since
-// the last attempt: a failing Apply's undo removes rules of ours, an
-// event, which would otherwise retry it every debounce.
+// watch holds a burst while the routes fail, until RetryAfter has passed since
+// the last attempt: a failing Apply's undo removes rules of ours, an event,
+// which would otherwise retry it every debounce.
 func (e *Enforcer) watch(ctx context.Context, check bool) {
 	var w watches
 	e.subscribe(ctx, &w)
 	e.subscribeGuard(ctx, &w)
 	if check {
-		// Subscribed first, so nothing falls between the check and the
-		// events.
+		// Subscribed first, so nothing falls between the check and the events.
 		if !e.settle(ctx, w.ch) {
 			return
 		}
@@ -897,15 +765,14 @@ func (e *Enforcer) watch(ctx context.Context, check bool) {
 	}
 }
 
-// watches are watch's subscriptions: the routes' changes (ch) and the
-// guard's (gch), each subscribed again once rewatch or regwatch fires
-// after a failure. A nil one is the backstop alone.
+// watches are watch's subscriptions, the routes' (ch) and the guard's (gch),
+// each subscribed again once rewatch or regwatch fires. A nil one is the
+// backstop alone.
 type watches struct {
 	ch, gch           <-chan struct{}
 	rewatch, regwatch <-chan time.Time
 }
 
-// subscribe watches the routes' changes, or retries in RetryAfter.
 func (e *Enforcer) subscribe(ctx context.Context, w *watches) {
 	var err error
 	w.ch, err = e.cfg.Watch(ctx)
@@ -922,8 +789,6 @@ func (e *Enforcer) subscribe(ctx context.Context, w *watches) {
 	}
 }
 
-// subscribeGuard watches the guard's changes, if there is a guard the OS
-// supports, or retries in RetryAfter.
 func (e *Enforcer) subscribeGuard(ctx context.Context, w *watches) {
 	e.mu.Lock()
 	unsupported := e.guardUnsupported
@@ -947,11 +812,6 @@ func (e *Enforcer) subscribeGuard(ctx context.Context, w *watches) {
 	}
 }
 
-// backstop is how long watch waits for a change before it re-applies
-// anyway: while the routes fail, until RetryAfter after the last attempt
-// (retryIn); RetryAfter while the guard alone fails; else Backstop.
-// retrying says it is one of the first two; unsupported once the table
-// can't be held at all.
 func (e *Enforcer) backstop() (wait time.Duration, retrying, unsupported bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -966,8 +826,7 @@ func (e *Enforcer) backstop() (wait time.Duration, retrying, unsupported bool) {
 	return wait, retrying, e.unsupported
 }
 
-// retryIn is how long until the routes may be re-applied: while they
-// fail, what is left of RetryAfter since the last attempt; else 0.
+// retryIn is how long until the routes may be re-applied.
 func (e *Enforcer) retryIn() time.Duration {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -981,9 +840,9 @@ func (e *Enforcer) retryInLocked() time.Duration {
 	return max(0, RetryAfter-time.Since(e.lastAttempt))
 }
 
-// settle waits out debounce from the first event of a burst (a fixed
-// window: further events don't restart it, so a steady stream can't starve
-// the retry); false if ctx ended.
+// settle waits out debounce from the first event of a burst: further events
+// don't restart it, so a steady stream can't starve the retry. False if ctx
+// ended.
 func (e *Enforcer) settle(ctx context.Context, ch <-chan struct{}) bool {
 	timer := time.NewTimer(debounce)
 	defer timer.Stop()
@@ -1001,7 +860,6 @@ func (e *Enforcer) settle(ctx context.Context, ch <-chan struct{}) bool {
 	}
 }
 
-// reapply puts the last Want back, counted under trigger.
 func (e *Enforcer) reapply(ctx context.Context, trigger Trigger) {
 	e.mu.Lock()
 	w, unsupported := e.want, e.unsupported
@@ -1019,11 +877,8 @@ func (e *Enforcer) reapply(ctx context.Context, trigger Trigger) {
 	}
 }
 
-// reapplyGuard puts the guard back alone, by the same rule as apply
-// (guardFor), for the routes in place (the last applied Want's) and the
-// last Want, whether or not the routes' latest Apply failed: a failed
-// Apply leaves the previous routes in place, and they need their guard,
-// cut to what the last Want's guard exempts too.
+// reapplyGuard runs whether or not the routes' latest Apply failed: a failed
+// Apply leaves the previous routes in place, and they need their guard.
 func (e *Enforcer) reapplyGuard(ctx context.Context) {
 	e.mu.Lock()
 	held, want := e.applied, e.want

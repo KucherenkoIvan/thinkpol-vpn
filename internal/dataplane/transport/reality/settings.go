@@ -13,7 +13,6 @@ import (
 	transportv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/transport/v1"
 )
 
-// Name is the transport's name in the map.
 const Name = "reality"
 
 const (
@@ -26,14 +25,12 @@ const (
 	FingerprintChrome = "chrome"
 )
 
-// ErrSettings marks map entries reality can't use.
 var ErrSettings = errors.New("reality: unusable settings")
 
 func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrSettings, fmt.Sprintf(format, args...))
 }
 
-// shortID is a credential.
 type shortID [ShortIDSize]byte
 
 func parseShortID(b []byte) (shortID, error) {
@@ -45,7 +42,6 @@ func parseShortID(b []byte) (shortID, error) {
 	return id, nil
 }
 
-// listenSettings is a checked RealityListenSettings.
 type listenSettings struct {
 	key    *ecdh.PrivateKey
 	target netip.AddrPort
@@ -90,7 +86,6 @@ func parseListen(b []byte) (listenSettings, error) {
 	return s, nil
 }
 
-// dialSettings is a checked RealityDialSettings.
 type dialSettings struct {
 	serverName string
 	serverKey  *ecdh.PublicKey

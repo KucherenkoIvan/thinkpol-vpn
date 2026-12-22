@@ -8,9 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// callerOf reads the credentials of c's peer: its uid and effective gid
-// (SO_PEERCRED) and its supplementary groups (SO_PEERGROUPS), as they were
-// when it connected.
+// callerOf reads the peer's credentials as they were when it connected.
 func callerOf(c syscall.Conn) (Caller, error) {
 	raw, err := c.SyscallConn()
 	if err != nil {
@@ -41,8 +39,8 @@ func callerOf(c syscall.Conn) (Caller, error) {
 	return caller, opErr
 }
 
-// peerGroups is SO_PEERGROUPS, which x/sys has no helper for: the buffer
-// grows to the size the kernel asks for.
+// peerGroups is SO_PEERGROUPS, which x/sys has no helper for; ERANGE says how big
+// the buffer must be.
 func peerGroups(fd int) ([]uint32, error) {
 	buf := make([]uint32, 32)
 	for {

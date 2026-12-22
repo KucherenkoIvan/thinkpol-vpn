@@ -12,15 +12,10 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
-// ConfigFile is the operator's config.json (docs/design/config-revision.md
-// "config.json"): one strict JSON file with sections, root's, 0600,
-// written by hand or by `thinkpol config init` (InitConfig), never by the
-// agent. Until its own location and -config come (TP-313) it is read from
-// the state directory. A node without one doesn't start, unless
-// -no-config is given.
+// ConfigFile is the operator's (docs/design/config-revision.md "config.json"),
+// written by hand or by `thinkpol config init`, never by the agent.
 const ConfigFile = "config.json"
 
-// configFileLimit bounds the file.
 const configFileLimit = 64 << 10
 
 // FileConfig is ConfigFile's keys. Its tags are the one place each key is
@@ -55,21 +50,18 @@ type FileConfig struct {
 	Transports    TransportsConfig `json:"transports"`
 }
 
-// DNSConfig is the node's resolver.
 type DNSConfig struct {
 	Enabled  bool     `json:"enabled" default:"true" help:"run the node's resolver: in tunnel mode the OS resolves through it, in network mode the space's names; an exit serves devices with it"`
 	Upstream []string `json:"upstream,omitzero" check:"upstream" default:"" help:"a device's domestic resolvers, IPs or IP:ports; empty: what the OS used; refused on a server (server.egress.dns-upstream)"`
 }
 
-// DeviceConfig is a device's section, refused in server mode.
 type DeviceConfig struct {
 	FailClosedAfterCrash bool           `json:"fail_closed_after_crash" default:"true" help:"a device whose agent dies connected lets nothing but the entries out until it connects again; holds nothing in network mode"`
 	Defaults             DeviceDefaults `json:"defaults"`
 }
 
-// DeviceDefaults are a device's preference defaults, each used until a
-// member sets the preference. Until preferences.pb (TP-314) only
-// kill_switch and allow_lan act; the rest are checked.
+// DeviceDefaults are each used until a member sets the preference. Only
+// kill_switch and allow_lan act yet; the rest are only checked.
 type DeviceDefaults struct {
 	ConnectOnBoot bool     `json:"connect_on_boot" default:"false" help:"a device's connect-on-boot until a member sets it"`
 	SplitTunnel   string   `json:"split_tunnel" enum:"space,off,domestic-direct" default:"space" help:"space, off or domestic-direct, until a member sets it"`
@@ -79,8 +71,6 @@ type DeviceDefaults struct {
 	Failover      string   `json:"failover,omitzero" enum:"dial,probe,warm" default:"" help:"dial, probe or warm, until a member sets it; left out: links.failover"`
 }
 
-// ServerConfig is a server's section, refused in tunnel and network
-// mode. Its roles are allowed by being listed.
 type ServerConfig struct {
 	Isolation string        `json:"isolation" enum:"supervisor,container" default:"container" help:"container (the container the agent runs in isolates its one space) or supervisor (namespaces per space; needs SYS_ADMIN)"`
 	Ingress   *RoleConfig   `json:"ingress,omitzero" grant:"server.roles"`
@@ -88,30 +78,25 @@ type ServerConfig struct {
 	Egress    *EgressConfig `json:"egress,omitzero" grant:"server.roles"`
 }
 
-// RoleConfig is a server role with no keys yet.
 type RoleConfig struct{}
 
-// EgressConfig is the exit role's.
 type EgressConfig struct {
 	PrivatePrefixes []string `json:"private_prefixes,omitzero" check:"prefix" default:"" help:"private prefixes the exit may still reach"`
 	DNSUpstream     []string `json:"dns_upstream,omitzero" check:"upstream" default:"" help:"the exit's resolvers, IPs or IP:ports; empty: the public resolvers"`
 }
 
-// LinksConfig is link health's (docs/design/link-health.md
-// "Configuration"): checked here, acting with the tickets that use them.
+// LinksConfig is checked here but not used yet (docs/design/link-health.md
+// "Configuration").
 type LinksConfig struct {
 	Failover    string      `json:"failover" enum:"dial,probe,warm" default:"dial" help:"dial, probe or warm: what a dialed neighbour keeps beside its carrier"`
 	ReturnAfter OffDuration `json:"return_after" min:"0s" max:"24h" default:"2s" help:"how long a link stays on a fallback before the first try back, 0s to 24h, or off"`
 }
 
-// TransportsConfig lists the transports the node may use. Each has the
-// same core keys; only their redial defaults differ.
 type TransportsConfig struct {
 	Reality *RealityConfig `json:"reality,omitzero" grant:"transports"`
 	UDP     *UDPConfig     `json:"udp,omitzero" grant:"transports"`
 }
 
-// listed are the options objects of the transports c lists, by name.
 func (c TransportsConfig) listed() map[string]json.RawMessage {
 	options := map[string]json.RawMessage{}
 	if c.Reality != nil {
@@ -123,31 +108,28 @@ func (c TransportsConfig) listed() map[string]json.RawMessage {
 	return options
 }
 
-// RealityConfig is transports.reality. Until link health's H3b its redial
-// is the node-wide loss rule (path.LossRedial).
+// RealityConfig's redial is the node-wide loss rule (path.LossRedial) for now.
 type RealityConfig struct {
 	Redial           Redial          `json:"redial" default:"on" help:"off, or on: a degraded link redials its endpoint within the limits below"`
 	SkipWhenDegraded bool            `json:"skip_when_degraded" default:"false" help:"a degraded link may move to another endpoint"`
 	Options          json.RawMessage `json:"options" default:"{}" help:"reality's own options (package reality's doc), a JSON object over the file's, key by key"`
 }
 
-// UDPConfig is transports.udp. Its redial and skip_when_degraded act
-// with link health's tickets.
+// UDPConfig's redial and skip_when_degraded don't act yet.
 type UDPConfig struct {
 	Redial           Redial          `json:"redial" default:"off" help:"off, or on: a degraded link redials its endpoint within the limits below"`
 	SkipWhenDegraded bool            `json:"skip_when_degraded" default:"false" help:"a degraded link may move to another endpoint"`
 	Options          json.RawMessage `json:"options" default:"{}" help:"udp's own options (package udp's doc), a JSON object over the file's, key by key"`
 }
 
-// Redial is a transport's redial: "off", or an object of its limits. In a
-// flag, -<key> takes off or on, and a limit's flag turns it on.
+// Redial is "off" or an object of its limits. In a flag, -<key> takes off or
+// on, and a limit's flag turns it on.
 type Redial struct {
 	Off          bool          `json:"-"`
 	MinWait      time.Duration `json:"min_wait" min:"10s" max:"1h" default:"2m" help:"the wait after a redial, 10s to 1h; doubled per failed redial in a row"`
 	MaxAttemptsH int           `json:"max_attempts_h" min:"1" max:"60" default:"4" help:"the most redials started in any hour, 1 to 60"`
 }
 
-// MarshalJSON writes r as config.json holds it.
 func (r Redial) MarshalJSON() ([]byte, error) {
 	if r.Off {
 		return []byte(`"off"`), nil
@@ -158,7 +140,6 @@ func (r Redial) MarshalJSON() ([]byte, error) {
 	}{r.MinWait.String(), r.MaxAttemptsH})
 }
 
-// OffDuration is a duration or "off".
 type OffDuration struct {
 	Off bool
 	D   time.Duration
@@ -171,13 +152,10 @@ func (d OffDuration) String() string {
 	return d.D.String()
 }
 
-// MarshalJSON writes d as config.json holds it.
 func (d OffDuration) MarshalJSON() ([]byte, error) { return json.Marshal(d.String()) }
 
-// readConfigFile reads ConfigFile in the state directory dir: a regular
-// file (no symlink) of the service's user (root), readable by no one else
-// (checkConfigFileOwnerMode); false when there is none. Every error but a
-// state directory that can't be opened is a *ConfigError naming the file.
+// readConfigFile returns false when there is no file. Every error but a state
+// directory that can't be opened is a *ConfigError.
 func readConfigFile(dir string) ([]byte, bool, error) {
 	d, err := openTrustedDir(dir)
 	if err != nil {
@@ -199,10 +177,9 @@ func readConfigFile(dir string) ([]byte, bool, error) {
 	return data, true, nil
 }
 
-// checkConfigFileOwnerMode refuses a ConfigFile that isn't the agent's
-// user's (euid: root, as the service runs) or that others may read: the
-// operator's settings are root's alone, 0600. A non-root agent (a test)
-// can't read a root file of 0600, so its own uid stands in for root.
+// checkConfigFileOwnerMode keeps the operator's settings root's alone. A
+// non-root agent (a test) can't read a root file of 0600, so its own uid stands
+// in for root.
 func checkConfigFileOwnerMode(path string, uid, euid int, perm fs.FileMode) error {
 	if uid != euid {
 		want := "root's (chown root it)"

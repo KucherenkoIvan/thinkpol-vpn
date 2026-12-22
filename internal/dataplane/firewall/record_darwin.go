@@ -9,10 +9,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
 
-// GuardReferenceHeld says the guard's record in dir names a pf reference
-// taken in this boot: a missing directory or record, a record of another
-// boot, a symlink, a non-regular file or a record that doesn't parse
-// holds nothing. It only reads: the directory is never made.
+// GuardReferenceHeld says the guard's record in dir names a pf reference taken
+// in this boot. It only reads: the directory is never made.
 func GuardReferenceHeld(dir string) (bool, error) {
 	boot, err := trusteddir.BootSession()
 	if err != nil {

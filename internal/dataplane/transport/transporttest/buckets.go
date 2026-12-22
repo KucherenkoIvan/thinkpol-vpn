@@ -2,8 +2,7 @@ package transporttest
 
 import "github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 
-// Buckets returns bucket padding to sizes, for tests; it panics on more
-// than transport.MaxBuckets sizes or one above 65535.
+// Buckets panics on more than transport.MaxBuckets sizes or one above 65535.
 func Buckets(sizes ...int) transport.Padding {
 	p := transport.Padding{Mode: transport.PadToBuckets}
 	if len(sizes) > transport.MaxBuckets {

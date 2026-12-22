@@ -18,31 +18,24 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 )
 
-// wiring is one worker process's veth pair and the space end's
-// configuration. The pair lives exactly as long as the process's network
-// namespace: the root end goes with it, and with the root end everything
-// the root namespace knows about the space (addresses, neighbours, routes).
+// wiring is one worker process's veth pair and the space end's configuration. The
+// root end goes with the process's network namespace, and with it every address,
+// neighbour and route the root namespace has for the space.
 type wiring struct {
-	link  string
-	space netcfg.Configurator
-	// ns and transit are the space's namespace and addresses, for its
-	// egress table (followEgress).
+	link    string
+	space   netcfg.Configurator
 	ns      *os.File
 	transit transit
 }
 
-// wire creates w's veth pair with one end in the namespace ns, addresses
-// both ends, gives the space default routes via the root end and installs
-// permanent neighbour entries on both ends, so real traffic needs no ARP or
-// ND (which the isolation tables drop from spaces). The space end is
-// configured through netcfg as OwnerSupervisor, so the routes are tagged as
-// the supervisor's and the worker's own configurator (overlay) can't take
-// them.
+// wire creates w's veth pair and configures both ends. Permanent neighbour entries
+// make ARP and ND unnecessary: the isolation tables drop them from spaces. The
+// space's routes are OwnerSupervisor's, so the worker's own configurator (overlay)
+// can't take them.
 func (s *Supervisor) wire(w *worker, ns *os.File) (*wiring, error) {
 	wd := &wiring{ns: ns, transit: w.transit}
-	// A slot is reused after a space leaves, and a crashed incarnation's
-	// cleanup may have raced; delete any leftover of the name, of any link
-	// type, before adding.
+	// A slot is reused, and a crashed incarnation's cleanup may have raced:
+	// delete any leftover of the name.
 	if old, err := netlink.LinkByName(w.link); err == nil {
 		_ = netlink.LinkDel(old)
 	}
@@ -59,18 +52,15 @@ func (s *Supervisor) wire(w *worker, ns *os.File) (*wiring, error) {
 	if err != nil {
 		return wd, err
 	}
-	// The root end takes no router advertisements from the space: it has
-	// permanent neighbours and its own routes, and with IPv6 forwarding on
-	// accept_ra 1 would be ignored anyway, but 2 would not. Where
-	// /proc/sys is read-only (a container) the end has the default's
-	// value, so the hint names that.
+	// The root end takes no router advertisements from the space: with IPv6
+	// forwarding on, accept_ra 1 is ignored, but 2 is not. Where /proc/sys is
+	// read-only (a container) the end has the default's value, so the hint
+	// names that.
 	if err := ensureSysctl(s.opts.sysctls, "net/ipv6/conf/"+w.link+"/accept_ra", "0", "net/ipv6/conf/default/accept_ra",
 		func(v string) bool { return v == "0" }); err != nil {
 		return wd, err
 	}
 	for _, p := range w.transit.root {
-		// No duplicate address detection: the pair has two ends and both
-		// addresses are ours.
 		if err := netlink.AddrAdd(rootLink, &netlink.Addr{IPNet: ipNet(p), Flags: unix.IFA_F_NODAD}); err != nil {
 			return wd, fmt.Errorf("address %v on %s: %w", p, w.link, err)
 		}
@@ -102,8 +92,7 @@ func (s *Supervisor) wire(w *worker, ns *os.File) (*wiring, error) {
 	if err := s.addNeighbours(w, ns, rootLink); err != nil {
 		return wd, fmt.Errorf("neighbours: %w", err)
 	}
-	// The worker has no /proc, so the supervisor sets the space's network
-	// sysctls here, by entering its namespace.
+	// The worker has no /proc to set its sysctls through.
 	if err := setNetSysctls(int(ns.Fd()), baselineSysctls); err != nil {
 		return wd, fmt.Errorf("space sysctls: %w", err)
 	}
@@ -113,8 +102,6 @@ func (s *Supervisor) wire(w *worker, ns *os.File) (*wiring, error) {
 	return wd, nil
 }
 
-// addNeighbours puts a permanent entry for each far end on both ends, so
-// neither sends ARP or ND for the other.
 func (s *Supervisor) addNeighbours(w *worker, ns *os.File, rootLink netlink.Link) error {
 	h, err := netlink.NewHandleAt(netns.NsHandle(ns.Fd()))
 	if err != nil {
@@ -128,8 +115,6 @@ func (s *Supervisor) addNeighbours(w *worker, ns *os.File, rootLink netlink.Link
 	rootMAC, spaceMAC := rootLink.Attrs().HardwareAddr, spaceLink.Attrs().HardwareAddr
 	for i := range w.transit.root {
 		rootAddr, spaceAddr := w.transit.root[i].Addr(), w.transit.space[i].Addr()
-		// The root end learns the space end; the space end learns the root
-		// end (its default gateway).
 		if err := netlink.NeighSet(&netlink.Neigh{
 			LinkIndex: rootLink.Attrs().Index, State: unix.NUD_PERMANENT,
 			IP: net.IP(spaceAddr.AsSlice()), HardwareAddr: spaceMAC,
@@ -146,9 +131,8 @@ func (s *Supervisor) addNeighbours(w *worker, ns *os.File, rootLink netlink.Link
 	return nil
 }
 
-// followEgress rewrites the space's own egress table for e. A nil wiring
-// (container mode) has none: the container's table is the supervisor's,
-// rebuilt by its apply.
+// followEgress does nothing in container mode (a nil wiring): the container's table
+// is rebuilt by the supervisor's apply.
 func (wd *wiring) followEgress(e spaceEgress) error {
 	if wd == nil {
 		return nil
@@ -156,8 +140,6 @@ func (wd *wiring) followEgress(e spaceEgress) error {
 	return applySpaceTable(wd.ns, wd.transit, e)
 }
 
-// unwire undoes wire: it releases the space end's configurator (the
-// namespace is still held, so that succeeds) and deletes the pair.
 func (wd *wiring) unwire() error {
 	if wd == nil {
 		return nil

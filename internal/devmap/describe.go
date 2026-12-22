@@ -10,7 +10,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// DescribeHeader prints a verified map's header.
 func DescribeHeader(w io.Writer, m *netmap.Map) error {
 	h := m.Header()
 	p := printer{w: w}
@@ -25,8 +24,7 @@ func DescribeHeader(w io.Writer, m *netmap.Map) error {
 	return p.err
 }
 
-// DescribeSection prints a node's section, naming node ids it knows.
-// Credentials are shown by length and fingerprint, never in full.
+// DescribeSection never prints credentials in full.
 func DescribeSection(w io.Writer, s netmap.Section, names Names) error {
 	p := printer{w: w}
 	n := s.Node
@@ -107,8 +105,8 @@ func onOff(b bool) string {
 	return "off"
 }
 
-// fingerprint shows a credential well enough to match the two ends of a
-// link without printing the secret.
+// fingerprint is enough to match the two ends of a link without printing the
+// secret.
 func fingerprint(b []byte) string {
 	sum := sha256.Sum256(b)
 	return fmt.Sprintf("%d bytes, sha256 %x…", len(b), sum[:4])

@@ -3,7 +3,6 @@ package checksumtest
 
 import "encoding/binary"
 
-// OK reports whether the IPv4/IPv6 header and a recognised L4 checksum match.
 func OK(pkt []byte) bool {
 	if len(pkt) == 0 {
 		return true

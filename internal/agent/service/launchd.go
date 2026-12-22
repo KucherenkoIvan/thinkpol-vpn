@@ -11,21 +11,16 @@ import (
 	"time"
 )
 
-// Launchd is macOS's service manager: a daemon in the system domain,
-// PlistPath, the group made with dseditgroup (Directory Services).
 type Launchd struct {
-	// Poll is how often a stop reads launchd's state (`launchctl print`)
-	// while it waits for the daemon to be gone.
+	// Poll is how often a stop checks whether the daemon is gone.
 	Poll time.Duration
 	// StopWait bounds that wait; zero is StopTimeoutSeconds (the plist's
-	// ExitTimeOut, after which launchd kills the agent) and a margin.
+	// ExitTimeOut) and a margin.
 	StopWait time.Duration
 }
 
-// target is the daemon in launchctl's system domain.
 const target = "system/" + Label
 
-// Present looks for /Library/LaunchDaemons.
 func (Launchd) Present(root string) error {
 	if fi, err := os.Stat(filepath.Join(root, filepath.Dir(PlistPath))); err != nil || !fi.IsDir() {
 		return errors.New("no /Library/LaunchDaemons: this isn't macOS's launchd")
@@ -37,9 +32,8 @@ func (Launchd) DefinitionPath() string { return PlistPath }
 
 func (Launchd) Render(d Definition) []byte { return LaunchdPlist(d) }
 
-// Start stops a loaded daemon (it is started again on the new plist),
-// enables it only if someone disabled it (a fresh install leaves no
-// override), and bootstraps the plist, which starts it (RunAtLoad).
+// Start enables the daemon only if someone disabled it: a fresh install leaves
+// no override. The bootstrap starts it (RunAtLoad).
 func (l Launchd) Start(ctx context.Context, run Runner) error {
 	if err := l.Stop(ctx, run); err != nil {
 		return err
@@ -55,9 +49,7 @@ func (l Launchd) Start(ctx context.Context, run Runner) error {
 	}
 	// launchd may refuse a bootstrap just after the job it replaces is
 	// gone ("Bootstrap failed: 5: Input/output error"), and may say so of
-	// a bootstrap that loaded the job all the same: after an EIO, a job
-	// launchd shows is started; else it is retried briefly. Any other
-	// refusal is the error.
+	// a bootstrap that loaded the job all the same.
 	for try := 0; ; try++ {
 		out, err := run(ctx, "launchctl", "bootstrap", "system", PlistPath)
 		if err == nil || !inputOutputError(out, err) {
@@ -81,11 +73,8 @@ func (l Launchd) Start(ctx context.Context, run Runner) error {
 	}
 }
 
-// bootstrapTries bounds Start's bootstraps refused with EIO.
 const bootstrapTries = 5
 
-// inputOutputError says whether a failed bootstrap was launchd's EIO:
-// exit status 5, or its "Input/output error".
 func inputOutputError(out string, err error) bool {
 	var x *exec.ExitError
 	if errors.As(err, &x) && x.ExitCode() == 5 {
@@ -94,8 +83,7 @@ func inputOutputError(out string, err error) bool {
 	return strings.Contains(out+" "+err.Error(), "Input/output error")
 }
 
-// disabled says whether `launchctl print-disabled system` lists the
-// daemon as disabled ("=> disabled", or "=> true" on older macOS).
+// disabled reads "=> disabled", or "=> true" on older macOS.
 func disabled(out string) bool {
 	for _, line := range strings.Split(out, "\n") {
 		k, v, ok := strings.Cut(strings.TrimSpace(line), "=>")
@@ -107,12 +95,9 @@ func disabled(out string) bool {
 	return false
 }
 
-// Stop boots the daemon out (SIGTERM to the agent, SIGKILL after
-// ExitTimeOut) and waits until launchd no longer has it, whatever bootout
-// said: it may return before the job is gone, or fail with a slow exit
-// ("Operation now in progress") that ends all the same. bootout's error
-// is reported only if the daemon outlives the wait; a `launchctl print`
-// that fails for another reason than no such service fails the stop.
+// Stop waits until launchd no longer has the daemon, whatever bootout said: it
+// may return before the job is gone, or fail with a slow exit ("Operation now in
+// progress") that ends all the same.
 func (l Launchd) Stop(ctx context.Context, run Runner) error {
 	there, err := present(ctx, run)
 	if err != nil || !there {
@@ -143,9 +128,8 @@ func (l Launchd) Stop(ctx context.Context, run Runner) error {
 	}
 }
 
-// State reads whether launchd has the daemon (`launchctl print`) and
-// whether an override disables it (`launchctl print-disabled`): a daemon
-// launchd doesn't have is bootstrapped at the next boot unless disabled.
+// State: a daemon launchd doesn't have is bootstrapped at the next boot unless an
+// override disables it.
 func (Launchd) State(ctx context.Context, run Runner) string {
 	loaded := "can't say whether launchd has the daemon"
 	if there, err := present(ctx, run); err == nil {
@@ -164,13 +148,9 @@ func (Launchd) State(ctx context.Context, run Runner) string {
 	return loaded + ", " + override
 }
 
-// Remove is Stop: a daemon booted out isn't launchd's any more until the
-// plist is bootstrapped again (at boot, if it is still there).
+// Remove is Stop: launchd forgets a booted-out daemon until the next boot.
 func (l Launchd) Remove(ctx context.Context, run Runner) error { return l.Stop(ctx, run) }
 
-// present says whether launchd has the daemon (`launchctl print`): no
-// such service is false; any other failure (a cancelled context, a
-// timeout, launchctl itself) is the error.
 func present(ctx context.Context, run Runner) (bool, error) {
 	out, err := run(ctx, "launchctl", "print", target)
 	switch {
@@ -182,8 +162,7 @@ func present(ctx context.Context, run Runner) (bool, error) {
 	return false, fmt.Errorf("asking launchd for %s: %w", target, err)
 }
 
-// noSuchService says whether a failed `launchctl print` found no such
-// service: exit status 113, or launchctl's "Could not find service".
+// noSuchService: 113 is launchctl's exit status for a service it doesn't have.
 func noSuchService(out string, err error) bool {
 	var x *exec.ExitError
 	if errors.As(err, &x) && x.ExitCode() == 113 {
@@ -202,8 +181,7 @@ func (Launchd) EnsureGroup(ctx context.Context, run Runner, group string) error 
 	return err
 }
 
-// AddToGroup adds the user unless `dseditgroup -o checkmember` finds them
-// in it: a second add may fail.
+// AddToGroup checks first: a second add may fail.
 func (Launchd) AddToGroup(ctx context.Context, run Runner, user, group string) error {
 	if _, err := run(ctx, "dseditgroup", "-o", "checkmember", "-m", user, group); err == nil {
 		return nil

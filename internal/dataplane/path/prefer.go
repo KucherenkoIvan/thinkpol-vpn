@@ -9,26 +9,17 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// A dialed link on a fallback endpoint returns to an earlier one (the
-// package doc, "Liveness"): hold keeps the link and runs prefer beside it,
-// which dials the earlier endpoints in the background; a link of theirs
-// that proves itself takes the traffic, and the fallback stays open, idle,
-// until the move is no longer young (handOver).
-
-// maxKeep caps how long a fallback stays open after traffic moved off it
-// (keepFallback).
+// maxKeep caps how long a fallback stays open after traffic moved off it.
 const maxKeep = 30 * time.Second
 
-// youngFor is how long, in units of Options.PreferProof, a link that took
-// over from a fallback must live for the move to count as a success; one
-// that dies younger was a strike against its endpoint (returns).
+// youngFor is how many Options.PreferProof a link that took over from a
+// fallback must live for the move to count as a success.
 const youngFor = 10
 
-// maxStrikes caps the penalty: a return waits at most 2^(maxStrikes-1)
-// times PreferRetry.Max after a strike.
+// A return waits at most 2^(maxStrikes-1) times PreferRetry.Max after a
+// strike.
 const maxStrikes = 5
 
-// holdOutcome is how hold let go of a link.
 type holdOutcome int
 
 const (
@@ -38,19 +29,14 @@ const (
 	holdStopped                    // dialing stopped; hold closed what it held
 )
 
-// returns is what a dial loop remembers of its links' returns to an
-// earlier endpoint: how many moved links in a row died young (youngFor).
-// A censor that lets an endpoint's probes through but kills its bulk
-// traffic makes each move die young: the fallback, still open, takes the
-// traffic back (handOver), and each strike after the first doubles the
-// wait before the next attempt, from PreferRetry.Max; a link that died
-// young with the fallback gone is replaced through the fallback's
-// endpoint. So the link settles on the fallback.
+// returns counts how many moved links in a row died young (youngFor). A censor
+// that lets an endpoint's probes through but kills its bulk traffic makes each
+// move die young: each strike after the first doubles the wait before the next
+// attempt, so the link settles on the fallback.
 type returns struct {
 	strikes int
 }
 
-// firstWait is how long prefer waits before its first round.
 func (r *returns) firstWait(o Options) time.Duration {
 	if r.strikes == 0 {
 		return o.PreferRetry.Min
@@ -58,8 +44,7 @@ func (r *returns) firstWait(o Options) time.Duration {
 	return o.PreferRetry.Max << (min(r.strikes, maxStrikes) - 1)
 }
 
-// moved records how a link that took over from a fallback ended: alive for
-// age, in node time.
+// age is how long, in node time, a link that took over from a fallback lived.
 func (r *returns) moved(age int64, o Options) (young bool) {
 	if age < youngFor*int64(o.PreferProof) {
 		r.strikes++
@@ -69,8 +54,8 @@ func (r *returns) moved(age int64, o Options) (young bool) {
 	return false
 }
 
-// jitter spreads a wait over ±25 %, so a device's attempts at a blocked
-// endpoint keep no rhythm an observer could match.
+// jitter keeps a device's attempts at a blocked endpoint from a rhythm an
+// observer could match.
 func jitter(d time.Duration) time.Duration {
 	if d < 4 {
 		return d
@@ -78,13 +63,10 @@ func jitter(d time.Duration) time.Duration {
 	return d - d/4 + rand.N(d/2) //nolint:gosec // timing spread, not a secret
 }
 
-// preferred are the endpoints of eps before i that a link on endpoint i
-// may return to, in priority order. Endpoints of its own transport don't
-// count: they may share the far end's listener and the link's credential,
-// and a listener keeps at most two links per credential (a third
-// supersedes the oldest; a datagram listener keeps one, which follows the
-// new sender), the second taken by a loss-driven redial (redial.go), so
-// they would fight over one far end.
+// preferred leaves out endpoints of i's own transport: they may share the far
+// end's listener and the link's credential, and a listener keeps at most two
+// links per credential (a datagram listener one), the second taken by a
+// loss-driven redial (redial.go), so they would fight over one far end.
 func preferred(eps []Endpoint, i int) []int {
 	var js []int
 	for j, e := range eps[:i] {
@@ -95,33 +77,20 @@ func preferred(eps []Endpoint, i int) []int {
 	return js
 }
 
-// promotion is a link to an earlier endpoint that proved itself; a zero
-// one is none.
+// A zero promotion is none.
 type promotion struct {
 	link     *link
 	endpoint int
 }
 
-// notNeeded is why prefer closes a link it dialed.
 const notNeeded = "no longer needed (dialing stopped)"
 
-// hold keeps l, dialed to endpoint i of eps, until it dies. While the link
-// it holds is up on a fallback endpoint, the earlier ones are dialed in
-// the background (prefer); once one's link proves itself, traffic moves to
-// it make before break (handOver) and hold keeps that link instead. If
-// the fallback dies while a candidate is up but still on probation, the
-// candidate takes over at once. hold pulls the held link's health from
-// its transport every lossTuning.sample, and closes it if the transport
-// reports it down (a handOver or a try blocks those pulls while it runs).
-// While the link sends data, its outer connection's loss is judged
-// (lossWatch), and a lossy one its transport reports degraded is replaced
-// by a fresh connection to the same endpoint if that resends clearly less
-// (redialLossy), within rd's waits and cap. A try stops prefer first,
-// closing a candidate it may have up without a strike, and prefer starts
-// over once the try ends. When a held link dies, hold returns the
-// endpoint to dial next: the first, or, after a moved link died young,
-// the one it replaced; when it closed a link reported down, holdDown and
-// that link's endpoint, which the dial loop counts as a failed dial.
+// hold keeps l, dialed to endpoint i of eps, until it dies, moving to an
+// earlier endpoint (prefer) or a fresh connection (redialLossy) that proves
+// better. If a fallback dies while a candidate is up but still on probation,
+// the candidate takes over at once. hold returns the endpoint to dial next:
+// the first, or, after a moved link died young, the one it replaced; with
+// holdDown, the closed link's own.
 func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *returns, rd *redials) (holdOutcome, int) {
 	select {
 	case <-l.upCh:
@@ -208,12 +177,9 @@ func (n *Node) hold(ctx context.Context, eps []Endpoint, l *link, i int, r *retu
 	}
 }
 
-// checkHeld samples l, the link hold holds, on watch's tick and pulls its
-// health: it closes l if its transport reports it down, and reports
-// whether to try a redial for loss: the meter's run calls for one and the
-// transport reports l degraded. The verdict rests on the same reads as
-// the meter's run, which still sets the waits and the judge's baseline
-// until TP-323 drops the meter (docs/design/link-health.md).
+// checkHeld tries a redial only if both the meter's run and the transport call
+// the link lossy. The transport's verdict rests on the same reads as the run,
+// which sets the waits and the judge's baseline (docs/design/link-health.md).
 func (n *Node) checkHeld(watch *lossWatch, l *link, rd *redials) (down, try bool) {
 	share, ok := watch.sample(n, l)
 	lossy := ok && rd.shouldTry(share, n.now())
@@ -225,16 +191,14 @@ func (n *Node) checkHeld(watch *lossWatch, l *link, rd *redials) (down, try bool
 	return false, lossy && h.Health == transport.Degraded
 }
 
-// rewatch stops w and starts a watch for the link hold took on: the
-// meter's run starts over, the links' meters go on.
+// The meter's run starts over, the links' meters go on.
 func (n *Node) rewatch(w *lossWatch, rd *redials) *lossWatch {
 	w.stop()
 	rd.reset()
 	return n.watchLoss()
 }
 
-// preferRun is one prefer running beside a held link. A nil one runs
-// nothing.
+// A nil preferRun runs nothing.
 type preferRun struct {
 	cancel context.CancelFunc
 	orphan context.CancelFunc // ends prefer's orphaned context
@@ -253,7 +217,6 @@ func (n *Node) startPrefer(ctx context.Context, id NodeID, eps []Endpoint, js []
 	return run
 }
 
-// found delivers prefer's link once it proved itself; never for a nil run.
 func (run *preferRun) found() <-chan promotion {
 	if run == nil {
 		return nil
@@ -261,10 +224,10 @@ func (run *preferRun) found() <-chan promotion {
 	return run.result
 }
 
-// orphaned tells prefer that the link it would replace closed, and
-// returns its candidate if one was up: prefer hands that over without the
-// rest of its proof, and gives up a dial still waiting for an answer, so
-// the link is redialed no later than if prefer hadn't run.
+// orphaned tells prefer that the link it would replace closed: prefer hands
+// over a candidate that is up without the rest of its proof, and gives up a
+// dial still waiting, so the link is redialed no later than if prefer hadn't
+// run.
 func (run *preferRun) orphaned() promotion {
 	if run == nil || run.taken {
 		return promotion{}
@@ -276,7 +239,6 @@ func (run *preferRun) orphaned() promotion {
 	return p
 }
 
-// stop ends prefer and closes its candidate.
 func (run *preferRun) stop() {
 	if run == nil || run.taken {
 		return
@@ -288,12 +250,10 @@ func (run *preferRun) stop() {
 	}
 }
 
-// prefer dials the endpoints js of eps in priority order, a round after
-// each wait (the first given, then doubling within Options.PreferRetry,
-// each spread by jitter), until one's link stays up for
-// Options.PreferProof, and returns it. Once orphaned (a child of ctx)
-// ends, it returns a candidate that is up at once, gives up a dial that
-// isn't, and starts no other. It returns none once ctx ends.
+// prefer returns the first link to one of js that stays up for
+// Options.PreferProof. Once orphaned (a child of ctx) ends, it returns a
+// candidate that is up at once, and starts no other. It returns none once ctx
+// ends.
 func (n *Node) prefer(ctx, orphaned context.Context, id NodeID, eps []Endpoint, js []int, wait time.Duration) promotion {
 	for {
 		t := time.NewTimer(jitter(wait))
@@ -315,10 +275,9 @@ func (n *Node) prefer(ctx, orphaned context.Context, id NodeID, eps []Endpoint, 
 	}
 }
 
-// tryPreferred dials ep, endpoint j of id's link, and returns its link once
-// it has been up for Options.PreferProof, or once orphaned ends while it
-// is up; nil if it didn't come up within DialTimeout or before orphaned
-// ended, closed, or ctx ended (it is closed then).
+// tryPreferred returns ep's link once it has been up for Options.PreferProof,
+// or once orphaned ends while it is up; otherwise it closes the link and
+// returns nil.
 func (n *Node) tryPreferred(ctx, orphaned context.Context, id NodeID, ep Endpoint, j int) *link {
 	tl, err := n.dialEndpoint(orphaned, ep)
 	if err != nil {
@@ -360,7 +319,6 @@ func (n *Node) tryPreferred(ctx, orphaned context.Context, id NodeID, ep Endpoin
 	return l
 }
 
-// handover is how handOver ended.
 type handover int
 
 const (
@@ -369,38 +327,31 @@ const (
 	handoverStopped                 // ctx ended first: nothing was closed
 )
 
-// keepFallback is how long a link that traffic moved off stays open: while
-// the move is young (youngFor), capped at maxKeep.
+// keepFallback is while the move is young (youngFor), capped at maxKeep.
 func (n *Node) keepFallback() time.Duration {
 	return min(youngFor*n.opts.PreferProof, maxKeep)
 }
 
-// settleEvery is how often a hand-over looks for the far end's packets on
-// the link that won (settle), and settleQuiet the least it waits for the
-// loser's to stop.
+// settleEvery is how often settle looks, settleQuiet the least it waits for
+// the loser's packets to stop.
 const (
 	settleEvery = 20 * time.Millisecond
 	settleQuiet = 50 * time.Millisecond
 )
 
-// handOver moves the neighbor's traffic from old to its successor nl,
-// make before break: both ends send on nl at once (neighbor.promote).
-// old stays open, idle but probed, so what the far end sent on it before
-// it followed is still read; its health, no longer pulled, is cleared. If nl closes first, old takes the traffic
-// back: a move that dies young costs a hand-back, not a dead link.
+// handOver moves the traffic from old to nl, make before break. old stays
+// open, idle but probed, so what the far end sent on it before it followed is
+// still read, and a move that dies young costs a hand-back, not a dead link.
 //
-// With no judge (a return to a preferred endpoint), old closes
-// keepFallback after the move, with a close notice. With one (a
-// loss-driven redial), old stays open until j decides: if nl carries on,
-// or j's trial ends undecided, old is retired once settled (settle);
-// if not, old takes the traffic back and nl is retired once settled.
-// j's verdict is notATry if old closed first, and noBetter if nl closed
-// before the traffic settled on it, judged better or not.
+// With no judge (a return to a preferred endpoint), old closes keepFallback
+// after the move. With one (a loss-driven redial), old stays open until j
+// decides; if j's trial ends undecided, nl carries on. j's verdict is notATry
+// if old closed first, and noBetter if nl closed before the traffic settled on
+// it, judged better or not.
 func (n *Node) handOver(ctx context.Context, old, nl *link, j *judge) handover {
 	nb := nl.nb
 	nb.promote(nl, old)
-	// Its verdict was pulled while it carried; the status shows none on a
-	// link the traffic left.
+	// The status shows no verdict on a link the traffic left.
 	old.health.Store(nil)
 	movedAt := n.now()
 	var keep <-chan time.Time
@@ -456,8 +407,7 @@ func (n *Node) handOver(ctx context.Context, old, nl *link, j *judge) handover {
 	}
 }
 
-// settled is how a hand-over to nl ended once settle left carrier
-// carrying the traffic (nil: ctx ended).
+// A nil carrier means ctx ended.
 func (n *Node) settled(carrier, nl *link) handover {
 	switch carrier {
 	case nil:
@@ -468,15 +418,11 @@ func (n *Node) settled(carrier, nl *link) handover {
 	return handedBack
 }
 
-// settle keeps loser open, idle, after the traffic moved to winner at
-// since, until the far end is seen sending on winner (its packets' last
-// link), no packet of the far end's has come on loser for twice winner's
-// round trip (settleQuiet at least), for what it sent there before or
-// had queued, and loser has written what was queued on it (its close
-// notice would go first); or until keepFallback after since. Then it
-// retires loser for why. It returns the link that carries on: winner, or, if
-// winner closes first, loser, which takes the traffic back; winner if
-// loser closes first; nil if ctx ends.
+// settle retires loser once the far end is seen sending on winner, none of its
+// packets has come on loser for twice winner's round trip (what it sent there
+// before or had queued), and loser has written what was queued on it (its
+// close notice would go first); or keepFallback after since. It returns the
+// link that carries on, nil if ctx ends.
 func (n *Node) settle(ctx context.Context, winner, loser *link, since int64, why string) *link {
 	nb := winner.nb
 	deadline := since + int64(n.keepFallback())

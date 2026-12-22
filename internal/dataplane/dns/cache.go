@@ -9,18 +9,15 @@ import (
 )
 
 const (
-	// maxCachedSize skips caching answers larger than this, packed, so
-	// the cache stays within a few megabytes.
-	maxCachedSize = 4096
-	// maxTTL and maxNegativeTTL cap how long an answer is kept, and
-	// negativeTTL is a negative answer's without an SOA to say.
+	// Larger answers aren't cached, so the cache stays within a few megabytes.
+	maxCachedSize  = 4096
 	maxTTL         = time.Hour
 	maxNegativeTTL = 5 * time.Minute
-	negativeTTL    = 30 * time.Second
+	negativeTTL    = 30 * time.Second // a negative answer without an SOA
 )
 
-// cacheKey is one question asked by one route: a direct upstream's answer
-// is never served for a name that goes through the tunnel.
+// route keeps a direct upstream's answer from being served for a name that
+// goes through the tunnel.
 type cacheKey struct {
 	name          string
 	qtype, qclass uint16
@@ -35,7 +32,6 @@ type cached struct {
 	expires time.Time
 }
 
-// cache is a bounded LRU cache of answers.
 type cache struct {
 	mu    sync.Mutex
 	size  int
@@ -54,7 +50,6 @@ func (c *cache) flush() {
 	clear(c.items)
 }
 
-// get returns a copy of the cached answer with its TTLs aged.
 func (c *cache) get(k cacheKey, now time.Time) (*dns.Msg, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -103,8 +98,7 @@ func (c *cache) put(k cacheKey, m *dns.Msg, now time.Time) {
 	}
 }
 
-// cacheTTL is how long an answer may be kept: the lowest TTL of its
-// records, or for a negative answer its SOA's (RFC 2308), capped.
+// A negative answer is kept by its SOA (RFC 2308).
 func cacheTTL(m *dns.Msg) time.Duration {
 	negative := m.Rcode == dns.RcodeNameError || len(m.Answer) == 0
 	if negative {

@@ -65,10 +65,9 @@ func runServiceUpdate(_ context.Context, e env, args []string) error {
 	return up.Update(ctx, path, *force)
 }
 
-// updateSignals is a context cancelled by the first SIGINT or SIGTERM;
-// later ones are only told. SIGHUP (the terminal or the ssh session gone)
-// and SIGPIPE (its output with it) are ignored, by the update and the
-// binaries it runs.
+// updateSignals is a context cancelled by the first SIGINT or SIGTERM.
+// SIGHUP (the terminal or the ssh session gone) and SIGPIPE (its output with
+// it) are ignored, by the update and the binaries it runs.
 func updateSignals(e env) (context.Context, func()) {
 	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
 	ctx, cancel := context.WithCancel(context.Background())

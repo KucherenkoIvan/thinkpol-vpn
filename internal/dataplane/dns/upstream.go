@@ -11,15 +11,11 @@ import (
 	"github.com/miekg/dns"
 )
 
-// errNotAnAnswer is a datagram from the server asked that doesn't answer
-// the query (another ID or question, garbage, too big): someone may be
-// guessing at the query to answer it first, so the query is asked again
-// over TCP.
+// errNotAnAnswer: someone may be guessing at the query to answer it first, so
+// it is asked again over TCP.
 var errNotAnAnswer = errors.New("dns: a datagram from the upstream that doesn't answer the query")
 
-// exchangeWith asks one server: over UDP, and over TCP when the UDP
-// answer is truncated or the query's socket got something that isn't its
-// answer. Each try has an ID of its own.
+// Each try has an ID of its own.
 func exchangeWith(m *dns.Msg, srv netip.AddrPort, control func(string, string, syscall.RawConn) error, timeout time.Duration) (*dns.Msg, error) {
 	q := m.Copy()
 	q.Id = dns.Id()
@@ -35,10 +31,8 @@ func exchangeWith(m *dns.Msg, srv netip.AddrPort, control func(string, string, s
 	return r, err
 }
 
-// exchangeUDP sends q to srv from a socket of its own, connected to srv,
-// and reads the answer from it. A connected socket only receives what
-// comes from srv's address and port (the kernel drops the rest), and its
-// source port is the kernel's pick from the ephemeral range, fresh for
+// A connected socket only receives what comes from srv's address and port (the
+// kernel drops the rest), and its source port is the kernel's pick, fresh for
 // each query; the source check below says the same thing again.
 func exchangeUDP(q *dns.Msg, srv netip.AddrPort, control func(string, string, syscall.RawConn) error, timeout time.Duration) (*dns.Msg, error) {
 	out, err := q.Pack()
@@ -70,8 +64,8 @@ func exchangeUDP(q *dns.Msg, srv netip.AddrPort, control func(string, string, sy
 	for {
 		n, from, err := c.ReadFromUDPAddrPort(buf)
 		if isMessageSize(err) {
-			// Windows: a datagram bigger than buf (the socket is
-			// connected, so it came from srv).
+			// Windows: a datagram bigger than buf. The socket is connected, so it
+			// came from srv.
 			return nil, errNotAnAnswer
 		}
 		if err != nil {
@@ -84,18 +78,13 @@ func exchangeUDP(q *dns.Msg, srv netip.AddrPort, control func(string, string, sy
 		if n > upstreamUDPSize || r.Unpack(buf[:n]) != nil {
 			return nil, errNotAnAnswer
 		}
-		// The ID and question check, and the window it leaves. The
-		// socket is fresh and connected, so an attacker off the path to
-		// srv must spoof srv's address and port and hit our source port
-		// (the kernel's ephemeral pick: about 15 bits on Linux) to reach
-		// it at all; the first datagram that does with a wrong ID or
-		// question ends the UDP try and the query goes over TCP. So a
-		// flood buys one ID guess per query, at 1 in 65536 (the ID is
-		// crypto/rand), and it must land before srv's answer. An
-		// attacker on the path sees port and ID and can still answer
-		// first: plain DNS has no defense against that, only DoT or
-		// DNSSEC validation would. A tunnel-bound query is asked
-		// inside the tunnel, so that is a direct query's exposure.
+		// An attacker off the path to srv must spoof its address and port and hit
+		// our source port (about 15 bits on Linux) to reach the socket at all; the
+		// first datagram that does with a wrong ID or question ends the UDP try.
+		// So a flood buys one ID guess per query, at 1 in 65536 only because
+		// dns.Id draws from crypto/rand, and it must land before srv's answer. An
+		// attacker on the path can still answer first: plain DNS has no defense
+		// against that, only DoT or DNSSEC validation would.
 		if !isAnswerTo(r, q) {
 			return nil, errNotAnAnswer
 		}
@@ -107,9 +96,7 @@ func noZone(a netip.AddrPort) netip.AddrPort {
 	return netip.AddrPortFrom(a.Addr().Unmap().WithZone(""), a.Port())
 }
 
-// isAnswerTo reports whether r is a response to q: same ID, opcode and
-// question. Only a failure may leave the question out (some servers do);
-// an answer or a name error must carry it.
+// Only a failure may leave the question out (some servers do).
 func isAnswerTo(r, q *dns.Msg) bool {
 	if !r.Response || r.Id != q.Id || r.Opcode != q.Opcode {
 		return false

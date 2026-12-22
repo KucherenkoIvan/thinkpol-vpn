@@ -24,24 +24,17 @@ import (
 
 const selfExe = "/proc/self/exe"
 
-// Supervisor runs one worker per space, each in its own user, network, mount,
-// PID, IPC, UTS and cgroup namespaces, wired to the root namespace by a veth
-// pair; in container mode, the one space's worker in the container's own.
-// Its methods are safe for concurrent use.
+// Supervisor runs one worker per space. Its methods are safe for concurrent use,
+// but SetListeners has one caller at a time.
 type Supervisor struct {
 	opts    Options
 	log     *slog.Logger
 	cgroups *cgroupParent // nil when cgroup v2 isn't usable (rlimits only)
-	// iso is the mode's isolation (Options.Isolation), chosen in New.
-	iso isolator
+	iso     isolator
 	// root is held for the supervisor's life: one supervisor per node
-	// (netcfg.ErrBusy for a second), and where root-namespace routes go
-	// when one is needed.
-	root netcfg.Configurator
-	// shared is the public listeners, routing to the workers.
-	shared *shared
-	// forwarding is what the supervisor turned on in the root namespace's
-	// sysctls for its spaces' egress and dials, restored on Close.
+	// (netcfg.ErrBusy for a second).
+	root       netcfg.Configurator
+	shared     *shared
 	forwarding rootForwarding
 
 	setMu sync.Mutex // one SetSpaces (or Close teardown) at a time
@@ -50,29 +43,25 @@ type Supervisor struct {
 	workers map[netmap.SpaceID]*worker
 	slots   map[int]bool
 	closed  bool
-	// uplink is the node's uplink as last found (uplinkErr when there is
-	// none); maxFlows caps each space's flows through the root (0: none).
+	// uplink is empty when there is none (uplinkErr); maxFlows caps each
+	// space's flows through the root (0: none).
 	uplink    egress.Uplink
 	uplinkErr error
 	maxFlows  int
-	// stopWatch ends the route watcher; watchDone is closed when it has.
 	stopWatch chan struct{}
 	watchDone chan struct{}
 }
 
-// New starts a supervisor with no spaces: it takes the node's supervisor
-// role, removes what a dead predecessor left (veths, its nftables tables)
-// and installs the tables that keep spaces apart in the root namespace
-// (container mode: in the container's).
+// New starts a supervisor with no spaces. It takes the node's supervisor role and
+// removes what a dead predecessor left.
 func New(opts Options) (*Supervisor, error) {
 	opts, err := opts.withDefaults()
 	if err != nil {
 		return nil, err
 	}
 	if len(opts.Command) == 0 {
-		// The running binary itself, even once an update replaced the file:
-		// a worker is always the supervisor's own build, which the IPC
-		// version check confirms.
+		// The running binary itself, even once an update replaced the file: a
+		// worker is always the supervisor's own build.
 		opts.Command = []string{selfExe, "worker"}
 	}
 	if opts.NewRoot == nil {
@@ -104,9 +93,8 @@ func New(opts Options) (*Supervisor, error) {
 	return s, nil
 }
 
-// removeStaleLinks deletes veths named like a space's, and returns their
-// names: only a dead supervisor can have left them, since the caller
-// holds the node's supervisor role.
+// removeStaleLinks deletes veths named like a space's: only a dead supervisor can have
+// left them, since the caller holds the node's supervisor role.
 func removeStaleLinks(log *slog.Logger) ([]string, error) {
 	links, err := linkList()
 	if err != nil {
@@ -126,9 +114,8 @@ func removeStaleLinks(log *slog.Logger) ([]string, error) {
 	return removed, nil
 }
 
-// linkList lists the root namespace's links, again when a change raced the
-// dump (netlink.ErrDumpInterrupted: the list may be inconsistent), as when
-// a dead supervisor's veths are still going away with their namespaces.
+// linkList lists again when a change raced the dump, as when a dead supervisor's veths
+// are still going away with their namespaces.
 func linkList() ([]netlink.Link, error) {
 	for range 10 {
 		links, err := netlink.LinkList()
@@ -139,10 +126,9 @@ func linkList() ([]netlink.Link, error) {
 	return nil, fmt.Errorf("links kept changing: %w", netlink.ErrDumpInterrupted)
 }
 
-// SetSpaces makes the supervisor serve exactly spaces: workers of spaces no
-// longer listed are stopped and their namespaces removed (SetSpaces waits
-// for that), workers of new ones started. A space already served keeps its
-// worker; its configuration is updated and pushed to the running worker.
+// SetSpaces makes the supervisor serve exactly spaces. It waits for the workers of
+// spaces no longer listed to stop; a space already served keeps its worker, which is
+// sent the new configuration.
 func (s *Supervisor) SetSpaces(spaces []Space) error {
 	want, err := validateSpaces(spaces)
 	if err != nil {
@@ -159,10 +145,9 @@ func (s *Supervisor) SetSpaces(spaces []Space) error {
 	if err != nil {
 		return err
 	}
-	// Rebuild the isolation tables for the current slots, their egress and
-	// dials, before any new worker's veth carries a packet. On failure the
-	// just-started workers are rolled back: none has a goroutine yet, so a
-	// later Close must not wait on them. What the tables are built from is
+	// The tables are rebuilt before any new worker's veth carries a packet. On
+	// failure the new workers are rolled back (none has a goroutine yet, so a
+	// later Close must not wait on them), and what the tables are built from is
 	// put back to what they still enforce, so the next SetSpaces sees the
 	// difference and applies it.
 	if err := s.applyTables(before); err != nil {
@@ -176,10 +161,8 @@ func (s *Supervisor) SetSpaces(spaces []Space) error {
 	return nil
 }
 
-// leaveSpaces makes the credential tables want's, and takes the workers
-// of the spaces want doesn't list out of the supervisor's, for the caller
-// to stop: a space leaving is unreachable before its worker stops, and a
-// new one routable once its worker is ready.
+// leaveSpaces changes the credential tables before the caller stops the workers it
+// returns: a space leaving is unreachable before its worker stops.
 func (s *Supervisor) leaveSpaces(want map[netmap.SpaceID]Space) ([]*worker, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -208,12 +191,9 @@ func (s *Supervisor) leaveSpaces(want map[netmap.SpaceID]Space) ([]*worker, erro
 	return stopping, nil
 }
 
-// updateWorkers pushes each served space's new configuration to its
-// worker and creates the new spaces' workers in free slots, not yet
-// supervised (started). It returns what each running space's table
-// forwarded before the uplink and the grants changed (a space whose
-// differs after is told), and the egress state to put back if the tables
-// can't follow.
+// updateWorkers creates the new spaces' workers without supervising them (started). It
+// returns what each running space's table forwarded before, and the egress state to
+// put back if the tables can't follow.
 func (s *Supervisor) updateWorkers(spaces []Space) (before map[*worker]spaceEgress, was egressBeforeRebuild, started []*worker, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -227,7 +207,7 @@ func (s *Supervisor) updateWorkers(spaces []Space) (before map[*worker]spaceEgre
 		if w, ok := s.workers[sp.ID]; ok {
 			w.inbound = sp.Inbound
 			w.setEgress(sp.Egress, sp.Dials)
-			w.setConfig(sp.Config, sp.Seeds) // an existing worker: push the new config
+			w.setConfig(sp.Config, sp.Seeds)
 			continue
 		}
 		slot := 0
@@ -242,8 +222,6 @@ func (s *Supervisor) updateWorkers(spaces []Space) (before map[*worker]spaceEgre
 	return before, was, started, nil
 }
 
-// validateSpaces checks the spaces' ids, dials and uniqueness, and returns
-// them by id.
 func validateSpaces(spaces []Space) (map[netmap.SpaceID]Space, error) {
 	want := make(map[netmap.SpaceID]Space, len(spaces))
 	for _, sp := range spaces {
@@ -263,14 +241,12 @@ func validateSpaces(spaces []Space) (map[netmap.SpaceID]Space, error) {
 	return want, nil
 }
 
-// applyTables rebuilds the tables for what the supervisor serves now
-// (isolator.apply). The caller holds setMu.
+// applyTables: the caller holds setMu.
 func (s *Supervisor) applyTables(before map[*worker]spaceEgress) error {
 	return s.iso.apply(before)
 }
 
-// forwardingWanted are the families some space sends on: by egress, or by
-// a dial (which leaves by the uplink too).
+// forwardingWanted counts dials too: they leave by the uplink whatever the egress.
 func forwardingWanted(st tableState) [2]bool {
 	var want [2]bool
 	if st.uplink == "" {
@@ -306,23 +282,20 @@ func (s *Supervisor) spaceEgress(w *worker) spaceEgress {
 	return spaceEgress{on: s.uplink.Name != "" && (grant.IPv4 || grant.IPv6), family: s.effective(grant)}
 }
 
-// currentSpaceEgress is spaceEgress, taking s.mu.
 func (s *Supervisor) currentSpaceEgress(w *worker) spaceEgress {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.spaceEgress(w)
 }
 
-// refreshUplink finds the uplink again.
 func (s *Supervisor) refreshUplink() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.refreshUplinkLocked()
 }
 
-// refreshUplinkLocked finds the uplink again, and reports whether it
-// changed; the caller holds s.mu. A name the tables couldn't match exactly
-// counts as no uplink.
+// refreshUplinkLocked reports whether the uplink changed; the caller holds s.mu. A name
+// the tables couldn't match exactly counts as no uplink.
 func (s *Supervisor) refreshUplinkLocked() bool {
 	up, err := s.opts.Uplink()
 	if err == nil && (up.Name == "" || len(up.Name) >= unix.IFNAMSIZ || strings.ContainsAny(up.Name, "\x00/ ") || strings.HasPrefix(up.Name, LinkPrefix)) {
@@ -339,9 +312,8 @@ func (s *Supervisor) refreshUplinkLocked() bool {
 	return changed
 }
 
-// watchRoutes follows the root namespace's routes: when the default route
-// moves (DHCP, a new interface), the uplink is found again and the tables
-// follow it.
+// watchRoutes finds the uplink again when the default route moves (DHCP, a new
+// interface).
 func (s *Supervisor) watchRoutes() {
 	defer close(s.watchDone)
 	updates := make(chan netlink.RouteUpdate, 64)
@@ -374,7 +346,6 @@ func (s *Supervisor) watchRoutes() {
 	}
 }
 
-// uplinkMoved rebuilds the tables if the uplink changed.
 func (s *Supervisor) uplinkMoved() {
 	s.setMu.Lock()
 	defer s.setMu.Unlock()
@@ -396,8 +367,6 @@ func (s *Supervisor) uplinkMoved() {
 	}
 }
 
-// Egress describes the node's egress: its uplink, the families it carries,
-// and whether the root namespace forwards them.
 func (s *Supervisor) Egress() EgressInfo {
 	s.mu.Lock()
 	up, err := s.uplink, s.uplinkErr
@@ -406,8 +375,6 @@ func (s *Supervisor) Egress() EgressInfo {
 	return EgressInfo{Uplink: up.Name, IPv4: up.IPv4, IPv6: up.IPv6, Forwarding4: on[0], Forwarding6: on[1], Err: egressError(err)}
 }
 
-// egressBeforeRebuild is what a failed rebuild puts back: the uplink, and
-// each worker's egress grant and dials.
 type egressBeforeRebuild struct {
 	uplink    egress.Uplink
 	uplinkErr error
@@ -419,8 +386,7 @@ type workerEgress struct {
 	dials []Dial
 }
 
-// saveEgress snapshots what a failed rebuild puts back; the caller holds
-// s.mu.
+// saveEgress: the caller holds s.mu.
 func (s *Supervisor) saveEgress() egressBeforeRebuild {
 	in := egressBeforeRebuild{uplink: s.uplink, uplinkErr: s.uplinkErr, workers: make(map[*worker]workerEgress, len(s.workers))}
 	for _, w := range s.workers {
@@ -430,13 +396,11 @@ func (s *Supervisor) saveEgress() egressBeforeRebuild {
 	return in
 }
 
-// restoreEgress puts back, after a failed rebuild, what the tables are
-// built from to what they still enforce. Only that: a config and seeds
-// pushed meanwhile stay (the worker has them already; taken back, it would
-// drop the seeds only the new map names, and sendSeeds never sends a seed
-// twice to one process), and so do the inbound credentials (the worker
-// keeps the new map). A worker that restarted meanwhile wired its
-// namespace's table for what is being undone: its run loop rewrites it.
+// restoreEgress puts back, after a failed rebuild, what the tables are built from to
+// what they still enforce. Only that: a config and seeds pushed meanwhile stay, since
+// sendSeeds never sends a seed twice to one process, and so do the inbound
+// credentials. A worker that restarted meanwhile wired its namespace's table for what
+// is being undone: its run loop rewrites it.
 func (s *Supervisor) restoreEgress(in egressBeforeRebuild) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -452,15 +416,14 @@ func (s *Supervisor) restoreEgress(in egressBeforeRebuild) {
 	}
 }
 
-// rollback drops workers that were registered but never started (their done
-// channel would never close): remove them, free their slots and cgroups.
+// rollback drops workers that were never supervised: their done channel would never
+// close.
 func (s *Supervisor) rollback(ws []*worker) {
 	s.mu.Lock()
 	for _, w := range ws {
 		delete(s.workers, w.space)
 		delete(s.slots, w.slot)
 	}
-	// The shared listeners stop routing to the spaces rolled back.
 	inbound := make(map[transport.SpaceID]map[string][]transport.PeerLink, len(s.workers))
 	for id, w := range s.workers {
 		inbound[transport.SpaceID(id)] = w.inbound
@@ -473,7 +436,7 @@ func (s *Supervisor) rollback(ws []*worker) {
 	}
 	s.mu.Unlock()
 	for _, w := range ws {
-		close(w.done) // it was never supervised; keep Workers()/Close consistent
+		close(w.done)
 		if w.cg != nil {
 			if err := w.cg.remove(); err != nil {
 				s.log.Warn("removing a rolled-back worker's cgroup", "space", w.space.String(), "err", err)
@@ -501,15 +464,10 @@ func (s *Supervisor) stopAll(ws []*worker) {
 	}
 }
 
-// SetListeners makes the node listen on exactly ls, for every space it
-// serves (see Listener). Listeners that stay keep their sockets. A listener
-// that can't be opened is reported and the others are served. Every worker
-// is told the new set, and a new listener is served once the worker of
-// every space it may be routed to is routed to and knows it, or after
-// StopTimeout ("Shared listeners" in the package doc): SetListeners
-// returns once its new listeners serve. It has one caller at a time (the
-// node's map loop): a listener opened by a call still waiting is served
-// by that call.
+// SetListeners makes the node listen on exactly ls. A listener that can't be opened is
+// reported and the others are served. It returns once its new listeners serve
+// ("Shared listeners" in the package doc). One caller at a time: a listener opened by
+// a call still waiting is served by that call.
 func (s *Supervisor) SetListeners(ls []Listener) error {
 	var refused []error
 	ls = slices.DeleteFunc(slices.Clone(ls), func(l Listener) bool {
@@ -533,10 +491,8 @@ func (s *Supervisor) SetListeners(ls []Listener) error {
 	return err
 }
 
-// Listeners describes the public listeners, ordered by id.
 func (s *Supervisor) Listeners() []ListenerInfo { return s.shared.infos() }
 
-// Workers describes every space's worker, ordered by slot.
 func (s *Supervisor) Workers() []WorkerInfo {
 	s.mu.Lock()
 	ws := make([]*worker, 0, len(s.workers))
@@ -553,8 +509,8 @@ func (s *Supervisor) Workers() []WorkerInfo {
 	return out
 }
 
-// Output is what a space's worker processes wrote, newest last, from an
-// in-memory ring; nil for a space not served.
+// Output is what a space's worker processes wrote, newest last; nil for a space not
+// served.
 func (s *Supervisor) Output(space netmap.SpaceID) []string {
 	s.mu.Lock()
 	w := s.workers[space]
@@ -565,9 +521,8 @@ func (s *Supervisor) Output(space netmap.SpaceID) []string {
 	return w.output.Lines()
 }
 
-// Close stops every worker, removes every namespace, veth and nftables
-// table, and gives up the node's supervisor role. It waits for any in-flight
-// SetSpaces first, so nothing is half-started when the tables and lock go.
+// Close stops every worker, removes what the supervisor set up and gives up the node's
+// supervisor role.
 func (s *Supervisor) Close() error {
 	s.mu.Lock()
 	if s.closed {
@@ -580,7 +535,7 @@ func (s *Supervisor) Close() error {
 	close(s.stopWatch)
 	<-s.watchDone
 
-	s.setMu.Lock() // wait for an in-flight SetSpaces to finish
+	s.setMu.Lock() // wait for an in-flight SetSpaces, so nothing is half-started
 	defer s.setMu.Unlock()
 
 	s.mu.Lock()
@@ -605,12 +560,10 @@ func (s *Supervisor) Close() error {
 	return nil
 }
 
-// putBackForwarding turns off the root's forwarding the supervisor turned
-// on, then removes the isolation tables: never the other way round, or the
-// root would forward everything for a moment. A family whose forwarding
-// can't be turned off keeps the tables, which forward only the spaces'
-// traffic (none, once they are stopped), and its record, so the next
-// supervisor adopts it and tries again.
+// putBackForwarding turns forwarding off before it removes the isolation tables, or the
+// root would forward everything for a moment. A family whose forwarding can't be
+// turned off keeps the tables, which forward only the spaces' traffic, and its
+// record, so the next supervisor tries again.
 func (s *Supervisor) putBackForwarding() error {
 	err := s.forwarding.restore()
 	if on := s.forwarding.owned(); on != [2]bool{} {

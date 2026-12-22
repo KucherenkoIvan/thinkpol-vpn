@@ -12,11 +12,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// FindUplink finds the uplink of the current network namespace: the
-// interface of its preferred IPv4 default route (lowest metric), or of the
-// IPv6 one on a node without IPv4. IPv6 is on only when an IPv6 default
-// route leaves by the same interface and it has a global (not unique local)
-// IPv6 address: one uplink carries both families.
+// FindUplink looks in the current network namespace. One uplink carries both
+// families: the IPv4 default route's interface, or the IPv6 one's on a node
+// without IPv4. IPv6 is on only if it leaves by that interface too.
 func FindUplink() (Uplink, error) {
 	h, err := netlink.NewHandle(unix.NETLINK_ROUTE)
 	if err != nil {
@@ -26,8 +24,8 @@ func FindUplink() (Uplink, error) {
 	return findUplink(h)
 }
 
-// ula holds unique local addresses: an uplink with only those has no IPv6
-// internet to masquerade to.
+// An uplink with only unique local addresses has no IPv6 internet to masquerade
+// to.
 var ula = netip.MustParsePrefix("fc00::/7")
 
 func findUplink(h *netlink.Handle) (Uplink, error) {
@@ -67,9 +65,8 @@ func findUplink(h *netlink.Handle) (Uplink, error) {
 	return up, nil
 }
 
-// defaultLink is the interface index of the family's preferred default
-// route in the main table, 0 without one. A multipath route counts by its
-// first next hop.
+// defaultLink is the interface index of the family's preferred default route in
+// the main table, 0 without one. A multipath route counts by its first next hop.
 func defaultLink(h *netlink.Handle, family int) (int, error) {
 	var routes []netlink.Route
 	var err error

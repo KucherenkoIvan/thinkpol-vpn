@@ -11,17 +11,13 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// Preset is the base a device's own rules go on top of.
 type Preset uint8
 
 const (
-	// PresetSpace is the space's default rules, as the map has them.
 	PresetSpace Preset = iota
-	// PresetEverything sends everything but the local ranges through the
-	// presets' chain.
 	PresetEverything
-	// PresetAllButDomestic also keeps the presets' domestic GeoIP list out
-	// of the tunnel.
+	// PresetAllButDomestic is PresetEverything with the presets' domestic GeoIP
+	// list also kept out of the tunnel.
 	PresetAllButDomestic
 )
 
@@ -34,8 +30,6 @@ func (p Preset) String() string {
 	return fmt.Sprintf("Preset(%d)", uint8(p))
 }
 
-// ParsePreset reads a preset's name: space, everything or
-// all-but-domestic.
 func ParsePreset(s string) (Preset, error) {
 	if i := slices.Index(presetNames[:], s); i >= 0 {
 		return Preset(i), nil
@@ -43,17 +37,12 @@ func ParsePreset(s string) (Preset, error) {
 	return 0, fmt.Errorf("rules: preset %q: want one of %s", s, strings.Join(presetNames[:], ", "))
 }
 
-// ErrPresetUnavailable is a preset the map's preset settings can't build
-// as asked: no chain, or for "all but domestic" no domestic list.
+// ErrPresetUnavailable: the map's preset settings can't build the preset.
 var ErrPresetUnavailable = errors.New("rules: preset unavailable in this space")
 
-// PresetRules returns a preset's rules: for PresetSpace the space's own,
-// otherwise built from the map's preset settings. A preset the settings
-// can't build fails closed, never towards the space's rules (which may
-// send more around the tunnel than the device asked for): "all but
-// domestic" without a domestic list is "everything", and either without a
-// chain keeps only the local ranges, blocking the rest. Those rules come
-// with ErrPresetUnavailable, as do an unknown preset's.
+// PresetRules fails closed on a preset the settings can't build, never
+// towards the space's rules, which may send more around the tunnel than the
+// device asked for. Those rules come with ErrPresetUnavailable.
 func PresetRules(p Preset, space []netmap.Rule, s netmap.RulePresets) ([]netmap.Rule, error) {
 	local := netmap.Rule{Match: netmap.Match{Kind: netmap.MatchLocal}, Action: netmap.Direct}
 	tunnel := netmap.Rule{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.ToChain(s.Chain)}
@@ -74,18 +63,15 @@ func PresetRules(p Preset, space []netmap.Rule, s netmap.RulePresets) ([]netmap.
 	return []netmap.Rule{local, domestic, tunnel}, nil
 }
 
-// Local is a device's own choice of rules: a preset, and rules that go
-// ahead of it. It lives in a local file, never in the map.
+// Local is a device's own choice of rules, kept in a local file, never in the
+// map. Rules go ahead of the preset's.
 type Local struct {
 	Preset Preset
 	Rules  []netmap.Rule
 }
 
-// MaxLocalRules bounds a device's own rules.
 const MaxLocalRules = 1024
 
-// MarshalText writes the local file: a `preset <name>` line (left out for
-// PresetSpace), then one rule per line in netmap.ParseRule's form.
 func (l Local) MarshalText() ([]byte, error) {
 	var b bytes.Buffer
 	if int(l.Preset) >= len(presetNames) {
@@ -103,9 +89,6 @@ func (l Local) MarshalText() ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// UnmarshalText reads the local file: blank lines and lines starting with
-// `#` are ignored; at most one `preset <name>` line; every other line is a
-// rule, in order.
 func (l *Local) UnmarshalText(text []byte) error {
 	var out Local
 	sawPreset := false
@@ -142,13 +125,12 @@ func (l *Local) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// Origin is where an effective rule comes from.
 type Origin uint8
 
 const (
-	OriginLocal  Origin = iota + 1 // the device's own rules
-	OriginSpace                    // the space's default rules, from the map
-	OriginPreset                   // a preset built from the map's preset settings
+	OriginLocal  Origin = iota + 1
+	OriginSpace         // the space's default rules, from the map
+	OriginPreset        // built from the map's preset settings
 )
 
 func (o Origin) String() string {
@@ -163,17 +145,14 @@ func (o Origin) String() string {
 	return fmt.Sprintf("Origin(%d)", uint8(o))
 }
 
-// Entry is one rule of a device's effective list.
 type Entry struct {
 	Rule   netmap.Rule
 	Origin Origin
-	// Index is the rule's position in its origin's list.
-	Index int
+	Index  int
 }
 
-// Effective is a device's rule list in order: its own rules, then its
-// preset's (or the space's). For a preset the map can't build it returns
-// PresetRules' fail-closed rules and ErrPresetUnavailable.
+// Effective is a device's rule list in order. For a preset the map can't build
+// it returns PresetRules' fail-closed rules and ErrPresetUnavailable.
 func Effective(space []netmap.Rule, presets netmap.RulePresets, l Local) ([]Entry, error) {
 	var entries []Entry
 	for i, r := range l.Rules {

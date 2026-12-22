@@ -11,15 +11,11 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// Key files are a few `field: "value"` lines under comments, the layout
-// `thinkpol dev keygen` writes (internal/keyfile's NodeKey and
-// SpacePublic), each value typed. This reader takes exactly that and
-// nothing else.
+// Key files are a few `field: "value"` lines under comments, as `thinkpol dev
+// keygen` writes them.
 
-// keyFields reads a key file laid out as layout; each of its fields must
-// be there, once, and nothing else may be. The values come back without
-// their prefix: an untyped one, or one typed as another field's, is
-// refused.
+// keyFields refuses an untyped value, or one typed as another field's, and returns
+// the values without their type prefix.
 func keyFields(path string, data []byte, layout keyfile.File) (map[string]string, error) {
 	want := layout.Fields()
 	fields := make(map[string]string, len(want))
@@ -61,8 +57,8 @@ func keyFields(path string, data []byte, layout keyfile.File) (map[string]string
 	return fields, nil
 }
 
-// NodeKeys are a node's id and private keys in its space. They never leave
-// the node, except to its own sandboxed workers over their sockets.
+// NodeKeys never leave the node, except to its own sandboxed workers over their
+// sockets.
 type NodeKeys struct {
 	ID        netmap.NodeID
 	Map       netmap.NodePrivateKey

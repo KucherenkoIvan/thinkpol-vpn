@@ -18,11 +18,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/tun"
 )
 
-// platform builds what a node needs of its host, per OS: one data plane's
-// Host, and what touches the host outside one. Wiring only: every field
-// is a reference to an existing function, but for the kill switch's
-// re-apply period and the overlay MTU's raise hold in a lab node
-// (labKillSwitchReapply, labMTURaiseHold).
+// platform is wiring only: every field is a reference to an existing
+// function, except the periods a lab node may shorten.
 func platform() agent.Platform {
 	return agent.Platform{
 		Host: agent.Host{
@@ -57,9 +54,8 @@ func platform() agent.Platform {
 	}
 }
 
-// runPlatform is platform with the lab's path queue and map poll
-// (labPathLegacyQueue, labMapPoll): what up and worker run a data plane
-// with.
+// runPlatform is platform with the lab settings that can be refused, which
+// only the commands running a data plane read.
 func runPlatform() (agent.Platform, error) {
 	p := platform()
 	var queueErr, pollErr error
@@ -68,11 +64,9 @@ func runPlatform() (agent.Platform, error) {
 	return p, errors.Join(queueErr, pollErr)
 }
 
-// labMapPoll is how often a lab node (THINKPOL_LAB=1) checks its map file:
-// THINKPOL_LAB_MAP_POLL, a duration from 100 ms to 1 h, which the lab's
-// tests set to see a map taken soon, or only at a SIGHUP. Zero, the
-// agent's own period, anywhere else or unset; in a lab node any other
-// value is refused, so no test waits on a period it didn't set.
+// labMapPoll is zero (the agent's own period) outside a lab node or unset. In
+// a lab node a bad value is refused, so no test waits on a period it didn't
+// set.
 func labMapPoll(getenv func(string) string) (time.Duration, error) {
 	v := getenv("THINKPOL_LAB_MAP_POLL")
 	if getenv("THINKPOL_LAB") != "1" || v == "" {
@@ -85,17 +79,12 @@ func labMapPoll(getenv func(string) string) (time.Duration, error) {
 	return d, nil
 }
 
-// newRouteTable takes route-table enforcement, with its leak guard
-// (nil: none), in the route table's own argument order.
 func newRouteTable(log *slog.Logger, guard routetable.Guard) (agent.RouteEnforcer, error) {
 	return routetable.New(guard, log)
 }
 
-// labMTURaiseHold is the overlay MTU's raise hold in a lab node
-// (THINKPOL_LAB=1): THINKPOL_LAB_MTU_RAISE_HOLD, a duration from 100 ms to
-// under dataplane.DefaultMTURaiseHold, which the lab's return to a
-// preferred endpoint sets to keep its wait short. Zero, the default,
-// anywhere else and for any other value.
+// labMTURaiseHold shortens the raise hold for the lab's return to a preferred
+// endpoint. Zero is the default.
 func labMTURaiseHold(getenv func(string) string) time.Duration {
 	if getenv("THINKPOL_LAB") != "1" {
 		return 0
@@ -107,13 +96,10 @@ func labMTURaiseHold(getenv func(string) string) time.Duration {
 	return d
 }
 
-// labKillSwitchReapply is the kill switch's re-apply period in a lab node
-// (THINKPOL_LAB=1): THINKPOL_LAB_KILL_SWITCH_REAPPLY, a duration from 1 s
-// to under the agent's default of a third of firewall.DirectTimeout,
-// which the lab's kill-switch test sets to run the re-apply tick, and the
-// agent the direct destinations' expiry with it, in seconds. Zero, the
-// defaults, anywhere else and for any other value. The bound divides:
-// three times a duration of about 854,000 h or more wraps negative.
+// labKillSwitchReapply shortens the re-apply period, and the direct
+// destinations' expiry with it, for the lab. Zero is the default. The bound
+// divides because three times a duration of about 854,000 h or more wraps
+// negative.
 func labKillSwitchReapply(getenv func(string) string) time.Duration {
 	if getenv("THINKPOL_LAB") != "1" {
 		return 0
@@ -125,13 +111,10 @@ func labKillSwitchReapply(getenv func(string) string) time.Duration {
 	return d
 }
 
-// labPathLegacyQueue is the path layer's legacy link queue in a lab node
-// (THINKPOL_LAB=1): THINKPOL_LAB_PATH_LEGACY_QUEUE, a number of packets
-// from 1 to 65536, which the lab's send-queue test sets for its baseline,
-// the queue as it was before the WireGuard control lane and CoDel
-// (path.Options.LegacyQueue). Zero, the product's queue, anywhere else or
-// unset; in a lab node any other value is refused, so a baseline never
-// silently runs the product's queue.
+// labPathLegacyQueue sets the lab's send-queue baseline: the queue without
+// the WireGuard control lane and CoDel (path.Options.LegacyQueue). Zero is
+// the product's queue. In a lab node a bad value is refused, so a baseline
+// never silently runs the product's queue.
 func labPathLegacyQueue(getenv func(string) string) (int, error) {
 	v := getenv("THINKPOL_LAB_PATH_LEGACY_QUEUE")
 	if getenv("THINKPOL_LAB") != "1" || v == "" {

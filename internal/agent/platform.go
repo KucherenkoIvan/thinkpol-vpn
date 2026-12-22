@@ -20,74 +20,55 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// Host is what a device's data plane needs of its network stack, per OS:
-// what any data plane needs (WorkerHost), and the adapters only a device
-// uses (DeviceHost).
+// Host is what a device's data plane needs of its network stack, per OS.
 type Host struct {
 	WorkerHost
 	DeviceHost
 }
 
-// WorkerHost is what any data plane needs of its network stack, a
-// server's worker's included: its network namespace's.
+// WorkerHost is what any data plane needs of its network namespace, a server's
+// worker's included.
 type WorkerHost struct {
-	// NewConfigurator takes the network configuration of one owner (one
-	// owner per network namespace: a second node agent fails now, before
-	// anything changed).
+	// NewConfigurator allows one owner per network namespace: a second node
+	// agent fails before anything changed.
 	NewConfigurator func(o netcfg.Owner) (netcfg.Configurator, error)
-	// NewTUN creates the overlay's TUN.
-	NewTUN func(name string, mtu int) (wgtun.Device, error)
-	// Transports builds the node's transport registry.
-	Transports func(TransportOptions) (*transport.Registry, error)
-	// BlobNet is the blob services' network; zero is the node's own
-	// sockets.
+	NewTUN          func(name string, mtu int) (wgtun.Device, error)
+	Transports      func(TransportOptions) (*transport.Registry, error)
+	// BlobNet zero is the node's own sockets.
 	BlobNet blobs.Net
-	// PathLegacyQueue is the path layer's path.Options.LegacyQueue: zero,
-	// what production runs, is the WireGuard control lane and CoDel. The
-	// lab's send-queue test sets it for its baseline through the
-	// composition root (cmd/thinkpol). A server's workers don't see it:
-	// their environment is the supervisor's, which doesn't carry it.
+	// PathLegacyQueue is path.Options.LegacyQueue, zero in production. The
+	// lab's send-queue test sets it for its baseline. A server's workers
+	// don't see it: their environment is the supervisor's, which doesn't
+	// carry it.
 	PathLegacyQueue int
 }
 
-// DeviceHost is what only a device's data plane uses of the host: the
-// route table and its leak guard, clearing what a crashed run left, and
-// the OS's resolvers and their configuration. A server's worker never
-// gets one. Every field is set.
+// DeviceHost is what only a device's data plane uses of the host; a server's worker
+// never gets one. Every func is set.
 type DeviceHost struct {
-	// NewGuard returns the host's leak guard for the route table, or nil
-	// where the host has none yet (Windows: TP-047/TP-048).
+	// NewGuard returns nil where the host has no leak guard yet (Windows).
 	NewGuard func() routetable.Guard
-	// NewRouteTable takes route-table enforcement, with guard (nil: none).
+	// A nil guard is none.
 	NewRouteTable func(log *slog.Logger, guard routetable.Guard) (RouteEnforcer, error)
 	// ClearConfig removes what a dead configurator of one owner left.
 	ClearConfig func(o netcfg.Owner) error
-	// ClearRouteTable removes what route-table enforcement left, with the
-	// leak guard it ran with.
+	// ClearRouteTable needs the leak guard the enforcement ran with.
 	ClearRouteTable func(guard routetable.Guard) error
-	// SetSystemDNS points the OS's resolver at the node's (dns.SetSystem).
-	SetSystemDNS func(c dns.SystemConfig) (dns.System, error)
+	SetSystemDNS    func(c dns.SystemConfig) (dns.System, error)
 	// SystemUpstreams are the resolvers the OS used before the node
-	// pointed it at its own (dns.SystemUpstreams).
+	// pointed it at its own.
 	SystemUpstreams func(exclude []netip.Addr) ([]netip.Addr, error)
-	// NewKillSwitch returns the host's kill switch, or nil where the host
-	// has none yet (Windows: TP-076).
+	// NewKillSwitch returns nil where the host has none yet (Windows).
 	NewKillSwitch func() KillSwitch
-	// KillSwitchReapply replaces killSwitchReapply, the kill switch's
-	// re-apply period, when set and shorter; zero, what production runs,
-	// is the default. The lab's kill-switch test shortens it through the
-	// composition root (cmd/thinkpol) to run the tick, and the direct
-	// destinations' timeout of three ticks (directTimeout), in seconds.
+	// KillSwitchReapply replaces the default period when set and shorter; zero
+	// in production. The lab's kill-switch test shortens it.
 	KillSwitchReapply time.Duration
-	// MTURaiseHold replaces dataplane.DefaultMTURaiseHold, how long the
-	// links must allow a larger overlay MTU before it is raised, when set
-	// and shorter; zero, what production runs, is the default. The lab's
-	// return-to-a-preferred-endpoint test shortens it through the
-	// composition root (cmd/thinkpol).
+	// MTURaiseHold is how long the links must allow a larger overlay MTU
+	// before it is raised. It replaces the default when set and shorter; zero
+	// in production. A lab test shortens it.
 	MTURaiseHold time.Duration
 }
 
-// mtuRaiseHold is the engine's MTU raise hold.
 func (h DeviceHost) mtuRaiseHold() time.Duration {
 	if h.MTURaiseHold > 0 && h.MTURaiseHold < dataplane.DefaultMTURaiseHold {
 		return h.MTURaiseHold
@@ -95,7 +76,6 @@ func (h DeviceHost) mtuRaiseHold() time.Duration {
 	return dataplane.DefaultMTURaiseHold
 }
 
-// reapplyEvery is how often the kill switch in place is applied again.
 func (h DeviceHost) reapplyEvery() time.Duration {
 	if h.KillSwitchReapply > 0 && h.KillSwitchReapply < killSwitchReapply {
 		return h.KillSwitchReapply
@@ -103,51 +83,33 @@ func (h DeviceHost) reapplyEvery() time.Duration {
 	return killSwitchReapply
 }
 
-// RouteEnforcer is route-table enforcement on the host
-// (routetable.Enforcer), which the agent adapts to the engine's
-// dataplane.RouteTable.
 type RouteEnforcer interface {
 	Enforce(ctx context.Context, w routetable.Want) error
 	Status() routetable.Status
 	Close() error
 }
 
-// Platform is what a node needs of its host: one data plane's Host, and
-// what touches the host outside one (the agent lock, a crashed run's
-// resolver configuration, the last connect request). The agent only
-// sequences what is here. Every field but MapPoll is set.
+// Platform is what a node needs of its host: one data plane's Host, and what
+// touches the host outside one.
 type Platform struct {
 	Host
-	// LockHost takes the agent lock: one node agent per host, held until
-	// the node stops or the process ends.
+	// LockHost's lock is held until the node stops or the process ends.
 	LockHost func() (func(), error)
 	// RestoreDNS puts back what a crashed run left in the OS's resolver
-	// configuration, before anything of the node runs.
-	RestoreDNS func() error
-	// ConnectRecord keeps a device's last connect request of this boot
-	// (HostConnectRecord).
+	// configuration.
+	RestoreDNS    func() error
 	ConnectRecord ConnectRecord
-	// Inspect reads what the host shows of the node, for Diagnose.
-	Inspect Inspector
-	// MapPoll is how often the map file is checked for a change (a SIGHUP
-	// checks at once); zero, what production runs, is mapPoll. The lab
-	// sets it through the composition root (cmd/thinkpol).
+	Inspect       Inspector
+	// MapPoll zero, as in production, is mapPoll; the lab sets it.
 	MapPoll time.Duration
 }
 
-// ClearHost undoes what a crashed run left on the host: a server's, as
-// its supervisor's next start would (supervisor.ClearLeftovers: the
-// spaces' veths, the root's forwarding it turned on, its tables and
-// routes), where a server runs; a device's, as a start that doesn't
-// connect does (the routing, clearRouting's two owners, and the OS's
-// resolver configuration); and the kill switch, which a crash and a stop
-// leave on purpose (besides this, only a disconnect or a start that
-// doesn't mean it removes it). Each part is tried, though a step that fails
-// within the server's stops the server's steps after it (ClearLeftovers).
-// It returns what the server's part undid (a device's can't tell), and as
-// the error what failed, each part named once, the server's last. The
-// caller holds the host's agent lock, so no running agent's state is
-// taken.
+// ClearHost undoes what a crashed run left on the host, a server's where a server
+// runs, and a device's. It also removes the kill switch, which a crash and a stop
+// leave on purpose. Each part is tried whatever failed before, though a step that
+// fails within the server's stops the server's steps after it. It returns what
+// the server's part undid (a device's can't tell). The caller holds the host's
+// agent lock, so no running agent's state is taken.
 func (p Platform) ClearHost() ([]string, error) {
 	parts := p.clearHost()
 	var undone []string
@@ -167,10 +129,9 @@ func (p Platform) ClearHost() ([]string, error) {
 	return undone, errors.Join(append(device, server...)...)
 }
 
-// HostPart is one part of what a dead agent can leave on the host, as
-// clearing it went: What names it, Undone is what clearing it undid where
-// it can tell (a server's part), and Err why some of it is left. With no
-// Err none of it is left, whether or not there was any.
+// HostPart is how clearing one part of a dead agent's leftovers went. Undone is only
+// what a server's part can tell; a nil Err means none of it is left, whether or
+// not there was any.
 type HostPart struct {
 	What   string
 	Undone []string
@@ -178,7 +139,6 @@ type HostPart struct {
 	server bool
 }
 
-// clearHost is ClearHost part by part, in the order they are cleared.
 func (p Platform) clearHost() []HostPart {
 	var parts []HostPart
 	if Supported(ModeServer) == nil {
@@ -196,7 +156,6 @@ func (p Platform) clearHost() []HostPart {
 	)
 }
 
-// partsLeft is whether some of parts is still on the host.
 func partsLeft(parts []HostPart) bool {
 	for _, p := range parts {
 		if p.Err != nil {
@@ -206,8 +165,6 @@ func partsLeft(parts []HostPart) bool {
 	return false
 }
 
-// removeKillSwitch removes what any run left of the kill switch: a
-// device's survives a crash and a stop on purpose (ClearHost).
 func (h DeviceHost) removeKillSwitch() error {
 	if h.NewKillSwitch == nil {
 		return nil
@@ -219,19 +176,15 @@ func (h DeviceHost) removeKillSwitch() error {
 	return ks.Close()
 }
 
-// clearNetwork removes what a crashed run left in the host's routing
-// (clearRouting); what failed is logged.
 func (h DeviceHost) clearNetwork(log *slog.Logger) {
 	if err := h.clearRouting(); err != nil {
 		log.Warn("removing a previous run's routes failed", "err", err)
 	}
 }
 
-// clearRouting removes what a crashed run left in the host's routing, in
-// this order: route-table enforcement's routes (its rejects outlive the
-// TUN) with its leak guard, then the overlay's (on macOS they go with the
-// utun, but stay in the overlay's record), each owner's record with them.
-// The second is cleared whatever the first says.
+// clearRouting clears route-table enforcement's routes first (its rejects outlive
+// the TUN), then the overlay's (on macOS they go with the utun, but stay in the
+// overlay's record).
 func (h DeviceHost) clearRouting() error {
 	var errs []error
 	if err := h.clearRouteTable(); err != nil {
@@ -243,8 +196,7 @@ func (h DeviceHost) clearRouting() error {
 	return errors.Join(errs...)
 }
 
-// clearRouteTable removes what route-table enforcement left, with its
-// leak guard; nothing to remove where the OS has no adapter for it.
+// Nothing to remove where the OS has no adapter for it.
 func (h DeviceHost) clearRouteTable() error {
 	if err := h.ClearRouteTable(h.NewGuard()); err != nil && !errors.Is(err, errors.ErrUnsupported) {
 		return err
@@ -252,8 +204,7 @@ func (h DeviceHost) clearRouteTable() error {
 	return nil
 }
 
-// clearOverlay removes what the overlay's configurator left; nothing to
-// remove where the OS has no adapter for it.
+// Nothing to remove where the OS has no adapter for it.
 func (h DeviceHost) clearOverlay() error {
 	if err := h.ClearConfig(netcfg.OwnerOverlay); err != nil && !errors.Is(err, errors.ErrUnsupported) {
 		return err

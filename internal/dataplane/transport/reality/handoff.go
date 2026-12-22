@@ -11,18 +11,12 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// This file is the worker's side of reality behind a shared listener: the
-// listener for the connections the supervisor's router handed over.
+// This file is the worker's side of reality behind a shared listener.
 
-// Handoff implements transport.StreamRoutable: a worker's listener for the
-// connections the supervisor's router handed over from one public
-// listener, bound at address, settings being its HandoffSettings. It puts
-// what REALITY learned of the target's records into this process's store,
-// where REALITY's server reads them, and serves each connection as a
-// standalone listener serves one that authenticated: REALITY's handshake
-// on the target connection the router dialled. It checks the seal and the
-// short id against its own table again, not the replay cache (the router
-// admitted the hello once); what it refuses is spliced to the target.
+// Handoff puts what REALITY learned of the target's records into this process's
+// store, where REALITY's server reads them. The listener checks the seal and the
+// short id against its own table again, not the replay cache: the router admitted
+// the hello once.
 func (t *Transport) Handoff(address string, settings []byte, admission transport.Admission) (transport.HandoffListener, error) {
 	var hs handoffSettings
 	if err := json.Unmarshal(settings, &hs); err != nil {
@@ -54,8 +48,6 @@ func (t *Transport) Handoff(address string, settings []byte, admission transport
 	return newListener(t, nil, net.TCPAddrFromAddrPort(addr), ls, admission, helloCheck{t: t}), nil
 }
 
-// ServeStream implements transport.HandoffListener: the connection is
-// served on a goroutine of its own.
 func (l *listener) ServeStream(h transport.StreamHandoff) { go l.serveHandoff(h) }
 
 func (l *listener) serveHandoff(h transport.StreamHandoff) {

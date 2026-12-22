@@ -6,9 +6,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// replayWindow accepts each counter at most once, and none older than the
-// window behind the highest seen (a bitmap ring, as in RFC 6479). Only
-// authenticated counters may be offered, or a forger could slide it.
+// replayWindow accepts each counter at most once, and none older than the window
+// behind the highest seen (a bitmap ring, as in RFC 6479). Only authenticated
+// counters may be offered, or a forger could slide it.
 type replayWindow struct {
 	started bool
 	highest uint64
@@ -17,8 +17,7 @@ type replayWindow struct {
 
 const (
 	replayWords = 32
-	// replayWindowSize is how far behind the highest counter a packet may
-	// still arrive; one ring word is kept free for the sliding edge.
+	// One ring word is kept free for the sliding edge.
 	replayWindowSize = (replayWords - 1) * 64
 )
 
@@ -45,27 +44,18 @@ func (w *replayWindow) accept(counter uint64) bool {
 	return true
 }
 
-// senders is a receiver's view of the senders of one credential: a replay
-// window for each of the last few, and which one is current. A dialer that
-// redials, or a listener that restarts, is a new sender with counters from
-// zero and a later creation time.
+// senders is a receiver's view of the senders of one credential. A dialer that
+// redials, or a listener that restarts, is a new sender with counters from zero
+// and a later creation time.
 //
-// Every sender that ever showed up is remembered for as long as a
-// datagram of it could still be fresh: in a slot, with the counters seen,
-// even when it was refused; or, once evicted from the slots, by id alone
-// with the newest sealed send time seen from it (freshness is what bounds
-// a replay, and it runs on the sender's sealed time — a receiver whose
-// wall clock steps back stays consistent with it), refused outright. So a
-// replay can't come back later as a "new" sender once the current one
-// goes quiet. The evicted are at most maxEvicted, the oldest forgotten
-// first: a dialer churning through senders can't make this grow, or cost
-// more per datagram, without bound. A forgotten sender is older than the
-// churning current one, so while that one is active it is still refused;
-// the residual: a sender evicted from the slots and then pushed out of
-// the ring by more than maxEvicted further evictions while its datagrams
-// could still be fresh can take over again once the current sender has
-// been silent for senderTakeover (30 s), and making those evictions
-// requires the credential.
+// Every sender, even a refused one, is remembered while a datagram of it could
+// still be fresh, so a replay can't come back later as a "new" sender: in a slot
+// with its counters, or, once evicted, by id and newest sealed send time, refused
+// outright. (The sealed time, since freshness runs on it, whatever the receiver's
+// wall clock does.) maxEvicted bounds what a dialer churning through senders can
+// make this cost. The residual: a sender pushed out of the evicted ring while its
+// datagrams could still be fresh can take over once the current sender has been
+// silent for senderTakeover, but that many evictions require the credential.
 type senders struct {
 	tick    uint64
 	entries [maxSenders]senderEntry
@@ -75,9 +65,8 @@ type senders struct {
 	evicted evictedSenders
 }
 
-// evictedSenders are the ids of senders evicted from the slots, refused
-// while a datagram of them could still be fresh: a map for lookups and a
-// ring in eviction order, so expiry and the bound cost O(1) per eviction.
+// evictedSenders are refused while a datagram of them could still be fresh. The
+// ring is in eviction order, so expiry and the bound cost O(1) per eviction.
 type evictedSenders struct {
 	byID       map[senderID]*evictedSender
 	ring       []evictedSender
@@ -89,7 +78,6 @@ type evictedSender struct {
 	sent uint32 // the newest sealed send time seen from it
 }
 
-// maxEvicted bounds a credential's evicted senders.
 const maxEvicted = 1024
 
 func (e *evictedSenders) add(id senderID, sent uint32, now time.Time) {
@@ -121,19 +109,15 @@ func (e *evictedSenders) pop() {
 }
 
 func (e *evictedSenders) expire(now time.Time) {
-	// The ring is in eviction order, not send-time order, so a stale
-	// entry behind a fresh head lingers until the head ages past it: at
-	// most maxEvicted entries, each forgotten once no datagram sealed at
-	// its newest send time could still be fresh.
+	// The ring is in eviction order, not send-time order, so a stale entry
+	// behind a fresh head lingers until the head ages past it.
 	for e.size > 0 && !transport.FreshUnix(e.ring[e.head].sent, now) {
 		e.pop()
 	}
 }
 
-// seen reports whether an evicted sender is still remembered, noting the
-// newest sealed send time seen from it: a sender the receiver keeps
-// turning away keeps sending, and its newest datagrams must be remembered
-// as long as they are fresh, not from its eviction alone.
+// seen also notes sent: a sender the receiver keeps turning away keeps sending,
+// and its newest datagrams must be remembered as long as they are fresh.
 func (e *evictedSenders) seen(id senderID, sent uint32) bool {
 	s, ok := e.byID[id]
 	if !ok {
@@ -151,8 +135,8 @@ func (s *evictedSender) note(sent uint32) {
 
 const (
 	maxSenders = 8
-	// senderTakeover is how long the current sender must be silent before
-	// an older one may take over (a dialer whose clock went back).
+	// senderTakeover is how long the current sender must be silent before an
+	// older one may take over (a dialer whose clock went back).
 	senderTakeover = 30 * time.Second
 )
 
@@ -164,17 +148,15 @@ type senderEntry struct {
 	window  replayWindow
 }
 
-// verdict is what the receive ladder did with a datagram: the two
-// failures before the sender rules, then what the sender rules say.
 type verdict int
 
 const (
-	dropUnauthenticated verdict = iota // open failed: not under the credential's key
+	dropUnauthenticated verdict = iota // not under the credential's key
 	dropStaleTimestamp                 // sealed too far from the receiver's clock, or before it started
 	dropReplay                         // a counter seen before or behind the window
-	dropStale                          // a sender older than the current one, or forgotten
-	deliver                            // deliver, but don't move the reply address
-	deliverNewest                      // deliver; the current sender's newest counter
+	dropStale                          // a sender older than the current one, or evicted
+	deliver                            // but don't move the reply address
+	deliverNewest                      // the current sender's newest counter
 )
 
 func (s *senders) admit(id senderID, counter uint64, sent uint32, now time.Time) verdict {

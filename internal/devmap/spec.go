@@ -24,16 +24,14 @@ import (
 //go:embed reference.yaml
 var Reference string
 
-// Spec is a validated spec: a space's nodes and the paths between them,
-// with the links those paths need (see the package doc for the format).
+// Spec is a validated spec (see the package doc for the format).
 type Spec struct {
 	File string
-	// Lab marks a spec for lab tests only (`lab: true`): the only kind
-	// InsecureSeededSecrets takes. Nothing of it goes into the map.
+	// Lab marks the only kind InsecureSeededSecrets takes. Nothing of it goes
+	// into the map.
 	Lab bool
-	// IPv4Network is the overlay IPv4 network (100.64.0.0/10 unless the spec
-	// narrows it). IPv6Network is the ULA /48, invalid when the spec leaves it
-	// to Plan, which derives it from the space id.
+	// IPv4Network is 100.64.0.0/10 unless the spec narrows it. IPv6Network is
+	// invalid when the spec leaves it to the space's keys.
 	IPv4Network netip.Prefix
 	IPv6Network netip.Prefix
 	// SpaceName is the zone of the overlay names devices resolve,
@@ -41,20 +39,15 @@ type Spec struct {
 	SpaceName string
 	Nodes     []Node
 	Paths     []Path
-	// Rules are the space's routing rules, in order, and Chains the chains
-	// they name; every device's section gets them.
-	Rules  []netmap.Rule
-	Chains []Chain
-	// Presets are what a device's "everything" and "all but domestic"
-	// presets are built from: a domestic list and a chain.
+	// Rules and Chains go into every device's section.
+	Rules   []netmap.Rule
+	Chains  []Chain
 	Presets netmap.RulePresets
-	// Lists are the space's GeoIP lists: every one goes into the map's
-	// header, and into the sections of the nodes that name it. ReadLists
-	// reads their files.
+	// Lists all go into the map's header, and into the sections of the nodes
+	// that name them.
 	Lists []List
 }
 
-// Chain is a chain rules send traffic through: at M1, its exit.
 type Chain struct {
 	Name string
 	// Exit is an index into Spec.Nodes: a server with egress on.
@@ -62,63 +55,50 @@ type Chain struct {
 	Pos  Pos
 }
 
-// List is a GeoIP list blob, as `thinkpol dev lists build` writes it.
 type List struct {
 	Name string
-	// File is where the blob is: relative to the spec's directory unless
-	// absolute.
+	// File is relative to the spec's directory unless absolute.
 	File string
 	Pos  Pos
-	// Ref is the blob's reference, named, once ReadLists read it.
+	// Ref is set by ReadLists.
 	Ref netmap.BlobRef
 }
 
-// Node is one node of the spec.
 type Node struct {
 	Name string
 	Kind netmap.NodeKind
-	// IPv4 and IPv6 are the overlay addresses fixed in the spec; invalid
-	// when Plan assigns them.
+	// IPv4 and IPv6 are invalid when Plan assigns them.
 	IPv4, IPv6 netip.Addr
-	// Endpoints are the addresses other nodes dial to reach this one.
-	Endpoints []Address
+	Endpoints  []Address
 	// Listeners are as written, or derived from Endpoints.
 	Listeners []Address
-	// Reality is the server's reality listener settings: set exactly when
-	// it has reality endpoints.
+	// Reality is set exactly when the server has reality endpoints.
 	Reality *Reality
-	// Ingress lets devices dial this server; Relay lets it sit inside a
-	// path, forwarding for others; Egress lets internet traffic leave from
-	// it. Server settings, off unless written.
+	// Ingress lets devices dial this server; Relay lets it sit inside a path;
+	// Egress lets internet traffic leave from it.
 	Ingress, Relay, Egress bool
-	// Lists are the lists the node uses, indexes into Spec.Lists: its
-	// section names them.
+	// Lists are indexes into Spec.Lists.
 	Lists []int
 	// LinkMTU is the MTU of the network under the node's links in IPv6
 	// terms (the largest IPv6 packet it carries: an IPv4 path MTU plus
-	// 20); 0 when not written. A link takes the smaller of its two ends'
-	// (Plan), which binds both, and links of neither keep their
-	// transport's default. Only datagram transports (udp) budget on it.
+	// 20); 0 when not written. Only datagram transports (udp) budget on it.
 	LinkMTU int
 	Pos     Pos
 }
 
-// settings is what netmap's builder policy reads of the node.
 func (n Node) settings() *netmap.NodeSettings {
 	return &netmap.NodeSettings{Kind: n.Kind, AllowIngress: n.Ingress, AllowRelay: n.Relay, AllowEgress: n.Egress}
 }
 
-// Reality is what a server's reality listeners imitate: the camouflage
-// target (an IP literal and port) and the server names it serves. Dialers
-// ask for the first name.
+// Reality is what a server's reality listeners imitate. Target is the
+// camouflage site; dialers ask for the first server name.
 type Reality struct {
 	Target      netip.AddrPort
 	ServerNames []string
 	Pos         Pos
 }
 
-// Address is a transport and an IP literal with a port, written
-// transport://ip:port.
+// Address is written transport://ip:port.
 type Address struct {
 	Transport string
 	AddrPort  netip.AddrPort
@@ -126,26 +106,22 @@ type Address struct {
 
 func (a Address) String() string { return a.Transport + "://" + a.AddrPort.String() }
 
-// Path is a way between two nodes: its ends are WireGuard peers of each
-// other, and the nodes in between relay.
+// Path's ends are WireGuard peers of each other; the nodes in between relay.
 type Path struct {
-	// Nodes are indexes into Spec.Nodes, from one end to the other; Hops
-	// are where each was written.
+	// Nodes are indexes into Spec.Nodes; Hops are where each was written.
 	Nodes []int
 	Hops  []Pos
 	Pos   Pos
 }
 
-// Pos is a 1-based line and column in a spec; zero when unknown.
+// Pos is 1-based; zero when unknown.
 type Pos struct{ Line, Col int }
 
-// Error is a problem with a spec, at the place it was written.
 type Error struct {
 	File string
 	Pos  Pos
 	Msg  string
-	// Err is the failure it reports, if one is wrapped (a key file that
-	// couldn't be read): errors.As finds its path error.
+	// Err may be nil.
 	Err error
 }
 
@@ -164,10 +140,8 @@ var (
 	maxErrors = 20
 )
 
-// CheckName reports whether name can name a node: it names the node's key
-// files too, so it is kept to lowercase letters, digits and dashes. An
-// overlay name (netmap.CheckLabel) at the same limit: a node's name must
-// also hold once the space has one.
+// CheckName holds a node's name to overlay names' rules even when the space has
+// no name; it names the node's key files too.
 func CheckName(name string) error {
 	if err := netmap.CheckLabel(name); err != nil {
 		return fmt.Errorf("node %w", err)
@@ -178,10 +152,8 @@ func CheckName(name string) error {
 	return nil
 }
 
-// ParseSpec reads and validates a spec. ${NAME} in a value is replaced by
-// lookup(NAME) (the environment, for the command), so a spec can take
-// addresses known only at run time. The error lists every problem found,
-// each as file:line:column: message.
+// ParseSpec replaces ${NAME} in a value by lookup(NAME), so a spec can take
+// addresses known only at run time. The error lists every problem found.
 func ParseSpec(file string, data []byte, lookup func(string) (string, bool)) (*Spec, error) {
 	var raw rawSpec
 	if err := yaml.UnmarshalWithOptions(data, &raw, yaml.Strict()); err != nil {
@@ -319,7 +291,6 @@ func (p *rawPath) UnmarshalYAML(node ast.Node) error {
 	return yaml.NodeToValue(node, &p.hops, yaml.Strict())
 }
 
-// scalar is one value as written and where.
 type scalar struct {
 	text string
 	pos  Pos
@@ -369,8 +340,7 @@ func (c *checker) errorf(pos Pos, format string, args ...any) {
 	c.errs = append(c.errs, &Error{File: c.file, Pos: pos, Msg: fmt.Sprintf(format, args...)})
 }
 
-// value returns s with ${NAME} references replaced; ok is false (and the
-// error recorded) when a reference can't be.
+// value replaces ${NAME} references, and records an error when it can't.
 func (c *checker) value(s scalar) (string, bool) {
 	ok := true
 	text := varRefRE.ReplaceAllStringFunc(s.text, func(ref string) string {
@@ -458,7 +428,6 @@ func (c *checker) spec(raw *rawSpec) *Spec {
 	return s
 }
 
-// spaceName reads the space's name.
 func (c *checker) spaceName(s *Spec, raw *rawSpec) {
 	v := raw.Space.Name
 	if !v.set() {
@@ -475,7 +444,6 @@ func (c *checker) spaceName(s *Spec, raw *rawSpec) {
 	s.SpaceName = text
 }
 
-// rules reads the space's rules and chains.
 func (c *checker) rules(s *Spec, raw *rawSpec, byName, listByName map[string]int) {
 	chains := c.chains(s, raw.Chains, byName)
 	for _, v := range raw.Rules {
@@ -502,9 +470,8 @@ func (c *checker) rules(s *Spec, raw *rawSpec, byName, listByName map[string]int
 	}
 }
 
-// chains reads the space's chains and returns the names declared. A chain
-// whose exit is wrong still counts as declared, so the rules naming it
-// aren't reported too.
+// chains returns the names declared. A chain whose exit is wrong still counts, so
+// the rules naming it aren't reported too.
 func (c *checker) chains(s *Spec, raw []rawChain, byName map[string]int) map[string]bool {
 	chains := map[string]bool{}
 	for _, rc := range raw {
@@ -547,7 +514,6 @@ func (c *checker) chains(s *Spec, raw []rawChain, byName map[string]int) map[str
 	return chains
 }
 
-// lists checks the spec's lists and returns them by name.
 func (c *checker) lists(s *Spec, raw []rawList) map[string]int {
 	byName := map[string]int{}
 	for _, rl := range raw {
@@ -581,7 +547,6 @@ func (c *checker) lists(s *Spec, raw []rawList) map[string]int {
 	return byName
 }
 
-// nodeLists resolves the lists a node names.
 func (c *checker) nodeLists(label string, raw []scalar, byName map[string]int) []int {
 	var out []int
 	for _, v := range raw {
@@ -618,8 +583,6 @@ func (c *checker) node(s *Spec, rn rawNode, ipv4s, ipv6s map[netip.Addr]string) 
 	return n
 }
 
-// nodeReality reads a server's reality settings, which it needs exactly
-// when it has reality endpoints.
 func (c *checker) nodeReality(n Node, label string, rn rawNode) *Reality {
 	hasEndpoints := slices.ContainsFunc(n.Endpoints, func(e Address) bool { return e.Transport == reality.Name })
 	raw := rn.Reality
@@ -671,8 +634,7 @@ func (c *checker) nodeReality(n Node, label string, rn rawNode) *Reality {
 	return r
 }
 
-// nodeName reads a node's name, empty when it is missing or invalid, and
-// returns the label its errors are reported under.
+// nodeName also returns the label the node's errors are reported under.
 func (c *checker) nodeName(rn rawNode) (name, label string) {
 	if !rn.Name.set() {
 		c.errorf(rn.pos, "node without a name")
@@ -693,7 +655,6 @@ func (c *checker) nodeName(rn rawNode) (name, label string) {
 	return name, label
 }
 
-// nodeKind reads a node's kind: server or device, unset when invalid.
 func (c *checker) nodeKind(label string, rn rawNode) netmap.NodeKind {
 	switch kind, ok := c.value(rn.Kind); {
 	case !rn.Kind.set():
@@ -709,9 +670,6 @@ func (c *checker) nodeKind(label string, rn rawNode) netmap.NodeKind {
 	return 0
 }
 
-// nodeIPv4 reads a node's fixed IPv4 address, a host address in the space
-// that no other node has, and records it in ipv4s. It is unset when absent
-// or invalid.
 func (c *checker) nodeIPv4(s *Spec, label string, v scalar, ipv4s map[netip.Addr]string) netip.Addr {
 	if !v.set() {
 		return netip.Addr{}
@@ -735,9 +693,6 @@ func (c *checker) nodeIPv4(s *Spec, label string, v scalar, ipv4s map[netip.Addr
 	return netip.Addr{}
 }
 
-// nodeIPv6 reads a node's fixed IPv6 address, a host address in the
-// space's IPv6 network that no other node has, and records it in ipv6s. It
-// is unset when absent or invalid.
 func (c *checker) nodeIPv6(s *Spec, label string, v scalar, ipv6s map[netip.Addr]string) netip.Addr {
 	if !v.set() {
 		return netip.Addr{}
@@ -763,9 +718,8 @@ func (c *checker) nodeIPv6(s *Spec, label string, v scalar, ipv6s map[netip.Addr
 	return netip.Addr{}
 }
 
-// nodeAddresses reads a server's endpoints and listeners into n. Listeners
-// not given are derived from the endpoints; given ones must cover every
-// endpoint's transport and address family. A device has neither.
+// nodeAddresses derives listeners not given from the endpoints; given ones must
+// cover every endpoint's transport and address family.
 func (c *checker) nodeAddresses(n *Node, label string, rn rawNode) {
 	if n.Kind == netmap.NodeDevice && (rn.Endpoints != nil || rn.Listen != nil) {
 		at := rn.pos
@@ -794,9 +748,8 @@ func (c *checker) nodeAddresses(n *Node, label string, rn rawNode) {
 	}
 }
 
-// linkMTU reads a node's link_mtu: dataplane.MinLinkMTU (below it an
-// unshaped udp link leaves the overlay less than its minimum) to 65535
-// (what an IP packet can be), 0 when absent.
+// linkMTU: below dataplane.MinLinkMTU an unshaped udp link leaves the overlay
+// less than its minimum.
 func (c *checker) linkMTU(label string, v scalar) int {
 	if !v.set() {
 		return 0
@@ -813,7 +766,6 @@ func (c *checker) linkMTU(label string, v scalar) int {
 	return mtu
 }
 
-// setting reads a server's on/off setting: true or false, off when absent.
 func (c *checker) setting(label, what string, v scalar, kind netmap.NodeKind) bool {
 	if !v.set() {
 		return false
@@ -840,8 +792,6 @@ func (c *checker) setting(label, what string, v scalar, kind netmap.NodeKind) bo
 
 func is6(a Address) bool { return a.AddrPort.Addr().Is6() }
 
-// listenersFor derives a node's listeners from its endpoints: one per
-// transport, port and address family, bound to every address of the family.
 func listenersFor(endpoints []Address) []Address {
 	var ls []Address
 	for _, e := range endpoints {
