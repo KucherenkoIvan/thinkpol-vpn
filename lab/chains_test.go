@@ -268,8 +268,8 @@ func TestAChainSwitchesUnderATransfer(t *testing.T) {
 	const (
 		ru1 = "server-ru1"
 		ru2 = "server-ru2"
-		// size takes 16 s at the links' rate, so a break comes in the middle.
-		size       = 8_000_000
+		// size takes 8 s at the links' rate, so a break comes in the middle.
+		size       = 4_000_000
 		rate       = "4mbit"
 		moveBound  = 15 * time.Second
 		returnTime = 90 * time.Second // the hold-down, a retry's spread and a redial
@@ -372,9 +372,7 @@ func TestAChainSwitchesUnderATransfer(t *testing.T) {
 		if gap > moveBound {
 			t.Errorf("%s: nothing arrived for %v, want at most %v", what, gap, moveBound)
 		}
-		if err := watch.Stop(); err != nil {
-			t.Logf("the watcher: %v", err)
-		}
+		_ = watch.Stop() // it only ends by a signal
 		sum := func(n *lab.Node, f string) string { return strings.Fields(n.MustExec(t, "sha256sum", f))[0] }
 		if sum(to, file) != sum(inet, "/var/www/html/big") {
 			t.Errorf("%s: other bytes arrived", what)
@@ -400,8 +398,8 @@ func TestAChainSwitchesUnderATransfer(t *testing.T) {
 
 	const drop = "/tmp/drop.nft"
 	servers[0].WriteFile(t, drop, []byte(fmt.Sprintf(`table inet cut {
-	chain in { type filter hook input priority -10; ip saddr %[1]s drop; }
-	chain out { type filter hook output priority -10; ip daddr %[1]s drop; }
+	chain in { type filter hook prerouting priority -300; ip saddr %[1]s drop; ip daddr %[1]s drop; }
+	chain out { type filter hook output priority -300; ip daddr %[1]s drop; }
 }`, ip(mid))))
 	breakDuring("the entry cut from the relay during a download", dev, "/tmp/down", "curl -sf -o /tmp/down "+site+"/big", func() {
 		servers[0].MustExec(t, "nft", "-f", drop)
