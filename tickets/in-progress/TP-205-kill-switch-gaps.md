@@ -20,16 +20,22 @@ On macOS, the kill switch comes back by itself after another program flushes the
 - These are leaks, so they are handled fully.
 
 ## Won't handle
-- Nothing yet.
+- Linux: the frames a bridge passes between the change that makes it the uplink and the kernel's message about it (3 to 8 ms in the lab) leave.
+- Linux: a bridge whose veth uplink has no default route yet passes what it bridges until the route appears. Nothing tells such an uplink from a container's port before that.
+- macOS: from a flush of pf's main ruleset until the next re-apply (at most about 15 s; the IPv6 guard's, about 10 s) nothing is refused. Software that flushes again and again opens this window each time; the status says so, and the hook goes back once per apply.
+- macOS: Apple's other lines in /etc/pf.conf (scrub, nat, rdr, dummynet and load anchors) aren't put back, only the one the kill switch and the guard hang under.
 
 ## Done when
 macOS: after `pfctl -F all` the kill switch is enforced again without a reboot. Linux, in the lab: no packet leaves outside the tunnel when the uplink becomes a bridge.
 
 ## Notes
-- macOS part: first find out whether the hook can be added back without discarding what the other program loaded. If it can't, bring the options to the owner.
-- The IPv6 guard hangs on the same hook. Its reading of pf's skip list should also fail closed, as the kill switch's does (from TP-295).
-- RR58 and RR61 describe the gaps.
-- The older, longer notes: `git show 6005a763:tickets/backlog/TP-205-macos-restore-apple-pf-hook.md`, `git show 6005a763:tickets/backlog/TP-209-kill-switch-watches-links-and-routes.md`. Where they differ, this ticket wins.
+- macOS: one ioctl (DIOCINSERTRULE) adds the hook to the loaded ruleset and changes nothing else in it. Read from [XNU's source](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/net/pf_ioctl.c), never run: no test may touch a real pf. The IPv6 guard uses the same fix, and its reading of pf's skips now fails on a listing without lo0.
+- RR12, RR58 and RR61 describe what is left.
+- To check on a Mac (en0 the uplink):
+  1. `thinkpol kill-switch on`, `thinkpol connect`. `ping -b en0 -c 1 -t 3 example.net` gets no answer.
+  2. `sudo pfctl -F all`. For at most about 15 s that ping is answered. Then it isn't, `sudo pfctl -s rules` lists `anchor "com.apple/*" all`, and `thinkpol status` says the kill switch isn't enforced; within another 15 s it says it is.
+  3. `echo 'pass out quick on lo0' | sudo pfctl -f -`, wait 15 s: `sudo pfctl -s rules` lists that rule, and the anchor line after it.
+  4. Back to normal: `sudo pfctl -f /etc/pf.conf`, `thinkpol kill-switch off` (a reboot resets pf too).
 
 ## Log
 - 2026-11-12 created in backlog (from TP-048's review)
