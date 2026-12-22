@@ -8,8 +8,7 @@ import (
 )
 
 // The blob is a Set's one canonical encoding, so its SHA-256 names the set:
-// the same addresses always give the same bytes, whatever the source, the
-// order of the input or how it overlapped.
+// the same addresses always give the same bytes, whatever the source.
 //
 //	magic    "TPIP"
 //	version  0x01
@@ -18,8 +17,7 @@ import (
 //
 // A prefix is its length in bits (one byte) followed by the first
 // ceil(bits/8) bytes of its address, host bits zero. Prefixes are the set's
-// minimal list ([Set.Prefixes]): ascending, disjoint, no two mergeable. No
-// IPv6 prefix overlaps ::ffff:0:0/96: IPv4 is only ever in the IPv4 section
+// minimal list ([Set.Prefixes]), and no IPv6 prefix overlaps ::ffff:0:0/96
 // ([ErrMappedIPv6]). Not compressed: compressors' output can change between
 // versions, the hash must not.
 const (
@@ -27,13 +25,10 @@ const (
 	blobVersion = 1
 )
 
-// ErrMalformedBlob is a blob that isn't a canonical encoding of a set.
 var ErrMalformedBlob = errors.New("lists: malformed blob")
 
-// ErrUnsupportedBlob is a blob of a format version this reader doesn't know.
 var ErrUnsupportedBlob = errors.New("lists: unsupported blob version")
 
-// Blob encodes s canonically.
 func (s *Set) Blob() []byte {
 	out := append([]byte(blobMagic), blobVersion)
 	var spans [2][]span
@@ -67,9 +62,8 @@ func appendPrefix(out []byte, f family, first u128, bits int) []byte {
 	return append(out, addr[:(bits+7)/8]...)
 }
 
-// Decode reads a blob made by [Set.Blob]. It accepts only the canonical
-// encoding, so a set decoded from a blob encodes back to the same bytes and
-// the same hash.
+// Decode accepts only the canonical encoding, so a decoded set encodes back to
+// the same bytes and the same hash.
 func Decode(blob []byte) (*Set, error) {
 	rest, ok := bytes.CutPrefix(blob, []byte(blobMagic))
 	if !ok || len(rest) == 0 {
@@ -122,9 +116,8 @@ func Decode(blob []byte) (*Set, error) {
 	if len(rest) != 0 {
 		return nil, fmt.Errorf("%w: trailing bytes", ErrMalformedBlob)
 	}
-	// Canonical means: re-encoding gives the same bytes. That rejects
-	// unsorted, overlapping or mergeable prefixes, host bits and overlong
-	// varints without a rule for each.
+	// Re-encoding rejects overlapping or mergeable prefixes, host bits and
+	// overlong varints without a rule for each.
 	s, _ := b.Build()
 	if !bytes.Equal(s.Blob(), blob) {
 		return nil, fmt.Errorf("%w: not canonical", ErrMalformedBlob)

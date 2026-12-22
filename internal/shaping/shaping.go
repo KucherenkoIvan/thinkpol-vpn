@@ -14,16 +14,14 @@ import (
 var (
 	// ErrInvalid marks shaping that makes no sense on any transport.
 	ErrInvalid = errors.New("invalid shaping")
-	// ErrUnsupported marks shaping a reader can't honour: here, fields it
-	// doesn't know.
+	// ErrUnsupported marks shaping a reader can't honour.
 	ErrUnsupported = errors.New("shaping not supported")
 )
 
 // Limits every transport shares; adapters may be stricter.
 const (
 	MaxBuckets = 16
-	// MaxUnit is the largest unit size a bucket or random padding names.
-	MaxUnit = 0xffff
+	MaxUnit    = 0xffff
 	// MaxDelay bounds the batching window and the jitter: more would stall
 	// the TCP connections inside the tunnel.
 	MaxDelay         = time.Second
@@ -31,9 +29,8 @@ const (
 	MaxCoverInterval = time.Hour
 )
 
-// Decode reads an encoded message strictly: unknown fields anywhere are
-// ErrUnsupported, so a node too old for a setting refuses the link instead
-// of ignoring it; then Check. Empty bytes are no shaping.
+// Decode refuses unknown fields anywhere, so a node too old for a setting refuses
+// the link instead of ignoring it. Empty bytes are no shaping.
 func Decode(b []byte) (*transportv1.Shaping, error) {
 	var pb transportv1.Shaping
 	if err := proto.Unmarshal(b, &pb); err != nil {
@@ -48,7 +45,7 @@ func Decode(b []byte) (*transportv1.Shaping, error) {
 	return &pb, nil
 }
 
-// Check applies the rules to a message; errors match ErrInvalid.
+// Check's errors match ErrInvalid.
 func Check(pb *transportv1.Shaping) error {
 	invalid := func(format string, args ...any) error {
 		return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
