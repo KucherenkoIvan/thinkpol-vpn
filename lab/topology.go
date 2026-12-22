@@ -56,7 +56,7 @@ type NodeSpec struct {
 	// read-only root and /proc/sys, /dev/net/tun, ConfinedSysctls, the
 	// limits ConfinedMemory and ConfinedPids, and tmpfs at ConfinedTmpfs
 	// for what a read-only root can't hold (in production
-	// /var/lib/thinkpol is a volume). Its networks hold no node but it
+	// thinkpol's two are volumes). Its networks hold no node but it
 	// and its gateway (WithConfined). The lab seals it without the
 	// writes its root and /proc/sys refuse: its /etc/hosts and
 	// /etc/resolv.conf stay Docker's, and /proc/sys/net read-only.
@@ -70,7 +70,7 @@ type NodeSpec struct {
 var ConfinedCaps = []string{"NET_ADMIN", "SETUID", "SETGID", "KILL"}
 
 // ConfinedTmpfs are a confined node's writable directories.
-var ConfinedTmpfs = []string{"/run", "/tmp", "/var/lib/thinkpol"}
+var ConfinedTmpfs = []string{"/run", "/tmp", "/etc/thinkpol", "/var/lib/thinkpol"}
 
 // ConfinedSysctls are what a confined node's container is started with
 // (docker run --sysctl): every sysctl container mode checks at its start,

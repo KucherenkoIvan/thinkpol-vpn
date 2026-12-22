@@ -154,14 +154,8 @@ func (c *Client) SetConnectOnBoot(ctx context.Context, on bool) (*localapiv1.Sta
 
 // KillSwitch fails with ErrServerMode on a server.
 func (c *Client) KillSwitch(ctx context.Context) (*localapiv1.KillSwitch, error) {
-	st, err := c.Status(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if st.GetMode() == localapiv1.Mode_MODE_SERVER {
-		return nil, &clientError{refusalMsg(ErrServerMode, ""), ErrServerMode}
-	}
-	return st.GetKillSwitch(), nil
+	st, err := c.deviceStatus(ctx)
+	return st.GetKillSwitch(), err
 }
 
 func (c *Client) SetKillSwitch(ctx context.Context, on bool) (*localapiv1.Status, error) {

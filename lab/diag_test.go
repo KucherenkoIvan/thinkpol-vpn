@@ -4,8 +4,6 @@ package lab_test
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -410,12 +408,7 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 	envelope, v1 := space.build(t)
 	space.install(t, server, "server-1", envelope)
 	space.install(t, dev, "device-a", envelope)
-	list := space.file(t, "lists/dm.geoip")
-	sum := sha256.Sum256(list)
-	seed := stateDir + "/blobs/" + hex.EncodeToString(sum[:])
-	server.MustExec(t, "install", "-d", "-m", "700", stateDir+"/blobs")
-	server.WriteFile(t, seed, list)
-	server.MustExec(t, "chmod", "600", seed)
+	seedList(t, server, space.file(t, "lists/dm.geoip"))
 	dev.MustExec(t, "groupadd", "-g", apiGID, "thinkpol")
 	// The device resolves through systemd-resolved: the snapshot shows its
 	// links and resolv.conf (its stub). No name is looked up: the resolver
@@ -435,7 +428,7 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 	ping(t, dev, s4)
 
 	var secrets []string
-	keys := dev.MustExec(t, "cat", stateDir+"/node.key")
+	keys := dev.MustExec(t, "cat", spaceDir+"/node.key")
 	for _, m := range regexp.MustCompile(`(?m)^(?:map|wireguard)-private-key: "tp(?:map|wg)sk:([0-9a-f]+)"`).FindAllStringSubmatch(keys, -1) {
 		secrets = append(secrets, m[1])
 	}

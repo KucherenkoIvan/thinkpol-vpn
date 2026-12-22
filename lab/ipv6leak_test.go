@@ -4,8 +4,6 @@ package lab_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"net/netip"
 	"testing"
 	"time"
@@ -40,12 +38,7 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 	envelope, v1 := space.build(t)
 	space.install(t, server, "server-1", envelope)
 	space.install(t, dev, "device-a", envelope)
-	list := space.file(t, "lists/dm.geoip")
-	sum := sha256.Sum256(list)
-	seed := stateDir + "/blobs/" + hex.EncodeToString(sum[:])
-	server.MustExec(t, "install", "-d", "-m", "700", stateDir+"/blobs")
-	server.WriteFile(t, seed, list)
-	server.MustExec(t, "chmod", "600", seed)
+	seedList(t, server, space.file(t, "lists/dm.geoip"))
 
 	srv := startUp(t, server)
 	up := startUp(t, dev)

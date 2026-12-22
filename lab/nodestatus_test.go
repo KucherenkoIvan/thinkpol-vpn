@@ -74,8 +74,7 @@ func configure(t *testing.T, n *lab.Node, over ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.WriteFile(t, stateDir+"/config.json", data)
-	n.MustExec(t, "chmod", "600", stateDir+"/config.json")
+	writePrivate(t, n, configPath, data)
 }
 
 func merge(into, over map[string]any) map[string]any {

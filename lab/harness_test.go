@@ -720,8 +720,9 @@ func TestTheRunbookRunsWhatTheLabProves(t *testing.T) {
 	if !maps.Equal(sysctls, ConfinedSysctls) {
 		t.Errorf("the run line sets the sysctls %v, the lab %v", sysctls, ConfinedSysctls)
 	}
+	volumes := []string{"thinkpol-config:/etc/thinkpol", "thinkpol-data:/var/lib/thinkpol"}
 	for _, dir := range ConfinedTmpfs {
-		if dir != "/var/lib/thinkpol" && !slices.Contains(flags["--tmpfs"], dir) {
+		if !slices.ContainsFunc(volumes, func(v string) bool { return strings.HasSuffix(v, ":"+dir) }) && !slices.Contains(flags["--tmpfs"], dir) {
 			t.Errorf("the run line has no --tmpfs %s", dir)
 		}
 	}
@@ -731,10 +732,10 @@ func TestTheRunbookRunsWhatTheLabProves(t *testing.T) {
 	if p := flags["-p"]; len(p) != 1 || !samePortTCP(p[0]) {
 		t.Errorf("the run line publishes %v: want one P:P/tcp", p)
 	}
-	// The state volume, and nothing else of the host's: no other volume,
+	// The node's two volumes, and nothing else of the host's: no other volume,
 	// bind mount (the Docker socket, /) or another container's volumes.
-	if v := flags["-v"]; !slices.Equal(v, []string{"thinkpol-state:/var/lib/thinkpol"}) {
-		t.Errorf("the run line mounts %v: want only -v thinkpol-state:/var/lib/thinkpol", v)
+	if v := flags["-v"]; !slices.Equal(v, volumes) {
+		t.Errorf("the run line mounts %v: want only %v", v, volumes)
 	}
 	for _, mount := range []string{"--mount", "--volumes-from"} {
 		if len(flags[mount]) != 0 {

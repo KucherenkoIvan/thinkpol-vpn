@@ -62,7 +62,7 @@ func TestLocalAPI(t *testing.T) {
 	// Secrets and public addresses no status may show.
 	var secrets []string
 	for name, n := range nodes {
-		keys, err := nodeKeySecrets(func(file string) string { return n.MustExec(t, "cat", stateDir+"/"+file) })
+		keys, err := nodeKeySecrets(func(file string) string { return n.MustExec(t, "cat", spaceDir+"/"+file) })
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -202,11 +202,8 @@ func TestLocalAPI(t *testing.T) {
 		if err == nil || !strings.Contains(res.Stderr, "enforced failing closed") {
 			t.Fatalf("preset: %v\n%s%s", err, res.Stdout, res.Stderr)
 		}
-		if got := devA.MustExec(t, "stat", "-c", "%a %U", stateDir+"/device.json"); got != "600 root\n" {
-			t.Errorf("device.json: %q", got)
-		}
-		if got := devA.MustExec(t, "cat", stateDir+"/device.json"); !strings.Contains(got, `"split_tunnel": "off"`) {
-			t.Errorf("device.json holds %q", got)
+		if got := devA.MustExec(t, "stat", "-c", "%a %U", dataDir+"/preferences.pb"); got != "600 root\n" {
+			t.Errorf("preferences.pb: %q", got)
 		}
 		if st := checkStatus(t, devA); st.SplitTunnel != "off" || !st.RuleUnavailable {
 			t.Fatalf("preset %q, unavailable %v:\n%s", st.SplitTunnel, st.RuleUnavailable, st.raw)

@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"net/netip"
 	"regexp"
@@ -61,7 +60,6 @@ func TestBlobDistribution(t *testing.T) {
 	}
 	list := file("lists/ru.geoip")
 	sum := sha256.Sum256(list)
-	blobFile := stateDir + "/blobs/" + hex.EncodeToString(sum[:])
 	nodeID := func(name string) string {
 		m := regexp.MustCompile(`node-id: "tpnid:([0-9a-f]+)"`).FindSubmatch(file("keys/" + name + ".pub"))
 		if m == nil {
@@ -72,17 +70,11 @@ func TestBlobDistribution(t *testing.T) {
 	server1ID, server2ID := nodeID("server-1"), nodeID("server-2")
 	envelope := file("map.bin")
 	for name, n := range map[string]*lab.Node{"server-1": server1, "server-2": server2, "device-a": devA} {
-		n.MustExec(t, "install", "-d", "-m", "700", stateDir)
-		n.WriteFile(t, stateDir+"/node.key", file("keys/"+name+".key"))
-		n.WriteFile(t, stateDir+"/space.pub", file("keys/space.pub"))
-		n.MustExec(t, "chmod", "600", stateDir+"/node.key")
-		configure(t, n)
-		putMap(t, n, envelope)
+		installSpace(t, n, file("keys/"+name+".key"), file("keys/space.pub"), envelope)
 	}
 	// server-1's seed: the list, under its hash, where provisioning puts it.
-	server1.MustExec(t, "install", "-d", "-m", "700", stateDir+"/blobs")
-	server1.WriteFile(t, blobFile, list)
-	server1.MustExec(t, "chmod", "600", blobFile)
+	hash := seedList(t, server1, list)
+	blobFile := blobDir + "/" + hash
 
 	up1 := startUp(t, server1)
 	up2 := startUp(t, server2)
@@ -112,19 +104,20 @@ EOF`)
 	waitLog(t, upA, `msg="blob rejected: the peer sent something else; trying another peer" .*blob=\S+ kind=geoip name=ru peer=`+server2ID)
 	waitLog(t, upA, `msg="blob fetched" .*blob=\S+ kind=geoip name=ru size=\d+ peer=`+server1ID)
 	<-tampering.Done()
-	if got := devA.MustExec(t, "sha256sum", blobFile); !strings.HasPrefix(got, hex.EncodeToString(sum[:])) {
+	if got := devA.MustExec(t, "sha256sum", blobFile); !strings.HasPrefix(got, hash) {
 		t.Fatalf("device-a keeps %q", got)
 	}
-	if got := devA.MustExec(t, "stat", "-c", "%a", blobFile, stateDir+"/blobs"); got != "600\n700\n" {
+	if got := devA.MustExec(t, "stat", "-c", "%a", blobFile, blobDir); got != "600\n700\n" {
 		t.Errorf("modes of the stored list and its directory: %q", got)
 	}
-	// A server keeps what it fetches in memory only: server-1's state
-	// directory is as it was.
-	if got := server1.MustExec(t, "sh", "-c", "cd "+stateDir+" && find . | sort"); got != ".\n./blobs\n./blobs/"+hex.EncodeToString(sum[:])+"\n./config.json\n./map.bin\n./node.key\n./space.pub\n" {
-		t.Errorf("server-1's state directory:\n%s", got)
+	// A server keeps what it fetches in memory only: server-1's data
+	// directory is as it was, and it has no cache.
+	if got := server1.MustExec(t, "sh", "-c", "cd "+dataDir+" && find . | sort; test -e /var/cache/thinkpol && echo cache || true"); got !=
+		".\n./space\n./space/map.bin\n./space/node.key\n./space/seeds\n./space/seeds/"+hash+"\n./space/space.pub\n" {
+		t.Errorf("server-1's data directory:\n%s", got)
 	}
 
-	// A tampered copy in device-a's state directory is rejected at the
+	// A tampered copy in device-a's cache is rejected at the
 	// next start and fetched again.
 	if err := upA.Stop(); err != nil {
 		t.Fatalf("device-a: %v\n%s", err, upA.Output())
@@ -133,7 +126,7 @@ EOF`)
 	upA = startUp(t, devA)
 	waitLog(t, upA, `msg="stored blob rejected: it doesn't match the map; fetching it again" .*blob=\S+ kind=geoip name=ru`)
 	waitLog(t, upA, `msg="blob fetched" .*blob=\S+ kind=geoip name=ru`)
-	if got := devA.MustExec(t, "sha256sum", blobFile); !strings.HasPrefix(got, hex.EncodeToString(sum[:])) {
+	if got := devA.MustExec(t, "sha256sum", blobFile); !strings.HasPrefix(got, hash) {
 		t.Fatalf("device-a keeps %q after fetching it again", got)
 	}
 	t.Run("the blob port answers only peers through the tunnel", func(t *testing.T) {
