@@ -14,18 +14,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ErrNotRegular: the file is not a regular one (a fifo, a directory, a
-// socket).
 var ErrNotRegular = errors.New("not a regular file")
 
-// openRegular opens the file name in dir with flags (perm if it creates
-// it), close-on-exec, never through a symlink (ELOOP) nor blocking on a
-// fifo nor becoming a controlling terminal, and only if it is a regular
-// file (ErrNotRegular otherwise). The entry is looked at before the open
-// too: a socket can't be opened at all (EOPNOTSUPP on macOS, ENXIO on
-// Linux), and is no regular file either way. A symlink is left to the
-// open's ELOOP. Those errors from the open itself (a socket swapped in
-// after the look) are ErrNotRegular too.
+// openRegular never follows a symlink (ELOOP), blocks on a fifo or gains a
+// controlling terminal. The entry is looked at before the open too: a socket
+// can't be opened at all (EOPNOTSUPP on macOS, ENXIO on Linux). Those errors from
+// the open itself (a socket swapped in after the look) are ErrNotRegular too.
 func openRegular(dir *os.File, name string, flags int, perm uint32) (*os.File, error) {
 	path := filepath.Join(dir.Name(), name)
 	var pre unix.Stat_t
@@ -54,9 +48,8 @@ func openRegular(dir *os.File, name string, flags int, perm uint32) (*os.File, e
 	return f, nil
 }
 
-// ReadFile reads the regular file name in dir. It never follows a
-// symlink (ELOOP) nor blocks on a fifo (ErrNotRegular); a missing file is
-// fs.ErrNotExist.
+// ReadFile never follows a symlink (ELOOP) nor blocks on a fifo (ErrNotRegular); a
+// missing file is fs.ErrNotExist.
 func ReadFile(dir *os.File, name string) ([]byte, error) {
 	f, err := openRegular(dir, name, unix.O_RDONLY, 0)
 	if err != nil {
@@ -70,13 +63,12 @@ func ReadFile(dir *os.File, name string) ([]byte, error) {
 	return data, nil
 }
 
-// WriteFile replaces the file name in dir with data (0600): a new file
-// next to it, name+".tmp" (reserved for this), synced, then renamed over
-// it. Neither it nor the new file is ever reached through a symlink.
-// Callers serialise their writes to one name. The replacement is atomic
-// for readers and across a crash of the process, not durable across a
-// power loss (the directory isn't synced): what a reboot may lose is a
-// boot-scoped record, which the next boot ignores anyway.
+// WriteFile replaces the file name in dir with data (0600), through name+".tmp",
+// which is reserved for this. Neither is ever reached through a symlink. Callers
+// serialise their writes to one name. The replacement is atomic for readers and
+// across a crash of the process, not durable across a power loss (the directory
+// isn't synced): what a reboot may lose is a boot-scoped record, which the next
+// boot ignores anyway.
 func WriteFile(dir *os.File, name string, data []byte) error {
 	dirfd := int(dir.Fd())
 	tmp := name + ".tmp"
@@ -98,7 +90,7 @@ func WriteFile(dir *os.File, name string, data []byte) error {
 	return nil
 }
 
-// Remove removes the file name in dir; a missing one is no error.
+// Remove takes a missing file as no error.
 func Remove(dir *os.File, name string) error {
 	if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
 		return &os.PathError{Op: "remove", Path: filepath.Join(dir.Name(), name), Err: err}
@@ -106,11 +98,10 @@ func Remove(dir *os.File, name string) error {
 	return nil
 }
 
-// Rename renames the entry from in dir to to, replacing what to names as
-// renameat(2) does: a file over a file, a directory over an empty
-// directory, nothing else (ENOTDIR, EISDIR; ENOTEMPTY or EEXIST over a
-// non-empty directory, which POSIX allows either). A symlink at either
-// name is renamed or replaced itself, never followed.
+// Rename replaces what to names as renameat(2) does: a file over a file, a
+// directory over an empty directory, nothing else (ENOTDIR, EISDIR; ENOTEMPTY or
+// EEXIST over a non-empty directory, which POSIX allows either). A symlink at
+// either name is renamed or replaced itself, never followed.
 func Rename(dir *os.File, from, to string) error {
 	dirfd := int(dir.Fd())
 	if err := unix.Renameat(dirfd, from, dirfd, to); err != nil {
@@ -119,10 +110,9 @@ func Rename(dir *os.File, from, to string) error {
 	return nil
 }
 
-// RemoveEntry removes the entry name in dir: a file, a symlink (never
-// followed) or an empty directory. A missing one is an error. Where the
-// retry as a directory finds none (a file macOS refuses to unlink, EPERM:
-// an immutable flag), the first error is the one returned.
+// RemoveEntry removes a file, a symlink (never followed) or an empty directory. A
+// missing one is an error. Where the retry as a directory finds none (a file
+// macOS refuses to unlink, EPERM: an immutable flag), the first error is returned.
 func RemoveEntry(dir *os.File, name string) error {
 	fd := int(dir.Fd())
 	err := unix.Unlinkat(fd, name, 0)
@@ -137,9 +127,8 @@ func RemoveEntry(dir *os.File, name string) error {
 	return nil
 }
 
-// Names lists dir's entries; the names read before a failure are returned
-// with it. It reads a descriptor of its own, so dir's offset is left
-// alone.
+// Names returns the names read before a failure with it. It reads a descriptor of
+// its own, so dir's offset is left alone.
 func Names(dir *os.File) ([]string, error) {
 	fd, err := unix.Openat(int(dir.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -150,17 +139,14 @@ func Names(dir *os.File) ([]string, error) {
 	return d.Readdirnames(-1)
 }
 
-// ErrOtherBoot: the record was written in another boot session than the
-// one it was read in.
 var ErrOtherBoot = errors.New("written in another boot session")
 
-// ErrNoBoot: the record has no boot line before its body, so WriteRecord
-// didn't write it.
+// ErrNoBoot: the record has no boot line before its body, so WriteRecord didn't
+// write it.
 var ErrNoBoot = errors.New("no boot session")
 
-// WriteRecord replaces the record name in dir (as WriteFile does) with
-// header, one comment line ('#'), then "boot <boot>", then body. boot is
-// one field, so ReadRecord reads back the session written.
+// WriteRecord writes header, one comment line ('#'), then "boot <boot>", then
+// body, as WriteFile does.
 func WriteRecord(dir *os.File, name, header, boot string, body []byte) error {
 	path := filepath.Join(dir.Name(), name)
 	if !strings.HasPrefix(header, "#") || strings.Contains(header, "\n") {
@@ -173,12 +159,9 @@ func WriteRecord(dir *os.File, name, header, boot string, body []byte) error {
 	return WriteFile(dir, name, data)
 }
 
-// ReadRecord reads the record name in dir (as ReadFile does) and returns
-// its body: what follows its boot line, which must come before anything
-// but blank and comment ('#') lines and name a session (ErrNoBoot
-// otherwise), and name boot (ErrOtherBoot otherwise). Its errors never
-// quote the record's content: a record may hold what must not leave it
-// (the pf guard's token), and its errors reach logs and diagnostics.
+// ReadRecord returns what follows the record's boot line. Its errors never quote
+// the record's content: a record may hold what must not leave it (the pf guard's
+// token), and its errors reach logs and diagnostics.
 func ReadRecord(dir *os.File, name, boot string) ([]byte, error) {
 	data, err := ReadFile(dir, name)
 	if err != nil {

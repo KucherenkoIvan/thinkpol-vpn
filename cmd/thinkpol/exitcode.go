@@ -11,27 +11,23 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
 )
 
-// The exit codes, BSD sysexits.h's (docs/design/api-overview.md,
-// "Verdicts"): a contract scripts branch on. exitCode alone picks one;
-// no command exits with a number of its own.
+// BSD sysexits.h's codes, a contract scripts branch on
+// (docs/design/api-overview.md, "Verdicts"). exitCode alone picks one.
 const (
 	exitOK          = 0
-	exitFailure     = 1  // not reached, even failing closed; a change through the local API prints the status (printOutcome)
-	exitUsage       = 64 // EX_USAGE: bad arguments
+	exitFailure     = 1  // not reached, even failing closed
+	exitUsage       = 64 // EX_USAGE
 	exitNoInput     = 66 // EX_NOINPUT: a named input is missing
 	exitUnavailable = 69 // EX_UNAVAILABLE: the service isn't running (or, after a failed service update, isn't back as it was)
 	exitTempFail    = 75 // EX_TEMPFAIL: busy, try again
-	exitNoPerm      = 77 // EX_NOPERM: permission denied
-	exitConfig      = 78 // EX_CONFIG: bad configuration
+	exitNoPerm      = 77 // EX_NOPERM
+	exitConfig      = 78 // EX_CONFIG
 )
 
-// exitCodes maps what a command failed with to its code, first match
-// wins. Only typed errors and sentinels are matched, never an errno
-// alone: a missing file or a refused one deep in a command is 1, unless
-// the command named it as its input (inputError). Their order is the
-// tie-break for an error that is two of them: a ConfigError wrapping a
-// named input's ENOENT stays 78. The local API's refusals come last
-// (refusalExits), by code.
+// First match wins, and the order is the tie-break: a ConfigError wrapping a
+// named input's ENOENT stays 78. An errno alone is never matched: a missing
+// or refused file deep in a command is 1, unless the command named it as its
+// input (inputError).
 var exitCodes = []struct {
 	code int
 	is   func(error) bool
@@ -50,8 +46,7 @@ var exitCodes = []struct {
 	{exitNoPerm, func(err error) bool { return errors.As(err, new(inputError)) && errors.Is(err, fs.ErrPermission) }},
 }
 
-// refusalExits is each local API refusal's code (localapi.Refusals, which
-// a test holds this to: a new refusal without a row fails it).
+// A test fails on a localapi refusal with no row here.
 var refusalExits = map[string]int{
 	localapi.ErrPermissionDenied.Code():      exitNoPerm,
 	localapi.ErrRootOnly.Code():              exitNoPerm,
@@ -69,13 +64,11 @@ var refusalExits = map[string]int{
 	localapi.ErrServiceRestarted.Code():      exitUnavailable,
 	localapi.ErrStartFailed.Code():           exitFailure,
 	localapi.ErrKillSwitchNotEnforced.Code(): exitFailure,
-	// The node's setting refuses it: exit 1 like server_mode, not 78
-	// (the call, not the CLI's configuration, is what can't be done).
+	// Not 78: the node's setting refuses the call, the CLI's
+	// configuration isn't bad.
 	localapi.ErrKillSwitchOverlayRoutes.Code(): exitFailure,
 }
 
-// exitCode is the code a command that returned err exits with: 0 for
-// nil, 1 for anything exitCodes and refusalExits don't name.
 func exitCode(err error) int {
 	if err == nil {
 		return exitOK
@@ -94,20 +87,17 @@ func exitCode(err error) int {
 	return exitFailure
 }
 
-// argsError is a command's arguments refused with a reason (exit 64),
-// printed instead of the synopsis errUsage prints.
+// argsError is arguments refused with a reason, printed instead of the
+// synopsis errUsage prints.
 type argsError struct{ error }
 
 func (e argsError) Unwrap() error { return e.error }
 
-// inputError is a failure to open an input the command line names (a
-// spec, a map, a key directory, a state directory): 66 when it is
-// missing, 77 when the caller may not read it, else 1.
+// inputError is a failure to open an input the command line names.
 type inputError struct{ error }
 
 func (e inputError) Unwrap() error { return e.error }
 
-// input is err from opening a named input, as an inputError.
 func input(err error) error {
 	if err == nil {
 		return nil
@@ -115,10 +105,9 @@ func input(err error) error {
 	return inputError{err}
 }
 
-// inputAt is err as an inputError when it is a path error at one of paths,
-// on the way to one (a directory above it), or, for dirs, at a file
-// directly in one: what a command that also writes, or reads more than
-// its named inputs, failed to open of those. Any other error is as it is.
+// inputAt marks err as an inputError when it is a path error at one of paths,
+// at a directory above one, or, for dirs, at a file directly in one. It is
+// for commands that also open files the command line doesn't name.
 func inputAt(err error, paths, dirs []string) error {
 	var pe *fs.PathError
 	if err == nil || !errors.As(err, &pe) {
@@ -141,7 +130,6 @@ func inputAt(err error, paths, dirs []string) error {
 	return err
 }
 
-// within reports whether path is p or a directory above it.
 func within(path, p string) bool {
 	for {
 		if path == p {

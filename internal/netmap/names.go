@@ -5,13 +5,9 @@ import (
 	"fmt"
 )
 
-// maxLabel is a DNS label's longest form.
+// RFC 1035's limit.
 const maxLabel = 63
 
-// checkName is the shape behind CheckLabel, CheckListName and
-// CheckChainName: 1-maxLen lowercase letters, digits and dashes, a letter
-// or digit first. dashLast says the name may also end with a dash (a
-// list's or a chain's may, a DNS label may not).
 func checkName(name string, maxLen int, dashLast bool) bool {
 	if name == "" || len(name) > maxLen || name[0] == '-' || !dashLast && name[len(name)-1] == '-' {
 		return false
@@ -25,9 +21,7 @@ func checkName(name string, maxLen int, dashLast bool) bool {
 	return true
 }
 
-// CheckLabel reports whether name can be a node's or a space's overlay
-// name: one DNS label of 1-63 lowercase letters, digits and dashes, with
-// no dash at either end.
+// CheckLabel checks a node's or a space's overlay name.
 func CheckLabel(name string) error {
 	if checkName(name, maxLabel, false) {
 		return nil
@@ -35,11 +29,8 @@ func CheckLabel(name string) error {
 	return fmt.Errorf("name %q: use 1-%d lowercase letters, digits and dashes, starting and ending with a letter or digit", name, maxLabel)
 }
 
-// validateNames is Build's check of the overlay names: only a device's
-// section has them (a server's holds no member names), each is a DNS
-// label, there is a space name for them to live in, and no two nodes of
-// the section share one. Readers don't check: the resolver ignores a name
-// it can't serve.
+// validateNames is Build's check. Readers don't check names: the resolver
+// ignores one it can't serve.
 func (s *Section) validateNames() error {
 	named := s.SpaceName != "" || s.Node.Name != ""
 	for _, p := range s.Peers {

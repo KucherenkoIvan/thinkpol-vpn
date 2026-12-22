@@ -5,12 +5,10 @@ import (
 	"path/filepath"
 )
 
-// BuildFile builds the lists of source, a file in format f (empty: from
-// its name, FormatFromPath), only those named in only (every list in it
-// when empty), and writes each into dir as <name>.geoip. It returns the
-// lists built in name order, and the source's format, whose Attribution
-// goes with them. It never downloads: the source is a file the operator
-// fetched, under its own license.
+// BuildFile writes each list into dir as <name>.geoip. An empty f is guessed from
+// source's name; an empty only builds every list. It never downloads: the source
+// is a file the operator fetched, under its own license, and the returned
+// format's Attribution goes with the lists.
 func BuildFile(source string, f Format, only []string, dir string) (Format, []List, error) {
 	if f == "" {
 		var err error

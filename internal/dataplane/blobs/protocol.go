@@ -5,13 +5,13 @@ import (
 	"errors"
 )
 
-// Port is the service's TCP port on every node's overlay addresses.
+// Port is served on overlay addresses only.
 const Port uint16 = 4717
 
 const (
 	protocolVersion = 1
 	requestSize     = 4 + 32 + 8
-	// responseHeaderSize is a statusOK response's status and length.
+	// A statusOK response's status and length.
 	responseHeaderSize = 1 + 8
 )
 
@@ -24,10 +24,8 @@ const (
 	statusOK status = iota
 	// statusNotHere: the server holds no such blob (or won't say).
 	statusNotHere
-	// statusBusy: the server has no room for another transfer now.
 	statusBusy
-	// statusBadRequest: the request was malformed or its offset past the
-	// blob's end.
+	// statusBadRequest: malformed, or the offset is past the blob's end.
 	statusBadRequest
 )
 

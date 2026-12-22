@@ -39,21 +39,19 @@ func runDiag(ctx context.Context, e env, args []string) error {
 		werr = localapi.WriteDiagnostics(e.stdout, d)
 	}
 	if werr != nil && err != nil {
-		// The snapshot didn't get out: that is the failure (1), with
-		// the agent's silence only said, not exited by.
+		// The snapshot didn't get out: that decides the exit code (1), so
+		// the agent's silence is only told, not wrapped.
 		return fmt.Errorf("%w (and %v)", werr, err)
 	}
 	return errors.Join(err, werr)
 }
 
-// diagWait and diagReadHost are diag's, tests' to replace.
+// Variables so that tests can replace them.
 var (
 	diagWait                         = localapi.DiagnoseWait
 	diagReadHost localapi.HostReader = readHost
 )
 
-// readHost is the host's snapshot without the agent, read with the
-// readers the agent's own platform uses.
 func readHost(ctx context.Context, presence agent.AgentPresence) (agent.Diagnostics, error) {
 	return agent.DiagnoseHost(ctx, platform().Inspect, presence, agent.CrashTracePath())
 }

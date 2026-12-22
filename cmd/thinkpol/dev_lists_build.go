@@ -18,8 +18,6 @@ func init() {
 	})
 }
 
-// runDevListsBuild builds the lists (lists.BuildFile) and prints their
-// table and the source's attribution (devmap.WriteListsReport).
 func runDevListsBuild(_ context.Context, e env, args []string) error {
 	fs := flag.NewFlagSet("dev lists build", flag.ContinueOnError)
 	format := fs.String("format", "", "source format, v2fly or dbip (default: from the file name, *.dat or *.csv, optionally .gz)")

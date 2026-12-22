@@ -7,10 +7,8 @@ import (
 	"testing"
 )
 
-// TempDir is t.TempDir by its real path, mode 0755 whatever the umask.
-// trusteddir refuses a path through a symlink (macOS's temporary
-// directories are under /var, one) and a group- or world-writable
-// directory, and t.TempDir's is 0777 less the umask.
+// TempDir is t.TempDir as trusteddir accepts it: macOS's temporary directories are
+// under a symlink (/var), and t.TempDir's mode is 0777 less the umask.
 func TempDir(t testing.TB) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())

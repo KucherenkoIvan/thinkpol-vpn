@@ -5,8 +5,6 @@ type rawPresets struct {
 	Chain    scalar `yaml:"chain"`
 }
 
-// presets checks what the presets are built from: the domestic list must
-// be a declared list, the chain a declared chain.
 func (c *checker) presets(s *Spec, raw *rawSpec, listByName map[string]int) {
 	if v := raw.Presets.Domestic; v.set() {
 		if name, ok := c.value(v); ok {
@@ -32,8 +30,6 @@ func (c *checker) presets(s *Spec, raw *rawSpec, listByName map[string]int) {
 	}
 }
 
-// presetsNeed is what a device's section needs for the spec's presets:
-// the domestic list among the node's lists.
 func presetsNeed(s *Spec, n Node) (missingList string) {
 	if d := s.Presets.Domestic; d != "" {
 		for _, l := range n.Lists {

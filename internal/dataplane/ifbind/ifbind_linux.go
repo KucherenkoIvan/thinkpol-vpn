@@ -8,7 +8,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// bind sets SO_BINDTODEVICE, by name, for either family.
 func bind(fd int, _ bool, ifc Interface) error {
 	if ifc.Name == "" {
 		return errors.New("ifbind: no interface name")

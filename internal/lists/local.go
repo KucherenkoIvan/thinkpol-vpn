@@ -9,9 +9,9 @@ import (
 // the physical network, which can't usefully go through an exit and hide
 // nothing from a censor when they don't.
 //
-// Not here: 100.64.0.0/10, the overlay's range (the space's own networks
-// are decided before any rule, and other CGNAT addresses aren't a LAN);
-// loopback, which the OS handles before any route; reserved ranges; and
+// Not here: 100.64.0.0/10 (the space's own networks are decided before any
+// rule, and other CGNAT addresses aren't a LAN); loopback, which the OS handles
+// before any route; reserved ranges; and
 // ::ffff:0:0/96, since IPv4 is matched as IPv4.
 var localPrefixes = []string{
 	"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", // LANs
@@ -23,8 +23,7 @@ var localPrefixes = []string{
 	"ff00::/8",           // multicast
 }
 
-// Local is the built-in set of local ranges (LANs, link-local, multicast,
-// broadcast), fixed in code rather than downloaded.
+// Local is the built-in set of local ranges.
 var Local = sync.OnceValue(func() *Set {
 	var b Builder
 	for _, p := range localPrefixes {
@@ -36,9 +35,8 @@ var Local = sync.OnceValue(func() *Set {
 	return s
 })
 
-// All is every address a list can hold: all of IPv4, and all of IPv6 but
-// ::ffff:0:0/96 (a mapped address is looked up as IPv4, see
-// [Set.Contains]).
+// All is every address a list can hold: not ::ffff:0:0/96, whose addresses are
+// looked up as IPv4 (see [Set.Contains]).
 var All = sync.OnceValue(func() *Set {
 	var b Builder
 	for _, r := range [][2]string{

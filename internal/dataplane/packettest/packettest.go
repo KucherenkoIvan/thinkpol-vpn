@@ -8,14 +8,12 @@ import (
 	"net/netip"
 )
 
-// IP protocol numbers.
 const (
 	ICMPv4 = 1
 	UDP    = 17
 	ICMPv6 = 58
 )
 
-// ICMP echo types.
 const (
 	echoRequest4 = 8
 	echoReply4   = 0
@@ -23,17 +21,14 @@ const (
 	echoReply6   = 129
 )
 
-// Packet is what Parse reads from an IP packet.
 type Packet struct {
 	Src, Dst netip.Addr
 	Proto    int
-	// Payload is everything after the IP header: the ICMP message, or the
-	// UDP datagram with its header.
+	// Payload is everything after the IP header, a UDP datagram's header
+	// included.
 	Payload []byte
 }
 
-// Echo returns an ICMP echo request (ping) from src to dst, of the family
-// of the addresses, carrying data.
 func Echo(src, dst netip.Addr, id, seq uint16, data []byte) []byte {
 	typ, proto := byte(echoRequest4), ICMPv4
 	if dst.Is6() {
@@ -47,7 +42,6 @@ func Echo(src, dst netip.Addr, id, seq uint16, data []byte) []byte {
 	return ip(src, dst, proto, msg)
 }
 
-// UDPDatagram returns a UDP datagram from src to dst carrying data.
 func UDPDatagram(src, dst netip.AddrPort, data []byte) []byte {
 	msg := make([]byte, 8+len(data))
 	binary.BigEndian.PutUint16(msg[0:], src.Port())
@@ -57,8 +51,7 @@ func UDPDatagram(src, dst netip.AddrPort, data []byte) []byte {
 	return ip(src.Addr(), dst.Addr(), UDP, msg)
 }
 
-// Reply answers an ICMP echo request as the destination's stack would; ok
-// is false for anything else.
+// Reply answers an ICMP echo request as the destination's stack would.
 func Reply(request []byte) (reply []byte, ok bool) {
 	p, ok := Parse(request)
 	if !ok || len(p.Payload) < 8 {
@@ -75,12 +68,10 @@ func Reply(request []byte) (reply []byte, ok bool) {
 	return nil, false
 }
 
-// IsEchoRequest reports whether p is an ICMP echo request with id and seq.
 func IsEchoRequest(p Packet, id, seq uint16) bool {
 	return isEcho(p, id, seq, echoRequest4, echoRequest6)
 }
 
-// IsEchoReply reports whether p is an ICMP echo reply with id and seq.
 func IsEchoReply(p Packet, id, seq uint16) bool {
 	return isEcho(p, id, seq, echoReply4, echoReply6)
 }
@@ -92,7 +83,6 @@ func isEcho(p Packet, id, seq uint16, type4, type6 byte) bool {
 	return (p.Proto == ICMPv4 && p.Payload[0] == type4) || (p.Proto == ICMPv6 && p.Payload[0] == type6)
 }
 
-// UDPData returns the ports and data of a UDP packet.
 func UDPData(p Packet) (src, dst netip.AddrPort, data []byte, ok bool) {
 	if p.Proto != UDP || len(p.Payload) < 8 {
 		return netip.AddrPort{}, netip.AddrPort{}, nil, false
@@ -102,8 +92,7 @@ func UDPData(p Packet) (src, dst netip.AddrPort, data []byte, ok bool) {
 	return src, dst, p.Payload[8:], true
 }
 
-// Parse reads an IPv4 (without options) or IPv6 (without extension
-// headers) packet.
+// Parse reads no IPv6 extension headers.
 func Parse(b []byte) (Packet, bool) {
 	if len(b) == 0 {
 		return Packet{}, false
@@ -137,7 +126,6 @@ func Parse(b []byte) (Packet, bool) {
 	return Packet{}, false
 }
 
-// ip wraps msg in an IP header and fills in the transport checksum.
 func ip(src, dst netip.Addr, proto int, msg []byte) []byte {
 	var pkt, pseudo []byte
 	if dst.Is4() {
