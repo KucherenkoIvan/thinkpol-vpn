@@ -22,8 +22,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 )
 
-// The kill switch's nftables table: owned by its name, apart from the
-// guard's, so a successor finds what a crashed or stopped run left.
+// The table is owned by its name, so a successor finds what a crashed or
+// stopped run left.
 const (
 	KillSwitchTable = "thinkpol-killswitch"
 	forwardChain    = "forward"
@@ -35,16 +35,13 @@ const (
 	noDNSSet6       = "nodns6"
 )
 
-// KillSwitchPlace is where the host holds the kill switch, as a report
-// names it.
 const KillSwitchPlace = "the nftables table inet " + KillSwitchTable
 
-// ksSetIDs are the batch ids of the kill switch's sets, in
-// killSwitchSets' order; zero when only compared by name.
+// ksSetIDs are in killSwitchSets' order; zero when only compared by name.
 type ksSetIDs [6]uint32
 
-// KillSwitch keeps everything but KillSwitchRules from leaving the
-// device, both families, with one nftables table in a network namespace:
+// KillSwitch keeps everything but KillSwitchRules from leaving the device with
+// one nftables table in a network namespace:
 //
 //	table inet thinkpol-killswitch {
 //	  set allow4 { type ipv4_addr; flags interval; elements = <Allow's IPv4> }
@@ -77,73 +74,43 @@ type ksSetIDs [6]uint32
 //	  chain forward { type filter hook forward priority 2147483647; policy accept;
 //	    oifname <TUN> accept                                 (connected only)
 //	    iifname <TUN> accept                                 (connected only)
-//	    iifname <bridge> oifname <bridge> accept             (each bridge on its own: innerBridges)
+//	    iifname <bridge> oifname <bridge> accept             (each of innerBridges)
 //	    (the eight @nodns rules of output)
-//	    meta nfproto ipv4 ip daddr @allow4 accept
-//	    meta nfproto ipv6 ip6 daddr @allow6 accept
-//	    meta nfproto ipv4 ip daddr @direct4 accept
-//	    meta nfproto ipv6 ip6 daddr @direct6 accept
-//	    ct direction reply meta nfproto ipv4 ip saddr @allow4 accept
-//	    ct direction reply meta nfproto ipv6 ip6 saddr @allow6 accept
-//	    ct direction reply meta nfproto ipv4 ip saddr @direct4 accept
-//	    ct direction reply meta nfproto ipv6 ip6 saddr @direct6 accept
+//	    (the four @allow and @direct rules of output)
+//	    (the same four by saddr, each after "ct direction reply")
 //	    meta l4proto tcp counter reject with tcp reset
 //	    counter reject with icmpx admin-prohibited
 //	  }
 //	}
 //
-// Output and forward are both hooked last, as the guard's chain is; a
-// packet must pass every table's chain, an accept ending only its own.
-// The forward chain confines what the device routes for others
-// (containers, VMs, a hotspot's clients), which never meets output: it
-// lets it into and out of the TUN, and to the allowed and direct
-// destinations; their replies pass by their source only in conntrack's
-// reply direction, so a client can't make a packet to anywhere else pass
-// by spoofing its source. ICMP errors from routers on the way to an
-// allowed or direct destination aren't replies from it, and are refused
-// (path MTU discovery of a forwarded client's direct flow included; its
-// tunnelled flows come in by the TUN). A refusal goes back to the client
-// by output, which lets it out only to an allowed address (the client's,
-// with allow-LAN); otherwise it is refused in turn, and the client times
-// out instead of failing at once. With br_netfilter (bridge-nf-call-
-// iptables, as Docker up to 27 and Kubernetes set it) a frame bridged
-// between two ports of one bridge (container to container on docker0)
-// meets the forward hook too, the bridge both its in and out interface:
-// it passes if the bridge is on its own (innerBridges: only veth and tap
-// ports, no default or gatewayed route out of it). A bridge that
-// enslaves the uplink, or carries the default route, isn't: a VM's frame
-// bridged from its tap to eth0 in the uplink's br0 meets the hook with
-// br0 as both too, and would leave for the internet, so such a bridge
-// falls through to the refusals (its VMs then reach only what the sets
-// allow, the LAN with allow-LAN, never its DNS while down). nftables'
-// inet family has no bridge-port key (meta ibrname is the bridge
-// family's), and an xt physdev match would make nft unable to list the
-// table, so the bridges are named one by one, as listed at each Apply:
-// a bridge made, or a port or route changed, since counts from the
-// next one (the agent's re-apply). A packet routed back out of the
-// bridge it came in by passes as well (only a bridge on its own, which
-// routes nowhere beyond its link). Not postrouting:
-// reject is refused there (input, forward and output only), and output
-// already has what the device sends itself. The direct sets' elements
-// expire DirectTimeout (or what SetDirectTimeout set) after they were
-// put in: every Apply puts them in again, so a dead agent's direct
-// destinations go within it and only the entries (and the LAN) are left.
-// The table stays when the process dies (the crash posture) and when
-// Close isn't called; Close removes it, a fresh kill switch's Close a
-// previous run's.
+// The forward chain confines what the device routes for others (containers,
+// VMs, a hotspot's clients), which never meets output. Replies pass by their
+// source only in conntrack's reply direction, so a client can't get a packet
+// out by spoofing its source. ICMP errors from routers on the way aren't
+// replies, and are refused (path MTU discovery of a forwarded client's direct
+// flow included).
+//
+// With br_netfilter (as Docker up to 27 and Kubernetes set it) a frame bridged
+// between two ports of one bridge meets the forward hook too, the bridge both
+// its in and out interface. Only the bridges of innerBridges pass: one that
+// enslaves the uplink would let a VM's frame out to the internet. They are
+// named one by one, as listed at each Apply, because nftables' inet family has
+// no bridge-port key, and an xt physdev match would make nft unable to list
+// the table.
+//
+// Not postrouting: reject is refused there. The table stays when the process
+// dies; a fresh kill switch's Close removes it.
 type KillSwitch struct {
-	mu      sync.Mutex
-	netns   int // the namespace's fd; -1 is the calling thread's
-	applied *KillSwitchRules
-	closed  bool
-	capable bool
-	// listBridges is innerBridges when nil (tests fail it).
-	listBridges func(netns int) ([]string, error)
-	// directTimeout is the direct sets' timeout; zero is DirectTimeout.
+	mu            sync.Mutex
+	netns         int // -1 is the calling thread's
+	applied       *KillSwitchRules
+	closed        bool
+	capable       bool
+	listBridges   func(netns int) ([]string, error)
 	directTimeout time.Duration
 }
 
-// expiry is the direct sets' timeout. k.mu is held.
+// k.mu is held.
 func (k *KillSwitch) expiry() time.Duration {
 	if k.directTimeout == 0 {
 		return DirectTimeout
@@ -151,12 +118,9 @@ func (k *KillSwitch) expiry() time.Duration {
 	return k.directTimeout
 }
 
-// SetDirectTimeout replaces DirectTimeout for this kill switch's direct
-// destinations from its next Apply that builds the table; under 1 ms is
-// DirectTimeout: nftables keeps whole milliseconds, a set timeout of 0
-// never expires, and a negative one reads as unsigned, about 2^64 ms.
-// The agent sets three re-apply periods, DirectTimeout by default; tests
-// run the expiry in seconds with it.
+// SetDirectTimeout takes effect at the next Apply that builds the table. Under
+// 1 ms is DirectTimeout: nftables keeps whole milliseconds, a set timeout of 0
+// never expires, and a negative one reads as unsigned.
 func (k *KillSwitch) SetDirectTimeout(d time.Duration) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -168,12 +132,9 @@ func (k *KillSwitch) SetDirectTimeout(d time.Duration) {
 	}
 }
 
-// NewKillSwitch returns the kill switch of the calling thread's network
-// namespace. Nothing changes until Apply or Close.
 func NewKillSwitch() *KillSwitch { return &KillSwitch{netns: -1} }
 
-// NewKillSwitchInNamespace returns the kill switch of the network
-// namespace at path, without entering it.
+// NewKillSwitchInNamespace doesn't enter the namespace.
 func NewKillSwitchInNamespace(path string) (*KillSwitch, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -182,8 +143,7 @@ func NewKillSwitchInNamespace(path string) (*KillSwitch, error) {
 	return &KillSwitch{netns: fd}, nil
 }
 
-// probe is the guard's: one dump of the inet tables, whose answer alone
-// can make the kill switch unsupported.
+// probe's answer alone can make the kill switch unsupported, as the guard's.
 func (k *KillSwitch) probe(c *nftables.Conn) error {
 	if k.capable {
 		return nil
@@ -199,13 +159,9 @@ func (k *KillSwitch) probe(c *nftables.Conn) error {
 	return fmt.Errorf("firewall: nftables: %w", err)
 }
 
-// Apply puts r in place, replacing whatever the table held (a previous
-// run's included) in one transaction: there is never a moment without
-// it. Applying what is in place again only checks the table holds
-// exactly that, and rebuilds it if not. When the bridges can't be
-// listed, r goes in with no bridge passing and Apply returns the
-// listing's error, wrapping [ErrKillSwitchInPlace]: the next Apply lists
-// them again.
+// Apply replaces the table in one transaction, so there is never a moment
+// without it. Applying what is in place again still checks it: someone may
+// have changed the table.
 func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -226,8 +182,7 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) error {
 	if k.listBridges != nil {
 		list = k.listBridges
 	}
-	// Unlisted, the rest still goes in, with no bridge passing: bridged
-	// frames are refused, nothing else is open meanwhile. The error is
+	// Unlisted, the rest still goes in, with no bridge passing; the error is
 	// still Apply's, so the agent reports it and applies again.
 	bridges, listErr := list(k.netns)
 	if listErr != nil {
@@ -282,10 +237,8 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) error {
 	return listErr
 }
 
-// Close removes the table, whichever run put it there, and lets go of
-// the namespace. A failure leaves the table in place, and the kill switch
-// open for another Close. On a kernel without nf_tables there is nothing
-// to remove.
+// Close removes the table whichever run put it there. A failure leaves the
+// kill switch open for another Close.
 func (k *KillSwitch) Close() error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -316,14 +269,12 @@ func (k *KillSwitch) Close() error {
 	return nil
 }
 
-// ksSet is one of the kill switch's sets and its elements.
 type ksSet struct {
 	set   *nftables.Set
 	elems []nftables.SetElement
 }
 
-// killSwitchSets are the sets for r: allow4, allow6, direct4 and direct6
-// whose elements expire after timeout, then nodns4 and nodns6.
+// killSwitchSets' order is what ksSetIDs, noDNS and Apply index by.
 func killSwitchSets(table *nftables.Table, r KillSwitchRules, timeout time.Duration) []ksSet {
 	set := func(name string, key nftables.SetDatatype, expire bool) *nftables.Set {
 		s := &nftables.Set{Table: table, Name: name, KeyType: key, Interval: true}
@@ -342,7 +293,6 @@ func killSwitchSets(table *nftables.Table, r KillSwitchRules, timeout time.Durat
 	}
 }
 
-// wants are sets as wholeTable checks them.
 func wants(sets []ksSet) []wantSet {
 	out := make([]wantSet, len(sets))
 	for i, s := range sets {
@@ -351,7 +301,6 @@ func wants(sets []ksSet) []wantSet {
 	return out
 }
 
-// addElements adds elems to set in messages of elementsPerMessage.
 func addElements(c *nftables.Conn, set *nftables.Set, elems []nftables.SetElement) error {
 	for len(elems) > 0 {
 		n := min(len(elems), elementsPerMessage)
@@ -363,7 +312,6 @@ func addElements(c *nftables.Conn, set *nftables.Set, elems []nftables.SetElemen
 	return nil
 }
 
-// ranges are s's ranges of one family.
 func ranges(s *lists.Set, v6 bool) []lists.Range {
 	var out []lists.Range
 	for _, rg := range s.Ranges() {
@@ -374,8 +322,6 @@ func ranges(s *lists.Set, v6 bool) []lists.Range {
 	return out
 }
 
-// killSwitchChains are the table's chains for r (see KillSwitch), looking
-// the sets up by name and batch id, with bridges the namespace's bridges.
 func killSwitchChains(r KillSwitchRules, ids ksSetIDs, bridges []string) []wantChain {
 	return []wantChain{
 		{outputChain, *nftables.ChainHookOutput, outputRules(r, ids)},
@@ -383,21 +329,12 @@ func killSwitchChains(r KillSwitchRules, ids ksSetIDs, bridges []string) []wantC
 	}
 }
 
-// innerBridges are the bridges of the namespace (netns, -1 the calling
-// thread's) whose frames may pass bridged within them, sorted: those
-// whose every port is a veth or a tap (containers, VMs) and out of which
-// no route of either family, in any table, is a default route or goes by
-// a gateway (RTA_GATEWAY or RTA_VIA), whether the route names the bridge,
-// one of its ports, or a device on top of either (a VLAN, a macvlan). A
-// bridge with any other port (the uplink enslaved, a Wi-Fi interface, a
-// VLAN, a bond, a VXLAN) or that routes beyond its link (the host's
-// uplink, an entry reached through it, the uplink a veth enslaved in it
-// as in a container) isn't one: what it bridges falls through to the
-// refusals. A unicast route that names no interface can't be placed,
-// gatewayed or not: with nexthop_compat_mode=0 the kernel dumps a route
-// by a nexthop object as RTA_NH_ID alone, which netlink doesn't read, so
-// such a route says neither where it goes nor whether by a gateway. Then
-// no bridge is.
+// innerBridges are the bridges whose frames may pass bridged within them:
+// every port is a veth or a tap (containers, VMs), and no route out of the
+// bridge, a port or a device on top of either is a default route or goes by a
+// gateway. Any other may lead to the uplink. A route that names no interface
+// can't be placed, so then no bridge is one: with nexthop_compat_mode=0 the
+// kernel dumps RTA_NH_ID alone, which netlink doesn't read.
 func innerBridges(netns int) ([]string, error) {
 	var h *netlink.Handle
 	var err error
@@ -428,7 +365,6 @@ func innerBridges(netns int) ([]string, error) {
 	return nil, fmt.Errorf("firewall: list the bridges: %w", err)
 }
 
-// bridgesOnTheirOwn are innerBridges of links and routes.
 func bridgesOnTheirOwn(links []netlink.Link, routes []netlink.Route) []string {
 	bridges := map[int]string{}
 	byIndex := map[int]netlink.Link{}
@@ -448,7 +384,7 @@ func bridgesOnTheirOwn(links []netlink.Link, routes []netlink.Route) []string {
 			continue // local, broadcast, unreachable, blackhole: never out of a bridge
 		}
 		if r.LinkIndex == 0 && len(r.MultiPath) == 0 {
-			return nil // by a nexthop object (RTA_NH_ID alone): can't be placed
+			return nil // a nexthop object (RTA_NH_ID alone): can't be placed
 		}
 		gateway := r.Gw != nil || r.Via != nil
 		out := []int{r.LinkIndex}
@@ -477,12 +413,9 @@ func bridgesOnTheirOwn(links []netlink.Link, routes []netlink.Route) []string {
 	return names
 }
 
-// bridgeUnder is the index of the bridge a frame sent out of link i ends
-// up in, 0 if none: i itself, the bridge i is a port of, or the bridge
-// under the device i sits on top of (a VLAN or a macvlan on the bridge
-// or on a port), followed down IFLA_LINK. A veth's IFLA_LINK is its
-// peer, not a lower device, and one in another namespace (NetNsID set)
-// isn't an index here: neither is followed.
+// bridgeUnder is the index of the bridge a frame sent out of link i ends up
+// in, 0 if none. A veth's IFLA_LINK is its peer, not a lower device, and one
+// in another namespace (NetNsID set) isn't an index here: neither is followed.
 func bridgeUnder(byIndex map[int]netlink.Link, i int) int {
 	for range 8 {
 		l, ok := byIndex[i]
@@ -504,8 +437,6 @@ func bridgeUnder(byIndex map[int]netlink.Link, i int) int {
 	return 0
 }
 
-// ksLookups are "<family> <load> @set accept" for allow4, allow6,
-// direct4 and direct6, the address loaded by load(v6).
 func ksLookups(ids ksSetIDs, load func(v6 bool) expr.Any) [][]expr.Any {
 	accept := &expr.Verdict{Kind: expr.VerdictAccept}
 	names := [4]string{killSwitchSet4, killSwitchSet6, directSet4, directSet6}
@@ -520,7 +451,6 @@ func ksLookups(ids ksSetIDs, load func(v6 bool) expr.Any) [][]expr.Any {
 	return out
 }
 
-// daddr loads a packet's destination address.
 func daddr(v6 bool) expr.Any {
 	if v6 {
 		return &expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 24, Len: 16}
@@ -528,7 +458,6 @@ func daddr(v6 bool) expr.Any {
 	return &expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 16, Len: 4}
 }
 
-// saddr loads a packet's source address.
 func saddr(v6 bool) expr.Any {
 	if v6 {
 		return &expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 8, Len: 16}
@@ -536,8 +465,6 @@ func saddr(v6 bool) expr.Any {
 	return &expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 12, Len: 4}
 }
 
-// refused are the chains' last two rules: TCP reset, the rest an ICMP
-// "administratively prohibited".
 func refused() [][]expr.Any {
 	return [][]expr.Any{
 		{
@@ -553,9 +480,7 @@ func refused() [][]expr.Any {
 	}
 }
 
-// noDNS refuses DNS to the nodns sets: UDP to ports 53 and 853 (DNS over
-// QUIC) with an ICMP error, TCP to ports 53 and 853 with a reset, both
-// families.
+// noDNS refuses UDP port 853 too: DNS over QUIC.
 func noDNS(ids ksSetIDs) [][]expr.Any {
 	var rules [][]expr.Any
 	for i, name := range []string{noDNSSet4, noDNSSet6} {
@@ -586,7 +511,6 @@ func noDNS(ids ksSetIDs) [][]expr.Any {
 	return rules
 }
 
-// outputRules are the output chain's rules, in order.
 func outputRules(r KillSwitchRules, ids ksSetIDs) [][]expr.Any {
 	accept := &expr.Verdict{Kind: expr.VerdictAccept}
 	rules := [][]expr.Any{append(oifname("lo"), accept)}
@@ -615,7 +539,6 @@ func outputRules(r KillSwitchRules, ids ksSetIDs) [][]expr.Any {
 	return append(rules, refused()...)
 }
 
-// forwardRules are the forward chain's rules, in order.
 func forwardRules(r KillSwitchRules, ids ksSetIDs, bridges []string) [][]expr.Any {
 	accept := &expr.Verdict{Kind: expr.VerdictAccept}
 	var rules [][]expr.Any
@@ -627,10 +550,9 @@ func forwardRules(r KillSwitchRules, ids ksSetIDs, bridges []string) [][]expr.An
 	}
 	rules = append(rules, noDNS(ids)...)
 	rules = append(rules, ksLookups(ids, daddr)...)
-	// "ct direction reply": a reply of a flow someone else opened. (Not
-	// "ct original ip daddr": nftables sends and reads that key's
-	// direction as 4 bytes where the kernel dumps 1, so the table would
-	// never read back whole.)
+	// Not "ct original ip daddr": nftables sends and reads that key's
+	// direction as 4 bytes where the kernel dumps 1, so the table would never
+	// read back whole.
 	for _, l := range ksLookups(ids, saddr) {
 		rules = append(rules, append([]expr.Any{
 			&expr.Ct{Register: 1, Key: expr.CtKeyDIRECTION},
@@ -640,15 +562,14 @@ func forwardRules(r KillSwitchRules, ids ksSetIDs, bridges []string) [][]expr.An
 	return append(rules, refused()...)
 }
 
-// DHCPv6's destinations: All_DHCP_Relay_Agents_and_Servers, and the
-// link-local unicast range (fe80::/10) a server on the link answers from.
+// allDHCPServers is All_DHCP_Relay_Agents_and_Servers; a server may also be
+// asked at its link-local unicast address (fe80::/10).
 var (
 	allDHCPServers = netip.MustParseAddr("ff02::1:2").As16()
 	linkLocalFirst = netip.MustParseAddr("fe80::").As16()
 	linkLocalLast  = netip.MustParseAddr("febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff").As16()
 )
 
-// nfproto is "meta nfproto == family".
 func nfproto(family byte) []expr.Any {
 	return []expr.Any{
 		&expr.Meta{Key: expr.MetaKeyNFPROTO, Register: 1},
@@ -656,8 +577,6 @@ func nfproto(family byte) []expr.Any {
 	}
 }
 
-// udpPorts is "meta nfproto == family udp sport == sport udp dport ==
-// dport".
 func udpPorts(family byte, sport, dport uint16) []expr.Any {
 	return append(nfproto(family),
 		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},

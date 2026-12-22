@@ -21,16 +21,12 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 )
 
-// InspectIPv6Guard reads the guard's table in the calling thread's
-// network namespace as the kernel holds it, for diagnostics: its flags,
-// chains, rules with their counters and the exempt set. It changes
+// InspectIPv6Guard reads the calling thread's network namespace. It changes
 // nothing, and works whether or not a guard runs.
 func InspectIPv6Guard(context.Context) routetable.GuardReport {
 	return (&IPv6Guard{netns: -1}).inspect()
 }
 
-// InspectIPv6GuardInNamespace is InspectIPv6Guard in the network namespace
-// at path.
 func InspectIPv6GuardInNamespace(path string) routetable.GuardReport {
 	g, err := NewIPv6GuardInNamespace(path)
 	if err != nil {
@@ -60,16 +56,12 @@ func (g *IPv6Guard) inspect() routetable.GuardReport {
 	return r
 }
 
-// InspectKillSwitch reads the kill switch's table in the calling
-// thread's network namespace as the kernel holds it, for diagnostics:
-// its flags, chains, rules with their counters and the sizes of its
-// sets. It changes nothing, and works whether or not a kill switch runs.
+// InspectKillSwitch reads the calling thread's network namespace. It changes
+// nothing, and works whether or not a kill switch runs.
 func InspectKillSwitch(context.Context) KillSwitchReport {
 	return NewKillSwitch().inspect()
 }
 
-// InspectKillSwitchInNamespace is InspectKillSwitch in the network
-// namespace at path.
 func InspectKillSwitchInNamespace(path string) KillSwitchReport {
 	k, err := NewKillSwitchInNamespace(path)
 	if err != nil {
@@ -106,9 +98,8 @@ func (k *KillSwitch) inspect() KillSwitchReport {
 	return r
 }
 
-// setSize counts set's intervals: an interval set dumps each as its first
-// address and, flagged as its end, the address after its last (and may
-// flag the gap below the first so), so only the starts count.
+// setSize counts only the starts: an interval set dumps each interval as two
+// elements, and may flag the gap below the first as an end.
 func setSize(c *nftables.Conn, set *nftables.Set) KillSwitchSetReport {
 	out := KillSwitchSetReport{Name: set.Name}
 	elems, err := c.GetSetElements(set)
@@ -124,8 +115,7 @@ func setSize(c *nftables.Conn, set *nftables.Set) KillSwitchSetReport {
 	return out
 }
 
-// tableReading is a table as readTable found it; table is nil when the
-// namespace has none by its name.
+// tableReading's table is nil when the namespace has none by its name.
 type tableReading struct {
 	table           *nftables.Table
 	nft             *routetable.NFTablesReport
@@ -133,8 +123,6 @@ type tableReading struct {
 	rulesUnreadable string
 }
 
-// readTable reads the inet table name: its flags, chains, and rules with
-// their counters. err is set when the tables can't be listed at all.
 func readTable(c *nftables.Conn, name string) (tableReading, error) {
 	tables, err := c.ListTablesOfFamily(nftables.TableFamilyINet)
 	if err != nil {
@@ -171,7 +159,7 @@ func readTable(c *nftables.Conn, name string) (tableReading, error) {
 	return r, nil
 }
 
-// tableFlags are the table's flags. The kernel sends them big-endian, and
+// tableFlags swaps the bytes: the kernel sends the flags big-endian, and
 // nftables decodes them in the host's order.
 func tableFlags(t *nftables.Table) uint32 {
 	return binary.BigEndian.Uint32(binary.NativeEndian.AppendUint32(nil, t.Flags))
@@ -210,10 +198,9 @@ func hookName(h nftables.ChainHook) string {
 	return "hook " + strconv.Itoa(int(h))
 }
 
-// exemptSet reads the guard's interval set as the fewest prefixes. An
-// interval set dumps each interval as its first address and, flagged as
-// its end, the address after its last; an interval without an end runs to
-// the top. A table without the set exempts nothing.
+// exemptSet reads the set as the fewest prefixes. An interval set dumps each
+// interval as its first address and, flagged as its end, the address after its
+// last; one without an end runs to the top.
 func exemptSet(c *nftables.Conn, table *nftables.Table) ([]netip.Prefix, string) {
 	set, err := c.GetSetByName(table, guardSet)
 	if errors.Is(err, unix.ENOENT) {
@@ -238,8 +225,8 @@ func exemptSet(c *nftables.Conn, table *nftables.Table) ([]netip.Prefix, string)
 		}
 		bounds = append(bounds, bound{a, e.IntervalEnd})
 	}
-	// An end sorts before a start at the same address: it closes the
-	// interval before, which the next one starts right after.
+	// An end sorts before a start at the same address: it closes the interval
+	// before, which the next one starts right after.
 	slices.SortFunc(bounds, func(x, y bound) int {
 		if c := x.a.Compare(y.a); c != 0 {
 			return c
@@ -280,8 +267,6 @@ func boolInt(b bool) int {
 	return 0
 }
 
-// ruleReport is a rule as the kernel holds it: its expressions rendered
-// nft-like, and its counter's values.
 func ruleReport(chain string, exprs []expr.Any) routetable.GuardRuleReport {
 	r := routetable.GuardRuleReport{Chain: chain, Text: ruleText(exprs)}
 	for _, x := range exprs {
@@ -294,12 +279,8 @@ func ruleReport(chain string, exprs []expr.Any) routetable.GuardRuleReport {
 	return r
 }
 
-// ruleText renders exprs nft-like, as far as the guard's and the kill
-// switch's own rules need it (the text is a reading aid, not nft input):
-// what a meta key, a conntrack key or a payload loads, then compared, looked up
-// or ranged, and the statements. A raw payload is nft's `@base,offset,len`
-// in bits; an expression it doesn't know shows as its type. A counter
-// shows without its values, which the report carries apart.
+// ruleText is a reading aid, not nft input: it covers only the guard's and the
+// kill switch's own rules. A raw payload is nft's `@base,offset,len` in bits.
 func ruleText(exprs []expr.Any) string {
 	var words []string
 	loaded := ""
@@ -402,10 +383,6 @@ func cmpOp(op expr.CmpOp) string {
 	return "op" + strconv.Itoa(int(op))
 }
 
-// dataText renders a comparison's data by what was loaded to compare it
-// with: interface names as strings, families, protocols and conntrack
-// directions by name, a mark in hex, an address as one, other numbers
-// big-endian.
 func dataText(loaded string, d []byte) string {
 	switch loaded {
 	case "oifname", "iifname":
