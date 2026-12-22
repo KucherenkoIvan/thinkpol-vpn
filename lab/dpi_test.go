@@ -23,8 +23,10 @@ import (
 const dpiLink = "delay 20ms rate 20mbit loss 0.2% limit 200"
 
 // The carriers. A real browser going straight to the camouflage site is
-// what ours are compared with; the tools must catch the two controls, or
-// their silence about ours says nothing.
+// what ours are compared with. Plain WireGuard is what a tool must
+// recognise, or its silence about ours says nothing; the plain TLS tunnel
+// is what reality must look better than, and nDPI catches it only in some
+// runs, so nothing is asked of it.
 const (
 	carrierBrowser   = "browser, no tunnel"
 	carrierWireGuard = "plain WireGuard"
@@ -44,7 +46,7 @@ var dpiLoads = []string{"browse", "bulk"}
 // browser's. The same Chrome loads the same pages from the same site every
 // time, over a link with delay, loss and a rate limit: straight, or through
 // a tunnel. It fails when a tool takes reality for a tunnel, or doesn't
-// catch a control; the rest is for a person to read (make lab-dpi).
+// recognise plain WireGuard; the rest is for a person to read (make lab-dpi).
 func TestOutsideTools(t *testing.T) {
 	t.Parallel()
 	var r dpiReport

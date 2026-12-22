@@ -41,9 +41,9 @@ func execRead(n *lab.Node, timeout time.Duration, args ...string) (string, error
 }
 
 // pingNoReply says whether a failed ping got no reply: exit 1 and ping's
-// own " 0 received" summary: the echo left and nothing came back. To
-// call a path blocked, a probe needs this one: it must have crossed the wire, which a route the sender lacks (pingNoReplyOrRoute)
-// doesn't show. Exec failures are an unknown state.
+// own " 0 received" summary: the echo left and nothing came back. A route
+// the sender lacks (pingNoReplyOrRoute) doesn't show that. Exec failures
+// are an unknown state.
 func pingNoReply(res lab.Result) bool {
 	return res.ExitCode == 1 && strings.Contains(res.Stdout, " 0 received")
 }

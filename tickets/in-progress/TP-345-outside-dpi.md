@@ -26,8 +26,10 @@ Outside traffic-inspection tools (nDPI and OpenGFW are the candidates) and a rec
 One command shows, for each transport, what each outside tool calls it, and how its sizes and timing compare with the browser's. The old censor modules are gone from the tree.
 
 ## Notes
-- Neither tool has been tried here yet: start by checking that they run in the lab and catch plain WireGuard.
-- The stranger check includes connections that a `reality` server hands to a worker: they may tolerate a different number of ChangeCipherSpec records than the main listener.
+- Both tools run in the lab, offline over a capture, and recognise plain WireGuard. OpenGFW's repository is gone; its last release (v0.4.1) still comes from the Go module proxy.
+- Seen fail: with `reality`'s rows measured through a plain TLS tunnel instead, nDPI called it "Obfuscated Traffic" in 3 loads of 6, and always "TLS (probably) Not Carrying HTTPS"; OpenGFW's TLS-in-TLS analyzer read every one and never said yes. nDPI said neither of `reality` itself in 12 loads. With another TLS server in the site's place, 11 of the 13 probes failed.
+- ChangeCipherSpec records (TP-257): the listener and a worker both take 32 and close at the 33rd, so there was nothing to fix; `TestAWorkerTakesAsManyChangeCipherSpecsAsTheListener` holds them together. A stranger's connection never reaches a worker: it is joined to the site.
+- Went with the old censor, and nothing checks it in the lab now: the WireGuard rhythm of `reality` in use (RR65), and that a server doesn't dial the camouflage site again after its start-up checks (TP-230).
 - The older, longer notes: `git show 6005a763:tickets/backlog/TP-032-censor-whitelist-ja3-throttle.md`, `git show 6005a763:tickets/backlog/TP-343-rhythm-exchange-freshness-chains.md`, `git show 6005a763:tickets/backlog/TP-257-reality-handoff-ccs-tolerance.md`. Where they differ, this ticket wins.
 
 ## Log
