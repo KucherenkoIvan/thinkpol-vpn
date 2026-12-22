@@ -23,144 +23,113 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
-// ErrUnsupported is returned where a node can't run its data plane.
 var ErrUnsupported = errors.New("agent: unsupported")
 
-// DataPlane is one space's data plane on a node, as RunDataPlane runs it:
-// on a device (DirectInbound), and in a server's worker (SharedInbound).
+// DataPlane is one space's data plane on a node: a device's (DirectInbound), or
+// a server's worker's (SharedInbound).
 type DataPlane struct {
 	Keys NodeKeys
 	// Map is the map to start from, verified; the node's section in it
 	// must open with Keys.
 	Map *netmap.Map
-	// Maps delivers envelopes of the same space, latest-wins. One is taken
-	// only if Map.Next takes it (valid, signed by the space, newer);
-	// otherwise the node keeps running on the map it has. A taken map
-	// without a section for the node stops the data plane until a later
-	// map includes the node again (it was removed from the space).
+	// Maps delivers envelopes of the same space, latest-wins; only one that
+	// Map.Next takes is used. A taken map without a section for the node stops
+	// the data plane until a later map has one again.
 	Maps     <-chan []byte
 	Registry *transport.Registry
 	Inbound  Inbound
-	// Interface names the TUN to create; empty is tun.DefaultName. On
-	// macOS the kernel may pick the name ("utun" is the next free utunN):
-	// the data plane goes by the TUN's own name once it exists.
-	Interface string
-	// LossRedial is the path layer's loss rule (path.Options.LossRedial):
-	// the node's Config.LossRedial.
+	// Interface empty is tun.DefaultName. On macOS the kernel may pick the
+	// name ("utun" is the next free utunN), so the data plane goes by the
+	// TUN's own name once it exists.
+	Interface  string
 	LossRedial path.LossRedial
-	// Log gets the data plane's events. It may quote the map at debug
-	// level: keep it local (stderr and the in-memory ring).
+	// Log may get quotes of the map at debug level: keep it local (stderr and
+	// the in-memory ring).
 	Log *slog.Logger
-	// StatusAttrs, if set, adds attributes to the periodic status line at
-	// debug level (a worker's shared-listener figures).
+	// StatusAttrs, if set, adds to the periodic debug status line.
 	StatusAttrs func() []any
-	// Forward makes the node its space's exit when its section allows
-	// egress (dataplane.EngineConfig.Forward): set in a server's worker,
-	// whose namespace forwards and NATs, never on a device.
+	// Forward makes the node its space's exit when its section allows egress:
+	// set in a server's worker, whose namespace forwards and NATs, never on a
+	// device.
 	Forward bool
-	// RouteTable enforces the rules in the OS routing table: everything
-	// but direct destinations and link endpoints into the TUN (a device;
-	// the transports' sockets must be marked, Transports(true)).
+	// RouteTable enforces the rules in the OS routing table (a device). The
+	// transports' sockets must then be marked, except with RouteScopeOverlay.
 	RouteTable bool
-	// RouteScope is what the route table takes into the TUN (the node's
-	// Config.RouteScope). With routetable.RouteScopeOverlay it gets the
-	// other nodes' overlay addresses alone and no leak guard, the TUN's
-	// own addresses are host routes, every name outside the space
-	// resolves direct, and the links' and the direct upstreams' sockets
-	// aren't marked or bound (Transports(false)).
+	// RouteScope is what the route table takes into the TUN. With
+	// RouteScopeOverlay there is no leak guard, every name outside the space
+	// resolves direct, and the links' and the direct upstreams' sockets aren't
+	// marked or bound.
 	RouteScope routetable.RouteScope
-	// Blobs, if set, holds and fetches the blobs the map names (lists):
-	// RunDataPlane runs it, and gives it each map's plan once the map is
-	// applied. ServeBlobs (a server's worker) also serves them, and holds
-	// the header's whole set to pass on; otherwise the node only fetches
-	// its own (a device).
+	// Blobs, if set, holds and fetches the lists the map names. ServeBlobs (a
+	// server's worker) also serves them, and holds the header's whole set to
+	// pass on.
 	Blobs      *blobs.Service
 	ServeBlobs bool
-	// DNS runs the node's resolver on its overlay addresses (see
-	// dataplane's dnsConfig for what it serves), asking DNSUpstreams: a
-	// device with none asks the resolvers the OS used before, a worker
-	// never falls back to those (see docs/design/routing.md "Upstreams"). On a device
-	// the OS resolves through it while the data plane runs. A worker's
-	// follows its later configs (dnsUpstreams).
+	// DNS runs the node's resolver on its overlay addresses. With no
+	// DNSUpstreams a device asks the resolvers the OS used before; a worker
+	// never falls back to those (docs/design/routing.md "Upstreams").
 	DNS          bool
 	DNSUpstreams []netip.AddrPort
 
-	// Namespace is what the data plane needs of its network namespace;
-	// Device, a device's host adapters (required with RouteTable; nil in
-	// a server's worker, which then never asks or points the OS's
-	// resolvers). With Device set the data plane runs no server's
-	// section: a map that makes the node one stops it, as a removal does.
+	// Device is a device's host adapters: required with RouteTable, nil in a
+	// server's worker, which then never asks or points the OS's resolvers.
+	// With Device set, a map that makes the node a server stops the data
+	// plane, as a removal does.
 	Namespace WorkerHost
 	Device    *DeviceHost
 
-	// Its connection (required; a worker's is always meant to be up), and
-	// a device's (Node.run): where its status goes, its Connect and
-	// Disconnect requests and what records each before it is acted on
-	// (Node.remember; nil: nothing), and who hears its events.
+	// conn is required. remember records each request before it is acted on
+	// (nil: nothing).
 	report   *report
 	conn     *connection
 	requests <-chan connectRequest
 	remember func(connect bool)
 	events   emitter
-	// Rules are the device's own rule choice (DeviceFile), and
-	// rulesRequests replace them while it runs.
+	// Rules are the device's own rule choice (DeviceFile); rulesRequests
+	// replace them while it runs.
 	Rules         rules.Local
 	rulesRequests <-chan rulesRequest
-	// dnsUpstreams delivers a later config's changed upstream list while
-	// the data plane runs (serveSpace); latest-wins. Nil without one.
+	// dnsUpstreams delivers a later config's changed list, latest-wins (a
+	// worker's; nil without one).
 	dnsUpstreams <-chan []netip.AddrPort
-	// killSwitch keeps a device's kill switch for the data plane's state
-	// (Node.enforceKillSwitch; nil in a worker), at every change, every
-	// re-apply period (DeviceHost.reapplyEvery), and when
-	// killSwitchRequests asks after a toggle changed (closing the channel
-	// it sent once done).
+	// killSwitch is nil in a worker. It is called at every change, every
+	// re-apply period, and when killSwitchRequests asks after a toggle
+	// changed (closing the channel it sent once done).
 	killSwitch         func(ctx context.Context, v killSwitchView)
 	killSwitchRequests <-chan chan struct{}
 
-	// tuning is what tests change; production leaves it zero.
 	tuning tuning
 }
 
-// tuning is the one place a data plane differs in tests: the timing they
-// can't wait out and the port and addresses they can't bind. A node's
-// data plane gets its tuning from the node's (Node.tuning); everything
-// else a test changes is what production changes too (Config, Platform).
-// What tests check about a running data plane they read from its status
-// and events, not from hooks.
+// tuning is the one place a data plane differs in tests: the timing they can't
+// wait out and the port and addresses they can't bind. Production leaves it
+// zero.
 type tuning struct {
-	// path is the path layer's timing; retryAfter the delay before a
-	// failed start, Apply or listener is retried (0: RetryAfter).
+	// retryAfter is the delay before a failed start, Apply or listener is
+	// retried (0: RetryAfter).
 	path       path.Options
 	retryAfter time.Duration
-	// blobOptions are a worker's blob limits (MaxHeld is always
-	// blobs.ServerMaxHeldSize).
+	// blobOptions are a worker's; MaxHeld is always blobs.ServerMaxHeldSize.
 	blobOptions blobs.Options
-	// dnsPort is the resolver's port (0: 53); dnsListen, if valid, the
-	// one address it listens on and takes queries from, in place of the
-	// node's overlay addresses and clients.
+	// dnsPort 0 is 53; dnsListen, if valid, is the one address the resolver
+	// listens on and takes queries from.
 	dnsPort   uint16
 	dnsListen netip.Addr
-	// exitDeadline replaces dataplane.ExitHandshakeDeadline (0: it).
+	// exitDeadline 0 is dataplane.ExitHandshakeDeadline.
 	exitDeadline time.Duration
-	// tableFault is the engine's TableFault (tests: a layout that fails
-	// before the router takes the new table).
+	// tableFault makes a layout fail before the router takes the new table.
 	tableFault func() error
 }
 
-// RetryAfter is how long a data plane waits before retrying an Apply, a
-// start or a listener that failed; a server's apply retry waits a random
-// 60% to 140% of it (serverSpaces.retryIn).
+// RetryAfter is the wait before a failed Apply, start or listener is retried; a
+// server's apply waits a random 60% to 140% of it (serverSpaces.retryIn).
 const RetryAfter = 5 * time.Second
 
-// statusEvery paces the status line at debug level.
 const statusEvery = 30 * time.Second
 
-// RunDataPlane runs a space's data plane until ctx ends (nil) or it can't
-// start (an error, with everything it set up undone): it creates the TUN
-// and its configurator, starts the engine on the node's section of Map,
-// serves Inbound's listeners, and applies every newer map from Maps. On
-// return the TUN, its addresses and routes, the listeners and the path
-// layer are gone.
+// RunDataPlane runs a space's data plane until ctx ends (nil) or it can't start
+// (an error). On return the TUN, its addresses and routes, the listeners and the
+// path layer are gone.
 func RunDataPlane(ctx context.Context, dp DataPlane) error {
 	if dp.Interface == "" {
 		dp.Interface = tun.DefaultName
@@ -203,7 +172,6 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 	// up. A shutdown meanwhile is no failure.
 	if r.conn.state == connConnecting {
 		if err := r.start(ctx); err != nil {
-			// The node returns: its connection is down.
 			logRefused(r.dp.Log, r.conn.startFailed(false))
 			r.publish()
 			if ctx.Err() != nil {
@@ -225,103 +193,81 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 	return r.loop(ctx)
 }
 
-// connectRequest asks a device's data plane to come up (connect) or go
-// down; done gets the outcome and must have room for it.
+// connectRequest's done must have room for the outcome.
 type connectRequest struct {
 	connect bool
 	done    chan<- error
 }
 
-// rulesRequest replaces a device's own rules. The goroutine that runs
-// the device calls take once it has the request (a stopped node's caller
-// calls it instead): take stores the rules (DeviceFile) and returns them,
-// or fails having changed nothing.
-// done gets take's error or what enforcing them said
-// (rules.ErrPresetUnavailable: enforced failing closed;
-// ErrPresetNotEnforced, ErrPresetIncomplete: stored, but laying it out
-// failed) and must have room for it.
+// rulesRequest replaces a device's own rules. The goroutine that runs the device
+// calls take once it has the request (a stopped node's caller calls it instead):
+// take stores the rules and returns them, or fails having changed nothing. done
+// must have room for take's error or what enforcing the rules said.
 type rulesRequest struct {
 	take func() (rules.Local, error)
 	done chan<- error
 }
 
-// runner follows the space's maps (follow) and runs the data plane while
-// the node is in the space and its connection is meant to be up.
 type runner struct {
-	dp   DataPlane
-	maps <-chan []byte
-	// follow is the map the runner follows (its section, its removals).
+	dp     DataPlane
+	maps   <-chan []byte
 	follow mapFollower
-	// conn is the device's connection: connected while engine is set.
+	// conn is connected while engine is set.
 	conn *connection
 	// told are the events to tell once the report shows them (publish);
 	// shown is the problems the report showed at the last publish.
 	told  []EventKind
 	shown struct{ dnsUnprotected, routeTableFailing bool }
 
-	// engine and listeners are nil while stopped: the node was removed,
-	// or starting again failed; so are resolver and system, the OS's
-	// resolver configuration while it points at the resolver (systemCfg).
+	// All four are nil while stopped (routes also without a route table).
 	engine    *dataplane.Engine
 	listeners *listenerSet
 	resolver  *dns.Server
-	// routes is the engine's route table in route-table mode (nil
-	// otherwise, and while stopped).
-	routes *routeTable
-	// upstreams are the resolver's direct upstreams as it started.
+	routes    *routeTable
 	upstreams []netip.AddrPort
-	// upstreamsUnknown is set while the OS's own resolvers, the direct
-	// upstreams, couldn't be read yet (newResolver's read failed): the OS
-	// configuration tells them at its first good read
-	// (dns.SystemConfig.UpstreamsUnknown), from its own goroutine.
+	// upstreamsUnknown is set while the OS's own resolvers couldn't be read
+	// yet: the OS configuration tells them at its first good read, from its
+	// own goroutine.
 	upstreamsUnknown atomic.Bool
 	// tun is the running TUN's name (Interface until one runs).
 	tun string
-	// guard is the OS's resolver configuration while it should point at
-	// the resolver (systemCfg), and why it doesn't; dnsRetryAt is when to
-	// try pointing it again.
-	guard      *dnsGuard
-	systemCfg  dns.SystemConfig
-	dnsRetryAt time.Time
-	// blobsChanged is signalled when the blob service's lists change.
+	// systemCfg is the OS's resolver configuration while it should point at
+	// the resolver; guard has why it doesn't.
+	guard        *dnsGuard
+	systemCfg    dns.SystemConfig
+	dnsRetryAt   time.Time
 	blobsChanged <-chan struct{}
-	// retryAt is when to retry a failed Apply or start (zero: nothing to
-	// retry).
+	// retryAt is when to retry a failed Apply or start; zero is never.
 	retryAt time.Time
-	// rulesPending is set while laying out dp.Rules failed (SetRules):
-	// the engine holds them, and the retry's Apply lays them out.
+	// rulesPending: laying out dp.Rules failed; the engine holds them, and
+	// the retry's Apply lays them out.
 	rulesPending bool
-	// applyFailed is the failure of the Applies failing in a row (the
-	// map's version and the step), warned of once; zero after one
-	// succeeds.
+	// applyFailed is the last Apply's failure, so one repeating is warned of
+	// once.
 	applyFailed failedApply
 }
 
-// failedApply is an Apply's failure, as warned of once.
 type failedApply struct {
 	version uint64
 	step    dataplane.Step
 }
 
-// tunMTU is the TUN's MTU: the overlay's, below its links' network MTU.
+// tunMTU is the overlay's, below its links' network MTU.
 const tunMTU = 1420
 
-// start brings the data plane up on the current section. It fails with a
-// *StartError, having undone what it set up, last first.
+// start fails with a *StartError, having undone what it set up, last first.
 func (r *runner) start(ctx context.Context) error {
 	var undo undoStack
 	ports, err := r.openPorts(&undo)
 	if err != nil {
 		undo.run()
-		// The route table isn't the data plane's own: a crashed run's
-		// would block traffic meanwhile.
+		// A crashed run's route table outlives its data plane, and would block
+		// traffic meanwhile.
 		if r.dp.RouteTable {
 			r.dp.Device.clearNetwork(r.dp.Log)
 		}
 		return err
 	}
-	// The resolver is the runner's, not the engine's: it is closed apart
-	// from what openPorts opened, first.
 	var resolver *dns.Server
 	if r.dp.DNS {
 		resolver = r.newResolver()
@@ -337,8 +283,7 @@ func (r *runner) start(ctx context.Context) error {
 		undo.run()
 		return &StartError{Step: StepEngine, Err: err}
 	}
-	// The engine owns all openPorts opened now (the TUN, its configurator
-	// and the route table): its Close takes them down.
+	// The engine owns all openPorts opened now: its Close takes them down.
 	undo = undoStack{func() { _ = engine.Close() }, closeResolver}
 	if err := engine.Apply(ctx, r.follow.section); err != nil {
 		step := engine.Status().LastApplyError
@@ -358,17 +303,16 @@ func (r *runner) start(ctx context.Context) error {
 	return nil
 }
 
-// startPorts are what a start opens for its engine to own; a nil one is
-// what the data plane runs without (ifc: tests; routes: off).
+// startPorts are what a start opens for its engine to own; a nil one is what the
+// data plane runs without (ifc: tests; routes: off).
 type startPorts struct {
 	tun    wgtun.Device
 	ifc    netcfg.Configurator
 	routes *routeTable
 }
 
-// openPorts opens the TUN's configurator, the TUN and the route table,
-// what the engine takes over, pushing each one's Close onto undo. It
-// fails with a *StartError, never once the route table is open.
+// openPorts pushes each port's Close onto undo. It fails with a *StartError,
+// never once the route table is open.
 func (r *runner) openPorts(undo *undoStack) (startPorts, error) {
 	var p startPorts
 	ifc, err := r.dp.Namespace.NewConfigurator(netcfg.OwnerOverlay)
@@ -389,8 +333,8 @@ func (r *runner) openPorts(undo *undoStack) (startPorts, error) {
 		r.tun = name
 	}
 	if r.dp.RouteTable {
-		// The guard is chosen here, once: none for the node addresses
-		// alone, whose device's IPv6 goes around the tunnel.
+		// None for the node addresses alone, whose device's IPv6 goes around
+		// the tunnel.
 		guard, stale := r.dp.Device.NewGuard(), routetable.Guard(nil)
 		if r.dp.RouteScope == routetable.RouteScopeOverlay {
 			guard, stale = nil, guard
@@ -399,9 +343,9 @@ func (r *runner) openPorts(undo *undoStack) (startPorts, error) {
 		if err != nil {
 			return p, &StartError{Step: dataplane.StepRouteTable, Err: err}
 		}
-		// A start that connects takes a crashed run's routing over
-		// without clearing it: its guard goes here, under the route
-		// table's owner lock.
+		// A start that connects takes a crashed run's routing over without
+		// clearing it, so its guard goes here, under the route table's owner
+		// lock.
 		if stale != nil {
 			if err := stale.Close(); err != nil && !errors.Is(err, routetable.ErrGuardUnsupported) {
 				r.dp.Log.Warn("removing a previous run's IPv6 leak guard failed", "err", err)
@@ -414,9 +358,8 @@ func (r *runner) openPorts(undo *undoStack) (startPorts, error) {
 	return p, nil
 }
 
-// engineConfig is the engine's configuration on p and resolver, for the
-// current map. Only the ports there are go in: a nil adapter in a port
-// would look set.
+// engineConfig sets only the ports there are: a nil adapter in a port would look
+// set.
 func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.EngineConfig {
 	cfg := dataplane.EngineConfig{
 		ID:           r.dp.Keys.ID,
@@ -447,19 +390,16 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		cfg.DNS = dnsResolver{s: resolver, listen: r.dp.tuning.dnsListen, scope: r.dp.RouteScope}
 	}
 	if b := r.dp.Blobs; b != nil {
-		// The rules' lists: the current map's once held, the previous
-		// version until then. ReloadRules follows the service's changes.
+		// The current map's lists once held, the previous version until then.
 		cfg.Blobs = func(ref netmap.BlobRef) ([]byte, bool) { return b.Get(ref.SHA256) }
 		cfg.StandIn = b.Latest
 	}
 	return cfg
 }
 
-// stop takes the data plane down: listeners, engine, TUN and its
-// configuration. Callers move the connection (and take the map) first:
-// the report gets the whole new state at once, with the engine gone before
-// it closes, so a status read meanwhile is never a mix of before and
-// after.
+// stop's callers move the connection (and take the map) first: the report gets
+// the whole new state at once, with the engine gone before it closes, so a
+// status read meanwhile is never a mix of before and after.
 func (r *runner) stop() {
 	if r.engine == nil {
 		// Down with nothing running (a start that failed, a node removed
@@ -484,8 +424,6 @@ func (r *runner) stop() {
 	listeners.wait()
 }
 
-// shutdown takes the data plane down as the node stops: its connection
-// goes with it, disconnected (a node's next start reads Config.Connect).
 func (r *runner) shutdown() {
 	meantUp := !r.conn.disconnected()
 	if meantUp {
@@ -501,17 +439,12 @@ func (r *runner) shutdown() {
 	r.publish()
 }
 
-// enforceKillSwitch keeps the kill switch for the runner's state; due as
-// killSwitchView's.
 func (r *runner) enforceKillSwitch(ctx context.Context, due bool) {
 	if r.dp.killSwitch != nil {
 		r.keepKillSwitch(ctx, !r.conn.disconnected(), due)
 	}
 }
 
-// keepKillSwitch has the node keep its kill switch (a device's; a worker
-// has none) for meantUp, the entries of its section, and, while the data
-// plane is up, the route table's exemptions; due as killSwitchView's.
 func (r *runner) keepKillSwitch(ctx context.Context, meantUp, due bool) {
 	if r.dp.killSwitch == nil {
 		return
@@ -585,13 +518,8 @@ func (r *runner) loop(ctx context.Context) error {
 	}
 }
 
-// takeRules has the data plane take the rules req asks for: stored
-// first (a store that fails changes nothing), then handed to the engine
-// (and kept for every later start), then reported. Status shows the
-// preset as enforced only while the engine's router enforces it
-// (statusWith); layOutRules says what a failed layout left. The kill
-// switch follows the preset (the crash posture) before the reply, as
-// request has it follow a connect or disconnect.
+// takeRules stores the rules first: a store that fails changes nothing. The kill
+// switch follows the preset (the crash posture) before the reply.
 func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	l, err := req.take()
 	if err != nil {
@@ -610,24 +538,20 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	return err
 }
 
-// layOutRules has the engine enforce dp.Rules. A failure other than an
-// unavailable preset (enforced failing closed) is retried by the next
-// Apply, which lays out the rules the engine kept; it is told apart by
-// where it left the router: ErrPresetNotEnforced on the previous preset,
-// ErrPresetIncomplete on the new one with the rest of the layout (an
-// exit's device, the OS routing table) missing.
+// layOutRules leaves a failure to the next Apply, which lays out the rules the
+// engine kept. An unavailable preset is no failure here: it is enforced failing
+// closed.
 func (r *runner) layOutRules() error {
 	err := r.engine.SetRules(r.dp.Rules)
 	st := r.engine.Status()
 	if err == nil || errors.Is(err, rules.ErrPresetUnavailable) {
 		switch {
 		case st.LastApplyError != "" && !r.retryAt.IsZero():
-			// An Apply failed too, and SetRules runs none of its steps,
-			// so it stays failed (apply_failed) until its retry succeeds;
-			// that retry comes now, as what failed may have cleared.
+			// An Apply failed too, and SetRules runs none of its steps, so it
+			// stays failed until its retry succeeds; that retry comes now, as
+			// what failed may have cleared.
 			r.retryAt = time.Now()
 		case r.rulesPending:
-			// A retry left by a failed layout has nothing left to do.
 			r.retryAt = time.Time{}
 		}
 		r.rulesPending = false
@@ -642,9 +566,8 @@ func (r *runner) layOutRules() error {
 	return fmt.Errorf("%w: %w", ErrPresetNotEnforced, err)
 }
 
-// publish puts the data plane's state into the device's report, then
-// tells the events that state shows: those queued (tell), in the order
-// they were, then the problems the report shows that it didn't before.
+// publish updates the device's report, then tells the events that state shows:
+// those queued, then the problems the report didn't show before.
 func (r *runner) publish() {
 	n := 0
 	if r.listeners != nil {
@@ -657,9 +580,8 @@ func (r *runner) publish() {
 		p.dnsNoUpstream = r.noUpstream()
 		p.exitDeadline = r.dp.tuning.exitDeadline
 	})
-	// What Status says of them (DNSUnprotected; DataPlane.RouteTable's
-	// Error): the route table recovers and fails again on its own, the
-	// OS's resolver configuration may change what it says.
+	// Read here because both change on their own: the route table recovers and
+	// fails again, the OS's resolver configuration may change what it says.
 	dnsUnprotected := r.engine != nil && dns.Unprotected(r.guard.problem())
 	routeTableFailing := r.routes != nil && r.routes.Status().Error != ""
 	if dnsUnprotected && !r.shown.dnsUnprotected {
@@ -676,13 +598,9 @@ func (r *runner) publish() {
 	}
 }
 
-// tell has publish tell kind.
+// tell queues kind for publish.
 func (r *runner) tell(kind EventKind) { r.told = append(r.told, kind) }
 
-// request connects or disconnects a device. Connecting starts the data
-// plane at once on the current map, and fails if that fails; a node
-// removed from its space connects once a map includes it again. The
-// report is up to date before the requester hears back.
 func (r *runner) request(ctx context.Context, req connectRequest) {
 	if r.dp.remember != nil {
 		r.dp.remember(req.connect)
@@ -707,9 +625,6 @@ func (r *runner) connect(ctx context.Context, connect bool) error {
 		r.updateBlobs()
 		r.dp.Log.Info("disconnected")
 	case connect && (r.conn.disconnected() || r.conn.state == connRetrying):
-		// Down on purpose, or up but its start failed and waits for a
-		// retry: either way it starts now, and says if it can't; out of
-		// its space, once a map has it again.
 		retry := !r.conn.disconnected()
 		if err := r.conn.connect(!r.follow.out()); err != nil {
 			logRefused(r.dp.Log, err)
@@ -726,8 +641,8 @@ func (r *runner) connect(ctx context.Context, connect bool) error {
 		if err := r.start(ctx); err != nil {
 			logRefused(r.dp.Log, r.conn.startFailed(retry))
 			if r.conn.disconnected() && r.dp.remember != nil {
-				// The Connect failed and the device is down: that is what
-				// a restart in this boot comes back to.
+				// The device is down: that is what a restart in this boot comes
+				// back to.
 				r.dp.remember(false)
 			}
 			if retry {
@@ -748,7 +663,6 @@ func (r *runner) connect(ctx context.Context, connect bool) error {
 	return nil
 }
 
-// nextRetry is the earliest retry due: the data plane's or a listener's.
 func (r *runner) nextRetry() (time.Time, bool) {
 	at, ok := r.retryAt, !r.retryAt.IsZero()
 	if d := r.dnsRetryAt; !d.IsZero() && (!ok || d.Before(at)) {
@@ -762,8 +676,7 @@ func (r *runner) nextRetry() (time.Time, bool) {
 	return at, ok
 }
 
-// retry retries a failed start or Apply when it is due; listeners retry in
-// reconcile.
+// retry leaves listeners to reconcile.
 func (r *runner) retry(ctx context.Context) {
 	if d := r.dnsRetryAt; !d.IsZero() && !time.Now().Before(d) {
 		r.dnsRetryAt = time.Time{}
@@ -782,9 +695,6 @@ func (r *runner) retry(ctx context.Context) {
 	}
 }
 
-// next takes a newer map, if it is one, and acts on it: a map without the
-// node, or that makes a device a server, stops the data plane, one with
-// it applies it (or starts the data plane on it).
 func (r *runner) next(ctx context.Context, envelope []byte) {
 	taken, removed, back := r.follow.take(envelope)
 	if !taken {
@@ -812,8 +722,8 @@ func (r *runner) next(ctx context.Context, envelope []byte) {
 	}
 }
 
-// tryStart starts the data plane nobody asked to start (back in its space,
-// a retry), and retries it if that fails.
+// tryStart starts the data plane when nobody asked: back in its space, or a
+// retry.
 func (r *runner) tryStart(ctx context.Context) {
 	if err := r.conn.resume(); err != nil {
 		logRefused(r.dp.Log, err)
@@ -829,9 +739,7 @@ func (r *runner) tryStart(ctx context.Context) {
 	r.tell(EventConnected)
 }
 
-// apply applies the current section, with the rules the engine holds:
-// a successful Apply also lays out rules whose layout failed
-// (rulesPending).
+// A successful Apply also lays out rules whose layout failed (rulesPending).
 func (r *runner) apply(ctx context.Context) {
 	if err := r.engine.Apply(ctx, r.follow.section); err != nil {
 		r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
@@ -855,7 +763,6 @@ func (r *runner) apply(ctx context.Context) {
 	r.applied()
 }
 
-// reloadRules compiles the rules again with the lists held now.
 func (r *runner) reloadRules() {
 	if r.engine == nil {
 		return
@@ -865,8 +772,6 @@ func (r *runner) reloadRules() {
 	}
 }
 
-// updateBlobs gives the blob service what the current map asks of it:
-// nothing while the data plane is stopped.
 func (r *runner) updateBlobs() {
 	if r.dp.Blobs == nil {
 		return
@@ -905,7 +810,6 @@ func (r *runner) applied() {
 	r.dp.Log.Info("map applied", attrs...)
 }
 
-// serverSettings are a server's roles, for its log.
 func serverSettings(n netmap.NodeSettings) []any {
 	return []any{"ingress", onOff(n.AllowIngress), "relay", onOff(n.AllowRelay), "egress", onOff(n.AllowEgress)}
 }
@@ -951,9 +855,7 @@ func (r *runner) logStatus() {
 	r.dp.Log.Debug("status", attrs...)
 }
 
-// listenerSet is what a data plane serves of its Inbound's listeners.
 type listenerSet struct {
-	// peers and serve are the engine's Inbound and Serve.
 	peers      func(transport string) transport.Peers
 	serve      func(transport string, l transport.Listener) error
 	log        *slog.Logger
@@ -961,8 +863,7 @@ type listenerSet struct {
 	// ended is signalled when a listener's Serve returned on its own.
 	ended   chan struct{}
 	serving map[string]*served
-	// retryAt holds the listeners that failed to open or stopped on their
-	// own, and when to open them again.
+	// retryAt has the listeners that failed to open or stopped on their own.
 	retryAt map[string]time.Time
 }
 
@@ -981,8 +882,6 @@ func newListenerSet(engine *dataplane.Engine, log *slog.Logger, retryAfter time.
 	}
 }
 
-// reconcile closes the listeners not in want, and opens those in want that
-// don't run and aren't waiting for a retry.
 func (ls *listenerSet) reconcile(ctx context.Context, want []Listener) {
 	now := time.Now()
 	keep := make(map[string]bool, len(want))
@@ -1029,8 +928,8 @@ func (ls *listenerSet) reconcile(ctx context.Context, want []Listener) {
 		ls.log.Info("listening", "listener", l.Key, "address", lst.Addr())
 		go func() {
 			err := ls.serve(l.Transport, lst)
-			// Decide, then mark done, then signal: reconcile sees a
-			// stopped listener only once done is closed.
+			// Decide, then mark done, then signal: reconcile sees a stopped
+			// listener only once done is closed.
 			s.failed = !s.closed.Load() && !isClosed(l.Done)
 			if s.failed {
 				ls.log.Warn("listener stopped, reopening", "listener", l.Key, "in", ls.retryAfter, "err", err)
@@ -1046,7 +945,6 @@ func (ls *listenerSet) reconcile(ctx context.Context, want []Listener) {
 	}
 }
 
-// nextRetry is when the earliest listener retry is due.
 func (ls *listenerSet) nextRetry() (time.Time, bool) {
 	var at time.Time
 	for _, t := range ls.retryAt {
@@ -1076,7 +974,7 @@ func (ls *listenerSet) closeAll() {
 	}
 }
 
-// wait waits for every Serve to return (the engine is closed by then).
+// wait must follow the engine's Close, which ends every Serve.
 func (ls *listenerSet) wait() {
 	for key, s := range ls.serving {
 		<-s.done
