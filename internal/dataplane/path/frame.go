@@ -139,6 +139,23 @@ const (
 	wgData       = 4
 )
 
+// Path messages travel in packet frames like WireGuard's, along the same routes,
+// and are as long as its keepalives:
+//
+//	type [1] | 0 [3] | token [8] | 0 [20]
+//
+// A probe goes to the frame's destination, which answers it. A relay with no way
+// on to the destination sends it back as msgNoWay.
+const (
+	msgProbe  = 5
+	msgAnswer = 6
+	msgNoWay  = 7
+)
+
+func pathMessage(m []byte) bool {
+	return len(m) == keepaliveSize && m[0] >= msgProbe && m[0] <= msgNoWay && m[1] == 0 && m[2] == 0 && m[3] == 0
+}
+
 // wireguard-go pads plaintext to min(roundup16(len), sender MTU) before
 // sealing, so lengths are a multiple of 16 or a capped full MTU of the
 // sender's (>= MinOverlayMTU).
@@ -181,7 +198,7 @@ func wgControlFrame(f []byte) bool {
 	case wgData:
 		return keepalive(m)
 	}
-	return false
+	return pathMessage(f[off:])
 }
 
 func livenessFrame(f []byte) bool { return f[0] == kindProbe || f[0] == kindProbeReply }

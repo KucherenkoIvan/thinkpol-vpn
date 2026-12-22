@@ -1,0 +1,414 @@
+package path_test
+
+import (
+	"math/rand/v2"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"golang.zx2c4.com/wireguard/conn"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
+)
+
+// chain is dev → RU1|RU2 → MID1|MID2 → NL, on links with delay and loss.
+type chain struct {
+	*fabric
+	t       *testing.T
+	dev     string
+	d, nl   *rawBind
+	toNL    conn.Endpoint
+	toDev   conn.Endpoint
+	pathMsg func(from, to string, kind byte) bool // a path message to lose
+	mu      sync.Mutex
+	probes  map[string]int // path messages by the node that wrote them
+}
+
+const (
+	kindOfPacket = 6
+	probe        = 5
+	answer       = 6
+)
+
+// eachChain runs a test with the device leading and following.
+func eachChain(t *testing.T, test func(t *testing.T, c *chain)) {
+	for _, dev := range []string{"D", "Z"} {
+		t.Run(map[string]string{"D": "device leads", "Z": "device follows"}[dev], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { test(t, newChain(t, dev)) })
+		})
+	}
+}
+
+func newChain(t *testing.T, dev string) *chain {
+	f := newFabric(t, memory.Datagram, memory.Latency(15*time.Millisecond))
+	c := &chain{fabric: f, t: t, dev: dev, probes: map[string]int{}}
+	f.add(dev, "RU1", "RU2", "MID1", "MID2", "NL")
+	rus, mids := []string{"RU1", "RU2"}, []string{"MID1", "MID2"}
+	for _, ru := range rus {
+		f.dial(dev, ru)
+		f.route(ru, "NL", mids...)
+		f.route(ru, dev, dev)
+		for _, mid := range mids {
+			f.dial(ru, mid)
+		}
+	}
+	for _, mid := range mids {
+		f.dial(mid, "NL")
+		f.route(mid, "NL", "NL")
+		f.route(mid, dev, rus...)
+	}
+	c.d, c.nl = f.bind(dev, peer("NL", rus...)), f.bind("NL", peer(dev, mids...))
+	c.toNL, c.toDev = c.d.endpoint(t, "NL"), c.nl.endpoint(t, dev)
+	rng := rand.New(rand.NewPCG(1, 2))
+	f.setDrop(func(from, to string, frame []byte) bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if len(frame) == path.HeaderSize+32 && frame[0] == kindOfPacket && frame[path.HeaderSize] >= probe {
+			c.probes[from]++
+			if c.pathMsg != nil && c.pathMsg(from, to, frame[path.HeaderSize]) {
+				return true
+			}
+		}
+		return rng.Float64() < 0.005
+	})
+	return c
+}
+
+func (c *chain) lose(which func(from, to string, kind byte) bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pathMsg = which
+}
+
+func (c *chain) written(by string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.probes[by]
+}
+
+// download makes the exit the one that speaks first, the device only answering.
+type flow bool
+
+const (
+	upload   flow = false
+	download flow = true
+)
+
+// step is one round of a request every step, each answered as it arrives. It
+// reports whether an answer came back.
+func (c *chain) step(dir flow) bool {
+	asks, answers, to := c.d, c.nl, &c.toNL
+	if dir == download {
+		asks, answers, to = c.nl, c.d, &c.toDev
+	}
+	_ = asks.Send([][]byte{wgMsg("request")}, *to)
+	pass(step)
+	if r, ok := answers.drain(); ok {
+		_ = answers.Send([][]byte{wgMsg("answer")}, r.ep)
+	}
+	pass(step)
+	r, ok := asks.drain()
+	if ok {
+		*to = r.ep // as WireGuard does
+	}
+	return ok
+}
+
+// recovers returns how long it takes until ten rounds in a row are answered,
+// less those.
+func (c *chain) recovers(dir flow, limit time.Duration) time.Duration {
+	c.t.Helper()
+	start := time.Now()
+	for since, run := time.Duration(0), 0; ; {
+		if !c.step(dir) {
+			run = 0
+		} else if run++; run == 1 {
+			since = time.Since(start)
+		} else if run == 10 {
+			return since
+		}
+		if time.Since(start) > limit+4*time.Second {
+			c.t.Fatalf("no answers within %v (device on %s, exit on %s)", limit, c.d.current("NL"), c.nl.current(c.dev))
+		}
+	}
+}
+
+func (c *chain) kill(node string, neighbors ...string) {
+	for _, n := range neighbors {
+		c.cutLink(node, n, true)
+	}
+}
+
+// cutLink silences the link between two nodes, whoever dialed it.
+func (c *chain) cutLink(a, b string, on bool) {
+	c.silence(a, b, on)
+	c.silence(b, a, on)
+}
+
+func TestAChainSurvivesABreakAnywhere(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		breaks func(c *chain)
+		entry  string // the device ends up on it
+	}{
+		{"entry dead", func(c *chain) { c.kill("RU1", c.dev, "MID1", "MID2") }, "RU2"},
+		{"entry cut from the device only", func(c *chain) { c.kill("RU1", c.dev) }, "RU2"},
+		{"entry cut from both relays", func(c *chain) { c.kill("RU1", "MID1", "MID2") }, "RU2"},
+		{"relay dead", func(c *chain) { c.kill("MID1", "RU1", "RU2", "NL") }, "RU1"},
+		{"relay cut from the exit", func(c *chain) { c.kill("MID1", "NL") }, "RU1"},
+		{"entry cut from both relays, relay cut from the exit", func(c *chain) {
+			c.kill("RU1", "MID1", "MID2")
+			c.kill("MID1", "NL")
+		}, "RU2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, dir := range []flow{upload, download} {
+				t.Run(map[flow]string{upload: "upload", download: "download"}[dir], func(t *testing.T) {
+					eachChain(t, func(t *testing.T, c *chain) {
+						for range 20 {
+							c.step(dir)
+						}
+						if hop := c.d.current("NL"); hop != "RU1" {
+							t.Fatalf("starts on %s, want RU1", hop)
+						}
+						tc.breaks(c)
+						took := c.recovers(dir, 8*time.Second)
+						t.Logf("answered again after %v", took)
+						if hop := c.d.current("NL"); hop != tc.entry {
+							t.Errorf("ends on %s, want %s", hop, tc.entry)
+						}
+						if _, _, works := c.d.Current(id("NL")); !works {
+							t.Error("the path in use doesn't count as working")
+						}
+						// It stays there: what is tried again meanwhile is probed, not
+						// used.
+						lost := 0
+						for range 500 {
+							if !c.step(dir) {
+								lost++
+							}
+						}
+						if hop := c.d.current("NL"); hop != tc.entry || lost > 60 {
+							t.Errorf("100 s later on %s with %d of 500 rounds lost, want %s and what the links lose", hop, lost, tc.entry)
+						}
+					})
+				})
+			}
+		})
+	}
+}
+
+// With the exit dead there is nowhere to go. The device says so, tries rarely,
+// and carries on once the exit is back.
+func TestADeadExitStopsTheChainUntilItIsBack(t *testing.T) {
+	eachChain(t, func(t *testing.T, c *chain) {
+		for range 20 {
+			c.step(upload)
+		}
+		c.kill("NL", "MID1", "MID2")
+		for range 50 {
+			c.step(upload)
+		}
+		if _, _, works := c.d.Current(id("NL")); works {
+			t.Error("a chain to a dead exit counts as working")
+		}
+		before := c.written(c.dev)
+		for range 300 { // a minute
+			c.step(upload)
+		}
+		if n := c.written(c.dev) - before; n == 0 || n > 45 {
+			t.Errorf("the device sent %d probes in a minute of asking a dead exit", n)
+		}
+		c.cutLink("NL", "MID1", false)
+		c.cutLink("NL", "MID2", false)
+		c.waitUp("MID1", "NL")
+		c.waitUp("MID2", "NL")
+		t.Logf("answered again %v after the exit's links came up", c.recovers(upload, 10*time.Second))
+		if _, _, works := c.d.Current(id("NL")); !works {
+			t.Error("the path in use doesn't count as working")
+		}
+	})
+}
+
+// Coming back: the first entry and relay take over again once they work, in
+// one move, and nothing is lost by trying them.
+func TestAChainReturnsToTheFirstMembers(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		node string
+		cut  []string
+	}{
+		{"entry cut from both relays", "RU1", []string{"MID1", "MID2"}},
+		{"relay cut from the exit", "MID1", []string{"NL"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eachChain(t, func(t *testing.T, c *chain) {
+				onFirst := func() bool {
+					next, _, _ := c.node(c.d.current("NL")).Route(id("NL"))
+					return c.d.current("NL") == "RU1" && next == id("MID1")
+				}
+				for range 20 {
+					c.step(upload)
+				}
+				c.kill(tc.node, tc.cut...)
+				c.recovers(upload, 8*time.Second)
+				for range 300 {
+					c.step(upload)
+				}
+				for _, n := range tc.cut {
+					c.cutLink(tc.node, n, false)
+				}
+				for _, n := range tc.cut {
+					c.waitUp(tc.node, n)
+				}
+				start, back, moves, lost := time.Now(), time.Duration(0), 0, 0
+				for was := onFirst(); time.Since(start) < 3*time.Minute; {
+					if !c.step(upload) {
+						lost++
+					}
+					if now := onFirst(); now != was {
+						was, back = now, time.Since(start)
+						moves++
+					}
+				}
+				t.Logf("back after %v", back)
+				if moves != 1 || back > 8*holdDown {
+					t.Errorf("%d moves, the last after %v, want one within %v", moves, back, 8*holdDown)
+				}
+				if lost > 100 {
+					t.Errorf("%d of 900 rounds lost while coming back", lost)
+				}
+			})
+		})
+	}
+}
+
+// Silence alone moves nothing: a probe asks, and any answer keeps the path.
+func TestOnlyUnansweredProbesMoveTheTraffic(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		lost byte
+	}{{"probes lost", probe}, {"answers lost", answer}} {
+		t.Run(tc.name, func(t *testing.T) {
+			eachChain(t, func(t *testing.T, c *chain) {
+				for range 20 {
+					c.step(upload)
+				}
+				// Every other one is lost at the entry.
+				n := 0
+				c.lose(func(from, _ string, kind byte) bool {
+					if from != "RU1" || kind != tc.lost {
+						return false
+					}
+					n++
+					return n%2 == 1
+				})
+				for range 600 { // a minute of a stream nothing answers
+					_ = c.d.Send([][]byte{wgMsg("one way")}, c.toNL)
+					pass(step)
+				}
+				if hop := c.d.current("NL"); hop != "RU1" {
+					t.Errorf("a lost probe moved the traffic to %s", hop)
+				}
+				if c.written(c.dev) == 0 {
+					t.Error("a stream nothing answers wasn't probed for")
+				}
+				if n := c.written("NL"); n > c.written(c.dev) {
+					t.Errorf("the exit, which only receives, wrote %d path messages for the device's %d probes", n, c.written(c.dev))
+				}
+			})
+		})
+	}
+}
+
+// Conversations with pauses between them, each ending with a packet that needs
+// no answer, look the same as without probes.
+func TestQuietPathsAreNotProbed(t *testing.T) {
+	eachChain(t, func(t *testing.T, c *chain) {
+		for range 30 {
+			for range 5 {
+				c.step(upload)
+				c.step(download)
+			}
+			// The last word is the device's acknowledgement.
+			_ = c.nl.Send([][]byte{wgMsg("last data")}, c.toDev)
+			pass(50 * time.Millisecond)
+			if r, ok := c.d.drain(); ok {
+				_ = c.d.Send([][]byte{wgMsg("last ack")}, r.ep)
+			}
+			pass(9 * time.Second)
+			_ = c.nl.Send([][]byte{make([]byte, 32)}, c.toDev) // WireGuard's keepalive
+			pass(time.Duration(rand.IntN(60)) * time.Second)
+		}
+		if hop := c.d.current("NL"); hop != "RU1" {
+			t.Errorf("pauses moved the traffic to %s", hop)
+		}
+		// A lost packet may be asked after; quiet itself isn't.
+		if n := c.written(c.dev); n > 3 {
+			t.Errorf("%d probes across 30 pauses", n)
+		}
+	})
+}
+
+// A relay that refuses to forward, both ends sending: both leave it at the same
+// time and meet on the other one.
+func TestBothEndsLeaveARelayAtOnce(t *testing.T) {
+	inBubble(t, memory.Datagram, func(t *testing.T, f *fabric) {
+		a, b := twoRelays(t, f, r1r2, r1r2)
+		toA, toB := b.endpoint(t, "A"), a.endpoint(t, "B")
+		pingPong(t, a, b, toB, "before")
+		r1 := f.node("R1")
+		r1.table.Routes = nil
+		r1.Update(r1.table)
+		var took time.Duration
+		during(20*time.Second, func() {
+			_ = a.Send([][]byte{wgMsg("from A")}, toB)
+			_ = b.Send([][]byte{wgMsg("from B")}, toA)
+			ra, okA := a.drain()
+			rb, okB := b.drain()
+			if okA {
+				toB = ra.ep
+			}
+			if okB {
+				toA = rb.ep
+			}
+			if !okA || !okB {
+				took += step
+			}
+		})
+		t.Logf("%v without one of the directions", took)
+		if a.current("B") != "R2" || b.current("A") != "R2" || took > 5*time.Second {
+			t.Errorf("A on %s, B on %s, %v lost, want both on R2 within 5 s", a.current("B"), b.current("A"), took)
+		}
+	})
+}
+
+// A path message moves traffic, so a neighbor's in another node's name does
+// nothing.
+func TestAForgedPathMessageMovesNothing(t *testing.T) {
+	inBubble(t, memory.Datagram, func(t *testing.T, f *fabric) {
+		a, b := twoRelays(t, f, r1r2, r1r2)
+		toB := a.endpoint(t, "B")
+		pingPong(t, a, b, toB, "before")
+		f.add("E")
+		evil := f.rawLink("E", "R1")
+		for _, kind := range []byte{5, 6, 7} {
+			for _, ends := range [][2]string{{"A", "B"}, {"B", "A"}} {
+				m := make([]byte, 32)
+				m[0] = kind
+				if err := evil.WritePacket(packet(8, ends[0], ends[1], m)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		synctest.Wait()
+		if n := f.node("R1").Counters().Spoofed; n != 6 {
+			t.Errorf("the relay dropped %d of 6 forged path messages", n)
+		}
+		if aHop, bHop := pingPong(t, a, b, toB, "after"); aHop != "R1" || bHop != "R1" {
+			t.Errorf("A on %s, B on %s, want R1", aHop, bHop)
+		}
+	})
+}

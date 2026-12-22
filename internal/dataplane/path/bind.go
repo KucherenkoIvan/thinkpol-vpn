@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	mrand "math/rand/v2"
 	"net"
 	"net/netip"
 	"slices"
@@ -20,9 +21,6 @@ type Peer struct {
 	// FirstHops are in priority order: adjacent nodes that route the rest of the
 	// way, or the peer itself when it is adjacent.
 	FirstHops []NodeID
-	// Nil means the node's. Its state, if any, is its own: pass the same value
-	// again to keep it.
-	Selector Selector
 }
 
 var (
@@ -47,9 +45,6 @@ const bindBatch = 16
 // through. WireGuard adopts an endpoint only from a packet it authenticated,
 // so the endpoint it sends to tells the Bind which path the peer is using; the
 // end of a pair with the higher node id follows it.
-//
-// Failover reacts to this node's own links: a first hop that is up but can't
-// reach the peer further on goes unnoticed.
 type Bind struct {
 	node  *Node
 	in    chan inbound
@@ -122,14 +117,10 @@ func (n *Node) SetPeers(set map[*Bind][]Peer) error {
 			}
 			ps := old[p.ID]
 			if ps == nil {
-				ps = &peerState{id: p.ID, follows: bytes.Compare(n.id[:], p.ID[:]) > 0}
+				ps = &peerState{hopChoice: hopChoice{to: p.ID}, follows: bytes.Compare(n.id[:], p.ID[:]) > 0}
 				ps.bind.Store(b)
 			}
-			hops := n.cleanHops(p.FirstHops)
-			ps.hops.Store(&hops)
-			ps.mu.Lock()
-			ps.selector = p.Selector
-			ps.mu.Unlock()
+			ps.setHops(n.cleanHops(p.FirstHops))
 			next[p.ID] = ps
 		}
 		b.peers.Store(&next)
@@ -160,7 +151,9 @@ func (b *Bind) Release() {
 	n.indexPeersLocked()
 }
 
-func (b *Bind) Current(peer NodeID) (hop NodeID, since time.Time, ok bool) {
+// Current is the first hop the peer's packets go through (zero before the
+// first), since when, and whether that path works as far as is known.
+func (b *Bind) Current(peer NodeID) (hop NodeID, since time.Time, works bool) {
 	ps := (*b.peers.Load())[peer]
 	if ps == nil {
 		return NodeID{}, time.Time{}, false
@@ -170,7 +163,7 @@ func (b *Bind) Current(peer NodeID) (hop NodeID, since time.Time, ok bool) {
 	if ps.current == (NodeID{}) {
 		return NodeID{}, time.Time{}, false
 	}
-	return ps.current, b.node.wall(ps.since), true
+	return ps.current, b.node.wall(ps.since), ps.works(b.node, b.node.now())
 }
 
 // Open reports port 0: there is none.
@@ -260,7 +253,7 @@ func (b *Bind) deliver(ps *peerState, via NodeID, buf *[]byte, off int, now int6
 	}
 	ep := ps.endpoint(via)
 	// Cookie replies and junk are no sign of it either.
-	if t := wgType((*buf)[off:]); t != 0 && t != wgCookie && slices.Contains(*ps.hops.Load(), via) {
+	if t := wgType((*buf)[off:]); t != 0 && t != wgCookie && ps.has(via) {
 		ep.lastSeen.Store(now)
 		b.node.peerVia(ps, via, now)
 	}
@@ -282,13 +275,14 @@ func (b *Bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 	if ps == nil {
 		return fmt.Errorf("%w: %s", ErrUnknownPeer, pe.peer)
 	}
-	cookies := true
+	cookies, asks := true, false
 	for _, m := range bufs {
 		if wgType(m) != wgCookie {
 			cookies = false
+			asks = asks || !keepalive(m)
 		}
 	}
-	l := ps.route(n, pe, cookies)
+	l := ps.route(n, pe, cookies, asks)
 	if l == nil {
 		n.counters.noPath.Add(uint64(len(bufs)))
 		return fmt.Errorf("%w: %s", ErrNoPath, pe.peer)
@@ -339,21 +333,35 @@ func (b *Bind) ParseEndpoint(s string) (conn.Endpoint, error) {
 }
 
 type peerState struct {
-	id      NodeID
+	hopChoice
 	follows bool // this node's id is the higher of the pair
 	bind    atomic.Pointer[Bind]
-	hops    atomic.Pointer[[]NodeID]
 
-	mu       sync.Mutex
-	selector Selector
-	current  NodeID
-	since    int64
-	cands    []Candidate // scratch for route
+	// Under mu. asked is when the first packet that nothing answered was sent
+	// (0: none is); at due it is probed for, or its hop given up on.
+	asked, due int64
+	probes     int // sent since asked
+	timer      *time.Timer
 
 	eps sync.Map // via NodeID → *peerEndpoint
 
 	lastVia atomic.Pointer[NodeID] // the first hop the peer's latest packet came through
 }
+
+const (
+	// A packet sent within answerGap of the peer's latest is taken for the
+	// answer to that, such as a TCP ACK, and asks for none.
+	answerGap = 500 * time.Millisecond
+	// A packet unanswered for askAfter to 3/2 askAfter is probed for, up to
+	// maxPathProbes times about probeEvery apart: by then every relay has found
+	// its own dead links and says so.
+	askAfter      = 2 * time.Second
+	probeEvery    = time.Second
+	maxPathProbes = 4
+	// A leader takes the hop the follower's packets come through once its own
+	// brought nothing for this long.
+	silentFor = 2 * time.Second
+)
 
 // When ps's packets start coming through another first hop, the links of the
 // one before may have gone silent.
@@ -377,48 +385,148 @@ func (ps *peerState) endpoint(via NodeID) *peerEndpoint {
 	if ep, ok := ps.eps.Load(via); ok {
 		return ep.(*peerEndpoint)
 	}
-	ep, _ := ps.eps.LoadOrStore(via, &peerEndpoint{peer: ps.id, via: via})
+	ep, _ := ps.eps.LoadOrStore(via, &peerEndpoint{peer: ps.to, via: via})
 	return ep.(*peerEndpoint)
 }
 
 // Cookie replies go out without following or moving current: WireGuard sends
-// them to the endpoint of a packet it hasn't authenticated.
-func (ps *peerState) route(n *Node, pe *peerEndpoint, cookies bool) *link {
+// them to the endpoint of a packet it hasn't authenticated. asks: some packet
+// expects an answer.
+func (ps *peerState) route(n *Node, pe *peerEndpoint, cookies, asks bool) *link {
 	now := n.now()
-	o := &n.opts
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	hops := *ps.hops.Load()
-	follow := ps.follows && !cookies && pe.via != (NodeID{}) && now-pe.lastSeen.Load() < int64(o.FollowFor)
-	cands := ps.cands[:0]
-	for _, h := range hops {
-		c := n.candidate(h, now)
-		if v, ok := ps.eps.Load(h); ok {
-			if seen := v.(*peerEndpoint).lastSeen.Load(); seen != 0 {
-				c.HeardVia = time.Duration(now - seen)
-			}
-		}
-		c.Followed = follow && h == pe.via
-		cands = append(cands, c)
+	var followed NodeID
+	if !cookies && pe.via != (NodeID{}) && now-pe.lastSeen.Load() < int64(n.opts.FollowFor) &&
+		(ps.follows || ps.current != (NodeID{}) && now-max(ps.heard(ps.current), ps.since) >= int64(silentFor)) {
+		followed = pe.via
 	}
-	ps.cands = cands
-	sel := ps.selector
-	if sel == nil {
-		sel = o.Selector
-	}
-	hop, ok := sel.Select(Choice{Current: ps.current, Follows: ps.follows, Candidates: cands})
-	if !ok || !slices.Contains(hops, hop) {
-		return nil
-	}
-	if !cookies && hop != ps.current {
-		ps.current, ps.since = hop, now
-	}
+	hop := ps.chooseHop(n, now, followed)
 	nb := n.lookupNeighbor(hop)
 	if nb == nil {
 		return nil
 	}
+	if !cookies {
+		ps.use(n, hop, now)
+		if asks {
+			ps.ask(n, now)
+		}
+	}
 	l, _ := nb.pick()
 	return l
+}
+
+func (ps *peerState) chooseHop(n *Node, now int64, followed NodeID) NodeID {
+	for h, t := range ps.trials {
+		if t.failed != 0 && ps.heard(h) > t.failed {
+			t.failed = 0
+		}
+	}
+	return ps.choose(n, now, n.id, followed, NodeID{}, ps.follows)
+}
+
+// heard is when the peer last came through hop.
+func (ps *peerState) heard(hop NodeID) int64 {
+	if v, ok := ps.eps.Load(hop); ok {
+		return v.(*peerEndpoint).lastSeen.Load()
+	}
+	return 0
+}
+
+// use moves the traffic to hop, and probes the path there at once: the relays
+// on it send what comes back the same way.
+func (ps *peerState) use(n *Node, hop NodeID, now int64) {
+	prev := ps.current
+	if hop == prev || hop == (NodeID{}) {
+		return
+	}
+	hops := *ps.hops.Load()
+	ps.current, ps.since = hop, now
+	if !ps.follows && slices.Index(hops, prev) < slices.Index(hops, hop) && prev != (NodeID{}) && n.candidate(prev, now).up && ps.trial(prev).failed == 0 {
+		ps.fail(n, prev, now) // it went silent
+	}
+	if t := ps.trials[hop]; prev == (NodeID{}) && hop == hops[0] || t != nil && now < t.retry && t.failed != 0 {
+		ps.asked = 0
+		return
+	}
+	ps.asked, ps.probes = now, 0
+	ps.probeCurrent(n, now)
+}
+
+// ask starts the wait for an answer. A direct link's own liveness covers a peer
+// with no relay to go through.
+func (ps *peerState) ask(n *Node, now int64) {
+	heard := ps.heard(ps.current)
+	if ps.asked > heard || now-heard < int64(answerGap) && heard != 0 {
+		return
+	}
+	if hops := *ps.hops.Load(); len(hops) == 1 && hops[0] == ps.to {
+		return
+	}
+	ps.asked, ps.probes = now, 0
+	if !ps.works(n, now) {
+		ps.probes = maxPathProbes - 1
+	}
+	ps.wait(n, now, askAfter+mrand.N(askAfter/2)) //nolint:gosec // timing spread, not a secret
+}
+
+func (ps *peerState) wait(n *Node, now int64, d time.Duration) {
+	ps.due = now + int64(d)
+	if ps.timer == nil {
+		ps.timer = time.AfterFunc(d, func() { ps.unanswered(n) })
+		return
+	}
+	ps.timer.Reset(d)
+}
+
+func (ps *peerState) probeCurrent(n *Node, now int64) {
+	ps.probe(n, n.id, ps.current)
+	ps.probes++
+	ps.wait(n, now, jitter(probeEvery))
+}
+
+// unanswered runs when ps.due may have come.
+func (ps *peerState) unanswered(n *Node) {
+	now := n.now()
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if ps.asked == 0 || now < ps.due || (*n.peers.Load())[ps.to] != ps || n.ctx.Err() != nil {
+		return
+	}
+	if ps.heard(ps.current) >= ps.asked {
+		ps.asked = 0
+		return
+	}
+	up := n.candidate(ps.current, now).up
+	if up && ps.probes < maxPathProbes {
+		ps.probeCurrent(n, now)
+		return
+	}
+	if up {
+		ps.fail(n, ps.current, now)
+	}
+	ps.asked = 0
+	ps.use(n, ps.chooseHop(n, now, NodeID{}), now)
+}
+
+// probed takes what came back for a probe: an answer through the peer, or a
+// relay's word that it has no way on to it.
+func (ps *peerState) probed(n *Node, token uint64, answered bool, now int64) {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	hop := ps.byToken(token)
+	switch {
+	case hop == NodeID{}:
+	case answered:
+		ps.trial(hop).failed = 0
+		ps.endpoint(hop).lastSeen.Store(now)
+	default:
+		ps.fail(n, hop, now)
+		if hop == ps.current {
+			ps.asked = 0
+			ps.use(n, ps.chooseHop(n, now, NodeID{}), now)
+		}
+	}
 }
 
 // via is zero for an endpoint from ParseEndpoint. WireGuard sees the same
