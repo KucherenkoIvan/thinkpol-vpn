@@ -16,16 +16,26 @@ branch: tp-344-udp-cpu
 A relay carries two to three times more `udp` traffic per core than today's 55–82 Mbit/s.
 
 ## Decisions
-- Nothing yet.
+- Datagrams already waiting are read together, handed over together and written together: `recvmmsg`/`sendmmsg` with UDP_GRO and UDP_SEGMENT on Linux, one IPC message for each run of one space's datagrams. Nothing waits for more to come. Other systems read and write one datagram at a time, as before.
+- `udp` implements `transport.BatchWriter`, so the path layer's queue feeds it without a change there. Its unit is one call's datagrams, at most 64.
+- A run the kernel won't split goes out datagram by datagram, tried again for every run: no state remembers the refusal.
+- A datagram the socket refuses is lost alone, as on the network. Only the last one's error reaches the path layer, which takes an error for its newest frame's.
+- wireguard-go's batching socket wasn't used: it opens its own socket from a port alone, so it takes no address, no connected socket and no socket options. `x/net`'s batches are used, with the control message built here.
+- The supervisor still hands datagrams to workers over the IPC socket. A worker reading and writing the public socket itself would weaken the isolation between spaces: see Notes.
 
 ## Won't handle
 - Faster encryption or a different wire format: the gain is in how packets are read, handed over and written.
+- A full worker socket or public socket drops up to a whole run (64 KiB) at once, where it dropped one datagram.
+- `FairShare` is charged once per message, so a space can pass its share by one message (64 KiB). Nothing implements it yet.
+- Each `udp` socket keeps 512 KiB of read buffers.
 
 ## Done when
 The same relay, before and after, with the same load: CPU per packet and Mbit/s per core. Behaviour on a bad network is unchanged.
 
 ## Notes
 - Measured: most of the cost is one system call per packet, the hop between the supervisor and the worker, and an allocation per packet in `serverLink.deliver`. The expected 150–200 Mbit/s per core is an estimate.
+- `TestUDPRelayCPU` (`THINKPOL_LAB_UDPCPU=1`) is the measurement: device → relay → device over `udp`, at 50 Mbit/s, at full rate, and on a link of 30 Mbit/s, 40 ms and 0.2 % loss.
+- Why no socket in the worker: the public socket shared with a worker lets it read other spaces' datagrams and send to anyone from the public address. A socket of its own per remote end, connected and handed over, can be connected again elsewhere, lives outside the space's network namespace, skips the supervisor's replay memory across a worker restart, and takes datagrams from anyone who forges the address.
 
 ## Log
 - 2026-12-22 created in backlog
