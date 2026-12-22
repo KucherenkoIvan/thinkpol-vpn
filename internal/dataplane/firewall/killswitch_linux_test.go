@@ -1006,7 +1006,7 @@ func (p *pair) ruleRemovals(t *testing.T) <-chan struct{} {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := nftables.NewMonitor(nftables.WithMonitorAction(nftables.MonitorActionDel), nftables.WithMonitorEventBuffer(64))
+	m := nftables.NewMonitor(nftables.WithMonitorEventBuffer(64))
 	events, err := c.AddGenerationalMonitor(m)
 	if err != nil {
 		t.Fatal(err)
