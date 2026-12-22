@@ -52,14 +52,15 @@ func (t *Transport) Configure(raw json.RawMessage) error {
 			return &transport.OptionError{Key: "unsent_limit_bytes", Err: err}
 		}
 	}
-	loss := t.LossThreshold() * 100
+	threshold := t.lossThreshold
 	if o.LossThresholdPercent != nil {
-		loss = *o.LossThresholdPercent
+		loss := *o.LossThresholdPercent
 		if !(loss >= 0.5 && loss <= 50) {
 			return &transport.OptionError{Key: "loss_threshold_percent", Err: fmt.Errorf("%v: want 0.5 to 50", loss)}
 		}
+		threshold = loss / 100
 	}
-	t.connect, t.notSent, t.notSentAuto, t.lossThreshold = connect, notSent, auto, loss/100
+	t.connect, t.notSent, t.notSentAuto, t.lossThreshold = connect, notSent, auto, threshold
 	if o.Coalesce != nil {
 		t.coalesce = *o.Coalesce
 	}
@@ -80,13 +81,4 @@ func unsentLimit(raw json.RawMessage) (n int, auto bool, err error) {
 		return 0, false, want
 	}
 	return n, false, nil
-}
-
-// LossThreshold is exported as a stopgap until the path layer's own loss judge is
-// gone: the node gives it to that judge, so the links and the judge read loss alike.
-func (t *Transport) LossThreshold() float64 {
-	if t.lossThreshold == 0 {
-		return DefaultLossThreshold
-	}
-	return t.lossThreshold
 }

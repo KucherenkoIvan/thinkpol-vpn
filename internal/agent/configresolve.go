@@ -14,7 +14,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
 // ApplySettings takes each setting from its flag if given, else the
@@ -39,9 +38,7 @@ func builtinConfig(cf *ConfigFlags) []byte {
 
 type resolvedConfig struct {
 	FileConfig
-	// options are checked by their transports; lossThreshold is reality's.
-	options       map[string]json.RawMessage
-	lossThreshold float64
+	options map[string]json.RawMessage // checked by their transports
 }
 
 type noConfigError struct{ dir string }
@@ -112,7 +109,7 @@ func resolveConfig(data []byte, cf *ConfigFlags) (resolvedConfig, error) {
 		return r, err
 	}
 	var err error
-	r.options, r.lossThreshold, err = configureTransports(r.FileConfig)
+	r.options, err = configureTransports(r.FileConfig)
 	return r, err
 }
 
@@ -153,32 +150,25 @@ func (c FileConfig) check(inFile, set map[string]bool) error {
 }
 
 // configureTransports passes each listed transport's options, unread, to its
-// Configure, which refuses a bad key. The loss threshold reality hands back is
-// for the path layer's judge: a stopgap until link health replaces the judge.
-func configureTransports(c FileConfig) (map[string]json.RawMessage, float64, error) {
+// Configure, which refuses a bad key.
+func configureTransports(c FileConfig) (map[string]json.RawMessage, error) {
 	listed := c.Transports.listed()
-	reg, err := Transports(TransportOptions{Options: listed})
+	_, err := Transports(TransportOptions{Options: listed})
 	if te := (*TransportConfigError)(nil); errors.As(err, &te) {
 		key := "transports." + te.Name + ".options"
 		if oe := (*transport.OptionError)(nil); errors.As(te.Err, &oe) {
-			return nil, 0, fmt.Errorf("key %q: %w", key+"."+oe.Key, oe.Err)
+			return nil, fmt.Errorf("key %q: %w", key+"."+oe.Key, oe.Err)
 		}
-		return nil, 0, fmt.Errorf("key %q: %w", key, te.Err)
+		return nil, fmt.Errorf("key %q: %w", key, te.Err)
 	}
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	t, _ := reg.Get(reality.Name)
-	r, ok := t.(*reality.Transport)
-	if !ok {
-		panic(fmt.Sprintf("agent: transport %s is a %T: the loss threshold's stopgap reads *reality.Transport", reality.Name, t))
-	}
-	return listed, r.LossThreshold(), nil
+	return listed, nil
 }
 
-// applyTo leaves out links.*, skip_when_degraded, udp's redial and the device
-// defaults but the kill switch's and LAN's: they are checked, but nothing uses
-// them yet.
+// applyTo leaves out links.failover, skip_when_degraded and the device defaults
+// but the kill switch's and LAN's: they are checked, but nothing uses them yet.
 func (r resolvedConfig) applyTo(cfg *Config) error {
 	cfg.Mode, cfg.RouteScope = ModeDevice, routetable.RouteScopeAll
 	cfg.Allowed = Allowed{Transports: slices.Sorted(maps.Keys(r.options))}
@@ -208,7 +198,7 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 	if c := r.Transports.Reality; c != nil {
 		redial = c.Redial
 	}
-	cfg.LossRedial = path.LossRedial{Off: redial.Off, Threshold: r.lossThreshold, MinWait: redial.MinWait, MaxPerHour: redial.MaxAttemptsH}
+	cfg.LossRedial = path.LossRedial{Off: redial.Off, MinWait: redial.MinWait, MaxPerHour: redial.MaxAttemptsH}
 	cfg.TransportOptions = r.options
 	return nil
 }

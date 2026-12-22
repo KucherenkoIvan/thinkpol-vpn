@@ -22,13 +22,13 @@ const (
     "fail_closed_after_crash": true,
     "defaults": { "kill_switch": true, "split_tunnel": "domestic-direct" }
   },
-  "links": { "failover": "dial", "return_after": "2s" },
+  "links": { "failover": "dial" },
   "transports": {
     "reality": {
       "redial": { "min_wait": "2m", "max_attempts_h": 4 },
       "options": { "connect_timeout": "2s" }
     },
-    "udp": { "redial": "off" }
+    "udp": {}
   }
 }`
 	serverSampleConfig = `{

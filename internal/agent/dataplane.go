@@ -382,9 +382,6 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		Rules:        r.dp.Rules,
 		TableFault:   r.dp.tuning.tableFault,
 	}
-	if r.dp.Device != nil {
-		cfg.MTURaiseHold = r.dp.Device.mtuRaiseHold()
-	}
 	cfg.Path.LossRedial = r.dp.LossRedial
 	if n := r.dp.Namespace.PathLegacyQueue; n > 0 {
 		cfg.Path.LegacyQueue = n

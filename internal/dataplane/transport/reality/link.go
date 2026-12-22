@@ -55,7 +55,6 @@ type link struct {
 
 var (
 	_ transport.Link         = (*link)(nil)
-	_ transport.ResendReader = (*link)(nil)
 	_ transport.PathObserver = (*link)(nil)
 	_ transport.BatchWriter  = (*link)(nil)
 )
@@ -158,20 +157,15 @@ func (l *link) writeRecordLocked(plaintext []byte, packets, bytes int) error {
 	return nil
 }
 
-// Resends also feeds the link's loss windows: they are cut from these reads, which
-// the path layer takes while the link sends data.
-func (l *link) Resends() (transport.Resends, bool) {
-	if l.isClosed() {
-		return transport.Resends{}, false
+// Health cuts the link's loss windows from the counters it reads at each call.
+func (l *link) Health() transport.Report {
+	if !l.isClosed() {
+		if s, ok := l.readResends(l.tcp); ok {
+			l.loss.Add(s, l.now())
+		}
 	}
-	s, ok := l.readResends(l.tcp)
-	if ok {
-		l.loss.Add(s, l.now())
-	}
-	return s, ok
+	return l.loss.Report()
 }
-
-func (l *link) Health() transport.Report { return l.loss.Report() }
 
 // Diag's unsent_bound is 0 for the kernel's own.
 func (l *link) Diag() map[string]string {

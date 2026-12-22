@@ -99,12 +99,9 @@
 // object whose keys override the file's, key by key. The objects travel
 // as [Config.TransportOptions] to every place the node builds its
 // transports ([Transports]: a device's, the supervisor's, and a worker's
-// through [WorkerConfig]). Until link health's H3b, reality hands its
-// loss_threshold_percent back for the path layer's judge (the stopgap in
-// configureTransports), and transports.reality.redial is the node-wide
-// loss rule ([Config.LossRedial]); links.*, skip_when_degraded, udp's
-// redial and the device defaults but kill_switch and allow_lan are checked
-// and act with the tickets that use them.
+// through [WorkerConfig]). links.failover, skip_when_degraded and the
+// device defaults but kill_switch and allow_lan are checked and act with
+// the tickets that use them.
 //
 // The lab's switches (THINKPOL_LAB_*, lab/README.md
 // "Environment") are no settings and can't weaken a real node: only

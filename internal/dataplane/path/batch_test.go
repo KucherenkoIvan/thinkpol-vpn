@@ -6,7 +6,6 @@ import (
 	"net"
 	"slices"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -23,6 +22,8 @@ type unitLink struct {
 	// each runs in every WriteFrame, which is its n'th from 1, before it
 	// takes f (nil: the end mark), and its error is the call's.
 	each func(n int, f []byte) error
+	// takes is how long the writer needs, where each lets time pass.
+	takes time.Duration
 
 	calls   int
 	frames  [][]byte // held
@@ -86,10 +87,10 @@ func queueHandshake(l *link, tag byte) { l.send(wgFrame(wgInitiation, initiation
 // batching runs f in a bubble over a link to u with no reader: what f
 // queues is written once f calls settle, which runs the writer until it
 // waits for a frame or ends, and fails if the transport holds one then.
-func batching(t *testing.T, u *unitLink, f func(l *link, c *lclock, settle func())) {
+func batching(t *testing.T, u *unitLink, f func(l *link, settle func())) {
 	t.Helper()
 	bubble(t, func(t *testing.T) {
-		l, c := queueLink(t, func(o *Options) { o.QueueLen = 64 })
+		l := queueLink(t, func(o *Options) { o.QueueLen = 64 })
 		l.nb.node = l.node
 		u.fakeLink = l.tl.(*fakeLink)
 		l.tl = u
@@ -100,7 +101,7 @@ func batching(t *testing.T, u *unitLink, f func(l *link, c *lclock, settle func(
 				ended = make(chan struct{})
 				go func() { defer close(ended); l.writeLoop() }()
 			}
-			synctest.Wait()
+			pass(u.takes)
 			select {
 			case <-ended:
 				if !l.closed() {
@@ -112,7 +113,7 @@ func batching(t *testing.T, u *unitLink, f func(l *link, c *lclock, settle func(
 				}
 			}
 		}
-		f(l, c, settle)
+		f(l, settle)
 		l.close("the test is over", nil)
 		settle()
 	})
@@ -139,7 +140,7 @@ func at(calls map[int]func()) func(int, []byte) error {
 // and so is the last of a burst: nothing waits for the next.
 func TestAFrameLeavesAtOnce(t *testing.T) {
 	u := &unitLink{}
-	batching(t, u, func(l *link, _ *lclock, settle func()) {
+	batching(t, u, func(l *link, settle func()) {
 		queueData(l, 1)
 		settle()
 		queueData(l, 2)
@@ -160,10 +161,10 @@ func TestAFrameLeavesAtOnce(t *testing.T) {
 // waits. A dropped frame is in no unit.
 func TestATailIsWrittenBeforeTheWriterWaits(t *testing.T) {
 	u := &unitLink{}
-	batching(t, u, func(l *link, c *lclock, settle func()) {
+	batching(t, u, func(l *link, settle func()) {
 		queueData(l, 1, 2, 3)
-		c.add(10 * time.Millisecond) // over the target: 1 starts the interval
-		u.each = at(map[int]func(){1: func() { c.add(codelDuration) }})
+		pass(10 * time.Millisecond) // over the target: 1 starts the interval
+		u.each = at(map[int]func(){1: func() { l.codel.firstAbove = l.node.now() }})
 		settle()
 		wantUnits(t, u, []what{dataWhat(1), dataWhat(3)})
 		if n := l.queueExpired.Load(); n != 1 {
@@ -179,12 +180,12 @@ const codelDuration = time.Duration(codelInterval)
 func TestCoDelJudgesBatchedPackets(t *testing.T) {
 	drops := func(off bool) (out []byte, dropped uint64) {
 		u := &unitLink{off: off, limit: 4}
-		batching(t, u, func(l *link, c *lclock, settle func()) {
+		batching(t, u, func(l *link, settle func()) {
 			l.codel = codel{firstAbove: l.node.now(), count: 4, lastCount: 1, dropping: true, dropNext: l.node.now()}
 			for i := range byte(20) {
 				queueData(l, i)
 			}
-			c.add(codelDuration)
+			pass(codelDuration)
 			settle()
 			dropped = l.queueExpired.Load()
 		})
@@ -210,7 +211,7 @@ func TestCoDelJudgesBatchedPackets(t *testing.T) {
 func TestAClosingLinkEndsItsBatches(t *testing.T) {
 	t.Run("closed", func(t *testing.T) {
 		u := &unitLink{}
-		batching(t, u, func(l *link, _ *lclock, settle func()) {
+		batching(t, u, func(l *link, settle func()) {
 			u.each = at(map[int]func(){2: func() { l.close("the node stopped", nil) }})
 			queueData(l, 1, 2, 3, 4)
 			settle()
@@ -224,7 +225,7 @@ func TestAClosingLinkEndsItsBatches(t *testing.T) {
 			}
 			return nil
 		}}
-		batching(t, u, func(l *link, _ *lclock, settle func()) {
+		batching(t, u, func(l *link, settle func()) {
 			queueData(l, 1, 2, 3)
 			settle()
 			if !l.closed() || u.calls != 2 || len(u.units) != 0 || l.packetsOut.Load() != 0 {
@@ -235,7 +236,7 @@ func TestAClosingLinkEndsItsBatches(t *testing.T) {
 	})
 	t.Run("at the end mark", func(t *testing.T) {
 		u := &unitLink{}
-		batching(t, u, func(l *link, _ *lclock, settle func()) {
+		batching(t, u, func(l *link, settle func()) {
 			u.each = func(n int, f []byte) error {
 				switch {
 				case n == 1:
@@ -258,7 +259,7 @@ func TestAClosingLinkEndsItsBatches(t *testing.T) {
 // waits, and ends the link.
 func TestACloseNoticeEndsABatch(t *testing.T) {
 	u := &unitLink{limit: 3}
-	batching(t, u, func(l *link, _ *lclock, settle func()) {
+	batching(t, u, func(l *link, settle func()) {
 		// At the fourth, so that the run has written a unit of the cap and
 		// the notice rides.
 		u.each = at(map[int]func(){4: func() {
@@ -296,7 +297,7 @@ func TestARefusedFrameLeavesTheBatch(t *testing.T) {
 				}
 				return nil
 			}}
-			batching(t, u, func(l *link, _ *lclock, settle func()) {
+			batching(t, u, func(l *link, settle func()) {
 				l.lv.acks = true
 				queueData(l, 1, 2, 3)
 				settle()
@@ -320,7 +321,7 @@ func TestARefusedFrameLeavesTheBatch(t *testing.T) {
 // they came from, and each the latest ack.
 func TestBatchedFramesAreStampedInOrder(t *testing.T) {
 	u := &unitLink{limit: 3}
-	batching(t, u, func(l *link, _ *lclock, settle func()) {
+	batching(t, u, func(l *link, settle func()) {
 		l.lv.acks = true
 		u.each = func(n int, _ []byte) error {
 			l.lmu.Lock()
@@ -362,8 +363,8 @@ func TestBatchedFramesAreStampedInOrder(t *testing.T) {
 // A frame whose tail is held counts as written, and is timed, only from
 // the write its last byte went in.
 func TestAStraddlingFrameIsWrittenWithItsLastByte(t *testing.T) {
-	u := &unitLink{limit: 2, straddles: true}
-	batching(t, u, func(l *link, c *lclock, settle func()) {
+	u := &unitLink{limit: 2, straddles: true, takes: 10 * time.Millisecond}
+	batching(t, u, func(l *link, settle func()) {
 		l.lv.acks = true
 		var out []uint64
 		var timed []uint32
@@ -374,7 +375,7 @@ func TestAStraddlingFrameIsWrittenWithItsLastByte(t *testing.T) {
 			// Answered at once: the next frame written is timed.
 			l.pace.timedAt = 0
 			l.lmu.Unlock()
-			c.add(time.Millisecond)
+			time.Sleep(time.Millisecond)
 			return nil
 		}
 		queueData(l, 1, 2, 3)
@@ -409,7 +410,7 @@ func TestAControlFrameIsAloneUnderLightLoad(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			u := &unitLink{limit: 10}
-			batching(t, u, func(l *link, _ *lclock, settle func()) {
+			batching(t, u, func(l *link, settle func()) {
 				// Ahead of packets, with nothing held.
 				tc.queue(l)
 				queueData(l, 1, 2)
@@ -423,7 +424,7 @@ func TestAControlFrameIsAloneUnderLightLoad(t *testing.T) {
 	}
 	t.Run("keepalive rides", func(t *testing.T) {
 		u := &unitLink{limit: 10}
-		batching(t, u, func(l *link, _ *lclock, settle func()) {
+		batching(t, u, func(l *link, settle func()) {
 			u.each = at(map[int]func(){1: func() { l.send(wgFrame(wgData, keepaliveSize, 9)) }})
 			queueData(l, 1, 2)
 			settle()
@@ -445,7 +446,7 @@ func TestAControlFrameRidesBehind(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			u := &unitLink{limit: 3}
-			batching(t, u, func(l *link, _ *lclock, settle func()) {
+			batching(t, u, func(l *link, settle func()) {
 				u.each = at(map[int]func(){4: func() { tc.queue(l) }})
 				queueData(l, 1, 2, 3, 4, 5)
 				settle()
@@ -464,15 +465,16 @@ func TestAControlFrameRidesBehind(t *testing.T) {
 // flood queues a packet and then a handshake-shaped frame in every
 // WriteFrame that takes a packet, so each handshake meets a held packet,
 // for n packets.
-func flood(l *link, c *lclock, u *unitLink, n int, each time.Duration) {
+func flood(l *link, u *unitLink, n int, each time.Duration) {
 	queueData(l, 0, 0)
 	left := n
+	u.takes = time.Duration(n) * each
 	u.each = func(_ int, f []byte) error {
 		if len(f) == 0 || left == 0 || whatOf(&f).kind != wgData {
 			return nil
 		}
 		left--
-		c.add(each)
+		time.Sleep(each)
 		queueHandshake(l, 1)
 		queueData(l, 0)
 		return nil
@@ -494,9 +496,9 @@ func earlyUnits(u *unitLink) (early int) {
 // most a burst of two units early and one per 100 ms.
 func TestAHandshakeFloodHasACutBudget(t *testing.T) {
 	u := &unitLink{}
-	batching(t, u, func(l *link, c *lclock, settle func()) {
+	batching(t, u, func(l *link, settle func()) {
 		start := l.node.now()
-		flood(l, c, u, 100, 4*time.Millisecond)
+		flood(l, u, 100, 4*time.Millisecond)
 		settle()
 		elapsed := time.Duration(l.node.now() - start)
 		early, most := earlyUnits(u), 2+int(elapsed/(100*time.Millisecond))
@@ -509,7 +511,7 @@ func TestAHandshakeFloodHasACutBudget(t *testing.T) {
 // A probe is alone, and takes no cut, however many handshakes there are.
 func TestProbesSpendNoCut(t *testing.T) {
 	u := &unitLink{}
-	batching(t, u, func(l *link, _ *lclock, settle func()) {
+	batching(t, u, func(l *link, settle func()) {
 		// Three probes, each with a packet held; then three handshakes.
 		u.each = func(_ int, f []byte) error {
 			if len(f) > 0 && whatOf(&f).kind == wgData {
@@ -538,7 +540,7 @@ func TestProbesSpendNoCut(t *testing.T) {
 // each alone and leave the budget whole.
 func TestHandshakesOnAnIdleLinkSpendNoCut(t *testing.T) {
 	u := &unitLink{}
-	batching(t, u, func(l *link, _ *lclock, settle func()) {
+	batching(t, u, func(l *link, settle func()) {
 		var want [][]what
 		for i := range byte(11) {
 			queueHandshake(l, i)
@@ -574,7 +576,7 @@ func TestCutBudget(t *testing.T) {
 // can't batch does.
 func TestNoBatchesToATransportThatHasItOff(t *testing.T) {
 	u := &unitLink{off: true}
-	batching(t, u, func(l *link, _ *lclock, settle func()) {
+	batching(t, u, func(l *link, settle func()) {
 		queueData(l, 1, 2, 3)
 		settle()
 		if u.calls != 0 || len(u.packets) != 3 {

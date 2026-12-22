@@ -17,7 +17,6 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
@@ -260,20 +259,6 @@ func (r *memConnectRecord) Save(connect bool) error {
 	return nil
 }
 
-// A device's overlay MTU raise hold is the engine's default unless a
-// shorter one is set (the lab's).
-func TestDeviceHostMTURaiseHold(t *testing.T) {
-	for set, want := range map[time.Duration]time.Duration{
-		0:               dataplane.DefaultMTURaiseHold,
-		2 * time.Second: 2 * time.Second,
-		time.Hour:       dataplane.DefaultMTURaiseHold,
-	} {
-		if d := (DeviceHost{MTURaiseHold: set}).mtuRaiseHold(); d != want {
-			t.Errorf("the hold set to %v: %v, want %v", set, d, want)
-		}
-	}
-}
-
 // reality's options are the node's where config.json sets them, else the
 // product's defaults: its connect timeout and an unsent bound of each
 // link's own (auto).
@@ -282,12 +267,11 @@ func TestRealitysOptionsDefaultToTheProducts(t *testing.T) {
 		connect time.Duration
 		notSent int
 		auto    bool
-		loss    float64
 	}{
-		"":   {reality.DefaultConnectTimeout, 0, true, 0.04},
-		"{}": {reality.DefaultConnectTimeout, 0, true, 0.04},
-		`{"connect_timeout": "3s", "unsent_limit_bytes": 65536}`:   {3 * time.Second, 65536, false, 0.04},
-		`{"unsent_limit_bytes": 0, "loss_threshold_percent": 2.5}`: {reality.DefaultConnectTimeout, 0, false, 0.025},
+		"":   {reality.DefaultConnectTimeout, 0, true},
+		"{}": {reality.DefaultConnectTimeout, 0, true},
+		`{"connect_timeout": "3s", "unsent_limit_bytes": 65536}`: {3 * time.Second, 65536, false},
+		`{"unsent_limit_bytes": 0}`:                              {reality.DefaultConnectTimeout, 0, false},
 	} {
 		var o TransportOptions
 		if options != "" {
@@ -299,8 +283,8 @@ func TestRealitysOptionsDefaultToTheProducts(t *testing.T) {
 		}
 		tr, _ := reg.Get(reality.Name)
 		r := tr.(*reality.Transport)
-		if n, auto := r.NotSent(); r.ConnectTimeout() != want.connect || n != want.notSent || auto != want.auto || r.LossThreshold() != want.loss {
-			t.Errorf("options %q: connect timeout %v, unsent bound %d, auto %v, loss %v, want %+v", options, r.ConnectTimeout(), n, auto, r.LossThreshold(), want)
+		if n, auto := r.NotSent(); r.ConnectTimeout() != want.connect || n != want.notSent || auto != want.auto {
+			t.Errorf("options %q: connect timeout %v, unsent bound %d, auto %v, want %+v", options, r.ConnectTimeout(), n, auto, want)
 		}
 	}
 }

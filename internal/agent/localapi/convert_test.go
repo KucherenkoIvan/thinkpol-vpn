@@ -416,14 +416,14 @@ func TestTheDNSRefusalsCausesAreSanitized(t *testing.T) {
 	}
 }
 
-// A dialed neighbor's loss-driven redials, each link's health as its
+// A dialed neighbor's redials, each link's health as its
 // transport last reported it and its transport's diagnostics reach the
 // status; a link never asked has no health, one with no
 // diagnostics none.
 func TestRedialsHealthAndDiagReachTheStatus(t *testing.T) {
 	st := agent.Status{Mode: agent.ModeDevice, Tunnel: agent.TunnelRunning, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Up: true, Dialed: true,
-			Redials: path.RedialCounts{Tried: 3, Moved: 1, Kept: 2},
+			Redials: 3,
 			Links: []path.LinkStatus{
 				{Transport: "reality", Dialed: true, Active: true, Up: true, HealthPulled: true, RTT: 90 * time.Millisecond, MinRTT: 80 * time.Millisecond,
 					Health: transport.Report{Health: transport.Degraded, Reason: "loss"},
@@ -434,8 +434,8 @@ func TestRedialsHealthAndDiagReachTheStatus(t *testing.T) {
 	}}
 	out := statusProto(st, "")
 	n := out.GetDataPlane().GetNeighbors()[0]
-	if n.GetRedialsTried() != 3 || n.GetRedialsMoved() != 1 || n.GetRedialsKept() != 2 {
-		t.Errorf("redials tried %d, moved %d, kept %d; want 3, 1, 2", n.GetRedialsTried(), n.GetRedialsMoved(), n.GetRedialsKept())
+	if n.GetRedials() != 3 {
+		t.Errorf("%d redials, want 3", n.GetRedials())
 	}
 	ls := n.GetLinks()
 	if ls[0].GetHealth() != localapiv1.LinkHealth_LINK_HEALTH_DEGRADED || ls[0].GetHealthReason() != "loss" ||

@@ -173,8 +173,8 @@ type listener struct {
 	links map[shortID][]*link // oldest first, at most linksPerCredential
 }
 
-// linksPerCredential: a dialer replacing its link make before break (path's loss-driven
-// redial) holds the old one open beside the new until the new one proved itself.
+// linksPerCredential: a dialer that replaces a degraded link moves its traffic to the
+// new one before it closes the old.
 const linksPerCredential = 2
 
 type accepted struct {

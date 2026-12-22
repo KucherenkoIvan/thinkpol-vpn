@@ -172,11 +172,9 @@ type neighborStatus struct {
 	Up     bool   `json:"up"`
 	// UpSince is zero while down (`null`).
 	UpSince time.Time `json:"up_since"`
-	// Loss-driven redials (uint64s, which protojson writes as strings).
-	RedialsTried string       `json:"redials_tried"`
-	RedialsMoved string       `json:"redials_moved"`
-	RedialsKept  string       `json:"redials_kept"`
-	Links        []linkStatus `json:"links"`
+	// Redials of a degraded link (a uint64, which protojson writes as a string).
+	Redials string       `json:"redials"`
+	Links   []linkStatus `json:"links"`
 }
 
 type linkStatus struct {
