@@ -86,15 +86,16 @@ func LoadState(cfg Config) (State, error) {
 	if st.Preferences, err = readPreferences(data); err != nil {
 		return st, err
 	}
+	lists := cfg.seedDir()
 	if cfg.Mode == ModeDevice {
-		// Checked here for the operator to hear of it: the node itself only
-		// logs a list it can't store.
-		d, err := openPrivateDir(cfg.blobDir())
-		if err == nil {
-			_ = d.Close()
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return st, fmt.Errorf("cache: %w", err)
-		}
+		lists = cfg.blobDir()
+	}
+	// Checked here for the operator to hear of it: a running node only logs a
+	// list it can't read or store.
+	if d, err := openPrivateDir(lists); err == nil {
+		_ = d.Close()
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return st, err
 	}
 
 	space, err := openPrivateDir(cfg.spaceDir())

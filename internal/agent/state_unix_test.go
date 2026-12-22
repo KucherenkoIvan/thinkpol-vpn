@@ -101,6 +101,21 @@ func TestEveryPlaceIsChecked(t *testing.T) {
 	refused("the data directory sticky and writable by all", data, false, mode(os.ModeSticky|0o777))
 }
 
+func TestAServersSeedsAreChecked(t *testing.T) {
+	s := newTestSpace(t)
+	c := serverConfig(s.nodeDir(t, s.a, 1))
+	if err := os.Mkdir(c.seedDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Prepare(c, Logs{}, testPlatform()); err != nil {
+		t.Fatal(err)
+	}
+	chmod(t, c.seedDir(), 0o750)
+	if _, err := Prepare(c, Logs{}, testPlatform()); !errors.As(err, new(*ConfigError)) || !strings.Contains(err.Error(), c.seedDir()) {
+		t.Errorf("others can read the seeds: %v", err)
+	}
+}
+
 // A map elsewhere, and its directory, are checked as the default one is.
 func TestAMapElsewhereIsChecked(t *testing.T) {
 	s := newTestSpace(t)

@@ -30,7 +30,7 @@ Each is wiped for its own reason, and wiping one never touches another.
 - **A server caches nothing on disk,** so a seized one exposes no list beyond the seeds it was given (owner, 2026-12-11). What its workers fetch stays in their memory.
 - **Per-boot records** (locks, the connect choice, macOS's route records) are in `/run/thinkpol/`, or `/private/var/db/thinkpol/`. Nobody wipes them by hand.
 
-**One check for all.** Every place and file belongs to root (or the node's user), is writable by nobody else and is never a symlink, and so is every directory on the way from `/`. Nobody else may read a file, `space/`, `seeds/` or `blobs/` either (files 0600, directories 0700; owner, 2026-12-11). A failed check exits 78 naming the path. The one exception is `crash-trace`, which the service manager creates: the agent makes it 0600. A `space.key` or `recovery.key` in the data directory or `space/` is refused, as it can sign the space's maps; another unexpected name is reported and not used.
+**One check for all.** Every place and file belongs to root (or the node's user), is writable by nobody else and is never a symlink, and so is every directory on the way from `/`. Nobody else may read a file, `space/`, `seeds/` or `blobs/` either (files 0600, directories 0700; owner, 2026-12-11). A failed check exits 78 naming the path; a list's own file that fails it is only not used. The one exception is `crash-trace`, which the service manager creates: the agent makes it 0600. A `space.key` or `recovery.key` in the data directory or `space/` is refused, as it can sign the space's maps; another unexpected name is reported and not used.
 
 ## Sources and precedence
 

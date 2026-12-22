@@ -20,7 +20,10 @@ A node keeps its configuration, its space's files, the member's choices and its 
 - Nothing from the old layout is migrated or read.
 
 ## Won't handle
-- Nothing yet.
+- `failover` in `preferences.pb` (TP-325), and the member's own `routing_rules`: no command sets them. `device.defaults.routing_rules` acts.
+- `diag` doesn't print `preferences.pb`: `status` shows every choice in effect.
+- A split tunnel this binary doesn't know (a newer one's) runs as `off` without a word in the status but `off` itself.
+- A list file others may read or write (a blob, a seed) is only not used, with a log line; the directories stop the start.
 
 ## Done when
 A fresh node starts from the new layout on Linux and macOS, refuses files others can read or write, and keeps a member's choices across a restart. `thinkpol split-tunnel` replaces `rules preset`. configuration.md describes what was built.
