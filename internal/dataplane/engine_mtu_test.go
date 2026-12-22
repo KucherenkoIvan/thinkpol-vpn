@@ -245,33 +245,22 @@ func TestAnApplyWithNoLinkUpKeepsTheMTU(t *testing.T) {
 	}
 }
 
-// flaky is a datagram transport of its own name on a memory network:
-// dials are refused while refuse is set, and with killAfter set each
-// link it dials closes that long after, as when a censor kills a udp
-// endpoint's traffic a moment after it starts.
+// flaky is a datagram transport of its own name on a memory network that
+// refuses dials while refuse is set.
 type flaky struct {
 	transport.Transport
-	net       *memory.Network
-	refuse    atomic.Bool
-	killAfter atomic.Int64 // nanoseconds; 0: links live
+	net    *memory.Network
+	refuse atomic.Bool
 }
 
-func newFlaky(net *memory.Network) *flaky { return &flaky{Transport: net, net: net} }
-
-func (f *flaky) Name() string              { return "flaky" }
-func (f *flaky) Dialer() transport.Dialer  { return f }
-func (f *flaky) refuseDials(on bool)       { f.refuse.Store(on) }
-func (f *flaky) killLinks(d time.Duration) { f.killAfter.Store(int64(d)) }
+func (f *flaky) Name() string             { return "flaky" }
+func (f *flaky) Dialer() transport.Dialer { return f }
 
 func (f *flaky) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
 	if f.refuse.Load() {
 		return nil, errors.New("flaky: refused")
 	}
-	l, err := f.net.Dial(ctx, endpoint, cfg)
-	if d := f.killAfter.Load(); err == nil && d > 0 {
-		time.AfterFunc(time.Duration(d), func() { _ = l.Close() })
-	}
-	return l, err
+	return f.net.Dial(ctx, endpoint, cfg)
 }
 
 // serveFlaky makes nd accept its section's flaky links at addr.
@@ -289,21 +278,19 @@ func (nd *node) serveFlaky(t *testing.T, f *flaky, addr string) {
 	t.Cleanup(func() { _ = l.Close(); <-served })
 }
 
-// A device on a fallback keeps trying its first endpoint, whose link
-// comes up and is killed every round before it proves itself: through
-// the path layer and the engine, that link never lowers the overlay MTU
-// at either end. Once the endpoint keeps its link, traffic moves there
-// and both ends lower the MTU to its budget at once, whichever end leads
-// (the device dials with the lower id, or the higher: then it follows).
-func TestAPreferredEndpointDyingEveryRoundNeverLowersTheMTU(t *testing.T) {
+// When a device's traffic moves from a fallback to its first endpoint, both
+// ends lower the MTU to that link's budget at once, the fallback still open,
+// whichever end leads (the device dials with the lower id, or the higher: then
+// it follows).
+func TestAReturnLowersTheMTUAtBothEnds(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		id   byte
 	}{{"the dialer leads", 1}, {"the dialer follows", 9}} {
 		t.Run(c.name, func(t *testing.T) {
 			net := memory.NewNetwork(memory.Datagram)
-			fl := newFlaky(net)
-			fl.refuseDials(true)
+			fl := &flaky{Transport: net, net: net}
+			fl.refuse.Store(true)
 			dev := newSpaceNode("device", c.id, "")
 			srv := newSpaceNode("server", 5, "192.0.2.5:4500")
 			link(dev, srv)
@@ -315,10 +302,6 @@ func TestAPreferredEndpointDyingEveryRoundNeverLowersTheMTU(t *testing.T) {
 			peer(srv, dev, dev)
 			for _, nd := range []*node{dev, srv} {
 				nd.more, nd.mtuHold = []transport.Transport{fl}, 100*time.Millisecond
-			}
-			dev.paths = func(o *path.Options) {
-				o.PreferRetry = path.Range{Min: 20 * time.Millisecond, Max: 100 * time.Millisecond}
-				o.PreferProof = 400 * time.Millisecond
 			}
 			full, small := dataplane.DefaultLinkMTU-48-path.HeaderSize-32, 1300-48-path.HeaderSize-32
 			srv.start(t, net)
@@ -341,33 +324,12 @@ func TestAPreferredEndpointDyingEveryRoundNeverLowersTheMTU(t *testing.T) {
 			}()
 			defer func() { close(stop); <-pinged }()
 
-			fl.killLinks(150 * time.Millisecond)
-			fl.refuseDials(false)
-			candidates := 0
-			for end := time.Now().Add(1500 * time.Millisecond); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-				for _, nd := range []*node{dev, srv} {
-					if st := nd.engine.Status(); st.MTU != full {
-						t.Fatalf("%s's MTU %d while the first endpoint's links die before they prove themselves, want %d", nd.name, st.MTU, full)
-					}
-				}
-				for _, n := range dev.engine.Status().Neighbors {
-					for _, l := range n.Links {
-						if l.Dialed && l.Endpoint == 0 && l.Up {
-							candidates++
-						}
-					}
-				}
-			}
-			if candidates == 0 {
-				t.Fatal("no link to the first endpoint came up: the test proves nothing")
-			}
-
-			fl.killLinks(0)
+			fl.refuse.Store(false)
 			waitMTU(t, dev, small, false)
 			moved := time.Now()
 			waitMTU(t, srv, small, false)
-			// The fallback stays open 4 s (10·PreferProof): the server
-			// follows the traffic, not the fallback's close.
+			// The fallback stays open 10 s: the server follows the traffic,
+			// not the fallback's close.
 			if took := time.Since(moved); took > 2*time.Second {
 				t.Fatalf("the server's MTU went down %v after the device's, want under 2 s", took)
 			}

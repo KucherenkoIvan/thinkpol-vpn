@@ -37,10 +37,9 @@ type grantEntry struct {
 }
 
 var (
-	redialType      = reflect.TypeFor[Redial]()
-	rawMessageType  = reflect.TypeFor[json.RawMessage]()
-	durationType    = reflect.TypeFor[time.Duration]()
-	offDurationType = reflect.TypeFor[OffDuration]()
+	redialType     = reflect.TypeFor[Redial]()
+	rawMessageType = reflect.TypeFor[json.RawMessage]()
+	durationType   = reflect.TypeFor[time.Duration]()
 )
 
 var walkedConfig = sync.OnceValues(walkConfig)
@@ -94,8 +93,8 @@ func joinKey(prefix, name string) string {
 
 func flagName(path string) string { return strings.ReplaceAll(path, "_", "-") }
 
-// isSection: a struct walked into, not a value of its own.
-func isSection(t reflect.Type) bool { return t.Kind() == reflect.Struct && t != offDurationType }
+// isSection: a struct is walked into.
+func isSection(t reflect.Type) bool { return t.Kind() == reflect.Struct }
 
 // defaultFileConfig lists no entry (no transport, no role).
 func defaultFileConfig() FileConfig {
@@ -118,9 +117,6 @@ func applyDefaults(v reflect.Value, prefix string) {
 			// A listed entry: nil until listed.
 		case isSection(f.Type):
 			applyDefaults(fv, path)
-			if r, ok := fv.Addr().Interface().(*Redial); ok {
-				r.Off = def == "off"
-			}
 		case def == "" && f.Type.Kind() != reflect.Bool:
 			// None, or the platform's: the zero value.
 		default:
@@ -158,20 +154,12 @@ func setText(fv reflect.Value, f reflect.StructField, text string) error {
 			}
 		}
 		return setList(fv, f, items)
-	case fv.Type() == offDurationType:
-		if text == "off" {
-			fv.Set(reflect.ValueOf(OffDuration{Off: true}))
-			return nil
-		}
-		d, err := boundedDuration(f, text)
-		if err != nil {
-			return fmt.Errorf("%w, or off", err)
-		}
-		fv.Set(reflect.ValueOf(OffDuration{D: d}))
 	case fv.Type() == durationType:
-		d, err := boundedDuration(f, text)
-		if err != nil {
-			return err
+		lo, _ := time.ParseDuration(f.Tag.Get("min"))
+		hi, _ := time.ParseDuration(f.Tag.Get("max"))
+		d, err := time.ParseDuration(text)
+		if err != nil || d < lo || d > hi {
+			return fmt.Errorf("%q: want a duration from %v to %v", text, lo, hi)
 		}
 		fv.SetInt(int64(d))
 	case fv.Kind() == reflect.Bool:
@@ -198,16 +186,6 @@ func setText(fv reflect.Value, f reflect.StructField, text string) error {
 		panic("agent: config.json key " + f.Name + " of an unsupported type " + fv.Type().String())
 	}
 	return nil
-}
-
-func boundedDuration(f reflect.StructField, text string) (time.Duration, error) {
-	lo, _ := time.ParseDuration(f.Tag.Get("min"))
-	hi, _ := time.ParseDuration(f.Tag.Get("max"))
-	d, err := time.ParseDuration(text)
-	if err != nil || d < lo || d > hi {
-		return 0, fmt.Errorf("%q: want a duration from %v to %v", text, lo, hi)
-	}
-	return d, nil
 }
 
 func checkString(f reflect.StructField, s string) error {
@@ -275,7 +253,7 @@ func jsonKindOf(t reflect.Type) string {
 	switch t {
 	case rawMessageType:
 		return "an object"
-	case durationType, offDurationType:
+	case durationType:
 		return "a string"
 	}
 	return jsonKind(t.Kind().String())

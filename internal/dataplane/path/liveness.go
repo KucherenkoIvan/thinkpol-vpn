@@ -283,7 +283,7 @@ func (l *link) armLocked(now int64) {
 	l.armed = next
 	d := time.Duration(max(next-now, 0))
 	if l.timer == nil {
-		l.timer = l.node.opts.afterFunc(d, l.fire)
+		l.timer = time.AfterFunc(d, l.fire)
 		return
 	}
 	l.timer.Reset(d)

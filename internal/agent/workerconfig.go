@@ -48,7 +48,6 @@ type workerConfigJSON struct {
 	Map          []byte                     `json:"map"`
 	Interface    string                     `json:"interface"`
 	RedialOff    bool                       `json:"redial-off"`
-	RedialShare  float64                    `json:"redial-threshold"`
 	RedialWait   time.Duration              `json:"redial-min-wait"`
 	RedialHourly int                        `json:"redial-max-per-hour"`
 	Options      map[string]json.RawMessage `json:"transport-options"`
@@ -73,7 +72,6 @@ func (c WorkerConfig) Encode() ([]byte, error) {
 		Map:          c.Map,
 		Interface:    c.Interface,
 		RedialOff:    c.LossRedial.Off,
-		RedialShare:  c.LossRedial.Threshold,
 		RedialWait:   c.LossRedial.MinWait,
 		RedialHourly: c.LossRedial.MaxPerHour,
 		Options:      c.TransportOptions,
@@ -122,7 +120,7 @@ func DecodeWorkerConfig(b []byte) (WorkerConfig, error) {
 		return WorkerConfig{}, fmt.Errorf("worker config: bad %w", errors.Join(errs...))
 	}
 	c.Map, c.Interface = j.Map, j.Interface
-	c.LossRedial = path.LossRedial{Off: j.RedialOff, Threshold: j.RedialShare, MinWait: j.RedialWait, MaxPerHour: j.RedialHourly}
+	c.LossRedial = path.LossRedial{Off: j.RedialOff, MinWait: j.RedialWait, MaxPerHour: j.RedialHourly}
 	c.TransportOptions = j.Options
 	c.DNS, c.DNSUpstreams = j.DNS, j.DNSUpstreams
 	return c, nil

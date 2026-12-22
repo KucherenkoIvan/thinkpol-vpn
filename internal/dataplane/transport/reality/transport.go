@@ -35,9 +35,6 @@ type Options struct {
 	// the path layer's view of it (NotSentFor). A socket that refuses it
 	// keeps the kernel's own bound.
 	NotSentAuto bool
-	// LossThreshold is the resent share at or over which a link's loss
-	// window is lossy (LossWindows); zero is DefaultLossThreshold.
-	LossThreshold float64
 	// Log gets what the adapter can report to no caller: an accepted
 	// connection closed because its socket refused NotSentLowat.
 	Log *slog.Logger
@@ -74,7 +71,7 @@ func New(o Options) *Transport {
 	}
 	t.connect, t.notSent, t.notSentAuto, t.log = o.ConnectTimeout, o.NotSentLowat, o.NotSentAuto, o.Log
 	t.setNotSent = transport.SetTCPNotSentLowat
-	t.lossThreshold, t.readResends = o.LossThreshold, transport.TCPResends
+	t.readResends = transport.TCPResends
 	if t.log == nil {
 		t.log = slog.New(slog.DiscardHandler)
 	}

@@ -10,7 +10,6 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
@@ -37,7 +36,6 @@ func platform() agent.Platform {
 				SystemUpstreams:   dns.SystemUpstreams,
 				NewKillSwitch:     newKillSwitch,
 				KillSwitchReapply: labKillSwitchReapply(os.Getenv),
-				MTURaiseHold:      labMTURaiseHold(os.Getenv),
 			},
 		},
 		LockHost:      agent.HostLock,
@@ -81,19 +79,6 @@ func labMapPoll(getenv func(string) string) (time.Duration, error) {
 
 func newRouteTable(log *slog.Logger, guard routetable.Guard) (agent.RouteEnforcer, error) {
 	return routetable.New(guard, log)
-}
-
-// labMTURaiseHold shortens the raise hold for the lab's return to a preferred
-// endpoint. Zero is the default.
-func labMTURaiseHold(getenv func(string) string) time.Duration {
-	if getenv("THINKPOL_LAB") != "1" {
-		return 0
-	}
-	d, err := time.ParseDuration(getenv("THINKPOL_LAB_MTU_RAISE_HOLD"))
-	if err != nil || d < 100*time.Millisecond || d >= dataplane.DefaultMTURaiseHold {
-		return 0
-	}
-	return d
 }
 
 // labKillSwitchReapply shortens the re-apply period, and the direct

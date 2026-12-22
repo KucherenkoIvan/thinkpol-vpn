@@ -37,13 +37,13 @@ A device's `config.json`:
     "fail_closed_after_crash": true,
     "defaults": { "kill_switch": true, "split_tunnel": "domestic-direct" }
   },
-  "links": { "failover": "dial", "return_after": "2s" },
+  "links": { "failover": "dial" },
   "transports": {
     "reality": {
       "redial": { "min_wait": "2m", "max_attempts_h": 4 },
       "options": { "connect_timeout": "2s" }
     },
-    "udp": { "redial": "off" }
+    "udp": {}
   }
 }
 ```
@@ -76,7 +76,7 @@ A device's `config.json`:
 | `egress_allowed` | `server.egress.private_prefixes` |
 | `kill_switch`, `allow_lan` (node defaults under the member's names) | `device.defaults.<preference>`, for any preference |
 | `connect_timeout`, `notsent_lowat` | `transports.reality.options.connect_timeout`, `.unsent_limit_bytes` |
-| `redial_on_loss`, `redial_min_wait`, `redial_max_per_hour`, `redial_loss_threshold` | `transports.<name>.redial` (`"off"` or `{ min_wait, max_attempts_h }`), `transports.reality.options.loss_threshold_percent` ([link-health](link-health.md#configuration)) |
+| `redial_on_loss`, `redial_min_wait`, `redial_max_per_hour`, `redial_loss_threshold` | `transports.reality.redial` (`"off"` or `{ min_wait, max_attempts_h }`), `transports.reality.options.loss_threshold_percent` ([link-health](link-health.md#configuration)) |
 | `map_poll` | dropped: a built-in 5 s; SIGHUP re-reads the map |
 | `rule_preset`: `space`, `everything`, `all-but-domestic` | `split_tunnel`: `space`, `off`, `domestic-direct` |
 | key files: `map-key` and the like, bare hex | new field names, typed values; the old ones not read |
@@ -122,10 +122,9 @@ JSON, read strictly: an unknown key, a key twice, a null, a wrong type or an emp
 | `server.egress.private_prefixes` | list of prefixes | `["192.0.2.0/24"]` | none | private ranges the exit may still reach (was `egress_allowed`); no zone, no 4-in-6 |
 | `server.egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit's resolvers (was the server meaning of `dns_upstream`) |
 | `links.failover` | enum | `"warm"` | `"dial"` | `dial`, `probe`, `warm`: what a dialed neighbour keeps beside its carrier ([link-health](link-health.md#failover-modes)); on a device it caps the member's `failover` |
-| `links.return_after` | duration or `"off"` | `"5m"` | `"2s"` | how long a link stays on a fallback before the first try back; `"0s"` to `"24h"`; `"off"`: never |
 | `transports.reality` | object | `{}` | absent: forbidden | listing it allows `reality` |
 | `transports.udp` | object | `{}` | absent: forbidden | listing it allows `udp` |
-| `transports.<name>.redial` | `"off"` or object | `{ "min_wait": "2m", "max_attempts_h": 4 }` | `reality`: that; `udp`: `"off"` | core's, the same for every transport: `min_wait` 10 s to 1 h, `max_attempts_h` 1 to 60 |
+| `transports.reality.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | core's; only `reality` can tell that a link is degraded: `min_wait` 10 s to 1 h, `max_attempts_h` 1 to 60 |
 | `transports.<name>.skip_when_degraded` | bool | `true` | `false` | core's: a degraded link may move to another endpoint |
 | `transports.<name>.options` | object | `{}` | `{}` | the plugin's own keys, validated by the plugin |
 | `transports.reality.options.connect_timeout` | duration | `"2s"` | `"2s"` | 500 ms to under 6 s (the dial's own timeout) |
@@ -138,7 +137,7 @@ JSON, read strictly: an unknown key, a key twice, a null, a wrong type or an emp
 
 **`network` mode** keeps today's overlay rules ([routing](routing.md)): the rules and `split_tunnel` route nothing; there is no kill switch or IPv6 guard; a stored `kill_switch` on reads on but isn't enforced (`kill_switch_not_enforced`, degraded), not a start failure; `allow_lan` there is open on TP-309.
 
-**Link health.** The `links` keys and each transport's `redial`, `skip_when_degraded` and `options` are [link-health](link-health.md#configuration)'s; that note says what they do. TP-310 parses and bounds-checks all of them with their defaults, so this sample starts; until link-health's H3b only `transports.reality.redial` acts (as today's loss rule), and `links` and `skip_when_degraded` act with the link-health tickets that use them.
+**Link health.** The `links` keys and each transport's `redial`, `skip_when_degraded` and `options` are [link-health](link-health.md#configuration)'s; that note says what they do. `links.failover` and `skip_when_degraded` are checked but act with TP-325. TP-322 removed `links.return_after` and `transports.udp.redial`: a file that has them is refused.
 
 A server:
 

@@ -18,8 +18,8 @@ const (
 	DefaultLossRun       = 2
 )
 
-// LossWindows is a link's loss rule (docs/design/link-health.md, "The built-in
-// transports' reports"): it cuts the outer connection's send counters into windows of
+// LossWindows is a link's loss rule (docs/design/path-liveness.md, "Loss"): it
+// cuts the outer connection's send counters into windows of
 // at least Window bytes sent, and Run windows in a row at or over Threshold make the
 // link degraded. A window older than Age when it completes, or counters that went back
 // (another connection), start a new one unjudged, so a verdict rests on recent

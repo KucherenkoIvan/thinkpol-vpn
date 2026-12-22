@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
@@ -82,14 +83,14 @@ func waitUpOnce(t *testing.T, f *fabric, a *fnode) {
 	}
 }
 
-// A dial that has failed lists the node, down, at once: the fake clock
-// never moves, so DialTimeout can't be what lists it.
+// A dial that has failed lists the node, down, at once: no time
+// passes, so DialTimeout can't be what lists it.
 func TestNeighborsListAFailedDialAtOnce(t *testing.T) {
-	eachSemanticsFake(t, func(t *testing.T, f *fabric) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
 		var down atomic.Bool
 		down.Store(true)
 		a := dialB(f, unreachable{f: f, down: &down})
-		eventually(t, "B is listed after a failed dial", func() bool { _, ok := f.neighbor("A", "B"); return ok })
+		synctest.Wait()
 		wantDownNoLinks(t, f)
 
 		down.Store(false)
@@ -100,15 +101,15 @@ func TestNeighborsListAFailedDialAtOnce(t *testing.T) {
 // A dial still waiting for an answer isn't listed until DialTimeout has
 // passed since it started; then it is, down; a link that comes up shows it up.
 func TestNeighborsListAnUnansweredDialPastTheDialTimeout(t *testing.T) {
-	eachSemanticsFake(t, func(t *testing.T, f *fabric) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
 		open := make(chan struct{})
 		a := dialB(f, unanswered{f: f, open: open})
 
-		f.advance(fakeOptions.DialTimeout-2*fakeStep, nil)
+		pass(path.DefaultDialTimeout - step)
 		if s, ok := f.neighbor("A", "B"); ok {
 			t.Fatalf("B is listed before the dial timeout: %+v", s)
 		}
-		f.advance(2*fakeStep, nil)
+		pass(step)
 		wantDownNoLinks(t, f)
 
 		close(open)
@@ -121,14 +122,14 @@ func TestNeighborsListAnUnansweredDialPastTheDialTimeout(t *testing.T) {
 // instants instead of subtracting UpFor from a clock reading of its own,
 // which a stall in between would move.
 func TestANeighborsUpSinceIsWhenItCameUp(t *testing.T) {
-	eachSemanticsFake(t, func(t *testing.T, f *fabric) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
 		a := dialB(f, f.tr)
 		waitUpOnce(t, f, a)
 		first, _ := f.neighbor("A", "B")
-		if want := f.clock.Now().Add(-first.UpFor); !first.UpSince.Equal(want) {
+		if want := time.Now().Add(-first.UpFor); !first.UpSince.Equal(want) {
 			t.Fatalf("up since %v, want the clock less UpFor, %v", first.UpSince, want)
 		}
-		f.advance(3*time.Second, nil)
+		pass(3 * time.Second)
 		later, ok := f.neighbor("A", "B")
 		if !ok || !later.Up || !later.UpSince.Equal(first.UpSince) || later.UpFor < first.UpFor+3*time.Second {
 			t.Fatalf("3 s later: %+v, want up since %v", later, first.UpSince)
