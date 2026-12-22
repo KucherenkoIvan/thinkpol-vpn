@@ -39,8 +39,12 @@ The same relay, before and after, with the same load: CPU per packet and Mbit/s 
 ## Notes
 - Measured: most of the cost is one system call per packet, the hop between the supervisor and the worker, and an allocation per packet in `serverLink.deliver`. The expected 150–200 Mbit/s per core is an estimate.
 - `TestUDPRelayCPU` (`THINKPOL_LAB_UDPCPU=1`) is the measurement: device → relay → device over `udp`, at 50 Mbit/s, at full rate, and on a link of 30 Mbit/s, 40 ms and 0.2 % loss.
+- Measured, the relay's CPU, two runs each, before → after: 159 and 149 → 76 and 83 µs per packet at full rate (62 and 66 → 129 and 118 Mbit/s per core), 163 and 157 → 127 and 95 at 50 Mbit/s. That is with one datagram per skb between the nodes and the receiving card joining them (GRO). Where whole runs cross between the nodes it was 142 → 56 to 66 at full rate; with nothing joined on the way in, 145 → 90. So 1.6 to 2.5 times, about 2 in the case closest to a real network card; no physical card was measured.
+- On the link with delay, loss and a rate limit: TCP 2.4 and 2.3 → 3.4 and 3.4 Mbit/s, an idle ping 81.9 → 82.5 and 82.2 ms, within the noise. An idle ping on the LAN stayed at 1.0 to 2.0 ms.
+- What is left on the relay: three passes of XChaCha20-Poly1305 per packet (the supervisor's check, the worker's, the seal). The worker decrypting again could go, at the price of the worker no longer checking for itself.
 - Why no socket in the worker: the public socket shared with a worker lets it read other spaces' datagrams and send to anyone from the public address. A socket of its own per remote end, connected and handed over, can be connected again elsewhere, lives outside the space's network namespace, skips the supervisor's replay memory across a worker restart, and takes datagrams from anyone who forges the address.
 
 ## Log
 - 2026-12-22 created in backlog
 - 2026-12-22 backlog → in-progress — owner: agent-tp-344, branch: tp-344-udp-cpu
+- 2026-12-23 in-progress → review. The goal is about met at its lower end at full rate (1.9 times), not at 50 Mbit/s (1.4 times). Not checked: a physical network card, a kernel without UDP_SEGMENT, Android.
