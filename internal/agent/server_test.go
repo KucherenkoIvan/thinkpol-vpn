@@ -597,7 +597,7 @@ func TestServeSpace(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	t.Run("it reports its links and counters", func(t *testing.T) {
+	t.Run("it reports its data plane", func(t *testing.T) {
 		sess := newFakeSession(s.id)
 		sess.config <- s.workerConfig(t, s.a, 1)
 		asked, reports := make(chan struct{}), make(chan []byte)
@@ -607,7 +607,7 @@ func TestServeSpace(t *testing.T) {
 		asked <- struct{}{}
 		sup := stubWorkerReporter{workers: []supervisor.WorkerInfo{{Space: s.id, Ready: true}}, reports: map[netmap.SpaceID][]byte{s.id: <-reports}}
 		st := (&report{mode: ModeServer, space: s.id, workers: sup}).status()
-		if st.DataPlane == nil || st.DataPlane.MTU == 0 || len(st.DataPlane.Neighbors) != 1 || st.DataPlane.Neighbors[0].Node != path.NodeID(s.b.ID) {
+		if st.DataPlane == nil || st.DataPlane.MTU == 0 || len(st.DataPlane.Peers) != 1 || st.DataPlane.Peers[0].ID != s.b.ID {
 			t.Errorf("status %+v, data plane %+v", st, st.DataPlane)
 		}
 		n.stop()

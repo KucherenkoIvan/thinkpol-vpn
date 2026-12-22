@@ -19,7 +19,7 @@ import (
 // device adapters: whatever its section says, it never touches the host's route
 // table or resolver configuration.
 func ServeSpace(log *slog.Logger, h WorkerHost) worker.Serve {
-	return serveSpace(log, DataPlane{Namespace: h})
+	return serveSpace(log, DataPlane{Namespace: h, report: &report{mode: ModeServer}})
 }
 
 // serveSpace keeps base's Namespace and private fields; the rest comes from the
@@ -58,12 +58,10 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		var counters atomic.Pointer[ipc.SharedCounters]
 		go followCounters(ctx, s, &counters)
 
-		rep := &report{mode: ModeServer}
-		go answerReports(ctx, s, rep, log)
+		go answerReports(ctx, s, base.report, log)
 
 		dp := workerDataPlane(base, first, log, seeds)
 		dp.Map, dp.Maps, dp.Registry = m, maps, reg
-		dp.report = rep
 		dp.Inbound = SharedInbound(ctx, reg, s.Listeners)
 		dp.dnsUpstreams = ups.changed
 		// The space's own figures only.

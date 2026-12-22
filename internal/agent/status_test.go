@@ -1461,7 +1461,7 @@ func TestADeviceTheMapMakesAServerStops(t *testing.T) {
 	b.maps <- s.buildBoth(t, 2, func(a, b *netmap.Section) { b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer })
 	var st Status
 	eventually(t, func() bool { st = b.node.Status(); return st.ModeMismatch })
-	if h := st.Health(); st.DataPlane != nil || st.Listeners != 0 || st.Tunnel != TunnelStarting || st.MapVersion != 2 ||
+	if h := st.Health(); st.DataPlane != nil || st.Listeners != 0 || st.Tunnel != TunnelRemoved || st.MapVersion != 2 ||
 		!slices.Equal(h.Problems, []Problem{ProblemModeMismatch}) {
 		t.Fatalf("status %+v, health %+v", st, h)
 	}
