@@ -38,13 +38,13 @@ var exitNodeChanges atomic.Int64
 
 func (n *exitNode) change() error { exitNodeChanges.Add(1); return n.err }
 
-func (n *exitNode) Status() agent.Status                        { return n.st }
-func (n *exitNode) Connect(context.Context) error               { return n.change() }
-func (n *exitNode) Disconnect(context.Context) error            { return n.change() }
-func (n *exitNode) SetRulePreset(context.Context, string) error { return n.change() }
-func (n *exitNode) SetConnectOnBoot(bool) error                 { return n.change() }
-func (n *exitNode) SetKillSwitch(context.Context, bool) error   { return n.change() }
-func (n *exitNode) SetAllowLAN(context.Context, bool) error     { return n.change() }
+func (n *exitNode) Status() agent.Status                         { return n.st }
+func (n *exitNode) Connect(context.Context) error                { return n.change() }
+func (n *exitNode) Disconnect(context.Context) error             { return n.change() }
+func (n *exitNode) SetSplitTunnel(context.Context, string) error { return n.change() }
+func (n *exitNode) SetConnectOnBoot(bool) error                  { return n.change() }
+func (n *exitNode) SetKillSwitch(context.Context, bool) error    { return n.change() }
+func (n *exitNode) SetAllowLAN(context.Context, bool) error      { return n.change() }
 func (n *exitNode) Diagnose(context.Context, bool) agent.Diagnostics {
 	return agent.Diagnostics{Status: n.st}
 }
@@ -144,10 +144,10 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"kill-switch"}, values: []string{"off"}, partials: []partial{notEnforced(agent.KillSwitchRemoveFailed, removeFailed)}},
 		{path: []string{"allow-lan"}, values: []string{"off"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
 		{path: []string{"connect-on-boot"}, values: []string{"on"}, partials: []partial{serverMode}},
-		{path: []string{"rules", "preset"}, values: []string{"everything"}, partials: []partial{
-			{err: agent.ErrPresetUnavailable, code: "rule_preset_unavailable"},
-			{err: fmt.Errorf("%w: laying out failed", agent.ErrPresetNotEnforced), code: "rule_preset_not_enforced"},
-			{err: fmt.Errorf("%w: laying out failed", agent.ErrPresetIncomplete), code: "rule_preset_incomplete"},
+		{path: []string{"split-tunnel"}, values: []string{"off"}, partials: []partial{
+			{err: agent.ErrSplitTunnelUnavailable, code: "split_tunnel_unavailable"},
+			{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"},
+			{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelIncomplete), code: "split_tunnel_incomplete"},
 		}},
 	} {
 		line := func(flags ...string) []string { return slices.Concat(c.path, flags, c.values) }
@@ -188,17 +188,18 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 			rows = append(rows, exitRow{name: name + ": not reached, or in part: " + p.code, args: line("-socket", socket(p.err, p.st)), code: exitFailure, stdout: out, stderr: `\[` + p.code + `\]`, outcome: true})
 		}
 	}
-	rows = append(rows, exitRow{name: "rules preset: no such preset", args: []string{"rules", "preset", "-socket", socket(agent.ErrUnknownPreset, nil), "sometimes"}, code: exitUsage, stderr: `\[unknown_rule_preset\]`})
+	rows = append(rows, exitRow{name: "split-tunnel: no such preset", args: []string{"split-tunnel", "-socket", socket(agent.ErrUnknownSplitTunnel, nil), "sometimes"}, code: exitUsage, stderr: `\[unknown_split_tunnel\]`})
 
-	state, keys := m0State(t, "device-a")
+	state, keys := m0Node(t, "device-a")
 	dir := trusteddirtest.TempDir(t)
 	spec, mapFile, missing := "../../lab/maps/m0.yaml", filepath.Join(dir, "map.bin"), filepath.Join(dir, "missing.csv")
-	noMap := trusteddirtest.TempDir(t)
-	for _, name := range []string{agent.NodeKeyFile, agent.TrustFile} {
-		if err := os.WriteFile(filepath.Join(noMap, name), readTestFile(t, filepath.Join(state, name)), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	noMap, _ := m0Node(t, "device-a")
+	if err := os.Remove(mapPath(noMap)); err != nil {
+		t.Fatal(err)
 	}
+	line := func(command string, args ...string) []string { return append(strings.Fields(command), args...) }
+	newConfig, noNode := configPath(trusteddirtest.TempDir(t)), filepath.Join(dir, "nonode")
+	noNodeUp := line("up", "-config", configPath(state), "-data", noNode, "-no-config")
 	// Key directories that lack one file each: a file directly in a named
 	// directory is a named input, whichever it is.
 	without := func(file string) string {
@@ -231,19 +232,17 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		exitRow{name: "version: success", args: []string{"version"}, code: exitOK},
 		exitRow{name: "version: bad arguments", args: []string{"version", "now"}, code: exitUsage},
 		exitRow{name: "up: help", args: []string{"up", "-h"}, code: exitOK},
-		exitRow{name: "up: bad arguments", args: []string{"up", "-state", state, "now"}, code: exitUsage},
-		exitRow{name: "up: bad configuration", args: []string{"up", "-state", state, "-no-config", "-mode", "auto"}, code: exitConfig},
-		exitRow{name: "up: no config.json", args: []string{"up", "-state", state}, code: exitConfig, stderr: "thinkpol config init"},
-		exitRow{name: "up: missing map", args: []string{"up", "-state", noMap, "-no-config"}, code: exitNoInput},
-		exitRow{name: "up: missing state directory", args: []string{"up", "-state", filepath.Join(dir, "nostate")}, code: exitNoInput},
-		exitRow{name: "config init: success", args: []string{"config", "init", "-state", trusteddirtest.TempDir(t), "-mode", "tunnel"}, code: exitOK},
+		exitRow{name: "up: bad arguments", args: line("up", at(state, "now")...), code: exitUsage},
+		exitRow{name: "up: bad configuration", args: line("up", at(state, "-no-config", "-mode", "auto")...), code: exitConfig},
+		exitRow{name: "up: no config.json", args: line("up", at(state)...), code: exitConfig, stderr: "thinkpol config init"},
+		exitRow{name: "up: missing map", args: line("up", at(noMap, "-no-config")...), code: exitNoInput},
+		exitRow{name: "up: missing data directory", args: noNodeUp, code: exitNoInput},
+		exitRow{name: "config init: success", args: line("config init", "-config", newConfig, "-mode", "tunnel"), code: exitOK},
 		exitRow{name: "config init: bad arguments", args: []string{"config", "init", "-mode", "tunnel", "now"}, code: exitUsage},
-		exitRow{name: "config init: bad configuration", args: []string{"config", "init", "-state", state}, code: exitConfig},
-		exitRow{name: "config init: missing state directory", args: []string{"config", "init", "-state", filepath.Join(dir, "nostate"), "-mode", "tunnel"}, code: exitNoInput},
-		exitRow{name: "config check: success", args: []string{"config", "check", "-state", state, "-no-config"}, code: exitOK},
-		exitRow{name: "config check: bad arguments", args: []string{"config", "check", "-state", state, "now"}, code: exitUsage},
-		exitRow{name: "config check: bad configuration", args: []string{"config", "check", "-state", state}, code: exitConfig},
-		exitRow{name: "config check: missing state directory", args: []string{"config", "check", "-state", filepath.Join(dir, "nostate")}, code: exitNoInput},
+		exitRow{name: "config init: bad configuration", args: line("config init", "-config", configPath(state)), code: exitConfig},
+		exitRow{name: "config check: success", args: line("config check", at(state, "-no-config")...), code: exitOK},
+		exitRow{name: "config check: bad arguments", args: line("config check", at(state, "now")...), code: exitUsage},
+		exitRow{name: "config check: bad configuration", args: line("config check", at(state)...), code: exitConfig},
 		exitRow{name: "rollback: bad arguments", args: []string{"rollback", "now"}, code: exitUsage},
 		exitRow{name: "service install: bad arguments", args: []string{"service", "install", "now"}, code: exitUsage},
 		exitRow{name: "service install: a removed flag", args: []string{"service", "install", "-connect-on-boot", "on"}, code: exitUsage, stderr: `thinkpol connect-on-boot \[on\|off\]`},
@@ -277,12 +276,13 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	)
 	// Root reads whatever it is refused by its mode.
 	if !root {
-		unreadable, _ := m0State(t, "device-a")
-		if err := os.Chmod(unreadable, 0); err != nil {
+		unreadable, _ := m0Node(t, "device-a")
+		space := filepath.Dir(mapPath(unreadable))
+		if err := os.Chmod(space, 0); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = os.Chmod(unreadable, 0o700) })
-		rows = append(rows, exitRow{name: "up: unreadable state directory", args: []string{"up", "-state", unreadable}, code: exitNoPerm, stderr: "permission denied"})
+		t.Cleanup(func() { _ = os.Chmod(space, 0o700) })
+		rows = append(rows, exitRow{name: "up: unreadable space", args: line("up", at(unreadable, "-no-config")...), code: exitNoPerm, stderr: "permission denied"})
 	}
 	// Root (a lab node) would act on the host; an OS without a service
 	// manager refuses as unsupported first.

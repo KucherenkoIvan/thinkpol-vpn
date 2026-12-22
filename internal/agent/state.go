@@ -3,39 +3,45 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
-// The state directory holds exactly what a node needs to run (PRD S1) and nothing
-// else:
+// A node's files are in four places, each wiped for its own reason
+// (docs/design/configuration.md "Four places"):
 //
-//	node.key   the node's id and private keys in its space (0600)
-//	space.pub  the space's id and public keys: what every map is verified against
-//	map.bin    the latest map of the space: only the node's own section is readable
-//	blobs/     blobs the map names, each in a file named by its SHA-256 (hex)
-//	config.json  the operator's settings (ConfigFile)
-//	device.json  a member's toggles on a device (DeviceFile), once one was set
-//	crash-trace  a device's service's stderr: its last run's crash (CrashTraceFile)
+//	config.json     the operator's settings (Config.ConfigPath)
+//	<data>/space/   what makes it a node of its space (PRD S1):
+//	  node.key        its id and private keys
+//	  space.pub       the space's public keys: what every map is verified against
+//	  map.bin         the latest map: only the node's own section is readable
+//	  seeds/          a server's lists as provisioned, named as the cache's
+//	<data>/preferences.pb  the member's choices on a device (PreferencesFile)
+//	<data>/crash-trace     a device's service's stderr: its last run's crash (CrashTraceFile)
+//	<cache>/blobs/  a device's lists, each in a file named by its SHA-256 (hex)
 //
-// `thinkpol up` writes only device.json there, and on a device blobs/. A server
-// only reads blobs/, its seeds: what it fetches stays in its workers' memory. The
-// service manager writes crash-trace. No pid, lock or log file there or anywhere
-// else on disk (locks are on /run, a tmpfs; macOS has none: /private/var/db).
+// `thinkpol up` writes only preferences.pb and, on a device, blobs/; the service
+// manager writes crash-trace. A server keeps what it fetches in its workers' memory
+// alone. No pid, lock or log file there or anywhere else on disk (locks are on /run, a
+// tmpfs; macOS has none: /private/var/db).
 //
-// The directory, the key files, the map and the map's directory must be owned by
-// the node's user (or root) and writable by nobody else, and are never symlinks:
-// whoever could replace space.pub would decide which maps the node takes, and
-// whoever could replace map.bin could put back an older signed map, which the node
-// takes at its next start (a running node refuses anything older than what it has,
-// a starting one has only the file).
+// Every place and every file must be owned by the node's user (or root) and
+// writable by nobody else, on the way there too, and is never a symlink: whoever
+// could replace space.pub would decide which maps the node takes, and whoever could
+// replace map.bin could put back an older signed map, which the node takes at its
+// next start (a running node refuses anything older than what it has, a starting one
+// has only the file). Nobody else may read the files, space/ or blobs/.
 const (
+	SpaceDir    = "space"
 	NodeKeyFile = "node.key"
 	TrustFile   = "space.pub"
 	MapFileName = "map.bin"
+	SeedDir     = "seeds"
 	BlobDir     = "blobs"
 )
 
@@ -54,64 +60,69 @@ type State struct {
 	// mapFile is what was read at MapPath, for noticing a change.
 	MapPath string
 	mapFile os.FileInfo
-	// Unexpected entries of the state directory are reported, not used.
+	// Unexpected entries of the data directory and space/ are reported, not used.
 	Unexpected []string
 	// Removed: Map is valid but has no section for the node (Section is
 	// empty).
 	Removed bool
-	// OwnMapUnused: MapPath is elsewhere but the state directory holds a
-	// map.bin too.
-	OwnMapUnused                 bool
-	Device                       DeviceSettings
-	hasDeviceFile, hasLocalRules bool
+	// OwnMapUnused: MapPath is elsewhere but space/ holds a map.bin too.
+	OwnMapUnused bool
+	Preferences  *preferencesv1.Preferences
 }
 
-// LoadState changes nothing. A valid map without a section for the node is no error:
-// State.Removed is set.
-func LoadState(dir, mapPath string) (State, error) {
+// LoadState reads and checks what a node located by cfg runs from, and changes
+// nothing. A valid map without a section for the node is no error: State.Removed is
+// set.
+func LoadState(cfg Config) (State, error) {
 	var st State
-	d, err := openTrustedDir(dir)
+	data, err := openTrustedDir(cfg.DataDir)
 	if err != nil {
-		return st, fmt.Errorf("state directory: %w", err)
+		return st, fmt.Errorf("data directory: %w", err)
 	}
-	defer func() { _ = d.Close() }()
-	names, err := d.names()
-	if err != nil {
-		return st, fmt.Errorf("state directory: %w", err)
+	defer func() { _ = data.Close() }()
+	if err := st.checkNames(data, SpaceDir, PreferencesFile, CrashTraceFile); err != nil {
+		return st, err
 	}
-	for _, name := range names {
-		switch {
-		case name == NodeKeyFile, name == TrustFile, name == BlobDir, name == ConfigFile, name == CrashTraceFile:
-		case name == DeviceFile:
-			st.hasDeviceFile = true
-		case name == LocalRulesFile:
-			st.hasLocalRules = true
-		case name == MapFileName:
-			st.OwnMapUnused = !samePath(filepath.Join(dir, MapFileName), mapPath)
-		case slices.Contains(neverOnANode, name):
-			return st, fmt.Errorf("%s: a space's private key has no place on a node; remove it and keep it where maps are built", filepath.Join(dir, name))
-		default:
-			st.Unexpected = append(st.Unexpected, name)
+	if st.Preferences, err = readPreferences(data); err != nil {
+		return st, err
+	}
+	if cfg.Mode == ModeDevice {
+		// Checked here for the operator to hear of it: the node itself only
+		// logs a list it can't store.
+		d, err := openPrivateDir(cfg.blobDir())
+		if err == nil {
+			_ = d.Close()
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return st, fmt.Errorf("cache: %w", err)
 		}
 	}
-	if err := st.loadDevice(d); err != nil {
+
+	space, err := openPrivateDir(cfg.spaceDir())
+	if err != nil {
+		return st, fmt.Errorf("space directory: %w", err)
+	}
+	defer func() { _ = space.Close() }()
+	if err := st.checkNames(space, NodeKeyFile, TrustFile, MapFileName, SeedDir); err != nil {
 		return st, err
 	}
-
-	data, _, err := d.read(NodeKeyFile, true, keyFileLimit)
+	b, _, err := space.read(NodeKeyFile, keyFileLimit)
 	if err != nil {
 		return st, err
 	}
-	if st.Keys, err = parseNodeKeys(filepath.Join(dir, NodeKeyFile), data); err != nil {
+	if st.Keys, err = parseNodeKeys(filepath.Join(space.path, NodeKeyFile), b); err != nil {
 		return st, err
 	}
-	if data, _, err = d.read(TrustFile, false, keyFileLimit); err != nil {
+	if b, _, err = space.read(TrustFile, keyFileLimit); err != nil {
 		return st, err
 	}
-	if st.Trust, err = parseTrust(filepath.Join(dir, TrustFile), data); err != nil {
+	if st.Trust, err = parseTrust(filepath.Join(space.path, TrustFile), b); err != nil {
 		return st, err
 	}
 
+	mapPath, own := cfg.MapPath(), filepath.Join(cfg.spaceDir(), MapFileName)
+	if _, err := os.Lstat(own); err == nil {
+		st.OwnMapUnused = !samePath(own, mapPath)
+	}
 	st.MapPath = mapPath
 	envelope, fi, err := readMap(mapPath)
 	if err != nil {
@@ -137,25 +148,18 @@ func LoadState(dir, mapPath string) (State, error) {
 	return st, nil
 }
 
-// loadDevice prefers DeviceFile: with both files, a start carried rules.local over
-// into it and stopped before removing it.
-func (st *State) loadDevice(d *trustedDir) error {
-	switch {
-	case st.hasDeviceFile:
-		data, _, err := d.read(DeviceFile, false, deviceFileLimit)
-		if err == nil {
-			st.Device, err = parseDeviceSettings(data)
-		}
-		if err != nil {
-			return &ConfigError{fmt.Errorf("%s: %w; fix it or remove it (every toggle is then at its default)", filepath.Join(d.path, DeviceFile), err)}
-		}
-	case st.hasLocalRules:
-		data, _, err := d.read(LocalRulesFile, false, deviceFileLimit)
-		if err == nil {
-			st.Device.Rules, err = parseLocalRules(data)
-		}
-		if err != nil {
-			return &ConfigError{fmt.Errorf("%s: %w; fix it or remove it (the device then follows the space's rules)", filepath.Join(d.path, LocalRulesFile), err)}
+func (st *State) checkNames(d *trustedDir, known ...string) error {
+	names, err := d.names()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		path := filepath.Join(d.path, name)
+		switch {
+		case slices.Contains(neverOnANode, name):
+			return &ConfigError{fmt.Errorf("%s: a space's private key has no place on a node; remove it and keep it where maps are built", path)}
+		case !slices.Contains(known, name):
+			st.Unexpected = append(st.Unexpected, path)
 		}
 	}
 	return nil
@@ -182,14 +186,14 @@ func openSection(m *netmap.Map, keys NodeKeys) (netmap.Section, error) {
 	return s, nil
 }
 
-// readMap applies the state directory's rules to the map file and its directory.
+// readMap checks the map file and its directory as any other place's.
 func readMap(path string) ([]byte, os.FileInfo, error) {
 	d, err := openTrustedDir(filepath.Dir(path))
 	if err != nil {
 		return nil, nil, fmt.Errorf("the map's directory: %w", err)
 	}
 	defer func() { _ = d.Close() }()
-	return d.read(filepath.Base(path), false, netmap.MaxEnvelopeSize)
+	return d.read(filepath.Base(path), netmap.MaxEnvelopeSize)
 }
 
 // mapChanged only decides whether to read: readMap checks what is read.

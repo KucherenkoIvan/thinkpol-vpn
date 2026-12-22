@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -24,7 +22,7 @@ import (
 )
 
 // The kill switch is in place while its toggle is on, or under the crash
-// posture (everything, all-but-domestic) while the connection is meant
+// posture (split tunnel off or domestic-direct) while the connection is meant
 // up, unless opted out; its rules are the entries, the direct
 // destinations and the TUN while connected, and the LAN with allow-LAN.
 func TestKillSwitchSettingsDecide(t *testing.T) {
@@ -36,11 +34,11 @@ func TestKillSwitchSettingsDecide(t *testing.T) {
 	}{
 		{"off", killSwitchSettings{failClosed: true}, true, false},
 		{"on, down on purpose", killSwitchSettings{on: true}, false, true},
-		{"everything, meant up", killSwitchSettings{failClosed: true, preset: rules.PresetEverything}, true, true},
-		{"all-but-domestic, meant up", killSwitchSettings{failClosed: true, preset: rules.PresetAllButDomestic}, true, true},
-		{"everything, disconnected", killSwitchSettings{failClosed: true, preset: rules.PresetEverything}, false, false},
-		{"everything, opted out", killSwitchSettings{preset: rules.PresetEverything}, true, false},
-		{"space, meant up", killSwitchSettings{failClosed: true, preset: rules.PresetSpace}, true, false},
+		{"off, meant up", killSwitchSettings{failClosed: true, splitTunnel: rules.SplitTunnelOff}, true, true},
+		{"domestic-direct, meant up", killSwitchSettings{failClosed: true, splitTunnel: rules.SplitTunnelDomesticDirect}, true, true},
+		{"off, disconnected", killSwitchSettings{failClosed: true, splitTunnel: rules.SplitTunnelOff}, false, false},
+		{"off, opted out", killSwitchSettings{splitTunnel: rules.SplitTunnelOff}, true, false},
+		{"space, meant up", killSwitchSettings{failClosed: true, splitTunnel: rules.SplitTunnelSpace}, true, false},
 	} {
 		if got := c.s.active(c.meantUp); got != c.want {
 			t.Errorf("%s: active %v, want %v", c.name, got, c.want)
@@ -134,9 +132,9 @@ func withKillSwitch(host *memKillSwitches, set func(*Config)) deviceOpt {
 	}}
 }
 
-// withPreset starts device b with its device file's preset.
-func withPreset(p rules.Preset) deviceOpt {
-	return deviceOpt{node: func(n *Node) { n.device.Rules.Preset = p }}
+// withSplitTunnel starts device b with the member's choice of p.
+func withSplitTunnel(p rules.SplitTunnel) deviceOpt {
+	return deviceOpt{node: func(n *Node) { n.preferences.SplitTunnel = splitTunnels[p].Enum() }}
 }
 
 // inPlace waits until host's kill switch holds what want says: nothing
@@ -203,13 +201,12 @@ func TestTheKillSwitchFollowsItsToggle(t *testing.T) {
 		t.Fatal(err)
 	}
 	inPlace(t, host, "none")
-	data, err := os.ReadFile(filepath.Join(b.node.cfg.StateDir, DeviceFile))
-	if err != nil || !strings.Contains(string(data), `"kill_switch": false`) || !strings.Contains(string(data), `"allow_lan": true`) {
-		t.Errorf("device file %s, %v", data, err)
+	if p := storedPreferences(t, b.node.cfg); p.KillSwitch == nil || p.GetKillSwitch() || !p.GetAllowLan() {
+		t.Errorf("stored %v", p)
 	}
 }
 
-// Under the everything preset with the toggle off, the kill switch is in
+// Under the off preset with the toggle off, the kill switch is in
 // place while the connection is meant up, so a crash or a stop leaves it
 // (in the down shape for a stop); a deliberate disconnect removes it.
 // Opted out, it never goes in.
@@ -220,7 +217,7 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 	ctx := context.Background()
 
 	host := &memKillSwitches{}
-	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withPreset(rules.PresetEverything))
+	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff))
 	b.tunnel(t, TunnelRunning)
 	inPlace(t, host, "connected")
 	if st := b.node.Status().KillSwitch; st.On || !st.Active {
@@ -249,7 +246,7 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 	}
 
 	out := &memKillSwitches{}
-	o := startDevice(t, s, reg, true, withKillSwitch(out, func(c *Config) { c.FailClosedAfterCrash = false }), withPreset(rules.PresetEverything))
+	o := startDevice(t, s, reg, true, withKillSwitch(out, func(c *Config) { c.FailClosedAfterCrash = false }), withSplitTunnel(rules.SplitTunnelOff))
 	o.tunnel(t, TunnelRunning)
 	time.Sleep(100 * time.Millisecond)
 	if st := o.node.Status().KillSwitch; out.rules() != nil || st.Active {
@@ -282,7 +279,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 	}
 	preset := func(t *testing.T, n *Node, p string) {
 		t.Helper()
-		if err := n.SetRulePreset(ctx, p); err != nil && !errors.Is(err, ErrPresetUnavailable) {
+		if err := n.SetSplitTunnel(ctx, p); err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
 			t.Fatal(err)
 		}
 	}
@@ -294,33 +291,33 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 		inPlace(t, host, "none")
 		host.slowBy(300 * time.Millisecond)
 
-		preset(t, b.node, "everything")
-		held(t, "rules preset everything", host, b.node, true, "connected")
+		preset(t, b.node, "off")
+		held(t, "split-tunnel off", host, b.node, true, "connected")
 		if err := b.node.Disconnect(ctx); err != nil {
 			t.Fatal(err)
 		}
 		held(t, "disconnect", host, b.node, false, "none")
-		if err := b.node.Connect(ctx); err != nil && !errors.Is(err, ErrPresetUnavailable) {
+		if err := b.node.Connect(ctx); err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
 			t.Fatal(err)
 		}
 		held(t, "connect", host, b.node, true, "connected")
 		preset(t, b.node, "space")
-		held(t, "rules preset space", host, b.node, false, "none")
+		held(t, "split-tunnel space", host, b.node, false, "none")
 	})
 
 	t.Run("waiting for a section", func(t *testing.T) {
 		host := &memKillSwitches{}
 		b := startDevice(t, s, reg, true, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, _ *Platform) {
-			writeFile(t, filepath.Join(c.StateDir, MapFileName), s.buildWithout(t, 1, s.b), 0o644)
+			writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
 		}})
 		eventually(t, func() bool { return b.node.Status().Removed })
 		inPlace(t, host, "none")
 		host.slowBy(300 * time.Millisecond)
 
-		preset(t, b.node, "everything")
-		held(t, "rules preset everything", host, b.node, true, "down")
+		preset(t, b.node, "off")
+		held(t, "split-tunnel off", host, b.node, true, "down")
 		preset(t, b.node, "space")
-		held(t, "rules preset space", host, b.node, false, "none")
+		held(t, "split-tunnel space", host, b.node, false, "none")
 	})
 
 	t.Run("failing", func(t *testing.T) {
@@ -338,8 +335,8 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 		}
 
 		host.failWith(errors.New("nftables says no"))
-		preset(t, b.node, "everything")
-		notEnforced(t, "rules preset everything", true, KillSwitchApplyFailed)
+		preset(t, b.node, "off")
+		notEnforced(t, "split-tunnel off", true, KillSwitchApplyFailed)
 		host.failWith(nil)
 		if err := b.node.SetAllowLAN(ctx, false); err != nil { // the loop's own retry may have run before failWith(nil)
 			t.Fatal(err)
@@ -365,7 +362,7 @@ func TestAStartTakesOverACrashedRunsKillSwitch(t *testing.T) {
 
 	host := &memKillSwitches{}
 	host.put(crashed)
-	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withPreset(rules.PresetEverything),
+	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff),
 		deviceOpt{prepare: func(_ *Config, p *Platform) {
 			p.NewTUN = func(string, int) (wgtun.Device, error) { return nil, errors.New("no TUN today") }
 		}})
@@ -384,7 +381,7 @@ func TestAStartTakesOverACrashedRunsKillSwitch(t *testing.T) {
 
 	host2 := &memKillSwitches{}
 	host2.put(crashed)
-	startDevice(t, s, reg, false, withKillSwitch(host2, nil), withPreset(rules.PresetEverything))
+	startDevice(t, s, reg, false, withKillSwitch(host2, nil), withSplitTunnel(rules.SplitTunnelOff))
 	inPlace(t, host2, "none")
 }
 
@@ -396,7 +393,7 @@ func TestAFailingKillSwitchIsReportedAndRetried(t *testing.T) {
 	startNode(t, reg, s.a, s.verified(t, 1))
 	host := &memKillSwitches{}
 	host.failWith(errors.New("nftables says no"))
-	b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.KillSwitch = true }))
+	b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = true }))
 	b.tunnel(t, TunnelRunning)
 	eventually(t, func() bool {
 		st := b.node.Status().KillSwitch
@@ -429,7 +426,7 @@ func TestAKillSwitchPfSkipsIsReported(t *testing.T) {
 	startNode(t, reg, s.a, s.verified(t, 1))
 	host := &memKillSwitches{}
 	host.failWith(pfSkip("en0"))
-	b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.KillSwitch = true }),
+	b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = true }),
 		deviceOpt{prepare: func(_ *Config, p *Platform) { p.KillSwitchReapply = 200 * time.Millisecond }})
 	b.tunnel(t, TunnelRunning)
 	eventually(t, func() bool {
@@ -459,10 +456,10 @@ func TestAStopAndAToggleApplyAHeldKillSwitch(t *testing.T) {
 			_, reg := memoryRegistry(t)
 			host := &memKillSwitches{}
 			host.failWith(pfSkip("en0"))
-			opts := []deviceOpt{withKillSwitch(host, func(c *Config) { c.KillSwitch = true })}
+			opts := []deviceOpt{withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = true })}
 			if removed {
 				opts = append(opts, deviceOpt{prepare: func(c *Config, _ *Platform) {
-					writeFile(t, filepath.Join(c.StateDir, MapFileName), s.buildWithout(t, 1, s.b), 0o644)
+					writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
 				}})
 			}
 			b := startDevice(t, s, reg, false, opts...)
@@ -655,9 +652,8 @@ func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
 	if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, ErrNotRunning) {
 		t.Fatalf("on with the node stopped: %v, want ErrNotRunning", err)
 	}
-	data, err := os.ReadFile(filepath.Join(b.node.cfg.StateDir, DeviceFile))
-	if err != nil || !strings.Contains(string(data), `"kill_switch": true`) {
-		t.Errorf("the stopped node's toggle isn't stored: %s, %v", data, err)
+	if p := storedPreferences(t, b.node.cfg); !p.GetKillSwitch() {
+		t.Errorf("the stopped node's toggle isn't stored: %v", p)
 	}
 }
 
@@ -671,7 +667,7 @@ func TestAToggleWhileTheMapMakesADeviceAServerIsNotApplied(t *testing.T) {
 	_, reg := memoryRegistry(t)
 	host := &memKillSwitches{}
 	b := startDevice(t, s, reg, false, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, _ *Platform) {
-		writeFile(t, filepath.Join(c.StateDir, MapFileName), s.buildWithout(t, 1, s.b), 0o644)
+		writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
 	}})
 	ctx := context.Background()
 	eventually(t, func() bool { return b.node.Status().Removed })
@@ -710,7 +706,7 @@ func TestTheKillSwitchStatusFollowsAMismatchAtOnce(t *testing.T) {
 	_, reg := memoryRegistry(t)
 	host := &memKillSwitches{}
 	b := startDevice(t, s, reg, false, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, _ *Platform) {
-		writeFile(t, filepath.Join(c.StateDir, MapFileName), s.buildWithout(t, 1, s.b), 0o644)
+		writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
 	}})
 	ctx := context.Background()
 	eventually(t, func() bool { return b.node.Status().Removed })
@@ -731,55 +727,6 @@ func TestTheKillSwitchStatusFollowsAMismatchAtOnce(t *testing.T) {
 		t.Fatalf("removed again: kill switch %+v, want on and enforced", st)
 	}
 	inPlace(t, host, "down")
-}
-
-// config.json's kill switch keys are the defaults until a member sets a
-// toggle; the device file keeps a member's toggles, and writes them only
-// once set.
-func TestKillSwitchSettingsComeFromTheNodeThenTheMember(t *testing.T) {
-	s := newTestSpace(t)
-	dir := s.stateDir(t, s.b, 1)
-	writeFile(t, filepath.Join(dir, ConfigFile), []byte(`{"mode": "tunnel", "device": {"fail_closed_after_crash": false, "defaults": {"kill_switch": true, "allow_lan": true}}, "transports": {"udp": {}}}`), 0o600)
-	cfg := testConfig(dir)
-	if err := ApplySettings(&cfg, configFlags(t)); err != nil {
-		t.Fatal(err)
-	}
-	if !cfg.KillSwitch || !cfg.AllowLAN || cfg.FailClosedAfterCrash {
-		t.Fatalf("config %+v", cfg)
-	}
-	n, err := Prepare(cfg, Logs{}, testPlatform())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ks := n.killSwitchSettings(); !ks.on || !ks.allowLAN || ks.failClosed {
-		t.Errorf("before a member set anything: %+v", ks)
-	}
-	if st := n.Status().KillSwitch; !st.On || !st.AllowLAN {
-		t.Errorf("status before a member set anything: %+v", st)
-	}
-	data, err := n.device.marshal()
-	if err != nil || strings.Contains(string(data), "kill_switch") || strings.Contains(string(data), "allow_lan") {
-		t.Errorf("unset toggles written: %s, %v", data, err)
-	}
-	off := false
-	n.settingsMu.Lock()
-	next := n.device
-	next.KillSwitch = &off
-	err = n.storeDevice(next)
-	n.settingsMu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ks := n.killSwitchSettings(); ks.on || !ks.allowLAN {
-		t.Errorf("after the member turned it off: %+v", ks)
-	}
-	n2, err := Prepare(cfg, Logs{}, testPlatform())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ks := n2.killSwitchSettings(); ks.on || !ks.allowLAN {
-		t.Errorf("the next start: %+v, want the member's off and the node's allow-LAN", ks)
-	}
 }
 
 // countingKillSwitch counts its Applies, keeps the direct timeout set
@@ -846,7 +793,7 @@ func TestTheKillSwitchIsReappliedAtEveryTick(t *testing.T) {
 // period.
 func TestTheKillSwitchDirectTimeoutIsThreePeriods(t *testing.T) {
 	s := newTestSpace(t)
-	cfg := testConfig(s.stateDir(t, s.b, 1))
+	cfg := testConfig(s.nodeDir(t, s.b, 1))
 	for set, want := range map[time.Duration]time.Duration{0: 30 * time.Second, 2 * time.Second: 6 * time.Second, time.Hour: 30 * time.Second} {
 		ks := &countingKillSwitch{}
 		plat := testPlatform()
@@ -954,7 +901,7 @@ func TestAStartNarrowsTheKillSwitchBeforeRestoringTheHost(t *testing.T) {
 	host.put(&firewall.KillSwitchRules{TUN: "thinkpol0", Mark: routetable.Mark, Allow: mustSet(t, "0.0.0.0/0"),
 		Upstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}})
 	atRestore := make(chan *firewall.KillSwitchRules, 4)
-	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withPreset(rules.PresetEverything),
+	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff),
 		deviceOpt{prepare: func(_ *Config, p *Platform) {
 			p.RestoreDNS = func() error { atRestore <- host.rules(); return nil }
 		}})
@@ -986,7 +933,7 @@ func TestADisconnectWaitedOutThroughAFailingStartIsHonouredAtTheNextStart(t *tes
 	service := func(c *Config, p *Platform) { c.Service, p.ConnectRecord = true, rec }
 	inTUN, release := make(chan struct{}), make(chan struct{})
 	entered, released := sync.OnceFunc(func() { close(inTUN) }), sync.OnceFunc(func() { close(release) })
-	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withPreset(rules.PresetEverything),
+	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff),
 		deviceOpt{prepare: func(c *Config, p *Platform) {
 			service(c, p)
 			p.NewTUN = func(string, int) (wgtun.Device, error) {
@@ -1016,7 +963,7 @@ func TestADisconnectWaitedOutThroughAFailingStartIsHonouredAtTheNextStart(t *tes
 	}
 	inPlace(t, host, "down") // the crash posture holds while the agent is down
 
-	next := startDevice(t, s, reg, true, withKillSwitch(host, nil), withPreset(rules.PresetEverything), deviceOpt{prepare: service})
+	next := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff), deviceOpt{prepare: service})
 	next.tunnel(t, TunnelStopped)
 	inPlace(t, host, "none")
 }
@@ -1033,7 +980,7 @@ func TestADisconnectTheCallerAbandonsLeavesTheNodesChoiceRecorded(t *testing.T) 
 	_ = rec.Save(true) // the member connected earlier in this boot
 	inTUN, release := make(chan struct{}), make(chan struct{})
 	entered, released := sync.OnceFunc(func() { close(inTUN) }), sync.OnceFunc(func() { close(release) })
-	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withPreset(rules.PresetEverything),
+	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff),
 		deviceOpt{prepare: func(c *Config, p *Platform) {
 			c.Service, p.ConnectRecord = true, rec
 			virtual := p.NewTUN
@@ -1072,7 +1019,7 @@ func TestAServerStartRemovesADeviceRunsKillSwitch(t *testing.T) {
 	host.put(&firewall.KillSwitchRules{Mark: routetable.Mark, Allow: mustSet(t, "203.0.113.50/32")})
 	plat := testPlatform()
 	plat.NewKillSwitch = host.new
-	n, err := Prepare(serverConfig(s.stateDir(t, s.a, 1)), Logs{}, plat)
+	n, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, plat)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1089,8 +1036,8 @@ func TestAKillSwitchNotAppliedYetIsSaidSo(t *testing.T) {
 	s := newTestSpace(t)
 	plat := testPlatform()
 	plat.NewKillSwitch = (&memKillSwitches{}).new
-	cfg := testConfig(s.stateDir(t, s.b, 1))
-	cfg.KillSwitch = true
+	cfg := testConfig(s.nodeDir(t, s.b, 1))
+	cfg.Defaults.KillSwitch = true
 	n, err := Prepare(cfg, Logs{}, plat)
 	if err != nil {
 		t.Fatal(err)

@@ -33,21 +33,22 @@ service LocalService {
   rpc Disconnect(DisconnectRequest) returns (DisconnectResponse);
   // ListSpaces lists the spaces the node is enrolled in; one is active.
   rpc ListSpaces(ListSpacesRequest) returns (ListSpacesResponse);
-  // SetRulePreset switches the device's routing rules to a preset
-  // ("space", the space's own rules; "everything"; "all-but-domestic")
-  // and stores the choice in the device's settings file, which only the
-  // service writes. INVALID_ARGUMENT "unknown_rule_preset" for
-  // another name; FAILED_PRECONDITION "rule_preset_unavailable" when the
-  // space can't build it (the choice is kept, enforced failing closed),
-  // "server_mode" on a server.
-  rpc SetRulePreset(SetRulePresetRequest) returns (SetRulePresetResponse);
+  // SetSplitTunnel sets what the device sends into the tunnel: "space",
+  // what the space's rules say; "off", everything but the local ranges;
+  // "domestic-direct", that but the space's domestic list. The choice is
+  // stored in the device's preferences, which only the service writes.
+  // INVALID_ARGUMENT "unknown_split_tunnel" for another name;
+  // FAILED_PRECONDITION "split_tunnel_unavailable" when the space can't
+  // build it (the choice is kept, enforced failing closed), "server_mode"
+  // on a server.
+  rpc SetSplitTunnel(SetSplitTunnelRequest) returns (SetSplitTunnelResponse);
   // SetConnectOnBoot sets whether the service connects the device at a
-  // boot's first start, stored in the device's settings file, which only
+  // boot's first start, stored in the device's preferences, which only
   // the service writes; it takes effect at the next boot (GetStatus shows
   // it). FAILED_PRECONDITION "server_mode" on a server.
   rpc SetConnectOnBoot(SetConnectOnBootRequest) returns (SetConnectOnBootResponse);
   // SetKillSwitch turns the device's kill switch on or off, stored in the
-  // device's settings file, in effect at once: while it is on and the
+  // device's preferences, in effect at once: while it is on and the
   // tunnel is down, nothing leaves but traffic to the entries (and the
   // LAN with allow-LAN). FAILED_PRECONDITION "server_mode" on a server.
   rpc SetKillSwitch(SetKillSwitchRequest) returns (SetKillSwitchResponse);
@@ -99,11 +100,11 @@ message ListSpacesResponse {
   repeated Space spaces = 1;
 }
 
-message SetRulePresetRequest {
-  string preset = 1;
+message SetSplitTunnelRequest {
+  string split_tunnel = 1;
 }
 
-message SetRulePresetResponse {
+message SetSplitTunnelResponse {
   Status status = 1;
 }
 
@@ -536,13 +537,13 @@ message Status {
   // A server's workers, one per space, and its public listeners.
   repeated Worker workers = 9;
   repeated PublicListener public_listeners = 10;
-  // A device's rule preset, from its local rules file ("space" when it
-  // has none), and whether its data plane enforces it yet.
-  string rule_preset = 11;
+  // A device's split tunnel, as SetSplitTunnel names it, and whether its
+  // data plane enforces it yet.
+  string split_tunnel = 11;
   bool rules_enforced = 12;
-  // The map can't build the preset (no chain, or no domestic list): it is
+  // The map can't build it (no chain, or no domestic list): it is
   // enforced failing closed until it can.
-  bool rule_preset_unavailable = 13;
+  bool split_tunnel_unavailable = 13;
   // A server's uplink and what it carries.
   Uplink uplink = 14;
   // The maps the node was given and refused since it started: invalid,
@@ -550,8 +551,8 @@ message Status {
   // isn't counted). One that keeps growing is someone handing it maps it
   // refuses.
   uint64 maps_refused = 15;
-  // A device's connect-on-boot, from its settings file: whether the
-  // service connects it at a boot's first start.
+  // A device's connect-on-boot: whether the service connects it at a
+  // boot's first start.
   bool connect_on_boot = 16;
   // The previous run under a device's service crashed or exited with an
   // error: it left a trace on its stderr, which Diagnose's last_run has.
@@ -586,13 +587,12 @@ message Reach {
 
 // KillSwitch is a device's kill switch.
 message KillSwitch {
-  // The toggles in effect: the device's settings file's, else the node's
-  // defaults.
+  // The toggles in effect: the member's, else config.json's defaults.
   bool on = 1;
   bool allow_lan = 2;
   // The rules are meant to be in place now: the toggle is on, or the
-  // connection is meant up under the "everything" or "all-but-domestic"
-  // preset (the crash posture).
+  // connection is meant up with the split tunnel "off" or
+  // "domestic-direct" (the crash posture).
   bool active = 3;
   // The host holds what is meant (in place, or rightly not); error says
   // why not: "apply_failed", "remove_failed", "unsupported",
@@ -626,7 +626,7 @@ enum RouteScope {
   // Everything but what the rules send direct (the default).
   ROUTE_SCOPE_ALL = 1;
   // The other nodes' overlay addresses alone, beside another VPN that
-  // keeps everything else: the rules, chains and rule preset don't
+  // keeps everything else: the rules, chains and split tunnel don't
   // apply, names outside the space resolve direct, and there is no kill
   // switch or IPv6 leak guard.
   ROUTE_SCOPE_OVERLAY = 2;

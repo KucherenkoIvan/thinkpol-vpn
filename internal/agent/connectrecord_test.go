@@ -5,12 +5,13 @@ package agent
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
+	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // Under the service (-service) a device comes back, in the
@@ -31,7 +32,7 @@ func TestARestartInTheSameBootKeepsTheLastConnectRequest(t *testing.T) {
 		return deviceOpt{prepare: func(c *Config, p *Platform) {
 			c.Service = onBoot != ""
 			if onBoot != "" {
-				writeFile(t, filepath.Join(c.StateDir, DeviceFile), []byte(`{"connect_on_boot": `+strconv.FormatBool(onBoot == "on")+"}\n"), 0o600)
+				writePreferences(t, *c, &preferencesv1.Preferences{ConnectOnBoot: proto.Bool(onBoot == "on")})
 			}
 			p.ConnectRecord = fileConnectRecord{dir: dir, boot: bootOf(boot)}
 		}}
@@ -142,7 +143,7 @@ func TestARequestWhileRemovedIsRecorded(t *testing.T) {
 	_, reg := memoryRegistry(t)
 	rec := &memConnectRecord{}
 	b := startDevice(t, s, reg, false, deviceOpt{prepare: func(c *Config, p *Platform) {
-		writeFile(t, filepath.Join(c.StateDir, MapFileName), s.buildWithout(t, 1, s.b), 0o644)
+		writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
 		c.Service = true
 		p.ConnectRecord = rec
 	}})
@@ -161,7 +162,7 @@ func TestARequestWhileRemovedIsRecorded(t *testing.T) {
 }
 
 // Connect-on-boot is the member's toggle: set through the node (the local
-// API's SetConnectOnBoot), stored in the device file 0600, shown in the
+// API's SetConnectOnBoot), stored in preferences.pb, shown in the
 // status, and read at the next boot's first start, not before. A server
 // refuses it.
 func TestConnectOnBootIsTheDevicesToggle(t *testing.T) {
@@ -169,13 +170,13 @@ func TestConnectOnBootIsTheDevicesToggle(t *testing.T) {
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
 	dir := filepath.Join(trusteddirtest.TempDir(t), "thinkpol")
-	var state string
+	var data string
 	service := func(boot string) deviceOpt {
 		return deviceOpt{prepare: func(c *Config, p *Platform) {
-			if state == "" {
-				state = c.StateDir
+			if data == "" {
+				data = c.DataDir
 			}
-			c.StateDir, c.Service = state, true
+			c.DataDir, c.Service = data, true
 			p.ConnectRecord = fileConnectRecord{dir: dir, boot: bootOf(boot)}
 		}}
 	}
@@ -188,22 +189,18 @@ func TestConnectOnBootIsTheDevicesToggle(t *testing.T) {
 		b.done <- nil // for the cleanup
 	}
 
-	// No device file: off. Turned on, it is stored and shown, and this
+	// No preferences: off. Turned on, it is stored and shown, and this
 	// boot's device stays as it is.
 	b := startDevice(t, s, reg, true, service("boot-1"))
 	b.tunnel(t, TunnelStopped)
 	if b.node.Status().ConnectOnBoot {
-		t.Fatal("connect-on-boot on without a device file")
+		t.Fatal("connect-on-boot on without preferences")
 	}
 	if err := b.node.SetConnectOnBoot(true); err != nil {
 		t.Fatal(err)
 	}
 	if !b.node.Status().ConnectOnBoot {
 		t.Fatal("the status doesn't show connect-on-boot on")
-	}
-	file := filepath.Join(state, DeviceFile)
-	if fi, err := os.Lstat(file); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("the device file: %v %v", fi, err)
 	}
 	b.tunnel(t, TunnelStopped)
 	restart(b)
@@ -226,7 +223,7 @@ func TestConnectOnBootIsTheDevicesToggle(t *testing.T) {
 	}
 
 	// A server serves whenever it runs.
-	a, err := Prepare(serverConfig(s.stateDir(t, s.a, 1)), Logs{}, testPlatform())
+	a, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, testPlatform())
 	if err != nil {
 		t.Fatal(err)
 	}

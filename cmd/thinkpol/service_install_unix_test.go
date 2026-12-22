@@ -25,8 +25,9 @@ import (
 // install refused for an agent run by hand, or for a binary directory others
 // can change, writes none: the next up -no-config would be refused for it.
 func TestServiceInstallWritesTheMissingConfig(t *testing.T) {
-	state, _ := m0State(t, "device-a")
-	file := filepath.Join(state, agent.ConfigFile)
+	state, _ := m0Node(t, "device-a")
+	file := configPath(state)
+	cfg := agent.Config{ConfigPath: file, DataDir: filepath.Join(state, "data"), CacheDir: filepath.Join(state, "cache")}
 	root := trusteddirtest.TempDir(t)
 	for _, dir := range []string{"run/systemd/system", "etc/systemd/system"} {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
@@ -50,7 +51,7 @@ func TestServiceInstallWritesTheMissingConfig(t *testing.T) {
 			}
 			return "", nil
 		},
-		Prepare:  func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(state, init) },
+		Prepare:  func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(cfg, init) },
 		LockHost: func() (func(), error) { return func() {}, lockErr },
 	}
 	install := func(args ...string) error {
@@ -92,7 +93,7 @@ func TestServiceInstallWritesTheMissingConfig(t *testing.T) {
 	if err := install("-mode", "network"); err != nil || ran == 0 || !strings.Contains(out.String(), "wrote "+file) {
 		t.Fatalf("no file, init's flags: %v, %d tools run, said\n%s", err, ran, &out)
 	}
-	mustRunCLI(t, "config", "check", "-state", state)
+	mustRunCLI(t, "config", "check", "-config", file)
 	if err := install(); err != nil {
 		t.Fatalf("with the file: %v", err)
 	}

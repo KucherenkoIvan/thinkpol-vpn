@@ -23,7 +23,7 @@ type Node interface {
 	Status() agent.Status
 	Connect(ctx context.Context) error
 	Disconnect(ctx context.Context) error
-	SetRulePreset(ctx context.Context, preset string) error
+	SetSplitTunnel(ctx context.Context, preset string) error
 	SetConnectOnBoot(on bool) error
 	SetKillSwitch(ctx context.Context, on bool) error
 	SetAllowLAN(ctx context.Context, on bool) error
@@ -196,14 +196,14 @@ func nodeError(err error) error {
 		return ErrKillSwitchOverlayRoutes
 	case errors.Is(err, agent.ErrNotRunning):
 		return ErrNotRunning
-	case errors.Is(err, agent.ErrUnknownPreset):
-		return ErrUnknownPreset
-	case errors.Is(err, agent.ErrPresetNotEnforced):
-		return ErrPresetNotEnforced
-	case errors.Is(err, agent.ErrPresetIncomplete):
-		return ErrPresetIncomplete
-	case errors.Is(err, agent.ErrPresetUnavailable):
-		return ErrPresetUnavailable
+	case errors.Is(err, agent.ErrUnknownSplitTunnel):
+		return ErrUnknownSplitTunnel
+	case errors.Is(err, agent.ErrSplitTunnelNotEnforced):
+		return ErrSplitTunnelNotEnforced
+	case errors.Is(err, agent.ErrSplitTunnelIncomplete):
+		return ErrSplitTunnelIncomplete
+	case errors.Is(err, agent.ErrSplitTunnelUnavailable):
+		return ErrSplitTunnelUnavailable
 	case errors.Is(err, agent.ErrDNSUnprotected):
 		return dnsUnprotected(dns.Causes(err))
 	case errors.As(err, &se):
@@ -218,11 +218,11 @@ func (s *server) ListSpaces(context.Context, *localapiv1.ListSpacesRequest) (*lo
 	return &localapiv1.ListSpacesResponse{Spaces: []*localapiv1.Space{{Id: s.node.Status().Space.String(), Active: true}}}, nil
 }
 
-func (s *server) SetRulePreset(ctx context.Context, req *localapiv1.SetRulePresetRequest) (*localapiv1.SetRulePresetResponse, error) {
-	if err := s.node.SetRulePreset(ctx, req.GetPreset()); err != nil {
+func (s *server) SetSplitTunnel(ctx context.Context, req *localapiv1.SetSplitTunnelRequest) (*localapiv1.SetSplitTunnelResponse, error) {
+	if err := s.node.SetSplitTunnel(ctx, req.GetSplitTunnel()); err != nil {
 		return nil, nodeError(err)
 	}
-	return &localapiv1.SetRulePresetResponse{Status: s.status()}, nil
+	return &localapiv1.SetSplitTunnelResponse{Status: s.status()}, nil
 }
 
 func (s *server) SetConnectOnBoot(_ context.Context, req *localapiv1.SetConnectOnBootRequest) (*localapiv1.SetConnectOnBootResponse, error) {

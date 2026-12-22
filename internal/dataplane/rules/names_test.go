@@ -104,14 +104,14 @@ func TestNamesBlockUnknownActionsAndKeepUnknownMatchersFailClosed(t *testing.T) 
 }
 
 // The effective list a device gets, presets included, decides names the
-// same way: "everything" sends every name through the chain.
+// same way: "off" sends every name through the chain.
 func TestNamesFollowPresets(t *testing.T) {
 	space := []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.Direct}}
 	own, err := netmap.ParseRule("domain-suffix:example.ru -> direct")
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries, err := Effective(space, netmap.RulePresets{Chain: "nl"}, Local{Preset: PresetEverything, Rules: []netmap.Rule{own}})
+	entries, err := Effective(space, netmap.RulePresets{Chain: "nl"}, Local{SplitTunnel: SplitTunnelOff, Rules: []netmap.Rule{own}})
 	if err != nil {
 		t.Fatal(err)
 	}

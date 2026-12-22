@@ -50,7 +50,7 @@ var methodAccess = map[string]Access{
 	localapiv1.LocalService_ListSpaces_FullMethodName:       AccessControl,
 	localapiv1.LocalService_Connect_FullMethodName:          AccessControl,
 	localapiv1.LocalService_Disconnect_FullMethodName:       AccessControl,
-	localapiv1.LocalService_SetRulePreset_FullMethodName:    AccessControl,
+	localapiv1.LocalService_SetSplitTunnel_FullMethodName:   AccessControl,
 	localapiv1.LocalService_SetConnectOnBoot_FullMethodName: AccessControl,
 	localapiv1.LocalService_SetKillSwitch_FullMethodName:    AccessControl,
 	localapiv1.LocalService_SetAllowLAN_FullMethodName:      AccessControl,

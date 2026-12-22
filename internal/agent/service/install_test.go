@@ -898,15 +898,13 @@ func TestInstallRefusesAServerOfAContainer(t *testing.T) {
 				t.Fatal(err)
 			}
 			unit := h.unitRunning
-			state := filepath.Join(trusteddirtest.TempDir(t), "state")
-			if err := os.Mkdir(state, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			dir := trusteddirtest.TempDir(t)
+			cfg := agent.Config{ConfigPath: filepath.Join(dir, agent.ConfigFile), DataDir: dir, CacheDir: dir}
 			file := `{"mode": "server", "server": {` + isolation + `"relay": {}}, "transports": {"udp": {}}}`
-			if err := os.WriteFile(filepath.Join(state, agent.ConfigFile), []byte(file), 0o600); err != nil {
+			if err := os.WriteFile(cfg.ConfigPath, []byte(file), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			in.Prepare = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(state, init) }
+			in.Prepare = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(cfg, init) }
 			in.Run = func(_ context.Context, tool string, args ...string) (string, error) {
 				t.Errorf("ran %s %v", tool, args)
 				return "", nil

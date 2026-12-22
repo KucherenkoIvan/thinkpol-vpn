@@ -44,7 +44,11 @@ const (
 
 func writeConfigFile(t *testing.T, state, data string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(state, agent.ConfigFile), []byte(data), 0o600); err != nil {
+	path := configPath(state)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -53,8 +57,8 @@ func writeConfigFile(t *testing.T, state, data string) {
 // (78) from up and from config check alike, in the same words, naming the
 // file and the key, or the flag.
 func TestUpAndConfigCheckRefuseTheSame(t *testing.T) {
-	state, _ := m0State(t, "device-a")
-	file := filepath.Join(state, agent.ConfigFile)
+	state, _ := m0Node(t, "device-a")
+	file := configPath(state)
 	const good = `{"mode": "tunnel", "transports": {"udp": {}}}`
 	for name, tc := range map[string]struct {
 		file string // "": none
@@ -87,7 +91,7 @@ func TestUpAndConfigCheckRefuseTheSame(t *testing.T) {
 			}
 			var said []string
 			for _, cmd := range []string{"config check", "up"} {
-				code, stdout, stderr := runCLI(t, append(append(strings.Fields(cmd), "-state", state), tc.args...)...)
+				code, stdout, stderr := runCLI(t, append(append(strings.Fields(cmd), at(state)...), tc.args...)...)
 				for _, want := range tc.want {
 					if code != exitConfig || stdout != "" || !strings.Contains(stderr, want) {
 						t.Errorf("%s: exit %d, stdout %q, stderr %q, want %q", cmd, code, stdout, stderr, want)
@@ -121,11 +125,11 @@ func TestConfigCheckRefusesAModeTheOSCannotRun(t *testing.T) {
 	})
 	state := trusteddirtest.TempDir(t)
 	writeConfigFile(t, state, `{"mode": "server", "server": {"isolation": "supervisor", "relay": {}}, "transports": {"udp": {}}}`)
-	if code, stdout, stderr := runCLI(t, "config", "check", "-state", state); code != exitConfig || stdout != "" || !strings.Contains(stderr, "not on this OS") {
+	if code, stdout, stderr := runCLI(t, "config", "check", "-config", configPath(state)); code != exitConfig || stdout != "" || !strings.Contains(stderr, "not on this OS") {
 		t.Errorf("a server: exit %d, %q, %q", code, stdout, stderr)
 	}
 	writeConfigFile(t, state, `{"mode": "tunnel", "transports": {"udp": {}}}`)
-	if code, stdout, stderr := runCLI(t, "config", "check", "-state", state); code != exitOK {
+	if code, stdout, stderr := runCLI(t, "config", "check", "-config", configPath(state)); code != exitOK {
 		t.Errorf("a device: exit %d, %q, %q", code, stdout, stderr)
 	}
 }
@@ -149,7 +153,7 @@ func TestConfigCheckRefusesAContainersServerOnAHost(t *testing.T) {
 	}
 	check := func(config string) (int, string, string) {
 		writeConfigFile(t, state, config)
-		return runCLI(t, "config", "check", "-state", state)
+		return runCLI(t, "config", "check", "-config", configPath(state))
 	}
 	checkConfined = func() error { return errors.New("this is a host") }
 	for name, config := range onlyInAContainer {
@@ -181,12 +185,12 @@ func TestConfigCheckTakesWhatConfigInitWrites(t *testing.T) {
 	} {
 		t.Run(mode, func(t *testing.T) {
 			state := trusteddirtest.TempDir(t)
-			file := filepath.Join(state, agent.ConfigFile)
-			initArgs := append([]string{"config", "init", "-state", state, "-mode", mode}, args...)
+			file := configPath(state)
+			initArgs := append([]string{"config", "init", "-config", file, "-mode", mode}, args...)
 			if out := mustRunCLI(t, initArgs...); out != "wrote "+file+"\n" {
 				t.Errorf("init says %q", out)
 			}
-			if out := mustRunCLI(t, "config", "check", "-state", state); out != "ok\n" {
+			if out := mustRunCLI(t, "config", "check", "-config", configPath(state)); out != "ok\n" {
 				t.Errorf("check says %q", out)
 			}
 			before := readTestFile(t, file)

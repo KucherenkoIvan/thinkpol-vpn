@@ -14,7 +14,7 @@ import (
 )
 
 // TestNoIPv6LeavesAroundTheTunnel is TP-021's capture: while device-a is
-// connected ("all but domestic", lab/maps/routetable.yaml), no IPv6
+// connected ("domestic-direct", lab/maps/routetable.yaml), no IPv6
 // packet leaves its physical interface but to what the rules send direct
 // (the domestic site, the lab's own unique-local networks, the link
 // itself) and the link to its entry: not from sockets bound to the
@@ -52,7 +52,7 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 	waitLog(t, srv, workerApplied(v1))
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced)
 	waitLog(t, up, `msg="blob fetched" .*name=dm`)
-	dev.MustExec(t, "thinkpol", "rules", "preset", "all-but-domestic")
+	dev.MustExec(t, "thinkpol", "split-tunnel", "domestic-direct")
 	s4, _ := space.overlay(1)
 	ping(t, dev, s4)
 

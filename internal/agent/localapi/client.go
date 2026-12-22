@@ -113,8 +113,8 @@ func (c *Client) Spaces(ctx context.Context) ([]*localapiv1.Space, error) {
 	return sanitized(resp).GetSpaces(), nil
 }
 
-func (c *Client) SetRulePreset(ctx context.Context, preset string) (*localapiv1.Status, error) {
-	resp, err := c.api.SetRulePreset(ctx, &localapiv1.SetRulePresetRequest{Preset: preset})
+func (c *Client) SetSplitTunnel(ctx context.Context, splitTunnel string) (*localapiv1.Status, error) {
+	resp, err := c.api.SetSplitTunnel(ctx, &localapiv1.SetSplitTunnelRequest{SplitTunnel: splitTunnel})
 	if err != nil {
 		return nil, c.explain(err)
 	}
@@ -123,14 +123,25 @@ func (c *Client) SetRulePreset(ctx context.Context, preset string) (*localapiv1.
 
 // ConnectOnBoot fails with ErrServerMode on a server.
 func (c *Client) ConnectOnBoot(ctx context.Context) (bool, error) {
+	st, err := c.deviceStatus(ctx)
+	return st.GetConnectOnBoot(), err
+}
+
+// SplitTunnel fails with ErrServerMode on a server.
+func (c *Client) SplitTunnel(ctx context.Context) (string, error) {
+	st, err := c.deviceStatus(ctx)
+	return st.GetSplitTunnel(), err
+}
+
+func (c *Client) deviceStatus(ctx context.Context) (*localapiv1.Status, error) {
 	st, err := c.Status(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if st.GetMode() == localapiv1.Mode_MODE_SERVER {
-		return false, &clientError{refusalMsg(ErrServerMode, ""), ErrServerMode}
+		return nil, &clientError{refusalMsg(ErrServerMode, ""), ErrServerMode}
 	}
-	return st.GetConnectOnBoot(), nil
+	return st, nil
 }
 
 func (c *Client) SetConnectOnBoot(ctx context.Context, on bool) (*localapiv1.Status, error) {

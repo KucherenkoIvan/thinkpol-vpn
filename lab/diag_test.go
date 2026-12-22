@@ -395,7 +395,7 @@ type ipLink struct {
 }
 
 // TestDiagShowsWhatTheHostHolds runs device-a in route-table mode with the
-// "all but domestic" preset, as TestRouteTableSendsOnlyDirectAroundTheTunnel
+// "domestic-direct" preset, as TestRouteTableSendsOnlyDirectAroundTheTunnel
 // does, and checks `thinkpol diag` against what the host's own tools
 // report. No snapshot shows a key.
 func TestDiagShowsWhatTheHostHolds(t *testing.T) {
@@ -424,13 +424,13 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 
 	srv := startUp(t, server)
 	// The crash posture (TP-048) would put the kill switch in place under
-	// "all but domestic", and its chain would refuse the guard's test
+	// "domestic-direct", and its chain would refuse the guard's test
 	// ping before the guard's counts it: both are last at output.
 	up := startUp(t, dev, "-device.fail-closed-after-crash=false")
 	waitLog(t, srv, workerApplied(v1))
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced)
 	waitLog(t, up, `msg="blob fetched" .*name=dm`)
-	dev.MustExec(t, "thinkpol", "rules", "preset", "all-but-domestic")
+	dev.MustExec(t, "thinkpol", "split-tunnel", "domestic-direct")
 	s4, _ := space.overlay(1)
 	ping(t, dev, s4)
 

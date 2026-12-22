@@ -326,20 +326,20 @@ func byteCount(n uint64) string {
 }
 
 func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
-	if p := st.GetRulePreset(); p != "" {
+	if p := st.GetSplitTunnel(); p != "" {
 		switch {
 		case st.GetRouteScope() == localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY:
 			p += " (doesn't apply: this device routes the overlay alone)"
-		case st.GetRulePresetUnavailable():
+		case st.GetSplitTunnelUnavailable():
 			p += " (unavailable in this space: failing closed)"
 		case !st.GetRulesEnforced() && st.GetDataPlane() != nil:
 			p += " (not enforced yet: laying it out failed, retrying)"
-		case slices.Contains(st.GetHealth().GetProblems(), string(agent.ProblemPresetIncomplete)):
+		case slices.Contains(st.GetHealth().GetProblems(), string(agent.ProblemSplitTunnelIncomplete)):
 			p += " (in place; laying out the rest of it failed, retrying)"
 		case !st.GetRulesEnforced():
 			p += " (applies once the tunnel runs)"
 		}
-		line("rule preset:\t%s", p)
+		line("split tunnel:\t%s", p)
 	}
 	if st.GetRouteScope() == localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY {
 		line("routes:\toverlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; no kill switch or IPv6 guard)")

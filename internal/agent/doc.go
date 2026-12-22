@@ -340,7 +340,7 @@
 // be written is logged and the node goes ahead; one that can't be read is
 // logged and connect-on-boot decides.
 //
-// A rule preset chosen through the local API ([Node.SetRulePreset]) is
+// A split tunnel chosen through the local API ([Node.SetSplitTunnel]) is
 // taken by the goroutine that runs the data plane: it stores the preset
 // in [DeviceFile], hands it to the engine ([dataplane.Engine.SetRules])
 // at once, and only then has Status show it. With no data plane running
@@ -351,26 +351,26 @@
 // caller gave up first) changes nothing, and a store that fails leaves
 // the old preset everywhere. Status says the preset is enforced
 // (RulesEnforced) only while the engine's router enforces that preset
-// ([dataplane.RuleStatus.Preset]); while the data plane switches, it
+// ([dataplane.RuleStatus.SplitTunnel]); while the data plane switches, it
 // shows the new preset as soon as the router enforces it, as the OS
 // routing table catches up. When laying it out fails, the engine keeps
 // the preset all the same, and the failure is told by where it left the
 // router. Failing before the router took it, the router keeps the preset
 // it had: the stored one is shown as not enforced yet
-// ([ProblemPresetNotEnforced]) and the caller gets
-// [ErrPresetNotEnforced]. Failing after (an exit's device, or the OS
+// ([ProblemSplitTunnelNotEnforced]) and the caller gets
+// [ErrSplitTunnelNotEnforced]. Failing after (an exit's device, or the OS
 // routing table, once the router's table changed), the router enforces
 // the new preset with the rest missing: it is shown enforced and
-// incomplete ([ProblemPresetIncomplete]; a chain's exit without its
+// incomplete ([ProblemSplitTunnelIncomplete]; a chain's exit without its
 // device drops that chain's traffic) and the caller gets
-// [ErrPresetIncomplete]. Either way the data plane retries with its next
+// [ErrSplitTunnelIncomplete]. Either way the data plane retries with its next
 // Apply, which lays out the preset the engine kept.
 //
 // The device file ([DeviceFile], device.json in the state directory) is
 // the member's toggles ([DeviceSettings]), as strict as config.json, 0600:
 //
 //	connect_on_boot  true or false: the service connects at a boot's first start
-//	rule_preset      "space", "everything" or "all-but-domestic"
+//	split_tunnel      "space", "off" or "domestic-direct"
 //	rules            the device's own rules, ahead of the preset's, each "match -> action"
 //	kill_switch      true or false: the kill switch (below); once a member set it
 //	allow_lan        true or false: whether the kill switch lets the LAN out; once set
@@ -391,7 +391,7 @@
 // kept by the goroutine that runs the node, never by the route table: it
 // outlives a disconnect, a stop and a crash. It is in place when the
 // toggle is on (the device file's kill_switch, else the node's), and,
-// the toggle off, under the "everything" and "all but domestic" presets
+// the toggle off, under the "off" and "domestic-direct" presets
 // while the connection is meant up (connecting, connected, retrying,
 // removed), unless config.json opts out (device.fail_closed_after_crash): the
 // crash posture, so a crash leaves it. Otherwise it is removed, and
@@ -429,7 +429,7 @@
 // was acted on, with a [KillSwitchNotEnforcedError] if the kill switch is
 // then not as meant (the toggle stays), or [ErrNotRunning] from a stopped
 // node (stored for its next start). A connect, a disconnect and a rule
-// preset ([Node.Connect], [Node.Disconnect], [Node.SetRulePreset]) also
+// preset ([Node.Connect], [Node.Disconnect], [Node.SetSplitTunnel]) also
 // return only once the kill switch followed them, so the Status a caller
 // reads then (and the CLI prints) is the kill switch after the change, a
 // failed apply or remove included; their error doesn't say it. A stop is no

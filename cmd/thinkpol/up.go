@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/KucherenkoIvan/go-kernel/app"
@@ -20,8 +21,8 @@ import (
 func init() {
 	register(command{
 		path:        "up",
-		args:        "[-state dir] [-map file] [-no-config] [flags]",
-		summary:     "run this node from the keys and map in its state directory (each setting: its flag, else config.json's there, else the default); exits 78 without a config.json, unless -no-config is given",
+		args:        "[-config file] [-data dir] [-cache dir] [-map file] [-no-config] [flags]",
+		summary:     "run this node from the keys and map in its data directory (each setting: its flag, else config.json's, else the default); exits 78 without a config.json, unless -no-config is given",
 		ownsSignals: true,
 		run:         runUp,
 	})
@@ -63,7 +64,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 	}
 	node, err := agent.Prepare(cfg, logs, plat)
 	if err != nil {
-		return inputAt(err, []string{cfg.MapPath()}, []string{cfg.StateDir})
+		return inputAt(err, []string{cfg.MapPath()}, []string{cfg.DataDir, filepath.Join(cfg.DataDir, agent.SpaceDir)})
 	}
 	if err := node.KeepLastRun(trace); err != nil {
 		return err
@@ -98,7 +99,7 @@ func upConfig(name string, e env, args []string) (agent.Config, error) {
 		return cfg, errUsage
 	}
 	if err := agent.ApplySettings(&cfg, cf); err != nil {
-		return cfg, inputAt(err, nil, []string{cfg.StateDir})
+		return cfg, inputAt(err, []string{cfg.ConfigPath}, nil)
 	}
 	return cfg, config.Validate(&cfg)
 }

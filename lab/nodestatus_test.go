@@ -141,8 +141,8 @@ type nodeStatus struct {
 		SpaceID string `json:"space_id"`
 		Ready   bool   `json:"ready"`
 	} `json:"workers"`
-	RulePreset      string `json:"rule_preset"`
-	RuleUnavailable bool   `json:"rule_preset_unavailable"`
+	SplitTunnel     string `json:"split_tunnel"`
+	RuleUnavailable bool   `json:"split_tunnel_unavailable"`
 	AgentVersion    string `json:"agent_version"`
 	PublicListeners []struct {
 		Transport string `json:"transport"`

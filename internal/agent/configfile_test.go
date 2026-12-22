@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 )
@@ -218,7 +218,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 // server's into a container-isolated exit.
 func TestTheNotesSamplesResolve(t *testing.T) {
 	dev := mustResolve(t, deviceSample)
-	if dev.Mode != ModeDevice || dev.RouteScope != routetable.RouteScopeAll || !dev.KillSwitch || text(dev.DNSUpstreams) != "192.0.2.53:53" || !dev.FailClosedAfterCrash ||
+	if dev.Mode != ModeDevice || dev.RouteScope != routetable.RouteScopeAll || !dev.Defaults.KillSwitch || text(dev.DNSUpstreams) != "192.0.2.53:53" || !dev.FailClosedAfterCrash ||
 		dev.LossRedial != (path.LossRedial{Threshold: 0.04, MinWait: 2 * time.Minute, MaxPerHour: 4}) {
 		t.Errorf("device sample: %+v", dev)
 	}
@@ -226,7 +226,7 @@ func TestTheNotesSamplesResolve(t *testing.T) {
 		t.Errorf("device sample's options %q", got)
 	}
 	srv := mustResolve(t, serverSample)
-	if srv.Mode != ModeServer || srv.Isolation != supervisor.IsolationContainer || text(srv.DNSUpstreams) != "192.0.2.53:53" || srv.EgressAllowed != nil || srv.KillSwitch {
+	if srv.Mode != ModeServer || srv.Isolation != supervisor.IsolationContainer || text(srv.DNSUpstreams) != "192.0.2.53:53" || srv.EgressAllowed != nil || srv.Defaults.KillSwitch {
 		t.Errorf("server sample: %+v", srv)
 	}
 	if err := srv.Validate(); err != nil {
@@ -242,8 +242,7 @@ func TestTheNotesSamplesResolve(t *testing.T) {
 	}
 }
 
-// links.*, skip_when_degraded, udp's redial and the device defaults that
-// wait for preferences.pb are checked but act on nothing yet: set to
+// links.*, skip_when_degraded, udp's redial and the device's failover are checked but act on nothing yet: set to
 // other values they leave the settings the node runs with as they were.
 func TestLinkHealthKeysChangeNothingYet(t *testing.T) {
 	base := mustResolve(t, deviceSample)
@@ -253,7 +252,7 @@ func TestLinkHealthKeysChangeNothingYet(t *testing.T) {
   "dns": { "enabled": true, "upstream": ["192.0.2.53"] },
   "device": {
     "fail_closed_after_crash": true,
-    "defaults": { "kill_switch": true, "split_tunnel": "off", "connect_on_boot": true, "failover": "warm", "routing_rules": ["domain:example.net -> direct"] }
+    "defaults": { "kill_switch": true, "split_tunnel": "domestic-direct", "failover": "warm" }
   },
   "links": { "failover": "warm", "return_after": "off" },
   "transports": {
@@ -536,14 +535,12 @@ func TestEveryListedTransportGetsItsOptions(t *testing.T) {
 	}
 }
 
-// `up` reads its state directory's config.json, under its flags; without
+// `up` reads its config.json, under its flags; without
 // one it is refused, whatever the flags, with what to run. With -no-config,
 // refused beside a file, good or bad, it is a tunnel device with every
 // transport at the defaults, its flags over them; a server also has to be
 // given its transports and roles.
-// Nothing else in the directory is read for a setting: a node.json of an
-// earlier build is a stranger.
-func TestSettingsOfAStateDirectory(t *testing.T) {
+func TestSettingsOfAConfigPath(t *testing.T) {
 	const file = `{"mode": "server", "log_level": "warn", "server": {"relay": {}}, "transports": {"udp": {}}}`
 	for name, tc := range map[string]struct {
 		file string // "": none, and -no-config
@@ -559,7 +556,7 @@ func TestSettingsOfAStateDirectory(t *testing.T) {
 		}, ""},
 		"a file refused": {`{"mode": "tunnel"}`, nil, nil, "config.json: key \"transports\": no transport listed"},
 		"-no-config": {"", nil, func(c Config) bool {
-			return c.Mode == ModeDevice && c.RouteScope == routetable.RouteScopeAll && !c.KillSwitch && c.FailClosedAfterCrash && c.DNS &&
+			return c.Mode == ModeDevice && c.RouteScope == routetable.RouteScopeAll && reflect.DeepEqual(c.Defaults, DeviceSettings{}) && c.FailClosedAfterCrash && c.DNS &&
 				c.LogLevel == "info" && len(c.TransportOptions) == 2 && c.LossRedial == path.LossRedial{Threshold: 0.04, MinWait: 2 * time.Minute, MaxPerHour: 4}
 		}, ""},
 		"-no-config, flags": {"", []string{"-mode", "network", "-transports", "reality", "-log-level", "warn"}, func(c Config) bool {
@@ -577,14 +574,13 @@ func TestSettingsOfAStateDirectory(t *testing.T) {
 		if tc.file != "" {
 			data = []byte(tc.file)
 		}
-		dir := configDir(t, data)
-		writeFile(t, filepath.Join(dir, "node.json"), []byte(`{"mode": "server", "log_level": "error", "kill_switch": true}`), 0o600)
+		path := located(configDir(t, data)).ConfigPath
 		t.Setenv("THINKPOL_LOG_LEVEL", "error")
 		cfg := DefaultConfig()
-		cfg.StateDir, cfg.NoConfig = dir, tc.file == ""
+		cfg.ConfigPath, cfg.NoConfig = path, tc.file == ""
 		from := "-no-config"
 		if tc.file != "" {
-			from = filepath.Join(dir, ConfigFile)
+			from = path
 		}
 		err := ApplySettings(&cfg, configFlags(t, tc.args...))
 		if tc.err != "" {
@@ -597,24 +593,25 @@ func TestSettingsOfAStateDirectory(t *testing.T) {
 			t.Errorf("%s: %v, %+v", name, err, cfg)
 		}
 	}
-	none, good, bad := configDir(t, nil), configDir(t, []byte(deviceSample)), configDir(t, []byte("{"))
+	at := func(file []byte) string { return located(configDir(t, file)).ConfigPath }
+	none, good, bad := at(nil), at([]byte(deviceSample)), at([]byte("{"))
 	for name, tc := range map[string]struct {
 		cfg  Config
 		args []string
 		want string
 	}{
-		"no file":                      {Config{StateDir: none}, nil, "no " + filepath.Join(none, ConfigFile) + ": write one with `thinkpol config init -state " + none + " -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up -state " + none + " -no-config`"},
-		"no file, every flag":          {Config{StateDir: none}, []string{"-mode", "tunnel", "-transports", "udp"}, "thinkpol config init"},
-		"-no-config beside a file":     {Config{StateDir: good, NoConfig: true}, nil, filepath.Join(good, ConfigFile) + " exists"},
-		"-no-config beside a bad file": {Config{StateDir: bad, NoConfig: true}, nil, filepath.Join(bad, ConfigFile) + " exists"},
+		"no file":                      {Config{ConfigPath: none}, nil, "no " + none + ": write one with `thinkpol config init -config " + none + " -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up -config " + none + " -no-config`"},
+		"no file, every flag":          {Config{ConfigPath: none}, []string{"-mode", "tunnel", "-transports", "udp"}, "thinkpol config init"},
+		"-no-config beside a file":     {Config{ConfigPath: good, NoConfig: true}, nil, good + " exists"},
+		"-no-config beside a bad file": {Config{ConfigPath: bad, NoConfig: true}, nil, bad + " exists"},
 	} {
 		if err := ApplySettings(&tc.cfg, configFlags(t, tc.args...)); !errors.As(err, new(*ConfigError)) || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want a ConfigError with %q", name, err, tc.want)
 		}
 	}
-	// The service's state directory goes without saying.
-	if got, want := (noConfigError{DefaultStateDir}).Error(), "`thinkpol config init -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up -no-config`"; !strings.Contains(got, want) {
-		t.Errorf("no file in the default state directory: %q, want %q", got, want)
+	// The service's path goes without saying.
+	if got, want := (noConfigError{DefaultConfigPath}).Error(), "`thinkpol config init -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up -no-config`"; !strings.Contains(got, want) {
+		t.Errorf("no file at the default path: %q, want %q", got, want)
 	}
 }
 
@@ -626,14 +623,15 @@ func TestTheActingKeysCarryOver(t *testing.T) {
   "interface_name": "tp9",
   "log_level": "debug",
   "dns": { "enabled": false },
-  "device": { "fail_closed_after_crash": false, "defaults": { "kill_switch": true, "allow_lan": true } },
+  "device": { "fail_closed_after_crash": false, "defaults": { "connect_on_boot": true, "split_tunnel": "off", "routing_rules": ["cidr:192.0.2.0/24 -> direct"], "kill_switch": true, "allow_lan": true } },
   "transports": { "udp": {} }
 }`)
-	if dev.Interface != "tp9" || dev.LogLevel != "debug" || dev.DNS || dev.FailClosedAfterCrash || !dev.KillSwitch || !dev.AllowLAN {
+	if dev.Interface != "tp9" || dev.LogLevel != "debug" || dev.DNS || dev.FailClosedAfterCrash || !reflect.DeepEqual(dev.Defaults, DeviceSettings{
+		ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: parsedRules(t, "cidr:192.0.2.0/24 -> direct")}, KillSwitch: true, AllowLAN: true}) {
 		t.Errorf("device: %+v", dev)
 	}
 	def := mustResolve(t, `{"mode": "tunnel", "transports": {"udp": {}}}`)
-	if def.Interface != "" || def.LogLevel != "info" || !def.DNS || !def.FailClosedAfterCrash || def.KillSwitch || def.AllowLAN {
+	if def.Interface != "" || def.LogLevel != "info" || !def.DNS || !def.FailClosedAfterCrash || !reflect.DeepEqual(def.Defaults, DeviceSettings{}) {
 		t.Errorf("device defaults: %+v", def)
 	}
 	srv := mustResolve(t, `{

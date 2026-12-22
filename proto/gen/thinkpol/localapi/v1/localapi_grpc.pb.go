@@ -35,7 +35,7 @@ const (
 	LocalService_Connect_FullMethodName          = "/thinkpol.localapi.v1.LocalService/Connect"
 	LocalService_Disconnect_FullMethodName       = "/thinkpol.localapi.v1.LocalService/Disconnect"
 	LocalService_ListSpaces_FullMethodName       = "/thinkpol.localapi.v1.LocalService/ListSpaces"
-	LocalService_SetRulePreset_FullMethodName    = "/thinkpol.localapi.v1.LocalService/SetRulePreset"
+	LocalService_SetSplitTunnel_FullMethodName   = "/thinkpol.localapi.v1.LocalService/SetSplitTunnel"
 	LocalService_SetConnectOnBoot_FullMethodName = "/thinkpol.localapi.v1.LocalService/SetConnectOnBoot"
 	LocalService_SetKillSwitch_FullMethodName    = "/thinkpol.localapi.v1.LocalService/SetKillSwitch"
 	LocalService_SetAllowLAN_FullMethodName      = "/thinkpol.localapi.v1.LocalService/SetAllowLAN"
@@ -64,21 +64,22 @@ type LocalServiceClient interface {
 	Disconnect(ctx context.Context, in *DisconnectRequest, opts ...grpc.CallOption) (*DisconnectResponse, error)
 	// ListSpaces lists the spaces the node is enrolled in; one is active.
 	ListSpaces(ctx context.Context, in *ListSpacesRequest, opts ...grpc.CallOption) (*ListSpacesResponse, error)
-	// SetRulePreset switches the device's routing rules to a preset
-	// ("space", the space's own rules; "everything"; "all-but-domestic")
-	// and stores the choice in the device's settings file, which only the
-	// service writes. INVALID_ARGUMENT "unknown_rule_preset" for
-	// another name; FAILED_PRECONDITION "rule_preset_unavailable" when the
-	// space can't build it (the choice is kept, enforced failing closed),
-	// "server_mode" on a server.
-	SetRulePreset(ctx context.Context, in *SetRulePresetRequest, opts ...grpc.CallOption) (*SetRulePresetResponse, error)
+	// SetSplitTunnel sets what the device sends into the tunnel: "space",
+	// what the space's rules say; "off", everything but the local ranges;
+	// "domestic-direct", that but the space's domestic list. The choice is
+	// stored in the device's preferences, which only the service writes.
+	// INVALID_ARGUMENT "unknown_split_tunnel" for another name;
+	// FAILED_PRECONDITION "split_tunnel_unavailable" when the space can't
+	// build it (the choice is kept, enforced failing closed), "server_mode"
+	// on a server.
+	SetSplitTunnel(ctx context.Context, in *SetSplitTunnelRequest, opts ...grpc.CallOption) (*SetSplitTunnelResponse, error)
 	// SetConnectOnBoot sets whether the service connects the device at a
-	// boot's first start, stored in the device's settings file, which only
+	// boot's first start, stored in the device's preferences, which only
 	// the service writes; it takes effect at the next boot (GetStatus shows
 	// it). FAILED_PRECONDITION "server_mode" on a server.
 	SetConnectOnBoot(ctx context.Context, in *SetConnectOnBootRequest, opts ...grpc.CallOption) (*SetConnectOnBootResponse, error)
 	// SetKillSwitch turns the device's kill switch on or off, stored in the
-	// device's settings file, in effect at once: while it is on and the
+	// device's preferences, in effect at once: while it is on and the
 	// tunnel is down, nothing leaves but traffic to the entries (and the
 	// LAN with allow-LAN). FAILED_PRECONDITION "server_mode" on a server.
 	SetKillSwitch(ctx context.Context, in *SetKillSwitchRequest, opts ...grpc.CallOption) (*SetKillSwitchResponse, error)
@@ -164,10 +165,10 @@ func (c *localServiceClient) ListSpaces(ctx context.Context, in *ListSpacesReque
 	return out, nil
 }
 
-func (c *localServiceClient) SetRulePreset(ctx context.Context, in *SetRulePresetRequest, opts ...grpc.CallOption) (*SetRulePresetResponse, error) {
+func (c *localServiceClient) SetSplitTunnel(ctx context.Context, in *SetSplitTunnelRequest, opts ...grpc.CallOption) (*SetSplitTunnelResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(SetRulePresetResponse)
-	err := c.cc.Invoke(ctx, LocalService_SetRulePreset_FullMethodName, in, out, cOpts...)
+	out := new(SetSplitTunnelResponse)
+	err := c.cc.Invoke(ctx, LocalService_SetSplitTunnel_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -254,21 +255,22 @@ type LocalServiceServer interface {
 	Disconnect(context.Context, *DisconnectRequest) (*DisconnectResponse, error)
 	// ListSpaces lists the spaces the node is enrolled in; one is active.
 	ListSpaces(context.Context, *ListSpacesRequest) (*ListSpacesResponse, error)
-	// SetRulePreset switches the device's routing rules to a preset
-	// ("space", the space's own rules; "everything"; "all-but-domestic")
-	// and stores the choice in the device's settings file, which only the
-	// service writes. INVALID_ARGUMENT "unknown_rule_preset" for
-	// another name; FAILED_PRECONDITION "rule_preset_unavailable" when the
-	// space can't build it (the choice is kept, enforced failing closed),
-	// "server_mode" on a server.
-	SetRulePreset(context.Context, *SetRulePresetRequest) (*SetRulePresetResponse, error)
+	// SetSplitTunnel sets what the device sends into the tunnel: "space",
+	// what the space's rules say; "off", everything but the local ranges;
+	// "domestic-direct", that but the space's domestic list. The choice is
+	// stored in the device's preferences, which only the service writes.
+	// INVALID_ARGUMENT "unknown_split_tunnel" for another name;
+	// FAILED_PRECONDITION "split_tunnel_unavailable" when the space can't
+	// build it (the choice is kept, enforced failing closed), "server_mode"
+	// on a server.
+	SetSplitTunnel(context.Context, *SetSplitTunnelRequest) (*SetSplitTunnelResponse, error)
 	// SetConnectOnBoot sets whether the service connects the device at a
-	// boot's first start, stored in the device's settings file, which only
+	// boot's first start, stored in the device's preferences, which only
 	// the service writes; it takes effect at the next boot (GetStatus shows
 	// it). FAILED_PRECONDITION "server_mode" on a server.
 	SetConnectOnBoot(context.Context, *SetConnectOnBootRequest) (*SetConnectOnBootResponse, error)
 	// SetKillSwitch turns the device's kill switch on or off, stored in the
-	// device's settings file, in effect at once: while it is on and the
+	// device's preferences, in effect at once: while it is on and the
 	// tunnel is down, nothing leaves but traffic to the entries (and the
 	// LAN with allow-LAN). FAILED_PRECONDITION "server_mode" on a server.
 	SetKillSwitch(context.Context, *SetKillSwitchRequest) (*SetKillSwitchResponse, error)
@@ -310,8 +312,8 @@ func (UnimplementedLocalServiceServer) Disconnect(context.Context, *DisconnectRe
 func (UnimplementedLocalServiceServer) ListSpaces(context.Context, *ListSpacesRequest) (*ListSpacesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSpaces not implemented")
 }
-func (UnimplementedLocalServiceServer) SetRulePreset(context.Context, *SetRulePresetRequest) (*SetRulePresetResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method SetRulePreset not implemented")
+func (UnimplementedLocalServiceServer) SetSplitTunnel(context.Context, *SetSplitTunnelRequest) (*SetSplitTunnelResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetSplitTunnel not implemented")
 }
 func (UnimplementedLocalServiceServer) SetConnectOnBoot(context.Context, *SetConnectOnBootRequest) (*SetConnectOnBootResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetConnectOnBoot not implemented")
@@ -432,20 +434,20 @@ func _LocalService_ListSpaces_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
-func _LocalService_SetRulePreset_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SetRulePresetRequest)
+func _LocalService_SetSplitTunnel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetSplitTunnelRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(LocalServiceServer).SetRulePreset(ctx, in)
+		return srv.(LocalServiceServer).SetSplitTunnel(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: LocalService_SetRulePreset_FullMethodName,
+		FullMethod: LocalService_SetSplitTunnel_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(LocalServiceServer).SetRulePreset(ctx, req.(*SetRulePresetRequest))
+		return srv.(LocalServiceServer).SetSplitTunnel(ctx, req.(*SetSplitTunnelRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -557,8 +559,8 @@ var LocalService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _LocalService_ListSpaces_Handler,
 		},
 		{
-			MethodName: "SetRulePreset",
-			Handler:    _LocalService_SetRulePreset_Handler,
+			MethodName: "SetSplitTunnel",
+			Handler:    _LocalService_SetSplitTunnel_Handler,
 		},
 		{
 			MethodName: "SetConnectOnBoot",

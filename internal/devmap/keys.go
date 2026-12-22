@@ -160,7 +160,6 @@ func GenerateNodes(dir string, names []string) ([]NodeKeys, error) {
 
 type keyFile struct {
 	path    string
-	private bool
 	comment string
 	layout  keyfile.File
 	values  map[keyfile.Field]string // hex, or the network; the prefix is added when written
@@ -170,11 +169,11 @@ func spaceFiles(dir, recoveryDir string, k SpaceKeys) []keyFile {
 	t := k.Trust()
 	id := k.ID.String()
 	return []keyFile{
-		{filepath.Join(dir, SpaceKeyFile), true, "Space signing key: private, keep it where maps are built", keyfile.SpaceKey(),
+		{filepath.Join(dir, SpaceKeyFile), "Space signing key: private, keep it where maps are built", keyfile.SpaceKey(),
 			map[keyfile.Field]string{keyfile.SpaceID(): id, keyfile.IPv6Network(): k.IPv6Network.String(), keyfile.SigningPrivateKey(): hex.EncodeToString(k.Signing.Seed())}},
-		{filepath.Join(recoveryDir, RecoveryKeyFile), true, "Space recovery key: private, keep it offline", keyfile.RecoveryKey(),
+		{filepath.Join(recoveryDir, RecoveryKeyFile), "Space recovery key: private, keep it offline", keyfile.RecoveryKey(),
 			map[keyfile.Field]string{keyfile.SpaceID(): id, keyfile.RecoveryPrivateKey(): hex.EncodeToString(k.Recovery.Seed())}},
-		{filepath.Join(dir, TrustFile), false, "Space public keys: every node verifies its maps with them", keyfile.SpacePublic(),
+		{filepath.Join(dir, TrustFile), "Space public keys: every node verifies its maps with them", keyfile.SpacePublic(),
 			map[keyfile.Field]string{keyfile.SpaceID(): id, keyfile.SigningPublicKey(): hex.EncodeToString(t.SigningKey), keyfile.RecoveryPublicKey(): hex.EncodeToString(t.RecoveryKey)}},
 	}
 }
@@ -183,9 +182,9 @@ func nodeFiles(dir, name string, k NodeKeys) []keyFile {
 	pub := k.Public()
 	id := k.ID.String()
 	return []keyFile{
-		{filepath.Join(dir, NodeKeyFile(name)), true, fmt.Sprintf("Keys of node %s: private, only %s gets this file", name, name), keyfile.NodeKey(),
+		{filepath.Join(dir, NodeKeyFile(name)), fmt.Sprintf("Keys of node %s: private, only %s gets this file", name, name), keyfile.NodeKey(),
 			map[keyfile.Field]string{keyfile.NodeID(): id, keyfile.MapPrivateKey(): hex.EncodeToString(k.Map[:]), keyfile.WireGuardPrivateKey(): hex.EncodeToString(k.WireGuard[:])}},
-		{filepath.Join(dir, NodePublicFile(name)), false, fmt.Sprintf("Id and public keys of node %s, for the map builder", name), keyfile.NodePublic(),
+		{filepath.Join(dir, NodePublicFile(name)), fmt.Sprintf("Id and public keys of node %s, for the map builder", name), keyfile.NodePublic(),
 			map[keyfile.Field]string{keyfile.NodeID(): id, keyfile.MapPublicKey(): pub.Map.String(), keyfile.WireGuardPublicKey(): pub.WireGuard.String()}},
 	}
 }
@@ -223,11 +222,7 @@ func writeKeyFiles(files []keyFile) (err error) {
 			}
 			fmt.Fprintf(&b, "%s: %q\n", field.Name, field.Format(v))
 		}
-		perm := os.FileMode(0o644)
-		if f.private {
-			perm = 0o600
-		}
-		if err := writeNew(f.path, []byte(b.String()), perm); err != nil {
+		if err := writeNew(f.path, []byte(b.String())); err != nil {
 			return err
 		}
 		written = append(written, f.path)
@@ -240,17 +235,14 @@ func writeKeyFiles(files []keyFile) (err error) {
 	return nil
 }
 
-// writeNew creates path with exactly perm, whatever the umask, and makes it
+// writeNew creates path 0600 (a node takes no file others can read) and makes it
 // durable.
-func writeNew(path string, data []byte, perm os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+func writeNew(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	err = f.Chmod(perm)
-	if err == nil {
-		_, err = f.Write(data)
-	}
+	_, err = f.Write(data)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -289,9 +281,6 @@ func WriteMap(path string, envelope []byte) error {
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
 	_, err = tmp.Write(envelope)
-	if err == nil {
-		err = tmp.Chmod(0o644)
-	}
 	if err == nil {
 		err = tmp.Sync()
 	}

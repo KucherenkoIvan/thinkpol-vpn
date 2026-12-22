@@ -26,6 +26,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // Node is a node ready to run: its configuration and state are read and checked,
@@ -51,16 +52,16 @@ type Node struct {
 	tuning     tuning
 	crashTrace *CrashTrace
 
-	// settingsMu guards device, the member's toggles as DeviceFile holds
-	// them; reads take it too.
-	settingsMu sync.Mutex
-	device     DeviceSettings
-	// presetTurn (one slot) has one SetRulePreset at a time, waited for
+	// settingsMu guards preferences, PreferencesFile as it was decoded; reads
+	// take it too.
+	settingsMu  sync.Mutex
+	preferences *preferencesv1.Preferences
+	// splitTunnelTurn (one slot) has one SetSplitTunnel at a time, waited for
 	// under the caller's ctx, so a stopped node's store and its report keep
 	// one order. Never wait for it holding settingsMu: the request's take, on
 	// the node's goroutine, takes settingsMu.
-	presetTurn    chan struct{}
-	rulesRequests chan rulesRequest
+	splitTunnelTurn chan struct{}
+	rulesRequests   chan rulesRequest
 	// killSwitchRequests tells the node's goroutine a toggle was stored; it
 	// closes the channel sent once it acted.
 	killSwitchRequests chan chan struct{}
@@ -79,35 +80,36 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	cfg.StateDir = filepath.Clean(cfg.StateDir)
+	cfg.DataDir = filepath.Clean(cfg.DataDir)
 	if cfg.MapFile != "" {
 		cfg.MapFile = filepath.Clean(cfg.MapFile)
 	}
 	if logs.Logger == nil {
 		logs.Logger = slog.New(slog.DiscardHandler)
 	}
-	st, err := LoadState(cfg.StateDir, cfg.MapPath())
+	st, err := LoadState(cfg)
 	if err != nil {
 		return nil, err
 	}
 	for _, name := range st.Unexpected {
-		logs.Warn("the state directory holds something that isn't the node's; it is not used", "entry", name)
+		logs.Warn("something that isn't the node's is in its directories; it is not used", "entry", name)
 	}
 	if st.OwnMapUnused {
-		logs.Warn("the state directory's map.bin is not used: the map comes from elsewhere", "map", st.MapPath)
+		logs.Warn("space/map.bin is not used: the map comes from elsewhere", "map", st.MapPath)
 	}
 	if plat.ConnectRecord == nil {
 		return nil, errors.New("agent: the platform keeps no connect record")
 	}
 	n := &Node{
 		cfg: cfg, state: st, logs: logs, plat: plat,
-		requests: make(chan connectRequest), stopped: make(chan struct{}), rulesRequests: make(chan rulesRequest), presetTurn: make(chan struct{}, 1),
+		requests: make(chan connectRequest), stopped: make(chan struct{}), rulesRequests: make(chan rulesRequest), splitTunnelTurn: make(chan struct{}, 1),
 		killSwitchRequests: make(chan chan struct{}),
 		ks:                 killSwitchKeeper{newKS: plat.NewKillSwitch, every: plat.reapplyEvery(), log: logs.Logger},
 	}
-	n.device = st.Device
+	n.preferences = st.Preferences
+	chosen := n.settings()
 	n.report = report{mode: cfg.Mode, space: st.Trust.SpaceID, version: st.Map.Header().Version, removed: st.Removed,
-		mismatch: modeMismatch(cfg.Mode, st), preset: n.device.Rules.Preset.String(), connectOnBoot: n.device.ConnectOnBoot}
+		mismatch: modeMismatch(cfg.Mode, st), splitTunnel: chosen.Rules.SplitTunnel.String(), connectOnBoot: chosen.ConnectOnBoot}
 	if cfg.Mode != ModeServer {
 		n.report.killSwitch = n.killSwitchSettings().notApplied()
 		n.report.routeScope = cfg.RouteScope
@@ -119,7 +121,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 // records the boot's choice under: a start reads the record after a rollback's,
 // or runs before the rollback can take the lock.
 func (n *Node) takeConnectChoice() {
-	connect, recorded := startConnected(n.cfg, n.state.Device.ConnectOnBoot, n.plat.ConnectRecord, n.logs)
+	connect, recorded := startConnected(n.cfg, n.settings().ConnectOnBoot, n.plat.ConnectRecord, n.logs)
 	n.conn = newConnection(connect, n.state.Removed || modeMismatch(n.cfg.Mode, n.state))
 	n.bootChoice = !recorded && keepsConnect(n.cfg)
 	n.choice = !n.conn.stopped()
@@ -172,13 +174,15 @@ func (n *Node) record(pick func() bool) {
 // container isolation is an error: the host's service manager never runs it in
 // that container, so every start would be refused. The file is written last,
 // once everything about it was checked; note says what became of the flags.
-func PrepareService(dir string, init *ConfigInit) (mode Mode, note string, err error) {
-	path := filepath.Join(dir, ConfigFile)
-	cfg, err := readOperatorSettings(dir)
+func PrepareService(at Config, init *ConfigInit) (mode Mode, note string, err error) {
+	path := at.ConfigPath
+	cfg, err := readOperatorSettings(at)
 	var file []byte
 	switch {
 	case init.given() && errors.As(err, new(noConfigError)):
-		file, cfg, err = init.file()
+		var written Config
+		file, written, err = init.file()
+		cfg.Mode, cfg.Isolation = written.Mode, written.Isolation
 		note = "wrote " + path
 	case init.given():
 		note = "warning: " + path + " is there already: -mode, -roles, -transports and -isolation are for a new one, and weren't used"
@@ -190,19 +194,19 @@ func PrepareService(dir string, init *ConfigInit) (mode Mode, note string, err e
 		return "", "", &ConfigError{fmt.Errorf("%s: key %q: container, the default, is a server run in a container, not by the host's service manager: "+
 			`set "server": {"isolation": "supervisor"} (for a new file, -isolation supervisor)`, path, "server.isolation")}
 	}
-	if _, err := LoadState(dir, filepath.Join(dir, MapFileName)); err != nil {
+	if _, err := LoadState(cfg); err != nil {
 		return "", "", err
 	}
 	if file != nil {
-		if err := createConfigFile(dir, file); err != nil {
+		if err := createConfigFile(path, file); err != nil {
 			return "", "", err
 		}
 	}
 	return cfg.Mode, note, nil
 }
 
-func knownDevice(dir string) bool {
-	cfg, err := readOperatorSettings(dir)
+func knownDevice(cfg Config) bool {
+	cfg, err := readOperatorSettings(cfg)
 	return err == nil && cfg.Mode == ModeDevice
 }
 
@@ -234,28 +238,28 @@ func (n *Node) Disconnect(ctx context.Context) error {
 	return err
 }
 
-// SetRulePreset switches the preset and keeps the device's own rules. A caller
+// SetSplitTunnel keeps the device's own rules. A caller
 // whose ctx ends before the node took the request changed nothing; once taken, it
 // gets the outcome.
 //
-// ErrPresetUnavailable, ErrPresetNotEnforced and ErrPresetIncomplete all mean the
+// ErrSplitTunnelUnavailable, ErrSplitTunnelNotEnforced and ErrSplitTunnelIncomplete all mean the
 // choice is stored; so does ErrNotRunning from a stopped node, whose next start
 // uses it.
-func (n *Node) SetRulePreset(ctx context.Context, preset string) error {
+func (n *Node) SetSplitTunnel(ctx context.Context, splitTunnel string) error {
 	if n.Mode() == ModeServer {
 		return ErrServerMode
 	}
-	p, err := rules.ParsePreset(preset)
+	v, err := rules.ParseSplitTunnel(splitTunnel)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrUnknownPreset, err)
+		return fmt.Errorf("%w: %v", ErrUnknownSplitTunnel, err)
 	}
 	select {
-	case n.presetTurn <- struct{}{}:
+	case n.splitTunnelTurn <- struct{}{}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	defer func() { <-n.presetTurn }()
-	take := func() (rules.Local, error) { return n.storePreset(p) }
+	defer func() { <-n.splitTunnelTurn }()
+	take := func() (rules.Local, error) { return n.storeSplitTunnel(v) }
 	done := make(chan error, 1)
 	select {
 	case n.rulesRequests <- rulesRequest{take: take, done: done}:
@@ -263,7 +267,7 @@ func (n *Node) SetRulePreset(ctx context.Context, preset string) error {
 		if err := n.takeIdle(rulesRequest{take: take}); err != nil {
 			return err
 		}
-		return fmt.Errorf("%w: the rule preset is stored for its next start", ErrNotRunning)
+		return fmt.Errorf("%w: the split tunnel is stored for its next start", ErrNotRunning)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -283,20 +287,19 @@ func (n *Node) takeIdle(req rulesRequest) error {
 	if err != nil {
 		return err
 	}
-	n.report.set(func(p *report) { p.preset = l.Preset.String() })
+	n.report.set(func(p *report) { p.splitTunnel = l.SplitTunnel.String() })
 	return nil
 }
 
-func (n *Node) storePreset(p rules.Preset) (rules.Local, error) {
+func (n *Node) storeSplitTunnel(v rules.SplitTunnel) (rules.Local, error) {
 	n.settingsMu.Lock()
-	defer n.settingsMu.Unlock()
-	next := n.device
-	next.Rules.Preset = p
-	if err := n.storeDevice(next); err != nil {
+	err := n.setPreference(func(p *preferencesv1.Preferences) { p.SplitTunnel = splitTunnels[v].Enum() })
+	n.settingsMu.Unlock()
+	if err != nil {
 		return rules.Local{}, err
 	}
-	n.logs.Info("rule preset set", "preset", p)
-	return next.Rules, nil
+	n.logs.Info("split tunnel set", "split_tunnel", v)
+	return n.settings().Rules, nil
 }
 
 // SetConnectOnBoot takes effect at the next boot: a start later in the same boot,
@@ -307,59 +310,11 @@ func (n *Node) SetConnectOnBoot(on bool) error {
 	}
 	n.settingsMu.Lock()
 	defer n.settingsMu.Unlock()
-	next := n.device
-	next.ConnectOnBoot = on
-	if err := n.storeDevice(next); err != nil {
+	if err := n.setPreference(func(p *preferencesv1.Preferences) { p.ConnectOnBoot = &on }); err != nil {
 		return err
 	}
 	n.report.set(func(r *report) { r.connectOnBoot = on })
 	n.logs.Info("connect-on-boot set: from the next boot", "connect_on_boot", onOff(on))
-	return nil
-}
-
-// storeDevice changes nothing on an error. The caller holds settingsMu.
-func (n *Node) storeDevice(s DeviceSettings) error {
-	data, err := s.marshal()
-	if err != nil {
-		return err
-	}
-	d, err := openTrustedDir(n.cfg.StateDir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = d.Close() }()
-	if err := d.write(DeviceFile, data, 0o600); err != nil {
-		return err
-	}
-	n.device = s
-	return nil
-}
-
-// carryLocalRules moves a LocalRulesFile into DeviceFile. A directory holding
-// both had the move stopped after the write: rules.local is only removed. A
-// server has no rules of its own: it leaves the file alone.
-func (n *Node) carryLocalRules() error {
-	if !n.state.hasLocalRules || n.Mode() == ModeServer {
-		return nil
-	}
-	n.settingsMu.Lock()
-	defer n.settingsMu.Unlock()
-	if !n.state.hasDeviceFile {
-		if err := n.storeDevice(n.device); err != nil {
-			return fmt.Errorf("carrying %s over into %s: %w", LocalRulesFile, DeviceFile, err)
-		}
-		n.state.hasDeviceFile = true
-	}
-	d, err := openTrustedDir(n.cfg.StateDir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = d.Close() }()
-	if err := d.remove(LocalRulesFile, false); err != nil {
-		return fmt.Errorf("%s is carried over into %s, removing it: %w", LocalRulesFile, DeviceFile, err)
-	}
-	n.state.hasLocalRules = false
-	n.logs.Info("the device's rules moved from rules.local into device.json; rules.local is removed", "preset", n.device.Rules.Preset, "own_rules", len(n.device.Rules.Rules))
 	return nil
 }
 
@@ -426,14 +381,14 @@ func (n *Node) keepNoTrace() {
 		}
 		n.logs.Warn("a server under a device's service definition: run thinkpol service install; its stderr goes nowhere and the crash trace file is removed")
 	}
-	if _, err := os.Lstat(filepath.Join(n.cfg.StateDir, CrashTraceFile)); err == nil {
-		n.logs.Warn("the state directory holds a crash trace, which a server keeps none of; it is not used (thinkpol service install removes it)", "entry", CrashTraceFile)
+	if _, err := os.Lstat(filepath.Join(n.cfg.DataDir, CrashTraceFile)); err == nil {
+		n.logs.Warn("the data directory holds a crash trace, which a server keeps none of; it is not used (thinkpol service install removes it)", "entry", CrashTraceFile)
 	}
 }
 
 // Subscribe has f hear the node's events, each once Status shows what it says, on
 // the goroutine that runs the node: f must return quickly, and may read Status
-// but not call Connect, Disconnect or SetRulePreset, which wait for that
+// but not call Connect, Disconnect or SetSplitTunnel, which wait for that
 // goroutine. Call it before the node runs.
 func (n *Node) Subscribe(f func(Event)) { n.subscribers = append(n.subscribers, f) }
 
@@ -471,11 +426,6 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 		return nil, err
 	}
 	n.takeConnectChoice()
-	// Under the host lock, so two starts never carry it over at once.
-	if err := n.carryLocalRules(); err != nil {
-		unlock()
-		return nil, err
-	}
 	// Overlay-only routes leave the links to the OS's routing, another
 	// VPN's included: nothing would route them into the TUN.
 	reg, err := n.plat.Transports(TransportOptions{
@@ -509,7 +459,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		n.remember(!n.conn.stopped())
 	}
 	if n.cfg.RouteScope == routetable.RouteScopeOverlay {
-		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the rule preset don't apply, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard",
+		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the split tunnel don't apply, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard",
 			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
 	// A server's section in device mode leaves the host alone: nothing is put
@@ -542,7 +492,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		Interface:    n.cfg.Interface,
 		LossRedial:   n.cfg.LossRedial,
 		Log:          log,
-		Blobs:        blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.StateDir, log: log}, Log: log}, n.plat.BlobNet),
+		Blobs:        blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.blobDir(), log: log}, Log: log}, n.plat.BlobNet),
 		DNS:          n.cfg.DNS,
 		DNSUpstreams: n.cfg.DNSUpstreams,
 		RouteTable:   true,
@@ -560,9 +510,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		killSwitch:         n.enforceKillSwitch,
 		killSwitchRequests: n.killSwitchRequests,
 	}
-	n.settingsMu.Lock()
-	dp.Rules = n.device.Rules
-	n.settingsMu.Unlock()
+	dp.Rules = n.settings().Rules
 	dp.tuning = n.tuning
 	return RunDataPlane(ctx, dp)
 }
@@ -709,7 +657,7 @@ func (n *Node) takeWaitingMap(ctx context.Context, f *mapFollower, env []byte) (
 	return taken, back
 }
 
-// takeWaitingRules has the kill switch follow the preset before the reply, as
+// takeWaitingRules has the kill switch follow the split tunnel before the reply, as
 // takeRules does.
 func (n *Node) takeWaitingRules(ctx context.Context, req rulesRequest, mismatch bool) {
 	err := n.takeIdle(req)
@@ -778,7 +726,7 @@ func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpa
 		transportOptions: n.cfg.TransportOptions,
 		dns:              n.cfg.DNS, dnsUpstreams: n.cfg.DNSUpstreams, egressAllowed: n.cfg.EgressAllowed,
 		retryAfter: RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
-		stateDir: n.cfg.StateDir, log: n.logs.Logger,
+		seedDir: n.cfg.seedDir(), log: n.logs.Logger,
 		follow: mapFollower{
 			log: n.logs.Logger, keys: n.state.Keys, report: &n.report, cur: n.state.Map, section: n.state.Section,
 			removedMsg: serverRemovedMsg,
@@ -813,9 +761,9 @@ type serverSpaces struct {
 	transportOptions map[string]json.RawMessage
 	retryAfter       time.Duration
 	// after nil is time.After; tests move a fake clock with it.
-	after    func(time.Duration) <-chan time.Time
-	log      *slog.Logger
-	stateDir string
+	after   func(time.Duration) <-chan time.Time
+	log     *slog.Logger
+	seedDir string
 	// dnsUpstreams empty is the default public resolvers
 	// (defaultWorkerUpstreams). An upstream the egress refuses, outside
 	// egressAllowed, is not configured.
@@ -868,7 +816,7 @@ func (s *serverSpaces) apply() error {
 	// The seeds are read when the supervisor sends them (a worker's start,
 	// a new map), never held here.
 	var seeds func() [][]byte
-	if dir, header, log := s.stateDir, s.follow.cur.Header().Blobs, s.log; dir != "" && len(header) > 0 {
+	if dir, header, log := s.seedDir, s.follow.cur.Header().Blobs, s.log; dir != "" && len(header) > 0 {
 		seeds = func() [][]byte { return seedBlobs(dir, header, log) }
 	}
 	allow := s.follow.section.Node.AllowEgress

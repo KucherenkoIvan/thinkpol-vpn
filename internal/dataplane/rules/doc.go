@@ -47,9 +47,9 @@
 //
 // A preset the map can't build fails closed, never back to the space's
 // rules, which may send more around the tunnel than the device asked for:
-// "all but domestic" without a domestic list is "everything", and either
+// "domestic-direct" without a domestic list is "off", and either
 // without a chain sends only local direct and blocks the rest
-// ([ErrPresetUnavailable]).
+// ([ErrSplitTunnelUnavailable]).
 //
 // Rules don't raise the section reader (netmap.SectionReader): a node too
 // old to know them ignores them and routes nothing outside the overlay

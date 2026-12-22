@@ -42,15 +42,15 @@ var (
 	ErrMembershipCheckFailed = Error{code: "membership_check_failed"}
 	ErrServerMode            = Error{code: "server_mode"}
 	// ErrNotRunning: the service answers, but its node isn't running.
-	ErrNotRunning        = Error{code: "not_running"}
-	ErrPresetUnavailable = Error{code: "rule_preset_unavailable"}
-	// ErrPresetNotEnforced: the preset is stored, but the router keeps the one
+	ErrNotRunning             = Error{code: "not_running"}
+	ErrSplitTunnelUnavailable = Error{code: "split_tunnel_unavailable"}
+	// ErrSplitTunnelNotEnforced: the preset is stored, but the router keeps the one
 	// it had until a retry lays it out.
-	ErrPresetNotEnforced = Error{code: "rule_preset_not_enforced"}
-	// ErrPresetIncomplete: the router enforces the preset, but laying out the
+	ErrSplitTunnelNotEnforced = Error{code: "split_tunnel_not_enforced"}
+	// ErrSplitTunnelIncomplete: the router enforces the preset, but laying out the
 	// rest of it failed; retried.
-	ErrPresetIncomplete = Error{code: "rule_preset_incomplete"}
-	ErrUnknownPreset    = Error{code: "unknown_rule_preset"}
+	ErrSplitTunnelIncomplete = Error{code: "split_tunnel_incomplete"}
+	ErrUnknownSplitTunnel    = Error{code: "unknown_split_tunnel"}
 	// ErrDNSUnprotected: the device is up, but its OS may resolve names outside
 	// the node. Its detail is the causes, if any.
 	ErrDNSUnprotected = Error{code: "dns_not_protected"}
@@ -90,10 +90,10 @@ var refusals = []struct {
 	{ErrMembershipCheckFailed, codes.Internal, "the service couldn't ask the OS whether you're in the local API's group: the OS's directory service failed, and trying again won't help until it is fixed", false},
 	{ErrServerMode, codes.FailedPrecondition, "this node is a server: it serves its spaces whenever it runs", false},
 	{ErrNotRunning, codes.Unavailable, "the node is not running", false},
-	{ErrPresetUnavailable, codes.FailedPrecondition, "this space can't build that preset (no chain, or no domestic list): it is kept, and enforced failing closed", false},
-	{ErrPresetNotEnforced, codes.FailedPrecondition, "the preset is stored, but laying it out failed before the router took it: the router keeps the preset it had until a retry succeeds (see the status)", false},
-	{ErrPresetIncomplete, codes.FailedPrecondition, "the preset is stored and in place, but laying out the rest of it (an exit's device or the OS routing table) failed: retrying (see the status)", false},
-	{ErrUnknownPreset, codes.InvalidArgument, "no such rule preset: space, everything or all-but-domestic", false},
+	{ErrSplitTunnelUnavailable, codes.FailedPrecondition, "this space can't build that split tunnel (no chain, or no domestic list): it is kept, and enforced failing closed", false},
+	{ErrSplitTunnelNotEnforced, codes.FailedPrecondition, "the choice is stored, but laying it out failed before the router took it: the router keeps the split tunnel it had until a retry succeeds (see the status)", false},
+	{ErrSplitTunnelIncomplete, codes.FailedPrecondition, "the choice is stored and in place, but laying out the rest of it (an exit's device or the OS routing table) failed: retrying (see the status)", false},
+	{ErrUnknownSplitTunnel, codes.InvalidArgument, "no such split tunnel: space, off or domestic-direct", false},
 	{ErrDNSUnprotected, codes.FailedPrecondition, "connected, but DNS is not protected: the system may resolve names outside the tunnel; the tunnel stays up", false},
 	{ErrStartFailed, codes.FailedPrecondition, "starting the data plane failed at step %q", true},
 	{ErrKillSwitchNotEnforced, codes.FailedPrecondition, "the setting is kept, but the kill switch is not enforced: %s", true},

@@ -5,16 +5,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // errNoServerHere is the supervisor's configurator in these tests: on
@@ -156,7 +157,7 @@ func serverPartErr(t *testing.T, r *RollbackReport) error {
 func TestRollbackIsRefusedWhileAnotherProcessHoldsTheHost(t *testing.T) {
 	h := newDeadAgentHost()
 	h.otherAgent = true
-	r, err := rollback(h.platform(), t.TempDir())
+	r, err := rollback(h.platform(), located(t.TempDir()))
 	var refused rollbackRefused
 	if !errors.Is(err, ErrAnotherAgent) || !errors.As(err, &refused) || !strings.Contains(err.Error(), "another thinkpol process holds the host") ||
 		!strings.HasSuffix(err.Error(), "(it holds the test's lock)") {
@@ -182,7 +183,7 @@ func TestRollbackIsRefusedWhileAnotherProcessHoldsTheHost(t *testing.T) {
 // doesn't put the crash posture's kill switch back.
 func TestRollbackRecordsDownThenClearsWhatADeadAgentLeft(t *testing.T) {
 	h := newDeadAgentHost()
-	r, err := rollback(h.platform(), t.TempDir())
+	r, err := rollback(h.platform(), located(t.TempDir()))
 	var want error
 	if serverPartErr(t, r) != nil {
 		want = errRollbackLeft
@@ -227,7 +228,7 @@ func TestRollbackTriesEveryPartWhateverFails(t *testing.T) {
 	h := newDeadAgentHost()
 	h.failDNS = errors.New("a backup it can't read")
 	h.failKill = errors.New("nft refused")
-	r, err := rollback(h.platform(), t.TempDir())
+	r, err := rollback(h.platform(), located(t.TempDir()))
 	_ = serverPartErr(t, r)
 	if err == nil || err.Error() != errRollbackLeft.Error() {
 		t.Fatalf("rollback: %v, want only errRollbackLeft", err)
@@ -281,7 +282,7 @@ func TestClearHostNamesEachPartLeftOnce(t *testing.T) {
 func TestRollbackWhoseRecordFailsStillClearsEveryPart(t *testing.T) {
 	h := newDeadAgentHost()
 	h.failRecord = errors.New("a read-only /run")
-	r, err := rollback(h.platform(), t.TempDir())
+	r, err := rollback(h.platform(), located(t.TempDir()))
 	want := errRollbackNotRecorded.Error()
 	if serverPartErr(t, r) != nil {
 		want = errRollbackLeft.Error() + "\n" + want
@@ -367,50 +368,46 @@ func TestTheRollbackReportSaysWhatIsLeftAndWhatComesNext(t *testing.T) {
 	}
 }
 
-// The report's next start is read from the node's state directory: the
+// The report's next start is read from the node's files: the
 // mode config.json sets, and a device's kill-switch toggle, the member's
 // over config.json's, which network mode doesn't have. A device its
 // map makes a server runs nothing; without a config.json nothing is known.
 func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	s := newTestSpace(t)
 	for name, k := range map[string]NodeKeys{"device": s.b, "server": s.a} {
-		if got := readNextStart(s.stateDir(t, k, 1)); !errors.As(got.err, new(noConfigError)) {
+		if got := readNextStart(located(s.nodeDir(t, k, 1))); !errors.As(got.err, new(noConfigError)) {
 			t.Errorf("a %s's map, no config.json: %+v, want that error", name, got)
 		}
 	}
-	if got := readNextStart(filepath.Join(t.TempDir(), "none")); got.err == nil {
-		t.Errorf("no state directory: %+v, want an error", got)
+	if got := readNextStart(located(t.TempDir())); got.err == nil {
+		t.Errorf("no node: %+v, want an error", got)
 	}
 	// config.json's kill switch default, under the member's toggle; its
 	// mode, whatever the map.
-	withConfig := func(dir, file string) string {
-		writeFile(t, filepath.Join(dir, ConfigFile), []byte(file), 0o600)
-		return dir
-	}
-	if got := readNextStart(withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel", "transports": {"udp": {}}}`)); got != (nextStart{}) {
+	if got := readNextStart(located(withConfig(t, s.nodeDir(t, s.b, 1), `{"mode": "tunnel", "transports": {"udp": {}}}`))); got != (nextStart{}) {
 		t.Errorf("a device with no toggle set: %+v", got)
 	}
 	const killSwitchOn = `{"mode": "tunnel", "device": {"defaults": {"kill_switch": true}}, "transports": {"udp": {}}}`
-	on := withConfig(s.stateDir(t, s.b, 1), killSwitchOn)
-	if got := readNextStart(on); got != (nextStart{killSwitch: true}) {
+	on := withConfig(t, s.nodeDir(t, s.b, 1), killSwitchOn)
+	if got := readNextStart(located(on)); got != (nextStart{killSwitch: true}) {
 		t.Errorf("config.json's kill switch on: %+v", got)
 	}
-	writeFile(t, filepath.Join(on, DeviceFile), []byte(`{"kill_switch": false}`), 0o600)
-	if got := readNextStart(on); got != (nextStart{}) {
+	writePreferences(t, located(on), &preferencesv1.Preferences{KillSwitch: proto.Bool(false)})
+	if got := readNextStart(located(on)); got != (nextStart{}) {
 		t.Errorf("the member's toggle off over config.json's on: %+v", got)
 	}
-	network := withConfig(s.stateDir(t, s.b, 1), `{"mode": "network", "transports": {"udp": {}}}`)
-	writeFile(t, filepath.Join(network, DeviceFile), []byte(`{"kill_switch": true}`), 0o600)
-	if got := readNextStart(network); got != (nextStart{network: true}) {
+	network := withConfig(t, s.nodeDir(t, s.b, 1), `{"mode": "network", "transports": {"udp": {}}}`)
+	writePreferences(t, located(network), &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
+	if got := readNextStart(located(network)); got != (nextStart{network: true}) {
 		t.Errorf("the member's toggle on in network mode: %+v", got)
 	}
-	if got := readNextStart(withConfig(s.stateDir(t, s.a, 1), killSwitchOn)); got != (nextStart{idle: true}) {
+	if got := readNextStart(located(withConfig(t, s.nodeDir(t, s.a, 1), killSwitchOn))); got != (nextStart{idle: true}) {
 		t.Errorf("a server's map, config.json tunnel with the kill switch on: %+v", got)
 	}
-	if got := readNextStart(withConfig(s.stateDir(t, s.b, 1), `{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`)); got != (nextStart{server: true}) {
+	if got := readNextStart(located(withConfig(t, s.nodeDir(t, s.b, 1), `{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`))); got != (nextStart{server: true}) {
 		t.Errorf("a device's map, config.json server: %+v", got)
 	}
-	if got := readNextStart(withConfig(s.stateDir(t, s.b, 1), `{"mode": "tunnel"}`)); got.err == nil {
+	if got := readNextStart(located(withConfig(t, s.nodeDir(t, s.b, 1), `{"mode": "tunnel"}`))); got.err == nil {
 		t.Errorf("a config.json up refuses: %+v, want an error", got)
 	}
 }
@@ -426,15 +423,15 @@ func TestAStartPreparedBeforeARollbackFollowsTheRollback(t *testing.T) {
 	h := newDeadAgentHost()
 	plat := h.platform()
 	plat.Transports = func(TransportOptions) (*transport.Registry, error) { return reg, nil }
-	cfg := testConfig(s.stateDir(t, s.b, 1))
+	cfg := testConfig(s.nodeDir(t, s.b, 1))
 	cfg.Service, cfg.FailClosedAfterCrash = true, true
 	n, err := Prepare(cfg, Logs{}, plat)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.device.Rules.Preset = rules.PresetEverything
+	n.preferences.SplitTunnel = preferencesv1.SplitTunnel_SPLIT_TUNNEL_OFF.Enum()
 
-	if r, err := rollback(plat, t.TempDir()); err != nil && serverPartErr(t, r) == nil {
+	if r, err := rollback(plat, located(t.TempDir())); err != nil && serverPartErr(t, r) == nil {
 		t.Fatalf("rollback: %v", err)
 	}
 	h.tried(t)

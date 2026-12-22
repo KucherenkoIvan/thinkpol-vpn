@@ -127,10 +127,10 @@ func TestTheDataPlaneFetchesAndKeepsBlobs(t *testing.T) {
 	dpA.Blobs, dpA.ServeBlobs = ov.service(seedStore{seeds}, dpA.Log), true
 	a.run(t, dpA)
 
-	stateB := s.stateDir(t, s.b, 1)
+	cacheB := located(s.nodeDir(t, s.b, 1)).blobDir()
 	b := newRunningNode()
 	dpB := b.dataPlane(reg, s.b, s.verified(t, 1))
-	dpB.Blobs = ov.service(diskBlobs{dir: stateB, log: dpB.Log}, dpB.Log)
+	dpB.Blobs = ov.service(diskBlobs{dir: cacheB, log: dpB.Log}, dpB.Log)
 	b.run(t, dpB)
 
 	eventually(t, func() bool { _, ok := dpB.Blobs.Get(ref.SHA256); return ok })
@@ -149,7 +149,7 @@ func TestTheDataPlaneFetchesAndKeepsBlobs(t *testing.T) {
 		t.Errorf("server: %+v", st)
 	}
 	eventually(t, func() bool {
-		_, err := os.Stat(filepath.Join(stateB, BlobDir, blobFileName(ref.SHA256)))
+		_, err := os.Stat(filepath.Join(cacheB, blobFileName(ref.SHA256)))
 		return err == nil
 	})
 	b4, b6 := overlay(2)
@@ -165,15 +165,15 @@ func TestTheDataPlaneFetchesAndKeepsBlobs(t *testing.T) {
 	b.maps <- without
 	eventually(t, func() bool { return b.status().Removed })
 	eventually(t, func() bool { st := dpB.Blobs.Status(); return st.Wanted == 0 && st.Held == 0 })
-	eventually(t, func() bool { _, err := os.Lstat(filepath.Join(stateB, BlobDir)); return os.IsNotExist(err) })
+	eventually(t, func() bool { return len(names(t, cacheB)) == 0 })
 }
 
 func TestDiskBlobs(t *testing.T) {
 	s := newTestSpace(t)
 	ru, ruRef := s.withList(t, "ru", "192.0.2.0/24")
 	de, deRef := s.withList(t, "de", "198.51.100.0/24")
-	dir := s.stateDir(t, s.b, 1)
-	d := diskBlobs{dir: dir, log: slog.New(slog.DiscardHandler)}
+	bd := located(s.nodeDir(t, s.b, 1)).blobDir()
+	d := diskBlobs{dir: bd, log: slog.New(slog.DiscardHandler)}
 
 	if got := d.Load(ruRef); got != nil {
 		t.Fatalf("an empty store loaded %d bytes", len(got))
@@ -192,17 +192,8 @@ func TestDiskBlobs(t *testing.T) {
 			t.Fatalf("loaded %x", got)
 		}
 	}
-	// The state directory takes it as the node's own.
-	st, err := LoadState(dir, filepath.Join(dir, MapFileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(st.Unexpected) != 0 {
-		t.Errorf("unexpected entries %v", st.Unexpected)
-	}
 
 	// Prune keeps what it is told and leaves what isn't a blob alone.
-	bd := filepath.Join(dir, BlobDir)
 	writeFile(t, filepath.Join(bd, "README"), []byte("x"), 0o600)
 	writeFile(t, filepath.Join(bd, "."+blobFileName(deRef.SHA256)+".new"), []byte("x"), 0o600)
 	if err := d.Prune([]netmap.BlobRef{ruRef}); err != nil {
@@ -212,12 +203,11 @@ func TestDiskBlobs(t *testing.T) {
 		t.Errorf("after pruning: %v", got)
 	}
 	_ = os.Remove(filepath.Join(bd, "README"))
-	// The last blob takes the directory with it.
 	if err := d.Prune(nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(bd); !os.IsNotExist(err) {
-		t.Errorf("%s left: %v", bd, err)
+	if got := names(t, bd); len(got) != 0 {
+		t.Errorf("after pruning all: %v", got)
 	}
 }
 
@@ -239,11 +229,10 @@ func TestSeedBlobs(t *testing.T) {
 	ru, _ := s.withList(t, "ru", "192.0.2.0/24")
 	de, _ := s.withList(t, "de", "198.51.100.0/24")
 	_, _ = s.withList(t, "by", "203.0.113.0/24") // not seeded
-	dir := s.stateDir(t, s.a, 1)
-	if got := seedBlobs(dir, s.blobs, slog.New(slog.DiscardHandler)); got != nil {
-		t.Fatalf("seeds without a blobs directory: %d", len(got))
+	bd := located(s.nodeDir(t, s.a, 1)).seedDir()
+	if got := seedBlobs(bd, s.blobs, slog.New(slog.DiscardHandler)); got != nil {
+		t.Fatalf("seeds without their directory: %d", len(got))
 	}
-	bd := filepath.Join(dir, BlobDir)
 	if err := os.Mkdir(bd, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +241,7 @@ func TestSeedBlobs(t *testing.T) {
 	tampered[len(tampered)-1] ^= 1
 	writeFile(t, filepath.Join(bd, blobFileName(s.blobs[1].SHA256)), tampered, 0o600)
 	var logs bytes.Buffer
-	got := seedBlobs(dir, s.blobs, slog.New(slog.NewTextHandler(&logs, nil)))
+	got := seedBlobs(bd, s.blobs, slog.New(slog.NewTextHandler(&logs, nil)))
 	if len(got) != 1 || !bytes.Equal(got[0], ru) {
 		t.Fatalf("seeds %d; want ru alone", len(got))
 	}
@@ -261,16 +250,16 @@ func TestSeedBlobs(t *testing.T) {
 	}
 }
 
-// A server's supervisor reads the seeds of the map's blobs from the state
+// A server's supervisor reads the seeds of the map's blobs from its seeds
 // directory only when it sends them; the worker serves them from memory.
 func TestServerSeedsItsWorker(t *testing.T) {
 	s := newTestSpace(t)
 	ru, ref := s.withList(t, "ru", "192.0.2.0/24")
-	dir := s.stateDir(t, s.a, 1)
-	if err := os.Mkdir(filepath.Join(dir, BlobDir), 0o700); err != nil {
+	dir := located(s.nodeDir(t, s.a, 1)).seedDir()
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, BlobDir, blobFileName(ref.SHA256)), ru, 0o600)
+	writeFile(t, filepath.Join(dir, blobFileName(ref.SHA256)), ru, 0o600)
 
 	sup := &fakeSupervisor{}
 	runServerSpacesIn(t, s, sup, dir, nil)
@@ -323,7 +312,7 @@ func TestAStoredListOutlivesARestartUntilItsSuccessorArrives(t *testing.T) {
 	a, refA := s.withList(t, "ru", "192.0.2.0/24")
 	_, refB := s.withList(t, "ru-next", "198.51.100.0/24")
 	refB.Name = "ru"
-	dir := s.stateDir(t, s.b, 1)
+	dir := located(s.nodeDir(t, s.b, 1)).blobDir()
 	d := diskBlobs{dir: dir, log: slog.New(slog.DiscardHandler)}
 	if err := d.Save(refA, a); err != nil {
 		t.Fatal(err)
@@ -346,7 +335,7 @@ func TestAStoredListOutlivesARestartUntilItsSuccessorArrives(t *testing.T) {
 	}
 
 	// A torn index line costs that line only.
-	writeFile(t, filepath.Join(dir, BlobDir, blobIndexFile), append([]byte("junk\n1 bad name 00 1\n"), encodeBlobIndex([]netmap.BlobRef{refA})...), 0o600)
+	writeFile(t, filepath.Join(dir, blobIndexFile), append([]byte("junk\n1 bad name 00 1\n"), encodeBlobIndex([]netmap.BlobRef{refA})...), 0o600)
 	if got := d.Index(); len(got) != 1 || got[0] != refA {
 		t.Fatalf("index %+v", got)
 	}
@@ -360,11 +349,11 @@ func TestADisconnectedDeviceKeepsItsLists(t *testing.T) {
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
 	b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
-		if err := (diskBlobs{dir: c.StateDir, log: slog.New(slog.DiscardHandler)}).Save(ref, data); err != nil {
+		if err := (diskBlobs{dir: c.blobDir(), log: slog.New(slog.DiscardHandler)}).Save(ref, data); err != nil {
 			t.Fatal(err)
 		}
 	}})
-	stored := filepath.Join(b.node.cfg.StateDir, BlobDir, blobFileName(ref.SHA256))
+	stored := filepath.Join(b.node.cfg.blobDir(), blobFileName(ref.SHA256))
 	b.tunnel(t, TunnelRunning)
 	eventually(t, func() bool { return b.node.Status().DataPlane != nil })
 	if err := b.node.Disconnect(context.Background()); err != nil {

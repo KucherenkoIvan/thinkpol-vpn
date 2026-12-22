@@ -35,7 +35,7 @@ var (
 const domesticList = "198.51.100.0,198.51.100.255,DM\n2001:db8:d0::,2001:db8:d0:ffff:ffff:ffff:ffff:ffff,DM\n"
 
 // TestRouteTableSendsOnlyDirectAroundTheTunnel runs device-a with the
-// "all but domestic" preset (lab/maps/routetable.yaml; its list reaches the
+// "domestic-direct" preset (lab/maps/routetable.yaml; its list reaches the
 // device through the overlay from server-1, the chain's exit). Domestic
 // traffic leaves in plaintext at the router; foreign traffic enters the
 // TUN and never shows at the router; the link to server-1 bypasses the
@@ -86,9 +86,9 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 	ping(t, dev, s6)
 	preset := func(name string) {
 		t.Helper()
-		dev.MustExec(t, "thinkpol", "rules", "preset", name)
+		dev.MustExec(t, "thinkpol", "split-tunnel", name)
 	}
-	preset("all-but-domestic")
+	preset("domestic-direct")
 
 	link4, link6 := server.IPv4(lab.NetServers), server.IPv6(lab.NetServers)
 	devAddrs := []netip.Addr{dev.IPv4(lab.NetDevices), dev.IPv6(lab.NetDevices)}
@@ -235,9 +235,9 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 	}
 
 	// "Everything": the domestic site goes through the tunnel too, and
-	// never shows at a router; back to "all but domestic", it is direct
+	// never shows at a router; back to "domestic-direct", it is direct
 	// again.
-	preset("everything")
+	preset("off")
 	expectRoutes(map[string]string{domestic4.String(): "thinkpol0", domestic6.String(): "thinkpol0", "192.168.7.7": "eth"})
 	atRouter2 = l.Node(router2).Capture(t, "icmp or icmp6")
 	tryPing(domestic4)
@@ -248,7 +248,7 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 	if n := seen(atRouter2, func(p lab.Packet) bool { return p.Dst == domestic4 || p.Dst == domestic6 }); n != 0 {
 		t.Errorf("%d packets to the domestic site outside the tunnel with everything tunneled", n)
 	}
-	preset("all-but-domestic")
+	preset("domestic-direct")
 	dev.MustExec(t, "ping", "-c", "1", "-W", "2", domestic4.String())
 
 	// TunnelVision (CVE-2024-3661): routes in the main table that are more

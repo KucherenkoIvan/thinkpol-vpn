@@ -25,11 +25,20 @@ func openTrustedDir(path string) (*trustedDir, error) {
 	return &trustedDir{f: f, path: path}, nil
 }
 
+func makeTrustedDir(path string) (*trustedDir, error) {
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return nil, err
+	}
+	return openTrustedDir(path)
+}
+
+func openPrivateDir(path string) (*trustedDir, error) { return openTrustedDir(path) }
+
 func (d *trustedDir) Close() error { return d.f.Close() }
 
 func (d *trustedDir) names() ([]string, error) { return d.f.Readdirnames(-1) }
 
-func (d *trustedDir) read(name string, _ bool, limit int64) ([]byte, os.FileInfo, error) {
+func (d *trustedDir) read(name string, limit int64) ([]byte, os.FileInfo, error) {
 	path := filepath.Join(d.path, name)
 	f, err := os.Open(path)
 	if err != nil {
@@ -53,18 +62,18 @@ func (d *trustedDir) read(name string, _ bool, limit int64) ([]byte, os.FileInfo
 	return b, fi, nil
 }
 
-func (d *trustedDir) write(name string, data []byte, perm os.FileMode) error {
+func (d *trustedDir) write(name string, data []byte) error {
 	tmp := filepath.Join(d.path, "."+name+".new")
-	if err := os.WriteFile(tmp, data, perm); err != nil {
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, filepath.Join(d.path, name))
 }
 
 // create is write for a file that must not be there yet (fs.ErrExist).
-func (d *trustedDir) create(name string, data []byte, perm os.FileMode) error {
+func (d *trustedDir) create(name string, data []byte) error {
 	path := filepath.Join(d.path, name)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
@@ -75,13 +84,4 @@ func (d *trustedDir) create(name string, data []byte, perm os.FileMode) error {
 	return err
 }
 
-func (d *trustedDir) mkdir(name string) error {
-	if err := os.Mkdir(filepath.Join(d.path, name), 0o700); err != nil && !os.IsExist(err) {
-		return err
-	}
-	return nil
-}
-
-func (d *trustedDir) remove(name string, _ bool) error { return os.Remove(filepath.Join(d.path, name)) }
-
-func fileOwner(os.FileInfo) (int, bool) { return 0, false }
+func (d *trustedDir) remove(name string) error { return os.Remove(filepath.Join(d.path, name)) }

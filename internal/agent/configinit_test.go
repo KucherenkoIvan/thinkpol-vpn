@@ -39,20 +39,19 @@ func TestInitWritesTheDefaults(t *testing.T) {
 		"server, all of it": {[]string{"-mode", "server", "-roles", "ingress,relay,egress", "-transports", "reality,udp", "-isolation", "supervisor"}, []string{"-mode", "server", "-server.roles", "ingress,relay,egress", "-transports", "reality,udp", "-server.isolation", "supervisor"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := configDir(t, nil)
-			path, err := InitConfig(dir, initFlags(t, nil, tc.init...))
-			if err != nil || path != filepath.Join(dir, ConfigFile) {
-				t.Fatalf("%q, %v", path, err)
+			path := located(configDir(t, nil)).ConfigPath
+			if err := InitConfig(path, initFlags(t, nil, tc.init...)); err != nil {
+				t.Fatal(err)
 			}
 			if fi, err := os.Lstat(path); err != nil || runtime.GOOS != "windows" && fi.Mode() != 0o600 {
 				t.Fatalf("%v, %v", fi, err)
 			}
 			up := configFlags(t, tc.up...)
-			got, want := Config{StateDir: dir}, Config{StateDir: configDir(t, nil), NoConfig: true}
+			got, want := Config{ConfigPath: path}, Config{ConfigPath: located(configDir(t, nil)).ConfigPath, NoConfig: true}
 			if err := errors.Join(ApplySettings(&got, configFlags(t)), ApplySettings(&want, up)); err != nil {
 				t.Fatal(err)
 			}
-			want.StateDir, want.NoConfig = dir, false
+			want.ConfigPath, want.NoConfig = path, false
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("up reads %+v, want %+v", got, want)
 			}
@@ -106,7 +105,7 @@ func TestEncodeConfigFileWritesTheSettings(t *testing.T) {
 // Of inits run at once one writes its file, whole, the rest find it there,
 // and nothing else is left.
 func TestInitsAtOnceWriteOneWholeFile(t *testing.T) {
-	dir := configDir(t, nil)
+	path := located(configDir(t, nil)).ConfigPath
 	want, _, err := initFlags(t, nil, "-mode", "tunnel").file()
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +113,7 @@ func TestInitsAtOnceWriteOneWholeFile(t *testing.T) {
 	const n = 16
 	errs := make(chan error, n)
 	for range n {
-		go func() { errs <- createConfigFile(dir, want) }()
+		go func() { errs <- createConfigFile(path, want) }()
 	}
 	wrote := 0
 	for range n {
@@ -124,8 +123,8 @@ func TestInitsAtOnceWriteOneWholeFile(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	got, err := os.ReadFile(filepath.Join(dir, ConfigFile))
-	entries, derr := os.ReadDir(dir)
+	got, err := os.ReadFile(path)
+	entries, derr := os.ReadDir(filepath.Dir(path))
 	if wrote != 1 || err != nil || string(got) != string(want) || derr != nil || len(entries) != 1 {
 		t.Errorf("%d wrote; %v, %v, left %v\n%s", wrote, err, derr, entries, got)
 	}
@@ -154,7 +153,7 @@ func TestInitRefuses(t *testing.T) {
 		"container said, a bare host": {bareHost, []string{"-mode", "server", "-roles", "relay", "-transports", "udp", "-isolation", "container"}, "needs -isolation supervisor: a host"},
 	} {
 		dir := configDir(t, nil)
-		_, err := InitConfig(dir, initFlags(t, tc.confined, tc.args...))
+		err := InitConfig(located(dir).ConfigPath, initFlags(t, tc.confined, tc.args...))
 		if !errors.As(err, new(*ConfigError)) || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want a ConfigError with %q", name, err, tc.want)
 		}
@@ -162,7 +161,7 @@ func TestInitRefuses(t *testing.T) {
 			t.Errorf("%s: left %v, %v", name, left, err)
 		}
 	}
-	if _, err := InitConfig(configDir(t, nil), initFlags(t, bareHost, "-mode", "server", "-roles", "relay", "-transports", "udp", "-isolation", "supervisor")); err != nil {
+	if err := InitConfig(located(configDir(t, nil)).ConfigPath, initFlags(t, bareHost, "-mode", "server", "-roles", "relay", "-transports", "udp", "-isolation", "supervisor")); err != nil {
 		t.Errorf("supervisor on a bare host: %v", err)
 	}
 }
@@ -179,8 +178,11 @@ func TestInitNeverReplacesAConfig(t *testing.T) {
 		"a dangling symlink": func(p string) error { return os.Symlink(elsewhere, p) },
 		"a directory":        func(p string) error { return os.Mkdir(p, 0o700) },
 	} {
-		dir := configDir(t, nil)
-		path := filepath.Join(dir, ConfigFile)
+		path := located(configDir(t, []byte("theirs"))).ConfigPath
+		dir := filepath.Dir(path)
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
 		if err := put(path); err != nil {
 			t.Fatal(err)
 		}
@@ -188,7 +190,7 @@ func TestInitNeverReplacesAConfig(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = InitConfig(dir, initFlags(t, nil, "-mode", "tunnel"))
+		err = InitConfig(path, initFlags(t, nil, "-mode", "tunnel"))
 		if !errors.Is(err, fs.ErrExist) || !strings.Contains(err.Error(), path) {
 			t.Errorf("%s: %v", name, err)
 		}

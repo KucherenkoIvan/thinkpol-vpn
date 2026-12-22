@@ -121,7 +121,6 @@ func printOutcome(ctx context.Context, e env, c *localapi.Client, st *localapiv1
 const statusAfterFailure = 5 * time.Second
 
 func noArgs(fs *flag.FlagSet) bool { return fs.NArg() == 0 }
-func oneArg(fs *flag.FlagSet) bool { return fs.NArg() == 1 }
 
 func onOffArgs(fs *flag.FlagSet) bool {
 	return fs.NArg() == 0 || fs.NArg() == 1 && (fs.Arg(0) == "on" || fs.Arg(0) == "off")
