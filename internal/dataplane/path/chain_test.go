@@ -89,12 +89,11 @@ func (c *chain) written(by string) int {
 	return c.probes[by]
 }
 
-// download makes the exit the one that speaks first, the device only answering.
 type flow bool
 
 const (
 	upload   flow = false
-	download flow = true
+	download flow = true // the exit speaks first, the device only answers
 )
 
 // step is one round of a request every step, each answered as it arrives. It

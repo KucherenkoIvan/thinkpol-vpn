@@ -16,10 +16,32 @@ branch: tp-031-chain-failover
 A chain's entry and its middle hops can be a list of nodes. When one dies, traffic moves to the next one and open connections survive.
 
 ## Decisions
-- Nothing yet.
+- In the map builder's spec an entry or a middle hop of a path can be a list of nodes, used in the order written. The builder expands it into one plain path per combination, so links, roles, loops and the MTU are checked for every member, and the map's format doesn't change.
+- A break past the first hop is found by the two ends, with probes through to each other. Only traffic starts one: a packet nothing answered for 2 to 3 s. Up to four probes follow about 1 s apart, and only when none is answered does the traffic move. Idle, or answered, a tunnel sends none.
+- Relays send no such probes. A relay that sees by its own links that it has no way on says so to a probe; the relay before it then tries its next hop, or passes the word back. That is why two lists in a row need nothing more.
+- A probe tells the relays it passes which way its sender uses now, and they send the traffic back the same way: a relay can't see that the device lost its link to an entry.
+- Coming back: an earlier node takes over again once its link has been up for the hold-down (20 s, as before) and, if it had failed further on, once a probe through it was answered. That probe goes 20 to 40 s after the failure and then as often, only while there is traffic.
+- The end that leads takes the follower's path once its own has been silent for 2 s: in a download only one end may see the break.
+- The path layer's pluggable selectors went: nothing used them.
+
+What happens in `ru1|ru2 -> mid1|mid2 -> nl`, with traffic on `ru1 -> mid1`. Times until packets are answered again, on the fake clock with 15 ms and 0.5% loss per link, upload and download, the device leading and following (`TestAChainSurvivesABreakAnywhere`):
+
+| Break | What happens | Time |
+|---|---|---|
+| `ru1` dead | the device sees its own link die and goes to `ru2`; the relays follow its probe | 2.8–3.2 s |
+| `mid1` dead | `ru1` sees its own link die and goes to `mid2`; the device stays on `ru1` | 2.4–3.2 s |
+| `mid1` up, its link to `nl` dead | `mid1` answers the device's or `ru1`'s traffic's probe with no way on, `ru1` goes to `mid2`; the device stays on `ru1` | 2.8–3.6 s |
+| `ru1` up, its links to both mids dead | `ru1` answers the probe with no way on, the device goes to `ru2` | 2.4–4.4 s |
+| both of the last two | `ru2` too finds `mid1` without a way on and goes to `mid2` | 2.4–5.6 s |
+| `nl` dead | traffic stops; `status` says no path in use, with an empty `via`, then `exit_no_handshake`; a device with traffic sends a probe or two every few seconds | until `nl` is back, then 0.2 s |
+
+150 random series of cuts that left some way through (`TestAChainFindsTheWayThatIsLeft`): WORST at worst.
 
 ## Won't handle
-- Picking the fastest node or spreading the load (`lowest-latency`, `spread`): the list is used in order.
+- Picking the fastest node or spreading the load (`lowest-latency`, `spread`): the list is used in order. A node that is slow or loses packets but works is kept.
+- A list at the exit: a chain has one exit, and waits for it.
+- Something that only ever sends, with nothing coming back: it is probed for every few seconds while it sends. The probe is answered and nothing moves.
+- A relay of the path that lies: it can keep the traffic or move it to the map's next path, as it could by dropping packets. It can't add a path.
 
 ## Done when
 M3's own check: in the lab, on a bad network, killing the active entry of `ru-entries → nl-exit` moves traffic within 15 seconds and an open TCP connection keeps going. The same when the entry is up but the relay behind it is dead.

@@ -147,7 +147,7 @@ func TestTheFollowerTakesTheLeadersPath(t *testing.T) {
 	})
 }
 
-// The policy as of TP-006 (TP-031 decides the final one): a pair that
+// A pair that
 // failed over stays on the backup for the hold-down after the primary is
 // back; then the leader returns to the primary and the follower comes along.
 func TestAFailedOverPairReturnsAfterTheHoldDown(t *testing.T) {
