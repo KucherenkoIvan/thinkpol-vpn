@@ -26,10 +26,11 @@ LABEL org.thinkpol.lab.image="1"
 # what a prober compares ours with (Debian drops a pinned revision when it
 # ships the next one: re-pin); netcat: raw TCP and UDP; dbus-daemon and
 # systemd-resolved: a device whose OS resolves through resolved (started by
-# the tests that need it, never by the image).
+# the tests that need it, never by the image); conntrack: the pool's reset
+# empties the table between tests.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      iproute2 nftables iputils-ping tcpdump curl ca-certificates procps \
+      iproute2 nftables iputils-ping tcpdump curl ca-certificates procps conntrack \
       wireguard-tools openssl \
       nginx=1.22.1-9+deb12u12 netcat-openbsd socat \
       dbus-daemon systemd-resolved \

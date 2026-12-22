@@ -65,7 +65,7 @@ type redialLab struct {
 // with over merged into it (configure).
 func startRedialLab(t *testing.T, over ...string) *redialLab {
 	t.Helper()
-	l := censorPool.Acquire(t)
+	l := camouflagePool.Acquire(t)
 	router, dev, server := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1)
 	camouflage := lab.StartCamouflage(t, l)
 	space := newM0Space(t, router, server)

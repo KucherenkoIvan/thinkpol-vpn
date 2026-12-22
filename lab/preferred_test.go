@@ -45,7 +45,7 @@ const (
 // link closes within keepBound of the move.
 func TestALinkReturnsToRealityAfterFallingBackToUDP(t *testing.T) {
 	t.Parallel()
-	l := censorPool.Acquire(t)
+	l := camouflagePool.Acquire(t)
 	router, dev, server := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1)
 	camouflage := lab.StartCamouflage(t, l)
 	space := newM0Space(t, router, server)

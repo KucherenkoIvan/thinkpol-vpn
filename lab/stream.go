@@ -20,17 +20,6 @@ const (
 	StreamLong    = "long"
 )
 
-// ResultsDirEnv names the directory a stream writes its share of a result
-// assembled from both streams into (the censor matrix's RESULTS.md), for
-// make lab-test to assemble once both have ended.
-const ResultsDirEnv = "THINKPOL_LAB_RESULTS_DIR"
-
-// CommitEnv names the commit a make lab-test run tests (git rev-parse HEAD,
-// "-dirty" appended for uncommitted changes), as its start found it: a
-// stream's share of a result carries it, and shares of different commits
-// don't assemble.
-const CommitEnv = "THINKPOL_LAB_COMMIT"
-
 // Stream is the stream this process runs in: StreamDefault, StreamLong, or
 // "" when StreamEnv is unset (every test runs whole). Any other value is an
 // error: a misspelt stream must not run as both.
@@ -45,8 +34,7 @@ func Stream() (string, error) {
 
 // LongTest marks a test that waits minutes on real timers, the long
 // stream's: in the default stream it skips. The Makefile's LAB_LONG_TESTS
-// names exactly the tests that call LongTest or SplitStreams
-// (TestLongTestsNamed).
+// names exactly the tests that call LongTest (TestLongTestsNamed).
 func LongTest(t testing.TB) {
 	t.Helper()
 	s, err := Stream()
@@ -56,17 +44,4 @@ func LongTest(t testing.TB) {
 	if s == StreamDefault {
 		t.Skip("a long test: the long stream runs it (lab/README.md, \"Streams\")")
 	}
-}
-
-// SplitStreams marks a test whose long parts are the long stream's and the
-// rest the default stream's, and returns the stream it runs in for it to
-// pick its parts by: StreamLong, StreamDefault, or "" for all of them. Like
-// LongTest's, its test is named in LAB_LONG_TESTS, so both streams run it.
-func SplitStreams(t testing.TB) string {
-	t.Helper()
-	s, err := Stream()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
 }

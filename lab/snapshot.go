@@ -12,8 +12,7 @@ import (
 	"time"
 )
 
-// A lab that serves more than one user (a matrix row's cells, a pool's
-// tests) is put back after each into the state recorded when it was clean
+// A lab that serves more than one user (a pool's tests) is put back after each into the state recorded when it was clean
 // (Snapshot), and the reset is checked (Lab.Reset): what the reset can't
 // put back fails the check rather than being guessed at.
 
@@ -627,18 +626,17 @@ func tcpAborted(node, aborted, left string, logf func(format string, args ...any
 
 // clearConntrack empties n's conntrack until no entry comes back
 // (clearUntilEmpty), within 30 s: every node has it on (Docker's DNS nat
-// table; a censor's ct match; a server's masquerade), and an entry left
+// table; a server's masquerade), and an entry left
 // from a flow of the last user would steer the next user's flow on the
-// same addresses (a NAT mapping, a TCP state). censord -reset also removes
-// a censor's table, should one be left.
+// same addresses (a NAT mapping, a TCP state).
 func (n *Node) clearConntrack(ctx context.Context) error {
 	return clearUntilEmpty(
 		func() error {
-			_, err := n.read(ctx, resetExec, "censord", "-reset")
+			_, err := n.read(ctx, resetExec, "sh", "-ec", "conntrack -f ipv4 -F; conntrack -f ipv6 -F")
 			return err
 		},
 		func() (string, error) { return n.conntrackCount(ctx) },
-		func() (string, error) { return n.read(ctx, resetExec, "censord", "-conntrack") },
+		func() (string, error) { return n.listConntrack(ctx) },
 		// A retransmission that would make a new entry is an absence no
 		// watcher can see: the settle is a window, once per reset.
 		time.Second, 30*time.Second, n.Name)
@@ -646,6 +644,10 @@ func (n *Node) clearConntrack(ctx context.Context) error {
 
 func (n *Node) conntrackCount(ctx context.Context) (string, error) {
 	return n.read(ctx, resetExec, "sh", "-c", "cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null || echo 0")
+}
+
+func (n *Node) listConntrack(ctx context.Context) (string, error) {
+	return n.read(ctx, resetExec, "sh", "-ec", "conntrack -f ipv4 -L; conntrack -f ipv6 -L")
 }
 
 // conntrackLeft is the error for n entries left in node's conntrack,
@@ -660,9 +662,7 @@ func conntrackLeft(node, n, how string, list func() (string, error)) error {
 
 // clearUntilEmpty clears, waits settle and reads the conntrack count, until
 // the count is 0. A killed process's orphaned TCP sockets go on
-// retransmitting for a while, and a censor that dropped their packets
-// leaves them unanswered until its table is gone, so one flush can race a
-// last retransmission. A count still above 0 after timeout is a flow that
+// retransmitting for a while, so one flush can race a last retransmission. A count still above 0 after timeout is a flow that
 // keeps making entries: the error lists them.
 func clearUntilEmpty(clear func() error, count, list func() (string, error), settle, timeout time.Duration, node string) error {
 	deadline := time.Now().Add(timeout)
@@ -707,7 +707,7 @@ func (l *Lab) Check(ctx context.Context, s *Snapshot) error {
 			return err
 		}
 		if c = strings.TrimSpace(c); c != "0" {
-			return conntrackLeft(n.Name, c, "outlived the reset", func() (string, error) { return n.read(ctx, resetExec, "censord", "-conntrack") })
+			return conntrackLeft(n.Name, c, "outlived the reset", func() (string, error) { return n.listConntrack(ctx) })
 		}
 		return nil
 	})

@@ -44,7 +44,7 @@ BUF_BREAKING_AGAINST ?= master
 # cgo is off unless a target turns it on (test-race).
 export CGO_ENABLED := 0
 
-.PHONY: help build test test-race lint vulncheck nocgo proto-check fmt proto tools lab lab-up lab-test lab-test-default lab-test-long lab-harness lab-harness-hash lab-harness-cached lab-perf lab-gotest lab-test-rhythm-real lab-down lab-seccomp lab-seccomp-check
+.PHONY: help build test test-race lint vulncheck nocgo proto-check fmt proto tools lab lab-up lab-test lab-test-default lab-test-long lab-harness lab-harness-hash lab-harness-cached lab-perf lab-gotest lab-dpi lab-down lab-seccomp lab-seccomp-check
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -151,29 +151,18 @@ LAB_P ?= 4
 # in its environment.
 LAB_BUDGET ?= 15m
 # The tests under lab/ the long stream runs: exactly those that call
-# lab.LongTest or lab.SplitStreams (TestLongTestsNamed checks it). Today
-# the censor matrix, whose held cells are the long stream's (lab/README.md,
-# "Streams"), path liveness's lab tests (lab/liveness_test.go), and the
-# loss-driven redial's uniform-loss and saturated-uplink tests
-# (lab/redial_test.go), and the unsent bound's throughput guard at
-# 100 Mbit/s (lab/notsent_test.go).
-LAB_LONG_TESTS := ^(TestCensorMatrix|TestIdleLinksProbeAtRandom|TestLinksUnderTraffic|TestUniformLossDoesNotChurn|TestALossyConnectionOlderThanTheShadowBoundMoves|TestASaturatedCleanUplinkDoesNotRedial|TestNotSentLowatKeepsThroughput)$$
+# lab.LongTest (TestLongTestsNamed checks it).
+LAB_LONG_TESTS := ^(TestIdleLinksProbeAtRandom|TestLinksUnderTraffic|TestUniformLossDoesNotChurn|TestALossyConnectionOlderThanTheShadowBoundMoves|TestASaturatedCleanUplinkDoesNotRedial|TestNotSentLowatKeepsThroughput)$$
 # The long stream's tests running at once, under LAB_SLOTS: it shares the
 # slot cap with the default stream, which must keep enough of its slots to
 # stay within LAB_BUDGET while the long stream's labs hold theirs for minutes.
 LAB_LONG_PARALLEL ?= 3
-# $(call LAB_COUNT_CELLS,<label>,<files>): the cells the streams listed
-# in files (a line each, "<transport> / <censor>"), once each, as
-# "<label>: <n> (<cells>)", or nothing when none; for make lab-test's last
-# line (KNOWN FLAKES, NOT JUDGED), as the matrix counts them in
-# RESULTS.md (TestMakefileCountsCells).
-LAB_COUNT_CELLS = LC_ALL=C sort -u $(2) 2>/dev/null | awk -v label='$(1)' 'NF { n++; s = s (n > 1 ? ", " : "") $$0 } END { if (n) printf "%s: %d (%s)", label, n, s }'
 
 # The harness's own lab tests (named TestHarness…) check the lab itself
 # (isolation, sealing, ownership, subnets, binaries), not the product.
 # make lab-test runs them only when what they check changed: a pass is
 # remembered under the hash of LAB_HARNESS_FILES (the non-test Go files
-# under lab/: the harness, its tools, the censor; the harness tests and the
+# under lab/: the harness and its tools; the harness tests and the
 # helpers they reach, all in lab/harness*_test.go, which
 # TestTheHarnessHashCoversWhatItsTestsReach checks; lab/ip's tests, which
 # TestHarnessAnotherRun… runs in its nodes; the image, the seccomp profile,
@@ -199,13 +188,13 @@ LAB_HARNESS_HASH = versions=$$(go version && docker version --format '{{.Server.
 	{ echo "$$versions"; for f in $(LAB_HARNESS_FILES); do echo "== $$f" && cat "$$f" || exit 1; done; } > "$$tmp" || exit 1; \
 	git hash-object "$$tmp"
 
-lab: lab-test ## the lab suite, ending in the censor matrix (lab/RESULTS.md)
+lab: lab-test ## the lab suite
 
 lab-up: ## start the standard topology for this checkout, for poking around
 	$(LABCTL) up
 
 lab-test: ## both streams at once, then tear down: the default stream (lab tests, every package's tests in a lab node, lab-harness if the harness changed; under LAB_BUDGET) and the long stream (COUNT=n: node phase repeated, uncached)
-lab-test-default: ## the default stream alone, under LAB_BUDGET (RESULTS.md needs both streams: make lab-test)
+lab-test-default: ## the default stream alone, under LAB_BUDGET
 lab-test-long: ## the long stream alone: the lab tests that wait minutes on real timers
 lab-test: LAB_STREAMS = default long
 lab-test-default: LAB_STREAMS = default
@@ -216,11 +205,8 @@ lab-test-long: LAB_STREAMS = long
 # one run id (THINKPOL_LAB_RUN, in their labs' names), and the clean-up,
 # on Ctrl-C too, removes that run's labs only: another run's from this
 # checkout (a lab-gotest beside it, another lab-test) stay. ./lab's test
-# binary is built once, at the start, and both streams and the assembly of
-# RESULTS.md run that binary, as go test -json would (go tool test2json),
-# so a checkout changed mid-run can't write RESULTS.md; the shares carry
-# the commit it was built from (THINKPOL_LAB_COMMIT, taken once the build
-# is done, "-dirty" with uncommitted changes). On Ctrl-C or a
+# binary is built once, at the start, and both streams run it, as go
+# test -json would (go tool test2json). On Ctrl-C or a
 # TERM, the phases' processes get a TERM (a script's background jobs
 # ignore SIGINT), and once they are gone (2 minutes at most: labctl
 # gotest tears its labs down first), the run's labs are removed. The
@@ -245,13 +231,10 @@ lab-test lab-test-default lab-test-long:
 	labctl=$$tmp/labctl; $(LABCTL_BUILD) "$$labctl" ./lab/labctl || exit 1; \
 	"$$labctl" budget -check -budget='$(LAB_BUDGET)' || exit 1; \
 	go test -tags lab -c -o "$$tmp/lab.test" ./lab || exit 1; \
-	commit=$$(git rev-parse HEAD) && dirty=$$(git status --porcelain) || exit 1; \
-	export THINKPOL_LAB_COMMIT=$$commit$${dirty:+-dirty}; \
 	labpkg=$$(go list -tags lab ./lab) && others=$$(go list -tags lab ./lab/... | grep -vx "$$labpkg") || exit 1; \
 	"$$labctl" down -stale || exit 1; \
-	run=$$("$$labctl" run-id) || { run=; exit 1; }; export THINKPOL_LAB_RUN=$$run THINKPOL_LAB_RESULTS_DIR=$$tmp; \
-	phases=; failed=; both=; \
-	case " $(LAB_STREAMS) " in *" default "*) case " $(LAB_STREAMS) " in *" long "*) both=1;; esac;; esac; \
+	run=$$("$$labctl" run-id) || { run=; exit 1; }; export THINKPOL_LAB_RUN=$$run; \
+	phases=; failed=; \
 	case " $(LAB_STREAMS) " in *" default "*) \
 		( { ( cd lab && THINKPOL_LAB_STREAM=default exec go tool test2json -t -p "$$labpkg" "$$tmp/lab.test" -test.v=test2json -test.paniconexit0 -test.count=1 -test.parallel=$(LAB_SLOTS) -test.timeout=$(LAB_TIMEOUT) -test.skip='$(LAB_HARNESS_RUN)' ) 2>&1; echo $$? > "$$tmp/lab.status"; } | { TMPDIR="$$tmp" "$$labctl" testjson -times "$$tmp/lab.times" 2>&1; echo $$? > "$$tmp/lab.testjson"; } | awk '{print "[lab]  " $$0; fflush()}' ) & lab=$$!; \
 		( { THINKPOL_LAB_STREAM=default go test -tags lab -json -count=1 -parallel $(LAB_SLOTS) -timeout $(LAB_TIMEOUT) -skip '$(LAB_HARNESS_RUN)' $$others 2>&1; echo $$? > "$$tmp/labpkgs.status"; } | { TMPDIR="$$tmp" "$$labctl" testjson -times "$$tmp/labpkgs.times" 2>&1; echo $$? > "$$tmp/labpkgs.testjson"; } | awk '{print "[lab]  " $$0; fflush()}' ) & labpkgs=$$!; \
@@ -278,27 +261,14 @@ lab-test lab-test-default lab-test-long:
 		fi; \
 		case $$f in node|harness) ;; *) [ "$$(cat "$$tmp/$$f.testjson" 2>/dev/null)" = 0 ] || { echo "lab-test: the $$f phase's labctl testjson failed" >&2; failed="$$failed $$f-testjson"; };; esac; \
 	done; \
-	flakes=$$($(call LAB_COUNT_CELLS,KNOWN FLAKES,"$$tmp"/known-flakes-*.txt)); \
-	unjudged=$$($(call LAB_COUNT_CELLS,NOT JUDGED,"$$tmp"/not-judged-*.txt)); \
-	counts="$${flakes:+; $$flakes}$${unjudged:+; $$unjudged}"; \
-	case "$$both" in 1) \
-		if ( cd lab && THINKPOL_LAB_STREAM= exec "$$tmp/lab.test" -test.v -test.count=1 -test.run='^TestAssembleCensorMatrix$$' ) > "$$tmp/assemble.out" 2>&1 \
-		&& grep -q '^--- PASS: TestAssembleCensorMatrix ' "$$tmp/assemble.out"; then \
-			echo "lab-test: lab/RESULTS.md assembled from both streams"; \
-		else \
-			cat "$$tmp/assemble.out"; echo "lab-test: lab/RESULTS.md not assembled" >&2; failed="$$failed RESULTS.md"; \
-		fi;; \
-	*) echo "lab-test: lab/RESULTS.md not written: the censor matrix needs both streams (make lab-test)";; \
-	esac; \
 	if [ -z "$$THINKPOL_LAB_KEEP" ] && ! "$$labctl" down -run "$$run"; then failed="$$failed tear-down"; fi; run=; \
 	over=$$(cat "$$tmp/over" 2>/dev/null); \
 	if [ -n "$$failed" ]; then \
-		echo "lab-test: FAILED:$$failed$${over:+; also OVER BUDGET ($$over)}$$counts"; exit 1; \
+		echo "lab-test: FAILED:$$failed$${over:+; also OVER BUDGET ($$over)}"; exit 1; \
 	elif [ -n "$$over" ]; then \
-		echo "lab-test: tests passed, OVER BUDGET ($$over)$$counts"; exit 3; \
+		echo "lab-test: tests passed, OVER BUDGET ($$over)"; exit 3; \
 	fi; \
-	echo "lab-test: passed$$counts"
-
+	echo "lab-test: passed"
 
 lab-harness: ## the lab harness's own tests (TestHarness…: isolation, sealing, ownership, subnets), each starting labs
 	$(LAB_HARNESS_GOTEST)
@@ -354,16 +324,8 @@ lab-gotest: ## run PKG's tests inside a lab node with THINKPOL_LAB=1, its lab-ta
 	$(LABCTL_BUILD) "$$tmp/labctl" ./lab/labctl || exit 1; \
 	"$$tmp/labctl" gotest -v -tagged -fail-skipped -run "$$LAB_RUN" -skip "$$LAB_SKIP" $(if $(COUNT),-count $(COUNT)) $(if $(LAB_GOTEST_TIMEOUT),-timeout $(LAB_GOTEST_TIMEOUT)) $(PKG)
 
-# The lab's thinkpol runs WireGuard's timers sped up (lab/README.md,
-# "WireGuard's timers"); this runs the censor matrix's rhythm cells, and
-# their labs' off cells, at real time, for changes to transport shaping or
-# the rhythm rules; a full lab at real time is
-# THINKPOL_LAB_WG_TIMER_SCALE=1 make lab-test. A held cell is in its row's
-# first lab, the subtest named after the row (rowLabs); TestRhythmRealTarget
-# checks that the filter selects those cells and nothing else.
-lab-test-rhythm-real: export THINKPOL_LAB_WG_TIMER_SCALE = 1
-lab-test-rhythm-real: ## the censor matrix's wireguard-rhythm cells with WireGuard's real timers (10 to 15 minutes)
-	$(LABCTL) gotest -v -tagged -fail-skipped -run 'TestCensorMatrix/^(udp|reality)$$/^(off|wireguard-rhythm)$$' ./lab
+lab-dpi: ## what traffic-inspection tools we didn't write call each transport, beside a real browser (lab/README.md, "Outside tools")
+	$(LABCTL) gotest -v -tagged -fail-skipped -run '^TestOutsideTools$$' ./lab
 
 lab-seccomp: ## regenerate lab/seccomp.json from the moby/profiles/seccomp lab/seccompgen pins (needs the network once)
 	cd lab/seccompgen && go run . -o ../seccomp.json

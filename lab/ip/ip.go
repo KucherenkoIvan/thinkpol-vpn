@@ -1,5 +1,5 @@
 // Package ip decodes IP packets for the lab's packet readers: the pcap
-// capture and the censor's queue see the same packets and must agree on
+// capture and the tests' readers see the same packets and must agree on
 // addresses, protocols and fragments.
 package ip
 
