@@ -64,7 +64,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 	}
 	node, err := agent.Prepare(cfg, logs, plat)
 	if err != nil {
-		return inputAt(err, []string{cfg.MapPath()}, []string{cfg.DataDir, filepath.Join(cfg.DataDir, agent.SpaceDir)})
+		return inputAt(err, []string{cfg.MapPath()}, []string{cfg.DataDir, filepath.Join(cfg.DataDir, agent.SpaceDir), cfg.CacheDir})
 	}
 	if err := node.KeepLastRun(trace); err != nil {
 		return err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"path/filepath"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 )
@@ -28,7 +29,7 @@ func runConfigInit(_ context.Context, e env, args []string) error {
 		return errUsage
 	}
 	if err := agent.InitConfig(*path, ci); err != nil {
-		return inputAt(err, []string{*path}, nil)
+		return inputAt(err, nil, []string{filepath.Dir(*path)})
 	}
 	_, err := fmt.Fprintf(e.stdout, "wrote %s\n", *path)
 	return err

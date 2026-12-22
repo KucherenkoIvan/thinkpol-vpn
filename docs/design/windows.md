@@ -30,7 +30,7 @@ Windows code goes in `_windows.go` files of the package that owns each seam, whe
 | `tun.Create` (`tun/tun_other.go:11`), `WorkerHost.NewTUN` (`agent/platform.go:39`) | Wintun via `wgtun` | W2 |
 | `netcfg.Configurator` (`netcfg/netcfg.go:550`), `Clear`, `Inspect`, `InspectInterface` | winipcfg | W2 |
 | `ifbind.bind` (`ifbind/ifbind_other.go`), `blobs.bindTo` (`blobs/bind_other.go`) | `IP_UNICAST_IF`, `IPV6_UNICAST_IF` | W2 |
-| `agent.supported`, `HostLock`, `HostConnectRecord`, `DefaultStateDir`, `openTrustedDir` (`agent/*_other.go`) | device mode; `LockFileEx`; a record stamped with `BootSession`; `%ProgramData%\thinkpol`; DACL checks | W3 |
+| `agent.supported`, `HostLock`, `HostConnectRecord`, `DefaultDataDir`, `openTrustedDir` (`agent/*_other.go`) | device mode; `LockFileEx`; a record stamped with `BootSession`; `%ProgramData%\thinkpol`; DACL checks | W3 |
 | `trusteddir.Open` (`trusteddir/trusteddir.go:19`), `BootSession` (`trusteddir/boot_linux.go:17`) | owner and DACL checks; a volatile registry key | W1 |
 | `routetable.LayoutOf` (`routetable/split.go:34`) | `network`: node host routes (W3); `tunnel`: macOS's split routes without rejects (W9) | W3, W9 |
 | `dns.SetSystem`, `RestoreSystem`, `SystemUpstreams`, `Inspect` (`dns/*_other.go`) | an NRPT rule for the zone, `SystemUpstreams` and its change source (W3); DNS on the TUN (W9) | W3, W9 |

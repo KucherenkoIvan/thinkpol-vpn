@@ -28,8 +28,9 @@ A **node** (server or device) holds only:
 
 On macOS they are `/private/etc/thinkpol`, `/private/var/lib/thinkpol` and
 `/private/var/db/thinkpol-cache`. Everything is root's, files 0600 and
-directories 0700: `up` refuses (exit 78) what anyone else could read or
-change, and names it.
+directories 0700: `up` refuses (exit 78) a file, `space/`, `seeds/` or
+`blobs/` that anyone else could read, and anything they could change, and
+names it.
 
 A node's settings go in `config.json`, one JSON object; a
 flag on `up` wins over it. `thinkpol config init`, as root, writes one with

@@ -314,8 +314,8 @@
 //
 // The service runs `up -service` ([Config.Service]). Connect-on-boot is the
 // member's toggle in [PreferencesFile], set through the local
-// API ([Node.SetConnectOnBoot]; PRD D5: off unless the member turns it on);
-// it takes effect at the next boot. Under the service a device keeps its
+// API ([Node.SetConnectOnBoot]; PRD D5: off unless the member, or the
+// operator's default, turns it on); it takes effect at the next boot. Under the service a device keeps its
 // connect choice for the boot ([ConnectRecord]: [ConnectRecordFile] next to
 // the host's agent lock, stamped with the boot session): the first start of
 // a boot (no record, or one of an earlier boot) connects if connect-on-boot

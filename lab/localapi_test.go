@@ -205,8 +205,8 @@ func TestLocalAPI(t *testing.T) {
 		if got := devA.MustExec(t, "stat", "-c", "%a %U", dataDir+"/preferences.pb"); got != "600 root\n" {
 			t.Errorf("preferences.pb: %q", got)
 		}
-		if st := checkStatus(t, devA); st.SplitTunnel != "off" || !st.RuleUnavailable {
-			t.Fatalf("preset %q, unavailable %v:\n%s", st.SplitTunnel, st.RuleUnavailable, st.raw)
+		if st := checkStatus(t, devA); st.SplitTunnel != "off" || !st.SplitTunnelUnavailable {
+			t.Fatalf("preset %q, unavailable %v:\n%s", st.SplitTunnel, st.SplitTunnelUnavailable, st.raw)
 		}
 		ping(t, devA, s4) // the overlay is never routed by the rules
 		res, err = cli(t, devA, as(aliceUID, apiGID, "split-tunnel", "space"))

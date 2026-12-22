@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -64,45 +63,38 @@ func TestLoadStateRefuses(t *testing.T) {
 	other := newTestSpace(t)
 	for _, tc := range []struct {
 		name   string
-		unix   bool // a mode check, skipped on Windows
 		mutate func(t *testing.T, s *testSpace, dir string)
 		want   string
 	}{
-		{"no key file", false, func(t *testing.T, _ *testSpace, dir string) { remove(t, dir, NodeKeyFile) }, "node.key"},
-		{"no trust", false, func(t *testing.T, _ *testSpace, dir string) { remove(t, dir, TrustFile) }, "space.pub"},
-		{"no map", false, func(t *testing.T, _ *testSpace, dir string) { remove(t, dir, MapFileName) }, "map.bin"},
-		{"a key file others can read", true, func(t *testing.T, _ *testSpace, dir string) {
-			chmod(t, filepath.Join(dir, NodeKeyFile), 0o640)
-		}, "chmod 600"},
-		{"the space's signing key", false, func(t *testing.T, _ *testSpace, dir string) {
+		{"no key file", func(t *testing.T, _ *testSpace, dir string) { remove(t, dir, NodeKeyFile) }, "node.key"},
+		{"no trust", func(t *testing.T, _ *testSpace, dir string) { remove(t, dir, TrustFile) }, "space.pub"},
+		{"no map", func(t *testing.T, _ *testSpace, dir string) { remove(t, dir, MapFileName) }, "map.bin"},
+		{"the space's signing key", func(t *testing.T, _ *testSpace, dir string) {
 			writeFile(t, filepath.Join(dir, "space.key"), []byte("x"), 0o600)
 		}, "no place on a node"},
-		{"the space's recovery key", false, func(t *testing.T, _ *testSpace, dir string) {
+		{"the space's recovery key", func(t *testing.T, _ *testSpace, dir string) {
 			writeFile(t, filepath.Join(dir, "recovery.key"), []byte("x"), 0o600)
 		}, "no place on a node"},
-		{"a map signed by another key", false, func(t *testing.T, _ *testSpace, dir string) {
+		{"a map signed by another key", func(t *testing.T, _ *testSpace, dir string) {
 			writeFile(t, filepath.Join(dir, TrustFile), []byte(trustFile(netmap.Trust{
 				SpaceID: other.id, SigningKey: other.signing.Public().(ed25519.PublicKey), RecoveryKey: other.recovery,
 			})), 0o600)
 		}, "not a valid map"},
-		{"a tampered map", false, func(t *testing.T, s *testSpace, dir string) {
+		{"a tampered map", func(t *testing.T, s *testSpace, dir string) {
 			env := s.build(t, 1)
 			env[len(env)-1] ^= 1
 			writeFile(t, filepath.Join(dir, MapFileName), env, 0o600)
 		}, "not a valid map"},
-		{"another node's id", false, func(t *testing.T, s *testSpace, dir string) {
+		{"another node's id", func(t *testing.T, s *testSpace, dir string) {
 			k := s.b
 			k.ID = s.a.ID
 			writeFile(t, filepath.Join(dir, NodeKeyFile), []byte(nodeKeyFile(k)), 0o600)
 		}, "the key file says"},
-		{"a map too large", false, func(t *testing.T, _ *testSpace, dir string) {
+		{"a map too large", func(t *testing.T, _ *testSpace, dir string) {
 			writeFile(t, filepath.Join(dir, MapFileName), make([]byte, netmap.MaxEnvelopeSize+1), 0o600)
 		}, "larger than 16777216 bytes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.unix && runtime.GOOS == "windows" {
-				t.Skip("no modes on Windows")
-			}
 			s := newTestSpace(t)
 			dir := s.nodeDir(t, s.b, 1)
 			tc.mutate(t, s, located(dir).spaceDir())

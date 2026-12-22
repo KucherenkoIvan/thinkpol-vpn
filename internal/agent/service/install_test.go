@@ -367,7 +367,7 @@ func TestUninstallLeavesNothingOfTheService(t *testing.T) {
 			// What a stopped agent leaves, and what it doesn't: a crashed
 			// run's route record stays, and is reported.
 			for _, f := range []string{"/run/thinkpol/agent.lock", "/run/thinkpol/" + agent.ConnectRecordFile, "/run/thinkpol/netcfg/overlay.lock",
-				"/run/thinkpol-api/api.lock", "/run/thinkpol/netcfg/overlay.routes", "/var/lib/thinkpol/node.key", testCrashTrace} {
+				"/run/thinkpol-api/api.lock", "/run/thinkpol/netcfg/overlay.routes", "/var/lib/thinkpol/space/node.key", testCrashTrace} {
 				if err := os.MkdirAll(filepath.Join(h.root, filepath.Dir(f)), 0o700); err != nil {
 					t.Fatal(err)
 				}
@@ -385,7 +385,7 @@ func TestUninstallLeavesNothingOfTheService(t *testing.T) {
 					t.Errorf("%s is left", p)
 				}
 			}
-			for _, p := range []string{"/run/thinkpol/netcfg/overlay.routes", "/var/lib/thinkpol/node.key"} {
+			for _, p := range []string{"/run/thinkpol/netcfg/overlay.routes", "/var/lib/thinkpol/space/node.key"} {
 				if _, _, ok := h.file(p); !ok {
 					t.Errorf("%s was removed", p)
 				}

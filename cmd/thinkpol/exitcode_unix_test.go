@@ -188,7 +188,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 			rows = append(rows, exitRow{name: name + ": not reached, or in part: " + p.code, args: line("-socket", socket(p.err, p.st)), code: exitFailure, stdout: out, stderr: `\[` + p.code + `\]`, outcome: true})
 		}
 	}
-	rows = append(rows, exitRow{name: "split-tunnel: no such preset", args: []string{"split-tunnel", "-socket", socket(agent.ErrUnknownSplitTunnel, nil), "sometimes"}, code: exitUsage, stderr: `\[unknown_split_tunnel\]`})
+	rows = append(rows, exitRow{name: "split-tunnel: no such value", args: []string{"split-tunnel", "-socket", socket(agent.ErrUnknownSplitTunnel, nil), "sometimes"}, code: exitUsage, stderr: `\[unknown_split_tunnel\]`})
 
 	state, keys := m0Node(t, "device-a")
 	dir := trusteddirtest.TempDir(t)
@@ -276,13 +276,21 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	)
 	// Root reads whatever it is refused by its mode.
 	if !root {
-		unreadable, _ := m0Node(t, "device-a")
-		space := filepath.Dir(mapPath(unreadable))
-		if err := os.Chmod(space, 0); err != nil {
+		for _, name := range []string{"space", "cache"} {
+			unreadable, _ := m0Node(t, "device-a")
+			dir := map[string]string{"space": filepath.Dir(mapPath(unreadable)), "cache": filepath.Join(unreadable, "cache")}[name]
+			if err := errors.Join(os.MkdirAll(dir, 0o700), os.Chmod(dir, 0)); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			rows = append(rows, exitRow{name: "up: unreadable " + name, args: line("up", at(unreadable, "-no-config")...), code: exitNoPerm, stderr: "permission denied"})
+		}
+		taken := trusteddirtest.TempDir(t)
+		if err := os.Chmod(taken, 0o500); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = os.Chmod(space, 0o700) })
-		rows = append(rows, exitRow{name: "up: unreadable space", args: line("up", at(unreadable, "-no-config")...), code: exitNoPerm, stderr: "permission denied"})
+		t.Cleanup(func() { _ = os.Chmod(taken, 0o700) })
+		rows = append(rows, exitRow{name: "config init: a directory it can't write", args: line("config init", "-config", filepath.Join(taken, "config.json"), "-mode", "tunnel"), code: exitNoPerm, stderr: "permission denied"})
 	}
 	// Root (a lab node) would act on the host; an OS without a service
 	// manager refuses as unsupported first.

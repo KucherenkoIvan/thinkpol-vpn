@@ -1,5 +1,5 @@
-# The route-table lab map (TP-018): device-a picks "all but domestic" in its
-# own rules file; the space's domestic list DM_LIST holds a "domestic" site
+# The route-table lab map (TP-018): device-a picks "domestic-direct" with
+# `thinkpol split-tunnel`; the space's domestic list DM_LIST holds a "domestic" site
 # (on the internet node), and its chain exits at server-1. Development
 # tooling; the format is in `thinkpol dev map spec`.
 #

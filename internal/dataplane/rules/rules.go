@@ -64,8 +64,8 @@ func PresetRules(p SplitTunnel, space []netmap.Rule, s netmap.RulePresets) ([]ne
 	return []netmap.Rule{local, domestic, tunnel}, nil
 }
 
-// Local is a device's own choice of rules, kept in a local file, never in the
-// map. Rules go ahead of the preset's.
+// Local is a device's own choice of rules, never in the map. Rules go
+// ahead of the split tunnel's.
 type Local struct {
 	SplitTunnel SplitTunnel
 	Rules       []netmap.Rule
