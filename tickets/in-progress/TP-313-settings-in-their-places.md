@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-310]
 refs: [docs/design/config-revision.md#locations]
-owner: ""
-branch: ""
+owner: agent-tp-313
+branch: tp-313-settings-places
 ---
 
 ## Goal
@@ -31,3 +31,4 @@ A fresh node starts from the new layout on Linux and macOS, refuses files others
 ## Log
 - 2026-12-11 created in backlog (configuration revision r6, approved by the owner 2026-12-11)
 - 2026-12-22 rewritten as one feature; absorbs TP-314, TP-318
+- 2026-12-23 backlog → in-progress — owner: agent-tp-313, branch: tp-313-settings-places
