@@ -19,6 +19,7 @@ A relay carries two to three times more `udp` traffic per core than today's 55â€
 - Datagrams already waiting are read together, handed over together and written together: `recvmmsg`/`sendmmsg` with UDP_GRO and UDP_SEGMENT on Linux, one IPC message for each run of one space's datagrams. Nothing waits for more to come. Other systems read and write one datagram at a time, as before.
 - `udp` implements `transport.BatchWriter`, so the path layer's queue feeds it without a change there. Its unit is one call's datagrams, at most 64.
 - A run the kernel won't split goes out datagram by datagram, tried again for every run: no state remembers the refusal.
+- Linux leaves DF off the datagrams of a run unless the socket asks for path MTU discovery outright (`IP_PMTUDISC_DO`), so the socket asks for it, and a datagram refused as too long for the path is sent again the default way, in fragments, as before.
 - A datagram the socket refuses is lost alone, as on the network. Only the last one's error reaches the path layer, which takes an error for its newest frame's.
 - wireguard-go's batching socket wasn't used: it opens its own socket from a port alone, so it takes no address, no connected socket and no socket options. `x/net`'s batches are used, with the control message built here.
 - The supervisor still hands datagrams to workers over the IPC socket. A worker reading and writing the public socket itself would weaken the isolation between spaces: see Notes.
@@ -26,6 +27,7 @@ A relay carries two to three times more `udp` traffic per core than today's 55â€
 ## Won't handle
 - Faster encryption or a different wire format: the gain is in how packets are read, handed over and written.
 - A full worker socket or public socket drops up to a whole run (64 KiB) at once, where it dropped one datagram.
+- On a node with `net.ipv4.ip_no_pmtu_disc` set, `udp` sets DF all the same.
 - `FairShare` is charged once per message, so a space can pass its share by one message (64 KiB). Nothing implements it yet.
 - Each `udp` socket keeps 512 KiB of read buffers.
 

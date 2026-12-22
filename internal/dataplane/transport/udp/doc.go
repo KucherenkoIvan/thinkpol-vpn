@@ -46,7 +46,8 @@
 // The datagrams of packets the path layer already has queued are written
 // together, and those already waiting are read together ([transport.BatchConn];
 // on Linux recvmmsg and sendmmsg, with UDP_GRO and UDP_SEGMENT). On the wire
-// they are the same datagrams, only closer together, and none waits for another.
+// they are the same datagrams, DF included, only closer together, and none waits
+// for another.
 //
 // # Shaping
 //

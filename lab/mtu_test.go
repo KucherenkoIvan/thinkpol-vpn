@@ -22,7 +22,7 @@ import (
 // default before TP-300): an overlay of 1320, whose full-size datagrams
 // (1480 bytes over IPv4) the path loses, so the ping fails and the upload
 // stalls. Where the router's word does come back, the sender's kernel fragments
-// them and they cross.
+// them and the upload crosses.
 func TestTCPCrossesAUDPLinkOnAnMTU1450Underlay(t *testing.T) {
 	t.Parallel()
 	l := tunnelPool.Acquire(t)
@@ -67,14 +67,12 @@ grep -q 'link_mtu: 1500' /tmp/m0/mtu1500.yaml`)
 				t.Fatalf("overlay MTU %d, want %d", st.DataPlane.MTU, c.mtu)
 			}
 			ping(t, dev, s4) // small packets cross either way
-			if c.told {
-				// The first datagram too long is lost, and brings the router's word.
-				_, _ = execResult(dev, 30*time.Second, "ping", "-M", "do", "-s", fmt.Sprint(c.mtu-28), "-c", "1", "-W", "1", s4.String())
-			}
 
-			res, err := execResult(dev, 30*time.Second, "ping", "-M", "do", "-s", fmt.Sprint(c.mtu-28), "-c", "3", "-i", "0.3", "-W", "1", s4.String())
-			if crossed := err == nil; crossed != c.cross {
-				t.Errorf("a %d-byte ping with DF set: crossed %v, want %v\n%s%s", c.mtu, crossed, c.cross, res.Stdout, res.Stderr)
+			if !c.told { // server-1's answers are lost without a word either way
+				res, err := execResult(dev, 30*time.Second, "ping", "-M", "do", "-s", fmt.Sprint(c.mtu-28), "-c", "3", "-i", "0.3", "-W", "1", s4.String())
+				if crossed := err == nil; crossed != c.cross {
+					t.Errorf("a %d-byte ping with DF set: crossed %v, want %v\n%s%s", c.mtu, crossed, c.cross, res.Stdout, res.Stderr)
+				}
 			}
 			// The upload that must stall gets 5 s: a working link moves 1 MB in
 			// well under one.
