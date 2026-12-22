@@ -9,7 +9,7 @@ import (
 )
 
 // The rule preset line says whether the data plane enforces the preset:
-// not yet while disconnected, nor while laying it out is retried; and
+// not yet while stopped, nor while laying it out is retried; and
 // whether the rest of its layout is retried.
 func TestTheRulePresetLineSaysWhetherItIsEnforced(t *testing.T) {
 	for _, tc := range []struct {
@@ -18,7 +18,7 @@ func TestTheRulePresetLineSaysWhetherItIsEnforced(t *testing.T) {
 		want string
 	}{
 		{"enforced", &localapiv1.Status{RulePreset: "everything", RulesEnforced: true, DataPlane: &localapiv1.DataPlane{}}, "rule preset:\teverything\n"},
-		{"disconnected", &localapiv1.Status{RulePreset: "everything"}, "rule preset:\teverything (applies once connected)\n"},
+		{"stopped", &localapiv1.Status{RulePreset: "everything"}, "rule preset:\teverything (applies once the tunnel runs)\n"},
 		{"layout retried", &localapiv1.Status{RulePreset: "everything", DataPlane: &localapiv1.DataPlane{}},
 			"rule preset:\teverything (not enforced yet: laying it out failed, retrying)\n"},
 		{"in place, the rest retried", &localapiv1.Status{RulePreset: "everything", RulesEnforced: true, DataPlane: &localapiv1.DataPlane{},

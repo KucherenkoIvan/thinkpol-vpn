@@ -172,7 +172,7 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 	}
 	check("after a crash", func() { attempts("after a crash") })
 	up = startUpEnv(t, dev, onSIGHUPOnly, "-connect=false")
-	waitStatus(t, dev, inMode("device"), connection("disconnected"))
+	waitStatus(t, dev, inMode("device"), tunnelStopped)
 	lab.Eventually(t, 30*time.Second, func() error { return wantGuard(dev, pollTimeout, guardAbsent) })
 	// The negative control: disconnected, with no guard, the same
 	// attempts leave the physical side, and the capture shows them, ICMPv6

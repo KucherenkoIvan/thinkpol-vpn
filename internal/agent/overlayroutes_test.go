@@ -130,7 +130,7 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 		writeFile(t, filepath.Join(c.StateDir, DeviceFile), []byte(`{"kill_switch": true}`+"\n"), 0o600)
 	}}
 	b := startDevice(t, s, reg, true, storedOn, withKillSwitch(host, nil), withPreset(rules.PresetEverything), scope.opt())
-	b.connection(t, Connected)
+	b.tunnel(t, TunnelRunning)
 	a4, a6 := overlay(1)
 	b4, b6 := overlay(2)
 	b.ping(t, b4, a4)
@@ -299,7 +299,7 @@ func TestAnOverlayScopeResolvesEveryOtherNameDirect(t *testing.T) {
 // route anything: none of their problems is the device's. With all
 // routes they are.
 func TestAnOverlayScopeRaisesNoProblemOfTheRules(t *testing.T) {
-	st := Status{Mode: ModeDevice, Connection: Connected, DataPlane: &dataplane.Status{},
+	st := Status{Mode: ModeDevice, Tunnel: TunnelRunning, DataPlane: &dataplane.Status{},
 		RulePreset: "everything", PresetUnavailable: true, RulesIncomplete: true, DefaultExitUnanswered: true}
 	rulesProblems := []Problem{ProblemExitNoHandshake, ProblemPresetUnavailable, ProblemPresetNotEnforced, ProblemPresetIncomplete}
 	st.RouteScope = routetable.RouteScopeAll
@@ -344,7 +344,7 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 	if err := b.node.Connect(context.Background()); err != nil {
 		t.Fatalf("Connect with the resolver not published yet: %v", err)
 	}
-	if st := b.connection(t, Connected); st.DNSUnprotected || slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
+	if st := b.tunnel(t, TunnelRunning); st.DNSUnprotected || slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
 		t.Errorf("not published yet: status %+v, health %+v", st, st.Health())
 	}
 	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
@@ -371,5 +371,5 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 	}
 	b.maps <- s.build(t, 2)
 	b.applied(t, 2)
-	b.events.are(t, Event{EventConnected, 1})
+	b.events.are(t, Event{EventTunnelRunning, 1})
 }

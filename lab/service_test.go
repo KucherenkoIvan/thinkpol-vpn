@@ -152,17 +152,17 @@ func TestServiceUnderSystemd(t *testing.T) {
 		}
 		return parseStatus(res.Stdout)
 	}
-	state := func(want string) {
+	state := func(want statusCheck) {
 		t.Helper()
 		lab.Eventually(t, 90*time.Second, func() error {
 			st, err := aliceStatus()
 			if err != nil {
 				return err
 			}
-			return st.check(connection(want))
+			return st.check(want)
 		})
 	}
-	state("disconnected")
+	state(tunnelStopped)
 	noPing(t, dev, "-c", "2", "-W", "1", s4.String())
 	// alice's toggle, through the local API: off until she turns it on.
 	onBoot := func(args ...string) string {
@@ -196,8 +196,8 @@ func TestServiceUnderSystemd(t *testing.T) {
 	// The status shows the running agent's version, the installed one's.
 	statusVersion := func(want string) {
 		t.Helper()
-		if res, err := execResult(dev, execTimeout, asAlice("status")...); err != nil || !regexp.MustCompile(`(?m)^version: +`+regexp.QuoteMeta(want)+`$`).MatchString(res.Stdout) {
-			t.Fatalf("status: %v, want version %s\n%s%s", err, want, res.Stdout, res.Stderr)
+		if st, err := aliceStatus(); err != nil || st.AgentVersion != want {
+			t.Fatalf("status: %v, version %q, want %s", err, st.AgentVersion, want)
 		}
 	}
 	same := func(a, b string) bool {
@@ -215,7 +215,7 @@ func TestServiceUnderSystemd(t *testing.T) {
 	if got := dev.MustExec(t, "stat", "-c", "%a %U", "/usr/local/bin/thinkpol.previous"); got != "755 root\n" {
 		t.Fatalf("the previous binary: %q", got)
 	}
-	state("connected")
+	state(tunnelRunning)
 	ping(t, dev, s4)
 	statusVersion(next)
 	// A build that answers `version` but whose agent never starts: the
@@ -236,7 +236,7 @@ esac
 	if !same("/usr/local/bin/thinkpol", "/root/thinkpol-next") || !same("/usr/local/bin/thinkpol.previous", "/opt/thinkpol/bin/thinkpol") {
 		t.Fatal("after the failed update: the build it replaced isn't installed again, or the previous changed")
 	}
-	state("connected")
+	state(tunnelRunning)
 	ping(t, dev, s4)
 	// -rollback puts the previous back, the replaced one the previous now.
 	if _, code := update("-rollback"); code != 0 {
@@ -249,7 +249,7 @@ esac
 	if got := dev.MustExec(t, "sh", "-c", "ls -A /usr/local/bin | grep thinkpol; wc -c </usr/local/bin/.thinkpol.update.lock"); got != ".thinkpol.update.lock\nthinkpol\nthinkpol.previous\n0\n" {
 		t.Errorf("/usr/local/bin after the rollback, and its lock's size:\n%s", got)
 	}
-	state("connected")
+	state(tunnelRunning)
 	ping(t, dev, s4)
 	statusVersion(lab.ThinkpolVersion)
 
@@ -270,7 +270,7 @@ esac
 		})
 	}
 	crash()
-	state("connected")
+	state(tunnelRunning)
 	ping(t, dev, s4)
 
 	// The crash trace (PRD S2's device exception): a kill leaves nothing on
@@ -302,7 +302,7 @@ esac
 		return nil
 	})
 	lastRun(true)
-	state("connected")
+	state(tunnelRunning)
 	if got := dev.MustExec(t, "stat", "-c", "%a %U %s", stateDir+"/crash-trace"); got != "600 root 0\n" {
 		t.Fatalf("the crash trace after the restart: %q", got)
 	}
@@ -319,11 +319,11 @@ esac
 		t.Fatalf("disconnect: %v\n%s%s", err, res.Stdout, res.Stderr)
 	}
 	crash()
-	state("disconnected")
+	state(tunnelStopped)
 	lastRun(false)
 	// A clean stop (systemd's SIGTERM) writes nothing on stderr either.
 	dev.MustExec(t, "systemctl", "restart", "thinkpol.service")
-	state("disconnected")
+	state(tunnelStopped)
 	lastRun(false)
 
 	// A reboot starts the service, disconnected: connect-on-boot is off,
@@ -338,7 +338,7 @@ esac
 		}
 	}
 	reboot()
-	state("disconnected")
+	state(tunnelStopped)
 	lastRun(false) // the stop at the reboot was clean
 	noPing(t, dev, "-c", "2", "-W", "1", s4.String())
 
@@ -356,15 +356,15 @@ esac
 	if got := dev.MustExec(t, "cat", "/etc/systemd/system/thinkpol.service"); got != unit {
 		t.Fatalf("the unit changed:\n%s", got)
 	}
-	state("disconnected") // not before it
+	state(tunnelStopped) // not before it
 	reboot()
-	state("connected")
+	state(tunnelRunning)
 	ping(t, dev, s4)
 	// Off again: the next boot stays down.
 	onBoot("off")
-	state("connected") // not before it
+	state(tunnelRunning) // not before it
 	reboot()
-	state("disconnected")
+	state(tunnelStopped)
 	noPing(t, dev, "-c", "2", "-W", "1", s4.String())
 	if got := onBoot(); got != "connect-on-boot: off\n" {
 		t.Fatalf("connect-on-boot after the reboot: %q", got)

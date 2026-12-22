@@ -453,7 +453,8 @@ func (e *Engine) Inbound(transportName string) transport.Peers {
 }
 
 // Status holds no network addresses but the overlay's, and nothing quoted from
-// the map: what was skipped and what failed come from fixed vocabularies.
+// the map but its peers' names: what was skipped and what failed come from fixed
+// vocabularies.
 type Status struct {
 	// ReadAt is when the status was read, before any of it. Measure ages in it
 	// to ReadAt, never to a later clock reading, which would add the time in
@@ -481,7 +482,9 @@ type Status struct {
 }
 
 type PeerStatus struct {
-	ID        netmap.NodeID
+	ID netmap.NodeID
+	// Name is empty in a server's status: its section holds no names.
+	Name      string
 	Device    string
 	Addresses []netip.Addr
 	// FirstHop is zero before the first packet or without a path.
@@ -558,7 +561,7 @@ func (e *Engine) statusLocked() Status {
 		for _, p := range d.peers {
 			r := reported[p.Key]
 			ps := PeerStatus{
-				ID: p.ID, Device: name, Addresses: slices.Clone(p.Addresses), Exit: name == exitDevice(p.ID),
+				ID: p.ID, Name: e.peerNames[p.ID], Device: name, Addresses: slices.Clone(p.Addresses), Exit: name == exitDevice(p.ID),
 				LastHandshake: r.LastHandshake, HandshakePendingSince: r.HandshakePendingSince, RxBytes: r.RxBytes, TxBytes: r.TxBytes,
 			}
 			if hop, _, ok := d.wg.Bind().Current(path.NodeID(p.ID)); ok {

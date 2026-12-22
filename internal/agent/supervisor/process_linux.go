@@ -40,6 +40,7 @@ func (s *Supervisor) supervise(w *worker) {
 			w.lastExit, w.lastExitReason = err.Error(), exitReason(err)
 		}
 		w.mu.Unlock()
+		w.reported(nil)
 		if w.ctx.Err() != nil {
 			log.Info("worker stopped", "err", err)
 			return

@@ -475,7 +475,8 @@ themselves. Nodes on different sides of it can't link.
    ```
 
    On the device you worked from, step 2's choices outlive the move: run
-   `thinkpol connect`, check that `thinkpol status` says connected, and only
+   `thinkpol connect`, check that `thinkpol status` says `tunnel: running` and
+   that a relay answers (`reach`), and only
    then `thinkpol kill-switch on`, if it was on before.
 
    Once the space works, remove both `.old` copies and the staging directory.
@@ -533,8 +534,9 @@ node whose clock is off by more cannot link to its peers.
 
 ## When something is wrong
 
-- `thinkpol status`: connection, health (problems from a fixed vocabulary),
-  a server's workers and public listeners, a device's peers and neighbors.
+- `thinkpol status`: the tunnel, which relays answer a device, health
+  (problems from a fixed vocabulary), links and drops, a server's worker and
+  public listeners, a device's peers.
 - `thinkpol logs`: the agent's own log ring (root only).
 - A node that its map no longer includes idles instead of failing: it
   starts, finds no section for itself, and waits. Adding it back to the

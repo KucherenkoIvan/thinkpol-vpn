@@ -80,7 +80,7 @@ func startRedialLab(t *testing.T, over ...string) *redialLab {
 	configure(t, dev, over...)
 	startUp(t, dev)
 	s4, _ := space.overlay(1)
-	waitStatusFor(t, dev, 90*time.Second, nil, connection("connected"), activeLink("reality"))
+	waitStatusFor(t, dev, 90*time.Second, nil, tunnelRunning, activeLink("reality"))
 	ping(t, dev, s4)
 	k := &redialLab{
 		router: router, dev: dev,
@@ -351,7 +351,7 @@ func TestUniformLossDoesNotChurn(t *testing.T) {
 	if share2 < 0.04 {
 		t.Errorf("the link's resent share %v, want 4 %% or more under %s loss", share2, redialLoss)
 	}
-	waitStatusFor(t, k.dev, 10*time.Second, nil, connection("connected"), activeLink("reality"))
+	waitStatusFor(t, k.dev, 10*time.Second, nil, tunnelRunning, activeLink("reality"))
 }
 
 // Bounds of the saturated-uplink tests (TP-303, on TP-302's rig: a

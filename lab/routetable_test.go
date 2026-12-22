@@ -361,7 +361,7 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 		t.Fatal("no rules left by the crash: the test proves nothing")
 	}
 	up = startUpEnv(t, dev, onSIGHUPOnly, "-connect=false")
-	waitStatus(t, dev, inMode("device"), connection("disconnected"))
+	waitStatus(t, dev, inMode("device"), tunnelStopped)
 	lab.Eventually(t, 30*time.Second, func() error {
 		v4, v6, err := policyRules(dev, pollTimeout)
 		if err != nil {

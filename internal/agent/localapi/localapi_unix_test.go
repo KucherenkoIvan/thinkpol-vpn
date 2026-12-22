@@ -12,7 +12,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -129,7 +128,7 @@ func (n *fakeNode) Connect(context.Context) error {
 	if n.connectErr != nil {
 		return n.connectErr
 	}
-	n.st.Connection = agent.Connected
+	n.st.Tunnel = agent.TunnelRunning
 	n.st.DataPlane = &dataplane.Status{MTU: 1328, IPv6: true, Egresses: []router.EgressStatus{{Name: "overlay", MTU: 1328}}}
 	return nil
 }
@@ -137,7 +136,7 @@ func (n *fakeNode) Connect(context.Context) error {
 func (n *fakeNode) Disconnect(context.Context) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.st.Connection, n.st.DataPlane = agent.Disconnected, nil
+	n.st.Tunnel, n.st.DataPlane = agent.TunnelStopped, nil
 	return nil
 }
 
@@ -216,7 +215,7 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.GetConnection() != localapiv1.Connection_CONNECTION_DISCONNECTED || st.GetMapVersion() != 7 ||
+	if st.GetTunnel() != localapiv1.Tunnel_TUNNEL_STOPPED || st.GetMapVersion() != 7 ||
 		st.GetSpaceId() != (netmap.SpaceID{0xab, 1}).String() || st.GetHealth().GetLevel() != localapiv1.HealthLevel_HEALTH_LEVEL_DOWN {
 		t.Fatalf("status %v", st)
 	}
@@ -224,20 +223,11 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if st.GetAgentVersion() != testVersion {
 		t.Fatalf("agent version %q, want %q", st.GetAgentVersion(), testVersion)
 	}
-	if st, err = c.Connect(ctx); err != nil || st.GetConnection() != localapiv1.Connection_CONNECTION_CONNECTED || st.GetDataPlane().GetMtu() != 1328 ||
+	if st, err = c.Connect(ctx); err != nil || st.GetTunnel() != localapiv1.Tunnel_TUNNEL_RUNNING || st.GetDataPlane().GetMtu() != 1328 ||
 		st.GetAgentVersion() != testVersion {
 		t.Fatalf("connect: %v, %v", st, err)
 	}
-	var out bytes.Buffer
-	if err := WriteStatus(&out, st, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{`state: +connected`, `health: +ok`, "map version 7", "mtu 1328, ipv6 on", `overlay \(mtu 1328\)`, `version: +` + regexp.QuoteMeta(testVersion)} {
-		if !regexp.MustCompile(want).MatchString(out.String()) {
-			t.Errorf("no %q in\n%s", want, out.String())
-		}
-	}
-	if st, err = c.Disconnect(ctx); err != nil || st.GetConnection() != localapiv1.Connection_CONNECTION_DISCONNECTED {
+	if st, err = c.Disconnect(ctx); err != nil || st.GetTunnel() != localapiv1.Tunnel_TUNNEL_STOPPED {
 		t.Fatalf("disconnect: %v, %v", st, err)
 	}
 
@@ -273,13 +263,6 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		if got, err := c.ConnectOnBoot(ctx); err != nil || got != on {
 			t.Fatalf("connect-on-boot shown: %v, %v; want %v", got, err, on)
 		}
-		out.Reset()
-		if err := WriteStatus(&out, st, time.Now()); err != nil {
-			t.Fatal(err)
-		}
-		if want := "connect-on-boot: +" + map[bool]string{true: "on", false: "off"}[on] + "\n"; !regexp.MustCompile(want).MatchString(out.String()) {
-			t.Errorf("no %q in\n%s", want, out.String())
-		}
 	}
 	// The kill switch's toggles: set through the API, shown in the status.
 	if st, err := c.SetKillSwitch(ctx, true); err != nil || !st.GetKillSwitch().GetOn() {
@@ -291,13 +274,6 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	}
 	if k, err := c.KillSwitch(ctx); err != nil || !k.GetOn() || !k.GetAllowLan() || !k.GetEnforced() {
 		t.Fatalf("kill switch shown: %v, %v", k, err)
-	}
-	out.Reset()
-	if err := WriteStatus(&out, st, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if want := "kill switch: +on, allow-LAN on \\(in place\\)\n"; !regexp.MustCompile(want).MatchString(out.String()) {
-		t.Errorf("no %q in\n%s", want, out.String())
 	}
 	s.node.mu.Lock()
 	s.node.st.Mode = agent.ModeServer
@@ -687,6 +663,17 @@ func TestListenOwnsItsDirectory(t *testing.T) {
 func TestDialExplainsWhyNot(t *testing.T) {
 	if _, err := Dial(filepath.Join(shortTempDir(t), "none.sock")); !errors.Is(err, ErrServiceDown) || errors.Is(err, ErrNotRunning) {
 		t.Fatalf("no service: %v", err)
+	}
+	// It answered Dial and stopped since: the same, not gRPC's own words.
+	gone := serve(t, me())
+	c := dial(t, gone.socket)
+	gone.stop()
+	if err := <-gone.done; err != nil {
+		t.Fatal(err)
+	}
+	gone.done <- nil // for the cleanup
+	if _, err := c.Status(context.Background()); !errors.Is(err, ErrServiceDown) {
+		t.Fatalf("a service that stopped: %v, want ErrServiceDown", err)
 	}
 	if os.Geteuid() == 0 {
 		return

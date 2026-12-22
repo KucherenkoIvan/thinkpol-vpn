@@ -336,8 +336,7 @@ func recordSizes(packets []lab.Packet, src, dst netip.Addr) (sizes []int) {
 // TestCoalescingThroughputFloor: through a relay at LAN speed, with
 // nothing shaping the links, coalescing at every node carries at least
 // twice what one record per packet does, each way. UDP offered at
-// 400 Mbit/s, the relay's CPU and the sender's records are logged (the
-// relay's own links aren't in its status).
+// 400 Mbit/s, the relay's CPU and the sender's records are logged.
 func TestCoalescingThroughputFloor(t *testing.T) {
 	runs := coalesceRuns(t)
 	k := newCoalesceLab(t)
@@ -595,7 +594,6 @@ func TestCoalescingInterop(t *testing.T) {
 				}
 			}
 		}
-		// The relay's links are its worker's, whose counters no status has.
 		for line := range strings.Lines(k.procs[0].Output()[relayFrom:]) {
 			if strings.Contains(line, "link read failed") || strings.Contains(line, "link closed") {
 				t.Errorf("server-1 under the transfers: %s", line)
