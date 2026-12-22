@@ -422,39 +422,49 @@ func TestADeadPreferredEndpointIsTriedLessAndLess(t *testing.T) {
 			t.Errorf("the first tries %v apart, the last %v", gap(0), gap(len(tries)-2))
 		}
 		f.silence("A", "B/0", false)
-		k.until("back on the preferred endpoint", 7*time.Minute, func() bool { i, _ := f.on("A", "B"); return i == 0 })
+		home := func() bool { i, _ := f.on("A", "B"); return i == 0 }
+		k.until("back on the preferred endpoint", 7*time.Minute, home)
 		if k.lost != 0 {
 			t.Errorf("%d messages lost", k.lost)
 		}
+		// Having worked for a while, it is tried at once again.
+		k.during(10 * time.Minute)
+		k.fallBack("A", "B")
+		f.silence("A", "B/0", false)
+		k.until("back on the preferred endpoint once more", wait, home)
 	})
 }
 
-// A preferred endpoint that answers but dies 20 s into every connection, as a
+// A preferred endpoint that answers but soon dies under every connection, as a
 // censor may do it, doesn't make the link flap: the pauses get as rare as the
-// tries.
+// tries. Dying within the overlap or after it.
 func TestAnEndpointThatKeepsDyingDoesntFlap(t *testing.T) {
-	inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
-		f.add("A", "B")
-		f.dialEndpoints("A", "B", "one", "other")
-		k := f.talk("A", "B")
-		deaths := 0
-		k.eachStep = func() {
-			s, _ := f.neighbor("A", "B")
-			for _, l := range s.Links {
-				if l.Endpoint == 0 && l.Up && l.UpFor >= 20*time.Second {
-					f.cut("A", "B/0")
-					deaths++
+	for _, age := range []time.Duration{5 * time.Second, 20 * time.Second} {
+		t.Run(age.String(), func(t *testing.T) {
+			inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
+				f.add("A", "B")
+				f.dialEndpoints("A", "B", "one", "other")
+				k := f.talk("A", "B")
+				deaths := 0
+				k.eachStep = func() {
+					s, _ := f.neighbor("A", "B")
+					for _, l := range s.Links {
+						if l.Endpoint == 0 && l.Up && l.UpFor >= age {
+							f.cut("A", "B/0")
+							deaths++
+						}
+					}
 				}
-			}
-		}
-		k.during(time.Hour)
-		if deaths < 8 || deaths > 24 {
-			t.Errorf("%d deaths in an hour, want the first few and then one every 5 min or so", deaths)
-		}
-		if k.gap > 2*time.Second {
-			t.Errorf("the traffic stopped for %v, want each death to go to the fallback at once", k.gap)
-		}
-	})
+				k.during(time.Hour)
+				if deaths < 8 || deaths > 24 {
+					t.Errorf("%d deaths in an hour, want the first few and then one every 5 min or so", deaths)
+				}
+				if k.gap > 2*time.Second {
+					t.Errorf("the traffic stopped for %v, want each death to go to the fallback at once", k.gap)
+				}
+			})
+		})
+	}
 }
 
 // The old connection dying while its replacement is still being dialed ends that
