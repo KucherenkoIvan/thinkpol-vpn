@@ -86,8 +86,7 @@ type EgressConfig struct {
 // LinksConfig is checked here but not used yet (docs/design/link-health.md
 // "Configuration").
 type LinksConfig struct {
-	Failover    string      `json:"failover" enum:"dial,probe,warm" default:"dial" help:"dial, probe or warm: what a dialed neighbour keeps beside its carrier"`
-	ReturnAfter OffDuration `json:"return_after" min:"0s" max:"24h" default:"2s" help:"how long a link stays on a fallback before the first try back, 0s to 24h, or off"`
+	Failover string `json:"failover" enum:"dial,probe,warm" default:"dial" help:"dial, probe or warm: what a dialed neighbour keeps beside its carrier"`
 }
 
 type TransportsConfig struct {
@@ -106,16 +105,16 @@ func (c TransportsConfig) listed() map[string]json.RawMessage {
 	return options
 }
 
-// RealityConfig's redial is the node-wide loss rule (path.LossRedial) for now.
+// RealityConfig's redial is path.LossRedial: reality alone reports a link
+// degraded.
 type RealityConfig struct {
 	Redial           Redial          `json:"redial" default:"on" help:"off, or on: a degraded link redials its endpoint within the limits below"`
 	SkipWhenDegraded bool            `json:"skip_when_degraded" default:"false" help:"a degraded link may move to another endpoint"`
 	Options          json.RawMessage `json:"options" default:"{}" help:"reality's own options (package reality's doc), a JSON object over the file's, key by key"`
 }
 
-// UDPConfig's redial and skip_when_degraded don't act yet.
+// UDPConfig's skip_when_degraded doesn't act yet.
 type UDPConfig struct {
-	Redial           Redial          `json:"redial" default:"off" help:"off, or on: a degraded link redials its endpoint within the limits below"`
 	SkipWhenDegraded bool            `json:"skip_when_degraded" default:"false" help:"a degraded link may move to another endpoint"`
 	Options          json.RawMessage `json:"options" default:"{}" help:"udp's own options (package udp's doc), a JSON object over the file's, key by key"`
 }
@@ -124,7 +123,7 @@ type UDPConfig struct {
 // on, and a limit's flag turns it on.
 type Redial struct {
 	Off          bool          `json:"-"`
-	MinWait      time.Duration `json:"min_wait" min:"10s" max:"1h" default:"2m" help:"the wait after a redial, 10s to 1h; doubled per failed redial in a row"`
+	MinWait      time.Duration `json:"min_wait" min:"10s" max:"1h" default:"2m" help:"the least time between two redials, 10s to 1h"`
 	MaxAttemptsH int           `json:"max_attempts_h" min:"1" max:"60" default:"4" help:"the most redials started in any hour, 1 to 60"`
 }
 
@@ -137,20 +136,6 @@ func (r Redial) MarshalJSON() ([]byte, error) {
 		MaxAttemptsH int    `json:"max_attempts_h"`
 	}{r.MinWait.String(), r.MaxAttemptsH})
 }
-
-type OffDuration struct {
-	Off bool
-	D   time.Duration
-}
-
-func (d OffDuration) String() string {
-	if d.Off {
-		return "off"
-	}
-	return d.D.String()
-}
-
-func (d OffDuration) MarshalJSON() ([]byte, error) { return json.Marshal(d.String()) }
 
 // readConfigFile returns false when there is no file, or no directory for it.
 func readConfigFile(path string) ([]byte, bool, error) {

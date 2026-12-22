@@ -20,7 +20,7 @@ func TestFollowerWithShapedOverlayMTU(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("leader-%d-follower-%d", tc.leaderMTU, tc.followerMTU), func(t *testing.T) {
 			t.Parallel()
-			eachSemanticsFake(t, func(t *testing.T, f *fabric) {
+			eachSemantics(t, func(t *testing.T, f *fabric) {
 				testFollowerFullMTU(t, f, tc.leaderMTU, tc.followerMTU)
 			})
 		})
@@ -53,7 +53,7 @@ func testFollowerFullMTU(t *testing.T, f *fabric, leaderMTU, followerMTU int) {
 		t.Fatalf("B follows A through %q, want R1", hop)
 	}
 	for i := range 10 {
-		f.clock.add(fakeStep)
+		pass(step)
 		aHop, bHop := pingPongFullMTU(t, a, b, toB, fullA, fullB)
 		if aHop != "R1" || bHop != "R1" {
 			t.Fatalf("round %d: A on %q, B on %q, want both on R1", i, aHop, bHop)
@@ -62,7 +62,7 @@ func testFollowerFullMTU(t *testing.T, f *fabric, leaderMTU, followerMTU int) {
 }
 
 func TestUnshapedOverlayMTUStillCountsFullMTU(t *testing.T) {
-	eachSemanticsFake(t, func(t *testing.T, f *fabric) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
 		const tunMTU = 1320
 		a, b := twoRelays(t, f, r1r2, r1r2)
 		full := wgFullMTUData(tunMTU)
@@ -80,14 +80,15 @@ func TestUnshapedOverlayMTUStillCountsFullMTU(t *testing.T) {
 func TestJunkDataLengthStillRejected(t *testing.T) {
 	junk := make([]byte, 50)
 	junk[0] = 4
-	f := newFabric(t, 0)
-	a, b := twoRelays(t, f, r1r2, r1r2)
-	toB := a.endpoint(t, "B")
-	a.sendWG(t, toB, junk)
-	b.expectWG(t, junk)
-	if b.LastSeen(id("A"), id("R1")) != 0 {
-		t.Fatal("junk length counted as a sign of life")
-	}
+	inBubble(t, 0, func(t *testing.T, f *fabric) {
+		a, b := twoRelays(t, f, r1r2, r1r2)
+		toB := a.endpoint(t, "B")
+		a.sendWG(t, toB, junk)
+		b.expectWG(t, junk)
+		if b.LastSeen(id("A"), id("R1")) != 0 {
+			t.Fatal("junk length counted as a sign of life")
+		}
+	})
 }
 
 func pingPongFullMTU(t *testing.T, a, b *rawBind, toB conn.Endpoint, fullA, fullB []byte) (aHop, bHop string) {

@@ -89,10 +89,9 @@ A server's:
 | `server.egress.private_prefixes` | list of prefixes | `["192.0.2.0/24"]` | none | private ranges the exit may still reach; no zone, no 4-in-6 |
 | `server.egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit's resolvers |
 | `links.failover` | enum | `"warm"` | `"dial"` | `dial`, `probe`, `warm`: what a dialed neighbour keeps beside its carrier ([link-health](link-health.md#failover-modes)) |
-| `links.return_after` | duration or `"off"` | `"5m"` | `"2s"` | how long a link stays on a fallback before the first try back; `"0s"` to `"24h"`; `"off"`: never |
 | `transports.reality` | object | `{}` | absent: forbidden | listing it allows `reality` |
 | `transports.udp` | object | `{}` | absent: forbidden | listing it allows `udp` |
-| `transports.<name>.redial` | `"off"` or object | `{ "min_wait": "2m", "max_attempts_h": 4 }` | `reality`: that; `udp`: `"off"` | core's, the same for every transport: `min_wait` 10 s to 1 h, `max_attempts_h` 1 to 60 |
+| `transports.reality.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | core's; only `reality` can tell that a link is degraded: `min_wait` 10 s to 1 h, `max_attempts_h` 1 to 60 |
 | `transports.<name>.skip_when_degraded` | bool | `true` | `false` | core's: a degraded link may move to another endpoint |
 | `transports.<name>.options` | object | `{}` | `{}` | the plugin's own keys, validated by the plugin |
 | `transports.reality.options.connect_timeout` | duration | `"2s"` | `"2s"` | 500 ms to under 6 s (the dial's own timeout) |
@@ -105,7 +104,7 @@ A server's:
 
 **`network` mode** takes only the space's own network into the tunnel ([routing](routing.md)): the rules and the split tunnel route nothing, and there is no kill switch or IPv6 guard. A stored `kill_switch` that is on isn't enforced there, and the status says so.
 
-**Not acting yet:** the `links` keys, `skip_when_degraded` and `udp`'s `redial` are only checked, until the tickets of [link-health](link-health.md#tickets) that use them.
+**Not acting yet:** `links.failover`, `device.defaults.failover` and `skip_when_degraded` are only checked, until [TP-325](link-health.md#what-tp-325-adds). What the other link settings do: [link-health](link-health.md#configuration).
 
 ## The space directory
 

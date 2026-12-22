@@ -173,6 +173,11 @@ type sendQueueLab struct {
 // newSendQueueLab starts the send queue's lab, device-a's outer TCP send
 // buffer capped at wmem bytes unless wmem is empty.
 func newSendQueueLab(t *testing.T, wmem string) *sendQueueLab {
+	return newSendQueueLabOn(t, "reality.yaml", wmem)
+}
+
+// newSendQueueLabOn is newSendQueueLab with another of lab/maps.
+func newSendQueueLabOn(t *testing.T, spec, wmem string) *sendQueueLab {
 	// server-1 in container mode: its worker's overlay address is in the
 	// container, where iperf3 can listen on it.
 	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.Server1, lab.Camouflage))
@@ -193,7 +198,7 @@ func newSendQueueLab(t *testing.T, wmem string) *sendQueueLab {
 	ifaces := []string{router.Interface(lab.NetDevices), router.Interface(lab.NetRelay)}
 	camouflage := lab.StartCamouflage(t, l)
 	space := newM0SpaceOn(t, router, server, lab.NetRelay)
-	space.spec = "/src/lab/maps/reality.yaml"
+	space.spec = "/src/lab/maps/" + spec
 	space.env = append(space.env, "CAMOUFLAGE_IPV4="+camouflage[0].Addr().String())
 	envelope, version := space.build(t)
 	space.install(t, dev, "device-a", envelope)
@@ -375,8 +380,7 @@ type sendQueueCell struct {
 	handshakes  int           // completed during the upload
 	hsExtra     time.Duration // the longest gap between handshakes, less rekeyAfter
 	counters    map[string]uint64
-	redials     string   // device-a's loss-driven redials (TP-303) after the upload
-	tried       uint64   // of which tries
+	redials     string   // device-a's redials of a degraded link after the upload
 	closed      []string // both ends' close lines of links closed meanwhile
 	resent      float64  // its outer connection's latest judged resent share
 }
@@ -547,11 +551,10 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, down bool, d t
 		c.counters[k] = after[k] - before[k]
 	}
 	// The outer TCP's own loss at the bottleneck, and whether it made
-	// device-a try a fresh connection (TP-303): logged, not judged.
+	// device-a open a fresh connection: logged, not judged.
 	if st, err := readStatus(dev, 10*time.Second); err == nil && st.DataPlane != nil && len(st.DataPlane.Neighbors) == 1 {
 		n := st.DataPlane.Neighbors[0]
-		c.redials = fmt.Sprintf("tried %s, moved %s, kept %s", n.RedialsTried, n.RedialsMoved, n.RedialsKept)
-		c.tried, _ = strconv.ParseUint(n.RedialsTried, 10, 64)
+		c.redials = n.Redials
 		for _, l := range n.Links {
 			if s, ok := l.resentShare(); l.Active && ok {
 				c.resent = s

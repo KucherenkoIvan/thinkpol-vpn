@@ -280,22 +280,20 @@
 // A link's Diag shows the bound in force as `unsent_bound` (0: the
 // kernel's own).
 //
-// A link is a transport.ResendReader: it reads its TCP connection's send
-// counters (transport.TCPResends: TCP_INFO on Linux, TCP_CONNECTION_INFO
-// on macOS, none elsewhere), by which the path layer judges its loss and
-// redials make before break. So a listener keeps a credential's two
-// newest links: a third supersedes the oldest (ErrSuperseded).
+// A listener keeps a credential's two newest links, so the path layer can
+// replace a degraded one make before break: a third supersedes the oldest
+// (ErrSuperseded).
 //
-// A link judges its own loss from those reads (Health,
-// docs/design/link-health.md): each read the path layer takes while the
-// link sends data goes into its loss windows (LossWindows:
-// 512 KiB each, a window older than a minute starting over), and two in a
-// row resending the option loss_threshold_percent or more (default 4 %)
-// make it degraded for loss, until a
-// window under it. Its Diag shows the latest window's share as
-// `resent_share`. A link whose counters nobody reads (an accepted one) or
-// can't be read (Windows) stays healthy and shows no share. It never
-// reports down.
+// A link judges its own loss (Health, docs/design/link-health.md): each
+// time it is asked it reads its TCP connection's send counters
+// (transport.TCPResends: TCP_INFO on Linux, TCP_CONNECTION_INFO on macOS,
+// none elsewhere) into its loss windows (LossWindows: 512 KiB each, a
+// window older than a minute starting over), and two in a row resending
+// the option loss_threshold_percent or more (default 4 %) make it degraded
+// for loss, until a window under it. Its Diag shows the latest window's
+// share as `resent_share`. A link nobody asks (an accepted one) or that
+// can't read its counters (Windows) stays healthy and shows no share. It
+// never reports down.
 //
 // # Frames
 //
@@ -404,10 +402,7 @@
 //
 // Configure starts from the transport as New built it (Options), so a
 // key it leaves out changes nothing, and a key it holds overrides what
-// Options said. Until link health's H3b removes the path layer's loss
-// judge, reality hands loss_threshold_percent back ([Transport.LossThreshold]),
-// and the node gives it to that judge, an in-tree stopgap: core reads no
-// other option.
+// Options said.
 //
 // # Behind a shared listener
 //

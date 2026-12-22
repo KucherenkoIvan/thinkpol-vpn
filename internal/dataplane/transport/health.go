@@ -3,8 +3,7 @@ package transport
 import "strconv"
 
 // Health is a transport's verdict on one of its links. The path layer acts on it,
-// never on the numbers behind it (Link.Diag); a redial for loss also needs the
-// path layer's own meter to agree (docs/design/link-health.md).
+// never on the numbers behind it (Link.Diag); docs/design/link-health.md.
 type Health uint8
 
 const (

@@ -24,7 +24,7 @@ The rest of the map (peers, keys, revocations, chains) is taken as usual. This r
 
 ## Still to build
 
-**A member's failover choice** (TP-325). `preferences.pb` gets `failover`: `dial`, `probe` or `warm`; an unknown value reads as `dial`. The effective mode is this one when it is `dial` or equals `links.failover`, else `dial` ([link-health](link-health.md#failover-modes)). The rest of what `links` and each transport's `redial` and `skip_when_degraded` do is link-health's.
+**A member's failover choice** (TP-325): `failover` in `preferences.pb`, an unknown value read as `dial` ([link-health](link-health.md#what-tp-325-adds), with `links.failover` and `skip_when_degraded`).
 
 **A member's own rules.** `preferences.pb` gets `routing_rules`, a list of `match -> action` ahead of the space's, at most `rules.MaxLocalRules`, with the command that sets them. Until then a device's own rules are `config.json`'s `device.defaults.routing_rules`.
 
