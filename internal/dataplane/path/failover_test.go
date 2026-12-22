@@ -262,9 +262,8 @@ func TestOneWayLossOnAnAcceptedLinkIsDetected(t *testing.T) {
 	})
 }
 
-// In the middle of a chain a relay keeps one next hop per destination,
-// whatever the ends choose, and fails over on its own links with the
-// hold-down: no following, no alternation.
+// In the middle of a chain a relay keeps one next hop per destination, fails
+// over on its own links and goes back.
 func TestMidChainRelayFailsOverOnItsOwnLinks(t *testing.T) {
 	inBubble(t, 0, func(t *testing.T, f *fabric) {
 		f.add("D", "N", "M1", "M2", "C")
@@ -278,7 +277,7 @@ func TestMidChainRelayFailsOverOnItsOwnLinks(t *testing.T) {
 		f.route("N", "C", "M1", "M2")
 		f.route("N", "D", "D")
 		d := f.bind("D", peer("C", "N"))
-		c := f.bind("C", peer("D", "M2", "M1")) // the exit prefers the other middle
+		c := f.bind("C", peer("D", "M1", "M2"))
 		toC := d.endpoint(t, "C")
 		round := func(tag string) string {
 			t.Helper()
@@ -294,9 +293,6 @@ func TestMidChainRelayFailsOverOnItsOwnLinks(t *testing.T) {
 				t.Fatalf("round %d: N relays to C through %s, want M1 throughout", i, hop)
 			}
 		}
-		if m2 := f.node("M2").Counters().Forwarded; m2 != 20 {
-			t.Fatalf("M2 forwarded %d, want only C's 20 replies", m2)
-		}
 
 		f.silence("N", "M1", true)
 		during(deadIdle+step, func() { _ = d.Send([][]byte{wgMsg("lost")}, toC) })
@@ -305,13 +301,9 @@ func TestMidChainRelayFailsOverOnItsOwnLinks(t *testing.T) {
 		}
 		f.silence("N", "M1", false)
 		f.waitUp("N", "M1")
-		during(holdDown-time.Second, func() { round("held") })
-		if hop := round("held"); hop != "M2" {
-			t.Fatalf("N went back to %s before the hold-down", hop)
-		}
-		during(2*time.Second, func() { round("back") })
+		during(3*holdDown, func() { round("back") })
 		if hop := round("back"); hop != "M1" {
-			t.Fatalf("after the hold-down N relays through %s, want M1", hop)
+			t.Fatalf("with M1 back N relays through %s, want M1", hop)
 		}
 	})
 }

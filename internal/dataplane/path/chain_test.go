@@ -160,6 +160,10 @@ func TestAChainSurvivesABreakAnywhere(t *testing.T) {
 		{"entry dead", func(c *chain) { c.kill("RU1", c.dev, "MID1", "MID2") }, "RU2", 5 * time.Second},
 		{"entry cut from the device only", func(c *chain) { c.kill("RU1", c.dev) }, "RU2", 5 * time.Second},
 		{"entry cut from both relays", func(c *chain) { c.kill("RU1", "MID1", "MID2") }, "RU2", 8 * time.Second},
+		{"entry cut from both relays, saying nothing", func(c *chain) {
+			c.kill("RU1", "MID1", "MID2")
+			c.lose(func(from, _ string, _ byte) bool { return from == "RU1" })
+		}, "RU2", 9 * time.Second},
 		{"relay dead", func(c *chain) { c.kill("MID1", "RU1", "RU2", "NL") }, "RU1", 5 * time.Second},
 		{"relay cut from the exit", func(c *chain) { c.kill("MID1", "NL") }, "RU1", 8 * time.Second},
 		{"entry cut from both relays, relay cut from the exit", func(c *chain) {

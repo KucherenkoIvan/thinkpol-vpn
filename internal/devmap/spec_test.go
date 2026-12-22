@@ -69,9 +69,9 @@ func TestSpecErrorsNameTheirLocation(t *testing.T) {
 		{"a path's end is a list", nodes + "paths:\n  - [d, [s]]\n", []string{"spec.yaml:8:9: a path's end is one node"}},
 		{"empty list in a path", nodes + "paths:\n  - [d, [], s]\n", []string{"spec.yaml:8:9: an empty list of nodes"}},
 		{"every member is checked", entryList + "paths:\n  - [d, [s1, s2, s3], x]\n", []string{
-			"spec.yaml:7:14: s2 has relay off", "spec.yaml:7:18: s3 has ingress off, so d can't connect to it"}},
-		{"a member twice", entryList + "paths:\n  - [d, [s1, s1], x]\n", []string{"spec.yaml:7:14: s1 appears twice in one path"}},
-		{"a list holds a path written before", entryList + "paths:\n  - [d, s1, x]\n  - [d, [s1], x]\n", []string{"spec.yaml:8:5: same path as line 7"}},
+			"spec.yaml:8:14: s2 has relay off", "spec.yaml:8:18: s3 has ingress off, so d can't connect to it"}},
+		{"a member twice", entryList + "paths:\n  - [d, [s1, s1], x]\n", []string{"spec.yaml:8:14: s1 appears twice in one path"}},
+		{"a list holds a path written before", entryList + "paths:\n  - [d, s1, x]\n  - [d, [s1], x]\n", []string{"spec.yaml:9:5: same path as line 8"}},
 		{"device relays", nodes + "  - name: e\n    kind: device\npaths:\n  - [s, d, e]\n", []string{"spec.yaml:10:9: d is a device and can't relay"}},
 		{"path through a server without relay", nodes + "  - name: e\n    kind: device\npaths:\n  - [d, s, e]\n", []string{"spec.yaml:10:9: s has relay off, so no path goes through it"}},
 		{"relay not a boolean", "nodes:\n  - name: s\n    kind: server\n    relay: on\n", []string{`spec.yaml:4:12: s: relay "on" is neither true nor false`}},

@@ -69,15 +69,15 @@ func TestSelectHopHysteresis(t *testing.T) {
 			primary.upFor += 500 * time.Millisecond
 		}
 		got := selectHop(hold, current, NodeID{}, false, []candidate{primary, backup})
-		switch {
-		case got == current:
+		switch got {
+		case current:
 			if current == r2 && primary.up && primary.upFor >= hold {
 				t.Fatalf("step %d: stayed on the backup with the primary up for %v", step, primary.upFor)
 			}
 			if current == r1 && !primary.up {
 				t.Fatalf("step %d: stayed on a primary that is down", step)
 			}
-		case got == r1:
+		case r1:
 			if !primary.up || primary.upFor < hold {
 				t.Fatalf("step %d: returned to the primary after %v up", step, primary.upFor)
 			}

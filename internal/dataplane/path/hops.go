@@ -241,6 +241,11 @@ func (n *Node) handlePathMessage(l *link, h header, b *[]byte, off int) {
 		putBuf(b)
 		return
 	}
+	n.relayPathMessage(l, h, b, off, token, now)
+}
+
+func (n *Node) relayPathMessage(l *link, h header, b *[]byte, off int, token uint64, now int64) {
+	m := (*b)[off:]
 	routes := *n.routes.Load()
 	back := routes[h.src]
 	if back == nil && m[0] == msgProbe { // its map or its own configuration makes this node no relay
