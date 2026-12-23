@@ -86,7 +86,7 @@ type windowsHost interface {
 	policyRules() (bool, error)
 	removeRule() error
 	adapters() ([]winAdapter, error)
-	// watch tells of changes to the adapters' servers and the default routes.
+	// watch tells of changes to the default routes.
 	watch(ctx context.Context) (<-chan struct{}, error)
 }
 

@@ -23,7 +23,8 @@ A Windows machine is a device of the space in mode `network`: it reaches the oth
 ## Won't handle
 - After a crash the node routes go with the adapter, until the agent runs again (RR69, as on macOS).
 - A machine whose Group Policy has its own DNS rules: the space's names don't resolve, and status says so (RR83).
-- A machine with IPv6 switched off in Windows, in a space whose nodes have IPv6 addresses: `up` stops with an error naming the setting.
+- A machine with IPv6 switched off in Windows, in a space whose nodes have IPv6 addresses: `up` stops with an error naming the setting. Any start there takes 10 s longer: Windows gives no sign that IPv6 won't come.
+- While connected, a program that looks for games or printers on the LAN without choosing an interface may find none (RR100).
 - Another program's adapter already named `thinkpol`: refused, naming it.
 
 ## Done when
@@ -88,7 +89,7 @@ Names used below: `windows-pc` and `mac` are the two devices, `server-1` a Linux
    & $tp up -mode network -connect -transports udp
    ```
 
-   Expect, within some ten seconds, the lines `map applied`, `link up` with `transport=udp`, `DNS: the system asks the node for the space's names alone` and, up to a minute later, `the TUN's network is set to Private`. A firewall question about `thinkpol.exe` may come up: answer Cancel. An error says which Windows call failed and with what number: copy it.
+   Expect, within some ten seconds, the lines `map applied`, `link up` with `transport=udp`, `DNS: the system asks the node for the space's names alone` and, up to a minute later, `the TUN's network is set to Private`. Where IPv6 is switched off in Windows, the start takes 10 seconds more. A firewall question about `thinkpol.exe` may come up: answer Cancel. An error says which Windows call failed and with what number: copy it.
 
 5. **Reach the Mac.** A second window (PowerShell, elevated):
 
@@ -108,6 +109,14 @@ Names used below: `windows-pc` and `mac` are the two devices, `server-1` a Linux
    & $tp diag > $HOME\Desktop\diag-udp.txt
    & $tp logs > $HOME\Desktop\log-udp.txt
    ```
+
+   Then see which way the LAN's discovery goes, now and once more after step 9:
+
+   ```powershell
+   Find-NetRoute -RemoteIPAddress 239.255.255.250 | Select-Object InterfaceAlias, InterfaceMetric, RouteMetric
+   ```
+
+   While connected it may name `thinkpol` (RR100): write down what it says.
 
 6. **The other way**, if wanted: from the Mac, `ping <the PC's overlay address>`. Windows answers pings on a Private network only with this rule on (second window; the undo is in step 11):
 
@@ -141,7 +150,7 @@ Names used below: `windows-pc` and `mac` are the two devices, `server-1` a Linux
     taskkill /F /IM thinkpol.exe
     ```
 
-    Repeat step 9's three commands: the adapter and the route are gone, the name rule is still there. `Resolve-DnsName example.net` works, `ping mac.home.internal` fails. Then:
+    Repeat step 9's three commands: the adapter and the route are gone, the name rule is still there. `Resolve-DnsName example.net` works, `ping mac.home.internal` fails. Start `up` again in the first window: it reaches `link up` as before. Kill it once more, then:
 
     ```powershell
     & $tp rollback

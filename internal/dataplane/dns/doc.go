@@ -439,9 +439,8 @@
 // other rule: [ErrNamesUnresolved], looked for at each check (RR83).
 //
 // The system's own resolvers are the DNS servers of the adapters that are up
-// and hold a default route, the lowest metric first. Windows has no
-// notification for an adapter's servers, so their registry keys are
-// watched, and the default routes for a change of network.
+// and hold a default route, the lowest metric first. They are
+// read again when a default route changes and at the check every 30 s.
 //
 // # Elsewhere
 //

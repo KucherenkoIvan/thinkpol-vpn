@@ -47,8 +47,7 @@ func Create(name string, mtu int) (wgtun.Device, error) {
 		return nil, fmt.Errorf("tun: create %s: %w", name, winhost.Err("Wintun", err))
 	}
 	luid := winipcfg.LUID(d.(*wgtun.NativeTun).LUID())
-	index, err := setUp(luid)
-	if err != nil {
+	if err := setUp(luid); err != nil {
 		return nil, errors.Join(fmt.Errorf("tun: set %s up: %w", name, err), d.Close())
 	}
 	a := &adapter{Device: d, categorySet: make(chan struct{})}
@@ -56,7 +55,7 @@ func Create(name string, mtu int) (wgtun.Device, error) {
 	a.stop = stop
 	go func() {
 		defer close(a.categorySet)
-		makePrivate(ctx, name, index)
+		makePrivate(ctx, name)
 	}()
 	return a, nil
 }
@@ -114,13 +113,13 @@ func checkName(name string) error {
 	return nil
 }
 
-// setUp readies the adapter for addresses and returns its index. Its metric is
+// setUp readies the adapter for addresses. Its metric is
 // the lowest, so a foreign route to a node's own address doesn't win, and no
 // address on it waits for duplicate detection or makes Windows look for a
 // router in the tunnel.
-func setUp(luid winipcfg.LUID) (int, error) {
+func setUp(luid winipcfg.LUID) error {
 	if err := awaitIP(luid); err != nil {
-		return 0, err
+		return err
 	}
 	for _, family := range []winipcfg.AddressFamily{windows.AF_INET, windows.AF_INET6} {
 		err := netcfg.SetIPInterface(luid, family, func(r *winipcfg.MibIPInterfaceRow) {
@@ -133,14 +132,10 @@ func setUp(luid winipcfg.LUID) (int, error) {
 			continue // no IPv6 on this machine: netcfg says so where an address needs it
 		}
 		if err != nil {
-			return 0, err
+			return err
 		}
 	}
-	row, err := luid.Interface()
-	if err != nil {
-		return 0, winhost.Err("GetIfEntry2", err)
-	}
-	return int(row.InterfaceIndex), nil
+	return nil
 }
 
 // awaitIP waits for both families: Windows binds them a moment after the
@@ -183,18 +178,23 @@ func awaitIP(luid winipcfg.LUID) error {
 // Windows calls it Public, and then a connection another node starts is dropped.
 // Windows names the network some seconds after the adapter gets its addresses,
 // and may call it Public once more then, so the script goes on until Private
-// stays. A failure leaves the device working outwards.
-func makePrivate(ctx context.Context, name string, index int) {
+// stays. It outlives a killed agent, so it finds the adapter by its GUID each time
+// and ends when that has gone. A failure leaves the device working outwards.
+func makePrivate(ctx context.Context, name string) {
 	_, err := winhost.PowerShell(ctx, fmt.Sprintf(`
-$end = (Get-Date).AddSeconds(90); $why = 'it went back to Public'; $held = 0
+$end = (Get-Date).AddSeconds(90); $why = 'it went back to Public'; $held = 0; $seen = $false
 while ((Get-Date) -lt $end) {
   try {
-    if ((Get-NetConnectionProfile -InterfaceIndex %[1]d).NetworkCategory -eq 'Private') { $held++; if ($held -ge 4) { exit 0 } }
-    else { $held = 0; Set-NetConnectionProfile -InterfaceIndex %[1]d -NetworkCategory Private }
+    $a = Get-NetAdapter | Where-Object InterfaceGuid -eq '%s'
+    if ($a) {
+      $seen = $true
+      if ((Get-NetConnectionProfile -InterfaceIndex $a.ifIndex).NetworkCategory -eq 'Private') { $held++; if ($held -ge 4) { exit 0 } }
+      else { $held = 0; Set-NetConnectionProfile -InterfaceIndex $a.ifIndex -NetworkCategory Private }
+    } elseif ($seen) { [Console]::Error.WriteLine('the adapter has gone'); exit 1 } else { $why = 'Get-NetAdapter does not list the adapter' }
   } catch { $held = 0; $why = $_.Exception.Message }
   Start-Sleep -Seconds 2
 }
-[Console]::Error.WriteLine($why); exit 1`, index))
+[Console]::Error.WriteLine($why); exit 1`, netcfg.AdapterGUID(name)))
 	switch {
 	case ctx.Err() != nil:
 	case err != nil:

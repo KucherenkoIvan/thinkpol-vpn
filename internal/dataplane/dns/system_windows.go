@@ -25,12 +25,6 @@ const (
 	policyNameRules = `SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig`
 )
 
-// The adapters' DNS servers, set by hand and by DHCP, are values under these.
-var adapterSettings = []string{
-	`SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces`,
-	`SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces`,
-}
-
 // SetSystem takes a Supplemental configuration alone.
 func SetSystem(c SystemConfig) (System, error) {
 	s, err := setWindowsDNS(osHost{}, c)
@@ -170,107 +164,22 @@ func (osHost) adapters() ([]winAdapter, error) {
 	return out, nil
 }
 
-// watch hears of servers from the registry: no call of Windows' says that an
-// adapter's DNS servers changed.
+// watch hears of a change of network. No call of Windows' says that an adapter's
+// DNS servers changed: the periodic check finds that.
 func (osHost) watch(ctx context.Context) (<-chan struct{}, error) {
 	changed := make(chan struct{}, 1)
-	signal := func() {
+	routes, err := winipcfg.RegisterRouteChangeCallback(func(_ winipcfg.MibNotificationType, r *winipcfg.MibIPforwardRow2) {
+		if r.DestinationPrefix.PrefixLength != 0 {
+			return
+		}
 		select {
 		case changed <- struct{}{}:
 		default:
-		}
-	}
-	routes, err := winipcfg.RegisterRouteChangeCallback(func(_ winipcfg.MibNotificationType, r *winipcfg.MibIPforwardRow2) {
-		if r.DestinationPrefix.PrefixLength == 0 {
-			signal()
 		}
 	})
 	if err != nil {
 		return nil, winhost.Err("NotifyRouteChange2", err)
 	}
-	// Closed with it: a stop wakes the waits below.
-	stop, err := windows.CreateEvent(nil, 1, 0, nil)
-	if err != nil {
-		return nil, errors.Join(winhost.Err("CreateEvent", err), winhost.Err("CancelMibChangeNotify2", routes.Unregister()))
-	}
-	var errs []error
-	waits := make(chan struct{}, len(adapterSettings))
-	running := 0
-	for _, path := range adapterSettings {
-		w, err := watchKey(path)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		running++
-		go func() {
-			w.wait(stop, signal)
-			waits <- struct{}{}
-		}()
-	}
-	go func() {
-		<-ctx.Done()
-		// It waits for its callbacks and drops ours whatever Windows says.
-		_ = routes.Unregister()
-		_ = windows.SetEvent(stop)
-		for range running {
-			<-waits
-		}
-		_ = windows.CloseHandle(stop)
-	}()
-	return changed, errors.Join(errs...)
-}
-
-// keyWatch hears of changes under one registry key.
-type keyWatch struct {
-	key   registry.Key
-	event windows.Handle
-}
-
-func watchKey(path string) (keyWatch, error) {
-	k, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.NOTIFY)
-	if err != nil {
-		return keyWatch{}, winhost.Err(`RegOpenKeyEx HKLM\`+path, err)
-	}
-	event, err := windows.CreateEvent(nil, 0, 0, nil)
-	if err != nil {
-		_ = k.Close()
-		return keyWatch{}, winhost.Err("CreateEvent", err)
-	}
-	w := keyWatch{k, event}
-	if err := w.arm(); err != nil {
-		w.close()
-		return keyWatch{}, winhost.Err(`RegNotifyChangeKeyValue HKLM\`+path, err)
-	}
-	return w, nil
-}
-
-// arm asks for the next change alone. Without THREAD_AGNOSTIC the request would
-// end with the thread that made it, which Go may end at any time.
-func (w keyWatch) arm() error {
-	return windows.RegNotifyChangeKeyValue(windows.Handle(w.key), true,
-		windows.REG_NOTIFY_CHANGE_NAME|windows.REG_NOTIFY_CHANGE_LAST_SET|windows.REG_NOTIFY_THREAD_AGNOSTIC, w.event, true)
-}
-
-func (w keyWatch) close() {
-	_ = w.key.Close()
-	_ = windows.CloseHandle(w.event)
-}
-
-// wait returns on stop, or when Windows takes no further request: the
-// periodic check still reads the servers.
-func (w keyWatch) wait(stop windows.Handle, signal func()) {
-	defer w.close()
-	for {
-		got, err := windows.WaitForMultipleObjects([]windows.Handle{stop, w.event}, false, windows.INFINITE)
-		if err != nil || got != windows.WAIT_OBJECT_0+1 {
-			return
-		}
-		// Armed before the reader reads, so no change falls between.
-		err = w.arm()
-		signal()
-		if err != nil {
-			return
-		}
-	}
+	context.AfterFunc(ctx, func() { _ = routes.Unregister() })
+	return changed, nil
 }

@@ -24,7 +24,9 @@
 // nothing takes another program's adapter for ours; a name another
 // program's adapter has is refused, since Wintun would rename that one.
 // The adapter goes with the process, a crash included. Its interface metric
-// is 0, and it looks for no duplicate address and no router.
+// is 0, so no foreign route to a node's address wins over ours, at the price
+// of the LAN's multicast (RR100), and it looks for no duplicate address and no
+// router.
 //
 // Windows gives the adapter's network the Public profile, whose firewall
 // rules drop every connection another node starts, so at each Create a

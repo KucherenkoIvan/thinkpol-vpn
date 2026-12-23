@@ -13,7 +13,7 @@ import (
 // cleanups would undo a running agent's.
 func HostLock() (func(), error) { return lockHostAt(hostLockPath) }
 
-// lockHostAt takes an exclusive flock on path, held until the release or the
+// lockHostAt takes an exclusive lock on path, held until the release or the
 // process's end. trusteddir checks every directory above it, so no one can rename
 // it away from under a running agent's lock and have the next agent lock a fresh
 // file. The descriptor is close-on-exec, so no process the agent starts (a

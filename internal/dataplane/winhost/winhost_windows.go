@@ -43,8 +43,12 @@ func PowerShell(ctx context.Context, script string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := exec.CommandContext(ctx, path, "-NoProfile", "-NonInteractive", "-Command",
-		"$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; "+script).Output()
+	cmd := exec.CommandContext(ctx, path, "-NoProfile", "-NonInteractive", "-Command",
+		"$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; "+script)
+	// Not the caller's console: the script changes its encoding, and Ctrl+C there
+	// would reach the script before ctx ends.
+	cmd.SysProcAttr = &windows.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	out, err := cmd.Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		err = fmt.Errorf("%w: %s", err, strings.Join(strings.Fields(string(exit.Stderr)), " "))
