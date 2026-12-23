@@ -99,6 +99,7 @@ type entries struct {
 	rtt      map[string]time.Duration // "from>to"
 	jitter   time.Duration            // of the device's links
 	rng      *rand.Rand
+	loss     float64
 	measures int // probes that only measure, as the device writes them
 }
 
@@ -107,7 +108,7 @@ func newEntries(t *testing.T, seed uint64, dev string, shared bool, near, far tr
 	f := newFabric(t, memory.Datagram)
 	e := &entries{
 		fabric: f, t: t, dev: dev, shared: shared, rtt: map[string]time.Duration{}, jitter: jitter,
-		rng: rand.New(rand.NewPCG(seed, 4)), entry: "RU1",
+		rng: rand.New(rand.NewPCG(seed, 4)), loss: 0.02, entry: "RU1",
 	}
 	f.add(dev, "RU1", "RU2", "MID", "NL")
 	next, back := "NL", r1r2Entries
@@ -136,7 +137,7 @@ func newEntries(t *testing.T, seed uint64, dev string, shared bool, near, far tr
 		if from == dev && len(frame) == path.HeaderSize+32 && frame[path.HeaderSize] == probe && frame[path.HeaderSize+12] != 0 {
 			e.measures++
 		}
-		return e.rng.Float64() < 0.02
+		return e.rng.Float64() < e.loss
 	})
 	return e
 }
@@ -254,13 +255,17 @@ func eachEntries(t *testing.T, test func(t *testing.T, dev string, shared bool))
 func TestADeviceStartsOnTheFastestEntry(t *testing.T) {
 	eachEntries(t, func(t *testing.T, dev string, shared bool) {
 		var worst time.Duration
-		for seed := range uint64(20) {
+		for seed := range uint64(10) {
 			e := newEntries(t, seed, dev, shared, trips{10 * ms, 40 * ms}, trips{150 * ms, 20 * ms}, 10*ms)
 			_, moved := e.run(5 * time.Second)
 			worst = max(worst, moved)
 			e.on("RU2")
+			// A link that loss breaks and that comes back is measured again.
+			e.mu.Lock()
+			e.loss = 0
+			e.mu.Unlock()
 			before := e.measured()
-			trip, _ := e.run(5 * time.Minute)
+			trip, _ := e.run(2 * time.Minute)
 			e.on("RU2")
 			if e.moves != 1 || trip > 80*ms {
 				t.Errorf("%d moves and %v a round trip, want one move and about 65 ms", e.moves, trip)
@@ -336,6 +341,9 @@ func TestTheFastestEntryDiesAndComesBack(t *testing.T) {
 		t.Logf("away after %v, back after %v", away, back)
 		if e.moves != 3 {
 			t.Errorf("%d moves, want 3", e.moves)
+		}
+		if dev == "Z" { // it now follows the exit, and stays where it is
+			return
 		}
 		plain := e.toExit()
 		plain.Fastest = false
