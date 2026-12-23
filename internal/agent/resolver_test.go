@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	mdns "github.com/miekg/dns"
@@ -76,68 +77,70 @@ func (f *fakeSystem) counts() (set, restored int) {
 // overlay addresses; disconnecting or stopping puts the OS's own
 // configuration back.
 func TestADevicePointsTheSystemAtItsResolverWhileConnected(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	sys := &fakeSystem{}
-	var asked [][]netip.Addr
-	b := startDevice(t, s, reg, true, deviceOpt{
-		prepare: func(c *Config, p *Platform) {
-			c.DNS = true
-			p.SetSystemDNS = sys.Set
-			p.SystemUpstreams = func(exclude []netip.Addr) ([]netip.Addr, error) {
-				asked = append(asked, exclude)
-				return []netip.Addr{netip.MustParseAddr("192.0.2.53")}, nil
-			}
-		},
-		tuning: func(t *tuning) { t.dnsPort = 5353 },
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		sys := &fakeSystem{}
+		var asked [][]netip.Addr
+		b := startDevice(t, s, reg, true, deviceOpt{
+			prepare: func(c *Config, p *Platform) {
+				c.DNS = true
+				p.SetSystemDNS = sys.Set
+				p.SystemUpstreams = func(exclude []netip.Addr) ([]netip.Addr, error) {
+					asked = append(asked, exclude)
+					return []netip.Addr{netip.MustParseAddr("192.0.2.53")}, nil
+				}
+			},
+			tuning: func(t *tuning) { t.dnsPort = 5353 },
+		})
+		b4, b6 := overlay(2)
+		b.tunnel(t, TunnelRunning)
+		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
+		sys.mu.Lock()
+		got := sys.set[0]
+		sys.mu.Unlock()
+		// The TUN by its own name (the virtual TUNs name themselves, like a
+		// macOS utun), not the one asked for.
+		if !strings.HasPrefix(got.Interface, "loopbackTun") || !slices.Equal(got.Servers, []netip.Addr{b4, b6}) {
+			t.Errorf("the system was pointed at %+v", got)
+		}
+		if len(asked) != 1 || !slices.Contains(asked[0], b4) {
+			t.Errorf("the system's upstreams were asked for %v: without the node's own addresses", asked)
+		}
+		if got.Upstreams == nil || got.UpstreamsUnknown {
+			t.Errorf("the system's upstreams were read, but the configuration says unknown or follows nothing")
+		}
+
+		// Another map that changes nothing the OS needs leaves it alone.
+		b.maps <- s.build(t, 2)
+		b.applied(t, 2)
+		if n, r := sys.counts(); n != 1 || r != 0 {
+			t.Errorf("after a map: set %d, restored %d", n, r)
+		}
+
+		ctx := context.Background()
+		if err := b.node.Disconnect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n, r := sys.counts(); n != 1 || r != 1 {
+			t.Errorf("after Disconnect: set %d, restored %d", n, r)
+		}
+		if err := b.node.Connect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n, _ := sys.counts(); n != 2 {
+			t.Errorf("after Connect: set %d", n)
+		}
+		b.stop()
+		if err := <-b.done; err != nil {
+			t.Fatal(err)
+		}
+		b.done <- nil
+		if n, r := sys.counts(); n != 2 || r != 2 {
+			t.Errorf("after stopping: set %d, restored %d", n, r)
+		}
 	})
-	b4, b6 := overlay(2)
-	b.tunnel(t, TunnelRunning)
-	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
-	sys.mu.Lock()
-	got := sys.set[0]
-	sys.mu.Unlock()
-	// The TUN by its own name (the virtual TUNs name themselves, like a
-	// macOS utun), not the one asked for.
-	if !strings.HasPrefix(got.Interface, "loopbackTun") || !slices.Equal(got.Servers, []netip.Addr{b4, b6}) {
-		t.Errorf("the system was pointed at %+v", got)
-	}
-	if len(asked) != 1 || !slices.Contains(asked[0], b4) {
-		t.Errorf("the system's upstreams were asked for %v: without the node's own addresses", asked)
-	}
-	if got.Upstreams == nil || got.UpstreamsUnknown {
-		t.Errorf("the system's upstreams were read, but the configuration says unknown or follows nothing")
-	}
-
-	// Another map that changes nothing the OS needs leaves it alone.
-	b.maps <- s.build(t, 2)
-	b.applied(t, 2)
-	if n, r := sys.counts(); n != 1 || r != 0 {
-		t.Errorf("after a map: set %d, restored %d", n, r)
-	}
-
-	ctx := context.Background()
-	if err := b.node.Disconnect(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if n, r := sys.counts(); n != 1 || r != 1 {
-		t.Errorf("after Disconnect: set %d, restored %d", n, r)
-	}
-	if err := b.node.Connect(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if n, _ := sys.counts(); n != 2 {
-		t.Errorf("after Connect: set %d", n)
-	}
-	b.stop()
-	if err := <-b.done; err != nil {
-		t.Fatal(err)
-	}
-	b.done <- nil
-	if n, r := sys.counts(); n != 2 || r != 2 {
-		t.Errorf("after stopping: set %d, restored %d", n, r)
-	}
 }
 
 func TestParseUpstream(t *testing.T) {
@@ -451,197 +454,207 @@ func TestAnExitLosingEgressReportsNothingFurther(t *testing.T) {
 // A device whose OS can't be pointed at its resolver stays connected, says
 // DNS isn't protected (and Connect says why), and keeps trying.
 func TestUnprotectedDNSIsReportedAndRetried(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	// Failing twice: told once, when it starts.
-	sys := &fakeSystem{failSets: 2}
-	b := startDevice(t, s, reg, false, deviceOpt{
-		prepare: func(c *Config, p *Platform) {
-			c.DNS = true
-			p.SetSystemDNS = sys.Set
-			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
-		},
-		tuning: func(t *tuning) { t.dnsPort = 5353 },
-	})
-	err := b.node.Connect(context.Background())
-	if !errors.Is(err, ErrDNSUnprotected) {
-		t.Fatalf("Connect: %v, want ErrDNSUnprotected", err)
-	}
-	pointing := []string{"pointing the system's DNS at the node failed"}
-	if got := dns.Causes(err); !slices.Equal(got, pointing) {
-		t.Errorf("Connect's causes %q, want %q", got, pointing)
-	}
-	st := b.tunnel(t, TunnelRunning)
-	if !st.DNSUnprotected || !slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
-		t.Errorf("status %+v, health %+v", st, st.Health())
-	}
-	if !slices.Equal(st.DNSCauses, pointing) {
-		t.Errorf("status causes %q, want %q", st.DNSCauses, pointing)
-	}
-	b.events.are(t, Event{EventTunnelRunning, 1}, Event{EventDNSUnprotected, 1})
-	// The retry points it.
-	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
-	eventually(t, func() bool { return !b.node.Status().DNSUnprotected })
-	if st := b.node.Status(); st.DNSCauses != nil {
-		t.Errorf("causes once protected: %q", st.DNSCauses)
-	}
-	if err := b.node.Connect(context.Background()); err != nil {
-		t.Errorf("Connect once protected: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		// Failing twice: told once, when it starts.
+		sys := &fakeSystem{failSets: 2}
+		b := startDevice(t, s, reg, false, deviceOpt{
+			prepare: func(c *Config, p *Platform) {
+				c.DNS = true
+				p.SetSystemDNS = sys.Set
+				p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
+			},
+			tuning: func(t *tuning) { t.dnsPort = 5353 },
+		})
+		err := b.node.Connect(context.Background())
+		if !errors.Is(err, ErrDNSUnprotected) {
+			t.Fatalf("Connect: %v, want ErrDNSUnprotected", err)
+		}
+		pointing := []string{"pointing the system's DNS at the node failed"}
+		if got := dns.Causes(err); !slices.Equal(got, pointing) {
+			t.Errorf("Connect's causes %q, want %q", got, pointing)
+		}
+		st := b.tunnel(t, TunnelRunning)
+		if !st.DNSUnprotected || !slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
+			t.Errorf("status %+v, health %+v", st, st.Health())
+		}
+		if !slices.Equal(st.DNSCauses, pointing) {
+			t.Errorf("status causes %q, want %q", st.DNSCauses, pointing)
+		}
+		b.events.are(t, Event{EventTunnelRunning, 1}, Event{EventDNSUnprotected, 1})
+		// The retry points it.
+		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
+		soon(t, func() bool { return !b.node.Status().DNSUnprotected })
+		if st := b.node.Status(); st.DNSCauses != nil {
+			t.Errorf("causes once protected: %q", st.DNSCauses)
+		}
+		if err := b.node.Connect(context.Background()); err != nil {
+			t.Errorf("Connect once protected: %v", err)
+		}
 
-	// The configuration itself can say names may go elsewhere: told once
-	// the status says so (here, as the next map is taken).
-	sys.mu.Lock()
-	sys.problem = dns.ErrUnprotected
-	sys.mu.Unlock()
-	if st := b.node.Status(); !st.DNSUnprotected {
-		t.Errorf("a problem the system reports isn't in the status")
-	}
-	b.maps <- s.build(t, 2)
-	b.events.are(t, Event{EventTunnelRunning, 1}, Event{EventDNSUnprotected, 1}, Event{EventDNSUnprotected, 2})
+		// The configuration itself can say names may go elsewhere: told once
+		// the status says so (here, as the next map is taken).
+		sys.mu.Lock()
+		sys.problem = dns.ErrUnprotected
+		sys.mu.Unlock()
+		if st := b.node.Status(); !st.DNSUnprotected {
+			t.Errorf("a problem the system reports isn't in the status")
+		}
+		b.maps <- s.build(t, 2)
+		b.events.are(t, Event{EventTunnelRunning, 1}, Event{EventDNSUnprotected, 1}, Event{EventDNSUnprotected, 2})
+	})
 }
 
 // A failed set that hands back a typed nil (a nil pointer inside a
 // non-nil dns.System) is no configuration: the status, Connect and the
 // retry never call it.
 func TestAFailedSetsTypedNilSystemIsNeverCalled(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	sys := &fakeSystem{}
-	var failed atomic.Bool
-	b := startDevice(t, s, reg, false, deviceOpt{
-		prepare: func(c *Config, p *Platform) {
-			c.DNS = true
-			p.SetSystemDNS = func(c dns.SystemConfig) (dns.System, error) {
-				if failed.CompareAndSwap(false, true) {
-					var none *fakeSystem
-					return none, errors.New("dns: no primary network service")
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		sys := &fakeSystem{}
+		var failed atomic.Bool
+		b := startDevice(t, s, reg, false, deviceOpt{
+			prepare: func(c *Config, p *Platform) {
+				c.DNS = true
+				p.SetSystemDNS = func(c dns.SystemConfig) (dns.System, error) {
+					if failed.CompareAndSwap(false, true) {
+						var none *fakeSystem
+						return none, errors.New("dns: no primary network service")
+					}
+					return sys.Set(c)
 				}
-				return sys.Set(c)
-			}
-			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
-		},
-		tuning: func(t *tuning) { t.dnsPort = 5353 },
+				p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
+			},
+			tuning: func(t *tuning) { t.dnsPort = 5353 },
+		})
+		err := b.node.Connect(context.Background())
+		if !errors.Is(err, ErrDNSUnprotected) {
+			t.Fatalf("Connect: %v, want ErrDNSUnprotected", err)
+		}
+		pointing := []string{"pointing the system's DNS at the node failed"}
+		if got := dns.Causes(err); !slices.Equal(got, pointing) {
+			t.Errorf("Connect's causes %q, want %q", got, pointing)
+		}
+		st := b.tunnel(t, TunnelRunning)
+		if !st.DNSUnprotected || !slices.Equal(st.DNSCauses, pointing) {
+			t.Errorf("status unprotected %v, causes %q, want %q", st.DNSUnprotected, st.DNSCauses, pointing)
+		}
+		// The retry sets it afresh.
+		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
+		soon(t, func() bool { return !b.node.Status().DNSUnprotected })
 	})
-	err := b.node.Connect(context.Background())
-	if !errors.Is(err, ErrDNSUnprotected) {
-		t.Fatalf("Connect: %v, want ErrDNSUnprotected", err)
-	}
-	pointing := []string{"pointing the system's DNS at the node failed"}
-	if got := dns.Causes(err); !slices.Equal(got, pointing) {
-		t.Errorf("Connect's causes %q, want %q", got, pointing)
-	}
-	st := b.tunnel(t, TunnelRunning)
-	if !st.DNSUnprotected || !slices.Equal(st.DNSCauses, pointing) {
-		t.Errorf("status unprotected %v, causes %q, want %q", st.DNSUnprotected, st.DNSCauses, pointing)
-	}
-	// The retry sets it afresh.
-	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
-	eventually(t, func() bool { return !b.node.Status().DNSUnprotected })
 }
 
 // A device that couldn't read the system's resolvers before pointing the
 // OS at its resolver says so to the OS configuration, which tells it the
 // first good read.
 func TestAFailedFirstReadOfTheSystemsResolversIsPassedOn(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	sys := &fakeSystem{}
-	b := startDevice(t, s, reg, true, deviceOpt{
-		prepare: func(c *Config, p *Platform) {
-			c.DNS = true
-			p.SetSystemDNS = sys.Set
-			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, errors.New("the store is unreadable") }
-		},
-		tuning: func(t *tuning) { t.dnsPort = 5353 },
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		sys := &fakeSystem{}
+		b := startDevice(t, s, reg, true, deviceOpt{
+			prepare: func(c *Config, p *Platform) {
+				c.DNS = true
+				p.SetSystemDNS = sys.Set
+				p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, errors.New("the store is unreadable") }
+			},
+			tuning: func(t *tuning) { t.dnsPort = 5353 },
+		})
+		b.tunnel(t, TunnelRunning)
+		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
+		sys.mu.Lock()
+		first := sys.set[0]
+		sys.mu.Unlock()
+		if !first.UpstreamsUnknown || first.Upstreams == nil {
+			t.Fatalf("the failed read isn't passed on: unknown %v", first.UpstreamsUnknown)
+		}
+		// Warned before the OS was pointed at the resolver; the upstreams
+		// told are taken at once.
+		if !logMatches(b.log.String(), `level=WARN msg="DNS: the system's resolvers are unknown`) {
+			t.Error("the failed read isn't warned about")
+		}
+		first.Upstreams([]netip.Addr{netip.MustParseAddr("192.0.2.53")})
+		if !logMatches(b.log.String(), `msg="DNS: the system's own resolvers changed".* upstreams=1`) {
+			t.Error("the upstreams the OS configuration told aren't taken")
+		}
 	})
-	b.tunnel(t, TunnelRunning)
-	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
-	sys.mu.Lock()
-	first := sys.set[0]
-	sys.mu.Unlock()
-	if !first.UpstreamsUnknown || first.Upstreams == nil {
-		t.Fatalf("the failed read isn't passed on: unknown %v", first.UpstreamsUnknown)
-	}
-	// Warned before the OS was pointed at the resolver; the upstreams
-	// told are taken at once.
-	if !logMatches(b.log.String(), `level=WARN msg="DNS: the system's resolvers are unknown`) {
-		t.Error("the failed read isn't warned about")
-	}
-	first.Upstreams([]netip.Addr{netip.MustParseAddr("192.0.2.53")})
-	if !logMatches(b.log.String(), `msg="DNS: the system's own resolvers changed".* upstreams=1`) {
-		t.Error("the upstreams the OS configuration told aren't taken")
-	}
 }
 
 // A system whose direct upstreams may be stale is degraded, not
 // unprotected: the status says staleness, health with it, and Connect
 // still succeeds.
 func TestStaleUpstreamsAreDegradedNotUnprotected(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	sys := &fakeSystem{}
-	b := startDevice(t, s, reg, true, deviceOpt{
-		prepare: func(c *Config, p *Platform) {
-			c.DNS = true
-			p.SetSystemDNS = sys.Set
-			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
-		},
-		tuning: func(t *tuning) { t.dnsPort = 5353 },
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		sys := &fakeSystem{}
+		b := startDevice(t, s, reg, true, deviceOpt{
+			prepare: func(c *Config, p *Platform) {
+				c.DNS = true
+				p.SetSystemDNS = sys.Set
+				p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
+			},
+			tuning: func(t *tuning) { t.dnsPort = 5353 },
+		})
+		b.tunnel(t, TunnelRunning)
+		if err := b.node.Connect(context.Background()); err != nil {
+			t.Fatalf("Connect while protected: %v", err)
+		}
+		sys.mu.Lock()
+		sys.problem = fmt.Errorf("%w: reading the primary service's DNS servers failed at the last check", dns.ErrUpstreamsStale)
+		sys.mu.Unlock()
+		if st := b.node.Status(); st.DNSUnprotected || !st.DNSUpstreamsStale || !slices.Contains(st.Health().Problems, ProblemDNSUpstreamsStale) {
+			t.Errorf("status %+v, health %+v", st, st.Health())
+		}
+		if err := b.node.Connect(context.Background()); err != nil {
+			t.Errorf("Connect with stale upstreams: %v", err)
+		}
+		sys.mu.Lock()
+		sys.problem = nil
+		sys.mu.Unlock()
+		if st := b.node.Status(); st.DNSUpstreamsStale || slices.Contains(st.Health().Problems, ProblemDNSUpstreamsStale) {
+			t.Errorf("stale stays in the status after a good read: %+v", st.Health())
+		}
 	})
-	b.tunnel(t, TunnelRunning)
-	if err := b.node.Connect(context.Background()); err != nil {
-		t.Fatalf("Connect while protected: %v", err)
-	}
-	sys.mu.Lock()
-	sys.problem = fmt.Errorf("%w: reading the primary service's DNS servers failed at the last check", dns.ErrUpstreamsStale)
-	sys.mu.Unlock()
-	if st := b.node.Status(); st.DNSUnprotected || !st.DNSUpstreamsStale || !slices.Contains(st.Health().Problems, ProblemDNSUpstreamsStale) {
-		t.Errorf("status %+v, health %+v", st, st.Health())
-	}
-	if err := b.node.Connect(context.Background()); err != nil {
-		t.Errorf("Connect with stale upstreams: %v", err)
-	}
-	sys.mu.Lock()
-	sys.problem = nil
-	sys.mu.Unlock()
-	if st := b.node.Status(); st.DNSUpstreamsStale || slices.Contains(st.Health().Problems, ProblemDNSUpstreamsStale) {
-		t.Errorf("stale stays in the status after a good read: %+v", st.Health())
-	}
 }
 
 // A problem a System doesn't tag is unprotected, not protected: a
 // future System's new kind of trouble fails closed.
 func TestAnUntaggedProblemIsUnprotected(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	sys := &fakeSystem{}
-	b := startDevice(t, s, reg, true, deviceOpt{
-		prepare: func(c *Config, p *Platform) {
-			c.DNS = true
-			p.SetSystemDNS = sys.Set
-			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
-		},
-		tuning: func(t *tuning) { t.dnsPort = 5353 },
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		sys := &fakeSystem{}
+		b := startDevice(t, s, reg, true, deviceOpt{
+			prepare: func(c *Config, p *Platform) {
+				c.DNS = true
+				p.SetSystemDNS = sys.Set
+				p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
+			},
+			tuning: func(t *tuning) { t.dnsPort = 5353 },
+		})
+		b.tunnel(t, TunnelRunning)
+		sys.mu.Lock()
+		sys.problem = errors.New("the store is unreadable")
+		sys.mu.Unlock()
+		if err := b.node.Connect(context.Background()); !errors.Is(err, ErrDNSUnprotected) {
+			t.Errorf("Connect with an untagged problem: %v", err)
+		}
+		if st := b.node.Status(); !st.DNSUnprotected || st.DNSUpstreamsStale || !slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
+			t.Errorf("status %+v, health %+v", st, st.Health())
+		}
+		if st := b.node.Status(); !slices.Equal(st.DNSCauses, []string{dns.CauseUnnamed}) {
+			t.Errorf("an untagged problem's causes: %q", st.DNSCauses)
+		}
 	})
-	b.tunnel(t, TunnelRunning)
-	sys.mu.Lock()
-	sys.problem = errors.New("the store is unreadable")
-	sys.mu.Unlock()
-	if err := b.node.Connect(context.Background()); !errors.Is(err, ErrDNSUnprotected) {
-		t.Errorf("Connect with an untagged problem: %v", err)
-	}
-	if st := b.node.Status(); !st.DNSUnprotected || st.DNSUpstreamsStale || !slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
-		t.Errorf("status %+v, health %+v", st, st.Health())
-	}
-	if st := b.node.Status(); !slices.Equal(st.DNSCauses, []string{dns.CauseUnnamed}) {
-		t.Errorf("an untagged problem's causes: %q", st.DNSCauses)
-	}
 }
 
 // wantsTable records what reaches the host's route table: the engine's
@@ -718,55 +731,59 @@ func (w *wantsTable) upstreams() []netip.AddrPort {
 // table (macOS keeps them reachable from the physical interface), and
 // follow the system's own resolvers when they change.
 func TestTheDirectUpstreamsReachTheRouteTable(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	sys := &fakeSystem{}
-	table := &wantsTable{}
-	b := startDevice(t, s, reg, true, deviceOpt{
-		prepare: func(c *Config, p *Platform) {
-			c.DNS = true
-			p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return table, nil }
-			p.SetSystemDNS = sys.Set
-			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) {
-				return []netip.Addr{netip.MustParseAddr("192.0.2.53")}, nil
-			}
-		},
-		tuning: func(t *tuning) { t.dnsPort = 5353 },
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		sys := &fakeSystem{}
+		table := &wantsTable{}
+		b := startDevice(t, s, reg, true, deviceOpt{
+			prepare: func(c *Config, p *Platform) {
+				c.DNS = true
+				p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return table, nil }
+				p.SetSystemDNS = sys.Set
+				p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) {
+					return []netip.Addr{netip.MustParseAddr("192.0.2.53")}, nil
+				}
+			},
+			tuning: func(t *tuning) { t.dnsPort = 5353 },
+		})
+		b.tunnel(t, TunnelRunning)
+		soon(t, func() bool {
+			return slices.Equal(table.upstreams(), []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")})
+		})
+		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
+		sys.mu.Lock()
+		tell := sys.set[0].Upstreams
+		sys.mu.Unlock()
+		b4, _ := overlay(2)
+		tell([]netip.Addr{netip.MustParseAddr("198.51.100.53"), b4}) // a new network's, and the node's own
+		if got := table.upstreams(); !slices.Equal(got, []netip.AddrPort{netip.MustParseAddrPort("198.51.100.53:53")}) {
+			t.Errorf("after the system's resolvers changed: %v", got)
+		}
 	})
-	b.tunnel(t, TunnelRunning)
-	eventually(t, func() bool {
-		return slices.Equal(table.upstreams(), []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")})
-	})
-	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
-	sys.mu.Lock()
-	tell := sys.set[0].Upstreams
-	sys.mu.Unlock()
-	b4, _ := overlay(2)
-	tell([]netip.Addr{netip.MustParseAddr("198.51.100.53"), b4}) // a new network's, and the node's own
-	if got := table.upstreams(); !slices.Equal(got, []netip.AddrPort{netip.MustParseAddrPort("198.51.100.53:53")}) {
-		t.Errorf("after the system's resolvers changed: %v", got)
-	}
 }
 
 // A configured upstream reaches the route table with its port: the
 // leak guard on macOS exempts DNS to it on that port only.
 func TestAConfiguredUpstreamReachesTheRouteTableWithItsPort(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	table := &wantsTable{}
-	up := netip.MustParseAddrPort("[2001:db8::53]:5353")
-	b := startDevice(t, s, reg, true, deviceOpt{
-		prepare: func(c *Config, p *Platform) {
-			c.DNS, c.DNSUpstreams = true, []netip.AddrPort{up}
-			p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return table, nil }
-			p.SetSystemDNS = (&fakeSystem{}).Set
-		},
-		tuning: func(t *tuning) { t.dnsPort = 5353 },
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		table := &wantsTable{}
+		up := netip.MustParseAddrPort("[2001:db8::53]:5353")
+		b := startDevice(t, s, reg, true, deviceOpt{
+			prepare: func(c *Config, p *Platform) {
+				c.DNS, c.DNSUpstreams = true, []netip.AddrPort{up}
+				p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return table, nil }
+				p.SetSystemDNS = (&fakeSystem{}).Set
+			},
+			tuning: func(t *tuning) { t.dnsPort = 5353 },
+		})
+		b.tunnel(t, TunnelRunning)
+		soon(t, func() bool { return slices.Equal(table.upstreams(), []netip.AddrPort{up}) })
 	})
-	b.tunnel(t, TunnelRunning)
-	eventually(t, func() bool { return slices.Equal(table.upstreams(), []netip.AddrPort{up}) })
 }
 
 // testUpstream is a fake resolver on 127.0.0.1 that answers every A
@@ -954,52 +971,56 @@ func resolverAnswer(port uint16) (netip.Addr, error) {
 // A device whose resolver has no direct upstream says dns_no_upstream;
 // upstreams the OS configuration tells clear it.
 func TestNoDirectUpstreamIsAProblem(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	sys := &fakeSystem{}
-	b := startDevice(t, s, reg, true, deviceOpt{
-		prepare: func(c *Config, p *Platform) {
-			c.DNS = true
-			p.SetSystemDNS = sys.Set
-			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
-		},
-		tuning: func(t *tuning) { t.dnsPort = 5353 },
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		sys := &fakeSystem{}
+		b := startDevice(t, s, reg, true, deviceOpt{
+			prepare: func(c *Config, p *Platform) {
+				c.DNS = true
+				p.SetSystemDNS = sys.Set
+				p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
+			},
+			tuning: func(t *tuning) { t.dnsPort = 5353 },
+		})
+		b.tunnel(t, TunnelRunning)
+		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
+		if st := b.node.Status(); !st.DNSNoUpstream || !slices.Contains(st.Health().Problems, ProblemDNSNoUpstream) {
+			t.Fatalf("no upstream: status %+v, health %+v", st, st.Health())
+		}
+		sys.mu.Lock()
+		first := sys.set[0]
+		sys.mu.Unlock()
+		first.Upstreams([]netip.Addr{netip.MustParseAddr("192.0.2.53")})
+		if st := b.node.Status(); st.DNSNoUpstream || slices.Contains(st.Health().Problems, ProblemDNSNoUpstream) {
+			t.Fatalf("an upstream told: health %+v", st.Health())
+		}
 	})
-	b.tunnel(t, TunnelRunning)
-	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
-	if st := b.node.Status(); !st.DNSNoUpstream || !slices.Contains(st.Health().Problems, ProblemDNSNoUpstream) {
-		t.Fatalf("no upstream: status %+v, health %+v", st, st.Health())
-	}
-	sys.mu.Lock()
-	first := sys.set[0]
-	sys.mu.Unlock()
-	first.Upstreams([]netip.Addr{netip.MustParseAddr("192.0.2.53")})
-	if st := b.node.Status(); st.DNSNoUpstream || slices.Contains(st.Health().Problems, ProblemDNSNoUpstream) {
-		t.Fatalf("an upstream told: health %+v", st.Health())
-	}
 }
 
 // A configured upstream is one to ask.
 func TestAConfiguredUpstreamIsNoProblem(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	sys := &fakeSystem{}
-	b := startDevice(t, s, reg, true, deviceOpt{
-		prepare: func(c *Config, p *Platform) {
-			c.DNS = true
-			c.DNSUpstreams = []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}
-			p.SetSystemDNS = sys.Set
-			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
-		},
-		tuning: func(t *tuning) { t.dnsPort = 5353 },
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		sys := &fakeSystem{}
+		b := startDevice(t, s, reg, true, deviceOpt{
+			prepare: func(c *Config, p *Platform) {
+				c.DNS = true
+				c.DNSUpstreams = []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}
+				p.SetSystemDNS = sys.Set
+				p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
+			},
+			tuning: func(t *tuning) { t.dnsPort = 5353 },
+		})
+		b.tunnel(t, TunnelRunning)
+		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
+		if st := b.node.Status(); st.DNSNoUpstream || slices.Contains(st.Health().Problems, ProblemDNSNoUpstream) {
+			t.Fatalf("a configured upstream: health %+v", st.Health())
+		}
 	})
-	b.tunnel(t, TunnelRunning)
-	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
-	if st := b.node.Status(); st.DNSNoUpstream || slices.Contains(st.Health().Problems, ProblemDNSNoUpstream) {
-		t.Fatalf("a configured upstream: health %+v", st.Health())
-	}
 }
 
 // A device's resolver that starts with no upstream says so until a later
@@ -1031,69 +1052,73 @@ func TestALaterConfigsUpstreamClearsNoUpstream(t *testing.T) {
 // rather than absent: dns_upstreams_stale alone, not dns_no_upstream too.
 // The first good read naming none is dns_no_upstream.
 func TestAFailedFirstReadIsStaleNotNoUpstream(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	sys := &fakeSystem{problem: fmt.Errorf("%w: no read has worked", dns.ErrUpstreamsStale)}
-	b := startDevice(t, s, reg, true, deviceOpt{
-		prepare: func(c *Config, p *Platform) {
-			c.DNS = true
-			p.SetSystemDNS = sys.Set
-			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, errors.New("unreadable") }
-		},
-		tuning: func(t *tuning) { t.dnsPort = 5353 },
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		sys := &fakeSystem{problem: fmt.Errorf("%w: no read has worked", dns.ErrUpstreamsStale)}
+		b := startDevice(t, s, reg, true, deviceOpt{
+			prepare: func(c *Config, p *Platform) {
+				c.DNS = true
+				p.SetSystemDNS = sys.Set
+				p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, errors.New("unreadable") }
+			},
+			tuning: func(t *tuning) { t.dnsPort = 5353 },
+		})
+		b.tunnel(t, TunnelRunning)
+		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
+		if st := b.node.Status(); !st.DNSUpstreamsStale || st.DNSNoUpstream ||
+			!slices.Contains(st.Health().Problems, ProblemDNSUpstreamsStale) || slices.Contains(st.Health().Problems, ProblemDNSNoUpstream) {
+			t.Fatalf("a failed first read: health %+v, want dns_upstreams_stale only", st.Health())
+		}
+		sys.mu.Lock()
+		sys.problem = nil
+		first := sys.set[0]
+		sys.mu.Unlock()
+		first.Upstreams(nil)
+		if st := b.node.Status(); !slices.Contains(st.Health().Problems, ProblemDNSNoUpstream) {
+			t.Fatalf("a good read naming none: health %+v, want dns_no_upstream", st.Health())
+		}
 	})
-	b.tunnel(t, TunnelRunning)
-	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
-	if st := b.node.Status(); !st.DNSUpstreamsStale || st.DNSNoUpstream ||
-		!slices.Contains(st.Health().Problems, ProblemDNSUpstreamsStale) || slices.Contains(st.Health().Problems, ProblemDNSNoUpstream) {
-		t.Fatalf("a failed first read: health %+v, want dns_upstreams_stale only", st.Health())
-	}
-	sys.mu.Lock()
-	sys.problem = nil
-	first := sys.set[0]
-	sys.mu.Unlock()
-	first.Upstreams(nil)
-	if st := b.node.Status(); !slices.Contains(st.Health().Problems, ProblemDNSNoUpstream) {
-		t.Fatalf("a good read naming none: health %+v, want dns_no_upstream", st.Health())
-	}
 }
 
 // The OS naming no server while the resolver keeps its previous upstreams
 // (dns.ErrNoSystemUpstream) is dns_no_upstream, degraded, not
 // unprotected; it clears once the OS names one again.
 func TestTheOSNamingNoServerIsNoUpstream(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	sys := &fakeSystem{}
-	b := startDevice(t, s, reg, true, deviceOpt{
-		prepare: func(c *Config, p *Platform) {
-			c.DNS = true
-			p.SetSystemDNS = sys.Set
-			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) {
-				return []netip.Addr{netip.MustParseAddr("192.0.2.53")}, nil
-			}
-		},
-		tuning: func(t *tuning) { t.dnsPort = 5353 },
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		sys := &fakeSystem{}
+		b := startDevice(t, s, reg, true, deviceOpt{
+			prepare: func(c *Config, p *Platform) {
+				c.DNS = true
+				p.SetSystemDNS = sys.Set
+				p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) {
+					return []netip.Addr{netip.MustParseAddr("192.0.2.53")}, nil
+				}
+			},
+			tuning: func(t *tuning) { t.dnsPort = 5353 },
+		})
+		b.tunnel(t, TunnelRunning)
+		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
+		soon(t, func() bool { return b.node.Status().Health().Level == HealthOK })
+		sys.mu.Lock()
+		sys.problem = fmt.Errorf("%w: the last read named none", dns.ErrNoSystemUpstream)
+		sys.mu.Unlock()
+		st := b.node.Status()
+		if h := st.Health(); !st.DNSNoUpstream || st.DNSUnprotected || h.Level != HealthDegraded ||
+			!slices.Equal(h.Problems, []Problem{ProblemDNSNoUpstream}) {
+			t.Fatalf("the OS names no server: status %+v, health %+v, want degraded, dns_no_upstream", st, h)
+		}
+		sys.mu.Lock()
+		sys.problem = nil
+		sys.mu.Unlock()
+		if st := b.node.Status(); st.DNSNoUpstream {
+			t.Errorf("the OS names one again: health %+v", st.Health())
+		}
 	})
-	b.tunnel(t, TunnelRunning)
-	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
-	eventually(t, func() bool { return b.node.Status().Health().Level == HealthOK })
-	sys.mu.Lock()
-	sys.problem = fmt.Errorf("%w: the last read named none", dns.ErrNoSystemUpstream)
-	sys.mu.Unlock()
-	st := b.node.Status()
-	if h := st.Health(); !st.DNSNoUpstream || st.DNSUnprotected || h.Level != HealthDegraded ||
-		!slices.Equal(h.Problems, []Problem{ProblemDNSNoUpstream}) {
-		t.Fatalf("the OS names no server: status %+v, health %+v, want degraded, dns_no_upstream", st, h)
-	}
-	sys.mu.Lock()
-	sys.problem = nil
-	sys.mu.Unlock()
-	if st := b.node.Status(); st.DNSNoUpstream {
-		t.Errorf("the OS names one again: health %+v", st.Health())
-	}
 }
 
 // While an Update of the OS configuration fails, what the configuration

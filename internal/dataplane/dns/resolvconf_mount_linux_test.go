@@ -66,7 +66,6 @@ func TestResolvConfOwnInPlaceWritesOnABindMountStartNoSettle(t *testing.T) {
 			t.Fatalf("update %d not written at once (a settle began):\n%s", i, got)
 		}
 	}
-	toldNothing(t, told)
 	if p := r.Problem(); p != nil {
 		t.Errorf("problem %v", p)
 	}
@@ -76,6 +75,7 @@ func TestResolvConfOwnInPlaceWritesOnABindMountStartNoSettle(t *testing.T) {
 	if err := r.Restore(); err != nil {
 		t.Fatal(err)
 	}
+	toldNothing(t, told) // the watch has ended
 	if got := readString(t, source); got != isp {
 		t.Errorf("restored through the mount\n%s\nwant\n%s", got, isp)
 	}

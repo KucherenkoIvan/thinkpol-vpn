@@ -54,7 +54,7 @@ func slowRead(c net.Conn, d time.Duration) (read int, err error) {
 		if err != nil {
 			return read, err
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond) //nolint:forbidigo // reads slowly
 	}
 	return read, nil
 }

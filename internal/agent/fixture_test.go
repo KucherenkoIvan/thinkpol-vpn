@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"golang.org/x/crypto/nacl/box"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -372,14 +371,9 @@ func (h *heardEvents) are(t *testing.T, want ...Event) {
 	h.mu.Lock()
 	h.asserted, h.checked = want, true
 	h.mu.Unlock()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		got := h.get()
-		if slices.Equal(got, want) {
-			return
-		}
-		if len(got) >= len(want) || time.Now().After(deadline) {
-			t.Fatalf("events %v, want %v", got, want)
-		}
+	within(func() bool { return len(h.get()) >= len(want) })
+	if got := h.get(); !slices.Equal(got, want) {
+		t.Fatalf("events %v, want %v", got, want)
 	}
 }
 

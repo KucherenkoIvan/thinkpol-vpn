@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -351,7 +352,12 @@ func TestAnUpdateKilledAnywhereOnWindows(t *testing.T) {
 	v0, v1 := fakeBinary("v0", "windows/amd64", "works"), fakeBinary("v1", "windows/amd64", "works")
 	v2, v3 := fakeBinary("v2", "windows/amd64", "works"), fakeBinary("v3", "windows/amd64", "works")
 	broken := fakeBinary("v2", "windows/amd64", "wont-start")
-	missing := 0
+	var missing atomic.Int32 // kills between the two renames
+	t.Cleanup(func() {
+		if missing.Load() == 0 {
+			t.Error("no kill fell between the two renames")
+		}
+	})
 	for name, tc := range map[string]struct {
 		next              []byte // nil: a rollback, to v0
 		byInstalled, boot bool   // the command is the installed binary; the machine restarts after the kill
@@ -364,127 +370,129 @@ func TestAnUpdateKilledAnywhereOnWindows(t *testing.T) {
 		"rollback":                     {byInstalled: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			for kill, done := 1, false; !done; kill++ {
-				h := newUpdateHost(t, SCM{}, v1)
-				h.up.Wait = 60 * time.Millisecond
-				h.up.Settle = 0
-				h.write(PreviousPath, v0)
-				if tc.byInstalled {
-					h.commandImage = h.agentImage
-				}
-				steps := 0
-				h.onStep = func() {
-					if steps++; steps == kill {
-						panic(crash{})
+			t.Parallel() // it waits for the disk
+			synctest.Test(t, func(t *testing.T) {
+				for kill, done := 1, false; !done; kill++ {
+					h := newUpdateHost(t, SCM{}, v1)
+					h.up.Wait = 60 * time.Millisecond
+					h.up.Settle = 0
+					h.write(PreviousPath, v0)
+					if tc.byInstalled {
+						h.commandImage = h.agentImage
 					}
-				}
-				h.up.step = func(string) { h.onStep() }
-				done = func() (done bool) {
-					defer func() {
-						if r := recover(); r != nil && r != (crash{}) {
-							panic(r)
-						}
-					}()
-					var err error
-					if tc.next == nil {
-						err = h.up.Rollback(context.Background())
-					} else {
-						err = h.up.Update(context.Background(), h.candidate("next", tc.next), false)
-					}
-					if (err != nil) != bytes.Equal(tc.next, broken) || errors.Is(err, ErrNotBack) {
-						t.Fatalf("not killed: %v\n%s", err, h.out)
-					}
-					return true
-				}()
-				h.onStep, h.up.step, h.commandImage = nil, nil, nil
-				if tc.boot {
-					h.agentImage, h.service.State = nil, scmStopped
-				}
-				at := fmt.Sprintf("killed at change %d", kill)
-
-				bin, previous := h.installed()
-				next := tc.next
-				if next == nil {
-					next = v0
-				}
-				if bin != nil && !bytes.Equal(bin, v1) && !bytes.Equal(bin, next) {
-					t.Fatalf("%s: installed %q", at, bin)
-				}
-				if !bytes.Equal(bin, v1) && !bytes.Equal(previous, v1) {
-					t.Fatalf("%s: installed %q, previous %q: the replaced binary is lost", at, bin, previous)
-				}
-				if err := h.startService(); bin != nil && err != nil && err != toolExit(1056) {
-					t.Fatalf("%s: the service doesn't start: %v", at, err)
-				}
-				if bin == nil {
-					missing++
-					if err := h.up.Update(context.Background(), h.candidate("v3", v3), false); !errors.Is(err, ErrNotInstalled) || !strings.Contains(err.Error(), PreviousPath) {
-						t.Fatalf("%s: an update without a binary: %v", at, err)
-					}
-					if out, err := h.binary(context.Background(), filepath.Join(h.root, PreviousPath), "service", "install", "-user="); err != nil {
-						t.Fatalf("%s: the previous binary's install: %v\n%s", at, err, out)
-					}
-					if !h.running() {
-						t.Fatalf("%s: not running after an install", at)
-					}
-				}
-				err := h.up.Update(context.Background(), h.candidate("v3", v3), false)
-				if err != nil && strings.Contains(err.Error(), "interrupted") {
-					if err = h.up.Rollback(context.Background()); err == nil {
-						err = h.up.Update(context.Background(), h.candidate("v3", v3), false)
-					}
-				}
-				if err != nil {
-					t.Fatalf("%s: the next update: %v\n%s", at, err, h.out)
-				}
-				if bin, _ := h.installed(); !bytes.Equal(bin, v3) || !h.running() {
-					t.Fatalf("%s: after the next update %q, running %v", at, bin, h.running())
-				}
-				h.noStaging()
-			}
-		})
-	}
-	if missing == 0 {
-		t.Error("no kill fell between the two renames")
-	}
-}
-
-// Only the install dies: the update itself puts the replaced binary back.
-func TestAnInstallKilledAnywhereOnWindowsIsUndone(t *testing.T) {
-	v1, v2 := fakeBinary("v1", "windows/amd64", "works"), fakeBinary("v2", "windows/amd64", "works")
-	for kill, done := 1, false; !done; kill++ {
-		h := newUpdateHost(t, SCM{}, v1)
-		h.up.Wait = 60 * time.Millisecond
-		h.up.Settle = 0
-		h.commandImage = h.agentImage
-		run := h.up.RunBinary
-		installs := 0
-		h.up.RunBinary = func(ctx context.Context, lock *os.File, path string, args ...string) (out string, err error) {
-			if args[0] == "service" {
-				if installs++; installs == 1 {
 					steps := 0
 					h.onStep = func() {
 						if steps++; steps == kill {
 							panic(crash{})
 						}
 					}
-					defer func() {
-						h.onStep = nil
-						if r := recover(); r != nil {
-							err = errors.New("killed")
+					h.up.step = func(string) { h.onStep() }
+					done = func() (done bool) {
+						defer func() {
+							if r := recover(); r != nil && r != (crash{}) {
+								panic(r)
+							}
+						}()
+						var err error
+						if tc.next == nil {
+							err = h.up.Rollback(context.Background())
+						} else {
+							err = h.up.Update(context.Background(), h.candidate("next", tc.next), false)
 						}
+						if (err != nil) != bytes.Equal(tc.next, broken) || errors.Is(err, ErrNotBack) {
+							t.Fatalf("not killed: %v\n%s", err, h.out)
+						}
+						return true
 					}()
+					h.onStep, h.up.step, h.commandImage = nil, nil, nil
+					if tc.boot {
+						h.agentImage, h.service.State = nil, scmStopped
+					}
+					at := fmt.Sprintf("killed at change %d", kill)
+
+					bin, previous := h.installed()
+					next := tc.next
+					if next == nil {
+						next = v0
+					}
+					if bin != nil && !bytes.Equal(bin, v1) && !bytes.Equal(bin, next) {
+						t.Fatalf("%s: installed %q", at, bin)
+					}
+					if !bytes.Equal(bin, v1) && !bytes.Equal(previous, v1) {
+						t.Fatalf("%s: installed %q, previous %q: the replaced binary is lost", at, bin, previous)
+					}
+					if err := h.startService(); bin != nil && err != nil && err != toolExit(1056) {
+						t.Fatalf("%s: the service doesn't start: %v", at, err)
+					}
+					if bin == nil {
+						missing.Add(1)
+						if err := h.up.Update(context.Background(), h.candidate("v3", v3), false); !errors.Is(err, ErrNotInstalled) || !strings.Contains(err.Error(), PreviousPath) {
+							t.Fatalf("%s: an update without a binary: %v", at, err)
+						}
+						if out, err := h.binary(context.Background(), filepath.Join(h.root, PreviousPath), "service", "install", "-user="); err != nil {
+							t.Fatalf("%s: the previous binary's install: %v\n%s", at, err, out)
+						}
+						if !h.running() {
+							t.Fatalf("%s: not running after an install", at)
+						}
+					}
+					err := h.up.Update(context.Background(), h.candidate("v3", v3), false)
+					if err != nil && strings.Contains(err.Error(), "interrupted") {
+						if err = h.up.Rollback(context.Background()); err == nil {
+							err = h.up.Update(context.Background(), h.candidate("v3", v3), false)
+						}
+					}
+					if err != nil {
+						t.Fatalf("%s: the next update: %v\n%s", at, err, h.out)
+					}
+					if bin, _ := h.installed(); !bytes.Equal(bin, v3) || !h.running() {
+						t.Fatalf("%s: after the next update %q, running %v", at, bin, h.running())
+					}
+					h.noStaging()
 				}
-			}
-			return run(ctx, lock, path, args...)
-		}
-		err := h.up.Update(context.Background(), h.candidate("v2", v2), false)
-		done = err == nil
-		if errors.Is(err, ErrNotBack) || !h.running() {
-			t.Fatalf("killed at change %d: %v, running %v\n%s", kill, err, h.running(), h.out)
-		}
-		if !done {
-			h.expect(v1, nil)
-		}
+			})
+		})
 	}
+}
+
+// Only the install dies: the update itself puts the replaced binary back.
+func TestAnInstallKilledAnywhereOnWindowsIsUndone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		v1, v2 := fakeBinary("v1", "windows/amd64", "works"), fakeBinary("v2", "windows/amd64", "works")
+		for kill, done := 1, false; !done; kill++ {
+			h := newUpdateHost(t, SCM{}, v1)
+			h.up.Wait = 60 * time.Millisecond
+			h.up.Settle = 0
+			h.commandImage = h.agentImage
+			run := h.up.RunBinary
+			installs := 0
+			h.up.RunBinary = func(ctx context.Context, lock *os.File, path string, args ...string) (out string, err error) {
+				if args[0] == "service" {
+					if installs++; installs == 1 {
+						steps := 0
+						h.onStep = func() {
+							if steps++; steps == kill {
+								panic(crash{})
+							}
+						}
+						defer func() {
+							h.onStep = nil
+							if r := recover(); r != nil {
+								err = errors.New("killed")
+							}
+						}()
+					}
+				}
+				return run(ctx, lock, path, args...)
+			}
+			err := h.up.Update(context.Background(), h.candidate("v2", v2), false)
+			done = err == nil
+			if errors.Is(err, ErrNotBack) || !h.running() {
+				t.Fatalf("killed at change %d: %v, running %v\n%s", kill, err, h.running(), h.out)
+			}
+			if !done {
+				h.expect(v1, nil)
+			}
+		}
+	})
 }

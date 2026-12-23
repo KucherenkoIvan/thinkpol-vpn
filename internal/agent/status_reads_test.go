@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
@@ -179,43 +180,45 @@ func (d dialRecorder) Dial(ctx context.Context, endpoint string, cfg transport.D
 // What this can't see: a status that reached the network or the host
 // around the node's ports and transports (a bare net.Dial, say).
 func TestStatusAsksTheHostAndTheNetworkNothing(t *testing.T) {
-	s := newTestSpace(t)
-	net, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	var h hostCalls
-	deviceReg, err := transport.NewRegistry(dialRecorder{Transport: net, h: &h})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := startDevice(t, s, deviceReg, true, deviceOpt{
-		prepare: func(c *Config, p *Platform) {
-			c.DNS = true
-			h.record(p)
-		},
-		tuning: func(t *tuning) { t.dnsPort = 5353 },
-	})
-	b.tunnel(t, TunnelRunning)
-	eventually(t, func() bool {
-		st := b.node.Status()
-		return st.Health().Level == HealthOK && st.Interface != ""
-	})
-	before := h.list()
-	for range 100 {
-		if st := b.node.Status(); st.Tunnel != TunnelRunning || st.DataPlane == nil {
-			t.Fatalf("status %+v", st)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		net, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		var h hostCalls
+		deviceReg, err := transport.NewRegistry(dialRecorder{Transport: net, h: &h})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	after := h.list()
-	if len(after) != len(before) {
-		t.Errorf("Status called the host or the network: %v", after[len(before):])
-	}
-	if !slices.ContainsFunc(before, func(c string) bool { return strings.HasPrefix(c, "Dial ") }) ||
-		!slices.Contains(before, "RouteTable.Enforce") || !slices.Contains(before, "SetSystemDNS") ||
-		!slices.Contains(before, "TUN.Name") || !slices.Contains(before, "NewGuard") {
-		t.Fatalf("connecting recorded %v: the recorders aren't in place", before)
-	}
-	b.node.Diagnose(t.Context(), true)
-	if !slices.Contains(h.list()[len(after):], "Inspect.Routes") {
-		t.Fatalf("Diagnose recorded %v: the host reads' recorder isn't in place", h.list()[len(after):])
-	}
+		b := startDevice(t, s, deviceReg, true, deviceOpt{
+			prepare: func(c *Config, p *Platform) {
+				c.DNS = true
+				h.record(p)
+			},
+			tuning: func(t *tuning) { t.dnsPort = 5353 },
+		})
+		b.tunnel(t, TunnelRunning)
+		soon(t, func() bool {
+			st := b.node.Status()
+			return st.Health().Level == HealthOK && st.Interface != ""
+		})
+		before := h.list()
+		for range 100 {
+			if st := b.node.Status(); st.Tunnel != TunnelRunning || st.DataPlane == nil {
+				t.Fatalf("status %+v", st)
+			}
+		}
+		after := h.list()
+		if len(after) != len(before) {
+			t.Errorf("Status called the host or the network: %v", after[len(before):])
+		}
+		if !slices.ContainsFunc(before, func(c string) bool { return strings.HasPrefix(c, "Dial ") }) ||
+			!slices.Contains(before, "RouteTable.Enforce") || !slices.Contains(before, "SetSystemDNS") ||
+			!slices.Contains(before, "TUN.Name") || !slices.Contains(before, "NewGuard") {
+			t.Fatalf("connecting recorded %v: the recorders aren't in place", before)
+		}
+		b.node.Diagnose(t.Context(), true)
+		if !slices.Contains(h.list()[len(after):], "Inspect.Routes") {
+			t.Fatalf("Diagnose recorded %v: the host reads' recorder isn't in place", h.list()[len(after):])
+		}
+	})
 }

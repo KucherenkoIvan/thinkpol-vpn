@@ -170,7 +170,7 @@ func (v *viewing) last() transport.PathView {
 // 300 ms the smoothed round trip follows at once, the minimum only once
 // the window has turned.
 func TestPaceMeasuresTheLink(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		h := newHarness(t, nil)
 		x, y, ab, ba := h.pipe()
 		ab.delay, ba.delay = 50*time.Millisecond, 50*time.Millisecond
@@ -216,7 +216,7 @@ func TestPaceMeasuresTheLink(t *testing.T) {
 // The node's watcher hands every link's transport its view on its own
 // tick, the dialled end's and the accepted end's alike.
 func TestTheWatcherHandsEveryLinkItsView(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		h := newHarness(t, nil)
 		x, y, _, _ := h.pipe()
 		vx, vy := &viewing{pend: x}, &viewing{pend: y}
@@ -256,7 +256,7 @@ func (b *bounding) ObservePath(transport.PathView) (int, error) {
 // once, and logged without the socket's address. (The bound itself is
 // the transport's to show: reality's Diag.)
 func TestARefusedUnsentBoundIsCountedOnceAndLogged(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		var log closeLog
 		h := newHarness(t, func(o *Options) { o.Log = slog.New(slog.NewTextHandler(&log, nil)) })
 		x, y, _, _ := h.pipe()

@@ -69,7 +69,7 @@ func startLabSite(t *testing.T) string {
 		if time.Now().After(deadline) {
 			t.Fatalf("nginx isn't listening on %s: %v", addr, err)
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond) //nolint:forbidigo // nginx doesn't say when it listens
 	}
 }
 
@@ -95,6 +95,7 @@ func TestAfterTheLabSitesFINTheSameWriteFails(t *testing.T) {
 	t.Cleanup(func() { _ = l.Close() })
 	for name, what := range probesAfterTheFIN() {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			direct := afterTheFIN(t, site, what)
 			through := afterTheFIN(t, l.Addr().String(), what)
 			t.Logf("nginx: %s; through the listener: %s", direct, through)

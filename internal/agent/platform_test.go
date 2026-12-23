@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
@@ -167,32 +168,35 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		})
 	}
 	t.Run("worker", func(t *testing.T) {
-		w := newRunningNode()
-		defer w.stop()
-		var asks markAsks
-		base := w.dataPlane(reg, NodeKeys{}, nil)
-		base.Namespace.Transports = asks.transports(reg)
-		sess := newFakeSession(s.id)
-		wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1),
-			TransportOptions: map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":false}`)}}.Encode()
-		if err != nil {
-			t.Fatal(err)
-		}
-		sess.config <- wc
-		done := make(chan error, 1)
-		go func() { done <- serveSpace(base.Log, base)(w.ctx, sess.Session) }()
-		w.applied(t, 1)
-		w.stop()
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-		if asks.unloggedCalls() != 0 {
-			t.Error("a worker's transports asked for without its logger")
-		}
-		if got := asks.got(); !reflect.DeepEqual(got, []TransportOptions{{
-			Options: map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":false}`)}}}) {
-			t.Errorf("transports asked %+v", got)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			_, reg := memoryRegistry(t)
+			w := newRunningNode()
+			defer w.stop()
+			var asks markAsks
+			base := w.dataPlane(reg, NodeKeys{}, nil)
+			base.Namespace.Transports = asks.transports(reg)
+			sess := newFakeSession(s.id)
+			wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1),
+				TransportOptions: map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":false}`)}}.Encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sess.config <- wc
+			done := make(chan error, 1)
+			go func() { done <- serveSpace(base.Log, base)(w.ctx, sess.Session) }()
+			w.applied(t, 1)
+			w.stop()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if asks.unloggedCalls() != 0 {
+				t.Error("a worker's transports asked for without its logger")
+			}
+			if got := asks.got(); !reflect.DeepEqual(got, []TransportOptions{{
+				Options: map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":false}`)}}}) {
+				t.Errorf("transports asked %+v", got)
+			}
+		})
 	})
 }
 

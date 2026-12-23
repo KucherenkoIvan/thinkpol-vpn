@@ -161,20 +161,22 @@ func TestTheWatcherNeverBlocksOnAFIFO(t *testing.T) {
 	dir := trusteddirtest.TempDir(t)
 	path := filepath.Join(dir, MapFileName)
 	fifo(t, path)
-	reload := make(chan os.Signal, 1)
-	w := &mapWatcher{path: path, interval: 10 * time.Millisecond, reload: reload, log: slog.New(slog.DiscardHandler)}
+	reload := make(chan os.Signal)
+	w := &mapWatcher{path: path, interval: time.Hour, reload: reload, log: slog.New(slog.DiscardHandler)}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	out := make(chan []byte, 1)
 	go func() { done <- w.run(ctx, out) }()
-	reload <- syscall.SIGHUP
-	time.Sleep(100 * time.Millisecond)
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the watcher blocks on a FIFO")
+	// The second is taken once the first's read is over.
+	for range 2 {
+		select {
+		case reload <- syscall.SIGHUP:
+		case <-time.After(5 * time.Second): // real: what hangs in a syscall stops a bubble's clock
+			t.Fatal("the watcher blocks on a FIFO")
+		}
 	}
+	cancel()
+	<-done
 	select {
 	case b := <-out:
 		t.Fatalf("delivered %q from a FIFO", b)
