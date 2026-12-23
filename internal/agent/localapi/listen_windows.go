@@ -145,3 +145,6 @@ func findGroup(name string) (string, error) {
 	}
 	return sid.String(), nil
 }
+
+// systemMembership is none: only the token's groups count.
+func systemMembership() Membership { return nil }
