@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -287,7 +288,14 @@ func TestAChainSwitchesUnderATransfer(t *testing.T) {
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
 		thinkpol dev keygen space -out keys >/dev/null
 		thinkpol dev keygen node -out keys server-ru1 server-ru2 server-mid server-nl device-a >/dev/null`)
-	ids := []string{space.nodeID(t, ru1), space.nodeID(t, ru2)} // the map names a device's peers only
+	var ids []string // the map names a device's peers only
+	for _, n := range []string{ru1, ru2} {
+		id := regexp.MustCompile(`node-id: "tpnid:([0-9a-f]+)"`).FindSubmatch(space.file(t, "keys/"+n+".pub"))
+		if id == nil {
+			t.Fatalf("no node id for %s", n)
+		}
+		ids = append(ids, string(id[1]))
+	}
 	envelope, version := space.build(t)
 	netem := func(n *lab.Node, network string) {
 		n.MustExec(t, "tc", "qdisc", "add", "dev", n.Interface(network), "root", "netem", "delay", "10ms", "loss", "0.5%", "rate", rate)
