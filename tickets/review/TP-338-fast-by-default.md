@@ -33,6 +33,7 @@ A new node gets the speed without a setting, and its record sizes are shown next
 - A saturating upload at 5 Mbit/s and 100 ms, 4 runs each: 4.2 Mbit/s against 4.1, ping 155 ms against 172; at 2 Mbit/s 1.65 both, 258 against 247.
 - For the owner's yes: TP-304's question 8 made the switch wait for a ticket that shapes partial records if half of them or more sat on the comb of whole-packet sizes and a browser's didn't. In the 20 Mbit/s download the median record (2,882 bytes) and the largest (10,032) are on it. Saying yes drops that condition; the comb stays in RR65.
 - The page loads were measured by `TestCoalescingPageLoads`, removed once it had answered: `git show 292b81a9:lab/coalesce_test.go`.
+- Seen once in the lab, not from this change: a device on `udp` that restarts within seconds can have its new link dropped after half a second. The server still holds the old link, already suspect, takes the new traffic for the old link having moved, and closes it; the device is back 0.4 s later on the next endpoint.
 - Went with the time before the default: `THINKPOL_LAB_COALESCE_ALL`, and `TestOutsideTools`' second `reality` row.
 - The older, longer notes: `git show 6005a763:tickets/backlog/TP-338-coalesce-gate-2-record-sizes.md`, `git show 6005a763:tickets/backlog/TP-337-coalesce-gate-1-censor-matrix.md`. Where they differ, this ticket wins.
 
@@ -42,4 +43,4 @@ A new node gets the speed without a setting, and its record sizes are shown next
 - 2026-12-17 from TP-304's review: the start of a transfer after an idle spell is judged too
 - 2026-12-22 rewritten as one feature; absorbs TP-337
 - 2026-12-23 backlog → in-progress — owner: agent-tp-338, branch: tp-338-fast-by-default; measured and built, but not merged before the owner says yes
-- 2026-12-23 in-progress → review — reviewed by go-paranoid and Grok, answered. On 292b81a9 lint, unit tests, `TestOutsideTools` and `TestCoalescingReachesEveryWriter` pass; the full lab passed on f6303d44 with coalescing on by default. Not merged before the owner says yes.
+- 2026-12-23 in-progress → review — reviewed by go-paranoid and Grok, answered. Lint, unit tests, `TestOutsideTools` and `TestCoalescingReachesEveryWriter` pass on the reviewed code; the full lab passed on f6303d44 with coalescing on by default. Not merged before the owner says yes.

@@ -117,6 +117,9 @@ func newDPILab(t *testing.T, r *dpiReport) *dpiLab {
 		n.MustExec(t, "ip", "link", "set", "dev", n.Interface(network), "gso_max_segs", "1")
 		router.MustExec(t, "sh", "-c", "tc qdisc add dev "+router.Interface(network)+" root netem "+dpiLink)
 	}
+	// The captures are of IPv4, and a link that drops may come back on the
+	// map's IPv6 endpoint.
+	dev.MustExec(t, "ip", "-6", "addr", "flush", "dev", dev.Interface(lab.NetDevices))
 	writePages(t, camouflage, "/var/www/html")
 	writePages(t, server, "/tmp/site")
 	server.WriteFile(t, "/tmp/site.conf", []byte(tunnelledSite))
