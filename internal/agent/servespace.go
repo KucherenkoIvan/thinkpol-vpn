@@ -185,7 +185,7 @@ func sharedAttrs(s worker.Session, counters *ipc.SharedCounters) []any {
 func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds *worker.Seeds) DataPlane {
 	dp := base
 	dp.Device, dp.RouteTable = nil, false
-	dp.Keys = first.Keys
+	dp.Keys, dp.Allowed = first.Keys, first.Allowed
 	dp.Interface, dp.Log = first.Interface, log
 	dp.LossRedial = first.LossRedial
 	// The worker's namespace forwards and SNATs, and the supervisor's
