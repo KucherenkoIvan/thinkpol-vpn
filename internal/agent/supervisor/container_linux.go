@@ -47,8 +47,11 @@ import (
 //	    drop }
 //	  chain input { hook input priority filter;
 //	    meta iiftype != none iifname != lo meta pkttype host
-//	      fib daddr . iif type != local drop }
+//	      fib daddr . iif type != local drop
+//	    with Options.EgressInterface: strays(<exit>) drop }
 //	  chain output { hook output priority filter;
+//	    with Options.EgressInterface: meta oiftype != none oifname != lo
+//	      ct state related drop
 //	    meta skuid <the worker's uid> goto worker_out }
 //	  chain worker_out {
 //	    oifname lo accept
@@ -77,7 +80,8 @@ import (
 // it wraps, so by user a provider's WireGuard packets around the worker's DNS
 // questions are the worker's: they leave by the uplink. The questions themselves have
 // a mark (agent.WorkerConfig.MarkDNS), which wrapping takes off, and never do.
-// <exit> and <uplink> are as in namespaces mode. Every packet the space forwards
+// The kernel's ICMP errors to a site, which would come from the uplink's address, are
+// dropped. <exit> and <uplink> are as in namespaces mode. Every packet the space forwards
 // goes through space_out, not only a flow's first, so a grant taken back needs
 // no conntrack flush. The input chain keeps a neighbour on the Docker network
 // from reaching an overlay address on the worker's devices, which Linux would
@@ -335,6 +339,9 @@ func buildContainerTable(st containerState) error {
 		toSpace = append(toSpace, linkNot(expr.MetaKeyOIFNAME, st.exitInterface)...)
 		add(forward, all(fromSpace, linkExact(expr.MetaKeyOIFNAME, st.exitInterface), clampMSS())...)
 		add(input, drop(all(linkExact(expr.MetaKeyIIFNAME, st.exitInterface), pktTypeHost(), notLocalToIIF()))...)
+		add(input, drop(strays(st.exitInterface))...)
+		add(output, drop(all(ifTypeNot(expr.MetaKeyOIFTYPE), linkNot(expr.MetaKeyOIFNAME, "lo"), linkNot(expr.MetaKeyOIFNAME, st.exitInterface),
+			ctState(expr.CtStateBitRELATED)))...)
 	}
 	add(prerouting, all(fromSpace, setMarkBit(spaceMark))...)
 	add(forward, all(fromSpace, jump(spaceOut))...)

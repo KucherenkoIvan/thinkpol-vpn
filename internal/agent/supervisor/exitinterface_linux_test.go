@@ -64,7 +64,7 @@ func exitUp(t *testing.T, name string) {
 
 // openExit makes the egress interface, a TUN device whose far end (a VPN provider) is
 // the test: it notes each UDP datagram the node sends it as "<source> <payload>" and
-// answers it.
+// answers it, and again with a hop limit that ends at the node.
 func (a *arrivals) openExit(t *testing.T) *os.File {
 	t.Helper()
 	f := openTun(t, exitName)
@@ -94,8 +94,11 @@ func (a *arrivals) openExit(t *testing.T) *os.File {
 			a.mu.Unlock()
 			if src.Is4() {
 				answer := udp4Packet(dst, src, int(binary.BigEndian.Uint16(udp[2:])), int(binary.BigEndian.Uint16(udp)), udp[8:])
-				ipChecksum(answer[:20])
-				_, _ = f.Write(answer)
+				for _, ttl := range []byte{64, 1} {
+					answer[8] = ttl
+					ipChecksum(answer[:20])
+					_, _ = f.Write(answer)
+				}
 			}
 		}
 	}()
@@ -159,6 +162,7 @@ func TestEgressInterface(t *testing.T) {
 func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	inet, _ := labInternet(t)
 	atUplink, dialed := listenIn(t, inet, probePort), listenIn(t, inet, probePort+1)
+	expired := icmpListenIn(t, inet, icmpTimeExceeded)
 	atExit := &arrivals{}
 	opts := egressOptions(t)
 	opts.EgressInterface = exitName
@@ -257,6 +261,9 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 		}
 		if got := atUplink.list(); len(got) > 0 {
 			t.Fatalf("%s: members' traffic left by the uplink: %q", what, got)
+		}
+		if n := expired.count(); n > 0 {
+			t.Fatalf("%s: a site got %d ICMP errors from the node's own address", what, n)
 		}
 	}
 

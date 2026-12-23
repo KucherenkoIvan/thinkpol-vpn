@@ -47,7 +47,7 @@ func TestIsolationRulesetGolden(t *testing.T) {
 			case "fresh":
 				st = freshState()
 			case "interface":
-				st.exit, st.clampMSS = "tp-exit0", true
+				st.exit, st.exitInterface = "tp-exit0", "tp-exit0"
 			}
 			st.unbound = tc.unbound
 			if err := buildIsolation(st); err != nil {

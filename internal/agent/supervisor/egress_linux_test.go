@@ -515,7 +515,7 @@ func TestForgedICMPErrorsAreRefused(t *testing.T) {
 			inet, _ := labInternet(t)
 			rootSysctls(t, "1", "net/ipv4/ip_forward")
 			listenIn(t, inet, probePort)
-			icmps := icmpListenIn(t, inet)
+			icmps := icmpListenIn(t, inet, icmpUnreachable)
 
 			// The root's socket whose flow the forged errors quote. An
 			// unreplied UDP flow expires (nf_conntrack_udp_timeout), so
@@ -687,8 +687,10 @@ func lowered() bool {
 	return strings.Contains(string(out), "mtu 576")
 }
 
-// icmpCounter counts ICMP destination-unreachable messages from the node
-// arriving in the internet's namespace.
+const icmpUnreachable, icmpTimeExceeded = 3, 11
+
+// icmpCounter counts ICMP messages of one type from the node arriving in the
+// internet's namespace.
 type icmpCounter struct {
 	mu sync.Mutex
 	n  int
@@ -700,7 +702,7 @@ func (c *icmpCounter) count() int {
 	return c.n
 }
 
-func icmpListenIn(t *testing.T, ns string) *icmpCounter {
+func icmpListenIn(t *testing.T, ns string, typ byte) *icmpCounter {
 	t.Helper()
 	var fd int
 	var err error
@@ -721,8 +723,8 @@ func icmpListenIn(t *testing.T, ns string) *icmpCounter {
 			if err != nil {
 				return
 			}
-			// IPv4 header, then ICMP: type 3 from the node's uplink address.
-			if n > 20 && buf[20] == 3 && netip.AddrFrom4([4]byte(buf[12:16])) == upRoot4 {
+			// IPv4 header, then ICMP from the node's uplink address.
+			if n > 20 && buf[20] == typ && netip.AddrFrom4([4]byte(buf[12:16])) == upRoot4 {
 				c.mu.Lock()
 				c.n++
 				c.mu.Unlock()
