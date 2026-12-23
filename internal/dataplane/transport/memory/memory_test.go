@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -33,6 +34,7 @@ func TestConformance(t *testing.T) {
 				},
 				Dialer:    network.Dialer(),
 				Transport: network,
+				InMemory:  true,
 				KeepsTwo:  sem == memory.Stream,
 				Refused: []transport.Shaping{
 					{Padding: transporttest.Buckets(1280)},
@@ -66,6 +68,7 @@ func TestConformanceAcceptShaping(t *testing.T) {
 				},
 				Dialer:    network.Dialer(),
 				Transport: network,
+				InMemory:  true,
 				Shaping: transport.Shaping{
 					Padding:       transporttest.Buckets(256, 1280),
 					BatchWindow:   time.Millisecond,
@@ -146,41 +149,43 @@ func TestConcurrentClosesFreeTheEndpoint(t *testing.T) {
 // on its way: a packet arrives no sooner, in order, what an end wrote
 // before it closed still arrives at the other, which closes after it.
 func TestLatencyDelaysPacketsAndTheClose(t *testing.T) {
-	const d = 30 * time.Millisecond
-	network := memory.NewNetwork(memory.Stream, memory.Latency(d))
-	cred := []byte("secret")
-	peers := transport.NewPeerTable(transport.PeerLink{Peer: transport.Identity{Node: transport.NodeID{1}}, Verifier: cred})
-	ln, err := network.Listen(context.Background(), transport.ListenConfig{Address: "far"}, transport.Admission{Peers: peers})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ln.Close() }()
-	client, err := network.Dial(context.Background(), "far", transport.DialConfig{Credential: cred})
-	if err != nil {
-		t.Fatal(err)
-	}
-	server, _, err := ln.Accept(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	for _, p := range []string{"one", "two"} {
-		if err := client.WritePacket([]byte(p)); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		const d = 30 * time.Millisecond
+		network := memory.NewNetwork(memory.Stream, memory.Latency(d))
+		cred := []byte("secret")
+		peers := transport.NewPeerTable(transport.PeerLink{Peer: transport.Identity{Node: transport.NodeID{1}}, Verifier: cred})
+		ln, err := network.Listen(context.Background(), transport.ListenConfig{Address: "far"}, transport.Admission{Peers: peers})
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	_ = client.Close()
-	buf := make([]byte, transport.MaxPacketSize)
-	for _, want := range []string{"one", "two"} {
-		n, err := server.ReadPacket(buf)
-		if err != nil || string(buf[:n]) != want {
-			t.Fatalf("read %q, %v; want %q", buf[:n], err, want)
+		defer func() { _ = ln.Close() }()
+		client, err := network.Dial(context.Background(), "far", transport.DialConfig{Credential: cred})
+		if err != nil {
+			t.Fatal(err)
 		}
-		if since := time.Since(start); since < d {
-			t.Fatalf("%q arrived after %v, want at least %v", want, since, d)
+		server, _, err := ln.Accept(context.Background())
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if _, err := server.ReadPacket(buf); err == nil {
-		t.Fatal("the far end stayed open after the close arrived")
-	}
+		start := time.Now()
+		for _, p := range []string{"one", "two"} {
+			if err := client.WritePacket([]byte(p)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = client.Close()
+		buf := make([]byte, transport.MaxPacketSize)
+		for _, want := range []string{"one", "two"} {
+			n, err := server.ReadPacket(buf)
+			if err != nil || string(buf[:n]) != want {
+				t.Fatalf("read %q, %v; want %q", buf[:n], err, want)
+			}
+			if since := time.Since(start); since != d {
+				t.Fatalf("%q arrived after %v, want %v", want, since, d)
+			}
+		}
+		if _, err := server.ReadPacket(buf); err == nil {
+			t.Fatal("the far end stayed open after the close arrived")
+		}
+	})
 }
