@@ -6,11 +6,11 @@ area: agent/service
 stream: core
 repo: thinkpol-vpn
 size: L
-depends_on: [TP-328, TP-330]
+depends_on: [TP-330]
 refs: [docs/design/windows.md#service, docs/design/windows.md#recovery]
 needs_human: windows
-owner: ""
-branch: ""
+owner: agent-tp-331
+branch: tp-331-windows-service
 ---
 
 ## Goal
@@ -34,3 +34,4 @@ On the owner's machine: install, a restart with connect-on-boot, a killed agent 
 ## Log
 - 2026-12-12 created in backlog (windows.md r7, approved by the owner 2026-12-12)
 - 2026-12-23 rewritten as one feature; absorbs TP-332
+- 2026-12-23 backlog → in-progress — owner: agent-tp-331, branch: tp-331-windows-service; built beside TP-328, the owner tries it after the first reach
