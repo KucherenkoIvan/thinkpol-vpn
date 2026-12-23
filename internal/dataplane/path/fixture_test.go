@@ -304,20 +304,24 @@ func (f *fabric) rawLink(from, to string) transport.Link {
 			}
 		}
 	}()
-	probe := []byte{2, 0, 1, 2, 3, 4, 5, 6, 7, 8}
+	probe := append([]byte{2, 0, 1, 2, 3, 4, 5, 6, 7, 8}, unread...)
 	if err := l.WritePacket(probe); err != nil {
 		f.t.Fatal(err)
 	}
-	if got, want := <-replies, append([]byte{3}, probe[1:]...); !bytes.Equal(got, want) {
-		f.t.Fatalf("probe answered with %x, want %x", got, want)
+	if got, want := <-replies, append([]byte{3}, probe[1:10]...); !bytes.HasPrefix(got, want) {
+		f.t.Fatalf("probe answered with %x, want %x and a seq and ack", got, want)
 	}
 	return l
 }
 
+// unread is the seq and ack of a frame spoken by hand: 0, as if nothing had been
+// read, which no node counts as an answer.
+var unread = make([]byte, 8)
+
 // packet is a packet frame spoken by hand.
 func packet(hops byte, dst, src string, msg []byte) []byte {
 	d, s := id(dst), id(src)
-	return append(append(append([]byte{1, hops}, d[:]...), s[:]...), msg...)
+	return slices.Concat([]byte{6, hops}, d[:], s[:], unread, msg)
 }
 
 // WireGuard-shaped messages: what the path layer counts as signs of life.

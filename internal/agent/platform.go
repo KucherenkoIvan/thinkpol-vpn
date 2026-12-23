@@ -35,11 +35,6 @@ type WorkerHost struct {
 	Transports      func(TransportOptions) (*transport.Registry, error)
 	// BlobNet zero is the node's own sockets.
 	BlobNet blobs.Net
-	// PathLegacyQueue is path.Options.LegacyQueue, zero in production. The
-	// lab's send-queue test sets it for its baseline. A server's workers
-	// don't see it: their environment is the supervisor's, which doesn't
-	// carry it.
-	PathLegacyQueue int
 }
 
 // DeviceHost is what only a device's data plane uses of the host; a server's worker

@@ -2,7 +2,6 @@ package path
 
 import (
 	"bytes"
-	"slices"
 	"testing"
 )
 
@@ -37,23 +36,9 @@ func TestPacketHeader(t *testing.T) {
 	if !bytes.Equal(f, want) {
 		t.Fatalf("frame %x, want %x", f, want)
 	}
-	got, off, ok := parsePacket(f)
-	if !ok || got != h || off != HeaderSize {
-		t.Fatalf("parsed %+v at %d (%v), want %+v at %d", got, off, ok, h, HeaderSize)
+	if got, ok := parsePacket(f); !ok || got != h {
+		t.Fatalf("parsed %+v (%v), want %+v", got, ok, h)
 	}
-	// The older format: no seq and ack, the message right after the
-	// source; toV1 and fromV1 convert in place.
-	old := toV1(slices.Clone(f))
-	if wantV1 := append([]byte{kindPacketV1, 3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, msg...); !bytes.Equal(old, wantV1) {
-		t.Fatalf("older frame %x, want %x", old, wantV1)
-	}
-	if got, off, ok := parsePacket(old); !ok || got != h || off != headerSizeV1 {
-		t.Fatalf("parsed the older frame as %+v at %d (%v)", got, off, ok)
-	}
-	if back := fromV1(append(make([]byte, 0, len(f)), old...)); !bytes.Equal(back[:headerSizeV1], f[:headerSizeV1]) || !bytes.Equal(back[HeaderSize:], msg) {
-		t.Fatalf("back to the newer format: %x, want %x", back, f)
-	}
-
 	for name, bad := range map[string][]byte{
 		"empty":           {kindPacket},
 		"header only":     f[:HeaderSize],
@@ -62,7 +47,7 @@ func TestPacketHeader(t *testing.T) {
 		"a probe":         append([]byte{kindProbe}, f[1:]...),
 		"an unknown kind": append([]byte{0xff}, f[1:]...),
 	} {
-		if _, _, ok := parsePacket(bad); ok {
+		if _, ok := parsePacket(bad); ok {
 			t.Errorf("%s: parsed as a packet", name)
 		}
 	}

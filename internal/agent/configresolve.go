@@ -168,8 +168,6 @@ func configureTransports(c FileConfig) (map[string]json.RawMessage, error) {
 	return listed, nil
 }
 
-// applyTo leaves out links.failover, skip_when_degraded and
-// device.defaults.failover: they are checked, but nothing uses them yet.
 func (r resolvedConfig) applyTo(cfg *Config) error {
 	cfg.Mode, cfg.RouteScope = ModeDevice, routetable.RouteScopeAll
 	cfg.Allowed = Allowed{Transports: slices.Sorted(maps.Keys(r.options))}
