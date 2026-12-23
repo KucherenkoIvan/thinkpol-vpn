@@ -1745,12 +1745,9 @@ func TestAnExitThatNeverHandshakesIsExitNoHandshake(t *testing.T) {
 				}
 			}
 		}()
-		var st Status
-		soon(t, func() bool {
-			st = b.node.Status()
-			return slices.Contains(st.Health().Problems, ProblemExitNoHandshake)
-		})
-		if h := st.Health(); h.Level != HealthDown || slices.Contains(h.Problems, ProblemNoLinkUp) || st.ExitsUnanswered != 1 {
+		bubble.Pass(2 * time.Second) // the deadline, from the first packet
+		st := b.node.Status()
+		if h := st.Health(); !slices.Contains(h.Problems, ProblemExitNoHandshake) || h.Level != HealthDown || slices.Contains(h.Problems, ProblemNoLinkUp) || st.ExitsUnanswered != 1 {
 			t.Fatalf("the exit linked, its WireGuard deaf: health %+v, status %+v", h, st)
 		}
 

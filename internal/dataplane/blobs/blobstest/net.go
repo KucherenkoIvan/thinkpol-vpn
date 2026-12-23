@@ -131,6 +131,13 @@ type dialedConn struct {
 	reset *atomic.Bool
 }
 
+// Write doesn't wait for a reader, as a socket's buffer doesn't: a busy server
+// answers without reading the request, which is one write.
+func (c *dialedConn) Write(b []byte) (int, error) {
+	go func(b []byte) { _, _ = c.Conn.Write(b) }(slices.Clone(b))
+	return len(b), nil
+}
+
 func (c *dialedConn) Read(b []byte) (int, error) {
 	k, err := c.Conn.Read(b)
 	if errors.Is(err, io.EOF) && c.reset.Load() {
