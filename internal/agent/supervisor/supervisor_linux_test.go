@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
@@ -36,6 +37,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
@@ -218,10 +220,25 @@ func probe(ctx context.Context, s worker.Session) error {
 			case target.spoof.IsValid():
 				spoofedSend(target.addr, target.spoof, payload)
 			default:
-				_, _ = pc.WriteTo([]byte(payload), net.UDPAddrFromAddrPort(netip.AddrPortFrom(target.addr, target.port)))
+				var oob []byte
+				if strings.HasPrefix(target.tag, "dns") {
+					oob = dnsMark()
+				}
+				_, _, _ = pc.(*net.UDPConn).WriteMsgUDPAddrPort([]byte(payload), oob, netip.AddrPortFrom(target.addr, target.port))
 			}
 		}
 	}
+}
+
+// dnsMark is the control message that marks a datagram as a worker's DNS questions
+// are (agent's WorkerConfig.MarkDNS).
+func dnsMark() []byte {
+	b := make([]byte, unix.CmsgSpace(4))
+	h := (*unix.Cmsghdr)(unsafe.Pointer(&b[0]))
+	h.Level, h.Type = unix.SOL_SOCKET, unix.SO_MARK
+	h.SetLen(unix.CmsgLen(4))
+	binary.NativeEndian.PutUint32(b[unix.CmsgLen(0):], routetable.Mark)
+	return b
 }
 
 // dropSpaceTable in a probe's config makes it delete its namespace's

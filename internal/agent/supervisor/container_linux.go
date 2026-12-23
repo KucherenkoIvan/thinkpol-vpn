@@ -80,8 +80,7 @@ import (
 // it wraps, so by user a provider's WireGuard packets around the worker's DNS
 // questions are the worker's: they leave by the uplink. The questions themselves have
 // a mark (agent.WorkerConfig.MarkDNS), which wrapping takes off, and never do.
-// The kernel's ICMP errors to a site, which would come from the uplink's address, are
-// dropped. <exit> and <uplink> are as in namespaces mode. Every packet the space forwards
+// The kernel's ICMP errors to a site, which take the main table's route, are dropped. <exit> and <uplink> are as in namespaces mode. Every packet the space forwards
 // goes through space_out, not only a flow's first, so a grant taken back needs
 // no conntrack flush. The input chain keeps a neighbour on the Docker network
 // from reaching an overlay address on the worker's devices, which Linux would

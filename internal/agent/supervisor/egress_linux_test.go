@@ -689,8 +689,8 @@ func lowered() bool {
 
 const icmpUnreachable, icmpTimeExceeded = 3, 11
 
-// icmpCounter counts ICMP messages of one type from the node arriving in the
-// internet's namespace.
+// icmpCounter counts ICMP messages of one type arriving in the internet's namespace,
+// unreachables from the node's uplink address only.
 type icmpCounter struct {
 	mu sync.Mutex
 	n  int
@@ -723,8 +723,8 @@ func icmpListenIn(t *testing.T, ns string, typ byte) *icmpCounter {
 			if err != nil {
 				return
 			}
-			// IPv4 header, then ICMP from the node's uplink address.
-			if n > 20 && buf[20] == typ && netip.AddrFrom4([4]byte(buf[12:16])) == upRoot4 {
+			// IPv4 header, then ICMP.
+			if n > 20 && buf[20] == typ && (typ != icmpUnreachable || netip.AddrFrom4([4]byte(buf[12:16])) == upRoot4) {
 				c.mu.Lock()
 				c.n++
 				c.mu.Unlock()

@@ -166,7 +166,7 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	atExit := &arrivals{}
 	opts := egressOptions(t)
 	opts.EgressInterface = exitName
-	tags := []string{"v4", "v6", "overlay"}
+	tags := []string{"dns4", "dns6", "overlay"}
 	if mode == supervisor.IsolationContainer {
 		rootSysctls(t, "1", "net/ipv4/ip_forward", "net/ipv6/conf/all/forwarding")
 		rootSysctls(t, "2", "net/ipv4/conf/all/rp_filter")
@@ -175,7 +175,7 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 		opts, _ = supervisor.WithContainerSysctls(opts)
 		// The worker's sockets are its resolver's here; what the space
 		// forwards comes from its TUN device, which the test holds.
-		tags = []string{"v4", "v6", "member"}
+		tags = []string{"dns4", "dns6", "member"}
 	} else {
 		rootSysctls(t, "1", "net/ipv4/conf/all/rp_filter")
 	}
@@ -193,7 +193,7 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	tagged := func(tag string) string { return "space=" + space.String() + "#" + tag }
 	dial := supervisor.Dial{Address: netip.AddrPortFrom(internet4, probePort+1), Network: "udp"}
 	targets := []string{
-		internet4.String() + "#v4", netip.AddrPortFrom(internet6, probePort).String() + "#v6", dial.Address.String() + "#dial",
+		internet4.String() + "#dns4", netip.AddrPortFrom(internet6, probePort).String() + "#dns6", dial.Address.String() + "#dial",
 	}
 	if mode == supervisor.IsolationSupervisor {
 		targets = append(targets, internet4.String()+"@"+memberAddr.String()+"#overlay")
@@ -255,7 +255,7 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 		}
 		dials(10)
 		for _, tag := range tags {
-			if want := want4 && tag != "v6" || want6 && tag == "v6"; want != (atExit.count(tagged(tag)) > before[tag]) {
+			if want := want4 && tag != "dns6" || want6 && tag == "dns6"; want != (atExit.count(tagged(tag)) > before[tag]) {
 				t.Errorf("%s: %s left by the interface: %v, want %v", what, tag, !want, want)
 			}
 		}
@@ -263,7 +263,7 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 			t.Fatalf("%s: members' traffic left by the uplink: %q", what, got)
 		}
 		if n := expired.count(); n > 0 {
-			t.Fatalf("%s: a site got %d ICMP errors from the node's own address", what, n)
+			t.Fatalf("%s: %d ICMP errors to a site left by the uplink", what, n)
 		}
 	}
 
@@ -272,7 +272,7 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	check("there", true, true, "")
 	eventually(t, 10*time.Second, "an answer", func() error {
 		for _, l := range probeLines(s, space) {
-			if l == "got "+internet4.String()+" "+tagged("v4") {
+			if l == "got "+internet4.String()+" "+tagged("dns4") {
 				return nil
 			}
 		}

@@ -366,8 +366,8 @@ func (r *rules) addMasquerade(st tableState) {
 
 // addExitGuard keeps what a site sends by the egress interface, and the kernel's own
 // word on it, from leaving by another: packets of a flow whose space is gone, and ICMP
-// errors to the site, which would come from the uplink's address. The names are
-// Options's, so it holds with no interface and with no supervisor.
+// errors to the site, which take the main table's route. The name is Options's, so it
+// holds with no interface and with no supervisor.
 func (r *rules) addExitGuard(st tableState) {
 	accept := nftables.ChainPolicyAccept
 	output := r.c.AddChain(&nftables.Chain{
