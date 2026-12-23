@@ -82,7 +82,7 @@ func TestPolicyRoutingIsAppliedAndRemoved(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "ovl0")
 	n.ip(t, "link", "set", "ovl0", "up")
-	before := snapshot(t, n.h)
+	before := n.snapshot(t)
 	c := n.configuratorFor(t, netcfg.OwnerRouteTable)
 	ctx := context.Background()
 	if err := c.Apply(ctx, policyConfig()); err != nil {
@@ -92,7 +92,7 @@ func TestPolicyRoutingIsAppliedAndRemoved(t *testing.T) {
 	if got := ownRules(t, n.h, netcfg.OwnerRouteTable); len(got) != 7 {
 		t.Fatalf("rules: %q, want 7", got)
 	}
-	applied := snapshot(t, n.h)
+	applied := n.snapshot(t)
 	// The rules do what they say: the table's default for unmarked
 	// packets, the main table for marked ones and thrown destinations.
 	n.ip(t, "route", "add", "default", "dev", "ovl0", "metric", "500") // a "physical" default in main
@@ -116,7 +116,7 @@ func TestPolicyRoutingIsAppliedAndRemoved(t *testing.T) {
 	}); ch != 0 {
 		t.Errorf("re-applying made %d changes", ch)
 	}
-	requireSame(t, "after re-applying", applied, snapshot(t, n.h))
+	requireSame(t, "after re-applying", applied, n.snapshot(t))
 	// Nothing is deleted and added back either (a rule the dump reads
 	// differently from how it was added would be, every time).
 	wctx, stop := context.WithCancel(ctx)
@@ -124,14 +124,11 @@ func TestPolicyRoutingIsAppliedAndRemoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Apply(ctx, policyConfig()); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-events:
-		t.Error("re-applying deleted a route or rule of its own")
-	case <-time.After(500 * time.Millisecond):
-	}
+	n.ignores(t, c, events, "re-applying", func() {
+		if err := c.Apply(ctx, policyConfig()); err != nil {
+			t.Fatal(err)
+		}
+	})
 	stop()
 
 	// Outside changes are repaired; a rule dropped from the config goes.
@@ -140,7 +137,7 @@ func TestPolicyRoutingIsAppliedAndRemoved(t *testing.T) {
 	if err := c.Apply(ctx, policyConfig()); err != nil {
 		t.Fatal(err)
 	}
-	requireSame(t, "after repairing", applied, snapshot(t, n.h))
+	requireSame(t, "after repairing", applied, n.snapshot(t))
 	less := policyConfig()
 	less.Rules = less.Rules[:6]
 	if err := c.Apply(ctx, less); err != nil {
@@ -152,7 +149,7 @@ func TestPolicyRoutingIsAppliedAndRemoved(t *testing.T) {
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
-	requireSame(t, "namespace after Close", before, snapshot(t, n.h))
+	requireSame(t, "namespace after Close", before, n.snapshot(t))
 }
 
 // An owner's rule someone turned into a blackhole (same priority,
@@ -262,22 +259,10 @@ func TestWatchBringsTheApplyThatRemovesATwin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Nothing changes the namespace after the Apply but the blackhole, so
-	// any signal is the blackhole's; wait out stragglers first.
-	for quiet := false; !quiet; {
-		select {
-		case <-ch:
-		case <-time.After(300 * time.Millisecond):
-			quiet = true
-		}
-	}
+	rules := c.(netcfg.EventCounter).WatchEvents().Rules
 	proto := strconv.Itoa(int(netcfg.OwnerRouteTable.RouteProtocol()))
 	n.ip(t, "-4", "rule", "add", "priority", "5299", "to", "10.51.0.0/16", "blackhole", "protocol", proto)
-	select {
-	case <-ch:
-	case <-time.After(time.Second):
-		t.Fatal("the blackhole with our protocol brought no signal")
-	}
+	await(t, ch, "a signal for the blackhole with our protocol", func() bool { return c.(netcfg.EventCounter).WatchEvents().Rules > rules })
 	if err := c.Apply(ctx, policyConfig()); err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +324,7 @@ func TestCancelledPolicyApplyLeavesNothing(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "ovl0")
 	n.ip(t, "link", "set", "ovl0", "up")
-	before := snapshot(t, n.h)
+	before := n.snapshot(t)
 	c := n.configuratorFor(t, netcfg.OwnerRouteTable)
 	left := &atomic.Int32{}
 	left.Store(int32(len(policyConfig().Routes) + 5)) // every route and five rules
@@ -347,22 +332,22 @@ func TestCancelledPolicyApplyLeavesNothing(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Apply: %v, want context.Canceled", err)
 	}
-	requireSame(t, "namespace after the cancelled Apply", before, snapshot(t, n.h))
+	requireSame(t, "namespace after the cancelled Apply", before, n.snapshot(t))
 }
 
 func TestTakesOverRulesLeftByACrash(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "ovl0")
 	n.ip(t, "link", "set", "ovl0", "up")
-	before := snapshot(t, n.h)
+	before := n.snapshot(t)
 	n.crashAs(t, netcfg.OwnerRouteTable, "policy")
-	leftovers := snapshot(t, n.h)
+	leftovers := n.snapshot(t)
 	// Another owner's leftovers are not this one's.
 	c := n.configuratorFor(t, netcfg.OwnerOverlay)
 	if err := c.Apply(context.Background(), netcfg.Config{}); err != nil {
 		t.Fatal(err)
 	}
-	requireSame(t, "another owner's Apply", leftovers, snapshot(t, n.h))
+	requireSame(t, "another owner's Apply", leftovers, n.snapshot(t))
 
 	rt := n.configuratorFor(t, netcfg.OwnerRouteTable)
 	cfg := policyConfig()
@@ -376,7 +361,7 @@ func TestTakesOverRulesLeftByACrash(t *testing.T) {
 	if err := rt.Close(); err != nil {
 		t.Fatal(err)
 	}
-	requireSame(t, "namespace after Close", before, snapshot(t, n.h))
+	requireSame(t, "namespace after Close", before, n.snapshot(t))
 }
 
 func TestWatchSeesGatewayChangesAndOwnRemovals(t *testing.T) {
@@ -395,46 +380,34 @@ func TestWatchSeesGatewayChangesAndOwnRemovals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectAfter := func(what string, want bool, act func()) {
+	ignores := func(what string, args ...string) {
 		t.Helper()
-		// Drain what came before.
-		for drained := false; !drained; {
-			select {
-			case <-ch:
-			default:
-				drained = true
-			}
-		}
-		act()
-		select {
-		case <-ch:
-			if !want {
-				t.Errorf("%s: signalled", what)
-			}
-		case <-time.After(500 * time.Millisecond):
-			if want {
-				t.Errorf("%s: not signalled", what)
-			}
-		}
+		n.ignores(t, c, ch, what, func() { n.ip(t, args...) })
 	}
-	expect := func(what string, want bool, args ...string) {
+	signals := func(what string, kind func(netcfg.WatchEvents) uint64, args ...string) {
 		t.Helper()
-		expectAfter(what, want, func() { n.ip(t, args...) })
+		before := kind(c.(netcfg.EventCounter).WatchEvents())
+		n.ip(t, args...)
+		await(t, ch, "a signal: "+what, func() bool { return kind(c.(netcfg.EventCounter).WatchEvents()) > before })
 	}
-	expect("unrelated route", false, "route", "add", "10.9.0.0/16", "dev", "eth0")
-	expect("a default route comes", true, "route", "add", "default", "via", "192.0.2.1")
-	expect("the gateway changes", true, "route", "replace", "default", "via", "192.0.2.3")
-	expect("our route deleted", true, "route", "del", "10.51.0.0/16")
-	expect("our rule deleted", true, "rule", "del", "priority", "5300")
-	expect("a rule of ours added", true, "rule", "add", "priority", "6001", "blackhole", "protocol",
+	links := func(e netcfg.WatchEvents) uint64 { return e.Links }
+	routes := func(e netcfg.WatchEvents) uint64 { return e.Routes }
+	ownRoutes := func(e netcfg.WatchEvents) uint64 { return e.OwnRoutes }
+	rules := func(e netcfg.WatchEvents) uint64 { return e.Rules }
+	ignores("unrelated route", "route", "add", "10.9.0.0/16", "dev", "eth0")
+	signals("a default route comes", routes, "route", "add", "default", "via", "192.0.2.1")
+	signals("the gateway changes", routes, "route", "replace", "default", "via", "192.0.2.3")
+	signals("our route deleted", ownRoutes, "route", "del", "10.51.0.0/16")
+	signals("our rule deleted", rules, "rule", "del", "priority", "5300")
+	signals("a rule of ours added", rules, "rule", "add", "priority", "6001", "blackhole", "protocol",
 		strconv.Itoa(int(netcfg.OwnerRouteTable.RouteProtocol())))
-	expect("a foreign rule added", false, "rule", "add", "priority", "6000", "table", "100")
-	expect("the default route goes", true, "route", "del", "default")
-	expect("a link goes down", true, "link", "set", "eth0", "down")
-	expect("a link comes up", true, "link", "set", "eth0", "up")
-	expect("an address's on-link route comes", true, "addr", "add", "192.0.3.2/24", "dev", "eth0")
-	expect("a link comes", true, "link", "add", "dummy9", "type", "dummy")
-	expectAfter("our rule's delete sent by a process", false, func() {
+	ignores("a foreign rule added", "rule", "add", "priority", "6000", "table", "100")
+	signals("the default route goes", routes, "route", "del", "default")
+	signals("a link goes down", links, "link", "set", "eth0", "down")
+	signals("a link comes up", links, "link", "set", "eth0", "up")
+	signals("an address's on-link route comes", routes, "addr", "add", "192.0.3.2/24", "dev", "eth0")
+	signals("a link comes", links, "link", "add", "dummy9", "type", "dummy")
+	n.ignores(t, c, ch, "our rule's delete sent by a process", func() {
 		n.sendRuleEvent(t, netcfg.OwnerRouteTable.RouteProtocol(), 5297)
 	})
 	cancel()
@@ -445,6 +418,31 @@ func TestWatchSeesGatewayChangesAndOwnRemovals(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the channel is still open after ctx ended")
+	}
+}
+
+// ignores says that c's Watch, whose channel is ch, passes over what act
+// does. Events come in order, so one that counts, a route of c's owner
+// deleted, says that all before it were seen.
+func (n *testNS) ignores(t *testing.T, c netcfg.Configurator, ch <-chan struct{}, what string, act func()) {
+	t.Helper()
+	counted := c.(netcfg.EventCounter).WatchEvents
+	proto := strconv.Itoa(int(netcfg.OwnerRouteTable.RouteProtocol()))
+	allSeen := func() {
+		t.Helper()
+		before := counted().OwnRoutes
+		for _, do := range []string{"add", "del"} {
+			n.ip(t, "route", do, "blackhole", "198.51.100.254/32", "table", "4343", "proto", proto)
+		}
+		await(t, ch, "a signal for our route deleted", func() bool { return counted().OwnRoutes > before })
+	}
+	allSeen()
+	want := counted()
+	want.OwnRoutes++
+	act()
+	allSeen()
+	if got := counted(); got != want {
+		t.Errorf("%s: Watch counted %+v, want %+v", what, got, want)
 	}
 }
 
@@ -489,7 +487,7 @@ func (n *testNS) ipOut(t *testing.T, args ...string) string {
 func TestCloseRemovesEverythingWhileRulesChurn(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "ovl0")
-	before := snapshot(t, n.h)
+	before := n.snapshot(t)
 	c := n.configuratorFor(t, netcfg.OwnerRouteTable)
 	cfg := policyConfig()
 	cfg.Interfaces = []netcfg.Interface{{Name: "ovl0", Addrs: []netip.Prefix{pfx("100.64.0.7/10")}, MTU: 1380, Up: true}}
@@ -497,7 +495,7 @@ func TestCloseRemovesEverythingWhileRulesChurn(t *testing.T) {
 	if err := c.Apply(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
-	applied := snapshot(t, n.h)
+	applied := n.snapshot(t)
 
 	stop := n.churnRules(t)
 	// The churn must make the dumps disagree, or Close isn't tested. A
@@ -533,7 +531,7 @@ func TestCloseRemovesEverythingWhileRulesChurn(t *testing.T) {
 	if got := ownRules(t, n.h, netcfg.OwnerRouteTable); len(got) != 0 {
 		t.Errorf("rules left after Close: %q (applied: %q)", got, applied)
 	}
-	requireSame(t, "namespace after Close", before, snapshot(t, n.h))
+	requireSame(t, "namespace after Close", before, n.snapshot(t))
 }
 
 // Close deletes rules from single dumps, never agreeing ones, which churn
@@ -552,7 +550,7 @@ func TestCloseTakesSingleRuleDumps(t *testing.T) {
 func TestCloseGoesOnWhenItsRulesFail(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "ovl0")
-	before := snapshot(t, n.h)
+	before := n.snapshot(t)
 	c := n.configuratorFor(t, netcfg.OwnerRouteTable)
 	cfg := policyConfig()
 	cfg.Interfaces = []netcfg.Interface{{Name: "ovl0", Addrs: []netip.Prefix{pfx("100.64.0.7/10")}, MTU: 1380, Up: true}}
@@ -571,7 +569,7 @@ func TestCloseGoesOnWhenItsRulesFail(t *testing.T) {
 	notRules := func(lines []string) []string {
 		return slices.DeleteFunc(lines, func(l string) bool { return strings.HasPrefix(l, "rule ") })
 	}
-	requireSame(t, "namespace after Close, rules aside", notRules(before), notRules(snapshot(t, n.h)))
+	requireSame(t, "namespace after Close, rules aside", notRules(before), notRules(n.snapshot(t)))
 }
 
 // Close removes each kind on its own: a failure to list the owner's
@@ -597,14 +595,14 @@ func TestCloseGoesOnWhenListingRoutesOrLinksFails(t *testing.T) {
 					return !strings.HasPrefix(l, "link ") && !strings.HasPrefix(l, "addr ")
 				})
 			}
-			before := linksOf(snapshot(t, n.h))
+			before := linksOf(n.snapshot(t))
 			c := n.configuratorFor(t, netcfg.OwnerRouteTable)
 			cfg := policyConfig()
 			cfg.Interfaces = []netcfg.Interface{{Name: "ovl0", Addrs: []netip.Prefix{pfx("100.64.0.7/10")}, MTU: 1380, Up: true}}
 			if err := c.Apply(context.Background(), cfg); err != nil {
 				t.Fatal(err)
 			}
-			applied := linksOf(snapshot(t, n.h))
+			applied := linksOf(n.snapshot(t))
 			if tc.failRoutes {
 				netcfg.FailCloseRouteListing(c, routesFailed)
 			}
@@ -636,7 +634,7 @@ func TestCloseGoesOnWhenListingRoutesOrLinksFails(t *testing.T) {
 			if tc.failLinks {
 				want = applied
 			}
-			requireSame(t, "links and addresses after Close", want, linksOf(snapshot(t, n.h)))
+			requireSame(t, "links and addresses after Close", want, linksOf(n.snapshot(t)))
 		})
 	}
 }
@@ -659,7 +657,7 @@ func (n *testNS) churnRules(t *testing.T) (stop func()) {
 	}
 	const first, window = 20000, 8
 	var quit atomic.Bool
-	var made atomic.Int64
+	started := make(chan struct{})
 	done := make(chan error, 1)
 	next := first
 	go func() {
@@ -674,7 +672,9 @@ func (n *testNS) churnRules(t *testing.T) (stop func()) {
 					return
 				}
 			}
-			made.Add(1)
+			if next == first+2*window {
+				close(started)
+			}
 		}
 		done <- nil
 	}()
@@ -690,11 +690,11 @@ func (n *testNS) churnRules(t *testing.T) (stop func()) {
 		}
 		h.Close()
 	}
-	for deadline := time.Now().Add(5 * time.Second); made.Load() < 2*window; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			stop()
-			t.Fatal("the rule churn didn't start")
-		}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		stop()
+		t.Fatal("the rule churn didn't start")
 	}
 	return stop
 }

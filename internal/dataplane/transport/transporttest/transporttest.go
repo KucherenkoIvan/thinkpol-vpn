@@ -13,9 +13,11 @@ import (
 	"io"
 	"net"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -53,6 +55,9 @@ type Harness struct {
 	// transport that reports links degraded must: a fresh one is dialed beside
 	// the old.
 	KeepsTwo bool
+	// InMemory: nothing the transport waits for is outside the process, so each
+	// test runs in a synctest bubble, on a fake clock.
+	InMemory bool
 }
 
 type Endpoint struct {
@@ -71,7 +76,6 @@ func Run(t *testing.T, h Harness) {
 		{"ShortReadBuffer", testShortReadBuffer},
 		{"BadCredential", testBadCredential},
 		{"DialDeadline", testDialDeadline},
-		{"ManyConcurrentLinks", testManyConcurrentLinks},
 		{"ConcurrentWrites", testConcurrentWrites},
 		{"Redial", testRedial},
 		{"Replay", testReplay},
@@ -82,17 +86,33 @@ func Run(t *testing.T, h Harness) {
 		{"WriteUnblocksOnClose", testWriteUnblocksOnClose},
 		{"CloseListener", testCloseListener},
 		{"ListenerRestart", testListenerRestart},
-		{"CloseRacesLeakNothing", testCloseRacesLeakNothing},
 		{"AcceptContext", testAcceptContext},
 		{"ControlPackets", testControlPackets},
 		{"Batches", testBatches},
-		{"ShapingOneSided", testShapingOneSided},
+		{"ShapingOnlyTheDialers", testShapingOnlyTheDialers},
+		{"ShapingOnlyTheListeners", testShapingOnlyTheListeners},
 		{"ShapingChange", testShapingChange},
 		{"ShapingRefused", testShapingRefused},
 		{"Overhead", testOverhead},
 	}
+	run := func(name string, parallel bool, test func(*testing.T, Harness)) {
+		t.Run(name, func(t *testing.T) {
+			if h.InMemory {
+				synctest.Test(t, func(t *testing.T) { test(t, h) })
+				return
+			}
+			if parallel {
+				t.Parallel()
+			}
+			test(t, h)
+		})
+	}
+	// One counts the process's goroutines, the other the packets lost, which a
+	// socket's buffer may under load.
+	run("CloseRacesLeakNothing", false, testCloseRacesLeakNothing)
+	run("ManyConcurrentLinks", false, testManyConcurrentLinks)
 	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t, h) })
+		run(tc.name, true, tc.run)
 	}
 }
 
@@ -133,19 +153,58 @@ func links(peers ...Peer) []transport.PeerLink {
 	return out
 }
 
+// Recorder is a camouflage that counts what reaches it.
 type Recorder struct {
-	datagrams atomic.Int64
-	streams   atomic.Int64
+	mu    sync.Mutex
+	calls int64
+	more  chan struct{} // closed by the next call; nil if nobody waits
 }
 
-func (r *Recorder) Datagram([]byte, net.Addr) { r.datagrams.Add(1) }
+func (r *Recorder) called() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls++
+	if r.more != nil {
+		close(r.more)
+		r.more = nil
+	}
+}
+
+func (r *Recorder) Datagram([]byte, net.Addr) { r.called() }
 
 func (r *Recorder) Stream(conn net.Conn, _ []byte) {
-	r.streams.Add(1)
+	r.called()
 	_ = conn.Close()
 }
 
-func (r *Recorder) Calls() int64 { return r.datagrams.Load() + r.streams.Load() }
+func (r *Recorder) Calls() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls
+}
+
+// Await waits for the n-th call.
+func (r *Recorder) Await(t testing.TB, n int64) {
+	t.Helper()
+	deadline := time.After(wait)
+	for {
+		r.mu.Lock()
+		if r.calls >= n {
+			r.mu.Unlock()
+			return
+		}
+		if r.more == nil {
+			r.more = make(chan struct{})
+		}
+		calls, more := r.calls, r.more
+		r.mu.Unlock()
+		select {
+		case <-more:
+		case <-deadline:
+			t.Fatalf("%d calls reached the camouflage, want %d", calls, n)
+		}
+	}
+}
 
 type env struct {
 	t        *testing.T
@@ -230,56 +289,14 @@ func (e *env) connect(pl Peer) (client, server *link) {
 	return client, server
 }
 
-// connectAdmitted is connect for a peer link a table change has just admitted.
-// Listeners may take the change in the background, and until they have, a dial is
-// camouflaged: it gets a link that is never accepted, or, on a stream transport
-// whose camouflage closes the connection mid-handshake, it fails.
-func (e *env) connectAdmitted(pl Peer) (client, server *link) {
+// change replaces the table and waits until the listener has taken it. Listeners
+// may do that in the background, but they close a removed peer's link:
+// witness's, connected until then.
+func (e *env) change(witness Peer, peers ...Peer) {
 	e.t.Helper()
-	deadline := time.Now().Add(wait)
-	dial := func() (transport.Link, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), wait)
-		defer cancel()
-		return e.h.Dialer.Dial(ctx, e.dialTo, e.dialConfig(pl))
-	}
-	for patience := quiet; ; patience *= 2 {
-		dialed, err := dialPastCamouflage(dial, e.camo, deadline)
-		if err != nil {
-			e.t.Fatalf("dial %s: %v", pl.Peer, err)
-		}
-		client = watch(e.t, dialed)
-		client.write([]byte("hello"))
-		ctx, cancel := context.WithTimeout(context.Background(), min(patience, time.Until(deadline)))
-		l, id, err := e.listener.Accept(ctx)
-		cancel()
-		if err == nil {
-			if id != pl.Peer {
-				e.t.Fatalf("accepted identity %s, want %s", id, pl.Peer)
-			}
-			server = watch(e.t, l)
-			server.expect([]byte("hello"))
-			return client, server
-		}
-		if !errors.Is(err, context.DeadlineExceeded) || time.Now().After(deadline) {
-			e.t.Fatalf("accept: %v", err)
-		}
-		_ = client.Close()
-	}
-}
-
-const firstRedial = 5 * time.Millisecond
-
-// dialPastCamouflage redials only while camo takes the connections: such a dial was
-// refused before the listener had the table admitting it.
-func dialPastCamouflage(dial func() (transport.Link, error), camo *Recorder, deadline time.Time) (transport.Link, error) {
-	for backoff := firstRedial; ; backoff *= 2 {
-		before := camo.Calls()
-		l, err := dial()
-		if err == nil || camo.Calls() == before || time.Now().After(deadline) {
-			return l, err
-		}
-		time.Sleep(min(backoff, time.Until(deadline)))
-	}
+	_, server := e.connect(witness)
+	e.table.Set(links(peers...))
+	server.expectClosed(transport.ErrRevoked)
 }
 
 // link reads its packets in the background, so tests can wait on them with
@@ -499,16 +516,11 @@ func testBadCredential(t *testing.T, h Harness) {
 	defer cancel()
 	if l, err := h.Dialer.Dial(ctx, e.dialTo, e.dialConfig(bad)); err == nil {
 		probe := watch(t, l)
-		deadline := time.Now().Add(wait)
-		for e.camo.Calls() == 0 && time.Now().Before(deadline) {
-			_ = probe.WritePacket([]byte("let me in"))
-			time.Sleep(10 * time.Millisecond)
-		}
+		_ = probe.WritePacket([]byte("let me in"))
+		e.camo.Await(t, 1)
 		probe.expectNothing()
 	}
-	if e.camo.Calls() == 0 {
-		t.Errorf("the camouflage never saw the bad credential")
-	}
+	e.camo.Await(t, 1)
 	e.expectNoAccept()
 
 	client, server := e.connect(good)
@@ -837,11 +849,16 @@ func testCloseListener(t *testing.T, h Harness) {
 	e := newEnv(t, h, pl)
 	_, server := e.connect(pl)
 	accepted := make(chan error, 1)
+	accepting := make(chan struct{})
 	go func() {
+		close(accepting)
 		_, _, err := e.listener.Accept(context.Background())
 		accepted <- err
 	}()
-	time.Sleep(20 * time.Millisecond)
+	<-accepting
+	if h.InMemory {
+		synctest.Wait() // for the accept to be pending
+	}
 	if err := e.listener.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
@@ -912,23 +929,39 @@ func testListenerRestart(t *testing.T, h Harness) {
 	}
 }
 
+// Each round revokes a peer at another point of its dial. Whatever was accepted
+// before the listener took the change (a witness's link closes) is revoked too;
+// after it nothing is, though the dialers keep sending to the end.
 func testRevocationRacingDial(t *testing.T, h Harness) {
+	const rounds = 10
 	kept := h.peer()
-	e := newEnv(t, h, kept)
-	for i := range 10 {
+	witnesses, markers := make([]Peer, rounds), make([]Peer, rounds)
+	for i := range rounds {
+		witnesses[i], markers[i] = h.peer(), h.peer()
+	}
+	e := newEnv(t, h, slices.Concat([]Peer{kept}, markers, witnesses)...)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range rounds {
+		_, witness := e.connect(witnesses[i])
 		pl := h.peer()
-		e.table.Set(links(kept, pl))
-		stop := make(chan struct{})
-		var wg sync.WaitGroup
+		e.table.Set(links(slices.Concat([]Peer{kept, pl}, markers, witnesses[i:])...))
+		steps := make(chan struct{}, 4) // the dial begun, a link, two packets
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer close(steps)
+			steps <- struct{}{}
 			l, err := h.Dialer.Dial(context.Background(), e.dialTo, e.dialConfig(pl))
 			if err != nil {
 				return
 			}
 			defer func() { _ = l.Close() }()
 			for {
+				select {
+				case steps <- struct{}{}:
+				default:
+				}
 				_ = l.WritePacket([]byte("racing"))
 				select {
 				case <-stop:
@@ -937,28 +970,26 @@ func testRevocationRacingDial(t *testing.T, h Harness) {
 				}
 			}
 		}()
-		time.Sleep(time.Duration(i%5) * time.Millisecond)
-		e.table.Set(links(kept))
+		for range i % 5 {
+			<-steps
+		}
+		e.table.Set(links(slices.Concat([]Peer{kept}, markers, witnesses[i+1:])...))
+		witness.expectClosed(transport.ErrRevoked)
+		e.dial(markers[i]).write([]byte("marker"))
 		for {
-			ctx, cancel := context.WithTimeout(context.Background(), quiet)
-			l, id, err := e.listener.Accept(ctx)
-			cancel()
-			if err != nil {
-				if !errors.Is(err, context.DeadlineExceeded) {
-					t.Fatalf("the listener died: %v", err)
-				}
+			l, id := e.accept()
+			if id == markers[i].Peer {
 				break
 			}
 			if id != pl.Peer {
 				t.Fatalf("accepted %s", id)
 			}
-			watch(t, l).expectClosed(transport.ErrRevoked)
+			l.expectClosed(transport.ErrRevoked)
 		}
-		// The drain ended with a quiet period while the dialer kept sending: no
-		// new link opened.
-		close(stop)
-		wg.Wait()
 	}
+	e.expectNoAccept()
+	close(stop)
+	wg.Wait()
 	client, server := e.connect(kept)
 	server.write([]byte("kept"))
 	client.expect([]byte("kept"))
@@ -971,9 +1002,13 @@ func testCloseRacesLeakNothing(t *testing.T, h Harness) {
 		e := newEnv(t, h, pl)
 		client, server := e.connect(pl)
 		var wg sync.WaitGroup
+		flooding := make(chan struct{}, 2)
 		flood := func(l *link) {
 			defer wg.Done()
-			for range 200 {
+			for i := range 200 {
+				if i == 10 {
+					flooding <- struct{}{}
+				}
 				if l.WritePacket([]byte("flood")) != nil {
 					return
 				}
@@ -987,11 +1022,11 @@ func testCloseRacesLeakNothing(t *testing.T, h Harness) {
 			func() { _ = e.listener.Close() },
 			func() { _ = client.Close() },
 		}
+		<-flooding
 		for j := range closers {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				time.Sleep(time.Duration((i+j)%3) * time.Millisecond)
 				closers[(i+j)%3]()
 			}()
 		}
@@ -999,9 +1034,11 @@ func testCloseRacesLeakNothing(t *testing.T, h Harness) {
 		server.expectClosed(nil)
 		client.expectClosed(nil)
 	}
-	deadline := time.Now().Add(wait)
-	for runtime.NumGoroutine() > base && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	if h.InMemory {
+		return // a goroutine left in the bubble fails the test
+	}
+	for deadline := time.Now().Add(wait); runtime.NumGoroutine() > base && time.Now().Before(deadline); {
+		letGoroutinesEnd()
 	}
 	if n := runtime.NumGoroutine(); n > base {
 		buf := make([]byte, 1<<20)
@@ -1013,7 +1050,7 @@ func testCloseRacesLeakNothing(t *testing.T, h Harness) {
 func settledGoroutines() int {
 	n := runtime.NumGoroutine()
 	for range 50 {
-		time.Sleep(20 * time.Millisecond)
+		letGoroutinesEnd()
 		m := runtime.NumGoroutine()
 		if m == n {
 			return n
@@ -1022,6 +1059,10 @@ func settledGoroutines() int {
 	}
 	return n
 }
+
+// letGoroutinesEnd sleeps: nothing says when a goroutine of a real socket's has
+// ended.
+func letGoroutinesEnd() { time.Sleep(20 * time.Millisecond) } //nolint:forbidigo // see above
 
 func testAcceptContext(t *testing.T, h Harness) {
 	e := newEnv(t, h, h.peer())
@@ -1053,10 +1094,10 @@ func testDialDeadline(t *testing.T, h Harness) {
 
 func testTableChangeKeepsLinks(t *testing.T, h Harness) {
 	pl := h.peer()
-	e := newEnv(t, h, pl)
+	witness := h.peer()
+	e := newEnv(t, h, pl, witness)
 	client, server := e.connect(pl)
-	e.table.Set(links(h.peer(), pl, h.peer()))
-	time.Sleep(20 * time.Millisecond)
+	e.change(witness, h.peer(), pl, h.peer())
 	client.write([]byte("still here"))
 	server.expect([]byte("still here"))
 	server.write([]byte("me too"))
@@ -1067,6 +1108,10 @@ func testTableChangeKeepsLinks(t *testing.T, h Harness) {
 	default:
 	}
 }
+
+// manyWrites is more than any transport's buffers take from a writer whose
+// packets nobody reads: one still going never blocks.
+const manyWrites = 20000
 
 // Transports whose writes never block pass trivially.
 func testWriteUnblocksOnClose(t *testing.T, h Harness) {
@@ -1081,7 +1126,8 @@ func testWriteUnblocksOnClose(t *testing.T, h Harness) {
 		t.Fatalf("accept: %v", err)
 	}
 	t.Cleanup(func() { _ = server.Close() })
-	stopped := make(chan error, 1)
+	stopped, wrote := make(chan error, 1), make(chan struct{}, 1)
+	var written atomic.Int64
 	go func() {
 		p := make([]byte, 1024)
 		for {
@@ -1089,9 +1135,20 @@ func testWriteUnblocksOnClose(t *testing.T, h Harness) {
 				stopped <- err
 				return
 			}
+			written.Add(1)
+			select {
+			case wrote <- struct{}{}:
+			default:
+			}
 		}
 	}()
-	time.Sleep(50 * time.Millisecond)
+	for blocked := false; !blocked && written.Load() < manyWrites; {
+		select {
+		case <-wrote:
+		case <-time.After(quiet):
+			blocked = true
+		}
+	}
 	_ = client.Close()
 	select {
 	case err := <-stopped:
@@ -1199,42 +1256,37 @@ func exchangeSizes(client, server *link) {
 }
 
 // Receivers undo shaping from the wire alone, so the ends need not agree.
-func testShapingOneSided(t *testing.T, h Harness) {
+func testShapingOnlyTheDialers(t *testing.T, h Harness) {
 	if h.Shaping.IsZero() {
 		t.Skip("no shaping to apply")
 	}
-	t.Run("dialer", func(t *testing.T) {
-		pl := h.peer()
-		pl.Shaping = transport.Shaping{}
-		e := newEnv(t, h, pl)
-		client, server := e.connect(pl)
-		exchangeSizes(client, server)
-	})
-	t.Run("listener", func(t *testing.T) {
-		hz := h
-		hz.Shaping = transport.Shaping{}
-		pl := hz.peer()
-		pl.Shaping = h.Shaping
-		e := newEnv(t, hz, pl)
-		client, server := e.connect(pl)
-		exchangeSizes(client, server)
-	})
+	pl := h.peer()
+	pl.Shaping = transport.Shaping{}
+	exchangeSizes(newEnv(t, h, pl).connect(pl))
+}
+
+func testShapingOnlyTheListeners(t *testing.T, h Harness) {
+	if h.Shaping.IsZero() {
+		t.Skip("no shaping to apply")
+	}
+	pl := h.peer()
+	h.Shaping = transport.Shaping{}
+	exchangeSizes(newEnv(t, h, pl).connect(pl))
 }
 
 func testShapingChange(t *testing.T, h Harness) {
 	if h.Shaping.IsZero() {
 		t.Skip("no shaping to apply")
 	}
-	pl := h.peer()
-	e := newEnv(t, h, pl)
+	pl, first, second := h.peer(), h.peer(), h.peer()
+	e := newEnv(t, h, pl, first, second)
 	client, server := e.connect(pl)
-	for _, s := range []transport.Shaping{{}, h.Shaping} {
-		changed := pl
-		changed.Shaping = s
-		e.table.Set(links(changed))
-		time.Sleep(20 * time.Millisecond)
-		exchangeSizes(client, server)
-	}
+	unshaped := pl
+	unshaped.Shaping = transport.Shaping{}
+	e.change(first, unshaped, second)
+	exchangeSizes(client, server)
+	e.change(second, pl)
+	exchangeSizes(client, server)
 	select {
 	case err := <-server.err:
 		t.Fatalf("the link closed on a shaping change: %v", err)
@@ -1255,63 +1307,65 @@ func invalidShapings() []transport.Shaping {
 }
 
 func testShapingRefused(t *testing.T, h Harness) {
-	for i, s := range append(invalidShapings(), h.Refused...) {
-		t.Run(fmt.Sprint(i), func(t *testing.T) {
-			refused := func(err error) bool {
-				return errors.Is(err, transport.ErrInvalidShaping) || errors.Is(err, transport.ErrUnsupportedShaping)
-			}
-			good := h.peer()
-			e := newEnv(t, h, good)
-			cfg := e.dialConfig(good)
-			cfg.Shaping = s
-			ctx, cancel := context.WithTimeout(context.Background(), wait)
-			defer cancel()
-			if l, err := h.Dialer.Dial(ctx, e.dialTo, cfg); !refused(err) {
-				if l != nil {
-					_ = l.Close()
-				}
-				t.Fatalf("dial with shaping %+v: %v, want it refused", s, err)
-			}
-			if h.Transport != nil {
-				if err := h.Transport.CheckEndpoint(e.dialTo, cfg); !refused(err) {
-					t.Errorf("CheckEndpoint with shaping %+v: %v, want it refused", s, err)
-				}
-				bad := good.PeerLink
-				bad.Shaping = s
-				if err := h.Transport.CheckInbound(bad); !refused(err) {
-					t.Errorf("CheckInbound with shaping %+v: %v, want it refused", s, err)
-				}
-			}
-
-			bad := h.peer()
-			bad.Shaping = s
-			e.table.Set(links(good, bad))
-			time.Sleep(20 * time.Millisecond)
-			if l, err := h.Dialer.Dial(ctx, e.dialTo, e.dialConfig(bad)); err == nil {
-				_ = watch(t, l).WritePacket([]byte("shape me"))
-			}
-			e.expectNoAccept()
-			client, server := e.connect(good)
-			server.write([]byte("still serving"))
-			client.expect([]byte("still serving"))
-
-			// Positive control: the same peer link with shaping the adapter takes
-			// is accepted, so the shaping was the reason.
-			fixed := bad
-			fixed.Shaping = h.Shaping
-			e.table.Set(links(good, fixed))
-			fixedClient, fixedServer := e.connectAdmitted(fixed)
-			fixedServer.write([]byte("accepted"))
-			fixedClient.expect([]byte("accepted"))
-
-			refusedNow := fixed
-			refusedNow.Shaping = s
-			e.table.Set(links(good, refusedNow))
-			fixedServer.expectClosed(transport.ErrSettingsRefused)
-			client.write([]byte("unaffected"))
-			server.expect([]byte("unaffected"))
-		})
+	for _, s := range append(invalidShapings(), h.Refused...) {
+		t.Logf("shaping %+v", s)
+		refuses(t, h, s)
 	}
+}
+
+func refuses(t *testing.T, h Harness, s transport.Shaping) {
+	refused := func(err error) bool {
+		return errors.Is(err, transport.ErrInvalidShaping) || errors.Is(err, transport.ErrUnsupportedShaping)
+	}
+	good, first, second := h.peer(), h.peer(), h.peer()
+	e := newEnv(t, h, good, first, second)
+	cfg := e.dialConfig(good)
+	cfg.Shaping = s
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	if l, err := h.Dialer.Dial(ctx, e.dialTo, cfg); !refused(err) {
+		if l != nil {
+			_ = l.Close()
+		}
+		t.Fatalf("dial with shaping %+v: %v, want it refused", s, err)
+	}
+	if h.Transport != nil {
+		if err := h.Transport.CheckEndpoint(e.dialTo, cfg); !refused(err) {
+			t.Errorf("CheckEndpoint with shaping %+v: %v, want it refused", s, err)
+		}
+		bad := good.PeerLink
+		bad.Shaping = s
+		if err := h.Transport.CheckInbound(bad); !refused(err) {
+			t.Errorf("CheckInbound with shaping %+v: %v, want it refused", s, err)
+		}
+	}
+
+	bad := h.peer()
+	bad.Shaping = s
+	e.change(first, good, bad, second)
+	if l, err := h.Dialer.Dial(ctx, e.dialTo, e.dialConfig(bad)); err == nil {
+		_ = watch(t, l).WritePacket([]byte("shape me"))
+	}
+	// A link accepted from it would come before these, or instead of fixed's.
+	client, server := e.connect(good)
+	server.write([]byte("still serving"))
+	client.expect([]byte("still serving"))
+
+	// Positive control: the same peer link with shaping the adapter takes
+	// is accepted, so the shaping was the reason.
+	fixed := bad
+	fixed.Shaping = h.Shaping
+	e.change(second, good, fixed)
+	fixedClient, fixedServer := e.connect(fixed)
+	fixedServer.write([]byte("accepted"))
+	fixedClient.expect([]byte("accepted"))
+
+	refusedNow := fixed
+	refusedNow.Shaping = s
+	e.table.Set(links(good, refusedNow))
+	fixedServer.expectClosed(transport.ErrSettingsRefused)
+	client.write([]byte("unaffected"))
+	server.expect([]byte("unaffected"))
 }
 
 func testOverhead(t *testing.T, h Harness) {

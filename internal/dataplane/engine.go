@@ -146,7 +146,6 @@ type Engine struct {
 	// ifc is the configuration in place, nil before the first Apply that set it.
 	ifc          *InterfaceConfig
 	ifcReapplies uint64
-	ifcTiming    interfaceTiming
 
 	ownRules     rules.Local
 	ruleInput    *ruleInput
@@ -222,7 +221,6 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		links:     make(map[string][]transport.PeerLink),
 		ownRules:  cfg.Rules,
 		geoipSets: make(map[[32]byte]*lists.Set),
-		ifcTiming: defaultInterfaceTiming,
 
 		linkEvents:    linkEvents,
 		linksFollowed: make(chan struct{}),

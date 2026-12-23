@@ -5,102 +5,25 @@ import (
 	"context"
 	"encoding/base64"
 	"log/slog"
-	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
-	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs/blobstest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
-
-// loopbackOverlay stands in for the overlay under blob services on
-// virtual TUNs: an overlay address a service listens on maps to a loopback
-// listener, which the others dial by overlay address.
-type loopbackOverlay struct {
-	mu    sync.Mutex
-	addrs map[netip.AddrPort]string
-	// from maps a dialer's loopback address to its overlay address, which
-	// the server sees as the remote end, as through the tunnel.
-	from map[string]netip.Addr
-}
-
-type overlayListener struct {
-	net.Listener
-	o *loopbackOverlay
-}
-
-func (l overlayListener) Accept() (net.Conn, error) {
-	c, err := l.Listener.Accept()
-	if err != nil {
-		return nil, err
-	}
-	return &overlayConn{Conn: c, o: l.o}, nil
-}
-
-type overlayConn struct {
-	net.Conn
-	o *loopbackOverlay
-}
-
-func (c *overlayConn) RemoteAddr() net.Addr {
-	for range 100 {
-		c.o.mu.Lock()
-		a, ok := c.o.from[c.Conn.RemoteAddr().String()]
-		c.o.mu.Unlock()
-		if ok {
-			return net.TCPAddrFromAddrPort(netip.AddrPortFrom(a, 1))
-		}
-		time.Sleep(time.Millisecond)
-	}
-	return c.Conn.RemoteAddr()
-}
-
-func (o *loopbackOverlay) listen(addr netip.AddrPort) (net.Listener, error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.addrs == nil {
-		o.addrs = map[netip.AddrPort]string{}
-	}
-	o.addrs[addr] = l.Addr().String()
-	return overlayListener{Listener: l, o: o}, nil
-}
-
-func (o *loopbackOverlay) dial(ctx context.Context, local netip.Addr, remote netip.AddrPort) (net.Conn, error) {
-	o.mu.Lock()
-	real, ok := o.addrs[remote]
-	o.mu.Unlock()
-	if !ok {
-		return nil, syscall.ECONNREFUSED
-	}
-	var d net.Dialer
-	c, err := d.DialContext(ctx, "tcp", real)
-	if err == nil {
-		o.mu.Lock()
-		if o.from == nil {
-			o.from = map[string]netip.Addr{}
-		}
-		o.from[c.LocalAddr().String()] = local
-		o.mu.Unlock()
-	}
-	return c, err
-}
 
 var fastBlobs = blobs.Limits{RetryMin: 20 * time.Millisecond, RetryMax: 100 * time.Millisecond, ListenRetry: 20 * time.Millisecond,
 	DialTimeout: time.Second, IdleTimeout: 2 * time.Second}
 
-func (o *loopbackOverlay) service(store blobs.Store, log *slog.Logger) *blobs.Service {
-	return blobs.NewOnNet(blobs.Options{Store: store, Log: log, Limits: fastBlobs}, blobs.Net{Listen: o.listen, Dial: o.dial})
+func blobService(tn *blobstest.Net, store blobs.Store, log *slog.Logger) *blobs.Service {
+	return blobs.NewOnNet(blobs.Options{Store: store, Log: log, Limits: fastBlobs}, blobs.Net{Listen: tn.Listen, Dial: tn.Dial})
 }
 
 // Server a holds the list from its seed; device b, whose section names it,
@@ -108,64 +31,64 @@ func (o *loopbackOverlay) service(store blobs.Store, log *slog.Logger) *blobs.Se
 // directory. The device serves nothing. When b is removed from the space
 // it drops the list, on disk too.
 func TestTheDataPlaneFetchesAndKeepsBlobs(t *testing.T) {
-	s := newTestSpace(t)
-	data, ref := s.withList(t, "ru", "192.0.2.0/24", "2001:db8::/32")
-	for _, text := range []string{"geoip:ru -> direct", "default -> block"} {
-		r, err := netmap.ParseRule(text)
-		if err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		data, ref := s.withList(t, "ru", "192.0.2.0/24", "2001:db8::/32")
+		for _, text := range []string{"geoip:ru -> direct", "default -> block"} {
+			r, err := netmap.ParseRule(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.deviceRules = append(s.deviceRules, r)
 		}
-		s.deviceRules = append(s.deviceRules, r)
-	}
-	_, reg := memoryRegistry(t)
-	var ov loopbackOverlay
+		_, reg := memoryRegistry(t)
+		tn := blobstest.New()
 
-	seeds := worker.NewSeeds()
-	seeds.Add(data)
-	a := newRunningNode()
-	dpA := a.dataPlane(reg, s.a, s.verified(t, 1))
-	dpA.Blobs, dpA.ServeBlobs = ov.service(seedStore{seeds}, dpA.Log), true
-	a.run(t, dpA)
+		seeds := worker.NewSeeds()
+		seeds.Add(data)
+		a := newRunningNode()
+		dpA := a.dataPlane(reg, s.a, s.verified(t, 1))
+		dpA.Blobs, dpA.ServeBlobs = blobService(tn, seedStore{seeds}, dpA.Log), true
+		a.run(t, dpA)
 
-	cacheB := located(s.nodeDir(t, s.b, 1)).blobDir()
-	b := newRunningNode()
-	dpB := b.dataPlane(reg, s.b, s.verified(t, 1))
-	dpB.Blobs = ov.service(diskBlobs{dir: cacheB, log: dpB.Log}, dpB.Log)
-	b.run(t, dpB)
+		cacheB := located(s.nodeDir(t, s.b, 1)).blobDir()
+		b := newRunningNode()
+		dpB := b.dataPlane(reg, s.b, s.verified(t, 1))
+		dpB.Blobs = blobService(tn, diskBlobs{dir: cacheB, log: dpB.Log}, dpB.Log)
+		b.run(t, dpB)
 
-	eventually(t, func() bool { _, ok := dpB.Blobs.Get(ref.SHA256); return ok })
-	// The rules take the list as it arrives.
-	eventually(t, func() bool {
-		dp := b.status().DataPlane
-		return dp != nil && dp.Rules.Direct4 == 1 && dp.Rules.Direct6 == 1
-	})
-	if r, got, ok := dpB.Blobs.Latest(netmap.BlobGeoIP, "ru"); !ok || r != ref || !bytes.Equal(got, data) {
-		t.Errorf("device: Latest(geoip, ru) = %v, %v", r, ok)
-	}
-	if st := dpB.Blobs.Status(); st.Fetched != 1 || st.Wanted != 1 {
-		t.Errorf("device: %+v", st)
-	}
-	if st := dpA.Blobs.Status(); st.Loaded != 1 || st.Served != 1 {
-		t.Errorf("server: %+v", st)
-	}
-	eventually(t, func() bool {
-		_, err := os.Stat(filepath.Join(cacheB, blobFileName(ref.SHA256)))
-		return err == nil
-	})
-	b4, b6 := overlay(2)
-	ov.mu.Lock()
-	for addr := range ov.addrs {
-		if addr.Addr() == b4 || addr.Addr() == b6 {
-			t.Errorf("the device listens on %v", addr)
+		soon(t, func() bool { _, ok := dpB.Blobs.Get(ref.SHA256); return ok })
+		// The rules take the list as it arrives.
+		soon(t, func() bool {
+			dp := b.status().DataPlane
+			return dp != nil && dp.Rules.Direct4 == 1 && dp.Rules.Direct6 == 1
+		})
+		if r, got, ok := dpB.Blobs.Latest(netmap.BlobGeoIP, "ru"); !ok || r != ref || !bytes.Equal(got, data) {
+			t.Errorf("device: Latest(geoip, ru) = %v, %v", r, ok)
 		}
-	}
-	ov.mu.Unlock()
+		if st := dpB.Blobs.Status(); st.Fetched != 1 || st.Wanted != 1 {
+			t.Errorf("device: %+v", st)
+		}
+		if st := dpA.Blobs.Status(); st.Loaded != 1 || st.Served != 1 {
+			t.Errorf("server: %+v", st)
+		}
+		soon(t, func() bool {
+			_, err := os.Stat(filepath.Join(cacheB, blobFileName(ref.SHA256)))
+			return err == nil
+		})
+		b4, b6 := overlay(2)
+		for _, at := range tn.Listening() {
+			if at.Addr() == b4 || at.Addr() == b6 {
+				t.Errorf("the device listens on %v", at)
+			}
+		}
 
-	without := s.buildWithout(t, 2, s.b)
-	b.maps <- without
-	eventually(t, func() bool { return b.status().Removed })
-	eventually(t, func() bool { st := dpB.Blobs.Status(); return st.Wanted == 0 && st.Held == 0 })
-	eventually(t, func() bool { return len(names(t, cacheB)) == 0 })
+		without := s.buildWithout(t, 2, s.b)
+		b.maps <- without
+		soon(t, func() bool { return b.status().Removed })
+		soon(t, func() bool { st := dpB.Blobs.Status(); return st.Wanted == 0 && st.Held == 0 })
+		soon(t, func() bool { return len(names(t, cacheB)) == 0 })
+	})
 }
 
 func TestDiskBlobs(t *testing.T) {
@@ -253,114 +176,120 @@ func TestSeedBlobs(t *testing.T) {
 // A server's supervisor reads the seeds of the map's blobs from its seeds
 // directory only when it sends them; the worker serves them from memory.
 func TestServerSeedsItsWorker(t *testing.T) {
-	s := newTestSpace(t)
-	ru, ref := s.withList(t, "ru", "192.0.2.0/24")
-	dir := located(s.nodeDir(t, s.a, 1)).seedDir()
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(dir, blobFileName(ref.SHA256)), ru, 0o600)
-
-	sup := &fakeSupervisor{}
-	runServerSpacesIn(t, s, sup, dir, nil)
-	eventually(t, func() bool { _, _, n := sup.last(); return n >= 1 })
-	sp, _, _ := sup.last()
-	if sp[0].Seeds == nil {
-		t.Fatal("no seeds for the worker")
-	}
-	got := sp[0].Seeds()
-	if len(got) != 1 || !bytes.Equal(got[0], ru) {
-		t.Fatalf("the worker's seeds: %d", len(got))
-	}
-	if bytes.Contains(sp[0].Config, ru) || bytes.Contains(sp[0].Config, []byte(base64.StdEncoding.EncodeToString(ru))) {
-		t.Error("the seed rides in the worker's config")
-	}
-
-	// The worker serves the seed: device b, without the list, gets it.
-	_, reg := memoryRegistry(t)
-	var ov loopbackOverlay
-	w := newRunningNode()
-	base := w.dataPlane(reg, NodeKeys{}, nil)
-	base.tuning.blobOptions = blobs.Options{Limits: fastBlobs}
-	base.Namespace.BlobNet = blobs.Net{Listen: ov.listen, Dial: ov.dial}
-	sess := newFakeSession(s.id)
-	sess.Seeds = worker.NewSeeds()
-	sess.Seeds.Add(ru)
-	sess.config <- sp[0].Config
-	served := make(chan error, 1)
-	go func() { served <- serveSpace(base.Log, base)(w.ctx, sess.Session) }()
-	t.Cleanup(func() {
-		w.stop()
-		<-served
-		if t.Failed() {
-			t.Logf("worker log:\n%s", w.log)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		ru, ref := s.withList(t, "ru", "192.0.2.0/24")
+		dir := located(s.nodeDir(t, s.a, 1)).seedDir()
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
 		}
-	})
+		writeFile(t, filepath.Join(dir, blobFileName(ref.SHA256)), ru, 0o600)
 
-	b := newRunningNode()
-	dpB := b.dataPlane(reg, s.b, s.verified(t, 1))
-	dpB.Blobs = ov.service(nil, dpB.Log)
-	b.run(t, dpB)
-	// The worker, the device's one peer, had it from its seed alone.
-	eventually(t, func() bool { _, ok := dpB.Blobs.Get(ref.SHA256); return ok })
+		sup := &fakeSupervisor{}
+		runServerSpacesIn(t, s, sup, dir, nil)
+		soon(t, func() bool { _, _, n := sup.last(); return n >= 1 })
+		sp, _, _ := sup.last()
+		if sp[0].Seeds == nil {
+			t.Fatal("no seeds for the worker")
+		}
+		got := sp[0].Seeds()
+		if len(got) != 1 || !bytes.Equal(got[0], ru) {
+			t.Fatalf("the worker's seeds: %d", len(got))
+		}
+		if bytes.Contains(sp[0].Config, ru) || bytes.Contains(sp[0].Config, []byte(base64.StdEncoding.EncodeToString(ru))) {
+			t.Error("the seed rides in the worker's config")
+		}
+
+		// The worker serves the seed: device b, without the list, gets it.
+		_, reg := memoryRegistry(t)
+		tn := blobstest.New()
+		w := newRunningNode()
+		base := w.dataPlane(reg, NodeKeys{}, nil)
+		base.tuning.blobOptions = blobs.Options{Limits: fastBlobs}
+		base.Namespace.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
+		sess := newFakeSession(s.id)
+		sess.Seeds = worker.NewSeeds()
+		sess.Seeds.Add(ru)
+		sess.config <- sp[0].Config
+		served := make(chan error, 1)
+		go func() { served <- serveSpace(base.Log, base)(w.ctx, sess.Session) }()
+		t.Cleanup(func() {
+			w.stop()
+			<-served
+			if t.Failed() {
+				t.Logf("worker log:\n%s", w.log)
+			}
+		})
+
+		b := newRunningNode()
+		dpB := b.dataPlane(reg, s.b, s.verified(t, 1))
+		dpB.Blobs = blobService(tn, nil, dpB.Log)
+		b.run(t, dpB)
+		// The worker, the device's one peer, had it from its seed alone.
+		soon(t, func() bool { _, ok := dpB.Blobs.Get(ref.SHA256); return ok })
+	})
 }
 
 // Map v1 named ru = A, which the device stored; v2 names ru = B. Restarted
 // without peers, the device uses A until B is verified.
 func TestAStoredListOutlivesARestartUntilItsSuccessorArrives(t *testing.T) {
-	s := newTestSpace(t)
-	a, refA := s.withList(t, "ru", "192.0.2.0/24")
-	_, refB := s.withList(t, "ru-next", "198.51.100.0/24")
-	refB.Name = "ru"
-	dir := located(s.nodeDir(t, s.b, 1)).blobDir()
-	d := diskBlobs{dir: dir, log: slog.New(slog.DiscardHandler)}
-	if err := d.Save(refA, a); err != nil {
-		t.Fatal(err)
-	}
-	if got := d.Index(); len(got) != 1 || got[0] != refA {
-		t.Fatalf("index %+v", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		a, refA := s.withList(t, "ru", "192.0.2.0/24")
+		_, refB := s.withList(t, "ru-next", "198.51.100.0/24")
+		refB.Name = "ru"
+		dir := located(s.nodeDir(t, s.b, 1)).blobDir()
+		d := diskBlobs{dir: dir, log: slog.New(slog.DiscardHandler)}
+		if err := d.Save(refA, a); err != nil {
+			t.Fatal(err)
+		}
+		if got := d.Index(); len(got) != 1 || got[0] != refA {
+			t.Fatalf("index %+v", got)
+		}
 
-	var ov loopbackOverlay
-	svc := ov.service(d, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); svc.Run(ctx) }()
-	defer func() { cancel(); <-done }()
-	svc.Update(blobs.Plan{Want: []netmap.BlobRef{refB}})
-	eventually(t, func() bool { r, _, ok := svc.Latest(netmap.BlobGeoIP, "ru"); return ok && r == refA })
-	time.Sleep(100 * time.Millisecond)
-	if got := d.Load(refA); !bytes.Equal(got, a) {
-		t.Fatal("A pruned before B arrived")
-	}
+		tn := blobstest.New()
+		svc := blobService(tn, d, nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); svc.Run(ctx) }()
+		defer func() { cancel(); <-done }()
+		svc.Update(blobs.Plan{Want: []netmap.BlobRef{refB}})
+		soon(t, func() bool { r, _, ok := svc.Latest(netmap.BlobGeoIP, "ru"); return ok && r == refA })
+		bubble.Pass(time.Second)
+		if got := d.Load(refA); !bytes.Equal(got, a) {
+			t.Fatal("A pruned before B arrived")
+		}
 
-	// A torn index line costs that line only.
-	writeFile(t, filepath.Join(dir, blobIndexFile), append([]byte("junk\n1 bad name 00 1\n"), encodeBlobIndex([]netmap.BlobRef{refA})...), 0o600)
-	if got := d.Index(); len(got) != 1 || got[0] != refA {
-		t.Fatalf("index %+v", got)
-	}
+		// A torn index line costs that line only.
+		writeFile(t, filepath.Join(dir, blobIndexFile), append([]byte("junk\n1 bad name 00 1\n"), encodeBlobIndex([]netmap.BlobRef{refA})...), 0o600)
+		if got := d.Index(); len(got) != 1 || got[0] != refA {
+			t.Fatalf("index %+v", got)
+		}
+	})
 }
 
 // Disconnecting keeps a device's lists, on disk too; only removal from the
 // space drops them.
 func TestADisconnectedDeviceKeepsItsLists(t *testing.T) {
-	s := newTestSpace(t)
-	data, ref := s.withList(t, "ru", "192.0.2.0/24")
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
-		if err := (diskBlobs{dir: c.blobDir(), log: slog.New(slog.DiscardHandler)}).Save(ref, data); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		data, ref := s.withList(t, "ru", "192.0.2.0/24")
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
+			if err := (diskBlobs{dir: c.blobDir(), log: slog.New(slog.DiscardHandler)}).Save(ref, data); err != nil {
+				t.Fatal(err)
+			}
+		}})
+		stored := filepath.Join(b.node.cfg.blobDir(), blobFileName(ref.SHA256))
+		b.tunnel(t, TunnelRunning)
+		soon(t, func() bool { return b.node.Status().DataPlane != nil })
+		if err := b.node.Disconnect(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-	}})
-	stored := filepath.Join(b.node.cfg.blobDir(), blobFileName(ref.SHA256))
-	b.tunnel(t, TunnelRunning)
-	eventually(t, func() bool { return b.node.Status().DataPlane != nil })
-	if err := b.node.Disconnect(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(200 * time.Millisecond) // a round of the blob service
-	if _, err := os.Stat(stored); err != nil {
-		t.Fatalf("the list went with the disconnect: %v", err)
-	}
+		bubble.Pass(time.Second) // rounds of the blob service
+		if _, err := os.Stat(stored); err != nil {
+			t.Fatalf("the list went with the disconnect: %v", err)
+		}
+	})
 }

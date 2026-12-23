@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"google.golang.org/protobuf/proto"
 
@@ -121,95 +122,97 @@ func newOverlayScope() *overlayScope {
 // preset raises no problem, and the status and the log say what the mode
 // leaves out.
 func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	host := &memKillSwitches{}
-	host.put(&firewall.KillSwitchRules{TUN: "thinkpol0", Mark: routetable.Mark, Allow: mustSet(t, "192.0.2.0/24")})
-	scope := newOverlayScope()
-	storedOn := deviceOpt{prepare: func(c *Config, _ *Platform) {
-		writePreferences(t, *c, &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
-	}}
-	b := startDevice(t, s, reg, true, storedOn, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff), scope.opt())
-	b.tunnel(t, TunnelRunning)
-	a4, a6 := overlay(1)
-	b4, b6 := overlay(2)
-	b.ping(t, b4, a4)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		host := &memKillSwitches{}
+		host.put(&firewall.KillSwitchRules{TUN: "thinkpol0", Mark: routetable.Mark, Allow: mustSet(t, "192.0.2.0/24")})
+		scope := newOverlayScope()
+		storedOn := deviceOpt{prepare: func(c *Config, _ *Platform) {
+			writePreferences(t, *c, &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
+		}}
+		b := startDevice(t, s, reg, true, storedOn, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff), scope.opt())
+		b.tunnel(t, TunnelRunning)
+		a4, a6 := overlay(1)
+		b4, b6 := overlay(2)
+		b.ping(t, b4, a4)
 
-	scope.table.mu.Lock()
-	wants := slices.Clone(scope.table.wants)
-	scope.table.mu.Unlock()
-	if len(wants) == 0 {
-		t.Fatal("the route table was never given a Want")
-	}
-	for _, w := range wants {
-		if w.RouteScope != routetable.RouteScopeOverlay || len(w.Overlay) > 0 || w.Direct != nil || len(w.Bypass) > 0 || len(w.Upstreams) > 0 {
-			t.Errorf("a Want with more than the node addresses: %+v", w)
+		scope.table.mu.Lock()
+		wants := slices.Clone(scope.table.wants)
+		scope.table.mu.Unlock()
+		if len(wants) == 0 {
+			t.Fatal("the route table was never given a Want")
 		}
-	}
-	if got := wants[len(wants)-1].Nodes; !slices.Equal(got, []netip.Addr{a4, a6}) {
-		t.Errorf("nodes %v, want the server's %v", got, []netip.Addr{a4, a6})
-	}
-	if got, want := scope.ifc.last(), []netip.Prefix{netip.PrefixFrom(b4, 32), netip.PrefixFrom(b6, 128)}; !slices.Equal(got, want) {
-		t.Errorf("the TUN's addresses %v, want host routes %v", got, want)
-	}
-	scope.mu.Lock()
-	given := slices.Clone(scope.given)
-	scope.mu.Unlock()
-	if len(given) == 0 || slices.ContainsFunc(given, func(g routetable.Guard) bool { return g != nil }) {
-		t.Errorf("the route table was opened with guards %v, want none", given)
-	}
-	if n := scope.stale.count(); n != len(given) {
-		t.Errorf("a crashed run's guard removed %d times for %d starts", n, len(given))
-	}
-
-	inPlace(t, host, "none")
-	st := b.node.Status()
-	if k := st.KillSwitch; !k.On || k.Active || k.Enforced || k.Error != KillSwitchOverlayRoutes {
-		t.Errorf("kill switch %+v, want on, not active, not enforced (overlay_routes)", k)
-	}
-	if st.RouteScope != routetable.RouteScopeOverlay {
-		t.Errorf("route scope %q", st.RouteScope)
-	}
-	h := st.Health()
-	if !slices.Contains(h.Problems, ProblemKillSwitch) {
-		t.Errorf("health %+v: a stored kill switch not applied isn't reported", h)
-	}
-	for _, p := range []Problem{ProblemSplitTunnelUnavailable, ProblemSplitTunnelNotEnforced, ProblemSplitTunnelIncomplete} {
-		if slices.Contains(h.Problems, p) {
-			t.Errorf("health %+v: the preset's %s, which routes nothing here", h, p)
+		for _, w := range wants {
+			if w.RouteScope != routetable.RouteScopeOverlay || len(w.Overlay) > 0 || w.Direct != nil || len(w.Bypass) > 0 || len(w.Upstreams) > 0 {
+				t.Errorf("a Want with more than the node addresses: %+v", w)
+			}
 		}
-	}
-	if n := strings.Count(b.log.String(), "routes: overlay only"); n != 1 {
-		t.Errorf("the start says overlay only %d times, want once:\n%s", n, b.log)
-	}
+		if got := wants[len(wants)-1].Nodes; !slices.Equal(got, []netip.Addr{a4, a6}) {
+			t.Errorf("nodes %v, want the server's %v", got, []netip.Addr{a4, a6})
+		}
+		if got, want := scope.ifc.last(), []netip.Prefix{netip.PrefixFrom(b4, 32), netip.PrefixFrom(b6, 128)}; !slices.Equal(got, want) {
+			t.Errorf("the TUN's addresses %v, want host routes %v", got, want)
+		}
+		scope.mu.Lock()
+		given := slices.Clone(scope.given)
+		scope.mu.Unlock()
+		if len(given) == 0 || slices.ContainsFunc(given, func(g routetable.Guard) bool { return g != nil }) {
+			t.Errorf("the route table was opened with guards %v, want none", given)
+		}
+		if n := scope.stale.count(); n != len(given) {
+			t.Errorf("a crashed run's guard removed %d times for %d starts", n, len(given))
+		}
 
-	// Turning it on is refused, and nothing is stored; off is taken, and
-	// clears the report.
-	ctx := context.Background()
-	before := storedPreferences(t, b.node.cfg)
-	if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, ErrKillSwitchOverlayRoutes) {
-		t.Errorf("SetKillSwitch(on): %v, want ErrKillSwitchOverlayRoutes", err)
-	}
-	if after := storedPreferences(t, b.node.cfg); !proto.Equal(after, before) {
-		t.Errorf("a refused toggle is stored: %v, was %v", after, before)
-	}
-	if err := b.node.SetKillSwitch(ctx, false); err != nil {
-		t.Fatalf("SetKillSwitch(off): %v", err)
-	}
-	if k := b.node.Status().KillSwitch; k.On || k.Error != "" || !k.Enforced {
-		t.Errorf("after off: %+v", k)
-	}
-	if host.rules() != nil || host.count() != 0 {
-		t.Errorf("the kill switch was applied %d times, holds %+v", host.count(), host.rules())
-	}
-	// A disconnect leaves no kill switch either.
-	if err := b.node.Disconnect(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if host.rules() != nil {
-		t.Errorf("after a disconnect: %+v", host.rules())
-	}
+		inPlace(t, host, "none")
+		st := b.node.Status()
+		if k := st.KillSwitch; !k.On || k.Active || k.Enforced || k.Error != KillSwitchOverlayRoutes {
+			t.Errorf("kill switch %+v, want on, not active, not enforced (overlay_routes)", k)
+		}
+		if st.RouteScope != routetable.RouteScopeOverlay {
+			t.Errorf("route scope %q", st.RouteScope)
+		}
+		h := st.Health()
+		if !slices.Contains(h.Problems, ProblemKillSwitch) {
+			t.Errorf("health %+v: a stored kill switch not applied isn't reported", h)
+		}
+		for _, p := range []Problem{ProblemSplitTunnelUnavailable, ProblemSplitTunnelNotEnforced, ProblemSplitTunnelIncomplete} {
+			if slices.Contains(h.Problems, p) {
+				t.Errorf("health %+v: the preset's %s, which routes nothing here", h, p)
+			}
+		}
+		if n := strings.Count(b.log.String(), "routes: overlay only"); n != 1 {
+			t.Errorf("the start says overlay only %d times, want once:\n%s", n, b.log)
+		}
+
+		// Turning it on is refused, and nothing is stored; off is taken, and
+		// clears the report.
+		ctx := context.Background()
+		before := storedPreferences(t, b.node.cfg)
+		if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, ErrKillSwitchOverlayRoutes) {
+			t.Errorf("SetKillSwitch(on): %v, want ErrKillSwitchOverlayRoutes", err)
+		}
+		if after := storedPreferences(t, b.node.cfg); !proto.Equal(after, before) {
+			t.Errorf("a refused toggle is stored: %v, was %v", after, before)
+		}
+		if err := b.node.SetKillSwitch(ctx, false); err != nil {
+			t.Fatalf("SetKillSwitch(off): %v", err)
+		}
+		if k := b.node.Status().KillSwitch; k.On || k.Error != "" || !k.Enforced {
+			t.Errorf("after off: %+v", k)
+		}
+		if host.rules() != nil || host.count() != 0 {
+			t.Errorf("the kill switch was applied %d times, holds %+v", host.count(), host.rules())
+		}
+		// A disconnect leaves no kill switch either.
+		if err := b.node.Disconnect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if host.rules() != nil {
+			t.Errorf("after a disconnect: %+v", host.rules())
+		}
+	})
 }
 
 // Before the node acts, a stored "on" already reads refused by the route
@@ -324,52 +327,54 @@ func TestAnOverlayScopeRaisesNoProblemOfTheRules(t *testing.T) {
 // failure to publish the node's) is no unprotected DNS: no status flag,
 // no event, no refused Connect. Stale upstreams are still told.
 func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
-	s := newTestSpace(t)
-	s.deviceSpaceName = "home"
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	sys := &fakeSystem{failSets: 1}
-	withDNS := deviceOpt{
-		prepare: func(c *Config, p *Platform) {
-			c.DNS = true
-			p.SetSystemDNS = sys.Set
-			p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
-		},
-		tuning: func(t *tuning) { t.dnsPort = 5353 },
-	}
-	b := startDevice(t, s, reg, false, newOverlayScope().opt(), withDNS)
-	if err := b.node.Connect(context.Background()); err != nil {
-		t.Fatalf("Connect with the resolver not published yet: %v", err)
-	}
-	if st := b.tunnel(t, TunnelRunning); st.DNSUnprotected || !slices.Contains(st.Health().Problems, ProblemSpaceNames) {
-		t.Errorf("not published yet: status %+v, health %+v", st, st.Health())
-	}
-	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
-	sys.mu.Lock()
-	got := sys.set[0]
-	sys.mu.Unlock()
-	if !got.Supplemental || !slices.Equal(got.Search, []string{"home.tpol.internal", "home.thinkpol.internal"}) {
-		t.Errorf("the system was given %+v, want a supplemental resolver for the space's domains", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		s.deviceSpaceName = "home"
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		sys := &fakeSystem{failSets: 1}
+		withDNS := deviceOpt{
+			prepare: func(c *Config, p *Platform) {
+				c.DNS = true
+				p.SetSystemDNS = sys.Set
+				p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
+			},
+			tuning: func(t *tuning) { t.dnsPort = 5353 },
+		}
+		b := startDevice(t, s, reg, false, newOverlayScope().opt(), withDNS)
+		if err := b.node.Connect(context.Background()); err != nil {
+			t.Fatalf("Connect with the resolver not published yet: %v", err)
+		}
+		if st := b.tunnel(t, TunnelRunning); st.DNSUnprotected || !slices.Contains(st.Health().Problems, ProblemSpaceNames) {
+			t.Errorf("not published yet: status %+v, health %+v", st, st.Health())
+		}
+		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
+		sys.mu.Lock()
+		got := sys.set[0]
+		sys.mu.Unlock()
+		if !got.Supplemental || !slices.Equal(got.Search, []string{"home.tpol.internal", "home.thinkpol.internal"}) {
+			t.Errorf("the system was given %+v, want a supplemental resolver for the space's domains", got)
+		}
 
-	sys.mu.Lock()
-	sys.problem = errors.Join(fmt.Errorf("%w: another resolver takes every name", dns.ErrUnprotected),
-		fmt.Errorf("%w: reading the primary service's DNS servers failed", dns.ErrUpstreamsStale))
-	sys.mu.Unlock()
-	st := b.node.Status()
-	if st.SpaceNamesUnresolved {
-		t.Errorf("published, yet %+v", st.Health())
-	}
-	if st.DNSUnprotected || st.DNSCauses != nil || slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
-		t.Errorf("another VPN's resolver: status unprotected %v, causes %q, health %+v", st.DNSUnprotected, st.DNSCauses, st.Health())
-	}
-	if !st.DNSUpstreamsStale {
-		t.Errorf("stale upstreams not told: %+v", st)
-	}
-	if err := b.node.Connect(context.Background()); err != nil {
-		t.Errorf("Connect beside another VPN's resolver: %v", err)
-	}
-	b.maps <- s.build(t, 2)
-	b.applied(t, 2)
-	b.events.are(t, Event{EventTunnelRunning, 1})
+		sys.mu.Lock()
+		sys.problem = errors.Join(fmt.Errorf("%w: another resolver takes every name", dns.ErrUnprotected),
+			fmt.Errorf("%w: reading the primary service's DNS servers failed", dns.ErrUpstreamsStale))
+		sys.mu.Unlock()
+		st := b.node.Status()
+		if st.SpaceNamesUnresolved {
+			t.Errorf("published, yet %+v", st.Health())
+		}
+		if st.DNSUnprotected || st.DNSCauses != nil || slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
+			t.Errorf("another VPN's resolver: status unprotected %v, causes %q, health %+v", st.DNSUnprotected, st.DNSCauses, st.Health())
+		}
+		if !st.DNSUpstreamsStale {
+			t.Errorf("stale upstreams not told: %+v", st)
+		}
+		if err := b.node.Connect(context.Background()); err != nil {
+			t.Errorf("Connect beside another VPN's resolver: %v", err)
+		}
+		b.maps <- s.build(t, 2)
+		b.applied(t, 2)
+		b.events.are(t, Event{EventTunnelRunning, 1})
+	})
 }

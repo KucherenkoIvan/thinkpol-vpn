@@ -53,7 +53,7 @@ func TestLinksBoundTheirUnsentBytes(t *testing.T) {
 	var sockets atomic.Int64
 	stall := func(string, string, syscall.RawConn) error {
 		if sockets.Add(1) == 1 {
-			time.Sleep(150 * time.Millisecond)
+			time.Sleep(150 * time.Millisecond) //nolint:forbidigo // past the bound; loopback answers every SYN
 		}
 		return nil
 	}
@@ -271,13 +271,12 @@ func TestAnAutoLinkOutlivesARefusedBoundAndAFixedOneDoesnt(t *testing.T) {
 	if _, err := dial(t, fixed, fl.Addr().String(), k, fid); !errors.Is(err, refused) {
 		t.Errorf("a fixed bound refused: dial error %v, want the refusal", err)
 	}
-	if _, err := dial(t, newTransport(Options{}), fl.Addr().String(), k, fid); err != nil {
+	closed, err := dial(t, newTransport(Options{}), fl.Addr().String(), k, fid)
+	if err != nil {
 		t.Fatal(err)
 	}
-	expectNoAccept(t, fl)
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(logs.String(), "refused the unsent bound") && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	if _, err := closed.ReadPacket(make([]byte, 64)); err == nil {
+		t.Error("read a packet from a connection the listener closes")
 	}
 	if !strings.Contains(logs.String(), "refused the unsent bound") || !strings.Contains(logs.String(), syscall.ENOPROTOOPT.Error()) {
 		t.Errorf("the accepted connection closed without a log saying why: %q", logs.String())

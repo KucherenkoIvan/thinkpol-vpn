@@ -49,7 +49,7 @@ func TestForgedARPIsDropped(t *testing.T) {
 			sendForgedARP(t, w.PID, w.Link, w.RootAddrs[0].Addr())
 
 			if !onInput {
-				eventually(t, 15*time.Second, "the root learns the forged sender with the chain on output", func() error {
+				supervisor.PollKernel(t, 15*time.Second, "the root learns the forged sender with the chain on output", func() error {
 					if !learned(t, w.Link) {
 						return fmt.Errorf("no entry; root's neighbours on %s: %q", w.Link, neighbours(t, w.Link))
 					}

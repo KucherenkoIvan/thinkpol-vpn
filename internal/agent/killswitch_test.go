@@ -10,13 +10,16 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
@@ -146,7 +149,7 @@ func withSplitTunnel(p rules.SplitTunnel) deviceOpt {
 func inPlace(t *testing.T, host *memKillSwitches, want string) *firewall.KillSwitchRules {
 	t.Helper()
 	var r *firewall.KillSwitchRules
-	eventually(t, func() bool {
+	soon(t, func() bool {
 		r = host.rules()
 		switch want {
 		case "none":
@@ -163,50 +166,52 @@ func inPlace(t *testing.T, host *memKillSwitches, want string) *firewall.KillSwi
 // a disconnect; connected it lets the TUN and the direct destinations
 // out too; off removes it. The toggles go into preferences.pb.
 func TestTheKillSwitchFollowsItsToggle(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	host := &memKillSwitches{}
-	b := startDevice(t, s, reg, false, withKillSwitch(host, nil))
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		host := &memKillSwitches{}
+		b := startDevice(t, s, reg, false, withKillSwitch(host, nil))
+		ctx := context.Background()
 
-	b.tunnel(t, TunnelStopped)
-	if host.rules() != nil {
-		t.Fatal("a kill switch in place with the toggle off, disconnected")
-	}
-	if err := b.node.SetKillSwitch(ctx, true); err != nil {
-		t.Fatal(err)
-	}
-	down := inPlace(t, host, "down")
-	if !down.Allow.Contains(s.listen.Addr()) || len(down.Allow.Ranges()) != 1 {
-		t.Errorf("the down shape lets out %v, want the entry %v alone", down.Allow.Prefixes(), s.listen.Addr())
-	}
-	if st := b.node.Status().KillSwitch; !st.On || !st.Active || !st.Enforced {
-		t.Errorf("status %+v", st)
-	}
-	if err := b.node.Connect(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if up := inPlace(t, host, "connected"); !up.Allow.Contains(s.listen.Addr()) {
-		t.Errorf("connected shape %+v", up)
-	}
-	if err := b.node.SetAllowLAN(ctx, true); err != nil {
-		t.Fatal(err)
-	}
-	if !host.rules().Allow.Contains(netip.MustParseAddr("224.0.0.251")) {
-		t.Error("allow-LAN doesn't let mDNS out")
-	}
-	if err := b.node.Disconnect(ctx); err != nil {
-		t.Fatal(err)
-	}
-	inPlace(t, host, "down")
-	if err := b.node.SetKillSwitch(ctx, false); err != nil {
-		t.Fatal(err)
-	}
-	inPlace(t, host, "none")
-	if p := storedPreferences(t, b.node.cfg); p.KillSwitch == nil || p.GetKillSwitch() || !p.GetAllowLan() {
-		t.Errorf("stored %v", p)
-	}
+		b.tunnel(t, TunnelStopped)
+		if host.rules() != nil {
+			t.Fatal("a kill switch in place with the toggle off, disconnected")
+		}
+		if err := b.node.SetKillSwitch(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+		down := inPlace(t, host, "down")
+		if !down.Allow.Contains(s.listen.Addr()) || len(down.Allow.Ranges()) != 1 {
+			t.Errorf("the down shape lets out %v, want the entry %v alone", down.Allow.Prefixes(), s.listen.Addr())
+		}
+		if st := b.node.Status().KillSwitch; !st.On || !st.Active || !st.Enforced {
+			t.Errorf("status %+v", st)
+		}
+		if err := b.node.Connect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if up := inPlace(t, host, "connected"); !up.Allow.Contains(s.listen.Addr()) {
+			t.Errorf("connected shape %+v", up)
+		}
+		if err := b.node.SetAllowLAN(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+		if !host.rules().Allow.Contains(netip.MustParseAddr("224.0.0.251")) {
+			t.Error("allow-LAN doesn't let mDNS out")
+		}
+		if err := b.node.Disconnect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		inPlace(t, host, "down")
+		if err := b.node.SetKillSwitch(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		inPlace(t, host, "none")
+		if p := storedPreferences(t, b.node.cfg); p.KillSwitch == nil || p.GetKillSwitch() || !p.GetAllowLan() {
+			t.Errorf("stored %v", p)
+		}
+	})
 }
 
 // Under the off preset with the toggle off, the kill switch is in
@@ -214,47 +219,49 @@ func TestTheKillSwitchFollowsItsToggle(t *testing.T) {
 // (in the down shape for a stop); a deliberate disconnect removes it.
 // Opted out, it never goes in.
 func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		ctx := context.Background()
 
-	host := &memKillSwitches{}
-	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff))
-	b.tunnel(t, TunnelRunning)
-	inPlace(t, host, "connected")
-	if st := b.node.Status().KillSwitch; st.On || !st.Active {
-		t.Errorf("status %+v, want held by the posture", st)
-	}
-	if err := b.node.Disconnect(ctx); err != nil {
-		t.Fatal(err)
-	}
-	inPlace(t, host, "none")
-	if err := b.node.Connect(ctx); err != nil {
-		t.Fatal(err)
-	}
-	inPlace(t, host, "connected")
-	b.stop()
-	select {
-	case <-b.done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the node didn't stop")
-	}
-	b.done <- nil // for the cleanup
-	if r := host.rules(); r == nil || r.TUN != "" {
-		t.Errorf("a stop left %+v, want the down shape", r)
-	}
-	if !strings.Contains(b.log.String(), KillSwitchStopNote) {
-		t.Errorf("the stop left the kill switch in place without warning:\n%s", b.log)
-	}
+		host := &memKillSwitches{}
+		b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff))
+		b.tunnel(t, TunnelRunning)
+		inPlace(t, host, "connected")
+		if st := b.node.Status().KillSwitch; st.On || !st.Active {
+			t.Errorf("status %+v, want held by the posture", st)
+		}
+		if err := b.node.Disconnect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		inPlace(t, host, "none")
+		if err := b.node.Connect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		inPlace(t, host, "connected")
+		b.stop()
+		select {
+		case <-b.done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the node didn't stop")
+		}
+		b.done <- nil // for the cleanup
+		if r := host.rules(); r == nil || r.TUN != "" {
+			t.Errorf("a stop left %+v, want the down shape", r)
+		}
+		if !strings.Contains(b.log.String(), KillSwitchStopNote) {
+			t.Errorf("the stop left the kill switch in place without warning:\n%s", b.log)
+		}
 
-	out := &memKillSwitches{}
-	o := startDevice(t, s, reg, true, withKillSwitch(out, func(c *Config) { c.FailClosedAfterCrash = false }), withSplitTunnel(rules.SplitTunnelOff))
-	o.tunnel(t, TunnelRunning)
-	time.Sleep(100 * time.Millisecond)
-	if st := o.node.Status().KillSwitch; out.rules() != nil || st.Active {
-		t.Errorf("opted out, the kill switch went in: %+v", st)
-	}
+		out := &memKillSwitches{}
+		o := startDevice(t, s, reg, true, withKillSwitch(out, func(c *Config) { c.FailClosedAfterCrash = false }), withSplitTunnel(rules.SplitTunnelOff))
+		o.tunnel(t, TunnelRunning)
+		bubble.Pass(killSwitchReapply)
+		if st := o.node.Status().KillSwitch; out.rules() != nil || st.Active {
+			t.Errorf("opted out, the kill switch went in: %+v", st)
+		}
+	})
 }
 
 // A change that moves the crash posture (a preset, a connect, a
@@ -264,10 +271,13 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 // for a section. The kill switch is slow here, so a reply ahead of it
 // would show the one from before.
 func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
 	ctx := context.Background()
+	server := func(t *testing.T) (*testSpace, *transport.Registry) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		return s, reg
+	}
 	held := func(t *testing.T, step string, host *memKillSwitches, n *Node, active bool, shape string) {
 		t.Helper()
 		st := n.Status().KillSwitch
@@ -288,69 +298,78 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 	}
 
 	t.Run("running", func(t *testing.T) {
-		host := &memKillSwitches{}
-		b := startDevice(t, s, reg, true, withKillSwitch(host, nil))
-		b.tunnel(t, TunnelRunning)
-		inPlace(t, host, "none")
-		host.slowBy(300 * time.Millisecond)
+		synctest.Test(t, func(t *testing.T) {
+			s, reg := server(t)
+			host := &memKillSwitches{}
+			b := startDevice(t, s, reg, true, withKillSwitch(host, nil))
+			b.tunnel(t, TunnelRunning)
+			inPlace(t, host, "none")
+			host.slowBy(300 * time.Millisecond)
 
-		preset(t, b.node, "off")
-		held(t, "split-tunnel off", host, b.node, true, "connected")
-		if err := b.node.Disconnect(ctx); err != nil {
-			t.Fatal(err)
-		}
-		held(t, "disconnect", host, b.node, false, "none")
-		if err := b.node.Connect(ctx); err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
-			t.Fatal(err)
-		}
-		held(t, "connect", host, b.node, true, "connected")
-		preset(t, b.node, "space")
-		held(t, "split-tunnel space", host, b.node, false, "none")
+			preset(t, b.node, "off")
+			held(t, "split-tunnel off", host, b.node, true, "connected")
+			if err := b.node.Disconnect(ctx); err != nil {
+				t.Fatal(err)
+			}
+			held(t, "disconnect", host, b.node, false, "none")
+			if err := b.node.Connect(ctx); err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
+				t.Fatal(err)
+			}
+			held(t, "connect", host, b.node, true, "connected")
+			preset(t, b.node, "space")
+			held(t, "split-tunnel space", host, b.node, false, "none")
+		})
 	})
 
 	t.Run("waiting for a section", func(t *testing.T) {
-		host := &memKillSwitches{}
-		b := startDevice(t, s, reg, true, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, _ *Platform) {
-			writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
-		}})
-		eventually(t, func() bool { return b.node.Status().Removed })
-		inPlace(t, host, "none")
-		host.slowBy(300 * time.Millisecond)
+		synctest.Test(t, func(t *testing.T) {
+			s, reg := server(t)
+			host := &memKillSwitches{}
+			b := startDevice(t, s, reg, true, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, _ *Platform) {
+				writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
+			}})
+			soon(t, func() bool { return b.node.Status().Removed })
+			inPlace(t, host, "none")
+			host.slowBy(300 * time.Millisecond)
 
-		preset(t, b.node, "off")
-		held(t, "split-tunnel off", host, b.node, true, "down")
-		preset(t, b.node, "space")
-		held(t, "split-tunnel space", host, b.node, false, "none")
+			preset(t, b.node, "off")
+			held(t, "split-tunnel off", host, b.node, true, "down")
+			preset(t, b.node, "space")
+			held(t, "split-tunnel space", host, b.node, false, "none")
+		})
 	})
 
 	t.Run("failing", func(t *testing.T) {
-		host := &memKillSwitches{}
-		b := startDevice(t, s, reg, true, withKillSwitch(host, nil))
-		t.Cleanup(func() { host.failWith(nil); host.failCloseWith(nil); host.slowBy(0) })
-		b.tunnel(t, TunnelRunning)
-		inPlace(t, host, "none")
-		host.slowBy(300 * time.Millisecond)
-		notEnforced := func(t *testing.T, step string, active bool, want KillSwitchError) {
-			t.Helper()
-			if st := b.node.Status().KillSwitch; st.Active != active || st.Enforced || st.Error != want {
-				t.Fatalf("%s: returned with %+v, want active %v, not enforced: %s", step, st, active, want)
+		synctest.Test(t, func(t *testing.T) {
+			s, reg := server(t)
+			host := &memKillSwitches{}
+			b := startDevice(t, s, reg, true, withKillSwitch(host, nil))
+			t.Cleanup(func() { host.failWith(nil); host.failCloseWith(nil); host.slowBy(0) })
+			b.tunnel(t, TunnelRunning)
+			inPlace(t, host, "none")
+			host.slowBy(300 * time.Millisecond)
+			notEnforced := func(t *testing.T, step string, active bool, want KillSwitchError) {
+				t.Helper()
+				if st := b.node.Status().KillSwitch; st.Active != active || st.Enforced || st.Error != want {
+					t.Fatalf("%s: returned with %+v, want active %v, not enforced: %s", step, st, active, want)
+				}
 			}
-		}
 
-		host.failWith(errors.New("nftables says no"))
-		preset(t, b.node, "off")
-		notEnforced(t, "split-tunnel off", true, KillSwitchApplyFailed)
-		host.failWith(nil)
-		if err := b.node.SetAllowLAN(ctx, false); err != nil { // the loop's own retry may have run before failWith(nil)
-			t.Fatal(err)
-		}
-		inPlace(t, host, "connected")
-		eventually(t, func() bool { return b.node.Status().KillSwitch.Enforced })
-		host.failCloseWith(errors.New("nftables says no"))
-		if err := b.node.Disconnect(ctx); err != nil {
-			t.Fatal(err)
-		}
-		notEnforced(t, "disconnect", false, KillSwitchRemoveFailed)
+			host.failWith(errors.New("nftables says no"))
+			preset(t, b.node, "off")
+			notEnforced(t, "split-tunnel off", true, KillSwitchApplyFailed)
+			host.failWith(nil)
+			if err := b.node.SetAllowLAN(ctx, false); err != nil { // the loop's own retry may have run before failWith(nil)
+				t.Fatal(err)
+			}
+			inPlace(t, host, "connected")
+			soon(t, func() bool { return b.node.Status().KillSwitch.Enforced })
+			host.failCloseWith(errors.New("nftables says no"))
+			if err := b.node.Disconnect(ctx); err != nil {
+				t.Fatal(err)
+			}
+			notEnforced(t, "disconnect", false, KillSwitchRemoveFailed)
+		})
 	})
 }
 
@@ -358,59 +377,63 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 // connects, so it fails closed until connected again; a start that comes
 // up disconnected with nothing meant removes it.
 func TestAStartTakesOverACrashedRunsKillSwitch(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	crashed := &firewall.KillSwitchRules{TUN: "thinkpol0", Mark: routetable.Mark, Allow: mustSet(t, "0.0.0.0/0")}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		crashed := &firewall.KillSwitchRules{TUN: "thinkpol0", Mark: routetable.Mark, Allow: mustSet(t, "0.0.0.0/0")}
 
-	host := &memKillSwitches{}
-	host.put(crashed)
-	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff),
-		deviceOpt{prepare: func(_ *Config, p *Platform) {
-			p.NewTUN = func(string, int) (wgtun.Device, error) { return nil, errors.New("no TUN today") }
-		}})
-	select {
-	case err := <-b.done:
-		if err == nil {
-			t.Fatal("the start didn't fail")
+		host := &memKillSwitches{}
+		host.put(crashed)
+		b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff),
+			deviceOpt{prepare: func(_ *Config, p *Platform) {
+				p.NewTUN = func(string, int) (wgtun.Device, error) { return nil, errors.New("no TUN today") }
+			}})
+		select {
+		case err := <-b.done:
+			if err == nil {
+				t.Fatal("the start didn't fail")
+			}
+			b.done <- nil // for the cleanup
+		case <-time.After(10 * time.Second):
+			t.Fatal("the start didn't return")
 		}
-		b.done <- nil // for the cleanup
-	case <-time.After(10 * time.Second):
-		t.Fatal("the start didn't return")
-	}
-	if r := host.rules(); r == nil || r.TUN != "" || r.Allow.Contains(netip.MustParseAddr("203.0.113.7")) || !r.Allow.Contains(s.listen.Addr()) {
-		t.Errorf("after a failed start the kill switch holds %+v", r)
-	}
+		if r := host.rules(); r == nil || r.TUN != "" || r.Allow.Contains(netip.MustParseAddr("203.0.113.7")) || !r.Allow.Contains(s.listen.Addr()) {
+			t.Errorf("after a failed start the kill switch holds %+v", r)
+		}
 
-	host2 := &memKillSwitches{}
-	host2.put(crashed)
-	startDevice(t, s, reg, false, withKillSwitch(host2, nil), withSplitTunnel(rules.SplitTunnelOff))
-	inPlace(t, host2, "none")
+		host2 := &memKillSwitches{}
+		host2.put(crashed)
+		startDevice(t, s, reg, false, withKillSwitch(host2, nil), withSplitTunnel(rules.SplitTunnelOff))
+		inPlace(t, host2, "none")
+	})
 }
 
 // A kill switch that can't be applied is reported and retried; it never
 // fails a connect.
 func TestAFailingKillSwitchIsReportedAndRetried(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	host := &memKillSwitches{}
-	host.failWith(errors.New("nftables says no"))
-	b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = true }))
-	b.tunnel(t, TunnelRunning)
-	eventually(t, func() bool {
-		st := b.node.Status().KillSwitch
-		return !st.Enforced && st.Error == KillSwitchApplyFailed
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		host := &memKillSwitches{}
+		host.failWith(errors.New("nftables says no"))
+		b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = true }))
+		b.tunnel(t, TunnelRunning)
+		soon(t, func() bool {
+			st := b.node.Status().KillSwitch
+			return !st.Enforced && st.Error == KillSwitchApplyFailed
+		})
+		if h := b.node.Status().Health(); !slices.Contains(h.Problems, ProblemKillSwitch) {
+			t.Errorf("health %+v, want %s", h, ProblemKillSwitch)
+		}
+		host.failWith(nil)
+		if err := b.node.SetAllowLAN(context.Background(), false); err != nil { // any change retries at once
+			t.Fatal(err)
+		}
+		inPlace(t, host, "connected")
+		soon(t, func() bool { return b.node.Status().KillSwitch.Enforced })
 	})
-	if h := b.node.Status().Health(); !slices.Contains(h.Problems, ProblemKillSwitch) {
-		t.Errorf("health %+v, want %s", h, ProblemKillSwitch)
-	}
-	host.failWith(nil)
-	if err := b.node.SetAllowLAN(context.Background(), false); err != nil { // any change retries at once
-		t.Fatal(err)
-	}
-	inPlace(t, host, "connected")
-	eventually(t, func() bool { return b.node.Status().KillSwitch.Enforced })
 }
 
 // pfSkip is the error the macOS kill switch returns while pf skips name
@@ -424,27 +447,29 @@ func pfSkip(name string) error {
 // kill_switch_not_enforced and a warning naming the interface; the
 // connect succeeds all the same, and a re-apply tick finds the skip gone.
 func TestAKillSwitchPfSkipsIsReported(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	host := &memKillSwitches{}
-	host.failWith(pfSkip("en0"))
-	b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = true }),
-		deviceOpt{prepare: func(_ *Config, p *Platform) { p.KillSwitchReapply = 200 * time.Millisecond }})
-	b.tunnel(t, TunnelRunning)
-	eventually(t, func() bool {
-		st := b.node.Status().KillSwitch
-		return st.Active && !st.Enforced && st.Error == KillSwitchApplyFailed
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		host := &memKillSwitches{}
+		host.failWith(pfSkip("en0"))
+		b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = true }),
+			deviceOpt{prepare: func(_ *Config, p *Platform) { p.KillSwitchReapply = 200 * time.Millisecond }})
+		b.tunnel(t, TunnelRunning)
+		soon(t, func() bool {
+			st := b.node.Status().KillSwitch
+			return st.Active && !st.Enforced && st.Error == KillSwitchApplyFailed
+		})
+		if h := b.node.Status().Health(); !slices.Contains(h.Problems, ProblemKillSwitch) {
+			t.Errorf("health %+v, want %s", h, ProblemKillSwitch)
+		}
+		if !logMatches(b.log.String(), `level=WARN msg="kill switch not enforced, retrying" .*err=".*pf skips en0 `) {
+			t.Errorf("no warning naming en0:\n%s", b.log.String())
+		}
+		host.failWith(nil)
+		soon(t, func() bool { return b.node.Status().KillSwitch.Enforced })
+		inPlace(t, host, "connected")
 	})
-	if h := b.node.Status().Health(); !slices.Contains(h.Problems, ProblemKillSwitch) {
-		t.Errorf("health %+v, want %s", h, ProblemKillSwitch)
-	}
-	if !logMatches(b.log.String(), `level=WARN msg="kill switch not enforced, retrying" .*err=".*pf skips en0 `) {
-		t.Errorf("no warning naming en0:\n%s", b.log.String())
-	}
-	host.failWith(nil)
-	eventually(t, func() bool { return b.node.Status().KillSwitch.Enforced })
-	inPlace(t, host, "connected")
 }
 
 // While a pf skip holds the kill switch's re-apply back (half a period,
@@ -466,32 +491,36 @@ func TestAStopAndAToggleApplyAHeldKillSwitch(t *testing.T) {
 				}})
 			}
 			b := startDevice(t, s, reg, false, opts...)
-			eventually(t, func() bool {
+			soon(t, func() bool {
 				st := b.node.Status()
 				return st.Removed == removed && st.KillSwitch.Active && st.KillSwitch.Error == KillSwitchApplyFailed
 			})
 			return b, host
 		}
 		t.Run(fmt.Sprintf("removed %v: stop", removed), func(t *testing.T) {
-			b, host := start(t)
-			before := host.count()
-			b.stop()
-			select {
-			case <-b.done:
-			case <-time.After(10 * time.Second):
-				t.Fatal("the node didn't stop")
-			}
-			b.done <- nil // for the cleanup
-			if n := host.count(); n != before+1 {
-				t.Errorf("the stop applied %d times, want once", n-before)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				b, host := start(t)
+				before := host.count()
+				b.stop()
+				select {
+				case <-b.done:
+				case <-time.After(10 * time.Second):
+					t.Fatal("the node didn't stop")
+				}
+				b.done <- nil // for the cleanup
+				if n := host.count(); n != before+1 {
+					t.Errorf("the stop applied %d times, want once", n-before)
+				}
+			})
 		})
 		t.Run(fmt.Sprintf("removed %v: toggle", removed), func(t *testing.T) {
-			b, host := start(t)
-			host.failWith(nil)
-			if err := b.node.SetKillSwitch(context.Background(), true); err != nil {
-				t.Fatalf("on again with the skip gone: %v", err)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				b, host := start(t)
+				host.failWith(nil)
+				if err := b.node.SetKillSwitch(context.Background(), true); err != nil {
+					t.Fatalf("on again with the skip gone: %v", err)
+				}
+			})
 		})
 	}
 }
@@ -611,53 +640,55 @@ func TestARemovedKillSwitchIsClosedOnce(t *testing.T) {
 // Status's reason, the toggle stored all the same; a node that stopped
 // stores it for its next start and says ErrNotRunning.
 func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	host := &memKillSwitches{}
-	b := startDevice(t, s, reg, false, withKillSwitch(host, nil))
-	ctx := context.Background()
-	b.tunnel(t, TunnelStopped)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		host := &memKillSwitches{}
+		b := startDevice(t, s, reg, false, withKillSwitch(host, nil))
+		ctx := context.Background()
+		b.tunnel(t, TunnelStopped)
 
-	notEnforced := func(err error, want KillSwitchError) bool {
-		var ne *KillSwitchNotEnforcedError
-		return errors.As(err, &ne) && ne.Reason == want && errors.Is(err, ErrKillSwitchNotEnforced)
-	}
-	host.failWith(errors.New("nftables says no"))
-	if err := b.node.SetKillSwitch(ctx, true); !notEnforced(err, KillSwitchApplyFailed) {
-		t.Fatalf("on while applying fails: %v, want %s", err, KillSwitchApplyFailed)
-	}
-	if st := b.node.Status().KillSwitch; !st.On || st.Enforced {
-		t.Errorf("status %+v, want on, not enforced", st)
-	}
-	host.failWith(nil)
-	if err := b.node.SetAllowLAN(ctx, false); err != nil {
-		t.Fatalf("allow-LAN off once applying works: %v", err)
-	}
-	inPlace(t, host, "down")
-	host.failCloseWith(errors.New("nftables says no"))
-	if err := b.node.SetKillSwitch(ctx, false); !notEnforced(err, KillSwitchRemoveFailed) {
-		t.Fatalf("off while removing fails: %v, want %s", err, KillSwitchRemoveFailed)
-	}
-	host.failCloseWith(nil)
-	if err := b.node.SetKillSwitch(ctx, false); err != nil {
-		t.Fatalf("off once removing works: %v", err)
-	}
-	inPlace(t, host, "none")
+		notEnforced := func(err error, want KillSwitchError) bool {
+			var ne *KillSwitchNotEnforcedError
+			return errors.As(err, &ne) && ne.Reason == want && errors.Is(err, ErrKillSwitchNotEnforced)
+		}
+		host.failWith(errors.New("nftables says no"))
+		if err := b.node.SetKillSwitch(ctx, true); !notEnforced(err, KillSwitchApplyFailed) {
+			t.Fatalf("on while applying fails: %v, want %s", err, KillSwitchApplyFailed)
+		}
+		if st := b.node.Status().KillSwitch; !st.On || st.Enforced {
+			t.Errorf("status %+v, want on, not enforced", st)
+		}
+		host.failWith(nil)
+		if err := b.node.SetAllowLAN(ctx, false); err != nil {
+			t.Fatalf("allow-LAN off once applying works: %v", err)
+		}
+		inPlace(t, host, "down")
+		host.failCloseWith(errors.New("nftables says no"))
+		if err := b.node.SetKillSwitch(ctx, false); !notEnforced(err, KillSwitchRemoveFailed) {
+			t.Fatalf("off while removing fails: %v, want %s", err, KillSwitchRemoveFailed)
+		}
+		host.failCloseWith(nil)
+		if err := b.node.SetKillSwitch(ctx, false); err != nil {
+			t.Fatalf("off once removing works: %v", err)
+		}
+		inPlace(t, host, "none")
 
-	b.stop()
-	select {
-	case <-b.done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the node didn't stop")
-	}
-	b.done <- nil // for the cleanup
-	if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, ErrNotRunning) {
-		t.Fatalf("on with the node stopped: %v, want ErrNotRunning", err)
-	}
-	if p := storedPreferences(t, b.node.cfg); !p.GetKillSwitch() {
-		t.Errorf("the stopped node's toggle isn't stored: %v", p)
-	}
+		b.stop()
+		select {
+		case <-b.done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the node didn't stop")
+		}
+		b.done <- nil // for the cleanup
+		if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, ErrNotRunning) {
+			t.Fatalf("on with the node stopped: %v, want ErrNotRunning", err)
+		}
+		if p := storedPreferences(t, b.node.cfg); !p.GetKillSwitch() {
+			t.Errorf("the stopped node's toggle isn't stored: %v", p)
+		}
+	})
 }
 
 // A device removed from its space enforces its kill switch while it
@@ -666,38 +697,40 @@ func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
 // switch was before. A map that makes it a device again enforces the
 // toggle stored meanwhile.
 func TestAToggleWhileTheMapMakesADeviceAServerIsNotApplied(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	host := &memKillSwitches{}
-	b := startDevice(t, s, reg, false, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, _ *Platform) {
-		writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
-	}})
-	ctx := context.Background()
-	eventually(t, func() bool { return b.node.Status().Removed })
-	if err := b.node.SetKillSwitch(ctx, true); err != nil {
-		t.Fatalf("on while removed: %v", err)
-	}
-	inPlace(t, host, "down")
-
-	b.maps <- s.buildBoth(t, 2, func(a, b *netmap.Section) { b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer })
-	eventually(t, func() bool { return b.node.Status().ModeMismatch })
-	for _, on := range []bool{false, true, false} {
-		err := b.node.SetKillSwitch(ctx, on)
-		var ne *KillSwitchNotEnforcedError
-		if !errors.As(err, &ne) || ne.Reason != KillSwitchNotApplied {
-			t.Fatalf("%s while mismatched: %v, want %s", onOff(on), err, KillSwitchNotApplied)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		host := &memKillSwitches{}
+		b := startDevice(t, s, reg, false, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, _ *Platform) {
+			writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
+		}})
+		ctx := context.Background()
+		soon(t, func() bool { return b.node.Status().Removed })
+		if err := b.node.SetKillSwitch(ctx, true); err != nil {
+			t.Fatalf("on while removed: %v", err)
 		}
-		if st := b.node.Status().KillSwitch; st.On != on || st.Enforced || st.Error != KillSwitchNotApplied {
-			t.Fatalf("status after %s: %+v, want not applied", onOff(on), st)
-		}
-	}
-	if host.rules() == nil {
-		t.Fatal("the mismatched node touched the host's kill switch")
-	}
+		inPlace(t, host, "down")
 
-	b.maps <- s.build(t, 3)
-	inPlace(t, host, "none")
-	eventually(t, func() bool { st := b.node.Status().KillSwitch; return st.Enforced && st.Error == "" && !st.On })
+		b.maps <- s.buildBoth(t, 2, func(a, b *netmap.Section) { b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer })
+		soon(t, func() bool { return b.node.Status().ModeMismatch })
+		for _, on := range []bool{false, true, false} {
+			err := b.node.SetKillSwitch(ctx, on)
+			var ne *KillSwitchNotEnforcedError
+			if !errors.As(err, &ne) || ne.Reason != KillSwitchNotApplied {
+				t.Fatalf("%s while mismatched: %v, want %s", onOff(on), err, KillSwitchNotApplied)
+			}
+			if st := b.node.Status().KillSwitch; st.On != on || st.Enforced || st.Error != KillSwitchNotApplied {
+				t.Fatalf("status after %s: %+v, want not applied", onOff(on), st)
+			}
+		}
+		if host.rules() == nil {
+			t.Fatal("the mismatched node touched the host's kill switch")
+		}
+
+		b.maps <- s.build(t, 3)
+		inPlace(t, host, "none")
+		soon(t, func() bool { st := b.node.Status().KillSwitch; return st.Enforced && st.Error == "" && !st.On })
+	})
 }
 
 // A map that moves a waiting device into or out of mismatch brings the
@@ -705,31 +738,33 @@ func TestAToggleWhileTheMapMakesADeviceAServerIsNotApplied(t *testing.T) {
 // (killSwitchReapply): Status never shows the mismatch and a kill switch
 // status from the other role together.
 func TestTheKillSwitchStatusFollowsAMismatchAtOnce(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	host := &memKillSwitches{}
-	b := startDevice(t, s, reg, false, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, _ *Platform) {
-		writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
-	}})
-	ctx := context.Background()
-	eventually(t, func() bool { return b.node.Status().Removed })
-	if err := b.node.SetKillSwitch(ctx, true); err != nil {
-		t.Fatalf("on while removed: %v", err)
-	}
-	inPlace(t, host, "down")
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		host := &memKillSwitches{}
+		b := startDevice(t, s, reg, false, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, _ *Platform) {
+			writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
+		}})
+		ctx := context.Background()
+		soon(t, func() bool { return b.node.Status().Removed })
+		if err := b.node.SetKillSwitch(ctx, true); err != nil {
+			t.Fatalf("on while removed: %v", err)
+		}
+		inPlace(t, host, "down")
 
-	b.maps <- s.buildBoth(t, 2, func(a, b *netmap.Section) { b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer })
-	eventually(t, func() bool { return b.node.Status().ModeMismatch })
-	if st := b.node.Status().KillSwitch; st.Enforced || st.Error != KillSwitchNotApplied {
-		t.Fatalf("made a server: kill switch %+v, want not applied", st)
-	}
+		b.maps <- s.buildBoth(t, 2, func(a, b *netmap.Section) { b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer })
+		soon(t, func() bool { return b.node.Status().ModeMismatch })
+		if st := b.node.Status().KillSwitch; st.Enforced || st.Error != KillSwitchNotApplied {
+			t.Fatalf("made a server: kill switch %+v, want not applied", st)
+		}
 
-	b.maps <- s.buildWithout(t, 3, s.b)
-	eventually(t, func() bool { st := b.node.Status(); return st.Removed && !st.ModeMismatch })
-	if st := b.node.Status().KillSwitch; !st.Enforced || st.Error != "" || !st.On {
-		t.Fatalf("removed again: kill switch %+v, want on and enforced", st)
-	}
-	inPlace(t, host, "down")
+		b.maps <- s.buildWithout(t, 3, s.b)
+		soon(t, func() bool { st := b.node.Status(); return st.Removed && !st.ModeMismatch })
+		if st := b.node.Status().KillSwitch; !st.Enforced || st.Error != "" || !st.On {
+			t.Fatalf("removed again: kill switch %+v, want on and enforced", st)
+		}
+		inPlace(t, host, "down")
+	})
 }
 
 // countingKillSwitch counts its Applies, keeps the direct timeout set
@@ -897,26 +932,28 @@ func TestAStopWarnsWhileRulesAreInPlace(t *testing.T) {
 // host: once the OS's resolvers are back, the crashed run's connected
 // shape (on macOS, DNS to the direct upstreams from any socket) is gone.
 func TestAStartNarrowsTheKillSwitchBeforeRestoringTheHost(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	host := &memKillSwitches{}
-	host.put(&firewall.KillSwitchRules{TUN: "thinkpol0", Mark: routetable.Mark, Allow: mustSet(t, "0.0.0.0/0"),
-		Upstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}})
-	atRestore := make(chan *firewall.KillSwitchRules, 4)
-	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff),
-		deviceOpt{prepare: func(_ *Config, p *Platform) {
-			p.RestoreDNS = func() error { atRestore <- host.rules(); return nil }
-		}})
-	select {
-	case r := <-atRestore:
-		if r == nil || r.TUN != "" || r.Upstreams != nil || r.Allow.Contains(netip.MustParseAddr("203.0.113.7")) {
-			t.Errorf("the OS's resolvers were restored with the kill switch holding %+v, want the down shape", r)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		host := &memKillSwitches{}
+		host.put(&firewall.KillSwitchRules{TUN: "thinkpol0", Mark: routetable.Mark, Allow: mustSet(t, "0.0.0.0/0"),
+			Upstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}})
+		atRestore := make(chan *firewall.KillSwitchRules, 4)
+		b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff),
+			deviceOpt{prepare: func(_ *Config, p *Platform) {
+				p.RestoreDNS = func() error { atRestore <- host.rules(); return nil }
+			}})
+		select {
+		case r := <-atRestore:
+			if r == nil || r.TUN != "" || r.Upstreams != nil || r.Allow.Contains(netip.MustParseAddr("203.0.113.7")) {
+				t.Errorf("the OS's resolvers were restored with the kill switch holding %+v, want the down shape", r)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the start restored no resolver configuration")
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the start restored no resolver configuration")
-	}
-	b.tunnel(t, TunnelRunning)
+		b.tunnel(t, TunnelRunning)
+	})
 }
 
 // A slow first start (here a TUN that hangs, then fails) under the crash
@@ -927,91 +964,95 @@ func TestAStartNarrowsTheKillSwitchBeforeRestoringTheHost(t *testing.T) {
 // milliseconds, so a disconnect almost never reaches it (`sudo thinkpol
 // rollback` or the uninstall is the way out then).
 func TestADisconnectWaitedOutThroughAFailingStartIsHonouredAtTheNextStart(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	host := &memKillSwitches{}
-	rec := &memConnectRecord{}
-	_ = rec.Save(true) // the member connected earlier in this boot
-	service := func(c *Config, p *Platform) { c.Service, p.ConnectRecord = true, rec }
-	inTUN, release := make(chan struct{}), make(chan struct{})
-	entered, released := sync.OnceFunc(func() { close(inTUN) }), sync.OnceFunc(func() { close(release) })
-	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff),
-		deviceOpt{prepare: func(c *Config, p *Platform) {
-			service(c, p)
-			p.NewTUN = func(string, int) (wgtun.Device, error) {
-				entered()
-				<-release
-				return nil, errors.New("no TUN today")
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		host := &memKillSwitches{}
+		rec := &memConnectRecord{}
+		_ = rec.Save(true) // the member connected earlier in this boot
+		service := func(c *Config, p *Platform) { c.Service, p.ConnectRecord = true, rec }
+		inTUN, release := make(chan struct{}), make(chan struct{})
+		entered, released := sync.OnceFunc(func() { close(inTUN) }), sync.OnceFunc(func() { close(release) })
+		b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff),
+			deviceOpt{prepare: func(c *Config, p *Platform) {
+				service(c, p)
+				p.NewTUN = func(string, int) (wgtun.Device, error) {
+					entered()
+					<-release
+					return nil, errors.New("no TUN today")
+				}
+			}})
+		t.Cleanup(released) // before the node's cleanup waits for it
+		<-inTUN
+		inPlace(t, host, "down")
+		disconnected := make(chan error, 1)
+		go func() { disconnected <- b.node.Disconnect(context.Background()) }()
+		soon(t, func() bool { c, ok, _ := rec.Load(); return ok && !c })
+		released()
+		select {
+		case err := <-b.done:
+			if err == nil {
+				t.Fatal("the start didn't fail")
 			}
-		}})
-	t.Cleanup(released) // before the node's cleanup waits for it
-	<-inTUN
-	inPlace(t, host, "down")
-	disconnected := make(chan error, 1)
-	go func() { disconnected <- b.node.Disconnect(context.Background()) }()
-	eventually(t, func() bool { c, ok, _ := rec.Load(); return ok && !c })
-	released()
-	select {
-	case err := <-b.done:
-		if err == nil {
-			t.Fatal("the start didn't fail")
+			b.done <- nil // for the cleanup
+		case <-time.After(10 * time.Second):
+			t.Fatal("the start didn't return")
 		}
-		b.done <- nil // for the cleanup
-	case <-time.After(10 * time.Second):
-		t.Fatal("the start didn't return")
-	}
-	if err := <-disconnected; !errors.Is(err, ErrNotRunning) {
-		t.Errorf("Disconnect: %v, want ErrNotRunning", err)
-	}
-	inPlace(t, host, "down") // the crash posture holds while the agent is down
+		if err := <-disconnected; !errors.Is(err, ErrNotRunning) {
+			t.Errorf("Disconnect: %v, want ErrNotRunning", err)
+		}
+		inPlace(t, host, "down") // the crash posture holds while the agent is down
 
-	next := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff), deviceOpt{prepare: service})
-	next.tunnel(t, TunnelStopped)
-	inPlace(t, host, "none")
+		next := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff), deviceOpt{prepare: service})
+		next.tunnel(t, TunnelStopped)
+		inPlace(t, host, "none")
+	})
 }
 
 // A disconnect whose caller gives up (Ctrl-C) before the busy node took
 // it leaves the record as the node's own choice: the node goes on
 // connecting, and so would a restart in this boot.
 func TestADisconnectTheCallerAbandonsLeavesTheNodesChoiceRecorded(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	host := &memKillSwitches{}
-	rec := &memConnectRecord{}
-	_ = rec.Save(true) // the member connected earlier in this boot
-	inTUN, release := make(chan struct{}), make(chan struct{})
-	entered, released := sync.OnceFunc(func() { close(inTUN) }), sync.OnceFunc(func() { close(release) })
-	b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff),
-		deviceOpt{prepare: func(c *Config, p *Platform) {
-			c.Service, p.ConnectRecord = true, rec
-			virtual := p.NewTUN
-			p.NewTUN = func(name string, mtu int) (wgtun.Device, error) {
-				entered()
-				<-release
-				return virtual(name, mtu)
-			}
-		}})
-	t.Cleanup(released) // before the node's cleanup waits for it
-	<-inTUN
-	ctx, cancel := context.WithCancel(context.Background())
-	disconnected := make(chan error, 1)
-	go func() { disconnected <- b.node.Disconnect(ctx) }()
-	eventually(t, func() bool { c, ok, _ := rec.Load(); return ok && !c })
-	cancel()
-	if err := <-disconnected; !errors.Is(err, context.Canceled) {
-		t.Errorf("Disconnect: %v, want context.Canceled", err)
-	}
-	if c, ok, _ := rec.Load(); !ok || !c {
-		t.Error("the record says disconnected while the node goes on connecting")
-	}
-	released()
-	b.tunnel(t, TunnelRunning)
-	if c, _, _ := rec.Load(); !c {
-		t.Error("the record says disconnected with the node connected")
-	}
-	inPlace(t, host, "up")
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		host := &memKillSwitches{}
+		rec := &memConnectRecord{}
+		_ = rec.Save(true) // the member connected earlier in this boot
+		inTUN, release := make(chan struct{}), make(chan struct{})
+		entered, released := sync.OnceFunc(func() { close(inTUN) }), sync.OnceFunc(func() { close(release) })
+		b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff),
+			deviceOpt{prepare: func(c *Config, p *Platform) {
+				c.Service, p.ConnectRecord = true, rec
+				virtual := p.NewTUN
+				p.NewTUN = func(name string, mtu int) (wgtun.Device, error) {
+					entered()
+					<-release
+					return virtual(name, mtu)
+				}
+			}})
+		t.Cleanup(released) // before the node's cleanup waits for it
+		<-inTUN
+		ctx, cancel := context.WithCancel(context.Background())
+		disconnected := make(chan error, 1)
+		go func() { disconnected <- b.node.Disconnect(ctx) }()
+		soon(t, func() bool { c, ok, _ := rec.Load(); return ok && !c })
+		cancel()
+		if err := <-disconnected; !errors.Is(err, context.Canceled) {
+			t.Errorf("Disconnect: %v, want context.Canceled", err)
+		}
+		if c, ok, _ := rec.Load(); !ok || !c {
+			t.Error("the record says disconnected while the node goes on connecting")
+		}
+		released()
+		b.tunnel(t, TunnelRunning)
+		if c, _, _ := rec.Load(); !c {
+			t.Error("the record says disconnected with the node connected")
+		}
+		inPlace(t, host, "up")
+	})
 }
 
 // A server starting on a host a device run left its kill switch and resolver

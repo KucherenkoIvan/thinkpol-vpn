@@ -44,6 +44,7 @@ type target struct {
 
 	mu    sync.Mutex
 	conns []*recorder
+	news  chan struct{} // closed and replaced at each connection and each read
 }
 
 var (
@@ -146,7 +147,7 @@ func startTarget(address string, idle time.Duration, failed func(c *net.TCPConn,
 	if err != nil {
 		return nil, err
 	}
-	tg := &target{ln: ln, cert: targetCert.Leaf, idle: idle, failed: failed}
+	tg := &target{ln: ln, cert: targetCert.Leaf, idle: idle, failed: failed, news: make(chan struct{})}
 	cfg := &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{targetCert},
@@ -165,7 +166,7 @@ func startTarget(address string, idle time.Duration, failed func(c *net.TCPConn,
 }
 
 func (tg *target) serve(c net.Conn, cfg *tls.Config) {
-	rec := &recorder{Conn: c, done: make(chan struct{})}
+	rec := &recorder{Conn: c, tg: tg, done: make(chan struct{})}
 	defer func() {
 		_ = c.Close()
 		close(rec.done)
@@ -173,6 +174,7 @@ func (tg *target) serve(c net.Conn, cfg *tls.Config) {
 	_ = c.SetDeadline(time.Now().Add(tg.idle))
 	tg.mu.Lock()
 	tg.conns = append(tg.conns, rec)
+	tg.changedLocked()
 	greeting := tg.greeting
 	tg.mu.Unlock()
 	tc := tls.Server(rec, cfg)
@@ -209,42 +211,46 @@ func (tg *target) received() [][]byte {
 	return out
 }
 
-// receivedExactly waits for a connection to the target to have sent it
-// exactly stream, and reports whether one did.
-func (tg *target) receivedExactly(stream []byte) bool {
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		for _, b := range tg.received() {
-			if bytes.Equal(b, stream) {
-				return true
+func (tg *target) changedLocked() {
+	close(tg.news)
+	tg.news = make(chan struct{})
+}
+
+// await waits for a connection to the target to have sent it what is says,
+// and returns it, or nil after 5 s.
+func (tg *target) await(is func(sent []byte) bool) *recorder {
+	deadline := time.After(5 * time.Second)
+	for {
+		tg.mu.Lock()
+		conns, news := slices.Clone(tg.conns), tg.news
+		tg.mu.Unlock()
+		for _, r := range conns {
+			if is(r.bytes()) {
+				return r
 			}
 		}
-		time.Sleep(20 * time.Millisecond)
+		select {
+		case <-news:
+		case <-deadline:
+			return nil
+		}
 	}
-	return false
 }
+
+// receivedExactly waits for a connection to the target to have sent it
+// exactly stream, and reports whether one did.
+func (tg *target) receivedExactly(stream []byte) bool { return tg.connWith(stream) != nil }
 
 // connWith waits for a connection to the target to have sent it exactly
 // stream, and returns it, or nil.
 func (tg *target) connWith(stream []byte) *recorder {
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		tg.mu.Lock()
-		conns := slices.Clone(tg.conns)
-		tg.mu.Unlock()
-		for _, r := range conns {
-			if bytes.Equal(r.bytes(), stream) {
-				return r
-			}
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	return nil
+	return tg.await(func(sent []byte) bool { return bytes.Equal(sent, stream) })
 }
 
 // recorder keeps what was read from a connection.
 type recorder struct {
 	net.Conn
+	tg   *target
 	mu   sync.Mutex
 	buf  []byte
 	done chan struct{} // closed once the target is done with the connection
@@ -257,6 +263,9 @@ func (r *recorder) Read(p []byte) (int, error) {
 		r.buf = append(r.buf, p[:n]...)
 	}
 	r.mu.Unlock()
+	r.tg.mu.Lock()
+	r.tg.changedLocked()
+	r.tg.mu.Unlock()
 	return n, err
 }
 

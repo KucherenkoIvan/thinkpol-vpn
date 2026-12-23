@@ -14,10 +14,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
@@ -1824,83 +1826,85 @@ func TestCloseKeepsAnOwedReferenceItCantRelease(t *testing.T) {
 }
 
 func TestWatchSignalsWhenTheGuardBreaks(t *testing.T) {
-	r := newRig(t)
-	g := newIPv6Guard(r.pf, r.store(), 10*time.Millisecond, ownAddrs)
-	ctx, cancel := context.WithCancel(context.Background())
-	ch, err := g.Watch(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	quiet := func() {
-		t.Helper()
-		select {
-		case <-ch:
-			t.Fatal("signalled for a whole guard")
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	signalled := func(what string) {
-		t.Helper()
-		select {
-		case <-ch:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("%s: no signal", what)
-		}
-	}
-	apply := func() {
-		t.Helper()
-		if err := g.Apply(context.Background(), exempt(t)); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		g := newIPv6Guard(r.pf, r.store(), guardPoll, ownAddrs)
+		ctx, cancel := context.WithCancel(context.Background())
+		ch, err := g.Watch(ctx)
+		if err != nil {
 			t.Fatal(err)
 		}
-		for len(ch) > 0 { // a poll that ran before the Apply
-			<-ch
+		signalled := func() bool {
+			bubble.Pass(guardPoll)
+			select {
+			case <-ch:
+				return true
+			default:
+				return false
+			}
 		}
-	}
-	// Nothing applied yet: nothing to say.
-	quiet()
-	// A failed Apply is due a retry.
-	r.pf.failOn("-f", errFake)
-	if err := g.Apply(context.Background(), exempt(t)); err == nil {
-		t.Fatal("applied")
-	}
-	signalled("a failed load")
-	r.pf.failOn("-f", nil)
-	apply()
-	quiet()
-	for _, c := range []struct {
-		what   string
-		change func()
-	}{
-		{"an entry added", func() {
-			a := r.pf.anchor(GuardAnchor)
-			a.tables[exemptTable] = append(a.tables[exemptTable], "::/0")
-			r.pf.setAnchor(GuardAnchor, a)
-		}},
-		{"a rule replaced", func() {
-			a := r.pf.anchor(GuardAnchor)
-			a.rules[len(a.rules)-1] = "pass out quick inet6 all"
-			r.pf.setAnchor(GuardAnchor, a)
-		}},
-		{"pf disabled", r.pf.disable},
-		{"the hook gone", func() { r.pf.set(func(f *fakePF) { f.main = nil }) }},
-		{"a quick pass above the hook", func() {
-			r.pf.set(func(f *fakePF) { f.main = append([]string{"pass out quick all"}, stockMain...) })
-		}},
-		{"an interface skipped", func() { r.pf.set(func(f *fakePF) { f.skip = []string{"en0"} }) }},
-		{"an anchor before the guard's", func() { r.pf.setAnchor("com.apple/0.before", &fakeAnchor{}) }},
-	} {
-		c.change()
-		signalled(c.what)
-		r.pf.set(func(f *fakePF) {
-			f.main, f.skip = stockMain, nil
-			delete(f.anchors, "com.apple/0.before")
-		})
+		quiet := func() {
+			t.Helper()
+			if signalled() {
+				t.Fatal("signalled for a whole guard")
+			}
+		}
+		apply := func() {
+			t.Helper()
+			if err := g.Apply(context.Background(), exempt(t)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Nothing applied yet: nothing to say.
+		quiet()
+		// A failed Apply is due a retry.
+		r.pf.failOn("-f", errFake)
+		if err := g.Apply(context.Background(), exempt(t)); err == nil {
+			t.Fatal("applied")
+		}
+		if !signalled() {
+			t.Fatal("a failed load: no signal")
+		}
+		r.pf.failOn("-f", nil)
 		apply()
 		quiet()
-	}
-	cancel()
-	for range ch {
-	}
+		for _, c := range []struct {
+			what   string
+			change func()
+		}{
+			{"an entry added", func() {
+				a := r.pf.anchor(GuardAnchor)
+				a.tables[exemptTable] = append(a.tables[exemptTable], "::/0")
+				r.pf.setAnchor(GuardAnchor, a)
+			}},
+			{"a rule replaced", func() {
+				a := r.pf.anchor(GuardAnchor)
+				a.rules[len(a.rules)-1] = "pass out quick inet6 all"
+				r.pf.setAnchor(GuardAnchor, a)
+			}},
+			{"pf disabled", r.pf.disable},
+			{"the hook gone", func() { r.pf.set(func(f *fakePF) { f.main = nil }) }},
+			{"a quick pass above the hook", func() {
+				r.pf.set(func(f *fakePF) { f.main = append([]string{"pass out quick all"}, stockMain...) })
+			}},
+			{"an interface skipped", func() { r.pf.set(func(f *fakePF) { f.skip = []string{"en0"} }) }},
+			{"an anchor before the guard's", func() { r.pf.setAnchor("com.apple/0.before", &fakeAnchor{}) }},
+		} {
+			c.change()
+			if !signalled() {
+				t.Fatalf("%s: no signal", c.what)
+			}
+			r.pf.set(func(f *fakePF) {
+				f.main, f.skip = stockMain, nil
+				delete(f.anchors, "com.apple/0.before")
+			})
+			apply()
+			quiet()
+		}
+		cancel()
+		for range ch {
+		}
+	})
 }
 
 // pfctl's stderr past what an error quotes is cut at a word, so an

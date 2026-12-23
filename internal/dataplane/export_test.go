@@ -3,7 +3,7 @@ package dataplane
 import (
 	"net/netip"
 	"sync/atomic"
-	"time"
+	"testing"
 
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 
@@ -44,22 +44,17 @@ func RouteDefaultsToOverlayForTest(e *Engine) {
 	}
 }
 
-// SetInterfaceTimingForTest paces the interface's re-applies.
-func SetInterfaceTimingForTest(e *Engine, debounce, cooldown, retry time.Duration) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.ifcTiming = interfaceTiming{debounce: debounce, cooldown: cooldown, retry: retry}
-}
-
 // IPv6OffCodeForTest is ipv6OffCode.
 var IPv6OffCodeForTest = ipv6OffCode
 
 // FailRouterTablesForTest makes the router refuse every table while fail
 // is set: the table names an egress of another router.
-func FailRouterTablesForTest(e *Engine, fail *atomic.Bool) {
+func FailRouterTablesForTest(t *testing.T, e *Engine, fail *atomic.Bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	foreign, err := router.New(tuntest.NewChannelTUN().TUN()).NewEgress("foreign", 1280)
+	other := router.New(tuntest.NewChannelTUN().TUN())
+	t.Cleanup(func() { _ = other.Close() })
+	foreign, err := other.NewEgress("foreign", 1280)
 	if err != nil {
 		panic(err)
 	}

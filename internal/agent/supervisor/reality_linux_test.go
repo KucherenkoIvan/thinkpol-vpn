@@ -77,7 +77,8 @@ func realityServe(ctx context.Context, s worker.Session) error {
 				go acceptStreamLinks(ctx, tl, say)
 			}
 			say("listeners %d", len(serving))
-		case <-s.SharedCounters:
+		case c := <-s.SharedCounters:
+			say("shared replayed=%d", c.Replayed)
 		}
 	}
 }
@@ -167,6 +168,7 @@ func (c recordingConn) Read(p []byte) (int, error) {
 	c.mu.Lock()
 	c.buf.Write(p[:n])
 	c.mu.Unlock()
+	_, _ = supervisor.Heard.Write(nil)
 	return n, err
 }
 
@@ -174,20 +176,17 @@ func (c recordingConn) Read(p []byte) (int, error) {
 // exactly what stream returns (read again each time: a tap may still be
 // passing its last bytes on).
 func (tg *realityTarget) receivedWhole(stream func() []byte) bool {
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	return supervisor.Heard.Until(5*time.Second, func() error {
 		stream := stream()
 		tg.mu.Lock()
+		defer tg.mu.Unlock()
 		for _, b := range tg.conns {
 			if len(stream) > 0 && bytes.Equal(b.Bytes(), stream) {
-				tg.mu.Unlock()
-				return true
+				return nil
 			}
 		}
-		tg.mu.Unlock()
-		time.Sleep(20 * time.Millisecond)
-	}
-	return false
+		return errors.New("none")
+	}) == nil
 }
 
 // streamTap passes one connection through to address and keeps what the
@@ -309,6 +308,7 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 	spA, spB := realitySpace(t, reg, a1, a2), realitySpace(t, reg, b1)
 	o := options([]string{envReality + "=1"})
 	o.Transports = reg
+	o.CountersInterval = 200 * time.Millisecond
 	s, err := supervisor.New(o)
 	if err != nil {
 		t.Fatal(err)
@@ -326,7 +326,7 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 	}
 	waitReady(t, s, spA.ID, spB.ID)
 	for _, sp := range []sharedSpace{spA, spB} {
-		eventually(t, 10*time.Second, "the worker serving the listener", func() error {
+		supervisor.Await(t, 10*time.Second, "the worker serving the listener", func() error {
 			if !hasLine(s, sp.ID, "listeners 1") || !hasLine(s, sp.ID, "config links=") {
 				return fmt.Errorf("output %q", s.Output(sp.ID))
 			}
@@ -361,7 +361,7 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 	for _, sp := range []sharedSpace{spA, spB} {
 		for _, d := range sp.Dialers {
 			id := transport.Identity{Space: transport.SpaceID(sp.ID), Node: transport.NodeID(d.Node)}
-			eventually(t, 10*time.Second, "the link at its worker", func() error {
+			supervisor.Await(t, 10*time.Second, "the link at its worker", func() error {
 				if !hasLine(s, sp.ID, "accepted "+id.String()) || !hasLine(s, sp.ID, "packet "+id.String()+" hello from "+d.Node.String()) {
 					return fmt.Errorf("output %q", probeLines(s, sp.ID))
 				}
@@ -399,7 +399,7 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 	if _, err := dial(tp.ln.Addr().String(), a1); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, 10*time.Second, "a1's second link", func() error {
+	supervisor.Await(t, 10*time.Second, "a1's second link", func() error {
 		if n := strings.Count(strings.Join(probeLines(s, spA.ID), "\n"), "accepted "+transport.Identity{Space: transport.SpaceID(spA.ID), Node: transport.NodeID(a1.Node)}.String()); n != 2 {
 			return fmt.Errorf("accepted %d times", n)
 		}
@@ -418,7 +418,7 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 		t.Error("the replay didn't reach the target raw and whole")
 	}
 	// The stranger counted on the listener, the replay as space A's.
-	eventually(t, 5*time.Second, "the stranger and the replay counted", func() error {
+	supervisor.Await(t, 5*time.Second, "the stranger and the replay counted", func() error {
 		if ls := s.Listeners(); len(ls) != 1 || ls[0].Unauthenticated != 1 || ls[0].Routed != 4 {
 			return fmt.Errorf("listeners %+v", ls)
 		}

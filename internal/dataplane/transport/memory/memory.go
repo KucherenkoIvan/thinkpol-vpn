@@ -367,8 +367,12 @@ func (e *end) carry() {
 			}
 		}
 		if w.closing {
-			// A close read before the data it follows would drop it.
-			for drain := time.Now().Add(time.Second); e.other.in.Len() > 0 && time.Now().Before(drain); {
+			// A close read before the data it follows would drop it, the packet
+			// a reader has taken and not yet returned included: hence a wait
+			// after the queue is empty too.
+			drain := time.Now().Add(time.Second)
+			for empty := false; !empty && time.Now().Before(drain); {
+				empty = e.other.in.Len() == 0
 				select {
 				case <-gone:
 					return

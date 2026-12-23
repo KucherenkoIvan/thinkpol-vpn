@@ -11,6 +11,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 )
 
 // fakeHost keeps one rule, as the registry does.
@@ -112,13 +114,13 @@ func TestTheNameRuleComesAndGoes(t *testing.T) {
 
 		h.do(func() { h.ups = uplink(office) })
 		h.changed <- struct{}{}
-		time.Sleep(time.Second) // the fake clock's: far below the periodic check
+		bubble.Sleep(time.Second) // far below the periodic check
 		if !slices.Equal(told, []netip.Addr{office}) {
 			t.Errorf("another network's resolver: told %v, want %v", told, office)
 		}
 
 		_ = h.removeRule() // another program
-		time.Sleep(windowsCheckEvery)
+		bubble.Sleep(windowsCheckEvery)
 		if !h.has(".home.internal") {
 			t.Error("a rule taken away isn't written again")
 		}
@@ -154,7 +156,7 @@ func TestGroupPolicysRulesAreAProblem(t *testing.T) {
 			t.Errorf("problem %v, want names unresolved and nothing unprotected", s.Problem())
 		}
 		h.do(func() { h.policy = false })
-		time.Sleep(windowsCheckEvery + time.Second)
+		bubble.Sleep(windowsCheckEvery + time.Second)
 		if p := s.Problem(); p != nil {
 			t.Errorf("the policy is gone, still: %v", p)
 		}
@@ -178,12 +180,12 @@ func TestWindowsUpstreamsThatCantBeReadAreStale(t *testing.T) {
 			t.Errorf("problem %v, told %d times, want stale and nothing told", s.Problem(), told)
 		}
 		h.do(func() { h.readErr = nil }) // offline: no servers, yet an answer
-		time.Sleep(windowsCheckEvery + time.Second)
+		bubble.Sleep(windowsCheckEvery + time.Second)
 		if s.Problem() != nil || told != 1 {
 			t.Errorf("a good read: problem %v, told %d times, want none and once", s.Problem(), told)
 		}
 		h.do(func() { h.readErr = errors.New("refused") })
-		time.Sleep(windowsCheckEvery)
+		bubble.Sleep(windowsCheckEvery)
 		if !errors.Is(s.Problem(), ErrUpstreamsStale) || told != 1 {
 			t.Errorf("a bad read after it: problem %v, told %d times, want stale and nothing told", s.Problem(), told)
 		}

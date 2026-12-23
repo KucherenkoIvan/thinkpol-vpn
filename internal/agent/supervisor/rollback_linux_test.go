@@ -6,9 +6,12 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -103,24 +106,11 @@ func probeOptions(t *testing.T) Options {
 		StopTimeout:   3 * time.Second,
 		PidsMax:       512,
 		MemoryMax:     256 << 20,
+		Log:           slog.New(slog.NewTextHandler(Heard, nil)),
+		Output:        func(netmap.SpaceID) io.Writer { return Heard },
 		RuntimeDir:    t.TempDir(),
 		Uplink:        func() (egress.Uplink, error) { return egress.Uplink{Name: "lo", IPv4: true}, nil },
 		failIsolation: &rebuildFailer{err: errInjected},
-	}
-}
-
-func waitFor(t *testing.T, timeout time.Duration, what string, cond func() error) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for {
-		err := cond()
-		if err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: %v", what, err)
-		}
-		time.Sleep(50 * time.Millisecond)
 	}
 }
 
@@ -129,7 +119,7 @@ func waitFor(t *testing.T, timeout time.Duration, what string, cond func() error
 func readyPID(t *testing.T, s *Supervisor, space netmap.SpaceID, not int) int {
 	t.Helper()
 	var pid int
-	waitFor(t, 25*time.Second, "the worker ready", func() error {
+	Await(t, 25*time.Second, "the worker ready", func() error {
 		for _, w := range s.Workers() {
 			if w.Space == space && w.Ready && w.PID != 0 && w.PID != not {
 				pid = w.PID
@@ -154,7 +144,7 @@ func spaceTableOf(pid int) (string, error) {
 // doesn't (forwards).
 func awaitSpaceTable(t *testing.T, pid int, forwards bool, timeout time.Duration) {
 	t.Helper()
-	waitFor(t, timeout, fmt.Sprintf("the space's table forwarding egress: %v", forwards), func() error {
+	PollKernel(t, timeout, fmt.Sprintf("the space's table forwarding egress: %v", forwards), func() error {
 		table, err := spaceTableOf(pid)
 		if err != nil {
 			return err
@@ -201,7 +191,7 @@ func TestEgressAppliedAfterAFailedTableRebuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	pid := readyPID(t, s, space, 0)
-	waitFor(t, 10*time.Second, "the first config", func() error {
+	Await(t, 10*time.Second, "the first config", func() error {
 		if got := configsGot(s, space); len(got) != 1 || got[0] != sum(first) {
 			return fmt.Errorf("got %q", got)
 		}
@@ -218,24 +208,31 @@ func TestEgressAppliedAfterAFailedTableRebuild(t *testing.T) {
 		t.Fatalf("SetSpaces with the rebuild failing: %v", err)
 	}
 	s.opts.failIsolation.disarm()
-	firstThenSecond := func() error {
-		if got := configsGot(s, space); len(got) != 2 || got[0] != sum(first) || got[1] != sum(second) {
-			return fmt.Errorf("configs the worker got %q, want the first then the second, once each", got)
+	got := func(want ...[]byte) func() error {
+		return func() error {
+			var sums []string
+			for _, c := range want {
+				sums = append(sums, sum(c))
+			}
+			if got := configsGot(s, space); !slices.Equal(got, sums) {
+				return fmt.Errorf("configs the worker got %q, want %q", got, sums)
+			}
+			return nil
 		}
-		return nil
 	}
-	waitFor(t, 10*time.Second, "the second config", firstThenSecond)
+	Await(t, 10*time.Second, "the second config", got(first, second))
 	if err := s.SetSpaces(want); err != nil {
 		t.Fatalf("SetSpaces again: %v", err)
 	}
 	awaitSpaceTable(t, pid, true, 10*time.Second)
 
-	// For anything still on its way to the worker: a config that isn't
-	// sent is an absence no watcher can see.
-	time.Sleep(time.Second)
-	if err := firstThenSecond(); err != nil {
-		t.Error(err)
+	// Nothing else was sent before the third.
+	third := []byte("third config")
+	want[0].Config = third
+	if err := s.SetSpaces(want); err != nil {
+		t.Fatal(err)
 	}
+	Await(t, 10*time.Second, "the third config", got(first, second, third))
 	s.mu.Lock()
 	inbound := s.workers[space].inbound
 	s.mu.Unlock()

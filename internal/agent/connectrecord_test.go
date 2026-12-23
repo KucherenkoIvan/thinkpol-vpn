@@ -7,6 +7,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 
 	"google.golang.org/protobuf/proto"
 
@@ -20,102 +21,106 @@ import (
 // connect-on-boot says by then; a boot starts as connect-on-boot says.
 // Run by hand, -connect decides every start and nothing is recorded.
 func TestARestartInTheSameBootKeepsTheLastConnectRequest(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	ctx := context.Background()
-	dir := filepath.Join(trusteddirtest.TempDir(t), "thinkpol")
-	// The service, the device's connect-on-boot on or off ("": run by
-	// hand); startDevice's connect argument (-connect) is given the other
-	// way, to show it isn't read.
-	service := func(boot, onBoot string) deviceOpt {
-		return deviceOpt{prepare: func(c *Config, p *Platform) {
-			c.Service = onBoot != ""
-			if onBoot != "" {
-				writePreferences(t, *c, &preferencesv1.Preferences{ConnectOnBoot: proto.Bool(onBoot == "on")})
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		ctx := context.Background()
+		dir := filepath.Join(trusteddirtest.TempDir(t), "thinkpol")
+		// The service, the device's connect-on-boot on or off ("": run by
+		// hand); startDevice's connect argument (-connect) is given the other
+		// way, to show it isn't read.
+		service := func(boot, onBoot string) deviceOpt {
+			return deviceOpt{prepare: func(c *Config, p *Platform) {
+				c.Service = onBoot != ""
+				if onBoot != "" {
+					writePreferences(t, *c, &preferencesv1.Preferences{ConnectOnBoot: proto.Bool(onBoot == "on")})
+				}
+				p.ConnectRecord = fileConnectRecord{dir: dir, boot: bootOf(boot)}
+			}}
+		}
+		restart := func(b *deviceNode) {
+			t.Helper()
+			b.stop()
+			if err := <-b.done; err != nil {
+				t.Fatal(err)
 			}
-			p.ConnectRecord = fileConnectRecord{dir: dir, boot: bootOf(boot)}
-		}}
-	}
-	restart := func(b *deviceNode) {
-		t.Helper()
-		b.stop()
-		if err := <-b.done; err != nil {
+			b.done <- nil // for the cleanup
+		}
+
+		// Installed as a service: connect-on-boot off. The member connects.
+		b := startDevice(t, s, reg, true, service("boot-1", "off"))
+		b.tunnel(t, TunnelStopped)
+		if err := b.node.Connect(ctx); err != nil {
 			t.Fatal(err)
 		}
-		b.done <- nil // for the cleanup
-	}
+		restart(b)
 
-	// Installed as a service: connect-on-boot off. The member connects.
-	b := startDevice(t, s, reg, true, service("boot-1", "off"))
-	b.tunnel(t, TunnelStopped)
-	if err := b.node.Connect(ctx); err != nil {
-		t.Fatal(err)
-	}
-	restart(b)
+		// Restarted in the same boot: connected again, though configured off.
+		b = startDevice(t, s, reg, false, service("boot-1", "off"))
+		b.tunnel(t, TunnelRunning)
+		if err := b.node.Disconnect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		restart(b)
 
-	// Restarted in the same boot: connected again, though configured off.
-	b = startDevice(t, s, reg, false, service("boot-1", "off"))
-	b.tunnel(t, TunnelRunning)
-	if err := b.node.Disconnect(ctx); err != nil {
-		t.Fatal(err)
-	}
-	restart(b)
+		// An explicit disconnect isn't undone by connect-on-boot turned on.
+		b = startDevice(t, s, reg, true, service("boot-1", "on"))
+		b.tunnel(t, TunnelStopped)
+		restart(b)
 
-	// An explicit disconnect isn't undone by connect-on-boot turned on.
-	b = startDevice(t, s, reg, true, service("boot-1", "on"))
-	b.tunnel(t, TunnelStopped)
-	restart(b)
+		// Run by hand: -connect decides, and nothing is recorded (the
+		// service's start below still finds the disconnect).
+		b = startDevice(t, s, reg, true, service("boot-1", ""))
+		b.tunnel(t, TunnelRunning)
+		if err := b.node.Connect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		restart(b)
+		b = startDevice(t, s, reg, true, service("boot-1", "on"))
+		b.tunnel(t, TunnelStopped)
+		restart(b)
 
-	// Run by hand: -connect decides, and nothing is recorded (the
-	// service's start below still finds the disconnect).
-	b = startDevice(t, s, reg, true, service("boot-1", ""))
-	b.tunnel(t, TunnelRunning)
-	if err := b.node.Connect(ctx); err != nil {
-		t.Fatal(err)
-	}
-	restart(b)
-	b = startDevice(t, s, reg, true, service("boot-1", "on"))
-	b.tunnel(t, TunnelStopped)
-	restart(b)
-
-	// The next boot starts as connect-on-boot says, and its first start
-	// records that: a restart in the boot keeps it, whatever
-	// connect-on-boot says by then.
-	b = startDevice(t, s, reg, false, service("boot-2", "on"))
-	b.tunnel(t, TunnelRunning)
-	restart(b)
-	b = startDevice(t, s, reg, true, service("boot-2", "off"))
-	b.tunnel(t, TunnelRunning)
-	restart(b)
-	b = startDevice(t, s, reg, true, service("boot-3", "off"))
-	b.tunnel(t, TunnelStopped)
-	restart(b)
-	b = startDevice(t, s, reg, false, service("boot-3", "on"))
-	b.tunnel(t, TunnelStopped)
+		// The next boot starts as connect-on-boot says, and its first start
+		// records that: a restart in the boot keeps it, whatever
+		// connect-on-boot says by then.
+		b = startDevice(t, s, reg, false, service("boot-2", "on"))
+		b.tunnel(t, TunnelRunning)
+		restart(b)
+		b = startDevice(t, s, reg, true, service("boot-2", "off"))
+		b.tunnel(t, TunnelRunning)
+		restart(b)
+		b = startDevice(t, s, reg, true, service("boot-3", "off"))
+		b.tunnel(t, TunnelStopped)
+		restart(b)
+		b = startDevice(t, s, reg, false, service("boot-3", "on"))
+		b.tunnel(t, TunnelStopped)
+	})
 }
 
 // A Connect that fails leaves the device down, and the record says so: a
 // restart in the boot doesn't connect on a request that never took.
 func TestAFailedConnectIsRecordedDown(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	rec := &memConnectRecord{}
-	b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, p *Platform) {
-		c.Service = true
-		p.ConnectRecord = rec
-	}})
-	b.tunnel(t, TunnelStopped)
-	b.failTUN <- struct{}{}
-	var se *StartError
-	if err := b.node.Connect(context.Background()); !errors.As(err, &se) {
-		t.Fatalf("got %v, want a StartError", err)
-	}
-	b.tunnel(t, TunnelStopped)
-	if c, ok, _ := rec.Load(); !ok || c {
-		t.Fatalf("after a failed Connect the record says connect %v (recorded %v)", c, ok)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		rec := &memConnectRecord{}
+		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, p *Platform) {
+			c.Service = true
+			p.ConnectRecord = rec
+		}})
+		b.tunnel(t, TunnelStopped)
+		b.failTUN <- struct{}{}
+		var se *StartError
+		if err := b.node.Connect(context.Background()); !errors.As(err, &se) {
+			t.Fatalf("got %v, want a StartError", err)
+		}
+		b.tunnel(t, TunnelStopped)
+		if c, ok, _ := rec.Load(); !ok || c {
+			t.Fatalf("after a failed Connect the record says connect %v (recorded %v)", c, ok)
+		}
+	})
 }
 
 func TestTheServiceNeedsTheAPI(t *testing.T) {
@@ -139,26 +144,28 @@ func TestTheServiceNeedsTheAPI(t *testing.T) {
 // A request taken while the device is out of its space is recorded too:
 // it is what a restart comes back to.
 func TestARequestWhileRemovedIsRecorded(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	rec := &memConnectRecord{}
-	b := startDevice(t, s, reg, false, deviceOpt{prepare: func(c *Config, p *Platform) {
-		writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
-		c.Service = true
-		p.ConnectRecord = rec
-	}})
-	if err := b.node.Connect(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if c, ok, _ := rec.Load(); !ok || !c {
-		t.Fatalf("after a Connect while removed: %v %v", c, ok)
-	}
-	if err := b.node.Disconnect(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if c, ok, _ := rec.Load(); !ok || c {
-		t.Fatalf("after a Disconnect while removed: %v %v", c, ok)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		rec := &memConnectRecord{}
+		b := startDevice(t, s, reg, false, deviceOpt{prepare: func(c *Config, p *Platform) {
+			writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
+			c.Service = true
+			p.ConnectRecord = rec
+		}})
+		if err := b.node.Connect(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if c, ok, _ := rec.Load(); !ok || !c {
+			t.Fatalf("after a Connect while removed: %v %v", c, ok)
+		}
+		if err := b.node.Disconnect(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if c, ok, _ := rec.Load(); !ok || c {
+			t.Fatalf("after a Disconnect while removed: %v %v", c, ok)
+		}
+	})
 }
 
 // Connect-on-boot is the member's toggle: set through the node (the local
@@ -166,68 +173,70 @@ func TestARequestWhileRemovedIsRecorded(t *testing.T) {
 // status, and read at the next boot's first start, not before. A server
 // refuses it.
 func TestConnectOnBootIsTheDevicesToggle(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	dir := filepath.Join(trusteddirtest.TempDir(t), "thinkpol")
-	var data string
-	service := func(boot string) deviceOpt {
-		return deviceOpt{prepare: func(c *Config, p *Platform) {
-			if data == "" {
-				data = c.DataDir
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		dir := filepath.Join(trusteddirtest.TempDir(t), "thinkpol")
+		var data string
+		service := func(boot string) deviceOpt {
+			return deviceOpt{prepare: func(c *Config, p *Platform) {
+				if data == "" {
+					data = c.DataDir
+				}
+				c.DataDir, c.Service = data, true
+				p.ConnectRecord = fileConnectRecord{dir: dir, boot: bootOf(boot)}
+			}}
+		}
+		restart := func(b *deviceNode) {
+			t.Helper()
+			b.stop()
+			if err := <-b.done; err != nil {
+				t.Fatal(err)
 			}
-			c.DataDir, c.Service = data, true
-			p.ConnectRecord = fileConnectRecord{dir: dir, boot: bootOf(boot)}
-		}}
-	}
-	restart := func(b *deviceNode) {
-		t.Helper()
-		b.stop()
-		if err := <-b.done; err != nil {
+			b.done <- nil // for the cleanup
+		}
+
+		// No preferences: off. Turned on, it is stored and shown, and this
+		// boot's device stays as it is.
+		b := startDevice(t, s, reg, true, service("boot-1"))
+		b.tunnel(t, TunnelStopped)
+		if b.node.Status().ConnectOnBoot {
+			t.Fatal("connect-on-boot on without preferences")
+		}
+		if err := b.node.SetConnectOnBoot(true); err != nil {
 			t.Fatal(err)
 		}
-		b.done <- nil // for the cleanup
-	}
+		if !b.node.Status().ConnectOnBoot {
+			t.Fatal("the status doesn't show connect-on-boot on")
+		}
+		b.tunnel(t, TunnelStopped)
+		restart(b)
+		b = startDevice(t, s, reg, true, service("boot-1"))
+		b.tunnel(t, TunnelStopped) // the same boot: as it was left
 
-	// No preferences: off. Turned on, it is stored and shown, and this
-	// boot's device stays as it is.
-	b := startDevice(t, s, reg, true, service("boot-1"))
-	b.tunnel(t, TunnelStopped)
-	if b.node.Status().ConnectOnBoot {
-		t.Fatal("connect-on-boot on without preferences")
-	}
-	if err := b.node.SetConnectOnBoot(true); err != nil {
-		t.Fatal(err)
-	}
-	if !b.node.Status().ConnectOnBoot {
-		t.Fatal("the status doesn't show connect-on-boot on")
-	}
-	b.tunnel(t, TunnelStopped)
-	restart(b)
-	b = startDevice(t, s, reg, true, service("boot-1"))
-	b.tunnel(t, TunnelStopped) // the same boot: as it was left
+		// The next boot connects; turned off, the one after stays down.
+		restart(b)
+		b = startDevice(t, s, reg, false, service("boot-2"))
+		b.tunnel(t, TunnelRunning)
+		if err := b.node.SetConnectOnBoot(false); err != nil {
+			t.Fatal(err)
+		}
+		b.tunnel(t, TunnelRunning)
+		restart(b)
+		b = startDevice(t, s, reg, true, service("boot-3"))
+		b.tunnel(t, TunnelStopped)
+		if b.node.Status().ConnectOnBoot {
+			t.Fatal("connect-on-boot still on")
+		}
 
-	// The next boot connects; turned off, the one after stays down.
-	restart(b)
-	b = startDevice(t, s, reg, false, service("boot-2"))
-	b.tunnel(t, TunnelRunning)
-	if err := b.node.SetConnectOnBoot(false); err != nil {
-		t.Fatal(err)
-	}
-	b.tunnel(t, TunnelRunning)
-	restart(b)
-	b = startDevice(t, s, reg, true, service("boot-3"))
-	b.tunnel(t, TunnelStopped)
-	if b.node.Status().ConnectOnBoot {
-		t.Fatal("connect-on-boot still on")
-	}
-
-	// A server serves whenever it runs.
-	a, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, testPlatform())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.SetConnectOnBoot(true); !errors.Is(err, ErrServerMode) {
-		t.Fatalf("a server: %v", err)
-	}
+		// A server serves whenever it runs.
+		a, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, testPlatform())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.SetConnectOnBoot(true); !errors.Is(err, ErrServerMode) {
+			t.Fatalf("a server: %v", err)
+		}
+	})
 }
