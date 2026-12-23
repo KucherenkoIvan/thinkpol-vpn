@@ -34,22 +34,19 @@
 // with default, so every destination has an action.
 //
 // Each device can override it locally (the "what goes through the tunnel"
-// switch): its settings ([Local], kept in the device's settings file,
-// device.json in the state directory, written only by the service through
-// the local API; package agent) pick a base, either the space's rules or a
-// preset, and the device's own rules go ahead of it. Local's text form is
-// what devices kept in rules.local before, read once to carry it over.
-// [Effective] puts them in order. The presets ([PresetRules]):
+// switch): its settings ([Local], package agent's) pick a base, either the
+// space's rules or a preset ([SplitTunnel]), and the device's own rules go
+// ahead of it. [Effective] puts them in order. The presets ([PresetRules]):
 //
-//   - everything: local → direct, default → chain:<the presets' chain>;
-//   - all but domestic: the same with geoip:<domestic> → direct after
+//   - off: local → direct, default → chain:<the presets' chain>;
+//   - domestic-direct: the same with geoip:<domestic> → direct after
 //     local.
 //
 // A preset the map can't build fails closed, never back to the space's
 // rules, which may send more around the tunnel than the device asked for:
-// "all but domestic" without a domestic list is "everything", and either
+// "domestic-direct" without a domestic list is "off", and either
 // without a chain sends only local direct and blocks the rest
-// ([ErrPresetUnavailable]).
+// ([ErrSplitTunnelUnavailable]).
 //
 // Rules don't raise the section reader (netmap.SectionReader): a node too
 // old to know them ignores them and routes nothing outside the overlay
@@ -67,8 +64,8 @@
 // one another or the overlay, so a longest-prefix match (the router's)
 // finds exactly the action of the first matching rule. The rest of the
 // world around a country's list fragments into many times its prefixes, so
-// the /0 keeps the table at about the size of the list: RU's "all but
-// domestic" is some 22 thousand routes. [Table.Direct] is the set
+// the /0 keeps the table at about the size of the list: RU's
+// "domestic-direct" is some 22 thousand routes. [Table.Direct] is the set
 // route-table mode installs around the tunnel.
 //
 // Route-table mode matches addresses only. Rules it can't enforce are kept

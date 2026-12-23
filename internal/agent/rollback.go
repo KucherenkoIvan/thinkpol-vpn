@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
@@ -52,18 +51,19 @@ func (r rollbackRefused) Unwrap() error { return r.Err }
 // posture from coming back: a service that starts again in this boot comes up
 // disconnected, and only the kill-switch toggle puts the kill switch back. That is
 // recorded first, so a rollback cut short still settles it. Every part is tried
-// whatever failed before. The settings in stateDir only word the report.
-func Rollback(p Platform, stateDir string) (*RollbackReport, error) {
+// whatever failed before. The settings of the node cfg locates only
+// word the report.
+func Rollback(p Platform, cfg Config) (*RollbackReport, error) {
 	if err := Supported(ModeDevice); err != nil {
 		return nil, err
 	}
 	if os.Geteuid() != 0 {
 		return nil, ErrRollbackNeedsRoot
 	}
-	return rollback(p, stateDir)
+	return rollback(p, cfg)
 }
 
-func rollback(p Platform, stateDir string) (*RollbackReport, error) {
+func rollback(p Platform, cfg Config) (*RollbackReport, error) {
 	unlock, err := p.LockHost()
 	if errors.Is(err, ErrAnotherAgent) {
 		return nil, rollbackRefused{err}
@@ -72,7 +72,7 @@ func rollback(p Platform, stateDir string) (*RollbackReport, error) {
 		return nil, err
 	}
 	defer unlock()
-	r := &RollbackReport{RecordErr: p.ConnectRecord.Save(false), next: readNextStart(stateDir)}
+	r := &RollbackReport{RecordErr: p.ConnectRecord.Save(false), next: readNextStart(cfg)}
 	r.Parts = p.clearHost()
 	return r, r.err()
 }
@@ -98,12 +98,12 @@ type nextStart struct {
 	err                   error
 }
 
-func readNextStart(dir string) nextStart {
-	cfg, err := readOperatorSettings(dir)
+func readNextStart(cfg Config) nextStart {
+	cfg, err := readOperatorSettings(cfg)
 	if err != nil {
 		return nextStart{err: err}
 	}
-	st, err := LoadState(dir, filepath.Join(dir, MapFileName))
+	st, err := LoadState(cfg)
 	if err != nil {
 		return nextStart{err: err}
 	}
@@ -115,11 +115,7 @@ func readNextStart(dir string) nextStart {
 	case cfg.RouteScope == routetable.RouteScopeOverlay:
 		return nextStart{network: true}
 	}
-	on := cfg.KillSwitch
-	if st.Device.KillSwitch != nil {
-		on = *st.Device.KillSwitch
-	}
-	return nextStart{killSwitch: on}
+	return nextStart{killSwitch: cfg.Defaults.with(st.Preferences).KillSwitch}
 }
 
 func (r *RollbackReport) Print(w io.Writer) error {

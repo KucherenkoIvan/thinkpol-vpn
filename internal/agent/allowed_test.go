@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"sync"
@@ -99,7 +98,7 @@ func TestTheConfigsListsAreWhatIsAllowed(t *testing.T) {
 		`{"mode": "server", "server": {"relay": {}}, "transports": {"reality": {}}}`:                        {Transports: []string{"reality"}, Relay: true},
 		`{"mode": "server", "server": {"egress": {"private_prefixes": []}}, "transports": {"reality": {}}}`: {Transports: []string{"reality"}, Egress: true},
 	} {
-		cfg := Config{StateDir: configDir(t, []byte(file))}
+		cfg := located(configDir(t, []byte(file)))
 		if err := ApplySettings(&cfg, nil); err != nil {
 			t.Errorf("%s: %v", file, err)
 		} else if !reflect.DeepEqual(cfg.Allowed, want) {
@@ -166,6 +165,7 @@ func TestAWorkerForwardsOnlyWithRelayAllowed(t *testing.T) {
 				return len(ns) == 2 && ns[0].Up && ns[1].Up
 			}
 			eventually(t, linked)
+			b.applied(t, 1) // before that its WireGuard has no peer and drops the ping
 			b.ch.Load().Outbound <- packettest.Echo(b4, c4, 7, 1, []byte("ping"))
 			// Counters tell nobody when they change, so this polls.
 			eventually(t, func() bool { return a.status().DataPlane.Path.NoRoute > 0 })
@@ -214,7 +214,7 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 		sec.Node.AllowEgress = true
 		sec.Node.Listeners = append(sec.Node.Listeners, netmap.Listener{Transport: "udp", Address: s.listen})
 	}
-	dir := s.stateDir(t, s.a, 1)
+	dir := s.nodeDir(t, s.a, 1)
 	allowed := Allowed{Transports: []string{memory.Name}, Ingress: true}
 	check := func(n *Node, sup *fakeSupervisor, version uint64, inbound int) {
 		t.Helper()
@@ -250,7 +250,7 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 	check(n, sup, 3, 0)
 
 	stop()
-	writeFile(t, filepath.Join(dir, MapFileName), revoked, 0o644)
+	writeFile(t, located(dir).MapPath(), revoked, 0o600)
 	n, sup, _, _ = startServer(t, s, dir, allowed)
 	check(n, sup, 3, 0)
 }
@@ -263,8 +263,8 @@ func TestAServerTheMapMakesADeviceRunsNothing(t *testing.T) {
 		a.Node.Kind, a.Node.Listeners, a.Node.AllowIngress = netmap.NodeDevice, nil, false
 		a.Inbound, a.Peers, b.Links, b.Peers = nil, nil, nil, nil
 	}
-	dir := s.stateDir(t, s.a, 1)
-	writeFile(t, filepath.Join(dir, MapFileName), s.buildBoth(t, 1, asDevice), 0o644)
+	dir := s.nodeDir(t, s.a, 1)
+	writeFile(t, located(dir).MapPath(), s.buildBoth(t, 1, asDevice), 0o600)
 	n, sup, maps, _ := startServer(t, s, dir, everything)
 	idle := func(version uint64) {
 		t.Helper()

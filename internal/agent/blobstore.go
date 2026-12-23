@@ -24,7 +24,7 @@ func isBlobFileName(name string) bool {
 	return err == nil && len(b) == sha256.Size && name == strings.ToLower(name)
 }
 
-// blobIndexFile, in BlobDir, has one line per blob, "<kind> <name>
+// blobIndexFile, beside the blobs, has one line per blob, "<kind> <name>
 // <hex sha256> <size>", as named when stored. It is where the previous version
 // of a list comes from after a restart.
 const blobIndexFile = "index"
@@ -36,7 +36,7 @@ const blobIndexLimit = 64 << 10
 // checked against the map before use, so a file there can't make the node use
 // anything the map doesn't name.
 type diskBlobs struct {
-	dir string // the state directory
+	dir string // Config.blobDir
 	log *slog.Logger
 }
 
@@ -49,8 +49,8 @@ func (d diskBlobs) Load(ref netmap.BlobRef) []byte {
 }
 
 // readBlob returns nil, nil when there is no such file.
-func readBlob(stateDir string, ref netmap.BlobRef) ([]byte, error) {
-	bd, err := openTrustedDir(filepath.Join(stateDir, BlobDir))
+func readBlob(dir string, ref netmap.BlobRef) ([]byte, error) {
+	bd, err := openPrivateDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -58,7 +58,7 @@ func readBlob(stateDir string, ref netmap.BlobRef) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = bd.Close() }()
-	data, _, err := bd.read(blobFileName(ref.SHA256), false, int64(min(ref.Size, blobs.MaxBlobSize)))
+	data, _, err := bd.read(blobFileName(ref.SHA256), int64(min(ref.Size, blobs.MaxBlobSize)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -66,36 +66,27 @@ func readBlob(stateDir string, ref netmap.BlobRef) ([]byte, error) {
 }
 
 func (d diskBlobs) Save(ref netmap.BlobRef, data []byte) error {
-	sd, err := openTrustedDir(d.dir)
-	if err != nil {
-		return err
-	}
-	err = sd.mkdir(BlobDir)
-	_ = sd.Close()
-	if err != nil {
-		return err
-	}
-	bd, err := openTrustedDir(filepath.Join(d.dir, BlobDir))
+	bd, err := makeTrustedDir(d.dir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = bd.Close() }()
-	if err := bd.write(blobFileName(ref.SHA256), data, 0o600); err != nil {
+	if err := bd.write(blobFileName(ref.SHA256), data); err != nil {
 		return err
 	}
 	index := slices.DeleteFunc(readBlobIndex(bd), func(r netmap.BlobRef) bool {
 		return r.SHA256 == ref.SHA256 || r.Kind == ref.Kind && r.Name == ref.Name && !d.has(bd, r)
 	})
-	return bd.write(blobIndexFile, encodeBlobIndex(append(index, ref)), 0o600)
+	return bd.write(blobIndexFile, encodeBlobIndex(append(index, ref)))
 }
 
 func (d diskBlobs) has(bd *trustedDir, ref netmap.BlobRef) bool {
-	_, _, err := bd.read(blobFileName(ref.SHA256), false, int64(min(ref.Size, blobs.MaxBlobSize)))
+	_, _, err := bd.read(blobFileName(ref.SHA256), int64(min(ref.Size, blobs.MaxBlobSize)))
 	return err == nil
 }
 
 func (d diskBlobs) Index() []netmap.BlobRef {
-	bd, err := openTrustedDir(filepath.Join(d.dir, BlobDir))
+	bd, err := openPrivateDir(d.dir)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			d.log.Warn("reading the stored blobs' index", "err", err)
@@ -109,7 +100,7 @@ func (d diskBlobs) Index() []netmap.BlobRef {
 // readBlobIndex skips lines it can't read: whatever the index names is checked
 // against the map before use anyway.
 func readBlobIndex(bd *trustedDir) []netmap.BlobRef {
-	data, _, err := bd.read(blobIndexFile, false, blobIndexLimit)
+	data, _, err := bd.read(blobIndexFile, blobIndexLimit)
 	if err != nil {
 		return nil
 	}
@@ -142,16 +133,16 @@ func encodeBlobIndex(refs []netmap.BlobRef) []byte {
 }
 
 func (d diskBlobs) Prune(keep []netmap.BlobRef) error {
-	bd, err := openTrustedDir(filepath.Join(d.dir, BlobDir))
+	bd, err := openPrivateDir(d.dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	defer func() { _ = bd.Close() }()
 	names, err := bd.names()
 	if err != nil {
-		_ = bd.Close()
 		return err
 	}
 	kept := map[string]bool{}
@@ -159,45 +150,32 @@ func (d diskBlobs) Prune(keep []netmap.BlobRef) error {
 		kept[blobFileName(ref.SHA256)] = true
 	}
 	var errs []error
-	left := 0
 	for _, name := range names {
 		ours := isBlobFileName(name) || name == blobIndexFile || strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".new")
 		if kept[name] || !ours {
-			left++
 			continue
 		}
-		if err := bd.remove(name, false); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := bd.remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
-			left++
 		}
 	}
 	if len(keep) > 0 {
-		if err := bd.write(blobIndexFile, encodeBlobIndex(keep), 0o600); err != nil {
-			errs = append(errs, err)
-		}
-		left++
-	}
-	_ = bd.Close()
-	if left == 0 {
-		if sd, err := openTrustedDir(d.dir); err == nil {
-			_ = sd.remove(BlobDir, true)
-			_ = sd.Close()
-		}
+		errs = append(errs, bd.write(blobIndexFile, encodeBlobIndex(keep)))
 	}
 	return errors.Join(errs...)
 }
 
 // seedBlobs reads the blobs of header that whoever provisions a server put in
-// its state directory. A server keeps no blob it fetched on disk
+// its seeds directory. A server keeps no blob it fetched on disk
 // (docs/design/security.md "Node safety"), so these are never written.
-func seedBlobs(stateDir string, header []netmap.BlobRef, log *slog.Logger) [][]byte {
+func seedBlobs(dir string, header []netmap.BlobRef, log *slog.Logger) [][]byte {
 	var out [][]byte
 	var total uint64
 	for _, ref := range header {
 		if ref.Size > blobs.MaxBlobSize || total+ref.Size > blobs.ServerMaxHeldSize {
 			continue
 		}
-		data, err := readBlob(stateDir, ref)
+		data, err := readBlob(dir, ref)
 		switch {
 		case err != nil:
 			log.Warn("reading a seeded blob", "err", err)
@@ -206,7 +184,7 @@ func seedBlobs(stateDir string, header []netmap.BlobRef, log *slog.Logger) [][]b
 			continue
 		}
 		if err := blobs.Check(ref, data); err != nil {
-			log.Warn("a seeded blob doesn't match the map; not used", "file", filepath.Join(stateDir, BlobDir, blobFileName(ref.SHA256)), "err", err)
+			log.Warn("a seeded blob doesn't match the map; not used", "file", filepath.Join(dir, blobFileName(ref.SHA256)), "err", err)
 			continue
 		}
 		out = append(out, data)

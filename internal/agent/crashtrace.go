@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-// CrashTraceFile, in the state directory, is where a device's service sends
+// CrashTraceFile, in the data directory, is where a device's service sends
 // the agent's stderr (PRD S2's one exception; package service, "The
 // definitions"). A server's service names none.
 const CrashTraceFile = "crash-trace"
@@ -21,7 +21,7 @@ const CrashTraceFile = "crash-trace"
 // goroutine are: a fatal error's dump of every goroutine can run far longer.
 const CrashTraceLimit = 64 << 10
 
-func CrashTracePath() string { return filepath.Join(DefaultStateDir, CrashTraceFile) }
+func CrashTracePath() string { return filepath.Join(DefaultDataDir, CrashTraceFile) }
 
 // LastRun is what the runs before under the service left on their stderr: a
 // panic's or a fatal error's trace, or the error a start exited with. The zero
@@ -123,24 +123,16 @@ func (ct *CrashTrace) Release() error {
 }
 
 // KeepOnlyOnADevice detaches stderr from the trace file unless the config.json
-// of cfg's state directory says the node is a device and it doesn't run in
+// at cfg.ConfigPath says the node is a device and it doesn't run in
 // server mode: a server keeps no trace (PRD S2). A mode given only by a flag, or
 // by -no-config, isn't enough: the service's next start isn't given it. Call it
 // as soon as cfg is read, before anything that can fail or panic, or a server
-// under a device's definition adds each failed start's error to the file. A cfg
-// that couldn't be read is the zero Config: the trace file's directory is taken
-// for the state directory.
+// under a device's definition adds each failed start's error to the file.
 func (ct *CrashTrace) KeepOnlyOnADevice(cfg Config) error {
 	if ct == nil || !ct.Tracing {
 		return nil
 	}
-	if cfg.Mode != ModeServer {
-		dir := cfg.StateDir
-		if dir == "" {
-			dir = filepath.Dir(ct.path)
-		}
-		ct.device = knownDevice(dir)
-	}
+	ct.device = cfg.Mode != ModeServer && knownDevice(cfg)
 	if ct.device {
 		return nil
 	}

@@ -18,7 +18,7 @@ import (
 func TestTheWatcherDeliversChangedMaps(t *testing.T) {
 	dir := trusteddirtest.TempDir(t)
 	path := filepath.Join(dir, MapFileName)
-	writeFile(t, path, []byte("version 1"), 0o644)
+	writeFile(t, path, []byte("version 1"), 0o600)
 	_, fi, err := readMap(path)
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func TestTheWatcherDeliversChangedMaps(t *testing.T) {
 
 	// Replaced the way `dev map build` writes it: a new file renamed over.
 	tmp := filepath.Join(dir, "map.tmp")
-	writeFile(t, tmp, []byte("version 2"), 0o644)
+	writeFile(t, tmp, []byte("version 2"), 0o600)
 	if err := os.Rename(tmp, path); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestTheWatcherDeliversChangedMaps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	replace([]byte("version 3!"), 0o644)
+	replace([]byte("version 3!"), 0o600)
 	expect(t, out, "version 3!")
 
 	// A refused file (others may write it) is said once, not on every
@@ -80,7 +80,7 @@ func TestTheWatcherDeliversChangedMaps(t *testing.T) {
 			t.Fatalf("%d warnings:\n%s", c, logs.String())
 		}
 	}
-	replace([]byte("version 4!"), 0o644)
+	replace([]byte("version 4!"), 0o600)
 	expect(t, out, "version 4!")
 
 	// SIGHUP reads it even unchanged.

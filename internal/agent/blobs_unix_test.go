@@ -11,18 +11,17 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
-// The blob store follows the state directory's rules: its files are
+// The blob store follows every place's rules: its files are
 // private, and nothing behind a symlink or in a directory others can
 // write is read or written.
-func TestDiskBlobsFollowTheStateDirectorysRules(t *testing.T) {
+func TestDiskBlobsAreCheckedAsEveryPlace(t *testing.T) {
 	s := newTestSpace(t)
 	ru, ref := s.withList(t, "ru", "192.0.2.0/24")
-	dir := s.stateDir(t, s.b, 1)
-	d := diskBlobs{dir: dir, log: slog.New(slog.DiscardHandler)}
+	bd := located(s.nodeDir(t, s.b, 1)).blobDir()
+	d := diskBlobs{dir: bd, log: slog.New(slog.DiscardHandler)}
 	if err := d.Save(ref, ru); err != nil {
 		t.Fatal(err)
 	}
-	bd := filepath.Join(dir, BlobDir)
 	file := filepath.Join(bd, blobFileName(ref.SHA256))
 	for path, want := range map[string]os.FileMode{bd: 0o700, file: 0o600} {
 		fi, err := os.Stat(path)

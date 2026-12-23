@@ -89,7 +89,7 @@ type DataPlane struct {
 	requests <-chan connectRequest
 	remember func(connect bool)
 	events   emitter
-	// Rules are the device's own rule choice (DeviceFile); rulesRequests
+	// Rules are the device's own rule choice (DeviceSettings); rulesRequests
 	// replace them while it runs.
 	Rules         rules.Local
 	rulesRequests <-chan rulesRequest
@@ -526,7 +526,7 @@ func (r *runner) loop(ctx context.Context) error {
 }
 
 // takeRules stores the rules first: a store that fails changes nothing. The kill
-// switch follows the preset (the crash posture) before the reply.
+// switch follows the split tunnel (the crash posture) before the reply.
 func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	l, err := req.take()
 	if err != nil {
@@ -534,24 +534,26 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	}
 	r.dp.Rules = l
 	if r.engine != nil {
-		r.dp.report.set(func(p *report) { p.switching = l.Preset.String() })
+		r.dp.report.set(func(p *report) { p.switching = l.SplitTunnel.String() })
 		err = r.layOutRules()
 	}
-	// layoutFailed goes with the preset: publish would leave a moment
-	// showing this preset with the previous one's layout failure.
-	r.dp.report.set(func(p *report) { p.preset, p.switching, p.layoutFailed = l.Preset.String(), "", r.rulesPending })
+	// layoutFailed goes with the split tunnel: publish would leave a moment
+	// showing this one with the previous one's layout failure.
+	r.dp.report.set(func(p *report) {
+		p.splitTunnel, p.switching, p.layoutFailed = l.SplitTunnel.String(), "", r.rulesPending
+	})
 	r.enforceKillSwitch(ctx, false)
 	r.publish()
 	return err
 }
 
 // layOutRules leaves a failure to the next Apply, which lays out the rules the
-// engine kept. An unavailable preset is no failure here: it is enforced failing
+// engine kept. An unavailable split tunnel is no failure here: it is enforced failing
 // closed.
 func (r *runner) layOutRules() error {
 	err := r.engine.SetRules(r.dp.Rules)
 	st := r.engine.Status()
-	if err == nil || errors.Is(err, rules.ErrPresetUnavailable) {
+	if err == nil || errors.Is(err, rules.ErrSplitTunnelUnavailable) {
 		switch {
 		case st.LastApplyError != "" && !r.retryAt.IsZero():
 			// An Apply failed too, and SetRules runs none of its steps, so it
@@ -566,11 +568,11 @@ func (r *runner) layOutRules() error {
 	}
 	r.rulesPending = true
 	r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
-	r.dp.Log.Warn("laying out the rules failed, retrying", "preset", r.dp.Rules.Preset, "in", r.dp.tuning.retryAfter, "err", path.RedactError(err))
-	if st.Rules.Preset == r.dp.Rules.Preset {
-		return fmt.Errorf("%w: %w", ErrPresetIncomplete, err)
+	r.dp.Log.Warn("laying out the rules failed, retrying", "split_tunnel", r.dp.Rules.SplitTunnel, "in", r.dp.tuning.retryAfter, "err", path.RedactError(err))
+	if st.Rules.SplitTunnel == r.dp.Rules.SplitTunnel {
+		return fmt.Errorf("%w: %w", ErrSplitTunnelIncomplete, err)
 	}
-	return fmt.Errorf("%w: %w", ErrPresetNotEnforced, err)
+	return fmt.Errorf("%w: %w", ErrSplitTunnelNotEnforced, err)
 }
 
 // publish updates the device's report, then tells the events that state shows:
@@ -765,7 +767,7 @@ func (r *runner) apply(ctx context.Context) {
 	r.applyFailed = failedApply{}
 	if r.rulesPending {
 		r.rulesPending = false
-		r.dp.Log.Info("rules laid out", "preset", r.dp.Rules.Preset)
+		r.dp.Log.Info("rules laid out", "split_tunnel", r.dp.Rules.SplitTunnel)
 	}
 	r.retryAt = time.Time{}
 	r.pointSystem()
@@ -776,7 +778,7 @@ func (r *runner) reloadRules() {
 	if r.engine == nil {
 		return
 	}
-	if err := r.engine.ReloadRules(); err != nil && !errors.Is(err, rules.ErrPresetUnavailable) {
+	if err := r.engine.ReloadRules(); err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
 		r.dp.Log.Warn("recompiling the rules with new lists", "err", err)
 	}
 }

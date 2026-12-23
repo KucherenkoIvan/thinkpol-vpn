@@ -14,7 +14,7 @@ import (
 )
 
 // TestRollbackPutsTheHostBackAfterACrashAndTheRestartStaysDown runs
-// device-a's agent as the service under the "everything" preset (the
+// device-a's agent as the service under the "off" preset (the
 // crash posture: the kill switch in place while meant up, its toggle
 // off), connected, then kills it (SIGKILL, the restart held off): what
 // the dead agent left (the route table's routes, rules and leak guard,
@@ -136,7 +136,7 @@ func TestRollbackPutsTheHostBackAfterACrashAndTheRestartStaysDown(t *testing.T) 
 	}
 
 	state(tunnelStopped)
-	thinkpol("rules", "preset", "everything")
+	thinkpol("split-tunnel", "off")
 	thinkpol("connect")
 	ping(t, dev, s4)
 	lab.Eventually(t, 30*time.Second, func() error {

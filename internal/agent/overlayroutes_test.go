@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
@@ -20,6 +20,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
+	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // addrsConfigurator is an overlay configurator that keeps the TUN's
@@ -127,9 +128,9 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 	host.put(&firewall.KillSwitchRules{TUN: "thinkpol0", Mark: routetable.Mark, Allow: mustSet(t, "192.0.2.0/24")})
 	scope := newOverlayScope()
 	storedOn := deviceOpt{prepare: func(c *Config, _ *Platform) {
-		writeFile(t, filepath.Join(c.StateDir, DeviceFile), []byte(`{"kill_switch": true}`+"\n"), 0o600)
+		writePreferences(t, *c, &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
 	}}
-	b := startDevice(t, s, reg, true, storedOn, withKillSwitch(host, nil), withPreset(rules.PresetEverything), scope.opt())
+	b := startDevice(t, s, reg, true, storedOn, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff), scope.opt())
 	b.tunnel(t, TunnelRunning)
 	a4, a6 := overlay(1)
 	b4, b6 := overlay(2)
@@ -174,7 +175,7 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 	if !slices.Contains(h.Problems, ProblemKillSwitch) {
 		t.Errorf("health %+v: a stored kill switch not applied isn't reported", h)
 	}
-	for _, p := range []Problem{ProblemPresetUnavailable, ProblemPresetNotEnforced, ProblemPresetIncomplete} {
+	for _, p := range []Problem{ProblemSplitTunnelUnavailable, ProblemSplitTunnelNotEnforced, ProblemSplitTunnelIncomplete} {
 		if slices.Contains(h.Problems, p) {
 			t.Errorf("health %+v: the preset's %s, which routes nothing here", h, p)
 		}
@@ -186,16 +187,12 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 	// Turning it on is refused, and nothing is stored; off is taken, and
 	// clears the report.
 	ctx := context.Background()
-	file := filepath.Join(b.node.cfg.StateDir, DeviceFile)
-	before, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	before := storedPreferences(t, b.node.cfg)
 	if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, ErrKillSwitchOverlayRoutes) {
 		t.Errorf("SetKillSwitch(on): %v, want ErrKillSwitchOverlayRoutes", err)
 	}
-	if after, err := os.ReadFile(file); err != nil || string(after) != string(before) {
-		t.Errorf("a refused toggle changed the device file: %q (%v), was %q", after, err, before)
+	if after := storedPreferences(t, b.node.cfg); !proto.Equal(after, before) {
+		t.Errorf("a refused toggle is stored: %v, was %v", after, before)
 	}
 	if err := b.node.SetKillSwitch(ctx, false); err != nil {
 		t.Fatalf("SetKillSwitch(off): %v", err)
@@ -219,9 +216,9 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 // scope, not pending.
 func TestAnOverlayScopeDevicesStoredKillSwitchReadsRefusedFromTheStart(t *testing.T) {
 	s := newTestSpace(t)
-	cfg := testConfig(s.stateDir(t, s.b, 1))
+	cfg := testConfig(s.nodeDir(t, s.b, 1))
 	cfg.RouteScope = routetable.RouteScopeOverlay
-	writeFile(t, filepath.Join(cfg.StateDir, DeviceFile), []byte(`{"kill_switch": true}`+"\n"), 0o600)
+	writePreferences(t, cfg, &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
 	n, err := Prepare(cfg, Logs{}, testPlatform())
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +226,7 @@ func TestAnOverlayScopeDevicesStoredKillSwitchReadsRefusedFromTheStart(t *testin
 	if k := n.Status().KillSwitch; !k.On || k.Enforced || k.Error != KillSwitchOverlayRoutes {
 		t.Errorf("kill switch %+v, want on, not enforced, overlay_routes", k)
 	}
-	writeFile(t, filepath.Join(cfg.StateDir, DeviceFile), []byte(`{"kill_switch": false}`+"\n"), 0o600)
+	writePreferences(t, cfg, &preferencesv1.Preferences{KillSwitch: proto.Bool(false)})
 	if n, err = Prepare(cfg, Logs{}, testPlatform()); err != nil {
 		t.Fatal(err)
 	}
@@ -295,13 +292,13 @@ func TestAnOverlayScopeResolvesEveryOtherNameDirect(t *testing.T) {
 	}
 }
 
-// With the node addresses alone neither the exits nor the rule preset
+// With the node addresses alone neither the exits nor the split tunnel
 // route anything: none of their problems is the device's. With all
 // routes they are.
 func TestAnOverlayScopeRaisesNoProblemOfTheRules(t *testing.T) {
 	st := Status{Mode: ModeDevice, Tunnel: TunnelRunning, DataPlane: &dataplane.Status{},
-		RulePreset: "everything", PresetUnavailable: true, RulesIncomplete: true, DefaultExitUnanswered: true}
-	rulesProblems := []Problem{ProblemExitNoHandshake, ProblemPresetUnavailable, ProblemPresetNotEnforced, ProblemPresetIncomplete}
+		SplitTunnel: "off", SplitTunnelUnavailable: true, RulesIncomplete: true, DefaultExitUnanswered: true}
+	rulesProblems := []Problem{ProblemExitNoHandshake, ProblemSplitTunnelUnavailable, ProblemSplitTunnelNotEnforced, ProblemSplitTunnelIncomplete}
 	st.RouteScope = routetable.RouteScopeAll
 	h := st.Health()
 	for _, p := range rulesProblems {

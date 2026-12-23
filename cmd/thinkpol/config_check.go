@@ -11,9 +11,9 @@ import (
 func init() {
 	register(command{
 		path: "config check",
-		args: "[-state dir] [up's flags]",
+		args: "[-config file] [up's flags]",
 		summary: "read config.json and the flags as up would, and exit 78 on what up refuses in them; run it where the node runs (a container's server: in its container). " +
-			"Not checked: the keys, the map, device.json, and the rest of the host (capabilities, sysctls, ports, another agent)",
+			"Not checked: the keys, the map, preferences.pb, and the rest of the host (capabilities, sysctls, ports, another agent)",
 		run: runConfigCheck,
 	})
 }

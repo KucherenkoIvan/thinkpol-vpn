@@ -3,16 +3,14 @@ package agent
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
-// ConfigFile is the operator's (docs/design/config-revision.md "config.json"),
+// ConfigFile is the operator's (docs/design/configuration.md "config.json"),
 // written by hand or by `thinkpol config init`, never by the agent.
 const ConfigFile = "config.json"
 
@@ -60,8 +58,8 @@ type DeviceConfig struct {
 	Defaults             DeviceDefaults `json:"defaults"`
 }
 
-// DeviceDefaults are each used until a member sets the preference. Only
-// kill_switch and allow_lan act yet; the rest are only checked.
+// DeviceDefaults are each used until a member sets the preference. failover is
+// only checked yet.
 type DeviceDefaults struct {
 	ConnectOnBoot bool     `json:"connect_on_boot" default:"false" help:"a device's connect-on-boot until a member sets it"`
 	SplitTunnel   string   `json:"split_tunnel" enum:"space,off,domestic-direct" default:"space" help:"space, off or domestic-direct, until a member sets it"`
@@ -139,42 +137,18 @@ func (r Redial) MarshalJSON() ([]byte, error) {
 	}{r.MinWait.String(), r.MaxAttemptsH})
 }
 
-// readConfigFile returns false when there is no file. Every error but a state
-// directory that can't be opened is a *ConfigError.
-func readConfigFile(dir string) ([]byte, bool, error) {
-	d, err := openTrustedDir(dir)
-	if err != nil {
-		return nil, false, fmt.Errorf("state directory: %w", err)
+// readConfigFile returns false when there is no file, or no directory for it.
+func readConfigFile(path string) ([]byte, bool, error) {
+	d, err := openTrustedDir(filepath.Dir(path))
+	if err == nil {
+		defer func() { _ = d.Close() }()
+		var data []byte
+		if data, _, err = d.read(filepath.Base(path), configFileLimit); err == nil {
+			return data, true, nil
+		}
 	}
-	defer func() { _ = d.Close() }()
-	data, fi, err := d.read(ConfigFile, false, configFileLimit)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
-	if err != nil {
-		return nil, false, &ConfigError{err}
-	}
-	if uid, ok := fileOwner(fi); ok {
-		if err := checkConfigFileOwnerMode(filepath.Join(dir, ConfigFile), uid, os.Geteuid(), fi.Mode().Perm()); err != nil {
-			return nil, false, &ConfigError{err}
-		}
-	}
-	return data, true, nil
-}
-
-// checkConfigFileOwnerMode keeps the operator's settings root's alone. A
-// non-root agent (a test) can't read a root file of 0600, so its own uid stands
-// in for root.
-func checkConfigFileOwnerMode(path string, uid, euid int, perm fs.FileMode) error {
-	if uid != euid {
-		want := "root's (chown root it)"
-		if euid != 0 {
-			want = fmt.Sprintf("uid %d's", euid)
-		}
-		return fmt.Errorf("%s: owned by uid %d: want %s", path, uid, want)
-	}
-	if perm&0o077 != 0 {
-		return fmt.Errorf("%s: mode %04o: want 0600 (chmod 600 it)", path, perm)
-	}
-	return nil
+	return nil, false, err
 }

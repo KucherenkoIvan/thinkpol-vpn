@@ -4,8 +4,6 @@ package lab_test
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -395,7 +393,7 @@ type ipLink struct {
 }
 
 // TestDiagShowsWhatTheHostHolds runs device-a in route-table mode with the
-// "all but domestic" preset, as TestRouteTableSendsOnlyDirectAroundTheTunnel
+// "domestic-direct" preset, as TestRouteTableSendsOnlyDirectAroundTheTunnel
 // does, and checks `thinkpol diag` against what the host's own tools
 // report. No snapshot shows a key.
 func TestDiagShowsWhatTheHostHolds(t *testing.T) {
@@ -410,12 +408,7 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 	envelope, v1 := space.build(t)
 	space.install(t, server, "server-1", envelope)
 	space.install(t, dev, "device-a", envelope)
-	list := space.file(t, "lists/dm.geoip")
-	sum := sha256.Sum256(list)
-	seed := stateDir + "/blobs/" + hex.EncodeToString(sum[:])
-	server.MustExec(t, "install", "-d", "-m", "700", stateDir+"/blobs")
-	server.WriteFile(t, seed, list)
-	server.MustExec(t, "chmod", "600", seed)
+	seedList(t, server, space.file(t, "lists/dm.geoip"))
 	dev.MustExec(t, "groupadd", "-g", apiGID, "thinkpol")
 	// The device resolves through systemd-resolved: the snapshot shows its
 	// links and resolv.conf (its stub). No name is looked up: the resolver
@@ -424,18 +417,18 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 
 	srv := startUp(t, server)
 	// The crash posture (TP-048) would put the kill switch in place under
-	// "all but domestic", and its chain would refuse the guard's test
+	// "domestic-direct", and its chain would refuse the guard's test
 	// ping before the guard's counts it: both are last at output.
 	up := startUp(t, dev, "-device.fail-closed-after-crash=false")
 	waitLog(t, srv, workerApplied(v1))
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced)
 	waitLog(t, up, `msg="blob fetched" .*name=dm`)
-	dev.MustExec(t, "thinkpol", "rules", "preset", "all-but-domestic")
+	dev.MustExec(t, "thinkpol", "split-tunnel", "domestic-direct")
 	s4, _ := space.overlay(1)
 	ping(t, dev, s4)
 
 	var secrets []string
-	keys := dev.MustExec(t, "cat", stateDir+"/node.key")
+	keys := dev.MustExec(t, "cat", spaceDir+"/node.key")
 	for _, m := range regexp.MustCompile(`(?m)^(?:map|wireguard)-private-key: "tp(?:map|wg)sk:([0-9a-f]+)"`).FindAllStringSubmatch(keys, -1) {
 		secrets = append(secrets, m[1])
 	}

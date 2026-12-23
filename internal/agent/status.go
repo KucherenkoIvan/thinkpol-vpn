@@ -52,17 +52,17 @@ type Status struct {
 	Workers         []WorkerStatus
 	PublicListeners []PublicListenerStatus
 	Egress          *supervisor.EgressInfo
-	// RulePreset is a device's stored preset; while the data plane switches,
+	// SplitTunnel is the device's choice; while the data plane switches,
 	// the new one as soon as the router enforces it. RulesEnforced: the
-	// router enforces it. PresetUnavailable: the map can't build it, so it is
+	// router enforces it. SplitTunnelUnavailable: the map can't build it, so it is
 	// enforced failing closed. RulesIncomplete: the router enforces it, but
 	// laying out the rest failed and is retried.
-	RulePreset        string
-	RulesEnforced     bool
-	PresetUnavailable bool
-	RulesIncomplete   bool
-	ConnectOnBoot     bool
-	KillSwitch        KillSwitchStatus
+	SplitTunnel            string
+	RulesEnforced          bool
+	SplitTunnelUnavailable bool
+	RulesIncomplete        bool
+	ConnectOnBoot          bool
+	KillSwitch             KillSwitchStatus
 	// RouteScope is empty on a server.
 	RouteScope routetable.RouteScope
 	// LastRunCrashed: the previous run under a device's service left a trace on
@@ -129,7 +129,7 @@ var ErrServerMode = errors.New("agent: a server node always serves its spaces")
 // tunnel (Status.DNSUnprotected).
 var ErrDNSUnprotected = errors.New("agent: connected, but the system may resolve names outside the tunnel")
 
-// ErrNotRunning: a kill switch toggle or rule preset is still stored for the
+// ErrNotRunning: a kill switch toggle or split tunnel is still stored for the
 // node's next start.
 var ErrNotRunning = errors.New("agent: the node is not running")
 
@@ -170,10 +170,10 @@ type report struct {
 	engine        *dataplane.Engine
 	listeners     int
 	workers       workerReporter
-	preset        string
+	splitTunnel   string
 	connectOnBoot bool
-	// switching is the preset the data plane is laying out ("" when none);
-	// layoutFailed is about preset.
+	// switching is the split tunnel the data plane is laying out ("" when
+	// none); layoutFailed is about splitTunnel.
 	switching    string
 	layoutFailed bool
 	killSwitch   KillSwitchStatus
@@ -242,7 +242,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != ""}
 	if p.mode != ModeServer {
-		s.RulePreset, s.ConnectOnBoot = p.preset, p.connectOnBoot
+		s.SplitTunnel, s.ConnectOnBoot = p.splitTunnel, p.connectOnBoot
 		s.KillSwitch, s.RouteScope = p.killSwitch, p.routeScope
 	}
 	switch {
@@ -266,20 +266,20 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		}
 		st := *dp
 		s.DataPlane, s.Interface = &st, p.engine.TUNName()
-		// The router may still enforce the previous preset: Status shows
+		// The router may still enforce the previous one: Status shows
 		// the stored one, enforced only once the router is on it. A switch
-		// whose router took the new preset shows it while the OS routing
-		// table catches up; choosing the stored preset again is no switch, so
+		// whose router took the new one shows it while the OS routing
+		// table catches up; choosing the stored one again is no switch, so
 		// its failed layout stays shown.
-		routed := st.Rules.Preset.String()
-		switched := p.switching != "" && p.switching != p.preset && routed == p.switching
+		routed := st.Rules.SplitTunnel.String()
+		switched := p.switching != "" && p.switching != p.splitTunnel && routed == p.switching
 		if switched {
-			s.RulePreset = routed
+			s.SplitTunnel = routed
 		}
-		s.RulesEnforced = s.RulePreset == routed
-		s.PresetUnavailable = s.RulesEnforced && st.Rules.PresetUnavailable
+		s.RulesEnforced = s.SplitTunnel == routed
+		s.SplitTunnelUnavailable = s.RulesEnforced && st.Rules.SplitTunnelUnavailable
 		// A switch the router took is being laid out: an earlier
-		// preset's failed layout isn't its.
+		// one's failed layout isn't its.
 		s.RulesIncomplete = s.RulesEnforced && p.layoutFailed && !switched
 		var problem error
 		if p.dns != nil {
@@ -423,16 +423,16 @@ const (
 	ProblemWorkerDown     Problem = "worker_down"     // a space's worker isn't ready
 	ProblemWorkerRestarts Problem = "worker_restarted"
 	ProblemLinksRejected  Problem = "links_rejected" // a public listener refused peer links
-	// The map can't build the device's rule preset, so it is enforced failing
+	// The map can't build the device's split tunnel, so it is enforced failing
 	// closed (no internet but the local ranges' direct routes).
-	ProblemPresetUnavailable Problem = "rule_preset_unavailable"
-	// Laying out the rule preset failed before the router took it (retried):
-	// the router keeps the preset it had.
-	ProblemPresetNotEnforced Problem = "rule_preset_not_enforced"
-	// The router enforces the rule preset, but laying out the rest failed
+	ProblemSplitTunnelUnavailable Problem = "split_tunnel_unavailable"
+	// Laying out the split tunnel failed before the router took it (retried):
+	// the router keeps the one it had.
+	ProblemSplitTunnelNotEnforced Problem = "split_tunnel_not_enforced"
+	// The router enforces the split tunnel, but laying out the rest failed
 	// (retried): a chain's exit without its device drops that chain's
 	// traffic.
-	ProblemPresetIncomplete Problem = "rule_preset_incomplete"
+	ProblemSplitTunnelIncomplete Problem = "split_tunnel_incomplete"
 	// A rule names a chain the device doesn't have, or whose exit it can't use:
 	// what the rule matches is blocked.
 	ProblemRuleChain Problem = "rule_chain_unavailable"
@@ -579,7 +579,7 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 		add(HealthDegraded, ProblemNeighborDown)
 	}
 	// The node addresses alone route nothing to an exit or by the
-	// preset: none of their problems is the device's.
+	// split tunnel: none of their problems is the device's.
 	routesAll := s.RouteScope != routetable.RouteScopeOverlay
 	if routesAll {
 		s.exitProblems(add)
@@ -588,7 +588,7 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 		add(HealthDegraded, ProblemSkipped)
 	}
 	if routesAll {
-		s.presetProblems(add)
+		s.splitTunnelProblems(add)
 		if slices.ContainsFunc(dp.Rules.Skipped, func(r rules.Skip) bool { return r.Reason == rules.ReasonNoChain }) {
 			add(HealthDegraded, ProblemRuleChain)
 		}
@@ -614,15 +614,15 @@ func (s Status) exitProblems(add func(HealthLevel, Problem)) {
 	}
 }
 
-func (s Status) presetProblems(add func(HealthLevel, Problem)) {
-	if s.PresetUnavailable {
-		add(HealthDegraded, ProblemPresetUnavailable)
+func (s Status) splitTunnelProblems(add func(HealthLevel, Problem)) {
+	if s.SplitTunnelUnavailable {
+		add(HealthDegraded, ProblemSplitTunnelUnavailable)
 	}
-	if !s.RulesEnforced && s.RulePreset != "" {
-		add(HealthDegraded, ProblemPresetNotEnforced)
+	if !s.RulesEnforced && s.SplitTunnel != "" {
+		add(HealthDegraded, ProblemSplitTunnelNotEnforced)
 	}
 	if s.RulesIncomplete {
-		add(HealthDegraded, ProblemPresetIncomplete)
+		add(HealthDegraded, ProblemSplitTunnelIncomplete)
 	}
 }
 

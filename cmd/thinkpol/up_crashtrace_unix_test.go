@@ -18,17 +18,17 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
-// failingState is node's state directory with a map Prepare refuses.
-func failingState(t *testing.T, node string) string {
+// failingNode is node with a map Prepare refuses.
+func failingNode(t *testing.T, node string) string {
 	t.Helper()
-	state, _ := m0State(t, node)
-	if err := os.WriteFile(filepath.Join(state, agent.MapFileName), []byte("not a map"), 0o644); err != nil {
+	state, _ := m0Node(t, node)
+	if err := os.WriteFile(mapPath(state), []byte("not a map"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return state
 }
 
-// isPrepareError says err is failingState's map refused by Prepare.
+// isPrepareError says err is failingNode's map refused by Prepare.
 func isPrepareError(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "is not a valid map")
 }
@@ -58,10 +58,10 @@ func TestOnlyAKnownDevicesFailedStartKeepsTheTrace(t *testing.T) {
 		args []string
 		kept bool
 	}{
-		"a server by its flag":        {[]string{"-state", failingState(t, "device-a"), "-no-config", "-mode", "server", "-server.roles", "relay", "-transports", "udp"}, false},
-		"a server by its config.json": {[]string{"-state", withConfig(failingState(t, "device-a"), serverSampleConfig)}, false},
-		"a device by -no-config":      {[]string{"-state", failingState(t, "device-a"), "-no-config"}, false},
-		"a device by its config.json": {[]string{"-state", withConfig(failingState(t, "server-1"), deviceSampleConfig)}, true},
+		"a server by its flag":        {at(failingNode(t, "device-a"), "-no-config", "-mode", "server", "-server.roles", "relay", "-transports", "udp"), false},
+		"a server by its config.json": {at(withConfig(failingNode(t, "device-a"), serverSampleConfig)), false},
+		"a device by -no-config":      {at(failingNode(t, "device-a"), "-no-config"), false},
+		"a device by its config.json": {at(withConfig(failingNode(t, "server-1"), deviceSampleConfig)), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(trusteddirtest.TempDir(t), agent.CrashTraceFile)
@@ -118,7 +118,7 @@ func TestUpExitsByATraceItCouldNotDrop(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-			err = runUp(context.Background(), env{stdin: strings.NewReader(""), stdout: io.Discard, stderr: stderr}, args)
+			err = runUp(context.Background(), env{stdin: strings.NewReader(""), stdout: io.Discard, stderr: stderr}, at(trusteddirtest.TempDir(t), args...))
 			if code := exitCode(err); code != exitFailure || err == nil || !strings.Contains(err.Error(), "crash trace") {
 				t.Fatalf("up %s: %v, exit %d; want the trace's failure, exit %d", args[0], err, code, exitFailure)
 			}
@@ -133,7 +133,7 @@ func TestUpRoutesItsLog(t *testing.T) {
 	up := func(t *testing.T, stderr io.Writer, extra ...string) {
 		t.Helper()
 		// -service needs a socket; the start fails before it is made.
-		args := append([]string{"-state", failingState(t, "server-1"), "-no-config", "-api-socket", filepath.Join(trusteddirtest.TempDir(t), "api.sock")}, extra...)
+		args := at(failingNode(t, "server-1"), append([]string{"-no-config", "-api-socket", filepath.Join(trusteddirtest.TempDir(t), "api.sock")}, extra...)...)
 		if err := runUp(context.Background(), env{stdin: strings.NewReader(""), stdout: io.Discard, stderr: stderr}, args); !isPrepareError(err) {
 			t.Fatalf("the start failed with %v, not in Prepare", err)
 		}

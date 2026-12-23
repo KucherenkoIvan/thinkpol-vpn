@@ -39,7 +39,7 @@ func TestRelayInAPlainContainer(t *testing.T) {
 	}
 	// The runbook's command for a container's config.json: it takes the
 	// container for one, and what it writes starts the server.
-	server.MustExec(t, "rm", stateDir+"/config.json")
+	server.MustExec(t, "rm", configPath)
 	server.MustExec(t, "thinkpol", "config", "init", "-mode", "server", "-roles", "ingress,relay", "-transports", "reality")
 	server.MustExec(t, "thinkpol", "config", "check")
 

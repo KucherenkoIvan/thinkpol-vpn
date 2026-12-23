@@ -7,7 +7,7 @@ stream: core
 repo: thinkpol-vpn
 size: M
 depends_on: [TP-313]
-refs: [docs/design/config-revision.md#preferencespb]
+refs: [docs/design/configuration.md#preferencespb]
 owner: ""
 branch: ""
 ---

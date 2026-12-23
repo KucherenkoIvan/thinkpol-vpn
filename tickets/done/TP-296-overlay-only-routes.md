@@ -8,7 +8,7 @@ repo: thinkpol-vpn
 size: M
 needs_human: macos
 depends_on: []
-refs: [R2, RR22, RR69, docs/design/routing.md#overlay-only-routes, docs/design/configuration.md#node-level]
+refs: [R2, RR22, RR69, docs/design/routing.md#overlay-only-routes, docs/design/configuration.md#configjson]
 owner: "agent-tp-296"
 branch: "tp-296-overlay-routes"
 ---

@@ -74,8 +74,7 @@ func configure(t *testing.T, n *lab.Node, over ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.WriteFile(t, stateDir+"/config.json", data)
-	n.MustExec(t, "chmod", "600", stateDir+"/config.json")
+	writePrivate(t, n, configPath, data)
 }
 
 func merge(into, over map[string]any) map[string]any {
@@ -146,10 +145,10 @@ type nodeStatus struct {
 		SpaceID string `json:"space_id"`
 		Ready   bool   `json:"ready"`
 	} `json:"workers"`
-	RulePreset      string `json:"rule_preset"`
-	RuleUnavailable bool   `json:"rule_preset_unavailable"`
-	AgentVersion    string `json:"agent_version"`
-	PublicListeners []struct {
+	SplitTunnel            string `json:"split_tunnel"`
+	SplitTunnelUnavailable bool   `json:"split_tunnel_unavailable"`
+	AgentVersion           string `json:"agent_version"`
+	PublicListeners        []struct {
 		Transport string `json:"transport"`
 		Routed    string `json:"routed"`
 	} `json:"public_listeners"`

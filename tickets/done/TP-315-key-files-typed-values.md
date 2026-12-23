@@ -7,7 +7,7 @@ stream: core
 repo: thinkpol-vpn
 size: S
 depends_on: []
-refs: [docs/design/config-revision.md#the-space-directory-nodekey-spacepub-mapbin]
+refs: [docs/design/configuration.md#the-space-directory]
 owner: tp-315-impl
 branch: tp-315-key-files
 ---

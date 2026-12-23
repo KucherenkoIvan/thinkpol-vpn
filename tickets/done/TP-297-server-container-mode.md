@@ -7,7 +7,7 @@ stream: core
 repo: thinkpol-vpn
 size: M
 depends_on: []
-refs: [N7, RR38, docs/design/server-agent.md#server-agent-one-worker-per-space, docs/design/configuration.md#node-level]
+refs: [N7, RR38, docs/design/server-agent.md#server-agent-one-worker-per-space, docs/design/configuration.md#configjson]
 owner: agent-tp297
 branch: tp-297-container-mode
 ---

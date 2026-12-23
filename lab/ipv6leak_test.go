@@ -4,8 +4,6 @@ package lab_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"net/netip"
 	"testing"
 	"time"
@@ -14,7 +12,7 @@ import (
 )
 
 // TestNoIPv6LeavesAroundTheTunnel is TP-021's capture: while device-a is
-// connected ("all but domestic", lab/maps/routetable.yaml), no IPv6
+// connected ("domestic-direct", lab/maps/routetable.yaml), no IPv6
 // packet leaves its physical interface but to what the rules send direct
 // (the domestic site, the lab's own unique-local networks, the link
 // itself) and the link to its entry: not from sockets bound to the
@@ -40,19 +38,14 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 	envelope, v1 := space.build(t)
 	space.install(t, server, "server-1", envelope)
 	space.install(t, dev, "device-a", envelope)
-	list := space.file(t, "lists/dm.geoip")
-	sum := sha256.Sum256(list)
-	seed := stateDir + "/blobs/" + hex.EncodeToString(sum[:])
-	server.MustExec(t, "install", "-d", "-m", "700", stateDir+"/blobs")
-	server.WriteFile(t, seed, list)
-	server.MustExec(t, "chmod", "600", seed)
+	seedList(t, server, space.file(t, "lists/dm.geoip"))
 
 	srv := startUp(t, server)
 	up := startUp(t, dev)
 	waitLog(t, srv, workerApplied(v1))
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced)
 	waitLog(t, up, `msg="blob fetched" .*name=dm`)
-	dev.MustExec(t, "thinkpol", "rules", "preset", "all-but-domestic")
+	dev.MustExec(t, "thinkpol", "split-tunnel", "domestic-direct")
 	s4, _ := space.overlay(1)
 	ping(t, dev, s4)
 
