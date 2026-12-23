@@ -165,6 +165,7 @@ func TestAWorkerForwardsOnlyWithRelayAllowed(t *testing.T) {
 				return len(ns) == 2 && ns[0].Up && ns[1].Up
 			}
 			eventually(t, linked)
+			b.applied(t, 1) // before that its WireGuard has no peer and drops the ping
 			b.ch.Load().Outbound <- packettest.Echo(b4, c4, 7, 1, []byte("ping"))
 			// Counters tell nobody when they change, so this polls.
 			eventually(t, func() bool { return a.status().DataPlane.Path.NoRoute > 0 })
