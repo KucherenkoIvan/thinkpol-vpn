@@ -87,7 +87,9 @@ func (a *arrivals) openExit(t *testing.T) *os.File {
 			a.got = append(a.got, fmt.Sprintf("%s %s", src, udp[8:]))
 			a.mu.Unlock()
 			if src.Is4() {
-				_, _ = f.Write(udp4Packet(dst, src, int(binary.BigEndian.Uint16(udp[2:])), int(binary.BigEndian.Uint16(udp)), udp[8:]))
+				answer := udp4Packet(dst, src, int(binary.BigEndian.Uint16(udp[2:])), int(binary.BigEndian.Uint16(udp)), udp[8:])
+				ipChecksum(answer[:20])
+				_, _ = f.Write(answer)
 			}
 		}
 	}()
@@ -115,6 +117,28 @@ func exitRouting(t *testing.T) string {
 	return out.String()
 }
 
+// defaultByUplink gives the root namespace a container's routing: the internet by a
+// default route, the test's uplink's, and no route of its own. What goes by a more
+// specific one is refused in container mode.
+func defaultByUplink(t *testing.T) {
+	t.Helper()
+	for f, r := range map[string][2]netip.Addr{"-4": {internet4, upFar4}, "-6": {internet6, upFar6}} {
+		was, err := exec.Command("ip", f, "route", "show", "default").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ip(t, f, "route", "del", netip.PrefixFrom(r[0], r[0].BitLen()).String())
+		ip(t, f, "route", "flush", "default")
+		ip(t, f, "route", "add", "default", "via", r[1].String(), "dev", uplink)
+		t.Cleanup(func() {
+			_ = exec.Command("ip", f, "route", "flush", "default").Run()
+			for l := range strings.Lines(string(was)) {
+				ip(t, append([]string{f, "route", "add"}, strings.Fields(l)...)...)
+			}
+		})
+	}
+}
+
 // TestEgressInterface: with an egress interface the members' traffic, new flows and
 // open ones, leaves by it from its addresses and is answered, under strict reverse-path
 // filtering too. Whatever becomes of the interface none of it leaves by the uplink,
@@ -136,6 +160,7 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	if mode == supervisor.IsolationContainer {
 		rootSysctls(t, "1", "net/ipv4/ip_forward", "net/ipv6/conf/all/forwarding")
 		rootSysctls(t, "2", "net/ipv4/conf/all/rp_filter")
+		defaultByUplink(t)
 		opts.Isolation = mode
 		opts, _ = supervisor.WithContainerSysctls(opts)
 		// The worker's sockets are its resolver's here; what the space
@@ -174,6 +199,8 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 		tun := openTun(t, "tp-member0")
 		ip(t, "link", "set", "tp-member0", "up")
 		ip(t, "route", "add", memberAddr.String()+"/32", "dev", "tp-member0")
+		datagram := udp4Packet(memberAddr, internet4, probePort, probePort, []byte(tagged("member")))
+		ipChecksum(datagram[:20])
 		done := make(chan struct{})
 		var wg sync.WaitGroup
 		wg.Go(func() {
@@ -184,7 +211,7 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 				case <-done:
 					return
 				case <-tick.C:
-					_, _ = tun.Write(udp4Packet(memberAddr, internet4, probePort, probePort, []byte(tagged("member"))))
+					_, _ = tun.Write(datagram)
 				}
 			}
 		})

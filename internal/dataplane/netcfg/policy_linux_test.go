@@ -187,20 +187,20 @@ func TestApplyMatchesSourceProtocolPortAndUser(t *testing.T) {
 	}
 	applied := snapshot(t, n.h)
 	for args, refused := range map[string]bool{
-		"route get 198.51.100.1":                        false,
-		"route get 198.51.100.1 from 192.0.2.1":         true,
-		"route get 198.51.100.1 ipproto udp dport 4500": true,
-		"route get 198.51.100.1 ipproto udp dport 4501": false,
-		"route get 198.51.100.1 ipproto tcp dport 4500": false,
-		"route get 198.51.100.1 ipproto tcp sport 443":  true,
-		"route get 198.51.100.1 uid 2000300000":         true,
-		"route get 198.51.100.1 uid 2000300001":         false,
-		"-6 route get 2001:db8::9 from 2001:db8::1":     true,
-		"-6 route get 2001:db8::9 uid 2000300000":       true,
-		"-6 route get 2001:db8::9":                      false,
+		"route get 198.51.100.1":                       false,
+		"route get 198.51.100.1 from 192.0.2.1":        true,
+		"route get 198.51.100.1 ipproto 17 dport 4500": true,
+		"route get 198.51.100.1 ipproto 17 dport 4501": false,
+		"route get 198.51.100.1 ipproto 6 dport 4500":  false,
+		"route get 198.51.100.1 ipproto 6 sport 443":   true,
+		"route get 198.51.100.1 uid 2000300000":        true,
+		"route get 198.51.100.1 uid 2000300001":        false,
+		"-6 route get 2001:db8::9 from 2001:db8::1":    true,
+		"-6 route get 2001:db8::9 uid 2000300000":      true,
+		"-6 route get 2001:db8::9":                     false,
 	} {
 		out, err := exec.Command("ip", append([]string{"-n", strings.TrimPrefix(n.path, "/run/netns/")}, strings.Fields(args)...)...).CombinedOutput()
-		if (err != nil) != refused {
+		if (err != nil) != refused || refused && !strings.Contains(string(out), "unreachable") {
 			t.Errorf("ip %s: %v %s, refused wanted: %v", args, err, out, refused)
 		}
 	}
