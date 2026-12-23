@@ -66,3 +66,4 @@ M3's own check: in the lab, on a bad network, killing the active entry of `ru-en
 - 2026-12-23 backlog → in-progress — owner: agent-tp-031, branch: tp-031-chain-failover
 - 2026-12-23 built: lists in a path, probes through to the exit, no way on said by relays; reviewed by two (Grok, go-paranoid): a relay with no way back to a probe's sender now says so too, and a leading end's failed hop comes back only by its own probe
 - 2026-12-23 in-progress → review
+- 2026-12-23 stopped for a moment as M3 work, then finished with the owner's yes
