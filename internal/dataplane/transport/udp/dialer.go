@@ -28,6 +28,11 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 	if err != nil {
 		return nil, fmt.Errorf("udp: dial: %w", err)
 	}
+	return t.dialOn(conn, transport.NewBatchConn(conn.(*net.UDPConn)), cfg), nil
+}
+
+// dialOn owns conn, which pc reads and writes.
+func (t *Transport) dialOn(conn net.Conn, pc transport.BatchConn, cfg transport.DialConfig) *dialLink {
 	secret := cfg.Credential
 	dl := &dialLink{
 		conn:   conn,
@@ -36,12 +41,12 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 	}
 	send, out := newAEAD(secret, toListener), &rotatingID{secret: secret, dir: toListener}
 	dl.writer = writer{
-		t: t, pc: transport.NewBatchConn(conn.(*net.UDPConn)), meter: new(transport.SendMeter), sender: newSenderID(t.now()),
+		t: t, pc: pc, meter: new(transport.SendMeter), sender: newSenderID(t.now()),
 		seals:  func() (cipher.AEAD, *rotatingID, transport.Padding) { return send, out, cfg.Shaping.Padding },
 		to:     func() net.Addr { return nil },
 		closed: dl.closedErr,
 	}
-	return dl, nil
+	return dl
 }
 
 type dialLink struct {
