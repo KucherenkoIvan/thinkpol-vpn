@@ -16,8 +16,21 @@
 //
 // Windows' is Wintun, whose DLL the binary carries: make build-windows
 // fetches it by its pinned hash and sets the tag wintun_embed. Without the
-// tag Create returns ErrNoWintun; with it, still ErrUnsupported, until
-// TP-328 writes the DLL out and creates the adapter.
+// tag Create returns ErrNoWintun. Create writes the DLL beside the binary
+// when it isn't there as built in, and refuses a folder others can change
+// (package trusteddir): whoever could swap the DLL would run as an
+// administrator. The adapter's GUID comes from its name
+// ([netcfg.AdapterGUID]), so Windows keeps its settings from run to run and
+// nothing takes another program's adapter for ours; a name another
+// program's adapter has is refused, since Wintun would rename that one.
+// The adapter goes with the process, a crash included. Its interface metric
+// is 0, and it looks for no duplicate address and no router.
+//
+// Windows gives the adapter's network the Public profile, whose firewall
+// rules drop every connection another node starts, so at each Create a
+// background step sets it to Private; the log says how that went. The
+// category opens nothing by itself: ping and ssh to the machine need rules
+// that allow them on Private.
 //
 // DefaultName is per OS: "thinkpol0" on Linux; "thinkpol" on Windows; on
 // macOS "utun", which has the kernel pick the next free utunN, so callers
