@@ -19,13 +19,19 @@ Packing small packets together (`coalesce`) is on by default for `reality`. In t
 - Turning it on by default needs the owner's yes.
 
 ## Won't handle
-- Nothing yet.
+- Browsing and downloads over a slow or lossy link don't get faster: there the link is the limit, not the writer. They don't get slower either.
+- `reality` still doesn't look like a browser: RR65 (rekeys, the 512-byte floor, the comb of sizes) and RR93 (the inner acks as records) stay.
 
 ## Done when
 A new node gets the speed without a setting, and its record sizes are shown next to a real browser's bulk download.
 
 ## Notes
 - TP-337's branch `tp-337-coalesce-gate-1` measured this against the lab's old censor. It is not merged; TP-345 replaces that censor.
+- The numbers: docs/design/transports.md, "Beside a real browser" and "What a person waits for". TP-345's "browse 10 s against 28 s" was no slowdown: its rates counted records sent while Chrome was still starting. `TestOutsideTools` now counts from the page's first request to its last byte, as Chrome says.
+- Without loss, where runs differ by tenths of a second, the first 5 pairs of runs: browsing 2.47 s with coalescing against 2.55, after 10 s of idle 2.44 against 2.50, 10 MB 5.99 against 6.10. Three later pairs ran beside a full lab run and were 1 to 2 s slower in both arms.
+- At LAN speed through a relay, on a busy machine, 4 runs each: 214 to 570 Mbit/s against 127 to 195 one way, 302 to 504 against 123 to 185 the other; the ping beside it 4 to 11 ms against 10 to 15.
+- A saturating upload at 5 Mbit/s and 100 ms, 4 runs each: 4.2 Mbit/s against 4.1, ping 155 ms against 172; at 2 Mbit/s 1.65 both, 258 against 247.
+- Went with the time before the default: `THINKPOL_LAB_COALESCE_ALL`, and `TestOutsideTools`' second `reality` row.
 - The older, longer notes: `git show 6005a763:tickets/backlog/TP-338-coalesce-gate-2-record-sizes.md`, `git show 6005a763:tickets/backlog/TP-337-coalesce-gate-1-censor-matrix.md`. Where they differ, this ticket wins.
 
 ## Log
