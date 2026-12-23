@@ -497,6 +497,25 @@ func TestIPv6GuardPassesNeighbourDiscoveryOnlyOnTheLink(t *testing.T) {
 	if err := errors.Join(gw.SetControlMessage(ipv6.FlagDst|ipv6.FlagHopLimit, true), gw.SetReadDeadline(time.Now().Add(10*time.Second))); err != nil {
 		t.Fatal(err)
 	}
+	// received is what comes to foreign6 up to last. The kernel's own
+	// neighbour discovery goes to other addresses.
+	received := func(last message) []message {
+		t.Helper()
+		var got []message
+		buf := make([]byte, 1500)
+		for !slices.Contains(got, last) {
+			_, cm, _, err := gw.ReadFrom(buf)
+			if err != nil {
+				t.Fatalf("the gateway got %v, then %v", got, err)
+			}
+			if cm.Dst.String() == foreign6 {
+				got = append(got, message{buf[0], cm.HopLimit})
+			}
+		}
+		return got
+	}
+	p.sendICMPv6(t, 131, 64, foreign6)
+	received(message{131, 64}) // or the rest would prove nothing
 	g := p.guard(t)
 	if err := g.Apply(context.Background(), routetable.Exempt{TUN: "thinkpol0", Mark: 0x7470}); err != nil {
 		t.Fatal(err)
@@ -511,19 +530,7 @@ func TestIPv6GuardPassesNeighbourDiscoveryOnlyOnTheLink(t *testing.T) {
 	} {
 		p.sendICMPv6(t, m.typ, m.hops, foreign6)
 	}
-	var got []message
-	buf := make([]byte, 1500)
-	for len(got) == 0 || got[len(got)-1] != (message{131, 1}) {
-		_, cm, _, err := gw.ReadFrom(buf)
-		if err != nil {
-			t.Fatalf("the gateway got %v, then %v", got, err)
-		}
-		// The kernel's own neighbour discovery goes to other addresses.
-		if cm.Dst.String() == foreign6 {
-			got = append(got, message{buf[0], cm.HopLimit})
-		}
-	}
-	if want := []message{{135, 255}, {131, 1}}; !slices.Equal(got, want) {
+	if got, want := received(message{131, 1}), []message{{135, 255}, {131, 1}}; !slices.Equal(got, want) {
 		t.Errorf("the gateway got %v (type, hop limit), want %v", got, want)
 	}
 }
