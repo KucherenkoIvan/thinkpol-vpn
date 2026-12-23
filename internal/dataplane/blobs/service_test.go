@@ -381,7 +381,8 @@ func TestTheFormerListServesUntilItsSuccessorIsVerified(t *testing.T) {
 		soon(t, "v1 held", func() bool { _, ok := device.Get(ref1.SHA256); return ok })
 
 		// A new map moves to v2, which no peer has yet.
-		server := startNode(t, tn, 1, newMemStore(), fast)
+		serverStore := newMemStore()
+		server := startNode(t, tn, 1, serverStore, fast)
 		server.Update(server.plan(nil))
 		device.Update(device.plan([]netmap.BlobRef{ref2}, server))
 		bubble.Pass(time.Second) // a few failed rounds
@@ -396,10 +397,11 @@ func TestTheFormerListServesUntilItsSuccessorIsVerified(t *testing.T) {
 			t.Fatal("v1 not held")
 		}
 
-		// The server gets v2 (from its own store), the device fetches it.
-		server2 := startNode(t, tn, 3, newMemStore(v2), fast)
-		server2.Update(server2.plan([]netmap.BlobRef{ref2}))
-		device.Update(device.plan([]netmap.BlobRef{ref2}, server, server2))
+		// The server gets v2, and a later round of the device's finds it.
+		if err := serverStore.Save(ref2, v2); err != nil {
+			t.Fatal(err)
+		}
+		server.Update(server.plan([]netmap.BlobRef{ref2}))
 		soon(t, "v2 held", func() bool { _, ok := device.Get(ref2.SHA256); return ok })
 		if r, _, ok := device.Latest(netmap.BlobGeoIP, "ru"); !ok || r != ref2 {
 			t.Fatalf("Latest(geoip, ru) = %v, %v; want v2", r, ok)
