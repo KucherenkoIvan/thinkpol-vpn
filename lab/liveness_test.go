@@ -469,13 +469,20 @@ add element inet blackout on { 0 timeout %v }`, blackout))
 
 // deadBothWays: a blackhole both ways under the pings. device-a, still
 // sending pings, finds the link dead within the busy bound of its last
-// answer (S + R + T, 4.5 s). server-1 only
-// answered the pings: once they stop it sends nothing of its own, so it
-// has serverBoundBothWays. What server-1 sent after the cut is logged.
+// answer (S + R + T, 4.5 s). server-1 only answered the pings: once they
+// stop it sends nothing of its own, so it has serverBoundBothWays. What server-1 sent after the cut is logged.
 func deadBothWays(t *testing.T, k *livenessLink) {
 	t.Helper()
-	wait := k.pingFor(t, 12*time.Second)
+	wait := k.pingFor(t, 14*time.Second)
 	time.Sleep(3 * time.Second) // the link has been busy for a while
+	// Not in the middle of a rekey: a handshake message server-1 read last
+	// stops WireGuard's retry timer, and only the idle bound is left.
+	lab.Eventually(t, 30*time.Second, func() error {
+		if age := time.Since(lastHandshake(k.dev)); age < time.Second || age > rekeyAfter()-2*time.Second {
+			return fmt.Errorf("the last handshake is %v old, a rekey every %v", age, rekeyAfter())
+		}
+		return nil
+	})
 	sends := k.captureServerSends(t)
 	devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
 	cut := time.Now()
