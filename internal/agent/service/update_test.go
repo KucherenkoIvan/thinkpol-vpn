@@ -78,7 +78,7 @@ func newUpdateHost(t *testing.T, sys System, installed []byte) *updateHost {
 	t.Helper()
 	h := &updateHost{fakeHost: newFakeHost(t), sys: sys, out: &bytes.Buffer{}, mode: agent.ModeDevice, connected: true}
 	h.up = Updater{
-		Installer: Installer{Root: h.root, System: sys, CrashTrace: testCrashTrace, Out: h.out},
+		Installer: Installer{rename: h.rename, remove: h.remove, Root: h.root, System: h.system(sys), CrashTrace: testCrashTrace, Out: h.out},
 		RunBinary: func(ctx context.Context, _ *os.File, path string, args ...string) (string, error) {
 			return h.binary(ctx, path, args...)
 		},
@@ -86,7 +86,7 @@ func newUpdateHost(t *testing.T, sys System, installed []byte) *updateHost {
 		Wait: 400 * time.Millisecond, Settle: 30 * time.Millisecond, Poll: 2 * time.Millisecond,
 	}
 	first := h.candidate("first", installed)
-	if _, err := h.binary(context.Background(), first, "service", "install"); err != nil {
+	if _, err := h.binary(context.Background(), first, "service", "install", "-user="); err != nil {
 		t.Fatal(err)
 	}
 	h.out.Reset()
@@ -124,7 +124,7 @@ func (h *updateHost) binary(ctx context.Context, path string, args ...string) (s
 	if len(f) != 4 || f[0] != "thinkpol" {
 		return "", fmt.Errorf("%s: not a fake binary: %q", path, data)
 	}
-	switch strings.Join(args, " ") {
+	switch cmd := strings.Join(args, " "); cmd {
 	case "version":
 		switch f[3] {
 		case "noexec":
@@ -133,7 +133,7 @@ func (h *updateHost) binary(ctx context.Context, path string, args ...string) (s
 			return "other 1.0\n", nil
 		}
 		return fmt.Sprintf("thinkpol %s go1.26.0 %s\n", f[1], f[2]), nil
-	case "service install":
+	case "service install", "service install -user=":
 		if err := ctx.Err(); err != nil {
 			return "", fmt.Errorf("%s service install: signal: killed (%w)", path, err)
 		}
@@ -152,7 +152,11 @@ func (h *updateHost) binary(ctx context.Context, path string, args ...string) (s
 		if f[3] == "other-unit" {
 			in.CrashTrace = testCrashTrace + ".other"
 		}
-		err := in.Install(ctx, Options{})
+		var opts Options
+		if cmd == "service install" {
+			opts.User = "whoever-runs-it"
+		}
+		err := in.Install(ctx, opts)
 		return out.String(), err
 	}
 	return "", fmt.Errorf("%s %v: unexpected", path, args)
@@ -162,8 +166,11 @@ func (h *updateHost) binary(ctx context.Context, path string, args ...string) (s
 func (h *updateHost) running() bool {
 	h.fakeHost.mu.Lock()
 	defer h.fakeHost.mu.Unlock()
-	if _, ok := h.sys.(Launchd); ok {
+	switch h.sys.(type) {
+	case Launchd:
 		return h.loaded
+	case SCM:
+		return h.service != nil && h.service.State == scmRunning
 	}
 	return h.unitRunning != nil
 }
@@ -238,7 +245,10 @@ func (h *updateHost) expect(bin, previous []byte) {
 // lock, with no run recorded.
 func (h *updateHost) noStaging() {
 	h.t.Helper()
-	left, _ := filepath.Glob(filepath.Join(h.root, binaryDir, stagedPattern))
+	if m := h.groups[Group]; len(m) > 0 {
+		h.t.Fatalf("an update let %v use the local API", m)
+	}
+	left := append(h.up.Installer.binaryFiles(stagedPattern), h.up.Installer.binaryFiles(displacedPattern)...)
 	if _, _, ok := h.file(asidePath); ok {
 		left = append(left, asidePath)
 	}
@@ -250,7 +260,7 @@ func (h *updateHost) noStaging() {
 	}
 }
 
-var managers = map[string]System{"systemd": Systemd{}, "launchd": Launchd{}}
+var managers = map[string]System{"systemd": Systemd{}, "launchd": Launchd{}, "windows": SCM{}}
 
 func TestAnUpdateToABinaryThatWorksHolds(t *testing.T) {
 	v1, v2 := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v2", "linux/amd64", "works")
@@ -1063,7 +1073,7 @@ func TestAKilledUpdatesChildHoldsTheLock(t *testing.T) {
 	ended := make(chan error, 1)
 	fake := h.up.RunBinary
 	h.up.RunBinary = func(ctx context.Context, lock *os.File, path string, args ...string) (string, error) {
-		if strings.Join(args, " ") != "service install" {
+		if args[0] != "service" {
 			return fake(ctx, lock, path, args...)
 		}
 		// The install: a real child, given what the update gives one; the

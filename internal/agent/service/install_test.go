@@ -64,6 +64,7 @@ type fakeHost struct {
 	// cleared counts ClearHost's runs, and heldWhileCleared whether the
 	// host lock was held at each.
 	cleared, heldWhileCleared int
+	windowsHost
 }
 
 // testCrashTrace is the fake host's crash trace file, and
@@ -108,6 +109,10 @@ func (h *fakeHost) run(_ context.Context, tool string, args ...string) (string, 
 		return h.systemctl(args)
 	case "launchctl":
 		return h.launchctl(args)
+	case "sc.exe":
+		return h.sc(args)
+	case "net.exe":
+		return h.net(args)
 	case "groupadd", "usermod", "dseditgroup":
 		return h.group(tool, args)
 	}
@@ -293,7 +298,8 @@ func (h *fakeHost) installer(sys System) (Installer, *bytes.Buffer) {
 	}
 	var out bytes.Buffer
 	return Installer{
-		Root: h.root, System: sys, Run: h.run, Executable: exe, Prepare: func(*agent.ConfigInit) (agent.Mode, string, error) { return agent.ModeDevice, "", nil },
+		rename: h.rename, remove: h.remove,
+		Root: h.root, System: h.system(sys), Run: h.run, Executable: exe, Prepare: func(*agent.ConfigInit) (agent.Mode, string, error) { return agent.ModeDevice, "", nil },
 		CrashTrace: testCrashTrace,
 		LockHost:   h.lock,
 		ClearHost: func() ([]string, error) {
@@ -356,7 +362,7 @@ func TestInstallUnderSystemd(t *testing.T) {
 }
 
 func TestUninstallLeavesNothingOfTheService(t *testing.T) {
-	for name, sys := range map[string]System{"systemd": Systemd{}, "launchd": Launchd{}} {
+	for name, sys := range managers {
 		t.Run(name, func(t *testing.T) {
 			h := newFakeHost(t)
 			in, out := h.installer(sys)
@@ -367,7 +373,7 @@ func TestUninstallLeavesNothingOfTheService(t *testing.T) {
 			// What a stopped agent leaves, and what it doesn't: a crashed
 			// run's route record stays, and is reported.
 			for _, f := range []string{"/run/thinkpol/agent.lock", "/run/thinkpol/" + agent.ConnectRecordFile, "/run/thinkpol/netcfg/overlay.lock",
-				"/run/thinkpol-api/api.lock", "/run/thinkpol/netcfg/overlay.routes", "/var/lib/thinkpol/space/node.key", testCrashTrace} {
+				"/run/thinkpol-api/api.lock", "/run/thinkpol/netcfg/overlay.routes", PreviousPath, journalPath, asidePath, "/var/lib/thinkpol/space/node.key", testCrashTrace} {
 				if err := os.MkdirAll(filepath.Join(h.root, filepath.Dir(f)), 0o700); err != nil {
 					t.Fatal(err)
 				}
@@ -379,7 +385,7 @@ func TestUninstallLeavesNothingOfTheService(t *testing.T) {
 			if err := in.Uninstall(ctx, false); err != nil {
 				t.Fatal(err)
 			}
-			for _, p := range []string{sys.DefinitionPath(), BinaryPath, "/run/thinkpol-api", "/run/thinkpol/agent.lock",
+			for _, p := range []string{sys.DefinitionPath(), BinaryPath, PreviousPath, journalPath, asidePath, "/run/thinkpol-api", "/run/thinkpol/agent.lock",
 				"/run/thinkpol/" + agent.ConnectRecordFile, "/run/thinkpol/netcfg/overlay.lock", testCrashTrace} {
 				if _, _, ok := h.file(p); ok {
 					t.Errorf("%s is left", p)
@@ -398,7 +404,7 @@ func TestUninstallLeavesNothingOfTheService(t *testing.T) {
 				t.Errorf("ClearHost ran %d times, %d under the lock", h.cleared, h.heldWhileCleared)
 			}
 			// The group stays: it may be older than the service.
-			if !h.hasGroup(Group) || h.loaded || h.overridden || h.unitRunning != nil || h.enabled || h.unitLoaded != nil {
+			if !h.hasGroup(Group) || h.loaded || h.overridden || h.unitRunning != nil || h.enabled || h.unitLoaded != nil || h.service != nil {
 				t.Fatalf("group %v, launchd loaded %v override %v, systemd running %q enabled %v loaded %q",
 					h.groups, h.loaded, h.overridden, h.unitRunning, h.enabled, h.unitLoaded)
 			}

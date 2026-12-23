@@ -25,7 +25,7 @@ func openJournal(path string) (*journal, error) {
 	if err != nil {
 		return fail(err)
 	}
-	if !ownedSafely(fi) || fi.Mode().Perm()&0o077 != 0 {
+	if !rootsOwn(fi) || fi.Mode().Perm()&0o077 != 0 {
 		return fail(unsafe)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
