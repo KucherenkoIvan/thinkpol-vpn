@@ -28,7 +28,7 @@ type link struct {
 	meter   *transport.SendMeter
 
 	// bound is set before the link is handed out; then only ObservePath
-	// touches it. unsent is its bytes, for Diag.
+	// touches it, but for its gate, the writer's. unsent is its bytes, for Diag.
 	bound  unsentBound
 	unsent atomic.Int64
 
@@ -143,6 +143,10 @@ func (l *link) WritePacket(p []byte) error {
 // writeRecordLocked writes plaintext as one record: packets frames end in it, and
 // bytes of it are theirs, the rest headers and padding.
 func (l *link) writeRecordLocked(plaintext []byte, packets, bytes int) error {
+	l.bound.gate.wait()
+	if l.isClosed() {
+		return l.closedErr()
+	}
 	if _, err := l.tls.Write(plaintext); err != nil {
 		if !l.isClosed() {
 			l.close(err)
@@ -192,6 +196,7 @@ func (l *link) close(cause error) {
 	l.once.Do(func() {
 		l.cause = cause
 		close(l.done)
+		l.bound.gate.close()
 		_ = l.tcp.SetWriteDeadline(time.Now().Add(closeNotifyWait))
 		_ = l.tls.Close()
 		_ = l.tcp.Close()
