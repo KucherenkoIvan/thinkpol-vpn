@@ -78,10 +78,9 @@ Names: `<test-site>` is a page that shows the caller's address and that the spac
    ```powershell
    Resolve-DnsName <test-site> -Type A
    Resolve-DnsName example.net -Type A
-   Resolve-DnsName example.net -Type A -Server <router>
    Get-DnsClientNrptRule | Select-Object Namespace, NameServers
    ```
-   Expect answers from the first two; an error or a timeout from the third, as nothing but thinkpol may ask the router; one rule, for `.`, with the node's own addresses.
+   Expect two answers and one rule, for `.`, with the node's own addresses. `Resolve-DnsName -Server <router>` says nothing here: the rule sends that to thinkpol too. A query over a plain socket to the router's port 53 must get no answer.
 4. **Nothing but the links on the wire.** Everything into the tunnel, and a capture on the real adapter. `pktmon list` shows the adapter's Id; put it in place of `<id>`:
    ```powershell
    thinkpol split-tunnel off
@@ -172,3 +171,4 @@ If the PC has no internet halfway: [recovery](../../docs/design/windows.md#recov
 - 2026-12-23 backlog → in-progress — owner: agent-tp-334, branch: tp-334-windows-tunnel
 - 2026-12-23 in-progress → review — built, reviewed once by two reviewers. Nothing of it has run on Windows: the session in the Notes is the proof of every "Done when". Unproven there too: IPv6 on a network that has it (RR15).
 - 2026-12-23 merged; stays in review until its session on a Windows PC
+- 2026-12-23 the session ran on a Windows 11 PC over ssh, all but step 7 (it has no Wi-Fi). As planned: each site its own way, DNS and IPv6 past the tunnel refused, `domestic-direct`, the kill, `rollback`, the restart (6.0 s to connected). `routes=8675 took=153ms` for a country's list, 75 MB of memory. Found and fixed: taking those routes out took 98 s, now 0.26 s. Seen and left alone: connections opened before the tunnel stay outside it (RR21, TP-076 cuts them); when the routes go, Windows takes the network for a public one for about a second and its own firewall cuts inbound connections it allows only on private ones. Stays in review for step 7, and for IPv6 routes, which that network doesn't have
