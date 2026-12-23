@@ -27,8 +27,8 @@ const (
 
 // The link's lmu guards it. Times are node times (zero: never).
 type liveness struct {
-	// Serial numbers: latest is the newest seq written, highAck the newest ack read that counted, recv the newest seq
-	// read (haveRecv once there is one to ack).
+	// Serial numbers: latest is the newest seq written, highAck the newest ack
+	// read that counted, recv the newest seq read (haveRecv once there is one).
 	latest, highAck, recv uint32
 	haveRecv              bool
 

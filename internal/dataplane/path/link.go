@@ -698,7 +698,6 @@ func (l *link) readLoop() {
 	}
 }
 
-// The token counts the link's probes.
 func (l *link) probe(now int64) {
 	l.lmu.Lock()
 	l.probed++
