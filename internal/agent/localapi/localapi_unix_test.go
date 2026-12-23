@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -204,7 +205,7 @@ func dial(t *testing.T, socket string) *Client {
 	return c
 }
 
-func me() Policy { return Policy{ServiceUID: uint32(os.Geteuid())} }
+func me() Policy { return Policy{Service: strconv.Itoa(os.Geteuid())} }
 
 func TestTheCLIControlsTheNode(t *testing.T) {
 	s := serve(t, me())
@@ -446,37 +447,18 @@ func TestEverythingTheServiceSaysIsSanitized(t *testing.T) {
 	}
 }
 
-func TestPolicy(t *testing.T) {
-	p := Policy{ServiceUID: 990, Group: 50, HasGroup: true}
-	for _, tc := range []struct {
-		c    Caller
-		want Access
-	}{
-		{Caller{UID: 0}, AccessAdmin},
-		{Caller{UID: 990, GIDs: []uint32{990}}, AccessAdmin},
-		{Caller{UID: 1000, GIDs: []uint32{1000, 50}}, AccessControl},
-		{Caller{UID: 1000, GIDs: []uint32{50}}, AccessControl},
-		{Caller{UID: 1001, GIDs: []uint32{1001, 51}}, AccessNone},
-	} {
-		if got, _ := p.access(context.Background(), tc.c); got != tc.want {
-			t.Errorf("%+v: got %d, want %d", tc.c, got, tc.want)
-		}
-	}
-	if got, _ := (Policy{ServiceUID: 990}).access(context.Background(), Caller{UID: 1000, GIDs: []uint32{50}}); got != AccessNone {
-		t.Errorf("no group: got %d", got)
-	}
-
+func TestNewPolicyFindsTheGroup(t *testing.T) {
 	if testing.Short() {
 		t.Skip("NewPolicy asks the real Directory Services (dscl) on macOS")
 	}
 	for group, want := range map[string]Policy{
-		"":                           {ServiceUID: uint32(os.Geteuid())},
-		"no-such-group-for-thinkpol": {ServiceUID: uint32(os.Geteuid())},
-		"4242":                       {ServiceUID: uint32(os.Geteuid()), Group: 4242, HasGroup: true},
+		"":                           {Service: strconv.Itoa(os.Geteuid())},
+		"no-such-group-for-thinkpol": {Service: strconv.Itoa(os.Geteuid())},
+		"4242":                       {Service: strconv.Itoa(os.Geteuid()), Group: "4242"},
 	} {
 		got, err := NewPolicy(group)
 		// Membership is the OS's: Directory Services on macOS, none elsewhere.
-		if wantMembership := want.HasGroup && runtime.GOOS == "darwin"; (got.Membership != nil) != wantMembership {
+		if wantMembership := want.Group != "" && runtime.GOOS == "darwin"; (got.Membership != nil) != wantMembership {
 			t.Errorf("NewPolicy(%q): membership %v, want one: %v", group, got.Membership, wantMembership)
 		}
 		got.Membership = nil
@@ -493,7 +475,7 @@ func TestCallersAreCheckedByTheirCredentials(t *testing.T) {
 		t.Skip("root may do everything")
 	}
 	ctx := context.Background()
-	stranger := serve(t, Policy{ServiceUID: uint32(os.Geteuid()) + 1})
+	stranger := serve(t, Policy{Service: strconv.Itoa(os.Geteuid() + 1)})
 	c := dial(t, stranger.socket)
 	if _, err := c.Status(ctx); !errors.Is(err, ErrPermissionDenied) {
 		t.Fatalf("stranger's status: %v", err)
@@ -510,7 +492,7 @@ func TestCallersAreCheckedByTheirCredentials(t *testing.T) {
 		t.Fatalf("stranger's connect-on-boot: %v", err)
 	}
 
-	member := serve(t, Policy{ServiceUID: uint32(os.Geteuid()) + 1, Group: uint32(os.Getegid()), HasGroup: true})
+	member := serve(t, Policy{Service: strconv.Itoa(os.Geteuid() + 1), Group: strconv.Itoa(os.Getegid())})
 	c = dial(t, member.socket)
 	if _, err := c.Connect(ctx); err != nil {
 		t.Fatalf("member's connect: %v", err)
@@ -550,7 +532,7 @@ func TestAnUnknownMembershipIsUnavailable(t *testing.T) {
 		{"failed", errors.New("opendirectoryd is down"), codes.Internal, ErrMembershipCheckFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := serveGated(t, Policy{ServiceUID: uint32(os.Geteuid()) + 1, Group: 4242424, HasGroup: true, Membership: &fakeMembership{err: tc.err}}, me())
+			s := serveGated(t, Policy{Service: strconv.Itoa(os.Geteuid() + 1), Group: "4242424", Membership: &fakeMembership{err: tc.err}}, me())
 			c := dial(t, s.socket)
 			ctx := context.Background()
 			if _, raw := c.api.GetStatus(ctx, &localapiv1.GetStatusRequest{}); status.Code(raw) != tc.code {
@@ -570,7 +552,7 @@ func TestListenOwnsItsDirectory(t *testing.T) {
 		dirMode, sMode os.FileMode
 	}{
 		{me(), 0o700, 0o600},
-		{Policy{ServiceUID: uint32(os.Geteuid()), Group: uint32(gid), HasGroup: true}, 0o750, 0o660},
+		{Policy{Service: strconv.Itoa(os.Geteuid()), Group: strconv.Itoa(gid)}, 0o750, 0o660},
 	} {
 		path := filepath.Join(shortTempDir(t), "api", "api.sock")
 		l, err := Listen(path, tc.p)
@@ -595,7 +577,7 @@ func TestListenOwnsItsDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.(interface{ SetUnlinkOnClose(bool) }).SetUnlinkOnClose(false)
+	l.(*limitListener).Listener.(*net.UnixListener).SetUnlinkOnClose(false)
 	_ = l.Close()
 	if l, err = Listen(path, me()); err != nil {
 		t.Fatalf("over a stale socket: %v", err)

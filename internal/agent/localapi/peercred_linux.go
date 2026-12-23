@@ -2,41 +2,24 @@ package localapi
 
 import (
 	"errors"
-	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
 
-// callerOf reads the peer's credentials as they were when it connected.
-func callerOf(c syscall.Conn) (Caller, error) {
-	raw, err := c.SyscallConn()
+// peerIDs reads SO_PEERCRED and SO_PEERGROUPS: the uid and every group, the
+// effective one first.
+func peerIDs(fd int) (uint32, []uint32, error) {
+	cred, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
 	if err != nil {
-		return Caller{}, err
+		return 0, nil, err
 	}
-	var caller Caller
-	var opErr error
-	err = raw.Control(func(fd uintptr) {
-		cred, err := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
-		if err != nil {
-			opErr = err
-			return
-		}
-		groups, err := peerGroups(int(fd))
-		if errors.Is(err, unix.ENOPROTOOPT) {
-			// Before Linux 4.13: the effective gid only.
-			groups, err = nil, nil
-		}
-		if err != nil {
-			opErr = err
-			return
-		}
-		caller = Caller{UID: cred.Uid, GIDs: append([]uint32{cred.Gid}, groups...)}
-	})
-	if err != nil {
-		return Caller{}, err
+	groups, err := peerGroups(fd)
+	// Before Linux 4.13 there is no SO_PEERGROUPS: the effective gid only.
+	if err != nil && !errors.Is(err, unix.ENOPROTOOPT) {
+		return 0, nil, err
 	}
-	return caller, opErr
+	return cred.Uid, append([]uint32{cred.Gid}, groups...), nil
 }
 
 // peerGroups is SO_PEERGROUPS, which x/sys has no helper for; ERANGE says how big
