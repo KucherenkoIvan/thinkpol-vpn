@@ -18,7 +18,7 @@ import (
 )
 
 // KillSwitch is the host's kill switch (an nftables table on Linux, a pf anchor
-// on macOS). Apply replaces, and Close removes, what any run left: the rules
+// on macOS, filters on Windows). Apply replaces, and Close removes, what any run left: the rules
 // outlive the process.
 type KillSwitch interface {
 	Apply(ctx context.Context, r firewall.KillSwitchRules) error
@@ -80,7 +80,7 @@ const killSwitchStopTimeout = 10 * time.Second
 
 // KillSwitchStopNote is logged at a stop and shown in the kill-switch command's
 // help (docs/design/security.md, "A stop is not a disconnect").
-const KillSwitchStopNote = "a stop leaves the kill switch in place, as a crash does: only the entries (and the LAN with allow-LAN) are reachable until the agent runs again; to stop with traffic going direct, run `thinkpol kill-switch off` and `thinkpol disconnect` first; once it is stopped or dead, `sudo thinkpol rollback` removes it"
+const KillSwitchStopNote = "a stop leaves the kill switch in place, as a crash does: only the entries (and the LAN with allow-LAN) are reachable until the agent runs again; to stop with traffic going direct, run `thinkpol kill-switch off` and `thinkpol disconnect` first; once it is stopped or dead, " + howToRollBack + " removes it"
 
 // warnLeftInPlace also counts a kill switch applied with an error.
 func (k *killSwitchKeeper) warnLeftInPlace() {

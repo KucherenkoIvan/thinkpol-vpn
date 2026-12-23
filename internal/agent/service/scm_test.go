@@ -199,6 +199,24 @@ func TestInstallUnderWindows(t *testing.T) {
 }
 
 // Windows lets every user send a service controls of its own, unless told not to.
+// Diag has the state and the definition as Windows holds them, a hand's change too.
+func TestDiagHasTheServiceAsWindowsHoldsIt(t *testing.T) {
+	h := newFakeHost(t)
+	in, _ := h.installer(SCM{})
+	service := func() string { return strings.Join(SCM{Query: h.query}.inspect(), "\n") }
+	if got := service(); !strings.Contains(got, "no service") {
+		t.Fatalf("without the service: %s", got)
+	}
+	if err := in.Install(context.Background(), Options{}); err != nil {
+		t.Fatal(err)
+	}
+	running := service()
+	h.service.State, h.service.Start = scmStopped, 4
+	if got := service(); !strings.Contains(running, " running") || !strings.Contains(got, " stopped") || !strings.Contains(got, "start 4") {
+		t.Fatalf("running: %s\ndisabled: %s", running, got)
+	}
+}
+
 func TestOnlyAdministratorsStopTheAgentForGood(t *testing.T) {
 	h := newFakeHost(t)
 	in, _ := h.installer(SCM{})

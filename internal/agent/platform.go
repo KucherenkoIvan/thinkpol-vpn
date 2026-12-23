@@ -54,7 +54,7 @@ type DeviceHost struct {
 	SystemUpstreams func(exclude []netip.Addr) ([]netip.Addr, error)
 	// Subnets are the networks the host is on (InterfaceSubnets).
 	Subnets func() []netip.Prefix
-	// NewKillSwitch returns nil where the host has none yet (Windows).
+	// NewKillSwitch returns nil where the host has none.
 	NewKillSwitch func() KillSwitch
 	// KillSwitchReapply replaces the default period when set and shorter; zero
 	// in production. The lab's kill-switch test shortens it.

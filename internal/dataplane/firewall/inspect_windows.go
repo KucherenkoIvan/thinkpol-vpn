@@ -15,16 +15,29 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/winhost"
 )
 
-// InspectIPv6Guard lists the guard's filters, first the one that decides first,
-// and after them the other programs' that may decide before them: every hard permit,
-// which no later block undoes, and every filter in a sublayer as heavy as the
-// guard's.
+// InspectIPv6Guard lists the guard's filters, and after them the other programs'
+// that may decide before them or the kill switch's.
 func InspectIPv6Guard(context.Context) routetable.GuardReport {
-	r := routetable.GuardReport{Where: "Windows Filtering Platform sublayer \"" + guardName + "\""}
-	s, err := wf.New(&wf.Options{Name: guardName + " (diag)"})
+	r, others := guardSet.inspect()
+	r.Rules = append(r.Rules, others...)
+	return r
+}
+
+func InspectKillSwitch(context.Context) KillSwitchReport {
+	r, _ := killSwitchSet.inspect()
+	return KillSwitchReport{Unreadable: r.Unreadable, Where: r.Where, Present: r.Present, PresentUnknown: r.PresentUnknown,
+		Rules: r.Rules, RulesUnreadable: r.RulesUnreadable}
+}
+
+// inspect lists the set's filters, first the one that decides first. The others are
+// not thinkpol's: every hard permit, which no later block undoes, and every filter
+// in a sublayer as heavy as ours.
+func (o filterSet) inspect() (r routetable.GuardReport, others []routetable.GuardRuleReport) {
+	r.Where = "Windows Filtering Platform sublayer \"" + o.name + "\""
+	s, err := wf.New(&wf.Options{Name: o.name + " (diag)"})
 	if err != nil {
 		r.Unreadable = winhost.Err("FwpmEngineOpen0", err).Error()
-		return r
+		return r, nil
 	}
 	defer func() { _ = s.Close() }()
 	filters, err := s.Rules()
@@ -32,7 +45,7 @@ func InspectIPv6Guard(context.Context) routetable.GuardReport {
 		r.PresentUnknown = true
 		r.RulesUnreadable = winhost.Err("FwpmFilterEnum0", err).Error()
 		r.ExemptUnreadable = r.RulesUnreadable
-		return r
+		return r, nil
 	}
 	providers := map[wf.ProviderID]string{}
 	if ps, err := s.Providers(); err == nil {
@@ -48,39 +61,41 @@ func InspectIPv6Guard(context.Context) routetable.GuardReport {
 	for _, l := range sublayers {
 		weight[l.ID] = l.Weight
 	}
-	guarded := map[wf.LayerID]bool{}
+	asked := map[wf.LayerID]bool{}
 	for _, l := range wfpLayers {
-		guarded[l] = true
+		asked[l] = true
 	}
 	slices.SortStableFunc(filters, func(a, b *wf.Rule) int { return cmp.Compare(b.Weight, a.Weight) })
-	var others []routetable.GuardRuleReport
 	for _, f := range filters {
-		ours, hardPermit := f.Sublayer == guardSublayer, f.HardAction && f.Action == wf.ActionPermit
-		if !guarded[f.Layer] || !ours && !hardPermit && weight[f.Sublayer] != heaviest {
+		ours, hardPermit := f.Sublayer == o.sublayer(), f.HardAction && f.Action == wf.ActionPermit
+		if !asked[f.Layer] || !ours && !hardPermit && weight[f.Sublayer] != heaviest {
 			continue
 		}
 		text := fmt.Sprintf("%v %q", f.Action, f.Name)
 		if f.HardAction {
 			text = "hard " + text
 		}
-		if ours {
+		if name := adapterOf(f); name != "" {
+			text += ", adapter " + name
+		}
+		switch {
+		case ours:
 			r.Present = true
+			if n := len(remotePrefixes(f)); n > 0 {
+				text += fmt.Sprintf(", %d ranges", n)
+			}
 			if strings.HasSuffix(f.Name, directIPv6) {
 				r.Exempt = append(r.Exempt, remotePrefixes(f)...)
 			}
 			r.Rules = append(r.Rules, routetable.GuardRuleReport{Chain: f.Layer.String(), Text: text})
-			continue
+		case f.Sublayer != guardSet.sublayer() && f.Sublayer != killSwitchSet.sublayer():
+			others = append(others, routetable.GuardRuleReport{Chain: f.Layer.String(),
+				Text: "another program's (" + cmp.Or(providers[f.Provider], "unnamed") + "): " + text})
 		}
-		text += " of " + cmp.Or(providers[f.Provider], "an unnamed program")
-		if name := adapterOf(f); name != "" {
-			text += ", adapter " + name
-		}
-		others = append(others, routetable.GuardRuleReport{Chain: f.Layer.String(), Text: "another program's: " + text})
 	}
 	slices.SortFunc(r.Exempt, netip.Prefix.Compare)
 	r.Exempt = slices.Compact(r.Exempt) // both layers have them
-	r.Rules = append(r.Rules, others...)
-	return r
+	return r, others
 }
 
 func remotePrefixes(f *wf.Rule) []netip.Prefix {
@@ -101,7 +116,7 @@ func remotePrefixes(f *wf.Rule) []netip.Prefix {
 func adapterOf(f *wf.Rule) string {
 	for _, c := range f.Conditions {
 		luid, ok := c.Value.(uint64)
-		if !ok || c.Field != wf.FieldIPLocalInterface {
+		if !ok || c.Field != wf.FieldIPLocalInterface && c.Field != wf.FieldIPForwardInterface {
 			continue
 		}
 		if row, err := winipcfg.LUID(luid).Interface(); err == nil {
