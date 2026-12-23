@@ -42,7 +42,7 @@ var ourRoute = func() *regexp.Regexp {
 	return regexp.MustCompile(strings.Join(alt, "|"))
 }()
 
-var pingReply = regexp.MustCompile(`icmp_seq=\d+ `)
+var pingReply = regexp.MustCompile(`bytes from \S+ icmp_seq=(\d+) `)
 
 // TestUnrelatedChurnLeavesThinkpolsRoutesAlone: device-a enforces its
 // route table (routes "all", the default rules) while veth pairs of no
@@ -166,7 +166,7 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 	churnStart := time.Now()
 	dev.MustExec(t, "sh", "-c", script.String())
 	t.Logf("the churn took %s", time.Since(churnStart).Round(time.Millisecond))
-	replies := func(p *lab.Process) []string { return pingReply.FindAllString(p.Output(), -1) }
+	replies := func(p *lab.Process) [][]string { return pingReply.FindAllStringSubmatch(p.Output(), -1) }
 	for _, p := range pings {
 		during := len(replies(p))
 		// An answer to a ping sent since then: those before it are due.
@@ -178,8 +178,8 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 		})
 		_ = p.Stop() // ended by a signal: its exit status says nothing
 		for i, got := range replies(p) {
-			if want := fmt.Sprintf("icmp_seq=%d ", i+1); got != want {
-				t.Errorf("a ping through the tunnel lost packets during the churn: %q where %q should be:\n%s", got, want, p.Output())
+			if want := strconv.Itoa(i + 1); got[1] != want {
+				t.Errorf("a ping through the tunnel lost packets during the churn: reply %s where %s should be:\n%s", got[1], want, p.Output())
 				break
 			}
 		}
