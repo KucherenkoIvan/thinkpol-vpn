@@ -11,6 +11,7 @@ type udpConn struct {
 
 // NewBatchConn owns c from then on. Datagrams go one at a time.
 func NewBatchConn(c *net.UDPConn) BatchConn {
+	_ = c.SetReadBuffer(receiveBuffer) // refused past the system's limit: the default stays
 	return &udpConn{UDPConn: c, buf: make([]byte, maxUDPPayload)}
 }
 

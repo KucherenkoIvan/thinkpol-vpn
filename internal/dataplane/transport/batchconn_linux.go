@@ -41,6 +41,10 @@ func NewBatchConn(c *net.UDPConn) BatchConn {
 		u.msgs[i].OOB = make([]byte, unix.CmsgSpace(4))
 	}
 	u.control(func(fd int) {
+		// FORCE goes past the system's limit but needs CAP_NET_ADMIN.
+		if unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, receiveBuffer) != nil {
+			_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, receiveBuffer)
+		}
 		// A kernel without it hands over each datagram as its own message.
 		_ = unix.SetsockoptInt(fd, unix.IPPROTO_UDP, unix.UDP_GRO, 1)
 		_, err := unix.GetsockoptInt(fd, unix.IPPROTO_UDP, unix.UDP_SEGMENT)
