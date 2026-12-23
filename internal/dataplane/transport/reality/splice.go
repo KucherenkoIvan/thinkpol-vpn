@@ -184,12 +184,10 @@ func (m *mirror) toClient(first []byte, err error) {
 		err, werr = pump(m.client, m.target)
 	}
 	switch {
-	case werr != nil:
-		m.closeBoth()
-	case isReset(err):
+	case isReset(werr) || isReset(err):
 		m.abortClient()
 		m.closeBoth()
-	case err != nil && err != io.EOF:
+	case werr != nil || err != nil && err != io.EOF:
 		m.closeBoth()
 	default:
 		m.endDirection(m.client, nil)
@@ -213,8 +211,12 @@ func (m *mirror) splice(rerr error) {
 	}
 	switch {
 	case isReset(werr):
+		// What the target sent before its reset, its FIN included, goes to the client
+		// first, as far as there is room for it: the site's kernel drops the rest.
+		if stalled := m.client.stopWaiting(); !stalled {
+			<-m.toClientDone
+		}
 		m.abortClient()
-		m.closeBoth()
 	case werr != nil || rerr != nil:
 		m.closeBoth()
 	default:
@@ -267,20 +269,41 @@ type idleConn struct {
 	net.Conn
 	timeout      atomic.Int64 // a time.Duration; 0 is none
 	writeTimeout time.Duration
+	reset        atomic.Bool // a write failed on the peer's reset, no FIN before it
+	stalled      atomic.Bool // a write waits for room
+	noWaiting    atomic.Bool // a write that would wait fails instead
 }
 
+// Read: a socket reports a reset once, so after a write that failed on it, reads end as
+// if the peer had sent its FIN.
 func (c *idleConn) Read(p []byte) (int, error) {
 	if d := time.Duration(c.timeout.Load()); d > 0 {
 		_ = c.SetReadDeadline(time.Now().Add(d))
 	}
-	return c.Conn.Read(p)
+	n, err := c.Conn.Read(p)
+	if err == io.EOF && c.reset.Load() {
+		err = syscall.ECONNRESET
+	}
+	return n, err
 }
 
-func (c *idleConn) Write(p []byte) (int, error) {
+func (c *idleConn) Write(p []byte) (n int, err error) {
 	if c.writeTimeout <= 0 {
-		return c.Conn.Write(p)
+		n, err = c.Conn.Write(p)
+	} else {
+		n, err = c.writeRearming(p)
 	}
-	return writeRearming(c.Conn, p, c.writeTimeout)
+	if errors.Is(err, syscall.ECONNRESET) { // after a FIN it is EPIPE
+		c.reset.Store(true)
+	}
+	return n, err
+}
+
+// stopWaiting has every write that would wait for room fail as reset from now on, and
+// reports whether one waits already: that one waits on, until c is closed.
+func (c *idleConn) stopWaiting() (stalled bool) {
+	c.noWaiting.Store(true)
+	return c.stalled.Load()
 }
 
 // writeRearmingByDeadline is writeRearming for a connection without a descriptor: a write
@@ -325,18 +348,11 @@ func isReset(err error) bool {
 func spliceJoined(client, target net.Conn, linger, writeTimeout time.Duration, toTarget, toClient []byte) {
 	m := newPair(client, target, linger, writeTimeout)
 	m.state = spliced
-	if err := m.forward(toTarget); err != nil {
-		if isReset(err) {
-			m.abortClient()
-		}
-		m.closeBoth()
-		return
-	}
 	go func() {
 		defer close(m.fromTarget)
 		m.toClient(toClient, nil)
 	}()
-	m.splice(nil)
+	m.splice(m.forward(toTarget))
 }
 
 // stop returns the target connection, which has all of the hello but its held-back tail,

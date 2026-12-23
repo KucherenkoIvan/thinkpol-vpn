@@ -45,33 +45,39 @@ func targetReset(c net.Conn) bool {
 	return reset
 }
 
-// writeRearming writes p to c, each write(2) that makes progress re-arming the write
+// writeRearming writes p, each write(2) that makes progress re-arming the write
 // deadline, as nginx's send_timeout does: one deadline for all of p would cut a slow
 // reader that keeps reading. Capping each write instead would be exact only below the
 // share of the send buffer whose freeing wakes a writer (a third on Linux), and the
 // kernel resizes that buffer as it goes. Cancel a write by closing c, not by a
 // deadline: the next progress would overwrite it.
-func writeRearming(c net.Conn, p []byte, timeout time.Duration) (int, error) {
-	sc, ok := c.(syscall.Conn)
+func (c *idleConn) writeRearming(p []byte) (int, error) {
+	sc, ok := c.Conn.(syscall.Conn)
 	if !ok {
-		return writeRearmingByDeadline(c, p, timeout)
+		return writeRearmingByDeadline(c.Conn, p, c.writeTimeout)
 	}
 	rc, err := sc.SyscallConn()
 	if err != nil {
-		return writeRearmingByDeadline(c, p, timeout)
+		return writeRearmingByDeadline(c.Conn, p, c.writeTimeout)
 	}
-	_ = c.SetWriteDeadline(time.Now().Add(timeout))
+	_ = c.SetWriteDeadline(time.Now().Add(c.writeTimeout))
 	written := 0
 	var werr error
 	err = rc.Write(func(fd uintptr) bool {
+		c.stalled.Store(false)
 		for written < len(p) {
 			n, err := syscall.Write(int(fd), p[written:])
 			switch {
 			case n > 0:
 				written += n
-				_ = c.SetWriteDeadline(time.Now().Add(timeout))
+				_ = c.SetWriteDeadline(time.Now().Add(c.writeTimeout))
 			case errors.Is(err, syscall.EINTR):
 			case errors.Is(err, syscall.EAGAIN):
+				c.stalled.Store(true) // before noWaiting is read: stopWaiting does the reverse
+				if c.noWaiting.Load() {
+					werr = syscall.ECONNRESET
+					return true
+				}
 				return false
 			case err != nil:
 				werr = os.NewSyscallError("write", err)

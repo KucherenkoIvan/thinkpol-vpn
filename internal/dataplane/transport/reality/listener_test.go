@@ -305,11 +305,7 @@ func TestATargetResetBeforeAJoinedSpliceResetsTheClient(t *testing.T) {
 	target, site := tcpPair(t)
 	_ = site.SetLinger(0)
 	_ = site.Close()
-	_ = target.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if _, err := target.Read(make([]byte, 1)); !isReset(err) {
-		t.Fatalf("the target's reset: %v", err)
-	}
-	_ = target.SetReadDeadline(time.Time{})
+	letAResetArrive() // unread: a read would take the reset, which the socket reports once
 	spliceJoined(clientEnd, target, time.Minute, time.Minute, []byte("GET / HTTP/1.1\r\n\r\n"), nil)
 	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := client.Read(make([]byte, 1)); !isReset(err) {

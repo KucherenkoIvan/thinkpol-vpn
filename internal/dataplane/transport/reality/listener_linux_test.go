@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,7 +15,10 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
@@ -179,4 +183,110 @@ func envWithout(env []string, names ...string) []string {
 		}
 	}
 	return kept
+}
+
+// awaitReset returns once c's peer reset it, leaving the error to c's next call.
+func awaitReset(t *testing.T, c *net.TCPConn) {
+	t.Helper()
+	rc, err := c.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fds := []unix.PollFd{{}}
+	_ = rc.Control(func(fd uintptr) {
+		fds[0].Fd = int32(fd)
+		_, err = unix.Poll(fds, 5000)
+	})
+	if err != nil || fds[0].Revents&unix.POLLERR == 0 {
+		t.Fatalf("no reset came: %v, events %#x", err, fds[0].Revents)
+	}
+}
+
+// The target answered and reset the connection, and a write to it fails on
+// that before anything of the answer was passed on: the client still gets
+// what the target sent before its reset, its FIN if there was one, then the
+// reset.
+func TestAFailedWriteToTheTargetDoesntOvertakeItsAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(target, site *net.TCPConn)
+		want error // after the answer
+	}{
+		{"a close, then a reset", func(target, site *net.TCPConn) {
+			_ = site.Close()
+			_, _ = target.Write([]byte("after the close"))
+		}, io.EOF},
+		{"a reset alone", func(target, site *net.TCPConn) {
+			_, _ = target.Write([]byte("unread"))
+			_ = site.Close()
+		}, syscall.ECONNRESET},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clientEnd, client := tcpPair(t)
+			target, site := tcpPair(t)
+			if _, err := site.Write([]byte("answer")); err != nil {
+				t.Fatal(err)
+			}
+			tc.end(target, site)
+			awaitReset(t, target)
+			synctest.Test(t, func(t *testing.T) {
+				m := newPair(clientEnd, target, 0, 0)
+				m.state = spliced
+				ended := make(chan struct{})
+				go func() {
+					defer close(ended)
+					m.splice(m.forward([]byte("more")))
+				}()
+				synctest.Wait() // the write failed, and splice did all it does by itself
+				m.toClient(nil, nil)
+				close(m.fromTarget)
+				<-ended
+			})
+			got := make([]byte, 16)
+			n, err := client.Read(got)
+			if string(got[:n]) != "answer" {
+				t.Fatalf("the client got %q, %v", got[:n], err)
+			}
+			if _, err := client.Read(got); !errors.Is(err, tc.want) {
+				t.Errorf("after the answer the client got %v, want %v", err, tc.want)
+			}
+			if tc.want == io.EOF {
+				awaitReset(t, client)
+			}
+		})
+	}
+}
+
+// A client that stopped reading, its connection full, is reset as soon as a
+// write to the target failed on the target's reset, whatever is still to be
+// passed on, as the site's kernel would reset it.
+func TestAReaderThatStoppedIsResetWithoutWaiting(t *testing.T) {
+	clientEnd, client := tcpPair(t)
+	target, site := tcpPair(t)
+	_ = client.SetReadBuffer(4 << 10)
+	_ = clientEnd.SetWriteBuffer(4 << 10)
+	full := &idleConn{Conn: clientEnd, writeTimeout: time.Minute}
+	full.stopWaiting()
+	if _, err := full.Write(make([]byte, 4<<20)); !isReset(err) {
+		t.Fatalf("filling the client's connection: %v", err)
+	}
+	if _, err := site.Write(make([]byte, 48<<10)); err != nil {
+		t.Fatal(err)
+	}
+	_ = site.Close()
+	_, _ = target.Write([]byte("after the close"))
+	awaitReset(t, target)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		spliceJoined(clientEnd, target, time.Minute, time.Minute, []byte("more"), nil)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the client's reset waits for it to read")
+	}
+	if _, err := io.Copy(io.Discard, client); !isReset(err) {
+		t.Errorf("the client's connection ended with %v, want a reset", err)
+	}
 }
