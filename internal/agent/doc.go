@@ -235,25 +235,17 @@
 // mismatch is told to no subscriber: no event says it starts or ends
 // (nothing subscribes in production yet), only Status and the log.
 //
-// Planned (TP-183): the node's own configuration as a ceiling over what
-// the map asks of it (docs/design/overlay.md "Node agent"). Until it
-// exists, a signed map alone decides the role of a node run in server
-// mode (RESIDUAL-RISKS.md RR42). The ceiling is a preset, device or
-// server, and within server each capability on its own: ingress (public
-// listeners), egress (forwarding to the internet, with EgressAllowed) and
-// relaying; later, serving guest spaces and their caps. A fresh install
-// is a device; anything more is opted into locally (provisioning does it
-// with the operator's consent, TP-038). To a node, a map is two things:
-// what the others are (peers, keys, revocations, routes), which it always
-// takes from a newer signed map, and what this node is asked to do. At
-// start, a map that asks this node for more than its ceiling leaves it
-// down: health says why, and it carries no traffic. While running, it
-// keeps its last accepted capabilities, takes the rest of the newer map,
-// and reports the refusal in health and in the log; it saves only what it
-// accepted, so a restart comes back to that. The same holds when the
-// owner lowers the ceiling under a running map. With the controller (M4),
-// nodes advertise their ceiling and the builder refuses to publish a map
-// that asks for more; each node still enforces it.
+// Server mode runs no device's section either: a server whose map has no
+// server part stops its workers and idles with the same problem. Its host is
+// its own, so what a device run left there is cleared at start all the same.
+//
+// config.json also caps what a map can ask within the mode
+// (docs/design/config-revision.md "Map against config (D1)"): [Allowed] is its
+// transports and roles, and its narrow cuts every section to them before
+// anything reads it, in the supervisor, in a worker ([WorkerConfig]) and on a
+// device. What it cut is worked out from the config and the map each time,
+// never stored: Status.LeftOut (health problems transport_not_allowed and
+// role_not_allowed) and the log name it.
 //
 // # Taking a new map
 //

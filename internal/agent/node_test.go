@@ -22,6 +22,7 @@ func testConfig(dir string) Config {
 	c.Mode, c.LogLevel, c.Interface = ModeDevice, "info", "thinkpol0"
 	c.Connect, c.APISocket, c.RouteScope = true, "/run/thinkpol-api/api.sock", routetable.RouteScopeAll
 	c.LossRedial = path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}
+	c.Allowed = everything
 	return c
 }
 

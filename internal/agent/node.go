@@ -91,6 +91,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	st.Section, st.leftOut = cfg.Allowed.narrow(st.Section)
 	for _, name := range st.Unexpected {
 		logs.Warn("something that isn't the node's is in its directories; it is not used", "entry", name)
 	}
@@ -109,7 +110,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	n.preferences = st.Preferences
 	chosen := n.settings()
 	n.report = report{mode: cfg.Mode, space: st.Trust.SpaceID, version: st.Map.Header().Version, removed: st.Removed,
-		mismatch: modeMismatch(cfg.Mode, st), splitTunnel: chosen.Rules.SplitTunnel.String(), connectOnBoot: chosen.ConnectOnBoot}
+		mismatch: modeMismatch(cfg.Mode, st.Section.Node.Kind), splitTunnel: chosen.Rules.SplitTunnel.String(), connectOnBoot: chosen.ConnectOnBoot}
 	if cfg.Mode != ModeServer {
 		n.report.killSwitch = n.killSwitchSettings().notApplied()
 		n.report.routeScope = cfg.RouteScope
@@ -122,7 +123,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 // or runs before the rollback can take the lock.
 func (n *Node) takeConnectChoice() {
 	connect, recorded := startConnected(n.cfg, n.settings().ConnectOnBoot, n.plat.ConnectRecord, n.logs)
-	n.conn = newConnection(connect, n.state.Removed || modeMismatch(n.cfg.Mode, n.state))
+	n.conn = newConnection(connect, n.state.Removed || modeMismatch(n.cfg.Mode, n.state.Section.Node.Kind))
 	n.bootChoice = !recorded && keepsConnect(n.cfg)
 	n.choice = !n.conn.stopped()
 	n.report.set(func(p *report) { p.conn = n.conn.state })
@@ -345,11 +346,6 @@ func (n *Node) ask(ctx context.Context, connect bool) (taken bool, err error) {
 
 func (n *Node) Mode() Mode { return n.cfg.Mode }
 
-// modeMismatch: device mode never runs a server's section (PRD A4).
-func modeMismatch(mode Mode, st State) bool {
-	return mode == ModeDevice && !st.Removed && st.Section.Node.Kind == netmap.NodeServer
-}
-
 // KeepLastRun keeps and logs what TakeCrashTrace found. Call it before the node
 // runs; a file it can't empty fails the start, stderr detached.
 func (n *Node) KeepLastRun(ct *CrashTrace) error {
@@ -462,22 +458,8 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the split tunnel don't apply, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard",
 			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
-	// A server's section in device mode leaves the host alone: nothing is put
-	// back or taken over until a map makes the node a device.
-	mismatch := modeMismatch(n.Mode(), n.state)
-	// The kill switch is narrowed first: until then a crashed run's lets
-	// out what it let out connected (on macOS DNS to the direct upstreams
-	// from any socket), and restoring the host points the OS at them.
-	if !mismatch {
-		n.startKillSwitch(ctx)
-		n.restoreHost()
-	}
-	if (n.state.Removed || mismatch) && !n.awaitSection(ctx, maps) {
+	if !n.takeHost(ctx, maps) {
 		return nil
-	}
-	if mismatch {
-		n.startKillSwitch(ctx)
-		n.restoreHost()
 	}
 	if n.Mode() == ModeServer {
 		return n.runServer(ctx, reg, maps)
@@ -487,6 +469,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		Keys:         n.state.Keys,
 		Map:          n.state.Map,
 		Maps:         maps,
+		Allowed:      n.cfg.Allowed,
 		Registry:     reg,
 		Inbound:      DirectInbound(reg),
 		Interface:    n.cfg.Interface,
@@ -513,6 +496,33 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	dp.Rules = n.settings().Rules
 	dp.tuning = n.tuning
 	return RunDataPlane(ctx, dp)
+}
+
+// takeHost puts back what an earlier run left on the host and waits for a map
+// with a section the node runs; false once ctx ends.
+func (n *Node) takeHost(ctx context.Context, maps <-chan []byte) bool {
+	mismatch := modeMismatch(n.Mode(), n.state.Section.Node.Kind)
+	// The map says the box is a server's, so a device leaves it alone until a
+	// map makes it a device. A server's own box is cleaned at once: a device
+	// run's kill switch would refuse its traffic.
+	leave := mismatch && n.Mode() == ModeDevice
+	// The kill switch is narrowed first: until then a crashed run's lets
+	// out what it let out connected (on macOS DNS to the direct upstreams
+	// from any socket), and restoring the host points the OS at them.
+	clean := func() {
+		n.startKillSwitch(ctx)
+		n.restoreHost()
+	}
+	if !leave {
+		clean()
+	}
+	if (n.state.Removed || mismatch) && !n.awaitSection(ctx, maps) {
+		return false
+	}
+	if leave {
+		clean()
+	}
+	return true
 }
 
 // startKillSwitch narrows a crashed or stopped run's kill switch to the down
@@ -561,12 +571,12 @@ func (n *Node) restoreHost() {
 // and over.
 func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 	f := mapFollower{log: n.logs.Logger, keys: n.state.Keys, report: &n.report,
-		removedMsg: "waiting for a map that includes it", device: n.Mode() == ModeDevice}
+		removedMsg: "waiting for a map that includes it", mode: n.Mode(), allowed: n.cfg.Allowed}
 	if n.state.Removed {
 		f.markRemoved(n.state.Map)
 	} else {
-		f.cur, f.section = n.state.Map, n.state.Section
-		f.checkKind()
+		f.cur, f.section, f.leftOut = n.state.Map, n.state.Section, n.state.leftOut
+		f.check()
 	}
 	publish := func() {
 		n.report.set(func(p *report) {
@@ -632,7 +642,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 				}
 				continue
 			}
-			n.state.Map, n.state.Section, n.state.Removed = f.cur, f.section, false
+			n.state.Map, n.state.Section, n.state.leftOut, n.state.Removed = f.cur, f.section, f.leftOut, false
 			if n.Mode() != ModeServer && n.conn.state == TunnelRemoved {
 				logRefused(n.logs.Logger, n.conn.resume())
 			}
@@ -729,7 +739,7 @@ func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpa
 		seedDir: n.cfg.seedDir(), log: n.logs.Logger,
 		follow: mapFollower{
 			log: n.logs.Logger, keys: n.state.Keys, report: &n.report, cur: n.state.Map, section: n.state.Section,
-			removedMsg: serverRemovedMsg,
+			removedMsg: serverRemovedMsg, mode: ModeServer, allowed: n.cfg.Allowed, leftOut: n.state.leftOut,
 		},
 		events: n.emit,
 	}
@@ -791,7 +801,7 @@ type errListeners struct{ error }
 func (e errListeners) Unwrap() error { return e.error }
 
 func (s *serverSpaces) apply() error {
-	if s.follow.removed {
+	if s.follow.out() {
 		// Rejoining with the same refused set warns about it again.
 		s.refusedLogged = nil
 		s.report.set(func(p *report) { p.dnsUpstreamsRefused = 0 })
@@ -805,7 +815,7 @@ func (s *serverSpaces) apply() error {
 	// before SetSpaces finds the uplink again.
 	e := s.sup.Egress()
 	config, err := WorkerConfig{
-		Keys: s.follow.keys, Trust: s.trust, Map: s.follow.cur.Bytes(), Interface: s.iface,
+		Keys: s.follow.keys, Trust: s.trust, Map: s.follow.cur.Bytes(), Allowed: s.follow.allowed, Interface: s.iface,
 		LossRedial: s.lossRedial, TransportOptions: s.transportOptions,
 		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e),
 	}.Encode()
@@ -877,6 +887,7 @@ func dials(section netmap.Section, reg *transport.Registry) []supervisor.Dial {
 func (s *serverSpaces) run(ctx context.Context, maps <-chan []byte) error {
 	s.report.set(func(p *report) { p.serverRunning = true })
 	defer s.report.set(func(p *report) { p.serverRunning, p.serving = false, false })
+	s.follow.check()
 	var retry <-chan time.Time
 	if err := s.apply(); err != nil {
 		if !errors.As(err, new(errListeners)) {
@@ -891,7 +902,7 @@ func (s *serverSpaces) run(ctx context.Context, maps <-chan []byte) error {
 	for {
 		s.report.set(func(p *report) {
 			p.version, p.removed, p.retrying = s.follow.cur.Header().Version, s.follow.removed, retry != nil
-			p.serving = s.servesMap()
+			p.mismatch, p.leftOut, p.serving = s.follow.mismatch, s.follow.notAllowed(), s.servesMap()
 		})
 		for _, kind := range told {
 			s.events.emit(kind, s.follow.cur.Header().Version)
@@ -937,7 +948,7 @@ func (s *serverSpaces) run(ctx context.Context, maps <-chan []byte) error {
 // servesMap counts one serving listener as enough: any other failed and is
 // retried.
 func (s *serverSpaces) servesMap() bool {
-	if s.follow.removed {
+	if s.follow.out() {
 		return false
 	}
 	return len(s.follow.section.Node.Listeners) == 0 || len(s.sup.Listeners()) > 0

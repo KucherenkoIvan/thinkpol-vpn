@@ -12,7 +12,7 @@ Each level narrows the one above it, never widens it (owner, 2026-11-07).
 | Node | the operator, as root | `config.json` | how this machine runs: nothing about members, no history (PRD S1) |
 | Device | a member of the access group, through the local API | `preferences.pb` | the member's choices on this device |
 
-The map can only narrow what the node allows (owner, 2026-10-18): not built yet ([Map against config](config-revision.md#map-against-config-d1), TP-312).
+The map can only narrow what the node allows (owner, 2026-10-18): what it asks beyond `config.json` is left out and reported, and the rest is taken ([Map against config](config-revision.md#map-against-config-d1)).
 
 ## Four places
 

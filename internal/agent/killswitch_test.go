@@ -1011,21 +1011,30 @@ func TestADisconnectTheCallerAbandonsLeavesTheNodesChoiceRecorded(t *testing.T) 
 	inPlace(t, host, "up")
 }
 
-// A server starting on a host a device run left its kill switch on
-// removes it: it would refuse the server's traffic.
-func TestAServerStartRemovesADeviceRunsKillSwitch(t *testing.T) {
+// A server starting on a host a device run left its kill switch and resolver
+// configuration on removes them, also while its map still makes it a device: the
+// kill switch would refuse the server's traffic.
+func TestAServerStartRemovesWhatADeviceRunLeft(t *testing.T) {
 	s := newTestSpace(t)
-	host := &memKillSwitches{}
-	host.put(&firewall.KillSwitchRules{Mark: routetable.Mark, Allow: mustSet(t, "203.0.113.50/32")})
-	plat := testPlatform()
-	plat.NewKillSwitch = host.new
-	n, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, plat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	n.startKillSwitch(context.Background())
-	if r := host.rules(); r != nil {
-		t.Errorf("the device run's kill switch is still in place: %+v", r)
+	for name, id := range map[string]NodeKeys{"a server's section": s.a, "a device's section": s.b} {
+		t.Run(name, func(t *testing.T) {
+			host := &memKillSwitches{}
+			host.put(&firewall.KillSwitchRules{Mark: routetable.Mark, Allow: mustSet(t, "203.0.113.50/32")})
+			plat := testPlatform()
+			plat.NewKillSwitch = host.new
+			restored := false
+			plat.RestoreDNS = func() error { restored = true; return nil }
+			n, err := Prepare(serverConfig(s.nodeDir(t, id, 1)), Logs{}, plat)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			n.takeHost(ctx, make(chan []byte))
+			if r := host.rules(); r != nil || !restored {
+				t.Errorf("still in place: kill switch %+v, resolver restored %v", r, restored)
+			}
+		})
 	}
 }
 

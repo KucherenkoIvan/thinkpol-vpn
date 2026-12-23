@@ -118,6 +118,11 @@ type nodeStatus struct {
 	Health     struct {
 		Level    string   `json:"level"`
 		Problems []string `json:"problems"`
+		// NotAllowed is what config.json doesn't let the node take of its map.
+		NotAllowed []struct {
+			Item   string `json:"item"`
+			Reason string `json:"reason"`
+		} `json:"not_allowed"`
 	} `json:"health"`
 	Reach *struct {
 		RelaysUp int    `json:"relays_up"`

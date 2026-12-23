@@ -2,11 +2,11 @@
 
 r6, 2026-12-11, approved by the owner. Amended 2026-12-11 by link-health r4 and r5 (transport options and link settings), and 2026-12-13 by the owner (the old sources are ignored, not refused).
 
-What is built of it is [configuration](configuration.md): `config.json` and its flags (TP-310, TP-311), the key files (TP-315), the map's sections with only the chains a device uses (TP-316), the four places and `preferences.pb` (TP-313). This note keeps what isn't built yet and the owner's decisions. The entry point is [DESIGN.md](../../DESIGN.md).
+What is built of it is [configuration](configuration.md): `config.json` and its flags (TP-310, TP-311), the key files (TP-315), the map's sections with only the chains a device uses (TP-316), the four places and `preferences.pb` (TP-313). This note keeps how the map is held to `config.json` (TP-312, built), what isn't built yet and the owner's decisions. The entry point is [DESIGN.md](../../DESIGN.md).
 
 ## Map against config (D1)
 
-A node applies the intersection of its map and its `config.json`, at start and while running, and reports what it left out as a health problem and in the log. Nothing records what was accepted: it is recomputed from the config and the map each time either is read.
+A node applies the intersection of its map and its `config.json`, at start and with each new map, and reports what it left out as a health problem and in the log (TP-312). Nothing records what was accepted.
 
 | The map has | And `config.json` | Result |
 |---|---|---|
@@ -15,12 +15,12 @@ A node applies the intersection of its map and its `config.json`, at start and w
 | `ingress` | doesn't list it | not taken (`role_not_allowed`): only servers' inbound links are accepted, as with ingress off |
 | `relay` | doesn't list it | not taken: its routes are not installed, the node forwards nothing |
 | `egress` | doesn't list it | not taken: the node is no exit |
-| a `server` part | `mode` isn't `server` | `mode_mismatch`, refused as today; `mode` never comes from the map |
-| no `server` part | `mode` is `server` | refused the same way |
+| a `server` part | `mode` isn't `server` | `mode_mismatch`: the node runs nothing of the map; `mode` never comes from the map |
+| no `server` part | `mode` is `server` | the same |
 
-The rest of the map (peers, keys, revocations, chains) is taken as usual. This replaces TP-183's "a mismatch at start brings the node down" and "it saves only what it accepted, so a restart comes back to that". TP-183 is folded into C3 with that change; its ticket file is rewritten when C3 is built.
+The rest of the map (peers, keys, revocations, chains) is taken as usual. The status names each thing left out beside its code: `role_not_allowed (relay)`, `transport_not_allowed (link to server-1 over udp; reality listener)`.
 
-**On a server the worker enforces it.** The worker verifies and runs the signed map itself; the supervisor can't strip it. So `WorkerConfig` carries the allowed transports and roles (a new `workerConfigVersion`), and the worker applies the same table: its dial registry and listeners hold only the listed transports, its route table only with `relay`, its exit only with `egress`.
+**One function applies it** (`Allowed.narrow` in `agent`), to the map's section before anything reads it. A server's worker verifies and runs the signed map itself, so `WorkerConfig` carries the allowed transports and roles and the worker narrows the section too.
 
 ## Still to build
 
@@ -50,7 +50,7 @@ Approved (Q7); built with M5, with ACLs for SYSTEM and Administrators only ([win
 - **Q6:** servers don't cache to disk; their seeds live in `space/seeds/`; only devices have `blobs/` in the cache.
 - **Q7:** the macOS and Windows locations are approved; Windows ACLs with M5.
 - **Q8:** typed key values now.
-- **D1:** the node applies map ∩ config at start and while running, reports what it left out, and stores no accepted set; server workers enforce it.
+- **D1:** the node applies map ∩ config at start and with each new map, reports what it left out, and stores no accepted set; server workers enforce it.
 - **D2:** `crash-trace` lives in the data directory beside `preferences.pb`, not in a log directory.
 - **D3:** a device gets only its chains, and no paths or peers to other exits.
 - **Only the list flags grant:** a sub-key flag of an unlisted transport or role exits 78.

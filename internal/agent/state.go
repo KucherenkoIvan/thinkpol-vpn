@@ -57,6 +57,9 @@ type State struct {
 	Trust   netmap.Trust
 	Map     *netmap.Map
 	Section netmap.Section
+	// leftOut is what Prepare cut from Section (Allowed.narrow); LoadState
+	// cuts nothing.
+	leftOut []LeftOut
 	// mapFile is what was read at MapPath, for noticing a change.
 	MapPath string
 	mapFile os.FileInfo

@@ -663,6 +663,11 @@ message Health {
   // person (e.g. `DNS set by hand on "Wi-Fi"`), naming no server address,
   // only a network service or link and match domains. Empty otherwise.
   repeated string dns_causes = 3;
+  // What the map asks of the node that its config.json doesn't list, so it
+  // isn't used: a role ("relay"), a "udp listener", a "link to <node> over
+  // udp". reason is the problem it is under, "role_not_allowed" or
+  // "transport_not_allowed".
+  repeated Skip not_allowed = 4;
 }
 
 enum HealthLevel {

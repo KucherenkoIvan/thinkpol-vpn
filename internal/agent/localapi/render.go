@@ -30,8 +30,8 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 		line("reach:\t%s", reachText(r))
 	}
 	health := displayName(st.GetHealth().GetLevel())
-	if p := st.GetHealth().GetProblems(); len(p) > 0 {
-		health += ": " + strings.Join(problemsWithCauses(p, st.GetHealth().GetDnsCauses()), ", ")
+	if p := problemsWithCauses(st.GetHealth()); len(p) > 0 {
+		health += ": " + strings.Join(p, ", ")
 	}
 	line("health:\t%s", health)
 	line("space:\t%s, map version %d", st.GetSpaceId(), st.GetMapVersion())
@@ -279,15 +279,14 @@ func WriteLogLines(w io.Writer, lines []string, missed uint64) error {
 	return nil
 }
 
-func problemsWithCauses(problems, dnsCauses []string) []string {
-	if len(dnsCauses) == 0 {
-		return problems
+func problemsWithCauses(h *localapiv1.Health) []string {
+	causes := map[string][]string{string(agent.ProblemDNSUnprotected): h.GetDnsCauses()}
+	for _, l := range h.GetNotAllowed() {
+		causes[l.GetReason()] = append(causes[l.GetReason()], l.GetItem())
 	}
-	out := slices.Clone(problems)
-	for i, p := range out {
-		if p == string(agent.ProblemDNSUnprotected) {
-			out[i] = p + " (" + strings.Join(dnsCauses, "; ") + ")"
-		}
+	var out []string
+	for _, p := range h.GetProblems() {
+		out = append(out, p+parenthesized(strings.Join(causes[p], "; ")))
 	}
 	return out
 }

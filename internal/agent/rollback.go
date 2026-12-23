@@ -110,7 +110,7 @@ func readNextStart(cfg Config) nextStart {
 	switch {
 	case cfg.Mode == ModeServer:
 		return nextStart{server: true}
-	case modeMismatch(cfg.Mode, st):
+	case modeMismatch(cfg.Mode, st.Section.Node.Kind):
 		return nextStart{idle: true}
 	case cfg.RouteScope == routetable.RouteScopeOverlay:
 		return nextStart{network: true}

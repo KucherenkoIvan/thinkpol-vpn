@@ -29,7 +29,7 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		Removed:     st.Removed,
 		Tunnel:      tunnelProto(st.Tunnel),
 		Retrying:    st.Retrying,
-		Health:      &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st)},
+		Health:      &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st), NotAllowed: notAllowed(st)},
 		SplitTunnel: st.SplitTunnel, RulesEnforced: st.RulesEnforced, SplitTunnelUnavailable: st.SplitTunnelUnavailable,
 		ConnectOnBoot: st.ConnectOnBoot, RouteScope: routeScopeProto(st.RouteScope), LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
 		AgentVersion: version, DataPlaneError: string(st.DataPlaneError),
@@ -284,6 +284,14 @@ func dnsCauses(st agent.Status) []string {
 		return nil
 	}
 	return slices.Clone(st.DNSCauses)
+}
+
+func notAllowed(st agent.Status) []*localapiv1.Skip {
+	var out []*localapiv1.Skip
+	for _, l := range st.LeftOut {
+		out = append(out, &localapiv1.Skip{Item: l.What, Reason: string(l.Why)})
+	}
+	return out
 }
 
 func healthProto(l agent.HealthLevel) localapiv1.HealthLevel {

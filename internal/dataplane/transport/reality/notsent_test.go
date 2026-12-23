@@ -97,7 +97,7 @@ func TestLinksBoundTheirUnsentBytes(t *testing.T) {
 // Under Options.NotSentAuto a link, dialled or accepted, starts at
 // NotSentAutoMin and takes its bound from the path layer's view
 // (ObservePath): a quarter of the product, set on the socket and
-// returned, kept within a step, back to the floor once the rate is gone.
+// returned, kept until it is half as much again, back to the floor once the rate is gone.
 // A fixed bound ignores the view and returns itself; a closed link sets
 // nothing and reports no refusal.
 func TestAutoBoundFollowsThePathView(t *testing.T) {
@@ -153,7 +153,7 @@ func TestAutoBoundFollowsThePathView(t *testing.T) {
 // TestNotSentForIsAQuarterOfTheProduct: the bound is a quarter of the
 // bandwidth-delay product the path layer measured, within 16 KiB–4 MiB,
 // the floor until rate and round trip are both measured; once set it
-// moves only by a step (to 2/3 or 3/2 of itself, or past).
+// follows any drop, and grows only by half of itself or more.
 func TestNotSentForIsAQuarterOfTheProduct(t *testing.T) {
 	const ms = time.Millisecond
 	mbit := func(r float64) uint64 { return uint64(r * 1e6 / 8) }
@@ -174,8 +174,7 @@ func TestNotSentForIsAQuarterOfTheProduct(t *testing.T) {
 		{"1 Gbit/s at 300 ms: the ceiling", 0, transport.PathView{SendRate: mbit(1000), MinRTT: 300 * ms}, NotSentAutoMax},
 		{"within a step up: kept", 100000, transport.PathView{SendRate: 1_000_000, MinRTT: 590 * ms}, 100000},
 		{"a step up", 100000, transport.PathView{SendRate: 1_000_000, MinRTT: 600 * ms}, 150000},
-		{"within a step down: kept", 150000, transport.PathView{SendRate: 1_000_000, MinRTT: 401 * ms}, 150000},
-		{"a step down", 150000, transport.PathView{SendRate: 1_000_000, MinRTT: 400 * ms}, 100000},
+		{"a little less: followed", 150000, transport.PathView{SendRate: 1_000_000, MinRTT: 590 * ms}, 147500},
 		{"back to the floor once the rate is gone", 312500, transport.PathView{MinRTT: 100 * ms}, NotSentAutoMin},
 		{"at the floor, a little more kept", NotSentAutoMin, transport.PathView{SendRate: mbit(3), MinRTT: 100 * ms}, NotSentAutoMin},
 	} {
