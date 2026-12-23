@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-313]
 refs: [docs/design/configuration.md#preferencespb]
-owner: ""
-branch: ""
+owner: agent-tp-309
+branch: tp-309-allow-lan
 ---
 
 ## Goal
@@ -31,3 +31,4 @@ In the lab: a device reaches a host on its own LAN with the kill switch on and o
 ## Log
 - 2026-12-06 created in backlog (owner decision: allow-LAN works with the kill switch off)
 - 2026-12-22 rewritten as one feature
+- 2026-12-23 backlog → in-progress — owner: agent-tp-309, branch: tp-309-allow-lan
