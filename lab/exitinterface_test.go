@@ -200,14 +200,15 @@ func membersLeaveByTheEgressInterface(t *testing.T, isolation string) {
 	exit = startUp(t, s2)
 	works("the agent killed and started with it")
 
+	if got := leaks(); len(got) > 0 {
+		t.Errorf("%d packets left or reached server-2 by its own uplink, the first %s:%d -> %s:%d, protocol %d", len(got), got[0].Src, got[0].SrcPort, got[0].Dst, got[0].DstPort, got[0].Proto)
+	}
+
 	if err := exit.Stop(); err != nil {
 		t.Errorf("server-2: thinkpol up exited with %v:\n%s", err, exit.Output())
 	}
 	if rules := s2.MustExec(t, "sh", "-c", "ip rule; ip -6 rule"); strings.Contains(rules, "531") {
 		t.Errorf("rules left behind:\n%s", rules)
-	}
-	if got := leaks(); len(got) > 0 {
-		t.Errorf("%d packets left or reached server-2 by its own uplink, the first %s:%d -> %s:%d, protocol %d", len(got), got[0].Src, got[0].SrcPort, got[0].Dst, got[0].DstPort, got[0].Proto)
 	}
 	for _, l := range strings.Split(strings.TrimSpace(inet.MustExec(t, "cat", "/tmp/access.log")), "\n") {
 		if from, _, _ := strings.Cut(l, " "); from != seen4.String() && from != seen6.String() {
