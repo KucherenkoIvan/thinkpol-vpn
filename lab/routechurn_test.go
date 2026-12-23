@@ -152,6 +152,7 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 
 	var script strings.Builder
 	script.WriteString("set -e\n")
+	// Paced past the debounce, so that each change is applied on its own.
 	for i := range churnLinks {
 		name := churnPrefix + strconv.Itoa(i)
 		fmt.Fprintf(&script, "ip link add %s type veth peer name %sp\n", name, name)
@@ -214,6 +215,7 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 		}
 		return nil
 	})
+	// Nothing may happen now, so there is only the time to wait for.
 	time.Sleep(10 * routeTableDebounce)
 	if quiet := counters(); quiet[change] != settled[change] {
 		t.Errorf("%s grew by %d in %s after the churn: the route table keeps re-applying", change, quiet[change]-settled[change], 10*routeTableDebounce)

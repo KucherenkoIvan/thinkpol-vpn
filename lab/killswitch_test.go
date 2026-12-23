@@ -171,7 +171,8 @@ func killSwitchLiveAgent(k *killSwitchLab) {
 	// Removed from outside, the table is back by the next re-apply tick,
 	// reapply apart. Removed again just after a re-apply put it back, it
 	// must be back within one and a half periods, not skip a tick. (The
-	// table alone, not the agent's others.) The four removals and waits run
+	// table alone, not the agent's others.) nft can't wait for a table, so
+	// the wait polls. The four removals and waits run
 	// in one command, which nothing on a loaded machine splits.
 	out := k.dev.MustExec(t, "sh", "-ec", `for i in 0 1 2 3; do
 	start=$(date +%s%N); nft delete table inet thinkpol-killswitch 2>&1

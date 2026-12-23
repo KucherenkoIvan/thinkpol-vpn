@@ -224,7 +224,8 @@ func (k *livenessLink) counters(t *testing.T) (sent, read uint64) {
 	return sent, read
 }
 
-// pathSentIn is how many packets device-a's path sent over d.
+// pathSentIn is how many packets device-a's path sent over d, which has to
+// pass: the count is what is judged.
 func (k *livenessLink) pathSentIn(t *testing.T, d time.Duration) uint64 {
 	t.Helper()
 	read := func() uint64 {
@@ -454,7 +455,7 @@ func busyLinksSendNoProbes(t *testing.T, k *livenessLink) {
 func blackoutRiddenOut(t *testing.T, k *livenessLink) {
 	t.Helper()
 	wait := k.pingFor(t, 8*time.Second)
-	time.Sleep(3 * time.Second)
+	time.Sleep(3 * time.Second) // the link has been busy for a while
 	devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
 	k.router.MustExec(t, "nft", fmt.Sprintf(`add table inet blackout
 add set inet blackout on { type mark; flags timeout; }
@@ -485,7 +486,7 @@ add element inet blackout on { 0 timeout %v }`, blackout))
 func deadBothWays(t *testing.T, k *livenessLink) {
 	t.Helper()
 	wait := k.pingFor(t, 12*time.Second)
-	time.Sleep(3 * time.Second)
+	time.Sleep(3 * time.Second) // the link has been busy for a while
 	sends := k.captureServerSends(t)
 	devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
 	cut := time.Now()

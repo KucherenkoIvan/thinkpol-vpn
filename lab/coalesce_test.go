@@ -393,7 +393,7 @@ func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 			defer close(done)
 			k.iperf(k.devA, k.devB, k.b4, d+4*time.Second, "-b", "50M")
 		}()
-		time.Sleep(2 * time.Second)
+		time.Sleep(2 * time.Second) // the load gets up to its rate
 		measure(arm, load)
 		<-done
 	}
@@ -404,6 +404,7 @@ func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 		measure(arm, "idle, CPUs awake")
 		loaded(arm, "50 Mbit/s, CPUs awake")
 		_ = awake.Stop()
+		// The loops outlive the shell that is stopped, by an unknown while.
 		k.router.MustExec(t, "sh", "-c", "while pgrep -x perl >/dev/null; do sleep 0.5; done")
 		measure(arm, "idle")
 		loaded(arm, "50 Mbit/s")
@@ -449,7 +450,7 @@ func TestCoalescingOnASlowLink(t *testing.T) {
 			go func() {
 				defer close(done)
 				for range 40 {
-					time.Sleep(time.Second)
+					time.Sleep(time.Second) // a sample a second
 					if l, err := activeLinkOf(k.dev); err == nil {
 						rtts, mins = append(rtts, l.RTT), append(mins, l.MinRTT)
 					}

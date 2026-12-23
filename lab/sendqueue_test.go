@@ -177,7 +177,8 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		// Under an unsent bound the most read is about the bound.
+		// Samples a second apart. Under an unsent bound the most read is
+		// about the bound.
 		start := time.Now()
 		time.Sleep(3 * time.Second)
 		first, half := true, false
