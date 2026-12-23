@@ -865,7 +865,8 @@ func TestASplitTunnelWhoseLayoutFailsIsRetried(t *testing.T) {
 		}
 	}
 	notEnforced()
-	eventually(t, func() bool { return tries.Load() >= 3 }) // retried
+	// Retried: the fourth try comes after the third's log line.
+	eventually(t, func() bool { return tries.Load() >= 4 })
 	notEnforced()
 	// The same failure is warned of once, then logged at debug.
 	if log := b.log.String(); strings.Count(log, `level=WARN msg="applying the map failed`) != 1 ||
