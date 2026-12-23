@@ -90,3 +90,6 @@ It passes if both `after` medians are at most 300 ms with no more loss than `bef
 - 2026-12-13 created in backlog (owner, 2026-12-13)
 - 2026-12-22 rewritten as one feature; absorbs TP-306
 - 2026-12-23 backlog → in-progress — owner: agent-tp-340, branch: tp-340-mac-upload-lag
+- 2026-12-23 checked on a Mac over loopback before building: the socket stops at the bound and at most a record, leaves out bytes in flight, and wakes the waiting writer in about 0.5 ms (1–2 ms at most); about 1 µs a record
+- 2026-12-23 reviewed once (go-paranoid, Grok), findings answered; `make lint`, `make test` and the unsent bound's, send queue's, coalescing's, saturated uplink's and links-under-traffic lab tests pass
+- 2026-12-23 in-progress → review — not verified: the delay and upload on a real slow uplink (Notes, "To run on the owner's Mac"); it stays here until that has run
