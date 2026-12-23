@@ -417,12 +417,12 @@ func TestCaptureFlagsRawWireGuard(t *testing.T) {
 
 	keys := map[*lab.Node]string{}
 	for _, n := range []*lab.Node{dev, server} {
-		n.MustExec(t, "sh", "-ec", "umask 077 && wg genkey > /tmp/wg.key")
-		keys[n] = strings.TrimSpace(n.MustExec(t, "sh", "-ec", "wg pubkey < /tmp/wg.key"))
+		n.MustExec(t, "sh", "-ec", "mkdir -p /etc/wireguard && umask 077 && wg genkey > /etc/wireguard/wg.key")
+		keys[n] = strings.TrimSpace(n.MustExec(t, "sh", "-ec", "wg pubkey < /etc/wireguard/wg.key"))
 	}
 	setup := func(n, peer *lab.Node, own, peerOverlay string, endpoint ...string) {
 		n.MustExec(t, "ip", "link", "add", "wg0", "type", "wireguard")
-		args := []string{"wg", "set", "wg0", "private-key", "/tmp/wg.key", "listen-port", "51820", "peer", keys[peer], "allowed-ips", peerOverlay + "/32"}
+		args := []string{"wg", "set", "wg0", "private-key", "/etc/wireguard/wg.key", "listen-port", "51820", "peer", keys[peer], "allowed-ips", peerOverlay + "/32"}
 		n.MustExec(t, append(args, endpoint...)...)
 		n.MustExec(t, "ip", "addr", "add", own+"/24", "dev", "wg0")
 		n.MustExec(t, "ip", "link", "set", "wg0", "up")

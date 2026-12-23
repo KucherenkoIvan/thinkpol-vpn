@@ -256,7 +256,7 @@ func TestUpRunsTheM0Space(t *testing.T) {
 				t.Errorf("nftables tables left:\n%s", out)
 			}
 			// pgrep exits 1, silently, for no match; 2 and 3 are its own
-			// errors, and docker exec also exits 1 when it fails, saying so.
+			// errors.
 			if res, err := execResult(n, execTimeout, "pgrep", "-af", "thinkpol (up|worker)"); err == nil {
 				t.Errorf("processes left:\n%s", res.Stdout)
 			} else if res.ExitCode != 1 || res.Stdout != "" || res.Stderr != "" {

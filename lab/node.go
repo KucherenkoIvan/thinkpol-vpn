@@ -100,7 +100,9 @@ func (n *Node) exec(ctx context.Context, stdin io.Reader, args ...string) (Resul
 
 // command is the command that runs args in the node: in all its namespaces
 // and its cgroup, which for systemd's is where systemd keeps itself. Of
-// this process's environment it gets the lab's settings only.
+// this process's environment it gets the lab's settings only. The shell that
+// forks it into the node's pid namespace is outside of it: nsenter's own fork
+// would stop with a process a test stops, and miss its death.
 func (n *Node) command(args ...string) *exec.Cmd {
 	if n.container {
 		return exec.Command("docker", append([]string{"exec", "-i", n.containerName()}, args...)...)
@@ -108,7 +110,7 @@ func (n *Node) command(args ...string) *exec.Cmd {
 	const enter = `read -r pid < "$0/pid"
 { echo 0 > "$1/cgroup.procs"; } 2>/dev/null || echo 0 > "$1/init.scope/cgroup.procs"
 shift
-exec nsenter -t "$pid" -a env -i "$@"`
+exec nsenter -t "$pid" -a -F sh -c 'exec 3<&0; "$@" <&3 3<&- & exec 3<&-; wait $!' sh env -i "$@"`
 	enterArgs := []string{"sh", "-c", enter, n.dir(), n.cgroup(), "PATH=" + nodePath, "HOME=/root", "THINKPOL_LAB=1"}
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "THINKPOL_LAB_") {

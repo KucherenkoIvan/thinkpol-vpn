@@ -88,6 +88,8 @@ func (h *Hub) start(ctx context.Context) error {
 		"--cap-add", "NET_ADMIN", "--cap-add", "SYS_ADMIN", "--security-opt", "apparmor=unconfined",
 		"--security-opt", "seccomp="+filepath.Join(h.root, "lab", "seccomp.json"),
 		"--device", "/dev/net/tun", "--tmpfs", "/lab:exec", "--tmpfs", "/tmp:exec",
+		// Where ip netns has its names: not on the root the nodes copy.
+		"--tmpfs", "/run",
 		"-v", bin+":"+BinDir+":ro", "-v", h.root+":"+SrcDir+":ro", "-v", h.root+":"+h.root+":ro", "-v", h.WorkDir()+":"+h.WorkDir(),
 		"-e", mountsEnv+"="+strings.Join([]string{BinDir, SrcDir, h.root, h.WorkDir()}, ":"),
 		"-e", "PATH="+nodePath, "-e", "THINKPOL_LAB=1",

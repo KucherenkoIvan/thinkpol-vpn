@@ -191,6 +191,9 @@ func (n *Node) connect() string {
 		// A packet at a time, as a network card sends them: netem would lose
 		// a whole 64 KB segment at once.
 		fmt.Fprintf(&inside, "ip link set %s gso_max_segs 1\n", eth)
+		// The link-local address too is there from the start, not after a
+		// second of duplicate address detection.
+		fmt.Fprintf(&inside, "echo 0 > /proc/sys/net/ipv6/conf/%s/accept_dad\n", eth)
 		if !a.IPv6.IsValid() {
 			fmt.Fprintf(&inside, "echo 1 > /proc/sys/net/ipv6/conf/%s/disable_ipv6\n", eth)
 		}

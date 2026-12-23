@@ -21,9 +21,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// The link every carrier's traffic crosses: the delay is one way's.
-const dpiLink = "delay 20ms rate 20mbit loss 0.2% limit 200"
-
 // The carriers. A real browser going straight to the camouflage site is
 // what ours are compared with. The plain WireGuard and TLS tunnels are what
 // the tools must catch, or their silence about ours says nothing.
@@ -43,8 +40,7 @@ var dpiLoads = []string{"browse", "bulk"}
 // TestOutsideTools shows what traffic-inspection tools we didn't write
 // call each transport's traffic, and puts its records beside a real
 // browser's. The same Chrome loads the same pages from the same site every
-// time, over a link with delay, loss and a rate limit: straight, or through
-// a tunnel. It fails when a tool takes reality for a tunnel, or misses
+// time, straight or through a tunnel. It fails when a tool takes reality for a tunnel, or misses
 // what it is known to catch; the rest is for a person to read (make lab-dpi).
 func TestOutsideTools(t *testing.T) {
 	t.Parallel()
@@ -91,8 +87,7 @@ func TestOutsideTools(t *testing.T) {
 }
 
 // dpiLab is device-a, server-1 in container mode, so that a site can listen
-// on its overlay address, and the camouflage site, with dpiLink between
-// device-a and either.
+// on its overlay address, and the camouflage site.
 type dpiLab struct {
 	t                   *testing.T
 	report              *dpiReport
@@ -108,19 +103,13 @@ type dpiLab struct {
 func newDPILab(t *testing.T, r *dpiReport) *dpiLab {
 	t.Helper()
 	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.Server1, lab.Camouflage))
-	router, dev, server, camouflage := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1), l.Node(lab.Camouflage)
+	router, dev, server := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1)
 	k := &dpiLab{t: t, report: r, router: router, dev: dev, server: server,
 		dev4: dev.IPv4(lab.NetDevices), server4: server.IPv4(lab.NetRelay), site: lab.StartCamouflage(t, l)[0]}
-	// One segment per skb on the senders, so the router queues, drops and
-	// captures packets as a real path does, not GSO super-packets.
-	for n, network := range map[*lab.Node]string{dev: lab.NetDevices, server: lab.NetRelay, camouflage: lab.NetWorld} {
-		n.MustExec(t, "ip", "link", "set", "dev", n.Interface(network), "gso_max_segs", "1")
-		router.MustExec(t, "sh", "-c", "tc qdisc add dev "+router.Interface(network)+" root netem "+dpiLink)
-	}
 	// The captures are of IPv4, and a link that drops may come back on the
 	// map's IPv6 endpoint.
 	dev.MustExec(t, "ip", "-6", "addr", "flush", "dev", dev.Interface(lab.NetDevices))
-	writePages(t, camouflage, "/var/www/html")
+	writePages(t, l.Node(lab.Camouflage), "/var/www/html")
 	writePages(t, server, "/tmp/site")
 	server.WriteFile(t, "/tmp/site.conf", []byte(tunnelledSite))
 	server.Start(t, "nginx", "-c", "/tmp/site.conf", "-g", "daemon off;")
@@ -307,11 +296,11 @@ func (k *dpiLab) startWireGuard() netip.AddrPort {
 	t := k.t
 	t.Helper()
 	key := func(n *lab.Node) string {
-		return strings.TrimSpace(n.MustExec(t, "sh", "-ec", "umask 077; wg genkey > /tmp/wg.key; wg pubkey < /tmp/wg.key"))
+		return strings.TrimSpace(n.MustExec(t, "sh", "-ec", "mkdir -p /etc/wireguard; umask 077; wg genkey > /etc/wireguard/wg.key; wg pubkey < /etc/wireguard/wg.key"))
 	}
 	join := func(n *lab.Node, own, peerKey, other string, more ...string) {
 		n.MustExec(t, "ip", "link", "add", "wg0", "type", "wireguard")
-		n.MustExec(t, append([]string{"wg", "set", "wg0", "private-key", "/tmp/wg.key", "listen-port", "51820", "peer", peerKey, "allowed-ips", other + "/32"}, more...)...)
+		n.MustExec(t, append([]string{"wg", "set", "wg0", "private-key", "/etc/wireguard/wg.key", "listen-port", "51820", "peer", peerKey, "allowed-ips", other + "/32"}, more...)...)
 		n.MustExec(t, "ip", "addr", "add", own+"/24", "dev", "wg0")
 		n.MustExec(t, "ip", "link", "set", "wg0", "up")
 	}

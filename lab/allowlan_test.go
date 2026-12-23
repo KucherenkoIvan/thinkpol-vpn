@@ -11,8 +11,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// TestAllowLANReachesTheLocalNetwork: everything goes to server-1, the exit,
-// over a network that delays, loses and limits. With allow-LAN on, device-a
+// TestAllowLANReachesTheLocalNetwork: everything goes to server-1, the exit.
+// With allow-LAN on, device-a
 // reaches its own network directly, with the kill switch off and on; another
 // private network answers through the tunnel alone, and a public subnet on the
 // device's own link goes into it. On another network the device reaches that
@@ -30,9 +30,6 @@ func TestAllowLANReachesTheLocalNetwork(t *testing.T) {
 		},
 	})
 	router, dev, server, internet := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1), l.Node(lab.Internet)
-	for _, network := range []string{lab.NetDevices, cafe, lab.NetServers} {
-		router.MustExec(t, "tc", "qdisc", "add", "dev", router.Interface(network), "root", "netem", "delay", "10ms", "loss", "0.5%", "rate", "20mbit")
-	}
 	dev.MustExec(t, "ip", "link", "set", dev.Interface(cafe), "down")
 	dev.MustExec(t, "ip", "addr", "add", "203.0.113.50/24", "dev", dev.Interface(lab.NetDevices))
 	const publicLAN = "203.0.113.9"

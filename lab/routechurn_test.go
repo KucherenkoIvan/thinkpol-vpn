@@ -56,7 +56,7 @@ var ourRoute = func() *regexp.Regexp {
 // loop), and pings through the tunnel lose nothing.
 func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 	t.Parallel()
-	l := lab.Start(t, tunnelTopology)
+	l := lab.Start(t, tunnelTopology.WithCleanLinks("no ping may be lost during the churn"))
 	server, dev, router := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.Router)
 	space := newM0Space(t, router, server)
 	envelope, v1 := space.build(t)

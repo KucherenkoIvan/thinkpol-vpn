@@ -16,14 +16,11 @@ import (
 // relays nothing and says so. A newer map without device-b is taken all the
 // same, and a restart changes none of it. Last, with everything listed, the
 // same map's relay and reality port work: it was the config that held them
-// back. The devices' network delays, loses and limits.
+// back.
 func TestAServerDoesNoMoreThanItsConfigAllows(t *testing.T) {
 	t.Parallel()
 	l := lab.Start(t, lab.Upstream().Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Camouflage))
 	router, server, devA, devB := l.Node(lab.Router), l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB)
-	for _, network := range []string{lab.NetDevices, lab.NetServers} {
-		router.MustExec(t, "tc", "qdisc", "add", "dev", router.Interface(network), "root", "netem", "delay", "10ms", "loss", "0.5%", "rate", "20mbit")
-	}
 	target := lab.StartCamouflage(t, l)[0]
 	space := newM0Space(t, router, server)
 	space.spec = "/tmp/m0/spec.yaml"

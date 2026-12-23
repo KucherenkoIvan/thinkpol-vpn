@@ -226,7 +226,8 @@ func TestEgressThroughAnExit(t *testing.T) {
 			t.Errorf("%s listens:\n%s", name, out)
 		}
 		noPing(t, devA, "-c", "2", "-W", "1", server2.String())
-		web := inet.Capture(t, "tcp port 80 or icmp")
+		// New connections: an old one's last packets may come late.
+		web := inet.Capture(t, "tcp[tcpflags] & tcp-syn != 0 or icmp")
 		for range 3 {
 			noFetch(url4, 3*time.Second)
 		}
