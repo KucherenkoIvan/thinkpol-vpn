@@ -11,7 +11,7 @@ make lab-perf     # the tests that judge speed: with nothing else on the machine
 make lab-down     # remove what this checkout's runs left
 ```
 
-`make lab-test` runs the tests in `lab/` and every package that has a test checking `THINKPOL_LAB`; the other packages' tests are `make test`'s.
+`make lab-test` runs the tests in `lab/` and every package that has files of Linux's own or a test checking `THINKPOL_LAB`; the other packages' tests are `make test`'s.
 
 **Outside tools.** `make lab-dpi` runs `TestOutsideTools` (`dpi_test.go`; `make lab-test` runs it too) and prints two tables. A headless Chrome on device-a loads the same two pages from the same nginx site every time, one browse-like (22 objects in four bursts, with pauses) and one 10 MB download: straight to the camouflage site, or through a tunnel. The router captures each load on connections of its own, and [nDPI](https://github.com/ntop/nDPI)'s `ndpiReader`, its heuristics for obfuscated traffic on, and OpenGFW read the capture offline. The first table is what each tool calls it; the second is the sizes, rate and gaps of the TLS records (datagrams for `udp` and WireGuard) beside the browser's own, for a person to read. The test fails when a tool takes `reality` for a tunnel or for TLS that isn't a website's, and when a tool misses what it is known to catch: plain WireGuard, the browser's TLS and, for nDPI, a plain TLS tunnel. `udp` is expected to be recognised, or to look like nothing known.
 
@@ -31,7 +31,7 @@ The tools and Chrome are pinned in `lab/Dockerfile`, run as separate programs in
 - **Confined nodes** (`NodeSpec.Confined`, a server in container mode) get a read-only `/proc/sys/net`, as in a container. The tests named `TestContainer…` run on the host, and there such a node is a real container, started with the run line of [the runbook](../docs/runbook-pre-controller.md).
 - **systemd nodes** (`NodeSpec.Systemd`) run systemd as PID 1, with systemd-resolved, systemd-networkd and nginx masked; `Restart` reboots one.
 
-`lab/seccomp.json` is Docker's default seccomp profile plus one rule allowing `pivot_root` with `SYS_ADMIN`, which every worker sandbox needs. `make lab-seccomp` generates it (`lab/seccompgen`) from the `github.com/moby/profiles/seccomp` version `lab/seccompgen/go.mod` pins, and `make lint` fails if the committed file differs. To follow a newer Docker, raise that version and run `make lab-seccomp`; `TestSeccompProfileAllowsPivotRootOnlyWithSysAdmin` pins what the profile allows of the calls that matter here.
+`lab/seccomp.json` is Docker's default seccomp profile plus one rule allowing `pivot_root` with `SYS_ADMIN`, which every worker sandbox needs. `make lab-seccomp` generates it (`lab/seccompgen`) from the `github.com/moby/profiles/seccomp` version `lab/seccompgen/go.mod` pins, and `make lint` fails if the committed file differs. To follow a newer Docker, raise that version and run `make lab-seccomp`.
 
 **The network is a bad one.** Every cable has 5 ms of delay, 0.25% loss and 20 Mbit/s (`badLink`), so a round trip through the router takes 20 ms and loses 1%. A test that can't have that takes `WithCleanLinks` with the reason. One packet can always get lost: a probe that must be answered sends a few.
 
@@ -84,7 +84,7 @@ topo := lab.Standard().With(
 	lab.NodeSpec{Name: "server-3", Networks: []string{lab.NetServers}, Gateway: lab.Router, Forward: true},
 )
 // or a network of its own, joined by the router:
-topo = topo.WithNetworks(lab.Network{Name: "mobile", IPv4Only: true}).With(
+topo = topo.WithNetworks(lab.Network{Name: "mobile"}).With(
 	lab.NodeSpec{Name: lab.Router, Networks: []string{lab.NetDevices, lab.NetServers, "mobile"}, Forward: true},
 	lab.NodeSpec{Name: "phone", Networks: []string{"mobile"}, Gateway: lab.Router},
 )

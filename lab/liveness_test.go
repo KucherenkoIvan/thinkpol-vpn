@@ -92,14 +92,15 @@ const (
 // upLink brings device-a's link to server-1 up over transport, reality
 // (lab/maps/reality.yaml, a lab with the camouflage site) or udp
 // (lab/maps/m0.yaml). The capture starts before device-a does, so it
-// holds the link's first frames. The agents get env (NAME=value) too.
-func upLink(t *testing.T, transport string, capture int, env ...string) *livenessLink {
+// holds the link's first frames. The links are clean for the reason clean,
+// if there is one. The agents get env (NAME=value) too.
+func upLink(t *testing.T, transport, clean string, capture int, env ...string) *livenessLink {
 	t.Helper()
 	var l *lab.Lab
 	if transport == "reality" {
-		l = lab.Start(t, camouflageTopology)
+		l = lab.Start(t, camouflageTopology.WithCleanLinks(clean))
 	} else {
-		l = lab.Start(t, tunnelTopology)
+		l = lab.Start(t, tunnelTopology.WithCleanLinks(clean))
 	}
 	k := &livenessLink{transport: transport, l: l, dev: l.Node(lab.DeviceA), server: l.Node(lab.Server1), router: l.Node(lab.Router)}
 	space := newM0Space(t, k.router, k.server)
@@ -338,11 +339,11 @@ func TestLinksUnderTraffic(t *testing.T) {
 	for _, transport := range []string{"reality", "udp"} {
 		t.Run(transport, func(t *testing.T) {
 			t.Parallel()
-			capture := captureNone
+			capture, clean := captureNone, "a retransmission lost after the blackout closes a link by right"
 			if transport == "udp" {
-				capture = probesOnly
+				capture, clean = probesOnly, ""
 			}
-			k := upLink(t, transport, capture)
+			k := upLink(t, transport, clean, capture)
 			busyLinksSendNoProbes(t, k)
 			if transport == "reality" {
 				blackoutRiddenOut(t, k)
@@ -363,7 +364,7 @@ func TestLinksStayUpAtProductionTimings(t *testing.T) {
 	for _, transport := range []string{"reality", "udp"} {
 		t.Run(transport, func(t *testing.T) {
 			t.Parallel()
-			k := upLink(t, transport, captureNone, "PATH="+lab.RealTimersDir+":/usr/sbin:/usr/bin:/sbin:/bin")
+			k := upLink(t, transport, "", captureNone, "PATH="+lab.RealTimersDir+":/usr/sbin:/usr/bin:/sbin:/bin")
 			ping(t, k.dev, k.target)
 			devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
 			first := lastHandshake(k.dev)
@@ -587,7 +588,7 @@ func TestIdleLinksProbeWithinTheirRange(t *testing.T) {
 	for _, transport := range []string{"reality", "udp"} {
 		t.Run(transport, func(t *testing.T) {
 			t.Parallel()
-			k := upLink(t, transport, everyPacket)
+			k := upLink(t, transport, "", everyPacket)
 			r := idleRange[transport]
 			var gaps []time.Duration
 			lab.Eventually(t, 5*time.Minute, func() error {

@@ -53,8 +53,7 @@ func (n *Node) networkAt(ifindex int) string {
 	return ""
 }
 
-// NodeAddr is a node's addresses on one network. IPv6 is invalid on an
-// IPv4Only network.
+// NodeAddr is a node's addresses on one network.
 type NodeAddr struct {
 	IPv4 netip.Addr
 	IPv6 netip.Addr

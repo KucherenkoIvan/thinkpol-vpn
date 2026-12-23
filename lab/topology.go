@@ -14,11 +14,9 @@ type Topology struct {
 	Clean string
 }
 
-// Network is a lab network: an IPv4 /24 and, unless IPv4Only, a
-// unique-local IPv6 /64.
+// Network is a lab network: an IPv4 /24 and a unique-local IPv6 /64.
 type Network struct {
-	Name     string
-	IPv4Only bool
+	Name string
 }
 
 // NodeSpec declares one node: root with NET_ADMIN, NET_RAW and SYS_ADMIN,

@@ -35,8 +35,9 @@ func TestSmoke(t *testing.T) {
 			}
 
 			capture := router.Capture(t, "udp port 9999")
-			// bash's /dev/udp sends one datagram without needing a client tool.
-			device.MustExec(t, "bash", "-c", `echo "hello lab" > /dev/udp/`+dst.String()+`/9999`)
+			// bash's /dev/udp sends a datagram without needing a client tool;
+			// a few, since the links lose some.
+			device.MustExec(t, "bash", "-c", `for i in 1 2 3 4 5; do echo "hello lab" > /dev/udp/`+dst.String()+`/9999; done`)
 			in := capture.WaitFor(t, 10*time.Second, func(p lab.Packet) bool {
 				return p.Network == lab.NetDevices && !p.Outgoing
 			})

@@ -8,10 +8,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -26,7 +28,7 @@ const usage = `labctl <command>
   test [-v] [-run re] [-skip re] [-count n] [-timeout d] [pkgs...]
         run packages' tests in a hub of their own: ./lab's in the hub itself,
         where they start labs, any other's in a node (default: ./lab and every
-        package with a test that needs a node)
+        package with code of Linux's own or a test that needs a node)
   down  remove what this checkout's runs left`
 
 func main() {
@@ -100,7 +102,8 @@ func test(ctx context.Context, args []string) (code int, err error) {
 	flags := []string{"test", "-tags=lab", "-vet=off", fmt.Sprint("-count=", *count), fmt.Sprint("-timeout=", *timeout), "-skip=" + *skip, fmt.Sprint("-v=", *verbose)}
 	inHub := command(ctx, root, append(append(flags, "-run="+*match, "-p=8", "-parallel=12", "-exec="+self+" exec "+hub.Name), pkgs...)...)
 	inHub.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+hub.Arch, "CGO_ENABLED=0", "GOTMPDIR="+hub.WorkDir())
-	inHub.Stdout, inHub.Stderr = os.Stdout, os.Stderr
+	var said bytes.Buffer
+	inHub.Stdout, inHub.Stderr = io.MultiWriter(os.Stdout, &said), os.Stderr
 
 	// Tests that need a real container run on the host, where Docker is.
 	var onHost sync.WaitGroup
@@ -122,8 +125,14 @@ func test(ctx context.Context, args []string) (code int, err error) {
 	if err = errors.Join(err, hostErr); err != nil {
 		return 1, err
 	}
+	if !ranATest.MatchString(said.String() + out.String()) {
+		return 1, errors.New("no test ran: does one match -run?")
+	}
 	return 0, nil
 }
+
+// ranATest matches go test's line for a package some of whose tests ran.
+var ranATest = regexp.MustCompile(`(?m)^ok\s.*s$`)
 
 // command is a go command in root that a signal ends as Ctrl-C would.
 func command(ctx context.Context, root string, args ...string) *exec.Cmd {
@@ -134,10 +143,10 @@ func command(ctx context.Context, root string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// labPackages are ./lab and the packages with tests that skip without the
-// lab.
+// labPackages are ./lab and the packages with files of Linux's own, whose
+// tests make test skips on another system, or tests that skip without the lab.
 func labPackages(ctx context.Context, root string) ([]string, error) {
-	const files = `{{$p := .}}{{range .TestGoFiles}}{{$p.ImportPath}} {{$p.Dir}}/{{.}}{{"\n"}}{{end}}{{range .XTestGoFiles}}{{$p.ImportPath}} {{$p.Dir}}/{{.}}{{"\n"}}{{end}}`
+	const files = `{{$p := .}}{{range .TestGoFiles}}{{$p.ImportPath}} {{$p.Dir}}/{{.}}{{"\n"}}{{end}}{{range .XTestGoFiles}}{{$p.ImportPath}} {{$p.Dir}}/{{.}}{{"\n"}}{{end}}{{if or .TestGoFiles .XTestGoFiles}}{{range .GoFiles}}{{$p.ImportPath}} {{$p.Dir}}/{{.}}{{"\n"}}{{end}}{{end}}`
 	cmd := command(ctx, root, "list", "-f", files, "./...")
 	cmd.Env = append(os.Environ(), "GOOS=linux")
 	out, err := cmd.Output()
@@ -154,7 +163,8 @@ func labPackages(ctx context.Context, root string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if bytes.Contains(src, []byte(`Getenv("THINKPOL_LAB")`)) {
+		linux := strings.HasSuffix(file, "_linux.go") || strings.HasSuffix(file, "_linux_test.go")
+		if linux || bytes.Contains(src, []byte(`Getenv("THINKPOL_LAB")`)) {
 			pkgs = append(pkgs, pkg)
 		}
 	}

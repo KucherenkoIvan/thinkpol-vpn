@@ -5,10 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
 func (n *Node) containerName() string { return "thinkpol-lab-" + n.lab.id + "-" + n.Name }
+
+// tooMuch matches what a relay's container must not get.
+var tooMuch = regexp.MustCompile(`--privileged|--(pid|ipc|uts|userns|mount|volumes-from)\b|\bhost\b|unconfined|SYS_|--cap-add[ =]ALL|-v /`)
 
 // runContainer starts a confined node as a real container, with the run
 // line docs/runbook-pre-controller.md gives, so that the lab proves that
@@ -28,6 +32,9 @@ func (n *Node) runContainer(ctx context.Context) error {
 	_, line, _ := strings.Cut(string(doc), "```sh\ndocker run -d")
 	line, _, _ = strings.Cut(line, "```")
 	line = strings.Join(strings.Fields(strings.ReplaceAll(line, "\\\n", " ")), " ")
+	if m := tooMuch.FindString(line); m != "" {
+		return fmt.Errorf("lab: the runbook's run line gives the container %q: %s", m, line)
+	}
 	hub := os.Getenv(HubEnv)
 	bin := filepath.Join(root, "lab", ".run", hub, "bin")
 	for _, r := range [][2]string{

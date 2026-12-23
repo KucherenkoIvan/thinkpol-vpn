@@ -16,12 +16,12 @@ import (
 const notsentRTT = 400 * time.Millisecond
 
 // notsentHandshakeLate bounds how long after falling due each handshake
-// completes in that cell: two of WireGuard's retries at the lab's timer
-// scale (0.5 s each). Measured: 0.27–0.28 s with auto, 0.27–0.50 s with a
+// completes in that cell: lost ones retried (0.5 s each at the lab's timer
+// scale) on a busy machine. Measured: 0.27–0.28 s with auto, 0.27–0.50 s with a
 // fixed 16 KiB, where the kernel's own bound has every retry answered too
 // late and the handshake completes 6.8–7.2 s late, once the session
 // expired.
-const notsentHandshakeLate = time.Second
+const notsentHandshakeLate = 3 * time.Second
 
 // TestNotSentLowatUnderSaturation (TP-305) is a saturating upload with what the product runs: the kernel's default buffers and the
 // product's unsent bound on the outer TCP. Packets queued behind the

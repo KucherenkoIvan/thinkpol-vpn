@@ -82,11 +82,10 @@ func newLab(topo Topology) *Lab {
 				panic(fmt.Sprintf("lab topology: node %q is on undeclared network %q", spec.Name, network))
 			}
 			// The same in every lab: no two can reach each other.
-			a := NodeAddr{IPv4: netip.AddrFrom4([4]byte{172, 20, byte(k), byte(i + 2)})}
-			if !topo.Networks[k].IPv4Only {
-				a.IPv6 = netip.MustParseAddr(fmt.Sprintf("fd1a:b000:0:%x::%x", k, i+2))
+			n.addrs[network] = NodeAddr{
+				IPv4: netip.AddrFrom4([4]byte{172, 20, byte(k), byte(i + 2)}),
+				IPv6: netip.MustParseAddr(fmt.Sprintf("fd1a:b000:0:%x::%x", k, i+2)),
 			}
-			n.addrs[network] = a
 		}
 		l.nodes[spec.Name] = n
 	}
@@ -136,6 +135,10 @@ func (l *Lab) down() error {
 			_, err := run(ctx, nil, "docker", "rm", "-f", n.containerName())
 			errs = append(errs, err)
 			s.WriteString("nft flush ruleset\n")
+			for _, network := range n.spec.Networks {
+				// It goes with the switch's namespace, but not at once.
+				fmt.Fprintf(&s, "ip link del %s\n", n.Interface(network))
+			}
 			continue
 		}
 		fmt.Fprintf(&s, "[ ! -e %[1]s/alive ] || flock %[1]s/alive true\n", n.dir())
@@ -194,21 +197,12 @@ func (n *Node) connect() string {
 		// The link-local address too is there from the start, not after a
 		// second of duplicate address detection.
 		fmt.Fprintf(&inside, "echo 0 > /proc/sys/net/ipv6/conf/%s/accept_dad\n", eth)
-		if !a.IPv6.IsValid() {
-			fmt.Fprintf(&inside, "echo 1 > /proc/sys/net/ipv6/conf/%s/disable_ipv6\n", eth)
-		}
-		fmt.Fprintf(&inside, "ip link set %s up\nip addr add %s/24 dev %[1]s\n", eth, a.IPv4)
-		if a.IPv6.IsValid() {
-			fmt.Fprintf(&inside, "ip addr add %s/64 dev %s nodad\n", a.IPv6, eth)
-		}
+		fmt.Fprintf(&inside, "ip link set %s up\nip addr add %s/24 dev %[1]s\nip addr add %[3]s/64 dev %[1]s nodad\n", eth, a.IPv4, a.IPv6)
 	}
 	if n.spec.Gateway != "" {
 		gw := l.Topology.node(n.spec.Gateway)
 		a := l.nodes[gw.Name].Addr(sharedNetwork(n.spec, gw))
-		fmt.Fprintf(&inside, "ip route add default via %s\n", a.IPv4)
-		if a.IPv6.IsValid() {
-			fmt.Fprintf(&inside, "ip -6 route add default via %s\n", a.IPv6)
-		}
+		fmt.Fprintf(&inside, "ip route add default via %s\nip -6 route add default via %s\n", a.IPv4, a.IPv6)
 	}
 	// No resolver: nodes find each other through /etc/hosts.
 	fmt.Fprintf(&inside, "printf 'nameserver 127.0.0.1\\noptions timeout:1 attempts:1\\n' > /etc/resolv.conf\ncat > /etc/hosts <<'EOF'\n%sEOF\n", l.hostsFor(n.spec))

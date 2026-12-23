@@ -477,11 +477,5 @@ func addrOn(n *lab.Node, network string) (addrs []string, ok bool) {
 		}
 	}()
 	a := n.Addr(network)
-	if a.IPv4.IsValid() {
-		addrs = append(addrs, a.IPv4.String())
-	}
-	if a.IPv6.IsValid() {
-		addrs = append(addrs, a.IPv6.String())
-	}
-	return addrs, true
+	return []string{a.IPv4.String(), a.IPv6.String()}, true
 }

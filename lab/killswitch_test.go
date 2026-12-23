@@ -167,9 +167,14 @@ func killSwitchLiveAgent(k *killSwitchLab) {
 	if !k.reaches(k.foreign[0], true) {
 		t.Errorf("off, connected %v: the direct destination %v bound to %s unanswered: its renewal lapsed", time.Since(start), k.foreign[0], k.eth)
 	}
-	// Removed from outside, the table is back at a re-apply tick.
+	// Removed from outside, the table is back at a re-apply tick, a period
+	// away at most; a busy machine gets two more.
+	removed := time.Now()
 	k.dev.MustExec(t, "nft", "delete", "table", "inet", "thinkpol-killswitch")
 	k.wantTable("off, re-applied", true, true)
+	if took := time.Since(removed); took > 3*killSwitchReapply {
+		t.Errorf("off, connected: the table removed from outside was back after %v, want within %v", took, 3*killSwitchReapply)
+	}
 }
 
 // killSwitchCrashPosture: the switch off under "off" is in place

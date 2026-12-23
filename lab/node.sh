@@ -10,14 +10,14 @@ if [ "$6" != inside ]; then
 	[ -p "$dir/go" ] || mkfifo "$dir/go" "$dir/ready"
 	setsid flock "$dir/alive" unshare --mount --pid --net --uts --ipc --fork --kill-child \
 		sh -c 'echo 0 > "$2/cgroup.procs" && exec unshare --cgroup sh "$0" "$@" inside' "$0" "$@" \
-		> "$dir/log" 2>&1 < /dev/null &
+		> "$dir/log" 2>&1 < /dev/null 3> "$dir/ready" &
 	# A node that dies before it is ready closes the pipe without a line.
 	read -r _ < "$dir/ready" || { cat "$dir/log" >&2; exit 1; }
 	cat "$cgroup/cgroup.procs" > "$dir/pid"
 	exit
 fi
 
-exec 3> "$dir/ready" 4<> "$dir/go"
+exec 4<> "$dir/go"
 root=$dir/root
 mount --make-rprivate /
 mount -t overlay overlay -o "lowerdir=/,upperdir=$dir/upper,workdir=$dir/work" "$root"
