@@ -43,6 +43,8 @@ In the lab (`TestAChainSwitchesUnderATransfer`: 10 ms, 0.5% loss and 4 Mbit/s on
 - Picking the fastest node or spreading the load (`lowest-latency`, `spread`): the list is used in order. A node that is slow or loses packets but works is kept.
 - A list at the exit: a chain has one exit, and waits for it.
 - Something that only ever sends, with nothing coming back: it is probed for every few seconds while it sends. The probe is answered and nothing moves.
+- A break further on that comes and goes: the earlier node is tried again 20 to 40 s after each failure, so at worst traffic stops for a few seconds that often.
+- Paths written out one by one that give the two directions their alternatives in different orders (a list can't): both alternatives work, but traffic may change between them every 20 to 40 s.
 - A relay of the path that lies: it can keep the traffic or move it to the map's next path, as it could by dropping packets. It can't add a path.
 
 ## Done when
