@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-346]
 refs: [C6, docs/design/transports.md#transports]
-owner: ""
-branch: ""
+owner: agent-tp-353
+branch: tp-353-replay-reset-order
 ---
 
 ## Goal
@@ -26,3 +26,4 @@ Against a real nginx on Linux, the replay and the reader that stopped both end a
 
 ## Log
 - 2026-12-23 created in backlog, from a full lab run of TP-346
+- 2026-12-23 backlog → in-progress — owner: agent-tp-353, branch: tp-353-replay-reset-order
