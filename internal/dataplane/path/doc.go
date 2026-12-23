@@ -347,7 +347,8 @@
 // to that node the same way, since it can't see which of the node's links work.
 //
 // A hop that failed further on comes back after one probe through it was
-// answered, or, for the end that follows, once the leader uses it. That probe goes 20 to
+// answered, or, for the end that follows, once the leader uses it. (With all of
+// them failed, being heard through the one in use will do.) That probe goes 20 to
 // 40 s after the failure and then as often, with the traffic: a relay sends
 // its own in the name of the packet's source and keeps the answer.
 //
