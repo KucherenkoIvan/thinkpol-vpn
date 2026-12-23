@@ -68,7 +68,7 @@ A device's `config.json`:
 | a start carries `rules.local` into `device.json` | dropped: nothing reads `rules.local` |
 | `THINKPOL_*` variable for every setting | none; flags and the file only |
 | no file: every default | no file: exit 78, unless `-no-config` |
-| a map may use any transport, and a server any role it asks | the map ∩ `config.json`, at start and while running (D1) |
+| a map may use any transport, and a server any role it asks | the map ∩ `config.json`, at start and with each new map (D1) |
 | `mode: device` + `routes: all` / `overlay` | `mode: tunnel` / `network` |
 | `isolation: namespaces` (default) / `container` | `server.isolation: supervisor` / `container` (default) |
 | `interface`, `link_mtu` | `interface_name`, `transports.udp.options.max_send_mtu` |
@@ -215,7 +215,7 @@ Binary protobuf with field presence. Written only by the service, when a member 
 
 ## Map against config (D1)
 
-A node applies the intersection of its map and its `config.json`, at start and while running, and reports what it left out as a health problem and in the log. Nothing records what was accepted: it is recomputed from the config and the map each time either is read.
+A node applies the intersection of its map and its `config.json`, at start and with each new map, and reports what it left out as a health problem and in the log (TP-312). Nothing records what was accepted.
 
 | The map has | And `config.json` | Result |
 |---|---|---|
@@ -224,12 +224,12 @@ A node applies the intersection of its map and its `config.json`, at start and w
 | `ingress` | doesn't list it | not taken (`role_not_allowed`): only servers' inbound links are accepted, as with ingress off |
 | `relay` | doesn't list it | not taken: its routes are not installed, the node forwards nothing |
 | `egress` | doesn't list it | not taken: the node is no exit |
-| a `server` part | `mode` isn't `server` | `mode_mismatch`, refused as today; `mode` never comes from the map |
-| no `server` part | `mode` is `server` | refused the same way |
+| a `server` part | `mode` isn't `server` | `mode_mismatch`: the node runs nothing of the map; `mode` never comes from the map |
+| no `server` part | `mode` is `server` | the same |
 
-The rest of the map (peers, keys, revocations, chains) is taken as usual. This replaces TP-183's "a mismatch at start brings the node down" and "it saves only what it accepted, so a restart comes back to that". TP-183 is folded into C3 with that change; its ticket file is rewritten when C3 is built.
+The rest of the map (peers, keys, revocations, chains) is taken as usual. The status names each thing left out beside its code: `role_not_allowed (relay)`, `transport_not_allowed (link to server-1 over udp; reality listener)`.
 
-**On a server the worker enforces it.** The worker verifies and runs the signed map itself; the supervisor can't strip it. So `WorkerConfig` carries the allowed transports and roles (a new `workerConfigVersion`), and the worker applies the same table: its dial registry and listeners hold only the listed transports, its route table only with `relay`, its exit only with `egress`.
+**One function applies it** (`Allowed.narrow` in `agent`), to the map's section before anything reads it. A server's worker verifies and runs the signed map itself, so `WorkerConfig` carries the allowed transports and roles and the worker narrows the section too.
 
 ## Locations
 
@@ -262,7 +262,7 @@ Sized as filed; past estimates ran about twice optimistic, so plan with that buf
 |---|---|---|---|---|
 | C1 | config.json | L | — | the struct and its flags from one set of tags; sections, strict reading, mode `tunnel`/`network`/`server` (required), isolation rename and `container` default, `links` and each transport's `redial`, `skip_when_degraded` and `options` parsed (`options` passed to the transport's `Configure`); sub-key flags of unlisted entries refused; with C10 folded in (owner, 2026-12-13), the node file, the setting variables and their flags deleted |
 | C2 | No config is an error | S | C1 | exit 78 without a file; `config init` (`-roles`, `-transports`, `-isolation`), `config check`, `-no-config`; `service install` passes the same flags |
-| C3 | Map ∩ config | L | C1, C7 | D1's table at start and while running, on devices and in server workers (`WorkerConfig`); folds in TP-183 as changed above, its macOS server refusal included; lab test of a server whose map asks for more |
+| C3 | Map ∩ config | L | C1, C7 | D1's table at start and while running, on devices and in server workers (`WorkerConfig`); replaces TP-183; lab test of a server whose map asks for more |
 | C4 | Four places | M | C1 | `-config`, `-data`, `-cache`; the checks and modes for each; the cache for devices only; seeds in `space/seeds/`; `crash-trace` in `<data>/`; the mode read from `config.json`; `rules.local` no longer read |
 | C5 | preferences.pb | M | C4 | the proto, field presence, `device.defaults`, edits on the decoded message, `split-tunnel` command and API, `diag` decoding |
 | C6 | Key files | S | — | new field names and typed values for every key file keygen writes |

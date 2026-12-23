@@ -143,18 +143,16 @@
 // behind. With the bound a quarter of rate × minimum, the minimum settles
 // at no more than 4/3 of the path's own round trip under a one-way load
 // and twice it under a two-way one, so the bound's fixed point is a third,
-// or a half, of rate × the path's round trip. The transport's step keeps a
-// bound within a step of that: climbing from the floor it stops a step
-// past a quarter (TestPaceAfterIdleUnderAOneWayUpload,
+// or a half, of rate × the path's round trip. Climbing from the floor it
+// stops within a step below that (TestPaceAfterIdleUnderAOneWayUpload,
 // TestPaceClimbsBackFromBelowCapacity); after the path's round trip falls
-// it may stay up to 0.6 (one-way) or 1.5 (two-way) of rate × round trip,
-// and no higher (TestPaceAfterAQueueDrainsUnderATwoWayLoad). The drain
+// it follows every drop down to it (TestPaceAfterAQueueDrains). The drain
 // assumption: the minimum is the path's own round trip only if some sample
 // in the last 5–10 s came while the bottleneck's queue was short. A
 // standing queue that never drains is part of the path's round trip as far
-// as this layer can see, and the bound follows it, up to 0.6 (one-way) or
-// 1.5 (two-way) of the rate times the path with its queue, never by its
-// own bytes (TestPaceUnderAGrowingQueue); a frame waiting past the answer
+// as this layer can see, and the bound follows it, up to the same share of
+// the rate times the path with its queue, never by its own bytes
+// (TestPaceUnderAGrowingQueue); a frame waiting past the answer
 // window doesn't count, so past it only probes measure the path.
 //
 // [Options.LegacyQueue] is the lab's baseline only: one tail-drop queue

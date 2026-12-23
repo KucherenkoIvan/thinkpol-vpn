@@ -64,7 +64,9 @@ reboot: it sends in the clear. **A server needs `"mode": "server"`**: a
 device, whatever its kind in the map, runs no server's section: it opens no
 listener, takes no link, relays and forwards nothing, and leaves the box's
 network alone; `thinkpol status` shows `mode_mismatch` and its log says to
-set the mode. An unknown key, a key given twice, a null, a wrong type or a
+set the mode. A role or a transport the map gives a node and its
+`config.json` doesn't list isn't used, and `thinkpol status` names it
+(`role_not_allowed`, `transport_not_allowed`). An unknown key, a key given twice, a null, a wrong type or a
 bad value stops `up` with exit status 78 and a message naming the file and
 the key; so does a file that isn't root's or isn't 0600 (`chmod 600` it).
 `up` reads the file at start: restart the service after changing it

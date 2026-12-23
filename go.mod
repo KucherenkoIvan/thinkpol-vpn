@@ -6,7 +6,6 @@ toolchain go1.26.12
 
 require (
 	github.com/KucherenkoIvan/go-kernel v0.20.0
-	github.com/florianl/go-nfqueue/v2 v2.1.0
 	github.com/goccy/go-yaml v1.19.2
 	github.com/godbus/dbus/v5 v5.2.3
 	github.com/google/nftables v0.3.0

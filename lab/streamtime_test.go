@@ -112,7 +112,7 @@ func TestFilterTestJSON(t *testing.T) {
 
 // TestFilterTestJSONFailingCellKept: a failing subtest's error is printed
 // even when its passing siblings wrote far more than the failed parent's
-// printed head and tail hold, as the censor matrix's cells do.
+// printed head and tail hold.
 func TestFilterTestJSONFailingCellKept(t *testing.T) {
 	noise := strings.Repeat("noise\n", testLogKeep/6)
 	var evs []testEvent

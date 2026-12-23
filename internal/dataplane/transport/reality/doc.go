@@ -256,20 +256,20 @@
 // WireGuard control lane and CoDel act (internal/dataplane/path, "Send
 // queue"), rather than behind the kernel's own buffer. The bound adds at
 // most its size at the path's rate to a packet's wait and doesn't limit
-// the bytes in flight. On Linux; on macOS the option is set but holds a
-// Go writer back little (measured on loopback: the send buffer still
-// fills), and Windows has none.
+// the bytes in flight. Linux holds the write itself; macOS only stops
+// reporting the socket writable, so there the link's writer asks before
+// each record and waits for the kernel's notification, 250 ms at most
+// (unsentGate): it holds up to the bound and a record. Windows has none.
 //
 // By default (Options.NotSentAuto, unsent_limit_bytes "auto") each link's bound
 // is its own: 16 KiB from the start, then a quarter of its bandwidth-delay
 // product from the path layer's view of it (link.ObservePath, NotSentFor),
-// 16 KiB to 4 MiB, set again when it moves by a step. The round trip the
-// path layer measures includes the bound's own wait, and under a two-way
-// load the far end's, so under a saturating load the bound settles near a
+// 16 KiB to 4 MiB, lowered with any drop and raised by half or more. The
+// round trip the path layer measures includes the bound's own wait, and
+// under a two-way load the far end's, so under a saturating load the bound settles near a
 // third of the rate times the path's own round trip one way, a half both
-// ways (within NotSentFor's step of it), and adds that much to a packet's
-// wait; below
-// about 0.5 Mbit/s at a 100 ms round trip the 16 KiB floor holds more. A
+// ways, or up to a third under it, and adds that much to a packet's
+// wait; below about 0.5 Mbit/s at a 100 ms round trip the 16 KiB floor holds more. A
 // fixed size either held too much at 2 Mbit/s or cost goodput at
 // 100 Mbit/s and 100 ms (TP-305's numbers). A socket that refuses the
 // option keeps the kernel's own bound under auto: the link is made, and
@@ -343,8 +343,9 @@
 // are under the bound, and on Linux a writer blocked on it is woken once
 // they fall under half of it. So a coalescing link holds 8 to about 24
 // KiB unsent, and has half the bound's drain time to bring the next
-// record. While the writer waits, the next record's frames wait in the
-// path layer's lanes.
+// record; on macOS it is woken at the bound, so it holds 16 to 32 KiB.
+// While the writer waits, the next record's frames wait in the path layer's
+// lanes.
 //
 // # Shaping
 //
@@ -364,8 +365,8 @@
 //
 // A shaping that asks for no padding pads every record to at least
 // MinRecord (512) bytes, a product default the lab set (TP-201): unpadded,
-// a rekey's two records showed in the handshake size band the lab's
-// wireguard-rhythm censor watches, and it caught reality within two rekey
+// a rekey's two records show in the sizes of WireGuard's handshake messages,
+// and a censor that watched for them caught reality within two rekey
 // periods. The cost is up to 488 bytes on each small record (a TCP ACK
 // through the tunnel, a ping), once per record however many small frames
 // it carries; a full record is unchanged. A map that pads to buckets or at

@@ -4,7 +4,6 @@ package lab_test
 
 import (
 	"cmp"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -285,57 +284,6 @@ func sizeSummary(sizes []int) string {
 		return "no records"
 	}
 	return fmt.Sprintf("%d records, median %d bytes, largest %d, %d full", len(sizes), medianOf(sizes), slices.Max(sizes), countOver(sizes, 16405))
-}
-
-// recordSizes is the sizes on the wire of the TLS application-data records
-// the node at src sent the one at dst in packets, a router's capture, in
-// each connection's order, over IPv4. A connection is read up to the first byte the
-// capture lacks.
-func recordSizes(packets []lab.Packet, src, dst netip.Addr) (sizes []int) {
-	type segment struct {
-		at   uint32 // from the connection's first byte
-		data []byte
-	}
-	flows := map[[2]uint16][]segment{}
-	first := map[[2]uint16]uint32{}
-	for _, p := range packets {
-		if !p.Outgoing || p.Proto != 6 || !p.Src.Is4() || p.Src != src || p.Dst != dst {
-			continue
-		}
-		h := p.IP[int(p.IP[0]&0x0f)*4:] // the TCP header
-		flow, seq := [2]uint16{p.SrcPort, p.DstPort}, binary.BigEndian.Uint32(h[4:])
-		if h[13]&0x02 != 0 { // SYN
-			first[flow] = seq + 1
-			continue
-		}
-		if start, ok := first[flow]; ok && len(p.Payload) > 0 {
-			flows[flow] = append(flows[flow], segment{seq - start, p.Payload})
-		}
-	}
-	for _, segs := range flows {
-		slices.SortStableFunc(segs, func(a, b segment) int { return cmp.Compare(a.at, b.at) })
-		var stream []byte
-		for _, s := range segs {
-			at := uint32(len(stream))
-			if s.at > at {
-				break
-			}
-			if end := s.at + uint32(len(s.data)); end > at {
-				stream = append(stream, s.data[at-s.at:]...)
-			}
-		}
-		for len(stream) >= 5 {
-			n := 5 + int(binary.BigEndian.Uint16(stream[3:]))
-			if n > len(stream) {
-				break
-			}
-			if stream[0] == 23 {
-				sizes = append(sizes, n)
-			}
-			stream = stream[n:]
-		}
-	}
-	return sizes
 }
 
 // TestCoalescingThroughputFloor: through a relay at LAN speed, with

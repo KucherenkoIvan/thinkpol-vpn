@@ -400,6 +400,7 @@ func (l *listener) admit(tlsConn, tcp net.Conn, id shortID, peer transport.Ident
 	}
 	if !ok || pl.Peer != peer {
 		l.mu.Unlock()
+		bound.gate.close()
 		_ = tlsConn.Close()
 		return
 	}

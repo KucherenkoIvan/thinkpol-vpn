@@ -25,7 +25,7 @@ func TestMakefileLabGotestPassesRunVerbatim(t *testing.T) {
 	if err := os.WriteFile(show, []byte(rule), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	run, skip := `^TestCensorMatrix$/^(udp|reality)$/^off$`, `^TestSlow$|x$y`
+	run, skip := `^TestSmoke$/^(udp|reality)$/^off$`, `^TestSlow$|x$y`
 	for _, fromEnv := range []bool{false, true} {
 		args := []string{"--no-print-directory", "-s", "-C", "..", "-f", "Makefile", "-f", show, "lab-gotest", "PKG=./lab"}
 		env := innerMakeEnv()
