@@ -40,6 +40,9 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 	if st.Mode != agent.ModeServer {
 		k := st.KillSwitch
 		out.KillSwitch = &localapiv1.KillSwitch{On: k.On, AllowLan: k.AllowLAN, Active: k.Active, Enforced: k.Enforced, Error: string(k.Error)}
+		for _, p := range k.LAN {
+			out.KillSwitch.LanSubnets = append(out.KillSwitch.LanSubnets, p.String())
+		}
 	}
 	if dp := st.DataPlane; dp != nil {
 		out.DataPlane = dataPlaneProto(dp, st.Listeners, st.Interface)

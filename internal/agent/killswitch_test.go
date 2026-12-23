@@ -52,10 +52,14 @@ func TestKillSwitchSettingsDecide(t *testing.T) {
 	if down.TUN != "" || down.Mark != routetable.Mark || !down.Allow.Equal(mustSet(t, "203.0.113.50/32")) || down.Upstreams != nil {
 		t.Errorf("down shape %+v %v", down, down.Allow.Prefixes())
 	}
-	conn := killSwitchSettings{allowLAN: true}.rules(killSwitchView{entries: []netip.AddrPort{entry}, connected: up, tun: "thinkpol0"})
-	for _, a := range []string{"203.0.113.50", "10.1.2.3", "fe80::1", "ff02::fb"} {
-		if !conn.Allow.Contains(netip.MustParseAddr(a)) {
-			t.Errorf("the connected shape with allow-LAN doesn't let %s out", a)
+	lan := []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("fd00::/64")}
+	conn := killSwitchSettings{allowLAN: true}.rules(killSwitchView{entries: []netip.AddrPort{entry}, connected: up, tun: "thinkpol0", lan: lan})
+	for a, want := range map[string]bool{
+		"203.0.113.50": true, "192.168.1.3": true, "fd00::3": true, "fe80::1": true, "ff02::fb": true,
+		"192.168.2.3": false, "10.1.2.3": false, "fd00:0:0:1::3": false, "169.254.1.1": false,
+	} {
+		if got := conn.Allow.Contains(netip.MustParseAddr(a)); got != want {
+			t.Errorf("the connected shape with allow-LAN lets %s out: %v, want %v", a, got, want)
 		}
 	}
 	if !conn.Direct.Equal(direct) || conn.Allow.Contains(netip.MustParseAddr("198.51.100.7")) {
@@ -92,8 +96,8 @@ func TestKillSwitchSettingsDecide(t *testing.T) {
 		marked bool
 		spared []string
 	}{{"linux", true, nil}, {"darwin", false, []string{"192.168.1.20", "fd00::853"}}} {
-		downLAN := killSwitchSettings{allowLAN: true, marked: c.marked}.rules(killSwitchView{entries: lanEntries})
-		for _, a := range []string{"10.1.2.3", "192.168.1.11", "fe80::1", "fd00::53", "192.168.1.10", "192.168.1.20", "fd00::853"} {
+		downLAN := killSwitchSettings{allowLAN: true, marked: c.marked}.rules(killSwitchView{entries: lanEntries, lan: lan})
+		for _, a := range []string{"192.168.1.11", "fe80::1", "fd00::53", "192.168.1.10", "192.168.1.20", "fd00::853"} {
 			want := !slices.Contains(c.spared, a)
 			if got := downLAN.NoDNS.Contains(netip.MustParseAddr(a)); got != want {
 				t.Errorf("%s, down with allow-LAN: DNS to %s refused %v, want %v", c.os, a, got, want)
@@ -102,7 +106,7 @@ func TestKillSwitchSettingsDecide(t *testing.T) {
 		if downLAN.NoDNS.Contains(entry.Addr()) {
 			t.Errorf("%s: the NoDNS set reaches beyond the LAN: %v", c.os, downLAN.NoDNS.Prefixes())
 		}
-		if !downLAN.Allow.Contains(netip.MustParseAddr("192.168.1.10")) || !downLAN.Allow.Contains(netip.MustParseAddr("10.1.2.3")) {
+		if !downLAN.Allow.Contains(netip.MustParseAddr("192.168.1.10")) || downLAN.Allow.Contains(netip.MustParseAddr("10.1.2.3")) {
 			t.Errorf("%s: down with allow-LAN lets out %v", c.os, downLAN.Allow.Prefixes())
 		}
 	}
@@ -189,10 +193,9 @@ func TestTheKillSwitchFollowsItsToggle(t *testing.T) {
 	if err := b.node.SetAllowLAN(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, func() bool {
-		r := host.rules()
-		return r != nil && r.Allow.Contains(netip.MustParseAddr("192.168.1.1"))
-	})
+	if !host.rules().Allow.Contains(netip.MustParseAddr("224.0.0.251")) {
+		t.Error("allow-LAN doesn't let mDNS out")
+	}
 	if err := b.node.Disconnect(ctx); err != nil {
 		t.Fatal(err)
 	}

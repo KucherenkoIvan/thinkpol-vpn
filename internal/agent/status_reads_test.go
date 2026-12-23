@@ -147,6 +147,7 @@ func (r recordedRouteTable) Enforce(context.Context, routetable.Want) error {
 	return nil
 }
 func (recordedRouteTable) Status() routetable.Status { return routetable.Status{Enforced: true} }
+func (recordedRouteTable) Changed() <-chan struct{}  { return nil }
 func (r recordedRouteTable) Close() error            { r.h.add("RouteTable.Close"); return nil }
 
 // recordedSystem records what changes the OS's resolver configuration;

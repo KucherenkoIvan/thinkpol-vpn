@@ -65,7 +65,7 @@ type DeviceDefaults struct {
 	SplitTunnel   string   `json:"split_tunnel" enum:"space,off,domestic-direct" default:"space" help:"space, off or domestic-direct, until a member sets it"`
 	RoutingRules  []string `json:"routing_rules,omitzero" check:"rule" default:"" help:"a device's own rules ahead of the space's, each 'match -> action'"`
 	KillSwitch    bool     `json:"kill_switch" default:"false" help:"a device's kill switch until a member sets it; refused in network mode"`
-	AllowLAN      bool     `json:"allow_lan" default:"false" help:"whether the kill switch lets the LAN out, until a member sets it"`
+	AllowLAN      bool     `json:"allow_lan" default:"false" help:"whether the private subnets the device is on go direct, past the kill switch too, until a member sets it"`
 	Failover      string   `json:"failover,omitzero" enum:"dial,probe,warm" default:"" help:"dial, probe or warm, until a member sets it; left out: links.failover"`
 }
 

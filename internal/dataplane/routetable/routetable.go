@@ -291,6 +291,8 @@ type Enforcer struct {
 	guard Guard // nil: routes only
 	log   *slog.Logger
 	now   func() time.Time
+	// changed is Changed's.
+	changed chan struct{}
 
 	// enforcing serializes Enforce and Close, which pause the watcher: so one
 	// goroutine at a time uses the configurator and the guard, and the watcher
@@ -445,7 +447,7 @@ func openWithClock(c netcfg.Configurator, g Guard, log *slog.Logger, now func() 
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	e := &Enforcer{cfg: c, guard: g, log: log, now: now}
+	e := &Enforcer{cfg: c, guard: g, log: log, now: now, changed: make(chan struct{}, 1)}
 	e.startWatching(false)
 	return e
 }
@@ -664,6 +666,10 @@ func (e *Enforcer) applyGuard(ctx context.Context, x Exempt) {
 	}
 }
 
+// Changed signals, coalesced, after each re-apply of the routes: the host's
+// network may have changed, and with it what the rules should send direct.
+func (e *Enforcer) Changed() <-chan struct{} { return e.changed }
+
 // Status never waits for an Apply.
 func (e *Enforcer) Status() Status {
 	e.mu.Lock()
@@ -874,6 +880,10 @@ func (e *Enforcer) reapply(ctx context.Context, trigger Trigger) {
 		e.warnTerminal(&e.reapplyWarn, "route table: the OS can't hold the route table, not retrying", err)
 	case ctx.Err() == nil:
 		e.warnRetry(&e.reapplyWarn, "route table: putting it back failed, retrying", err)
+	}
+	select {
+	case e.changed <- struct{}{}:
+	default:
 	}
 }
 

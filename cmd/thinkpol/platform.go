@@ -34,6 +34,7 @@ func platform() agent.Platform {
 				ClearRouteTable:   routetable.Clear,
 				SetSystemDNS:      dns.SetSystem,
 				SystemUpstreams:   dns.SystemUpstreams,
+				Subnets:           agent.InterfaceSubnets,
 				NewKillSwitch:     newKillSwitch,
 				KillSwitchReapply: labKillSwitchReapply(os.Getenv),
 			},

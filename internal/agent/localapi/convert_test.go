@@ -231,6 +231,7 @@ func TestKillSwitchText(t *testing.T) {
 		{agent.KillSwitchStatus{On: true, Error: agent.KillSwitchNotApplied}, "on, allow-LAN off (not applied yet)"},
 		{agent.KillSwitchStatus{On: true, Active: true, Error: agent.KillSwitchApplyFailed}, "on, allow-LAN off (not enforced: apply_failed, retrying)"},
 		{agent.KillSwitchStatus{On: true, AllowLAN: true, Active: true, Enforced: true}, "on, allow-LAN on (in place)"},
+		{agent.KillSwitchStatus{AllowLAN: true, Enforced: true, LAN: []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("fd00:1::/64")}}, "off, allow-LAN on for 192.168.1.0/24, fd00:1::/64"},
 		{agent.KillSwitchStatus{On: true, Error: agent.KillSwitchOverlayRoutes}, "on, allow-LAN off (not applied: this device routes the overlay alone; turn it off)"},
 	} {
 		got := KillSwitchText(statusProto(agent.Status{Mode: agent.ModeDevice, KillSwitch: c.k}, "").GetKillSwitch())

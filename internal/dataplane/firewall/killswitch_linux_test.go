@@ -384,8 +384,8 @@ func TestKillSwitchLetsOutOnlyEntriesWhileDown(t *testing.T) {
 	}
 
 	lan := down
-	lan.Allow = set(t, append([]string{entry4 + "/32", entry6 + "/128"}, prefixStrings(firewall.LAN)...)...)
-	lan.NoDNS = set(t, prefixStrings(firewall.LAN)...)
+	lan.Allow = set(t, append([]string{entry4 + "/32", entry6 + "/128"}, lanPrefixes()...)...)
+	lan.NoDNS = set(t, lanPrefixes()...)
 	if err := k.Apply(ctx, lan); err != nil {
 		t.Fatal(err)
 	}
@@ -705,7 +705,7 @@ func TestKillSwitchConfinesForwardedTraffic(t *testing.T) {
 		t.Error("down: the client's TCP connect succeeded")
 	}
 	lan := down
-	lan.Allow = set(t, append([]string{entry4 + "/32", entry6 + "/128"}, prefixStrings(firewall.LAN)...)...)
+	lan.Allow = set(t, append([]string{entry4 + "/32", entry6 + "/128"}, lanPrefixes()...)...)
 	if err := k.Apply(ctx, lan); err != nil {
 		t.Fatal(err)
 	}
@@ -716,7 +716,7 @@ func TestKillSwitchConfinesForwardedTraffic(t *testing.T) {
 	check("down, allow-LAN", map[string]bool{foreign4: false, foreign6: false, entry4: true})
 
 	// Forwarded DNS to the LAN is refused while down, as the device's own.
-	lan.NoDNS = set(t, prefixStrings(firewall.LAN)...)
+	lan.NoDNS = set(t, lanPrefixes()...)
 	if err := k.Apply(ctx, lan); err != nil {
 		t.Fatal(err)
 	}
@@ -793,10 +793,11 @@ func TestKillSwitchAndGuardAreSeparateOwners(t *testing.T) {
 	}
 }
 
-func prefixStrings(ps []netip.Prefix) []string {
-	out := make([]string, len(ps))
-	for i, p := range ps {
-		out[i] = p.String()
+// lanPrefixes is a LAN that holds the rig's private addresses.
+func lanPrefixes() []string {
+	out := []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"}
+	for _, p := range firewall.LANScoped {
+		out = append(out, p.String())
 	}
 	return out
 }
@@ -957,8 +958,8 @@ func TestKillSwitchRefusesFramesBridgedThroughTheUplink(t *testing.T) {
 		t.Error("down: the device's own pings by the uplink bridge aren't confined as without it")
 	}
 	lan := down
-	lan.Allow = set(t, append([]string{entry4 + "/32", entry6 + "/128"}, prefixStrings(firewall.LAN)...)...)
-	lan.NoDNS = set(t, prefixStrings(firewall.LAN)...)
+	lan.Allow = set(t, append([]string{entry4 + "/32", entry6 + "/128"}, lanPrefixes()...)...)
+	lan.NoDNS = set(t, lanPrefixes()...)
 	if err := k.Apply(ctx, lan); err != nil {
 		t.Fatal(err)
 	}

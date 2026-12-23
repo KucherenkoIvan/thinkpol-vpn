@@ -41,18 +41,14 @@ func (r KillSwitchRules) Equal(o KillSwitchRules) bool {
 		slices.Equal(r.Upstreams, o.Upstreams) && r.NoDNS.Equal(o.NoDNS)
 }
 
-// LAN is what allow-LAN lets out. Multicast is of link-local and site-local
-// scope only (mDNS, SSDP): a wider scope may be routed beyond the LAN.
-var LAN = []netip.Prefix{
-	netip.MustParsePrefix("10.0.0.0/8"),
-	netip.MustParsePrefix("172.16.0.0/12"),
-	netip.MustParsePrefix("192.168.0.0/16"),
-	netip.MustParsePrefix("169.254.0.0/16"),
+// LANScoped is what allow-LAN lets out besides the subnets the device is on:
+// what never leaves the LAN, whichever it is. Multicast is of link-local and
+// site-local scope only (mDNS, SSDP): a wider scope may be routed beyond it.
+var LANScoped = []netip.Prefix{
 	netip.MustParsePrefix("224.0.0.0/24"),   // link-local multicast (RFC 5771)
 	netip.MustParsePrefix("239.255.0.0/16"), // site-local scope (RFC 2365)
 	netip.MustParsePrefix("255.255.255.255/32"),
 	netip.MustParsePrefix("fe80::/10"),
-	netip.MustParsePrefix("fc00::/7"),
 	netip.MustParsePrefix("ff02::/16"), // link-local scope (RFC 4291)
 	netip.MustParsePrefix("ff05::/16"), // site-local scope
 }

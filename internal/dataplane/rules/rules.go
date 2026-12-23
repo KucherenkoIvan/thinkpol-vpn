@@ -3,6 +3,7 @@ package rules
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -69,6 +70,8 @@ func PresetRules(p SplitTunnel, space []netmap.Rule, s netmap.RulePresets) ([]ne
 type Local struct {
 	SplitTunnel SplitTunnel
 	Rules       []netmap.Rule
+	// LAN are the subnets allow-LAN sends direct, ahead of every rule.
+	LAN []netip.Prefix
 }
 
 const MaxLocalRules = 1024
@@ -79,6 +82,7 @@ const (
 	OriginLocal  Origin = iota + 1
 	OriginSpace         // the space's default rules, from the map
 	OriginPreset        // built from the map's preset settings
+	OriginAllowLAN
 )
 
 func (o Origin) String() string {
@@ -89,6 +93,8 @@ func (o Origin) String() string {
 		return "space"
 	case OriginPreset:
 		return "preset"
+	case OriginAllowLAN:
+		return "allow-LAN"
 	}
 	return fmt.Sprintf("Origin(%d)", uint8(o))
 }
@@ -114,5 +120,12 @@ func Effective(space []netmap.Rule, presets netmap.RulePresets, l Local) ([]Entr
 	for i, r := range base {
 		entries = append(entries, Entry{Rule: r, Origin: origin, Index: i})
 	}
-	return entries, err
+	if len(entries) == 0 {
+		return nil, err // everything is direct already, and one rule would block the rest
+	}
+	var lan []Entry
+	for i, p := range l.LAN {
+		lan = append(lan, Entry{Rule: netmap.Rule{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: p}, Action: netmap.Direct}, Origin: OriginAllowLAN, Index: i})
+	}
+	return append(lan, entries...), err
 }
