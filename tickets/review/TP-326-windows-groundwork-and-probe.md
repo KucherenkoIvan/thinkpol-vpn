@@ -87,3 +87,4 @@ It has what the design's sets need: transactions, dynamic sessions, security-des
 - 2026-12-13 docs: depends on TP-318 (owner, 2026-12-13: Windows after the configuration revision)
 - 2026-12-23 rewritten as one feature; the epic TP-047 is gone, its probe list and plan B stay in history
 - 2026-12-23 backlog → in-progress — owner: agent-tp-326, branch: tp-326-windows-groundwork-and-probe
+- 2026-12-23 in-progress → review — make lint and make test pass; reviewed by Grok and go-paranoid, every finding answered. No Windows code has run yet: the owner's session is in Notes
