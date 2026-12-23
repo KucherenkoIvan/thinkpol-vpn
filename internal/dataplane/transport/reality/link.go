@@ -96,9 +96,7 @@ func effectiveShaping(s transport.Shaping) transport.Shaping {
 
 // MinRecord is the smallest record, header and tag included, a link writes when its
 // shaping asks for no padding, so WireGuard's handshake messages never show in
-// records of their own sizes, and a rekey's exchange falls out of the sizes the
-// lab's wireguard-rhythm censor watches (up to a handshake message plus 256
-// bytes).
+// records of their own sizes.
 const MinRecord = 512
 
 var defaultPadding = func() transport.Padding {

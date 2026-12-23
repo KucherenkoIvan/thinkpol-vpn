@@ -32,7 +32,7 @@ type preparedRun struct {
 
 // prepare builds the lab image (once per Dockerfile version and platform,
 // shared by all checkouts) and cross-compiles thinkpol, with the lab's own
-// tools (labdns, censord), into this process's binary directory under
+// tools (labdns, labperf), into this process's binary directory under
 // root/lab/bin for the Docker VM's architecture; RemoveRunBinaries removes
 // the directory.
 func prepare(ctx context.Context, root string) (preparedRun, error) {
@@ -93,7 +93,6 @@ func buildTools(ctx context.Context, root string, t target, dir string) error {
 	}{
 		{"thinkpol", "./cmd/thinkpol", true},
 		{"labdns", "./lab/labdns", false},   // a stand-in for resolvers out in the world
-		{"censord", "./lab/censord", false}, // the lab's censor, run in the router
 		{"labperf", "./lab/labperf", false}, // a throughput meter (TestLinkThroughputUnderDelay)
 	} {
 		// Without the VCS stamp, a commit that changes none of a tool's

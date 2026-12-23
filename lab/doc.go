@@ -1,6 +1,6 @@
 // Package lab runs thinkpol nodes in Docker containers on separate networks
 // and lets Go tests drive them: exec in a node, wait for a condition, capture
-// packets where the censor sits.
+// packets where a censor would sit.
 //
 // Each test declares the topology it needs (Standard is the usual one) and
 // gets a lab of its own (Start): a Compose project named after the
