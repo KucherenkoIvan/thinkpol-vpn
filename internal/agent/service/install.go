@@ -23,8 +23,14 @@ type Runner func(ctx context.Context, tool string, args ...string) (string, erro
 // System is a service manager. Its methods change the host only through run.
 type System interface {
 	Present(root string) error
+	// DefinitionPath is where the definition is, for messages.
 	DefinitionPath() string
 	Render(d Definition) []byte
+	// Installed is the definition the manager has now, in Render's form;
+	// fs.ErrNotExist without one.
+	Installed(root string) ([]byte, error)
+	// Define changes nothing about an agent that runs.
+	Define(ctx context.Context, run Runner, root string, d Definition) error
 	// Start loads the definition just written and (re)starts the service;
 	// an agent it ran before has exited first.
 	Start(ctx context.Context, run Runner) error
@@ -36,8 +42,8 @@ type System interface {
 	Remove(ctx context.Context, run Runner) error
 	// State is a sentence for an error; it says what couldn't be read.
 	State(ctx context.Context, run Runner) string
-	// Forget is called once the definition is gone.
-	Forget(ctx context.Context, run Runner) error
+	// Forget removes the definition.
+	Forget(ctx context.Context, run Runner, root string) error
 	EnsureGroup(ctx context.Context, run Runner, group string) error
 	AddToGroup(ctx context.Context, run Runner, user, group string) error
 }
@@ -62,6 +68,9 @@ type Installer struct {
 	// RuntimeDirs are where the agent keeps its locks and boot records.
 	RuntimeDirs []string
 	Out         io.Writer
+	// rename and remove, when set (tests), stand in for os's.
+	rename func(from, to string) error
+	remove func(path string) error
 }
 
 type Options struct {
@@ -78,6 +87,13 @@ var (
 	// errAgentRuns: an agent holds the host lock where none may run.
 	errAgentRuns = errors.New("a thinkpol agent runs outside the service (it holds the host lock): stop it, then run this again")
 )
+
+func CheckRoot() error {
+	if !agent.IsRoot() {
+		return ErrNeedsRoot
+	}
+	return nil
+}
 
 func (in Installer) path(p string) string { return filepath.Join(in.Root, p) }
 
@@ -98,8 +114,7 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 	if err := in.System.Present(in.Root); err != nil {
 		return err
 	}
-	_, err := os.Lstat(in.path(in.System.DefinitionPath()))
-	defined := err == nil
+	defined := in.defined()
 	if !defined {
 		if err := in.noAgent(); err != nil {
 			return err
@@ -132,7 +147,7 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 	if err := in.installBinary(); err != nil {
 		return err
 	}
-	if err := in.writeDefinition(def); err != nil {
+	if err := in.System.Define(ctx, in.Run, in.Root, def); err != nil {
 		return err
 	}
 	if defined {
@@ -142,6 +157,9 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 		if err := in.noAgent(); err != nil {
 			return fmt.Errorf("%s: %w", in.leftAfter(ctx, true), err)
 		}
+	}
+	for _, p := range in.binaryFiles(displacedPattern) {
+		_ = in.osRemove(p) // one that still runs is the next install's
 	}
 	// After the stop: an agent crashing before it would write the file anew.
 	if def.CrashTrace == "" {
@@ -190,8 +208,7 @@ func (in Installer) noAgent() error {
 // the binary is there to try again; launchd loads such a definition at the next
 // boot. force goes on: a record the cleanup can't read fails every try.
 func (in Installer) Uninstall(ctx context.Context, force bool) error {
-	_, err := os.Lstat(in.path(in.System.DefinitionPath()))
-	defined := err == nil
+	defined := in.defined()
 	if err := in.System.Remove(ctx, in.Run); err != nil && defined {
 		return fmt.Errorf("stopping the service: %w", err)
 	}
@@ -214,15 +231,12 @@ func (in Installer) Uninstall(ctx context.Context, force bool) error {
 		in.say("warning: left on the host, undo it yourself: %v", err)
 	}
 	if defined {
-		if err := os.Remove(in.path(in.System.DefinitionPath())); err != nil {
-			return err
-		}
-		if err := in.System.Forget(ctx, in.Run); err != nil {
+		if err := in.System.Forget(ctx, in.Run, in.Root); err != nil {
 			return err
 		}
 		in.say("stopped and removed %s", in.System.DefinitionPath())
 	}
-	if err := os.Remove(in.path(BinaryPath)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := in.removeBinaries(); err != nil {
 		return err
 	}
 	in.removeCrashTrace()
@@ -257,8 +271,14 @@ func (in Installer) onDisk(defined bool) string {
 	return fmt.Sprintf("%s %s still on disk", strings.Join(left, " and "), verb)
 }
 
+// defined also counts a definition that can't be read.
+func (in Installer) defined() bool {
+	_, err := in.System.Installed(in.Root)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
 func (in Installer) installed() error {
-	data, err := os.ReadFile(in.path(in.System.DefinitionPath()))
+	data, err := in.System.Installed(in.Root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ErrNotInstalled
 	}
@@ -295,14 +315,10 @@ func (in Installer) removeCrashTrace() {
 	}
 }
 
-func (in Installer) writeDefinition(d Definition) error {
-	return replaceFile(in.path(in.System.DefinitionPath()), in.System.Render(d), 0o644)
-}
-
 // binaryDirTrusted makes the binary's directory if it is missing and refuses
 // one others can change: whoever could replace the binary would run as root.
 func (in Installer) binaryDirTrusted() error {
-	if err := os.MkdirAll(filepath.Dir(in.path(BinaryPath)), 0o755); err != nil {
+	if err := makeBinaryDir(filepath.Dir(in.path(BinaryPath))); err != nil {
 		return err
 	}
 	return in.checkBinaryDir()
@@ -324,19 +340,19 @@ func (in Installer) installBinary() error {
 	if err != nil {
 		return err
 	}
-	if cur, err := os.Lstat(dst); err == nil && ownedSafely(cur) && cur.Mode().Perm() == 0o755 && os.SameFile(src, cur) {
-		return nil
+	if cur, err := os.Lstat(dst); err == nil && ownedSafely(dst) && cur.Mode().Perm() == binaryPerm && os.SameFile(src, cur) {
+		return own(dst)
 	}
 	data, err := os.ReadFile(in.Executable)
 	if err != nil {
 		return err
 	}
-	return replaceFile(dst, data, 0o755)
+	return replaceFile(dst, data, 0o755, in.move)
 }
 
-// replaceFile renames a new file over path: readers see the old file or the new
-// one, whole.
-func replaceFile(path string, data []byte, perm os.FileMode) error {
+// replaceFile moves a new file over path: readers see the old file or the new one,
+// whole.
+func replaceFile(path string, data []byte, perm os.FileMode, move func(from, to string) error) error {
 	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
@@ -344,7 +360,10 @@ func replaceFile(path string, data []byte, perm os.FileMode) error {
 	tmp := f.Name()
 	err = errors.Join(func() error { _, err := f.Write(data); return err }(), f.Chmod(perm), f.Sync())
 	if err = errors.Join(err, f.Close()); err == nil {
-		err = os.Rename(tmp, path)
+		err = own(tmp)
+	}
+	if err == nil {
+		err = move(tmp, path)
 	}
 	if err != nil {
 		_ = os.Remove(tmp)

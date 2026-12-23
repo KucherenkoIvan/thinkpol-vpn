@@ -8,12 +8,10 @@ import (
 )
 
 const (
-	// BinaryPath's directory must be root's, writable by no one else.
-	BinaryPath = "/usr/local/bin/thinkpol"
-	UnitPath   = "/etc/systemd/system/" + UnitName
-	UnitName   = "thinkpol.service"
-	PlistPath  = "/Library/LaunchDaemons/" + Label + ".plist"
-	Label      = "org.thinkpol.agent"
+	UnitPath  = "/etc/systemd/system/" + UnitName
+	UnitName  = "thinkpol.service"
+	PlistPath = "/Library/LaunchDaemons/" + Label + ".plist"
+	Label     = "org.thinkpol.agent"
 	// Group is the local API's group (agent.Config.APIGroup's default).
 	Group               = "thinkpol"
 	RestartAfterSeconds = 5

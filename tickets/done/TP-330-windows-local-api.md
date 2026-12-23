@@ -36,6 +36,8 @@ The rules who may do what are one piece of code tested on every OS. On the owner
 - The owner is always Administrators: SYSTEM may set it too, so the client needs one check.
 
 ### Check on Windows, after TP-331's install
+Worked into [TP-331](../review/TP-331-windows-service.md)'s steps: run those. Step 5 below no longer keeps the agent stopped: a plain `sc.exe stop` is a restart.
+
 `thinkpol` is the installed binary's path. The group has the owner's account in it, and that account has logged on again since.
 
 1. The member's ordinary PowerShell:

@@ -27,7 +27,7 @@ Tests wait for what happened, not for time to pass. Connection tests run on a ba
 
 ## Notes
 - The path package's own tests belong to TP-322.
-- Known to fail without a product reason: `TestLatencyDelaysPacketsAndTheClose`, the marker race in lab/agentlock_test.go.
+- Known to fail without a product reason: `TestLatencyDelaysPacketsAndTheClose`, `TestUnprotectedDNSIsReportedAndRetried` (about 1 in 30 on a busy machine: the second report may come before the next map is taken), the marker race in lab/agentlock_test.go.
 - Missing: a test that links stay up under steady traffic at production timings.
 - The older, longer notes: `git show 6005a763:tickets/backlog/TP-307-three-flaky-tests.md`, `git show 6005a763:tickets/backlog/TP-214-agent-test-links-stay-up-under-steady-traffic.md`, `git show 6005a763:tickets/backlog/TP-162-lab-link-impairment-and-added-delay-under-load.md`, `git show 6005a763:tickets/backlog/TP-173-tests-without-fixed-sleeps.md`, `git show 6005a763:tickets/backlog/TP-268-lab-critical-path-longest-tests-first.md`. Where they differ, this ticket wins.
 

@@ -85,7 +85,7 @@ var ErrDiagNeedsRoot = &NeedsRootError{Why: "no agent answered, and reading the 
 // DiagnoseHost is the snapshot root's `thinkpol diag` takes itself when no
 // agent answers. It only reads: no lock, no directory made, nothing written.
 func DiagnoseHost(ctx context.Context, insp Inspector, presence AgentPresence, tracePath string) (Diagnostics, error) {
-	if os.Geteuid() != 0 {
+	if !IsRoot() {
 		return Diagnostics{}, ErrDiagNeedsRoot
 	}
 	return diagnoseHost(ctx, insp, presence, tracePath), nil
