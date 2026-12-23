@@ -39,8 +39,8 @@
 // The resolver serves the names of the peers WireGuard has now: a peer
 // the map takes away leaves DNS with it. A name that isn't a valid label,
 // or that two nodes claim, names neither; a space whose name isn't a
-// valid label has no zone. A reverse lookup answers the first zone's name. Overlay answers are authoritative, with a TTL
-// of 30 s.
+// valid label has no zone. A reverse lookup answers the first zone's name.
+// Overlay answers are authoritative, with a TTL of 30 s.
 //
 // Some names are never forwarded:
 //
