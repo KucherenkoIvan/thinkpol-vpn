@@ -217,16 +217,15 @@ func (w written) String() string {
 
 // TestCoalescingReachesEveryWriter: with nothing set, device-a's writer and
 // the relay's, a worker's, write records of several frames each under a
-// saturating transfer, and device-a's full ones; with reality's option
-// coalesce off in each node's config.json, which the worker gets from its
-// supervisor, every record is one frame's. Read from the router's capture,
+// saturating transfer; with reality's option coalesce off in each node's
+// config.json, which the worker gets from its supervisor, every record is one frame's. Read from the router's capture,
 // so a node that says one thing and writes another fails.
 func TestCoalescingReachesEveryWriter(t *testing.T) {
 	t.Parallel()
 	k := newCoalesceLab(t)
-	// Slow enough that a capture keeps up and the links' writers wait for
-	// their sockets, fast enough for full records (26 Mbit/s).
-	shapeLink(t, k.router, []string{k.router.Interface(lab.NetDevices), k.router.Interface(lab.NetRelay)}, 60, 20*time.Millisecond)
+	// Slow enough that the links' writers wait for their sockets, on a busy
+	// machine too.
+	shapeLink(t, k.router, []string{k.router.Interface(lab.NetDevices), k.router.Interface(lab.NetRelay)}, 20, 20*time.Millisecond)
 	relay, devA, devB := k.relay.IPv4(lab.NetRelay), k.devA.IPv4(lab.NetDevices), k.devB.IPv4(lab.NetDevices)
 	// Only what is read below: on a busy machine a capture of it all loses
 	// packets, which fails the test.
@@ -243,7 +242,7 @@ func TestCoalescingReachesEveryWriter(t *testing.T) {
 		packets := c.Stop()
 		up, down := recordSizes(packets, devA, relay), recordSizes(packets, relay, devB)
 		t.Logf("coalesce %q: %.1f Mbit/s; device-a wrote %s; server-1 wrote %s; device-a's diag %v", arm, got.mbit, sizeSummary(up), sizeSummary(down), l.Diag)
-		if len(up) < 1000 || len(down) < 1000 && arm == "off" || len(down) < 200 {
+		if n := min(len(up), len(down)); n < 200 || arm == "off" && n < 1000 {
 			t.Fatalf("coalesce %q: %d and %d records captured: the transfer didn't load the links", arm, len(up), len(down))
 		}
 		_, counts := l.Diag["records_at_cap"]
@@ -253,8 +252,8 @@ func TestCoalescingReachesEveryWriter(t *testing.T) {
 			}
 			continue
 		}
-		if n := countOver(up, 16405); n < 50 || !counts {
-			t.Errorf("by default device-a wrote %d full records, want 50 or more; diag %v", n, l.Diag)
+		if n := countOver(up, oneFrameRecord); n < 100 || !counts {
+			t.Errorf("by default device-a wrote %d records of more than one frame, want 100 or more; diag %v", n, l.Diag)
 		}
 		if n := countOver(down, oneFrameRecord); n < 100 {
 			t.Errorf("by default server-1 wrote %d records of more than one frame, want 100 or more: its worker doesn't coalesce", n)

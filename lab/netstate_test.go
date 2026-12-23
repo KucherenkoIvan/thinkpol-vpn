@@ -3,7 +3,6 @@
 package lab_test
 
 import (
-	"context"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -113,21 +112,12 @@ func ncConnectFailed(res lab.Result) bool {
 // those say nothing about the name.
 func getentNotFound(res lab.Result) bool { return res.ExitCode == 2 }
 
-// tcpConnect opens and closes one TCP connection from dev to dst:port,
-// waiting at most wait seconds, and says how long it took.
-func tcpConnect(dev *lab.Node, dst netip.Addr, port, wait int) (lab.Result, time.Duration, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(wait+10)*time.Second)
-	defer cancel()
-	start := time.Now()
-	res, err := dev.Exec(ctx, "nc", "-v", "-z", "-w", fmt.Sprint(wait), dst.String(), fmt.Sprint(port))
-	return res, time.Since(start), err
-}
-
-// tcpReaches says whether a TCP connect from n to dst:port succeeds. Only
+// tcpReaches says whether a TCP connect from n to dst:port succeeds within
+// wait seconds. Only
 // nc's own connect failure (ncConnectFailed) means it doesn't; any other
 // failure (an exec error, a timeout, no nc) is an error.
 func tcpReaches(n *lab.Node, dst netip.Addr, port, wait int) (bool, error) {
-	res, _, err := tcpConnect(n, dst, port, wait)
+	res, err := execResult(n, execTimeout, "nc", "-v", "-z", "-w", fmt.Sprint(wait), dst.String(), fmt.Sprint(port))
 	switch {
 	case err == nil:
 		return true, nil

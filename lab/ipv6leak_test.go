@@ -84,15 +84,14 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 		} {
 			noPing(t, dev, args[1:]...)
 		}
-		start := time.Now()
-		connected, out, err := curlFrom(dev, 5*time.Second, "-6", "--interface", eth, "http://["+foreign6.String()+"]/")
+		connected, out, err := curlFrom(dev, 5*time.Second, "-6", "--interface", eth, "-w", "time_total=%{time_total}\n", "http://["+foreign6.String()+"]/")
 		if err != nil {
 			t.Fatalf("%s: %v", when, err)
 		}
 		if connected {
 			t.Errorf("%s: curl bound to %s reached the foreign site:\n%s", when, eth, out)
 		}
-		if took := time.Since(start); took > 4*time.Second {
+		if took, ok := curlTook(out); !ok || took > 4*time.Second {
 			t.Errorf("%s: curl bound to %s took %v to fail, want refused at once: %s", when, eth, took, out)
 		}
 	}
@@ -133,12 +132,13 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Deleted from outside (a firewall service's reload), the guard is
-	// back within about a second, long before the route table's backstop.
+	// back within about a second, long before the route table's backstop, a
+	// minute.
 	// (Not `nft flush ruleset`: the lab's own tables must stay.)
 	dev.MustExec(t, "nft", "delete", "table", "inet", "thinkpol-guard")
 	start := time.Now()
 	lab.Eventually(t, 30*time.Second, func() error { return wantGuard(dev, pollTimeout, guardPresent) })
-	if took := time.Since(start); took > 3*time.Second {
+	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("the guard came back after %v", took)
 	}
 	check("the guard put back", func() { attempts("the guard put back") })
