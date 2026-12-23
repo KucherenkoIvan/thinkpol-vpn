@@ -6,7 +6,7 @@ import (
 	"syscall"
 )
 
-// Interface is bound by name on Linux; on macOS by index, looked up by name when
+// Interface is bound by name on Linux; elsewhere by index, looked up by name when
 // Index is zero.
 type Interface struct {
 	Name  string

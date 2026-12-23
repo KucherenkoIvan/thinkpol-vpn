@@ -15,7 +15,7 @@ import (
 )
 
 // The Windows adapter's deciding half, built on every desktop OS so that its
-// tests run on each. host_windows.go is the other half.
+// tests run on each. system_windows.go is the other half.
 
 // nameRule is a rule of Windows' Name Resolution Policy Table (NRPT), as the
 // registry holds it.
