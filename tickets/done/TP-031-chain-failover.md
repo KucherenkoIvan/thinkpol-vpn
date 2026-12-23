@@ -24,24 +24,24 @@ A chain's entry and its middle hops can be a list of nodes. When one dies, traff
 - The end that leads takes the follower's path once its own has been silent for 2 s: in a download only one end may see the break.
 - The path layer's pluggable selectors went: nothing used them.
 
-What happens in `ru1|ru2 -> mid1|mid2 -> nl`, with traffic on `ru1 -> mid1`. Times until packets are answered again, on the fake clock with 15 ms and 0.5% loss per link, upload and download, the device leading and following (`TestAChainSurvivesABreakAnywhere`):
+What happens in `ru1|ru2 -> mid1|mid2 -> nl`, with traffic on `ru1 -> mid1`. Times until packets are answered again, on the fake clock with 15 ms and 0.5% loss per link, upload and download, the device leading and following (`TestAChainSurvivesABreakAnywhere`, 100 runs each; corrected by TP-352: the first table was measured without the delay):
 
 | Break | What happens | Time |
 |---|---|---|
-| `ru1` dead | the device sees its own link die and goes to `ru2`; the relays follow its probe | 2.4–3.2 s |
-| `mid1` dead | `ru1` sees its own link die and goes to `mid2`; the device stays on `ru1` | 2.4–3.2 s |
-| `mid1` up, its link to `nl` dead | `mid1` answers the probe with no way on, `ru1` goes to `mid2`; the device stays on `ru1` | 2.4–4.2 s |
-| `ru1` up, its links to both mids dead | `ru1` answers the probe with no way on, the device goes to `ru2` | 2.4–4.2 s |
-| the same, and `ru1` doesn't even say so | four probes go unanswered, then the device goes to `ru2` | 2.4–7.6 s |
-| `mid1` cut from `nl` and `ru1` from both mids | `ru2` too finds `mid1` without a way on and goes to `mid2` | 2.4–6.0 s |
+| `ru1` dead | the device sees its own link die and goes to `ru2`; the relays follow its probe | 2.4–3.4 s |
+| `mid1` dead | `ru1` sees its own link die and goes to `mid2`; the device stays on `ru1` | 2.4–3.4 s |
+| `mid1` up, its link to `nl` dead | `mid1` answers the probe with no way on, `ru1` goes to `mid2`; the device stays on `ru1` | 2.4–4.4 s |
+| `ru1` up, its links to both mids dead | `ru1` answers the probe with no way on, the device goes to `ru2` | 2.4–5.0 s |
+| the same, and `ru1` doesn't even say so | four probes go unanswered, then the device goes to `ru2` | 2.4–8.4 s |
+| `mid1` cut from `nl` and `ru1` from both mids | `ru2` too finds `mid1` without a way on and goes to `mid2` | 2.4–6.4 s |
 | `nl` dead | traffic stops; `status` says no path in use, with an empty `via`, then health `exit_no_handshake`; a device with traffic sends a probe or two every few seconds | until `nl` is back, then 0.2 s |
 
-Random series of cuts that always left some way through (`TestAChainFindsTheWayThatIsLeft`), 300 in the test and some 5000 while it was written: under 8 s in 98 of 100, 15.2 s at worst, when the way left had itself been broken seconds before and still counts as failed.
+Random series of cuts that always left some way through (`TestAChainFindsTheWayThatIsLeft`), 300 in the test and 3000 for this table: under 8 s in 98 of 100, 14.8 s at worst, when the way left had itself been broken seconds before and still counts as failed.
 
 In the lab (`TestAChainSwitchesUnderATransfer`: 10 ms, 0.5% loss and 4 Mbit/s on every link, three runs), the longest time a running TCP transfer brought nothing: 2.7 to 5.0 s with the active entry killed (upload), 4.9 and 5.3 s with the entry cut from the relay behind it (download). Both transfers finished, and the chain was back on the first entry 22 to 31 s after it worked again. An idle device's capture held only its links' own probes.
 
 ## Won't handle
-- Picking the fastest node or spreading the load (`lowest-latency`, `spread`): the list is used in order. A node that is slow or loses packets but works is kept.
+- Picking the fastest node (TP-352 does, for the entries) or spreading the load (`lowest-latency`, `spread`): the list is used in order. A node that is slow or loses packets but works is kept.
 - A list at the exit: a chain has one exit, and waits for it.
 - Something that only ever sends, with nothing coming back: it is probed for every few seconds while it sends. The probe is answered and nothing moves.
 - A break further on that comes and goes: the earlier node is tried again 20 to 40 s after each failure, so at worst traffic stops for a few seconds that often.

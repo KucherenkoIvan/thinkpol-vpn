@@ -318,7 +318,7 @@ func (h *rawHop) UnmarshalYAML(node ast.Node) error {
 func (p *rawPath) UnmarshalYAML(node ast.Node) error {
 	p.pos = posOf(node)
 	if _, ok := node.(*ast.SequenceNode); !ok {
-		return &Error{Pos: p.pos, Msg: "a path is a list of node names, e.g. [device-a, server-1, device-b] or [device-a, [server-1, server-2], server-3]"}
+		return &Error{Pos: p.pos, Msg: "a path is a list of node names, e.g. [device-a, server-1, device-b] or [device-a, [server-1, server-2], server-3], or with {fastest: [server-1, server-2]} in the middle"}
 	}
 	return yaml.NodeToValue(node, &p.hops, yaml.Strict())
 }
@@ -951,8 +951,6 @@ func (c *checker) pathHops(s *Spec, rp rawPath, byName map[string]int) ([][]memb
 			continue
 		case len(h.nodes) == 0:
 			fail(h.pos, "an empty list of nodes")
-		case h.fastest && k != 1:
-			fail(h.pos, "fastest is for the entries of a device: the hop after the path's first node")
 		}
 		for _, v := range h.nodes {
 			name, valid := c.value(v)
@@ -973,8 +971,11 @@ func (c *checker) pathHops(s *Spec, rp rawPath, byName map[string]int) ([][]memb
 	if !ok {
 		return nil, false
 	}
-	if from, to := s.Nodes[hops[0][0].node], s.Nodes[hops[len(hops)-1][0].node]; rp.hops[1].fastest && (from.Kind != netmap.NodeDevice || to.Kind != netmap.NodeServer) {
-		fail(rp.hops[1].pos, "fastest needs a path from a device to a server: the device picks, and the server follows")
+	toServer := s.Nodes[hops[0][0].node].Kind == netmap.NodeDevice && s.Nodes[hops[len(hops)-1][0].node].Kind == netmap.NodeServer
+	for k, h := range rp.hops {
+		if h.fastest && (k != 1 || !toServer) {
+			fail(h.pos, "fastest is for the hop right after a device, on a path from it to a server")
+		}
 	}
 	for _, h := range hops[1 : len(hops)-1] {
 		for _, m := range h {

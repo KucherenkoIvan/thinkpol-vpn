@@ -132,6 +132,12 @@ nodes:
 # that reaches an exit through the same relay the same lists behind it: the
 # relay picks one next node toward an exit for all of them.
 #
+# {fastest: [server-1, server-2]} right after a device, on a path to a server:
+# when the device connects it measures the way to the path's end through each,
+# and starts on the fastest. The rest stay in reserve in the order written. It
+# goes for all of the device's paths to that server. Paths of one device that
+# share a relay behind the entries should all have it, or none.
+#
 # Neighbours on a path are linked: a device dials the server, which must have
 # ingress on; of two servers, the one listed first in nodes dials. Each link gets a fresh random secret
 # on every build. Paths that would let a packet go round in circles (two
@@ -144,7 +150,7 @@ paths:
   - [device-a, server-1, server-2]      # server-2 reached through server-1
   - [device-a, server-1, server-2, server-3]   # three hops: two relays
   - [device-b, [server-2, server-1], server-3]   # two entries, server-2 first
-  - [device-a, server-1, server-4]
+  - [device-a, {fastest: [server-1, server-2]}, server-4]
 
 # Routing rules: optional. The space's rules, in order (the first that
 # matches decides), as `<match> -> <action>`; the last must match default.

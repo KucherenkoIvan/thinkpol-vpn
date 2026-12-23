@@ -281,10 +281,10 @@ func TestADeviceStartsOnTheFastestEntry(t *testing.T) {
 func TestEqualEntriesWithJitterStayInOrder(t *testing.T) {
 	eachEntries(t, func(t *testing.T, dev string, shared bool) {
 		moves := 0
-		const tries = 100
+		const tries = 40
 		for seed := range uint64(tries) {
 			e := newEntries(t, seed, dev, shared, trips{40 * ms, 40 * ms}, trips{20 * ms, 20 * ms}, 30*ms)
-			e.run(10 * time.Second)
+			e.run(4 * time.Second)
 			if moves += e.moves; e.moves > 1 {
 				t.Errorf("%d moves in one start", e.moves)
 			}

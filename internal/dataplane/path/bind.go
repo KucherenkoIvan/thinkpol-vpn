@@ -126,9 +126,10 @@ func (n *Node) SetPeers(set map[*Bind][]Peer) error {
 			}
 			ps.mu.Lock()
 			ps.follows = p.Follow || !p.Fastest && bytes.Compare(n.id[:], p.ID[:]) > 0
-			if ps.measuring.on = p.Fastest; !p.Fastest {
-				ps.best = NodeID{}
+			if !p.Fastest {
+				ps.measuring = measuring{}
 			}
+			ps.on = p.Fastest
 			ps.setHops(withFirst(n.cleanHops(p.FirstHops), ps.best))
 			ps.mu.Unlock()
 			next[p.ID] = ps
