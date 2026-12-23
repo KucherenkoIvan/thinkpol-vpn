@@ -142,6 +142,7 @@ A server's worker gets a private tmpfs mounted at `/run/thinkpol` inside its san
 | File | Written by | Mode | Read by |
 |---|---|---|---|
 | `/usr/local/bin/thinkpol` | `service install`, `service update` (through the new binary's `service install`) | 0755 root | the service manager |
+| `/usr/local/bin/tpol` | `service install`: a relative link to `thinkpol` beside it (Windows: `tpol.cmd`); one that is anything else stays | link | whoever types it |
 | `/usr/local/bin/thinkpol.previous` | `service update`: the binary its last update or rollback replaced, kept (a hard link of the installed file) before anything is installed (TP-298) | the installed binary's file: root's, only root can write (0755 as `service install` writes it) | `service update -rollback`, which installs it and keeps the binary it replaces here |
 | `/usr/local/bin/.thinkpol.update.lock` | `service update`: its lock (`flock`, exit 75 while held, by the run and by every binary it runs, which inherit it: an install outlives a killed run with the lock) and the record of the run in flight, empty when none; a symlink there is refused | 0600 root | `service update`, which settles a killed run from it; stays until `service uninstall` |
 | `/usr/local/bin/.thinkpol.staged-*`, `.thinkpol.previous.aside` | `service update`, while it runs: the binary being installed (a name of its own), and the older previous while the replaced one is linked in its place | 0700 root; the older previous's | `service update`; removed when it ends, and by the next run after one killed midway |

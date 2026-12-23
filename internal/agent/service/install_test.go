@@ -348,6 +348,9 @@ func TestInstallUnderSystemd(t *testing.T) {
 	if !ok || mode.Perm() != 0o755 || string(bin) != "the thinkpol binary" {
 		t.Fatalf("the binary: %v %v %q", ok, mode, bin)
 	}
+	if short, err := os.ReadFile(filepath.Join(h.root, shortPath)); err != nil || !bytes.Equal(short, bin) {
+		t.Fatalf("tpol: %q, %v", short, err)
+	}
 	// systemd read the unit, enabled it and runs the agent from it.
 	if !h.enabled || !bytes.Equal(h.unitLoaded, unit) || !bytes.Equal(h.unitRunning, unit) || !slices.Equal(h.groups[Group], []string{"alice"}) {
 		t.Fatalf("enabled %v, loaded %q, running %q, group %v", h.enabled, h.unitLoaded, h.unitRunning, h.groups)
@@ -385,7 +388,7 @@ func TestUninstallLeavesNothingOfTheService(t *testing.T) {
 			if err := in.Uninstall(ctx, false); err != nil {
 				t.Fatal(err)
 			}
-			for _, p := range []string{sys.DefinitionPath(), BinaryPath, PreviousPath, journalPath, asidePath, "/run/thinkpol-api", "/run/thinkpol/agent.lock",
+			for _, p := range []string{sys.DefinitionPath(), BinaryPath, shortPath, PreviousPath, journalPath, asidePath, "/run/thinkpol-api", "/run/thinkpol/agent.lock",
 				"/run/thinkpol/" + agent.ConnectRecordFile, "/run/thinkpol/netcfg/overlay.lock", testCrashTrace} {
 				if _, _, ok := h.file(p); ok {
 					t.Errorf("%s is left", p)
@@ -414,6 +417,38 @@ func TestUninstallLeavesNothingOfTheService(t *testing.T) {
 			// Uninstalling again finds nothing to do.
 			if err := in.Uninstall(ctx, false); err != nil {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestATpolThatIsntOursStays(t *testing.T) {
+	for name, put := range map[string]func(p string) error{
+		"a program": func(p string) error { return os.WriteFile(p, []byte("another tpol"), 0o755) },
+		"a link":    func(p string) error { return os.Symlink("another", p) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newFakeHost(t)
+			in, out := h.installer(Systemd{})
+			p := filepath.Join(h.root, shortPath)
+			if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), put(p)); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.Lstat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := in.Install(context.Background(), Options{}); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), shortPath) {
+				t.Errorf("install doesn't say so:\n%s", out)
+			}
+			if err := in.Uninstall(context.Background(), false); err != nil {
+				t.Fatal(err)
+			}
+			if after, err := os.Lstat(p); err != nil || !os.SameFile(before, after) {
+				t.Errorf("it was replaced or removed: %v", err)
 			}
 		})
 	}

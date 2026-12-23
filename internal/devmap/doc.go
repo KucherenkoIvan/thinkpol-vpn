@@ -10,7 +10,7 @@
 // dev map spec` prints it):
 //
 //	space:                      # optional
-//	  name: home                # overlay names <node>.home.internal (devices)
+//	  name: home                # overlay names <node>.home.tpol.internal (devices)
 //	  ipv4: 100.64.0.0/10       # overlay IPv4 network, inside 100.64.0.0/10 (default)
 //	  ipv6: fd12:3456:789a::/48 # ULA /48; default: the space's own, from space.key
 //	lists:                      # optional: GeoIP list blobs (`dev lists build`)

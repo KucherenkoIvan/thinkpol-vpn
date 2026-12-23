@@ -147,6 +147,7 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 	if err := in.installBinary(); err != nil {
 		return err
 	}
+	in.addShort()
 	if err := in.System.Define(ctx, in.Run, in.Root, def); err != nil {
 		return err
 	}
@@ -236,6 +237,7 @@ func (in Installer) Uninstall(ctx context.Context, force bool) error {
 		}
 		in.say("stopped and removed %s", in.System.DefinitionPath())
 	}
+	in.removeShort()
 	if err := in.removeBinaries(); err != nil {
 		return err
 	}
