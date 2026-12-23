@@ -309,11 +309,14 @@ func (p *planner) addPeersAndRoutes() error {
 		addPeer(a, b, path.Nodes[1], path.Fastest)
 		addPeer(b, a, path.Nodes[len(path.Nodes)-2], path.Fastest)
 		for h := 1; h < len(path.Nodes)-1; h++ {
-			routes.add(path.Nodes[h], b, path.Nodes[h+1], path.Pos, false)
-			routes.add(path.Nodes[h], a, path.Nodes[h-1], path.Pos, path.Fastest && h == 2) // its next hop is an entry
+			routes.add(path.Nodes[h], b, path.Nodes[h+1], path, false)
+			routes.add(path.Nodes[h], a, path.Nodes[h-1], path, path.Fastest && h == 2) // its next hop is an entry
 		}
 	}
 	if err := routes.checkLoops(s); err != nil {
+		return err
+	}
+	if err := routes.checkSources(s); err != nil {
 		return err
 	}
 	for _, r := range routes {
@@ -437,11 +440,15 @@ type route struct {
 	at, dest int
 	next     []int
 	follow   bool // netmap.Route.Follow
-	from     []Pos
+	from     []Path
 }
 
-func (f *forwarding) add(at, dest, next int, from Pos, follow bool) {
-	j := slices.IndexFunc(*f, func(r route) bool { return r.at == at && r.dest == dest })
+func (f forwarding) find(at, dest int) int {
+	return slices.IndexFunc(f, func(r route) bool { return r.at == at && r.dest == dest })
+}
+
+func (f *forwarding) add(at, dest, next int, from Path, follow bool) {
+	j := f.find(at, dest)
 	if j < 0 {
 		*f = append(*f, route{at: at, dest: dest})
 		j = len(*f) - 1
@@ -506,7 +513,7 @@ func (f forwarding) checkLoops(s *Spec) error {
 					break
 				}
 				hop := f[hops[edge{at, dest}]]
-				p := hop.from[slices.Index(hop.next, cycle[i+1])]
+				p := hop.from[slices.Index(hop.next, cycle[i+1])].Pos
 				if line := strconv.Itoa(p.Line); !slices.Contains(lines, line) {
 					lines = append(lines, line)
 				}
@@ -521,6 +528,51 @@ func (f forwarding) checkLoops(s *Spec) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// checkSources: a relay drops a relayed packet whose source it doesn't know
+// (path.Node's forward), so every relay that a path's packets can reach,
+// through any next hops, must have a route to the end they come from. A link to
+// it isn't enough: the relay knows of one only once it has connected.
+func (f forwarding) checkSources(s *Spec) error {
+	for _, path := range s.Paths {
+		back := slices.Clone(path.Nodes)
+		slices.Reverse(back)
+		for _, nodes := range [][]int{path.Nodes, back} {
+			src, dest := nodes[0], nodes[len(nodes)-1]
+			reached := slices.Clone(nodes[1 : len(nodes)-1])
+			for i := 0; i < len(reached); i++ {
+				r := f[f.find(reached[i], dest)]
+				for k, next := range r.next {
+					// The first relay never sends a packet back to its source.
+					if next == dest || i == 0 && next == src || slices.Contains(reached, next) {
+						continue
+					}
+					if f.find(next, src) < 0 {
+						return cutOff(s, path, r.from[k], r.at, next, src, dest)
+					}
+					reached = append(reached, next)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func cutOff(s *Spec, a, b Path, at, next, src, dest int) error {
+	if a.Pos.Line > b.Pos.Line {
+		a, b = b, a
+	}
+	names := func(nodes ...int) string {
+		var out []string
+		for _, n := range nodes {
+			out = append(out, s.Nodes[n].Name)
+		}
+		return strings.Join(out, " → ")
+	}
+	return &Error{File: s.File, Pos: b.Pos, Msg: fmt.Sprintf(
+		"the paths on lines %d and %d can't work side by side (%s; %s): %s sends everything for %s to one next server at a time, and %s drops what comes from %s; give both paths the same list of servers between the server they share and %[6]s",
+		a.Pos.Line, b.Pos.Line, names(a.Nodes...), names(b.Nodes...), names(at), names(dest), names(next), names(src))}
 }
 
 func uniqueDests(f forwarding) []int {

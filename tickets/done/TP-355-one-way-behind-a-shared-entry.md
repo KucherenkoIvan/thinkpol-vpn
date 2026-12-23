@@ -23,6 +23,8 @@ An admin who writes chains that can't work side by side hears it when they build
 
 ## Won't handle
 - A node doesn't check it again when it reads a map: only the builder makes maps.
+- A next server that knows the way back, but not through the relay that asked, is accepted: it passes packets on. It answers that relay's probes with "no way", though, so when a link behind the servers breaks as well, such a relay may pick the wrong one for a while. The reference's own map is of this kind.
+- One fault is reported at a time. Where the packets are dropped two borrowed servers further on, the message may speak of a shared server the two paths don't have; the servers and lines it names are right.
 
 ## Done when
 Such a map is refused with a message that says what to change. Every map in the lab, in the reference and in the tests still builds, except one that has this very fault.
@@ -31,3 +33,6 @@ Such a map is refused with a message that says what to change. Every map in the 
 
 ## Log
 - 2026-12-23 created in progress, from the gate's findings — owner: agent-tp-355, branch: tp-355-shared-entry-check
+- 2026-12-23 `dev map build` follows each path's packets, both ways, through every next server the relays may pick, and refuses the map when one of those has no route back to where they come from. The message names both paths with their lines, the relay and the server that drops. A server that is only linked to a device is refused too, unlike the relay's own check: a relay knows a neighbour only once it has connected.
+- 2026-12-23 in-progress → review — reviewed by go-paranoid and Grok. Fixed: a working map was refused where a path's end also relays toward the other end; a link counted as a way back; tests pinned the message's wording. Added to "Won't handle": probes over another way back, the message's advice in a rare case. `make lint`, `make test` pass and every map in `lab/maps` builds. Not run: the full lab.
+- 2026-12-23 review → done — merged

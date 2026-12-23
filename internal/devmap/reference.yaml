@@ -130,7 +130,8 @@ nodes:
 # first one is used, and the next when the path through it breaks. It stands for
 # a path through each, so each is linked to every neighbour. Give every device
 # that reaches an exit through the same relay the same lists behind it: the
-# relay picks one next node toward an exit for all of them.
+# relay picks one next node toward an exit for all of them. A map in which that
+# node would drop a device's packets is refused.
 #
 # {fastest: [server-1, server-2]} right after a device, on a path to a server:
 # when the device connects it measures the way to the path's end through each,
