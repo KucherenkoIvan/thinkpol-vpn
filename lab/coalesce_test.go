@@ -134,6 +134,8 @@ func (k *coalesceLab) stop() {
 type iperfCell struct {
 	mbit float64 // the receiver's
 	lost float64 // UDP's, percent
+	// resent is how many segments TCP sent again.
+	resent int
 }
 
 // iperf runs one transfer from one device to the other for d with flags,
@@ -151,6 +153,9 @@ func (k *coalesceLab) iperf(from, to *lab.Node, addr netip.Addr, d time.Duration
 	}
 	var out struct {
 		End struct {
+			Sent struct {
+				Retransmits int `json:"retransmits"`
+			} `json:"sum_sent"`
 			Received struct {
 				BitsPerSecond float64 `json:"bits_per_second"`
 			} `json:"sum_received"`
@@ -163,7 +168,7 @@ func (k *coalesceLab) iperf(from, to *lab.Node, addr netip.Addr, d time.Duration
 	if err := json.Unmarshal([]byte(res.Stdout), &out); err != nil {
 		t.Errorf("iperf3's JSON: %v", err)
 	}
-	c := iperfCell{mbit: out.End.Received.BitsPerSecond / 1e6, lost: out.End.Sum.LostPercent}
+	c := iperfCell{mbit: out.End.Received.BitsPerSecond / 1e6, lost: out.End.Sum.LostPercent, resent: out.End.Sent.Retransmits}
 	if c.mbit == 0 {
 		c.mbit = out.End.Sum.BitsPerSecond / 1e6 * (1 - c.lost/100)
 	}

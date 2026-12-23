@@ -23,7 +23,7 @@ const (
 	KindReady     Kind = 2
 	KindStop      Kind = 3
 	KindConfig    Kind = 4
-	KindDatagram  Kind = 5 // data socket, both ways: DatagramHeader + datagram
+	KindDatagrams Kind = 5 // data socket, both ways: Datagrams
 	KindStream    Kind = 6 // the connection's fd and the target's, if any, attached
 	KindListeners Kind = 7 // JSON []Listener
 	KindCounters  Kind = 8 // JSON SharedCounters, periodically
@@ -45,8 +45,8 @@ func (k Kind) String() string {
 		return "stop"
 	case KindConfig:
 		return "config"
-	case KindDatagram:
-		return "datagram"
+	case KindDatagrams:
+		return "datagrams"
 	case KindStream:
 		return "stream"
 	case KindListeners:
@@ -190,12 +190,12 @@ func DecodeListenersKnown(m Message) ([]uint32, error) {
 	return ids, nil
 }
 
-// DatagramHeaderSize is the size of a DatagramHeader on the wire:
+// DatagramHeaderSize is the size of what goes before each datagram of a Datagrams:
 //
-//	listener id [4, big endian] | family [1: 4 or 6] | address [16] | port [2, big endian]
+//	listener id [4, big endian] | family [1: 4 or 6] | address [16] | port [2, big endian] | length [2, big endian]
 //
 // An IPv4 address sits in the first four address bytes, the rest zero.
-const DatagramHeaderSize = 23
+const DatagramHeaderSize = 25
 
 const MaxDatagramSize = MaxMessageSize - 1 - DatagramHeaderSize
 
@@ -205,38 +205,81 @@ type DatagramHeader struct {
 	Remote   netip.AddrPort
 }
 
-func (h DatagramHeader) Put(b []byte) {
-	_ = b[DatagramHeaderSize-1]
-	binary.BigEndian.PutUint32(b, h.Listener)
-	clear(b[4 : 4+1+16])
-	if a := h.Remote.Addr(); a.Is4() {
-		b[4] = 4
-		a4 := a.As4()
-		copy(b[5:], a4[:])
-	} else {
-		b[4] = 6
-		a16 := a.As16()
-		copy(b[5:], a16[:])
+// Datagrams is one message of datagrams that go together.
+type Datagrams struct{ b []byte }
+
+// Add reports false, and adds nothing, if the message has no room for d.
+func (m *Datagrams) Add(h DatagramHeader, d []byte) bool {
+	if len(m.b) == 0 {
+		m.b = append(m.b, byte(KindDatagrams))
 	}
-	binary.BigEndian.PutUint16(b[21:], h.Remote.Port())
+	if len(m.b)+DatagramHeaderSize+len(d) > MaxMessageSize {
+		return false
+	}
+	m.b = binary.BigEndian.AppendUint32(m.b, h.Listener)
+	var addr [16]byte
+	family := byte(6)
+	if a := h.Remote.Addr(); a.Is4() {
+		family = 4
+		a4 := a.As4()
+		copy(addr[:], a4[:])
+	} else {
+		addr = a.As16()
+	}
+	m.b = append(append(m.b, family), addr[:]...)
+	m.b = binary.BigEndian.AppendUint16(m.b, h.Remote.Port())
+	m.b = binary.BigEndian.AppendUint16(m.b, uint16(len(d)))
+	m.b = append(m.b, d...)
+	return true
 }
 
-func ParseDatagram(payload []byte) (DatagramHeader, []byte, error) {
-	if len(payload) < DatagramHeaderSize {
-		return DatagramHeader{}, nil, fmt.Errorf("ipc: datagram message of %d bytes", len(payload))
+// Payload is what the receiver gets as Message.Payload.
+func (m *Datagrams) Payload() []byte { return m.b[min(1, len(m.b)):] }
+
+func (m *Datagrams) Reset() { m.b = m.b[:0] }
+
+// EachRun calls f with each run of datagrams of one header, in order. On an error
+// what came before the malformed datagram may have been passed on.
+func EachRun(payload []byte, f func(DatagramHeader, [][]byte)) error {
+	var run [][]byte
+	var of DatagramHeader
+	for len(payload) > 0 {
+		h, d, rest, err := parseDatagram(payload)
+		if err != nil {
+			return err
+		}
+		if h != of && len(run) > 0 {
+			f(of, run)
+			run = run[:0]
+		}
+		of, run, payload = h, append(run, d), rest
 	}
-	h := DatagramHeader{Listener: binary.BigEndian.Uint32(payload)}
+	if len(run) > 0 {
+		f(of, run)
+	}
+	return nil
+}
+
+func parseDatagram(b []byte) (h DatagramHeader, d, rest []byte, err error) {
+	if len(b) < DatagramHeaderSize {
+		return h, nil, nil, fmt.Errorf("ipc: %d bytes of a datagram's header", len(b))
+	}
 	var addr netip.Addr
-	switch payload[4] {
+	switch b[4] {
 	case 4:
-		addr = netip.AddrFrom4([4]byte(payload[5:9]))
+		addr = netip.AddrFrom4([4]byte(b[5:9]))
 	case 6:
-		addr = netip.AddrFrom16([16]byte(payload[5:21]))
+		addr = netip.AddrFrom16([16]byte(b[5:21]))
 	default:
-		return DatagramHeader{}, nil, fmt.Errorf("ipc: datagram address family %d", payload[4])
+		return h, nil, nil, fmt.Errorf("ipc: datagram address family %d", b[4])
 	}
-	h.Remote = netip.AddrPortFrom(addr, binary.BigEndian.Uint16(payload[21:]))
-	return h, payload[DatagramHeaderSize:], nil
+	h = DatagramHeader{Listener: binary.BigEndian.Uint32(b), Remote: netip.AddrPortFrom(addr, binary.BigEndian.Uint16(b[21:]))}
+	n := int(binary.BigEndian.Uint16(b[23:]))
+	b = b[DatagramHeaderSize:]
+	if n > len(b) {
+		return h, nil, nil, fmt.Errorf("ipc: a datagram of %d bytes in %d", n, len(b))
+	}
+	return h, b[:n], b[n:], nil
 }
 
 // Stream is a connection handed to a worker: Consumed is what the

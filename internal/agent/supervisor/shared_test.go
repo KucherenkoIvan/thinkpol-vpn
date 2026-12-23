@@ -66,11 +66,13 @@ type spaceSockets struct {
 	space transport.SpaceID
 }
 
-func (s spaceSockets) TrySendDatagram(h ipc.DatagramHeader, d []byte) error {
+func (s spaceSockets) TrySendDatagrams(m *ipc.Datagrams) error {
 	s.mu.Lock()
-	s.spaceOf[h.Remote] = s.space
+	for _, f := range forwarded(m) {
+		s.spaceOf[f.h.Remote] = s.space
+	}
 	s.mu.Unlock()
-	return s.fakeWorker.TrySendDatagram(h, d)
+	return s.fakeWorker.TrySendDatagrams(m)
 }
 
 func (w *fakeWorker) socketsOf(space transport.SpaceID) *workerSockets {
@@ -81,6 +83,19 @@ func (w *fakeWorker) socketsOf(space transport.SpaceID) *workerSockets {
 type forwardedDatagram struct {
 	h ipc.DatagramHeader
 	d []byte
+}
+
+// forwarded is m as the worker reads it.
+func forwarded(m *ipc.Datagrams) (all []forwardedDatagram) {
+	err := ipc.EachRun(bytes.Clone(m.Payload()), func(h ipc.DatagramHeader, ds [][]byte) {
+		for _, d := range ds {
+			all = append(all, forwardedDatagram{h, d})
+		}
+	})
+	if err != nil {
+		panic(err)
+	}
+	return all
 }
 
 type handedStream struct {
@@ -108,17 +123,15 @@ func (w *fakeWorker) acking() *workerSockets {
 	return w.acks
 }
 
-func (w *fakeWorker) TrySendDatagram(h ipc.DatagramHeader, d []byte) error {
+func (w *fakeWorker) TrySendDatagrams(m *ipc.Datagrams) error {
 	if w.full.Load() {
 		return ipc.ErrFull
 	}
-	select {
-	case w.in <- forwardedDatagram{h, bytes.Clone(d)}:
+	for _, f := range forwarded(m) {
+		w.in <- f
 		w.got.Add(1)
-		return nil
-	default:
-		return ipc.ErrFull
 	}
+	return nil
 }
 
 func (w *fakeWorker) TrySend(m ipc.Message) error {
@@ -166,16 +179,16 @@ func (w *fakeWorker) TrySend(m ipc.Message) error {
 }
 
 // The worker's view of the public socket, for udp's ListenForwarded.
-func (w *fakeWorker) ReadFrom(p []byte) (int, net.Addr, error) {
+func (w *fakeWorker) ReadBatch() ([]transport.Datagram, error) {
 	select {
 	case f := <-w.in:
-		return copy(p, f.d), net.UDPAddrFromAddrPort(f.h.Remote), nil
+		return []transport.Datagram{{B: f.d, From: net.UDPAddrFromAddrPort(f.h.Remote)}}, nil
 	case <-w.done:
-		return 0, nil, net.ErrClosed
+		return nil, net.ErrClosed
 	}
 }
 
-func (w *fakeWorker) WriteTo(p []byte, addr net.Addr) (int, error) {
+func (w *fakeWorker) WriteBatch(ds [][]byte, addr net.Addr) error {
 	// The worker can only name a listener it was forwarded from; the fake
 	// serves the first one.
 	var id uint32
@@ -189,8 +202,8 @@ func (w *fakeWorker) WriteTo(p []byte, addr net.Addr) (int, error) {
 		space = w.spaceOf[remote]
 		w.mu.Unlock()
 	}
-	w.s.reply(space, ipc.DatagramHeader{Listener: id, Remote: remote}, p)
-	return len(p), nil
+	w.s.reply(space, ipc.DatagramHeader{Listener: id, Remote: remote}, ds)
+	return nil
 }
 
 func (w *fakeWorker) Close() error {
@@ -198,10 +211,7 @@ func (w *fakeWorker) Close() error {
 	return nil
 }
 
-func (w *fakeWorker) LocalAddr() net.Addr              { return &net.UDPAddr{} }
-func (w *fakeWorker) SetDeadline(time.Time) error      { return nil }
-func (w *fakeWorker) SetReadDeadline(time.Time) error  { return nil }
-func (w *fakeWorker) SetWriteDeadline(time.Time) error { return nil }
+func (w *fakeWorker) LocalAddr() net.Addr { return &net.UDPAddr{} }
 
 // openAndServe opens ls and serves what it opened, as SetListeners does
 // without telling the workers: it waits for them only answerTimeout, zero
@@ -617,6 +627,106 @@ func TestFairShareChargedAfterTheWorkerAccepts(t *testing.T) {
 	}
 }
 
+// Datagrams of two spaces that arrive together, even from one address, each
+// reach their own space's worker only, in order, and what is nobody's among them
+// neither.
+func TestABatchIsSplitBySpace(t *testing.T) {
+	s := newTestShared(t, nil)
+	camo := &transporttest.Recorder{}
+	address := listenUDP(t, s, camo)
+	capture, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = capture.Close() }()
+	_ = capture.SetReadDeadline(time.Now().Add(wait))
+	const each = 5
+	var sealed [2][][]byte
+	var links [2]transport.PeerLink
+	spaces := [2]transport.SpaceID{randomSpace(), randomSpace()}
+	for i := range spaces {
+		p := transporttest.SymmetricPeer()
+		links[i] = p.PeerLink
+		l := dial(t, capture.LocalAddr().String(), p)
+		for n := range each {
+			if err := l.WritePacket([]byte{byte(i), byte(n)}); err != nil {
+				t.Fatal(err)
+			}
+			buf := make([]byte, 2048)
+			got, _, err := capture.ReadFrom(buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sealed[i] = append(sealed[i], buf[:got])
+		}
+	}
+	s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{
+		spaces[0]: {udp.Name: {links[0]}}, spaces[1]: {udp.Name: {links[1]}},
+	})
+	var workers [2]*fakeWorker
+	for i, space := range spaces {
+		workers[i] = newFakeWorker(s, space)
+		s.attach(space, workers[i].sockets())
+	}
+	var ds [][]byte
+	for n := range each {
+		junk := bytes.Clone(sealed[0][n])
+		junk[len(junk)-1] ^= 1
+		ds = append(ds, sealed[0][n], junk, sealed[1][n])
+	}
+	client := transport.NewBatchConn(capture.(*net.UDPConn))
+	to, err := net.ResolveUDPAddr("udp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.WriteBatch(ds, to); err != nil {
+		t.Fatal(err)
+	}
+	for i, w := range workers {
+		for n := range each {
+			select {
+			case f := <-w.in:
+				if !bytes.Equal(f.d, sealed[i][n]) {
+					t.Fatalf("space %d: datagram %d isn't its own next one", i, n)
+				}
+			case <-time.After(wait):
+				t.Fatalf("space %d: datagram %d never came", i, n)
+			}
+		}
+	}
+	eventually(t, "the forged ones at the camouflage", func() bool { return camo.Calls() == each })
+	for i, w := range workers {
+		if n := w.got.Load(); n != each {
+			t.Errorf("space %d's worker got %d datagrams, want %d", i, n, each)
+		}
+		if c := s.counters(spaces[i]); c.Forwarded != each {
+			t.Errorf("space %d: counted %d forwarded, want %d", i, c.Forwarded, each)
+		}
+	}
+}
+
+// A worker that goes while a batch for it is being gathered takes the batch with it.
+func TestAWorkerGoneWithABatchInFlight(t *testing.T) {
+	s := newTestShared(t, nil)
+	space := randomSpace()
+	s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{space: {udp.Name: {transporttest.SymmetricPeer().PeerLink}}})
+	w := newFakeWorker(s, space)
+	detach := s.attach(space, w.sockets())
+	var out outgoing
+	for range 3 {
+		s.forward(&out, (*s.routes.Load())[space], 1, transport.NodeID{}, netip.MustParseAddrPort("192.0.2.1:1"), []byte("in flight"))
+	}
+	detach()
+	s.flush(&out)
+	if c := s.counters(space); w.got.Load() != 0 || c.NoWorker != 3 || c.Forwarded != 0 {
+		t.Fatalf("the worker got %d, counters %+v; want 3 dropped for no worker", w.got.Load(), c)
+	}
+	s.flush(&out)
+	if c := s.counters(space); c.NoWorker != 3 {
+		t.Fatalf("a batch was counted twice: %+v", c)
+	}
+}
+
 // A worker may only answer: a datagram to anyone its own links' live
 // datagrams didn't come from (a stranger, another space's dialer), or
 // through a listener that isn't there, never leaves the public socket; a
@@ -662,9 +772,9 @@ func TestWorkersOnlyAnswer(t *testing.T) {
 		{Listener: fromMine.Listener, Remote: to},               // a stranger
 		{Listener: fromMine.Listener, Remote: fromOther.Remote}, // another space's peer
 	} {
-		s.reply(space, h, []byte("spam"))
+		s.reply(space, h, [][]byte{[]byte("spam")})
 	}
-	s.reply(space, ipc.DatagramHeader{Listener: fromMine.Listener + 1, Remote: fromMine.Remote}, []byte("spam"))
+	s.reply(space, ipc.DatagramHeader{Listener: fromMine.Listener + 1, Remote: fromMine.Remote}, [][]byte{[]byte("spam")})
 	c := s.counters(space)
 	if c.RepliesNotAllowed != 2 || c.RepliesNoListener != 1 || c.Replies != 0 {
 		t.Fatalf("counters %+v, want 2 not allowed and 1 without a listener", c)
@@ -675,7 +785,7 @@ func TestWorkersOnlyAnswer(t *testing.T) {
 	}
 	// The same call, to its own dialer, goes out (named IPv4-mapped, too).
 	mapped := netip.AddrPortFrom(netip.AddrFrom16(fromMine.Remote.Addr().As16()), fromMine.Remote.Port())
-	s.reply(space, ipc.DatagramHeader{Listener: fromMine.Listener, Remote: mapped}, []byte("not a valid datagram"))
+	s.reply(space, ipc.DatagramHeader{Listener: fromMine.Listener, Remote: mapped}, [][]byte{[]byte("not a valid datagram")})
 	if c := s.counters(space); c.Replies != 1 {
 		t.Fatalf("a reply to the worker's own dialer: %+v", c)
 	}
@@ -687,9 +797,11 @@ type answeringWorker struct {
 	*fakeWorker
 }
 
-func (w answeringWorker) TrySendDatagram(h ipc.DatagramHeader, d []byte) error {
-	w.s.reply(w.space, h, []byte("answer"))
-	return w.fakeWorker.TrySendDatagram(h, d)
+func (w answeringWorker) TrySendDatagrams(m *ipc.Datagrams) error {
+	for _, f := range forwarded(m) {
+		w.s.reply(w.space, f.h, [][]byte{[]byte("answer")})
+	}
+	return w.fakeWorker.TrySendDatagrams(m)
 }
 
 // The worker is another process: its answer can reach the supervisor
@@ -762,7 +874,7 @@ func TestReplaysCostNothing(t *testing.T) {
 	}
 	listener := s.ipcListeners(space)[0].ID
 	for _, c := range senders[1:] {
-		s.reply(space, ipc.DatagramHeader{Listener: listener, Remote: netip.MustParseAddrPort(c.LocalAddr().String())}, []byte("x"))
+		s.reply(space, ipc.DatagramHeader{Listener: listener, Remote: netip.MustParseAddrPort(c.LocalAddr().String())}, [][]byte{[]byte("x")})
 	}
 	if c := s.counters(space); c.RepliesNotAllowed != 2 {
 		t.Fatalf("replies to the replayers: %+v", c)
@@ -843,7 +955,7 @@ func TestReplaysAfterARestartCostNothing(t *testing.T) {
 		t.Fatalf("remembered %v, want no address", remotes)
 	}
 	listener := s.ipcListeners(space)[0].ID
-	s.reply(space, ipc.DatagramHeader{Listener: listener, Remote: netip.MustParseAddrPort(replayer.LocalAddr().String())}, []byte("x"))
+	s.reply(space, ipc.DatagramHeader{Listener: listener, Remote: netip.MustParseAddrPort(replayer.LocalAddr().String())}, [][]byte{[]byte("x")})
 	if c := s.counters(space); c.RepliesNotAllowed != 1 || c.Replies != 0 {
 		t.Fatalf("a reply to the replayer: %+v", c)
 	}
