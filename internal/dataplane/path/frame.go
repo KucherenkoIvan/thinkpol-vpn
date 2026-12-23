@@ -1,6 +1,7 @@
 package path
 
 import (
+	"encoding/binary"
 	"sync"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -98,10 +99,12 @@ const (
 // Path messages travel in packet frames like WireGuard's, along the same routes,
 // and are as long as its keepalives:
 //
-//	type [1] | 0 [3] | token [8] | 0 [20]
+//	type [1] | 0 [3] | token [8] | via [8] | 0 [12]
 //
 // A probe goes to the frame's destination, which answers it. A relay with no way
-// on to the destination sends it back as msgNoWay.
+// on to the destination sends it back as msgNoWay. One with via set only measures:
+// relays don't take it for the way its sender uses, and what comes back goes
+// through via, the sender's first hop.
 const (
 	msgProbe  = 5
 	msgAnswer = 6
@@ -110,6 +113,23 @@ const (
 
 func pathMessage(m []byte) bool {
 	return len(m) == keepaliveSize && m[0] >= msgProbe && m[0] <= msgNoWay && m[1] == 0 && m[2] == 0 && m[3] == 0
+}
+
+func measuredVia(m []byte) (via NodeID) {
+	copy(via[:], m[12:20])
+	return via
+}
+
+func pathProbe(h header, token uint64, via NodeID) *[]byte {
+	b := getBuf()
+	f := (*b)[:HeaderSize+keepaliveSize]
+	clear(f)
+	putHeader(f, h)
+	f[HeaderSize] = msgProbe
+	binary.BigEndian.PutUint64(f[HeaderSize+4:], token)
+	copy(f[HeaderSize+12:], via[:])
+	*b = f
+	return b
 }
 
 // wireguard-go pads plaintext to min(roundup16(len), sender MTU) before

@@ -114,11 +114,11 @@ func TestInspectReadsTheOwnersRoutesAndRules(t *testing.T) {
 	n.ip(t, "rule", "add", "priority", "5303", "blackhole", "protocol", "86")
 	n.ip(t, "-6", "rule", "add", "priority", "5303", "prohibit", "protocol", "86")
 	// Rules sharing a priority and a protocol keep their own actions and
-	// selectors; a partial mark mask is a selector netcfg never sets.
+	// selectors; netcfg never sets a partial mark mask or a range of ports.
 	n.ip(t, "rule", "add", "priority", "5304", "to", "198.51.100.0/24", "table", "4242", "protocol", "86")
 	n.ip(t, "rule", "add", "priority", "5304", "to", "203.0.113.0/24", "unreachable", "protocol", "86")
 	n.ip(t, "rule", "add", "priority", "5305", "fwmark", "0x10/0xf0", "table", "4242", "protocol", "86")
-	n.ip(t, "rule", "add", "priority", "5306", "ipproto", "6", "table", "4242", "protocol", "86")
+	n.ip(t, "rule", "add", "priority", "5306", "ipproto", "6", "dport", "1000-2000", "table", "4242", "protocol", "86")
 	n.ip(t, "rule", "add", "priority", "5307", "table", "4242", "suppress_prefixlength", "8", "protocol", "86")
 
 	in := netcfg.InspectInNamespace(n.path)

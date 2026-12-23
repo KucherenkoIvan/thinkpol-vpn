@@ -87,6 +87,9 @@ links:
   - peer: 982fe5e68ec4fe9d (server-3)
     endpoints:
       - udp://203.0.113.3:4500, credential 32 bytes, sha256 59cc96da…
+  - peer: 9690eaa1b21dbf34 (server-4)
+    endpoints:
+      - udp://203.0.113.4:4500, credential 32 bytes, sha256 0a7fe246…
 inbound:
   - peer: 91b4bda70e2b99f3 (device-a), device
     udp, credential 32 bytes, sha256 279ac334…
@@ -105,6 +108,9 @@ routes:
   - to: 982fe5e68ec4fe9d (server-3)
     next hops:
       - 982fe5e68ec4fe9d (server-3)
+  - to: 9690eaa1b21dbf34 (server-4)
+    next hops:
+      - 9690eaa1b21dbf34 (server-4)
 blobs: none
 
 # section of server-3
@@ -175,8 +181,10 @@ peers:
     name: server-4
     wireguard key: addeed7dccf8815fad33732ff5b9cbd8c8b6ba554d87b20259db0c47a425da49
     addresses: 100.64.0.6, fd12:3456:789a::6
+    the device picks the fastest first hop
     first hops:
       - a1e2d7676663f3d4 (server-1)
+      - f2b29856eb44337c (server-2)
 links:
   - peer: a1e2d7676663f3d4 (server-1)
     endpoints:
@@ -262,11 +270,15 @@ peers:
   - id: 91b4bda70e2b99f3 (device-a)
     wireguard key: 63b1c5d54d1130b223d7549ec7408ad1064328e75c03e7cd0f659c6e29d11152
     addresses: 100.64.0.4, fd12:3456:789a::4
+    the device picks the fastest first hop
     first hops:
       - a1e2d7676663f3d4 (server-1)
+      - f2b29856eb44337c (server-2)
 links: none
 inbound:
   - peer: a1e2d7676663f3d4 (server-1), server
     udp, credential 32 bytes, sha256 93c7aaee…
+  - peer: f2b29856eb44337c (server-2), server
+    udp, credential 32 bytes, sha256 0a7fe246…
 routes: none
 blobs: none

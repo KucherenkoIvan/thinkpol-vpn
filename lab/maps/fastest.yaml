@@ -1,0 +1,38 @@
+# The lab's fastest map: failover.yaml, but device-a starts on the faster entry.
+# Development tooling; the format is in `thinkpol dev map spec`.
+
+nodes:
+  - name: server-ru1
+    kind: server
+    endpoints:
+      - udp://${RU1_IPV4}:4500
+    ingress: true
+    relay: true
+  - name: server-ru2
+    kind: server
+    endpoints:
+      - udp://${RU2_IPV4}:4500
+    ingress: true
+    relay: true
+  - name: server-mid
+    kind: server
+    endpoints:
+      - udp://${MID_IPV4}:4500
+    relay: true
+  - name: server-nl
+    kind: server
+    endpoints:
+      - udp://${NL_IPV4}:4500
+    egress: true
+  - name: device-a
+    kind: device
+
+paths:
+  - [device-a, {fastest: [server-ru1, server-ru2]}, server-mid, server-nl]
+
+rules:
+  - default -> chain:nl
+
+chains:
+  - name: nl
+    exit: server-nl

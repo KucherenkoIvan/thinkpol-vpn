@@ -29,8 +29,8 @@ var update = flag.Bool("update", false, "rewrite the golden files instead of com
 // TestIsolationRulesetGolden pins the tables for two slots, one with IPv4
 // egress and two dials, one with IPv6 egress and one dial, the supervisor
 // owning IPv4's forwarding, an allowed prefix and a flow cap — in both
-// accept modes (unboundAccepts: see Options) — and for the state New
-// installs.
+// accept modes (unboundAccepts: see Options) — with an egress interface,
+// and for the state New installs.
 func TestIsolationRulesetGolden(t *testing.T) {
 	if os.Getenv("THINKPOL_LAB") == "" {
 		t.Skip("needs the lab")
@@ -39,12 +39,15 @@ func TestIsolationRulesetGolden(t *testing.T) {
 		name    string
 		unbound bool
 	}{
-		{"bound", false}, {"unbound", true}, {"fresh", false},
+		{"bound", false}, {"unbound", true}, {"fresh", false}, {"interface", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := goldenState()
-			if tc.name == "fresh" {
+			switch tc.name {
+			case "fresh":
 				st = freshState()
+			case "interface":
+				st.exit, st.exitInterface = "tp-exit0", "tp-exit0"
 			}
 			st.unbound = tc.unbound
 			if err := buildIsolation(st); err != nil {
@@ -71,7 +74,7 @@ func freshState() tableState {
 // slots, with egress and dials on both families between them.
 func goldenState() tableState {
 	st := tableState{
-		uplink: "tp-up0", owned: [2]bool{true, false}, maxFlows: 1000,
+		uplink: "tp-up0", exit: "tp-up0", owned: [2]bool{true, false}, maxFlows: 1000,
 		egressAllowed: []netip.Prefix{netip.MustParsePrefix("10.9.9.0/24")},
 		transit4:      DefaultTransitIPv4,
 		transit6:      DefaultTransitIPv6,

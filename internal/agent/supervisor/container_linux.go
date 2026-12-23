@@ -19,6 +19,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
@@ -27,8 +28,11 @@ import (
 // mode:
 //
 //	table inet thinkpol-supervisor {
+//	  chain prerouting { hook prerouting priority mangle;
+//	    meta iiftype none meta mark set meta mark | spaceMark }
 //	  chain forward { hook forward priority filter; policy drop;
-//	    meta iiftype none meta mark set meta mark | spaceMark
+//	    with Options.EgressInterface: meta iiftype none oifname <exit>
+//	      tcp flags syn tcp option maxseg size set rt mtu
 //	    meta iiftype none goto space_out
 //	    meta oiftype none ct state established,related accept }
 //	  chain space_out {
@@ -37,42 +41,53 @@ import (
 //	    daddr in egressBlocked drop
 //	    goto space_accept }
 //	  chain space_accept {
-//	    per family with egress: oifname <uplink> meta nfproto <family> accept
-//	    per family granted that the uplink doesn't carry:
+//	    per family with egress: oifname <exit> meta nfproto <family> accept
+//	    per family granted that the exit doesn't carry:
 //	      meta nfproto <family> reject with icmpx no-route
 //	    drop }
 //	  chain input { hook input priority filter;
 //	    meta iiftype != none iifname != lo meta pkttype host
-//	      fib daddr . iif type != local drop }
+//	      fib daddr . iif type != local drop
+//	    with Options.EgressInterface: strays(<exit>) drop }
 //	  chain output { hook output priority filter;
+//	    with Options.EgressInterface: meta oiftype != none oifname != lo
+//	      ct state related drop
 //	    meta skuid <the worker's uid> goto worker_out }
 //	  chain worker_out {
 //	    oifname lo accept
 //	    meta oiftype none accept
-//	    oifname != <uplink> drop
-//	    ct state established,related accept
 //	    ct state new ct count over <MaxFlowsPerSpace> drop
 //	    daddr in EgressAllowed goto worker_accept
 //	    daddr in egressBlocked drop
 //	    goto worker_accept }
 //	  chain worker_accept {
-//	    per family with egress: meta nfproto <family> accept
-//	    per dial: daddr A meta l4proto <proto> th dport P accept
+//	    per family with egress: oifname <exit> meta nfproto <family> accept
+//	    per dial: oifname <uplink> daddr A meta l4proto <proto> th dport P accept
+//	    with Options.EgressInterface, while there is an exit:
+//	      oifname <uplink> meta l4proto != tcp meta mark != routetable.Mark accept
 //	    drop }
 //	  chain postrouting { type nat hook postrouting priority srcnat;
-//	    meta mark & spaceMark != 0 oifname <uplink> masquerade to :MasqueradePorts }
+//	    meta mark & spaceMark != 0 oifname <exit> masquerade to :MasqueradePorts }
 //	}
 //
 // The space's interfaces are the worker's TUN and WireGuard devices, the only
 // ones of type "none" (ARPHRD_NONE) in a container: Docker's are Ethernet and
-// loopback. Postrouting has no input interface to match, so the forward chain
-// marks the space's packets for the masquerade. Every packet the space forwards
-// goes through space_out, not only a flow's first, so a grant taken back needs
-// no conntrack flush. The input chain keeps a neighbour on the Docker network
-// from reaching an overlay address on the worker's devices, which Linux would
-// otherwise accept on any interface. The worker holds NET_ADMIN in the same
-// namespace, so this table binds a worker that follows its map, not one taken
-// over (RESIDUAL-RISKS.md RR68).
+// loopback. An egress interface is of that type too (WireGuard's is), so with one
+// every "type none" above also asks for another name, and the input chain's rule
+// holds for it as well. Postrouting has no input interface to match, and neither
+// has a routing rule, so the prerouting chain marks the space's packets for the
+// masquerade and routeExit. A kernel tunnel's own packets carry the socket of
+// what it wraps, so by user a provider's WireGuard packets around the worker's
+// DNS questions are the worker's: they leave by the uplink. The questions
+// themselves have a mark (agent.WorkerConfig.MarkDNS), which wrapping takes off,
+// and never do. The kernel's ICMP errors to a site, which take the main table's
+// route, are dropped. <exit> and <uplink> are as in namespaces mode. Every packet
+// the space forwards goes through space_out, not only a flow's first, so a grant
+// taken back needs no conntrack flush. The input chain keeps a neighbour on the
+// Docker network from reaching an overlay address on the worker's devices, which
+// Linux would otherwise accept on any interface. The worker holds NET_ADMIN in
+// the same namespace, so this table binds a worker that follows its map, not one
+// taken over (RESIDUAL-RISKS.md RR68).
 
 type containerIsolation struct {
 	s          *Supervisor
@@ -103,7 +118,7 @@ func checkContainer(sys netSysctls) ([]uintptr, error) {
 func (c *containerIsolation) start() error {
 	s := c.s
 	fail := func(err error) error {
-		if err := removeIsolation(); err != nil {
+		if err := c.close(); err != nil {
 			s.log.Error("removing the container's table", "err", err)
 		}
 		return err
@@ -177,9 +192,27 @@ func (c *containerIsolation) apply(map[*worker]spaceEgress) error {
 	return buildContainerTable(st)
 }
 
+// membersRouting: the worker's own packets are the members' DNS questions and answers
+// and the dials. What it sends an overlay address keeps to the main table's route.
+func (c *containerIsolation) membersRouting() membersRouting {
+	var r membersRouting
+	for _, f := range []netcfg.Family{netcfg.IPv4, netcfg.IPv6} {
+		r.before = append(r.before, netcfg.Rule{Family: f, Mark: spaceMark, Table: exitTable})
+		r.main = append(r.main, netcfg.Rule{Family: f, UID: c.s.opts.UIDBase, SuppressDefaultRoutes: true})
+		r.after = append(r.after, netcfg.Rule{Family: f, UID: c.s.opts.UIDBase, Table: exitTable})
+	}
+	return r
+}
+
 func (c *containerIsolation) release(*worker) {}
 
-func (c *containerIsolation) close() error { return removeIsolation() }
+// close: as Supervisor.clearIsolation. The container's network may outlive the agent.
+func (c *containerIsolation) close() error {
+	if c.s.opts.EgressInterface == "" {
+		return removeIsolation()
+	}
+	return buildContainerTable(containerState{exitInterface: c.s.opts.EgressInterface, uid: c.s.opts.UIDBase})
+}
 
 // containerCaps: NET_ADMIN for the table and routes, SETUID and SETGID to start the
 // worker as its own unprivileged user, KILL to stop a worker of another user.
@@ -247,8 +280,10 @@ func shareLockDir() error {
 }
 
 type containerState struct {
-	// uplink is the container's uplink; empty: no egress, no dials.
-	uplink  string
+	// uplink and exit are waysOut's; empty: no dials, no egress.
+	// exitInterface is Options.EgressInterface.
+	uplink, exit, exitInterface string
+
 	uid     uint32
 	workers int
 	// egress are the families granted and carried; granted those granted,
@@ -262,7 +297,7 @@ type containerState struct {
 // containerState: the caller holds s.mu. The one worker is in slot 0 and so runs as
 // UIDBase: the table names that user before the worker runs.
 func (s *Supervisor) containerState() (containerState, error) {
-	st := containerState{uplink: s.uplink.Name, uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed}
+	st := containerState{uplink: s.uplink.Name, exit: s.exit.Name, exitInterface: s.opts.EgressInterface, uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed}
 	if st.workers > 1 {
 		return st, fmt.Errorf("container isolation with %d workers", st.workers)
 	}
@@ -292,6 +327,7 @@ func buildContainerTable(st containerState) error {
 		return c.AddChain(&nftables.Chain{Name: name, Table: table, Type: typ, Hooknum: hook, Priority: prio, Policy: policy})
 	}
 	regular := func(name string) *nftables.Chain { return c.AddChain(&nftables.Chain{Name: name, Table: table}) }
+	prerouting := base("prerouting", nftables.ChainTypeFilter, nftables.ChainHookPrerouting, nftables.ChainPriorityMangle, &policyAccept)
 	forward := base("forward", nftables.ChainTypeFilter, nftables.ChainHookForward, nftables.ChainPriorityFilter, &policyDrop)
 	spaceOut, spaceAccept := regular("space_out"), regular("space_accept")
 	input := base("input", nftables.ChainTypeFilter, nftables.ChainHookInput, nftables.ChainPriorityFilter, &policyAccept)
@@ -302,49 +338,32 @@ func buildContainerTable(st containerState) error {
 		c.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: exprs})
 	}
 
-	add(forward, all(ifType(expr.MetaKeyIIFTYPE), setMarkBit(spaceMark))...)
-	add(forward, all(ifType(expr.MetaKeyIIFTYPE), jump(spaceOut))...)
-	add(forward, all(ifType(expr.MetaKeyOIFTYPE), ctState(expr.CtStateBitESTABLISHED|expr.CtStateBitRELATED), accept())...)
+	fromSpace, toSpace := ifType(expr.MetaKeyIIFTYPE), ifType(expr.MetaKeyOIFTYPE)
+	if st.exitInterface != "" {
+		fromSpace = append(fromSpace, linkNot(expr.MetaKeyIIFNAME, st.exitInterface)...)
+		toSpace = append(toSpace, linkNot(expr.MetaKeyOIFNAME, st.exitInterface)...)
+		add(forward, all(fromSpace, linkExact(expr.MetaKeyOIFNAME, st.exitInterface), clampMSS())...)
+		add(input, drop(all(linkExact(expr.MetaKeyIIFNAME, st.exitInterface), pktTypeHost(), notLocalToIIF()))...)
+		add(input, drop(strays(st.exitInterface))...)
+		add(output, drop(all(ifTypeNot(expr.MetaKeyOIFTYPE), linkNot(expr.MetaKeyOIFNAME, "lo"), linkNot(expr.MetaKeyOIFNAME, st.exitInterface),
+			ctState(expr.CtStateBitRELATED)))...)
+	}
+	add(prerouting, all(fromSpace, setMarkBit(spaceMark))...)
+	add(forward, all(fromSpace, jump(spaceOut))...)
+	add(forward, all(toSpace, ctState(expr.CtStateBitESTABLISHED|expr.CtStateBitRELATED), accept())...)
 	addFlowCap(add, spaceOut, st.maxFlows)
 	addRefusals(add, spaceOut, spaceAccept, st.egressAllowed, egressBlocked)
-	if st.uplink != "" {
-		for i, fam := range []byte{unix.NFPROTO_IPV4, unix.NFPROTO_IPV6} {
-			switch {
-			case st.egress[i]:
-				add(spaceAccept, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), nfprotoIs(fam), accept())...)
-			case st.granted[i] && (st.egress[0] || st.egress[1]):
-				add(spaceAccept, all(nfprotoIs(fam), []expr.Any{&expr.Counter{},
-					&expr.Reject{Type: unix.NFT_REJECT_ICMPX_UNREACH, Code: unix.NFT_REJECT_ICMPX_NO_ROUTE}})...)
-			}
-		}
-	}
-	add(spaceAccept, drop(nil)...)
-
 	add(input, drop(all(ifTypeNot(expr.MetaKeyIIFTYPE), linkNot(expr.MetaKeyIIFNAME, "lo"), pktTypeHost(), notLocalToIIF()))...)
 
 	add(output, all(skuid(st.uid), jump(workerOut))...)
 	add(workerOut, all(linkExact(expr.MetaKeyOIFNAME, "lo"), accept())...)
-	add(workerOut, all(ifType(expr.MetaKeyOIFTYPE), accept())...)
-	if st.uplink == "" {
-		add(workerOut, drop(nil)...)
-	} else {
-		add(workerOut, drop(linkNot(expr.MetaKeyOIFNAME, st.uplink))...)
-		add(workerOut, all(ctState(expr.CtStateBitESTABLISHED|expr.CtStateBitRELATED), accept())...)
-		addFlowCap(add, workerOut, st.maxFlows)
-		addRefusals(add, workerOut, workerAccept, st.egressAllowed, egressBlocked)
-		for i, fam := range []byte{unix.NFPROTO_IPV4, unix.NFPROTO_IPV6} {
-			if st.egress[i] {
-				add(workerAccept, all(nfprotoIs(fam), accept())...)
-			}
-		}
-		for _, d := range st.dials {
-			add(workerAccept, all(dialMatch(d), accept())...)
-		}
-	}
-	add(workerAccept, drop(nil)...)
+	add(workerOut, all(toSpace, accept())...)
+	addFlowCap(add, workerOut, st.maxFlows)
+	addRefusals(add, workerOut, workerAccept, st.egressAllowed, egressBlocked)
+	st.addAccepts(add, spaceAccept, workerAccept)
 
-	if st.uplink != "" {
-		add(nat, all(markBit(spaceMark), linkExact(expr.MetaKeyOIFNAME, st.uplink), []expr.Any{
+	if st.exit != "" {
+		add(nat, all(markBit(spaceMark), linkExact(expr.MetaKeyOIFNAME, st.exit), []expr.Any{
 			&expr.Counter{},
 			&expr.Immediate{Register: 2, Data: binaryutil.BigEndian.PutUint16(MasqueradePorts[0])},
 			&expr.Immediate{Register: 3, Data: binaryutil.BigEndian.PutUint16(MasqueradePorts[1])},
@@ -357,6 +376,34 @@ func buildContainerTable(st containerState) error {
 	return nil
 }
 
+// addAccepts are the last two chains: what the space forwards and what the worker sends.
+func (st *containerState) addAccepts(add func(*nftables.Chain, ...expr.Any), space, worker *nftables.Chain) {
+	for i, fam := range []byte{unix.NFPROTO_IPV4, unix.NFPROTO_IPV6} {
+		switch {
+		case st.egress[i]:
+			add(space, all(linkExact(expr.MetaKeyOIFNAME, st.exit), nfprotoIs(fam), accept())...)
+			add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.exit), nfprotoIs(fam), accept())...)
+		case st.granted[i] && (st.exit != "" || st.exitInterface != ""):
+			add(space, all(nfprotoIs(fam), noRoute())...)
+		}
+	}
+	add(space, drop(nil)...)
+	if st.uplink != "" {
+		for _, d := range st.dials {
+			add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), dialMatch(d), accept())...)
+		}
+		if st.exitInterface != "" && st.exit != "" {
+			add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), []expr.Any{
+				&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+				&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{unix.IPPROTO_TCP}},
+				&expr.Meta{Key: expr.MetaKeyMARK, Register: 1},
+				&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(routetable.Mark)},
+			}, accept())...)
+		}
+	}
+	add(worker, drop(nil)...)
+}
+
 func addFlowCap(add func(*nftables.Chain, ...expr.Any), chain *nftables.Chain, maxFlows int) {
 	if maxFlows > 0 {
 		add(chain, drop(all(ctState(expr.CtStateBitNEW),
@@ -364,7 +411,7 @@ func addFlowCap(add func(*nftables.Chain, ...expr.Any), chain *nftables.Chain, m
 	}
 }
 
-// spaceMark is the packet mark bit the forward chain sets for the masquerade.
+// spaceMark is the packet mark bit the prerouting chain sets.
 const spaceMark = 1 << 30
 
 // setMarkBit is "meta mark set meta mark | bit".

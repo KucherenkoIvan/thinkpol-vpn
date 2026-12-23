@@ -208,7 +208,12 @@ func asRule(kr rawRule) (Rule, bool) {
 	r := Rule{
 		Family:                hr.Family,
 		Priority:              hr.Priority,
+		Src:                   hr.Src,
 		Dst:                   hr.Dst,
+		Proto:                 hr.Proto,
+		SrcPort:               hr.SrcPort,
+		DstPort:               hr.DstPort,
+		UID:                   hr.UID,
 		Oif:                   hr.Oif,
 		Table:                 hr.Table,
 		Mark:                  hr.Mark,

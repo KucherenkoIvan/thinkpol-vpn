@@ -1,0 +1,367 @@
+//go:build linux && !android
+
+package supervisor_test
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+)
+
+const exitName = "tp-exit0"
+
+var (
+	exitAddr4, exitAddr6 = netip.MustParseAddr("10.66.0.2"), netip.MustParseAddr("fd66::2")
+	memberAddr           = netip.MustParseAddr("100.64.0.5")
+)
+
+func ip(t *testing.T, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("ip", args...).CombinedOutput(); err != nil {
+		t.Fatalf("ip %s: %v: %s", strings.Join(args, " "), err, out)
+	}
+}
+
+// openTun is a TUN device of the test's, up; it goes with the file.
+func openTun(t *testing.T, name string) *os.File {
+	t.Helper()
+	fd, err := unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ifr, err := unix.NewIfreq(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ifr.SetUint16(unix.IFF_TUN | unix.IFF_NO_PI)
+	if err := unix.IoctlIfreq(fd, unix.TUNSETIFF, ifr); err != nil {
+		t.Fatal(err)
+	}
+	f := os.NewFile(uintptr(fd), name)
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+// exitUp gives the interface its IPv6 address too, which Linux takes away whenever it
+// goes down.
+func exitUp(t *testing.T, name string) {
+	t.Helper()
+	ip(t, "link", "set", name, "up")
+	ip(t, "addr", "add", exitAddr6.String()+"/128", "dev", name, "nodad")
+}
+
+// openExit makes the egress interface, a TUN device whose far end (a VPN provider) is
+// the test: it notes each UDP datagram the node sends it as "<source> <payload>" and
+// answers it, and again with a hop limit that ends at the node.
+func (a *arrivals) openExit(t *testing.T) *os.File {
+	t.Helper()
+	f := openTun(t, exitName)
+	ip(t, "addr", "add", exitAddr4.String()+"/32", "dev", exitName)
+	exitUp(t, exitName)
+	go func() {
+		buf := make([]byte, 65536)
+		for {
+			n, err := f.Read(buf)
+			if err != nil {
+				return
+			}
+			pkt := buf[:n]
+			addrs, hdr, l4 := 12, 20, pkt[9]
+			if pkt[0]>>4 == 6 {
+				addrs, hdr, l4 = 8, 40, pkt[6]
+			}
+			if l4 != unix.IPPROTO_UDP {
+				continue
+			}
+			size := (hdr - addrs) / 2
+			src, _ := netip.AddrFromSlice(pkt[addrs : addrs+size])
+			dst, _ := netip.AddrFromSlice(pkt[addrs+size : hdr])
+			udp := pkt[hdr:]
+			a.mu.Lock()
+			a.got = append(a.got, fmt.Sprintf("%s %s", src, udp[8:]))
+			a.mu.Unlock()
+			if src.Is4() {
+				answer := udp4Packet(dst, src, int(binary.BigEndian.Uint16(udp[2:])), int(binary.BigEndian.Uint16(udp)), udp[8:])
+				for _, ttl := range []byte{64, 1} {
+					answer[8] = ttl
+					ipChecksum(answer[:20])
+					_, _ = f.Write(answer)
+				}
+			}
+		}
+	}()
+	return f
+}
+
+// exitRouting is the supervisor's policy routing in the root namespace, as ip shows it.
+func exitRouting(t *testing.T) string {
+	t.Helper()
+	var out strings.Builder
+	for _, f := range []string{"-4", "-6"} {
+		rules, err := exec.Command("ip", f, "rule", "show").CombinedOutput()
+		if err != nil {
+			t.Fatalf("ip rule: %v: %s", err, rules)
+		}
+		for l := range strings.Lines(string(rules)) {
+			if strings.HasPrefix(l, "531") {
+				out.WriteString(l)
+			}
+		}
+		// A table without routes is an error.
+		routes, _ := exec.Command("ip", f, "route", "show", "table", "29809").Output()
+		out.Write(routes)
+	}
+	return out.String()
+}
+
+// defaultByUplink gives the root namespace a container's routing: the internet by a
+// default route, the test's uplink's, and no route of its own. What goes by a more
+// specific one is refused in container mode.
+func defaultByUplink(t *testing.T) {
+	t.Helper()
+	for f, r := range map[string][2]netip.Addr{"-4": {internet4, upFar4}, "-6": {internet6, upFar6}} {
+		was, err := exec.Command("ip", f, "route", "show", "default").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ip(t, f, "route", "del", netip.PrefixFrom(r[0], r[0].BitLen()).String())
+		ip(t, f, "route", "flush", "default")
+		ip(t, f, "route", "add", "default", "via", r[1].String(), "dev", uplink)
+		t.Cleanup(func() {
+			_ = exec.Command("ip", f, "route", "flush", "default").Run()
+			for l := range strings.Lines(string(was)) {
+				ip(t, append([]string{f, "route", "add"}, strings.Fields(l)...)...)
+			}
+		})
+	}
+}
+
+// TestEgressInterface: with an egress interface the members' traffic, new flows and
+// open ones, leaves by it from its addresses and is answered, under strict reverse-path
+// filtering too. Whatever becomes of the interface none of it leaves by the uplink,
+// where the dials go on throughout: a member's packet to a dial's own endpoint neither.
+// Close leaves no routing behind, and nothing that sites still send is answered.
+func TestEgressInterface(t *testing.T) {
+	needsLab(t)
+	for _, mode := range []supervisor.Isolation{supervisor.IsolationSupervisor, supervisor.IsolationContainer} {
+		t.Run(string(mode), func(t *testing.T) { testEgressInterface(t, mode) })
+	}
+}
+
+func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
+	inet, _ := labInternet(t)
+	atUplink, dialed := listenIn(t, inet, probePort), listenIn(t, inet, probePort+1)
+	expired, unreachable := icmpListenIn(t, inet, icmpTimeExceeded), icmpListenIn(t, inet, icmpUnreachable)
+	atExit := &arrivals{}
+	opts := egressOptions(t)
+	opts.EgressInterface = exitName
+	tags := []string{"dns4", "dns6", "member"}
+	if mode == supervisor.IsolationContainer {
+		rootSysctls(t, "1", "net/ipv4/ip_forward", "net/ipv6/conf/all/forwarding")
+		rootSysctls(t, "2", "net/ipv4/conf/all/rp_filter")
+		defaultByUplink(t)
+		opts.Isolation = mode
+		opts, _ = supervisor.WithContainerSysctls(opts)
+		// Here a member's packets to the dial's endpoint are told from the dial,
+		// and leave by the interface.
+		tags = append(tags, "member to the dial")
+	} else {
+		rootSysctls(t, "1", "net/ipv4/conf/all/rp_filter")
+	}
+	s, err := supervisor.New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			_ = s.Close()
+		}
+	})
+	space := netmap.NewSpaceID()
+	tagged := func(tag string) string { return "space=" + space.String() + "#" + tag }
+	dial := supervisor.Dial{Address: netip.AddrPortFrom(internet4, probePort+1), Network: "udp"}
+	targets := []string{
+		internet4.String() + "#dns4", netip.AddrPortFrom(internet6, probePort).String() + "#dns6", dial.Address.String() + "#dial",
+	}
+	served := supervisor.Space{
+		ID: space, Config: []byte(strings.Join(targets, "\n")),
+		Egress: supervisor.EgressGrant{IPv4: true, IPv6: true},
+	}
+	if err := s.SetSpaces([]supervisor.Space{served}); err != nil {
+		t.Fatal(err)
+	}
+	pid := waitReady(t, s, space)[0].PID
+	served.Dials = []supervisor.Dial{dial} // a server the map gains
+	if err := s.SetSpaces([]supervisor.Space{served}); err != nil {
+		t.Fatal(err)
+	}
+	if mode == supervisor.IsolationContainer {
+		pid = os.Getpid() // the worker's network is the test's
+	} else {
+		supervisor.PollKernel(t, 10*time.Second, "the space's table to follow", func() error {
+			if table := spaceTable(t, pid); !strings.Contains(table, fmt.Sprint("dport ", dial.Address.Port())) {
+				return errors.New(table)
+			}
+			return nil
+		})
+	}
+
+	// The worker's sockets are its resolver's and the dial's here; what the space
+	// forwards comes from its TUN device, which the test holds.
+	var tun *os.File
+	inWorker(t, pid, func() {
+		tun = openTun(t, "tp-member0")
+		ip(t, "link", "set", "tp-member0", "up")
+		ip(t, "route", "add", memberAddr.String()+"/32", "dev", "tp-member0")
+	})
+	var datagrams [][]byte
+	for tag, port := range map[string]int{"member": probePort, "member to the dial": probePort + 1} {
+		d := udp4Packet(memberAddr, internet4, probePort, port, []byte(tagged(tag)))
+		ipChecksum(d[:20])
+		datagrams = append(datagrams, d)
+	}
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+				for _, d := range datagrams {
+					_, _ = tun.Write(d)
+				}
+			}
+		}
+	})
+	t.Cleanup(func() { close(done); wg.Wait() })
+
+	// check waits for the state, then for more of each family's traffic by the
+	// interface, or for the dials alone to go on. Each dial heard is another look at
+	// the status.
+	check := func(what string, want4, want6 bool, code supervisor.EgressError) {
+		t.Helper()
+		supervisor.Await(t, 10*time.Second, what+": the status", func() error {
+			if e := s.Egress(); e.Interface != exitName || e.IPv4 != want4 || e.IPv6 != want6 || e.Err != code {
+				return fmt.Errorf("%+v", e)
+			}
+			return nil
+		})
+		dials := func(n int) {
+			t.Helper()
+			before := dialed.count(tagged("dial"))
+			supervisor.Await(t, 10*time.Second, what+": the dials go on", func() error {
+				if got := dialed.count(tagged("dial")); got < before+n {
+					return fmt.Errorf("%d more, want %d", got-before, n)
+				}
+				return nil
+			})
+		}
+		dials(2)
+		before := map[string]int{}
+		for _, tag := range tags {
+			before[tag] = atExit.count(tagged(tag))
+		}
+		dials(10)
+		for _, tag := range tags {
+			if want := want4 && tag != "dns6" || want6 && tag == "dns6"; want != (atExit.count(tagged(tag)) > before[tag]) {
+				t.Errorf("%s: %s left by the interface: %v, want %v", what, tag, !want, want)
+			}
+		}
+		if got := atUplink.list(); len(got) > 0 {
+			t.Fatalf("%s: members' traffic left by the uplink: %q", what, got)
+		}
+		if n := dialed.count(tagged("member to the dial")); n > 0 {
+			t.Fatalf("%s: %d of a member's packets left as the dial's", what, n)
+		}
+		if n := expired.count(); n > 0 {
+			t.Fatalf("%s: %d ICMP errors to a site left by the uplink", what, n)
+		}
+	}
+
+	check("missing at the start", false, false, supervisor.EgressInterfaceDown)
+	exit := atExit.openExit(t)
+	check("there", true, true, "")
+	supervisor.Await(t, 10*time.Second, "an answer", func() error {
+		for _, l := range probeLines(s, space) {
+			if l == "got "+internet4.String()+" "+tagged("dns4") {
+				return nil
+			}
+		}
+		return errors.New("none")
+	})
+	ip(t, "link", "set", exitName, "down")
+	check("down", false, false, supervisor.EgressInterfaceDown)
+	exitUp(t, exitName)
+	check("up again", true, true, "")
+	_ = exit.Close()
+	check("deleted", false, false, supervisor.EgressInterfaceDown)
+	exit = atExit.openExit(t)
+	check("made again", true, true, "")
+	ip(t, "link", "set", exitName, "down")
+	exitUp(t, exitName) // too fast for the supervisor to see it gone
+	check("a short break", true, true, "")
+	for _, to := range [][2]string{{exitName, "tp-other0"}, {"tp-other0", exitName}} {
+		ip(t, "link", "set", to[0], "down")
+		ip(t, "link", "set", to[0], "name", to[1])
+		exitUp(t, to[1])
+		if to[1] == exitName {
+			check("renamed back", true, true, "")
+		} else {
+			check("renamed", false, false, supervisor.EgressInterfaceDown)
+		}
+	}
+	ip(t, "addr", "del", exitAddr6.String()+"/128", "dev", exitName)
+	check("without its IPv6 address", true, false, "")
+	for exec.Command("ip", "rule", "del", "priority", "5313").Run() == nil {
+	}
+	check("its rules deleted by something else", true, false, "")
+
+	// What reaches the interface for no flow is answered by it or not at all: the
+	// root namespace's own reset or port unreachable included.
+	if out, err := exec.Command("ip", "route", "get", internet4.String(), "from", exitAddr4.String()).CombinedOutput(); err != nil || !strings.Contains(string(out), exitName) {
+		t.Errorf("what the node sends from the interface's address: %v %s", err, out)
+	}
+
+	closed = true
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := supervisor.ClearLeftovers(opts); err != nil {
+			t.Error(err)
+		}
+	})
+	late := udp4Packet(internet4, exitAddr4, probePort, int(supervisor.MasqueradePorts[0]), []byte("late"))
+	ipChecksum(late[:20])
+	for range 5 {
+		if _, err := exit.Write(late); err != nil {
+			t.Fatal(err)
+		}
+	}
+	awaitDrops(t, "input", 0, 5)
+	if n := unreachable.count(); n > 0 {
+		t.Errorf("%d answers to a site left by the uplink after Close", n)
+	}
+	if got := exitRouting(t); got != "" {
+		t.Errorf("Close left the egress routing: %q", got)
+	}
+	if got := atUplink.list(); len(got) > 0 {
+		t.Errorf("members' traffic left by the uplink: %q", got)
+	}
+}

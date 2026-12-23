@@ -180,7 +180,7 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 		cfg.Allowed.Ingress, cfg.Allowed.Relay, cfg.Allowed.Egress = r.Server.Ingress != nil, r.Server.Relay != nil, r.Server.Egress != nil
 		upstreams = nil
 		if e := r.Server.Egress; e != nil {
-			upstreams, allowed = e.DNSUpstream, e.PrivatePrefixes
+			upstreams, allowed, cfg.EgressInterface = e.DNSUpstream, e.PrivatePrefixes, e.Interface
 		}
 	}
 	var err error

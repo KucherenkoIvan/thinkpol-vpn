@@ -14,12 +14,13 @@ import (
 	"github.com/vishvananda/netns"
 )
 
-func TestFindUplink(t *testing.T) {
+// newNamespace is an empty network namespace of the test's: `ip` in it, and a handle.
+func newNamespace(t *testing.T) (run func(args ...string), h *netlink.Handle) {
 	if os.Getenv("THINKPOL_LAB") == "" {
 		t.Skip("needs the lab")
 	}
 	name := "tp-uplink-" + strconv.Itoa(os.Getpid())
-	run := func(args ...string) {
+	run = func(args ...string) {
 		t.Helper()
 		if out, err := exec.Command("ip", append([]string{"-n", name}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("ip %s: %v: %s", strings.Join(args, " "), err, out)
@@ -33,12 +34,62 @@ func TestFindUplink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = ns.Close() }()
-	h, err := netlink.NewHandleAt(ns)
+	t.Cleanup(func() { _ = ns.Close() })
+	h, err = netlink.NewHandleAt(ns)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.Close()
+	t.Cleanup(h.Close)
+	return run, h
+}
+
+// A named interface is a way out only while it is up with an address, whose families
+// are its own, private ones included. One that needs a gateway never is, nor is another
+// interface with the name as its alternative one.
+func TestFindInterface(t *testing.T) {
+	run, h := newNamespace(t)
+	check := func(what string, want4, want6 bool, wantErr error) {
+		t.Helper()
+		in, err := findInterface(h, "vpn0")
+		want := Uplink{IPv4: want4, IPv6: want6}
+		if wantErr == nil {
+			want.Name = "vpn0"
+		}
+		if !errors.Is(err, wantErr) || in.Uplink != want {
+			t.Fatalf("%s: %+v, %v; want %+v, %v", what, in, err, want, wantErr)
+		}
+	}
+	check("missing", false, false, ErrInterfaceDown)
+	run("link", "add", "wan0", "type", "dummy")
+	run("link", "set", "wan0", "up")
+	run("addr", "add", "192.0.2.2/24", "dev", "wan0")
+	run("link", "property", "add", "dev", "wan0", "altname", "vpn0")
+	check("another's alternative name", false, false, ErrInterfaceDown)
+	run("link", "property", "del", "dev", "wan0", "altname", "vpn0")
+
+	run("tuntap", "add", "dev", "vpn0", "mode", "tun")
+	run("addr", "add", "10.9.0.2/32", "dev", "vpn0")
+	check("down", false, false, ErrInterfaceDown)
+	run("link", "set", "vpn0", "up")
+	check("a private address", true, false, nil)
+	run("addr", "add", "fd00:9::2/128", "dev", "vpn0", "nodad")
+	check("a unique local address too", true, true, nil)
+	run("addr", "del", "10.9.0.2/32", "dev", "vpn0")
+	check("IPv6 alone", false, true, nil)
+	run("addr", "del", "fd00:9::2/128", "dev", "vpn0")
+	run("addr", "add", "fe80::9/64", "dev", "vpn0", "nodad")
+	check("link-local alone", false, false, ErrInterfaceDown)
+	run("link", "set", "vpn0", "name", "vpn1")
+	check("renamed", false, false, ErrInterfaceDown)
+
+	run("link", "add", "vpn0", "type", "veth", "peer", "name", "far0")
+	run("addr", "add", "10.9.0.2/24", "dev", "vpn0")
+	run("link", "set", "vpn0", "up")
+	check("a network", false, false, ErrNeedsGateway)
+}
+
+func TestFindUplink(t *testing.T) {
+	run, h := newNamespace(t)
 	check := func(what string, want Uplink, wantErr error) {
 		t.Helper()
 		got, err := findUplink(h)

@@ -707,10 +707,11 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	own := n.state.Trust.SpaceID
 	out := &workerOutput{w: logOutput(n.logs)}
 	sup, err := supervisor.New(supervisor.Options{
-		Isolation:     n.cfg.Isolation,
-		Transports:    reg,
-		EgressAllowed: n.cfg.EgressAllowed,
-		Log:           n.logs.With("component", "supervisor"),
+		Isolation:       n.cfg.Isolation,
+		Transports:      reg,
+		EgressAllowed:   n.cfg.EgressAllowed,
+		EgressInterface: n.cfg.EgressInterface,
+		Log:             n.logs.With("component", "supervisor"),
 		// Only the node owner's space's output goes into the node's log stream,
 		// never a guest's (docs/design/security.md "Rules", rule 6).
 		Command: []string{"/proc/self/exe", "worker", "-log-level", level.String()},
@@ -737,6 +738,7 @@ func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpa
 		iface: n.cfg.Interface, lossRedial: n.cfg.LossRedial,
 		transportOptions: n.cfg.TransportOptions,
 		dns:              n.cfg.DNS, dnsUpstreams: n.cfg.DNSUpstreams, egressAllowed: n.cfg.EgressAllowed,
+		markDNS:    n.cfg.EgressInterface != "",
 		retryAfter: RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
 		seedDir: n.cfg.seedDir(), log: n.logs.Logger,
 		follow: mapFollower{
@@ -782,6 +784,7 @@ type serverSpaces struct {
 	dns           bool
 	dnsUpstreams  []netip.AddrPort
 	egressAllowed []netip.Prefix
+	markDNS       bool // DataPlane.markDNS
 	// refusedLogged is the last set of upstreams the egress refused, so
 	// they are warned about once per change: apply reruns while
 	// listeners fail.
@@ -819,7 +822,7 @@ func (s *serverSpaces) apply() error {
 	config, err := WorkerConfig{
 		Keys: s.follow.keys, Trust: s.trust, Map: s.follow.cur.Bytes(), Allowed: s.follow.allowed, Interface: s.iface,
 		LossRedial: s.lossRedial, TransportOptions: s.transportOptions,
-		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e),
+		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e), MarkDNS: s.markDNS,
 	}.Encode()
 	if err != nil {
 		return err

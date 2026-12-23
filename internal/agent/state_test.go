@@ -224,7 +224,7 @@ func TestWorkerConfigRoundTrip(t *testing.T) {
 	redial := path.LossRedial{Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2}
 	c := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 3), Interface: "tp0",
 		LossRedial:       redial,
-		TransportOptions: map[string]json.RawMessage{"reality": json.RawMessage(`{"connect_timeout":"3s"}`), "udp": json.RawMessage(`{}`)}, DNS: true, DNSUpstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353")}}
+		TransportOptions: map[string]json.RawMessage{"reality": json.RawMessage(`{"connect_timeout":"3s"}`), "udp": json.RawMessage(`{}`)}, DNS: true, DNSUpstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353")}, MarkDNS: true}
 	b, err := c.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +234,7 @@ func TestWorkerConfigRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !got.sameNode(c) || !bytes.Equal(got.Map, c.Map) || got.Interface != "tp0" ||
-		got.LossRedial != redial || !got.DNS || !slices.Equal(got.DNSUpstreams, c.DNSUpstreams) ||
+		got.LossRedial != redial || !got.DNS || !got.MarkDNS || !slices.Equal(got.DNSUpstreams, c.DNSUpstreams) ||
 		!reflect.DeepEqual(got.TransportOptions, c.TransportOptions) {
 		t.Fatalf("round trip: %v", got)
 	}

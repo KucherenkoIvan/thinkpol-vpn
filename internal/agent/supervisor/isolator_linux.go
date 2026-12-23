@@ -35,6 +35,8 @@ type isolator interface {
 	// apply rebuilds the tables; before is what each running space's table
 	// forwarded. The caller holds setMu.
 	apply(before map[*worker]spaceEgress) error
+	// membersRouting picks out what the members send, for routeExit.
+	membersRouting() membersRouting
 	// release undoes what w's slot may not carry over once w is stopped.
 	release(w *worker)
 	// close puts back what the mode changed in the node, once every worker is
@@ -162,7 +164,8 @@ func (n *namespacesIsolation) initFor(w *worker) ipc.Init {
 	}
 }
 
-// apply also flushes the old flows of each space whose egress differs from before.
+// apply also flushes the old flows of each space whose egress families differ from
+// before.
 func (n *namespacesIsolation) apply(before map[*worker]spaceEgress) error {
 	s := n.s
 	s.mu.Lock()
@@ -178,14 +181,28 @@ func (n *namespacesIsolation) apply(before map[*worker]spaceEgress) error {
 		s.log.Warn("forwarding sysctls: egress may be off", "err", err)
 	}
 	for w, e := range after {
-		if old, ok := before[w]; ok && old != e {
-			w.signal(w.egressChanged)
+		old, ok := before[w]
+		if !ok || old.same(e) {
+			continue
+		}
+		w.signal(w.egressChanged)
+		if !old.sameFamilies(e) {
 			if err := flushFlows(w.transit); err != nil {
 				s.log.Warn("flushing a space's flows", "space", w.space.String(), "err", err)
 			}
 		}
 	}
 	return nil
+}
+
+// membersRouting: what the root namespace itself sends a space (ICMP errors) is from
+// the transit ranges too, and goes back to the main table.
+func (n *namespacesIsolation) membersRouting() membersRouting {
+	r := membersRouting{local: []netip.Prefix{n.s.opts.TransitIPv4, n.s.opts.TransitIPv6}}
+	for _, p := range r.local {
+		r.after = append(r.after, netcfg.Rule{Family: netcfg.FamilyOf(p.Addr()), Src: p, Table: exitTable})
+	}
+	return r
 }
 
 // release flushes the slot's flows: the slot is reused later.

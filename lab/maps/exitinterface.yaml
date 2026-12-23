@@ -1,0 +1,33 @@
+# The lab's map of an exit with an egress interface (TP-348): device-a reaches
+# the internet through server-2, its chain's exit, relayed by server-1. server-2
+# comes first, so of the two servers it dials: a dial out of the exit itself.
+# The links' MTU gives an overlay of 1320, more than the interface's 1280.
+# Development tooling; the format is in `thinkpol dev map spec`.
+lab: true
+
+nodes:
+  - name: server-2
+    kind: server
+    endpoints:
+      - udp://${SERVER_2_IPV4}:4500
+    link_mtu: 1500
+    egress: true
+  - name: server-1
+    kind: server
+    endpoints:
+      - udp://${SERVER_1_IPV4}:4500
+    link_mtu: 1500
+    ingress: true
+    relay: true
+  - name: device-a
+    kind: device
+
+paths:
+  - [device-a, server-1, server-2]
+
+rules:
+  - default -> chain:out
+
+chains:
+  - name: out
+    exit: server-2

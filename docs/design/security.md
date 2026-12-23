@@ -32,6 +32,8 @@ What the censor finds once it knows an exit's address and looks up which address
 
 So the exit takes connections from other servers abroad only: no device links to it, and it is no entry for another space.
 
+The table is for an exit that members leave by its own address. With [`server.egress.interface`](server-agent.md) sites see a VPN provider's address, shared with its other users, and an app that reports it names no server of the space, even where one server is both the entry and the exit.
+
 ## Rules
 
 1. **WireGuard is the inner layer only.** It provides end-to-end crypto, per-peer routing and rekeying; it never touches the network directly. Everything it emits goes through the path layer and a transport; on macOS a foreign host route to a peer's overlay address bypasses it (RR23).

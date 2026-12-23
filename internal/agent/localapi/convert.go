@@ -62,7 +62,7 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 	if e := st.Egress; e != nil {
 		out.Uplink = &localapiv1.Uplink{
 			Interface: e.Uplink, Ipv4: e.IPv4, Ipv6: e.IPv6,
-			Forwarding4: e.Forwarding4, Forwarding6: e.Forwarding6, Error: string(e.Err),
+			Forwarding4: e.Forwarding4, Forwarding6: e.Forwarding6, Error: string(e.Err), ConfiguredInterface: e.Interface,
 		}
 	}
 	for _, l := range st.PublicListeners {

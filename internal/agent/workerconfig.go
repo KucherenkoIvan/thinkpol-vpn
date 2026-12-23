@@ -32,11 +32,13 @@ type WorkerConfig struct {
 	// never falls back to others (docs/design/routing.md "Upstreams").
 	DNS          bool
 	DNSUpstreams []netip.AddrPort
+	// MarkDNS is DataPlane.markDNS.
+	MarkDNS bool
 }
 
 // workerConfigVersion changes with the encoding; supervisor and worker are
 // always one build, so a mismatch is a bug, refused.
-const workerConfigVersion = 6
+const workerConfigVersion = 7
 
 // workerConfigJSON is the worker socket's own encoding, not a key file's; it
 // changes with workerConfigVersion only.
@@ -57,6 +59,7 @@ type workerConfigJSON struct {
 	Options      map[string]json.RawMessage `json:"transport-options"`
 	DNS          bool                       `json:"dns"`
 	DNSUpstreams []netip.AddrPort           `json:"dns-upstreams"`
+	MarkDNS      bool                       `json:"mark-dns"`
 }
 
 // String keeps the keys out of logs.
@@ -82,6 +85,7 @@ func (c WorkerConfig) Encode() ([]byte, error) {
 		Options:      c.TransportOptions,
 		DNS:          c.DNS,
 		DNSUpstreams: c.DNSUpstreams,
+		MarkDNS:      c.MarkDNS,
 	})
 }
 
@@ -127,7 +131,7 @@ func DecodeWorkerConfig(b []byte) (WorkerConfig, error) {
 	c.Map, c.Allowed, c.Interface = j.Map, j.Allowed, j.Interface
 	c.LossRedial = path.LossRedial{Off: j.RedialOff, MinWait: j.RedialWait, MaxPerHour: j.RedialHourly}
 	c.TransportOptions = j.Options
-	c.DNS, c.DNSUpstreams = j.DNS, j.DNSUpstreams
+	c.DNS, c.DNSUpstreams, c.MarkDNS = j.DNS, j.DNSUpstreams, j.MarkDNS
 	return c, nil
 }
 

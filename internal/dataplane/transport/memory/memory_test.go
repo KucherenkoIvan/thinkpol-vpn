@@ -145,13 +145,18 @@ func TestConcurrentClosesFreeTheEndpoint(t *testing.T) {
 	}
 }
 
-// With Latency, a stream link carries each packet, and a close, that long
-// on its way: a packet arrives no sooner, in order, what an end wrote
-// before it closed still arrives at the other, which closes after it.
+// With Latency a packet arrives that long after it was written, in order. What
+// an end wrote before it closed still arrives, and a stream closes after it.
 func TestLatencyDelaysPacketsAndTheClose(t *testing.T) {
+	for _, sem := range []memory.Semantics{memory.Datagram, memory.Stream} {
+		t.Run(sem.String(), func(t *testing.T) { testLatency(t, sem) })
+	}
+}
+
+func testLatency(t *testing.T, sem memory.Semantics) {
 	synctest.Test(t, func(t *testing.T) {
 		const d = 30 * time.Millisecond
-		network := memory.NewNetwork(memory.Stream, memory.Latency(d))
+		network := memory.NewNetwork(sem, memory.Latency(d))
 		cred := []byte("secret")
 		peers := transport.NewPeerTable(transport.PeerLink{Peer: transport.Identity{Node: transport.NodeID{1}}, Verifier: cred})
 		ln, err := network.Listen(context.Background(), transport.ListenConfig{Address: "far"}, transport.Admission{Peers: peers})
@@ -183,6 +188,9 @@ func TestLatencyDelaysPacketsAndTheClose(t *testing.T) {
 			if since := time.Since(start); since != d {
 				t.Fatalf("%q arrived after %v, want %v", want, since, d)
 			}
+		}
+		if sem == memory.Datagram {
+			return
 		}
 		if _, err := server.ReadPacket(buf); err == nil {
 			t.Fatal("the far end stayed open after the close arrived")

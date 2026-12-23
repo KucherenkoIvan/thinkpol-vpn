@@ -55,6 +55,9 @@ func DescribeSection(w io.Writer, s netmap.Section, names Names) error {
 			addrs[j] = a.String()
 		}
 		p.line(2, "addresses: %s", strings.Join(addrs, ", "))
+		if peer.Fastest {
+			p.line(2, "the device picks the fastest first hop")
+		}
 		p.line(2, "first hops:")
 		for _, path := range peer.Paths {
 			p.line(3, "- %s", names.Of(path.FirstHop))
@@ -80,6 +83,9 @@ func DescribeSection(w io.Writer, s netmap.Section, names Names) error {
 	p.list(0, "routes", len(s.Routes), func(i int) {
 		r := s.Routes[i]
 		p.line(1, "- to: %s", names.Of(r.Destination))
+		if r.Follow {
+			p.line(2, "the destination picks the next hop")
+		}
 		p.line(2, "next hops:")
 		for _, h := range r.NextHops {
 			p.line(3, "- %s", names.Of(h))

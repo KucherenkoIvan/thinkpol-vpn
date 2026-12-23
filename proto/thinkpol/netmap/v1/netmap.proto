@@ -247,7 +247,12 @@ message Peer {
   // The peer's name in the space's zone, a DNS label; devices' sections
   // only. A node is named only to the nodes that have it as a peer.
   string name = 5;
+  // Present, the device of the two ends puts the path with the shortest round
+  // trip first, and the other end follows it.
+  Fastest fastest = 6;
 }
+
+message Fastest {}
 
 // Path is a candidate way to reach a peer, named by its first hop: an
 // adjacent node, or the peer itself for a direct link. The rest of the way
@@ -314,7 +319,12 @@ message Route {
   // In priority order; several for a hop group in the middle of a chain. A
   // next hop equal to the destination delivers directly.
   repeated bytes next_hops = 2;
+  // Present, the destination picks among next_hops: a device whose peer has
+  // `fastest`.
+  Follow follow = 3;
 }
+
+message Follow {}
 
 // SignedRecoveryRecord is signed by the space's recovery key, Ed25519ctx with
 // context "thinkpol-vpn recovery v1", over the exact bytes of `record`.

@@ -21,6 +21,11 @@ type Peer struct {
 	// FirstHops are in priority order: adjacent nodes that route the rest of the
 	// way, or the peer itself when it is adjacent.
 	FirstHops []NodeID
+	// Fastest: this end picks the hop and the peer follows; the one with the
+	// shortest round trip to the peer goes first (doc.go, "The fastest entry").
+	Fastest bool
+	// Follow: the peer picks.
+	Follow bool
 }
 
 var (
@@ -44,7 +49,7 @@ const bindBatch = 16
 // Endpoints handed up with received packets also carry the first hop they came
 // through. WireGuard adopts an endpoint only from a packet it authenticated,
 // so the endpoint it sends to tells the Bind which path the peer is using; the
-// end of a pair with the higher node id follows it.
+// end of a pair that follows takes it.
 type Bind struct {
 	node  *Node
 	in    chan inbound
@@ -116,10 +121,17 @@ func (n *Node) SetPeers(set map[*Bind][]Peer) error {
 			}
 			ps := old[p.ID]
 			if ps == nil {
-				ps = &peerState{hopChoice: hopChoice{to: p.ID}, follows: bytes.Compare(n.id[:], p.ID[:]) > 0}
+				ps = &peerState{hopChoice: hopChoice{to: p.ID}}
 				ps.bind.Store(b)
 			}
-			ps.setHops(n.cleanHops(p.FirstHops))
+			ps.mu.Lock()
+			ps.follows = p.Follow || !p.Fastest && bytes.Compare(n.id[:], p.ID[:]) > 0
+			if !p.Fastest {
+				ps.measuring = measuring{}
+			}
+			ps.on = p.Fastest
+			ps.setHops(withFirst(n.cleanHops(p.FirstHops), ps.best))
+			ps.mu.Unlock()
 			next[p.ID] = ps
 		}
 		b.peers.Store(&next)
@@ -333,8 +345,9 @@ func (b *Bind) ParseEndpoint(s string) (conn.Endpoint, error) {
 
 type peerState struct {
 	hopChoice
-	follows bool // this node's id is the higher of the pair
-	bind    atomic.Pointer[Bind]
+	follows bool // under mu: the peer leads
+	measuring
+	bind atomic.Pointer[Bind]
 
 	// Under mu. asked is when the first packet that nothing answered was sent
 	// (0: none is); at due it is probed for, or its hop given up on.
@@ -408,6 +421,7 @@ func (ps *peerState) route(n *Node, pe *peerEndpoint, cookies, asks bool) *link 
 	if !cookies {
 		ps.use(n, hop, now)
 		if asks {
+			ps.measure(n, now)
 			ps.ask(n, now)
 		}
 	}
@@ -447,7 +461,8 @@ func (ps *peerState) use(n *Node, hop NodeID, now int64) {
 	if !ps.follows && slices.Index(hops, prev) < slices.Index(hops, hop) && prev != (NodeID{}) && n.candidate(prev, now).up && ps.trial(prev).failed == 0 {
 		ps.fail(n, prev, now) // it went silent
 	}
-	if t := ps.trials[hop]; prev == (NodeID{}) && hop == hops[0] || t != nil && now < t.retry && t.failed != 0 {
+	// Relays that follow may still be on the hop of this node's last session.
+	if t := ps.trials[hop]; prev == (NodeID{}) && hop == hops[0] && !ps.on || t != nil && now < t.retry && t.failed != 0 {
 		ps.asked = 0
 		return
 	}

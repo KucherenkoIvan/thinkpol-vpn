@@ -161,7 +161,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 	for name := range flags {
 		t.Errorf("flag -%s is no key's", name)
 	}
-	if len(keys) != 19 { // the note's table, each transport's keys counted per transport
+	if len(keys) != 20 { // the note's table, each transport's keys counted per transport
 		t.Errorf("only %d keys walked", len(keys))
 	}
 	// Every default parses (defaultFileConfig panics on one that doesn't)
@@ -321,6 +321,7 @@ func TestConfigFileIsStrict(t *testing.T) {
 		"out of bounds":             {`{"mode": "tunnel", "transports": {"reality": {"redial": {"min_wait": "5s"}}}}`, `key "transports.reality.redial.min_wait": "5s": want a duration from 10s to 1h0m0s`},
 		"attempts out of bounds":    {`{"mode": "tunnel", "transports": {"reality": {"redial": {"max_attempts_h": 61}}}}`, `key "transports.reality.redial.max_attempts_h": "61": want a whole number from 1 to 60`},
 		"interface":                 {`{"mode": "tunnel", "interface_name": "a/b", "transports": {"udp": {}}}`, `key "interface_name": interface name "a/b"`},
+		"egress interface":          {`{"mode": "server", "server": {"egress": {"interface": "a/b"}}, "transports": {"udp": {}}}`, `key "server.egress.interface": interface name "a/b"`},
 		"prefix":                    {`{"mode": "server", "server": {"egress": {"private_prefixes": ["10.0.0.1"]}}, "transports": {"udp": {}}}`, `key "server.egress.private_prefixes"`},
 		"rule":                      {`{"mode": "tunnel", "device": {"defaults": {"routing_rules": ["anything"]}}, "transports": {"udp": {}}}`, `key "device.defaults.routing_rules"`},
 		"more after the object":     {`{"mode": "tunnel", "transports": {"udp": {}}} {}`, "more after the object"},
@@ -590,10 +591,10 @@ func TestTheActingKeysCarryOver(t *testing.T) {
 	}
 	srv := mustResolve(t, `{
   "mode": "server",
-  "server": { "isolation": "supervisor", "egress": { "private_prefixes": ["10.0.0.0/8", "fd00::/8"], "dns_upstream": ["192.0.2.53", "192.0.2.54:5353"] } },
+  "server": { "isolation": "supervisor", "egress": { "private_prefixes": ["10.0.0.0/8", "fd00::/8"], "dns_upstream": ["192.0.2.53", "192.0.2.54:5353"], "interface": "exit0" } },
   "transports": { "udp": {} }
 }`)
-	if srv.Mode != ModeServer || srv.Isolation != supervisor.IsolationSupervisor || text(srv.EgressAllowed) != "10.0.0.0/8,fd00::/8" || text(srv.DNSUpstreams) != "192.0.2.53:53,192.0.2.54:5353" {
+	if srv.Mode != ModeServer || srv.Isolation != supervisor.IsolationSupervisor || text(srv.EgressAllowed) != "10.0.0.0/8,fd00::/8" || text(srv.DNSUpstreams) != "192.0.2.53:53,192.0.2.54:5353" || srv.EgressInterface != "exit0" {
 		t.Errorf("server: %+v", srv)
 	}
 }

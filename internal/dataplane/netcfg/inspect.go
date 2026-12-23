@@ -42,17 +42,21 @@ type HostRule struct {
 	Priority int
 	// Table is the kernel's number (254 is main).
 	Table      int
-	Dst        netip.Prefix
+	Src, Dst   netip.Prefix
 	Oif        string
 	Mark, Mask uint32
 	Invert     bool
+	// Proto, SrcPort, DstPort and UID are 0 without one.
+	Proto            uint8
+	SrcPort, DstPort uint16
+	UID              uint32
 	// SuppressPrefixlen is -1 without one.
 	SuppressPrefixlen int
 	// Action is "lookup", "goto", "nop", "blackhole", "unreachable",
 	// "prohibit", or the kernel's number.
 	Action string
-	// Other: the rule has something netcfg never sets (an iif, a source,
-	// ports, a partial mark mask...). The action is apart.
+	// Other: the rule has something netcfg never sets (an iif, a
+	// range of ports, a partial mark mask...). The action is apart.
 	Other bool
 }
 

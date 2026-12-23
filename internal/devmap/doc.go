@@ -40,6 +40,7 @@
 //	  - [device-a, server-1]
 //	  - [device-a, server-1, device-b]
 //	  - [device-a, [server-1, server-2], server-3]   # a list: used in this order
+//	  - [device-b, {fastest: [server-1, server-2]}, server-3]   # the fastest first
 //	rules:                      # optional, every device's: first match wins
 //	  - domain-suffix:example.ru -> direct
 //	  - default -> chain:nl
@@ -65,7 +66,9 @@
 //     neighbour on the path as a candidate first hop; several paths between
 //     the same ends add first hops in the order the paths are written,
 //     which is the order failover follows. A hop that is a list stands for
-//     one path per member, so everything below holds for each.
+//     one path per member, so everything below holds for each. With fastest,
+//     a device's entries on the way to a server, both ends' sections say that
+//     the device picks, and a relay's right behind the entries that it follows.
 //   - Routes: each node inside a path (a server with relay: true; devices
 //     don't relay) routes to both ends through its neighbours. Routes in which a packet
 //     could go round in circles, following any next hop toward one

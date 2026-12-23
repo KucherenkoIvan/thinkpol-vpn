@@ -19,6 +19,24 @@ func nid(b byte) netmap.NodeID { return netmap.NodeID{b} }
 
 func pid(b byte) path.NodeID { return path.NodeID{b} }
 
+// Of the two ends of a fastest path the device picks and the server follows.
+func TestTheDevicePicksTheFastestPath(t *testing.T) {
+	for kind, want := range map[netmap.NodeKind]path.Peer{netmap.NodeDevice: {Fastest: true}, netmap.NodeServer: {Follow: true}} {
+		c := dataplane.PathConfigFrom(netmap.Section{
+			Node:    netmap.NodeSettings{ID: nid(1), Kind: kind, AllowIngress: true},
+			Inbound: []netmap.InboundLink{{Peer: nid(2), PeerKind: netmap.NodeServer}},
+			Peers:   []netmap.Peer{{ID: nid(3), Paths: []netmap.Path{{FirstHop: nid(2)}}, Fastest: true}},
+			Routes:  []netmap.Route{{Destination: nid(3), NextHops: []netmap.NodeID{nid(2)}, Follow: true}},
+		}, nil)
+		if len(c.Peers) != 1 || c.Peers[0].Fastest != want.Fastest || c.Peers[0].Follow != want.Follow {
+			t.Errorf("%v: peers %+v, want %+v", kind, c.Peers, want)
+		}
+		if len(c.Table.Routes) != 1 || !c.Table.Routes[0].Follow {
+			t.Errorf("%v: routes %+v, want one that follows", kind, c.Table.Routes)
+		}
+	}
+}
+
 // A section as the map's reader may hand it over: well formed, but with
 // everything only the map builder would have refused.
 func TestPathConfigSkipsWhatItCannotUse(t *testing.T) {
