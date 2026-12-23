@@ -603,6 +603,7 @@ func guardFor(held, want Want) Exempt {
 	g, w := GuardFor(held), GuardFor(want)
 	g.Direct = g.Direct.Intersect(w.Direct)
 	g.Upstreams = intersectUpstreams(g.Upstreams, w.Upstreams)
+	g.Overlay = prefixes(slices.Concat(g.Overlay, w.Overlay))
 	return g
 }
 

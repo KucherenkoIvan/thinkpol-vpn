@@ -36,7 +36,7 @@ func TestGuardForIsWhatTheTableThrows(t *testing.T) {
 	}
 	want := routetable.Exempt{TUN: "thinkpol0", Mark: routetable.Mark,
 		Direct:    set(t, "198.51.100.0/24", "2001:db8:d0::/48", "203.0.113.7/32", "203.0.113.8/32", "2001:db8:7::7/128"),
-		Upstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8:53::1]:53")}}
+		Upstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8:53::1]:53")}, Overlay: overlay}
 	if got := routetable.GuardFor(w); !got.Equal(want) {
 		t.Errorf("GuardFor: %+v, want %+v", got, want)
 	}

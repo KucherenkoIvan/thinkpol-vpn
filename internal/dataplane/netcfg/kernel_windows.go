@@ -228,3 +228,11 @@ func DefaultInterface(f Family) (name string, index int, err error) {
 	_, l, err := c.uplinkOf(v, f)
 	return l.name, l.index, err
 }
+
+// AdapterLUID is what Windows' firewall knows thinkpol's TUN of this name by, a
+// new one each time the TUN is made.
+func AdapterLUID(name string) (uint64, error) {
+	guid := AdapterGUID(name)
+	luid, err := winipcfg.LUIDFromGUID(&guid)
+	return uint64(luid), winhost.Err("ConvertInterfaceGuidToLuid "+name, err)
+}

@@ -25,7 +25,6 @@ const (
 	policyNameRules = `SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig`
 )
 
-// SetSystem takes a Supplemental configuration alone.
 func SetSystem(c SystemConfig) (System, error) {
 	s, err := setWindowsDNS(osHost{}, c)
 	if err != nil {
@@ -72,7 +71,16 @@ func readNameRule(path string) (nameRule, error) {
 }
 
 func (osHost) writeRule(r nameRule) error {
-	k, _, err := registry.CreateKey(registry.LOCAL_MACHINE, ownNameRule, registry.SET_VALUE)
+	// A key under a volatile one must be volatile too, and other programs' rules
+	// needn't be.
+	parent, _, err := registry.CreateKey(registry.LOCAL_MACHINE, nameRules, registry.QUERY_VALUE)
+	if err != nil {
+		return winhost.Err(`RegCreateKeyEx HKLM\`+nameRules, err)
+	}
+	_ = parent.Close()
+	// Gone at a restart of Windows, whose first minutes, or longer if thinkpol no
+	// longer starts, would otherwise have no names.
+	k, err := winhost.CreateKey(registry.LOCAL_MACHINE, ownNameRule, true)
 	if err != nil {
 		return winhost.Err(`RegCreateKeyEx HKLM\`+ownNameRule, err)
 	}

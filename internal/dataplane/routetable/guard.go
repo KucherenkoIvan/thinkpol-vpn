@@ -43,11 +43,14 @@ type Exempt struct {
 	// Upstreams are the direct DNS upstreams, for an OS without socket marks:
 	// macOS's pf exempts DNS to them, no more.
 	Upstreams []netip.AddrPort
+	// Overlay are the space's networks, which only Windows' guard refuses past
+	// the TUN: the other OSes' routing does it.
+	Overlay []netip.Prefix
 }
 
 func (e Exempt) Equal(o Exempt) bool {
 	return e.TUN == o.TUN && e.Mark == o.Mark && e.Direct.Equal(o.Direct) &&
-		slices.Equal(upstreams(e.Upstreams), upstreams(o.Upstreams))
+		slices.Equal(upstreams(e.Upstreams), upstreams(o.Upstreams)) && slices.Equal(prefixes(e.Overlay), prefixes(o.Overlay))
 }
 
 // LinkScoped are the IPv6 destinations that never leave the link, which IPv6
@@ -58,16 +61,25 @@ var LinkScoped = []netip.Prefix{
 	netip.MustParsePrefix("ff02::/16"),
 }
 
-// Ranges6 includes LinkScoped.
-func (e Exempt) Ranges6() []lists.Range {
+func (e Exempt) set6() *lists.Set {
 	var b lists.Builder
 	b.AddSet(e.Direct)
 	for _, p := range LinkScoped {
 		_ = b.AddPrefix(p) // valid, and outside ::ffff:0:0/96
 	}
 	s, _ := b.Build()
+	return s
+}
+
+// Prefixes6 are Ranges6 as the fewest prefixes.
+func (e Exempt) Prefixes6() []netip.Prefix {
+	return slices.DeleteFunc(e.set6().Prefixes(), func(p netip.Prefix) bool { return p.Addr().Is4() })
+}
+
+// Ranges6 includes LinkScoped.
+func (e Exempt) Ranges6() []lists.Range {
 	var out []lists.Range
-	for _, r := range s.Ranges() {
+	for _, r := range e.set6().Ranges() {
 		if r.First.Is6() {
 			out = append(out, r)
 		}
@@ -84,5 +96,5 @@ func GuardFor(w Want) Exempt {
 		_ = b.AddPrefix(netip.PrefixFrom(a, a.BitLen())) // an IPv4-mapped endpoint was unmapped
 	}
 	direct, _ := b.Build()
-	return Exempt{TUN: w.TUN, Mark: Mark, Direct: direct, Upstreams: upstreams(w.Upstreams)}
+	return Exempt{TUN: w.TUN, Mark: Mark, Direct: direct, Upstreams: upstreams(w.Upstreams), Overlay: prefixes(w.Overlay)}
 }
