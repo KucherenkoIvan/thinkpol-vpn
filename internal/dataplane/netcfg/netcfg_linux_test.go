@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -101,18 +102,44 @@ func (n *testNS) ip(t *testing.T, args ...string) {
 	}
 }
 
+// await checks cond after each signal, for at most 30 s.
+func await(t *testing.T, signal <-chan struct{}, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.After(30 * time.Second)
+	for !cond() {
+		select {
+		case <-signal:
+		case <-deadline:
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
+// changed signals, coalesced, each link, address and route event of the
+// namespace from now on, the test's own namespace for netns.None().
+func changed(t *testing.T, ns netns.NsHandle) <-chan struct{} {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	ch, err := netcfg.WatchNetlink(ctx, ns, func(*syscall.NetlinkMessage) bool { return true },
+		unix.RTNLGRP_LINK, unix.RTNLGRP_IPV6_IFADDR, unix.RTNLGRP_IPV6_ROUTE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ch
+}
+
 // awaitLinkDown waits until the given number of default routes through
 // link carry RTNH_F_LINKDOWN. The kernel flags them from its linkwatch work, which
-// runs after the carrier change (up to a second later, longer on a busy
-// machine), not when `ip link set ... down` returns.
+// runs after the carrier change, not when `ip link set ... down` returns;
+// the link's own event follows the flags.
 func (n *testNS) awaitLinkDown(t *testing.T, link string, routes int) {
 	t.Helper()
 	l, err := n.h.LinkByName(link)
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(30 * time.Second)
-	for {
+	await(t, changed(t, n.ns), fmt.Sprintf("%d default routes through %s flagged linkdown", routes, link), func() bool {
 		flagged := 0
 		for _, fam := range []int{netlink.FAMILY_V4, netlink.FAMILY_V6} {
 			rs, err := n.h.RouteListFiltered(fam, &netlink.Route{LinkIndex: l.Attrs().Index}, netlink.RT_FILTER_OIF)
@@ -130,14 +157,8 @@ func (n *testNS) awaitLinkDown(t *testing.T, link string, routes int) {
 				}
 			}
 		}
-		if flagged >= routes {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%d of %d default routes through %s flagged linkdown", flagged, routes, link)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return flagged >= routes
+	})
 }
 
 // settle waits until the kernel has finished what it does on its own
@@ -145,18 +166,10 @@ func (n *testNS) awaitLinkDown(t *testing.T, link string, routes int) {
 // runs from a work queue, and only when it ends does an address lose its
 // tentative flag and get its local route (table 255), so a snapshot taken
 // earlier would race it.
-func settle(t *testing.T, h *netlink.Handle) {
+func (n *testNS) settle(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		pending := unsettled(t, h)
-		if pending == "" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the kernel never settled: %s", pending)
-		}
-		time.Sleep(10 * time.Millisecond)
+	if unsettled(t, n.h) != "" {
+		await(t, changed(t, n.ns), "the kernel to settle", func() bool { return unsettled(t, n.h) == "" })
 	}
 }
 
@@ -199,9 +212,10 @@ func unsettled(t *testing.T, h *netlink.Handle) string {
 // snapshot is everything netcfg could touch in a namespace: links, every
 // address and every route in every table, as sorted lines, once the
 // kernel has settled.
-func snapshot(t *testing.T, h *netlink.Handle) []string {
+func (n *testNS) snapshot(t *testing.T) []string {
 	t.Helper()
-	settle(t, h)
+	h := n.h
+	n.settle(t)
 	var out []string
 	links, err := h.LinkList()
 	if err != nil {
@@ -436,13 +450,14 @@ var fullConfigRoutes = []string{
 func TestApplyThenCloseRestoresEverything(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "ovl0")
-	before := snapshot(t, n.h)
-	root, err := netlink.NewHandle()
+	before := n.snapshot(t)
+	rootHandle, err := netlink.NewHandle()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
-	rootBefore := snapshot(t, root)
+	defer rootHandle.Close()
+	root := &testNS{ns: netns.None(), h: rootHandle}
+	rootBefore := root.snapshot(t)
 
 	c := n.configurator(t)
 	if err := c.Apply(context.Background(), fullConfig()); err != nil {
@@ -456,7 +471,7 @@ func TestApplyThenCloseRestoresEverything(t *testing.T) {
 	if l.Attrs().MTU != 1380 || l.Attrs().Flags&net.FlagUp == 0 {
 		t.Errorf("ovl0: mtu %d, flags %v; want 1380 and up", l.Attrs().MTU, l.Attrs().Flags)
 	}
-	got := snapshot(t, n.h)
+	got := n.snapshot(t)
 	for _, a := range []string{"addr ovl0 100.64.0.7/10", "addr ovl0 fd12:3456:789a::7/48"} {
 		if !slices.Contains(got, a) {
 			t.Errorf("missing %s in\n%s", a, strings.Join(got, "\n"))
@@ -471,14 +486,14 @@ func TestApplyThenCloseRestoresEverything(t *testing.T) {
 	}); ch != 0 {
 		t.Errorf("re-applying the same config made %d changes, want none", ch)
 	}
-	requireSame(t, "namespace after re-Apply", got, snapshot(t, n.h))
+	requireSame(t, "namespace after re-Apply", got, n.snapshot(t))
 
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
-	requireSame(t, "namespace after Close", before, snapshot(t, n.h))
+	requireSame(t, "namespace after Close", before, n.snapshot(t))
 	// The node's own link-local addresses come and go with DAD on their own.
-	requireSame(t, "the test's own namespace", withoutLinkLocal(rootBefore), withoutLinkLocal(snapshot(t, root)))
+	requireSame(t, "the test's own namespace", withoutLinkLocal(rootBefore), withoutLinkLocal(root.snapshot(t)))
 	if err := c.Close(); err != nil {
 		t.Errorf("second Close: %v", err)
 	}
@@ -493,7 +508,7 @@ var badRoute = netcfg.Route{Dst: pfx("10.99.0.0/16"), Gateway: addr("192.0.2.1")
 func TestFailedFirstApplyLeavesNothing(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "ovl0")
-	before := snapshot(t, n.h)
+	before := n.snapshot(t)
 
 	c := n.configurator(t)
 	cfg := fullConfig()
@@ -506,7 +521,7 @@ func TestFailedFirstApplyLeavesNothing(t *testing.T) {
 		t.Fatal("Apply with an unreachable gateway succeeded")
 	}
 	t.Logf("Apply: %v", err)
-	requireSame(t, "namespace after the failed Apply", before, snapshot(t, n.h))
+	requireSame(t, "namespace after the failed Apply", before, n.snapshot(t))
 
 	// A missing interface fails too, after everything else was applied.
 	cfg = fullConfig()
@@ -514,35 +529,35 @@ func TestFailedFirstApplyLeavesNothing(t *testing.T) {
 	if err := c.Apply(context.Background(), cfg); err == nil {
 		t.Fatal("Apply with a missing interface succeeded")
 	}
-	requireSame(t, "namespace after the second failed Apply", before, snapshot(t, n.h))
+	requireSame(t, "namespace after the second failed Apply", before, n.snapshot(t))
 
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
-	requireSame(t, "namespace after Close", before, snapshot(t, n.h))
+	requireSame(t, "namespace after Close", before, n.snapshot(t))
 }
 
 func TestFailedUpdateKeepsThePreviousConfig(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "ovl0")
-	before := snapshot(t, n.h)
+	before := n.snapshot(t)
 	c := n.configurator(t)
 	if err := c.Apply(context.Background(), fullConfig()); err != nil {
 		t.Fatal(err)
 	}
-	applied := snapshot(t, n.h)
+	applied := n.snapshot(t)
 
 	update := updatedConfig()
 	update.Routes = append(update.Routes, badRoute)
 	if err := c.Apply(context.Background(), update); err == nil {
 		t.Fatal("Apply with an unreachable gateway succeeded")
 	}
-	requireSame(t, "namespace after the failed update", applied, snapshot(t, n.h))
+	requireSame(t, "namespace after the failed update", applied, n.snapshot(t))
 
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
-	requireSame(t, "namespace after Close", before, snapshot(t, n.h))
+	requireSame(t, "namespace after Close", before, n.snapshot(t))
 }
 
 // updatedConfig differs from fullConfig in every way Apply has to converge:
@@ -575,7 +590,7 @@ var updatedConfigRoutes = []string{
 func TestApplyConverges(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "ovl0")
-	before := snapshot(t, n.h)
+	before := n.snapshot(t)
 	c := n.configurator(t)
 	if err := c.Apply(context.Background(), fullConfig()); err != nil {
 		t.Fatal(err)
@@ -584,7 +599,7 @@ func TestApplyConverges(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireSame(t, "routes after the update", updatedConfigRoutes, ownRoutes(t, n.h))
-	got := snapshot(t, n.h)
+	got := n.snapshot(t)
 	for _, want := range []string{"addr ovl0 100.64.0.7/10", "addr ovl0 fd12:3456:789a::8/48", "link ovl0 mtu 1420 up=true"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("missing %s", want)
@@ -598,7 +613,7 @@ func TestApplyConverges(t *testing.T) {
 	if err := c.Apply(context.Background(), netcfg.Config{}); err != nil {
 		t.Fatal(err)
 	}
-	requireSame(t, "namespace after an empty config", before, snapshot(t, n.h))
+	requireSame(t, "namespace after an empty config", before, n.snapshot(t))
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -615,7 +630,7 @@ func TestForeignStateIsNeverTouched(t *testing.T) {
 	n.ip(t, "route", "add", "10.90.0.0/16", "dev", "ovl0", "metric", "10", "proto", "static")
 	n.ip(t, "route", "add", "10.91.0.0/16", "dev", "ovl0", "proto", "static")
 	n.ip(t, "-6", "route", "add", "fd91::/48", "dev", "ovl0", "proto", "static")
-	before := snapshot(t, n.h)
+	before := n.snapshot(t)
 
 	c := n.configurator(t)
 	cfg := netcfg.Config{
@@ -625,7 +640,7 @@ func TestForeignStateIsNeverTouched(t *testing.T) {
 	if err := c.Apply(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
-	applied := snapshot(t, n.h)
+	applied := n.snapshot(t)
 
 	for _, r := range []netcfg.Route{
 		{Dst: pfx("10.91.0.0/16"), Gateway: addr("100.64.0.1")},
@@ -637,7 +652,7 @@ func TestForeignStateIsNeverTouched(t *testing.T) {
 		if err := c.Apply(context.Background(), bad); !errors.Is(err, netcfg.ErrConflict) {
 			t.Errorf("Apply over a foreign %v: %v, want ErrConflict", r, err)
 		}
-		requireSame(t, "namespace after the conflict", applied, snapshot(t, n.h))
+		requireSame(t, "namespace after the conflict", applied, n.snapshot(t))
 	}
 	// The kernel holds one prefix length per address: wanting another one
 	// would mean changing someone else's address.
@@ -647,13 +662,13 @@ func TestForeignStateIsNeverTouched(t *testing.T) {
 		if err := c.Apply(context.Background(), bad); !errors.Is(err, netcfg.ErrConflict) {
 			t.Errorf("Apply with %v over a foreign address: %v, want ErrConflict", p, err)
 		}
-		requireSame(t, "namespace after the conflict", applied, snapshot(t, n.h))
+		requireSame(t, "namespace after the conflict", applied, n.snapshot(t))
 	}
 
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
-	requireSame(t, "namespace after Close", before, snapshot(t, n.h))
+	requireSame(t, "namespace after Close", before, n.snapshot(t))
 }
 
 // TestMain doubles as a process that applies a config and dies without
@@ -736,7 +751,7 @@ func TestTakesOverRoutesLeftByACrash(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "ovl0")
 	n.crash(t, "full")
-	leftovers := snapshot(t, n.h)
+	leftovers := n.snapshot(t)
 	requireSame(t, "routes left by the crash", fullConfigRoutes, ownRoutes(t, n.h))
 
 	// The new run's config differs: an IPv6 route moves to another gateway
@@ -755,7 +770,7 @@ func TestTakesOverRoutesLeftByACrash(t *testing.T) {
 	if err := c.Apply(context.Background(), bad); err == nil {
 		t.Fatal("Apply with an unreachable gateway succeeded")
 	}
-	requireSame(t, "namespace after the failed takeover", leftovers, snapshot(t, n.h))
+	requireSame(t, "namespace after the failed takeover", leftovers, n.snapshot(t))
 
 	if err := c.Apply(context.Background(), cfg); err != nil {
 		t.Fatal(err)
@@ -770,7 +785,7 @@ func TestTakesOverRoutesLeftByACrash(t *testing.T) {
 	requireSame(t, "routes after Close", nil, ownRoutes(t, n.h))
 	// The addresses can't be told from someone else's: used, not owned,
 	// so they stay (a TUN takes its addresses along when it goes).
-	if got := snapshot(t, n.h); !slices.Contains(got, "addr ovl0 100.64.0.7/10") {
+	if got := n.snapshot(t); !slices.Contains(got, "addr ovl0 100.64.0.7/10") {
 		t.Error("Close removed an address it didn't add")
 	}
 }
@@ -812,13 +827,13 @@ func TestReApplyAfterACrashIsLinear(t *testing.T) {
 func TestReApplyRepairsOutsideChanges(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "ovl0")
-	before := snapshot(t, n.h)
+	before := n.snapshot(t)
 	c := n.configurator(t)
 	ctx := context.Background()
 	if err := c.Apply(ctx, fullConfig()); err != nil {
 		t.Fatal(err)
 	}
-	applied := snapshot(t, n.h)
+	applied := n.snapshot(t)
 
 	for _, outside := range [][]string{
 		{"route", "del", "10.79.0.0/16"},
@@ -831,7 +846,7 @@ func TestReApplyRepairsOutsideChanges(t *testing.T) {
 		if err := c.Apply(ctx, fullConfig()); err != nil {
 			t.Fatalf("Apply after ip %v: %v", outside, err)
 		}
-		requireSame(t, fmt.Sprintf("namespace after ip %v and Apply", outside), applied, snapshot(t, n.h))
+		requireSame(t, fmt.Sprintf("namespace after ip %v and Apply", outside), applied, n.snapshot(t))
 	}
 
 	// The owner recreates the interface: everything that went with the old
@@ -849,12 +864,12 @@ func TestReApplyRepairsOutsideChanges(t *testing.T) {
 	}
 	requireSame(t, "routes on the recreated interface", fullConfigRoutes, ownRoutes(t, n.h))
 	// A new interface has a new MAC address, so a new link-local address.
-	requireSame(t, "namespace on the recreated interface", withoutLinkLocal(applied), withoutLinkLocal(snapshot(t, n.h)))
+	requireSame(t, "namespace on the recreated interface", withoutLinkLocal(applied), withoutLinkLocal(n.snapshot(t)))
 
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
-	requireSame(t, "namespace after Close", before, snapshot(t, n.h))
+	requireSame(t, "namespace after Close", before, n.snapshot(t))
 }
 
 // cancelAfter is a context that ends after a number of Err checks, to stop
@@ -874,7 +889,7 @@ func (c cancelAfter) Err() error {
 func TestCancelledApplyLeavesNothing(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "ovl0")
-	before := snapshot(t, n.h)
+	before := n.snapshot(t)
 	c := n.configurator(t)
 	left := &atomic.Int32{}
 	left.Store(5) // the interface, then four routes
@@ -885,7 +900,7 @@ func TestCancelledApplyLeavesNothing(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Apply with a cancelled context: %v, want context.Canceled", err)
 	}
-	requireSame(t, "namespace after the cancelled Apply", before, snapshot(t, n.h))
+	requireSame(t, "namespace after the cancelled Apply", before, n.snapshot(t))
 }
 
 func TestMTUChangedSinceIsKept(t *testing.T) {
@@ -911,7 +926,7 @@ func TestMTUChangedSinceIsKept(t *testing.T) {
 func TestSameRouteTwiceIsRejectedBeforeAnyChange(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "ovl0")
-	before := snapshot(t, n.h)
+	before := n.snapshot(t)
 	c := n.configurator(t)
 	cfg := fullConfig()
 	// Metric 0 is 1024 for IPv6 in the kernel: the same route as fd78::/48.
@@ -923,7 +938,7 @@ func TestSameRouteTwiceIsRejectedBeforeAnyChange(t *testing.T) {
 	if err == nil {
 		t.Fatal("Apply with the same route twice succeeded")
 	}
-	requireSame(t, "namespace", before, snapshot(t, n.h))
+	requireSame(t, "namespace", before, n.snapshot(t))
 }
 
 func TestOneConfiguratorPerOwnerAndNamespace(t *testing.T) {
@@ -977,7 +992,7 @@ func TestAFailedCloseLeavesItsRoutesToTheOwnersNext(t *testing.T) {
 	if err := c.Apply(context.Background(), fullConfig()); err != nil {
 		t.Fatal(err)
 	}
-	applied := snapshot(t, n.h)
+	applied := n.snapshot(t)
 	if err := kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -987,7 +1002,7 @@ func TestAFailedCloseLeavesItsRoutesToTheOwnersNext(t *testing.T) {
 	if err := c.Close(); err != nil {
 		t.Errorf("the second Close: %v", err)
 	}
-	requireSame(t, "namespace after the failed Close", applied, snapshot(t, n.h))
+	requireSame(t, "namespace after the failed Close", applied, n.snapshot(t))
 	next, err := netcfg.NewInNamespace(n.path, netcfg.OwnerOverlay)
 	if err != nil {
 		t.Fatalf("the owner's next configurator: %v", err)
@@ -1001,7 +1016,7 @@ func TestAFailedCloseLeavesItsRoutesToTheOwnersNext(t *testing.T) {
 func TestOwnersNeverTouchEachOther(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "ovl0")
-	before := snapshot(t, n.h)
+	before := n.snapshot(t)
 	ctx := context.Background()
 	// Created first, applies last: it must not take the route-table
 	// owner's route, whatever the order.
@@ -1036,7 +1051,7 @@ func TestOwnersNeverTouchEachOther(t *testing.T) {
 	if err := overlay.Close(); err != nil {
 		t.Fatal(err)
 	}
-	requireSame(t, "namespace after both closed", before, snapshot(t, n.h))
+	requireSame(t, "namespace after both closed", before, n.snapshot(t))
 }
 
 func TestOwnersCrashAndRestartIndependently(t *testing.T) {
@@ -1153,7 +1168,7 @@ func TestIPv6GoesAndComesBackWithTheMTU(t *testing.T) {
 	v4, v6 := netip.MustParsePrefix("100.64.0.7/10"), netip.MustParsePrefix("fd12:3456:789a::7/48")
 	both := netcfg.Config{Interfaces: []netcfg.Interface{{Name: "ovl0", Addrs: []netip.Prefix{v4, v6}, MTU: 1328, Up: true}}}
 	v4only := netcfg.Config{Interfaces: []netcfg.Interface{{Name: "ovl0", Addrs: []netip.Prefix{v4}, MTU: 876, Up: true}}}
-	has := func(p netip.Prefix) bool { return slices.Contains(snapshot(t, n.h), "addr ovl0 "+p.String()) }
+	has := func(p netip.Prefix) bool { return slices.Contains(n.snapshot(t), "addr ovl0 "+p.String()) }
 	for i, step := range []struct {
 		cfg    netcfg.Config
 		withV6 bool
@@ -1162,7 +1177,7 @@ func TestIPv6GoesAndComesBackWithTheMTU(t *testing.T) {
 			t.Fatalf("step %d: %v", i, err)
 		}
 		if !has(v4) || has(v6) != step.withV6 {
-			t.Fatalf("step %d: addresses %v", i, snapshot(t, n.h))
+			t.Fatalf("step %d: addresses %v", i, n.snapshot(t))
 		}
 	}
 	if err := c.Close(); err != nil {

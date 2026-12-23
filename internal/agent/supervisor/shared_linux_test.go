@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -268,7 +269,7 @@ func TestTwoSpacesShareAListener(t *testing.T) {
 	}
 	waitReady(t, s, spA.ID, spB.ID)
 	for _, sp := range []sharedSpace{spA, spB} {
-		eventually(t, 10*time.Second, "the worker serving the listener", func() error {
+		supervisor.Await(t, 10*time.Second, "the worker serving the listener", func() error {
 			if !hasLine(s, sp.ID, "listeners 1") || !hasLine(s, sp.ID, "config links=") {
 				return fmt.Errorf("output %q", s.Output(sp.ID))
 			}
@@ -295,7 +296,7 @@ func TestTwoSpacesShareAListener(t *testing.T) {
 	for _, n := range []int{1, udp.Overhead, 200, 1400} {
 		_, _ = raw.Write(randomBytes(n))
 	}
-	eventually(t, 5*time.Second, "the strangers turned away", func() error {
+	supervisor.Await(t, 5*time.Second, "the strangers turned away", func() error {
 		if ls := s.Listeners(); len(ls) != 1 || ls[0].Unauthenticated != 6 {
 			return fmt.Errorf("listeners %+v", ls)
 		}
@@ -314,7 +315,7 @@ func TestTwoSpacesShareAListener(t *testing.T) {
 	for _, sp := range []sharedSpace{spA, spB} {
 		for _, d := range sp.Dialers {
 			id := transport.Identity{Space: transport.SpaceID(sp.ID), Node: transport.NodeID(d.Node)}
-			eventually(t, 5*time.Second, "the link at its worker", func() error {
+			supervisor.Await(t, 5*time.Second, "the link at its worker", func() error {
 				if !hasLine(s, sp.ID, "accepted "+id.String()) || !hasLine(s, sp.ID, "packet "+id.String()+" hello from "+d.Node.String()) {
 					return fmt.Errorf("output %q", probeLines(s, sp.ID))
 				}
@@ -354,7 +355,7 @@ func TestTwoSpacesShareAListener(t *testing.T) {
 				t.Errorf("space %s accepted a link of %s", sp.ID, id)
 			}
 		}
-		eventually(t, 5*time.Second, "the worker's counters", func() error {
+		supervisor.Await(t, 5*time.Second, "the worker's counters", func() error {
 			want := fmt.Sprintf("counters delivered=%d unauthenticated=0 replayed=0", len(sp.Dialers))
 			if got := lastLine(s, sp.ID, "counters "); got != want {
 				return fmt.Errorf("%q, want %q", got, want)
@@ -362,7 +363,7 @@ func TestTwoSpacesShareAListener(t *testing.T) {
 			return nil
 		})
 		// The worker gets its space's counters for its telemetry.
-		eventually(t, 5*time.Second, "the counters at the worker", func() error {
+		supervisor.Await(t, 5*time.Second, "the counters at the worker", func() error {
 			want := fmt.Sprintf("shared forwarded=%d replies=%d replayed=0", len(sp.Dialers), len(sp.Dialers))
 			if got := lastLine(s, sp.ID, "shared "); got != want {
 				return fmt.Errorf("%q, want %q", got, want)
@@ -411,19 +412,16 @@ func runSharedSupervisor() int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	ready := false
-	for !ready {
-		select {
-		case <-ctx.Done():
-			return 1
-		case <-time.After(50 * time.Millisecond):
-		}
-		ready = true
+	if err := supervisor.Heard.Until(40*time.Second, func() error {
 		for _, sp := range setup.Spaces {
 			if !hasLine(s, sp.ID, "listeners 1") {
-				ready = false
+				return errors.New("a worker isn't serving")
 			}
 		}
+		return nil
+	}); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
 	}
 	var pids []string
 	for _, w := range s.Workers() {
@@ -581,7 +579,7 @@ func TestSharedListenerThroughput(t *testing.T) {
 		return p
 	}
 	snapshot := func() (supervisor.SharedCounters, uint64, uint64) {
-		time.Sleep(300 * time.Millisecond) // the next reports
+		time.Sleep(300 * time.Millisecond) //nolint:forbidigo // the next reports, make lab-perf only
 		mu.Lock()
 		defer mu.Unlock()
 		return counters, routed, lastBytes
@@ -638,9 +636,9 @@ func TestSharedListenerThroughput(t *testing.T) {
 		stop = make(chan struct{})
 		wg.Add(1)
 		go send(packet("bulk"))
-		time.Sleep(time.Second) // warm up
+		time.Sleep(time.Second) //nolint:forbidigo // warm up
 		b0, t0 := sample()
-		time.Sleep(4 * time.Second)
+		time.Sleep(4 * time.Second) //nolint:forbidigo // the window measured
 		b1, t1 := sample()
 		close(stop)
 		wg.Wait()
@@ -670,9 +668,9 @@ func TestSharedListenerThroughput(t *testing.T) {
 		stop = make(chan struct{})
 		wg.Add(1)
 		go send(packet("echo"))
-		time.Sleep(time.Second)
+		time.Sleep(time.Second) //nolint:forbidigo // warm up
 		e0, s0 := echoed.Load(), time.Now()
-		time.Sleep(4 * time.Second)
+		time.Sleep(4 * time.Second) //nolint:forbidigo // the window measured
 		e1, s1 := echoed.Load(), time.Now()
 		close(stop)
 		wg.Wait()
@@ -685,7 +683,7 @@ func TestSharedListenerThroughput(t *testing.T) {
 		m.loss, m.workerLoss = paced()
 		m.oneWay = oneWay()
 		m.echo = echo()
-		time.Sleep(time.Second) // the last echoes drain
+		time.Sleep(time.Second) //nolint:forbidigo // the last echoes drain
 		return m
 	}
 
@@ -841,7 +839,7 @@ func TestFirstDatagramAfterStartReachesTheWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := transport.Identity{Space: transport.SpaceID(sp.ID), Node: transport.NodeID(d.Node)}
-	eventually(t, 5*time.Second, "the first datagram at the worker", func() error {
+	supervisor.Await(t, 5*time.Second, "the first datagram at the worker", func() error {
 		if got := sharedOf(s, sp.ID); got.NoWorker != 0 {
 			return fmt.Errorf("dropped for lack of a worker: %+v", got)
 		}
@@ -887,42 +885,27 @@ func TestWorkerNotAnsweringListenersIsRestarted(t *testing.T) {
 	waitReady(t, s, space)
 	// Every Listeners message so far answered: the kill can come only
 	// from the send below.
-	eventually(t, 10*time.Second, "the startup's Listeners answered", func() error {
-		if sent, answered, ok := supervisor.ListenersAnswered(s, space); !ok || sent == 0 || answered != sent {
-			return fmt.Errorf("attached %v, %d sent, %d answered", ok, sent, answered)
-		}
-		return nil
-	})
-	first, _ := info(s, space)
+	supervisor.AwaitListenersAnswered(t, s, space)
 	begin := time.Now()
-	set := make(chan error, 1)
-	go func() {
-		set <- s.SetListeners([]supervisor.Listener{
-			{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", sharedPort)},
-			{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", sharedPort+1)},
-		})
-	}()
-	// Alive until StopTimeout after the send, less a poll's slack.
-	for time.Since(begin) < opts.StopTimeout-200*time.Millisecond {
-		if w, _ := info(s, space); w.Starts != first.Starts || w.LastExitReason != first.LastExitReason {
-			t.Fatalf("killed %v after the send, want StopTimeout %v: %+v", time.Since(begin), opts.StopTimeout, w)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if err := <-set; err != nil {
+	if err := s.SetListeners([]supervisor.Listener{
+		{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", sharedPort)},
+		{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", sharedPort+1)},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if took := time.Since(begin); took > opts.StopTimeout+time.Second {
 		t.Fatalf("SetListeners took %v, want at most StopTimeout %v", took, opts.StopTimeout)
 	}
-	eventually(t, 2*opts.StopTimeout, "the worker killed", func() error {
+	supervisor.Await(t, 2*opts.StopTimeout, "the worker killed", func() error {
 		if w, _ := info(s, space); w.LastExitReason != supervisor.ExitUnresponsive || !strings.Contains(w.LastExit, "listeners") {
 			return fmt.Errorf("got %+v, want exit %q over the listeners", w, supervisor.ExitUnresponsive)
 		}
 		return nil
 	})
-	t.Logf("killed after %v", time.Since(begin))
-	eventually(t, 25*time.Second, "the worker restarted", func() error {
+	if took := time.Since(begin); took < opts.StopTimeout {
+		t.Errorf("killed %v after the send, want StopTimeout %v", took, opts.StopTimeout)
+	}
+	supervisor.Await(t, 25*time.Second, "the worker restarted", func() error {
 		if w, _ := info(s, space); w.Starts < 2 || !w.Ready {
 			return fmt.Errorf("got %+v, want a second start, ready", w)
 		}
@@ -935,7 +918,7 @@ func TestWorkerNotAnsweringListenersIsRestarted(t *testing.T) {
 func TestUnsolicitedListenersAnswerIsAProtocolError(t *testing.T) {
 	needsLab(t)
 	s, space, _ := startAnswering(t, answerTwice)
-	eventually(t, 10*time.Second, "the worker ended over the extra answer", func() error {
+	supervisor.Await(t, 10*time.Second, "the worker ended over the extra answer", func() error {
 		if w, _ := info(s, space); w.LastExitReason != supervisor.ExitProtocolError {
 			return fmt.Errorf("got %+v, want exit %q", w, supervisor.ExitProtocolError)
 		}
@@ -970,36 +953,14 @@ func TestWorkerIsReadyOnceRoutedTo(t *testing.T) {
 	if err := s.SetSpaces(spacesOf(space)); err != nil {
 		t.Fatal(err)
 	}
-	begin := time.Now()
-	returned := make(chan error, 1)
-	go func() {
-		returned <- s.SetListeners([]supervisor.Listener{{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", sharedPort)}})
-	}()
-	var started time.Time
-	for deadline := begin.Add(2*slowAnswer + opts.StopTimeout); ; time.Sleep(10 * time.Millisecond) {
-		select {
-		case err := <-returned:
-			if err != nil {
-				t.Fatal(err)
-			}
-			if w, _ := info(s, space); !w.Ready || w.Starts != 1 {
-				t.Fatalf("SetListeners returned after %v with the worker %+v, want it ready, started once", time.Since(begin), w)
-			}
-			return
-		default:
-		}
-		w, _ := info(s, space)
-		if w.PID != 0 && started.IsZero() {
-			started = time.Now()
-		}
-		if w.Ready && time.Since(started) < slowAnswer/2 {
-			t.Fatalf("ready %v after its process started, want not before it answered the listeners (%v): %+v", time.Since(started), slowAnswer, w)
-		}
-		if w.LastExit != "" {
-			t.Fatalf("the worker ended: %s", w.LastExit)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("SetListeners still waiting after %v, want it back once the worker answered", time.Since(begin))
-		}
+	if err := s.SetListeners([]supervisor.Listener{{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", sharedPort)}}); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := info(s, space)
+	if !w.Ready || w.Starts != 1 || w.LastExit != "" {
+		t.Fatalf("SetListeners returned with the worker %+v, want it ready, started once", w)
+	}
+	if took := w.ReadyAt.Sub(w.StartedAt); took < slowAnswer {
+		t.Errorf("ready %v after its process started, want not before it answered the listeners (%v)", took, slowAnswer)
 	}
 }

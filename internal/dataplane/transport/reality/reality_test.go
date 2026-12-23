@@ -52,30 +52,28 @@ func dial(t *testing.T, tr *Transport, address string, k keys, id []byte) (trans
 	return l, err
 }
 
-func expectNoAccept(t *testing.T, l transport.Listener) {
+// acceptsNext says that l accepted nothing before, by the order of its
+// Accepts: a new dial of id's is the next one.
+func acceptsNext(t *testing.T, l transport.Listener, tr *Transport, address string, k keys, id []byte) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	if _, id, err := l.Accept(ctx); err == nil {
-		t.Errorf("accepted %s", id)
+	far, err := dial(t, tr, address, k, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := accept(t, l)
+	_ = far.WritePacket([]byte("the next one"))
+	buf := make([]byte, 64)
+	if n, err := link.ReadPacket(buf); err != nil || string(buf[:n]) != "the next one" {
+		t.Errorf("the listener's next Accept wasn't the next dial's: read %q, %v", buf[:n], err)
 	}
 }
 
 // splicedWhole waits for the target to have received exactly what the
 // dialer sent through tp, and reports whether it did.
 func splicedWhole(tg *target, tp *tap) bool {
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		for _, s := range tp.captured() {
-			for _, r := range tg.received() {
-				if len(s) > 0 && bytes.Equal(r, s) {
-					return true
-				}
-			}
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	return false
+	return tg.await(func(sent []byte) bool {
+		return len(sent) > 0 && slices.ContainsFunc(tp.captured(), func(s []byte) bool { return bytes.Equal(s, sent) })
+	}) != nil
 }
 
 // A wrong short id is spliced to the target, raw and whole, and the dialer
@@ -94,7 +92,7 @@ func TestWrongShortIDIsSplicedToTheTarget(t *testing.T) {
 	if !splicedWhole(theTarget(t), tp) {
 		t.Error("the target didn't receive exactly what the dialer sent")
 	}
-	expectNoAccept(t, l)
+	acceptsNext(t, l, tr, l.Addr().String(), k, right)
 }
 
 // A replayed connection, an authenticated one sent again byte for byte,
@@ -131,7 +129,7 @@ func TestReplayIsSplicedToTheTarget(t *testing.T) {
 	if !theTarget(t).receivedExactly(streams[0]) {
 		t.Error("the replay wasn't spliced to the target raw and whole")
 	}
-	expectNoAccept(t, l)
+	acceptsNext(t, l, tr, l.Addr().String(), k, id)
 }
 
 // A hello sealed outside the listener's time window is refused; one inside
@@ -385,6 +383,7 @@ func TestTheReplayCacheAdmitsOnceAndForgetsWhatLeftTheWindow(t *testing.T) {
 // One short id dialling as fast as it can fills its own share of the
 // replay cache, never the cache: another short id is still admitted.
 func TestOneShortIDFillsOnlyItsOwnReplayShare(t *testing.T) {
+	t.Parallel()
 	c := newReplayCache(time.Minute)
 	at := time.Unix(1_800_000_000, 0)
 	sent := uint32(at.Unix())

@@ -66,13 +66,18 @@ func TestAWorkerThatHoldsItsReportBlocksNobody(t *testing.T) {
 	if err := s.SetSpaces([]supervisor.Space{{ID: a, Config: []byte("two")}}); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, 10*time.Second, "reports again", func() error {
-		b, err := s.Report(a)
-		if err == nil && string(b) != "report 2" && string(b) != "report 3" {
-			err = fmt.Errorf("%q", b)
+	for begin := time.Now(); ; {
+		b, err := s.Report(a) // waits for the worker's answer itself
+		if err == nil {
+			if string(b) != "report 2" && string(b) != "report 3" {
+				t.Fatalf("%q", b)
+			}
+			break
 		}
-		return err
-	})
+		if time.Since(begin) > 10*time.Second {
+			t.Fatalf("no report again: %v", err)
+		}
+	}
 	if w, _ := info(s, a); w.PID != pid {
 		t.Errorf("the worker was restarted: %+v", w)
 	}

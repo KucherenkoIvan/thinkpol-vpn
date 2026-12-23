@@ -5,17 +5,21 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"os"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
@@ -25,6 +29,14 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
+
+// A collected WireGuard peer's finalizer uses its bubble's channels, which
+// panics outside of it: nothing is collected here (600 MB a run, so mind
+// -count).
+func TestMain(m *testing.M) {
+	debug.SetGCPercent(-1)
+	os.Exit(m.Run())
+}
 
 // fastPaths are path timings several times faster than the defaults. A
 // suspect link waits a second for an answer: a busy machine can hold a
@@ -216,7 +228,7 @@ func (n *runningNode) ping(t *testing.T, src, dst netip.Addr) {
 // applied: nothing to retry, the last Apply good.
 func (n *runningNode) applied(t *testing.T, version uint64) {
 	t.Helper()
-	eventually(t, func() bool {
+	soon(t, func() bool {
 		st := n.status()
 		return st.MapVersion == version && st.DataPlane != nil && !st.Retrying && st.DataPlane.LastApplyError == ""
 	})
@@ -225,7 +237,7 @@ func (n *runningNode) applied(t *testing.T, version uint64) {
 // refused waits until the status counts count maps refused.
 func (n *runningNode) refused(t *testing.T, count uint64) {
 	t.Helper()
-	eventually(t, func() bool { return n.status().MapsRefused == count })
+	soon(t, func() bool { return n.status().MapsRefused == count })
 }
 
 // logMatches reports whether log has a line matching pattern.
@@ -244,130 +256,137 @@ func memoryRegistry(t *testing.T) (*memory.Network, *transport.Registry) {
 }
 
 func TestDataPlaneRunsAndFollowsTheMap(t *testing.T) {
-	s := newTestSpace(t)
-	net, reg := memoryRegistry(t)
-	a := startNode(t, reg, s.a, s.verified(t, 1))
-	b := startNode(t, reg, s.b, s.verified(t, 1))
-	a4, a6 := overlay(1)
-	b4, b6 := overlay(2)
-	b.ping(t, b4, a4)
-	b.ping(t, b6, a6)
-	a.ping(t, a4, b4)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		net, reg := memoryRegistry(t)
+		a := startNode(t, reg, s.a, s.verified(t, 1))
+		b := startNode(t, reg, s.b, s.verified(t, 1))
+		a4, a6 := overlay(1)
+		b4, b6 := overlay(2)
+		b.ping(t, b4, a4)
+		b.ping(t, b6, a6)
+		a.ping(t, a4, b4)
 
-	// Version 2 moves a's listener: a closes the old one and opens the new
-	// one, b dials the new address.
-	old := s.listen
-	s.listen = netip.MustParseAddrPort("192.0.2.1:4600")
-	v2 := s.build(t, 2)
-	a.maps <- v2
-	b.maps <- v2
-	a.applied(t, 2)
-	eventually(t, func() bool { return canListen(net, old) })
-	b.ping(t, b4, a4)
-	if canListen(net, s.listen) {
-		t.Fatal("a doesn't listen on its new address")
-	}
+		// Version 2 moves a's listener: a closes the old one and opens the new
+		// one, b dials the new address.
+		old := s.listen
+		s.listen = netip.MustParseAddrPort("192.0.2.1:4600")
+		v2 := s.build(t, 2)
+		a.maps <- v2
+		b.maps <- v2
+		a.applied(t, 2)
+		soon(t, func() bool { return canListen(net, old) })
+		b.ping(t, b4, a4)
+		if canListen(net, s.listen) {
+			t.Fatal("a doesn't listen on its new address")
+		}
 
-	// Older and tampered maps leave the node on version 2; only the
-	// tampered one counts as refused, and the maps are taken in order.
-	a.maps <- s.build(t, 1)
-	bad := s.build(t, 3)
-	bad[len(bad)-1] ^= 1
-	a.maps <- bad
-	a.refused(t, 1)
-	if v := a.status().MapVersion; v != 2 {
-		t.Fatalf("on version %d after an older and a tampered map", v)
-	}
-	a.ping(t, a4, b4)
+		// Older and tampered maps leave the node on version 2; only the
+		// tampered one counts as refused, and the maps are taken in order.
+		a.maps <- s.build(t, 1)
+		bad := s.build(t, 3)
+		bad[len(bad)-1] ^= 1
+		a.maps <- bad
+		a.refused(t, 1)
+		if v := a.status().MapVersion; v != 2 {
+			t.Fatalf("on version %d after an older and a tampered map", v)
+		}
+		a.ping(t, a4, b4)
 
-	// A closed Maps channel only means no more maps.
-	close(a.maps)
-	a.ping(t, a4, b4)
+		// A closed Maps channel only means no more maps.
+		close(a.maps)
+		a.ping(t, a4, b4)
 
-	// Stopping undoes it all: the listener goes.
-	a.stop()
-	if err := <-a.done; err != nil {
-		t.Fatal(err)
-	}
-	a.done <- nil // for the cleanup
-	if !canListen(net, s.listen) {
-		t.Fatal("a's listener outlived the data plane")
-	}
+		// Stopping undoes it all: the listener goes.
+		a.stop()
+		if err := <-a.done; err != nil {
+			t.Fatal(err)
+		}
+		a.done <- nil // for the cleanup
+		if !canListen(net, s.listen) {
+			t.Fatal("a's listener outlived the data plane")
+		}
+	})
 }
 
 // The same map given again (a SIGHUP, a touched file) is no refusal: the
 // count says only what was invalid or not the node's.
 func TestARepeatedMapIsNotARefusal(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	a := startNode(t, reg, s.a, s.verified(t, 1))
-	a.applied(t, 1)
-	a.maps <- s.build(t, 1)
-	bad := s.build(t, 2)
-	bad[len(bad)-1] ^= 1
-	a.maps <- bad
-	// Taken in order: version 2 is applied once both went before it.
-	a.maps <- s.build(t, 2)
-	a.applied(t, 2)
-	if n := a.status().MapsRefused; n != 1 {
-		t.Errorf("%d maps refused, want the tampered one alone", n)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		a := startNode(t, reg, s.a, s.verified(t, 1))
+		a.applied(t, 1)
+		a.maps <- s.build(t, 1)
+		bad := s.build(t, 2)
+		bad[len(bad)-1] ^= 1
+		a.maps <- bad
+		// Taken in order: version 2 is applied once both went before it.
+		a.maps <- s.build(t, 2)
+		a.applied(t, 2)
+		if n := a.status().MapsRefused; n != 1 {
+			t.Errorf("%d maps refused, want the tampered one alone", n)
+		}
+	})
 }
 
 // A node removed from its space stops its data plane and stays idle; a
 // later map that has it again brings it back.
 func TestDataPlaneStopsWhileRemoved(t *testing.T) {
-	s := newTestSpace(t)
-	net, reg := memoryRegistry(t)
-	a := startNode(t, reg, s.a, s.verified(t, 1))
-	b := startNode(t, reg, s.b, s.verified(t, 1))
-	a4, _ := overlay(1)
-	b4, _ := overlay(2)
-	b.ping(t, b4, a4)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		net, reg := memoryRegistry(t)
+		a := startNode(t, reg, s.a, s.verified(t, 1))
+		b := startNode(t, reg, s.b, s.verified(t, 1))
+		a4, _ := overlay(1)
+		b4, _ := overlay(2)
+		b.ping(t, b4, a4)
 
-	without := s.buildWithout(t, 2, s.a)
-	a.maps <- without
-	b.maps <- without
-	a.events.are(t, Event{EventTunnelRunning, 1}, Event{EventRemovedFromSpace, 2})
-	if st := a.status(); !st.Removed || st.DataPlane != nil {
-		t.Fatalf("removed: %+v", st)
-	}
-	eventually(t, func() bool { return canListen(net, s.listen) })
-	b.applied(t, 2)
-	// Taken, so an older map with the node doesn't bring it back (the
-	// next map is taken once the older one was).
-	a.maps <- s.build(t, 1)
-	// Removed once, said once.
-	a.maps <- s.buildWithout(t, 3, s.a)
-	eventually(t, func() bool { return a.status().MapVersion == 3 })
-	if a.tuns.Load() != 1 {
-		t.Fatal("a restarted on an older map")
-	}
-	if c := strings.Count(a.log.String(), "removed from space"); c != 1 {
-		t.Fatalf("%d removal messages", c)
-	}
+		without := s.buildWithout(t, 2, s.a)
+		a.maps <- without
+		b.maps <- without
+		a.events.are(t, Event{EventTunnelRunning, 1}, Event{EventRemovedFromSpace, 2})
+		if st := a.status(); !st.Removed || st.DataPlane != nil {
+			t.Fatalf("removed: %+v", st)
+		}
+		soon(t, func() bool { return canListen(net, s.listen) })
+		b.applied(t, 2)
+		// Taken, so an older map with the node doesn't bring it back (the
+		// next map is taken once the older one was).
+		a.maps <- s.build(t, 1)
+		// Removed once, said once.
+		a.maps <- s.buildWithout(t, 3, s.a)
+		soon(t, func() bool { return a.status().MapVersion == 3 })
+		if a.tuns.Load() != 1 {
+			t.Fatal("a restarted on an older map")
+		}
+		if c := strings.Count(a.log.String(), "removed from space"); c != 1 {
+			t.Fatalf("%d removal messages", c)
+		}
 
-	v4 := s.build(t, 4)
-	a.maps <- v4
-	b.maps <- v4
-	a.events.are(t, Event{EventTunnelRunning, 1}, Event{EventRemovedFromSpace, 2}, Event{EventBackInSpace, 4}, Event{EventTunnelRunning, 4})
-	a.applied(t, 4)
-	b.ping(t, b4, a4)
-	if a.tuns.Load() != 2 {
-		t.Fatalf("%d TUNs, want the data plane started twice", a.tuns.Load())
-	}
+		v4 := s.build(t, 4)
+		a.maps <- v4
+		b.maps <- v4
+		a.events.are(t, Event{EventTunnelRunning, 1}, Event{EventRemovedFromSpace, 2}, Event{EventBackInSpace, 4}, Event{EventTunnelRunning, 4})
+		a.applied(t, 4)
+		b.ping(t, b4, a4)
+		if a.tuns.Load() != 2 {
+			t.Fatalf("%d TUNs, want the data plane started twice", a.tuns.Load())
+		}
+	})
 }
 
-// failingConfigurator fails Apply while failing is set; it blocks Apply
-// until ctx ends while blocking is set.
+// failingConfigurator fails Apply while failing is set. With blocked set,
+// an Apply tells it and then waits for ctx's end.
 type failingConfigurator struct {
-	failing, blocking atomic.Bool
-	applies, closes   atomic.Int32
+	failing atomic.Bool
+	blocked chan struct{}
+	closes  atomic.Int32
 }
 
 func (c *failingConfigurator) Apply(ctx context.Context, _ netcfg.Config) error {
-	c.applies.Add(1)
-	if c.blocking.Load() {
+	if c.blocked != nil {
+		c.blocked <- struct{}{}
 		<-ctx.Done()
 		return ctx.Err()
 	}
@@ -392,46 +411,46 @@ func (c *failingConfigurator) Watch(context.Context) (<-chan struct{}, error) {
 func (c *failingConfigurator) Close() error { c.closes.Add(1); return nil }
 
 func TestAFailedApplyIsRetried(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	ifc := &failingConfigurator{}
-	n := newRunningNode()
-	n.ifc = ifc
-	n.run(t, n.dataPlane(reg, s.a, s.verified(t, 1)))
-	n.applied(t, 1)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		ifc := &failingConfigurator{}
+		n := newRunningNode()
+		n.ifc = ifc
+		n.run(t, n.dataPlane(reg, s.a, s.verified(t, 1)))
+		n.applied(t, 1)
 
-	ifc.failing.Store(true)
-	n.maps <- s.build(t, 2)
-	eventually(t, func() bool { st := n.status(); return st.MapVersion == 2 && st.Retrying })
-	failedAt := time.Now()
-	ifc.failing.Store(false)
-	n.applied(t, 2)
-	// Retried on the data plane's own retryAfter, not the default: a few
-	// testRetry on an idle machine, and still far below RetryAfter on one
-	// busy with other tests.
-	if since := time.Since(failedAt); since > RetryAfter/2 {
-		t.Fatalf("retried after %v", since)
-	}
+		ifc.failing.Store(true)
+		n.maps <- s.build(t, 2)
+		soon(t, func() bool { st := n.status(); return st.MapVersion == 2 && st.Retrying })
+		ifc.failing.Store(false)
+		// Retried on the data plane's own retryAfter, not the default.
+		bubble.Pass(testRetry)
+		if st := n.status(); st.Retrying || st.DataPlane.LastApplyError != "" {
+			t.Fatalf("after retryAfter: %+v", st)
+		}
+	})
 }
 
 func TestAShutdownDuringTheFirstApplyIsNoFailure(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	ifc := &failingConfigurator{}
-	ifc.blocking.Store(true)
-	n := newRunningNode()
-	n.ifc = ifc
-	go func() { n.done <- RunDataPlane(n.ctx, n.dataPlane(reg, s.a, s.verified(t, 1))) }()
-	eventually(t, func() bool { return ifc.applies.Load() > 0 })
-	n.stop()
-	if err := <-n.done; err != nil {
-		t.Fatalf("got %v", err)
-	}
-	// Its connection is down with it.
-	n.noRefusals(t)
-	if n.conn.state != TunnelStopped {
-		t.Errorf("connection %s after a shutdown during the first start", n.conn.state)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		ifc := &failingConfigurator{blocked: make(chan struct{})}
+		n := newRunningNode()
+		n.ifc = ifc
+		go func() { n.done <- RunDataPlane(n.ctx, n.dataPlane(reg, s.a, s.verified(t, 1))) }()
+		<-ifc.blocked
+		n.stop()
+		if err := <-n.done; err != nil {
+			t.Fatalf("got %v", err)
+		}
+		// Its connection is down with it.
+		n.noRefusals(t)
+		if n.conn.state != TunnelStopped {
+			t.Errorf("connection %s after a shutdown during the first start", n.conn.state)
+		}
+	})
 }
 
 // flakyInbound is a's memory listener, opened through Open so the test
@@ -468,31 +487,33 @@ func (f *flakyInbound) opens() []time.Time {
 // A listener whose Serve ends on its own is opened again after
 // RetryAfter, not before, and not lost.
 func TestAStoppedListenerIsReopenedAfterRetryAfter(t *testing.T) {
-	s := newTestSpace(t)
-	net, reg := memoryRegistry(t)
-	in := &flakyInbound{net: net, at: s.listen.String()}
-	a := newRunningNode()
-	dp := a.dataPlane(reg, s.a, s.verified(t, 1))
-	dp.Inbound = in
-	a.run(t, dp)
-	b := startNode(t, reg, s.b, s.verified(t, 1))
-	a4, _ := overlay(1)
-	b4, _ := overlay(2)
-	b.ping(t, b4, a4)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		net, reg := memoryRegistry(t)
+		in := &flakyInbound{net: net, at: s.listen.String()}
+		a := newRunningNode()
+		dp := a.dataPlane(reg, s.a, s.verified(t, 1))
+		dp.Inbound = in
+		a.run(t, dp)
+		b := startNode(t, reg, s.b, s.verified(t, 1))
+		a4, _ := overlay(1)
+		b4, _ := overlay(2)
+		b.ping(t, b4, a4)
 
-	in.mu.Lock()
-	killed := time.Now()
-	_ = in.last.Close()
-	in.mu.Unlock()
-	eventually(t, func() bool { return len(in.opens()) == 2 })
-	if gap := in.opens()[1].Sub(killed); gap < testRetry {
-		t.Fatalf("reopened %v after it stopped, before RetryAfter (%v)", gap, testRetry)
-	}
-	b.ping(t, b4, a4)
-	time.Sleep(3 * testRetry)
-	if n := len(in.opens()); n != 2 {
-		t.Fatalf("opened %d times", n)
-	}
+		in.mu.Lock()
+		killed := time.Now()
+		_ = in.last.Close()
+		in.mu.Unlock()
+		soon(t, func() bool { return len(in.opens()) == 2 })
+		if gap := in.opens()[1].Sub(killed); gap < testRetry {
+			t.Fatalf("reopened %v after it stopped, before RetryAfter (%v)", gap, testRetry)
+		}
+		b.ping(t, b4, a4)
+		bubble.Pass(3 * testRetry)
+		if n := len(in.opens()); n != 2 {
+			t.Fatalf("opened %d times", n)
+		}
+	})
 }
 
 func TestDataPlaneRefusesAMapWithoutTheNode(t *testing.T) {
@@ -532,6 +553,25 @@ func TestDataPlaneNeedsItsConnection(t *testing.T) {
 	}
 }
 
+// within is whether cond holds once the node has done what it can at once, or
+// else a second later: a retry, a blob round and WireGuard's first handshake
+// come within it.
+func within(cond func() bool) bool {
+	synctest.Wait()
+	if cond() {
+		return true
+	}
+	bubble.Pass(time.Second)
+	return cond()
+}
+
+func soon(t *testing.T, cond func() bool) {
+	t.Helper()
+	if !within(cond) {
+		t.Fatal("condition not met in time")
+	}
+}
+
 func canListen(net *memory.Network, at netip.AddrPort) bool {
 	l, err := net.Listen(context.Background(), transport.ListenConfig{Address: at.String()}, transport.Admission{Peers: transport.NewPeerTable()})
 	if err != nil {
@@ -541,38 +581,31 @@ func canListen(net *memory.Network, at netip.AddrPort) bool {
 	return true
 }
 
-func eventually(t *testing.T, cond func() bool) {
-	t.Helper()
-	for deadline := time.Now().Add(time.Minute); !cond(); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("condition not met in time")
-		}
-	}
-}
-
 // A start that fails before the route table is taken over (no TUN, no
 // route table) removes what a crashed run left, which would otherwise
 // keep traffic blocked while the node retries.
 func TestAFailedStartClearsACrashedRunsRouteTable(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	n := newRunningNode()
-	dp := n.dataPlane(reg, s.b, s.verified(t, 1))
-	dp.RouteTable = true
-	var cleared atomic.Int32
-	dp.Device.ClearConfig = func(netcfg.Owner) error { cleared.Add(1); return nil }
-	dp.Namespace.NewTUN = func(string, int) (wgtun.Device, error) { return nil, errors.New("no TUN today") }
-	dp.Device.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { panic("not reached") }
-	if err := RunDataPlane(n.ctx, dp); err == nil {
-		t.Fatal("RunDataPlane started without a TUN")
-	}
-	n.noRefusals(t)
-	if n.conn.state != TunnelStopped {
-		t.Errorf("connection %s after a failed first start", n.conn.state)
-	}
-	if cleared.Load() == 0 {
-		t.Error("the failed start left a previous run's route table")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		n := newRunningNode()
+		dp := n.dataPlane(reg, s.b, s.verified(t, 1))
+		dp.RouteTable = true
+		var cleared atomic.Int32
+		dp.Device.ClearConfig = func(netcfg.Owner) error { cleared.Add(1); return nil }
+		dp.Namespace.NewTUN = func(string, int) (wgtun.Device, error) { return nil, errors.New("no TUN today") }
+		dp.Device.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { panic("not reached") }
+		if err := RunDataPlane(n.ctx, dp); err == nil {
+			t.Fatal("RunDataPlane started without a TUN")
+		}
+		n.noRefusals(t)
+		if n.conn.state != TunnelStopped {
+			t.Errorf("connection %s after a failed first start", n.conn.state)
+		}
+		if cleared.Load() == 0 {
+			t.Error("the failed start left a previous run's route table")
+		}
+	})
 }
 
 // closedTUN is a virtual TUN that counts its Closes.
@@ -602,45 +635,48 @@ func TestAFailedStartUndoesWhatItOpened(t *testing.T) {
 		{"first enforce", dataplane.StepRouteTable, true, false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := newTestSpace(t)
-			_, reg := memoryRegistry(t)
-			n := newRunningNode()
-			ifc := &failingConfigurator{}
-			n.ifc = ifc
-			dp := n.dataPlane(reg, s.b, s.verified(t, 1))
-			dp.RouteTable = true
-			var tunCloses, cleared atomic.Int32
-			virtual := dp.Namespace.NewTUN
-			dp.Namespace.NewTUN = func(name string, mtu int) (wgtun.Device, error) {
-				dev, err := virtual(name, mtu)
-				return closedTUN{dev, &tunCloses}, err
-			}
-			dp.Device.ClearConfig = func(netcfg.Owner) error { cleared.Add(1); return nil }
-			table := &wantsTable{}
-			if tc.enforceFails {
-				table.failing = 1
-			}
-			dp.Device.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) {
-				if !tc.tableOpens {
-					return nil, errors.New("no route table today")
+			synctest.Test(t, func(t *testing.T) {
+				s := newTestSpace(t)
+				_, reg := memoryRegistry(t)
+				n := newRunningNode()
+				defer n.stop()
+				ifc := &failingConfigurator{}
+				n.ifc = ifc
+				dp := n.dataPlane(reg, s.b, s.verified(t, 1))
+				dp.RouteTable = true
+				var tunCloses, cleared atomic.Int32
+				virtual := dp.Namespace.NewTUN
+				dp.Namespace.NewTUN = func(name string, mtu int) (wgtun.Device, error) {
+					dev, err := virtual(name, mtu)
+					return closedTUN{dev, &tunCloses}, err
 				}
-				return table, nil
-			}
-			ifc.failing.Store(tc.applyFails)
-			var se *StartError
-			if err := RunDataPlane(n.ctx, dp); !errors.As(err, &se) || se.Step != tc.step {
-				t.Fatalf("got %v, want a StartError at %s", err, tc.step)
-			}
-			if tunCloses.Load() != 1 || ifc.closes.Load() != 1 {
-				t.Errorf("TUN closed %d times, configurator %d times", tunCloses.Load(), ifc.closes.Load())
-			}
-			if table.mu.Lock(); tc.tableOpens && table.closes != 1 {
-				t.Errorf("route table closed %d times", table.closes)
-			}
-			table.mu.Unlock()
-			if got := cleared.Load() > 0; got != tc.wantClear {
-				t.Errorf("a crashed run's table cleared: %v", got)
-			}
+				dp.Device.ClearConfig = func(netcfg.Owner) error { cleared.Add(1); return nil }
+				table := &wantsTable{}
+				if tc.enforceFails {
+					table.failing = 1
+				}
+				dp.Device.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) {
+					if !tc.tableOpens {
+						return nil, errors.New("no route table today")
+					}
+					return table, nil
+				}
+				ifc.failing.Store(tc.applyFails)
+				var se *StartError
+				if err := RunDataPlane(n.ctx, dp); !errors.As(err, &se) || se.Step != tc.step {
+					t.Fatalf("got %v, want a StartError at %s", err, tc.step)
+				}
+				if tunCloses.Load() != 1 || ifc.closes.Load() != 1 {
+					t.Errorf("TUN closed %d times, configurator %d times", tunCloses.Load(), ifc.closes.Load())
+				}
+				if table.mu.Lock(); tc.tableOpens && table.closes != 1 {
+					t.Errorf("route table closed %d times", table.closes)
+				}
+				table.mu.Unlock()
+				if got := cleared.Load() > 0; got != tc.wantClear {
+					t.Errorf("a crashed run's table cleared: %v", got)
+				}
+			})
 		})
 	}
 }

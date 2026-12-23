@@ -17,6 +17,7 @@ import (
 // records the server takes after it. A worker's connections take as many as
 // the listener's own, so the count doesn't tell which one answered.
 func TestAWorkerTakesAsManyChangeCipherSpecsAsTheListener(t *testing.T) {
+	t.Parallel()
 	tr := newTransport(Options{})
 	k := newKeys(t)
 	private, err := ecdh.X25519().NewPrivateKey(k.private)
@@ -48,7 +49,7 @@ func TestAWorkerTakesAsManyChangeCipherSpecsAsTheListener(t *testing.T) {
 		if _, err := c.Write(helloRecord(t, private, shortID(id), uint32(time.Now().Unix()))); err != nil {
 			t.Fatal(err)
 		}
-		// Staying open is an absence: a window, as in expectNoAccept.
+		// Nothing tells that REALITY took the records and waits for more: a window.
 		if answers(300 * time.Millisecond) {
 			t.Fatalf("%s closed on the hello", name)
 		}

@@ -14,7 +14,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 )
 
 // fakeStore is a dynamic store in memory.
@@ -468,33 +471,29 @@ func TestManualServersAreTheUpstreams(t *testing.T) {
 // A change the store notifies is overridden at once, not at the next
 // backstop check; the watch covers the services' and the global keys.
 func TestTheStoresNotificationsTriggerACheck(t *testing.T) {
-	f := aMac(t)
-	events := make(chan struct{}, 1)
-	var watched []string
-	notify := func(_ context.Context, patterns []string) (<-chan struct{}, error) {
-		watched = patterns
-		return events, nil
-	}
-	s, err := setDynamicStore(f, nodeConfig, notify, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Restore() }()
-	if len(watched) == 0 {
-		t.Fatal("nothing watched")
-	}
-	f.put("State:/Network/Service/"+wifiService+"/DNS", dnsDict([]string{"10.0.0.1"}, nil))
-	events <- struct{}{}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if d, _, _ := f.get("State:/Network/Service/" + wifiService + "/DNS"); isOverride(d) {
-			break
+	synctest.Test(t, func(t *testing.T) {
+		f := aMac(t)
+		events := make(chan struct{}, 1)
+		var watched []string
+		notify := func(_ context.Context, patterns []string) (<-chan struct{}, error) {
+			watched = patterns
+			return events, nil
 		}
-		if time.Now().After(deadline) {
+		s, err := setDynamicStore(f, nodeConfig, notify, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Restore() }()
+		if len(watched) == 0 {
+			t.Fatal("nothing watched")
+		}
+		f.put("State:/Network/Service/"+wifiService+"/DNS", dnsDict([]string{"10.0.0.1"}, nil))
+		events <- struct{}{}
+		bubble.Pass(settle)
+		if d, _, _ := f.get("State:/Network/Service/" + wifiService + "/DNS"); !isOverride(d) {
 			t.Fatal("not overridden after the notification")
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	})
 }
 
 // A service with DNS set by hand keeps its own servers (Setup: wins over

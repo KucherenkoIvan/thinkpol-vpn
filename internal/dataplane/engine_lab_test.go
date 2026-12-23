@@ -49,11 +49,11 @@ func inNamespace(ns string, args ...string) ([]byte, error) {
 	return exec.Command("ip", append([]string{"netns", "exec", ns}, args...)...).CombinedOutput()
 }
 
-// addressEvents follows ns's address changes (ip -o monitor address) from
+// addressEvents follows ns's address and link changes (ip -o monitor) from
 // the moment it returns until the test ends: one line per event.
 func addressEvents(t *testing.T, ns string) <-chan string {
 	t.Helper()
-	cmd := exec.Command("ip", "netns", "exec", ns, "ip", "-o", "monitor", "address")
+	cmd := exec.Command("ip", "netns", "exec", ns, "ip", "-o", "monitor", "address", "link")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -308,14 +308,17 @@ func TestNamespacesPingOverTheOverlay(t *testing.T) {
 	if out, err := inNamespace(nodes[a].ns, "ping", "-c", "1", "-W", "1", b.v6.String()); err == nil {
 		t.Fatalf("IPv6 ping crossed an IPv4-only overlay:\n%s", out)
 	}
+	events := addressEvents(t, nodes[a].ns)
 	a.section.Links[0].Endpoints[0] = unshaped
 	if err := nodes[a].engine.Apply(context.Background(), a.section); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "device-a's overlay back at 1280 with IPv6", func() bool {
-		st := nodes[a].engine.Status()
-		return st.IPv6 && st.MTU == 1280
-	})
+	waitForLine(t, events, func(l string) bool {
+		return !strings.HasPrefix(l, "Deleted ") && strings.Contains(l, a.v6.String()+"/48")
+	}, "device-a's IPv6 address coming back")
+	if st := nodes[a].engine.Status(); !st.IPv6 || st.MTU != 1280 {
+		t.Fatalf("unshaped: status %+v, want MTU 1280 with IPv6", st)
+	}
 	nodes[a].ping(t, b.v6)
 	nodes[b].ping(t, a.v6)
 
@@ -376,10 +379,8 @@ func TestTheOverlayComesBackAfterALinkBounce(t *testing.T) {
 	back := func() bool {
 		return strings.Contains(addrs(), a.v6.String()+"/48") && strings.Contains(link(), "mtu 1280")
 	}
-	for deadline := time.Now().Add(wait); !back(); time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("TUN not back after the bounce, want its IPv6 address and MTU 1280:\n%s%s", addrs(), link())
-		}
+	for !back() {
+		waitForLine(t, events, func(string) bool { return true }, "the TUN back with its IPv6 address and MTU 1280")
 	}
 	a.ping(t, s.v4)
 	a.ping(t, s.v6)

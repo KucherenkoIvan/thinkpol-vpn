@@ -7,6 +7,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -26,11 +27,7 @@ type supervisor struct {
 	any     *forwardedConn // a single worker for every space
 }
 
-func newSupervisor(t *testing.T, tr *Transport, address string, peers transport.Peers, camo transport.Camouflage) *supervisor {
-	public, err := net.ListenPacket("udp", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+func newSupervisor(tr *Transport, public net.PacketConn, peers transport.Peers, camo transport.Camouflage) *supervisor {
 	s := &supervisor{public: public, router: tr.PacketRouter(peers), camo: transport.OrDrop(camo), workers: map[transport.SpaceID]*forwardedConn{}}
 	go func() {
 		buf := make([]byte, 65536)
@@ -150,7 +147,7 @@ func TestConformanceBehindSharedListener(t *testing.T) {
 			if address == "" {
 				address = "127.0.0.1:0"
 			}
-			s := newSupervisor(t, tr, address, peers, camouflage)
+			s := newSupervisor(tr, listenUDP(t, address), peers, camouflage)
 			// One worker serves every space here, so the node is down
 			// when it is.
 			w := s.worker(tr, nil, peers, camouflage)
@@ -163,61 +160,65 @@ func TestConformanceBehindSharedListener(t *testing.T) {
 }
 
 func TestWorkersGetOnlyTheirOwnLinks(t *testing.T) {
-	tr := New(Options{})
-	a, b := transporttest.SymmetricPeer(), transporttest.SymmetricPeer()
-	table := transport.NewPeerTable(a.PeerLink, b.PeerLink)
-	camo := &transporttest.Recorder{}
-	s := newSupervisor(t, tr, "127.0.0.1:0", table, camo)
-	defer func() { _ = s.public.Close() }()
-	workers := map[transport.SpaceID]*Listener{}
-	for _, space := range []transport.SpaceID{a.Peer.Space, b.Peer.Space} {
-		workers[space] = s.worker(tr, &space, spacePeers{table, space}, nil)
-		defer func() { _ = workers[space].Close() }()
-	}
+	synctest.Test(t, func(t *testing.T) {
+		tr := New(Options{})
+		a, b := transporttest.SymmetricPeer(), transporttest.SymmetricPeer()
+		table := transport.NewPeerTable(a.PeerLink, b.PeerLink)
+		camo := &transporttest.Recorder{}
+		var lo loopback
+		s := newSupervisor(tr, lo.listen(""), table, camo)
+		defer func() { _ = s.public.Close() }()
+		workers := map[transport.SpaceID]*Listener{}
+		for _, space := range []transport.SpaceID{a.Peer.Space, b.Peer.Space} {
+			workers[space] = s.worker(tr, &space, spacePeers{table, space}, nil)
+			defer func() { _ = workers[space].Close() }()
+		}
 
-	stranger := transporttest.SymmetricPeer()
-	stranger.Peer = a.Peer
-	for _, p := range []transporttest.Peer{a, b, stranger} {
-		l, err := tr.Dial(context.Background(), s.public.LocalAddr().String(), transport.DialConfig{Credential: p.Credential})
-		if err != nil {
-			t.Fatal(err)
+		stranger := transporttest.SymmetricPeer()
+		stranger.Peer = a.Peer
+		for _, p := range []transporttest.Peer{a, b, stranger} {
+			c := lo.dial(s.public.LocalAddr().String())
+			l := tr.dialOn(c, c, transport.DialConfig{Credential: p.Credential})
+			defer func() { _ = l.Close() }()
+			if err := l.WritePacket([]byte("hello from " + p.Peer.String())); err != nil {
+				t.Fatal(err)
+			}
 		}
-		defer func() { _ = l.Close() }()
-		if err := l.WritePacket([]byte("hello from " + p.Peer.String())); err != nil {
-			t.Fatal(err)
+		for space, w := range workers {
+			ctx, cancel := context.WithTimeout(context.Background(), wait)
+			l, id, err := w.Accept(ctx)
+			cancel()
+			if err != nil {
+				t.Fatalf("%s: %v", space, err)
+			}
+			if id.Space != space {
+				t.Fatalf("worker of %s accepted a link of %s", space, id)
+			}
+			buf := make([]byte, transport.MaxPacketSize)
+			n, err := l.ReadPacket(buf)
+			if err != nil || string(buf[:n]) != "hello from "+id.String() {
+				t.Fatalf("%s: read %q, %v", space, buf[:n], err)
+			}
+			ctx, cancel = context.WithTimeout(context.Background(), quiet)
+			if _, id, err := w.Accept(ctx); err == nil {
+				t.Fatalf("worker of %s accepted a second link, of %s", space, id)
+			}
+			cancel()
 		}
-	}
-	for space, w := range workers {
-		ctx, cancel := context.WithTimeout(context.Background(), wait)
-		l, id, err := w.Accept(ctx)
-		cancel()
-		if err != nil {
-			t.Fatalf("%s: %v", space, err)
+		synctest.Wait()
+		if n := camo.Calls(); n != 1 {
+			t.Errorf("%d datagrams reached the camouflage, want the stranger's", n)
 		}
-		if id.Space != space {
-			t.Fatalf("worker of %s accepted a link of %s", space, id)
+		for space, w := range workers {
+			fc := w.pc.(*forwardedConn)
+			fc.mu.Lock()
+			got := fc.received
+			fc.mu.Unlock()
+			if got != 1 {
+				t.Errorf("worker of %s was forwarded %d datagrams, want 1", space, got)
+			}
 		}
-		buf := make([]byte, transport.MaxPacketSize)
-		n, err := l.ReadPacket(buf)
-		if err != nil || string(buf[:n]) != "hello from "+id.String() {
-			t.Fatalf("%s: read %q, %v", space, buf[:n], err)
-		}
-		ctx, cancel = context.WithTimeout(context.Background(), quiet)
-		if _, id, err := w.Accept(ctx); err == nil {
-			t.Fatalf("worker of %s accepted a second link, of %s", space, id)
-		}
-		cancel()
-	}
-	waitFor(t, "the stranger reaching the camouflage", func() bool { return camo.Calls() > 0 })
-	for space, w := range workers {
-		fc := w.pc.(*forwardedConn)
-		fc.mu.Lock()
-		got := fc.received
-		fc.mu.Unlock()
-		if got != 1 {
-			t.Errorf("worker of %s was forwarded %d datagrams, want 1", space, got)
-		}
-	}
+	})
 }
 
 func TestRouterRoutesAndRejects(t *testing.T) {
@@ -415,7 +416,7 @@ func TestAWorkerStartedAfterItsRouterTakesALaggingDialer(t *testing.T) {
 	tr := New(Options{Now: c.now})
 	p := transporttest.SymmetricPeer()
 	table := transport.NewPeerTable(p.PeerLink)
-	s := newSupervisor(t, tr, "127.0.0.1:0", table, nil)
+	s := newSupervisor(tr, listenUDP(t, "127.0.0.1:0"), table, nil)
 	defer func() { _ = s.public.Close() }()
 
 	c.advance(10 * time.Second) // the worker restarts later

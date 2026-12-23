@@ -428,9 +428,9 @@ func (k *failoverLab) breakDuring(to *lab.Node, file, transfer string, cut func(
 func (k *failoverLab) idles() {
 	t := k.t
 	t.Helper()
-	time.Sleep(15 * time.Second)
+	time.Sleep(15 * time.Second) //nolint:forbidigo // nothing says the last of them is over
 	idle := k.dev.Capture(t, "outbound and udp port 4500")
-	time.Sleep(45 * time.Second)
+	time.Sleep(45 * time.Second) //nolint:forbidigo // silence is what is judged
 	if err := idle.Complete(); err != nil {
 		t.Fatal(err)
 	}

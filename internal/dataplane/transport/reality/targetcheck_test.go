@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -94,7 +95,6 @@ func TestAListenerThatCantBindDoesntDialTheTarget(t *testing.T) {
 // however often the listener is retried, and the waits grow: a failing
 // target never becomes a dial on the agent's fixed retry period.
 func TestAFailedTargetCheckBacksOff(t *testing.T) {
-	var dials atomic.Int32
 	site, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -106,11 +106,17 @@ func TestAFailedTargetCheckBacksOff(t *testing.T) {
 			if err != nil {
 				return
 			}
-			dials.Add(1)
 			_ = c.Close() // no TLS: the check fails
 		}
 	}()
-	tr := newTransport(Options{})
+	var dials atomic.Int32
+	count := func(_, address string, _ syscall.RawConn) error {
+		if address == site.Addr().String() {
+			dials.Add(1)
+		}
+		return nil
+	}
+	tr := newTransport(Options{Control: count})
 	now := time.Now()
 	tr.checks.now = func() time.Time { return now }
 	settings := mustMarshal(t, &transportv1.RealityListenSettings{
@@ -124,22 +130,14 @@ func TestAFailedTargetCheckBacksOff(t *testing.T) {
 			t.Fatal("listened with a target that doesn't speak TLS")
 		}
 	}
-	dialsWithin := func(want int32) {
+	dialled := func(want int32) {
 		t.Helper()
-		deadline := time.Now().Add(2 * time.Second)
-		for dials.Load() < want && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
-		// The dials happen inside Listen, which has returned: an extra
-		// one would have been accepted by now, and this settle lets the
-		// accept loop count it.
-		time.Sleep(50 * time.Millisecond)
 		if got := dials.Load(); got != want {
 			t.Fatalf("the target was dialled %d times, want %d", got, want)
 		}
 	}
 	listen()
-	dialsWithin(1)
+	dialled(1)
 	// After the nth failure in a row the wait is within [d/2, d], d
 	// doubling from checkBackoffMin: retried just short of d/2, the
 	// target isn't dialled; retried at d, it is.
@@ -148,10 +146,10 @@ func TestAFailedTargetCheckBacksOff(t *testing.T) {
 		d := checkBackoffMin << (n - 1)
 		now = failedAt.Add(d/2 - time.Second)
 		listen()
-		dialsWithin(int32(n))
+		dialled(int32(n))
 		now = failedAt.Add(d)
 		listen()
-		dialsWithin(int32(n + 1))
+		dialled(int32(n + 1))
 		failedAt = now
 	}
 }

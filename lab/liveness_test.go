@@ -232,7 +232,7 @@ func (k *livenessLink) pathSentIn(t *testing.T, d time.Duration) uint64 {
 		return n
 	}
 	before := read()
-	time.Sleep(d)
+	time.Sleep(d) //nolint:forbidigo // a rate is over a stretch of time
 	return read() - before
 }
 
@@ -397,10 +397,10 @@ func busyLinksSendNoProbes(t *testing.T, k *livenessLink) {
 	// The window opens once the pings have run for 2 s and closes 1 s
 	// before they end: the busy rules hold within it, from the first
 	// answered ping on.
-	time.Sleep(2 * time.Second)
+	time.Sleep(2 * time.Second) //nolint:forbidigo // the window is a stretch of time
 	from := time.Now()
 	sentA, readA := k.counters(t)
-	time.Sleep(6 * time.Second)
+	time.Sleep(6 * time.Second) //nolint:forbidigo // the window is a stretch of time
 	sentB, readB := k.counters(t)
 	to := time.Now()
 	sent, got := wait()
@@ -444,7 +444,7 @@ func busyLinksSendNoProbes(t *testing.T, k *livenessLink) {
 func blackoutRiddenOut(t *testing.T, k *livenessLink) {
 	t.Helper()
 	wait := k.pingFor(t, 8*time.Second)
-	time.Sleep(3 * time.Second) // the link has been busy for a while
+	time.Sleep(3 * time.Second) //nolint:forbidigo // the link has been busy for a while
 	devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
 	k.router.MustExec(t, "nft", fmt.Sprintf(`add table inet blackout
 add set inet blackout on { type mark; flags timeout; }
@@ -474,7 +474,7 @@ add element inet blackout on { 0 timeout %v }`, blackout))
 func deadBothWays(t *testing.T, k *livenessLink) {
 	t.Helper()
 	wait := k.pingFor(t, 14*time.Second)
-	time.Sleep(3 * time.Second) // the link has been busy for a while
+	time.Sleep(3 * time.Second) //nolint:forbidigo // the link has been busy for a while
 	// Not in the middle of a rekey: a handshake message server-1 read last
 	// stops WireGuard's retry timer, and only the idle bound is left.
 	lab.Eventually(t, 30*time.Second, func() error {

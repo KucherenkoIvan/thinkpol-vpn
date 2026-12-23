@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab/devicetest/evidence"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab/devicetest/plan"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab/devicetest/safety"
@@ -51,7 +52,7 @@ func withoutTheHelpersAnswer(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(ev.Path, "restore")); err != nil {
 		t.Fatal(err)
 	}
-	go func() { time.Sleep(20 * time.Second); write("result-300.json", "LEFT") }()
+	go func() { bubble.Sleep(20 * time.Second); write("result-300.json", "LEFT") }()
 	start := time.Now()
 	if res := r.resultFromEvidence(); res.Verdict != "LEFT" || time.Since(start) > 25*time.Second {
 		t.Errorf("a result written while waiting: %+v after %v", res, time.Since(start))

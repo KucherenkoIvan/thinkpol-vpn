@@ -398,7 +398,7 @@ func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 			defer close(done)
 			k.iperf(k.devA, k.devB, k.b4, d+4*time.Second, "-b", "50M")
 		}()
-		time.Sleep(2 * time.Second) // the load gets up to its rate
+		time.Sleep(2 * time.Second) //nolint:forbidigo // the load gets up to its rate
 		measure(arm, load)
 		<-done
 	}
@@ -455,7 +455,7 @@ func TestCoalescingOnASlowLink(t *testing.T) {
 			go func() {
 				defer close(done)
 				for range 40 {
-					time.Sleep(time.Second) // a sample a second
+					time.Sleep(time.Second) //nolint:forbidigo // a sample a second
 					if l, err := activeLinkOf(k.dev); err == nil {
 						rtts, mins = append(rtts, l.RTT), append(mins, l.MinRTT)
 					}

@@ -225,8 +225,7 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 		}
 		return nil
 	})
-	// Nothing may happen now, so there is only the time to wait for.
-	time.Sleep(10 * routeTableDebounce)
+	time.Sleep(10 * routeTableDebounce) //nolint:forbidigo // nothing may happen now
 	if quiet := counters(); quiet[change] != settled[change] {
 		t.Errorf("%s grew by %d in %s after the churn: the route table keeps re-applying", change, quiet[change]-settled[change], 10*routeTableDebounce)
 	}

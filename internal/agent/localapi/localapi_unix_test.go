@@ -3,7 +3,6 @@
 package localapi
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -20,13 +19,13 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/KucherenkoIvan/go-kernel/grpckit"
-
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
@@ -678,46 +677,30 @@ func TestAnAPIFailureLeavesTheNodeRunning(t *testing.T) {
 	if err := os.Chmod(open, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	var log bytes.Buffer
-	var mu sync.Mutex
+	log := make(lines, 100)
 	a := Adapter(Options{
 		Socket: filepath.Join(open, "api", "api.sock"), Node: &fakeNode{}, Logs: logring.New(1 << 10),
-		Log:        slog.New(slog.NewTextHandler(&lockedWriter{w: &log, mu: &mu}, nil)),
+		Log:        slog.New(slog.NewTextHandler(log, nil)),
 		RetryAfter: 20 * time.Millisecond,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		mu.Lock()
-		n := strings.Count(log.String(), "the local API is down")
-		mu.Unlock()
-		if n >= 2 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no retries logged:\n%s", log.String())
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("the adapter returned %v while the node runs", err)
-		case <-time.After(10 * time.Millisecond):
-		}
+	log.await(t, "the local API is down")
+	log.await(t, "the local API is down")
+	select {
+	case err := <-done:
+		t.Fatalf("the adapter returned %v while the node runs", err)
+	default:
 	}
 	// Fixed meanwhile: it serves.
 	if err := os.Chmod(open, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	var c *Client
-	for c == nil {
-		var err error
-		if c, err = Dial(filepath.Join(open, "api", "api.sock")); err != nil {
-			if time.Now().After(deadline.Add(5 * time.Second)) {
-				t.Fatalf("never served: %v", err)
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
+	log.await(t, "local API listening")
+	c, err := Dial(filepath.Join(open, "api", "api.sock"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	if _, err := c.Status(context.Background()); err != nil {
 		t.Fatal(err)
@@ -729,15 +712,23 @@ func TestAnAPIFailureLeavesTheNodeRunning(t *testing.T) {
 	}
 }
 
-type lockedWriter struct {
-	w  *bytes.Buffer
-	mu *sync.Mutex
-}
+// lines are what a log is written, as they come.
+type lines chan string
 
-func (l *lockedWriter) Write(b []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.w.Write(b)
+func (l lines) Write(b []byte) (int, error) { l <- string(b); return len(b), nil }
+
+func (l lines) await(t *testing.T, what string) {
+	t.Helper()
+	for timeout := time.After(10 * time.Second); ; {
+		select {
+		case line := <-l:
+			if strings.Contains(line, what) {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("%q never logged", what)
+		}
+	}
 }
 
 // Many watchers share one status per tick.
@@ -767,54 +758,44 @@ func (n *countingNode) Status() agent.Status {
 }
 
 func TestListenHoldsAtMostMaxConns(t *testing.T) {
-	path := filepath.Join(shortTempDir(t), "api", "api.sock")
-	l, err := Listen(path, me())
+	l, err := Listen(filepath.Join(shortTempDir(t), "api", "api.sock"), me())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = l.Close() }()
-	accepted := make(chan net.Conn, MaxConns+1)
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
+	real, ok := l.(*limitListener)
+	if !ok {
+		t.Fatalf("Listen's %T holds any number", l)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		l := newLimitListener(crowded{real.Listener}, func() {})
+		accepted := make(chan net.Conn, 2*MaxConns)
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				accepted <- c
 			}
-			accepted <- c
+		}()
+		synctest.Wait()
+		if n := len(accepted); n != MaxConns {
+			t.Fatalf("accepted %d, want %d", n, MaxConns)
 		}
-	}()
-	for range MaxConns + 1 {
-		c, err := net.Dial("unix", path)
-		if err != nil {
-			t.Fatal(err)
+		_ = (<-accepted).Close()
+		synctest.Wait()
+		if n := len(accepted); n != MaxConns {
+			t.Fatalf("%d open once one closed, want %d", n, MaxConns)
 		}
-		defer func() { _ = c.Close() }()
-	}
-	var held []net.Conn
-	for range MaxConns {
-		select {
-		case c := <-accepted:
-			held = append(held, c)
-		case <-time.After(5 * time.Second):
-			t.Fatalf("accepted %d", len(held))
-		}
-	}
-	select {
-	case <-accepted:
-		t.Fatal("accepted past the limit")
-	case <-time.After(200 * time.Millisecond):
-	}
-	_ = held[0].Close()
-	select {
-	case c := <-accepted:
-		_ = c.Close()
-	case <-time.After(5 * time.Second):
-		t.Fatal("a closed connection didn't free its slot")
-	}
-	for _, c := range held[1:] {
-		_ = c.Close()
-	}
+		_ = l.Close()
+	})
 }
+
+// crowded always has another client waiting.
+type crowded struct{ net.Listener }
+
+func (crowded) Accept() (net.Conn, error) { c, _ := net.Pipe(); return c, nil }
 
 // panickyNode panics in Status while panics is set.
 type panickyNode struct {

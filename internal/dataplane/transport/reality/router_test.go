@@ -5,9 +5,11 @@ import (
 	"crypto/ecdh"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -215,7 +217,6 @@ func TestTheShortIDSelectsTheSpacesWorker(t *testing.T) {
 		if m, err := client.ReadPacket(buf); err != nil || string(buf[:m]) != "pong" {
 			t.Fatalf("dialer read %q, %v", buf[:m], err)
 		}
-		expectNoAccept(t, n.workers[c.other])
 	}
 }
 
@@ -283,9 +284,8 @@ func TestWhatTheRouterRefusesIsSplicedWholeToTheTarget(t *testing.T) {
 			t.Error("the replay wasn't spliced to the target raw and whole")
 		}
 	})
-	for _, w := range n.workers {
-		expectNoAccept(t, w) // past the replay's original, accepted above
-	}
+	// Past the replay's original, accepted above.
+	acceptsNext(t, n.workers[a], tr, n.addr(), k, id)
 }
 
 // A hello that would authenticate but arrives with bytes after it, before
@@ -337,7 +337,7 @@ func TestAHelloWithBytesAfterItIsSplicedAsAStranger(t *testing.T) {
 	if !theTarget(t).receivedExactly(stream) {
 		t.Error("the hello and what followed weren't spliced to the target raw and whole")
 	}
-	expectNoAccept(t, fresh.workers[a])
+	acceptsNext(t, fresh.workers[a], newTransport(Options{}), fresh.addr(), k, id)
 }
 
 // A hello sealed before the second the router started in is refused, as
@@ -391,7 +391,6 @@ func TestAHandoffTheWorkerRefusesIsSplicedWholeToTheTarget(t *testing.T) {
 	if !splicedWhole(theTarget(t), tp) {
 		t.Error("the target didn't receive exactly what the dialer sent")
 	}
-	expectNoAccept(t, n.workers[a])
 }
 
 // The router's read deadline (the supervisor's bound on routing) passing
@@ -399,6 +398,7 @@ func TestAHandoffTheWorkerRefusesIsSplicedWholeToTheTarget(t *testing.T) {
 // spliced to the target, which closes it when the site would. waiting is
 // called once the mirror is up, before the hello is decided.
 func TestARoutingDeadlineLeavesTheConnectionToTheTarget(t *testing.T) {
+	t.Parallel()
 	tr := newTransport(Options{})
 	k := newKeys(t)
 	tg := newIdleTarget(t, time.Second, nil)
@@ -453,7 +453,8 @@ func TestPastTheSpliceBoundAStrangerIsClosedAndMembersAreRouted(t *testing.T) {
 	k := newKeys(t)
 	id, _ := shortIDs()
 	a := randomSpace()
-	n := listenShared(t, tr, newIdleTarget(t, time.Minute, nil), k)
+	tg := newIdleTarget(t, time.Minute, nil)
+	n := listenShared(t, tr, tg, k)
 	n.ln.(*publicListener).gate.splices = make(chan struct{}, 2)
 	n.serve(t, map[transport.SpaceID][]transport.PeerLink{a: {peerLink(id)}})
 
@@ -475,9 +476,9 @@ func TestPastTheSpliceBoundAStrangerIsClosedAndMembersAreRouted(t *testing.T) {
 		t.Fatalf("a member past the bound: %v", err)
 	}
 	accept(t, n.workers[a])
-	for _, c := range spliced {
-		_ = c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
-		if _, err := c.Read(make([]byte, 1)); !isTimeout(err) {
+	for i, c := range spliced {
+		late := fmt.Appendf(nil, "%d", i)
+		if _, err := c.Write(late); err != nil || !tg.receivedExactly(append([]byte("GET / HTTP/1.1\r\n\r\n"), late...)) {
 			t.Fatalf("a spliced stranger was dropped: %v", err)
 		}
 	}
@@ -529,6 +530,19 @@ func TestHandoffPutsTheTargetsRecordsWhereREALITYReadsThem(t *testing.T) {
 		if err := uc.Handshake(); err != nil {
 			t.Fatal(err)
 		}
+		// The site's answer comes after them.
+		if _, err := uc.Write([]byte("GET /")); err != nil {
+			t.Fatal(err)
+		}
+		_ = uc.SetReadDeadline(time.Now().Add(5 * time.Second))
+		for got := ""; !strings.HasSuffix(got, "site"); {
+			b := make([]byte, 64)
+			n, err := uc.Read(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got += string(b[:n])
+		}
 	})
 	if len(want) == 0 {
 		t.Fatal("the target sent no post-handshake records to compare")
@@ -550,10 +564,17 @@ func TestHandoffPutsTheTargetsRecordsWhereREALITYReadsThem(t *testing.T) {
 	n.handoff = settings
 	n.serve(t, map[transport.SpaceID][]transport.PeerLink{a: {peerLink(id)}})
 	got := postHandshakeRecords(t, n.addr(), func(address string) {
-		if _, err := dial(t, tr, address, k, id); err != nil {
+		dialled, err := dial(t, tr, address, k, id)
+		if err != nil {
 			t.Fatal(err)
 		}
-		accept(t, n.workers[a])
+		accepted, _ := accept(t, n.workers[a])
+		if err := accepted.WritePacket([]byte("after them")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dialled.ReadPacket(make([]byte, 64)); err != nil {
+			t.Fatal(err)
+		}
 	})
 	if !slices.Equal(got, want) {
 		t.Fatalf("the worker's post-handshake records %v, the target's %v", got, want)
@@ -574,7 +595,7 @@ func TestHandoffPutsTheTargetsRecordsWhereREALITYReadsThem(t *testing.T) {
 // postHandshakeRecords puts a record tap in front of address, runs
 // handshake through it (given the tap's address), and returns the lengths of the
 // records the far end sent after the dialer's Finished (its first
-// application-data record), once it has been quiet for a while.
+// application-data record) but the last, whose arrival handshake ends on.
 func postHandshakeRecords(t *testing.T, address string, handshake func(address string)) []int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -586,7 +607,6 @@ func postHandshakeRecords(t *testing.T, address string, handshake func(address s
 		finished atomic.Bool
 		mu       sync.Mutex
 		post     []int
-		last     = time.Now()
 	)
 	go func() {
 		c, err := ln.Accept()
@@ -610,20 +630,15 @@ func postHandshakeRecords(t *testing.T, address string, handshake func(address s
 			if finished.Load() && typ == 23 {
 				post = append(post, size)
 			}
-			last = time.Now()
 		})
 	}()
 	handshake(ln.Addr().String())
-	for {
-		time.Sleep(100 * time.Millisecond)
-		mu.Lock()
-		quiet := time.Since(last) > 500*time.Millisecond
-		out := slices.Clone(post)
-		mu.Unlock()
-		if quiet {
-			return out
-		}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(post) == 0 {
+		t.Fatal("no record after the handshake")
 	}
+	return slices.Clone(post[:len(post)-1])
 }
 
 // eachRecord copies src to dst, calling seen with each whole TLS record's

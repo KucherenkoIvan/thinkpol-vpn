@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // firstResolvedRead runs the read at setup as setResolved would, telling
@@ -66,14 +65,7 @@ func TestResolvedAFailedFirstReadIsStaleUntilTheUplinkAppears(t *testing.T) {
 		t.Fatal(err)
 	}
 	tickResolved(t, r)
-	select {
-	case got := <-told:
-		if !slices.Equal(got, []netip.Addr{netip.MustParseAddr("192.0.2.53")}) {
-			t.Errorf("told %v, want 192.0.2.53", got)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("never told the first good read")
-	}
+	toldNow(t, told, "192.0.2.53")
 	if p := r.Problem(); p != nil {
 		t.Errorf("problem after a good read: %v", p)
 	}
@@ -98,14 +90,7 @@ func TestResolvedTheFirstGoodReadAtSetupIsToldAtOnce(t *testing.T) {
 	c.Upstreams, c.UpstreamsUnknown = func(a []netip.Addr) { told <- a }, true
 	r := newTestResolved(c, true, uplink)
 	firstResolvedRead(t, r)
-	select {
-	case got := <-told:
-		if !slices.Equal(got, []netip.Addr{netip.MustParseAddr("198.51.100.53")}) {
-			t.Errorf("told %v, want 198.51.100.53", got)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("never told the read at setup")
-	}
+	toldNow(t, told, "198.51.100.53")
 	if p := r.Problem(); p != nil {
 		t.Errorf("problem after a good read: %v", p)
 	}
@@ -135,14 +120,7 @@ func TestResolvedAFailedReadKeepsThePreviousServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	tickResolved(t, r)
-	select {
-	case got := <-told:
-		if !slices.Equal(got, []netip.Addr{netip.MustParseAddr("198.51.100.99")}) {
-			t.Errorf("told %v, want 198.51.100.99", got)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("never told the change")
-	}
+	toldNow(t, told, "198.51.100.99")
 
 	// The file vanishes: the read failed, the previous ones are kept.
 	if err := os.Remove(uplink); err != nil {
@@ -193,14 +171,7 @@ func TestResolvedAnEmptyUplinkFileIsAFailedRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	tickResolved(t, r)
-	select {
-	case got := <-told:
-		if !slices.Equal(got, []netip.Addr{netip.MustParseAddr("198.51.100.53")}) {
-			t.Errorf("told %v, want 198.51.100.53", got)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("never told the first good read")
-	}
+	toldNow(t, told, "198.51.100.53")
 	if p := r.Problem(); p != nil {
 		t.Errorf("problem after a good read: %v", p)
 	}

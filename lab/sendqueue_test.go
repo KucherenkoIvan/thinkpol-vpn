@@ -180,7 +180,7 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 		// Samples a second apart. Under an unsent bound the most read is
 		// about the bound.
 		start := time.Now()
-		time.Sleep(3 * time.Second)
+		time.Sleep(3 * time.Second) //nolint:forbidigo // the upload fills the queue first
 		first, half := true, false
 		for time.Since(start) < d {
 			at := time.Since(start)
@@ -193,7 +193,7 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 				c.notsentMax = max(c.notsentMax, n)
 			}
 			if at < d/2 {
-				time.Sleep(time.Second)
+				time.Sleep(time.Second) //nolint:forbidigo // a sample a second
 				continue
 			}
 			if st, err := readStatus(dev, 5*time.Second); err == nil && st.DataPlane != nil {
@@ -208,13 +208,12 @@ func measureSendQueue(t *testing.T, dev *lab.Node, target string, d time.Duratio
 					}
 				}
 			}
-			time.Sleep(time.Second)
+			time.Sleep(time.Second) //nolint:forbidigo // a sample a second
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		// The upload's first seconds fill the queue first.
-		time.Sleep(3 * time.Second)
+		time.Sleep(3 * time.Second) //nolint:forbidigo // the upload fills the queue first
 		n := int((d - 4*time.Second) / (200 * time.Millisecond))
 		res, _ := execResult(dev, d+20*time.Second, "ping", "-n", "-i", "0.2", "-W", "3", "-c", strconv.Itoa(n), target)
 		pingOut = res.Stdout
