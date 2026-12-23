@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"regexp"
 	"runtime"
 	"slices"
 	"sync"
@@ -857,6 +856,9 @@ func testCloseListener(t *testing.T, h Harness) {
 		accepted <- err
 	}()
 	<-accepting
+	if h.InMemory {
+		synctest.Wait() // for the accept to be pending
+	}
 	if err := e.listener.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
@@ -1032,35 +1034,24 @@ func testCloseRacesLeakNothing(t *testing.T, h Harness) {
 		server.expectClosed(nil)
 		client.expectClosed(nil)
 	}
-	n, stacks := goroutines()
-	for deadline := time.Now().Add(wait); n > base && time.Now().Before(deadline); n, stacks = goroutines() {
+	if h.InMemory {
+		return // a goroutine left in the bubble fails the test
+	}
+	for deadline := time.Now().Add(wait); runtime.NumGoroutine() > base && time.Now().Before(deadline); {
 		letGoroutinesEnd()
 	}
-	if n > base {
-		t.Fatalf("%d goroutines left over, %d before:\n%s", n, base, stacks)
+	if n := runtime.NumGoroutine(); n > base {
+		buf := make([]byte, 1<<20)
+		t.Fatalf("%d goroutines left over, %d before:\n%s", n, base, buf[:runtime.Stack(buf, true)])
 	}
-}
-
-var bubbleID = regexp.MustCompile(`synctest bubble \d+\]`)
-
-// goroutines counts the caller's bubble's alone, if it runs in one: those
-// outside get no time to end while the bubble's clock runs.
-func goroutines() (int, []byte) {
-	buf := make([]byte, 1<<20)
-	buf = buf[:runtime.Stack(buf, true)] // the caller's first
-	own, _, _ := bytes.Cut(buf, []byte("\n"))
-	if id := bubbleID.Find(own); id != nil {
-		return bytes.Count(buf, id), buf
-	}
-	return runtime.NumGoroutine(), buf
 }
 
 // settledGoroutines lets earlier tests' goroutines that are on their way out go.
 func settledGoroutines() int {
-	n, _ := goroutines()
+	n := runtime.NumGoroutine()
 	for range 50 {
 		letGoroutinesEnd()
-		m, _ := goroutines()
+		m := runtime.NumGoroutine()
 		if m == n {
 			return n
 		}

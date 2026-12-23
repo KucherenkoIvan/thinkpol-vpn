@@ -189,7 +189,7 @@ linters:
       - path-except: internal/dataplane/path/
         linters: [forbidigo]
         text: the path layer
-      - path-except: (_test\.go$|/transporttest/)
+      - path-except: (_test\.go$|/[a-z]+test/)
         linters: [forbidigo]
         text: a test waits for
       - path: ^lab/

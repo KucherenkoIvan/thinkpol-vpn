@@ -937,34 +937,32 @@ func TestUpdateRefusesBeforeChangingAnything(t *testing.T) {
 // would hang the update, a device feed it forever, a symlink stand for
 // what root may read and others not.
 func TestUpdateStagesOnlyARegularFile(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "works"))
-		dir := filepath.Join(h.root, "home", "alice")
-		fifo := filepath.Join(dir, "fifo")
-		if err := syscall.Mkfifo(fifo, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		link := filepath.Join(dir, "link")
-		if err := os.Symlink(h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), link); err != nil {
-			t.Fatal(err)
-		}
-		for _, p := range []string{fifo, link, "/dev/zero"} {
-			done := make(chan error, 1)
-			go func() { done <- h.up.Update(context.Background(), p, false) }()
-			select {
-			case err := <-done:
-				if err == nil || !strings.Contains(err.Error(), "copying the new binary") {
-					t.Fatalf("%s: got %v", p, err)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatalf("%s: the update hangs", p)
+	h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "works"))
+	dir := filepath.Join(h.root, "home", "alice")
+	fifo := filepath.Join(dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{fifo, link, "/dev/zero"} {
+		done := make(chan error, 1)
+		go func() { done <- h.up.Update(context.Background(), p, false) }()
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), "copying the new binary") {
+				t.Fatalf("%s: got %v", p, err)
 			}
+		case <-time.After(5 * time.Second): // real: what hangs in a syscall stops a bubble's clock
+			t.Fatalf("%s: the update hangs", p)
 		}
-		if h.installs != 0 {
-			t.Fatalf("%d installs", h.installs)
-		}
-		h.noStaging()
-	})
+	}
+	if h.installs != 0 {
+		t.Fatalf("%d installs", h.installs)
+	}
+	h.noStaging()
 }
 
 // A binary the installed one doesn't say the platform of is checked

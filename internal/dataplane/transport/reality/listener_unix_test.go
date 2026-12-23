@@ -63,7 +63,6 @@ func slowRead(c net.Conn, d time.Duration) (read int, err error) {
 // whole, however much longer than its timeout that takes, as nginx's
 // send_timeout runs between two successive writes, not over a buffer.
 func TestAWriteToASlowReaderOutlastsItsTimeoutWhileItProgresses(t *testing.T) {
-	t.Parallel()
 	writer, reader := slowPair(t)
 	go func() { _, _ = slowRead(reader, 0) }()
 	w := &idleConn{Conn: writer, writeTimeout: slowReaderBound}
@@ -78,7 +77,6 @@ func TestAWriteToASlowReaderOutlastsItsTimeoutWhileItProgresses(t *testing.T) {
 // stops reading, the splice ends within spliceWriteTimeout, its slot
 // freed.
 func TestASlowReaderKeepsItsSpliceUntilItStopsReading(t *testing.T) {
-	t.Parallel()
 	clientEnd, client := slowPair(t)
 	target, site := tcpPair(t)
 	go func() {
