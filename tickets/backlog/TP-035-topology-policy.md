@@ -20,7 +20,7 @@ Hop groups, chains and rule sets live in the controller with their invariants en
 
 ## Acceptance
 - [ ] invalid chains (first hop without ingress, last hop without egress, a hop group member without them) are rejected with domain errors
-- [ ] hop groups enforce docs/design/control-plane.md (`topology`) and PRD R6 (members plus an allowed selection policy: `failover`, `lowest-latency`, `spread`)
+- [ ] hop groups enforce docs/design/control-plane.md (`topology`) and PRD R6 (members plus an allowed selection policy: `failover`, `lowest-latency`)
 - [ ] a rule set that references chains or matchers the domain does not allow is rejected with domain errors
 - [ ] the controller sets a custom rule for one device, and only that device's part of the map carries it (lab)
 
