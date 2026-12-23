@@ -11,8 +11,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
@@ -336,115 +338,137 @@ func (f *fakeConfigurator) Close() error {
 	return nil
 }
 
-func eventually(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out: %s", what)
+const (
+	// settled is longer than a burst of events is gathered for, and shorter
+	// than RetryAfter.
+	settled = time.Second
+	// retried is when a retry has come, and only one.
+	retried = routetable.RetryAfter + settled
+)
+
+// signal sends on ch every d until ctx ends.
+func signal(ctx context.Context, ch chan<- struct{}, d time.Duration) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ch <- struct{}{}:
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(d):
+		}
 	}
 }
 
-// Not parallel: it counts the Applies of a burst against the 200 ms
-// debounce window, which a CPU shared with other tests stretches.
+// after checks cond once d has passed and everything in the bubble is idle.
+func after(t *testing.T, d time.Duration, what string, cond func() bool) {
+	t.Helper()
+	bubble.Pass(d)
+	if !cond() {
+		t.Fatalf("not %v later: %s", d, what)
+	}
+}
+
 func TestEnforcerAppliesChangesAndReappliesOnEvents(t *testing.T) {
-	survey := up()
-	survey.ForeignRules = []int{5210, 5270, 5400}
-	f := &fakeConfigurator{events: make(chan struct{}), survey: survey}
-	e := routetable.Open(f, nil)
-	ctx := context.Background()
-	if st := e.Status(); st.Enforced {
-		t.Errorf("enforced before the first Enforce: %+v", st)
-	}
-	w := routetable.Want{TUN: "thinkpol0", Direct: set(t, "10.0.0.0/8")}
-	if err := e.Enforce(ctx, w); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.Enforce(ctx, w); err != nil {
-		t.Fatal(err)
-	}
-	if n := f.count(); n != 1 {
-		t.Fatalf("%d Applies for one Want twice, want 1", n)
-	}
-	// This OS's layout: three routes and two rules ahead on Linux.
-	routes, ahead := len(routetable.Config(w, survey).Routes), routetable.Ahead(w, survey)
-	if runtime.GOOS == "linux" && (routes != 3 || ahead != 2) {
-		t.Errorf("Linux layout: %d routes, %d ahead", routes, ahead)
-	}
-	if st := e.Status(); !st.Enforced || st.Routes != routes || st.RulesAhead != ahead || st.Error != "" {
-		t.Errorf("status %+v", st)
-	}
-	// After an Enforce the watcher checks once, for what it missed.
-	eventually(t, "the check after Enforce", func() bool { return e.Status().Reapplies == 1 })
-	changed := func() bool {
-		select {
-		case <-e.Changed():
-			return true
-		default:
-			return false
+	synctest.Test(t, func(t *testing.T) {
+		survey := up()
+		survey.ForeignRules = []int{5210, 5270, 5400}
+		f := &fakeConfigurator{events: make(chan struct{}), survey: survey}
+		e := routetable.Open(f, nil)
+		ctx := context.Background()
+		if st := e.Status(); st.Enforced {
+			t.Errorf("enforced before the first Enforce: %+v", st)
 		}
-	}
-	eventually(t, "the signal after the check", changed)
-	// A burst of events is one re-Apply of the same config.
-	for range 5 {
+		w := routetable.Want{TUN: "thinkpol0", Direct: set(t, "10.0.0.0/8")}
+		if err := e.Enforce(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Enforce(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+		if n := f.count(); n != 1 {
+			t.Fatalf("%d Applies for one Want twice, want 1", n)
+		}
+		// This OS's layout: three routes and two rules ahead on Linux.
+		routes, ahead := len(routetable.Config(w, survey).Routes), routetable.Ahead(w, survey)
+		if runtime.GOOS == "linux" && (routes != 3 || ahead != 2) {
+			t.Errorf("Linux layout: %d routes, %d ahead", routes, ahead)
+		}
+		if st := e.Status(); !st.Enforced || st.Routes != routes || st.RulesAhead != ahead || st.Error != "" {
+			t.Errorf("status %+v", st)
+		}
+		// After an Enforce the watcher checks once, for what it missed.
+		after(t, settled, "the check after Enforce", func() bool { return e.Status().Reapplies == 1 })
+		changed := func() bool {
+			select {
+			case <-e.Changed():
+				return true
+			default:
+				return false
+			}
+		}
+		if !changed() {
+			t.Error("no signal after the check")
+		}
+		// A burst of events is one re-Apply of the same config.
+		for range 5 {
+			f.events <- struct{}{}
+		}
+		after(t, 2*retried, "one re-Apply for the burst", func() bool { return f.count() == 3 })
+		if !changed() {
+			t.Error("no signal after the re-Apply")
+		}
+		if st := e.Status(); st.Reapplies != 2 {
+			t.Errorf("reapplies %d, want 2", st.Reapplies)
+		}
+		f.mu.Lock()
+		same := slices.Equal(routeStrings(f.applies[0]), routeStrings(f.applies[1]))
+		f.mu.Unlock()
+		if !same {
+			t.Error("the re-Apply applied another config")
+		}
+
+		// A re-Apply that fails says so, and is retried until it works.
+		f.setFail(true)
 		f.events <- struct{}{}
-	}
-	eventually(t, "a re-Apply", func() bool { return f.count() >= 3 })
-	eventually(t, "the signal after the re-Apply", changed)
-	time.Sleep(400 * time.Millisecond)
-	if n := f.count(); n != 3 {
-		t.Fatalf("%d Applies after a burst of events, want 3", n)
-	}
-	if st := e.Status(); st.Reapplies != 2 {
-		t.Errorf("reapplies %d, want 2", st.Reapplies)
-	}
-	f.mu.Lock()
-	same := slices.Equal(routeStrings(f.applies[0]), routeStrings(f.applies[1]))
-	f.mu.Unlock()
-	if !same {
-		t.Error("the re-Apply applied another config")
-	}
+		after(t, settled, "a failed re-Apply in the status", func() bool {
+			st := e.Status()
+			return !st.Enforced && st.Error == routetable.ErrorReapply
+		})
+		f.setFail(false)
+		after(t, routetable.RetryAfter, "a retry RetryAfter after the failed re-Apply", func() bool { return e.Status().Enforced })
 
-	// A re-Apply that fails says so, and is retried until it works.
-	f.setFail(true)
-	f.events <- struct{}{}
-	eventually(t, "a failed re-Apply in the status", func() bool {
-		st := e.Status()
-		return !st.Enforced && st.Error == routetable.ErrorReapply
+		// A failed Enforce keeps what was in place and says so; the same Want
+		// again is tried again, not skipped.
+		f.setFail(true)
+		w2 := w
+		w2.Direct = nil
+		if err := e.Enforce(ctx, w2); err == nil {
+			t.Fatal("Enforce succeeded on a failing configurator")
+		}
+		if st := e.Status(); st.Enforced || st.Error != routetable.ErrorApply {
+			t.Errorf("status after a failed Enforce: %+v", st)
+		}
+		f.setFail(false)
+		n := f.count()
+		if err := e.Enforce(ctx, w2); err != nil {
+			t.Fatal(err)
+		}
+		if f.count() != n+1 || !e.Status().Enforced {
+			t.Errorf("the failed Want wasn't applied again: %d Applies, %+v", f.count()-n, e.Status())
+		}
+		if err := e.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if !f.closed {
+			t.Error("Close didn't close the configurator")
+		}
+		if err := e.Enforce(ctx, w); !errors.Is(err, netcfg.ErrClosed) {
+			t.Errorf("Enforce after Close: %v", err)
+		}
 	})
-	f.setFail(false)
-	eventually(t, "a retry RetryAfter after the failed re-Apply", func() bool { return e.Status().Enforced })
-
-	// A failed Enforce keeps what was in place and says so; the same Want
-	// again is tried again, not skipped.
-	f.setFail(true)
-	w2 := w
-	w2.Direct = nil
-	if err := e.Enforce(ctx, w2); err == nil {
-		t.Fatal("Enforce succeeded on a failing configurator")
-	}
-	if st := e.Status(); st.Enforced || st.Error != routetable.ErrorApply {
-		t.Errorf("status after a failed Enforce: %+v", st)
-	}
-	f.setFail(false)
-	n := f.count()
-	if err := e.Enforce(ctx, w2); err != nil {
-		t.Fatal(err)
-	}
-	if f.count() != n+1 || !e.Status().Enforced {
-		t.Errorf("the failed Want wasn't applied again: %d Applies, %+v", f.count()-n, e.Status())
-	}
-	if err := e.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if !f.closed {
-		t.Error("Close didn't close the configurator")
-	}
-	if err := e.Enforce(ctx, w); !errors.Is(err, netcfg.ErrClosed) {
-		t.Errorf("Enforce after Close: %v", err)
-	}
 }
 
 // While the routes fail, events don't retry them every debounce: a failing
@@ -452,150 +476,120 @@ func TestEnforcerAppliesChangesAndReappliesOnEvents(t *testing.T) {
 // after every attempt. The retries come RetryAfter apart; before the
 // failure, an event re-applies a debounce later.
 func TestAFailingApplyIsRetriedAtRetryAfterNotOnEachEvent(t *testing.T) {
-	t.Parallel()
-	f := &fakeConfigurator{events: make(chan struct{}), survey: up()}
-	e := routetable.Open(f, nil)
-	t.Cleanup(func() {
-		if err := e.Close(); err != nil {
-			t.Error(err)
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeConfigurator{events: make(chan struct{}), survey: up()}
+		e := routetable.Open(f, nil)
+		t.Cleanup(func() {
+			if err := e.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		if err := e.Enforce(ctx, routetable.Want{TUN: "thinkpol0"}); err != nil {
+			t.Fatal(err)
 		}
-	})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	if err := e.Enforce(ctx, routetable.Want{TUN: "thinkpol0"}); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "the check after Enforce", func() bool { return e.Status().Reapplies == 1 })
-	attempts := f.attemptTimes
-	// Not failing: an event re-applies a debounce later, not a retry later.
-	n, sent := len(attempts()), time.Now()
-	f.events <- struct{}{}
-	eventually(t, "a re-Apply on an event", func() bool { return len(attempts()) > n })
-	// Loose for a loaded machine, still well short of RetryAfter.
-	if took := time.Since(sent); took > 2500*time.Millisecond {
-		t.Errorf("an event while not failing re-applied %v later, want a debounce", took)
-	}
+		after(t, settled, "the check after Enforce", func() bool { return e.Status().Reapplies == 1 })
+		// Not failing: an event re-applies a debounce later, not a retry later.
+		n := len(f.attemptTimes())
+		f.events <- struct{}{}
+		after(t, settled, "a re-Apply on an event", func() bool { return len(f.attemptTimes()) == n+1 })
 
-	// Failing: events keep coming, as the undo of each attempt makes them.
-	f.setFail(true)
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case f.events <- struct{}{}:
-				time.Sleep(20 * time.Millisecond)
+		// Failing: events keep coming, as the undo of each attempt makes them.
+		f.setFail(true)
+		go signal(ctx, f.events, 20*time.Millisecond)
+		bubble.Pass(3 * retried)
+		cancel()
+		failed := f.attemptTimes()[n+1:] // the first failed attempt on
+		if len(failed) < 3 {
+			t.Fatalf("%d attempts in %v of failing, want a retry every RetryAfter (%v)", len(failed), 3*retried, routetable.RetryAfter)
+		}
+		for i := 1; i < len(failed); i++ {
+			if gap := failed[i].Sub(failed[i-1]); gap < routetable.RetryAfter {
+				t.Errorf("attempt %d came %v after the one before, want RetryAfter (%v)", i, gap, routetable.RetryAfter)
 			}
 		}
-	}()
-	eventually(t, "a failed re-Apply", func() bool { return e.Status().Error == routetable.ErrorReapply })
-	eventually(t, "a retry while failing", func() bool { return len(attempts()) >= n+3 })
-	time.Sleep(time.Second) // room for a retry that comes too soon
-	cancel()
-	all := attempts()
-	failed := all[n+1:] // the first failed attempt on
-	if len(failed) < 2 {
-		t.Fatalf("%d attempts while failing over more than RetryAfter, want a retry", len(failed))
-	}
-	for i := 1; i < len(failed); i++ {
-		if gap := failed[i].Sub(failed[i-1]); gap < routetable.RetryAfter-10*time.Millisecond {
-			t.Errorf("attempt %d came %v after the one before, want RetryAfter (%v): %d attempts in all", i, gap, routetable.RetryAfter, len(failed))
-			break
-		}
-	}
+	})
 }
 
 // The watcher's check after a failed Enforce waits for the retry too:
 // RetryAfter after the failed attempt, not a debounce later.
 func TestTheCheckAfterAFailedEnforceWaitsForRetryAfter(t *testing.T) {
-	t.Parallel()
-	f := &fakeConfigurator{events: make(chan struct{}), survey: up(), fail: true}
-	e := routetable.Open(f, nil)
-	t.Cleanup(func() { _ = e.Close() })
-	if err := e.Enforce(t.Context(), routetable.Want{TUN: "thinkpol0"}); err == nil {
-		t.Fatal("Enforce succeeded on a failing configurator")
-	}
-	eventually(t, "a retry", func() bool { return len(f.attemptTimes()) >= 2 })
-	a := f.attemptTimes()
-	if gap := a[1].Sub(a[0]); gap < routetable.RetryAfter-10*time.Millisecond {
-		t.Errorf("the failed Enforce was tried again %v later, want RetryAfter (%v)", gap, routetable.RetryAfter)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeConfigurator{events: make(chan struct{}), survey: up(), fail: true}
+		e := routetable.Open(f, nil)
+		t.Cleanup(func() { _ = e.Close() })
+		if err := e.Enforce(t.Context(), routetable.Want{TUN: "thinkpol0"}); err == nil {
+			t.Fatal("Enforce succeeded on a failing configurator")
+		}
+		after(t, retried, "a retry", func() bool { return len(f.attemptTimes()) == 2 })
+		a := f.attemptTimes()
+		if gap := a[1].Sub(a[0]); gap != routetable.RetryAfter {
+			t.Errorf("the failed Enforce was tried again %v later, want RetryAfter (%v)", gap, routetable.RetryAfter)
+		}
+	})
 }
 
 // The fix while the routes fail (the TUN coming up, say) is taken by the
 // next retry: at most RetryAfter after its event, not a retry later still.
 func TestAFixWhileFailingIsTakenWithinRetryAfter(t *testing.T) {
-	t.Parallel()
-	const slack = time.Second
-	f := &fakeConfigurator{events: make(chan struct{}), survey: up(), fail: true}
-	e := routetable.Open(f, nil)
-	t.Cleanup(func() { _ = e.Close() })
-	if err := e.Enforce(t.Context(), routetable.Want{TUN: "thinkpol0"}); err == nil {
-		t.Fatal("Enforce succeeded on a failing configurator")
-	}
-	f.setFail(false)
-	sent := time.Now()
-	f.events <- struct{}{}
-	eventually(t, "the routes in after the fix", func() bool { return e.Status().Enforced })
-	if took := time.Since(sent); took > routetable.RetryAfter+slack {
-		t.Errorf("the fix was taken %v after its event, want at most RetryAfter (%v)", took, routetable.RetryAfter)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeConfigurator{events: make(chan struct{}), survey: up(), fail: true}
+		e := routetable.Open(f, nil)
+		t.Cleanup(func() { _ = e.Close() })
+		if err := e.Enforce(t.Context(), routetable.Want{TUN: "thinkpol0"}); err == nil {
+			t.Fatal("Enforce succeeded on a failing configurator")
+		}
+		f.setFail(false)
+		bubble.Pass(routetable.RetryAfter / 2)
+		f.events <- struct{}{}
+		after(t, routetable.RetryAfter, "the routes in after the fix", func() bool { return e.Status().Enforced })
+	})
 }
 
 // While the routes fail, the guard's events don't push their retry back:
 // it comes RetryAfter after the failed attempt however often the guard's
 // Watch fires meanwhile.
 func TestGuardEventsDontPushTheRoutesRetryBack(t *testing.T) {
-	t.Parallel()
-	e, f, g := failingRig(t, routetable.Want{TUN: "thinkpol0"})
-	f.events <- struct{}{}
-	eventually(t, "a failed re-Apply", func() bool { return e.Status().Error == routetable.ErrorReapply })
-	a := f.attemptTimes()
-	n, failed, k := len(a), a[len(a)-1], g.count()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case g.events <- struct{}{}:
-				time.Sleep(300 * time.Millisecond)
-			}
+	synctest.Test(t, func(t *testing.T) {
+		e, f, g := failingRig(t, routetable.Want{TUN: "thinkpol0"})
+		f.events <- struct{}{}
+		after(t, settled, "a failed re-Apply", func() bool { return e.Status().Error == routetable.ErrorReapply })
+		n, k := len(f.attemptTimes()), g.count()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go signal(ctx, g.events, 300*time.Millisecond)
+		after(t, retried, "the routes retried", func() bool { return len(f.attemptTimes()) > n })
+		cancel()
+		if g.count() < k+3 {
+			t.Errorf("%d guard Applies while the routes failed, want the guard's events taken", g.count()-k)
 		}
-	}()
-	eventually(t, "the routes retried", func() bool { return len(f.attemptTimes()) > n })
-	cancel()
-	if gap := f.attemptTimes()[n].Sub(failed); gap > routetable.RetryAfter+time.Second {
-		t.Errorf("the routes were retried %v after the failed attempt, want RetryAfter (%v)", gap, routetable.RetryAfter)
-	}
-	if g.count() < k+3 {
-		t.Errorf("%d guard Applies while the routes failed, want the guard's events taken", g.count()-k)
-	}
+	})
 }
 
 // A kernel that can't hold the table at all stops the enforcer for good:
 // no retries, and the status says why.
 func TestEnforcerStopsOnAnUnsupportedKernel(t *testing.T) {
-	t.Parallel()
-	f := &fakeConfigurator{events: make(chan struct{}), fail: true, failErr: fmt.Errorf("netcfg: old kernel: %w", errors.ErrUnsupported)}
-	e := routetable.Open(f, nil)
-	defer func() { _ = e.Close() }()
-	w := routetable.Want{TUN: "thinkpol0"}
-	if err := e.Enforce(context.Background(), w); !errors.Is(err, errors.ErrUnsupported) {
-		t.Fatalf("Enforce: %v", err)
-	}
-	if st := e.Status(); st.Enforced || st.Error != routetable.ErrorUnsupported {
-		t.Errorf("status %+v", st)
-	}
-	f.setFail(false)
-	time.Sleep(routetable.RetryAfter + time.Second)
-	if n := f.count(); n != 0 {
-		t.Errorf("%d Applies after an unsupported kernel, want none", n)
-	}
-	if err := e.Enforce(context.Background(), w); !errors.Is(err, errors.ErrUnsupported) {
-		t.Errorf("Enforce again: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeConfigurator{events: make(chan struct{}), fail: true, failErr: fmt.Errorf("netcfg: old kernel: %w", errors.ErrUnsupported)}
+		e := routetable.Open(f, nil)
+		defer func() { _ = e.Close() }()
+		w := routetable.Want{TUN: "thinkpol0"}
+		if err := e.Enforce(context.Background(), w); !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("Enforce: %v", err)
+		}
+		if st := e.Status(); st.Enforced || st.Error != routetable.ErrorUnsupported {
+			t.Errorf("status %+v", st)
+		}
+		f.setFail(false)
+		bubble.Pass(2 * routetable.Backstop)
+		if n := f.count(); n != 0 {
+			t.Errorf("%d Applies after an unsupported kernel, want none", n)
+		}
+		if err := e.Enforce(context.Background(), w); !errors.Is(err, errors.ErrUnsupported) {
+			t.Errorf("Enforce again: %v", err)
+		}
+	})
 }
 
 // A corrupt route record netcfg found is counted in the status with the
@@ -661,47 +655,48 @@ func (c countingConfigurator) WatchEvents() netcfg.WatchEvents { return c.events
 // failing), the triggers add up to the re-applies, and the configurator's
 // routing events come along.
 func TestStatusSaysWhatTriggeredEachReapply(t *testing.T) {
-	t.Parallel()
-	f := &fakeConfigurator{events: make(chan struct{}), survey: up()}
-	g := newFakeGuard(f)
-	c := countingConfigurator{f, netcfg.WatchEvents{Links: 4, Addresses: 3, Routes: 2, Rules: 5, Lost: 1}}
-	e := routetable.OpenWithGuard(c, g, nil)
-	t.Cleanup(func() {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeConfigurator{events: make(chan struct{}), survey: up()}
+		g := newFakeGuard(f)
+		c := countingConfigurator{f, netcfg.WatchEvents{Links: 4, Addresses: 3, Routes: 2, Rules: 5, Lost: 1}}
+		e := routetable.OpenWithGuard(c, g, nil)
+		t.Cleanup(func() {
+			if err := e.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := e.Enforce(t.Context(), routetable.Want{TUN: "thinkpol0"}); err != nil {
+			t.Fatal(err)
+		}
+		by := func() routetable.Triggers { return e.Status().ReappliesBy }
+		after(t, settled, "the check after Enforce", func() bool { return by().Resume == 1 })
+		f.events <- struct{}{}
+		after(t, settled, "a re-apply on an event", func() bool { return by().Change == 1 })
+		g.events <- struct{}{}
+		after(t, settled, "the guard put back on its event", func() bool { return by().Guard == 1 })
+		f.setFail(true)
+		f.events <- struct{}{}
+		after(t, settled, "a failed re-apply", func() bool { return e.Status().Error == routetable.ErrorReapply })
+		f.setFail(false)
+		after(t, retried, "the retry", func() bool { return e.Status().Enforced })
+
+		st := e.Status()
+		if want := (routetable.Triggers{Change: 2, Retry: 1, Resume: 1, Guard: 1}); st.ReappliesBy != want {
+			t.Errorf("re-applies by trigger %+v, want %+v", st.ReappliesBy, want)
+		}
+		if b := st.ReappliesBy; b.Change+b.Backstop+b.Retry+b.Resume+b.Guard != st.Reapplies || st.Reapplies == 0 {
+			t.Errorf("the triggers %+v don't add up to the %d re-applies", b, st.Reapplies)
+		}
+		if st.Events != c.events {
+			t.Errorf("events %+v, want the configurator's %+v", st.Events, c.events)
+		}
+
+		// A closed enforcer reports nothing of the configurator it let go.
 		if err := e.Close(); err != nil {
-			t.Error(err)
+			t.Fatal(err)
+		}
+		if st := e.Status(); st != (routetable.Status{}) {
+			t.Errorf("status after Close: %+v", st)
 		}
 	})
-	if err := e.Enforce(t.Context(), routetable.Want{TUN: "thinkpol0"}); err != nil {
-		t.Fatal(err)
-	}
-	by := func() routetable.Triggers { return e.Status().ReappliesBy }
-	eventually(t, "the check after Enforce", func() bool { return by().Resume == 1 })
-	f.events <- struct{}{}
-	eventually(t, "a re-apply on an event", func() bool { return by().Change == 1 })
-	g.events <- struct{}{}
-	eventually(t, "the guard put back on its event", func() bool { return by().Guard == 1 })
-	f.setFail(true)
-	f.events <- struct{}{}
-	eventually(t, "a failed re-apply", func() bool { return e.Status().Error == routetable.ErrorReapply })
-	f.setFail(false)
-	eventually(t, "the retry", func() bool { return e.Status().Enforced })
-
-	st := e.Status()
-	if want := (routetable.Triggers{Change: 2, Retry: 1, Resume: 1, Guard: 1}); st.ReappliesBy != want {
-		t.Errorf("re-applies by trigger %+v, want %+v", st.ReappliesBy, want)
-	}
-	if b := st.ReappliesBy; b.Change+b.Backstop+b.Retry+b.Resume+b.Guard != st.Reapplies || st.Reapplies == 0 {
-		t.Errorf("the triggers %+v don't add up to the %d re-applies", b, st.Reapplies)
-	}
-	if st.Events != c.events {
-		t.Errorf("events %+v, want the configurator's %+v", st.Events, c.events)
-	}
-
-	// A closed enforcer reports nothing of the configurator it let go.
-	if err := e.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if st := e.Status(); st != (routetable.Status{}) {
-		t.Errorf("status after Close: %+v", st)
-	}
 }

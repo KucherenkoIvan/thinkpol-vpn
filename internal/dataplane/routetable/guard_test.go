@@ -13,8 +13,10 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
@@ -48,20 +50,19 @@ func TestGuardForIsWhatTheTableThrows(t *testing.T) {
 // fakeGuard records what it is given, and when: how many route Applies
 // the configurator had seen by then; the test signals its Watch.
 type fakeGuard struct {
-	f          *fakeConfigurator
-	events     chan struct{}
-	mu         sync.Mutex
-	applied    []routetable.Exempt
-	after      []int
-	failErr    error
-	closed     bool
-	closes     int
-	closeErr   error           // what Close returns
-	order      *[]string       // what was closed, in order
-	watches    atomic.Int32    // subscriptions alive
-	released   atomic.Int32    // subscriptions fully torn down
-	subscribed []chan struct{} // closed when each Watch goroutine is listening
-	watchErr   error           // what Watch returns; nil: it watches
+	f        *fakeConfigurator
+	events   chan struct{}
+	mu       sync.Mutex
+	applied  []routetable.Exempt
+	after    []int
+	failErr  error
+	closed   bool
+	closes   int
+	closeErr error        // what Close returns
+	order    *[]string    // what was closed, in order
+	watches  atomic.Int32 // subscriptions alive
+	released atomic.Int32 // subscriptions fully torn down
+	watchErr error        // what Watch returns; nil: it watches
 }
 
 func (g *fakeGuard) setWatchErr(err error) {
@@ -91,17 +92,14 @@ func (g *fakeGuard) Apply(ctx context.Context, e routetable.Exempt) error {
 
 func (g *fakeGuard) Watch(ctx context.Context) (<-chan struct{}, error) {
 	out := make(chan struct{})
-	ready := make(chan struct{})
 	g.mu.Lock()
 	if err := g.watchErr; err != nil {
 		g.mu.Unlock()
 		return nil, err
 	}
-	g.subscribed = append(g.subscribed, ready)
 	g.mu.Unlock()
 	g.watches.Add(1)
 	go func() {
-		close(ready)
 		defer func() {
 			g.watches.Add(-1)
 			g.released.Add(1)
@@ -171,120 +169,123 @@ func TestASecondCloseLeavesTheGuardAlone(t *testing.T) {
 }
 
 func TestEnforcerAppliesTheGuardWithTheRoutes(t *testing.T) {
-	t.Parallel()
-	f := &fakeConfigurator{events: make(chan struct{}), survey: up()}
-	g := newFakeGuard(f)
-	e := routetable.OpenWithGuard(f, g, nil)
-	ctx := context.Background()
-	if st := e.Status(); st.GuardEnforced || st.GuardError != "" {
-		t.Errorf("guard status before the first Enforce: %+v", st)
-	}
-	w := routetable.Want{TUN: "thinkpol0", Direct: set(t, "2001:db8:d0::/48")}
-	if err := e.Enforce(ctx, w); err != nil {
-		t.Fatal(err)
-	}
-	g.mu.Lock()
-	first, after := g.applied[0], g.after[0]
-	g.mu.Unlock()
-	if !first.Equal(routetable.GuardFor(w)) || after != 1 {
-		t.Errorf("guard %+v after %d route Applies, want %+v after the first", first, after, routetable.GuardFor(w))
-	}
-	if st := e.Status(); !st.Enforced || !st.GuardEnforced || st.GuardError != "" {
-		t.Errorf("status %+v", st)
-	}
-	// Every re-Apply checks the guard too (someone may have removed it).
-	eventually(t, "the check after Enforce", func() bool { return e.Status().Reapplies == 1 })
-	if n := g.count(); n != 2 {
-		t.Errorf("%d guard Applies after the re-Apply, want 2", n)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeConfigurator{events: make(chan struct{}), survey: up()}
+		g := newFakeGuard(f)
+		e := routetable.OpenWithGuard(f, g, nil)
+		ctx := context.Background()
+		if st := e.Status(); st.GuardEnforced || st.GuardError != "" {
+			t.Errorf("guard status before the first Enforce: %+v", st)
+		}
+		w := routetable.Want{TUN: "thinkpol0", Direct: set(t, "2001:db8:d0::/48")}
+		if err := e.Enforce(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+		g.mu.Lock()
+		first, routesIn := g.applied[0], g.after[0]
+		g.mu.Unlock()
+		if !first.Equal(routetable.GuardFor(w)) || routesIn != 1 {
+			t.Errorf("guard %+v after %d route Applies, want %+v after the first", first, routesIn, routetable.GuardFor(w))
+		}
+		if st := e.Status(); !st.Enforced || !st.GuardEnforced || st.GuardError != "" {
+			t.Errorf("status %+v", st)
+		}
+		// Every re-Apply checks the guard too (someone may have removed it).
+		after(t, settled, "the check after Enforce", func() bool { return e.Status().Reapplies == 1 })
+		if n := g.count(); n != 2 {
+			t.Errorf("%d guard Applies after the re-Apply, want 2", n)
+		}
 
-	// The guard's own Watch puts the guard back alone: no route Apply.
-	routes := f.count()
-	g.events <- struct{}{}
-	eventually(t, "the guard put back after its Watch", func() bool { return g.count() == 3 })
-	if f.count() != routes {
-		t.Errorf("the guard's event re-applied the routes (%d Applies, want %d)", f.count(), routes)
-	}
+		// The guard's own Watch puts the guard back alone: no route Apply.
+		routes := f.count()
+		g.events <- struct{}{}
+		after(t, settled, "the guard put back after its Watch", func() bool { return g.count() == 3 })
+		if f.count() != routes {
+			t.Errorf("the guard's event re-applied the routes (%d Applies, want %d)", f.count(), routes)
+		}
 
-	// Routes that fail leave the routes in place, and the guard is
-	// applied for only what they and the failed Want both exempt: here
-	// the failed Want's, which drops w's direct prefix.
-	f.setFail(true)
-	w2 := w
-	w2.Direct = nil
-	if err := e.Enforce(ctx, w2); err == nil {
-		t.Fatal("Enforce succeeded on a failing configurator")
-	}
-	g.mu.Lock()
-	last := g.applied[len(g.applied)-1]
-	g.mu.Unlock()
-	if !last.Equal(routetable.GuardFor(w2)) {
-		t.Errorf("after the routes failed the guard was applied for %v, want none direct", last.Direct.Prefixes())
-	}
-	f.setFail(false)
+		// Routes that fail leave the routes in place, and the guard is
+		// applied for only what they and the failed Want both exempt: here
+		// the failed Want's, which drops w's direct prefix.
+		f.setFail(true)
+		w2 := w
+		w2.Direct = nil
+		if err := e.Enforce(ctx, w2); err == nil {
+			t.Fatal("Enforce succeeded on a failing configurator")
+		}
+		g.mu.Lock()
+		last := g.applied[len(g.applied)-1]
+		g.mu.Unlock()
+		if !last.Equal(routetable.GuardFor(w2)) {
+			t.Errorf("after the routes failed the guard was applied for %v, want none direct", last.Direct.Prefixes())
+		}
+		f.setFail(false)
 
-	// A guard that fails doesn't fail the Enforce or the routes: its own
-	// status says it, and it is retried.
-	g.setFail(errors.New("nftables said no"))
-	if err := e.Enforce(ctx, w2); err != nil {
-		t.Fatalf("Enforce failed with the guard: %v", err)
-	}
-	if st := e.Status(); !st.Enforced || st.Error != "" || st.GuardEnforced || st.GuardError != routetable.ErrorGuard {
-		t.Errorf("status with a failing guard: %+v", st)
-	}
-	g.setFail(nil)
-	eventually(t, "the guard retried within RetryAfter", func() bool { return e.Status().GuardEnforced })
-	g.mu.Lock()
-	last = g.applied[len(g.applied)-1]
-	g.mu.Unlock()
-	if !last.Equal(routetable.GuardFor(w2)) {
-		t.Errorf("the retry applied %+v, want %+v", last, routetable.GuardFor(w2))
-	}
+		// A guard that fails doesn't fail the Enforce or the routes: its own
+		// status says it, and it is retried.
+		g.setFail(errors.New("nftables said no"))
+		if err := e.Enforce(ctx, w2); err != nil {
+			t.Fatalf("Enforce failed with the guard: %v", err)
+		}
+		if st := e.Status(); !st.Enforced || st.Error != "" || st.GuardEnforced || st.GuardError != routetable.ErrorGuard {
+			t.Errorf("status with a failing guard: %+v", st)
+		}
+		bubble.Pass(settled) // the check after Enforce fails too
+		g.setFail(nil)
+		after(t, retried, "the guard retried within RetryAfter", func() bool { return e.Status().GuardEnforced })
+		g.mu.Lock()
+		last = g.applied[len(g.applied)-1]
+		g.mu.Unlock()
+		if !last.Equal(routetable.GuardFor(w2)) {
+			t.Errorf("the retry applied %+v, want %+v", last, routetable.GuardFor(w2))
+		}
 
-	// Close removes the guard before the routes let go of the owner lock.
-	var order []string
-	g.mu.Lock()
-	g.order = &order
-	g.mu.Unlock()
-	f.mu.Lock()
-	f.order = &order
-	f.mu.Unlock()
-	if err := e.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if len(order) != 2 || order[0] != "guard" || order[1] != "routes" {
-		t.Errorf("Close closed %v, want the guard, then the routes", order)
-	}
+		// Close removes the guard before the routes let go of the owner lock.
+		var order []string
+		g.mu.Lock()
+		g.order = &order
+		g.mu.Unlock()
+		f.mu.Lock()
+		f.order = &order
+		f.mu.Unlock()
+		if err := e.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if len(order) != 2 || order[0] != "guard" || order[1] != "routes" {
+			t.Errorf("Close closed %v, want the guard, then the routes", order)
+		}
+	})
 }
 
 // An OS that can't hold the guard (no nf_tables) stops the guard for
 // good, loudly, and the routes carry on.
 func TestEnforcerStopsTheGuardWhenUnsupported(t *testing.T) {
-	t.Parallel()
-	f := &fakeConfigurator{events: make(chan struct{}), survey: up()}
-	g := newFakeGuard(f)
-	g.setFail(fmt.Errorf("firewall: nftables: %w", routetable.ErrGuardUnsupported))
-	e := routetable.OpenWithGuard(f, g, nil)
-	defer func() { _ = e.Close() }()
-	w := routetable.Want{TUN: "thinkpol0"}
-	if err := e.Enforce(context.Background(), w); err != nil {
-		t.Fatalf("Enforce: %v", err)
-	}
-	if st := e.Status(); !st.Enforced || st.GuardEnforced || st.GuardError != routetable.ErrorGuardUnsupported {
-		t.Errorf("status %+v", st)
-	}
-	g.setFail(nil)
-	// Nothing listens to the guard any more, and nothing retries it.
-	select {
-	case g.events <- struct{}{}:
-	case <-time.After(routetable.RetryAfter + time.Second):
-	}
-	if n := g.count(); n != 0 {
-		t.Errorf("%d guard Applies after it was unsupported, want none", n)
-	}
-	if st := e.Status(); st.GuardError != routetable.ErrorGuardUnsupported {
-		t.Errorf("status later: %+v", st)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeConfigurator{events: make(chan struct{}), survey: up()}
+		g := newFakeGuard(f)
+		g.setFail(fmt.Errorf("firewall: nftables: %w", routetable.ErrGuardUnsupported))
+		e := routetable.OpenWithGuard(f, g, nil)
+		defer func() { _ = e.Close() }()
+		w := routetable.Want{TUN: "thinkpol0"}
+		if err := e.Enforce(context.Background(), w); err != nil {
+			t.Fatalf("Enforce: %v", err)
+		}
+		if st := e.Status(); !st.Enforced || st.GuardEnforced || st.GuardError != routetable.ErrorGuardUnsupported {
+			t.Errorf("status %+v", st)
+		}
+		g.setFail(nil)
+		// Nothing listens to the guard any more, and nothing retries it.
+		select {
+		case g.events <- struct{}{}:
+		case <-time.After(routetable.RetryAfter + time.Second):
+		}
+		if n := g.count(); n != 0 {
+			t.Errorf("%d guard Applies after it was unsupported, want none", n)
+		}
+		if st := e.Status(); st.GuardError != routetable.ErrorGuardUnsupported {
+			t.Errorf("status later: %+v", st)
+		}
+	})
 }
 
 // While the routes' re-apply keeps failing, the routes last applied stay
@@ -294,59 +295,60 @@ func TestEnforcerStopsTheGuardWhenUnsupported(t *testing.T) {
 // only the one it keeps), and the status says how that went the whole
 // time.
 func TestTheGuardIsPutBackWhileTheRoutesFail(t *testing.T) {
-	t.Parallel()
-	f := &fakeConfigurator{events: make(chan struct{}), survey: up()}
-	g := newFakeGuard(f)
-	e := routetable.OpenWithGuard(f, g, nil)
-	defer func() { _ = e.Close() }()
-	ctx := context.Background()
-	w := routetable.Want{TUN: "thinkpol0", Direct: set(t, "2001:db8:d0::/48", "2001:db8:d2::/48")}
-	if err := e.Enforce(ctx, w); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "the check after Enforce", func() bool { return e.Status().Reapplies == 1 })
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeConfigurator{events: make(chan struct{}), survey: up()}
+		g := newFakeGuard(f)
+		e := routetable.OpenWithGuard(f, g, nil)
+		defer func() { _ = e.Close() }()
+		ctx := context.Background()
+		w := routetable.Want{TUN: "thinkpol0", Direct: set(t, "2001:db8:d0::/48", "2001:db8:d2::/48")}
+		if err := e.Enforce(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+		after(t, settled, "the check after Enforce", func() bool { return e.Status().Reapplies == 1 })
 
-	// The routes start failing: a re-apply after a routing event, and a
-	// new Want, both refused.
-	f.setFail(true)
-	f.events <- struct{}{}
-	eventually(t, "the failed re-apply", func() bool { return e.Status().Error == routetable.ErrorReapply })
-	w2 := w
-	w2.Direct = set(t, "2001:db8:d1::/48", "2001:db8:d2::/48")
-	if err := e.Enforce(ctx, w2); err == nil {
-		t.Fatal("Enforce succeeded on a failing configurator")
-	}
+		// The routes start failing: a re-apply after a routing event, and a
+		// new Want, both refused.
+		f.setFail(true)
+		f.events <- struct{}{}
+		after(t, settled, "the failed re-apply", func() bool { return e.Status().Error == routetable.ErrorReapply })
+		w2 := w
+		w2.Direct = set(t, "2001:db8:d1::/48", "2001:db8:d2::/48")
+		if err := e.Enforce(ctx, w2); err == nil {
+			t.Fatal("Enforce succeeded on a failing configurator")
+		}
 
-	// The guard is deleted ("nft flush ruleset"): its Apply fails once,
-	// which the status says, then works; each time for what both w,
-	// whose routes are the ones in place, and w2 exempt.
-	g.setFail(errors.New("the table is gone and nftables said no"))
-	n := g.count()
-	g.events <- struct{}{}
-	eventually(t, "the guard's failure in the status while the routes fail", func() bool {
-		st := e.Status()
-		return !st.GuardEnforced && st.GuardError == routetable.ErrorGuard && st.Error != ""
+		// The guard is deleted ("nft flush ruleset"): its Apply fails once,
+		// which the status says, then works; each time for what both w,
+		// whose routes are the ones in place, and w2 exempt.
+		g.setFail(errors.New("the table is gone and nftables said no"))
+		n := g.count()
+		g.events <- struct{}{}
+		after(t, settled, "the guard's failure in the status while the routes fail", func() bool {
+			st := e.Status()
+			return !st.GuardEnforced && st.GuardError == routetable.ErrorGuard && st.Error != ""
+		})
+		g.setFail(nil)
+		g.events <- struct{}{}
+		after(t, settled, "the guard back while the routes fail", func() bool {
+			st := e.Status()
+			return st.GuardEnforced && st.GuardError == "" && st.Error != "" && g.count() > n
+		})
+		g.mu.Lock()
+		last := g.applied[len(g.applied)-1]
+		g.mu.Unlock()
+		kept := routetable.GuardFor(routetable.Want{TUN: "thinkpol0", Direct: set(t, "2001:db8:d2::/48")})
+		if !last.Equal(kept) {
+			t.Errorf("the guard put back for %v, want what the routes in place and w2 both exempt: %v", last.Direct.Prefixes(), kept.Direct.Prefixes())
+		}
+
+		// The routes' own retry (every RetryAfter) checks the guard too,
+		// without a guard event.
+		n = g.count()
+		after(t, retried, "a route retry checking the guard", func() bool { return g.count() > n })
+		f.setFail(false)
+		after(t, retried, "the routes back", func() bool { return e.Status().Enforced })
 	})
-	g.setFail(nil)
-	g.events <- struct{}{}
-	eventually(t, "the guard back while the routes fail", func() bool {
-		st := e.Status()
-		return st.GuardEnforced && st.GuardError == "" && st.Error != "" && g.count() > n
-	})
-	g.mu.Lock()
-	last := g.applied[len(g.applied)-1]
-	g.mu.Unlock()
-	kept := routetable.GuardFor(routetable.Want{TUN: "thinkpol0", Direct: set(t, "2001:db8:d2::/48")})
-	if !last.Equal(kept) {
-		t.Errorf("the guard put back for %v, want what the routes in place and w2 both exempt: %v", last.Direct.Prefixes(), kept.Direct.Prefixes())
-	}
-
-	// The routes' own retry (every RetryAfter) checks the guard too,
-	// without a guard event.
-	n = g.count()
-	eventually(t, "a route retry checking the guard", func() bool { return g.count() > n })
-	f.setFail(false)
-	eventually(t, "the routes back", func() bool { return e.Status().Enforced })
 }
 
 // lastGuard is the Exempt g was last given.
@@ -367,7 +369,7 @@ func failingRig(t *testing.T, old routetable.Want) (*routetable.Enforcer, *fakeC
 	if err := e.Enforce(t.Context(), old); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the check after Enforce", func() bool { return e.Status().Reapplies == 1 })
+	after(t, settled, "the check after Enforce", func() bool { return e.Status().Reapplies == 1 })
 	f.setFail(true)
 	return e, f, g
 }
@@ -393,11 +395,11 @@ func checkRoutesStayed(t *testing.T, f *fakeConfigurator, n int, old routetable.
 func checkRepairs(t *testing.T, e *routetable.Enforcer, g *fakeGuard, check func(when string)) {
 	t.Helper()
 	r := e.Status().Reapplies
-	eventually(t, "the routes' re-apply", func() bool { return e.Status().Reapplies > r })
+	after(t, retried, "the routes' re-apply", func() bool { return e.Status().Reapplies > r })
 	check("after the routes' re-apply")
 	k := g.count()
 	g.events <- struct{}{}
-	eventually(t, "the guard put back after its Watch", func() bool { return g.count() > k })
+	after(t, settled, "the guard put back after its Watch", func() bool { return g.count() > k })
 	check("after the guard's Watch")
 }
 
@@ -407,61 +409,63 @@ func checkRepairs(t *testing.T, e *routetable.Enforcer, g *fakeGuard, check func
 // so IPv6 to the prefixes dropped is refused rather than sent direct.
 // It stays so through the routes' retries and the guard's own repairs.
 func TestAFailedShrinkNarrowsTheGuard(t *testing.T) {
-	t.Parallel()
-	old := routetable.Want{TUN: "thinkpol0", Direct: set(t, "2001:db8:d0::/48", "2001:db8:d1::/48"),
-		Bypass: []netip.Addr{netip.MustParseAddr("2001:db8:7::7")}}
-	e, f, g := failingRig(t, old)
-	n := f.count()
-	shrunk := old
-	shrunk.Direct = set(t, "2001:db8:d0::/48")
-	none := old
-	none.Direct = nil
-	for i, w := range []routetable.Want{shrunk, none, shrunk} {
-		if err := e.Enforce(t.Context(), w); err == nil {
-			t.Fatal("Enforce succeeded on a failing configurator")
+	synctest.Test(t, func(t *testing.T) {
+		old := routetable.Want{TUN: "thinkpol0", Direct: set(t, "2001:db8:d0::/48", "2001:db8:d1::/48"),
+			Bypass: []netip.Addr{netip.MustParseAddr("2001:db8:7::7")}}
+		e, f, g := failingRig(t, old)
+		n := f.count()
+		shrunk := old
+		shrunk.Direct = set(t, "2001:db8:d0::/48")
+		none := old
+		none.Direct = nil
+		for i, w := range []routetable.Want{shrunk, none, shrunk} {
+			if err := e.Enforce(t.Context(), w); err == nil {
+				t.Fatal("Enforce succeeded on a failing configurator")
+			}
+			if i == 1 && !lastGuard(g).Equal(routetable.GuardFor(none)) {
+				t.Errorf("after the failed fallback the guard exempts %v, want the endpoints alone", lastGuard(g).Direct.Prefixes())
+			}
 		}
-		if i == 1 && !lastGuard(g).Equal(routetable.GuardFor(none)) {
-			t.Errorf("after the failed fallback the guard exempts %v, want the endpoints alone", lastGuard(g).Direct.Prefixes())
+		check := func(when string) {
+			t.Helper()
+			got := lastGuard(g)
+			if !got.Equal(routetable.GuardFor(shrunk)) {
+				t.Errorf("%s: the guard exempts %v, want the new set's %v", when, got.Direct.Prefixes(), routetable.GuardFor(shrunk).Direct.Prefixes())
+			}
 		}
-	}
-	check := func(when string) {
-		t.Helper()
-		got := lastGuard(g)
-		if !got.Equal(routetable.GuardFor(shrunk)) {
-			t.Errorf("%s: the guard exempts %v, want the new set's %v", when, got.Direct.Prefixes(), routetable.GuardFor(shrunk).Direct.Prefixes())
+		check("after the failed Enforces")
+		if st := e.Status(); st.Enforced || st.Error == "" || !st.GuardEnforced {
+			t.Errorf("status %+v: want the routes failing, the guard in place", st)
 		}
-	}
-	check("after the failed Enforces")
-	if st := e.Status(); st.Enforced || st.Error == "" || !st.GuardEnforced {
-		t.Errorf("status %+v: want the routes failing, the guard in place", st)
-	}
 
-	checkRepairs(t, e, g, check)
-	checkRoutesStayed(t, f, n, old)
+		checkRepairs(t, e, g, check)
+		checkRoutesStayed(t, f, n, old)
+	})
 }
 
 // A grow that fails leaves the old routes and their guard: never a guard
 // wider than the routes in place, through retries and repairs alike.
 func TestAFailedGrowHoldsTheGuardToTheRoutes(t *testing.T) {
-	t.Parallel()
-	old := routetable.Want{TUN: "thinkpol0", Direct: set(t, "2001:db8:d0::/48")}
-	e, f, g := failingRig(t, old)
-	n := f.count()
-	grown := old
-	grown.Direct = set(t, "2001:db8:d0::/48", "2001:db8:d1::/48")
-	if err := e.Enforce(t.Context(), grown); err == nil {
-		t.Fatal("Enforce succeeded on a failing configurator")
-	}
-	check := func(when string) {
-		t.Helper()
-		got := lastGuard(g)
-		if !got.Equal(routetable.GuardFor(old)) {
-			t.Errorf("%s: the guard exempts %v, want the routes in place's %v", when, got.Direct.Prefixes(), routetable.GuardFor(old).Direct.Prefixes())
+	synctest.Test(t, func(t *testing.T) {
+		old := routetable.Want{TUN: "thinkpol0", Direct: set(t, "2001:db8:d0::/48")}
+		e, f, g := failingRig(t, old)
+		n := f.count()
+		grown := old
+		grown.Direct = set(t, "2001:db8:d0::/48", "2001:db8:d1::/48")
+		if err := e.Enforce(t.Context(), grown); err == nil {
+			t.Fatal("Enforce succeeded on a failing configurator")
 		}
-	}
-	check("after the failed Enforce")
-	checkRepairs(t, e, g, check)
-	checkRoutesStayed(t, f, n, old)
+		check := func(when string) {
+			t.Helper()
+			got := lastGuard(g)
+			if !got.Equal(routetable.GuardFor(old)) {
+				t.Errorf("%s: the guard exempts %v, want the routes in place's %v", when, got.Direct.Prefixes(), routetable.GuardFor(old).Direct.Prefixes())
+			}
+		}
+		check("after the failed Enforce")
+		checkRepairs(t, e, g, check)
+		checkRoutesStayed(t, f, n, old)
+	})
 }
 
 // Once a Want's routes go in after failures, the guard is that Want's,
@@ -469,49 +473,50 @@ func TestAFailedGrowHoldsTheGuardToTheRoutes(t *testing.T) {
 // shrink, held by a failed grow, then widened back to the recovered
 // set's.
 func TestTheGuardFollowsTheRoutesBackAfterFailures(t *testing.T) {
-	t.Parallel()
-	ep := netip.MustParseAddr("2001:db8:7::7")
-	old := routetable.Want{TUN: "thinkpol0", Direct: set(t, "2001:db8:d0::/48", "2001:db8:d1::/48"), Bypass: []netip.Addr{ep}}
-	e, f, g := failingRig(t, old)
-	shrunk := old
-	shrunk.Direct = set(t, "2001:db8:d0::/48")
-	grown := old
-	grown.Direct = set(t, "2001:db8:d0::/48", "2001:db8:d1::/48", "2001:db8:d2::/48")
-	for _, w := range []routetable.Want{shrunk, grown} {
-		if err := e.Enforce(t.Context(), w); err == nil {
+	synctest.Test(t, func(t *testing.T) {
+		ep := netip.MustParseAddr("2001:db8:7::7")
+		old := routetable.Want{TUN: "thinkpol0", Direct: set(t, "2001:db8:d0::/48", "2001:db8:d1::/48"), Bypass: []netip.Addr{ep}}
+		e, f, g := failingRig(t, old)
+		shrunk := old
+		shrunk.Direct = set(t, "2001:db8:d0::/48")
+		grown := old
+		grown.Direct = set(t, "2001:db8:d0::/48", "2001:db8:d1::/48", "2001:db8:d2::/48")
+		for _, w := range []routetable.Want{shrunk, grown} {
+			if err := e.Enforce(t.Context(), w); err == nil {
+				t.Fatal("Enforce succeeded on a failing configurator")
+			}
+		}
+
+		// The shrink goes in: its guard, also after the guard's own Watch.
+		f.setFail(false)
+		if err := e.Enforce(t.Context(), shrunk); err != nil {
+			t.Fatal(err)
+		}
+		checkGuard := func(when string, want routetable.Want) {
+			t.Helper()
+			if got := lastGuard(g); !got.Equal(routetable.GuardFor(want)) {
+				t.Errorf("%s: the guard exempts %v, want %v", when, got.Direct.Prefixes(), routetable.GuardFor(want).Direct.Prefixes())
+			}
+		}
+		checkRepairs(t, e, g, func(when string) { checkGuard("the shrink in, "+when, shrunk) })
+
+		// A grow fails (the guard stays the shrink's), then goes in: the
+		// guard widens to the grown set's, on its Apply and its repairs.
+		f.setFail(true)
+		if err := e.Enforce(t.Context(), grown); err == nil {
 			t.Fatal("Enforce succeeded on a failing configurator")
 		}
-	}
-
-	// The shrink goes in: its guard, also after the guard's own Watch.
-	f.setFail(false)
-	if err := e.Enforce(t.Context(), shrunk); err != nil {
-		t.Fatal(err)
-	}
-	checkGuard := func(when string, want routetable.Want) {
-		t.Helper()
-		if got := lastGuard(g); !got.Equal(routetable.GuardFor(want)) {
-			t.Errorf("%s: the guard exempts %v, want %v", when, got.Direct.Prefixes(), routetable.GuardFor(want).Direct.Prefixes())
+		checkGuard("the grow failing", shrunk)
+		f.setFail(false)
+		if err := e.Enforce(t.Context(), grown); err != nil {
+			t.Fatal(err)
 		}
-	}
-	checkRepairs(t, e, g, func(when string) { checkGuard("the shrink in, "+when, shrunk) })
-
-	// A grow fails (the guard stays the shrink's), then goes in: the
-	// guard widens to the grown set's, on its Apply and its repairs.
-	f.setFail(true)
-	if err := e.Enforce(t.Context(), grown); err == nil {
-		t.Fatal("Enforce succeeded on a failing configurator")
-	}
-	checkGuard("the grow failing", shrunk)
-	f.setFail(false)
-	if err := e.Enforce(t.Context(), grown); err != nil {
-		t.Fatal(err)
-	}
-	checkGuard("the grow in", grown)
-	checkRepairs(t, e, g, func(when string) { checkGuard("the grow in, "+when, grown) })
-	if st := e.Status(); !st.Enforced || !st.GuardEnforced {
-		t.Errorf("status %+v: want the routes and the guard in place", st)
-	}
+		checkGuard("the grow in", grown)
+		checkRepairs(t, e, g, func(when string) { checkGuard("the grow in, "+when, grown) })
+		if st := e.Status(); !st.Enforced || !st.GuardEnforced {
+			t.Errorf("status %+v: want the routes and the guard in place", st)
+		}
+	})
 }
 
 // The guard for the routes in place and the rules is exactly what both
@@ -619,30 +624,18 @@ func TestIntersectUpstreamsTakesThemInAnyOrder(t *testing.T) {
 // route table to keep) lets go of its subscriptions, the guard's
 // included, without waiting for Close.
 func TestAWatcherThatStopsLetsGoOfItsSubscriptions(t *testing.T) {
-	t.Parallel()
-	f := &fakeConfigurator{events: make(chan struct{}), fail: true, failErr: fmt.Errorf("netcfg: old kernel: %w", errors.ErrUnsupported)}
-	g := newFakeGuard(f)
-	e := routetable.OpenWithGuard(f, g, nil)
-	defer func() { _ = e.Close() }()
-	if err := e.Enforce(context.Background(), routetable.Want{TUN: "thinkpol0"}); !errors.Is(err, errors.ErrUnsupported) {
-		t.Fatalf("Enforce: %v", err)
-	}
-	eventually(t, "the Open watcher's subscription released", func() bool { return g.released.Load() >= 1 })
-	eventually(t, "the new watcher subscribed", func() bool {
-		g.mu.Lock()
-		defer g.mu.Unlock()
-		if len(g.subscribed) < 2 {
-			return false
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeConfigurator{events: make(chan struct{}), fail: true, failErr: fmt.Errorf("netcfg: old kernel: %w", errors.ErrUnsupported)}
+		g := newFakeGuard(f)
+		e := routetable.OpenWithGuard(f, g, nil)
+		defer func() { _ = e.Close() }()
+		if err := e.Enforce(context.Background(), routetable.Want{TUN: "thinkpol0"}); !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("Enforce: %v", err)
 		}
-		select {
-		case <-g.subscribed[1]:
-			return true
-		default:
-			return false
+		bubble.Pass(settled)
+		if released, watches := g.released.Load(), g.watches.Load(); released != 2 || watches != 0 {
+			t.Errorf("%d subscriptions let go of and %d alive, want Open's and Enforce's gone", released, watches)
 		}
-	})
-	eventually(t, "the new watcher's subscription released", func() bool {
-		return g.released.Load() >= 2 && g.watches.Load() == 0
 	})
 }
 
