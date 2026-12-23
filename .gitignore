@@ -6,6 +6,7 @@
 /labdns
 /thinkpol-tray
 *.exe
+/internal/dataplane/tun/wintun.dll
 *.test
 /coverage.out
 *.coverprofile

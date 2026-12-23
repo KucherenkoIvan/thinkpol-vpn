@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix || windows
 
 // Package trusteddir opens directories whose contents a process may
 // believe: the directory and every directory on its path are owned by the
@@ -45,11 +45,29 @@
 // ([ReadFile]); [WriteFile] replaces one atomically (a sibling written,
 // synced and renamed over it), [Rename] moves an entry within the
 // directory and [RemoveEntry] removes one, never following a symlink, and
-// [Names] lists them. [Lock] takes an exclusive flock,
-// close-on-exec, so no process this one starts holds it after it.
+// [Names] lists them. [Lock] takes an exclusive lock
+// (flock, LockFileEx) that isn't inherited, so no process this one starts
+// holds it after it.
 // [WriteRecord] and [ReadRecord] stamp a file with the boot session it
 // was written in ([BootSession]: macOS's kern.bootsessionuuid, Linux's
-// boot id): a directory outlives a reboot and what its records name
-// (routes, pf references, a connect request) doesn't, so a record of
-// another boot holds nothing ([ErrOtherBoot]).
+// boot id, Windows's below): a directory outlives a reboot and what its
+// records name (routes, pf references, a connect request) doesn't, so a
+// record of another boot holds nothing ([ErrOtherBoot]).
+//
+// # Windows
+//
+// Only SYSTEM, Administrators and TrustedInstaller may own or change the
+// directory, and a file in it when it is opened; never a user, not even
+// the process's own: that user's unelevated processes could change it
+// too. Every directory from the drive's root down is checked by its owner
+// and its access list, read from an open handle. On the way others may add
+// entries (they may in C:\ and %ProgramData%), not rename, remove or take
+// over what is there. A path through a junction, a symlink or a
+// substituted drive is refused. What the package makes is Administrators',
+// with no access for anyone else. Past those checks nobody untrusted can
+// change the path, so files are then opened by it.
+//
+// Windows doesn't name its boots: [BootSession] is a random name kept in
+// the volatile registry key HKLM\SOFTWARE\thinkpol\Boot, which a restart
+// removes. "Shut down" with Fast Startup keeps it, as it keeps the kernel.
 package trusteddir

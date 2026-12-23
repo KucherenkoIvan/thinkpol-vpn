@@ -29,6 +29,7 @@ On the owner's machine: install, a restart with connect-on-boot, a killed agent 
 
 ## Notes
 - The older texts: `git show 76976bfb:tickets/backlog/TP-331-windows-the-windows-service.md`, `git show 76976bfb:tickets/backlog/TP-332-windows-service-update-rollback-crash-trace.md`. Where they differ, this ticket wins.
+- The owner's session for this ticket also runs the local API's check: [TP-330](../done/TP-330-windows-local-api.md), "Check on Windows".
 
 ## Log
 - 2026-12-12 created in backlog (windows.md r7, approved by the owner 2026-12-12)
