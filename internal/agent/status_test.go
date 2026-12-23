@@ -120,6 +120,16 @@ func (d *deviceNode) tunnel(t *testing.T, want Tunnel) Status {
 	return st
 }
 
+// linked is the tunnel running with its first hop up: what WireGuard sends
+// before that isn't answered, nor held against the exit.
+func (d *deviceNode) linked(t *testing.T) {
+	t.Helper()
+	d.tunnel(t, TunnelRunning)
+	soon(t, func() bool {
+		return slices.ContainsFunc(neighborsOf(d.node.Status()), func(n path.NeighborStatus) bool { return n.Up })
+	})
+}
+
 func TestADeviceConnectsAndDisconnects(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
@@ -1724,7 +1734,7 @@ func TestAnExitThatNeverHandshakesIsExitNoHandshake(t *testing.T) {
 		}
 		a := startNode(t, reg, s.a, deaf)
 		b := startDevice(t, s, reg, true, deviceOpt{tuning: func(t *tuning) { t.exitDeadline = time.Second }})
-		b.tunnel(t, TunnelRunning)
+		b.linked(t)
 
 		b4, _ := overlay(2)
 		stop := make(chan struct{})
@@ -1795,7 +1805,7 @@ func TestAnExitPendingAcrossARedialIsGradedFromTheNextInitiation(t *testing.T) {
 		startNode(t, reg, s.a, deaf)
 		const deadline = time.Second
 		b := startDevice(t, s, reg, true, deviceOpt{tuning: func(t *tuning) { t.exitDeadline = deadline }})
-		b.tunnel(t, TunnelRunning)
+		b.linked(t)
 
 		// Traffic until the deaf exit is flagged, then none: WireGuard keeps
 		// retrying on its own.

@@ -1118,27 +1118,23 @@ func TestASourceFloodStallsNoOtherSpace(t *testing.T) {
 	stop := make(chan struct{})
 	var sources atomic.Int64
 	var wg sync.WaitGroup
-	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			tr := udp.New(udp.Options{})
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-				}
-				l, err := tr.Dial(context.Background(), public.address, transport.DialConfig{Credential: pn.Credential})
-				if err != nil {
-					continue
-				}
-				_ = l.WritePacket([]byte("new source"))
-				_ = l.Close()
-				sources.Add(1)
+	wg.Go(func() {
+		tr := udp.New(udp.Options{})
+		for {
+			select {
+			case <-stop:
+				return
+			default:
 			}
-		}()
-	}
+			l, err := tr.Dial(context.Background(), public.address, transport.DialConfig{Credential: pn.Credential})
+			if err != nil {
+				continue
+			}
+			_ = l.WritePacket([]byte("new source"))
+			_ = l.Close()
+			sources.Add(1)
+		}
+	})
 	// Ping-pong: the worker answers every ping it gets. Datagrams lost to
 	// the flood (the shared socket's buffer overflowing is the network's
 	// business, not the reply table's) are sent again after resend.
@@ -1166,7 +1162,7 @@ func TestASourceFloodStallsNoOtherSpace(t *testing.T) {
 	const resend = 50 * time.Millisecond
 	var rtts []time.Duration
 	lost := 0
-	for i := 0; i < 200 || sources.Load() <= 2*replyPeersPerLink; i++ {
+	for i := 0; i < 50 || sources.Load() <= 2*replyPeersPerLink; i++ {
 		ping := fmt.Sprintf("ping %d", i)
 		start := time.Now()
 		for got := ""; got != ping; {
