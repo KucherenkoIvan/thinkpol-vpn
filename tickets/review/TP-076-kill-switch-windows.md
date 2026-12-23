@@ -83,7 +83,7 @@ Names: `<public-ip>` is an address on the internet that answers over HTTPS and t
    '@ | Set-Content probe.ps1
    . .\probe.ps1
    ```
-1. **The program, and connections open from before the tunnel.** `make build-windows` on the development machine, `bin/thinkpol.exe` into `C:\tp076`. `config.json` says `"mode": "tunnel"` ([TP-334](../review/TP-334-windows-tunnel-mode.md), step 1). The download starts without the tunnel, so it stays on the real adapter once connected (RR21), until the kill switch cuts it.
+1. **The program, and connections open from before the tunnel.** `make build-windows` on the development machine, `bin/thinkpol.exe` into `C:\tp076`. `config.json` says `"mode": "tunnel"` ([TP-334](TP-334-windows-tunnel-mode.md), step 1). The download starts without the tunnel, so it stays on the real adapter once connected (RR21), until the kill switch cuts it.
    ```powershell
    Unblock-File .\thinkpol.exe
    .\thinkpol.exe service install
@@ -222,3 +222,5 @@ If the PC has no internet halfway: [recovery](../../docs/design/windows.md#recov
 - 2026-12-12 docs: updated to W10's row of windows.md r7 (approved); depends on TP-334 (W9)
 - 2026-12-23 rewritten as one feature; absorbs TP-335
 - 2026-12-23 backlog → in-progress — owner: agent-tp-076, branch: tp-076-windows-kill-switch
+- 2026-12-23 docs: windows.md's kill switch design gave way to what is built: one set of filters as on macOS, no second session (decision 18's entries on the LAN aren't told apart, so forwarded clients don't reach them either)
+- 2026-12-23 in-progress → review — built, reviewed once by two reviewers. Nothing of it has run on Windows: the session in the Notes is the proof of every "Done when", and of what a country's list costs (step 7).
