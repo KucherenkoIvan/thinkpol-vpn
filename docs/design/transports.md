@@ -90,7 +90,7 @@ The lab measures how much shaping is enough per transport and tunes the defaults
 |---|---|---|
 | Sporadic single frames: idle, pings, interactive use, DNS. The writer is idle when each frame comes | One record per frame, at least 512 bytes, written when the frame comes | Nothing changes: the same records, sizes, counts and times |
 | Path-limited: a transfer at the path's rate, 2–100 Mbit/s. The writer keeps up | The inner TCP's bursts, a record each, up to the cap: Linux's TCP sends about rate × 1 ms of segments at a time, at least two. Records of 2 packets (2,882 bytes) at 20 Mbit/s, 9 (12,892) at 100; 1–8 % full records | About 2.4× (20 Mbit/s) to 8.5× (100) fewer records per byte. Sizes form a comb, one packet's record (1,452 bytes) plus 1,430 per extra packet, in place of a single mode at 1,452. Timing doesn't change |
-| Writer-limited: a LAN, or a relay at its CPU limit | Back-to-back records of 16,406 bytes in the loaded direction: 91 % of records, 95 % of bytes. A partial record when the lanes empty, about one per WireGuard batch of up to 128 packets (TP-304's Notes). Below about 26 Mbit/s, records of the cap's whole frames | About 11× fewer records per byte. The loaded direction looks like a server's bulk TLS response (nginx writes 16 KB records) |
+| Writer-limited: a LAN, or a relay at its CPU limit | Back-to-back records of 16,406 bytes in the loaded direction: 91 % of records, 95 % of bytes. A partial record when the lanes empty, about one per WireGuard batch of up to 128 packets (TP-304's Notes). Below about 26 Mbit/s, records of the cap's whole frames | About 11× fewer records per byte. The loaded direction's records are the size of a server's bulk TLS response (nginx writes 16 KB records) |
 
 The other direction of a bulk transfer carries the inner TCP's acks as records: batched once that writer falls behind, otherwise one 512-byte record each.
 
@@ -107,7 +107,20 @@ The other direction of a bulk transfer carries the inner TCP's acks as records: 
 | their sizes, median and largest | 16,406 and 16,406 | 1,452 and 1,452 | 1,452 and 1,452 (2,882 in 2 runs) |
 | records up | 27 | 427 | 425 |
 
-So coalescing brings a download nearer to a browser's and leaves browsing as it was; neither looks like the browser. A path-limited download's sizes are the comb above, which no browser writes, in place of a single size, which none writes either.
+So coalescing brings a download nearer to a browser's and leaves browsing as it was; neither looks like the browser. A path-limited download's sizes are the comb above, which no browser writes, in place of the one size of a full packet.
+
+**What a person waits for** (TP-338, `TestCoalescingPageLoads`; those pages, the waits as Chrome saw them, the arms alternated, 56 runs each, medians; the pages' own pauses left out). Coalescing changes none of these by more than the runs' spread:
+
+| | One record per packet | Coalescing | Ping beside it, off and on |
+|---|---|---|---|
+| Browsing, 20 Mbit/s, 40 ms, 0.2 % loss | 4.9 s | 5.0 s | |
+| the same after 10 s of idle | 5.2 s | 5.1 s | |
+| 10 MB download | 14.4 s | 13.1 s | 59 and 59 ms |
+| the same after 10 s of idle | 16.2 s | 15.6 s | 60 and 60 ms |
+| Browsing, 5 Mbit/s, 100 ms, 0.2 % loss | 8.6 s | 8.4 s | |
+| 10 MB download | 32.7 s | 32.3 s | 137 and 137 ms |
+
+The gain is where the writer is the limit: at LAN speed through a relay, 2.5 times the throughput on a busy machine (3.3 on a quiet one, above), with half the ping beside it.
 
 ## Plugins (after the MVP)
 
