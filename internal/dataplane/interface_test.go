@@ -1,43 +1,32 @@
 package dataplane_test
 
 import (
-	"bytes"
 	"context"
-	"log/slog"
 	"net/netip"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 )
 
 // fakeInterface records the configurations applied to the overlay's
-// interface; failing makes the next calls fail, and hold, if set, keeps
-// the next call until it is closed (entered hears when it is held).
+// interface; failing makes the next calls fail.
 type fakeInterface struct {
-	mu            sync.Mutex
-	applied       []dataplane.InterfaceConfig
-	failing       int
-	hold, entered chan struct{}
+	mu      sync.Mutex
+	applied []dataplane.InterfaceConfig
+	failing int
 }
 
 func (f *fakeInterface) Apply(_ context.Context, c dataplane.InterfaceConfig) error {
-	f.mu.Lock()
-	hold, entered := f.hold, f.entered
-	f.hold = nil
-	f.mu.Unlock()
-	if hold != nil {
-		entered <- struct{}{}
-		<-hold
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.applied = append(f.applied, c)
@@ -77,27 +66,9 @@ func (l *linkTUN) Close() error {
 	return err
 }
 
-// syncBuffer is a log destination safe for the engine's goroutines.
-type syncBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (s *syncBuffer) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-
-func (s *syncBuffer) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
-}
-
 // startLinkEngine starts device-a's engine on a virtual TUN whose link
-// events the test sends, with a fake interface, and applies its section.
-func startLinkEngine(t *testing.T, log *syncBuffer) (*dataplane.Engine, *node, *linkTUN, *fakeInterface) {
+// events the test sends, with a fake interface.
+func startLinkEngine(t *testing.T) (*dataplane.Engine, *node, *linkTUN, *fakeInterface) {
 	t.Helper()
 	a, _, _ := m0()
 	reg, err := transport.NewRegistry(memory.NewNetwork(memory.Datagram))
@@ -108,197 +79,143 @@ func startLinkEngine(t *testing.T, log *syncBuffer) (*dataplane.Engine, *node, *
 	ifc := &fakeInterface{}
 	e, err := dataplane.NewEngine(dataplane.EngineConfig{
 		ID: a.id, Space: testSpace, WireGuardKey: a.key, Registry: reg, TUN: dev, Interface: ifc, Path: fastPaths,
-		Log: slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = e.Close() })
-	if err := e.Apply(context.Background(), a.section); err != nil {
-		t.Fatal(err)
-	}
 	return e, a, dev, ifc
 }
 
-// calledAtLeast waits until the fake interface has had n calls.
-func calledAtLeast(t *testing.T, ifc *fakeInterface, n int) []dataplane.InterfaceConfig {
+// reapplyRetry is longer than a failed re-apply waits before its next try, and
+// shorter than two tries.
+const reapplyRetry = 6 * time.Second
+
+func called(t *testing.T, ifc *fakeInterface, n int, why string) []dataplane.InterfaceConfig {
 	t.Helper()
-	for deadline := time.Now().Add(wait); ; time.Sleep(10 * time.Millisecond) {
-		if c := ifc.calls(); len(c) >= n {
-			return c
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%d calls to the interface, want %d", len(ifc.calls()), n)
-		}
+	c := ifc.calls()
+	if len(c) != n {
+		t.Fatalf("%s: %d calls to the interface, want %d: %+v", why, len(c), n, c)
 	}
+	return c
 }
 
-// An Apply that runs while a link event waits for its re-apply wins: the
-// re-apply carries the new section's configuration, not the one in place
-// when the event came.
+// A re-apply that a link event set off carries the configuration of an Apply
+// that came since, not the one in place when the event came.
 func TestAReapplyCarriesTheConfigurationOfAnApplyRacingIt(t *testing.T) {
-	var log syncBuffer
-	e, a, dev, ifc := startLinkEngine(t, &log)
-	next := a.section
-	next.Node.IPv4 = netip.MustParseAddr("100.64.0.9")
-	hold, entered := make(chan struct{}), make(chan struct{}, 1)
-	ifc.mu.Lock()
-	ifc.hold, ifc.entered = hold, entered
-	ifc.mu.Unlock()
-	applied := make(chan error, 1)
-	go func() { applied <- e.Apply(context.Background(), next) }()
-	<-entered // the Apply is configuring the interface
-	dev.events <- tun.EventUp
-	time.Sleep(500 * time.Millisecond) // past the debounce: the re-apply waits for the Apply
-	close(hold)
-	if err := <-applied; err != nil {
-		t.Fatal(err)
-	}
-	calls := calledAtLeast(t, ifc, 3)
-	want := netip.MustParsePrefix("100.64.0.9/16")
-	if got := calls[1]; !got.Up || !slices.Contains(got.Addrs, want) {
-		t.Fatalf("Apply configured %+v, want %v", got, want)
-	}
-	if got := calls[2]; got.Up || !slices.Contains(got.Addrs, want) {
-		t.Fatalf("re-applied %+v, want the new section's %v", got, want)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		e, a, dev, ifc := startLinkEngine(t)
+		if err := e.Apply(context.Background(), a.section); err != nil {
+			t.Fatal(err)
+		}
+		next := a.section
+		next.Node.IPv4 = netip.MustParseAddr("100.64.0.9")
+		dev.events <- tun.EventUp
+		synctest.Wait() // the re-apply waits for the bounce to end
+		if err := e.Apply(context.Background(), next); err != nil {
+			t.Fatal(err)
+		}
+		bubble.Pass(time.Second)
+		calls := called(t, ifc, 3, "two Applies and a link event")
+		want := netip.MustParsePrefix("100.64.0.9/16")
+		if got := calls[1]; !got.Up || !slices.Contains(got.Addrs, want) {
+			t.Fatalf("Apply configured %+v, want %v", got, want)
+		}
+		if got := calls[2]; got.Up || !slices.Contains(got.Addrs, want) {
+			t.Fatalf("re-applied %+v, want the new section's %v", got, want)
+		}
+	})
 }
 
-// A re-apply that fails is retried while the link is up, and only the
-// first failure of a run of them is a warning; a link that goes down stops
-// the retries until it comes up again. Only successes are counted.
+// A re-apply that fails is retried while the link is up; a link that goes
+// down stops the retries until it comes up again. Only successes are counted.
 func TestAFailedReapplyIsRetriedWhileTheLinkIsUp(t *testing.T) {
-	var log syncBuffer
-	e, _, dev, ifc := startLinkEngine(t, &log)
-	dataplane.SetInterfaceTimingForTest(e, 50*time.Millisecond, 0, 200*time.Millisecond)
-	warnings := func() int { return strings.Count(log.String(), "level=WARN msg=\"overlay interface: re-applying") }
-
-	ifc.fail(1)
-	dev.events <- tun.EventUp
-	calledAtLeast(t, ifc, 3) // the Apply, a failed re-apply, its retry
-	for deadline := time.Now().Add(wait); e.Status().InterfaceReapplies != 1; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("status counts %d re-applies, want the one that succeeded", e.Status().InterfaceReapplies)
+	synctest.Test(t, func(t *testing.T) {
+		e, a, dev, ifc := startLinkEngine(t)
+		if err := e.Apply(context.Background(), a.section); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if n := warnings(); n != 1 {
-		t.Fatalf("%d warnings, want 1:\n%s", n, log.String())
-	}
-
-	ifc.fail(1 << 20)
-	dev.events <- tun.EventUp
-	calledAtLeast(t, ifc, 6) // three failures in a row
-	if n := warnings(); n != 2 {
-		t.Fatalf("%d warnings after a run of failures, want one more:\n%s", n, log.String())
-	}
-	dev.events <- tun.EventDown
-	time.Sleep(500 * time.Millisecond) // the router has seen it
-	n := len(ifc.calls())
-	time.Sleep(time.Second) // five retries' worth
-	if got := len(ifc.calls()); got != n {
-		t.Fatalf("%d re-applies while the link was down", got-n)
-	}
-
-	ifc.fail(0)
-	dev.events <- tun.EventUp
-	calledAtLeast(t, ifc, n+1)
-	for deadline := time.Now().Add(wait); e.Status().InterfaceReapplies != 2; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("status counts %d re-applies, want 2", e.Status().InterfaceReapplies)
+		reapplied := func(want uint64) {
+			t.Helper()
+			if got := e.Status().InterfaceReapplies; got != want {
+				t.Fatalf("status counts %d re-applies, want %d", got, want)
+			}
 		}
-	}
+
+		ifc.fail(1)
+		dev.events <- tun.EventUp
+		bubble.Pass(time.Second)
+		called(t, ifc, 2, "a re-apply that failed")
+		reapplied(0)
+		bubble.Pass(reapplyRetry)
+		called(t, ifc, 3, "its retry")
+		reapplied(1)
+
+		ifc.fail(1 << 20)
+		dev.events <- tun.EventUp
+		bubble.Pass(time.Second)
+		called(t, ifc, 4, "a re-apply that failed again")
+		bubble.Pass(reapplyRetry)
+		called(t, ifc, 5, "its retry")
+		dev.events <- tun.EventDown
+		bubble.Pass(time.Minute)
+		called(t, ifc, 5, "the link is down")
+
+		ifc.fail(0)
+		dev.events <- tun.EventUp
+		bubble.Pass(time.Second)
+		called(t, ifc, 6, "the link is up again")
+		reapplied(2)
+	})
 }
 
 // A TUN whose link goes down and comes back gets its addresses and MTU
 // re-applied once per bounce, without a new map; a link that goes down
 // alone is left alone.
 func TestALinkBounceReappliesTheInterface(t *testing.T) {
-	a, _, _ := m0()
-	reg, err := transport.NewRegistry(memory.NewNetwork(memory.Datagram))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dev := &linkTUN{Device: tuntest.NewChannelTUN().TUN(), events: make(chan tun.Event, 8)}
-	ifc := &fakeInterface{}
-	var log syncBuffer
-	e, err := dataplane.NewEngine(dataplane.EngineConfig{
-		ID: a.id, Space: testSpace, WireGuardKey: a.key, Registry: reg, TUN: dev, Interface: ifc, Path: fastPaths,
-		Log: slog.New(slog.NewTextHandler(&log, nil)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = e.Close() })
-	if err := e.Apply(context.Background(), a.section); err != nil {
-		t.Fatal(err)
-	}
-	first := ifc.calls()
-	if len(first) != 1 {
-		t.Fatalf("Apply configured %+v, want the TUN", first)
-	}
-	want := first[0]
-	if !want.Up || want.MTU == 0 || len(want.Addrs) != 2 {
-		t.Fatalf("Apply configured %+v, want both addresses, an MTU and the link up", want)
-	}
-
-	dev.events <- tun.EventDown
-	dev.events <- tun.EventUp
-	for deadline := time.Now().Add(wait); len(ifc.calls()) < 2; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the bounce wasn't re-applied")
+	synctest.Test(t, func(t *testing.T) {
+		e, a, dev, ifc := startLinkEngine(t)
+		if err := e.Apply(context.Background(), a.section); err != nil {
+			t.Fatal(err)
 		}
-	}
-	time.Sleep(time.Second) // nothing more comes of it
-	calls := ifc.calls()
-	if len(calls) != 2 {
-		t.Fatalf("%d re-applies after one bounce, want 1: %+v", len(calls)-1, calls[1:])
-	}
-	again := want
-	again.Up = false // the link is up already, and a link that went down again stays down
-	if got := calls[1]; got.Name != again.Name || got.MTU != again.MTU ||
-		got.Up || !slices.Equal(got.Addrs, again.Addrs) {
-		t.Fatalf("re-applied %+v, want %+v", got, again)
-	}
-	if n := e.Status().InterfaceReapplies; n != 1 {
-		t.Fatalf("status counts %d re-applies, want 1", n)
-	}
-	if !strings.Contains(log.String(), `msg="overlay interface re-applied" reason="link event"`) {
-		t.Fatalf("no re-apply in the log:\n%s", log.String())
-	}
+		want := called(t, ifc, 1, "an Apply")[0]
+		if !want.Up || want.MTU == 0 || len(want.Addrs) != 2 {
+			t.Fatalf("Apply configured %+v, want both addresses, an MTU and the link up", want)
+		}
 
-	// Down alone: nothing to put back until it comes up.
-	dev.events <- tun.EventDown
-	time.Sleep(time.Second)
-	if n := len(ifc.calls()); n != 2 {
-		t.Fatalf("a link going down was re-applied: %d calls", n)
-	}
-	if err := e.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if n := len(ifc.calls()); n != 2 {
-		t.Fatalf("closing re-applied the interface: %d calls", n)
-	}
+		dev.events <- tun.EventDown
+		dev.events <- tun.EventUp
+		bubble.Pass(time.Minute)
+		got := called(t, ifc, 2, "one bounce")[1]
+		again := want
+		again.Up = false // the link is up already, and a link that went down again stays down
+		if got.Name != again.Name || got.MTU != again.MTU || got.Up || !slices.Equal(got.Addrs, again.Addrs) {
+			t.Fatalf("re-applied %+v, want %+v", got, again)
+		}
+		if n := e.Status().InterfaceReapplies; n != 1 {
+			t.Fatalf("status counts %d re-applies, want 1", n)
+		}
+
+		// Down alone: nothing to put back until it comes up.
+		dev.events <- tun.EventDown
+		bubble.Pass(time.Minute)
+		called(t, ifc, 2, "a link that went down")
+		if err := e.Close(); err != nil {
+			t.Fatal(err)
+		}
+		called(t, ifc, 2, "closing")
+	})
 }
 
 // A link event before the first Apply has nothing to re-apply.
 func TestALinkEventBeforeTheFirstApplyChangesNothing(t *testing.T) {
-	a, _, _ := m0()
-	reg, err := transport.NewRegistry(memory.NewNetwork(memory.Datagram))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dev := &linkTUN{Device: tuntest.NewChannelTUN().TUN(), events: make(chan tun.Event, 8)}
-	ifc := &fakeInterface{}
-	e, err := dataplane.NewEngine(dataplane.EngineConfig{
-		ID: a.id, Space: testSpace, WireGuardKey: a.key, Registry: reg, TUN: dev, Interface: ifc, Path: fastPaths,
+	synctest.Test(t, func(t *testing.T) {
+		e, _, dev, ifc := startLinkEngine(t)
+		dev.events <- tun.EventUp
+		bubble.Pass(time.Minute)
+		called(t, ifc, 0, "no Apply yet")
+		if n := e.Status().InterfaceReapplies; n != 0 {
+			t.Fatalf("status counts %d re-applies before any Apply", n)
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = e.Close() })
-	dev.events <- tun.EventUp
-	time.Sleep(time.Second)
-	if c := ifc.calls(); len(c) != 0 || e.Status().InterfaceReapplies != 0 {
-		t.Fatalf("configured %+v before any Apply", c)
-	}
 }

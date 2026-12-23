@@ -5,15 +5,19 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"os"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
@@ -24,6 +28,14 @@ import (
 )
 
 const wait = 10 * time.Second
+
+// The tests here run in synctest bubbles. wireguard-go drains a removed peer's
+// queues in a finalizer, which panics on a channel made in a bubble: with no
+// garbage collection, none runs.
+func TestMain(m *testing.M) {
+	debug.SetGCPercent(-1)
+	os.Exit(m.Run())
+}
 
 // fastPaths are path timings several times faster than the defaults. A
 // suspect link waits a second for an answer: a busy machine can hold a
@@ -220,19 +232,18 @@ func tryPing(from *node, dst netip.Addr, timeout time.Duration) bool {
 		src = from.v6
 	}
 	deadline := time.After(timeout)
-	tick := time.NewTicker(50 * time.Millisecond)
-	defer tick.Stop()
 	for seq := uint16(1); ; seq++ {
 		if !from.stack.send(packettest.Echo(src, dst, id, seq, []byte("ping"))) {
 			return false
 		}
+		resend := time.After(50 * time.Millisecond)
 		for wait := true; wait; {
 			select {
 			case p := <-from.stack.got:
 				if p.Src == dst && packettest.IsEchoReply(p, id, seq) {
 					return true
 				}
-			case <-tick.C:
+			case <-resend:
 				wait = false
 			case <-deadline:
 				return false
@@ -288,31 +299,32 @@ func m0() (a, s, b *node) {
 func TestDevicesReachEachOtherDirectlyAndThroughARelay(t *testing.T) {
 	for _, sem := range []memory.Semantics{memory.Datagram, memory.Stream} {
 		t.Run(sem.String(), func(t *testing.T) {
-			t.Parallel()
-			net := memory.NewNetwork(sem)
-			a, s, b := m0()
-			for _, nd := range []*node{s, a, b} {
-				nd.start(t, net)
-			}
-			for _, pair := range [][2]*node{{a, s}, {s, a}, {a, b}, {b, a}, {b, s}} {
-				ping(t, pair[0], pair[1].v4)
-				ping(t, pair[0], pair[1].v6)
-			}
-			for _, v6 := range []bool{false, true} {
-				sendUDP(t, a, b, v6)
-				sendUDP(t, b, a, v6)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				net := memory.NewNetwork(sem)
+				a, s, b := m0()
+				for _, nd := range []*node{s, a, b} {
+					nd.start(t, net)
+				}
+				for _, pair := range [][2]*node{{a, s}, {s, a}, {a, b}, {b, a}, {b, s}} {
+					ping(t, pair[0], pair[1].v4)
+					ping(t, pair[0], pair[1].v6)
+				}
+				for _, v6 := range []bool{false, true} {
+					sendUDP(t, a, b, v6)
+					sendUDP(t, b, a, v6)
+				}
 
-			st := a.engine.Status()
-			if st.MTU != dataplane.DefaultLinkMTU-48-path.HeaderSize-32 || !st.IPv6 || len(st.Skipped) != 0 {
-				t.Fatalf("status %+v", st)
-			}
-			if len(st.Peers) != 2 || st.Peers[1].ID != b.id || st.Peers[1].FirstHop != s.id || st.Peers[1].Device != dataplane.OverlayDevice || st.Peers[1].LastHandshake.IsZero() {
-				t.Fatalf("device-a's peers %+v, want device-b through server-1 with a handshake", st.Peers)
-			}
-			if c := s.engine.Status().Path; c.Forwarded == 0 {
-				t.Fatalf("server-1 relayed nothing: %+v", c)
-			}
+				st := a.engine.Status()
+				if st.MTU != dataplane.DefaultLinkMTU-48-path.HeaderSize-32 || !st.IPv6 || len(st.Skipped) != 0 {
+					t.Fatalf("status %+v", st)
+				}
+				if len(st.Peers) != 2 || st.Peers[1].ID != b.id || st.Peers[1].FirstHop != s.id || st.Peers[1].Device != dataplane.OverlayDevice || st.Peers[1].LastHandshake.IsZero() {
+					t.Fatalf("device-a's peers %+v, want device-b through server-1 with a handshake", st.Peers)
+				}
+				if c := s.engine.Status().Path; c.Forwarded == 0 {
+					t.Fatalf("server-1 relayed nothing: %+v", c)
+				}
+			})
 		})
 	}
 }
@@ -320,199 +332,212 @@ func TestDevicesReachEachOtherDirectlyAndThroughARelay(t *testing.T) {
 // A map update that leaves a peer as it was keeps its WireGuard session;
 // a peer dropped from the map is unreachable.
 func TestReapplyKeepsSessionsAndDropsRemovedPeers(t *testing.T) {
-	net := memory.NewNetwork(memory.Datagram)
-	a, s, b := m0()
-	for _, nd := range []*node{s, a, b} {
-		nd.start(t, net)
-	}
-	ping(t, a, b.v4)
-	handshake := func() time.Time {
-		for _, p := range a.engine.Status().Peers {
-			if p.ID == b.id {
-				return p.LastHandshake
-			}
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		a, s, b := m0()
+		for _, nd := range []*node{s, a, b} {
+			nd.start(t, net)
 		}
-		t.Fatal("device-b is not a peer of device-a")
-		return time.Time{}
-	}
-	before := handshake()
-	a.apply(t)
-	ping(t, a, b.v6)
-	if after := handshake(); !after.Equal(before) {
-		t.Fatalf("handshake at %v, was %v: re-applying the map restarted the session", after, before)
-	}
+		ping(t, a, b.v4)
+		handshake := func() time.Time {
+			for _, p := range a.engine.Status().Peers {
+				if p.ID == b.id {
+					return p.LastHandshake
+				}
+			}
+			t.Fatal("device-b is not a peer of device-a")
+			return time.Time{}
+		}
+		before := handshake()
+		a.apply(t)
+		ping(t, a, b.v6)
+		if after := handshake(); !after.Equal(before) {
+			t.Fatalf("handshake at %v, was %v: re-applying the map restarted the session", after, before)
+		}
 
-	a.section.Peers = a.section.Peers[:1] // server-1 only
-	a.apply(t)
-	if tryPing(a, b.v4, 500*time.Millisecond) {
-		t.Fatal("device-b answered after leaving device-a's map")
-	}
-	ping(t, a, s.v4)
-	if c := a.engine.Status().Router; c.NoRoute == 0 {
-		t.Fatalf("router counters %+v: the pings to device-b should have had no route", c)
-	}
+		a.section.Peers = a.section.Peers[:1] // server-1 only
+		a.apply(t)
+		if tryPing(a, b.v4, 500*time.Millisecond) {
+			t.Fatal("device-b answered after leaving device-a's map")
+		}
+		ping(t, a, s.v4)
+		if c := a.engine.Status().Router; c.NoRoute == 0 {
+			t.Fatalf("router counters %+v: the pings to device-b should have had no route", c)
+		}
+	})
 }
 
 // Links whose shaping leaves less than IPv6's minimum MTU: the overlay
 // carries IPv4 only, and says so.
 func TestIPv6IsOffBelowItsMinimumMTU(t *testing.T) {
-	net := memory.NewNetwork(memory.Datagram, memory.AcceptShaping())
-	a, s, _ := m0()
-	shaping, err := transport.Shaping{Padding: transporttest.Buckets(1000, 8000)}.Marshal()
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.section.Links[0].Endpoints[0].Shaping = shaping
-	s.section.Inbound[0].Shaping = shaping
-	for _, nd := range []*node{s, a} {
-		nd.start(t, net)
-	}
-	st := a.engine.Status()
-	if want := 1000 - path.HeaderSize - 32; st.MTU != want || st.IPv6 || st.IPv6Off != dataplane.IPv6OffMTU {
-		t.Fatalf("status %+v, want MTU %d without IPv6", st, want)
-	}
-	ping(t, a, s.v4)
-	// Even with a rule sending all IPv6 to the overlay device, the
-	// space's IPv6 network goes by peers, and no peer has an address there.
-	dataplane.RouteDefaultsToOverlayForTest(a.engine)
-	a.apply(t)
-	before := a.engine.Status().Router
-	if tryPing(a, s.v6, 300*time.Millisecond) {
-		t.Fatal("IPv6 crossed an overlay that doesn't carry it")
-	}
-	if after := a.engine.Status().Router; after.NoRoute == before.NoRoute || after.Routed != before.Routed {
-		t.Fatalf("router %+v, was %+v: the pings should have had no route", after, before)
-	}
-	for _, p := range st.Peers {
-		for _, addr := range p.Addresses {
-			if addr.Is6() {
-				t.Fatalf("peer %s has IPv6 address %s on an IPv4-only overlay", p.ID, addr)
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram, memory.AcceptShaping())
+		a, s, _ := m0()
+		shaping, err := transport.Shaping{Padding: transporttest.Buckets(1000, 8000)}.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.section.Links[0].Endpoints[0].Shaping = shaping
+		s.section.Inbound[0].Shaping = shaping
+		for _, nd := range []*node{s, a} {
+			nd.start(t, net)
+		}
+		st := a.engine.Status()
+		if want := 1000 - path.HeaderSize - 32; st.MTU != want || st.IPv6 || st.IPv6Off != dataplane.IPv6OffMTU {
+			t.Fatalf("status %+v, want MTU %d without IPv6", st, want)
+		}
+		ping(t, a, s.v4)
+		// Even with a rule sending all IPv6 to the overlay device, the
+		// space's IPv6 network goes by peers, and no peer has an address there.
+		dataplane.RouteDefaultsToOverlayForTest(a.engine)
+		a.apply(t)
+		before := a.engine.Status().Router
+		if tryPing(a, s.v6, 300*time.Millisecond) {
+			t.Fatal("IPv6 crossed an overlay that doesn't carry it")
+		}
+		if after := a.engine.Status().Router; after.NoRoute == before.NoRoute || after.Routed != before.Routed {
+			t.Fatalf("router %+v, was %+v: the pings should have had no route", after, before)
+		}
+		for _, p := range st.Peers {
+			for _, addr := range p.Addresses {
+				if addr.Is6() {
+					t.Fatalf("peer %s has IPv6 address %s on an IPv4-only overlay", p.ID, addr)
+				}
 			}
 		}
-	}
+	})
 }
 
 func TestApplyRefusesAnotherNodesSection(t *testing.T) {
-	net := memory.NewNetwork(memory.Datagram)
-	a, s, _ := m0()
-	a.start(t, net)
-	if err := a.engine.Apply(context.Background(), s.section); err == nil {
-		t.Fatal("applied server-1's section on device-a")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		a, s, _ := m0()
+		a.start(t, net)
+		if err := a.engine.Apply(context.Background(), s.section); err == nil {
+			t.Fatal("applied server-1's section on device-a")
+		}
+	})
 }
 
 // Status quotes nothing from the map: no endpoint addresses, no
 // credentials, whatever was skipped.
 func TestStatusQuotesNothingFromTheMap(t *testing.T) {
-	net := memory.NewNetwork(memory.Datagram)
-	a, s, b := m0()
-	a.section.Links[0].Endpoints = append(a.section.Links[0].Endpoints,
-		netmap.Endpoint{Transport: memory.Name, Address: netip.MustParseAddrPort("192.0.2.7:0"), Credential: []byte("secret-7")},
-		netmap.Endpoint{Transport: "carrier-pigeon", Address: netip.MustParseAddrPort("192.0.2.8:4500"), Credential: []byte("secret-8")})
-	a.section.Inbound = append(a.section.Inbound, netmap.InboundLink{Peer: b.id, Transport: "carrier-pigeon", Credential: []byte("secret-9")})
-	for _, nd := range []*node{s, a, b} {
-		nd.start(t, net)
-	}
-	ping(t, a, b.v4)
-	st := a.engine.Status()
-	if len(st.Skipped) != 3 || len(st.Neighbors) == 0 || len(st.Egresses) != 1 || st.Peers[1].TxBytes == 0 {
-		t.Fatalf("status %+v", st)
-	}
-	text := fmt.Sprintf("%v %+v %#v", st, st, st)
-	for _, secret := range []string{"192.0.2.", "carrier-pigeon", "secret-", "device-a>"} {
-		if strings.Contains(text, secret) {
-			t.Fatalf("status quotes %q from the map:\n%s", secret, text)
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		a, s, b := m0()
+		a.section.Links[0].Endpoints = append(a.section.Links[0].Endpoints,
+			netmap.Endpoint{Transport: memory.Name, Address: netip.MustParseAddrPort("192.0.2.7:0"), Credential: []byte("secret-7")},
+			netmap.Endpoint{Transport: "carrier-pigeon", Address: netip.MustParseAddrPort("192.0.2.8:4500"), Credential: []byte("secret-8")})
+		a.section.Inbound = append(a.section.Inbound, netmap.InboundLink{Peer: b.id, Transport: "carrier-pigeon", Credential: []byte("secret-9")})
+		for _, nd := range []*node{s, a, b} {
+			nd.start(t, net)
 		}
-	}
+		ping(t, a, b.v4)
+		st := a.engine.Status()
+		if len(st.Skipped) != 3 || len(st.Neighbors) == 0 || len(st.Egresses) != 1 || st.Peers[1].TxBytes == 0 {
+			t.Fatalf("status %+v", st)
+		}
+		text := fmt.Sprintf("%v %+v %#v", st, st, st)
+		for _, secret := range []string{"192.0.2.", "carrier-pigeon", "secret-", "device-a>"} {
+			if strings.Contains(text, secret) {
+				t.Fatalf("status quotes %q from the map:\n%s", secret, text)
+			}
+		}
+	})
 }
 
 // A peer's first initiation since its first hop came up is asked from the
 // neighbor's UpSince.
 func TestTheFirstInitiationSinceLinkUpIsFromTheNeighborsUpSince(t *testing.T) {
-	net := memory.NewNetwork(memory.Datagram)
-	a := newSpaceNode("device-a", 1, "")
-	s := newSpaceNode("server-1", 2, "192.0.2.2:4500")
-	link(a, s)
-	peer(a, s, s) // s doesn't peer a back: a's initiations go unanswered
-	s.start(t, net)
-	a.start(t, net)
-	var st dataplane.Status
-	eventually(t, "the link comes up", func() bool {
-		st = a.engine.Status()
-		return len(st.Neighbors) == 1 && st.Neighbors[0].Up
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		a := newSpaceNode("device-a", 1, "")
+		s := newSpaceNode("server-1", 2, "192.0.2.2:4500")
+		link(a, s)
+		peer(a, s, s) // s doesn't peer a back: a's initiations go unanswered
+		s.start(t, net)
+		a.start(t, net)
+		bubble.Pass(linksSettle)
+		if !a.linkUp(s) {
+			t.Fatal("the link didn't come up")
+		}
+		if tryPing(a, s.v4, 100*time.Millisecond) {
+			t.Fatal("a peer s doesn't know answered")
+		}
+		st := a.engine.Status()
+		if len(st.Peers) != 1 || st.Peers[0].FirstHop != s.id || st.Peers[0].HandshakePendingSince.IsZero() {
+			t.Fatalf("status %+v, want an initiation gone unanswered", st)
+		}
+		if n, p := st.Neighbors[0], st.Peers[0]; !n.UpSince.Before(p.HandshakePendingSince) || p.FirstInitiationSinceLinkUp != p.HandshakePendingSince {
+			t.Fatalf("up since %v; initiation pending since %v, first since the link came up %v",
+				n.UpSince, p.HandshakePendingSince, p.FirstInitiationSinceLinkUp)
+		}
 	})
-	if tryPing(a, s.v4, 100*time.Millisecond) {
-		t.Fatal("a peer s doesn't know answered")
-	}
-	eventually(t, "an initiation goes unanswered", func() bool {
-		st = a.engine.Status()
-		return len(st.Peers) == 1 && st.Peers[0].FirstHop == s.id && !st.Peers[0].HandshakePendingSince.IsZero()
-	})
-	if n, p := st.Neighbors[0], st.Peers[0]; !n.UpSince.Before(p.HandshakePendingSince) || p.FirstInitiationSinceLinkUp != p.HandshakePendingSince {
-		t.Fatalf("up since %v; initiation pending since %v, first since the link came up %v",
-			n.UpSince, p.HandshakePendingSince, p.FirstInitiationSinceLinkUp)
-	}
 }
 
 // A section that drops a peer takes it out of WireGuard, even when the same
 // section holds a link the node can't use: device-b's handshakes no longer
 // reach device-a's stack.
 func TestRevocationIsNotHeldBackByABadLink(t *testing.T) {
-	net := memory.NewNetwork(memory.Datagram, memory.AcceptShaping())
-	a, s, b := m0()
-	for _, nd := range []*node{s, a, b} {
-		nd.start(t, net)
-	}
-	ping(t, b, a.v4)
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram, memory.AcceptShaping())
+		a, s, b := m0()
+		for _, nd := range []*node{s, a, b} {
+			nd.start(t, net)
+		}
+		ping(t, b, a.v4)
 
-	tiny, err := transport.Shaping{Padding: transporttest.Buckets(400, 8000)}.Marshal()
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.section.Peers = a.section.Peers[:1] // server-1 only
-	a.section.Links = append(a.section.Links, netmap.Link{Peer: b.id, Endpoints: []netmap.Endpoint{{
-		Transport: memory.Name, Address: netip.MustParseAddrPort("192.0.2.3:4500"), Credential: []byte("tiny"), Shaping: tiny,
-	}}})
-	a.apply(t)
-	st := a.engine.Status()
-	if len(st.Peers) != 1 || st.Peers[0].ID != s.id || st.MTU != 1394 {
-		t.Fatalf("status %+v, want server-1 alone, at the good link's MTU", st)
-	}
-	if !slices.Contains(st.Skipped, dataplane.Skip{Node: b.id, What: dataplane.ItemLink, Reason: dataplane.ReasonMTUTooSmall}) {
-		t.Fatalf("skipped %v, want the tiny link", st.Skipped)
-	}
-	assertCutOff(t, b, a)
+		tiny, err := transport.Shaping{Padding: transporttest.Buckets(400, 8000)}.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.section.Peers = a.section.Peers[:1] // server-1 only
+		a.section.Links = append(a.section.Links, netmap.Link{Peer: b.id, Endpoints: []netmap.Endpoint{{
+			Transport: memory.Name, Address: netip.MustParseAddrPort("192.0.2.3:4500"), Credential: []byte("tiny"), Shaping: tiny,
+		}}})
+		a.apply(t)
+		st := a.engine.Status()
+		if len(st.Peers) != 1 || st.Peers[0].ID != s.id || st.MTU != 1394 {
+			t.Fatalf("status %+v, want server-1 alone, at the good link's MTU", st)
+		}
+		if !slices.Contains(st.Skipped, dataplane.Skip{Node: b.id, What: dataplane.ItemLink, Reason: dataplane.ReasonMTUTooSmall}) {
+			t.Fatalf("skipped %v, want the tiny link", st.Skipped)
+		}
+		assertCutOff(t, b, a)
+	})
 }
 
 // A section that can't run at all (no IPv4 address) still takes away the
 // peers it drops, and says which step failed.
 func TestASectionThatCannotRunStillRevokes(t *testing.T) {
-	net := memory.NewNetwork(memory.Datagram)
-	a, s, b := m0()
-	for _, nd := range []*node{s, a, b} {
-		nd.start(t, net)
-	}
-	ping(t, b, a.v4)
-	broken := a.section
-	broken.Node.IPv4 = netip.Addr{}
-	broken.Peers = broken.Peers[:1]
-	if err := a.engine.Apply(context.Background(), broken); err == nil {
-		t.Fatal("applied a section without an IPv4 address")
-	}
-	if st := a.engine.Status(); st.LastApplyError != dataplane.StepSection || len(st.Peers) != 1 || st.MTU != 1394 {
-		t.Fatalf("status %+v", st)
-	}
-	assertCutOff(t, b, a)
-	ping(t, a, s.v4) // what stays keeps working
-	a.apply(t)       // the good section again
-	if st := a.engine.Status(); st.LastApplyError != "" || len(st.Peers) != 2 {
-		t.Fatalf("status after re-applying %+v", st)
-	}
-	// device-b still holds its old session, which device-a forgot; a
-	// handshake from device-a renews it (device-b's own comes after
-	// WireGuard's 15 s).
-	ping(t, a, b.v4)
-	ping(t, b, a.v4)
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		a, s, b := m0()
+		for _, nd := range []*node{s, a, b} {
+			nd.start(t, net)
+		}
+		ping(t, b, a.v4)
+		broken := a.section
+		broken.Node.IPv4 = netip.Addr{}
+		broken.Peers = broken.Peers[:1]
+		if err := a.engine.Apply(context.Background(), broken); err == nil {
+			t.Fatal("applied a section without an IPv4 address")
+		}
+		if st := a.engine.Status(); st.LastApplyError != dataplane.StepSection || len(st.Peers) != 1 || st.MTU != 1394 {
+			t.Fatalf("status %+v", st)
+		}
+		assertCutOff(t, b, a)
+		ping(t, a, s.v4) // what stays keeps working
+		a.apply(t)       // the good section again
+		if st := a.engine.Status(); st.LastApplyError != "" || len(st.Peers) != 2 {
+			t.Fatalf("status after re-applying %+v", st)
+		}
+		// device-b still holds its old session, which device-a forgot; a
+		// handshake from device-a renews it (device-b's own comes after
+		// WireGuard's 15 s).
+		ping(t, a, b.v4)
+		ping(t, b, a.v4)
+	})
 }
 
 // assertCutOff checks that from's pings no longer reach to's stack at all:
@@ -532,108 +557,114 @@ func assertCutOff(t *testing.T, from, to *node) {
 // into a chain's device will, and keeps working; a device without peers
 // goes away.
 func TestAPeerMovesBetweenDevices(t *testing.T) {
-	net := memory.NewNetwork(memory.Datagram)
-	a, s, b := m0()
-	for _, nd := range []*node{s, a, b} {
-		nd.start(t, net)
-	}
-	ping(t, a, b.v4)
-	dataplane.PutPeerOnDeviceForTest(a.engine, b.id, "chain-x")
-	a.apply(t)
-	st := a.engine.Status()
-	if len(st.Egresses) != 2 || len(st.Peers) != 2 || st.Peers[1].Device != "chain-x" || st.Peers[0].Device != dataplane.OverlayDevice {
-		t.Fatalf("status %+v", st)
-	}
-	ping(t, a, b.v4)
-	ping(t, b, a.v6)
-	ping(t, a, s.v6)
-	if eg := a.engine.Status().Egresses; eg[0].Name != "chain-x" || eg[0].Routed == 0 {
-		t.Fatalf("egresses %+v: nothing went through chain-x", eg)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		a, s, b := m0()
+		for _, nd := range []*node{s, a, b} {
+			nd.start(t, net)
+		}
+		ping(t, a, b.v4)
+		dataplane.PutPeerOnDeviceForTest(a.engine, b.id, "chain-x")
+		a.apply(t)
+		st := a.engine.Status()
+		if len(st.Egresses) != 2 || len(st.Peers) != 2 || st.Peers[1].Device != "chain-x" || st.Peers[0].Device != dataplane.OverlayDevice {
+			t.Fatalf("status %+v", st)
+		}
+		ping(t, a, b.v4)
+		ping(t, b, a.v6)
+		ping(t, a, s.v6)
+		if eg := a.engine.Status().Egresses; eg[0].Name != "chain-x" || eg[0].Routed == 0 {
+			t.Fatalf("egresses %+v: nothing went through chain-x", eg)
+		}
 
-	dataplane.PutPeerOnDeviceForTest(a.engine, netmap.NodeID{}, "")
-	a.apply(t)
-	if st := a.engine.Status(); len(st.Egresses) != 1 || st.Peers[1].Device != dataplane.OverlayDevice {
-		t.Fatalf("status %+v", st)
-	}
-	ping(t, a, b.v4)
+		dataplane.PutPeerOnDeviceForTest(a.engine, netmap.NodeID{}, "")
+		a.apply(t)
+		if st := a.engine.Status(); len(st.Egresses) != 1 || st.Peers[1].Device != dataplane.OverlayDevice {
+			t.Fatalf("status %+v", st)
+		}
+		ping(t, a, b.v4)
+	})
 }
 
 // A device that leaves while the router can't take the table without it
 // stays the engine's: once the router can, the next Apply moves its peer
 // back and closes it, and the peer is reached again.
 func TestADepartingDeviceIsKeptWhileTheRouterRefusesTheTable(t *testing.T) {
-	net := memory.NewNetwork(memory.Datagram)
-	a, s, b := m0()
-	for _, nd := range []*node{s, a, b} {
-		nd.start(t, net)
-	}
-	dataplane.PutPeerOnDeviceForTest(a.engine, b.id, "chain-x")
-	a.apply(t)
-	ping(t, a, b.v4)
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		a, s, b := m0()
+		for _, nd := range []*node{s, a, b} {
+			nd.start(t, net)
+		}
+		dataplane.PutPeerOnDeviceForTest(a.engine, b.id, "chain-x")
+		a.apply(t)
+		ping(t, a, b.v4)
 
-	var fail atomic.Bool
-	dataplane.FailRouterTablesForTest(a.engine, &fail)
-	fail.Store(true)
-	dataplane.PutPeerOnDeviceForTest(a.engine, netmap.NodeID{}, "")
-	if err := a.engine.Apply(context.Background(), a.section); err == nil {
-		t.Fatal("the router took a table with another router's egress")
-	}
-	fail.Store(false)
-	a.apply(t)
-	if st := a.engine.Status(); len(st.Egresses) != 1 || st.Peers[1].Device != dataplane.OverlayDevice {
-		t.Fatalf("status %+v", st)
-	}
-	ping(t, a, b.v4)
+		var fail atomic.Bool
+		dataplane.FailRouterTablesForTest(t, a.engine, &fail)
+		fail.Store(true)
+		dataplane.PutPeerOnDeviceForTest(a.engine, netmap.NodeID{}, "")
+		if err := a.engine.Apply(context.Background(), a.section); err == nil {
+			t.Fatal("the router took a table with another router's egress")
+		}
+		fail.Store(false)
+		a.apply(t)
+		if st := a.engine.Status(); len(st.Egresses) != 1 || st.Peers[1].Device != dataplane.OverlayDevice {
+			t.Fatalf("status %+v", st)
+		}
+		ping(t, a, b.v4)
+	})
 }
 
 // A server with ingress off serves other servers only: a device holding a
 // valid credential for it is refused, while the server still takes relayed
 // traffic from another server. Turning ingress on lets the same device in.
 func TestIngressOffServesOnlyServers(t *testing.T) {
-	net := memory.NewNetwork(memory.Datagram)
-	a := newSpaceNode("device-a", 1, "")
-	entry := newSpaceNode("entry", 2, "192.0.2.2:4500")
-	exit := newSpaceNode("exit", 3, "192.0.2.3:4500")
-	b := newSpaceNode("device-b", 4, "")
-	kinds := map[*node]netmap.NodeKind{a: netmap.NodeDevice, b: netmap.NodeDevice, entry: netmap.NodeServer, exit: netmap.NodeServer}
-	linkKinds := func(from, to *node) {
-		link(from, to)
-		to.section.Inbound[len(to.section.Inbound)-1].PeerKind = kinds[from]
-	}
-	for nd, k := range kinds {
-		nd.section.Node.Kind = k
-	}
-	entry.section.Node.AllowIngress = true
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		a := newSpaceNode("device-a", 1, "")
+		entry := newSpaceNode("entry", 2, "192.0.2.2:4500")
+		exit := newSpaceNode("exit", 3, "192.0.2.3:4500")
+		b := newSpaceNode("device-b", 4, "")
+		kinds := map[*node]netmap.NodeKind{a: netmap.NodeDevice, b: netmap.NodeDevice, entry: netmap.NodeServer, exit: netmap.NodeServer}
+		linkKinds := func(from, to *node) {
+			link(from, to)
+			to.section.Inbound[len(to.section.Inbound)-1].PeerKind = kinds[from]
+		}
+		for nd, k := range kinds {
+			nd.section.Node.Kind = k
+		}
+		entry.section.Node.AllowIngress = true
 
-	linkKinds(a, exit) // what a map builder must never write, with a credential that works
-	peer(a, exit, exit)
-	peer(exit, a, a)
-	route(exit, a, a)
+		linkKinds(a, exit) // what a map builder must never write, with a credential that works
+		peer(a, exit, exit)
+		peer(exit, a, a)
+		route(exit, a, a)
 
-	linkKinds(b, entry)
-	linkKinds(entry, exit)
-	peer(b, exit, entry)
-	peer(exit, b, entry)
-	route(entry, exit, exit)
-	route(entry, b, b)
-	route(exit, b, entry)
+		linkKinds(b, entry)
+		linkKinds(entry, exit)
+		peer(b, exit, entry)
+		peer(exit, b, entry)
+		route(entry, exit, exit)
+		route(entry, b, b)
+		route(exit, b, entry)
 
-	for _, nd := range []*node{exit, entry, a, b} {
-		nd.start(t, net)
-	}
-	ping(t, b, exit.v4)
-	if tryPing(a, exit.v4, time.Second) {
-		t.Fatal("device-a reached the ingress-off server directly")
-	}
-	want := dataplane.Skip{Node: a.id, What: dataplane.ItemInbound, Reason: dataplane.ReasonIngressOff}
-	if st := exit.engine.Status(); !slices.Contains(st.Skipped, want) {
-		t.Fatalf("exit skipped %v, want %v", st.Skipped, want)
-	}
+		for _, nd := range []*node{exit, entry, a, b} {
+			nd.start(t, net)
+		}
+		ping(t, b, exit.v4)
+		if tryPing(a, exit.v4, time.Second) {
+			t.Fatal("device-a reached the ingress-off server directly")
+		}
+		want := dataplane.Skip{Node: a.id, What: dataplane.ItemInbound, Reason: dataplane.ReasonIngressOff}
+		if st := exit.engine.Status(); !slices.Contains(st.Skipped, want) {
+			t.Fatalf("exit skipped %v, want %v", st.Skipped, want)
+		}
 
-	exit.section.Node.AllowIngress = true
-	exit.apply(t)
-	ping(t, a, exit.v4)
+		exit.section.Node.AllowIngress = true
+		exit.apply(t)
+		ping(t, a, exit.v4)
+	})
 }
 
 // A node reaches its own overlay addresses: on macOS what it sends to them
@@ -641,12 +672,14 @@ func TestIngressOffServesOnlyServers(t *testing.T) {
 // node's address answers the node). Elsewhere the OS delivers it itself and
 // never hands the TUN such a packet, so the engine leaves it alone.
 func TestANodeReachesItsOwnAddresses(t *testing.T) {
-	a := newSpaceNode("device-a", 1, "")
-	a.start(t, memory.NewNetwork(memory.Datagram))
-	for _, dst := range []netip.Addr{a.v4, a.v6} {
-		got := tryPing(a, dst, 500*time.Millisecond)
-		if want := runtime.GOOS == "darwin"; got != want {
-			t.Errorf("%s pinging itself: answered %v, want %v", dst, got, want)
+	synctest.Test(t, func(t *testing.T) {
+		a := newSpaceNode("device-a", 1, "")
+		a.start(t, memory.NewNetwork(memory.Datagram))
+		for _, dst := range []netip.Addr{a.v4, a.v6} {
+			got := tryPing(a, dst, 500*time.Millisecond)
+			if want := runtime.GOOS == "darwin"; got != want {
+				t.Errorf("%s pinging itself: answered %v, want %v", dst, got, want)
+			}
 		}
-	}
+	})
 }
