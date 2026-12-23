@@ -24,27 +24,13 @@ const pipeName = `\\.\pipe\ProtectedPrefix\Administrators\` + probeName
 // instances of the pipe.
 const clientAccess = 0x120083
 
-// pipeSDDL names the owner as thinkpol will: SYSTEM as a service, Administrators
-// from a terminal. INTERACTIVE stands in for thinkpol's group.
-func pipeSDDL() (string, error) {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		return "", err
-	}
-	owner := "BA"
-	if user.User.Sid.IsWellKnown(windows.WinLocalSystemSid) {
-		owner = "SY"
-	}
-	return fmt.Sprintf("O:%sD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;%#x;;;IU)", owner, clientAccess), nil
-}
+// pipeSDDL is what thinkpol's own pipe has (package localapi), with INTERACTIVE for
+// its group.
+var pipeSDDL = fmt.Sprintf("O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;%#x;;;IU)", clientAccess)
 
 // servePipe tells every client who the pipe says it is.
 func servePipe() (net.Listener, string, error) {
-	sddl, err := pipeSDDL()
-	if err != nil {
-		return nil, "", err
-	}
-	l, err := winio.ListenPipe(pipeName, &winio.PipeConfig{SecurityDescriptor: sddl})
+	l, err := winio.ListenPipe(pipeName, &winio.PipeConfig{SecurityDescriptor: pipeSDDL})
 	if err != nil {
 		return nil, "", fmt.Errorf("listening on the pipe: %w", err)
 	}
@@ -62,7 +48,7 @@ func servePipe() (net.Listener, string, error) {
 			}()
 		}
 	}()
-	sd, err := windows.SecurityDescriptorFromString(sddl)
+	sd, err := windows.SecurityDescriptorFromString(pipeSDDL)
 	if err != nil {
 		return nil, "", errors.Join(err, l.Close())
 	}
