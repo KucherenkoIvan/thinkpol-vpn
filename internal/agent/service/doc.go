@@ -42,6 +42,8 @@
 //     BinaryPath is kept only if it is root's own regular file, 0755, and
 //     the running binary itself; a symlink, or a file anyone else could
 //     change, is replaced with a copy;
+//   - puts the short command `tpol` beside it, a relative link to it. A `tpol`
+//     that is anything else stays, there and at uninstall, and install says so;
 //   - makes the local API's group, [Group] (`thinkpol`, the agent's
 //     default -api-group), if it is missing (groupadd -r; dseditgroup in
 //     Directory Services on macOS), and adds the user who ran sudo
@@ -262,7 +264,7 @@
 // service as below.
 //
 // Then it removes the definition (systemd forgets the unit), the binary,
-// the previous one and whatever else updates left beside them, and in the agent's runtime directories (its lock's directory, the local
+// the previous one, `tpol` and whatever else updates left beside them, and in the agent's runtime directories (its lock's directory, the local
 // API's) the locks, the boot's connect record and stale sockets, then the
 // directories left empty, and the device's crash trace: the service whose
 // stderr it was is gone. It removes agent.lock while it holds it: the
@@ -310,6 +312,10 @@
 // `service install`. Any install puts it right. An uninstall run by the
 // installed binary leaves that one file and the directory to Windows, which
 // removes them at the next restart.
+//
+// `tpol` is a script, tpol.cmd. Install adds the directory to the machine's PATH
+// (the registry's value, its type and other entries kept) and uninstall takes it
+// out; a value that can't be read is left alone, with a warning.
 //
 // The update's lock is its journal opened shared with no one, a handle the
 // binaries it runs inherit; every user can read the file, so one who holds it

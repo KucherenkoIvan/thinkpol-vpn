@@ -69,8 +69,8 @@ func TestTheResolverFollowsTheMapAndTheRules(t *testing.T) {
 	if !slices.Contains(c.Clients, netip.PrefixFrom(a.v4, 32)) || slices.Contains(c.Clients, space4) {
 		t.Errorf("device's clients %v: itself only", c.Clients)
 	}
-	if c.Zone != "home.internal" {
-		t.Errorf("zone %q", c.Zone)
+	if !slices.Equal(c.Zones, []string{"home.tpol.internal", "home.thinkpol.internal"}) {
+		t.Errorf("zones %q", c.Zones)
 	}
 	wantNames := map[string][]netip.Addr{"device-a": {a.v4, a.v6}, "server-1": {s.v4, s.v6}, "device-b": {b.v4, b.v6}}
 	if !maps.EqualFunc(c.Names, wantNames, slices.Equal) {
@@ -93,10 +93,10 @@ func TestTheResolverFollowsTheMapAndTheRules(t *testing.T) {
 		t.Errorf("an internet address's reverse name goes %v via %v", r.Kind, r.Via)
 	}
 
-	if c := recs[s].config(); !slices.Equal(c.Listen, []netip.Addr{s.v4, s.v6}) || !slices.Contains(c.Clients, space4) || c.Zone != "" || c.Route != nil {
+	if c := recs[s].config(); !slices.Equal(c.Listen, []netip.Addr{s.v4, s.v6}) || !slices.Contains(c.Clients, space4) || len(c.Zones) != 0 || c.Route != nil {
 		t.Errorf("exit's resolver: %+v", c)
 	}
-	if c := recs[b].config(); c.Zone != "" || len(c.Names) != 0 {
+	if c := recs[b].config(); len(c.Zones) != 0 || len(c.Names) != 0 {
 		t.Errorf("a device without a space name has names: %+v", c)
 	} else if k, _ := routeKind(c, "example.com"); k != dataplane.ResolveDirect {
 		t.Errorf("without rules a name goes %v, as every address goes direct", k)

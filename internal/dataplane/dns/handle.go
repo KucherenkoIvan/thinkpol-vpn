@@ -243,16 +243,17 @@ func fit(resp, req *dns.Msg, udp bool) {
 func overlayAnswer(cfg *Config, req *dns.Msg, name string, qtype uint16) *dns.Msg {
 	m := reply(req, dns.RcodeSuccess)
 	m.Authoritative = true
-	if cfg.Zone == "" {
-		m.Rcode = dns.RcodeNameError
-		return m
+	var addrs []netip.Addr
+	known := false
+	for _, zone := range cfg.Zones {
+		if name == zone {
+			return m
+		}
+		if label, ok := strings.CutSuffix(name, "."+zone); ok {
+			addrs, known = cfg.Names[label]
+		}
 	}
-	if name == cfg.Zone {
-		return m
-	}
-	label, ok := strings.CutSuffix(name, "."+cfg.Zone)
-	addrs, known := cfg.Names[label]
-	if !ok || !known {
+	if !known {
 		m.Rcode = dns.RcodeNameError
 		return m
 	}
@@ -273,7 +274,7 @@ func overlayAnswer(cfg *Config, req *dns.Msg, name string, qtype uint16) *dns.Ms
 func reverseAnswer(cfg *Config, req *dns.Msg, a netip.Addr, qtype uint16) *dns.Msg {
 	m := reply(req, dns.RcodeNameError)
 	m.Authoritative = true
-	if cfg.Zone == "" {
+	if len(cfg.Zones) == 0 {
 		return m
 	}
 	for label, addrs := range cfg.Names {
@@ -283,7 +284,7 @@ func reverseAnswer(cfg *Config, req *dns.Msg, a netip.Addr, qtype uint16) *dns.M
 		m.Rcode = dns.RcodeSuccess
 		if qtype == dns.TypePTR || qtype == dns.TypeANY {
 			hdr := dns.RR_Header{Name: req.Question[0].Name, Rrtype: dns.TypePTR, Class: dns.ClassINET, Ttl: overlayTTL}
-			m.Answer = append(m.Answer, &dns.PTR{Hdr: hdr, Ptr: dns.Fqdn(label + "." + cfg.Zone)})
+			m.Answer = append(m.Answer, &dns.PTR{Hdr: hdr, Ptr: dns.Fqdn(label + "." + cfg.Zones[0])})
 		}
 		break
 	}

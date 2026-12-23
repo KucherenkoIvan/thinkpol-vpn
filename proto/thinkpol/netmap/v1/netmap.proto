@@ -123,7 +123,7 @@ message Section {
   reserved 14;
 }
 
-// DNS is what a device needs for overlay names (`<node>.<space>.internal`,
+// DNS is what a device needs for overlay names (`<node>.<space>.tpol.internal`,
 // docs/design/routing.md "Routing rules and DNS").
 message DNS {
   // The node's own name in its space's zone, a DNS label.

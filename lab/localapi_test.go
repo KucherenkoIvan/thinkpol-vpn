@@ -377,7 +377,7 @@ func TestDisconnectLeavesNothingBehind(t *testing.T) {
 	capture := devA.Capture(t, "")
 	mustResolve(t, devA, "www.tunnel.test", false, foreignA)
 	mustResolve(t, devA, "www.tunnel.test", true, foreignAAAA)
-	mustResolve(t, devA, "device-b.lab.internal", false, b4.String())
+	mustResolve(t, devA, "device-b.lab.tpol.internal", false, b4.String())
 	mustResolve(t, devA, "www.direct.test", false, domesticA)
 	if err := capture.Complete(); err != nil {
 		t.Fatal(err)
