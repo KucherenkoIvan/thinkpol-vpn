@@ -658,6 +658,9 @@ func TestHealth(t *testing.T) {
 		{"server with a device off", Status{Mode: ModeServer, Tunnel: TunnelServing, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up, down}}}, Health{}},
 		{"server whose worker can't apply the map", Status{Mode: ModeServer, Tunnel: TunnelServing, DataPlane: &dataplane.Status{LastApplyError: dataplane.StepRouter}},
 			Health{HealthDegraded, []Problem{ProblemApplyFailed}}},
+		{"server whose egress interface is down", Status{Tunnel: TunnelServing, Egress: &supervisor.EgressInfo{Interface: "exit0", Err: supervisor.EgressInterfaceDown}},
+			Health{HealthDegraded, []Problem{ProblemEgressInterface}}},
+		{"server whose egress interface is up", Status{Tunnel: TunnelServing, Egress: &supervisor.EgressInfo{Interface: "exit0", Uplink: "exit0", IPv4: true}}, Health{}},
 		{"server retrying", Status{Tunnel: TunnelServing, Retrying: true}, Health{HealthDegraded, []Problem{ProblemRetrying}}},
 	} {
 		if got := tc.st.Health(); got.Level != tc.want.Level || !slices.Equal(got.Problems, tc.want.Problems) {

@@ -76,11 +76,11 @@ func membersLeaveByTheEgressInterface(t *testing.T, isolation string) {
 	// The provider's end. It says nothing to a site whose packets are too long
 	// for the tunnel, as where those words are filtered.
 	key := func(n *lab.Node) string {
-		return strings.TrimSpace(n.MustExec(t, "sh", "-ec", "umask 077; wg genkey > /tmp/wg.key; wg pubkey < /tmp/wg.key"))
+		return strings.TrimSpace(n.MustExec(t, "sh", "-ec", "umask 077; mkdir -p /etc/wireguard; wg genkey > /etc/wireguard/key; wg pubkey < /etc/wireguard/key"))
 	}
 	provKey, ownKey := key(prov), key(s2)
 	prov.MustExec(t, "sh", "-ec", fmt.Sprintf(`ip link add wg0 type wireguard
-		wg set wg0 private-key /tmp/wg.key listen-port 51820 peer %s allowed-ips 10.66.0.2/32,fd66::2/128
+		wg set wg0 private-key /etc/wireguard/key listen-port 51820 peer %s allowed-ips 10.66.0.2/32,fd66::2/128
 		ip addr add 10.66.0.1/24 dev wg0
 		ip addr add fd66::1/64 dev wg0 nodad
 		ip link set wg0 mtu 1280 up
@@ -94,7 +94,7 @@ func membersLeaveByTheEgressInterface(t *testing.T, isolation string) {
 	makeInterface := func() {
 		t.Helper()
 		s2.MustExec(t, "sh", "-ec", fmt.Sprintf(`ip link add wg0 type wireguard
-			wg set wg0 private-key /tmp/wg.key peer %s allowed-ips 0.0.0.0/0,::/0 endpoint %s:51820
+			wg set wg0 private-key /etc/wireguard/key peer %s allowed-ips 0.0.0.0/0,::/0 endpoint %s:51820
 			ip addr add 10.66.0.2/32 dev wg0; %s`, provKey, seen4, addressUp))
 	}
 

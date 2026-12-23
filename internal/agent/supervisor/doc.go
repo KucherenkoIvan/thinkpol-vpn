@@ -169,7 +169,9 @@
 // default route ([egress.FindUplink]), found again on every SetSpaces and
 // whenever a default route changes (a route watcher, after 200 ms for a
 // burst to settle). A name the tables can't match exactly counts as no
-// uplink, and with no uplink no space has egress or dials. A space's grant
+// uplink, and with no uplink no space has egress or dials. With
+// [Options.EgressInterface] that uplink is the dials' alone and the
+// egress's is the interface named ("The egress interface"). A space's grant
 // ([Space.Egress], the families its map allows) counts in the families
 // the uplink carries; IPv6 only with a global address, since unique local
 // is no internet.
@@ -201,6 +203,35 @@
 //
 // Other tables' drops still win (a container runtime's or a host
 // firewall's FORWARD policy): provisioning's concern.
+//
+// # The egress interface
+//
+// With [Options.EgressInterface] the egress accepts, and the space's own
+// table, are for that interface ([egress.FindInterface]) and the dials' for
+// the uplink. While it is missing or down no accept names it, and a space's
+// new flows are refused with ICMP "no route". Its routes are not in the main
+// table (a wg-quick file's "Table = off"), so policy routing takes each
+// packet to its own way out: exitroute_linux.go has the rules. The dials are
+// told from the members' packets, which share the space's transit address,
+// by destination, protocol and port; a second rule matches the port as the
+// source, which is how a kernel looks up the way back of the dial's answers
+// for strict reverse-path filtering. The members' own rules are by source,
+// not by a mark, for the same reason: that lookup ignores marks. What is
+// from the interface's own addresses takes its table too, so the root
+// namespace's reset for a flow it doesn't know isn't sent by the uplink.
+//
+// The table's unreachable default routes stay when the interface goes, and
+// the kernel takes its own with it. The watcher (watchWaysOut) also follows
+// links, addresses and deleted rules then, and lays the routes again after
+// every change: an interface that went and came back within the settling
+// time looks unchanged and has lost them. The rules and routes are the root
+// configurator's ([netcfg.OwnerSupervisor]), gone with Close, a successor's
+// start and [ClearLeftovers].
+//
+// The interface's MTU is often below what sites send (1280): the forward
+// chain lowers the segment size in the members' TCP handshakes to it. What
+// members send that is too long is answered with the root namespace's ICMP
+// errors, as on any uplink.
 //
 // # Root forwarding
 //
@@ -300,10 +331,11 @@
 // The container's table (TableName, family inet, in the supervisor's own
 // namespace; container_linux.go has it in nft syntax) stands in for the
 // root's and the space's: what the space forwards, from its TUN and
-// WireGuard devices (the only interfaces of type "none" in a container),
+// WireGuard devices (the only interfaces of type "none" in a container but
+// an egress interface, which is told by its name),
 // goes through the flow cap, the refused destinations less
-// [Options.EgressAllowed], and out of the uplink only in the families its
-// grant and the uplink allow (a family granted and not carried refused
+// [Options.EgressAllowed], and out of the uplink, or the egress interface,
+// only in the families its grant and that allow (a family granted and not carried refused
 // with ICMP "no route"), masqueraded within [MasqueradePorts]; only
 // replies come back in. Every packet out meets those rules, not only a
 // flow's first, so a grant taken back needs no conntrack flush. A unicast
@@ -311,9 +343,15 @@
 // only that interface's addresses (fib daddr . iif type local), so a
 // neighbour on the Docker network can't send to an overlay address on the
 // worker's devices, which Linux would otherwise accept on any interface.
-// The worker's own sockets (meta skuid) reach lo and its own devices, and
-// the uplink only for its dials and its egress, under the same cap and
-// refusals; every other interface is refused. The worker holds NET_ADMIN
+// The worker's own sockets (meta skuid) reach lo and its own devices, the
+// uplink only for its dials and what the space goes out of only for its
+// egress, under the same cap and refusals; every other interface is
+// refused. With an egress interface what the space forwards is routed by
+// the mark the prerouting chain sets, since its overlay addresses aren't
+// known here, and the worker's sockets by its user, after the main table's
+// routes other than the default one: the overlay's, but the container
+// network's too, so a resolver there (server.egress.dns_upstream) can't be
+// asked. The worker holds NET_ADMIN
 // in that namespace, so the table binds a worker that follows its map,
 // not one taken over (RESIDUAL-RISKS.md RR68).
 //
