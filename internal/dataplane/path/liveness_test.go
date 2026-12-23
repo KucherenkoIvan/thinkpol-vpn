@@ -321,7 +321,8 @@ var busyBounds = []struct {
 // S + R + T after the last answer all the same, not after the idle wait. A
 // frame held S or more after the last answer (the buffer filled as the link
 // fell quiet) counts from its own write, S + R + T after it, whatever the
-// frame: a keepalive, which expects no answer, too. The close line says how long the write was held.
+// frame: a keepalive, which expects no answer, too. The close line says how
+// long the write was held.
 // So it is on a link that batches, whose held call may bring no frame: the
 // end mark before a lone handshake.
 func TestALinkWhoseWriterIsHeldClosesWithinTheBusyBound(t *testing.T) {

@@ -60,7 +60,6 @@ func TestInitWritesTheDefaults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// What up doesn't act on yet is written at its default too.
 			file, inFile := defaultFileConfig(), map[string]bool{}
 			if err := decodeConfigFile(data, &file, inFile); err != nil {
 				t.Fatal(err)

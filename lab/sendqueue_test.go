@@ -189,11 +189,11 @@ func unsentLimit(lowat string) string {
 }
 
 // sendQueueSpec is one cell's setup: the link shaped to rate Mbit/s with
-// rtt's round trip; device-a's outer TCP's unsent bound (lowat: "" for the product's default, else
-// the bytes given to unsent_limit_bytes, "0" the kernel's default); a saturating
-// upload for d. With down the transfer is a download instead, server-1
-// writing: lowat is then server-1's (its agent restarted
-// when it changes), and device-a keeps the product's.
+// rtt's round trip; device-a's outer TCP's unsent bound (lowat: "" for the
+// product's default, else the bytes given to unsent_limit_bytes, "0" the
+// kernel's default); a saturating upload for d. With down the transfer is a
+// download instead, server-1 writing: lowat is then server-1's (its agent
+// restarted when it changes), and device-a keeps the product's.
 type sendQueueSpec struct {
 	rate  float64
 	rtt   time.Duration

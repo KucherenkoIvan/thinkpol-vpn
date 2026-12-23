@@ -64,8 +64,7 @@ type what struct {
 
 func whatOf(b *[]byte) what {
 	f := *b
-	switch f[0] {
-	case kindProbe:
+	if f[0] == kindProbe {
 		return what{kind: -1, tag: f[2]}
 	}
 	return what{kind: int(f[HeaderSize]), size: len(f) - HeaderSize, tag: f[len(f)-1]}

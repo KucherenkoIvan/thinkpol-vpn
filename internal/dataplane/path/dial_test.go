@@ -482,28 +482,22 @@ func TestAnEndpointThatKeepsDyingDoesntFlap(t *testing.T) {
 
 // The old connection dying while its replacement is still being dialed ends that
 // dial: with the endpoint black-holed it would hold up the next one by seconds.
-// It counts as no failure of that endpoint's, whose next wait isn't doubled. Dying once the traffic moved, it costs nothing.
+// Dying once the traffic moved, it costs nothing.
 func TestTheOldConnectionDyingDuringAMove(t *testing.T) {
 	t.Run("before the new one is up", func(t *testing.T) {
 		inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
 			f.add("A", "B")
 			f.dialEndpoints("A", "B", "one", "other")
 			f.talk("A", "B").fallBack("A", "B")
-			tries := func(n int) []dialedLink {
-				for len(f.dials("A", "B/0")) <= n {
-					pass(step)
-				}
-				return f.dials("A", "B/0")
+			f.until("a try under way", func() bool { _, n := f.on("A", "B"); return n == 1 })
+			n := len(f.dials("A", "B/0"))
+			for len(f.dials("A", "B/0")) == n {
+				pass(step)
 			}
-			tries(3) // two failed, the third under way
 			f.cut("A", "B/1")
 			synctest.Wait()
 			if took := f.until("up again", func() bool { return f.isUp("A", "B") }); took > time.Second {
 				t.Errorf("up again after %v, want the try given up at once", took)
-			}
-			// Three failures in a row then: the dial's 6 s, 16 s ±25 %, a check.
-			if d := tries(5); d[5].at.Sub(d[4].at) > 29*time.Second {
-				t.Errorf("the endpoint tried again after %v: the cancelled dial counted as a failure", d[5].at.Sub(d[4].at))
 			}
 		})
 	})

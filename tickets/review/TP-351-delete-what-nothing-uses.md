@@ -19,7 +19,7 @@ The code a person reads before the next tag has no part that exists only for nod
 - **Frames and rules for older nodes go.** Every frame between nodes carries its number and acknowledgement from the first one on, and one set of timers judges a link. There is no older node to talk to (no backward compatibility for now: owner, 2026-12-13). All nodes of a space update together.
 - **Settings that are read, checked and ignored go:** `links.failover`, `device.defaults.failover`, `skip_when_degraded` of both transports. They were there for TP-325, which is put off (owner, 2026-12-23); it brings back what it needs.
 - **The lab's old send queue goes** (`LegacyQueue`, `THINKPOL_LAB_PATH_LEGACY_QUEUE`), with the half of the lab test that compared against it. The queue's own limits stay tested.
-- **A new address isn't blamed for the old link's death:** when a move is cancelled because the old link closed, the address it was trying isn't counted as failed: its next wait isn't doubled. It still goes after the others in the dial that follows. Trying it first would undo the quick recovery: a dial still under way when the old link dies mostly hangs, and with nothing carrying it would then cost its whole timeout (measured on a fake clock with that address black-holed: up again after 6.4 s, against under 1 s).
+- **A new address still cools down when the old link's death cancels its dial.** This ticket first said it shouldn't. Two ways to spare it were built, and both can bring back the long stop that cancelling exists to avoid. With no wait it is the next dial: black-holed, it holds everything up for 6.4 s instead of under 1 s (measured on a fake clock). With a wait that isn't counted as a failure it goes ahead of the old address every time this repeats, since only the old one's waits then grow. As it is, it costs a good address a few seconds' wait.
 - **`device.fail_closed_after_crash` says what it does:** its help names the split tunnel settings it acts on. What it does stays as decided (PRD D4).
 - **The outside tools' table says why** nDPI flagged a carrier: for the missing web protocol in its greeting, or for a tunnel it saw inside.
 
@@ -27,7 +27,7 @@ The code a person reads before the next tag has no part that exists only for nod
 - A node of an older build. One from before acks existed: its links don't come up. The build just before this one happens to work, since it switches to the numbered frames at the first one it reads, but nothing tests that. Update every node.
 - A new link whose first number falls by chance just behind the one its far end last read on the same `udp` link (once in 4 million redials): until its numbers have passed that one, at most 1024 frames, only its probes prove it.
 - A frame written before anything was read acks 0, which the far end takes for an answer if its own numbers happen to be there (once in 4 billion): the link counts as up until its first deadline.
-- A `config.json` that still has one of the four settings is refused at start, with the key named.
+- A `config.json` that still has one of the four settings is refused at start, with the key named, one at a time. `config init` wrote `links` and each transport's `skip_when_degraded` into every file at their defaults, so **a file it made since v0.3.0 has to lose them before the update**: `links`, `transports.reality.skip_when_degraded`, `transports.udp.skip_when_degraded`, and `device.defaults.failover` if someone set it.
 
 ## Done when
 None of these names is left in the code, every lab test passes, and the product has clearly fewer lines than before.
@@ -40,3 +40,4 @@ None of these names is left in the code, every lab test passes, and the product 
 
 ## Log
 - 2026-12-23 created in in-progress (from the code tour before the tag) — owner: agent-tp-351, branch: tp-351-delete-unused
+- 2026-12-23 in-progress → review — built; both reviews answered (one finding: not counting a cancelled dial as a failure made the black-holed address the next one, so the cooldown stays as it was). The send-queue sweep (TP-302) went with the queue it compared against

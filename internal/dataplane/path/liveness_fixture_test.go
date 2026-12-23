@@ -74,9 +74,6 @@ type pend struct {
 	done    chan struct{}
 	once    sync.Once
 	shaping transport.Shaping
-	// respond, if set, stands in for a node at this end: it gets what
-	// arrives and returns what to send back.
-	respond func(f []byte) [][]byte
 }
 
 func (e *pend) ReadPacket(p []byte) (int, error) {
@@ -166,12 +163,6 @@ func (e *batchEnd) WriteFrame(f []byte, more bool) (held int, capped bool, err e
 }
 
 func (e *pend) arrive(f []byte) {
-	if e.respond != nil {
-		for _, r := range e.respond(f) {
-			_ = e.WritePacket(r)
-		}
-		return
-	}
 	select {
 	case e.in <- f:
 	default:

@@ -225,9 +225,10 @@
 // refuse delay shaping, so D is 0 on them.
 //
 // A link never answered probes every 2 s, whatever else it writes, and
-// closes after [Options.DialTimeout] (6 s by default). [Node.Neighbors] lists a dialed node that never gave a link as
-// down once a dial attempt has failed (as with no route) or DialTimeout has
-// passed since the dial started, whichever comes first, so a dial that
+// closes after [Options.DialTimeout] (6 s by default). [Node.Neighbors]
+// lists a dialed node that never gave a link as down once a dial attempt
+// has failed (as with no route) or DialTimeout has passed since the dial
+// started, whichever comes first, so a dial that
 // never succeeds reads like a link that died; a first dial still waiting
 // for an answer isn't listed before that. The deadline counts from the
 // latest dial start: a map change of the node's endpoints restarts the
