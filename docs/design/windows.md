@@ -2,11 +2,11 @@
 
 r7, 2026-12-12, approved by the owner.
 
-How a Windows device meets what a macOS or Linux device does on master today (TP-047, the data plane; TP-076, the kill switch). Nothing here is built. Entry point: [DESIGN.md](../../DESIGN.md); `RRn` are [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md) rows, RR77–RR88 [proposed below](#proposed-residual-risks); `[n]` are [sources](#appendix-sources); "decision n" is in [Decided](#decided); the device is [the owner's machine](#the-owners-machine). A0's checklist and plan B are in [TP-047's Notes](../../tickets/backlog/TP-047-windows-dataplane.md#notes).
+How a Windows device meets what a macOS or Linux device does on master today (built by the tickets [below](#tickets)). Entry point: [DESIGN.md](../../DESIGN.md); `RRn` are [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md) rows, RR77–RR88 [proposed below](#proposed-residual-risks); `[n]` are [sources](#appendix-sources); "decision n" is in [Decided](#decided); the device is [the owner's machine](#the-owners-machine). A0's checklist and plan B are where [TP-326's Notes](../../tickets/backlog/TP-326-windows-groundwork-and-probe.md#notes) say.
 
 ## The detour
 
-**A Windows CLI at parity with macOS and Linux** (owner, 2026-12-12), built after coalescing (TP-320 → TP-304 → TP-337), then the configuration revision (TP-308, TP-310–TP-319), then TP-338, then TP-307, TP-301, TP-336 and TP-257 (owner, 2026-12-13: coalescing is the priority; Windows is then built on the new configuration layout once); before the rest of link health (TP-321–TP-325) and M3's chains. The first goal is the owner reaching their Mac from Windows over the tunnel.
+**A Windows CLI at parity with macOS and Linux** (owner, 2026-12-12), on the new configuration layout, built alongside what is left before M3 (owner, 2026-12-23). The first goal is the owner reaching their Mac from Windows over the tunnel.
 
 | In | Out |
 |---|---|
@@ -207,7 +207,18 @@ The gates, codes and access levels (`AccessControl`, `AccessAdmin`) are [desktop
 
 ## Tickets
 
-Serial, in the order listed: each ticket keeps master building and its tests green on every OS. Windows files sit behind build tags; from W1 `make lint` vets `GOOS=windows` with `-tags windowsdevice` too and builds `cmd/thinkpol` for Windows. Sizes as estimated; plan for 1.5–2x (past estimates ran about 2x optimistic). Ids are filed when the owner approves; TP-047 is the epic, and W10 keeps TP-076's id. Each ticket files the residual rows it ships (the RR table's Ticket column) and the Windows wording of existing rows it changes.
+Six tickets (2026-12-23), each a whole feature; the table is the design's own cut, which they fold together:
+
+| Ticket | Parts | What works after it |
+|---|---|---|
+| TP-326 | W1 | `thinkpol.exe` builds; the probe (A0) says what the owner's machine allows |
+| TP-328 | W2, W3, W4 | [the first reach](#the-first-reach), mode `network` |
+| TP-330 | W5 | the commands from an ordinary terminal |
+| TP-331 | W6, W7 | the service, update and rollback |
+| TP-334 | W8, W9 | mode `tunnel`, without leaks |
+| TP-076 | W10, W11 | the kill switch, `diag` for it |
+
+TP-330 needs nothing before it; the rest go in this order. Each ticket files the residual rows it ships (the RR table's Ticket column) and the Windows wording of existing rows it changes. Windows files sit behind build tags.
 
 | Id | Size | Depends | What | Proved by |
 |---|---|---|---|---|
@@ -223,9 +234,7 @@ Serial, in the order listed: each ticket keeps master building and its tests gre
 | W10 | M | W9 | Kill switch on WFP (TP-076): owners, change order, crash posture, allow-LAN, forwarding (F) layers, `linksMarked`, the stop note, its wiring; RR77, RR79–RR81, RR84, RR87's kill-switch half, RR88; RR18, RR58, RR59 and RR62's Windows wording | unit: kill-switch goldens, going down on the fake engine; session C2: TP-076's acceptance |
 | W11 | S | W10 | Windows diag readers for WFP and the service; mechanism into package docs; the device checklist | session C3: `diag` online and offline after a crash, `net stop bfe`, Fast Startup |
 
-Filed (2026-12-12): W1 TP-326, W2 TP-327, W3 TP-328, W4 TP-329, W5 TP-330, W6 TP-331, W7 TP-332, W8 TP-333, W9 TP-334, W10 TP-076, W11 TP-335.
-
-**Device sessions.** A0 at the end of W1 (the throwaway probe, before any golden filter); A1 after W2; B1–B3 after W3 to W7; C1–C3 after W9 to W11. Sessions before W6 run the agent from an elevated terminal, from `%ProgramFiles%\thinkpol` (W2's directory check; W3–W5 need no WFP); WFP probes before the service run as a SYSTEM scheduled task (`schtasks /ru SYSTEM`) from the installed path, so the agent permit matches.
+**Device sessions** (four instead of the seven first planned): A0 after TP-326; the first reach (A1, B1) after TP-328; B2 and B3 after TP-331; C1 to C3 after TP-076, or C1 alone after TP-334 if the owner wants mode `tunnel` sooner. Sessions before W6 run the agent from an elevated terminal, from `%ProgramFiles%\thinkpol` (W2's directory check; W3–W5 need no WFP); WFP probes before the service run as a SYSTEM scheduled task (`schtasks /ru SYSTEM`) from the installed path, so the agent permit matches.
 
 ### The first reach
 

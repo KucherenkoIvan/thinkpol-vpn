@@ -845,7 +845,7 @@ The gRPC service `thinkpol.localapi.v1.LocalService` (`proto/thinkpol/localapi/v
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| socket | `/run/thinkpol-api/api.sock` | `/private/var/db/thinkpol-api/api.sock` | none yet (named pipe, TP-047) |
+| socket | `/run/thinkpol-api/api.sock` | `/private/var/db/thinkpol-api/api.sock` | none yet (named pipe, TP-330) |
 | directory | 0750 root:`thinkpol` (0700 without the group) | same | — |
 | socket mode | 0660 root:`thinkpol` (0600 without the group) | same | — |
 | lock | `api.lock`, 0600, next to the socket | same | — |
