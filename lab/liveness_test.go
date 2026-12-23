@@ -614,10 +614,13 @@ func deadOneWay(t *testing.T, k *livenessLink) {
 	go func() {
 		_, _ = k.dev.Exec(streamCtx, "timeout", "30", "sh", "-c", "while :; do echo stream; sleep 0.02; done | socat -u - UDP-SENDTO:"+k.target.String()+":9999")
 	}()
-	time.Sleep(2 * time.Second)
-	if n := k.pathSentIn(t, time.Second); n < 20 {
-		t.Fatalf("device-a's one-way stream isn't flowing: %d packets sent in 1 s", n)
-	}
+	// A busy machine takes seconds to start the sender.
+	lab.Eventually(t, 15*time.Second, func() error {
+		if n := k.pathSentIn(t, time.Second); n < 20 {
+			return fmt.Errorf("device-a's one-way stream isn't flowing: %d packets sent in 1 s", n)
+		}
+		return nil
+	})
 	devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
 	lift := k.blackhole(t, false)
 	defer lift()
