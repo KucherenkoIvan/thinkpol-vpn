@@ -113,8 +113,8 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	chain out {
 		type filter hook output priority 0;
 		meta mark 0x7470 counter name marked
-		oifname %[2]s ip daddr %s counter name links
-		oifname %[2]s ip6 daddr %s counter name links
+		oifname %[2]s ip daddr %[3]s counter name links
+		oifname %[2]s ip6 daddr %[4]s counter name links
 		oifname %[2]s ip daddr 100.64.0.0/10 counter name space
 	}
 }`, sentCounters, otherVPN, link4, link6))
