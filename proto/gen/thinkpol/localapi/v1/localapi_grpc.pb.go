@@ -83,9 +83,9 @@ type LocalServiceClient interface {
 	// tunnel is down, nothing leaves but traffic to the entries (and the
 	// LAN with allow-LAN). FAILED_PRECONDITION "server_mode" on a server.
 	SetKillSwitch(ctx context.Context, in *SetKillSwitchRequest, opts ...grpc.CallOption) (*SetKillSwitchResponse, error)
-	// SetAllowLAN sets whether the kill switch lets the LAN out (private,
-	// link-local and multicast addresses), stored and in effect as
-	// SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
+	// SetAllowLAN sets whether the private subnets the device is on go direct,
+	// past the kill switch too (as do link-local and multicast addresses),
+	// stored and in effect as SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
 	SetAllowLAN(ctx context.Context, in *SetAllowLANRequest, opts ...grpc.CallOption) (*SetAllowLANResponse, error)
 	// TailLogs sends the agent's in-memory log: the last lines, then, when
 	// following, every new line until the client goes away or the service
@@ -274,9 +274,9 @@ type LocalServiceServer interface {
 	// tunnel is down, nothing leaves but traffic to the entries (and the
 	// LAN with allow-LAN). FAILED_PRECONDITION "server_mode" on a server.
 	SetKillSwitch(context.Context, *SetKillSwitchRequest) (*SetKillSwitchResponse, error)
-	// SetAllowLAN sets whether the kill switch lets the LAN out (private,
-	// link-local and multicast addresses), stored and in effect as
-	// SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
+	// SetAllowLAN sets whether the private subnets the device is on go direct,
+	// past the kill switch too (as do link-local and multicast addresses),
+	// stored and in effect as SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
 	SetAllowLAN(context.Context, *SetAllowLANRequest) (*SetAllowLANResponse, error)
 	// TailLogs sends the agent's in-memory log: the last lines, then, when
 	// following, every new line until the client goes away or the service

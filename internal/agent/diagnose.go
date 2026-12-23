@@ -78,7 +78,7 @@ const (
 
 // ConfigCheckHint: a start its settings stop says why nowhere else (no crash
 // trace: CrashTrace.KeepOnlyOnADevice).
-const ConfigCheckHint = "`sudo thinkpol config check` says whether its settings stop it"
+const ConfigCheckHint = "`thinkpol config check`, run as root or an administrator, says whether its settings stop it"
 
 var ErrDiagNeedsRoot = &NeedsRootError{Why: "no agent answered, and reading the host without it is root's: its parts name public addresses"}
 

@@ -111,6 +111,30 @@ func TestSplitRoutesOnAHomeNetwork(t *testing.T) {
 	}
 }
 
+// With allow-LAN the Mac's own subnet alone is direct: it keeps its on-link
+// route, and any other subnet, private or public, is taken into the TUN.
+func TestSplitRoutesWithAllowLAN(t *testing.T) {
+	w := routetable.Want{TUN: "utun7", Overlay: overlay, Direct: set(t, "192.168.1.0/24"), IPv6: true}
+	cfg := routetable.SplitRoutes(w, home("192.168.64.0/24", "203.0.113.0/24"))
+	darwinValid(t, cfg)
+	into := map[string]bool{}
+	for _, r := range cfg.Routes {
+		if r.Dst.Overlaps(pfx("192.168.1.0/24")) && r.Dst.Bits() >= 24 {
+			t.Errorf("a route over the LAN: %v", r)
+		}
+		if r.Interface == "utun7" {
+			into[r.Dst.String()] = true
+		} else if r.Gateway.IsValid() {
+			t.Errorf("a route around the tunnel: %v", r)
+		}
+	}
+	for _, half := range []string{"192.168.64.0/25", "192.168.64.128/25", "203.0.113.0/25", "203.0.113.128/25"} {
+		if !into[half] {
+			t.Errorf("%s isn't routed into the TUN: %v", half, cfg.Routes)
+		}
+	}
+}
+
 // What the TUN can't take is rejected, never sent around the tunnel.
 func TestSplitRoutesWithoutIPv6OrTheTUN(t *testing.T) {
 	w := routetable.Want{TUN: "utun7", Overlay: overlay, Direct: localPlus(t), IPv6: false}

@@ -12,8 +12,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-var ErrLocked = errors.New("locked by another process")
-
 func Open(path string) (*os.File, error) { return walk(path, false, os.Geteuid(), false) }
 
 // Make is Open, making each missing directory on the way (0700, less the umask).

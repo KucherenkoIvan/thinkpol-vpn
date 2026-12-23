@@ -160,15 +160,15 @@
 // this queue; production never sets it.
 //
 // Each relay's map section holds a forwarding table ([Table.Routes]): per
-// destination, the adjacent next hops, several for a hop group in the
-// middle of a chain, and a next hop may be the destination itself. A
+// destination, the adjacent next hops, several where a chain lists several
+// nodes, and a next hop may be the destination itself. A
 // sender knows only its candidate first hops per peer ([Peer]): adjacent
 // nodes, or the peer itself for a direct link. Each relay knows only its
 // next hops, so no node holds a whole path. Device-to-device through a
 // relay is a first hop whose route delivers to the other device; a chain
 // ru-entry → nl-exit is the exit peer reached with ru-entry as its first
 // hop, whose route leads to nl-exit. First hops and next hops come in
-// priority order, the order [Failover] follows.
+// priority order.
 //
 // # Liveness
 //
@@ -294,8 +294,7 @@
 // # Paths
 //
 // A [Bind] serves one WireGuard device. Its endpoints are peers' node ids;
-// for every batch WireGuard sends, the peer's [Selector] picks one of its
-// candidate first hops ([Choice], [Candidate]), by default [Failover].
+// every batch WireGuard sends goes through one of the peer's first hops.
 // WireGuard's session is with the peer, not with the first hop, so
 // switching first hops (entries of a chain) keeps the exit and the
 // connections open through it. Traffic to an adjacent node stays on one of
@@ -304,39 +303,58 @@
 // answer came from). Packets are never spread across first hops packet by
 // packet: they would arrive out of order, which TCP handles badly.
 //
-// [Failover] follows the priority order with hysteresis: it stays on the
-// current hop while that is up, and a hop earlier in the order takes over
-// only once it has been up for [Failover.HoldDown] (20 s by default), so a
-// flapping primary doesn't pull traffic back and forth. Failover follows
-// links only: a node notices its own first or next hop failing, and
-// switches once the link is closed (above). A
-// path that breaks further on goes unnoticed until end-to-end probes of
-// each path come with hop groups (TP-031).
+// One rule picks among a peer's first hops and among a relay's next hops
+// (selectHop): stay on the current one while it works; else take the first
+// that works; go back to an earlier one once its link has been up for
+// [Options.HoldDown] (20 s by default) and nothing says the destination is out
+// of reach through it. A hop works while its link is up and it hasn't failed
+// further on. If all have, the one that failed longest ago is used.
 //
 // Both ends of a pair choose, so one of them leads (the lower node id) and
 // the other follows: on the next packet it sends, it takes the first hop
-// the leader's latest authenticated packet came through, if that hop is up
-// at its end too, and never returns to its primary on its own. A Bind
+// the leader's latest authenticated packet came through, if that hop works
+// at its end too, and never returns to its primary on its own. The leader
+// takes the follower's hop only once its own has brought nothing for 2 s: the
+// follower may be the only one that sees the break. A Bind
 // learns that hop from WireGuard: the endpoints handed up with received
 // packets name the first hop they came through, and WireGuard adopts an
 // endpoint only from a packet it authenticated. Only a hop that is one of
 // the peer's first hops counts, and only for [Options.FollowFor]. Cookie
 // replies, which WireGuard sends before authenticating anything, neither
-// move a choice nor count. Relays in the middle keep one next hop per
-// destination and fail over on their own links with the same selector,
-// without following.
+// move a choice nor count.
 //
-// # Hop groups
+// # Breaks further on
 //
-// Not yet (TP-031): a chain hop that is a group (ru-entries) with a
-// selection policy: failover (priority order), lowest-latency, or spread
-// (each device sticks to one member, and devices are spread over the
-// members). At the start of a chain the group becomes the device's
-// candidate first hops, one per member; in the middle, a relay's next hops
-// toward the exit. The path layer is to score the members (handshake
-// success, loss, latency) and switch with hysteresis. Today the map can
-// already list several first or next hops, and [Failover], the only
-// [Selector], judges them on link liveness alone.
+// Links show only the next node dying. What breaks behind it an end finds with
+// probes through to its peer, carried like packets and as large as a WireGuard
+// keepalive (frame.go). Only traffic starts one: a packet that nothing answered
+// for 2 to 3 s, sent when the peer hadn't been heard for 0.5 s (sooner, it may
+// be the answer itself, a TCP ACK). Up to four probes go about 1 s apart, and
+// only when none is answered does the hop fail and the traffic move: a peer
+// that only receives answers the probe and nothing moves. An idle path, or one
+// whose traffic is answered, is never probed; neither is a peer with no relay
+// to go through.
+//
+// A relay sends no such probes. One with no way on to the destination, by its
+// own links, answers the probe so (msgNoWay); the relay before it takes that
+// next hop for failed and sends the probe on through its next, or passes the
+// word back, and the end moves at once.
+//
+// An end that moves probes through the new hop right away. A probe tells every
+// relay it passes which way its sender uses now: the relay sends what goes back
+// to that node the same way, since it can't see which of the node's links work.
+//
+// A hop that failed further on comes back after one probe through it was
+// answered, or, for the end that follows, once the leader uses it. (With all of
+// them failed, hearing the peer through one will do.) That probe goes 20 to
+// 40 s after the failure and then as often, with the traffic: a relay sends
+// its own in the name of the packet's source and keeps the answer.
+//
+// WireGuard doesn't cover these messages, so they are taken only from a
+// neighbor that is a hop toward their source; a probe from any other gets no
+// more than the word that there is no way on. A relay of a path can thus move
+// its traffic onto another path of the map or keep it, as it can by dropping
+// packets; it can't add a path.
 //
 // # MTU
 //

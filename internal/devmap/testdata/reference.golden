@@ -34,9 +34,12 @@ links:
   - peer: f2b29856eb44337c (server-2)
     endpoints:
       - udp://198.51.100.2:4500, credential 32 bytes, sha256 9aefd093…
+  - peer: 982fe5e68ec4fe9d (server-3)
+    endpoints:
+      - udp://203.0.113.3:4500, credential 32 bytes, sha256 c58a710a…
   - peer: 9690eaa1b21dbf34 (server-4)
     endpoints:
-      - udp://203.0.113.4:4500, credential 32 bytes, sha256 c58a710a…
+      - udp://203.0.113.4:4500, credential 32 bytes, sha256 93c7aaee…
 inbound:
   - peer: 91b4bda70e2b99f3 (device-a), device
     udp, credential 32 bytes, sha256 e65c5ff4…
@@ -59,6 +62,7 @@ routes:
   - to: 982fe5e68ec4fe9d (server-3)
     next hops:
       - f2b29856eb44337c (server-2)
+      - 982fe5e68ec4fe9d (server-3)
   - to: 9690eaa1b21dbf34 (server-4)
     next hops:
       - 9690eaa1b21dbf34 (server-4)
@@ -123,10 +127,13 @@ peers:
     addresses: 100.64.0.5, fd12:3456:789a::5
     first hops:
       - f2b29856eb44337c (server-2)
+      - a1e2d7676663f3d4 (server-1)
 links: none
 inbound:
   - peer: f2b29856eb44337c (server-2), server
     udp, credential 32 bytes, sha256 59cc96da…
+  - peer: a1e2d7676663f3d4 (server-1), server
+    udp, credential 32 bytes, sha256 c58a710a…
 routes: none
 blobs: none
 
@@ -220,6 +227,7 @@ peers:
     addresses: 100.64.0.3, fd12:3456:789a::3
     first hops:
       - f2b29856eb44337c (server-2)
+      - a1e2d7676663f3d4 (server-1)
 links:
   - peer: a1e2d7676663f3d4 (server-1)
     endpoints:
@@ -259,6 +267,6 @@ peers:
 links: none
 inbound:
   - peer: a1e2d7676663f3d4 (server-1), server
-    udp, credential 32 bytes, sha256 c58a710a…
+    udp, credential 32 bytes, sha256 93c7aaee…
 routes: none
 blobs: none

@@ -42,6 +42,7 @@ make vulncheck  # govulncheck per OS: known vulnerabilities in reachable code (n
 make test       # unit tests
 make test-race  # unit tests with the race detector (cgo on)
 make build      # bin/thinkpol
+make build-windows  # bin/thinkpol.exe with Wintun inside, and bin/thinkpol-probe.exe
 make proto      # regenerate proto/gen
 make tools      # pinned dev tools into bin/tools (lint and proto do it on first use)
 make lab-test   # lab tests in Docker + every package's tests inside a lab node (needs Docker)

@@ -155,6 +155,9 @@ type nodeStatus struct {
 		IPv6      bool   `json:"ipv6"`
 		Error     string `json:"error"`
 	} `json:"uplink"`
+	KillSwitch struct {
+		LANSubnets []netip.Prefix `json:"lan_subnets"`
+	} `json:"kill_switch"`
 	SchemaVersion int `json:"schema_version"`
 
 	raw string

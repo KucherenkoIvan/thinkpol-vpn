@@ -157,17 +157,6 @@ func (nb *neighbor) pick() (*link, bool) {
 	return nil, false
 }
 
-func (nb *neighbor) describe(c *Candidate, now int64) {
-	l, up := nb.pick()
-	c.Up, c.Linked = up, l != nil
-	if l != nil {
-		c.RTT = time.Duration(l.rtt.Load())
-		if up {
-			c.UpFor = time.Duration(now - nb.upSince(l))
-		}
-	}
-}
-
 func (nb *neighbor) status(now int64) []LinkStatus {
 	nb.mu.Lock()
 	links := slices.Clone(nb.links)

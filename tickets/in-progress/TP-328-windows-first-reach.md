@@ -9,8 +9,8 @@ size: L
 depends_on: [TP-326]
 refs: [docs/design/windows.md#tun, docs/design/windows.md#addresses-mtu-and-routes, docs/design/windows.md#dns, docs/design/windows.md#the-first-reach, docs/design/windows.md#coexistence]
 needs_human: windows
-owner: ""
-branch: ""
+owner: agent-tp-328
+branch: tp-328-windows-first-reach
 ---
 
 ## Goal
@@ -34,3 +34,4 @@ From an elevated terminal on the owner's machine: `thinkpol.exe up -mode network
 ## Log
 - 2026-12-12 created in backlog (windows.md r7, approved by the owner 2026-12-12)
 - 2026-12-23 rewritten as one feature; absorbs TP-327 and TP-329
+- 2026-12-23 backlog → in-progress — owner: agent-tp-328, branch: tp-328-windows-first-reach

@@ -29,6 +29,8 @@ type KillSwitchStatus struct {
 	// On and AllowLAN are the member's choices, else config.json's
 	// defaults.
 	On, AllowLAN bool
+	// LAN are the subnets allow-LAN sends direct and lets out now.
+	LAN []netip.Prefix
 	// Active: the rules are meant to be in place now (On, or the crash
 	// posture while the connection is meant up).
 	Active bool
@@ -108,6 +110,8 @@ type killSwitchView struct {
 	connected *routetable.Exempt
 	tun       string
 	entries   []netip.AddrPort
+	// lan is Node.lan, empty without allow-LAN.
+	lan []netip.Prefix
 	// due: put it as meant now, not waiting for the re-apply period.
 	due bool
 }
@@ -130,7 +134,7 @@ func (s killSwitchSettings) refused() bool {
 // refusals; on macOS (no mark) only an entry whose transport is on port 53 or 853
 // is spared, or its link couldn't come up.
 func (s killSwitchSettings) rules(v killSwitchView) firewall.KillSwitchRules {
-	var eb, db, lb, ab lists.Builder
+	var eb, db, ab lists.Builder
 	for _, e := range v.entries {
 		a := e.Addr()
 		_ = eb.AddPrefix(netip.PrefixFrom(a, a.BitLen())) // unmapped, valid
@@ -138,12 +142,13 @@ func (s killSwitchSettings) rules(v killSwitchView) firewall.KillSwitchRules {
 			_ = db.AddPrefix(netip.PrefixFrom(a, a.BitLen()))
 		}
 	}
-	for _, p := range firewall.LAN {
-		_ = lb.AddPrefix(p)
-	}
 	ents, _ := eb.Build()
 	r := firewall.KillSwitchRules{Mark: routetable.Mark, Allow: ents}
 	if s.allowLAN {
+		var lb lists.Builder
+		for _, p := range slices.Concat(v.lan, firewall.LANScoped) {
+			_ = lb.AddPrefix(p)
+		}
 		lan, _ := lb.Build()
 		ab.AddSet(ents)
 		ab.AddSet(lan)
@@ -320,6 +325,7 @@ func (n *Node) enforceKillSwitch(ctx context.Context, v killSwitchView) {
 	active := s.active(v.meantUp)
 	n.ks.keep(ctx, active, s.rules(v), v.due)
 	st := n.ks.status(s, active)
+	st.LAN = v.lan
 	n.report.set(func(p *report) { p.killSwitch = st })
 }
 
@@ -352,8 +358,8 @@ func (n *Node) SetKillSwitch(ctx context.Context, on bool) error {
 	return n.setToggle(ctx, func(p *preferencesv1.Preferences) { p.KillSwitch = &on }, "kill switch set", "kill_switch", on)
 }
 
-// SetAllowLAN sets whether a device's kill switch lets the LAN out, as
-// SetKillSwitch does.
+// SetAllowLAN sets whether the LAN the device is on goes direct, past the kill
+// switch too, as SetKillSwitch does.
 func (n *Node) SetAllowLAN(ctx context.Context, on bool) error {
 	return n.setToggle(ctx, func(p *preferencesv1.Preferences) { p.AllowLan = &on }, "allow-LAN set", "allow_lan", on)
 }

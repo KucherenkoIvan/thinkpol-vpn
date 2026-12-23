@@ -42,10 +42,11 @@ type Config struct {
 	// (ConnectRecord), and its connect-on-boot (DeviceSettings) decides the
 	// boot's first start.
 	Service   bool   `flag:"service" help:"run as the host's service: the device's connect-on-boot decides a boot's first start, a later start in the same boot comes back as the device was left"`
-	APISocket string `flag:"api-socket" help:"the local API's socket, in a directory of its own; empty: no local API"`
-	// APIGroup is a name or a gid; if no such group exists, only root may use
+	APISocket string `flag:"api-socket" help:"the local API's socket, in a directory of its own (on Windows, its pipe); empty: no local API"`
+	// APIGroup is a name or a gid (on Windows a local group's name); if no such
+	// group exists, only root (on Windows an administrator) may use
 	// the local API.
-	APIGroup string `flag:"api-group" help:"the group whose members may use the local API besides root"`
+	APIGroup string `flag:"api-group" help:"the group whose members may use the local API besides root (on Windows, administrators)"`
 
 	// Mode is the node's own: the map's node kind never picks it (PRD A4: a
 	// node forwards nothing unless its operator runs it as a server).
@@ -113,7 +114,8 @@ func parseEgressPrefix(s string) (netip.Prefix, error) {
 	return p.Masked(), nil
 }
 
-// DefaultAPISocket is empty where the local API has no socket yet (Windows).
+// DefaultAPISocket is a pipe on Windows, under a prefix where only administrators
+// may create one, so no one else can take its name while the agent is down.
 // On macOS not under /var/run, which is group-writable (root:daemon 0775) and
 // so fails the API's parent check, and not under /var, a symlink:
 // /private/var/db is root's alone all the way up. Not inside netcfg.StateDir
@@ -121,7 +123,7 @@ func parseEgressPrefix(s string) (netip.Prefix, error) {
 func DefaultAPISocket() string {
 	switch runtime.GOOS {
 	case "windows":
-		return ""
+		return `\\.\pipe\ProtectedPrefix\Administrators\thinkpol\api`
 	case "darwin":
 		return "/private/var/db/thinkpol-api/api.sock"
 	}

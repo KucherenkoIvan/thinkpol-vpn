@@ -6,11 +6,11 @@ area: agent/service
 stream: core
 repo: thinkpol-vpn
 size: L
-depends_on: [TP-328, TP-330]
+depends_on: [TP-330]
 refs: [docs/design/windows.md#service, docs/design/windows.md#recovery]
 needs_human: windows
-owner: ""
-branch: ""
+owner: agent-tp-331
+branch: tp-331-windows-service
 ---
 
 ## Goal
@@ -29,7 +29,9 @@ On the owner's machine: install, a restart with connect-on-boot, a killed agent 
 
 ## Notes
 - The older texts: `git show 76976bfb:tickets/backlog/TP-331-windows-the-windows-service.md`, `git show 76976bfb:tickets/backlog/TP-332-windows-service-update-rollback-crash-trace.md`. Where they differ, this ticket wins.
+- The owner's session for this ticket also runs the local API's check: [TP-330](../done/TP-330-windows-local-api.md), "Check on Windows".
 
 ## Log
 - 2026-12-12 created in backlog (windows.md r7, approved by the owner 2026-12-12)
 - 2026-12-23 rewritten as one feature; absorbs TP-332
+- 2026-12-23 backlog → in-progress — owner: agent-tp-331, branch: tp-331-windows-service; built beside TP-328, the owner tries it after the first reach

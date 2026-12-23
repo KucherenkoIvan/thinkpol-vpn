@@ -57,6 +57,8 @@ type DeviceHost struct {
 	// SystemUpstreams are the resolvers the OS used before the node
 	// pointed it at its own.
 	SystemUpstreams func(exclude []netip.Addr) ([]netip.Addr, error)
+	// Subnets are the networks the host is on (InterfaceSubnets).
+	Subnets func() []netip.Prefix
 	// NewKillSwitch returns nil where the host has none yet (Windows).
 	NewKillSwitch func() KillSwitch
 	// KillSwitchReapply replaces the default period when set and shorter; zero
@@ -73,6 +75,8 @@ func (h DeviceHost) reapplyEvery() time.Duration {
 
 type RouteEnforcer interface {
 	Enforce(ctx context.Context, w routetable.Want) error
+	// Changed signals that the host's network may have changed.
+	Changed() <-chan struct{}
 	Status() routetable.Status
 	Close() error
 }

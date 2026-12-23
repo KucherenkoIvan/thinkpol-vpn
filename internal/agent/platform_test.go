@@ -54,6 +54,7 @@ func testHost() Host {
 			SystemUpstreams: func([]netip.Addr) ([]netip.Addr, error) {
 				return nil, errors.New("no system upstreams in this test")
 			},
+			Subnets:       func() []netip.Prefix { return nil },
 			NewKillSwitch: (&memKillSwitches{}).new,
 		},
 	}
@@ -237,6 +238,7 @@ type noRouteTable struct{}
 
 func (noRouteTable) Enforce(context.Context, routetable.Want) error { return nil }
 func (noRouteTable) Status() routetable.Status                      { return routetable.Status{Enforced: true} }
+func (noRouteTable) Changed() <-chan struct{}                       { return nil }
 func (noRouteTable) Close() error                                   { return nil }
 
 // memConnectRecord is a ConnectRecord in memory, of one boot.

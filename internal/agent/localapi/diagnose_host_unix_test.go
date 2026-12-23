@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -365,7 +366,7 @@ func TestNoSnapshotWhenTheHostCantBeRead(t *testing.T) {
 func TestARefusalOrTheCallersCancelReadsNoHost(t *testing.T) {
 	h := &hostReader{}
 	if os.Geteuid() != 0 {
-		denied := serve(t, Policy{ServiceUID: uint32(os.Geteuid()) + 1})
+		denied := serve(t, Policy{Service: strconv.Itoa(os.Geteuid() + 1)})
 		if d, err := DiagnoseOrReadHost(context.Background(), denied.socket, time.Minute, h.read, testVersion, nil); d != nil || !errors.Is(err, ErrPermissionDenied) {
 			t.Fatalf("refused: %v, %v", d, err)
 		}

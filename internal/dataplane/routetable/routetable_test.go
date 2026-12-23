@@ -378,11 +378,21 @@ func TestEnforcerAppliesChangesAndReappliesOnEvents(t *testing.T) {
 	}
 	// After an Enforce the watcher checks once, for what it missed.
 	eventually(t, "the check after Enforce", func() bool { return e.Status().Reapplies == 1 })
+	changed := func() bool {
+		select {
+		case <-e.Changed():
+			return true
+		default:
+			return false
+		}
+	}
+	eventually(t, "the signal after the check", changed)
 	// A burst of events is one re-Apply of the same config.
 	for range 5 {
 		f.events <- struct{}{}
 	}
 	eventually(t, "a re-Apply", func() bool { return f.count() >= 3 })
+	eventually(t, "the signal after the re-Apply", changed)
 	time.Sleep(400 * time.Millisecond)
 	if n := f.count(); n != 3 {
 		t.Fatalf("%d Applies after a burst of events, want 3", n)

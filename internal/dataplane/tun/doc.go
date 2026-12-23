@@ -10,11 +10,16 @@
 // addresses and MTU when the link comes up again (see package dataplane).
 //
 // Desktop and server Linux (linux && !android) and macOS (utun) are
-// implemented. Windows's Wintun is TP-047; until then, and on Android,
-// whose TUN comes from VpnService, Create returns ErrUnsupported. The
-// package is desktop-only: the Android build check leaves it out.
+// implemented. On Android, whose TUN comes from VpnService, Create returns
+// ErrUnsupported. The package is desktop-only: the Android build check
+// leaves it out.
 //
-// DefaultName is per OS: "thinkpol0" on Linux; on macOS "utun", which has
-// the kernel pick the next free utunN, so callers take the TUN's name
-// from Device.Name once it exists.
+// Windows' is Wintun, whose DLL the binary carries: make build-windows
+// fetches it by its pinned hash and sets the tag wintun_embed. Without the
+// tag Create returns ErrNoWintun; with it, still ErrUnsupported, until
+// TP-328 writes the DLL out and creates the adapter.
+//
+// DefaultName is per OS: "thinkpol0" on Linux; "thinkpol" on Windows; on
+// macOS "utun", which has the kernel pick the next free utunN, so callers
+// take the TUN's name from Device.Name once it exists.
 package tun

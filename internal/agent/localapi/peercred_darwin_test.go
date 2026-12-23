@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -33,21 +34,21 @@ func TestPeerCredentialsAreTheCallers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if caller.UID != uint32(os.Geteuid()) || len(caller.GIDs) == 0 || caller.GIDs[0] != uint32(os.Getegid()) {
+	if caller.User != strconv.Itoa(os.Geteuid()) || len(caller.Groups) == 0 || caller.Groups[0] != strconv.Itoa(os.Getegid()) {
 		t.Errorf("caller %+v; want uid %d, groups starting with %d", caller, os.Geteuid(), os.Getegid())
 	}
 }
 
 func TestDsclOutputIsParsed(t *testing.T) {
-	if gid, ok := parsePrimaryGroupID("PrimaryGroupID: 701\n"); !ok || gid != 701 {
-		t.Errorf("%d %v", gid, ok)
+	if gid := parsePrimaryGroupID("PrimaryGroupID: 701\n"); gid != "701" {
+		t.Errorf("%q", gid)
 	}
 	for _, bad := range []string{"", "No such key: PrimaryGroupID\n", "PrimaryGroupID: x\n"} {
-		if _, ok := parsePrimaryGroupID(bad); ok {
+		if parsePrimaryGroupID(bad) != "" {
 			t.Errorf("%q parsed", bad)
 		}
 	}
-	if _, ok := systemGroup("../etc"); ok {
+	if systemGroup("../etc") != "" {
 		t.Error("a path as a group name")
 	}
 }

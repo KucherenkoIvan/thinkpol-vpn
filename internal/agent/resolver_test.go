@@ -687,6 +687,8 @@ func (w *wantsTable) Status() routetable.Status {
 	return routetable.Status{Enforced: true}
 }
 
+func (w *wantsTable) Changed() <-chan struct{} { return nil }
+
 func (w *wantsTable) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()

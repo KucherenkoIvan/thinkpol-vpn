@@ -285,13 +285,29 @@ func (n *rawNode) UnmarshalYAML(node ast.Node) error {
 
 type rawPath struct {
 	pos  Pos
-	hops []scalar
+	hops []rawHop
+}
+
+// rawHop is one node, or a list of them in the order to use.
+type rawHop struct {
+	pos   Pos
+	list  bool
+	nodes []scalar
+}
+
+func (h *rawHop) UnmarshalYAML(node ast.Node) error {
+	h.pos = posOf(node)
+	if _, h.list = node.(*ast.SequenceNode); h.list {
+		return yaml.NodeToValue(node, &h.nodes, yaml.Strict())
+	}
+	h.nodes = make([]scalar, 1)
+	return h.nodes[0].UnmarshalYAML(node)
 }
 
 func (p *rawPath) UnmarshalYAML(node ast.Node) error {
 	p.pos = posOf(node)
 	if _, ok := node.(*ast.SequenceNode); !ok {
-		return &Error{Pos: p.pos, Msg: "a path is a list of node names, e.g. [device-a, server-1, device-b]"}
+		return &Error{Pos: p.pos, Msg: "a path is a list of node names, e.g. [device-a, server-1, device-b] or [device-a, [server-1, server-2], server-3]"}
 	}
 	return yaml.NodeToValue(node, &p.hops, yaml.Strict())
 }
@@ -865,6 +881,8 @@ func parseAddress(text string) (Address, error) {
 	return Address{name, ap}, nil
 }
 
+// paths writes out a path with lists as one path per combination, the first
+// members first: the order each hop's members are used in.
 func (c *checker) paths(s *Spec, raw []rawPath, byName map[string]int) {
 	seen := map[string]Pos{}
 	for _, rp := range raw {
@@ -872,62 +890,110 @@ func (c *checker) paths(s *Spec, raw []rawPath, byName map[string]int) {
 			c.errorf(rp.pos, "a path needs at least two nodes, its two ends")
 			continue
 		}
-		p := Path{Pos: rp.pos}
-		ok := true
-		for _, h := range rp.hops {
-			name, valid := c.value(h)
+		hops, ok := c.pathHops(s, rp, byName)
+		if !ok {
+			continue
+		}
+		var paths []Path
+		for _, p := range combinations(hops) {
+			p.Pos = rp.pos
+			reversed := slices.Clone(p.Nodes)
+			slices.Reverse(reversed)
+			key, reverse := fmt.Sprint(p.Nodes), fmt.Sprint(reversed)
+			if at, dup := seen[key]; dup {
+				c.errorf(rp.pos, "same path as line %d", at.Line)
+				ok = false
+				break
+			} else if at, dup := seen[reverse]; dup {
+				c.errorf(rp.pos, "same path as line %d, reversed", at.Line)
+				ok = false
+				break
+			}
+			seen[key] = rp.pos
+			paths = append(paths, p)
+		}
+		if ok {
+			s.Paths = append(s.Paths, paths...)
+		}
+	}
+}
+
+// member is a node of a hop, by its index in Spec.Nodes.
+type member struct {
+	node int
+	pos  Pos
+}
+
+// pathHops checks every member of every hop.
+func (c *checker) pathHops(s *Spec, rp rawPath, byName map[string]int) ([][]member, bool) {
+	ok := true
+	fail := func(pos Pos, format string, args ...any) {
+		c.errorf(pos, format, args...)
+		ok = false
+	}
+	hops := make([][]member, len(rp.hops))
+	taken := map[int]bool{}
+	for k, h := range rp.hops {
+		switch end := k == 0 || k == len(rp.hops)-1; {
+		case h.list && end:
+			fail(h.pos, "a path's end is one node: only the hops in between can be lists")
+			continue
+		case len(h.nodes) == 0:
+			fail(h.pos, "an empty list of nodes")
+		}
+		for _, v := range h.nodes {
+			name, valid := c.value(v)
 			i, known := byName[name]
 			switch {
 			case !valid:
 				ok = false
 			case !known:
-				c.errorf(h.pos, "unknown node %q", name)
-				ok = false
-			case slices.Contains(p.Nodes, i):
-				c.errorf(h.pos, "%s appears twice in one path", name)
-				ok = false
+				fail(v.pos, "unknown node %q", name)
+			case taken[i]:
+				fail(v.pos, "%s appears twice in one path", name)
 			default:
-				p.Nodes = append(p.Nodes, i)
-				p.Hops = append(p.Hops, h.pos)
+				taken[i] = true
+				hops[k] = append(hops[k], member{i, v.pos})
 			}
 		}
-		if !ok {
-			continue
-		}
-		for k, i := range p.Nodes[1 : len(p.Nodes)-1] {
-			switch {
-			case s.Nodes[i].Kind != netmap.NodeServer:
-				c.errorf(rp.hops[k+1].pos, "%s is a device and can't relay: only servers sit inside a path", s.Nodes[i].Name)
-				ok = false
-			case !s.Nodes[i].Relay:
-				c.errorf(rp.hops[k+1].pos, "%s has relay off, so no path goes through it (relay: true lets it forward)", s.Nodes[i].Name)
-				ok = false
-			}
-		}
-		// A device dials its neighbour on the path, and gets its address.
-		for _, end := range [][2]int{{0, 1}, {len(p.Nodes) - 1, len(p.Nodes) - 2}} {
-			dev, next := s.Nodes[p.Nodes[end[0]]], s.Nodes[p.Nodes[end[1]]]
-			if dev.Kind == netmap.NodeDevice && !netmap.MayLink(dev.settings(), next.settings()) {
-				c.errorf(rp.hops[end[1]].pos, "%s has ingress off, so %s can't connect to it (ingress: true lets devices in)", next.Name, dev.Name)
-				ok = false
-			}
-		}
-		reversed := slices.Clone(p.Nodes)
-		slices.Reverse(reversed)
-		key, reverse := fmt.Sprint(p.Nodes), fmt.Sprint(reversed)
-		if at, dup := seen[key]; dup {
-			c.errorf(rp.pos, "same path as line %d", at.Line)
-			ok = false
-		} else if at, dup := seen[reverse]; dup {
-			c.errorf(rp.pos, "same path as line %d, reversed", at.Line)
-			ok = false
-		}
-		if !ok {
-			continue
-		}
-		seen[key] = rp.pos
-		s.Paths = append(s.Paths, p)
 	}
+	if !ok {
+		return nil, false
+	}
+	for _, h := range hops[1 : len(hops)-1] {
+		for _, m := range h {
+			switch n := s.Nodes[m.node]; {
+			case n.Kind != netmap.NodeServer:
+				fail(m.pos, "%s is a device and can't relay: only servers sit inside a path", n.Name)
+			case !n.Relay:
+				fail(m.pos, "%s has relay off, so no path goes through it (relay: true lets it forward)", n.Name)
+			}
+		}
+	}
+	// A device dials its neighbours on the path, and gets their addresses.
+	for _, end := range [][2]int{{0, 1}, {len(hops) - 1, len(hops) - 2}} {
+		dev := s.Nodes[hops[end[0]][0].node]
+		for _, m := range hops[end[1]] {
+			if next := s.Nodes[m.node]; dev.Kind == netmap.NodeDevice && !netmap.MayLink(dev.settings(), next.settings()) {
+				fail(m.pos, "%s has ingress off, so %s can't connect to it (ingress: true lets devices in)", next.Name, dev.Name)
+			}
+		}
+	}
+	return hops, ok
+}
+
+func combinations(hops [][]member) []Path {
+	paths := []Path{{}}
+	for _, h := range hops {
+		var longer []Path
+		for _, p := range paths {
+			for _, m := range h {
+				longer = append(longer, Path{Nodes: append(slices.Clone(p.Nodes), m.node), Hops: append(slices.Clone(p.Hops), m.pos)})
+			}
+		}
+		paths = longer
+	}
+	return paths
 }
 
 func hasKey[V any](m map[string]V, k string) bool {

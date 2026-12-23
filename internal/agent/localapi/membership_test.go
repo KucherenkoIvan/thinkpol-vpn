@@ -29,41 +29,41 @@ import (
 // counts what it was asked.
 type fakeMembership struct {
 	mu      sync.Mutex
-	members map[uint32]bool
+	members map[string]bool
 	err     error
 	asked   int
 }
 
-func (f *fakeMembership) IsMember(_ context.Context, uid, _ uint32) (bool, error) {
+func (f *fakeMembership) IsMember(_ context.Context, user, _ string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked++
-	return f.members[uid], f.err
+	return f.members[user], f.err
 }
 
 // membershipFunc is a Membership that is a function.
-type membershipFunc func(ctx context.Context, uid, gid uint32) (bool, error)
+type membershipFunc func(ctx context.Context, user, group string) (bool, error)
 
-func (f membershipFunc) IsMember(ctx context.Context, uid, gid uint32) (bool, error) {
-	return f(ctx, uid, gid)
+func (f membershipFunc) IsMember(ctx context.Context, user, group string) (bool, error) {
+	return f(ctx, user, group)
 }
 
 // xucred's 16 groups, none of them the API's; 987654 appears nowhere else,
 // so a log that has it lists the groups.
-var sixteenGroups = []uint32{20, 12, 61, 79, 80, 81, 98, 987654, 33, 100, 204, 250, 395, 398, 399, 400}
+var sixteenGroups = []string{"20", "12", "61", "79", "80", "81", "98", "987654", "33", "100", "204", "250", "395", "398", "399", "400"}
 
 func TestTheOSIsAskedAboutGroupsTheCallerDidntBring(t *testing.T) {
 	ctx := context.Background()
-	members := &fakeMembership{members: map[uint32]bool{1000: true}}
-	p := Policy{ServiceUID: 990, Group: 50, HasGroup: true, Membership: members}
+	members := &fakeMembership{members: map[string]bool{"1000": true}}
+	p := Policy{Service: "990", Group: "50", Membership: members}
 	for _, tc := range []struct {
 		name string
 		c    Caller
 		want Access
 	}{
-		{"a member past the first 16", Caller{UID: 1000, GIDs: sixteenGroups}, AccessControl},
-		{"a member added since login", Caller{UID: 1000, GIDs: []uint32{20}}, AccessControl},
-		{"not a member", Caller{UID: 1001, GIDs: sixteenGroups}, AccessNone},
+		{"a member past the first 16", Caller{User: "1000", Groups: sixteenGroups}, AccessControl},
+		{"a member added since login", Caller{User: "1000", Groups: []string{"20"}}, AccessControl},
+		{"not a member", Caller{User: "1001", Groups: sixteenGroups}, AccessNone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got, _ := p.access(ctx, tc.c); got != tc.want {
@@ -75,22 +75,22 @@ func TestTheOSIsAskedAboutGroupsTheCallerDidntBring(t *testing.T) {
 
 func TestTheOSIsNotAskedWhenTheCredentialsSettleIt(t *testing.T) {
 	ctx := context.Background()
-	members := &fakeMembership{members: map[uint32]bool{1000: true}}
-	p := Policy{ServiceUID: 990, Group: 50, HasGroup: true, Membership: members}
-	for _, c := range []Caller{{UID: 0}, {UID: 990}, {UID: 1001, GIDs: []uint32{50}}} {
+	members := &fakeMembership{members: map[string]bool{"1000": true}}
+	p := Policy{Service: "990", Group: "50", Membership: members}
+	for _, c := range []Caller{{Admin: true}, {User: "990"}, {User: "1001", Groups: []string{"50"}}} {
 		_, _ = p.access(ctx, c)
 	}
 	if members.asked != 0 {
 		t.Errorf("asked %d times about callers the recorded credentials settle", members.asked)
 	}
-	if got, _ := (Policy{ServiceUID: 990, Membership: members}).access(ctx, Caller{UID: 1000}); got != AccessNone || members.asked != 0 {
+	if got, _ := (Policy{Service: "990", Membership: members}).access(ctx, Caller{User: "1000"}); got != AccessNone || members.asked != 0 {
 		t.Errorf("no group: got %v, asked %d times", got, members.asked)
 	}
 }
 
 func TestAFailedLookupIsNotAMember(t *testing.T) {
-	failing := Policy{ServiceUID: 990, Group: 50, HasGroup: true, Membership: &fakeMembership{members: map[uint32]bool{1000: true}, err: errors.New("no answer")}}
-	if got, err := failing.access(context.Background(), Caller{UID: 1000, GIDs: sixteenGroups}); got != AccessNone || err == nil {
+	failing := Policy{Service: "990", Group: "50", Membership: &fakeMembership{members: map[string]bool{"1000": true}, err: errors.New("no answer")}}
+	if got, err := failing.access(context.Background(), Caller{User: "1000", Groups: sixteenGroups}); got != AccessNone || err == nil {
 		t.Errorf("got %v, %v; want none and the error", got, err)
 	}
 }
@@ -104,14 +104,14 @@ func fakeClock(m *cachedMembership) *time.Time {
 
 func TestMembershipAnswersAreKept(t *testing.T) {
 	ctx := context.Background()
-	f := &fakeMembership{members: map[uint32]bool{1000: true}}
+	f := &fakeMembership{members: map[string]bool{"1000": true}}
 	m := newCachedMembership(f)
 	now := fakeClock(m)
 	for range 3 {
-		if ok, err := m.IsMember(ctx, 1000, 50); !ok || err != nil {
+		if ok, err := m.IsMember(ctx, "1000", "50"); !ok || err != nil {
 			t.Fatalf("member: %v, %v", ok, err)
 		}
-		if ok, err := m.IsMember(ctx, 1001, 50); ok || err != nil {
+		if ok, err := m.IsMember(ctx, "1001", "50"); ok || err != nil {
 			t.Fatalf("not a member: %v, %v", ok, err)
 		}
 	}
@@ -119,8 +119,8 @@ func TestMembershipAnswersAreKept(t *testing.T) {
 		t.Errorf("asked %d times; want each answer kept", f.asked)
 	}
 	*now = now.Add(m.ttl)
-	f.members[1000] = false
-	if ok, _ := m.IsMember(ctx, 1000, 50); ok || f.asked != 3 {
+	f.members["1000"] = false
+	if ok, _ := m.IsMember(ctx, "1000", "50"); ok || f.asked != 3 {
 		t.Errorf("after the ttl: member %v, asked %d times; want asked again", ok, f.asked)
 	}
 }
@@ -129,11 +129,11 @@ func TestMembershipAnswersAreKept(t *testing.T) {
 // is asked again soon after.
 func TestMembershipFailuresAreKeptBriefly(t *testing.T) {
 	ctx := context.Background()
-	f := &fakeMembership{members: map[uint32]bool{1002: true}, err: errors.New("opendirectoryd is down")}
+	f := &fakeMembership{members: map[string]bool{"1002": true}, err: errors.New("opendirectoryd is down")}
 	m := newCachedMembership(f)
 	now := fakeClock(m)
 	for range 3 {
-		if ok, err := m.IsMember(ctx, 1002, 50); ok || err == nil || !strings.Contains(err.Error(), "opendirectoryd is down") {
+		if ok, err := m.IsMember(ctx, "1002", "50"); ok || err == nil || !strings.Contains(err.Error(), "opendirectoryd is down") {
 			t.Errorf("a failed lookup: %v, %v; want not a member and the error", ok, err)
 		}
 	}
@@ -142,7 +142,7 @@ func TestMembershipFailuresAreKeptBriefly(t *testing.T) {
 	}
 	*now = now.Add(m.failureTTL)
 	f.err = nil
-	if ok, err := m.IsMember(ctx, 1002, 50); !ok || err != nil || f.asked != 2 {
+	if ok, err := m.IsMember(ctx, "1002", "50"); !ok || err != nil || f.asked != 2 {
 		t.Errorf("after the failure's ttl: %v, %v, asked %d times; want asked again", ok, err, f.asked)
 	}
 	// Longer than a lookup may take, so that a steady poller is mostly
@@ -153,14 +153,14 @@ func TestMembershipFailuresAreKeptBriefly(t *testing.T) {
 }
 
 func TestAHungMembershipLookupIsCutOff(t *testing.T) {
-	hung := newCachedMembership(membershipFunc(func(ctx context.Context, _, _ uint32) (bool, error) {
+	hung := newCachedMembership(membershipFunc(func(ctx context.Context, _, _ string) (bool, error) {
 		<-ctx.Done()
 		return true, nil
 	}))
 	hung.timeout = 20 * time.Millisecond
 	done := make(chan error, 1)
 	go func() {
-		ok, err := hung.IsMember(context.Background(), 1000, 50)
+		ok, err := hung.IsMember(context.Background(), "1000", "50")
 		if ok {
 			err = errors.New("a member")
 		}
@@ -182,7 +182,7 @@ func TestAHungMembershipLookupIsCutOff(t *testing.T) {
 func TestAnAbandonedMembershipLookupIsKept(t *testing.T) {
 	var calls atomic.Int32
 	started, release := make(chan struct{}), make(chan struct{})
-	m := newCachedMembership(membershipFunc(func(ctx context.Context, _, _ uint32) (bool, error) {
+	m := newCachedMembership(membershipFunc(func(ctx context.Context, _, _ string) (bool, error) {
 		if calls.Add(1) == 1 {
 			close(started)
 		}
@@ -198,11 +198,11 @@ func TestAnAbandonedMembershipLookupIsKept(t *testing.T) {
 		<-started
 		cancel()
 	}()
-	if ok, err := m.IsMember(ctx, 1000, 50); ok || !errors.Is(err, context.Canceled) {
+	if ok, err := m.IsMember(ctx, "1000", "50"); ok || !errors.Is(err, context.Canceled) {
 		t.Fatalf("abandoned: %v, %v", ok, err)
 	}
 	close(release)
-	if ok, err := m.IsMember(context.Background(), 1000, 50); !ok || err != nil || calls.Load() != 1 {
+	if ok, err := m.IsMember(context.Background(), "1000", "50"); !ok || err != nil || calls.Load() != 1 {
 		t.Errorf("the next caller: %v, %v after %d lookups; want the abandoned one's answer", ok, err, calls.Load())
 	}
 }
@@ -212,7 +212,7 @@ func TestAnAbandonedMembershipLookupIsKept(t *testing.T) {
 func TestMembershipLookupsRunOneAtATime(t *testing.T) {
 	release := make(chan struct{})
 	var running, peak, calls atomic.Int32
-	m := newCachedMembership(membershipFunc(func(context.Context, uint32, uint32) (bool, error) {
+	m := newCachedMembership(membershipFunc(func(context.Context, string, string) (bool, error) {
 		calls.Add(1)
 		n := running.Add(1)
 		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
@@ -224,7 +224,7 @@ func TestMembershipLookupsRunOneAtATime(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
-			if ok, err := m.IsMember(context.Background(), 1000, 50); !ok || err != nil {
+			if ok, err := m.IsMember(context.Background(), "1000", "50"); !ok || err != nil {
 				t.Errorf("a waiter: %v, %v", ok, err)
 			}
 		})
@@ -244,17 +244,17 @@ func TestAMembershipWaiterThatLeavesStopsWaiting(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	started := make(chan struct{})
-	m := newCachedMembership(membershipFunc(func(context.Context, uint32, uint32) (bool, error) {
+	m := newCachedMembership(membershipFunc(func(context.Context, string, string) (bool, error) {
 		close(started)
 		<-release
 		return true, nil
 	}))
-	go func() { _, _ = m.IsMember(context.Background(), 1000, 50) }()
+	go func() { _, _ = m.IsMember(context.Background(), "1000", "50") }()
 	<-started
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := m.IsMember(ctx, 1001, 50)
+		_, err := m.IsMember(ctx, "1001", "50")
 		done <- err
 	}()
 	cancel()
@@ -271,8 +271,8 @@ func TestAMembershipWaiterThatLeavesStopsWaiting(t *testing.T) {
 func TestMembershipCacheIsBounded(t *testing.T) {
 	f := &fakeMembership{}
 	m := newCachedMembership(f)
-	for uid := range uint32(3 * membershipCacheMax) {
-		_, _ = m.IsMember(context.Background(), uid, 50)
+	for uid := range 3 * membershipCacheMax {
+		_, _ = m.IsMember(context.Background(), strconv.Itoa(uid), "50")
 	}
 	if n := len(m.answers); n > membershipCacheMax {
 		t.Errorf("%d answers kept", n)
@@ -285,15 +285,15 @@ func TestAFullMembershipCacheDropsTheExpired(t *testing.T) {
 	f := &fakeMembership{}
 	m := newCachedMembership(f)
 	now := fakeClock(m)
-	for uid := range uint32(membershipCacheMax - 1) {
-		_, _ = m.IsMember(ctx, uid, 50)
+	for uid := range membershipCacheMax - 1 {
+		_, _ = m.IsMember(ctx, strconv.Itoa(uid), "50")
 	}
 	*now = now.Add(m.ttl)
-	fresh := uint32(membershipCacheMax)
-	_, _ = m.IsMember(ctx, fresh, 50)   // the cache is full now
-	_, _ = m.IsMember(ctx, fresh+1, 50) // the expired go
+	fresh, fresher := "fresh", "fresher"
+	_, _ = m.IsMember(ctx, fresh, "50")   // the cache is full now
+	_, _ = m.IsMember(ctx, fresher, "50") // the expired go
 	asked := f.asked
-	_, _ = m.IsMember(ctx, fresh, 50)
+	_, _ = m.IsMember(ctx, fresh, "50")
 	if f.asked != asked {
 		t.Errorf("a fresh answer was dropped with the expired ones")
 	}
@@ -320,8 +320,8 @@ func callerCtx(c Caller) context.Context {
 // was checked against, never the caller's groups.
 func TestARefusalIsLoggedWithTheUIDAndTheGroup(t *testing.T) {
 	var buf bytes.Buffer
-	p := Policy{ServiceUID: 990, Group: 4242, HasGroup: true, Membership: &fakeMembership{}}
-	ctx := callerCtx(Caller{UID: 1001, GIDs: sixteenGroups})
+	p := Policy{Service: "990", Group: "4242", Membership: &fakeMembership{}}
+	ctx := callerCtx(Caller{User: "1001", Groups: sixteenGroups})
 	if err := p.allow(ctx, refusalLog(&buf), localapiv1.LocalService_GetStatus_FullMethodName); !errors.Is(err, ErrPermissionDenied) {
 		t.Fatalf("got %v", err)
 	}
@@ -338,15 +338,15 @@ func TestARefusalIsLoggedWithTheUIDAndTheGroup(t *testing.T) {
 
 func TestAnAllowedCallIsNotLogged(t *testing.T) {
 	var buf bytes.Buffer
-	member := Policy{ServiceUID: 990, Group: 4242, HasGroup: true, Membership: &fakeMembership{members: map[uint32]bool{1001: true}}}
-	if err := member.allow(callerCtx(Caller{UID: 1001, GIDs: sixteenGroups}), refusalLog(&buf), localapiv1.LocalService_GetStatus_FullMethodName); err != nil || buf.Len() != 0 {
+	member := Policy{Service: "990", Group: "4242", Membership: &fakeMembership{members: map[string]bool{"1001": true}}}
+	if err := member.allow(callerCtx(Caller{User: "1001", Groups: sixteenGroups}), refusalLog(&buf), localapiv1.LocalService_GetStatus_FullMethodName); err != nil || buf.Len() != 0 {
 		t.Errorf("a member by the OS: %v, logged %q", err, buf.String())
 	}
 }
 
 func TestACallWithoutCredentialsIsRefused(t *testing.T) {
 	var buf bytes.Buffer
-	p := Policy{ServiceUID: 990, Group: 4242, HasGroup: true, Membership: &fakeMembership{members: map[uint32]bool{1001: true}}}
+	p := Policy{Service: "990", Group: "4242", Membership: &fakeMembership{members: map[string]bool{"1001": true}}}
 	if err := p.allow(context.Background(), refusalLog(&buf), localapiv1.LocalService_GetStatus_FullMethodName); !errors.Is(err, ErrPermissionDenied) || !strings.Contains(buf.String(), "no peer credentials") {
 		t.Errorf("no credentials: %v, logged %q", err, buf.String())
 	}
@@ -357,25 +357,25 @@ func TestACallWithoutCredentialsIsRefused(t *testing.T) {
 func TestRefusalsSayWhy(t *testing.T) {
 	down := &fakeMembership{err: errors.New("opendirectoryd is down")}
 	timedOut := &fakeMembership{err: fmt.Errorf("no answer within 3s: %w", context.DeadlineExceeded)}
-	ok := &fakeMembership{members: map[uint32]bool{1001: true}}
+	ok := &fakeMembership{members: map[string]bool{"1001": true}}
 	status := localapiv1.LocalService_GetStatus_FullMethodName
 	for _, tc := range []struct {
 		name    string
 		members Membership
-		gids    []uint32
+		gids    []string
 		method  string
 		want    Error
 		inLog   []string
 	}{
-		{"a member asks for the log", ok, []uint32{4242}, localapiv1.LocalService_TailLogs_FullMethodName, ErrRootOnly, []string{"level=INFO", "refusal=root_only", "needs=admin"}},
+		{"a member asks for the log", ok, []string{"4242"}, localapiv1.LocalService_TailLogs_FullMethodName, ErrRootOnly, []string{"level=INFO", "refusal=root_only", "needs=admin"}},
 		{"a stranger asks for the status", &fakeMembership{}, sixteenGroups, status, ErrPermissionDenied, []string{"level=INFO", "refusal=permission_denied", "has=none"}},
 		{"asking the OS fails, for the status", down, sixteenGroups, status, ErrMembershipCheckFailed, []string{"level=WARN", "refusal=membership_check_failed", "opendirectoryd is down"}},
 		{"the OS doesn't answer in time", timedOut, sixteenGroups, status, ErrMembershipUnknown, []string{"level=WARN", "refusal=membership_unknown", "no answer within"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			p := Policy{ServiceUID: 990, Group: 4242, HasGroup: true, Membership: tc.members}
-			err := p.allow(callerCtx(Caller{UID: 1001, GIDs: tc.gids}), refusalLog(&buf), tc.method)
+			p := Policy{Service: "990", Group: "4242", Membership: tc.members}
+			err := p.allow(callerCtx(Caller{User: "1001", Groups: tc.gids}), refusalLog(&buf), tc.method)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
@@ -394,10 +394,10 @@ func TestRefusalsSayWhy(t *testing.T) {
 // No group grants root's call, so the OS isn't asked about it, and the
 // refusal doesn't depend on whether it could answer.
 func TestARootCallIsRefusedWithoutAskingTheOS(t *testing.T) {
-	for _, members := range []*fakeMembership{{members: map[uint32]bool{1001: true}}, {}, {err: errors.New("opendirectoryd is down")}} {
+	for _, members := range []*fakeMembership{{members: map[string]bool{"1001": true}}, {}, {err: errors.New("opendirectoryd is down")}} {
 		var buf bytes.Buffer
-		p := Policy{ServiceUID: 990, Group: 4242, HasGroup: true, Membership: members}
-		err := p.allow(callerCtx(Caller{UID: 1001, GIDs: sixteenGroups}), refusalLog(&buf), localapiv1.LocalService_TailLogs_FullMethodName)
+		p := Policy{Service: "990", Group: "4242", Membership: members}
+		err := p.allow(callerCtx(Caller{User: "1001", Groups: sixteenGroups}), refusalLog(&buf), localapiv1.LocalService_TailLogs_FullMethodName)
 		if !errors.Is(err, ErrRootOnly) || members.asked != 0 {
 			t.Errorf("%+v: %v, asked %d times; want root_only, not asked", members, err, members.asked)
 		}
@@ -433,7 +433,7 @@ func TestACallerThatLeftIsNotRefused(t *testing.T) {
 			var buf bytes.Buffer
 			asked, release := make(chan struct{}), make(chan struct{})
 			defer close(release)
-			hung := newCachedMembership(membershipFunc(func(ctx context.Context, _, _ uint32) (bool, error) {
+			hung := newCachedMembership(membershipFunc(func(ctx context.Context, _, _ string) (bool, error) {
 				close(asked)
 				select {
 				case <-release:
@@ -441,8 +441,8 @@ func TestACallerThatLeftIsNotRefused(t *testing.T) {
 				}
 				return false, errors.New("opendirectoryd is down")
 			}))
-			p := Policy{ServiceUID: 990, Group: 4242, HasGroup: true, Membership: hung}
-			ctx, cancel := tc.leave(callerCtx(Caller{UID: 1001, GIDs: sixteenGroups}), asked)
+			p := Policy{Service: "990", Group: "4242", Membership: hung}
+			ctx, cancel := tc.leave(callerCtx(Caller{User: "1001", Groups: sixteenGroups}), asked)
 			defer cancel()
 			err := p.allow(ctx, refusalLog(&buf), localapiv1.LocalService_GetStatus_FullMethodName)
 			if !errors.Is(err, tc.want) || errors.Is(err, ErrMembershipUnknown) || errors.Is(err, ErrMembershipCheckFailed) {

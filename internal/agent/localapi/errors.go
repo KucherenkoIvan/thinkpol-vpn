@@ -84,8 +84,8 @@ var refusals = []struct {
 	msg      string
 	detailed bool
 }{
-	{ErrPermissionDenied, codes.PermissionDenied, "permission denied: the local API is for root and the members of its group", false},
-	{ErrRootOnly, codes.PermissionDenied, "permission denied: only root may do that; the members of the local API's group get the status and the controls", false},
+	{ErrPermissionDenied, codes.PermissionDenied, "permission denied: the local API is for " + superuser + " and the members of its group", false},
+	{ErrRootOnly, codes.PermissionDenied, "permission denied: only " + superuser + " may do that; the members of the local API's group get the status and the controls", false},
 	{ErrMembershipUnknown, codes.Unavailable, "the service couldn't find out from the OS whether you're in the local API's group: try again", false},
 	{ErrMembershipCheckFailed, codes.Internal, "the service couldn't ask the OS whether you're in the local API's group: the OS's directory service failed, and trying again won't help until it is fixed", false},
 	{ErrServerMode, codes.FailedPrecondition, "this node is a server: it serves its spaces whenever it runs", false},
