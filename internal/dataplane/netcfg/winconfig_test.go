@@ -1,0 +1,323 @@
+//go:build darwin || windows || (linux && !android)
+
+package netcfg
+
+import (
+	"context"
+	"errors"
+	"io"
+	"maps"
+	"net/netip"
+	"reflect"
+	"slices"
+	"testing"
+)
+
+// fakeWindows is a machine with its adapters, addresses and routes. A call
+// after failAt more changes fails.
+type fakeWindows struct {
+	ifcs    []winIfc
+	table   map[winKey]winRoute
+	ips     map[int][]netip.Prefix
+	mtus    []int
+	changes int
+	failAt  int // 0: never
+}
+
+var errWindows = errors.New("access denied (Windows error 5)")
+
+const (
+	uplink, ourTUN, otherTUN = 4, 9, 12 // interface indexes
+)
+
+// newFakeWindows is a PC on a home network, with another VPN's TUN beside ours:
+// its full tunnel, and one host route at the metric Windows gives a program's
+// route.
+func newFakeWindows() *fakeWindows {
+	k := &fakeWindows{table: map[winKey]winRoute{}, ips: map[int][]netip.Prefix{
+		uplink: {netip.MustParsePrefix("192.0.2.10/24")}, otherTUN: {netip.MustParsePrefix("198.18.0.1/30")},
+	}}
+	k.ifcs = []winIfc{
+		{name: "Ethernet", index: uplink, mtu: 1500, up: true, metric4: 25, metric6: 25},
+		{name: "thinkpol", index: ourTUN, mtu: 65535, up: true, ours: true},
+		{name: "other", index: otherTUN, mtu: 9000, up: true, metric4: 5, metric6: 5},
+	}
+	k.has("0.0.0.0/0", "192.0.2.1", uplink, 0, false)
+	k.has("192.0.2.10/32", "0.0.0.0", uplink, 256, true)
+	k.has("0.0.0.0/1", "0.0.0.0", otherTUN, 0, false)
+	k.has("203.0.113.7/32", "0.0.0.0", otherTUN, 0, false)
+	k.has("224.0.0.0/4", "0.0.0.0", ourTUN, 256, true)
+	return k
+}
+
+func (k *fakeWindows) has(dst, gw string, index int, metric uint32, system bool) {
+	r := winRoute{dst: netip.MustParsePrefix(dst), gw: netip.MustParseAddr(gw), index: index, metric: metric, system: system}
+	k.table[r.key()] = r
+}
+
+func (k *fakeWindows) change() error {
+	k.changes++
+	if k.failAt != 0 && k.changes == k.failAt {
+		return errWindows
+	}
+	return nil
+}
+
+func (k *fakeWindows) interfaces() ([]winIfc, error) { return slices.Clone(k.ifcs), nil }
+
+func (k *fakeWindows) routes() ([]winRoute, error) { return slices.Collect(maps.Values(k.table)), nil }
+
+func (k *fakeWindows) addRoute(r winRoute) error {
+	if err := k.change(); err != nil {
+		return err
+	}
+	k.table[r.key()] = r
+	return nil
+}
+
+func (k *fakeWindows) delRoute(r winRoute) error {
+	if err := k.change(); err != nil {
+		return err
+	}
+	if _, ok := k.table[r.key()]; !ok {
+		return errNoInterface
+	}
+	delete(k.table, r.key())
+	return nil
+}
+
+func (k *fakeWindows) addrs(index int) ([]netip.Prefix, error) {
+	return slices.Clone(k.ips[index]), nil
+}
+
+func (k *fakeWindows) addAddr(index int, p netip.Prefix) error {
+	if err := k.change(); err != nil {
+		return err
+	}
+	k.ips[index] = append(slices.Clone(k.ips[index]), p)
+	return nil
+}
+
+func (k *fakeWindows) delAddr(index int, p netip.Prefix) error {
+	if err := k.change(); err != nil {
+		return err
+	}
+	k.ips[index] = slices.DeleteFunc(slices.Clone(k.ips[index]), func(q netip.Prefix) bool { return p == q })
+	return nil
+}
+
+func (k *fakeWindows) setMTU(index, mtu int) error {
+	if err := k.change(); err != nil {
+		return err
+	}
+	k.mtus = append(k.mtus, mtu)
+	for i := range k.ifcs {
+		if k.ifcs[i].index == index {
+			k.ifcs[i].mtu = mtu
+		}
+	}
+	return nil
+}
+
+func (k *fakeWindows) watch(context.Context, *watchTally) (<-chan struct{}, error) {
+	return nil, errors.ErrUnsupported
+}
+
+type machine struct {
+	Ifcs  []winIfc
+	Table map[winKey]winRoute
+	IPs   map[int][]netip.Prefix
+}
+
+func (k *fakeWindows) state() machine {
+	ips := map[int][]netip.Prefix{}
+	for i, ps := range k.ips {
+		if len(ps) > 0 {
+			ps = slices.Clone(ps)
+			slices.SortFunc(ps, comparePrefixes)
+			ips[i] = ps
+		}
+	}
+	return machine{slices.Clone(k.ifcs), maps.Clone(k.table), ips}
+}
+
+func tunConfig(mtu int, addrs ...string) Config {
+	ifc := Interface{Name: "thinkpol", MTU: mtu, Up: true}
+	for _, a := range addrs {
+		ifc.Addrs = append(ifc.Addrs, netip.MustParsePrefix(a))
+	}
+	return Config{Interfaces: []Interface{ifc}}
+}
+
+func nodeConfig(nodes ...string) Config {
+	var cfg Config
+	for _, n := range nodes {
+		cfg.Routes = append(cfg.Routes, Route{Dst: netip.MustParsePrefix(n), Interface: "thinkpol"})
+	}
+	return cfg
+}
+
+func (k *fakeWindows) open(t *testing.T, o Owner) *windowsConfigurator {
+	t.Helper()
+	return newWindows(o, k, io.NopCloser(nil))
+}
+
+func apply(t *testing.T, c Configurator, cfg Config) {
+	t.Helper()
+	if err := c.Apply(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Both owners put their own on the adapter, follow a new map, touch nothing when
+// nothing changed, and take off what they put on: the rest of the machine,
+// another VPN's TUN included, is as it was at every step.
+func TestWindowsOwnersChangeOnlyThinkpolsAdapter(t *testing.T) {
+	k := newFakeWindows()
+	before := k.state()
+	overlay, table := k.open(t, OwnerOverlay), k.open(t, OwnerRouteTable)
+	apply(t, overlay, tunConfig(1380, "100.64.5.1/32", "fd12:3456:789a::1/128"))
+	apply(t, table, nodeConfig("100.64.5.9/32", "100.64.5.10/32", "fd12:3456:789a::9/128"))
+	apply(t, overlay, tunConfig(1300, "100.64.5.2/32", "fd12:3456:789a::1/128"))
+	apply(t, table, nodeConfig("100.64.5.9/32", "100.64.5.11/32", "fd12:3456:789a::9/128"))
+
+	want := newFakeWindows()
+	want.ifcs[1].mtu = 1300
+	want.ips[ourTUN] = []netip.Prefix{netip.MustParsePrefix("100.64.5.2/32"), netip.MustParsePrefix("fd12:3456:789a::1/128")}
+	want.has("100.64.5.9/32", "0.0.0.0", ourTUN, 0, false)
+	want.has("100.64.5.11/32", "0.0.0.0", ourTUN, 0, false)
+	want.has("fd12:3456:789a::9/128", "::", ourTUN, 0, false)
+	if got := k.state(); !reflect.DeepEqual(got, want.state()) {
+		t.Fatalf("got  %+v\nwant %+v", got, want.state())
+	}
+
+	n := k.changes
+	apply(t, overlay, tunConfig(1300, "100.64.5.2/32", "fd12:3456:789a::1/128"))
+	apply(t, table, nodeConfig("100.64.5.9/32", "100.64.5.11/32", "fd12:3456:789a::9/128"))
+	if k.changes != n {
+		t.Errorf("the same config again made %d changes", k.changes-n)
+	}
+	if err := errors.Join(table.Close(), overlay.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if got := k.state(); !reflect.DeepEqual(got, before) {
+		t.Errorf("after both closed: %+v\nwant %+v", got, before)
+	}
+}
+
+// What a killed agent left on the adapter, if that outlives it, goes at the next
+// Apply or at a Clear; a foreign TUN's never does.
+func TestWindowsTakesOverWhatADeadAgentLeft(t *testing.T) {
+	left := func() *fakeWindows {
+		k := newFakeWindows()
+		k.ips[ourTUN] = []netip.Prefix{netip.MustParsePrefix("100.64.5.7/32")}
+		k.has("100.64.5.9/32", "0.0.0.0", ourTUN, 0, false)
+		k.has("100.64.5.8/32", "0.0.0.0", ourTUN, 0, false)
+		return k
+	}
+	k := left()
+	apply(t, k.open(t, OwnerOverlay), tunConfig(0, "100.64.5.2/32"))
+	apply(t, k.open(t, OwnerRouteTable), nodeConfig("100.64.5.9/32"))
+	want := newFakeWindows()
+	want.ips[ourTUN] = []netip.Prefix{netip.MustParsePrefix("100.64.5.2/32")}
+	want.has("100.64.5.9/32", "0.0.0.0", ourTUN, 0, false)
+	if got := k.state(); !reflect.DeepEqual(got, want.state()) {
+		t.Errorf("after a start: %+v\nwant %+v", got, want.state())
+	}
+
+	k = left()
+	for _, o := range []Owner{OwnerRouteTable, OwnerOverlay} {
+		if err := ClearWith(func() (Configurator, error) { return k.open(t, o), nil }, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := k.state(), newFakeWindows().state(); !reflect.DeepEqual(got, want) {
+		t.Errorf("after a clear: %+v\nwant %+v", got, want)
+	}
+}
+
+// Whichever call Windows refuses, the error says so and the machine is as it was.
+func TestWindowsUndoesAnApplyThatFails(t *testing.T) {
+	for _, tc := range []struct {
+		owner         Owner
+		first, second Config
+	}{
+		{OwnerOverlay, tunConfig(1380, "100.64.5.1/32"), tunConfig(1300, "100.64.5.2/32", "fd12:3456:789a::1/128")},
+		{OwnerRouteTable, nodeConfig("100.64.5.8/32", "100.64.5.9/32", "100.64.5.10/32"), nodeConfig("100.64.5.10/32", "100.64.5.11/32")},
+	} {
+		for fail := 1; ; fail++ {
+			k := newFakeWindows()
+			c := k.open(t, tc.owner)
+			apply(t, c, tc.first)
+			before := k.state()
+			k.changes, k.failAt = 0, fail
+			err := c.Apply(context.Background(), tc.second)
+			if k.changes < fail {
+				if fail < 3 {
+					t.Fatalf("%v: only %d changes to fail", tc.owner, k.changes)
+				}
+				break
+			}
+			if !errors.Is(err, errWindows) {
+				t.Errorf("%v, change %d refused: %v", tc.owner, fail, err)
+			}
+			if got := k.state(); !reflect.DeepEqual(got, before) {
+				t.Errorf("%v, change %d refused: left %+v\nwant %+v", tc.owner, fail, got, before)
+			}
+		}
+	}
+}
+
+// An adapter with the TUN's name that thinkpol didn't make is another program's:
+// nothing goes on it, and nothing comes off.
+func TestWindowsRefusesAnAdapterItDidntMake(t *testing.T) {
+	k := newFakeWindows()
+	k.ifcs[1].ours = false
+	k.has("100.64.5.9/32", "0.0.0.0", ourTUN, 0, false)
+	overlay, table := k.open(t, OwnerOverlay), k.open(t, OwnerRouteTable)
+	for _, err := range []error{
+		overlay.Apply(context.Background(), tunConfig(1380, "100.64.5.1/32")),
+		table.Apply(context.Background(), nodeConfig("100.64.5.10/32")),
+	} {
+		if !errors.Is(err, ErrConflict) {
+			t.Errorf("got %v, want ErrConflict", err)
+		}
+	}
+	if err := errors.Join(table.Close(), overlay.Close()); err != nil || k.changes != 0 {
+		t.Errorf("closing: %v, %d changes in all, want none", err, k.changes)
+	}
+}
+
+// A foreign host route is ahead of ours only at a metric no higher, its
+// interface's included.
+func TestWindowsSurveyReportsHostRoutesAheadOfOurs(t *testing.T) {
+	k := newFakeWindows()
+	k.ifcs[1].metric4, k.ifcs[1].metric6 = 5, 5
+	k.has("100.64.5.9/32", "0.0.0.0", otherTUN, 0, false)      // as low as ours: 5
+	k.has("100.64.5.10/32", "0.0.0.0", otherTUN, 1, false)     // 6
+	k.has("fd12:3456:789a::9/128", "::", uplink, 0, false)     // 25
+	k.has("100.64.5.0/24", "0.0.0.0", otherTUN, 0, false)      // no host route
+	k.has("100.64.5.11/32", "0.0.0.0", ourTUN, 0, false)       // ours
+	k.has("100.64.5.12/32", "0.0.0.0", uplink, 1<<32-1, false) // no wrapping round
+	want := []netip.Prefix{netip.MustParsePrefix("100.64.5.9/32"), netip.MustParsePrefix("203.0.113.7/32")}
+	s, err := k.open(t, OwnerRouteTable).Survey(context.Background())
+	if err != nil || !slices.Equal(s.Held, want) {
+		t.Errorf("held %v, %v; want %v", s.Held, err, want)
+	}
+	if !slices.Contains(s.Links, Link{Name: "thinkpol", Up: true}) {
+		t.Errorf("links %v lack the TUN", s.Links)
+	}
+}
+
+// Only IPv6's own MTU below what IPv6 allows, where setMTU leaves it, doesn't
+// count as a difference to put right.
+func TestIPMTUIsOneNumberForBothFamilies(t *testing.T) {
+	for _, tc := range []struct {
+		v4, v6 uint32
+		want   int
+	}{{1380, 1380, 1380}, {1200, 65535, 1200}, {1380, 0, 1380}, {1380, 65535, 0}} {
+		if got := ipMTU(tc.v4, tc.v6); got != tc.want {
+			t.Errorf("ipMTU(%d, %d) = %d, want %d", tc.v4, tc.v6, got, tc.want)
+		}
+	}
+}

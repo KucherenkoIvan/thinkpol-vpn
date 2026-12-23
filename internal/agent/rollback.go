@@ -53,7 +53,7 @@ func (r rollbackRefused) Unwrap() error { return r.Err }
 // whatever failed before. The settings of the node cfg locates only
 // word the report.
 func Rollback(p Platform, cfg Config) (*RollbackReport, error) {
-	if err := Supported(ModeDevice); err != nil {
+	if err := Supported(ModeDevice, routetable.RouteScopeOverlay); err != nil {
 		return nil, err
 	}
 	if !IsRoot() {

@@ -21,3 +21,11 @@ func TestTheFamilyComesFromTheNetwork(t *testing.T) {
 		}
 	}
 }
+
+func TestAnIPv4IndexGoesInNetworkByteOrder(t *testing.T) {
+	for index, want := range map[int]uint32{1: 0x01000000, 0x0102: 0x02010000} {
+		if got := uint32(unicastIf4(index)); got != want {
+			t.Errorf("unicastIf4(%d) = %#x, want %#x", index, got, want)
+		}
+	}
+}

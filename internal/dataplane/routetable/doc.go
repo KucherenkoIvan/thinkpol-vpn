@@ -19,8 +19,7 @@
 // The direct destinations are a [lists.Set], which merges overlapping and
 // adjacent ranges into the minimal list of prefixes: a country list is
 // thousands of prefixes, and every one is a route (a throw on Linux, a
-// gateway route on macOS). Windows, which has no adapter yet (TP-047), is
-// known to be slow with big tables.
+// gateway route on macOS). Windows is known to be slow with big tables.
 //
 // # Linux: policy routing
 //
@@ -125,6 +124,12 @@
 //     OS's routing until the next start. A foreign route holding a node
 //     address itself is left alone and counted ([Layout.OverlayAhead],
 //     health `overlay_routes_ahead`).
+//   - Windows ([adapterRoutes]): a host route per node address on the
+//     adapter, and no reject route, since Windows has none: while the
+//     adapter is down or gone, a crash included, the node addresses follow
+//     the OS's routing. Windows keeps a foreign route to the same address
+//     beside ours and takes the lower metric, route and interface added
+//     up; ours is the lowest there is, so only one as low is counted ahead.
 //
 // The links' and the upstreams' sockets then get no [SocketControl] and
 // the Enforcer no [Guard] (the agent's choice): they follow the OS's

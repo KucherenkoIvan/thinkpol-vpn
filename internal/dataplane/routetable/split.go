@@ -2,7 +2,6 @@ package routetable
 
 import (
 	"net/netip"
-	"runtime"
 	"slices"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
@@ -10,7 +9,8 @@ import (
 )
 
 // Layout is a Want laid out for this OS's routing: policy routing on Linux,
-// split routes in the main table on macOS.
+// split routes in the main table on macOS, routes on the TUN's adapter on
+// Windows.
 type Layout struct {
 	Config netcfg.Config
 	// Ahead counts what may route traffic around the tunnel and the layout
@@ -18,18 +18,22 @@ type Layout struct {
 	// foreign host routes over tunneled destinations on macOS.
 	Ahead int
 	// OverlayAhead counts foreign host routes inside the overlay's networks
-	// (macOS), which take a peer's traffic out of the tunnel in the clear.
-	// Linux looks the overlay up in a table of its own: always zero there.
+	// (macOS, Windows), which take a peer's traffic out of the tunnel in the
+	// clear. Linux looks the overlay up in a table of its own: always zero there.
 	OverlayAhead int
 }
 
-func LayoutOf(w Want, s netcfg.Survey) Layout {
+// LayoutOf is for the OS runtime.GOOS names.
+func LayoutOf(goos string, w Want, s netcfg.Survey) Layout {
 	overlayScope := w.RouteScope == RouteScopeOverlay
 	switch {
-	case runtime.GOOS == "darwin" && overlayScope:
+	case goos == "windows":
+		cfg, overlayAhead := adapterRoutes(w, s)
+		return Layout{Config: cfg, OverlayAhead: overlayAhead}
+	case goos == "darwin" && overlayScope:
 		cfg, overlayAhead := nodeRoutes(w, s)
 		return Layout{Config: cfg, OverlayAhead: overlayAhead}
-	case runtime.GOOS == "darwin":
+	case goos == "darwin":
 		cfg, ahead, overlayAhead := splitRoutes(w, s)
 		return Layout{Config: cfg, Ahead: ahead, OverlayAhead: overlayAhead}
 	case overlayScope:
@@ -99,6 +103,24 @@ func nodeRoutes(w Want, s netcfg.Survey) (cfg netcfg.Config, overlayAhead int) {
 			cfg.Routes = append(cfg.Routes, netcfg.Route{Dst: p, Interface: w.TUN})
 		default:
 			cfg.Routes = append(cfg.Routes, reject(p))
+		}
+	}
+	return cfg, overlayAhead
+}
+
+// adapterRoutes is a RouteScopeOverlay Want for Windows: nodeRoutes without its
+// rejects, which Windows has none of. A foreign route to a node's own address
+// can stand beside ours, so ours goes in all the same, and one that may win is
+// counted. The agent refuses RouteScopeAll there (TP-334).
+func adapterRoutes(w Want, s netcfg.Survey) (cfg netcfg.Config, overlayAhead int) {
+	up := TUNUp(w, s)
+	for _, a := range bypass(w.Nodes) {
+		p := netip.PrefixFrom(a, a.BitLen())
+		if slices.Contains(s.Held, p) {
+			overlayAhead++
+		}
+		if up && (a.Is4() || w.IPv6) {
+			cfg.Routes = append(cfg.Routes, netcfg.Route{Dst: p, Interface: w.TUN})
 		}
 	}
 	return cfg, overlayAhead

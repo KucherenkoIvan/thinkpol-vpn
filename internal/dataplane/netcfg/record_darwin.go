@@ -18,23 +18,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
 
-// ownerLock is an exclusive flock, which the kernel releases when the process
-// dies.
-type ownerLock struct{ f *os.File }
-
-func lockOwner(dir *os.File, owner Owner) (*ownerLock, error) {
-	f, err := trusteddir.Lock(dir, owner.String()+".lock")
-	if errors.Is(err, trusteddir.ErrLocked) {
-		return nil, ErrBusy
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &ownerLock{f: f}, nil
-}
-
-func (l *ownerLock) release() error { return l.f.Close() }
-
 func recordName(owner Owner) string { return owner.String() + ".routes" }
 
 // recordHeader is followed by trusteddir's boot line and one route per line:

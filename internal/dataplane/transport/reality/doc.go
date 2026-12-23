@@ -287,12 +287,12 @@
 // A link judges its own loss (Health, docs/design/link-health.md): each
 // time it is asked it reads its TCP connection's send counters
 // (transport.TCPResends: TCP_INFO on Linux, TCP_CONNECTION_INFO on macOS,
-// none elsewhere) into its loss windows (LossWindows: 512 KiB each, a
+// SIO_TCP_INFO on Windows) into its loss windows (LossWindows: 512 KiB each, a
 // window older than a minute starting over), and two in a row resending
 // the option loss_threshold_percent or more (default 4 %) make it degraded
 // for loss, until a window under it. Its Diag shows the latest window's
 // share as `resent_share`. A link nobody asks (an accepted one) or that
-// can't read its counters (Windows) stays healthy and shows no share. It
+// can't read its counters stays healthy and shows no share. It
 // never reports down.
 //
 // # Frames

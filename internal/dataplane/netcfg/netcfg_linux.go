@@ -584,7 +584,7 @@ func listRoutes(h *netlink.Handle, fam int, filter *netlink.Route, mask uint64) 
 // does that, taking the addresses along).
 func gone(err error) bool {
 	var nf netlink.LinkNotFoundError
-	return errors.As(err, &nf) ||
+	return errors.As(err, &nf) || errors.Is(err, errNoInterface) ||
 		errors.Is(err, unix.ESRCH) || errors.Is(err, unix.ENOENT) ||
 		errors.Is(err, unix.ENODEV) || errors.Is(err, unix.EADDRNOTAVAIL) ||
 		errors.Is(err, unix.ENXIO)

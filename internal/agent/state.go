@@ -83,7 +83,7 @@ func LoadState(cfg Config) (State, error) {
 		return st, fmt.Errorf("data directory: %w", err)
 	}
 	defer func() { _ = data.Close() }()
-	if err := st.checkNames(data, SpaceDir, PreferencesFile, CrashTraceFile); err != nil {
+	if err := st.checkNames(data, cfg.namesIn(data.path)...); err != nil {
 		return st, err
 	}
 	if st.Preferences, err = readPreferences(data); err != nil {
@@ -150,6 +150,18 @@ func LoadState(cfg Config) (State, error) {
 		return st, fmt.Errorf("%s: %w", mapPath, err)
 	}
 	return st, nil
+}
+
+// namesIn is what belongs in the data directory: on Windows the other places do
+// too.
+func (c Config) namesIn(dataDir string) []string {
+	names := []string{SpaceDir, PreferencesFile, CrashTraceFile}
+	for _, p := range []string{c.ConfigPath, c.CacheDir, HostLockDir()} {
+		if filepath.Dir(p) == dataDir {
+			names = append(names, filepath.Base(p))
+		}
+	}
+	return names
 }
 
 func (st *State) checkNames(d *trustedDir, known ...string) error {
