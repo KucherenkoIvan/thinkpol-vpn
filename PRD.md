@@ -95,7 +95,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 |---|---|---|---|
 | N1 | Every node in a space gets an overlay IPv4 address and a per-space random IPv6 (ULA) address | must | M0 |
 | N2 | Any device reaches any other device in its space, through a relay when no direct path exists, but for the rows of [RESIDUAL-RISKS.md](RESIDUAL-RISKS.md) whose Breaks column names N2 | must | M0 |
-| N3 | Overlay names resolve: `<device>.<space>.internal` | must | M1 |
+| N3 | Overlay names resolve: `<device>.<space>.tpol.internal` (owner, 2026-12-23) | must | M1 |
 | N4 | Direct device-to-device paths via hole punching, relay as fallback; a space-level setting | later | — |
 | N5 | A server node serves several spaces; each gets its own isolated network stack on the node (addresses, routes, firewall, NAT, keys); no traffic or route crosses spaces | must | M4; the agent is structured for it from M0 |
 | N6 | Spaces sharing a node share its public address and port; the transport's authentication decides which space a connection belongs to | must | M4 |

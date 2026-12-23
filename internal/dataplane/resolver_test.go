@@ -69,7 +69,7 @@ func TestTheResolverFollowsTheMapAndTheRules(t *testing.T) {
 	if !slices.Contains(c.Clients, netip.PrefixFrom(a.v4, 32)) || slices.Contains(c.Clients, space4) {
 		t.Errorf("device's clients %v: itself only", c.Clients)
 	}
-	if c.Zone != "home.internal" {
+	if c.Zone != "home.tpol.internal" {
 		t.Errorf("zone %q", c.Zone)
 	}
 	wantNames := map[string][]netip.Addr{"device-a": {a.v4, a.v6}, "server-1": {s.v4, s.v6}, "device-b": {b.v4, b.v6}}

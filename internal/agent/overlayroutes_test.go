@@ -348,7 +348,7 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 	sys.mu.Lock()
 	got := sys.set[0]
 	sys.mu.Unlock()
-	if !got.Supplemental || !slices.Equal(got.Search, []string{"home.internal"}) {
+	if !got.Supplemental || !slices.Equal(got.Search, []string{"home.tpol.internal"}) {
 		t.Errorf("the system was given %+v, want a supplemental resolver for the space's domain", got)
 	}
 

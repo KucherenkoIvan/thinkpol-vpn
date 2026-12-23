@@ -161,7 +161,7 @@ func (r *runner) systemConfig() (dns.SystemConfig, bool) {
 		c.Servers = append(c.Servers, r.follow.section.Node.IPv6)
 	}
 	if netmap.CheckLabel(r.follow.section.SpaceName) == nil {
-		c.Search = []string{r.follow.section.SpaceName + ".internal"}
+		c.Search = []string{netmap.Zone(r.follow.section.SpaceName)}
 	}
 	if r.guard.supplemental {
 		if len(c.Search) == 0 {

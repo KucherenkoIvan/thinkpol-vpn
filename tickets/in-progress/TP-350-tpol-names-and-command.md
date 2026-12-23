@@ -8,6 +8,7 @@ repo: thinkpol-vpn
 size: S
 depends_on: []
 refs: [N3, docs/design/routing.md#dns]
+needs_human: windows
 owner: agent-tp-350
 branch: tp-350-tpol
 ---
@@ -23,13 +24,21 @@ A machine's name says which program it belongs to: `mac.home.tpol.internal` inst
 
 ## Won't handle
 - The old names: they stop resolving (no backward compatibility).
-- `service update` from a version before this doesn't make `tpol`; `service install` does.
+- In mode `network` the OS asks the node for the space's names alone, so an old name typed there (`mac.home.internal`) goes to the OS's own resolver, like any other name.
+- A `tpol` or a `PATH` entry that can't be made or removed is a warning: the service matters more.
+- Windows: `tpol service uninstall` removes the script it was started from, so the Command Prompt may end it with "The batch file cannot be found". The uninstall is done all the same.
 
 ## Done when
 In the lab a device resolves its peers under the new zone in both modes and nothing under the old one, and `tpol status` works after `service install` and is gone after `service uninstall`.
 
 ## Notes
 - PRD N3 names the zone: change it there, marked (owner, 2026-12-23).
+
+- `service update` to a version with this makes `tpol` too: an update runs the new binary's own `service install`.
+- For the owner's Windows session, after the service is installed there. Each step in a **new** window.
+  1. Command Prompt, not elevated: `tpol status`, then `thinkpol status`. Expect the same status from both.
+  2. PowerShell, elevated: `(Get-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').GetValueKind('Path')` says `ExpandString` (what it was before), and `.GetValue('Path', '', 'DoNotExpandEnvironmentNames')` on the same item ends with thinkpol's folder, with entries such as `%SystemRoot%` still unexpanded.
+  3. The undo, PowerShell, elevated: `thinkpol service uninstall`. The value from step 2 is as it was before the install, and in a new window `tpol` isn't found.
 
 ## Log
 - 2026-12-23 filed and started: owner's request

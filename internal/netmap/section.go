@@ -41,9 +41,8 @@ type Section struct {
 	Rules   []Rule
 	Chains  []Chain
 	Presets RulePresets
-	// SpaceName is the zone of the space's overlay names,
-	// `<node>.<space>.internal`. In devices' sections only: a server's holds
-	// no member names.
+	// SpaceName makes the zone of the space's overlay names ([Zone]). In
+	// devices' sections only: a server's holds no member names.
 	SpaceName string
 }
 

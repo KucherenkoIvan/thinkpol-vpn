@@ -720,7 +720,7 @@ func (x *Section) GetDns() *DNS {
 	return nil
 }
 
-// DNS is what a device needs for overlay names (`<node>.<space>.internal`,
+// DNS is what a device needs for overlay names (`<node>.<space>.tpol.internal`,
 // docs/design/routing.md "Routing rules and DNS").
 type DNS struct {
 	state protoimpl.MessageState `protogen:"open.v1"`

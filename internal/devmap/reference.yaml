@@ -20,7 +20,7 @@ lab: false
 
 space:                        # optional
   # The space's name: devices resolve each node they have as a peer as
-  # <node>.<space>.internal. Without it the map holds no names. Only
+  # <node>.<space>.tpol.internal. Without it the map holds no names. Only
   # devices' sections hold names.
   name: home
   # The overlay IPv4 network: 100.64.0.0/10 or a network inside it.
