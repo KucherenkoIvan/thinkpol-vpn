@@ -22,7 +22,7 @@ A chain with several entries uses the one with the shortest way to the exit, not
 - On such a list the device always decides and the exit follows. A relay that several entries share follows the device too; without that the prototype moved back and forth.
 - One setting, in the map, on the list of entries. Without it the list is used in order.
 - In the map: `[device-a, {fastest: [server-1, server-2]}, server-3]`, right after a device, on a path to a server. Both ends' sections say so, and the relay right behind the entries learns only that it follows.
-- Measuring starts with the first traffic after a link to an entry came up; there is no other signal for "connected" or "the network changed", since a network change breaks every link. Five probes, about 0.4 s apart, go through each entry, and the shortest trip counts. Another entry must win by 20 ms and by a fifth.
+- Measuring starts with the first traffic after a link to an entry came up; there is no other signal for "connected" or "the network changed", since a network change breaks every link. Five probes, about 0.4 s apart, go through each entry, and the shortest trip counts. The fastest must beat the first one by 20 ms and by a fifth.
 - Only the first hop. Relays further on keep the list's order.
 
 ## Won't handle

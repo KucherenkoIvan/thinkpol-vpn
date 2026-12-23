@@ -12,7 +12,8 @@ const (
 	// and its shortest trip counts: one lost or slow answer decides nothing.
 	measureRounds = 5
 	measureEvery  = 400 * time.Millisecond
-	// Another hop goes first if its trip is shorter by a fifth and by fasterBy.
+	// The fastest hop goes first if its trip is shorter than the first one's by a
+	// fifth and by fasterBy.
 	fasterBy = 20 * time.Millisecond
 )
 
