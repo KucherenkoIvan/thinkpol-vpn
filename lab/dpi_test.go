@@ -358,6 +358,12 @@ func (k *dpiLab) judge(packets []lab.Packet) map[string]toolCalls {
 	return map[string]toolCalls{"nDPI": k.askNDPI(), "OpenGFW": k.askOpenGFW()}
 }
 
+// nDPITunnelRisks are nDPI's risks that mean a tunnel, and what it saw.
+var nDPITunnelRisks = map[string]string{
+	"TLS (probably) Not Carrying HTTPS": "no web protocol in its greeting",
+	"Obfuscated Traffic":                "a tunnel seen inside",
+}
+
 // askNDPI runs nDPI with the heuristics for obfuscated traffic on, which
 // its own example configuration for them (obfuscation.conf) sets.
 func (k *dpiLab) askNDPI() (c toolCalls) {
@@ -387,7 +393,12 @@ func (k *dpiLab) askNDPI() (c toolCalls) {
 		}
 		c.add(name, flow.NDPI.Category == "VPN")
 		for _, r := range flow.NDPI.Risks {
-			c.add("risk: "+r.Risk, r.Risk == "Obfuscated Traffic" || r.Risk == "TLS (probably) Not Carrying HTTPS")
+			name := "risk: " + r.Risk
+			why, tunnel := nDPITunnelRisks[r.Risk]
+			if tunnel {
+				name += " (" + why + ")"
+			}
+			c.add(name, tunnel)
 		}
 	}
 	slices.Sort(c.names)

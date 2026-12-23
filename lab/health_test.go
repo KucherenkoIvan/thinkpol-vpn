@@ -85,15 +85,11 @@ func TestHealthWithAnExitThatNeverHandshakes(t *testing.T) {
 	// A relayed initiation reaches server-2 as one unpadded udp datagram:
 	// the path header and WireGuard's 148 bytes inside. Probes and
 	// WireGuard data (32 bytes and up, in 16-byte steps) never have that
-	// length, so the links stay up. A link writes V1 frames, without seq
-	// and ack, until it learns that the far end reads acks
-	// (docs/design/path-liveness.md, "Older nodes"): server-1's new link
-	// to server-2 can carry the first initiation that way, 8 bytes
-	// shorter.
+	// length, so the links stay up.
 	initiation := 8 + udp.Overhead + path.HeaderSize + device.MessageInitiationSize
 	s2.MustExec(t, "nft", "-f", "-", "--", fmt.Sprintf(`table inet tp195 {
-		chain input { type filter hook input priority -10; policy accept; udp dport 4500 udp length { %d, %d } drop; }
-	}`, initiation, initiation-seqAckSize))
+		chain input { type filter hook input priority -10; policy accept; udp dport 4500 udp length %d drop; }
+	}`, initiation))
 
 	nodes := map[string]*lab.Node{"server-1": s1, "server-2": s2, "device-a": devA}
 	up := map[string]*lab.Process{}
@@ -130,10 +126,6 @@ func TestHealthWithAnExitThatNeverHandshakes(t *testing.T) {
 		}
 	}
 }
-
-// seqAckSize is what a frame's seq and ack add to the path header
-// (docs/design/path-liveness.md, "Acks in the frames").
-const seqAckSize = 8
 
 // exitNoHandshakeBound is how soon after its first hop comes up a device
 // whose exit never answers says exit_no_handshake while it has traffic for

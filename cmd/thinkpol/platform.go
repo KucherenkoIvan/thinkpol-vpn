@@ -1,11 +1,9 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
-	"strconv"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
@@ -53,14 +51,13 @@ func platform() agent.Platform {
 	}
 }
 
-// runPlatform is platform with the lab settings that can be refused, which
+// runPlatform is platform with the lab setting that can be refused, which
 // only the commands running a data plane read.
 func runPlatform() (agent.Platform, error) {
 	p := platform()
-	var queueErr, pollErr error
-	p.PathLegacyQueue, queueErr = labPathLegacyQueue(os.Getenv)
-	p.MapPoll, pollErr = labMapPoll(os.Getenv)
-	return p, errors.Join(queueErr, pollErr)
+	var err error
+	p.MapPoll, err = labMapPoll(os.Getenv)
+	return p, err
 }
 
 // labMapPoll is zero (the agent's own period) outside a lab node or unset. In
@@ -95,20 +92,4 @@ func labKillSwitchReapply(getenv func(string) string) time.Duration {
 		return 0
 	}
 	return d
-}
-
-// labPathLegacyQueue sets the lab's send-queue baseline: the queue without
-// the WireGuard control lane and CoDel (path.Options.LegacyQueue). Zero is
-// the product's queue. In a lab node a bad value is refused, so a baseline
-// never silently runs the product's queue.
-func labPathLegacyQueue(getenv func(string) string) (int, error) {
-	v := getenv("THINKPOL_LAB_PATH_LEGACY_QUEUE")
-	if getenv("THINKPOL_LAB") != "1" || v == "" {
-		return 0, nil
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil || n < 1 || n > 1<<16 {
-		return 0, fmt.Errorf("THINKPOL_LAB_PATH_LEGACY_QUEUE=%q: want a number of packets from 1 to 65536", v)
-	}
-	return n, nil
 }

@@ -74,9 +74,6 @@ type pend struct {
 	done    chan struct{}
 	once    sync.Once
 	shaping transport.Shaping
-	// respond, if set, stands in for a node at this end: it gets what
-	// arrives and returns what to send back.
-	respond func(f []byte) [][]byte
 }
 
 func (e *pend) ReadPacket(p []byte) (int, error) {
@@ -166,12 +163,6 @@ func (e *batchEnd) WriteFrame(f []byte, more bool) (held int, capped bool, err e
 }
 
 func (e *pend) arrive(f []byte) {
-	if e.respond != nil {
-		for _, r := range e.respond(f) {
-			_ = e.WritePacket(r)
-		}
-		return
-	}
 	select {
 	case e.in <- f:
 	default:
@@ -205,7 +196,9 @@ func newHarness(t *testing.T, tune func(*Options)) *harness {
 	t.Helper()
 	h := &harness{t: t, start: time.Now(), step: 20 * time.Millisecond, nodeAt: map[*Node]string{}}
 	opts := func() Options {
-		o := Options{Rand: constRand(0)}
+		// Not from 0: the ack of a frame written before anything was read
+		// would cover it.
+		o := Options{Rand: &firstSeqs{seqs: []uint32{1 << 20}}}
 		if tune != nil {
 			tune(&o)
 		}
@@ -238,8 +231,7 @@ func (h *harness) pipe() (x, y *pend, xy, yx *wire) {
 }
 
 // link joins A and B with one link of the named transport, A dialing with
-// shaping s (B's end says the same), and waits until both ends are up and
-// write seq and ack.
+// shaping s (B's end says the same), and waits until both ends are up.
 func (h *harness) link(transportName string, s transport.Shaping) (la, lb *link, ab, ba *wire) {
 	h.t.Helper()
 	x, y, ab, ba := h.pipe()
@@ -250,16 +242,9 @@ func (h *harness) link(transportName string, s transport.Shaping) (la, lb *link,
 	}
 	la = h.a.addLink(h.b.id, ends[0], true, transportName, 0, s)
 	lb = h.b.addLink(h.a.id, ends[1], false, transportName, -1, transport.Shaping{})
-	h.until("the link up", 5*time.Second, func() bool { return la.up() && lb.up() && la.acking() && lb.acking() }, nil)
+	h.until("the link up", 5*time.Second, func() bool { return la.up() && lb.up() }, nil)
 	h.run(h.step, nil) // the frames that brought it up are behind
 	return la, lb, ab, ba
-}
-
-// acking says whether l writes seq and ack: its far end reads acks.
-func (l *link) acking() bool {
-	l.lmu.Lock()
-	defer l.lmu.Unlock()
-	return l.lv.acks
 }
 
 // reattach replaces l, one end of a link, with a new link of l's node
@@ -316,7 +301,7 @@ func data(l *link) {
 	b := getBuf()
 	f := (*b)[:HeaderSize+100]
 	putHeader(f, header{hopLimit: 8, dst: l.nb.id, src: l.node.id})
-	clear(f[headerSizeV1:])
+	clear(f[packetSeq:])
 	f[HeaderSize] = wgData
 	*b = f
 	l.send(b)
@@ -353,28 +338,6 @@ func kinds(w *wire, from time.Duration) [][2]int {
 	return out
 }
 
-// olderNode answers like a node from before acks: a V1 probe comes back
-// with its kind changed and everything else copied; anything else it
-// can't read and drops.
-func olderNode(f []byte) [][]byte {
-	if f[0] == kindProbe && len(f) == probeSizeV1 {
-		r := slices.Clone(f)
-		r[0] = kindProbeReply
-		return [][]byte{r}
-	}
-	return nil
-}
-
 func isNotice(f []byte) bool {
 	return f[0] == kindProbe && len(f) == probeSize && f[1]&flagClosing != 0
-}
-
-// v1Packet is a V1 packet from src to dst with a message of n bytes.
-func v1Packet(src, dst NodeID, n int) []byte {
-	f := make([]byte, headerSizeV1+n)
-	f[0], f[1] = kindPacketV1, 8
-	copy(f[2:10], dst[:])
-	copy(f[10:18], src[:])
-	f[headerSizeV1] = wgData
-	return f
 }

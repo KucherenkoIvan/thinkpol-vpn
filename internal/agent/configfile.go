@@ -44,7 +44,6 @@ type FileConfig struct {
 	DNS           DNSConfig        `json:"dns"`
 	Device        DeviceConfig     `json:"device,omitzero"`
 	Server        ServerConfig     `json:"server,omitzero"`
-	Links         LinksConfig      `json:"links"`
 	Transports    TransportsConfig `json:"transports"`
 }
 
@@ -54,19 +53,17 @@ type DNSConfig struct {
 }
 
 type DeviceConfig struct {
-	FailClosedAfterCrash bool           `json:"fail_closed_after_crash" default:"true" help:"a device whose agent dies connected lets nothing but the entries out until it connects again; holds nothing in network mode"`
+	FailClosedAfterCrash bool           `json:"fail_closed_after_crash" default:"true" help:"with split tunnel off or domestic-direct, a device whose agent dies connected lets nothing but the entries out until it connects again; with split tunnel space only the kill switch does that; holds nothing in network mode"`
 	Defaults             DeviceDefaults `json:"defaults"`
 }
 
-// DeviceDefaults are each used until a member sets the preference. failover is
-// only checked yet.
+// DeviceDefaults are each used until a member sets the preference.
 type DeviceDefaults struct {
 	ConnectOnBoot bool     `json:"connect_on_boot" default:"false" help:"a device's connect-on-boot until a member sets it"`
 	SplitTunnel   string   `json:"split_tunnel" enum:"space,off,domestic-direct" default:"space" help:"space, off or domestic-direct, until a member sets it"`
 	RoutingRules  []string `json:"routing_rules,omitzero" check:"rule" default:"" help:"a device's own rules ahead of the space's, each 'match -> action'"`
 	KillSwitch    bool     `json:"kill_switch" default:"false" help:"a device's kill switch until a member sets it; refused in network mode"`
 	AllowLAN      bool     `json:"allow_lan" default:"false" help:"whether the private subnets the device is on go direct, past the kill switch too, until a member sets it"`
-	Failover      string   `json:"failover,omitzero" enum:"dial,probe,warm" default:"" help:"dial, probe or warm, until a member sets it; left out: links.failover"`
 }
 
 type ServerConfig struct {
@@ -81,12 +78,6 @@ type RoleConfig struct{}
 type EgressConfig struct {
 	PrivatePrefixes []string `json:"private_prefixes,omitzero" check:"prefix" default:"" help:"private prefixes the exit may still reach"`
 	DNSUpstream     []string `json:"dns_upstream,omitzero" check:"upstream" default:"" help:"the exit's resolvers, IPs or IP:ports; empty: the public resolvers"`
-}
-
-// LinksConfig is checked here but not used yet (docs/design/link-health.md
-// "Configuration").
-type LinksConfig struct {
-	Failover string `json:"failover" enum:"dial,probe,warm" default:"dial" help:"dial, probe or warm: what a dialed neighbour keeps beside its carrier"`
 }
 
 type TransportsConfig struct {
@@ -108,15 +99,12 @@ func (c TransportsConfig) listed() map[string]json.RawMessage {
 // RealityConfig's redial is path.LossRedial: reality alone reports a link
 // degraded.
 type RealityConfig struct {
-	Redial           Redial          `json:"redial" default:"on" help:"off, or on: a degraded link redials its endpoint within the limits below"`
-	SkipWhenDegraded bool            `json:"skip_when_degraded" default:"false" help:"a degraded link may move to another endpoint"`
-	Options          json.RawMessage `json:"options" default:"{}" help:"reality's own options (package reality's doc), a JSON object over the file's, key by key"`
+	Redial  Redial          `json:"redial" default:"on" help:"off, or on: a degraded link redials its endpoint within the limits below"`
+	Options json.RawMessage `json:"options" default:"{}" help:"reality's own options (package reality's doc), a JSON object over the file's, key by key"`
 }
 
-// UDPConfig's skip_when_degraded doesn't act yet.
 type UDPConfig struct {
-	SkipWhenDegraded bool            `json:"skip_when_degraded" default:"false" help:"a degraded link may move to another endpoint"`
-	Options          json.RawMessage `json:"options" default:"{}" help:"udp's own options (package udp's doc), a JSON object over the file's, key by key"`
+	Options json.RawMessage `json:"options" default:"{}" help:"udp's own options (package udp's doc), a JSON object over the file's, key by key"`
 }
 
 // Redial is "off" or an object of its limits. In a flag, -<key> takes off or

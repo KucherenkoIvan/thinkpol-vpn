@@ -227,7 +227,7 @@ type link struct {
 	rand   io.Reader // the link's draws (linkRand)
 	timer  *time.Timer
 	armed  int64  // the deadline the timer is set for
-	probed uint32 // probes sent: the next one's token
+	probed uint64 // probes sent: the latest one's token
 
 	pmu    sync.Mutex
 	probes map[uint64]int64 // token → when sent
@@ -461,16 +461,11 @@ type lanes struct {
 	codel        codel
 }
 
-// With LegacyQueue only the packet lane is used.
 func newLanes(o Options) lanes {
-	n := o.QueueLen
-	if o.LegacyQueue > 0 {
-		n = o.LegacyQueue
-	}
 	return lanes{
 		control:   make(chan queuedFrame, maxProbes+1),
 		wgControl: make(chan queuedFrame, wgControlLane),
-		queue:     make(chan queuedFrame, n),
+		queue:     make(chan queuedFrame, o.QueueLen),
 	}
 }
 
@@ -485,7 +480,7 @@ const wgControlBurst = 4
 
 // send owns b from then on.
 func (l *link) send(b *[]byte) bool {
-	if l.node.opts.LegacyQueue == 0 && wgControlFrame(*b) {
+	if wgControlFrame(*b) {
 		return l.enqueue(l.wgControl, b, &l.wgControlQueueFull, &l.node.counters.wgControlQueueFull)
 	}
 	return l.enqueue(l.queue, b, &l.queueFull, &l.node.counters.queueFull)
@@ -547,9 +542,6 @@ func (l *link) next() (*[]byte, bool) {
 // writer (Jitter, BatchWindow) counts as waiting in the queue.
 func (l *link) admit(q queuedFrame) *[]byte {
 	l.wgControlRun = 0
-	if l.node.opts.LegacyQueue > 0 {
-		return q.b
-	}
 	return l.codel.dequeue(l.node.now(), q, l).b
 }
 
@@ -578,14 +570,8 @@ func (l *link) writeLoop() {
 			return
 		}
 		f := *b
-		var err error
-		closing, control := closeNotice(f), livenessFrame(f)
-		if control {
-			f, err = l.writeControl(f)
-		} else {
-			f, err = l.writePacket(f)
-		}
-		size := len(f)
+		size, closing, control := len(f), closeNotice(f), livenessFrame(f)
+		err := l.write(f, control)
 		putBuf(b)
 		if err == nil {
 			l.countOut(size, control)
@@ -623,68 +609,26 @@ func (l *link) writeFailed(size int, err error) bool {
 	return true
 }
 
+type stamp struct {
+	seq     uint32
+	expects bool // an answer
+}
+
 // Only the writer stamps.
-func (l *link) stampLocked(f []byte, off int) uint32 {
+func (l *link) stampLocked(f []byte) stamp {
 	lv := &l.lv
 	lv.latest++
+	off, expects := probeSeq, f[0] == kindProbe && !closeNotice(f)
+	if f[0] == kindPacket {
+		off, expects = packetSeq, !keepalive(f[HeaderSize:])
+	}
 	binary.BigEndian.PutUint32(f[off:], lv.latest)
 	binary.BigEndian.PutUint32(f[off+4:], lv.recv)
-	return lv.latest
-}
-
-// ok: the link's format has a seq; expects: the frame expects an answer.
-type stamp struct {
-	seq         uint32
-	ok, expects bool
-}
-
-// Call end once the transport call that follows begin returned.
-func (l *link) begin(f []byte) (out []byte, s stamp, w int64) {
-	l.lmu.Lock()
-	defer l.lmu.Unlock()
-	w = l.beginWriteLocked()
-	out, s = l.formatLocked(f)
-	return out, s, w
-}
-
-func (l *link) end(s stamp, w int64, err error) {
-	l.lmu.Lock()
-	defer l.lmu.Unlock()
-	l.endWriteLocked()
-	l.settleLocked(s, w, err)
-}
-
-// A V1 packet with no room for seq and ack (it already fills a buffer) goes as
-// it came, neither counting nor answering.
-func (l *link) formatLocked(f []byte) ([]byte, stamp) {
-	control := livenessFrame(f)
-	if !l.lv.acks {
-		switch {
-		case control:
-			f = f[:probeSizeV1]
-		case f[0] == kindPacket:
-			f = toV1(f)
-		}
-		return f, stamp{}
-	}
-	if control {
-		seq := l.stampLocked(f, probeSizeV1)
-		return f, stamp{seq: seq, ok: true, expects: f[0] == kindProbe && !closeNotice(f)}
-	}
-	if f[0] == kindPacketV1 {
-		if len(f)+seqAckSize > cap(f) {
-			return f, stamp{}
-		}
-		f = fromV1(f)
-	}
-	return f, stamp{seq: l.stampLocked(f, headerSizeV1), ok: true, expects: !keepalive(f[HeaderSize:])}
+	return stamp{seq: lv.latest, expects: expects}
 }
 
 // A refused frame, the newest stamped, never happened.
 func (l *link) settleLocked(s stamp, w int64, err error) {
-	if !s.ok {
-		return
-	}
 	if err != nil {
 		if l.lv.latest == s.seq {
 			l.lv.latest--
@@ -698,31 +642,24 @@ func (l *link) settleLocked(s stamp, w int64, err error) {
 	}
 }
 
-func (l *link) writeControl(f []byte) ([]byte, error) {
-	f, s, w := l.begin(f)
-	// A transport that shapes may hold these a while; round trips
-	// measured with them are upper bounds.
-	err := transport.WriteControl(l.tl, f)
-	l.end(s, w, err)
-	return f, err
-}
-
-// A V1 packet the transport refuses with seq and ack goes as it came, neither
-// counting nor answering.
-func (l *link) writePacket(f []byte) ([]byte, error) {
-	v1 := f[0] == kindPacketV1
-	f, s, w := l.begin(f)
-	err := l.tl.WritePacket(f)
-	l.end(s, w, err)
-	if v1 && s.ok && errors.Is(err, transport.ErrPacketTooLong) {
-		f = toV1(f)
-		l.lmu.Lock()
-		l.beginWriteLocked()
-		l.lmu.Unlock()
+func (l *link) write(f []byte, control bool) error {
+	l.lmu.Lock()
+	w := l.beginWriteLocked()
+	s := l.stampLocked(f)
+	l.lmu.Unlock()
+	var err error
+	if control {
+		// A transport that shapes may hold these a while; round trips
+		// measured with them are upper bounds.
+		err = transport.WriteControl(l.tl, f)
+	} else {
 		err = l.tl.WritePacket(f)
-		l.end(stamp{}, 0, err)
 	}
-	return f, err
+	l.lmu.Lock()
+	defer l.lmu.Unlock()
+	l.endWriteLocked()
+	l.settleLocked(s, w, err)
+	return err
 }
 
 func (l *link) readLoop() {
@@ -761,17 +698,10 @@ func (l *link) readLoop() {
 	}
 }
 
-// The token counts the link's probes; a V1 probe's starts with the link's
-// first seq less one (frame.go).
 func (l *link) probe(now int64) {
-	var token [8]byte
 	l.lmu.Lock()
 	l.probed++
-	binary.BigEndian.PutUint32(token[4:], l.probed)
-	if !l.lv.acks {
-		binary.BigEndian.PutUint32(token[:4], l.lv.first-1)
-	}
-	l.lv.lastProbe = now
+	token := l.probed
 	l.armLocked(now)
 	l.lmu.Unlock()
 	l.pmu.Lock()
@@ -785,13 +715,13 @@ func (l *link) probe(now int64) {
 		}
 		delete(l.probes, oldest)
 	}
-	l.probes[binary.BigEndian.Uint64(token[:])] = now
+	l.probes[token] = now
 	l.pmu.Unlock()
 	b := getBuf()
 	f := (*b)[:probeSize]
 	clear(f)
-	f[0], f[1] = kindProbe, flagReadsAcks
-	copy(f[2:], token[:])
+	f[0] = kindProbe
+	binary.BigEndian.PutUint64(f[2:], token)
 	*b = f
 	l.sendControl(b)
 }
