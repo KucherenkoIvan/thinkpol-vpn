@@ -12,21 +12,23 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 func TestLoadStateOpensTheNodesSection(t *testing.T) {
 	s := newTestSpace(t)
-	dir := s.stateDir(t, s.b, 7)
-	st, err := LoadState(dir, filepath.Join(dir, MapFileName))
+	dir := s.nodeDir(t, s.b, 7)
+	st, err := LoadState(located(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,18 +42,19 @@ func TestLoadStateOpensTheNodesSection(t *testing.T) {
 
 func TestLoadStateReportsUnexpectedEntries(t *testing.T) {
 	s := newTestSpace(t)
-	dir := s.stateDir(t, s.b, 1)
-	writeFile(t, filepath.Join(dir, "notes.txt"), []byte("x"), 0o600)
-	// A device's crash trace and the operator's config.json are the
-	// node's: not reported. An earlier build's settings file is neither.
-	writeFile(t, filepath.Join(dir, CrashTraceFile), []byte("panic: boom\n"), 0o600)
-	writeFile(t, filepath.Join(dir, ConfigFile), []byte(`{"mode": "tunnel"}`), 0o600)
-	writeFile(t, filepath.Join(dir, "node.json"), []byte(`{"mode": "server"}`), 0o600)
-	st, err := LoadState(dir, filepath.Join(dir, MapFileName))
+	dir := s.nodeDir(t, s.b, 1)
+	c := located(dir)
+	writePreferences(t, c, &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
+	writeFile(t, filepath.Join(c.DataDir, CrashTraceFile), []byte("panic: boom\n"), 0o600)
+	// What an earlier layout left is no one's: nothing reads it.
+	stranger, old := filepath.Join(c.spaceDir(), "notes.txt"), filepath.Join(c.DataDir, "rules.local")
+	writeFile(t, stranger, []byte("x"), 0o600)
+	writeFile(t, old, []byte("preset off\n"), 0o600)
+	st, err := LoadState(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := slices.Sorted(slices.Values(st.Unexpected)); !slices.Equal(got, []string{"node.json", "notes.txt"}) {
+	if got := slices.Sorted(slices.Values(st.Unexpected)); !slices.Equal(got, []string{old, stranger}) {
 		t.Fatalf("unexpected %v", st.Unexpected)
 	}
 }
@@ -60,53 +63,42 @@ func TestLoadStateRefuses(t *testing.T) {
 	other := newTestSpace(t)
 	for _, tc := range []struct {
 		name   string
-		unix   bool // a mode check, skipped on Windows
 		mutate func(t *testing.T, s *testSpace, dir string)
 		want   string
 	}{
-		{"no key file", false, func(t *testing.T, _ *testSpace, dir string) { remove(t, dir, NodeKeyFile) }, "node.key"},
-		{"no trust", false, func(t *testing.T, _ *testSpace, dir string) { remove(t, dir, TrustFile) }, "space.pub"},
-		{"no map", false, func(t *testing.T, _ *testSpace, dir string) { remove(t, dir, MapFileName) }, "map.bin"},
-		{"a key file others can read", true, func(t *testing.T, _ *testSpace, dir string) {
-			chmod(t, filepath.Join(dir, NodeKeyFile), 0o640)
-		}, "chmod 600"},
-		{"a state directory others can write", true, func(t *testing.T, _ *testSpace, dir string) { chmod(t, dir, 0o770) }, "chmod go-w"},
-		{"a trust file others can write", true, func(t *testing.T, _ *testSpace, dir string) {
-			chmod(t, filepath.Join(dir, TrustFile), 0o666)
-		}, "chmod go-w"},
-		{"the space's signing key", false, func(t *testing.T, _ *testSpace, dir string) {
+		{"no key file", func(t *testing.T, _ *testSpace, dir string) { remove(t, dir, NodeKeyFile) }, "node.key"},
+		{"no trust", func(t *testing.T, _ *testSpace, dir string) { remove(t, dir, TrustFile) }, "space.pub"},
+		{"no map", func(t *testing.T, _ *testSpace, dir string) { remove(t, dir, MapFileName) }, "map.bin"},
+		{"the space's signing key", func(t *testing.T, _ *testSpace, dir string) {
 			writeFile(t, filepath.Join(dir, "space.key"), []byte("x"), 0o600)
 		}, "no place on a node"},
-		{"the space's recovery key", false, func(t *testing.T, _ *testSpace, dir string) {
+		{"the space's recovery key", func(t *testing.T, _ *testSpace, dir string) {
 			writeFile(t, filepath.Join(dir, "recovery.key"), []byte("x"), 0o600)
 		}, "no place on a node"},
-		{"a map signed by another key", false, func(t *testing.T, _ *testSpace, dir string) {
+		{"a map signed by another key", func(t *testing.T, _ *testSpace, dir string) {
 			writeFile(t, filepath.Join(dir, TrustFile), []byte(trustFile(netmap.Trust{
 				SpaceID: other.id, SigningKey: other.signing.Public().(ed25519.PublicKey), RecoveryKey: other.recovery,
-			})), 0o644)
+			})), 0o600)
 		}, "not a valid map"},
-		{"a tampered map", false, func(t *testing.T, s *testSpace, dir string) {
+		{"a tampered map", func(t *testing.T, s *testSpace, dir string) {
 			env := s.build(t, 1)
 			env[len(env)-1] ^= 1
-			writeFile(t, filepath.Join(dir, MapFileName), env, 0o644)
+			writeFile(t, filepath.Join(dir, MapFileName), env, 0o600)
 		}, "not a valid map"},
-		{"another node's id", false, func(t *testing.T, s *testSpace, dir string) {
+		{"another node's id", func(t *testing.T, s *testSpace, dir string) {
 			k := s.b
 			k.ID = s.a.ID
 			writeFile(t, filepath.Join(dir, NodeKeyFile), []byte(nodeKeyFile(k)), 0o600)
 		}, "the key file says"},
-		{"a map too large", false, func(t *testing.T, _ *testSpace, dir string) {
-			writeFile(t, filepath.Join(dir, MapFileName), make([]byte, netmap.MaxEnvelopeSize+1), 0o644)
+		{"a map too large", func(t *testing.T, _ *testSpace, dir string) {
+			writeFile(t, filepath.Join(dir, MapFileName), make([]byte, netmap.MaxEnvelopeSize+1), 0o600)
 		}, "larger than 16777216 bytes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.unix && runtime.GOOS == "windows" {
-				t.Skip("no modes on Windows")
-			}
 			s := newTestSpace(t)
-			dir := s.stateDir(t, s.b, 1)
-			tc.mutate(t, s, dir)
-			_, err := LoadState(dir, filepath.Join(dir, MapFileName))
+			dir := s.nodeDir(t, s.b, 1)
+			tc.mutate(t, s, located(dir).spaceDir())
+			_, err := LoadState(located(dir))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}
@@ -117,13 +109,6 @@ func TestLoadStateRefuses(t *testing.T) {
 func remove(t *testing.T, dir, name string) {
 	t.Helper()
 	if err := os.Remove(filepath.Join(dir, name)); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func chmod(t *testing.T, path string, perm os.FileMode) {
-	t.Helper()
-	if err := os.Chmod(path, perm); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -263,9 +248,9 @@ func TestAReaderOneMapIsRefused(t *testing.T) {
 	s := newTestSpace(t)
 	env := s.buildReaderOne(t, 2, s.b)
 
-	dir := s.stateDir(t, s.b, 1)
-	writeFile(t, filepath.Join(dir, MapFileName), env, 0o644)
-	_, err := LoadState(dir, filepath.Join(dir, MapFileName))
+	dir := s.nodeDir(t, s.b, 1)
+	writeFile(t, located(dir).MapPath(), env, 0o600)
+	_, err := LoadState(located(dir))
 	if !errors.Is(err, netmap.ErrUnsupportedFormat) || !strings.Contains(err.Error(), refused) || !strings.Contains(err.Error(), advice) {
 		t.Errorf("at a start: %v", err)
 	}

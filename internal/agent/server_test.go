@@ -137,10 +137,10 @@ func runServerSpaces(t *testing.T, s *testSpace, sup *fakeSupervisor, edits ...f
 	return runServerSpacesIn(t, s, sup, "", nil, edits...)
 }
 
-// runServerSpacesIn is runServerSpaces with stateDir holding the seeds,
+// runServerSpacesIn is runServerSpaces with seedDir holding the seeds,
 // and the serverSpaces built by tweak (the node's wiring under test)
 // before it runs.
-func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, stateDir string, tweak func(*serverSpaces), edits ...func(*netmap.Section)) *runningServer {
+func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, seedDir string, tweak func(*serverSpaces), edits ...func(*netmap.Section)) *runningServer {
 	t.Helper()
 	_, reg := memoryRegistry(t)
 	r := &runningServer{sup: sup, log: logring.New(1 << 20), maps: make(chan []byte, 1), done: make(chan error, 1)}
@@ -161,7 +161,7 @@ func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, stateDir
 			removedMsg: serverRemovedMsg, mode: ModeServer, allowed: everything,
 		},
 	}
-	ss.stateDir = stateDir
+	ss.seedDir = seedDir
 	if tweak != nil {
 		tweak(ss)
 	}
@@ -221,7 +221,7 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	redial := path.LossRedial{Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2}
-	cfg := serverConfig(s.stateDir(t, s.a, 1))
+	cfg := serverConfig(s.nodeDir(t, s.a, 1))
 	cfg.LossRedial = redial
 	cfg.TransportOptions = map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":true}`), "udp": json.RawMessage(`{"max_send_mtu":1400}`)}
 	n, err := Prepare(cfg, Logs{}, testPlatform())

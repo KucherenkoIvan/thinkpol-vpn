@@ -62,7 +62,7 @@ func TestLocalAPI(t *testing.T) {
 	// Secrets and public addresses no status may show.
 	var secrets []string
 	for name, n := range nodes {
-		keys, err := nodeKeySecrets(func(file string) string { return n.MustExec(t, "cat", stateDir+"/"+file) })
+		keys, err := nodeKeySecrets(func(file string) string { return n.MustExec(t, "cat", spaceDir+"/"+file) })
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -195,35 +195,32 @@ func TestLocalAPI(t *testing.T) {
 		}
 	})
 
-	t.Run("the group sets the rule preset, the service stores it", func(t *testing.T) {
-		// The M0 map has no chain to build "everything" from: the choice
+	t.Run("the group sets the split tunnel, the service stores it", func(t *testing.T) {
+		// The M0 map has no chain to build "off" from: the choice
 		// is kept and enforced failing closed, and the CLI says so.
-		res, err := cli(t, devA, as(aliceUID, apiGID, "rules", "preset", "everything"))
+		res, err := cli(t, devA, as(aliceUID, apiGID, "split-tunnel", "off"))
 		if err == nil || !strings.Contains(res.Stderr, "enforced failing closed") {
 			t.Fatalf("preset: %v\n%s%s", err, res.Stdout, res.Stderr)
 		}
-		if got := devA.MustExec(t, "stat", "-c", "%a %U", stateDir+"/device.json"); got != "600 root\n" {
-			t.Errorf("device.json: %q", got)
+		if got := devA.MustExec(t, "stat", "-c", "%a %U", dataDir+"/preferences.pb"); got != "600 root\n" {
+			t.Errorf("preferences.pb: %q", got)
 		}
-		if got := devA.MustExec(t, "cat", stateDir+"/device.json"); !strings.Contains(got, `"rule_preset": "everything"`) {
-			t.Errorf("device.json holds %q", got)
-		}
-		if st := checkStatus(t, devA); st.RulePreset != "everything" || !st.RuleUnavailable {
-			t.Fatalf("preset %q, unavailable %v:\n%s", st.RulePreset, st.RuleUnavailable, st.raw)
+		if st := checkStatus(t, devA); st.SplitTunnel != "off" || !st.SplitTunnelUnavailable {
+			t.Fatalf("preset %q, unavailable %v:\n%s", st.SplitTunnel, st.SplitTunnelUnavailable, st.raw)
 		}
 		ping(t, devA, s4) // the overlay is never routed by the rules
-		res, err = cli(t, devA, as(aliceUID, apiGID, "rules", "preset", "space"))
+		res, err = cli(t, devA, as(aliceUID, apiGID, "split-tunnel", "space"))
 		if err != nil {
 			t.Fatalf("back to the space's rules: %v\n%s%s", err, res.Stdout, res.Stderr)
 		}
-		if st := checkStatus(t, devA); st.RulePreset != "space" || !st.RulesEnforced {
-			t.Fatalf("preset %q, enforced %v, want the space's", st.RulePreset, st.RulesEnforced)
+		if st := checkStatus(t, devA); st.SplitTunnel != "space" || !st.RulesEnforced {
+			t.Fatalf("preset %q, enforced %v, want the space's", st.SplitTunnel, st.RulesEnforced)
 		}
-		res, err = cli(t, devA, as(aliceUID, apiGID, "rules", "preset", "sometimes"))
-		if err == nil || !strings.Contains(res.Stderr, "no such rule preset") {
+		res, err = cli(t, devA, as(aliceUID, apiGID, "split-tunnel", "sometimes"))
+		if err == nil || !strings.Contains(res.Stderr, "no such split tunnel") {
 			t.Fatalf("unknown preset: %v\n%s", err, res.Stderr)
 		}
-		res, err = cli(t, devA, as(malloryUID, "", "rules", "preset", "space"))
+		res, err = cli(t, devA, as(malloryUID, "", "split-tunnel", "space"))
 		if err == nil || !strings.Contains(res.Stderr, "permission denied") {
 			t.Fatalf("mallory: %v\n%s", err, res.Stderr)
 		}

@@ -297,9 +297,9 @@ func TestAServerKeepsNoTrace(t *testing.T) {
 	s := newTestSpace(t)
 	prepare := func(t *testing.T, k NodeKeys, removed bool) (*Node, *bytes.Buffer, string) {
 		t.Helper()
-		dir := s.stateDir(t, k, 1)
+		dir := s.nodeDir(t, k, 1)
 		if removed {
-			writeFile(t, filepath.Join(dir, MapFileName), s.buildWithout(t, 1, k), 0o644)
+			writeFile(t, located(dir).MapPath(), s.buildWithout(t, 1, k), 0o600)
 		}
 		var out bytes.Buffer
 		logs, err := NewLogs("info", &out)
@@ -314,7 +314,7 @@ func TestAServerKeepsNoTrace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return n, &out, filepath.Join(dir, CrashTraceFile)
+		return n, &out, filepath.Join(cfg.DataDir, CrashTraceFile)
 	}
 	take := func(t *testing.T, path string) (*CrashTrace, *os.File) {
 		t.Helper()
@@ -446,31 +446,29 @@ func TestTheTraceIsMadeRoots(t *testing.T) {
 }
 
 // A start keeps tracing only on a node known to be a device, by its
-// config.json's mode, whatever its map; a server, and a state directory or
-// a config.json that is missing or can't be read stop tracing at once, and
+// config.json's mode; a server, and a
+// config.json that is missing or can't be read stop tracing at once, and
 // so does a device mode config.json doesn't give.
 func TestOnlyAKnownDeviceKeepsTracing(t *testing.T) {
-	s := newTestSpace(t)
-	withMode := func(dir string, mode Mode) string {
-		file := map[Mode]string{ModeDevice: deviceSample, ModeServer: serverSample}[mode]
-		writeFile(t, filepath.Join(dir, ConfigFile), []byte(file), 0o600)
-		return dir
+	// at is a config.json's path; "": none there.
+	at := func(file string) string {
+		if file == "" {
+			return located(configDir(t, nil)).ConfigPath
+		}
+		return located(configDir(t, []byte(file))).ConfigPath
 	}
-	refused := s.stateDir(t, s.b, 1)
-	writeFile(t, filepath.Join(refused, ConfigFile), []byte(`{"mode": "tunnel"}`), 0o600)
 	for name, tc := range map[string]struct {
 		cfg  Config
 		kept bool
 	}{
-		"a device by its config.json":        {Config{Mode: ModeDevice, StateDir: withMode(s.stateDir(t, s.a, 1), ModeDevice)}, true},
-		"a server by its config.json":        {Config{Mode: ModeServer, StateDir: withMode(s.stateDir(t, s.b, 1), ModeServer)}, false},
-		"a server by its flag":               {Config{Mode: ModeServer, StateDir: s.stateDir(t, s.b, 1)}, false},
-		"a device's map, no config.json":     {Config{StateDir: s.stateDir(t, s.b, 1)}, false},
-		"a device by -no-config":             {Config{Mode: ModeDevice, NoConfig: true, StateDir: s.stateDir(t, s.b, 1)}, false},
-		"a device flag over a server's file": {Config{Mode: ModeDevice, StateDir: withMode(s.stateDir(t, s.b, 1), ModeServer)}, false},
-		"a config that wasn't read":          {Config{}, false},
-		"a config.json up refuses":           {Config{StateDir: refused}, false},
-		"a device's, unread config":          {Config{StateDir: withMode(s.stateDir(t, s.b, 1), ModeDevice)}, true},
+		"a device by its config.json":        {Config{Mode: ModeDevice, ConfigPath: at(deviceSample)}, true},
+		"a server by its config.json":        {Config{Mode: ModeServer, ConfigPath: at(serverSample)}, false},
+		"a server by its flag":               {Config{Mode: ModeServer, ConfigPath: at(deviceSample)}, false},
+		"no config.json":                     {Config{ConfigPath: at("")}, false},
+		"a device by -no-config":             {Config{Mode: ModeDevice, NoConfig: true, ConfigPath: at("")}, false},
+		"a device flag over a server's file": {Config{Mode: ModeDevice, ConfigPath: at(serverSample)}, false},
+		"a config.json up refuses":           {Config{ConfigPath: at(`{"mode": "tunnel"}`)}, false},
+		"a device's, unread config":          {Config{ConfigPath: at(deviceSample)}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), CrashTraceFile)
@@ -499,7 +497,6 @@ func TestOnlyAKnownDeviceKeepsTracing(t *testing.T) {
 // A device that stops tracing makes the file anew, root's 0600 and empty,
 // instead of leaving the service manager to create it with its own mode.
 func TestADeviceDetachedMakesTheFileAnew(t *testing.T) {
-	s := newTestSpace(t)
 	path := filepath.Join(t.TempDir(), CrashTraceFile)
 	if err := os.WriteFile(path, []byte("panic: boom\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -509,9 +506,7 @@ func TestADeviceDetachedMakesTheFileAnew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := s.stateDir(t, s.b, 1)
-	writeFile(t, filepath.Join(dir, ConfigFile), []byte(deviceSample), 0o600)
-	if err := ct.KeepOnlyOnADevice(Config{Mode: ModeDevice, StateDir: dir}); err != nil || !ct.Tracing {
+	if err := ct.KeepOnlyOnADevice(Config{Mode: ModeDevice, ConfigPath: located(configDir(t, []byte(deviceSample))).ConfigPath}); err != nil || !ct.Tracing {
 		t.Fatalf("tracing %v, %v", ct.Tracing, err)
 	}
 	if err := ct.Detach(); err != nil {

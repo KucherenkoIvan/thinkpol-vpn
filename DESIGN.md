@@ -29,8 +29,8 @@ Each area's design is a file of its own under `docs/design/`; this file is the e
 | [Control plane](docs/design/control-plane.md) | the controller, the signed map, joining, kernel usage |
 | [Censor lab](docs/design/lab.md) | how outside tools, a real browser and probes judge the disguise; device testing |
 | [Milestones](docs/design/milestones.md) | the done-when checks, out of scope |
-| [Configuration](docs/design/configuration.md) | the three levels (network, node, device), what lives where, precedence and narrowing, file formats |
-| [Configuration revision](docs/design/config-revision.md) | approved 2026-12-11, built by TP-310 to TP-319: four kinds of file in four places (`config.json`, the space directory, `preferences.pb`, the cache), flags and the file only, permissions as an allowlist, the map's section changes, a clean break (no migration) |
+| [Configuration](docs/design/configuration.md) | the three levels (network, node, device), the four places of a node's files, `config.json`'s keys, the key files, `preferences.pb`, precedence, file formats |
+| [Configuration revision](docs/design/config-revision.md) | approved 2026-12-11, mostly built: the owner's decisions, the map against `config.json` (TP-312) and what else is still to build |
 | [Link health](docs/design/link-health.md) | approved 2026-12-12, built (TP-320, TP-322) but for TP-325: transports as plugins that judge their own links (`healthy`, `degraded`, `down`), when a node moves to another connection, one endpoint rule with cooldowns; TP-325: `skip_when_degraded`, failover modes `dial`/`probe`/`warm` |
 | [API overview](docs/design/api-overview.md) | the user-facing surface as built (CLI, local API, configuration, on-disk state), the planned additions, and a consistency review (TP-139); a snapshot, not a source of truth |
 | [API overview: reference](docs/design/api-overview-reference.md) | the overview's command-by-command CLI and local API reference, with example output |
@@ -57,7 +57,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`dataplane/transport`](internal/dataplane/transport/doc.go), [`shaping`](internal/shaping/doc.go) | the transport port, shaping, stream transports |
 | [`dataplane/transport/udp`](internal/dataplane/transport/udp/doc.go) | `udp`: wire format, replay rules, bounds |
 | [`dataplane/transport/reality`](internal/dataplane/transport/reality/doc.go) | `reality`: the seal, the splice, frames |
-| [`dataplane/rules`](internal/dataplane/rules/doc.go) | matchers, presets, compilation into prefixes |
+| [`dataplane/rules`](internal/dataplane/rules/doc.go) | matchers, split tunnels, compilation into prefixes |
 | [`dataplane/routetable`](internal/dataplane/routetable/doc.go), [`dataplane/netcfg`](internal/dataplane/netcfg/doc.go) | route-table mode on Linux and macOS; routes and rules |
 | [`dataplane/ifbind`](internal/dataplane/ifbind/doc.go), [`dataplane/trusteddir`](internal/dataplane/trusteddir/doc.go), [`dataplane/nsthread`](internal/dataplane/nsthread/doc.go) | socket binding; trusted directories; namespace threads |
 | [`dataplane/firewall`](internal/dataplane/firewall/doc.go) | the IPv6 leak guard and the kill switch (nftables, pf) |

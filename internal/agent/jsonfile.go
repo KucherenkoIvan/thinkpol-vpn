@@ -6,37 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"reflect"
-	"slices"
 	"strings"
 )
-
-// decodeSettings reads a one-level settings file into v, a pointer to a struct. It
-// is stricter than encoding/json, so a typo never reads as a default: keys match
-// exactly, where encoding/json ignores case, and an unknown key is an error.
-func decodeSettings(data []byte, v any) error {
-	if len(bytes.TrimSpace(data)) == 0 {
-		return errors.New("empty: write {} for a file without settings")
-	}
-	if err := checkJSONKeys(data); err != nil {
-		return err
-	}
-	obj, err := jsonObject(data)
-	if err != nil {
-		return err
-	}
-	fields := jsonFields(reflect.TypeOf(v).Elem())
-	for _, key := range slices.Sorted(maps.Keys(obj)) {
-		if _, ok := fields[key]; !ok {
-			return fmt.Errorf("unknown key %q", key)
-		}
-	}
-	if err := json.Unmarshal(data, v); err != nil {
-		return settingsError(err)
-	}
-	return nil
-}
 
 func jsonFields(t reflect.Type) map[string]int {
 	fields := map[string]int{}

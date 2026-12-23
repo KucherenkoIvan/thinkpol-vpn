@@ -33,8 +33,8 @@ space:                        # optional
 # them (<name>.geoip); a file's path is relative to the spec's directory.
 # The map's header lists every one (servers hold them all and pass them on);
 # a node's section names those in its own `lists`. Nodes fetch them from
-# their peers: give at least one node a copy, in its state directory as
-# blobs/<sha256 of the file, hex> (the SHA-256 `dev lists build` prints).
+# their peers: give at least one server a copy, in its data directory as
+# space/seeds/<sha256 of the file, hex> (the SHA-256 `dev lists build` prints).
 lists:
   - name: ru                  # how rules name it: geoip:ru
     file: lists/ru.geoip
@@ -162,8 +162,8 @@ chains:
   - name: spare
     exit: server-4
 
-# Presets: optional. What a device's "everything" and "all but domestic"
-# presets (its own choice, `thinkpol rules preset`) are built from: the
+# Presets: optional. What a device's split tunnels "off" and
+# "domestic-direct" (its own choice, `thinkpol split-tunnel`) are built from: the
 # domestic list (in every device's lists) and the chain.
 presets:
   domestic: ru

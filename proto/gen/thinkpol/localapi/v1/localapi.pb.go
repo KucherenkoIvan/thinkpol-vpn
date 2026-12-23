@@ -42,7 +42,7 @@ const (
 	// Everything but what the rules send direct (the default).
 	RouteScope_ROUTE_SCOPE_ALL RouteScope = 1
 	// The other nodes' overlay addresses alone, beside another VPN that
-	// keeps everything else: the rules, chains and rule preset don't
+	// keeps everything else: the rules, chains and split tunnel don't
 	// apply, names outside the space resolve direct, and there is no kill
 	// switch or IPv6 leak guard.
 	RouteScope_ROUTE_SCOPE_OVERLAY RouteScope = 2
@@ -722,27 +722,27 @@ func (x *ListSpacesResponse) GetSpaces() []*Space {
 	return nil
 }
 
-type SetRulePresetRequest struct {
+type SetSplitTunnelRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Preset        string                 `protobuf:"bytes,1,opt,name=preset,proto3" json:"preset,omitempty"`
+	SplitTunnel   string                 `protobuf:"bytes,1,opt,name=split_tunnel,json=splitTunnel,proto3" json:"split_tunnel,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SetRulePresetRequest) Reset() {
-	*x = SetRulePresetRequest{}
+func (x *SetSplitTunnelRequest) Reset() {
+	*x = SetSplitTunnelRequest{}
 	mi := &file_thinkpol_localapi_v1_localapi_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SetRulePresetRequest) String() string {
+func (x *SetSplitTunnelRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SetRulePresetRequest) ProtoMessage() {}
+func (*SetSplitTunnelRequest) ProtoMessage() {}
 
-func (x *SetRulePresetRequest) ProtoReflect() protoreflect.Message {
+func (x *SetSplitTunnelRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_thinkpol_localapi_v1_localapi_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -754,39 +754,39 @@ func (x *SetRulePresetRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SetRulePresetRequest.ProtoReflect.Descriptor instead.
-func (*SetRulePresetRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use SetSplitTunnelRequest.ProtoReflect.Descriptor instead.
+func (*SetSplitTunnelRequest) Descriptor() ([]byte, []int) {
 	return file_thinkpol_localapi_v1_localapi_proto_rawDescGZIP(), []int{10}
 }
 
-func (x *SetRulePresetRequest) GetPreset() string {
+func (x *SetSplitTunnelRequest) GetSplitTunnel() string {
 	if x != nil {
-		return x.Preset
+		return x.SplitTunnel
 	}
 	return ""
 }
 
-type SetRulePresetResponse struct {
+type SetSplitTunnelResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SetRulePresetResponse) Reset() {
-	*x = SetRulePresetResponse{}
+func (x *SetSplitTunnelResponse) Reset() {
+	*x = SetSplitTunnelResponse{}
 	mi := &file_thinkpol_localapi_v1_localapi_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SetRulePresetResponse) String() string {
+func (x *SetSplitTunnelResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SetRulePresetResponse) ProtoMessage() {}
+func (*SetSplitTunnelResponse) ProtoMessage() {}
 
-func (x *SetRulePresetResponse) ProtoReflect() protoreflect.Message {
+func (x *SetSplitTunnelResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_thinkpol_localapi_v1_localapi_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -798,12 +798,12 @@ func (x *SetRulePresetResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SetRulePresetResponse.ProtoReflect.Descriptor instead.
-func (*SetRulePresetResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use SetSplitTunnelResponse.ProtoReflect.Descriptor instead.
+func (*SetSplitTunnelResponse) Descriptor() ([]byte, []int) {
 	return file_thinkpol_localapi_v1_localapi_proto_rawDescGZIP(), []int{11}
 }
 
-func (x *SetRulePresetResponse) GetStatus() *Status {
+func (x *SetSplitTunnelResponse) GetStatus() *Status {
 	if x != nil {
 		return x.Status
 	}
@@ -3531,13 +3531,13 @@ type Status struct {
 	// A server's workers, one per space, and its public listeners.
 	Workers         []*Worker         `protobuf:"bytes,9,rep,name=workers,proto3" json:"workers,omitempty"`
 	PublicListeners []*PublicListener `protobuf:"bytes,10,rep,name=public_listeners,json=publicListeners,proto3" json:"public_listeners,omitempty"`
-	// A device's rule preset, from its local rules file ("space" when it
-	// has none), and whether its data plane enforces it yet.
-	RulePreset    string `protobuf:"bytes,11,opt,name=rule_preset,json=rulePreset,proto3" json:"rule_preset,omitempty"`
+	// A device's split tunnel, as SetSplitTunnel names it, and whether its
+	// data plane enforces it yet.
+	SplitTunnel   string `protobuf:"bytes,11,opt,name=split_tunnel,json=splitTunnel,proto3" json:"split_tunnel,omitempty"`
 	RulesEnforced bool   `protobuf:"varint,12,opt,name=rules_enforced,json=rulesEnforced,proto3" json:"rules_enforced,omitempty"`
-	// The map can't build the preset (no chain, or no domestic list): it is
+	// The map can't build it (no chain, or no domestic list): it is
 	// enforced failing closed until it can.
-	RulePresetUnavailable bool `protobuf:"varint,13,opt,name=rule_preset_unavailable,json=rulePresetUnavailable,proto3" json:"rule_preset_unavailable,omitempty"`
+	SplitTunnelUnavailable bool `protobuf:"varint,13,opt,name=split_tunnel_unavailable,json=splitTunnelUnavailable,proto3" json:"split_tunnel_unavailable,omitempty"`
 	// A server's uplink and what it carries.
 	Uplink *Uplink `protobuf:"bytes,14,opt,name=uplink,proto3" json:"uplink,omitempty"`
 	// The maps the node was given and refused since it started: invalid,
@@ -3545,8 +3545,8 @@ type Status struct {
 	// isn't counted). One that keeps growing is someone handing it maps it
 	// refuses.
 	MapsRefused uint64 `protobuf:"varint,15,opt,name=maps_refused,json=mapsRefused,proto3" json:"maps_refused,omitempty"`
-	// A device's connect-on-boot, from its settings file: whether the
-	// service connects it at a boot's first start.
+	// A device's connect-on-boot: whether the service connects it at a
+	// boot's first start.
 	ConnectOnBoot bool `protobuf:"varint,16,opt,name=connect_on_boot,json=connectOnBoot,proto3" json:"connect_on_boot,omitempty"`
 	// The previous run under a device's service crashed or exited with an
 	// error: it left a trace on its stderr, which Diagnose's last_run has.
@@ -3671,9 +3671,9 @@ func (x *Status) GetPublicListeners() []*PublicListener {
 	return nil
 }
 
-func (x *Status) GetRulePreset() string {
+func (x *Status) GetSplitTunnel() string {
 	if x != nil {
-		return x.RulePreset
+		return x.SplitTunnel
 	}
 	return ""
 }
@@ -3685,9 +3685,9 @@ func (x *Status) GetRulesEnforced() bool {
 	return false
 }
 
-func (x *Status) GetRulePresetUnavailable() bool {
+func (x *Status) GetSplitTunnelUnavailable() bool {
 	if x != nil {
-		return x.RulePresetUnavailable
+		return x.SplitTunnelUnavailable
 	}
 	return false
 }
@@ -3829,13 +3829,12 @@ func (x *Reach) GetVia() string {
 // KillSwitch is a device's kill switch.
 type KillSwitch struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The toggles in effect: the device's settings file's, else the node's
-	// defaults.
+	// The toggles in effect: the member's, else config.json's defaults.
 	On       bool `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
 	AllowLan bool `protobuf:"varint,2,opt,name=allow_lan,json=allowLan,proto3" json:"allow_lan,omitempty"`
 	// The rules are meant to be in place now: the toggle is on, or the
-	// connection is meant up under the "everything" or "all-but-domestic"
-	// preset (the crash posture).
+	// connection is meant up with the split tunnel "off" or
+	// "domestic-direct" (the crash posture).
 	Active bool `protobuf:"varint,3,opt,name=active,proto3" json:"active,omitempty"`
 	// The host holds what is meant (in place, or rightly not); error says
 	// why not: "apply_failed", "remove_failed", "unsupported",
@@ -5014,10 +5013,10 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x06status\x18\x01 \x01(\v2\x1c.thinkpol.localapi.v1.StatusR\x06status\"\x13\n" +
 	"\x11ListSpacesRequest\"I\n" +
 	"\x12ListSpacesResponse\x123\n" +
-	"\x06spaces\x18\x01 \x03(\v2\x1b.thinkpol.localapi.v1.SpaceR\x06spaces\".\n" +
-	"\x14SetRulePresetRequest\x12\x16\n" +
-	"\x06preset\x18\x01 \x01(\tR\x06preset\"M\n" +
-	"\x15SetRulePresetResponse\x124\n" +
+	"\x06spaces\x18\x01 \x03(\v2\x1b.thinkpol.localapi.v1.SpaceR\x06spaces\":\n" +
+	"\x15SetSplitTunnelRequest\x12!\n" +
+	"\fsplit_tunnel\x18\x01 \x01(\tR\vsplitTunnel\"N\n" +
+	"\x16SetSplitTunnelResponse\x124\n" +
 	"\x06status\x18\x01 \x01(\v2\x1c.thinkpol.localapi.v1.StatusR\x06status\")\n" +
 	"\x17SetConnectOnBootRequest\x12\x0e\n" +
 	"\x02on\x18\x01 \x01(\bR\x02on\"P\n" +
@@ -5251,7 +5250,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	" \x01(\bR\vnodeWritten\"/\n" +
 	"\x05Space\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
-	"\x06active\x18\x02 \x01(\bR\x06active\"\xc2\b\n" +
+	"\x06active\x18\x02 \x01(\bR\x06active\"\xc6\b\n" +
 	"\x06Status\x12.\n" +
 	"\x04mode\x18\x01 \x01(\x0e2\x1a.thinkpol.localapi.v1.ModeR\x04mode\x12\x19\n" +
 	"\bspace_id\x18\x02 \x01(\tR\aspaceId\x12\x1f\n" +
@@ -5265,11 +5264,10 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"data_plane\x18\b \x01(\v2\x1f.thinkpol.localapi.v1.DataPlaneR\tdataPlane\x126\n" +
 	"\aworkers\x18\t \x03(\v2\x1c.thinkpol.localapi.v1.WorkerR\aworkers\x12O\n" +
 	"\x10public_listeners\x18\n" +
-	" \x03(\v2$.thinkpol.localapi.v1.PublicListenerR\x0fpublicListeners\x12\x1f\n" +
-	"\vrule_preset\x18\v \x01(\tR\n" +
-	"rulePreset\x12%\n" +
-	"\x0erules_enforced\x18\f \x01(\bR\rrulesEnforced\x126\n" +
-	"\x17rule_preset_unavailable\x18\r \x01(\bR\x15rulePresetUnavailable\x124\n" +
+	" \x03(\v2$.thinkpol.localapi.v1.PublicListenerR\x0fpublicListeners\x12!\n" +
+	"\fsplit_tunnel\x18\v \x01(\tR\vsplitTunnel\x12%\n" +
+	"\x0erules_enforced\x18\f \x01(\bR\rrulesEnforced\x128\n" +
+	"\x18split_tunnel_unavailable\x18\r \x01(\bR\x16splitTunnelUnavailable\x124\n" +
 	"\x06uplink\x18\x0e \x01(\v2\x1c.thinkpol.localapi.v1.UplinkR\x06uplink\x12!\n" +
 	"\fmaps_refused\x18\x0f \x01(\x04R\vmapsRefused\x12&\n" +
 	"\x0fconnect_on_boot\x18\x10 \x01(\bR\rconnectOnBoot\x12(\n" +
@@ -5427,7 +5425,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x17LINK_HEALTH_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13LINK_HEALTH_HEALTHY\x10\x01\x12\x18\n" +
 	"\x14LINK_HEALTH_DEGRADED\x10\x02\x12\x14\n" +
-	"\x10LINK_HEALTH_DOWN\x10\x032\xcf\b\n" +
+	"\x10LINK_HEALTH_DOWN\x10\x032\xd2\b\n" +
 	"\fLocalService\x12\\\n" +
 	"\tGetStatus\x12&.thinkpol.localapi.v1.GetStatusRequest\x1a'.thinkpol.localapi.v1.GetStatusResponse\x12d\n" +
 	"\vWatchStatus\x12(.thinkpol.localapi.v1.WatchStatusRequest\x1a).thinkpol.localapi.v1.WatchStatusResponse0\x01\x12V\n" +
@@ -5435,8 +5433,8 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\n" +
 	"Disconnect\x12'.thinkpol.localapi.v1.DisconnectRequest\x1a(.thinkpol.localapi.v1.DisconnectResponse\x12_\n" +
 	"\n" +
-	"ListSpaces\x12'.thinkpol.localapi.v1.ListSpacesRequest\x1a(.thinkpol.localapi.v1.ListSpacesResponse\x12h\n" +
-	"\rSetRulePreset\x12*.thinkpol.localapi.v1.SetRulePresetRequest\x1a+.thinkpol.localapi.v1.SetRulePresetResponse\x12q\n" +
+	"ListSpaces\x12'.thinkpol.localapi.v1.ListSpacesRequest\x1a(.thinkpol.localapi.v1.ListSpacesResponse\x12k\n" +
+	"\x0eSetSplitTunnel\x12+.thinkpol.localapi.v1.SetSplitTunnelRequest\x1a,.thinkpol.localapi.v1.SetSplitTunnelResponse\x12q\n" +
 	"\x10SetConnectOnBoot\x12-.thinkpol.localapi.v1.SetConnectOnBootRequest\x1a..thinkpol.localapi.v1.SetConnectOnBootResponse\x12h\n" +
 	"\rSetKillSwitch\x12*.thinkpol.localapi.v1.SetKillSwitchRequest\x1a+.thinkpol.localapi.v1.SetKillSwitchResponse\x12b\n" +
 	"\vSetAllowLAN\x12(.thinkpol.localapi.v1.SetAllowLANRequest\x1a).thinkpol.localapi.v1.SetAllowLANResponse\x12[\n" +
@@ -5474,8 +5472,8 @@ var file_thinkpol_localapi_v1_localapi_proto_goTypes = []any{
 	(*DisconnectResponse)(nil),       // 12: thinkpol.localapi.v1.DisconnectResponse
 	(*ListSpacesRequest)(nil),        // 13: thinkpol.localapi.v1.ListSpacesRequest
 	(*ListSpacesResponse)(nil),       // 14: thinkpol.localapi.v1.ListSpacesResponse
-	(*SetRulePresetRequest)(nil),     // 15: thinkpol.localapi.v1.SetRulePresetRequest
-	(*SetRulePresetResponse)(nil),    // 16: thinkpol.localapi.v1.SetRulePresetResponse
+	(*SetSplitTunnelRequest)(nil),    // 15: thinkpol.localapi.v1.SetSplitTunnelRequest
+	(*SetSplitTunnelResponse)(nil),   // 16: thinkpol.localapi.v1.SetSplitTunnelResponse
 	(*SetConnectOnBootRequest)(nil),  // 17: thinkpol.localapi.v1.SetConnectOnBootRequest
 	(*SetConnectOnBootResponse)(nil), // 18: thinkpol.localapi.v1.SetConnectOnBootResponse
 	(*SetKillSwitchRequest)(nil),     // 19: thinkpol.localapi.v1.SetKillSwitchRequest
@@ -5539,7 +5537,7 @@ var file_thinkpol_localapi_v1_localapi_proto_depIdxs = []int32{
 	55, // 3: thinkpol.localapi.v1.ConnectResponse.status:type_name -> thinkpol.localapi.v1.Status
 	55, // 4: thinkpol.localapi.v1.DisconnectResponse.status:type_name -> thinkpol.localapi.v1.Status
 	54, // 5: thinkpol.localapi.v1.ListSpacesResponse.spaces:type_name -> thinkpol.localapi.v1.Space
-	55, // 6: thinkpol.localapi.v1.SetRulePresetResponse.status:type_name -> thinkpol.localapi.v1.Status
+	55, // 6: thinkpol.localapi.v1.SetSplitTunnelResponse.status:type_name -> thinkpol.localapi.v1.Status
 	55, // 7: thinkpol.localapi.v1.SetConnectOnBootResponse.status:type_name -> thinkpol.localapi.v1.Status
 	55, // 8: thinkpol.localapi.v1.SetKillSwitchResponse.status:type_name -> thinkpol.localapi.v1.Status
 	55, // 9: thinkpol.localapi.v1.SetAllowLANResponse.status:type_name -> thinkpol.localapi.v1.Status
@@ -5614,7 +5612,7 @@ var file_thinkpol_localapi_v1_localapi_proto_depIdxs = []int32{
 	9,  // 78: thinkpol.localapi.v1.LocalService.Connect:input_type -> thinkpol.localapi.v1.ConnectRequest
 	11, // 79: thinkpol.localapi.v1.LocalService.Disconnect:input_type -> thinkpol.localapi.v1.DisconnectRequest
 	13, // 80: thinkpol.localapi.v1.LocalService.ListSpaces:input_type -> thinkpol.localapi.v1.ListSpacesRequest
-	15, // 81: thinkpol.localapi.v1.LocalService.SetRulePreset:input_type -> thinkpol.localapi.v1.SetRulePresetRequest
+	15, // 81: thinkpol.localapi.v1.LocalService.SetSplitTunnel:input_type -> thinkpol.localapi.v1.SetSplitTunnelRequest
 	17, // 82: thinkpol.localapi.v1.LocalService.SetConnectOnBoot:input_type -> thinkpol.localapi.v1.SetConnectOnBootRequest
 	19, // 83: thinkpol.localapi.v1.LocalService.SetKillSwitch:input_type -> thinkpol.localapi.v1.SetKillSwitchRequest
 	21, // 84: thinkpol.localapi.v1.LocalService.SetAllowLAN:input_type -> thinkpol.localapi.v1.SetAllowLANRequest
@@ -5625,7 +5623,7 @@ var file_thinkpol_localapi_v1_localapi_proto_depIdxs = []int32{
 	10, // 89: thinkpol.localapi.v1.LocalService.Connect:output_type -> thinkpol.localapi.v1.ConnectResponse
 	12, // 90: thinkpol.localapi.v1.LocalService.Disconnect:output_type -> thinkpol.localapi.v1.DisconnectResponse
 	14, // 91: thinkpol.localapi.v1.LocalService.ListSpaces:output_type -> thinkpol.localapi.v1.ListSpacesResponse
-	16, // 92: thinkpol.localapi.v1.LocalService.SetRulePreset:output_type -> thinkpol.localapi.v1.SetRulePresetResponse
+	16, // 92: thinkpol.localapi.v1.LocalService.SetSplitTunnel:output_type -> thinkpol.localapi.v1.SetSplitTunnelResponse
 	18, // 93: thinkpol.localapi.v1.LocalService.SetConnectOnBoot:output_type -> thinkpol.localapi.v1.SetConnectOnBootResponse
 	20, // 94: thinkpol.localapi.v1.LocalService.SetKillSwitch:output_type -> thinkpol.localapi.v1.SetKillSwitchResponse
 	22, // 95: thinkpol.localapi.v1.LocalService.SetAllowLAN:output_type -> thinkpol.localapi.v1.SetAllowLANResponse

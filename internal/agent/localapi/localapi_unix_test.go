@@ -41,7 +41,7 @@ type fakeNode struct {
 	mu         sync.Mutex
 	st         agent.Status
 	connectErr error
-	// spacePresetErr is what SetRulePreset("space") returns.
+	// spacePresetErr is what SetSplitTunnel("space") returns.
 	spacePresetErr error
 	// diag is what Diagnose reports besides the status; host records
 	// what it was last asked for.
@@ -67,19 +67,19 @@ func (n *fakeNode) Diagnose(_ context.Context, host bool) agent.Diagnostics {
 	return d
 }
 
-func (n *fakeNode) SetRulePreset(_ context.Context, preset string) error {
+func (n *fakeNode) SetSplitTunnel(_ context.Context, preset string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if preset == "all-but-domestic" {
-		return agent.ErrPresetUnavailable
+	if preset == "domestic-direct" {
+		return agent.ErrSplitTunnelUnavailable
 	}
 	if preset == "space" {
 		return n.spacePresetErr
 	}
-	if preset != "everything" {
-		return agent.ErrUnknownPreset
+	if preset != "off" {
+		return agent.ErrUnknownSplitTunnel
 	}
-	n.st.RulePreset = preset
+	n.st.SplitTunnel = preset
 	return nil
 }
 
@@ -235,25 +235,25 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if err != nil || len(spaces) != 1 || !spaces[0].GetActive() || spaces[0].GetId() != st.GetSpaceId() {
 		t.Fatalf("spaces %v, %v", spaces, err)
 	}
-	if st, err := c.SetRulePreset(ctx, "everything"); err != nil || st.GetRulePreset() != "everything" {
+	if st, err := c.SetSplitTunnel(ctx, "off"); err != nil || st.GetSplitTunnel() != "off" {
 		t.Fatalf("preset: %v, %v", st, err)
 	}
-	if _, err := c.SetRulePreset(ctx, "all-but-domestic"); !errors.Is(err, ErrPresetUnavailable) {
-		t.Fatalf("got %v, want ErrPresetUnavailable", err)
+	if _, err := c.SetSplitTunnel(ctx, "domestic-direct"); !errors.Is(err, ErrSplitTunnelUnavailable) {
+		t.Fatalf("got %v, want ErrSplitTunnelUnavailable", err)
 	}
 	for _, tc := range []struct{ node, want error }{
-		{agent.ErrPresetNotEnforced, ErrPresetNotEnforced},
-		{agent.ErrPresetIncomplete, ErrPresetIncomplete},
+		{agent.ErrSplitTunnelNotEnforced, ErrSplitTunnelNotEnforced},
+		{agent.ErrSplitTunnelIncomplete, ErrSplitTunnelIncomplete},
 	} {
 		s.node.mu.Lock()
 		s.node.spacePresetErr = fmt.Errorf("%w: laying out failed", tc.node)
 		s.node.mu.Unlock()
-		if _, err := c.SetRulePreset(ctx, "space"); !errors.Is(err, tc.want) {
+		if _, err := c.SetSplitTunnel(ctx, "space"); !errors.Is(err, tc.want) {
 			t.Fatalf("got %v, want %v", err, tc.want)
 		}
 	}
-	if _, err := c.SetRulePreset(ctx, "nope"); !errors.Is(err, ErrUnknownPreset) {
-		t.Fatalf("got %v, want ErrUnknownPreset", err)
+	if _, err := c.SetSplitTunnel(ctx, "nope"); !errors.Is(err, ErrUnknownSplitTunnel) {
+		t.Fatalf("got %v, want ErrUnknownSplitTunnel", err)
 	}
 	for _, on := range []bool{true, false} {
 		st, err := c.SetConnectOnBoot(ctx, on)

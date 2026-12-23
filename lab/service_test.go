@@ -124,7 +124,7 @@ func TestServiceUnderSystemd(t *testing.T) {
 	t.Logf("install:\n%s", out)
 	unit := dev.MustExec(t, "cat", "/etc/systemd/system/thinkpol.service")
 	if strings.Contains(unit, "THINKPOL_") || !strings.Contains(unit, "ExecStart=/usr/local/bin/thinkpol up -service\n") ||
-		!strings.Contains(unit, "StandardError=append:"+stateDir+"/crash-trace\n") {
+		!strings.Contains(unit, "StandardError=append:"+dataDir+"/crash-trace\n") {
 		t.Fatalf("the unit:\n%s", unit)
 	}
 	if got := dev.MustExec(t, "systemctl", "is-enabled", "thinkpol.service"); got != "enabled\n" {
@@ -303,7 +303,7 @@ esac
 	})
 	lastRun(true)
 	state(tunnelRunning)
-	if got := dev.MustExec(t, "stat", "-c", "%a %U %s", stateDir+"/crash-trace"); got != "600 root 0\n" {
+	if got := dev.MustExec(t, "stat", "-c", "%a %U %s", dataDir+"/crash-trace"); got != "600 root 0\n" {
 		t.Fatalf("the crash trace after the restart: %q", got)
 	}
 	res, err := execResult(dev, execTimeout, "thinkpol", "diag")
@@ -343,23 +343,31 @@ esac
 	noPing(t, dev, "-c", "2", "-W", "1", s4.String())
 
 	// alice's toggle, without root: connected from the next boot on. The
-	// service stores it in device.json; the unit doesn't change.
+	// service stores it in preferences.pb; the unit doesn't change.
 	if out := onBoot("on"); !regexp.MustCompile(`connect-on-boot: +on\n`).MatchString(out) {
 		t.Fatalf("connect-on-boot on:\n%s", out)
 	}
 	if got := onBoot(); got != "connect-on-boot: on\n" {
 		t.Fatalf("connect-on-boot: %q", got)
 	}
-	if got := dev.MustExec(t, "stat", "-c", "%a %U", stateDir+"/device.json"); got != "600 root\n" {
-		t.Fatalf("device.json: %q", got)
+	if got := dev.MustExec(t, "stat", "-c", "%a %U", dataDir+"/preferences.pb"); got != "600 root\n" {
+		t.Fatalf("preferences.pb: %q", got)
 	}
 	if got := dev.MustExec(t, "cat", "/etc/systemd/system/thinkpol.service"); got != unit {
 		t.Fatalf("the unit changed:\n%s", got)
 	}
 	state(tunnelStopped) // not before it
+	allowLAN := func(args ...string) string {
+		t.Helper()
+		return dev.MustExec(t, asAlice(append([]string{"allow-lan"}, args...)...)...)
+	}
+	allowLAN("on")
 	reboot()
 	state(tunnelRunning)
 	ping(t, dev, s4)
+	if got := allowLAN(); got != "allow-lan: on\n" {
+		t.Errorf("allow-lan after the reboot: %q", got)
+	}
 	// Off again: the next boot stays down.
 	onBoot("off")
 	state(tunnelRunning) // not before it
@@ -416,7 +424,7 @@ esac
 	dev.MustExec(t, "systemctl", "daemon-reload")
 	wantNoService := func() {
 		t.Helper()
-		for _, p := range []string{"/etc/systemd/system/thinkpol.service", "/usr/local/bin/thinkpol", "/run/thinkpol", "/run/thinkpol-api", stateDir + "/crash-trace"} {
+		for _, p := range []string{"/etc/systemd/system/thinkpol.service", "/usr/local/bin/thinkpol", "/run/thinkpol", "/run/thinkpol-api", dataDir + "/crash-trace"} {
 			if res, err := execResult(dev, execTimeout, "test", "!", "-e", p); err != nil {
 				t.Errorf("%s is left: %v %s", p, err, res.Stderr)
 			}
@@ -442,7 +450,7 @@ esac
 			t.Errorf("resolv.conf not restored:\n%s", conf)
 		}
 		// The node's keys and map stay.
-		dev.MustExec(t, "test", "-s", stateDir+"/node.key")
+		dev.MustExec(t, "test", "-s", spaceDir+"/node.key")
 	}
 	wantNoService()
 	reboot()

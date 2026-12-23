@@ -218,7 +218,7 @@ func TestEgressThroughAnExit(t *testing.T) {
 		if err := up[name].Stop(); err != nil {
 			t.Fatalf("%s: thinkpol up exited with %v:\n%s", name, err, up[name].Output())
 		}
-		n.MustExec(t, "rm", stateDir+"/config.json")
+		n.MustExec(t, "rm", configPath)
 		before := netState(n)
 		up[name] = startUp(t, n, "-no-config")
 		waitStatus(t, n, inMode("device"), problem("mode_mismatch"))
