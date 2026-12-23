@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -102,11 +101,11 @@ func TestInboxCloseCauseReachesTheReaders(t *testing.T) {
 	}
 }
 
-// TestAnItemRacingClose races an item against the close, 200 times per
-// read: a sender sends until the close shows, a closer yields once and
-// closes with a cause, and the reader takes what arrives until it sees an
-// error — which must be the cause. From then on the close is sticky: every
-// later read returns the cause, never an item.
+// TestInboxItemRacingClose races items against the close, 200 times per read:
+// a sender sends until the close shows, a closer waits for the first and closes
+// with a cause, and the reader takes what arrives until it sees an error, which
+// must be the cause. From then on the close is sticky: every later read returns
+// the cause, never an item.
 func TestInboxItemRacingClose(t *testing.T) {
 	cause := io.ErrUnexpectedEOF
 	for _, read := range []struct {
@@ -118,18 +117,20 @@ func TestInboxItemRacingClose(t *testing.T) {
 	} {
 		t.Run(read.name, func(t *testing.T) {
 			for range 200 {
-				in := NewInbox[[]byte](1)
+				in, sent := NewInbox[[]byte](1), make(chan struct{})
 				var wg sync.WaitGroup
 				wg.Add(3)
 				go func() {
 					defer wg.Done()
+					in.TrySend([]byte("packet"))
+					close(sent)
 					for !in.Closed() {
 						in.TrySend([]byte("packet"))
 					}
 				}()
 				go func() {
 					defer wg.Done()
-					runtime.Gosched()
+					<-sent
 					in.Close(cause)
 				}()
 				errc := make(chan error, 1)

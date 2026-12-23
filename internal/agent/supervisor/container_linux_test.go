@@ -275,20 +275,31 @@ func TestContainerTableKeepsNeighboursOffOverlayAddresses(t *testing.T) {
 		cmd.Stdin = strings.NewReader("from a neighbour\n")
 		_ = cmd.Run()
 	}
-	eventually(t, 10*time.Second, "the interface's own address answers", func() error {
-		send(overlay)
-		send(own)
+	send(overlay)
+	send(own)
+	await := func(a netip.Addr) string {
+		t.Helper()
 		select {
-		case <-got[own]:
-			return nil
-		case <-time.After(200 * time.Millisecond):
-			return errors.New("nothing arrived")
+		case m := <-got[a]:
+			return m
+		case <-time.After(10 * time.Second):
+			t.Fatalf("nothing arrived at %s", a)
+			return ""
 		}
-	})
-	select {
-	case m := <-got[overlay]:
+	}
+	await(own)
+	// What the neighbour sent to the overlay address first would be ahead of
+	// the node's own.
+	c, err := net.Dial("udp", net.JoinHostPort(overlay.String(), "9101"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if _, err := c.Write([]byte("from the node")); err != nil {
+		t.Fatal(err)
+	}
+	if m := await(overlay); m != "from the node" {
 		t.Fatalf("a neighbour reached the overlay address: %q", m)
-	case <-time.After(500 * time.Millisecond):
 	}
 }
 

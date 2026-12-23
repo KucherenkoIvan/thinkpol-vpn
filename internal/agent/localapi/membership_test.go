@@ -17,11 +17,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
-	"github.com/KucherenkoIvan/go-kernel/grpckit"
 	"google.golang.org/grpc/peer"
 
+	"github.com/KucherenkoIvan/go-kernel/grpckit"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
@@ -210,34 +211,36 @@ func TestAnAbandonedMembershipLookupIsKept(t *testing.T) {
 // Many callers at once fork one dsmemberutil: the others wait and take its
 // answer.
 func TestMembershipLookupsRunOneAtATime(t *testing.T) {
-	release := make(chan struct{})
-	var running, peak, calls atomic.Int32
-	m := newCachedMembership(membershipFunc(func(context.Context, string, string) (bool, error) {
-		calls.Add(1)
-		n := running.Add(1)
-		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
-		}
-		<-release
-		running.Add(-1)
-		return true, nil
-	}))
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Go(func() {
-			if ok, err := m.IsMember(context.Background(), "1000", "50"); !ok || err != nil {
-				t.Errorf("a waiter: %v, %v", ok, err)
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var running, peak, calls atomic.Int32
+		m := newCachedMembership(membershipFunc(func(context.Context, string, string) (bool, error) {
+			calls.Add(1)
+			n := running.Add(1)
+			for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
 			}
-		})
-	}
-	time.Sleep(50 * time.Millisecond)
-	close(release)
-	wg.Wait()
-	if peak.Load() != 1 {
-		t.Errorf("%d lookups at once; want 1", peak.Load())
-	}
-	if calls.Load() != 1 {
-		t.Errorf("%d lookups; want 1 (the waiters take its answer)", calls.Load())
-	}
+			<-release
+			running.Add(-1)
+			return true, nil
+		}))
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				if ok, err := m.IsMember(context.Background(), "1000", "50"); !ok || err != nil {
+					t.Errorf("a waiter: %v, %v", ok, err)
+				}
+			})
+		}
+		synctest.Wait()
+		close(release)
+		wg.Wait()
+		if peak.Load() != 1 {
+			t.Errorf("%d lookups at once; want 1", peak.Load())
+		}
+		if calls.Load() != 1 {
+			t.Errorf("%d lookups; want 1 (the waiters take its answer)", calls.Load())
+		}
+	})
 }
 
 func TestAMembershipWaiterThatLeavesStopsWaiting(t *testing.T) {

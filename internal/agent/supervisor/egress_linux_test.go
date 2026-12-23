@@ -177,6 +177,7 @@ func listenIn(t *testing.T, ns string, port int) *arrivals {
 			a.mu.Lock()
 			a.got = append(a.got, fmt.Sprintf("%s %s", from.(*net.UDPAddr).AddrPort().Addr().Unmap(), buf[:n]))
 			a.mu.Unlock()
+			_, _ = supervisor.Heard.Write(nil)
 		}
 	}()
 	return a
@@ -250,7 +251,7 @@ func awaitDrops(t *testing.T, chain string, before, n uint64) {
 // refused.
 func awaitNftDrops(t *testing.T, family, table, chain string, before, n uint64) {
 	t.Helper()
-	eventually(t, 15*time.Second, fmt.Sprintf("%d drops in %s %s %s", n, family, table, chain), func() error {
+	supervisor.PollKernel(t, 15*time.Second, fmt.Sprintf("%d drops in %s %s %s", n, family, table, chain), func() error {
 		if got := nftDrops(t, family, table, chain); got < before+n {
 			return fmt.Errorf("%d so far", got-before)
 		}
@@ -332,7 +333,7 @@ func TestEgress(t *testing.T) {
 	}
 
 	tagged := func(space netmap.SpaceID, tag string) string { return "space=" + space.String() + "#" + tag }
-	eventually(t, 15*time.Second, "the exit space's traffic, masqueraded", func() error {
+	supervisor.Await(t, 15*time.Second, "the exit space's traffic, masqueraded", func() error {
 		for _, want := range []struct {
 			at      *arrivals
 			src     netip.Addr
@@ -385,7 +386,7 @@ func TestEgress(t *testing.T) {
 	if err := s.SetSpaces(spaces(supervisor.EgressGrant{})); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, 10*time.Second, "the space's table follows", func() error {
+	supervisor.PollKernel(t, 10*time.Second, "the space's table follows", func() error {
 		if table := spaceTable(t, ws[0].PID); strings.Contains(table, "meta nfproto ipv4 accept") {
 			return fmt.Errorf("still forwards:\n%s", table)
 		}
@@ -407,7 +408,7 @@ func TestEgress(t *testing.T) {
 	if got := dialed.count(tagged(exit, "dial")); got != exitDials {
 		t.Errorf("%d more of the exit space's datagrams to another server's port with egress off", got-exitDials)
 	}
-	eventually(t, 5*time.Second, "the other space's dial goes on", func() error {
+	supervisor.Await(t, 5*time.Second, "the other space's dial goes on", func() error {
 		if dialed.count(tagged(other, "dial")) == otherDials {
 			return errors.New("no new datagram")
 		}
@@ -470,8 +471,8 @@ func TestForwardingTurnedOnForwardsOnlyTheSpaces(t *testing.T) {
 				})
 			}
 			if tc.before == "1" {
-				eventually(t, 5*time.Second, "the LAN's datagram, unmasqueraded", func() error {
-					send()
+				send()
+				supervisor.Await(t, 5*time.Second, "the LAN's datagram, unmasqueraded", func() error {
 					if !probes.from(lanHost, "lan") {
 						return fmt.Errorf("got %q", probes.list())
 					}
@@ -479,13 +480,10 @@ func TestForwardingTurnedOnForwardsOnlyTheSpaces(t *testing.T) {
 				})
 			} else {
 				before := dropped(t, "forward")
-				eventually(t, 5*time.Second, "the LAN's datagrams dropped", func() error {
+				for range 5 {
 					send()
-					if dropped(t, "forward") < before+5 {
-						return errors.New("not yet")
-					}
-					return nil
-				})
+				}
+				awaitDrops(t, "forward", before, 5)
 				if got := probes.list(); len(got) > 0 {
 					t.Errorf("the LAN got through forwarding the supervisor turned on: %q", got)
 				}
@@ -604,12 +602,11 @@ func TestForgedICMPErrorsAreRefused(t *testing.T) {
 				})
 			}
 			if !bound {
-				eventually(t, 15*time.Second, "the forged errors get through without the binding", func() error {
-					if !errorReached() {
-						return fmt.Errorf("no socket error, sent on %d", icmps.count())
+				for begin := time.Now(); !errorReached(); {
+					if time.Since(begin) > 15*time.Second {
+						t.Fatalf("the forged errors don't get through without the binding, sent on %d", icmps.count())
 					}
-					return nil
-				})
+				}
 				return
 			}
 			// Nothing answers the root's flow, so it expires

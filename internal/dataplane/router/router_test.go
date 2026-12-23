@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
@@ -66,89 +67,82 @@ func ping(src, dst string) []byte { return packettest.Echo(addr(src), addr(dst),
 // The router is ready for one WireGuard device per egress: two egresses,
 // overlay addresses classified before any rule, rules by longest prefix.
 func TestRoutesEachDestinationToItsEgress(t *testing.T) {
-	r, ch := newRouter(t)
-	overlay, exit := egress(t, r, "overlay"), egress(t, r, "chain-de")
-	err := r.SetTable(router.Table{
-		Overlay: []netip.Prefix{prefix("100.64.0.0/16"), prefix("fd00:1::/48")},
-		Peers: []router.Route{
-			{Prefix: prefix("100.64.0.2/32"), Egress: overlay},
-			{Prefix: prefix("fd00:1::2/128"), Egress: overlay},
-			{Prefix: prefix("100.64.0.3/32"), Egress: exit}, // an exit is also an overlay peer
-		},
-		Rules: []router.Route{
-			{Prefix: prefix("0.0.0.0/0"), Egress: exit},
-			{Prefix: prefix("::/0"), Egress: exit},
-			{Prefix: prefix("10.0.0.0/8"), Egress: overlay},
-			{Prefix: prefix("10.1.0.0/16")}, // block
-			{Prefix: prefix("10.1.5.0/24"), Direct: true},
-			{Prefix: prefix("2001:db8:d::/48"), Direct: true},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	toOverlay, toExit := reads(overlay), reads(exit)
+	synctest.Test(t, func(t *testing.T) {
+		r, ch := newRouter(t)
+		overlay, exit := egress(t, r, "overlay"), egress(t, r, "chain-de")
+		err := r.SetTable(router.Table{
+			Overlay: []netip.Prefix{prefix("100.64.0.0/16"), prefix("fd00:1::/48")},
+			Peers: []router.Route{
+				{Prefix: prefix("100.64.0.2/32"), Egress: overlay},
+				{Prefix: prefix("fd00:1::2/128"), Egress: overlay},
+				{Prefix: prefix("100.64.0.3/32"), Egress: exit}, // an exit is also an overlay peer
+			},
+			Rules: []router.Route{
+				{Prefix: prefix("0.0.0.0/0"), Egress: exit},
+				{Prefix: prefix("::/0"), Egress: exit},
+				{Prefix: prefix("10.0.0.0/8"), Egress: overlay},
+				{Prefix: prefix("10.1.0.0/16")}, // block
+				{Prefix: prefix("10.1.5.0/24"), Direct: true},
+				{Prefix: prefix("2001:db8:d::/48"), Direct: true},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		toOverlay, toExit := reads(overlay), reads(exit)
 
-	cases := []struct {
-		dst  string
-		want <-chan []byte // nil: dropped
-	}{
-		{"100.64.0.2", toOverlay},
-		{"fd00:1::2", toOverlay},
-		{"100.64.0.3", toExit},
-		{"100.64.0.9", nil}, // in the overlay, no peer: never to the exit's default
-		{"fd00:1::9", nil},
-		{"10.2.3.4", toOverlay},
-		{"10.1.2.3", nil},
-		{"10.1.5.5", nil}, // direct: dropped, never to the exit's default
-		{"2001:db8:d::1", nil},
-		{"::ffff:10.1.5.5", nil}, // IPv4-mapped: by its IPv4 address, direct, not ::/0's exit
-		{"192.0.2.1", toExit},
-		{"2001:db8::1", toExit},
-	}
-	for _, c := range cases {
-		src := "100.64.0.1"
-		if addr(c.dst).Is6() {
-			src = "fd00:1::1"
+		cases := []struct {
+			dst  string
+			want <-chan []byte // nil: dropped
+		}{
+			{"100.64.0.2", toOverlay},
+			{"fd00:1::2", toOverlay},
+			{"100.64.0.3", toExit},
+			{"100.64.0.9", nil}, // in the overlay, no peer: never to the exit's default
+			{"fd00:1::9", nil},
+			{"10.2.3.4", toOverlay},
+			{"10.1.2.3", nil},
+			{"10.1.5.5", nil}, // direct: dropped, never to the exit's default
+			{"2001:db8:d::1", nil},
+			{"::ffff:10.1.5.5", nil}, // IPv4-mapped: by its IPv4 address, direct, not ::/0's exit
+			{"192.0.2.1", toExit},
+			{"2001:db8::1", toExit},
 		}
-		pkt := ping(src, c.dst)
-		ch.Outbound <- pkt
-		if c.want == nil {
-			continue
-		}
-		select {
-		case got := <-c.want:
-			if !bytes.Equal(got, pkt) {
-				t.Fatalf("%s: got %x, want %x", c.dst, got, pkt)
+		for _, c := range cases {
+			src := "100.64.0.1"
+			if addr(c.dst).Is6() {
+				src = "fd00:1::1"
 			}
-		case <-time.After(wait):
-			t.Fatalf("%s: nothing arrived at its egress", c.dst)
+			pkt := ping(src, c.dst)
+			ch.Outbound <- pkt
+			if c.want == nil {
+				continue
+			}
+			select {
+			case got := <-c.want:
+				if !bytes.Equal(got, pkt) {
+					t.Fatalf("%s: got %x, want %x", c.dst, got, pkt)
+				}
+			case <-time.After(wait):
+				t.Fatalf("%s: nothing arrived at its egress", c.dst)
+			}
 		}
-	}
-	ch.Outbound <- []byte{0x45, 0} // too short for a header
-	ch.Outbound <- []byte{0x10, 0, 0, 0}
-	ch.Outbound <- ping("100.64.0.1", "100.64.0.2") // a marker: everything before it was handled
-	<-toOverlay
-	select {
-	case p := <-toOverlay:
-		t.Fatalf("overlay got an extra %x", p)
-	case p := <-toExit:
-		t.Fatalf("exit got an extra %x", p)
-	default:
-	}
-	// An egress counts a packet once its queue took it, which may be just
-	// after its reader has it.
-	deadline := time.Now().Add(wait)
-	for {
-		c := r.Counters()
-		if c.Routed == 7 && c.NoRoute == 2 && c.Blocked == 1 && c.Direct == 3 && c.Malformed == 2 {
-			break
+		ch.Outbound <- []byte{0x45, 0} // too short for a header
+		ch.Outbound <- []byte{0x10, 0, 0, 0}
+		ch.Outbound <- ping("100.64.0.1", "100.64.0.2") // a marker: everything before it was handled
+		<-toOverlay
+		select {
+		case p := <-toOverlay:
+			t.Fatalf("overlay got an extra %x", p)
+		case p := <-toExit:
+			t.Fatalf("exit got an extra %x", p)
+		default:
 		}
-		if time.Now().After(deadline) {
+		synctest.Wait() // an egress counts a packet once its queue took it, which may be just after its reader has it
+		if c := r.Counters(); c.Routed != 7 || c.NoRoute != 2 || c.Blocked != 1 || c.Direct != 3 || c.Malformed != 2 {
 			t.Fatalf("counters %+v", c)
 		}
-		time.Sleep(time.Millisecond)
-	}
+	})
 }
 
 func TestEgressWritesGoToTheTUN(t *testing.T) {
@@ -371,61 +365,60 @@ func TestForwardingEgressDeliversTheInternet(t *testing.T) {
 }
 
 func TestReadHandsOverABatch(t *testing.T) {
-	r, ch := newRouter(t)
-	e := egress(t, r, "overlay")
-	if err := r.SetTable(router.Table{Rules: []router.Route{{Prefix: prefix("0.0.0.0/0"), Egress: e}}}); err != nil {
-		t.Fatal(err)
-	}
-	for i := range 5 {
-		ch.Outbound <- packettest.Echo(addr("100.64.0.1"), addr("192.0.2.1"), 1, uint16(i), nil)
-	}
-	deadline := time.Now().Add(wait)
-	for r.Counters().Routed < 5 {
-		if time.Now().After(deadline) {
-			t.Fatal("packets weren't queued")
+	synctest.Test(t, func(t *testing.T) {
+		r, ch := newRouter(t)
+		e := egress(t, r, "overlay")
+		if err := r.SetTable(router.Table{Rules: []router.Route{{Prefix: prefix("0.0.0.0/0"), Egress: e}}}); err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(time.Millisecond)
-	}
-	bufs := [][]byte{make([]byte, 200), make([]byte, 200), make([]byte, 200)}
-	sizes := make([]int, 3)
-	if n, err := e.Read(bufs, sizes, 16); n != 3 || err != nil {
-		t.Fatalf("read %d, %v; want a full batch of 3", n, err)
-	}
-	if n, err := e.Read(bufs, sizes, 16); n != 2 || err != nil {
-		t.Fatalf("read %d, %v; want the 2 left", n, err)
-	}
-	if p, ok := packettest.Parse(bufs[1][16 : 16+sizes[1]]); !ok || !packettest.IsEchoRequest(p, 1, 4) {
-		t.Fatalf("second packet of the batch %+v, want the fifth ping", p)
-	}
+		for i := range 5 {
+			ch.Outbound <- packettest.Echo(addr("100.64.0.1"), addr("192.0.2.1"), 1, uint16(i), nil)
+		}
+		synctest.Wait() // all queued
+		bufs := [][]byte{make([]byte, 200), make([]byte, 200), make([]byte, 200)}
+		sizes := make([]int, 3)
+		if n, err := e.Read(bufs, sizes, 16); n != 3 || err != nil {
+			t.Fatalf("read %d, %v; want a full batch of 3", n, err)
+		}
+		if n, err := e.Read(bufs, sizes, 16); n != 2 || err != nil {
+			t.Fatalf("read %d, %v; want the 2 left", n, err)
+		}
+		if p, ok := packettest.Parse(bufs[1][16 : 16+sizes[1]]); !ok || !packettest.IsEchoRequest(p, 1, 4) {
+			t.Fatalf("second packet of the batch %+v, want the fifth ping", p)
+		}
+	})
 }
 
 // A slow WireGuard device loses packets; it doesn't stall the router.
 func TestAFullQueueDropsInsteadOfBlocking(t *testing.T) {
-	r, ch := newRouter(t)
-	slow, other := egress(t, r, "slow"), egress(t, r, "other")
-	err := r.SetTable(router.Table{Rules: []router.Route{
-		{Prefix: prefix("10.0.0.0/8"), Egress: slow},
-		{Prefix: prefix("192.0.2.0/24"), Egress: other},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range router.QueueLen + 10 {
-		ch.Outbound <- ping("100.64.0.1", "10.0.0.1")
-	}
-	ch.Outbound <- ping("100.64.0.1", "192.0.2.1")
-	select {
-	case <-reads(other):
-	case <-time.After(wait):
-		t.Fatal("a full queue on one egress stalled the others")
-	}
-	if c := r.Counters(); c.QueueFull != 10 || c.Routed != router.QueueLen+1 {
-		t.Fatalf("counters %+v", c)
-	}
-	st := r.Egresses()
-	if len(st) != 2 || st[1].Name != "slow" || st[1].Queued != router.QueueLen || st[1].QueueFull != 10 || st[0].Routed != 1 {
-		t.Fatalf("egresses %+v", st)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		r, ch := newRouter(t)
+		slow, other := egress(t, r, "slow"), egress(t, r, "other")
+		err := r.SetTable(router.Table{Rules: []router.Route{
+			{Prefix: prefix("10.0.0.0/8"), Egress: slow},
+			{Prefix: prefix("192.0.2.0/24"), Egress: other},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range router.QueueLen + 10 {
+			ch.Outbound <- ping("100.64.0.1", "10.0.0.1")
+		}
+		ch.Outbound <- ping("100.64.0.1", "192.0.2.1")
+		select {
+		case <-reads(other):
+		case <-time.After(wait):
+			t.Fatal("a full queue on one egress stalled the others")
+		}
+		synctest.Wait()
+		if c := r.Counters(); c.QueueFull != 10 || c.Routed != router.QueueLen+1 {
+			t.Fatalf("counters %+v", c)
+		}
+		st := r.Egresses()
+		if len(st) != 2 || st[1].Name != "slow" || st[1].Queued != router.QueueLen || st[1].QueueFull != 10 || st[0].Routed != 1 {
+			t.Fatalf("egresses %+v", st)
+		}
+	})
 }
 
 func TestSetTableRefusesBadTables(t *testing.T) {
@@ -514,24 +507,19 @@ func TestEgressNamesAreUnique(t *testing.T) {
 
 // A packet routed to an egress that closed meanwhile has no route.
 func TestAClosedEgressGetsNothing(t *testing.T) {
-	r, ch := newRouter(t)
-	e := egress(t, r, "overlay")
-	if err := r.SetTable(router.Table{Rules: []router.Route{{Prefix: prefix("0.0.0.0/0"), Egress: e}}}); err != nil {
-		t.Fatal(err)
-	}
-	_ = e.Close()
-	ch.Outbound <- ping("100.64.0.1", "192.0.2.1")
-	ch.Outbound <- []byte{0} // malformed: a marker
-	deadline := time.Now().Add(wait)
-	for r.Counters().Malformed == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the router didn't read")
+	synctest.Test(t, func(t *testing.T) {
+		r, ch := newRouter(t)
+		e := egress(t, r, "overlay")
+		if err := r.SetTable(router.Table{Rules: []router.Route{{Prefix: prefix("0.0.0.0/0"), Egress: e}}}); err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(time.Millisecond)
-	}
-	if c := r.Counters(); c.NoRoute != 1 || c.Routed != 0 {
-		t.Fatalf("counters %+v", c)
-	}
+		_ = e.Close()
+		ch.Outbound <- ping("100.64.0.1", "192.0.2.1")
+		synctest.Wait()
+		if c := r.Counters(); c.NoRoute != 1 || c.Routed != 0 {
+			t.Fatalf("counters %+v", c)
+		}
+	})
 }
 
 // Reflected IPv6 UDP with a bad checksum is fixed before the TUN write.
@@ -580,56 +568,56 @@ func TestReflectedIPv6UDPFixesChecksum(t *testing.T) {
 // to itself (a query to the node's own resolver, its answer); without, an
 // overlay address no peer has is dropped as before.
 func TestPacketsForTheNodeItselfAreReflected(t *testing.T) {
-	for _, reflect := range []bool{true, false} {
-		r, ch := newRouter(t)
-		overlay := egress(t, r, "overlay")
-		err := r.SetTable(router.Table{
-			Overlay:      []netip.Prefix{prefix("100.64.0.0/16"), prefix("fd00:1::/48")},
-			Peers:        []router.Route{{Prefix: prefix("100.64.0.2/32"), Egress: overlay}},
-			Rules:        []router.Route{{Prefix: prefix("0.0.0.0/0"), Egress: overlay}},
-			Local:        []netip.Addr{addr("100.64.0.1"), addr("fd00:1::1")},
-			ReflectLocal: reflect,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		toOverlay := reads(overlay)
-		query := packettest.UDPDatagram(netip.MustParseAddrPort("100.64.0.1:53000"), netip.MustParseAddrPort("100.64.0.1:53"), []byte("query"))
-		for _, pkt := range [][]byte{query, ping("fd00:1::1", "fd00:1::1")} {
-			ch.Outbound <- pkt
-			if !reflect {
-				continue
+	synctest.Test(t, func(t *testing.T) {
+		for _, reflect := range []bool{true, false} {
+			r, ch := newRouter(t)
+			overlay := egress(t, r, "overlay")
+			err := r.SetTable(router.Table{
+				Overlay:      []netip.Prefix{prefix("100.64.0.0/16"), prefix("fd00:1::/48")},
+				Peers:        []router.Route{{Prefix: prefix("100.64.0.2/32"), Egress: overlay}},
+				Rules:        []router.Route{{Prefix: prefix("0.0.0.0/0"), Egress: overlay}},
+				Local:        []netip.Addr{addr("100.64.0.1"), addr("fd00:1::1")},
+				ReflectLocal: reflect,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			toOverlay := reads(overlay)
+			query := packettest.UDPDatagram(netip.MustParseAddrPort("100.64.0.1:53000"), netip.MustParseAddrPort("100.64.0.1:53"), []byte("query"))
+			for _, pkt := range [][]byte{query, ping("fd00:1::1", "fd00:1::1")} {
+				ch.Outbound <- pkt
+				if !reflect {
+					continue
+				}
+				select {
+				case got := <-ch.Inbound:
+					if !bytes.Equal(got, pkt) {
+						t.Fatalf("reflected %x, want %x", got, pkt)
+					}
+				case <-time.After(wait):
+					t.Fatal("a packet for the node itself never came back to the TUN")
+				}
+			}
+			marker := ping("100.64.0.1", "100.64.0.2")
+			ch.Outbound <- marker // everything before it was handled
+			if got := <-toOverlay; !bytes.Equal(got, marker) {
+				t.Fatalf("reflect=%v: the egress got %x", reflect, got)
 			}
 			select {
-			case got := <-ch.Inbound:
-				if !bytes.Equal(got, pkt) {
-					t.Fatalf("reflected %x, want %x", got, pkt)
-				}
-			case <-time.After(wait):
-				t.Fatal("a packet for the node itself never came back to the TUN")
+			case p := <-ch.Inbound:
+				t.Fatalf("reflect=%v: the TUN got an extra %x", reflect, p)
+			default:
+			}
+			want := router.Counters{Routed: 1, Reflected: 2}
+			if !reflect {
+				want = router.Counters{Routed: 1, NoRoute: 2}
+			}
+			synctest.Wait() // Routed counts once the queue took it, maybe just after the read
+			if c := r.Counters(); c != want {
+				t.Fatalf("reflect=%v: counters %+v, want %+v", reflect, c, want)
 			}
 		}
-		marker := ping("100.64.0.1", "100.64.0.2")
-		ch.Outbound <- marker // everything before it was handled
-		if got := <-toOverlay; !bytes.Equal(got, marker) {
-			t.Fatalf("reflect=%v: the egress got %x", reflect, got)
-		}
-		select {
-		case p := <-ch.Inbound:
-			t.Fatalf("reflect=%v: the TUN got an extra %x", reflect, p)
-		default:
-		}
-		want := router.Counters{Routed: 1, Reflected: 2}
-		if !reflect {
-			want = router.Counters{Routed: 1, NoRoute: 2}
-		}
-		// Routed counts once the queue took it, maybe just after the read.
-		for deadline := time.Now().Add(wait); r.Counters() != want; time.Sleep(time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("reflect=%v: counters %+v, want %+v", reflect, r.Counters(), want)
-			}
-		}
-	}
+	})
 }
 
 // Only the OS talking to itself is reflected: a packet for a local address
@@ -637,79 +625,81 @@ func TestPacketsForTheNodeItselfAreReflected(t *testing.T) {
 // delivered as if WireGuard had authenticated it. A reflection the TUN
 // fails is counted.
 func TestOnlyLocalToLocalIsReflected(t *testing.T) {
-	ch := tuntest.NewChannelTUN()
-	dev := &bytesTUN{Device: ch.TUN()}
-	r := router.New(dev)
-	t.Cleanup(func() { _ = r.Close() })
-	overlay := egress(t, r, "overlay")
-	err := r.SetTable(router.Table{
-		Overlay:      []netip.Prefix{prefix("100.64.0.0/16")},
-		Peers:        []router.Route{{Prefix: prefix("100.64.0.2/32"), Egress: overlay}},
-		Local:        []netip.Addr{addr("100.64.0.1")},
-		ReflectLocal: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	toOverlay := reads(overlay)
-	ch.Outbound <- ping("100.64.0.2", "100.64.0.1") // a peer's source
-	dev.fail = errors.New("TUN gone")
-	ch.Outbound <- ping("100.64.0.1", "100.64.0.1")
-	ch.Outbound <- ping("100.64.0.1", "100.64.0.2") // a marker
-	<-toOverlay
-	select {
-	case p := <-ch.Inbound:
-		t.Fatalf("the TUN got %x", p)
-	default:
-	}
-	want := router.Counters{Routed: 1, NoRoute: 1, ReflectFailed: 1}
-	for deadline := time.Now().Add(wait); r.Counters() != want; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("counters %+v, want %+v", r.Counters(), want)
+	synctest.Test(t, func(t *testing.T) {
+		ch := tuntest.NewChannelTUN()
+		dev := &bytesTUN{Device: ch.TUN()}
+		r := router.New(dev)
+		t.Cleanup(func() { _ = r.Close() })
+		overlay := egress(t, r, "overlay")
+		err := r.SetTable(router.Table{
+			Overlay:      []netip.Prefix{prefix("100.64.0.0/16")},
+			Peers:        []router.Route{{Prefix: prefix("100.64.0.2/32"), Egress: overlay}},
+			Local:        []netip.Addr{addr("100.64.0.1")},
+			ReflectLocal: true,
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
+		toOverlay := reads(overlay)
+		ch.Outbound <- ping("100.64.0.2", "100.64.0.1") // a peer's source
+		dev.fail = errors.New("TUN gone")
+		ch.Outbound <- ping("100.64.0.1", "100.64.0.1")
+		ch.Outbound <- ping("100.64.0.1", "100.64.0.2") // a marker
+		<-toOverlay
+		select {
+		case p := <-ch.Inbound:
+			t.Fatalf("the TUN got %x", p)
+		default:
+		}
+		want := router.Counters{Routed: 1, NoRoute: 1, ReflectFailed: 1}
+		synctest.Wait()
+		if c := r.Counters(); c != want {
+			t.Fatalf("counters %+v, want %+v", c, want)
+		}
+	})
 }
 
 // What the OS sends from an IPv6 link-local address (neighbour discovery,
 // multicast on the TUN) never reaches WireGuard, whose peers would refuse
 // it; on a device (LocalSourcesOnly) neither does any source but its own.
 func TestForeignSourcesNeverReachWireGuard(t *testing.T) {
-	for _, localOnly := range []bool{false, true} {
-		r, ch := newRouter(t)
-		exit := egress(t, r, "exit")
-		err := r.SetTable(router.Table{
-			Rules:            []router.Route{{Prefix: prefix("0.0.0.0/0"), Egress: exit}, {Prefix: prefix("::/0"), Egress: exit}},
-			Local:            []netip.Addr{addr("100.64.0.1"), addr("fd00:1::1")},
-			LocalSourcesOnly: localOnly,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		toExit := reads(exit)
-		ch.Outbound <- ping("fe80::5404:4dff:fe31:64ae", "ff02::16")
-		ch.Outbound <- ping("fe80::1", "2001:db8::1")
-		ch.Outbound <- ping("10.9.9.9", "192.0.2.1")      // not the node's
-		ch.Outbound <- ping("169.254.100.1", "192.0.2.1") // an exit's root namespace
-		ch.Outbound <- ping("100.64.0.1", "192.0.2.1")
-		want := []string{"192.0.2.1"}
-		if !localOnly {
-			want = []string{"192.0.2.1", "192.0.2.1", "192.0.2.1"}
-		}
-		for range want {
-			select {
-			case <-toExit:
-			case <-time.After(wait):
-				t.Fatalf("localOnly=%v: too little reached the exit", localOnly)
+	synctest.Test(t, func(t *testing.T) {
+		for _, localOnly := range []bool{false, true} {
+			r, ch := newRouter(t)
+			exit := egress(t, r, "exit")
+			err := r.SetTable(router.Table{
+				Rules:            []router.Route{{Prefix: prefix("0.0.0.0/0"), Egress: exit}, {Prefix: prefix("::/0"), Egress: exit}},
+				Local:            []netip.Addr{addr("100.64.0.1"), addr("fd00:1::1")},
+				LocalSourcesOnly: localOnly,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			toExit := reads(exit)
+			ch.Outbound <- ping("fe80::5404:4dff:fe31:64ae", "ff02::16")
+			ch.Outbound <- ping("fe80::1", "2001:db8::1")
+			ch.Outbound <- ping("10.9.9.9", "192.0.2.1")      // not the node's
+			ch.Outbound <- ping("169.254.100.1", "192.0.2.1") // an exit's root namespace
+			ch.Outbound <- ping("100.64.0.1", "192.0.2.1")
+			want := []string{"192.0.2.1"}
+			if !localOnly {
+				want = []string{"192.0.2.1", "192.0.2.1", "192.0.2.1"}
+			}
+			for range want {
+				select {
+				case <-toExit:
+				case <-time.After(wait):
+					t.Fatalf("localOnly=%v: too little reached the exit", localOnly)
+				}
+			}
+			foreign := uint64(2)
+			if localOnly {
+				foreign = 4
+			}
+			synctest.Wait()
+			if c := r.Counters(); c.ForeignSource != foreign || c.Routed != uint64(len(want)) {
+				t.Fatalf("localOnly=%v: counters %+v", localOnly, c)
 			}
 		}
-		foreign := uint64(2)
-		if localOnly {
-			foreign = 4
-		}
-		for deadline := time.Now().Add(wait); r.Counters().ForeignSource != foreign || r.Counters().Routed != uint64(len(want)); time.Sleep(time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("localOnly=%v: counters %+v", localOnly, r.Counters())
-			}
-		}
-	}
+	})
 }

@@ -3,6 +3,9 @@
 package supervisor
 
 import (
+	"testing"
+	"time"
+
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
@@ -25,23 +28,28 @@ func WithArpOnOutput(opts Options) Options {
 	return opts
 }
 
-// ListenersAnswered reports how many Listeners messages the space's
-// attached worker was sent and has answered; ok is false while none is
-// attached.
-func ListenersAnswered(s *Supervisor, space netmap.SpaceID) (sent, answered int64, ok bool) {
-	routes := s.shared.routes.Load()
-	if routes == nil {
-		return 0, 0, false
+// AwaitListenersAnswered waits until the space's worker is attached and has
+// answered every Listeners message it was sent.
+func AwaitListenersAnswered(t *testing.T, s *Supervisor, space netmap.SpaceID) {
+	t.Helper()
+	expired := time.After(10 * time.Second)
+	for {
+		changed := s.shared.changes()
+		var sent, answered int64
+		if r := (*s.shared.routes.Load())[transport.SpaceID(space)]; r != nil {
+			if ws := r.end.Load(); ws != nil {
+				answered, sent = ws.listenersAnswered.Load(), ws.listenersSent.Load()
+			}
+		}
+		if sent > 0 && answered == sent {
+			return
+		}
+		select {
+		case <-changed:
+		case <-expired:
+			t.Fatalf("%d Listeners messages sent, %d answered", sent, answered)
+		}
 	}
-	r := (*routes)[transport.SpaceID(space)]
-	if r == nil {
-		return 0, 0, false
-	}
-	ws := r.end.Load()
-	if ws == nil {
-		return 0, 0, false
-	}
-	return ws.listenersSent.Load(), ws.listenersAnswered.Load(), true
 }
 
 // ContainerSysctls are a test's container sysctls (WithContainerSysctls).

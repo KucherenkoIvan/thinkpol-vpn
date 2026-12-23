@@ -151,7 +151,7 @@ func runWithSlowRoots(t *testing.T, test, part string) {
 			killed("opening the CA bundle to write failed")
 		}
 		_ = began.Close()
-		time.Sleep(slowRootsHold)
+		time.Sleep(slowRootsHold) //nolint:forbidigo // outlasts a timeout of the child's
 		_ = f.Close()
 	case <-exited:
 		freeOpener()

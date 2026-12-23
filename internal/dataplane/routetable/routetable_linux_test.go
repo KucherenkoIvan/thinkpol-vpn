@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"maps"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -234,7 +233,7 @@ func TestEnforcesInANamespace(t *testing.T) {
 		"8.8.8.8 marked": "via 192.0.2.3",
 		"2001:db8:5::1":  "via 2001:db8:1::3",
 	})
-	waitFor(t, func() bool { return e.Status().Reapplies > 0 }, "a re-Apply after the gateway changed")
+	await(t, e.Changed(), "a re-Apply after the gateway changed", func() bool { return e.Status().Reapplies > 0 })
 	if got := d.state(t); got != table {
 		t.Errorf("the gateway change changed the table:\n%s\nwant\n%s", got, table)
 	}
@@ -242,16 +241,16 @@ func TestEnforcesInANamespace(t *testing.T) {
 	// Someone deletes our rule and a route: put back without an Enforce.
 	d.ip(t, "rule", "del", "priority", "5301")
 	d.ip(t, "route", "del", "throw", "198.51.100.0/24", "table", "29808")
-	waitFor(t, func() bool { return d.state(t) == table }, "the rule and route put back")
+	await(t, e.Changed(), "the rule and route put back", func() bool { return d.state(t) == table })
 
 	// TunnelVision (CVE-2024-3661): a DHCP server's classless routes, or
 	// another VPN's split defaults, in the main table don't beat the
 	// tunnel; neither does an "on-link" subnet from a huge netmask.
 	d.ip(t, "route", "add", "0.0.0.0/1", "via", "192.0.2.1")
 	d.ip(t, "route", "add", "128.0.0.0/1", "via", "192.0.2.1")
-	d.ip(t, "addr", "add", "8.8.4.4/8", "dev", "eth0")
 	reapplies := e.Status().Reapplies
-	waitFor(t, func() bool { return e.Status().Reapplies > reapplies }, "a re-Apply after the new address")
+	d.ip(t, "addr", "add", "8.8.4.4/8", "dev", "eth0")
+	await(t, e.Changed(), "a re-Apply after the new address", func() bool { return e.Status().Reapplies > reapplies })
 	d.expect(t, map[string]string{"8.8.8.8": "tunnel", "100.64.0.9": "tunnel", "192.0.2.77": "tunnel", "198.51.100.9": "via 192.0.2.1"})
 	d.ip(t, "addr", "del", "8.8.4.4/8", "dev", "eth0")
 	d.ip(t, "route", "del", "0.0.0.0/1")
@@ -264,10 +263,10 @@ func TestEnforcesInANamespace(t *testing.T) {
 	// starts (a debounce later): until then IPv4 finds no route in the
 	// table and falls through to main.
 	d.ip(t, "link", "set", "thinkpol0", "down")
-	waitFor(t, func() bool { st := e.Status(); return !st.Enforced && st.Error == routetable.ErrorTUNDown }, "the status saying the TUN is down")
+	await(t, e.Changed(), "the status saying the TUN is down", func() bool { st := e.Status(); return !st.Enforced && st.Error == routetable.ErrorTUNDown })
 	d.expect(t, map[string]string{"8.8.8.8": "unreachable", "2001:4860::8888": "unreachable", "100.64.0.9": "unreachable", "198.51.100.9": "via 192.0.2.3"})
 	d.ip(t, "link", "set", "thinkpol0", "up")
-	waitFor(t, func() bool { return e.Status().Enforced }, "enforcement back after the TUN came up")
+	await(t, e.Changed(), "enforcement back after the TUN came up", func() bool { return e.Status().Enforced })
 	d.expect(t, map[string]string{"8.8.8.8": "tunnel", "2001:4860::8888": "tunnel"})
 
 	// The overlay stops carrying IPv6: IPv6 is unreachable, not leaked,
@@ -305,15 +304,25 @@ func TestEnforcesInANamespace(t *testing.T) {
 	d.expect(t, map[string]string{"8.8.8.8": "via 192.0.2.3"})
 }
 
-func waitFor(t *testing.T, cond func() bool, what string) {
+// await checks cond after each signal, for at most 5 s.
+func await(t *testing.T, signal <-chan struct{}, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.After(5 * time.Second)
 	for !cond() {
-		if time.Now().After(deadline) {
+		select {
+		case <-signal:
+		case <-deadline:
 			t.Fatalf("timed out waiting for %s", what)
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// taken waits until e has re-applied after every change so far: it makes one
+// more, a private subnet on eth0, and waits for that one's rule.
+func (d *device) taken(t *testing.T, e *routetable.Enforcer) {
+	t.Helper()
+	d.ip(t, "addr", "add", "192.168.77.2/24", "dev", "eth0")
+	await(t, e.Changed(), "a re-Apply after the changes", func() bool { return strings.Contains(d.ip(t, "rule"), "192.168.77.0/24") })
 }
 
 // countrySized is a direct set the size of RU's (TP-016: 12,895 IPv4 and
@@ -374,7 +383,7 @@ func TestCountrySizedTable(t *testing.T) {
 	// A gateway change: nothing to do but the watcher's no-op re-Apply.
 	reapplies := e.Status().Reapplies
 	d.ip(t, "route", "replace", "default", "via", "192.0.2.3")
-	waitFor(t, func() bool { return e.Status().Reapplies > reapplies }, "the re-Apply after the gateway change")
+	await(t, e.Changed(), "the re-Apply after the gateway change", func() bool { return e.Status().Reapplies > reapplies })
 	d.expect(t, map[string]string{"5.0.2.9": "via 192.0.2.3", "5.0.1.9": "tunnel"})
 
 	everything := moved
@@ -408,14 +417,12 @@ func TestHostileLocalNetworkRoutes(t *testing.T) {
 	if err := e.Enforce(context.Background(), want); err != nil {
 		t.Fatal(err)
 	}
-	reapplies := e.Status().Reapplies
 	d.ip(t, "addr", "add", "198.51.100.50/24", "dev", "eth0")
 	d.ip(t, "-6", "route", "add", "2001:db8:ab::/64", "dev", "eth0", "proto", "kernel")
 	d.ip(t, "route", "add", "100.64.0.0/24", "via", "192.0.2.1")
 	d.ip(t, "addr", "add", "100.64.5.5/16", "dev", "eth0")
 	d.ip(t, "-6", "route", "add", "fd12:3456:789a:1::/64", "dev", "eth0", "proto", "kernel")
-	waitFor(t, func() bool { return e.Status().Reapplies > reapplies }, "a re-Apply after the network's changes")
-	time.Sleep(500 * time.Millisecond) // the burst settles
+	d.taken(t, e)
 	// A DHCP client on that public subnet adds its default route: the
 	// gateway resolves on the physical interface, not into the tunnel,
 	// and links follow it.
@@ -463,7 +470,9 @@ func TestGatewaysOnLinksAndBoundSockets(t *testing.T) {
 	if err := e.Enforce(context.Background(), want); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return e.Status().Enforced }, "enforcement")
+	if st := e.Status(); !st.Enforced {
+		t.Fatalf("status %+v", st)
+	}
 
 	// An access network inside the overlay's range (a CGNAT ISP):
 	// its gateway resolves on eth0, and links leave through it.
@@ -484,29 +493,15 @@ func TestGatewaysOnLinksAndBoundSockets(t *testing.T) {
 		t.Errorf("default route on a new interface: %s", out)
 	}
 	d.expect(t, map[string]string{"8.8.8.8 marked": "via 203.0.113.1", "8.8.8.8": "tunnel"})
-	waitFor(t, func() bool { return strings.Contains(d.ip(t, "rule"), "oif eth1") }, "a rule for the new interface")
+	await(t, e.Changed(), "a rule for the new interface", func() bool { return strings.Contains(d.ip(t, "rule"), "oif eth1") })
 	d.ip(t, "route", "replace", "default", "via", "192.0.2.1", "dev", "eth0")
 
 	// The rules tunnel 10.20.0.0/16: a network handing out 10.0.0.50/8
 	// doesn't make it on-link around the tunnel; the rest of 10/8 is
 	// direct, and on-link.
-	before := e.Status().Reapplies
 	d.ip(t, "addr", "add", "10.0.0.50/8", "dev", "eth0")
-	onLink := map[string]string{"10.20.1.5": "tunnel", "10.21.0.5": "on-link"}
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		got := map[string]string{}
-		for dst := range onLink {
-			got[dst] = d.route(t, dst, false)
-		}
-		reapplies := e.Status().Reapplies
-		if reapplies > before && maps.Equal(got, onLink) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the re-apply after the new address: %d re-applies since, routes %v, want %v\nrules:\n%smain:\n%s",
-				reapplies-before, got, onLink, d.ip(t, "rule"), d.ip(t, "route"))
-		}
-	}
+	d.taken(t, e)
+	d.expect(t, map[string]string{"10.20.1.5": "tunnel", "10.21.0.5": "on-link"})
 
 	// Sockets bound to the physical interface (SO_BINDTODEVICE,
 	// IP_UNICAST_IF, a PKTINFO ifindex: `ping -I eth0`, connectivity
@@ -564,7 +559,18 @@ func TestTheGuardComesBackOnItsOwn(t *testing.T) {
 	if err := e.Enforce(context.Background(), want); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return e.Status().GuardEnforced }, "the guard")
+	if st := e.Status(); !st.GuardEnforced {
+		t.Fatalf("status %+v", st)
+	}
+	watcher, err := firewall.NewIPv6GuardInNamespace("/run/netns/" + d.name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = watcher.Close() })
+	changes, err := watcher.Watch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, args := range [][]string{
 		{"delete", "table", "inet", firewall.GuardTable},
 		{"flush", "ruleset"},
@@ -574,7 +580,7 @@ func TestTheGuardComesBackOnItsOwn(t *testing.T) {
 			t.Fatalf("nft %v: %v: %s", args, err, out)
 		}
 		start := time.Now()
-		waitFor(t, func() bool { return !d.ping(t, "2001:4860::1", "-6", "-W", "1", "-I", "eth0") }, "the guard back after nft "+strings.Join(args, " "))
+		await(t, changes, "the guard back after nft "+strings.Join(args, " "), func() bool { return !d.ping(t, "2001:4860::1", "-6", "-W", "1", "-I", "eth0") })
 		if took := time.Since(start); took > 3*time.Second {
 			t.Errorf("nft %v: the guard came back after %v", args, took)
 		}
@@ -608,7 +614,7 @@ func TestTheGuardComesBackOnItsOwn(t *testing.T) {
 		args := change()
 		nft(args...)
 		start := time.Now()
-		waitFor(t, func() bool { return !d.ping(t, "2001:4860::1", "-6", "-W", "1", "-I", "eth0") }, "the guard put right after nft "+strings.Join(args, " "))
+		await(t, changes, "the guard put right after nft "+strings.Join(args, " "), func() bool { return !d.ping(t, "2001:4860::1", "-6", "-W", "1", "-I", "eth0") })
 		if took := time.Since(start); took > 3*time.Second {
 			t.Errorf("nft %v: the guard put right after %v", args, took)
 		}

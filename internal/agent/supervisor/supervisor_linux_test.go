@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -171,6 +172,7 @@ func probe(ctx context.Context, s worker.Session) error {
 	// to send to.
 	var tmu sync.Mutex
 	var tgts []target
+	var rounds int // of sends to tgts
 	go func() {
 		for cfg := range s.Config {
 			if bytes.Contains(cfg, []byte(dropSpaceTable)) {
@@ -182,7 +184,7 @@ func probe(ctx context.Context, s worker.Session) error {
 			}
 			parsed := parseTargets(cfg)
 			tmu.Lock()
-			tgts = parsed
+			tgts, rounds = parsed, 0
 			tmu.Unlock()
 			say("config sha256=%x len=%d targets=%d", sha256.Sum256(cfg), len(cfg), len(parsed))
 		}
@@ -208,6 +210,8 @@ func probe(ctx context.Context, s worker.Session) error {
 		}
 		tmu.Lock()
 		current := tgts
+		rounds++
+		round := rounds
 		tmu.Unlock()
 		for _, target := range current {
 			payload := "space=" + s.Space.String()
@@ -227,6 +231,9 @@ func probe(ctx context.Context, s worker.Session) error {
 				_, _, _ = pc.(*net.UDPConn).WriteMsgUDPAddrPort([]byte(payload), oob, netip.AddrPortFrom(target.addr, target.port))
 			}
 		}
+		if round <= sentRounds && len(current) > 0 {
+			say("sent %d", round)
+		}
 	}
 }
 
@@ -240,6 +247,10 @@ func dnsMark() []byte {
 	binary.NativeEndian.PutUint32(b[unix.CmsgLen(0):], routetable.Mark)
 	return b
 }
+
+// sentRounds is how many rounds of sends to a new config's targets a probe
+// reports.
+const sentRounds = 5
 
 // dropSpaceTable in a probe's config makes it delete its namespace's
 // egress table before sending.
@@ -528,7 +539,11 @@ func runDeafWorker() int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	time.Sleep(time.Hour) // alive, reading nothing, until the test kills it
+	// Alive, reading nothing, until it is killed. A bare select would be a
+	// deadlock to the runtime.
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	<-term
 	return 0
 }
 
@@ -549,7 +564,7 @@ const (
 	// slowAnswer: two answers in a row (a first Listeners sent before the
 	// listener opened, then the new set) fit in the StopTimeout
 	// TestWorkerIsReadyOnceRoutedTo sets, with 9 s to spare each.
-	slowAnswer = time.Second
+	slowAnswer = 300 * time.Millisecond
 )
 
 // answerListeners answers the Listeners message m times times, as a
@@ -615,7 +630,7 @@ func runAnsweringWorker(mode string) int {
 			case answerTwice:
 				times = 2
 			case answerSlow:
-				time.Sleep(slowAnswer)
+				time.Sleep(slowAnswer) //nolint:forbidigo // the slowness played
 			}
 			if err := answerListeners(c, m, times); err != nil {
 				return 1
@@ -660,7 +675,6 @@ func TestDeafWorkerHoldsNothingUp(t *testing.T) {
 		if time.Since(begin) > 30*time.Second {
 			t.Fatalf("still not killed: %+v", w)
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 	waitReady(t, s, space) // restarted
 	closed := make(chan error, 1)
@@ -731,17 +745,21 @@ func runTestSupervisor() int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		var pids []string
+	var pids []string
+	if supervisor.Heard.Until(20*time.Second, func() error {
+		pids = nil
 		for _, w := range s.Workers() {
 			if w.Ready {
 				pids = append(pids, strconv.Itoa(w.PID))
 			}
 		}
-		if len(pids) == len(ids) {
-			fmt.Println("ready", strings.Join(pids, " "))
-			select {}
+		if len(pids) < len(ids) {
+			return errors.New("not all ready")
 		}
+		return nil
+	}) == nil {
+		fmt.Println("ready", strings.Join(pids, " "))
+		select {}
 	}
 	fmt.Fprintln(os.Stderr, "workers not ready")
 	return 1
@@ -756,6 +774,8 @@ func options(env []string) supervisor.Options {
 		StopTimeout:  3 * time.Second,
 		PidsMax:      512,
 		MemoryMax:    256 << 20,
+		Log:          slog.New(slog.NewTextHandler(supervisor.Heard, nil)),
+		Output:       func(netmap.SpaceID) io.Writer { return supervisor.Heard },
 	}
 }
 
@@ -792,21 +812,6 @@ func start(t *testing.T, opts supervisor.Options, spaces ...netmap.SpaceID) *sup
 	return s
 }
 
-func eventually(t *testing.T, timeout time.Duration, what string, cond func() error) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for {
-		err := cond()
-		if err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: %v", what, err)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-}
-
 func info(s *supervisor.Supervisor, space netmap.SpaceID) (supervisor.WorkerInfo, bool) {
 	for _, w := range s.Workers() {
 		if w.Space == space {
@@ -819,7 +824,7 @@ func info(s *supervisor.Supervisor, space netmap.SpaceID) (supervisor.WorkerInfo
 func waitReady(t *testing.T, s *supervisor.Supervisor, spaces ...netmap.SpaceID) []supervisor.WorkerInfo {
 	t.Helper()
 	out := make([]supervisor.WorkerInfo, len(spaces))
-	eventually(t, 25*time.Second, "workers ready", func() error {
+	supervisor.Await(t, 25*time.Second, "workers ready", func() error {
 		for i, id := range spaces {
 			w, ok := info(s, id)
 			if !ok || !w.Ready || w.PID == 0 {
@@ -848,7 +853,7 @@ func probeDone(t *testing.T, s *supervisor.Supervisor, space netmap.SpaceID) (ma
 	t.Helper()
 	var view string
 	var lines []string
-	eventually(t, 15*time.Second, "worker's probe", func() error {
+	supervisor.Await(t, 15*time.Second, "worker's probe", func() error {
 		view, lines = "", probeLines(s, space)
 		listening := false
 		for _, l := range lines {
@@ -1102,13 +1107,27 @@ func TestNoPacketCrossesSpaces(t *testing.T) {
 	s := start(t, options([]string{envProbe + "=1"}), a, b)
 	ws := waitReady(t, s, a, b)
 	deliverTargets(t, s, a, b, crossTargets(t, ws))
+	for _, id := range []netmap.SpaceID{a, b} {
+		supervisor.Await(t, 10*time.Second, "every target sent to", func() error {
+			if !hasLine(s, id, fmt.Sprintf("sent %d", sentRounds)) {
+				return fmt.Errorf("output %q", s.Output(id))
+			}
+			return nil
+		})
+	}
+	// Whatever crossed is in its socket already, ahead of these.
 	for i, w := range ws {
 		waitGot(t, s, w, fmt.Sprintf("root-%d", i))
 	}
-	// Nothing crossing is an absence no watcher can see: a window, which
-	// load can only make pass.
-	time.Sleep(2 * time.Second)
-	if got := root.received(); len(got) > 0 {
+	const last = "from the root itself"
+	sendTo(t, netip.MustParseAddr("127.0.0.1"), last)
+	supervisor.Await(t, 10*time.Second, "the root's own datagram", func() error {
+		if got := root.received(); len(got) == 0 || !strings.HasSuffix(got[len(got)-1], last) {
+			return fmt.Errorf("got %q", got)
+		}
+		return nil
+	})
+	if got := root.received(); len(got) > 1 {
 		t.Errorf("the root namespace received %d datagrams from spaces, the first %q", len(got), got[0])
 	}
 	for i, id := range []netmap.SpaceID{a, b} {
@@ -1143,29 +1162,19 @@ func TestNoPacketCrossesSpacesWithoutTable(t *testing.T) {
 			t.Fatalf("nft delete table %s: %v: %s", name, err, out)
 		}
 	}
-	crossed := false
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	supervisor.Await(t, 10*time.Second, "traffic crossing without the tables (the negative control proves nothing)", func() error {
 		if len(root.received()) > 0 {
-			crossed = true
-			break
+			return nil
 		}
 		for _, id := range []netmap.SpaceID{a, b} {
 			for _, l := range probeLines(s, id) {
 				if strings.HasPrefix(l, "got ") && strings.Contains(l, "space=") && !strings.HasSuffix(l, "space="+id.String()) {
-					crossed = true
+					return nil
 				}
 			}
 		}
-		if crossed {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !crossed {
-		t.Fatalf("negative control proved nothing: no traffic crossed without the tables (root got %d, forward4=%s, table back=%v)",
-			len(root.received()), readSysctl("net/ipv4/ip_forward"), hasTable(t, "inet "+supervisor.TableName))
-	}
+		return fmt.Errorf("none: forward4=%s, table back=%v", readSysctl("net/ipv4/ip_forward"), hasTable(t, "inet "+supervisor.TableName))
+	})
 }
 
 func readSysctl(k string) string {
@@ -1217,7 +1226,7 @@ func deliverTargets(t *testing.T, s *supervisor.Supervisor, a, b netmap.SpaceID,
 		t.Fatal(err)
 	}
 	// Wait until both probes have taken the config.
-	eventually(t, 10*time.Second, "probes have targets", func() error {
+	supervisor.Await(t, 10*time.Second, "probes have targets", func() error {
 		for _, id := range []netmap.SpaceID{a, b} {
 			got := false
 			for _, l := range probeLines(s, id) {
@@ -1256,6 +1265,7 @@ func listen(t *testing.T) *udpSink {
 			sink.mu.Lock()
 			sink.got = append(sink.got, fmt.Sprintf("%s %s", from, buf[:n]))
 			sink.mu.Unlock()
+			_, _ = supervisor.Heard.Write(nil)
 		}
 	}()
 	return sink
@@ -1269,9 +1279,10 @@ func (u *udpSink) received() []string {
 
 func waitGot(t *testing.T, s *supervisor.Supervisor, w supervisor.WorkerInfo, payload string) {
 	t.Helper()
+	probeDone(t, s, w.Space) // it listens
 	for _, p := range w.SpaceAddrs {
-		eventually(t, 10*time.Second, "datagram from the root namespace to "+p.Addr().String(), func() error {
-			sendTo(t, p.Addr(), payload+"@"+p.Addr().String())
+		sendTo(t, p.Addr(), payload+"@"+p.Addr().String())
+		supervisor.Await(t, 10*time.Second, "datagram from the root namespace to "+p.Addr().String(), func() error {
 			for _, l := range probeLines(s, w.Space) {
 				if strings.HasPrefix(l, "got ") && strings.HasSuffix(l, " "+payload+"@"+p.Addr().String()) {
 					return nil
@@ -1324,7 +1335,7 @@ func TestKilledWorkerRestartsAlone(t *testing.T) {
 	if err := unix.Kill(ws[0].PID, unix.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, 25*time.Second, "the killed worker back", func() error {
+	supervisor.Await(t, 25*time.Second, "the killed worker back", func() error {
 		w, _ := info(s, a)
 		if !w.Ready || w.PID == ws[0].PID || w.Starts != 2 {
 			return fmt.Errorf("%+v", w)
@@ -1371,7 +1382,7 @@ func TestCrashingWorkerBacksOff(t *testing.T) {
 	// worker untouched" property is covered by TestKilledWorkerRestartsAlone.
 	_ = b
 	began := time.Now()
-	eventually(t, 25*time.Second, "four crashes", func() error {
+	supervisor.Await(t, 25*time.Second, "four crashes", func() error {
 		if w, _ := info(s, a); w.Starts < 4 {
 			return fmt.Errorf("%d starts", w.Starts)
 		}
@@ -1532,24 +1543,43 @@ func TestSupervisorDeathKillsWorkers(t *testing.T) {
 		t.Fatalf("workers %v, links %q", pids, spaceLinks(t))
 	}
 
+	var exits []unix.PollFd
+	for _, pid := range pids {
+		fd, err := unix.PidfdOpen(pid, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		exits = append(exits, unix.PollFd{Fd: int32(fd), Events: unix.POLLIN})
+	}
+	changed, done := make(chan netlink.LinkUpdate, 64), make(chan struct{})
+	defer close(done)
+	if err := netlink.LinkSubscribe(changed, done); err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	_ = cmd.Wait()
-	eventually(t, 10*time.Second, "workers gone with their supervisor", func() error {
-		for _, pid := range pids {
-			if alive(pid) {
-				return fmt.Errorf("worker %d alive", pid)
+	for i := range exits {
+		for {
+			n, err := unix.Poll(exits[i:i+1], 10_000)
+			if errors.Is(err, unix.EINTR) {
+				continue
 			}
+			if n != 1 {
+				t.Fatalf("worker %d outlived its supervisor: %v", pids[i], err)
+			}
+			break
 		}
-		return nil
-	})
-	eventually(t, 10*time.Second, "veths gone with their namespaces", func() error {
-		if l := spaceLinks(t); len(l) > 0 {
-			return fmt.Errorf("links %q", l)
+	}
+	for expired := time.After(10 * time.Second); len(spaceLinks(t)) > 0; {
+		select {
+		case <-changed:
+		case <-expired:
+			t.Fatalf("links %q outlived their namespaces", spaceLinks(t))
 		}
-		return nil
-	})
+	}
 	// A dead supervisor's egress routing still refuses, until its successor
 	// (without an egress interface here) takes it away.
 	if got := exitRouting(t); !strings.Contains(got, "unreachable") {
@@ -1590,12 +1620,9 @@ func TestSetSpacesAddsAndRemoves(t *testing.T) {
 	if err := s.SetSpaces(spacesOf(b)); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, 10*time.Second, "removed worker gone", func() error {
-		if alive(wa.PID) {
-			return errors.New("still running")
-		}
-		return nil
-	})
+	if alive(wa.PID) {
+		t.Error("the removed space's worker still runs")
+	}
 	if _, err := netlink.LinkByName(wa.Link); err == nil {
 		t.Errorf("removed space's veth %s still there", wa.Link)
 	}
@@ -1675,7 +1702,7 @@ func TestSeedsReachTheWorker(t *testing.T) {
 func awaitSeed(t *testing.T, s *supervisor.Supervisor, space netmap.SpaceID, want []byte) {
 	t.Helper()
 	line := fmt.Sprintf("seed sha256=%x", sha256.Sum256(want))
-	eventually(t, 10*time.Second, "worker received the seed intact", func() error {
+	supervisor.Await(t, 10*time.Second, "worker received the seed intact", func() error {
 		for _, l := range probeLines(s, space) {
 			if strings.HasPrefix(l, line) {
 				return nil
@@ -1690,7 +1717,7 @@ func awaitSeed(t *testing.T, s *supervisor.Supervisor, space netmap.SpaceID, wan
 func awaitConfigHash(t *testing.T, s *supervisor.Supervisor, space netmap.SpaceID, want []byte) {
 	t.Helper()
 	line := fmt.Sprintf("config sha256=%x len=%d", sha256.Sum256(want), len(want))
-	eventually(t, 10*time.Second, "worker received the config intact", func() error {
+	supervisor.Await(t, 10*time.Second, "worker received the config intact", func() error {
 		for _, l := range probeLines(s, space) {
 			if strings.HasPrefix(l, line) {
 				return nil
@@ -1715,7 +1742,7 @@ func TestUnknownKindRestartsWorker(t *testing.T) {
 	if err := s.SetSpaces(spacesOf(a)); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, 25*time.Second, "worker killed and restarted on an unexpected kind", func() error {
+	supervisor.Await(t, 25*time.Second, "worker killed and restarted on an unexpected kind", func() error {
 		w, _ := info(s, a)
 		if w.Starts < 2 {
 			return fmt.Errorf("%d starts", w.Starts)
@@ -1772,7 +1799,7 @@ func TestWorkerSpawnFailureSurfaces(t *testing.T) {
 	if err := s.SetSpaces(spacesOf(space)); err != nil {
 		t.Fatalf("SetSpaces: %v", err)
 	}
-	eventually(t, 3*time.Second, "spawn failure recorded", func() error {
+	supervisor.Await(t, 3*time.Second, "spawn failure recorded", func() error {
 		w, ok := info(s, space)
 		if !ok {
 			return errors.New("no worker")
@@ -1814,7 +1841,7 @@ func TestThinkpolWorkerCommand(t *testing.T) {
 	events := logring.New(1 << 16)
 	opts := options(nil)
 	opts.Command, opts.Env = []string{bin, "worker"}, nil
-	opts.Log = slog.New(slog.NewTextHandler(events, nil))
+	opts.Log = slog.New(slog.NewTextHandler(io.MultiWriter(events, supervisor.Heard), nil))
 	s := start(t, opts, a)
 	w := waitReady(t, s, a)[0]
 	if st := status(t, w.PID); st["NoNewPrivs"] != "1" {
@@ -1885,7 +1912,7 @@ func TestAntiSpoofDropsForgedSources(t *testing.T) {
 	if err := s.SetSpaces([]supervisor.Space{{ID: a, Config: []byte(spoof)}}); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, 10*time.Second, "anti-spoof counter rises on forged sources", func() error {
+	supervisor.PollKernel(t, 10*time.Second, "anti-spoof counter rises on forged sources", func() error {
 		if _, now := antiSpoofRules(t); now > before {
 			return nil
 		}

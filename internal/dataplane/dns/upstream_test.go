@@ -110,7 +110,6 @@ func TestASpoofedAnswerFromAnotherSourceIsIgnored(t *testing.T) {
 	t.Cleanup(func() { _ = spoofer.Close() })
 	u := startHandUpstream(t, func(pc *net.UDPConn, from netip.AddrPort, q *dns.Msg) {
 		send(spoofer, from, answerA(q, "203.0.113.66"))
-		time.Sleep(100 * time.Millisecond)
 		send(pc, from, answerA(q, "198.51.100.7"))
 	}, "192.0.2.99")
 	if got := askUpstream(t, u); !slices.Equal(got, []string{"198.51.100.7"}) {
@@ -157,7 +156,6 @@ func TestWhatDoesntAnswerTheQueryGoesOverTCP(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			u := startHandUpstream(t, func(pc *net.UDPConn, from netip.AddrPort, q *dns.Msg) {
 				_, _ = pc.WriteToUDPAddrPort(wrong(q), from)
-				time.Sleep(50 * time.Millisecond)
 				send(pc, from, answerA(q, "203.0.113.67"))
 			}, "198.51.100.7")
 			if got := askUpstream(t, u); !slices.Equal(got, []string{"198.51.100.7"}) {

@@ -211,7 +211,7 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	if mode == supervisor.IsolationContainer {
 		pid = os.Getpid() // the worker's network is the test's
 	} else {
-		eventually(t, 10*time.Second, "the space's table to follow", func() error {
+		supervisor.PollKernel(t, 10*time.Second, "the space's table to follow", func() error {
 			if table := spaceTable(t, pid); !strings.Contains(table, fmt.Sprint("dport ", dial.Address.Port())) {
 				return errors.New(table)
 			}
@@ -252,10 +252,11 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	t.Cleanup(func() { close(done); wg.Wait() })
 
 	// check waits for the state, then for more of each family's traffic by the
-	// interface, or for the dials alone to go on.
+	// interface, or for the dials alone to go on. Each dial heard is another look at
+	// the status.
 	check := func(what string, want4, want6 bool, code supervisor.EgressError) {
 		t.Helper()
-		eventually(t, 10*time.Second, what+": the status", func() error {
+		supervisor.Await(t, 10*time.Second, what+": the status", func() error {
 			if e := s.Egress(); e.Interface != exitName || e.IPv4 != want4 || e.IPv6 != want6 || e.Err != code {
 				return fmt.Errorf("%+v", e)
 			}
@@ -264,7 +265,7 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 		dials := func(n int) {
 			t.Helper()
 			before := dialed.count(tagged("dial"))
-			eventually(t, 10*time.Second, what+": the dials go on", func() error {
+			supervisor.Await(t, 10*time.Second, what+": the dials go on", func() error {
 				if got := dialed.count(tagged("dial")); got < before+n {
 					return fmt.Errorf("%d more, want %d", got-before, n)
 				}
@@ -296,7 +297,7 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	check("missing at the start", false, false, supervisor.EgressInterfaceDown)
 	exit := atExit.openExit(t)
 	check("there", true, true, "")
-	eventually(t, 10*time.Second, "an answer", func() error {
+	supervisor.Await(t, 10*time.Second, "an answer", func() error {
 		for _, l := range probeLines(s, space) {
 			if l == "got "+internet4.String()+" "+tagged("dns4") {
 				return nil

@@ -3,37 +3,22 @@
 package main
 
 import (
-	"bytes"
 	"os/signal"
-	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
 )
 
-type lockedBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
+// lines are what an output is written, as they come.
+type lines chan string
 
-func (l *lockedBuffer) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.Write(p)
-}
-
-func (l *lockedBuffer) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.String()
-}
+func (l lines) Write(p []byte) (int, error) { l <- string(p); return len(p), nil }
 
 // The first SIGTERM (or SIGINT) ends the update's wait, which puts the
 // replaced binary back; a later one doesn't kill that put back halfway,
 // and a closed terminal (SIGHUP) or output (SIGPIPE) is ignored.
 func TestAnUpdateOutlivesItsSignals(t *testing.T) {
-	stderr := &lockedBuffer{}
+	stderr := make(lines, 1)
 	ctx, stop := updateSignals(env{stderr: stderr})
 	t.Cleanup(func() { stop(); signal.Reset(syscall.SIGHUP, syscall.SIGPIPE) })
 	if !signal.Ignored(syscall.SIGHUP) || !signal.Ignored(syscall.SIGPIPE) {
@@ -50,11 +35,9 @@ func TestAnUpdateOutlivesItsSignals(t *testing.T) {
 	if err := syscall.Kill(syscall.Getpid(), syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(stderr.String(), "ends by itself") {
-		if time.Now().After(deadline) {
-			t.Fatalf("the second signal wasn't told: %q", stderr.String())
-		}
-		time.Sleep(10 * time.Millisecond)
+	select {
+	case <-stderr:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second signal wasn't told")
 	}
 }

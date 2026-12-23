@@ -6,6 +6,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -60,6 +61,7 @@ func (c *clock) elapsed(start, now time.Time) time.Duration {
 // attacker's own address).
 type tap struct {
 	t        *testing.T
+	listen   func() net.PacketConn
 	front    net.PacketConn
 	listener net.Addr
 
@@ -71,12 +73,10 @@ type tap struct {
 	up, down [][]byte // captured, dialer to listener and back
 }
 
-func newTap(t *testing.T, listener net.Addr) *tap {
-	front, err := net.ListenPacket("udp", loopbackLike(listener))
-	if err != nil {
-		t.Fatal(err)
-	}
-	tp := &tap{t: t, front: front, listener: listener}
+// newTap's sockets come from listen.
+func newTap(t *testing.T, listener net.Addr, listen func() net.PacketConn) *tap {
+	front := listen()
+	tp := &tap{t: t, listen: listen, front: front, listener: listener}
 	t.Cleanup(func() { _ = front.Close() })
 	tp.rebind()
 	go func() {
@@ -113,10 +113,7 @@ func loopbackLike(a net.Addr) string {
 
 // rebind moves the tap to a new source port toward the listener.
 func (tp *tap) rebind() {
-	back, err := net.ListenPacket("udp", loopbackLike(tp.listener))
-	if err != nil {
-		tp.t.Fatal(err)
-	}
+	back := tp.listen()
 	tp.t.Cleanup(func() { _ = back.Close() })
 	tp.mu.Lock()
 	tp.back = back
@@ -147,10 +144,16 @@ func (tp *tap) hold(on bool) {
 	tp.mu.Unlock()
 }
 
-func (tp *tap) takeHeld() [][]byte {
+// takeHeld returns the n datagrams held back.
+func (tp *tap) takeHeld(n int) [][]byte {
+	tp.t.Helper()
+	synctest.Wait()
 	tp.mu.Lock()
 	defer tp.mu.Unlock()
 	held := tp.held
+	if len(held) != n {
+		tp.t.Fatalf("%d datagrams held back, want %d", len(held), n)
+	}
 	tp.held = nil
 	return held
 }
@@ -185,8 +188,10 @@ func (tp *tap) captured() (up, down [][]byte) {
 	return append([][]byte(nil), tp.up...), append([][]byte(nil), tp.down...)
 }
 
+// fixture is a listener, and a tap in front of it, on a loopback in memory.
 type fixture struct {
 	t        *testing.T
+	net      loopback
 	clock    *clock
 	tr       *Transport
 	peer     transporttest.Peer
@@ -203,19 +208,16 @@ func newFixture(t *testing.T) *fixture {
 		peer: transporttest.SymmetricPeer(), camo: &transporttest.Recorder{},
 	}
 	f.table = transport.NewPeerTable(f.peer.PeerLink)
-	f.listen("127.0.0.1:0")
-	f.tap = newTap(t, f.listener.Addr())
+	f.listen("")
+	f.tap = newTap(t, f.listener.Addr(), func() net.PacketConn { return f.net.listen("") })
 	return f
 }
 
 func (f *fixture) listen(address string) {
 	f.t.Helper()
-	l, err := f.tr.Listen(context.Background(), transport.ListenConfig{Address: address}, transport.Admission{Peers: f.table, Camouflage: f.camo})
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	l := newListener(f.tr, f.net.listen(address), f.table, f.camo, startedAt(f.tr))
 	f.t.Cleanup(func() { _ = l.Close() })
-	f.listener = l.(*Listener)
+	f.listener = l
 }
 
 // restart closes the listener and starts another on the same address.
@@ -227,11 +229,8 @@ func (f *fixture) restart() {
 }
 
 func (f *fixture) dialWith(tr *Transport) transport.Link {
-	f.t.Helper()
-	l, err := tr.Dial(context.Background(), f.tap.addr(), transport.DialConfig{Credential: f.peer.Credential})
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	c := f.net.dial(f.tap.addr())
+	l := tr.dialOn(c, c, transport.DialConfig{Credential: f.peer.Credential, Shaping: f.peer.Shaping})
 	f.t.Cleanup(func() { _ = l.Close() })
 	return l
 }
@@ -301,15 +300,12 @@ func expectNoPacket(t *testing.T, ch <-chan []byte) {
 	}
 }
 
-// waitFor polls cond until it holds or wait runs out.
-func waitFor(t *testing.T, what string, cond func() bool) {
+// happened checks cond once everything in the bubble is idle.
+func happened(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(wait)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: never happened", what)
-		}
-		time.Sleep(time.Millisecond)
+	synctest.Wait()
+	if !cond() {
+		t.Fatalf("%s: never happened", what)
 	}
 }
 

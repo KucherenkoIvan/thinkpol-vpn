@@ -542,7 +542,8 @@ func (p *pair) direct6Expires(t *testing.T) (time.Duration, bool) {
 var expiresRE = regexp.MustCompile(`expires ((?:[0-9]+[hms]+)+)`)
 
 // waitDirect6 polls direct6's element until done says so, within, and
-// returns its last expiry; the failure shows the last state read.
+// returns its last expiry; the failure shows the last state read. It polls
+// because the kernel sends no event when an element expires.
 func (p *pair) waitDirect6(t *testing.T, within time.Duration, what string, done func(left time.Duration, ok bool) bool) time.Duration {
 	t.Helper()
 	deadline := time.Now().Add(within)
@@ -554,7 +555,7 @@ func (p *pair) waitDirect6(t *testing.T, within time.Duration, what string, done
 		if time.Now().After(deadline) {
 			t.Fatalf("%s: not within %v; direct6's element present %v, expiring in %v", what, within, ok, left)
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond) //nolint:forbidigo // no event, see above
 	}
 }
 
@@ -605,6 +606,10 @@ func tunnel(t *testing.T, p *pair) {
 	t.Helper()
 	p.ip(t, p.dev, "link", "del", "thinkpol0")
 	p.ip(t, p.dev, "link", "add", "thinkpol0", "type", "veth", "peer", "name", "tun0", "netns", p.gw)
+	// Neighbour discovery on the link would wait for its link-local
+	// addresses' duplicate address detection.
+	sysctl(t, p.dev, "net.ipv6.conf.thinkpol0.accept_dad=0")
+	sysctl(t, p.gw, "net.ipv6.conf.tun0.accept_dad=0")
 	for _, args := range [][]string{
 		{"link", "set", "thinkpol0", "up"},
 		{"addr", "add", "10.88.0.1/30", "dev", "thinkpol0"},
@@ -624,16 +629,6 @@ func tunnel(t *testing.T, p *pair) {
 		{"-6", "rule", "add", "from", foreign6, "lookup", "88"},
 	} {
 		p.ip(t, p.gw, args...)
-	}
-	// Neighbour discovery on the link waits for the link-local
-	// addresses' DAD.
-	deadline := time.Now().Add(10 * time.Second)
-	for p.ip(t, p.dev, "-6", "addr", "show", "dev", "thinkpol0", "tentative") != "" ||
-		p.ip(t, p.gw, "-6", "addr", "show", "dev", "tun0", "tentative") != "" {
-		if time.Now().After(deadline) {
-			t.Fatal("the TUN's link-local addresses are still tentative")
-		}
-		time.Sleep(100 * time.Millisecond)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
@@ -679,53 +680,55 @@ func TestInstallUnderLaunchd(t *testing.T) {
 // that outlasts the wait, or a bootout that fails with the daemon still
 // there, is an error, and nothing is bootstrapped over it.
 func TestLaunchdWaitsForTheDaemonToGo(t *testing.T) {
-	h := newFakeHost(t)
-	l := Launchd{StopWait: 50 * time.Millisecond, Poll: time.Millisecond}
-	in, _ := h.installer(l)
-	ctx := context.Background()
-	if err := in.Install(ctx, Options{}); err != nil {
-		t.Fatal(err)
-	}
-	h.goneAfter = 1 << 30
-	if err := in.Install(ctx, Options{}); err == nil || !strings.Contains(err.Error(), "still has") {
-		t.Fatalf("got %v", err)
-	}
-	if h.loaded {
-		t.Fatal("bootstrapped over a daemon still going")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newFakeHost(t)
+		l := Launchd{StopWait: 50 * time.Millisecond, Poll: time.Millisecond}
+		in, _ := h.installer(l)
+		ctx := context.Background()
+		if err := in.Install(ctx, Options{}); err != nil {
+			t.Fatal(err)
+		}
+		h.goneAfter = 1 << 30
+		if err := in.Install(ctx, Options{}); err == nil || !strings.Contains(err.Error(), "still has") {
+			t.Fatalf("got %v", err)
+		}
+		if h.loaded {
+			t.Fatal("bootstrapped over a daemon still going")
+		}
 
-	h = newFakeHost(t)
-	in, _ = h.installer(l)
-	if err := in.Install(ctx, Options{}); err != nil {
-		t.Fatal(err)
-	}
-	h.failNext["launchctl bootout"] = 1
-	if err := in.Uninstall(ctx, false); err == nil || !strings.Contains(err.Error(), "bootout") {
-		t.Fatalf("got %v", err)
-	}
-	if _, _, ok := h.file(PlistPath); !ok {
-		t.Fatal("the plist was removed under a daemon still loaded")
-	}
+		h = newFakeHost(t)
+		in, _ = h.installer(l)
+		if err := in.Install(ctx, Options{}); err != nil {
+			t.Fatal(err)
+		}
+		h.failNext["launchctl bootout"] = 1
+		if err := in.Uninstall(ctx, false); err == nil || !strings.Contains(err.Error(), "bootout") {
+			t.Fatalf("got %v", err)
+		}
+		if _, _, ok := h.file(PlistPath); !ok {
+			t.Fatal("the plist was removed under a daemon still loaded")
+		}
 
-	// A bootout that says "in progress" while the daemon goes all the
-	// same: the wait decides, and the reinstall goes on.
-	h.failNext["launchctl bootout"] = 0
-	h.bootoutFails, h.goneAfter = true, 2
-	if err := in.Install(ctx, Options{}); err != nil || !h.loaded {
-		t.Fatalf("after a slow bootout: %v, loaded %v", err, h.loaded)
-	}
-	// A print that fails for another reason isn't "gone": the stop fails,
-	// and uninstall leaves the plist and the binary.
-	h.bootoutFails, h.printFails = false, true
-	if err := in.Uninstall(ctx, false); err == nil || !strings.Contains(err.Error(), "not permitted") {
-		t.Fatalf("got %v", err)
-	}
-	if _, _, ok := h.file(PlistPath); !ok {
-		t.Fatal("the plist was removed while launchd couldn't be asked")
-	}
-	if _, _, ok := h.file(BinaryPath); !ok {
-		t.Fatal("the binary was removed while launchd couldn't be asked")
-	}
+		// A bootout that says "in progress" while the daemon goes all the
+		// same: the wait decides, and the reinstall goes on.
+		h.failNext["launchctl bootout"] = 0
+		h.bootoutFails, h.goneAfter = true, 2
+		if err := in.Install(ctx, Options{}); err != nil || !h.loaded {
+			t.Fatalf("after a slow bootout: %v, loaded %v", err, h.loaded)
+		}
+		// A print that fails for another reason isn't "gone": the stop fails,
+		// and uninstall leaves the plist and the binary.
+		h.bootoutFails, h.printFails = false, true
+		if err := in.Uninstall(ctx, false); err == nil || !strings.Contains(err.Error(), "not permitted") {
+			t.Fatalf("got %v", err)
+		}
+		if _, _, ok := h.file(PlistPath); !ok {
+			t.Fatal("the plist was removed while launchd couldn't be asked")
+		}
+		if _, _, ok := h.file(BinaryPath); !ok {
+			t.Fatal("the binary was removed while launchd couldn't be asked")
+		}
+	})
 }
 
 func TestInstallRefusesBeforeChangingAnything(t *testing.T) {
@@ -1158,26 +1161,28 @@ func TestSystemdStateIsOnlyWhatSystemdSaid(t *testing.T) {
 // doesn't hold the real error back, and an install whose context ended
 // still asks.
 func TestTheStateHasAWaitOfItsOwn(t *testing.T) {
-	wedged := Installer{System: Systemd{}, Run: func(ctx context.Context, _ string, _ ...string) (string, error) {
-		<-ctx.Done()
-		return "", ctx.Err()
-	}}
-	start := time.Now()
-	if got := wedged.leftAfter(context.Background(), false); !strings.Contains(got, "couldn't be asked") || time.Since(start) > 3*stateWait {
-		t.Fatalf("%q after %v", got, time.Since(start))
-	}
-	answering := Installer{System: Systemd{}, Run: func(ctx context.Context, _ string, args ...string) (string, error) {
-		if ctx.Err() != nil {
+	synctest.Test(t, func(t *testing.T) {
+		wedged := Installer{System: Systemd{}, Run: func(ctx context.Context, _ string, _ ...string) (string, error) {
+			<-ctx.Done()
 			return "", ctx.Err()
+		}}
+		start := time.Now()
+		if got := wedged.leftAfter(context.Background(), false); !strings.Contains(got, "couldn't be asked") || time.Since(start) != stateWait {
+			t.Fatalf("%q after %v", got, time.Since(start))
 		}
-		if args[0] == "is-enabled" {
-			return "enabled\n", nil
+		answering := Installer{System: Systemd{}, Run: func(ctx context.Context, _ string, args ...string) (string, error) {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			if args[0] == "is-enabled" {
+				return "enabled\n", nil
+			}
+			return "inactive\n", nil
+		}}
+		ended, cancel := context.WithCancel(context.Background())
+		cancel()
+		if got := answering.leftAfter(ended, true); !strings.Contains(got, "systemd reports the unit enabled and inactive") {
+			t.Fatalf("with the install's context ended: %q", got)
 		}
-		return "inactive\n", nil
-	}}
-	ended, cancel := context.WithCancel(context.Background())
-	cancel()
-	if got := answering.leftAfter(ended, true); !strings.Contains(got, "systemd reports the unit enabled and inactive") {
-		t.Fatalf("with the install's context ended: %q", got)
-	}
+	})
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
@@ -266,26 +268,28 @@ func TestAnUpdateToABinaryThatWorksHolds(t *testing.T) {
 	v1, v2 := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v2", "linux/amd64", "works")
 	for name, sys := range managers {
 		t.Run(name, func(t *testing.T) {
-			h := newUpdateHost(t, sys, v1)
-			def, _, _ := h.file(sys.DefinitionPath())
-			if err := h.up.Update(context.Background(), h.candidate("v2", v2), false); err != nil {
-				t.Fatalf("%v\n%s", err, h.out)
-			}
-			h.expect(v2, v1)
-			_, mode, _ := h.file(PreviousPath)
-			if mode.Perm() != 0o755 {
-				t.Fatalf("the previous binary's mode %v, want the installed one's", mode)
-			}
-			if now, _, _ := h.file(sys.DefinitionPath()); !bytes.Equal(now, def) {
-				t.Fatalf("the definition changed:\n%s", now)
-			}
-			if st, err := h.agent(context.Background()); err != nil || st.Tunnel != agent.TunnelRunning || st.Version != "v2" {
-				t.Fatalf("the agent: %+v, %v", st, err)
-			}
-			h.noStaging()
-			if !strings.Contains(h.out.String(), "update: v1 → v2\n") || !strings.Contains(h.out.String(), "update done: the agent runs v2, back") {
-				t.Fatalf("said:\n%s", h.out)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				h := newUpdateHost(t, sys, v1)
+				def, _, _ := h.file(sys.DefinitionPath())
+				if err := h.up.Update(context.Background(), h.candidate("v2", v2), false); err != nil {
+					t.Fatalf("%v\n%s", err, h.out)
+				}
+				h.expect(v2, v1)
+				_, mode, _ := h.file(PreviousPath)
+				if mode.Perm() != 0o755 {
+					t.Fatalf("the previous binary's mode %v, want the installed one's", mode)
+				}
+				if now, _, _ := h.file(sys.DefinitionPath()); !bytes.Equal(now, def) {
+					t.Fatalf("the definition changed:\n%s", now)
+				}
+				if st, err := h.agent(context.Background()); err != nil || st.Tunnel != agent.TunnelRunning || st.Version != "v2" {
+					t.Fatalf("the agent: %+v, %v", st, err)
+				}
+				h.noStaging()
+				if !strings.Contains(h.out.String(), "update: v1 → v2\n") || !strings.Contains(h.out.String(), "update done: the agent runs v2, back") {
+					t.Fatalf("said:\n%s", h.out)
+				}
+			})
 		})
 	}
 }
@@ -296,31 +300,34 @@ func TestAFailedUpdatePutsTheInstalledBinaryBack(t *testing.T) {
 		for _, mode := range []agent.Mode{agent.ModeDevice, agent.ModeServer} {
 			for name, sys := range managers {
 				t.Run(behaviour+"/"+string(mode)+"/"+name, func(t *testing.T) {
-					h := newUpdateHost(t, sys, v1)
-					h.mode, h.spaces = mode, []string{"space-a"}
-					// An earlier update's previous binary stays the previous.
-					older := fakeBinary("v0", "linux/amd64", "works")
-					h.write(PreviousPath, older)
-					v2 := fakeBinary("v2", "linux/amd64", behaviour)
-					err := h.up.Update(context.Background(), h.candidate("v2", v2), false)
-					if err == nil || !strings.Contains(err.Error(), "rolled back") || !strings.Contains(err.Error(), "wasn't back as it was") {
-						t.Fatalf("got %v, want a rollback\n%s", err, h.out)
-					}
-					// The agent's error is told, not wrapped: the CLI's exit
-					// status is the update's failure, not the service down.
-					if errors.Is(err, errRefused) || errors.Is(err, ErrNotBack) {
-						t.Fatalf("the rollback's error wraps the agent's or says the node isn't back: %v", err)
-					}
-					h.expect(v1, older)
-					st, err := h.agent(context.Background())
-					want := agent.TunnelRunning
-					if mode == agent.ModeServer {
-						want = agent.TunnelServing
-					}
-					if err != nil || st.Tunnel != want || st.Version != "v1" {
-						t.Fatalf("the agent after the rollback: %+v, %v", st, err)
-					}
-					h.noStaging()
+					t.Parallel() // it waits for the disk
+					synctest.Test(t, func(t *testing.T) {
+						h := newUpdateHost(t, sys, v1)
+						h.mode, h.spaces = mode, []string{"space-a"}
+						// An earlier update's previous binary stays the previous.
+						older := fakeBinary("v0", "linux/amd64", "works")
+						h.write(PreviousPath, older)
+						v2 := fakeBinary("v2", "linux/amd64", behaviour)
+						err := h.up.Update(context.Background(), h.candidate("v2", v2), false)
+						if err == nil || !strings.Contains(err.Error(), "rolled back") || !strings.Contains(err.Error(), "wasn't back as it was") {
+							t.Fatalf("got %v, want a rollback\n%s", err, h.out)
+						}
+						// The agent's error is told, not wrapped: the CLI's exit
+						// status is the update's failure, not the service down.
+						if errors.Is(err, errRefused) || errors.Is(err, ErrNotBack) {
+							t.Fatalf("the rollback's error wraps the agent's or says the node isn't back: %v", err)
+						}
+						h.expect(v1, older)
+						st, err := h.agent(context.Background())
+						want := agent.TunnelRunning
+						if mode == agent.ModeServer {
+							want = agent.TunnelServing
+						}
+						if err != nil || st.Tunnel != want || st.Version != "v1" {
+							t.Fatalf("the agent after the rollback: %+v, %v", st, err)
+						}
+						h.noStaging()
+					})
 				})
 			}
 		}
@@ -330,77 +337,87 @@ func TestAFailedUpdatePutsTheInstalledBinaryBack(t *testing.T) {
 // A server whose workers keep being started again isn't back, however
 // long each stays ready.
 func TestAnUpdateWhoseWorkersRestartIsntTaken(t *testing.T) {
-	h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "works"))
-	h.mode, h.spaces = agent.ModeServer, []string{"space-a"}
-	err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "restarts-workers")), false)
-	if err == nil || !strings.Contains(err.Error(), "rolled back") || !strings.Contains(err.Error(), "hadn't stayed so") {
-		t.Fatalf("got %v, want a rollback\n%s", err, h.out)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "works"))
+		h.mode, h.spaces = agent.ModeServer, []string{"space-a"}
+		err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "restarts-workers")), false)
+		if err == nil || !strings.Contains(err.Error(), "rolled back") || !strings.Contains(err.Error(), "hadn't stayed so") {
+			t.Fatalf("got %v, want a rollback\n%s", err, h.out)
+		}
+	})
 }
 
 func TestRollbackToggles(t *testing.T) {
-	v1, v2 := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v2", "linux/amd64", "works")
-	h := newUpdateHost(t, Systemd{}, v1)
-	ctx := context.Background()
-	if err := h.up.Update(ctx, h.candidate("v2", v2), false); err != nil {
-		t.Fatal(err)
-	}
-	for i, want := range [][2][]byte{{v1, v2}, {v2, v1}} {
-		h.out.Reset()
-		if err := h.up.Rollback(ctx); err != nil {
-			t.Fatalf("rollback %d: %v\n%s", i, err, h.out)
+	synctest.Test(t, func(t *testing.T) {
+		v1, v2 := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v2", "linux/amd64", "works")
+		h := newUpdateHost(t, Systemd{}, v1)
+		ctx := context.Background()
+		if err := h.up.Update(ctx, h.candidate("v2", v2), false); err != nil {
+			t.Fatal(err)
 		}
-		h.expect(want[0], want[1])
-		h.noStaging()
-	}
-	if !strings.Contains(h.out.String(), "rollback: v1 → v2\n") {
-		t.Fatalf("said:\n%s", h.out)
-	}
+		for i, want := range [][2][]byte{{v1, v2}, {v2, v1}} {
+			h.out.Reset()
+			if err := h.up.Rollback(ctx); err != nil {
+				t.Fatalf("rollback %d: %v\n%s", i, err, h.out)
+			}
+			h.expect(want[0], want[1])
+			h.noStaging()
+		}
+		if !strings.Contains(h.out.String(), "rollback: v1 → v2\n") {
+			t.Fatalf("said:\n%s", h.out)
+		}
+	})
 }
 
 // Each binary installs itself: a rollback to a binary whose definition
 // differs writes that binary's definition back.
 func TestARollbackPutsBackTheOldBinarysDefinition(t *testing.T) {
-	h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "works"))
-	old, _, _ := h.file(UnitPath)
-	if err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "other-unit")), false); err != nil {
-		t.Fatalf("%v\n%s", err, h.out)
-	}
-	if now, _, _ := h.file(UnitPath); bytes.Equal(now, old) || !bytes.Contains(now, []byte(testCrashTrace+".other")) {
-		t.Fatalf("the new binary's definition isn't installed:\n%s", now)
-	}
-	if err := h.up.Rollback(context.Background()); err != nil {
-		t.Fatalf("%v\n%s", err, h.out)
-	}
-	if now, _, _ := h.file(UnitPath); !bytes.Equal(now, old) {
-		t.Fatalf("the old binary's definition isn't back:\n%s", now)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "works"))
+		old, _, _ := h.file(UnitPath)
+		if err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "other-unit")), false); err != nil {
+			t.Fatalf("%v\n%s", err, h.out)
+		}
+		if now, _, _ := h.file(UnitPath); bytes.Equal(now, old) || !bytes.Contains(now, []byte(testCrashTrace+".other")) {
+			t.Fatalf("the new binary's definition isn't installed:\n%s", now)
+		}
+		if err := h.up.Rollback(context.Background()); err != nil {
+			t.Fatalf("%v\n%s", err, h.out)
+		}
+		if now, _, _ := h.file(UnitPath); !bytes.Equal(now, old) {
+			t.Fatalf("the old binary's definition isn't back:\n%s", now)
+		}
+	})
 }
 
 // A rollback is waited on as an update is: one to a previous binary that
 // doesn't come back puts the installed one back.
 func TestAFailedRollbackPutsTheInstalledBinaryBack(t *testing.T) {
-	v2 := fakeBinary("v2", "linux/amd64", "works")
-	h := newUpdateHost(t, Systemd{}, v2)
-	broken := fakeBinary("v1", "linux/amd64", "wont-start")
-	h.write(PreviousPath, broken)
-	if err := h.up.Rollback(context.Background()); err == nil || !strings.Contains(err.Error(), "rolled back") {
-		t.Fatalf("got %v\n%s", err, h.out)
-	}
-	h.expect(v2, broken)
-	h.noStaging()
+	synctest.Test(t, func(t *testing.T) {
+		v2 := fakeBinary("v2", "linux/amd64", "works")
+		h := newUpdateHost(t, Systemd{}, v2)
+		broken := fakeBinary("v1", "linux/amd64", "wont-start")
+		h.write(PreviousPath, broken)
+		if err := h.up.Rollback(context.Background()); err == nil || !strings.Contains(err.Error(), "rolled back") {
+			t.Fatalf("got %v\n%s", err, h.out)
+		}
+		h.expect(v2, broken)
+		h.noStaging()
+	})
 }
 
 // A member who left the device disconnected gets it back disconnected.
 func TestAnUpdateKeepsADisconnectedDeviceDisconnected(t *testing.T) {
-	h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "works"))
-	h.connected = false
-	if err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false); err != nil {
-		t.Fatalf("%v\n%s", err, h.out)
-	}
-	if st, err := h.agent(context.Background()); err != nil || st.Tunnel != agent.TunnelStopped {
-		t.Fatalf("the agent: %+v, %v", st, err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "works"))
+		h.connected = false
+		if err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false); err != nil {
+			t.Fatalf("%v\n%s", err, h.out)
+		}
+		if st, err := h.agent(context.Background()); err != nil || st.Tunnel != agent.TunnelStopped {
+			t.Fatalf("the agent: %+v, %v", st, err)
+		}
+	})
 }
 
 // backCase is one row of notBackReason's tests: the agent before (known:
@@ -472,47 +489,53 @@ func TestBackAsItWasIsTheVersionAndNoCrash(t *testing.T) {
 // An agent that didn't answer before the update is waited on only until
 // it answers.
 func TestAnAgentThatDidntAnswerIsWaitedOnUntilItAnswers(t *testing.T) {
-	h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "wont-start"))
-	if err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false); err != nil {
-		t.Fatalf("%v\n%s", err, h.out)
-	}
-	if !strings.Contains(h.out.String(), "waits only for it to answer") {
-		t.Fatalf("said:\n%s", h.out)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "wont-start"))
+		if err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false); err != nil {
+			t.Fatalf("%v\n%s", err, h.out)
+		}
+		if !strings.Contains(h.out.String(), "waits only for it to answer") {
+			t.Fatalf("said:\n%s", h.out)
+		}
+	})
 }
 
 // The new binary installed and failing, then the old one installed again
 // and failing to start too: the node isn't back, but the old binary is
 // installed again and the previous as it was.
 func TestAnUpdateThatCantInstallAndCantPutBackSaysBoth(t *testing.T) {
-	v1, older := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
-	h := newUpdateHost(t, Systemd{}, v1)
-	h.write(PreviousPath, older)
-	h.failNext["systemctl restart"] = 2
-	err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
-	if !errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "installed again, but its agent isn't back either") {
-		t.Fatalf("got %v\n%s", err, h.out)
-	}
-	h.expect(v1, older)
-	h.noStaging()
+	synctest.Test(t, func(t *testing.T) {
+		v1, older := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
+		h := newUpdateHost(t, Systemd{}, v1)
+		h.write(PreviousPath, older)
+		h.failNext["systemctl restart"] = 2
+		err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
+		if !errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "installed again, but its agent isn't back either") {
+			t.Fatalf("got %v\n%s", err, h.out)
+		}
+		h.expect(v1, older)
+		h.noStaging()
+	})
 }
 
 // The old binary installed again, but its agent doesn't come back either.
 func TestAPutBackWhoseAgentIsntBackSaysSo(t *testing.T) {
-	v1, older := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
-	h := newUpdateHost(t, Systemd{}, v1)
-	h.write(PreviousPath, older)
-	h.up.step = func(name string) {
-		if name == "installed" {
-			h.down = func(bin []byte) bool { return bytes.Equal(bin, v1) }
+	synctest.Test(t, func(t *testing.T) {
+		v1, older := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
+		h := newUpdateHost(t, Systemd{}, v1)
+		h.write(PreviousPath, older)
+		h.up.step = func(name string) {
+			if name == "installed" {
+				h.down = func(bin []byte) bool { return bytes.Equal(bin, v1) }
+			}
 		}
-	}
-	err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "wont-start")), false)
-	if !errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "its agent isn't back either") {
-		t.Fatalf("got %v\n%s", err, h.out)
-	}
-	h.expect(v1, older)
-	h.noStaging()
+		err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "wont-start")), false)
+		if !errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "its agent isn't back either") {
+			t.Fatalf("got %v\n%s", err, h.out)
+		}
+		h.expect(v1, older)
+		h.noStaging()
+	})
 }
 
 // The replaced binary's own install failing before it changes anything
@@ -520,193 +543,211 @@ func TestAPutBackWhoseAgentIsntBackSaysSo(t *testing.T) {
 // replaced one's bytes safe as the previous, and the run recorded: a
 // rollback puts the replaced one back.
 func TestAPutBackThatFailsKeepsTheReplacedBinary(t *testing.T) {
-	v1, older := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
-	v2 := fakeBinary("v2", "linux/amd64", "wont-start")
-	h := newUpdateHost(t, Systemd{}, v1)
-	h.write(PreviousPath, older)
-	h.refuseInstall = func(p string) bool { return p == PreviousPath }
-	err := h.up.Update(context.Background(), h.candidate("v2", v2), false)
-	if !errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "putting the binary it replaced back failed too") || !strings.Contains(err.Error(), PreviousPath) {
-		t.Fatalf("got %v\n%s", err, h.out)
-	}
-	h.expect(v2, v1)
-	h.refuseInstall = nil
-	if err := h.up.Update(context.Background(), h.candidate("v3", fakeBinary("v3", "linux/amd64", "works")), false); err == nil || !strings.Contains(err.Error(), "interrupted") {
-		t.Fatalf("an update after it: %v, want a refusal naming the interrupted one", err)
-	}
-	h.expect(v2, v1)
-	if err := h.up.Rollback(context.Background()); err != nil {
-		t.Fatalf("%v\n%s", err, h.out)
-	}
-	h.expect(v1, v2)
-	h.noStaging()
+	synctest.Test(t, func(t *testing.T) {
+		v1, older := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
+		v2 := fakeBinary("v2", "linux/amd64", "wont-start")
+		h := newUpdateHost(t, Systemd{}, v1)
+		h.write(PreviousPath, older)
+		h.refuseInstall = func(p string) bool { return p == PreviousPath }
+		err := h.up.Update(context.Background(), h.candidate("v2", v2), false)
+		if !errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "putting the binary it replaced back failed too") || !strings.Contains(err.Error(), PreviousPath) {
+			t.Fatalf("got %v\n%s", err, h.out)
+		}
+		h.expect(v2, v1)
+		h.refuseInstall = nil
+		if err := h.up.Update(context.Background(), h.candidate("v3", fakeBinary("v3", "linux/amd64", "works")), false); err == nil || !strings.Contains(err.Error(), "interrupted") {
+			t.Fatalf("an update after it: %v, want a refusal naming the interrupted one", err)
+		}
+		h.expect(v2, v1)
+		if err := h.up.Rollback(context.Background()); err != nil {
+			t.Fatalf("%v\n%s", err, h.out)
+		}
+		h.expect(v1, v2)
+		h.noStaging()
+	})
 }
 
 // A candidate whose install refuses before it replaces anything leaves
 // the agent running as it was: it isn't installed again, and the update
 // doesn't say putting it back failed.
 func TestARefusedInstallLeavesTheAgentAlone(t *testing.T) {
-	v1, older := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
-	h := newUpdateHost(t, Systemd{}, v1)
-	h.write(PreviousPath, older)
-	h.refuseInstall = func(p string) bool { return strings.Contains(p, ".thinkpol.staged-") }
-	err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
-	if err == nil || errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "never replaced") {
-		t.Fatalf("got %v\n%s", err, h.out)
-	}
-	if h.installs != 1 {
-		t.Fatalf("%d installs, want the candidate's alone", h.installs)
-	}
-	h.expect(v1, older)
-	h.noStaging()
+	synctest.Test(t, func(t *testing.T) {
+		v1, older := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
+		h := newUpdateHost(t, Systemd{}, v1)
+		h.write(PreviousPath, older)
+		h.refuseInstall = func(p string) bool { return strings.Contains(p, ".thinkpol.staged-") }
+		err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
+		if err == nil || errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "never replaced") {
+			t.Fatalf("got %v\n%s", err, h.out)
+		}
+		if h.installs != 1 {
+			t.Fatalf("%d installs, want the candidate's alone", h.installs)
+		}
+		h.expect(v1, older)
+		h.noStaging()
+	})
 }
 
 // On a node without a config.json an update and a rollback say so, with
 // what to run, and the running agent is never stopped: its next start would
 // be refused.
 func TestAnUpdateWithoutAConfigLeavesTheAgentAlone(t *testing.T) {
-	v1, v0 := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
-	h := newUpdateHost(t, Systemd{}, v1)
-	h.write(PreviousPath, v0)
-	dir := trusteddirtest.TempDir(t)
-	cfg := agent.Config{ConfigPath: filepath.Join(dir, agent.ConfigFile), DataDir: dir, CacheDir: dir}
-	h.ready = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(cfg, init) }
-	h.onRead = func() {
-		if !h.running() {
-			t.Error("the agent was stopped")
+	synctest.Test(t, func(t *testing.T) {
+		v1, v0 := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
+		h := newUpdateHost(t, Systemd{}, v1)
+		h.write(PreviousPath, v0)
+		dir := trusteddirtest.TempDir(t)
+		cfg := agent.Config{ConfigPath: filepath.Join(dir, agent.ConfigFile), DataDir: dir, CacheDir: dir}
+		h.ready = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(cfg, init) }
+		h.onRead = func() {
+			if !h.running() {
+				t.Error("the agent was stopped")
+			}
 		}
-	}
-	for name, run := range map[string]func() error{
-		"update": func() error {
-			return h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
-		},
-		"update -force": func() error { return h.up.Update(context.Background(), h.candidate("v1", v1), true) },
-		"rollback":      func() error { return h.up.Rollback(context.Background()) },
-	} {
-		h.stops = 0
-		err := run()
-		if err == nil || errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "no "+cfg.ConfigPath+": write one with `thinkpol config init") {
-			t.Errorf("%s: %v\n%s", name, err, h.out)
+		for name, run := range map[string]func() error{
+			"update": func() error {
+				return h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
+			},
+			"update -force": func() error { return h.up.Update(context.Background(), h.candidate("v1", v1), true) },
+			"rollback":      func() error { return h.up.Rollback(context.Background()) },
+		} {
+			h.stops = 0
+			err := run()
+			if err == nil || errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "no "+cfg.ConfigPath+": write one with `thinkpol config init") {
+				t.Errorf("%s: %v\n%s", name, err, h.out)
+			}
+			if h.stops != 0 {
+				t.Errorf("%s stopped the agent %d times", name, h.stops)
+			}
+			h.expect(v1, v0)
 		}
-		if h.stops != 0 {
-			t.Errorf("%s stopped the agent %d times", name, h.stops)
-		}
-		h.expect(v1, v0)
-	}
+	})
 }
 
 // Ctrl-C (ctx cancelled) during the wait puts the replaced binary back,
 // to its end.
 func TestAnUpdateInterruptedDuringTheWaitRollsBack(t *testing.T) {
-	v1, older := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
-	h := newUpdateHost(t, Systemd{}, v1)
-	h.write(PreviousPath, older)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	h.up.step = func(name string) {
-		if name == "installed" {
-			h.onRead = func() { cancel() }
+	synctest.Test(t, func(t *testing.T) {
+		v1, older := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
+		h := newUpdateHost(t, Systemd{}, v1)
+		h.write(PreviousPath, older)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		h.up.step = func(name string) {
+			if name == "installed" {
+				h.onRead = func() { cancel() }
+			}
 		}
-	}
-	err := h.up.Update(ctx, h.candidate("v2", fakeBinary("v2", "linux/amd64", "never-connects")), false)
-	if err == nil || errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "interrupted") || !strings.Contains(err.Error(), "rolled back") {
-		t.Fatalf("got %v\n%s", err, h.out)
-	}
-	h.expect(v1, older)
-	if st, err := h.agent(context.Background()); err != nil || st.Version != "v1" || st.Tunnel != agent.TunnelRunning {
-		t.Fatalf("the agent: %+v, %v", st, err)
-	}
-	h.noStaging()
+		err := h.up.Update(ctx, h.candidate("v2", fakeBinary("v2", "linux/amd64", "never-connects")), false)
+		if err == nil || errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "interrupted") || !strings.Contains(err.Error(), "rolled back") {
+			t.Fatalf("got %v\n%s", err, h.out)
+		}
+		h.expect(v1, older)
+		if st, err := h.agent(context.Background()); err != nil || st.Version != "v1" || st.Tunnel != agent.TunnelRunning {
+			t.Fatalf("the agent: %+v, %v", st, err)
+		}
+		h.noStaging()
+	})
 }
 
 // Ctrl-C once the replaced binary is kept: the candidate's install isn't
 // killed halfway, and the replaced binary goes back on.
 func TestAnUpdateInterruptedBeforeTheInstallRollsBack(t *testing.T) {
-	v1, older := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
-	h := newUpdateHost(t, Systemd{}, v1)
-	h.write(PreviousPath, older)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	h.up.step = func(name string) {
-		if name == "linked" {
-			cancel()
+	synctest.Test(t, func(t *testing.T) {
+		v1, older := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
+		h := newUpdateHost(t, Systemd{}, v1)
+		h.write(PreviousPath, older)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		h.up.step = func(name string) {
+			if name == "linked" {
+				cancel()
+			}
 		}
-	}
-	err := h.up.Update(ctx, h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
-	if err == nil || !strings.Contains(err.Error(), "interrupted") || !strings.Contains(err.Error(), "rolled back: the binary it replaced runs again") {
-		t.Fatalf("got %v\n%s", err, h.out)
-	}
-	if h.installs != 2 {
-		t.Fatalf("%d installs, want the candidate's and the put back's", h.installs)
-	}
-	h.expect(v1, older)
-	h.noStaging()
+		err := h.up.Update(ctx, h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
+		if err == nil || !strings.Contains(err.Error(), "interrupted") || !strings.Contains(err.Error(), "rolled back: the binary it replaced runs again") {
+			t.Fatalf("got %v\n%s", err, h.out)
+		}
+		if h.installs != 2 {
+			t.Fatalf("%d installs, want the candidate's and the put back's", h.installs)
+		}
+		h.expect(v1, older)
+		h.noStaging()
+	})
 }
 
 // -force installs the installed binary again, as an update, and leaves
 // the previous binary alone.
 func TestForceInstallsTheSameBinaryAgain(t *testing.T) {
-	v1, older := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
-	h := newUpdateHost(t, Systemd{}, v1)
-	h.write(PreviousPath, older)
-	if err := h.up.Update(context.Background(), h.candidate("v1", v1), true); err != nil {
-		t.Fatalf("%v\n%s", err, h.out)
-	}
-	h.expect(v1, older)
-	if h.installs != 1 {
-		t.Fatalf("%d installs", h.installs)
-	}
-	if !strings.Contains(h.out.String(), "v1 → v1 (the same binary)") {
-		t.Fatalf("said:\n%s", h.out)
-	}
-	h.noStaging()
+	synctest.Test(t, func(t *testing.T) {
+		v1, older := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
+		h := newUpdateHost(t, Systemd{}, v1)
+		h.write(PreviousPath, older)
+		if err := h.up.Update(context.Background(), h.candidate("v1", v1), true); err != nil {
+			t.Fatalf("%v\n%s", err, h.out)
+		}
+		h.expect(v1, older)
+		if h.installs != 1 {
+			t.Fatalf("%d installs", h.installs)
+		}
+		if !strings.Contains(h.out.String(), "v1 → v1 (the same binary)") {
+			t.Fatalf("said:\n%s", h.out)
+		}
+		h.noStaging()
+	})
 }
 
 // A forced install of the installed binary that fails with the agent
 // stopped says the node isn't back.
 func TestAForcedInstallThatLeavesTheAgentDownSaysSo(t *testing.T) {
-	v1 := fakeBinary("v1", "linux/amd64", "works")
-	h := newUpdateHost(t, Systemd{}, v1)
-	h.failNext["systemctl restart"] = 1
-	if err := h.up.Update(context.Background(), h.candidate("v1", v1), true); !errors.Is(err, ErrNotBack) {
-		t.Fatalf("got %v\n%s", err, h.out)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		v1 := fakeBinary("v1", "linux/amd64", "works")
+		h := newUpdateHost(t, Systemd{}, v1)
+		h.failNext["systemctl restart"] = 1
+		if err := h.up.Update(context.Background(), h.candidate("v1", v1), true); !errors.Is(err, ErrNotBack) {
+			t.Fatalf("got %v\n%s", err, h.out)
+		}
+	})
 }
 
 // Two updates at once: the second is refused while the first holds the
 // lock, changing nothing.
 func TestAnUpdateWaitsForNoOtherUpdate(t *testing.T) {
-	v1 := fakeBinary("v1", "linux/amd64", "works")
-	h := newUpdateHost(t, Systemd{}, v1)
-	j, err := openJournal(filepath.Join(h.root, journalPath))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer j.close()
-	for name, run := range map[string]func() error{
-		"update": func() error {
-			return h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
-		},
-		"rollback": func() error { return h.up.Rollback(context.Background()) },
-	} {
-		if err := run(); !errors.Is(err, ErrUpdateRunning) {
-			t.Fatalf("%s: got %v, want ErrUpdateRunning", name, err)
+	synctest.Test(t, func(t *testing.T) {
+		v1 := fakeBinary("v1", "linux/amd64", "works")
+		h := newUpdateHost(t, Systemd{}, v1)
+		j, err := openJournal(filepath.Join(h.root, journalPath))
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	h.expect(v1, nil)
-	if h.installs != 0 {
-		t.Fatalf("%d installs", h.installs)
-	}
+		defer j.close()
+		for name, run := range map[string]func() error{
+			"update": func() error {
+				return h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
+			},
+			"rollback": func() error { return h.up.Rollback(context.Background()) },
+		} {
+			if err := run(); !errors.Is(err, ErrUpdateRunning) {
+				t.Fatalf("%s: got %v, want ErrUpdateRunning", name, err)
+			}
+		}
+		h.expect(v1, nil)
+		if h.installs != 0 {
+			t.Fatalf("%d installs", h.installs)
+		}
+	})
 }
 
 // A staged copy a killed update left is removed by the next run.
 func TestAKilledUpdatesStagedCopyIsRemoved(t *testing.T) {
-	h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "works"))
-	h.write(filepath.Join(binaryDir, ".thinkpol.staged-123"), fakeBinary("v2", "linux/amd64", "works"))
-	if err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false); err != nil {
-		t.Fatalf("%v\n%s", err, h.out)
-	}
-	h.noStaging()
+	synctest.Test(t, func(t *testing.T) {
+		h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "works"))
+		h.write(filepath.Join(binaryDir, ".thinkpol.staged-123"), fakeBinary("v2", "linux/amd64", "works"))
+		if err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false); err != nil {
+			t.Fatalf("%v\n%s", err, h.out)
+		}
+		h.noStaging()
+	})
 }
 
 // crash stops a run at a step, as the process dying there would: the
@@ -773,64 +814,67 @@ func TestAnInterruptedRunIsSettledByTheNext(t *testing.T) {
 	}
 	for name, r := range rows {
 		t.Run(name, func(t *testing.T) {
-			old, next := v1, r.next
-			if r.rollback {
-				old, next = v2, r.previous
-			}
-			h := newUpdateHost(t, Systemd{}, old)
-			if r.previous != nil {
-				h.write(PreviousPath, r.previous)
-			}
-			h.crashAt(r.step)
-			h.crashed(func() error {
+			t.Parallel() // it waits for the disk
+			synctest.Test(t, func(t *testing.T) {
+				old, next := v1, r.next
 				if r.rollback {
-					return h.up.Rollback(context.Background())
+					old, next = v2, r.previous
 				}
-				return h.up.Update(context.Background(), h.candidate("next", next), false)
-			})
-			// What is on disk now: the old binary or the new installed, and
-			// the old one's bytes there or kept as the previous.
-			bin, prev := h.installed()
-			if !bytes.Equal(bin, old) && !bytes.Equal(bin, next) {
-				t.Fatalf("installed %q: neither the old binary nor the new", bin)
-			}
-			if !bytes.Equal(bin, old) && !bytes.Equal(prev, old) {
-				t.Fatalf("installed %q, previous %q: the old binary's bytes are lost", bin, prev)
-			}
-			// The next update: one that fails, then (below) one that works.
-			h.out.Reset()
-			err := h.up.Update(context.Background(), h.candidate("v3", v3), false)
-			if r.installed {
-				if err == nil || !strings.Contains(err.Error(), "interrupted") || !strings.Contains(err.Error(), PreviousPath) {
-					t.Fatalf("the next update: %v, want a refusal naming the interrupted run\n%s", err, h.out)
+				h := newUpdateHost(t, Systemd{}, old)
+				if r.previous != nil {
+					h.write(PreviousPath, r.previous)
 				}
-				h.expect(next, old)
-				if err := h.up.Rollback(context.Background()); err != nil {
-					t.Fatalf("the rollback after it: %v\n%s", err, h.out)
+				h.crashAt(r.step)
+				h.crashed(func() error {
+					if r.rollback {
+						return h.up.Rollback(context.Background())
+					}
+					return h.up.Update(context.Background(), h.candidate("next", next), false)
+				})
+				// What is on disk now: the old binary or the new installed, and
+				// the old one's bytes there or kept as the previous.
+				bin, prev := h.installed()
+				if !bytes.Equal(bin, old) && !bytes.Equal(bin, next) {
+					t.Fatalf("installed %q: neither the old binary nor the new", bin)
 				}
-				h.expect(old, next)
+				if !bytes.Equal(bin, old) && !bytes.Equal(prev, old) {
+					t.Fatalf("installed %q, previous %q: the old binary's bytes are lost", bin, prev)
+				}
+				// The next update: one that fails, then (below) one that works.
+				h.out.Reset()
+				err := h.up.Update(context.Background(), h.candidate("v3", v3), false)
+				if r.installed {
+					if err == nil || !strings.Contains(err.Error(), "interrupted") || !strings.Contains(err.Error(), PreviousPath) {
+						t.Fatalf("the next update: %v, want a refusal naming the interrupted run\n%s", err, h.out)
+					}
+					h.expect(next, old)
+					if err := h.up.Rollback(context.Background()); err != nil {
+						t.Fatalf("the rollback after it: %v\n%s", err, h.out)
+					}
+					h.expect(old, next)
+					h.noStaging()
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), "rolled back") {
+					t.Fatalf("the next update, failing: %v, want a rollback\n%s", err, h.out)
+				}
+				// It settled the stopped run first: the binary that one left
+				// installed (the new one if it had held, else the old) and its
+				// previous are as they were, the failed update undone.
+				want, previous := old, r.previous
+				if r.step == "held" || r.step == "dropped" {
+					want, previous = next, old
+				}
+				h.expect(want, previous)
 				h.noStaging()
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), "rolled back") {
-				t.Fatalf("the next update, failing: %v, want a rollback\n%s", err, h.out)
-			}
-			// It settled the stopped run first: the binary that one left
-			// installed (the new one if it had held, else the old) and its
-			// previous are as they were, the failed update undone.
-			want, previous := old, r.previous
-			if r.step == "held" || r.step == "dropped" {
-				want, previous = next, old
-			}
-			h.expect(want, previous)
-			h.noStaging()
-			// And an update that works replaces it.
-			h.out.Reset()
-			if err := h.up.Update(context.Background(), h.candidate("v4", v4), false); err != nil {
-				t.Fatalf("the update after it: %v\n%s", err, h.out)
-			}
-			h.expect(v4, want)
-			h.noStaging()
+				// And an update that works replaces it.
+				h.out.Reset()
+				if err := h.up.Update(context.Background(), h.candidate("v4", v4), false); err != nil {
+					t.Fatalf("the update after it: %v\n%s", err, h.out)
+				}
+				h.expect(v4, want)
+				h.noStaging()
+			})
 		})
 	}
 }
@@ -865,24 +909,26 @@ func TestUpdateRefusesBeforeChangingAnything(t *testing.T) {
 			}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newUpdateHost(t, Systemd{}, v1)
-			if tc.setup != nil {
-				tc.setup(h)
-			}
-			bin, prev := h.installed()
-			var err error
-			if tc.rollback {
-				err = h.up.Rollback(context.Background())
-			} else {
-				err = h.up.Update(context.Background(), h.candidate("v2", tc.candidate), false)
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("got %v, want %q", err, tc.want)
-			}
-			if nb, np := h.installed(); !bytes.Equal(nb, bin) || !bytes.Equal(np, prev) || h.installs != 0 {
-				t.Fatalf("changed: installed %q, previous %q, %d installs", nb, np, h.installs)
-			}
-			h.noStaging()
+			synctest.Test(t, func(t *testing.T) {
+				h := newUpdateHost(t, Systemd{}, v1)
+				if tc.setup != nil {
+					tc.setup(h)
+				}
+				bin, prev := h.installed()
+				var err error
+				if tc.rollback {
+					err = h.up.Rollback(context.Background())
+				} else {
+					err = h.up.Update(context.Background(), h.candidate("v2", tc.candidate), false)
+				}
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("got %v, want %q", err, tc.want)
+				}
+				if nb, np := h.installed(); !bytes.Equal(nb, bin) || !bytes.Equal(np, prev) || h.installs != 0 {
+					t.Fatalf("changed: installed %q, previous %q, %d installs", nb, np, h.installs)
+				}
+				h.noStaging()
+			})
 		})
 	}
 }
@@ -909,7 +955,7 @@ func TestUpdateStagesOnlyARegularFile(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "copying the new binary") {
 				t.Fatalf("%s: got %v", p, err)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(5 * time.Second): // real: what hangs in a syscall stops a bubble's clock
 			t.Fatalf("%s: the update hangs", p)
 		}
 	}
@@ -922,12 +968,14 @@ func TestUpdateStagesOnlyARegularFile(t *testing.T) {
 // A binary the installed one doesn't say the platform of is checked
 // against this host's.
 func TestTheHostsPlatformDecidesWhenTheInstalledBinaryDoesntSay(t *testing.T) {
-	h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "noexec"))
-	h.up.Platform = "darwin/arm64"
-	err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
-	if err == nil || !strings.Contains(err.Error(), "the service runs darwin/arm64") {
-		t.Fatalf("got %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "noexec"))
+		h.up.Platform = "darwin/arm64"
+		err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
+		if err == nil || !strings.Contains(err.Error(), "the service runs darwin/arm64") {
+			t.Fatalf("got %v", err)
+		}
+	})
 }
 
 // The binaries an update runs are in a process group of their own: a
@@ -954,21 +1002,23 @@ func TestARunStoppedAfterItHeldIsClearedNotTakenForInterrupted(t *testing.T) {
 	for _, previous := range [][]byte{nil, v0} {
 		for _, step := range []string{"held", "dropped"} {
 			t.Run(fmt.Sprintf("previous %q/%s", previous, step), func(t *testing.T) {
-				h := newUpdateHost(t, Systemd{}, v1)
-				if previous != nil {
-					h.write(PreviousPath, previous)
-				}
-				h.crashAt(step)
-				h.crashed(func() error { return h.up.Update(context.Background(), h.candidate("v2", v2), false) })
-				h.out.Reset()
-				if err := h.up.Update(context.Background(), h.candidate("v3", v3), false); err != nil {
-					t.Fatalf("the next update: %v\n%s", err, h.out)
-				}
-				if strings.Contains(h.out.String(), "interrupted") {
-					t.Fatalf("took the run that held for an interrupted one:\n%s", h.out)
-				}
-				h.expect(v3, v2)
-				h.noStaging()
+				synctest.Test(t, func(t *testing.T) {
+					h := newUpdateHost(t, Systemd{}, v1)
+					if previous != nil {
+						h.write(PreviousPath, previous)
+					}
+					h.crashAt(step)
+					h.crashed(func() error { return h.up.Update(context.Background(), h.candidate("v2", v2), false) })
+					h.out.Reset()
+					if err := h.up.Update(context.Background(), h.candidate("v3", v3), false); err != nil {
+						t.Fatalf("the next update: %v\n%s", err, h.out)
+					}
+					if strings.Contains(h.out.String(), "interrupted") {
+						t.Fatalf("took the run that held for an interrupted one:\n%s", h.out)
+					}
+					h.expect(v3, v2)
+					h.noStaging()
+				})
 			})
 		}
 	}
@@ -977,87 +1027,94 @@ func TestARunStoppedAfterItHeldIsClearedNotTakenForInterrupted(t *testing.T) {
 // An update that held but couldn't remove the aside copy holds (exit 0),
 // saying what stays; the next run removes it.
 func TestAnUpdateThatHeldButCantCleanUpHolds(t *testing.T) {
-	v0, v1 := fakeBinary("v0", "linux/amd64", "works"), fakeBinary("v1", "linux/amd64", "works")
-	v2, v3 := fakeBinary("v2", "linux/amd64", "works"), fakeBinary("v3", "linux/amd64", "works")
-	h := newUpdateHost(t, Systemd{}, v1)
-	h.write(PreviousPath, v0)
-	aside := filepath.Join(h.root, asidePath)
-	h.up.step = func(name string) {
-		if name == "held" {
-			// A directory that isn't empty: removing it fails.
-			if err := errors.Join(os.Remove(aside), os.MkdirAll(filepath.Join(aside, "x"), 0o700)); err != nil {
-				t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		v0, v1 := fakeBinary("v0", "linux/amd64", "works"), fakeBinary("v1", "linux/amd64", "works")
+		v2, v3 := fakeBinary("v2", "linux/amd64", "works"), fakeBinary("v3", "linux/amd64", "works")
+		h := newUpdateHost(t, Systemd{}, v1)
+		h.write(PreviousPath, v0)
+		aside := filepath.Join(h.root, asidePath)
+		h.up.step = func(name string) {
+			if name == "held" {
+				// A directory that isn't empty: removing it fails.
+				if err := errors.Join(os.Remove(aside), os.MkdirAll(filepath.Join(aside, "x"), 0o700)); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
-	}
-	if err := h.up.Update(context.Background(), h.candidate("v2", v2), false); err != nil {
-		t.Fatalf("an update that held: %v\n%s", err, h.out)
-	}
-	h.up.step = nil
-	if out := h.out.String(); !strings.Contains(out, "warning") || !strings.Contains(out, asidePath) || !strings.Contains(out, "update done") {
-		t.Fatalf("said:\n%s", out)
-	}
-	h.expect(v2, v1)
-	if j, _, _ := h.file(journalPath); string(j) != "update previous held\n" {
-		t.Fatalf("%s records %q", journalPath, j)
-	}
-	if err := os.RemoveAll(aside); err != nil {
-		t.Fatal(err)
-	}
-	h.out.Reset()
-	if err := h.up.Update(context.Background(), h.candidate("v3", v3), false); err != nil {
-		t.Fatalf("the next update: %v\n%s", err, h.out)
-	}
-	h.expect(v3, v2)
-	h.noStaging()
+		if err := h.up.Update(context.Background(), h.candidate("v2", v2), false); err != nil {
+			t.Fatalf("an update that held: %v\n%s", err, h.out)
+		}
+		h.up.step = nil
+		if out := h.out.String(); !strings.Contains(out, "warning") || !strings.Contains(out, asidePath) || !strings.Contains(out, "update done") {
+			t.Fatalf("said:\n%s", out)
+		}
+		h.expect(v2, v1)
+		if j, _, _ := h.file(journalPath); string(j) != "update previous held\n" {
+			t.Fatalf("%s records %q", journalPath, j)
+		}
+		if err := os.RemoveAll(aside); err != nil {
+			t.Fatal(err)
+		}
+		h.out.Reset()
+		if err := h.up.Update(context.Background(), h.candidate("v3", v3), false); err != nil {
+			t.Fatalf("the next update: %v\n%s", err, h.out)
+		}
+		h.expect(v3, v2)
+		h.noStaging()
+	})
 }
 
 // A rollback after a run interrupted with its binary installed drops that
 // run's aside copy and record first, even when it then refuses.
 func TestARollbackSettlesAnInterruptedRunBeforeItRefuses(t *testing.T) {
-	v0, v1 := fakeBinary("v0", "linux/amd64", "works"), fakeBinary("v1", "linux/amd64", "works")
-	h := newUpdateHost(t, Systemd{}, v1)
-	h.write(PreviousPath, v0)
-	h.crashAt("installed")
-	v2 := fakeBinary("v2", "linux/amd64", "works")
-	h.crashed(func() error { return h.up.Update(context.Background(), h.candidate("v2", v2), false) })
-	if err := os.Chmod(filepath.Join(h.root, PreviousPath), 0o777); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.up.Rollback(context.Background()); err == nil || !strings.Contains(err.Error(), "only root can change") {
-		t.Fatalf("got %v, want the refusal\n%s", err, h.out)
-	}
-	h.expect(v2, v1)
-	h.noStaging()
+	synctest.Test(t, func(t *testing.T) {
+		v0, v1 := fakeBinary("v0", "linux/amd64", "works"), fakeBinary("v1", "linux/amd64", "works")
+		h := newUpdateHost(t, Systemd{}, v1)
+		h.write(PreviousPath, v0)
+		h.crashAt("installed")
+		v2 := fakeBinary("v2", "linux/amd64", "works")
+		h.crashed(func() error { return h.up.Update(context.Background(), h.candidate("v2", v2), false) })
+		if err := os.Chmod(filepath.Join(h.root, PreviousPath), 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.up.Rollback(context.Background()); err == nil || !strings.Contains(err.Error(), "only root can change") {
+			t.Fatalf("got %v, want the refusal\n%s", err, h.out)
+		}
+		h.expect(v2, v1)
+		h.noStaging()
+	})
 }
 
 // A lock file that is a symlink is refused as one others could change.
 func TestASymlinkedLockIsRefused(t *testing.T) {
-	v1 := fakeBinary("v1", "linux/amd64", "works")
-	h := newUpdateHost(t, Systemd{}, v1)
-	target := filepath.Join(h.root, "elsewhere")
-	if err := errors.Join(os.WriteFile(target, nil, 0o600), os.Symlink(target, filepath.Join(h.root, journalPath))); err != nil {
-		t.Fatal(err)
-	}
-	err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
-	if err == nil || !strings.Contains(err.Error(), journalPath+" isn't a file only root can read and change: move it away") {
-		t.Fatalf("got %v", err)
-	}
-	h.expect(v1, nil)
+	synctest.Test(t, func(t *testing.T) {
+		v1 := fakeBinary("v1", "linux/amd64", "works")
+		h := newUpdateHost(t, Systemd{}, v1)
+		target := filepath.Join(h.root, "elsewhere")
+		if err := errors.Join(os.WriteFile(target, nil, 0o600), os.Symlink(target, filepath.Join(h.root, journalPath))); err != nil {
+			t.Fatal(err)
+		}
+		err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false)
+		if err == nil || !strings.Contains(err.Error(), journalPath+" isn't a file only root can read and change: move it away") {
+			t.Fatalf("got %v", err)
+		}
+		h.expect(v1, nil)
+	})
 }
 
 // TestHelperHoldsTheLock is the child of TestAKilledUpdatesChildHoldsTheLock
-// when run with "hold <marker>": it says it started and lives until killed.
-// Run as a test, it does nothing.
+// when run with "hold <address>": it dials its parent to say it started, and
+// lives until killed. Run as a test, it does nothing.
 func TestHelperHoldsTheLock(t *testing.T) {
 	args := flag.Args()
 	if len(args) != 2 || args[0] != "hold" {
 		return
 	}
-	if err := os.WriteFile(args[1], nil, 0o600); err != nil {
+	c, err := net.Dial("tcp", args[1])
+	if err != nil {
 		os.Exit(2)
 	}
-	time.Sleep(time.Minute)
+	_, _ = c.Read(make([]byte, 1))
 	os.Exit(0)
 }
 
@@ -1067,7 +1124,11 @@ func TestHelperHoldsTheLock(t *testing.T) {
 func TestAKilledUpdatesChildHoldsTheLock(t *testing.T) {
 	v1, v2 := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v2", "linux/amd64", "works")
 	h := newUpdateHost(t, Systemd{}, v1)
-	marker := filepath.Join(t.TempDir(), "started")
+	parent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = parent.Close() }()
 	child, kill := context.WithCancel(context.Background())
 	defer kill()
 	ended := make(chan error, 1)
@@ -1079,17 +1140,15 @@ func TestAKilledUpdatesChildHoldsTheLock(t *testing.T) {
 		// The install: a real child, given what the update gives one; the
 		// update is killed while it runs (its descriptor closed).
 		go func() {
-			_, err := runBinary(child, lock, os.Args[0], "-test.run=^TestHelperHoldsTheLock$", "hold", marker)
+			_, err := runBinary(child, lock, os.Args[0], "-test.run=^TestHelperHoldsTheLock$", "hold", parent.Addr().String())
+			_ = parent.Close() // it ended: no use waiting for it
 			ended <- err
 		}()
-		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-			if _, err := os.Stat(marker); err == nil {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("the child didn't start")
-			}
+		c, err := parent.Accept()
+		if err != nil {
+			t.Fatal("the child didn't start")
 		}
+		t.Cleanup(func() { _ = c.Close() })
 		panic(crash{})
 	}
 	h.crashed(func() error { return h.up.Update(context.Background(), h.candidate("v2", v2), false) })

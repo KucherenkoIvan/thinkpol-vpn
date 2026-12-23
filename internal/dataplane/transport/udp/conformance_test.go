@@ -69,7 +69,7 @@ func interpose(t *testing.T, address string) (string, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tp := newTap(t, addr)
+	tp := newTap(t, addr, func() net.PacketConn { return listenUDP(t, loopbackLike(addr)) })
 	return tp.addr(), func() {
 		up, _ := tp.captured()
 		for _, d := range up {

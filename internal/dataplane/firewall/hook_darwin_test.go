@@ -12,6 +12,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
@@ -246,8 +247,7 @@ func TestTheRouteTableTakesTheGuardUnderTheRestoredHook(t *testing.T) {
 		if st := enf.Status(); st.Routes == 0 || st.GuardEnforced || st.GuardError != routetable.ErrorGuard {
 			t.Fatalf("status %+v, want the routes and %s", st, routetable.ErrorGuard)
 		}
-		time.Sleep(guardPoll + time.Second) // the fake clock
-		synctest.Wait()
+		bubble.Pass(guardPoll + time.Second)
 		if st := enf.Status(); !st.GuardEnforced || st.GuardError != "" || !r.pf.isOn() {
 			t.Errorf("a poll later: %+v, pf on %v", st, r.pf.isOn())
 		}

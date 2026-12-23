@@ -70,7 +70,7 @@ func TestBusyLinksSendNoProbes(t *testing.T) {
 	}{{"seq from 0", 0x00}, {"seq from 2³²-1", 0xff}} {
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
-			bubble(t, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
 				h := newHarness(t, func(o *Options) { o.Rand = r.rand })
 				la, lb, ab, ba := h.link("udp", transport.Shaping{})
 				from := h.elapsed()
@@ -90,7 +90,7 @@ func TestBusyLinksSendNoProbes(t *testing.T) {
 // nothing else: two-way traffic moves neither, an idle exchange moves
 // both by the probes and replies on the wires.
 func TestControlCountersCountOnlyLivenessFrames(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		h := newHarness(t, nil)
 		la, lb, ab, ba := h.link("udp", transport.Shaping{})
 		counted := func() (sent, read uint64) {
@@ -126,7 +126,7 @@ func TestControlCountersCountOnlyLivenessFrames(t *testing.T) {
 // A seq that wraps keeps counting: two-way traffic across 2³² sends no
 // probes.
 func TestSeqWrapsWithoutProbes(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		h := newHarness(t, func(o *Options) { o.Rand = &firstSeqs{seqs: []uint32{math.MaxUint32 - 200}} })
 		la, lb, ab, ba := h.link("udp", transport.Shaping{})
 		from := h.elapsed()
@@ -199,7 +199,7 @@ func TestAReattachedFarEndIsAckedAfresh(t *testing.T) {
 	for _, end := range []string{"A", "B"} {
 		t.Run(end+" re-attaches", func(t *testing.T) {
 			t.Parallel()
-			bubble(t, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
 				h := newHarness(t, func(o *Options) { o.Rand = &firstSeqs{seqs: []uint32{1 << 20, 0}} })
 				la, lb, ab, ba := h.link("udp", transport.Shaping{})
 				h.run(3*time.Second, func() { data(la); data(lb) })
@@ -242,7 +242,7 @@ func TestALinkDeadUnderTrafficClosesWithinTheBusyBound(t *testing.T) {
 		for _, lost := range []string{"A to B", "B to A"} {
 			t.Run(tc.name+", "+lost+" lost", func(t *testing.T) {
 				t.Parallel()
-				bubble(t, func(t *testing.T) {
+				inBubble(t, func(t *testing.T) {
 					h := newHarness(t, tc.tune)
 					la, lb, ab, ba := h.link("udp", transport.Shaping{})
 					traffic := func() {
@@ -347,7 +347,7 @@ func TestALinkWhoseWriterIsHeldClosesWithinTheBusyBound(t *testing.T) {
 				}
 				t.Run(tc.name+", "+held.name+", "+writer, func(t *testing.T) {
 					t.Parallel()
-					bubble(t, func(t *testing.T) {
+					inBubble(t, func(t *testing.T) {
 						log := &closeLog{}
 						h := newHarness(t, func(o *Options) {
 							if tc.tune != nil {
@@ -404,7 +404,7 @@ func TestALinkIsNotHeldOnceItsWriteReturned(t *testing.T) {
 	for _, batches := range []bool{false, true} {
 		for name, size := range map[string]int{"a keepalive": keepaliveSize, "refused": dataSize} {
 			t.Run(fmt.Sprintf("%s, batching %v", name, batches), func(t *testing.T) {
-				bubble(t, func(t *testing.T) {
+				inBubble(t, func(t *testing.T) {
 					h := newHarness(t, nil)
 					h.batches = batches
 					la, _, ab, _ := h.link("reality", transport.Shaping{})
@@ -465,7 +465,7 @@ func TestALinkWhoseWriterIsFreedInTimeStaysUp(t *testing.T) {
 	for _, tc := range busyBounds {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			bubble(t, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
 				h := newHarness(t, tc.tune)
 				la, lb, ab, ba := h.link("reality", transport.Shaping{})
 				traffic := func() { data(la); data(lb) }
@@ -497,7 +497,7 @@ func TestALinkWhoseWriterIsFreedInTimeStaysUp(t *testing.T) {
 // no dead one: while answers come, no probe goes, though a write is in
 // progress nearly all the time.
 func TestAHeldWriterThatIsAnsweredSendsNoProbes(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		h := newHarness(t, nil)
 		la, lb, ab, ba := h.link("reality", transport.Shaping{})
 		free := make(chan struct{})
@@ -527,7 +527,7 @@ func TestAReceiveOnlyEndClosesOnTheNoticeOrByTheIdleRule(t *testing.T) {
 	}{{"udp", true}, {"reality", false}} {
 		t.Run(tc.transport, func(t *testing.T) {
 			t.Parallel()
-			bubble(t, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
 				h := newHarness(t, slowest)
 				h.step = 50 * time.Millisecond
 				la, lb, ab, ba := h.link(tc.transport, transport.Shaping{})
@@ -574,7 +574,7 @@ func TestASparseSenderFindsADeadLinkAfterItsNextFrame(t *testing.T) {
 		} {
 			t.Run(fmt.Sprintf("X %v, %s", x, tc.name), func(t *testing.T) {
 				t.Parallel()
-				bubble(t, func(t *testing.T) {
+				inBubble(t, func(t *testing.T) {
 					h := newHarness(t, tc.tune)
 					la, lb, ab, ba := h.link("reality", transport.Shaping{})
 					var next time.Duration
@@ -608,7 +608,7 @@ func TestASparseSenderFindsADeadLinkAfterItsNextFrame(t *testing.T) {
 // and then 2 s apart: only the second retry opens a burst, so the link is
 // found 7.9 s after the answer (the design's ≤ 8.0 s).
 func TestASYNSoonAfterAnAnswerOpensABurstOnItsSecondRetry(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		h := newHarness(t, slowest)
 		la, lb, ab, ba := h.link("udp", transport.Shaping{})
 		h.run(time.Second, func() { data(la); data(lb) })
@@ -644,7 +644,7 @@ func TestIdleLinksProbeAtIntervalsDrawnPerTransport(t *testing.T) {
 	} {
 		t.Run(tc.transport, func(t *testing.T) {
 			t.Parallel()
-			bubble(t, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
 				seed := byte(0)
 				h := newHarness(t, func(o *Options) {
 					seed++
@@ -703,7 +703,7 @@ func TestADeadIdleLinkClosesWithinTheIdleBound(t *testing.T) {
 	}{{"reality", 26 * time.Second}, {"udp", 16 * time.Second}} {
 		t.Run(tc.transport, func(t *testing.T) {
 			t.Parallel()
-			bubble(t, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
 				h := newHarness(t, slowest)
 				h.step = 50 * time.Millisecond
 				la, lb, ab, ba := h.link(tc.transport, transport.Shaping{})
@@ -730,7 +730,7 @@ func TestADeadIdleLinkClosesWithinTheIdleBound(t *testing.T) {
 // found S + R + 1.5·T after the busy link's last answer (5.5 s), not after
 // its own idle wait.
 func TestASecondProbeFindsADeadSibling(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		h := newHarness(t, slowest)
 		h.step = 50 * time.Millisecond
 		la1, lb1, ab1, ba1 := h.link("udp", transport.Shaping{})
@@ -759,7 +759,7 @@ func TestASecondProbeFindsADeadSibling(t *testing.T) {
 // after its last answer at either end (the accepting end learns D from its
 // link).
 func TestAShapedLinkWaitsForItsDelay(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		h := newHarness(t, slowest)
 		h.step = 50 * time.Millisecond
 		s := transport.Shaping{BatchWindow: 500 * time.Millisecond, Jitter: 500 * time.Millisecond}
@@ -805,7 +805,7 @@ func TestAShapedLinkWaitsForItsDelay(t *testing.T) {
 // it probes every 2 s until then. Every frame carries its number, from the
 // first one on.
 func TestALinkNeverAnswered(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		h := newHarness(t, func(o *Options) { o.Rand = &firstSeqs{seqs: []uint32{41}} })
 		x, _, ab, _ := h.pipe()
 		lose(ab)
@@ -829,7 +829,7 @@ func TestALinkNeverAnswered(t *testing.T) {
 
 // One lost probe costs a new link 2 s, not the link.
 func TestALostFirstProbeIsSentAgain(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		h := newHarness(t, nil)
 		x, y, ab, ba := h.pipe()
 		lose(ab, ba)
@@ -850,7 +850,7 @@ func TestALostFirstProbeIsSentAgain(t *testing.T) {
 // they came on before went silent: once silent for R, it probes at once
 // rather than after its idle wait.
 func TestAHintProbesASilentLink(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		h := newHarness(t, slowest)
 		_, lb1, ab1, _ := h.link("udp", transport.Shaping{})
 		_, lb2, _, _ := h.link("udp", transport.Shaping{})
@@ -870,7 +870,7 @@ func TestAHintProbesASilentLink(t *testing.T) {
 // the neighbor's links leaves it on the leader's link. Once that link
 // closes, it sends on the other.
 func TestTheFollowerSendsWhereTheLeadersPacketsCame(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		h := newHarness(t, nil)
 		la1, lb1, _, _ := h.link("udp", transport.Shaping{})
 		_, lb2, _, ba2 := h.link("udp", transport.Shaping{})
@@ -899,7 +899,7 @@ func TestTheFollowerSendsWhereTheLeadersPacketsCame(t *testing.T) {
 // two links' first seqs and waits differ. An Options.Rand that fails
 // panics rather than draw every range's bottom.
 func TestEachLinkDrawsApart(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		n, err := NewNode(NodeID{1}, Options{})
 		if err != nil {
 			t.Fatal(err)

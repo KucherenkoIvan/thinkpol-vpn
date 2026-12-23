@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
@@ -20,67 +21,69 @@ import (
 // runs. With the real lock (a file of the test's), taking it again
 // anywhere on the way (as `run` once did, after Adapters) fails the start.
 func TestAStartTakesTheHostLockOnce(t *testing.T) {
-	path := filepath.Join(trusteddirtest.TempDir(t), "agent.lock")
-	cleaned := make(chan struct{}, 1)
-	// The lock is real here (a file of the test's); DNS restore is a
-	// fake.
-	plat := testPlatform()
-	plat.LockHost = func() (func(), error) { return lockHostAt(path) }
-	plat.RestoreDNS = func() error { cleaned <- struct{}{}; return nil }
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(trusteddirtest.TempDir(t), "agent.lock")
+		cleaned := make(chan struct{}, 1)
+		// The lock is real here (a file of the test's); DNS restore is a
+		// fake.
+		plat := testPlatform()
+		plat.LockHost = func() (func(), error) { return lockHostAt(path) }
+		plat.RestoreDNS = func() error { cleaned <- struct{}{}; return nil }
 
-	s := newTestSpace(t)
-	cfg := testConfig(s.nodeDir(t, s.b, 1))
-	cfg.Connect = false // nothing of a data plane on the host
-	logs, err := NewLogs("info", io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	n, err := Prepare(cfg, logs, plat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapters, err := n.Adapters(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	for _, a := range adapters {
-		if a.Name == "node" {
-			go func() { done <- a.Run(ctx) }()
-		}
-	}
-	select {
-	case <-cleaned:
-	case err := <-done:
-		t.Fatalf("the node stopped at its start: %v", err)
-	case <-time.After(10 * time.Second):
-		t.Fatal("the node didn't get to its start-up cleanups")
-	}
-	eventually(t, func() bool { return n.Status().MapVersion == 1 })
-	select {
-	case err := <-done:
-		t.Fatalf("the node stopped: %v", err)
-	default:
-	}
-	if _, err := lockHostAt(path); !errors.Is(err, ErrAnotherAgent) {
-		t.Errorf("a second agent while the node runs: %v", err)
-	}
-	cancel()
-	select {
-	case err := <-done:
+		s := newTestSpace(t)
+		cfg := testConfig(s.nodeDir(t, s.b, 1))
+		cfg.Connect = false // nothing of a data plane on the host
+		logs, err := NewLogs("info", io.Discard)
 		if err != nil {
-			t.Fatalf("the node's stop: %v", err)
+			t.Fatal(err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the node didn't stop")
-	}
-	unlock, err := lockHostAt(path)
-	if err != nil {
-		t.Fatalf("the lock after the node stopped: %v", err)
-	}
-	unlock()
+		n, err := Prepare(cfg, logs, plat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		adapters, err := n.Adapters(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		for _, a := range adapters {
+			if a.Name == "node" {
+				go func() { done <- a.Run(ctx) }()
+			}
+		}
+		select {
+		case <-cleaned:
+		case err := <-done:
+			t.Fatalf("the node stopped at its start: %v", err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("the node didn't get to its start-up cleanups")
+		}
+		soon(t, func() bool { return n.Status().MapVersion == 1 })
+		select {
+		case err := <-done:
+			t.Fatalf("the node stopped: %v", err)
+		default:
+		}
+		if _, err := lockHostAt(path); !errors.Is(err, ErrAnotherAgent) {
+			t.Errorf("a second agent while the node runs: %v", err)
+		}
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("the node's stop: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the node didn't stop")
+		}
+		unlock, err := lockHostAt(path)
+		if err != nil {
+			t.Fatalf("the lock after the node stopped: %v", err)
+		}
+		unlock()
+	})
 }
 
 func TestOneAgentHoldsTheHostLock(t *testing.T) {

@@ -26,19 +26,13 @@ type InterfaceConfig struct {
 	Up bool
 }
 
-type interfaceTiming struct {
-	// debounce gathers the link events of one bounce into one re-apply.
-	debounce time.Duration
-	// cooldown is the least time between two re-applies.
-	cooldown time.Duration
-	retry    time.Duration
-}
-
-var defaultInterfaceTiming = interfaceTiming{
-	debounce: 200 * time.Millisecond,
-	cooldown: time.Second,
-	retry:    5 * time.Second,
-}
+const (
+	// reapplyDebounce gathers the link events of one bounce into one re-apply.
+	reapplyDebounce = 200 * time.Millisecond
+	// reapplyCooldown is the least time between two re-applies.
+	reapplyCooldown = time.Second
+	reapplyRetry    = 5 * time.Second
+)
 
 // watchInterface is needed because Linux drops a TUN's IPv6 addresses when its
 // link goes down (and something may have changed its MTU meanwhile), and the
@@ -62,21 +56,20 @@ func (e *Engine) watchInterface() {
 		if e.router.LinkDown() {
 			continue // its coming up is the next event
 		}
-		t := e.timing()
 		applied, ifc, err := e.reapplyInterface()
 		if !applied {
 			continue
 		}
-		coolUntil = time.Now().Add(t.cooldown)
+		coolUntil = time.Now().Add(reapplyCooldown)
 		if err != nil {
 			if !failing {
 				e.logger().Warn("overlay interface: re-applying it after a link event failed, retrying while the link is up",
-					"in", t.retry, "err", err)
+					"in", reapplyRetry, "err", err)
 			} else {
 				e.debug("overlay interface: re-applying it failed again", "err", err)
 			}
 			failing = true
-			retry = time.After(t.retry)
+			retry = time.After(reapplyRetry)
 			continue
 		}
 		failing = false
@@ -87,7 +80,7 @@ func (e *Engine) watchInterface() {
 
 // settleLinkEvents returns false if the engine closed meanwhile.
 func (e *Engine) settleLinkEvents(coolUntil time.Time) bool {
-	wait := e.timing().debounce
+	wait := reapplyDebounce
 	if d := time.Until(coolUntil); d > wait {
 		wait = d
 	}
@@ -127,12 +120,6 @@ func (e *Engine) reapplyInterface() (applied bool, ifc InterfaceConfig, err erro
 		e.mu.Unlock()
 	}
 	return true, ifc, err
-}
-
-func (e *Engine) timing() interfaceTiming {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.ifcTiming
 }
 
 func (e *Engine) logger() *slog.Logger {
