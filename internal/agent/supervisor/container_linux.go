@@ -19,6 +19,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
@@ -59,6 +60,8 @@ import (
 //	  chain worker_accept {
 //	    per family with egress: oifname <exit> meta nfproto <family> accept
 //	    per dial: oifname <uplink> daddr A meta l4proto <proto> th dport P accept
+//	    with Options.EgressInterface, while there is an exit:
+//	      oifname <uplink> meta l4proto != tcp meta mark != routetable.Mark accept
 //	    drop }
 //	  chain postrouting { type nat hook postrouting priority srcnat;
 //	    meta mark & spaceMark != 0 oifname <exit> masquerade to :MasqueradePorts }
@@ -70,7 +73,11 @@ import (
 // every "type none" above also asks for another name, and the input chain's rule
 // holds for it as well. Postrouting has no input interface to match, and neither
 // has a routing rule, so the prerouting chain marks the space's packets for the
-// masquerade and routeExit. <exit> and <uplink> are as in namespaces mode. Every packet the space forwards
+// masquerade and routeExit. A kernel tunnel's own packets carry the socket of what
+// it wraps, so by user a provider's WireGuard packets around the worker's DNS
+// questions are the worker's: they leave by the uplink. The questions themselves have
+// a mark (agent.WorkerConfig.MarkDNS), which wrapping takes off, and never do.
+// <exit> and <uplink> are as in namespaces mode. Every packet the space forwards
 // goes through space_out, not only a flow's first, so a grant taken back needs
 // no conntrack flush. The input chain keeps a neighbour on the Docker network
 // from reaching an overlay address on the worker's devices, which Linux would
@@ -373,6 +380,14 @@ func (st *containerState) addAccepts(add func(*nftables.Chain, ...expr.Any), spa
 	if st.uplink != "" {
 		for _, d := range st.dials {
 			add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), dialMatch(d), accept())...)
+		}
+		if st.exitInterface != "" && st.exit != "" {
+			add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), []expr.Any{
+				&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+				&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{unix.IPPROTO_TCP}},
+				&expr.Meta{Key: expr.MetaKeyMARK, Register: 1},
+				&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(routetable.Mark)},
+			}, accept())...)
 		}
 	}
 	add(worker, drop(nil)...)

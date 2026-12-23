@@ -351,9 +351,12 @@
 // known here, and the worker's sockets by its user, after the main table's
 // routes other than the default one: the overlay's, but the container
 // network's too, so a resolver there (server.egress.dns_upstream) can't be
-// asked. The worker holds NET_ADMIN
-// in that namespace, so the table binds a worker that follows its map,
-// not one taken over (RESIDUAL-RISKS.md RR68).
+// asked. While the interface is up the uplink also takes what the table
+// can't tell from the interface's own packets, which carry the socket of the
+// question inside them: unmarked, not TCP. The questions are marked
+// ([routetable.Mark]) and never pass. The worker holds NET_ADMIN in that
+// namespace, so the table binds a worker that follows its map, not one taken
+// over (RESIDUAL-RISKS.md RR68).
 //
 // Container mode reads sysctls and never writes one: the run line sets
 // them (docker run --sysctl). New checks every one it could ever need,

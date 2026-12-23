@@ -73,6 +73,9 @@ type DataPlane struct {
 	// never falls back to those (docs/design/routing.md "Upstreams").
 	DNS          bool
 	DNSUpstreams []netip.AddrPort
+	// markDNS marks a worker's queries to its upstreams, for the supervisor's
+	// container table to tell them from its egress interface's own packets.
+	markDNS bool
 
 	// Namespace is what the data plane needs of its network namespace.
 	Namespace WorkerHost

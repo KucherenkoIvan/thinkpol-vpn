@@ -64,7 +64,7 @@ type Counters struct {
 	// ReflectFailed: the TUN failed the write of a reflected packet.
 	ReflectFailed uint64
 	// ForeignSource: from the TUN with a source no peer accepts from this
-	// node: link-local (the OS's own neighbour and multicast traffic), or,
+	// node: IPv6 link-local (the OS's own neighbour and multicast traffic), or,
 	// with Table.LocalSourcesOnly, any but a Local address.
 	ForeignSource uint64
 }
