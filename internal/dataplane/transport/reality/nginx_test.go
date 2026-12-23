@@ -42,13 +42,8 @@ func startLabSite(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = ln.Close() }()
 	addr := ln.Addr().String()
-	listening, err := ln.(*net.TCPListener).File()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = listening.Close() }()
+	_ = ln.Close()
 	dir := t.TempDir()
 	conf := fmt.Sprintf(string(tmpl), dir, fmt.Sprintf("    listen %s ssl http2;\n", addr), labSiteName)
 	path := filepath.Join(dir, "nginx.conf")
@@ -56,10 +51,6 @@ func startLabSite(t *testing.T) string {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(nginx, "-c", path, "-g", "daemon off; master_process off;")
-	// Handed over as an upgrade's new process gets it, the socket takes
-	// connections before nginx is up.
-	cmd.ExtraFiles = []*os.File{listening}
-	cmd.Env = append(os.Environ(), "NGINX=3;")
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -68,7 +59,18 @@ func startLabSite(t *testing.T) string {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
-	return addr
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		c, err := net.DialTimeout("tcp", addr, time.Second)
+		if err == nil {
+			_ = c.Close()
+			return addr
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("nginx isn't listening on %s: %v", addr, err)
+		}
+		time.Sleep(50 * time.Millisecond) //nolint:forbidigo // nginx doesn't say when it listens
+	}
 }
 
 // The lab's camouflage site, nginx, and a listener in front of it react
