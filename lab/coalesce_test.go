@@ -218,13 +218,12 @@ func (w written) String() string {
 // TestCoalescingReachesEveryWriter: with nothing set, device-a's writer and
 // the relay's, a worker's, write records of several frames each under a
 // saturating transfer; with reality's option coalesce off in each node's
-// config.json, which the worker gets from its supervisor, every record is one frame's. Read from the router's capture,
-// so a node that says one thing and writes another fails.
+// config.json, which the worker gets from its supervisor, every record is
+// one frame's. Read from the router's capture, so a node that says one thing and writes another fails.
 func TestCoalescingReachesEveryWriter(t *testing.T) {
 	t.Parallel()
 	k := newCoalesceLab(t)
-	// Slow enough that the links' writers wait for their sockets, on a busy
-	// machine too.
+	// Slow enough that the links' writers wait for their sockets.
 	shapeLink(t, k.router, []string{k.router.Interface(lab.NetDevices), k.router.Interface(lab.NetRelay)}, 20, 20*time.Millisecond)
 	relay, devA, devB := k.relay.IPv4(lab.NetRelay), k.devA.IPv4(lab.NetDevices), k.devB.IPv4(lab.NetDevices)
 	// Only what is read below: on a busy machine a capture of it all loses
@@ -233,30 +232,36 @@ func TestCoalescingReachesEveryWriter(t *testing.T) {
 	for _, arm := range []string{"", "off"} {
 		c := k.router.Capture(t, sent)
 		k.start(arm)
-		got := k.iperf(k.devA, k.devB, k.b4, 4*time.Second)
+		srv := k.devB.Start(t, "iperf3", "-s", "-1", "-B", k.b4.String())
+		waitListeners(t, k.devB, 5201, 1)
+		transfer := k.devA.Start(t, "iperf3", "-c", k.b4.String(), "-t", "600")
+		var up, down []int
+		// Until both writers show it. A record gets a second frame only on a
+		// link that carries over 4.6 Mbit/s, which a busy machine's may not
+		// for a while.
+		lab.Eventually(t, 90*time.Second, func() error {
+			packets := c.Packets()
+			up, down = recordSizes(packets, devA, relay), recordSizes(packets, relay, devB)
+			if arm == "off" && min(len(up), len(down)) < 3000 {
+				return fmt.Errorf("coalesce off: device-a wrote %s; server-1 wrote %s", sizeSummary(up), sizeSummary(down))
+			}
+			if n, m := countOver(up, oneFrameRecord), countOver(down, oneFrameRecord); arm == "" && min(n, m) < 100 {
+				return fmt.Errorf("by default device-a wrote %d records of more than one frame and server-1 %d, want 100 or more: device-a wrote %s; server-1 wrote %s", n, m, sizeSummary(up), sizeSummary(down))
+			}
+			return nil
+		})
 		l, err := activeLinkOf(k.devA)
 		if err != nil {
 			t.Fatal(err)
 		}
+		_, _ = transfer.Stop(), srv.Stop()
 		k.stop()
-		packets := c.Stop()
-		up, down := recordSizes(packets, devA, relay), recordSizes(packets, relay, devB)
-		t.Logf("coalesce %q: %.1f Mbit/s; device-a wrote %s; server-1 wrote %s; device-a's diag %v", arm, got.mbit, sizeSummary(up), sizeSummary(down), l.Diag)
-		if n := min(len(up), len(down)); n < 200 || arm == "off" && n < 1000 {
-			t.Fatalf("coalesce %q: %d and %d records captured: the transfer didn't load the links", arm, len(up), len(down))
+		c.Stop()
+		if _, counts := l.Diag["records_at_cap"]; counts != (arm == "") {
+			t.Errorf("coalesce %q: device-a's diag %v", arm, l.Diag)
 		}
-		_, counts := l.Diag["records_at_cap"]
-		if arm == "off" {
-			if m := max(slices.Max(up), slices.Max(down)); m > oneFrameRecord || counts {
-				t.Errorf("coalesce %q: a record of %d bytes, want at most one full packet's, under %d; diag %v", arm, m, oneFrameRecord, l.Diag)
-			}
-			continue
-		}
-		if n := countOver(up, oneFrameRecord); n < 100 || !counts {
-			t.Errorf("by default device-a wrote %d records of more than one frame, want 100 or more; diag %v", n, l.Diag)
-		}
-		if n := countOver(down, oneFrameRecord); n < 100 {
-			t.Errorf("by default server-1 wrote %d records of more than one frame, want 100 or more: its worker doesn't coalesce", n)
+		if m := max(slices.Max(up), slices.Max(down)); arm == "off" && m > oneFrameRecord {
+			t.Errorf("coalesce off: a record of %d bytes, want at most one full packet's, under %d", m, oneFrameRecord)
 		}
 	}
 }
