@@ -199,6 +199,12 @@ func renderCompose(project string, topo Topology, img image, root, binDir string
 			// its own cgroup namespace, which the command makes writable.
 			svc.StopSignal, svc.Tmpfs, svc.Cgroup = "SIGRTMIN+3", []string{"/run", "/run/lock"}, "private"
 		}
+		if n.Name == "gotest" {
+			// In memory: tests that sync files wait minutes on a busy disk.
+			// Not /tmp, which the pool's reset has to see.
+			svc.Tmpfs = []string{"/gotest-tmp:exec,mode=755,size=1g"}
+			svc.Environment["TMPDIR"] = "/gotest-tmp"
+		}
 		if n.Confined {
 			confine(&svc)
 		}
