@@ -20,7 +20,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
@@ -159,7 +158,7 @@ func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, stateDir
 		follow: mapFollower{
 			log:  slog.New(slog.NewTextHandler(r.log, nil)),
 			keys: s.a, report: &r.report, cur: m, section: section,
-			removedMsg: serverRemovedMsg,
+			removedMsg: serverRemovedMsg, mode: ModeServer, allowed: everything,
 		},
 	}
 	ss.stateDir = stateDir
@@ -542,7 +541,7 @@ func newFakeSession(space netmap.SpaceID) *fakeSession {
 
 func (s *testSpace) workerConfig(t *testing.T, keys NodeKeys, version uint64) []byte {
 	t.Helper()
-	b, err := WorkerConfig{Keys: keys, Trust: s.trust(), Map: s.build(t, version)}.Encode()
+	b, err := WorkerConfig{Keys: keys, Trust: s.trust(), Allowed: everything, Map: s.build(t, version)}.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,7 +553,7 @@ func (s *testSpace) workerConfig(t *testing.T, keys NodeKeys, version uint64) []
 // the resolver's.
 func (s *testSpace) dnsWorkerConfig(t *testing.T, keys NodeKeys, version uint64, ups ...netip.AddrPort) []byte {
 	t.Helper()
-	b, err := WorkerConfig{Keys: keys, Trust: s.trust(), Map: s.build(t, version), DNS: true, DNSUpstreams: ups}.Encode()
+	b, err := WorkerConfig{Keys: keys, Trust: s.trust(), Allowed: everything, Map: s.build(t, version), DNS: true, DNSUpstreams: ups}.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,7 +670,7 @@ func TestServeSpace(t *testing.T) {
 		// An exit's section, whose resolver serves; the worker config's
 		// upstreams are what the supervisor's egress allowed.
 		config := func(version uint64, ups ...netip.AddrPort) []byte {
-			b, err := WorkerConfig{Keys: s.a, Trust: s.trust(), DNS: true, DNSUpstreams: ups,
+			b, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Allowed: everything, DNS: true, DNSUpstreams: ups,
 				Map: s.buildEditing(t, version, s.a, func(sec *netmap.Section) { sec.Node.AllowEgress = true })}.Encode()
 			if err != nil {
 				t.Fatal(err)
@@ -812,55 +811,6 @@ func TestMapAppliedLogsTheServersRoles(t *testing.T) {
 	r.served(t, 1)
 	if !strings.Contains(r.log.String(), "ingress=off relay=on egress=off") {
 		t.Fatalf("log:\n%s", r.log)
-	}
-}
-
-// A worker whose section says device (a server run with -mode server on
-// a device's section, or a map changing a running server's kind) serves
-// it with its resolver on, and never reaches for the OS's resolver
-// configuration, which a worker doesn't have.
-func TestAWorkerOnADeviceSectionLeavesTheOSResolverAlone(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		ups  []netip.AddrPort
-	}{
-		{"configured upstreams", []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}},
-		// None configured: a device's resolver would ask the OS's.
-		{"no upstreams", nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := newTestSpace(t)
-			_, reg := memoryRegistry(t)
-			w := newRunningNode()
-			base := w.dataPlane(reg, NodeKeys{}, nil)
-			base.tuning.dnsPort = freePort(t)
-			// Whatever the test base has, a worker has no device
-			// adapters: reaching one fails the test.
-			base.Device.SetSystemDNS = func(dns.SystemConfig) (dns.System, error) {
-				t.Error("a worker pointed the OS's resolver configuration")
-				return nil, errors.New("not a worker's")
-			}
-			base.Device.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) {
-				t.Error("a worker asked for the OS's resolvers")
-				return nil, errors.New("not a worker's")
-			}
-			sess := newFakeSession(s.id)
-			config, err := WorkerConfig{Keys: s.b, Trust: s.trust(), Map: s.build(t, 1), DNS: true, DNSUpstreams: tc.ups}.Encode()
-			if err != nil {
-				t.Fatal(err)
-			}
-			sess.config <- config
-			done := make(chan error, 1)
-			go func() { done <- serveSpace(base.Log, base)(w.ctx, sess.Session) }()
-			w.applied(t, 1)
-			if st := w.status(); st.DNSUnprotected || st.DNSUpstreamsStale {
-				t.Errorf("a worker's status speaks of the OS's resolvers: %+v", st)
-			}
-			w.stop()
-			if err := <-done; err != nil {
-				t.Fatal(err)
-			}
-		})
 	}
 }
 

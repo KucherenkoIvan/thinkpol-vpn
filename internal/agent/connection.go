@@ -18,7 +18,7 @@ const (
 	// A device's data plane is up.
 	TunnelRunning
 	// Meant to be up, but the map has no section for the node, or
-	// (Status.ModeMismatch) makes a device a server; it starts once a map has a
+	// (Status.ModeMismatch) one its mode doesn't run; it starts once a map has a
 	// place for it again.
 	TunnelRemoved
 	// Meant to be up, but a device's start failed, or a server serves none of

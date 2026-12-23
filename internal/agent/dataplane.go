@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -35,7 +36,9 @@ type DataPlane struct {
 	// Maps delivers envelopes of the same space, latest-wins; only one that
 	// Map.Next takes is used. A taken map without a section for the node stops
 	// the data plane until a later map has one again.
-	Maps     <-chan []byte
+	Maps <-chan []byte
+	// Allowed is what of each map the node runs.
+	Allowed  Allowed
 	Registry *transport.Registry
 	Inbound  Inbound
 	// Interface empty is tun.DefaultName. On macOS the kernel may pick the
@@ -75,8 +78,8 @@ type DataPlane struct {
 	Namespace WorkerHost
 	// Device is a device's host adapters: required with RouteTable, nil in a
 	// server's worker, which then never asks or points the OS's resolvers.
-	// With Device set, a map that makes the node a server stops the data
-	// plane, as a removal does.
+	// A map that makes a device a server, or a worker's node a device, stops
+	// the data plane, as a removal does.
 	Device *DeviceHost
 
 	// conn is required. remember records each request before it is acted on
@@ -154,17 +157,22 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 	if err != nil {
 		return err
 	}
+	mode := ModeServer
+	if dp.Device != nil {
+		mode = ModeDevice
+	}
+	section, leftOut := dp.Allowed.narrow(section)
 	r := &runner{
 		dp: dp, maps: dp.Maps, conn: dp.conn, guard: &dnsGuard{supplemental: dp.RouteScope == routetable.RouteScopeOverlay}, tun: dp.Interface,
 		follow: mapFollower{
 			log: dp.Log, keys: dp.Keys, report: dp.report, cur: dp.Map, section: section,
 			removedMsg: "the data plane stops until a map includes it again",
-			device:     dp.Device != nil,
+			allowed:    dp.Allowed, leftOut: leftOut, mode: mode,
 		},
 	}
-	if r.follow.checkKind(); r.follow.mismatch {
+	if r.follow.check(); r.follow.mismatch {
 		// Node.run waits these out (awaitSection) before it gets here.
-		return errors.New("agent: device mode runs no server's section")
+		return fmt.Errorf("agent: %s mode runs no %s's section", mode, section.Node.Kind)
 	}
 	if dp.Blobs != nil {
 		r.blobsChanged = dp.Blobs.Subscribe()
@@ -572,10 +580,12 @@ func (r *runner) publish() {
 	if r.listeners != nil {
 		n = len(r.listeners.serving)
 	}
+	links := r.follow.section.Links
+	noEndpoint := len(links) > 0 && !slices.ContainsFunc(links, func(l netmap.Link) bool { return len(l.Endpoints) > 0 })
 	r.dp.report.set(func(p *report) {
 		p.engine, p.version, p.removed, p.retrying, p.listeners, p.conn, p.dns =
 			r.engine, r.follow.cur.Header().Version, r.follow.removed, !r.retryAt.IsZero(), n, r.conn.state, r.guard.problem
-		p.mismatch, p.layoutFailed = r.follow.mismatch, r.rulesPending
+		p.mismatch, p.leftOut, p.noEndpoint, p.layoutFailed = r.follow.mismatch, r.follow.notAllowed(), noEndpoint, r.rulesPending
 		p.dnsNoUpstream = r.noUpstream()
 		p.exitDeadline = r.dp.tuning.exitDeadline
 	})

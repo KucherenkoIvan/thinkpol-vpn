@@ -13,9 +13,8 @@ import (
 // SetTCPNotSentLowat bounds what c's socket holds not yet sent. On Linux the
 // socket takes a write only below n such bytes, so what waits behind a burst
 // waits in the caller's queue rather than in the kernel. On macOS the option only
-// delays the socket polling writable, and a Go write goes on until the socket
-// refuses, so it holds little back (measured on loopback). Zero n leaves the
-// kernel's default; set is whether the bound is in force.
+// delays the socket polling writable, which the caller must wait for before each
+// write. Zero n leaves the kernel's default; set is whether the option is set.
 func SetTCPNotSentLowat(c net.Conn, n int) (set bool, err error) {
 	if n == 0 {
 		return false, nil
