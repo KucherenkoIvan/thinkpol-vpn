@@ -2,4 +2,6 @@
 
 package agent
 
-func Supported(Mode) error { return nil }
+import "github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+
+func Supported(Mode, routetable.RouteScope) error { return nil }

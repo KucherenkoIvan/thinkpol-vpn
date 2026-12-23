@@ -83,7 +83,14 @@ func LoadState(cfg Config) (State, error) {
 		return st, fmt.Errorf("data directory: %w", err)
 	}
 	defer func() { _ = data.Close() }()
-	if err := st.checkNames(data, SpaceDir, PreferencesFile, CrashTraceFile); err != nil {
+	known := []string{SpaceDir, PreferencesFile, CrashTraceFile}
+	// On Windows they are in it too.
+	for _, p := range []string{cfg.ConfigPath, cfg.CacheDir, HostLockDir()} {
+		if filepath.Dir(p) == data.path {
+			known = append(known, filepath.Base(p))
+		}
+	}
+	if err := st.checkNames(data, known...); err != nil {
 		return st, err
 	}
 	if st.Preferences, err = readPreferences(data); err != nil {

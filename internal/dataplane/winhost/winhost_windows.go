@@ -55,12 +55,19 @@ func PowerShell(ctx context.Context, script string) (string, error) {
 	return string(out), nil
 }
 
-// ProgramData falls back to the usual place, where a wrong guess fails
-// trusteddir's checks or finds nothing: it never makes the caller trust more.
-var ProgramData = sync.OnceValue(func() string {
-	dir, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, windows.KF_FLAG_DEFAULT)
+// ProgramData and ProgramFiles fall back to the usual place, where a wrong guess
+// fails trusteddir's checks or finds nothing: it never makes the caller trust
+// more. Windows is asked, since anyone can set %ProgramData% for a program they
+// start.
+var (
+	ProgramData  = sync.OnceValue(func() string { return knownFolder(windows.FOLDERID_ProgramData, `C:\ProgramData`) })
+	ProgramFiles = sync.OnceValue(func() string { return knownFolder(windows.FOLDERID_ProgramFiles, `C:\Program Files`) })
+)
+
+func knownFolder(id *windows.KNOWNFOLDERID, usual string) string {
+	dir, err := windows.KnownFolderPath(id, windows.KF_FLAG_DEFAULT)
 	if err != nil {
-		return `C:\ProgramData`
+		return usual
 	}
 	return dir
-})
+}

@@ -8,7 +8,8 @@ type HostReport struct {
 }
 
 // Name is "resolv.conf" or "systemd-resolved" on Linux, "scutil --dns" on
-// macOS.
+// macOS; on Windows "name rules" (NRPT), "Group Policy name rules" or "network
+// adapters".
 type HostSource struct {
 	Name string
 	// Unreadable says why the source couldn't be read.

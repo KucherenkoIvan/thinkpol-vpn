@@ -48,8 +48,8 @@ type System interface {
 	// and a failure then shows in Problem, not here.
 	Update(SystemConfig) error
 	// Problem says why names may still be resolved outside the node's resolver.
-	// It may also report ErrUpstreamsStale or ErrNoSystemUpstream, which are not
-	// unprotected.
+	// It may also report ErrUpstreamsStale, ErrNoSystemUpstream or
+	// ErrNamesUnresolved, which are not unprotected.
 	Problem() error
 	Restore() error
 }
@@ -74,6 +74,11 @@ var ErrUpstreamsStale = errors.New("dns: the direct upstreams may be stale")
 // ErrNoSystemUpstream: the resolver keeps asking the previous direct
 // upstreams, which the OS no longer names. Not unprotected either.
 var ErrNoSystemUpstream = errors.New("dns: the system names no resolver")
+
+// ErrNamesUnresolved: a Supplemental configuration isn't in effect, so the
+// names under Search may not resolve; no other name is touched. Not unprotected
+// either.
+var ErrNamesUnresolved = errors.New("dns: the space's names may not resolve")
 
 func staleUpstreams(untold bool) error {
 	if !untold {
@@ -119,20 +124,20 @@ func Unprotected(problem error) bool {
 			return Unprotected(inner)
 		}
 	}
-	return !errors.Is(problem, ErrUpstreamsStale) && !errors.Is(problem, ErrNoSystemUpstream)
+	return !errors.Is(problem, ErrUpstreamsStale) && !errors.Is(problem, ErrNoSystemUpstream) && !errors.Is(problem, ErrNamesUnresolved)
 }
 
-// UpstreamsOnly is the parts of problem Unprotected doesn't count. It is a
+// NotUnprotected is the parts of problem Unprotected doesn't count. It is a
 // Supplemental configuration's problem, where names resolving outside the node
 // are meant and a failure to publish its resolver leaks none.
-func UpstreamsOnly(problem error) error {
+func NotUnprotected(problem error) error {
 	if problem == nil {
 		return nil
 	}
 	if j, ok := problem.(interface{ Unwrap() []error }); ok {
 		var keep []error
 		for _, part := range j.Unwrap() {
-			if p := UpstreamsOnly(part); p != nil {
+			if p := NotUnprotected(part); p != nil {
 				keep = append(keep, p)
 			}
 		}

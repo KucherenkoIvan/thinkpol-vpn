@@ -341,7 +341,7 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 	if err := b.node.Connect(context.Background()); err != nil {
 		t.Fatalf("Connect with the resolver not published yet: %v", err)
 	}
-	if st := b.tunnel(t, TunnelRunning); st.DNSUnprotected || slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
+	if st := b.tunnel(t, TunnelRunning); st.DNSUnprotected || !slices.Contains(st.Health().Problems, ProblemSpaceNames) {
 		t.Errorf("not published yet: status %+v, health %+v", st, st.Health())
 	}
 	eventually(t, func() bool { n, _ := sys.counts(); return n == 1 })
@@ -357,6 +357,9 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 		fmt.Errorf("%w: reading the primary service's DNS servers failed", dns.ErrUpstreamsStale))
 	sys.mu.Unlock()
 	st := b.node.Status()
+	if st.SpaceNamesUnresolved {
+		t.Errorf("published, yet %+v", st.Health())
+	}
 	if st.DNSUnprotected || st.DNSCauses != nil || slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
 		t.Errorf("another VPN's resolver: status unprotected %v, causes %q, health %+v", st.DNSUnprotected, st.DNSCauses, st.Health())
 	}

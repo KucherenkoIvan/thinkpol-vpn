@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
@@ -107,17 +108,17 @@ func TestUpAndConfigCheckRefuseTheSame(t *testing.T) {
 }
 
 // fakeSupported has config check take the OS's word from supported.
-func fakeSupported(t *testing.T, supported func(agent.Mode) error) {
+func fakeSupported(t *testing.T, supported func(agent.Mode, routetable.RouteScope) error) {
 	real := supportedMode
 	t.Cleanup(func() { supportedMode = real })
 	supportedMode = supported
 }
 
-func everyMode(agent.Mode) error { return nil }
+func everyMode(agent.Mode, routetable.RouteScope) error { return nil }
 
 // A mode this OS can't run, a server on macOS say, is refused (78).
 func TestConfigCheckRefusesAModeTheOSCannotRun(t *testing.T) {
-	fakeSupported(t, func(m agent.Mode) error {
+	fakeSupported(t, func(m agent.Mode, _ routetable.RouteScope) error {
 		if m == agent.ModeServer {
 			return errors.New("not on this OS")
 		}
