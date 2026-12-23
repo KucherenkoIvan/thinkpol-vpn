@@ -70,6 +70,7 @@ Liveness closes a link that went silent. A `reality` link whose outer TCP connec
 | One-way stream | a probe and reply every 0.75–2.5 s, drawn; a sparse one, one per burst | one reverse record size |
 | Break under traffic | 2 probes, 1 per sibling, 1 close notice | sibling probes leave together, tying the links |
 | Idle | one exchange per 8–24 s (`reality`), 5–14 s (`udp`) | the exchange's shape |
+| Break further along a chain | up to 4 probes about 1 s apart, drawn, and one when the traffic has moved; then one per 20–40 s of traffic until the earlier node works; each, and its answer, as large as a WireGuard keepalive | the traffic moving from one entry to the next |
 | On a fallback endpoint | a dial of each earlier endpoint of another transport, 2 s after it failed, then ever less often, down to every 5 min, spread ±25 %; after a move, the fallback's connection beside the new one for 10 s | no fixed beat, but a device that keeps reaching for an endpoint the censor blocked is marked by it (RR71) |
 | Lossy outer connection | a second connection to the same endpoint, the old one closed 10 s later; at least 2 min apart, spread by up to a quarter, at most 4 an hour; a connect unanswered within 2 s tried again from a new port | a device whose connections churn more than a browser's is marked (RR73) |
 

@@ -190,6 +190,56 @@ func TestFirstHopsFollowPathOrder(t *testing.T) {
 	t.Fatal("device-a has no peer device-b")
 }
 
+// A list stands for each of its members in the order written, at every node that
+// chooses, and each member is linked to all of its neighbours.
+func TestListsInAPath(t *testing.T) {
+	const spec = `nodes:
+  - {name: d, kind: device}
+  - {name: ru1, kind: server, endpoints: ['udp://192.0.2.1:4500'], ingress: true, relay: true}
+  - {name: ru2, kind: server, endpoints: ['udp://192.0.2.2:4500'], ingress: true, relay: true}
+  - {name: mid1, kind: server, endpoints: ['udp://192.0.2.3:4500'], relay: true}
+  - {name: mid2, kind: server, endpoints: ['udp://192.0.2.4:4500'], relay: true}
+  - {name: nl, kind: server, endpoints: ['udp://192.0.2.5:4500'], egress: true}
+paths:
+  - [d, [ru2, ru1], [mid1, mid2], nl]
+`
+	_, secs, names := newFixture(t, "spec.yaml", []byte(spec), nil).sections(t, 1)
+	list := func(ids []netmap.NodeID) string {
+		var out []string
+		for _, id := range ids {
+			out = append(out, names[id])
+		}
+		return strings.Join(out, " ")
+	}
+	got := map[string]string{}
+	for at, sec := range secs {
+		for _, p := range sec.Peers {
+			var hops []netmap.NodeID
+			for _, h := range p.Paths {
+				hops = append(hops, h.FirstHop)
+			}
+			got[at+" to "+names[p.ID]] = list(hops)
+		}
+		for _, r := range sec.Routes {
+			got[at+" to "+names[r.Destination]] = list(r.NextHops)
+		}
+		var links []netmap.NodeID
+		for _, l := range sec.Links {
+			links = append(links, l.Peer)
+		}
+		got[at+" dials"] = list(links)
+	}
+	want := map[string]string{
+		"d to nl": "ru2 ru1", "nl to d": "mid1 mid2",
+		"ru1 to nl": "mid1 mid2", "ru2 to nl": "mid1 mid2", "ru1 to d": "d", "ru2 to d": "d",
+		"mid1 to nl": "nl", "mid2 to nl": "nl", "mid1 to d": "ru2 ru1", "mid2 to d": "ru2 ru1",
+		"d dials": "ru2 ru1", "ru1 dials": "mid1 mid2", "ru2 dials": "mid1 mid2", "mid1 dials": "nl", "mid2 dials": "nl", "nl dials": "",
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("got  %v\nwant %v", got, want)
+	}
+}
+
 // Every build seals afresh with fresh secrets, but a node keeps its id and
 // addresses while its keys stay the same.
 func TestRebuildKeepsIdentities(t *testing.T) {

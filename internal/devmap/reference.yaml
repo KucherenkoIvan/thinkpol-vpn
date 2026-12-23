@@ -126,7 +126,11 @@ nodes:
 # candidate first hop. Several paths between the same two ends are
 # alternatives in the order written, the order failover follows. Every node
 # inside a path must be a server with relay: true; it routes to both ends
-# through its neighbours.
+# through its neighbours. A relay can be a list, [server-1, server-2]: the
+# first one is used, and the next when the path through it breaks. It stands for
+# a path through each, so each is linked to every neighbour. Give every device
+# that reaches an exit through the same relay the same lists behind it: the
+# relay picks one next node toward an exit for all of them.
 #
 # Neighbours on a path are linked: a device dials the server, which must have
 # ingress on; of two servers, the one listed first in nodes dials. Each link gets a fresh random secret
@@ -139,7 +143,7 @@ paths:
   - [device-a, server-2, device-b]      # the same peers' second choice
   - [device-a, server-1, server-2]      # server-2 reached through server-1
   - [device-a, server-1, server-2, server-3]   # three hops: two relays
-  - [device-b, server-2, server-3]
+  - [device-b, [server-2, server-1], server-3]   # two entries, server-2 first
   - [device-a, server-1, server-4]
 
 # Routing rules: optional. The space's rules, in order (the first that

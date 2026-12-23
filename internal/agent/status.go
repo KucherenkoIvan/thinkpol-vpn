@@ -317,7 +317,8 @@ type Reach struct {
 	Up, Total int
 	// Via names the relay that carries the background traffic now: the first
 	// hop of the exit that takes it, by id where the map names none. Empty before the first
-	// packet, and where that traffic stays outside the tunnel.
+	// packet, while no path to that exit works, and where that traffic stays
+	// outside the tunnel.
 	Via string
 }
 
@@ -328,11 +329,10 @@ func (s Status) Reach() *Reach {
 		return nil
 	}
 	r := &Reach{Total: len(s.DataPlane.Neighbors)}
-	up, names := map[netmap.NodeID]bool{}, map[netmap.NodeID]string{}
+	names := map[netmap.NodeID]string{}
 	for _, n := range s.DataPlane.Neighbors {
 		if n.Up {
 			r.Up++
-			up[netmap.NodeID(n.Node)] = true
 		}
 	}
 	for _, p := range s.DataPlane.Peers {
@@ -342,7 +342,7 @@ func (s Status) Reach() *Reach {
 		return r
 	}
 	for _, p := range s.DataPlane.Peers {
-		if p.Exit && up[p.FirstHop] && slices.Contains(s.DataPlane.Rules.DefaultExits[:], p.ID) {
+		if p.Exit && p.FirstHop != (netmap.NodeID{}) && slices.Contains(s.DataPlane.Rules.DefaultExits[:], p.ID) {
 			r.Via = cmp.Or(names[p.FirstHop], p.FirstHop.String())
 			break
 		}
@@ -361,13 +361,9 @@ func (s Status) Reach() *Reach {
 // so an exit carrying either family's background route unanswered is the internet
 // lost, whatever the other exits do.
 func exitHandshakes(st *dataplane.Status, deadline time.Duration) (unanswered int, defaultUnanswered bool) {
-	up := make(map[netmap.NodeID]bool, len(st.Neighbors))
-	for _, n := range st.Neighbors {
-		up[netmap.NodeID(n.Node)] = n.Up
-	}
 	for _, p := range st.Peers {
 		sent := p.FirstInitiationSinceLinkUp
-		if !p.Exit || !up[p.FirstHop] || sent.IsZero() || st.ReadAt.Sub(sent) < deadline {
+		if !p.Exit || sent.IsZero() || st.ReadAt.Sub(sent) < deadline {
 			continue
 		}
 		unanswered++

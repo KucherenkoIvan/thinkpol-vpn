@@ -75,9 +75,9 @@ type Options struct {
 	// drops only when full, with no WireGuard control lane and no CoDel.
 	// Production leaves it 0.
 	LegacyQueue int
-	// Selector is for peers and routes that don't bring their own (default
-	// Failover with a 20 s hold-down).
-	Selector Selector
+	// HoldDown is how long an earlier hop's link must have been up before
+	// traffic goes back to it (default 20 s).
+	HoldDown time.Duration
 	// Serve refuses links of another space.
 	Space transport.SpaceID
 	// Nil discards.
@@ -119,6 +119,7 @@ func (o Options) withDefaults() (Options, error) {
 	def(&o.ControlHold, transport.MaxControlHold)
 	def(&o.DialTimeout, DefaultDialTimeout)
 	def(&o.FollowFor, o.DialTimeout)
+	def(&o.HoldDown, defaultHoldDown)
 	def(&o.RedialMin, 250*time.Millisecond)
 	def(&o.RedialMax, max(5*time.Second, o.RedialMin))
 	def(&o.LossRedial.MinWait, defaultLossRedialMinWait)
@@ -131,9 +132,6 @@ func (o Options) withDefaults() (Options, error) {
 	legacyErr := o.checkLegacyQueue() // before QueueLen's default
 	if o.QueueLen <= 0 {
 		o.QueueLen = 256
-	}
-	if o.Selector == nil {
-		o.Selector = Failover{HoldDown: 20 * time.Second}
 	}
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
@@ -182,9 +180,6 @@ type Endpoint struct {
 type Route struct {
 	Destination NodeID
 	NextHops    []NodeID
-	// Nil means the node's. Its state, if any, is its own: pass the same value
-	// again to keep it.
-	Selector Selector
 }
 
 // Node is one node's path layer. It relays packets addressed to other nodes
@@ -302,11 +297,9 @@ func (n *Node) Update(t Table) {
 		}
 		rs := old[r.Destination]
 		if rs == nil {
-			rs = &routeState{dst: r.Destination}
+			rs = &routeState{hopChoice{to: r.Destination}}
 		}
-		rs.mu.Lock()
-		rs.hops, rs.selector = hops, r.Selector
-		rs.mu.Unlock()
+		rs.setHops(hops)
 		routes[r.Destination] = rs
 	}
 	n.routes.Store(&routes)
@@ -342,7 +335,7 @@ func (n *Node) pruneLocked() {
 		used[id] = true
 	}
 	for _, rs := range *n.routes.Load() {
-		for _, h := range rs.hops {
+		for _, h := range *rs.hops.Load() {
 			used[h] = true
 		}
 	}
@@ -444,14 +437,6 @@ func (n *Node) lookupNeighbor(id NodeID) *neighbor {
 	return n.neighbors[id]
 }
 
-func (n *Node) candidate(h NodeID, now int64) Candidate {
-	c := Candidate{Hop: h, HeardVia: -1}
-	if nb := n.lookupNeighbor(h); nb != nil {
-		nb.describe(&c, now)
-	}
-	return c
-}
-
 // Liveness isn't watch's: it runs on each link's own timer.
 func (n *Node) watch() {
 	tick := time.NewTicker(watchEvery)
@@ -530,9 +515,12 @@ func (n *Node) handle(l *link, b *[]byte) {
 		if prev := l.nb.lastRecv.Swap(l); prev != nil && prev != l && !prev.closed() {
 			prev.hint(now)
 		}
-		if h.dst == n.id {
+		switch {
+		case pathMessage(f[off:]):
+			n.handlePathMessage(l, h, b, off)
+		case h.dst == n.id:
 			n.deliver(h.src, l.nb.id, b, off)
-		} else {
+		default:
 			n.forward(l, h, b)
 		}
 		return
@@ -582,7 +570,7 @@ func (n *Node) forward(from *link, h header, b *[]byte) {
 	case hops <= 1:
 		n.counters.hopLimit.Add(1)
 	default:
-		to := rs.pick(n, from.nb.id)
+		to := rs.pick(n, from.nb.id, h.src)
 		if to == nil {
 			n.counters.noPath.Add(1)
 			break
@@ -594,50 +582,6 @@ func (n *Node) forward(from *link, h header, b *[]byte) {
 		return
 	}
 	putBuf(b)
-}
-
-type routeState struct {
-	dst NodeID
-
-	mu       sync.Mutex
-	hops     []NodeID
-	selector Selector
-	current  NodeID
-	since    int64
-	cands    []Candidate
-}
-
-// exclude is split horizon. Relays don't follow.
-func (rs *routeState) pick(n *Node, exclude NodeID) *link {
-	now := n.now()
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	cands := rs.cands[:0]
-	for _, h := range rs.hops {
-		c := Candidate{Hop: h, HeardVia: -1}
-		if h != exclude {
-			c = n.candidate(h, now)
-		}
-		cands = append(cands, c)
-	}
-	rs.cands = cands
-	sel := rs.selector
-	if sel == nil {
-		sel = n.opts.Selector
-	}
-	hop, ok := sel.Select(Choice{Current: rs.current, Candidates: cands})
-	if !ok || hop == exclude || !slices.Contains(rs.hops, hop) {
-		return nil
-	}
-	if hop != rs.current {
-		rs.current, rs.since = hop, now
-	}
-	nb := n.lookupNeighbor(hop)
-	if nb == nil {
-		return nil
-	}
-	l, _ := nb.pick()
-	return l
 }
 
 // Route is the next hop last used for dst, and since when.
@@ -774,15 +718,17 @@ func (n *Node) Neighbors() []NeighborStatus {
 	n.nmu.RUnlock()
 	out := make([]NeighborStatus, 0, len(nbs)+len(dialing))
 	for _, nb := range nbs {
-		c := Candidate{Hop: nb.id}
-		nb.describe(&c, now)
+		c := n.candidate(nb.id, now)
 		d, dialed := dialing[nb.id]
-		st := NeighborStatus{Node: nb.id, Up: c.Up, UpFor: c.UpFor, RTT: c.RTT, Dialed: dialed, Links: nb.status(now)}
+		st := NeighborStatus{Node: nb.id, Up: c.up, UpFor: c.upFor, Dialed: dialed, Links: nb.status(now)}
+		if l, _ := nb.pick(); l != nil {
+			st.RTT = time.Duration(l.rtt.Load())
+		}
 		if dialed {
 			st.Redials = d.redials.Load()
 		}
-		if c.Up {
-			st.UpSince = n.wall(now - int64(c.UpFor))
+		if c.up {
+			st.UpSince = n.wall(now - int64(c.upFor))
 		}
 		out = append(out, st)
 		delete(dialing, nb.id)

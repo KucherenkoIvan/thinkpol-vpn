@@ -492,33 +492,25 @@ func (n *Node) siblings(l *link) []*link {
 	for _, s := range l.nb.all() {
 		add(s)
 	}
-	next := func(current NodeID, hops []NodeID) {
+	next := func(c *hopChoice) {
+		c.mu.Lock()
+		current := c.current
+		c.mu.Unlock()
 		if current != l.nb.id {
 			return
 		}
-		for _, h := range hops {
-			if h == current {
-				continue
-			}
-			if nb := n.lookupNeighbor(h); nb != nil {
-				if s, up := nb.pick(); up {
-					add(s)
-					return
-				}
+		for _, h := range *c.hops.Load() {
+			if s := n.upLink(h); h != current && s != nil {
+				add(s)
+				return
 			}
 		}
 	}
 	for _, ps := range *n.peers.Load() {
-		ps.mu.Lock()
-		cur := ps.current
-		ps.mu.Unlock()
-		next(cur, *ps.hops.Load())
+		next(&ps.hopChoice)
 	}
 	for _, rs := range *n.routes.Load() {
-		rs.mu.Lock()
-		cur, hops := rs.current, rs.hops
-		rs.mu.Unlock()
-		next(cur, hops)
+		next(&rs.hopChoice)
 	}
 	return out
 }

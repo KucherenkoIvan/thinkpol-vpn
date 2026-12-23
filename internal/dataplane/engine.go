@@ -487,7 +487,8 @@ type PeerStatus struct {
 	Name      string
 	Device    string
 	Addresses []netip.Addr
-	// FirstHop is zero before the first packet or without a path.
+	// FirstHop is zero before the first packet, and while no path to the peer
+	// works.
 	FirstHop netmap.NodeID
 	// Exit says the peer is the exit of a chain the routing rules use.
 	Exit          bool
@@ -564,11 +565,12 @@ func (e *Engine) statusLocked() Status {
 				ID: p.ID, Name: e.peerNames[p.ID], Device: name, Addresses: slices.Clone(p.Addresses), Exit: name == exitDevice(p.ID),
 				LastHandshake: r.LastHandshake, HandshakePendingSince: r.HandshakePendingSince, RxBytes: r.RxBytes, TxBytes: r.TxBytes,
 			}
-			if hop, _, ok := d.wg.Bind().Current(path.NodeID(p.ID)); ok {
+			hop, _, works := d.wg.Bind().Current(path.NodeID(p.ID))
+			if works {
 				ps.FirstHop = netmap.NodeID(hop)
-				if up, ok := linkUp[hop]; ok {
-					ps.FirstInitiationSinceLinkUp = d.wg.FirstInitiationSince(p.Key, up)
-				}
+			}
+			if up, ok := linkUp[hop]; ok {
+				ps.FirstInitiationSinceLinkUp = d.wg.FirstInitiationSince(p.Key, up)
 			}
 			s.Peers = append(s.Peers, ps)
 		}

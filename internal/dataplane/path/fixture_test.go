@@ -24,7 +24,7 @@ import (
 // an idle one within deadIdle (I + T; T is 2 s unshaped).
 var testOptions = path.Options{
 	IdleDefault: path.Range{Min: 2 * time.Second, Max: 4 * time.Second},
-	Selector:    path.Failover{HoldDown: holdDown},
+	HoldDown:    holdDown,
 }
 
 const (
@@ -84,6 +84,10 @@ type fabric struct {
 	nodes    map[string]*fnode
 	dialed   map[string][]dialedLink // "from>to", oldest first
 
+	// drop, if set, says which frames vanish on the way from a node to its
+	// neighbor. It runs on the links' goroutines.
+	drop func(from, to string, frame []byte) bool
+
 	// verdict, if set, is the health of from's n'th link to to (from 0).
 	verdict func(from, to string, n int) transport.Report
 }
@@ -101,9 +105,9 @@ type fnode struct {
 	table   path.Table
 }
 
-func newFabric(t *testing.T, sem memory.Semantics) *fabric {
+func newFabric(t *testing.T, sem memory.Semantics, opts ...memory.Option) *fabric {
 	f := &fabric{
-		t: t, tr: memory.NewNetwork(sem), opts: testOptions, changed: make(chan struct{}, 1),
+		t: t, tr: memory.NewNetwork(sem, opts...), opts: testOptions, changed: make(chan struct{}, 1),
 		silenced: map[string]bool{}, limits: map[string]int{}, nodes: map[string]*fnode{},
 		dialed: map[string][]dialedLink{},
 	}
@@ -236,6 +240,19 @@ func (f *fabric) silenceInbound(from, to string) {
 	f.silenced[from+"<"+to] = true
 }
 
+func (f *fabric) dropped(from, to string, frame []byte) bool {
+	f.mu.Lock()
+	drop := f.drop
+	f.mu.Unlock()
+	return drop != nil && drop(from, to, frame)
+}
+
+func (f *fabric) setDrop(drop func(from, to string, frame []byte) bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.drop = drop
+}
+
 func (f *fabric) isSilenced(key string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -358,8 +375,8 @@ func (d silenceable) Dial(ctx context.Context, endpoint string, cfg transport.Di
 	d.f.mu.Unlock()
 	return &silenceableLink{
 		Link:  l,
-		out:   func() bool { return d.f.isSilenced(key) },
-		in:    func() bool { return d.f.isSilenced(d.from + "<" + d.to) },
+		out:   func(p []byte) bool { return d.f.isSilenced(key) || d.f.dropped(d.from, d.to, p) },
+		in:    func(p []byte) bool { return d.f.isSilenced(d.from+"<"+d.to) || d.f.dropped(d.to, d.from, p) },
 		limit: func() int { return d.f.limit(key) },
 		health: func() transport.Report {
 			if d.f.verdict == nil {
@@ -372,7 +389,7 @@ func (d silenceable) Dial(ctx context.Context, endpoint string, cfg transport.Di
 
 type silenceableLink struct {
 	transport.Link
-	out, in func() bool
+	out, in func(frame []byte) bool
 	limit   func() int
 	health  func() transport.Report
 }
@@ -383,7 +400,7 @@ func (l *silenceableLink) WritePacket(p []byte) error {
 	if max := l.limit(); max > 0 && len(p) > max {
 		return fmt.Errorf("fabric: %w", transport.ErrPacketTooLong)
 	}
-	if l.out() {
+	if l.out(p) {
 		return transport.CheckPacketSize(p)
 	}
 	return l.Link.WritePacket(p)
@@ -421,7 +438,7 @@ func (f *fabric) limit(key string) int {
 func (l *silenceableLink) ReadPacket(p []byte) (int, error) {
 	for {
 		n, err := l.Link.ReadPacket(p)
-		if err != nil || !l.in() {
+		if err != nil || !l.in(p[:n]) {
 			return n, err
 		}
 	}
@@ -509,10 +526,7 @@ func (b *rawBind) sendWG(t *testing.T, ep conn.Endpoint, msg []byte) {
 }
 
 func (b *rawBind) current(peer string) string {
-	hop, _, ok := b.Current(id(peer))
-	if !ok {
-		return ""
-	}
+	hop, _, _ := b.Current(id(peer))
 	return string(trimID(hop))
 }
 
