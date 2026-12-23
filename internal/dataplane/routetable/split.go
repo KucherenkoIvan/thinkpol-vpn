@@ -428,7 +428,7 @@ func (l *splitLayout) shadow(c netip.Prefix) {
 	if !ok {
 		return
 	}
-	if c.Bits() == c.Addr().BitLen() && !(l.windows && l.free(c)) {
+	if c.Bits() == c.Addr().BitLen() && (!l.windows || !l.free(c)) {
 		l.hostAhead(c) // nothing is more specific
 		return
 	}
