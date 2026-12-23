@@ -411,7 +411,7 @@ func (n *Node) State() State { return n.state }
 // map file at once. Adapters takes the host's agent lock, held until the node
 // adapter returns, or the process ends. Call it once.
 func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
-	if err := Supported(n.Mode()); err != nil {
+	if err := Supported(n.Mode(), n.cfg.RouteScope); err != nil {
 		return nil, err
 	}
 	// One node agent per host, taken before anything of this node (or the

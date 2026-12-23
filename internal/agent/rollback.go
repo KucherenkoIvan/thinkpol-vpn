@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
@@ -21,13 +20,13 @@ type RollbackReport struct {
 // OS.
 type NeedsRootError struct{ Why string }
 
-func (e *NeedsRootError) Error() string { return e.Why + ": run it as root (sudo)" }
+func (e *NeedsRootError) Error() string { return e.Why + ": " + howToBeRoot }
 
 var (
 	ErrRollbackNeedsRoot = &NeedsRootError{Why: "rollback changes the host's routing, firewall and resolvers"}
-	errRollbackLeft      = errors.New("part of what a dead agent left is still on the host (above): fix what failed and run `sudo thinkpol rollback` again")
+	errRollbackLeft      = errors.New("part of what a dead agent left is still on the host (above): fix what failed and run `thinkpol rollback` again")
 	// Then a start in this boot may still follow a choice recorded up.
-	errRollbackNotRecorded = errors.New("this boot's connect choice wasn't recorded (above): a service's next start in this boot may connect; fix what failed and run `sudo thinkpol rollback` again")
+	errRollbackNotRecorded = errors.New("this boot's connect choice wasn't recorded (above): a service's next start in this boot may connect; fix what failed and run `thinkpol rollback` again")
 )
 
 // rollbackRefused is Rollback's error while another process holds the host's agent
@@ -54,10 +53,10 @@ func (r rollbackRefused) Unwrap() error { return r.Err }
 // whatever failed before. The settings of the node cfg locates only
 // word the report.
 func Rollback(p Platform, cfg Config) (*RollbackReport, error) {
-	if err := Supported(ModeDevice); err != nil {
+	if err := Supported(ModeDevice, routetable.RouteScopeOverlay); err != nil {
 		return nil, err
 	}
-	if os.Geteuid() != 0 {
+	if !IsRoot() {
 		return nil, ErrRollbackNeedsRoot
 	}
 	return rollback(p, cfg)

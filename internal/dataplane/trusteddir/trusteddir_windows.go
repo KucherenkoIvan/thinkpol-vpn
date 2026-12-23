@@ -180,6 +180,15 @@ func openRegular(dir *os.File, name string, access, disposition uint32) (*os.Fil
 	return f, nil
 }
 
+// CheckFile refuses what isn't a regular file, or one others can change.
+func CheckFile(dir *os.File, name string) error {
+	f, err := openRegular(dir, name, windows.GENERIC_READ, windows.OPEN_EXISTING)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
 // Lock takes an exclusive lock on name in dir (made if missing), held until the
 // returned file is closed or the process ends. No process this one starts inherits
 // the handle.
@@ -199,9 +208,15 @@ func Lock(dir *os.File, name string) (*os.File, error) {
 	return f, nil
 }
 
-// ReadFile never follows a link (ErrNotRegular); a missing file is fs.ErrNotExist.
+// OpenFile opens a file for reading. It never follows a link (ErrNotRegular); a
+// missing file is fs.ErrNotExist.
+func OpenFile(dir *os.File, name string) (*os.File, error) {
+	return openRegular(dir, name, windows.GENERIC_READ, windows.OPEN_EXISTING)
+}
+
+// ReadFile opens as OpenFile does.
 func ReadFile(dir *os.File, name string) ([]byte, error) {
-	f, err := openRegular(dir, name, windows.GENERIC_READ, windows.OPEN_EXISTING)
+	f, err := OpenFile(dir, name)
 	if err != nil {
 		return nil, err
 	}

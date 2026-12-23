@@ -11,7 +11,7 @@ import (
 func init() {
 	register(command{
 		path:    "rollback",
-		summary: "after an agent died: remove what it left on this host (routes, leak guard, DNS changes, the kill switch) and record this boot disconnected; as root, refused (exit 75) while another thinkpol process holds the host",
+		summary: "after an agent died: remove what it left on this host (routes, leak guard, DNS changes, the kill switch) and record this boot disconnected; as root or an administrator, refused (exit 75) while another thinkpol process holds the host",
 		run:     runRollback,
 	})
 }

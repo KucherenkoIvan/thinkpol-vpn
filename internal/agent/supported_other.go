@@ -1,15 +1,17 @@
-//go:build (!linux && !darwin) || android
+//go:build (!linux && !darwin && !windows) || android
 
 package agent
 
 import (
 	"fmt"
 	"runtime"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
 // Supported runs before anything is configured, so an unsupported host is left as
 // it was.
-func Supported(Mode) error {
+func Supported(Mode, routetable.RouteScope) error {
 	return errNoDataPlane
 }
 

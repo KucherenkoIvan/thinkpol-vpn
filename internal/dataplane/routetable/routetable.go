@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -348,7 +349,7 @@ type Status struct {
 	// the tunnel and the layout can't override (Layout.Ahead).
 	RulesAhead int
 	// OverlayAhead counts foreign host routes inside the overlay's networks
-	// that nothing outranks (macOS): a peer's traffic leaves around the
+	// that nothing outranks (macOS, Windows): a peer's traffic leaves around the
 	// tunnel.
 	OverlayAhead int
 	// CorruptRecords counts the route records found corrupt in this boot
@@ -533,7 +534,7 @@ func (e *Enforcer) apply(ctx context.Context, w Want, trigger Trigger) error {
 	var l Layout
 	if err == nil {
 		e.noteCorrupt(s)
-		l = LayoutOf(w, s)
+		l = LayoutOf(runtime.GOOS, w, s)
 		err = e.cfg.Apply(ctx, l.Config)
 	}
 	took := time.Since(start)

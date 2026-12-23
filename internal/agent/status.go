@@ -89,6 +89,10 @@ type Status struct {
 	// `direct` names may not resolve. Not set with DNSUpstreamsStale: those
 	// upstreams are unknown, not absent.
 	DNSNoUpstream bool
+	// SpaceNamesUnresolved: in mode network the OS couldn't be given the node's
+	// resolver for the space's names, or ignores it (Windows, under Group
+	// Policy's own name rules).
+	SpaceNamesUnresolved bool
 	// DNSUpstreamsRefused is an exit's: how many of the resolver's upstreams
 	// the worker's egress refuses (each is logged with its address).
 	DNSUpstreamsRefused int
@@ -288,6 +292,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		}
 		s.DNSUnprotected = dns.Unprotected(problem)
 		s.DNSCauses = dns.Causes(problem)
+		s.SpaceNamesUnresolved = errors.Is(problem, dns.ErrNamesUnresolved)
 		s.DNSUpstreamsStale = errors.Is(problem, dns.ErrUpstreamsStale)
 		// Unknown upstreams (stale) aren't absent ones: one cause, one code.
 		s.DNSNoUpstream = !s.DNSUpstreamsStale &&
@@ -480,6 +485,9 @@ const (
 	ProblemDNSUpstreamRefused Problem = "dns_upstream_refused"
 	// `direct` names don't resolve.
 	ProblemDNSNoUpstream Problem = "dns_no_upstream"
+	// The space's names may not resolve on this device; every other name is as
+	// without thinkpol.
+	ProblemSpaceNames Problem = "space_names_not_resolved"
 	// An exit has left WireGuard's handshake unanswered past the deadline while
 	// its first hop was up (exitHandshakes). Down when it carries either
 	// family's background (/0) route, degraded otherwise. The background route
@@ -605,6 +613,9 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 	}
 	if s.DNSNoUpstream {
 		add(HealthDegraded, ProblemDNSNoUpstream)
+	}
+	if s.SpaceNamesUnresolved {
+		add(HealthDegraded, ProblemSpaceNames)
 	}
 }
 

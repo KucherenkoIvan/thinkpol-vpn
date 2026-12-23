@@ -178,8 +178,9 @@
 // resolver configuration), so one runs per host. Before [Node.Adapters]
 // hands anything over, before anything of the node or its local API
 // touches the host, it takes the host's agent lock ([HostLock]): an
-// exclusive flock on /run/thinkpol/agent.lock on Linux and
-// /private/var/db/thinkpol/agent.lock on macOS, next to netcfg's locks,
+// exclusive lock on /run/thinkpol/agent.lock on Linux,
+// /private/var/db/thinkpol/agent.lock on macOS and
+// %ProgramData%\thinkpol\run\agent.lock on Windows, next to netcfg's locks,
 // close-on-exec so no worker inherits it, and released when the node
 // stops or the process dies. Its directory is opened through
 // [trusteddir], so no one can rename it away from under a running agent
@@ -198,7 +199,8 @@
 // node's own TUN and sockets ([RunDataPlane]). Server mode ([ModeServer])
 // runs the supervisor and a worker per space, each running the same data
 // plane with the supervisor's shared listeners as its inbound; it needs
-// Linux, and on macOS the node refuses to start in it.
+// Linux, and on macOS and Windows the node refuses to start in it. Windows
+// refuses mode "tunnel" too, naming "network": it has no leak guard yet.
 //
 // The mode is the node's own, never its kind in the map (PRD A4: a node
 // starts with ingress and egress off): config.json's "mode", or -mode over
@@ -452,7 +454,11 @@
 // the host" (PRD S1). [LoadState] reads and checks them; the comment at
 // [SpaceDir] says what each file is and why nobody else may write one. A space's
 // private key found there (space.key, recovery.key) stops the node; anything
-// else unexpected is reported and not used.
+// else unexpected is reported and not used. On Windows they are in one
+// directory, %ProgramData%\thinkpol, with run\ for the locks and the connect
+// record, and `thinkpol prepare` puts the key, space.pub and the map there
+// ([PlaceSpace]): a file copied by hand would be its user's own, which the
+// node refuses.
 //
 // `thinkpol up` reads and watches the map and won't start without a valid
 // one; whoever provisions or updates the node puts it there. Not yet: the node
@@ -483,7 +489,7 @@
 //     owner locks and the local API's lock next to its socket. On Linux
 //     they are under /run (/run/thinkpol, /run/thinkpol-api), a tmpfs; on
 //     macOS, which has none, under /private/var/db (thinkpol,
-//     thinkpol-api), on disk.
+//     thinkpol-api), on disk; on Windows under %ProgramData%\thinkpol\run.
 //   - Under the service (-service), a device's connect choice for
 //     the boot ([ConnectRecordFile], above), next to the agent's lock,
 //     stamped with the boot session; `thinkpol rollback` writes it too.
@@ -514,8 +520,10 @@
 //     disconnects or stops; on macOS overrides in configd's in-memory
 //     store, the originals kept there. In network mode only a
 //     resolver for the space's names: resolved's routing-only domain on
-//     the TUN, or the node's own service in configd's store; nothing else
-//     is overridden, and no dns_not_protected is raised.
+//     the TUN, the node's own service in configd's store, or on Windows a
+//     name rule in the registry; nothing else is overridden, and no
+//     dns_not_protected is raised.
+//   - On Windows, wintun.dll beside the binary, which stays.
 //   - On a server, the supervisor's nftables tables and the forwarding it
 //     turned on, recorded in /run/thinkpol (package supervisor).
 package agent

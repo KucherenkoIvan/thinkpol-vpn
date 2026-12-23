@@ -4,16 +4,17 @@ import (
 	"io"
 	"net"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// TestTCPResendsCountWhatWasSent: on Linux and macOS a loopback TCP
+// TestTCPResendsCountWhatWasSent: on Linux, macOS and Windows a loopback TCP
 // connection that sent 256 KiB reads at least that many bytes sent, and
 // fewer resent than sent; a connection that isn't TCP reads nothing.
 func TestTCPResendsCountWhatWasSent(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+	if !slices.Contains([]string{"linux", "darwin", "windows"}, runtime.GOOS) {
 		if _, ok := transport.TCPResends(nil); ok {
 			t.Fatal("resend counters on a system that gives none")
 		}

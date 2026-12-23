@@ -135,7 +135,7 @@ type darwinConfigurator struct {
 	dir    *os.File
 	boot   string
 	booted time.Time // older corrupt records go unreported
-	lock   *ownerLock
+	lock   *os.File
 	closed bool
 
 	// owned are the routes this owner has, or may have while an Apply runs, in
@@ -175,7 +175,7 @@ func newDarwin(owner Owner, k kernel, path string) (*darwinConfigurator, error) 
 		}
 	}
 	if err != nil {
-		_ = lock.release()
+		_ = lock.Close()
 		_ = dir.Close()
 		return nil, fmt.Errorf("netcfg: reading %v's route record: %w", owner, err)
 	}
@@ -287,56 +287,31 @@ func (c *darwinConfigurator) apply(ctx context.Context, cfg Config, u *undoLog) 
 	for _, ifc := range cfg.Interfaces {
 		routes = append(routes, c.connected(v, v.ifcs[ifc.Name], ifc)...)
 	}
-	p, err := c.planRoutes(v, routes)
+	// The record must never name another's route, so conflicts come first.
+	prior := maps.Clone(c.owned)
+	p, err := planRoutes(routes, v.routes, func(r kroute) bool { return isThinkpol(r, prior) },
+		func(r Route) (kroute, error) { return c.toKernel(v, r) })
 	if err != nil {
 		return err
 	}
-	if err := c.writeAhead(p, u); err != nil {
+	if err := c.writeAhead(p.desired, u); err != nil {
 		return err
 	}
-	if err := c.reconcileRoutes(ctx, v, p, u); err != nil {
+	if err := p.carryOut(ctx, c, sameRoute, u); err != nil {
 		return err
+	}
+	for k := range c.owned {
+		if !p.desired[k] {
+			c.forget(k, u)
+		}
 	}
 	return c.links.release(ops, kept, u)
 }
 
-type routePlan struct {
-	routes  []Route
-	wants   []kroute
-	desired map[rkey]bool
-	// prior is the record before this Apply: ownership is decided on it.
-	prior map[rkey]bool
-}
-
-func (p routePlan) ours(r kroute) bool { return r.flags&routeFlag != 0 && p.prior[r.key()] }
-
-// planRoutes finds conflicts before anything is recorded: the record must
-// never name another's route.
-func (c *darwinConfigurator) planRoutes(v view, routes []Route) (routePlan, error) {
-	p := routePlan{routes: routes, desired: make(map[rkey]bool, len(routes)), wants: make([]kroute, len(routes))}
-	for i, r := range routes {
-		want, err := c.toKernel(v, r)
-		if err != nil {
-			return p, err
-		}
-		if p.desired[want.key()] {
-			return p, fmt.Errorf("netcfg: route %v: another route has the same destination", r)
-		}
-		p.desired[want.key()], p.wants[i] = true, want
-	}
-	p.prior = maps.Clone(c.owned)
-	for i, r := range routes {
-		if cur, ok := v.routes[p.wants[i].key()]; ok && !p.ours(cur) {
-			return p, fmt.Errorf("%w: route %v: another owner's or a foreign route has the same destination (%v)", ErrConflict, r, cur)
-		}
-	}
-	return p, nil
-}
-
 // writeAhead records every route before any is added, so a crash halfway
 // leaves none unrecorded.
-func (c *darwinConfigurator) writeAhead(p routePlan, u *undoLog) error {
-	for k := range p.desired {
+func (c *darwinConfigurator) writeAhead(desired map[rkey]bool, u *undoLog) error {
+	for k := range desired {
 		if !c.owned[k] {
 			c.owned[k] = true
 			u.push(func() error {
@@ -348,48 +323,6 @@ func (c *darwinConfigurator) writeAhead(p routePlan, u *undoLog) error {
 		}
 	}
 	return c.saveRecord()
-}
-
-func (c *darwinConfigurator) reconcileRoutes(ctx context.Context, v view, p routePlan, u *undoLog) error {
-	for i, r := range p.routes {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		want := p.wants[i]
-		if cur, ok := v.routes[want.key()]; ok {
-			if sameRoute(cur, want) {
-				continue
-			}
-			if sameKind(cur, want) {
-				if err := c.changeRoute(cur, want, u); err == nil {
-					continue
-				}
-				// The kernel wouldn't change it in place: delete and add.
-			}
-			if err := c.delRoute(cur, u); err != nil {
-				return err
-			}
-		}
-		if err := c.addRoute(r, want, u); err != nil {
-			return err
-		}
-	}
-	// Dropped from the config, or a dead predecessor's leftovers.
-	for k := range c.owned {
-		if p.desired[k] {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if cur, ok := v.routes[k]; ok && p.ours(cur) {
-			if err := c.delRoute(cur, u); err != nil {
-				return err
-			}
-		}
-		c.forget(k, u)
-	}
-	return nil
 }
 
 // connected are the routes for the networks of a utun's addresses: macOS
@@ -502,6 +435,9 @@ func (c *darwinConfigurator) addRoute(r Route, k kroute, u *undoLog) error {
 // changeRoute uses RTM_CHANGE, so traffic never falls through to the next
 // route meanwhile.
 func (c *darwinConfigurator) changeRoute(kr, want kroute, u *undoLog) error {
+	if !sameKind(kr, want) {
+		return errors.ErrUnsupported
+	}
 	if err := c.k.change(want); err != nil {
 		return err
 	}
@@ -712,13 +648,6 @@ func survey(v view, thinkpol map[rkey]bool) Survey {
 	return s
 }
 
-func comparePrefixes(a, b netip.Prefix) int {
-	if c := a.Addr().Compare(b.Addr()); c != 0 {
-		return c
-	}
-	return a.Bits() - b.Bits()
-}
-
 func (c *darwinConfigurator) Watch(ctx context.Context) (<-chan struct{}, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -748,7 +677,7 @@ func (c *darwinConfigurator) Close() error {
 	// one take over what is left.
 	defer func() {
 		_ = c.k.close()
-		_ = c.lock.release()
+		_ = c.lock.Close()
 		_ = c.dir.Close()
 		c.lock = nil
 	}()
@@ -832,8 +761,6 @@ func (o viewLinks) delAddr(index int, p netip.Prefix) error {
 }
 
 func exists(err error) bool { return errors.Is(err, unix.EEXIST) }
-
-var errNoInterface = errors.New("no such interface")
 
 func gone(err error) bool {
 	return errors.Is(err, errNoInterface) || errors.Is(err, unix.ESRCH) || errors.Is(err, unix.ENOENT) ||

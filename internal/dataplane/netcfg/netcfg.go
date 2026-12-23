@@ -442,7 +442,8 @@ type Survey struct {
 	// Held are the destinations owners' routes must not take. On macOS, those
 	// of every foreign unscoped route, whatever it does: a route's identity
 	// there is its destination. On Linux, only the main table's foreign host
-	// routes, whatever their metric.
+	// routes, whatever their metric. On Windows, the foreign host routes with a
+	// metric no higher than ours: they win, though ours can stand beside them.
 	Held []netip.Prefix
 	// HeldScoped are the foreign scoped routes (macOS), by destination and
 	// Scope: what owners' scoped routes must not take.
