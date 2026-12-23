@@ -37,3 +37,4 @@ In the lab, a site sees the provider's address for a member's traffic and never 
 
 ## Log
 - 2026-12-23 created in in-progress — owner: agent-tp-348, branch: tp-348-exit-interface; asked for by the owner
+- 2026-12-23 in-progress → review — built; both reviews answered (two holes closed: a stopped agent let the server answer sites by its own uplink, and a member's packet to a linked server's own endpoint left as the link's). The full lab run had one failure, a browser that has no thinkpol in its path and timed out on a busy machine; it passes alone. Not verified: a real provider, and the runbook's recipe for moving the interface into a Docker container
