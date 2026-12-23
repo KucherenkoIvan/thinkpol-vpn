@@ -400,20 +400,3 @@ func ipMTU(v4, v6 uint32) int {
 	}
 	return 0
 }
-
-func (c *windowsConfigurator) hostRoutes(v winView) []HostRoute {
-	var out []HostRoute
-	for _, r := range v.routes {
-		if !c.ownRoute(v, r) {
-			continue
-		}
-		l, _ := v.byIndex(r.index) // ownRoute found it
-		h := HostRoute{Owner: c.owner, Family: FamilyOf(r.dst.Addr()), Dst: r.dst, Type: "unicast", Interface: l.name, Metric: int(r.metric)}
-		if !r.gw.IsUnspecified() {
-			h.Gateway = r.gw
-		}
-		out = append(out, h)
-	}
-	slices.SortFunc(out, func(a, b HostRoute) int { return comparePrefixes(a.Dst, b.Dst) })
-	return out
-}

@@ -98,7 +98,7 @@ const (
 	windowsSettle = 200 * time.Millisecond
 )
 
-var errPolicyRules = errors.New("Group Policy has name resolution rules on this machine, so Windows ignores the space's")
+var errPolicyRules = errors.New("this machine's Group Policy has name resolution rules, so Windows ignores the space's")
 
 type windowsDNS struct {
 	host windowsHost
