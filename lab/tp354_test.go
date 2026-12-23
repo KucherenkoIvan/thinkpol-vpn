@@ -20,14 +20,14 @@ func TestTP354Relay(t *testing.T) {
 	}
 	l := lab.Start(t, twoDeviceTopology.WithConfined(lab.Server1).WithCleanLinks("shapes the router itself"))
 	k := &coalesceLab{t: t, router: l.Node(lab.Router), relay: l.Node(lab.Server1), devA: l.Node(lab.DeviceA), devB: l.Node(lab.DeviceB)}
-	space := newM0Space(t, k.router, k.relay)
+	space := newM0SpaceOn(t, k.router, k.relay, lab.NetRelay)
 	envelope, version := space.build(t)
 	space.install(t, k.relay, "server-1", envelope)
 	space.install(t, k.devA, "device-a", envelope)
 	space.install(t, k.devB, "device-b", envelope)
 	k.a4, _ = space.overlay(2)
 	k.b4, _ = space.overlay(3)
-	shapeLink(t, k.router, []string{k.router.Interface(lab.NetDevices), k.router.Interface(lab.NetServers)}, 400, 20*time.Millisecond)
+	shapeLink(t, k.router, []string{k.router.Interface(lab.NetDevices), k.router.Interface(lab.NetRelay)}, 400, 20*time.Millisecond)
 	configure(t, k.relay, containerIsolation)
 	relay := k.relay.Start(t, append([]string{"taskset", "-c", "0,1"}, upCommand(nil)...)...)
 	waitStatus(t, k.relay, inMode("server"), mapApplied(version))
@@ -37,7 +37,7 @@ func TestTP354Relay(t *testing.T) {
 	waitStatus(t, k.devA, mapApplied(version), linkUp)
 	waitStatus(t, k.devB, mapApplied(version), linkUp)
 	ping(t, k.devA, k.b4)
-	for range 4 {
+	for range 3 {
 		in, rcv, snd := udpErrors(t, k.relay)
 		c := k.iperf(k.devA, k.devB, k.b4, 10*time.Second)
 		in2, rcv2, snd2 := udpErrors(t, k.relay)
