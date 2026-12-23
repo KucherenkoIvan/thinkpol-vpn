@@ -2,7 +2,7 @@
 
 r7, 2026-12-12, approved by the owner.
 
-How a Windows device meets what a macOS or Linux device does on master today (built by the tickets [below](#tickets)). Entry point: [DESIGN.md](../../DESIGN.md); `RRn` are [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md) rows, RR77–RR88 [proposed below](#proposed-residual-risks); `[n]` are [sources](#appendix-sources); "decision n" is in [Decided](#decided); the device is [the owner's machine](#the-owners-machine). A0's checklist and plan B are where [TP-326's Notes](../../tickets/backlog/TP-326-windows-groundwork-and-probe.md#notes) say.
+How a Windows device meets what a macOS or Linux device does on master today (built by the tickets [below](#tickets)). Entry point: [DESIGN.md](../../DESIGN.md); `RRn` are [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md) rows, RR77–RR88 [proposed below](#proposed-residual-risks); `[n]` are [sources](#appendix-sources); "decision n" is in [Decided](#decided); the device is [the owner's machine](#the-owners-machine). A0's program is [`cmd/thinkpol-probe`](../../cmd/thinkpol-probe/main_windows.go); its checklist and plan B are where [TP-326's Notes](../../tickets/review/TP-326-windows-groundwork-and-probe.md#notes) say.
 
 ## The detour
 
@@ -19,7 +19,7 @@ How a Windows device meets what a macOS or Linux device does on master today (bu
 
 **Commands.** `up`, `connect`, `disconnect`, `status`, `spaces`, `logs`, `diag`, `rollback`, `kill-switch`, `allow-lan`, `connect-on-boot`, `split-tunnel`, `service install|update|uninstall`, `version`. The `dev` tools build on Windows already and aren't device commands; `worker` and `dev netns` are a Linux server's. Windows has no SIGHUP: a new map is taken within the map poll (5 s), which needs nothing new.
 
-**Testing** (decided 2026-11-15, unchanged). The owner proves Windows on one real device: no CI runners, no VMs. Each adapter has a pure half (layouts, rule rendering, policies, definitions), unit-tested with fakes on every OS, and a thin OS half proven in device sessions: an elevated test binary built on the development machine (`GOOS=windows go test -c -tags windowsdevice`) that prints evidence and undoes its changes. Nothing is built on WFP behaviour A0 hasn't shown; where A0 says no, plan B says what changes.
+**Testing** (decided 2026-11-15, unchanged). The owner proves Windows on one real device: no CI runners, no VMs. Each adapter has a pure half (layouts, rule rendering, policies, definitions), unit-tested with fakes on every OS, and a thin OS half proven in device sessions. Nothing is built on WFP behaviour A0 hasn't shown; where A0 says no, plan B says what changes.
 
 ## Seams
 
@@ -31,7 +31,6 @@ Windows code goes in `_windows.go` files of the package that owns each seam, whe
 | `netcfg.Configurator` (`netcfg/netcfg.go:550`), `Clear`, `Inspect`, `InspectInterface` | winipcfg | W2 |
 | `ifbind.bind` (`ifbind/ifbind_other.go`), `blobs.bindTo` (`blobs/bind_other.go`) | `IP_UNICAST_IF`, `IPV6_UNICAST_IF` | W2 |
 | `agent.supported`, `HostLock`, `HostConnectRecord`, `DefaultDataDir`, `openTrustedDir` (`agent/*_other.go`) | device mode; `LockFileEx`; a record stamped with `BootSession`; `%ProgramData%\thinkpol`; DACL checks | W3 |
-| `trusteddir.Open` (`trusteddir/trusteddir.go:19`), `BootSession` (`trusteddir/boot_linux.go:17`) | owner and DACL checks; a volatile registry key | W1 |
 | `routetable.LayoutOf` (`routetable/split.go:34`) | `network`: node host routes (W3); `tunnel`: macOS's split routes without rejects (W9) | W3, W9 |
 | `dns.SetSystem`, `RestoreSystem`, `SystemUpstreams`, `Inspect` (`dns/*_other.go`) | an NRPT rule for the zone, `SystemUpstreams` and its change source (W3); DNS on the TUN (W9) | W3, W9 |
 | `transport.TCPResends` (`transport/resends_other.go:9`) | `SIO_TCP_INFO` | W4 |
@@ -58,13 +57,13 @@ Windows keeps its files as Linux and macOS do ([configuration](configuration.md#
 | service | systemd unit, launchd plist | the SCM's service `thinkpol`, made by `sc.exe` |
 
 - Both `%ProgramFiles%\thinkpol` and `%ProgramData%\thinkpol` get a protected DACL: SYSTEM and Administrators only. The binary's `previous` keeps `.exe`, as rollback runs its own `service install`.
-- **Trusted owners** are SYSTEM, Administrators and TrustedInstaller; never a user, whose unelevated processes could rewrite the DACL. thinkpol makes its directories with owner Administrators when elevated and SYSTEM as the service, so the service trusts what an elevated `up` made before it (keys and map kept). A0 records the owner an elevated `mkdir` gets.
+- **Trusted owners** and what is refused: [`trusteddir`](../../internal/dataplane/trusteddir/doc.go). What it makes is Administrators', so the service trusts what an elevated `up` made before it (keys and map kept).
 - **A foreign `%ProgramData%\thinkpol`.** Any user may create folders in `%ProgramData%`; `trusteddir` refuses one made by someone else, with a foreign write ACE, or a junction. Install renames it aside (`thinkpol.untrusted-<time>`, never following a junction), creates a fresh one and says so: a pre-planted folder costs a re-enrolment, never a lockout.
 
 ## TUN
 
 - **Decision.** Wintun through `golang.zx2c4.com/wireguard/tun` (`CreateTUNWithRequestedGUID`), with a GUID derived from the name, so the LUID, the interface's registry key and its firewall profile stay the same across runs (A1 confirms the LUID). `tun.WintunTunnelType` is set to `thinkpol`; `DefaultName` is `thinkpol`.
-- **`wintun.dll`** is embedded only under `//go:build windows && wintun_embed` (a stub returns `ErrNoWintun` otherwise, so `make lint` and clean checkouts never need it); `make build-windows` fetches Wintun 0.14.1 by pinned SHA-256 and sets the tag. At start the agent rewrites the on-disk DLL if its hash differs [1][24].
+- **`wintun.dll`** is embedded by `make build-windows` ([`tun`](../../internal/dataplane/tun/doc.go)). At start the agent rewrites the on-disk DLL if its hash differs [1][24].
 - **Its directory.** Wintun loads the DLL from the executable's directory or System32 (`LoadLibraryEx`, `dll.go:86` in the pinned module). So before writing or loading it, `tun.Create` checks the executable's directory with `trusteddir` and refuses one a non-trusted owner can write: an elevated `up` from Downloads fails. Sessions before the service run from `%ProgramFiles%\thinkpol`.
 - **Offloads.** Wintun has none, and its `BatchSize` is 1, which the router already takes (`router/router.go:186`). TP-299 measured Linux's TUN offloads making no difference, so nothing replaces them.
 - **Leftovers.** The binding has Create, Open, Close and Uninstall, and Close removes only an adapter this process created [2]. A crash's adapter, if one survives, is reused by the restart's create (`tun/tun_windows.go:66-67` in the pinned wireguard-go), so netcfg flushes its addresses, routes and DNS values itself. Rollback and uninstall leave it: it has no session, `rollback` and `diag` list it, and the next create reuses it.
@@ -222,7 +221,7 @@ TP-330 needs nothing before it; the rest go in this order. Each ticket files the
 
 | Id | Size | Depends | What | Proved by |
 |---|---|---|---|---|
-| W1 | M | — | Windows build in `make lint` and `make build-windows` (pinned Wintun); the device harness, its `prepare` ([the first reach](#the-first-reach)) and the A0 probe (`internal/windowsdevice`); `trusteddir` on Windows (trusted owners, DACL, junctions); `BootSession` | unit: DACL rules on parsed descriptors, boot-key states on a fake registry; session A0 |
+| W1 | M | — | Built: `make build-windows`, `trusteddir`, `BootSession`, the A0 probe (`cmd/thinkpol-probe`) | session A0 |
 | W2 | M | W1 | Wintun `tun.Create` with the executable-directory check; netcfg on winipcfg (addresses, MTU and its changes, IPv6 MTU only from 1280, DAD and router discovery off, routes on the LUID, survey, watch, clear, inspect); `ifbind` and `blobs.bindTo` by `IP_UNICAST_IF` | unit: netcfg's diff on a fake winipcfg; session A1 (LUID across runs, MTU change and an IPv6 MTU below 1280, equal-prefix metrics, the adapter after `taskkill /F`) |
 | W3 | M | W2 | A Windows device: `supported` (device mode only, server refused as on macOS), state and runtime directories with their owners and DACLs, `openTrustedDir`, host lock, connect record; mode `network`'s layout with pinned metrics; `tunnel` refused until W9 (decision 20); the zone's NRPT rule; `SystemUpstreams` and its change source; the TUN network Private (decision 21); RR83; RR7, RR23, RR44, RR51 and RR69's Windows wording | unit: overlay layout goldens (a same-prefix foreign route), NRPT rendering, every OS; session B1, [the first reach](#the-first-reach) |
 | W4 | S | W3 | `SIO_TCP_INFO` for TP-303's loss redial | unit: counter parsing; session B1 repeats with the resent share shown in status |
@@ -239,7 +238,7 @@ TP-330 needs nothing before it; the rest go in this order. Each ticket files the
 ### The first reach
 
 W3's session B1, in order:
-0. On Windows, in an elevated terminal: the harness's `prepare` (W1) creates `%ProgramFiles%\thinkpol` and `%ProgramData%\thinkpol` with owner Administrators and the protected DACL, copies `thinkpol.exe` and `wintun.dll` in, and the node key, `space.pub` and the map into `space\`, from a given folder, and sets each file's owner to Administrators. `up` only opens these directories, and a folder made by hand gets the user as owner and `%ProgramData%`'s Users ACEs, which `trusteddir` refuses.
+0. On Windows, in an elevated terminal: a `prepare` step (TP-328, with `trusteddir.Make` and `WriteFile`) creates `%ProgramFiles%\thinkpol` and `%ProgramData%\thinkpol` with owner Administrators and the protected DACL, copies `thinkpol.exe` and `wintun.dll` in, and the node key, `space.pub` and the map into `space\`, from a given folder, and sets each file's owner to Administrators. `up` only opens these directories, and a folder made by hand gets the user as owner and `%ProgramData%`'s Users ACEs, which `trusteddir` refuses.
 1. On the development machine: `thinkpol dev keygen node` for the Windows node; its device section in the map spec, with links over `reality` and over `udp` to an existing Linux server with ingress on, which the Mac also links to (devices don't listen, `netmap/section.go:447`; a server with ingress off refuses devices, `section.go:106-119`; macOS can't be a server); `thinkpol dev map build` re-signs the map.
 2. The new map goes to the server, the Mac and the folder step 0 reads; each running node takes it within its map poll. A Mac on the old map has no route to Windows.
 3. `"%ProgramFiles%\thinkpol\thinkpol.exe" up -mode network -connect` (the default `tunnel` is refused until W9, decision 20).

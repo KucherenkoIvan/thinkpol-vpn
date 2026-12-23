@@ -20,6 +20,7 @@ func TestAFilterTouchesOnlyTheProbe(t *testing.T) {
 	}{
 		"nobody's":                       {filter{block: true}, false, false},
 		"nobody's, to one address":       {filter{block: true, to: []netip.Addr{server.Addr()}}, false, false},
+		"nobody's, however narrow else":  {filter{block: true, weight: 15, transport: true, exceptGroups: true}, false, false},
 		"the probe's program":            {filter{block: true, program: true}, true, true},
 		"a slot below those cleaned up":  {filter{slot: -1, program: true}, false, false},
 		"a slot above those cleaned up":  {filter{slot: slots, program: true}, false, false},
