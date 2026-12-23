@@ -432,19 +432,23 @@ type Survey struct {
 	// OS's own (0, 32766, 32767), on Linux.
 	ForeignRules []int
 	// Defaults are the usable default routes no owner added, at most one per
-	// family (macOS).
+	// family (macOS, Windows).
 	Defaults []Route
 	// Routes are the other main-table routes no owner added that may take
-	// traffic ahead of routes into the TUN (macOS): another VPN's, a DHCP
+	// traffic ahead of routes into the TUN (macOS, Windows): another VPN's, a DHCP
 	// server's classless routes, host routes. Linux's policy routing never
 	// looks them up ahead of the tunnel.
 	Routes []Route
 	// Held are the destinations owners' routes must not take. On macOS, those
 	// of every foreign unscoped route, whatever it does: a route's identity
 	// there is its destination. On Linux, only the main table's foreign host
-	// routes, whatever their metric. On Windows, the foreign host routes with a
-	// metric no higher than ours: they win, though ours can stand beside them.
+	// routes, whatever their metric. On Windows, those of the foreign routes
+	// with a metric no higher than ours: they win, though ours can stand beside
+	// them.
 	Held []netip.Prefix
+	// FullTunnels names the interfaces, but the default route's own, whose
+	// routes take every address (Windows): another VPN's.
+	FullTunnels []string
 	// HeldScoped are the foreign scoped routes (macOS), by destination and
 	// Scope: what owners' scoped routes must not take.
 	HeldScoped []Route

@@ -38,9 +38,9 @@ func newFakeWindows() *fakeWindows {
 		uplink: {netip.MustParsePrefix("192.0.2.10/24")}, otherTUN: {netip.MustParsePrefix("198.18.0.1/30")},
 	}}
 	k.ifcs = []winIfc{
-		{name: "Ethernet", index: uplink, mtu: 1500, up: true, metric4: 25, metric6: 25},
-		{name: "thinkpol", index: ourTUN, mtu: 65535, up: true, ours: true},
-		{name: "other", index: otherTUN, mtu: 9000, up: true, metric4: 5, metric6: 5},
+		{name: "Ethernet", index: uplink, mtu: 1500, up: true, connected: true, metric4: 25, metric6: 25},
+		{name: "thinkpol", index: ourTUN, mtu: 65535, up: true, connected: true, ours: true},
+		{name: "other", index: otherTUN, mtu: 9000, up: true, connected: true, metric4: 5, metric6: 5},
 	}
 	k.has("0.0.0.0/0", "192.0.2.1", uplink, 0, false)
 	k.has("192.0.2.10/32", "0.0.0.0", uplink, 256, true)
@@ -288,24 +288,134 @@ func TestWindowsRefusesAnAdapterItDidntMake(t *testing.T) {
 	}
 }
 
-// A foreign host route is ahead of ours only at a metric no higher, its
-// interface's included.
-func TestWindowsSurveyReportsHostRoutesAheadOfOurs(t *testing.T) {
+// A foreign route is ahead of ours only at a metric no higher, its interface's
+// included.
+func TestWindowsSurveyReportsRoutesAheadOfOurs(t *testing.T) {
 	k := newFakeWindows()
 	k.ifcs[1].metric4, k.ifcs[1].metric6 = 5, 5
-	k.has("100.64.5.9/32", "0.0.0.0", otherTUN, 0, false)      // as low as ours: 5
-	k.has("100.64.5.10/32", "0.0.0.0", otherTUN, 1, false)     // 6
-	k.has("fd12:3456:789a::9/128", "::", uplink, 0, false)     // 25
-	k.has("100.64.5.0/24", "0.0.0.0", otherTUN, 0, false)      // no host route
+	k.has("100.64.5.9/32", "0.0.0.0", otherTUN, 0, false)  // as low as ours: 5
+	k.has("100.64.5.10/32", "0.0.0.0", otherTUN, 1, false) // 6
+	k.has("fd12:3456:789a::9/128", "::", uplink, 0, false) // 25
+	k.has("100.64.5.0/24", "0.0.0.0", otherTUN, 0, false)
 	k.has("100.64.5.11/32", "0.0.0.0", ourTUN, 0, false)       // ours
 	k.has("100.64.5.12/32", "0.0.0.0", uplink, 1<<32-1, false) // no wrapping round
-	want := []netip.Prefix{netip.MustParsePrefix("100.64.5.9/32"), netip.MustParsePrefix("203.0.113.7/32")}
+	want := []netip.Prefix{netip.MustParsePrefix("0.0.0.0/1"), netip.MustParsePrefix("100.64.5.0/24"), netip.MustParsePrefix("100.64.5.9/32"), netip.MustParsePrefix("203.0.113.7/32")}
 	s, err := k.open(t, OwnerRouteTable).Survey(context.Background())
 	if err != nil || !slices.Equal(s.Held, want) {
 		t.Errorf("held %v, %v; want %v", s.Held, err, want)
 	}
 	if !slices.Contains(s.Links, Link{Name: "thinkpol", Up: true}) {
 		t.Errorf("links %v lack the TUN", s.Links)
+	}
+}
+
+// The links leave by the default route with the lowest metric on a connected
+// adapter, never by ours or by another VPN's while a gateway is there.
+func TestWindowsPicksTheWayOutOfTheMachine(t *testing.T) {
+	const wifi = 5
+	k := newFakeWindows()
+	k.ifcs = append(k.ifcs, winIfc{name: "Wi-Fi", index: wifi, up: true, connected: true, metric4: 35, metric6: 35})
+	k.has("0.0.0.0/0", "198.51.100.1", wifi, 0, false)
+	k.has("0.0.0.0/0", "0.0.0.0", ourTUN, 0, false)
+	k.has("0.0.0.0/0", "0.0.0.0", otherTUN, 0, false)
+	c := k.open(t, OwnerRouteTable)
+	expect := func(when, gw, ifc string) {
+		t.Helper()
+		want := Route{Dst: netip.MustParsePrefix("0.0.0.0/0"), Interface: ifc}
+		if gw != "" {
+			want.Gateway = netip.MustParseAddr(gw)
+		}
+		if got, err := c.DefaultRoute(context.Background(), IPv4); err != nil || got != want {
+			t.Errorf("%s: %v, %v; want %v", when, got, err, want)
+		}
+	}
+	expect("cable and Wi-Fi", "192.0.2.1", "Ethernet")
+	k.ifcs[0].connected = false
+	expect("cable out", "198.51.100.1", "Wi-Fi")
+	k.ifcs[3].connected = false
+	expect("a dialled connection alone", "", "other")
+	k.ifcs[2].connected = false
+	if _, err := c.DefaultRoute(context.Background(), IPv4); !errors.Is(err, ErrNoDefaultRoute) {
+		t.Errorf("offline: %v", err)
+	}
+	if _, err := c.DefaultRoute(context.Background(), IPv6); !errors.Is(err, ErrNoDefaultRoute) {
+		t.Errorf("no IPv6: %v", err)
+	}
+}
+
+func viaGateway(dst, gw, ifc string) Route {
+	return Route{Dst: netip.MustParsePrefix(dst), Gateway: netip.MustParseAddr(gw), Interface: ifc}
+}
+
+// Routes outside the adapter are told from others' by their metric: they follow
+// the uplink, a second agent takes over a dead one's, and nobody else's go, not
+// even one a program added at the same gateway.
+func TestWindowsDirectRoutesFollowTheUplink(t *testing.T) {
+	k := newFakeWindows()
+	k.has("203.0.113.0/24", "192.0.2.1", uplink, 1, false)
+	k.has("fe80::/64", "::", uplink, 256, true)
+	before := k.state()
+	dead := k.open(t, OwnerRouteTable)
+	apply(t, dead, Config{Routes: append(nodeConfig("0.0.0.0/2").Routes,
+		viaGateway("198.51.100.0/24", "192.0.2.1", "Ethernet"), viaGateway("2001:db8::/32", "fe80::1", "Ethernet"))})
+
+	c := k.open(t, OwnerRouteTable)
+	cfg := Config{Routes: append(nodeConfig("0.0.0.0/2").Routes, viaGateway("198.51.100.0/24", "192.0.2.2", "Ethernet"))}
+	apply(t, c, cfg)
+	want := newFakeWindows()
+	want.table = before.Table
+	want.has("0.0.0.0/2", "0.0.0.0", ourTUN, 0, false)
+	want.has("198.51.100.0/24", "192.0.2.2", uplink, uplinkMetric, false)
+	if got := k.state(); !reflect.DeepEqual(got, want.state()) {
+		t.Fatalf("got  %+v\nwant %+v", got, want.state())
+	}
+	n := k.changes
+	apply(t, c, cfg)
+	if k.changes != n {
+		t.Errorf("the same config again made %d changes", k.changes-n)
+	}
+	s, err := c.Survey(context.Background())
+	if err != nil || slices.ContainsFunc(s.Routes, func(r Route) bool { return r.Dst == netip.MustParsePrefix("198.51.100.0/24") }) {
+		t.Errorf("our own route surveyed as foreign: %v, %v", s.Routes, err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	delete(want.table, winRoute{dst: netip.MustParsePrefix("0.0.0.0/2"), gw: netip.IPv4Unspecified(), index: ourTUN}.key())
+	delete(want.table, winRoute{dst: netip.MustParsePrefix("198.51.100.0/24"), gw: netip.MustParseAddr("192.0.2.2"), index: uplink}.key())
+	if got := k.state(); !reflect.DeepEqual(got, want.state()) {
+		t.Errorf("after a close: %+v\nwant %+v", got, want.state())
+	}
+}
+
+// The layout needs every foreign route a connected adapter has, told apart into
+// the networks it is on and what programs routed there.
+func TestWindowsSurveySortsForeignRoutes(t *testing.T) {
+	k := newFakeWindows()
+	k.ifcs = append(k.ifcs,
+		winIfc{name: "Loopback", index: 1, up: true, connected: true, loopback: true},
+		winIfc{name: "Wi-Fi", index: 5, up: true})
+	k.has("192.0.2.0/24", "0.0.0.0", uplink, 256, true)
+	k.has("224.0.0.0/4", "0.0.0.0", uplink, 256, true)
+	k.has("127.0.0.0/8", "0.0.0.0", 1, 256, true)
+	k.has("198.51.100.0/24", "0.0.0.0", 5, 256, true)
+	k.has("::/0", "::", otherTUN, 0, false)
+	k.has("0.0.0.0/1", "0.0.0.0", ourTUN, 0, false)
+	s, err := k.open(t, OwnerRouteTable).Survey(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("192.0.2.10/32")}; !slices.Equal(s.OnLink, want) {
+		t.Errorf("on-link %v, want %v", s.OnLink, want)
+	}
+	if want := []Route{{Dst: netip.MustParsePrefix("0.0.0.0/1"), Interface: "other"}, {Dst: netip.MustParsePrefix("203.0.113.7/32"), Interface: "other"}}; !slices.Equal(s.Routes, want) {
+		t.Errorf("routes %v, want %v", s.Routes, want)
+	}
+	if !slices.Equal(s.FullTunnels, []string{"other"}) {
+		t.Errorf("full tunnels %v, want the other VPN's", s.FullTunnels)
+	}
+	if want := []Route{viaGateway("0.0.0.0/0", "192.0.2.1", "Ethernet"), {Dst: netip.MustParsePrefix("::/0"), Interface: "other"}}; !slices.Equal(s.Defaults, want) {
+		t.Errorf("defaults %v, want %v", s.Defaults, want)
 	}
 }
 

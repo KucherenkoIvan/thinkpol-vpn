@@ -9,13 +9,12 @@ import (
 )
 
 // Layout is a Want laid out for this OS's routing: policy routing on Linux,
-// split routes in the main table on macOS, routes on the TUN's adapter on
-// Windows.
+// split routes in the main table on macOS and Windows.
 type Layout struct {
 	Config netcfg.Config
 	// Ahead counts what may route traffic around the tunnel and the layout
 	// can't override: foreign policy rules ahead of the tunnel's on Linux,
-	// foreign host routes over tunneled destinations on macOS.
+	// foreign host routes over tunneled destinations on macOS and Windows.
 	Ahead int
 	// OverlayAhead counts foreign host routes inside the overlay's networks
 	// (macOS, Windows), which take a peer's traffic out of the tunnel in the
@@ -27,14 +26,14 @@ type Layout struct {
 func LayoutOf(goos string, w Want, s netcfg.Survey) Layout {
 	overlayScope := w.RouteScope == RouteScopeOverlay
 	switch {
-	case goos == "windows":
+	case goos == "windows" && overlayScope:
 		cfg, overlayAhead := adapterRoutes(w, s)
 		return Layout{Config: cfg, OverlayAhead: overlayAhead}
 	case goos == "darwin" && overlayScope:
 		cfg, overlayAhead := nodeRoutes(w, s)
 		return Layout{Config: cfg, OverlayAhead: overlayAhead}
-	case goos == "darwin":
-		cfg, ahead, overlayAhead := splitRoutes(w, s)
+	case goos == "darwin" || goos == "windows":
+		cfg, ahead, overlayAhead := splitRoutes(w, s, goos == "windows")
 		return Layout{Config: cfg, Ahead: ahead, OverlayAhead: overlayAhead}
 	case overlayScope:
 		return Layout{Config: nodeRouting(w, s), Ahead: rulesAhead(s, PriorityOverlay)}
@@ -71,8 +70,14 @@ func rulesAhead(s netcfg.Survey, ours int) int {
 // on-link. Where another route holds the identity of one of ours, ours is
 // split into its halves instead, so the layout never conflicts with what is
 // there.
+//
+// Windows has the same routes without the rejects, whose work the leak guard
+// does for IPv6, and without the upstreams' scoped ones: a socket bound to an
+// interface looks up that interface's routes alone. There the lowest metric
+// wins among routes to one destination, so ours stands beside a foreign one,
+// host routes included, and is split only where the other may win.
 func SplitRoutes(w Want, s netcfg.Survey) netcfg.Config {
-	cfg, _, _ := splitRoutes(w, s)
+	cfg, _, _ := splitRoutes(w, s, false)
 	return cfg
 }
 
@@ -111,7 +116,7 @@ func nodeRoutes(w Want, s netcfg.Survey) (cfg netcfg.Config, overlayAhead int) {
 // adapterRoutes is a RouteScopeOverlay Want for Windows: nodeRoutes without its
 // rejects, which Windows has none of. A foreign route to a node's own address
 // can stand beside ours, so ours goes in all the same, and one that may win is
-// counted. The agent refuses RouteScopeAll there (TP-334).
+// counted.
 func adapterRoutes(w Want, s netcfg.Survey) (cfg netcfg.Config, overlayAhead int) {
 	up := TUNUp(w, s)
 	for _, a := range bypass(w.Nodes) {
@@ -153,9 +158,16 @@ func halves(p netip.Prefix) [2]netip.Prefix {
 
 func family(p netip.Prefix) netcfg.Family { return netcfg.FamilyOf(p.Addr()) }
 
-func splitRoutes(w Want, s netcfg.Survey) (cfg netcfg.Config, ahead, overlayAhead int) {
-	l := newSplitLayout(w, s)
+func splitRoutes(w Want, s netcfg.Survey, windows bool) (cfg netcfg.Config, ahead, overlayAhead int) {
+	l := newSplitLayout(w, s, windows)
 	l.tunnelRoutes()
+	if windows {
+		// Thousands of direct routes take Windows seconds: they go in last,
+		// their traffic in the tunnel meanwhile.
+		l.shadowForeign()
+		l.directRoutes()
+		return l.cfg, l.ahead, l.overlayAhead
+	}
 	l.directRoutes()
 	l.upstreamRoutes()
 	l.shadowForeign()
@@ -171,6 +183,7 @@ func splitRoutes(w Want, s netcfg.Survey) (cfg netcfg.Config, ahead, overlayAhea
 type splitLayout struct {
 	w          Want
 	s          netcfg.Survey
+	windows    bool
 	up         bool
 	overlay    []netip.Prefix
 	overlaySet *lists.Set
@@ -184,16 +197,16 @@ type splitLayout struct {
 	trusted      []netip.Prefix
 	gateways     map[netcfg.Family]netcfg.Route
 	gatewayHosts []netip.Prefix
-	// taken are the identities other routes hold, ours those of the routes in
-	// cfg.
+	// taken are the identities other routes hold (on Windows, those of routes
+	// that may win over ours), ours those of the routes in cfg.
 	taken, ours map[netip.Prefix]bool
 
 	cfg                 netcfg.Config
 	ahead, overlayAhead int
 }
 
-func newSplitLayout(w Want, s netcfg.Survey) *splitLayout {
-	l := &splitLayout{w: w, s: s, up: TUNUp(w, s), overlay: prefixes(w.Overlay), ours: map[netip.Prefix]bool{}}
+func newSplitLayout(w Want, s netcfg.Survey, windows bool) *splitLayout {
+	l := &splitLayout{w: w, s: s, windows: windows, up: TUNUp(w, s), overlay: prefixes(w.Overlay), ours: map[netip.Prefix]bool{}}
 	var ob lists.Builder
 	for _, p := range l.overlay {
 		_ = ob.AddPrefix(p)
@@ -234,6 +247,12 @@ func (l *splitLayout) findGateways() {
 
 func (l *splitLayout) findTaken() {
 	l.taken = map[netip.Prefix]bool{}
+	if l.windows {
+		for _, p := range slices.Concat(l.s.Held, l.overlay) { // the overlay's: Windows' own, of the TUN's addresses
+			l.taken[p] = true
+		}
+		return
+	}
 	for _, p := range l.s.OnLink {
 		l.taken[p] = true
 	}
@@ -251,6 +270,9 @@ func (l *splitLayout) findTaken() {
 }
 
 func (l *splitLayout) add(r netcfg.Route) {
+	if l.windows && r.Type != netcfg.RouteUnicast {
+		return
+	}
 	if !l.ours[r.Dst] {
 		l.ours[r.Dst] = true
 		l.cfg.Routes = append(l.cfg.Routes, r)
@@ -340,12 +362,16 @@ func (l *splitLayout) directRoutes() {
 		}
 		for _, p := range ps {
 			gw, ok := l.gateways[family(p)]
-			if !ok || l.taken[p] || within(p, osScoped) || insideOnLink(p, l.s.OnLink) {
+			if !ok || !gw.Gateway.IsValid() && l.windows || l.taken[p] || l.foreign(p) || within(p, osScoped) || insideOnLink(p, l.s.OnLink) {
 				continue
 			}
 			l.add(netcfg.Route{Dst: p, Gateway: gw.Gateway, Interface: gw.Interface})
 		}
 	}
+}
+
+func (l *splitLayout) foreign(p netip.Prefix) bool {
+	return slices.ContainsFunc(l.s.Routes, func(r netcfg.Route) bool { return r.Dst == p })
 }
 
 // upstreamRoutes are for the resolver's sockets bound to the physical
@@ -394,7 +420,7 @@ func (l *splitLayout) shadowForeign() {
 func (l *splitLayout) shadow(c netip.Prefix) {
 	exempt := slices.Clone(l.gatewayHosts)
 	for _, p := range l.overlay {
-		if c.Bits() <= p.Bits() {
+		if c.Bits() < p.Bits() || c == p && !l.windows {
 			exempt = append(exempt, p)
 		}
 	}
@@ -402,7 +428,7 @@ func (l *splitLayout) shadow(c netip.Prefix) {
 	if !ok {
 		return
 	}
-	if c.Bits() == c.Addr().BitLen() {
+	if c.Bits() == c.Addr().BitLen() && !(l.windows && l.free(c)) {
 		l.hostAhead(c) // nothing is more specific
 		return
 	}
@@ -413,7 +439,7 @@ func (l *splitLayout) shadow(c netip.Prefix) {
 
 func (l *splitLayout) place(c, q netip.Prefix) {
 	switch {
-	case q != c && l.free(q):
+	case (q != c || l.windows) && l.free(q):
 		l.add(l.tunnel(q))
 	case q.Bits() == q.Addr().BitLen():
 		l.hostAhead(q)

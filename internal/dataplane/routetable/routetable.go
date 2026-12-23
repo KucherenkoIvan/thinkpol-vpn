@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -324,6 +325,8 @@ type Enforcer struct {
 	// corruptWarned are the corrupt route records the last survey found, each
 	// warned of once.
 	corruptWarned map[corruptSeen]bool
+	// fullTunnels are the other full tunnels last warned of.
+	fullTunnels []string
 }
 
 // Status holds numbers and codes only.
@@ -572,6 +575,11 @@ func (e *Enforcer) apply(ctx context.Context, w Want, trigger Trigger) error {
 	// Whoever applied them, the routes are in: a re-apply failing next is a
 	// failure of its own.
 	e.logCleared(&e.reapplyWarn, "route table: the routes are in place again")
+	if w.RouteScope != RouteScopeOverlay && !slices.Equal(s.FullTunnels, e.fullTunnels) {
+		if e.fullTunnels = s.FullTunnels; len(s.FullTunnels) > 0 {
+			e.log.Warn("route table: another VPN also routes everything into its adapter; thinkpol's routes go ahead of its, and if the internet or thinkpol's links don't work, turn one of the two off", "adapters", strings.Join(s.FullTunnels, ", "))
+		}
+	}
 	if !TUNUp(w, s) {
 		e.status.Enforced, e.status.Error = false, ErrorTUNDown
 	}

@@ -55,6 +55,7 @@ func (osKernel) interfaces() ([]winIfc, error) {
 		both := byLUID[r.InterfaceLUID]
 		out = append(out, winIfc{
 			name: r.Alias(), index: int(r.InterfaceIndex), up: r.AdminStatus == winipcfg.NetIfAdminStatusUp,
+			connected: r.OperStatus == winipcfg.IfOperStatusUp, loopback: r.Type == winipcfg.IfTypeSoftwareLoopback,
 			mtu: ipMTU(both[0].NLMTU, both[1].NLMTU), ours: r.InterfaceGUID == AdapterGUID(r.Alias()),
 			metric4: both[0].Metric, metric6: both[1].Metric,
 		})
@@ -70,7 +71,7 @@ func (osKernel) routes() ([]winRoute, error) {
 	out := make([]winRoute, len(rows))
 	for i := range rows {
 		r := &rows[i]
-		out[i] = winRoute{dst: r.DestinationPrefix.Prefix(), gw: r.NextHop.Addr(), index: int(r.InterfaceIndex), metric: r.Metric,
+		out[i] = winRoute{dst: r.DestinationPrefix.Prefix(), gw: r.NextHop.Addr().WithZone(""), index: int(r.InterfaceIndex), metric: r.Metric,
 			system: r.Protocol != winipcfg.RouteProtocolNetMgmt}
 	}
 	return out, nil
@@ -213,4 +214,17 @@ func (osKernel) watch(ctx context.Context, events *watchTally) (<-chan struct{},
 		close(ch)
 	}()
 	return ch, nil
+}
+
+// DefaultInterface is what the links' sockets are bound to (IP_UNICAST_IF): the
+// interface of the family's default route that leads out of the machine. It asks
+// Windows per call, so a socket opened after the network changed follows it.
+func DefaultInterface(f Family) (name string, index int, err error) {
+	c := newWindows(OwnerRouteTable, osKernel{}, nil)
+	v, err := c.view()
+	if err != nil {
+		return "", 0, err
+	}
+	_, l, err := c.uplinkOf(v, f)
+	return l.name, l.index, err
 }
