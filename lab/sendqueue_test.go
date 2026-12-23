@@ -44,7 +44,8 @@ func newSendQueueLab(t *testing.T) *sendQueueLab {
 func newSendQueueLabOn(t *testing.T, spec string) *sendQueueLab {
 	// server-1 in container mode: its worker's overlay address is in the
 	// container, where iperf3 can listen on it.
-	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.Server1, lab.Camouflage))
+	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.Server1, lab.Camouflage).
+		WithCleanLinks("each test shapes the router's queues itself"))
 	router, dev, server := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1)
 	ifaces := []string{router.Interface(lab.NetDevices), router.Interface(lab.NetRelay)}
 	camouflage := lab.StartCamouflage(t, l)

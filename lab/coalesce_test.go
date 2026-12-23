@@ -83,7 +83,8 @@ type coalesceLab struct {
 
 func newCoalesceLab(t *testing.T) *coalesceLab {
 	t.Helper()
-	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Camouflage))
+	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Camouflage).
+		WithCleanLinks("each test shapes the router's queues itself, or measures without"))
 	k := &coalesceLab{t: t, router: l.Node(lab.Router), relay: l.Node(lab.Server1), devA: l.Node(lab.DeviceA), devB: l.Node(lab.DeviceB)}
 	camouflage := lab.StartCamouflage(t, l)
 	space := newM0SpaceOn(t, k.router, k.relay, lab.NetRelay)
