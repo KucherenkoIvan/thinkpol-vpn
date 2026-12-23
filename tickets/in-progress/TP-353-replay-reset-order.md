@@ -21,8 +21,18 @@ Someone who replays a member's connection to a `reality` server sees it end the 
 - `toClient` already passes on the FIN and then the site's reset. So the reset belongs to it, and the writing direction should leave the order alone.
 - **Someone who stops reading** must not get their reset late because of this: the site resets them at once, whatever is still unread. Waiting for `toClient` without that case swaps one difference for another.
 
+## Won't handle
+- **The site's own ending varies.** nginx refuses a replay and closes: with a FIN if it had read everything sent, with a bare reset if some was still unread. Which one is a matter of microseconds (15 to 92% resets, by load). The server passes on whichever it got, but may get it in other proportions than a direct connection, because it forwards the segments one by one (39% resets against 22% in one set of runs, 40% against 43% in another).
+- **A stopped reader with megabytes unread.** The server's buffers hold a part of the answer, so the site finishes and closes earlier than it would directly: with 3 MB unread, the second write after that draws a reset, where the site alone draws none yet.
+- **A server that isn't Unix:** a stopped reader's reset waits for the write timeout, up to two minutes.
+
 ## Done when
 Against a real nginx on Linux, the replay and the reader that stopped both end at the server as at the site, in 200 runs in a row. `TestAStrangerGetsTheSitesAnswer` stays as it is.
+
+## Notes
+- The failures of `TestAStrangerGetsTheSitesAnswer` that started this ticket aren't the race in Decisions. Captured on both sides of the server, every ending a prober saw was the one the site had sent: 450 of 450 replays before the fix, 600 of 600 after. The test compares two connections, and the site ends the two differently: that part of the test, run 60 times alone, failed 17 times. It stays as it is, so it still fails for that reason.
+- The race is real, though: with the order forced on Linux sockets, 143 of 200 clients lost the site's answer and its FIN. A write that fails on the site's reset also takes the reset from the socket, so a bare reset then read as a FIN; that is fixed too.
+- What the site's kernel does (nginx, Linux). The prober reads everything: the answer, the FIN, then a reset for what it sends after. The prober stopped reading: a reset at its next write, the unsent rest dropped. The server did the same in 200 runs of each of four such probes.
 
 ## Log
 - 2026-12-23 created in backlog, from a full lab run of TP-346
