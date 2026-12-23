@@ -1,5 +1,3 @@
-//go:build unix && !darwin
-
 package localapi
 
 func systemGroup(string) string { return "" }

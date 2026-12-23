@@ -70,7 +70,9 @@ func pipeHandle(conn net.Conn) (windows.Handle, error) {
 	return windows.Handle(c.Fd()), nil
 }
 
-// callerOf reads the token the client had when it connected.
+// callerOf reads the token the client had when it connected. Only before the first
+// read: from then on a client that asked for dynamic tracking is whoever wrote the
+// bytes last read, and until then it is no one.
 func callerOf(conn net.Conn) (Caller, error) {
 	h, err := pipeHandle(conn)
 	if err != nil {

@@ -148,7 +148,7 @@ Errors that every client can print (`internal/agent/localapi/client.go`, `errors
 
 | Situation | Message (after `thinkpol <cmd>: `) |
 |---|---|
-| nothing listens at the socket | ``the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock): `sudo thinkpol config check` says whether its settings stop it`` |
+| nothing listens at the socket | ``the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock): `thinkpol config check`, run as root or an administrator, says whether its settings stop it`` |
 | the socket's directory refuses the caller | `permission denied: the local API at /run/thinkpol-api/api.sock is for root and the members of its group` |
 | a call the caller's level doesn't allow | `permission denied: only root may do that` |
 | a server refusing a device-only call | `this node is a server: it serves its spaces whenever it runs` |
@@ -156,7 +156,7 @@ Errors that every client can print (`internal/agent/localapi/client.go`, `errors
 | a data plane that failed to start | `starting the data plane failed at step "tun"; the service's log has the details` |
 | the socket can't be reached for another reason | `connecting to the local API at /run/thinkpol-api/api.sock: <err>` |
 | a code the client doesn't know (a newer service) | `refused: <code>` |
-| the service stops during a call | ``the thinkpol service is not running: `sudo thinkpol config check` says whether its settings stop it`` |
+| the service stops during a call | ``the thinkpol service is not running: `thinkpol config check`, run as root or an administrator, says whether its settings stop it`` |
 | any other gRPC failure | `<grpc code>: <message, sanitized>` |
 
 #### `status`
@@ -649,7 +649,7 @@ Two builds of one version (a `-dirty` one) print `v0.3.0 → v0.3.0 (another bui
 $ sudo thinkpol service update ./thinkpol
 update: v0.2.0 → v0.3.0
   installed and started /etc/systemd/system/thinkpol.service
-update failed: the agent wasn't back as it was within 1m0s: its local API doesn't answer: the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock): `sudo thinkpol config check` says whether its settings stop it; putting v0.2.0 back
+update failed: the agent wasn't back as it was within 1m0s: its local API doesn't answer: the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock): `thinkpol config check`, run as root or an administrator, says whether its settings stop it; putting v0.2.0 back
   installed and started /etc/systemd/system/thinkpol.service
 thinkpol service update: update to v0.3.0 failed: the agent wasn't back as it was within 1m0s: …; rolled back: the binary it replaced runs again, back as it was
 ```
@@ -845,15 +845,15 @@ The gRPC service `thinkpol.localapi.v1.LocalService` (`proto/thinkpol/localapi/v
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| socket | `/run/thinkpol-api/api.sock` | `/private/var/db/thinkpol-api/api.sock` | none yet (named pipe, TP-330) |
-| directory | 0750 root:`thinkpol` (0700 without the group) | same | — |
+| socket | `/run/thinkpol-api/api.sock` | `/private/var/db/thinkpol-api/api.sock` | the pipe `\\.\pipe\ProtectedPrefix\Administrators\thinkpol\api` |
+| directory | 0750 root:`thinkpol` (0700 without the group) | same | none: the pipe's rights, SYSTEM and Administrators full, `thinkpol` read and write |
 | socket mode | 0660 root:`thinkpol` (0600 without the group) | same | — |
 | lock | `api.lock`, 0600, next to the socket | same | — |
-| peer credentials | `SO_PEERCRED` + `SO_PEERGROUPS` | `LOCAL_PEERCRED` (the login groups, first 16 only: TP-094) | — |
+| peer credentials | `SO_PEERCRED` + `SO_PEERGROUPS` | `LOCAL_PEERCRED` (the login groups, first 16 only: TP-094) | the token the client connected with |
 
 The gates work as follows:
 
-1. **The directory.** Only root, the service's user and the group can reach the socket. Anyone else fails at `connect()`, and the CLI says `permission denied: the local API at … is for root and the members of its group`.
+1. **The directory.** Only root, the service's user and the group can reach the socket. On Windows the pipe's rights do this, with administrators for root. Anyone else fails at `connect()`, and the CLI says `permission denied: the local API at … is for root and the members of its group`.
 2. **Each call.** The caller's kernel-recorded credentials are checked against `methodAccess` (`internal/agent/localapi/auth.go`). Root and the service's user have `AccessAdmin`. Members of the group have `AccessControl`. Anyone else has `AccessNone`. A call missing from the table needs `AccessAdmin`.
 
 Limits: 32 connections and 16 calls per connection. All watchers share one status snapshot, taken at most every 250ms. If the API can't serve, the node runs on and retries every 10s.
