@@ -176,3 +176,4 @@ Send back the six files from the Desktop, privately (they name addresses), and t
 - 2026-12-12 created in backlog (windows.md r7, approved by the owner 2026-12-12)
 - 2026-12-23 rewritten as one feature; absorbs TP-327 and TP-329
 - 2026-12-23 backlog → in-progress — owner: agent-tp-328, branch: tp-328-windows-first-reach
+- 2026-12-23 in-progress → review — built; both reviews answered. Not verified: no Windows code has run, only compiled and read against the documentation and the library sources, and its deciding parts tested against fakes; the session in Notes is for the owner's machine
