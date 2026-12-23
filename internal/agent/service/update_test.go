@@ -86,7 +86,7 @@ func newUpdateHost(t *testing.T, sys System, installed []byte) *updateHost {
 		Wait: 400 * time.Millisecond, Settle: 30 * time.Millisecond, Poll: 2 * time.Millisecond,
 	}
 	first := h.candidate("first", installed)
-	if _, err := h.binary(context.Background(), first, "service", "install"); err != nil {
+	if _, err := h.binary(context.Background(), first, "service", "install", "-user="); err != nil {
 		t.Fatal(err)
 	}
 	h.out.Reset()
@@ -124,7 +124,7 @@ func (h *updateHost) binary(ctx context.Context, path string, args ...string) (s
 	if len(f) != 4 || f[0] != "thinkpol" {
 		return "", fmt.Errorf("%s: not a fake binary: %q", path, data)
 	}
-	switch strings.TrimSuffix(strings.Join(args, " "), " -user=") {
+	switch cmd := strings.Join(args, " "); cmd {
 	case "version":
 		switch f[3] {
 		case "noexec":
@@ -133,7 +133,7 @@ func (h *updateHost) binary(ctx context.Context, path string, args ...string) (s
 			return "other 1.0\n", nil
 		}
 		return fmt.Sprintf("thinkpol %s go1.26.0 %s\n", f[1], f[2]), nil
-	case "service install":
+	case "service install", "service install -user=":
 		if err := ctx.Err(); err != nil {
 			return "", fmt.Errorf("%s service install: signal: killed (%w)", path, err)
 		}
@@ -152,7 +152,11 @@ func (h *updateHost) binary(ctx context.Context, path string, args ...string) (s
 		if f[3] == "other-unit" {
 			in.CrashTrace = testCrashTrace + ".other"
 		}
-		err := in.Install(ctx, Options{})
+		var opts Options
+		if cmd == "service install" {
+			opts.User = "whoever-runs-it"
+		}
+		err := in.Install(ctx, opts)
 		return out.String(), err
 	}
 	return "", fmt.Errorf("%s %v: unexpected", path, args)
@@ -241,6 +245,9 @@ func (h *updateHost) expect(bin, previous []byte) {
 // lock, with no run recorded.
 func (h *updateHost) noStaging() {
 	h.t.Helper()
+	if m := h.groups[Group]; len(m) > 0 {
+		h.t.Fatalf("an update let %v use the local API", m)
+	}
 	left := append(h.up.Installer.binaryFiles(stagedPattern), h.up.Installer.binaryFiles(displacedPattern)...)
 	if _, _, ok := h.file(asidePath); ok {
 		left = append(left, asidePath)

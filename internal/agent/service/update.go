@@ -277,7 +277,7 @@ func (u Updater) keepReplaced(j *journal, o op, hadPrevious bool) error {
 	}
 	u.stepped("journal")
 	if hadPrevious {
-		if err := u.Installer.move(u.path(PreviousPath), u.path(asidePath)); err != nil {
+		if err := u.Installer.osRename(u.path(PreviousPath), u.path(asidePath)); err != nil {
 			return u.undoKeep(j, fmt.Errorf("moving %s aside: %w", PreviousPath, err))
 		}
 		u.stepped("aside")

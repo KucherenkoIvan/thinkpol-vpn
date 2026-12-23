@@ -31,7 +31,7 @@ type windowsHost struct {
 
 func (h *fakeHost) system(sys System) System {
 	if _, ok := sys.(SCM); ok {
-		return SCM{Query: h.query, WaitExit: func(uint32, time.Duration) {}, Poll: time.Millisecond}
+		return SCM{Query: h.query, WaitExit: func(uint32, time.Duration) { h.agentImage = nil }, Poll: time.Millisecond}
 	}
 	return sys
 }
@@ -121,7 +121,7 @@ func (h *fakeHost) sc(args []string) (string, error) {
 		if s.State != scmRunning {
 			return "", toolExit(1062)
 		}
-		s.State, h.agentImage = scmStopped, nil
+		s.State = scmStopped // its process still ends
 	case "delete":
 		h.service = nil
 	default:
@@ -220,12 +220,37 @@ func TestAStopWaitsForAnAgentThatStartsOrStops(t *testing.T) {
 	if err := in.Install(context.Background(), Options{}); err != nil {
 		t.Fatal(err)
 	}
-	h.states = []uint32{2, 2, scmRunning, 3, 3} // starting, running, stopping
+	h.states = []uint32{2, 2, scmRunning, 3, 3, scmRunning} // starting, running, stopping, stopped just after
 	if err := in.System.Stop(context.Background(), h.run); err != nil {
 		t.Fatal(err)
 	}
 	if h.service.State != scmStopped || len(h.states) != 0 {
 		t.Fatalf("returned with the service in state %d, %v not seen", h.service.State, h.states)
+	}
+}
+
+func TestABinaryThatCantBeReplacedStaysWhereItWas(t *testing.T) {
+	h := newFakeHost(t)
+	in, _ := h.installer(SCM{})
+	if err := in.Install(context.Background(), Options{}); err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("refused")
+	in.rename = func(from, to string) error {
+		if ok, _ := filepath.Match(displacedPattern, filepath.Base(from)); !ok && filepath.Base(to) == filepath.Base(BinaryPath) {
+			return refused
+		}
+		return os.Rename(from, to)
+	}
+	in.Executable = filepath.Join(t.TempDir(), "next")
+	if err := os.WriteFile(in.Executable, []byte("a new one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.installBinary(); !errors.Is(err, refused) {
+		t.Fatalf("got %v", err)
+	}
+	if left := in.binaryFiles("*thinkpol*"); len(left) != 1 || left[0] != in.path(BinaryPath) {
+		t.Fatalf("on disk: %v", left)
 	}
 }
 
@@ -258,6 +283,7 @@ func TestWhatWindowsIsToRestart(t *testing.T) {
 		"install's stop":              {controls: []uint32{controlStopForGood}, code: 0},
 		"a shutdown":                  {controls: []uint32{controlShutdown}, code: 0},
 		"a shutdown during a stop":    {controls: []uint32{controlStop, controlShutdown}, hangs: true, code: 1},
+		"a stop during a shutdown":    {controls: []uint32{controlShutdown, controlStop}, hangs: true, code: 1},
 		"install's stop, never done":  {controls: []uint32{controlStopForGood}, hangs: true, code: 1},
 		"anyone's stop, never done":   {controls: []uint32{controlStop}, hangs: true, code: 1, again: true},
 		"a control that asks nothing": {controls: []uint32{4, controlStopForGood}, code: 0},
@@ -369,7 +395,7 @@ func TestAnUpdateKilledAnywhereOnWindows(t *testing.T) {
 					if err := h.up.Update(context.Background(), h.candidate("v3", v3), false); !errors.Is(err, ErrNotInstalled) || !strings.Contains(err.Error(), PreviousPath) {
 						t.Fatalf("%s: an update without a binary: %v", at, err)
 					}
-					if out, err := h.binary(context.Background(), filepath.Join(h.root, PreviousPath), "service", "install"); err != nil {
+					if out, err := h.binary(context.Background(), filepath.Join(h.root, PreviousPath), "service", "install", "-user="); err != nil {
 						t.Fatalf("%s: the previous binary's install: %v\n%s", at, err, out)
 					}
 					if !h.running() {

@@ -24,9 +24,9 @@ func (e *NeedsRootError) Error() string { return e.Why + ": " + howToBeRoot }
 
 var (
 	ErrRollbackNeedsRoot = &NeedsRootError{Why: "rollback changes the host's routing, firewall and resolvers"}
-	errRollbackLeft      = errors.New("part of what a dead agent left is still on the host (above): fix what failed and run `sudo thinkpol rollback` again")
+	errRollbackLeft      = errors.New("part of what a dead agent left is still on the host (above): fix what failed and run `thinkpol rollback` again")
 	// Then a start in this boot may still follow a choice recorded up.
-	errRollbackNotRecorded = errors.New("this boot's connect choice wasn't recorded (above): a service's next start in this boot may connect; fix what failed and run `sudo thinkpol rollback` again")
+	errRollbackNotRecorded = errors.New("this boot's connect choice wasn't recorded (above): a service's next start in this boot may connect; fix what failed and run `thinkpol rollback` again")
 )
 
 // rollbackRefused is Rollback's error while another process holds the host's agent
