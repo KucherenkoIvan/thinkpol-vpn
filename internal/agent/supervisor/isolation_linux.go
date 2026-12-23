@@ -28,6 +28,8 @@ import (
 //	  chain ct_out { hook output priority raw; per slot: oifname tp-spaceN ct zone set N+1 }
 //	  chain forward { hook forward priority filter;
 //	    iifname tp-space* ct state invalid,untracked drop
+//	    with Options.EgressInterface: iifname tp-space* oifname <exit>
+//	      tcp flags syn tcp option maxseg size set rt mtu
 //	    per slot: iifname != tp-space* oifname tp-spaceN ct state established,related
 //	              ct original saddr <the slot's transit address> accept
 //	    oifname tp-space* drop
@@ -40,7 +42,7 @@ import (
 //	    daddr in egressBlocked or a transit range drop
 //	    goto space_accept }
 //	  chain space_accept {
-//	    per slot and family with egress: iifname tp-spaceN oifname <uplink> meta nfproto <family>
+//	    per slot and family with egress: iifname tp-spaceN oifname <exit> meta nfproto <family>
 //	              ct original saddr <the slot's transit address> accept
 //	    per slot and dial: iifname tp-spaceN oifname <uplink> daddr A meta l4proto <proto> th dport P
 //	              ct original saddr <the slot's transit address> accept
@@ -48,6 +50,12 @@ import (
 //	  chain input { hook input priority filter;
 //	    per slot: iifname tp-spaceN ct state established ct original daddr <the slot's transit address> accept
 //	    iifname tp-space* drop }
+//	  with Options.EgressInterface (addExitGuard):
+//	    forward: oifname != tp-space* daddr in <a transit range> drop
+//	    input: iifname <exit> ct state new,invalid,untracked l4proto != icmp, ipv6-icmp
+//	           th dport in MasqueradePorts drop
+//	    chain output { hook output priority filter;
+//	      oifname != tp-space* oifname != <exit> ct original saddr in <a transit range> drop }
 //	  chain postrouting { type nat hook postrouting priority srcnat;
 //	    oifname != tp-space* saddr in <a transit range> masquerade to :MasqueradePorts }
 //	  chain postrouting_guard { hook postrouting priority srcnat + 10;
@@ -56,6 +64,13 @@ import (
 //	table arp thinkpol-supervisor-arp {
 //	  chain input { hook input priority filter; iifname tp-space* drop }
 //	}
+//
+// <exit> is what the members leave by, <uplink> what the spaces' dials do: the same
+// interface without Options.EgressInterface. With it, the routes that bring each
+// packet to its own are routeExit's, and these accepts hold whatever the routes say.
+// The maxseg rule keeps the segments a site sends within the exit's MTU, which is
+// often below the site's own; what a member sends is cut by the ICMP errors the root
+// namespace answers it.
 //
 // Every accept is bound to the slot that owns the conntrack entry, by its
 // original-direction address: conntrack takes an ICMP error as "related" to
@@ -97,15 +112,16 @@ type slotRule struct {
 	src  [2]netip.Addr
 	gw   [2]netip.Addr // the root end's transit addresses
 	zone uint16
-	// egress are the families granted and carried by the uplink.
+	// egress are the families granted and carried by the exit.
 	egress [2]bool
 	dials  []Dial
 }
 
 type tableState struct {
 	rules []slotRule
-	// uplink is the node's uplink; empty: no egress, no dials.
-	uplink string
+	// uplink and exit are waysOut's; empty: no dials, no egress.
+	// exitInterface is Options.EgressInterface.
+	uplink, exit, exitInterface string
 	// owned are the families whose forwarding the supervisor turned on.
 	owned [2]bool
 	// maxFlows caps each space's flows through the root; 0: no cap.
@@ -120,7 +136,8 @@ type tableState struct {
 // tableState snapshots what the tables need; the caller holds s.mu.
 func (s *Supervisor) tableState() tableState {
 	st := tableState{
-		uplink: s.uplink.Name, owned: s.forwarding.owned(), maxFlows: s.maxFlows,
+		uplink: s.uplink.Name, exit: s.exit.Name, exitInterface: s.opts.EgressInterface,
+		owned: s.forwarding.owned(), maxFlows: s.maxFlows,
 		egressAllowed: s.opts.EgressAllowed,
 		transit4:      s.opts.TransitIPv4, transit6: s.opts.TransitIPv6,
 		unbound: s.opts.unboundAccepts, arpOnOutput: s.opts.arpOnOutput,
@@ -141,10 +158,7 @@ func (s *Supervisor) tableState() tableState {
 
 // effective: the caller holds s.mu.
 func (s *Supervisor) effective(grant EgressGrant) [2]bool {
-	if s.uplink.Name == "" {
-		return [2]bool{}
-	}
-	return [2]bool{grant.IPv4 && s.uplink.IPv4, grant.IPv6 && s.uplink.IPv6}
+	return [2]bool{grant.IPv4 && s.exit.IPv4, grant.IPv6 && s.exit.IPv6}
 }
 
 func (s *Supervisor) applyIsolation(st tableState) error {
@@ -178,6 +192,9 @@ func buildIsolation(st tableState) error {
 	r.addSpaceAccept(st)
 	r.addInput(st)
 	r.addMasquerade(st)
+	if st.exitInterface != "" {
+		r.addExitGuard(st)
+	}
 	r.addArp()
 	if err := c.Flush(); err != nil {
 		return fmt.Errorf("nftables: apply isolation (%d slots): %w", len(st.rules), err)
@@ -267,6 +284,9 @@ func (r *rules) addForward(st tableState) {
 		}
 	}
 	r.add(r.forward, drop(spaceLink(expr.MetaKeyOIFNAME))...)
+	if st.exitInterface != "" && st.exit != "" {
+		r.add(r.forward, all(spaceLink(expr.MetaKeyIIFNAME), linkExact(expr.MetaKeyOIFNAME, st.exit), clampMSS())...)
+	}
 	r.add(r.forward, all(spaceLink(expr.MetaKeyIIFNAME), jump(r.spaceOut))...)
 	for i, nfproto := range []byte{unix.NFPROTO_IPV4, unix.NFPROTO_IPV6} {
 		if st.owned[i] {
@@ -298,22 +318,23 @@ func addRefusals(add func(*nftables.Chain, ...expr.Any), out, accepting *nftable
 }
 
 func (r *rules) addSpaceAccept(st tableState) {
-	if st.uplink != "" {
-		for _, sr := range st.rules {
-			for i, a := range sr.src {
-				if sr.egress[i] {
-					r.add(r.spaceAccept, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, st.uplink),
-						ctOriginal(st.unbound, expr.CtKeySRC, a), accept())...)
-				}
+	for _, sr := range st.rules {
+		for i, a := range sr.src {
+			if st.exit != "" && sr.egress[i] {
+				r.add(r.spaceAccept, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, st.exit),
+					ctOriginal(st.unbound, expr.CtKeySRC, a), accept())...)
 			}
-			for _, d := range sr.dials {
-				a := sr.src[0]
-				if !d.Address.Addr().Unmap().Is4() {
-					a = sr.src[1]
-				}
-				r.add(r.spaceAccept, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, st.uplink),
-					dialMatch(d), ctOriginal(st.unbound, expr.CtKeySRC, a), accept())...)
+		}
+		if st.uplink == "" {
+			continue
+		}
+		for _, d := range sr.dials {
+			a := sr.src[0]
+			if !d.Address.Addr().Unmap().Is4() {
+				a = sr.src[1]
 			}
+			r.add(r.spaceAccept, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, st.uplink),
+				dialMatch(d), ctOriginal(st.unbound, expr.CtKeySRC, a), accept())...)
 		}
 	}
 	r.add(r.spaceAccept, drop(nil)...)
@@ -341,6 +362,42 @@ func (r *rules) addMasquerade(st tableState) {
 		r.add(r.nat, masquerade(p)...)
 		r.add(r.guard, drop(all(spaceLinkNot(expr.MetaKeyOIFNAME), addrIn(p, srcOffset(p.Addr()))))...)
 	}
+}
+
+// addExitGuard keeps what a site sends by the egress interface, and the kernel's own
+// word on it, from leaving by another: packets of a flow whose space is gone, and ICMP
+// errors to the site, which take the main table's route. The name is Options's, so it
+// holds with no interface and with no supervisor.
+func (r *rules) addExitGuard(st tableState) {
+	accept := nftables.ChainPolicyAccept
+	output := r.c.AddChain(&nftables.Chain{
+		Name: "output", Table: r.inet, Type: nftables.ChainTypeFilter,
+		Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityFilter, Policy: &accept,
+	})
+	for _, p := range []netip.Prefix{st.transit4, st.transit6} {
+		r.add(r.forward, drop(all(spaceLinkNot(expr.MetaKeyOIFNAME), daddrIn(p)))...)
+		n := uint32(p.Addr().BitLen() / 8)
+		r.add(output, drop(all(spaceLinkNot(expr.MetaKeyOIFNAME), linkNot(expr.MetaKeyOIFNAME, st.exitInterface), family(p.Addr()), []expr.Any{
+			&expr.Ct{Register: 1, Key: expr.CtKeySRC, Direction: ctDirOriginal},
+			&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: n, Mask: prefixMask(p), Xor: make([]byte, n)},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: p.Masked().Addr().AsSlice()},
+		}))...)
+	}
+	r.add(r.input, drop(strays(st.exitInterface))...)
+}
+
+// strays are what comes by link for a masqueraded flow conntrack no longer knows, as
+// after the interface was down: the kernel would answer with a reset or a port
+// unreachable, by whatever route the interface's address has at that moment.
+func strays(link string) []expr.Any {
+	return all(linkExact(expr.MetaKeyIIFNAME, link), ctState(expr.CtStateBitNEW|expr.CtStateBitINVALID|expr.CtStateBitUNTRACKED), []expr.Any{
+		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{unix.IPPROTO_ICMPV6}},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{unix.IPPROTO_ICMP}},
+		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
+		&expr.Range{Op: expr.CmpOpEq, Register: 1,
+			FromData: binaryutil.BigEndian.PutUint16(MasqueradePorts[0]), ToData: binaryutil.BigEndian.PutUint16(MasqueradePorts[1])},
+	})
 }
 
 func (r *rules) addArp() {
@@ -413,6 +470,27 @@ func dialMatch(d Dial) []expr.Any {
 	)
 }
 
+// clampMSS is "meta l4proto tcp; tcp flags & syn != 0; tcp option maxseg size set rt
+// mtu": it only ever lowers the size.
+func clampMSS() []expr.Any {
+	return []expr.Any{
+		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.IPPROTO_TCP}},
+		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 13, Len: 1},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 1, Mask: []byte{tcpFlagSYN}, Xor: []byte{0}},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{0}},
+		&expr.Rt{Register: 1, Key: expr.RtTCPMSS},
+		&expr.Byteorder{SourceRegister: 1, DestRegister: 1, Op: expr.ByteorderHton, Len: 2, Size: 2},
+		&expr.Exthdr{SourceRegister: 1, Type: tcpOptMSS, Offset: 2, Len: 2, Op: expr.ExthdrOpTcpopt},
+	}
+}
+
+// tcpOptMSS is TCPOPT_MAXSEG, tcpFlagSYN TH_SYN.
+const (
+	tcpOptMSS  = 2
+	tcpFlagSYN = 2
+)
+
 // masquerade is "oifname != tp-space*; nfproto == p's family; saddr in p; masquerade
 // to :MasqueradePorts". It keeps the port the space's own SNAT picked
 // (applySpaceTable) unless another flow holds it.
@@ -431,15 +509,19 @@ func daddrIn(p netip.Prefix) []expr.Any { return addrIn(p, dstOffset(p.Addr())) 
 func addrIn(p netip.Prefix, off uint32) []expr.Any {
 	p = p.Masked()
 	n := uint32(p.Addr().BitLen() / 8)
-	mask := make([]byte, n)
+	return append(family(p.Addr()),
+		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: off, Len: n},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: n, Mask: prefixMask(p), Xor: make([]byte, n)},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: p.Addr().AsSlice()},
+	)
+}
+
+func prefixMask(p netip.Prefix) []byte {
+	mask := make([]byte, p.Addr().BitLen()/8)
 	for i := range p.Bits() {
 		mask[i/8] |= 0x80 >> (i % 8)
 	}
-	return append(family(p.Addr()),
-		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: off, Len: n},
-		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: n, Mask: mask, Xor: make([]byte, n)},
-		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: p.Addr().AsSlice()},
-	)
+	return mask
 }
 
 // family is "meta nfproto == a's family".

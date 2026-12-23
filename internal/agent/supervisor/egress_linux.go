@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
@@ -18,10 +19,19 @@ import (
 
 const SpaceTableName = "thinkpol-space"
 
-// spaceEgress: on is whether the space has egress at all (granted, with an uplink).
+// spaceEgress: on is whether the space has egress at all: granted, with a way out, or
+// with one named, whose absence is refused aloud. dials are Space.Dials with
+// Options.EgressInterface, else nil.
 type spaceEgress struct {
 	on     bool
 	family [2]bool
+	dials  []Dial
+}
+
+func (e spaceEgress) sameFamilies(o spaceEgress) bool { return e.on == o.on && e.family == o.family }
+
+func (e spaceEgress) same(o spaceEgress) bool {
+	return e.sameFamilies(o) && slices.Equal(e.dials, o.dials)
 }
 
 type spaceTable struct {
@@ -64,6 +74,8 @@ func established(match []expr.Any) []expr.Any {
 //
 //	table inet thinkpol-space {
 //	  chain forward { hook forward priority filter; policy drop;
+//	    with Options.EgressInterface, per dial: oifname veth0 daddr A
+//	      meta l4proto <proto> th dport P reject with icmpx no-route
 //	    ct state established,related accept
 //	    per family with egress: oifname veth0 meta nfproto <family> accept
 //	    per family without, when the space has egress:
@@ -75,7 +87,9 @@ func established(match []expr.Any) []expr.Any {
 //
 // The worker owns this table's namespace and could change it, so the root
 // namespace enforces the same egress again. A family the node can't egress is
-// refused at once, so clients fall back to the other instead of timing out. The
+// refused at once, so clients fall back to the other instead of timing out. Past this
+// table a member's packet to a dial's endpoint looks like the worker's own, which
+// leaves by the uplink. The
 // SNAT's source port is within the range the root's masquerade keeps.
 func applySpaceTable(ns *os.File, t transit, e spaceEgress) error {
 	c, err := nftables.New(nftables.WithNetNSFd(int(ns.Fd())))
@@ -83,16 +97,18 @@ func applySpaceTable(ns *os.File, t transit, e spaceEgress) error {
 		return fmt.Errorf("nftables: %w", err)
 	}
 	st := newSpaceTable(c)
+	toRoot := func() []expr.Any { return linkExact(expr.MetaKeyOIFNAME, SpaceInterface) }
+	for _, d := range e.dials {
+		st.add(st.forward, all(toRoot(), dialMatch(d), noRoute())...)
+	}
 	st.add(st.forward, established(nil)...)
 	if e.on {
 		for i, p := range t.space {
-			out := append(linkExact(expr.MetaKeyOIFNAME, SpaceInterface), family(p.Addr())...)
+			verdict := noRoute()
 			if e.family[i] {
-				st.add(st.forward, append(out, accept()...)...)
-			} else {
-				st.add(st.forward, append(out, &expr.Counter{},
-					&expr.Reject{Type: unix.NFT_REJECT_ICMPX_UNREACH, Code: unix.NFT_REJECT_ICMPX_NO_ROUTE})...)
+				verdict = accept()
 			}
+			st.add(st.forward, all(toRoot(), family(p.Addr()), verdict)...)
 		}
 	}
 	for _, p := range t.space {
@@ -102,6 +118,11 @@ func applySpaceTable(ns *os.File, t transit, e spaceEgress) error {
 		return fmt.Errorf("nftables: the space's egress table: %w", err)
 	}
 	return nil
+}
+
+// noRoute is "counter; reject with icmpx no-route".
+func noRoute() []expr.Any {
+	return []expr.Any{&expr.Counter{}, &expr.Reject{Type: unix.NFT_REJECT_ICMPX_UNREACH, Code: unix.NFT_REJECT_ICMPX_NO_ROUTE}}
 }
 
 // snat is "oifname veth0; nfproto == a's family; saddr != a; snat to

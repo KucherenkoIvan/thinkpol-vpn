@@ -659,7 +659,7 @@ func TestOnlyLocalToLocalIsReflected(t *testing.T) {
 	})
 }
 
-// What the OS sends from a link-local address (neighbour discovery,
+// What the OS sends from an IPv6 link-local address (neighbour discovery,
 // multicast on the TUN) never reaches WireGuard, whose peers would refuse
 // it; on a device (LocalSourcesOnly) neither does any source but its own.
 func TestForeignSourcesNeverReachWireGuard(t *testing.T) {
@@ -678,11 +678,12 @@ func TestForeignSourcesNeverReachWireGuard(t *testing.T) {
 			toExit := reads(exit)
 			ch.Outbound <- ping("fe80::5404:4dff:fe31:64ae", "ff02::16")
 			ch.Outbound <- ping("fe80::1", "2001:db8::1")
-			ch.Outbound <- ping("10.9.9.9", "192.0.2.1") // not the node's
+			ch.Outbound <- ping("10.9.9.9", "192.0.2.1")      // not the node's
+			ch.Outbound <- ping("169.254.100.1", "192.0.2.1") // an exit's root namespace
 			ch.Outbound <- ping("100.64.0.1", "192.0.2.1")
 			want := []string{"192.0.2.1"}
 			if !localOnly {
-				want = []string{"192.0.2.1", "192.0.2.1"}
+				want = []string{"192.0.2.1", "192.0.2.1", "192.0.2.1"}
 			}
 			for range want {
 				select {
@@ -693,7 +694,7 @@ func TestForeignSourcesNeverReachWireGuard(t *testing.T) {
 			}
 			foreign := uint64(2)
 			if localOnly {
-				foreign = 3
+				foreign = 4
 			}
 			synctest.Wait()
 			if c := r.Counters(); c.ForeignSource != foreign || c.Routed != uint64(len(want)) {

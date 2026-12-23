@@ -275,6 +275,73 @@ update the binary, build a new image and recreate the container: the
 volumes keep the node's files. A map rotation copies `map.bin` into the data
 volume's `space/` the same way as onto a server (staged, then renamed over the old one).
 
+## Sending members out by a VPN provider
+
+Apps on members' phones ask sites what address they come from. By default the
+answer is the exit's. With `server.egress.interface` members' internet traffic
+and the exit's DNS questions leave by a network interface you name, such as a
+WireGuard tunnel to a VPN provider, and sites see the provider's address. The
+links between your servers keep the server's own.
+
+The interface is yours to make. Take the provider's WireGuard configuration,
+and in its `[Interface]` section
+
+- add `Table = off`, so that the server's own traffic, your SSH session
+  included, stays where it is;
+- remove the `DNS` line, which would change the server's own DNS.
+
+Save it as `/etc/wireguard/exit0.conf` (mode 0600) and bring it up, now and at
+each boot:
+
+```sh
+systemctl enable --now wg-quick@exit0
+```
+
+Then name it in the exit's `config.json` and restart the service:
+
+```json
+"egress": {"interface": "exit0"}
+```
+
+It must be point-to-point (WireGuard and TUN interfaces are), and members get
+the families it has an address of, private ones included.
+
+**To check it**, open a "what is my address" site on a connected member: it
+must show the provider's address, over IPv4 and IPv6. On the server `thinkpol
+status` says `uplink: exit0`. While the interface is missing or down members
+have no internet, never the server's address instead: the status then says
+`uplink: none (interface_down: exit0)` with the health problem
+`egress_interface_down`. When the interface is up but the provider doesn't
+answer, traffic stops and the status doesn't say why: `wg show exit0` has the
+last handshake.
+
+**A server in a container** needs the interface inside the container's network
+namespace, under the name in its `config.json`. A WireGuard interface made on
+the host and moved in keeps its tunnel on the host's network. Its addresses
+(the configuration's `Address`) are set after the move, and all of it again
+after each start of the container:
+
+```sh
+ip link add exit0 type wireguard
+wg-quick strip exit0 | wg setconf exit0 /dev/stdin
+pid=$(docker inspect -f '{{.State.Pid}}' thinkpol-relay)
+ip link set exit0 netns "$pid"
+nsenter -t "$pid" -n ip addr add 192.0.2.2/32 dev exit0
+nsenter -t "$pid" -n ip link set exit0 mtu 1280 up
+```
+
+**Example: Cloudflare WARP**, which is free. The tool that makes a WireGuard
+configuration for it, [`wgcf`](https://github.com/ViRb3/wgcf), is unofficial:
+Cloudflare can end an account made with it, and then members have no internet
+until you make a new one the same way.
+
+```sh
+wgcf register   # an account, in wgcf-account.toml
+wgcf generate   # the configuration, wgcf-profile.conf
+```
+
+Edit `wgcf-profile.conf` as above and save it as `/etc/wireguard/exit0.conf`.
+
 ## Rotating and distributing the map
 
 The nodes follow the newest map they are given and never ask anything

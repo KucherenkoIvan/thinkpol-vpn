@@ -25,6 +25,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
@@ -37,6 +38,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
@@ -222,13 +224,28 @@ func probe(ctx context.Context, s worker.Session) error {
 			case target.spoof.IsValid():
 				spoofedSend(target.addr, target.spoof, payload)
 			default:
-				_, _ = pc.WriteTo([]byte(payload), net.UDPAddrFromAddrPort(netip.AddrPortFrom(target.addr, target.port)))
+				var oob []byte
+				if strings.HasPrefix(target.tag, "dns") {
+					oob = dnsMark()
+				}
+				_, _, _ = pc.(*net.UDPConn).WriteMsgUDPAddrPort([]byte(payload), oob, netip.AddrPortFrom(target.addr, target.port))
 			}
 		}
 		if round <= sentRounds && len(current) > 0 {
 			say("sent %d", round)
 		}
 	}
+}
+
+// dnsMark is the control message that marks a datagram as a worker's DNS questions
+// are (agent's WorkerConfig.MarkDNS).
+func dnsMark() []byte {
+	b := make([]byte, unix.CmsgSpace(4))
+	h := (*unix.Cmsghdr)(unsafe.Pointer(&b[0]))
+	h.Level, h.Type = unix.SOL_SOCKET, unix.SO_MARK
+	h.SetLen(unix.CmsgLen(4))
+	binary.NativeEndian.PutUint32(b[unix.CmsgLen(0):], routetable.Mark)
+	return b
 }
 
 // sentRounds is how many rounds of sends to a new config's targets a probe
@@ -717,7 +734,10 @@ func runTestSupervisor() int {
 		}
 		ids = append(ids, id)
 	}
-	s, err := supervisor.New(options(nil))
+	// An interface that isn't there leaves rules and routes all the same.
+	opts := options(nil)
+	opts.EgressInterface = exitName
+	s, err := supervisor.New(opts)
 	if err == nil {
 		err = s.SetSpaces(spacesOf(ids...))
 	}
@@ -1560,7 +1580,15 @@ func TestSupervisorDeathKillsWorkers(t *testing.T) {
 			t.Fatalf("links %q outlived their namespaces", spaceLinks(t))
 		}
 	}
+	// A dead supervisor's egress routing still refuses, until its successor
+	// (without an egress interface here) takes it away.
+	if got := exitRouting(t); !strings.Contains(got, "unreachable") {
+		t.Errorf("the dead supervisor's egress routing: %q", got)
+	}
 	start(t, options(nil), a)
+	if got := exitRouting(t); got != "" {
+		t.Errorf("the successor left the dead one's egress routing: %q", got)
+	}
 }
 
 func TestOneSupervisorPerNode(t *testing.T) {

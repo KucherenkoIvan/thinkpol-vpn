@@ -79,8 +79,11 @@ type Dial struct {
 }
 
 type EgressInfo struct {
-	// Uplink is the interface of the root namespace's default route; empty
-	// when there is none (Err says why), and then no space has egress.
+	// Interface is Options.EgressInterface.
+	Interface string
+	// Uplink is the interface the spaces' members leave by: Interface, or the
+	// root namespace's default route's without one. It is empty when there is
+	// none (Err says why), and then no space has egress.
 	Uplink                   string
 	IPv4, IPv6               bool
 	Forwarding4, Forwarding6 bool
@@ -92,10 +95,13 @@ type EgressError string
 
 const (
 	EgressNoDefaultRoute EgressError = "no_default_route" // egress.ErrNoUplink
-	// EgressUplinkUnusable: the default route's interface has a name the
-	// tables can't match exactly.
+	// EgressInterfaceDown: Options.EgressInterface is missing, down or without
+	// an address.
+	EgressInterfaceDown EgressError = "interface_down"
+	// EgressUplinkUnusable: the interface has a name the tables can't match
+	// exactly, or the one named needs a gateway.
 	EgressUplinkUnusable EgressError = "uplink_unusable"
-	EgressUplinkUnknown  EgressError = "uplink_unknown" // finding it failed
+	EgressUplinkUnknown  EgressError = "uplink_unknown" // finding it, or routing to it, failed
 	EgressUnsupported    EgressError = "unsupported"    // no supervisor here
 )
 
@@ -105,7 +111,9 @@ func egressError(err error) EgressError {
 		return ""
 	case errors.Is(err, egress.ErrNoUplink):
 		return EgressNoDefaultRoute
-	case errors.Is(err, errUplinkUnusable):
+	case errors.Is(err, egress.ErrInterfaceDown):
+		return EgressInterfaceDown
+	case errors.Is(err, errUplinkUnusable), errors.Is(err, egress.ErrNeedsGateway):
 		return EgressUplinkUnusable
 	case errors.Is(err, egress.ErrUnsupported), errors.Is(err, ErrUnsupported):
 		return EgressUnsupported
@@ -178,6 +186,10 @@ type Options struct {
 	CountersInterval time.Duration
 	// Uplink finds the node's uplink (egress.FindUplink).
 	Uplink func() (egress.Uplink, error)
+	// EgressInterface, if set, is what the spaces' members leave by; their
+	// dials still take the uplink. While it is missing or down the members have
+	// no internet.
+	EgressInterface string
 	// EgressAllowed are destinations spaces may reach although egressBlocked
 	// holds them (a provider network that is the internet to this node).
 	EgressAllowed []netip.Prefix

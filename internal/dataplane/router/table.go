@@ -39,7 +39,9 @@ type Table struct {
 	// service on its overlay address (its resolver).
 	ReflectLocal bool
 	// LocalSourcesOnly is for a node that never forwards the OS's traffic, a
-	// device. Link-local sources are dropped always.
+	// device. IPv6 link-local sources are dropped always; an IPv4 one is the
+	// exit's root namespace, telling a member that its packet is too long
+	// (supervisor.DefaultTransitIPv4).
 	LocalSourcesOnly bool
 }
 
@@ -52,10 +54,10 @@ type compiled struct {
 
 // sendsFrom keeps back sources WireGuard's peers would drop anyway.
 func (c *compiled) sendsFrom(src netip.Addr) bool {
-	if src.IsLinkLocalUnicast() {
-		return false
+	if c.localOnly {
+		return c.local[src]
 	}
-	return !c.localOnly || c.local[src]
+	return src.Is4() || !src.IsLinkLocalUnicast()
 }
 
 // delivers never takes an IPv4-mapped address outside the overlay: no

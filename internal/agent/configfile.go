@@ -76,6 +76,7 @@ type ServerConfig struct {
 type RoleConfig struct{}
 
 type EgressConfig struct {
+	Interface       string   `json:"interface,omitzero" check:"interface" default:"" help:"the interface members' internet traffic and the exit's DNS questions leave by, such as a VPN provider's; while it is missing or down they have no internet; left out: the default route's"`
 	PrivatePrefixes []string `json:"private_prefixes,omitzero" check:"prefix" default:"" help:"private prefixes the exit may still reach"`
 	DNSUpstream     []string `json:"dns_upstream,omitzero" check:"upstream" default:"" help:"the exit's resolvers, IPs or IP:ports; empty: the public resolvers"`
 }

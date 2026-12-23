@@ -194,7 +194,7 @@ func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds
 	bo := base.tuning.blobOptions
 	bo.Store, bo.Log, bo.Limits.MaxHeld = seedStore{seeds}, log, blobs.ServerMaxHeldSize
 	dp.Blobs, dp.ServeBlobs = blobs.NewOnNet(bo, base.Namespace.BlobNet), true
-	dp.DNS, dp.DNSUpstreams = first.DNS, first.DNSUpstreams
+	dp.DNS, dp.DNSUpstreams, dp.markDNS = first.DNS, first.DNSUpstreams, first.MarkDNS
 	conn := newConnection(true, false) // a worker's: always meant to be up
 	dp.conn = &conn
 	return dp
