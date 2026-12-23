@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
@@ -16,16 +17,12 @@ import (
 // each direction of the pipe can lose, hold back, refuse or answer frames.
 
 // bubble runs f, a liveness test's body, in a synctest bubble.
-func bubble(t *testing.T, f func(t *testing.T)) {
+func inBubble(t *testing.T, f func(t *testing.T)) {
 	t.Helper()
 	synctest.Test(t, f)
 }
 
-// pass lets d go by in a bubble, and what it sets off finish.
-func pass(d time.Duration) {
-	time.Sleep(d)
-	synctest.Wait()
-}
+var pass = bubble.Pass
 
 // constRand is an Options.Rand of one byte repeated: 0x00 draws every
 // range's bottom, 0xff its top (and starts seq at 2³²-1, so it wraps at

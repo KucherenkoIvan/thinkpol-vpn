@@ -257,13 +257,13 @@ func TestProbeRepliesMustMatch(t *testing.T) {
 		if up, d := rtt(); up || d != 0 {
 			t.Fatalf("a reply to no probe counted: up %v, RTT %v", up, d)
 		}
-		time.Sleep(40 * time.Millisecond)
+		pass(40 * time.Millisecond)
 		reply(probe[2:])
 		synctest.Wait()
 		if up, d := rtt(); !up || d != 40*time.Millisecond {
 			t.Fatalf("up %v, RTT %v, want the reply to prove the link, 40ms", up, d)
 		}
-		time.Sleep(40 * time.Millisecond)
+		pass(40 * time.Millisecond)
 		reply(probe[2:]) // a replay of the reply
 		synctest.Wait()
 		if _, d := rtt(); d != 40*time.Millisecond {

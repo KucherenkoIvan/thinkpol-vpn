@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
@@ -89,7 +90,7 @@ func queueHandshake(l *link, tag byte) { l.send(wgFrame(wgInitiation, initiation
 // waits for a frame or ends, and fails if the transport holds one then.
 func batching(t *testing.T, u *unitLink, f func(l *link, settle func())) {
 	t.Helper()
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		l := queueLink(t, func(o *Options) { o.QueueLen = 64 })
 		l.nb.node = l.node
 		u.fakeLink = l.tl.(*fakeLink)
@@ -375,7 +376,7 @@ func TestAStraddlingFrameIsWrittenWithItsLastByte(t *testing.T) {
 			// Answered at once: the next frame written is timed.
 			l.pace.timedAt = 0
 			l.lmu.Unlock()
-			time.Sleep(time.Millisecond)
+			bubble.Sleep(time.Millisecond)
 			return nil
 		}
 		queueData(l, 1, 2, 3)
@@ -474,7 +475,7 @@ func flood(l *link, u *unitLink, n int, each time.Duration) {
 			return nil
 		}
 		left--
-		time.Sleep(each)
+		bubble.Sleep(each)
 		queueHandshake(l, 1)
 		queueData(l, 0)
 		return nil

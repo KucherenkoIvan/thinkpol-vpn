@@ -92,7 +92,7 @@ func (f *fakeLink) RemoteAddr() net.Addr {
 // is logged at info level, the addresses by their tags only.
 func TestARemoteThatMovesIsLoggedByItsTag(t *testing.T) {
 	// The node's watcher stays out of the way: no time passes in the bubble.
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		var out bytes.Buffer
 		n, err := NewNode(NodeID{1}, Options{Log: slog.New(slog.NewTextHandler(&out, nil))})
 		if err != nil {

@@ -15,6 +15,7 @@ import (
 
 	"golang.zx2c4.com/wireguard/conn"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
@@ -55,11 +56,7 @@ func eachSemantics(t *testing.T, test func(t *testing.T, f *fabric)) {
 	}
 }
 
-// pass lets d go by, and what it sets off finish.
-func pass(d time.Duration) {
-	time.Sleep(d)
-	synctest.Wait()
-}
+var pass = bubble.Pass
 
 // during calls each after every step of d.
 func during(d time.Duration, each func()) {

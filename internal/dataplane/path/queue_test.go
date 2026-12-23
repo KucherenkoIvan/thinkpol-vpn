@@ -89,7 +89,7 @@ func drain(l *link) []what {
 }
 
 func TestWGControlGoesAheadOfAFullQueue(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		l := queueLink(t, nil)
 		for i := range 4 {
 			if !l.send(wgFrame(wgData, dataSize, byte(i))) {
@@ -138,7 +138,7 @@ func TestWGControlGoesAheadOfAFullQueue(t *testing.T) {
 }
 
 func TestWGControlLaneIsCappedAndCountedApart(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		l := queueLink(t, nil)
 		for i := range wgControlLane {
 			if !l.send(wgFrame(wgInitiation, initiationSize, byte(i))) {
@@ -171,7 +171,7 @@ func TestWGControlLaneIsCappedAndCountedApart(t *testing.T) {
 // A flood of initiations (anything can be shaped like one) neither holds
 // back a probe nor stops packets.
 func TestWGControlFloodStarvesNeither(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		l := queueLink(t, func(o *Options) { o.QueueLen = 8 })
 		for i := range wgControlLane {
 			l.send(wgFrame(wgInitiation, initiationSize, byte(i)))
@@ -207,7 +207,7 @@ func TestWGControlFloodStarvesNeither(t *testing.T) {
 // Each lane's drops are the link's own on its status, beside the node's
 // totals.
 func TestLinkStatusCountsItsDrops(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		l := queueLink(t, func(o *Options) { o.QueueLen = 3 })
 		l.nb.links = []*link{l}
 		queueData(l, 0, 1, 2, 3) // 3 dropped: the queue is full
@@ -265,7 +265,7 @@ func queueData(l *link, tags ...byte) {
 // CoDel (RFC 8289): packets that wait over 5 ms for 100 ms start the
 // drops, at dequeue, each next one sooner (100 ms / sqrt(count)).
 func TestCoDelDropsAStandingQueue(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		l := queueLink(t, func(o *Options) { o.QueueLen = 64 })
 		runCodel(t, l, []codelStep{
 			{[]byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, 4 * time.Millisecond, 0, 0}, // under the target
@@ -287,7 +287,7 @@ func TestCoDelDropsAStandingQueue(t *testing.T) {
 // A packet under the target ends the drops; a new standing queue must
 // last an interval again before the next.
 func TestCoDelStopsUnderTheTarget(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		l := queueLink(t, func(o *Options) { o.QueueLen = 64 })
 		runCodel(t, l, []codelStep{
 			{[]byte{0, 1, 2, 3, 4}, 200 * time.Millisecond, 0, 0}, // over the target: the interval starts
@@ -317,7 +317,7 @@ func TestCoDelReentersAtItsLastRate(t *testing.T) {
 		{"late", 2 * time.Second, codelStep{nil, 71 * time.Millisecond, 33, 4}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			bubble(t, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
 				l := queueLink(t, func(o *Options) { o.QueueLen = 64 })
 				// A dropping state of 3 drops, then a packet under the target
 				// ends it with the queue empty.
@@ -344,7 +344,7 @@ func TestCoDelReentersAtItsLastRate(t *testing.T) {
 
 // The last packet waiting is never dropped, however long it waited.
 func TestCoDelKeepsTheLastPacket(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		l := queueLink(t, nil)
 		runCodel(t, l, []codelStep{
 			{[]byte{0, 1}, 50 * time.Millisecond, 0, 0},
@@ -356,7 +356,7 @@ func TestCoDelKeepsTheLastPacket(t *testing.T) {
 // With LegacyQueue, a link's queue is the lab's baseline: one queue of
 // LegacyQueue for every packet frame, dropping only when full.
 func TestLegacyQueueIsOneTailDropQueue(t *testing.T) {
-	bubble(t, func(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
 		l := queueLink(t, func(o *Options) { o.QueueLen, o.LegacyQueue = 0, 3 })
 		queueData(l, 0, 1)
 		l.send(wgFrame(wgInitiation, initiationSize, 2))
