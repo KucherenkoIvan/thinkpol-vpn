@@ -10,9 +10,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
 )
 
 func main() {
@@ -21,6 +24,19 @@ func main() {
 	// app.RunWith owns SIGINT/SIGTERM for these: a second handler would
 	// swallow the signal that force-quits a hung shutdown.
 	if c, _, ok := matchCommand(args); ok && c.ownsSignals {
+		if c.path == "up" {
+			byManager, err := service.RunByManager(crashTracePath(), func(ctx context.Context, stderr *os.File) int {
+				e.stderr = stderr
+				return run(ctx, e, args)
+			})
+			if err != nil {
+				_, _ = fmt.Fprintf(e.stderr, "thinkpol up: as a Windows service: %v\n", err)
+				os.Exit(exitFailure)
+			}
+			if byManager {
+				return
+			}
+		}
 		os.Exit(run(context.Background(), e, args))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -16,8 +16,6 @@ import (
 )
 
 const (
-	// PreviousPath is the binary the last update or rollback replaced.
-	PreviousPath = BinaryPath + ".previous"
 	// UpdateWait: an agent is normally back within seconds, and a failed start
 	// is retried every RestartAfterSeconds: a minute is about ten such starts.
 	UpdateWait = time.Minute
@@ -33,8 +31,8 @@ const (
 var (
 	binaryDir     = filepath.Dir(BinaryPath)
 	journalPath   = filepath.Join(binaryDir, ".thinkpol.update.lock")
-	asidePath     = filepath.Join(binaryDir, ".thinkpol.previous.aside")
-	stagedPattern = ".thinkpol.staged-*"
+	asidePath     = filepath.Join(binaryDir, ".thinkpol.previous.aside"+exe)
+	stagedPattern = ".thinkpol.staged-*" + exe
 )
 
 var (
@@ -172,14 +170,10 @@ func (u Updater) Rollback(ctx context.Context) error {
 	}
 	defer j.close()
 	u.lock = j.f
-	fi, err := os.Lstat(u.path(PreviousPath))
-	if errors.Is(err, os.ErrNotExist) {
+	if !u.exists(PreviousPath) {
 		return errNoPrevious
 	}
-	if err != nil {
-		return err
-	}
-	if !ownedSafely(fi) {
+	if !ownedSafely(u.path(PreviousPath)) {
 		return fmt.Errorf("the previous binary (%s) isn't a regular file only root can change: not running it", PreviousPath)
 	}
 	prev := u.versionOf(ctx, PreviousPath)
@@ -283,7 +277,7 @@ func (u Updater) keepReplaced(j *journal, o op, hadPrevious bool) error {
 	}
 	u.stepped("journal")
 	if hadPrevious {
-		if err := os.Rename(u.path(PreviousPath), u.path(asidePath)); err != nil {
+		if err := u.Installer.move(u.path(PreviousPath), u.path(asidePath)); err != nil {
 			return u.undoKeep(j, fmt.Errorf("moving %s aside: %w", PreviousPath, err))
 		}
 		u.stepped("aside")
@@ -372,9 +366,9 @@ func (u Updater) putBack(ctx context.Context, j *journal, o op, before AgentStat
 func (u Updater) restorePrevious(j *journal) error {
 	var err error
 	if u.exists(asidePath) {
-		err = os.Rename(u.path(asidePath), u.path(PreviousPath))
-	} else if u.exists(PreviousPath) {
-		err = os.Remove(u.path(PreviousPath))
+		err = u.Installer.move(u.path(asidePath), u.path(PreviousPath))
+	} else {
+		_, err = u.Installer.erase(u.path(PreviousPath))
 	}
 	if err = errors.Join(err, u.syncDir()); err != nil {
 		return err
@@ -393,10 +387,8 @@ func (u Updater) restorePrevious(j *journal) error {
 //   - it installed its binary but never saw the agent back: an update
 //     refuses; a rollback goes on, putting back the replaced binary.
 func (u Updater) recoverFrom(j *journal, o op) error {
-	if left, err := filepath.Glob(filepath.Join(u.path(binaryDir), stagedPattern)); err == nil {
-		for _, p := range left {
-			_ = os.Remove(p)
-		}
+	for _, p := range u.Installer.binaryFiles(stagedPattern) {
+		_ = u.Installer.osRemove(p)
 	}
 	e, err := j.read()
 	if err != nil {
@@ -443,14 +435,13 @@ func (u Updater) checkInstalled() error {
 	} else if err != nil && !errors.Is(err, ErrDefinitionChanged) {
 		return err
 	}
-	fi, err := os.Lstat(u.path(BinaryPath))
-	if errors.Is(err, os.ErrNotExist) {
+	if !u.exists(BinaryPath) {
+		if u.exists(PreviousPath) { // an update killed while it replaced a binary that ran
+			return fmt.Errorf("%w (no %s): \"%s\" service install puts the previous one there", ErrNotInstalled, BinaryPath, PreviousPath)
+		}
 		return fmt.Errorf("%w (no %s): thinkpol service install installs it", ErrNotInstalled, BinaryPath)
 	}
-	if err != nil {
-		return err
-	}
-	if !ownedSafely(fi) {
+	if !ownedSafely(u.path(BinaryPath)) {
 		return fmt.Errorf("%s isn't a regular file only root can change: thinkpol service install replaces it with one", BinaryPath)
 	}
 	return in.checkBinaryDir()
@@ -459,7 +450,7 @@ func (u Updater) checkInstalled() error {
 func (u Updater) install(ctx context.Context, p string) error {
 	ctx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
-	out, err := u.RunBinary(ctx, u.lock, u.path(p), "service", "install")
+	out, err := u.RunBinary(ctx, u.lock, u.path(p), "service", "install", "-user=")
 	if s := strings.TrimSpace(out); s != "" && err == nil {
 		u.say("  %s", strings.ReplaceAll(s, "\n", "\n  "))
 	}
@@ -559,7 +550,10 @@ func (u Updater) stage(src string) (string, error) {
 		return "", err
 	}
 	err = errors.Join(func() error { _, err := dst.Write(data); return err }(), dst.Chmod(0o700), dst.Sync())
-	if err = errors.Join(err, dst.Close()); err != nil {
+	if err = errors.Join(err, dst.Close()); err == nil {
+		err = own(dst.Name())
+	}
+	if err != nil {
 		_ = os.Remove(dst.Name())
 		return "", err
 	}
@@ -588,14 +582,14 @@ func (u Updater) sameFile(a, b string) bool {
 }
 
 func (u Updater) removeAndSync(p string) error {
-	if err := os.Remove(u.path(p)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if _, err := u.Installer.erase(u.path(p)); err != nil {
 		return fmt.Errorf("removing %s: %w", p, err)
 	}
 	return u.syncDir()
 }
 
 func (u Updater) remove(p string) {
-	if err := os.Remove(u.path(p)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if _, err := u.Installer.erase(u.path(p)); err != nil {
 		u.say("warning: %s stays: %v", p, err)
 	}
 }

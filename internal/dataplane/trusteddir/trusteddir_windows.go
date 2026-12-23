@@ -180,6 +180,15 @@ func openRegular(dir *os.File, name string, access, disposition uint32) (*os.Fil
 	return f, nil
 }
 
+// CheckFile refuses what isn't a regular file, or one others can change.
+func CheckFile(dir *os.File, name string) error {
+	f, err := openRegular(dir, name, windows.GENERIC_READ, windows.OPEN_EXISTING)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
 // Lock takes an exclusive lock on name in dir (made if missing), held until the
 // returned file is closed or the process ends. No process this one starts inherits
 // the handle.

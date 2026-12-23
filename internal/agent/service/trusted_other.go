@@ -1,12 +1,19 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package service
 
-import (
-	"errors"
-	"io/fs"
-)
+import "errors"
+
+const binaryPerm = 0o755
+
+func makeBinaryDir(string) error { return errors.ErrUnsupported }
 
 func checkTrusted(string) error { return errors.ErrUnsupported }
 
-func ownedSafely(fs.FileInfo) bool { return false }
+func ownedSafely(string) bool { return false }
+
+func own(string) error { return errors.ErrUnsupported }
+
+func removeBinaryDir(string) error { return errors.ErrUnsupported }
+
+func removeAtBoot(string) error { return errors.ErrUnsupported }

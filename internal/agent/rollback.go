@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
@@ -21,7 +20,7 @@ type RollbackReport struct {
 // OS.
 type NeedsRootError struct{ Why string }
 
-func (e *NeedsRootError) Error() string { return e.Why + ": run it as root (sudo)" }
+func (e *NeedsRootError) Error() string { return e.Why + ": " + howToBeRoot }
 
 var (
 	ErrRollbackNeedsRoot = &NeedsRootError{Why: "rollback changes the host's routing, firewall and resolvers"}
@@ -57,7 +56,7 @@ func Rollback(p Platform, cfg Config) (*RollbackReport, error) {
 	if err := Supported(ModeDevice); err != nil {
 		return nil, err
 	}
-	if os.Geteuid() != 0 {
+	if !IsRoot() {
 		return nil, ErrRollbackNeedsRoot
 	}
 	return rollback(p, cfg)
