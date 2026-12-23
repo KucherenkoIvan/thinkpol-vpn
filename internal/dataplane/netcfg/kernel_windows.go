@@ -95,7 +95,15 @@ func (osKernel) delRoute(r winRoute) error {
 	if err != nil {
 		return err
 	}
-	return winhost.Err("DeleteIpForwardEntry2", luid.DeleteRoute(r.dst, r.gw))
+	// Not LUID.DeleteRoute: it looks each route up first, which takes 11 ms among
+	// a country's 8,700, 98 s for all.
+	var row winipcfg.MibIPforwardRow2
+	row.Init()
+	row.InterfaceLUID = luid
+	if err := errors.Join(row.DestinationPrefix.SetPrefix(r.dst), row.NextHop.SetAddr(r.gw)); err != nil {
+		return err
+	}
+	return winhost.Err("DeleteIpForwardEntry2", row.Delete())
 }
 
 func (osKernel) addrs(index int) ([]netip.Prefix, error) {
