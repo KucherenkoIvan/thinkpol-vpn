@@ -27,5 +27,9 @@ Government-affiliated apps installed on members' devices can probe whether block
 - [ ] a findings note in Notes: per OS, what is observable and what is mitigable
 - [ ] docs/design/security.md's threat-model row on apps on a member's device and the PRD risk are updated to match
 
+## Notes
+- **The exit's address (2026-12-23).** Apps ask a "what is my address" service and report the answer. What it leads to, and where to put the servers, is in docs/design/security.md, "Where the servers stand".
+- **Android, apps kept out of the VPN (2026-12-23, read, not tried).** `VpnService` can leave apps out, or let only chosen ones in. Such an app can still send through the tunnel: with Linux 5.7 or later any app may bind a socket to `tun0` (`SO_BINDTODEVICE`), and the exit's address is in the answer. So the client must also drop what these apps send: `ConnectivityManager.getConnectionOwnerUid` (Android 10) says who owns a flow, and "no owner found" has to mean refuse, as Android says the same of an app outside the VPN. A proxy on localhost without a password gives the exit away too; thinkpol opens none. That a VPN is on stays visible.
+
 ## Log
 - 2026-10-13 created in backlog (TP-062)
