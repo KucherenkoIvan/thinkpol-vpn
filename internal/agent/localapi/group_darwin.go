@@ -18,27 +18,29 @@ var groupName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,63}$`)
 
 // systemGroup looks in Directory Services, where macOS keeps groups made with dscl
 // or System Settings.
-func systemGroup(name string) (uint32, bool) {
+func systemGroup(name string) string {
 	if !groupName.MatchString(name) {
-		return 0, false
+		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), dsTimeout)
 	defer cancel()
 	out, err := runBounded(ctx, "/usr/bin/dscl", ".", "-read", "/Groups/"+name, "PrimaryGroupID")
 	if err != nil {
-		return 0, false
+		return ""
 	}
 	return parsePrimaryGroupID(string(out))
 }
 
-func parsePrimaryGroupID(out string) (uint32, bool) {
+func parsePrimaryGroupID(out string) string {
 	for _, line := range strings.Split(out, "\n") {
 		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "PrimaryGroupID:"); ok {
-			gid, err := strconv.ParseUint(strings.TrimSpace(v), 10, 32)
-			return uint32(gid), err == nil
+			if gid, err := strconv.ParseUint(strings.TrimSpace(v), 10, 32); err == nil {
+				return strconv.FormatUint(gid, 10)
+			}
+			return ""
 		}
 	}
-	return 0, false
+	return ""
 }
 
 // systemMembership asks dsmemberutil, as the file system's group checks do: unlike
@@ -60,9 +62,8 @@ type dsmemberutil struct {
 	run func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
-func (d dsmemberutil) IsMember(ctx context.Context, uid, gid uint32) (bool, error) {
-	out, err := d.run(ctx, "/usr/bin/dsmemberutil", "checkmembership",
-		"-u", strconv.FormatUint(uint64(uid), 10), "-g", strconv.FormatUint(uint64(gid), 10))
+func (d dsmemberutil) IsMember(ctx context.Context, uid, gid string) (bool, error) {
+	out, err := d.run(ctx, "/usr/bin/dsmemberutil", "checkmembership", "-u", uid, "-g", gid)
 	if err != nil {
 		if ee := (*exec.ExitError)(nil); errors.As(err, &ee) && len(bytes.TrimSpace(ee.Stderr)) > 0 {
 			return false, fmt.Errorf("dsmemberutil: %w: %s", err, clip(agent.Sanitize(string(bytes.TrimSpace(ee.Stderr)))))

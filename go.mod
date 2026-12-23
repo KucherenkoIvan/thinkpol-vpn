@@ -6,12 +6,14 @@ toolchain go1.26.12
 
 require (
 	github.com/KucherenkoIvan/go-kernel v0.20.0
+	github.com/Microsoft/go-winio v0.6.2
 	github.com/goccy/go-yaml v1.19.2
 	github.com/godbus/dbus/v5 v5.2.3
 	github.com/google/nftables v0.3.0
 	github.com/mdlayher/netlink v1.9.0
 	github.com/miekg/dns v1.1.73
 	github.com/refraction-networking/utls v1.8.2
+	github.com/tailscale/wf v0.0.0-20261217075928-a7e78b7e3968
 	github.com/vishvananda/netlink v1.3.1
 	github.com/vishvananda/netns v0.0.5
 	github.com/xtls/reality v0.0.0-20260908062103-8cdf7bf9c7f0 // the newest commit whose go.mod says go 1.24: move the toolchain to Go 1.27 before moving it
@@ -21,11 +23,6 @@ require (
 	golang.zx2c4.com/wireguard v0.0.0-20261006164505-2631ce99a06f
 	google.golang.org/grpc v1.84.0
 	google.golang.org/protobuf v1.36.12
-)
-
-require (
-	github.com/Microsoft/go-winio v0.6.4
-	github.com/tailscale/wf v0.0.0-20261217075928-a7e78b7e3968
 )
 
 require (

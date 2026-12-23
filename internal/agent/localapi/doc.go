@@ -1,7 +1,8 @@
 // Package localapi is the node agent's local service API
 // (docs/design/desktop-client.md "The local API"): a gRPC service
-// (proto/thinkpol/localapi/v1) on a Unix socket that the CLI and the tray app use to see and control the node
-// running on the same machine. `thinkpol up` serves it as one of its app
+// (proto/thinkpol/localapi/v1) on a Unix socket, or a named pipe on Windows,
+// that the CLI and the tray app use to see and control the node running on the
+// same machine. `thinkpol up` serves it as one of its app
 // adapters ([Adapter]), next to the node's.
 //
 // # What it serves
@@ -72,9 +73,8 @@
 // which fails the parent check below (package trusteddir says why a
 // directory others can write to can't be trusted), and beside netcfg's
 // /private/var/db/thinkpol rather than in it: that one is 0700, so the
-// group couldn't reach the socket. Windows will
-// use a named pipe (TP-047); until then [Listen] refuses there. An empty
-// socket path serves no API.
+// group couldn't reach the socket. An empty socket path serves no API. On
+// Windows it is a named pipe ("On Windows" below).
 //
 // # Who may do what
 //
@@ -151,8 +151,39 @@
 // socket at all.
 //
 // At most [MaxConns] (32) connections and [MaxStreams] (16) calls per
-// connection are served; a client opening more waits. All status watchers
-// share one snapshot, taken at most every 250 ms.
+// connection are served; a client opening more waits (on Windows it gives up on
+// a connection after 5 s). All status watchers share one snapshot, taken at
+// most every 250 ms.
+//
+// # On Windows
+//
+// The API is a named pipe,
+// \\.\pipe\ProtectedPrefix\Administrators\thinkpol\api, served by go-winio.
+// Windows lets only administrators and SYSTEM create one under that prefix, so
+// no one else can take the name while the agent is down; clients from other
+// machines are rejected. The policy above decides, with an administrator for
+// root:
+//
+//   - The first gate is the pipe's own rights (pipeSDDL): SYSTEM and
+//     Administrators everything, the group (a local one, by name) reading and
+//     writing, no one else anything. The group can't create instances of the
+//     pipe, or a member could pose as the service. go-winio passes the rights
+//     with the first instance only, which is enough: Windows keeps them for
+//     the pipe, not per instance, and opens every later instance and every
+//     client under them.
+//   - Each connection's caller is the token the client had when it opened the
+//     pipe: the server impersonates it for the one call that opens the token
+//     (callerOf). An administrator is a token with Administrators enabled, as
+//     SYSTEM's has; in an ordinary terminal an administrator's token has it to
+//     deny only, and counts as a member or as no one. A client that hides who
+//     it is (an anonymous one) is dropped.
+//   - The client checks on every connection that the pipe is owned by
+//     Administrators, which only SYSTEM and an elevated administrator can set,
+//     and lets the server learn who it is but not act as it.
+//
+// The groups are the logon's: a member added or removed counts from the next
+// one. A program that holds on to a dead agent's connection keeps the pipe's
+// name taken, and the next agent serves no API until it lets go.
 //
 // # The API never takes the VPN down
 //

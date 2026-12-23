@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -52,7 +53,7 @@ func (n *exitNode) Diagnose(context.Context, bool) agent.Diagnostics {
 // failingMembership is an OS whose group lookups fail with err.
 type failingMembership struct{ err error }
 
-func (m failingMembership) IsMember(context.Context, uint32, uint32) (bool, error) {
+func (m failingMembership) IsMember(context.Context, string, string) (bool, error) {
 	return false, m.err
 }
 
@@ -102,21 +103,21 @@ type apiCommandLine struct {
 func TestEveryCommandExitsBySysexits(t *testing.T) {
 	keepUpGlobals(t)
 	root := os.Geteuid() == 0
-	me := uint32(os.Geteuid())
+	me, other := strconv.Itoa(os.Geteuid()), strconv.Itoa(os.Geteuid()+1)
 	device := connectedDevice(t).st
 	socket := func(err error, ks *agent.KillSwitchStatus) string {
 		st := device
 		if ks != nil {
 			st.KillSwitch = *ks
 		}
-		return serveAPI(t, &exitNode{st: st, err: err}, localapi.Policy{ServiceUID: me})
+		return serveAPI(t, &exitNode{st: st, err: err}, localapi.Policy{Service: me})
 	}
 	ok := socket(nil, nil)
-	denied := serveAPI(t, &exitNode{st: device}, localapi.Policy{ServiceUID: me + 1})
+	denied := serveAPI(t, &exitNode{st: device}, localapi.Policy{Service: other})
 	// A group none of this process's groups is: the OS is asked, and
 	// doesn't answer in time, or fails.
 	group := func(m localapi.Membership) string {
-		return serveAPI(t, &exitNode{st: device}, localapi.Policy{ServiceUID: me + 1, Group: 4242, HasGroup: true, Membership: m})
+		return serveAPI(t, &exitNode{st: device}, localapi.Policy{Service: other, Group: "4242", Membership: m})
 	}
 	membershipTimedOut := group(failingMembership{fmt.Errorf("no answer within 3s: %w", context.DeadlineExceeded)})
 	membershipFailed := group(failingMembership{errors.New("dsmemberutil: exit status 1")})
@@ -422,7 +423,7 @@ func TestDiagWithoutAnAgentExitsBySysexits(t *testing.T) {
 		}
 	}()
 	// An agent comes up at later while the host is read.
-	agentUp := serveAPI(t, &exitNode{st: connectedDevice(t).st}, localapi.Policy{ServiceUID: uint32(os.Geteuid())})
+	agentUp := serveAPI(t, &exitNode{st: connectedDevice(t).st}, localapi.Policy{Service: strconv.Itoa(os.Geteuid())})
 	restarts := func(ctx context.Context, p agent.AgentPresence) (agent.Diagnostics, error) {
 		if err := os.Rename(agentUp, later); err != nil {
 			return agent.Diagnostics{}, err
