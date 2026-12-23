@@ -2,7 +2,6 @@ package path
 
 import (
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
@@ -65,11 +64,8 @@ type what struct {
 
 func whatOf(b *[]byte) what {
 	f := *b
-	switch f[0] {
-	case kindProbe:
+	if f[0] == kindProbe {
 		return what{kind: -1, tag: f[2]}
-	case kindPacketV1:
-		return what{kind: int(f[headerSizeV1]), size: len(f) - headerSizeV1, tag: f[len(f)-1]}
 	}
 	return what{kind: int(f[HeaderSize]), size: len(f) - HeaderSize, tag: f[len(f)-1]}
 }
@@ -107,13 +103,8 @@ func TestWGControlGoesAheadOfAFullQueue(t *testing.T) {
 				t.Fatalf("WireGuard message type %d (%d bytes) dropped with the packet queue full", m.typ, m.size)
 			}
 		}
-		// A V1 initiation, as a relay forwards an older node's.
-		v1 := getBuf()
-		*v1 = append((*v1)[:0], v1Packet(NodeID{1}, NodeID{2}, initiationSize)...)
-		(*v1)[headerSizeV1] = wgInitiation
-		(*v1)[len(*v1)-1] = 14
-		if !l.send(v1) {
-			t.Fatal("a V1 initiation dropped with the packet queue full")
+		if !l.send(wgFrame(wgInitiation, initiationSize, 14)) {
+			t.Fatal("a second initiation dropped with the packet queue full")
 		}
 		if !l.sendControl(probeFrame(20)) {
 			t.Fatal("probe refused")
@@ -351,44 +342,4 @@ func TestCoDelKeepsTheLastPacket(t *testing.T) {
 			{nil, time.Second, 1, 0},
 		})
 	})
-}
-
-// With LegacyQueue, a link's queue is the lab's baseline: one queue of
-// LegacyQueue for every packet frame, dropping only when full.
-func TestLegacyQueueIsOneTailDropQueue(t *testing.T) {
-	bubble(t, func(t *testing.T) {
-		l := queueLink(t, func(o *Options) { o.QueueLen, o.LegacyQueue = 0, 3 })
-		queueData(l, 0, 1)
-		l.send(wgFrame(wgInitiation, initiationSize, 2))
-		if l.send(wgFrame(wgInitiation, initiationSize, 3)) {
-			t.Fatal("a fourth frame went into a queue of 3")
-		}
-		if n := l.node.Counters().QueueFull; n != 1 {
-			t.Fatalf("QueueFull %d, want 1", n)
-		}
-		runCodel(t, l, []codelStep{
-			{nil, time.Second, 0, 0},
-			{nil, time.Second, 1, 0},
-			{nil, time.Second, 2, 0},
-		})
-	})
-}
-
-// LegacyQueue never overrides QueueLen: set together, or negative, the
-// node refuses them.
-func TestLegacyQueueOptionsRefused(t *testing.T) {
-	for _, c := range []struct {
-		legacy, queueLen int
-		err              string
-	}{
-		{3, 4, "both set"},
-		{-1, 0, "LegacyQueue -1"},
-		{3, 0, ""},
-		{0, 4, ""},
-	} {
-		_, err := Options{LegacyQueue: c.legacy, QueueLen: c.queueLen}.withDefaults()
-		if c.err == "" && err != nil || c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)) {
-			t.Errorf("LegacyQueue %d, QueueLen %d: %v, want an error with %q", c.legacy, c.queueLen, err, c.err)
-		}
-	}
 }

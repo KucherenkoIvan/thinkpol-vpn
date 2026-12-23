@@ -71,10 +71,6 @@ type Options struct {
 	HopLimit uint8
 	// QueueLen is per link, in packets (default 256).
 	QueueLen int
-	// LegacyQueue, above 0, is the lab's baseline only: one queue per link that
-	// drops only when full, with no WireGuard control lane and no CoDel.
-	// Production leaves it 0.
-	LegacyQueue int
 	// HoldDown is how long an earlier hop's link must have been up before
 	// traffic goes back to it (default 20 s).
 	HoldDown time.Duration
@@ -85,16 +81,6 @@ type Options struct {
 }
 
 const watchEvery = 500 * time.Millisecond
-
-func (o Options) checkLegacyQueue() error {
-	switch {
-	case o.LegacyQueue < 0:
-		return fmt.Errorf("path: LegacyQueue %d, want 0 (off) or a number of packets", o.LegacyQueue)
-	case o.LegacyQueue > 0 && o.QueueLen > 0:
-		return fmt.Errorf("path: LegacyQueue %d and QueueLen %d both set; the legacy queue's length is LegacyQueue", o.LegacyQueue, o.QueueLen)
-	}
-	return nil
-}
 
 // docs/design/path-liveness.md, owner's decision 2.
 var defaultIdle = map[string]Range{"reality": {8 * time.Second, 24 * time.Second}}
@@ -129,14 +115,13 @@ func (o Options) withDefaults() (Options, error) {
 	if o.HopLimit == 0 {
 		o.HopLimit = DefaultHopLimit
 	}
-	legacyErr := o.checkLegacyQueue() // before QueueLen's default
 	if o.QueueLen <= 0 {
 		o.QueueLen = 256
 	}
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	errs := []error{o.Burst.check("Burst"), legacyErr, o.Response.check("Response"), o.IdleDefault.check("IdleDefault")}
+	errs := []error{o.Burst.check("Burst"), o.Response.check("Response"), o.IdleDefault.check("IdleDefault")}
 	for name, r := range o.Idle {
 		errs = append(errs, r.check("Idle["+name+"]"))
 		if r.Min <= o.Burst.Max {
@@ -476,50 +461,43 @@ func (n *Node) handle(l *link, b *[]byte) {
 	now := n.now()
 	switch f[0] {
 	case kindProbe:
-		switch len(f) {
-		case probeSizeV1:
-			n.counters.controlReceived.Add(1)
-			if f[1]&flagReadsAcks != 0 {
-				l.readsAcks(f[2:6], now)
-			}
-			l.reply(b)
-			return
-		case probeSize:
-			n.counters.controlReceived.Add(1)
-			l.onFrame(now, f, probeSizeV1, 0)
-			if f[1]&flagClosing != 0 {
-				putBuf(b)
-				l.close("the far end closed it", nil)
-				return
-			}
-			l.reply(b)
-			return
+		if len(f) != probeSize {
+			break
 		}
-	case kindProbeReply:
-		if len(f) == probeSizeV1 || len(f) == probeSize {
-			n.counters.controlReceived.Add(1)
-			l.onFrame(now, f, seqAck(f), l.awaited(f))
+		n.counters.controlReceived.Add(1)
+		l.onFrame(now, f, probeSeq, 0)
+		if closeNotice(f) {
 			putBuf(b)
+			l.close("the far end closed it", nil)
 			return
 		}
-	case kindPacket, kindPacketV1:
-		h, off, ok := parsePacket(f)
+		f[0] = kindProbeReply
+		l.sendControl(b)
+		return
+	case kindProbeReply:
+		if len(f) != probeSize {
+			break
+		}
+		n.counters.controlReceived.Add(1)
+		l.onFrame(now, f, probeSeq, l.awaited(f))
+		putBuf(b)
+		return
+	case kindPacket:
+		h, ok := parsePacket(f)
 		if !ok {
 			break
 		}
-		if k := seqAck(f); k >= 0 {
-			l.onFrame(now, f, k, 0)
-		}
+		l.onFrame(now, f, packetSeq, 0)
 		// Packets moving to another of the neighbor's links hint that the
 		// one they came on before went silent.
 		if prev := l.nb.lastRecv.Swap(l); prev != nil && prev != l && !prev.closed() {
 			prev.hint(now)
 		}
 		switch {
-		case pathMessage(f[off:]):
-			n.handlePathMessage(l, h, b, off)
+		case pathMessage(f[HeaderSize:]):
+			n.handlePathMessage(l, h, b)
 		case h.dst == n.id:
-			n.deliver(h.src, l.nb.id, b, off)
+			n.deliver(h.src, l.nb.id, b)
 		default:
 			n.forward(l, h, b)
 		}
@@ -529,30 +507,14 @@ func (n *Node) handle(l *link, b *[]byte) {
 	putBuf(b)
 }
 
-// A link that doesn't read acks echoes the probe's flags, as V1 nodes do.
-func (l *link) reply(b *[]byte) {
-	f := (*b)[:probeSize]
-	if len(*b) == probeSizeV1 {
-		clear(f[probeSizeV1:])
-	}
-	f[0] = kindProbeReply
-	l.lmu.Lock()
-	if l.lv.acks {
-		f[1] = flagReadsAcks
-	}
-	l.lmu.Unlock()
-	*b = f
-	l.sendControl(b)
-}
-
-func (n *Node) deliver(src, via NodeID, b *[]byte, off int) {
+func (n *Node) deliver(src, via NodeID, b *[]byte) {
 	ps := (*n.peers.Load())[src]
 	if ps == nil {
 		n.counters.unknownPeer.Add(1)
 		putBuf(b)
 		return
 	}
-	ps.bind.Load().deliver(ps, via, b, off, n.now())
+	ps.bind.Load().deliver(ps, via, b, n.now())
 }
 
 // forward never sends a packet back to the neighbor it came from. The source

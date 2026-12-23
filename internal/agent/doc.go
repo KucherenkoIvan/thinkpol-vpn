@@ -97,14 +97,13 @@
 // object whose keys override the file's, key by key. The objects travel
 // as [Config.TransportOptions] to every place the node builds its
 // transports ([Transports]: a device's, the supervisor's, and a worker's
-// through [WorkerConfig]). links.failover, skip_when_degraded and the device's
-// default failover are checked and act with the tickets that use them.
+// through [WorkerConfig]).
 //
 // The lab's switches (THINKPOL_LAB_*, lab/README.md
 // "Environment") are no settings and can't weaken a real node: only
 // cmd/thinkpol's composition root reads one, and only with THINKPOL_LAB=1
 // beside it; no service definition sets a variable, and a worker starts
-// with an empty environment. Each changes a period, a size or a queue
+// with an empty environment. Each changes a period
 // (how often the map file is checked, [Platform.MapPoll]: SIGHUP and
 // every check on a map stay as they are), never what is verified, allowed
 // or refused.

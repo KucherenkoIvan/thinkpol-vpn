@@ -23,12 +23,9 @@ import (
 // link to server-1 over reality and over udp, through the router, where a
 // capture watches it, a blackhole cuts it and netem blacks it out.
 
-// Path probe frames (docs/design/path-liveness.md, "Acks in the frames"):
-// probes, replies and close notices are 18 bytes, the older ones 10.
-const (
-	probeFrame   = 18
-	probeFrameV1 = 10
-)
+// probeFrame is the size of path's probes, replies and close notices
+// (docs/design/path-liveness.md, "Acks in the frames").
+const probeFrame = 18
 
 // Liveness bounds from the design, at the transports' defaults (no delay
 // shaping: D = 0 on both, path's doc).
@@ -36,9 +33,6 @@ const (
 	// busyBound is how soon after its last answer a link under traffic is
 	// found dead: S + R + T at their tops, 1.5 + 1 + 2 s.
 	busyBound = 4500 * time.Millisecond
-	// v1Bound is the V1 rule's: closed 6 s after the last reply, probes
-	// 2 s apart, 6.5 s at worst.
-	v1Bound = 6500 * time.Millisecond
 	// loadSlack is what a loaded lab machine may add to a timer: the
 	// design's bounds are the rules', a node held up fires late.
 	loadSlack = 1500 * time.Millisecond
@@ -120,11 +114,8 @@ func upLink(t *testing.T, transport, clean string, capture int, env ...string) *
 	switch capture {
 	case probesOnly:
 		// The IP packet's length: IPv4's total, IPv6's payload.
-		var sizes []string
-		for _, n := range []int{probeFrame + udp.Overhead + 8, probeFrameV1 + udp.Overhead + 8} {
-			sizes = append(sizes, fmt.Sprintf("ip[2:2] = %d or ip6[4:2] = %d", 20+n, n))
-		}
-		k.capture = k.router.Capture(t, filter+" and ("+strings.Join(sizes, " or ")+")")
+		n := probeFrame + udp.Overhead + 8
+		k.capture = k.router.Capture(t, fmt.Sprintf("%s and (ip[2:2] = %d or ip6[4:2] = %d)", filter, 20+n, n))
 	case everyPacket:
 		k.capture = k.router.Capture(t, filter)
 	}
@@ -250,12 +241,9 @@ func (k *livenessLink) pathSentIn(t *testing.T, d time.Duration) uint64 {
 func carrying(p lab.Packet) bool { return len(p.Payload) > 0 }
 
 // probeSized says whether a captured udp datagram is the size of a path
-// probe, a reply or a close notice, either format. No packet frame is that
-// small: a WireGuard message is 32 bytes or more.
-func probeSized(p lab.Packet) bool {
-	n := len(p.Payload)
-	return n == probeFrame+udp.Overhead || n == probeFrameV1+udp.Overhead
-}
+// probe, a reply or a close notice. No packet frame is that small: a WireGuard
+// message is 32 bytes or more.
+func probeSized(p lab.Packet) bool { return len(p.Payload) == probeFrame+udp.Overhead }
 
 // pingFor pings server-1's overlay address from device-a every 20 ms for
 // d, in the background; the returned func waits for it and says how many
@@ -481,7 +469,7 @@ add element inet blackout on { 0 timeout %v }`, blackout))
 
 // deadBothWays: a blackhole both ways under the pings. device-a, still
 // sending pings, finds the link dead within the busy bound of its last
-// answer (S + R + T, 4.5 s; the V1 rule took up to 6.5 s). server-1 only
+// answer (S + R + T, 4.5 s). server-1 only
 // answered the pings: once they stop it sends nothing of its own, so it
 // has serverBoundBothWays. What server-1 sent after the cut is logged.
 func deadBothWays(t *testing.T, k *livenessLink) {
@@ -495,7 +483,7 @@ func deadBothWays(t *testing.T, k *livenessLink) {
 	// Stamped once nft returns: replies to pings that crossed before the
 	// rule took hold are not server-1's own.
 	inForce := time.Now()
-	devAfter, devWhy := closed(t, k.devUp, "device-a", devFrom, v1Bound+10*time.Second)
+	devAfter, devWhy := closed(t, k.devUp, "device-a", devFrom, busyBound+10*time.Second)
 	devSeen := time.Since(cut)
 	serverBound := serverBoundBothWays(k.transport)
 	serverAfter, serverWhy := closed(t, k.serverUp, "server-1", serverFrom, serverBound+loadSlack+10*time.Second)
@@ -553,7 +541,7 @@ func deadOneWay(t *testing.T, k *livenessLink) {
 	devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
 	lift := k.blackhole(t, false)
 	defer lift()
-	devAfter, devWhy := closed(t, k.devUp, "device-a", devFrom, v1Bound+10*time.Second)
+	devAfter, devWhy := closed(t, k.devUp, "device-a", devFrom, busyBound+10*time.Second)
 	serverAfter, serverWhy := closed(t, k.serverUp, "server-1", serverFrom, idleBound[k.transport]+loadSlack+10*time.Second)
 	t.Logf("%s, cut from server-1 under device-a's one-way stream: device-a closed its link %v after its last answer (%q); server-1 %v after its last answer (%q)",
 		k.transport, devAfter, devWhy, serverAfter, serverWhy)
@@ -574,7 +562,7 @@ func deadOneWay(t *testing.T, k *livenessLink) {
 func checkBusyBound(t *testing.T, what, node string, after, extra time.Duration) {
 	t.Helper()
 	if bound := busyBound + extra; after > bound+loadSlack {
-		t.Errorf("%s: %s closed its link %v after its last answer, want within %v (the busy bound) and the load's slack %v (the V1 rule took up to %v)", what, node, after, bound, loadSlack, v1Bound)
+		t.Errorf("%s: %s closed its link %v after its last answer, want within %v (the busy bound) and the load's slack %v", what, node, after, bound, loadSlack)
 	}
 }
 

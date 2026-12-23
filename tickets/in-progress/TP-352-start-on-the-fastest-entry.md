@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-351]
 refs: [R6, R7, docs/design/overlay.md#data-plane-every-node-one-binary]
-owner: ""
-branch: ""
+owner: agent-tp-352
+branch: tp-352-fastest-entry
 ---
 
 ## Goal
@@ -37,3 +37,4 @@ In the lab, a device whose first entry has the slow way onward is on the other o
 
 ## Log
 - 2026-12-23 created in backlog, from a spike
+- 2026-12-23 backlog → in-progress — owner: agent-tp-352, branch: tp-352-fastest-entry
