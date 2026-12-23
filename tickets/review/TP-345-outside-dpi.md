@@ -38,4 +38,4 @@ One command shows, for each transport, what each outside tool calls it, and how 
 ## Log
 - 2026-12-22 created in backlog; absorbs TP-032, TP-343, TP-257
 - 2026-12-22 backlog → in-progress — owner: agent-verification, branch: tp-345-outside-dpi
-- 2026-12-22 in-progress → review — on e1e53bf8 lint, unit tests, the long lab stream and `make lab-dpi` pass; no single `make lab-test` run did: on the shared machine the default stream ran past its budget and one of `TestOutsideTools`' labs never got a slot (it passed alone after). PRD.md's C4 and first success criterion still describe the old censor: the owner's to reword.
+- 2026-12-23 in-progress → review — on 01cb8852 lint and unit tests pass, and all of `make lab-test` but `TestNotSentLowatKeepsThroughput`, which fails the same way without this branch when the machine is busy, and the 15-minute budget (39 minutes, on the shared machine). PRD.md's C4 and first success criterion still describe the old censor: the owner's to reword.
