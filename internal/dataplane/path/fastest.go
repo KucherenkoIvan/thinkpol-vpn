@@ -66,8 +66,10 @@ func (ps *peerState) measure(n *Node, now int64) {
 func (ps *peerState) judge(n *Node, now int64) {
 	var first, best NodeID
 	var limit int64
+	settled := false
 	for _, c := range ps.cands {
 		trip, ok := ps.trips[c.hop]
+		settled = settled || c.hop == ps.current && c.upFor >= n.opts.HoldDown
 		switch {
 		case !c.works():
 		case first == NodeID{}:
@@ -79,14 +81,17 @@ func (ps *peerState) judge(n *Node, now int64) {
 			best, limit = c.hop, trip
 		}
 	}
-	if best == first {
+	// Back to the first is failover's, after the hold-down, unless the links have
+	// just come up and another was sooner.
+	prev := ps.current
+	if best == first && (best == prev || settled) {
 		return
 	}
 	ps.best = best
 	ps.setHops(withFirst(*ps.hops.Load(), best))
-	ps.use(n, best, now) // at once: the hold-down is for hops that failed
+	ps.use(n, best, now)
 	n.opts.Log.Info("a faster first hop", "peer", ps.to, "hop", best, "round_trip", time.Duration(ps.trips[best]),
-		"instead_of", first, "its_round_trip", time.Duration(ps.trips[first]))
+		"instead_of", prev, "its_round_trip", time.Duration(ps.trips[prev]))
 }
 
 func (ps *peerState) measured(token uint64, via NodeID, now int64) {

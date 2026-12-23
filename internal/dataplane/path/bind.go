@@ -49,7 +49,7 @@ const bindBatch = 16
 // Endpoints handed up with received packets also carry the first hop they came
 // through. WireGuard adopts an endpoint only from a packet it authenticated,
 // so the endpoint it sends to tells the Bind which path the peer is using; the
-// end of a pair with the higher node id follows it.
+// end of a pair that follows takes it.
 type Bind struct {
 	node  *Node
 	in    chan inbound
@@ -461,7 +461,8 @@ func (ps *peerState) use(n *Node, hop NodeID, now int64) {
 	if !ps.follows && slices.Index(hops, prev) < slices.Index(hops, hop) && prev != (NodeID{}) && n.candidate(prev, now).up && ps.trial(prev).failed == 0 {
 		ps.fail(n, prev, now) // it went silent
 	}
-	if t := ps.trials[hop]; prev == (NodeID{}) && hop == hops[0] || t != nil && now < t.retry && t.failed != 0 {
+	// Relays that follow may still be on the hop of this node's last session.
+	if t := ps.trials[hop]; prev == (NodeID{}) && hop == hops[0] && !ps.on || t != nil && now < t.retry && t.failed != 0 {
 		ps.asked = 0
 		return
 	}

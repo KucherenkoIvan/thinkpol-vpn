@@ -319,6 +319,52 @@ func TestTheEntryIsPickedAgainAfterTheNetworkChanged(t *testing.T) {
 	})
 }
 
+// The relay still answers through the entry of the device's last session.
+func TestTheEntryIsPickedAgainAfterARestart(t *testing.T) {
+	eachEntries(t, func(t *testing.T, dev string, shared bool) {
+		for name, tc := range map[string]struct {
+			near trips
+			want string
+		}{"the same is fastest": {trips{100 * ms, 20 * ms}, "RU2"}, "the first is now": {trips{20 * ms, 100 * ms}, "RU1"}} {
+			for seed := range uint64(5) {
+				e := newEntries(t, seed, dev, shared, trips{100 * ms, 20 * ms}, trips{20 * ms, 20 * ms}, 0)
+				e.run(5 * time.Second)
+				e.on("RU2")
+				e.trips(tc.near, trips{20 * ms, 20 * ms})
+				e.d.Release()
+				_ = e.d.Close()
+				e.d, e.entry, e.moves = e.bind(dev, e.toExit()), "RU1", 0
+				e.toNL = e.d.endpoint(t, "NL")
+				e.run(time.Minute)
+				e.on(tc.want)
+				if want := map[string]int{"RU1": 0, "RU2": 1}[tc.want]; e.moves != want {
+					t.Errorf("%s: %d moves, want %d", name, e.moves, want)
+				}
+			}
+		}
+	})
+}
+
+// The slower entry's link is up first and takes the traffic, but only until the
+// other's is.
+func TestTheFastestEntryMayComeUpLast(t *testing.T) {
+	eachEntries(t, func(t *testing.T, dev string, shared bool) {
+		e := newEntries(t, 1, dev, shared, trips{20 * ms, 100 * ms}, trips{20 * ms, 20 * ms}, 0)
+		for _, ru := range r1r2Entries {
+			e.silence(dev, ru, true)
+		}
+		pass(10 * time.Second)
+		e.silence(dev, "RU2", false)
+		e.waitUp(dev, "RU2")
+		e.run(time.Second)
+		e.on("RU2")
+		e.silence(dev, "RU1", false)
+		e.waitUp(dev, "RU1")
+		e.run(4 * time.Second)
+		e.on("RU1")
+	})
+}
+
 // Failover goes on from the fastest entry, through a map applied again too.
 func TestTheFastestEntryDiesAndComesBack(t *testing.T) {
 	eachEntries(t, func(t *testing.T, dev string, shared bool) {
@@ -338,6 +384,9 @@ func TestTheFastestEntryDiesAndComesBack(t *testing.T) {
 		_, back := e.run(2 * time.Minute)
 		e.on("RU2")
 		t.Logf("away after %v, back after %v", away, back)
+		if back < holdDown {
+			t.Error("back before the hold-down")
+		}
 		if e.moves != 3 {
 			t.Errorf("%d moves, want 3", e.moves)
 		}
