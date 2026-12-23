@@ -184,13 +184,21 @@
 // What an owner has is told by the adapter, not a record: thinkpol's is the
 // one with the GUID made from its name ([AdapterGUID]), every address on it
 // is the overlay's and every route a program added there the route table's.
-// So Clear finds a dead agent's with no file to read, and mostly there is
-// nothing: the adapter goes with its process, and its addresses and routes
-// with it. Nothing on any other adapter is changed.
+// The route table's routes on other adapters (direct destinations and
+// endpoints, mode `tunnel`), by a gateway each, have a metric no one else
+// gives a route (uplinkMetric), and are told by it. So Clear finds a dead
+// agent's with no file to read: the adapter goes with its process, and its
+// addresses and routes with it, but the routes on the others stay, harmless,
+// until the next start, a rollback or a restart of Windows. Nothing else on
+// another adapter is changed.
 //
-// A Config with policy rules, a route anywhere but into the TUN, a scoped
-// or a reject route fails with errors.ErrUnsupported: Windows has none of
-// the last two, and mode `tunnel`'s routes aren't built.
+// A Config with policy rules, a scoped or a reject route fails with
+// errors.ErrUnsupported: Windows has none of them.
+//
+// The way out of the machine ([DefaultInterface], [Survey.Defaults]) is the
+// default route with a gateway and the lowest metric, on an adapter with a
+// carrier. One without a gateway is another VPN's, or a dialled
+// connection's (PPPoE), taken when there is no other.
 //
 // The MTU is set for both families, IPv6's only from 1280, the least it can
 // have. Every failure names the Windows call and its error number.

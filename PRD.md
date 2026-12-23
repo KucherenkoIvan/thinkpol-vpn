@@ -44,7 +44,7 @@ Scale is small on purpose: a handful of servers, up to ~20 devices per space, a 
 | **Space** | An isolated network ("tailnet", "organization") with its own admin, members, nodes, rules, address ranges and signing key. A device is active in one space at a time; a server node can serve several. |
 | **Node** | Anything running the agent. **Server** nodes are Linux VPS; **devices** are member desktops (later phones). A server node has three settings, all off by default: **allow ingress** (devices may connect to it, so it can start a chain), **relay** (it forwards other nodes' traffic, so it can sit inside a chain) and **allow egress** (internet traffic may leave from it, so it can end a chain). With ingress off, the node accepts only traffic from other server nodes (owner, 2026-12-13). |
 | **Hosting grant** | A node owner's permission for another space (the guest space) to use one of its server nodes: a bandwidth cap and which of the node's ingress and egress the guest may use; revocable. |
-| **Hop group** | A set of server nodes plus a selection policy (`failover`, `lowest-latency`, `spread`). |
+| **Hop group** | A set of server nodes plus a selection policy (`failover`, `lowest-latency`). |
 | **Chain** | An ordered list of hops (nodes or hop groups), e.g. `ru-entries → nl-exit`. The first hop must allow ingress and the last must allow egress. A node's part in a chain comes from its position, not from the node: the same VPS can start one chain, sit in the middle of another and end a third. |
 | **Transport** | How one link between two nodes looks on the wire (`udp`, `tls`, `ws`, …). Chosen per link. |
 | **Rule** | `match → action`: `geoip:ru → direct`, `domain-suffix:example.com → chain:nl`, `default → chain:ru-nl`. |
@@ -112,7 +112,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | R3 | Space-wide default rules plus per-device overrides; presets "everything" and "all but domestic" | must | M1 (presets per device); M4 (per-device custom rules, set by the controller) |
 | R4 | DNS follows the rules: `direct` domains go to a domestic resolver, everything else through the tunnel; no DNS leaks, but for the rows of [RESIDUAL-RISKS.md](RESIDUAL-RISKS.md) whose Breaks column names R4 | must | M1 (Linux lab; macOS: no DNS leak proven yet, TP-085) |
 | R5 | Chains of two or more hops; hops can be hop groups, but for the rows of [RESIDUAL-RISKS.md](RESIDUAL-RISKS.md) whose Breaks column names R5 | must | M3 |
-| R6 | Hop group policies `failover`, `lowest-latency`, `spread` | must: failover; should: others | M3 |
+| R6 | Hop group policies `failover`, `lowest-latency`. No `spread` over several entries at once (owner, 2026-12-23): below the encryption a node can't tell connections apart, so one download's packets would go through entries with different delays, arrive out of order, and TCP would slow down as if they were lost. To share the load, an admin gives each device the entries in another order | must: failover; should: lowest-latency | M3 |
 | R7 | Switching entries keeps the exit, so open connections survive | must | M3 |
 | R8 | Domain matchers (`domain`, `domain-suffix`, `geosite`) enforced in userspace mode | later | — |
 | R9 | GeoIP/geosite lists distributed through the network and updatable without a release | must | M1 (GeoIP); geosite: later, once it has a format |

@@ -75,16 +75,55 @@ func TestANameRuleTakesTheSpacesNamesAlone(t *testing.T) {
 	if got := nameRuleFor(spaceNames()); !got.equal(want) {
 		t.Errorf("the rule: %+v, want %+v", got, want)
 	}
-	all := spaceNames()
-	all.Supplemental = false
-	nameless := spaceNames()
-	nameless.Search = nil
-	for _, c := range []SystemConfig{all, nameless} {
+	nameless, nowhere := spaceNames(), spaceNames()
+	nameless.Search, nowhere.Servers = nil, nil
+	for _, c := range []SystemConfig{nameless, nowhere} {
 		h := &fakeHost{}
 		if s, err := setWindowsDNS(h, c); err == nil || s != nil || h.own.names != nil {
 			t.Errorf("%+v: err %v, rule %+v, want a refusal that writes nothing", c, err, h.own)
 		}
 	}
+}
+
+// In mode tunnel the rule is for every name, the space's name or none, and
+// whatever keeps it from holding is unprotected.
+func TestANameRuleTakesEveryName(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := &fakeHost{}
+		c := SystemConfig{Interface: "tun", Servers: []netip.Addr{v4}}
+		s, err := setWindowsDNS(h, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Restore() }()
+		c.Search, c.Routed = []string{"home.internal"}, []string{"home.example.net"}
+		if err := s.Update(c); err != nil || !h.has(".") || s.Problem() != nil {
+			t.Errorf("Update: %v, rule %+v, problem %v", err, h.own, s.Problem())
+		}
+		seen := map[string]bool{} // each names its own cause
+		for what, broken := range map[string]func(on bool){
+			"Group Policy's table": func(on bool) { h.policy = on },
+			"a rule that can't be written": func(on bool) {
+				h.own, h.setErr = nameRule{}, nil
+				if on {
+					h.setErr = errors.New("refused")
+				}
+			},
+		} {
+			h.do(func() { broken(true) })
+			bubble.Sleep(windowsCheckEvery + time.Second)
+			if p := s.Problem(); !errors.Is(p, ErrUnprotected) || len(Causes(p)) != 1 || Causes(p)[0] == CauseUnnamed || seen[Causes(p)[0]] {
+				t.Errorf("%s: problem %v, causes %v, want one of its own", what, p, Causes(p))
+			} else {
+				seen[Causes(p)[0]] = true
+			}
+			h.do(func() { broken(false) })
+			bubble.Sleep(windowsCheckEvery + time.Second)
+			if p := s.Problem(); p != nil {
+				t.Errorf("%s is over, still: %v", what, p)
+			}
+		}
+	})
 }
 
 func TestUpstreamsAreTheUplinksInWindowsOrder(t *testing.T) {

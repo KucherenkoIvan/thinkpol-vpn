@@ -388,3 +388,69 @@ func TestAnOverlaysRoutesSeenAsForeignAreNothingAhead(t *testing.T) {
 		}
 	}
 }
+
+// windowsLayout checks what the Windows adapter takes: no rejects, no scoped
+// routes, no destination twice.
+func windowsLayout(t *testing.T, w routetable.Want, s netcfg.Survey) (routetable.Layout, map[string]bool) {
+	t.Helper()
+	l := routetable.LayoutOf("windows", w, s)
+	darwinValid(t, l.Config)
+	for _, r := range l.Config.Routes {
+		if r.Type != netcfg.RouteUnicast || r.Scope != "" {
+			t.Errorf("route %v", r)
+		}
+	}
+	return l, routes(l.Config)
+}
+
+// On Windows everything but the direct destinations and the links' endpoints
+// goes into the TUN, whatever foreign route is there: ours stands beside one
+// with a higher metric, and goes in more specific halves where the other may win.
+// Only a host route that may win can't be outranked, and is counted.
+func TestWindowsTunnelRoutes(t *testing.T) {
+	s := home("198.51.100.0/24")
+	gw := netip.MustParseAddr("192.168.1.1")
+	s.Routes = []netcfg.Route{
+		{Dst: pfx("0.0.0.0/1"), Interface: "other"}, {Dst: pfx("8.8.8.0/24"), Gateway: gw, Interface: "en0"},
+		{Dst: pfx("9.9.9.9/32"), Gateway: gw, Interface: "en0"}, {Dst: pfx("9.9.9.10/32"), Interface: "other"},
+		{Dst: pfx("100.64.0.9/32"), Interface: "other"}, {Dst: pfx("100.64.0.0/10"), Gateway: gw, Interface: "en0"},
+		{Dst: pfx("203.0.113.0/24"), Gateway: gw, Interface: "en0"},
+	}
+	s.Held = []netip.Prefix{pfx("0.0.0.0/1"), pfx("9.9.9.10/32"), pfx("100.64.0.9/32")}
+	w := routetable.Want{TUN: "utun7", Overlay: overlay, Direct: localPlus(t, "203.0.113.0/24", "192.0.2.0/24"),
+		Bypass: []netip.Addr{netip.MustParseAddr("198.18.0.7")}, IPv6: true, Upstreams: []netip.AddrPort{netip.MustParseAddrPort("1.1.1.1:53")}}
+	l, got := windowsLayout(t, w, s)
+	for _, r := range []string{
+		"0.0.0.0/2 dev utun7", "64.0.0.0/2 dev utun7", "128.0.0.0/1 dev utun7", "::/2 dev utun7", "c000::/2 dev utun7",
+		"8.8.8.0/24 dev utun7", "9.9.9.9/32 dev utun7", "198.51.100.0/24 dev utun7",
+		// Beside Windows' own route of the TUN's network, which would conflict.
+		"100.64.0.0/11 dev utun7", "100.96.0.0/11 dev utun7",
+		"192.0.2.0/24 via 192.168.1.1 dev en0", "198.18.0.7/32 via 192.168.1.1 dev en0",
+	} {
+		if !got[r] {
+			t.Errorf("no %q", r)
+		}
+	}
+	for _, r := range l.Config.Routes {
+		switch r.Dst {
+		case pfx("0.0.0.0/1"), pfx("100.64.0.0/10"), pfx("203.0.113.0/24"), pfx("192.168.1.0/24"), pfx("1.1.1.1/32"):
+			t.Errorf("%v: taken by another's route, or not needed", r)
+		}
+	}
+	if l.Ahead != 1 || l.OverlayAhead != 1 {
+		t.Errorf("%d ahead and %d over the overlay, want 1 and 1", l.Ahead, l.OverlayAhead)
+	}
+	// Thousands of direct routes mustn't delay the tunnel's own.
+	direct := false
+	for _, r := range l.Config.Routes {
+		if r.Gateway.IsValid() {
+			direct = true
+		} else if direct {
+			t.Fatalf("%v comes after a direct route", r)
+		}
+	}
+	w.IPv6 = false
+	if _, got := windowsLayout(t, w, s); got["::/2 dev utun7"] {
+		t.Error("IPv6 routed into a TUN that carries none")
+	}
+}

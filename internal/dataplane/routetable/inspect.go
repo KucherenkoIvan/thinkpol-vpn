@@ -7,8 +7,8 @@ import "net/netip"
 type GuardReport struct {
 	// Unreadable: why nothing of the guard could be read.
 	Unreadable string
-	// Where is like "nftables table inet thinkpol-guard" or "pf anchor
-	// com.apple/000.thinkpol".
+	// Where is like "nftables table inet thinkpol-guard", "pf anchor
+	// com.apple/000.thinkpol" or a WFP sublayer.
 	Where string
 	// PresentUnknown: the anchor's rules were unreadable. The rest is empty
 	// unless Present.
@@ -26,10 +26,11 @@ type GuardReport struct {
 }
 
 type GuardRuleReport struct {
-	// Chain is the nftables chain it is in (Linux).
+	// Chain is the nftables chain (Linux) or the WFP layer (Windows) it is in.
 	Chain string
 	// Text is pfctl's line on macOS; on Linux the rule's expressions rendered
-	// nft-like, raw payloads as `@nh,192,128`.
+	// nft-like, raw payloads as `@nh,192,128`; on Windows a WFP filter,
+	// another program's that may decide before the guard's too.
 	Text string
 	// Counted: the rule has counters; on Linux only those with a counter
 	// expression do.

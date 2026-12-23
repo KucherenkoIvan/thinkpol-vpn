@@ -1,3 +1,5 @@
+//go:build darwin || windows
+
 package agent
 
 import (
@@ -7,10 +9,10 @@ import (
 	"testing"
 )
 
-// On macOS a device runs; a server refuses before it creates or
+// On macOS and Windows a device runs; a server refuses before it creates or
 // configures anything. Adapters only builds what runs the node: nothing is
 // started here.
-func TestOnlyADeviceRunsOnMacOS(t *testing.T) {
+func TestOnlyADeviceRunsHere(t *testing.T) {
 	s := newTestSpace(t)
 	var out bytes.Buffer
 	logs, err := NewLogs("info", &out)
