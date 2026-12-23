@@ -554,7 +554,7 @@ func TestGatewaysOnLinksAndBoundSockets(t *testing.T) {
 
 // The guard deleted from outside (`nft flush ruleset`, a firewall
 // service's reload, `nft delete table`) is back within about a second,
-// without an Enforce and long before the Backstop. Not parallel: the 3 s
+// without an Enforce and long before the Backstop. Not parallel: the 10 s
 // bounds hold for this test alone on the CPU, not beside
 // TestCountrySizedTable.
 func TestTheGuardComesBackOnItsOwn(t *testing.T) {
