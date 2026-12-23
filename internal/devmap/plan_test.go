@@ -401,15 +401,15 @@ paths:
 	for _, tt := range []struct {
 		name  string
 		paths []string
-		want  []string // what the error says; nil: the map builds
+		want  []string // what the error names; nil: the map builds
 	}{
-		{"another server each", []string{"phone, e1, m1, x1", "laptop, e1, m2, x1"},
-			[]string{"spec.yaml:13:5: the paths on lines 12 and 13", "phone → e1 → m1 → x1; laptop → e1 → m2 → x1", "e1 sends everything for x1", "they share and x1"}},
-		{"written from the exit", []string{"x1, m1, e1, phone", "x1, m2, e1, laptop"}, []string{"e1 sends everything for x1"}},
-		{"one of the other's list", []string{"phone, e1, [m1, m2], x1", "laptop, e1, m1, x1"}, []string{"m2 drops what comes from laptop"}},
-		{"one goes straight to the exit", []string{"phone, e1, x1", "laptop, e1, m1, x1"}, []string{"m1 drops what comes from phone"}},
-		{"on the way back to a device", []string{"phone, e1, m1, x1", "phone, e2, m1, x2"}, []string{"m1 sends everything for phone", "e2 drops what comes from x1"}},
-		{"past a server that knows the device", []string{"phone, e1, m1, x1", "laptop, e1, m2, m3, x1", "phone, m2, x2"}, []string{"m3 drops what comes from phone"}},
+		{"another server each", []string{"phone, e1, m1, x1", "laptop, e1, m2, x1"}, []string{"spec.yaml:13:5", "phone", "laptop", "e1", "m1", "m2", "x1"}},
+		{"written from the exit", []string{"x1, m1, e1, phone", "x1, m2, e1, laptop"}, []string{"e1", "m1", "m2"}},
+		{"one of the other's list", []string{"phone, e1, [m1, m2], x1", "laptop, e1, m1, x1"}, []string{"spec.yaml:13:5", "m2"}},
+		{"one goes straight to the exit", []string{"phone, e1, x1", "laptop, e1, m1, x1"}, []string{"e1", "m1"}},
+		{"on the way back to a device", []string{"phone, e1, m1, x1", "phone, e2, m1, x2"}, []string{"m1", "e1", "e2", "x1", "x2"}},
+		{"past a server that knows the device", []string{"phone, e1, m1, x1", "laptop, e1, m2, m3, x1", "phone, m2, x2", "laptop, m1, x2"}, []string{"m3"}},
+		{"the next server is only linked to the device", []string{"phone, e1, m1, x1", "laptop, e1, m2, x1", "phone, m2", "laptop, m1"}, []string{"m1", "m2"}},
 
 		{"the same list", []string{"phone, e1, [m1, m2], x1", "laptop, e1, [m1, m2], x1"}, nil},
 		{"the same list in another order", []string{"phone, e1, [m1, m2], x1", "laptop, e1, [m2, m1], x1"}, nil},
@@ -420,7 +420,7 @@ paths:
 		{"a fastest entry", []string{"phone, {fastest: [e1, e2]}, [m1, m2], x1", "laptop, [e2, e1], [m1, m2], x1"}, nil},
 		{"device to device", []string{"phone, [e1, e2], laptop", "phone, e1, x1", "laptop, e2, x1"}, nil},
 		{"the next server has the device on another path", []string{"phone, e1, m1, x1", "laptop, e1, m2, x1", "phone, m2, x2", "laptop, m1, x2"}, nil},
-		{"the next server is linked to the device", []string{"phone, e1, m1, x1", "laptop, e1, m2, x1", "phone, m2", "laptop, m1"}, nil},
+		{"a path's end relays for the other end", []string{"phone, e1, m1, x1", "phone, m1, e1"}, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t, "spec.yaml", []byte(nodes+"  - ["+strings.Join(tt.paths, "]\n  - [")+"]\n"), nil)

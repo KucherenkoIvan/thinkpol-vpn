@@ -316,7 +316,7 @@ func (p *planner) addPeersAndRoutes() error {
 	if err := routes.checkLoops(s); err != nil {
 		return err
 	}
-	if err := routes.checkSources(s, p.links); err != nil {
+	if err := routes.checkSources(s); err != nil {
 		return err
 	}
 	for _, r := range routes {
@@ -530,10 +530,11 @@ func (f forwarding) checkLoops(s *Spec) error {
 	return errors.Join(errs...)
 }
 
-// checkSources: a relay drops a packet from a node it neither routes to nor is
-// linked to (path.Node's forward), so every relay that a path's packets can
-// reach, through any next hops, must know the end they come from.
-func (f forwarding) checkSources(s *Spec, links []Link) error {
+// checkSources: a relay drops a packet from a node it has no route to
+// (path.Node's forward), so every relay that a path's packets can reach,
+// through any next hops, must have one to the end they come from. A link isn't
+// enough: the relay knows it only once it has been up.
+func (f forwarding) checkSources(s *Spec) error {
 	for _, path := range s.Paths {
 		back := slices.Clone(path.Nodes)
 		slices.Reverse(back)
@@ -543,10 +544,11 @@ func (f forwarding) checkSources(s *Spec, links []Link) error {
 			for i := 0; i < len(reached); i++ {
 				r := f[f.find(reached[i], dest)]
 				for k, next := range r.next {
-					if next == dest || slices.Contains(reached, next) {
+					// The first relay never sends a packet back to its source.
+					if next == dest || i == 0 && next == src || slices.Contains(reached, next) {
 						continue
 					}
-					if f.find(next, src) < 0 && !slices.Contains(links, Link{next, src}) && !slices.Contains(links, Link{src, next}) {
+					if f.find(next, src) < 0 {
 						return cutOff(s, path, r.from[k], r.at, next, src, dest)
 					}
 					reached = append(reached, next)
