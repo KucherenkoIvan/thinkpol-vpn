@@ -156,7 +156,7 @@ What the member chose on this device: binary protobuf, written whole and atomica
 
 **Updating the binary** (`thinkpol service update`) writes none of the four places. Going back to an older one needs any key it doesn't know removed from `config.json`; `preferences.pb` needs nothing.
 
-**Nothing of the old layout is read or looked for** (owner, 2026-12-13): not `node.json`, `device.json`, `rules.local`, old key files, or files left in the old places. The [runbook](../runbook-pre-controller.md#moving-a-space-to-this-release) moves a node by hand.
+**Nothing of the old layout is read or looked for** (owner, 2026-12-13): not `node.json`, `device.json`, `rules.local`, old key files, or files left in the old places. A node is set up anew.
 
 ## Node groups (proposal)
 

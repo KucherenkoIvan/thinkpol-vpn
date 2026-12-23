@@ -9,6 +9,17 @@ dashboards) is out of scope here; the design refs are PRD A4/A5,
 [docs/design/control-plane.md](design/control-plane.md#the-signed-map) and
 [docs/design/server-agent.md](design/server-agent.md#server-agent-one-worker-per-space).
 
+**Read this before you set up a server inside Russia.** Running an entry
+there is a legal risk to you, the person it belongs to, not only a server
+you may lose. Since 2025 article 13.52 of the administrative code fines the
+owner of hardware or software that gives access to blocked resources,
+private persons included. Since 26 June 2026 a hosting provider must stop
+serving such an owner (law 210-FZ), and users report virtual machines closed
+on suspicion of VPN use. Decide who takes that risk before the first step,
+and treat such an entry as disposable: nothing on it that you can't lose,
+and another entry in every device's list. This isn't legal advice, and the
+law changes ([PRD](../PRD.md#risks)).
+
 ## What lives where
 
 A **node** (server or device) holds only:
@@ -509,109 +520,6 @@ A second `-rollback` undoes the first. The restart is the whole outage:
 keys and map are on disk, and the agent refuses to start twice on one
 host, so a stray manual run changes nothing. On a device the restart's
 stop fails closed like a crash (docs/design/security.md, "Kill switch").
-
-### Moving a space to this release
-
-From a release that kept everything in `/var/lib/thinkpol`. Nothing reads
-the old layout, and nothing looks for it, so `service update` and
-`-rollback` can't cross this release: each node is moved by hand, once.
-
-1. **Keys and map.** If `node.key` has typed values (`map-private-key:
-   "tpmapsk:…"`), the node keeps its `node.key`, `space.pub` and `map.bin`,
-   and nodes can move one at a time. Otherwise the space is keyed anew, and
-   nodes on different sides of the move can't link. On the build machine,
-   with the new binary (servers that paths go through need `relay: true` in
-   `spec.yaml`):
-
-   ```sh
-   thinkpol dev keygen space -out keys-new -recovery-out <offline dir>
-   thinkpol dev keygen node -out keys-new <name>...
-   thinkpol dev map build -keys keys-new -out map-new.bin spec.yaml
-   ```
-2. Reach every server by its public address or console, never through the
-   space: a node you can reach only that way needs another way in first. On
-   the device you work from, `thinkpol kill-switch off` and `thinkpol
-   disconnect`; it goes last.
-3. **Settings.** A node that has a `config.json` keeps it as it is. For
-   another write one, by hand or with the new binary's `thinkpol config init
-   -config <a file of yours>` ("What lives where"). A relay in a container
-   leaves `isolation` out.
-
-   **A member's choices don't move**, the kill switch among them. Either the
-   member repeats them after the move, or the device's `config.json` sets
-   them as its defaults:
-
-   ```json
-   {
-     "mode": "tunnel",
-     "device": {"defaults": {"kill_switch": true, "connect_on_boot": true}},
-     "transports": {"reality": {}, "udp": {}}
-   }
-   ```
-4. On each node, in a directory made with `mktemp -d`, put the new
-   `thinkpol`, `node.key`, `space.pub`, `map.bin` and `config.json`: the
-   node's own from `/var/lib/thinkpol`, or step 1's (`<name>.key` as
-   `node.key`, `map-new.bin` as `map.bin`). A server that seeds lists also
-   gets them there as `seeds/` (its old `blobs/`). There, as root (macOS:
-   `c=/private/etc/thinkpol; d=/private/var/lib/thinkpol`, and the line
-   further down for the `systemctl` one):
-
-   ```sh
-   (set -eu; umask 077; c=/etc/thinkpol; d=/var/lib/thinkpol; b=/usr/local/bin/thinkpol
-   test ! -e $c; test ! -e $d.old; test ! -e $d.new; chmod 755 thinkpol
-   install -d -m 700 $c $d.new $d.new/space
-   install -m 600 config.json $c/; install -m 600 node.key space.pub map.bin $d.new/space/
-   test ! -d seeds || cp -R seeds $d.new/space/
-   ./thinkpol config check
-   ./thinkpol dev map inspect -keys $d.new/space -node-key $d.new/space/node.key $d.new/space/map.bin
-   systemctl stop thinkpol
-   mv $d $d.old; mv $b $b.old; mv $d.new $d
-   ./thinkpol service install); /usr/local/bin/thinkpol status
-   ```
-
-   macOS (`bootout` may fail or return while the agent still ends):
-
-   ```sh
-   launchctl bootout system/org.thinkpol.agent || true; while launchctl print system/org.thinkpol.agent >/dev/null 2>&1; do sleep 1; done
-   ```
-
-   It stops at a file the new binary refuses before it stops the old agent:
-   then remove `/etc/thinkpol` and `/var/lib/thinkpol.new`, fix the file and
-   run it again. A device fetches its lists again from its peers.
-
-   On a device the member then repeats their choices: `thinkpol
-   connect-on-boot`, `split-tunnel`, `allow-lan`, and last, once `thinkpol
-   connect` works (`thinkpol status` says `tunnel: running` and a relay
-   answers, `reach`), `thinkpol kill-switch on`.
-
-   Once the space works, remove both `.old` copies and the staging directory.
-   **Going back:** stop the same way, then `mv /var/lib/thinkpol
-   /var/lib/thinkpol.failed`, `mv /var/lib/thinkpol.old /var/lib/thinkpol`
-   and `/usr/local/bin/thinkpol.old service install`. If the script stopped
-   before it moved anything (there is no `/var/lib/thinkpol.old`), only
-   `/usr/local/bin/thinkpol service install`.
-5. A relay in a container: as root on the host, lay out `config/` with
-   `config.json` and `data/space/` with the other files, modes as in "What
-   lives where". `docker rename thinkpol-relay thinkpol-relay-old` (it runs
-   on), then the run line with the new image and `docker create` for `docker
-   run -d`, and copy the files in:
-
-   ```sh
-   docker cp config/. thinkpol-relay:/etc/thinkpol/
-   docker cp data/. thinkpol-relay:/var/lib/thinkpol/
-   ```
-
-   Check them with the new image, before the old relay stops:
-
-   ```sh
-   new="docker run --rm --network none -v thinkpol-config:/etc/thinkpol -v thinkpol-data:/var/lib/thinkpol <new image> thinkpol"
-   s=/var/lib/thinkpol/space
-   $new config check && $new dev map inspect -keys $s -node-key $s/node.key $s/map.bin
-   ```
-
-   If it refuses a file, fix it and copy again. Then `docker stop
-   thinkpol-relay-old` and `docker start thinkpol-relay`. Going back: `docker
-   rm -f thinkpol-relay`, rename the old one back, start it.
 
 ## Clocks
 

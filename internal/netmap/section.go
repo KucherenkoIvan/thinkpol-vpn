@@ -130,7 +130,7 @@ type Peer struct {
 }
 
 // Path is named by its first hop: an adjacent node, or the peer itself for a
-// direct link. Relays route the rest by destination; no node holds a whole path.
+// direct link. Relays route the rest by destination.
 type Path struct {
 	FirstHop NodeID
 }

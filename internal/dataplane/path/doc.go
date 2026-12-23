@@ -160,11 +160,10 @@
 // nodes, and a next hop may be the destination itself. A
 // sender knows only its candidate first hops per peer ([Peer]): adjacent
 // nodes, or the peer itself for a direct link. Each relay knows only its
-// next hops, so no node's map holds a whole path. Device-to-device through a
-// relay is a first hop whose route delivers to the other device; a chain
-// ru-entry → nl-exit is the exit peer reached with ru-entry as its first
-// hop, whose route leads to nl-exit. First hops and next hops come in
-// priority order.
+// next hops toward either end. Device-to-device through a relay is a first
+// hop whose route delivers to the other device; a chain ru-entry → nl-exit
+// is the exit peer reached with ru-entry as its first hop, whose route leads
+// to nl-exit. First hops and next hops come in priority order.
 //
 // # Liveness
 //
