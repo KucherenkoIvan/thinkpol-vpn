@@ -56,7 +56,11 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 	}
 	if e := st.GetUplink(); e != nil {
 		if e.GetInterface() == "" {
-			line("uplink:\tnone (%s): no space has egress", e.GetError())
+			why := e.GetError()
+			if name := e.GetConfiguredInterface(); name != "" {
+				why += ": " + name
+			}
+			line("uplink:\tnone (%s): no space has egress", why)
 		} else {
 			line("uplink:\t%s, ipv4 %s, ipv6 %s, forwarding %s/%s", e.GetInterface(),
 				onOff(e.GetIpv4()), onOff(e.GetIpv6()), onOff(e.GetForwarding4()), onOff(e.GetForwarding6()))

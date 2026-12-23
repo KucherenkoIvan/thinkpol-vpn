@@ -28,6 +28,8 @@ import (
 //	  chain ct_out { hook output priority raw; per slot: oifname tp-spaceN ct zone set N+1 }
 //	  chain forward { hook forward priority filter;
 //	    iifname tp-space* ct state invalid,untracked drop
+//	    with Options.EgressInterface: iifname tp-space* oifname <exit>
+//	      tcp flags syn tcp option maxseg size set rt mtu
 //	    per slot: iifname != tp-space* oifname tp-spaceN ct state established,related
 //	              ct original saddr <the slot's transit address> accept
 //	    oifname tp-space* drop
@@ -40,7 +42,7 @@ import (
 //	    daddr in egressBlocked or a transit range drop
 //	    goto space_accept }
 //	  chain space_accept {
-//	    per slot and family with egress: iifname tp-spaceN oifname <uplink> meta nfproto <family>
+//	    per slot and family with egress: iifname tp-spaceN oifname <exit> meta nfproto <family>
 //	              ct original saddr <the slot's transit address> accept
 //	    per slot and dial: iifname tp-spaceN oifname <uplink> daddr A meta l4proto <proto> th dport P
 //	              ct original saddr <the slot's transit address> accept
@@ -56,6 +58,13 @@ import (
 //	table arp thinkpol-supervisor-arp {
 //	  chain input { hook input priority filter; iifname tp-space* drop }
 //	}
+//
+// <exit> is what the members leave by, <uplink> what the spaces' dials do: the same
+// interface without Options.EgressInterface. With it, the routes that bring each
+// packet to its own are routeExit's, and these accepts hold whatever the routes say.
+// The maxseg rule keeps the segments a site sends within the exit's MTU, which is
+// often below the site's own; what a member sends is cut by the ICMP errors the root
+// namespace answers it.
 //
 // Every accept is bound to the slot that owns the conntrack entry, by its
 // original-direction address: conntrack takes an ICMP error as "related" to
@@ -97,15 +106,17 @@ type slotRule struct {
 	src  [2]netip.Addr
 	gw   [2]netip.Addr // the root end's transit addresses
 	zone uint16
-	// egress are the families granted and carried by the uplink.
+	// egress are the families granted and carried by the exit.
 	egress [2]bool
 	dials  []Dial
 }
 
 type tableState struct {
 	rules []slotRule
-	// uplink is the node's uplink; empty: no egress, no dials.
-	uplink string
+	// uplink and exit are waysOut's; empty: no dials, no egress. clampMSS is
+	// whether exit was named.
+	uplink, exit string
+	clampMSS     bool
 	// owned are the families whose forwarding the supervisor turned on.
 	owned [2]bool
 	// maxFlows caps each space's flows through the root; 0: no cap.
@@ -120,7 +131,8 @@ type tableState struct {
 // tableState snapshots what the tables need; the caller holds s.mu.
 func (s *Supervisor) tableState() tableState {
 	st := tableState{
-		uplink: s.uplink.Name, owned: s.forwarding.owned(), maxFlows: s.maxFlows,
+		uplink: s.uplink.Name, exit: s.exit.Name, clampMSS: s.opts.EgressInterface != "",
+		owned: s.forwarding.owned(), maxFlows: s.maxFlows,
 		egressAllowed: s.opts.EgressAllowed,
 		transit4:      s.opts.TransitIPv4, transit6: s.opts.TransitIPv6,
 		unbound: s.opts.unboundAccepts, arpOnOutput: s.opts.arpOnOutput,
@@ -141,10 +153,7 @@ func (s *Supervisor) tableState() tableState {
 
 // effective: the caller holds s.mu.
 func (s *Supervisor) effective(grant EgressGrant) [2]bool {
-	if s.uplink.Name == "" {
-		return [2]bool{}
-	}
-	return [2]bool{grant.IPv4 && s.uplink.IPv4, grant.IPv6 && s.uplink.IPv6}
+	return [2]bool{grant.IPv4 && s.exit.IPv4, grant.IPv6 && s.exit.IPv6}
 }
 
 func (s *Supervisor) applyIsolation(st tableState) error {
@@ -267,6 +276,9 @@ func (r *rules) addForward(st tableState) {
 		}
 	}
 	r.add(r.forward, drop(spaceLink(expr.MetaKeyOIFNAME))...)
+	if st.clampMSS && st.exit != "" {
+		r.add(r.forward, all(spaceLink(expr.MetaKeyIIFNAME), linkExact(expr.MetaKeyOIFNAME, st.exit), clampMSS())...)
+	}
 	r.add(r.forward, all(spaceLink(expr.MetaKeyIIFNAME), jump(r.spaceOut))...)
 	for i, nfproto := range []byte{unix.NFPROTO_IPV4, unix.NFPROTO_IPV6} {
 		if st.owned[i] {
@@ -298,22 +310,23 @@ func addRefusals(add func(*nftables.Chain, ...expr.Any), out, accepting *nftable
 }
 
 func (r *rules) addSpaceAccept(st tableState) {
-	if st.uplink != "" {
-		for _, sr := range st.rules {
-			for i, a := range sr.src {
-				if sr.egress[i] {
-					r.add(r.spaceAccept, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, st.uplink),
-						ctOriginal(st.unbound, expr.CtKeySRC, a), accept())...)
-				}
+	for _, sr := range st.rules {
+		for i, a := range sr.src {
+			if st.exit != "" && sr.egress[i] {
+				r.add(r.spaceAccept, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, st.exit),
+					ctOriginal(st.unbound, expr.CtKeySRC, a), accept())...)
 			}
-			for _, d := range sr.dials {
-				a := sr.src[0]
-				if !d.Address.Addr().Unmap().Is4() {
-					a = sr.src[1]
-				}
-				r.add(r.spaceAccept, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, st.uplink),
-					dialMatch(d), ctOriginal(st.unbound, expr.CtKeySRC, a), accept())...)
+		}
+		if st.uplink == "" {
+			continue
+		}
+		for _, d := range sr.dials {
+			a := sr.src[0]
+			if !d.Address.Addr().Unmap().Is4() {
+				a = sr.src[1]
 			}
+			r.add(r.spaceAccept, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, st.uplink),
+				dialMatch(d), ctOriginal(st.unbound, expr.CtKeySRC, a), accept())...)
 		}
 	}
 	r.add(r.spaceAccept, drop(nil)...)
@@ -412,6 +425,27 @@ func dialMatch(d Dial) []expr.Any {
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binary.BigEndian.AppendUint16(nil, d.Address.Port())},
 	)
 }
+
+// clampMSS is "meta l4proto tcp; tcp flags & syn != 0; tcp option maxseg size set rt
+// mtu": it only ever lowers the size.
+func clampMSS() []expr.Any {
+	return []expr.Any{
+		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.IPPROTO_TCP}},
+		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 13, Len: 1},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 1, Mask: []byte{tcpFlagSYN}, Xor: []byte{0}},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{0}},
+		&expr.Rt{Register: 1, Key: expr.RtTCPMSS},
+		&expr.Byteorder{SourceRegister: 1, DestRegister: 1, Op: expr.ByteorderHton, Len: 2, Size: 2},
+		&expr.Exthdr{SourceRegister: 1, Type: tcpOptMSS, Offset: 2, Len: 2, Op: expr.ExthdrOpTcpopt},
+	}
+}
+
+// tcpOptMSS is TCPOPT_MAXSEG, tcpFlagSYN TH_SYN.
+const (
+	tcpOptMSS  = 2
+	tcpFlagSYN = 2
+)
 
 // masquerade is "oifname != tp-space*; nfproto == p's family; saddr in p; masquerade
 // to :MasqueradePorts". It keeps the port the space's own SNAT picked

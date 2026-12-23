@@ -420,6 +420,9 @@ const (
 	ProblemWorkerDown     Problem = "worker_down"     // a space's worker isn't ready
 	ProblemWorkerRestarts Problem = "worker_restarted"
 	ProblemLinksRejected  Problem = "links_rejected" // a public listener refused peer links
+	// ProblemEgressInterface: config.json's egress interface is missing, down or
+	// not routed to, so the members have no internet.
+	ProblemEgressInterface Problem = "egress_interface_down"
 	// The map can't build the device's split tunnel, so it is enforced failing
 	// closed (no internet but the local ranges' direct routes).
 	ProblemSplitTunnelUnavailable Problem = "split_tunnel_unavailable"
@@ -552,6 +555,9 @@ func (s Status) serverProblems(add func(HealthLevel, Problem)) {
 			add(HealthDegraded, ProblemLinksRejected)
 			break
 		}
+	}
+	if e := s.Egress; e != nil && e.Interface != "" && e.Err != "" {
+		add(HealthDegraded, ProblemEgressInterface)
 	}
 	if s.DNSUpstreamsRefused > 0 {
 		add(HealthDegraded, ProblemDNSUpstreamRefused)

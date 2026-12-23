@@ -703,7 +703,10 @@ func runTestSupervisor() int {
 		}
 		ids = append(ids, id)
 	}
-	s, err := supervisor.New(options(nil))
+	// An interface that isn't there leaves rules and routes all the same.
+	opts := options(nil)
+	opts.EgressInterface = exitName
+	s, err := supervisor.New(opts)
 	if err == nil {
 		err = s.SetSpaces(spacesOf(ids...))
 	}
@@ -1530,7 +1533,15 @@ func TestSupervisorDeathKillsWorkers(t *testing.T) {
 		}
 		return nil
 	})
+	// A dead supervisor's egress routing still refuses, until its successor
+	// (without an egress interface here) takes it away.
+	if got := exitRouting(t); !strings.Contains(got, "unreachable") {
+		t.Errorf("the dead supervisor's egress routing: %q", got)
+	}
 	start(t, options(nil), a)
+	if got := exitRouting(t); got != "" {
+		t.Errorf("the successor left the dead one's egress routing: %q", got)
+	}
 }
 
 func TestOneSupervisorPerNode(t *testing.T) {

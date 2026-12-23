@@ -3,6 +3,7 @@
 package netcfg
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -202,6 +203,9 @@ func ruleMsg(r Rule, proto netlink.RouteProtocol) []byte {
 	if r.Dst.IsValid() {
 		b[1] = byte(r.Dst.Bits())
 	}
+	if r.Src.IsValid() {
+		b[2] = byte(r.Src.Bits())
+	}
 	b[7] = unix.FR_ACT_TO_TBL
 	if r.Invert {
 		binary.NativeEndian.PutUint32(b[8:12], unix.FIB_RULE_INVERT)
@@ -212,6 +216,25 @@ func ruleMsg(r Rule, proto netlink.RouteProtocol) []byte {
 	put(unix.FRA_TABLE, u32(uint32(kernelTable(r.Table))))
 	if r.Dst.IsValid() {
 		put(unix.FRA_DST, r.Dst.Addr().AsSlice())
+	}
+	if r.Src.IsValid() {
+		put(unix.FRA_SRC, r.Src.Addr().AsSlice())
+	}
+	// Ranges of one.
+	if r.Proto != 0 {
+		put(unix.FRA_IP_PROTO, []byte{r.Proto})
+	}
+	port := func(p uint16) []byte {
+		return binary.NativeEndian.AppendUint16(binary.NativeEndian.AppendUint16(nil, p), p)
+	}
+	if r.SrcPort != 0 {
+		put(unix.FRA_SPORT_RANGE, port(r.SrcPort))
+	}
+	if r.DstPort != 0 {
+		put(unix.FRA_DPORT_RANGE, port(r.DstPort))
+	}
+	if r.UID != 0 {
+		put(unix.FRA_UID_RANGE, append(u32(r.UID), u32(r.UID)...))
 	}
 	if r.Oif != "" {
 		put(unix.FRA_OIFNAME, nl.ZeroTerminated(r.Oif))
@@ -227,6 +250,13 @@ func ruleMsg(r Rule, proto netlink.RouteProtocol) []byte {
 	return b
 }
 
+// Linux 6.15 and later report a whole mask with a rule's port; x/sys doesn't
+// name them.
+const (
+	fraSportMask = 28
+	fraDportMask = 29
+)
+
 // parseRawRule marks a rule Other for anything netcfg never sets, attributes
 // of newer kernels included.
 func parseRawRule(b []byte) (rawRule, error) {
@@ -238,7 +268,7 @@ func parseRawRule(b []byte) (rawRule, error) {
 	if b[0] == unix.AF_INET6 {
 		r.Family = IPv6
 	}
-	unknown := b[2] != 0 || b[3] != 0 // src_len, tos
+	unknown := b[3] != 0 // tos
 	attrs, err := nl.ParseRouteAttr(b[fibRuleHdrLen:])
 	if err != nil {
 		return rawRule{}, fmt.Errorf("netcfg: list rules: %w", err)
@@ -253,21 +283,57 @@ func parseRawRule(b []byte) (rawRule, error) {
 			}
 			return binary.NativeEndian.Uint32(v)
 		}
+		// prefix is an FRA_SRC's or FRA_DST's, of the length the header gives.
+		prefix := func(bits byte) (netip.Prefix, error) {
+			a, ok := netip.AddrFromSlice(v)
+			want := 4
+			if r.Family == IPv6 {
+				want = 16
+			}
+			if !ok || len(v) != want || int(bits) > 8*want {
+				return netip.Prefix{}, fmt.Errorf("netcfg: list rules: a rule's source or destination of %d bytes, /%d", len(v), bits)
+			}
+			return netip.PrefixFrom(a, int(bits)), nil
+		}
+		// port is a range's one port.
+		port := func() uint16 {
+			if len(v) != 4 || !bytes.Equal(v[:2], v[2:]) {
+				unknown = true
+				return 0
+			}
+			return binary.NativeEndian.Uint16(v)
+		}
 		switch at.Attr.Type {
 		case unix.FRA_PRIORITY:
 			r.Priority = int(u32())
 		case unix.FRA_TABLE:
 			r.Table = int(u32())
 		case unix.FRA_DST:
-			a, ok := netip.AddrFromSlice(v)
-			want := 4
-			if r.Family == IPv6 {
-				want = 16
+			if r.Dst, err = prefix(b[1]); err != nil {
+				return rawRule{}, err
 			}
-			if !ok || len(v) != want || int(b[1]) > 8*want {
-				return rawRule{}, fmt.Errorf("netcfg: list rules: a rule's destination of %d bytes, /%d", len(v), b[1])
+		case unix.FRA_SRC:
+			if r.Src, err = prefix(b[2]); err != nil {
+				return rawRule{}, err
 			}
-			r.Dst = netip.PrefixFrom(a, int(b[1]))
+		case unix.FRA_IP_PROTO:
+			if len(v) != 1 {
+				unknown = true
+				break
+			}
+			r.Proto = v[0]
+		case unix.FRA_SPORT_RANGE:
+			r.SrcPort = port()
+		case unix.FRA_DPORT_RANGE:
+			r.DstPort = port()
+		case fraSportMask, fraDportMask:
+			unknown = unknown || !bytes.Equal(v, []byte{0xff, 0xff})
+		case unix.FRA_UID_RANGE:
+			if len(v) != 8 || !bytes.Equal(v[:4], v[4:]) {
+				unknown = true
+				break
+			}
+			r.UID = u32()
 		case unix.FRA_OIFNAME:
 			r.Oif = strings.TrimRight(string(v), "\x00")
 		case unix.FRA_FWMARK:

@@ -3,6 +3,7 @@
 package supervisor
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,9 +12,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/vishvananda/netlink"
+	"github.com/vishvananda/netlink/nl"
+	"github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/egress"
@@ -43,13 +47,24 @@ type Supervisor struct {
 	workers map[netmap.SpaceID]*worker
 	slots   map[int]bool
 	closed  bool
-	// uplink is empty when there is none (uplinkErr); maxFlows caps each
-	// space's flows through the root (0: none).
+	waysOut
+	// routeErr is why the members' traffic isn't routed to exit.
+	routeErr error
+	// maxFlows caps each space's flows through the root (0: none).
+	maxFlows  int
+	stopWatch context.CancelFunc
+	watchDone chan struct{}
+}
+
+// waysOut are the node's interfaces to the internet. Either is empty when there is none
+// (its error).
+type waysOut struct {
+	// uplink is what the spaces' dials leave by.
 	uplink    egress.Uplink
 	uplinkErr error
-	maxFlows  int
-	stopWatch chan struct{}
-	watchDone chan struct{}
+	// exit is what their members leave by: Options.EgressInterface, or uplink.
+	exit    egress.Interface
+	exitErr error
 }
 
 // New starts a supervisor with no spaces. It takes the node's supervisor role and
@@ -81,7 +96,7 @@ func New(opts Options) (*Supervisor, error) {
 		workers: map[netmap.SpaceID]*worker{}, slots: map[int]bool{},
 		forwarding: rootForwarding{sys: opts.sysctls},
 		maxFlows:   maxFlows(opts.MaxFlowsPerSpace, opts.sysctls),
-		stopWatch:  make(chan struct{}), watchDone: make(chan struct{}),
+		watchDone:  make(chan struct{}),
 	}
 	s.shared.answerTimeout = opts.StopTimeout
 	s.iso = newIsolator(s)
@@ -89,7 +104,9 @@ func New(opts Options) (*Supervisor, error) {
 		_ = root.Close()
 		return nil, fmt.Errorf("supervisor: %w", err)
 	}
-	go s.watchRoutes()
+	ctx, cancel := context.WithCancel(context.Background())
+	s.stopWatch = cancel
+	go s.watchWaysOut(ctx)
 	return s, nil
 }
 
@@ -243,17 +260,21 @@ func validateSpaces(spaces []Space) (map[netmap.SpaceID]Space, error) {
 
 // applyTables: the caller holds setMu.
 func (s *Supervisor) applyTables(before map[*worker]spaceEgress) error {
-	return s.iso.apply(before)
+	if err := s.iso.apply(before); err != nil {
+		return err
+	}
+	s.routeExit()
+	return nil
 }
 
 // forwardingWanted counts dials too: they leave by the uplink whatever the egress.
 func forwardingWanted(st tableState) [2]bool {
 	var want [2]bool
-	if st.uplink == "" {
-		return want
-	}
 	for _, r := range st.rules {
 		want[0], want[1] = want[0] || r.egress[0], want[1] || r.egress[1]
+		if st.uplink == "" {
+			continue
+		}
 		for _, d := range r.dials {
 			if d.Address.Addr().Unmap().Is4() {
 				want[0] = true
@@ -279,7 +300,13 @@ func (s *Supervisor) spaceEgresses() map[*worker]spaceEgress {
 // s.mu.
 func (s *Supervisor) spaceEgress(w *worker) spaceEgress {
 	grant, _ := w.egressRules()
-	return spaceEgress{on: s.uplink.Name != "" && (grant.IPv4 || grant.IPv6), family: s.effective(grant)}
+	return spaceEgress{on: s.refuses() && (grant.IPv4 || grant.IPv6), family: s.effective(grant)}
+}
+
+// refuses says whether a family granted that exit doesn't carry gets ICMP "no route"
+// rather than silence; the caller holds s.mu.
+func (s *Supervisor) refuses() bool {
+	return s.exit.Name != "" || s.opts.EgressInterface != ""
 }
 
 func (s *Supervisor) currentSpaceEgress(w *worker) spaceEgress {
@@ -294,56 +321,84 @@ func (s *Supervisor) refreshUplink() {
 	s.refreshUplinkLocked()
 }
 
-// refreshUplinkLocked reports whether the uplink changed; the caller holds s.mu. A name
-// the tables couldn't match exactly counts as no uplink.
+// refreshUplinkLocked reports whether what the tables name changed; the caller holds
+// s.mu.
 func (s *Supervisor) refreshUplinkLocked() bool {
-	up, err := s.opts.Uplink()
-	if err == nil && (up.Name == "" || len(up.Name) >= unix.IFNAMSIZ || strings.ContainsAny(up.Name, "\x00/ ") || strings.HasPrefix(up.Name, LinkPrefix)) {
-		err = fmt.Errorf("uplink %q: %w", up.Name, errUplinkUnusable)
+	was := s.waysOut
+	s.uplink, s.uplinkErr = s.opts.Uplink()
+	if s.uplinkErr = cmp.Or(s.uplinkErr, checkLinkName(s.uplink.Name)); s.uplinkErr != nil {
+		s.uplink = egress.Uplink{}
 	}
-	if err != nil {
-		up = egress.Uplink{}
-	}
-	changed := up != s.uplink
+	changed := s.uplink != was.uplink
 	if changed {
-		s.log.Info("uplink", "uplink", up.Name, "ipv4", up.IPv4, "ipv6", up.IPv6, "err", err)
+		s.log.Info("uplink", "uplink", s.uplink.Name, "ipv4", s.uplink.IPv4, "ipv6", s.uplink.IPv6, "err", s.uplinkErr)
 	}
-	s.uplink, s.uplinkErr = up, err
-	return changed
+	name := s.opts.EgressInterface
+	if name == "" {
+		s.exit, s.exitErr = egress.Interface{Uplink: s.uplink}, s.uplinkErr
+		return changed
+	}
+	if s.exitErr = checkLinkName(name); s.exitErr == nil {
+		s.exit, s.exitErr = egress.FindInterface(name)
+	}
+	exitChanged := s.exit.Uplink != was.exit.Uplink
+	switch {
+	case s.exitErr != nil && egressError(s.exitErr) != egressError(was.exitErr):
+		s.log.Warn("the egress interface can't be used: the members have no internet", "interface", name, "err", s.exitErr)
+	case exitChanged:
+		s.log.Info("egress interface", "interface", name, "ipv4", s.exit.IPv4, "ipv6", s.exit.IPv6)
+	}
+	return changed || exitChanged
 }
 
-// watchRoutes finds the uplink again when the default route moves (DHCP, a new
-// interface).
-func (s *Supervisor) watchRoutes() {
+// checkLinkName refuses a name the tables couldn't match exactly.
+func checkLinkName(name string) error {
+	if name == "" || len(name) >= unix.IFNAMSIZ || strings.ContainsAny(name, "\x00/ ") || strings.HasPrefix(name, LinkPrefix) {
+		return fmt.Errorf("uplink %q: %w", name, errUplinkUnusable)
+	}
+	return nil
+}
+
+// watchWaysOut finds the ways out again when the default route moves (DHCP, a new
+// interface) or, with an egress interface, any interface or address changes.
+func (s *Supervisor) watchWaysOut(ctx context.Context) {
 	defer close(s.watchDone)
-	updates := make(chan netlink.RouteUpdate, 64)
-	if err := netlink.RouteSubscribeWithOptions(updates, s.stopWatch, netlink.RouteSubscribeOptions{
-		ErrorCallback: func(err error) { s.log.Warn("route watcher", "err", err) },
-	}); err != nil {
+	changes, err := netcfg.WatchNetlink(ctx, netns.None(), s.movesWaysOut,
+		unix.RTNLGRP_IPV4_ROUTE, unix.RTNLGRP_IPV6_ROUTE, unix.RTNLGRP_LINK, unix.RTNLGRP_IPV4_IFADDR, unix.RTNLGRP_IPV6_IFADDR,
+		unix.RTNLGRP_IPV4_RULE, unix.RTNLGRP_IPV6_RULE)
+	if err != nil {
 		s.log.Warn("not following route changes: the uplink is found again only with SetSpaces", "err", err)
 		return
 	}
-	for {
+	// What changed since New looked.
+	s.uplinkMoved()
+	for range changes {
+		// Let a burst of changes settle.
+		time.Sleep(200 * time.Millisecond)
 		select {
-		case <-s.stopWatch:
-			return
-		case u, ok := <-updates:
-			if !ok {
-				return
-			}
-			if u.Dst != nil {
-				if ones, _ := u.Dst.Mask.Size(); ones != 0 {
-					continue
-				}
-			}
-			// Let a burst of changes settle.
-			time.Sleep(200 * time.Millisecond)
-			for len(updates) > 0 {
-				<-updates
-			}
-			s.uplinkMoved()
+		case <-changes:
+		default:
 		}
+		s.uplinkMoved()
 	}
+	if ctx.Err() == nil {
+		s.log.Warn("the route watcher failed: the uplink is found again only with SetSpaces")
+	}
+}
+
+// movesWaysOut: nil stands for messages the kernel dropped. A rename comes as a link
+// message like any other, without the old name.
+func (s *Supervisor) movesWaysOut(m *syscall.NetlinkMessage) bool {
+	if m == nil {
+		return true
+	}
+	switch m.Header.Type {
+	case unix.RTM_NEWROUTE, unix.RTM_DELROUTE:
+		return len(m.Data) >= unix.SizeofRtMsg && nl.DeserializeRtMsg(m.Data).Dst_len == 0
+	case unix.RTM_NEWLINK, unix.RTM_DELLINK, unix.RTM_NEWADDR, unix.RTM_DELADDR, unix.RTM_DELRULE:
+		return s.opts.EgressInterface != ""
+	}
+	return false
 }
 
 func (s *Supervisor) uplinkMoved() {
@@ -359,6 +414,8 @@ func (s *Supervisor) uplinkMoved() {
 	changed := s.refreshUplinkLocked()
 	s.mu.Unlock()
 	if !changed {
+		// The interface may have gone and come back since, without its routes.
+		s.routeExit()
 		return
 	}
 	if err := s.applyTables(before); err != nil {
@@ -369,16 +426,18 @@ func (s *Supervisor) uplinkMoved() {
 
 func (s *Supervisor) Egress() EgressInfo {
 	s.mu.Lock()
-	up, err := s.uplink, s.uplinkErr
+	up, err := s.exit.Uplink, cmp.Or(s.exitErr, s.routeErr)
 	s.mu.Unlock()
+	if err != nil {
+		up = egress.Uplink{}
+	}
 	on := s.forwarding.on()
-	return EgressInfo{Uplink: up.Name, IPv4: up.IPv4, IPv6: up.IPv6, Forwarding4: on[0], Forwarding6: on[1], Err: egressError(err)}
+	return EgressInfo{Interface: s.opts.EgressInterface, Uplink: up.Name, IPv4: up.IPv4, IPv6: up.IPv6, Forwarding4: on[0], Forwarding6: on[1], Err: egressError(err)}
 }
 
 type egressBeforeRebuild struct {
-	uplink    egress.Uplink
-	uplinkErr error
-	workers   map[*worker]workerEgress
+	waysOut
+	workers map[*worker]workerEgress
 }
 
 type workerEgress struct {
@@ -388,7 +447,7 @@ type workerEgress struct {
 
 // saveEgress: the caller holds s.mu.
 func (s *Supervisor) saveEgress() egressBeforeRebuild {
-	in := egressBeforeRebuild{uplink: s.uplink, uplinkErr: s.uplinkErr, workers: make(map[*worker]workerEgress, len(s.workers))}
+	in := egressBeforeRebuild{waysOut: s.waysOut, workers: make(map[*worker]workerEgress, len(s.workers))}
 	for _, w := range s.workers {
 		grant, dials := w.egressRules()
 		in.workers[w] = workerEgress{grant: grant, dials: dials}
@@ -405,7 +464,7 @@ func (s *Supervisor) restoreEgress(in egressBeforeRebuild) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	wired := s.spaceEgresses()
-	s.uplink, s.uplinkErr = in.uplink, in.uplinkErr
+	s.waysOut = in.waysOut
 	for w, e := range in.workers {
 		w.setEgress(e.grant, e.dials)
 	}
@@ -532,7 +591,7 @@ func (s *Supervisor) Close() error {
 	s.closed = true
 	s.mu.Unlock()
 	s.shared.close()
-	close(s.stopWatch)
+	s.stopWatch()
 	<-s.watchDone
 
 	s.setMu.Lock() // wait for an in-flight SetSpaces, so nothing is half-started

@@ -151,8 +151,14 @@ type Rule struct {
 	// Priority orders rules, lower first: 1–32765, below the main table's
 	// 32766.
 	Priority int
-	// Dst is never a /0: leave it unset for every destination.
-	Dst netip.Prefix
+	// Src and Dst are never a /0: leave one unset for every address.
+	Src, Dst netip.Prefix
+	// Proto, when non-zero, matches one IP protocol; SrcPort and DstPort are a
+	// port of it.
+	Proto            uint8
+	SrcPort, DstPort uint16
+	// UID, when non-zero, matches the packets of that user's own sockets.
+	UID uint32
 	// Oif also matches the kernel resolving the gateway of a route given with
 	// this device.
 	Oif string
@@ -171,15 +177,28 @@ func (r Rule) String() string {
 	if r.Invert {
 		s += " not"
 	}
+	n := len(s)
+	if r.Src.IsValid() {
+		s += " from " + r.Src.String()
+	}
 	if r.Dst.IsValid() {
 		s += " to " + r.Dst.String()
 	}
 	if r.Oif != "" {
 		s += " oif " + r.Oif
 	}
+	for _, sel := range []struct {
+		name string
+		v    uint32
+	}{{"ipproto", uint32(r.Proto)}, {"sport", uint32(r.SrcPort)}, {"dport", uint32(r.DstPort)}, {"uid", r.UID}} {
+		if sel.v != 0 {
+			s += fmt.Sprintf(" %s %d", sel.name, sel.v)
+		}
+	}
 	if r.Mark != 0 {
 		s += fmt.Sprintf(" fwmark %#x", r.Mark)
-	} else if !r.Dst.IsValid() && r.Oif == "" {
+	}
+	if len(s) == n {
 		s += " all"
 	}
 	s += fmt.Sprintf(" table %d", r.Table)
@@ -328,13 +347,18 @@ func validateRules(rs []Rule) error {
 		if err := checkTable(r.Table); err != nil {
 			return fmt.Errorf("netcfg: rule %v: %w", r, err)
 		}
-		if r.Dst.IsValid() && (r.Dst != r.Dst.Masked() || FamilyOf(r.Dst.Addr()) != r.Family || r.Dst.Addr().Is4In6()) {
-			return fmt.Errorf("netcfg: rule %v: destination must be a masked prefix of the rule's family", r)
+		for _, p := range []netip.Prefix{r.Src, r.Dst} {
+			if p.IsValid() && (p != p.Masked() || FamilyOf(p.Addr()) != r.Family || p.Addr().Is4In6()) {
+				return fmt.Errorf("netcfg: rule %v: %v must be a masked prefix of the rule's family", r, p)
+			}
+			// The kernel keeps no address for a /0, so the rule would not read
+			// back as added.
+			if p.IsValid() && p.Bits() == 0 {
+				return fmt.Errorf("netcfg: rule %v: a /0 is every address; leave it unset", r)
+			}
 		}
-		// The kernel keeps no destination for a /0, so the rule would not read
-		// back as added.
-		if r.Dst.IsValid() && r.Dst.Bits() == 0 {
-			return fmt.Errorf("netcfg: rule %v: a /0 destination is every destination; leave Dst unset", r)
+		if r.Proto == 0 && (r.SrcPort != 0 || r.DstPort != 0) {
+			return fmt.Errorf("netcfg: rule %v: a port needs its protocol", r)
 		}
 		if rules[r] {
 			return fmt.Errorf("netcfg: rule %v listed twice", r)

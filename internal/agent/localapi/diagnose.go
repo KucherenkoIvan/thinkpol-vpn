@@ -136,6 +136,7 @@ func rulesProto(in netcfg.Inspection) *localapiv1.DiagRules {
 			Owner: r.Owner.String(), Family: r.Family.String(), Priority: uint32(max(r.Priority, 0)),
 			Table: uint32(max(r.Table, 0)), Destination: prefixString(r.Dst), Oif: r.Oif, Mark: r.Mark, Mask: r.Mask,
 			Invert: r.Invert, SuppressPrefixlen: int32(max(min(r.SuppressPrefixlen, math.MaxInt32), -1)), Action: r.Action, Other: r.Other,
+			Source: prefixString(r.Src), IpProtocol: uint32(r.Proto), SourcePort: uint32(r.SrcPort), DestinationPort: uint32(r.DstPort), Uid: r.UID,
 		})
 	}
 	return out

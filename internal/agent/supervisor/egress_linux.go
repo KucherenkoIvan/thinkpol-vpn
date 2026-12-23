@@ -18,7 +18,8 @@ import (
 
 const SpaceTableName = "thinkpol-space"
 
-// spaceEgress: on is whether the space has egress at all (granted, with an uplink).
+// spaceEgress: on is whether the space has egress at all: granted, with a way out, or
+// with one named, whose absence is refused aloud.
 type spaceEgress struct {
 	on     bool
 	family [2]bool

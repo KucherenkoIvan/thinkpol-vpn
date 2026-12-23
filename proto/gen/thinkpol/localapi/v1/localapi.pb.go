@@ -2085,11 +2085,17 @@ type DiagRule struct {
 	// "unreachable", "prohibit", or the kernel's number.
 	Action string `protobuf:"bytes,11,opt,name=action,proto3" json:"action,omitempty"`
 	// The rule has something the agent never sets: a selector this
-	// doesn't show (an iif, a source, ports...), a partial mark mask, or a
+	// doesn't show (an iif, a range of ports...), a partial mark mask, or a
 	// suppress_prefixlength other than 0; the action is apart.
-	Other         bool `protobuf:"varint,12,opt,name=other,proto3" json:"other,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Other  bool   `protobuf:"varint,12,opt,name=other,proto3" json:"other,omitempty"`
+	Source string `protobuf:"bytes,13,opt,name=source,proto3" json:"source,omitempty"`
+	// `ipproto`, `sport`, `dport` and `uidrange` of one; 0 without.
+	IpProtocol      uint32 `protobuf:"varint,14,opt,name=ip_protocol,json=ipProtocol,proto3" json:"ip_protocol,omitempty"`
+	SourcePort      uint32 `protobuf:"varint,15,opt,name=source_port,json=sourcePort,proto3" json:"source_port,omitempty"`
+	DestinationPort uint32 `protobuf:"varint,16,opt,name=destination_port,json=destinationPort,proto3" json:"destination_port,omitempty"`
+	Uid             uint32 `protobuf:"varint,17,opt,name=uid,proto3" json:"uid,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DiagRule) Reset() {
@@ -2204,6 +2210,41 @@ func (x *DiagRule) GetOther() bool {
 		return x.Other
 	}
 	return false
+}
+
+func (x *DiagRule) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *DiagRule) GetIpProtocol() uint32 {
+	if x != nil {
+		return x.IpProtocol
+	}
+	return 0
+}
+
+func (x *DiagRule) GetSourcePort() uint32 {
+	if x != nil {
+		return x.SourcePort
+	}
+	return 0
+}
+
+func (x *DiagRule) GetDestinationPort() uint32 {
+	if x != nil {
+		return x.DestinationPort
+	}
+	return 0
+}
+
+func (x *DiagRule) GetUid() uint32 {
+	if x != nil {
+		return x.Uid
+	}
+	return 0
 }
 
 // The IPv6 leak guard as the host holds it.
@@ -3927,19 +3968,23 @@ func (x *KillSwitch) GetLanSubnets() []string {
 // egress.
 type Uplink struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The interface of the node's default route; empty without one (error
-	// says why), and then no space has egress.
+	// What the spaces' members leave by: the interface config.json names, or
+	// that of the node's default route; empty without one (error says why), and
+	// then no space has egress.
 	Interface string `protobuf:"bytes,1,opt,name=interface,proto3" json:"interface,omitempty"`
 	Ipv4      bool   `protobuf:"varint,2,opt,name=ipv4,proto3" json:"ipv4,omitempty"`
 	Ipv6      bool   `protobuf:"varint,3,opt,name=ipv6,proto3" json:"ipv6,omitempty"`
 	// Whether the node forwards each family.
 	Forwarding4 bool `protobuf:"varint,4,opt,name=forwarding4,proto3" json:"forwarding4,omitempty"`
 	Forwarding6 bool `protobuf:"varint,5,opt,name=forwarding6,proto3" json:"forwarding6,omitempty"`
-	// Why there is no uplink, a code: "no_default_route",
+	// Why there is no uplink, a code: "no_default_route", "interface_down"
+	// (configured_interface is missing, down or without an address),
 	// "uplink_unusable", "uplink_unknown", "unsupported".
-	Error         string `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Error string `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
+	// server.egress.interface, when set.
+	ConfiguredInterface string `protobuf:"bytes,7,opt,name=configured_interface,json=configuredInterface,proto3" json:"configured_interface,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Uplink) Reset() {
@@ -4010,6 +4055,13 @@ func (x *Uplink) GetForwarding6() bool {
 func (x *Uplink) GetError() string {
 	if x != nil {
 		return x.Error
+	}
+	return ""
+}
+
+func (x *Uplink) GetConfiguredInterface() string {
+	if x != nil {
+		return x.ConfiguredInterface
 	}
 	return ""
 }
@@ -5125,7 +5177,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\n" +
 	"unreadable\x18\x01 \x01(\tR\n" +
 	"unreadable\x124\n" +
-	"\x05rules\x18\x02 \x03(\v2\x1e.thinkpol.localapi.v1.DiagRuleR\x05rules\"\xbb\x02\n" +
+	"\x05rules\x18\x02 \x03(\v2\x1e.thinkpol.localapi.v1.DiagRuleR\x05rules\"\xd2\x03\n" +
 	"\bDiagRule\x12\x14\n" +
 	"\x05owner\x18\x01 \x01(\tR\x05owner\x12\x16\n" +
 	"\x06family\x18\x02 \x01(\tR\x06family\x12\x1a\n" +
@@ -5139,7 +5191,14 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x12suppress_prefixlen\x18\n" +
 	" \x01(\x05R\x11suppressPrefixlen\x12\x16\n" +
 	"\x06action\x18\v \x01(\tR\x06action\x12\x14\n" +
-	"\x05other\x18\f \x01(\bR\x05other\"\xd2\x02\n" +
+	"\x05other\x18\f \x01(\bR\x05other\x12\x16\n" +
+	"\x06source\x18\r \x01(\tR\x06source\x12\x1f\n" +
+	"\vip_protocol\x18\x0e \x01(\rR\n" +
+	"ipProtocol\x12\x1f\n" +
+	"\vsource_port\x18\x0f \x01(\rR\n" +
+	"sourcePort\x12)\n" +
+	"\x10destination_port\x18\x10 \x01(\rR\x0fdestinationPort\x12\x10\n" +
+	"\x03uid\x18\x11 \x01(\rR\x03uid\"\xd2\x02\n" +
 	"\tDiagGuard\x12\x1e\n" +
 	"\n" +
 	"unreadable\x18\x01 \x01(\tR\n" +
@@ -5302,14 +5361,15 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\benforced\x18\x04 \x01(\bR\benforced\x12\x14\n" +
 	"\x05error\x18\x05 \x01(\tR\x05error\x12\x1f\n" +
 	"\vlan_subnets\x18\x06 \x03(\tR\n" +
-	"lanSubnets\"\xa8\x01\n" +
+	"lanSubnets\"\xdb\x01\n" +
 	"\x06Uplink\x12\x1c\n" +
 	"\tinterface\x18\x01 \x01(\tR\tinterface\x12\x12\n" +
 	"\x04ipv4\x18\x02 \x01(\bR\x04ipv4\x12\x12\n" +
 	"\x04ipv6\x18\x03 \x01(\bR\x04ipv6\x12 \n" +
 	"\vforwarding4\x18\x04 \x01(\bR\vforwarding4\x12 \n" +
 	"\vforwarding6\x18\x05 \x01(\bR\vforwarding6\x12\x14\n" +
-	"\x05error\x18\x06 \x01(\tR\x05error\"\xb9\x01\n" +
+	"\x05error\x18\x06 \x01(\tR\x05error\x121\n" +
+	"\x14configured_interface\x18\a \x01(\tR\x13configuredInterface\"\xb9\x01\n" +
 	"\x06Health\x127\n" +
 	"\x05level\x18\x01 \x01(\x0e2!.thinkpol.localapi.v1.HealthLevelR\x05level\x12\x1a\n" +
 	"\bproblems\x18\x02 \x03(\tR\bproblems\x12\x1d\n" +

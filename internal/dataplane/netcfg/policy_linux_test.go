@@ -155,6 +155,76 @@ func TestPolicyRoutingIsAppliedAndRemoved(t *testing.T) {
 	requireSame(t, "namespace after Close", before, snapshot(t, n.h))
 }
 
+// Every selector reads back as it was added: the packets it names take the rule,
+// applying it again changes nothing, and Close removes it.
+func TestApplyMatchesSourceProtocolPortAndUser(t *testing.T) {
+	n := newTestNS(t)
+	n.dummy(t, "ovl0")
+	n.ip(t, "link", "set", "ovl0", "up")
+	n.ip(t, "addr", "add", "192.0.2.1/24", "dev", "ovl0")
+	n.ip(t, "addr", "add", "2001:db8::1/64", "dev", "ovl0", "nodad")
+	n.ip(t, "route", "add", "default", "dev", "ovl0", "metric", "500")
+	before := snapshot(t, n.h)
+	c := n.configuratorFor(t, netcfg.OwnerSupervisor)
+	ctx := context.Background()
+	cfg := netcfg.Config{Routes: []netcfg.Route{
+		{Dst: pfx("0.0.0.0/0"), Type: netcfg.RouteUnreachable, Table: policyTable},
+		{Dst: pfx("::/0"), Type: netcfg.RouteUnreachable, Table: policyTable},
+	}}
+	for _, r := range []netcfg.Rule{
+		{Family: netcfg.IPv4, Src: pfx("192.0.2.1/32")},
+		{Family: netcfg.IPv6, Src: pfx("2001:db8::/64")},
+		{Family: netcfg.IPv4, Dst: pfx("198.51.100.1/32"), Proto: 17, DstPort: 4500},
+		{Family: netcfg.IPv4, Dst: pfx("198.51.100.1/32"), Proto: 6, SrcPort: 443},
+		{Family: netcfg.IPv4, UID: 2_000_300_000},
+		{Family: netcfg.IPv6, UID: 2_000_300_000},
+	} {
+		r.Priority, r.Table = 5310, policyTable
+		cfg.Rules = append(cfg.Rules, r)
+	}
+	if err := c.Apply(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	applied := snapshot(t, n.h)
+	for args, refused := range map[string]bool{
+		"route get 198.51.100.1":                        false,
+		"route get 198.51.100.1 from 192.0.2.1":         true,
+		"route get 198.51.100.1 ipproto udp dport 4500": true,
+		"route get 198.51.100.1 ipproto udp dport 4501": false,
+		"route get 198.51.100.1 ipproto tcp dport 4500": false,
+		"route get 198.51.100.1 ipproto tcp sport 443":  true,
+		"route get 198.51.100.1 uid 2000300000":         true,
+		"route get 198.51.100.1 uid 2000300001":         false,
+		"-6 route get 2001:db8::9 from 2001:db8::1":     true,
+		"-6 route get 2001:db8::9 uid 2000300000":       true,
+		"-6 route get 2001:db8::9":                      false,
+	} {
+		out, err := exec.Command("ip", append([]string{"-n", strings.TrimPrefix(n.path, "/run/netns/")}, strings.Fields(args)...)...).CombinedOutput()
+		if (err != nil) != refused {
+			t.Errorf("ip %s: %v %s, refused wanted: %v", args, err, out, refused)
+		}
+	}
+	wctx, stop := context.WithCancel(ctx)
+	defer stop()
+	events, err := c.Watch(wctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Apply(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-events:
+		t.Error("re-applying deleted a route or rule of its own")
+	case <-time.After(500 * time.Millisecond):
+	}
+	requireSame(t, "after re-applying", applied, snapshot(t, n.h))
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	requireSame(t, "namespace after Close", before, snapshot(t, n.h))
+}
+
 // An owner's rule someone turned into a blackhole (same priority,
 // selector and protocol) is not the lookup rule the config wants: the
 // next Apply puts the lookup back (a cancelled one, the blackhole), and

@@ -28,7 +28,7 @@
 // a raw RTM_GETRULE dump, the reader [Inspect] uses, because
 // vishvananda/netlink's dump drops a rule's action. A rule with the
 // owner's protocol counts as a wanted [Rule] only when its family,
-// priority, destination, oif, table, mark and the invert and
+// priority, table, selectors ([Rule] has them) and the invert and
 // suppress_prefixlength 0 flags match, and it is a plain lookup: no other
 // selector, no partial mark mask, no other action (a rule turned into a
 // blackhole is not the owner's lookup). Any other such rule is deleted and

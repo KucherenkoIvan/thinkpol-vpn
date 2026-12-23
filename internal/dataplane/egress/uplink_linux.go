@@ -5,6 +5,7 @@ package egress
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
 
@@ -22,6 +23,51 @@ func FindUplink() (Uplink, error) {
 	}
 	defer h.Close()
 	return findUplink(h)
+}
+
+// FindInterface looks for name in the current network namespace. Unlike the
+// uplink's, its families need no public address: what is behind it (a VPN
+// provider) translates again.
+func FindInterface(name string) (Interface, error) {
+	h, err := netlink.NewHandle(unix.NETLINK_ROUTE)
+	if err != nil {
+		return Interface{}, fmt.Errorf("egress: %w", err)
+	}
+	defer h.Close()
+	return findInterface(h, name)
+}
+
+func findInterface(h *netlink.Handle, name string) (Interface, error) {
+	link, err := h.LinkByName(name)
+	switch {
+	case errors.As(err, new(netlink.LinkNotFoundError)):
+		return Interface{}, fmt.Errorf("%w: no %s", ErrInterfaceDown, name)
+	case err != nil:
+		return Interface{}, fmt.Errorf("egress: interface %s: %w", name, err)
+	case link.Attrs().Name != name: // an alternative name, which nftables doesn't match
+		return Interface{}, fmt.Errorf("%w: %s is %s", ErrInterfaceDown, name, link.Attrs().Name)
+	case link.Attrs().Flags&net.FlagUp == 0:
+		return Interface{}, fmt.Errorf("%w: %s is down", ErrInterfaceDown, name)
+	case link.Attrs().RawFlags&(unix.IFF_POINTOPOINT|unix.IFF_NOARP) == 0:
+		return Interface{}, fmt.Errorf("%w: %s", ErrNeedsGateway, name)
+	}
+	in := Interface{Uplink: Uplink{Name: name}}
+	addrs, err := h.AddrList(link, netlink.FAMILY_ALL)
+	if err != nil {
+		return Interface{}, fmt.Errorf("egress: addresses of %s: %w", name, err)
+	}
+	for _, a := range addrs {
+		ip, ok := netip.AddrFromSlice(a.IP)
+		if ip = ip.Unmap(); !ok || !ip.IsGlobalUnicast() {
+			continue
+		}
+		in.Addrs = append(in.Addrs, ip)
+		in.IPv4, in.IPv6 = in.IPv4 || ip.Is4(), in.IPv6 || ip.Is6()
+	}
+	if len(in.Addrs) == 0 {
+		return Interface{}, fmt.Errorf("%w: %s has no address", ErrInterfaceDown, name)
+	}
+	return in, nil
 }
 
 // An uplink with only unique local addresses has no IPv6 internet to masquerade

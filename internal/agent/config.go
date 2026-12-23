@@ -73,6 +73,9 @@ type Config struct {
 	// otherwise refuses them as private or provider networks: a network that
 	// is this node's internet.
 	EgressAllowed []netip.Prefix
+	// EgressInterface is what an exit's members leave by; empty is the default
+	// route's (supervisor.Options.EgressInterface).
+	EgressInterface string
 	// Defaults are a device's choices until a member makes their own through the
 	// local API (PreferencesFile).
 	Defaults DeviceSettings

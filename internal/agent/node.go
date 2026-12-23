@@ -707,10 +707,11 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	own := n.state.Trust.SpaceID
 	out := &workerOutput{w: logOutput(n.logs)}
 	sup, err := supervisor.New(supervisor.Options{
-		Isolation:     n.cfg.Isolation,
-		Transports:    reg,
-		EgressAllowed: n.cfg.EgressAllowed,
-		Log:           n.logs.With("component", "supervisor"),
+		Isolation:       n.cfg.Isolation,
+		Transports:      reg,
+		EgressAllowed:   n.cfg.EgressAllowed,
+		EgressInterface: n.cfg.EgressInterface,
+		Log:             n.logs.With("component", "supervisor"),
 		// Only the node owner's space's output goes into the node's log stream,
 		// never a guest's (docs/design/security.md "Rules", rule 6).
 		Command: []string{"/proc/self/exe", "worker", "-log-level", level.String()},
