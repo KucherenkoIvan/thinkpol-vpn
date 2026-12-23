@@ -57,8 +57,8 @@ type ListenerInfo struct {
 	// camouflage. StreamsBoundClosed counts those the transport closed past its
 	// own bounds: a flood, or splices pinned open.
 	StreamsOverloaded, StreamsBoundClosed uint64
-	// SocketDrops counts datagrams the kernel dropped before we read them, 0 where
-	// the OS doesn't say.
+	// SocketDrops counts datagrams the kernel dropped before we read them, a run it
+	// had joined as one; 0 where the OS doesn't say.
 	SocketDrops uint64
 	// Rejected lists the peer links the router can't use, e.g. two links
 	// sharing a secret: both are dropped rather than one guessed.

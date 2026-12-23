@@ -63,7 +63,7 @@ func (u *udpConn) control(f func(fd int)) {
 }
 
 // Dropped is how many datagrams the kernel dropped at the socket, mostly for want
-// of room in its buffer.
+// of room in its buffer. A run it had joined (UDP_GRO) counts as one.
 func (u *udpConn) Dropped() uint64 {
 	var info [unix.SK_MEMINFO_VARS]uint32
 	size := uint32(unsafe.Sizeof(info))

@@ -124,7 +124,7 @@ type PublicListenerStatus struct {
 	// StreamsBoundClosed counts connections the transport closed past its
 	// own bounds.
 	StreamsBoundClosed uint64
-	// SocketDrops counts datagrams the kernel dropped before they were read.
+	// SocketDrops is supervisor.ListenerInfo's.
 	SocketDrops uint64
 	// Rejected counts the peer links the transport refused to route.
 	Rejected int

@@ -4974,7 +4974,9 @@ type PublicListener struct {
 	// open.
 	StreamsBoundClosed uint64 `protobuf:"varint,7,opt,name=streams_bound_closed,json=streamsBoundClosed,proto3" json:"streams_bound_closed,omitempty"`
 	// Datagrams the kernel dropped before the node read them, mostly because
-	// the socket's buffer was full. 0 where the OS doesn't say.
+	// the socket's buffer was full. A run of datagrams the kernel had joined
+	// counts as one, so more may be lost than this says. 0 where the OS doesn't
+	// say.
 	SocketDrops   uint64 `protobuf:"varint,8,opt,name=socket_drops,json=socketDrops,proto3" json:"socket_drops,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
