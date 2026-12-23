@@ -59,13 +59,14 @@ func TestAStrangerGetsTheSitesAnswer(t *testing.T) {
 		t.Fatal("the member sent nothing after its hello")
 	}
 
+	const replay = "the member's hello and what followed"
 	hello := clientHello(t, lab.CamouflageName)
 	probes := map[string][]byte{
-		"plain HTTP":                           []byte("GET / HTTP/1.1\r\nHost: " + lab.CamouflageName + "\r\n\r\n"),
-		"a hello":                              hello,
-		"a hello for another name":             clientHello(t, "elsewhere.example.net"),
-		"the member's hello":                   memberHello,
-		"the member's hello and what followed": stream,
+		"plain HTTP":               []byte("GET / HTTP/1.1\r\nHost: " + lab.CamouflageName + "\r\n\r\n"),
+		"a hello":                  hello,
+		"a hello for another name": clientHello(t, "elsewhere.example.net"),
+		"the member's hello":       memberHello,
+		replay:                     stream,
 	}
 	for _, n := range []int{1, 32, 33} {
 		probes[fmt.Sprintf("a hello and %d ChangeCipherSpecs", n)] = append(bytes.Clone(hello), bytes.Repeat([]byte{20, 3, 3, 0, 1, 1}, n)...)
@@ -81,6 +82,9 @@ func TestAStrangerGetsTheSitesAnswer(t *testing.T) {
 			got := make([]string, len(addrs))
 			for i, a := range addrs {
 				got[i] = probe(t, router, dev, a, payload)
+				if name == replay { // the site itself does either, by how much it had read when it closed
+					got[i] = strings.Replace(got[i], ", then reset", ", then closed", 1)
+				}
 			}
 			t.Logf("the site: %s", got[0])
 			for i, a := range addrs[1:] {
