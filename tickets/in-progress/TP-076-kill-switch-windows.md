@@ -9,8 +9,8 @@ size: L
 depends_on: [TP-334]
 refs: [D4, docs/design/windows.md#firewall-two-owners-two-sessions, docs/design/windows.md#crash-posture-boot-session-recovery]
 needs_human: windows
-owner: ""
-branch: ""
+owner: agent-tp-076
+branch: tp-076-windows-kill-switch
 ---
 
 ## Goal
@@ -38,3 +38,4 @@ On the owner's machine, with the kill switch on: killing the agent or the server
 - 2026-12-12 docs: depends_on TP-047 as the blocker until W9 is filed (TP-048 alone is done and read as startable)
 - 2026-12-12 docs: updated to W10's row of windows.md r7 (approved); depends on TP-334 (W9)
 - 2026-12-23 rewritten as one feature; absorbs TP-335
+- 2026-12-23 backlog → in-progress — owner: agent-tp-076, branch: tp-076-windows-kill-switch
