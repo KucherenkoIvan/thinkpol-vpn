@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -31,10 +33,9 @@ const (
 	carrierTLSinTLS  = "a plain TLS tunnel"
 	carrierUDP       = "udp"
 	carrierReality   = "reality"
-	carrierCoalesce  = "reality, coalescing"
 )
 
-var dpiCarriers = []string{carrierBrowser, carrierWireGuard, carrierTLSinTLS, carrierUDP, carrierReality, carrierCoalesce}
+var dpiCarriers = []string{carrierBrowser, carrierWireGuard, carrierTLSinTLS, carrierUDP, carrierReality}
 
 // The loads, each a page the browser opens (dpiPages).
 var dpiLoads = []string{"browse", "bulk"}
@@ -60,15 +61,13 @@ func TestOutsideTools(t *testing.T) {
 		t.Run("udp", func(t *testing.T) {
 			t.Parallel()
 			k := newDPILab(t, &r)
-			k.measure(carrierUDP, k.server4, k.startServer("/src/lab/maps/m0.yaml", "off"), k.startDevice)
+			k.measure(carrierUDP, k.server4, k.startServer("/src/lab/maps/m0.yaml"), k.startDevice)
 		})
-		for carrier, coalesce := range map[string]string{carrierReality: "off", carrierCoalesce: "on"} {
-			t.Run("reality coalesce="+coalesce, func(t *testing.T) {
-				t.Parallel()
-				k := newDPILab(t, &r)
-				k.measure(carrier, k.server4, k.startServer("/src/lab/maps/reality.yaml", coalesce), k.startDevice)
-			})
-		}
+		t.Run("reality", func(t *testing.T) {
+			t.Parallel()
+			k := newDPILab(t, &r)
+			k.measure(carrierReality, k.server4, k.startServer("/src/lab/maps/reality.yaml"), k.startDevice)
+		})
 	})
 	t.Logf("what each tool calls the traffic:\n%s", r.verdicts())
 	t.Logf("TLS records (datagrams for udp and WireGuard) as they crossed the link:\n%s", r.messages())
@@ -118,6 +117,9 @@ func newDPILab(t *testing.T, r *dpiReport) *dpiLab {
 		n.MustExec(t, "ip", "link", "set", "dev", n.Interface(network), "gso_max_segs", "1")
 		router.MustExec(t, "sh", "-c", "tc qdisc add dev "+router.Interface(network)+" root netem "+dpiLink)
 	}
+	// The captures are of IPv4, and a link that drops may come back on the
+	// map's IPv6 endpoint.
+	dev.MustExec(t, "ip", "-6", "addr", "flush", "dev", dev.Interface(lab.NetDevices))
 	writePages(t, camouflage, "/var/www/html")
 	writePages(t, server, "/tmp/site")
 	server.WriteFile(t, "/tmp/site.conf", []byte(tunnelledSite))
@@ -156,7 +158,7 @@ http {
 )
 
 // dpiPages are the loads' pages: browse is four pages' worth of objects,
-// a person's pause after each; bulk is one download. The number is an
+// a person's pause between them; bulk is one download. The number is an
 // object's size in KB.
 var dpiPages = map[string][][]int{
 	"browse": {{30}, {12, 60, 90, 8, 25}, {45}, {5, 180, 20, 9, 70, 33}, {25}, {110, 14, 6, 48}, {60}, {15, 240, 30}},
@@ -172,11 +174,12 @@ func writePages(t *testing.T, n *lab.Node, dir string) {
 		}
 		n.WriteFile(t, dir+"/"+load+".html", fmt.Appendf(nil, `<!doctype html><title>lab</title><script>
 (async () => {
+  const from = performance.getEntriesByType("navigation")[0].fetchStart;
   for (const [i, wave] of %s.entries()) {
+    if (i && i %% 2 == 0) await new Promise(r => setTimeout(r, 1500));
     await Promise.all(wave.map(kb => fetch(kb + ".bin", {cache: "no-store"}).then(r => r.arrayBuffer())));
-    if (i %% 2) await new Promise(r => setTimeout(r, 1500));
   }
-  console.log("lab: the page is done");
+  console.log("lab: the page is done", performance.timeOrigin + from, performance.timeOrigin + performance.now());
 })();
 </script>`, list))
 		for _, kb := range slices.Concat(waves...) {
@@ -187,16 +190,15 @@ func writePages(t *testing.T, n *lab.Node, dir string) {
 
 // measure captures each load over carrier, on connections of its own, from
 // before device-a's end starts, and adds what the tools call it and its
-// records to the report. The browser reaches the site at to.
+// records while the page loaded to the report. The browser reaches the site
+// at to.
 func (k *dpiLab) measure(carrier string, peer netip.Addr, to netip.AddrPort, start func()) {
 	t := k.t
 	t.Helper()
 	for _, load := range dpiLoads {
 		c := k.router.Capture(t, fmt.Sprintf("outbound and host %s and host %s", k.dev4, peer))
 		start()
-		from := lastSeen(c)
-		k.browse(load, to)
-		until := lastSeen(c)
+		page := k.browse(load, to)
 		if k.up != nil {
 			_ = k.up.Stop()
 		}
@@ -206,7 +208,7 @@ func (k *dpiLab) measure(carrier string, peer netip.Addr, to netip.AddrPort, sta
 		if carrier == carrierUDP || carrier == carrierWireGuard {
 			read = datagrams
 		}
-		within := func(m message) bool { return m.at.After(from) && !m.at.After(until) }
+		within := func(m message) bool { return m.at.After(page.from) && !m.at.After(page.until) }
 		row.up = keep(read(packets, k.dev4, peer), within)
 		row.down = keep(read(packets, peer, k.dev4), within)
 		if len(row.down) == 0 {
@@ -214,15 +216,6 @@ func (k *dpiLab) measure(carrier string, peer netip.Addr, to netip.AddrPort, sta
 		}
 		k.report.add(row)
 	}
-}
-
-// lastSeen is when the capture's last packet so far crossed, by the
-// router's clock.
-func lastSeen(c *lab.Capture) time.Time {
-	if p := c.Packets(); len(p) > 0 {
-		return p[len(p)-1].Time
-	}
-	return time.Time{}
 }
 
 func keep(in []message, want func(message) bool) (out []message) {
@@ -244,9 +237,16 @@ func datagrams(packets []lab.Packet, src, dst netip.Addr) (out []message) {
 	return out
 }
 
+// pageLoad is a page's load as Chrome saw it, by the machine's clock, which
+// the captures use too: from when it began to fetch the page to the last
+// object's last byte.
+type pageLoad struct{ from, until time.Time }
+
+var pageDone = regexp.MustCompile(`lab: the page is done ([0-9.]+) ([0-9.]+)"`)
+
 // browse opens a load's page in a fresh Chrome on device-a, for which the
 // site's name leads to to, and waits until the page has loaded everything.
-func (k *dpiLab) browse(load string, to netip.AddrPort) {
+func (k *dpiLab) browse(load string, to netip.AddrPort) pageLoad {
 	k.t.Helper()
 	k.runs++
 	netLog := fmt.Sprintf("/tmp/chrome-%d.json", k.runs)
@@ -262,13 +262,19 @@ func (k *dpiLab) browse(load string, to netip.AddrPort) {
 			k.t.Logf("%s over %s: Chrome's network errors:\n%s", load, to, out)
 		}
 	})
-	waitLog(k.t, p, "lab: the page is done")
+	waitLog(k.t, p, pageDone.String())
 	_ = p.Stop()
+	at := func(s string) time.Time {
+		ms, _ := strconv.ParseFloat(s, 64)
+		return time.UnixMicro(int64(ms * 1000))
+	}
+	m := pageDone.FindStringSubmatch(p.Output())
+	return pageLoad{at(m[1]), at(m[2])}
 }
 
 // startServer runs server-1 on the map spec and returns the site's address
 // in the overlay.
-func (k *dpiLab) startServer(spec, coalesce string) netip.AddrPort {
+func (k *dpiLab) startServer(spec string) netip.AddrPort {
 	t := k.t
 	t.Helper()
 	k.space = newM0SpaceOn(t, k.router, k.server, lab.NetRelay)
@@ -278,8 +284,8 @@ func (k *dpiLab) startServer(spec, coalesce string) netip.AddrPort {
 	k.version = version
 	k.space.install(t, k.server, "server-1", envelope)
 	k.space.install(t, k.dev, "device-a", envelope)
-	configure(t, k.server, containerIsolation, coalesceConfig(coalesce))
-	configure(t, k.dev, coalesceConfig(coalesce))
+	configure(t, k.server, containerIsolation)
+	configure(t, k.dev)
 	up := startUp(t, k.server)
 	waitStatusFor(t, k.server, 90*time.Second, nil, inMode("server"), mapApplied(version))
 	waitLog(t, up, workerApplied(version))
