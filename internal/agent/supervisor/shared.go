@@ -73,16 +73,13 @@ const (
 	// the camouflage. Connections waiting on their dialer's bytes are the
 	// transport's own bound.
 	maxRoutingStreams = 1024
-	// maxDatagramRead: anything longer than the transport's largest datagram
-	// fails authentication anyway.
-	maxDatagramRead = ipc.MaxDatagramSize
 )
 
 // workerSockets is a running worker's end of the shared listeners. Both sends must not
 // block.
 type workerSockets struct {
 	data interface {
-		TrySendDatagram(ipc.DatagramHeader, []byte) error
+		TrySendDatagrams(*ipc.Datagrams) error
 	}
 	control interface{ TrySend(ipc.Message) error }
 	// known are the listener ids the worker answered with last; nil before its
@@ -188,7 +185,7 @@ type publicListener struct {
 	id       uint32
 	cfg      Listener
 	settings string
-	udp      *net.UDPConn
+	udp      transport.BatchConn
 	packets  transport.PacketRouter
 	ln       transport.StreamListener
 	streams  transport.StreamRouter
@@ -419,7 +416,7 @@ func (s *shared) open(ctx context.Context, l Listener) (*publicListener, error) 
 		if err != nil {
 			return nil, err
 		}
-		pl.udp = pc
+		pl.udp = transport.NewBatchConn(pc)
 		pl.packets = s.packetRouter(l.Transport, t)
 	case transport.StreamRoutable:
 		r := s.streamRouter(l.Transport, t)
@@ -664,10 +661,10 @@ func (s *shared) attach(space transport.SpaceID, ws *workerSockets) (detach func
 
 func (s *shared) serveDatagrams(pl *publicListener) {
 	defer pl.wg.Done()
-	buf := make([]byte, maxDatagramRead)
+	var out outgoing
 	var pause time.Duration
 	for {
-		n, from, err := pl.udp.ReadFromUDPAddrPort(buf)
+		ds, err := pl.udp.ReadBatch()
 		if err != nil {
 			if pl.closed() || errors.Is(err, net.ErrClosed) {
 				return
@@ -678,34 +675,49 @@ func (s *shared) serveDatagrams(pl *publicListener) {
 			continue
 		}
 		pause = 0
-		d := buf[:n]
-		peer, verdict := pl.packets.RouteDatagram(d)
-		var r *route
-		if verdict != transport.Unknown {
-			r = (*s.routes.Load())[peer.Space]
+		for _, d := range ds {
+			if !s.routeDatagram(pl, d, &out) {
+				pl.camouflage().Datagram(d.B, d.From)
+			}
 		}
-		switch {
-		case verdict == transport.Unknown:
-			pl.unauthenticated.Add(1)
-		case r == nil:
-			pl.noSpace.Add(1)
-		case verdict == transport.Stale:
-			r.counters.stale.Add(1)
-		case verdict == transport.Replayed:
-			r.counters.replayed.Add(1)
-		case verdict == transport.Routed:
-			pl.routed.Add(1)
-			s.forward(r, pl.id, peer.Node, from, d)
-			continue
-		}
-		pl.camouflage().Datagram(d, net.UDPAddrFromAddrPort(from))
+		s.flush(&out)
 	}
 }
 
-// forward doesn't block on the worker.
-func (s *shared) forward(r *route, listener uint32, node transport.NodeID, from netip.AddrPort, d []byte) {
-	ws := r.end.Load()
-	if ws == nil {
+// outgoing is what one space's worker is about to be sent.
+type outgoing struct {
+	r   *route
+	msg ipc.Datagrams
+	n   int
+	// size is of the datagrams alone.
+	size int
+}
+
+// routeDatagram reports whether d was a space's own. It goes to the worker with out.
+func (s *shared) routeDatagram(pl *publicListener, d transport.Datagram, out *outgoing) bool {
+	peer, verdict := pl.packets.RouteDatagram(d.B)
+	if verdict == transport.Unknown {
+		pl.unauthenticated.Add(1)
+		return false
+	}
+	r := (*s.routes.Load())[peer.Space]
+	switch {
+	case r == nil:
+		pl.noSpace.Add(1)
+	case verdict == transport.Stale:
+		r.counters.stale.Add(1)
+	case verdict == transport.Replayed:
+		r.counters.replayed.Add(1)
+	case verdict == transport.Routed:
+		pl.routed.Add(1)
+		s.forward(out, r, pl.id, peer.Node, d.From.(*net.UDPAddr).AddrPort(), d.B)
+		return true
+	}
+	return false
+}
+
+func (s *shared) forward(out *outgoing, r *route, listener uint32, node transport.NodeID, from netip.AddrPort, d []byte) {
+	if r.end.Load() == nil {
 		r.counters.noWorker.Add(1)
 		return
 	}
@@ -715,25 +727,46 @@ func (s *shared) forward(r *route, listener uint32, node transport.NodeID, from 
 	}
 	key := keyOf(listener, from)
 	// Remembered before the worker has the datagram: the worker is another
-	// process and may answer before TrySendDatagram returns. A failed
-	// hand-off still counts: the datagram was authenticated, fresh and
-	// not replayed, which is all the reply rule asks.
+	// process and may answer before flush returns. A failed hand-off still
+	// counts: the datagram was authenticated, fresh and not replayed, which is
+	// all the reply rule asks.
 	if r.peers.remember(node, key, from, s.now()) {
 		r.counters.replyPeersEvicted.Add(1)
 	}
-	if err := ws.data.TrySendDatagram(ipc.DatagramHeader{Listener: listener, Remote: key.addr}, d); err != nil {
-		if errors.Is(err, ipc.ErrFull) {
-			r.counters.workerFull.Add(1)
-		} else {
-			r.counters.noWorker.Add(1) // its socket is going away
-		}
+	h := ipc.DatagramHeader{Listener: listener, Remote: key.addr}
+	if r != out.r || !out.msg.Add(h, d) {
+		s.flush(out)
+		out.r = r
+		out.msg.Add(h, d)
+	}
+	out.n++
+	out.size += len(d)
+}
+
+// flush doesn't block on the worker.
+func (s *shared) flush(out *outgoing) {
+	if out.n == 0 {
 		return
 	}
-	r.counters.forwarded.Add(1)
-	r.counters.forwardedBytes.Add(uint64(len(d)))
-	if s.fair != nil {
-		s.fair.Charge(r.space, len(d))
+	r, n := out.r, uint64(out.n)
+	err := net.ErrClosed
+	if ws := r.end.Load(); ws != nil {
+		err = ws.data.TrySendDatagrams(&out.msg)
 	}
+	switch {
+	case err == nil:
+		r.counters.forwarded.Add(n)
+		r.counters.forwardedBytes.Add(uint64(out.size))
+		if s.fair != nil {
+			s.fair.Charge(r.space, out.size)
+		}
+	case errors.Is(err, ipc.ErrFull):
+		r.counters.workerFull.Add(n)
+	default:
+		r.counters.noWorker.Add(n) // its socket is going away
+	}
+	out.msg.Reset()
+	out.r, out.n, out.size = nil, 0, 0
 }
 
 // serveStreams routes each connection on its own goroutine, so a slow one holds up no

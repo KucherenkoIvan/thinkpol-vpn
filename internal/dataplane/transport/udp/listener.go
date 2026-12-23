@@ -2,8 +2,10 @@ package udp
 
 import (
 	"context"
+	"crypto/cipher"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -22,7 +24,7 @@ const (
 // Accept.
 type Listener struct {
 	t     *Transport
-	pc    net.PacketConn
+	pc    transport.BatchConn
 	peers transport.Peers
 	camo  transport.Camouflage
 
@@ -48,7 +50,7 @@ type flow struct {
 	link  *serverLink // nil until a datagram opens one
 }
 
-func newListener(t *Transport, pc net.PacketConn, peers transport.Peers, camouflage transport.Camouflage, start transport.StartRule) *Listener {
+func newListener(t *Transport, pc transport.BatchConn, peers transport.Peers, camouflage transport.Camouflage, start transport.StartRule) *Listener {
 	l := &Listener{
 		t:           t,
 		pc:          pc,
@@ -151,23 +153,24 @@ func (l *Listener) reindex(links []transport.PeerLink) {
 }
 
 func (l *Listener) readLoop() {
-	buf := make([]byte, maxDatagram+1)
 	var b backoff
 	for {
-		n, from, err := l.pc.ReadFrom(buf)
+		ds, err := l.pc.ReadBatch()
 		if err != nil {
 			var netErr net.Error
 			if !l.accept.Closed() && !errors.Is(err, net.ErrClosed) && errors.As(err, &netErr) {
 				b.wait() // e.g. an ICMP error surfacing on the socket
 				continue
 			}
-			// Closed, or a PacketConn that isn't a socket gave up (io.EOF).
+			// Closed, or a BatchConn that isn't a socket gave up (io.EOF).
 			_ = l.Close()
 			return
 		}
 		b.reset()
-		if !l.receive(buf[:n], from) {
-			l.camo.Datagram(buf[:n], from)
+		for _, d := range ds {
+			if !l.receive(d.B, d.From) {
+				l.camo.Datagram(d.B, d.From)
+			}
 		}
 	}
 }
@@ -224,58 +227,56 @@ type serverLink struct {
 	l      *Listener
 	flow   *flow
 	peer   transport.Identity
-	sender senderID
-
-	counter atomic.Uint64
-	remote  atomic.Pointer[net.Addr]
-
-	in *transport.Inbox[[]byte]
+	remote atomic.Pointer[net.Addr]
+	in     *transport.Inbox[*[]byte] // of packetPool's
+	writer
 }
+
+var packetPool = sync.Pool{New: func() any { return new([]byte) }}
 
 func newServerLink(l *Listener, f *flow, from net.Addr) *serverLink {
 	sl := &serverLink{
-		l: l, flow: f, peer: f.entry.Load().link.Peer, sender: newSenderID(l.t.now()),
-		in: transport.NewInbox[[]byte](linkQueue),
+		l: l, flow: f, peer: f.entry.Load().link.Peer,
+		in: transport.NewInbox[*[]byte](linkQueue),
 	}
 	sl.remote.Store(&from)
+	sl.writer = writer{
+		t: l.t, pc: l.pc, meter: &l.meter, sender: newSenderID(l.t.now()),
+		seals: func() (cipher.AEAD, *rotatingID, transport.Padding) {
+			e := f.entry.Load()
+			return e.send, e.out, e.link.Shaping.Padding
+		},
+		to:     sl.RemoteAddr,
+		closed: sl.in.Err,
+	}
 	return sl
 }
 
 // deliver copies the packet, which lives in the listener's scratch.
 func (sl *serverLink) deliver(packet []byte) {
-	sl.in.TrySend(append([]byte(nil), packet...))
+	bp := packetPool.Get().(*[]byte)
+	*bp = append((*bp)[:0], packet...)
+	if !sl.in.TrySend(bp) {
+		packetPool.Put(bp)
+	}
 }
 
 func (sl *serverLink) ReadPacket(p []byte) (int, error) {
-	return transport.ReadPacketFrom(sl.in, p)
+	bp, err := sl.in.Recv(context.Background())
+	if err != nil {
+		return 0, err
+	}
+	defer packetPool.Put(bp)
+	if len(*bp) > len(p) {
+		return 0, io.ErrShortBuffer
+	}
+	return copy(p, *bp), nil
 }
 
 // Health: udp has no loss view, so no rule yet.
 func (sl *serverLink) Health() transport.Report { return transport.Report{} }
 
 func (sl *serverLink) Diag() map[string]string { return nil }
-
-func (sl *serverLink) WritePacket(p []byte) error {
-	if err := transport.CheckPacketSize(p); err != nil {
-		return err
-	}
-	if err := sl.in.Err(); err != nil {
-		return err
-	}
-	e := sl.flow.entry.Load()
-	now := sl.l.t.now()
-	bp := datagramPool.Get().(*[]byte)
-	defer datagramPool.Put(bp)
-	*bp = seal((*bp)[:0], e.send, e.out.at(epochOf(now)), sl.sender, now, sl.counter.Add(1)-1, p, e.link.Shaping.Padding)
-	if _, err := sl.l.pc.WriteTo(*bp, *sl.remote.Load()); err != nil {
-		if err := sl.in.Err(); err != nil {
-			return err
-		}
-		return writeError(err)
-	}
-	sl.l.meter.Sent(1, len(p), len(*bp)-Overhead-len(p), len(*bp))
-	return nil
-}
 
 // Close closes this link only: the dialer's next newest counter opens a new
 // one, a reordered or replayed datagram opens nothing.

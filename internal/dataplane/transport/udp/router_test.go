@@ -50,7 +50,7 @@ func newSupervisor(t *testing.T, tr *Transport, address string, peers transport.
 				s.camo.Datagram(buf[:n], from)
 				continue
 			}
-			w.forward(bytes.Clone(buf[:n]), from)
+			w.forward(transport.Datagram{B: bytes.Clone(buf[:n]), From: from})
 		}
 	}()
 	return s
@@ -58,7 +58,7 @@ func newSupervisor(t *testing.T, tr *Transport, address string, peers transport.
 
 // worker starts the Listener of one space's worker, or of every space.
 func (s *supervisor) worker(tr *Transport, space *transport.SpaceID, peers transport.Peers, camo transport.Camouflage) *Listener {
-	fc := &forwardedConn{public: s.public, in: make(chan forwarded, 1024), done: make(chan struct{})}
+	fc := &forwardedConn{public: s.public, in: make(chan transport.Datagram, 1024), done: make(chan struct{})}
 	s.mu.Lock()
 	if space == nil {
 		s.any = fc
@@ -73,17 +73,12 @@ func (s *supervisor) worker(tr *Transport, space *transport.SpaceID, peers trans
 	return l.(*Listener)
 }
 
-type forwarded struct {
-	d    []byte
-	from net.Addr
-}
-
 // forwardedConn is a worker's view of the public socket: it reads what the
 // supervisor forwards and writes replies out through the public socket. In
 // the real agent the two sides talk over a Unix socket.
 type forwardedConn struct {
 	public    net.PacketConn
-	in        chan forwarded
+	in        chan transport.Datagram
 	done      chan struct{}
 	closeOnce sync.Once
 	onClose   func()
@@ -91,27 +86,30 @@ type forwardedConn struct {
 	received  int
 }
 
-func (fc *forwardedConn) forward(d []byte, from net.Addr) {
+func (fc *forwardedConn) forward(d transport.Datagram) {
 	fc.mu.Lock()
 	fc.received++
 	fc.mu.Unlock()
 	select {
-	case fc.in <- forwarded{d, from}:
+	case fc.in <- d:
 	case <-fc.done:
 	}
 }
 
-func (fc *forwardedConn) ReadFrom(p []byte) (int, net.Addr, error) {
+func (fc *forwardedConn) ReadBatch() ([]transport.Datagram, error) {
 	select {
-	case f := <-fc.in:
-		return copy(p, f.d), f.from, nil
+	case d := <-fc.in:
+		return []transport.Datagram{d}, nil
 	case <-fc.done:
-		return 0, nil, net.ErrClosed
+		return nil, net.ErrClosed
 	}
 }
 
-func (fc *forwardedConn) WriteTo(p []byte, addr net.Addr) (int, error) {
-	return fc.public.WriteTo(p, addr)
+func (fc *forwardedConn) WriteBatch(ds [][]byte, to net.Addr) (err error) {
+	for _, d := range ds {
+		_, err = fc.public.WriteTo(d, to)
+	}
+	return err
 }
 
 func (fc *forwardedConn) Close() error {
@@ -124,10 +122,7 @@ func (fc *forwardedConn) Close() error {
 	return nil
 }
 
-func (fc *forwardedConn) LocalAddr() net.Addr              { return fc.public.LocalAddr() }
-func (fc *forwardedConn) SetDeadline(time.Time) error      { return nil }
-func (fc *forwardedConn) SetReadDeadline(time.Time) error  { return nil }
-func (fc *forwardedConn) SetWriteDeadline(time.Time) error { return nil }
+func (fc *forwardedConn) LocalAddr() net.Addr { return fc.public.LocalAddr() }
 
 // spacePeers is one space's slice of a shared peer table.
 type spacePeers struct {

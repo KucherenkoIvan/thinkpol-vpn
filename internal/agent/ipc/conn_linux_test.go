@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -147,7 +148,7 @@ func TestTrySendDropsWhenFull(t *testing.T) {
 
 	full := false
 	for range 100000 {
-		err := ends.Data.TrySend(ipc.Message{Kind: ipc.KindDatagram, Payload: bytes.Repeat([]byte{1}, 1024)})
+		err := ends.Data.TrySend(ipc.Message{Kind: ipc.KindDatagrams, Payload: bytes.Repeat([]byte{1}, 1024)})
 		if errors.Is(err, ipc.ErrFull) {
 			full = true
 			break
@@ -205,35 +206,40 @@ func TestDatagramsCrossBothWays(t *testing.T) {
 	sup, w := dataPair(t)
 	h := ipc.DatagramHeader{Listener: 3, Remote: netip.MustParseAddrPort("[2001:db8::7]:51820")}
 	big := bytes.Repeat([]byte{0x5a}, ipc.MaxDatagramSize)
-	if err := sup.TrySendDatagram(h, []byte("in")); err != nil {
+	var in, out ipc.Datagrams
+	in.Add(h, []byte("one"))
+	in.Add(h, []byte("two"))
+	out.Add(h, big)
+	if err := sup.TrySendDatagrams(&in); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.SendDatagram(h, big); err != nil {
+	if err := w.SendDatagrams(&out); err != nil {
 		t.Fatal(err)
-	}
-	if err := sup.TrySendDatagram(h, append(big, 0)); err == nil {
-		t.Fatal("sent a datagram over the limit")
 	}
 	for _, c := range []struct {
 		from *ipc.Conn
-		want []byte
-	}{{w, []byte("in")}, {sup, big}} {
+		want [][]byte
+	}{{w, [][]byte{[]byte("one"), []byte("two")}}, {sup, [][]byte{big}}} {
 		m, err := c.from.Receive()
-		if err != nil || m.Kind != ipc.KindDatagram {
+		if err != nil || m.Kind != ipc.KindDatagrams {
 			t.Fatalf("%v, %v", m.Kind, err)
 		}
-		got, d, err := ipc.ParseDatagram(m.Payload)
-		if err != nil || got != h || !bytes.Equal(d, c.want) {
-			t.Fatalf("got %+v, %d bytes, %v", got, len(d), err)
+		if err := ipc.EachRun(m.Payload, func(got ipc.DatagramHeader, ds [][]byte) {
+			if got != h || !slices.EqualFunc(ds, c.want, bytes.Equal) {
+				t.Errorf("got %+v, %d datagrams", got, len(ds))
+			}
+		}); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
 
-func TestTrySendDatagramDropsWhenFull(t *testing.T) {
+func TestTrySendDatagramsDropsWhenFull(t *testing.T) {
 	sup, _ := dataPair(t)
-	h := ipc.DatagramHeader{Listener: 1, Remote: netip.MustParseAddrPort("192.0.2.1:1")}
+	var m ipc.Datagrams
+	m.Add(ipc.DatagramHeader{Listener: 1, Remote: netip.MustParseAddrPort("192.0.2.1:1")}, make([]byte, 1400))
 	for range 100000 {
-		err := sup.TrySendDatagram(h, make([]byte, 1400))
+		err := sup.TrySendDatagrams(&m)
 		if errors.Is(err, ipc.ErrFull) {
 			if sup.Drops() != 1 {
 				t.Fatalf("%d drops counted, want 1", sup.Drops())
@@ -244,7 +250,7 @@ func TestTrySendDatagramDropsWhenFull(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Fatal("TrySendDatagram never reported the buffer full")
+	t.Fatal("TrySendDatagrams never reported the buffer full")
 }
 
 // A peer that stops reading holds SendTimeout up for its deadline only.
