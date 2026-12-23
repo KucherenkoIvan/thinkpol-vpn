@@ -25,6 +25,9 @@ type SystemConfig struct {
 	// while the node runs, so a name is never retried under a domain the rules
 	// send elsewhere.
 	Search []string
+	// Routed are domains that aren't searched. systemd-resolved has to be told of
+	// them, or another link's "~." shares their names.
+	Routed []string
 	// Supplemental sends the names under Search alone to Servers, beside the
 	// OS's own resolvers, which keep every other name (a device in network mode,
 	// beside another VPN that may own them). On Linux nothing is set without

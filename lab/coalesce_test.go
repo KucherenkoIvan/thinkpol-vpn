@@ -219,12 +219,12 @@ func (w written) String() string {
 		w.packets, w.records, per(w.packets, w.records), 1e6*per(w.records, w.bytes), 100*per(w.atCap, w.records), per(w.packets, w.records-w.atCap))
 }
 
-// TestCoalescingReachesEveryWriter: with reality's option coalesce in each
-// node's config.json, device-a's writer and the relay's, a worker's that
-// gets the option from its supervisor, write records of several frames
-// each under a saturating transfer, and device-a's full ones; by default
-// every record is one frame's. Read from the router's capture, so a node
-// that says one thing and writes another fails.
+// TestCoalescingReachesEveryWriter: with nothing set, device-a's writer and
+// the relay's, a worker's, write records of several frames each under a
+// saturating transfer, and device-a's full ones; with reality's option
+// coalesce off in each node's config.json, which the worker gets from its
+// supervisor, every record is one frame's. Read from the router's capture,
+// so a node that says one thing and writes another fails.
 func TestCoalescingReachesEveryWriter(t *testing.T) {
 	t.Parallel()
 	k := newCoalesceLab(t)
@@ -235,7 +235,7 @@ func TestCoalescingReachesEveryWriter(t *testing.T) {
 	// Only what is read below: on a busy machine a capture of it all loses
 	// packets, which fails the test.
 	sent := fmt.Sprintf("outbound and tcp port 443 and ((src host %s and dst host %s) or (src host %s and dst host %s))", devA, relay, relay, devB)
-	for _, arm := range []string{"on", ""} {
+	for _, arm := range []string{"", "off"} {
 		c := k.router.Capture(t, sent)
 		k.start(arm)
 		got := k.iperf(k.devA, k.devB, k.b4, 4*time.Second)
@@ -247,21 +247,21 @@ func TestCoalescingReachesEveryWriter(t *testing.T) {
 		packets := c.Stop()
 		up, down := recordSizes(packets, devA, relay), recordSizes(packets, relay, devB)
 		t.Logf("coalesce %q: %.1f Mbit/s; device-a wrote %s; server-1 wrote %s; device-a's diag %v", arm, got.mbit, sizeSummary(up), sizeSummary(down), l.Diag)
-		if len(up) < 1000 || len(down) < 1000 && arm != "on" || len(down) < 200 {
+		if len(up) < 1000 || len(down) < 1000 && arm == "off" || len(down) < 200 {
 			t.Fatalf("coalesce %q: %d and %d records captured: the transfer didn't load the links", arm, len(up), len(down))
 		}
 		_, counts := l.Diag["records_at_cap"]
-		if arm != "on" {
+		if arm == "off" {
 			if m := max(slices.Max(up), slices.Max(down)); m > oneFrameRecord || counts {
 				t.Errorf("coalesce %q: a record of %d bytes, want at most one full packet's, under %d; diag %v", arm, m, oneFrameRecord, l.Diag)
 			}
 			continue
 		}
 		if n := countOver(up, 16405); n < 50 || !counts {
-			t.Errorf("coalesce on: device-a wrote %d full records, want 50 or more; diag %v", n, l.Diag)
+			t.Errorf("by default device-a wrote %d full records, want 50 or more; diag %v", n, l.Diag)
 		}
 		if n := countOver(down, oneFrameRecord); n < 100 {
-			t.Errorf("coalesce on: server-1 wrote %d records of more than one frame, want 100 or more: its worker doesn't coalesce", n)
+			t.Errorf("by default server-1 wrote %d records of more than one frame, want 100 or more: its worker doesn't coalesce", n)
 		}
 	}
 }

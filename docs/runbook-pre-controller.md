@@ -134,6 +134,39 @@ When systemd captures the agent's stderr, journald stores it on disk;
 keeping the journal volatile is part of provisioning (TP-038), not of this
 runbook.
 
+## Names and the short command
+
+While a device is connected, it reaches the space's machines by name:
+
+```
+laptop.home.tpol.internal
+│      │    └ always the same: a thinkpol name
+│      └ the space
+└ the machine
+```
+
+`laptop.home.thinkpol.internal` is the same machine. Use the `tpol` form in
+saved settings: it is the main one, and programs such as ssh take the two for
+different hosts. `.internal` is set aside for private networks, so these names
+never hide a real site.
+
+- **Where they come from.** The `name` of the node and the `name` under
+  `space` in `spec.yaml`: up to 63 lowercase letters, digits and dashes, no
+  dash first or last. Without a space name there are no names. To rename,
+  change the spec and [distribute a new map](#rotating-and-distributing-the-map);
+  a node's key files are called by its name, so rename them too.
+- **Which machines have one for you.** Your own device and those the spec
+  gives it a path to. Names are for devices only: a server, relays included,
+  is never told any.
+- **When they work.** While connected, with `dns.enabled` on in `config.json`
+  (the default). In mode `network` on Linux they also need systemd-resolved.
+
+`tpol` is the same program as `thinkpol`, shorter to type: `tpol status`.
+`thinkpol service install` makes it beside the binary and `service uninstall`
+removes it. If another program's `tpol` is there, it stays, install says so,
+and you type `thinkpol`. On Windows, install also adds thinkpol's folder to
+the machine's `PATH`, so both work in any window opened afterwards.
+
 ## Running a relay in a container
 
 A server can run in a plain Docker container in container mode

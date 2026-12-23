@@ -19,12 +19,12 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/transporttest"
 )
 
-// coalescing is a transport with its option coalesce on, set as an
+// recordPerPacket is a transport with its option coalesce off, set as an
 // operator's options are.
-func coalescing(t testing.TB, o Options) *Transport {
+func recordPerPacket(t testing.TB) *Transport {
 	t.Helper()
-	tr := newTransport(o)
-	if err := tr.Configure(json.RawMessage(`{"coalesce":true}`)); err != nil {
+	tr := newTransport(Options{})
+	if err := tr.Configure(json.RawMessage(`{"coalesce":false}`)); err != nil {
 		t.Fatal(err)
 	}
 	return tr
@@ -62,7 +62,7 @@ func (r *records) sizes() []int {
 func recorded(t testing.TB, s transport.Shaping, rate uint64) (*link, *records) {
 	t.Helper()
 	r := &records{}
-	l := coalescing(t, Options{}).newLink(r, r, s, unsentBound{}, nil)
+	l := newTransport(Options{}).newLink(r, r, s, unsentBound{}, nil)
 	if rate > 0 {
 		observe(t, l, rate)
 	}
@@ -104,13 +104,6 @@ const fullPacket = fullFrame - frameHeader
 const mbit = 1_000_000 / 8
 
 func fullPackets(n int) []int { return slices.Repeat([]int{fullPacket}, n) }
-
-func TestConformanceCoalescing(t *testing.T) {
-	tr := coalescing(t, Options{})
-	for name, s := range map[string]transport.Shaping{"plain": {}, "random": shapings["random"], "buckets": shapings["buckets"]} {
-		t.Run(name, func(t *testing.T) { transporttest.Run(t, harness(t, tr, s)) })
-	}
-}
 
 // The cap is what the link sends in 5 ms: full records from 26.2 Mbit/s,
 // whole full packets' frames below, at least one, and one before a rate.
@@ -301,7 +294,7 @@ func TestARecordStaysWithinTheLargestBucket(t *testing.T) {
 func TestTheMeterCountsRecords(t *testing.T) {
 	var m transport.SendMeter
 	r := &records{}
-	tr := coalescing(t, Options{})
+	tr := newTransport(Options{})
 	tr.sent = &m
 	l := tr.newLink(r, r, transport.Shaping{}, unsentBound{}, nil)
 	observe(t, l, 100*mbit)
@@ -360,7 +353,7 @@ func TestAFailedLinkLosesWhatItHolds(t *testing.T) {
 
 // A full record is one TLS record on a real connection, both ways.
 func TestAFullRecordIsOneOnTheWire(t *testing.T) {
-	tr := coalescing(t, Options{})
+	tr := newTransport(Options{})
 	k := newKeys(t)
 	id, _ := shortIDs()
 	l := listenFor(t, tr, k, 0, peerLink(id))
@@ -450,7 +443,7 @@ func FuzzReadPacketAcrossRecords(f *testing.F) {
 // held buffer has grown.
 func TestWritingFramesAllocatesNothing(t *testing.T) {
 	c := newFarEnd()
-	l := coalescing(t, Options{}).newLink(c, c, transport.Shaping{}, unsentBound{}, nil)
+	l := newTransport(Options{}).newLink(c, c, transport.Shaping{}, unsentBound{}, nil)
 	observe(t, l, 100*mbit)
 	p := make([]byte, fullPacket)
 	run := func() {
@@ -467,5 +460,5 @@ func TestWritingFramesAllocatesNothing(t *testing.T) {
 }
 
 func BenchmarkWriterCoalescing(b *testing.B) {
-	benchmarkWriter(b, coalescing(b, Options{}), func(l *link) { observe(b, l, 100*mbit) })
+	benchmarkWriter(b, newTransport(Options{}), func(l *link) { observe(b, l, 100*mbit) })
 }

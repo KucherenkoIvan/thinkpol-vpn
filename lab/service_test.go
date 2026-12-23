@@ -133,6 +133,12 @@ func TestServiceUnderSystemd(t *testing.T) {
 	if got := dev.MustExec(t, "stat", "-c", "%a %U", "/usr/local/bin/thinkpol"); got != "755 root\n" {
 		t.Fatalf("the binary: %q", got)
 	}
+	// Reinstalled by its short name, which leads to the binary itself.
+	dev.MustExec(t, "/usr/local/bin/tpol", "service", "install", "-user=")
+	lab.Eventually(t, 30*time.Second, func() error {
+		_, err := execRead(dev, pollTimeout, "/usr/local/bin/tpol", "status")
+		return err
+	})
 	// A reload is SIGHUP to the agent: it reads the map again, and runs on.
 	dev.MustExec(t, "systemctl", "reload", "thinkpol.service")
 	for prop, want := range map[string]string{"NRestarts": "0\n", "ActiveState": "active\n"} {
@@ -429,6 +435,8 @@ esac
 				t.Errorf("%s is left: %v %s", p, err, res.Stderr)
 			}
 		}
+		// A link to nothing doesn't exist to -e.
+		dev.MustExec(t, "test", "!", "-L", "/usr/local/bin/tpol")
 		if res, _ := execResult(dev, execTimeout, "systemctl", "list-unit-files", "--no-legend", "thinkpol.service"); strings.TrimSpace(res.Stdout) != "" {
 			t.Errorf("systemd still knows the unit: %s", res.Stdout)
 		}
