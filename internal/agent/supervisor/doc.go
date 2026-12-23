@@ -216,9 +216,14 @@
 // by destination, protocol and port; a second rule matches the port as the
 // source, which is how a kernel looks up the way back of the dial's answers
 // for strict reverse-path filtering. The members' own rules are by source,
-// not by a mark, for the same reason: that lookup ignores marks. What is
-// from the interface's own addresses takes its table too, so the root
-// namespace's reset for a flow it doesn't know isn't sent by the uplink.
+// not by a mark, for the same reason: that lookup ignores marks, and asks
+// about the interface's own addresses, which so take its table too.
+//
+// What a site sends after its flow is gone here (the interface was down, the
+// supervisor killed) must not go out by the uplink either, nor what the
+// kernel says to the site about it: the root table drops both
+// (addExitGuard), by the interface's name, so it holds before the watcher
+// has seen the interface and while no supervisor runs.
 //
 // The table's unreachable default routes stay when the interface goes, and
 // the kernel takes its own with it. The watcher (watchWaysOut) also follows
