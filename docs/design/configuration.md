@@ -1,88 +1,167 @@
 # thinkpol-vpn — Configuration design
 
-Where a setting lives, who may change it, and which value wins. Decided in the owner's session on the API overview's findings F1, F2 and F8 ([verdicts](api-overview.md#verdicts-owner-2026-11-07)). TP-166 built the device file, TP-310 the node level's `config.json`, TP-048 the kill switch's toggles, TP-312 the ceiling over the map. The mechanism is in the `agent` package doc ("Configuration and logs", "A device's connection"). The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
-
-**A revision is being built:** [config-revision.md](config-revision.md) (r6, approved) replaces this model with four kinds of file in four places. `config.json`, its flags and the precedence below are already the revision's (TP-310); until its other tickets land, this file describes what runs.
+Where a setting lives, who may change it, and which value wins. It is the configuration revision (r6, approved by the owner 2026-12-11) as built; what isn't built yet, and the owner's decisions, are in [config-revision.md](config-revision.md). The mechanism is in the `agent` package doc. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
 ## Three levels
 
-Configuration has three levels (owner, 2026-11-07). Each narrows the one above it, never widens it.
+Each level narrows the one above it, never widens it (owner, 2026-11-07).
 
-| Level | Who sets it | Where it lives | What it holds |
+| Level | Who sets it | Where | What it holds |
 |---|---|---|---|
-| Network (the space) | the admin, through the controller | the signed map | everything the space decides; each node gets only its own part ([the signed map](control-plane.md#the-signed-map)) |
-| Node | the operator, as root | one root-owned file in the node's state directory | how this machine runs: operating settings only |
-| Device | a member, through the local API | a small file the service writes, next to `config.json` | the member's toggles on a device-type node |
+| Network (the space) | the admin | the signed map, of which a node opens only its own section ([control plane](control-plane.md#the-signed-map)) | everything the space decides |
+| Node | the operator, as root | `config.json` | how this machine runs: nothing about members, no history (PRD S1) |
+| Device | a member of the access group, through the local API | `preferences.pb` | the member's choices on this device |
 
-### Network level
+The map can only narrow what the node allows (owner, 2026-10-18): what it asks beyond `config.json` is left out and reported, and the rest is taken ([Map against config](config-revision.md#map-against-config-d1)).
 
-The signed map, as designed. Each node opens only its own section (S1). Nothing here changes it.
+## Four places
 
-### Node level
+Each is wiped for its own reason, and wiping one never touches another.
 
-Operator settings, in one file (owner, 2026-11-07): how this machine runs, nothing about members, no history (S1). It is **`config.json`** in the state directory (`/etc/thinkpol/` with TP-313), root's, 0600, written by hand, by `thinkpol config init` or by provisioning, never by the agent; `up` refuses (exit 78) one others may read or another user owns, and reads it once, at start. Its keys, their types, bounds and defaults are in [config-revision](config-revision.md#configjson); `thinkpol up -help` lists each with its flag.
+| Kind | Files | Linux | macOS | Written by | Wiping it means |
+|---|---|---|---|---|---|
+| Config | `config.json` | `/etc/thinkpol/` | `/private/etc/thinkpol/` | the operator: by hand, `config init` or `service install`; never the agent | no start until there is a new one |
+| Space | `node.key`, `space.pub`, `map.bin`, a server's `seeds/` | `/var/lib/thinkpol/space/` | `/private/var/lib/thinkpol/space/` | whoever provisions the node | leaving the space |
+| Preferences | `preferences.pb` | `/var/lib/thinkpol/` | `/private/var/lib/thinkpol/` | the service | every choice back to its default |
+| Cache, a device's only | `blobs/` | `/var/cache/thinkpol/` | `/private/var/db/thinkpol-cache/` | the agent | nothing: fetched again from peers |
 
-Without the file `up` exits 78 (TP-311). `thinkpol config init -mode tunnel|network|server` writes one with every key that has a default, `thinkpol config check` says what `up` would refuse in it, and `up -no-config` runs on the flags over the built-in defaults on purpose: a tunnel device with both transports, or, with `-mode server`, a server that must still be given its roles and transports by flags.
+- **Flags move them:** `-config` (the file), `-data` (the directory of `space/` and `preferences.pb`), `-cache` and `-map` (default `<data>/space/map.bin`). The service runs on the defaults.
+- **`crash-trace`**, a device service's stderr with its last run's crash, is in the data directory too. It isn't in a log directory: PRD S2 allows a device no log but this one, and `/var/log` is group-writable on Ubuntu.
+- **A server caches nothing on disk,** so a seized one exposes no list beyond the seeds it was given (owner, 2026-12-11). What its workers fetch stays in their memory.
+- **Per-boot records** (locks, the connect choice, macOS's route records) are in `/run/thinkpol/`, or `/private/var/db/thinkpol/`. Nobody wipes them by hand.
 
-What says where the node's files are (`-state`, `-map`, `-api-socket`, `-api-group`) or how it is run (`-service`, `-connect`) is a flag, never in the file.
+**One check for all.** Every place and file belongs to root (or the node's user), is writable by nobody else and is never a symlink, and so is every directory on the way from `/`. Nobody else may read a file, `space/`, `seeds/` or `blobs/` either (files 0600, directories 0700; owner, 2026-12-11). A failed check exits 78 naming the path; a list's own file that fails it is only not used. The one exception is `crash-trace`, which the service manager creates: the agent makes it 0600. A `space.key` or `recovery.key` in the data directory or `space/` is refused, as it can sign the space's maps; another unexpected name is reported and not used.
 
-### Device level
+## Sources and precedence
 
-The member's toggles on a device-type node (owner, 2026-11-07): connect-on-boot, the kill switch, allow-LAN and the rule preset (no captive-portal pause, owner, 2026-11-12). A member of the access group changes them through the local API, from the tray or the CLI, and the service stores them in a small file next to `config.json`. That file replaced `rules.local` (TP-166), and the first start after the change carries the stored preset over.
+A setting comes from the first of these that has it: a flag on `up`, `config.json`, the built-in default. Nothing is read from the environment, and a node says nothing about a variable it finds there (owner, 2026-12-13).
 
-**Connect-on-boot is a member's toggle** (owner, 2026-11-07). The service always starts at boot, and the stored toggle decides whether it connects. Changing it needs no root, and no longer rewrites the service definition.
+- **Every key of `config.json` has a flag** named after its path in kebab-case: `-dns.upstream`, `-transports.reality.redial.min-wait`. Lists are comma-separated. `thinkpol up -h` lists each with its default.
+- **Only a listing grants.** A transport or a server role is allowed by its key in the file, or by `-transports reality,udp` and `-server.roles relay,egress`, which replace the file's list. A sub-key flag of an entry neither lists exits 78.
+- **A transport's `options` are its plugin's,** which checks them. Their one flag, `-transports.<name>.options`, takes a JSON object whose keys go over the file's.
+- **Where the files are and how the node is run** are flags only, never in the file: the four above, `-api-socket`, `-api-group`, `-service`, `-connect`.
+- **A bad value in the file stops `up`** even when a flag overrides it.
 
-The file is **`device.json`** in the state directory (TP-166), 0600, written atomically by the service with every key (the kill switch's once a member set them), and by nothing else:
+**No `config.json` exits 78.** `up -no-config` runs without one on purpose: the flags over the defaults, a tunnel device with both transports; with `-mode server` the roles and the transports still have to be given. It is refused beside a file.
 
-| Key | Type | Set by | Default |
-|---|---|---|---|
-| `connect_on_boot` | true or false | `thinkpol connect-on-boot on\|off` (local API `SetConnectOnBoot`) | false (PRD D5) |
-| `rule_preset` | `"space"`, `"everything"` or `"all-but-domestic"` | `thinkpol rules preset` (`SetRulePreset`) | `"space"` |
-| `rules` | list of the device's own rules, `"match -> action"` | not yet settable through the API | none |
-| `kill_switch` | true or false; written once a member set it, until then the node's `device.defaults.kill_switch` holds | `thinkpol kill-switch on\|off` (`SetKillSwitch`) | the node's (false) |
-| `allow_lan` | true or false; written once a member set it, until then the node's `device.defaults.allow_lan` holds | `thinkpol allow-lan on\|off` (`SetAllowLAN`) | the node's (false) |
+**`thinkpol config init -mode tunnel|network|server`** writes a file with every key that has a default, and never over one. A server needs `-roles` and `-transports`, and on a bare host `-isolation supervisor`. `service install` takes the same flags and passes them on when there is no file. **`thinkpol config check`** exits 78 on what `up` would refuse in the file and the flags; it doesn't check the other places or the rest of the host.
 
-The service definition runs `thinkpol up -service` and carries no setting. `service connect-on-boot` and `service install -connect-on-boot` are refused with a message naming `thinkpol connect-on-boot`; an install over a definition it didn't write replaces it with a warning. The first start that finds a `rules.local` (and no `device.json`) writes its preset and rules into `device.json`, removes `rules.local` and logs it. A `device.json` that can't be read or parsed stops the node from starting, as `rules.local` did; so an older binary refuses a `device.json` holding keys it doesn't know, and a rollback needs the file removed (or the newer binary installed again).
+## config.json
 
-## Precedence and narrowing
+A device's:
 
-For a node setting the first source that sets it wins (owner, 2026-11-07):
+```json
+{
+  "mode": "tunnel",
+  "dns": { "upstream": ["192.0.2.53"] },
+  "device": { "defaults": { "kill_switch": true, "split_tunnel": "domestic-direct" } },
+  "transports": { "reality": {}, "udp": {} }
+}
+```
 
-1. flags on `up`;
-2. `config.json`;
-3. the built-in default.
+A server's:
 
-Nothing is read from the environment (TP-310). A flag given its default value still counts as set (TP-166). A bad value in `config.json` stops `up` even when a flag overrides it: the file is the operator's, and a mistake in it is never passed over.
+```json
+{
+  "mode": "server",
+  "server": {
+    "isolation": "container",
+    "relay": {},
+    "egress": { "dns_upstream": ["192.0.2.53"] }
+  },
+  "transports": { "reality": {} }
+}
+```
 
-The levels then combine by narrowing:
+| Key | Type | Example | Default | Bounds, notes |
+|---|---|---|---|---|
+| `mode` | enum | `"tunnel"` | none: required in a file | `tunnel`: everything into the tunnel but what the rules send direct. `network`: only the space's network, beside whatever else the host runs (below). `server`. The map never changes it |
+| `interface_name` | string | `"tp0"` | the platform's | 1–15 printable ASCII, no `/`, `:` or space, not `.` or `..` |
+| `log_level` | enum | `"info"` | `"info"` | `debug`, `info`, `warn`, `error` |
+| `dns.enabled` | bool | `true` | `true` | the node's resolver: in `tunnel` the OS resolves through it; in `network` only the space's names; an exit serves devices with it |
+| `dns.upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | what the OS used | a device's only, refused on a server (an exit's is `server.egress.dns_upstream`) |
+| `device.fail_closed_after_crash` | bool | `true` | `true` | the crash posture, as today; holds nothing in `network` |
+| `device.defaults.<preference>` | the preference's type | `"kill_switch": true` | the built-in default | the choice a member hasn't made, for any [preference](#preferencespb), and `routing_rules`, a list of `"match -> action"` ahead of the space's; each optional |
+| `server.isolation` | enum | `"container"` | `"container"` | `container`: the container the agent runs in isolates its one space; least rights; refused on a bare host (`/proc/sys/net` writable, or the host's network namespace). `supervisor`: the supervisor builds namespaces per space; several spaces; needs SYS_ADMIN |
+| `server.ingress` | object | `{}` | absent: forbidden | the role is allowed by being listed; no keys yet |
+| `server.relay` | object | `{}` | absent: forbidden | as above; relaying is explicit, no longer implied |
+| `server.egress` | object | `{}` | absent: forbidden | as above, with the two keys below |
+| `server.egress.private_prefixes` | list of prefixes | `["192.0.2.0/24"]` | none | private ranges the exit may still reach; no zone, no 4-in-6 |
+| `server.egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit's resolvers |
+| `links.failover` | enum | `"warm"` | `"dial"` | `dial`, `probe`, `warm`: what a dialed neighbour keeps beside its carrier ([link-health](link-health.md#failover-modes)) |
+| `transports.reality` | object | `{}` | absent: forbidden | listing it allows `reality` |
+| `transports.udp` | object | `{}` | absent: forbidden | listing it allows `udp` |
+| `transports.reality.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | core's; only `reality` can tell that a link is degraded: `min_wait` 10 s to 1 h, `max_attempts_h` 1 to 60 |
+| `transports.<name>.skip_when_degraded` | bool | `true` | `false` | core's: a degraded link may move to another endpoint |
+| `transports.<name>.options` | object | `{}` | `{}` | the plugin's own keys, validated by the plugin |
+| `transports.reality.options.connect_timeout` | duration | `"2s"` | `"2s"` | 500 ms to under 6 s (the dial's own timeout) |
+| `transports.reality.options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304 |
+| `transports.reality.options.loss_threshold_percent` | number | `4` | `4` | 0.5 to 50 |
+| `transports.reality.options.coalesce` | bool | `false` | `true` | writes queued frames as full records (TP-304) |
+| `transports.udp.options.max_send_mtu` | int | `1420` | 0: no cap | 0, or 756–65535, IPv6 terms (an IPv4 path MTU plus 20). A cap on what the map gives the link, else on 1460: it never raises either (the map's `link_mtu` does). Caps the outer datagrams of `udp` links only, and only what this node sends (RR70) |
 
-- **The map can only narrow what the node allows.** What a map asks beyond `config.json` is left out and reported, and the rest of the map is taken ([config-revision](config-revision.md#map-against-config-d1), TP-312).
-- **Device toggles choose within what the node and the map allow** (owner, 2026-11-07).
+**Refused at start (exit 78):** a section of the other mode, no transport listed, a server with no role, `device.defaults.kill_switch: true` in `network` mode.
+
+**`network` mode** takes only the space's own network into the tunnel ([routing](routing.md)): the rules and the split tunnel route nothing, and there is no kill switch or IPv6 guard. A stored `kill_switch` that is on isn't enforced there, and the status says so.
+
+**Not acting yet:** `links.failover`, `device.defaults.failover` and `skip_when_degraded` are only checked, until [TP-325](link-health.md#what-tp-325-adds). What the other link settings do: [link-health](link-health.md#configuration).
+
+## The space directory
+
+The three files are the node's membership; a server's seeds (its space's lists, provisioned by the admin, each file named by its SHA-256) are part of what the admin gave it. Key files are text, one `field: value` a line. Keygen's admin-side files are written the same way:
+
+| File | Field | Value |
+|---|---|---|
+| `node.key` | `node-id` | 8 bytes, hex |
+| `node.key` | `map-private-key` | X25519, 32 bytes, hex |
+| `node.key` | `wireguard-private-key` | Curve25519, 32 bytes, hex |
+| `space.pub` | `space-id` | 16 bytes, hex |
+| `space.pub` | `signing-public-key` | Ed25519, 32 bytes, hex |
+| `space.pub` | `recovery-public-key` | Ed25519, 32 bytes, hex |
+| `<name>.pub` (builder) | `node-id`, `map-public-key`, `wireguard-public-key` | as above, public |
+| `space.key` (builder) | `space-id`, `ipv6-network`, `signing-private-key` | Ed25519 seed; the network a prefix |
+| `recovery.key` (offline) | `space-id`, `recovery-private-key` | Ed25519 seed |
+
+**Typed values.** Each key value starts with its kind: `tpnid:`, `tpmapsk:`, `tpmappk:`, `tpwgsk:`, `tpwgpk:`, `tpsid:`, `tpsignsk:`, `tpsignpk:`, `tprecsk:`, `tprecpk:`. A value of another kind than its field's is refused, so a key pasted into the wrong line is never used.
+
+Keys are made on the node, never copied off it, and never go in the other files (owner, 2026-11-07). Rotating them, revoking a seized node and sealing them in the OS keystore come later ([node safety](security.md#node-safety)).
+
+## preferences.pb
+
+What the member chose on this device: binary protobuf, written whole and atomically by the service, and by nothing else. A choice the member hasn't made is `config.json`'s `device.defaults`, else the built-in default.
+
+| Field | Set by | Built-in default |
+|---|---|---|
+| `connect_on_boot` | `thinkpol connect-on-boot on\|off` | off (PRD D5) |
+| `split_tunnel` | `thinkpol split-tunnel space\|off\|domestic-direct` | `space` |
+| `kill_switch` | `thinkpol kill-switch on\|off` | off (PRD D4) |
+| `allow_lan` | `thinkpol allow-lan on\|off` | off |
+
+- **`split_tunnel`:** `space` is what the space's rules say. `off` sends everything but the local ranges into the tunnel. `domestic-direct` is `off` with the space's domestic list going direct: the home country's, also for a member travelling abroad, which is a known limitation.
+- **A newer binary's choices survive an older one:** the service edits the message as it read it, so a field it doesn't know stays in the file. A `split_tunnel` it doesn't know runs as `off`, with nothing around the tunnel.
+- **A file that doesn't decode stops the start** (78): read as no choices, it could turn the kill switch off. Removing it puts every choice back to its default.
 
 ## File formats
 
-- **One format, JSON,** for `config.json` and the device file alike (owner, 2026-11-07). `config.json` nests and holds lists, and one format is simpler than two. JSON has no comments, so `thinkpol up -help` lists every key and its default.
-- **An unknown key is an error** (TP-166): `up` exits with EX_CONFIG (78) and names the key, so a typo never reads as a default. So are a key given twice (encoding/json would keep the last), a key of another case (encoding/json would match it), a null (encoding/json would read it as the default: leave the key out instead), a value of the wrong type or out of range, invalid JSON, more than one object, and an empty file. `config.json` needs at least its `mode` and its transports; `{}` is a `device.json` without settings. The same strict reading applies to `device.json`, where a mistake stops the node from starting.
-- **Linux systemd drop-ins are unsupported** (owner, 2026-11-07). `diag` reports one if it finds it, since a drop-in can replace the command line, and with it what `config.json` says: `service_drop_ins.paths` lists every `thinkpol.service.d/*.conf` and `service.d/*.conf` on systemd's system unit search path, in its order (`systemctl set-property` writes under `/etc/systemd/system.control`) (TP-166), to the group too.
+- **`config.json` is read strictly.** An unknown key, a key twice or in another case, a null, a wrong type, a value out of bounds, more than one object and an empty file each exit 78 naming the key, so a typo never reads as a default.
+- **Linux systemd drop-ins are unsupported** (owner, 2026-11-07): one can replace the command line, and with it what `config.json` says. `diag` lists any it finds on systemd's unit search path (`service_drop_ins.paths`), to the group too.
 
 ## When a change takes effect
 
-| Setting | Level | Takes effect |
-|---|---|---|
-| rule preset | device | at once: the call returns once the node stored it and its data plane follows it; with no data plane running, once stored, for the next start (a stopped node's call is refused as `not_running`, the preset stored all the same). Until then neither `device.json` nor the status shows it, and a call given up before the node took it changes nothing. If laying it out fails, it stays stored and is retried, and the call is refused by where the failure left the router: before the router took it, the router keeps the preset it had and the status shows the new one as not enforced yet (`rule_preset_not_enforced`); after (an exit's device, or the OS routing table), the router enforces the new preset with the rest missing, and the status shows it enforced and incomplete (`rule_preset_incomplete`) |
-| connect-on-boot | device | at the next boot; a start later in the same boot, and the running node, are left as they are |
-| kill switch, allow-LAN | device | at once: the call returns once the node put the kill switch in place or removed it (TP-048) |
-| `config.json`'s settings | node | at the next start of `up` (TP-166: none is reloaded while running; SIGHUP re-reads only the map) |
+| What | When |
+|---|---|
+| `config.json` | at the next start of `up`; SIGHUP re-reads only the map |
+| `split-tunnel` | at once: the call returns once the node stored it and its data plane follows it. A stopped node stores it for its next start and answers `not_running`. If laying it out fails, it stays stored and is retried: `split_tunnel_not_enforced` while the router still has the old one, `split_tunnel_incomplete` once it enforces the new one with the rest missing |
+| `connect-on-boot` | at the next boot |
+| `kill-switch`, `allow-lan` | at once |
 
-A binary update (`thinkpol service update`, TP-298) changes no setting: it replaces `/usr/local/bin/thinkpol`, keeps the replaced binary at `/usr/local/bin/thinkpol.previous` for `-rollback`, and restarts the agent, which reads `config.json` and `device.json` as any start does. It never writes `config.json`, `device.json`, the state directory, the map or the keys, so a rollback to a binary that refuses a newer `device.json` still needs the file fixed as above ([api-overview-reference.md](api-overview-reference.md#service-update)).
+**Updating the binary** (`thinkpol service update`) writes none of the four places. Going back to an older one needs any key it doesn't know removed from `config.json`; `preferences.pb` needs nothing.
+
+**Nothing of the old layout is read or looked for** (owner, 2026-12-13): not `node.json`, `device.json`, `rules.local`, old key files, or files left in the old places. The [runbook](../runbook-pre-controller.md#moving-a-space-to-this-release) moves a node by hand.
 
 ## Node groups (proposal)
 
-**Proposal, not confirmed by the owner.** Node groups are planned, with hop groups and the controller, and may carry settings too. The orchestrator's recommendation: groups are a controller-side abstraction. Settings resolve as space defaults, then the group, then the node, and the result is compiled into each node's part of the map. Nodes never see groups, only resolved values (S1). The proposal waits for the owner's answer (TP-035).
-
-## Keys
-
-Keys stay as designed (owner, 2026-11-07): generated on the node, kept in the root-only state directory, never copied off. They are not settings and never go in either file. Key rotation, revoking a seized node and sealing device keys in the OS keystore are documented now and built after the concept is proven ([node safety](security.md#node-safety)).
+**Not confirmed by the owner** (TP-035). Groups would be the controller's alone: settings resolve as space defaults, then the group, then the node, into each node's part of the map, and nodes never see a group (S1).
 
 ## Open questions
 
@@ -91,8 +170,6 @@ From the orchestrator's review, not decided:
 - How to show a setting's effective value and the source it came from.
 - Per-space settings on a node that serves several spaces, and a shared node owner's ceiling over a guest space.
 - Per-link transport settings living in the map.
-- A schema version for the files (unknown keys are refused, TP-166).
 - A network-level minimum the admin can require (e.g. the kill switch on) that a member can't turn off.
 - The initial settings an invite carries.
 - Settings per OS user versus per device on a shared computer.
-- Windows paths and ACLs for both files (M5). Proposed in [windows.md](windows.md): the binary and `wintun.dll` in `%ProgramFiles%\thinkpol\` (SYSTEM and Administrators write, checked like `BinaryPath`'s directory); state (`config.json`, `device.json`, keys, `map.bin`, `blobs\`, `crash-trace`) in `%ProgramData%\thinkpol\` and runtime records in its `run\`, both with a protected DACL for SYSTEM and Administrators only; the boot session in the volatile key `HKLM\SOFTWARE\thinkpol\Boot`; the local API at `\\.\pipe\ProtectedPrefix\Administrators\thinkpol\api`.

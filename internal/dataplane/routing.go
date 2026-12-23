@@ -15,10 +15,10 @@ import (
 // RuleStatus quotes nothing from the rules: skipped rules are named by origin
 // and position.
 type RuleStatus struct {
-	// Preset is the device's own choice, even when the map can't build it
-	// (PresetUnavailable).
-	Preset            rules.Preset
-	PresetUnavailable bool
+	// SplitTunnel is the device's own choice, even when the map can't build it
+	// (SplitTunnelUnavailable).
+	SplitTunnel            rules.SplitTunnel
+	SplitTunnelUnavailable bool
 	// Direct4 and Direct6 count the prefixes that go around the tunnel.
 	Direct4, Direct6 int
 	// Skipped are the rules not enforced as written.
@@ -103,11 +103,11 @@ func ruleInputOf(s netmap.Section) *ruleInput {
 
 // compileRules's result routes nothing until the next layout and router table.
 // A preset the map can't build, or whose chain can't carry traffic, fails
-// closed and is reported as ErrPresetUnavailable.
+// closed and is reported as ErrSplitTunnelUnavailable.
 func (e *Engine) compileRules(s *ruleInput, networks []netip.Prefix) error {
 	entries, err := rules.Effective(s.rules, s.presets, e.ownRules)
-	if _, ok := e.chainExit[s.presets.Chain]; err == nil && e.ownRules.Preset != rules.PresetSpace && !ok {
-		err = fmt.Errorf("%w: chain unavailable", rules.ErrPresetUnavailable)
+	if _, ok := e.chainExit[s.presets.Chain]; err == nil && e.ownRules.SplitTunnel != rules.SplitTunnelSpace && !ok {
+		err = fmt.Errorf("%w: chain unavailable", rules.ErrSplitTunnelUnavailable)
 	}
 	standIns := make(map[[32]byte]bool)
 	t := rules.Compile(entries, rules.Options{
@@ -132,7 +132,7 @@ func (e *Engine) compileRules(s *ruleInput, networks []netip.Prefix) error {
 	for _, c := range t.Chains() {
 		e.usedExits[e.chainExit[c]] = true
 	}
-	e.ruleStatus = RuleStatus{Preset: e.ownRules.Preset, PresetUnavailable: err != nil, Skipped: slices.Clone(t.Skipped())}
+	e.ruleStatus = RuleStatus{SplitTunnel: e.ownRules.SplitTunnel, SplitTunnelUnavailable: err != nil, Skipped: slices.Clone(t.Skipped())}
 	for f, a := range t.Background() {
 		if a.Kind == netmap.ActionChain {
 			e.ruleStatus.DefaultExits[f] = e.chainExit[a.Chain]
@@ -220,7 +220,7 @@ func (e *Engine) ruleRoutes(egresses map[string]*router.Egress) []router.Route {
 }
 
 // SetRules enforces l at once, without waiting for a map. A preset the map
-// can't build fails closed and is reported with rules.ErrPresetUnavailable.
+// can't build fails closed and is reported with rules.ErrSplitTunnelUnavailable.
 // When laying the result out fails, the engine keeps l all the same for the
 // next Apply; Status's Rules say what the router enforces meanwhile.
 func (e *Engine) SetRules(l rules.Local) error {

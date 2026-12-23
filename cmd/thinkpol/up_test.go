@@ -16,19 +16,29 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/devmap"
 )
 
-// m0State makes the lab's M0 keys and map and lays out node's state
-// directory the way TP-012 does: its own key, the space's trust, the map.
-func m0State(t *testing.T, node string) (state, keys string) {
+// at locates the node m0Node laid out under dir.
+func at(dir string, args ...string) []string {
+	return append([]string{"-config", configPath(dir), "-data", dir + "/data", "-cache", dir + "/cache"}, args...)
+}
+
+func configPath(dir string) string { return filepath.Join(dir, "etc", agent.ConfigFile) }
+func mapPath(dir string) string {
+	return filepath.Join(dir, "data", agent.SpaceDir, agent.MapFileName)
+}
+
+// m0Node makes the lab's M0 keys and map and lays out node's space under dir: its
+// own key, the space's trust, the map.
+func m0Node(t *testing.T, node string) (dir, keys string) {
 	t.Helper()
-	dir := trusteddirtest.TempDir(t)
+	dir = trusteddirtest.TempDir(t)
 	keys, mapFile := filepath.Join(dir, "keys"), filepath.Join(dir, "map.bin")
 	t.Setenv("SERVER_1_IPV4", "192.0.2.10")
 	t.Setenv("SERVER_1_IPV6", "2001:db8::10")
 	mustRunCLI(t, "dev", "keygen", "space", "-out", keys)
 	mustRunCLI(t, "dev", "keygen", "node", "-out", keys, "server-1", "device-a", "device-b")
 	mustRunCLI(t, "dev", "map", "build", "-keys", keys, "-out", mapFile, "../../lab/maps/m0.yaml")
-	state = filepath.Join(dir, "state")
-	if err := os.Mkdir(state, 0o700); err != nil {
+	space := filepath.Dir(mapPath(dir))
+	if err := os.MkdirAll(space, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for from, to := range map[string]string{
@@ -36,15 +46,11 @@ func m0State(t *testing.T, node string) (state, keys string) {
 		filepath.Join(keys, devmap.TrustFile): agent.TrustFile,
 		mapFile:                               agent.MapFileName,
 	} {
-		perm := os.FileMode(0o644)
-		if to == agent.NodeKeyFile {
-			perm = 0o600
-		}
-		if err := os.WriteFile(filepath.Join(state, to), readTestFile(t, from), perm); err != nil {
+		if err := os.WriteFile(filepath.Join(space, to), readTestFile(t, from), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return state, keys
+	return dir, keys
 }
 
 // `thinkpol up` reads what `dev keygen` and `dev map build` write, and
@@ -63,11 +69,11 @@ func TestUpRunsANodeAsADeviceUnlessToldOtherwise(t *testing.T) {
 		{"a server by its flags", "server-1", "", []string{"-no-config", "-mode", "server", "-server.roles", "relay", "-transports", "udp"}, agent.ModeServer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			state, _ := m0State(t, tc.node)
+			node, _ := m0Node(t, tc.node)
 			if tc.file != "" {
-				writeConfigFile(t, state, tc.file)
+				writeConfigFile(t, node, tc.file)
 			}
-			cfg, err := upConfig("up", env{}, append([]string{"-state", state, "-api-socket", ""}, tc.args...))
+			cfg, err := upConfig("up", env{}, at(node, append([]string{"-api-socket", ""}, tc.args...)...))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -83,14 +89,14 @@ func TestUpRunsANodeAsADeviceUnlessToldOtherwise(t *testing.T) {
 }
 
 func TestUpRefusesAnInvalidMap(t *testing.T) {
-	state, keys := m0State(t, "device-a")
-	path := filepath.Join(state, agent.MapFileName)
+	node, keys := m0Node(t, "device-a")
+	path := mapPath(node)
 	env := readTestFile(t, path)
 	env[len(env)/2] ^= 1
-	if err := os.WriteFile(path, env, 0o644); err != nil {
+	if err := os.WriteFile(path, env, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, stdout, stderr := runCLI(t, "up", "-state", state, "-no-config")
+	code, stdout, stderr := runCLI(t, append([]string{"up"}, at(node, "-no-config")...)...)
 	if code != 1 || !strings.Contains(stderr, "is not a valid map") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
@@ -108,8 +114,8 @@ func TestUpRefusesAnUnsupportedHost(t *testing.T) {
 		nodes, refusal = []string{"server-1"}, "server mode needs Linux"
 	}
 	for _, node := range nodes {
-		state, keys := m0State(t, node)
-		args := []string{"up", "-state", state, "-no-config"}
+		dir, keys := m0Node(t, node)
+		args := append([]string{"up"}, at(dir, "-no-config")...)
 		if node == "server-1" {
 			// Without it, a device: one that would run here.
 			args = append(args, "-mode", "server", "-server.roles", "relay", "-transports", "udp")
@@ -142,7 +148,7 @@ func noSecrets(t *testing.T, keys, out string) {
 // each with its default.
 func TestUpHelpListsTheFlags(t *testing.T) {
 	code, _, stderr := runCLI(t, "up", "-h")
-	for _, want := range []string{"  -state value", "  -api-socket", "  -mode ", "  -transports.reality.redial.min-wait", "(default 2m)"} {
+	for _, want := range []string{"  -config value", "  -data value", "  -cache value", "  -api-socket", "  -mode ", "  -transports.reality.redial.min-wait", "(default 2m)"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("exit %d, help misses %q:\n%s", code, want, stderr)
 		}
@@ -154,8 +160,8 @@ func TestUpHelpListsTheFlags(t *testing.T) {
 
 // up reads no variable for a setting or a location.
 func TestUpReadsNoVariables(t *testing.T) {
-	state, _ := m0State(t, "device-a")
-	want, err := upConfig("up", env{}, []string{"-state", state, "-no-config"})
+	node, _ := m0Node(t, "device-a")
+	want, err := upConfig("up", env{}, at(node, "-no-config"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +172,7 @@ func TestUpReadsNoVariables(t *testing.T) {
 	} {
 		t.Setenv(k, v)
 	}
-	if got, err := upConfig("up", env{}, []string{"-state", state, "-no-config"}); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := upConfig("up", env{}, at(node, "-no-config")); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("with old variables set: %+v, %v, want %+v", got, err, want)
 	}
 }
@@ -175,7 +181,7 @@ func TestUpReadsNoVariables(t *testing.T) {
 // wrong in; a flag it doesn't have is a usage error (64). The relative
 // socket stops up short of running on this host should a check be lost.
 func TestUpRefusesBadFlags(t *testing.T) {
-	state, _ := m0State(t, "device-a")
+	node, _ := m0Node(t, "device-a")
 	for name, tc := range map[string]struct {
 		args []string
 		code int
@@ -188,7 +194,7 @@ func TestUpRefusesBadFlags(t *testing.T) {
 		"an old setting flag":                         {[]string{"-link-mtu", "1400"}, exitUsage, "-link-mtu"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			code, _, stderr := runCLI(t, append([]string{"up", "-state", state, "-no-config", "-api-socket", "api.sock"}, tc.args...)...)
+			code, _, stderr := runCLI(t, append(append([]string{"up"}, at(node, "-no-config", "-api-socket", "api.sock")...), tc.args...)...)
 			if code != tc.code || !strings.Contains(stderr, tc.want) {
 				t.Errorf("exit %d, stderr %q", code, stderr)
 			}
@@ -200,13 +206,13 @@ func TestUpRefusesBadFlags(t *testing.T) {
 // the settings of its config.json: what install writes as the command
 // line, read by up, gives them.
 func TestTheServiceRunsOnConfigJSON(t *testing.T) {
-	state, _ := m0State(t, "device-a")
-	writeConfigFile(t, state, deviceSampleConfig)
-	want, err := upConfig("up", env{}, []string{"-state", state, "-service"})
+	node, _ := m0Node(t, "device-a")
+	writeConfigFile(t, node, deviceSampleConfig)
+	want, err := upConfig("up", env{}, at(node, "-service"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !want.KillSwitch || !want.FailClosedAfterCrash || !want.Service {
+	if !want.Defaults.KillSwitch || !want.FailClosedAfterCrash || !want.Service {
 		t.Fatalf("the sample's settings: %+v", want)
 	}
 	def := service.Definition{Binary: service.BinaryPath, CrashTrace: agent.CrashTracePath()}
@@ -222,7 +228,7 @@ func TestTheServiceRunsOnConfigJSON(t *testing.T) {
 		if len(args) < 2 || args[0] != service.BinaryPath || args[1] != "up" {
 			t.Fatalf("%s runs %q", name, args)
 		}
-		if got, err := upConfig("up", env{}, append(args[2:], "-state", state)); err != nil || !reflect.DeepEqual(got, want) {
+		if got, err := upConfig("up", env{}, append(args[2:], at(node)...)); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %q gives %+v, %v, want %+v", name, args, got, err, want)
 		}
 	}

@@ -8,7 +8,7 @@ repo: thinkpol-vpn
 size: L
 needs_human: macos
 depends_on: []
-refs: [D4, D5, S1, docs/design/configuration.md#three-levels, docs/design/configuration.md#precedence-and-narrowing]
+refs: [D4, D5, S1, docs/design/configuration.md#three-levels, docs/design/configuration.md#sources-and-precedence]
 owner: "agent-tp-166"
 branch: "tp-166-node-and-device-settings"
 ---

@@ -178,8 +178,8 @@ func sizesOf(writes [][]byte) (sizes []int) {
 }
 
 // TestWithCoalesceOffARecordIsOneFrame: a link whose option coalesce is
-// off writes each frame as a record of its own, of the
-// frame's size or MinRecord, also behind a blocked writer on a fast path,
+// off writes each frame as a record of its own, of the frame's size or
+// MinRecord, also behind a blocked writer on a fast path,
 // where one with the option on writes the same frames as full records.
 func TestWithCoalesceOffARecordIsOneFrame(t *testing.T) {
 	off := writesUnderLoad(t, recordPerPacket(t))

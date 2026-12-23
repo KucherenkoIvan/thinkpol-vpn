@@ -162,9 +162,7 @@ func curlNoConnection(res lab.Result) bool {
 // "couldn't connect" (curlNoConnection), anything else an error (an
 // unknown state, never a pass).
 func curlFrom(n *lab.Node, maxTime time.Duration, args ...string) (bool, string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), maxTime+5*time.Second)
-	defer cancel()
-	res, err := n.Exec(ctx, append([]string{"curl", "-sS", "--max-time", fmt.Sprint(int(maxTime.Seconds()))}, args...)...)
+	res, err := execResult(n, execTimeout, append([]string{"curl", "-sS", "--max-time", fmt.Sprint(int(maxTime.Seconds()))}, args...)...)
 	out := res.Stdout + res.Stderr
 	switch {
 	case err == nil:

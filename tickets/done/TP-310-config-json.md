@@ -7,7 +7,7 @@ stream: core
 repo: thinkpol-vpn
 size: L
 depends_on: []
-refs: [docs/design/config-revision.md#configjson, docs/design/config-revision.md#sources-and-precedence, docs/design/link-health.md#configuration]
+refs: [docs/design/configuration.md#configjson, docs/design/configuration.md#sources-and-precedence, docs/design/link-health.md#configuration]
 owner: "tp-310-impl"
 branch: "tp-310-config-json"
 ---

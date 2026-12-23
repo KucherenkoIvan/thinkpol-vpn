@@ -14,6 +14,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // KillSwitch is the host's kill switch (an nftables table on Linux, a pf anchor
@@ -25,7 +26,7 @@ type KillSwitch interface {
 }
 
 type KillSwitchStatus struct {
-	// On and AllowLAN are the device file's toggles, else the node's
+	// On and AllowLAN are the member's choices, else config.json's
 	// defaults.
 	On, AllowLAN bool
 	// Active: the rules are meant to be in place now (On, or the crash
@@ -86,13 +87,9 @@ func (k *killSwitchKeeper) warnLeftInPlace() {
 	}
 }
 
-// crashPresets are the presets whose devices fail closed after a crash
-// with the kill switch off (PRD D4, "Crash posture").
-var crashPresets = []rules.Preset{rules.PresetEverything, rules.PresetAllButDomestic}
-
 type killSwitchSettings struct {
 	on, allowLAN, failClosed bool
-	preset                   rules.Preset
+	splitTunnel              rules.SplitTunnel
 	routeScope               routetable.RouteScope
 	// marked: the links' sockets pass the kill switch by their mark (Linux),
 	// before its DNS refusals; without it (macOS) DNS to an entry that serves
@@ -115,8 +112,10 @@ type killSwitchView struct {
 	due bool
 }
 
+// active: with the toggle off, a device whose split tunnel isn't the space's still
+// fails closed after a crash (PRD D4, "Crash posture").
 func (s killSwitchSettings) active(meantUp bool) bool {
-	return s.routeScope != routetable.RouteScopeOverlay && (s.on || s.failClosed && meantUp && slices.Contains(crashPresets, s.preset))
+	return s.routeScope != routetable.RouteScopeOverlay && (s.on || s.failClosed && meantUp && s.splitTunnel != rules.SplitTunnelSpace)
 }
 
 // refused: the toggle is on where the route scope refuses a kill switch.
@@ -310,17 +309,9 @@ func (s killSwitchSettings) notApplied() KillSwitchStatus {
 }
 
 func (n *Node) killSwitchSettings() killSwitchSettings {
-	n.settingsMu.Lock()
-	defer n.settingsMu.Unlock()
-	s := killSwitchSettings{on: n.cfg.KillSwitch, allowLAN: n.cfg.AllowLAN, failClosed: n.cfg.FailClosedAfterCrash, preset: n.device.Rules.Preset, marked: linksMarked,
-		routeScope: n.cfg.RouteScope}
-	if v := n.device.KillSwitch; v != nil {
-		s.on = *v
-	}
-	if v := n.device.AllowLAN; v != nil {
-		s.allowLAN = *v
-	}
-	return s
+	d := n.settings()
+	return killSwitchSettings{on: d.KillSwitch, allowLAN: d.AllowLAN, failClosed: n.cfg.FailClosedAfterCrash, splitTunnel: d.Rules.SplitTunnel,
+		marked: linksMarked, routeScope: n.cfg.RouteScope}
 }
 
 // enforceKillSwitch is called only by the goroutine that runs a device.
@@ -358,23 +349,21 @@ func (n *Node) SetKillSwitch(ctx context.Context, on bool) error {
 	if on && n.cfg.RouteScope == routetable.RouteScopeOverlay {
 		return ErrKillSwitchOverlayRoutes
 	}
-	return n.setToggle(ctx, func(s *DeviceSettings) { s.KillSwitch = &on }, "kill switch set", "kill_switch", on)
+	return n.setToggle(ctx, func(p *preferencesv1.Preferences) { p.KillSwitch = &on }, "kill switch set", "kill_switch", on)
 }
 
 // SetAllowLAN sets whether a device's kill switch lets the LAN out, as
 // SetKillSwitch does.
 func (n *Node) SetAllowLAN(ctx context.Context, on bool) error {
-	return n.setToggle(ctx, func(s *DeviceSettings) { s.AllowLAN = &on }, "allow-LAN set", "allow_lan", on)
+	return n.setToggle(ctx, func(p *preferencesv1.Preferences) { p.AllowLan = &on }, "allow-LAN set", "allow_lan", on)
 }
 
-func (n *Node) setToggle(ctx context.Context, set func(*DeviceSettings), msg, key string, on bool) error {
+func (n *Node) setToggle(ctx context.Context, set func(*preferencesv1.Preferences), msg, key string, on bool) error {
 	if n.Mode() == ModeServer {
 		return ErrServerMode
 	}
 	n.settingsMu.Lock()
-	next := n.device
-	set(&next)
-	err := n.storeDevice(next)
+	err := n.setPreference(set)
 	n.settingsMu.Unlock()
 	if err != nil {
 		return err

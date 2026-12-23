@@ -24,7 +24,7 @@ func runRollback(_ context.Context, e env, args []string) error {
 	if fs.NArg() > 0 {
 		return errUsage
 	}
-	r, err := agent.Rollback(platform(), agent.DefaultStateDir)
+	r, err := agent.Rollback(platform(), agent.DefaultConfig())
 	if perr := r.Print(e.stdout); perr != nil {
 		return errors.Join(err, perr)
 	}

@@ -14,7 +14,7 @@
 // # Roles
 //
 // Servers serve. A server's worker holds the header's whole set: from the
-// seeds in its state directory, which the supervisor sends it, or fetched
+// seeds it was provisioned with, which the supervisor sends it, or fetched
 // from other servers. It answers on its own overlay addresses, only to its
 // WireGuard peers, and only for blobs it holds, all of which a signed map
 // of its space listed.

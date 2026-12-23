@@ -54,7 +54,7 @@ paths:
 	for _, n := range []*lab.Node{server, devA, devB} {
 		space.install(t, n, n.Name, withB)
 	}
-	server.WriteFile(t, stateDir+"/config.json", []byte(`{"mode": "server", "server": {"isolation": "supervisor", "ingress": {}}, "transports": {"udp": {}}}`))
+	writePrivate(t, server, configPath, []byte(`{"mode": "server", "server": {"isolation": "supervisor", "ingress": {}}, "transports": {"udp": {}}}`))
 	// held: server-1 runs map version without what its config doesn't list.
 	held := func(version string) {
 		t.Helper()

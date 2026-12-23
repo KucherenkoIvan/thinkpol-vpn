@@ -30,14 +30,16 @@ const (
 // carries over from FileConfig, the one place they are named, bounded and
 // defaulted.
 type Config struct {
-	StateDir string `flag:"state" help:"state directory: node.key, space.pub, map.bin and config.json"`
-	MapFile  string `flag:"map" help:"the map file, if not map.bin in the state directory"`
-	NoConfig bool   `flag:"no-config" help:"run on the built-in defaults (mode tunnel, both transports) with no config.json; refused if there is one"`
+	ConfigPath string `flag:"config" help:"the operator's settings, config.json"`
+	DataDir    string `flag:"data" help:"the data directory: space/ (node.key, space.pub, map.bin, a server's seeds/), preferences.pb and crash-trace"`
+	CacheDir   string `flag:"cache" help:"a device's cache, fetched again when it is gone; a server keeps none"`
+	MapFile    string `flag:"map" help:"the map file, if not space/map.bin in the data directory"`
+	NoConfig   bool   `flag:"no-config" help:"run on the built-in defaults (mode tunnel, both transports) with no config.json; refused if there is one"`
 	// Connect is not read with Service, or on a server, which always serves
 	// its spaces.
 	Connect bool `flag:"connect" help:"a device connects when it starts; otherwise it waits for thinkpol connect (not read with -service)"`
 	// Service: the device keeps its connect choice for the boot
-	// (ConnectRecord), and its connect-on-boot (DeviceFile) decides the
+	// (ConnectRecord), and its connect-on-boot (DeviceSettings) decides the
 	// boot's first start.
 	Service   bool   `flag:"service" help:"run as the host's service: the device's connect-on-boot decides a boot's first start, a later start in the same boot comes back as the device was left"`
 	APISocket string `flag:"api-socket" help:"the local API's socket, in a directory of its own; empty: no local API"`
@@ -70,16 +72,16 @@ type Config struct {
 	// otherwise refuses them as private or provider networks: a network that
 	// is this node's internet.
 	EgressAllowed []netip.Prefix
-	// KillSwitch and AllowLAN hold until a member sets them through the local
-	// API (DeviceFile).
-	KillSwitch, AllowLAN bool
+	// Defaults are a device's choices until a member makes their own through the
+	// local API (PreferencesFile).
+	Defaults DeviceSettings
 	// RouteScope is what a device takes into the tunnel: everything (mode
 	// tunnel) or the other nodes' overlay addresses alone (mode network),
-	// where the rules, chains and rule preset don't apply and there is no kill
+	// where the rules, chains and split tunnel don't apply and there is no kill
 	// switch or IPv6 leak guard.
 	RouteScope routetable.RouteScope
 	// FailClosedAfterCrash keeps the kill switch's rules in place after a
-	// crash under the "everything" and "all but domestic" presets even with
+	// crash with split tunnel "off" or "domestic-direct" even with
 	// the toggle off (PRD D4, "Crash posture").
 	FailClosedAfterCrash bool
 	// LossRedial is transports.reality.redial
@@ -93,7 +95,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{StateDir: DefaultStateDir, Connect: true, APISocket: DefaultAPISocket(), APIGroup: "thinkpol"}
+	return Config{ConfigPath: DefaultConfigPath, DataDir: DefaultDataDir, CacheDir: DefaultCacheDir, Connect: true, APISocket: DefaultAPISocket(), APIGroup: "thinkpol"}
 }
 
 // ConfigError is a configuration `thinkpol up` can't run with. The command
@@ -130,15 +132,19 @@ func (c Config) MapPath() string {
 	if c.MapFile != "" {
 		return c.MapFile
 	}
-	return filepath.Join(c.StateDir, MapFileName)
+	return filepath.Join(c.spaceDir(), MapFileName)
 }
+
+func (c Config) spaceDir() string { return filepath.Join(c.DataDir, SpaceDir) }
+func (c Config) seedDir() string  { return filepath.Join(c.spaceDir(), SeedDir) }
+func (c Config) blobDir() string  { return filepath.Join(c.CacheDir, BlobDir) }
 
 // Validate checks how a node is located and run; the settings are checked in
 // ApplySettings.
 func (c Config) Validate() error {
 	var errs []error
-	if c.StateDir == "" {
-		errs = append(errs, errors.New("no state directory"))
+	if c.DataDir == "" || c.CacheDir == "" {
+		errs = append(errs, errors.New("no data or cache directory"))
 	}
 	if c.Mode != ModeDevice && c.Mode != ModeServer {
 		errs = append(errs, fmt.Errorf("mode %q: want %s or %s", c.Mode, ModeDevice, ModeServer))

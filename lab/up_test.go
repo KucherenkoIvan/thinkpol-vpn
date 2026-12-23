@@ -4,9 +4,12 @@ package lab_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net/netip"
+	"path"
 	"regexp"
 	"strings"
 	"testing"
@@ -15,7 +18,33 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-const stateDir = "/var/lib/thinkpol"
+// Where a node's files are (docs/design/configuration.md "Four places").
+const (
+	configPath = "/etc/thinkpol/config.json"
+	dataDir    = "/var/lib/thinkpol"
+	spaceDir   = dataDir + "/space"
+	seedDir    = spaceDir + "/seeds"
+	blobDir    = "/var/cache/thinkpol/blobs"
+)
+
+// writePrivate writes one of a node's files as the node takes it: 0600, in a
+// directory that is 0700.
+func writePrivate(t *testing.T, n *lab.Node, file string, data []byte) {
+	t.Helper()
+	n.MustExec(t, "install", "-d", "-m", "700", path.Dir(file))
+	n.WriteFile(t, file, data)
+	n.MustExec(t, "chmod", "600", file)
+}
+
+// seedList puts a list where a server's provisioning does, and returns its file
+// name there and in a device's cache.
+func seedList(t *testing.T, server *lab.Node, list []byte) string {
+	t.Helper()
+	sum := sha256.Sum256(list)
+	name := hex.EncodeToString(sum[:])
+	writePrivate(t, server, seedDir+"/"+name, list)
+	return name
+}
 
 // m0Space is the lab's M0 space (lab/maps/m0.yaml), made on a node outside
 // it, the way the space's admin would.
@@ -73,14 +102,18 @@ func (s *m0Space) file(t *testing.T, name string) []byte {
 	return b
 }
 
-// install gives a node its state directory: its own key, the space's
-// trust, the map and the lab's default config.json for it (configure).
+// install gives a node its files: its own key, the space's trust, the map and the
+// lab's default config.json for it (configure).
 func (s *m0Space) install(t *testing.T, n *lab.Node, name string, envelope []byte) {
 	t.Helper()
-	n.MustExec(t, "install", "-d", "-m", "700", stateDir)
-	n.WriteFile(t, stateDir+"/node.key", s.file(t, "keys/"+name+".key"))
-	n.WriteFile(t, stateDir+"/space.pub", s.file(t, "keys/space.pub"))
-	n.MustExec(t, "chmod", "600", stateDir+"/node.key")
+	installSpace(t, n, s.file(t, "keys/"+name+".key"), s.file(t, "keys/space.pub"), envelope)
+}
+
+func installSpace(t *testing.T, n *lab.Node, key, trust, envelope []byte) {
+	t.Helper()
+	n.MustExec(t, "install", "-d", "-m", "700", dataDir) // a confined node's is a tmpfs, everyone's
+	writePrivate(t, n, spaceDir+"/node.key", key)
+	writePrivate(t, n, spaceDir+"/space.pub", trust)
 	configure(t, n)
 	putMap(t, n, envelope)
 }
@@ -90,7 +123,7 @@ func (s *m0Space) install(t *testing.T, n *lab.Node, name string, envelope []byt
 func putMap(t *testing.T, n *lab.Node, envelope []byte) {
 	t.Helper()
 	n.WriteFile(t, "/tmp/map.new", envelope)
-	n.MustExec(t, "sh", "-ec", `cp /tmp/map.new `+stateDir+`/.map.new && mv -f `+stateDir+`/.map.new `+stateDir+`/map.bin`)
+	n.MustExec(t, "sh", "-ec", `install -m 600 /tmp/map.new `+spaceDir+`/.map.new && mv -f `+spaceDir+`/.map.new `+spaceDir+`/map.bin`)
 }
 
 func (s *m0Space) overlay(n byte) (netip.Addr, netip.Addr) {
@@ -232,8 +265,8 @@ func TestUpRunsTheM0Space(t *testing.T) {
 			if out := n.MustExec(t, "ip", "netns", "list"); out != "" {
 				t.Errorf("namespaces left:\n%s", out)
 			}
-			if out := n.MustExec(t, "ls", "-A", stateDir); out != "config.json\nmap.bin\nnode.key\nspace.pub\n" {
-				t.Errorf("the state directory holds:\n%s", out)
+			if out := n.MustExec(t, "sh", "-c", "cd "+dataDir+" && find . | sort; ls -A /etc/thinkpol"); out != ".\n./space\n./space/map.bin\n./space/node.key\n./space/space.pub\nconfig.json\n" {
+				t.Errorf("the node's files:\n%s", out)
 			}
 			// A device's OS resolved through the node while it ran, and
 			// resolves as before once it stopped.
@@ -244,7 +277,7 @@ func TestUpRunsTheM0Space(t *testing.T) {
 			// (the test's own map replacements aside).
 			out := n.MustExec(t, "sh", "-c", `find / -xdev -newer /tmp/before-up \( -type f -o -type s -o -type p \) `+
 				`-not -path '/proc/*' -not -path '/sys/*' -not -path '/dev/*' -not -path '/run/*' -not -path '/tmp/*' `+
-				`-not -path '`+stateDir+`/map.bin' -not -path /etc/resolv.conf -print`)
+				`-not -path '`+spaceDir+`/map.bin' -not -path /etc/resolv.conf -print`)
 			if out != "" {
 				t.Errorf("files written while it ran:\n%s", out)
 			}

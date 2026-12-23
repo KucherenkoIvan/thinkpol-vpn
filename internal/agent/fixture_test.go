@@ -17,12 +17,14 @@ import (
 
 	"golang.org/x/crypto/nacl/box"
 	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // testSpace is a two-node space: server a (ingress on) listens, device b
@@ -243,17 +245,59 @@ func keyFileText(comment string, layout keyfile.File, values map[keyfile.Field]s
 	return b.String()
 }
 
-// stateDir lays out node k's state directory with a map at version.
-func (s *testSpace) stateDir(t *testing.T, k NodeKeys, version uint64) string {
+// nodeDir lays out node k's space with a map at version, in a tree of its own that
+// located finds: no config.json, preferences or cache.
+func (s *testSpace) nodeDir(t *testing.T, k NodeKeys, version uint64) string {
 	t.Helper()
-	dir := filepath.Join(trusteddirtest.TempDir(t), "state")
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	root := filepath.Join(trusteddirtest.TempDir(t), "node")
+	dir := located(root).spaceDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(dir, NodeKeyFile), []byte(nodeKeyFile(k)), 0o600)
-	writeFile(t, filepath.Join(dir, TrustFile), []byte(trustFile(s.trust())), 0o644)
-	writeFile(t, filepath.Join(dir, MapFileName), s.build(t, version), 0o644)
-	return dir
+	writeFile(t, filepath.Join(dir, TrustFile), []byte(trustFile(s.trust())), 0o600)
+	writeFile(t, filepath.Join(dir, MapFileName), s.build(t, version), 0o600)
+	return root
+}
+
+// located puts a node's places under root.
+func located(root string) Config {
+	return Config{ConfigPath: filepath.Join(root, "etc", ConfigFile), DataDir: filepath.Join(root, "data"), CacheDir: filepath.Join(root, "cache")}
+}
+
+// withConfig writes the config.json of the node under root, which it returns.
+func withConfig(t *testing.T, root, file string) string {
+	t.Helper()
+	path := located(root).ConfigPath
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, []byte(file), 0o600)
+	return root
+}
+
+func writePreferences(t *testing.T, c Config, p *preferencesv1.Preferences) {
+	t.Helper()
+	data, err := proto.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(c.DataDir, PreferencesFile), data, 0o600)
+}
+
+// storedPreferences is what a restart reads: no choices without a file.
+func storedPreferences(t *testing.T, c Config) *preferencesv1.Preferences {
+	t.Helper()
+	d, err := openTrustedDir(c.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Close() }()
+	p, err := readPreferences(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 // writeFile writes with exactly perm, whatever the umask.

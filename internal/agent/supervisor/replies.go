@@ -1,7 +1,9 @@
 package supervisor
 
 import (
+	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -151,36 +153,48 @@ func (p *replyPeers) replyTo(key replyKey, now time.Time) (netip.AddrPort, bool)
 	return rm.to, true
 }
 
-// reply sends out a datagram a space's worker wrote. The destination must be one that
-// an authenticated, fresh, non-replayed datagram of the space came from, through
+// reply sends out datagrams a space's worker wrote to one remote end. It must be one
+// that an authenticated, fresh, non-replayed datagram of the space came from, through
 // that listener, within replyWindow: a worker can't use the node's public address to
 // reach anyone else, whatever egress its space has.
-func (s *shared) reply(space transport.SpaceID, h ipc.DatagramHeader, d []byte) {
+func (s *shared) reply(space transport.SpaceID, h ipc.DatagramHeader, ds [][]byte) {
 	r := (*s.routes.Load())[space]
 	if r == nil {
 		return
 	}
 	pl := (*s.byID.Load())[h.Listener]
 	if pl == nil || pl.udp == nil {
-		r.counters.repliesNoListener.Add(1)
+		r.counters.repliesNoListener.Add(uint64(len(ds)))
 		return
 	}
 	to, ok := r.peers.replyTo(keyOf(h.Listener, h.Remote), s.now())
 	if !ok {
-		r.counters.repliesNotAllowed.Add(1)
+		r.counters.repliesNotAllowed.Add(uint64(len(ds)))
 		return
 	}
-	if s.fair != nil && !s.fair.Allow(space, len(d)) {
-		r.counters.repliesOverShare.Add(1)
-		return
-	}
-	if _, err := pl.udp.WriteToUDPAddrPort(d, to); err != nil {
-		r.counters.replyErrors.Add(1)
-		return
-	}
-	r.counters.replies.Add(1)
-	r.counters.replyBytes.Add(uint64(len(d)))
 	if s.fair != nil {
-		s.fair.Charge(space, len(d))
+		ds = slices.DeleteFunc(ds, func(d []byte) bool {
+			over := !s.fair.Allow(space, len(d))
+			if over {
+				r.counters.repliesOverShare.Add(1)
+			}
+			return over
+		})
+	}
+	if len(ds) == 0 {
+		return
+	}
+	if err := pl.udp.WriteBatch(ds, net.UDPAddrFromAddrPort(to)); err != nil {
+		r.counters.replyErrors.Add(1)
+		ds = ds[:len(ds)-1]
+	}
+	size := 0
+	for _, d := range ds {
+		size += len(d)
+	}
+	r.counters.replies.Add(uint64(len(ds)))
+	r.counters.replyBytes.Add(uint64(size))
+	if s.fair != nil {
+		s.fair.Charge(space, size)
 	}
 }

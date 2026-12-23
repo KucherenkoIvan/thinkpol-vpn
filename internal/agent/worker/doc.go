@@ -66,7 +66,7 @@
 //
 // The supervisor owns the node's public listeners. It tells the worker
 // which ones serve it (Session.Listeners): a datagram listener is a
-// net.PacketConn reading what the supervisor authenticated and forwarded
+// transport.BatchConn reading what the supervisor authenticated and forwarded
 // over the data socket, whose writes go back out through the public
 // socket, to the addresses the supervisor allows; a stream listener
 // delivers the connections whose descriptors the supervisor passed over

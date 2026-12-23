@@ -86,7 +86,7 @@ func TestGeneratedValuesAreRandom(t *testing.T) {
 	}
 }
 
-// Files get exactly 0600 or 0644 whatever the umask.
+// Every file is 0600, whatever the umask: a node takes none others can read.
 func TestKeyFileModes(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no Unix modes")
@@ -105,15 +105,13 @@ func TestKeyFileModes(t *testing.T) {
 			if err := WriteMap(filepath.Join(dir, "map.bin"), []byte("x")); err != nil {
 				t.Fatal(err)
 			}
-			for file, want := range map[string]os.FileMode{
-				SpaceKeyFile: 0o600, RecoveryKeyFile: 0o600, TrustFile: 0o644, "server-1.key": 0o600, "server-1.pub": 0o644, "map.bin": 0o644,
-			} {
+			for _, file := range []string{SpaceKeyFile, RecoveryKeyFile, TrustFile, "server-1.key", "server-1.pub", "map.bin"} {
 				fi, err := os.Stat(filepath.Join(dir, file))
 				if err != nil {
 					t.Fatal(err)
 				}
-				if fi.Mode().Perm() != want {
-					t.Errorf("%s: mode %v, want %v", file, fi.Mode().Perm(), want)
+				if fi.Mode().Perm() != 0o600 {
+					t.Errorf("%s: mode %v, want 0600", file, fi.Mode().Perm())
 				}
 			}
 		})

@@ -60,7 +60,7 @@ type File struct {
 func (f File) Fields() []Field { return slices.Clone(f.fields) }
 
 // A node's NodeKey is <name>.key on the machine that makes keys and node.key in
-// the node's state directory.
+// the node's space directory.
 var (
 	nodeKey     = File{"node.key", []Field{nodeID, mapPrivateKey, wireGuardPrivateKey}}
 	nodePublic  = File{"<name>.pub", []Field{nodeID, mapPublicKey, wireGuardPublicKey}}

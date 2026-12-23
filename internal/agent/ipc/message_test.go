@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
@@ -34,24 +35,73 @@ func TestInitRoundTrip(t *testing.T) {
 	}
 }
 
-func TestDatagramHeaderRoundTrip(t *testing.T) {
-	for _, remote := range []string{"192.0.2.7:51820", "[2001:db8::1]:443", "[::ffff:192.0.2.7]:9", "0.0.0.0:0"} {
-		h := ipc.DatagramHeader{Listener: 0xdeadbeef, Remote: netip.MustParseAddrPort(remote)}
-		b := make([]byte, ipc.DatagramHeaderSize, ipc.DatagramHeaderSize+3)
-		h.Put(b)
-		b = append(b, 1, 2, 3)
-		got, d, err := ipc.ParseDatagram(b)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got != h || string(d) != "\x01\x02\x03" {
-			t.Errorf("%s: round trip gave %+v %v", remote, got, d)
+func TestDatagramsRoundTrip(t *testing.T) {
+	type datagram struct {
+		h ipc.DatagramHeader
+		d string
+	}
+	at := func(listener uint32, remote string) ipc.DatagramHeader {
+		return ipc.DatagramHeader{Listener: listener, Remote: netip.MustParseAddrPort(remote)}
+	}
+	in := []datagram{
+		{at(0xdeadbeef, "192.0.2.7:51820"), "first"},
+		{at(0xdeadbeef, "192.0.2.7:51820"), ""},
+		{at(0xdeadbeef, "192.0.2.7:51820"), "third"},
+		{at(0xdeadbeef, "[::ffff:192.0.2.7]:51820"), "mapped"},
+		{at(1, "[2001:db8::1]:443"), "six"},
+		{at(2, "[2001:db8::1]:443"), "another listener"},
+		{at(0, "0.0.0.0:0"), "zero"},
+	}
+	var m ipc.Datagrams
+	m.Add(at(9, "192.0.2.9:9"), []byte("from before the reset"))
+	m.Reset()
+	for _, d := range in {
+		if !m.Add(d.h, []byte(d.d)) {
+			t.Fatal("no room")
 		}
 	}
-	for _, bad := range [][]byte{nil, make([]byte, ipc.DatagramHeaderSize-1), make([]byte, ipc.DatagramHeaderSize)} {
-		if _, _, err := ipc.ParseDatagram(bad); err == nil {
-			t.Errorf("parsed a malformed header %x", bad)
+	var out []datagram
+	runs := 0
+	if err := ipc.EachRun(m.Payload(), func(h ipc.DatagramHeader, ds [][]byte) {
+		runs++
+		for _, d := range ds {
+			out = append(out, datagram{h, string(d)})
 		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(out, in) || runs != 5 {
+		t.Fatalf("%d runs of %+v, want 5 of %+v", runs, out, in)
+	}
+}
+
+func TestMalformedDatagrams(t *testing.T) {
+	var m ipc.Datagrams
+	m.Add(ipc.DatagramHeader{Remote: netip.MustParseAddrPort("192.0.2.1:1")}, []byte("whole"))
+	whole := m.Payload()
+	for _, bad := range [][]byte{
+		make([]byte, ipc.DatagramHeaderSize), // no address family
+		whole[:ipc.DatagramHeaderSize-1],
+		whole[:len(whole)-1],
+		slices.Concat(whole, whole[:3]),
+	} {
+		if err := ipc.EachRun(bad, func(ipc.DatagramHeader, [][]byte) {}); err == nil {
+			t.Errorf("parsed %x", bad)
+		}
+	}
+}
+
+func TestAFullMessageTakesNoMore(t *testing.T) {
+	h := ipc.DatagramHeader{Remote: netip.MustParseAddrPort("192.0.2.1:1")}
+	var m ipc.Datagrams
+	if m.Add(h, make([]byte, ipc.MaxDatagramSize+1)) {
+		t.Fatal("took a datagram over the limit")
+	}
+	if !m.Add(h, make([]byte, ipc.MaxDatagramSize)) || m.Add(h, nil) {
+		t.Fatal("a message takes one datagram of the largest size and no more")
+	}
+	if n := len(m.Payload()); n != ipc.MaxMessageSize-1 {
+		t.Fatalf("a payload of %d bytes", n)
 	}
 }
 

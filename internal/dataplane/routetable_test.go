@@ -119,7 +119,7 @@ func TestRouteTableFollowsTheRules(t *testing.T) {
 
 	// "Everything": only the local ranges go direct. The country's routes
 	// go first, then the router changes, then the (same) final set.
-	if err := a.engine.SetRules(rules.Local{Preset: rules.PresetEverything}); err != nil {
+	if err := a.engine.SetRules(rules.Local{SplitTunnel: rules.SplitTunnelOff}); err != nil {
 		t.Fatal(err)
 	}
 	calls, n = rt.since(n)
@@ -143,7 +143,7 @@ func TestRouteTableFollowsTheRules(t *testing.T) {
 	rt.mu.Lock()
 	rt.failing = 1
 	rt.mu.Unlock()
-	if err := a.engine.SetRules(rules.Local{Preset: rules.PresetEverything}); err != nil {
+	if err := a.engine.SetRules(rules.Local{SplitTunnel: rules.SplitTunnelOff}); err != nil {
 		t.Fatal(err)
 	}
 	calls, n = rt.since(n)
@@ -193,7 +193,7 @@ func TestStatusDoesNotWaitForTheRouteTable(t *testing.T) {
 	rt.hold, rt.entered = hold, make(chan struct{}, 4)
 	rt.mu.Unlock()
 	done := make(chan error, 1)
-	go func() { done <- a.engine.SetRules(rules.Local{Preset: rules.PresetEverything}) }()
+	go func() { done <- a.engine.SetRules(rules.Local{SplitTunnel: rules.SplitTunnelOff}) }()
 	<-rt.entered
 	status := make(chan struct{})
 	go func() { _ = a.engine.Status(); close(status) }()
@@ -248,24 +248,24 @@ func TestDirectRoutesShrinkBeforeTheRouterChangesAndGrowAfter(t *testing.T) {
 				t.Fatal(err)
 			}
 			if n := len(entered); n > 0 {
-				t.Errorf("%v: %d more Enforce calls than %d", l.Preset, n, len(steps))
+				t.Errorf("%v: %d more Enforce calls than %d", l.SplitTunnel, n, len(steps))
 			}
 		}()
 		for i, want := range steps {
 			select {
 			case <-entered:
 			case <-time.After(5 * time.Second):
-				t.Errorf("%v: %d Enforce calls, want %d", l.Preset, i, len(steps))
+				t.Errorf("%v: %d Enforce calls, want %d", l.SplitTunnel, i, len(steps))
 				return
 			}
 			rt.mu.Lock()
 			direct := rt.held.Direct.Contains(dst)
 			rt.mu.Unlock()
 			if direct != want.direct {
-				t.Errorf("%v, Enforce %d: the OS table sends %v direct: %v, want %v", l.Preset, i+1, dst, direct, want.direct)
+				t.Errorf("%v, Enforce %d: the OS table sends %v direct: %v, want %v", l.SplitTunnel, i+1, dst, direct, want.direct)
 			}
 			if got := routeOf(t, a, dst); got != want.route {
-				t.Errorf("%v, Enforce %d: the router sends %v %s, want %s", l.Preset, i+1, dst, got, want.route)
+				t.Errorf("%v, Enforce %d: the router sends %v %s, want %s", l.SplitTunnel, i+1, dst, got, want.route)
 			}
 			hold <- struct{}{}
 		}
@@ -273,7 +273,7 @@ func TestDirectRoutesShrinkBeforeTheRouterChangesAndGrowAfter(t *testing.T) {
 	// Shrinking: the OS table stops sending it direct while the router
 	// still does, then the router sends it to the chain's exit as the
 	// final set goes in.
-	set(rules.Local{Preset: rules.PresetEverything}, during{sentDirect, false}, during{exitOf(s), false})
+	set(rules.Local{SplitTunnel: rules.SplitTunnelOff}, during{sentDirect, false}, during{exitOf(s), false})
 	// Growing: the router sends it direct before the OS table does.
 	set(rules.Local{}, during{sentDirect, true})
 }

@@ -29,7 +29,7 @@ func TestAStartTakesTheHostLockOnce(t *testing.T) {
 	plat.RestoreDNS = func() error { cleaned <- struct{}{}; return nil }
 
 	s := newTestSpace(t)
-	cfg := testConfig(s.stateDir(t, s.b, 1))
+	cfg := testConfig(s.nodeDir(t, s.b, 1))
 	cfg.Connect = false // nothing of a data plane on the host
 	logs, err := NewLogs("info", io.Discard)
 	if err != nil {

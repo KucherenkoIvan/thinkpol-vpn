@@ -105,7 +105,7 @@ func TestRulesRouteThroughTheChainsExit(t *testing.T) {
 	if devices[s.id] != exitOf(s) || devices[b.id] != dataplane.OverlayDevice || len(st.Egresses) != 2 {
 		t.Fatalf("status %+v: the exit belongs on a device of its own", st)
 	}
-	if st.Rules.Preset != rules.PresetSpace || st.Rules.Direct4 == 0 || st.Rules.Direct6 == 0 || len(st.Rules.Skipped) != 0 || st.Rules.DefaultExits != [2]netmap.NodeID{s.id, s.id} {
+	if st.Rules.SplitTunnel != rules.SplitTunnelSpace || st.Rules.Direct4 == 0 || st.Rules.Direct6 == 0 || len(st.Rules.Skipped) != 0 || st.Rules.DefaultExits != [2]netmap.NodeID{s.id, s.id} {
 		t.Fatalf("rule status %+v", st.Rules)
 	}
 
@@ -264,16 +264,16 @@ func TestRulesFollowListsAndLocalChoices(t *testing.T) {
 	}
 	check("with the list", map[netip.Addr]string{yandex: sentDirect, yandex6: sentDirect, google: exitOf(s)}, nil)
 
-	if err := a.engine.SetRules(rules.Local{Preset: rules.PresetEverything}); err != nil {
+	if err := a.engine.SetRules(rules.Local{SplitTunnel: rules.SplitTunnelOff}); err != nil {
 		t.Fatal(err)
 	}
-	if st := a.engine.Status().Rules; st.Preset != rules.PresetEverything || st.PresetUnavailable {
+	if st := a.engine.Status().Rules; st.SplitTunnel != rules.SplitTunnelOff || st.SplitTunnelUnavailable {
 		t.Fatalf("rule status %+v", st)
 	}
-	check("everything", map[netip.Addr]string{yandex: exitOf(s), netip.MustParseAddr("192.168.0.1"): sentDirect}, nil)
+	check("off", map[netip.Addr]string{yandex: exitOf(s), netip.MustParseAddr("192.168.0.1"): sentDirect}, nil)
 
 	if err := a.engine.SetRules(rules.Local{
-		Preset: rules.PresetAllButDomestic,
+		SplitTunnel: rules.SplitTunnelDomesticDirect,
 		Rules: []netmap.Rule{
 			mustRule(t, "cidr:77.88.8.0/24 -> chain:nl"),
 			mustRule(t, "cidr:8.8.8.0/24 -> block"),
@@ -290,14 +290,14 @@ func TestRulesFollowListsAndLocalChoices(t *testing.T) {
 	// falling back to the space's rules (which send RU direct).
 	a.section.Presets = netmap.RulePresets{}
 	a.apply(t)
-	if st := a.engine.Status().Rules; st.Preset != rules.PresetAllButDomestic || !st.PresetUnavailable {
+	if st := a.engine.Status().Rules; st.SplitTunnel != rules.SplitTunnelDomesticDirect || !st.SplitTunnelUnavailable {
 		t.Fatalf("rule status %+v: the preset is gone from the map", st)
 	}
 	check("a preset the map can't build", map[netip.Addr]string{
 		yandex: exitOf(s), netip.MustParseAddr("77.88.0.1"): sentBlocked, netip.MustParseAddr("1.1.1.1"): sentBlocked,
 		netip.MustParseAddr("192.168.0.1"): sentDirect,
 	}, []rules.Skip{{Origin: rules.OriginLocal, Index: 2, Reason: rules.ReasonByName}})
-	if err := a.engine.SetRules(rules.Local{Preset: rules.PresetEverything}); !errors.Is(err, rules.ErrPresetUnavailable) {
+	if err := a.engine.SetRules(rules.Local{SplitTunnel: rules.SplitTunnelOff}); !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
 		t.Fatalf("SetRules of an unavailable preset: %v", err)
 	}
 	check("everything, unavailable", map[netip.Addr]string{yandex: sentBlocked, netip.MustParseAddr("10.1.1.1"): sentDirect}, nil)

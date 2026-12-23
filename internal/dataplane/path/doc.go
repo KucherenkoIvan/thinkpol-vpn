@@ -64,8 +64,9 @@
 // losses.
 //
 // To a link whose transport implements transport.BatchWriter and has
-// coalescing on in its own options (reality's coalesce, on by default; docs/design/transports.md "Writing what is
-// already queued"), the writer hands the transport each
+// coalescing on in its own options (reality's coalesce, on by default;
+// docs/design/transports.md "Writing what is already queued"), the writer
+// hands the transport each
 // frame it takes, in the lanes' order, and says whether frames still wait
 // in the lanes; a call with no frames and none waiting ends the record
 // there. Record sizes are the transport's: path keeps none. It hands the
@@ -88,8 +89,8 @@
 // liveness frames. Each frame is stamped with its seq and counted as before, and
 // counts as written once the record that carries its last byte is written:
 // liveness and the pace estimator time it from that write. A frame the
-// transport refuses as too long is refused alone, before it joins. Datagram
-// links write one frame at a time.
+// transport refuses as too long is refused alone, before it joins. A udp
+// link's unit is a datagram, one per frame, and what is held goes out in one call.
 //
 // What the lanes can't reach is the outer TCP's own send buffer below the
 // writer (a reality link's unsent bytes): under a saturating upload at

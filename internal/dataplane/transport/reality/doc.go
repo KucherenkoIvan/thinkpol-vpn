@@ -310,9 +310,10 @@
 //
 // # Writes
 //
-// Unless the option coalesce is false, a link writes the frames the path layer already has queued as one stream of records, and
-// nothing waits at the writer (docs/design/transports.md "Writing what is
-// already queued"). The path layer's writer hands it each frame it takes
+// Unless the option coalesce is false, a link writes the frames the path
+// layer already has queued as one stream of records, and nothing waits at
+// the writer (docs/design/transports.md "Writing what is already queued").
+// The path layer's writer hands it each frame it takes
 // and says whether more still wait. The link sets its own record cap:
 // full records, or below about 26 Mbit/s a number of whole frames (rate ×
 // 5 ms, CoDel's target, over the largest frame, at least one), the rate

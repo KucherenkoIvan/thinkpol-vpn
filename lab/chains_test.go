@@ -100,8 +100,7 @@ func TestChains(t *testing.T) {
 		up[n] = startUp(t, n)
 	}
 	space.install(t, devA, "device-a", envelope)
-	devA.WriteFile(t, stateDir+"/device.json", []byte(fmt.Sprintf(`{"rules": ["cidr:%s/32 -> chain:us", "domain-suffix:us.test -> chain:us"]}`, unavailable)))
-	devA.MustExec(t, "chmod", "600", stateDir+"/device.json")
+	configure(t, devA, fmt.Sprintf(`{"device": {"defaults": {"routing_rules": ["cidr:%s/32 -> chain:us", "domain-suffix:us.test -> chain:us"]}}}`, unavailable))
 	devA.WriteFile(t, "/etc/resolv.conf", osResolvConf(resolver))
 
 	device := devA.Capture(t, "")
