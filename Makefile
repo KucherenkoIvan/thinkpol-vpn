@@ -44,13 +44,31 @@ BUF_BREAKING_AGAINST ?= master
 # cgo is off unless a target turns it on (test-race).
 export CGO_ENABLED := 0
 
-.PHONY: help build test test-race lint vulncheck nocgo proto-check fmt proto tools lab lab-up lab-test lab-test-default lab-test-long lab-harness lab-harness-hash lab-harness-cached lab-perf lab-gotest lab-dpi lab-down lab-seccomp lab-seccomp-check
+.PHONY: help build build-windows test test-race lint vulncheck nocgo proto-check fmt proto tools lab lab-up lab-test lab-test-default lab-test-long lab-harness lab-harness-hash lab-harness-cached lab-perf lab-gotest lab-dpi lab-down lab-seccomp lab-seccomp-check
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
 
 build: ## build bin/thinkpol for this machine
 	go build -trimpath -ldflags "-X main.version=$(VERSION)" -o bin/thinkpol ./cmd/thinkpol
+
+# Wintun, the TUN driver thinkpol.exe carries (internal/dataplane/tun). The hash
+# is of the zip, as https://www.wintun.net publishes it.
+WINTUN_VERSION := 0.14.1
+WINTUN_SHA256 := 07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51
+WINTUN_ZIP := bin/wintun-$(WINTUN_VERSION).zip
+WINTUN_DLL := internal/dataplane/tun/wintun.dll
+
+$(WINTUN_ZIP):
+	@mkdir -p bin
+	curl -fsSL -o $@ https://www.wintun.net/builds/$(notdir $@)
+
+# The DLL is taken from a zip checked in the same step, on every build: a
+# stale or damaged copy never gets in.
+build-windows: $(WINTUN_ZIP) ## build bin/thinkpol.exe, with wintun.dll inside, and bin/thinkpol-probe.exe, for Windows x64 (needs the network once)
+	@python3 -c 'import hashlib, io, sys, zipfile; z = open(sys.argv[1], "rb").read(); hashlib.sha256(z).hexdigest() == sys.argv[2] or sys.exit(sys.argv[1] + " is not the pinned one: remove it and try again"); open(sys.argv[3], "wb").write(zipfile.ZipFile(io.BytesIO(z)).read("wintun/bin/amd64/wintun.dll"))' $(WINTUN_ZIP) $(WINTUN_SHA256) $(WINTUN_DLL)
+	GOOS=windows GOARCH=amd64 go build -trimpath -tags wintun_embed -ldflags "-X main.version=$(VERSION)" -o bin/thinkpol.exe ./cmd/thinkpol
+	GOOS=windows GOARCH=amd64 go build -trimpath -o bin/thinkpol-probe.exe ./cmd/thinkpol-probe
 
 # test, test-race, lab-test (and its streams), lab-harness-cached and lab-gotest start with this, because lab/devicetest/safety refuses group-writable dirs: under a group-writable umask (0002) its tests' temp dirs are refused and they fail. In-node runs go through docker exec and don't inherit it.
 TEST_UMASK := umask 022
@@ -71,6 +89,11 @@ lint: $(TOOLS_STAMP) ## gofmt, then go vet + golangci-lint per OS (lab tests inc
 		GOOS=$$os go vet -tags lab ./... || exit 1; \
 		GOOS=$$os $(TOOLS)/golangci-lint run --build-tags lab --allow-serial-runners ./... || exit 1; \
 	done
+	@echo "go vet + golangci-lint, GOOS=windows with wintun.dll (a stand-in: lint needs no download)"
+	@mkdir -p bin && echo '{"Replace": {"$(CURDIR)/$(WINTUN_DLL)": "$(CURDIR)/go.mod"}}' > bin/wintun-overlay.json
+	@export GOOS=windows GOFLAGS="$$GOFLAGS -overlay=$(CURDIR)/bin/wintun-overlay.json"; \
+	go vet -tags wintun_embed ./internal/dataplane/tun && \
+	$(TOOLS)/golangci-lint run --build-tags wintun_embed --allow-serial-runners ./internal/dataplane/tun
 	@echo "build for android/arm64"
 	@pkgs=$$(GOOS=android GOARCH=arm64 go list $(NOCGO_PKGS)) || exit 1; \
 	pkgs=$$(echo "$$pkgs" | grep -vE '$(DESKTOP_ONLY_RE)'); \
