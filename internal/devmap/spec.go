@@ -34,8 +34,8 @@ type Spec struct {
 	// invalid when the spec leaves it to the space's keys.
 	IPv4Network netip.Prefix
 	IPv6Network netip.Prefix
-	// SpaceName makes the zone of the overlay names devices resolve
-	// (netmap.Zone); empty: no names in the map.
+	// SpaceName makes the zones of the overlay names devices resolve
+	// (netmap.Zones); empty: no names in the map.
 	SpaceName string
 	Nodes     []Node
 	Paths     []Path

@@ -16,10 +16,10 @@ type ResolverConfig struct {
 	Listen []netip.Addr
 	// Clients are the sources that may ask; anyone else is refused.
 	Clients []netip.Prefix
-	// Zone is the space's zone (netmap.Zone), lowercase without the trailing
-	// dot; empty: no overlay names.
-	Zone string
-	// Names are the overlay names in Zone, by label, and their addresses.
+	// Zones are the space's zones (netmap.Zones), lowercase without the
+	// trailing dot; empty: no overlay names.
+	Zones []string
+	// Names are the overlay names in every zone, by label, and their addresses.
 	Names map[string][]netip.Addr
 	// Overlay are the space's overlay networks: their reverse names are
 	// answered from Names, never forwarded.
@@ -81,7 +81,7 @@ func (e *Engine) dnsConfig() ResolverConfig {
 		}
 	}
 	if netmap.CheckLabel(e.spaceName) == nil {
-		c.Zone, c.Names = netmap.Zone(e.spaceName), e.zoneNames(peers)
+		c.Zones, c.Names = netmap.Zones(e.spaceName), e.zoneNames(peers)
 	}
 	c.Route, c.RouteAddr = e.nameRoutes(peers)
 	return c

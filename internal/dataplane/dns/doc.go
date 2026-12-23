@@ -2,8 +2,9 @@
 // points the OS's resolver at it (docs/design/routing.md "DNS").
 //
 // DNS is routing: [Server] answers the space's overlay names itself,
-// `<device>.<space>.tpol.internal` (`.internal` is reserved for private use,
-// so a space's name can never shadow a real domain), sends the names the
+// `<device>.<space>.tpol.internal`, or `thinkpol` for `tpol` (`.internal` is
+// reserved for private use, so a space's name can never shadow a real
+// domain), sends the names the
 // rules make `direct` to a domestic upstream, and every other name
 // through the tunnel to a resolver at the exit. So no name leaves outside
 // the tunnel unless the rules say it may, and GeoIP isn't fed a CDN's
@@ -38,14 +39,14 @@
 // The resolver serves the names of the peers WireGuard has now: a peer
 // the map takes away leaves DNS with it. A name that isn't a valid label,
 // or that two nodes claim, names neither; a space whose name isn't a
-// valid label has no zone. Overlay answers are authoritative, with a TTL
+// valid label has no zone. A reverse lookup answers the first zone's name. Overlay answers are authoritative, with a TTL
 // of 30 s.
 //
 // Some names are never forwarded:
 //
 //   - any name with an `internal` label anywhere, a search list's retry
 //     of an overlay name (`peer.space.tpol.internal.lan`) included: one ending
-//     in `internal` is answered from the zone, any other is NXDOMAIN;
+//     in `internal` is answered from the zones, any other is NXDOMAIN;
 //   - a reverse name under the overlay networks (or covering part of
 //     them): an address's is answered (PTR) from the zone, a zone's is
 //     NXDOMAIN;
@@ -426,7 +427,7 @@
 //
 // A Supplemental configuration alone; every name through the node is
 // TP-334's. It is one rule of the Name Resolution Policy Table (NRPT) under
-// a registry key of thinkpol's own: names under `.<space>.tpol.internal` go to
+// a registry key of thinkpol's own: names under the space's zones go to
 // the resolver's overlay addresses. The DNS client's cache is flushed after
 // each change, and the rule is written again when a check, every 30 s,
 // doesn't find it as it was. No other program's rule is read or changed.

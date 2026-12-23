@@ -161,13 +161,15 @@ func (r *runner) systemConfig() (dns.SystemConfig, bool) {
 		c.Servers = append(c.Servers, r.follow.section.Node.IPv6)
 	}
 	if netmap.CheckLabel(r.follow.section.SpaceName) == nil {
-		c.Search = []string{netmap.Zone(r.follow.section.SpaceName)}
+		c.Search = netmap.Zones(r.follow.section.SpaceName)
 	}
 	if r.guard.supplemental {
 		if len(c.Search) == 0 {
 			return dns.SystemConfig{}, false
 		}
 		c.Supplemental = true
+	} else if len(c.Search) > 0 {
+		c.Search = c.Search[:1] // every name comes to the node: one zone to search is enough
 	}
 	if len(r.dp.DNSUpstreams) == 0 {
 		srv, own, log := r.resolver, []netip.Addr{r.follow.section.Node.IPv4, r.follow.section.Node.IPv6}, r.dp.Log

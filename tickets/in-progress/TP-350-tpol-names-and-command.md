@@ -17,19 +17,20 @@ branch: tp-350-tpol
 A machine's name says which program it belongs to: `mac.home.tpol.internal` instead of `mac.home.internal`. And `tpol status` works wherever `thinkpol status` does.
 
 ## Decisions
-- The zone is `<space>.tpol.internal` on every OS (owner, 2026-12-23: the old names could be any program's). It stays under `.internal`, which is reserved for private use, so it can never hide a real domain. The word is in one place in the code.
+- The zone is `<space>.tpol.internal` on every OS (owner, 2026-12-23: the old names could be any program's), and `<space>.thinkpol.internal` leads to the same machines (owner, 2026-12-23: the machine and the space identify it, the rest is a label). `tpol` is the main one: what is shown, what a reverse lookup answers, and the search domain. It stays under `.internal`, which is reserved for private use, so it can never hide a real domain. The words are one list in the code, not a setting.
 - `thinkpol service install` puts `tpol` beside the binary and `service uninstall` takes it away: a link to `thinkpol` on macOS and Linux, a `tpol.cmd` on Windows. A `tpol` that isn't ours is left alone, and install says so.
 - On Windows neither name can be typed from an ordinary folder today, so install also adds thinkpol's folder to the machine's `PATH`, and uninstall takes it out. The value keeps its registry type, and the rest of it is never rewritten.
-- Messages and docs go on saying `thinkpol`.
+- Messages and docs go on saying `thinkpol`; the runbook, `thinkpol -help` and `service install -help` say what `tpol` is (owner, 2026-12-23).
 
 ## Won't handle
 - The old names: they stop resolving (no backward compatibility).
+- On macOS in mode `network` the system may also try a short name (`mac`) under the second zone: it takes a resolver's match domains as search domains. Both go to the node.
 - In mode `network` the OS asks the node for the space's names alone, so an old name typed there (`mac.home.internal`) goes to the OS's own resolver, like any other name.
 - A `tpol` or a `PATH` entry that can't be made or removed is a warning: the service matters more.
 - Windows: `tpol service uninstall` removes the script it was started from, so the Command Prompt may end it with "The batch file cannot be found". The uninstall is done all the same.
 
 ## Done when
-In the lab a device resolves its peers under the new zone in both modes and nothing under the old one, and `tpol status` works after `service install` and is gone after `service uninstall`.
+In the lab a device resolves its peers under both zones in both modes and nothing under `<space>.internal`, and `tpol status` works after `service install` and is gone after `service uninstall`.
 
 ## Notes
 - PRD N3 names the zone: change it there, marked (owner, 2026-12-23).

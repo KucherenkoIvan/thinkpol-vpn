@@ -186,7 +186,7 @@ func (r dnsResolver) config(c dataplane.ResolverConfig) dns.Config {
 }
 
 func dnsConfig(c dataplane.ResolverConfig) dns.Config {
-	d := dns.Config{Listen: c.Listen, Clients: c.Clients, Zone: c.Zone, Names: c.Names, Overlay: c.Overlay}
+	d := dns.Config{Listen: c.Listen, Clients: c.Clients, Zones: c.Zones, Names: c.Names, Overlay: c.Overlay}
 	if route := c.Route; route != nil {
 		d.Route = func(name string) dns.Route { return dnsRoute(route(name)) }
 	}

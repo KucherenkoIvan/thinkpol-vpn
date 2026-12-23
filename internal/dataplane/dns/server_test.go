@@ -146,7 +146,7 @@ func newFixture(t *testing.T, o Options) *fixture {
 	f.cfg = Config{
 		Listen:  []netip.Addr{loopback},
 		Clients: []netip.Prefix{netip.PrefixFrom(loopback, 32)},
-		Zone:    "home.internal",
+		Zones:   []string{"home.tpol.internal", "home.thinkpol.internal"},
 		Names:   map[string][]netip.Addr{"laptop": {laptop4, laptop6}, "server-1": {netip.MustParseAddr("100.64.0.1")}},
 		Overlay: overlayNet,
 		Route:   f.route,
@@ -198,35 +198,35 @@ func answers(m *dns.Msg) []string {
 func TestOverlayNamesAreAnsweredAndNeverForwarded(t *testing.T) {
 	f := newFixture(t, Options{})
 	for _, network := range []string{"udp", "tcp"} {
-		if r := f.ask(t, network, "laptop.home.internal.", dns.TypeA); r.Rcode != dns.RcodeSuccess || !slices.Equal(answers(r), []string{"100.64.0.2"}) {
+		if r := f.ask(t, network, "laptop.home.tpol.internal.", dns.TypeA); r.Rcode != dns.RcodeSuccess || !slices.Equal(answers(r), []string{"100.64.0.2"}) {
 			t.Errorf("%s A: %v %v", network, dns.RcodeToString[r.Rcode], answers(r))
 		}
 	}
-	if r := f.ask(t, "udp", "LAPTOP.Home.Internal.", dns.TypeAAAA); !slices.Equal(answers(r), []string{"fd12:3456:789a::2"}) {
+	if r := f.ask(t, "udp", "LAPTOP.Home.Thinkpol.Internal.", dns.TypeAAAA); !slices.Equal(answers(r), []string{"fd12:3456:789a::2"}) {
 		t.Errorf("AAAA, any case: %v", answers(r))
 	}
-	if r := f.ask(t, "udp", "server-1.home.internal.", dns.TypeAAAA); r.Rcode != dns.RcodeSuccess || len(r.Answer) != 0 {
+	if r := f.ask(t, "udp", "server-1.home.tpol.internal.", dns.TypeAAAA); r.Rcode != dns.RcodeSuccess || len(r.Answer) != 0 {
 		t.Errorf("a name without IPv6: %v %v", dns.RcodeToString[r.Rcode], answers(r))
 	}
-	for _, name := range []string{"phone.home.internal.", "laptop.other.internal.", "a.laptop.home.internal.", "internal.", "router.internal."} {
+	for _, name := range []string{"phone.home.tpol.internal.", "laptop.home.internal.", "laptop.other.internal.", "a.laptop.home.tpol.internal.", "internal.", "router.internal."} {
 		if r := f.ask(t, "udp", name, dns.TypeA); r.Rcode != dns.RcodeNameError {
 			t.Errorf("%s: %v, want NXDOMAIN", name, dns.RcodeToString[r.Rcode])
 		}
 	}
-	if r := f.ask(t, "udp", "2.0.64.100.in-addr.arpa.", dns.TypePTR); !slices.Equal(answers(r), []string{"laptop.home.internal."}) {
+	if r := f.ask(t, "udp", "2.0.64.100.in-addr.arpa.", dns.TypePTR); !slices.Equal(answers(r), []string{"laptop.home.tpol.internal."}) {
 		t.Errorf("PTR: %v", answers(r))
 	}
 	if r := f.ask(t, "udp", "9.0.64.100.in-addr.arpa.", dns.TypePTR); r.Rcode != dns.RcodeNameError {
 		t.Errorf("PTR of an unknown overlay address: %v", dns.RcodeToString[r.Rcode])
 	}
 	name, _ := dns.ReverseAddr(laptop6.String())
-	if r := f.ask(t, "udp", name, dns.TypePTR); !slices.Equal(answers(r), []string{"laptop.home.internal."}) {
+	if r := f.ask(t, "udp", name, dns.TypePTR); !slices.Equal(answers(r), []string{"laptop.home.tpol.internal."}) {
 		t.Errorf("PTR v6: %v", answers(r))
 	}
 	if got := append(f.domestic.names(), f.exit.names()...); len(got) != 0 {
 		t.Errorf("forwarded: %v", got)
 	}
-	if c := f.srv.Counters(); c.Overlay != 12 || c.Direct+c.Tunnel != 0 {
+	if c := f.srv.Counters(); c.Overlay != 13 || c.Direct+c.Tunnel != 0 {
 		t.Errorf("counters %+v", c)
 	}
 }
@@ -286,7 +286,7 @@ func TestOnlyClientsMayAsk(t *testing.T) {
 	cfg := f.cfg
 	cfg.Clients = overlayNet
 	f.srv.Update(cfg)
-	for _, name := range []string{"foreign.example.", "laptop.home.internal."} {
+	for _, name := range []string{"foreign.example.", "laptop.home.tpol.internal."} {
 		if r := f.ask(t, "udp", name, dns.TypeA); r.Rcode != dns.RcodeRefused {
 			t.Errorf("%s from outside the clients: %v", name, dns.RcodeToString[r.Rcode])
 		}
@@ -366,12 +366,12 @@ func TestListenersFollowTheConfig(t *testing.T) {
 	f.srv.Update(cfg)
 	c := &dns.Client{Net: "tcp", Timeout: 500 * time.Millisecond}
 	m := new(dns.Msg)
-	m.SetQuestion("laptop.home.internal.", dns.TypeA)
+	m.SetQuestion("laptop.home.tpol.internal.", dns.TypeA)
 	if _, _, err := c.Exchange(m, net.JoinHostPort("127.0.0.1", strconv.Itoa(int(f.port)))); err == nil {
 		t.Error("still answering without addresses to listen on")
 	}
 	f.srv.Update(f.cfg)
-	if r := f.ask(t, "tcp", "laptop.home.internal.", dns.TypeA); len(r.Answer) != 1 {
+	if r := f.ask(t, "tcp", "laptop.home.tpol.internal.", dns.TypeA); len(r.Answer) != 1 {
 		t.Errorf("listening again: %v", answers(r))
 	}
 }

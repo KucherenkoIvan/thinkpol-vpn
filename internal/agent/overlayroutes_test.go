@@ -270,7 +270,7 @@ func TestAnOverlayScopeResolvesEveryOtherNameDirect(t *testing.T) {
 		"chain.example": {Kind: dataplane.ResolveTunnel, Via: via},
 		"block.example": {Kind: dataplane.ResolveBlock},
 	}
-	c := dataplane.ResolverConfig{Zone: "space.internal",
+	c := dataplane.ResolverConfig{Zones: []string{"space.internal"},
 		Route:     func(name string) dataplane.NameRoute { return routes[name] },
 		RouteAddr: func(netip.Addr) dataplane.NameRoute { return dataplane.NameRoute{Kind: dataplane.ResolveBlock} },
 	}
@@ -287,8 +287,8 @@ func TestAnOverlayScopeResolvesEveryOtherNameDirect(t *testing.T) {
 	if d.RouteAddr != nil && d.RouteAddr(netip.MustParseAddr("192.0.2.1")).Kind != dns.RouteDirect {
 		t.Error("overlay scope: an address's reverse name isn't direct")
 	}
-	if d.Zone != "space.internal" {
-		t.Errorf("overlay scope: zone %q, want the space's names still answered", d.Zone)
+	if !slices.Equal(d.Zones, []string{"space.internal"}) {
+		t.Errorf("overlay scope: zones %q, want the space's names still answered", d.Zones)
 	}
 }
 
@@ -348,8 +348,8 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 	sys.mu.Lock()
 	got := sys.set[0]
 	sys.mu.Unlock()
-	if !got.Supplemental || !slices.Equal(got.Search, []string{"home.tpol.internal"}) {
-		t.Errorf("the system was given %+v, want a supplemental resolver for the space's domain", got)
+	if !got.Supplemental || !slices.Equal(got.Search, []string{"home.tpol.internal", "home.thinkpol.internal"}) {
+		t.Errorf("the system was given %+v, want a supplemental resolver for the space's domains", got)
 	}
 
 	sys.mu.Lock()
