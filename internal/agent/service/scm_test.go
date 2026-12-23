@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +21,8 @@ import (
 // windowsHost is what a fakeHost has when its manager is Windows'.
 type windowsHost struct {
 	service *SCMService
+	// rights is the service's SDDL, "" for Windows' default.
+	rights string
 	// images are the files of the programs that run: the agent's and, when a
 	// test sets it, the command's own.
 	agentImage, commandImage os.FileInfo
@@ -109,6 +112,8 @@ func (h *fakeHost) sc(args []string) (string, error) {
 				s.DependsOn = strings.Split(v, "/")
 			}
 		}
+	case "sdset":
+		h.rights = args[2]
 	case "failure":
 		var ms int
 		if _, err := fmt.Sscanf(strings.Join(args[2:], " "), "reset= %d actions= restart/%d", &s.ResetSeconds, &ms); err != nil {
@@ -189,6 +194,27 @@ func TestInstallUnderWindows(t *testing.T) {
 	}
 	if err := in.installed(); err != nil {
 		t.Fatalf("after an install over it: %v", err)
+	}
+}
+
+// Windows lets every user send a service controls of its own, unless told not to.
+func TestOnlyAdministratorsStopTheAgentForGood(t *testing.T) {
+	h := newFakeHost(t)
+	in, _ := h.installer(SCM{})
+	if err := in.Install(context.Background(), Options{}); err != nil {
+		t.Fatal(err)
+	}
+	const start, stop, own, setRights, setOwner, change, remove = "RP", "WP", "CR", "WD", "WO", "DC", "SD"
+	entries := regexp.MustCompile(`\(A;;([A-Z]+);;;([A-Z]+)\)`).FindAllStringSubmatch(h.rights, -1)
+	if len(entries) == 0 {
+		t.Fatalf("the service has the default rights: %q", h.rights)
+	}
+	for _, e := range entries {
+		for right := range slices.Chunk([]byte(e[1]), 2) {
+			if e[2] != "SY" && e[2] != "BA" && slices.Contains([]string{start, stop, own, setRights, setOwner, change, remove}, string(right)) {
+				t.Errorf("%s has %s", e[2], right)
+			}
+		}
 	}
 }
 

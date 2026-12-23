@@ -23,6 +23,8 @@ On Windows thinkpol installs with one command, starts with the machine, comes ba
 ## Won't handle
 - An agent that dies at every start is restarted for ever; recovery disables the service first (RR87).
 - An update killed in the instant between its two renames leaves no installed binary: the agent runs on until it stops, then doesn't start; `"%ProgramFiles%\thinkpol\thinkpol.previous.exe" service install` puts it right, and the next update says so.
+- An install within 5 s of the agent's death may meet Windows' own restart of it and stop with an error (an agent runs, or the crash trace is in use): the service runs, and a second install works.
+- Any user of the machine who holds the update's journal open keeps updates out, as "another update runs": nothing is lost.
 - An uninstall run by the installed binary leaves that file, renamed, until the next restart.
 - After "Shut down" with Fast Startup the agent resumes instead of starting, so connect-on-boot doesn't act: it is as it was left.
 
@@ -56,7 +58,7 @@ Set-Alias thinkpol "$env:ProgramFiles\thinkpol\thinkpol.exe"
    sc.exe qc thinkpol; sc.exe qfailure thinkpol
    icacls "$env:ProgramFiles\thinkpol"
    ```
-   Expect "installed and started"; then `AUTO_START`, `LocalSystem`, the path in quotes; a restart after 5000 ms; full rights for SYSTEM and Administrators alone, read and execute for Users. `-mode` is ignored if the first reach left a `config.json`. Sign out and in again: the group counts from then.
+   Expect "installed and started"; then `AUTO_START`, `LocalSystem`, the path in quotes; a restart after 5000 ms; full rights for SYSTEM and Administrators alone, read and execute for Users. `-mode` is ignored if the first reach left a `config.json`. Sign out and in again: the group counts from then. A sign-out must not touch the agent: `Get-Process thinkpol | Select-Object Id` in A gives the same number before and after.
 2. **The commands from an ordinary terminal.** M:
    ```powershell
    whoami /groups | findstr thinkpol
@@ -77,12 +79,12 @@ Set-Alias thinkpol "$env:ProgramFiles\thinkpol\thinkpol.exe"
    net user tp-outsider * /add
    runas /user:tp-outsider powershell
    ```
-   In the window that opens: `& "$env:ProgramFiles\thinkpol\thinkpol.exe" status; $LASTEXITCODE`. Expect "permission denied" and 77. Close it. Undo, A:
+   In the window that opens: `& "$env:ProgramFiles\thinkpol\thinkpol.exe" status; $LASTEXITCODE`. Expect "permission denied" and 77. Then `sc.exe control thinkpol 128`: access denied, 5 (it would stop the agent for good). Close it. Undo, A:
    ```powershell
    Get-CimInstance Win32_UserProfile | Where-Object LocalPath -like '*\tp-outsider' | Remove-CimInstance
    net user tp-outsider /delete
    ```
-5. **A killed agent.** M: `thinkpol connect`. A: `taskkill /F /IM thinkpol.exe`, wait 10 s. M: `thinkpol status`: connected again.
+5. **A killed and a stopped agent.** M: `thinkpol connect`. A: `taskkill /F /IM thinkpol.exe`, wait 10 s. M: `thinkpol status`: connected again. The same after `sc.exe stop thinkpol` in A: Windows starts it again by itself.
 6. **A restart.** M: `thinkpol connect-on-boot on`. Start → Power → **Restart** (not "Shut down"). M: `thinkpol status`: connected, without having been started. Then `thinkpol connect-on-boot off`, unless you want it on.
 7. **An update, and going back.** A:
    ```powershell
@@ -92,7 +94,7 @@ Set-Alias thinkpol "$env:ProgramFiles\thinkpol\thinkpol.exe"
    thinkpol status | findstr version
    dir -Force "$env:ProgramFiles\thinkpol"
    ```
-   Expect "update done" and version two, "rollback done" and version one, connected throughout but for seconds; in the directory `thinkpol.exe`, `thinkpol.previous.exe`, `wintun.dll`, `.thinkpol.update.lock`, and perhaps one `.thinkpol.displaced-…exe` (the program that ran the command; the next install or update removes it).
+   Expect no warning about the definition, "update done" and version two, "rollback done" and version one, connected throughout but for seconds; in the directory `thinkpol.exe`, `thinkpol.previous.exe`, `wintun.dll`, `.thinkpol.update.lock`, and perhaps one `.thinkpol.displaced-…exe` (the program that ran the command; the next install or update removes it).
 8. **A bad update.** A: `thinkpol service update .\bad.exe; "exit $LASTEXITCODE"`. While it waits (a minute), a second A: `Get-Content "$env:ProgramData\thinkpol\crash-trace"`: "a bad build" and the panic's lines, once per start. Then the first says it rolled back, exit 1; `thinkpol status` shows version one, connected.
 9. **`diag` with the agent stopped.** A plain `sc.exe stop` comes back after 5 s, so disable it first. A:
    ```powershell
@@ -122,3 +124,4 @@ If something goes wrong halfway: `.\one.exe service install` puts the service ri
 - 2026-12-12 created in backlog (windows.md r7, approved by the owner 2026-12-12)
 - 2026-12-23 rewritten as one feature; absorbs TP-332
 - 2026-12-23 backlog → in-progress — owner: agent-tp-331, branch: tp-331-windows-service; built beside TP-328, the owner tries it after the first reach
+- 2026-12-23 in-progress → review — built; both reviews answered (one hole closed: any user could stop the agent for good). Not verified: no Windows code has run, only compiled, read against the documentation and the library sources, and its deciding parts tested against a fake; the check in Notes is for the owner's machine

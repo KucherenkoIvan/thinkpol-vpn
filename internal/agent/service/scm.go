@@ -56,6 +56,11 @@ const (
 	errNotActive           = 1062
 )
 
+// serviceRights are Windows' default ones without CR, the right to send a control of
+// a service's own, for whoever isn't SYSTEM or an administrator: with it any user
+// could stop the agent for good (controlStopForGood).
+const serviceRights = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLORC;;;IU)(A;;CCLCSWLORC;;;SU)"
+
 func scmService(d Definition) SCMService {
 	return SCMService{
 		// Unquoted, a path with a space also names C:\Program.exe, which Windows
@@ -96,6 +101,9 @@ func (s SCM) Define(ctx context.Context, run Runner, _ string, d Definition) err
 	want := scmService(d)
 	if _, err := run(ctx, "sc.exe", verb, ServiceName, "binPath=", want.Command, "type=", "own", "start=", "auto",
 		"depend=", strings.Join(want.DependsOn, "/"), "obj=", want.Account); err != nil {
+		return err
+	}
+	if _, err := run(ctx, "sc.exe", "sdset", ServiceName, serviceRights); err != nil {
 		return err
 	}
 	_, err := run(ctx, "sc.exe", "failure", ServiceName, "reset=", fmt.Sprint(want.ResetSeconds),

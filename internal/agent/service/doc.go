@@ -290,7 +290,8 @@
 // seconds, for ever, and to it a service has failed when its process ends
 // without having said it stopped. So the agent says so only after a shutdown
 // or a stop meant to last, which install, update and uninstall ask for with a
-// control of their own (controlStopForGood). After any other stop its process
+// control of their own (controlStopForGood), which the service's rights leave
+// to administrators. After any other stop its process
 // just ends, and Windows starts it again: `sc.exe stop thinkpol` is a restart,
 // and so is Windows stopping BFE, which stops what depends on it first. To
 // keep the service stopped, disable it, then stop it. Windows can also count a
@@ -311,7 +312,8 @@
 // removes them at the next restart.
 //
 // The update's lock is its journal opened shared with no one, a handle the
-// binaries it runs inherit. Those have a console of their own, so neither a
+// binaries it runs inherit; every user can read the file, so one who holds it
+// open keeps updates out. Those have a console of their own, so neither a
 // Ctrl-C nor a closed window reaches them.
 //
 // A device's crash trace is the process's standard error: Windows gives a

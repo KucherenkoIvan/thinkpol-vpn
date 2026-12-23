@@ -25,6 +25,9 @@ func RunByManager(tracePath string, agent func(context.Context, *os.File) int) (
 		}
 		os.Stderr = f
 	}
+	// Without its console: through it Windows also tells a service of every user who
+	// signs out, which Go takes for a SIGTERM.
+	_, _, _ = windows.NewLazySystemDLL("kernel32.dll").NewProc("FreeConsole").Call()
 	return true, svc.Run(ServiceName, handler(func(ctx context.Context) int { return agent(ctx, os.Stderr) }))
 }
 

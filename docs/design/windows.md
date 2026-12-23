@@ -143,7 +143,7 @@ Windows keeps its files as Linux and macOS do ([configuration](configuration.md#
 
 ## Service
 
-Built (TP-331): [`service`](../../internal/agent/service/doc.go), "Windows". Left out of the first design, as `service install` or a restart puts the same cases right: `failureflag` (it counts only from the next boot, so before it a stop would not have been followed by a restart; the agent ends without reporting STOPPED instead), the intended-stop marker (a service control of our own says it), preshutdown (a stop cut short is a crash), the displaced copy's name in the journal, `sidtype` and `sdset`.
+Built (TP-331): [`service`](../../internal/agent/service/doc.go), "Windows". Left out of the first design, as `service install` or a restart puts the same cases right: `failureflag` (it counts only from the next boot, so before it a stop would not have been followed by a restart; the agent ends without reporting STOPPED instead), the intended-stop marker (a service control of our own says it), preshutdown (a stop cut short is a crash), the displaced copy's name in the journal, and `sidtype`.
 
 - **BFE.** `net stop bfe` stops its dependents first, thinkpol among them, while BFE still runs; the restart starts BFE again. A0 proves the order; failing that, `sc.exe start thinkpol` or a restart brings it back (RR78).
 - **The engine.** The agent reports RUNNING at once, so nothing it waits for is a start timeout; its first engine open backs off until BFE answers. A stop cut short by a shutdown aborts any WFP transaction in flight, leaving the static set whole. A stop leaves the down shape ("a stop is not a disconnect").
