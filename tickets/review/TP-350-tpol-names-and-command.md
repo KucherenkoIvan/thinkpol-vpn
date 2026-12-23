@@ -46,3 +46,5 @@ In the lab a device resolves its peers under both zones in both modes and nothin
 
 ## Log
 - 2026-12-23 filed and started: owner's request
+- 2026-12-23 owner's additions during the work: the second zone, and the names and `tpol` documented for users
+- 2026-12-23 in-progress → review — built; both reviews answered (one leak fixed: systemd-resolved now has the second zone on the TUN too). Not verified: no Windows code has run, only compiled, and the names haven't been tried on a real Mac
