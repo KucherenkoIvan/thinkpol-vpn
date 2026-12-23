@@ -62,7 +62,11 @@ func servePipe() (net.Listener, string, error) {
 			}()
 		}
 	}()
-	return l, sddl, nil
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return nil, "", errors.Join(err, l.Close())
+	}
+	return l, sd.String(), nil // as Windows words it, to compare with what a client sees
 }
 
 var impersonatePipeClient = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")

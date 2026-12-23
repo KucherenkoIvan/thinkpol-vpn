@@ -47,27 +47,14 @@ func openFirewall() (*firewall, error) {
 	if f.dies, err = wf.New(&wf.Options{Name: probeName + " (dynamic)", Dynamic: true}); err != nil {
 		return nil, fmt.Errorf("opening the firewall, dynamic: %w", err)
 	}
-	if err := f.outlives.AddProvider(&wf.Provider{ID: providerID, Name: probeName}); err != nil && !isWFP(err, windows.FWP_E_ALREADY_EXISTS) {
+	if err := unless(f.outlives.AddProvider(&wf.Provider{ID: providerID, Name: probeName}), windows.Errno(windows.FWP_E_ALREADY_EXISTS)); err != nil {
 		return nil, fmt.Errorf("adding a provider: %w", err)
 	}
 	err = f.outlives.AddSublayer(&wf.Sublayer{ID: sublayerID, Name: probeName, Provider: providerID, Weight: heaviest})
-	if err != nil && !isWFP(err, windows.FWP_E_ALREADY_EXISTS) {
+	if err := unless(err, windows.Errno(windows.FWP_E_ALREADY_EXISTS)); err != nil {
 		return nil, fmt.Errorf("adding a sublayer: %w", err)
 	}
 	return f, nil
-}
-
-func isWFP(err error, codes ...windows.Handle) bool {
-	var e windows.Errno
-	if !errors.As(err, &e) {
-		return false
-	}
-	for _, c := range codes {
-		if uintptr(e) == uintptr(c) {
-			return true
-		}
-	}
-	return false
 }
 
 // add is the probe's only way to put a filter in the firewall.
@@ -130,11 +117,9 @@ func (fw *firewall) conditions(f filter) ([]*wf.Match, error) {
 	return c, nil
 }
 
-func (fw *firewall) remove(slots ...int) error {
-	for _, s := range slots {
-		if err := fw.outlives.DeleteRule(filterID(s)); err != nil && !isWFP(err, windows.FWP_E_FILTER_NOT_FOUND) {
-			return fmt.Errorf("removing filter %d: %w", s, err)
-		}
+func (fw *firewall) remove(slot int) error {
+	if err := unless(fw.outlives.DeleteRule(filterID(slot)), windows.Errno(windows.FWP_E_FILTER_NOT_FOUND)); err != nil {
+		return fmt.Errorf("removing filter %d: %w", slot, err)
 	}
 	return nil
 }
@@ -164,16 +149,9 @@ func removeFirewall() error {
 		steps = append(steps, step{"a filter", func() error { return fw.remove(slot) }})
 	}
 	steps = append(steps, step{"the sublayer", func() error {
-		return unless(s.DeleteSublayer(sublayerID), windows.FWP_E_SUBLAYER_NOT_FOUND)
+		return unless(s.DeleteSublayer(sublayerID), windows.Errno(windows.FWP_E_SUBLAYER_NOT_FOUND))
 	}}, step{"the provider", func() error {
-		return unless(s.DeleteProvider(providerID), windows.FWP_E_PROVIDER_NOT_FOUND)
+		return unless(s.DeleteProvider(providerID), windows.Errno(windows.FWP_E_PROVIDER_NOT_FOUND))
 	}})
 	return undoAll(steps)
-}
-
-func unless(err error, code windows.Handle) error {
-	if isWFP(err, code) {
-		return nil
-	}
-	return err
 }

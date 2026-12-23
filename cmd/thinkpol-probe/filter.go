@@ -68,11 +68,11 @@ type step struct {
 	undo func() error
 }
 
-// undoAll goes on past a step that fails, or panics, and says what may be left.
+// undoAll goes on past a step that fails and says what may be left.
 func undoAll(steps []step) error {
 	var left []string
 	for _, s := range steps {
-		if err := attempt(s.undo); err != nil {
+		if err := s.undo(); err != nil {
 			left = append(left, fmt.Sprintf("%s: %v", s.what, err))
 		}
 	}
@@ -80,13 +80,4 @@ func undoAll(steps []step) error {
 		return nil
 	}
 	return errors.New(strings.Join(left, "\n"))
-}
-
-func attempt(f func() error) (err error) {
-	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("panic: %v", p)
-		}
-	}()
-	return f()
 }

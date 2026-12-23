@@ -235,7 +235,7 @@ func WriteFile(dir *os.File, name string, data []byte) error {
 	return nil
 }
 
-// Remove takes a missing file as no error, and removes a link itself.
+// Remove takes a missing file as no error.
 func Remove(dir *os.File, name string) error {
 	path := filepath.Join(dir.Name(), name)
 	p, err := windows.UTF16PtrFromString(path)

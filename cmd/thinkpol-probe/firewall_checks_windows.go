@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -197,7 +198,10 @@ func checkFilters(r *report) {
 	checkManyAddresses(r, fw)
 	_ = fw.remove(blockAll)
 
-	_, _, err = expect(addrs(group, broadcast), nil)
+	before, seen, err := expect(addrs(group, broadcast), nil)
+	if err == nil && !before {
+		err = errors.New(seen + "before the probe's own block")
+	}
 	err = errors.Join(err, fw.add(fw.outlives, filter{slot: slotA, block: true, program: true, exceptGroups: true}))
 	ok, seen, err2 = expect(addrs(group), addrs(docA, broadcast))
 	r.ask("Can a block take unicast and broadcast, and leave multicast alone?", ok, errors.Join(err, err2), "%s", seen)
@@ -299,8 +303,8 @@ func checkFirewallContents(r *report) {
 // helper is another process of this program, which talks over its standard streams.
 type helper struct {
 	cmd *exec.Cmd
-	in  interface{ Write([]byte) (int, error) }
-	out interface{ Read([]byte) (int, error) }
+	in  io.Writer
+	out io.Reader
 }
 
 // startHelper starts exe (this program if empty) and, for hold, waits until it is

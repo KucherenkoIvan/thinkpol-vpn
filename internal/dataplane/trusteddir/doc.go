@@ -45,8 +45,9 @@
 // ([ReadFile]); [WriteFile] replaces one atomically (a sibling written,
 // synced and renamed over it), [Rename] moves an entry within the
 // directory and [RemoveEntry] removes one, never following a symlink, and
-// [Names] lists them. [Lock] takes an exclusive flock,
-// close-on-exec, so no process this one starts holds it after it.
+// [Names] lists them. [Lock] takes an exclusive lock
+// (flock, LockFileEx) that isn't inherited, so no process this one starts
+// holds it after it.
 // [WriteRecord] and [ReadRecord] stamp a file with the boot session it
 // was written in ([BootSession]: macOS's kern.bootsessionuuid, Linux's
 // boot id, Windows's below): a directory outlives a reboot and what its

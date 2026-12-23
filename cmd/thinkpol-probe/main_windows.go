@@ -18,7 +18,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime/debug"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -31,6 +30,8 @@ const (
 	exeName    = probeName + ".exe"
 	reportName = probeName + "-report.txt"
 )
+
+var version = "unknown" // the build sets it
 
 type check struct {
 	name, about string
@@ -46,7 +47,7 @@ var checks = []check{
 	{"live", "Connections already open when the firewall changes", 3 * time.Minute, checkLiveFlows},
 	{"dns", "Name lookups", 2 * time.Minute, checkDNS},
 	{"restart", "A service that keeps dying", time.Minute, checkServiceRestarts},
-	{"stop", "A service whose dependency is stopped", time.Minute, checkDependencyStop},
+	{"stop", "A service whose dependency is stopped", 2 * time.Minute, checkDependencyStop},
 	{"pipe", "The local API's pipe, served from this terminal", time.Minute, checkPipe},
 	{"pipe-system", "The local API's pipe, served by a service", 2 * time.Minute, checkPipeAsSystem},
 	{"files", "Files and folders", time.Minute, checkFiles},
@@ -126,7 +127,8 @@ their own, a DNS rule for a name nobody uses). To remove it all, at any time:
     %s cleanup
 
 It sends nothing anywhere but a few test packets: to addresses reserved for
-documentation, and lookups of example.com to a public DNS server (one of %v).
+documentation, one to every device on your network (broadcast and multicast; they
+ignore it), and lookups of example.com to a public DNS server (one of %v).
 
 `
 
@@ -135,17 +137,11 @@ func run(ctx context.Context) error {
 	if err := cleanUp(); err != nil {
 		fmt.Println("Left from an earlier run:", err)
 	}
-	path, err := reportPath()
-	if err != nil {
-		return err
-	}
-	out, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = out.Close() }()
-	r := &report{out}
-	r.printf("%s, %s, version %s\n\nKeep this file private: it names this machine's adapters, routes and firewall entries.\nEvery YES is what thinkpol's design hopes for; ? is a question left without an answer.\n", probeName, time.Now().Format(time.DateTime), version())
+	return addToReport(func(r *report) error { return runChecks(ctx, r) })
+}
+
+func runChecks(ctx context.Context, r *report) error {
+	r.printf("%s, %s, version %s\n\nKeep this file private: it names this machine's adapters, routes and firewall entries.\nEvery YES is what thinkpol's design hopes for; ? is a question left without an answer.\n", probeName, time.Now().Format(time.DateTime), version)
 	exe, err := install(r)
 	if err != nil {
 		return errors.Join(err, cleanUp())
@@ -162,7 +158,7 @@ func run(ctx context.Context) error {
 	left := cleanUp()
 	r.printf("\n== Cleanup\n")
 	r.answer("Is everything the probe added gone again?", left == nil, "%s", text(left))
-	fmt.Printf("\nDone. The report is\n\n    %s\n\nSend it back privately. Don't post it anywhere public.\n", path)
+	r.printf("\n")
 	return left
 }
 
@@ -235,18 +231,4 @@ func install(r *report) (string, error) {
 func reportPath() (string, error) {
 	self, err := os.Executable()
 	return filepath.Join(filepath.Dir(self), reportName), err
-}
-
-func version() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return "unknown"
-	}
-	v := ""
-	for _, s := range info.Settings {
-		if s.Key == "vcs.revision" || s.Key == "vcs.modified" && s.Value == "true" {
-			v += s.Key[len("vcs."):] + " " + s.Value + " "
-		}
-	}
-	return v
 }

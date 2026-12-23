@@ -68,7 +68,7 @@ $(WINTUN_ZIP):
 build-windows: $(WINTUN_ZIP) ## build bin/thinkpol.exe, with wintun.dll inside, and bin/thinkpol-probe.exe, for Windows x64 (needs the network once)
 	@python3 -c 'import hashlib, io, sys, zipfile; z = open(sys.argv[1], "rb").read(); hashlib.sha256(z).hexdigest() == sys.argv[2] or sys.exit(sys.argv[1] + " is not the pinned one: remove it and try again"); open(sys.argv[3], "wb").write(zipfile.ZipFile(io.BytesIO(z)).read("wintun/bin/amd64/wintun.dll"))' $(WINTUN_ZIP) $(WINTUN_SHA256) $(WINTUN_DLL)
 	GOOS=windows GOARCH=amd64 go build -trimpath -tags wintun_embed -ldflags "-X main.version=$(VERSION)" -o bin/thinkpol.exe ./cmd/thinkpol
-	GOOS=windows GOARCH=amd64 go build -trimpath -o bin/thinkpol-probe.exe ./cmd/thinkpol-probe
+	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o bin/thinkpol-probe.exe ./cmd/thinkpol-probe
 
 # test, test-race, lab-test (and its streams), lab-harness-cached and lab-gotest start with this, because lab/devicetest/safety refuses group-writable dirs: under a group-writable umask (0002) its tests' temp dirs are refused and they fail. In-node runs go through docker exec and don't inherit it.
 TEST_UMASK := umask 022

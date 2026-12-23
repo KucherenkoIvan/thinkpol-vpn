@@ -39,9 +39,9 @@ func makeService(m *mgr.Mgr, name string, dependsOn []string, args ...string) (*
 	return s, nil
 }
 
-func restartOnFailure(s *mgr.Service) error {
+func restartOnFailure(s *mgr.Service, delay time.Duration) error {
 	return errors.Join(
-		s.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: time.Second}}, 86400),
+		s.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: delay}}, 86400),
 		s.SetRecoveryActionsOnNonCrashFailures(true))
 }
 
@@ -59,7 +59,7 @@ func removeService(name string) error {
 		return err
 	}
 	// Deleted before it is stopped, so nothing restarts it.
-	err = unlessErrno(s.Delete(), windows.ERROR_SERVICE_MARKED_FOR_DELETE)
+	err = unless(s.Delete(), windows.ERROR_SERVICE_MARKED_FOR_DELETE)
 	_, stopErr := s.Control(svc.Stop)
 	if errors.Is(stopErr, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) || errors.Is(stopErr, windows.ERROR_SERVICE_NOT_ACTIVE) {
 		stopErr = nil
@@ -76,11 +76,11 @@ func removeService(name string) error {
 		if err == nil {
 			_ = s.Close()
 		}
-		return false, unlessErrno(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE)
+		return false, unless(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE)
 	})
 }
 
-func unlessErrno(err error, code windows.Errno) error {
+func unless(err error, code windows.Errno) error {
 	if errors.Is(err, code) {
 		return nil
 	}
@@ -205,7 +205,7 @@ func checkServiceRestarts(r *report) {
 	s, err := makeService(m, mainService, nil, "dying")
 	if err == nil {
 		_ = os.Remove(logPath())
-		err = errors.Join(restartOnFailure(s), s.Start())
+		err = errors.Join(restartOnFailure(s, time.Second), s.Start())
 		_ = s.Close()
 	}
 	if err != nil {
@@ -263,7 +263,8 @@ func checkDependencyStop(r *report) {
 		}
 		defer func() { _ = s.Close() }()
 		_ = os.Remove(logPath())
-		if err := errors.Join(restartOnFailure(s), s.Start()); err != nil {
+		// Long enough for net.exe to stop the other one first.
+		if err := errors.Join(restartOnFailure(s, 10*time.Second), s.Start()); err != nil {
 			return err
 		}
 		if err := waitFor(10*time.Second, "both to start", func() (bool, error) { return starts() == 2, nil }); err != nil {
@@ -275,11 +276,11 @@ func checkDependencyStop(r *report) {
 		return exec.CommandContext(ctx, systemTool("net.exe"), "stop", mainService, "/y").Run()
 	}()
 	if err != nil {
-		r.unknown(order, err)
+		r.unknown(order, fmt.Errorf("%w; %s", err, logged()))
 		r.unknown(back, err)
 	} else {
 		r.answer(order, strings.Contains(logged(), "in state 4"), "%s", logged())
-		err = waitFor(20*time.Second, "both to start again", func() (bool, error) { return starts() == 4, nil })
+		err = waitFor(30*time.Second, "both to start again", func() (bool, error) { return starts() == 4, nil })
 		r.answer(back, err == nil, "%s %s", logged(), text(err))
 	}
 	r.ask("Are both services removed?", true, errors.Join(removeService(dependentService), removeService(mainService)), "")

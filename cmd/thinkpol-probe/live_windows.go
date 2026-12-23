@@ -34,7 +34,10 @@ func connect() (*connections, error) {
 		var err1, err2 error
 		c.tcp, err1 = net.DialTimeout("tcp4", s.String(), 3*time.Second)
 		c.udp, err2 = net.DialTimeout("udp4", s.String(), 3*time.Second)
-		if err1 == nil && err2 == nil && query(c.tcp) == nil && query(c.udp) == nil {
+		if err1 == nil && err2 == nil {
+			err1, err2 = query(c.tcp), query(c.udp)
+		}
+		if err1 == nil && err2 == nil {
 			return c, nil
 		}
 		errs = append(errs, fmt.Errorf("%v doesn't answer over both UDP and TCP: %w", s, errors.Join(err1, err2)))

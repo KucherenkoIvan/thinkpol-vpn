@@ -69,9 +69,9 @@ To undo everything, at any time (elevated PowerShell, same folder):
 .\thinkpol-probe.exe cleanup
 ```
 
-It removes the filters, two services (`thinkpol-probe`, `thinkpol-probe-dependent`), a DNS rule for `.thinkpol-probe.internal`, the key `HKLM\SOFTWARE\thinkpol\Boot` and the folders `thinkpol-probe` (Program Files, ProgramData) and `thinkpol-probe-plain` (ProgramData). The probe does the same itself when it ends. The program's file and the report are yours to delete.
+It removes the filters, two services (`thinkpol-probe`, `thinkpol-probe-dependent`), a DNS rule for `.thinkpol-probe.internal`, the key `HKLM\SOFTWARE\thinkpol\Boot` and the folders `thinkpol-probe` (Program Files, ProgramData) and `thinkpol-probe-plain` (ProgramData). The probe does the same itself when it ends. The program's file and the report are yours to delete; an empty registry key (`DnsPolicyConfig`, under the DNS client's service) may stay if the machine had none.
 
-If the lines about open connections say `?`, no public DNS server answered: run it once more with the other VPN programs off.
+If the lines about open connections say `?`, no public DNS server answered: run it once more with the other VPN programs off. It adds to the same report.
 
 ### For TP-334: what `tailscale/wf` can't do
 

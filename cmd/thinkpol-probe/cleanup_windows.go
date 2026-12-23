@@ -118,11 +118,9 @@ func addToReport(f func(*report) error) error {
 		return err
 	}
 	defer func() { _ = out.Close() }()
-	if err := f(&report{out}); err != nil {
-		return err
-	}
-	fmt.Printf("\nThe report is %s. Don't post it anywhere public.\n", path)
-	return nil
+	err = f(&report{out})
+	fmt.Printf("\nThe report is\n\n    %s\n\nSend it back privately. Don't post it anywhere public.\n", path)
+	return err
 }
 
 func plantMark(r *report) {

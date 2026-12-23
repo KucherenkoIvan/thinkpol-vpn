@@ -45,7 +45,7 @@ func (r *report) list(title, body string) {
 // text is err with its number: Windows words it in the machine's language.
 func text(err error) string {
 	if err == nil {
-		return "as expected"
+		return "no error"
 	}
 	var e windows.Errno
 	if errors.As(err, &e) {
