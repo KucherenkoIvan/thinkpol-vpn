@@ -31,6 +31,7 @@ A chain with several entries uses the one with the shortest way to the exit, not
 - `spread`: below the encryption connections can't be told apart, so it would send one download's packets through two entries with different delays, which slows it down. An admin can give each device the list in another order.
 - An entry that answers the test itself to look fast: it attracts the device, and still can't read anything.
 - An entry whose links stay up but whose way on was broken while the device measured: it isn't measured again until some entry's link comes up anew.
+- With a relay behind the entries: if the first two probes after the move are both lost, the relay hears of the move late, and the device goes back to the first entry for 20 to 40 s. Once in some 1000 simulated starts with 2% loss on every link.
 - A link that loss breaks and that comes back is measured again: ten small packets, and at most one move.
 - Two chains of one device in use at once, sharing a relay behind the entries, whose measurements end on different sides of the 20 ms: the relay sends everything back one way, so they can move after each other every 20 to 40 s. The same if only one of them asks for the fastest.
 - The exit learns the id of the entry a probe went through, not its address, also with a relay in between.
