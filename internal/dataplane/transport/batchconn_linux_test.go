@@ -1,6 +1,7 @@
 package transport_test
 
 import (
+	"os"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -46,4 +47,35 @@ func TestWaitingDatagramsAreReadTogether(t *testing.T) {
 	if err != nil || len(ds) != 40 {
 		t.Fatalf("read %d together, %v; want 40", len(ds), err)
 	}
+}
+
+func TestABurstWaitsForABusyReader(t *testing.T) {
+	if os.Getenv("THINKPOL_LAB") == "" {
+		t.Skip("needs the lab") // CAP_NET_ADMIN, to go past the system's limit
+	}
+	if lost := sendUnread(t, 600); lost != 0 {
+		t.Errorf("%d of 600 datagrams were lost", lost)
+	}
+}
+
+func TestTheSocketCountsWhatTheKernelDrops(t *testing.T) {
+	if lost := sendUnread(t, 5000); lost == 0 {
+		t.Error("5000 datagrams fit in the socket's buffer: nothing was dropped")
+	}
+}
+
+// sendUnread sends n full-size datagrams before the first is read, reads those that
+// arrived, and returns the rest, which the socket must have counted as dropped.
+func sendUnread(t *testing.T, n int) uint64 {
+	t.Helper()
+	server, _ := openBatchConn(t, "127.0.0.1:0")
+	client, _ := openBatchConn(t, "127.0.0.1:0")
+	for range n {
+		if err := client.WriteBatch(batch(1460), server.LocalAddr()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dropped := server.(interface{ Dropped() uint64 }).Dropped()
+	readDatagrams(t, server, n-int(dropped))
+	return dropped
 }

@@ -68,7 +68,8 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 	for _, l := range st.PublicListeners {
 		out.PublicListeners = append(out.PublicListeners, &localapiv1.PublicListener{
 			Transport: l.Transport, Routed: l.Routed, Unauthenticated: l.Unauthenticated, NoSpace: l.NoSpace,
-			StreamsOverloaded: l.StreamsOverloaded, StreamsBoundClosed: l.StreamsBoundClosed, Rejected: uint32(l.Rejected),
+			StreamsOverloaded: l.StreamsOverloaded, StreamsBoundClosed: l.StreamsBoundClosed,
+			SocketDrops: l.SocketDrops, Rejected: uint32(l.Rejected),
 		})
 	}
 	return sanitized(out)

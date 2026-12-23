@@ -41,6 +41,10 @@ func NewBatchConn(c *net.UDPConn) BatchConn {
 		u.msgs[i].OOB = make([]byte, unix.CmsgSpace(4))
 	}
 	u.control(func(fd int) {
+		// FORCE goes past the system's limit but needs CAP_NET_ADMIN.
+		if unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, receiveBuffer) != nil {
+			_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, receiveBuffer)
+		}
 		// A kernel without it hands over each datagram as its own message.
 		_ = unix.SetsockoptInt(fd, unix.IPPROTO_UDP, unix.UDP_GRO, 1)
 		_, err := unix.GetsockoptInt(fd, unix.IPPROTO_UDP, unix.UDP_SEGMENT)
@@ -56,6 +60,18 @@ func (u *udpConn) control(f func(fd int)) {
 	if raw, err := u.SyscallConn(); err == nil {
 		_ = raw.Control(func(fd uintptr) { f(int(fd)) })
 	}
+}
+
+// Dropped is how many datagrams the kernel dropped at the socket, mostly for want
+// of room in its buffer. A run it had joined (UDP_GRO) counts as one.
+func (u *udpConn) Dropped() uint64 {
+	var info [unix.SK_MEMINFO_VARS]uint32
+	size := uint32(unsafe.Sizeof(info))
+	u.control(func(fd int) {
+		_, _, _ = unix.Syscall6(unix.SYS_GETSOCKOPT, uintptr(fd), unix.SOL_SOCKET, unix.SO_MEMINFO,
+			uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&size)), 0)
+	})
+	return uint64(info[unix.SK_MEMINFO_DROPS])
 }
 
 func (u *udpConn) discoverMTU(how int) {

@@ -57,6 +57,9 @@ type ListenerInfo struct {
 	// camouflage. StreamsBoundClosed counts those the transport closed past its
 	// own bounds: a flood, or splices pinned open.
 	StreamsOverloaded, StreamsBoundClosed uint64
+	// SocketDrops counts datagrams the kernel dropped before we read them, a run it
+	// had joined as one; 0 where the OS doesn't say.
+	SocketDrops uint64
 	// Rejected lists the peer links the router can't use, e.g. two links
 	// sharing a secret: both are dropped rather than one guessed.
 	Rejected []transport.PeerError
@@ -567,11 +570,15 @@ func (pl *publicListener) close() {
 func (pl *publicListener) closed() bool { return pl.ctx.Err() != nil }
 
 func (pl *publicListener) info() ListenerInfo {
+	var socketDrops uint64
+	if c, ok := pl.udp.(interface{ Dropped() uint64 }); ok {
+		socketDrops = c.Dropped()
+	}
 	return ListenerInfo{
 		ID: pl.id, Transport: pl.cfg.Transport, Address: pl.cfg.Address,
 		Routed: pl.routed.Load(), Unauthenticated: pl.unauthenticated.Load(), NoSpace: pl.noSpace.Load(),
 		StreamsOverloaded: pl.streamsOverloaded.Load(), StreamsBoundClosed: pl.streamsBoundClosed.Load(),
-		Rejected: pl.rejected(),
+		SocketDrops: socketDrops, Rejected: pl.rejected(),
 	}
 }
 

@@ -47,7 +47,9 @@
 // together, and those already waiting are read together ([transport.BatchConn];
 // on Linux recvmmsg and sendmmsg, with UDP_GRO and UDP_SEGMENT). On the wire
 // they are the same datagrams, DF included, only closer together, and none waits
-// for another; the ids in their IPv4 headers show where a run starts.
+// for another; the ids in their IPv4 headers show where a run starts. Every
+// socket asks for a receive buffer that holds what arrives while its reader
+// isn't scheduled, and takes what the system allows.
 //
 // # Shaping
 //
