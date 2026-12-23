@@ -106,9 +106,10 @@ Names: `<test-site>` is a page that shows the caller's address and that the spac
    curl.exe -s https://<domestic-site>; curl.exe -s https://<test-site>
    Find-NetRoute -RemoteIPAddress (Resolve-DnsName <domestic-site> -Type A | Where-Object IPAddress | Select-Object -First 1).IPAddress | Select-Object InterfaceAlias, NextHop
    thinkpol logs | Select-String "route table applied" | Select-Object -Last 3
+   (Get-NetRoute | Where-Object RouteMetric -eq 29808).Count
    thinkpol status
    ```
-   Expect the real adapter and the router for the domestic site, the exit's address from the test site, and `health: degraded` with `kill_switch_unsupported` alone: with `off` and `domestic-direct` a crash should leave the kill switch, which Windows doesn't have yet (TP-076). The log's `routes=` and `took=` are what decision 14 waits for: write them down.
+   Expect the real adapter and the router for the domestic site, the exit's address from the test site, and `health: degraded` with `kill_switch_unsupported` alone: with `off` and `domestic-direct` a crash should leave the kill switch, which Windows doesn't have yet (TP-076). The log's `routes=` and `took=` are what decision 14 waits for: write them down. The count is thinkpol's routes past the tunnel, known by that metric: about `routes=`, never 0.
 6. **What `diag` says.**
    ```powershell
    thinkpol diag > diag.txt
@@ -169,3 +170,4 @@ If the PC has no internet halfway: [recovery](../../docs/design/windows.md#recov
 - 2026-12-12 created in backlog (windows.md r7, approved by the owner 2026-12-12)
 - 2026-12-23 rewritten as one feature; absorbs TP-333
 - 2026-12-23 backlog → in-progress — owner: agent-tp-334, branch: tp-334-windows-tunnel
+- 2026-12-23 in-progress → review — built, reviewed once by two reviewers. Nothing of it has run on Windows: the session in the Notes is the proof of every "Done when". Unproven there too: IPv6 on a network that has it (RR15).
