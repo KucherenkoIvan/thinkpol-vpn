@@ -417,14 +417,13 @@ func (ps *peerState) route(n *Node, pe *peerEndpoint, cookies, asks bool) *link 
 }
 
 func (ps *peerState) chooseHop(n *Node, now int64, followed NodeID) NodeID {
-	// Heard again through the hop in use, or through the one the leader moved to
-	// and so has probed.
-	works := ps.current
-	if ps.follows && followed != (NodeID{}) {
-		works = followed
-	}
-	if t := ps.trials[works]; t != nil && ps.heard(works) > t.failed {
-		t.failed = 0
+	// The leader has probed the hop it moved to. With no hop left that works, any
+	// the peer comes through will do.
+	lost := !ps.works(n, now)
+	for h, t := range ps.trials {
+		if (lost || ps.follows && h == followed) && ps.heard(h) > t.failed {
+			t.failed = 0
+		}
 	}
 	return ps.choose(n, now, n.id, followed, NodeID{}, ps.follows)
 }
