@@ -355,6 +355,9 @@ func KillSwitchText(k *localapiv1.KillSwitch) string {
 	s := onOff(k.GetOn())
 	if k.GetAllowLan() {
 		s += ", allow-LAN on"
+		if lan := k.GetLanSubnets(); len(lan) > 0 {
+			s += " for " + strings.Join(lan, ", ")
+		}
 	} else {
 		s += ", allow-LAN off"
 	}

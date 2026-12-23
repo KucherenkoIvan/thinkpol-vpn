@@ -537,9 +537,9 @@
 //
 // [KillSwitch] lets nothing out of any interface but loopback except
 // what [KillSwitchRules] allows, both families, a socket bound to an
-// interface or not: the entries and, with allow-LAN, the LAN ([LAN], the
-// agent's definition, kept here: private and link-local unicast,
-// broadcast, multicast of link-local and site-local scope) in Allow;
+// interface or not: the entries and, with allow-LAN, the LAN (the
+// private subnets the device is on, the agent's to say, and [LANScoped])
+// in Allow;
 // while connected the TUN, the direct destinations (Direct) and, on
 // macOS, DNS to the direct upstreams; on Linux the links' marked
 // sockets; and always DHCP (v4 and v6) and the link's neighbour

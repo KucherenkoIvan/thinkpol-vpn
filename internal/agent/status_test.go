@@ -924,6 +924,8 @@ func (h *heldRouteTable) Status() routetable.Status {
 	return routetable.Status{Enforced: true}
 }
 
+func (h *heldRouteTable) Changed() <-chan struct{} { return nil }
+
 func (h *heldRouteTable) Close() error { return nil }
 
 // A preset the router took, whose OS routing table then fails, is in

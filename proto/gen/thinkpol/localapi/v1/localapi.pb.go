@@ -3842,8 +3842,11 @@ type KillSwitch struct {
 	// or leaves the host alone while its map makes it a server), or
 	// "overlay_routes" (it is on, but the device routes the overlay alone,
 	// where it is never applied).
-	Enforced      bool   `protobuf:"varint,4,opt,name=enforced,proto3" json:"enforced,omitempty"`
-	Error         string `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	Enforced bool   `protobuf:"varint,4,opt,name=enforced,proto3" json:"enforced,omitempty"`
+	Error    string `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	// The subnets allow-LAN sends direct now, on whether the kill switch is or
+	// not: the private ones the device's interfaces are on.
+	LanSubnets    []string `protobuf:"bytes,6,rep,name=lan_subnets,json=lanSubnets,proto3" json:"lan_subnets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3911,6 +3914,13 @@ func (x *KillSwitch) GetError() string {
 		return x.Error
 	}
 	return ""
+}
+
+func (x *KillSwitch) GetLanSubnets() []string {
+	if x != nil {
+		return x.LanSubnets
+	}
+	return nil
 }
 
 // Uplink is a server's way to the internet, for its spaces that allow
@@ -5283,14 +5293,16 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x05Reach\x12\x1b\n" +
 	"\trelays_up\x18\x01 \x01(\rR\brelaysUp\x12\x16\n" +
 	"\x06relays\x18\x02 \x01(\rR\x06relays\x12\x10\n" +
-	"\x03via\x18\x03 \x01(\tR\x03via\"\x83\x01\n" +
+	"\x03via\x18\x03 \x01(\tR\x03via\"\xa4\x01\n" +
 	"\n" +
 	"KillSwitch\x12\x0e\n" +
 	"\x02on\x18\x01 \x01(\bR\x02on\x12\x1b\n" +
 	"\tallow_lan\x18\x02 \x01(\bR\ballowLan\x12\x16\n" +
 	"\x06active\x18\x03 \x01(\bR\x06active\x12\x1a\n" +
 	"\benforced\x18\x04 \x01(\bR\benforced\x12\x14\n" +
-	"\x05error\x18\x05 \x01(\tR\x05error\"\xa8\x01\n" +
+	"\x05error\x18\x05 \x01(\tR\x05error\x12\x1f\n" +
+	"\vlan_subnets\x18\x06 \x03(\tR\n" +
+	"lanSubnets\"\xa8\x01\n" +
 	"\x06Uplink\x12\x1c\n" +
 	"\tinterface\x18\x01 \x01(\tR\tinterface\x12\x12\n" +
 	"\x04ipv4\x18\x02 \x01(\bR\x04ipv4\x12\x12\n" +

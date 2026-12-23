@@ -100,6 +100,7 @@ type DataPlane struct {
 	// re-apply period, and when killSwitchRequests asks after a toggle
 	// changed (closing the channel it sent once done).
 	killSwitch         func(ctx context.Context, v killSwitchView)
+	lan                func(netmap.Section) []netip.Prefix // Node.lan; nil in a worker
 	killSwitchRequests <-chan chan struct{}
 
 	tuning tuning
@@ -266,6 +267,7 @@ const tunMTU = 1420
 
 // start fails with a *StartError, having undone what it set up, last first.
 func (r *runner) start(ctx context.Context) error {
+	r.followLAN()
 	var undo undoStack
 	ports, err := r.openPorts(&undo)
 	if err != nil {
@@ -448,7 +450,24 @@ func (r *runner) shutdown() {
 
 func (r *runner) enforceKillSwitch(ctx context.Context, due bool) {
 	if r.dp.killSwitch != nil {
+		r.followLAN()
 		r.keepKillSwitch(ctx, !r.conn.stopped(), due)
+	}
+}
+
+// followLAN lays the rules out again when allow-LAN's subnets changed: the
+// toggle, or the device on another network.
+func (r *runner) followLAN() {
+	if r.dp.lan == nil {
+		return
+	}
+	lan := r.dp.lan(r.follow.section)
+	if slices.Equal(lan, r.dp.Rules.LAN) {
+		return
+	}
+	r.dp.Rules.LAN = lan
+	if r.engine != nil {
+		_ = r.layOutRules() // logged, retried and in the status
 	}
 }
 
@@ -456,7 +475,7 @@ func (r *runner) keepKillSwitch(ctx context.Context, meantUp, due bool) {
 	if r.dp.killSwitch == nil {
 		return
 	}
-	v := killSwitchView{meantUp: meantUp, tun: r.tun, due: due}
+	v := killSwitchView{meantUp: meantUp, tun: r.tun, lan: r.dp.Rules.LAN, due: due}
 	if !r.follow.out() {
 		v.entries = entries(r.follow.section)
 	}
@@ -486,6 +505,10 @@ func (r *runner) loop(ctx context.Context) error {
 			r.listeners.reconcile(ctx, r.dp.Inbound.Listeners(r.follow.section))
 			ended = r.listeners.ended
 		}
+		var networkChanged <-chan struct{}
+		if r.routes != nil {
+			networkChanged = r.routes.rt.Changed()
+		}
 		r.enforceKillSwitch(ctx, false)
 		r.publish()
 		if at, ok := r.nextRetry(); ok {
@@ -511,6 +534,7 @@ func (r *runner) loop(ctx context.Context) error {
 		case <-status.C:
 			r.logStatus()
 		case <-reapply.C:
+		case <-networkChanged:
 		case done := <-r.dp.killSwitchRequests:
 			r.enforceKillSwitch(ctx, true)
 			r.publish()
@@ -532,6 +556,7 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	if err != nil {
 		return err
 	}
+	l.LAN = r.dp.Rules.LAN
 	r.dp.Rules = l
 	if r.engine != nil {
 		r.dp.report.set(func(p *report) { p.switching = l.SplitTunnel.String() })

@@ -52,9 +52,9 @@ service LocalService {
   // tunnel is down, nothing leaves but traffic to the entries (and the
   // LAN with allow-LAN). FAILED_PRECONDITION "server_mode" on a server.
   rpc SetKillSwitch(SetKillSwitchRequest) returns (SetKillSwitchResponse);
-  // SetAllowLAN sets whether the kill switch lets the LAN out (private,
-  // link-local and multicast addresses), stored and in effect as
-  // SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
+  // SetAllowLAN sets whether the private subnets the device is on go direct,
+  // past the kill switch too (as do link-local and multicast addresses),
+  // stored and in effect as SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
   rpc SetAllowLAN(SetAllowLANRequest) returns (SetAllowLANResponse);
   // TailLogs sends the agent's in-memory log: the last lines, then, when
   // following, every new line until the client goes away or the service
@@ -602,6 +602,9 @@ message KillSwitch {
   // where it is never applied).
   bool enforced = 4;
   string error = 5;
+  // The subnets allow-LAN sends direct now, on whether the kill switch is or
+  // not: the private ones the device's interfaces are on.
+  repeated string lan_subnets = 6;
 }
 
 // Uplink is a server's way to the internet, for its spaces that allow

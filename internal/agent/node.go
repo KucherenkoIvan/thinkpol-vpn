@@ -491,6 +491,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		rulesRequests: n.rulesRequests,
 
 		killSwitch:         n.enforceKillSwitch,
+		lan:                n.lan,
 		killSwitchRequests: n.killSwitchRequests,
 	}
 	dp.Rules = n.settings().Rules
@@ -538,6 +539,7 @@ func (n *Node) startKillSwitch(ctx context.Context) {
 	if !n.state.Removed {
 		v.entries = entries(n.state.Section)
 	}
+	v.lan = n.lan(n.state.Section)
 	n.enforceKillSwitch(ctx, v)
 }
 
@@ -685,7 +687,7 @@ func (n *Node) keepRemovedKillSwitch(ctx context.Context, mismatch, meantUp, due
 		st := n.killSwitchSettings().notApplied()
 		n.report.set(func(p *report) { p.killSwitch = st })
 	default:
-		n.enforceKillSwitch(ctx, killSwitchView{meantUp: meantUp, due: due})
+		n.enforceKillSwitch(ctx, killSwitchView{meantUp: meantUp, lan: n.lan(netmap.Section{}), due: due})
 	}
 }
 

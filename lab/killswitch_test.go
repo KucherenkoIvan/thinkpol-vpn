@@ -27,7 +27,7 @@ import (
 // own, in a lab of its own, the parts in parallel, so that no lab is held
 // for the whole sequence (TP-248): with the switch on and the tunnel down
 // nothing leaves but traffic to the entries (server-1), or with allow-LAN
-// the lab's private networks, a deliberate disconnect keeps it, and with
+// the device's own network, a deliberate disconnect keeps it, and with
 // the switch off a disconnect leaves traffic direct (down); an agent
 // killed (SIGKILL, the restart held off) leaves it in place until the
 // restarted agent is connected again, and a stop leaves the down shape as
@@ -56,7 +56,7 @@ func TestKillSwitchUnderSystemd(t *testing.T) {
 }
 
 // killSwitchDown: off once installed; on, in place at once with the
-// tunnel down, allow-LAN opening the lab's private networks; connected,
+// tunnel down, allow-LAN opening the device's own network; connected,
 // the TUN passes; a deliberate disconnect keeps the switch. Off,
 // connected: nothing under the space preset, and a disconnect leaves
 // traffic direct.
@@ -255,7 +255,7 @@ func killSwitchCrashPosture(k *killSwitchLab) {
 // defaults (firewall.DirectTimeout).
 const killSwitchReapply, killSwitchDirectTimeout = 2 * time.Second, 6 * time.Second
 
-// killSwitchPort is where a listener waits on each foreign address, so a
+// killSwitchPort is where a listener waits on each address probed, so a
 // refused connect can only be device-a's own kill switch.
 const killSwitchPort = 8080
 
@@ -267,6 +267,7 @@ type killSwitchLab struct {
 	s4                    netip.Addr // server-1's overlay address
 	eth                   string     // device-a's physical interface
 	foreign, entries      []netip.Addr
+	local                 []netip.Addr // the router, on device-a's own network
 }
 
 func startKillSwitchLab(t *testing.T) *killSwitchLab {
@@ -312,8 +313,12 @@ func startKillSwitchLab(t *testing.T) *killSwitchLab {
 	k.eth = k.dev.Interface(lab.NetDevices)
 	k.foreign = []netip.Addr{k.internet.IPv4(lab.NetServers), k.internet.IPv6(lab.NetServers)}
 	k.entries = []netip.Addr{k.server.IPv4(lab.NetServers), k.server.IPv6(lab.NetServers)}
-	for _, a := range k.foreign {
-		k.internet.Start(t, "nc", ncFamily(a), "-k", "-l", "-s", a.String(), "-p", fmt.Sprint(killSwitchPort))
+	router := l.Node(lab.Router)
+	k.local = []netip.Addr{router.IPv4(lab.NetDevices), router.IPv6(lab.NetDevices)}
+	for n, addrs := range map[*lab.Node][]netip.Addr{k.internet: k.foreign, router: k.local} {
+		for _, a := range addrs {
+			n.Start(t, "nc", ncFamily(a), "-k", "-l", "-s", a.String(), "-p", fmt.Sprint(killSwitchPort))
+		}
 	}
 
 	k.dev.WriteFile(t, dropIns+"/lab-timing.conf", []byte(fmt.Sprintf("[Service]\nEnvironment=THINKPOL_LAB=1 THINKPOL_LAB_KILL_SWITCH_REAPPLY=%s\n", killSwitchReapply)))
@@ -495,45 +500,47 @@ func (k *killSwitchLab) reaches(dst netip.Addr, bound bool) bool {
 	return answered
 }
 
-// confined checks that nothing but the entries (and, lan, the lab's
-// private networks) leaves device-a, both families, bound or not. The
-// probes run at once: each is a flow of its own, which the kill switch
-// judges alone, and each is timed inside the node.
+// confined checks that nothing but the entries (and, lan, device-a's own
+// network, but no other private one) is reached from device-a, both families,
+// bound or not. The probes run at once: each is a flow of its own, which the
+// kill switch judges alone, and each is timed inside the node.
 func (k *killSwitchLab) confined(when string, lan bool) {
 	t := k.t
 	t.Helper()
 	var wg sync.WaitGroup
-	for _, bound := range []bool{false, true} {
-		for _, dst := range k.foreign {
+	pings := func(dsts []netip.Addr, want bool) {
+		for _, bound := range []bool{false, true} {
+			for _, dst := range dsts {
+				wg.Go(func() {
+					if got, err := k.pings(dst, bound); err != nil || got != want {
+						t.Errorf("%s: ping %v (bound %v) answered %v (%v), want %v", when, dst, bound, got, err, want)
+					}
+				})
+			}
+		}
+	}
+	connects := func(dsts []netip.Addr, want bool) {
+		for _, dst := range dsts {
 			wg.Go(func() {
-				if got, err := k.pings(dst, bound); err != nil || got != lan {
-					t.Errorf("%s: ping %v (bound %v) answered %v (%v), want %v", when, dst, bound, got, err, lan)
+				if got, err := tcpReaches(k.dev, dst, killSwitchPort, 3); err != nil || got != want {
+					t.Errorf("%s: TCP to %v connected %v (%v), want %v", when, dst, got, err, want)
 				}
 			})
-		}
-		for _, dst := range k.entries {
+			if want {
+				continue
+			}
 			wg.Go(func() {
-				if got, err := k.pings(dst, bound); err != nil || !got {
-					t.Errorf("%s: ping the entry %v (bound %v) unanswered (%v)", when, dst, bound, err)
+				if err := k.refused(dst); err != nil {
+					t.Errorf("%s: %v", when, err)
 				}
 			})
 		}
 	}
-	for _, dst := range k.foreign {
-		wg.Go(func() {
-			if got, err := tcpReaches(k.dev, dst, killSwitchPort, 3); err != nil || got != lan {
-				t.Errorf("%s: TCP to %v connected %v (%v), want %v", when, dst, got, err, lan)
-			}
-		})
-		if lan {
-			continue
-		}
-		wg.Go(func() {
-			if err := k.refused(dst); err != nil {
-				t.Errorf("%s: %v", when, err)
-			}
-		})
-	}
+	pings(k.entries, true)
+	pings(k.foreign, false)
+	connects(k.foreign, false)
+	pings(k.local, lan)
+	connects(k.local, lan)
 	wg.Wait()
 }
 

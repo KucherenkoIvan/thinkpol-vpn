@@ -389,6 +389,39 @@ func TestEffectiveOverridesAndPresets(t *testing.T) {
 	}
 }
 
+// Allow-LAN's subnets go direct whatever the rules say, and nothing else does
+// that didn't.
+func TestAllowLANIsARuleAheadOfAll(t *testing.T) {
+	lan := []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("fd00:1::/64")}
+	overlay := []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10")}
+	presets := netmap.RulePresets{Chain: "nl"}
+	for name, tc := range map[string]struct {
+		space string
+		local Local
+	}{
+		"space":                               {space: "default -> chain:nl"},
+		"space that tunnels the subnet":       {space: "cidr:192.168.0.0/16 -> chain:nl\ndefault -> direct"},
+		"a rule whose addresses aren't known": {space: "geoip:ru -> chain:nl\ndefault -> block"},
+		"own rules":                           {space: "default -> direct", local: Local{Rules: mustRules(t, "default -> chain:nl")}},
+		"off":                                 {local: Local{SplitTunnel: SplitTunnelOff}},
+		"no rules":                            {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			direct := func(lan []netip.Prefix) *lists.Set {
+				tc.local.LAN = lan
+				entries, err := Effective(mustRules(t, tc.space), presets, tc.local)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return Compile(entries, Options{Overlay: overlay}).Direct()
+			}
+			if got, want := direct(lan), union(direct(nil), set(t, "192.168.1.0/24", "fd00:1::/64")); !got.Equal(want) {
+				t.Errorf("direct %v, want %v", got.Prefixes(), want.Prefixes())
+			}
+		})
+	}
+}
+
 func TestPresetRules(t *testing.T) {
 	p := netmap.RulePresets{Domestic: "ru", Chain: "nl"}
 	for preset, want := range map[SplitTunnel]string{
