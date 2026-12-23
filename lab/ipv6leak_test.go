@@ -23,7 +23,7 @@ import (
 // (TP-014): either way, it never goes around.
 func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 	t.Parallel()
-	l := abroadPool.Acquire(t)
+	l := lab.Start(t, abroadTopology)
 	server, dev, router, internet, far := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.Router), l.Node(lab.Internet), l.Node(abroad)
 	for site, a := range map[*lab.Node]netip.Addr{internet: domestic6, far: foreign6} {
 		site.MustExec(t, "ip", "addr", "add", a.String()+"/128", "dev", "lo")

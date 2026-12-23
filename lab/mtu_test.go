@@ -25,7 +25,7 @@ import (
 // them and the upload crosses.
 func TestTCPCrossesAUDPLinkOnAnMTU1450Underlay(t *testing.T) {
 	t.Parallel()
-	l := tunnelPool.Acquire(t)
+	l := lab.Start(t, tunnelTopology)
 	router, dev, server := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1)
 	router.MustExec(t, "sh", "-ec", fmt.Sprintf(`ip link set %s mtu 1450
 nft add table inet tp300

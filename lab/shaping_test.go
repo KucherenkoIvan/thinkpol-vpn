@@ -26,7 +26,7 @@ func TestShapingCapture(t *testing.T) {
 	// labBuckets in udp's tests.
 	buckets := []int{128, 256, 512, 1024, 1452}
 
-	l := tunnelPool.Acquire(t)
+	l := lab.Start(t, tunnelTopology.WithCleanLinks("every datagram sent is counted at the router"))
 	device, server, router := l.Node(lab.DeviceA), l.Node(lab.Server1), l.Node(lab.Router)
 	server.WriteFile(t, "/tmp/sink.nft", []byte(`table inet shaping_sink {
 	chain in {
@@ -42,7 +42,7 @@ func TestShapingCapture(t *testing.T) {
 	// frames, and the sender's pacing gives it about half a second of a
 	// busy machine holding tcpdump up before it would drop any.
 	capture := router.Capture(t, fmt.Sprintf("outbound and udp and dst host %s and (dst port %d or dst port %d)", target, unshapedPort, shapedPort))
-	device.RunGoTests(t, "./internal/dataplane/transport/udp", "-test.run", "^TestLabSendShaped$", "-lab-target="+target.String())
+	device.MustExec(t, "udp.test", "-test.run", "^TestLabSendShaped$", "-lab-target="+target.String())
 
 	sizes := map[uint16]map[int]int{unshapedPort: {}, shapedPort: {}} // port → datagram size → count
 	lab.Eventually(t, 10*time.Second, func() error {

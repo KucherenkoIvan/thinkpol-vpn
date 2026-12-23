@@ -15,7 +15,7 @@ import (
 // Configure: the overlay's MTU follows it (unset, a udp link assumes 1460).
 func TestTheConfigFileSetsUp(t *testing.T) {
 	t.Parallel()
-	l := tunnelPool.Acquire(t)
+	l := lab.Start(t, tunnelTopology)
 	server, dev := l.Node(lab.Server1), l.Node(lab.DeviceA)
 	space := newM0Space(t, l.Node(lab.Router), server)
 	envelope, _ := space.build(t)

@@ -170,7 +170,7 @@ func workerApplied(version string) string {
 // by SIGHUP, and stops it, leaving nothing behind.
 func TestUpRunsTheM0Space(t *testing.T) {
 	t.Parallel()
-	l := twoDevicePool.Acquire(t)
+	l := lab.Start(t, twoDeviceTopology)
 	server, devA, devB := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB)
 	space := newM0Space(t, l.Node(lab.Router), server)
 	envelope, v1 := space.build(t)

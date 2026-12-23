@@ -108,7 +108,7 @@ type dpiLab struct {
 
 func newDPILab(t *testing.T, r *dpiReport) *dpiLab {
 	t.Helper()
-	l := lab.StartOwnSlot(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.Server1, lab.Camouflage))
+	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.Server1, lab.Camouflage))
 	router, dev, server, camouflage := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1), l.Node(lab.Camouflage)
 	k := &dpiLab{t: t, report: r, router: router, dev: dev, server: server,
 		dev4: dev.IPv4(lab.NetDevices), server4: server.IPv4(lab.NetRelay), site: lab.StartCamouflage(t, l)[0]}

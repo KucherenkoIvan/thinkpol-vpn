@@ -138,13 +138,6 @@ func tcpReaches(n *lab.Node, dst netip.Addr, port, wait int) (bool, error) {
 	return false, fmt.Errorf("tcp from %s to %s: %w\n%s", n.Name, netip.AddrPortFrom(dst, uint16(port)), err, res.Stderr)
 }
 
-// pingBlackholed says whether a failed ping met a blackhole route: the
-// kernel refuses the connect with EINVAL (exit 2, "connect: Invalid
-// argument", measured in the lab), so nothing is sent.
-func pingBlackholed(res lab.Result) bool {
-	return res.ExitCode == 2 && strings.Contains(res.Stdout+res.Stderr, "connect: Invalid argument")
-}
-
 // curlNoConnection says whether a failed curl couldn't connect, by curl's
 // own account: exit 7 (refused, unreachable, no route), or 28 with the
 // connect phase's own text ("Connection timed out after", or "Failed to

@@ -17,7 +17,7 @@ import (
 // stopped, 69.
 func TestTheCLIExitsBySysexits(t *testing.T) {
 	t.Parallel()
-	l := twoDevicePool.Acquire(t)
+	l := lab.Start(t, twoDeviceTopology)
 	server, devB, router := l.Node(lab.Server1), l.Node(lab.DeviceB), l.Node(lab.Router)
 	space := newM0Space(t, router, server)
 	envelope, _ := space.build(t)

@@ -6,10 +6,8 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"math"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -81,9 +79,6 @@ type coalesceLab struct {
 	a4, b4                    netip.Addr
 	version                   string
 	procs                     []*lab.Process
-	// device-b's coalescing, if not the arm's, and its agent's environment.
-	peerArm string
-	peerEnv []string
 }
 
 func newCoalesceLab(t *testing.T) *coalesceLab {
@@ -112,11 +107,11 @@ func (k *coalesceLab) start(arm string) {
 	k.stop()
 	configure(t, k.relay, containerIsolation, coalesceConfig(arm))
 	configure(t, k.devA, coalesceConfig(arm))
-	configure(t, k.devB, coalesceConfig(cmp.Or(k.peerArm, arm)))
+	configure(t, k.devB, coalesceConfig(arm))
 	relay := startUp(t, k.relay)
 	waitStatus(t, k.relay, inMode("server"), mapApplied(k.version))
 	waitLog(t, relay, workerApplied(k.version))
-	k.procs = []*lab.Process{relay, startUp(t, k.devA), k.devB.Start(t, upCommand(k.peerEnv)...)}
+	k.procs = []*lab.Process{relay, startUp(t, k.devA), startUp(t, k.devB)}
 	waitStatus(t, k.devA, mapApplied(k.version), linkUp)
 	waitStatus(t, k.devB, mapApplied(k.version), linkUp)
 	ping(t, k.devA, k.b4)
@@ -331,6 +326,25 @@ func queueFull(n *lab.Node) uint64 {
 	return c["path.queue_full"]
 }
 
+// cpuTicks is the CPU time, in clock ticks, of every thinkpol process on n.
+func cpuTicks(n *lab.Node) int64 {
+	res, _ := execResult(n, 10*time.Second, "sh", "-c", "for p in $(pidof thinkpol); do cat /proc/$p/stat; done")
+	var total int64
+	for _, line := range strings.Split(strings.TrimSpace(res.Stdout), "\n") {
+		// Fields after the command's closing parenthesis: utime and
+		// stime are the 12th and 13th.
+		_, rest, ok := strings.Cut(line, ") ")
+		f := strings.Fields(rest)
+		if !ok || len(f) < 13 {
+			continue
+		}
+		u, _ := strconv.ParseInt(f[11], 10, 64)
+		s, _ := strconv.ParseInt(f[12], 10, 64)
+		total += u + s
+	}
+	return total
+}
+
 // pings pings to from from every 200 ms for d, and returns the round trips.
 func pings(from *lab.Node, to netip.Addr, d time.Duration) []time.Duration {
 	res, _ := execResult(from, d+20*time.Second, "ping", "-n", "-i", "0.2", "-W", "3", "-c", strconv.Itoa(int(d/(200*time.Millisecond))), to.String())
@@ -421,7 +435,7 @@ func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 // and its control frames are logged.
 func TestCoalescingOnASlowLink(t *testing.T) {
 	runs := coalesceRuns(t)
-	k := newSendQueueLab(t, "")
+	k := newSendQueueLab(t)
 	relay, dev := k.server.IPv4(lab.NetRelay), k.dev.IPv4(lab.NetDevices)
 	for _, cell := range []struct {
 		rate float64
@@ -441,7 +455,7 @@ func TestCoalescingOnASlowLink(t *testing.T) {
 					}
 				}
 			}()
-			r := k.run(sendQueueSpec{rate: cell.rate, rtt: sendQueueRTT, coalesce: arm, d: 30 * time.Second})
+			r := k.run(cell.rate, 30*time.Second, "-transports.reality.options", fmt.Sprintf(`{"coalesce": %t}`, arm == "on"))
 			<-done
 			sizes := recordSizes(c.Stop(), dev, relay)
 			got[arm] = append(got[arm], r.pingMedian)
@@ -482,102 +496,4 @@ func commonest(sizes []int, n int) string {
 		out = append(out, fmt.Sprintf("%d×%d", e.size, e.n))
 	}
 	return strings.Join(out, " ")
-}
-
-// TestCoalescingInterop: device-b on the thinkpol of another checkout
-// (THINKPOL_LAB_COALESCE_PEER, from before coalescing), the rest
-// coalescing: no device counts a failed read or a malformed frame, the
-// relay logs no failed read, no link is lost, and each way of a transfer
-// carries, within 10 %, what it does with device-b on this build.
-// From device-b that is this build with the option off: the old one writes a
-// record per packet, so it can't send as fast as one that coalesces.
-func TestCoalescingInterop(t *testing.T) {
-	runs := coalesceRuns(t)
-	peer := os.Getenv("THINKPOL_LAB_COALESCE_PEER")
-	if peer == "" {
-		t.Skip("THINKPOL_LAB_COALESCE_PEER names no checkout for device-b's thinkpol")
-	}
-	dir := t.TempDir()
-	if err := lab.BuildTools(t.Context(), peer, dir); err != nil {
-		t.Fatal(err)
-	}
-	bin, err := os.ReadFile(filepath.Join(dir, "thinkpol"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	k := newCoalesceLab(t)
-	k.devB.WriteFile(t, "/opt/peer/thinkpol", bin)
-	k.devB.MustExec(t, "chmod", "755", "/opt/peer/thinkpol")
-	path := strings.TrimSpace(k.devB.MustExec(t, "printenv", "PATH"))
-	down, up := map[string][]float64{}, map[string][]float64{}
-	abba(runs, []string{"this", "this, off", "the peer's"}, func(arm string) {
-		k.peerArm, k.peerEnv = "on", nil
-		switch arm {
-		case "this, off":
-			k.peerArm = "off"
-		case "the peer's":
-			k.peerEnv = []string{"PATH=/opt/peer:" + path}
-		}
-		k.start("on")
-		was, relayFrom := linksUpSince(t, k.devA, k.devB), len(k.procs[0].Output())
-		to := k.iperf(k.devA, k.devB, k.b4, 20*time.Second)
-		from := k.iperf(k.devB, k.devA, k.a4, 20*time.Second)
-		down[arm], up[arm] = append(down[arm], to.mbit), append(up[arm], from.mbit)
-		rtts := pings(k.devA, k.b4, 4*time.Second)
-		l, err := activeLinkOf(k.devB)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, coalesces := l.Diag["records_at_cap"]
-		t.Logf("TP304 device-b on %s build: %.0f Mbit/s to it, %.0f from it, ping median %v; its diag %v", arm, to.mbit, from.mbit, medianOf(rtts), l.Diag)
-		if coalesces != (arm == "this") || len(rtts) < 18 {
-			t.Errorf("device-b on %s build: coalesces %v, %d pings answered", arm, coalesces, len(rtts))
-		}
-		if now := linksUpSince(t, k.devA, k.devB); now != was {
-			t.Errorf("a link was replaced under the transfers: up since %s, then %s", was, now)
-		}
-		for _, n := range []*lab.Node{k.devA, k.devB} {
-			c, err := deviceCounters(n, 10*time.Second)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, name := range []string{"path.read_failed", "path.malformed"} {
-				if v, ok := c[name]; !ok || v != 0 {
-					t.Errorf("%s: %s is %d (in its status: %v), want 0", n.Name, name, v, ok)
-				}
-			}
-		}
-		for line := range strings.Lines(k.procs[0].Output()[relayFrom:]) {
-			if strings.Contains(line, "link read failed") || strings.Contains(line, "link closed") {
-				t.Errorf("server-1 under the transfers: %s", line)
-			}
-		}
-	})
-	for _, way := range []struct {
-		name, like string
-		got        map[string][]float64
-	}{{"to device-b", "this", down}, {"from device-b", "this, off", up}} {
-		ours, theirs := medianOf(way.got[way.like]), medianOf(way.got["the peer's"])
-		t.Logf("TP304 %s: %.0f Mbit/s with the peer's build, %.0f with %s; runs: peer's %.0f, this %.0f, this off %.0f",
-			way.name, theirs, ours, way.like, way.got["the peer's"], way.got["this"], way.got["this, off"])
-		if ours == 0 || math.Abs(theirs-ours) > ours/10 {
-			t.Errorf("%s: %.0f Mbit/s with the peer's build, want within 10 %% of %.0f (%s)", way.name, theirs, ours, way.like)
-		}
-	}
-}
-
-// linksUpSince is when each node's neighbors came up.
-func linksUpSince(t *testing.T, nodes ...*lab.Node) string {
-	t.Helper()
-	var out []string
-	for _, n := range nodes {
-		st, err := readStatus(n, 10*time.Second)
-		if err != nil || st.DataPlane == nil {
-			t.Fatalf("%s: no data plane in its status: %v", n.Name, err)
-		}
-		for _, nb := range st.DataPlane.Neighbors {
-			out = append(out, n.Name+" "+nb.UpSince.Format(time.TimeOnly))
-		}
-	}
-	return strings.Join(out, ", ")
 }

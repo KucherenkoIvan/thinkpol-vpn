@@ -26,7 +26,7 @@ import (
 // differently), and what a member sent earlier, replayed.
 func TestAStrangerGetsTheSitesAnswer(t *testing.T) {
 	t.Parallel()
-	l := camouflagePool.Acquire(t)
+	l := lab.Start(t, camouflageTopology)
 	router, dev, server := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1)
 	site := lab.StartCamouflage(t, l)[0]
 	space := newM0Space(t, router, server)

@@ -282,7 +282,7 @@ func startKillSwitchLab(t *testing.T) *killSwitchLab {
 		},
 	}
 	asked := time.Now()
-	l := lab.StartOwnSlot(t, topo)
+	l := lab.Start(t, topo)
 	up := time.Now()
 	// What the part held the lab for, the start (a runner's shared
 	// overhead) apart.

@@ -77,3 +77,5 @@ RUN mkdir -p /etc/lab/ca /etc/lab/camouflage \
       -CAcreateserial -days 3650 -extfile /etc/lab/camouflage/ext.cnf -out /etc/lab/camouflage/cert.pem 2>/dev/null \
  && cp /etc/lab/ca/ca.crt /usr/local/share/ca-certificates/thinkpol-lab-ca.crt \
  && update-ca-certificates
+# Stock Xray 26.3.27, which the reality package's dialer is checked against.
+COPY --from=ghcr.io/xtls/xray-core:26.3.27@sha256:592ec4d11f656db95598d01e76dbcc6e002d67360b96a5436500a938230f52c7 /usr/local/bin/xray /usr/bin/xray

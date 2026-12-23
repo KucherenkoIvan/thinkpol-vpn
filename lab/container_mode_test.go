@@ -5,6 +5,7 @@ package lab_test
 import (
 	"fmt"
 	"net/netip"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -15,16 +16,25 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// TestRelayInAPlainContainer runs server-1 in container mode in a container
-// started with the runbook's run line (lab.NodeSpec.Confined: every
-// capability dropped but lab.ConfinedCaps, no new privileges, Docker's
-// default AppArmor and seccomp profiles, a read-only root and /proc/sys,
-// the run line's sysctls and limits, a network of its own), and device-a
-// and device-b link through it over reality: a ping each way and a TCP
-// transfer device to device, relayed by its worker.
-func TestRelayInAPlainContainer(t *testing.T) {
-	t.Parallel()
-	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Camouflage))
+// containerLab starts a lab whose confined node is a real container, with
+// the runbook's run line (lab.NodeSpec.Confined): every capability dropped
+// but four, no new privileges, Docker's default AppArmor and seccomp
+// profiles, a read-only root and /proc/sys, sysctls and limits. Only a test
+// on the host can: labctl runs those named TestContainer… there. They
+// don't run beside each other: they share a network namespace.
+func containerLab(t *testing.T, topo lab.Topology) *lab.Lab {
+	t.Helper()
+	if os.Getenv(lab.HubEnv) == "" {
+		t.Skip("runs on the host")
+	}
+	return lab.Start(t, topo)
+}
+
+// TestContainerRelay runs server-1 in container mode in a real container
+// (containerLab), and device-a and device-b link through it over reality: a
+// ping each way and a TCP transfer device to device, relayed by its worker.
+func TestContainerRelay(t *testing.T) {
+	l := containerLab(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Camouflage))
 	server, devA, devB := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB)
 	checkConfined(t, server)
 
@@ -64,14 +74,13 @@ func TestRelayInAPlainContainer(t *testing.T) {
 	server.MustExec(t, "nft", "list", "chain", "inet", supervisor.TableName, "worker_out")
 }
 
-// TestExitInAPlainContainer runs server-2, device-a's exit, in container
-// mode in a container started with the runbook's run line: device-a's
-// requests reach the internet node through server-1 and server-2, and
-// leave from server-2's address, through the container's table (the
-// space's forwarding, masqueraded to the uplink).
-func TestExitInAPlainContainer(t *testing.T) {
-	t.Parallel()
-	l := lab.Start(t, lab.Standard().WithConfined(lab.Server2).Only(lab.Router, lab.DeviceA, lab.Server1, lab.Server2, lab.Internet))
+// TestContainerExit runs server-2, device-a's exit, in container mode in a
+// real container (containerLab): device-a's requests reach the internet
+// node through server-1 and server-2, and leave from server-2's address,
+// through the container's table (the space's forwarding, masqueraded to
+// the uplink).
+func TestContainerExit(t *testing.T) {
+	l := containerLab(t, lab.Standard().WithConfined(lab.Server2).Only(lab.Router, lab.DeviceA, lab.Server1, lab.Server2, lab.Internet))
 	s1, s2, devA, inet := l.Node(lab.Server1), l.Node(lab.Server2), l.Node(lab.DeviceA), l.Node(lab.Internet)
 	checkConfined(t, s2)
 	inet4, exit4 := inet.IPv4(lab.NetServers), s2.IPv4(lab.NetRelay)
@@ -161,9 +170,10 @@ func logNetState(t *testing.T, n *lab.Node) {
 // AppArmor, and nothing writable but its tmpfs.
 func checkConfined(t *testing.T, n *lab.Node) {
 	t.Helper()
+	confinedCaps := []string{"NET_ADMIN", "SETUID", "SETGID", "KILL"}
 	st := procStatus(t, n, "1")
-	if bnd, _ := strconv.ParseUint(st["CapBnd"], 16, 64); bnd != capBits(lab.ConfinedCaps...) {
-		t.Fatalf("the container's bounding set is %s, want %016x (%v)", st["CapBnd"], capBits(lab.ConfinedCaps...), lab.ConfinedCaps)
+	if bnd, _ := strconv.ParseUint(st["CapBnd"], 16, 64); bnd != capBits(confinedCaps...) {
+		t.Fatalf("the container's bounding set is %s, want %016x (%v)", st["CapBnd"], capBits(confinedCaps...), confinedCaps)
 	}
 	if st["NoNewPrivs"] != "1" || st["Seccomp"] != "2" {
 		t.Fatalf("NoNewPrivs %q, Seccomp %q: want no new privileges and a seccomp filter", st["NoNewPrivs"], st["Seccomp"])
@@ -251,25 +261,18 @@ func transfer(t *testing.T, from, to *lab.Node, addr fmt.Stringer) {
 }
 
 // TestContainerModeTellsTheHostsNetns checks container mode's tell for the
-// host's network namespace (supervisor.InInitialNetns) against the lab's
-// real kernel, read-only: no supervisor starts, nothing is written. The
-// test process runs in the host's namespace, as docker run --network host
-// would put the server, and it answers "host"; the confined node and a
-// lab node, containers with networks of their own, answer "not host".
+// host's network namespace (supervisor.InInitialNetns) against a real
+// kernel, read-only: this process runs in the host's, as docker run
+// --network host would put the server, and it answers "host"; a container
+// and a lab node, with networks of their own, answer "not host".
 func TestContainerModeTellsTheHostsNetns(t *testing.T) {
-	t.Parallel()
-	t.Run("host", func(t *testing.T) {
-		if runtime.GOOS != "linux" {
-			t.Skipf("the tests run on %s, not on the lab's kernel", runtime.GOOS)
-		}
-		if !supervisor.InInitialNetns() {
-			t.Fatal("the host's network namespace is told as not the host's")
-		}
-	})
-	l := lab.Start(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.Server1, lab.DeviceA))
+	l := containerLab(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.Server1, lab.DeviceA))
+	if runtime.GOOS == "linux" && !supervisor.InInitialNetns() {
+		t.Error("the host's network namespace is told as not the host's")
+	}
 	for _, name := range []string{lab.Server1, lab.DeviceA} {
 		if got := strings.TrimSpace(l.Node(name).MustExec(t, "thinkpol", "dev", "netns")); got != "not host" {
-			t.Errorf("%s, a container with a network of its own: thinkpol dev netns says %q, want \"not host\"", name, got)
+			t.Errorf("%s: thinkpol dev netns says %q, want \"not host\"", name, got)
 		}
 	}
 }

@@ -101,9 +101,9 @@ func upLink(t *testing.T, transport string, capture int) *livenessLink {
 	t.Helper()
 	var l *lab.Lab
 	if transport == "reality" {
-		l = camouflagePool.Acquire(t)
+		l = lab.Start(t, camouflageTopology)
 	} else {
-		l = tunnelPool.Acquire(t)
+		l = lab.Start(t, tunnelTopology)
 	}
 	k := &livenessLink{transport: transport, l: l, dev: l.Node(lab.DeviceA), server: l.Node(lab.Server1), router: l.Node(lab.Router)}
 	space := newM0Space(t, k.router, k.server)
@@ -426,7 +426,6 @@ func closed(t *testing.T, p *lab.Process, name string, from int, within time.Dur
 //     device-a's close notice), within the idle bound on reality (owner,
 //     2026-11-22: the notice waits behind the stalled stream there).
 func TestLinksUnderTraffic(t *testing.T) {
-	lab.LongTest(t)
 	t.Parallel()
 	for _, transport := range []string{"reality", "udp"} {
 		t.Run(transport, func(t *testing.T) {
@@ -657,7 +656,6 @@ func checkBusyBound(t *testing.T, what, node string, after, extra time.Duration)
 // found within the idle bound (I's top and T: 26 s, 16 s) of each end's
 // last answer.
 func TestIdleLinksProbeAtRandom(t *testing.T) {
-	lab.LongTest(t)
 	t.Parallel()
 	for _, transport := range []string{"reality", "udp"} {
 		t.Run(transport, func(t *testing.T) {

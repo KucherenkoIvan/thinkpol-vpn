@@ -56,7 +56,7 @@ const markCounter = "tp296mark"
 // VPN's routes as they were.
 func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	t.Parallel()
-	l := tunnelPool.Acquire(t)
+	l := lab.Start(t, tunnelTopology)
 	server, dev, router := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.Router)
 	space := newM0Space(t, router, server)
 	envelope, v1 := space.build(t)
