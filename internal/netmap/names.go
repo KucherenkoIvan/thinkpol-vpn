@@ -21,6 +21,13 @@ func checkName(name string, maxLen int, dashLast bool) bool {
 	return true
 }
 
+// Zones are where a space's overlay names resolve, each name in every one of them.
+// The first is the main one, to show and to search. `.internal` is reserved for
+// private use, so they never hide a real domain.
+func Zones(space string) []string {
+	return []string{space + ".tpol.internal", space + ".thinkpol.internal"}
+}
+
 // CheckLabel checks a node's or a space's overlay name.
 func CheckLabel(name string) error {
 	if checkName(name, maxLabel, false) {

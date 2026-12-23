@@ -231,7 +231,11 @@ func listCommands(w io.Writer, group string) {
 		prefix, head = group+" ", "thinkpol "+group
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintf(tw, "usage: %s <command> [arguments]\n\ncommands:\n", head)
+	_, _ = fmt.Fprintf(tw, "usage: %s <command> [arguments]\n\n", head)
+	if group == "" {
+		_, _ = fmt.Fprint(tw, "tpol is short for thinkpol, where service install has made it\n\n")
+	}
+	_, _ = fmt.Fprint(tw, "commands:\n")
 	for _, path := range slices.Sorted(maps.Keys(commands)) {
 		if c := commands[path]; !c.hidden && strings.HasPrefix(path, prefix) {
 			_, _ = fmt.Fprintf(tw, "  %s\t%s\n", path, c.summary)

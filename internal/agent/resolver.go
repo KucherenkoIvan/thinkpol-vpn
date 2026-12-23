@@ -161,13 +161,15 @@ func (r *runner) systemConfig() (dns.SystemConfig, bool) {
 		c.Servers = append(c.Servers, r.follow.section.Node.IPv6)
 	}
 	if netmap.CheckLabel(r.follow.section.SpaceName) == nil {
-		c.Search = []string{r.follow.section.SpaceName + ".internal"}
+		c.Search = netmap.Zones(r.follow.section.SpaceName)
 	}
 	if r.guard.supplemental {
 		if len(c.Search) == 0 {
 			return dns.SystemConfig{}, false
 		}
 		c.Supplemental = true
+	} else if len(c.Search) > 0 {
+		c.Search, c.Routed = c.Search[:1], c.Search[1:]
 	}
 	if len(r.dp.DNSUpstreams) == 0 {
 		srv, own, log := r.resolver, []netip.Addr{r.follow.section.Node.IPv4, r.follow.section.Node.IPv6}, r.dp.Log
@@ -262,7 +264,7 @@ func (r *runner) restoreSystem() {
 }
 
 func sameSystem(a, b dns.SystemConfig) bool {
-	return a.Interface == b.Interface && slices.Equal(a.Servers, b.Servers) && slices.Equal(a.Search, b.Search) &&
+	return a.Interface == b.Interface && slices.Equal(a.Servers, b.Servers) && slices.Equal(a.Search, b.Search) && slices.Equal(a.Routed, b.Routed) &&
 		a.Supplemental == b.Supplemental
 }
 

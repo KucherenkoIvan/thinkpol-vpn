@@ -143,7 +143,7 @@ kind: device
 min reader: 2
 ipv4: 100.64.0.4 in 100.64.0.0/10
 ipv6: fd12:3456:789a::4 in fd12:3456:789a::/48
-overlay name: device-a.home.internal
+overlay name: device-a.home.tpol.internal
 listeners: none
 peers:
   - id: a1e2d7676663f3d4 (server-1)
@@ -205,7 +205,7 @@ kind: device
 min reader: 2
 ipv4: 100.64.0.5 in 100.64.0.0/10
 ipv6: fd12:3456:789a::5 in fd12:3456:789a::/48
-overlay name: device-b.home.internal
+overlay name: device-b.home.tpol.internal
 listeners: none
 peers:
   - id: a1e2d7676663f3d4 (server-1)

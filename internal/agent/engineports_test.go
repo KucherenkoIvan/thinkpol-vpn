@@ -79,7 +79,7 @@ func TestDirectUpstreamsReachTheRouteTable(t *testing.T) {
 // are, and none where the engine gives none (every name direct).
 func TestTheResolverGetsTheEnginesRoutes(t *testing.T) {
 	via := []netip.Addr{netip.MustParseAddr("192.0.2.10")}
-	if c := dnsConfig(dataplane.ResolverConfig{Zone: "space.internal"}); c.Route != nil || c.RouteAddr != nil || c.Zone != "space.internal" {
+	if c := dnsConfig(dataplane.ResolverConfig{Zones: []string{"space.internal"}}); c.Route != nil || c.RouteAddr != nil || !slices.Equal(c.Zones, []string{"space.internal"}) {
 		t.Fatalf("without routes: %+v", c)
 	}
 	routes := map[string]dataplane.NameRoute{

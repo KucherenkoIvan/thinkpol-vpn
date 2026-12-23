@@ -253,6 +253,9 @@ func linkDomains(c SystemConfig) ([]resolvedDomain, bool) {
 	for _, d := range c.Search {
 		domains = append(domains, resolvedDomain{d, false})
 	}
+	for _, d := range c.Routed {
+		domains = append(domains, resolvedDomain{d, true})
+	}
 	return domains, true
 }
 
