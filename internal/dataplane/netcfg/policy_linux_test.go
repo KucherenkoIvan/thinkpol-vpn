@@ -200,7 +200,7 @@ func TestApplyMatchesSourceProtocolPortAndUser(t *testing.T) {
 		"-6 route get 2001:db8::9":                     false,
 	} {
 		out, err := exec.Command("ip", append([]string{"-n", strings.TrimPrefix(n.path, "/run/netns/")}, strings.Fields(args)...)...).CombinedOutput()
-		if (err != nil) != refused || refused && !strings.Contains(string(out), "unreachable") {
+		if (err != nil) != refused || refused && !strings.Contains(string(out), "No route to host") {
 			t.Errorf("ip %s: %v %s, refused wanted: %v", args, err, out, refused)
 		}
 	}

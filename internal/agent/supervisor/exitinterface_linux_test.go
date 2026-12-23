@@ -54,16 +54,22 @@ func openTun(t *testing.T, name string) *os.File {
 	return f
 }
 
+// exitUp gives the interface its IPv6 address too, which Linux takes away whenever it
+// goes down.
+func exitUp(t *testing.T, name string) {
+	t.Helper()
+	ip(t, "link", "set", name, "up")
+	ip(t, "addr", "add", exitAddr6.String()+"/128", "dev", name, "nodad")
+}
+
 // openExit makes the egress interface, a TUN device whose far end (a VPN provider) is
 // the test: it notes each UDP datagram the node sends it as "<source> <payload>" and
 // answers it.
 func (a *arrivals) openExit(t *testing.T) *os.File {
 	t.Helper()
 	f := openTun(t, exitName)
-	for _, addr := range []netip.Addr{exitAddr4, exitAddr6} {
-		ip(t, "addr", "add", netip.PrefixFrom(addr, addr.BitLen()).String(), "dev", exitName, "nodad")
-	}
-	ip(t, "link", "set", exitName, "up")
+	ip(t, "addr", "add", exitAddr4.String()+"/32", "dev", exitName)
+	exitUp(t, exitName)
 	go func() {
 		buf := make([]byte, 65536)
 		for {
@@ -267,19 +273,19 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	})
 	ip(t, "link", "set", exitName, "down")
 	check("down", false, false, supervisor.EgressInterfaceDown)
-	ip(t, "link", "set", exitName, "up")
+	exitUp(t, exitName)
 	check("up again", true, true, "")
 	_ = exit.Close()
 	check("deleted", false, false, supervisor.EgressInterfaceDown)
 	atExit.openExit(t)
 	check("made again", true, true, "")
 	ip(t, "link", "set", exitName, "down")
-	ip(t, "link", "set", exitName, "up") // too fast for the supervisor to see it gone
+	exitUp(t, exitName) // too fast for the supervisor to see it gone
 	check("a short break", true, true, "")
 	for _, to := range [][2]string{{exitName, "tp-other0"}, {"tp-other0", exitName}} {
 		ip(t, "link", "set", to[0], "down")
 		ip(t, "link", "set", to[0], "name", to[1])
-		ip(t, "link", "set", to[1], "up")
+		exitUp(t, to[1])
 		if to[1] == exitName {
 			check("renamed back", true, true, "")
 		} else {
