@@ -197,7 +197,7 @@ type PacketRoutable interface {
 	// ListenPacket checks cfg's settings as Listen would.
 	ListenPacket(ctx context.Context, cfg ListenConfig) (*net.UDPConn, error)
 	// ListenForwarded owns pc from then on.
-	ListenForwarded(pc net.PacketConn, admission Admission) (Listener, error)
+	ListenForwarded(pc BatchConn, admission Admission) (Listener, error)
 }
 
 // StreamRoutable is a stream transport behind a shared listener: the supervisor

@@ -140,7 +140,8 @@
 //     it, and a transport that coalesces still refuses a batching window.
 //     Padding then applies per unit on the wire, a record whatever it
 //     carries, never per packet inside it. A datagram transport writes one
-//     datagram per packet. The path layer's control-lane rules (handshakes
+//     datagram per packet, and may hand the kernel those of the queued
+//     packets in one call (udp). The path layer's control-lane rules (handshakes
 //     and liveness frames alone until the run wrote a unit of the cap; the
 //     cut budget) speak of the transport's unit on the wire: a TLS record
 //     for reality, whatever unit a future transport packs. The transport
