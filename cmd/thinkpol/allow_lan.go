@@ -9,7 +9,7 @@ func init() {
 	register(command{
 		path:    "allow-lan",
 		args:    "[-socket path] [on|off]",
-		summary: "show or set whether the kill switch lets the LAN out: private and link-local addresses, local multicast; not its DNS while the tunnel is down (off by default; at once)",
+		summary: "show or set whether the LAN goes direct, past the kill switch too: the private subnets the device is on; not its DNS while the kill switch is on and the tunnel is down (off by default; at once)",
 		run:     runAllowLAN,
 	})
 }

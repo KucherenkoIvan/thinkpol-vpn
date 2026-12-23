@@ -17,7 +17,8 @@ import (
 
 // Status is a node's state as the local API reports it. It holds no public address,
 // key or secret (PRD S1, S4): nodes are the space's opaque ids, with the names a
-// device's own section gives them, addresses are the overlay's, and whatever
+// device's own section gives them, addresses are the overlay's or allow-LAN's
+// private subnets, and whatever
 // failed is named from fixed vocabularies.
 type Status struct {
 	Mode       Mode
