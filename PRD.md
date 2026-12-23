@@ -116,6 +116,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | R7 | Switching entries keeps the exit, so open connections survive | must | M3 |
 | R8 | Domain matchers (`domain`, `domain-suffix`, `geosite`) enforced in userspace mode | later | — |
 | R9 | GeoIP/geosite lists distributed through the network and updatable without a release | must | M1 (GeoIP); geosite: later, once it has a format |
+| R10 | Android: a space sets which apps use the VPN, the list travels with the map, and a device can override it. Every other app stays outside, and the client drops what such an app sends into the tunnel by itself (owner, 2026-12-23) | must | with the Android client |
 
 ### Censorship resistance
 
@@ -214,7 +215,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 |---|---|
 | The censor seizes or inspects an in-country entry node | Need-to-know map parts, opaque ids, no disk logs, sealed in-memory telemetry (S1–S4); ephemeral nodes later |
 | The censor seizes or compromises a member's device | It holds valid credentials, so it passes as the member until revoked. Per-device grants (A3) bound what it reaches; revocation spreads by gossip once one honest entry is reachable; the section shows only that device's entries, chains and rules |
-| Government-affiliated apps on members' devices probe for blocked services and for VPN state | A TUN interface, its routes and the DNS configuration are visible to local apps and can't be hidden; Android's VpnService is detectable. "All but domestic" keeps domestic apps' traffic on the domestic path; per-app split tunnelling in userspace mode is the later mitigation; researched in TP-065 |
+| Government-affiliated apps on members' devices probe for blocked services and for VPN state | A TUN interface, its routes and the DNS configuration are visible to local apps and can't be hidden; Android's VpnService is detectable. "All but domestic" keeps domestic apps' traffic on the domestic path; per-app split tunnelling is the later mitigation (Android: R10); researched in TP-065 |
 | The censor learns our transports (the repo is public) | Probe resistance and fingerprint mimicry don't rely on secrecy; private plugins for experiments; transports swappable per link without releases |
 | Whitelists tighten to the point where even domestic VPS IPs are filtered | This happened in 2026: allowlisted services were moved into subnets of their own, and a rented VPS address rarely passes. An allowlisted entry, where a node owner has one, is shared between spaces (deferred: whitelist mode is under research (owner, 2026-11-07)); hop groups and failover; otherwise members on a filtered mobile network use fixed broadband or wait for the regional switch to turn off; CDN-fronted `ws` only while an allowlisted CDN still carries it |
 | Running an entry inside Russia exposes its owner | Since 2025 KoAP article 13.52 fines the owner of hardware or software that gives access to blocked resources, private persons included; since 26 June 2026 a hosting provider must stop serving such an owner (law 210-FZ), and users report virtual machines closed on suspicion of VPN use. An in-country entry is a legal risk to whoever runs it, not only a seizure risk: the docs say so before anyone sets one up, and such entries are treated as disposable (ephemeral nodes later) |
