@@ -103,7 +103,7 @@ func TestAStalledPeerHoldsTheWriterAtTheBound(t *testing.T) {
 	}{
 		{"a record per packet", newTransport(Options{NotSentAuto: true}), len(packet) + Overhead,
 			func(l *link) error { return l.WritePacket(packet) }},
-		{"coalescing", coalescing(t, Options{NotSentAuto: true}), maxUnit,
+		{"coalescing", newTransport(Options{NotSentAuto: true}), maxUnit,
 			func(l *link) error {
 				for i := range 12 {
 					if _, _, err := l.WriteFrame(packet, i < 11); err != nil {

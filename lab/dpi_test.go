@@ -33,10 +33,9 @@ const (
 	carrierTLSinTLS  = "a plain TLS tunnel"
 	carrierUDP       = "udp"
 	carrierReality   = "reality"
-	carrierCoalesce  = "reality, coalescing"
 )
 
-var dpiCarriers = []string{carrierBrowser, carrierWireGuard, carrierTLSinTLS, carrierUDP, carrierReality, carrierCoalesce}
+var dpiCarriers = []string{carrierBrowser, carrierWireGuard, carrierTLSinTLS, carrierUDP, carrierReality}
 
 // The loads, each a page the browser opens (dpiPages).
 var dpiLoads = []string{"browse", "bulk"}
@@ -62,15 +61,13 @@ func TestOutsideTools(t *testing.T) {
 		t.Run("udp", func(t *testing.T) {
 			t.Parallel()
 			k := newDPILab(t, &r)
-			k.measure(carrierUDP, k.server4, k.startServer("/src/lab/maps/m0.yaml", "off"), k.startDevice)
+			k.measure(carrierUDP, k.server4, k.startServer("/src/lab/maps/m0.yaml", ""), k.startDevice)
 		})
-		for carrier, coalesce := range map[string]string{carrierReality: "off", carrierCoalesce: "on"} {
-			t.Run("reality coalesce="+coalesce, func(t *testing.T) {
-				t.Parallel()
-				k := newDPILab(t, &r)
-				k.measure(carrier, k.server4, k.startServer("/src/lab/maps/reality.yaml", coalesce), k.startDevice)
-			})
-		}
+		t.Run("reality", func(t *testing.T) {
+			t.Parallel()
+			k := newDPILab(t, &r)
+			k.measure(carrierReality, k.server4, k.startServer("/src/lab/maps/reality.yaml", ""), k.startDevice)
+		})
 	})
 	t.Logf("what each tool calls the traffic:\n%s", r.verdicts())
 	t.Logf("TLS records (datagrams for udp and WireGuard) as they crossed the link:\n%s", r.messages())

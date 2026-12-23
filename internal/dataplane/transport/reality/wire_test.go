@@ -178,18 +178,18 @@ func sizesOf(writes [][]byte) (sizes []int) {
 }
 
 // TestWithCoalesceOffARecordIsOneFrame: a link whose option coalesce is
-// off, the default, writes each frame as a record of its own, of the
+// off writes each frame as a record of its own, of the
 // frame's size or MinRecord, also behind a blocked writer on a fast path,
 // where one with the option on writes the same frames as full records.
 func TestWithCoalesceOffARecordIsOneFrame(t *testing.T) {
-	off := writesUnderLoad(t, newTransport(Options{}))
+	off := writesUnderLoad(t, recordPerPacket(t))
 	for i, w := range off {
 		size := len(w) + recordOverhead
 		if frame := frameHeader + int(binary.BigEndian.Uint16(w)); packetsIn(w) != 1 || size != max(frame+recordOverhead, MinRecord) {
 			t.Errorf("record %d of %d bytes carries %d packets, the first a frame of %d bytes", i, size, packetsIn(w), frame)
 		}
 	}
-	on := writesUnderLoad(t, coalescing(t, Options{}))
+	on := writesUnderLoad(t, newTransport(Options{}))
 	full := 0
 	for _, n := range sizesOf(on) {
 		if n == maxUnit {
@@ -304,4 +304,4 @@ func benchmarkWriter(b *testing.B, tr *Transport, before func(*link)) {
 	}
 }
 
-func BenchmarkWriter(b *testing.B) { benchmarkWriter(b, newTransport(Options{}), nil) }
+func BenchmarkWriter(b *testing.B) { benchmarkWriter(b, recordPerPacket(b), nil) }

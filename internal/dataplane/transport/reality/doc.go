@@ -310,9 +310,7 @@
 //
 // # Writes
 //
-// With coalescing on (the option coalesce, false by default until
-// TP-338's record-size gate passes), a link writes the
-// frames the path layer already has queued as one stream of records, and
+// Unless the option coalesce is false, a link writes the frames the path layer already has queued as one stream of records, and
 // nothing waits at the writer (docs/design/transports.md "Writing what is
 // already queued"). The path layer's writer hands it each frame it takes
 // and says whether more still wait. The link sets its own record cap:
@@ -398,8 +396,8 @@
 //   - loss_threshold_percent: the share of bytes resent, 0.5 to 50, that
 //     makes a loss window lossy; 4 by default
 //     (DefaultLossThreshold).
-//   - coalesce: the writes above; false by default until TP-338's
-//     record-size gate passes.
+//   - coalesce: the writes above, true by default; false writes each packet
+//     as a record of its own.
 //
 // Configure starts from the transport as New built it (Options), so a
 // key it leaves out changes nothing, and a key it holds overrides what

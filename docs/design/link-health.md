@@ -57,7 +57,7 @@ In `config.json` only; nothing of it is in the map. Core checks the file down to
 | `reality` `options.connect_timeout` | duration | `"3s"` | `"2s"` | 500 ms to under 6 s |
 | `reality` `options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304 |
 | `reality` `options.loss_threshold_percent` | number | `5` | `4` | 0.5 to 50 |
-| `reality` `options.coalesce` | bool | `true` | `false` | TP-304; its record-size gate's ticket flips the default to `true` |
+| `reality` `options.coalesce` | bool | `false` | `true` | TP-304; on by default since TP-338 |
 | `udp` `options.max_send_mtu` | int | `1420` | 0: no cap | 0, or 756–65535; a cap on the map's, else on 1460, never raising either (RR70) |
 | `preferences.pb` `failover` | enum | `warm` | unset: `links.failover` | `dial`, `probe`, `warm`; capped as below |
 

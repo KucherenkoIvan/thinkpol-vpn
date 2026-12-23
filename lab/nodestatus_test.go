@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,20 +49,15 @@ func startUpEnv(t *testing.T, n *lab.Node, env string, args ...string) *lab.Proc
 // replaced). A server-* is a server with every role and a namespace per
 // worker, any other node a tunnel device; both have every transport. A
 // node runs as a server only when its config.json says so, whatever its
-// kind in the map (TP-111). THINKPOL_LAB_COALESCE_ALL=1 turns reality's
-// option coalesce on wherever over doesn't say.
+// kind in the map (TP-111).
 func configure(t *testing.T, n *lab.Node, over ...string) {
 	t.Helper()
 	base := `{"mode": "tunnel", "transports": {"reality": {}, "udp": {}}}`
 	if strings.HasPrefix(n.Name, "server-") {
 		base = `{"mode": "server", "server": {"isolation": "supervisor", "ingress": {}, "relay": {}, "egress": {}}, "transports": {"reality": {}, "udp": {}}}`
 	}
-	coalesce := ""
-	if os.Getenv("THINKPOL_LAB_COALESCE_ALL") != "" {
-		coalesce = "on"
-	}
 	var config map[string]any
-	for _, s := range append([]string{base, coalesceConfig(coalesce)}, over...) {
+	for _, s := range append([]string{base}, over...) {
 		var o map[string]any
 		if err := json.Unmarshal([]byte(s), &o); err != nil {
 			t.Fatalf("%s: %v", s, err)
