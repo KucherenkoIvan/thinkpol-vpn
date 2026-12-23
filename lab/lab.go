@@ -132,7 +132,8 @@ func (l *Lab) down() error {
 	var errs []error
 	for _, n := range l.nodes {
 		if n.container {
-			_, err := run(ctx, nil, "docker", "rm", "-f", n.containerName())
+			// Docker removes it after that (--rm): minutes on a busy disk.
+			_, err := run(ctx, nil, "docker", "kill", n.containerName())
 			errs = append(errs, err)
 			s.WriteString("nft flush ruleset\n")
 			for _, network := range n.spec.Networks {

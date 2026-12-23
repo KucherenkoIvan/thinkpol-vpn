@@ -49,6 +49,6 @@ func (n *Node) runContainer(ctx context.Context) error {
 		}
 		line = strings.Replace(line, r[0], r[1], 1)
 	}
-	_, err = run(ctx, nil, "docker", append([]string{"run", "-d"}, strings.Fields(line)...)...)
+	_, err = run(ctx, nil, "docker", append([]string{"run", "-d", "--rm"}, strings.Fields(line)...)...)
 	return err
 }

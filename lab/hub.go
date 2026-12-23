@@ -115,7 +115,7 @@ func (h *Hub) Env() []string {
 func (h *Hub) Stop() error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	_, err := run(ctx, nil, "docker", "rm", "-f", h.Name)
+	_, err := run(ctx, nil, "docker", "kill", h.Name) // --rm does the rest
 	return errors.Join(err, os.RemoveAll(h.tmp))
 }
 
