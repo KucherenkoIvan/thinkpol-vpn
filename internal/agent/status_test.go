@@ -607,6 +607,8 @@ func TestHealth(t *testing.T) {
 	}{
 		{"running", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up}}}, Health{}},
 		{"no neighbors yet", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{}}, Health{}},
+		{"no neighbors yet, an endpoint left out", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{}, LeftOut: []LeftOut{{"link to a over udp", ProblemTransportNotAllowed}}},
+			Health{HealthDegraded, []Problem{ProblemTransportNotAllowed}}},
 		{"stopped", Status{Tunnel: TunnelStopped}, Health{HealthDown, []Problem{ProblemStopped}}},
 		{"starting", Status{Tunnel: TunnelStarting}, Health{HealthDown, []Problem{ProblemStarting}}},
 		{"retrying", Status{Tunnel: TunnelRetrying, Retrying: true}, Health{HealthDown, []Problem{ProblemRetrying}}},

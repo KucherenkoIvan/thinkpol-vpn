@@ -1,6 +1,6 @@
 # thinkpol-vpn — Configuration design
 
-Where a setting lives, who may change it, and which value wins. Decided in the owner's session on the API overview's findings F1, F2 and F8 ([verdicts](api-overview.md#verdicts-owner-2026-11-07)). TP-166 built the device file, TP-310 the node level's `config.json`, TP-048 the kill switch's toggles; the capability ceiling (TP-312) is still to come. The mechanism is in the `agent` package doc ("Configuration and logs", "A device's connection"). The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
+Where a setting lives, who may change it, and which value wins. Decided in the owner's session on the API overview's findings F1, F2 and F8 ([verdicts](api-overview.md#verdicts-owner-2026-11-07)). TP-166 built the device file, TP-310 the node level's `config.json`, TP-048 the kill switch's toggles, TP-312 the ceiling over the map. The mechanism is in the `agent` package doc ("Configuration and logs", "A device's connection"). The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
 **A revision is being built:** [config-revision.md](config-revision.md) (r6, approved) replaces this model with four kinds of file in four places. `config.json`, its flags and the precedence below are already the revision's (TP-310); until its other tickets land, this file describes what runs.
 
@@ -56,7 +56,7 @@ Nothing is read from the environment (TP-310). A flag given its default value st
 
 The levels then combine by narrowing:
 
-- **The map can only narrow what the node allows.** A map that asks for more than the node's ceiling is refused, as the owner decided (2026-10-18); not built yet (TP-312; PRD Decisions, "The node's own configuration caps the map").
+- **The map can only narrow what the node allows.** What a map asks beyond `config.json` is left out and reported, and the rest of the map is taken ([config-revision](config-revision.md#map-against-config-d1), TP-312).
 - **Device toggles choose within what the node and the map allow** (owner, 2026-11-07).
 
 ## File formats
@@ -73,7 +73,6 @@ The levels then combine by narrowing:
 | connect-on-boot | device | at the next boot; a start later in the same boot, and the running node, are left as they are |
 | kill switch, allow-LAN | device | at once: the call returns once the node put the kill switch in place or removed it (TP-048) |
 | `config.json`'s settings | node | at the next start of `up` (TP-166: none is reloaded while running; SIGHUP re-reads only the map) |
-| capability ceiling lowered under a running map | node | not built yet (TP-312) |
 
 A binary update (`thinkpol service update`, TP-298) changes no setting: it replaces `/usr/local/bin/thinkpol`, keeps the replaced binary at `/usr/local/bin/thinkpol.previous` for `-rollback`, and restarts the agent, which reads `config.json` and `device.json` as any start does. It never writes `config.json`, `device.json`, the state directory, the map or the keys, so a rollback to a binary that refuses a newer `device.json` still needs the file fixed as above ([api-overview-reference.md](api-overview-reference.md#service-update)).
 
