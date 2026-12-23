@@ -337,11 +337,18 @@ func newFailoverLab(t *testing.T) *failoverLab {
 	}
 	space.install(t, dev, lab.DeviceA, envelope)
 	k.up[dev] = startUp(t, dev)
-	// The second entry's link may be up first, and used until the first's is.
-	waitStatus(t, dev, mapApplied(version), reach(2, 2), via(k.entries[0]))
-	lab.Eventually(t, 60*time.Second, func() error {
-		_, err := execRead(dev, 15*time.Second, "curl", "-sf", "--max-time", "10", k.site+"/")
-		return err
+	waitStatus(t, dev, mapApplied(version), reach(2, 2))
+	// The second entry's link may be up first: the device moves to the first
+	// as traffic goes on.
+	lab.Eventually(t, 2*time.Minute, func() error {
+		if _, err := execRead(dev, 15*time.Second, "curl", "-sf", "--max-time", "10", k.site+"/"); err != nil {
+			return err
+		}
+		st, err := readStatus(dev, pollTimeout)
+		if err != nil {
+			return err
+		}
+		return st.check(via(k.entries[0]))
 	})
 	return k
 }
