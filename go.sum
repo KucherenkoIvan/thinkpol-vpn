@@ -1,5 +1,7 @@
 github.com/KucherenkoIvan/go-kernel v0.20.0 h1:P2oD3IjkOj27sGJkWi33/U2M3ADexSKWX4iw3ld293o=
 github.com/KucherenkoIvan/go-kernel v0.20.0/go.mod h1:sJNc+XTcQWfcobueSHXxdEB3CDJDNnY/Ifv1JBcOzrg=
+github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERoyfY=
+github.com/Microsoft/go-winio v0.6.2/go.mod h1:yd8OoFMLzJbo9gZq8j5qaps8bJ9aShtEA8Ipt1oGCvU=
 github.com/andybalholm/brotli v1.2.7 h1:UgafRPGMam5ySHfRkhthMqOFA6IFoeF3D7mWIDLjG5A=
 github.com/andybalholm/brotli v1.2.7/go.mod h1:rzTDkvFWvIrjDXZHkuS16NPggd91W3kUSvPlQ1pLaKY=
 github.com/cloudflare/circl v1.6.3 h1:9GPOhQGF9MCYUeXyMYlqTR6a5gTrgR/fBLXvUgtVcg8=

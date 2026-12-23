@@ -7,10 +7,8 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/user"
 	"slices"
 	"strconv"
-	"syscall"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -58,11 +56,15 @@ var methodAccess = map[string]Access{
 	localapiv1.LocalService_TailLogs_FullMethodName:         AccessAdmin,
 }
 
-// Caller is a client's credentials, as the kernel recorded them when it connected.
+// Caller is a client's credentials, as the OS recorded them when it connected.
 type Caller struct {
-	UID uint32
-	// GIDs are its effective group and its supplementary groups.
-	GIDs []uint32
+	// Admin is root, or on Windows SYSTEM or an elevated administrator.
+	Admin bool
+	// User and Groups are a uid and gids in decimal, or SIDs. Groups are those
+	// that grant something: the effective and the supplementary ones, or a
+	// token's enabled ones.
+	User   string
+	Groups []string
 }
 
 func (Caller) AuthType() string { return "peer credentials" }
@@ -70,63 +72,40 @@ func (Caller) AuthType() string { return "peer credentials" }
 // Membership asks the OS's group database, which the caller's recorded groups can
 // fall short of.
 type Membership interface {
-	IsMember(ctx context.Context, uid, gid uint32) (bool, error)
+	IsMember(ctx context.Context, user, group string) (bool, error)
 }
 
-// Policy: root and the service's own user may do everything, the group's members
-// may control the node, no one else may do anything.
+// Policy: an administrator and the service's own user may do everything, the
+// group's members may control the node, no one else may do anything.
 type Policy struct {
-	ServiceUID uint32
-	Group      uint32
-	HasGroup   bool
+	// Service matches no one on Windows, where the service's user may also be
+	// an administrator's ordinary terminal.
+	Service string
+	// Group is empty when there is none.
+	Group string
 	// Membership, if set, is asked about a caller whose recorded groups lack
 	// Group; an error means not a member.
 	Membership Membership
 }
 
-// NewPolicy takes a group's name or gid. With none, or one that doesn't exist,
-// only root and the service's user may use the API.
+// NewPolicy takes a group's name or, but on Windows, its gid. With none, or one
+// that doesn't exist, only administrators and the service's user may use the API.
 func NewPolicy(group string) (Policy, error) {
-	p, err := policyFor(group)
-	if err != nil {
-		return Policy{}, err
-	}
-	if p.HasGroup {
-		p.Membership = systemMembership()
-	}
-	return p, nil
-}
-
-func policyFor(group string) (Policy, error) {
-	p := Policy{ServiceUID: uint32(os.Geteuid())}
+	p := Policy{Service: strconv.Itoa(os.Geteuid())} // -1 on Windows, no one's SID
 	if group == "" {
 		return p, nil
 	}
-	if gid, err := strconv.ParseUint(group, 10, 32); err == nil {
-		p.Group, p.HasGroup = uint32(gid), true
-		return p, nil
-	}
-	g, err := user.LookupGroup(group)
-	if errors.As(err, new(user.UnknownGroupError)) {
-		// The pure-Go lookup reads /etc/group only; macOS keeps its
-		// groups in Directory Services.
-		if gid, ok := systemGroup(group); ok {
-			p.Group, p.HasGroup = gid, true
-		}
-		return p, nil
-	}
+	id, err := findGroup(group)
 	if err != nil {
 		return Policy{}, fmt.Errorf("group %q: %w", group, err)
 	}
-	gid, err := strconv.ParseUint(g.Gid, 10, 32)
-	if err != nil {
-		return Policy{}, fmt.Errorf("group %q: gid %q: %w", group, g.Gid, err)
+	if id != "" {
+		p.Group, p.Membership = id, systemMembership()
 	}
-	p.Group, p.HasGroup = uint32(gid), true
 	return p, nil
 }
 
-func (p Policy) isAdmin(c Caller) bool { return c.UID == 0 || c.UID == p.ServiceUID }
+func (p Policy) isAdmin(c Caller) bool { return c.Admin || c.User == p.Service }
 
 // access also returns why Membership couldn't say, if it failed: then c is not a
 // member.
@@ -134,14 +113,14 @@ func (p Policy) access(ctx context.Context, c Caller) (Access, error) {
 	switch {
 	case p.isAdmin(c):
 		return AccessAdmin, nil
-	case !p.HasGroup:
+	case p.Group == "":
 		return AccessNone, nil
-	case slices.Contains(c.GIDs, p.Group):
+	case slices.Contains(c.Groups, p.Group):
 		return AccessControl, nil
 	case p.Membership == nil:
 		return AccessNone, nil
 	}
-	member, err := p.Membership.IsMember(ctx, c.UID, p.Group)
+	member, err := p.Membership.IsMember(ctx, c.User, p.Group)
 	if err != nil || !member {
 		return AccessNone, err
 	}
@@ -171,7 +150,7 @@ func (p Policy) allow(ctx context.Context, log *slog.Logger, method string) erro
 	if err != nil && ctx.Err() != nil {
 		// Judged by ctx, not by err: a Directory Services timeout is a
 		// DeadlineExceeded too, and that one is a failure to report.
-		log.Debug("local API call abandoned during the membership lookup", "method", method, "uid", c.UID)
+		log.Debug("local API call abandoned during the membership lookup", "method", method, "uid", c.User)
 		return ctx.Err()
 	}
 	if err != nil {
@@ -187,8 +166,8 @@ func (p Policy) allow(ctx context.Context, log *slog.Logger, method string) erro
 }
 
 func (p Policy) logRefusal(ctx context.Context, log *slog.Logger, refusal Error, method string, c Caller, need Access, extra ...any) {
-	attrs := []any{"method", method, "refusal", refusal.code, "uid", c.UID, "needs", need.String(), "recorded_groups", len(c.GIDs)}
-	if p.HasGroup {
+	attrs := []any{"method", method, "refusal", refusal.code, "uid", c.User, "needs", need.String(), "recorded_groups", len(c.Groups)}
+	if p.Group != "" {
 		attrs = append(attrs, "group", p.Group)
 	}
 	attrs = append(attrs, extra...)
@@ -227,15 +206,15 @@ func (p Policy) serverOptions(log *slog.Logger) []grpckit.ServerOption {
 }
 
 // peerCredentials only read who connected: the connection stays a plain local
-// socket.
+// socket or pipe.
 type peerCredentials struct{}
 
 func (peerCredentials) ServerHandshake(conn net.Conn) (net.Conn, credentials.AuthInfo, error) {
-	uc, ok := conn.(syscall.Conn)
-	if _, unix := conn.LocalAddr().(*net.UnixAddr); !ok || !unix {
-		return nil, nil, errors.New("localapi: not a Unix socket connection")
+	inner := conn
+	if lc, ok := conn.(*limitedConn); ok {
+		inner = lc.Conn
 	}
-	c, err := callerOf(uc)
+	c, err := callerOf(inner)
 	if err != nil {
 		return nil, nil, fmt.Errorf("localapi: peer credentials: %w", err)
 	}

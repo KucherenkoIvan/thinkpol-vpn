@@ -31,10 +31,10 @@ type Node interface {
 }
 
 type Options struct {
-	// Socket is an absolute path, in a directory of its own.
+	// Socket is an absolute path, in a directory of its own, or a pipe's.
 	Socket string
 	// Group's members may control the node; empty, or a group that doesn't
-	// exist, leaves the API to root.
+	// exist, leaves the API to administrators.
 	Group string
 	Node  Node
 	Logs  *logring.Ring
@@ -77,8 +77,8 @@ func serveOnce(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	if o.Group != "" && !p.HasGroup {
-		o.Log.Warn("no such group: the local API is root's only", "group", o.Group)
+	if o.Group != "" && p.Group == "" {
+		o.Log.Warn("no such group: the local API is the administrator's only", "group", o.Group)
 	}
 	l, err := Listen(o.Socket, p)
 	if err != nil {

@@ -34,7 +34,7 @@ type cachedMembership struct {
 	answers    map[membershipKey]membershipAnswer
 }
 
-type membershipKey struct{ uid, gid uint32 }
+type membershipKey struct{ user, group string }
 
 type membershipAnswer struct {
 	member bool
@@ -54,8 +54,8 @@ func newCachedMembership(inner Membership) *cachedMembership {
 	}
 }
 
-func (m *cachedMembership) IsMember(ctx context.Context, uid, gid uint32) (bool, error) {
-	k := membershipKey{uid, gid}
+func (m *cachedMembership) IsMember(ctx context.Context, user, group string) (bool, error) {
+	k := membershipKey{user, group}
 	if a, ok := m.cached(k); ok {
 		return a.member, a.err
 	}
@@ -87,7 +87,7 @@ func (m *cachedMembership) IsMember(ctx context.Context, uid, gid uint32) (bool,
 func (m *cachedMembership) lookup(k membershipKey) membershipAnswer {
 	ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
 	defer cancel()
-	member, err := m.inner.IsMember(ctx, k.uid, k.gid)
+	member, err := m.inner.IsMember(ctx, k.user, k.group)
 	if ctx.Err() != nil {
 		// Past the deadline, even an answer doesn't count.
 		member, err = false, fmt.Errorf("no answer within %v: %w", m.timeout, ctx.Err())

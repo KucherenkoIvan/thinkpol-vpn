@@ -1,31 +1,13 @@
 package localapi
 
-import (
-	"syscall"
+import "golang.org/x/sys/unix"
 
-	"golang.org/x/sys/unix"
-)
-
-// callerOf reads LOCAL_PEERCRED: the uid and at most 16 groups, the effective one
-// first, as they were when c connected.
-func callerOf(c syscall.Conn) (Caller, error) {
-	raw, err := c.SyscallConn()
+// peerIDs reads LOCAL_PEERCRED: the uid and at most 16 groups, the effective one
+// first.
+func peerIDs(fd int) (uint32, []uint32, error) {
+	cred, err := unix.GetsockoptXucred(fd, unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
 	if err != nil {
-		return Caller{}, err
+		return 0, nil, err
 	}
-	var caller Caller
-	var opErr error
-	err = raw.Control(func(fd uintptr) {
-		cred, err := unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
-		if err != nil {
-			opErr = err
-			return
-		}
-		n := min(int(cred.Ngroups), len(cred.Groups))
-		caller = Caller{UID: cred.Uid, GIDs: append([]uint32(nil), cred.Groups[:n]...)}
-	})
-	if err != nil {
-		return Caller{}, err
-	}
-	return caller, opErr
+	return cred.Uid, cred.Groups[:min(int(cred.Ngroups), len(cred.Groups))], nil
 }
