@@ -377,7 +377,7 @@
 // kill_switch_not_enforced): never applied. Its rules
 // ([firewall.KillSwitchRules]) are the down shape (the endpoints of the
 // links in the device's section, none while removed, and with allow-LAN
-// the LAN (the subnets the rules send direct for it, [rules.Local], and
+// the LAN (the subnets it sends direct, LAN in [rules.Local], and
 // [firewall.LANScoped]), but DNS to it: NoDNS, the LAN, an entry on it included (on
 // Linux the links' sockets pass by their mark before the refusals; on
 // macOS an entry whose transport is on port 53 or 853 is spared), as

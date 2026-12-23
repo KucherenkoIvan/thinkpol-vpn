@@ -82,7 +82,6 @@ const (
 	OriginLocal  Origin = iota + 1
 	OriginSpace         // the space's default rules, from the map
 	OriginPreset        // built from the map's preset settings
-	OriginAllowLAN
 )
 
 func (o Origin) String() string {
@@ -93,8 +92,6 @@ func (o Origin) String() string {
 		return "space"
 	case OriginPreset:
 		return "preset"
-	case OriginAllowLAN:
-		return "allow-LAN"
 	}
 	return fmt.Sprintf("Origin(%d)", uint8(o))
 }
@@ -124,8 +121,9 @@ func Effective(space []netmap.Rule, presets netmap.RulePresets, l Local) ([]Entr
 		return nil, err // everything is direct already, and one rule would block the rest
 	}
 	var lan []Entry
-	for i, p := range l.LAN {
-		lan = append(lan, Entry{Rule: netmap.Rule{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: p}, Action: netmap.Direct}, Origin: OriginAllowLAN, Index: i})
+	for _, p := range l.LAN {
+		// No Origin: a prefix's direct rule is never skipped, so never reported.
+		lan = append(lan, Entry{Rule: netmap.Rule{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: p}, Action: netmap.Direct}})
 	}
 	return append(lan, entries...), err
 }

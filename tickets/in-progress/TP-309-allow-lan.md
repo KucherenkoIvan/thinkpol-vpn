@@ -24,6 +24,7 @@ With allow-LAN on, a member reaches a printer or a NAS on the network they are o
 - Public addresses on the local network: they go through the tunnel.
 - A private network behind the router that the device isn't on itself: it goes where the rules say, and the kill switch refuses it.
 - Names only the router knows (a printer's): connected, DNS goes through the tunnel; use the address.
+- Link-local IPv4 (169.254.x.x) and multicast while connected: they go where the rules say, unless the app picks the interface itself, as mDNS responders do. The kill switch lets them out.
 - A network that hands out a huge private subnet gets all of it, but the space's own networks (RR27).
 - For about 200 ms after the device changes networks (up to about 15 s for the kill switch while disconnected), the old subnet still goes direct, to the new network (RR27).
 

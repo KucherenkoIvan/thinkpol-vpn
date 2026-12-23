@@ -56,7 +56,7 @@ func TestKillSwitchSettingsDecide(t *testing.T) {
 	conn := killSwitchSettings{allowLAN: true}.rules(killSwitchView{entries: []netip.AddrPort{entry}, connected: up, tun: "thinkpol0", lan: lan})
 	for a, want := range map[string]bool{
 		"203.0.113.50": true, "192.168.1.3": true, "fd00::3": true, "fe80::1": true, "ff02::fb": true,
-		"192.168.2.3": false, "10.1.2.3": false, "fd00:0:0:1::3": false, "169.254.1.1": false,
+		"192.168.2.3": false, "10.1.2.3": false, "fd00:0:0:1::3": false, "169.254.1.1": true,
 	} {
 		if got := conn.Allow.Contains(netip.MustParseAddr(a)); got != want {
 			t.Errorf("the connected shape with allow-LAN lets %s out: %v, want %v", a, got, want)

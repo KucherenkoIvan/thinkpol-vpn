@@ -310,7 +310,7 @@ Layers: C = `ALE_AUTH_CONNECT`, R = `ALE_AUTH_RECV_ACCEPT`, F = `IPFORWARD` (ICS
   | a bridge to itself (:625-627) | none | a Hyper-V switch is layer 2, never routed by the host (RR79) |
   | `noDNS` (:628) | none | no ports on F: down, DNS to an entry on the LAN passes (RR88); `NoDNS` is set only while down (`agent/killswitch.go:185-190`) |
   | `Allow`, `Direct` by destination (:629) | 10 the entries; 9 `Direct` minus `lists.Local` | `Allow`'s LAN and `Direct`'s local ranges are left out: no LAN address but the entries (decision 18, for now) |
-  | by source, `ct direction reply` (:634-639) | 10, 9: from the set to the LAN ranges (`firewall.LAN`) | no direction: not replies only (below) |
+  | by source, `ct direction reply` (:634-639) | 10, 9: from the set to the LAN ranges (allow-LAN's subnets and `firewall.LANScoped`) | no direction: not replies only (below) |
   | reject (:640) | 0 block | dropped, not refused |
 
   So a routed client reaches the TUN and back, the entries and `Direct` but its local ranges (any port, DNS included), no other LAN address, connected or not, allow-LAN or not. Split tunnels `off` and `domestic-direct` both send `local` direct (`rules.go`, `PresetRules`). A crash or the down shape drops forwarded `Direct` at once (F is per packet).
