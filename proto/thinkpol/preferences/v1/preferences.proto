@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package thinkpol.preferences.v1;
+
+// Preferences is a device's preferences.pb: the member's choices, each unset
+// until the member makes it (docs/design/configuration.md "preferences.pb").
+message Preferences {
+  optional bool connect_on_boot = 1;
+  // A value this binary doesn't know is read as SPLIT_TUNNEL_OFF.
+  optional SplitTunnel split_tunnel = 2;
+  optional bool kill_switch = 3;
+  optional bool allow_lan = 4;
+}
+
+enum SplitTunnel {
+  SPLIT_TUNNEL_UNSPECIFIED = 0;
+  // What the space's rules say.
+  SPLIT_TUNNEL_SPACE = 1;
+  // Everything but the local ranges into the tunnel.
+  SPLIT_TUNNEL_OFF = 2;
+  // As off, but the space's domestic list goes direct too.
+  SPLIT_TUNNEL_DOMESTIC_DIRECT = 3;
+}

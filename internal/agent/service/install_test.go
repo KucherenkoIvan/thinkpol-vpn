@@ -367,7 +367,7 @@ func TestUninstallLeavesNothingOfTheService(t *testing.T) {
 			// What a stopped agent leaves, and what it doesn't: a crashed
 			// run's route record stays, and is reported.
 			for _, f := range []string{"/run/thinkpol/agent.lock", "/run/thinkpol/" + agent.ConnectRecordFile, "/run/thinkpol/netcfg/overlay.lock",
-				"/run/thinkpol-api/api.lock", "/run/thinkpol/netcfg/overlay.routes", "/var/lib/thinkpol/node.key", testCrashTrace} {
+				"/run/thinkpol-api/api.lock", "/run/thinkpol/netcfg/overlay.routes", "/var/lib/thinkpol/space/node.key", testCrashTrace} {
 				if err := os.MkdirAll(filepath.Join(h.root, filepath.Dir(f)), 0o700); err != nil {
 					t.Fatal(err)
 				}
@@ -385,7 +385,7 @@ func TestUninstallLeavesNothingOfTheService(t *testing.T) {
 					t.Errorf("%s is left", p)
 				}
 			}
-			for _, p := range []string{"/run/thinkpol/netcfg/overlay.routes", "/var/lib/thinkpol/node.key"} {
+			for _, p := range []string{"/run/thinkpol/netcfg/overlay.routes", "/var/lib/thinkpol/space/node.key"} {
 				if _, _, ok := h.file(p); !ok {
 					t.Errorf("%s was removed", p)
 				}
@@ -898,15 +898,13 @@ func TestInstallRefusesAServerOfAContainer(t *testing.T) {
 				t.Fatal(err)
 			}
 			unit := h.unitRunning
-			state := filepath.Join(trusteddirtest.TempDir(t), "state")
-			if err := os.Mkdir(state, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			dir := trusteddirtest.TempDir(t)
+			cfg := agent.Config{ConfigPath: filepath.Join(dir, agent.ConfigFile), DataDir: dir, CacheDir: dir}
 			file := `{"mode": "server", "server": {` + isolation + `"relay": {}}, "transports": {"udp": {}}}`
-			if err := os.WriteFile(filepath.Join(state, agent.ConfigFile), []byte(file), 0o600); err != nil {
+			if err := os.WriteFile(cfg.ConfigPath, []byte(file), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			in.Prepare = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(state, init) }
+			in.Prepare = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(cfg, init) }
 			in.Run = func(_ context.Context, tool string, args ...string) (string, error) {
 				t.Errorf("ran %s %v", tool, args)
 				return "", nil

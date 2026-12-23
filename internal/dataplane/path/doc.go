@@ -89,8 +89,8 @@
 // liveness frames. Each frame is stamped with its seq and counted as before, and
 // counts as written once the record that carries its last byte is written:
 // liveness and the pace estimator time it from that write. A frame the
-// transport refuses as too long is refused alone, before it joins. Datagram
-// links write one frame at a time.
+// transport refuses as too long is refused alone, before it joins. A udp
+// link's unit is a datagram, one per frame, and what is held goes out in one call.
 //
 // What the lanes can't reach is the outer TCP's own send buffer below the
 // writer (a reality link's unsent bytes): under a saturating upload at

@@ -1,5 +1,5 @@
 // Package keyfile names the key files `thinkpol dev keygen` writes, their
-// fields and the typed values they hold (docs/design/config-revision.md,
+// fields and the typed values they hold (docs/design/configuration.md,
 // "The space directory").
 //
 // Each key value carries a prefix naming its kind (tpmapsk: for a node's

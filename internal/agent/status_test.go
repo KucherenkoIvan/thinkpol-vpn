@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -59,7 +58,7 @@ type deviceOpt struct {
 // startDevice starts device b with opts.
 func startDevice(t *testing.T, s *testSpace, reg *transport.Registry, connect bool, opts ...deviceOpt) *deviceNode {
 	t.Helper()
-	cfg := testConfig(s.stateDir(t, s.b, 1))
+	cfg := testConfig(s.nodeDir(t, s.b, 1))
 	cfg.Connect = connect
 	rn := newRunningNode()
 	failTUN := make(chan struct{}, 1)
@@ -273,7 +272,7 @@ func TestARemovedDeviceConnectsOnceBack(t *testing.T) {
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
 	b := startDevice(t, s, reg, false, deviceOpt{prepare: func(c *Config, _ *Platform) {
-		writeFile(t, filepath.Join(c.StateDir, MapFileName), s.buildWithout(t, 1, s.b), 0o644)
+		writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
 	}})
 	ctx := context.Background()
 	if st := b.node.Status(); !st.Removed || st.Mode != ModeDevice {
@@ -365,7 +364,7 @@ func TestAStoppedNodeReadsDisconnected(t *testing.T) {
 	}
 
 	removed := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
-		writeFile(t, filepath.Join(c.StateDir, MapFileName), s.buildWithout(t, 1, s.b), 0o644)
+		writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
 	}})
 	removed.tunnel(t, TunnelRemoved)
 	removed.stop()
@@ -462,7 +461,7 @@ func TestAPanickingSubscriberDoesNotStopTheNode(t *testing.T) {
 
 func TestAServerRefusesConnect(t *testing.T) {
 	s := newTestSpace(t)
-	n, err := Prepare(serverConfig(s.stateDir(t, s.a, 1)), Logs{}, testPlatform())
+	n, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, testPlatform())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -700,54 +699,47 @@ func TestConnectStartsADeviceThatIsRetrying(t *testing.T) {
 	}
 }
 
-func TestRulePresetIsStoredByTheService(t *testing.T) {
+func TestSplitTunnelIsStoredByTheService(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
 	b := startDevice(t, s, reg, true)
 	ctx := context.Background()
-	dir := b.node.cfg.StateDir
-	file := filepath.Join(dir, DeviceFile)
+	file := filepath.Join(b.node.cfg.DataDir, PreferencesFile)
 	st := b.tunnel(t, TunnelRunning)
-	if st.RulePreset != "space" || !st.RulesEnforced || st.PresetUnavailable {
+	if st.SplitTunnel != "space" || !st.RulesEnforced || st.SplitTunnelUnavailable {
 		t.Fatalf("status %+v", st)
 	}
-	if err := b.node.SetRulePreset(ctx, "nope"); !errors.Is(err, ErrUnknownPreset) {
+	if err := b.node.SetSplitTunnel(ctx, "nope"); !errors.Is(err, ErrUnknownSplitTunnel) {
 		t.Fatalf("got %v", err)
 	}
 	if _, err := os.Lstat(file); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a refused preset wrote the file: %v", err)
+		t.Fatalf("a refused choice wrote the file: %v", err)
 	}
-	// The test space has no chain to build "everything" from: the choice
+	// The test space has no chain to build "off" from: the choice
 	// is kept and enforced failing closed, and said so.
-	if err := b.node.SetRulePreset(ctx, "everything"); !errors.Is(err, ErrPresetUnavailable) {
-		t.Fatalf("got %v, want ErrPresetUnavailable", err)
-	}
-	if got, err := os.ReadFile(file); err != nil || !strings.Contains(string(got), `"rule_preset": "everything"`) {
-		t.Fatalf("file %q, %v", got, err)
-	}
-	if fi, _ := os.Lstat(file); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %v", fi.Mode())
+	if err := b.node.SetSplitTunnel(ctx, "off"); !errors.Is(err, ErrSplitTunnelUnavailable) {
+		t.Fatalf("got %v, want ErrSplitTunnelUnavailable", err)
 	}
 	st = b.node.Status()
-	if st.RulePreset != "everything" || !st.PresetUnavailable || !slices.Contains(st.Health().Problems, ProblemPresetUnavailable) {
+	if st.SplitTunnel != "off" || !st.SplitTunnelUnavailable || !slices.Contains(st.Health().Problems, ProblemSplitTunnelUnavailable) {
 		t.Fatalf("status %+v", st)
 	}
-	wantPreset(t, b.node, "everything")
+	wantSplitTunnel(t, b.node, "off")
 	// Read back at the next start.
 	n, err := Prepare(b.node.cfg, Logs{}, testPlatform())
-	if err != nil || n.Status().RulePreset != "everything" {
+	if err != nil || n.Status().SplitTunnel != "off" {
 		t.Fatalf("restart: %v", err)
 	}
-	if err := b.node.SetRulePreset(ctx, "space"); err != nil {
+	if err := b.node.SetSplitTunnel(ctx, "space"); err != nil {
 		t.Fatal(err)
 	}
-	if st := b.node.Status(); st.RulePreset != "space" || st.PresetUnavailable {
+	if st := b.node.Status(); st.SplitTunnel != "space" || st.SplitTunnelUnavailable {
 		t.Fatalf("status %+v", st)
 	}
-	wantPreset(t, b.node, "space")
+	wantSplitTunnel(t, b.node, "space")
 	// A server has no rules of its own.
-	if a, err := Prepare(serverConfig(s.stateDir(t, s.a, 1)), Logs{}, testPlatform()); err != nil || !errors.Is(a.SetRulePreset(ctx, "everything"), ErrServerMode) {
+	if a, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, testPlatform()); err != nil || !errors.Is(a.SetSplitTunnel(ctx, "off"), ErrServerMode) {
 		t.Fatalf("server: %v", err)
 	}
 }
@@ -755,7 +747,7 @@ func TestRulePresetIsStoredByTheService(t *testing.T) {
 // A preset set before the node's data plane runs is taken once it does:
 // the request never holds up the run that would take it, and nothing
 // shows it before the data plane follows it.
-func TestARulePresetSetBeforeTheNodeRunsIsTaken(t *testing.T) {
+func TestASplitTunnelSetBeforeTheNodeRunsIsTaken(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
@@ -764,73 +756,73 @@ func TestARulePresetSetBeforeTheNodeRunsIsTaken(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		go func() {
 			defer cancel()
-			set <- n.SetRulePreset(ctx, "all-but-domestic")
+			set <- n.SetSplitTunnel(ctx, "domestic-direct")
 		}()
-		// While SetRulePreset waits for the data plane, nothing is
+		// While SetSplitTunnel waits for the data plane, nothing is
 		// stored or shown.
 		for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 			select {
 			case err := <-set:
-				t.Fatalf("SetRulePreset returned %v before the data plane ran", err)
+				t.Fatalf("SetSplitTunnel returned %v before the data plane ran", err)
 			default:
 			}
-			wantPreset(t, n, "space")
+			wantSplitTunnel(t, n, "space")
 		}
 	}})
 	select {
 	case err := <-set:
-		if err != nil && !errors.Is(err, ErrPresetUnavailable) {
-			t.Fatalf("SetRulePreset: %v", err)
+		if err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
+			t.Fatalf("SetSplitTunnel: %v", err)
 		}
 	case <-time.After(15 * time.Second):
-		t.Fatal("SetRulePreset never returned")
+		t.Fatal("SetSplitTunnel never returned")
 	}
 	b.tunnel(t, TunnelRunning)
-	wantPreset(t, b.node, "all-but-domestic")
+	wantSplitTunnel(t, b.node, "domestic-direct")
 }
 
 // A preset request whose caller gives up before the data plane takes it
-// changes nothing: Status, the device file and the next start all keep
+// changes nothing: Status, preferences.pb and the next start all keep
 // the preset the data plane enforces.
-func TestARulePresetRequestTheNodeNeverTookChangesNothing(t *testing.T) {
+func TestASplitTunnelRequestTheNodeNeverTookChangesNothing(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
 	b := startDevice(t, s, reg, true, deviceOpt{node: func(n *Node) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
-		if err := n.SetRulePreset(ctx, "all-but-domestic"); !errors.Is(err, context.DeadlineExceeded) {
+		if err := n.SetSplitTunnel(ctx, "domestic-direct"); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("got %v, want the context's error", err)
 		}
-		wantPreset(t, n, "space")
+		wantSplitTunnel(t, n, "space")
 	}})
 	b.tunnel(t, TunnelRunning)
-	wantPreset(t, b.node, "space")
-	if n, err := Prepare(b.node.cfg, Logs{}, testPlatform()); err != nil || n.Status().RulePreset != "space" {
+	wantSplitTunnel(t, b.node, "space")
+	if n, err := Prepare(b.node.cfg, Logs{}, testPlatform()); err != nil || n.Status().SplitTunnel != "space" {
 		t.Fatalf("restart: %v", err)
 	}
 }
 
 // A preset set while the device is disconnected is the one its next
 // Connect enforces.
-func TestARulePresetSetWhileDisconnectedIsTakenByTheConnect(t *testing.T) {
+func TestASplitTunnelSetWhileDisconnectedIsTakenByTheConnect(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
 	b := startDevice(t, s, reg, false)
 	ctx := context.Background()
 	b.tunnel(t, TunnelStopped)
-	if err := b.node.SetRulePreset(ctx, "all-but-domestic"); err != nil {
+	if err := b.node.SetSplitTunnel(ctx, "domestic-direct"); err != nil {
 		t.Fatal(err)
 	}
-	wantPreset(t, b.node, "all-but-domestic")
-	if err := b.node.Connect(ctx); err != nil && !errors.Is(err, ErrPresetUnavailable) {
+	wantSplitTunnel(t, b.node, "domestic-direct")
+	if err := b.node.Connect(ctx); err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
 		t.Fatal(err)
 	}
 	if st := b.tunnel(t, TunnelRunning); st.DataPlane == nil {
 		t.Fatalf("status %+v", st)
 	}
-	wantPreset(t, b.node, "all-but-domestic")
+	wantSplitTunnel(t, b.node, "domestic-direct")
 }
 
 // errLayout is a layout that fails (tuning.tableFault, the route
@@ -841,7 +833,7 @@ var errLayout = errors.New("laying out failed")
 // shown as not enforced while the router keeps the previous one; the
 // caller hears it, the retry's Apply keeps failing while the router does,
 // and once it can the Apply lays out the rules the engine kept.
-func TestARulePresetWhoseLayoutFailsIsRetried(t *testing.T) {
+func TestASplitTunnelWhoseLayoutFailsIsRetried(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
@@ -858,17 +850,17 @@ func TestARulePresetWhoseLayoutFailsIsRetried(t *testing.T) {
 	}})
 	b.tunnel(t, TunnelRunning)
 	failing.Store(true)
-	if err := b.node.SetRulePreset(context.Background(), "all-but-domestic"); !errors.Is(err, ErrPresetNotEnforced) || !errors.Is(err, errLayout) {
-		t.Fatalf("got %v, want ErrPresetNotEnforced wrapping the layout's error", err)
+	if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, ErrSplitTunnelNotEnforced) || !errors.Is(err, errLayout) {
+		t.Fatalf("got %v, want ErrSplitTunnelNotEnforced wrapping the layout's error", err)
 	}
 	notEnforced := func() {
 		t.Helper()
 		st := b.node.Status()
-		if st.RulePreset != "all-but-domestic" || st.RulesEnforced || st.PresetUnavailable || st.RulesIncomplete || !st.Retrying ||
-			!slices.Contains(st.Health().Problems, ProblemPresetNotEnforced) || slices.Contains(st.Health().Problems, ProblemPresetIncomplete) {
+		if st.SplitTunnel != "domestic-direct" || st.RulesEnforced || st.SplitTunnelUnavailable || st.RulesIncomplete || !st.Retrying ||
+			!slices.Contains(st.Health().Problems, ProblemSplitTunnelNotEnforced) || slices.Contains(st.Health().Problems, ProblemSplitTunnelIncomplete) {
 			t.Fatalf("status %+v, health %+v", st, st.Health())
 		}
-		if p := st.DataPlane.Rules.Preset.String(); p != "space" {
+		if p := st.DataPlane.Rules.SplitTunnel.String(); p != "space" {
 			t.Fatalf("the data plane enforces %q", p)
 		}
 	}
@@ -882,9 +874,9 @@ func TestARulePresetWhoseLayoutFailsIsRetried(t *testing.T) {
 	}
 	failing.Store(false)
 	eventually(t, func() bool { st := b.node.Status(); return st.RulesEnforced && !st.Retrying })
-	wantPreset(t, b.node, "all-but-domestic")
-	if st := b.node.Status(); st.RulesIncomplete || slices.Contains(st.Health().Problems, ProblemPresetNotEnforced) ||
-		slices.Contains(st.Health().Problems, ProblemPresetIncomplete) {
+	wantSplitTunnel(t, b.node, "domestic-direct")
+	if st := b.node.Status(); st.RulesIncomplete || slices.Contains(st.Health().Problems, ProblemSplitTunnelNotEnforced) ||
+		slices.Contains(st.Health().Problems, ProblemSplitTunnelIncomplete) {
 		t.Fatalf("status %+v, health %+v", st, st.Health())
 	}
 }
@@ -938,7 +930,7 @@ func (h *heldRouteTable) Close() error { return nil }
 // place: the caller hears that the rest of its layout failed, not that
 // the previous preset stays, and Status shows the preset enforced with
 // what is missing, until the retry's Apply lays it out.
-func TestARulePresetWhoseRouteTableFailsIsInPlace(t *testing.T) {
+func TestASplitTunnelWhoseRouteTableFailsIsInPlace(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
@@ -946,20 +938,20 @@ func TestARulePresetWhoseRouteTableFailsIsInPlace(t *testing.T) {
 	b := startDevice(t, s, reg, true, h.opt())
 	b.tunnel(t, TunnelRunning)
 	h.fail.Store(true)
-	err := b.node.SetRulePreset(context.Background(), "all-but-domestic")
-	if !errors.Is(err, ErrPresetIncomplete) || !errors.Is(err, errLayout) || errors.Is(err, ErrPresetNotEnforced) {
-		t.Fatalf("got %v, want ErrPresetIncomplete wrapping the route table's error", err)
+	err := b.node.SetSplitTunnel(context.Background(), "domestic-direct")
+	if !errors.Is(err, ErrSplitTunnelIncomplete) || !errors.Is(err, errLayout) || errors.Is(err, ErrSplitTunnelNotEnforced) {
+		t.Fatalf("got %v, want ErrSplitTunnelIncomplete wrapping the route table's error", err)
 	}
 	inPlace := func() {
 		t.Helper()
 		st := b.node.Status()
 		h := st.Health()
-		if st.RulePreset != "all-but-domestic" || !st.RulesEnforced || !st.RulesIncomplete || !st.Retrying ||
-			!slices.Contains(h.Problems, ProblemPresetIncomplete) || !slices.Contains(h.Problems, ProblemRouteTable) ||
-			slices.Contains(h.Problems, ProblemPresetNotEnforced) {
+		if st.SplitTunnel != "domestic-direct" || !st.RulesEnforced || !st.RulesIncomplete || !st.Retrying ||
+			!slices.Contains(h.Problems, ProblemSplitTunnelIncomplete) || !slices.Contains(h.Problems, ProblemRouteTable) ||
+			slices.Contains(h.Problems, ProblemSplitTunnelNotEnforced) {
 			t.Fatalf("status %+v, health %+v", st, h)
 		}
-		if p := st.DataPlane.Rules.Preset.String(); p != "all-but-domestic" {
+		if p := st.DataPlane.Rules.SplitTunnel.String(); p != "domestic-direct" {
 			t.Fatalf("the data plane enforces %q", p)
 		}
 	}
@@ -969,15 +961,15 @@ func TestARulePresetWhoseRouteTableFailsIsInPlace(t *testing.T) {
 	inPlace()
 	h.fail.Store(false)
 	eventually(t, func() bool { st := b.node.Status(); return !st.RulesIncomplete && !st.Retrying })
-	wantPreset(t, b.node, "all-but-domestic")
-	if st := b.node.Status(); !st.RulesEnforced || slices.Contains(st.Health().Problems, ProblemPresetIncomplete) {
+	wantSplitTunnel(t, b.node, "domestic-direct")
+	if st := b.node.Status(); !st.RulesEnforced || slices.Contains(st.Health().Problems, ProblemSplitTunnelIncomplete) {
 		t.Fatalf("status %+v, health %+v", st, st.Health())
 	}
 }
 
 // A later preset laid out in full ends the retry a failed layout left:
 // Status isn't retrying meanwhile.
-func TestALaterRulePresetEndsTheFailedLayoutsRetry(t *testing.T) {
+func TestALaterSplitTunnelEndsTheFailedLayoutsRetry(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
@@ -994,21 +986,21 @@ func TestALaterRulePresetEndsTheFailedLayoutsRetry(t *testing.T) {
 	b.tunnel(t, TunnelRunning)
 	ctx := context.Background()
 	failing.Store(true)
-	if err := b.node.SetRulePreset(ctx, "all-but-domestic"); !errors.Is(err, ErrPresetNotEnforced) {
-		t.Fatalf("got %v, want ErrPresetNotEnforced", err)
+	if err := b.node.SetSplitTunnel(ctx, "domestic-direct"); !errors.Is(err, ErrSplitTunnelNotEnforced) {
+		t.Fatalf("got %v, want ErrSplitTunnelNotEnforced", err)
 	}
 	if st := b.node.Status(); !st.Retrying {
 		t.Fatalf("status %+v", st)
 	}
 	failing.Store(false)
-	if err := b.node.SetRulePreset(ctx, "everything"); err != nil && !errors.Is(err, ErrPresetUnavailable) {
+	if err := b.node.SetSplitTunnel(ctx, "off"); err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
 		t.Fatal(err)
 	}
 	st := b.node.Status()
 	if st.Retrying || !st.RulesEnforced || st.RulesIncomplete || st.Health().Level != HealthOK && slices.Contains(st.Health().Problems, ProblemRetrying) {
 		t.Fatalf("status %+v, health %+v", st, st.Health())
 	}
-	wantPreset(t, b.node, "everything")
+	wantSplitTunnel(t, b.node, "off")
 }
 
 // A map whose Apply fails while a failed layout waits for its retry is
@@ -1032,8 +1024,8 @@ func TestAFailedMapApplyIsRetriedAfterAPresetSwitch(t *testing.T) {
 	b.tunnel(t, TunnelRunning)
 	ctx := context.Background()
 	failing.Store(true)
-	if err := b.node.SetRulePreset(ctx, "all-but-domestic"); !errors.Is(err, ErrPresetNotEnforced) {
-		t.Fatalf("got %v, want ErrPresetNotEnforced", err)
+	if err := b.node.SetSplitTunnel(ctx, "domestic-direct"); !errors.Is(err, ErrSplitTunnelNotEnforced) {
+		t.Fatalf("got %v, want ErrSplitTunnelNotEnforced", err)
 	}
 	b.maps <- s.build(t, 2)
 	eventually(t, func() bool {
@@ -1041,19 +1033,19 @@ func TestAFailedMapApplyIsRetriedAfterAPresetSwitch(t *testing.T) {
 		return st.MapVersion == 2 && st.DataPlane.LastApplyError != "" && slices.Contains(st.Health().Problems, ProblemApplyFailed)
 	})
 	failing.Store(false)
-	if err := b.node.SetRulePreset(ctx, "everything"); err != nil && !errors.Is(err, ErrPresetUnavailable) {
+	if err := b.node.SetSplitTunnel(ctx, "off"); err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
 		t.Fatal(err)
 	}
 	eventually(t, func() bool { st := b.node.Status(); return st.DataPlane.LastApplyError == "" && !st.Retrying })
 	if st := b.node.Status(); !st.RulesEnforced || st.RulesIncomplete || slices.Contains(st.Health().Problems, ProblemApplyFailed) {
 		t.Fatalf("status %+v, health %+v", st, st.Health())
 	}
-	wantPreset(t, b.node, "everything")
+	wantSplitTunnel(t, b.node, "off")
 }
 
 // Choosing again the preset whose layout is incomplete is no switch:
 // while it is laid out again, Status still shows it incomplete.
-func TestARulePresetChosenAgainStaysIncompleteWhileLaidOut(t *testing.T) {
+func TestASplitTunnelChosenAgainStaysIncompleteWhileLaidOut(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
@@ -1061,15 +1053,15 @@ func TestARulePresetChosenAgainStaysIncompleteWhileLaidOut(t *testing.T) {
 	b := startDevice(t, s, reg, true, h.opt())
 	b.tunnel(t, TunnelRunning)
 	h.fail.Store(true)
-	if err := b.node.SetRulePreset(context.Background(), "all-but-domestic"); !errors.Is(err, ErrPresetIncomplete) {
-		t.Fatalf("got %v, want ErrPresetIncomplete", err)
+	if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, ErrSplitTunnelIncomplete) {
+		t.Fatalf("got %v, want ErrSplitTunnelIncomplete", err)
 	}
-	shown, err := switchHeld(t, b, h, "all-but-domestic")
-	if !errors.Is(err, ErrPresetIncomplete) {
-		t.Fatalf("again: got %v, want ErrPresetIncomplete", err)
+	shown, err := switchHeld(t, b, h, "domestic-direct")
+	if !errors.Is(err, ErrSplitTunnelIncomplete) {
+		t.Fatalf("again: got %v, want ErrSplitTunnelIncomplete", err)
 	}
 	for _, st := range shown {
-		if st.RulePreset != "all-but-domestic" || !st.RulesEnforced || !st.RulesIncomplete {
+		if st.SplitTunnel != "domestic-direct" || !st.RulesEnforced || !st.RulesIncomplete {
 			t.Fatalf("while laid out again: status %+v", st)
 		}
 	}
@@ -1077,7 +1069,7 @@ func TestARulePresetChosenAgainStaysIncompleteWhileLaidOut(t *testing.T) {
 
 // A preset set on a node that stopped is stored and shown for its next
 // start, and the caller hears that the node isn't running.
-func TestARulePresetSetOnAStoppedNodeIsStoredForItsNextStart(t *testing.T) {
+func TestASplitTunnelSetOnAStoppedNodeIsStoredForItsNextStart(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
@@ -1090,20 +1082,20 @@ func TestARulePresetSetOnAStoppedNodeIsStoredForItsNextStart(t *testing.T) {
 		t.Fatal("the node didn't stop")
 	}
 	b.done <- nil // for the cleanup
-	if err := b.node.SetRulePreset(context.Background(), "all-but-domestic"); !errors.Is(err, ErrNotRunning) {
+	if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, ErrNotRunning) {
 		t.Fatalf("got %v, want ErrNotRunning", err)
 	}
-	wantPreset(t, b.node, "all-but-domestic")
-	if n, err := Prepare(b.node.cfg, Logs{}, testPlatform()); err != nil || n.Status().RulePreset != "all-but-domestic" {
+	wantSplitTunnel(t, b.node, "domestic-direct")
+	if n, err := Prepare(b.node.cfg, Logs{}, testPlatform()); err != nil || n.Status().SplitTunnel != "domestic-direct" {
 		t.Fatalf("restart: %v", err)
 	}
 }
 
-// blockDeviceFile makes storing the device file fail until the returned
+// blockPreferences makes storing a preference fail until the returned
 // func is called: its temporary file's name is taken by a directory.
-func blockDeviceFile(t *testing.T, dir string) func() {
+func blockPreferences(t *testing.T, c Config) func() {
 	t.Helper()
-	tmp := filepath.Join(dir, "."+DeviceFile+".new")
+	tmp := filepath.Join(c.DataDir, "."+PreferencesFile+".new")
 	if err := os.Mkdir(tmp, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -1115,61 +1107,61 @@ func blockDeviceFile(t *testing.T, dir string) func() {
 }
 
 // A store that fails while the data plane runs changes nothing: the
-// caller hears it, and Status, the device file and the data plane keep
-// the preset (and the own rules) they had.
-func TestARulePresetStoreThatFailsChangesNothing(t *testing.T) {
+// caller hears it, and Status, preferences.pb and the data plane keep
+// the split tunnel they had.
+func TestASplitTunnelStoreThatFailsChangesNothing(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
 	b := startDevice(t, s, reg, true)
 	b.tunnel(t, TunnelRunning)
 	ctx := context.Background()
-	if err := b.node.SetRulePreset(ctx, "all-but-domestic"); err != nil && !errors.Is(err, ErrPresetUnavailable) {
+	if err := b.node.SetSplitTunnel(ctx, "domestic-direct"); err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
 		t.Fatal(err)
 	}
-	unblock := blockDeviceFile(t, b.node.cfg.StateDir)
-	err := b.node.SetRulePreset(ctx, "everything")
+	unblock := blockPreferences(t, b.node.cfg)
+	err := b.node.SetSplitTunnel(ctx, "off")
 	unblock()
-	if err == nil || errors.Is(err, ErrPresetNotEnforced) || errors.Is(err, ErrPresetUnavailable) {
+	if err == nil || errors.Is(err, ErrSplitTunnelNotEnforced) || errors.Is(err, ErrSplitTunnelUnavailable) {
 		t.Fatalf("got %v, want the store's error", err)
 	}
-	wantPreset(t, b.node, "all-but-domestic")
+	wantSplitTunnel(t, b.node, "domestic-direct")
 	if st := b.node.Status(); !st.RulesEnforced {
 		t.Fatalf("status %+v", st)
 	}
 }
 
 // A store that fails with no data plane running changes nothing either.
-func TestARulePresetStoreThatFailsWhileStoppedChangesNothing(t *testing.T) {
+func TestASplitTunnelStoreThatFailsWhileStoppedChangesNothing(t *testing.T) {
 	s := newTestSpace(t)
-	dir := s.stateDir(t, s.b, 1)
+	dir := s.nodeDir(t, s.b, 1)
 	n, err := Prepare(testConfig(dir), Logs{}, testPlatform())
 	if err != nil {
 		t.Fatal(err)
 	}
 	close(n.stopped)
 	ctx := context.Background()
-	if err := n.SetRulePreset(ctx, "everything"); !errors.Is(err, ErrNotRunning) {
+	if err := n.SetSplitTunnel(ctx, "off"); !errors.Is(err, ErrNotRunning) {
 		t.Fatalf("got %v, want ErrNotRunning", err)
 	}
-	unblock := blockDeviceFile(t, dir)
-	err = n.SetRulePreset(ctx, "all-but-domestic")
+	unblock := blockPreferences(t, n.cfg)
+	err = n.SetSplitTunnel(ctx, "domestic-direct")
 	unblock()
 	if err == nil || errors.Is(err, ErrNotRunning) {
 		t.Fatalf("got %v, want the store's error", err)
 	}
-	wantPreset(t, n, "everything")
+	wantSplitTunnel(t, n, "off")
 }
 
 // switchHeld has b switch to preset with every route table Enforce held,
-// and returns what Status showed at each and what SetRulePreset said.
-// SetRulePreset returning while one is held fails t.
+// and returns what Status showed at each and what SetSplitTunnel said.
+// SetSplitTunnel returning while one is held fails t.
 func switchHeld(t *testing.T, b *deviceNode, h *heldRouteTable, preset string) ([]Status, error) {
 	t.Helper()
 	h.hold.Store(true)
 	defer h.hold.Store(false)
 	set := make(chan error, 1)
-	go func() { set <- b.node.SetRulePreset(context.Background(), preset) }()
+	go func() { set <- b.node.SetSplitTunnel(context.Background(), preset) }()
 	var shown []Status
 	for {
 		select {
@@ -1177,7 +1169,7 @@ func switchHeld(t *testing.T, b *deviceNode, h *heldRouteTable, preset string) (
 			shown = append(shown, st)
 			select {
 			case err := <-set:
-				t.Errorf("SetRulePreset returned %v before the route table took it", err)
+				t.Errorf("SetSplitTunnel returned %v before the route table took it", err)
 				h.release <- struct{}{}
 				return shown, err
 			default:
@@ -1195,31 +1187,31 @@ func switchHeld(t *testing.T, b *deviceNode, h *heldRouteTable, preset string) (
 // While the data plane switches presets, Status shows what the router
 // enforces, enforced, at every step of the OS routing table's change
 // (the engine unlocked): never the previous preset as not enforced once
-// the router took the new one. SetRulePreset returns only once it is
+// the router took the new one. SetSplitTunnel returns only once it is
 // all laid out.
-func TestARulePresetIsShownOnceTheRouterHasIt(t *testing.T) {
+func TestASplitTunnelIsShownOnceTheRouterHasIt(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
 	h := newHeldRouteTable()
 	b := startDevice(t, s, reg, true, h.opt())
 	b.tunnel(t, TunnelRunning)
-	shown, err := switchHeld(t, b, h, "all-but-domestic")
+	shown, err := switchHeld(t, b, h, "domestic-direct")
 	for i, st := range shown {
-		if p := st.DataPlane.Rules.Preset.String(); st.RulePreset != p || !st.RulesEnforced ||
-			slices.Contains(st.Health().Problems, ProblemPresetNotEnforced) {
-			t.Errorf("enforce %d: status shows %q (enforced %v, health %+v) while the router enforces %q", i, st.RulePreset, st.RulesEnforced, st.Health(), p)
+		if p := st.DataPlane.Rules.SplitTunnel.String(); st.SplitTunnel != p || !st.RulesEnforced ||
+			slices.Contains(st.Health().Problems, ProblemSplitTunnelNotEnforced) {
+			t.Errorf("enforce %d: status shows %q (enforced %v, health %+v) while the router enforces %q", i, st.SplitTunnel, st.RulesEnforced, st.Health(), p)
 		}
 	}
-	if err != nil && !errors.Is(err, ErrPresetUnavailable) {
+	if err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
 		t.Fatal(err)
 	}
-	wantPreset(t, b.node, "all-but-domestic")
+	wantSplitTunnel(t, b.node, "domestic-direct")
 }
 
 // A switch the router took isn't shown incomplete for an earlier preset's
 // failed layout while its own is laid out, and its success ends that.
-func TestARulePresetSwitchIsntShownWithAnEarlierFailedLayout(t *testing.T) {
+func TestASplitTunnelSwitchIsntShownWithAnEarlierFailedLayout(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
@@ -1229,20 +1221,20 @@ func TestARulePresetSwitchIsntShownWithAnEarlierFailedLayout(t *testing.T) {
 	b := startDevice(t, s, reg, true, opt)
 	b.tunnel(t, TunnelRunning)
 	h.fail.Store(true)
-	if err := b.node.SetRulePreset(context.Background(), "all-but-domestic"); !errors.Is(err, ErrPresetIncomplete) {
-		t.Fatalf("got %v, want ErrPresetIncomplete", err)
+	if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, ErrSplitTunnelIncomplete) {
+		t.Fatalf("got %v, want ErrSplitTunnelIncomplete", err)
 	}
 	h.fail.Store(false)
-	shown, err := switchHeld(t, b, h, "everything")
+	shown, err := switchHeld(t, b, h, "off")
 	for i, st := range shown {
-		if st.RulePreset == "everything" && (st.RulesIncomplete || slices.Contains(st.Health().Problems, ProblemPresetIncomplete)) {
+		if st.SplitTunnel == "off" && (st.RulesIncomplete || slices.Contains(st.Health().Problems, ProblemSplitTunnelIncomplete)) {
 			t.Errorf("enforce %d: the switch shown incomplete: status %+v, health %+v", i, st, st.Health())
 		}
 	}
-	if err != nil && !errors.Is(err, ErrPresetUnavailable) {
+	if err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
 		t.Fatal(err)
 	}
-	wantPreset(t, b.node, "everything")
+	wantSplitTunnel(t, b.node, "off")
 	if st := b.node.Status(); st.RulesIncomplete || st.Retrying {
 		t.Fatalf("status %+v", st)
 	}
@@ -1250,7 +1242,7 @@ func TestARulePresetSwitchIsntShownWithAnEarlierFailedLayout(t *testing.T) {
 
 // A caller whose ctx ends after the node took its request hears what
 // happened, not its ctx's error.
-func TestARulePresetCallerThatGivesUpAfterTheTakeHearsTheOutcome(t *testing.T) {
+func TestASplitTunnelCallerThatGivesUpAfterTheTakeHearsTheOutcome(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
@@ -1260,7 +1252,7 @@ func TestARulePresetCallerThatGivesUpAfterTheTakeHearsTheOutcome(t *testing.T) {
 	h.hold.Store(true)
 	ctx, cancel := context.WithCancel(context.Background())
 	set := make(chan error, 1)
-	go func() { set <- b.node.SetRulePreset(ctx, "all-but-domestic") }()
+	go func() { set <- b.node.SetSplitTunnel(ctx, "domestic-direct") }()
 	<-h.entered
 	cancel()
 	// Time for a caller that wrongly waits on its ctx to see it end
@@ -1268,15 +1260,15 @@ func TestARulePresetCallerThatGivesUpAfterTheTakeHearsTheOutcome(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	h.hold.Store(false)
 	h.release <- struct{}{}
-	if err := <-set; err != nil && !errors.Is(err, ErrPresetUnavailable) {
+	if err := <-set; err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
 		t.Fatalf("got %v, want the outcome", err)
 	}
-	wantPreset(t, b.node, "all-but-domestic")
+	wantSplitTunnel(t, b.node, "domestic-direct")
 }
 
-// A second SetRulePreset waits for the first only as long as its ctx
+// A second SetSplitTunnel waits for the first only as long as its ctx
 // lets it, and changes nothing.
-func TestASecondRulePresetCallGivesUpOnItsCtx(t *testing.T) {
+func TestASecondSplitTunnelCallGivesUpOnItsCtx(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	startNode(t, reg, s.a, s.verified(t, 1))
@@ -1285,13 +1277,13 @@ func TestASecondRulePresetCallGivesUpOnItsCtx(t *testing.T) {
 	b.tunnel(t, TunnelRunning)
 	h.hold.Store(true)
 	first := make(chan error, 1)
-	go func() { first <- b.node.SetRulePreset(context.Background(), "all-but-domestic") }()
+	go func() { first <- b.node.SetSplitTunnel(context.Background(), "domestic-direct") }()
 	<-h.entered
 	second := make(chan error, 1)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
-		second <- b.node.SetRulePreset(ctx, "everything")
+		second <- b.node.SetSplitTunnel(ctx, "off")
 	}()
 	select {
 	case err := <-second:
@@ -1303,87 +1295,31 @@ func TestASecondRulePresetCallGivesUpOnItsCtx(t *testing.T) {
 	}
 	h.hold.Store(false)
 	h.release <- struct{}{}
-	if err := <-first; err != nil && !errors.Is(err, ErrPresetUnavailable) {
+	if err := <-first; err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
 		t.Fatal(err)
 	}
-	wantPreset(t, b.node, "all-but-domestic")
+	wantSplitTunnel(t, b.node, "domestic-direct")
 }
 
-// wantPreset fails t unless Status, the device file and, while it runs,
-// the data plane all say preset.
-func wantPreset(t *testing.T, n *Node, preset string) {
+// wantSplitTunnel fails t unless Status, preferences.pb and, while it runs, the
+// data plane all say want.
+func wantSplitTunnel(t *testing.T, n *Node, want string) {
 	t.Helper()
 	st := n.Status()
-	if st.RulePreset != preset {
-		t.Errorf("status shows %q, want %q", st.RulePreset, preset)
+	if st.SplitTunnel != want {
+		t.Errorf("status shows %q, want %q", st.SplitTunnel, want)
 	}
-	if st.DataPlane != nil && st.DataPlane.Rules.Preset.String() != preset {
-		t.Errorf("the data plane enforces %q, want %q", st.DataPlane.Rules.Preset, preset)
+	if st.DataPlane != nil && st.DataPlane.Rules.SplitTunnel.String() != want {
+		t.Errorf("the data plane enforces %q, want %q", st.DataPlane.Rules.SplitTunnel, want)
 	}
-	stored := "space"
-	data, err := os.ReadFile(filepath.Join(n.cfg.StateDir, DeviceFile))
-	switch {
-	case err == nil:
-		d, err := parseDeviceSettings(data)
-		if err != nil {
-			t.Fatal(err)
-		}
-		stored = d.Rules.Preset.String()
-	case !errors.Is(err, os.ErrNotExist):
-		t.Fatal(err)
-	}
-	if stored != preset {
-		t.Errorf("the device file holds %q, want %q", stored, preset)
-	}
-}
-
-// The device's own rules stay when the preset changes.
-func TestTheDevicesOwnRulesAreKept(t *testing.T) {
-	s := newTestSpace(t)
-	dir := s.stateDir(t, s.b, 1)
-	writeFile(t, filepath.Join(dir, DeviceFile), []byte(`{"rules": ["cidr:192.0.2.0/24 -> direct"]}`), 0o600)
-	n, err := Prepare(testConfig(dir), Logs{}, testPlatform())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(n.device.Rules.Rules) != 1 || n.Status().RulePreset != "space" {
-		t.Fatalf("read %+v", n.device)
-	}
-	close(n.stopped) // not running: the choice is only stored
-	if err := n.SetRulePreset(context.Background(), "all-but-domestic"); !errors.Is(err, ErrNotRunning) {
-		t.Fatalf("got %v, want ErrNotRunning", err)
-	}
-	got, err := os.ReadFile(filepath.Join(dir, DeviceFile))
-	if err != nil || !strings.Contains(string(got), `"rule_preset": "all-but-domestic"`) || !strings.Contains(string(got), `"cidr:192.0.2.0/24 -> direct"`) {
-		t.Fatalf("file %q, %v", got, err)
-	}
-}
-
-// A local rules file that can't be read or parsed never reads as none:
-// the node refuses to start.
-func TestABadLocalRulesFileFailsClosed(t *testing.T) {
-	s := newTestSpace(t)
-	for name, tc := range map[string]struct {
-		data string
-		perm os.FileMode
-	}{
-		"unknown preset":  {"preset sometimes\n", 0o644},
-		"two presets":     {"preset everything\npreset space\n", 0o644},
-		"writable by all": {"preset everything\n", 0o666},
-	} {
-		dir := s.stateDir(t, s.b, 1)
-		writeFile(t, filepath.Join(dir, LocalRulesFile), []byte(tc.data), tc.perm)
-		if _, err := Prepare(testConfig(dir), Logs{}, testPlatform()); err == nil || !strings.Contains(err.Error(), LocalRulesFile) {
-			if runtime.GOOS != "windows" || name != "writable by all" {
-				t.Errorf("%s: got %v", name, err)
-			}
-		}
+	if stored := (DeviceSettings{}).with(storedPreferences(t, n.cfg)).Rules.SplitTunnel.String(); stored != want {
+		t.Errorf("preferences.pb holds %q, want %q", stored, want)
 	}
 }
 
 func TestADeviceStartingDisconnectedNeedsTheAPI(t *testing.T) {
 	s := newTestSpace(t)
-	cfg := testConfig(s.stateDir(t, s.b, 1))
+	cfg := testConfig(s.nodeDir(t, s.b, 1))
 	cfg.Connect, cfg.APISocket = false, ""
 	if _, err := Prepare(cfg, Logs{}, testPlatform()); err == nil || !strings.Contains(err.Error(), "local API") {
 		t.Fatalf("got %v", err)
@@ -1425,14 +1361,15 @@ func TestAServerWithNoModeSetRunsNothing(t *testing.T) {
 	net, reg := memoryRegistry(t)
 	var host hostTouches
 	a := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, plat *Platform) {
-		dir := s.stateDir(t, s.a, 1)
-		writeFile(t, filepath.Join(dir, MapFileName), s.buildEditing(t, 1, s.a, func(sec *netmap.Section) { sec.Node.AllowEgress = true }), 0o644)
+		dir := s.nodeDir(t, s.a, 1)
+		writeFile(t, located(dir).MapPath(), s.buildEditing(t, 1, s.a, func(sec *netmap.Section) { sec.Node.AllowEgress = true }), 0o600)
 		loaded := DefaultConfig()
-		loaded.StateDir, loaded.NoConfig = dir, true
+		at := located(dir)
+		loaded.ConfigPath, loaded.NoConfig = at.ConfigPath, true
 		if err := ApplySettings(&loaded, configFlags(t)); err != nil {
 			t.Fatal(err)
 		}
-		c.StateDir, c.Mode = dir, loaded.Mode
+		c.DataDir, c.Mode = at.DataDir, loaded.Mode
 		host.count(plat)
 	}})
 	var st Status
@@ -1501,9 +1438,9 @@ func TestADeviceStartedAsAServerRunsOnceTheMapMakesItADevice(t *testing.T) {
 			startNode(t, reg, s.a, s.verified(t, 1))
 			var restored, overlayCut, tableCut atomic.Int32
 			b := startDevice(t, s, reg, tc.connect, deviceOpt{prepare: func(c *Config, plat *Platform) {
-				writeFile(t, filepath.Join(c.StateDir, MapFileName), s.buildBoth(t, 1, func(a, b *netmap.Section) {
+				writeFile(t, c.MapPath(), s.buildBoth(t, 1, func(a, b *netmap.Section) {
 					b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer
-				}), 0o644)
+				}), 0o600)
 				plat.RestoreDNS = func() error { restored.Add(1); return nil }
 				plat.ClearConfig = func(o netcfg.Owner) error {
 					if o == netcfg.OwnerOverlay {
@@ -1590,7 +1527,7 @@ func TestADialThatFailedBesideALinkIsNeighborDown(t *testing.T) {
 			Transport: memory.Name, Address: netip.MustParseAddrPort("192.0.2.3:4500"), Credential: s.secret}}})
 	})
 	b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
-		writeFile(t, filepath.Join(c.StateDir, MapFileName), env, 0o644)
+		writeFile(t, c.MapPath(), env, 0o600)
 	}})
 	b.tunnel(t, TunnelRunning)
 	var st Status

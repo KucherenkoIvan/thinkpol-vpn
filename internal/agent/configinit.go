@@ -96,22 +96,21 @@ func encodeConfigFile(c FileConfig) ([]byte, error) {
 }
 
 // InitConfig never replaces an existing ConfigFile.
-func InitConfig(dir string, ci *ConfigInit) (string, error) {
-	path := filepath.Join(dir, ConfigFile)
+func InitConfig(path string, ci *ConfigInit) error {
 	data, _, err := ci.file()
 	if err != nil {
-		return path, err
+		return err
 	}
-	return path, createConfigFile(dir, data)
+	return createConfigFile(path, data)
 }
 
-func createConfigFile(dir string, data []byte) error {
-	d, err := openTrustedDir(dir)
+func createConfigFile(path string, data []byte) error {
+	d, err := makeTrustedDir(filepath.Dir(path))
 	if err != nil {
-		return fmt.Errorf("state directory: %w", err)
+		return err
 	}
 	defer func() { _ = d.Close() }()
-	err = d.create(ConfigFile, data, 0o600)
+	err = d.create(filepath.Base(path), data)
 	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("%w: it is never overwritten: edit it, or remove it first", err)
 	}

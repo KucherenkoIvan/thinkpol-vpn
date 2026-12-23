@@ -131,7 +131,7 @@ func TestCompile(t *testing.T) {
 			},
 		},
 		{
-			name:  "all but domestic",
+			name:  "domestic-direct",
 			rules: "local -> direct\ngeoip:ru -> direct\ndefault -> chain:nl",
 			lists: map[string][]string{"ru": ruList},
 			want: want{
@@ -305,7 +305,8 @@ func TestEffectiveOverridesAndPresets(t *testing.T) {
 	tests := []struct {
 		name        string
 		space       []netmap.Rule // nil: space above
-		local       string
+		split       SplitTunnel
+		local       string // the device's own rules
 		presets     netmap.RulePresets
 		unavailable bool
 		want        want
@@ -329,49 +330,46 @@ func TestEffectiveOverridesAndPresets(t *testing.T) {
 			want: want{de: {"192.168.1.1", "1.1.1.1", "5.255.255.5", "198.51.100.1"}},
 		},
 		{
-			name: "everything", local: "preset everything", presets: presets,
+			name: "off", split: SplitTunnelOff, presets: presets,
 			want: want{netmap.Direct: {"192.168.1.1", "fe80::1"}, nl: append(append([]string{"198.51.100.1"}, inRU...), outRU...)},
 		},
 		{
-			name: "all but domestic", local: "preset all-but-domestic", presets: presets,
+			name: "domestic-direct", split: SplitTunnelDomesticDirect, presets: presets,
 			want: want{netmap.Direct: append([]string{"192.168.1.1"}, inRU...), nl: append([]string{"198.51.100.1"}, outRU...)},
 		},
 		{
-			name: "a preset with local rules on top", local: "preset everything\ngeoip:ru -> direct", presets: presets,
+			name: "a preset with local rules on top", split: SplitTunnelOff, local: "geoip:ru -> direct", presets: presets,
 			want: want{netmap.Direct: inRU, nl: outRU},
 		},
 		{
-			name: "everything on a map without rules", space: []netmap.Rule{}, local: "preset everything",
+			name: "off on a map without rules", space: []netmap.Rule{}, split: SplitTunnelOff,
 			presets: netmap.RulePresets{Chain: "nl"},
 			want:    want{netmap.Direct: {"192.168.1.1"}, nl: append(append([]string{"198.51.100.1"}, inRU...), outRU...)},
 		},
 		{
-			name: "all but domestic without a domestic list is everything, not the space's rules", local: "preset all-but-domestic",
+			name: "domestic-direct without a domestic list is off, not the space's rules", split: SplitTunnelDomesticDirect,
 			presets: netmap.RulePresets{Chain: "nl"}, unavailable: true,
 			want: want{netmap.Direct: {"192.168.1.1"}, nl: append(append([]string{"198.51.100.1"}, inRU...), outRU...)},
 		},
 		{
-			name: "a preset without a chain keeps the LAN and blocks the rest", local: "preset everything",
+			name: "a preset without a chain keeps the LAN and blocks the rest", split: SplitTunnelOff,
 			presets: netmap.RulePresets{Domestic: "ru"}, unavailable: true,
 			want: want{netmap.Direct: {"192.168.1.1", "fe80::1"}, netmap.Block: append(append([]string{"198.51.100.1"}, inRU...), outRU...)},
 		},
 		{
-			name: "on a map without rules or presets, too", space: []netmap.Rule{}, local: "preset all-but-domestic", unavailable: true,
+			name: "on a map without rules or presets, too", space: []netmap.Rule{}, split: SplitTunnelDomesticDirect, unavailable: true,
 			want: want{netmap.Direct: {"10.0.0.1"}, netmap.Block: append(inRU, outRU...)},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var l Local
-			if err := l.UnmarshalText([]byte(tt.local)); err != nil {
-				t.Fatal(err)
-			}
+			l := Local{SplitTunnel: tt.split, Rules: mustRules(t, tt.local)}
 			sp := space
 			if tt.space != nil {
 				sp = tt.space
 			}
 			entries, err := Effective(sp, tt.presets, l)
-			if errors.Is(err, ErrPresetUnavailable) != tt.unavailable {
+			if errors.Is(err, ErrSplitTunnelUnavailable) != tt.unavailable {
 				t.Fatalf("err %v, want unavailable: %v", err, tt.unavailable)
 			}
 			for i, e := range entries {
@@ -393,10 +391,10 @@ func TestEffectiveOverridesAndPresets(t *testing.T) {
 
 func TestPresetRules(t *testing.T) {
 	p := netmap.RulePresets{Domestic: "ru", Chain: "nl"}
-	for preset, want := range map[Preset]string{
-		PresetEverything:     "local -> direct; default -> chain:nl",
-		PresetAllButDomestic: "local -> direct; geoip:ru -> direct; default -> chain:nl",
-		PresetSpace:          "cidr:10.0.0.0/8 -> block",
+	for preset, want := range map[SplitTunnel]string{
+		SplitTunnelOff:            "local -> direct; default -> chain:nl",
+		SplitTunnelDomesticDirect: "local -> direct; geoip:ru -> direct; default -> chain:nl",
+		SplitTunnelSpace:          "cidr:10.0.0.0/8 -> block",
 	} {
 		rs, err := PresetRules(preset, mustRules(t, "cidr:10.0.0.0/8 -> block"), p)
 		if err != nil {
@@ -411,18 +409,18 @@ func TestPresetRules(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		p    Preset
+		p    SplitTunnel
 		s    netmap.RulePresets
 		want string
 	}{
-		{PresetEverything, netmap.RulePresets{Domestic: "ru"}, "local -> direct; default -> block"},
-		{PresetAllButDomestic, netmap.RulePresets{}, "local -> direct; default -> block"},
-		{PresetAllButDomestic, netmap.RulePresets{Chain: "nl"}, "local -> direct; default -> chain:nl"},
-		{Preset(9), p, "local -> direct; default -> block"},
+		{SplitTunnelOff, netmap.RulePresets{Domestic: "ru"}, "local -> direct; default -> block"},
+		{SplitTunnelDomesticDirect, netmap.RulePresets{}, "local -> direct; default -> block"},
+		{SplitTunnelDomesticDirect, netmap.RulePresets{Chain: "nl"}, "local -> direct; default -> chain:nl"},
+		{SplitTunnel(9), p, "local -> direct; default -> block"},
 	} {
 		rs, err := PresetRules(tc.p, mustRules(t, "default -> direct"), tc.s)
-		if !errors.Is(err, ErrPresetUnavailable) {
-			t.Errorf("%v from %+v: %v, want ErrPresetUnavailable", tc.p, tc.s, err)
+		if !errors.Is(err, ErrSplitTunnelUnavailable) {
+			t.Errorf("%v from %+v: %v, want ErrSplitTunnelUnavailable", tc.p, tc.s, err)
 		}
 		var text []string
 		for _, r := range rs {
@@ -431,53 +429,6 @@ func TestPresetRules(t *testing.T) {
 		if got := strings.Join(text, "; "); got != tc.want {
 			t.Errorf("%v from %+v: %s, want %s (failing closed)", tc.p, tc.s, got, tc.want)
 		}
-	}
-}
-
-func TestLocalFile(t *testing.T) {
-	text := "# this device\n\npreset all-but-domestic\ncidr:192.0.2.0/24 -> direct\n  geoip:de → chain:de  \ndomain-suffix:Example.COM -> block\n"
-	var l Local
-	if err := l.UnmarshalText([]byte(text)); err != nil {
-		t.Fatal(err)
-	}
-	if l.Preset != PresetAllButDomestic || len(l.Rules) != 3 {
-		t.Fatalf("%+v", l)
-	}
-	out, err := l.MarshalText()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "preset all-but-domestic\ncidr:192.0.2.0/24 -> direct\ngeoip:de -> chain:de\ndomain-suffix:example.com -> block\n"
-	if string(out) != want {
-		t.Fatalf("written as\n%s\nwant\n%s", out, want)
-	}
-	var again Local
-	if err := again.UnmarshalText(out); err != nil || !slices.Equal(again.Rules, l.Rules) || again.Preset != l.Preset {
-		t.Fatalf("read back as %+v, %v", again, err)
-	}
-	if b, err := (Local{}).MarshalText(); err != nil || len(b) != 0 {
-		t.Errorf("the empty file is %q, %v", b, err)
-	}
-
-	for name, bad := range map[string]string{
-		"two presets":    "preset everything\npreset space",
-		"unknown preset": "preset most",
-		"bad rule":       "preset everything\ncidr:10.0.0.1/8 -> direct",
-		"not a rule":     "everything",
-		"too many rules": strings.Repeat("default -> block\n", MaxLocalRules+1),
-	} {
-		var l Local
-		err := l.UnmarshalText([]byte(bad))
-		if err == nil {
-			t.Errorf("%s: accepted", name)
-			continue
-		}
-		if !strings.HasPrefix(err.Error(), "line ") {
-			t.Errorf("%s: %v doesn't say where", name, err)
-		}
-	}
-	if _, err := (Local{Preset: 7}).MarshalText(); err == nil {
-		t.Error("an unknown preset was written")
 	}
 }
 
@@ -680,7 +631,7 @@ func (g *gen) describe(entries []Entry) string {
 	return b.String()
 }
 
-// BenchmarkCompileCountry compiles "all but domestic" with a list the size
+// BenchmarkCompileCountry compiles "domestic-direct" with a list the size
 // of RU's (12.9k IPv4 and 10.1k IPv6 prefixes).
 func BenchmarkCompileCountry(b *testing.B) {
 	rng := rand.New(rand.NewPCG(1, 2))

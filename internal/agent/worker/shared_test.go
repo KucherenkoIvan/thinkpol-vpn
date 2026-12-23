@@ -1,10 +1,12 @@
 package worker
 
 import (
+	"bytes"
 	"errors"
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -20,21 +22,45 @@ type sentDatagram struct {
 }
 
 type recordingSender struct {
-	mu   sync.Mutex
-	sent []sentDatagram
+	mu       sync.Mutex
+	messages int
+	sent     []sentDatagram
 }
 
-func (r *recordingSender) SendDatagram(h ipc.DatagramHeader, d []byte) error {
+func (r *recordingSender) SendDatagrams(m *ipc.Datagrams) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.sent = append(r.sent, sentDatagram{h, string(d)})
-	return nil
+	r.messages++
+	return ipc.EachRun(m.Payload(), func(h ipc.DatagramHeader, ds [][]byte) {
+		for _, d := range ds {
+			r.sent = append(r.sent, sentDatagram{h, string(d)})
+		}
+	})
 }
 
-func datagram(listener uint32, from string, d string) []byte {
-	b := make([]byte, ipc.DatagramHeaderSize, ipc.DatagramHeaderSize+len(d))
-	ipc.DatagramHeader{Listener: listener, Remote: netip.MustParseAddrPort(from)}.Put(b)
-	return append(b, d...)
+type queued struct {
+	listener uint32
+	from, d  string
+}
+
+func message(ds ...queued) []byte {
+	var m ipc.Datagrams
+	for _, d := range ds {
+		m.Add(ipc.DatagramHeader{Listener: d.listener, Remote: netip.MustParseAddrPort(d.from)}, []byte(d.d))
+	}
+	return m.Payload()
+}
+
+func readBatch(t *testing.T, fc *forwardedConn) (got []string) {
+	t.Helper()
+	ds, err := fc.ReadBatch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range ds {
+		got = append(got, d.From.String()+" "+string(d.B))
+	}
+	return got
 }
 
 func TestForwardedDatagramsReachTheirListener(t *testing.T) {
@@ -47,24 +73,24 @@ func TestForwardedDatagramsReachTheirListener(t *testing.T) {
 	if got := ls[0].packets.LocalAddr().String(); got != "192.0.2.1:443" {
 		t.Errorf("local address %s", got)
 	}
-	for _, d := range [][]byte{datagram(2, "[2001:db8::9]:5000", "to two"), datagram(1, "198.51.100.7:4000", "to one"), datagram(9, "198.51.100.7:4000", "to nobody")} {
-		if err := s.datagram(d); err != nil {
-			t.Fatal(err)
-		}
+	if err := s.datagrams(message(
+		queued{2, "[2001:db8::9]:5000", "to two"},
+		queued{1, "198.51.100.7:4000", "to one"}, queued{9, "198.51.100.7:4000", "to nobody"},
+		queued{1, "198.51.100.8:4000", "another client"}, queued{1, "198.51.100.7:4000", "to one again"},
+	)); err != nil {
+		t.Fatal(err)
 	}
-	if err := s.datagram([]byte{1, 2}); err == nil {
+	if err := s.datagrams([]byte{1, 2}); err == nil {
 		t.Fatal("a malformed datagram message was taken")
 	}
-	buf := make([]byte, 64)
-	n, from, err := ls[0].packets.ReadFrom(buf)
-	if err != nil || string(buf[:n]) != "to one" || from.String() != "198.51.100.7:4000" {
-		t.Fatalf("listener 1 read %q from %v, %v", buf[:n], from, err)
+	if got, want := readBatch(t, ls[0].packets), []string{"198.51.100.7:4000 to one", "198.51.100.8:4000 another client", "198.51.100.7:4000 to one again"}; !slices.Equal(got, want) {
+		t.Fatalf("listener 1 read %q, want %q", got, want)
 	}
-	n, from, err = ls[1].packets.ReadFrom(buf)
-	if err != nil || string(buf[:n]) != "to two" || from.String() != "[2001:db8::9]:5000" {
-		t.Fatalf("listener 2 read %q from %v, %v", buf[:n], from, err)
+	if got, want := readBatch(t, ls[1].packets), []string{"[2001:db8::9]:5000 to two"}; !slices.Equal(got, want) {
+		t.Fatalf("listener 2 read %q, want %q", got, want)
 	}
-	if _, err := ls[0].packets.WriteTo([]byte("reply"), from); err != nil {
+	from := net.UDPAddrFromAddrPort(netip.MustParseAddrPort("[2001:db8::9]:5000"))
+	if err := ls[0].packets.WriteBatch([][]byte{[]byte("reply")}, from); err != nil {
 		t.Fatal(err)
 	}
 	want := sentDatagram{ipc.DatagramHeader{Listener: 1, Remote: netip.MustParseAddrPort("[2001:db8::9]:5000")}, "reply"}
@@ -82,15 +108,32 @@ func TestForwardedDatagramsReachTheirListener(t *testing.T) {
 	default:
 		t.Fatal("a listener that went isn't done")
 	}
-	if _, _, err := ls[1].packets.ReadFrom(buf); !errors.Is(err, net.ErrClosed) {
+	if _, err := ls[1].packets.ReadBatch(); !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("reading a listener that went: %v", err)
 	}
-	if err := ls[0].packets.SetReadDeadline(time.Now()); err == nil {
-		t.Fatal("a deadline was taken and would be ignored")
-	}
 	_ = ls[0].packets.Close()
-	if _, err := ls[0].packets.WriteTo([]byte("x"), from); !errors.Is(err, net.ErrClosed) {
+	if err := ls[0].packets.WriteBatch([][]byte{[]byte("x")}, from); !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("writing a closed conn: %v", err)
+	}
+}
+
+func TestRepliesOverOneMessageAllGo(t *testing.T) {
+	send := &recordingSender{}
+	ls := newSharedListeners(send).update([]ipc.Listener{{ID: 1, Transport: "udp", Address: "192.0.2.1:443"}})
+	var ds [][]byte
+	for i := range 64 {
+		ds = append(ds, bytes.Repeat([]byte{byte(i)}, 2000))
+	}
+	if err := ls[0].packets.WriteBatch(ds, net.UDPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.9:9"))); err != nil {
+		t.Fatal(err)
+	}
+	if len(send.sent) != len(ds) || send.messages != 2 {
+		t.Fatalf("%d datagrams in %d messages", len(send.sent), send.messages)
+	}
+	for i, d := range send.sent {
+		if d.d != string(ds[i]) {
+			t.Fatalf("datagram %d isn't the one written", i)
+		}
 	}
 }
 
@@ -98,7 +141,7 @@ func TestAFullQueueDrops(t *testing.T) {
 	s := newSharedListeners(&recordingSender{})
 	s.update([]ipc.Listener{{ID: 1, Transport: "udp", Address: "192.0.2.1:443"}})
 	for range forwardedQueue + 10 {
-		if err := s.datagram(datagram(1, "198.51.100.7:4000", "x")); err != nil {
+		if err := s.datagrams(message(queued{1, "198.51.100.7:4000", "x"})); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -165,7 +208,7 @@ func TestListenServesTheTransport(t *testing.T) {
 			t.Errorf("listener %d (%s, stream %v) listened", bad.ID, bad.Transport, bad.Stream)
 		}
 	}
-	_ = s.datagram(datagram(9, "198.51.100.7:4000", "x"))
+	_ = s.datagrams(message(queued{9, "198.51.100.7:4000", "x"}))
 	a, b := net.Pipe()
 	defer func() { _ = b.Close() }()
 	s.stream(1, transport.StreamHandoff{Conn: a})

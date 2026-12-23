@@ -7,7 +7,7 @@ stream: core
 repo: thinkpol-vpn
 size: S
 depends_on: [TP-310]
-refs: [docs/design/config-revision.md#sources-and-precedence]
+refs: [docs/design/configuration.md#sources-and-precedence]
 owner: "tp-311-impl"
 branch: "tp-311-no-config"
 ---

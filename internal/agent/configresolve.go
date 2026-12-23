@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,13 +12,15 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
 // ApplySettings takes each setting from its flag if given, else the
 // ConfigFile, else the built-in default.
 func ApplySettings(cfg *Config, cf *ConfigFlags) error {
-	r, err := readSettings(cfg.StateDir, cfg.NoConfig, cf)
+	r, err := readSettings(cfg.ConfigPath, cfg.NoConfig, cf)
 	if err != nil {
 		return err
 	}
@@ -41,30 +42,30 @@ type resolvedConfig struct {
 	options map[string]json.RawMessage // checked by their transports
 }
 
-type noConfigError struct{ dir string }
+type noConfigError struct{ path string }
 
 func (e noConfigError) Error() string {
-	state := ""
-	if e.dir != DefaultStateDir {
-		state = " -state " + e.dir
+	at := ""
+	if e.path != DefaultConfigPath {
+		at = " -config " + e.path
 	}
 	return fmt.Sprintf("no %s: write one with `thinkpol config init%s -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up%s -no-config`",
-		filepath.Join(e.dir, ConfigFile), state, state)
+		e.path, at, at)
 }
 
-func readSettings(dir string, noConfig bool, cf *ConfigFlags) (resolvedConfig, error) {
-	data, ok, err := readConfigFile(dir)
+func readSettings(path string, noConfig bool, cf *ConfigFlags) (resolvedConfig, error) {
+	data, ok, err := readConfigFile(path)
 	if err != nil {
 		return resolvedConfig{}, err
 	}
-	from := filepath.Join(dir, ConfigFile)
+	from := path
 	switch {
 	case ok && noConfig:
 		return resolvedConfig{}, &ConfigError{fmt.Errorf("%s exists, and -no-config would ignore it: leave the flag out, or remove the file", from)}
 	case noConfig:
 		data, from = builtinConfig(cf), "-no-config, the flags over the defaults"
 	case !ok:
-		return resolvedConfig{}, &ConfigError{noConfigError{dir}}
+		return resolvedConfig{}, &ConfigError{noConfigError{path}}
 	}
 	r, err := resolveConfig(data, cf)
 	if err != nil {
@@ -87,8 +88,8 @@ func CheckIsolation(cfg Config, confined func() error) error {
 
 // readOperatorSettings reads the settings as the service runs with them: no
 // flag given.
-func readOperatorSettings(dir string) (Config, error) {
-	cfg := Config{StateDir: dir}
+func readOperatorSettings(cfg Config) (Config, error) {
+	cfg.NoConfig = false
 	err := ApplySettings(&cfg, nil)
 	return cfg, err
 }
@@ -167,8 +168,8 @@ func configureTransports(c FileConfig) (map[string]json.RawMessage, error) {
 	return listed, nil
 }
 
-// applyTo leaves out links.failover, skip_when_degraded and the device defaults
-// but the kill switch's and LAN's: they are checked, but nothing uses them yet.
+// applyTo leaves out links.failover, skip_when_degraded and
+// device.defaults.failover: they are checked, but nothing uses them yet.
 func (r resolvedConfig) applyTo(cfg *Config) error {
 	cfg.Mode, cfg.RouteScope = ModeDevice, routetable.RouteScopeAll
 	cfg.Allowed = Allowed{Transports: slices.Sorted(maps.Keys(r.options))}
@@ -192,7 +193,14 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 		return err
 	}
 	cfg.Interface, cfg.LogLevel, cfg.DNS = r.InterfaceName, r.LogLevel, r.DNS.Enabled
-	cfg.KillSwitch, cfg.AllowLAN = r.Device.Defaults.KillSwitch, r.Device.Defaults.AllowLAN
+	d := r.Device.Defaults
+	cfg.Defaults = DeviceSettings{ConnectOnBoot: d.ConnectOnBoot, KillSwitch: d.KillSwitch, AllowLAN: d.AllowLAN}
+	if cfg.Defaults.Rules.SplitTunnel, err = rules.ParseSplitTunnel(d.SplitTunnel); err != nil {
+		return err
+	}
+	if cfg.Defaults.Rules.Rules, err = parseAll(d.RoutingRules, netmap.ParseRule); err != nil {
+		return err
+	}
 	cfg.FailClosedAfterCrash = r.Device.FailClosedAfterCrash
 	redial := defaultRealityConfig().Redial
 	if c := r.Transports.Reality; c != nil {

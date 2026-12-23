@@ -10,7 +10,7 @@ import (
 )
 
 // TestTheConfigFileSetsUp starts device-a from config.json alone: the
-// note's sample (docs/design/config-revision.md "config.json") connects
+// note's sample (docs/design/configuration.md "config.json") connects
 // it, then udp's max_send_mtu in the file reaches udp through its
 // Configure: the overlay's MTU follows it (unset, a udp link assumes 1460).
 func TestTheConfigFileSetsUp(t *testing.T) {

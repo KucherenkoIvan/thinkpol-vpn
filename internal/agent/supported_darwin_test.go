@@ -19,9 +19,9 @@ func TestOnlyADeviceRunsOnMacOS(t *testing.T) {
 	}
 	seen := map[Mode]bool{}
 	for _, k := range []NodeKeys{s.a, s.b} {
-		cfg := testConfig(s.stateDir(t, k, 1))
+		cfg := testConfig(s.nodeDir(t, k, 1))
 		if k == s.a {
-			cfg = serverConfig(cfg.StateDir)
+			cfg.Mode = ModeServer
 		}
 		n, err := Prepare(cfg, logs, testPlatform())
 		if err != nil {

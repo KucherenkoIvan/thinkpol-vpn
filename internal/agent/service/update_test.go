@@ -558,8 +558,9 @@ func TestAnUpdateWithoutAConfigLeavesTheAgentAlone(t *testing.T) {
 	v1, v0 := fakeBinary("v1", "linux/amd64", "works"), fakeBinary("v0", "linux/amd64", "works")
 	h := newUpdateHost(t, Systemd{}, v1)
 	h.write(PreviousPath, v0)
-	state := trusteddirtest.TempDir(t)
-	h.ready = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(state, init) }
+	dir := trusteddirtest.TempDir(t)
+	cfg := agent.Config{ConfigPath: filepath.Join(dir, agent.ConfigFile), DataDir: dir, CacheDir: dir}
+	h.ready = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(cfg, init) }
 	h.onRead = func() {
 		if !h.running() {
 			t.Error("the agent was stopped")
@@ -574,7 +575,7 @@ func TestAnUpdateWithoutAConfigLeavesTheAgentAlone(t *testing.T) {
 	} {
 		h.stops = 0
 		err := run()
-		if err == nil || errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "no "+filepath.Join(state, agent.ConfigFile)+": write one with `thinkpol config init") {
+		if err == nil || errors.Is(err, ErrNotBack) || !strings.Contains(err.Error(), "no "+cfg.ConfigPath+": write one with `thinkpol config init") {
 			t.Errorf("%s: %v\n%s", name, err, h.out)
 		}
 		if h.stops != 0 {

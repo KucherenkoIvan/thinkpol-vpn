@@ -103,7 +103,7 @@ func InstallingUser() string {
 }
 
 func prepareNode(init *agent.ConfigInit) (agent.Mode, string, error) {
-	return agent.PrepareService(agent.DefaultStateDir, init)
+	return agent.PrepareService(agent.DefaultConfig(), init)
 }
 
 func runTool(ctx context.Context, tool string, args ...string) (string, error) {

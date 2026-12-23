@@ -184,7 +184,7 @@ func (in Installer) noAgent() error {
 }
 
 // Uninstall removes the service. The group stays (it may be older than the
-// service); so does the node's state directory, with its keys and map.
+// service); so do the node's files.
 //
 // A failed ClearHost stops it with the definition and binary still on disk, so
 // the binary is there to try again; launchd loads such a definition at the next

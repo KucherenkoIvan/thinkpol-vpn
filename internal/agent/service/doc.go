@@ -9,8 +9,8 @@
 //
 // As root, and only once the host runs the manager (systemd: there is a
 // /run/systemd/system; OpenRC, a container or WSL1 is refused before
-// anything changes) and the node can run (its state directory reads as
-// `thinkpol up` would read it: without keys and a map the service would
+// anything changes) and the node can run (its files read as
+// `thinkpol up` would read them: without keys and a map the service would
 // only restart). Every step that can fail but the start runs before
 // anything is stopped, so a reinstall that fails there leaves a working
 // service running as it was. One refused by the host lock after the stop,
@@ -138,14 +138,14 @@
 // `-rollback` is the same with PreviousPath as the new binary (installed
 // from asidePath once the installed one is linked in its place), the
 // installed one becoming the previous, so it toggles. Neither touches
-// config.json, the device file, the state directory, the map or the keys.
+// the node's files.
 //
 // # The definitions
 //
 // Both run `thinkpol up -service` and set nothing else, no flag and no
 // variable: the node's settings are in its config.json (agent.ConfigFile),
-// the member's, connect-on-boot among them, in the device file
-// (agent.DeviceFile). -service has the device's connect-on-boot decide a
+// the member's, connect-on-boot among them, in its preferences.pb
+// (agent.PreferencesFile). -service has the device's connect-on-boot decide a
 // boot's first start (off unless the member turns it on, PRD D5) and keep
 // its connect choice for the boot, so a start in the same boot (after a
 // crash, a restart) comes back as the device was left, whatever
@@ -175,7 +175,7 @@
 //
 // A device's and a server's definitions differ in one thing: a device's
 // sends the agent's stderr to its crash trace, agent.CrashTraceFile in
-// the state directory, appended to (launchd's StandardErrorPath; systemd's
+// the data directory, appended to (launchd's StandardErrorPath; systemd's
 // StandardError=append:, never truncate:, which would empty it before the
 // agent reads the previous run's trace). systemd older than 240 doesn't
 // know append: and ignores the line, so the agent's stderr is the journal
@@ -214,7 +214,7 @@
 //
 // Connect-on-boot is no longer the definition's: a member of the group
 // sets it through the local API (`thinkpol connect-on-boot on|off`, no
-// root), the service stores it in the device file, and the definition
+// root), the service stores it in preferences.pb, and the definition
 // never changes. `thinkpol service connect-on-boot` and `service install
 // -connect-on-boot` are refused with a message naming the new command.
 //

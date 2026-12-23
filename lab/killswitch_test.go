@@ -33,7 +33,7 @@ import (
 // restarted agent is connected again, and a stop leaves the down shape as
 // a crash would (crash-and-stop); the live agent renews the direct
 // destinations and repairs its table within a re-apply period
-// (live-agent); with the switch off the "everything" preset holds it
+// (live-agent); with the switch off the "off" preset holds it
 // across a crash (the crash posture), a disconnect removes it, config.json
 // opts out of it, and uninstall removes the switch after all that
 // (crash-posture).
@@ -125,19 +125,19 @@ func killSwitchCrashAndStop(k *killSwitchLab) {
 	k.wantTable("on, started again", true, true)
 }
 
-// killSwitchLiveAgent: under "everything", connected, the live agent
+// killSwitchLiveAgent: under "off", connected, the live agent
 // renews the direct destinations well within their timeout and puts its
 // table back within a re-apply period when it is removed from outside.
 func killSwitchLiveAgent(k *killSwitchLab) {
 	t := k.t
-	// A member's explicit off in the device file, as in the unsplit
-	// sequence, not the node's default: the "everything" posture must hold
+	// A member's explicit off in preferences.pb, as in the unsplit
+	// sequence, not the node's default: the "off" posture must hold
 	// against it (internal/agent's package doc, "The kill switch").
 	k.thinkpol("kill-switch", "off")
-	k.thinkpol("rules", "preset", "everything")
+	k.thinkpol("split-tunnel", "off")
 	k.thinkpol("connect")
 	ping(t, k.dev, k.s4)
-	k.wantTable("everything, connected", true, true)
+	k.wantTable("off, connected", true, true)
 
 	// The expiry moves later at the re-apply ticks, and one bound to eth0
 	// still answers past a whole timeout. A read's expiry lies between the
@@ -154,19 +154,19 @@ func killSwitchLiveAgent(k *killSwitchLab) {
 			return err
 		}
 		if !ok {
-			t.Fatalf("everything, connected: the direct destinations expired %v in, renewed %d times", time.Since(start), renewals)
+			t.Fatalf("off, connected: the direct destinations expired %v in, renewed %d times", time.Since(start), renewals)
 		}
 		if !latest.IsZero() && before.Add(left).After(latest) {
 			renewals++
 		}
 		latest = after.Add(left)
 		if renewals < 2 || time.Since(start) <= killSwitchDirectTimeout {
-			return fmt.Errorf("everything, connected: the direct destinations renewed %d times in %v, expiring in %v", renewals, time.Since(start), left)
+			return fmt.Errorf("off, connected: the direct destinations renewed %d times in %v, expiring in %v", renewals, time.Since(start), left)
 		}
 		return nil
 	})
 	if !k.reaches(k.foreign[0], true) {
-		t.Errorf("everything, connected %v: the direct destination %v bound to %s unanswered: its renewal lapsed", time.Since(start), k.foreign[0], k.eth)
+		t.Errorf("off, connected %v: the direct destination %v bound to %s unanswered: its renewal lapsed", time.Since(start), k.foreign[0], k.eth)
 	}
 	// Removed from outside, the table is back by the next re-apply tick,
 	// reapply apart. Removed again just after a re-apply put it back, it
@@ -196,38 +196,38 @@ done`)
 			t.Fatalf("the table's time back %q: %v", ns, err)
 		}
 		if d := time.Duration(n); d > killSwitchReapply*3/2 {
-			t.Errorf("everything, connected: the table removed from outside (%d) was back after %v, want within %v", i, d, killSwitchReapply*3/2)
+			t.Errorf("off, connected: the table removed from outside (%d) was back after %v, want within %v", i, d, killSwitchReapply*3/2)
 		}
 	}
-	k.wantTable("everything, re-applied", true, true)
+	k.wantTable("off, re-applied", true, true)
 }
 
-// killSwitchCrashPosture: the switch off under "everything" is in place
+// killSwitchCrashPosture: the switch off under "off" is in place
 // while the tunnel is meant up, held across a crash until the restarted
 // agent is connected, and removed by a deliberate disconnect; config.json's
 // opt-out makes a crash leave traffic direct. Then uninstall removes the
 // switch, turned on, from an agent that has crashed and restarted.
 func killSwitchCrashPosture(k *killSwitchLab) {
 	t := k.t
-	// A member's explicit off in the device file, as in the unsplit
+	// A member's explicit off in preferences.pb, as in the unsplit
 	// sequence, not the node's default: the crash posture and the opt-out
 	// must hold against it (internal/agent's package doc, "The kill
 	// switch").
 	k.thinkpol("kill-switch", "off")
-	k.thinkpol("rules", "preset", "everything")
+	k.thinkpol("split-tunnel", "off")
 	k.thinkpol("connect")
 	ping(t, k.dev, k.s4)
-	k.wantTable("everything, connected", true, true)
+	k.wantTable("off, connected", true, true)
 	k.crashHeld(func() {
-		k.wantTable("everything, crashed", true, true)
-		k.expired("everything, crashed")
-		k.confined("everything, crashed", false)
+		k.wantTable("off, crashed", true, true)
+		k.expired("off, crashed")
+		k.confined("off, crashed", false)
 	})
 	k.state(tunnelRunning)
 	ping(t, k.dev, k.s4)
 	k.thinkpol("disconnect")
-	k.wantTable("everything, disconnected", false, false)
-	k.open("everything, disconnected")
+	k.wantTable("off, disconnected", false, false)
+	k.open("off, disconnected")
 
 	configure(t, k.dev, `{"device": {"fail_closed_after_crash": false}}`)
 	k.dev.MustExec(t, "systemctl", "restart", "thinkpol.service")

@@ -34,7 +34,7 @@ macOS: after `pfctl -F all` the kill switch is enforced again without a reboot. 
 ## Notes
 - macOS: one ioctl (DIOCINSERTRULE) adds the hook to the loaded ruleset and changes nothing else in it. Read from [XNU's source](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/net/pf_ioctl.c), never run: no test may touch a real pf. The IPv6 guard uses the same fix, and its reading of pf's skips now fails on a listing without lo0.
 - RR12, RR58 and RR61 describe what is left.
-- To check on a Mac (en0 the uplink):
+- To check on a Mac (en0 the uplink), with a build of 8fb734fd, the "after" build of TP-340's Mac check: it still reads the old file layout, which TP-313 replaced:
   1. `thinkpol kill-switch on`, `thinkpol connect`. `ping -b en0 -c 1 -t 3 example.net` gets no answer.
   2. `sudo pfctl -F all`. For at most about 15 s that ping is answered. Then it isn't, `sudo pfctl -s rules` lists `anchor "com.apple/*" all`, and `thinkpol status` says the kill switch isn't enforced; within another 15 s it says it is.
   3. `echo 'pass out quick on lo0' | sudo pfctl -f -`, wait 15 s: `sudo pfctl -s rules` lists that rule, and the anchor line after it.

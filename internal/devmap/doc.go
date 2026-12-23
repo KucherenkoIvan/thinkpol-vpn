@@ -101,7 +101,7 @@
 //     blob. The header lists every list, unnamed (the availability set
 //     servers hold and pass on); a node's section names the lists in its
 //     lists. Nodes fetch the blobs from their peers, so some node needs a
-//     copy in its state directory (blobs/<hex SHA-256>).
+//     copy among its seeds (space/seeds/<hex SHA-256>).
 //
 // # Keys
 //

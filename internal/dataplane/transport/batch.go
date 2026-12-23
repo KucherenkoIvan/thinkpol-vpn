@@ -1,8 +1,9 @@
 package transport
 
 // BatchWriter is a Link that can write frames its caller already has queued as
-// units of its own making, a TLS record for reality (docs/design/transports.md
-// "Writing what is already queued"). The caller never learns the unit's size.
+// units of its own making: a TLS record for reality (docs/design/transports.md
+// "Writing what is already queued"), one call's datagrams for udp. The caller never
+// learns the unit's size.
 type BatchWriter interface {
 	// Batching doesn't change over the link's life. WriteFrame may be used only
 	// where it is true.

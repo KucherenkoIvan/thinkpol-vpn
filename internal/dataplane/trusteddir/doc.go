@@ -14,7 +14,7 @@
 // is done relative to its descriptor.
 //
 // Its users are what decides a node's trust or ownership on disk: the
-// agent's state directory, host lock and connect record (package agent),
+// node's four places, the agent's host lock and connect record (package agent),
 // netcfg's route records and owner locks on macOS, and the leak guard's
 // pf records on macOS (package firewall). [OpenOwnedBy] checks a
 // directory as another user would: the device-test harness's root helper
@@ -34,7 +34,7 @@
 //
 // The walk follows no symlink, so it refuses /var, /etc and /tmp
 // themselves on macOS (symlinks into /private): every macOS default path
-// names the real one (the state directory, the agent's lock, netcfg's
+// names the real one (the node's places, the agent's lock, netcfg's
 // directory; the local API's socket too, whose parent check of its own
 // refuses the same).
 //

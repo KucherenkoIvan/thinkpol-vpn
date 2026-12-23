@@ -9,7 +9,7 @@
 //   - GetStatus, and WatchStatus as a stream: the node's mode and
 //     tunnel, which of a device's relays answer, its space and map
 //     version, whether it was removed from the space, its health and
-//     problems, its rule preset and connect-on-boot (the JSON schema's
+//     problems, its split tunnel and connect-on-boot (the JSON schema's
 //     version is the CLI's, in its JSON only: "JSON" below); a running
 //     data plane's TUN, MTU and IPv6 state (and why IPv6 is off), the last
 //     Apply's failed step, its counters, its peers with the entry each one's
@@ -20,7 +20,7 @@
 //   - Connect and Disconnect.
 //   - ListSpaces: the enrolled spaces (one per node until a device enrolls
 //     in several, TP-049).
-//   - SetRulePreset.
+//   - SetSplitTunnel.
 //   - TailLogs: the agent's in-memory log, its last lines and then, if
 //     asked, what follows.
 //   - Diagnose: a snapshot of what the node changed on the host and what
@@ -38,12 +38,12 @@
 // in the same boot comes back as the last Connect or Disconnect left it
 // ([agent.ConnectRecord]). A server
 // serves its spaces whenever it runs: it reports its workers and public
-// listeners and refuses Connect, Disconnect, SetRulePreset,
+// listeners and refuses Connect, Disconnect, SetSplitTunnel,
 // SetConnectOnBoot, SetKillSwitch and SetAllowLAN.
 //
 // SetKillSwitch and SetAllowLAN set a device's kill switch toggles
 // (`thinkpol kill-switch on|off`, `thinkpol allow-lan on|off`), stored in
-// its device file, and return once the node acted on them: the kill
+// its preferences, and return once the node acted on them: the kill
 // switch put in place (applied anew, so a pf skip gone since is seen),
 // changed or removed as the toggles and the crash posture say, or the
 // attempt failed (Status.kill_switch says which:
@@ -98,7 +98,7 @@
 // LOCAL_PEERCRED on macOS), against the call's level ([Policy]): root and
 // the service's own user may do everything; members of the group see the
 // status and the spaces, control the node (Connect, Disconnect), set the
-// member's toggles (SetRulePreset, SetConnectOnBoot, SetKillSwitch, SetAllowLAN) and take the diagnostics without their host parts; the
+// member's toggles (SetSplitTunnel, SetConnectOnBoot, SetKillSwitch, SetAllowLAN) and take the diagnostics without their host parts; the
 // log is root's only, because its debug lines may quote the map. A call
 // not listed needs everything. On macOS the recorded groups are only those
 // the caller's process got at login, and only the first 16 of those
@@ -161,18 +161,15 @@
 // [DefaultRetryAfter] (10 s); only the status and control are unavailable
 // meanwhile.
 //
-// # Rule presets
+// # Split tunnels
 //
-// A preset chosen through SetRulePreset is stored by the service in the
-// device file ([agent.DeviceFile], device.json, with the device's own
-// rules and connect-on-boot), then handed to the engine; nothing else
-// writes it (see [agent.Node.SetRulePreset]). It is read like the node's
-// other files, and one that can't be read or parsed stops the node from
-// starting rather than reading as no settings. A preset the map can't build is kept
+// A split tunnel chosen through SetSplitTunnel is stored by the service in
+// [agent.PreferencesFile], then handed to the engine (see
+// [agent.Node.SetSplitTunnel]). One the map can't build is kept
 // and enforced failing closed, and the API says so
-// (`rule_preset_unavailable`, and the status). One whose layout fails is
+// (`split_tunnel_unavailable`, and the status). One whose layout fails is
 // kept and retried, refused by where the failure left the router
-// (`rule_preset_not_enforced`: the preset it had; `rule_preset_incomplete`:
+// (`split_tunnel_not_enforced`: the one it had; `split_tunnel_incomplete`:
 // the new one, the rest missing). A node that isn't running stores it for
 // its next start, refused as not_running.
 //
@@ -347,8 +344,11 @@
 // bump. Counters' names (`data_plane.counters`) may come and go: a reader
 // takes a missing one as 0. A link's `diag` keys are its transport's:
 // renaming a built-in transport's key bumps it, adding one doesn't.
-// Version 5 replaced a neighbor's `redials_tried`, `redials_moved` and
-// `redials_kept` with `redials`; version 4 renamed `connection` to `tunnel`,
+// Version 6 renamed `rule_preset` and `rule_preset_unavailable` to
+// `split_tunnel` and `split_tunnel_unavailable`, with new values (and the
+// problems `rule_preset_*` to `split_tunnel_*`); version 5 replaced a
+// neighbor's `redials_tried`, `redials_moved` and `redials_kept` with
+// `redials`; version 4 renamed `connection` to `tunnel`,
 // with new values (and the problem `disconnected` to `stopped`); version 3
 // moved a link's `resent_share` and `unsent_bound` into its `diag` (strings,
 // its transport's); version 2 spelled the enum values as above; version 1 had

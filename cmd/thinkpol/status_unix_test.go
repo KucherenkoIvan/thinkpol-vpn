@@ -47,8 +47,8 @@ func (n *statusNode) Disconnect(context.Context) error {
 	n.t.Error("status called Disconnect")
 	return nil
 }
-func (n *statusNode) SetRulePreset(context.Context, string) error {
-	n.t.Error("status called SetRulePreset")
+func (n *statusNode) SetSplitTunnel(context.Context, string) error {
+	n.t.Error("status called SetSplitTunnel")
 	return nil
 }
 func (n *statusNode) SetConnectOnBoot(bool) error {
@@ -108,11 +108,11 @@ func serveAPI(t *testing.T, node localapi.Node, p localapi.Policy) string {
 }
 
 // connectedDevice is a connected device with a link, and its zero values
-// (no handshake yet, nothing skipped, no rule preset problem).
+// (no handshake yet, nothing skipped, no split tunnel problem).
 func connectedDevice(t *testing.T) *statusNode {
 	return &statusNode{t: t, st: agent.Status{
 		Mode: agent.ModeDevice, Space: netmap.SpaceID{0xab, 1}, MapVersion: 7, Tunnel: agent.TunnelRunning,
-		RulePreset: "space", RulesEnforced: true, Interface: "tun0",
+		SplitTunnel: "space", RulesEnforced: true, Interface: "tun0",
 		DataPlane: &dataplane.Status{MTU: 1328, IPv6: true,
 			Peers:     []dataplane.PeerStatus{{ID: netmap.NodeID{0, 0, 0, 0, 0, 0, 0, 1}, Device: "overlay"}},
 			Neighbors: []path.NeighborStatus{{Node: path.NodeID{0, 0, 0, 0, 0, 0, 0, 1}, Links: []path.LinkStatus{{Transport: "udp", Dialed: true}}}},
@@ -187,7 +187,7 @@ func TestStatusJSONHasEveryFieldBySchemaName(t *testing.T) {
 	checkFields(t, (&localapiv1.Status{}).ProtoReflect().Descriptor(), obj, "status")
 	// Zero values are there as themselves: false, "", an empty list, null.
 	dp, _ := obj["data_plane"].(map[string]any)
-	for key, want := range map[string]any{"removed": false, "retrying": false, "rule_preset_unavailable": false, "maps_refused": "0", "uplink": nil} {
+	for key, want := range map[string]any{"removed": false, "retrying": false, "split_tunnel_unavailable": false, "maps_refused": "0", "uplink": nil} {
 		if got := obj[key]; got != want {
 			t.Errorf("%s: %#v, want %#v", key, got, want)
 		}
