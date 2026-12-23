@@ -177,7 +177,7 @@ func TestPaceMeasuresTheLink(t *testing.T) {
 		vx := &viewing{pend: x}
 		la := h.a.addLink(h.b.id, vx, true, "reality", 0, transport.Shaping{})
 		lb := h.b.addLink(h.a.id, y, false, "reality", -1, transport.Shaping{})
-		h.until("the link up", 5*time.Second, func() bool { return la.up() && lb.up() && la.acking() && lb.acking() }, nil)
+		h.until("the link up", 5*time.Second, func() bool { return la.up() && lb.up() }, nil)
 		both := func() {
 			data(la)
 			data(lb)

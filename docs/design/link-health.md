@@ -48,22 +48,25 @@ In `config.json` only; nothing of it is in the map. Core checks the file down to
 
 | Key | Type | Example | Default | Bounds, notes |
 |---|---|---|---|---|
-| `links.failover` | enum | `"warm"` | `"dial"` | `dial`, `probe`, `warm`; only `dial` acts until TP-325 |
 | `transports.reality.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | `reality` alone reports `degraded` |
 | `….redial.min_wait` | duration | `"5m"` | `"2m"` | 10 s to 1 h |
 | `….redial.max_attempts_h` | int | `2` | `4` | 1 to 60, per neighbour |
-| `transports.<name>.skip_when_degraded` | bool | `true` | `false` | no effect until TP-325 |
 | `transports.<name>.options` | object | `{}` | `{}` | the plugin's own keys |
 | `reality` `options.connect_timeout` | duration | `"3s"` | `"2s"` | 500 ms to under 6 s |
 | `reality` `options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304 |
 | `reality` `options.loss_threshold_percent` | number | `5` | `4` | 0.5 to 50 |
 | `reality` `options.coalesce` | bool | `false` | `true` | TP-304; on by default since TP-338 |
 | `udp` `options.max_send_mtu` | int | `1420` | 0: no cap | 0, or 756–65535; a cap on the map's, else on 1460, never raising either (RR70) |
-| `preferences.pb` `failover` | enum | `warm` | unset: `links.failover` | `dial`, `probe`, `warm`; capped as below |
 
 ## What TP-325 adds
 
-Not built; everything is off by default.
+Not built, its keys included; everything is off by default.
+
+| Key | Type | Example | Default | Bounds, notes |
+|---|---|---|---|---|
+| `links.failover` | enum | `"warm"` | `"dial"` | `dial`, `probe`, `warm` |
+| `transports.<name>.skip_when_degraded` | bool | `true` | `false` | below |
+| `preferences.pb` `failover`, `device.defaults.failover` | enum | `warm` | unset: `links.failover` | `dial`, `probe`, `warm`; capped as below |
 
 ### Failover modes
 

@@ -80,9 +80,9 @@ func wgMessage(typ byte, n int) []byte {
 }
 
 // writesUnderLoad runs a path node over a link of tr, in fake time, under
-// two bursts behind a blocked writer, the first in V1 frames, with
-// handshakes, keepalives and a reply among the packets, and returns the
-// plaintext of every record the link wrote. The link's path is fast.
+// two bursts behind a blocked writer, with handshakes, keepalives and a
+// reply among the packets, and returns the plaintext of every record the
+// link wrote. The link's path is fast.
 func writesUnderLoad(t *testing.T, tr *Transport) (writes [][]byte) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
@@ -139,7 +139,7 @@ func writesUnderLoad(t *testing.T, tr *Transport) (writes [][]byte) {
 				}
 			}
 			// A probe of the far end's: a reply in the control lane.
-			feed([]byte{2, 0, 1, 2, 3, 4, 5, 6, 7, 8})
+			feed(append([]byte{2, 0, 1, 2, 3, 4, 5, 6, 7, 8}, make([]byte, 8)...))
 			open()
 		}
 
@@ -158,12 +158,10 @@ func writesUnderLoad(t *testing.T, tr *Transport) (writes [][]byte) {
 		if len(c.writes) == 0 {
 			t.Fatal("the node wrote no probe on its new link")
 		}
-		// Its first probe answered, the link is up, in V1 frames.
-		probe := c.writes[0][frameHeader:][:10]
+		// Its first probe answered, the link is up.
+		probe := c.writes[0][frameHeader:][:18]
 		feed(append([]byte{3}, probe[1:]...))
 		burst()
-		// A probe that says the far end reads acks: frames gain seq and ack.
-		feed([]byte{2, 1, 0, 0, 0, 9, 5, 6, 7, 8})
 		burst()
 		writes = slices.Clone(c.writes)
 	})
@@ -239,8 +237,8 @@ func (c *farEnd) Write(p []byte) (int, error) {
 		c.head = c.head[:0]
 		switch kind {
 		case 2: // a probe, whole in its record
-			c.in <- appendUnit(nil, append([]byte{3}, q[:9]...), transport.Padding{})
-		case 1, 6:
+			c.in <- appendUnit(nil, append([]byte{3}, q[:17]...), transport.Padding{})
+		case 6:
 			if c.packets++; int64(c.packets) == c.want.Load() {
 				c.reached <- struct{}{}
 			}
@@ -291,12 +289,12 @@ func benchmarkWriter(b *testing.B, tr *Transport, before func(*link)) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	// V1 frames, of 1430 bytes with reality's headers.
+	// Frames of 1430 bytes with reality's headers.
 	bufs := make([][]byte, packets)
 	for i := range bufs {
-		bufs[i] = wgMessage(4, 1410)
+		bufs[i] = wgMessage(4, 1402)
 	}
-	b.SetBytes(packets * (frameHeader + 18 + 1410))
+	b.SetBytes(packets * (frameHeader + path.HeaderSize + 1402))
 	b.ReportAllocs()
 	for b.Loop() {
 		if before != nil {

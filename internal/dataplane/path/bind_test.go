@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -235,13 +236,13 @@ func TestProbeRepliesMustMatch(t *testing.T) {
 		}
 		buf := make([]byte, transport.MaxPacketSize)
 		n, err := z.ReadPacket(buf)
-		if err != nil || n != 10 || buf[0] != 2 {
+		if err != nil || n != 18 || buf[0] != 2 {
 			t.Fatalf("A's first frame %x (%v), want a probe", buf[:n], err)
 		}
 		probe := append([]byte(nil), buf[:n]...)
 		reply := func(token []byte) {
 			t.Helper()
-			if err := z.WritePacket(append([]byte{3, 0}, token...)); err != nil {
+			if err := z.WritePacket(slices.Concat([]byte{3, 0}, token, unread)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -250,7 +251,7 @@ func TestProbeRepliesMustMatch(t *testing.T) {
 			return s.Up, s.RTT
 		}
 
-		wrong := append([]byte(nil), probe[2:]...)
+		wrong := append([]byte(nil), probe[2:10]...)
 		wrong[0] ^= 0xff
 		reply(wrong)
 		synctest.Wait()
@@ -258,13 +259,13 @@ func TestProbeRepliesMustMatch(t *testing.T) {
 			t.Fatalf("a reply to no probe counted: up %v, RTT %v", up, d)
 		}
 		pass(40 * time.Millisecond)
-		reply(probe[2:])
+		reply(probe[2:10])
 		synctest.Wait()
 		if up, d := rtt(); !up || d != 40*time.Millisecond {
 			t.Fatalf("up %v, RTT %v, want the reply to prove the link, 40ms", up, d)
 		}
 		pass(40 * time.Millisecond)
-		reply(probe[2:]) // a replay of the reply
+		reply(probe[2:10]) // a replay of the reply
 		synctest.Wait()
 		if _, d := rtt(); d != 40*time.Millisecond {
 			t.Fatalf("a repeated reply moved the RTT to %v", d)

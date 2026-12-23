@@ -100,9 +100,7 @@ func (l *link) hand(b *batch, f []byte, more bool) bool {
 	l.lmu.Lock()
 	w := l.beginWriteLocked()
 	if len(f) > 0 {
-		h.control = livenessFrame(f)
-		f, h.stamp = l.formatLocked(f)
-		h.size = len(f)
+		h = heldFrame{stamp: l.stampLocked(f), size: len(f), control: livenessFrame(f)}
 	}
 	l.lmu.Unlock()
 	held, capped, err := b.w.WriteFrame(f, more)
@@ -120,7 +118,7 @@ func (l *link) hand(b *batch, f []byte, more bool) bool {
 	for _, d := range done {
 		l.settleLocked(d.stamp, w, nil)
 	}
-	if err != nil {
+	if len(f) > 0 && err != nil {
 		l.settleLocked(h.stamp, w, err)
 	}
 	l.lmu.Unlock()
