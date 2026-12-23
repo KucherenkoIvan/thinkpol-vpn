@@ -13,7 +13,7 @@ branch: ""
 ---
 
 ## Goal
-Decide and, if worth it, build how `reality` hides the inner TCP's acks in the direction opposite a bulk transfer. Each ack goes out as a record of its own, one per one or two segments, where a browser's download sends a few WINDOW_UPDATE records per megabyte: a TCP-in-TCP tell (RR93) that was there before TP-304 and that coalescing doesn't change.
+Decide and, if worth it, build how `reality` hides the inner TCP's acks in the direction opposite a bulk transfer. Each ack goes out as a record of its own, one per one or two segments, where a browser's download sends a few WINDOW_UPDATE records per megabyte: a TCP-in-TCP tell (RR93) that was there before TP-304 and that coalescing narrows by only about a third.
 
 ## Scope
 - Measure the reverse direction's records per MB against the browser reference TP-338 builds.

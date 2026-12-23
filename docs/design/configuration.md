@@ -97,7 +97,7 @@ A server's:
 | `transports.reality.options.connect_timeout` | duration | `"2s"` | `"2s"` | 500 ms to under 6 s (the dial's own timeout) |
 | `transports.reality.options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304 |
 | `transports.reality.options.loss_threshold_percent` | number | `4` | `4` | 0.5 to 50 |
-| `transports.reality.options.coalesce` | bool | `true` | `false` | writes queued frames as full records (TP-304) |
+| `transports.reality.options.coalesce` | bool | `false` | `true` | writes queued frames as full records (TP-304) |
 | `transports.udp.options.max_send_mtu` | int | `1420` | 0: no cap | 0, or 756–65535, IPv6 terms (an IPv4 path MTU plus 20). A cap on what the map gives the link, else on 1460: it never raises either (the map's `link_mtu` does). Caps the outer datagrams of `udp` links only, and only what this node sends (RR70) |
 
 **Refused at start (exit 78):** a section of the other mode, no transport listed, a server with no role, `device.defaults.kill_switch: true` in `network` mode.

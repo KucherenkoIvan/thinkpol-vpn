@@ -11,18 +11,19 @@ import (
 )
 
 // Configure takes reality's options object: each key bounded, a key left
-// out as New built it, and a refusal an *OptionError naming the key.
+// out as New built it, a refusal an *OptionError naming the key. With no
+// setting a link coalesces.
 func TestConfigureTakesRealitysOptions(t *testing.T) {
 	tr := New(Options{ConnectTimeout: 4 * time.Second, NotSentLowat: 8192})
-	if err := tr.Configure(json.RawMessage(`{"connect_timeout": "3s", "unsent_limit_bytes": 65536, "loss_threshold_percent": 7.5, "coalesce": true}`)); err != nil {
+	if err := tr.Configure(json.RawMessage(`{"connect_timeout": "3s", "unsent_limit_bytes": 65536, "loss_threshold_percent": 7.5, "coalesce": false}`)); err != nil {
 		t.Fatal(err)
 	}
-	if n, auto := tr.NotSent(); tr.connect != 3*time.Second || n != 65536 || auto || tr.lossThreshold != 0.075 || !tr.coalesce {
+	if n, auto := tr.NotSent(); tr.connect != 3*time.Second || n != 65536 || auto || tr.lossThreshold != 0.075 || tr.coalesce {
 		t.Errorf("connect %v, unsent %d %v, loss %v, coalesce %v", tr.connect, n, auto, tr.lossThreshold, tr.coalesce)
 	}
 	// A later Configure leaves what it doesn't name.
-	for _, coalesce := range []bool{true, false} {
-		options := map[bool]string{true: `{}`, false: `{"coalesce": false}`}[coalesce]
+	for _, coalesce := range []bool{false, true} {
+		options := map[bool]string{false: `{}`, true: `{"coalesce": true}`}[coalesce]
 		if err := tr.Configure(json.RawMessage(options)); err != nil {
 			t.Fatal(err)
 		}
@@ -35,7 +36,7 @@ func TestConfigureTakesRealitysOptions(t *testing.T) {
 		if err := tr.Configure(json.RawMessage(empty)); err != nil {
 			t.Fatal(err)
 		}
-		if n, auto := tr.NotSent(); tr.connect != 4*time.Second || n != 8192 || auto || tr.lossThreshold != 0 || tr.coalesce {
+		if n, auto := tr.NotSent(); tr.connect != 4*time.Second || n != 8192 || auto || tr.lossThreshold != 0 || !tr.coalesce {
 			t.Errorf("%q: connect %v, unsent %d %v, loss %v, coalesce %v", empty, tr.connect, n, auto, tr.lossThreshold, tr.coalesce)
 		}
 	}

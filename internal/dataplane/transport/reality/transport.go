@@ -65,7 +65,7 @@ type Transport struct {
 var _ transport.Transport = (*Transport)(nil)
 
 func New(o Options) *Transport {
-	t := &Transport{control: o.Control, now: o.Now, targetRoots: o.TrustTargetRoots, checks: newTargetChecks(), sent: &transport.SendMeter{}, elapsed: func(start, now time.Time) time.Duration { return now.Sub(start) }}
+	t := &Transport{control: o.Control, now: o.Now, targetRoots: o.TrustTargetRoots, checks: newTargetChecks(), sent: &transport.SendMeter{}, elapsed: func(start, now time.Time) time.Duration { return now.Sub(start) }, coalesce: true}
 	if t.now == nil {
 		t.now = time.Now
 	}
