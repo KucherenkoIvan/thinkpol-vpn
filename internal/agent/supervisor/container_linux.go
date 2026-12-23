@@ -334,18 +334,6 @@ func buildContainerTable(st containerState) error {
 	add(forward, all(toSpace, ctState(expr.CtStateBitESTABLISHED|expr.CtStateBitRELATED), accept())...)
 	addFlowCap(add, spaceOut, st.maxFlows)
 	addRefusals(add, spaceOut, spaceAccept, st.egressAllowed, egressBlocked)
-	for i, fam := range []byte{unix.NFPROTO_IPV4, unix.NFPROTO_IPV6} {
-		switch {
-		case st.egress[i]:
-			add(spaceAccept, all(linkExact(expr.MetaKeyOIFNAME, st.exit), nfprotoIs(fam), accept())...)
-			add(workerAccept, all(linkExact(expr.MetaKeyOIFNAME, st.exit), nfprotoIs(fam), accept())...)
-		case st.granted[i] && st.refuse:
-			add(spaceAccept, all(nfprotoIs(fam), []expr.Any{&expr.Counter{},
-				&expr.Reject{Type: unix.NFT_REJECT_ICMPX_UNREACH, Code: unix.NFT_REJECT_ICMPX_NO_ROUTE}})...)
-		}
-	}
-	add(spaceAccept, drop(nil)...)
-
 	add(input, drop(all(ifTypeNot(expr.MetaKeyIIFTYPE), linkNot(expr.MetaKeyIIFNAME, "lo"), pktTypeHost(), notLocalToIIF()))...)
 
 	add(output, all(skuid(st.uid), jump(workerOut))...)
@@ -353,12 +341,7 @@ func buildContainerTable(st containerState) error {
 	add(workerOut, all(toSpace, accept())...)
 	addFlowCap(add, workerOut, st.maxFlows)
 	addRefusals(add, workerOut, workerAccept, st.egressAllowed, egressBlocked)
-	if st.uplink != "" {
-		for _, d := range st.dials {
-			add(workerAccept, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), dialMatch(d), accept())...)
-		}
-	}
-	add(workerAccept, drop(nil)...)
+	st.addAccepts(add, spaceAccept, workerAccept)
 
 	if st.exit != "" {
 		add(nat, all(markBit(spaceMark), linkExact(expr.MetaKeyOIFNAME, st.exit), []expr.Any{
@@ -372,6 +355,27 @@ func buildContainerTable(st containerState) error {
 		return fmt.Errorf("nftables: the container's table: %w", err)
 	}
 	return nil
+}
+
+// addAccepts are the last two chains: what the space forwards and what the worker sends.
+func (st *containerState) addAccepts(add func(*nftables.Chain, ...expr.Any), space, worker *nftables.Chain) {
+	for i, fam := range []byte{unix.NFPROTO_IPV4, unix.NFPROTO_IPV6} {
+		switch {
+		case st.egress[i]:
+			add(space, all(linkExact(expr.MetaKeyOIFNAME, st.exit), nfprotoIs(fam), accept())...)
+			add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.exit), nfprotoIs(fam), accept())...)
+		case st.granted[i] && st.refuse:
+			add(space, all(nfprotoIs(fam), []expr.Any{&expr.Counter{},
+				&expr.Reject{Type: unix.NFT_REJECT_ICMPX_UNREACH, Code: unix.NFT_REJECT_ICMPX_NO_ROUTE}})...)
+		}
+	}
+	add(space, drop(nil)...)
+	if st.uplink != "" {
+		for _, d := range st.dials {
+			add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), dialMatch(d), accept())...)
+		}
+	}
+	add(worker, drop(nil)...)
 }
 
 func addFlowCap(add func(*nftables.Chain, ...expr.Any), chain *nftables.Chain, maxFlows int) {

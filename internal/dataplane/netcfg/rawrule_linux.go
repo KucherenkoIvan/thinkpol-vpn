@@ -274,80 +274,42 @@ func parseRawRule(b []byte) (rawRule, error) {
 		return rawRule{}, fmt.Errorf("netcfg: list rules: %w", err)
 	}
 	out := rawRule{action: b[7], msg: slices.Clone(b)}
+	u32 := func(v []byte) uint32 { return ruleValue(v, 4, &unknown, binary.NativeEndian.Uint32) }
 	for _, at := range attrs {
 		v := at.Value
-		u32 := func() uint32 {
-			if len(v) < 4 {
-				unknown = true
-				return 0
-			}
-			return binary.NativeEndian.Uint32(v)
-		}
-		// prefix is an FRA_SRC's or FRA_DST's, of the length the header gives.
-		prefix := func(bits byte) (netip.Prefix, error) {
-			a, ok := netip.AddrFromSlice(v)
-			want := 4
-			if r.Family == IPv6 {
-				want = 16
-			}
-			if !ok || len(v) != want || int(bits) > 8*want {
-				return netip.Prefix{}, fmt.Errorf("netcfg: list rules: a rule's source or destination of %d bytes, /%d", len(v), bits)
-			}
-			return netip.PrefixFrom(a, int(bits)), nil
-		}
-		// port is a range's one port.
-		port := func() uint16 {
-			if len(v) != 4 || !bytes.Equal(v[:2], v[2:]) {
-				unknown = true
-				return 0
-			}
-			return binary.NativeEndian.Uint16(v)
-		}
 		switch at.Attr.Type {
 		case unix.FRA_PRIORITY:
-			r.Priority = int(u32())
+			r.Priority = int(u32(v))
 		case unix.FRA_TABLE:
-			r.Table = int(u32())
+			r.Table = int(u32(v))
 		case unix.FRA_DST:
-			if r.Dst, err = prefix(b[1]); err != nil {
+			if r.Dst, err = rulePrefix(r.Family, v, b[1]); err != nil {
 				return rawRule{}, err
 			}
 		case unix.FRA_SRC:
-			if r.Src, err = prefix(b[2]); err != nil {
+			if r.Src, err = rulePrefix(r.Family, v, b[2]); err != nil {
 				return rawRule{}, err
 			}
 		case unix.FRA_IP_PROTO:
-			if len(v) != 1 {
-				unknown = true
-				break
-			}
-			r.Proto = v[0]
+			r.Proto = ruleValue(v, 1, &unknown, firstByte)
 		case unix.FRA_SPORT_RANGE:
-			r.SrcPort = port()
+			r.SrcPort = ruleValue(oneOf(v), 2, &unknown, binary.NativeEndian.Uint16)
 		case unix.FRA_DPORT_RANGE:
-			r.DstPort = port()
+			r.DstPort = ruleValue(oneOf(v), 2, &unknown, binary.NativeEndian.Uint16)
 		case fraSportMask, fraDportMask:
 			unknown = unknown || !bytes.Equal(v, []byte{0xff, 0xff})
 		case unix.FRA_UID_RANGE:
-			if len(v) != 8 || !bytes.Equal(v[:4], v[4:]) {
-				unknown = true
-				break
-			}
-			r.UID = u32()
+			r.UID = u32(oneOf(v))
 		case unix.FRA_OIFNAME:
 			r.Oif = strings.TrimRight(string(v), "\x00")
 		case unix.FRA_FWMARK:
-			r.Mark = u32()
+			r.Mark = u32(v)
 		case unix.FRA_FWMASK:
-			r.Mask = u32()
+			r.Mask = u32(v)
 		case unix.FRA_SUPPRESS_PREFIXLEN:
-			r.SuppressPrefixlen = int(int32(u32()))
+			r.SuppressPrefixlen = int(int32(u32(v)))
 		case unix.FRA_PROTOCOL:
-			if len(v) != 1 {
-				unknown = true
-				break
-			}
-			out.protocol = netlink.RouteProtocol(v[0])
+			out.protocol = netlink.RouteProtocol(ruleValue(v, 1, &unknown, firstByte))
 		default:
 			unknown = true
 		}
@@ -355,6 +317,38 @@ func parseRawRule(b []byte) (rawRule, error) {
 	r.Other = unknown || !plainRule(r)
 	out.rule = r
 	return out, nil
+}
+
+// ruleValue is an attribute of size bytes; another size makes the rule unknown.
+func ruleValue[T any](v []byte, size int, unknown *bool, read func([]byte) T) (none T) {
+	if len(v) != size {
+		*unknown = true
+		return none
+	}
+	return read(v)
+}
+
+func firstByte(v []byte) byte { return v[0] }
+
+// oneOf is the value of a range that holds only one; nil for another.
+func oneOf(v []byte) []byte {
+	if half := len(v) / 2; bytes.Equal(v[:half], v[half:]) {
+		return v[:half]
+	}
+	return nil
+}
+
+// rulePrefix is an FRA_SRC's or FRA_DST's, of the length the header gives.
+func rulePrefix(f Family, v []byte, bits byte) (netip.Prefix, error) {
+	a, ok := netip.AddrFromSlice(v)
+	want := 4
+	if f == IPv6 {
+		want = 16
+	}
+	if !ok || len(v) != want || int(bits) > 8*want {
+		return netip.Prefix{}, fmt.Errorf("netcfg: list rules: a rule's source or destination of %d bytes, /%d", len(v), bits)
+	}
+	return netip.PrefixFrom(a, int(bits)), nil
 }
 
 // plainRule doesn't judge the selectors netcfg never sets (parseRawRule does)
