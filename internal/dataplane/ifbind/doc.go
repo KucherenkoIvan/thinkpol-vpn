@@ -6,10 +6,10 @@
 // SocketControl).
 //
 // Linux uses SO_BINDTODEVICE (by name), macOS IP_BOUND_IF and
-// IPV6_BOUND_IF (by index, looked up by name when none is given);
-// elsewhere binding fails, so a socket that must be bound never opens
-// unbound (Windows: TP-047; Android needs none, its VpnService protects
-// sockets).
+// IPV6_BOUND_IF, Windows IP_UNICAST_IF and IPV6_UNICAST_IF (both by index,
+// looked up by name when none is given); elsewhere binding fails, so a
+// socket that must be bound never opens unbound (Android needs none, its
+// VpnService protects sockets).
 //
 // [Control] asks for the interface as each socket opens, with the
 // socket's family, so a binding can follow an interface that changes: a

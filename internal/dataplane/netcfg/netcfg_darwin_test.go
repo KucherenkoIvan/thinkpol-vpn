@@ -515,7 +515,7 @@ func TestTakesOverRoutesLeftByACrash(t *testing.T) {
 	if err := dead.Apply(ctx, routeTableConfig); err != nil {
 		t.Fatal(err)
 	}
-	_ = dead.lock.release() // the process died: the kernel drops the flock
+	_ = dead.lock.Close() // the process died: the kernel drops the flock
 
 	next := Config{Routes: slices.Clone(routeTableConfig.Routes[:4])}
 	next.Routes = append(next.Routes, Route{Dst: pfx("10.0.0.0/8"), Gateway: ip("192.168.1.254")}) // moved
@@ -767,7 +767,7 @@ func crashed(t *testing.T, k *fakeKernel, dir string, o Owner, cfg Config) {
 	if err := dead.Apply(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
-	_ = dead.lock.release() // the process died: the kernel drops the flock
+	_ = dead.lock.Close() // the process died: the kernel drops the flock
 	_ = dead.dir.Close()
 }
 
@@ -1405,7 +1405,7 @@ func TestClosingWithNothingAppliedClearsACrashedRunsRecord(t *testing.T) {
 		if err := dead.Apply(ctx, o.cfg); err != nil {
 			t.Fatal(err)
 		}
-		_ = dead.lock.release() // the process died: the kernel drops the flock
+		_ = dead.lock.Close() // the process died: the kernel drops the flock
 		_ = dead.dir.Close()
 	}
 	// The utun goes with the process, and its routes with it.
@@ -1484,7 +1484,7 @@ func TestScopedRoutesAreOwnedByTheirScopeToo(t *testing.T) {
 	if r := k.scoped[rkey{pfx("203.0.113.53/32"), 11}]; r.gw != ip("192.168.1.254") || k.changes != 1 {
 		t.Errorf("moved: %+v, %d changes in place", r, k.changes)
 	}
-	_ = dead.lock.release() // a crash
+	_ = dead.lock.Close() // a crash
 	_ = dead.dir.Close()
 
 	// The next run's clear removes it through the record.

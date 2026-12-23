@@ -2,6 +2,7 @@ package ifbind
 
 import (
 	"errors"
+	"math/bits"
 	"syscall"
 )
 
@@ -50,3 +51,7 @@ func isIPv6(network string) (bool, error) {
 	}
 	return false, errors.New("ifbind: network " + network + " has no address family")
 }
+
+// unicastIf4 is an index as Windows' IP_UNICAST_IF wants it, in network byte
+// order; IPV6_UNICAST_IF takes it as it is.
+func unicastIf4(index int) int { return int(int32(bits.ReverseBytes32(uint32(index)))) }

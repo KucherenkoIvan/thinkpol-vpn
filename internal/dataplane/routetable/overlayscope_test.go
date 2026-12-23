@@ -160,6 +160,44 @@ func TestOverlayScopeOnMacOSRejectsTheNodesWhileTheTUNIsDown(t *testing.T) {
 	}
 }
 
+// Overlay scope on Windows: a route per node address into the TUN, none that
+// rejects, and none while it is down. A foreign route to a node's own address
+// stands beside ours, so ours goes in all the same; the survey names it only
+// where it may win, and then it is counted.
+func TestOverlayScopeOnWindowsRoutesTheNodeAddressesAlone(t *testing.T) {
+	s := netcfg.Survey{Links: []netcfg.Link{{Name: "Ethernet", Up: true}, {Name: "thinkpol", Up: true}, {Name: "other", Up: true}}}
+	ahead := s
+	ahead.Held = []netip.Prefix{pfx("100.64.5.10/32"), pfx("100.64.5.77/32")}
+	w := overlayScope(t, "thinkpol")
+	noIPv6 := w
+	noIPv6.IPv6 = false
+	v4 := []string{"100.64.5.9/32 dev thinkpol", "100.64.5.10/32 dev thinkpol"}
+	all := append(slices.Clone(v4), "fd12:3456:789a::9/128 dev thinkpol")
+	for _, c := range []struct {
+		name  string
+		w     routetable.Want
+		s     netcfg.Survey
+		want  []string
+		ahead int
+	}{
+		{"up", w, s, all, 0},
+		{"a foreign route on a node's address", w, ahead, all, 1},
+		{"no IPv6 in the TUN", noIPv6, s, v4, 0},
+		{"down", w, tunDown(s, "thinkpol"), nil, 0},
+	} {
+		l := routetable.LayoutOf("windows", c.w, c.s)
+		if err := l.Config.Validate(); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if got := routeStrings(l.Config); !slices.Equal(got, c.want) || len(l.Config.Rules) != 0 {
+			t.Errorf("%s: routes %q and %d rules, want %q", c.name, got, len(l.Config.Rules), c.want)
+		}
+		if l.OverlayAhead != c.ahead || l.Ahead != 0 {
+			t.Errorf("%s: %d overlay ahead and %d ahead, want %d and none", c.name, l.OverlayAhead, l.Ahead, c.ahead)
+		}
+	}
+}
+
 // Overlay scope on Linux: one lookup of the tunnel's table, which holds
 // the node addresses alone, each with its unreachable route behind, and
 // the same two routes per node address in main. No other rule:
