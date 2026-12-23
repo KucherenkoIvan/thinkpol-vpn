@@ -62,3 +62,4 @@ In the lab: a device reaches a host on its own LAN with the kill switch on and o
 - 2026-12-06 created in backlog (owner decision: allow-LAN works with the kill switch off)
 - 2026-12-22 rewritten as one feature
 - 2026-12-23 backlog → in-progress — owner: agent-tp-309, branch: tp-309-allow-lan
+- 2026-12-23 in-progress → review — in the lab: the device reaches its own network with the kill switch on and off and after moving to another one, another private range and a public on-link subnet stay in the tunnel. make lint, make test and every lab test pass (the full lab run went over its time budget on a busy machine). Not verified: a real Mac (steps in Notes); macOS routes and pf only on their fakes

@@ -41,8 +41,8 @@ func subnetsOf(flags net.Flags, addrs []net.Addr) []netip.Prefix {
 // lan is what allow-LAN sends direct and lets past the kill switch: the subnets
 // the device is on that lie inside the local ranges. One that overlaps the
 // space's networks is left out whole. A single address is the device's own, not
-// a subnet. IPv6 link-local addresses need no rule:
-// they are used with their interface, and the kill switch lets them out anyway.
+// a subnet. IPv6 link-local addresses need no rule: they are used with their
+// interface, and the kill switch lets them out anyway.
 func (n *Node) lan(s netmap.Section) []netip.Prefix {
 	if n.cfg.RouteScope == routetable.RouteScopeOverlay || !n.settings().AllowLAN {
 		return nil
