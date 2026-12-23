@@ -150,7 +150,7 @@ func (n *Node) Restart(ctx context.Context) error {
 	var script strings.Builder
 	// SIGRTMIN+3, systemd's halt. The switch's end of a link goes with the
 	// node's namespace, but not at once.
-	fmt.Fprintf(&script, "read -r pid < %[1]s/pid\nkill -37 \"$pid\"\nflock %[1]s/alive true\nfind %s -mindepth 1 -depth -type d -exec rmdir {} +\n", n.dir(), n.cgroup())
+	fmt.Fprintf(&script, "read -r pid < %[1]s/pid\nkill -37 \"$pid\"\nflock %[1]s/alive true\nfind %s -depth -type d -exec rmdir {} +\n", n.dir(), n.cgroup())
 	for _, network := range n.spec.Networks {
 		fmt.Fprintf(&script, "ip -n %s link del %s 2>/dev/null || :\n", n.lab.id, n.port(network))
 	}

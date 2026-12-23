@@ -9,7 +9,7 @@ if [ "$6" != inside ]; then
 	mkdir -p "$dir/upper" "$dir/work" "$dir/root" "$cgroup"
 	[ -p "$dir/go" ] || mkfifo "$dir/go" "$dir/ready"
 	setsid flock "$dir/alive" unshare --mount --pid --net --uts --ipc --fork --kill-child \
-		sh -c 'echo 0 > "$2/cgroup.procs"; exec unshare --cgroup sh "$0" "$@" inside' "$0" "$@" \
+		sh -c 'echo 0 > "$2/cgroup.procs" && exec unshare --cgroup sh "$0" "$@" inside' "$0" "$@" \
 		> "$dir/log" 2>&1 < /dev/null &
 	# A node that dies before it is ready closes the pipe without a line.
 	read -r _ < "$dir/ready" || { cat "$dir/log" >&2; exit 1; }

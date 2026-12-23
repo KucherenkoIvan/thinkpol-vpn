@@ -155,9 +155,9 @@ func inHub(args ...string) []string {
 	return args
 }
 
-// hubScript runs a shell script in the hub, as root.
+// hubScript runs a shell script in the hub; its error has the commands run.
 func hubScript(ctx context.Context, script string) (Result, error) {
-	cmd := inHub("sh", "-e")
+	cmd := inHub("sh", "-ex")
 	return run(ctx, strings.NewReader(script), cmd[0], cmd[1:]...)
 }
 
