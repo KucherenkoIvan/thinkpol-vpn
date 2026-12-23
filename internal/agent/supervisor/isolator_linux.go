@@ -164,7 +164,8 @@ func (n *namespacesIsolation) initFor(w *worker) ipc.Init {
 	}
 }
 
-// apply also flushes the old flows of each space whose egress differs from before.
+// apply also flushes the old flows of each space whose egress families differ from
+// before.
 func (n *namespacesIsolation) apply(before map[*worker]spaceEgress) error {
 	s := n.s
 	s.mu.Lock()
@@ -180,8 +181,12 @@ func (n *namespacesIsolation) apply(before map[*worker]spaceEgress) error {
 		s.log.Warn("forwarding sysctls: egress may be off", "err", err)
 	}
 	for w, e := range after {
-		if old, ok := before[w]; ok && old != e {
-			w.signal(w.egressChanged)
+		old, ok := before[w]
+		if !ok || old.same(e) {
+			continue
+		}
+		w.signal(w.egressChanged)
+		if !old.sameFamilies(e) {
 			if err := flushFlows(w.transit); err != nil {
 				s.log.Warn("flushing a space's flows", "space", w.space.String(), "err", err)
 			}

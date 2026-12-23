@@ -5,6 +5,7 @@ package lab_test
 import (
 	"fmt"
 	"net/netip"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -200,12 +201,24 @@ func membersLeaveByTheEgressInterface(t *testing.T, isolation string) {
 	exit = startUp(t, s2)
 	works("the agent killed and started with it")
 
-	if got := leaks(); len(got) > 0 {
-		t.Errorf("%d packets left or reached server-2 by its own uplink, the first %s:%d -> %s:%d, protocol %d", len(got), got[0].Src, got[0].SrcPort, got[0].Dst, got[0].DstPort, got[0].Proto)
-	}
-
+	// Stopped while the site sends to device-a: it goes on sending for a while.
+	devA.Start(t, "sh", "-c", "curl -s -o /tmp/last --limit-rate 100k http://"+site4.String()+"/big")
+	lab.Eventually(t, 30*time.Second, func() error {
+		_, err := execResult(devA, 5*time.Second, "test", "-s", "/tmp/last")
+		return err
+	})
 	if err := exit.Stop(); err != nil {
 		t.Errorf("server-2: thinkpol up exited with %v:\n%s", err, exit.Output())
+	}
+	lab.Eventually(t, 30*time.Second, func() error {
+		res, err := execResult(s2, 5*time.Second, "nft", "list", "chain", "inet", "thinkpol-supervisor", "input")
+		if err == nil && !regexp.MustCompile("counter packets [1-9]").MatchString(res.Stdout) {
+			err = fmt.Errorf("nothing of the site's refused:\n%s", res.Stdout)
+		}
+		return err
+	})
+	if got := leaks(); len(got) > 0 {
+		t.Errorf("%d packets left or reached server-2 by its own uplink, the first %s:%d -> %s:%d, protocol %d", len(got), got[0].Src, got[0].SrcPort, got[0].Dst, got[0].DstPort, got[0].Proto)
 	}
 	if rules := s2.MustExec(t, "sh", "-c", "ip rule; ip -6 rule"); strings.Contains(rules, "531") {
 		t.Errorf("rules left behind:\n%s", rules)

@@ -299,8 +299,11 @@ func (s *Supervisor) spaceEgresses() map[*worker]spaceEgress {
 // spaceEgress is what w's namespace table should forward; the caller holds
 // s.mu.
 func (s *Supervisor) spaceEgress(w *worker) spaceEgress {
-	grant, _ := w.egressRules()
-	return spaceEgress{on: s.refuses() && (grant.IPv4 || grant.IPv6), family: s.effective(grant)}
+	grant, dials := w.egressRules()
+	if s.opts.EgressInterface == "" {
+		dials = nil
+	}
+	return spaceEgress{on: s.refuses() && (grant.IPv4 || grant.IPv6), family: s.effective(grant), dials: dials}
 }
 
 // refuses says whether a family granted that exit doesn't carry gets ICMP "no route"
@@ -469,7 +472,7 @@ func (s *Supervisor) restoreEgress(in egressBeforeRebuild) {
 		w.setEgress(e.grant, e.dials)
 	}
 	for w, e := range wired {
-		if s.spaceEgress(w) != e {
+		if !s.spaceEgress(w).same(e) {
 			w.signal(w.egressChanged)
 		}
 	}
@@ -628,5 +631,15 @@ func (s *Supervisor) putBackForwarding() error {
 	if on := s.forwarding.owned(); on != [2]bool{} {
 		return errors.Join(err, fmt.Errorf("forwarding still on (IPv4, IPv6: %v): the isolation tables stay", on))
 	}
-	return errors.Join(err, removeIsolation())
+	return errors.Join(err, s.clearIsolation())
+}
+
+// clearIsolation leaves the tables for no space where an egress interface is named:
+// sites go on sending to the flows that were open, and the kernel would answer them by
+// the uplink (addExitGuard). The next start or ClearLeftovers takes the tables away.
+func (s *Supervisor) clearIsolation() error {
+	if s.opts.EgressInterface == "" {
+		return removeIsolation()
+	}
+	return buildIsolation(tableState{exitInterface: s.opts.EgressInterface, transit4: s.opts.TransitIPv4, transit6: s.opts.TransitIPv6})
 }

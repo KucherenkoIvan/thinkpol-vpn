@@ -79,10 +79,10 @@ import (
 // masquerade and routeExit. A kernel tunnel's own packets carry the socket of what
 // it wraps, so by user a provider's WireGuard packets around the worker's DNS
 // questions are the worker's: they leave by the uplink. The questions themselves have
-// a mark (agent.WorkerConfig.MarkDNS), which wrapping takes off, and never do.
-// The kernel's ICMP errors to a site, which take the main table's route, are dropped. <exit> and <uplink> are as in namespaces mode. Every packet the space forwards
-// goes through space_out, not only a flow's first, so a grant taken back needs
-// no conntrack flush. The input chain keeps a neighbour on the Docker network
+// a mark (agent.WorkerConfig.MarkDNS), which wrapping takes off, and never do. The
+// kernel's ICMP errors to a site, which take the main table's route, are dropped.
+// <exit> and <uplink> are as in namespaces mode. Every packet the space forwards goes through space_out, not only a
+// flow's first, so a grant taken back needs no conntrack flush. The input chain keeps a neighbour on the Docker network
 // from reaching an overlay address on the worker's devices, which Linux would
 // otherwise accept on any interface. The worker holds NET_ADMIN in the same
 // namespace, so this table binds a worker that follows its map, not one taken
@@ -117,7 +117,7 @@ func checkContainer(sys netSysctls) ([]uintptr, error) {
 func (c *containerIsolation) start() error {
 	s := c.s
 	fail := func(err error) error {
-		if err := removeIsolation(); err != nil {
+		if err := c.close(); err != nil {
 			s.log.Error("removing the container's table", "err", err)
 		}
 		return err
@@ -205,7 +205,13 @@ func (c *containerIsolation) membersRouting() membersRouting {
 
 func (c *containerIsolation) release(*worker) {}
 
-func (c *containerIsolation) close() error { return removeIsolation() }
+// close: as Supervisor.clearIsolation. The container's network may outlive the agent.
+func (c *containerIsolation) close() error {
+	if c.s.opts.EgressInterface == "" {
+		return removeIsolation()
+	}
+	return buildContainerTable(containerState{exitInterface: c.s.opts.EgressInterface, uid: c.s.opts.UIDBase})
+}
 
 // containerCaps: NET_ADMIN for the table and routes, SETUID and SETGID to start the
 // worker as its own unprivileged user, KILL to stop a worker of another user.
@@ -280,9 +286,8 @@ type containerState struct {
 	uid     uint32
 	workers int
 	// egress are the families granted and carried; granted those granted,
-	// carried or not. refuse is Supervisor.refuses.
+	// carried or not.
 	egress, granted [2]bool
-	refuse          bool
 	dials           []Dial
 	maxFlows        int
 	egressAllowed   []netip.Prefix
@@ -291,7 +296,7 @@ type containerState struct {
 // containerState: the caller holds s.mu. The one worker is in slot 0 and so runs as
 // UIDBase: the table names that user before the worker runs.
 func (s *Supervisor) containerState() (containerState, error) {
-	st := containerState{uplink: s.uplink.Name, exit: s.exit.Name, exitInterface: s.opts.EgressInterface, refuse: s.refuses(), uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed}
+	st := containerState{uplink: s.uplink.Name, exit: s.exit.Name, exitInterface: s.opts.EgressInterface, uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed}
 	if st.workers > 1 {
 		return st, fmt.Errorf("container isolation with %d workers", st.workers)
 	}
@@ -377,9 +382,8 @@ func (st *containerState) addAccepts(add func(*nftables.Chain, ...expr.Any), spa
 		case st.egress[i]:
 			add(space, all(linkExact(expr.MetaKeyOIFNAME, st.exit), nfprotoIs(fam), accept())...)
 			add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.exit), nfprotoIs(fam), accept())...)
-		case st.granted[i] && st.refuse:
-			add(space, all(nfprotoIs(fam), []expr.Any{&expr.Counter{},
-				&expr.Reject{Type: unix.NFT_REJECT_ICMPX_UNREACH, Code: unix.NFT_REJECT_ICMPX_NO_ROUTE}})...)
+		case st.granted[i] && (st.exit != "" || st.exitInterface != ""):
+			add(space, all(nfprotoIs(fam), noRoute())...)
 		}
 	}
 	add(space, drop(nil)...)

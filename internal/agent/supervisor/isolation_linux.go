@@ -52,7 +52,7 @@ import (
 //	    iifname tp-space* drop }
 //	  with Options.EgressInterface (addExitGuard):
 //	    forward: oifname != tp-space* daddr in <a transit range> drop
-//	    input: iifname <exit> ct state new,invalid,untracked l4proto != ipv6-icmp
+//	    input: iifname <exit> ct state new,invalid,untracked l4proto != icmp, ipv6-icmp
 //	           th dport in MasqueradePorts drop
 //	    chain output { hook output priority filter;
 //	      oifname != tp-space* oifname != <exit> ct original saddr in <a transit range> drop }
@@ -393,6 +393,7 @@ func strays(link string) []expr.Any {
 	return all(linkExact(expr.MetaKeyIIFNAME, link), ctState(expr.CtStateBitNEW|expr.CtStateBitINVALID|expr.CtStateBitUNTRACKED), []expr.Any{
 		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
 		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{unix.IPPROTO_ICMPV6}},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{unix.IPPROTO_ICMP}},
 		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
 		&expr.Range{Op: expr.CmpOpEq, Register: 1,
 			FromData: binaryutil.BigEndian.PutUint16(MasqueradePorts[0]), ToData: binaryutil.BigEndian.PutUint16(MasqueradePorts[1])},

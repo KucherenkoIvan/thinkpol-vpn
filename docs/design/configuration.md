@@ -88,7 +88,7 @@ A server's:
 | `server.egress` | object | `{}` | absent: forbidden | as above, with the three keys below |
 | `server.egress.interface` | string | `"wg0"` | the default route's | what members' internet traffic and the exit's DNS questions for them leave by, for every space; the node's links keep the default route. Missing, down or without an address: members have no internet ([server-agent](server-agent.md)). The agent neither creates nor configures it |
 | `server.egress.private_prefixes` | list of prefixes | `["192.0.2.0/24"]` | none | private ranges the exit may still reach; no zone, no 4-in-6 |
-| `server.egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit's resolvers |
+| `server.egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit's resolvers; asked by `server.egress.interface` when that is set, so one on the server's own network then doesn't answer |
 | `links.failover` | enum | `"warm"` | `"dial"` | `dial`, `probe`, `warm`: what a dialed neighbour keeps beside its carrier ([link-health](link-health.md#failover-modes)) |
 | `transports.reality` | object | `{}` | absent: forbidden | listing it allows `reality` |
 | `transports.udp` | object | `{}` | absent: forbidden | listing it allows `udp` |

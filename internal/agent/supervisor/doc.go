@@ -213,7 +213,8 @@
 // table (a wg-quick file's "Table = off"), so policy routing takes each
 // packet to its own way out: exitroute_linux.go has the rules. The dials are
 // told from the members' packets, which share the space's transit address,
-// by destination, protocol and port; a second rule matches the port as the
+// by destination, protocol and port, so the space's own table refuses a
+// member's packet to a dial's endpoint; a second rule matches the port as the
 // source, which is how a kernel looks up the way back of the dial's answers
 // for strict reverse-path filtering. The members' own rules are by source,
 // not by a mark, for the same reason: that lookup ignores marks, and asks
@@ -223,7 +224,8 @@
 // supervisor killed) must not go out by the uplink either, nor what the
 // kernel says to the site about it: the root table drops both
 // (addExitGuard), by the interface's name, so it holds before the watcher
-// has seen the interface and while no supervisor runs.
+// has seen the interface and while no supervisor runs: Close leaves the
+// tables behind, for no space, until the next start or [ClearLeftovers].
 //
 // The table's unreachable default routes stay when the interface goes, and
 // the kernel takes its own with it. The watcher (watchWaysOut) also follows
@@ -359,7 +361,8 @@
 // asked. While the interface is up the uplink also takes what the table
 // can't tell from the interface's own packets, which carry the socket of the
 // question inside them: unmarked, not TCP. The questions are marked
-// ([routetable.Mark]) and never pass. The worker holds NET_ADMIN in that
+// ([routetable.Mark]) and never pass. Close leaves the table, as in
+// namespaces mode ("The egress interface"). The worker holds NET_ADMIN in that
 // namespace, so the table binds a worker that follows its map, not one taken
 // over (RESIDUAL-RISKS.md RR68).
 //

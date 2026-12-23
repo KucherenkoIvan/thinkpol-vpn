@@ -26,6 +26,11 @@ A server's owner names a network interface, such as a WireGuard tunnel to anothe
 - Creating the interface, signing up with a provider, or renewing an account.
 - A provider that stops answering while its interface stays up: traffic stops, and the status doesn't say why.
 - Choosing the interface by site or by space.
+- An interface that needs a gateway (Ethernet, not WireGuard or TUN): refused, with the problem `uplink_unusable`.
+- With `isolation: supervisor`, a member reaching the very address, port and protocol of a server this exit links to: refused. In the milliseconds after the map names a new such server, a packet to it may still go by the normal uplink.
+- With `isolation: container`, a resolver (`dns_upstream`) on the container's own network: not asked, members' names don't resolve.
+- After `thinkpol service uninstall`, which takes the firewall away too, the server may answer with a reset what a site still sends to a connection that was open.
+- Something else on the server writing to thinkpol's routing table again and again: members stay refused, and the agent retries as often as the table changes.
 
 ## Done when
 In the lab, a site sees the provider's address for a member's traffic and never the exit's. With the interface taken down in the middle of a download nothing of the member's leaves by the exit's own uplink, the status says what is missing, and it works again when the interface is back.

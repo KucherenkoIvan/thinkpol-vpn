@@ -326,7 +326,7 @@ ip link add exit0 type wireguard
 wg-quick strip exit0 | wg setconf exit0 /dev/stdin
 pid=$(docker inspect -f '{{.State.Pid}}' thinkpol-relay)
 ip link set exit0 netns "$pid"
-nsenter -t "$pid" -n ip addr add 10.2.0.2/32 dev exit0
+nsenter -t "$pid" -n ip addr add 192.0.2.2/32 dev exit0
 nsenter -t "$pid" -n ip link set exit0 mtu 1280 up
 ```
 
