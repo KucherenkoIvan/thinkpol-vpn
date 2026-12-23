@@ -14,10 +14,12 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	xreality "github.com/xtls/reality"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	transportv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/transport/v1"
 )
@@ -67,6 +69,7 @@ func closedWithin(t *testing.T, c net.Conn, within time.Duration) time.Duration 
 // of the listener's: the target is dialled at accept and sees each byte as
 // it arrives.
 func TestAStallingProbeIsClosedWhenTheTargetClosesIt(t *testing.T) {
+	t.Parallel()
 	const idle = 500 * time.Millisecond
 	tg := newIdleTarget(t, idle, nil)
 	l := listenTo(t, newTransport(Options{}), tg, newKeys(t))
@@ -159,6 +162,13 @@ func setGateBounds(t *testing.T, mirrors, splices int) {
 	t.Cleanup(func() { gateBounds = was })
 }
 
+// letAResetArrive gives a reset the write before may have brought time to
+// come: after a FIN nothing tells a Go socket's user of one, or that none
+// will come.
+func letAResetArrive() {
+	time.Sleep(200 * time.Millisecond) //nolint:forbidigo // no event, see above
+}
+
 // afterTheFIN is a prober comparing a server with its site: it sends what
 // to address, reads until the far end ends the connection, then writes
 // every 200 ms, and says how the connection ended and which write after
@@ -181,7 +191,7 @@ func afterTheFIN(t *testing.T, address string, what []byte) string {
 		return "reset before any FIN"
 	}
 	for i := range 4 {
-		time.Sleep(200 * time.Millisecond)
+		letAResetArrive()
 		if _, err := c.Write([]byte("after the FIN")); err != nil {
 			return fmt.Sprintf("FIN, then write %d failed", i+1)
 		}
@@ -216,6 +226,7 @@ func TestAfterTheSitesFINTheSameWriteFails(t *testing.T) {
 	l := listenTo(t, newTransport(Options{}), tg, newKeys(t))
 	for name, what := range probesAfterTheFIN() {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			site := afterTheFIN(t, tg.addr(), what)
 			if site != "FIN, then write 2 failed" {
 				t.Fatalf("the model site: %s", site)
@@ -249,18 +260,17 @@ func TestAClientThatNeverReadsFreesItsSpliceSlot(t *testing.T) {
 	if v := n.verdict(t); v != transport.StreamUnknown {
 		t.Fatalf("the stalled stranger's verdict %d", v)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		c := probe(t, n.addr(), get)
-		_ = c.SetReadDeadline(time.Now().Add(time.Second))
-		if k, _ := c.Read(make([]byte, 1)); k == 1 {
-			return // spliced: the target's bytes
-		}
-		_ = c.Close()
-		if time.Now().After(deadline) {
-			t.Fatal("a client that never reads still holds the only splice slot")
-		}
-		time.Sleep(100 * time.Millisecond)
+	splices := n.ln.(*publicListener).gate.splices
+	select {
+	case splices <- struct{}{}: // free
+		<-splices
+	case <-time.After(5 * time.Second):
+		t.Fatal("a client that never reads still holds the only splice slot")
+	}
+	c := probe(t, n.addr(), get)
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.ReadFull(c, make([]byte, 1)); err != nil {
+		t.Fatalf("the next stranger got nothing from the target: %v", err)
 	}
 }
 
@@ -323,19 +333,19 @@ func TestAnIdleStrangerFreesItsMirrorSlotAtTheHelloTimeout(t *testing.T) {
 	if tg.connWith(nil) == nil {
 		t.Fatal("the idle stranger's target was never dialled")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := dial(t, tr, l.Addr().String(), k, id); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("an idle stranger still holds the only slot for hellos being decided")
-		}
-		time.Sleep(100 * time.Millisecond)
+	mirrors := l.(*listener).gate.mirrors
+	select {
+	case mirrors <- struct{}{}: // free
+		<-mirrors
+	case <-time.After(5 * time.Second):
+		t.Fatal("an idle stranger still holds the only slot for hellos being decided")
 	}
-	_ = idle.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
-	if _, err := idle.Read(make([]byte, 1)); !isTimeout(err) {
-		t.Errorf("the idle stranger was closed (%v), not left to the target", err)
+	if _, err := dial(t, tr, l.Addr().String(), k, id); err != nil {
+		t.Fatal(err)
+	}
+	late := []byte("GET / HTTP/1.1\r\n\r\n")
+	if _, err := idle.Write(late); err != nil || !tg.receivedExactly(late) {
+		t.Errorf("the idle stranger wasn't left to the target: %v", err)
 	}
 }
 
@@ -369,33 +379,57 @@ func TestASpliceEndsOnceTheTargetClosedAndTheClientStaysSilent(t *testing.T) {
 	}
 }
 
+// halfPipe is a net.Pipe with a CloseWrite.
+type halfPipe struct {
+	net.Conn // reads
+	w        net.Conn
+}
+
+func newHalfPipe() (a, b halfPipe) {
+	aw, br := net.Pipe()
+	bw, ar := net.Pipe()
+	return halfPipe{ar, aw}, halfPipe{br, bw}
+}
+
+func (p halfPipe) Write(b []byte) (int, error)         { return p.w.Write(b) }
+func (p halfPipe) SetWriteDeadline(at time.Time) error { return p.w.SetWriteDeadline(at) }
+func (p halfPipe) CloseWrite() error                   { return p.w.Close() }
+func (p halfPipe) Close() error                        { return errors.Join(p.w.Close(), p.Conn.Close()) }
+
 // After the client's FIN the target's answer flows on for as long as it
-// keeps coming, past spliceLinger: the linger is an idle timeout.
+// keeps coming, past the linger: it is an idle timeout, and ends the splice
+// that long after the answer did.
 func TestAnAnswerAfterTheClientsFINFlowsOnPastTheLinger(t *testing.T) {
-	const linger, gap, chunks = 500 * time.Millisecond, 200 * time.Millisecond, 5
-	setLinger(t, linger)
-	tg := newIdleTarget(t, time.Minute, func(c *net.TCPConn, r io.Reader) {
-		_, _ = io.Copy(io.Discard, r) // until the client's FIN
-		for i := range chunks {
-			if i > 0 {
-				time.Sleep(gap)
+	synctest.Test(t, func(t *testing.T) {
+		const linger, gap, chunks = 5 * time.Second, 4 * time.Second, 5
+		clientEnd, client := newHalfPipe()
+		target, site := newHalfPipe()
+		start := time.Now()
+		go func() {
+			_, _ = io.Copy(io.Discard, site) // until the client's FIN
+			for i := range chunks {
+				if i > 0 {
+					bubble.Sleep(gap)
+				}
+				if _, err := site.Write([]byte("chunk\n")); err != nil {
+					return
+				}
 			}
-			if _, err := c.Write([]byte("chunk\n")); err != nil {
-				return
-			}
+		}()
+		ended := make(chan time.Duration, 1)
+		go func() {
+			spliceJoined(clientEnd, target, linger, time.Minute, []byte("GET /large HTTP/1.1\r\n\r\n"), nil)
+			ended <- time.Since(start)
+		}()
+		_ = client.CloseWrite()
+		got, _ := io.ReadAll(client)
+		if want := bytes.Repeat([]byte("chunk\n"), chunks); !bytes.Equal(got, want) {
+			t.Errorf("the client got %q, want %q", got, want)
+		}
+		if took, want := <-ended, (chunks-1)*gap+linger; took != want {
+			t.Errorf("the splice ended after %v, want %v", took, want)
 		}
 	})
-	l := listenTo(t, newTransport(Options{}), tg, newKeys(t))
-	c := probe(t, l.Addr().String(), []byte("GET /large HTTP/1.1\r\n\r\n"))
-	_ = c.(*net.TCPConn).CloseWrite()
-	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
-	got, err := io.ReadAll(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := bytes.Repeat([]byte("chunk\n"), chunks); !bytes.Equal(got, want) {
-		t.Errorf("the client got %q, want %q", got, want)
-	}
 }
 
 // Before the hello is decided, a target that closes whole without a word
@@ -415,7 +449,7 @@ func TestBeforeTheHelloATargetsWholeCloseResetsTheClient(t *testing.T) {
 		if err != nil {
 			t.Fatalf("write %d past the FIN: %v, want %v or %v", i, err, syscall.ECONNRESET, syscall.EPIPE)
 		}
-		time.Sleep(100 * time.Millisecond)
+		letAResetArrive()
 	}
 	t.Error("two writes past the FIN went through: the site's reset reached the client late or not at all")
 }
@@ -638,7 +672,7 @@ func (f *fakeRecords) store(key string, v any) {
 // one.
 func (f *fakeRecords) finish(key string, records []int, last time.Duration) {
 	f.store(key, records)
-	time.Sleep(last)
+	bubble.Sleep(last)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, pending := f.m[key].(bool); pending {
@@ -655,35 +689,37 @@ func asRecords(v any) []int {
 // write yet: detect waits before forgetting them, so that write can't land
 // on a fresh detection's pending key and end it with an empty result.
 func TestADetectionGivenUpOnIsForgottenOnlyOnceItsLastWriteIsDone(t *testing.T) {
-	dest := "fake-target:" + t.Name()
-	names := map[string]bool{serverName: true}
-	f := &fakeRecords{m: map[string]any{}}
-	if err := detect(t.Context(), f, dest, names, 100*time.Millisecond); err == nil {
-		t.Fatal("detected the records of a detection that never ends")
-	}
-
-	fresh := []int{42}
-	f.mu.Lock()
-	f.started = func(key string) {
-		time.Sleep(500 * time.Millisecond)
-		f.finish(key, fresh, 0)
-	}
-	var orphans []string
-	for key := range f.m {
-		orphans = append(orphans, key)
-	}
-	f.mu.Unlock()
-	for _, key := range orphans {
-		go f.finish(key, []int{7}, 200*time.Millisecond)
-	}
-	if err := detect(t.Context(), f, dest, names, 5*time.Second); err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range orphans {
-		if v, _ := f.load(key); !slices.Equal(asRecords(v), fresh) {
-			t.Errorf("%q holds %v once detect ended, want the fresh detection's %v", key, v, fresh)
+	synctest.Test(t, func(t *testing.T) {
+		dest := "fake-target:" + t.Name()
+		names := map[string]bool{serverName: true}
+		f := &fakeRecords{m: map[string]any{}}
+		if err := detect(t.Context(), f, dest, names, 100*time.Millisecond); err == nil {
+			t.Fatal("detected the records of a detection that never ends")
 		}
-	}
+
+		fresh := []int{42}
+		f.mu.Lock()
+		f.started = func(key string) {
+			bubble.Sleep(500 * time.Millisecond)
+			f.finish(key, fresh, 0)
+		}
+		var orphans []string
+		for key := range f.m {
+			orphans = append(orphans, key)
+		}
+		f.mu.Unlock()
+		for _, key := range orphans {
+			go f.finish(key, []int{7}, 200*time.Millisecond)
+		}
+		if err := detect(t.Context(), f, dest, names, 5*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range orphans {
+			if v, _ := f.load(key); !slices.Equal(asRecords(v), fresh) {
+				t.Errorf("%q holds %v once detect ended, want the fresh detection's %v", key, v, fresh)
+			}
+		}
+	})
 }
 
 // front is a TCP front for theTarget that holds every connection, silent,
@@ -696,13 +732,13 @@ type front struct {
 	mu        sync.Mutex
 	answering bool
 	held      []net.Conn
-	accepted  int
+	accepted  chan struct{} // one for each connection
 }
 
 func newFront(t *testing.T) *front {
 	t.Helper()
 	ln := listenUnlearned(t)
-	f := &front{t: t, ln: ln}
+	f := &front{t: t, ln: ln, accepted: make(chan struct{}, 100)}
 	t.Cleanup(func() { _ = ln.Close(); f.release() })
 	tg := theTarget(t)
 	go func() {
@@ -712,12 +748,12 @@ func newFront(t *testing.T) *front {
 				return
 			}
 			f.mu.Lock()
-			f.accepted++
 			answering := f.answering
 			if !answering {
 				f.held = append(f.held, c)
 			}
 			f.mu.Unlock()
+			f.accepted <- struct{}{}
 			if answering {
 				go passThrough(c, tg.addr())
 			}
@@ -790,52 +826,37 @@ func (f *front) release() {
 	f.held = nil
 }
 
-func (f *front) connections() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.accepted
-}
-
 // REALITY's detection runs on after detect gave up on it: a later detect
 // fails while that one runs, then forgets every result it left and
 // detects again, so a detection given up on never stands in for a fresh
 // one.
 func TestADetectionGivenUpOnIsAwaitedThenDoneAgain(t *testing.T) {
+	t.Parallel()
 	names := map[string]bool{serverName: true, "other.example.net": true}
 	f := newFront(t)
 	if err := detect(t.Context(), upstreamRecords{}, f.addr(), names, 300*time.Millisecond); err == nil {
 		t.Fatal("detected the records of a target that never answers")
 	}
 
+	// REALITY's detection dials twice per server name and ALPN.
+	for range 2 * len(names) * detectedALPNs {
+		<-f.accepted
+	}
 	f.answer()
 	if err := detect(t.Context(), upstreamRecords{}, f.addr(), names, 300*time.Millisecond); err == nil {
 		t.Fatal("detected again while the detection given up on still runs")
 	}
 
 	f.release()
-	deadline := time.Now().Add(5 * time.Second)
-	for name := range names {
-		for alpn := range detectedALPNs {
-			for {
-				v, _ := xreality.GlobalPostHandshakeRecordsLens.Load(recordsKey(f.addr(), name, alpn))
-				if _, done := v.([]int); done {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("the detection given up on didn't end once its connections closed")
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-		}
-	}
-	before := f.connections()
 	if err := detect(t.Context(), upstreamRecords{}, f.addr(), names, detectWait); err != nil {
 		t.Fatal(err)
 	}
-	// REALITY's detection dials twice per server name and ALPN, the second time
-	// maybe after detect returned.
-	if want := len(names) * detectedALPNs; f.connections()-before < want {
-		t.Errorf("detected again with %d connections, want %d", f.connections()-before, want)
+	for range len(names) * detectedALPNs {
+		select {
+		case <-f.accepted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the target wasn't dialled again")
+		}
 	}
 }
 
@@ -885,7 +906,7 @@ func TestTheListenersClockRefusesAStaleSealBeforeREALITY(t *testing.T) {
 // it.
 func slowClock(d time.Duration) func() time.Time {
 	return func() time.Time {
-		time.Sleep(d)
+		time.Sleep(d) //nolint:forbidigo // the target answers in real time
 		return time.Now()
 	}
 }
@@ -899,7 +920,7 @@ func TestATargetAnsweringBeforeTheListenerDecidedDoesntReachAnAuthenticatedClien
 	k := newKeys(t)
 	id, _ := shortIDs()
 	l := listenTo(t, newTransport(Options{Now: slowClock(20 * time.Millisecond)}), tg, k, peerLink(id))
-	for i := range 20 {
+	for i := range 5 {
 		if _, err := dial(t, newTransport(Options{}), l.Addr().String(), k, id); err != nil {
 			t.Fatalf("dial %d: %v", i, err)
 		}

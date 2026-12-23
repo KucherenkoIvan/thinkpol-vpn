@@ -257,7 +257,13 @@ func benchmarkWriter(b *testing.B, tr *Transport, before func(*link)) {
 	c := newFarEnd()
 	tr.readResends = func(net.Conn) (transport.Resends, bool) { return transport.Resends{}, false }
 	l := tr.newLink(c, c, transport.Shaping{}, unsentBound{}, nil)
-	node, err := path.NewNode(path.NodeID{1}, path.Options{Log: slog.New(slog.DiscardHandler)})
+	links := make(chan struct{}, 1)
+	node, err := path.NewNode(path.NodeID{1}, path.Options{Log: slog.New(slog.DiscardHandler), OnLinks: func() {
+		select {
+		case links <- struct{}{}:
+		default:
+		}
+	}})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -275,7 +281,7 @@ func benchmarkWriter(b *testing.B, tr *Transport, before func(*link)) {
 		Routes: []path.Route{{Destination: far, NextHops: []path.NodeID{far}}},
 	})
 	for len(node.Neighbors()) == 0 || !node.Neighbors()[0].Up {
-		time.Sleep(time.Millisecond)
+		<-links
 	}
 	bind := node.NewBind()
 	if err := bind.SetPeers([]path.Peer{{ID: far, FirstHops: []path.NodeID{far}}}); err != nil {
