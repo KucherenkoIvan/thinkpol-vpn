@@ -220,7 +220,7 @@ func membersLeaveByTheEgressInterface(t *testing.T, isolation string) {
 		}
 	}
 	// The capture does see what leaves by the uplink: server-2's own.
-	s2.MustExec(t, "ping", "-c", "1", "-W", "5", site4.String())
+	s2.MustExec(t, "curl", "-s", "-o", "/dev/null", "--max-time", "10", "http://"+site4.String()+"/")
 	uplink2.WaitFor(t, 10*time.Second, func(p lab.Packet) bool { return p.Src == own4 && p.Dst == site4 })
 	if err := uplink2.Complete(); err != nil {
 		t.Error(err)
