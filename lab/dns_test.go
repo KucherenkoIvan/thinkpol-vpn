@@ -102,7 +102,7 @@ func TestDNSFollowsTheRules(t *testing.T) {
 		up := startUp(t, devB)
 		waitLog(t, up, "the system resolves through the node")
 		ping(t, devB, s4)
-		if out := devB.MustExec(t, "resolvectl", "domain", "thinkpol0"); !strings.Contains(out, "~.") || !strings.Contains(out, "lab.tpol.internal") || strings.Contains(out, "lab.thinkpol") {
+		if out := devB.MustExec(t, "resolvectl", "domain", "thinkpol0"); !strings.Contains(out, "~.") || !strings.Contains(out, " lab.tpol.internal") || !strings.Contains(out, "~lab.thinkpol.internal") {
 			t.Errorf("resolved's domains for the TUN: %s", out)
 		}
 		mustResolve(t, devB, "device-a.lab.tpol.internal", false, a4.String())

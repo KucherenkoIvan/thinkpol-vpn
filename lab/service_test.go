@@ -135,7 +135,10 @@ func TestServiceUnderSystemd(t *testing.T) {
 	}
 	// Reinstalled by its short name, which leads to the binary itself.
 	dev.MustExec(t, "/usr/local/bin/tpol", "service", "install", "-user=")
-	dev.MustExec(t, "/usr/local/bin/tpol", "status")
+	lab.Eventually(t, 30*time.Second, func() error {
+		_, err := execRead(dev, pollTimeout, "/usr/local/bin/tpol", "status")
+		return err
+	})
 	// A reload is SIGHUP to the agent: it reads the map again, and runs on.
 	dev.MustExec(t, "systemctl", "reload", "thinkpol.service")
 	for prop, want := range map[string]string{"NRestarts": "0\n", "ActiveState": "active\n"} {

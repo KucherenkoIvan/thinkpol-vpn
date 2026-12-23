@@ -27,6 +27,9 @@ A machine's name says which program it belongs to: `mac.home.tpol.internal` inst
 - On macOS in mode `network` the system may also try a short name (`mac`) under the second zone: it takes a resolver's match domains as search domains. Both go to the node.
 - In mode `network` the OS asks the node for the space's names alone, so an old name typed there (`mac.home.internal`) goes to the OS's own resolver, like any other name.
 - A `tpol` or a `PATH` entry that can't be made or removed is a warning: the service matters more.
+- `service update -rollback` to a version from before this, then its `service uninstall`: `tpol` stays (on Windows with the folder and its `PATH` entry), as that version doesn't know it. Remove it by hand, or install a newer version, which takes it for its own.
+- An install killed while it writes `tpol.cmd` leaves a `.tpol.cmd.*` file, which keeps the folder after an uninstall.
+- Windows: Ctrl+C in a command started as `tpol` may end with "Terminate batch job (Y/N)?".
 - Windows: `tpol service uninstall` removes the script it was started from, so the Command Prompt may end it with "The batch file cannot be found". The uninstall is done all the same.
 
 ## Done when

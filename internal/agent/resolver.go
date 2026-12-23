@@ -169,7 +169,7 @@ func (r *runner) systemConfig() (dns.SystemConfig, bool) {
 		}
 		c.Supplemental = true
 	} else if len(c.Search) > 0 {
-		c.Search = c.Search[:1] // every name comes to the node: one zone to search is enough
+		c.Search, c.Routed = c.Search[:1], c.Search[1:]
 	}
 	if len(r.dp.DNSUpstreams) == 0 {
 		srv, own, log := r.resolver, []netip.Addr{r.follow.section.Node.IPv4, r.follow.section.Node.IPv6}, r.dp.Log
@@ -264,7 +264,7 @@ func (r *runner) restoreSystem() {
 }
 
 func sameSystem(a, b dns.SystemConfig) bool {
-	return a.Interface == b.Interface && slices.Equal(a.Servers, b.Servers) && slices.Equal(a.Search, b.Search) &&
+	return a.Interface == b.Interface && slices.Equal(a.Servers, b.Servers) && slices.Equal(a.Search, b.Search) && slices.Equal(a.Routed, b.Routed) &&
 		a.Supplemental == b.Supplemental
 }
 

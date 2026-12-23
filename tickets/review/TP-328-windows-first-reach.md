@@ -98,6 +98,7 @@ Names used below: `windows-pc` and `mac` are the two devices, `server-1` a Linux
    & $tp status
    ping <the Mac's overlay address>
    ping mac.home.tpol.internal
+   ping mac.home.thinkpol.internal    # the same machine
    ssh <user>@<the Mac's overlay address>
    ssh <user>@mac.home.tpol.internal
    Resolve-DnsName example.net        # any other name works as before
