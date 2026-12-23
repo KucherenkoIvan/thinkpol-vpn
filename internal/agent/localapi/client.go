@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"math"
 	"net"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -34,21 +33,22 @@ type Client struct {
 // Dial tries the socket first, so that a missing service or a caller without
 // access is told so plainly.
 //
-// The client doesn't authenticate the server: the socket's directory is the trust
-// anchor. The checks in Listen (ownDir, checkParent) are all that keeps another
-// process from posing as the service at the default path; they must stay exact. A
-// path given by hand is trusted as given.
+// On Unix the client doesn't authenticate the server: the socket's directory is the
+// trust anchor. The checks in Listen (ownDir, checkParent) are all that keeps
+// another process from posing as the service at the default path; they must stay
+// exact. A path given by hand is trusted as given. On Windows dialSocket checks the
+// pipe's owner.
 func Dial(path string) (*Client, error) {
-	probe, err := net.DialTimeout("unix", path, 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	probe, err := dialSocket(ctx, path)
 	if err != nil {
 		return nil, dialError(path, err)
 	}
 	_ = probe.Close()
-	target := "unix:" + path
-	if filepath.IsAbs(path) {
-		target = "unix://" + path
-	}
-	conn, err := grpckit.Connect(target)
+	conn, err := grpckit.Connect("passthrough:///localhost", grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+		return dialSocket(ctx, path)
+	}))
 	if err != nil {
 		return nil, err
 	}

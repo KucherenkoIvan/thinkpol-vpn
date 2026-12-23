@@ -3,20 +3,22 @@
 package localapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
-	"sync"
+	"strconv"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 )
 
-// MaxConns is more than the CLI and a tray app need; a client over it only waits.
-const MaxConns = 32
+// superuser is who may do everything.
+const superuser = "root"
 
 // LockFile, next to the socket, is held while a service serves it, so
 // two services starting at once can't both take the socket over.
@@ -34,8 +36,12 @@ func Listen(path string, p Policy) (net.Listener, error) {
 		return nil, err
 	}
 	mode, gid := os.FileMode(0o700), os.Getegid()
-	if p.HasGroup {
-		mode, gid = 0o750, int(p.Group)
+	if p.Group != "" {
+		g, err := strconv.ParseUint(p.Group, 10, 32)
+		if err != nil {
+			return nil, err
+		}
+		mode, gid = 0o750, int(g)
 	}
 	if err := os.Mkdir(dir, mode); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
@@ -52,7 +58,7 @@ func Listen(path string, p Policy) (net.Listener, error) {
 		_ = lock.Close()
 		return nil, err
 	}
-	return &limitListener{UnixListener: l, lock: lock, slots: make(chan struct{}, MaxConns), done: make(chan struct{})}, nil
+	return newLimitListener(l, func() { _ = lock.Close() }), nil
 }
 
 func listen(path string, p Policy, gid int) (*net.UnixListener, error) {
@@ -67,7 +73,7 @@ func listen(path string, p Policy, gid int) (*net.UnixListener, error) {
 	// only the user and the group, so until the chmod the socket may only admit
 	// fewer.
 	sockMode := os.FileMode(0o600)
-	if p.HasGroup {
+	if p.Group != "" {
 		sockMode = 0o660
 	}
 	if err := os.Lchown(path, -1, gid); err != nil {
@@ -160,48 +166,28 @@ func removeStale(path string) error {
 	}
 }
 
-// limitListener holds at most cap(slots) connections open: Accept waits for one to
-// close. Its connections stay *net.UnixConn underneath, for their peer
-// credentials.
-type limitListener struct {
-	*net.UnixListener
-	lock  *os.File
-	slots chan struct{}
-	done  chan struct{}
-	once  sync.Once
+func dialSocket(ctx context.Context, path string) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, "unix", path)
 }
 
-func (l *limitListener) Accept() (net.Conn, error) {
-	select {
-	case l.slots <- struct{}{}:
-	case <-l.done:
-		return nil, net.ErrClosed
+// findGroup takes a group's name or gid.
+func findGroup(name string) (string, error) {
+	gid := name
+	if _, err := strconv.ParseUint(name, 10, 32); err != nil {
+		g, err := user.LookupGroup(name)
+		if errors.As(err, new(user.UnknownGroupError)) {
+			// The pure-Go lookup reads /etc/group only; macOS keeps its
+			// groups in Directory Services.
+			return systemGroup(name), nil
+		}
+		if err != nil {
+			return "", err
+		}
+		gid = g.Gid
 	}
-	c, err := l.AcceptUnix()
+	n, err := strconv.ParseUint(gid, 10, 32)
 	if err != nil {
-		<-l.slots
-		return nil, err
+		return "", fmt.Errorf("gid %q: %w", gid, err)
 	}
-	return &limitedConn{UnixConn: c, release: func() { <-l.slots }}, nil
-}
-
-func (l *limitListener) Close() error {
-	err := l.UnixListener.Close()
-	l.once.Do(func() {
-		close(l.done)
-		_ = l.lock.Close()
-	})
-	return err
-}
-
-type limitedConn struct {
-	*net.UnixConn
-	once    sync.Once
-	release func()
-}
-
-func (c *limitedConn) Close() error {
-	err := c.UnixConn.Close()
-	c.once.Do(c.release)
-	return err
+	return strconv.FormatUint(n, 10), nil
 }

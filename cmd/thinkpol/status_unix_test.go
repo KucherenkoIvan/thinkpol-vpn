@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -72,7 +73,7 @@ func (n *statusNode) Diagnose(context.Context, bool) agent.Diagnostics {
 // returns the socket's path.
 func serveStatus(t *testing.T, node localapi.Node) string {
 	t.Helper()
-	return serveAPI(t, node, localapi.Policy{ServiceUID: uint32(os.Geteuid())})
+	return serveAPI(t, node, localapi.Policy{Service: strconv.Itoa(os.Geteuid())})
 }
 
 // serveAPI is serveStatus deciding who may call by p; the socket is this
@@ -88,7 +89,7 @@ func serveAPI(t *testing.T, node localapi.Node, p localapi.Policy) string {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "api", "api.sock")
-	l, err := localapi.Listen(socket, localapi.Policy{ServiceUID: uint32(os.Geteuid())})
+	l, err := localapi.Listen(socket, localapi.Policy{Service: strconv.Itoa(os.Geteuid())})
 	if err != nil {
 		t.Fatal(err)
 	}

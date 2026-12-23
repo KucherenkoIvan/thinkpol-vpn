@@ -23,7 +23,7 @@ How a Windows device meets what a macOS or Linux device does on master today (bu
 
 ## Seams
 
-Windows code goes in `_windows.go` files of the package that owns each seam, where an `_other.go` stub refuses today. `cmd/thinkpol/platform.go` only wires. `platform_guard_host.go` wires both the guard and the kill switch, so W9 splits it: Windows joins the guard's file at W9, the kill switch's at W10. grpckit already serves any `net.Listener` (KRN-001, done); W5 changes `peerCredentials.ServerHandshake` (`localapi/auth.go:264`), which refuses all but Unix sockets.
+Windows code goes in `_windows.go` files of the package that owns each seam, where an `_other.go` stub refuses today. `cmd/thinkpol/platform.go` only wires. `platform_guard_host.go` wires both the guard and the kill switch, so W9 splits it: Windows joins the guard's file at W9, the kill switch's at W10.
 
 | Seam (master) | Windows provides | Ticket |
 |---|---|---|
@@ -35,7 +35,6 @@ Windows code goes in `_windows.go` files of the package that owns each seam, whe
 | `routetable.LayoutOf` (`routetable/split.go:34`) | `network`: node host routes (W3); `tunnel`: macOS's split routes without rejects (W9) | W3, W9 |
 | `dns.SetSystem`, `RestoreSystem`, `SystemUpstreams`, `Inspect` (`dns/*_other.go`) | an NRPT rule for the zone, `SystemUpstreams` and its change source (W3); DNS on the TUN (W9) | W3, W9 |
 | `transport.TCPResends` (`transport/resends_other.go:9`) | `SIO_TCP_INFO` | W4 |
-| `localapi.Listen`, `callerOf`, `Caller`, `Policy` (`localapi/listen_other.go:12`, `auth.go:68,85`) | a named pipe; the OS-blind `Principal` seam | W5 |
 | `service.HostInstaller`, `HostUpdater`, `CheckRoot`, `InstallingUser` (`service/host_other.go`); `System` (`service/install.go:26`) | `sc.exe` behind the `Runner` | W6 |
 | `openJournal`, `openRegular`, `syncDir`, `checkTrusted` (`service/update_other.go`, `trusted_other.go`); `fixCrashTraceFile`, `detachStderr` (`agent/crashtrace_other.go`) | update on NTFS; `debug.SetCrashOutput` | W6, W7 |
 | `routetable.Guard` (`routetable/guard.go:20`), `newGuard`, `inspectGuard` | the guard on WFP | W9 |
@@ -184,20 +183,7 @@ After fixing or reinstalling: `sc.exe config thinkpol start= auto`, then `sc.exe
 
 ## Local API over a named pipe
 
-The gates, codes and access levels (`AccessControl`, `AccessAdmin`) are [desktop-client.md](desktop-client.md#the-local-api)'s; Windows-specific (W5):
-
-- **Pipe.** `\\.\pipe\ProtectedPrefix\Administrators\thinkpol\api`, the `-api-socket` default. The session manager's `ProtectedPrefix\Administrators` lets only administrators and SYSTEM create pipes beneath it, so no standard user can squat the name while the service is down; Tailscale's daemon pipe lives there [23][37]. go-winio [22] serves it: it rejects remote clients, creates the first instance exclusively, and exposes the handle.
-- **Every instance carries the DACL.** go-winio v0.6.2 passes the descriptor only for the first handle (`pipe.go:344-371`, `:416-417`). A0 checks the DACL and owner on a second connection; if either differs, our own listener passes it to every instance.
-- **A failed Listen isn't fatal** (a name taken in the restart gap, under the prefix only by an administrator): the data plane keeps running and Listen retries with backoff, as "the API never takes the VPN down" says; the CLI sees `service_down`.
-- **DACL** (protected; owner as below): SYSTEM and Administrators full; the access group `FILE_READ_DATA`, `FILE_WRITE_DATA`, `FILE_READ_ATTRIBUTES`, `READ_CONTROL`, `SYNCHRONIZE`, and nothing else. Never generic write: it includes `FILE_APPEND_DATA`, which on a pipe is `FILE_CREATE_PIPE_INSTANCE` [38]. Clients dial with exactly those rights at `SecurityIdentification` (`DialPipeAccessImpLevel`), since `DialPipeAccess` is anonymous (`pipe.go:272-273`) [22][23].
-- **The client checks the server on every connection**: `GetSecurityInfo` on its handle must show the owner SID SYSTEM or Administrators (`OpenProcessToken` on a SYSTEM process is denied to standard users). The server sets `O:SY` as the service and `O:BA` from an elevated terminal (B2 runs before the service); the prefix already keeps everyone else from creating the pipe.
-- **The caller, per connection.** The server impersonates at Identification level (on a locked OS thread), reads the token's user, enabled groups and elevation, and reverts: the analogue of `SO_PEERCRED`. A failed impersonation (an anonymous dial) is no one, never admin.
-
-**Seam.** `auth.go` becomes OS-blind:
-- `type Principal string`: `uid:0`, `gid:20`, or a SID string;
-- `Caller{Admin bool; User Principal; Groups []Principal}`, enabled groups only (deny-only ones are dropped);
-- `Policy{Service, Group Principal; HasGroup bool; Membership}`, with `Membership.IsMember(ctx, user, group Principal)`.
-- `callerOf_windows` maps SYSTEM, or a token with Administrators enabled, to admin; an unelevated admin's deny-only Administrators group is dropped, so they count as a member or no one. `Policy` and its tests run on every OS.
+Built (TP-330): [`localapi`](../../internal/agent/localapi/doc.go), "On Windows". Left for the service's install:
 
 - **Group.** A local group `thinkpol`, made by install (`net localgroup` through the `Runner`); the console session's user is added (`-user` overrides). Membership counts from the next logon (RR43).
 
@@ -350,7 +336,7 @@ Proposed, not yet in RESIDUAL-RISKS.md; numbered above master's highest row (RR7
 | RR87 | A restart loop (Windows) | the agent dies at every start; SCM restarts it every 5 s without limit [44] | toggle on: no network but the entries; toggle off, `tunnel`: IPv4 by address only, no names (the guard's static DNS block) | — | fails closed; [recovery](#recovery) disables, kills, rolls back | W6, W10 |
 | RR88 | Forwarded traffic (Windows) | the kill switch in place while the device forwards (hotspot, ICS, WinNAT) | down, a routed client's DNS to an entry on the LAN (Linux refuses it); packets from an entry or `Direct` to a LAN address, not only replies | R4 | F has no ports or direction; routed clients reach the TUN, the entries and `Direct` but `lists.Local` (decision 18); unproven: the owner's device doesn't forward | W10 |
 
-Existing rows, each changed by the ticket that ships the behaviour: RR17's Windows half closes (W9); RR44 drops Windows (W3); RR23 gains "Windows: a foreign same-prefix route takes the address only with a metric no higher than ours" (W3); RR69 gains "Windows: as macOS, a crash takes the node routes with the adapter" (W3); RR18 gains "Windows: new direct flows refused at once (live ones per A0); names refused until restart or rollback" (W10); RR62 gains "Windows: DNS to the LAN, and `Dnscache` to any unicast address, is refused in both shapes (RR85); forwarded clients reach no LAN address but the entries (RR88)" (W10); RR58 gains Windows' window of about a second (W10); RR59 points to RR77 (W10). Windows wording: RR7 and RR51 (W3), RR43 (W5), RR3, RR15, RR21 and RR22 (W9).
+Existing rows, each changed by the ticket that ships the behaviour: RR17's Windows half closes (W9); RR44 drops Windows (W3); RR23 gains "Windows: a foreign same-prefix route takes the address only with a metric no higher than ours" (W3); RR69 gains "Windows: as macOS, a crash takes the node routes with the adapter" (W3); RR18 gains "Windows: new direct flows refused at once (live ones per A0); names refused until restart or rollback" (W10); RR62 gains "Windows: DNS to the LAN, and `Dnscache` to any unicast address, is refused in both shapes (RR85); forwarded clients reach no LAN address but the entries (RR88)" (W10); RR58 gains Windows' window of about a second (W10); RR59 points to RR77 (W10). Windows wording: RR7 and RR51 (W3), RR3, RR15, RR21 and RR22 (W9).
 
 ## Decided
 
