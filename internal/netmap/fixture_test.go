@@ -150,7 +150,7 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 				InboundLink{Peer: ids[d], PeerKind: NodeDevice, Transport: "tls", Credential: cred(e, d, "tls"), Settings: []byte("sni=www.example.org"), Shaping: bucketShaping},
 			)
 			s.Peers = append(s.Peers, peer(d, []Path{{FirstHop: ids[d]}}))
-			s.Routes = append(s.Routes, Route{Destination: ids[d], NextHops: []NodeID{ids[d]}})
+			s.Routes = append(s.Routes, Route{Destination: ids[d], NextHops: []NodeID{ids[d]}, Follow: true})
 		}
 		if exit >= 0 {
 			hops := []NodeID{ids[exit]}
@@ -162,7 +162,9 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 	}
 	if exit >= 0 {
 		for d := servers; d < n; d++ {
-			sections[exit].Peers = append(sections[exit].Peers, peer(d, viaEntries()))
+			p := peer(d, viaEntries())
+			p.Fastest = true
+			sections[exit].Peers = append(sections[exit].Peers, p)
 		}
 	}
 	for d := servers; d < n; d++ {

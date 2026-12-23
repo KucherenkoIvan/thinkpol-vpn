@@ -240,6 +240,44 @@ paths:
 	}
 }
 
+// The two ends of a path with a fastest entry know of it, and of the relays only
+// the one whose next hop is an entry, which follows the device.
+func TestAFastestEntryInAPath(t *testing.T) {
+	const spec = `nodes:
+  - {name: d, kind: device}
+  - {name: other, kind: device}
+  - {name: ru1, kind: server, endpoints: ['udp://192.0.2.1:4500'], ingress: true, relay: true}
+  - {name: ru2, kind: server, endpoints: ['udp://192.0.2.2:4500'], ingress: true, relay: true}
+  - {name: mid1, kind: server, endpoints: ['udp://192.0.2.3:4500'], relay: true}
+  - {name: mid2, kind: server, endpoints: ['udp://192.0.2.4:4500'], relay: true}
+  - {name: nl, kind: server, endpoints: ['udp://192.0.2.5:4500'], egress: true}
+paths:
+  - [d, {fastest: [ru2, ru1]}, mid1, mid2, nl]
+  - [other, [ru2, ru1], mid1, mid2, nl]
+`
+	_, secs, names := newFixture(t, "spec.yaml", []byte(spec), nil).sections(t, 1)
+	var got []string
+	for at, sec := range secs {
+		for _, p := range sec.Peers {
+			if p.Fastest {
+				got = append(got, at+" to "+names[p.ID])
+			}
+			if at == "d" && (len(p.Paths) != 2 || names[p.Paths[0].FirstHop] != "ru2") {
+				t.Errorf("d's first hops are %v, want the list as written", p.Paths)
+			}
+		}
+		for _, r := range sec.Routes {
+			if r.Follow {
+				got = append(got, at+" follows "+names[r.Destination])
+			}
+		}
+	}
+	slices.Sort(got)
+	if want := []string{"d to nl", "mid1 follows d", "nl to d"}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
 // Every build seals afresh with fresh secrets, but a node keeps its id and
 // addresses while its keys stay the same.
 func TestRebuildKeepsIdentities(t *testing.T) {

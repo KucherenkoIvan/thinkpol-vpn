@@ -181,14 +181,15 @@ func (ds *deviceSet) take() map[string]*egressDevice {
 }
 
 func pathPeers(peers []devicePeer, paths []path.Peer) []path.Peer {
-	firstHops := make(map[path.NodeID][]path.NodeID, len(paths))
+	byID := make(map[path.NodeID]path.Peer, len(paths))
 	for _, p := range paths {
-		firstHops[p.ID] = p.FirstHops
+		byID[p.ID] = p
 	}
 	out := make([]path.Peer, 0, len(peers))
 	for _, p := range peers {
-		id := path.NodeID(p.ID)
-		out = append(out, path.Peer{ID: id, FirstHops: firstHops[id]})
+		pp := byID[path.NodeID(p.ID)]
+		pp.ID = path.NodeID(p.ID)
+		out = append(out, pp)
 	}
 	return out
 }

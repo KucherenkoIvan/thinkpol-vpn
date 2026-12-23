@@ -121,6 +121,9 @@ type Peer struct {
 	Addresses    []netip.Addr
 	// Paths are in priority order, which is the order failover follows.
 	Paths []Path
+	// Fastest: the device of the two ends puts the path with the shortest round
+	// trip first, and the other end follows it.
+	Fastest bool
 	// Name is a DNS label, in devices' sections only, so a node is named only
 	// to the devices that have it as a peer.
 	Name string
@@ -175,6 +178,8 @@ type Route struct {
 	// NextHops are in priority order; several for a hop group in the middle of
 	// a chain. One equal to Destination delivers directly.
 	NextHops []NodeID
+	// Follow: the destination picks among NextHops (Peer.Fastest).
+	Follow bool
 }
 
 const (
@@ -614,7 +619,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		pb.Dns = &netmapv1.DNS{Hostname: s.Node.Name, SpaceName: s.SpaceName}
 	}
 	for _, p := range s.Peers {
-		pp := &netmapv1.Peer{Id: idBytes(p.ID), WireguardPublicKey: p.WireGuardKey[:], Name: p.Name}
+		pp := &netmapv1.Peer{Id: idBytes(p.ID), WireguardPublicKey: p.WireGuardKey[:], Name: p.Name, Fastest: presence[netmapv1.Fastest](p.Fastest)}
 		for _, a := range p.Addresses {
 			pp.Addresses = append(pp.Addresses, addrString(a))
 		}
@@ -639,7 +644,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		})
 	}
 	for _, r := range s.Routes {
-		pb.Routes = append(pb.Routes, &netmapv1.Route{Destination: idBytes(r.Destination), NextHops: idsBytes(r.NextHops)})
+		pb.Routes = append(pb.Routes, &netmapv1.Route{Destination: idBytes(r.Destination), NextHops: idsBytes(r.NextHops), Follow: presence[netmapv1.Follow](r.Follow)})
 	}
 	rulesToProto(s, pb)
 	return pb
@@ -744,7 +749,7 @@ func peersFromProto(pbs []*netmapv1.Peer) ([]Peer, error) {
 	var peers []Peer
 	var err error
 	for _, pp := range pbs {
-		p := Peer{Name: pp.GetName()}
+		p := Peer{Name: pp.GetName(), Fastest: pp.GetFastest() != nil}
 		if p.ID, err = toArray[NodeID]("peer id", pp.GetId()); err != nil {
 			return nil, err
 		}
@@ -814,7 +819,7 @@ func routesFromProto(pbs []*netmapv1.Route) ([]Route, error) {
 	var routes []Route
 	var err error
 	for _, pr := range pbs {
-		var r Route
+		r := Route{Follow: pr.GetFollow() != nil}
 		if r.Destination, err = toArray[NodeID]("route destination", pr.GetDestination()); err != nil {
 			return nil, err
 		}

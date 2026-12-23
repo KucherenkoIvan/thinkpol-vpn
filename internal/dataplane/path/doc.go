@@ -160,7 +160,7 @@
 // nodes, and a next hop may be the destination itself. A
 // sender knows only its candidate first hops per peer ([Peer]): adjacent
 // nodes, or the peer itself for a direct link. Each relay knows only its
-// next hops, so no node holds a whole path. Device-to-device through a
+// next hops, so no node's map holds a whole path. Device-to-device through a
 // relay is a first hop whose route delivers to the other device; a chain
 // ru-entry → nl-exit is the exit peer reached with ru-entry as its first
 // hop, whose route leads to nl-exit. First hops and next hops come in
@@ -296,7 +296,8 @@
 // of reach through it. A hop works while its link is up and it hasn't failed
 // further on. If all have, the one that failed longest ago is used.
 //
-// Both ends of a pair choose, so one of them leads (the lower node id) and
+// Both ends of a pair choose, so one of them leads (the lower node id, or the
+// device on a list with [Peer.Fastest]) and
 // the other follows: on the next packet it sends, it takes the first hop
 // the leader's latest authenticated packet came through, if that hop works
 // at its end too, and never returns to its primary on its own. The leader
@@ -341,6 +342,26 @@
 // more than the word that there is no way on. A relay of a path can thus move
 // its traffic onto another path of the map or keep it, as it can by dropping
 // packets; it can't add a path.
+//
+// # The fastest entry
+//
+// With [Peer.Fastest] the device measures the whole round trip to the peer
+// through each first hop that works, with probes like those above, and puts the
+// fastest first in the list ([Peer.Follow] and [Route.Follow] are for the peer
+// and the relays). It does so with the first traffic after a link to one of them
+// came up: after connecting, and after a network change, which breaks the links.
+// Five probes about 0.4 s apart go through each, the shortest trip counts, and
+// another hop must win by 20 ms and by a fifth. Then nothing is measured until
+// the next link comes up. Everything else is as above: the hold-down, too, once
+// the fastest died and is back, but not while the link in use is as new.
+//
+// On such a list the device leads whatever the ids, or the exit would pull it
+// back. A relay that several of the hops share has no order of its own either: it
+// keeps to the hop the device's latest probe came through, and the device sends
+// one as it starts. A probe that only
+// measures names its first hop, so relays don't take it for a switch and the
+// answer comes back the way the probe went. So the exit learns the entry's id
+// even with relays in between, not its address.
 //
 // # MTU
 //

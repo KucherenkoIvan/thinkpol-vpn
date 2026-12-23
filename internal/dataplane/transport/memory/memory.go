@@ -71,9 +71,9 @@ func AcceptShaping() Option {
 	return func(n *Network) { n.shaping = transport.AllShaping }
 }
 
-// Latency makes a stream network's links carry every packet, and a close, d on
-// its way: what an end wrote before it closed still reaches the other, and what
-// was on its way to an end that closed is lost. A datagram network ignores it.
+// Latency makes links carry every packet, and a stream's close, d on its way:
+// what an end wrote before it closed still reaches the other, and what was on
+// its way to an end that closed is lost.
 func Latency(d time.Duration) Option {
 	return func(n *Network) { n.latency = d }
 }
@@ -205,7 +205,7 @@ func (l *Listener) connect(ctx context.Context, local Addr, cred []byte) (transp
 	l.live = slices.DeleteFunc(l.live, func(le liveEnd) bool { return le.e.in.Closed() })
 	l.live = append(l.live, liveEnd{server, pl})
 	l.mu.Unlock()
-	if sem == Stream && l.net.latency > 0 {
+	if l.net.latency > 0 {
 		client.startWire(l.net.latency)
 		server.startWire(l.net.latency)
 	}
@@ -382,6 +382,10 @@ func (e *end) carry() {
 			e.other.shut(nil)
 			return
 		}
+		if e.sem == Datagram {
+			e.other.in.TrySend(w.p)
+			continue
+		}
 		select {
 		case e.other.in.Queue() <- w.p:
 		case <-gone:
@@ -413,6 +417,11 @@ func (e *end) WritePacket(p []byte) error {
 	switch {
 	case e.other == nil:
 		e.camo(c)
+	case e.wire != nil && e.sem == Datagram:
+		select {
+		case e.wire <- wired{p: c, due: time.Now().Add(e.latency)}:
+		default: // more on its way than a reader may fall behind: drop
+		}
 	case e.wire != nil:
 		select {
 		case e.wire <- wired{p: c, due: time.Now().Add(e.latency)}:

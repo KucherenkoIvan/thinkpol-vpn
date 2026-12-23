@@ -116,6 +116,8 @@ type Path struct {
 	Nodes []int
 	Hops  []Pos
 	Pos   Pos
+	// Fastest: the first node, a device, picks the fastest second one.
+	Fastest bool
 }
 
 // Pos is 1-based; zero when unknown.
@@ -288,15 +290,24 @@ type rawPath struct {
 	hops []rawHop
 }
 
-// rawHop is one node, or a list of them in the order to use.
+// rawHop is one node, or a list of them: in the order to use, or in a mapping
+// under fastest.
 type rawHop struct {
-	pos   Pos
-	list  bool
-	nodes []scalar
+	pos           Pos
+	list, fastest bool
+	nodes         []scalar
 }
 
 func (h *rawHop) UnmarshalYAML(node ast.Node) error {
 	h.pos = posOf(node)
+	if _, h.fastest = node.(ast.MapNode); h.fastest {
+		var f struct {
+			Fastest []scalar `yaml:"fastest"`
+		}
+		err := yaml.NodeToValue(node, &f, yaml.Strict())
+		h.list, h.nodes = true, f.Fastest
+		return err
+	}
 	if _, h.list = node.(*ast.SequenceNode); h.list {
 		return yaml.NodeToValue(node, &h.nodes, yaml.Strict())
 	}
@@ -307,7 +318,7 @@ func (h *rawHop) UnmarshalYAML(node ast.Node) error {
 func (p *rawPath) UnmarshalYAML(node ast.Node) error {
 	p.pos = posOf(node)
 	if _, ok := node.(*ast.SequenceNode); !ok {
-		return &Error{Pos: p.pos, Msg: "a path is a list of node names, e.g. [device-a, server-1, device-b] or [device-a, [server-1, server-2], server-3]"}
+		return &Error{Pos: p.pos, Msg: "a path is a list of node names, e.g. [device-a, server-1, device-b] or [device-a, [server-1, server-2], server-3], or with {fastest: [server-1, server-2]} in the middle"}
 	}
 	return yaml.NodeToValue(node, &p.hops, yaml.Strict())
 }
@@ -896,7 +907,7 @@ func (c *checker) paths(s *Spec, raw []rawPath, byName map[string]int) {
 		}
 		var paths []Path
 		for _, p := range combinations(hops) {
-			p.Pos = rp.pos
+			p.Pos, p.Fastest = rp.pos, rp.hops[1].fastest
 			reversed := slices.Clone(p.Nodes)
 			slices.Reverse(reversed)
 			key, reverse := fmt.Sprint(p.Nodes), fmt.Sprint(reversed)
@@ -959,6 +970,12 @@ func (c *checker) pathHops(s *Spec, rp rawPath, byName map[string]int) ([][]memb
 	}
 	if !ok {
 		return nil, false
+	}
+	toServer := s.Nodes[hops[0][0].node].Kind == netmap.NodeDevice && s.Nodes[hops[len(hops)-1][0].node].Kind == netmap.NodeServer
+	for k, h := range rp.hops {
+		if h.fastest && (k != 1 || !toServer) {
+			fail(h.pos, "fastest is for the hop right after a device, on a path from it to a server")
+		}
 	}
 	for _, h := range hops[1 : len(hops)-1] {
 		for _, m := range h {

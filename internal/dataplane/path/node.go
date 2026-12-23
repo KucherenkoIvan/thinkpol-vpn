@@ -165,6 +165,9 @@ type Endpoint struct {
 type Route struct {
 	Destination NodeID
 	NextHops    []NodeID
+	// Follow: the destination picks among NextHops, so this node stays on the
+	// one its latest probe came through.
+	Follow bool
 }
 
 // Node is one node's path layer. It relays packets addressed to other nodes
@@ -282,9 +285,12 @@ func (n *Node) Update(t Table) {
 		}
 		rs := old[r.Destination]
 		if rs == nil {
-			rs = &routeState{hopChoice{to: r.Destination}}
+			rs = &routeState{hopChoice: hopChoice{to: r.Destination}}
 		}
+		rs.mu.Lock()
+		rs.follows = r.Follow
 		rs.setHops(hops)
+		rs.mu.Unlock()
 		routes[r.Destination] = rs
 	}
 	n.routes.Store(&routes)
