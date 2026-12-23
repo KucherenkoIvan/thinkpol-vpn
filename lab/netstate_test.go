@@ -3,7 +3,6 @@
 package lab_test
 
 import (
-	"context"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -101,8 +100,7 @@ func wantTUNGone(n *lab.Node, timeout time.Duration) error {
 
 // ncConnectFailed says whether a failed `nc -v -z` run is nc's own connect
 // failure: exit 1 with its "connect to ... failed" (refused, unreachable)
-// or "connect to ... timed out" line. docker exec also exits 1 when docker
-// fails, without that line; that and any other failure is an unknown state.
+// or "connect to ... timed out" line; any other failure is an unknown state.
 func ncConnectFailed(res lab.Result) bool {
 	return res.ExitCode == 1 && strings.Contains(res.Stderr, "connect to ") &&
 		(strings.Contains(res.Stderr, " failed") || strings.Contains(res.Stderr, " timed out"))
@@ -111,24 +109,15 @@ func ncConnectFailed(res lab.Result) bool {
 // getentNotFound says whether a failed getent found nothing, by its own
 // account: exit 2, whether the resolver said so, refused or never
 // answered (measured in the lab). Exit 1 is a usage error, 127 no getent;
-// those and docker's failures say nothing about the name.
+// those say nothing about the name.
 func getentNotFound(res lab.Result) bool { return res.ExitCode == 2 }
 
-// tcpConnect opens and closes one TCP connection from dev to dst:port,
-// waiting at most wait seconds, and says how long it took.
-func tcpConnect(dev *lab.Node, dst netip.Addr, port, wait int) (lab.Result, time.Duration, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(wait+10)*time.Second)
-	defer cancel()
-	start := time.Now()
-	res, err := dev.Exec(ctx, "nc", "-v", "-z", "-w", fmt.Sprint(wait), dst.String(), fmt.Sprint(port))
-	return res, time.Since(start), err
-}
-
-// tcpReaches says whether a TCP connect from n to dst:port succeeds. Only
+// tcpReaches says whether a TCP connect from n to dst:port succeeds within
+// wait seconds. Only
 // nc's own connect failure (ncConnectFailed) means it doesn't; any other
 // failure (an exec error, a timeout, no nc) is an error.
 func tcpReaches(n *lab.Node, dst netip.Addr, port, wait int) (bool, error) {
-	res, _, err := tcpConnect(n, dst, port, wait)
+	res, err := execResult(n, execTimeout, "nc", "-v", "-z", "-w", fmt.Sprint(wait), dst.String(), fmt.Sprint(port))
 	switch {
 	case err == nil:
 		return true, nil
@@ -138,19 +127,12 @@ func tcpReaches(n *lab.Node, dst netip.Addr, port, wait int) (bool, error) {
 	return false, fmt.Errorf("tcp from %s to %s: %w\n%s", n.Name, netip.AddrPortFrom(dst, uint16(port)), err, res.Stderr)
 }
 
-// pingBlackholed says whether a failed ping met a blackhole route: the
-// kernel refuses the connect with EINVAL (exit 2, "connect: Invalid
-// argument", measured in the lab), so nothing is sent.
-func pingBlackholed(res lab.Result) bool {
-	return res.ExitCode == 2 && strings.Contains(res.Stdout+res.Stderr, "connect: Invalid argument")
-}
-
 // curlNoConnection says whether a failed curl couldn't connect, by curl's
 // own account: exit 7 (refused, unreachable, no route), or 28 with the
 // connect phase's own text ("Connection timed out after", or "Failed to
 // connect" under --connect-timeout); a 28 after connecting ("Operation
 // timed out ... bytes received"), its other failures (45: can't bind the
-// interface) and docker's say nothing about the path.
+// interface) say nothing about the path.
 func curlNoConnection(res lab.Result) bool {
 	out := res.Stdout + res.Stderr
 	return res.ExitCode == 7 ||

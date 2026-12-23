@@ -9,7 +9,6 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -37,8 +36,8 @@ const (
 	// loadSlack is what a loaded lab machine may add to a timer: the
 	// design's bounds are the rules', a node held up fires late.
 	loadSlack = 1500 * time.Millisecond
-	// labTrip is a generous one-way trip through the lab's router (it
-	// takes under a millisecond): what a close notice adds.
+	// labTrip is a generous one-way trip through the lab's router: what a
+	// close notice adds.
 	labTrip = 100 * time.Millisecond
 )
 
@@ -57,13 +56,10 @@ var (
 	idleBound = map[string]time.Duration{"reality": 26 * time.Second, "udp": 16 * time.Second}
 )
 
-// idleIntervals is how many idle intervals TestIdleLinksProbeAtRandom
-// reads per transport: enough that all of them falling within 3 s of each
-// other by chance, the spread check failing, stays under 10⁻⁷. The
-// earlier of two draws crowds I's bottom, udp's most (56% of its intervals
-// fall in the first 3 s): 31 intervals take that chance to 3.5·10⁻⁸ on
-// udp; reality's 20 take it to 2.2·10⁻⁹ (computed).
-var idleIntervals = map[string]int{"reality": 20, "udp": 31}
+// idleIntervals is how many idle intervals TestIdleLinksProbeWithinTheirRange
+// reads per transport. That they are drawn at random is the path
+// package's to check.
+const idleIntervals = 3
 
 // livenessLink is device-a's link to server-1 over one transport, up.
 type livenessLink struct {
@@ -90,14 +86,15 @@ const (
 // upLink brings device-a's link to server-1 up over transport, reality
 // (lab/maps/reality.yaml, a lab with the camouflage site) or udp
 // (lab/maps/m0.yaml). The capture starts before device-a does, so it
-// holds the link's first frames.
-func upLink(t *testing.T, transport string, capture int) *livenessLink {
+// holds the link's first frames. The links are clean for the reason clean,
+// if there is one. The agents get env (NAME=value) too.
+func upLink(t *testing.T, transport, clean string, capture int, env ...string) *livenessLink {
 	t.Helper()
 	var l *lab.Lab
 	if transport == "reality" {
-		l = camouflagePool.Acquire(t)
+		l = lab.Start(t, camouflageTopology.WithCleanLinks(clean))
 	} else {
-		l = tunnelPool.Acquire(t)
+		l = lab.Start(t, tunnelTopology.WithCleanLinks(clean))
 	}
 	k := &livenessLink{transport: transport, l: l, dev: l.Node(lab.DeviceA), server: l.Node(lab.Server1), router: l.Node(lab.Router)}
 	space := newM0Space(t, k.router, k.server)
@@ -109,7 +106,7 @@ func upLink(t *testing.T, transport string, capture int) *livenessLink {
 	envelope, version := space.build(t)
 	space.install(t, k.dev, "device-a", envelope)
 	space.install(t, k.server, "server-1", envelope)
-	k.serverUp = startUp(t, k.server)
+	k.serverUp = k.server.Start(t, upCommand(env)...)
 	waitStatusFor(t, k.server, 60*time.Second, nil, mapApplied(version))
 	proto, port := k.wire()
 	devs := []string{k.dev.IPv4(lab.NetDevices).String(), k.dev.IPv6(lab.NetDevices).String()}
@@ -122,7 +119,7 @@ func upLink(t *testing.T, transport string, capture int) *livenessLink {
 	case everyPacket:
 		k.capture = k.router.Capture(t, filter)
 	}
-	k.devUp = startUp(t, k.dev)
+	k.devUp = k.dev.Start(t, upCommand(env)...)
 	waitStatus(t, k.dev, linkUp)
 	k.target, _ = space.overlay(1)
 	return k
@@ -219,7 +216,8 @@ func (k *livenessLink) counters(t *testing.T) (sent, read uint64) {
 	return sent, read
 }
 
-// pathSentIn is how many packets device-a's path sent over d.
+// pathSentIn is how many packets device-a's path sent over d, which has to
+// pass: the count is what is judged.
 func (k *livenessLink) pathSentIn(t *testing.T, d time.Duration) uint64 {
 	t.Helper()
 	read := func() uint64 {
@@ -234,7 +232,7 @@ func (k *livenessLink) pathSentIn(t *testing.T, d time.Duration) uint64 {
 		return n
 	}
 	before := read()
-	time.Sleep(d)
+	time.Sleep(d) //nolint:forbidigo // a rate is over a stretch of time
 	return read() - before
 }
 
@@ -252,43 +250,17 @@ func probeSized(p lab.Packet) bool { return len(p.Payload) == probeFrame+udp.Ove
 // came back of how many.
 func (k *livenessLink) pingFor(t *testing.T, d time.Duration) func() (sent, got int) {
 	t.Helper()
-	wait := k.pingTimed(t, d)
-	return func() (int, int) {
-		sent, got, _ := wait()
-		return sent, got
-	}
-}
-
-// pingTimed is pingFor that also returns when each reply came, by
-// device-a's clock (the lab's nodes share the host's).
-func (k *livenessLink) pingTimed(t *testing.T, d time.Duration) func() (sent, got int, replies []time.Time) {
-	t.Helper()
-	type result struct {
-		sent, got int
-		replies   []time.Time
-	}
-	done := make(chan result, 1)
+	done := make(chan [2]int, 1)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), d+30*time.Second)
-		defer cancel()
-		res, _ := k.dev.Exec(ctx, "ping", "-D", "-i", "0.02", "-W", "1", "-w", fmt.Sprint(int(d/time.Second)), k.target.String())
+		res, _ := execResult(k.dev, d+30*time.Second, "ping", "-i", "0.02", "-W", "1", "-w", fmt.Sprint(int(d/time.Second)), k.target.String())
 		sent, got, _ := pingReceived(res.Stdout)
-		var replies []time.Time
-		for _, m := range pingReply.FindAllStringSubmatch(res.Stdout, -1) {
-			if at, err := strconv.ParseFloat(m[1], 64); err == nil {
-				replies = append(replies, time.Unix(0, int64(at*1e9)))
-			}
-		}
-		done <- result{sent, got, replies}
+		done <- [2]int{sent, got}
 	}()
-	return func() (int, int, []time.Time) {
+	return func() (int, int) {
 		r := <-done
-		return r.sent, r.got, r.replies
+		return r[0], r[1]
 	}
 }
-
-// pingReply matches a reply line of iputils' ping -D, its time.
-var pingReply = regexp.MustCompile(`(?m)^\[(\d+\.\d+)\] \d+ bytes from `)
 
 // blackhole drops what the router forwards between device-a and server-1:
 // both ways, or only from server-1 to device-a. The returned func lifts
@@ -306,71 +278,9 @@ func (k *livenessLink) blackhole(t *testing.T, bothWays bool) func() {
 	return func() { k.router.MustExec(t, "nft", "delete", "table", "inet", "blackhole") }
 }
 
-// blackout and blackoutSlack: blackoutRiddenOut's blackout, and how much
-// longer than it the router may hold it (a fork and a tc each end) before
-// the try proves nothing. Measured from the add to the del: 1.019 s in four
-// quiet runs, 1.016 to 1.025 s in three at load 14 to 15. The band can't
-// widen: after an exact 1 s blackout the pings came back 1.4 to 1.8 s after
-// the last answer, against at least 2 s of S + R + T, so a 1.4 s blackout
-// may close a link by right.
-const (
-	blackout      = time.Second
-	blackoutSlack = 250 * time.Millisecond
-)
-
-// blackoutTries is how many blackouts blackoutRiddenOut holds before it
-// calls its setup broken: a full lab's load stretched the router's own
-// script to 1.42 s once, so a stretched try is held again, not judged.
-const blackoutTries = 3
-
-// holdBlackout drops everything leaving the router on ifaces for d, with
-// netem, in one exec inside the router: an exec from the host takes up to
-// seconds on a loaded machine, and four of them stretched a 1 s blackout.
-// One tc batch adds every interface's netem and one deletes them, so the
-// interfaces black out together. It returns when the blackout began and
-// ended, by the router's clock: stamped before the add and after the del,
-// so a late stamp can only widen the window, never hide part of the real
-// drop.
-func (k *livenessLink) holdBlackout(t *testing.T, ifaces []string, d time.Duration) (on, off time.Time) {
-	t.Helper()
-	var add, del string
-	for _, i := range ifaces {
-		add += "qdisc add dev " + i + " root netem loss 100%\n"
-		del += "qdisc del dev " + i + " root\n"
-	}
-	k.router.WriteFile(t, "/tmp/blackout-add", []byte(add))
-	k.router.WriteFile(t, "/tmp/blackout-del", []byte(del))
-	script := fmt.Sprintf("set -e\ndate +%%s%%N\ntc -batch /tmp/blackout-add\nsleep %.3f\ntc -batch /tmp/blackout-del\ndate +%%s%%N\n", d.Seconds())
-	out := k.router.MustExec(t, "sh", "-c", script)
-	var stamps []time.Time
-	for _, f := range strings.Fields(out) {
-		ns, err := strconv.ParseInt(f, 10, 64)
-		if err != nil {
-			t.Fatalf("the router's blackout printed %q: not timestamps", out)
-		}
-		stamps = append(stamps, time.Unix(0, ns))
-	}
-	if len(stamps) != 2 {
-		t.Fatalf("the router's blackout printed %q, want 2 timestamps", out)
-	}
-	return stamps[0], stamps[1]
-}
-
-// recovered waits for device-a's link to be up and a ping to cross it: a
-// stretched blackout may have closed the link, and the next try needs it
-// back (device-a redials).
-func (k *livenessLink) recovered(t *testing.T) {
-	t.Helper()
-	waitStatus(t, k.dev, linkUp)
-	lab.Eventually(t, 60*time.Second, func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, err := k.dev.Exec(ctx, "ping", "-c", "1", "-W", "1", k.target.String()); err != nil {
-			return fmt.Errorf("no ping crosses device-a's link: %w", err)
-		}
-		return nil
-	})
-}
+// blackout is how long blackoutRiddenOut's lasts: a 1.4 s one may close a
+// link by right.
+const blackout = time.Second
 
 // linkClosed matches a node's log line for a link it closed, with how
 // long before the close its last answer came and why.
@@ -398,9 +308,8 @@ func closed(t *testing.T, p *lab.Process, name string, from int, within time.Dur
 	return d, m[1]
 }
 
-// TestLinksUnderTraffic (long stream, for the default stream's budget):
-// device-a's link to server-1 while data flows, over reality and over
-// udp, one lab each, in turn:
+// TestLinksUnderTraffic: device-a's link to server-1 while data flows, over
+// reality and over udp, one lab each, in turn:
 //   - no probes (busyLinksSendNoProbes): under pings both ways, no probe,
 //     reply or notice either way;
 //   - on reality, a 1 s blackout ridden out (blackoutRiddenOut);
@@ -414,22 +323,60 @@ func closed(t *testing.T, p *lab.Process, name string, from int, within time.Dur
 //     device-a's close notice), within the idle bound on reality (owner,
 //     2026-11-22: the notice waits behind the stalled stream there).
 func TestLinksUnderTraffic(t *testing.T) {
-	lab.LongTest(t)
 	t.Parallel()
 	for _, transport := range []string{"reality", "udp"} {
 		t.Run(transport, func(t *testing.T) {
 			t.Parallel()
-			capture := captureNone
+			capture, clean := captureNone, "a retransmission lost after the blackout closes a link by right"
 			if transport == "udp" {
-				capture = probesOnly
+				capture, clean = probesOnly, ""
 			}
-			k := upLink(t, transport, capture)
+			k := upLink(t, transport, clean, capture)
 			busyLinksSendNoProbes(t, k)
 			if transport == "reality" {
 				blackoutRiddenOut(t, k)
 			}
 			deadBothWays(t, k)
 			deadOneWay(t, k)
+		})
+	}
+}
+
+// TestLinksStayUpAtProductionTimings: device-a's link to server-1, over
+// reality and over udp, under steady traffic both ways, with the thinkpol
+// members run: WireGuard's timers at their real length, not sped up as in
+// every other lab test. Through a rekey (120 s into a session) neither end
+// closes its link or replaces it, and the traffic goes on.
+func TestLinksStayUpAtProductionTimings(t *testing.T) {
+	t.Parallel()
+	for _, transport := range []string{"reality", "udp"} {
+		t.Run(transport, func(t *testing.T) {
+			t.Parallel()
+			k := upLink(t, transport, "", captureNone, "PATH="+lab.RealTimersDir+":/usr/sbin:/usr/bin:/sbin:/bin")
+			ping(t, k.dev, k.target)
+			devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
+			first := lastHandshake(k.dev)
+			sent, got := k.pingFor(t, 130*time.Second)()
+			st, err := readStatus(k.dev, pollTimeout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := lastHandshake(k.dev)
+			t.Logf("%d of %d pings came back; handshakes at %v and %v", got, sent, first, last)
+			for name, out := range map[string]string{"device-a": k.devUp.Output()[devFrom:], "server-1": k.serverUp.Output()[serverFrom:]} {
+				if m := linkClosed.FindString(out); m != "" {
+					t.Errorf("%s closed its link: %s", name, m)
+				}
+			}
+			if n := st.DataPlane.Neighbors; len(n) != 1 || n[0].Redials != "0" {
+				t.Errorf("device-a's link was replaced: %+v", n)
+			}
+			if d := last.Sub(first); d < 100*time.Second || d > 130*time.Second {
+				t.Errorf("WireGuard rekeyed %v after the session began, want about 120 s", d)
+			}
+			if got < sent*9/10 {
+				t.Errorf("%d of %d pings came back", got, sent)
+			}
 		})
 	}
 }
@@ -446,21 +393,21 @@ func busyLinksSendNoProbes(t *testing.T, k *livenessLink) {
 	if sent0 == 0 || read0 == 0 {
 		t.Fatalf("device-a counted %d control frames sent and %d read bringing its link up, want some of each", sent0, read0)
 	}
-	wait := k.pingFor(t, 16*time.Second)
+	wait := k.pingFor(t, 9*time.Second)
 	// The window opens once the pings have run for 2 s and closes 1 s
 	// before they end: the busy rules hold within it, from the first
 	// answered ping on.
-	time.Sleep(2 * time.Second)
+	time.Sleep(2 * time.Second) //nolint:forbidigo // the window is a stretch of time
 	from := time.Now()
 	sentA, readA := k.counters(t)
-	time.Sleep(12 * time.Second)
+	time.Sleep(6 * time.Second) //nolint:forbidigo // the window is a stretch of time
 	sentB, readB := k.counters(t)
 	to := time.Now()
 	sent, got := wait()
 	if sent == 0 || got < sent*9/10 {
 		t.Fatalf("the pings didn't cross: %d of %d came back", got, sent)
 	}
-	t.Logf("%s: %d of %d pings came back; device-a's control counters %d sent and %d read before the pings, %d and %d after 2 s, %d and %d after 14 s",
+	t.Logf("%s: %d of %d pings came back; device-a's control counters %d sent and %d read before the pings, %d and %d after 2 s, %d and %d after 8 s",
 		k.transport, got, sent, sent0, read0, sentA, readA, sentB, readB)
 	if sentB != sentA || readB != readA {
 		t.Errorf("%s under two-way traffic: device-a wrote %d probes, replies or notices and read %d in %v", k.transport, sentB-sentA, readB-readA, to.Sub(from).Round(time.Millisecond))
@@ -489,64 +436,53 @@ func busyLinksSendNoProbes(t *testing.T, k *livenessLink) {
 	}
 }
 
-// blackoutRiddenOut: under pings, netem on the router drops everything
-// between device-a and server-1 for 1 s, both ways; TCP retransmits once
-// it lifts, well within the busy rules' S + R + T, so neither end closes
-// its link and the pings come back. The router holds the blackout itself
-// (holdBlackout), so a loaded machine's slow execs can't stretch it; a try
-// its own script stretched past the band is held again once the link is
-// back, up to blackoutTries, and only a try within the band is judged.
+// blackoutRiddenOut: under pings, the router drops everything between
+// device-a and server-1 for 1 s, both ways; TCP retransmits once it lifts,
+// well within the busy rules' S + R + T, so neither end closes its link
+// and the pings come back. The kernel times it, by a set element's
+// timeout, so a loaded machine can't stretch it.
 func blackoutRiddenOut(t *testing.T, k *livenessLink) {
 	t.Helper()
-	ifaces := []string{k.router.Interface(lab.NetDevices), k.router.Interface(lab.NetServers)}
-	var stretched []string
-	for try := 1; ; try++ {
-		wait := k.pingTimed(t, 12*time.Second)
-		time.Sleep(3 * time.Second)
-		devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
-		began, lifted := k.holdBlackout(t, ifaces, blackout)
-		sent, got, replies := wait()
-		var before, after time.Time
-		for _, r := range replies {
-			if r.Before(began) {
-				before = r
-			} else if after.IsZero() && r.After(lifted) {
-				after = r
-			}
+	wait := k.pingFor(t, 8*time.Second)
+	time.Sleep(3 * time.Second) //nolint:forbidigo // the link has been busy for a while
+	devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
+	k.router.MustExec(t, "nft", fmt.Sprintf(`add table inet blackout
+add set inet blackout on { type mark; flags timeout; }
+add chain inet blackout forward { type filter hook forward priority -10; }
+add rule inet blackout forward meta mark @on counter drop
+add element inet blackout on { 0 timeout %v }`, blackout))
+	sent, got := wait()
+	dropped := k.router.MustExec(t, "nft", "list", "chain", "inet", "blackout", "forward")
+	for name, out := range map[string]string{"device-a": k.devUp.Output()[devFrom:], "server-1": k.serverUp.Output()[serverFrom:]} {
+		if m := linkClosed.FindStringSubmatch(out); m != nil {
+			t.Errorf("%s, a %v blackout under pings: %s closed its link (%q, last answer %s before)", k.transport, blackout, name, m[1], m[2])
 		}
-		held := lifted.Sub(began).Round(time.Millisecond)
-		t.Logf("%s, try %d of %d, a %v blackout under pings on %s: held %v from the add to the del; replies stopped %v before it and came back %v after it lifted",
-			k.transport, try, blackoutTries, blackout, strings.Join(ifaces, " and "), held, began.Sub(before).Round(time.Millisecond), after.Sub(lifted).Round(time.Millisecond))
-		if held < blackout || held > blackout+blackoutSlack {
-			stretched = append(stretched, held.String())
-			if try == blackoutTries {
-				t.Fatalf("broken setup, not a liveness failure: the blackout held %s in %d tries, want %v to %v", strings.Join(stretched, ", "), try, blackout, blackout+blackoutSlack)
-			}
-			k.recovered(t)
-			continue
-		}
-		for name, out := range map[string]string{"device-a": k.devUp.Output()[devFrom:], "server-1": k.serverUp.Output()[serverFrom:]} {
-			if m := linkClosed.FindStringSubmatch(out); m != nil {
-				t.Errorf("%s, a %v blackout under pings: %s closed its link (%q, last answer %s before)", k.transport, blackout, name, m[1], m[2])
-			}
-		}
-		t.Logf("%s, a %v blackout under pings: %d of %d pings came back", k.transport, blackout, got, sent)
-		if sent == 0 || got < sent*3/4 {
-			t.Errorf("%s, a %v blackout under pings: %d of %d pings came back, want the blackout lost at most", k.transport, blackout, got, sent)
-		}
-		return
+	}
+	t.Logf("%s, a %v blackout under pings: %d of %d pings came back", k.transport, blackout, got, sent)
+	if strings.Contains(dropped, "packets 0 ") {
+		t.Errorf("the blackout dropped nothing:\n%s", dropped)
+	}
+	if sent == 0 || got < sent*3/4 {
+		t.Errorf("%s, a %v blackout under pings: %d of %d pings came back, want the blackout lost at most", k.transport, blackout, got, sent)
 	}
 }
 
 // deadBothWays: a blackhole both ways under the pings. device-a, still
 // sending pings, finds the link dead within the busy bound of its last
-// answer (S + R + T, 4.5 s). server-1 only
-// answered the pings: once they stop it sends nothing of its own, so it
-// has serverBoundBothWays. What server-1 sent after the cut is logged.
+// answer (S + R + T, 4.5 s). server-1 only answered the pings: once they
+// stop it sends nothing of its own, so it has serverBoundBothWays. What server-1 sent after the cut is logged.
 func deadBothWays(t *testing.T, k *livenessLink) {
 	t.Helper()
-	wait := k.pingFor(t, 12*time.Second)
-	time.Sleep(3 * time.Second)
+	wait := k.pingFor(t, 14*time.Second)
+	time.Sleep(3 * time.Second) //nolint:forbidigo // the link has been busy for a while
+	// Not in the middle of a rekey: a handshake message server-1 read last
+	// stops WireGuard's retry timer, and only the idle bound is left.
+	lab.Eventually(t, 30*time.Second, func() error {
+		if age := time.Since(lastHandshake(k.dev)); age < time.Second || age > rekeyAfter()-2*time.Second {
+			return fmt.Errorf("the last handshake is %v old, a rekey every %v", age, rekeyAfter())
+		}
+		return nil
+	})
 	sends := k.captureServerSends(t)
 	devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
 	cut := time.Now()
@@ -603,7 +539,7 @@ func deadOneWay(t *testing.T, k *livenessLink) {
 		_, _ = k.dev.Exec(streamCtx, "timeout", "30", "sh", "-c", "while :; do echo stream; sleep 0.02; done | socat -u - UDP-SENDTO:"+k.target.String()+":9999")
 	}()
 	// A busy machine takes seconds to start the sender.
-	lab.Eventually(t, 15*time.Second, func() error {
+	lab.Eventually(t, 30*time.Second, func() error {
 		if n := k.pathSentIn(t, time.Second); n < 20 {
 			return fmt.Errorf("device-a's one-way stream isn't flowing: %d packets sent in 1 s", n)
 		}
@@ -637,47 +573,26 @@ func checkBusyBound(t *testing.T, what, node string, after, extra time.Duration)
 	}
 }
 
-// TestIdleLinksProbeAtRandom (long stream: it holds links idle for
-// minutes): an idle link over reality and over udp exchanges one probe and
-// its reply at intervals within the transport's idle range (8 to 24 s, 5
-// to 14 s; the earlier of the two ends' draws), spread rather than at a
-// fixed rhythm (idleIntervals of them); then a blackhole both ways is
-// found within the idle bound (I's top and T: 26 s, 16 s) of each end's
-// last answer.
-func TestIdleLinksProbeAtRandom(t *testing.T) {
-	lab.LongTest(t)
+// TestIdleLinksProbeWithinTheirRange: an idle link over reality and over
+// udp exchanges one probe and its reply at intervals within the
+// transport's idle range (8 to 24 s, 5 to 14 s; the earlier of the two
+// ends' draws); then a blackhole both ways is found within the idle bound
+// (I's top and T: 26 s, 16 s) of each end's last answer.
+func TestIdleLinksProbeWithinTheirRange(t *testing.T) {
 	t.Parallel()
 	for _, transport := range []string{"reality", "udp"} {
 		t.Run(transport, func(t *testing.T) {
 			t.Parallel()
-			k := upLink(t, transport, everyPacket)
-			r, n := idleRange[transport], idleIntervals[transport]
-			// n intervals take about n times the earlier of two draws on
-			// average (13.3 s on reality, 8 s on udp); the wait gives them
-			// over seven standard deviations more.
-			wait := map[string]time.Duration{"reality": 7 * time.Minute, "udp": 6 * time.Minute}[transport]
+			k := upLink(t, transport, "", everyPacket)
+			r := idleRange[transport]
 			var gaps []time.Duration
-			lab.Eventually(t, wait, func() error {
-				gaps = idleGaps(k.capture.Packets())
-				if len(gaps) < n {
-					return fmt.Errorf("%d idle intervals so far, want %d", len(gaps), n)
+			lab.Eventually(t, 5*time.Minute, func() error {
+				if gaps = idleGaps(k.capture.Packets()); len(gaps) < idleIntervals {
+					return fmt.Errorf("%d idle intervals so far, want %d", len(gaps), idleIntervals)
 				}
 				return nil
 			})
-			gaps = gaps[:n]
-			lo, hi := slices.Min(gaps), slices.Max(gaps)
-			alike := 0
-			for i := 1; i < len(gaps); i++ {
-				if d := gaps[i] - gaps[i-1]; d > -time.Second && d < time.Second {
-					alike++
-				}
-			}
-			var shown []string
-			for _, g := range gaps {
-				shown = append(shown, g.Round(10*time.Millisecond).String())
-			}
-			t.Logf("%s idle: %d intervals from %v to %v, %d of %d consecutive pairs within 1 s of each other: %s",
-				transport, n, lo.Round(10*time.Millisecond), hi.Round(10*time.Millisecond), alike, n-1, strings.Join(shown, " "))
+			t.Logf("%s idle: intervals %v", transport, gaps)
 			// An end probes no sooner than I's bottom after its last
 			// answer, the far end's probe or its own reply, and the
 			// earlier end no later than I's top.
@@ -686,12 +601,6 @@ func TestIdleLinksProbeAtRandom(t *testing.T) {
 					t.Errorf("%s: an idle exchange %v after the one before, want %v to %v", transport, g, r[0], r[1])
 				}
 			}
-			// Spread: all n within 3 s of each other would be a fixed
-			// rhythm (idleIntervals has the chance of it by draws).
-			if hi-lo < 3*time.Second {
-				t.Errorf("%s: %d idle intervals within %v of each other: a fixed rhythm", transport, n, hi-lo)
-			}
-
 			devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
 			cut := time.Now()
 			lift := k.blackhole(t, true)

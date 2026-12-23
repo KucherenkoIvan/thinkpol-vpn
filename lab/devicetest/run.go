@@ -47,9 +47,6 @@ type runner struct {
 	// helperCommand makes the helper's command (default: the launch
 	// script under sudo); the lab's tests run it as root without sudo.
 	helperCommand func(args []string) (*exec.Cmd, error)
-	// deadmanWait is how long a run with no answer from its helper waits
-	// for the dead-man's result (default deadmanResultWait).
-	deadmanWait time.Duration
 	// deadline is when the dead-man's budget runs out, at the earliest:
 	// the budget from just before the helper started.
 	deadline time.Time
@@ -267,13 +264,11 @@ func (r *runner) run(ctx context.Context, base string) error {
 }
 
 // resultFromEvidence is the newest restore result in the evidence: the
-// dead-man's, when the helper was killed, waited for up to deadmanWait;
+// dead-man's, when the helper was killed, waited for up to deadmanResultWait
+// (a file is all it leaves, so the wait polls);
 // else UNKNOWN.
 func (r *runner) resultFromEvidence() *safety.Result {
-	wait := r.deadmanWait
-	if wait == 0 {
-		wait = deadmanResultWait
-	}
+	const wait = deadmanResultWait
 	r.ev.Logf("the helper gave no result: waiting up to %v for its dead-man's", wait)
 	for deadline := time.Now().Add(wait); ; time.Sleep(500 * time.Millisecond) {
 		if res, _, ok := r.newestResult(); ok {

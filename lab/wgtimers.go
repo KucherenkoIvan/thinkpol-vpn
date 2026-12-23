@@ -89,7 +89,7 @@ func wgTimerModFile(ctx context.Context, root, dir string, scale int) (string, e
 	if err := noWireGuardReplace(ctx, root); err != nil {
 		return "", err
 	}
-	res, err := run(ctx, nil, nil, "go", "-C", root, "mod", "download", "-json", wireGuardModule)
+	res, err := run(ctx, nil, "go", "-C", root, "mod", "download", "-json", wireGuardModule)
 	if err != nil {
 		return "", fmt.Errorf("lab: find %s: %w", wireGuardModule, err)
 	}
@@ -129,7 +129,7 @@ func wgTimerModFile(ctx context.Context, root, dir string, scale int) (string, e
 // noWireGuardReplace fails when the checkout's go.mod replaces
 // wireguard-go itself: the lab's replace would fight it.
 func noWireGuardReplace(ctx context.Context, root string) error {
-	res, err := run(ctx, nil, nil, "go", "-C", root, "mod", "edit", "-json")
+	res, err := run(ctx, nil, "go", "-C", root, "mod", "edit", "-json")
 	if err != nil {
 		return fmt.Errorf("lab: read go.mod: %w", err)
 	}

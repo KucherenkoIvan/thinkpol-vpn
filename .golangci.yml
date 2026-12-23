@@ -189,10 +189,11 @@ linters:
       - path-except: internal/dataplane/path/
         linters: [forbidigo]
         text: the path layer
-      - path-except: (_test\.go$|/[a-z]+test/)
+      - path-except: (_test\.go$|^internal/.+test/)
         linters: [forbidigo]
         text: a test waits for
-      - path: ^lab/
+      # frozen: its files change only under a ticket of their own (its doc.go)
+      - path: ^lab/devicetest/safety/
         linters: [forbidigo]
         text: a test waits for
       - path: _test\.go

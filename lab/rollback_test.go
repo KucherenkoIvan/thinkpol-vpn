@@ -195,7 +195,7 @@ func TestRollbackPutsTheHostBackAfterACrashAndTheRestartStaysDown(t *testing.T) 
 	if gone := foreignKept(); gone != "" {
 		t.Errorf("rollback removed what isn't thinkpol's: %s", gone)
 	}
-	if answered, out, err := pingAnswers(dev, pingNoReplyOrRoute, "-c", "1", "-W", "2", foreign.String()); err != nil || !answered {
+	if answered, out, err := pingAnswers(dev, pingNoReplyOrRoute, "-c", "5", "-i", "0.2", "-W", "2", foreign.String()); err != nil || !answered {
 		t.Errorf("after rollback %v doesn't answer directly (%v):\n%s", foreign, err, out)
 	}
 
@@ -208,7 +208,7 @@ func TestRollbackPutsTheHostBackAfterACrashAndTheRestartStaysDown(t *testing.T) 
 	if killSwitch() {
 		t.Error("the restarted agent put the kill switch back: rollback's disconnect wasn't recorded")
 	}
-	if answered, out, err := pingAnswers(dev, pingNoReplyOrRoute, "-c", "1", "-W", "2", foreign.String()); err != nil || !answered {
+	if answered, out, err := pingAnswers(dev, pingNoReplyOrRoute, "-c", "5", "-i", "0.2", "-W", "2", foreign.String()); err != nil || !answered {
 		t.Errorf("after the restart %v doesn't answer directly (%v):\n%s", foreign, err, out)
 	}
 }

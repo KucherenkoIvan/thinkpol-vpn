@@ -182,8 +182,8 @@ hand, or run `thinkpol config init -mode server -roles ingress,relay
 -transports reality` in the container, with the run line below, `--rm` in
 place of `-d --restart unless-stopped` and that command in place of
 `thinkpol up` (on the host itself it refuses to write a container's). This
-is the run line the lab proves (lab tests `TestRelayInAPlainContainer` and
-`TestExitInAPlainContainer`), for a relay or an exit with a `reality`
+is the run line the lab proves (lab tests `TestContainerRelay` and
+`TestContainerExit`), for a relay or an exit with a `reality`
 listener.
 
 It is for Docker or Podman (the lab runs Docker; Podman takes the same

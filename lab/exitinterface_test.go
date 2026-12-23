@@ -36,10 +36,10 @@ http {
 // TestMembersLeaveByTheEgressInterface: server-2's config.json names a WireGuard
 // interface to a VPN provider, set up as a provider's file with "Table = off" is, and
 // device-a's traffic, relayed by server-1, which server-2 itself dials, reaches the
-// site from the provider's address: pages, names, pings, full-size packets both ways
-// over a bad network. The interface is missing at the start, taken down, deleted and
-// made again, and the agent killed meanwhile: device-a has no internet, the servers'
-// link stays, and nothing of device-a's ever leaves by server-2's own uplink.
+// site from the provider's address: pages, names, pings, full-size packets both
+// ways. The interface is missing at the start, taken down, deleted and made again,
+// and the agent killed meanwhile: device-a has no internet, the servers' link stays,
+// and nothing of device-a's ever leaves by server-2's own uplink.
 func TestMembersLeaveByTheEgressInterface(t *testing.T) {
 	t.Parallel()
 	for _, isolation := range []string{"supervisor", "container"} {
@@ -63,9 +63,6 @@ func membersLeaveByTheEgressInterface(t *testing.T, isolation string) {
 	relay4 := s1.IPv4(lab.NetServers)
 	if isolation == "supervisor" {
 		s2.MustExec(t, "sysctl", "-qw", "net.ipv4.conf.all.rp_filter=1")
-	}
-	for _, network := range []string{lab.NetDevices, lab.NetRelay} {
-		router.MustExec(t, "tc", "qdisc", "add", "dev", router.Interface(network), "root", "netem", "delay", "10ms", "loss", "0.5%", "rate", "20mbit")
 	}
 
 	inet.WriteFile(t, "/tmp/site.conf", []byte(addressSite))

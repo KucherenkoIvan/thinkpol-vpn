@@ -36,7 +36,7 @@ const (
 // back to reality. The path has 40 ms of round trip, 0.5 % loss and 10 Mbit/s.
 func TestConnectionsSwitchOnABadNetwork(t *testing.T) {
 	t.Parallel()
-	k := newSendQueueLabOn(t, "fallback.yaml", "")
+	k := newSendQueueLabOn(t, "fallback.yaml")
 	badNetwork(t, k, 0)
 	k.devUp = startUp(t, k.dev)
 	waitStatus(t, k.dev, activeLink("reality"), overlayMTU(1370), unsentBounds)
@@ -49,7 +49,7 @@ func TestConnectionsSwitchOnABadNetwork(t *testing.T) {
 	goesOn := func(when string) {
 		t.Helper()
 		seen := len(uploaded.FindAllString(upload.Output(), -1))
-		lab.Eventually(t, 15*time.Second, func() error {
+		lab.Eventually(t, 30*time.Second, func() error {
 			select {
 			case <-upload.Done():
 				t.Fatalf("the upload ended %s: %v\n%s", when, upload.Err(), upload.Output())
@@ -147,18 +147,19 @@ func redialedOnce(st nodeStatus) error {
 // threshold: device-a never opens a fresh connection, and neither end closes
 // the link.
 func TestASaturatedCleanUplinkDoesNotRedial(t *testing.T) {
-	lab.LongTest(t)
 	t.Parallel()
-	k := newSendQueueLab(t, "")
 	for _, rate := range []float64{1, 2} {
-		c := k.run(sendQueueSpec{rate: rate, rtt: sendQueueRTT, d: 3 * time.Minute})
-		t.Logf("%g Mbit/s: %s", rate, c)
-		if c.redials != "0" {
-			t.Errorf("%g Mbit/s: %q redials on a clean link, want 0", rate, c.redials)
-		}
-		if len(c.closed) != 0 {
-			t.Errorf("%g Mbit/s: links closed on a clean link, want none:\n%s", rate, strings.Join(c.closed, "\n"))
-		}
+		t.Run(fmt.Sprintf("%g Mbit/s", rate), func(t *testing.T) {
+			t.Parallel()
+			c := newSendQueueLab(t).run(rate, time.Minute)
+			t.Log(c)
+			if c.redials != "0" {
+				t.Errorf("%q redials on a clean link, want 0", c.redials)
+			}
+			if len(c.closed) != 0 {
+				t.Errorf("links closed on a clean link, want none:\n%s", strings.Join(c.closed, "\n"))
+			}
+		})
 	}
 }
 

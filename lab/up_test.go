@@ -170,7 +170,7 @@ func workerApplied(version string) string {
 // by SIGHUP, and stops it, leaving nothing behind.
 func TestUpRunsTheM0Space(t *testing.T) {
 	t.Parallel()
-	l := twoDevicePool.Acquire(t)
+	l := lab.Start(t, twoDeviceTopology)
 	server, devA, devB := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB)
 	space := newM0Space(t, l.Node(lab.Router), server)
 	envelope, v1 := space.build(t)
@@ -256,7 +256,7 @@ func TestUpRunsTheM0Space(t *testing.T) {
 				t.Errorf("nftables tables left:\n%s", out)
 			}
 			// pgrep exits 1, silently, for no match; 2 and 3 are its own
-			// errors, and docker exec also exits 1 when it fails, saying so.
+			// errors.
 			if res, err := execResult(n, execTimeout, "pgrep", "-af", "thinkpol (up|worker)"); err == nil {
 				t.Errorf("processes left:\n%s", res.Stdout)
 			} else if res.ExitCode != 1 || res.Stdout != "" || res.Stderr != "" {

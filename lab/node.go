@@ -3,10 +3,13 @@ package lab
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/netip"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,23 +19,44 @@ import (
 
 // Node is a running node of a lab.
 type Node struct {
-	Name      string
-	Container string // the Docker container ID
-	lab       *Lab
-	addrs     map[string]NodeAddr // by network
-	ifaces    map[int]string      // interface index → network
-	ifnames   map[string]string   // network → interface name
+	Name  string
+	spec  NodeSpec
+	lab   *Lab
+	addrs map[string]NodeAddr // by network
+	// container: a confined node of a test on the host, a real container.
+	container bool
 }
 
-// Interface is the name of the node's interface on a network (eth0, …).
-func (n *Node) Interface(network string) string { return n.ifnames[network] }
+func (n *Node) dir() string    { return n.lab.dir() + "/" + n.Name }
+func (n *Node) cgroup() string { return n.lab.cgroup() + "/" + n.Name }
 
-// NodeAddr is a node's addresses on one network. IPv6 is invalid on an
-// IPv4Only network.
+// Interface is the name of the node's interface on a network (eth0, …), ""
+// if it isn't on it.
+func (n *Node) Interface(network string) string {
+	if i := slices.Index(n.spec.Networks, network); i >= 0 {
+		return fmt.Sprintf("eth%d", i)
+	}
+	return ""
+}
+
+// port is the switch's end of the node's link to a network.
+func (n *Node) port(network string) string {
+	return fmt.Sprintf("p%d-%s", n.lab.Topology.nodeIndex(n.Name), n.Interface(network))
+}
+
+// networkAt is the network of the node's interface with this index, "" if
+// it is none of the lab's.
+func (n *Node) networkAt(ifindex int) string {
+	if i := ifindex - firstIndex; i >= 0 && i < len(n.spec.Networks) {
+		return n.spec.Networks[i]
+	}
+	return ""
+}
+
+// NodeAddr is a node's addresses on one network.
 type NodeAddr struct {
 	IPv4 netip.Addr
 	IPv6 netip.Addr
-	mac  string
 }
 
 // Addr returns the node's addresses on a network; a network the node isn't
@@ -62,11 +86,8 @@ func (n *Node) Exec(ctx context.Context, args ...string) (Result, error) {
 }
 
 func (n *Node) exec(ctx context.Context, stdin io.Reader, args ...string) (Result, error) {
-	flags := []string{"exec"}
-	if stdin != nil {
-		flags = append(flags, "-i")
-	}
-	res, err := run(ctx, stdin, nil, "docker", append(append(flags, n.Container), args...)...)
+	cmd := n.command(args...)
+	res, err := run(ctx, stdin, cmd.Args[0], cmd.Args[1:]...)
 	switch {
 	case err != nil && res.ExitCode != 0:
 		return res, fmt.Errorf("%s: %s: exit %d: %s", n.Name, describe(args[0], args[1:]), res.ExitCode, strings.TrimSpace(res.Stderr))
@@ -74,6 +95,29 @@ func (n *Node) exec(ctx context.Context, stdin io.Reader, args ...string) (Resul
 		return res, fmt.Errorf("%s: %w", n.Name, err)
 	}
 	return res, nil
+}
+
+// command is the command that runs args in the node: in all its namespaces
+// and its cgroup, which for systemd's is where systemd keeps itself. Of
+// this process's environment it gets the lab's settings only. The shell that
+// forks it into the node's pid namespace is outside of it: nsenter's own fork
+// would stop with a process a test stops, and miss its death.
+func (n *Node) command(args ...string) *exec.Cmd {
+	if n.container {
+		return exec.Command("docker", append([]string{"exec", "-i", n.containerName()}, args...)...)
+	}
+	const enter = `read -r pid < "$0/pid"
+{ echo 0 > "$1/cgroup.procs"; } 2>/dev/null || echo 0 > "$1/init.scope/cgroup.procs"
+shift
+exec nsenter -t "$pid" -a -F sh -c 'exec 3<&0; "$@" <&3 3<&- & exec 3<&-; wait $!' sh env -i "$@"`
+	enterArgs := []string{"sh", "-c", enter, n.dir(), n.cgroup(), "PATH=" + nodePath, "HOME=/root", "THINKPOL_LAB=1"}
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "THINKPOL_LAB_") {
+			enterArgs = append(enterArgs, kv)
+		}
+	}
+	cmd := inHub(append(enterArgs, args...)...)
+	return exec.Command(cmd[0], cmd[1:]...)
 }
 
 // MustExec runs a command in the node, fails the test unless it exits 0,
@@ -100,36 +144,22 @@ func (n *Node) WriteFile(t testing.TB, path string, data []byte) {
 	}
 }
 
-// ExportFS writes the node's whole filesystem to w as a tar stream (docker
-// export), for checks on what a node leaves on disk. Mounted volumes such as
-// BinDir and SrcDir are not included. Tests read nodes' files this way or
-// through Exec, never through block devices.
-func (n *Node) ExportFS(ctx context.Context, w io.Writer) error {
-	cmd := exec.CommandContext(ctx, "docker", "export", n.Container)
-	var stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = w, &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s: docker export: %w: %s", n.Name, err, strings.TrimSpace(stderr.String()))
-	}
-	return nil
-}
-
-// Restart restarts a node that runs systemd (NodeSpec.Systemd), as a
-// reboot: systemd halts what runs, the container starts again with a
-// fresh /run, seals itself before systemd starts, and Restart returns once
-// systemd has booted (its state running or degraded). Its network
-// namespace is a new one; processes Start ran in the node are gone.
+// Restart reboots a node that runs systemd: systemd halts what runs, the
+// node starts again on its disk with a fresh /run and network namespace,
+// and Restart returns once systemd has booted. The kernel's boot id stays.
 func (n *Node) Restart(ctx context.Context) error {
-	if !n.lab.Topology.Nodes[n.lab.Topology.nodeIndex(n.Name)].Systemd {
-		return fmt.Errorf("%s: Restart is for a node that runs systemd", n.Name)
+	var script strings.Builder
+	// SIGRTMIN+3, systemd's halt. The switch's end of a link goes with the
+	// node's namespace, but not at once.
+	fmt.Fprintf(&script, "read -r pid < %[1]s/pid\nkill -37 \"$pid\"\nflock %[1]s/alive true\nfind %s -depth -type d -exec rmdir {} +\n", n.dir(), n.cgroup())
+	for _, network := range n.spec.Networks {
+		fmt.Fprintf(&script, "ip -n %s link del %s 2>/dev/null || :\n", n.lab.id, n.port(network))
 	}
-	if _, err := docker(ctx, "restart", "-t", "60", n.Container); err != nil {
-		return fmt.Errorf("%s: docker restart: %w", n.Name, err)
+	script.WriteString(startNodes(n))
+	if _, err := hubScript(ctx, script.String()); err != nil {
+		return fmt.Errorf("%s: restart: %w", n.Name, err)
 	}
-	if err := n.WaitBooted(ctx); err != nil {
-		return err
-	}
-	return n.lab.checkSealed(ctx, n)
+	return n.WaitBooted(ctx)
 }
 
 // WaitBooted waits until systemd in a node that runs it has booted: its
@@ -137,8 +167,8 @@ func (n *Node) Restart(ctx context.Context) error {
 // error.
 func (n *Node) WaitBooted(ctx context.Context) error {
 	for {
-		// --wait returns once the boot is done; it fails until systemd
-		// answers on its bus at all.
+		// --wait returns once the boot is done, but fails until systemd
+		// answers on its bus at all, which nothing announces.
 		res, _ := n.Exec(ctx, "systemctl", "is-system-running", "--wait")
 		switch state := strings.TrimSpace(res.Stdout); state {
 		case "running", "degraded":
@@ -150,7 +180,7 @@ func (n *Node) WaitBooted(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("%s: systemd not booted: %w", n.Name, ctx.Err())
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(50 * time.Millisecond):
 		}
 	}
 }
@@ -186,12 +216,13 @@ func (n *Node) Start(t testing.TB, args ...string) *Process {
 	return p
 }
 
-// spawn starts a command through docker exec. The command records its pid
-// so Stop can signal it: killing the docker client would leave it running.
+// spawn starts a command in the node, which records its pid so that Stop
+// can signal it.
 func (n *Node) spawn(stdout, stderr io.Writer, args ...string) (*Process, error) {
 	pidFile := fmt.Sprintf("/run/lab/proc-%d.pid", processSeq.Add(1))
 	script := `mkdir -p /run/lab && echo $$ > "$0" && exec "$@"`
-	cmd := exec.Command("docker", append([]string{"exec", n.Container, "sh", "-c", script, pidFile}, args...)...)
+	cmd := n.command(append([]string{"sh", "-c", script, pidFile}, args...)...)
+	cmd.WaitDelay = outputGrace
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	p := &Process{node: n, pidFile: pidFile, cmd: cmd, done: make(chan struct{})}
@@ -202,7 +233,10 @@ func (n *Node) spawn(stdout, stderr io.Writer, args ...string) (*Process, error)
 		return nil, fmt.Errorf("%s: start %s: %w", n.Name, strings.Join(args, " "), err)
 	}
 	go func() {
-		p.err = cmd.Wait()
+		// A process it left behind may hold its output open: not its error.
+		if p.err = cmd.Wait(); errors.Is(p.err, exec.ErrWaitDelay) {
+			p.err = nil
+		}
 		close(p.done)
 	}()
 	return p, nil

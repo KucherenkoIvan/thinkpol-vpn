@@ -25,7 +25,7 @@ import (
 // one keeps working.
 func TestASecondAgentChangesNothing(t *testing.T) {
 	t.Parallel()
-	l := internetPool.Acquire(t)
+	l := lab.Start(t, internetTopology)
 	server, devA, devB, inet := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(lab.Internet)
 	inetIP := inet.IPv4(lab.NetServers)
 	waitLog(t, inet.Start(t, "labdns", "-listen", ":53", "-a", domesticA, "-aaaa", "2001:db8:d::53"), "listening on :53/udp")
@@ -79,20 +79,21 @@ func secondAgentChangesNothing(t *testing.T, n *lab.Node, exit netip.Addr, extra
 	}
 	const markerFrom = "from 192.0.2.99 "
 	monitor := n.Start(t, "ip", "-o", "monitor", "link", "address", "route", "rule")
-	// marker adds and deletes a rule of its own, waits for the monitor to
-	// show both, and returns how much the monitor has said by then.
-	marker := func(pref string) int {
-		n.MustExec(t, "ip", "rule", "add", "pref", pref, "from", "192.0.2.99", "lookup", "main")
-		n.MustExec(t, "ip", "rule", "del", "pref", pref)
-		var out string
-		lab.Eventually(t, 10*time.Second, func() error {
-			out = monitor.Output()
-			if strings.Count(out, pref+":\t"+markerFrom) < 2 && strings.Count(out, pref+": "+markerFrom) < 2 {
+	// marker adds and deletes a rule of its own until the monitor shows it (it
+	// doesn't say when it began to listen), and returns how much the monitor
+	// has said by then.
+	marker := func(pref string) (said int) {
+		lab.Eventually(t, 30*time.Second, func() error {
+			n.MustExec(t, "ip", "rule", "add", "pref", pref, "from", "192.0.2.99", "lookup", "main")
+			n.MustExec(t, "ip", "rule", "del", "pref", pref)
+			out := monitor.Output()
+			said = strings.LastIndex(out, "\n") + 1
+			if !strings.Contains(out[:said], pref+":\t"+markerFrom) && !strings.Contains(out[:said], pref+": "+markerFrom) {
 				return fmt.Errorf("the monitor hasn't shown marker %s yet:\n%s", pref, out)
 			}
 			return nil
 		})
-		return len(out)
+		return said
 	}
 
 	before := state()

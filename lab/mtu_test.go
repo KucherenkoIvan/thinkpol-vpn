@@ -25,7 +25,7 @@ import (
 // them and the upload crosses.
 func TestTCPCrossesAUDPLinkOnAnMTU1450Underlay(t *testing.T) {
 	t.Parallel()
-	l := tunnelPool.Acquire(t)
+	l := lab.Start(t, tunnelTopology)
 	router, dev, server := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1)
 	router.MustExec(t, "sh", "-ec", fmt.Sprintf(`ip link set %s mtu 1450
 nft add table inet tp300
@@ -99,23 +99,19 @@ grep -q 'link_mtu: 1500' /tmp/m0/mtu1500.yaml`)
 func upload(t *testing.T, server, from *lab.Node, dst netip.Addr, n int, timeout time.Duration) int {
 	t.Helper()
 	pid := strings.TrimSpace(server.MustExec(t, "pgrep", "-f", "thinkpol worker"))
-	file := fmt.Sprintf("/tmp/upload-%d", time.Now().UnixNano())
-	server.Start(t, "nsenter", "--net=/proc/"+pid+"/ns/net", "sh", "-c",
-		`socat -u TCP4-LISTEN:5001,bind="$0",reuseaddr - | wc -c > "$1.part" && mv "$1.part" "$1"`, dst.String(), file)
-	lab.Eventually(t, 10*time.Second, func() error {
+	received := server.Start(t, "nsenter", "--net=/proc/"+pid+"/ns/net", "sh", "-c",
+		`socat -u TCP4-LISTEN:5001,bind="$0",reuseaddr - | wc -c`, dst.String())
+	lab.Eventually(t, 30*time.Second, func() error {
 		_, err := execRead(server, pollTimeout, "nsenter", "--net=/proc/"+pid+"/ns/net", "sh", "-c", `ss -H -lnt 'sport = :5001' | grep -q .`)
 		return err
 	})
 	_, _ = execResult(from, timeout+5*time.Second, "sh", "-c",
 		fmt.Sprintf(`head -c %d /dev/zero | timeout %d socat -u - TCP4:%s:5001`, n, int(timeout/time.Second), dst))
 	got := 0
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if out, err := execRead(server, pollTimeout, "cat", file); err == nil {
-			_, _ = fmt.Sscan(strings.TrimSpace(out), &got)
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
+	select {
+	case <-received.Done():
+		_, _ = fmt.Sscan(received.Output(), &got)
+	case <-time.After(5 * time.Second):
 	}
 	return got
 }

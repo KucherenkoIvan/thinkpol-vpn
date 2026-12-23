@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab/devicetest/evidence"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab/devicetest/plan"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab/devicetest/safety"
@@ -19,12 +21,16 @@ import (
 // the evidence a little later, and the run waits for it. Without one the
 // run says UNKNOWN, never a blank verdict.
 func TestWithoutTheHelpersAnswerTheEvidenceSays(t *testing.T) {
+	synctest.Test(t, withoutTheHelpersAnswer)
+}
+
+func withoutTheHelpersAnswer(t *testing.T) {
 	var term bytes.Buffer
 	ev, err := evidence.Create(t.TempDir(), "TP-900", time.Now(), &term)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &runner{ev: ev, deadmanWait: 300 * time.Millisecond}
+	r := &runner{ev: ev}
 	if res := r.resultFromEvidence(); res.Verdict != verdictUnknown || len(res.Notes) == 0 || !strings.Contains(term.String(), "waiting up to") {
 		t.Errorf("no result anywhere: %+v\n%s", res, term.String())
 	}
@@ -46,10 +52,9 @@ func TestWithoutTheHelpersAnswerTheEvidenceSays(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(ev.Path, "restore")); err != nil {
 		t.Fatal(err)
 	}
-	r.deadmanWait = 10 * time.Second
-	go func() { time.Sleep(700 * time.Millisecond); write("result-300.json", "LEFT") }()
+	go func() { bubble.Sleep(20 * time.Second); write("result-300.json", "LEFT") }()
 	start := time.Now()
-	if res := r.resultFromEvidence(); res.Verdict != "LEFT" || time.Since(start) > 5*time.Second {
+	if res := r.resultFromEvidence(); res.Verdict != "LEFT" || time.Since(start) > 25*time.Second {
 		t.Errorf("a result written while waiting: %+v after %v", res, time.Since(start))
 	}
 }

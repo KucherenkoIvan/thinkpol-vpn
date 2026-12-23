@@ -18,11 +18,10 @@ import (
 )
 
 // churnLinks is how many veth pairs the churn adds and deletes, one at a
-// time, each for churnStep; churnPrefix names them.
+// time; churnPrefix names them.
 const (
 	churnLinks  = 20
 	churnPrefix = "tpchurn"
-	churnStep   = 500 * time.Millisecond
 	// routeTableDebounce is the route table's coalescing window
 	// (routetable's debounce): a loop re-applies at least once per window.
 	routeTableDebounce = 200 * time.Millisecond
@@ -43,6 +42,8 @@ var ourRoute = func() *regexp.Regexp {
 	return regexp.MustCompile(strings.Join(alt, "|"))
 }()
 
+var pingReply = regexp.MustCompile(`bytes from \S+ icmp_seq=(\d+) `)
+
 // TestUnrelatedChurnLeavesThinkpolsRoutesAlone: device-a enforces its
 // route table (routes "all", the default rules) while veth pairs of no
 // one's come and go, with public addresses (never trusted on-link, so the
@@ -56,7 +57,7 @@ var ourRoute = func() *regexp.Regexp {
 // loop), and pings through the tunnel lose nothing.
 func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 	t.Parallel()
-	l := tunnelPool.Acquire(t)
+	l := lab.Start(t, tunnelTopology.WithCleanLinks("no ping may be lost during the churn"))
 	server, dev, router := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.Router)
 	space := newM0Space(t, router, server)
 	envelope, v1 := space.build(t)
@@ -129,7 +130,7 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 	// them because the monitor may subscribe after the first add.
 	marker := func(pref string) int {
 		var out string
-		lab.Eventually(t, 10*time.Second, func() error {
+		lab.Eventually(t, 30*time.Second, func() error {
 			dev.MustExec(t, "ip", "rule", "add", "pref", pref, "from", "192.0.2.250", "lookup", "main")
 			dev.MustExec(t, "ip", "rule", "del", "pref", pref)
 			out = monitor.Output()
@@ -142,16 +143,15 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 	}
 	from := marker("31998")
 
-	// Pings through the tunnel, started with the churn and lasting a few
-	// seconds past its end.
-	count := strconv.Itoa(int((churnLinks*churnStep + 5*time.Second) / (200 * time.Millisecond)))
+	// Pings through the tunnel, until after the churn's end.
 	pings := []*lab.Process{
-		dev.Start(t, "ping", "-q", "-n", "-i", "0.2", "-c", count, "-W", "2", s4.String()),
-		dev.Start(t, "ping", "-6", "-q", "-n", "-i", "0.2", "-c", count, "-W", "2", s6.String()),
+		dev.Start(t, "ping", "-n", "-i", "0.2", s4.String()),
+		dev.Start(t, "ping", "-6", "-n", "-i", "0.2", s6.String()),
 	}
 
 	var script strings.Builder
 	script.WriteString("set -e\n")
+	// Paced past the debounce, so that each change is applied on its own.
 	for i := range churnLinks {
 		name := churnPrefix + strconv.Itoa(i)
 		fmt.Fprintf(&script, "ip link add %s type veth peer name %sp\n", name, name)
@@ -166,11 +166,22 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 	churnStart := time.Now()
 	dev.MustExec(t, "sh", "-c", script.String())
 	t.Logf("the churn took %s", time.Since(churnStart).Round(time.Millisecond))
+	replies := func(p *lab.Process) [][]string { return pingReply.FindAllStringSubmatch(p.Output(), -1) }
 	for _, p := range pings {
-		select {
-		case <-p.Done():
-			t.Errorf("a ping ended before the churn did: it didn't cover it:\n%s", p.Output())
-		default:
+		during := len(replies(p))
+		// An answer to a ping sent since then: those before it are due.
+		lab.Eventually(t, 30*time.Second, func() error {
+			if len(replies(p)) < during+2 {
+				return fmt.Errorf("no ping through the tunnel is answered after the churn:\n%s", p.Output())
+			}
+			return nil
+		})
+		_ = p.Stop() // ended by a signal: its exit status says nothing
+		for i, got := range replies(p) {
+			if want := strconv.Itoa(i + 1); got[1] != want {
+				t.Errorf("a ping through the tunnel lost packets during the churn: reply %s where %s should be:\n%s", got[1], want, p.Output())
+				break
+			}
 		}
 	}
 
@@ -214,7 +225,7 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 		}
 		return nil
 	})
-	time.Sleep(10 * routeTableDebounce)
+	time.Sleep(10 * routeTableDebounce) //nolint:forbidigo // nothing may happen now
 	if quiet := counters(); quiet[change] != settled[change] {
 		t.Errorf("%s grew by %d in %s after the churn: the route table keeps re-applying", change, quiet[change]-settled[change], 10*routeTableDebounce)
 	}
@@ -231,22 +242,6 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 		split = append(split, fmt.Sprintf("events.%s +%d", name, grown[localapi.EventsPrefix+name]-was[localapi.EventsPrefix+name]))
 	}
 	t.Logf("over %d links' churn: %s", churnLinks, strings.Join(split, ", "))
-
-	transmitted := regexp.MustCompile(`(\d+) packets transmitted, (\d+) received`)
-	for _, p := range pings {
-		select {
-		case <-p.Done():
-		case <-time.After(time.Minute):
-			t.Fatalf("a ping still running a minute after the churn:\n%s", p.Output())
-		}
-		m := transmitted.FindStringSubmatch(p.Output())
-		if m == nil {
-			t.Fatalf("ping: %v\n%s", p.Err(), p.Output())
-		}
-		if m[1] != m[2] || m[1] == "0" {
-			t.Errorf("ping through the tunnel lost packets during the churn: %s transmitted, %s received:\n%s", m[1], m[2], p.Output())
-		}
-	}
 
 	_ = monitor.Stop() // ended by a signal: its exit status says nothing
 	var seen []string

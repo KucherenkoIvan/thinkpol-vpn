@@ -89,13 +89,8 @@ These are not user-facing. They are read by the lab tooling and by tests, and by
 | `THINKPOL_LAB` | tests, `thinkpol` | set in lab nodes; tests that need root or namespaces skip without it; `thinkpol` reads the next two only with it set to 1 |
 | `THINKPOL_LAB_MAP_POLL` | `thinkpol`, in a lab node only | how often the map file is checked, 100 ms to 1 h; another value stops `up`; SIGHUP still reads it at once |
 | `THINKPOL_LAB_KILL_SWITCH_REAPPLY` | `thinkpol`, in a lab node only | the kill switch's re-apply period, 1 s to under 10 s, its direct destinations expiring after three periods; anything else is the defaults (10 s, 30 s) |
-| `THINKPOL_LAB_PROJECT` | lab | replaces the checkout part of Compose project names |
-| `THINKPOL_LAB_RUN` | lab, Makefile | the run id in test and gotest labs' names; `make lab-test` sets one |
-| `THINKPOL_LAB_KEEP` | lab, Makefile | a failed test's lab stays up |
-| `THINKPOL_LAB_MAX_LABS` | lab | lab slots at once (default 12) |
-| `THINKPOL_LAB_SUBNET_POOL` | lab | IPv4 range for lab networks |
+| `THINKPOL_LAB_KEEP` | lab | a failed test's lab stays up |
 | `THINKPOL_LAB_PERF` | tests | performance gates run only with it |
-| `THINKPOL_LAB_GOARCH` | lab | architecture to build for |
 
 All of these are documented in lab/README.md "Environment", except `THINKPOL_LAB` itself, which is documented in AGENTS.md.
 

@@ -138,7 +138,7 @@ func (c *Capture) readStream(r io.Reader) {
 			c.setErr(err)
 			return
 		}
-		pkt.Network = c.node.ifaces[pkt.Ifindex]
+		pkt.Network = c.node.networkAt(pkt.Ifindex)
 		c.mu.Lock()
 		c.packets = append(c.packets, pkt)
 		close(c.changed)

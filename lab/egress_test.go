@@ -27,7 +27,7 @@ import (
 // nothing, and leaves its host's network alone (TP-111).
 func TestEgressThroughAnExit(t *testing.T) {
 	t.Parallel()
-	l := standardPool.Acquire(t)
+	l := lab.Start(t, lab.Standard())
 	s1, s2, devA, inet := l.Node(lab.Server1), l.Node(lab.Server2), l.Node(lab.DeviceA), l.Node(lab.Internet)
 	inet4, exit4 := inet.IPv4(lab.NetServers), s2.IPv4(lab.NetServers)
 	// The lab's IPv6 is unique local, which is no internet to an exit:
@@ -137,7 +137,7 @@ func TestEgressThroughAnExit(t *testing.T) {
 		return nil
 	})
 	// IPv6 through an exit without IPv6, refused at once by curl's own
-	// clock: a loaded host's docker exec takes seconds of its own.
+	// clock.
 	out := noFetch(url6, 10*time.Second, "-w", "time_total=%{time_total}\n")
 	if took, ok := curlTook(out); !ok || took > 3*time.Second {
 		t.Errorf("IPv6 refused after %v by curl's clock (read %v), want at once: %s", took, ok, out)
@@ -226,7 +226,8 @@ func TestEgressThroughAnExit(t *testing.T) {
 			t.Errorf("%s listens:\n%s", name, out)
 		}
 		noPing(t, devA, "-c", "2", "-W", "1", server2.String())
-		web := inet.Capture(t, "tcp port 80 or icmp")
+		// New connections: an old one's last packets may come late.
+		web := inet.Capture(t, "tcp[tcpflags] & tcp-syn != 0 or icmp")
 		for range 3 {
 			noFetch(url4, 3*time.Second)
 		}

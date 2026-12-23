@@ -4,7 +4,7 @@ How the disguise is judged, and how what the lab can't show is tested on real de
 
 ## Censor lab
 
-The test suite: Docker containers for devices, servers, an "internet" target and a real site for camouflage, joined by a router. The router is where a censor would sit: it adds delay, loss and a rate limit, and captures what crosses.
+The test suite: devices, servers, an "internet" target and a real site for camouflage, each a set of Linux namespaces inside one Docker container, joined by a router. The links delay, lose and limit unless a test says why not. The router is where a censor would sit: it captures what crosses.
 
 The lab has no censor of its own (owner, 2026-12-22): one we write tests our own guesses. Three checks judge the disguise instead:
 

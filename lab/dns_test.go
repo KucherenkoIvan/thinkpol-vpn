@@ -23,7 +23,7 @@ import (
 // and stopping puts the OS's configuration back, after a crash too.
 func TestDNSFollowsTheRules(t *testing.T) {
 	t.Parallel()
-	l := internetPool.Acquire(t)
+	l := lab.Start(t, internetTopology)
 	server, devA, devB, inet := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(lab.Internet)
 	inetIP := inet.IPv4(lab.NetServers)
 	domestic, foreign := startResolvers(t, inet)
@@ -133,7 +133,7 @@ func TestDNSFollowsTheRules(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), execTimeout)
 		defer cancel()
 		// Only resolvectl's own refusal, naming the link, shows resolved
-		// dropped the TUN; any other failure (docker, a timeout) shows nothing.
+		// dropped the TUN; any other failure shows nothing.
 		if out, err := devB.Exec(ctx, "resolvectl", "dns", "thinkpol0"); err == nil {
 			t.Errorf("resolved still has the TUN: %s", out.Stdout)
 		} else if out.ExitCode != 1 || !strings.Contains(out.Stderr, `Failed to resolve interface "thinkpol0"`) {
@@ -185,7 +185,7 @@ func TestDNSFollowsTheRules(t *testing.T) {
 // nothing; the domestic resolver is never asked a tunnel or overlay name.
 func TestDNSFollowsTheRulesOnAServerExit(t *testing.T) {
 	t.Parallel()
-	l := internetPool.Acquire(t)
+	l := lab.Start(t, internetTopology)
 	server, devA, inet := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.Internet)
 	inetIP := inet.IPv4(lab.NetServers)
 	domestic, foreign := startResolvers(t, inet)

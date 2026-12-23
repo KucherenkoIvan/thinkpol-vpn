@@ -17,20 +17,16 @@ RUN git init -q /ndpi && cd /ndpi \
  && ./autogen.sh && ./configure && make -j4 && cp example/ndpiReader /go/bin/
 
 FROM debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
-# Not org.thinkpol.lab: containers inherit image labels, and that one marks
-# what tear-down may remove.
-LABEL org.thinkpol.lab.image="1"
 # wireguard-tools: wg, to read handshakes and keys, and to run kernel
 # WireGuard as the control the outside tools must catch; openssl and socat:
 # TLS and TCP peers; nginx: the camouflage site, pinned, as its answers are
 # what a prober compares ours with (Debian drops a pinned revision when it
 # ships the next one: re-pin); netcat: raw TCP and UDP; dbus-daemon and
 # systemd-resolved: a device whose OS resolves through resolved (started by
-# the tests that need it, never by the image); conntrack: the pool's reset
-# empties the table between tests.
+# the tests that need it, never by the image).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      iproute2 nftables iputils-ping tcpdump curl ca-certificates procps conntrack \
+      iproute2 nftables iputils-ping tcpdump curl ca-certificates procps \
       wireguard-tools openssl \
       nginx=1.22.1-9+deb12u12 netcat-openbsd socat \
       dbus-daemon systemd-resolved \
@@ -77,3 +73,5 @@ RUN mkdir -p /etc/lab/ca /etc/lab/camouflage \
       -CAcreateserial -days 3650 -extfile /etc/lab/camouflage/ext.cnf -out /etc/lab/camouflage/cert.pem 2>/dev/null \
  && cp /etc/lab/ca/ca.crt /usr/local/share/ca-certificates/thinkpol-lab-ca.crt \
  && update-ca-certificates
+# Stock Xray 26.3.27, which the reality package's dialer is checked against.
+COPY --from=ghcr.io/xtls/xray-core:26.3.27@sha256:592ec4d11f656db95598d01e76dbcc6e002d67360b96a5436500a938230f52c7 /usr/local/bin/xray /usr/bin/xray

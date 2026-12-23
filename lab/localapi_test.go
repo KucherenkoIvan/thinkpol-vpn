@@ -50,7 +50,7 @@ func cli(t *testing.T, n *lab.Node, args []string) (lab.Result, error) {
 // else nothing. No status shows a public address or a key.
 func TestLocalAPI(t *testing.T) {
 	t.Parallel()
-	l := twoDevicePool.Acquire(t)
+	l := lab.Start(t, twoDeviceTopology)
 	server, devA, devB := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB)
 	space := newM0Space(t, l.Node(lab.Router), server)
 	envelope, _ := space.build(t)
@@ -294,7 +294,7 @@ func TestLocalAPI(t *testing.T) {
 // carries on throughout.
 func TestDisconnectLeavesNothingBehind(t *testing.T) {
 	t.Parallel()
-	l := internetPool.Acquire(t)
+	l := lab.Start(t, internetTopology)
 	server, devA, devB, inet := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(lab.Internet)
 	inetIP := inet.IPv4(lab.NetServers)
 	startResolvers(t, inet)
@@ -477,11 +477,5 @@ func addrOn(n *lab.Node, network string) (addrs []string, ok bool) {
 		}
 	}()
 	a := n.Addr(network)
-	if a.IPv4.IsValid() {
-		addrs = append(addrs, a.IPv4.String())
-	}
-	if a.IPv6.IsValid() {
-		addrs = append(addrs, a.IPv6.String())
-	}
-	return addrs, true
+	return []string{a.IPv4.String(), a.IPv6.String()}, true
 }

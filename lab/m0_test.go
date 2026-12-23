@@ -36,11 +36,12 @@ func TestM0(t *testing.T) {
 }
 
 // burstSize is the payload of the pings whose datagrams are counted: far
-// above anything the data plane sends on its own (keepalives, probes).
-const burstSize, burstCount = 1200, 20
+// above anything the data plane sends on its own (keepalives, probes). At least burstArrives of burstCount
+// come back over links that lose 1% on a round trip.
+const burstSize, burstCount, burstArrives = 1200, 20, 15
 
 func testM0(t *testing.T, ipv6 bool) {
-	l := twoDevicePool.Acquire(t)
+	l := lab.Start(t, twoDeviceTopology)
 	server, devA, devB, router := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(lab.Router)
 	space := newM0Space(t, l.Node(lab.Router), server)
 	underlay := func(n *lab.Node, network string) netip.Addr {
@@ -262,22 +263,8 @@ func (c datagramCounts) String() string {
 }
 
 // burst pings to from a node burstCount times with burstSize payloads and
-// counts the large datagrams captured at server-1. A burst that loses a
-// reply is tried once more.
+// counts the large datagrams captured at server-1.
 func burst(t *testing.T, server, from *lab.Node, to, serverU netip.Addr, nodes map[string]netip.Addr) datagramCounts {
-	t.Helper()
-	c := burstOnce(t, server, from, to, serverU, nodes)
-	if c.received < burstCount {
-		t.Logf("ping %s: %d of %d replies, once more", to, c.received, burstCount)
-		c = burstOnce(t, server, from, to, serverU, nodes)
-	}
-	if c.received < burstCount {
-		t.Errorf("ping %s: %d of %d replies", to, c.received, burstCount)
-	}
-	return c
-}
-
-func burstOnce(t *testing.T, server, from *lab.Node, to, serverU netip.Addr, nodes map[string]netip.Addr) datagramCounts {
 	t.Helper()
 	capture := server.Capture(t, "udp port 4500")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -289,6 +276,9 @@ func burstOnce(t *testing.T, server, from *lab.Node, to, serverU netip.Addr, nod
 		t.Fatalf("ping %s:\n%s%s", to, res.Stdout, res.Stderr)
 	}
 	counts.received, _ = strconv.Atoi(m[1])
+	if counts.received < burstArrives {
+		t.Errorf("ping %s: %d of %d replies", to, counts.received, burstCount)
+	}
 	for _, p := range complete(t, capture) {
 		if p.Network != lab.NetServers || len(p.Payload) < burstSize {
 			continue
@@ -331,7 +321,7 @@ func checkNoDirect(t *testing.T, pkts []lab.Packet, self, other *lab.Node, serve
 			sent++
 		}
 	}
-	if sent < 2*burstCount {
+	if sent < 2*burstArrives {
 		t.Errorf("%s sent only %d datagrams to server-1; the capture proves nothing", self.Name, sent)
 	}
 	t.Logf("%s: %d datagrams sent to server-1 at %s; %d packets to or from %s's addresses %v (multicast ICMPv6 and IGMP aside)", self.Name, sent, serverU, direct, other.Name, otherAddrs)
@@ -389,7 +379,7 @@ func checkNoWireGuard(t *testing.T, pkts []lab.Packet, serverU netip.Addr) {
 	}
 	// The router sees each datagram twice. The bursts alone: 2 direct ones
 	// (request and reply cross once each) and 2 relayed ones (twice each).
-	if want := 2 * (2*2 + 2*4) * burstCount; burstSized < want {
+	if want := 2 * (2*2 + 2*4) * burstArrives; burstSized < want {
 		t.Fatalf("the router saw %d burst-sized datagrams of the data plane, want at least %d: the capture proves nothing", burstSized, want)
 	}
 	if pkts[first].Dst != serverU || pkts[first].Outgoing {
@@ -411,18 +401,18 @@ func family(a netip.Addr) string {
 // alike.
 func TestCaptureFlagsRawWireGuard(t *testing.T) {
 	t.Parallel()
-	l := tunnelPool.Acquire(t)
+	l := lab.Start(t, tunnelTopology)
 	dev, server, router := l.Node(lab.DeviceA), l.Node(lab.Server1), l.Node(lab.Router)
 	c := router.Capture(t, "udp port 51820")
 
 	keys := map[*lab.Node]string{}
 	for _, n := range []*lab.Node{dev, server} {
-		n.MustExec(t, "sh", "-ec", "umask 077 && wg genkey > /tmp/wg.key")
-		keys[n] = strings.TrimSpace(n.MustExec(t, "sh", "-ec", "wg pubkey < /tmp/wg.key"))
+		n.MustExec(t, "sh", "-ec", "mkdir -p /etc/wireguard && umask 077 && wg genkey > /etc/wireguard/wg.key")
+		keys[n] = strings.TrimSpace(n.MustExec(t, "sh", "-ec", "wg pubkey < /etc/wireguard/wg.key"))
 	}
 	setup := func(n, peer *lab.Node, own, peerOverlay string, endpoint ...string) {
 		n.MustExec(t, "ip", "link", "add", "wg0", "type", "wireguard")
-		args := []string{"wg", "set", "wg0", "private-key", "/tmp/wg.key", "listen-port", "51820", "peer", keys[peer], "allowed-ips", peerOverlay + "/32"}
+		args := []string{"wg", "set", "wg0", "private-key", "/etc/wireguard/wg.key", "listen-port", "51820", "peer", keys[peer], "allowed-ips", peerOverlay + "/32"}
 		n.MustExec(t, append(args, endpoint...)...)
 		n.MustExec(t, "ip", "addr", "add", own+"/24", "dev", "wg0")
 		n.MustExec(t, "ip", "link", "set", "wg0", "up")

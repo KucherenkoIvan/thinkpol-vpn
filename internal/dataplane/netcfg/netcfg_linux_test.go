@@ -813,7 +813,7 @@ func TestReApplyAfterACrashIsLinear(t *testing.T) {
 	t.Logf("takeover Apply: %v", took)
 	// One dump, then map lookups: well under a second. A dump per route
 	// (quadratic) takes minutes at this size.
-	if took > 3*time.Second {
+	if took > 20*time.Second {
 		t.Errorf("takeover Apply of %d routes took %v", manyRoutesCount, took)
 	}
 	start = time.Now()

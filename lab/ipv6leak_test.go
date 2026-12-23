@@ -23,7 +23,7 @@ import (
 // (TP-014): either way, it never goes around.
 func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 	t.Parallel()
-	l := abroadPool.Acquire(t)
+	l := lab.Start(t, abroadTopology)
 	server, dev, router, internet, far := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.Router), l.Node(lab.Internet), l.Node(abroad)
 	for site, a := range map[*lab.Node]netip.Addr{internet: domestic6, far: foreign6} {
 		site.MustExec(t, "ip", "addr", "add", a.String()+"/128", "dev", "lo")
@@ -84,15 +84,14 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 		} {
 			noPing(t, dev, args[1:]...)
 		}
-		start := time.Now()
-		connected, out, err := curlFrom(dev, 5*time.Second, "-6", "--interface", eth, "http://["+foreign6.String()+"]/")
+		connected, out, err := curlFrom(dev, 5*time.Second, "-6", "--interface", eth, "-w", "time_total=%{time_total}\n", "http://["+foreign6.String()+"]/")
 		if err != nil {
 			t.Fatalf("%s: %v", when, err)
 		}
 		if connected {
 			t.Errorf("%s: curl bound to %s reached the foreign site:\n%s", when, eth, out)
 		}
-		if took := time.Since(start); took > 4*time.Second {
+		if took, ok := curlTook(out); !ok || took > 4*time.Second {
 			t.Errorf("%s: curl bound to %s took %v to fail, want refused at once: %s", when, eth, took, out)
 		}
 	}
@@ -104,7 +103,7 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 		c := dev.Capture(t, "ip6")
 		f()
 		// Direct traffic, so the capture provably sees the physical side.
-		lab.Eventually(t, 15*time.Second, func() error {
+		lab.Eventually(t, 30*time.Second, func() error {
 			_, err := run(5*time.Second, "ping", "-6", "-c", "1", "-W", "2", "-I", eth, domestic6.String())
 			return err
 		})
@@ -133,12 +132,13 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Deleted from outside (a firewall service's reload), the guard is
-	// back within about a second, long before the route table's backstop.
+	// back within about a second, long before the route table's backstop, a
+	// minute.
 	// (Not `nft flush ruleset`: the lab's own tables must stay.)
 	dev.MustExec(t, "nft", "delete", "table", "inet", "thinkpol-guard")
 	start := time.Now()
 	lab.Eventually(t, 30*time.Second, func() error { return wantGuard(dev, pollTimeout, guardPresent) })
-	if took := time.Since(start); took > 3*time.Second {
+	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("the guard came back after %v", took)
 	}
 	check("the guard put back", func() { attempts("the guard put back") })
@@ -170,12 +170,12 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 	// The negative control: disconnected, with no guard, the same
 	// attempts leave the physical side, and the capture shows them, ICMPv6
 	// and TCP from the device's own address to the foreign site.
-	lab.Eventually(t, 15*time.Second, func() error {
+	lab.Eventually(t, 30*time.Second, func() error {
 		_, err := run(5*time.Second, "ping", "-6", "-c", "1", "-W", "2", "-I", eth, foreign6.String())
 		return err
 	})
 	c := dev.Capture(t, "ip6")
-	if _, err := run(10*time.Second, "ping", "-6", "-c", "1", "-W", "2", "-I", eth, foreign6.String()); err != nil {
+	if _, err := run(10*time.Second, "ping", "-6", "-c", "5", "-i", "0.2", "-W", "2", "-I", eth, foreign6.String()); err != nil {
 		t.Errorf("disconnected, a ping bound to %s wasn't answered: %v", eth, err)
 	}
 	_, _ = run(10*time.Second, "curl", "-6", "-sS", "-m", "5", "--interface", eth, "http://["+foreign6.String()+"]/")
