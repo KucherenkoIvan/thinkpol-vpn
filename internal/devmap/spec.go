@@ -116,6 +116,8 @@ type Path struct {
 	Nodes []int
 	Hops  []Pos
 	Pos   Pos
+	// Fastest: the first node, a device, picks the fastest second one.
+	Fastest bool
 }
 
 // Pos is 1-based; zero when unknown.
@@ -288,15 +290,24 @@ type rawPath struct {
 	hops []rawHop
 }
 
-// rawHop is one node, or a list of them in the order to use.
+// rawHop is one node, or a list of them: in the order to use, or in a mapping
+// under fastest.
 type rawHop struct {
-	pos   Pos
-	list  bool
-	nodes []scalar
+	pos           Pos
+	list, fastest bool
+	nodes         []scalar
 }
 
 func (h *rawHop) UnmarshalYAML(node ast.Node) error {
 	h.pos = posOf(node)
+	if _, h.fastest = node.(ast.MapNode); h.fastest {
+		var f struct {
+			Fastest []scalar `yaml:"fastest"`
+		}
+		err := yaml.NodeToValue(node, &f, yaml.Strict())
+		h.list, h.nodes = true, f.Fastest
+		return err
+	}
 	if _, h.list = node.(*ast.SequenceNode); h.list {
 		return yaml.NodeToValue(node, &h.nodes, yaml.Strict())
 	}
@@ -896,7 +907,7 @@ func (c *checker) paths(s *Spec, raw []rawPath, byName map[string]int) {
 		}
 		var paths []Path
 		for _, p := range combinations(hops) {
-			p.Pos = rp.pos
+			p.Pos, p.Fastest = rp.pos, rp.hops[1].fastest
 			reversed := slices.Clone(p.Nodes)
 			slices.Reverse(reversed)
 			key, reverse := fmt.Sprint(p.Nodes), fmt.Sprint(reversed)
@@ -940,6 +951,8 @@ func (c *checker) pathHops(s *Spec, rp rawPath, byName map[string]int) ([][]memb
 			continue
 		case len(h.nodes) == 0:
 			fail(h.pos, "an empty list of nodes")
+		case h.fastest && k != 1:
+			fail(h.pos, "fastest is for the entries of a device: the hop after the path's first node")
 		}
 		for _, v := range h.nodes {
 			name, valid := c.value(v)
@@ -959,6 +972,9 @@ func (c *checker) pathHops(s *Spec, rp rawPath, byName map[string]int) ([][]memb
 	}
 	if !ok {
 		return nil, false
+	}
+	if from, to := s.Nodes[hops[0][0].node], s.Nodes[hops[len(hops)-1][0].node]; rp.hops[1].fastest && (from.Kind != netmap.NodeDevice || to.Kind != netmap.NodeServer) {
+		fail(rp.hops[1].pos, "fastest needs a path from a device to a server: the device picks, and the server follows")
 	}
 	for _, h := range hops[1 : len(hops)-1] {
 		for _, m := range h {

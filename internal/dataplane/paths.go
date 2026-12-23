@@ -31,7 +31,7 @@ func PathConfigFrom(s netmap.Section, reg *transport.Registry) PathConfig {
 	}
 	b.links(s.Links, reg)
 	b.routes(s.Routes)
-	b.peers(s.Peers)
+	b.peers(s.Peers, s.Node.Kind == netmap.NodeDevice)
 	return b.c
 }
 
@@ -103,11 +103,11 @@ func (b *pathConfigBuilder) routes(routes []netmap.Route) {
 			b.skip(r.Destination, ItemRoute, ReasonNoNextHop, nil)
 			continue
 		}
-		b.c.Table.Routes = append(b.c.Table.Routes, path.Route{Destination: path.NodeID(r.Destination), NextHops: next})
+		b.c.Table.Routes = append(b.c.Table.Routes, path.Route{Destination: path.NodeID(r.Destination), NextHops: next, Follow: r.Follow})
 	}
 }
 
-func (b *pathConfigBuilder) peers(peers []netmap.Peer) {
+func (b *pathConfigBuilder) peers(peers []netmap.Peer, device bool) {
 	for _, p := range peers {
 		if p.ID.IsZero() || p.ID == b.self {
 			b.skip(p.ID, ItemPeer, ReasonNotANode, nil)
@@ -117,7 +117,7 @@ func (b *pathConfigBuilder) peers(peers []netmap.Peer) {
 		for _, pp := range p.Paths {
 			first = append(first, pp.FirstHop)
 		}
-		peer := path.Peer{ID: path.NodeID(p.ID), FirstHops: b.hops(p.ID, first)}
+		peer := path.Peer{ID: path.NodeID(p.ID), FirstHops: b.hops(p.ID, first), Fastest: p.Fastest && device, Follow: p.Fastest && !device}
 		if len(peer.FirstHops) == 0 {
 			b.skip(p.ID, ItemPeer, ReasonNoPath, nil)
 		}

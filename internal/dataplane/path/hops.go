@@ -158,10 +158,8 @@ func (c *hopChoice) byToken(token uint64) NodeID {
 
 func (c *hopChoice) has(hop NodeID) bool { return slices.Contains(*c.hops.Load(), hop) }
 
-// setHops forgets what is known of the hops that are gone.
+// setHops forgets what is known of the hops that are gone. Callers hold c.mu.
 func (c *hopChoice) setHops(hops []NodeID) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.hops.Store(&hops)
 	for h := range c.trials {
 		if !slices.Contains(hops, h) {
@@ -188,14 +186,7 @@ func (c *hopChoice) probe(n *Node, src, hop NodeID) {
 		_, _ = rand.Read(b[:])
 		t.token = binary.BigEndian.Uint64(b[:])
 	}
-	b := getBuf()
-	f := (*b)[:HeaderSize+keepaliveSize]
-	clear(f)
-	putHeader(f, header{hopLimit: n.opts.HopLimit, dst: c.to, src: src})
-	f[HeaderSize] = msgProbe
-	binary.BigEndian.PutUint64(f[HeaderSize+4:], t.token)
-	*b = f
-	l.send(b)
+	l.send(pathProbe(header{hopLimit: n.opts.HopLimit, dst: c.to, src: src}, t.token, NodeID{}))
 }
 
 // upLink is nil unless a link to hop is up.
@@ -235,6 +226,10 @@ func (n *Node) handlePathMessage(l *link, h header, b *[]byte) {
 		case m[0] == msgProbe:
 			n.answer(l, b, msgAnswer, n.opts.HopLimit)
 			return
+		case measuredVia(m) != NodeID{}:
+			if m[0] == msgAnswer && measuredVia(m) == l.nb.id {
+				ps.measured(token, l.nb.id, now)
+			}
 		default:
 			ps.probed(n, token, m[0] == msgAnswer, now)
 		}
@@ -246,6 +241,7 @@ func (n *Node) handlePathMessage(l *link, h header, b *[]byte) {
 
 func (n *Node) relayPathMessage(l *link, h header, b *[]byte, token uint64, now int64) {
 	m := (*b)[HeaderSize:]
+	via := measuredVia(m)
 	routes := *n.routes.Load()
 	back := routes[h.src]
 	known := back != nil && back.has(l.nb.id)
@@ -266,7 +262,9 @@ func (n *Node) relayPathMessage(l *link, h header, b *[]byte, token uint64, now 
 	h.hopLimit--
 	switch m[0] {
 	case msgProbe:
-		back.cameFrom(n, l.nb.id, now)
+		if via == (NodeID{}) {
+			back.cameFrom(n, l.nb.id, now)
+		}
 	case msgAnswer:
 		if back.answered(l.nb.id, token) {
 			putBuf(b)
@@ -284,7 +282,9 @@ func (n *Node) relayPathMessage(l *link, h header, b *[]byte, token uint64, now 
 		}
 	}
 	var to *link
-	if rs := routes[h.dst]; rs != nil {
+	if rs := routes[h.dst]; rs != nil && m[0] != msgProbe && rs.has(via) {
+		to = n.upLink(via)
+	} else if rs != nil {
 		to = rs.pick(n, l.nb.id, h.src)
 	}
 	switch {
@@ -309,7 +309,10 @@ func (n *Node) answer(l *link, b *[]byte, kind, hopLimit byte) {
 	l.send(b)
 }
 
-type routeState struct{ hopChoice }
+type routeState struct {
+	hopChoice
+	follows bool // under mu: Route.Follow
+}
 
 // pick never sends a packet back to the neighbor it came from. A relay's next
 // hop carries every source's packets.
@@ -317,7 +320,7 @@ func (rs *routeState) pick(n *Node, from, src NodeID) *link {
 	now := n.now()
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	hop := rs.choose(n, now, src, NodeID{}, from, false)
+	hop := rs.choose(n, now, src, NodeID{}, from, rs.follows)
 	nb := n.lookupNeighbor(hop)
 	if nb == nil {
 		return nil

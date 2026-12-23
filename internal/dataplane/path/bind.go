@@ -21,6 +21,11 @@ type Peer struct {
 	// FirstHops are in priority order: adjacent nodes that route the rest of the
 	// way, or the peer itself when it is adjacent.
 	FirstHops []NodeID
+	// Fastest: this end picks the hop and the peer follows; the one with the
+	// shortest round trip to the peer goes first (doc.go, "The fastest entry").
+	Fastest bool
+	// Follow: the peer picks.
+	Follow bool
 }
 
 var (
@@ -116,10 +121,16 @@ func (n *Node) SetPeers(set map[*Bind][]Peer) error {
 			}
 			ps := old[p.ID]
 			if ps == nil {
-				ps = &peerState{hopChoice: hopChoice{to: p.ID}, follows: bytes.Compare(n.id[:], p.ID[:]) > 0}
+				ps = &peerState{hopChoice: hopChoice{to: p.ID}}
 				ps.bind.Store(b)
 			}
-			ps.setHops(n.cleanHops(p.FirstHops))
+			ps.mu.Lock()
+			ps.follows = p.Follow || !p.Fastest && bytes.Compare(n.id[:], p.ID[:]) > 0
+			if ps.measuring.on = p.Fastest; !p.Fastest {
+				ps.best = NodeID{}
+			}
+			ps.setHops(withFirst(n.cleanHops(p.FirstHops), ps.best))
+			ps.mu.Unlock()
 			next[p.ID] = ps
 		}
 		b.peers.Store(&next)
@@ -333,8 +344,9 @@ func (b *Bind) ParseEndpoint(s string) (conn.Endpoint, error) {
 
 type peerState struct {
 	hopChoice
-	follows bool // this node's id is the higher of the pair
-	bind    atomic.Pointer[Bind]
+	follows bool // under mu: the peer leads
+	measuring
+	bind atomic.Pointer[Bind]
 
 	// Under mu. asked is when the first packet that nothing answered was sent
 	// (0: none is); at due it is probed for, or its hop given up on.
@@ -408,6 +420,7 @@ func (ps *peerState) route(n *Node, pe *peerEndpoint, cookies, asks bool) *link 
 	if !cookies {
 		ps.use(n, hop, now)
 		if asks {
+			ps.measure(n, now)
 			ps.ask(n, now)
 		}
 	}

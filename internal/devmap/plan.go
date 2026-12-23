@@ -287,7 +287,7 @@ func (p *planner) addPeersAndRoutes() error {
 	s := p.s
 	// A path's ends are peers, each with its neighbour on the path as a first
 	// hop; every node in between routes to both ends through its neighbours.
-	addPeer := func(at, peer, firstHop int) {
+	addPeer := func(at, peer, firstHop int, fastest bool) {
 		sec := &p.sections[at]
 		j := slices.IndexFunc(sec.Peers, func(pp netmap.Peer) bool { return pp.ID == p.ids[peer] })
 		if j < 0 {
@@ -301,22 +301,23 @@ func (p *planner) addPeersAndRoutes() error {
 		if hop := (netmap.Path{FirstHop: p.ids[firstHop]}); !slices.Contains(sec.Peers[j].Paths, hop) {
 			sec.Peers[j].Paths = append(sec.Peers[j].Paths, hop)
 		}
+		sec.Peers[j].Fastest = sec.Peers[j].Fastest || fastest
 	}
 	routes := forwarding{}
 	for _, path := range s.Paths {
 		a, b := path.Nodes[0], path.Nodes[len(path.Nodes)-1]
-		addPeer(a, b, path.Nodes[1])
-		addPeer(b, a, path.Nodes[len(path.Nodes)-2])
+		addPeer(a, b, path.Nodes[1], path.Fastest)
+		addPeer(b, a, path.Nodes[len(path.Nodes)-2], path.Fastest)
 		for h := 1; h < len(path.Nodes)-1; h++ {
-			routes.add(path.Nodes[h], b, path.Nodes[h+1], path.Pos)
-			routes.add(path.Nodes[h], a, path.Nodes[h-1], path.Pos)
+			routes.add(path.Nodes[h], b, path.Nodes[h+1], path.Pos, false)
+			routes.add(path.Nodes[h], a, path.Nodes[h-1], path.Pos, path.Fastest && h == 2) // its next hop is an entry
 		}
 	}
 	if err := routes.checkLoops(s); err != nil {
 		return err
 	}
 	for _, r := range routes {
-		route := netmap.Route{Destination: p.ids[r.dest]}
+		route := netmap.Route{Destination: p.ids[r.dest], Follow: r.follow}
 		for _, h := range r.next {
 			route.NextHops = append(route.NextHops, p.ids[h])
 		}
@@ -435,16 +436,19 @@ type forwarding []route
 type route struct {
 	at, dest int
 	next     []int
+	follow   bool // netmap.Route.Follow
 	from     []Pos
 }
 
-func (f *forwarding) add(at, dest, next int, from Pos) {
+func (f *forwarding) add(at, dest, next int, from Pos, follow bool) {
 	j := slices.IndexFunc(*f, func(r route) bool { return r.at == at && r.dest == dest })
 	if j < 0 {
 		*f = append(*f, route{at: at, dest: dest})
 		j = len(*f) - 1
 	}
-	if r := &(*f)[j]; !slices.Contains(r.next, next) {
+	r := &(*f)[j]
+	r.follow = r.follow || follow
+	if !slices.Contains(r.next, next) {
 		r.next = append(r.next, next)
 		r.from = append(r.from, from)
 	}
