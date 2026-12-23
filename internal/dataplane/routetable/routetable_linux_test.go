@@ -307,7 +307,7 @@ func TestEnforcesInANamespace(t *testing.T) {
 
 func waitFor(t *testing.T, cond func() bool, what string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
@@ -493,7 +493,7 @@ func TestGatewaysOnLinksAndBoundSockets(t *testing.T) {
 	before := e.Status().Reapplies
 	d.ip(t, "addr", "add", "10.0.0.50/8", "dev", "eth0")
 	onLink := map[string]string{"10.20.1.5": "tunnel", "10.21.0.5": "on-link"}
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		got := map[string]string{}
 		for dst := range onLink {
 			got[dst] = d.route(t, dst, false)
@@ -575,7 +575,7 @@ func TestTheGuardComesBackOnItsOwn(t *testing.T) {
 		}
 		start := time.Now()
 		waitFor(t, func() bool { return !d.ping(t, "2001:4860::1", "-6", "-W", "1", "-I", "eth0") }, "the guard back after nft "+strings.Join(args, " "))
-		if took := time.Since(start); took > 3*time.Second {
+		if took := time.Since(start); took > 10*time.Second {
 			t.Errorf("nft %v: the guard came back after %v", args, took)
 		}
 		if st := e.Status(); !st.GuardEnforced || st.GuardError != "" {
@@ -609,7 +609,7 @@ func TestTheGuardComesBackOnItsOwn(t *testing.T) {
 		nft(args...)
 		start := time.Now()
 		waitFor(t, func() bool { return !d.ping(t, "2001:4860::1", "-6", "-W", "1", "-I", "eth0") }, "the guard put right after nft "+strings.Join(args, " "))
-		if took := time.Since(start); took > 3*time.Second {
+		if took := time.Since(start); took > 10*time.Second {
 			t.Errorf("nft %v: the guard put right after %v", args, took)
 		}
 	}

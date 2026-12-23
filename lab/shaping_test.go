@@ -45,7 +45,7 @@ func TestShapingCapture(t *testing.T) {
 	device.MustExec(t, "udp.test", "-test.run", "^TestLabSendShaped$", "-lab-target="+target.String())
 
 	sizes := map[uint16]map[int]int{unshapedPort: {}, shapedPort: {}} // port → datagram size → count
-	lab.Eventually(t, 10*time.Second, func() error {
+	lab.Eventually(t, 30*time.Second, func() error {
 		sizes[unshapedPort], sizes[shapedPort] = map[int]int{}, map[int]int{}
 		for _, p := range capture.Packets() {
 			if p.Network == lab.NetServers && p.Outgoing && p.Src == device.IPv4(lab.NetDevices) {

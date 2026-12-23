@@ -130,7 +130,7 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 	// them because the monitor may subscribe after the first add.
 	marker := func(pref string) int {
 		var out string
-		lab.Eventually(t, 10*time.Second, func() error {
+		lab.Eventually(t, 30*time.Second, func() error {
 			dev.MustExec(t, "ip", "rule", "add", "pref", pref, "from", "192.0.2.250", "lookup", "main")
 			dev.MustExec(t, "ip", "rule", "del", "pref", pref)
 			out = monitor.Output()
@@ -170,7 +170,7 @@ func TestUnrelatedChurnLeavesThinkpolsRoutesAlone(t *testing.T) {
 	for _, p := range pings {
 		during := len(replies(p))
 		// An answer to a ping sent since then: those before it are due.
-		lab.Eventually(t, 10*time.Second, func() error {
+		lab.Eventually(t, 30*time.Second, func() error {
 			if len(replies(p)) < during+2 {
 				return fmt.Errorf("no ping through the tunnel is answered after the churn:\n%s", p.Output())
 			}

@@ -103,7 +103,7 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 		c := dev.Capture(t, "ip6")
 		f()
 		// Direct traffic, so the capture provably sees the physical side.
-		lab.Eventually(t, 15*time.Second, func() error {
+		lab.Eventually(t, 30*time.Second, func() error {
 			_, err := run(5*time.Second, "ping", "-6", "-c", "1", "-W", "2", "-I", eth, domestic6.String())
 			return err
 		})
@@ -170,7 +170,7 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 	// The negative control: disconnected, with no guard, the same
 	// attempts leave the physical side, and the capture shows them, ICMPv6
 	// and TCP from the device's own address to the foreign site.
-	lab.Eventually(t, 15*time.Second, func() error {
+	lab.Eventually(t, 30*time.Second, func() error {
 		_, err := run(5*time.Second, "ping", "-6", "-c", "1", "-W", "2", "-I", eth, foreign6.String())
 		return err
 	})

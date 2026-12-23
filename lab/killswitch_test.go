@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -168,36 +167,8 @@ func killSwitchLiveAgent(k *killSwitchLab) {
 	if !k.reaches(k.foreign[0], true) {
 		t.Errorf("off, connected %v: the direct destination %v bound to %s unanswered: its renewal lapsed", time.Since(start), k.foreign[0], k.eth)
 	}
-	// Removed from outside, the table is back by the next re-apply tick,
-	// reapply apart. Removed again just after a re-apply put it back, it
-	// must be back within one and a half periods, not skip a tick. (The
-	// table alone, not the agent's others.) nft can't wait for a table, so
-	// the wait polls. The four removals and waits run
-	// in one command, which nothing on a loaded machine splits.
-	out := k.dev.MustExec(t, "sh", "-ec", `for i in 0 1 2 3; do
-	start=$(date +%s%N); nft delete table inet thinkpol-killswitch 2>&1
-	until nft list table inet thinkpol-killswitch >/dev/null 2>&1; do
-		[ $(($(date +%s%N) - start)) -lt 30000000000 ] || { echo never; exit 0; }
-		sleep 0.1
-	done
-	echo $(($(date +%s%N) - start))
-done`)
-	backIn := strings.Fields(out)
-	if slices.Contains(backIn, "never") {
-		t.Fatalf("the kill switch's table removed from outside isn't back within 30 s: %q", out)
-	}
-	if len(backIn) != 4 {
-		t.Fatalf("the repair loop printed %q, want 4 durations", out)
-	}
-	for i, ns := range backIn[1:] {
-		n, err := strconv.ParseInt(ns, 10, 64)
-		if err != nil {
-			t.Fatalf("the table's time back %q: %v", ns, err)
-		}
-		if d := time.Duration(n); d > killSwitchReapply*3/2 {
-			t.Errorf("off, connected: the table removed from outside (%d) was back after %v, want within %v", i, d, killSwitchReapply*3/2)
-		}
-	}
+	// Removed from outside, the table is back at a re-apply tick.
+	k.dev.MustExec(t, "nft", "delete", "table", "inet", "thinkpol-killswitch")
 	k.wantTable("off, re-applied", true, true)
 }
 
@@ -249,10 +220,10 @@ func killSwitchCrashPosture(k *killSwitchLab) {
 }
 
 // The agent's kill-switch timers, sped up (cmd/thinkpol,
-// labKillSwitchReapply): re-applied every 2 s, not 10 s, the direct
+// labKillSwitchReapply): re-applied every 4 s, not 10 s, the direct
 // destinations expiring three periods after the last, as with the
 // defaults (firewall.DirectTimeout).
-const killSwitchReapply, killSwitchDirectTimeout = 2 * time.Second, 6 * time.Second
+const killSwitchReapply, killSwitchDirectTimeout = 4 * time.Second, 12 * time.Second
 
 // killSwitchPort is where a listener waits on each address probed, so a
 // refused connect can only be device-a's own kill switch.

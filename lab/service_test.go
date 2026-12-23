@@ -31,7 +31,7 @@ func signalAgent(t *testing.T, n *lab.Node, sig string, minWorkers int) {
 		t.Fatalf("before SIG%s, %s runs workers %v, want at least %d", sig, n.Name, workers, minWorkers)
 	}
 	n.MustExec(t, "systemctl", "kill", "--kill-whom=main", "-s", sig, "thinkpol.service")
-	lab.Eventually(t, 10*time.Second, func() error {
+	lab.Eventually(t, 30*time.Second, func() error {
 		var alive []string
 		for _, pid := range agentWorkers(t, n) {
 			if slices.Contains(workers, pid) {

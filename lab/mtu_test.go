@@ -101,7 +101,7 @@ func upload(t *testing.T, server, from *lab.Node, dst netip.Addr, n int, timeout
 	pid := strings.TrimSpace(server.MustExec(t, "pgrep", "-f", "thinkpol worker"))
 	received := server.Start(t, "nsenter", "--net=/proc/"+pid+"/ns/net", "sh", "-c",
 		`socat -u TCP4-LISTEN:5001,bind="$0",reuseaddr - | wc -c`, dst.String())
-	lab.Eventually(t, 10*time.Second, func() error {
+	lab.Eventually(t, 30*time.Second, func() error {
 		_, err := execRead(server, pollTimeout, "nsenter", "--net=/proc/"+pid+"/ns/net", "sh", "-c", `ss -H -lnt 'sport = :5001' | grep -q .`)
 		return err
 	})

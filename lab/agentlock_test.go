@@ -83,7 +83,7 @@ func secondAgentChangesNothing(t *testing.T, n *lab.Node, exit netip.Addr, extra
 	// doesn't say when it began to listen), and returns how much the monitor
 	// has said by then.
 	marker := func(pref string) (said int) {
-		lab.Eventually(t, 10*time.Second, func() error {
+		lab.Eventually(t, 30*time.Second, func() error {
 			n.MustExec(t, "ip", "rule", "add", "pref", pref, "from", "192.0.2.99", "lookup", "main")
 			n.MustExec(t, "ip", "rule", "del", "pref", pref)
 			out := monitor.Output()

@@ -49,7 +49,7 @@ func TestConnectionsSwitchOnABadNetwork(t *testing.T) {
 	goesOn := func(when string) {
 		t.Helper()
 		seen := len(uploaded.FindAllString(upload.Output(), -1))
-		lab.Eventually(t, 15*time.Second, func() error {
+		lab.Eventually(t, 30*time.Second, func() error {
 			select {
 			case <-upload.Done():
 				t.Fatalf("the upload ended %s: %v\n%s", when, upload.Err(), upload.Output())
