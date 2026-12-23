@@ -1,9 +1,10 @@
 // Package service installs the node agent as the host's service (PRD D2,
-// D5): a systemd unit on Linux, a launchd daemon on macOS (`thinkpol
-// service install`, `uninstall`). The Windows service
-// is TP-047's. It changes the host only through the [Installer]'s paths
-// and its service manager's tools ([System]: [Systemd], [Launchd]), so
-// tests run it against a temporary root and a fake manager.
+// D5): a systemd unit on Linux, a launchd daemon on macOS, a service on
+// Windows (`thinkpol service install`, `uninstall`). It changes the host only
+// through the [Installer]'s paths and its service manager's tools ([System]:
+// [Systemd], [Launchd], [SCM]), so tests run it against a temporary root and a
+// fake manager. What follows is every OS's; what Windows does otherwise is in
+// "Windows".
 //
 // # What install does
 //
@@ -106,7 +107,7 @@
 // PreviousPath: the run is recorded, an older PreviousPath moved aside
 // (asidePath), the installed binary hard-linked as PreviousPath, the
 // directory synced. Then the new binary's own `service install` runs
-// without SUDO_USER, in a process group of its own and to its end even if
+// with an empty -user, in a process group of its own and to its end even if
 // the update is interrupted: each binary installs itself with its own
 // definition, so a definition that changed between versions is written
 // by the version that runs under it, an update and a rollback alike. Then
@@ -261,7 +262,7 @@
 // service as below.
 //
 // Then it removes the definition (systemd forgets the unit), the binary,
-// and in the agent's runtime directories (its lock's directory, the local
+// the previous one and whatever else updates left beside them, and in the agent's runtime directories (its lock's directory, the local
 // API's) the locks, the boot's connect record and stale sockets, then the
 // directories left empty, and the device's crash trace: the service whose
 // stderr it was is gone. It removes agent.lock while it holds it: the
@@ -277,7 +278,55 @@
 // remove it by hand if nothing uses it. So does the node's state
 // directory, its keys and map.
 //
+// # Windows
+//
+// The service `thinkpol` runs as LocalSystem, starts with Windows (not
+// delayed) and depends on BFE, Nsi and Tcpip. It is changed through sc.exe and
+// net.exe, whose exit codes alone decide, and read through the service
+// manager's API, since those tools answer in the machine's language. The
+// definition install compares is that reading written as text.
+//
+// Stops. Windows starts a failed service again after [RestartAfterSeconds]
+// seconds, for ever, and to it a service has failed when its process ends
+// without having said it stopped. So the agent says so only after a shutdown
+// or a stop meant to last, which install, update and uninstall ask for with a
+// control of their own (controlStopForGood), which the service's rights leave
+// to administrators. After any other stop its process
+// just ends, and Windows starts it again: `sc.exe stop thinkpol` is a restart,
+// and so is Windows stopping BFE, which stops what depends on it first. To
+// keep the service stopped, disable it, then stop it. Windows can also count a
+// stop with an error code as a failure (`sc.exe failureflag`), but only from
+// the next boot on, so it isn't used.
+//
+// Files. The binaries are in %ProgramFiles%\thinkpol, wintun.dll beside them
+// (package tun writes it). Only Administrators and SYSTEM can change the
+// directory; every user can run what is in it, as a member runs `thinkpol
+// status`. Windows won't replace or remove a program that runs but lets it be
+// renamed, so where a rename or a removal is refused, what is in the way is
+// moved to a name of its own (displacedPattern) first; an install removes those
+// once the old agent has stopped, or the next one does. A run killed between
+// the two renames leaves no installed binary: the running agent runs on, a
+// start fails, and an update or a rollback says to run the previous binary's
+// `service install`. Any install puts it right. An uninstall run by the
+// installed binary leaves that one file and the directory to Windows, which
+// removes them at the next restart.
+//
+// The update's lock is its journal opened shared with no one, a handle the
+// binaries it runs inherit; every user can read the file, so one who holds it
+// open keeps updates out. Those have a console of their own, so neither a
+// Ctrl-C nor a closed window reaches them.
+//
+// A device's crash trace is the process's standard error: Windows gives a
+// service none, so the agent opens the file itself ([RunByManager]). Install
+// adds the user who runs it to the group: an administrator who answered
+// another user's prompt names that user with -user.
+//
 // # Where it is proven
+//
+// No test has run on Windows: there the owner's device steps are the proof
+// (TP-331's Notes). Here a fake refuses what Windows refuses for a program that
+// runs, and updates and rollbacks are killed before every rename, removal and
+// tool they and the install they run make.
 //
 // The lab runs a device under systemd (lab TestServiceUnderSystemd):
 // install, a reinstall over the running connected agent, a crash

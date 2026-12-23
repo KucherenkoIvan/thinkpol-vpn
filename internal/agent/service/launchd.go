@@ -32,6 +32,14 @@ func (Launchd) DefinitionPath() string { return PlistPath }
 
 func (Launchd) Render(d Definition) []byte { return LaunchdPlist(d) }
 
+func (Launchd) Installed(root string) ([]byte, error) {
+	return os.ReadFile(filepath.Join(root, PlistPath))
+}
+
+func (Launchd) Define(_ context.Context, _ Runner, root string, d Definition) error {
+	return replaceFile(filepath.Join(root, PlistPath), LaunchdPlist(d), 0o644, os.Rename)
+}
+
 // Start enables the daemon only if someone disabled it: a fresh install leaves
 // no override. The bootstrap starts it (RunAtLoad).
 func (l Launchd) Start(ctx context.Context, run Runner) error {
@@ -171,7 +179,9 @@ func noSuchService(out string, err error) bool {
 	return strings.Contains(strings.ToLower(out+" "+err.Error()), "could not find service")
 }
 
-func (Launchd) Forget(context.Context, Runner) error { return nil }
+func (Launchd) Forget(_ context.Context, _ Runner, root string) error {
+	return os.Remove(filepath.Join(root, PlistPath))
+}
 
 func (Launchd) EnsureGroup(ctx context.Context, run Runner, group string) error {
 	if _, err := run(ctx, "dseditgroup", "-o", "read", group); err == nil {

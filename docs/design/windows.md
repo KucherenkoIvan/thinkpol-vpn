@@ -29,8 +29,6 @@ Windows code goes in `_windows.go` files of the package that owns each seam, whe
 |---|---|---|
 | `routetable.LayoutOf` | `network`: built; `tunnel`: macOS's split routes without rejects | W9 |
 | `dns.SetSystem`, `RestoreSystem`, `Inspect` (`dns/system_windows.go`) | `network`: built; `tunnel`: DNS on the TUN | W9 |
-| `service.HostInstaller`, `HostUpdater`, `CheckRoot`, `InstallingUser` (`service/host_other.go`); `System` (`service/install.go:26`) | `sc.exe` behind the `Runner` | W6 |
-| `openJournal`, `openRegular`, `syncDir`, `checkTrusted` (`service/update_other.go`, `trusted_other.go`); `fixCrashTraceFile`, `detachStderr` (`agent/crashtrace_other.go`) | update on NTFS; `debug.SetCrashOutput` | W6, W7 |
 | `routetable.Guard` (`routetable/guard.go:20`), `newGuard`, `inspectGuard` | the guard on WFP | W9 |
 | `agent.KillSwitch` (`agent/killswitch.go:23`), `newKillSwitch`, `inspectKillSwitch`, `firewall.KillSwitchPlace` | the kill switch on WFP | W10 |
 | `agent.Inspector` and TP-133's offline readers | readers for winipcfg, NRPT, WFP, the service | W7, W11 |
@@ -50,9 +48,9 @@ Windows keeps its files as Linux and macOS do ([configuration](configuration.md#
 | local API | `/run/thinkpol-api/api.sock` | `\\.\pipe\ProtectedPrefix\Administrators\thinkpol\api` |
 | service | systemd unit, launchd plist | the SCM's service `thinkpol`, made by `sc.exe` |
 
-- Both `%ProgramFiles%\thinkpol` and `%ProgramData%\thinkpol` get a protected DACL: SYSTEM and Administrators only. The binary's `previous` keeps `.exe`, as rollback runs its own `service install`.
+- `%ProgramData%\thinkpol` gets a protected DACL: SYSTEM and Administrators only. `%ProgramFiles%\thinkpol` gets the same and lets every user read and run, since members run `thinkpol` from it. The binary's `previous` keeps `.exe`, as rollback runs its own `service install`.
 - **Trusted owners** and what is refused: [`trusteddir`](../../internal/dataplane/trusteddir/doc.go). What it makes is Administrators', so the service trusts what an elevated `up` made before it (keys and map kept).
-- **A foreign `%ProgramData%\thinkpol`.** Any user may create folders in `%ProgramData%`; `trusteddir` refuses one made by someone else, with a foreign write ACE, or a junction. Install renames it aside (`thinkpol.untrusted-<time>`, never following a junction), creates a fresh one and says so: a pre-planted folder costs a re-enrolment, never a lockout.
+- **A foreign `%ProgramData%\thinkpol`.** Any user may create folders in `%ProgramData%`; `trusteddir` refuses one made by someone else, with a foreign write ACE, or a junction. Install refuses with it and names it: an administrator removes it and installs again.
 
 ## TUN
 
@@ -139,20 +137,13 @@ Built (TP-328): [`tun`](../../internal/dataplane/tun/doc.go). Its GUID is derive
 
 ## Service
 
-**Decision.** A service `thinkpol`, LocalSystem, made through `sc.exe` behind the `Runner` (`sc create`, `config`, `failure`, `failureflag`, `sidtype`, `sdset`) [20][34]. `Render` produces the canonical `sc qc`, `sc qfailure` and `sc qfailureflag` text, which install compares with what `sc.exe` reports: a hand-edited service is `ErrDefinitionChanged`, as for systemd.
-- ImagePath `"%ProgramFiles%\thinkpol\thinkpol.exe" up -service`; start **automatic, not delayed** (delayed widens the boot window); dependencies `BFE`, `Nsi`, `Tcpip`; service SID unrestricted.
-- **Restart:** `actions= restart/5000`, reset after a day, `failureflag 1`. The last action repeats [44], so there is no start limit, as security.md wants. Recovery runs only when the process ends without reporting STOPPED, or reports it with a non-zero code under that flag [20].
-- **Start:** the agent reports RUNNING once it holds the host lock, before the node starts, so a slow connect is not a start timeout. Its first engine open backs off until BFE answers.
-- **Stops restart.** Every stop but a shutdown exits with a non-zero service code unless install, uninstall or update marked it intended (a marker in `run\`, stamped with the boot session), so any stop is followed by a restart 5 s later; to keep it stopped, disable it first ([recovery](#recovery)). The reason is BFE: `net stop bfe` stops its dependents first, thinkpol among them, while BFE still runs; the restart starts BFE again. A0 proves the order; failing that, `sc.exe start thinkpol` or a restart brings it back (RR78).
-- **Shutdown.** Stop and preshutdown are accepted at Windows' default 10 s preshutdown timeout [35]; a stop cut short aborts any WFP transaction in flight, leaving the static set whole. A stop leaves the down shape ("a stop is not a disconnect").
-- **Connect-on-boot** is a preference in `preferences.pb`: the boot session tells a boot's first start from a restart. A Fast Startup power-on resumes the hibernated agent rather than starting it, so connect-on-boot doesn't fire there: the agent comes back as it was left, as after sleep (A0 confirms).
+Built (TP-331): [`service`](../../internal/agent/service/doc.go), "Windows". Left out of the first design, as `service install` or a restart puts the same cases right: `failureflag` (it counts only from the next boot, so before it a stop would not have been followed by a restart; the agent ends without reporting STOPPED instead), the intended-stop marker (a service control of our own says it), preshutdown (a stop cut short is a crash), the displaced copy's name in the journal, and `sidtype`.
 
-- **Update** (TP-298 as built, W7): the same command and crash matrix, plus one step. `service install` writes the binary before it stops the service (`install.go:179`, `:186`), and the CLI itself may run from the installed path; Windows refuses to rename over a running image but renames the image itself (A0). So on Windows `replaceFile` first renames `BinaryPath` aside (`.thinkpol.displaced-*`, its name in the journal first), then renames the new file in; running processes keep their image under the new name. `wintun.dll` takes the same step (the old agent still maps it), with its own journal name. The rest holds: the previous is a hard link (NTFS has them), install stops with the intended-stop marker and starts, `syncDir` is `FlushFileBuffers` on the directory handle.
-- **New crash rows** (W7, on every OS with a fake rename): killed between the two renames, `BinaryPath` (or `wintun.dll`) is missing and the displaced copy is the replaced file; the next update, rollback or install renames it back first, and SCM's restarts fail until then (RR87: fails closed). Killed after: master's "installed" row. A displaced copy no process maps is removed by the next run, as staged copies are; a missing or stale DLL is also rewritten by the agent at start. Uninstall run from the installed binary renames it and the DLL aside and deletes it at the next boot (`MOVEFILE_DELAY_UNTIL_REBOOT`).
-- **Crash trace.** SCM gives a service no stderr, so the agent opens `crash-trace` and passes it to `debug.SetCrashOutput`; `up` writes its exit error there. A start takes and empties it as on master (`agent/crashtrace.go`).
+- **BFE.** `net stop bfe` stops its dependents first, thinkpol among them, while BFE still runs; the restart starts BFE again. A0 proves the order; failing that, `sc.exe start thinkpol` or a restart brings it back (RR78).
+- **The engine.** The agent reports RUNNING at once, so nothing it waits for is a start timeout; its first engine open backs off until BFE answers. A stop cut short by a shutdown aborts any WFP transaction in flight, leaving the static set whole. A stop leaves the down shape ("a stop is not a disconnect").
+- **Connect-on-boot** is a preference in `preferences.pb`: the boot session tells a boot's first start from a restart. A Fast Startup power-on resumes the hibernated agent rather than starting it, so connect-on-boot doesn't fire there: the agent comes back as it was left, as after sleep (A0 confirms).
 - **Fast Startup.** Windows' default "Shut down" hibernates the kernel session; "Restart" and `shutdown /s` don't [21]. A Fast Startup power-on is expected to keep the process, static objects, boot key, adapter and routes; A0 proves which survive.
-- **Install** follows today's steps (readiness, binary and DLL by the displaced step, group, crash-trace file, stop the old service with the marker, host lock, create or update and start). **Uninstall** marks the stop intended, stops and deletes the service, takes the host lock and runs `ClearHost`, then removes the binary. The group stays, as on Unix, and so does the Wintun driver.
-- **Lost.** A scheduled task (no restart or stop semantics); NSSM, WinSW (a third-party SYSTEM binary in front of ours); `svc/mgr` alone (no definition to compare).
+- **Lost.** A scheduled task (no restart or stop semantics); NSSM, WinSW (a third-party SYSTEM binary in front of ours); changes through `svc/mgr` (no command to show when one fails).
 
 ## Crash posture, boot session, recovery
 
@@ -176,9 +167,7 @@ After fixing or reinstalling: `sc.exe config thinkpol start= auto`, then `sc.exe
 
 ## Local API over a named pipe
 
-Built (TP-330): [`localapi`](../../internal/agent/localapi/doc.go), "On Windows". Left for the service's install:
-
-- **Group.** A local group `thinkpol`, made by install (`net localgroup` through the `Runner`); the console session's user is added (`-user` overrides). Membership counts from the next logon (RR43).
+Built (TP-330): [`localapi`](../../internal/agent/localapi/doc.go), "On Windows".
 
 ## What the configuration revision changes
 
@@ -206,8 +195,7 @@ TP-330 needs nothing before it; the rest go in this order. Each ticket files the
 | W3 | M | W2 | Built: a Windows device in mode `network` (`tunnel` refused until W9, decision 20), its files and locks, the names, the TUN network Private | session B1, [the first reach](#the-first-reach) |
 | W4 | S | W3 | Built: `SIO_TCP_INFO` for TP-303's loss redial | session B1 shows the resent share in `diag` |
 | W5 | M | W3 | Local API over the named pipe (`ServerHandshake`, the owner check); one policy for every OS; the group; RR43's Windows wording | unit: `Policy` over principals and the DACL string, every OS; session B2: status, connect, disconnect, spaces, the settings commands and diag from an unelevated member's terminal; `logs` from an elevated one (admin-only, as on macOS and Linux) |
-| W6 | M | W5 | The service: `sc.exe` System, `Render`, install, uninstall, restart on failure, the intended-stop marker, connect-on-boot; RR87 | unit: `Render` goldens, install and uninstall on a fake `Runner`; session B3: install, reboot with connect-on-boot, `taskkill` and the restart, uninstall |
-| W7 | M | W6 | `service update` and `-rollback` on NTFS with the displaced-image step; the crash trace; `rollback`; offline `diag` readers (TP-133) | unit: the update's crash matrix with the new rows on a temp root, every OS; session B3 continues: update, a forced bad update rolled back, a panic's trace, offline diag |
+| W6, W7 | — | W5 | Built (TP-331): the service, `service update` and `-rollback`, the crash trace, offline `diag` | session B3: TP-331's Notes |
 | W8 | M | W1 | WFP engine adapter: two sessions, the lock, engine errors and the forced re-apply, closing the dynamic session, the `Dnscache` process check; the library spike (decision 11); RR78 | unit: the fake engine; A0 already ran its checks |
 | W9 | L | W7, W8 | mode `tunnel`: split routes without rejects or upstream routes, diffs, the route record, the links' and upstreams' binding and re-bind; the guard on WFP with the DNS and `Dnscache` blocks, its wiring split from the kill switch's; DNS on the TUN; `tunnel` allowed, with the other-full-tunnel log line; RR82, RR85, RR86, RR83's `tunnel` half, RR17's Windows half closed; RR3, RR15, RR21 and RR22's Windows wording | unit: layout and guard goldens, the change order on the fake engine; session C1: leak checks, timings (decision 14) |
 | W10 | M | W9 | Kill switch on WFP (TP-076): owners, change order, crash posture, allow-LAN, forwarding (F) layers, `linksMarked`, the stop note, its wiring; RR77, RR79–RR81, RR84, RR87's kill-switch half, RR88; RR18, RR58, RR59 and RR62's Windows wording | unit: kill-switch goldens, going down on the fake engine; session C2: TP-076's acceptance |

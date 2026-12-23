@@ -18,7 +18,7 @@ func init() {
 	register(command{
 		path:    "service update",
 		args:    "[-force] [-wait d] <new binary> | -rollback [-wait d]",
-		summary: "install another thinkpol binary as the service's, keeping the installed one, and put it back unless the agent comes back as it was; as root",
+		summary: "install another thinkpol binary as the service's, keeping the installed one, and put it back unless the agent comes back as it was; as root or an administrator",
 		run:     runServiceUpdate,
 		// The first SIGINT or SIGTERM ends the wait and puts the replaced
 		// binary back; later ones don't kill that halfway.

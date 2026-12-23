@@ -30,6 +30,14 @@ func (Systemd) DefinitionPath() string { return UnitPath }
 
 func (Systemd) Render(d Definition) []byte { return SystemdUnit(d) }
 
+func (Systemd) Installed(root string) ([]byte, error) {
+	return os.ReadFile(filepath.Join(root, UnitPath))
+}
+
+func (Systemd) Define(_ context.Context, _ Runner, root string, d Definition) error {
+	return replaceFile(filepath.Join(root, UnitPath), SystemdUnit(d), 0o644, os.Rename)
+}
+
 func (Systemd) Start(ctx context.Context, run Runner) error {
 	for _, args := range [][]string{{"daemon-reload"}, {"enable", UnitName}, {"restart", UnitName}} {
 		if _, err := run(ctx, "systemctl", args...); err != nil {
@@ -104,7 +112,10 @@ var (
 )
 
 // Forget also drops a failed state the unit had.
-func (Systemd) Forget(ctx context.Context, run Runner) error {
+func (Systemd) Forget(ctx context.Context, run Runner, root string) error {
+	if err := os.Remove(filepath.Join(root, UnitPath)); err != nil {
+		return err
+	}
 	if _, err := run(ctx, "systemctl", "daemon-reload"); err != nil {
 		return err
 	}

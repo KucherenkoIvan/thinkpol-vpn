@@ -12,7 +12,7 @@ func init() {
 	register(command{
 		path:    "service install",
 		args:    "[-user name] [-mode tunnel|network|server [-roles list] [-transports list] [-isolation container|supervisor]]",
-		summary: "run this node as a service (systemd, launchd), started at boot, first writing its config.json as config init does if it has none; as root",
+		summary: "run this node as a service (systemd, launchd, Windows), started at boot, first writing its config.json as config init does if it has none; as root or an administrator",
 		run:     runServiceInstall,
 	})
 }
