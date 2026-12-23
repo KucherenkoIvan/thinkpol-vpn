@@ -126,3 +126,4 @@ If something goes wrong halfway: `.\one.exe service install` puts the service ri
 - 2026-12-23 backlog → in-progress — owner: agent-tp-331, branch: tp-331-windows-service; built beside TP-328, the owner tries it after the first reach
 - 2026-12-23 in-progress → review — built; both reviews answered (one hole closed: any user could stop the agent for good). Not verified: no Windows code has run, only compiled, read against the documentation and the library sources, and its deciding parts tested against a fake; the check in Notes is for the owner's machine
 - 2026-12-23 merged to `master`; stays in review until the owner's session on Windows (Notes)
+- 2026-12-23 on a real Windows 11 PC: install works, and a killed agent is back after 5 s, connected. Left: the update and the bad update, a restart with connect-on-boot, the account outside the group, uninstall.
