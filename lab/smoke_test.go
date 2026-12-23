@@ -5,6 +5,7 @@ package lab_test
 import (
 	"bytes"
 	"net/netip"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +14,8 @@ import (
 )
 
 // The harness itself: a device reaches the internet target through the
-// router over IPv4 and IPv6, the router sees it, and nothing else routes.
+// router over IPv4 and IPv6, the router sees it, the links delay, and nothing
+// else routes.
 func TestSmoke(t *testing.T) {
 	t.Parallel()
 	l := lab.Start(t, lab.Standard().Only(lab.Router, lab.DeviceA, lab.Internet))
@@ -51,7 +53,10 @@ func TestSmoke(t *testing.T) {
 			}
 
 			ping := router.Capture(t, "icmp or icmp6")
-			device.MustExec(t, "ping", "-c", "5", "-i", "0.2", "-W", "2", dst.String())
+			pinged := device.MustExec(t, "ping", "-c", "5", "-i", "0.2", "-W", "2", dst.String())
+			if !regexp.MustCompile(`min/avg/max/mdev = ([2-9]\d|\d{3,})\.`).MatchString(pinged) {
+				t.Errorf("a round trip takes less than the links' 20 ms:\n%s", pinged)
+			}
 			var requests, replies int
 			for _, p := range ping.Stop() {
 				switch {
