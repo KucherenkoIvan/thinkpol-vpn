@@ -76,17 +76,18 @@ import (
 // every "type none" above also asks for another name, and the input chain's rule
 // holds for it as well. Postrouting has no input interface to match, and neither
 // has a routing rule, so the prerouting chain marks the space's packets for the
-// masquerade and routeExit. A kernel tunnel's own packets carry the socket of what
-// it wraps, so by user a provider's WireGuard packets around the worker's DNS
-// questions are the worker's: they leave by the uplink. The questions themselves have
-// a mark (agent.WorkerConfig.MarkDNS), which wrapping takes off, and never do. The
-// kernel's ICMP errors to a site, which take the main table's route, are dropped.
-// <exit> and <uplink> are as in namespaces mode. Every packet the space forwards goes through space_out, not only a
-// flow's first, so a grant taken back needs no conntrack flush. The input chain keeps a neighbour on the Docker network
-// from reaching an overlay address on the worker's devices, which Linux would
-// otherwise accept on any interface. The worker holds NET_ADMIN in the same
-// namespace, so this table binds a worker that follows its map, not one taken
-// over (RESIDUAL-RISKS.md RR68).
+// masquerade and routeExit. A kernel tunnel's own packets carry the socket of
+// what it wraps, so by user a provider's WireGuard packets around the worker's
+// DNS questions are the worker's: they leave by the uplink. The questions
+// themselves have a mark (agent.WorkerConfig.MarkDNS), which wrapping takes off,
+// and never do. The kernel's ICMP errors to a site, which take the main table's
+// route, are dropped. <exit> and <uplink> are as in namespaces mode. Every packet
+// the space forwards goes through space_out, not only a flow's first, so a grant
+// taken back needs no conntrack flush. The input chain keeps a neighbour on the
+// Docker network from reaching an overlay address on the worker's devices, which
+// Linux would otherwise accept on any interface. The worker holds NET_ADMIN in
+// the same namespace, so this table binds a worker that follows its map, not one
+// taken over (RESIDUAL-RISKS.md RR68).
 
 type containerIsolation struct {
 	s          *Supervisor
