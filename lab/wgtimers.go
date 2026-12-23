@@ -27,10 +27,8 @@ const WGTimerScaleEnv = "THINKPOL_LAB_WG_TIMER_SCALE"
 // DefaultWGTimerScale is the factor without WGTimerScaleEnv.
 const DefaultWGTimerScale = 10
 
-// maxWGTimerScale keeps the rhythm cells' traffic in the same order
-// against the scaled timers as at real time: their hold pings every 0.4
-// KEEPALIVE_TIMEOUT (scaled), which must stay above wireguard-rhythm's
-// 300 ms count settle, a real-time choice; past 13 it doesn't.
+// maxWGTimerScale is the fastest the lab's tests have run at: past it the
+// scaled timers come near the delays of the links and of a loaded host.
 const maxWGTimerScale = 10
 
 // WGTimerScale is the factor WireGuard's timers run sped up by in the lab:

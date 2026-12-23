@@ -34,8 +34,7 @@ var camouflageConf string
 // with the image's certificate for CamouflageName, on CamouflagePort of
 // both its addresses, unless it runs already. It returns them, IPv4
 // first, once both listen. It is the target a reality listener splices
-// to, and the site the prober and the server-hello comparison compare
-// servers with.
+// to, and the site a stranger's probes compare the server with.
 func StartCamouflage(t testing.TB, l *Lab) []netip.AddrPort {
 	t.Helper()
 	node := l.Node(Camouflage)
@@ -44,8 +43,8 @@ func StartCamouflage(t testing.TB, l *Lab) []netip.AddrPort {
 		netip.AddrPortFrom(node.IPv6(NetWorld), CamouflagePort),
 	}
 	const dir = "/tmp/camouflage"
-	// A matrix row and its censor case may both start the site: the second
-	// gets the running one.
+	// Two parts of a test may both start the site: the second gets the
+	// running one.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	res, err := node.Exec(ctx, "test", "-e", dir+"/nginx.conf")
 	cancel()

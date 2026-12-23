@@ -1,29 +1,37 @@
 # The one image every lab node runs. Binaries are not baked in: they are
 # cross-compiled on the host into a run's directory and mounted read-only.
-# The base is pinned by digest (a multi-platform index), so a rebuild gets
+# Bases are pinned by digest (multi-platform indexes), so a rebuild gets
 # the same Debian.
+#
+# The outside traffic-inspection tools (lab/dpi_test.go), built from their
+# pinned sources. OpenGFW's repository is gone; the Go module proxy still
+# serves its last release, and the checksum database vouches for it.
+FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS dpi
+RUN CGO_ENABLED=0 GOTOOLCHAIN=local go install -trimpath github.com/apernet/OpenGFW@v0.4.1
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends autoconf automake libtool pkg-config gettext flex bison libpcap-dev
+# nDPI 6.0
+RUN git init -q /ndpi && cd /ndpi \
+ && git fetch -q --depth 1 https://github.com/ntop/nDPI 1a5293396337f9a72dfee1fa070b2c4b0a0a3aaf \
+ && git checkout -q FETCH_HEAD \
+ && ./autogen.sh && ./configure && make -j4 && cp example/ndpiReader /go/bin/
+
 FROM debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
 # Not org.thinkpol.lab: containers inherit image labels, and that one marks
 # what tear-down may remove.
 LABEL org.thinkpol.lab.image="1"
 # wireguard-tools: wg, to read handshakes and keys, and to run kernel
-# WireGuard as the censor matrix's reference; openvpn: the matrix's other
-# reference VPN, pinned to the version lab/RESULTS.md was scored against
-# (a Debian update that drops it fails the build: re-pin and re-run the
-# matrix); openssl s_server and nginx: TLS and HTTP targets, nginx pinned
-# too, as the camouflage site the prober and server-hello compare servers
-# with (lab/RESULTS.md was scored against it; Debian's nginx-light is only
-# nginx plus an echo module nothing uses). Debian drops a pinned revision
-# when it ships the next one: a new Debian revision of the same upstream
-# version (the part before the first "-") only patches it, so re-pin
-# without re-scoring; a new upstream version needs the matrix re-run.
-# netcat: raw TCP and UDP; socat: the matrix's naive echo server;
-# dbus-daemon and systemd-resolved: a device whose OS resolves through
-# resolved (started by the tests that need it, never by the image).
+# WireGuard as the control the outside tools must catch; openssl and socat:
+# TLS and TCP peers; nginx: the camouflage site, pinned, as its answers are
+# what a prober compares ours with (Debian drops a pinned revision when it
+# ships the next one: re-pin); netcat: raw TCP and UDP; dbus-daemon and
+# systemd-resolved: a device whose OS resolves through resolved (started by
+# the tests that need it, never by the image); conntrack: the pool's reset
+# empties the table between tests.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      iproute2 nftables iputils-ping tcpdump curl ca-certificates procps \
-      wireguard-tools openvpn=2.6.14-0+deb12u3 openssl \
+      iproute2 nftables iputils-ping tcpdump curl ca-certificates procps conntrack \
+      wireguard-tools openssl \
       nginx=1.22.1-9+deb12u12 netcat-openbsd socat \
       dbus-daemon systemd-resolved \
  && rm -rf /var/lib/apt/lists/*
@@ -32,6 +40,27 @@ RUN apt-get update \
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends iperf3 \
  && rm -rf /var/lib/apt/lists/*
+COPY --from=dpi /go/bin/OpenGFW /go/bin/ndpiReader /usr/bin/
+# The real browser our traffic is compared with: Chrome for Testing's
+# headless shell, pinned. A download that crawls goes on from another
+# address of the host's.
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+      amd64) dir=linux64 sum=698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802 ;; \
+      arm64) dir=linux-arm64 sum=c9133d3f2ab193c266b6b5611e65d30813c8168896e15d00440df4030757bd00 ;; \
+      *) echo "no headless Chrome for $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && for i in $(seq 40); do \
+      curl -fsSL -C - -o /tmp/chrome.zip --connect-timeout 5 --speed-limit 300000 --speed-time 10 \
+        "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/$dir/chrome-headless-shell-$dir.zip" && break; \
+    done \
+ && echo "$sum  /tmp/chrome.zip" | sha256sum -c - \
+ && apt-get update && apt-get install -y --no-install-recommends unzip \
+      libnss3 libnspr4 libglib2.0-0 libdbus-1-3 libexpat1 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 \
+      libgbm1 libasound2 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 \
+ && unzip -q /tmp/chrome.zip -d /usr/lib && mv "/usr/lib/chrome-headless-shell-$dir" /usr/lib/chrome \
+ && ! ldd /usr/lib/chrome/chrome-headless-shell | grep 'not found' \
+ && apt-get purge -y unzip && rm -rf /tmp/chrome.zip /var/lib/apt/lists/*
 # The lab CA, made when the image is built and private to it, and the
 # camouflage site's certificate it signs (lab.StartCamouflage): every node
 # trusts the CA as a system root, so a reality listener's certificate

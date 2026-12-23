@@ -26,7 +26,7 @@ const (
 )
 
 // TestLabStartTimes measures lab starts rather than testing anything: for
-// a gotest node (1 node), a censor matrix row's lab (4) and lab.Upstream()
+// a gotest node (1 node), a camouflage test's lab (4) and lab.Upstream()
 // (7), it starts StartTimesEnv labs each and logs every start's steps from
 // its slot to the sealed lab and how docker compose up spent its time by
 // Docker's own events (networks created, containers created and started,
@@ -46,7 +46,7 @@ func TestLabStartTimes(t *testing.T) {
 		topo Topology
 	}{
 		{"gotest", GoTestTopology()},
-		{"matrix-row", Upstream().Only(Router, DeviceA, Server1, Camouflage)},
+		{"camouflage", Upstream().Only(Router, DeviceA, Server1, Camouflage)},
 		{"upstream", Upstream()},
 	}
 	for _, tc := range topos {

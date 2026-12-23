@@ -19,9 +19,9 @@ import (
 )
 
 // TestLongTestsNamed: the Makefile's LAB_LONG_TESTS, which the long stream
-// runs, names exactly the tests that call LongTest or SplitStreams, in any
+// runs, names exactly the tests that call LongTest, in any
 // file of the module: a long test it misses would only skip in the
-// default stream, and a test it names without either would run whole in
+// default stream, and a test it names without one would run whole in
 // both streams. A call may only be one of a top-level test's own
 // statements in a package under lab/ (checkLongMarkers): one in a subtest
 // or a helper hides its test from the check, and a test outside lab/ runs
@@ -85,17 +85,17 @@ func TestLongTestsNamed(t *testing.T) {
 		t.Error(bad)
 	}
 	if len(c.callers) == 0 {
-		t.Fatal("no test calls LongTest or SplitStreams")
+		t.Fatal("no test calls LongTest")
 	}
 	for _, name := range c.tests {
 		if named.MatchString(name) != slices.Contains(c.callers, name) {
-			t.Errorf("%s: named in LAB_LONG_TESTS (%s) %v, calls LongTest or SplitStreams %v", name, m[1], named.MatchString(name), slices.Contains(c.callers, name))
+			t.Errorf("%s: named in LAB_LONG_TESTS (%s) %v, calls LongTest %v", name, m[1], named.MatchString(name), slices.Contains(c.callers, name))
 		}
 	}
 }
 
 // longMarkers are lab's functions that mark a long stream test.
-var longMarkers = map[string]bool{"LongTest": true, "SplitStreams": true}
+var longMarkers = map[string]bool{"LongTest": true}
 
 // longMarkerUnitTests are lab's own tests of the markers, which call them
 // in subtests on purpose.
@@ -108,11 +108,11 @@ type longMarkerCheck struct {
 	misplaced []string // every other use of a marker, "file:line: why"
 }
 
-// checkLongMarkers finds every use of LongTest and SplitStreams in files
+// checkLongMarkers finds every use of LongTest in files
 // (by slash path from the module's root; module is its path), by name in
 // package lab and under whatever name a file imports lab as. The only
-// allowed use is a call that is a top-level statement (or the right side
-// of one) of a top-level test in a _test.go file of a package under lab/.
+// allowed use is a call that is a top-level statement of a top-level test
+// in a _test.go file of a package under lab/.
 func checkLongMarkers(fset *token.FileSet, module string, files map[string]*ast.File) longMarkerCheck {
 	var c longMarkerCheck
 	labPath := module + "/lab"
@@ -158,17 +158,12 @@ func checkLongMarkers(fset *token.FileSet, module string, files map[string]*ast.
 			allowed := map[ast.Expr]bool{}
 			if isTestFn && underLab {
 				for _, st := range fn.Body.List {
-					var exprs []ast.Expr
-					switch st := st.(type) {
-					case *ast.ExprStmt:
-						exprs = []ast.Expr{st.X}
-					case *ast.AssignStmt:
-						exprs = st.Rhs
+					e, ok := st.(*ast.ExprStmt)
+					if !ok {
+						continue
 					}
-					for _, e := range exprs {
-						if call, ok := e.(*ast.CallExpr); ok && isMarker(call.Fun) {
-							allowed[call.Fun] = true
-						}
+					if call, ok := e.X.(*ast.CallExpr); ok && isMarker(call.Fun) {
+						allowed[call.Fun] = true
 					}
 				}
 				if len(allowed) > 0 {
@@ -226,7 +221,7 @@ func TestCheckLongMarkers(t *testing.T) {
 		misplaced       int
 	}{
 		{"top level", "lab/a_test.go", "package lab_test\n" + imp + "func TestA(t *testing.T) { t.Parallel(); lab.LongTest(t) }", []string{"TestA"}, 0},
-		{"assigned, after an if", "lab/a_test.go", "package lab_test\n" + imp + "func TestA(t *testing.T) {\n\tif testing.Short() {\n\t\tt.Skip()\n\t}\n\ts := lab.SplitStreams(t)\n\t_ = s\n}", []string{"TestA"}, 0},
+		{"after an if", "lab/a_test.go", "package lab_test\n" + imp + "func TestA(t *testing.T) {\n\tif testing.Short() {\n\t\tt.Skip()\n\t}\n\tlab.LongTest(t)\n}", []string{"TestA"}, 0},
 		{"alias", "lab/a_test.go", "package lab_test\nimport (\n\t\"testing\"\n\tl \"example.net/m/lab\"\n)\nfunc TestA(t *testing.T) { l.LongTest(t) }", []string{"TestA"}, 0},
 		{"dot import", "lab/a_test.go", "package lab_test\nimport (\n\t\"testing\"\n\t. \"example.net/m/lab\"\n)\nfunc TestA(t *testing.T) { LongTest(t) }", []string{"TestA"}, 0},
 		{"package lab", "lab/a_test.go", "package lab\nimport \"testing\"\nfunc TestA(t *testing.T) { LongTest(t) }", []string{"TestA"}, 0},
@@ -236,7 +231,7 @@ func TestCheckLongMarkers(t *testing.T) {
 		{"in an if", "lab/a_test.go", "package lab_test\n" + imp + "func TestA(t *testing.T) { if !testing.Short() { lab.LongTest(t) } }", nil, 1},
 		{"in a helper", "lab/a_test.go", "package lab_test\n" + imp + "func slow(t *testing.T) { lab.LongTest(t) }\nfunc TestA(t *testing.T) { slow(t) }", nil, 1},
 		{"as a value", "lab/a_test.go", "package lab_test\n" + imp + "func TestA(t *testing.T) { f := lab.LongTest; f(t) }", nil, 1},
-		{"in a package var", "lab/a_test.go", "package lab_test\n" + imp + "var mark = lab.SplitStreams", nil, 1},
+		{"in a package var", "lab/a_test.go", "package lab_test\n" + imp + "var mark = lab.LongTest", nil, 1},
 		{"outside lab", "internal/x/a_test.go", "package x\n" + imp + "func TestA(t *testing.T) { lab.LongTest(t) }", nil, 1},
 		{"not a test file", "lab/a.go", "package lab\nimport \"testing\"\nfunc slow(t *testing.T) { LongTest(t) }", nil, 1},
 		{"another package's LongTest", "lab/a_test.go", "package lab_test\nimport (\n\t\"testing\"\n\tlab \"example.net/m/other\"\n)\nfunc TestA(t *testing.T) { t.Run(\"x\", func(t *testing.T) { lab.LongTest(t) }) }", nil, 0},

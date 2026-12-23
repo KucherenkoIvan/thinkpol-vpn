@@ -101,7 +101,7 @@ func upLink(t *testing.T, transport string, capture int) *livenessLink {
 	t.Helper()
 	var l *lab.Lab
 	if transport == "reality" {
-		l = censorPool.Acquire(t)
+		l = camouflagePool.Acquire(t)
 	} else {
 		l = tunnelPool.Acquire(t)
 	}
