@@ -1,13 +1,11 @@
 package worker
 
 import (
-	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -79,7 +77,7 @@ const (
 )
 
 type replySender interface {
-	SendDatagram(ipc.DatagramHeader, []byte) error
+	SendDatagrams(*ipc.Datagrams) error
 }
 
 type sharedListeners struct {
@@ -150,17 +148,18 @@ func (e *sharedEntry) close() {
 	e.closing.Do(func() { close(e.done) })
 }
 
-func (s *sharedListeners) datagram(payload []byte) error {
-	h, d, err := ipc.ParseDatagram(payload)
-	if err != nil {
-		return err
-	}
-	if e := (*s.byID.Load())[h.Listener]; e != nil && e.packets != nil {
-		e.packets.deliver(h.Remote, d)
-	} else {
-		s.unknownListener.Add(1)
-	}
-	return nil
+func (s *sharedListeners) datagrams(payload []byte) error {
+	return ipc.EachRun(payload, func(h ipc.DatagramHeader, ds [][]byte) {
+		e := (*s.byID.Load())[h.Listener]
+		if e == nil || e.packets == nil {
+			s.unknownListener.Add(uint64(len(ds)))
+			return
+		}
+		from := net.UDPAddrFromAddrPort(h.Remote)
+		for _, d := range ds {
+			e.packets.deliver(transport.Datagram{B: d, From: from})
+		}
+	})
 }
 
 func (s *sharedListeners) stream(listener uint32, h transport.StreamHandoff) {
@@ -187,35 +186,29 @@ type forwardedConn struct {
 	id        uint32
 	local     net.Addr
 	send      replySender
-	in        chan forwarded
+	in        chan transport.Datagram
+	read      []transport.Datagram
 	done      <-chan struct{} // the listener went
 	closed    chan struct{}
 	closeOnce sync.Once
 	dropped   *atomic.Uint64
 }
 
-type forwarded struct {
-	from netip.AddrPort
-	d    []byte
-}
-
-var errDeadline = errors.New("worker: a forwarded socket has no deadlines")
-
 func newForwardedConn(l ipc.Listener, send replySender, done <-chan struct{}, dropped *atomic.Uint64) *forwardedConn {
 	var local net.Addr = &net.UDPAddr{}
 	if ap, err := netip.ParseAddrPort(l.Address); err == nil {
 		local = net.UDPAddrFromAddrPort(ap)
 	}
-	return &forwardedConn{id: l.ID, local: local, send: send, in: make(chan forwarded, forwardedQueue), done: done, closed: make(chan struct{}), dropped: dropped}
+	return &forwardedConn{id: l.ID, local: local, send: send, in: make(chan transport.Datagram, forwardedQueue), done: done, closed: make(chan struct{}), dropped: dropped}
 }
 
-// deliver takes ownership of d.
-func (fc *forwardedConn) deliver(from netip.AddrPort, d []byte) {
+// deliver takes ownership of d.B.
+func (fc *forwardedConn) deliver(d transport.Datagram) {
 	if fc.isClosed() {
 		return
 	}
 	select {
-	case fc.in <- forwarded{from, d}:
+	case fc.in <- d:
 	default:
 		fc.dropped.Add(1)
 	}
@@ -232,32 +225,49 @@ func (fc *forwardedConn) isClosed() bool {
 	}
 }
 
-func (fc *forwardedConn) ReadFrom(p []byte) (int, net.Addr, error) {
+func (fc *forwardedConn) ReadBatch() ([]transport.Datagram, error) {
 	if fc.isClosed() {
-		return 0, nil, net.ErrClosed
+		return nil, net.ErrClosed
 	}
 	select {
 	case <-fc.done:
-		return 0, nil, net.ErrClosed
+		return nil, net.ErrClosed
 	case <-fc.closed:
-		return 0, nil, net.ErrClosed
-	case f := <-fc.in:
-		return copy(p, f.d), net.UDPAddrFromAddrPort(f.from), nil
+		return nil, net.ErrClosed
+	case d := <-fc.in:
+		fc.read = append(fc.read[:0], d)
 	}
+	for range min(len(fc.in), 64) {
+		fc.read = append(fc.read, <-fc.in)
+	}
+	return fc.read, nil
 }
 
-func (fc *forwardedConn) WriteTo(p []byte, addr net.Addr) (int, error) {
+var messages = sync.Pool{New: func() any { return new(ipc.Datagrams) }}
+
+func (fc *forwardedConn) WriteBatch(ds [][]byte, to net.Addr) error {
 	if fc.isClosed() {
-		return 0, net.ErrClosed
+		return net.ErrClosed
 	}
-	ua, ok := addr.(*net.UDPAddr)
+	ua, ok := to.(*net.UDPAddr)
 	if !ok {
-		return 0, fmt.Errorf("worker: can't send to a %T", addr)
+		return fmt.Errorf("worker: can't send to a %T", to)
 	}
-	if err := fc.send.SendDatagram(ipc.DatagramHeader{Listener: fc.id, Remote: ua.AddrPort()}, p); err != nil {
-		return 0, err
+	h := ipc.DatagramHeader{Listener: fc.id, Remote: ua.AddrPort()}
+	m := messages.Get().(*ipc.Datagrams)
+	defer messages.Put(m)
+	m.Reset()
+	for _, d := range ds {
+		if m.Add(h, d) {
+			continue
+		}
+		if err := fc.send.SendDatagrams(m); err != nil {
+			return err
+		}
+		m.Reset()
+		m.Add(h, d)
 	}
-	return len(p), nil
+	return fc.send.SendDatagrams(m)
 }
 
 func (fc *forwardedConn) Close() error {
@@ -265,14 +275,4 @@ func (fc *forwardedConn) Close() error {
 	return nil
 }
 
-func (fc *forwardedConn) LocalAddr() net.Addr                { return fc.local }
-func (fc *forwardedConn) SetDeadline(t time.Time) error      { return deadline(t) }
-func (fc *forwardedConn) SetReadDeadline(t time.Time) error  { return deadline(t) }
-func (fc *forwardedConn) SetWriteDeadline(t time.Time) error { return deadline(t) }
-
-func deadline(t time.Time) error {
-	if t.IsZero() {
-		return nil
-	}
-	return errDeadline
-}
+func (fc *forwardedConn) LocalAddr() net.Addr { return fc.local }

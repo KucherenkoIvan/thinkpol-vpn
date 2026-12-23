@@ -403,12 +403,12 @@ func TestUnusablePeerLinksAreReported(t *testing.T) {
 	}
 }
 
-func mustListenPacket(t *testing.T) net.PacketConn {
+func mustListenPacket(t *testing.T) *net.UDPConn {
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pc
+	return pc.(*net.UDPConn)
 }
 
 func TestWireCarriesNoPlaintext(t *testing.T) {
