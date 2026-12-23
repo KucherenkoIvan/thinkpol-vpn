@@ -55,3 +55,4 @@ Parked until after the daily-use month (Decisions 2026-10-15). The author un-par
 - 2026-10-15 decision (author, 2026-10-15): parked until after the daily-use month has started
 - 2026-10-15 docs (backlog grooming): Blocked by added; Goal no longer gates TP-030/TP-031; refs anchor fixed
 - 2026-10-15 docs (backlog grooming, review fixes): DESIGN ref slug; Blocked by un-park wording; acceptance wording
+- 2026-12-23 blocked → later — nothing in M3 depends on it
