@@ -263,6 +263,44 @@ func TestAChainFindsTheWayThatIsLeft(t *testing.T) {
 	t.Logf("at worst %v", worst)
 }
 
+// Two paths to one exit share a relay that sends the exit's traffic on through
+// another, which knows no way back through the first. The relay learns to go
+// straight.
+func TestARelayWithNoWayBackSaysSo(t *testing.T) {
+	for _, dir := range []flow{upload, download} {
+		for _, dev := range []string{"D", "Z"} {
+			t.Run(fmt.Sprintf("%s download %v", dev, dir), func(t *testing.T) {
+				inBubble(t, memory.Datagram, func(t *testing.T, f *fabric) {
+					f.add(dev, "S1", "S2", "NL")
+					for _, l := range [][2]string{{dev, "S1"}, {dev, "S2"}, {"S1", "S2"}, {"S1", "NL"}, {"S2", "NL"}} {
+						f.dial(l[0], l[1])
+					}
+					f.route("S1", "NL", "S2", "NL")
+					f.route("S1", dev, dev)
+					f.route("S2", "NL", "NL")
+					f.route("S2", dev, dev)
+					c := &chain{fabric: f, t: t, dev: dev, d: f.bind(dev, peer("NL", "S2", "S1")), nl: f.bind("NL", peer(dev, "S2", "S1"))}
+					c.toNL, c.toDev = c.d.endpoint(t, "NL"), c.nl.endpoint(t, dev)
+					for range 20 {
+						c.step(dir)
+					}
+					c.cutLink(dev, "S2", true)
+					t.Logf("answered again after %v", c.recovers(dir, 10*time.Second))
+					lost := 0
+					for range 500 {
+						if !c.step(dir) {
+							lost++
+						}
+					}
+					if lost > 10 {
+						t.Errorf("%d of 500 rounds lost after", lost)
+					}
+				})
+			})
+		}
+	}
+}
+
 // With the exit dead there is nowhere to go. The device says so, tries rarely,
 // and carries on once the exit is back.
 func TestADeadExitStopsTheChainUntilItIsBack(t *testing.T) {
@@ -467,8 +505,8 @@ func TestAForgedPathMessageMovesNothing(t *testing.T) {
 			}
 		}
 		synctest.Wait()
-		if n := f.node("R1").Counters().Spoofed; n != 6 {
-			t.Errorf("the relay dropped %d of 6 forged path messages", n)
+		if n := f.node("R1").Counters().Spoofed; n != 4 {
+			t.Errorf("the relay dropped %d of 4 forged answers", n)
 		}
 		if aHop, bHop := pingPong(t, a, b, toB, "after"); aHop != "R1" || bHop != "R1" {
 			t.Errorf("A on %s, B on %s, want R1", aHop, bHop)

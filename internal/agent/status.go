@@ -309,7 +309,8 @@ type Reach struct {
 	Up, Total int
 	// Via names the relay that carries the background traffic now: the first
 	// hop of the exit that takes it, by id where the map names none. Empty before the first
-	// packet, and where that traffic stays outside the tunnel.
+	// packet, while no path to that exit works, and where that traffic stays
+	// outside the tunnel.
 	Via string
 }
 
@@ -320,11 +321,10 @@ func (s Status) Reach() *Reach {
 		return nil
 	}
 	r := &Reach{Total: len(s.DataPlane.Neighbors)}
-	up, names := map[netmap.NodeID]bool{}, map[netmap.NodeID]string{}
+	names := map[netmap.NodeID]string{}
 	for _, n := range s.DataPlane.Neighbors {
 		if n.Up {
 			r.Up++
-			up[netmap.NodeID(n.Node)] = true
 		}
 	}
 	for _, p := range s.DataPlane.Peers {
@@ -334,7 +334,7 @@ func (s Status) Reach() *Reach {
 		return r
 	}
 	for _, p := range s.DataPlane.Peers {
-		if p.Exit && up[p.FirstHop] && slices.Contains(s.DataPlane.Rules.DefaultExits[:], p.ID) {
+		if p.Exit && p.FirstHop != (netmap.NodeID{}) && slices.Contains(s.DataPlane.Rules.DefaultExits[:], p.ID) {
 			r.Via = cmp.Or(names[p.FirstHop], p.FirstHop.String())
 			break
 		}

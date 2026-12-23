@@ -347,12 +347,13 @@
 // to that node the same way, since it can't see which of the node's links work.
 //
 // A hop that failed further on comes back after one probe through it was
-// answered, or once the peer's packets come through it. That probe goes 20 to
+// answered, or, for the end that follows, once the leader uses it. That probe goes 20 to
 // 40 s after the failure and then as often, with the traffic: a relay sends
 // its own in the name of the packet's source and keeps the answer.
 //
 // WireGuard doesn't cover these messages, so they are taken only from a
-// neighbor that is a hop toward their source. A relay of a path can thus move
+// neighbor that is a hop toward their source; a probe from any other gets no
+// more than the word that there is no way on. A relay of a path can thus move
 // its traffic onto another path of the map or keep it, as it can by dropping
 // packets; it can't add a path.
 //

@@ -128,7 +128,9 @@ nodes:
 # inside a path must be a server with relay: true; it routes to both ends
 # through its neighbours. A relay can be a list, [server-1, server-2]: the
 # first one is used, and the next when the path through it breaks. It stands for
-# a path through each, so each is linked to every neighbour.
+# a path through each, so each is linked to every neighbour. Give every device
+# that reaches an exit through the same relay the same lists behind it: the
+# relay picks one next node toward an exit for all of them.
 #
 # Neighbours on a path are linked: a device dials the server, which must have
 # ingress on; of two servers, the one listed first in nodes dials. Each link gets a fresh random secret

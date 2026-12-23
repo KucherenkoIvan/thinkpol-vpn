@@ -35,7 +35,7 @@ What happens in `ru1|ru2 -> mid1|mid2 -> nl`, with traffic on `ru1 -> mid1`. Tim
 | both of the last two | `ru2` too finds `mid1` without a way on and goes to `mid2` | 2.4–5.6 s |
 | `nl` dead | traffic stops; `status` says no path in use, with an empty `via`, then `exit_no_handshake`; a device with traffic sends a probe or two every few seconds | until `nl` is back, then 0.2 s |
 
-Random series of cuts that always left some way through (`TestAChainFindsTheWayThatIsLeft`), some 5000 of them: under 8 s in 98 of 100, 14.4 s at worst, when the way left had itself been broken seconds before and still counts as failed.
+Random series of cuts that always left some way through (`TestAChainFindsTheWayThatIsLeft`), 300 in the test and some 5000 while it was written: under 8 s in 98 of 100, 14.4 s at worst, when the way left had itself been broken seconds before and still counts as failed.
 
 In the lab (`TestAChainSwitchesUnderATransfer`: 10 ms, 0.5% loss and 4 Mbit/s on every link, three runs), the longest time a running TCP transfer brought nothing: 2.7 to 5.0 s with the active entry killed (upload), 4.9 and 5.3 s with the entry cut from the relay behind it (download). Both transfers finished, and the chain was back on the first entry 22 to 31 s after it worked again. An idle device's capture held only its links' own probes.
 
@@ -45,6 +45,8 @@ In the lab (`TestAChainSwitchesUnderATransfer`: 10 ms, 0.5% loss and 4 Mbit/s on
 - Something that only ever sends, with nothing coming back: it is probed for every few seconds while it sends. The probe is answered and nothing moves.
 - A break further on that comes and goes: the earlier node is tried again 20 to 40 s after each failure, so at worst traffic stops for a few seconds that often.
 - Paths written out one by one that give the two directions their alternatives in different orders (a list can't): both alternatives work, but traffic may change between them every 20 to 40 s.
+- Two devices whose paths to one exit share a relay but not the nodes behind it: the relay has one next hop per exit for everybody, so while both send, the one with fewer nodes can lose 2 to 3 s every 20 to 40 s. Give every device the same lists.
+- Nodes from before this change: an old exit doesn't answer probes, so a stream that nothing answers moves between entries. Update every node.
 - A relay of the path that lies: it can keep the traffic or move it to the map's next path, as it could by dropping packets. It can't add a path.
 
 ## Done when

@@ -248,11 +248,12 @@ func (n *Node) relayPathMessage(l *link, h header, b *[]byte, off int, token uin
 	m := (*b)[off:]
 	routes := *n.routes.Load()
 	back := routes[h.src]
-	if back == nil && m[0] == msgProbe { // its map or its own configuration makes this node no relay
+	known := back != nil && back.has(l.nb.id)
+	if !known && m[0] == msgProbe { // no way back means no way on, and this tells only the neighbor that asked
 		n.answer(l, b, off, msgNoWay, n.opts.HopLimit)
 		return
 	}
-	if back == nil || !back.has(l.nb.id) {
+	if !known {
 		n.counters.spoofed.Add(1)
 		putBuf(b)
 		return
