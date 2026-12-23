@@ -21,7 +21,8 @@ A unit test ends when what it waits for has happened, so the tests are quick and
 - No hook in product code only for a test, where a fake clock, a channel or an event the product already has will do.
 
 ## Won't handle
-- Nothing yet.
+- A polling loop the linter can't name: it refuses `time.Sleep`, `time.Tick` and helpers called `eventually`, `waitFor` or `waitUntil`, not a loop over a ticker or `time.After`. That needs an analyzer of our own; review catches it until then.
+- Memory of a big `-count` or a `-race` run: three packages' tests run with the garbage collector off, so one process grows with every repeat. `make test` runs each once.
 
 ## Done when
 `make lint` refuses a sleep and a polling loop in a test outside `lab/`. `make test` passes twenty times in a row on a busy machine, and uncached it is quicker than before.
@@ -32,3 +33,7 @@ A unit test ends when what it waits for has happened, so the tests are quick and
 
 ## Log
 - 2026-12-23 created in in-progress, split from TP-346 — owner: agent-tp-349, branch: tp-349-tests-without-sleeps
+- 2026-12-23 sleeps in tests outside `lab/` went from 176 to 17, each with its reason at the line; uncached `make test` on the same busy machine from 174 s to 81 s
+- 2026-12-23 fixed on the way: the in-memory transport's close could drop a packet the reader had just taken (`TestLatencyDelaysPacketsAndTheClose`)
+- 2026-12-23 reviewed once (go-paranoid, Grok), findings answered
+- 2026-12-23 in-progress → review — not verified: twenty whole runs in a row. The longest streak was seven; the flakes found then are fixed, and the changed tests passed ten times each, but the whole suite wasn't repeated after that. "Refuses a polling loop" holds only for the helper names above
