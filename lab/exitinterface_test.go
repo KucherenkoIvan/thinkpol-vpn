@@ -58,7 +58,7 @@ func membersLeaveByTheEgressInterface(t *testing.T, isolation string) {
 	router, devA, s1, s2, inet, prov := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1), l.Node(lab.Server2), l.Node(lab.Internet), l.Node(provider)
 	site4, site6 := inet.IPv4(lab.NetServers), inet.IPv6(lab.NetServers)
 	seen4, seen6 := prov.IPv4(lab.NetServers), prov.IPv6(lab.NetServers)
-	own4, own6 := s2.IPv4(lab.NetRelay), s2.IPv6(lab.NetRelay)
+	own4 := s2.IPv4(lab.NetRelay)
 	relay4 := s1.IPv4(lab.NetServers)
 	if isolation == "supervisor" {
 		s2.MustExec(t, "sysctl", "-qw", "net.ipv4.conf.all.rp_filter=1")
@@ -113,13 +113,14 @@ func membersLeaveByTheEgressInterface(t *testing.T, isolation string) {
 	configure(t, s2, allowed, fmt.Sprintf(`{"server": {"isolation": %q, "egress": {"interface": "wg0", "dns_upstream": ["%s"]}}}`, isolation, site4))
 	devA.WriteFile(t, "/etc/resolv.conf", osResolvConf(site4))
 
-	// All of server-2's own uplink but its tunnel to the provider and its link
-	// to server-1.
-	uplink2 := router.Capture(t, fmt.Sprintf("(net %s/24 or net %s/64 or host 10.66.0.2 or host fd66::2) and not (host %s and host %s and udp port 51820) and not (host %s and host %s and udp port 4500)",
-		netip.PrefixFrom(own4, 24).Masked().Addr(), netip.PrefixFrom(own6, 64).Masked().Addr(), own4, seen4, own4, relay4))
+	// What the router carries that isn't the device's is server-2's own uplink,
+	// whatever address a packet has; but for the tunnel to the provider and the
+	// link to server-1.
+	uplink2 := router.Capture(t, fmt.Sprintf("(ip or ip6) and not net %s/24 and not net %s/64 and not (host %s and host %s and udp port 51820) and not (host %s and host %s and udp port 4500)",
+		netip.PrefixFrom(devA.IPv4(lab.NetDevices), 24).Masked().Addr(), netip.PrefixFrom(devA.IPv6(lab.NetDevices), 64).Masked().Addr(), own4, seen4, own4, relay4))
 	leaks := func() (out []lab.Packet) {
 		for _, p := range uplink2.Packets() {
-			neighbour := p.Src.IsLinkLocalUnicast() || p.Src.IsUnspecified() || p.Dst.IsMulticast() || p.Dst.IsLinkLocalUnicast()
+			neighbour := p.Src.IsLoopback() || p.Src.IsLinkLocalUnicast() || p.Src.IsUnspecified() || p.Dst.IsMulticast() || p.Dst.IsLinkLocalUnicast()
 			if !neighbour && p.Src != relay4 && p.Dst != relay4 && p.Src != seen4 && p.Dst != seen4 {
 				out = append(out, p)
 			}
