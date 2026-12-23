@@ -1,6 +1,5 @@
 # binaries & build artifacts
 /bin/
-/lab/bin/
 /lab/.run/
 /thinkpol
 /labdns
