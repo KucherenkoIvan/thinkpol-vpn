@@ -209,6 +209,9 @@ func (n *Node) connect() string {
 	}
 	// No resolver: nodes find each other through /etc/hosts.
 	fmt.Fprintf(&inside, "printf 'nameserver 127.0.0.1\\noptions timeout:1 attempts:1\\n' > /etc/resolv.conf\ncat > /etc/hosts <<'EOF'\n%sEOF\n", l.hostsFor(n.spec))
+	if n.spec.Confined && !n.container {
+		inside.WriteString("mount -o remount,bind,ro /proc/sys/net\n")
+	}
 	start := fmt.Sprintf("echo > %s/go\n", n.dir())
 	pid := fmt.Sprintf("$(cat %s/pid)", n.dir())
 	if n.container {
