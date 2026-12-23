@@ -72,7 +72,8 @@
 //   - Routes: each node inside a path (a server with relay: true; devices
 //     don't relay) routes to both ends through its neighbours. Routes in which a packet
 //     could go round in circles, following any next hop toward one
-//     destination, are refused.
+//     destination, are refused, and so are those that could take a packet to
+//     a relay that doesn't know the end it comes from, and drops it.
 //   - Links: every pair of neighbours on a path is linked once. A device
 //     dials the server, which must have ingress on, so no device's section
 //     has the address of a server with ingress off; of two servers, the one

@@ -383,6 +383,60 @@ func TestForwardingLoopsAreRefused(t *testing.T) {
 	}
 }
 
+// A relay sends everything for one node to one next server, which drops what
+// comes from a node it doesn't know.
+func TestPathsThatCutEachOtherOffAreRefused(t *testing.T) {
+	const nodes = `nodes:
+  - {name: phone, kind: device}
+  - {name: laptop, kind: device}
+  - {name: e1, kind: server, endpoints: ['udp://192.0.2.1:4500'], ingress: true, relay: true}
+  - {name: e2, kind: server, endpoints: ['udp://192.0.2.2:4500'], ingress: true, relay: true}
+  - {name: m1, kind: server, endpoints: ['udp://192.0.2.3:4500'], ingress: true, relay: true}
+  - {name: m2, kind: server, endpoints: ['udp://192.0.2.4:4500'], ingress: true, relay: true}
+  - {name: m3, kind: server, endpoints: ['udp://192.0.2.5:4500'], relay: true}
+  - {name: x1, kind: server, endpoints: ['udp://192.0.2.6:4500'], ingress: true, egress: true}
+  - {name: x2, kind: server, endpoints: ['udp://192.0.2.7:4500'], ingress: true, egress: true}
+paths:
+`
+	for _, tt := range []struct {
+		name  string
+		paths []string
+		want  []string // what the error says; nil: the map builds
+	}{
+		{"another server each", []string{"phone, e1, m1, x1", "laptop, e1, m2, x1"},
+			[]string{"spec.yaml:13:5: the paths on lines 12 and 13", "phone → e1 → m1 → x1; laptop → e1 → m2 → x1", "e1 sends everything for x1", "they share and x1"}},
+		{"written from the exit", []string{"x1, m1, e1, phone", "x1, m2, e1, laptop"}, []string{"e1 sends everything for x1"}},
+		{"one of the other's list", []string{"phone, e1, [m1, m2], x1", "laptop, e1, m1, x1"}, []string{"m2 drops what comes from laptop"}},
+		{"one goes straight to the exit", []string{"phone, e1, x1", "laptop, e1, m1, x1"}, []string{"m1 drops what comes from phone"}},
+		{"on the way back to a device", []string{"phone, e1, m1, x1", "phone, e2, m1, x2"}, []string{"m1 sends everything for phone", "e2 drops what comes from x1"}},
+		{"past a server that knows the device", []string{"phone, e1, m1, x1", "laptop, e1, m2, m3, x1", "phone, m2, x2"}, []string{"m3 drops what comes from phone"}},
+
+		{"the same list", []string{"phone, e1, [m1, m2], x1", "laptop, e1, [m1, m2], x1"}, nil},
+		{"the same list in another order", []string{"phone, e1, [m1, m2], x1", "laptop, e1, [m2, m1], x1"}, nil},
+		{"one of two entries", []string{"phone, [e1, e2], m1, x1", "laptop, e1, m1, x1"}, nil},
+		{"several paths of one device", []string{"phone, e1, m1, x1", "phone, e1, m2, x1", "phone, e2, x1"}, nil},
+		{"other entries", []string{"phone, e1, m1, x1", "laptop, e2, m2, x1"}, nil},
+		{"other exits", []string{"phone, e1, m1, x1", "laptop, e1, m2, x2"}, nil},
+		{"a fastest entry", []string{"phone, {fastest: [e1, e2]}, [m1, m2], x1", "laptop, [e2, e1], [m1, m2], x1"}, nil},
+		{"device to device", []string{"phone, [e1, e2], laptop", "phone, e1, x1", "laptop, e2, x1"}, nil},
+		{"the next server has the device on another path", []string{"phone, e1, m1, x1", "laptop, e1, m2, x1", "phone, m2, x2", "laptop, m1, x2"}, nil},
+		{"the next server is linked to the device", []string{"phone, e1, m1, x1", "laptop, e1, m2, x1", "phone, m2", "laptop, m1"}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t, "spec.yaml", []byte(nodes+"  - ["+strings.Join(tt.paths, "]\n  - [")+"]\n"), nil)
+			_, _, err := Plan(f.spec, f.keys, 1, nil)
+			if (err != nil) != (tt.want != nil) {
+				t.Fatalf("err %v", err)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("err %v, want %q in it", err, want)
+				}
+			}
+		})
+	}
+}
+
 // What `dev map inspect` shows of a device's section never has the address
 // of a server with ingress off, even one the device reaches through relays;
 // the settings reach each server's own section.
