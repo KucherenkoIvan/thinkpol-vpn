@@ -9,8 +9,8 @@ size: L
 depends_on: [TP-331]
 refs: [D4, R4, docs/design/windows.md#addresses-mtu-and-routes, docs/design/windows.md#dns, docs/design/windows.md#firewall-two-owners-two-sessions]
 needs_human: windows
-owner: ""
-branch: ""
+owner: agent-tp-334
+branch: tp-334-windows-tunnel
 ---
 
 ## Goal
@@ -35,3 +35,4 @@ On the owner's machine: a page shows the exit's address, DNS and IPv6 leak check
 ## Log
 - 2026-12-12 created in backlog (windows.md r7, approved by the owner 2026-12-12)
 - 2026-12-23 rewritten as one feature; absorbs TP-333
+- 2026-12-23 backlog → in-progress — owner: agent-tp-334, branch: tp-334-windows-tunnel

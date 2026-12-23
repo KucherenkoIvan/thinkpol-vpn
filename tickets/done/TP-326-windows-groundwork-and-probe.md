@@ -89,3 +89,5 @@ It has what the design's sets need: transactions, dynamic sessions, security-des
 - 2026-12-23 backlog → in-progress — owner: agent-tp-326, branch: tp-326-windows-groundwork-and-probe
 - 2026-12-23 in-progress → review — make lint and make test pass; reviewed by Grok and go-paranoid, every finding answered. No Windows code has run yet: the owner's session is in Notes
 - 2026-12-23 the probe also asks who the pipe's caller is before the first read, as the local API does; merged; stays in review until the owner's report is in
+- 2026-12-23 the probe ran on a real PC (Windows 11 26H2): every firewall question of the design is a yes. The probe's own report says "NO" to ten of them, because a blocked UDP send returns success there and it waited for an error; Windows' record of dropped packets shows the blocks worked. Not shown: whether a block can name broadcast by the address type.
+- 2026-12-23 review → done
