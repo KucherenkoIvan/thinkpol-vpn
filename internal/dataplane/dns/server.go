@@ -40,10 +40,10 @@ type Config struct {
 	Listen []netip.Addr
 	// Clients are the sources that may ask; anyone else is refused.
 	Clients []netip.Prefix
-	// Zone is the space's zone, `<space>.internal`, lowercase without the
+	// Zones are the space's zones (netmap.Zones), lowercase without the
 	// trailing dot; empty: no overlay names.
-	Zone string
-	// Names are the overlay names in Zone, by label, and their addresses.
+	Zones []string
+	// Names are the overlay names in every zone, by label, and their addresses.
 	Names map[string][]netip.Addr
 	// Overlay are the space's overlay networks: their reverse names are
 	// answered from Names, never forwarded.

@@ -453,7 +453,7 @@ func TestPastTheSpliceBoundAStrangerIsClosedAndMembersAreRouted(t *testing.T) {
 	k := newKeys(t)
 	id, _ := shortIDs()
 	a := randomSpace()
-		tg := newIdleTarget(t, time.Minute, nil)
+	tg := newIdleTarget(t, time.Minute, nil)
 	n := listenShared(t, tr, tg, k)
 	n.ln.(*publicListener).gate.splices = make(chan struct{}, 2)
 	n.serve(t, map[transport.SpaceID][]transport.PeerLink{a: {peerLink(id)}})
@@ -476,7 +476,7 @@ func TestPastTheSpliceBoundAStrangerIsClosedAndMembersAreRouted(t *testing.T) {
 		t.Fatalf("a member past the bound: %v", err)
 	}
 	accept(t, n.workers[a])
-		for i, c := range spliced {
+	for i, c := range spliced {
 		late := fmt.Appendf(nil, "%d", i)
 		if _, err := c.Write(late); err != nil || !tg.receivedExactly(append([]byte("GET / HTTP/1.1\r\n\r\n"), late...)) {
 			t.Fatalf("a spliced stranger was dropped: %v", err)

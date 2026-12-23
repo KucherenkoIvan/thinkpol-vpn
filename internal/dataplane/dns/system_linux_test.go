@@ -266,9 +266,9 @@ func TestAFailedUpdateSaysItsFailureOnce(t *testing.T) {
 // needs its domains.
 func TestResolvedSupplementalRoutesTheSpacesDomainAlone(t *testing.T) {
 	c := testSystem
-	c.Search = []string{"home.internal"}
+	c.Search, c.Routed = []string{"home.internal"}, []string{"home2.internal"}
 	domains, defaultRoute := linkDomains(c)
-	if !defaultRoute || !slices.Equal(domains, []resolvedDomain{{".", true}, {"home.internal", false}}) {
+	if !defaultRoute || !slices.Equal(domains, []resolvedDomain{{".", true}, {"home.internal", false}, {"home2.internal", true}}) {
 		t.Errorf("all names: %v, default route %v", domains, defaultRoute)
 	}
 	c.Supplemental = true

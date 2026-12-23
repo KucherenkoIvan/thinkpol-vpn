@@ -37,7 +37,7 @@ func DescribeSection(w io.Writer, s netmap.Section, names Names) error {
 	p.line(0, "ipv4: %v in %v", n.IPv4, n.IPv4Network)
 	p.line(0, "ipv6: %v in %v", n.IPv6, n.IPv6Network)
 	if s.SpaceName != "" || n.Name != "" {
-		p.line(0, "overlay name: %s.%s.internal", n.Name, s.SpaceName)
+		p.line(0, "overlay name: %s.%s", n.Name, netmap.Zones(s.SpaceName)[0])
 	}
 	p.list(0, "listeners", len(n.Listeners), func(i int) {
 		l := n.Listeners[i]

@@ -46,19 +46,21 @@ func TestDNSFollowsTheRules(t *testing.T) {
 		waitLog(t, up, "the system resolves through the node")
 		ping(t, devA, s4)
 		conf := devA.MustExec(t, "cat", "/etc/resolv.conf")
-		if !strings.Contains(conf, "nameserver "+a4.String()+"\n") || !strings.Contains(conf, "\nsearch lab.internal\n") {
+		if !strings.Contains(conf, "nameserver "+a4.String()+"\n") || !strings.Contains(conf, "\nsearch lab.tpol.internal\n") {
 			t.Errorf("resolv.conf while connected:\n%s", conf)
 		}
 
-		mustResolve(t, devA, "device-b.lab.internal", false, b4.String())
-		mustResolve(t, devA, "device-b.lab.internal", true, b6.String())
-		mustResolve(t, devA, "server-1.lab.internal", false, s4.String())
+		mustResolve(t, devA, "device-b.lab.tpol.internal", false, b4.String())
+		mustResolve(t, devA, "device-b.lab.tpol.internal", true, b6.String())
+		mustResolve(t, devA, "server-1.lab.tpol.internal", false, s4.String())
+		mustResolve(t, devA, "device-b.lab.thinkpol.internal", false, b4.String())
+		wantNoAnswer(t, devA, "device-b.lab.internal.", "a peer's name in neither zone")
 		mustResolve(t, devA, "www.direct.test", false, domesticA)
 		mustResolve(t, devA, "www.direct.test", true, domesticAAAA)
 		mustResolve(t, devA, "www.tunnel.test", false, foreignA)
 		mustResolve(t, devA, "www.tunnel.test", true, foreignAAAA)
 		wantNoAnswer(t, devA, "blocked.test", "a blocked name")
-		wantNoAnswer(t, devA, "device-c.lab.internal.", "a name the map doesn't have")
+		wantNoAnswer(t, devA, "device-c.lab.tpol.internal.", "a name the map doesn't have")
 
 		// With the exit down, a tunnel-bound name fails: it is never
 		// retried under a search domain, nor asked of anyone else.
@@ -100,10 +102,10 @@ func TestDNSFollowsTheRules(t *testing.T) {
 		up := startUp(t, devB)
 		waitLog(t, up, "the system resolves through the node")
 		ping(t, devB, s4)
-		if out := devB.MustExec(t, "resolvectl", "domain", "thinkpol0"); !strings.Contains(out, "~.") || !strings.Contains(out, "lab.internal") {
+		if out := devB.MustExec(t, "resolvectl", "domain", "thinkpol0"); !strings.Contains(out, "~.") || !strings.Contains(out, " lab.tpol.internal") || !strings.Contains(out, "~lab.thinkpol.internal") {
 			t.Errorf("resolved's domains for the TUN: %s", out)
 		}
-		mustResolve(t, devB, "device-a.lab.internal", false, a4.String())
+		mustResolve(t, devB, "device-a.lab.tpol.internal", false, a4.String())
 		mustResolve(t, devB, "www.direct.test", false, domesticA)
 		mustResolve(t, devB, "www.direct.test", true, domesticAAAA)
 		mustResolve(t, devB, "www2.tunnel.test", false, foreignA)
@@ -160,6 +162,17 @@ func TestDNSFollowsTheRules(t *testing.T) {
 		if err := up2.Stop(); err != nil {
 			t.Errorf("thinkpol up: %v\n%s", err, up2.Output())
 		}
+
+		// Mode network: the system asks the node for the space's names alone,
+		// so a name in neither zone is asked of the node itself.
+		up3 := startUp(t, devB, "-mode", "network")
+		waitLog(t, up3, "the system asks the node for the space's names alone")
+		mustResolve(t, devB, "device-a.lab.tpol.internal", false, a4.String())
+		mustResolve(t, devB, "device-a.lab.thinkpol.internal", false, a4.String())
+		mustAsk(t, devB, b4, "device-a.lab.internal", "NXDOMAIN aa")
+		if err := up3.Stop(); err != nil {
+			t.Errorf("thinkpol up: %v\n%s", err, up3.Output())
+		}
 	})
 
 	tunnelNamesAskedOnlyOfTheExit(t, domestic, foreign, server)
@@ -193,7 +206,7 @@ func TestDNSFollowsTheRulesOnAServerExit(t *testing.T) {
 	mustResolve(t, devA, "www.tunnel.test", true, foreignAAAA)
 	mustResolve(t, devA, "www.direct.test", false, domesticA)
 	mustResolve(t, devA, "www.direct.test", true, domesticAAAA)
-	mustResolve(t, devA, "server-1.lab.internal", false, s4.String())
+	mustResolve(t, devA, "server-1.lab.tpol.internal", false, s4.String())
 	wantNoAnswer(t, devA, "blocked.test", "a blocked name")
 	if err := capture.Complete(); err != nil {
 		t.Fatal(err)
@@ -214,7 +227,7 @@ func TestDNSFollowsTheRulesOnAServerExit(t *testing.T) {
 		}
 		exit = startServerExit(t, server, inetIP, v1, egressAllowed)
 		ping(t, devA, s4)
-		mustAsk(t, devA, s4, "server-1.lab.internal", "NXDOMAIN aa")
+		mustAsk(t, devA, s4, "server-1.lab.tpol.internal", "NXDOMAIN aa")
 	}
 	restartExit(netip.Prefix{})
 	waitLog(t, exit, `worker space=\S+ .*no upstream to ask: the egress refuses`)

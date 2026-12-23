@@ -97,9 +97,10 @@ Names used below: `windows-pc` and `mac` are the two devices, `server-1` a Linux
    $tp = "$env:ProgramFiles\thinkpol\thinkpol.exe"
    & $tp status
    ping <the Mac's overlay address>
-   ping mac.home.internal
+   ping mac.home.tpol.internal
+   ping mac.home.thinkpol.internal    # the same machine
    ssh <user>@<the Mac's overlay address>
-   ssh <user>@mac.home.internal
+   ssh <user>@mac.home.tpol.internal
    Resolve-DnsName example.net        # any other name works as before
    ```
 
@@ -150,7 +151,7 @@ Names used below: `windows-pc` and `mac` are the two devices, `server-1` a Linux
     taskkill /F /IM thinkpol.exe
     ```
 
-    Repeat step 9's three commands: the adapter and the route are gone, the name rule is still there. `Resolve-DnsName example.net` works, `ping mac.home.internal` fails. Start `up` again in the first window: it reaches `link up` as before. Kill it once more, then:
+    Repeat step 9's three commands: the adapter and the route are gone, the name rule is still there. `Resolve-DnsName example.net` works, `ping mac.home.tpol.internal` fails. Start `up` again in the first window: it reaches `link up` as before. Kill it once more, then:
 
     ```powershell
     & $tp rollback
