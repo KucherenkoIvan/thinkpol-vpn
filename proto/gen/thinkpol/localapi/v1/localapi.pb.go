@@ -4972,8 +4972,11 @@ type PublicListener struct {
 	// connections being decided or spliced): a flood, or splices pinned
 	// open.
 	StreamsBoundClosed uint64 `protobuf:"varint,7,opt,name=streams_bound_closed,json=streamsBoundClosed,proto3" json:"streams_bound_closed,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Datagrams the kernel dropped before the node read them, mostly because
+	// the socket's buffer was full. 0 where the OS doesn't say.
+	SocketDrops   uint64 `protobuf:"varint,8,opt,name=socket_drops,json=socketDrops,proto3" json:"socket_drops,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PublicListener) Reset() {
@@ -5051,6 +5054,13 @@ func (x *PublicListener) GetRejected() uint32 {
 func (x *PublicListener) GetStreamsBoundClosed() uint64 {
 	if x != nil {
 		return x.StreamsBoundClosed
+	}
+	return 0
+}
+
+func (x *PublicListener) GetSocketDrops() uint64 {
+	if x != nil {
+		return x.SocketDrops
 	}
 	return 0
 }
@@ -5461,7 +5471,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"readySince\x129\n" +
 	"\n" +
 	"restart_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\trestartAt\x12\x1b\n" +
-	"\tlast_exit\x18\x06 \x01(\tR\blastExit\"\x88\x02\n" +
+	"\tlast_exit\x18\x06 \x01(\tR\blastExit\"\xab\x02\n" +
 	"\x0ePublicListener\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x16\n" +
 	"\x06routed\x18\x02 \x01(\x04R\x06routed\x12(\n" +
@@ -5469,7 +5479,8 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\bno_space\x18\x04 \x01(\x04R\anoSpace\x12-\n" +
 	"\x12streams_overloaded\x18\x05 \x01(\x04R\x11streamsOverloaded\x12\x1a\n" +
 	"\brejected\x18\x06 \x01(\rR\brejected\x120\n" +
-	"\x14streams_bound_closed\x18\a \x01(\x04R\x12streamsBoundClosed*W\n" +
+	"\x14streams_bound_closed\x18\a \x01(\x04R\x12streamsBoundClosed\x12!\n" +
+	"\fsocket_drops\x18\b \x01(\x04R\vsocketDrops*W\n" +
 	"\n" +
 	"RouteScope\x12\x1b\n" +
 	"\x17ROUTE_SCOPE_UNSPECIFIED\x10\x00\x12\x13\n" +

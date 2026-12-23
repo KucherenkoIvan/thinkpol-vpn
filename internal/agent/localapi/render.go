@@ -122,6 +122,7 @@ func listenerText(l *localapiv1.PublicListener) string {
 		{"no space", l.GetNoSpace()},
 		{"overloaded", l.GetStreamsOverloaded()},
 		{"bound-closed", l.GetStreamsBoundClosed()},
+		{"dropped by the kernel", l.GetSocketDrops()},
 		{"rejected links", uint64(l.GetRejected())},
 	} {
 		if c.n > 0 {

@@ -869,4 +869,7 @@ message PublicListener {
   // connections being decided or spliced): a flood, or splices pinned
   // open.
   uint64 streams_bound_closed = 7;
+  // Datagrams the kernel dropped before the node read them, mostly because
+  // the socket's buffer was full. 0 where the OS doesn't say.
+  uint64 socket_drops = 8;
 }

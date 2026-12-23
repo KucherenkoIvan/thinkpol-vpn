@@ -58,6 +58,18 @@ func (u *udpConn) control(f func(fd int)) {
 	}
 }
 
+// Dropped is how many datagrams the kernel dropped at the socket, mostly for want
+// of room in its buffer.
+func (u *udpConn) Dropped() uint64 {
+	var info [unix.SK_MEMINFO_VARS]uint32
+	size := uint32(unsafe.Sizeof(info))
+	u.control(func(fd int) {
+		_, _, _ = unix.Syscall6(unix.SYS_GETSOCKOPT, uintptr(fd), unix.SOL_SOCKET, unix.SO_MEMINFO,
+			uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&size)), 0)
+	})
+	return uint64(info[unix.SK_MEMINFO_DROPS])
+}
+
 func (u *udpConn) discoverMTU(how int) {
 	u.control(func(fd int) { _ = unix.SetsockoptInt(fd, unix.IPPROTO_IP, unix.IP_MTU_DISCOVER, how) })
 }
