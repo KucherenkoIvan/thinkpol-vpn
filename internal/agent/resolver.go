@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"sync"
@@ -96,7 +98,8 @@ func (r *runner) noUpstream() func() bool {
 // the node, and why it may not. The status reads it from any goroutine.
 type dnsGuard struct {
 	// supplemental: the OS gets the node's resolver for the space's names
-	// alone (mode network), so no other name is unprotected.
+	// alone (mode network), so no other name is unprotected, and a failure
+	// leaves those alone unresolved.
 	supplemental bool
 
 	mu  sync.Mutex
@@ -118,22 +121,22 @@ func (g *dnsGuard) system() dns.System {
 }
 
 // problem says why the OS may resolve names outside the node while it should not,
-// or that the direct upstreams may be stale (dns.ErrUpstreamsStale, which isn't
-// unprotected).
+// or a dns problem that isn't unprotected (dns.ErrUpstreamsStale and the like).
 func (g *dnsGuard) problem() error {
-	p := g.systemProblem()
-	if g.supplemental {
-		return dns.UpstreamsOnly(p)
-	}
-	return p
-}
-
-func (g *dnsGuard) systemProblem() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	switch {
 	case !g.on:
 		return nil
+	case g.supplemental:
+		var p error
+		if g.sys != nil {
+			p = dns.NotUnprotected(g.sys.Problem())
+		}
+		if g.err != nil && !errors.Is(p, dns.ErrNamesUnresolved) {
+			p = errors.Join(fmt.Errorf("%w: %v", dns.ErrNamesUnresolved, g.err), p)
+		}
+		return p
 	case g.err != nil && g.sys != nil:
 		// An Update that failed may have failed in part: what the OS
 		// configuration says still holds beside it.
@@ -226,7 +229,7 @@ func (r *runner) pointSystem() {
 	if want.Supplemental {
 		r.dp.Log.Info("DNS: the system asks the node for the space's names alone", "domains", want.Search, "servers", want.Servers)
 		if p := r.guard.problem(); p != nil {
-			r.dp.Log.Info("DNS: the direct upstreams may be stale", "err", p)
+			r.dp.Log.Info("DNS: not everything works", "err", p)
 		}
 		return
 	}

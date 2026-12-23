@@ -208,9 +208,15 @@ func Lock(dir *os.File, name string) (*os.File, error) {
 	return f, nil
 }
 
-// ReadFile never follows a link (ErrNotRegular); a missing file is fs.ErrNotExist.
+// OpenFile opens a file for reading. It never follows a link (ErrNotRegular); a
+// missing file is fs.ErrNotExist.
+func OpenFile(dir *os.File, name string) (*os.File, error) {
+	return openRegular(dir, name, windows.GENERIC_READ, windows.OPEN_EXISTING)
+}
+
+// ReadFile opens as OpenFile does.
 func ReadFile(dir *os.File, name string) ([]byte, error) {
-	f, err := openRegular(dir, name, windows.GENERIC_READ, windows.OPEN_EXISTING)
+	f, err := OpenFile(dir, name)
 	if err != nil {
 		return nil, err
 	}

@@ -40,6 +40,20 @@ func TestLoadStateOpensTheNodesSection(t *testing.T) {
 	}
 }
 
+// Windows has one directory for the places.
+func TestPlacesInTheDataDirectoryAreExpected(t *testing.T) {
+	s := newTestSpace(t)
+	c := located(s.nodeDir(t, s.b, 1))
+	c.ConfigPath, c.CacheDir = filepath.Join(c.DataDir, ConfigFile), filepath.Join(c.DataDir, "cache")
+	writeFile(t, c.ConfigPath, []byte("{}"), 0o600)
+	if err := os.Mkdir(c.CacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := LoadState(c); err != nil || len(st.Unexpected) != 0 {
+		t.Fatalf("unexpected %v, %v", st.Unexpected, err)
+	}
+}
+
 func TestLoadStateReportsUnexpectedEntries(t *testing.T) {
 	s := newTestSpace(t)
 	dir := s.nodeDir(t, s.b, 1)

@@ -1,4 +1,4 @@
-//go:build (linux && !android) || darwin
+//go:build darwin || windows || (linux && !android)
 
 package dns
 

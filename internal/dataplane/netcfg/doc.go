@@ -3,9 +3,8 @@
 // unreachable, or scoped to an interface on macOS) and policy rules, which
 // route-table enforcement of routing rules builds on (package routetable).
 // [Configurator] is the port (contract in its doc); [New] returns the
-// adapter for this OS, one file per OS. There is none on Windows yet
-// (TP-047), and Android never has one: its VpnService sets addresses and
-// routes.
+// adapter for this OS, one file per OS. Android never has one: its
+// VpnService sets addresses and routes.
 //
 // Every configurator works for an [Owner] (overlay, supervisor, route
 // table), one live configurator per owner and network namespace, and
@@ -177,6 +176,25 @@
 // asks the kernel for the default route's interface on each call
 // (RTM_GET), for sockets bound to it.
 //
+// # Windows
+//
+// The Windows adapter (overlay and route table only) goes through winipcfg,
+// one entry at a time, never one of its calls that replace a whole table.
+// Its deciding half (winconfig.go) is built and tested on every desktop OS.
+// What an owner has is told by the adapter, not a record: thinkpol's is the
+// one with the GUID made from its name ([AdapterGUID]), every address on it
+// is the overlay's and every route a program added there the route table's.
+// So Clear finds a dead agent's with no file to read, and mostly there is
+// nothing: the adapter goes with its process, and its addresses and routes
+// with it. Nothing on any other adapter is changed.
+//
+// A Config with policy rules, a route anywhere but into the TUN, a scoped
+// or a reject route fails with errors.ErrUnsupported: Windows has none of
+// the last two, and mode `tunnel`'s routes aren't built.
+//
+// The MTU is set for both families, IPv6's only from 1280, the least it can
+// have. Every failure names the Windows call and its error number.
+//
 // # Reading back
 //
 // [Inspect] reads, for diagnostics (`thinkpol diag`), the routes and
@@ -187,7 +205,8 @@
 // with a selector netcfg never sets is shown as far as [HostRule] goes and
 // flagged. On macOS it is the routes carrying RTF_PROTO2 that an owner's
 // record names, as the routing table holds them, reading the records
-// without making LockDir or taking a lock; macOS has no rules. Where
+// without making LockDir or taking a lock; macOS has no rules. On Windows it
+// is the routes programs added to thinkpol's adapter. Where
 // netcfg has no adapter, both lists are unreadable.
 //
 // # Watching
@@ -207,7 +226,10 @@
 // thinkpol's own adds), and a scoped route of thinkpol's went; the
 // kernel's clones never count. A lost burst (ENOBUFS) signals too.
 //
-// Both adapters count the events they signal for, by kind and before
+// On Windows (iphlpapi's notifications): an interface or an address changed, a
+// route came, went or changed, but for the adds to thinkpol's own adapter.
+//
+// The adapters count the events they signal for, by kind and before
 // coalescing ([EventCounter], [WatchEvents]: links, addresses, routes,
 // own routes, rules, lost), so a device can say what drives its owner's
 // re-applies; own routes (a route of thinkpol's gone, or changed in place

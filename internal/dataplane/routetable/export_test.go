@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/netip"
+	"runtime"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
@@ -13,10 +14,10 @@ import (
 func ClearWith(open func() (netcfg.Configurator, error), g Guard) error { return clearWith(open, g) }
 
 // Config is LayoutOf's Config.
-func Config(w Want, s netcfg.Survey) netcfg.Config { return LayoutOf(w, s).Config }
+func Config(w Want, s netcfg.Survey) netcfg.Config { return LayoutOf(runtime.GOOS, w, s).Config }
 
 // Ahead is LayoutOf's Ahead.
-func Ahead(w Want, s netcfg.Survey) int { return LayoutOf(w, s).Ahead }
+func Ahead(w Want, s netcfg.Survey) int { return LayoutOf(runtime.GOOS, w, s).Ahead }
 
 // NodeRouting is nodeRouting: a RouteScopeOverlay Want's Linux layout.
 func NodeRouting(w Want, s netcfg.Survey) netcfg.Config { return nodeRouting(w, s) }
@@ -26,7 +27,7 @@ func NodeRouting(w Want, s netcfg.Survey) netcfg.Config { return nodeRouting(w, 
 func NodeRoutes(w Want, s netcfg.Survey) (netcfg.Config, int) { return nodeRoutes(w, s) }
 
 // OverlayAhead is LayoutOf's OverlayAhead.
-func OverlayAhead(w Want, s netcfg.Survey) int { return LayoutOf(w, s).OverlayAhead }
+func OverlayAhead(w Want, s netcfg.Survey) int { return LayoutOf(runtime.GOOS, w, s).OverlayAhead }
 
 // OpenWithClock is OpenWithGuard with now as the warn rate limit's clock.
 func OpenWithClock(c netcfg.Configurator, g Guard, log *slog.Logger, now func() time.Time) *Enforcer {

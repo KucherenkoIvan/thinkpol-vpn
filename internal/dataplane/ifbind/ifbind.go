@@ -2,10 +2,11 @@ package ifbind
 
 import (
 	"errors"
+	"math/bits"
 	"syscall"
 )
 
-// Interface is bound by name on Linux; on macOS by index, looked up by name when
+// Interface is bound by name on Linux; elsewhere by index, looked up by name when
 // Index is zero.
 type Interface struct {
 	Name  string
@@ -50,3 +51,7 @@ func isIPv6(network string) (bool, error) {
 	}
 	return false, errors.New("ifbind: network " + network + " has no address family")
 }
+
+// unicastIf4 is an index as Windows' IP_UNICAST_IF wants it, in network byte
+// order; IPV6_UNICAST_IF takes it as it is.
+func unicastIf4(index int) int { return int(int32(bits.ReverseBytes32(uint32(index)))) }

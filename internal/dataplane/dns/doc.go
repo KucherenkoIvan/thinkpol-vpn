@@ -105,7 +105,8 @@
 // Tunnel-bound names go to the resolver on the chain's exit's overlay
 // address, at [Options.TunnelPort]. A device binds those sockets to the
 // TUN ([BindToInterface]: SO_BINDTODEVICE on Linux, IP_BOUND_IF and
-// IPV6_BOUND_IF on macOS; elsewhere they fail to open), and the overlay
+// IPV6_BOUND_IF on macOS, IP_UNICAST_IF on Windows; elsewhere they fail to
+// open), and the overlay
 // always routes into the TUN, so such a query leaves through the tunnel
 // or not at all.
 //
@@ -164,8 +165,10 @@
 // domains, never the default resolver and no other service overridden;
 // Linux gets them as routing-only domains on the TUN in systemd-resolved,
 // not its default route, and resolv.conf is left alone (nothing is set
-// without resolved). Every other name stays with the OS's own resolvers,
-// so other resolvers are no problem then.
+// without resolved); Windows gets a name rule. Every other name stays with
+// the OS's own resolvers, so other resolvers are no problem then. A
+// configuration that isn't in effect is [ErrNamesUnresolved]
+// (`space_names_not_resolved`), not unprotected.
 //
 // While the node runs, the OS searches only the space's zone
 // ([SystemConfig.Search]): a name that fails is never retried under the
@@ -419,10 +422,29 @@
 // encrypted-DNS profiles bypass the system resolver altogether, and
 // nothing here sees them.
 //
+// # Windows
+//
+// A Supplemental configuration alone; every name through the node is
+// TP-334's. It is one rule of the Name Resolution Policy Table (NRPT) under
+// a registry key of thinkpol's own: names under `.<space>.internal` go to
+// the resolver's overlay addresses. The DNS client's cache is flushed after
+// each change, and the rule is written again when a check, every 30 s,
+// doesn't find it as it was. No other program's rule is read or changed.
+//
+// The rule outlives a crash and a restart of the machine. Until
+// [RestoreSystem] removes it (the next start, or rollback), the space's
+// names ask an address nobody has and fail; no other name is touched.
+//
+// While Group Policy has a rule table of its own, Windows ignores every
+// other rule: [ErrNamesUnresolved], looked for at each check (RR83).
+//
+// The system's own resolvers are the DNS servers of the adapters that are up
+// and hold a default route, the lowest metric first. They are
+// read again when a default route changes and at the check every 30 s.
+//
 // # Elsewhere
 //
-// Windows and Android have no [SetSystem] yet: it fails, and
-// [SystemUpstreams] is not known.
+// Android has no [SetSystem]: it fails, and [SystemUpstreams] is not known.
 //
 // # Reading back
 //
@@ -440,15 +462,16 @@
 // order, flags and reach. A `scutil --dns` line it can't place makes the
 // listing unreadable, naming the line. The scutil parser is tested on
 // listings a Mac printed (testdata/scutil/recorded-*, sanitized), and on
-// built ones for what no device has printed.
+// built ones for what no device has printed. On Windows the name rules, the
+// Group Policy ones and each adapter's servers.
 //
 // # Protection is checked, never assumed
 //
 // [System.Problem] says why names may still be resolved outside the
 // node's resolver ([ErrUnprotected]), and [Unprotected] reads it: any
 // problem the OS adapter reports without naming it counts as unprotected,
-// and only a problem whose every part is [ErrUpstreamsStale] or
-// [ErrNoSystemUpstream] doesn't. In
+// and only a problem whose every part is [ErrUpstreamsStale],
+// [ErrNoSystemUpstream] or [ErrNamesUnresolved] doesn't. In
 // systemd-resolved, a domain on another link or a global one (search or
 // routing, where there are servers to send its names to) beats the TUN's
 // `~.` for the names under it, and another `~.` shares every name;

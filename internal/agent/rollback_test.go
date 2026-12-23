@@ -139,7 +139,7 @@ func serverPartErr(t *testing.T, r *RollbackReport) error {
 	if r == nil || len(r.Parts) == 0 {
 		t.Fatalf("the report has no parts: %+v", r)
 	}
-	if canServe := Supported(ModeServer) == nil; r.Parts[0].server != canServe {
+	if canServe := Supported(ModeServer, "") == nil; r.Parts[0].server != canServe {
 		t.Fatalf("a server's part in the report: %v, want %v (where a server runs)", r.Parts[0].server, canServe)
 	}
 	if !r.Parts[0].server {
@@ -264,7 +264,7 @@ func TestClearHostNamesEachPartLeftOnce(t *testing.T) {
 	_, err := h.platform().ClearHost()
 	want := "the OS's resolver configuration (what a crashed run changed, put back): a backup it can't read\n" +
 		"the kill switch (" + firewall.KillSwitchPlace + "): nft refused"
-	server := Supported(ModeServer) == nil
+	server := Supported(ModeServer, "") == nil
 	if server {
 		want += "\na server's leftovers (the spaces' veths, the forwarding its supervisor turned on, its nftables tables): "
 	}

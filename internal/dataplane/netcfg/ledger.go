@@ -1,4 +1,4 @@
-//go:build darwin || (linux && !android)
+//go:build darwin || windows || (linux && !android)
 
 package netcfg
 
@@ -28,6 +28,9 @@ func (u undoLog) run() error {
 	}
 	return errors.Join(errs...)
 }
+
+// errNoInterface is gone, on every OS.
+var errNoInterface = errors.New("no such interface")
 
 type linkState struct {
 	name       string

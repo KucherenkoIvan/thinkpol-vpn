@@ -1,6 +1,6 @@
 # thinkpol-vpn — Link health
 
-How a node judges its links and when it moves to another connection. Approved (owner, 2026-12-12) and built (TP-320, TP-322) but for [what TP-325 adds](#what-tp-325-adds). TP-322 left out much of the approved r6 (`git show 5ed4d80b:docs/design/link-health.md`): this is what remains. The mechanism is in [`path`](../../internal/dataplane/path/doc.go) "Switching"; `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
+How a node judges its links and when it moves to another connection. Approved (owner, 2026-12-12) and built (TP-320, TP-322) but for [what TP-325 adds](#what-tp-325-adds), put off (owner, 2026-12-23). TP-322 left out much of the approved r6 (`git show 5ed4d80b:docs/design/link-health.md`): this is what remains. The mechanism is in [`path`](../../internal/dataplane/path/doc.go) "Switching"; `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
 **Transports are plugins that judge their own links.** Each link reports `healthy`, `degraded` or `down`, with a short reason (`degraded: loss`), and its internals (loss, round trip, unsent bytes) as diagnostics that core never reads. Core acts on health alone. Whether a link still answers is core's own judgement ([path-liveness](path-liveness.md)), whatever its transport says.
 
@@ -57,7 +57,7 @@ In `config.json` only; nothing of it is in the map. Core checks the file down to
 | `reality` `options.connect_timeout` | duration | `"3s"` | `"2s"` | 500 ms to under 6 s |
 | `reality` `options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304 |
 | `reality` `options.loss_threshold_percent` | number | `5` | `4` | 0.5 to 50 |
-| `reality` `options.coalesce` | bool | `true` | `false` | TP-304; its record-size gate's ticket flips the default to `true` |
+| `reality` `options.coalesce` | bool | `false` | `true` | TP-304; on by default since TP-338 |
 | `udp` `options.max_send_mtu` | int | `1420` | 0: no cap | 0, or 756–65535; a cap on the map's, else on 1460, never raising either (RR70) |
 | `preferences.pb` `failover` | enum | `warm` | unset: `links.failover` | `dial`, `probe`, `warm`; capped as below |
 

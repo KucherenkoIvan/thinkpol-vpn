@@ -287,12 +287,12 @@
 // A link judges its own loss (Health, docs/design/link-health.md): each
 // time it is asked it reads its TCP connection's send counters
 // (transport.TCPResends: TCP_INFO on Linux, TCP_CONNECTION_INFO on macOS,
-// none elsewhere) into its loss windows (LossWindows: 512 KiB each, a
+// SIO_TCP_INFO on Windows) into its loss windows (LossWindows: 512 KiB each, a
 // window older than a minute starting over), and two in a row resending
 // the option loss_threshold_percent or more (default 4 %) make it degraded
 // for loss, until a window under it. Its Diag shows the latest window's
 // share as `resent_share`. A link nobody asks (an accepted one) or that
-// can't read its counters (Windows) stays healthy and shows no share. It
+// can't read its counters stays healthy and shows no share. It
 // never reports down.
 //
 // # Frames
@@ -310,11 +310,10 @@
 //
 // # Writes
 //
-// With coalescing on (the option coalesce, false by default until
-// TP-338's record-size gate passes), a link writes the
-// frames the path layer already has queued as one stream of records, and
-// nothing waits at the writer (docs/design/transports.md "Writing what is
-// already queued"). The path layer's writer hands it each frame it takes
+// Unless the option coalesce is false, a link writes the frames the path
+// layer already has queued as one stream of records, and nothing waits at
+// the writer (docs/design/transports.md "Writing what is already queued").
+// The path layer's writer hands it each frame it takes
 // and says whether more still wait. The link sets its own record cap:
 // full records, or below about 26 Mbit/s a number of whole frames (rate ×
 // 5 ms, CoDel's target, over the largest frame, at least one), the rate
@@ -398,8 +397,8 @@
 //   - loss_threshold_percent: the share of bytes resent, 0.5 to 50, that
 //     makes a loss window lossy; 4 by default
 //     (DefaultLossThreshold).
-//   - coalesce: the writes above; false by default until TP-338's
-//     record-size gate passes.
+//   - coalesce: the writes above, true by default; false writes each packet
+//     as a record of its own.
 //
 // Configure starts from the transport as New built it (Options), so a
 // key it leaves out changes nothing, and a key it holds overrides what
