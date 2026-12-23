@@ -28,14 +28,15 @@ What happens in `ru1|ru2 -> mid1|mid2 -> nl`, with traffic on `ru1 -> mid1`. Tim
 
 | Break | What happens | Time |
 |---|---|---|
-| `ru1` dead | the device sees its own link die and goes to `ru2`; the relays follow its probe | 2.8–3.2 s |
+| `ru1` dead | the device sees its own link die and goes to `ru2`; the relays follow its probe | 2.4–3.2 s |
 | `mid1` dead | `ru1` sees its own link die and goes to `mid2`; the device stays on `ru1` | 2.4–3.2 s |
-| `mid1` up, its link to `nl` dead | `mid1` answers the device's or `ru1`'s traffic's probe with no way on, `ru1` goes to `mid2`; the device stays on `ru1` | 2.8–3.6 s |
-| `ru1` up, its links to both mids dead | `ru1` answers the probe with no way on, the device goes to `ru2` | 2.4–4.4 s |
-| both of the last two | `ru2` too finds `mid1` without a way on and goes to `mid2` | 2.4–5.6 s |
-| `nl` dead | traffic stops; `status` says no path in use, with an empty `via`, then `exit_no_handshake`; a device with traffic sends a probe or two every few seconds | until `nl` is back, then 0.2 s |
+| `mid1` up, its link to `nl` dead | `mid1` answers the probe with no way on, `ru1` goes to `mid2`; the device stays on `ru1` | 2.4–4.2 s |
+| `ru1` up, its links to both mids dead | `ru1` answers the probe with no way on, the device goes to `ru2` | 2.4–4.2 s |
+| the same, and `ru1` doesn't even say so | four probes go unanswered, then the device goes to `ru2` | 2.4–7.6 s |
+| `mid1` cut from `nl` and `ru1` from both mids | `ru2` too finds `mid1` without a way on and goes to `mid2` | 2.4–6.0 s |
+| `nl` dead | traffic stops; `status` says no path in use, with an empty `via`, then health `exit_no_handshake`; a device with traffic sends a probe or two every few seconds | until `nl` is back, then 0.2 s |
 
-Random series of cuts that always left some way through (`TestAChainFindsTheWayThatIsLeft`), 300 in the test and some 5000 while it was written: under 8 s in 98 of 100, 14.4 s at worst, when the way left had itself been broken seconds before and still counts as failed.
+Random series of cuts that always left some way through (`TestAChainFindsTheWayThatIsLeft`), 300 in the test and some 5000 while it was written: under 8 s in 98 of 100, 15.2 s at worst, when the way left had itself been broken seconds before and still counts as failed.
 
 In the lab (`TestAChainSwitchesUnderATransfer`: 10 ms, 0.5% loss and 4 Mbit/s on every link, three runs), the longest time a running TCP transfer brought nothing: 2.7 to 5.0 s with the active entry killed (upload), 4.9 and 5.3 s with the entry cut from the relay behind it (download). Both transfers finished, and the chain was back on the first entry 22 to 31 s after it worked again. An idle device's capture held only its links' own probes.
 
@@ -63,3 +64,5 @@ M3's own check: in the lab, on a bad network, killing the active entry of `ru-en
 - 2026-10-15 docs (backlog grooming): split note
 - 2026-12-22 rewritten as one feature; absorbs TP-033
 - 2026-12-23 backlog → in-progress — owner: agent-tp-031, branch: tp-031-chain-failover
+- 2026-12-23 built: lists in a path, probes through to the exit, no way on said by relays; reviewed by two (Grok, go-paranoid): a relay with no way back to a probe's sender now says so too, and a leading end's failed hop comes back only by its own probe
+- 2026-12-23 in-progress → review
