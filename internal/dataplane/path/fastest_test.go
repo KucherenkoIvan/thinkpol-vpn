@@ -99,7 +99,6 @@ type entries struct {
 	rtt      map[string]time.Duration // "from>to"
 	jitter   time.Duration            // of the device's links
 	rng      *rand.Rand
-	loss     float64
 	measures int // probes that only measure, as the device writes them
 }
 
@@ -108,7 +107,7 @@ func newEntries(t *testing.T, seed uint64, dev string, shared bool, near, far tr
 	f := newFabric(t, memory.Datagram)
 	e := &entries{
 		fabric: f, t: t, dev: dev, shared: shared, rtt: map[string]time.Duration{}, jitter: jitter,
-		rng: rand.New(rand.NewPCG(seed, 4)), loss: 0.02, entry: "RU1",
+		rng: rand.New(rand.NewPCG(seed, 4)), entry: "RU1",
 	}
 	f.add(dev, "RU1", "RU2", "MID", "NL")
 	next, back := "NL", r1r2Entries
@@ -136,8 +135,9 @@ func newEntries(t *testing.T, seed uint64, dev string, shared bool, near, far tr
 		defer e.mu.Unlock()
 		if from == dev && len(frame) == path.HeaderSize+32 && frame[path.HeaderSize] == probe && frame[path.HeaderSize+12] != 0 {
 			e.measures++
+			return e.rng.Float64() < 0.1
 		}
-		return e.rng.Float64() < e.loss
+		return false
 	})
 	return e
 }
@@ -170,6 +170,9 @@ func (e *entries) connect(from, to string) {
 			d := e.rtt[from+">"+to]
 			if from == e.dev && e.jitter > 0 {
 				d += time.Duration(e.rng.Int64N(int64(e.jitter)))
+				if e.rng.Float64() < 0.1 {
+					d += 200 * ms // now and then a packet gets stuck
+				}
 			}
 			return d
 		}},
@@ -260,10 +263,6 @@ func TestADeviceStartsOnTheFastestEntry(t *testing.T) {
 			_, moved := e.run(5 * time.Second)
 			worst = max(worst, moved)
 			e.on("RU2")
-			// A link that loss breaks and that comes back is measured again.
-			e.mu.Lock()
-			e.loss = 0
-			e.mu.Unlock()
 			before := e.measured()
 			trip, _ := e.run(2 * time.Minute)
 			e.on("RU2")
