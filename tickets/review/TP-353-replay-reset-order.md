@@ -24,6 +24,7 @@ Someone who replays a member's connection to a `reality` server sees it end the 
 ## Won't handle
 - **The site's own ending varies.** nginx refuses a replay and closes: with a FIN if it had read everything sent, with a bare reset if some was still unread. Which one is a matter of microseconds (15 to 92% resets, by load). The server passes on whichever it got, but may get it in other proportions than a direct connection, because it forwards the segments one by one (39% resets against 22% in one set of runs, 40% against 43% in another).
 - **A stopped reader with megabytes unread.** The server's buffers hold a part of the answer, so the site finishes and closes earlier than it would directly: with 3 MB unread, the second write after that draws a reset, where the site alone draws none yet.
+- **A bare reset of the site's can still arrive as a FIN, then a reset,** when the other direction reads in the microsecond between the failed write and its note of the reset, or when the site resets before a worker refuses a hello its router let through. The site ends replays both ways, so one of these tells nothing.
 
 ## Done when
 Against a real nginx on Linux, the replay and the reader that stopped both end at the server as at the site, in 200 runs in a row. `TestAStrangerGetsTheSitesAnswer` stays as it is.
@@ -36,3 +37,4 @@ Against a real nginx on Linux, the replay and the reader that stopped both end a
 ## Log
 - 2026-12-23 created in backlog, from a full lab run of TP-346
 - 2026-12-23 backlog → in-progress — owner: agent-tp-353, branch: tp-353-replay-reset-order
+- 2026-12-23 in-progress → review — both reviews answered. `TestAStrangerGetsTheSitesAnswer` still fails at times on the replay, for the reason in Notes. Not verified: any site but the lab's nginx
