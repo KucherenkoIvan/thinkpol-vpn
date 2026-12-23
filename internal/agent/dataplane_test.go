@@ -99,7 +99,7 @@ func (n *runningNode) dataPlane(reg *transport.Registry, keys NodeKeys, m *netma
 	h.Transports = func(TransportOptions) (*transport.Registry, error) { return reg, nil }
 	n.conn = newConnection(true, false)
 	dp := DataPlane{
-		Keys: keys, Map: m, Maps: n.maps, Registry: reg, Inbound: DirectInbound(reg),
+		Keys: keys, Map: m, Maps: n.maps, Allowed: everything, Registry: reg, Inbound: DirectInbound(reg),
 		Log:       slog.New(slog.NewTextHandler(n.log, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Namespace: h.WorkerHost,
 		Device:    &h.DeviceHost,
@@ -507,7 +507,7 @@ func TestDataPlaneRefusesAMapWithoutTheNode(t *testing.T) {
 	}
 	conn := newConnection(true, false)
 	err := RunDataPlane(context.Background(), DataPlane{
-		Keys: stranger, Map: s.verified(t, 1), Registry: reg, Inbound: DirectInbound(reg), Namespace: h.WorkerHost, Device: &h.DeviceHost, conn: &conn,
+		Keys: stranger, Map: s.verified(t, 1), Allowed: everything, Registry: reg, Inbound: DirectInbound(reg), Namespace: h.WorkerHost, Device: &h.DeviceHost, conn: &conn,
 	})
 	if err == nil || !strings.Contains(err.Error(), "no section for this node's key") {
 		t.Fatalf("got %v", err)

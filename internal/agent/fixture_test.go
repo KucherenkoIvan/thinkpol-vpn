@@ -47,6 +47,9 @@ type testSpace struct {
 	deviceSpaceName string
 }
 
+// everything allows whatever the test space's maps ask.
+var everything = Allowed{Transports: []string{memory.Name}, Ingress: true, Relay: true, Egress: true}
+
 var (
 	testV4 = netip.MustParsePrefix("100.64.0.0/10")
 	testV6 = netip.MustParsePrefix("fd00:1:2::/48")
