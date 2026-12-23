@@ -279,14 +279,14 @@ func (c *windowsConfigurator) delRoute(cur winRoute, u *undoLog) error {
 	return nil
 }
 
-// uplinkOf is the family's default route that leads out of the machine: the
+// uplink is the family's default route that leads out of the machine: the
 // lowest metric of those with a gateway. One without is another VPN's, or a
 // dialled connection's (PPPoE), taken when there is no other.
-func (c *windowsConfigurator) uplinkOf(v winView, f Family) (best winRoute, l winIfc, err error) {
+func (v winView) uplink(f Family) (best winRoute, l winIfc, err error) {
 	found := false
 	for _, r := range v.routes {
 		ifc, err := v.byIndex(r.index)
-		if err != nil || r.dst.Bits() != 0 || FamilyOf(r.dst.Addr()) != f || !ifc.connected || ifc.ours || c.ownRoute(v, r) {
+		if err != nil || r.dst.Bits() != 0 || FamilyOf(r.dst.Addr()) != f || !ifc.connected || ifc.ours {
 			continue
 		}
 		if !found || cmp.Or(
@@ -330,7 +330,7 @@ func (c *windowsConfigurator) DefaultRoute(_ context.Context, f Family) (Route, 
 	if err != nil {
 		return Route{}, err
 	}
-	r, l, err := c.uplinkOf(v, f)
+	r, l, err := v.uplink(f)
 	if err != nil {
 		return Route{}, err
 	}
@@ -359,7 +359,7 @@ func (c *windowsConfigurator) Survey(ctx context.Context) (Survey, error) {
 	}
 	uplinks := map[Family]int{}
 	for _, f := range []Family{IPv4, IPv6} {
-		if r, l, err := c.uplinkOf(v, f); err == nil {
+		if r, l, err := v.uplink(f); err == nil {
 			s.Defaults, uplinks[f] = append(s.Defaults, winRouteOf(r, l)), l.index
 		}
 	}

@@ -19,7 +19,8 @@
 // The direct destinations are a [lists.Set], which merges overlapping and
 // adjacent ranges into the minimal list of prefixes: a country list is
 // thousands of prefixes, and every one is a route (a throw on Linux, a
-// gateway route on macOS). Windows is known to be slow with big tables.
+// gateway route on macOS and Windows). Windows is known to be slow with big
+// tables, so there the direct routes go in last (RR82).
 //
 // # Linux: policy routing
 //
@@ -160,6 +161,10 @@
 // default route, and the kernel answers EHOSTUNREACH for the rest. That
 // is why the direct DNS upstreams get scoped routes (below).
 //
+// On Windows [SocketControl] does the same with IP_UNICAST_IF and
+// IPV6_UNICAST_IF. A bound socket there looks up the routes of its interface
+// alone, the default one included, so nothing needs a scoped route.
+//
 // # macOS: split routes
 //
 // macOS has no policy routing, so [SplitRoutes] puts everything in the
@@ -234,6 +239,28 @@
 // both are nonzero) and warns of each record, naming it and saying why it
 // is corrupt: once while surveys find it unchanged, again when it comes
 // back after a survey without it, or with a new reason or mtime.
+//
+// # Windows: split routes
+//
+// Mode `tunnel` has macOS's layout, decided by the same code
+// ([LayoutOf]), with these differences:
+//
+//   - No reject routes, as Windows has none. What they do for IPv6 and for the
+//     overlay's networks when the adapter is gone, the leak guard does
+//     (package firewall, "Windows").
+//   - Of the routes to one destination Windows takes the one with the lowest
+//     metric, and ours is the lowest there is. So ours stands beside a foreign
+//     one, a host route too, and only one as low as ours is outranked by
+//     halves or, a host route, counted ahead.
+//   - The routes into the TUN go in first and the direct ones last: until
+//     they are in, direct traffic goes through the tunnel (RR82).
+//   - Behind a default route without a gateway (PPPoE) no direct route is
+//     made: direct destinations go through the tunnel.
+//
+// Another VPN that also routes everything is outranked, not fought: our
+// routes go in once, and the log names its adapter
+// ([netcfg.Survey.FullTunnels]). Whether both then work is up to the other's
+// firewall.
 //
 // # Direct DNS upstreams
 //

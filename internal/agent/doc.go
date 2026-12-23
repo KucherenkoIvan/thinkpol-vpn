@@ -507,7 +507,8 @@
 //     seen and routes no record names are left.
 //   - Routes and policy rules (package routetable and netcfg), and the
 //     leak guard: an nftables table on Linux; a pf anchor and an enable
-//     reference on macOS (package firewall).
+//     reference on macOS; filters of the Windows Filtering Platform, which
+//     a restart clears too (package firewall).
 //   - A device's kill switch: an nftables table on Linux; a pf anchor and
 //     an enable reference (its record pf-killswitch.token, next to the
 //     guard's) on macOS (package firewall). It outlives a crash and a
@@ -517,7 +518,9 @@
 //     with the overlay resolver's addresses and the space's zone, the
 //     original kept inside the file and put back when the device
 //     disconnects or stops; on macOS overrides in configd's in-memory
-//     store, the originals kept there. In network mode only a
+//     store, the originals kept there; on Windows a name rule in the
+//     registry, for every name, which a restart clears too. In network
+//     mode only a
 //     resolver for the space's names: resolved's routing-only domain on
 //     the TUN, the node's own service in configd's store, or on Windows a
 //     name rule in the registry; nothing else is overridden, and no

@@ -1,9 +1,10 @@
 // Package firewall keeps traffic from leaving around the tunnel where
 // routing can't: the IPv6 leak guard, an adapter for routetable's Guard
 // port that the agent composes with the route table (TP-021: nftables on
-// Linux; TP-078: a pf anchor on macOS), and the kill switch
-// ([KillSwitch], TP-048: nftables on Linux, a pf anchor on macOS; WFP is
-// TP-076's), which the agent applies on its own. Desktop-only: it
+// Linux; TP-078: a pf anchor on macOS; TP-334: the Windows Filtering
+// Platform), and the kill switch ([KillSwitch], TP-048: nftables on Linux, a
+// pf anchor on macOS; Windows' is TP-076's), which the agent applies on its
+// own. Desktop-only: it
 // imports routetable, never the other way round.
 //
 // # The leak guard
@@ -532,6 +533,55 @@
 // baseline through them, so a restore takes as absence only the answers
 // the guard does (above), and only from a pfctl that exited (not one cut
 // off at its timeout).
+//
+// # Windows
+//
+// The guard is one sublayer of the Windows Filtering Platform (WFP), at the
+// heaviest weight, where Windows asks about each flow as it starts or
+// arrives (ALE_AUTH_CONNECT and ALE_AUTH_RECV_ACCEPT). wfpRules decides its
+// filters, the first that matches winning, on every desktop OS for the
+// tests; guard_windows.go puts them in through tailscale/wf.
+//
+//	permit  loopback
+//	permit  thinkpol.exe, by its file
+//	permit  the TUN, by its LUID
+//	block   Windows' DNS client to anything but multicast, on any port
+//	block   remote ports 53 and 853
+//	block   the overlay's networks (connecting)
+//	permit  neighbour and router discovery (ICMPv6 133-137)
+//	permit  [routetable.Exempt]'s IPv6: direct, endpoints, link-scoped
+//	block   IPv6
+//
+// It does more than the other OSes' guards, as Windows' routing does less:
+//
+//   - DNS. Windows sends lookups to the resolver of whichever adapter it
+//     likes, and its DNS client may use HTTPS to a resolver on any port, so
+//     the client is held by its identity (the service Dnscache) and every
+//     other program by the ports. No program asks a resolver on the LAN or a
+//     direct one (RR85), but for thinkpol's own.
+//   - The overlay's networks, which no reject route keeps off the uplink.
+//
+// The permits are soft: Windows' own firewall and any other program's may
+// still refuse what they let through. Another program's permit may decide
+// before the blocks do (RR78); [InspectIPv6Guard] lists those.
+//
+// Every Apply replaces the whole set in one transaction, so a flow meets the
+// old set or the new one, and a flow both let through goes on. Windows asks
+// again about the open flows a change concerns: one no longer let through
+// stops. A send refused by a filter may still report success, so nothing may
+// judge the guard by one.
+//
+// The filters are neither tied to the process nor kept over a restart of
+// Windows. So a crash leaves them, as on the other OSes: IPv6, DNS and the
+// overlay stay refused past the tunnel until the next start, a rollback or a
+// restart, and other IPv4 goes direct (RR18). A session that dies with the
+// process would open all of that at a crash. If Windows' firewall engine
+// restarts they are gone until the next Apply (a minute at most); nothing
+// watches for it, as only an administrator can stop it, and that stops
+// thinkpol's service first.
+//
+// Not guarded: what the machine forwards for others (devices don't offer
+// it), and IPv4 past the tunnel, the kill switch's (RR21).
 //
 // # The kill switch
 //

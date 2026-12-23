@@ -31,6 +31,137 @@ On the owner's machine: a page shows the exit's address, DNS and IPv6 leak check
 ## Notes
 - Read the probe's report first; plan B for each "no" is in `git show 76976bfb:tickets/backlog/TP-047-windows-dataplane.md`.
 - The older texts: `git show 76976bfb:tickets/backlog/TP-333-windows-wfp-engine-adapter.md`, `git show 76976bfb:tickets/backlog/TP-334-windows-routes-all-the-wfp-guard-dns-on-the-tun.md`. Where they differ, this ticket wins.
+- How it works: [`firewall`](../../internal/dataplane/firewall/doc.go) "Windows", [`routetable`](../../internal/dataplane/routetable/doc.go) "Windows: split routes", [`dns`](../../internal/dataplane/dns/doc.go) "Windows". What the design asked for and isn't built: [windows.md](../../docs/design/windows.md#firewall-two-owners-two-sessions).
+
+### The session on Windows, about 20 minutes
+
+Every block is **PowerShell run as administrator** (Windows PowerShell 5.1), in one window or over ssh from a machine on the same LAN, whose traffic stays direct. Only step 7 needs someone at the PC. The node has its keys and map from [the first reach](../../docs/design/windows.md#the-first-reach), and other VPN programs' tunnels are off.
+
+Names: `<test-site>` is a page that shows the caller's address and that the space's rules send to an exit, `<other-site>` one they don't, `<domestic-site>` one with an address on the space's domestic list, `<router>` the LAN router's address, `<public-ip>` any address on the internet that answers over HTTP and isn't direct.
+
+0. **A way back**, in case the PC can't be reached: in 40 minutes Windows takes thinkpol down by itself.
+   ```powershell
+   $do = New-ScheduledTaskAction -Execute cmd.exe -Argument '/c sc.exe config thinkpol start= disabled & taskkill /F /IM thinkpol.exe & ping -n 4 127.0.0.1 >nul & "%ProgramFiles%\thinkpol\thinkpol.exe" rollback'
+   Register-ScheduledTask thinkpol-session -Action $do -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(40)) -User SYSTEM -RunLevel Highest -Force
+   mkdir $HOME\tp334 -Force | Out-Null; cd $HOME\tp334
+   Set-Alias thinkpol "$env:ProgramFiles\thinkpol\thinkpol.exe"
+   ```
+   Repeat the last two lines in every new window or ssh connection.
+1. **The program, in mode `tunnel`.** `make build-windows` on the development machine, `bin/thinkpol.exe` into `$HOME\tp334`. First what the pages show without the tunnel:
+   ```powershell
+   thinkpol disconnect
+   curl.exe -s https://<test-site>; curl.exe -s https://<other-site>
+   Unblock-File .\thinkpol.exe
+   .\thinkpol.exe service install
+   $c = "$env:ProgramData\thinkpol\config.json"
+   Copy-Item $c .\config.before.json
+   (Get-Content $c -Raw) -replace '"mode":\s*"network"', '"mode": "tunnel"' | Set-Content $c -NoNewline
+   thinkpol config check
+   sc.exe stop thinkpol
+   ```
+   Expect the PC's own address from both pages, then `ok`. Windows starts the service again by itself:
+   ```powershell
+   Start-Sleep 10
+   thinkpol connect
+   thinkpol split-tunnel space
+   thinkpol status
+   ```
+   Expect `health: ok`, `tunnel: running` and links up. A failure names a Windows call and a number: copy it.
+2. **Each site its own way.**
+   ```powershell
+   curl.exe -s https://<test-site>; curl.exe -s https://<other-site>
+   ```
+   Expect the exit's address from the first, and from the second what the space's rules say (the address of step 1, if they send it direct). The same in a browser, if someone is at the PC. Look also at the network icon: Windows may say "No internet" while all works; write down what it says.
+3. **DNS.**
+   ```powershell
+   Resolve-DnsName <test-site> -Type A
+   Resolve-DnsName example.net -Type A
+   Resolve-DnsName example.net -Type A -Server <router>
+   Get-DnsClientNrptRule | Select-Object Namespace, NameServers
+   ```
+   Expect answers from the first two; an error or a timeout from the third, as nothing but thinkpol may ask the router; one rule, for `.`, with the node's own addresses.
+4. **Nothing but the links on the wire.** Everything into the tunnel, and a capture on the real adapter. `pktmon list` shows the adapter's Id; put it in place of `<id>`:
+   ```powershell
+   thinkpol split-tunnel off
+   pktmon list
+   pktmon start --capture --comp <id> --pkt-size 128 --file-name $HOME\tp334\wire.etl
+   ipconfig /flushdns
+   foreach ($u in 'https://<test-site>','https://<other-site>','https://<domestic-site>','https://example.net') { curl.exe -s -o NUL -w "%{http_code} $u`n" $u }
+   curl.exe -6 -m 5 https://example.net
+   curl.exe -m 5 "http://[2001:db8::1]/"
+   Resolve-DnsName example.org -Server <router> -ErrorAction SilentlyContinue
+   Resolve-DnsName example.org -Server 2001:db8::53 -ErrorAction SilentlyContinue
+   pktmon stop
+   pktmon etl2txt wire.etl --out wire.txt
+   pktmon etl2pcap wire.etl --out wire.pcapng
+   Select-String wire.txt -Pattern '(\S+) > (\S+?): ' | ForEach-Object { $_.Matches[0].Groups[1].Value + ' > ' + $_.Matches[0].Groups[2].Value } | Group-Object | Sort-Object Count -Descending | Select-Object Count, Name
+   ```
+   Expect a page's code (200, or a redirect's) from the four pages. In the list: the servers' addresses with the links' ports, and the LAN's own chatter (ARP, DHCP, this ssh connection, `224.0.0.*`, `239.*`, `ff02::*`, `fe80::*`). No port 53 or 853, no `2001:db8::*`, no site's address. If the list is empty, or anything else is in it, keep `wire.pcapng`.
+5. **`domestic-direct`.**
+   ```powershell
+   thinkpol split-tunnel domestic-direct
+   Start-Sleep 15
+   curl.exe -s https://<domestic-site>; curl.exe -s https://<test-site>
+   Find-NetRoute -RemoteIPAddress (Resolve-DnsName <domestic-site> -Type A | Where-Object IPAddress | Select-Object -First 1).IPAddress | Select-Object InterfaceAlias, NextHop
+   thinkpol logs | Select-String "route table applied" | Select-Object -Last 3
+   thinkpol status
+   ```
+   Expect the real adapter and the router for the domestic site, the exit's address from the test site, `health: ok`. The log's `routes=` and `took=` are what decision 14 waits for: write them down.
+6. **What `diag` says.**
+   ```powershell
+   thinkpol diag > diag.txt
+   Select-String diag.txt -Pattern "another program's"
+   ```
+   `diag.txt` lists the guard's filters, and any other program's that may decide before them, with the program and the adapter. With another VPN's program installed (its tunnel off) see whether it left any.
+7. **From Wi-Fi to a cable**, at the PC. Connected over Wi-Fi, start `ping -t <public-ip>`, plug the cable in, turn Wi-Fi off, then the other way round. Expect the pings back within some 30 seconds each time. After each change:
+   ```powershell
+   thinkpol status
+   curl.exe -s https://<test-site>
+   ```
+   Expect `health: ok` and the exit's address. Then `thinkpol logs > log-moves.txt`.
+8. **The agent killed.** The service is disabled first, or it is back in 5 seconds:
+   ```powershell
+   thinkpol split-tunnel space
+   sc.exe config thinkpol start= disabled
+   taskkill /F /IM thinkpol.exe
+   Start-Sleep 5
+   Resolve-DnsName example.net -Type A
+   Resolve-DnsName example.net -Type A -Server <router>
+   curl.exe -s -m 5 -o NUL -w "%{http_code}`n" http://<public-ip>
+   netsh wfp show filters file=filters.xml | Out-Null; (Select-String filters.xml -Pattern "<name>thinkpol" -AllMatches).Count
+   ```
+   Expect both lookups to fail, the page by its address to answer (IPv4 goes direct until the kill switch, TP-076), and a count above zero.
+9. **`rollback`.**
+   ```powershell
+   thinkpol rollback
+   Resolve-DnsName example.net -Type A
+   netsh wfp show filters file=filters.xml | Out-Null; (Select-String filters.xml -Pattern "<name>thinkpol" -AllMatches).Count
+   Get-DnsClientNrptRule
+   Get-NetRoute | Where-Object RouteMetric -eq 29808
+   Get-NetAdapter thinkpol -ErrorAction SilentlyContinue
+   ```
+   Expect `none left:` lines, an answer, `0`, and nothing from the last three.
+10. **Back, once more.** The killed agent's start cleans up by itself too:
+    ```powershell
+    sc.exe config thinkpol start= auto; sc.exe start thinkpol
+    Start-Sleep 10
+    thinkpol connect; Start-Sleep 10
+    taskkill /F /IM thinkpol.exe
+    Start-Sleep 20
+    thinkpol status
+    curl.exe -s https://<test-site>
+    ```
+    Expect it connected again without a command, and the exit's address.
+11. **Undo.** To mode `network`, as it was:
+    ```powershell
+    thinkpol disconnect
+    Copy-Item .\config.before.json "$env:ProgramData\thinkpol\config.json"
+    sc.exe stop thinkpol
+    Unregister-ScheduledTask thinkpol-session -Confirm:$false
+    ```
+    To remove thinkpol instead: `.\thinkpol.exe service uninstall`, and the last line. To keep mode `tunnel`: the last line alone. The files in `$HOME\tp334` name servers and sites: send them privately, never into the repo, then delete the folder.
+
+If the PC has no internet halfway: [recovery](../../docs/design/windows.md#recovery), or a restart of Windows (Restart, not Shut down) with the service disabled.
 
 ## Log
 - 2026-12-12 created in backlog (windows.md r7, approved by the owner 2026-12-12)

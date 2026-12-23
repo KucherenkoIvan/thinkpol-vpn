@@ -100,6 +100,7 @@ func TestANameRuleTakesEveryName(t *testing.T) {
 		if err := s.Update(c); err != nil || !h.has(".") || s.Problem() != nil {
 			t.Errorf("Update: %v, rule %+v, problem %v", err, h.own, s.Problem())
 		}
+		seen := map[string]bool{} // each names its own cause
 		for what, broken := range map[string]func(on bool){
 			"Group Policy's table": func(on bool) { h.policy = on },
 			"a rule that can't be written": func(on bool) {
@@ -111,8 +112,10 @@ func TestANameRuleTakesEveryName(t *testing.T) {
 		} {
 			h.do(func() { broken(true) })
 			bubble.Sleep(windowsCheckEvery + time.Second)
-			if p := s.Problem(); !errors.Is(p, ErrUnprotected) || len(Causes(p)) != 1 || Causes(p)[0] == CauseUnnamed {
-				t.Errorf("%s: problem %v, causes %v, want one named", what, p, Causes(p))
+			if p := s.Problem(); !errors.Is(p, ErrUnprotected) || len(Causes(p)) != 1 || Causes(p)[0] == CauseUnnamed || seen[Causes(p)[0]] {
+				t.Errorf("%s: problem %v, causes %v, want one of its own", what, p, Causes(p))
+			} else {
+				seen[Causes(p)[0]] = true
 			}
 			h.do(func() { broken(false) })
 			bubble.Sleep(windowsCheckEvery + time.Second)

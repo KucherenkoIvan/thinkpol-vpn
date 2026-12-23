@@ -425,19 +425,28 @@
 //
 // # Windows
 //
-// A Supplemental configuration alone; every name through the node is
-// TP-334's. It is one rule of the Name Resolution Policy Table (NRPT) under
-// a registry key of thinkpol's own: names under the space's zones go to
-// the resolver's overlay addresses. The DNS client's cache is flushed after
-// each change, and the rule is written again when a check, every 30 s,
-// doesn't find it as it was. No other program's rule is read or changed.
+// It is one rule of the Name Resolution Policy Table (NRPT) under a registry
+// key of thinkpol's own: every name, or in a Supplemental configuration those
+// under the space's zones, goes to the resolver's overlay addresses. The DNS
+// client's cache is flushed after each change, and the rule is written again
+// when a check, every 30 s, doesn't find it as it was. No other program's rule
+// is read or changed: one for a domain of its own is more specific, and with
+// every name through the node the leak guard refuses what it asks for past the
+// tunnel.
 //
-// The rule outlives a crash and a restart of the machine. Until
-// [RestoreSystem] removes it (the next start, or rollback), the space's
-// names ask an address nobody has and fail; no other name is touched.
+// The rule is for programs that ask Windows. One that reads the adapters'
+// resolvers and asks them itself (nslookup) is refused by the leak guard, and
+// gets no answer (RR85). Short names aren't tried under the space's domain:
+// Windows has no search list that ends with the rule.
+//
+// The rule outlives a crash, but not a restart of Windows. Until
+// [RestoreSystem] removes it (the next start, or rollback), its names ask an
+// address nobody has and fail.
 //
 // While Group Policy has a rule table of its own, Windows ignores every
-// other rule: [ErrNamesUnresolved], looked for at each check (RR83).
+// other rule, looked for at each check (RR83): [ErrNamesUnresolved] if
+// Supplemental, [ErrUnprotected] if not, though the guard keeps the lookups
+// from leaving: they fail.
 //
 // The system's own resolvers are the DNS servers of the adapters that are up
 // and hold a default route, the lowest metric first. They are

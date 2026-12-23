@@ -225,7 +225,7 @@ func DefaultInterface(f Family) (name string, index int, err error) {
 	if err != nil {
 		return "", 0, err
 	}
-	_, l, err := c.uplinkOf(v, f)
+	_, l, err := v.uplink(f)
 	return l.name, l.index, err
 }
 

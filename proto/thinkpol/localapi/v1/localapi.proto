@@ -335,7 +335,7 @@ message DiagRule {
 message DiagGuard {
   string unreadable = 1;
   // "nftables table inet thinkpol-guard", "pf anchor
-  // com.apple/000.thinkpol".
+  // com.apple/000.thinkpol", on Windows its WFP sublayer.
   string where = 2;
   // The host holds the guard (the table exists; the anchor lists rules).
   // Unset, and left out of the JSON, when that couldn't be told (the
@@ -397,11 +397,12 @@ message DiagGuardRules {
 // A rule of the guard's or the kill switch's as the host lists it,
 // with its counters.
 message DiagGuardRule {
-  // The nftables chain (Linux).
+  // The nftables chain (Linux) or the WFP layer (Windows).
   string chain = 1;
   // pfctl's line (macOS); on Linux the expressions rendered nft-like
   // (raw payloads as `@nh,192,128`; an expression it doesn't know shows
-  // as its type).
+  // as its type); on Windows a WFP filter, another program's that may
+  // decide before the guard's included, which says so.
   string text = 2;
   // The rule has counters (Linux: a counter expression).
   bool counted = 3;

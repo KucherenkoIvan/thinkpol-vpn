@@ -34,7 +34,7 @@ func (f wfpFlow) passes(rules []wfpRule) bool {
 		if slices.Contains(r.layers, layer) &&
 			(!r.loopback || to.IsLoopback()) && (!r.agent || f.who == "agent") && (!r.dnsClient || f.who == "dnscache") &&
 			(!r.tun || f.tun) && (!r.neighbours || f.icmp) && (r.ports == nil || slices.Contains(r.ports, f.port)) &&
-			(r.to == nil || slices.ContainsFunc(r.to, func(p netip.Prefix) bool { return p.Contains(to) })) {
+			(len(r.to) == 0 || slices.ContainsFunc(r.to, func(p netip.Prefix) bool { return p.Contains(to) })) {
 			return !r.block
 		}
 	}

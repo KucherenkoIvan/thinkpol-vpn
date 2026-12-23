@@ -332,8 +332,17 @@ func TestWindowsPicksTheWayOutOfTheMachine(t *testing.T) {
 	expect("cable and Wi-Fi", "192.0.2.1", "Ethernet")
 	k.ifcs[0].connected = false
 	expect("cable out", "198.51.100.1", "Wi-Fi")
+	fullTunnels := func(when string, want ...string) {
+		t.Helper()
+		if s, err := c.Survey(context.Background()); err != nil || !slices.Equal(s.FullTunnels, want) {
+			t.Errorf("%s: full tunnels %v, %v; want %v", when, s.FullTunnels, err, want)
+		}
+	}
+	delete(k.table, winRoute{dst: netip.MustParsePrefix("0.0.0.0/1"), gw: netip.IPv4Unspecified(), index: otherTUN}.key())
+	fullTunnels("another VPN's default route", "other")
 	k.ifcs[3].connected = false
 	expect("a dialled connection alone", "", "other")
+	fullTunnels("a dialled connection alone")
 	k.ifcs[2].connected = false
 	if _, err := c.DefaultRoute(context.Background(), IPv4); !errors.Is(err, ErrNoDefaultRoute) {
 		t.Errorf("offline: %v", err)
