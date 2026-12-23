@@ -173,7 +173,7 @@ func SetIPInterface(luid winipcfg.LUID, family winipcfg.AddressFamily, change fu
 	return winhost.Err("SetIpInterfaceEntry "+name, row.Set())
 }
 
-// watch counts every change but the routes thinkpol adds: a host route or an
+// watch counts every change but the routes thinkpol adds to its adapter: a host route or an
 // adapter of anyone's can take an address ahead of ours.
 func (osKernel) watch(ctx context.Context, events *watchTally) (<-chan struct{}, error) {
 	ch := make(chan struct{}, 1)

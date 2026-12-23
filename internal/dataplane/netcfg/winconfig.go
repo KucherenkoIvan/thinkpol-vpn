@@ -320,21 +320,9 @@ func winRouteOf(r winRoute, l winIfc) Route {
 	return out
 }
 
-func (c *windowsConfigurator) DefaultRoute(_ context.Context, f Family) (Route, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.lock == nil {
-		return Route{}, ErrClosed
-	}
-	v, err := c.view()
-	if err != nil {
-		return Route{}, err
-	}
-	r, l, err := v.uplink(f)
-	if err != nil {
-		return Route{}, err
-	}
-	return winRouteOf(r, l), nil
+// DefaultRoute: Survey has the same, and nothing asks this alone.
+func (c *windowsConfigurator) DefaultRoute(context.Context, Family) (Route, error) {
+	return Route{}, fmt.Errorf("netcfg: the default route on windows: %w", errors.ErrUnsupported)
 }
 
 // Survey's Held are the foreign routes that take their destination ahead of ours
@@ -368,7 +356,10 @@ func (c *windowsConfigurator) Survey(ctx context.Context) (Survey, error) {
 	for _, r := range v.routes {
 		l, err := v.byIndex(r.index)
 		f := FamilyOf(r.dst.Addr())
-		if err != nil || !l.connected || l.loopback || l.ours || c.ownRoute(v, r) || r.dst.Addr().IsMulticast() {
+		// IPv6 link-local is each link's own: the TUN has the same route, and a
+		// program names the link it means.
+		if err != nil || !l.connected || l.loopback || l.ours || c.ownRoute(v, r) || r.dst.Addr().IsMulticast() ||
+			f == IPv6 && r.dst.Addr().IsLinkLocalUnicast() {
 			continue
 		}
 		if r.dst.Bits() == 0 {

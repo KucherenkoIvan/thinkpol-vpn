@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sync"
 
 	"github.com/tailscale/wf"
 	"golang.org/x/sys/windows"
@@ -131,16 +130,16 @@ func (r wfpRule) conditions(agent string, dnsClient *windows.SECURITY_DESCRIPTOR
 	return c
 }
 
-// agentID is the running program's name in the firewall, asked for once: an update
-// moves the file away under a running agent.
-var agentID = sync.OnceValues(func() (string, error) {
+// agentID is the running program's name in the firewall: its path, which an update
+// keeps.
+func agentID() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("firewall: this program's file: %w", err)
 	}
 	id, err := wf.AppID(exe)
 	return id, winhost.Err("FwpmGetAppIdFromFileName0", err)
-})
+}
 
 // dnsClientIdentity is a security descriptor that the service alone is granted
 // FWP_ACTRL_MATCH_FILTER (CC) by, which is how a filter names a service.

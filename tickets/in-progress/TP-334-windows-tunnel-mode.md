@@ -24,6 +24,8 @@ Mode `tunnel` works on Windows as on macOS and Linux: the rules decide what goes
 ## Won't handle
 - Another program's firewall rules that let its traffic pass before ours (RR78); `diag` lists them.
 - Two full-tunnel VPNs at once: thinkpol says which adapter is in the way, and doesn't fight it.
+- A change of the direct DNS upstreams while thousands of direct routes are going in starts them again from the first; their traffic goes through the tunnel meanwhile.
+- A network that hands out a route to the device's own address in the space (DHCP option 121) keeps the tunnel from starting while the device is on it; the error names the route.
 
 ## Done when
 On the owner's machine: a page shows the exit's address, DNS and IPv6 leak checks are clean, `domestic-direct` sends domestic addresses direct, and unplugging Wi-Fi for a cable keeps it working.
@@ -106,7 +108,7 @@ Names: `<test-site>` is a page that shows the caller's address and that the spac
    thinkpol logs | Select-String "route table applied" | Select-Object -Last 3
    thinkpol status
    ```
-   Expect the real adapter and the router for the domestic site, the exit's address from the test site, `health: ok`. The log's `routes=` and `took=` are what decision 14 waits for: write them down.
+   Expect the real adapter and the router for the domestic site, the exit's address from the test site, and `health: degraded` with `kill_switch_unsupported` alone: with `off` and `domestic-direct` a crash should leave the kill switch, which Windows doesn't have yet (TP-076). The log's `routes=` and `took=` are what decision 14 waits for: write them down.
 6. **What `diag` says.**
    ```powershell
    thinkpol diag > diag.txt
@@ -118,7 +120,7 @@ Names: `<test-site>` is a page that shows the caller's address and that the spac
    thinkpol status
    curl.exe -s https://<test-site>
    ```
-   Expect `health: ok` and the exit's address. Then `thinkpol logs > log-moves.txt`.
+   Expect the same health as in step 5 and the exit's address. Then `thinkpol logs > log-moves.txt`.
 8. **The agent killed.** The service is disabled first, or it is back in 5 seconds:
    ```powershell
    thinkpol split-tunnel space

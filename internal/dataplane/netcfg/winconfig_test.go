@@ -325,8 +325,8 @@ func TestWindowsPicksTheWayOutOfTheMachine(t *testing.T) {
 		if gw != "" {
 			want.Gateway = netip.MustParseAddr(gw)
 		}
-		if got, err := c.DefaultRoute(context.Background(), IPv4); err != nil || got != want {
-			t.Errorf("%s: %v, %v; want %v", when, got, err, want)
+		if s, err := c.Survey(context.Background()); err != nil || !slices.Equal(s.Defaults, []Route{want}) {
+			t.Errorf("%s: %v, %v; want %v", when, s.Defaults, err, want)
 		}
 	}
 	expect("cable and Wi-Fi", "192.0.2.1", "Ethernet")
@@ -344,11 +344,8 @@ func TestWindowsPicksTheWayOutOfTheMachine(t *testing.T) {
 	expect("a dialled connection alone", "", "other")
 	fullTunnels("a dialled connection alone")
 	k.ifcs[2].connected = false
-	if _, err := c.DefaultRoute(context.Background(), IPv4); !errors.Is(err, ErrNoDefaultRoute) {
-		t.Errorf("offline: %v", err)
-	}
-	if _, err := c.DefaultRoute(context.Background(), IPv6); !errors.Is(err, ErrNoDefaultRoute) {
-		t.Errorf("no IPv6: %v", err)
+	if s, err := c.Survey(context.Background()); err != nil || len(s.Defaults) > 0 {
+		t.Errorf("offline: %v, %v", s.Defaults, err)
 	}
 }
 
@@ -406,6 +403,7 @@ func TestWindowsSurveySortsForeignRoutes(t *testing.T) {
 		winIfc{name: "Wi-Fi", index: 5, up: true})
 	k.has("192.0.2.0/24", "0.0.0.0", uplink, 256, true)
 	k.has("224.0.0.0/4", "0.0.0.0", uplink, 256, true)
+	k.has("fe80::/64", "::", uplink, 256, true)
 	k.has("127.0.0.0/8", "0.0.0.0", 1, 256, true)
 	k.has("198.51.100.0/24", "0.0.0.0", 5, 256, true)
 	k.has("::/0", "::", otherTUN, 0, false)
