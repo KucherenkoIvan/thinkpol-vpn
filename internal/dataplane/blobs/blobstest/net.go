@@ -1,34 +1,37 @@
-package blobs
+// Package blobstest is an overlay in memory for tests of blob services.
+package blobstest
 
 import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
 )
 
-// testNet is the overlay in memory, so that the services on it run in a
+// Net is the overlay in memory, so that the services on it run in a
 // synctest bubble. A server sees a dialer's overlay address as the
 // connection's remote end, as it would through the tunnel.
-type testNet struct {
+type Net struct {
 	mu        sync.Mutex
-	listeners map[netip.AddrPort]*overlayListener
+	listeners map[netip.AddrPort]*Listener
 }
 
-func newTestNet() *testNet { return &testNet{listeners: map[netip.AddrPort]*overlayListener{}} }
+func New() *Net { return &Net{listeners: map[netip.AddrPort]*Listener{}} }
 
-func (n *testNet) listen(addr netip.AddrPort) (net.Listener, error) {
+func (n *Net) Listen(addr netip.AddrPort) (net.Listener, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.listeners[addr] != nil {
 		return nil, syscall.EADDRINUSE
 	}
-	l := &overlayListener{addr: addr, conns: make(chan net.Conn), closed: make(chan struct{})}
+	l := &Listener{addr: addr, conns: make(chan net.Conn), closed: make(chan struct{})}
 	l.close = sync.OnceFunc(func() {
 		n.mu.Lock()
 		defer n.mu.Unlock()
@@ -39,15 +42,23 @@ func (n *testNet) listen(addr netip.AddrPort) (net.Listener, error) {
 	return l, nil
 }
 
-func (n *testNet) listener(addr netip.AddrPort) *overlayListener {
+// Listener is the listener open at addr, nil without one.
+func (n *Net) Listener(addr netip.AddrPort) *Listener {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.listeners[addr]
 }
 
-// dial from no local address is a dial from outside the overlay.
-func (n *testNet) dial(ctx context.Context, local netip.Addr, remote netip.AddrPort) (net.Conn, error) {
-	l := n.listener(remote)
+// Listening is every address with a listener.
+func (n *Net) Listening() []netip.AddrPort {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Collect(maps.Keys(n.listeners))
+}
+
+// Dial from no local address is a dial from outside the overlay.
+func (n *Net) Dial(ctx context.Context, local netip.Addr, remote netip.AddrPort) (net.Conn, error) {
+	l := n.Listener(remote)
 	if l == nil {
 		return nil, syscall.ECONNREFUSED
 	}
@@ -66,10 +77,10 @@ func (n *testNet) dial(ctx context.Context, local netip.Addr, remote netip.AddrP
 	}
 }
 
-// fake makes a raw server at addr that handles each connection with h.
-func (n *testNet) fake(t *testing.T, addr netip.AddrPort, h func(c net.Conn)) {
+// Fake makes a raw server at addr that handles each connection with h.
+func (n *Net) Fake(t *testing.T, addr netip.AddrPort, h func(c net.Conn)) {
 	t.Helper()
-	l, err := n.listen(addr)
+	l, err := n.Listen(addr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,14 +96,15 @@ func (n *testNet) fake(t *testing.T, addr netip.AddrPort, h func(c net.Conn)) {
 	}()
 }
 
-type overlayListener struct {
+// Listener is a server's listener on the Net.
+type Listener struct {
 	addr   netip.AddrPort
 	conns  chan net.Conn
 	closed chan struct{}
 	close  func()
 }
 
-func (l *overlayListener) Accept() (net.Conn, error) {
+func (l *Listener) Accept() (net.Conn, error) {
 	select {
 	case c := <-l.conns:
 		return c, nil
@@ -101,8 +113,8 @@ func (l *overlayListener) Accept() (net.Conn, error) {
 	}
 }
 
-func (l *overlayListener) Close() error   { l.close(); return nil }
-func (l *overlayListener) Addr() net.Addr { return net.TCPAddrFromAddrPort(l.addr) }
+func (l *Listener) Close() error   { l.close(); return nil }
+func (l *Listener) Addr() net.Addr { return net.TCPAddrFromAddrPort(l.addr) }
 
 type servedConn struct {
 	net.Conn

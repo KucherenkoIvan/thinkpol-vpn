@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 )
 
@@ -63,7 +64,9 @@ func (h *memKillSwitches) wait() {
 	h.mu.Lock()
 	d := h.delay
 	h.mu.Unlock()
-	time.Sleep(d)
+	if d > 0 {
+		bubble.Sleep(d)
+	}
 }
 
 func (h *memKillSwitches) failCloseWith(err error) {

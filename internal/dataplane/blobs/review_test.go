@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs/blobstest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
@@ -21,9 +22,9 @@ import (
 // up on before its last byte.
 type trickle struct{ started, cut <-chan struct{} }
 
-func tricklingPeer(t *testing.T, tn *testNet, at netip.Addr, size int) trickle {
+func tricklingPeer(t *testing.T, tn *blobstest.Net, at netip.Addr, size int) trickle {
 	started, cut := make(chan struct{}, 16), make(chan struct{}, 16)
-	tn.fake(t, netip.AddrPortFrom(at, Port), func(c net.Conn) {
+	tn.Fake(t, netip.AddrPortFrom(at, Port), func(c net.Conn) {
 		var req [requestSize]byte
 		if _, err := io.ReadFull(c, req[:]); err != nil {
 			return
@@ -59,7 +60,7 @@ func tricklingPeer(t *testing.T, tn *testNet, at netip.Addr, size int) trickle {
 func TestATricklingPeerIsAbandoned(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		data, ref := geoip(t, "ru", "192.0.2.0/24", "198.51.100.0/24", "2001:db8::/32")
-		tn := newTestNet()
+		tn := blobstest.New()
 		trickling := tricklingPeer(t, tn, overlay(3), len(data))
 		good := startNode(t, tn, 1, newMemStore(data), fast)
 		good.Update(good.plan([]netmap.BlobRef{ref}))
@@ -84,7 +85,7 @@ func TestANewMapAbandonsAStalledTransfer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		old, oldRef := geoip(t, "ru", "192.0.2.0/24", "198.51.100.0/24", "2001:db8::/32")
 		data, ref := geoip(t, "de", "203.0.113.0/24")
-		tn := newTestNet()
+		tn := blobstest.New()
 		trickling := tricklingPeer(t, tn, overlay(3), len(old))
 		good := startNode(t, tn, 1, newMemStore(data), fast)
 		good.Update(good.plan([]netmap.BlobRef{ref}))
@@ -116,7 +117,7 @@ func TestThePreviousListSurvivesARestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a, refA := geoip(t, "ru", "192.0.2.0/24")
 		b, refB := geoip(t, "ru", "198.51.100.0/24")
-		tn := newTestNet()
+		tn := blobstest.New()
 		store := newMemStore()
 		if err := store.Save(refA, a); err != nil {
 			t.Fatal(err)
@@ -158,7 +159,7 @@ func TestAHeldBlobIsCheckedAgainUnderAnotherKind(t *testing.T) {
 		junk := []byte("bytes that are no list")
 		asOther := refOf(netmap.BlobKind(9), "", junk)
 		asList := refOf(netmap.BlobGeoIP, "x", junk)
-		tn := newTestNet()
+		tn := blobstest.New()
 		n := startNode(t, tn, 2, newMemStore(junk), fast)
 		n.Update(n.plan([]netmap.BlobRef{asOther}))
 		soon(t, "held as an unknown kind", func() bool { _, ok := n.Get(asOther.SHA256); return ok })
@@ -183,7 +184,7 @@ func TestAHeldBlobIsCheckedAgainUnderAnotherKind(t *testing.T) {
 func TestEverySubscriberHearsOfChanges(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		data, ref := geoip(t, "ru", "192.0.2.0/24")
-		tn := newTestNet()
+		tn := blobstest.New()
 		n := startNode(t, tn, 2, newMemStore(data), fast)
 		a, b := n.Subscribe(), n.Subscribe()
 		n.Update(n.plan([]netmap.BlobRef{ref}))
@@ -211,16 +212,14 @@ func TestEverySubscriberHearsOfChanges(t *testing.T) {
 func TestADeviceServesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		data, ref := geoip(t, "ru", "192.0.2.0/24")
-		tn := newTestNet()
+		tn := blobstest.New()
 		n := startNode(t, tn, 2, newMemStore(data), fast)
 		p := n.plan([]netmap.BlobRef{ref})
 		p.Listen = nil
 		n.Update(p)
 		soon(t, "the list held", func() bool { _, ok := n.Get(ref.SHA256); return ok })
-		tn.mu.Lock()
-		defer tn.mu.Unlock()
-		if len(tn.listeners) != 0 {
-			t.Errorf("listening on %v", tn.listeners)
+		if on := tn.Listening(); len(on) != 0 {
+			t.Errorf("listening on %v", on)
 		}
 	})
 }

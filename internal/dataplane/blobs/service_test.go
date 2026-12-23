@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs/blobstest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
@@ -143,14 +144,14 @@ type node struct {
 
 func overlay(n byte) netip.Addr { return netip.AddrFrom4([4]byte{100, 64, 0, n}) }
 
-func startNode(t *testing.T, tn *testNet, n byte, store Store, limits Limits, wrap ...func(slog.Handler) slog.Handler) node {
+func startNode(t *testing.T, tn *blobstest.Net, n byte, store Store, limits Limits, wrap ...func(slog.Handler) slog.Handler) node {
 	t.Helper()
 	logs := &logBuffer{}
 	var h slog.Handler = slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})
 	for _, w := range wrap {
 		h = w(h)
 	}
-	s := NewOnNet(Options{Store: store, Limits: limits, Log: slog.New(h)}, Net{Listen: tn.listen, Dial: tn.dial})
+	s := NewOnNet(Options{Store: store, Limits: limits, Log: slog.New(h)}, Net{Listen: tn.Listen, Dial: tn.Dial})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); s.Run(ctx) }()
@@ -182,10 +183,10 @@ func (n node) plan(want []netmap.BlobRef, peers ...node) Plan {
 	return p
 }
 
-func waitServing(t *testing.T, tn *testNet, server node, ref netmap.BlobRef) {
+func waitServing(t *testing.T, tn *blobstest.Net, server node, ref netmap.BlobRef) {
 	t.Helper()
 	soon(t, "the server holding the blob", func() bool { _, ok := server.Get(ref.SHA256); return ok })
-	soon(t, "the server listening", func() bool { return tn.listener(netip.AddrPortFrom(server.addr, Port)) != nil })
+	soon(t, "the server listening", func() bool { return tn.Listener(netip.AddrPortFrom(server.addr, Port)) != nil })
 }
 
 // soon gives the services a second, many rounds of their retries.
@@ -202,7 +203,7 @@ func TestADeviceFetchesItsListFromAServer(t *testing.T) {
 		data, ref := geoip(t, "ru", "192.0.2.0/24", "2001:db8::/32")
 		header := ref
 		header.Name = ""
-		tn := newTestNet()
+		tn := blobstest.New()
 		server := startNode(t, tn, 1, newMemStore(data), fast)
 		server.Update(server.plan([]netmap.BlobRef{header}))
 		store := newMemStore()
@@ -257,7 +258,7 @@ func TestAFetchedBlobIsInTheStoreWhenItsFetchIsLogged(t *testing.T) {
 		data, ref := geoip(t, "ru", "192.0.2.0/24")
 		header := ref
 		header.Name = ""
-		tn := newTestNet()
+		tn := blobstest.New()
 		server := startNode(t, tn, 1, newMemStore(data), fast)
 		server.Update(server.plan([]netmap.BlobRef{header}))
 
@@ -288,8 +289,8 @@ func TestAFetchedBlobIsInTheStoreWhenItsFetchIsLogged(t *testing.T) {
 
 // tamperingPeer answers every request with a blob of the right size and
 // the wrong bytes.
-func tamperingPeer(t *testing.T, tn *testNet, at netip.Addr, size int, served *atomic.Int32) {
-	tn.fake(t, netip.AddrPortFrom(at, Port), func(c net.Conn) {
+func tamperingPeer(t *testing.T, tn *blobstest.Net, at netip.Addr, size int, served *atomic.Int32) {
+	tn.Fake(t, netip.AddrPortFrom(at, Port), func(c net.Conn) {
 		var req [requestSize]byte
 		if _, err := io.ReadFull(c, req[:]); err != nil {
 			return
@@ -307,7 +308,7 @@ func tamperingPeer(t *testing.T, tn *testNet, at netip.Addr, size int, served *a
 func TestATamperedBlobIsRejectedAndFetchedFromAnotherPeer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		data, ref := geoip(t, "ru", "192.0.2.0/24")
-		tn := newTestNet()
+		tn := blobstest.New()
 		// The tampering peer comes first, and again in every round until the
 		// good one listens.
 		var tampered atomic.Int32
@@ -342,7 +343,7 @@ func TestATamperedStoredBlobIsReplaced(t *testing.T) {
 		data, ref := geoip(t, "ru", "192.0.2.0/24")
 		tampered := bytes.Clone(data)
 		tampered[len(tampered)-1] ^= 1
-		tn := newTestNet()
+		tn := blobstest.New()
 		server := startNode(t, tn, 1, newMemStore(data), fast)
 		server.Update(server.plan([]netmap.BlobRef{ref}))
 		store := &memStore{blobs: map[[32]byte][]byte{ref.SHA256: tampered}}
@@ -360,7 +361,7 @@ func TestATamperedStoredBlobIsReplaced(t *testing.T) {
 func TestABlobInTheStoreNeedsNoPeer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		data, ref := geoip(t, "ru", "192.0.2.0/24")
-		tn := newTestNet()
+		tn := blobstest.New()
 		device := startNode(t, tn, 2, newMemStore(data), fast)
 		device.Update(device.plan([]netmap.BlobRef{ref}))
 		soon(t, "the device holding the list", func() bool { _, ok := device.Get(ref.SHA256); return ok })
@@ -374,7 +375,7 @@ func TestTheFormerListServesUntilItsSuccessorIsVerified(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		v1, ref1 := geoip(t, "ru", "192.0.2.0/24")
 		v2, ref2 := geoip(t, "ru", "198.51.100.0/24")
-		tn := newTestNet()
+		tn := blobstest.New()
 		store := newMemStore(v1)
 		device := startNode(t, tn, 2, store, fast)
 		device.Update(device.plan([]netmap.BlobRef{ref1}))
@@ -420,7 +421,7 @@ func TestAServerHoldsTheWholeAvailabilitySetAndPassesItOn(t *testing.T) {
 		other := []byte("a blob of a kind this node doesn't read")
 		otherRef := refOf(netmap.BlobKind(9), "", other)
 		set := []netmap.BlobRef{ruRef, deRef, otherRef}
-		tn := newTestNet()
+		tn := blobstest.New()
 		seed := startNode(t, tn, 1, newMemStore(ru, de, other), fast)
 		seed.Update(seed.plan(set))
 		relay := startNode(t, tn, 2, nil, fast)
@@ -441,14 +442,14 @@ func TestNothingIsServedThatIsNotHeld(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		data, ref := geoip(t, "ru", "192.0.2.0/24")
 		_, unknown := geoip(t, "de", "198.51.100.0/24")
-		tn := newTestNet()
+		tn := blobstest.New()
 		server := startNode(t, tn, 1, newMemStore(data), fast)
 		server.Update(server.plan([]netmap.BlobRef{ref}))
 		waitServing(t, tn, server, ref)
 
 		ask := func(req []byte) []byte {
 			t.Helper()
-			c, err := tn.dial(context.Background(), overlay(9), netip.AddrPortFrom(server.addr, Port))
+			c, err := tn.Dial(context.Background(), overlay(9), netip.AddrPortFrom(server.addr, Port))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -496,10 +497,10 @@ func TestNothingIsServedThatIsNotHeld(t *testing.T) {
 func TestABrokenTransferResumes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		data, ref := geoip(t, "ru", "192.0.2.0/24", "198.51.100.0/24", "2001:db8::/32", "2001:db8:1::/48")
-		tn := newTestNet()
+		tn := blobstest.New()
 		var mu sync.Mutex
 		var offsets []uint64
-		tn.fake(t, netip.AddrPortFrom(overlay(1), Port), func(c net.Conn) {
+		tn.Fake(t, netip.AddrPortFrom(overlay(1), Port), func(c net.Conn) {
 			var b [requestSize]byte
 			if _, err := io.ReadFull(c, b[:]); err != nil {
 				return
@@ -535,8 +536,8 @@ func TestABrokenTransferResumes(t *testing.T) {
 func TestAPeerAnnouncingTheWrongLengthIsRejected(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		data, ref := geoip(t, "ru", "192.0.2.0/24")
-		tn := newTestNet()
-		tn.fake(t, netip.AddrPortFrom(overlay(1), Port), func(c net.Conn) {
+		tn := blobstest.New()
+		tn.Fake(t, netip.AddrPortFrom(overlay(1), Port), func(c net.Conn) {
 			var b [requestSize]byte
 			_, _ = io.ReadFull(c, b[:])
 			head := [responseHeaderSize]byte{byte(statusOK)}
@@ -560,7 +561,7 @@ func TestBlobsOverTheLimitsAreSkipped(t *testing.T) {
 		limits := fast
 		limits.MaxBlob = int64(bigRef.Size - 1)
 		limits.MaxHeld = int64(smallRef.Size)
-		tn := newTestNet()
+		tn := blobstest.New()
 		device := startNode(t, tn, 2, newMemStore(small), limits)
 		_, otherRef := geoip(t, "c", "192.0.2.0/25")
 		device.Update(device.plan([]netmap.BlobRef{smallRef, bigRef, otherRef}))
@@ -575,7 +576,7 @@ func TestAMapNamingABadListIsNotRetried(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		junk := []byte("not a list")
 		ref := refOf(netmap.BlobGeoIP, "ru", junk)
-		tn := newTestNet()
+		tn := blobstest.New()
 		store := newMemStore(junk)
 		device := startNode(t, tn, 2, store, fast)
 		device.Update(device.plan([]netmap.BlobRef{ref}))
@@ -591,13 +592,13 @@ func TestBusyPastThePerPeerLimit(t *testing.T) {
 		data, ref := geoip(t, "ru", "192.0.2.0/24", "198.51.100.0/24", "2001:db8::/32")
 		limits := fast
 		limits.MaxConnsPerPeer = 1
-		tn := newTestNet()
+		tn := blobstest.New()
 		server := startNode(t, tn, 1, newMemStore(data), limits)
 		server.Update(server.plan([]netmap.BlobRef{ref}))
 		waitServing(t, tn, server, ref)
 
 		// One connection that never sends its request holds the peer's slot.
-		hold, err := tn.dial(context.Background(), overlay(9), netip.AddrPortFrom(server.addr, Port))
+		hold, err := tn.Dial(context.Background(), overlay(9), netip.AddrPortFrom(server.addr, Port))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -607,7 +608,7 @@ func TestBusyPastThePerPeerLimit(t *testing.T) {
 			defer server.mu.Unlock()
 			return server.nconns == 1
 		})
-		c, err := tn.dial(context.Background(), overlay(9), netip.AddrPortFrom(server.addr, Port))
+		c, err := tn.Dial(context.Background(), overlay(9), netip.AddrPortFrom(server.addr, Port))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -683,14 +684,14 @@ func TestStatusQuotesNothing(t *testing.T) {
 func TestOnlyPeersAreServed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		data, ref := geoip(t, "ru", "192.0.2.0/24")
-		tn := newTestNet()
+		tn := blobstest.New()
 		server := startNode(t, tn, 1, newMemStore(data), fast)
 		p := server.plan([]netmap.BlobRef{ref})
 		p.Peers = nil
 		server.Update(p)
 		waitServing(t, tn, server, ref)
 		for _, local := range []netip.Addr{overlay(2), {}} {
-			c, err := tn.dial(context.Background(), local, netip.AddrPortFrom(server.addr, Port))
+			c, err := tn.Dial(context.Background(), local, netip.AddrPortFrom(server.addr, Port))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -720,13 +721,13 @@ func TestAPeerDroppedFromThePlanIsServedNoMore(t *testing.T) {
 		ref := refOf(netmap.BlobKind(7), "", data)
 		limits := fast
 		limits.ServeRate, limits.MinRate = 256<<10, 1
-		tn := newTestNet()
+		tn := blobstest.New()
 		server := startNode(t, tn, 1, newMemStore(data), limits)
 		p := server.plan([]netmap.BlobRef{ref})
 		server.Update(p)
 		waitServing(t, tn, server, ref)
 
-		c, err := tn.dial(context.Background(), overlay(9), netip.AddrPortFrom(server.addr, Port))
+		c, err := tn.Dial(context.Background(), overlay(9), netip.AddrPortFrom(server.addr, Port))
 		if err != nil {
 			t.Fatal(err)
 		}

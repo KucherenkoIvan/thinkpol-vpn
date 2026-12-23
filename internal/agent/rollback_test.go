@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"google.golang.org/protobuf/proto"
 
@@ -418,53 +419,55 @@ func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 // comes up disconnected and puts no kill switch back: it decides under
 // the lock, not as it was prepared.
 func TestAStartPreparedBeforeARollbackFollowsTheRollback(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	h := newDeadAgentHost()
-	plat := h.platform()
-	plat.Transports = func(TransportOptions) (*transport.Registry, error) { return reg, nil }
-	cfg := testConfig(s.nodeDir(t, s.b, 1))
-	cfg.Service, cfg.FailClosedAfterCrash = true, true
-	n, err := Prepare(cfg, Logs{}, plat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	n.preferences.SplitTunnel = preferencesv1.SplitTunnel_SPLIT_TUNNEL_OFF.Enum()
-
-	if r, err := rollback(plat, located(t.TempDir())); err != nil && serverPartErr(t, r) == nil {
-		t.Fatalf("rollback: %v", err)
-	}
-	h.tried(t)
-
-	adapters, err := n.Adapters(nil)
-	if errors.Is(err, ErrUnsupported) {
-		t.Skip(err)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if notes := h.notes(); !strings.Contains(notes, "record load held=true") || strings.Contains(notes, "record load held=false") {
-		t.Errorf("the start didn't read the connect choice under the host lock; noted:\n%s", notes)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	for _, a := range adapters {
-		if a.Name == "node" {
-			go func() { done <- a.Run(ctx) }()
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		h := newDeadAgentHost()
+		plat := h.platform()
+		plat.Transports = func(TransportOptions) (*transport.Registry, error) { return reg, nil }
+		cfg := testConfig(s.nodeDir(t, s.b, 1))
+		cfg.Service, cfg.FailClosedAfterCrash = true, true
+		n, err := Prepare(cfg, Logs{}, plat)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	eventually(t, func() bool { return n.Status().KillSwitch.Error != KillSwitchNotApplied })
-	if st := n.Status(); st.Tunnel != TunnelStopped {
-		t.Errorf("the start after the rollback: %s, want disconnected", st.Tunnel)
-	}
-	if r := h.ks.rules(); r != nil {
-		t.Errorf("the start after the rollback put the kill switch back: %+v", r)
-	}
-	if connect, ok, _ := h.rec.Load(); connect || !ok {
-		t.Errorf("the connect choice is %v (recorded %v), want down as rollback recorded it", connect, ok)
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Error(err)
-	}
+		n.preferences.SplitTunnel = preferencesv1.SplitTunnel_SPLIT_TUNNEL_OFF.Enum()
+
+		if r, err := rollback(plat, located(t.TempDir())); err != nil && serverPartErr(t, r) == nil {
+			t.Fatalf("rollback: %v", err)
+		}
+		h.tried(t)
+
+		adapters, err := n.Adapters(nil)
+		if errors.Is(err, ErrUnsupported) {
+			t.Skip(err)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if notes := h.notes(); !strings.Contains(notes, "record load held=true") || strings.Contains(notes, "record load held=false") {
+			t.Errorf("the start didn't read the connect choice under the host lock; noted:\n%s", notes)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		for _, a := range adapters {
+			if a.Name == "node" {
+				go func() { done <- a.Run(ctx) }()
+			}
+		}
+		soon(t, func() bool { return n.Status().KillSwitch.Error != KillSwitchNotApplied })
+		if st := n.Status(); st.Tunnel != TunnelStopped {
+			t.Errorf("the start after the rollback: %s, want disconnected", st.Tunnel)
+		}
+		if r := h.ks.rules(); r != nil {
+			t.Errorf("the start after the rollback put the kill switch back: %+v", r)
+		}
+		if connect, ok, _ := h.rec.Load(); connect || !ok {
+			t.Errorf("the connect choice is %v (recorded %v), want down as rollback recorded it", connect, ok)
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
 }

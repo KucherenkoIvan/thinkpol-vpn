@@ -14,12 +14,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
@@ -128,7 +130,7 @@ type runningServer struct {
 // nothing to retry.
 func (r *runningServer) served(t *testing.T, version uint64) {
 	t.Helper()
-	eventually(t, func() bool { st := r.report.status(); return st.MapVersion == version && !st.Retrying })
+	soon(t, func() bool { st := r.report.status(); return st.MapVersion == version && !st.Retrying })
 }
 
 // runServerSpaces serves s's map at version 1, its section changed by
@@ -179,39 +181,43 @@ func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, seedDir 
 }
 
 func TestServerServesTheSpaceAndItsListeners(t *testing.T) {
-	s := newTestSpace(t)
-	sup := &fakeSupervisor{}
-	runServerSpaces(t, s, sup)
-	eventually(t, func() bool { _, ls, _ := sup.last(); return ls != nil })
-	sp, ls, _ := sup.last()
-	if len(sp) != 1 || sp[0].ID != s.id || len(sp[0].Inbound["memory"]) != 1 || len(ls) != 1 || ls[0].Address != s.listen.String() {
-		t.Fatalf("spaces %+v, listeners %+v", sp, ls)
-	}
-	c, err := DecodeWorkerConfig(sp[0].Config)
-	if err != nil || !c.sameNode(WorkerConfig{Keys: s.a, Trust: s.trust()}) {
-		t.Fatalf("worker config %v, %v", c, err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		sup := &fakeSupervisor{}
+		runServerSpaces(t, s, sup)
+		soon(t, func() bool { _, ls, _ := sup.last(); return ls != nil })
+		sp, ls, _ := sup.last()
+		if len(sp) != 1 || sp[0].ID != s.id || len(sp[0].Inbound["memory"]) != 1 || len(ls) != 1 || ls[0].Address != s.listen.String() {
+			t.Fatalf("spaces %+v, listeners %+v", sp, ls)
+		}
+		c, err := DecodeWorkerConfig(sp[0].Config)
+		if err != nil || !c.sameNode(WorkerConfig{Keys: s.a, Trust: s.trust()}) {
+			t.Fatalf("worker config %v, %v", c, err)
+		}
+	})
 }
 
 // The worker's config carries what workerUpstreams kept: an upstream the
 // egress refuses isn't sent to the worker as if it were configured.
 func TestTheWorkerConfigCarriesTheUpstreamsTheEgressDidNotRefuse(t *testing.T) {
-	s := newTestSpace(t)
-	sup := &fakeSupervisor{}
-	public := netip.MustParseAddrPort("9.9.9.9:53")
-	runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
-		ss.dns = true
-		ss.dnsUpstreams = []netip.AddrPort{netip.MustParseAddrPort("192.168.1.53:53"), public}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		sup := &fakeSupervisor{}
+		public := netip.MustParseAddrPort("9.9.9.9:53")
+		runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
+			ss.dns = true
+			ss.dnsUpstreams = []netip.AddrPort{netip.MustParseAddrPort("192.168.1.53:53"), public}
+		})
+		soon(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
+		sp, _, _ := sup.last()
+		c, err := DecodeWorkerConfig(sp[0].Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(c.DNSUpstreams, []netip.AddrPort{public}) {
+			t.Fatalf("the worker config's upstreams: %v", c.DNSUpstreams)
+		}
 	})
-	eventually(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
-	sp, _, _ := sup.last()
-	c, err := DecodeWorkerConfig(sp[0].Config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(c.DNSUpstreams, []netip.AddrPort{public}) {
-		t.Fatalf("the worker config's upstreams: %v", c.DNSUpstreams)
-	}
 }
 
 // The worker's config carries the loss rule and the transport options of
@@ -260,63 +266,67 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 // holds no device's link, even one the section lists (which no map Build
 // makes has); with ingress on, the next map lets the device in.
 func TestServerWithIngressOffAcceptsNoDevice(t *testing.T) {
-	s := newTestSpace(t)
-	sup := &fakeSupervisor{}
-	r := runServerSpaces(t, s, sup, func(sec *netmap.Section) { sec.Node.AllowIngress = false })
-	r.served(t, 1)
-	if sp, _, _ := sup.last(); len(sp) != 1 || len(sp[0].Inbound["memory"]) != 0 {
-		t.Fatalf("spaces %+v: the device's link is accepted", sp)
-	}
-	if !strings.Contains(r.log.String(), "inbound_skipped=1 ingress=off relay=off egress=off") {
-		t.Fatalf("log:\n%s", r.log)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		sup := &fakeSupervisor{}
+		r := runServerSpaces(t, s, sup, func(sec *netmap.Section) { sec.Node.AllowIngress = false })
+		r.served(t, 1)
+		if sp, _, _ := sup.last(); len(sp) != 1 || len(sp[0].Inbound["memory"]) != 0 {
+			t.Fatalf("spaces %+v: the device's link is accepted", sp)
+		}
+		if !strings.Contains(r.log.String(), "inbound_skipped=1 ingress=off relay=off egress=off") {
+			t.Fatalf("log:\n%s", r.log)
+		}
 
-	r.maps <- s.build(t, 2)
-	r.served(t, 2)
-	if sp, _, _ := sup.last(); len(sp) != 1 || len(sp[0].Inbound["memory"]) != 1 {
-		t.Fatalf("spaces %+v: the device's link is refused with ingress on", sp)
-	}
+		r.maps <- s.build(t, 2)
+		r.served(t, 2)
+		if sp, _, _ := sup.last(); len(sp) != 1 || len(sp[0].Inbound["memory"]) != 1 {
+			t.Fatalf("spaces %+v: the device's link is refused with ingress on", sp)
+		}
+	})
 }
 
 // A server's status reads serving, and its "map applied" line comes, only
 // once its first serve has ended, every listener serving; a later map's
 // version shows, and its line comes, only once it is served alike.
 func TestServerSaysAppliedOnceItsListenersServe(t *testing.T) {
-	s := newTestSpace(t)
-	sup := &fakeSupervisor{hold: make(chan struct{}), holding: make(chan struct{}, 8)}
-	r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
-		// As New makes it: the map read from disk.
-		ss.report.mode, ss.report.version = ModeServer, 1
-	})
-	t.Cleanup(func() { close(sup.hold) }) // before the server's: it may be held
-	applied := func(version int) bool {
-		return regexp.MustCompile(fmt.Sprintf(`(?m)msg="map applied" version=%d( |$)`, version)).MatchString(r.log.String())
-	}
-	<-sup.holding
-	time.Sleep(50 * time.Millisecond) // nothing may show it meanwhile
-	if st := r.report.status(); st.Tunnel != TunnelStarting || applied(1) {
-		t.Fatalf("while the listeners open: tunnel %v, want %v, and no map applied line; log:\n%s", st.Tunnel, TunnelStarting, r.log)
-	}
-	if h := r.report.status().Health(); !slices.Contains(h.Problems, ProblemStarting) {
-		t.Fatalf("health while the listeners open: %+v, want %q among its problems", h, ProblemStarting)
-	}
-	sup.hold <- struct{}{}
-	eventually(t, func() bool { st := r.report.status(); return st.Tunnel == TunnelServing && !st.Retrying })
-	if !applied(1) {
-		t.Fatalf("no map applied line for version 1 once served; log:\n%s", r.log)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		sup := &fakeSupervisor{hold: make(chan struct{}), holding: make(chan struct{}, 8)}
+		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
+			// As New makes it: the map read from disk.
+			ss.report.mode, ss.report.version = ModeServer, 1
+		})
+		t.Cleanup(func() { close(sup.hold) }) // before the server's: it may be held
+		applied := func(version int) bool {
+			return regexp.MustCompile(fmt.Sprintf(`(?m)msg="map applied" version=%d( |$)`, version)).MatchString(r.log.String())
+		}
+		<-sup.holding
+		bubble.Pass(time.Second) // nothing may show it meanwhile
+		if st := r.report.status(); st.Tunnel != TunnelStarting || applied(1) {
+			t.Fatalf("while the listeners open: tunnel %v, want %v, and no map applied line; log:\n%s", st.Tunnel, TunnelStarting, r.log)
+		}
+		if h := r.report.status().Health(); !slices.Contains(h.Problems, ProblemStarting) {
+			t.Fatalf("health while the listeners open: %+v, want %q among its problems", h, ProblemStarting)
+		}
+		sup.hold <- struct{}{}
+		soon(t, func() bool { st := r.report.status(); return st.Tunnel == TunnelServing && !st.Retrying })
+		if !applied(1) {
+			t.Fatalf("no map applied line for version 1 once served; log:\n%s", r.log)
+		}
 
-	r.maps <- s.build(t, 2)
-	<-sup.holding
-	time.Sleep(50 * time.Millisecond)
-	if st := r.report.status(); st.MapVersion != 1 || applied(2) {
-		t.Fatalf("while map 2's listeners open: version %d, want 1, and no map applied line for 2; log:\n%s", st.MapVersion, r.log)
-	}
-	sup.hold <- struct{}{}
-	r.served(t, 2)
-	if !applied(2) {
-		t.Fatalf("no map applied line for version 2 once served; log:\n%s", r.log)
-	}
+		r.maps <- s.build(t, 2)
+		<-sup.holding
+		bubble.Pass(time.Second)
+		if st := r.report.status(); st.MapVersion != 1 || applied(2) {
+			t.Fatalf("while map 2's listeners open: version %d, want 1, and no map applied line for 2; log:\n%s", st.MapVersion, r.log)
+		}
+		sup.hold <- struct{}{}
+		r.served(t, 2)
+		if !applied(2) {
+			t.Fatalf("no map applied line for version 2 once served; log:\n%s", r.log)
+		}
+	})
 }
 
 // statusReads waits until r's status is want's (Tunnel, Retrying,
@@ -325,13 +335,13 @@ func (r *runningServer) statusReads(t *testing.T, what string, want Status, leve
 	t.Helper()
 	var st Status
 	var h Health
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	if within(func() bool {
 		st = r.report.status()
 		h = st.Health()
-		if st.Tunnel == want.Tunnel && st.Retrying == want.Retrying && st.MapVersion == want.MapVersion && st.Removed == want.Removed &&
-			h.Level == level && slices.Equal(h.Problems, problems) {
-			return
-		}
+		return st.Tunnel == want.Tunnel && st.Retrying == want.Retrying && st.MapVersion == want.MapVersion && st.Removed == want.Removed &&
+			h.Level == level && slices.Equal(h.Problems, problems)
+	}) {
+		return
 	}
 	t.Fatalf("%s: connection %v, retrying %v, version %d, removed %v, health %v %v; want %v, %v, %d, %v, %v %v",
 		what, st.Tunnel, st.Retrying, st.MapVersion, st.Removed, h.Level, h.Problems,
@@ -343,97 +353,105 @@ func (r *runningServer) statusReads(t *testing.T, what string, want Status, leve
 // none does (first apply, a later map, removal), and disconnected once it
 // stopped.
 func TestServerConnectionSaysWhetherItsListenersServe(t *testing.T) {
-	s := newTestSpace(t)
-	second := func(sec *netmap.Section) {
-		sec.Node.Listeners = append(sec.Node.Listeners, netmap.Listener{Transport: "memory", Address: netip.MustParseAddrPort("192.0.2.1:4501")})
-	}
-	sup := &fakeSupervisor{failLists: 1}
-	retry := make(chan time.Time)
-	r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
-		ss.report.mode = ModeServer
-		ss.after = func(time.Duration) <-chan time.Time { return retry }
-	}, second)
-	failNext := func(served int) {
-		sup.mu.Lock()
-		defer sup.mu.Unlock()
-		sup.failLists, sup.servedOnFailure = 1, served
-	}
-	r.statusReads(t, "every listener failed at the start", Status{Tunnel: TunnelRetrying, Retrying: true, MapVersion: 1}, HealthDown, ProblemRetrying)
-	retry <- time.Now()
-	r.statusReads(t, "retried, all serving", Status{Tunnel: TunnelServing, MapVersion: 1}, HealthOK)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		second := func(sec *netmap.Section) {
+			sec.Node.Listeners = append(sec.Node.Listeners, netmap.Listener{Transport: "memory", Address: netip.MustParseAddrPort("192.0.2.1:4501")})
+		}
+		sup := &fakeSupervisor{failLists: 1}
+		retry := make(chan time.Time)
+		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
+			ss.report.mode = ModeServer
+			ss.after = func(time.Duration) <-chan time.Time { return retry }
+		}, second)
+		failNext := func(served int) {
+			sup.mu.Lock()
+			defer sup.mu.Unlock()
+			sup.failLists, sup.servedOnFailure = 1, served
+		}
+		r.statusReads(t, "every listener failed at the start", Status{Tunnel: TunnelRetrying, Retrying: true, MapVersion: 1}, HealthDown, ProblemRetrying)
+		retry <- time.Now()
+		r.statusReads(t, "retried, all serving", Status{Tunnel: TunnelServing, MapVersion: 1}, HealthOK)
 
-	failNext(1)
-	r.maps <- s.buildEditing(t, 2, s.a, second)
-	r.statusReads(t, "one of map 2's listeners failed", Status{Tunnel: TunnelServing, Retrying: true, MapVersion: 2}, HealthDegraded, ProblemRetrying)
-	retry <- time.Now()
-	r.statusReads(t, "map 2 retried", Status{Tunnel: TunnelServing, MapVersion: 2}, HealthOK)
+		failNext(1)
+		r.maps <- s.buildEditing(t, 2, s.a, second)
+		r.statusReads(t, "one of map 2's listeners failed", Status{Tunnel: TunnelServing, Retrying: true, MapVersion: 2}, HealthDegraded, ProblemRetrying)
+		retry <- time.Now()
+		r.statusReads(t, "map 2 retried", Status{Tunnel: TunnelServing, MapVersion: 2}, HealthOK)
 
-	failNext(0)
-	r.maps <- s.buildEditing(t, 3, s.a, second)
-	r.statusReads(t, "every listener of map 3 failed", Status{Tunnel: TunnelRetrying, Retrying: true, MapVersion: 3}, HealthDown, ProblemRetrying)
-	retry <- time.Now()
-	r.statusReads(t, "map 3 retried", Status{Tunnel: TunnelServing, MapVersion: 3}, HealthOK)
+		failNext(0)
+		r.maps <- s.buildEditing(t, 3, s.a, second)
+		r.statusReads(t, "every listener of map 3 failed", Status{Tunnel: TunnelRetrying, Retrying: true, MapVersion: 3}, HealthDown, ProblemRetrying)
+		retry <- time.Now()
+		r.statusReads(t, "map 3 retried", Status{Tunnel: TunnelServing, MapVersion: 3}, HealthOK)
 
-	r.maps <- s.buildWithout(t, 4, s.a)
-	r.statusReads(t, "out of its space", Status{Tunnel: TunnelRemoved, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved)
+		r.maps <- s.buildWithout(t, 4, s.a)
+		r.statusReads(t, "out of its space", Status{Tunnel: TunnelRemoved, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved)
 
-	r.stop()
-	err := <-r.done
-	r.done <- err // for the cleanup
-	r.statusReads(t, "stopped", Status{Tunnel: TunnelStopped, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved, ProblemStopped)
+		r.stop()
+		err := <-r.done
+		r.done <- err // for the cleanup
+		r.statusReads(t, "stopped", Status{Tunnel: TunnelStopped, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved, ProblemStopped)
+	})
 }
 
 // Listeners that fail at the start are retried; the node runs on.
 func TestServerRetriesListenersThatFailAtTheStart(t *testing.T) {
-	s := newTestSpace(t)
-	sup := &fakeSupervisor{failLists: 1}
-	r := runServerSpaces(t, s, sup)
-	// The failed SetListeners and the retry that served the map.
-	eventually(t, func() bool {
-		sup.mu.Lock()
-		defer sup.mu.Unlock()
-		return len(sup.listeners) == 2
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		sup := &fakeSupervisor{failLists: 1}
+		r := runServerSpaces(t, s, sup)
+		// The failed SetListeners and the retry that served the map.
+		soon(t, func() bool {
+			sup.mu.Lock()
+			defer sup.mu.Unlock()
+			return len(sup.listeners) == 2
+		})
+		r.served(t, 1)
+		if strings.Count(r.log.String(), "opening listeners failed, retrying") != 1 {
+			t.Fatalf("log:\n%s", r.log)
+		}
+		select {
+		case err := <-r.done:
+			t.Fatalf("stopped: %v", err)
+		default:
+		}
 	})
-	r.served(t, 1)
-	if strings.Count(r.log.String(), "opening listeners failed, retrying") != 1 {
-		t.Fatalf("log:\n%s", r.log)
-	}
-	select {
-	case err := <-r.done:
-		t.Fatalf("stopped: %v", err)
-	default:
-	}
 }
 
 func TestServerFailsWhenItCantServeItsSpace(t *testing.T) {
-	s := newTestSpace(t)
-	r := runServerSpaces(t, s, &fakeSupervisor{failSpaces: 1})
-	select {
-	case err := <-r.done:
-		if err == nil || !strings.Contains(err.Error(), "no veth today") {
-			t.Fatalf("got %v", err)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		r := runServerSpaces(t, s, &fakeSupervisor{failSpaces: 1})
+		select {
+		case err := <-r.done:
+			if err == nil || !strings.Contains(err.Error(), "no veth today") {
+				t.Fatalf("got %v", err)
+			}
+			r.done <- err // for the cleanup
+		case <-time.After(5 * time.Second):
+			t.Fatal("it runs on without its space")
 		}
-		r.done <- err // for the cleanup
-	case <-time.After(5 * time.Second):
-		t.Fatal("it runs on without its space")
-	}
+	})
 }
 
 func TestServerRetriesAFailedMap(t *testing.T) {
-	s := newTestSpace(t)
-	sup := &fakeSupervisor{}
-	r := runServerSpaces(t, s, sup)
-	eventually(t, func() bool { _, _, n := sup.last(); return n == 1 })
-	sup.mu.Lock()
-	sup.failSpaces = 1
-	sup.mu.Unlock()
-	r.maps <- s.build(t, 2)
-	// Seen once retried: serving it failed first.
-	r.served(t, 2)
-	_, _, n := sup.last()
-	if n != 3 {
-		t.Fatalf("%d SetSpaces calls, want the first, the failed one and the retry", n)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		sup := &fakeSupervisor{}
+		r := runServerSpaces(t, s, sup)
+		soon(t, func() bool { _, _, n := sup.last(); return n == 1 })
+		sup.mu.Lock()
+		sup.failSpaces = 1
+		sup.mu.Unlock()
+		r.maps <- s.build(t, 2)
+		// Seen once retried: serving it failed first.
+		r.served(t, 2)
+		_, _, n := sup.last()
+		if n != 3 {
+			t.Fatalf("%d SetSpaces calls, want the first, the failed one and the retry", n)
+		}
+	})
 }
 
 // The "map applied" line's egress is read again once SetSpaces has found
@@ -443,87 +461,95 @@ func TestServerRetriesAFailedMap(t *testing.T) {
 // taken before SetSpaces: it is built before then (here the first says
 // IPv6, the second IPv4).
 func TestTheEgressLineSaysWhatTheTablesEnforce(t *testing.T) {
-	s := newTestSpace(t)
-	sup := &fakeSupervisor{egressSeq: []supervisor.EgressInfo{
-		{Uplink: "eth0", IPv6: true}, {Uplink: "eth9", IPv4: true},
-	}}
-	r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.dns = true },
-		func(sec *netmap.Section) { sec.Node.AllowEgress = true })
-	eventually(t, func() bool {
-		return logMatches(r.log.String(), `msg="map applied" .*uplink=eth9 .*egress_ipv4=on .*egress_ipv6=off`)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		sup := &fakeSupervisor{egressSeq: []supervisor.EgressInfo{
+			{Uplink: "eth0", IPv6: true}, {Uplink: "eth9", IPv4: true},
+		}}
+		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.dns = true },
+			func(sec *netmap.Section) { sec.Node.AllowEgress = true })
+		soon(t, func() bool {
+			return logMatches(r.log.String(), `msg="map applied" .*uplink=eth9 .*egress_ipv4=on .*egress_ipv6=off`)
+		})
+		// The config's order keeps the first read's family.
+		sp, _, _ := sup.last()
+		c, err := DecodeWorkerConfig(sp[0].Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c.DNSUpstreams) == 0 || c.DNSUpstreams[0] != netip.MustParseAddrPort("[2620:fe::fe]:53") {
+			t.Fatalf("the defaults follow the first read's family: %v", c.DNSUpstreams)
+		}
 	})
-	// The config's order keeps the first read's family.
-	sp, _, _ := sup.last()
-	c, err := DecodeWorkerConfig(sp[0].Config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(c.DNSUpstreams) == 0 || c.DNSUpstreams[0] != netip.MustParseAddrPort("[2620:fe::fe]:53") {
-		t.Fatalf("the defaults follow the first read's family: %v", c.DNSUpstreams)
-	}
 }
 
 // A first read that finds no uplink doesn't warn when SetSpaces' own
 // probe finds one: the line says the uplink the tables were built on.
 func TestAnUplinkFoundBySetSpacesIsNotWarnedAbout(t *testing.T) {
-	s := newTestSpace(t)
-	sup := &fakeSupervisor{egressSeq: []supervisor.EgressInfo{
-		{Err: supervisor.EgressNoDefaultRoute}, {Uplink: "eth9", IPv4: true},
-	}}
-	r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.dns = true },
-		func(sec *netmap.Section) { sec.Node.AllowEgress = true })
-	r.served(t, 1)
-	if !logMatches(r.log.String(), `msg="map applied" .*uplink=eth9 `) {
-		t.Errorf("the map applied line doesn't name the tables' uplink:\n%s", r.log.String())
-	}
-	if strings.Contains(r.log.String(), "has no uplink") {
-		t.Errorf("the node was warned about an uplink the tables carry:\n%s", r.log.String())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		sup := &fakeSupervisor{egressSeq: []supervisor.EgressInfo{
+			{Err: supervisor.EgressNoDefaultRoute}, {Uplink: "eth9", IPv4: true},
+		}}
+		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.dns = true },
+			func(sec *netmap.Section) { sec.Node.AllowEgress = true })
+		r.served(t, 1)
+		if !logMatches(r.log.String(), `msg="map applied" .*uplink=eth9 `) {
+			t.Errorf("the map applied line doesn't name the tables' uplink:\n%s", r.log.String())
+		}
+		if strings.Contains(r.log.String(), "has no uplink") {
+			t.Errorf("the node was warned about an uplink the tables carry:\n%s", r.log.String())
+		}
+	})
 }
 
 func TestServerStopsTheSpaceWhileRemoved(t *testing.T) {
-	s := newTestSpace(t)
-	sup := &fakeSupervisor{}
-	heard := newHeardEvents(t)
-	r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.events = heard.add })
-	eventually(t, func() bool { _, _, n := sup.last(); return n == 1 })
-	r.maps <- s.buildWithout(t, 2, s.a)
-	eventually(t, func() bool { _, _, n := sup.last(); return n == 2 })
-	if sp, ls, _ := sup.last(); len(sp) != 0 || len(ls) != 0 {
-		t.Fatalf("still serving %+v on %+v", sp, ls)
-	}
-	r.maps <- s.buildWithout(t, 3, s.a)
-	eventually(t, func() bool { _, _, n := sup.last(); return n == 3 })
-	if c := strings.Count(r.log.String(), "removed from space"); c != 1 {
-		t.Fatalf("%d removal messages", c)
-	}
-	r.maps <- s.build(t, 4)
-	heard.are(t, Event{EventRemovedFromSpace, 2}, Event{EventBackInSpace, 4})
-	eventually(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		sup := &fakeSupervisor{}
+		heard := newHeardEvents(t)
+		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.events = heard.add })
+		soon(t, func() bool { _, _, n := sup.last(); return n == 1 })
+		r.maps <- s.buildWithout(t, 2, s.a)
+		soon(t, func() bool { _, _, n := sup.last(); return n == 2 })
+		if sp, ls, _ := sup.last(); len(sp) != 0 || len(ls) != 0 {
+			t.Fatalf("still serving %+v on %+v", sp, ls)
+		}
+		r.maps <- s.buildWithout(t, 3, s.a)
+		soon(t, func() bool { _, _, n := sup.last(); return n == 3 })
+		if c := strings.Count(r.log.String(), "removed from space"); c != 1 {
+			t.Fatalf("%d removal messages", c)
+		}
+		r.maps <- s.build(t, 4)
+		heard.are(t, Event{EventRemovedFromSpace, 2}, Event{EventBackInSpace, 4})
+		soon(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
+	})
 }
 
 // Removing the node from its space clears the refused upstreams together
 // with the record of having logged them: rejoining with the same refused
 // set warns about them again.
 func TestRejoiningTheSpaceLogsTheRefusedUpstreamsAgain(t *testing.T) {
-	s := newTestSpace(t)
-	sup := &fakeSupervisor{}
-	r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
-		ss.dns = true
-		ss.dnsUpstreams = []netip.AddrPort{netip.MustParseAddrPort("192.168.1.53:53")}
-		ss.follow.section.Node.AllowEgress = true
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		sup := &fakeSupervisor{}
+		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
+			ss.dns = true
+			ss.dnsUpstreams = []netip.AddrPort{netip.MustParseAddrPort("192.168.1.53:53")}
+			ss.follow.section.Node.AllowEgress = true
+		})
+		soon(t, func() bool { _, _, n := sup.last(); return n == 1 })
+		if n := strings.Count(r.log.String(), "refuses the upstream"); n != 1 {
+			t.Fatalf("the refused upstream was logged %d times, want once", n)
+		}
+		r.maps <- s.buildWithout(t, 2, s.a)
+		soon(t, func() bool { _, _, n := sup.last(); return n == 2 })
+		r.maps <- s.buildEditing(t, 3, s.a, func(sec *netmap.Section) { sec.Node.AllowEgress = true })
+		r.served(t, 3)
+		if n := strings.Count(r.log.String(), "refuses the upstream"); n != 2 {
+			t.Errorf("after rejoining the refused upstream was logged %d times, want twice", n)
+		}
 	})
-	eventually(t, func() bool { _, _, n := sup.last(); return n == 1 })
-	if n := strings.Count(r.log.String(), "refuses the upstream"); n != 1 {
-		t.Fatalf("the refused upstream was logged %d times, want once", n)
-	}
-	r.maps <- s.buildWithout(t, 2, s.a)
-	eventually(t, func() bool { _, _, n := sup.last(); return n == 2 })
-	r.maps <- s.buildEditing(t, 3, s.a, func(sec *netmap.Section) { sec.Node.AllowEgress = true })
-	r.served(t, 3)
-	if n := strings.Count(r.log.String(), "refuses the upstream"); n != 2 {
-		t.Errorf("after rejoining the refused upstream was logged %d times, want twice", n)
-	}
 }
 
 // fakeSession is a worker's view of its supervisor, for ServeSpace.
@@ -561,10 +587,10 @@ func (s *testSpace) dnsWorkerConfig(t *testing.T, keys NodeKeys, version uint64,
 }
 
 func TestServeSpace(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
 	serve := func(t *testing.T, sess *fakeSession) (*runningNode, func() error) {
 		n := newRunningNode()
+		t.Cleanup(n.stop)
+		_, reg := memoryRegistry(t)
 		base := n.dataPlane(reg, NodeKeys{}, nil)
 		done := make(chan error, 1)
 		go func() {
@@ -583,88 +609,105 @@ func TestServeSpace(t *testing.T) {
 	}
 
 	t.Run("later configs reach the data plane", func(t *testing.T) {
-		sess := newFakeSession(s.id)
-		sess.config <- s.workerConfig(t, s.a, 1)
-		n, wait := serve(t, sess)
-		n.applied(t, 1)
-		sess.config <- s.workerConfig(t, s.a, 2)
-		n.applied(t, 2)
-		n.stop()
-		if err := wait(); err != nil {
-			t.Fatal(err)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			s := newTestSpace(t)
+			sess := newFakeSession(s.id)
+			sess.config <- s.workerConfig(t, s.a, 1)
+			n, wait := serve(t, sess)
+			n.applied(t, 1)
+			sess.config <- s.workerConfig(t, s.a, 2)
+			n.applied(t, 2)
+			n.stop()
+			if err := wait(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	})
 	t.Run("it reports its data plane", func(t *testing.T) {
-		sess := newFakeSession(s.id)
-		sess.config <- s.workerConfig(t, s.a, 1)
-		asked, reports := make(chan struct{}), make(chan []byte)
-		sess.ReportAsked, sess.Report = asked, func(b []byte) error { reports <- b; return nil }
-		n, wait := serve(t, sess)
-		n.applied(t, 1)
-		asked <- struct{}{}
-		sup := stubWorkerReporter{workers: []supervisor.WorkerInfo{{Space: s.id, Ready: true}}, reports: map[netmap.SpaceID][]byte{s.id: <-reports}}
-		st := (&report{mode: ModeServer, space: s.id, workers: sup}).status()
-		if st.DataPlane == nil || st.DataPlane.MTU == 0 || len(st.DataPlane.Peers) != 1 || st.DataPlane.Peers[0].ID != s.b.ID {
-			t.Errorf("status %+v, data plane %+v", st, st.DataPlane)
-		}
-		n.stop()
-		if err := wait(); err != nil {
-			t.Fatal(err)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			s := newTestSpace(t)
+			sess := newFakeSession(s.id)
+			sess.config <- s.workerConfig(t, s.a, 1)
+			asked, reports := make(chan struct{}), make(chan []byte)
+			sess.ReportAsked, sess.Report = asked, func(b []byte) error { reports <- b; return nil }
+			n, wait := serve(t, sess)
+			n.applied(t, 1)
+			asked <- struct{}{}
+			sup := stubWorkerReporter{workers: []supervisor.WorkerInfo{{Space: s.id, Ready: true}}, reports: map[netmap.SpaceID][]byte{s.id: <-reports}}
+			st := (&report{mode: ModeServer, space: s.id, workers: sup}).status()
+			if st.DataPlane == nil || st.DataPlane.MTU == 0 || len(st.DataPlane.Peers) != 1 || st.DataPlane.Peers[0].ID != s.b.ID {
+				t.Errorf("status %+v, data plane %+v", st, st.DataPlane)
+			}
+			n.stop()
+			if err := wait(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	})
 	t.Run("another space's config", func(t *testing.T) {
-		sess := newFakeSession(netmap.SpaceID{1})
-		sess.config <- s.workerConfig(t, s.a, 1)
-		_, wait := serve(t, sess)
-		if err := wait(); err == nil || !strings.Contains(err.Error(), "sent to the worker of space") {
-			t.Fatalf("got %v", err)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			s := newTestSpace(t)
+			sess := newFakeSession(netmap.SpaceID{1})
+			sess.config <- s.workerConfig(t, s.a, 1)
+			_, wait := serve(t, sess)
+			if err := wait(); err == nil || !strings.Contains(err.Error(), "sent to the worker of space") {
+				t.Fatalf("got %v", err)
+			}
+		})
 	})
 	t.Run("other keys later", func(t *testing.T) {
-		sess := newFakeSession(s.id)
-		sess.config <- s.workerConfig(t, s.a, 1)
-		n, wait := serve(t, sess)
-		n.applied(t, 1)
-		sess.config <- s.workerConfig(t, s.b, 2)
-		if err := wait(); err == nil || !strings.Contains(err.Error(), "changed the worker's keys or trust") {
-			t.Fatalf("got %v", err)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			s := newTestSpace(t)
+			sess := newFakeSession(s.id)
+			sess.config <- s.workerConfig(t, s.a, 1)
+			n, wait := serve(t, sess)
+			n.applied(t, 1)
+			sess.config <- s.workerConfig(t, s.b, 2)
+			if err := wait(); err == nil || !strings.Contains(err.Error(), "changed the worker's keys or trust") {
+				t.Fatalf("got %v", err)
+			}
+		})
 	})
 	t.Run("the worker's resolver is inside a worker", func(t *testing.T) {
-		sess := newFakeSession(s.id)
-		sess.config <- s.dnsWorkerConfig(t, s.a, 1)
-		n := newRunningNode()
-		asked := false
-		base := n.dataPlane(reg, NodeKeys{}, nil)
-		base.tuning.dnsPort = 5353
-		base.Device.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) {
-			asked = true
-			return nil, nil
-		}
-		done := make(chan error, 1)
-		go func() { done <- serveSpace(base.Log, base)(n.ctx, sess.Session) }()
-		n.applied(t, 1)
-		n.stop()
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-		if asked {
-			t.Error("the worker's resolver asked for the host's resolvers")
-		}
-		// The section allows no egress: not an exit's resolver, so it
-		// says this at debug, nothing warned.
-		for _, l := range strings.Split(n.log.String(), "\n") {
-			if strings.Contains(l, "no upstream to ask: the egress refuses every configured one") && !strings.Contains(l, "level=DEBUG") {
-				t.Errorf("a non-exit's resolver warned about its upstreams: %s", l)
+		synctest.Test(t, func(t *testing.T) {
+			s := newTestSpace(t)
+			sess := newFakeSession(s.id)
+			sess.config <- s.dnsWorkerConfig(t, s.a, 1)
+			n := newRunningNode()
+			_, reg := memoryRegistry(t)
+			asked := false
+			base := n.dataPlane(reg, NodeKeys{}, nil)
+			base.tuning.dnsPort = 5353
+			base.Device.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) {
+				asked = true
+				return nil, nil
 			}
-		}
-		if log := n.log.String(); !strings.Contains(log, "no upstream to ask: the egress refuses every configured one") {
-			t.Errorf("the resolver doesn't run as a worker's:\n%s", log)
-		}
+			done := make(chan error, 1)
+			go func() { done <- serveSpace(base.Log, base)(n.ctx, sess.Session) }()
+			n.applied(t, 1)
+			n.stop()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if asked {
+				t.Error("the worker's resolver asked for the host's resolvers")
+			}
+			// The section allows no egress: not an exit's resolver, so it
+			// says this at debug, nothing warned.
+			for _, l := range strings.Split(n.log.String(), "\n") {
+				if strings.Contains(l, "no upstream to ask: the egress refuses every configured one") && !strings.Contains(l, "level=DEBUG") {
+					t.Errorf("a non-exit's resolver warned about its upstreams: %s", l)
+				}
+			}
+			if log := n.log.String(); !strings.Contains(log, "no upstream to ask: the egress refuses every configured one") {
+				t.Errorf("the resolver doesn't run as a worker's:\n%s", log)
+			}
+		})
 	})
 	// A later config's upstreams reach the worker's running resolver: its
 	// answer comes from the new upstream.
 	t.Run("a later config's upstreams reach the running resolver", func(t *testing.T) {
+		s := newTestSpace(t)
 		x := startTestUpstream(t, netip.MustParseAddr("192.0.2.10"))
 		y := startTestUpstream(t, netip.MustParseAddr("192.0.2.11"))
 		// An exit's section, whose resolver serves; the worker config's
@@ -680,18 +723,24 @@ func TestServeSpace(t *testing.T) {
 		sess := newFakeSession(s.id)
 		sess.config <- config(1, x.address)
 		n := newRunningNode()
+		_, reg := memoryRegistry(t)
 		base := n.dataPlane(reg, NodeKeys{}, nil)
 		base.tuning.dnsPort, base.tuning.dnsListen = freePort(t), netip.MustParseAddr("127.0.0.1")
+		running := make(chan struct{}, 1)
+		base.events = func(Event) { running <- struct{}{} }
 		done := make(chan error, 1)
 		go func() { done <- serveSpace(base.Log, base)(n.ctx, sess.Session) }()
-		n.applied(t, 1)
-		answers := func(from netip.Addr) func() bool {
-			return func() bool { a, err := resolverAnswer(base.tuning.dnsPort); return err == nil && a == from }
+		<-running
+		if a := askTheResolver(t, base.tuning.dnsPort); a != x.answer {
+			t.Fatalf("the resolver's answer came from %v, want the first config's %v", a, x.answer)
 		}
-		eventually(t, answers(x.answer))
 		sess.config <- config(2, y.address)
-		n.applied(t, 2)
-		eventually(t, answers(y.answer))
+		// Nothing tells when the running resolver took them but its answers.
+		for start := time.Now(); askTheResolver(t, base.tuning.dnsPort) != y.answer; {
+			if time.Since(start) > 10*time.Second {
+				t.Fatal("the resolver never asked the later config's upstream")
+			}
+		}
 		n.stop()
 		if err := <-done; err != nil {
 			t.Fatal(err)
@@ -785,18 +834,20 @@ func TestServerEgressAndDials(t *testing.T) {
 			supervisor.EgressGrant{}, "egress=off blobs="},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := newTestSpace(t)
-			sup := &fakeSupervisor{egress: tc.info}
-			r := runServerSpaces(t, s, sup, withLinks, func(sec *netmap.Section) { sec.Node.AllowEgress = tc.egress })
-			r.served(t, 1)
-			sp, _, _ := sup.last()
-			want := []supervisor.Dial{{Address: other, Network: "udp"}, {Address: netip.MustParseAddrPort("[2001:db8::7]:4500"), Network: "udp"}}
-			if len(sp) != 1 || sp[0].Egress != tc.want || !slices.Equal(sp[0].Dials, want) {
-				t.Fatalf("spaces %+v", sp)
-			}
-			if !regexp.MustCompile(tc.wantLog).MatchString(r.log.String()) {
-				t.Fatalf("log, want %q:\n%s", tc.wantLog, r.log)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				s := newTestSpace(t)
+				sup := &fakeSupervisor{egress: tc.info}
+				r := runServerSpaces(t, s, sup, withLinks, func(sec *netmap.Section) { sec.Node.AllowEgress = tc.egress })
+				r.served(t, 1)
+				sp, _, _ := sup.last()
+				want := []supervisor.Dial{{Address: other, Network: "udp"}, {Address: netip.MustParseAddrPort("[2001:db8::7]:4500"), Network: "udp"}}
+				if len(sp) != 1 || sp[0].Egress != tc.want || !slices.Equal(sp[0].Dials, want) {
+					t.Fatalf("spaces %+v", sp)
+				}
+				if !regexp.MustCompile(tc.wantLog).MatchString(r.log.String()) {
+					t.Fatalf("log, want %q:\n%s", tc.wantLog, r.log)
+				}
+			})
 		})
 	}
 }
@@ -804,14 +855,16 @@ func TestServerEgressAndDials(t *testing.T) {
 // The "map applied" line names every role a server's section gives it,
 // relay included.
 func TestMapAppliedLogsTheServersRoles(t *testing.T) {
-	s := newTestSpace(t)
-	r := runServerSpaces(t, s, &fakeSupervisor{}, func(sec *netmap.Section) {
-		sec.Node.AllowIngress, sec.Node.AllowRelay, sec.Node.AllowEgress = false, true, false
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		r := runServerSpaces(t, s, &fakeSupervisor{}, func(sec *netmap.Section) {
+			sec.Node.AllowIngress, sec.Node.AllowRelay, sec.Node.AllowEgress = false, true, false
+		})
+		r.served(t, 1)
+		if !strings.Contains(r.log.String(), "ingress=off relay=on egress=off") {
+			t.Fatalf("log:\n%s", r.log)
+		}
 	})
-	r.served(t, 1)
-	if !strings.Contains(r.log.String(), "ingress=off relay=on egress=off") {
-		t.Fatalf("log:\n%s", r.log)
-	}
 }
 
 // A worker passes its resolver a later config's upstreams only when they
@@ -852,10 +905,12 @@ func TestUpstreamChangesPassOnlyChangedLists(t *testing.T) {
 // A server whose map lists no listener serves once its serve has ended,
 // and reads connecting once out of its space.
 func TestServerWithoutListenersServesUntilRemoved(t *testing.T) {
-	s := newTestSpace(t)
-	none := func(sec *netmap.Section) { sec.Node.Listeners = nil }
-	r := runServerSpacesIn(t, s, &fakeSupervisor{}, "", func(ss *serverSpaces) { ss.report.mode = ModeServer }, none)
-	r.statusReads(t, "no listener listed", Status{Tunnel: TunnelServing, MapVersion: 1}, HealthOK)
-	r.maps <- s.buildWithout(t, 2, s.a)
-	r.statusReads(t, "out of its space", Status{Tunnel: TunnelRemoved, MapVersion: 2, Removed: true}, HealthDown, ProblemRemoved)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		none := func(sec *netmap.Section) { sec.Node.Listeners = nil }
+		r := runServerSpacesIn(t, s, &fakeSupervisor{}, "", func(ss *serverSpaces) { ss.report.mode = ModeServer }, none)
+		r.statusReads(t, "no listener listed", Status{Tunnel: TunnelServing, MapVersion: 1}, HealthOK)
+		r.maps <- s.buildWithout(t, 2, s.a)
+		r.statusReads(t, "out of its space", Status{Tunnel: TunnelRemoved, MapVersion: 2, Removed: true}, HealthDown, ProblemRemoved)
+	})
 }

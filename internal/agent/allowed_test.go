@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
@@ -140,38 +141,40 @@ func TestAWorkerForwardsOnlyWithRelayAllowed(t *testing.T) {
 
 	for _, allowed := range []bool{true, false} {
 		t.Run(fmt.Sprint("relay=", allowed), func(t *testing.T) {
-			_, reg := memoryRegistry(t)
-			config := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: env, Allowed: everything}
-			config.Allowed.Relay = allowed
-			sent, err := config.Encode()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if config, err = DecodeWorkerConfig(sent); err != nil {
-				t.Fatal(err)
-			}
-			a := newRunningNode()
-			dp := workerDataPlane(a.dataPlane(reg, NodeKeys{}, nil), config, slog.New(slog.NewTextHandler(a.log, nil)), worker.NewSeeds())
-			dp.Map, dp.Inbound = m, DirectInbound(reg)
-			a.run(t, dp)
-			startNode(t, reg, c, m)
-			b := startNode(t, reg, s.b, m)
-			if allowed {
-				b.ping(t, b4, c4)
-				return
-			}
-			linked := func() bool {
-				ns := neighborsOf(a.status())
-				return len(ns) == 2 && ns[0].Up && ns[1].Up
-			}
-			eventually(t, linked)
-			b.applied(t, 1) // before that its WireGuard has no peer and drops the ping
-			b.ch.Load().Outbound <- packettest.Echo(b4, c4, 7, 1, []byte("ping"))
-			// Counters tell nobody when they change, so this polls.
-			eventually(t, func() bool { return a.status().DataPlane.Path.NoRoute > 0 })
-			if n := a.status().DataPlane.Path.Forwarded; n != 0 {
-				t.Errorf("forwarded %d packets", n)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				_, reg := memoryRegistry(t)
+				config := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: env, Allowed: everything}
+				config.Allowed.Relay = allowed
+				sent, err := config.Encode()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if config, err = DecodeWorkerConfig(sent); err != nil {
+					t.Fatal(err)
+				}
+				a := newRunningNode()
+				dp := workerDataPlane(a.dataPlane(reg, NodeKeys{}, nil), config, slog.New(slog.NewTextHandler(a.log, nil)), worker.NewSeeds())
+				dp.Map, dp.Inbound = m, DirectInbound(reg)
+				a.run(t, dp)
+				startNode(t, reg, c, m)
+				b := startNode(t, reg, s.b, m)
+				if allowed {
+					b.ping(t, b4, c4)
+					return
+				}
+				linked := func() bool {
+					ns := neighborsOf(a.status())
+					return len(ns) == 2 && ns[0].Up && ns[1].Up
+				}
+				soon(t, linked)
+				b.applied(t, 1) // before that its WireGuard has no peer and drops the ping
+				b.ch.Load().Outbound <- packettest.Echo(b4, c4, 7, 1, []byte("ping"))
+				// Counters tell nobody when they change, so this polls.
+				soon(t, func() bool { return a.status().DataPlane.Path.NoRoute > 0 })
+				if n := a.status().DataPlane.Path.Forwarded; n != 0 {
+					t.Errorf("forwarded %d packets", n)
+				}
+			})
 		})
 	}
 }
@@ -209,100 +212,106 @@ func startServer(t *testing.T, s *testSpace, dir string, allowed Allowed) (*Node
 // serves without them and says so, takes the map's other changes, and is in the
 // same state after a restart.
 func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
-	s := newTestSpace(t)
-	asksForMore := func(sec *netmap.Section) {
-		sec.Node.AllowEgress = true
-		sec.Node.Listeners = append(sec.Node.Listeners, netmap.Listener{Transport: "udp", Address: s.listen})
-	}
-	dir := s.nodeDir(t, s.a, 1)
-	allowed := Allowed{Transports: []string{memory.Name}, Ingress: true}
-	check := func(n *Node, sup *fakeSupervisor, version uint64, inbound int) {
-		t.Helper()
-		eventually(t, func() bool { st := n.Status(); return st.MapVersion == version && st.Tunnel == TunnelServing })
-		sp, ls, _ := sup.last()
-		if len(sp) != 1 || sp[0].Egress != (supervisor.EgressGrant{}) || len(sp[0].Inbound[memory.Name]) != inbound {
-			t.Errorf("version %d: spaces %+v, want no egress and %d inbound links", version, sp, inbound)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		asksForMore := func(sec *netmap.Section) {
+			sec.Node.AllowEgress = true
+			sec.Node.Listeners = append(sec.Node.Listeners, netmap.Listener{Transport: "udp", Address: s.listen})
 		}
-		if len(ls) != 1 || ls[0].Transport != memory.Name {
-			t.Errorf("version %d: listeners %+v", version, ls)
+		dir := s.nodeDir(t, s.a, 1)
+		allowed := Allowed{Transports: []string{memory.Name}, Ingress: true}
+		check := func(n *Node, sup *fakeSupervisor, version uint64, inbound int) {
+			t.Helper()
+			soon(t, func() bool { st := n.Status(); return st.MapVersion == version && st.Tunnel == TunnelServing })
+			sp, ls, _ := sup.last()
+			if len(sp) != 1 || sp[0].Egress != (supervisor.EgressGrant{}) || len(sp[0].Inbound[memory.Name]) != inbound {
+				t.Errorf("version %d: spaces %+v, want no egress and %d inbound links", version, sp, inbound)
+			}
+			if len(ls) != 1 || ls[0].Transport != memory.Name {
+				t.Errorf("version %d: listeners %+v", version, ls)
+			}
+			if c, err := DecodeWorkerConfig(sp[0].Config); err != nil || !reflect.DeepEqual(c.Allowed, allowed) {
+				t.Errorf("version %d: the worker is allowed %+v, %v", version, c.Allowed, err)
+			}
+			st := n.Status()
+			if want := []LeftOut{{"egress", ProblemRoleNotAllowed}, {"udp listener", ProblemTransportNotAllowed}}; !slices.Equal(st.LeftOut, want) {
+				t.Errorf("version %d: left out %v, want %v", version, st.LeftOut, want)
+			}
+			if h := st.Health(); h.Level != HealthDegraded || !slices.Equal(h.Problems, []Problem{ProblemRoleNotAllowed, ProblemTransportNotAllowed}) {
+				t.Errorf("version %d: health %+v", version, h)
+			}
 		}
-		if c, err := DecodeWorkerConfig(sp[0].Config); err != nil || !reflect.DeepEqual(c.Allowed, allowed) {
-			t.Errorf("version %d: the worker is allowed %+v, %v", version, c.Allowed, err)
-		}
-		st := n.Status()
-		if want := []LeftOut{{"egress", ProblemRoleNotAllowed}, {"udp listener", ProblemTransportNotAllowed}}; !slices.Equal(st.LeftOut, want) {
-			t.Errorf("version %d: left out %v, want %v", version, st.LeftOut, want)
-		}
-		if h := st.Health(); h.Level != HealthDegraded || !slices.Equal(h.Problems, []Problem{ProblemRoleNotAllowed, ProblemTransportNotAllowed}) {
-			t.Errorf("version %d: health %+v", version, h)
-		}
-	}
 
-	n, sup, maps, stop := startServer(t, s, dir, allowed)
-	eventually(t, func() bool { return n.Status().Tunnel == TunnelServing })
-	if st := n.Status(); len(st.LeftOut) != 0 || st.Health().Level != HealthOK {
-		t.Fatalf("on a map that asks for nothing more: %+v", st)
-	}
-	maps <- s.buildEditing(t, 2, s.a, asksForMore)
-	check(n, sup, 2, 1)
-	revoked := s.buildEditing(t, 3, s.a, func(sec *netmap.Section) { asksForMore(sec); sec.Inbound, sec.Peers = nil, nil })
-	maps <- revoked
-	check(n, sup, 3, 0)
+		n, sup, maps, stop := startServer(t, s, dir, allowed)
+		soon(t, func() bool { return n.Status().Tunnel == TunnelServing })
+		if st := n.Status(); len(st.LeftOut) != 0 || st.Health().Level != HealthOK {
+			t.Fatalf("on a map that asks for nothing more: %+v", st)
+		}
+		maps <- s.buildEditing(t, 2, s.a, asksForMore)
+		check(n, sup, 2, 1)
+		revoked := s.buildEditing(t, 3, s.a, func(sec *netmap.Section) { asksForMore(sec); sec.Inbound, sec.Peers = nil, nil })
+		maps <- revoked
+		check(n, sup, 3, 0)
 
-	stop()
-	writeFile(t, located(dir).MapPath(), revoked, 0o600)
-	n, sup, _, _ = startServer(t, s, dir, allowed)
-	check(n, sup, 3, 0)
+		stop()
+		writeFile(t, located(dir).MapPath(), revoked, 0o600)
+		n, sup, _, _ = startServer(t, s, dir, allowed)
+		check(n, sup, 3, 0)
+	})
 }
 
 // A server whose map makes it a device runs nothing of it and says so, at start
 // and while running, until a map gives it a server's section.
 func TestAServerTheMapMakesADeviceRunsNothing(t *testing.T) {
-	s := newTestSpace(t)
-	asDevice := func(a, b *netmap.Section) {
-		a.Node.Kind, a.Node.Listeners, a.Node.AllowIngress = netmap.NodeDevice, nil, false
-		a.Inbound, a.Peers, b.Links, b.Peers = nil, nil, nil, nil
-	}
-	dir := s.nodeDir(t, s.a, 1)
-	writeFile(t, located(dir).MapPath(), s.buildBoth(t, 1, asDevice), 0o600)
-	n, sup, maps, _ := startServer(t, s, dir, everything)
-	idle := func(version uint64) {
-		t.Helper()
-		var st Status
-		eventually(t, func() bool {
-			st = n.Status()
-			return st.ModeMismatch && st.MapVersion == version && st.Tunnel == TunnelRemoved
-		})
-		if h := st.Health(); h.Level != HealthDown || !slices.Equal(h.Problems, []Problem{ProblemModeMismatch}) {
-			t.Errorf("version %d: health %+v", version, h)
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		asDevice := func(a, b *netmap.Section) {
+			a.Node.Kind, a.Node.Listeners, a.Node.AllowIngress = netmap.NodeDevice, nil, false
+			a.Inbound, a.Peers, b.Links, b.Peers = nil, nil, nil, nil
 		}
-		if sp, ls, _ := sup.last(); len(sp)+len(ls) != 0 {
-			t.Errorf("version %d: serving %+v on %+v", version, sp, ls)
+		dir := s.nodeDir(t, s.a, 1)
+		writeFile(t, located(dir).MapPath(), s.buildBoth(t, 1, asDevice), 0o600)
+		n, sup, maps, _ := startServer(t, s, dir, everything)
+		idle := func(version uint64) {
+			t.Helper()
+			var st Status
+			soon(t, func() bool {
+				st = n.Status()
+				return st.ModeMismatch && st.MapVersion == version && st.Tunnel == TunnelRemoved
+			})
+			if h := st.Health(); h.Level != HealthDown || !slices.Equal(h.Problems, []Problem{ProblemModeMismatch}) {
+				t.Errorf("version %d: health %+v", version, h)
+			}
+			if sp, ls, _ := sup.last(); len(sp)+len(ls) != 0 {
+				t.Errorf("version %d: serving %+v on %+v", version, sp, ls)
+			}
 		}
-	}
-	idle(1)
-	maps <- s.build(t, 2)
-	eventually(t, func() bool { st := n.Status(); return st.Tunnel == TunnelServing && !st.ModeMismatch })
-	maps <- s.buildBoth(t, 3, asDevice)
-	idle(3)
+		idle(1)
+		maps <- s.build(t, 2)
+		soon(t, func() bool { st := n.Status(); return st.Tunnel == TunnelServing && !st.ModeMismatch })
+		maps <- s.buildBoth(t, 3, asDevice)
+		idle(3)
+	})
 }
 
 // A device dials nothing over a transport it doesn't list, and its kill switch
 // lets nothing out to it; with no link left it is down, not merely degraded.
 func TestADeviceWithNoAllowedTransportHasNoLink(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	startNode(t, reg, s.a, s.verified(t, 1))
-	b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) { c.Allowed.Transports = []string{"udp"} }})
-	st := b.tunnel(t, TunnelRunning)
-	if want := []LeftOut{{"link to " + s.a.ID.String() + " over " + memory.Name, ProblemTransportNotAllowed}}; !slices.Equal(st.LeftOut, want) {
-		t.Errorf("left out %v, want %v", st.LeftOut, want)
-	}
-	h := st.Health()
-	if len(neighborsOf(st)) != 0 || h.Level != HealthDown || !slices.Contains(h.Problems, ProblemNoLinkUp) || !slices.Contains(h.Problems, ProblemTransportNotAllowed) {
-		t.Errorf("health %+v, neighbors %+v", h, neighborsOf(st))
-	}
-	if e := entries(b.node.state.Section); len(e) != 0 {
-		t.Errorf("the kill switch lets out %v", e)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) { c.Allowed.Transports = []string{"udp"} }})
+		st := b.tunnel(t, TunnelRunning)
+		if want := []LeftOut{{"link to " + s.a.ID.String() + " over " + memory.Name, ProblemTransportNotAllowed}}; !slices.Equal(st.LeftOut, want) {
+			t.Errorf("left out %v, want %v", st.LeftOut, want)
+		}
+		h := st.Health()
+		if len(neighborsOf(st)) != 0 || h.Level != HealthDown || !slices.Contains(h.Problems, ProblemNoLinkUp) || !slices.Contains(h.Problems, ProblemTransportNotAllowed) {
+			t.Errorf("health %+v, neighbors %+v", h, neighborsOf(st))
+		}
+		if e := entries(b.node.state.Section); len(e) != 0 {
+			t.Errorf("the kill switch lets out %v", e)
+		}
+	})
 }
