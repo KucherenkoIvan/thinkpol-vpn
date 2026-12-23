@@ -291,51 +291,67 @@ func TestPaceUnderAGrowingQueue(t *testing.T) {
 	}
 }
 
-// TestPaceAfterAQueueDrainsUnderATwoWayLoad: both ends saturating at
-// 100 Mbit/s and 100 ms, the bottleneck's standing queue grown to 300 ms
-// each way and then gone. Each end's bound climbs with the queue and, once
-// it drains, comes down to within the rule's step of the path's own
-// round trip: at most 1.5 × rate × round trip, where NotSentFor's want
-// (a quarter of rate × (round trip + both bounds' wait)) is no longer
-// under 2/3 of the bound, and no less than a quarter. It holds there,
-// with no runaway.
-func TestPaceAfterAQueueDrainsUnderATwoWayLoad(t *testing.T) {
+// TestPaceAfterAQueueDrains: the near end, or both, saturating while the
+// bottleneck's standing queue grows to 300 ms each way and then goes, for good or to
+// come back as a sawtooth up to 80 ms (a loss-based sender's queue at the
+// bottleneck). A writer's bound climbs with the queue and, once it drains, comes down
+// to the rule's fixed point: a third of rate × the path's own round trip, or a half
+// under a two-way load, a sawtooth's shortest round trips adding a little. It stays
+// there: it doesn't run away, and doesn't sink below a fifth.
+func TestPaceAfterAQueueDrains(t *testing.T) {
 	const (
-		rate  = 12_500_000
 		base  = 100 * time.Millisecond
 		drain = 30 * time.Second
 	)
-	standing := func(at time.Duration) time.Duration {
-		if at >= drain {
-			return 0
+	for _, mbit := range []float64{8, 100} {
+		for _, twoWay := range []bool{false, true} {
+			for _, sawtooth := range []bool{false, true} {
+				rate, fixed := mbit*1e6/8, 1./3
+				s := paceSim{
+					rate: rate, base: base, refill: time.Millisecond, load: saturating,
+					probeEvery: every(time.Second), peerProbeEvery: 9 * time.Second,
+					dur: drain + 60*time.Second,
+					standing: func(at time.Duration) time.Duration {
+						switch {
+						case at < drain:
+							return min(max(at-5*time.Second, 0)/20, 300*time.Millisecond)
+						case sawtooth:
+							return at % (7 * time.Second) * 80 / 7000
+						}
+						return 0
+					},
+				}
+				if twoWay {
+					s.farLoad, s.peerProbeEvery, fixed = saturating, time.Second, 1./2
+				}
+				most := fixed * 1.05
+				if sawtooth {
+					most = fixed * 1.3
+				}
+				run := s.run()
+				ends := map[string][]paceTick{"near": run.ticks}
+				if twoWay {
+					ends["far"] = run.farTicks
+				}
+				bdp := rate * base.Seconds()
+				for end, ticks := range ends {
+					climbed, least, highest := 0., math.Inf(1), 0.
+					for _, k := range ticks {
+						b := float64(k.bound) / bdp
+						if k.at < drain {
+							climbed = max(climbed, b)
+						}
+						if k.at >= drain+20*time.Second {
+							least, highest = min(least, b), max(highest, b)
+						}
+					}
+					if climbed < 2*fixed || least < 0.2 || highest > most {
+						t.Errorf("%g Mbit/s, two-way %v, sawtooth %v, %s end: the bound climbed to %.2f × rate × round trip and, drained, kept to %.2f–%.2f; want at least %.2f, then 0.20–%.2f",
+							mbit, twoWay, sawtooth, end, climbed, least, highest, 2*fixed, most)
+					}
+				}
+			}
 		}
-		return min(max(at-5*time.Second, 0)/20, 300*time.Millisecond)
-	}
-	run := paceSim{
-		rate: rate, base: base, refill: time.Millisecond, standing: standing,
-		load: saturating, farLoad: saturating,
-		probeEvery:     every(time.Second),
-		peerProbeEvery: time.Second,
-		dur:            drain + 60*time.Second,
-	}.run()
-	bdp := rate * base.Seconds()
-	for end, ticks := range map[string][]paceTick{"near": run.ticks, "far": run.farTicks} {
-		var settled int
-		for _, k := range ticks {
-			if k.at < drain+20*time.Second {
-				continue
-			}
-			if b := float64(k.bound); b > 1.5*bdp || b < bdp/4 {
-				t.Fatalf("%s end at %v: the bound is %d (view %+v), want %.0f to %.0f (a quarter to 1.5 × rate × round trip)", end, k.at, k.bound, k.view, bdp/4, 1.5*bdp)
-			}
-			if settled == 0 {
-				settled = k.bound
-			}
-			if k.bound != settled {
-				t.Fatalf("%s end at %v: the bound moved from %d to %d on a steady path", end, k.at, settled, k.bound)
-			}
-		}
-		t.Logf("%s end: settled at %d (%.2f × rate × round trip)", end, settled, float64(settled)/bdp)
 	}
 }
 

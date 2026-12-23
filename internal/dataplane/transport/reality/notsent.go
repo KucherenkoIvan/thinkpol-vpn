@@ -21,17 +21,16 @@ const (
 // The measured round trip includes the bound's own wait (bound ÷ rate), and under a
 // two-way load the far end's too, so the rule's fixed point is a third of the rate
 // times the path's own round trip under a one-way load and a half under a two-way
-// one. cur is kept while the new value is within a step of it, so the option is set
-// again only when the estimate moves; the bound then rests within a step of the fixed
-// point: up to 0.6 (one-way) or 1.5 (two-way) of rate × round trip after the round
-// trip falls.
+// one. cur follows any lower value, but a higher one only from half as much again:
+// were a small drop ignored, the bound's own wait would hold it well above the fixed
+// point after a queue drains (path's pace model: 0.48 and 1.06 of rate × round trip).
 func NotSentFor(cur int, v transport.PathView) int {
 	want := NotSentAutoMin
 	if v.SendRate > 0 && v.MinRTT > 0 {
 		bdp := float64(v.SendRate) * v.MinRTT.Seconds()
 		want = int(min(max(bdp/4, NotSentAutoMin), NotSentAutoMax))
 	}
-	if cur > 0 && 3*want > 2*cur && 2*want < 3*cur {
+	if want > cur && 2*want < 3*cur {
 		return cur
 	}
 	return want
@@ -40,6 +39,7 @@ func NotSentFor(cur int, v transport.PathView) int {
 // unsentBound's n is 0 for the kernel's own bound; refused is a refusal its first
 // ObservePath reports.
 type unsentBound struct {
+	gate    unsentGate
 	n       int
 	auto    bool
 	refused error
@@ -54,11 +54,16 @@ func (t *Transport) boundUnsent(tcp net.Conn) (unsentBound, error) {
 		n = NotSentAutoMin
 	}
 	set, err := t.setNotSent(tcp, n)
-	switch {
-	case err == nil && !set:
+	if err == nil && !set {
 		return unsentBound{}, nil
+	}
+	var g unsentGate
+	if err == nil {
+		g, err = newUnsentGate(tcp)
+	}
+	switch {
 	case err == nil:
-		return unsentBound{n: n, auto: t.notSentAuto, set: t.setNotSent}, nil
+		return unsentBound{gate: g, n: n, auto: t.notSentAuto, set: t.setNotSent}, nil
 	case t.notSentAuto:
 		return unsentBound{refused: err, set: t.setNotSent}, nil
 	default:
