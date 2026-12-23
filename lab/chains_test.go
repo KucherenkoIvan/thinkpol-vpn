@@ -296,6 +296,8 @@ func startTwoEntries(t *testing.T, spec string) *twoEntries {
 		configure(t, n, egressTo(netip.PrefixFrom(n.IPv4(lab.NetServers), 24).Masked()))
 		c.up[n] = startUp(t, n)
 	}
+	// A device that finds an entry without its way on takes the other for 20 s or more.
+	waitLog(t, c.up[mid], `(?s)(msg="link up".*){3}`)
 	space.install(t, dev, lab.DeviceA, envelope)
 	c.version = version
 	return c
