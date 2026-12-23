@@ -208,7 +208,9 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	if err := s.SetSpaces([]supervisor.Space{served}); err != nil {
 		t.Fatal(err)
 	}
-	if mode == supervisor.IsolationSupervisor {
+	if mode == supervisor.IsolationContainer {
+		pid = os.Getpid() // the worker's network is the test's
+	} else {
 		eventually(t, 10*time.Second, "the space's table to follow", func() error {
 			if table := spaceTable(t, pid); !strings.Contains(table, fmt.Sprint("dport ", dial.Address.Port())) {
 				return errors.New(table)
