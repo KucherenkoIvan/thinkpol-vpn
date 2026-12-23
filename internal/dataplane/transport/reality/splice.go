@@ -190,7 +190,7 @@ func (m *mirror) toClient(first []byte, err error) {
 	case werr != nil || err != nil && err != io.EOF:
 		m.closeBoth()
 	default:
-		m.endDirection(m.client, nil)
+		m.endDirection(m.client)
 		close(m.toClientDone)
 		if targetReset(m.target.Conn) {
 			m.abortClient()
@@ -220,7 +220,7 @@ func (m *mirror) splice(rerr error) {
 	case werr != nil || rerr != nil:
 		m.closeBoth()
 	default:
-		m.endDirection(m.target, nil)
+		m.endDirection(m.target)
 	}
 	<-m.toClientDone
 	m.closeBoth()
@@ -256,8 +256,8 @@ func pump(dst, src *idleConn) (rerr, werr error) {
 
 // endDirection half-closes dst after a clean end of its source, so each side's FIN reaches
 // the other; the other direction, which reads from dst, ends once dst is idle for m.linger.
-func (m *mirror) endDirection(dst *idleConn, err error) {
-	if cw, ok := dst.Conn.(interface{ CloseWrite() error }); ok && err == nil {
+func (m *mirror) endDirection(dst *idleConn) {
+	if cw, ok := dst.Conn.(interface{ CloseWrite() error }); ok {
 		_ = cw.CloseWrite()
 		dst.idleAfter(m.linger)
 		return

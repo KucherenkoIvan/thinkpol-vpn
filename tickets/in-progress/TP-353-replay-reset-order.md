@@ -24,7 +24,6 @@ Someone who replays a member's connection to a `reality` server sees it end the 
 ## Won't handle
 - **The site's own ending varies.** nginx refuses a replay and closes: with a FIN if it had read everything sent, with a bare reset if some was still unread. Which one is a matter of microseconds (15 to 92% resets, by load). The server passes on whichever it got, but may get it in other proportions than a direct connection, because it forwards the segments one by one (39% resets against 22% in one set of runs, 40% against 43% in another).
 - **A stopped reader with megabytes unread.** The server's buffers hold a part of the answer, so the site finishes and closes earlier than it would directly: with 3 MB unread, the second write after that draws a reset, where the site alone draws none yet.
-- **A server that isn't Unix:** a stopped reader's reset waits for the write timeout, up to two minutes.
 
 ## Done when
 Against a real nginx on Linux, the replay and the reader that stopped both end at the server as at the site, in 200 runs in a row. `TestAStrangerGetsTheSitesAnswer` stays as it is.

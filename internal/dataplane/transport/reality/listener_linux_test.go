@@ -281,18 +281,18 @@ func TestAReaderThatStoppedIsResetWithoutWaiting(t *testing.T) {
 			awaitReset(t, target)
 			m := newPair(clientEnd, target, time.Minute, time.Minute)
 			m.state = spliced
-			go func() {
-				defer close(m.fromTarget)
-				m.toClient(nil, nil)
-			}()
-			for stalledFirst && !m.client.stalled.Load() {
-				runtime.Gosched() // nothing tells that a write waits
-			}
 			ended := make(chan struct{})
-			go func() {
-				defer close(ended)
-				m.splice(m.forward([]byte("more")))
-			}()
+			toClient := func() { m.toClient(nil, nil); close(m.fromTarget) }
+			splice := func() { m.splice(m.forward([]byte("more"))); close(ended) }
+			first, second, reached := splice, toClient, &m.client.noWaiting
+			if stalledFirst {
+				first, second, reached = toClient, splice, &m.client.stalled
+			}
+			go first()
+			for !reached.Load() {
+				runtime.Gosched() // nothing else tells how far it got
+			}
+			go second()
 			select {
 			case <-ended:
 			case <-time.After(10 * time.Second):
