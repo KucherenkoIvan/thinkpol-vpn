@@ -313,6 +313,9 @@ func asSystem(r *report, name string) error {
 	if err = s.Start(); err == nil {
 		err = waitFor(40*time.Second, "the service to finish", func() (bool, error) {
 			st, err := s.Query()
+			if err == nil && st.State == svc.Stopped && st.Win32ExitCode != 0 { // a crash is 1067
+				err = windows.Errno(st.Win32ExitCode)
+			}
 			return st.State == svc.Stopped, err
 		})
 	}

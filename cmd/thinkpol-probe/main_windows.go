@@ -48,7 +48,7 @@ var checks = []check{
 	{"restart", "A service that keeps dying", time.Minute, checkServiceRestarts},
 	{"stop", "A service whose dependency is stopped", time.Minute, checkDependencyStop},
 	{"pipe", "The local API's pipe, served from this terminal", time.Minute, checkPipe},
-	{"pipe-system", "The local API's pipe, served by a service", time.Minute, checkPipeAsSystem},
+	{"pipe-system", "The local API's pipe, served by a service", 2 * time.Minute, checkPipeAsSystem},
 	{"files", "Files and folders", time.Minute, checkFiles},
 }
 
@@ -63,7 +63,9 @@ func main() {
 	case "after":
 		err = asAdministrator(after)
 	case "cleanup":
-		err = asAdministrator(func(context.Context) error { return cleanUp() })
+		if err = asAdministrator(func(context.Context) error { return cleanUp() }); err == nil {
+			fmt.Println("Nothing of the probe is left but its own file and the report.")
+		}
 	// The rest the probe runs itself.
 	case "check":
 		dieWithParent()
