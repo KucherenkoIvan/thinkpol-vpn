@@ -148,7 +148,7 @@ EOF`)
 		// answer sends it from n (prefix: what nc runs under) and is how
 		// many bytes came back. nc must have connected (exit 0: the
 		// listener took the connection, so "nothing" is its answer); a
-		// failed nsenter, a refused or timed-out nc, or docker's failure is
+		// failed nsenter, or a refused or timed-out nc is
 		// an error, never "nothing".
 		answer := func(n *lab.Node, prefix, addr string) int {
 			t.Helper()

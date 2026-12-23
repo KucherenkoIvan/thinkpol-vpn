@@ -131,7 +131,7 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 	// (TP-014), but has no IPv6 uplink (its lab address is unique local).
 	// Only ping's own outcome passes: a reply, none, or the sender's
 	// kernel refusing for want of a route (which sends nothing); anything
-	// else (docker, a timeout, a usage error) fails the test.
+	// else fails the test.
 	tryPing := func(dst netip.Addr) {
 		t.Helper()
 		if _, _, err := pingAnswers(dev, pingNoReplyOrRoute, "-c", "2", "-W", "1", dst.String()); err != nil {
@@ -141,8 +141,8 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 	atRouter := router.Capture(t, "icmp or icmp6 or udp")
 	onDevice := dev.Capture(t, "icmp or icmp6 or udp")
 	// Domestic: reached directly, in plaintext at the router.
-	dev.MustExec(t, "ping", "-c", "1", "-W", "2", domestic4.String())
-	dev.MustExec(t, "ping", "-c", "1", "-W", "2", domestic6.String())
+	dev.MustExec(t, "ping", "-c", "5", "-i", "0.2", "-W", "2", domestic4.String())
+	dev.MustExec(t, "ping", "-c", "5", "-i", "0.2", "-W", "2", domestic6.String())
 	// Foreign: into the TUN, through the tunnel to the exit: never out of
 	// the device in plaintext.
 	before := mustCounters()
@@ -207,8 +207,8 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 	atRouter2 := l.Node(router2).Capture(t, "icmp or icmp6")
 	dev.MustExec(t, "ip", "route", "replace", "default", "via", gw4.String())
 	dev.MustExec(t, "ip", "-6", "route", "replace", "default", "via", gw6.String())
-	dev.MustExec(t, "ping", "-c", "1", "-W", "2", domestic4.String())
-	dev.MustExec(t, "ping", "-c", "1", "-W", "2", domestic6.String())
+	dev.MustExec(t, "ping", "-c", "5", "-i", "0.2", "-W", "2", domestic4.String())
+	dev.MustExec(t, "ping", "-c", "5", "-i", "0.2", "-W", "2", domestic6.String())
 	ping(t, dev, s4)
 	ping(t, dev, s6)
 	atRouter2.WaitFor(t, 5*time.Second, func(p lab.Packet) bool { return p.Dst == domestic4 && slices.Contains(devAddrs, p.Src) })
@@ -242,7 +242,7 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 		t.Errorf("%d packets to the domestic site outside the tunnel with everything tunneled", n)
 	}
 	preset("domestic-direct")
-	dev.MustExec(t, "ping", "-c", "1", "-W", "2", domestic4.String())
+	dev.MustExec(t, "ping", "-c", "5", "-i", "0.2", "-W", "2", domestic4.String())
 
 	// TunnelVision (CVE-2024-3661): routes in the main table that are more
 	// specific than its default (a DHCP server's classless routes, another

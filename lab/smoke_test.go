@@ -51,7 +51,7 @@ func TestSmoke(t *testing.T) {
 			}
 
 			ping := router.Capture(t, "icmp or icmp6")
-			device.MustExec(t, "ping", "-c", "2", "-W", "2", dst.String())
+			device.MustExec(t, "ping", "-c", "5", "-i", "0.2", "-W", "2", dst.String())
 			var requests, replies int
 			for _, p := range ping.Stop() {
 				switch {

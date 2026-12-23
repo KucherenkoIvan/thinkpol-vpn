@@ -101,8 +101,7 @@ func wantTUNGone(n *lab.Node, timeout time.Duration) error {
 
 // ncConnectFailed says whether a failed `nc -v -z` run is nc's own connect
 // failure: exit 1 with its "connect to ... failed" (refused, unreachable)
-// or "connect to ... timed out" line. docker exec also exits 1 when docker
-// fails, without that line; that and any other failure is an unknown state.
+// or "connect to ... timed out" line; any other failure is an unknown state.
 func ncConnectFailed(res lab.Result) bool {
 	return res.ExitCode == 1 && strings.Contains(res.Stderr, "connect to ") &&
 		(strings.Contains(res.Stderr, " failed") || strings.Contains(res.Stderr, " timed out"))
@@ -111,7 +110,7 @@ func ncConnectFailed(res lab.Result) bool {
 // getentNotFound says whether a failed getent found nothing, by its own
 // account: exit 2, whether the resolver said so, refused or never
 // answered (measured in the lab). Exit 1 is a usage error, 127 no getent;
-// those and docker's failures say nothing about the name.
+// those say nothing about the name.
 func getentNotFound(res lab.Result) bool { return res.ExitCode == 2 }
 
 // tcpConnect opens and closes one TCP connection from dev to dst:port,
@@ -143,7 +142,7 @@ func tcpReaches(n *lab.Node, dst netip.Addr, port, wait int) (bool, error) {
 // connect phase's own text ("Connection timed out after", or "Failed to
 // connect" under --connect-timeout); a 28 after connecting ("Operation
 // timed out ... bytes received"), its other failures (45: can't bind the
-// interface) and docker's say nothing about the path.
+// interface) say nothing about the path.
 func curlNoConnection(res lab.Result) bool {
 	out := res.Stdout + res.Stderr
 	return res.ExitCode == 7 ||

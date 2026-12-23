@@ -137,7 +137,7 @@ func TestEgressThroughAnExit(t *testing.T) {
 		return nil
 	})
 	// IPv6 through an exit without IPv6, refused at once by curl's own
-	// clock: a loaded host's docker exec takes seconds of its own.
+	// clock.
 	out := noFetch(url6, 10*time.Second, "-w", "time_total=%{time_total}\n")
 	if took, ok := curlTook(out); !ok || took > 3*time.Second {
 		t.Errorf("IPv6 refused after %v by curl's clock (read %v), want at once: %s", took, ok, out)

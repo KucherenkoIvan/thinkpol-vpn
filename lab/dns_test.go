@@ -131,7 +131,7 @@ func TestDNSFollowsTheRules(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), execTimeout)
 		defer cancel()
 		// Only resolvectl's own refusal, naming the link, shows resolved
-		// dropped the TUN; any other failure (docker, a timeout) shows nothing.
+		// dropped the TUN; any other failure shows nothing.
 		if out, err := devB.Exec(ctx, "resolvectl", "dns", "thinkpol0"); err == nil {
 			t.Errorf("resolved still has the TUN: %s", out.Stdout)
 		} else if out.ExitCode != 1 || !strings.Contains(out.Stderr, `Failed to resolve interface "thinkpol0"`) {

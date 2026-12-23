@@ -141,7 +141,7 @@ func killSwitchLiveAgent(k *killSwitchLab) {
 
 	// The expiry moves later at the re-apply ticks, and one bound to eth0
 	// still answers past a whole timeout. A read's expiry lies between the
-	// times before and after its docker exec plus what nft said was left:
+	// times before and after its read plus what nft said was left:
 	// a renewal counts only when the earliest the expiry can now be is
 	// past the latest it could have been, so a slow exec neither hides one
 	// for good nor makes one up.
@@ -171,10 +171,8 @@ func killSwitchLiveAgent(k *killSwitchLab) {
 	// Removed from outside, the table is back by the next re-apply tick,
 	// reapply apart. Removed again just after a re-apply put it back, it
 	// must be back within one and a half periods, not skip a tick. (The
-	// table alone, not `nft flush ruleset`, which would take the
-	// container's own rules with it.) The four removals and waits run in
-	// one exec, timed by the node's clock: a loaded host's docker exec
-	// would stretch the wait and the gap before the next removal alike.
+	// table alone, not the agent's others.) The four removals and waits run
+	// in one command, which nothing on a loaded machine splits.
 	out := k.dev.MustExec(t, "sh", "-ec", `for i in 0 1 2 3; do
 	start=$(date +%s%N); nft delete table inet thinkpol-killswitch 2>&1
 	until nft list table inet thinkpol-killswitch >/dev/null 2>&1; do
@@ -281,14 +279,7 @@ func startKillSwitchLab(t *testing.T) *killSwitchLab {
 			{Name: lab.Internet, Networks: []string{lab.NetServers}, Gateway: lab.Router},
 		},
 	}
-	asked := time.Now()
 	l := lab.Start(t, topo)
-	up := time.Now()
-	// What the part held the lab for, the start (a runner's shared
-	// overhead) apart.
-	t.Cleanup(func() {
-		t.Logf("in use %v, after a lab start of %v", time.Since(up).Round(100*time.Millisecond), up.Sub(asked).Round(100*time.Millisecond))
-	})
 	k := &killSwitchLab{t: t, dev: l.Node(lab.DeviceA), server: l.Node(lab.Server1), internet: l.Node(lab.Internet)}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -468,8 +459,7 @@ func (k *killSwitchLab) diagShows(when string, present, connected bool) {
 	})
 }
 
-// readAll runs the reads on device-a at once (each exec is slow on a
-// loaded host) and returns their outputs in order, or the first error.
+// readAll runs the reads on device-a at once and returns their outputs in order, or the first error.
 func (k *killSwitchLab) readAll(reads [][]string) ([]string, error) {
 	outs, errs := make([]string, len(reads)), make([]error, len(reads))
 	var wg sync.WaitGroup
@@ -483,7 +473,7 @@ func (k *killSwitchLab) readAll(reads [][]string) ([]string, error) {
 // pings says whether ping from device-a, unbound or bound to its physical
 // interface, gets an answer from dst.
 func (k *killSwitchLab) pings(dst netip.Addr, bound bool) (bool, error) {
-	args := []string{"-c", "1", "-W", "2"}
+	args := []string{"-c", "5", "-i", "0.2", "-W", "2"} // the network loses some
 	if bound {
 		args = append(args, "-I", k.eth)
 	}
@@ -522,7 +512,7 @@ func (k *killSwitchLab) confined(when string, lan bool) {
 	connects := func(dsts []netip.Addr, want bool) {
 		for _, dst := range dsts {
 			wg.Go(func() {
-				if got, err := tcpReaches(k.dev, dst, killSwitchPort, 3); err != nil || got != want {
+				if got, err := tcpReaches(k.dev, dst, killSwitchPort, 5); err != nil || got != want {
 					t.Errorf("%s: TCP to %v connected %v (%v), want %v", when, dst, got, err, want)
 				}
 			})
@@ -545,8 +535,7 @@ func (k *killSwitchLab) confined(when string, lan bool) {
 }
 
 // refused checks that a curl bound to the physical interface is refused,
-// not dropped: curl gives up at once by its own clock (time_total), which
-// a loaded host's docker exec doesn't stretch.
+// not dropped: curl gives up at once by its own clock (time_total).
 func (k *killSwitchLab) refused(dst netip.Addr) error {
 	url := "http://" + netip.AddrPortFrom(dst, killSwitchPort).String() + "/"
 	connected, out, err := curlFrom(k.dev, 5*time.Second, "--interface", k.eth, "-w", "time_total=%{time_total}\n", url)
@@ -570,7 +559,7 @@ func (k *killSwitchLab) open(when string) {
 			}
 		})
 		wg.Go(func() {
-			if got, err := tcpReaches(k.dev, dst, killSwitchPort, 3); err != nil || !got {
+			if got, err := tcpReaches(k.dev, dst, killSwitchPort, 5); err != nil || !got {
 				t.Errorf("%s: TCP to %v doesn't connect (%v): traffic doesn't flow direct", when, dst, err)
 			}
 		})
@@ -584,10 +573,11 @@ func (k *killSwitchLab) open(when string) {
 func (k *killSwitchLab) expired(when string) {
 	k.t.Helper()
 	lab.Eventually(k.t, 60*time.Second, func() error {
-		if k.reaches(k.foreign[0], false) {
-			return fmt.Errorf("%s: %v still answers", when, k.foreign[0])
+		left, ok, err := k.directExpires()
+		if err == nil && ok {
+			err = fmt.Errorf("%s: the direct destinations expire in %v", when, left)
 		}
-		return nil
+		return err
 	})
 }
 

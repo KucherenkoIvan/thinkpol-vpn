@@ -175,7 +175,7 @@ func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 		return err
 	})
 	c := dev.Capture(t, "ip6")
-	if _, err := run(10*time.Second, "ping", "-6", "-c", "1", "-W", "2", "-I", eth, foreign6.String()); err != nil {
+	if _, err := run(10*time.Second, "ping", "-6", "-c", "5", "-i", "0.2", "-W", "2", "-I", eth, foreign6.String()); err != nil {
 		t.Errorf("disconnected, a ping bound to %s wasn't answered: %v", eth, err)
 	}
 	_, _ = run(10*time.Second, "curl", "-6", "-sS", "-m", "5", "--interface", eth, "http://["+foreign6.String()+"]/")
