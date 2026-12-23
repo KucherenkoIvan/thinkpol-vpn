@@ -530,10 +530,10 @@ func (f forwarding) checkLoops(s *Spec) error {
 	return errors.Join(errs...)
 }
 
-// checkSources: a relay drops a packet from a node it has no route to
+// checkSources: a relay drops a relayed packet whose source it doesn't know
 // (path.Node's forward), so every relay that a path's packets can reach,
-// through any next hops, must have one to the end they come from. A link isn't
-// enough: the relay knows it only once it has been up.
+// through any next hops, must have a route to the end they come from. A link to
+// it isn't enough: the relay knows of one only once it has connected.
 func (f forwarding) checkSources(s *Spec) error {
 	for _, path := range s.Paths {
 		back := slices.Clone(path.Nodes)
