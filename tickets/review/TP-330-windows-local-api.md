@@ -73,3 +73,4 @@ The rules who may do what are one piece of code tested on every OS. On the owner
 - 2026-12-12 created in backlog (windows.md r7, approved by the owner 2026-12-12)
 - 2026-12-23 rewritten as one feature; no longer waits for TP-328: the pipe and the rules stand on their own
 - 2026-12-23 backlog → in-progress — owner: agent-tp-330, branch: tp-330-windows-local-api
+- 2026-12-23 in-progress → review — built; both reviews answered. Not verified: no Windows code has run, only compiled and read against the documentation and go-winio's source; the check above is for the owner's machine
