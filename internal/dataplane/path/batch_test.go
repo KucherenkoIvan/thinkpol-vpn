@@ -298,7 +298,6 @@ func TestARefusedFrameLeavesTheBatch(t *testing.T) {
 				return nil
 			}}
 			batching(t, u, func(l *link, settle func()) {
-				l.lv.acks = true
 				queueData(l, 1, 2, 3)
 				settle()
 				wantUnits(t, u, tc.want)
@@ -308,7 +307,7 @@ func TestARefusedFrameLeavesTheBatch(t *testing.T) {
 				}
 				// A refused frame's seq goes to the next.
 				for i, f := range slices.Concat(u.units...) {
-					if seq := binary.BigEndian.Uint32(f[headerSizeV1:]); seq != uint32(i+1) {
+					if seq := binary.BigEndian.Uint32(f[packetSeq:]); seq != uint32(i+1) {
 						t.Errorf("frame %d of the unit has seq %d, want %d", i, seq, i+1)
 					}
 				}
@@ -322,7 +321,6 @@ func TestARefusedFrameLeavesTheBatch(t *testing.T) {
 func TestBatchedFramesAreStampedInOrder(t *testing.T) {
 	u := &unitLink{limit: 3}
 	batching(t, u, func(l *link, settle func()) {
-		l.lv.acks = true
 		u.each = func(n int, _ []byte) error {
 			l.lmu.Lock()
 			l.lv.recv = uint32(100 + n)
@@ -340,9 +338,9 @@ func TestBatchedFramesAreStampedInOrder(t *testing.T) {
 		for _, unit := range u.units {
 			for _, f := range unit {
 				n++
-				off := headerSizeV1
+				off := packetSeq
 				if f[0] == kindProbe {
-					off = probeSizeV1
+					off = probeSeq
 				}
 				// The call before f's set the ack f takes.
 				ack := 100 + n - 1
@@ -365,7 +363,6 @@ func TestBatchedFramesAreStampedInOrder(t *testing.T) {
 func TestAStraddlingFrameIsWrittenWithItsLastByte(t *testing.T) {
 	u := &unitLink{limit: 2, straddles: true, takes: 10 * time.Millisecond}
 	batching(t, u, func(l *link, settle func()) {
-		l.lv.acks = true
 		var out []uint64
 		var timed []uint32
 		u.each = func(n int, _ []byte) error {

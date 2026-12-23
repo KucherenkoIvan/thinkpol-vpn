@@ -60,7 +60,6 @@ func TestInitWritesTheDefaults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// What up doesn't act on yet is written at its default too.
 			file, inFile := defaultFileConfig(), map[string]bool{}
 			if err := decodeConfigFile(data, &file, inFile); err != nil {
 				t.Fatal(err)
@@ -84,8 +83,8 @@ func TestInitWritesTheDefaults(t *testing.T) {
 
 // A setting that isn't its default is written as it is, a false one too.
 func TestEncodeConfigFileWritesTheSettings(t *testing.T) {
-	const file = `{"mode": "tunnel", "dns": {"enabled": false}, "device": {"fail_closed_after_crash": false}, "links": {"failover": "warm"},
-		"transports": {"reality": {"redial": {"min_wait": "90s", "max_attempts_h": 7}}, "udp": {"skip_when_degraded": true}}}`
+	const file = `{"mode": "tunnel", "dns": {"enabled": false}, "device": {"fail_closed_after_crash": false},
+		"transports": {"reality": {"redial": {"min_wait": "90s", "max_attempts_h": 7}}, "udp": {}}}`
 	want, err := resolveConfig([]byte(file), nil)
 	if err != nil {
 		t.Fatal(err)

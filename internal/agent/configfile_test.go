@@ -30,7 +30,6 @@ const deviceSample = `{
     "fail_closed_after_crash": true,
     "defaults": { "kill_switch": true, "split_tunnel": "domestic-direct" }
   },
-  "links": { "failover": "dial" },
   "transports": {
     "reality": {
       "redial": { "min_wait": "2m", "max_attempts_h": 4 },
@@ -162,14 +161,14 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 	for name := range flags {
 		t.Errorf("flag -%s is no key's", name)
 	}
-	if len(keys) != 24 { // the note's table, each transport's keys counted per transport
+	if len(keys) != 20 { // the note's table, each transport's keys counted per transport
 		t.Errorf("only %d keys walked", len(keys))
 	}
 	// Every default parses (defaultFileConfig panics on one that doesn't)
 	// and is what the note's table says.
 	c := defaultFileConfig()
 	if c.LogLevel != "info" || !c.DNS.Enabled || !c.Device.FailClosedAfterCrash || c.Server.Isolation != "container" ||
-		c.Links.Failover != "dial" || c.Device.Defaults.SplitTunnel != "space" ||
+		c.Device.Defaults.SplitTunnel != "space" ||
 		c.Transports.Reality != nil || c.Transports.UDP != nil {
 		t.Errorf("defaults %+v", c)
 	}
@@ -238,33 +237,6 @@ func TestTheNotesSamplesResolve(t *testing.T) {
 	}
 }
 
-// links.failover, skip_when_degraded and the device's failover are checked but act on nothing yet: set to
-// other values they leave the settings the node runs with as they were.
-func TestLinkHealthKeysChangeNothingYet(t *testing.T) {
-	base := mustResolve(t, deviceSample)
-	other := mustResolve(t, `{
-  "mode": "tunnel",
-  "log_level": "info",
-  "dns": { "enabled": true, "upstream": ["192.0.2.53"] },
-  "device": {
-    "fail_closed_after_crash": true,
-    "defaults": { "kill_switch": true, "split_tunnel": "domestic-direct", "failover": "warm" }
-  },
-  "links": { "failover": "warm" },
-  "transports": {
-    "reality": {
-      "redial": { "min_wait": "2m", "max_attempts_h": 4 },
-      "skip_when_degraded": true,
-      "options": { "connect_timeout": "2s" }
-    },
-    "udp": { "skip_when_degraded": true }
-  }
-}`)
-	if !reflect.DeepEqual(base, other) {
-		t.Errorf("settings differ:\n%+v\n%+v", base, other)
-	}
-}
-
 // reality's redial is the path layer's: "off" turns it off, its object sets
 // the limits.
 func TestRealitysRedialIsThePathLayers(t *testing.T) {
@@ -326,7 +298,7 @@ func TestConfigFileIsStrict(t *testing.T) {
 		"unknown transport":         {`{"mode": "tunnel", "transports": {"tls": {}}}`, `unknown key "transports.tls"`},
 		"unknown redial key":        {`{"mode": "tunnel", "transports": {"reality": {"redial": {"wait": "1m"}}}}`, `unknown key "transports.reality.redial.wait"`},
 		"duplicate key":             {`{"mode": "tunnel", "mode": "network", "transports": {"udp": {}}}`, `key "mode" given twice`},
-		"duplicate nested key":      {`{"mode": "tunnel", "links": {"failover": "dial", "failover": "warm"}, "transports": {"udp": {}}}`, `key "links.failover" given twice`},
+		"duplicate nested key":      {`{"mode": "tunnel", "dns": {"enabled": true, "enabled": false}, "transports": {"udp": {}}}`, `key "dns.enabled" given twice`},
 		"duplicate option":          {`{"mode": "tunnel", "transports": {"reality": {"options": {"coalesce": true, "coalesce": false}}}}`, `key "transports.reality.options.coalesce" given twice`},
 		"duplicate in a list":       {`{"mode": "tunnel", "transports": {"udp": {"options": {"l": [{"a": 1}, {"a": 1, "a": 2}]}}}}`, `key "transports.udp.options.l.a" given twice`},
 		"null":                      {`{"mode": "tunnel", "log_level": null, "transports": {"udp": {}}}`, `key "log_level": null`},
@@ -338,7 +310,7 @@ func TestConfigFileIsStrict(t *testing.T) {
 		"wrong type: duration":      {`{"mode": "tunnel", "transports": {"reality": {"redial": {"min_wait": 120}}}}`, `key "transports.reality.redial.min_wait": want a string, not 120`},
 		"wrong type: number":        {`{"mode": "tunnel", "transports": {"reality": {"redial": {"max_attempts_h": "4"}}}}`, `key "transports.reality.redial.max_attempts_h": want a whole number`},
 		"wrong type: list":          {`{"mode": "tunnel", "dns": {"upstream": "192.0.2.53"}, "transports": {"udp": {}}}`, `key "dns.upstream": want a list`},
-		"wrong type: section":       {`{"mode": "tunnel", "links": "dial", "transports": {"udp": {}}}`, `key "links": want a JSON object`},
+		"wrong type: section":       {`{"mode": "tunnel", "dns": "on", "transports": {"udp": {}}}`, `key "dns": want a JSON object`},
 		"wrong type: redial":        {`{"mode": "tunnel", "transports": {"reality": {"redial": "on"}}}`, `key "transports.reality.redial": want "off" or an object`},
 		"wrong type: options":       {`{"mode": "tunnel", "transports": {"reality": {"options": []}}}`, `key "transports.reality.options": want an object`},
 		"a server section, tunnel":  {`{"mode": "tunnel", "server": {"relay": {}}, "transports": {"udp": {}}}`, `key "server": a server's section, and the mode is tunnel`},
@@ -414,11 +386,9 @@ func TestOnlyTheListFlagsGrant(t *testing.T) {
 		args []string
 		want string // "" for accepted
 	}{
-		"an unlisted transport's limit":       {device, []string{"-transports.udp.skip-when-degraded"}, "flag -transports.udp.skip-when-degraded: transports.udp isn't listed"},
 		"an unlisted transport's options":     {device, []string{"-transports.udp.options", `{"max_send_mtu": 1400}`}, "flag -transports.udp.options: transports.udp isn't listed"},
-		"an unlisted transport's skip":        {device, []string{"-transports.udp.skip-when-degraded"}, "transports.udp isn't listed"},
-		"listed by the file":                  {`{"mode": "tunnel", "transports": {"reality": {}, "udp": {}}}`, []string{"-transports.udp.skip-when-degraded"}, ""},
-		"listed by the flag":                  {device, []string{"-transports", "reality,udp", "-transports.udp.skip-when-degraded"}, ""},
+		"listed by the file":                  {`{"mode": "tunnel", "transports": {"reality": {}, "udp": {}}}`, []string{"-transports.udp.options", `{"max_send_mtu": 1400}`}, ""},
+		"listed by the flag":                  {device, []string{"-transports", "reality,udp", "-transports.udp.options", `{"max_send_mtu": 1400}`}, ""},
 		"delisted by the flag":                {device, []string{"-transports", "udp", "-transports.reality.redial", "off"}, "transports.reality isn't listed"},
 		"an unknown entry in the list":        {device, []string{"-transports", "reality,tls"}, `flag -transports: "tls": want any of reality, udp`},
 		"an unlisted role's key":              {server, []string{"-server.egress.private-prefixes", "10.0.0.0/8"}, "flag -server.egress.private-prefixes: server.egress isn't listed"},
@@ -427,7 +397,7 @@ func TestOnlyTheListFlagsGrant(t *testing.T) {
 		"an unknown role":                     {server, []string{"-server.roles", "exit"}, `flag -server.roles: "exit": want any of ingress, relay, egress`},
 		"off and a limit":                     {device, []string{"-transports.reality.redial", "off", "-transports.reality.redial.min-wait", "1m"}, "off, with -transports.reality.redial.min-wait"},
 		"a redial that is neither off nor on": {device, []string{"-transports.reality.redial", "maybe"}, `"maybe": want off or on`},
-		"a bad value by flag":                 {device, []string{"-links.failover", "hot"}, `flag -links.failover: "hot": want dial, probe, warm`},
+		"a bad value by flag":                 {device, []string{"-log-level", "hot"}, `flag -log-level: "hot": want debug, info, warn, error`},
 	} {
 		_, err := resolve(t, tc.file, tc.args...)
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {

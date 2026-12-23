@@ -223,8 +223,8 @@ func (n *Node) candidate(h NodeID, now int64) candidate {
 // handlePathMessage takes a probe through to a destination, or what came back.
 // Their source is taken only from a hop on the way to it: they move traffic, so
 // a neighbor must not send them in another node's name.
-func (n *Node) handlePathMessage(l *link, h header, b *[]byte, off int) {
-	m := (*b)[off:]
+func (n *Node) handlePathMessage(l *link, h header, b *[]byte) {
+	m := (*b)[HeaderSize:]
 	token := binary.BigEndian.Uint64(m[4:])
 	now := n.now()
 	if h.dst == n.id {
@@ -233,7 +233,7 @@ func (n *Node) handlePathMessage(l *link, h header, b *[]byte, off int) {
 		case ps == nil || !ps.has(l.nb.id):
 			n.counters.unknownPeer.Add(1)
 		case m[0] == msgProbe:
-			n.answer(l, b, off, msgAnswer, n.opts.HopLimit)
+			n.answer(l, b, msgAnswer, n.opts.HopLimit)
 			return
 		default:
 			ps.probed(n, token, m[0] == msgAnswer, now)
@@ -241,16 +241,16 @@ func (n *Node) handlePathMessage(l *link, h header, b *[]byte, off int) {
 		putBuf(b)
 		return
 	}
-	n.relayPathMessage(l, h, b, off, token, now)
+	n.relayPathMessage(l, h, b, token, now)
 }
 
-func (n *Node) relayPathMessage(l *link, h header, b *[]byte, off int, token uint64, now int64) {
-	m := (*b)[off:]
+func (n *Node) relayPathMessage(l *link, h header, b *[]byte, token uint64, now int64) {
+	m := (*b)[HeaderSize:]
 	routes := *n.routes.Load()
 	back := routes[h.src]
 	known := back != nil && back.has(l.nb.id)
 	if !known && m[0] == msgProbe { // no way back means no way on, and this tells only the neighbor that asked
-		n.answer(l, b, off, msgNoWay, n.opts.HopLimit)
+		n.answer(l, b, msgNoWay, n.opts.HopLimit)
 		return
 	}
 	if !known {
@@ -279,7 +279,7 @@ func (n *Node) relayPathMessage(l *link, h header, b *[]byte, off int, token uin
 			return
 		}
 		if next != nil {
-			n.answer(next, b, off, msgProbe, h.hopLimit)
+			n.answer(next, b, msgProbe, h.hopLimit)
 			return
 		}
 	}
@@ -292,16 +292,16 @@ func (n *Node) relayPathMessage(l *link, h header, b *[]byte, off int, token uin
 		(*b)[1] = h.hopLimit
 		to.send(b)
 	case m[0] == msgProbe:
-		n.answer(l, b, off, msgNoWay, h.hopLimit)
+		n.answer(l, b, msgNoWay, h.hopLimit)
 	default:
 		putBuf(b)
 	}
 }
 
 // answer sends a path message back the other way as kind.
-func (n *Node) answer(l *link, b *[]byte, off int, kind, hopLimit byte) {
+func (n *Node) answer(l *link, b *[]byte, kind, hopLimit byte) {
 	f := *b
-	f[1], f[off] = hopLimit, kind
+	f[1], f[HeaderSize] = hopLimit, kind
 	var dst NodeID
 	copy(dst[:], f[2:10])
 	copy(f[2:10], f[10:18])

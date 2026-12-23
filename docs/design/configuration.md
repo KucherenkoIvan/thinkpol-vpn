@@ -80,7 +80,7 @@ A server's:
 | `log_level` | enum | `"info"` | `"info"` | `debug`, `info`, `warn`, `error` |
 | `dns.enabled` | bool | `true` | `true` | the node's resolver: in `tunnel` the OS resolves through it; in `network` only the space's names; an exit serves devices with it |
 | `dns.upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | what the OS used | a device's only, refused on a server (an exit's is `server.egress.dns_upstream`) |
-| `device.fail_closed_after_crash` | bool | `true` | `true` | the crash posture, as today; holds nothing in `network` |
+| `device.fail_closed_after_crash` | bool | `true` | `true` | after a crash, with split tunnel `off` or `domestic-direct`, nothing but the entries gets out until the device connects again ([security](security.md#kill-switch)); with `space` only the kill switch does that; holds nothing in `network` |
 | `device.defaults.<preference>` | the preference's type | `"kill_switch": true` | the built-in default | the choice a member hasn't made, for any [preference](#preferencespb), and `routing_rules`, a list of `"match -> action"` ahead of the space's; each optional |
 | `server.isolation` | enum | `"container"` | `"container"` | `container`: the container the agent runs in isolates its one space; least rights; refused on a bare host (`/proc/sys/net` writable, or the host's network namespace). `supervisor`: the supervisor builds namespaces per space; several spaces; needs SYS_ADMIN |
 | `server.ingress` | object | `{}` | absent: forbidden | the role is allowed by being listed; no keys yet |
@@ -89,11 +89,9 @@ A server's:
 | `server.egress.interface` | string | `"wg0"` | the default route's | what members' internet traffic and the exit's DNS questions for them leave by, for every space; the node's links keep the default route. Missing, down or without an address: members have no internet ([server-agent](server-agent.md)). The agent neither creates nor configures it |
 | `server.egress.private_prefixes` | list of prefixes | `["192.0.2.0/24"]` | none | private ranges the exit may still reach; no zone, no 4-in-6 |
 | `server.egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit's resolvers; asked by `server.egress.interface` when that is set, so one on the server's own network then doesn't answer |
-| `links.failover` | enum | `"warm"` | `"dial"` | `dial`, `probe`, `warm`: what a dialed neighbour keeps beside its carrier ([link-health](link-health.md#failover-modes)) |
 | `transports.reality` | object | `{}` | absent: forbidden | listing it allows `reality` |
 | `transports.udp` | object | `{}` | absent: forbidden | listing it allows `udp` |
 | `transports.reality.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | core's; only `reality` can tell that a link is degraded: `min_wait` 10 s to 1 h, `max_attempts_h` 1 to 60 |
-| `transports.<name>.skip_when_degraded` | bool | `true` | `false` | core's: a degraded link may move to another endpoint |
 | `transports.<name>.options` | object | `{}` | `{}` | the plugin's own keys, validated by the plugin |
 | `transports.reality.options.connect_timeout` | duration | `"2s"` | `"2s"` | 500 ms to under 6 s (the dial's own timeout) |
 | `transports.reality.options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304 |
@@ -105,7 +103,7 @@ A server's:
 
 **`network` mode** takes only the space's own network into the tunnel ([routing](routing.md)): the rules and the split tunnel route nothing, and there is no kill switch or IPv6 guard. A stored `kill_switch` that is on isn't enforced there, and the status says so.
 
-**Not acting yet:** `links.failover`, `device.defaults.failover` and `skip_when_degraded` are only checked, until [TP-325](link-health.md#what-tp-325-adds). What the other link settings do: [link-health](link-health.md#configuration).
+What the link settings do: [link-health](link-health.md#configuration).
 
 ## The space directory
 

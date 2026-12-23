@@ -192,54 +192,38 @@ func TestAnAckAnswersWhenNewerOrCoveringTheLatestFrame(t *testing.T) {
 // A new link at one end that lands on the far end's open link (a udp
 // redial after a blip whose close notice was lost, a device waking from
 // suspend) draws its first seq afresh, behind the one the far end last
-// read half the time. The far end acks the new seq from the new link's
-// first frame on, so two-way traffic sends no probes: from far behind
-// (more than the reorder window) even when the new link's first-seq
-// marker (its V1 probe) is lost, and from just behind by that marker.
+// read half the time, by more than the reorder window. The far end acks the
+// new seq from the new link's first frame on, so two-way traffic sends no
+// probes.
 func TestAReattachedFarEndIsAckedAfresh(t *testing.T) {
-	const old = 1 << 20
 	for _, end := range []string{"A", "B"} {
-		for _, tc := range []struct {
-			name       string
-			first      uint32
-			markerLost bool
-		}{
-			{"far behind, its marker lost", 0, true},
-			{"just behind, by its marker", old, false},
-		} {
-			t.Run(end+" re-attaches, "+tc.name, func(t *testing.T) {
-				t.Parallel()
-				bubble(t, func(t *testing.T) {
-					h := newHarness(t, func(o *Options) { o.Rand = &firstSeqs{seqs: []uint32{old, tc.first}} })
-					la, lb, ab, ba := h.link("udp", transport.Shaping{})
-					h.run(3*time.Second, func() { data(la); data(lb) })
-					l, w := &la, ab
-					if end == "B" {
-						l, w = &lb, ba
-					}
-					if tc.markerLost {
-						w.mu.Lock()
-						w.drop = func(f []byte) bool { return f[0] == kindProbe && len(f) == probeSizeV1 }
-						w.mu.Unlock()
-					}
-					*l = h.reattach(*l)
-					traffic := func() {
-						data(la)
-						data(lb)
-					}
-					h.until("the new link up", 5*time.Second, func() bool { return (*l).up() && (*l).acking() }, traffic)
-					h.run(time.Second, traffic)
-					from := h.elapsed()
-					h.run(10*time.Second, traffic)
-					if n := probes(ab, from) + probes(ba, from); n != 0 {
-						t.Fatalf("%d probes under two-way traffic after %s re-attached", n, end)
-					}
-					if !la.up() || !lb.up() {
-						t.Fatal("a link went down")
-					}
-				})
+		t.Run(end+" re-attaches", func(t *testing.T) {
+			t.Parallel()
+			bubble(t, func(t *testing.T) {
+				h := newHarness(t, func(o *Options) { o.Rand = &firstSeqs{seqs: []uint32{1 << 20, 0}} })
+				la, lb, ab, ba := h.link("udp", transport.Shaping{})
+				h.run(3*time.Second, func() { data(la); data(lb) })
+				l := &la
+				if end == "B" {
+					l = &lb
+				}
+				*l = h.reattach(*l)
+				traffic := func() {
+					data(la)
+					data(lb)
+				}
+				h.until("the new link up", 5*time.Second, func() bool { return (*l).up() }, traffic)
+				h.run(time.Second, traffic)
+				from := h.elapsed()
+				h.run(10*time.Second, traffic)
+				if n := probes(ab, from) + probes(ba, from); n != 0 {
+					t.Fatalf("%d probes under two-way traffic after %s re-attached", n, end)
+				}
+				if !la.up() || !lb.up() {
+					t.Fatal("a link went down")
+				}
 			})
-		}
+		})
 	}
 }
 
@@ -337,35 +321,25 @@ var busyBounds = []struct {
 // S + R + T after the last answer all the same, not after the idle wait. A
 // frame held S or more after the last answer (the buffer filled as the link
 // fell quiet) counts from its own write, S + R + T after it, whatever the
-// frame: a keepalive, which expects no answer, and a V1 packet with no room
-// for seq and ack, too. The close line says how long the write was held.
+// frame: a keepalive, which expects no answer, too. The close line says how
+// long the write was held.
 // So it is on a link that batches, whose held call may bring no frame: the
 // end mark before a lone handshake.
 func TestALinkWhoseWriterIsHeldClosesWithinTheBusyBound(t *testing.T) {
 	const quiet = 4 * time.Second
-	packet := func(f []byte) func(*link) {
-		return func(l *link) {
-			b := getBuf()
-			*b = (*b)[:copy(*b, f)]
-			l.send(b)
-		}
-	}
-	v1 := func(n int) []byte { return v1Packet(NodeID{9}, NodeID{2}, n) }
+	sendKeepalive := func(l *link) { l.send(wgFrame(wgData, keepaliveSize, 0)) }
 	for _, tc := range busyBounds {
 		for _, held := range []struct {
 			name  string
 			after int // writes the wire still takes
 			quiet time.Duration
-			limit int // the wire's, if any
 			send  func(*link)
 			only  string // the writer it is of, if not both
 		}{
-			{"held before S", 5, 0, 0, data, ""},
-			{"a burst's first frame held", 0, quiet, 0, data, ""},
-			{"a keepalive held", 0, quiet, 0, packet(v1(keepaliveSize)), ""},
-			{"a V1 packet that fills its buffer held", 0, quiet, 0, packet(v1(transport.MaxPacketSize - headerSizeV1)), ""},
-			{"a V1 packet refused longer held", 1, quiet, headerSizeV1 + 1000 + seqAckSize - 1, packet(v1(1000)), "one by one"},
-			{"an end mark held", 1, quiet, 0, endMark(packet(v1(keepaliveSize))), "batching"},
+			{"held before S", 5, 0, data, ""},
+			{"a burst's first frame held", 0, quiet, data, ""},
+			{"a keepalive held", 0, quiet, sendKeepalive, ""},
+			{"an end mark held", 1, quiet, endMark(sendKeepalive), "batching"},
 		} {
 			for _, writer := range []string{"one by one", "batching"} {
 				if held.only != "" && held.only != writer {
@@ -386,9 +360,6 @@ func TestALinkWhoseWriterIsHeldClosesWithinTheBusyBound(t *testing.T) {
 						h.run(3*time.Second, func() { data(la); data(lb) })
 						h.run(h.step, nil) // the last frames are written and answered
 						lose(ab, ba)
-						ab.mu.Lock()
-						ab.limit = held.limit
-						ab.mu.Unlock()
 						holdAfter(ab, held.after)
 						h.run(held.quiet, nil)
 						held.send(la)
@@ -428,10 +399,10 @@ func endMark(first func(*link)) func(*link) {
 
 // Once its last write returned, a link whose frames expect no answer is
 // idle, not held: not suspect until the idle rule, whether the write was of
-// a frame without seq and ack or one the transport refused.
+// a keepalive or of a frame the transport refused.
 func TestALinkIsNotHeldOnceItsWriteReturned(t *testing.T) {
 	for _, batches := range []bool{false, true} {
-		for name, limit := range map[string]int{"a V1 packet that fills its buffer": 0, "refused": 1000} {
+		for name, size := range map[string]int{"a keepalive": keepaliveSize, "refused": dataSize} {
 			t.Run(fmt.Sprintf("%s, batching %v", name, batches), func(t *testing.T) {
 				bubble(t, func(t *testing.T) {
 					h := newHarness(t, nil)
@@ -439,12 +410,10 @@ func TestALinkIsNotHeldOnceItsWriteReturned(t *testing.T) {
 					la, _, ab, _ := h.link("reality", transport.Shaping{})
 					h.run(2*time.Second, nil)
 					ab.mu.Lock()
-					ab.limit = limit
+					ab.limit = HeaderSize + keepaliveSize
 					ab.mu.Unlock()
 					from := h.elapsed()
-					b := getBuf()
-					*b = (*b)[:copy(*b, v1Packet(NodeID{9}, NodeID{2}, transport.MaxPacketSize-headerSizeV1))]
-					la.send(b)
+					la.send(wgFrame(wgData, size, 0))
 					h.run(4*time.Second, nil)
 					if n := probes(ab, from); n != 0 || la.doubted() {
 						t.Errorf("%d probes, suspect %v, 4s after the link's only write", n, la.doubted())
@@ -519,39 +488,6 @@ func TestALinkWhoseWriterIsFreedInTimeStaysUp(t *testing.T) {
 				if la.doubted() {
 					t.Error("the link is still suspect under answered traffic")
 				}
-			})
-		})
-	}
-}
-
-// A write begun before the far end showed that it reads acks, and held
-// since, counts once it has: the busy rules take over from the V1 rule with
-// the writer already stuck.
-func TestAWriteHeldSinceBeforeTheSwitchCounts(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		send func(*link)
-		held time.Duration // the write's begin after the last answer
-	}{
-		{"a packet", data, 0},
-		{"a probe", func(*link) {}, probeEveryV1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			bubble(t, func(t *testing.T) {
-				h := newHarness(t, nil)
-				x, y, ab, _ := h.pipe()
-				y.respond = olderNode
-				la := h.a.addLink(NodeID{9}, x, true, "reality", 0, transport.Shaping{})
-				h.until("the link up", time.Second, la.up, nil)
-				holdAfter(ab, 0)
-				tc.send(la)
-				h.run(tc.held+h.step, nil)
-				if err := y.WritePacket([]byte{kindProbe, flagReadsAcks, 1, 2, 3, 4, 5, 6, 7, 8}); err != nil {
-					t.Fatal(err)
-				}
-				h.until("the switch", time.Second, la.acking, nil)
-				got := h.closedAfterAnswer(la, 20*time.Second, nil)
-				near(t, "closed", got, tc.held+2*time.Second, 5*h.step)
 			})
 		})
 	}
@@ -865,124 +801,48 @@ func TestAShapedLinkWaitsForItsDelay(t *testing.T) {
 	})
 }
 
-// A link to a V1 node keeps the V1 frames and rule: probes every 2 s,
-// each flagging acks, closed 6 s after the last reply. V1 nodes copy flags
-// back, so their replies never switch the link.
-func TestALinkToAV1NodeKeepsTheV1FramesAndRule(t *testing.T) {
+// A link never answered is judged by the dial timeout alone, traffic or not:
+// it probes every 2 s until then. Every frame carries its number, from the
+// first one on.
+func TestALinkNeverAnswered(t *testing.T) {
 	bubble(t, func(t *testing.T) {
-		h := newHarness(t, nil)
-		h.step = 50 * time.Millisecond
-		x, y, ab, _ := h.pipe()
-		y.respond = olderNode
+		h := newHarness(t, func(o *Options) { o.Rand = &firstSeqs{seqs: []uint32{41}} })
+		x, _, ab, _ := h.pipe()
+		lose(ab)
 		la := h.a.addLink(NodeID{9}, x, true, "udp", 0, transport.Shaping{})
-		h.until("the link up", time.Second, la.up, nil)
-		from := h.elapsed()
-		h.run(10*time.Second, func() { data(la) })
-		if la.acking() {
-			t.Fatal("a copied-back flag switched the link to seq and ack")
+		took := h.until("the link closed", 10*time.Second, la.closed, func() { data(la) })
+		near(t, "closed", took, DefaultDialTimeout, 2*h.step)
+		if n := probes(ab, 0); n != 3 {
+			t.Errorf("%d probes, want one at once and one every 2 s", n)
 		}
-		n := 0
-		for _, k := range kinds(ab, from) {
-			switch {
-			case k[0] == kindProbe && k[1] == probeSizeV1:
-				n++
-			case k[0] == kindPacketV1 && k[1] == headerSizeV1+100:
-			default:
-				t.Fatalf("wrote kind %d of %d bytes to a V1 node", k[0], k[1])
+		for i, r := range ab.written {
+			off := packetSeq
+			if r.f[0] == kindProbe {
+				off = probeSeq
 			}
-		}
-		if n < 4 || n > 6 {
-			t.Errorf("%d probes in 10 s, want one every 2 s", n)
-		}
-		ab.mu.Lock()
-		for _, r := range ab.written {
-			if r.f[0] == kindProbe && r.f[1]&flagReadsAcks == 0 {
-				t.Errorf("a probe without the reads-acks flag: %x", r.f)
+			if seq := binary.BigEndian.Uint32(r.f[off:]); seq != uint32(41+i) {
+				t.Fatalf("frame %d has seq %d, want %d", i, seq, 41+i)
 			}
-		}
-		ab.lost = true
-		ab.mu.Unlock()
-		got := h.closedAfterAnswer(la, 10*time.Second, nil)
-		near(t, "closed", got, 6*time.Second, 2*h.step)
-	})
-}
-
-// A far-end probe flagging acks switches the link to seq and ack, and the
-// far end's first seq less one, from the probe's token, is acked until a
-// frame with a seq comes.
-func TestAProbeFlaggingAcksSwitches(t *testing.T) {
-	bubble(t, func(t *testing.T) {
-		h := newHarness(t, nil)
-		x, y, ab, _ := h.pipe()
-		la := h.a.addLink(NodeID{9}, x, true, "udp", 0, transport.Shaping{})
-		h.run(h.step, nil)
-		if la.acking() {
-			t.Fatal("acking before the far end said it reads acks")
-		}
-		from := h.elapsed()
-		probe := []byte{kindProbe, flagReadsAcks, 0x12, 0x34, 0x56, 0x78, 1, 2, 3, 4}
-		if err := y.WritePacket(probe); err != nil {
-			t.Fatal(err)
-		}
-		h.until("the switch", time.Second, la.acking, nil)
-		data(la)
-		h.run(2*h.step, nil)
-		ab.mu.Lock()
-		defer ab.mu.Unlock()
-		var reply, packet []byte
-		for _, r := range ab.written {
-			switch {
-			case r.at < from:
-			case r.f[0] == kindProbeReply:
-				reply = r.f
-			case r.f[0] == kindPacket:
-				packet = r.f
-			}
-		}
-		if len(reply) != probeSize || packet == nil {
-			t.Fatalf("after the switch: reply %x, packet %x; want frames with seq and ack", reply, packet)
-		}
-		if ack := binary.BigEndian.Uint32(packet[headerSizeV1+4:]); ack != 0x12345678 {
-			t.Fatalf("acked %#x, want the token's 0x12345678", ack)
 		}
 	})
 }
 
-// A relay writes its own seq and ack on a link that reads acks, and a V1
-// node's packet with no room for them (the next link refuses it longer)
-// goes on as it came.
-func TestRelayFallsBackForPacketsWithNoRoom(t *testing.T) {
+// One lost probe costs a new link 2 s, not the link.
+func TestALostFirstProbeIsSentAgain(t *testing.T) {
 	bubble(t, func(t *testing.T) {
 		h := newHarness(t, nil)
-		old := NodeID{9}
-		r, n := h.a, h.b
-		_, _, rn, _ := h.link("udp", transport.Shaping{})
-		r.Update(Table{Routes: []Route{{Destination: n.id, NextHops: []NodeID{n.id}}}})
-		x, y, _, _ := h.pipe()
-		r.addLink(old, x, false, "udp", -1, transport.Shaping{})
-		rn.mu.Lock()
-		rn.limit = headerSizeV1 + 1000 + seqAckSize - 1
-		rn.mu.Unlock()
-		from := h.elapsed()
-		for _, size := range []int{500, 1000} {
-			if err := y.WritePacket(v1Packet(old, n.id, size)); err != nil {
-				t.Fatal(err)
-			}
+		x, y, ab, ba := h.pipe()
+		lose(ab, ba)
+		la := h.a.addLink(h.b.id, x, true, "udp", 0, transport.Shaping{})
+		lb := h.b.addLink(h.a.id, y, false, "udp", -1, transport.Shaping{})
+		h.run(time.Second, nil)
+		for _, w := range []*wire{ab, ba} {
+			w.mu.Lock()
+			w.lost = false
+			w.mu.Unlock()
 		}
-		h.until("both delivered", time.Second, func() bool { return n.counters.unknownPeer.Load() == 2 }, nil)
-		var got [][2]int
-		for _, k := range kinds(rn, from) {
-			if k[0] != kindProbe && k[0] != kindProbeReply {
-				got = append(got, k)
-			}
-		}
-		want := [][2]int{{kindPacket, HeaderSize + 500}, {kindPacketV1, headerSizeV1 + 1000}}
-		if !slices.Equal(got, want) {
-			t.Fatalf("relayed %v, want %v", got, want)
-		}
-		if c := r.Counters(); c.Forwarded != 2 || c.TooLarge != 0 {
-			t.Fatalf("relay counters %+v, want both forwarded", c)
-		}
+		took := h.until("up at both ends", 5*time.Second, func() bool { return la.up() && lb.up() }, nil)
+		near(t, "up", took, time.Second, 2*h.step)
 	})
 }
 
@@ -1052,8 +912,8 @@ func TestEachLinkDrawsApart(t *testing.T) {
 			ls = append(ls, n.addLink(NodeID{9}, x, true, "udp", 0, transport.Shaping{}))
 		}
 		a, b := &ls[0].lv, &ls[1].lv
-		if a.first == b.first || a.spacing == b.spacing && a.idleAt-ls[0].created == b.idleAt-ls[1].created {
-			t.Fatalf("two links drew alike: first seq %d and %d, S %v and %v", a.first, b.first, time.Duration(a.spacing), time.Duration(b.spacing))
+		if a.highAck == b.highAck || a.spacing == b.spacing && a.idleAt-ls[0].created == b.idleAt-ls[1].created {
+			t.Fatalf("two links drew alike: seqs from %d and %d, S %v and %v", a.highAck, b.highAck, time.Duration(a.spacing), time.Duration(b.spacing))
 		}
 	})
 	t.Run("a failing Rand", func(t *testing.T) {

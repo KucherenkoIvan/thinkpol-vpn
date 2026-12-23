@@ -389,9 +389,6 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		TableFault:   r.dp.tuning.tableFault,
 	}
 	cfg.Path.LossRedial = r.dp.LossRedial
-	if n := r.dp.Namespace.PathLegacyQueue; n > 0 {
-		cfg.Path.LegacyQueue = n
-	}
 	if p.ifc != nil {
 		cfg.Interface = overlayInterface{c: p.ifc, scope: r.dp.RouteScope}
 	}
