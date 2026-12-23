@@ -4,6 +4,7 @@ package lab_test
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -36,10 +37,11 @@ var otherVPNRules = [][]string{
 	{"pref", "110", "not", "fwmark", otherVPNMark, "lookup", otherVPNTable},
 }
 
-// markCounter is an nftables table on device-a that counts the packets it
-// sends with the links' firewall mark (0x7470): in mode network the
-// links' sockets must carry none.
-const markCounter = "tp296mark"
+// sentCounters is an nftables table on device-a that counts what it sends:
+// marked, with the links' firewall mark (0x7470), which in mode network the
+// links' sockets must not carry; and into the other VPN, links' packets
+// and those for the space's network.
+const sentCounters = "tp296"
 
 // TestOverlayRoutesLeaveTheRestToAnotherVPN runs device-a with routes
 // "overlay" beside a stand-in for another VPN's full tunnel whose rules
@@ -63,24 +65,13 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	space.install(t, server, "server-1", envelope)
 	space.install(t, dev, "device-a", envelope)
 
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), execTimeout)
-		defer cancel()
-		_, _ = dev.Exec(ctx, "ip", "link", "del", otherVPN) // its routes go with it
-		for _, r := range otherVPNRules {
-			_, _ = dev.Exec(ctx, append([]string{"ip", "-4", "rule", "del"}, r...)...)
-			_, _ = dev.Exec(ctx, append([]string{"ip", "-6", "rule", "del"}, r...)...)
-		}
-		_, _ = dev.Exec(ctx, "nft", "delete", "table", "inet", markCounter)
-		_, _ = router.Exec(ctx, "ip", "link", "del", otherVPN)
-	})
 	link4, link6 := server.IPv4(lab.NetServers), server.IPv6(lab.NetServers)
 	keys := map[*lab.Node]string{}
 	for _, n := range []*lab.Node{dev, router} {
 		n.MustExec(t, "sh", "-ec", "umask 077 && wg genkey > /tmp/othervpn.key")
 		keys[n] = strings.TrimSpace(n.MustExec(t, "sh", "-ec", "wg pubkey < /tmp/othervpn.key"))
 	}
-	// wg's own fopen of the key file is refused in a lab node: a pipe.
+	// Some machines' AppArmor lets wg read keys in /etc/wireguard only: a pipe.
 	router.MustExec(t, "bash", "-ec", `ip link add `+otherVPN+` type wireguard
 		wg set `+otherVPN+` private-key <(cat /tmp/othervpn.key) listen-port `+otherVPNPort+` peer `+keys[dev]+` allowed-ips 10.97.0.2/32,fd97::2/128
 		ip addr add 10.97.0.1/24 dev `+otherVPN+`
@@ -115,24 +106,26 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		return dev.MustExec(t, "sh", "-c", "ip route show dev "+otherVPN+"; ip -6 route show dev "+otherVPN+" | grep -v fe80")
 	}
 	before := otherRoutes()
-	dev.MustExec(t, "sh", "-ec", `nft add table inet `+markCounter+`
-		nft add chain inet `+markCounter+` out '{ type filter hook output priority 0; }'
-		nft add rule inet `+markCounter+` out meta mark 0x7470 counter`)
-	marked := func() uint64 {
+	dev.WriteFile(t, "/tmp/counters.nft", fmt.Appendf(nil, `table inet %s {
+	counter marked {}
+	counter links {}
+	counter space {}
+	chain out {
+		type filter hook output priority 0;
+		meta mark 0x7470 counter name marked
+		oifname %[2]s ip daddr %s counter name links
+		oifname %[2]s ip6 daddr %s counter name links
+		oifname %[2]s ip daddr 100.64.0.0/10 counter name space
+	}
+}`, sentCounters, otherVPN, link4, link6))
+	dev.MustExec(t, "nft", "-f", "/tmp/counters.nft")
+	sent := func(counter string) uint64 {
 		t.Helper()
-		m := regexp.MustCompile(`counter packets (\d+)`).FindStringSubmatch(dev.MustExec(t, "nft", "list", "chain", "inet", markCounter, "out"))
+		m := regexp.MustCompile(`packets (\d+)`).FindStringSubmatch(dev.MustExec(t, "nft", "list", "counter", "inet", sentCounters, counter))
 		if m == nil {
-			t.Fatal("no mark counter")
+			t.Fatalf("no counter %s", counter)
 		}
 		n, _ := strconv.ParseUint(m[1], 10, 64)
-		return n
-	}
-	sent := func() uint64 {
-		t.Helper()
-		n, err := strconv.ParseUint(strings.TrimSpace(dev.MustExec(t, "cat", "/sys/class/net/"+otherVPN+"/statistics/tx_packets")), 10, 64)
-		if err != nil {
-			t.Fatal(err)
-		}
 		return n
 	}
 	routes := func(when string, want map[string]string) {
@@ -166,13 +159,13 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		t.Errorf("status route_scope %q, want overlay", st.RouteScope)
 	}
 	waitLog(t, up, `routes: overlay only`)
-	tx := sent()
+	tx := sent("links")
 	ping(t, dev, s4)
 	ping(t, dev, s6)
-	if got := sent(); got <= tx {
+	if got := sent("links"); got <= tx {
 		t.Errorf("the overlay's pings sent nothing through the other VPN: the links didn't go through it")
 	}
-	if n := marked(); n != 0 {
+	if n := sent("marked"); n != 0 {
 		t.Errorf("%d packets left with the links' mark", n)
 	}
 
@@ -184,11 +177,11 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		"203.0.113.7": otherVPN, "2001:db8:ab::7": otherVPN, // the other VPN's exit
 		link4.String(): otherVPN, link6.String(): otherVPN, // the links, unmarked
 	})
-	tx = sent()
+	tx = sent("space")
 	if _, _, err := pingAnswers(dev, pingNoReplyOrRoute, "-c", "2", "-W", "1", "100.64.0.9"); err != nil {
 		t.Fatal(err)
 	}
-	if got := sent(); got < tx+2 {
+	if got := sent("space"); got < tx+2 {
 		t.Errorf("the other VPN sent %d packets for 2 pings into its subnet", got-tx)
 	}
 
@@ -221,11 +214,11 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		t.Fatal("the agent outlived its SIGKILL")
 	}
 	routes("the TUN gone", map[string]string{s4.String(): "unreachable", s6.String(): "unreachable", b4.String(): "unreachable", "100.64.0.9": otherVPN})
-	tx = sent()
+	tx = sent("space")
 	if answered, out, err := pingAnswers(dev, pingNoReplyOrRoute, "-c", "2", "-W", "1", s4.String()); err != nil || answered {
 		t.Errorf("the TUN gone, a ping to %s: answered %v, %v\n%s", s4, answered, err, out)
 	}
-	if got := sent(); got != tx {
+	if got := sent("space"); got != tx {
 		t.Errorf("the TUN gone, %d packets for a node address went to the other VPN", got-tx)
 	}
 	if v4, v6 := mainRoutes(); v4 == "" || v6 == "" {
@@ -242,7 +235,7 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	if err := all.Stop(); err != nil {
 		t.Errorf("device-a, routes all: %v", err)
 	}
-	allMarked := marked() // routes "all" marks its links' packets
+	allMarked := sent("marked") // routes "all" marks its links' packets
 
 	up = startUp(t, dev, "-mode", "network")
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced, linkUp)
@@ -277,7 +270,7 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	} else if v4 != "" || v6 != "" {
 		t.Errorf("route-table routes left after the stop:\n%s\n%s", v4, v6)
 	}
-	if n := marked(); n != allMarked {
+	if n := sent("marked"); n != allMarked {
 		t.Errorf("%d packets left with the links' mark", n-allMarked)
 	}
 	if err := srv.Stop(); err != nil {

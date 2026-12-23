@@ -96,7 +96,7 @@ rules:
 	dev.MustExec(t, "ip", "link", "set", dev.Interface(lab.NetDevices), "down")
 	dev.MustExec(t, "ip", "link", "set", dev.Interface(cafe), "up")
 	dev.MustExec(t, "ip", "addr", "add", dev.IPv6(cafe).String()+"/64", "dev", dev.Interface(cafe), "nodad")
-	dev.MustExec(t, "ip", "route", "replace", "default", "via", router.IPv4(cafe).String())
+	dev.MustExec(t, "ip", "route", "replace", "default", "via", router.IPv4(cafe).String(), "dev", dev.Interface(cafe))
 	reaches(cafe)
 	tunnelled(lab.NetDevices)
 	noPing(t, dev, "-c", "2", "-W", "1", "-I", dev.Interface(cafe), router.IPv4(lab.NetDevices).String())
