@@ -23,7 +23,8 @@ func TCPResends(c net.Conn) (Resends, bool) {
 		return Resends{}, false
 	}
 	var version, got uint32
-	var info [tcpInfoV0Size]byte
+	var words [tcpInfoV0Size / 8]uint64 // aligned as the struct is
+	info := unsafe.Slice((*byte)(unsafe.Pointer(&words)), tcpInfoV0Size)
 	var ierr error
 	if err := rc.Control(func(fd uintptr) {
 		ierr = windows.WSAIoctl(windows.Handle(fd), sioTCPInfo, (*byte)(unsafe.Pointer(&version)), uint32(unsafe.Sizeof(version)),

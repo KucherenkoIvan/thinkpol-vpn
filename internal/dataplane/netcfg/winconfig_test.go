@@ -243,7 +243,7 @@ func TestWindowsUndoesAnApplyThatFails(t *testing.T) {
 		first, second Config
 	}{
 		{OwnerOverlay, tunConfig(1380, "100.64.5.1/32"), tunConfig(1300, "100.64.5.2/32", "fd12:3456:789a::1/128")},
-		{OwnerRouteTable, nodeConfig("100.64.5.9/32", "100.64.5.10/32"), nodeConfig("100.64.5.10/32", "100.64.5.11/32")},
+		{OwnerRouteTable, nodeConfig("100.64.5.8/32", "100.64.5.9/32", "100.64.5.10/32"), nodeConfig("100.64.5.10/32", "100.64.5.11/32")},
 	} {
 		for fail := 1; ; fail++ {
 			k := newFakeWindows()

@@ -182,5 +182,10 @@ func TestWindowsUpstreamsThatCantBeReadAreStale(t *testing.T) {
 		if s.Problem() != nil || told != 1 {
 			t.Errorf("a good read: problem %v, told %d times, want none and once", s.Problem(), told)
 		}
+		h.do(func() { h.readErr = errors.New("refused") })
+		time.Sleep(windowsCheckEvery)
+		if !errors.Is(s.Problem(), ErrUpstreamsStale) || told != 1 {
+			t.Errorf("a bad read after it: problem %v, told %d times, want stale and nothing told", s.Problem(), told)
+		}
 	})
 }
