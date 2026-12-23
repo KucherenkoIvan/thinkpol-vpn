@@ -21,6 +21,8 @@ const (
 	BinDir = "/opt/thinkpol/bin"
 	// SrcDir holds the checkout, which is at its own path too.
 	SrcDir = "/src"
+	// RealTimersDir has a thinkpol with WireGuard's real timers.
+	RealTimersDir = BinDir + "/real"
 )
 
 // Environment the runner gives what it starts.
@@ -225,12 +227,14 @@ func buildTools(ctx context.Context, root, arch, dir string) error {
 	if err != nil {
 		return err
 	}
-	thinkpol := []string{"build", "-ldflags=-X main.version=" + ThinkpolVersion}
+	version := "-ldflags=-X main.version=" + ThinkpolVersion
+	thinkpol := []string{"build", version, "-o", filepath.Join(dir, "thinkpol")}
 	if modfile != "" {
 		thinkpol = append(thinkpol, "-modfile", modfile)
 	}
 	for _, args := range [][]string{
-		append(thinkpol, "-o", filepath.Join(dir, "thinkpol"), "./cmd/thinkpol"),
+		append(thinkpol, "./cmd/thinkpol"),
+		{"build", version, "-o", filepath.Join(dir, "real", "thinkpol"), "./cmd/thinkpol"},
 		{"build", "-o", dir, "./lab/labctl", "./lab/labdns"},
 		// What TestShapingCapture sends with.
 		{"test", "-c", "-o", filepath.Join(dir, "udp.test"), "./internal/dataplane/transport/udp"},

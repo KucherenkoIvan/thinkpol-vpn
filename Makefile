@@ -154,8 +154,8 @@ LABCTL := go run -trimpath -buildvcs=false ./lab/labctl
 
 lab: lab-test ## the lab suite
 
-lab-test: ## the lab's tests, and every package's that need a lab node
-	@$(TEST_UMASK); $(LABCTL) test
+lab-test: ## the lab's tests, and every package's that need a lab node (V=1: each test's time)
+	@$(TEST_UMASK); $(LABCTL) test $(if $(V),-v)
 
 # RUN and SKIP reach labctl unexpanded, so a regexp's $ anchors and $/
 # separators aren't read as make variables.
