@@ -183,8 +183,12 @@ func TestALinkBounceReappliesTheInterface(t *testing.T) {
 			t.Fatalf("Apply configured %+v, want both addresses, an MTU and the link up", want)
 		}
 
-		dev.events <- tun.EventDown
-		dev.events <- tun.EventUp
+		// A bounce can be several events, less than a debounce apart.
+		for range 3 {
+			dev.events <- tun.EventDown
+			dev.events <- tun.EventUp
+			bubble.Pass(50 * time.Millisecond)
+		}
 		bubble.Pass(time.Minute)
 		got := called(t, ifc, 2, "one bounce")[1]
 		again := want

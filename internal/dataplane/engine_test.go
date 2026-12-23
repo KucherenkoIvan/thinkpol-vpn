@@ -74,7 +74,6 @@ type node struct {
 	routes  dataplane.RouteTable                // for EngineConfig.RouteTable
 	standIn func(netmap.BlobKind, string) (netmap.BlobRef, []byte, bool)
 	dns     dataplane.Resolver    // for EngineConfig.DNS
-	mtuHold time.Duration         // for EngineConfig.MTURaiseHold
 	ifc     *fakeInterface        // for EngineConfig.Interface; nil: none
 	more    []transport.Transport // registered beside the network
 	engine  *dataplane.Engine
@@ -133,9 +132,8 @@ func (nd *node) start(t *testing.T, net *memory.Network) {
 	ch := tuntest.NewChannelTUN()
 	cfg := dataplane.EngineConfig{
 		ID: nd.id, Space: testSpace, WireGuardKey: nd.key, Registry: reg, TUN: ch.TUN(), Path: fastPaths, Blobs: nd.blobs, StandIn: nd.standIn, DNS: nd.dns,
-		Forward:      nd.forward,
-		RouteTable:   nd.routes,
-		MTURaiseHold: nd.mtuHold,
+		Forward:    nd.forward,
+		RouteTable: nd.routes,
 	}
 	if nd.ifc != nil {
 		cfg.Interface = nd.ifc

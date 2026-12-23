@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -985,10 +986,11 @@ func TestResolvConfWatchReadsAgainAfterTakingInAChange(t *testing.T) {
 // of space does, and raises a change event, until the returned func lets
 // them succeed. It counts the rewrites tried.
 func failPartway(r *resolvConf, changes chan bool, cut func(content []byte) int) (succeed func(), tries *int) {
-	failing, n := true, 0
+	var succeeds atomic.Bool
+	n := 0
 	r.rewrite = func(path string, f resolvConfFile, content []byte, capped bool) error {
 		n++
-		if !failing {
+		if succeeds.Load() {
 			return rewriteResolvConf(path, f, content, capped)
 		}
 		if err := os.WriteFile(path, content[:cut(content)], 0o644); err != nil {
@@ -997,7 +999,7 @@ func failPartway(r *resolvConf, changes chan bool, cut func(content []byte) int)
 		changes <- false
 		return partialWriteError{errors.New("injected: write failed partway")}
 	}
-	return func() { failing = false }, &n
+	return func() { succeeds.Store(true) }, &n
 }
 
 // A rewrite in place that failed partway can leave the file empty or cut
