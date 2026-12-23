@@ -14,7 +14,11 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-func TestTP353Drip(t *testing.T) {
+func TestTP353Replay(t *testing.T) { tp353(t, "") }
+
+func TestTP353Drip(t *testing.T) { tp353(t, "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20") }
+
+func tp353(t *testing.T, writes string) {
 	l := lab.Start(t, camouflageTopology.WithCleanLinks(
 		"what comes after the site closed makes it reset instead: a lost packet would tell the two servers apart"))
 	router, dev, server := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1)
@@ -54,7 +58,7 @@ func TestTP353Drip(t *testing.T) {
 	from := dev.IPv4(lab.NetDevices)
 	for _, a := range []netip.AddrPort{site, netip.AddrPortFrom(server4, 443)} {
 		c := router.Capture(t, "outbound and tcp port 443")
-		_, err := execResult(dev, 5*time.Minute, "sh", "-c", fmt.Sprintf("for i in $(seq %d); do (cat /tmp/probe; for j in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo xxxxxxxx; done) | nc -w 3 %s %d > /dev/null 2>&1; done", runs, a.Addr(), a.Port()))
+		_, err := execResult(dev, 5*time.Minute, "sh", "-c", fmt.Sprintf("for i in $(seq %d); do (cat /tmp/probe; for j in %s; do echo xxxxxxxx; done) | nc -w 3 %s %d > /dev/null 2>&1; done", runs, writes, a.Addr(), a.Port()))
 		t.Logf("%s: %v", a, err)
 		type conn struct {
 			start time.Time
