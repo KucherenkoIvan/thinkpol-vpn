@@ -28,7 +28,9 @@ const clientAccess = 0x120083
 // its group.
 var pipeSDDL = fmt.Sprintf("O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;%#x;;;IU)", clientAccess)
 
-// servePipe tells every client who the pipe says it is.
+// servePipe tells every client who the pipe says it is, twice: before anything was
+// read from it, when thinkpol asks (package localapi), and after. Windows' own
+// documentation says only the second works.
 func servePipe() (net.Listener, string, error) {
 	l, err := winio.ListenPipe(pipeName, &winio.PipeConfig{SecurityDescriptor: pipeSDDL})
 	if err != nil {
@@ -41,9 +43,9 @@ func servePipe() (net.Listener, string, error) {
 				return
 			}
 			go func() {
-				// Windows knows the client only after something was read from it.
+				before := pipeClient(c)
 				if _, err := c.Read(make([]byte, 1)); err == nil {
-					_, _ = fmt.Fprintf(c, "%s\n", pipeClient(c))
+					_, _ = fmt.Fprintf(c, "%s\n%s\n", before, pipeClient(c))
 				}
 			}()
 		}
@@ -93,23 +95,31 @@ func describeToken(t windows.Token) (string, error) {
 	return fmt.Sprintf("%s administrator=%v", user.User.Sid, member), err
 }
 
+// seenAs is who the server takes a client for, before and after it read from it.
+type seenAs struct{ before, after string }
+
 // dialPipe connects and asks who the server takes this thread for.
-func dialPipe(level winio.PipeImpLevel) (net.Conn, string, error) {
+func dialPipe(level winio.PipeImpLevel) (c net.Conn, who seenAs, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	c, err := winio.DialPipeAccessImpLevel(ctx, pipeName, clientAccess, level)
+	c, err = winio.DialPipeAccessImpLevel(ctx, pipeName, clientAccess, level)
 	if err != nil {
-		return nil, "", err
+		return nil, who, err
 	}
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err = c.Write([]byte{'?'}); err == nil {
-		var who string
-		if who, err = bufio.NewReader(c).ReadString('\n'); err == nil {
-			return c, strings.TrimSpace(who), nil
+	_, err = c.Write([]byte{'?'})
+	in := bufio.NewReader(c)
+	for _, line := range []*string{&who.before, &who.after} {
+		if err == nil {
+			*line, err = in.ReadString('\n')
+			*line = strings.TrimSpace(*line)
 		}
 	}
-	_ = c.Close()
-	return nil, "", err
+	if err != nil {
+		_ = c.Close()
+		return nil, who, err
+	}
+	return c, who, nil
 }
 
 func pipeDescriptor(c net.Conn) (string, error) {
@@ -124,6 +134,7 @@ func checkPipe(r *report) {
 	const (
 		second = "Does a pipe's second connection carry the owner and the access list the first was made with?"
 		caller = "Does the pipe tell who the caller is?"
+		early  = "Does it tell before the caller has said anything, which is when thinkpol asks?"
 	)
 	l, want, err := servePipe()
 	if err != nil {
@@ -132,7 +143,7 @@ func checkPipe(r *report) {
 	}
 	defer func() { _ = l.Close() }()
 	var got [2]string
-	var who string
+	var who seenAs
 	for i := range got { // both stay open: the second is another instance
 		var c net.Conn
 		if c, who, err = dialPipe(winio.PipeImpLevelIdentification); err != nil {
@@ -146,13 +157,16 @@ func checkPipe(r *report) {
 	r.ask(second, got[0] == got[1] && got[1] == want, err, "asked for %s, first %s, second %s", want, got[0], got[1])
 	self, err2 := windows.GetCurrentProcessToken().GetTokenUser()
 	if err2 == nil {
-		r.ask(caller, strings.HasPrefix(who, self.User.Sid.String()+" administrator=true"), err, "%s", who)
+		want := self.User.Sid.String() + " administrator=true"
+		r.ask(caller, who.after == want, err, "%s", who.after)
+		r.ask(early, who.before == want, err, "%s", who.before)
 	}
 	c, who, err := dialPipe(winio.PipeImpLevelAnonymous)
 	if err == nil {
 		_ = c.Close()
 	}
-	r.answer("Is a caller who hides their identity nobody?", err != nil || strings.HasPrefix(who, "nobody"), "%s %s", who, text(err))
+	hidden := strings.HasPrefix(who.before, "nobody") && strings.HasPrefix(who.after, "nobody")
+	r.answer("Is a caller who hides their identity nobody?", err != nil || hidden, "%s; %s; %s", who.before, who.after, text(err))
 }
 
 func checkPipeAsSystem(r *report) {
@@ -184,7 +198,7 @@ func checkPipeAsUser(r *report) {
 			if err == nil {
 				_ = c.Close()
 			}
-			r.answer(client, err == nil && who == self && strings.HasSuffix(who, "administrator=false"), "the user is %s, seen as %s, elevated %v; %s", self, who, user.IsElevated(), text(err))
+			r.answer(client, err == nil && who.after == self && strings.HasSuffix(self, "administrator=false"), "the user is %s, seen as %s, before it said anything as %s, elevated %v; %s", self, who.after, who.before, user.IsElevated(), text(err))
 			return nil
 		})
 	}
