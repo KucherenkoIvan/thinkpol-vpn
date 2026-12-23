@@ -21,7 +21,8 @@ import (
 // registry holds it.
 type nameRule struct {
 	version uint32
-	// names have a leading dot: the domain and every name under it.
+	// names have a leading dot: the domain and every name under it, so a dot
+	// alone is every name.
 	names   []string
 	servers string
 	options uint32
@@ -32,8 +33,12 @@ const ruleToServers = 0x8
 
 func nameRuleFor(c SystemConfig) nameRule {
 	r := nameRule{version: 1, options: ruleToServers}
-	for _, d := range c.Search {
-		r.names = append(r.names, "."+d)
+	if !c.Supplemental {
+		r.names = []string{"."}
+	} else {
+		for _, d := range c.Search {
+			r.names = append(r.names, "."+d)
+		}
 	}
 	var servers []string
 	for _, a := range c.Servers {
@@ -98,7 +103,7 @@ const (
 	windowsSettle = 200 * time.Millisecond
 )
 
-var errPolicyRules = errors.New("this machine's Group Policy has name resolution rules, so Windows ignores the space's")
+var errPolicyRules = errors.New("this machine's Group Policy has name resolution rules, so Windows ignores thinkpol's")
 
 type windowsDNS struct {
 	host windowsHost
@@ -108,7 +113,7 @@ type windowsDNS struct {
 	mu      sync.Mutex
 	cfg     SystemConfig
 	stopped bool
-	err     error // why the space's names may not resolve
+	err     error // why the rule may not hold
 	// upstreams are as last told; readErr is why the last read failed.
 	upstreams []netip.Addr
 	readErr   error
@@ -139,10 +144,10 @@ func setWindowsDNS(h windowsHost, c SystemConfig) (*windowsDNS, error) {
 
 func checkWindows(c SystemConfig) error {
 	switch {
-	case !c.Supplemental:
-		return fmt.Errorf("dns: every name through the node isn't built on Windows yet: %w", errors.ErrUnsupported)
 	case len(c.Servers) == 0:
 		return errors.New("dns: no resolver address to point the system at")
+	case !c.Supplemental:
+		return nil
 	}
 	return checkSupplemental(c)
 }
@@ -164,7 +169,7 @@ func (s *windowsDNS) apply() error {
 		return err
 	}()
 	if s.err != nil && s.cfg.Log != nil && (before == nil || before.Error() != s.err.Error()) {
-		s.cfg.Log.Warn("DNS: the space's names may not resolve", "err", s.err)
+		s.cfg.Log.Warn("DNS: Windows may not ask the node", "err", s.err)
 	}
 	return s.err
 }
@@ -245,8 +250,14 @@ func (s *windowsDNS) Problem() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var errs []error
-	if s.err != nil {
+	switch {
+	case s.err == nil:
+	case s.cfg.Supplemental:
 		errs = append(errs, fmt.Errorf("%w: %v", ErrNamesUnresolved, s.err))
+	case errors.Is(s.err, errPolicyRules):
+		errs = append(errs, unprotected(errPolicyRules.Error(), nil))
+	default:
+		errs = append(errs, unprotected("Windows' rule for names isn't in place", s.err))
 	}
 	if err := staleUpstreams(s.untold); err != nil {
 		errs = append(errs, err)

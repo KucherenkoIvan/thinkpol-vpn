@@ -2252,7 +2252,7 @@ type DiagGuard struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Unreadable string                 `protobuf:"bytes,1,opt,name=unreadable,proto3" json:"unreadable,omitempty"`
 	// "nftables table inet thinkpol-guard", "pf anchor
-	// com.apple/000.thinkpol".
+	// com.apple/000.thinkpol", on Windows its WFP sublayer.
 	Where string `protobuf:"bytes,2,opt,name=where,proto3" json:"where,omitempty"`
 	// The host holds the guard (the table exists; the anchor lists rules).
 	// Unset, and left out of the JSON, when that couldn't be told (the
@@ -2673,11 +2673,12 @@ func (x *DiagGuardRules) GetRules() []*DiagGuardRule {
 // with its counters.
 type DiagGuardRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The nftables chain (Linux).
+	// The nftables chain (Linux) or the WFP layer (Windows).
 	Chain string `protobuf:"bytes,1,opt,name=chain,proto3" json:"chain,omitempty"`
 	// pfctl's line (macOS); on Linux the expressions rendered nft-like
 	// (raw payloads as `@nh,192,128`; an expression it doesn't know shows
-	// as its type).
+	// as its type); on Windows a WFP filter, another program's that may
+	// decide before the guard's included, which says so.
 	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	// The rule has counters (Linux: a counter expression).
 	Counted bool   `protobuf:"varint,3,opt,name=counted,proto3" json:"counted,omitempty"`

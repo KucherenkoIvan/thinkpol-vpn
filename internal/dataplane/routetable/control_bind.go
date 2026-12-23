@@ -1,3 +1,5 @@
+//go:build darwin || windows
+
 package routetable
 
 import (
@@ -16,7 +18,8 @@ var physicalInterface = netcfg.DefaultInterface
 // default route the socket fails to open rather than loop through the tunnel.
 // A bound socket reaches only destinations whose own route is on that
 // interface: the primary interface has no scoped default route, so for one the
-// split routes send into the utun the kernel answers EHOSTUNREACH.
+// split routes send into the utun the kernel answers EHOSTUNREACH. Windows looks
+// up a bound socket's routes on its interface alone, default route included.
 func SocketControl() func(network, address string, c syscall.RawConn) error {
 	return ifbind.Control(func(ipv6 bool) (ifbind.Interface, error) {
 		f := netcfg.IPv4

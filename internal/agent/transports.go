@@ -25,7 +25,7 @@ type TransportOptions struct {
 //
 // MarkSockets makes every link's socket bypass the TUN however the route table
 // routes its destination: routetable.Mark on Linux, bound to the physical
-// interface on macOS. A server's workers don't mark: their namespaces route
+// interface on macOS and Windows. A server's workers don't mark: their namespaces route
 // nothing into the TUN, and marking needs CAP_NET_ADMIN over the namespace.
 func Transports(o TransportOptions) (*transport.Registry, error) {
 	var uo udp.Options

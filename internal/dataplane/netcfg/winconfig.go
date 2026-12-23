@@ -3,6 +3,7 @@
 package netcfg
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -48,6 +49,9 @@ type winIfc struct {
 	// mtu is what both families have, or 0 where they differ and shouldn't.
 	mtu int
 	up  bool
+	// connected: it has a carrier. Windows may keep the routes of one that
+	// hasn't.
+	connected, loopback bool
 	// ours: the adapter the agent made, by its GUID (AdapterGUID).
 	ours bool
 	// metric4 and metric6 are what Windows adds to a route's own metric.
@@ -77,9 +81,15 @@ type winKernel interface {
 	watch(ctx context.Context, events *watchTally) (<-chan struct{}, error)
 }
 
+// uplinkMetric is the metric of thinkpol's routes outside its adapter, and how
+// they are told from another program's, after a crash too: the number Linux's
+// table and mark have. Nothing of its own needs a low one: a direct route wins
+// by its length.
+const uplinkMetric = 0x7470
+
 // windowsConfigurator tells its own by the adapter: the agent made it, so the
 // overlay's owner has every address there, and the route table's every route a
-// program added. Neither needs a record, and both go when the adapter does.
+// program added; those outside it, by uplinkMetric. Neither needs a record.
 type windowsConfigurator struct {
 	mu     sync.Mutex
 	k      winKernel
@@ -100,8 +110,8 @@ func (c *windowsConfigurator) check(cfg Config) error {
 		return fmt.Errorf("netcfg: policy rules on windows: %w", errors.ErrUnsupported)
 	}
 	for _, r := range cfg.Routes {
-		if c.owner != OwnerRouteTable || r != (Route{Dst: r.Dst, Interface: r.Interface}) {
-			return fmt.Errorf("netcfg: %v's route %v: on windows only the route table's into the TUN: %w", c.owner, r, errors.ErrUnsupported)
+		if c.owner != OwnerRouteTable || r.Interface == "" || r != (Route{Dst: r.Dst, Interface: r.Interface, Gateway: r.Gateway}) {
+			return fmt.Errorf("netcfg: %v's route %v: on windows only the route table's, by interface and gateway: %w", c.owner, r, errors.ErrUnsupported)
 		}
 	}
 	return nil
@@ -171,8 +181,11 @@ func (c *windowsConfigurator) view() (winView, error) {
 
 // ownRoute is whether r is this owner's.
 func (c *windowsConfigurator) ownRoute(v winView, r winRoute) bool {
+	if c.owner != OwnerRouteTable || r.system {
+		return false
+	}
 	l, err := v.byIndex(r.index)
-	return c.owner == OwnerRouteTable && err == nil && l.ours && !r.system
+	return r.metric == uplinkMetric || err == nil && l.ours
 }
 
 func (c *windowsConfigurator) apply(ctx context.Context, cfg Config, u *undoLog) error {
@@ -191,6 +204,9 @@ func (c *windowsConfigurator) apply(ctx context.Context, cfg Config, u *undoLog)
 	p, err := planRoutes(cfg.Routes, v.routes, func(r winRoute) bool { return c.ownRoute(v, r) },
 		func(r Route) (winRoute, error) {
 			l, err := v.byName(r.Interface)
+			if r.Gateway.IsValid() {
+				return winRoute{dst: r.Dst, gw: r.Gateway, index: l.index, metric: uplinkMetric}, err
+			}
 			if err == nil && !l.ours {
 				err = fmt.Errorf("netcfg: route %v: %s is not thinkpol's adapter: %w", r, r.Interface, ErrConflict)
 			}
@@ -263,14 +279,55 @@ func (c *windowsConfigurator) delRoute(cur winRoute, u *undoLog) error {
 	return nil
 }
 
-// DefaultRoute is for direct destinations, which only the mode tunnel has.
+// uplink is the family's default route that leads out of the machine: the
+// lowest metric of those with a gateway. One without is another VPN's, or a
+// dialled connection's (PPPoE), taken when there is no other.
+func (v winView) uplink(f Family) (best winRoute, l winIfc, err error) {
+	found := false
+	for _, r := range v.routes {
+		ifc, err := v.byIndex(r.index)
+		if err != nil || r.dst.Bits() != 0 || FamilyOf(r.dst.Addr()) != f || !ifc.connected || ifc.ours {
+			continue
+		}
+		if !found || cmp.Or(
+			compareBool(r.gw.IsUnspecified(), best.gw.IsUnspecified()),
+			cmp.Compare(winMetric(r.metric, ifc.metric(f)), winMetric(best.metric, l.metric(f))),
+			cmp.Compare(r.index, best.index), r.gw.Compare(best.gw)) < 0 {
+			best, l, found = r, ifc, true
+		}
+	}
+	if !found {
+		return best, l, fmt.Errorf("%w (%v)", ErrNoDefaultRoute, f)
+	}
+	return best, l, nil
+}
+
+func compareBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case b:
+		return -1
+	}
+	return 1
+}
+
+func winRouteOf(r winRoute, l winIfc) Route {
+	out := Route{Dst: r.dst, Interface: l.name}
+	if !r.gw.IsUnspecified() {
+		out.Gateway = r.gw
+	}
+	return out
+}
+
+// DefaultRoute: Survey has the same, and nothing asks this alone.
 func (c *windowsConfigurator) DefaultRoute(context.Context, Family) (Route, error) {
 	return Route{}, fmt.Errorf("netcfg: the default route on windows: %w", errors.ErrUnsupported)
 }
 
-// Survey's Held are the foreign host routes that take their address ahead of
-// ours to it, or could: Windows takes the lowest metric, the interface's
-// included, and doesn't say which of two equal ones it takes.
+// Survey's Held are the foreign routes that take their destination ahead of ours
+// to it, or could: Windows takes the lowest metric, the interface's included,
+// and doesn't say which of two equal ones it takes.
 func (c *windowsConfigurator) Survey(ctx context.Context) (Survey, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -288,22 +345,50 @@ func (c *windowsConfigurator) Survey(ctx context.Context) (Survey, error) {
 	for _, l := range v.ifcs {
 		s.Links = append(s.Links, Link{Name: l.name, Up: l.up})
 	}
-	tun, err := v.ifc(func(i winIfc) bool { return i.ours })
-	if err != nil {
-		return s, nil // no TUN: nothing of ours to be ahead of
+	uplinks := map[Family]int{}
+	for _, f := range []Family{IPv4, IPv6} {
+		if r, l, err := v.uplink(f); err == nil {
+			s.Defaults, uplinks[f] = append(s.Defaults, winRouteOf(r, l)), l.index
+		}
 	}
+	tun, err := v.ifc(func(i winIfc) bool { return i.ours })
+	hasTUN := err == nil
 	for _, r := range v.routes {
 		l, err := v.byIndex(r.index)
 		f := FamilyOf(r.dst.Addr())
-		if err != nil || r.index == tun.index || r.dst.Bits() != r.dst.Addr().BitLen() {
+		// IPv6 link-local is each link's own: the TUN has the same route, and a
+		// program names the link it means.
+		if err != nil || !l.connected || l.loopback || l.ours || c.ownRoute(v, r) || r.dst.Addr().IsMulticast() ||
+			f == IPv6 && r.dst.Addr().IsLinkLocalUnicast() {
 			continue
 		}
-		if winMetric(r.metric, l.metric(f)) <= uint64(tun.metric(f)) {
+		if r.dst.Bits() == 0 {
+			if r.gw.IsUnspecified() && l.index != uplinks[f] {
+				s.FullTunnels = append(s.FullTunnels, l.name)
+			}
+			continue
+		}
+		if r.dst.Bits() == 1 {
+			s.FullTunnels = append(s.FullTunnels, l.name)
+		}
+		if hasTUN && winMetric(r.metric, l.metric(f)) <= uint64(tun.metric(f)) {
 			s.Held = append(s.Held, r.dst)
 		}
+		if r.system && r.gw.IsUnspecified() {
+			s.OnLink = append(s.OnLink, r.dst)
+		} else {
+			s.Routes = append(s.Routes, winRouteOf(r, l))
+		}
 	}
-	slices.SortFunc(s.Held, comparePrefixes)
-	s.Held = slices.Compact(s.Held)
+	for _, ps := range []*[]netip.Prefix{&s.Held, &s.OnLink} {
+		slices.SortFunc(*ps, comparePrefixes)
+		*ps = slices.Compact(*ps)
+	}
+	slices.SortFunc(s.Routes, func(a, b Route) int {
+		return cmp.Or(comparePrefixes(a.Dst, b.Dst), cmp.Compare(a.String(), b.String()))
+	})
+	slices.Sort(s.FullTunnels)
+	s.FullTunnels = slices.Compact(s.FullTunnels)
 	return s, nil
 }
 

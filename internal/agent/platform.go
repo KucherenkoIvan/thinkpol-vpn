@@ -40,7 +40,7 @@ type WorkerHost struct {
 // DeviceHost is what only a device's data plane uses of the host; a server's worker
 // never gets one. Every func is set.
 type DeviceHost struct {
-	// NewGuard returns nil where the host has no leak guard yet (Windows).
+	// NewGuard returns nil where the host has no leak guard yet.
 	NewGuard func() routetable.Guard
 	// A nil guard is none.
 	NewRouteTable func(log *slog.Logger, guard routetable.Guard) (RouteEnforcer, error)
