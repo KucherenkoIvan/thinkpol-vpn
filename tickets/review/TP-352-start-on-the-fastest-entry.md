@@ -45,3 +45,5 @@ In the lab, a device whose first entry has the slow way onward is on the other o
 ## Log
 - 2026-12-23 created in backlog, from a spike
 - 2026-12-23 backlog → in-progress — owner: agent-tp-352, branch: tp-352-fastest-entry
+- 2026-12-23 built and reviewed. The review found two starts that stayed on the slow entry: a restarted device behind a relay that still followed its last session, and a network whose slower entry came up first. Both are fixed. A change of network was tested only in the simulation, not in the lab or on a real device.
+- 2026-12-23 in-progress → review
