@@ -1056,7 +1056,7 @@ func settledGoroutines() int {
 
 // letGoroutinesEnd sleeps: nothing says when a goroutine of a real socket's has
 // ended.
-func letGoroutinesEnd() { time.Sleep(20 * time.Millisecond) }
+func letGoroutinesEnd() { time.Sleep(20 * time.Millisecond) } //nolint:forbidigo // see above
 
 func testAcceptContext(t *testing.T, h Harness) {
 	e := newEnv(t, h, h.peer())
