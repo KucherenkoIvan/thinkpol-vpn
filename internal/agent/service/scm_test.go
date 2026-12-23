@@ -198,7 +198,6 @@ func TestInstallUnderWindows(t *testing.T) {
 	}
 }
 
-// Windows lets every user send a service controls of its own, unless told not to.
 // Diag has the state and the definition as Windows holds them, a hand's change too.
 func TestDiagHasTheServiceAsWindowsHoldsIt(t *testing.T) {
 	h := newFakeHost(t)
@@ -217,6 +216,7 @@ func TestDiagHasTheServiceAsWindowsHoldsIt(t *testing.T) {
 	}
 }
 
+// Windows lets every user send a service controls of its own, unless told not to.
 func TestOnlyAdministratorsStopTheAgentForGood(t *testing.T) {
 	h := newFakeHost(t)
 	in, _ := h.installer(SCM{})

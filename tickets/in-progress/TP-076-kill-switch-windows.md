@@ -35,9 +35,9 @@ On the owner's machine, with the kill switch on: killing the agent or the server
 
 ### The session on Windows, about 15 minutes
 
-Every block is **PowerShell run as administrator** (Windows PowerShell 5.1), over ssh from a machine on the same LAN. The kill switch cuts ssh too, so allow-LAN stays on but in step 6, which runs by itself and undoes itself. Other VPN programs' tunnels are off. If ssh is lost, wait: step 6 gives it back after a minute or two, step 0 after 40.
+Every block is **PowerShell run as administrator** (Windows PowerShell 5.1), over ssh from a machine on the same LAN. The kill switch cuts ssh too, so allow-LAN stays on but in step 6, which runs by itself and undoes itself. Other VPN programs' tunnels are off. If ssh is lost, wait: step 6 gives it back after a minute or two, step 0 after 40. When many direct routes go, Windows takes its network for a Public one for about a second, and its own firewall may cut ssh: that isn't the kill switch.
 
-Names: `<public-ip>` is an address on the internet that answers over HTTP and that no rule sends direct, `<big-file>` a download of 100 MB or more over `http://` from an address (not a name), `<router>` the LAN router's address, `<entry>:<port>` a server's address and its `reality` port, `<entries>` all the servers' addresses with commas between, `<id>` the real adapter's Id in `pktmon list`.
+Names: `<public-ip>` is an address on the internet that answers over HTTPS and that no rule sends direct, `<big-file>` a download of 100 MB or more at `https://` and such an address (not a name), `<router>` the LAN router's address, `<entry>:<port>` a server's address and its `reality` port, `<entries>` all the servers' addresses with commas between, `<id>` the real adapter's Id in `pktmon list`.
 
 0. **A way back**, in case the PC can't be reached: in 40 minutes Windows takes thinkpol down by itself.
    ```powershell
@@ -50,18 +50,32 @@ Names: `<public-ip>` is an address on the internet that answers over HTTP and th
    ```powershell
    @'
    $page = '<public-ip>'; $router = '<router>'; $entry = '<entry>:<port>'; $file = '<big-file>'; $nic = '<id>'
+   # A name each time: thinkpol's resolver remembers what it was asked.
+   $names = 'example.net','example.org','example.com','iana.org','ietf.org','rfc-editor.org','kernel.org','gnu.org'; $asked = 0
    function probe {
      Clear-DnsClientCache
-     "page    " + (curl.exe -s -m 5 -o NUL -w "%{http_code}" "http://$page/")
-     "page 6  " + (curl.exe -s -m 5 -o NUL -w "%{http_code}" "http://[2001:db8::1]/")
-     "lookup  " + [bool](Resolve-DnsName example.net -Type A -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue)
-     "router's lookup " + [bool](Resolve-DnsName example.net -Type A -Server $router -QuickTimeout -ErrorAction SilentlyContinue)
+     $name = $names[$script:asked++ % $names.Count]
+     "page    " + (curl.exe -s -k --ssl-no-revoke -m 5 -o NUL -w "%{http_code}" "https://$page/")
+     "page 6  " + (curl.exe -s -k --ssl-no-revoke -m 5 -o NUL -w "%{http_code}" "https://[2001:db8::1]/")
+     "lookup  " + [bool](Resolve-DnsName $name -Type A -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue)
+     "router's lookup, UDP " + (askRouter)
+     "router's lookup, TCP " + (curl.exe -s -m 5 -o NUL -w "%{time_connect}" "http://${router}:53/")
      "ping    " + (Test-Connection $page -Count 1 -Quiet)
      "LAN     " + (Test-Connection $router -Count 1 -Quiet)
-     "entry   " + (curl.exe -s -m 5 -o NUL -w "%{time_connect}" "http://$entry/")
+     "entry   " + (curl.exe -s -k --ssl-no-revoke -m 5 -o NUL -w "%{time_connect}" "https://$entry/")
    }
-   # Ends by itself 10 seconds after nothing more arrives, or after 60.
-   $download = { param($u) curl.exe -s -m 60 --limit-rate 20k --speed-limit 1 --speed-time 10 -o NUL -w "download: %{size_download} bytes in %{time_total} s" $u }
+   # By hand: Resolve-DnsName -Server would go where thinkpol's name rule says.
+   function askRouter {
+     [byte[]]$q = @(0,1,1,0,0,1,0,0,0,0,0,0,7) + [Text.Encoding]::ASCII.GetBytes('example') + @(3) + [Text.Encoding]::ASCII.GetBytes('net') + @(0,0,1,0,1)
+     $u = New-Object Net.Sockets.UdpClient; $u.Client.ReceiveTimeout = 3000
+     $from = New-Object Net.IPEndPoint ([Net.IPAddress]::Any, 0)
+     try { [void]$u.Send($q, $q.Length, $router, 53); $u.Receive([ref]$from).Length -gt 0 } catch { $false } finally { $u.Close() }
+   }
+   # Ends by itself 10 seconds after nothing more arrives, or after 90.
+   function download {
+     Start-Process curl.exe -WindowStyle Hidden -PassThru -RedirectStandardOutput C:\tp076\download.txt -ArgumentList ('-s -k --ssl-no-revoke -m 90 --limit-rate 20k --speed-limit 1 --speed-time 10 -o NUL -w "%{size_download} bytes in %{time_total} s" ' + $file)
+   }
+   function ended($d) { $d.WaitForExit(); Get-Content C:\tp076\download.txt }
    function wire($name) {
      pktmon etl2txt "$name.etl" --out "$name.txt" | Out-Null; pktmon etl2pcap "$name.etl" --out "$name.pcapng" | Out-Null
      Select-String "$name.txt" -Pattern '(\S+) > (\S+?): ' | ForEach-Object { $_.Matches[0].Groups[1].Value + ' > ' + $_.Matches[0].Groups[2].Value } | Group-Object | Sort-Object Count -Descending | Select-Object Count, Name
@@ -69,32 +83,38 @@ Names: `<public-ip>` is an address on the internet that answers over HTTP and th
    '@ | Set-Content probe.ps1
    . .\probe.ps1
    ```
-1. **The program, connected.** `make build-windows` on the development machine, `bin/thinkpol.exe` into `C:\tp076`. `config.json` says `"mode": "tunnel"` ([TP-334](../review/TP-334-windows-tunnel-mode.md), step 1).
+1. **The program, and connections open from before the tunnel.** `make build-windows` on the development machine, `bin/thinkpol.exe` into `C:\tp076`. `config.json` says `"mode": "tunnel"` ([TP-334](../review/TP-334-windows-tunnel-mode.md), step 1). The download starts without the tunnel, so it stays on the real adapter once connected (RR21), until the kill switch cuts it.
    ```powershell
    Unblock-File .\thinkpol.exe
    .\thinkpol.exe service install
-   thinkpol allow-lan on
-   thinkpol split-tunnel off
-   thinkpol connect; Start-Sleep 10
-   thinkpol status
+   thinkpol kill-switch off; thinkpol disconnect; thinkpol allow-lan on; thinkpol split-tunnel space; Start-Sleep 3
+   $d = download; Start-Sleep 5
+   thinkpol connect; Start-Sleep 15
+   "still open: " + -not $d.HasExited
+   pktmon start --capture --comp $nic --pkt-size 128 --file-name C:\tp076\before.etl
    thinkpol kill-switch on
+   ended $d
+   pktmon stop; wire before
+   ```
+   Expect `still open: True`, then an end some 35 seconds after the start, not 90. In the list: the servers' addresses, the LAN's own chatter (ARP, DHCP, this ssh connection, `224.0.0.*`, `239.*`, `ff02::*`, `fe80::*`), what the space's rules send direct, and **from** the download's server packets that nothing answers. Nothing **to** it after the first second. If the PC runs a browser or a messenger, their old connections end the same way and are made anew through the tunnel.
+
+   Then all of it through the tunnel:
+   ```powershell
+   thinkpol split-tunnel off; Start-Sleep 5
    thinkpol status; probe
    thinkpol diag > diag-connected.txt
    ```
-   Expect `health: ok` both times (no `kill_switch_unsupported`), a page's code, `000` for `page 6`, True for the lookup, the ping and the LAN, **False for the router's lookup**, and an entry time above 0. A failure names a Windows call and a number: copy it. In `diag-connected.txt` look at `kill_switch` (its filters, `everything else` last) and `service` (running, starts with Windows).
+   Expect `health: ok` (no `kill_switch_unsupported`), a page's code, `000` for `page 6`, True for the lookup, the ping and the LAN, **False and 0 for the router's lookups**, and an entry time above 0. A failure names a Windows call and a number: copy it. In `diag-connected.txt` look at `kill_switch` (its filters, `everything else` last) and `service` (running, starts with Windows).
 2. **A connection made to the PC through the tunnel lives on**: the kill switch is put in anew every 10 seconds, and Windows asks about open connections each time. From another node of the space, `ssh <the PC's address in the space>` (Windows' own firewall must let it in) and let it sit for 40 seconds, then type. Expect it to answer. If nothing on the PC takes connections, `ping -n 40` from there instead.
-3. **Disconnected, the switch on, and a connection open from before.**
+3. **Disconnected, the switch on.**
    ```powershell
-   thinkpol kill-switch off; thinkpol disconnect; Start-Sleep 3
-   $j = Start-Job $download -ArgumentList $file; Start-Sleep 8
    pktmon start --capture --comp $nic --pkt-size 128 --file-name C:\tp076\down.etl
-   thinkpol kill-switch on; Start-Sleep 3
+   thinkpol disconnect; Start-Sleep 3
    probe
-   Receive-Job $j -Wait
    pktmon stop; wire down
    thinkpol status; thinkpol diag > diag-down.txt
    ```
-   Expect `000`, `000`, False, False, False, True for the LAN and an entry time above 0. The download ends after about 20 seconds, not 60. In the list: the servers' addresses, the LAN's own chatter (ARP, DHCP, this ssh connection, `224.0.0.*`, `239.*`, `ff02::*`, `fe80::*`), and **from** the download's server a few packets that nothing answers. Nothing **to** it after the first second, nothing to `<public-ip>` or `2001:db8::1`, no port 53 or 853. If the list is empty, or anything else is in it, keep `down.pcapng`.
+   Expect `000`, `000`, False, False, 0, False, True for the LAN and an entry time above 0. In the list the servers' addresses and the LAN's own chatter; nothing to `<public-ip>` or `2001:db8::1`, no port 53 or 853. If the list is empty, or anything else is in it, keep `down.pcapng`.
 4. **The servers out of reach.** Windows' own firewall keeps the PC from them:
    ```powershell
    thinkpol connect; Start-Sleep 10; probe
@@ -106,21 +126,21 @@ Names: `<public-ip>` is an address on the internet that answers over HTTP and th
    Remove-NetFirewallRule -DisplayName tp076
    Start-Sleep 30; thinkpol status; probe
    ```
-   Expect step 1's answers first; then no link up, `000`, `000`, False, False, False, True, and 0 for the entry; at the end step 1's again without a command. The list is as in step 3, without the servers.
+   Expect step 1's answers first; then no link up, `000`, `000`, False, False, 0, False, True, and 0 for the entry; at the end step 1's again without a command. The list is as in step 3, without the servers.
 5. **The agent killed while connected.** The service is disabled first, or it is back in 5 seconds.
    ```powershell
-   $j = Start-Job $download -ArgumentList $file; Start-Sleep 8
+   $d = download; Start-Sleep 8
    sc.exe config thinkpol start= disabled
    taskkill /F /IM thinkpol.exe; Start-Sleep 2
    pktmon start --capture --comp $nic --pkt-size 128 --file-name C:\tp076\killed.etl
    probe
    thinkpol diag > diag-killed.txt
-   Receive-Job $j -Wait
+   ended $d
    pktmon stop; wire killed
    sc.exe config thinkpol start= auto; sc.exe start thinkpol; Start-Sleep 20
    thinkpol status
    ```
-   Expect step 3's answers, the download over before its 60 seconds, and at the end a connected agent with no `connect` typed. The list is as in step 3, without the download's server. `diag-killed.txt` says the agent isn't running, and has the kill switch's filters and the service, stopped and not starting with Windows. (The LAN answers here even without allow-LAN: the split tunnel sends it direct, and what is direct stays so until the next start, RR18.)
+   Expect step 3's answers, the download over before its 90 seconds, and at the end a connected agent with no `connect` typed. The list is as in step 3. `diag-killed.txt` says the agent isn't running, and has the kill switch's filters and the service, stopped and not starting with Windows. (The LAN answers here even without allow-LAN: the split tunnel sends it direct, and what is direct stays so until the next start, RR18.)
 6. **Without allow-LAN**, disconnected and the agent killed. ssh stops answering for a minute or two. As a task of Windows' own, so that it outlives the connection:
    ```powershell
    @'
@@ -151,8 +171,19 @@ Names: `<public-ip>` is an address on the internet that answers over HTTP and th
    Get-Content alone.log; wire alone
    thinkpol connect; Start-Sleep 10; probe
    ```
-   Expect twice `000`, `000`, False, False, False, **False for the LAN**, and an entry time above 0. In the list the servers' addresses, ARP, DHCP and multicast on the link; the other LAN machines' packets, this ssh connection's among them, only **to** the PC. At the end step 1's answers.
-7. **An update with the switch on, then off.** The same program again stands for the update:
+   Expect twice `000`, `000`, False, False, 0, False, **False for the LAN**, and an entry time above 0. In the list the servers' addresses, ARP, DHCP and multicast on the link; the other LAN machines' packets, this ssh connection's among them, only **to** the PC. At the end step 1's answers.
+7. **What a country's list costs.** With `domestic-direct` the kill switch is in place even while off, and all its addresses go in anew every 10 seconds, in four places a family:
+   ```powershell
+   thinkpol split-tunnel domestic-direct; Start-Sleep 20
+   thinkpol status
+   $bfe = (Get-CimInstance Win32_Service -Filter "Name='BFE'").ProcessId; $agent = (Get-Process thinkpol).Id
+   $before = Get-Process -Id $bfe, $agent | Select-Object Id, CPU
+   Test-Connection $page -Count 60 | Measure-Object ResponseTime -Average -Maximum
+   $before; Get-Process -Id $bfe, $agent | Select-Object Id, ProcessName, CPU
+   thinkpol split-tunnel off
+   ```
+   Expect `health: ok`, 60 answers, a maximum near the average, and a few seconds of CPU at most between the two lists. More than that, or a `kill_switch_not_enforced`: write the numbers down. The first to go then are the forwarded packets' filters, half of the addresses.
+8. **An update with the switch on, then off.** The same program again stands for the update:
    ```powershell
    .\thinkpol.exe service install
    Start-Sleep 15; thinkpol status; probe
@@ -160,8 +191,8 @@ Names: `<public-ip>` is an address on the internet that answers over HTTP and th
    probe
    thinkpol diag > diag-off.txt
    ```
-   Expect step 1's answers after the update. After `disconnect`: a page's code and True for everything but `page 6`, the router's lookup too; `diag-off.txt` has no filter under `guard` or `kill_switch`, but for other programs'.
-8. **`rollback` leaves nothing.**
+   Expect step 1's answers after the update. After `disconnect`: a page's code and True or a time for everything but `page 6`, the router's lookups too (TCP if it answers there); `diag-off.txt` has no filter under `guard` or `kill_switch`, but for other programs'.
+9. **`rollback` leaves nothing.**
    ```powershell
    thinkpol kill-switch on; thinkpol connect; Start-Sleep 10
    sc.exe config thinkpol start= disabled
@@ -170,8 +201,8 @@ Names: `<public-ip>` is an address on the internet that answers over HTTP and th
    probe
    netsh wfp show filters file=filters.xml | Out-Null; (Select-String filters.xml -Pattern "<name>thinkpol" -AllMatches).Count
    ```
-   Expect `none left:` lines, step 7's last answers and `0`.
-9. **Undo.**
+   Expect `none left:` lines, step 8's last answers and `0`.
+10. **Undo.**
    ```powershell
    sc.exe config thinkpol start= auto; sc.exe start thinkpol; Start-Sleep 10
    thinkpol kill-switch off; thinkpol allow-lan off; thinkpol status

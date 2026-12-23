@@ -542,7 +542,8 @@
 // its filters, the first that matches winning, on every desktop OS for the
 // tests; wfp_windows.go puts them in through tailscale/wf. The kill switch
 // (below) is a second sublayer made by the same code, and a flow must pass
-// both.
+// both. A list of addresses longer than 10,000, as many as a filter was seen to
+// take, is split across filters.
 //
 //	permit  loopback
 //	permit  thinkpol.exe, by its file
@@ -780,8 +781,8 @@
 // place Windows asks at, the flows open before it, whoever began them, are
 // asked about again at their next packet.
 //
-// After a crash the set stays as it was, as on macOS: the TUN's filter names
-// an adapter that is gone, and the direct destinations stay reachable until
+// After a crash the set stays as it was, as on macOS: the TUN's filters name
+// an adapter that is gone, by its LUID and its index, and the direct destinations stay reachable until
 // the next start narrows them (RESIDUAL-RISKS.md RR18). A restart of Windows
 // clears it (RR77).
 //

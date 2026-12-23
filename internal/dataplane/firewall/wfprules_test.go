@@ -3,6 +3,7 @@
 package firewall
 
 import (
+	"errors"
 	"net/netip"
 	"slices"
 	"testing"
@@ -113,6 +114,10 @@ func TestWindowsGuardLetsOutOnlyWhatMayGoAroundTheTunnel(t *testing.T) {
 		{"a peer past the tunnel over IPv6, though direct", wfpFlow{who: "app", to: "fd12:3456:789a::9", port: 22}, false},
 		{"a lease from a server in the space's range", wfpFlow{who: "app", to: "100.64.0.1", port: 67, inbound: true}, true},
 	})
+	// The TUN not found: nothing passes for it, whatever adapter it is.
+	if f := (wfpFlow{who: "app", tun: true, to: "2001:db8::80", port: 443}); f.passes(guardFilters(routetable.Exempt{})) {
+		t.Error("without a TUN IPv6 passes")
+	}
 	// Before the first map there may be no overlay: no rule for it, rather than
 	// one that takes everything.
 	if f := (wfpFlow{who: "app", to: "203.0.113.80", port: 443}); !f.passes(guardFilters(routetable.Exempt{TUN: "thinkpol"})) {
@@ -237,19 +242,38 @@ func TestTheWindowsGuardAndKillSwitchLeaveEachOtherRoom(t *testing.T) {
 	}
 }
 
-// More filters than names, and Windows' half refuses the set.
-func TestWindowsHasNamesForEveryFilter(t *testing.T) {
-	both := addresses(t, "192.0.2.0/24", "2001:db8:d::/48")
-	for set, rules := range map[string][]wfpRule{
-		"the guard":       guardFilters(routetable.Exempt{TUN: "thinkpol", Direct: both, Overlay: both.Prefixes()}),
-		"the kill switch": killSwitchFilters(KillSwitchRules{TUN: "thinkpol", Allow: both, Direct: both}),
-	} {
-		n := 0
-		for _, r := range rules {
-			n += len(r.layers)
+// Two countries' lists: no filter has more addresses than Windows was seen to take,
+// none is lost, and there is a name for each filter (Windows' half refuses more).
+func TestWindowsTakesACountrySizedSet(t *testing.T) {
+	var b lists.Builder
+	const n = 25_000
+	for i := range uint32(n) {
+		v4 := netip.AddrFrom4([4]byte{byte(20 + i>>15), byte(i >> 7), byte(i << 1), 0})
+		v6 := netip.AddrFrom16([16]byte{0x20, 0x01, 0x0d, 0xb8, byte(i >> 7), byte(i << 1)})
+		if err := errors.Join(b.AddPrefix(netip.PrefixFrom(v4, 24)), b.AddPrefix(netip.PrefixFrom(v6, 48))); err != nil {
+			t.Fatal(err)
 		}
-		if n > wfpSlots {
-			t.Errorf("%s has %d filters, and names for %d", set, n, wfpSlots)
+	}
+	direct, _ := b.Build()
+	for set, rules := range map[string][]wfpRule{
+		"the guard":       guardFilters(routetable.Exempt{TUN: "thinkpol", Direct: direct, Overlay: mustPrefixes("100.64.0.0/24", "fd12:3456:789a::/48")}),
+		"the kill switch": killSwitchFilters(KillSwitchRules{TUN: "thinkpol", Allow: addresses(t, "198.51.100.7/32"), Direct: direct}),
+	} {
+		filters, held := 0, 0
+		for _, r := range rules {
+			filters += len(r.layers)
+			if len(r.to) > wfpAddresses || len(r.from) > wfpAddresses {
+				t.Errorf("%s: %q has %d addresses", set, r.name, len(r.to)+len(r.from))
+			}
+			if slices.Contains(r.layers, connect6) && !r.block {
+				held += len(r.to)
+			}
+		}
+		if filters > wfpSlots {
+			t.Errorf("%s has %d filters, and names for %d", set, filters, wfpSlots)
+		}
+		if held < n {
+			t.Errorf("%s lets out %d of %d IPv6 ranges", set, held, n)
 		}
 	}
 }

@@ -57,7 +57,10 @@ func NewIPv6Guard() IPv6Guard { return IPv6Guard{} }
 
 // Apply: without the TUN nothing passes into it, and the error has it tried again.
 func (IPv6Guard) Apply(_ context.Context, e routetable.Exempt) error {
-	tun, tunErr := netcfg.AdapterLUID(e.TUN)
+	tun, tunErr := findTUN(e.TUN)
+	if tunErr != nil {
+		e.TUN = ""
+	}
 	return errors.Join(tunErr, guardSet.apply(guardFilters(e), tun))
 }
 
@@ -76,10 +79,12 @@ type KillSwitch struct{}
 func NewKillSwitch() KillSwitch { return KillSwitch{} }
 
 func (KillSwitch) Apply(_ context.Context, r KillSwitchRules) error {
-	var tun uint64
+	var tun adapter
 	var tunErr error
 	if r.TUN != "" {
-		tun, tunErr = netcfg.AdapterLUID(r.TUN)
+		if tun, tunErr = findTUN(r.TUN); tunErr != nil {
+			r.TUN = ""
+		}
 	}
 	if err := killSwitchSet.apply(killSwitchFilters(r), tun); err != nil {
 		return err
@@ -93,9 +98,26 @@ func (KillSwitch) Apply(_ context.Context, r KillSwitchRules) error {
 // Close removes the kill switch of a dead run too.
 func (KillSwitch) Close() error { return killSwitchSet.remove() }
 
+// adapter is one by the two numbers Windows' firewall knows it by.
+type adapter struct {
+	luid  uint64
+	index uint32
+}
+
+func findTUN(name string) (adapter, error) {
+	luid, err := netcfg.AdapterLUID(name)
+	if err != nil {
+		return adapter{}, err
+	}
+	row, err := winipcfg.LUID(luid).Interface()
+	if err != nil {
+		return adapter{}, winhost.Err("GetIfEntry2", err)
+	}
+	return adapter{luid, row.InterfaceIndex}, nil
+}
+
 // apply puts the whole set in anew each time, so it also mends what someone removed.
-// Rules about the TUN are left out while tun is 0.
-func (f filterSet) apply(rules []wfpRule, tun uint64) error {
+func (f filterSet) apply(rules []wfpRule, tun adapter) error {
 	agent, err := agentID()
 	if err != nil {
 		return err
@@ -104,24 +126,13 @@ func (f filterSet) apply(rules []wfpRule, tun uint64) error {
 	if err != nil {
 		return err
 	}
-	var tunIndex uint32
-	if tun != 0 {
-		row, err := winipcfg.LUID(tun).Interface()
-		if err != nil {
-			return winhost.Err("GetIfEntry2", err)
-		}
-		tunIndex = row.InterfaceIndex
-	}
 	var filters []*wf.Rule
 	for i, r := range rules {
-		if (r.tun || r.fromTUN) && tun == 0 {
-			continue
-		}
 		for _, layer := range r.layers {
 			filter := &wf.Rule{
 				ID: wf.RuleID(f.guid(uint16(len(filters)))), Name: f.name + ": " + r.name, Provider: f.provider(), Sublayer: f.sublayer(),
 				Layer: wfpLayers[layer], Weight: uint64(len(rules) - i), Action: wf.ActionPermit,
-				Conditions: r.conditions(slices.Contains(forwardLayers, layer), agent, dnsClient, tun, tunIndex),
+				Conditions: r.conditions(slices.Contains(forwardLayers, layer), agent, dnsClient, tun),
 			}
 			if r.block {
 				filter.Action = wf.ActionBlock
@@ -152,7 +163,7 @@ func (f filterSet) apply(rules []wfpRule, tun uint64) error {
 	})
 }
 
-func (r wfpRule) conditions(forwarded bool, agent string, dnsClient *windows.SECURITY_DESCRIPTOR, tun uint64, tunIndex uint32) []*wf.Match {
+func (r wfpRule) conditions(forwarded bool, agent string, dnsClient *windows.SECURITY_DESCRIPTOR, tun adapter) []*wf.Match {
 	throughField, toField := wf.FieldIPLocalInterface, wf.FieldIPRemoteAddress
 	if forwarded {
 		throughField, toField = wf.FieldIPForwardInterface, wf.FieldIPDestinationAddress
@@ -169,10 +180,10 @@ func (r wfpRule) conditions(forwarded bool, agent string, dnsClient *windows.SEC
 		is(wf.FieldALEUserID, dnsClient)
 	}
 	if r.tun {
-		is(throughField, tun)
+		is(throughField, tun.luid)
 	}
 	if r.fromTUN {
-		is(wf.FieldSourceInterfaceIndex, tunIndex)
+		is(wf.FieldSourceInterfaceIndex, tun.index)
 	}
 	if r.icmp6 != nil {
 		is(wf.FieldIPProtocol, wf.IPProtoICMPV6)

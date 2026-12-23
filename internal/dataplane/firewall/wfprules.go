@@ -13,8 +13,13 @@ import (
 // The deciding half of Windows' guard and kill switch, built on every desktop OS so
 // that its tests run on each. wfp_windows.go is the other half.
 
-// wfpSlots is how many filters each of the two has names for.
-const wfpSlots = 64
+const (
+	// wfpSlots is how many filters each of the two has names for.
+	wfpSlots = 128
+	// wfpAddresses is the most a filter gets: as many as Windows was seen to take
+	// (cmd/thinkpol-probe). A country's list may have more.
+	wfpAddresses = 10_000
+)
 
 // wfpRule is a filter, at one layer or more. Every condition set must hold, and any
 // one value of it will do; nothing set is every flow.
@@ -99,7 +104,7 @@ var wfpShared = []wfpRule{
 // tunnel, DNS and the space aside, is the kill switch's.
 func guardFilters(e routetable.Exempt) []wfpRule {
 	overlay4, overlay6 := byFamily(e.Overlay)
-	return withoutEmpty(slices.Concat(wfpShared, []wfpRule{
+	return finish(e.TUN, slices.Concat(wfpShared, []wfpRule{
 		{name: "the space past the tunnel, IPv4", block: true, layers: []wfpLayer{connect4}, to: overlay4},
 		{name: "the space past the tunnel, IPv6", block: true, layers: []wfpLayer{connect6}, to: overlay6},
 		{name: "IPv6 neighbours", layers: ipv6Layers, icmp6: neighbourDiscovery},
@@ -119,7 +124,7 @@ func killSwitchFilters(r KillSwitchRules) []wfpRule {
 	allowed4, allowed6 := byFamily(allowed.Prefixes())
 	// Not the LAN: a forwarded packet's port can't be told, so it may be a lookup.
 	forwarded4, forwarded6 := byFamily(allowed.Minus(lists.Local()).Prefixes())
-	rules := withoutEmpty(slices.Concat(wfpShared, []wfpRule{
+	return finish(r.TUN, slices.Concat(wfpShared, []wfpRule{
 		{name: "allowed, IPv4", layers: ipv4Layers, to: allowed4},
 		{name: "allowed, IPv6", layers: ipv6Layers, to: allowed6},
 		{name: "DHCP", layers: ipv4Layers, udpPort: 68, ports: []uint16{67}},
@@ -134,13 +139,9 @@ func killSwitchFilters(r KillSwitchRules) []wfpRule {
 		{name: "forwarded, answers, IPv6", layers: []wfpLayer{forward6}, from: forwarded6},
 		{name: "everything else", block: true, layers: slices.Concat(everyLayer, forwardLayers)},
 	}))
-	if r.TUN == "" {
-		rules = slices.DeleteFunc(rules, func(r wfpRule) bool { return r.tun || r.fromTUN })
-	}
-	return rules
 }
 
-// byFamily gives a family without any an empty slice, not nil (withoutEmpty).
+// byFamily gives a family without any an empty slice, not nil (finish).
 func byFamily(ps []netip.Prefix) (v4, v6 []netip.Prefix) {
 	v4, v6 = []netip.Prefix{}, []netip.Prefix{}
 	for _, p := range ps {
@@ -153,9 +154,26 @@ func byFamily(ps []netip.Prefix) (v4, v6 []netip.Prefix) {
 	return v4, v6
 }
 
-// withoutEmpty takes out the rules for no address: without the condition they would
-// take everything.
-func withoutEmpty(rules []wfpRule) []wfpRule {
-	none := func(ps []netip.Prefix) bool { return ps != nil && len(ps) == 0 }
-	return slices.DeleteFunc(rules, func(r wfpRule) bool { return none(r.to) || none(r.from) })
+// finish takes out the rules for no address, which without the condition would take
+// everything, and the TUN's while there is none, and splits those for too many.
+func finish(tun string, rules []wfpRule) []wfpRule {
+	var out []wfpRule
+	for _, r := range rules {
+		switch {
+		case tun == "" && (r.tun || r.fromTUN):
+		case r.to != nil:
+			for part := range slices.Chunk(r.to, wfpAddresses) {
+				r.to = part
+				out = append(out, r)
+			}
+		case r.from != nil:
+			for part := range slices.Chunk(r.from, wfpAddresses) {
+				r.from = part
+				out = append(out, r)
+			}
+		default:
+			out = append(out, r)
+		}
+	}
+	return out
 }
