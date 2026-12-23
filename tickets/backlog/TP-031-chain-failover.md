@@ -8,7 +8,7 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-030, TP-322]
 refs: [R6, R7, docs/design/overlay.md#data-plane-every-node-one-binary]
-owner: agent-tp-031
+owner: ""
 branch: tp-031-chain-failover
 ---
 
@@ -35,3 +35,4 @@ M3's own check: in the lab, on a bad network, killing the active entry of `ru-en
 - 2026-10-15 docs (backlog grooming): split note
 - 2026-12-22 rewritten as one feature; absorbs TP-033
 - 2026-12-23 backlog → in-progress — owner: agent-tp-031, branch: tp-031-chain-failover
+- 2026-12-23 in-progress → backlog: M3 work, started too early. The code is on branch tp-031-chain-failover (c0a0f78f), built and reviewed once, its last fixes not re-checked
