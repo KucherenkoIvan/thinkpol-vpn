@@ -152,14 +152,6 @@ func renderCompose(project string, topo Topology, img image, root, binDir string
 		}
 	}
 	for _, n := range topo.Nodes {
-		env := map[string]string{
-			"PATH":         BinDir + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-			"THINKPOL_LAB": "1",
-			"LAB_NODE":     n.Name,
-		}
-		for k, v := range n.Env {
-			env[k] = v
-		}
 		cmd := n.Command
 		if len(cmd) == 0 {
 			cmd = []string{"sleep", "infinity"}
@@ -186,7 +178,7 @@ func renderCompose(project string, topo Topology, img image, root, binDir string
 			SecurityOpt: []string{"apparmor=unconfined", "seccomp=" + filepath.Join(root, seccompProfilePath)},
 			DNS:         []string{DeadEndNameserver},
 			Devices:     []string{"/dev/net/tun"},
-			Environment: env,
+			Environment: nodeEnv(n),
 			Labels:      labels,
 			Volumes: []string{
 				binDir + ":" + BinDir + ":ro",
@@ -220,6 +212,16 @@ func renderCompose(project string, topo Topology, img image, root, binDir string
 		f.Services[n.Name] = svc
 	}
 	return json.MarshalIndent(f, "", "  ")
+}
+
+func nodeEnv(n NodeSpec) map[string]string {
+	env := map[string]string{
+		"PATH":         BinDir + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"THINKPOL_LAB": "1",
+		"LAB_NODE":     n.Name,
+	}
+	maps.Copy(env, n.Env)
+	return env
 }
 
 // confine gives a confined node's service the run line (NodeSpec.Confined)
