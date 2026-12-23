@@ -59,8 +59,10 @@
 // would draw, and a site still reading gets everything, where REALITY's
 // server closes both (a difference the lab's prober caught under load).
 // The target's reset at any time, or a write to it failing on one,
-// resets the client. The client's FIN before its hello was whole closes
-// both. Once spliced, each side's FIN is passed on as a half-close, and
+// resets the client, once what the target sent before it (its FIN
+// included) was passed on; a client with no room for that is reset at
+// once, as the site's kernel would. The client's FIN before its hello was
+// whole closes both. Once spliced, each side's FIN is passed on as a half-close, and
 // the other direction ends once it was idle for 5 s, which REALITY's
 // server doesn't do (a client that stays silent after the site closed
 // would hold both connections for good; an answer that keeps flowing

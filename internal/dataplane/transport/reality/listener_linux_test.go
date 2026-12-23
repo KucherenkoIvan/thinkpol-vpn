@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -261,32 +262,45 @@ func TestAFailedWriteToTheTargetDoesntOvertakeItsAnswer(t *testing.T) {
 // write to the target failed on the target's reset, whatever is still to be
 // passed on, as the site's kernel would reset it.
 func TestAReaderThatStoppedIsResetWithoutWaiting(t *testing.T) {
-	clientEnd, client := tcpPair(t)
-	target, site := tcpPair(t)
-	_ = client.SetReadBuffer(4 << 10)
-	_ = clientEnd.SetWriteBuffer(4 << 10)
-	full := &idleConn{Conn: clientEnd, writeTimeout: time.Minute}
-	full.stopWaiting()
-	if _, err := full.Write(make([]byte, 4<<20)); !isReset(err) {
-		t.Fatalf("filling the client's connection: %v", err)
-	}
-	if _, err := site.Write(make([]byte, 48<<10)); err != nil {
-		t.Fatal(err)
-	}
-	_ = site.Close()
-	_, _ = target.Write([]byte("after the close"))
-	awaitReset(t, target)
-	ended := make(chan struct{})
-	go func() {
-		defer close(ended)
-		spliceJoined(clientEnd, target, time.Minute, time.Minute, []byte("more"), nil)
-	}()
-	select {
-	case <-ended:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the client's reset waits for it to read")
-	}
-	if _, err := io.Copy(io.Discard, client); !isReset(err) {
-		t.Errorf("the client's connection ended with %v, want a reset", err)
+	for name, stalledFirst := range map[string]bool{"a write waits already": true, "none waits yet": false} {
+		t.Run(name, func(t *testing.T) {
+			clientEnd, client := tcpPair(t)
+			target, site := tcpPair(t)
+			_ = client.SetReadBuffer(4 << 10)
+			_ = clientEnd.SetWriteBuffer(4 << 10)
+			full := &idleConn{Conn: clientEnd, writeTimeout: time.Minute}
+			full.stopWaiting()
+			if _, err := full.Write(make([]byte, 4<<20)); !isReset(err) {
+				t.Fatalf("filling the client's connection: %v", err)
+			}
+			if _, err := site.Write(make([]byte, 48<<10)); err != nil {
+				t.Fatal(err)
+			}
+			_ = site.Close()
+			_, _ = target.Write([]byte("after the close"))
+			awaitReset(t, target)
+			m := newPair(clientEnd, target, time.Minute, time.Minute)
+			m.state = spliced
+			go func() {
+				defer close(m.fromTarget)
+				m.toClient(nil, nil)
+			}()
+			for stalledFirst && !m.client.stalled.Load() {
+				runtime.Gosched() // nothing tells that a write waits
+			}
+			ended := make(chan struct{})
+			go func() {
+				defer close(ended)
+				m.splice(m.forward([]byte("more")))
+			}()
+			select {
+			case <-ended:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the client's reset waits for it to read")
+			}
+			if _, err := io.Copy(io.Discard, client); !isReset(err) {
+				t.Errorf("the client's connection ended with %v, want a reset", err)
+			}
+		})
 	}
 }

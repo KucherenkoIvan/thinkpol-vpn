@@ -67,7 +67,7 @@ func TestTP353Stopped(t *testing.T) {
 	if os.Getenv("THINKPOL_LAB") == "" {
 		t.Skip("needs the lab")
 	}
-	const size = 600 << 10
+	const size = 6 << 20
 	_ = os.WriteFile("/var/www/html/tp353big", make([]byte, size), 0o644)
 	site := startLabSite(t)
 	k := newKeys(t)
@@ -84,7 +84,7 @@ func TestTP353Stopped(t *testing.T) {
 		first []byte
 	}
 	scs := []sc{{"plain text", false, 0, probesAfterTheFIN()["text"]}, {"tls junk", false, 0, probesAfterTheFIN()["tls record"]}}
-	for _, left := range []int{8, 60, 150, 300, 450} {
+	for _, left := range []int{8, 150, 450, 3000} {
 		scs = append(scs, sc{fmt.Sprintf("large, %d KB left", left), true, size - left<<10, nil})
 	}
 	for _, s := range scs {
@@ -92,10 +92,10 @@ func TestTP353Stopped(t *testing.T) {
 			t.Parallel()
 			for name, a := range map[string]string{"site  ": site, "server": l.Addr().String()} {
 				got := map[string]int{}
-				for range 8 {
+				for range 30 {
 					got[stopped(a, s.first, s.large, s.read)]++
 				}
-				t.Logf("%s %v", name, got)
+				t.Logf("%s, %s: %v", s.name, name, got)
 			}
 		})
 	}
