@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-304, TP-310, TP-345]
 refs: [docs/design/transports.md#transports]
-owner: ""
-branch: ""
+owner: agent-tp-338
+branch: tp-338-fast-by-default
 ---
 
 ## Goal
@@ -33,3 +33,4 @@ A new node gets the speed without a setting, and its record sizes are shown next
 - 2026-12-13 docs: depends on TP-310 (owner, 2026-12-13: the order coalescing, configuration revision, Windows)
 - 2026-12-17 from TP-304's review: the start of a transfer after an idle spell is judged too
 - 2026-12-22 rewritten as one feature; absorbs TP-337
+- 2026-12-23 backlog → in-progress — owner: agent-tp-338, branch: tp-338-fast-by-default; measured and built, but not merged before the owner says yes

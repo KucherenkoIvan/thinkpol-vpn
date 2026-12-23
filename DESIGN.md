@@ -27,7 +27,7 @@ Each area's design is a file of its own under `docs/design/`; this file is the e
 | [Desktop client](docs/design/desktop-client.md) | the client and the local API |
 | [Windows](docs/design/windows.md) | approved 2026-12-12, built by TP-326 to TP-335 and TP-076: the Windows device from the CLI, a detour (owner, 2026-12-12) built after coalescing and the configuration revision (owner, 2026-12-13: coalescing is the priority; Windows is then built on the new configuration layout once): both route layouts, WFP guard and kill switch, DNS, the service, the named-pipe local API |
 | [Control plane](docs/design/control-plane.md) | the controller, the signed map, joining, kernel usage |
-| [Censor lab](docs/design/lab.md) | the lab and its censor modules; device testing |
+| [Censor lab](docs/design/lab.md) | how outside tools, a real browser and probes judge the disguise; device testing |
 | [Milestones](docs/design/milestones.md) | the done-when checks, out of scope |
 | [Configuration](docs/design/configuration.md) | the three levels (network, node, device), the four places of a node's files, `config.json`'s keys, the key files, `preferences.pb`, precedence, file formats |
 | [Configuration revision](docs/design/config-revision.md) | approved 2026-12-11, mostly built: the owner's decisions, the map against `config.json` (TP-312) and what else is still to build |
@@ -68,7 +68,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`keyfile`](internal/keyfile/doc.go) | the key files' field names and typed values |
 | [`features`](internal/features/doc.go), [`shared`](internal/shared/doc.go) | the controller; the planned canvas |
 | `proto` | the buf module; `gen/` is generated |
-| [`lab/censor`](lab/censor/doc.go), [lab/README.md](lab/README.md) | the censor framework and the lab |
+| [`lab`](lab/doc.go), [lab/README.md](lab/README.md) | the lab |
 | [`lab/devicetest`](lab/devicetest/doc.go), [`lab/devicetest/safety`](lab/devicetest/safety/doc.go) | the device-test harness: what a run guarantees, how a plan is written, and its frozen safety core |
 
 ### Repository layout

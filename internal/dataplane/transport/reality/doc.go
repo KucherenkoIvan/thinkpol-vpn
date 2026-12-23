@@ -365,8 +365,8 @@
 //
 // A shaping that asks for no padding pads every record to at least
 // MinRecord (512) bytes, a product default the lab set (TP-201): unpadded,
-// a rekey's two records showed in the handshake size band the lab's
-// wireguard-rhythm censor watches, and it caught reality within two rekey
+// a rekey's two records show in the sizes of WireGuard's handshake messages,
+// and a censor that watched for them caught reality within two rekey
 // periods. The cost is up to 488 bytes on each small record (a TCP ACK
 // through the tunnel, a ping), once per record however many small frames
 // it carries; a full record is unchanged. A map that pads to buckets or at

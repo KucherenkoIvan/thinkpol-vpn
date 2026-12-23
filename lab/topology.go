@@ -126,7 +126,7 @@ const (
 // Standard is the usual lab: devices on one network, servers and the
 // internet target on another, and a router joining the two. Everything a
 // device sends to a server or the internet crosses the router, which is
-// where packets are captured and where the censor sits.
+// where packets are captured, as a censor would see them.
 func Standard() Topology {
 	device := func(name string) NodeSpec {
 		return NodeSpec{Name: name, Networks: []string{NetDevices}, Gateway: Router}
@@ -156,7 +156,7 @@ const (
 // Upstream is Standard with a camouflage target, the real site a
 // disguised entry forwards unrecognized clients to, on a network of its
 // own behind the router: an entry's connection to it crosses the router,
-// where the censor sees it (TP-026's upstream tell), as a client's
+// where a censor sees it (TP-026's upstream tell), as a client's
 // connection to the entry does.
 func Upstream() Topology {
 	t := Standard().WithNetworks(Network{Name: NetWorld})
