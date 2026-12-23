@@ -15,8 +15,22 @@ The censor this is built against, and the feature that answers each technique:
 | **Seizure or inspection of a node** — in-country entries sit in the censor's jurisdiction | **Nodes know only what they need**: their own part of the map, opaque ids, no logs on disk, telemetry only in memory and sealed (see [Node safety](#node-safety)) |
 | **Seizure or compromise of a member device** — it sits in the censor's jurisdiction and keeps its key on disk | Not prevented; bounded. The device holds valid credentials, so an entry can't tell the censor from the member, and nothing in telemetry detects it. Its section shows its entries' endpoints, its chains, rules and peer ids, and it reaches whatever the member could. **Per-device grants (A3)** bound the damage: only the chains and devices it was granted. **Revocation** is a new map without the device and spreads by gossip as soon as one honest entry is reachable |
 | **Apps on a member's device** — government-affiliated apps that probe whether blocked services answer and look for VPN state: interfaces, routes, DNS, reachability | Partly hidden, honestly. Can't be hidden: a TUN (`utun`) interface and its routes are visible to every local app, so is the resolver's configuration, and a blocked service that answers shows that something carries it; Android's VpnService is detectable by design. What helps: the split tunnel `domestic-direct` keeps domestic apps' traffic on the domestic path (not the interface or the routes). Per-app split tunnelling in userspace mode is the later mitigation |
+| **Apps that report the exit** — the same apps ask a "what is my address" service, through the tunnel, and send the answer home. The censor then has the exit's address and can look up who in its networks connects to it | The exit's address is no secret: every site sees it. What helps is [where the servers stand](#where-the-servers-stand): nothing inside the censor's network may connect to the exit itself. Splitting traffic by destination doesn't help, and gives such an app the member's own address too. That address and the time are enough to look up what the member was connected to, which is the entry; nothing on the servers prevents it, only keeping these apps off the device or out of the VPN |
 
 Not defended against: a censor that blocks everything foreign, a node owner abusing what an entry inherently sees (member IPs and traffic volume on its links) or running a modified binary (what the PRD says a node owner never sees holds for an owner running the honest one), and traffic analysis by a global observer ([RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md), [Not defended](../../RESIDUAL-RISKS.md#not-defended-see-threat-model)).
+
+### Where the servers stand
+
+What the censor finds once it knows an exit's address and looks up which addresses in its own networks connect to it:
+
+| Chain | It finds |
+|---|---|
+| one server is both the entry and the exit | every member |
+| entry in the country → exit abroad | the entry, and through it every member |
+| entry abroad → exit abroad | nobody: that link never crosses the censor's networks |
+| entry in the country → a relay abroad → exit abroad | nobody: only the relay is seen there, and no app or site learns its address |
+
+So the exit takes connections from other servers abroad only: no device links to it, and it is no entry for another space.
 
 ## Rules
 
