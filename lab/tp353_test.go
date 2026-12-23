@@ -14,7 +14,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-func TestTP353Legs(t *testing.T) {
+func TestTP353Drip(t *testing.T) {
 	l := lab.Start(t, camouflageTopology.WithCleanLinks(
 		"what comes after the site closed makes it reset instead: a lost packet would tell the two servers apart"))
 	router, dev, server := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1)
@@ -49,17 +49,18 @@ func TestTP353Legs(t *testing.T) {
 	}
 
 	t.Logf("stream %d bytes, hello %d, records %d", len(stream), len(memberHello), recordTypes(stream))
-	const runs = 150
+	const runs = 300
 	dev.WriteFile(t, "/tmp/probe", stream)
 	from := dev.IPv4(lab.NetDevices)
 	for _, a := range []netip.AddrPort{site, netip.AddrPortFrom(server4, 443)} {
 		c := router.Capture(t, "outbound and tcp port 443")
-		_, err := execResult(dev, 5*time.Minute, "sh", "-c", fmt.Sprintf("for i in $(seq %d); do nc -w 3 %s %d < /tmp/probe > /dev/null; done", runs, a.Addr(), a.Port()))
+		_, err := execResult(dev, 5*time.Minute, "sh", "-c", fmt.Sprintf("for i in $(seq %d); do (cat /tmp/probe; for j in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo xxxxxxxx; done) | nc -w 3 %s %d > /dev/null 2>&1; done", runs, a.Addr(), a.Port()))
 		t.Logf("%s: %v", a, err)
 		type conn struct {
 			start time.Time
 			far   string
 			ends  []string
+			got   int
 			lines []string
 			first time.Duration
 		}
@@ -104,6 +105,9 @@ func TestTP353Legs(t *testing.T) {
 			if fromFar && f != "" && len(cn.ends) < 3 {
 				cn.ends = append(cn.ends, f)
 			}
+			if fromFar && len(cn.ends) == 0 {
+				cn.got += len(p.Payload)
+			}
 			if f != "" || len(p.Payload) > 0 {
 				cn.lines = append(cn.lines, fmt.Sprintf("%s%s%d@%dus", dir, f, len(p.Payload), p.Time.Sub(cn.start).Microseconds()))
 			}
@@ -111,10 +115,14 @@ func TestTP353Legs(t *testing.T) {
 		count := map[string]int{}
 		shown := map[string]int{}
 		for i, cn := range legs[0] {
-			key := "prober sees " + strings.Join(cn.ends, ",")
+			key := "prober sees " + strings.Join(cn.ends[:min(1, len(cn.ends))], ",")
 			line := strings.Join(cn.lines, " ")
 			if i < len(legs[1]) && len(legs[1]) == len(legs[0]) {
-				key += " | server saw " + strings.Join(legs[1][i].ends, ",")
+				sl := legs[1][i]
+				key += " | server saw " + strings.Join(sl.ends[:min(1, len(sl.ends))], ",")
+				if sl.got != cn.got {
+					key += " | BYTES DIFFER"
+				}
 				line += "\n      site leg: " + strings.Join(legs[1][i].lines, " ")
 			}
 			count[key]++
