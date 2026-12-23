@@ -109,7 +109,7 @@
 // 76.6 (6 each); pooled with two labs that ran the bound first every
 // time, 76.4 against 78.6 (25 each, −2.8 %, single runs 61–82). Off
 // (unsent_limit_bytes 0), at 2 Mbit/s the lanes still halve the median round
-// trip under load (0.73–0.79 s against 1.58–1.68 s with the legacy queue)
+// trip under load (0.73–0.79 s against 1.58–1.68 s with a tail-drop queue)
 // and cut the inner TCP's retransmits to a third, but handshakes wait
 // behind the outer buffer; at 5 Mbit/s goodput was about 8% lower (one
 // run per cell).
@@ -155,10 +155,6 @@
 // (TestPaceUnderAGrowingQueue); a frame waiting past the answer
 // window doesn't count, so past it only probes measure the path.
 //
-// [Options.LegacyQueue] is the lab's baseline only: one tail-drop queue
-// for every packet frame, no WireGuard control lane, no CoDel, as before
-// this queue; production never sets it.
-//
 // Each relay's map section holds a forwarding table ([Table.Routes]): per
 // destination, the adjacent next hops, several where a chain lists several
 // nodes, and a next hop may be the destination itself. A
@@ -179,10 +175,9 @@
 // (frame.go). An answer is a frame whose ack is newer than any before or
 // covers the latest frame written: proof that the far end reads this end.
 // Received traffic alone proves only that the far end reaches this one.
-// A seq more than a reorder window (1024) behind the newest read, or a V1
-// probe flagging acks on a link that reads seqs already, is a new link at
-// the far end (a udp redial or restart lands on this end's open link) and
-// is acked from then on.
+// A seq more than a reorder window (1024) behind the newest read is a new
+// link at the far end (a udp redial or restart lands on this end's open
+// link) and is acked from then on.
 //
 // Busy: a frame that expects an answer (any but replies, close notices
 // and WireGuard keepalives, told by length) written S after both the
@@ -195,7 +190,7 @@
 // this rests on: the writer says so (beginWriteLocked) before every
 // transport call that can block, one that only flushes frames taken earlier
 // included, and again once that call returned (endWriteLocked), however many
-// frames it finished and whether or not they carry seq and ack. S is drawn
+// frames it finished. S is drawn
 // per answer from [Options.Burst], its top shrunk by D, both ends' shaping
 // delay; R is the probes' smoothed round trip plus four deviations, clamped
 // to [Options.Response]. Under two-way
@@ -229,24 +224,14 @@
 // end's isn't known here and is taken to be the same. Today's transports
 // refuse delay shaping, so D is 0 on them.
 //
-// Older nodes read neither acks nor frames with seq and ack (V1 nodes,
-// V1 frames): a link writes V1 frames, every probe flagging that this end
-// reads acks, and keeps the V1 rule (a probe every 2 s while unanswered
-// that long, closed 6 s after its last answer) until the far end sends a
-// probe with that flag or a frame with seq and ack. Replies don't count:
-// V1 nodes copy flags back. A relay writes its own seq and ack; a V1
-// node's packet with no room for them goes on as V1, neither counting nor
-// answering.
-//
-// A link never answered closes after [Options.DialTimeout] (6 s by
-// default). [Node.Neighbors] lists a dialed node that never gave a link as
+// A link never answered probes every 2 s, whatever else it writes, and
+// closes after [Options.DialTimeout] (6 s by default). [Node.Neighbors] lists a dialed node that never gave a link as
 // down once a dial attempt has failed (as with no route) or DialTimeout has
 // passed since the dial started, whichever comes first, so a dial that
 // never succeeds reads like a link that died; a first dial still waiting
 // for an answer isn't listed before that. The deadline counts from the
 // latest dial start: a map change of the node's endpoints restarts the
-// dial, and the clock. A probe's token counts the link's probes (a V1
-// probe's first four bytes are the link's first seq less one instead),
+// dial, and the clock. A probe's token counts the link's probes,
 // and a reply counts by its token only if it answers a probe still
 // awaited. Its round trip is an
 // upper bound: a transport that shapes may hold each probe and each reply

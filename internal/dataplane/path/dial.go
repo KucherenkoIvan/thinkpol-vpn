@@ -229,6 +229,11 @@ func (d *dialLoop) move(old *link, i int, why string) *link {
 	l, err := d.open(ctx, i)
 	if err != nil {
 		d.cool(i)
+		if old.closed() {
+			// Its death ended the dial, which is no failure of i's. But a dial
+			// still under way then mostly hangs, so i is not the next one either.
+			d.cooldowns[i].failures--
+		}
 		n.opts.Log.Debug("link kept: no new connection", append(old.logAttrs(n.now()), "to_endpoint", i, "why", why, "err", redact(err))...)
 		return old
 	}

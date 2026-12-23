@@ -151,7 +151,7 @@ func TestASaturatedCleanUplinkDoesNotRedial(t *testing.T) {
 	t.Parallel()
 	k := newSendQueueLab(t, "")
 	for _, rate := range []float64{1, 2} {
-		c := k.cell(rate, "", 3*time.Minute)
+		c := k.run(sendQueueSpec{rate: rate, rtt: sendQueueRTT, d: 3 * time.Minute})
 		t.Logf("%g Mbit/s: %s", rate, c)
 		if c.redials != "0" {
 			t.Errorf("%g Mbit/s: %q redials on a clean link, want 0", rate, c.redials)

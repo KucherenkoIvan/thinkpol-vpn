@@ -26,14 +26,13 @@ const sendQueueRTT = 100 * time.Millisecond
 // saturating TCP upload at 2 Mbit/s and sendQueueRTT, with the outer
 // TCP's send buffer at sendQueueWmem: the path's round trip, the router's
 // queue (up to 100 ms), and the link queue's. Measured (TP-302's Notes):
-// 135–150 ms with CoDel, 700–750 ms with the legacy queue of 256
-// packets, 450–460 ms with one of 64.
+// 135–150 ms, 700–750 ms with a tail-drop queue of 256 packets.
 const sendQueueCappedRTT = 400 * time.Millisecond
 
 // sendQueueHandshakeLate bounds how long after falling due (rekeyAfter
 // after the last) each handshake completes in the capped cell: the path's
 // round trip and the outer TCP's buffer. Measured: 150–190 ms with the
-// WireGuard control lane, 450 ms to 4.1 s through the legacy queue.
+// WireGuard control lane, 450 ms to 4.1 s without.
 const sendQueueHandshakeLate = 300 * time.Millisecond
 
 // sendQueueWmem caps device-a's TCP send buffers in the capped cell.
@@ -44,7 +43,7 @@ const sendQueueWmem = "65536"
 // with the kernel's default buffers, where the outer TCP's unsent bytes
 // (100–150 KB at 2 Mbit/s) add their own 0.4–0.6 s whatever the link
 // queue. Measured (TP-302's Notes, 3 runs each): 734–794 ms and 182–194
-// with CoDel, 1.58–1.68 s and 609–636 with the legacy queue of 256
+// with CoDel, 1.58–1.68 s and 609–636 with a tail-drop queue of 256
 // packets; the bounds sit about halfway.
 const (
 	sendQueueDefaultRTT     = 1200 * time.Millisecond
@@ -65,13 +64,11 @@ const (
 // measured then (TestNotSentLowatUnderSaturation is the product's).
 // WireGuard's handshakes must complete on time (sendQueueHandshakeLate)
 // and the pings' median round trip stay under sendQueueCappedRTT: a link
-// queue that holds seconds of packets fails both
-// (THINKPOL_LAB_TP302_POLICY=taildrop runs the cell with the legacy
-// queue).
+// queue that holds seconds of packets fails both.
 func TestSendQueueBelowCappedOuterBuffer(t *testing.T) {
 	t.Parallel()
 	k := newSendQueueLab(t, sendQueueWmem)
-	c := k.run(sendQueueSpec{rate: 2, rtt: sendQueueRTT, policy: os.Getenv("THINKPOL_LAB_TP302_POLICY"), lowat: "0", d: 30 * time.Second})
+	c := k.run(sendQueueSpec{rate: 2, rtt: sendQueueRTT, lowat: "0", d: 30 * time.Second})
 	t.Logf("TP302 %s", c)
 	if c.handshakes < 2 {
 		t.Errorf("%d WireGuard handshakes completed in %v of saturation, want 2 or more (a rekey every %v)", c.handshakes, c.dur, rekeyAfter())
@@ -88,14 +85,13 @@ func TestSendQueueBelowCappedOuterBuffer(t *testing.T) {
 // kernel's default buffers and its own unsent bound (unsent_limit_bytes 0,
 // what the product ran before TP-305). The pings' median round trip must
 // stay under sendQueueDefaultRTT and the inner TCP's retransmits under
-// sendQueueDefaultRetrans, both of which the legacy queue of 256 packets
-// fails (THINKPOL_LAB_TP302_POLICY=taildrop). Handshakes are only logged:
+// sendQueueDefaultRetrans. Handshakes are only logged:
 // here they wait behind the outer TCP's unsent bytes, longer than
 // WireGuard's retry at the lab's timer scale, under any link queue.
 func TestSendQueueUnderSaturation(t *testing.T) {
 	t.Parallel()
 	k := newSendQueueLab(t, "")
-	c := k.run(sendQueueSpec{rate: 2, rtt: sendQueueRTT, policy: os.Getenv("THINKPOL_LAB_TP302_POLICY"), lowat: "0", d: 30 * time.Second})
+	c := k.run(sendQueueSpec{rate: 2, rtt: sendQueueRTT, lowat: "0", d: 30 * time.Second})
 	t.Logf("TP302 %s", c)
 	if c.pingMedian <= 0 || c.pingMedian > sendQueueDefaultRTT {
 		t.Errorf("median overlay round trip under load %v, want at most %v", c.pingMedian, sendQueueDefaultRTT)
@@ -103,54 +99,6 @@ func TestSendQueueUnderSaturation(t *testing.T) {
 	if c.goodput <= 0 || c.retransmits > sendQueueDefaultRetrans {
 		t.Errorf("inner TCP: %d retransmits at %.2f Mbit/s, want at most %d (and a measured upload)", c.retransmits, c.goodput, sendQueueDefaultRetrans)
 	}
-}
-
-// TestSendQueueSweep measures, with THINKPOL_LAB_TP302_SWEEP=1, every
-// cell of THINKPOL_LAB_TP302_RATES (Mbit/s, default 2,5,20,100) and
-// THINKPOL_LAB_TP302_POLICIES ("taildrop" for the legacy queue of 256
-// packets, "taildrop<n>" of n, "default" for the product's; default
-// taildrop,taildrop64,default), the outer TCP's send buffer capped at
-// THINKPOL_LAB_TP302_WMEM bytes if set, the outer TCP's unsent bound the
-// product's (TP-305): the table to the log, nothing judged.
-func TestSendQueueSweep(t *testing.T) {
-	if os.Getenv("THINKPOL_LAB_TP302_SWEEP") == "" {
-		t.Skip("a measurement: THINKPOL_LAB_TP302_SWEEP=1 runs it")
-	}
-	t.Parallel()
-	cell := startSendQueueLab(t, os.Getenv("THINKPOL_LAB_TP302_WMEM"))
-	rates := []float64{2, 5, 20, 100}
-	if s := os.Getenv("THINKPOL_LAB_TP302_RATES"); s != "" {
-		rates = nil
-		for _, f := range strings.Split(s, ",") {
-			r, err := strconv.ParseFloat(f, 64)
-			if err != nil {
-				t.Fatal(err)
-			}
-			rates = append(rates, r)
-		}
-	}
-	policies := []string{"taildrop", "taildrop64", "default"}
-	if s := os.Getenv("THINKPOL_LAB_TP302_POLICIES"); s != "" {
-		policies = strings.Split(s, ",")
-	}
-	var table []string
-	for _, r := range rates {
-		for _, p := range policies {
-			c := cell(r, p, 25*time.Second)
-			t.Logf("TP302 %s", c)
-			table = append(table, c.String())
-		}
-	}
-	t.Logf("TP302 table:\n%s", strings.Join(table, "\n"))
-}
-
-// startSendQueueLab starts the send queue's lab, device-a's outer TCP
-// send buffer capped at wmem bytes unless wmem is empty, and returns its
-// cell: shaped to rate Mbit/s, device-a's agent started with policy's
-// link queue ("" or "default": the product's; "taildrop[n]": the legacy
-// queue of n packets, 256 by default), a saturating upload for d.
-func startSendQueueLab(t *testing.T, wmem string) func(rate float64, policy string, d time.Duration) sendQueueCell {
-	return newSendQueueLab(t, wmem).cell
 }
 
 // sendQueueLab is the send queue's lab: device-a on one reality link to
@@ -240,26 +188,16 @@ func unsentLimit(lowat string) string {
 	return `{"unsent_limit_bytes": ` + lowat + `}`
 }
 
-// cell measures one cell: the link shaped to rate Mbit/s, device-a's
-// agent started with policy's link queue ("" or "default": the product's;
-// "taildrop[n]": the legacy queue of n packets, 256 by default), a
-// saturating upload for d.
-func (k *sendQueueLab) cell(rate float64, policy string, d time.Duration) sendQueueCell {
-	return k.run(sendQueueSpec{rate: rate, rtt: sendQueueRTT, policy: policy, d: d})
-}
-
 // sendQueueSpec is one cell's setup: the link shaped to rate Mbit/s with
-// rtt's round trip; device-a's link queue (policy, as cell's) and its
-// outer TCP's unsent bound (lowat: "" for the product's default, else
+// rtt's round trip; device-a's outer TCP's unsent bound (lowat: "" for the product's default, else
 // the bytes given to unsent_limit_bytes, "0" the kernel's default); a saturating
 // upload for d. With down the transfer is a download instead, server-1
 // writing: lowat is then server-1's (its agent restarted
 // when it changes), and device-a keeps the product's.
 type sendQueueSpec struct {
-	rate   float64
-	rtt    time.Duration
-	policy string
-	lowat  string
+	rate  float64
+	rtt   time.Duration
+	lowat string
 	// coalesce is device-a's reality option coalesce, "on" or "off", set
 	// with no lowat; "" leaves it as configure wrote it.
 	coalesce string
@@ -270,14 +208,7 @@ type sendQueueSpec struct {
 // run measures one cell.
 func (k *sendQueueLab) run(s sendQueueSpec) sendQueueCell {
 	t := k.t
-	var env, args []string
-	if s.policy != "" && s.policy != "default" {
-		n := strings.TrimPrefix(s.policy, "taildrop")
-		if n == "" {
-			n = "256"
-		}
-		env = []string{"THINKPOL_LAB=1", "THINKPOL_LAB_PATH_LEGACY_QUEUE=" + n}
-	}
+	var args []string
 	if s.down && s.lowat != k.serverLowat {
 		k.startServer(s.lowat)
 	}
@@ -295,11 +226,11 @@ func (k *sendQueueLab) run(s sendQueueSpec) sendQueueCell {
 			_, _ = execResult(n, 10*time.Second, "ip", "tcp_metrics", "flush")
 		}
 	}
-	stop := k.up(s.rate, s.rtt, env, args...)
+	stop := k.up(s.rate, s.rtt, args...)
 	defer stop()
 	devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
 	c := measureSendQueue(t, k.dev, k.target.String(), s.down, s.d)
-	c.rate, c.rtt, c.policy, c.lowat, c.down = s.rate, s.rtt, s.policy, s.lowat, s.down
+	c.rate, c.rtt, c.lowat, c.down = s.rate, s.rtt, s.lowat, s.down
 	// Read before the agent stops, which closes its link.
 	for _, out := range []string{k.devUp.Output()[devFrom:], k.serverUp.Output()[serverFrom:]} {
 		c.closed = append(c.closed, linkClosed.FindAllString(out, -1)...)
@@ -308,14 +239,14 @@ func (k *sendQueueLab) run(s sendQueueSpec) sendQueueCell {
 }
 
 // up shapes the link to rate Mbit/s with rtt's round trip, starts
-// device-a's agent with env and args, waits for its link and server-1's
+// device-a's agent with args, waits for its link and server-1's
 // iperf3, and returns what stops the agent. The shaping goes on before
 // the agent starts, so its outer TCP sees it from its first segment (a
 // delay switched on under a live link ends slow start early).
-func (k *sendQueueLab) up(rate float64, rtt time.Duration, env []string, args ...string) (stop func()) {
+func (k *sendQueueLab) up(rate float64, rtt time.Duration, args ...string) (stop func()) {
 	t := k.t
 	shapeLink(t, k.router, k.ifaces, rate, rtt)
-	up := k.dev.Start(t, upCommand(env, args...)...)
+	up := k.dev.Start(t, upCommand(nil, args...)...)
 	k.devUp = up
 	waitStatus(t, k.dev, mapApplied(k.version), linkUp)
 	ping(t, k.dev, k.target)
@@ -354,12 +285,11 @@ func shapeLink(t *testing.T, router *lab.Node, ifaces []string, rate float64, rt
 // sendQueueCell is one measurement: a saturating upload, pings across it,
 // and the handshakes and drops on device-a meanwhile.
 type sendQueueCell struct {
-	rate   float64
-	rtt    time.Duration
-	policy string
-	lowat  string
-	down   bool
-	dur    time.Duration
+	rate  float64
+	rtt   time.Duration
+	lowat string
+	down  bool
+	dur   time.Duration
 
 	goodput     float64 // Mbit/s the receiver got
 	retransmits int     // the inner TCP's
@@ -383,10 +313,6 @@ func (c sendQueueCell) String() string {
 	for _, k := range []string{"path.queue_full", "path.queue_expired", "path.wg_control_queue_full"} {
 		cs = append(cs, fmt.Sprintf("%s=%d", k, c.counters[k]))
 	}
-	policy := c.policy
-	if policy == "" {
-		policy = "default"
-	}
 	lowat := c.lowat
 	if lowat == "" {
 		lowat = "default"
@@ -395,8 +321,8 @@ func (c sendQueueCell) String() string {
 	if c.down {
 		dir = "down"
 	}
-	return fmt.Sprintf("rate=%gMbit rtt=%v %s policy=%s lowat=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB max=%dB bound 2nd half=%d–%dB resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
-		c.rate, c.rtt, dir, policy, lowat, c.goodput, c.retransmits, c.pingMedian.Round(time.Millisecond), c.pingP95.Round(time.Millisecond), 100*c.pingLoss,
+	return fmt.Sprintf("rate=%gMbit rtt=%v %s lowat=%s | goodput=%.2fMbit retrans=%d | ping median=%v p95=%v loss=%.0f%% | outer notsent=%dB max=%dB bound 2nd half=%d–%dB resent=%.2f%% | handshakes=%d extra=%v | %s | redials %s",
+		c.rate, c.rtt, dir, lowat, c.goodput, c.retransmits, c.pingMedian.Round(time.Millisecond), c.pingP95.Round(time.Millisecond), 100*c.pingLoss,
 		c.notsent, c.notsentMax, c.boundLo, c.boundHi, 100*c.resent, c.handshakes, c.hsExtra.Round(time.Millisecond), strings.Join(cs, " "), c.redials)
 }
 
