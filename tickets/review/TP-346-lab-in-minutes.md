@@ -22,7 +22,11 @@ A full lab run gives an answer in minutes, and a red one means the product is br
 - Tests that judge speed don't run with the others; they run alone, by hand.
 
 ## Won't handle
-- Nothing yet.
+- Two full runs at once on one machine: nothing in the lab limits them, and each gets slower.
+- A loss of up to a quarter of a short burst of packets goes unnoticed by the first milestone's test: the links themselves lose some. The transfers and MTU tests catch a heavy loss.
+- Waits that only a slow machine reaches are long (30 s, a few longer): a test that hangs says so late.
+- Sleeps and polls in `lab/devicetest/safety`, 8 places: the directory is frozen, so the lint rule leaves it out until a ticket of its own changes it.
+- `TestAStrangerGetsTheSitesAnswer` fails now and then for a real bug in the product: behind a reality entry, a replayed connection may be reset without the site's own close before it. That needs a ticket of its own.
 
 ## Done when
 A full lab run on `master` passes three times in a row within the budget, on the shared machine. Lab tests of connections have delay, loss and a rate limit unless they say why not.
@@ -36,3 +40,5 @@ A full lab run on `master` passes three times in a row within the budget, on the
 - 2026-12-22 created in backlog; absorbs TP-307, TP-214, TP-162, TP-173, TP-268
 - 2026-12-23 split: the unit tests' sleeps and the lint rule are TP-349
 - 2026-12-23 backlog → in-progress — owner: agent-tp-346, branch: tp-346-lab-in-minutes
+- 2026-12-23 built and reviewed: a node is a set of namespaces in one container per run, every link has delay, loss and a rate limit by default. A full run went from 24–27 minutes to 4–5 on a loaded machine. Three in a row passed on b5b26aa2. After the merge of TP-348, TP-349 and TP-352 (96dc8e40) two ran, 4m05s and 3m59s, each with one failure, the product bug under "Won't handle"; a third is still to run
+- 2026-12-23 in-progress → review
