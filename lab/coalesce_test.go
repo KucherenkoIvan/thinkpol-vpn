@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -299,8 +300,11 @@ func TestCoalescingThroughputFloor(t *testing.T) {
 			got      map[string][]float64
 		}{{"a→b", k.devA, k.devB, k.b4, ab}, {"b→a", k.devB, k.devA, k.a4, ba}} {
 			before, ticks := writtenBy(t, way.from), cpuTicks(k.relay)
+			rtts := make(chan []time.Duration)
+			go func() { rtts <- pings(way.from, way.addr, d-2*time.Second) }()
 			c := k.iperf(way.from, way.to, way.addr, d)
 			way.got[arm] = append(way.got[arm], c.mbit)
+			t.Logf("coalesce %s %s: ping beside the transfer %s", arm, way.name, spread(<-rtts))
 			cpu := float64(cpuTicks(k.relay)-ticks) / d.Seconds()
 			t.Logf("TP304 %s %s: TCP %.0f Mbit/s, the relay at %.0f%% of a CPU; the sender wrote %s", arm, way.name, c.mbit, cpu, writtenBy(t, way.from).since(before))
 		}
@@ -458,6 +462,76 @@ func TestCoalescingOnASlowLink(t *testing.T) {
 			t.Errorf("at %g Mbit/s coalescing's median round trip is %v against %v, want at most 10 %% more", cell.rate, on, off)
 		}
 	}
+}
+
+// TestCoalescingPageLoads shows how long a person waits for the pages of
+// TestOutsideTools through reality with coalescing on and off, on a link
+// just used and after 10 s of idle, and beside the downloads a ping.
+// Nothing is judged.
+func TestCoalescingPageLoads(t *testing.T) {
+	runs := coalesceRuns(t)
+	arms := []string{"on", "off"}
+	labs, sites := map[string]*dpiLab{}, map[string]netip.AddrPort{}
+	for _, arm := range arms {
+		labs[arm] = newDPILab(t, nil)
+		sites[arm] = labs[arm].startServer("/src/lab/maps/reality.yaml", arm)
+	}
+	type key struct{ link, load, arm string }
+	waits, rtts := map[key][]time.Duration{}, map[key][]time.Duration{}
+	var cells []key // in the order they ran
+	abba(runs, arms, func(arm string) {
+		k, site := labs[arm], sites[arm]
+		load := func(link, load string) {
+			cell := key{link, load, arm}
+			if !slices.Contains(cells, cell) {
+				cells = append(cells, cell)
+			}
+			if load == "bulk" {
+				beside := k.dev.Start(t, "ping", "-n", "-D", "-i", "0.2", site.Addr().String())
+				defer func() { _ = beside.Stop() }()
+				page := k.browse(load, site)
+				waits[cell] = append(waits[cell], page.waited)
+				for _, m := range pingAt.FindAllStringSubmatch(beside.Output(), -1) {
+					at, _ := strconv.ParseFloat(m[1], 64)
+					ms, _ := strconv.ParseFloat(m[2], 64)
+					if got := time.UnixMicro(int64(at * 1e6)); got.After(page.from) && got.Before(page.until) {
+						rtts[cell] = append(rtts[cell], time.Duration(ms*float64(time.Millisecond)))
+					}
+				}
+				return
+			}
+			waits[cell] = append(waits[cell], k.browse(load, site).waited)
+		}
+		// The idle spells are what is measured, so they are slept.
+		k.shape(dpiLink)
+		k.startDevice()
+		load("20 Mbit/s", "bulk")
+		load("20 Mbit/s", "browse")
+		time.Sleep(10 * time.Second)
+		load("20 Mbit/s, after idle", "browse")
+		time.Sleep(10 * time.Second)
+		load("20 Mbit/s, after idle", "bulk")
+		_ = k.up.Stop()
+		k.shape("delay 50ms rate 5mbit loss 0.2% limit 100")
+		k.startDevice()
+		load("5 Mbit/s", "bulk")
+		load("5 Mbit/s", "browse")
+		_ = k.up.Stop()
+	})
+	for _, c := range cells {
+		t.Logf("%s, %s, coalesce %s: waited %s; pings beside %s; runs %v", c.load, c.link, c.arm, spread(waits[c]), spread(rtts[c]), waits[c])
+	}
+}
+
+var pingAt = regexp.MustCompile(`(?m)^\[([0-9.]+)\].* time=([0-9.]+) ms`)
+
+func spread(v []time.Duration) string {
+	if len(v) == 0 {
+		return "none"
+	}
+	s := slices.Sorted(slices.Values(v))
+	at := func(p int) time.Duration { return s[(len(s)-1)*p/100].Round(time.Millisecond / 10) }
+	return fmt.Sprintf("median %v (p10 %v, p25 %v, p75 %v, p90 %v, n %d)", at(50), at(10), at(25), at(75), at(90), len(s))
 }
 
 // commonest is the n commonest sizes, most first.
