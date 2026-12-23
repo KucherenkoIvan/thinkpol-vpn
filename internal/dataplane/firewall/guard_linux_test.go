@@ -7,17 +7,18 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
 	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"golang.org/x/net/ipv6"
 	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -226,6 +227,7 @@ func TestIPv6GuardRefusesWhatRoutingCantConfine(t *testing.T) {
 	}
 	nft("add", "table", "inet", "someone-else") // another table: no signal
 	nft("delete", "table", "inet", "someone-else")
+	// Nothing says that Watch saw an event and passed over it.
 	select {
 	case <-events:
 		t.Error("Watch signalled another table's changes")
@@ -338,25 +340,15 @@ func TestIPv6GuardRepairsItsTableTurnedOff(t *testing.T) {
 	if err := g.Apply(ctx, e); err != nil {
 		t.Fatal(err)
 	}
-	wctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	events, err := g.Watch(wctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// quiet takes the signals of the guard's own Apply.
-	quiet := func() {
-		for {
-			select {
-			case <-events:
-			case <-time.After(500 * time.Millisecond):
-				return
-			}
-		}
-	}
 	change := func(what string, args ...string) {
 		t.Helper()
-		quiet()
+		// A Watch of its own, which hears nothing of the changes before.
+		wctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		events, err := g.Watch(wctx)
+		if err != nil {
+			t.Fatal(err)
+		}
 		p.nft(t, args...)
 		select {
 		case <-events:
@@ -479,72 +471,60 @@ func (p *pair) sendICMPv6(t *testing.T, typ byte, hops int, dst string) {
 	})
 }
 
-// gwCounted is how many ICMPv6 messages of type typ to foreign6 the
-// gateway has received (the kernel's own neighbour discovery goes to
-// other addresses): an observer on the far side of the link.
-func (p *pair) gwCounted(t *testing.T, typ byte) int {
-	t.Helper()
-	out, err := exec.Command("ip", "netns", "exec", p.gw, "nft", "list", "chain", "inet", "observe", fmt.Sprintf("t%d", typ)).CombinedOutput()
-	if err != nil {
-		t.Fatalf("nft list: %v: %s", err, out)
-	}
-	f := strings.Fields(string(out))
-	for i := range f[:len(f)-1] {
-		if f[i] == "packets" {
-			n, _ := strconv.Atoi(f[i+1])
-			return n
-		}
-	}
-	t.Fatalf("no counter in:\n%s", out)
-	return 0
-}
-
 // Neighbour discovery and MLD pass the guard only as the link-scoped
 // messages they are: a neighbour solicitation with hop limit 255 reaches
 // the gateway even to a global address, one with another hop limit
 // doesn't; MLD only with hop limit 1.
 func TestIPv6GuardPassesNeighbourDiscoveryOnlyOnTheLink(t *testing.T) {
-	p := newPair(t)
-	var rules strings.Builder
-	rules.WriteString("table inet observe {\n")
-	for _, typ := range []int{135, 131} {
-		fmt.Fprintf(&rules, "chain t%d { type filter hook input priority 0; ip6 daddr %s icmpv6 type %d counter; }\n", typ, foreign6, typ)
+	type message struct {
+		typ  byte
+		hops int
 	}
-	rules.WriteString("}\n")
-	cmd := exec.Command("ip", "netns", "exec", p.gw, "nft", "-f", "-")
-	cmd.Stdin = strings.NewReader(rules.String())
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("nft -f: %v: %s", err, out)
+	p := newPair(t)
+	var gw *ipv6.PacketConn
+	inNS(t, p.gw, func() {
+		c, err := net.ListenPacket("ip6:ipv6-icmp", "::")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		gw = ipv6.NewPacketConn(c)
+	})
+	if t.Failed() {
+		return
+	}
+	if err := errors.Join(gw.SetControlMessage(ipv6.FlagDst|ipv6.FlagHopLimit, true), gw.SetReadDeadline(time.Now().Add(10*time.Second))); err != nil {
+		t.Fatal(err)
 	}
 	g := p.guard(t)
 	if err := g.Apply(context.Background(), routetable.Exempt{TUN: "thinkpol0", Mark: 0x7470}); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct {
-		typ  byte
-		hops int
-		dst  string
-		want int // the gateway's count after it
-	}{
-		{135, 64, foreign6, 0},  // a "neighbour solicitation" routed like any packet: refused
-		{135, 255, foreign6, 1}, // the real thing: passes
-		{131, 64, foreign6, 0},  // MLD with a hop limit that could leave the link
-		{131, 1, foreign6, 1},   // MLD as it is sent
+	// Each refused one goes before one that passes, so had it passed, it
+	// would have arrived first.
+	for _, m := range []message{
+		{135, 64},  // a "neighbour solicitation" routed like any packet: refused
+		{131, 64},  // MLD with a hop limit that could leave the link: refused
+		{135, 255}, // the real thing
+		{131, 1},   // MLD as it is sent
 	} {
-		p.sendICMPv6(t, c.typ, c.hops, c.dst)
-		deadline := time.Now().Add(2 * time.Second)
-		got := p.gwCounted(t, c.typ)
-		for got != c.want && time.Now().Before(deadline) && c.want > 0 {
-			time.Sleep(50 * time.Millisecond)
-			got = p.gwCounted(t, c.typ)
+		p.sendICMPv6(t, m.typ, m.hops, foreign6)
+	}
+	var got []message
+	buf := make([]byte, 1500)
+	for len(got) == 0 || got[len(got)-1] != (message{131, 1}) {
+		_, cm, _, err := gw.ReadFrom(buf)
+		if err != nil {
+			t.Fatalf("the gateway got %v, then %v", got, err)
 		}
-		if c.want == 0 {
-			time.Sleep(300 * time.Millisecond)
-			got = p.gwCounted(t, c.typ)
+		// The kernel's own neighbour discovery goes to other addresses.
+		if cm.Dst.String() == foreign6 {
+			got = append(got, message{buf[0], cm.HopLimit})
 		}
-		if got != c.want {
-			t.Errorf("type %d, hop limit %d: the gateway counted %d, want %d", c.typ, c.hops, got, c.want)
-		}
+	}
+	if want := []message{{135, 255}, {131, 1}}; !slices.Equal(got, want) {
+		t.Errorf("the gateway got %v (type, hop limit), want %v", got, want)
 	}
 }
 
