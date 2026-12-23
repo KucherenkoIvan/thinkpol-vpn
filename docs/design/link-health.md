@@ -1,6 +1,6 @@
 # thinkpol-vpn — Link health
 
-How a node judges its links and when it moves to another connection. Approved (owner, 2026-12-12) and built (TP-320, TP-322) but for [what TP-325 adds](#what-tp-325-adds). TP-322 left out much of the approved r6 (`git show 5ed4d80b:docs/design/link-health.md`): this is what remains. The mechanism is in [`path`](../../internal/dataplane/path/doc.go) "Switching"; `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
+How a node judges its links and when it moves to another connection. Approved (owner, 2026-12-12) and built (TP-320, TP-322) but for [what TP-325 adds](#what-tp-325-adds), put off (owner, 2026-12-23). TP-322 left out much of the approved r6 (`git show 5ed4d80b:docs/design/link-health.md`): this is what remains. The mechanism is in [`path`](../../internal/dataplane/path/doc.go) "Switching"; `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
 
 **Transports are plugins that judge their own links.** Each link reports `healthy`, `degraded` or `down`, with a short reason (`degraded: loss`), and its internals (loss, round trip, unsent bytes) as diagnostics that core never reads. Core acts on health alone. Whether a link still answers is core's own judgement ([path-liveness](path-liveness.md)), whatever its transport says.
 
