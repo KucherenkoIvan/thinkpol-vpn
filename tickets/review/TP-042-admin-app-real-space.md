@@ -55,3 +55,4 @@ In the lab: a space of two servers and three devices is opened, a chain is chang
 - 2026-11-07 docs: the panel design is TP-186; depends on it
 - 2026-12-24 blocked → backlog — rewritten as one feature: the panel is the admin app, and it answers only on the machine it runs on, so it no longer waits for TP-186
 - 2026-12-25 backlog → in-progress — owner: agent-admin, branch: tp-042-real-space
+- 2026-12-25 in-progress → review — thinkpol-admin e62d7e3. `TestTheAdminAppPublishes` passes in the lab: an exit changed and published through the app's API reaches all five machines, and a sixth joins by a link made on the canvas. Not tried: a real space on a real network, and the page in a browser other than Chrome
