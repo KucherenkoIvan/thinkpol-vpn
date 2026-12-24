@@ -399,7 +399,11 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 		lv.idleAt = idleAt
 	}
 	l.armLocked(now)
+	ask := l.dueToAskLocked(now)
 	l.lmu.Unlock()
+	if ask {
+		l.send(joinFrame(l.node.opts.Ask))
+	}
 	if up {
 		l.node.opts.Log.Info("link up", l.logAttrs(now)...)
 		l.node.linksChanged()

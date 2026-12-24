@@ -71,6 +71,14 @@ type Options struct {
 	// neighbor sent, on the link's reader: it must neither block nor call into
 	// the node. Only the link's seal vouches for it.
 	OnVersion func(from NodeID, version uint64)
+	// Ask, if set, is sent on each connection this node dials, until it is
+	// answered there. OnAnswer gets each answer, OnAsk each ask of a node or of
+	// a machine at its place, and returns the answer, or nil to refuse the
+	// connection. Both are called on the link's reader: they must neither block
+	// nor call into the node, and own neither slice.
+	Ask      []byte
+	OnAnswer func(answer []byte)
+	OnAsk    func(from transport.Identity, ask []byte) (answer []byte)
 	// HopLimit is what this node's packets start with and the most a
 	// packet it relays may keep (default DefaultHopLimit).
 	HopLimit uint8
@@ -198,6 +206,9 @@ type Node struct {
 
 	nmu       sync.RWMutex
 	neighbors map[NodeID]*neighbor
+	// places have the links of machines that ask to join (transport.Identity).
+	// They are no neighbors: nothing is routed to or from them.
+	places map[NodeID]*neighbor
 
 	routes atomic.Pointer[map[NodeID]*routeState]
 	peers  atomic.Pointer[map[NodeID]*peerState] // every Bind's peers
@@ -223,6 +234,7 @@ func NewNode(id NodeID, opts Options) (*Node, error) {
 		dials:     make(map[NodeID]*dialLoop),
 		binds:     make(map[*Bind]struct{}),
 		neighbors: make(map[NodeID]*neighbor),
+		places:    make(map[NodeID]*neighbor),
 	}
 	n.routes.Store(&map[NodeID]*routeState{})
 	n.peers.Store(&map[NodeID]*peerState{})
@@ -254,7 +266,7 @@ func (n *Node) SetVersion(v uint64) {
 }
 
 func (n *Node) heardVersion(l *link, f []byte) {
-	if n.opts.OnVersion != nil {
+	if n.opts.OnVersion != nil && !l.nb.place {
 		n.opts.OnVersion(l.nb.id, binary.BigEndian.Uint64(f[probeVersion:]))
 	}
 }
@@ -376,6 +388,23 @@ func (n *Node) pruneLocked() {
 			delete(n.neighbors, id)
 		}
 	}
+	for id, nb := range n.places {
+		if len(nb.all()) == 0 {
+			delete(n.places, id)
+		}
+	}
+}
+
+func (n *Node) allLinks() []*link {
+	n.nmu.RLock()
+	defer n.nmu.RUnlock()
+	var out []*link
+	for _, in := range []map[NodeID]*neighbor{n.neighbors, n.places} {
+		for _, nb := range in {
+			out = append(out, nb.all()...)
+		}
+	}
+	return out
 }
 
 func sameEndpoints(a, b []Endpoint) bool {
@@ -431,7 +460,7 @@ func (n *Node) Serve(transportName string, l transport.Listener) error {
 		case peer.Node == (NodeID{}) || peer.Node == n.id:
 			_ = tl.Close()
 		default:
-			n.addLink(peer.Node, tl, false, transportName, -1, transport.Shaping{})
+			n.addLink(peer, tl, false, transportName, -1, transport.Shaping{})
 		}
 	}
 }
@@ -447,13 +476,9 @@ func (n *Node) Close() error {
 		delete(n.dials, id)
 	}
 	n.mu.Unlock()
-	n.nmu.RLock()
-	for _, nb := range n.neighbors {
-		for _, l := range nb.all() {
-			l.close("the node stopped", nil)
-		}
+	for _, l := range n.allLinks() {
+		l.close("the node stopped", nil)
 	}
-	n.nmu.RUnlock()
 	n.wg.Wait()
 	return nil
 }
@@ -482,17 +507,9 @@ func (n *Node) watch() {
 			n.mu.Unlock()
 			pruned = now
 		}
-		n.nmu.RLock()
-		nbs := make([]*neighbor, 0, len(n.neighbors))
-		for _, nb := range n.neighbors {
-			nbs = append(nbs, nb)
-		}
-		n.nmu.RUnlock()
-		for _, nb := range nbs {
-			for _, l := range nb.all() {
-				l.watchRemote()
-				l.observe()
-			}
+		for _, l := range n.allLinks() {
+			l.watchRemote()
+			l.observe()
 		}
 	}
 }
@@ -526,9 +543,17 @@ func (n *Node) handle(l *link, b *[]byte) {
 		n.heardVersion(l, f)
 		putBuf(b)
 		return
+	case kindJoin:
+		if len(f) <= HeaderSize {
+			break
+		}
+		l.onFrame(now, f, packetSeq, 0)
+		n.handleJoin(l, f[HeaderSize:])
+		putBuf(b)
+		return
 	case kindPacket:
 		h, ok := parsePacket(f)
-		if !ok {
+		if !ok || l.nb.place {
 			break
 		}
 		l.onFrame(now, f, packetSeq, 0)
@@ -549,6 +574,9 @@ func (n *Node) handle(l *link, b *[]byte) {
 	}
 	n.counters.malformed.Add(1)
 	putBuf(b)
+	if l.nb.place {
+		l.close("a machine that may only ask to join sent something else", nil)
+	}
 }
 
 func (n *Node) deliver(src, via NodeID, b *[]byte) {

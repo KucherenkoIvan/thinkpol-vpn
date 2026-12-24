@@ -14,6 +14,7 @@ type NodeID = transport.NodeID
 //
 //	packet:       kind=6 | hop limit [1] | destination [8] | source [8] | seq [4] | ack [4] | WireGuard message
 //	probe, reply: kind=2, 3 | flags [1] | token [8] | seq [4] | ack [4] | map version [8]
+//	join:         kind=7 | 0 [17] | seq [4] | ack [4] | an ask, or the answer to one (the join package)
 //
 // Flags: bit 1, a close notice (a probe the far end obeys by closing the link,
 // without a reply). Seq and ack are per link and serial numbers (RFC 1982): seq
@@ -27,6 +28,7 @@ const (
 	kindProbe      = 2
 	kindProbeReply = 3
 	kindPacket     = 6
+	kindJoin       = 7
 
 	flagClosing = 1 << 1
 
@@ -38,7 +40,7 @@ const (
 
 	probeSize = 26
 
-	// Where a frame's seq and ack start.
+	// Where a frame's seq and ack start; a join frame's are where a packet's are.
 	packetSeq = 18
 	probeSeq  = 10
 

@@ -141,7 +141,7 @@ func (d *dialLoop) dial(ctx context.Context, i int, cfg transport.DialConfig) (*
 	if err != nil {
 		return nil, err
 	}
-	l := n.addLink(d.id, tl, true, ep.Transport, i, cfg.Shaping)
+	l := n.addLink(transport.Identity{Node: d.id}, tl, true, ep.Transport, i, cfg.Shaping)
 	select {
 	case <-l.upCh:
 	case <-l.done: // at the latest DialTimeout from now

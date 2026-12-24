@@ -99,6 +99,7 @@ type Engine struct {
 	tunName string
 	node    *path.Node
 	router  *router.Router
+	waiting *waitingRoom
 	// layout and ruleRoutes, unless a test swaps them.
 	assign func(OverlayConfig) map[string][]devicePeer
 	rules  func(egresses map[string]*router.Egress) []router.Route
@@ -208,6 +209,8 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 			onLinks()
 		}
 	}
+	waiting := newWaitingRoom(cfg.WireGuardKey.Public())
+	opts.OnAsk = waiting.answer
 	node, err := path.NewNode(path.NodeID(cfg.ID), opts)
 	if err != nil {
 		return nil, err
@@ -216,6 +219,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		cfg:       cfg,
 		tunName:   name,
 		node:      node,
+		waiting:   waiting,
 		router:    router.New(cfg.TUN),
 		inbound:   make(map[string]*transport.PeerTable),
 		links:     make(map[string][]transport.PeerLink),
@@ -318,6 +322,9 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, er
 	}
 	pc, in, oc, ocErr := e.configsOf(s, mtu)
 	e.links = in.Links
+	for _, id := range e.waiting.follow(s) {
+		e.node.HangUp(path.NodeID(id)) // before its secret changes hands, which would cut the notice off
+	}
 	for name, table := range e.inbound {
 		table.Set(in.Links[name])
 	}
