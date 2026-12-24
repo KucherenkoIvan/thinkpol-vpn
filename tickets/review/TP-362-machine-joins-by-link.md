@@ -43,3 +43,4 @@ In the lab, on a network with loss and delay: a machine with nothing but the bin
 - 2026-12-24 backlog → in-progress — owner: agent-join, branch: tp-362-join (on top of tp-039-place, whose contract is ready)
 - 2026-12-25 whoever may use the local API (root and its group) may join and cancel. A `config.json` that doesn't fit the link's transport or the `-tunnel` switch is refused and never changed. After joining the machine is connected, and connect-on-boot stays off, as on any device
 - 2026-12-25 in-progress → review — reviewed twice, findings answered. The lab proves Linux; macOS and Windows have the unit tests and the linter only, nobody has joined a space on one yet
+- 2026-12-25 with TP-363's commands on thinkpol-admin's master, the lab joins a machine with the real programs on both sides (`tpol-admin link new|list|approve|decline`), over udp and reality
