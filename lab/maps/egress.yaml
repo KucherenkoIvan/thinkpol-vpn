@@ -3,13 +3,13 @@
 # server-2: a dial out of its namespace with its egress off). server-3 is
 # the exit device-a's section names once server-2's egress is off (a chain
 # must end at a node allowing egress); it never runs, and device-a keeps
-# the first map. Development tooling; the format is in `thinkpol dev map
+# the first map. Development tooling; the format is in `tpol-admin map
 # spec`.
 #
-#   thinkpol dev keygen space -out keys
-#   thinkpol dev keygen node -out keys server-1 server-2 server-3 device-a
+#   tpol-admin space keygen -out keys
+#   thinkpol keygen -out keys server-1 server-2 server-3 device-a
 #   SERVER_1_IPV4=... SERVER_2_IPV4=... SERVER_2_EGRESS=true EXIT=server-2 \
-#     thinkpol dev map build -keys keys -out map.bin lab/maps/egress.yaml
+#     tpol-admin map build -keys keys -out map.bin lab/maps/egress.yaml
 
 nodes:
   - name: server-1

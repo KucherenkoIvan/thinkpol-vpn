@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
@@ -59,6 +60,9 @@ func run(ctx context.Context, args []string) (int, error) {
 		return execInHub(ctx, args[1], args[2:])
 	case "node": // in the hub: a command in a node of its own
 		return lab.RunInNode(ctx, args[1], args[2:]...)
+	case "netns": // in a node: whether container mode takes this for the host's network namespace
+		_, err := fmt.Println(supervisor.InInitialNetns())
+		return 0, err
 	}
 	return 2, fmt.Errorf("usage: %s", usage)
 }

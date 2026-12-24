@@ -58,7 +58,7 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 	space.spec = "/src/lab/maps/routetable.yaml"
 	space.env = append(space.env, "DM_LIST=/tmp/m0/lists/dm.geoip")
 	internet.WriteFile(t, "/tmp/m0/domestic.csv", []byte(domesticList))
-	internet.MustExec(t, "sh", "-ec", "cd /tmp/m0 && thinkpol dev lists build -only dm -out lists domestic.csv >/dev/null")
+	internet.MustExec(t, "sh", "-ec", "cd /tmp/m0 && tpol-admin lists build -only dm -out lists domestic.csv >/dev/null")
 	envelope, v1 := space.build(t)
 	space.install(t, server, "server-1", envelope)
 	space.install(t, dev, "device-a", envelope)

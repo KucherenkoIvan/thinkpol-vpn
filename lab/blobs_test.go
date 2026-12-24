@@ -16,7 +16,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// listSource is a DB-IP Lite CSV in miniature: what `thinkpol dev lists
+// listSource is a DB-IP Lite CSV in miniature: what `tpol-admin lists
 // build` makes the lab's list from.
 const listSource = "5.3.0.0,5.3.255.255,RU\n" +
 	"37.17.0.0,37.17.127.255,BY\n" +
@@ -40,12 +40,12 @@ func TestBlobDistribution(t *testing.T) {
 	// The space, its list and its map, made on a node outside it.
 	builder.WriteFile(t, "/tmp/bl/dbip-country-lite.csv", []byte(listSource))
 	builder.MustExec(t, "sh", "-ec", `cd /tmp/bl
-		thinkpol dev keygen space -out keys >/dev/null
-		thinkpol dev keygen node -out keys server-1 server-2 device-a >/dev/null
-		thinkpol dev lists build -only ru -out lists dbip-country-lite.csv >/dev/null`)
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys server-1 server-2 device-a >/dev/null
+		tpol-admin lists build -only ru -out lists dbip-country-lite.csv >/dev/null`)
 	out := builder.MustExec(t, "env", "SERVER_1_IPV4="+server1.IPv4(lab.NetServers).String(),
 		"SERVER_2_IPV4="+server2.IPv4(lab.NetServers).String(), "RU_LIST=/tmp/bl/lists/ru.geoip",
-		"sh", "-ec", "cd /tmp/bl && thinkpol dev map build -keys keys -out map.bin /src/lab/maps/blobs.yaml")
+		"sh", "-ec", "cd /tmp/bl && tpol-admin map build -keys keys -out map.bin /src/lab/maps/blobs.yaml")
 	version := regexp.MustCompile(`map version (\d+)`).FindStringSubmatch(out)
 	if version == nil {
 		t.Fatalf("build said %q", out)

@@ -238,6 +238,8 @@ func buildTools(ctx context.Context, root, arch, dir string) error {
 		append(thinkpol, "./cmd/thinkpol"),
 		{"build", version, "-o", filepath.Join(dir, "real", "thinkpol"), "./cmd/thinkpol"},
 		{"build", "-o", dir, "./lab/labctl", "./lab/labdns"},
+		// What makes the maps.
+		{"build", "-o", dir, "-modfile", "lab/tools/go.mod", "github.com/KucherenkoIvan/thinkpol-admin/cmd/tpol-admin"},
 		// What TestShapingCapture sends with.
 		{"test", "-c", "-o", filepath.Join(dir, "udp.test"), "./internal/dataplane/transport/udp"},
 	} {

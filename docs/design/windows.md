@@ -17,7 +17,7 @@ How a Windows device meets what a macOS or Linux device does on master today (bu
 | the local API over a named pipe; status, logs, diag (online and offline), rollback, the crash trace | |
 | every transport: `reality`, `udp` | |
 
-**Commands.** `up`, `connect`, `disconnect`, `status`, `spaces`, `logs`, `diag`, `rollback`, `kill-switch`, `allow-lan`, `connect-on-boot`, `split-tunnel`, `service install|update|uninstall`, `version`. The `dev` tools build on Windows already and aren't device commands; `worker` and `dev netns` are a Linux server's. Windows has no SIGHUP: a new map is taken within the map poll (5 s), which needs nothing new.
+**Commands.** `up`, `connect`, `disconnect`, `status`, `spaces`, `logs`, `diag`, `rollback`, `kill-switch`, `allow-lan`, `connect-on-boot`, `split-tunnel`, `service install|update|uninstall`, `version`. `keygen` builds on Windows already and isn't a device command; `worker` is a Linux server's. Windows has no SIGHUP: a new map is taken within the map poll (5 s), which needs nothing new.
 
 **Testing** (decided 2026-11-15, unchanged). The owner proves Windows on one real device: no CI runners, no VMs. Each adapter has a pure half (layouts, rule rendering, policies, definitions), unit-tested with fakes on every OS, and a thin OS half proven in device sessions. Nothing is built on WFP behaviour A0 hasn't shown; where A0 says no, plan B says what changes.
 

@@ -94,8 +94,8 @@ func TestChains(t *testing.T) {
 		"CAMOUFLAGE_IPV4=" + lab.StartCamouflage(t, l)[0].Addr().String(),
 	}}
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
-		thinkpol dev keygen space -out keys >/dev/null
-		thinkpol dev keygen node -out keys server-ru server-mid server-nl server-de server-us device-a >/dev/null`)
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys server-ru server-mid server-nl server-de server-us device-a >/dev/null`)
 	envelope, version := space.build(t)
 
 	// What udp's default link MTU counts on (1460 in IPv6 terms) and no more.
@@ -280,8 +280,8 @@ func startTwoEntries(t *testing.T, spec string) *twoEntries {
 		"RU1_IPV4=" + ip(servers[0]), "RU2_IPV4=" + ip(servers[1]), "MID_IPV4=" + ip(mid), "NL_IPV4=" + ip(servers[3]),
 	}}
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
-		thinkpol dev keygen space -out keys >/dev/null
-		thinkpol dev keygen node -out keys server-ru1 server-ru2 server-mid server-nl device-a >/dev/null`)
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys server-ru1 server-ru2 server-mid server-nl device-a >/dev/null`)
 	c := &twoEntries{dev: dev, inet: inet, mid: mid, servers: servers, up: map[*lab.Node]*lab.Process{}, site: "http://" + ip(inet)}
 	for _, n := range []string{ru1, ru2} {
 		id := regexp.MustCompile(`node-id: "tpnid:([0-9a-f]+)"`).FindSubmatch(space.file(t, "keys/"+n+".pub"))

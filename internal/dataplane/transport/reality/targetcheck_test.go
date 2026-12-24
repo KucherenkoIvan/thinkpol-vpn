@@ -18,7 +18,7 @@ import (
 )
 
 // The map gives a dual-stack server a listener per family on one port,
-// 0.0.0.0:p and [::]:p (devmap's listenersFor). Both must bind, each
+// 0.0.0.0:p and [::]:p (the map builder's listenersFor). Both must bind, each
 // accepting its own family: on plain "tcp" the first would take both
 // families and the second fail for good, retried by the agent.
 func TestListenWildcardsOfBothFamiliesOnOnePort(t *testing.T) {

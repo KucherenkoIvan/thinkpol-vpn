@@ -41,7 +41,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 
 | Package | Role |
 |---|---|
-| `cmd/thinkpol` | the one binary (`up`, CLI, dev tools until TP-361); composition roots |
+| `cmd/thinkpol` | the one binary (`up`, CLI); composition roots |
 | [`cmd/thinkpol-probe`](cmd/thinkpol-probe/main_windows.go) | asks a Windows machine what windows.md rests on; removed once the answers are in |
 | [`agent`](internal/agent/doc.go) | the node agent: maps, modes, host lock, connection, events, what a node keeps |
 | [`agent/service`](internal/agent/service/doc.go) | installing the agent as the host's service: the systemd unit, the launchd daemon, listing the unit's (unsupported) drop-ins |
@@ -64,10 +64,9 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`dataplane/egress`](internal/dataplane/egress/doc.go) | a server's uplink |
 | [`dataplane/dns`](internal/dataplane/dns/doc.go) | the resolver; pointing the OS at it |
 | [`dataplane/blobs`](internal/dataplane/blobs/doc.go), [`lists`](lists/doc.go) | lists and their distribution |
-| [`netmap`](netmap/doc.go), [`devmap`](internal/devmap/doc.go) | the signed map; hand-made maps |
-| [`keyfile`](keyfile/doc.go) | the key files' field names and typed values |
+| [`netmap`](netmap/doc.go) | the signed map |
+| [`keyfile`](keyfile/doc.go) | the key files: field names, typed values, writing them |
 | [`linksettings`](linksettings/doc.go) | what the map says about a `udp` or `reality` link: sizes, checks, the overlay's MTU |
-| [`features`](internal/features/doc.go), [`shared`](internal/shared/doc.go) | the controller; the planned canvas |
 | `proto` | the buf module; `gen/` is generated |
 | [`lab`](lab/doc.go), [lab/README.md](lab/README.md) | the lab |
 | [`lab/devicetest`](lab/devicetest/doc.go), [`lab/devicetest/safety`](lab/devicetest/safety/doc.go) | the device-test harness: what a run guarantees, how a plan is written, and its frozen safety core |
@@ -75,10 +74,10 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 ### Repository layout
 
 - **OS specifics** are per-OS files (`_linux.go`, `_darwin.go`, `_windows.go`) inside the package they belong to; there is no separate platform tree.
-- **What the map builder needs too** (`netmap`, `keyfile`, `lists`, `linksettings`) sits at the top, where another repository can import it; the rest is under `internal/`.
-- **Lists** sit outside `dataplane` because both planes use them: built offline (`dev lists build`, later the controller), distributed by `dataplane/blobs`, read by the rules.
-- **Dependency direction**: `dataplane`, `netmap`, `lists` and `agent` never import `features` or `shared`; `dataplane`, `netmap` and `lists` never import `agent`; `dataplane`, `netmap` and `lists` don't import go-kernel; `features` never import `dataplane` or `agent`, nor each other (cross-feature calls go through `shared/ports`); `shared` never imports `features`. The planes meet only through the signed map.
-- **Mobile**: everything under `dataplane`, `netmap` and `lists` is pure Go; all of it except `tun`, `egress` and `firewall` builds for Android.
+- **What the map builder needs too** ([thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), the control plane; `netmap`, `keyfile`, `lists`, `linksettings`) sits at the top, where another repository can import it; the rest is under `internal/`.
+- **Lists** sit outside `dataplane` because both planes use them: built offline (`tpol-admin lists build`), distributed by `dataplane/blobs`, read by the rules.
+- **Dependency direction**: `dataplane` and what the map builder needs too import neither `agent` nor go-kernel. The planes meet only through the signed map: this repository never imports thinkpol-admin, but for the lab, which makes its maps with it (`lab/tools`).
+- **Mobile**: everything under `dataplane`, `netmap`, `lists` and `linksettings` is pure Go; all of it except `tun`, `egress` and `firewall` builds for Android.
 
 ## Open questions
 

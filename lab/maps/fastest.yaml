@@ -1,5 +1,5 @@
 # The lab's fastest map: failover.yaml, but device-a starts on the faster entry.
-# Development tooling; the format is in `thinkpol dev map spec`.
+# Development tooling; the format is in `tpol-admin map spec`.
 
 nodes:
   - name: server-ru1

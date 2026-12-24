@@ -1,19 +1,19 @@
 package main
 
 import (
-	"encoding/hex"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/devmap"
 )
 
 // at locates the node m0Node laid out under dir.
@@ -26,6 +26,29 @@ func mapPath(dir string) string {
 	return filepath.Join(dir, "data", agent.SpaceDir, agent.MapFileName)
 }
 
+// adminBinary is tpol-admin: the lab's, or the one lab/tools pins, which go
+// builds once and keeps in its cache.
+var adminBinary = sync.OnceValues(func() (string, error) {
+	if path, err := exec.LookPath("tpol-admin"); err == nil && os.Getenv("THINKPOL_LAB") == "1" {
+		return path, nil
+	}
+	cmd := exec.Command("go", "-C", "../../lab/tools", "tool", "-n", "tpol-admin")
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
+})
+
+func runAdmin(t *testing.T, args ...string) {
+	t.Helper()
+	path, err := adminBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(path, args...).CombinedOutput(); err != nil {
+		t.Fatalf("tpol-admin %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+}
+
 // m0Node makes the lab's M0 keys and map and lays out node's space under dir: its
 // own key, the space's trust, the map.
 func m0Node(t *testing.T, node string) (dir, keys string) {
@@ -34,17 +57,20 @@ func m0Node(t *testing.T, node string) (dir, keys string) {
 	keys, mapFile := filepath.Join(dir, "keys"), filepath.Join(dir, "map.bin")
 	t.Setenv("SERVER_1_IPV4", "192.0.2.10")
 	t.Setenv("SERVER_1_IPV6", "2001:db8::10")
-	mustRunCLI(t, "dev", "keygen", "space", "-out", keys)
-	mustRunCLI(t, "dev", "keygen", "node", "-out", keys, "server-1", "device-a", "device-b")
-	mustRunCLI(t, "dev", "map", "build", "-keys", keys, "-out", mapFile, "../../lab/maps/m0.yaml")
+	// go test caches a pass by the files the test itself opens.
+	readTestFile(t, "../../lab/tools/go.mod")
+	readTestFile(t, "../../lab/maps/m0.yaml")
+	runAdmin(t, "space", "keygen", "-out", keys)
+	mustRunCLI(t, "keygen", "-out", keys, "server-1", "device-a", "device-b")
+	runAdmin(t, "map", "build", "-keys", keys, "-out", mapFile, "../../lab/maps/m0.yaml")
 	space := filepath.Dir(mapPath(dir))
 	if err := os.MkdirAll(space, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for from, to := range map[string]string{
-		filepath.Join(keys, node+".key"):      agent.NodeKeyFile,
-		filepath.Join(keys, devmap.TrustFile): agent.TrustFile,
-		mapFile:                               agent.MapFileName,
+		filepath.Join(keys, node+".key"): agent.NodeKeyFile,
+		filepath.Join(keys, "space.pub"): agent.TrustFile,
+		mapFile:                          agent.MapFileName,
 	} {
 		if err := os.WriteFile(filepath.Join(space, to), readTestFile(t, from), 0o600); err != nil {
 			t.Fatal(err)
@@ -53,7 +79,7 @@ func m0Node(t *testing.T, node string) (dir, keys string) {
 	return dir, keys
 }
 
-// `thinkpol up` reads what `dev keygen` and `dev map build` write, and
+// `thinkpol up` reads what `keygen` and `tpol-admin map build` write, and
 // runs each node in its own mode: with -no-config and no -mode, a
 // device, even the node the map makes a server.
 func TestUpRunsANodeAsADeviceUnlessToldOtherwise(t *testing.T) {
@@ -131,14 +157,18 @@ func TestUpRefusesAnUnsupportedHost(t *testing.T) {
 // noSecrets fails if out holds any private key of the key directory.
 func noSecrets(t *testing.T, keys, out string) {
 	t.Helper()
-	for _, name := range []string{"server-1", "device-a", "device-b"} {
-		k, err := devmap.ReadNodeKey(filepath.Join(keys, name+".key"))
-		if err != nil {
-			t.Fatal(err)
+	files, _ := filepath.Glob(filepath.Join(keys, "*.key"))
+	if len(files) == 0 {
+		t.Fatal("no key files")
+	}
+	for _, file := range files {
+		secrets := regexp.MustCompile(`sk:([0-9a-f]{64})"`).FindAllStringSubmatch(string(readTestFile(t, file)), -1)
+		if len(secrets) == 0 {
+			t.Fatalf("no private key in %s", file)
 		}
-		for _, secret := range [][]byte{k.Map[:], k.WireGuard[:]} {
-			if strings.Contains(out, hex.EncodeToString(secret)) {
-				t.Fatalf("%s's private key in the output", name)
+		for _, secret := range secrets {
+			if strings.Contains(out, secret[1]) {
+				t.Fatalf("a private key of %s in the output", file)
 			}
 		}
 	}

@@ -31,14 +31,14 @@ func TestIngressOffAdmitsOnlyServers(t *testing.T) {
 		}
 	}
 	space.builder.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
-		thinkpol dev keygen space -out keys >/dev/null
-		thinkpol dev keygen node -out keys server-1 server-2 device-a device-b >/dev/null`)
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys server-1 server-2 device-a device-b >/dev/null`)
 
 	settings("false", "server-2")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	refused, err := space.builder.Exec(ctx, append(append([]string{"env"}, space.env...),
-		"sh", "-ec", "cd /tmp/m0 && thinkpol dev map build -keys keys -out map.bin "+space.spec)...)
+		"sh", "-ec", "cd /tmp/m0 && tpol-admin map build -keys keys -out map.bin "+space.spec)...)
 	if err == nil || !strings.Contains(refused.Stderr, "server-2 has ingress off, so device-b can't connect to it") {
 		t.Fatalf("a spec giving device-b server-2's address with ingress off: %v\n%s%s", err, refused.Stdout, refused.Stderr)
 	}
@@ -65,7 +65,7 @@ func TestIngressOffAdmitsOnlyServers(t *testing.T) {
 	settings("false", "server-1")
 	v2, version2 := space.make(t, "build -force") // it cuts device-b off
 	for _, device := range []string{"device-a", "device-b"} {
-		section := space.builder.MustExec(t, "sh", "-ec", "cd /tmp/m0 && thinkpol dev map inspect -keys keys -node-key keys/"+device+".key map.bin")
+		section := space.builder.MustExec(t, "sh", "-ec", "cd /tmp/m0 && tpol-admin map inspect -keys keys -node-key keys/"+device+".key map.bin")
 		if !strings.Contains(section, s1Addr) || strings.Contains(section, s2Addr) {
 			t.Fatalf("%s's section: want server-1's address %s, not server-2's %s:\n%s", device, s1Addr, s2Addr, section)
 		}
