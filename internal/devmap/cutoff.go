@@ -188,7 +188,8 @@ func (m *mapShape) cutOff(next *mapShape, order []string) []cutNode {
 }
 
 func (m *mapShape) explain(next *mapShape, now map[string]string, id string) cutNode {
-	c := cutNode{name: m.Nodes[id].Name, reason: "it is connected only through machines that this map cuts off"}
+	c := cutNode{name: m.Nodes[id].Name, reason: "it is connected only through others that this map cuts off",
+		instead: "do what is said for those, and it stays connected too"}
 	var servers []string
 	var why *change
 	for _, path := range m.Paths {
@@ -233,9 +234,7 @@ func cutOffError(cut []cutNode) error {
 	b.WriteString("this map would cut off:\n")
 	for _, c := range cut {
 		fmt.Fprintf(&b, "  %-*s   %s\n", width, c.name, c.reason)
-		if c.instead != "" {
-			fmt.Fprintf(&b, "  %-*s   %s\n", width, "", c.instead)
-		}
+		fmt.Fprintf(&b, "  %-*s   %s\n", width, "", c.instead)
 	}
 	b.WriteString("no map was written; dev map build -force writes it, and they need it by hand then")
 	return errors.New(b.String())

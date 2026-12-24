@@ -34,6 +34,7 @@ Once maps travel through the network itself, a map can also break the way the ne
 - A machine still on the map before the last one isn't noticed: the second step of a move has to wait until everybody has the first.
 - A server that was no device's peer in the last map, a spare exit for example, isn't named when this map puts it to use: it needs this one by hand, and until then doesn't answer the devices that are new to it. It is so with every new machine.
 - When the space's own network changes, or another machine is given a machine's address, the advice to keep the address can't be followed as it stands: undo that change, or force the map.
+- `link-secrets.json` edited by hand so that it still reads but the last map in it is incomplete: what is missing isn't compared.
 - Of a server's `listen`, nothing is compared: a listener that moves while its endpoint stays looks like a forwarded port.
 
 ## Done when
