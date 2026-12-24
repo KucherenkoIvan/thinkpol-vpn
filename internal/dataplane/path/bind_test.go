@@ -236,13 +236,13 @@ func TestProbeRepliesMustMatch(t *testing.T) {
 		}
 		buf := make([]byte, transport.MaxPacketSize)
 		n, err := z.ReadPacket(buf)
-		if err != nil || n != 18 || buf[0] != 2 {
+		if err != nil || n != 26 || buf[0] != 2 {
 			t.Fatalf("A's first frame %x (%v), want a probe", buf[:n], err)
 		}
 		probe := append([]byte(nil), buf[:n]...)
 		reply := func(token []byte) {
 			t.Helper()
-			if err := z.WritePacket(slices.Concat([]byte{3, 0}, token, unread)); err != nil {
+			if err := z.WritePacket(slices.Concat([]byte{3, 0}, token, unreadProbe)); err != nil {
 				t.Fatal(err)
 			}
 		}

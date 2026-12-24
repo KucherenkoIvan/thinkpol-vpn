@@ -25,7 +25,8 @@ import (
 //	<data>/crash-trace     a device's service's stderr: its last run's crash (CrashTraceFile)
 //	<cache>/blobs/  a device's lists, each in a file named by its SHA-256 (hex)
 //
-// `thinkpol up` writes only preferences.pb and, on a device, blobs/; the service
+// `thinkpol up` writes only map.bin (a newer map from a peer; elsewhere if
+// Config.MapFile says so), preferences.pb and, on a device, blobs/; the service
 // manager writes crash-trace. A server keeps what it fetches in its workers' memory
 // alone. No pid, lock or log file there or anywhere else on disk (locks are on /run, a
 // tmpfs; macOS has none: /private/var/db).
@@ -34,8 +35,8 @@ import (
 // writable by nobody else, on the way there too, and is never a symlink: whoever
 // could replace space.pub would decide which maps the node takes, and whoever could
 // replace map.bin could put back an older signed map, which the node takes at its
-// next start (a running node refuses anything older than what it has, a starting one
-// has only the file). Nobody else may read the files, space/ or blobs/.
+// next start and runs until a peer hands it the newer one (a running node refuses
+// anything older than what it has, a starting one has only the file). Nobody else may read the files, space/ or blobs/.
 const (
 	SpaceDir    = "space"
 	NodeKeyFile = "node.key"

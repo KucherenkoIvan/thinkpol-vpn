@@ -35,6 +35,9 @@ type Session struct {
 	// plane does; Report answers.
 	ReportAsked <-chan struct{}
 	Report      func(b []byte) error
+	// HandMap gives the supervisor a newer map a peer handed over; the
+	// supervisor checks it itself.
+	HandMap func(envelope []byte) error
 	// Seeds holds each blob before the config whose map names it is delivered.
 	Seeds *Seeds
 }

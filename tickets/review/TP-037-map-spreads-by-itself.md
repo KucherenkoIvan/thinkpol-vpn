@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: [A5, docs/design/control-plane.md#the-signed-map]
-owner: ""
-branch: ""
+owner: agent-map-spreads
+branch: tp-037-map-spreads
 ---
 
 ## Goal
@@ -26,6 +26,8 @@ The admin puts a new map on any one machine of the network, and every other mach
 
 ## Won't handle
 - A server that is no device's WireGuard peer, only passed through: it still gets the file by hand.
+- A server reached only through another one that was down while the map spread, once every device has restarted or reconnected since: it tells the devices nothing, and asking every silent peer at each connect would show. It gets the file by hand, or the next map.
+- A map that keeps none of the old link secrets (the build says so), or changes the address of a machine's only server: that machine can't link to those on the new map, and gets it by hand.
 - A machine none of whose servers can be reached any more (TP-358).
 - A removed machine isn't told: it can't connect any more.
 - A node whose map file can't be written keeps its map, says so, and doesn't fetch the same one again and again.
@@ -49,3 +51,5 @@ With two servers that aren't peers of each other and three devices, a new map pu
 - 2026-10-15 docs (backlog grooming): map follower work points at TP-075; refs fixed
 - 2026-10-15 docs (backlog grooming, review fixes): follower semantics live in TP-075 Notes
 - 2026-12-24 rewritten after the design with the owner: nodes pass the map on themselves, on the links' own check messages; no push channel from a controller, which gives its map to one machine like anybody else. No longer waits for TP-036.
+- 2026-12-24 backlog → in-progress — owner: agent-map-spreads, branch: tp-037-map-spreads
+- 2026-12-24 in-progress → review — merged with TP-356, whose builds let a map travel. From the reviews: a device that is busy from its start hears its server's version (the lists' service gets its plan before links come up), a server that was away is offered the map as soon as it tells its old version instead of when the doubled wait ends, and a map that comes second isn't logged as a bad one.

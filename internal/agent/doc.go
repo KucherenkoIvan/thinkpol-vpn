@@ -259,6 +259,15 @@
 // through the same follower, so what a newer map means can't drift
 // between them. The map is all a node takes: it never asks a controller.
 //
+// A newer map that a peer handed over (package blobs, "Maps") takes the same
+// way: mapWatcher.save checks it against the newest map known and replaces the
+// file, and the watcher finds it. Never saved are a map that isn't the space's,
+// one that isn't newer and one whose section this build can't read; one without
+// a section for the node is. On a server the space's worker received it and
+// passes it to the supervisor's process, which checks it again and saves it:
+// what the space didn't sign ends the worker. A node that can't write the file
+// logs it and keeps its map.
+//
 // A valid newer map without a section for the node means it was removed
 // from the space. The data plane stops (on a server, the space's worker
 // and listeners), the agent stays up and idle following the space's maps,
@@ -460,9 +469,8 @@
 // node refuses.
 //
 // `thinkpol up` reads and watches the map and won't start without a valid
-// one; whoever provisions or updates the node puts it there. Not yet: the node
-// replacing it atomically whenever it takes a newer map from the network
-// (TP-037).
+// one: whoever provisions the node puts the first there, and the node replaces
+// it with the newer ones its peers hand over.
 //
 // A server only reads its seeds: the lists of its space that provisioning put
 // there, which the supervisor reads when it sends them to a worker (one sealed

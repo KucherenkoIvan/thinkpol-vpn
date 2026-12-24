@@ -25,7 +25,7 @@ import (
 
 // probeFrame is the size of path's probes, replies and close notices
 // (docs/design/path-liveness.md, "Acks in the frames").
-const probeFrame = 18
+const probeFrame = 26
 
 // Liveness bounds from the design, at the transports' defaults (no delay
 // shaping: D = 0 on both, path's doc).
