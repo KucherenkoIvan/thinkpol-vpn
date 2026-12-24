@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // Run needs the supervisor's sockets at ipc.ControlFD and ipc.DataFD; started

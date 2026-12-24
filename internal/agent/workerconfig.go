@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // WorkerConfig comes over the worker's control socket, never through a file: the

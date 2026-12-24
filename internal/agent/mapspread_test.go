@@ -21,7 +21,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // newMapWatcher watches a file holding inFile for node b, which started with

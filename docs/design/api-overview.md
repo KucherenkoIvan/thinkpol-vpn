@@ -77,8 +77,8 @@ Variables the binary reads:
 | File | Read by | Format | Documented in |
 |---|---|---|---|
 | map spec (`spec.yaml`) | `dev map build`, `dev map rotate` | YAML | `thinkpol dev map spec` (`internal/devmap/reference.yaml`), `internal/devmap/spec.go` |
-| GeoIP source | `dev lists build` | v2fly `geoip.dat` or DB-IP Lite CSV, optionally gzipped | the command's help; `internal/lists/doc.go` |
-| list blobs (`<name>.geoip`) | `dev map build` (named in the spec's `lists`) | the blob format | `internal/lists/doc.go` |
+| GeoIP source | `dev lists build` | v2fly `geoip.dat` or DB-IP Lite CSV, optionally gzipped | the command's help; `lists/doc.go` |
+| list blobs (`<name>.geoip`) | `dev map build` (named in the spec's `lists`) | the blob format | `lists/doc.go` |
 
 ### Lab variables
 

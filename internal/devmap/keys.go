@@ -22,8 +22,8 @@ import (
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/parser"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // The files of a key directory.
@@ -155,7 +155,7 @@ func GenerateNodes(dir string, names []string) ([]NodeKeys, error) {
 }
 
 // Key files are a few `field: "value"` lines (YAML), laid out as
-// internal/keyfile's File says. Values are written quoted, as the node's reader
+// keyfile's File says. Values are written quoted, as the node's reader
 // expects them; this reader takes them unquoted too.
 
 type keyFile struct {

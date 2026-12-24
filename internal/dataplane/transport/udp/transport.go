@@ -12,12 +12,13 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 	transportv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/transport/v1"
 )
 
-const Name = "udp"
+const Name = linksettings.UDP
 
-const MinSecretSize = 32
+const MinSecretSize = linksettings.MinSecretSize
 
 // DefaultLinkMTU is a network MTU budgeted as IPv6 (docs/design/transports.md
 // "MTU"): it leaves an unshaped link's overlay IPv6's minimum of 1280, and fits any
@@ -69,28 +70,19 @@ func (t *Transport) Network() string { return "udp" }
 func (t *Transport) Overhead(s transport.Shaping) int { return Overhead + s.Padding.Growth() }
 
 func (t *Transport) CheckEndpoint(endpoint string, cfg transport.DialConfig) error {
-	if _, err := transport.ParseEndpoint(endpoint); err != nil {
-		return fmt.Errorf("udp: endpoint: %w", err)
-	}
-	if len(cfg.Credential) < MinSecretSize {
-		return fmt.Errorf("udp: credential is %d bytes, need at least %d", len(cfg.Credential), MinSecretSize)
-	}
-	if err := checkShaping(cfg.Shaping); err != nil {
+	if err := linksettings.CheckUDPDial(endpoint, cfg.Credential, cfg.Settings); err != nil {
 		return err
 	}
-	return proto.Unmarshal(cfg.Settings, &transportv1.UdpDialSettings{})
+	return checkShaping(cfg.Shaping)
 }
 
 func (t *Transport) CheckInbound(pl transport.PeerLink) error { return checkInbound(pl) }
 
 func checkInbound(pl transport.PeerLink) error {
-	if len(pl.Verifier) < MinSecretSize {
-		return fmt.Errorf("udp: verifier is %d bytes, need at least %d", len(pl.Verifier), MinSecretSize)
-	}
-	if err := checkShaping(pl.Shaping); err != nil {
+	if err := linksettings.CheckUDPInbound(pl.Verifier, pl.Settings); err != nil {
 		return err
 	}
-	return proto.Unmarshal(pl.Settings, &transportv1.UdpInboundSettings{})
+	return checkShaping(pl.Shaping)
 }
 
 func parseListenAddress(address string) (netip.AddrPort, error) {

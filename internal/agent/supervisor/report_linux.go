@@ -5,7 +5,7 @@ package supervisor
 import (
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 const reportTimeout = time.Second

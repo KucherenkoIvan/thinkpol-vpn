@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 const mapPoll = 5 * time.Second

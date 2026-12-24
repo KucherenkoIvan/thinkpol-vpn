@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 )
 
 // The deciding half of Windows' guard and kill switch, built on every desktop OS so

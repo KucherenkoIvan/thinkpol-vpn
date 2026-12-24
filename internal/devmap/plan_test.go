@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")

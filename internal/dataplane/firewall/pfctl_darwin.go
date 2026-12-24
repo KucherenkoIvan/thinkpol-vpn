@@ -17,7 +17,7 @@ import (
 	"unicode"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 )
 
 // The anchor hangs under the main ruleset's `anchor "com.apple/*"`, from
