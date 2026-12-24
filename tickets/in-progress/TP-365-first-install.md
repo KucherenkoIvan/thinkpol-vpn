@@ -26,3 +26,4 @@ In the lab, under a real systemd: install on a machine without the directory, an
 
 ## Log
 - 2026-12-25 created in in-progress: found while rehearsing a join on a machine with nothing but the binary
+- 2026-12-25 reviewed twice. Fixed: a second test broke on a Mac; the lab now removes `/etc/thinkpol` too and checks the directory. Real, but not worth it: under a umask of 077 a Mac's new `/private/var/lib` is closed to others, like anything else made then
