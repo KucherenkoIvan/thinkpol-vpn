@@ -873,6 +873,8 @@ Limits: 32 connections and 16 calls per connection. All watchers share one statu
 | `SetSplitTunnel` | unary | control | `{ split_tunnel: string }` | `{ status: Status }` once the data plane and the kill switch follow | `unknown_split_tunnel`, `split_tunnel_unavailable` (stored anyway), `split_tunnel_not_enforced` (stored, the router keeps the one it had until a retry lays it out), `split_tunnel_incomplete` (stored and in place, the rest of its layout retried), `not_running` (stored for the next start), `server_mode` |
 | `TailLogs` | server stream | admin | `{ lines: uint32 (0: 100), follow: bool }` | stream of `{ lines: [string], missed: uint64 }` | — |
 | `Diagnose` | unary | control (host parts: admin) | `{}` | `{ diagnostics: Diagnostics }` | — |
+| `HandInMap` | unary | control | `{ map: bytes }`, the signed envelope | `{ version }` once saved; the node runs it seconds later | `map_refused`, `map_not_newer` |
+| `WatchServers` | server stream | control | `{ servers: [node id] }` | stream of `{ server, map_version, waiting: [ { place, sealed } ] }`, one server's at a time, when it first answers and on each change | `unknown_node`, `server_mode` |
 
 Any call can also fail with `permission_denied`.
 
@@ -887,6 +889,9 @@ Refusals travel as go-kernel domain error codes over gRPC status codes. The clie
 | `split_tunnel_not_enforced` | FailedPrecondition | the choice is stored, but laying it out failed before the router took it: the router keeps the split tunnel it had until a retry succeeds (see the status) |
 | `split_tunnel_incomplete` | FailedPrecondition | the choice is stored and in place, but laying out the rest of it (an exit's device or the OS routing table) failed: retrying (see the status) |
 | `unknown_split_tunnel` | InvalidArgument | no such split tunnel: space, off or domestic-direct |
+| `map_refused` | FailedPrecondition | not a map this node can use: another space's, or damaged |
+| `map_not_newer` | FailedPrecondition | the node has a newer map, or another one with the same version |
+| `unknown_node` | InvalidArgument | no such node in this node's map |
 | `dns_not_protected` (`dns_not_protected:<causes>`) | FailedPrecondition | connected, but DNS is not protected: … the tunnel stays up (<causes>); the causes, `health.dns_causes` joined by `; `, ride in the code as a detail when there are any (owner, 2026-11-29), and a client prints them after the message in parentheses; the refusal's code stays `dns_not_protected` |
 | `start_failed:<step>` | (the interceptor's) | starting the data plane failed at step "<step>"; the service's log has the details |
 

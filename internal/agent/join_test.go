@@ -142,7 +142,8 @@ func (s *joinSpace) request() *join.Request {
 	if len(waiting) != 1 {
 		s.t.Fatalf("%d requests wait", len(waiting))
 	}
-	r, err := join.OpenRequest(s.admin, waiting[0].Sealed[:])
+	sealed := waiting[s.place.Node]
+	r, err := join.OpenRequest(s.admin, sealed[:])
 	if err != nil {
 		s.t.Fatal(err)
 	}

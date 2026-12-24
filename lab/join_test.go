@@ -3,381 +3,319 @@
 package lab_test
 
 import (
-	"crypto/ecdh"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/netip"
+	"os"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"google.golang.org/protobuf/proto"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
-	transportv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/transport/v1"
+	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-const (
-	laptop = "laptop"
-	phone  = "phone"
-)
+// joinRoleEnv makes this test binary, run in a node, one of joinRoles instead.
+const joinRoleEnv = "THINKPOL_LAB_JOIN_ROLE"
 
-// joinTopology has the space's own machines, server-1, device-a (the admin's) and
-// device-b, and two that aren't in it.
-var joinTopology = lab.Upstream().With(
-	lab.NodeSpec{Name: laptop, Networks: []string{lab.NetDevices}, Gateway: lab.Router},
-	lab.NodeSpec{Name: phone, Networks: []string{lab.NetDevices}, Gateway: lab.Router},
-).Only(lab.Router, lab.Server1, lab.Camouflage, lab.DeviceA, lab.DeviceB, laptop, phone)
-
-// joinMember is a machine of the space, or a place until it has keys.
-type joinMember struct {
-	id        netmap.NodeID
-	n         byte // of its overlay addresses
-	name      string
-	mapKey    netmap.NodePublicKey
-	wireGuard netmap.WireGuardKey
-	transport string
-	secret    []byte
-	placeEnds time.Time // zero for one that joined without a link
-	declined  bool
-	joined    bool
+var joinRoles = map[string]func(ctx context.Context, arg string) error{
+	"machine": joinAsMachine, "watch": watchAsAdmin, "hand-in": handInAsAdmin,
 }
 
-// joinAdmin is the admin's app: it holds the space's keys, makes links, reads
-// requests and publishes maps.
-type joinAdmin struct {
-	l         *lab.Lab
-	space     netmap.SpaceID
-	signing   ed25519.PrivateKey
-	recovery  ed25519.PublicKey
-	key       netmap.NodePrivateKey
-	reality   *ecdh.PrivateKey
-	site      netip.AddrPort
-	version   uint64
-	server    *joinMember
-	devices   []*joinMember
-	serverRun *lab.Process
+func TestMain(m *testing.M) {
+	role, ok := joinRoles[os.Getenv(joinRoleEnv)]
+	if !ok {
+		os.Exit(m.Run())
+	}
+	if err := role(context.Background(), os.Args[1]); err != nil {
+		fmt.Println("failed:", err)
+		os.Exit(1)
+	}
 }
 
-func randomBytes(n int) []byte {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return b
-}
-
-func joinOverlay(n byte) (v4, v6 netip.Prefix) {
-	return netip.PrefixFrom(netip.AddrFrom4([4]byte{100, 64, 0, n}), 10), netip.MustParsePrefix(fmt.Sprintf("fd00:1:2::%d/48", n))
-}
-
-// startJoinSpace starts the space with links's places in its map.
-func startJoinSpace(t *testing.T, links ...*joinMember) *joinAdmin {
+func startRole(t *testing.T, n *lab.Node, role, arg string) *lab.Process {
 	t.Helper()
-	l := lab.Start(t, joinTopology)
-	_, signing, err := ed25519.GenerateKey(nil)
+	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	realityKey, err := ecdh.X25519().GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := &joinAdmin{l: l, space: netmap.NewSpaceID(), signing: signing, recovery: randomBytes(ed25519.PublicKeySize), key: netmap.GenerateNodeKey(),
-		reality: realityKey, site: lab.StartCamouflage(t, l)[0]}
-	keys := map[string][]byte{}
-	member := func(n byte, name string) *joinMember {
-		m := &joinMember{id: netmap.NewNodeID(), n: n, name: name, transport: linksettings.UDP, secret: randomBytes(linksettings.MinSecretSize), joined: true}
-		mapKey, wireGuard := netmap.GenerateNodeKey(), netmap.GenerateWireGuardKey()
-		m.mapKey, m.wireGuard = mapKey.Public(), wireGuard.Public()
-		keys[name] = joinKeyFile(keyfile.NodeKey(), m.id.String(), hex.EncodeToString(mapKey[:]), hex.EncodeToString(wireGuard[:]))
-		return m
-	}
-	a.server = member(1, lab.Server1)
-	a.devices = append([]*joinMember{member(2, lab.DeviceA), member(3, lab.DeviceB)}, links...)
-	for i, m := range links {
-		m.id, m.n = netmap.NewNodeID(), byte(4+i)
-		m.secret = randomBytes(map[string]int{linksettings.UDP: linksettings.MinSecretSize, linksettings.Reality: linksettings.ShortIDSize}[m.transport])
-	}
-	trust := joinKeyFile(keyfile.SpacePublic(), a.space.String(), hex.EncodeToString(signing.Public().(ed25519.PublicKey)), hex.EncodeToString(a.recovery))
-	envelope := a.build(t)
-	for name, key := range keys {
-		installSpace(t, l.Node(name), key, trust, envelope)
-	}
-	a.serverRun = startUp(t, l.Node(lab.Server1))
-	for _, name := range []string{lab.DeviceA, lab.DeviceB} {
-		startUp(t, l.Node(name))
-		waitStatus(t, l.Node(name), linkUp)
-	}
-	return a
+	return n.Start(t, "env", joinRoleEnv+"="+role, self, arg)
 }
 
-func joinKeyFile(layout keyfile.File, values ...string) []byte {
-	var b strings.Builder
-	for i, f := range layout.Fields() {
-		fmt.Fprintf(&b, "%s: %q\n", f.Name, f.Format(values[i]))
-	}
-	return []byte(b.String())
-}
-
-func (a *joinAdmin) endpoint(t *testing.T, transport string, secret []byte) netmap.Endpoint {
-	t.Helper()
-	server := a.l.Node(lab.Server1).IPv4(lab.NetServers)
-	if transport == linksettings.UDP {
-		return netmap.Endpoint{Transport: transport, Address: netip.AddrPortFrom(server, 4500), Credential: secret}
-	}
-	settings, err := proto.Marshal(&transportv1.RealityDialSettings{ServerName: lab.CamouflageName, PublicKey: a.reality.PublicKey().Bytes()})
+// joinAsMachine asks with keys of its own until the answer is final.
+func joinAsMachine(ctx context.Context, link string) error {
+	l, err := join.ParseLink(link)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
-	return netmap.Endpoint{Transport: transport, Address: netip.AddrPortFrom(server, 443), Credential: secret, Settings: settings}
-}
-
-func (a *joinAdmin) link(t *testing.T, m *joinMember) string {
-	t.Helper()
-	text, err := join.Link{Server: a.endpoint(t, m.transport, m.secret), Space: a.space,
-		SigningKey: a.signing.Public().(ed25519.PublicKey), Admin: a.key.Public(), Until: m.placeEnds}.Encode()
+	wireGuard, mapKey := netmap.GenerateWireGuardKey().Public(), netmap.GenerateNodeKey().Public()
+	fmt.Printf("code: %s\n", join.Code(l.Space, l.Server.Credential, wireGuard, mapKey))
+	sealed, err := join.Request{WireGuardKey: wireGuard, MapKey: mapKey, Host: "laptop", Overlay: true}.Seal(l.Admin)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
-	return text
-}
-
-// build signs the space's next map: every machine reaches every other through the
-// server.
-func (a *joinAdmin) build(t *testing.T) []byte {
-	t.Helper()
-	listen, err := proto.Marshal(&transportv1.RealityListenSettings{PrivateKey: a.reality.Bytes(), Target: a.site.String(), ServerNames: []string{lab.CamouflageName}})
+	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	reg, err := agent.Transports(agent.TransportOptions{Log: log})
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
-	node := func(m *joinMember, kind netmap.NodeKind) netmap.NodeSettings {
-		v4, v6 := joinOverlay(m.n)
-		return netmap.NodeSettings{ID: m.id, Kind: kind, IPv4: v4.Addr(), IPv6: v6.Addr(), IPv4Network: v4.Masked(), IPv6Network: v6.Masked()}
-	}
-	peer := func(m *joinMember, firstHop netmap.NodeID) netmap.Peer {
-		v4, v6 := joinOverlay(m.n)
-		return netmap.Peer{ID: m.id, WireGuardKey: m.wireGuard, Addresses: []netip.Addr{v4.Addr(), v6.Addr()}, Paths: []netmap.Path{{FirstHop: firstHop}}}
-	}
-	server := netmap.Section{Node: node(a.server, netmap.NodeServer)}
-	server.Node.AllowIngress, server.Node.AllowRelay = true, true
-	server.Node.Listeners = []netmap.Listener{
-		{Transport: linksettings.UDP, Address: a.endpoint(t, linksettings.UDP, nil).Address},
-		{Transport: linksettings.Reality, Address: a.endpoint(t, linksettings.Reality, nil).Address, Settings: listen},
-	}
-	var devices []netmap.Recipient
-	for _, m := range a.devices {
-		if !m.joined {
-			server.Places = append(server.Places, netmap.Place{Node: m.id, Transport: m.transport, Credential: m.secret, Until: m.placeEnds, Declined: m.declined})
-			continue
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ask := join.Ask{Machine: join.MachineTag(wireGuard), Sealed: [join.SealedSize]byte(sealed)}
+	return dataplane.AskToJoin(ctx, reg, l, ask, path.Options{Log: log}, func(a join.Answer) {
+		fmt.Printf("answer: %v\n", a.Outcome)
+		if a.Approval != nil {
+			fmt.Printf("approved: %v %v\n", a.Approval.Node, a.Approval.IPv4)
 		}
-		in := netmap.InboundLink{Peer: m.id, PeerKind: netmap.NodeDevice, Transport: m.transport, Credential: m.secret}
-		if !m.placeEnds.IsZero() {
-			in.Previous = &netmap.PreviousCredential{Credential: m.secret, Until: time.Now().Add(7 * 24 * time.Hour).Truncate(time.Second)}
-			in.Credential = append([]byte("own-"), m.secret[4:]...)
+		if a.Outcome != join.Kept {
+			cancel()
 		}
-		server.Inbound = append(server.Inbound, in)
-		server.Peers = append(server.Peers, peer(m, m.id))
-		server.Routes = append(server.Routes, netmap.Route{Destination: m.id, NextHops: []netmap.NodeID{m.id}})
-		s := netmap.Section{Node: node(m, netmap.NodeDevice), SpaceName: "home", Peers: []netmap.Peer{peer(a.server, a.server.id)},
-			Links: []netmap.Link{{Peer: a.server.id, Endpoints: []netmap.Endpoint{a.endpoint(t, m.transport, in.Credential)}}}}
-		s.Node.Name = m.name
-		for _, other := range a.devices {
-			if other.joined && other != m {
-				p := peer(other, a.server.id)
-				p.Name = other.name
-				s.Peers = append(s.Peers, p)
-			}
-		}
-		devices = append(devices, netmap.Recipient{Key: m.mapKey, Section: s})
+	})
+}
+
+func localAPI() (localapiv1.LocalServiceClient, error) {
+	conn, err := grpc.NewClient("unix:"+agent.DefaultAPISocket(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	return localapiv1.NewLocalServiceClient(conn), err
+}
+
+func watchAsAdmin(ctx context.Context, server string) error {
+	api, err := localAPI()
+	if err != nil {
+		return err
 	}
-	a.version++
-	envelope, err := netmap.Build(a.signing, netmap.Contents{SpaceID: a.space, Version: a.version, RecoveryKey: a.recovery,
-		Recipients: append([]netmap.Recipient{{Key: a.server.mapKey, Section: server}}, devices...)})
+	stream, err := api.WatchServers(ctx, &localapiv1.WatchServersRequest{Servers: []string{server}})
+	if err != nil {
+		return err
+	}
+	for {
+		news, err := stream.Recv()
+		if err != nil {
+			return err
+		}
+		var waiting []string
+		for _, w := range news.GetWaiting() {
+			waiting = append(waiting, w.GetPlace()+"="+base64.StdEncoding.EncodeToString(w.GetSealed()))
+		}
+		fmt.Printf("map %d waiting [%s]\n", news.GetMapVersion(), strings.Join(waiting, " "))
+	}
+}
+
+func handInAsAdmin(ctx context.Context, file string) error {
+	api, err := localAPI()
+	if err != nil {
+		return err
+	}
+	envelope, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	_, err = api.HandInMap(ctx, &localapiv1.HandInMapRequest{Map: envelope})
+	return err
+}
+
+// said waits for a line of p's output, or what re finds in one.
+func said(t *testing.T, p *lab.Process, times int, re string) []string {
+	t.Helper()
+	var found []string
+	lab.Eventually(t, 90*time.Second, func() error {
+		all := regexp.MustCompile(`(?m)`+re).FindAllStringSubmatch(p.Output(), -1)
+		if len(all) < times {
+			return fmt.Errorf("%q was said %d times, want %d", re, len(all), times)
+		}
+		found = all[len(all)-1]
+		return nil
+	})
+	return found
+}
+
+// joinSpace is a space made with `dev map build`, whose maps the test then builds
+// itself, with places in them.
+type joinSpace struct {
+	signing    ed25519.PrivateKey
+	last       netmap.Header
+	recipients []netmap.Recipient // server-1 first
+}
+
+func newJoinSpace(t *testing.T, s *m0Space, names ...string) *joinSpace {
+	t.Helper()
+	field := func(file string, f keyfile.Field) []byte {
+		m := regexp.MustCompile(regexp.QuoteMeta(f.Name) + `: "?` + regexp.QuoteMeta(f.Prefix) + `([0-9a-f]+)`).FindSubmatch(s.file(t, "keys/"+file))
+		if m == nil {
+			t.Fatalf("no %s in %s", f.Name, file)
+		}
+		b, err := hex.DecodeString(string(m[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	envelope, _ := s.build(t)
+	j := &joinSpace{signing: field("space.key", keyfile.SigningPrivateKey())}
+	if len(j.signing) == ed25519.SeedSize {
+		j.signing = ed25519.NewKeyFromSeed(j.signing)
+	}
+	m, err := netmap.Verify(envelope, netmap.Trust{SigningKey: j.signing.Public().(ed25519.PublicKey)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.last = m.Header()
+	for _, name := range names {
+		key := netmap.NodePrivateKey(field(name+".key", keyfile.MapPrivateKey()))
+		section, err := m.Open(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j.recipients = append(j.recipients, netmap.Recipient{Key: key.Public(), Section: section})
+	}
+	return j
+}
+
+func (j *joinSpace) build(t *testing.T) []byte {
+	t.Helper()
+	j.last.Version++
+	envelope, err := netmap.Build(j.signing, netmap.Contents{SpaceID: j.last.SpaceID, Version: j.last.Version,
+		RecoveryKey: j.last.RecoveryKey, Blobs: j.last.Blobs, Recipients: j.recipients})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return envelope
 }
 
-// publish puts the next map on the admin's own machine, from where it spreads.
-func (a *joinAdmin) publish(t *testing.T) {
-	t.Helper()
-	putMap(t, a.l.Node(lab.DeviceA), a.build(t))
-}
+func (j *joinSpace) version() string { return strconv.FormatUint(j.last.Version, 10) }
 
-// approve gives m's place to r's machine, under the name it asked for.
-func (a *joinAdmin) approve(t *testing.T, m *joinMember, r join.Request) {
-	t.Helper()
-	m.mapKey, m.wireGuard, m.name, m.joined = r.MapKey, r.WireGuardKey, r.Name, true
-	a.publish(t)
-}
-
-// request reads the request that waits at m's place.
-func (a *joinAdmin) request(t *testing.T, from *lab.Node, m *joinMember) join.Request {
-	t.Helper()
-	var f struct {
-		Name         string `json:"name"`
-		Overlay      bool   `json:"overlay"`
-		Tunnel       bool   `json:"tunnel"`
-		MapKey       string `json:"map_private_key"`
-		WireGuardKey string `json:"wireguard_private_key"`
-	}
-	if err := json.Unmarshal([]byte(from.MustExec(t, "cat", dataDir+"/join.json")), &f); err != nil {
-		t.Fatal(err)
-	}
-	mapKey, err := netmap.ParseNodePrivateKey(f.MapKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wireGuard, err := netmap.ParseWireGuardPrivateKey(f.WireGuardKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return join.Request{Name: f.Name, Overlay: f.Overlay, Tunnel: f.Tunnel, MapKey: mapKey.Public(), WireGuardKey: wireGuard.Public()}
-}
-
-var joinCode = regexp.MustCompile(`\b\d{3} \d{3}\b`)
-
-// shownCode is what the person at the machine reads out.
-func shownCode(t *testing.T, p *lab.Process) string {
-	t.Helper()
-	var code string
-	lab.Eventually(t, time.Minute, func() error {
-		if code = joinCode.FindString(p.Output()); code == "" {
-			return fmt.Errorf("no code in %q", p.Output())
-		}
-		return nil
-	})
-	return code
-}
-
-// ends waits for a join command to say how the joining ended.
-func ends(t *testing.T, p *lab.Process, joined bool, says string) {
-	t.Helper()
-	select {
-	case <-p.Done():
-	case <-time.After(3 * time.Minute):
-		t.Fatalf("not over after 3 minutes:\n%s", p.Output())
-	}
-	if err := p.Err(); (err == nil) != joined || !strings.Contains(p.Output(), says) {
-		t.Fatalf("%v, want %q:\n%s", err, says, p.Output())
+// place reserves a place, and gives its link through endpoint, a device's to the
+// server.
+func (j *joinSpace) place(endpoint netmap.Endpoint, admin netmap.NodePublicKey, until time.Time) (netmap.NodeID, join.Link) {
+	secret := make([]byte, len(endpoint.Credential))
+	_, _ = rand.Read(secret)
+	until = until.Truncate(time.Second)
+	server, p := &j.recipients[0].Section, netmap.Place{Node: netmap.NewNodeID(), Transport: endpoint.Transport, Credential: secret, Until: until}
+	server.Places = append(server.Places, p)
+	return p.Node, join.Link{
+		Server: netmap.Endpoint{Transport: endpoint.Transport, Address: endpoint.Address, Credential: secret, Settings: endpoint.Settings},
+		Space:  j.last.SpaceID, SigningKey: j.signing.Public().(ed25519.PublicKey), Admin: admin, Until: until,
 	}
 }
 
-// TestAMachineJoinsByALink: a machine that has thinkpol and nothing else opens a
-// link, shows the code the admin sees, and once approved reaches another machine by
-// its name, and is reached by its own. The links have the lab's delay and loss. Over
-// reality the service, the server and then both restart while it waits, and both
-// again as the approval is on its way.
-func TestAMachineJoinsByALink(t *testing.T) {
+// approve makes the machine at the server's first place a peer of the server.
+func (j *joinSpace) approve(r join.Request, v4, v6 netip.Addr) {
+	server := &j.recipients[0].Section
+	p, secret := server.Places[0], make([]byte, len(server.Places[0].Credential))
+	_, _ = rand.Read(secret)
+	server.Places = server.Places[1:]
+	server.Inbound = append(server.Inbound, netmap.InboundLink{Peer: p.Node, PeerKind: netmap.NodeDevice, Transport: p.Transport, Credential: secret,
+		Previous: &netmap.PreviousCredential{Credential: p.Credential, Until: time.Now().Add(7 * 24 * time.Hour).Truncate(time.Second)}})
+	server.Peers = append(server.Peers, netmap.Peer{ID: p.Node, WireGuardKey: r.WireGuardKey, Addresses: []netip.Addr{v4, v6},
+		Paths: []netmap.Path{{FirstHop: p.Node}}})
+}
+
+// TestAMachineAsksToJoinByALink: a program with a link leaves its request at the
+// server, which also forgets it in a restart; the admin's device hears of it
+// through its local API, and hands in the map that makes the machine a node. All of
+// it over the lab's links, with their delay and loss.
+func TestAMachineAsksToJoinByALink(t *testing.T) {
 	t.Parallel()
-	for transport, restarts := range map[string]bool{linksettings.UDP: false, linksettings.Reality: true} {
+	for transport, spec := range map[string]string{linksettings.Reality: "/src/lab/maps/reality.yaml", linksettings.UDP: "/src/lab/maps/m0.yaml"} {
 		t.Run(transport, func(t *testing.T) {
 			t.Parallel()
-			place := &joinMember{transport: transport, placeEnds: time.Now().Add(7 * 24 * time.Hour).Truncate(time.Second)}
-			a := startJoinSpace(t, place)
-			machine, server := a.l.Node(laptop), a.l.Node(lab.Server1)
-			service := startUp(t, machine)
-			waitStatus(t, machine, problem("no_space"))
+			l := lab.Start(t, lab.Upstream().Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Camouflage))
+			admin, laptop, server := l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(lab.Server1)
+			site := lab.StartCamouflage(t, l)[0]
+			space := newM0Space(t, l.Node(lab.Router), server)
+			space.spec = spec
+			space.env = append(space.env, "CAMOUFLAGE_IPV4="+site.Addr().String())
+			maps := newJoinSpace(t, space, "server-1", "device-a", "device-b")
+			key := netmap.GenerateNodeKey()
+			endpoints := maps.recipients[1].Section.Links[0].Endpoints
+			endpoint := endpoints[slices.IndexFunc(endpoints, func(e netmap.Endpoint) bool { return e.Address.Addr().Is4() })]
+			place, link := maps.place(endpoint, key.Public(), time.Now().Add(time.Hour))
+			_, expired := maps.place(endpoint, key.Public(), time.Now().Add(-time.Minute))
+			envelope := maps.build(t)
+			space.install(t, server, "server-1", envelope)
+			space.install(t, admin, "device-a", envelope)
+			srv := startUp(t, server)
+			startUp(t, admin)
+			waitStatusFor(t, admin, 90*time.Second, nil, tunnelRunning, mapApplied(maps.version()), linkUp)
 
-			window := machine.Start(t, "thinkpol", "join", a.link(t, place), "-name", "anns-laptop")
-			code := shownCode(t, window)
-			r := a.request(t, machine, place)
-			if want := join.Code(a.space, place.secret, r.WireGuardKey, r.MapKey); code != want {
-				t.Fatalf("the machine shows %s, the admin sees %s", code, want)
-			}
-			if !r.Overlay || !r.Tunnel || r.Name != "anns-laptop" {
-				t.Errorf("it asked for %+v", r)
-			}
-			restart := func(p **lab.Process, n *lab.Node) { _ = (*p).Stop(); *p = startUp(t, n) }
-			if restarts {
-				restart(&service, machine)
-				ends(t, window, false, "stopped")
-				waitStatus(t, machine, problem("joining"))
-				window = machine.Start(t, "thinkpol", "join")
-				if again := shownCode(t, window); again != code {
-					t.Fatalf("another code after the service's restart: %s, was %s", again, code)
+			start := func(l join.Link) *lab.Process {
+				t.Helper()
+				text, err := l.Encode()
+				if err != nil {
+					t.Fatal(err)
 				}
-				restart(&a.serverRun, server)
-				_, _ = service.Stop(), a.serverRun.Stop()
-				a.approve(t, place, r)
-				a.serverRun, service = startUp(t, server), startUp(t, machine)
-				waitStatus(t, machine) // it answers
-				window = machine.Start(t, "thinkpol", "join")
-			} else {
-				a.approve(t, place, r)
+				return startRole(t, laptop, "machine", text)
 			}
-			select {
-			case <-window.Done():
-			case <-time.After(3 * time.Minute):
-				t.Fatalf("not over after 3 minutes:\n%s", window.Output())
+			watch := startRole(t, admin, "watch", maps.recipients[0].Section.Node.ID.String())
+			said(t, watch, 1, `^map `+maps.version()+` waiting \[\]$`)
+			first := start(link)
+			said(t, first, 1, `^answer: kept$`)
+			second := start(link)
+			said(t, second, 1, `^answer: used$`)
+
+			sealed, err := base64.StdEncoding.DecodeString(said(t, watch, 1, `^map `+maps.version()+` waiting \[`+place.String()+`=(\S+)\]$`)[1])
+			if err != nil {
+				t.Fatal(err)
 			}
-			// A window opened late may find the machine in its space already.
-			if out := window.Output(); window.Err() != nil && (!restarts || !strings.Contains(out, "already in a space") && !strings.Contains(out, "isn't joining")) {
-				t.Fatalf("%v:\n%s", window.Err(), out)
+			r, err := join.OpenRequest(key, sealed)
+			if err != nil {
+				t.Fatal(err)
 			}
-			waitStatus(t, machine, inMode("device"), mapApplied(fmt.Sprint(a.version)), linkUp)
-			reachesByName(t, machine, "device-b.home.tpol.internal", 3)
-			waitStatus(t, a.l.Node(lab.DeviceB), mapApplied(fmt.Sprint(a.version)))
-			reachesByName(t, a.l.Node(lab.DeviceB), "anns-laptop.home.tpol.internal", place.n)
-			if out := machine.MustExec(t, "ls", dataDir); strings.Contains(out, "join.json") {
-				t.Errorf("the link is still on disk: %s", out)
+			if code := said(t, first, 1, `^code: (.*)$`)[1]; r.Host != "laptop" || code != join.Code(link.Space, link.Server.Credential, r.WireGuardKey, r.MapKey) {
+				t.Fatalf("the admin sees %+v, whose code isn't the machine's %s", r, code)
 			}
-			if _, err := cli(t, machine, []string{"thinkpol", "join", a.link(t, place)}); err == nil {
-				t.Error("a machine in a space joined another")
+
+			if transport == linksettings.Reality {
+				wrong := link
+				wrong.Server.Credential = slices.Clone(link.Server.Credential)
+				wrong.Server.Credential[0] ^= 1
+				for name, l := range map[string]join.Link{"a wrong secret": wrong, "an expired one": expired} {
+					p := start(l)
+					said(t, p, 1, `the server didn't authenticate`) // its certificate was the site's own
+					_ = p.Stop()
+					if strings.Contains(p.Output(), "answer:") {
+						t.Errorf("%s got an answer", name)
+					}
+				}
 			}
-			if restarts {
-				restart(&service, machine)
-				waitStatus(t, machine, mapApplied(fmt.Sprint(a.version)), linkUp)
+
+			// The admin's device, which has the request already, hears nothing of this.
+			_ = srv.Stop()
+			kept := strings.Count(first.Output(), "answer: kept")
+			startUp(t, server)
+			said(t, first, kept+1, `^answer: kept$`)
+
+			v4, v6 := space.overlay(9)
+			maps.approve(r, v4, v6)
+			admin.WriteFile(t, "/tmp/approval.bin", maps.build(t))
+			handIn := startRole(t, admin, "hand-in", "/tmp/approval.bin")
+			if err := handIn.Err(); err != nil {
+				t.Fatal(err)
 			}
+			if got := said(t, first, 1, `^approved: (\S+) (\S+)$`); got[1] != place.String() || !strings.HasPrefix(got[2], v4.String()+"/") {
+				t.Errorf("approved as %v", got[1:])
+			}
+			if err := first.Err(); err != nil {
+				t.Errorf("the machine's program: %v", err)
+			}
+			said(t, watch, 1, `^map `+maps.version()+` waiting \[\]$`)
 		})
 	}
-}
-
-func reachesByName(t *testing.T, from *lab.Node, name string, n byte) {
-	t.Helper()
-	v4, _ := joinOverlay(n)
-	mustResolve(t, from, name, false, v4.Addr().String())
-	ping(t, from, v4.Addr())
-}
-
-// TestALinkThatFailsSaysWhy: a link that was declined, that expires while the
-// machine waits, and that another machine used first each say so, and leave the
-// machine free to open the next one.
-func TestALinkThatFailsSaysWhy(t *testing.T) {
-	t.Parallel()
-	week := time.Now().Add(7 * 24 * time.Hour).Truncate(time.Second)
-	declined := &joinMember{transport: linksettings.Reality, placeEnds: week}
-	short := &joinMember{transport: linksettings.Reality, placeEnds: time.Now().Add(90 * time.Second).Truncate(time.Second)}
-	used := &joinMember{transport: linksettings.Reality, placeEnds: week}
-	a := startJoinSpace(t, declined, short, used)
-	first, second := a.l.Node(laptop), a.l.Node(phone)
-	startUp(t, first)
-	startUp(t, second)
-	waitStatus(t, first, problem("no_space"))
-	waitStatus(t, second, problem("no_space"))
-	open := func(n *lab.Node, m *joinMember) *lab.Process {
-		return n.Start(t, "thinkpol", "join", a.link(t, m))
-	}
-
-	window := open(first, declined)
-	expiring := open(second, short)
-	shownCode(t, window)
-	shownCode(t, expiring)
-	declined.declined = true
-	a.publish(t)
-	ends(t, window, false, "Not accepted.")
-
-	window = open(first, used)
-	shownCode(t, window)
-	ends(t, expiring, false, "expired")
-	ends(t, open(second, used), false, "already used")
-	waitStatus(t, second, problem("no_space"))
 }

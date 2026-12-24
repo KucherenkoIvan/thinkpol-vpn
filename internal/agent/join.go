@@ -753,6 +753,11 @@ func (*Newcomer) SetSplitTunnel(context.Context, string) error { return ErrNoSpa
 func (*Newcomer) SetConnectOnBoot(bool) error                  { return ErrNoSpace }
 func (*Newcomer) SetKillSwitch(context.Context, bool) error    { return ErrNoSpace }
 func (*Newcomer) SetAllowLAN(context.Context, bool) error      { return ErrNoSpace }
+func (*Newcomer) HandInMap([]byte) (uint64, error)             { return 0, ErrNoSpace }
+
+func (*Newcomer) WatchServers(context.Context, []netmap.NodeID, func(netmap.NodeID, blobs.ServerNews) error) error {
+	return ErrNoSpace
+}
 
 // A node is in its space.
 

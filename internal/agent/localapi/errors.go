@@ -72,6 +72,11 @@ var (
 	ErrBadName        = Error{code: "bad_name"}
 	// ErrConfigDiffers: the operator's config.json is never changed by a join.
 	ErrConfigDiffers = Error{code: "config_differs"}
+	// ErrMapRefused: not the space's, or damaged.
+	ErrMapRefused = Error{code: "map_refused"}
+	// ErrMapNotNewer: an older map than the node's, or another of its version.
+	ErrMapNotNewer = Error{code: "map_not_newer"}
+	ErrUnknownNode = Error{code: "unknown_node"}
 	// ErrServiceDown: nothing listens at the socket. Found by the client, never
 	// sent.
 	ErrServiceDown = Error{code: "service_down"}
@@ -117,6 +122,9 @@ var refusals = []struct {
 	{ErrBadName, codes.InvalidArgument, "a name has 1 to 63 lowercase letters, digits and dashes, and starts and ends with a letter or digit", false},
 	{ErrConfigDiffers, codes.FailedPrecondition, "this machine's config.json doesn't fit: -tunnel needs its mode \"tunnel\", -tunnel=false needs \"network\", " +
 		"and the link's transport must be in it. Change or remove " + agent.DefaultConfigPath + ", then restart the service", false},
+	{ErrMapRefused, codes.FailedPrecondition, "not a map this node can use: another space's, or damaged", false},
+	{ErrMapNotNewer, codes.FailedPrecondition, "the node has a newer map, or another one with the same version", false},
+	{ErrUnknownNode, codes.InvalidArgument, "no such node in this node's map", false},
 	{ErrServiceDown, codes.Unavailable, "the thinkpol service is not running", false},
 	{ErrServiceNotAnswering, codes.Unavailable, "the thinkpol service is not answering", false},
 	{ErrServiceRestarted, codes.Unavailable, "the thinkpol service came up while diag read the host", false},

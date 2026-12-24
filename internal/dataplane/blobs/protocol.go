@@ -77,6 +77,24 @@ func (r mapRequest) encode() [requestSize]byte {
 	return b
 }
 
+var watchMagic = [3]byte{'T', 'P', 'W'}
+
+// watchRequest is a request's size too. have is the SHA-256 of the news the asker
+// has, zeros for none.
+type watchRequest struct{ have [32]byte }
+
+func (r watchRequest) encode() [requestSize]byte {
+	var b [requestSize]byte
+	copy(b[:3], watchMagic[:])
+	b[3] = protocolVersion
+	copy(b[4:36], r.have[:])
+	return b
+}
+
+func decodeWatchRequest(b [requestSize]byte) (watchRequest, bool) {
+	return watchRequest{have: [32]byte(b[4:36])}, [3]byte(b[:3]) == watchMagic && b[3] == protocolVersion
+}
+
 func decodeMapRequest(b [requestSize]byte) (mapRequest, bool) {
 	return mapRequest{
 		have:    binary.BigEndian.Uint64(b[4:]),

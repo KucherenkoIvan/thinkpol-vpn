@@ -35,8 +35,9 @@ import (
 type Node struct {
 	cfg   Config
 	state State
-	// saveMap (mapWatcher.save) is set by Adapters.
-	saveMap func(envelope []byte) error
+	// watcher and a device's blobs are set by Adapters (openMaps).
+	watcher *mapWatcher
+	blobs   *blobs.Service
 	logs    Logs
 	plat    Platform
 	// conn is set as the node starts, under the host lock
@@ -439,22 +440,32 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 		unlock()
 		return nil, err
 	}
-	poll := n.plat.MapPoll
-	if poll == 0 {
-		poll = mapPoll
-	}
-	watcher := &mapWatcher{path: n.state.MapPath, interval: poll, reload: reload, log: n.logs.Logger, last: n.state.mapFile,
-		keys: n.state.Keys, newest: n.state.Map}
-	n.saveMap = watcher.save
+	n.openMaps(reload)
 	maps := make(chan []byte, 1)
 	return []app.Adapter{
-		{Name: "map watcher", Run: func(ctx context.Context) error { return watcher.run(ctx, maps) }},
+		{Name: "map watcher", Run: func(ctx context.Context) error { return n.watcher.run(ctx, maps) }},
 		{Name: "node", Run: func(ctx context.Context) error {
 			defer unlock()
 			return n.run(ctx, reg, maps)
 		}},
 	}, nil
 }
+
+// openMaps sets the watcher and a device's blobs.
+func (n *Node) openMaps(reload <-chan os.Signal) {
+	poll := n.plat.MapPoll
+	if poll == 0 {
+		poll = mapPoll
+	}
+	n.watcher = &mapWatcher{path: n.state.MapPath, interval: poll, reload: reload, log: n.logs.Logger, last: n.state.mapFile,
+		keys: n.state.Keys, newest: n.state.Map}
+	if n.Mode() != ModeServer {
+		log := n.spaceLog()
+		n.blobs = blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.blobDir(), log: log}, Log: log, TakeMap: n.watcher.save}, n.plat.BlobNet)
+	}
+}
+
+func (n *Node) spaceLog() *slog.Logger { return n.logs.With("space", n.state.Trust.SpaceID.String()) }
 
 func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byte) error {
 	defer close(n.stopped)
@@ -474,7 +485,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	if n.Mode() == ModeServer {
 		return n.runServer(ctx, reg, maps)
 	}
-	log := n.logs.With("space", n.state.Trust.SpaceID.String())
+	log := n.spaceLog()
 	dp := DataPlane{
 		Keys:         n.state.Keys,
 		Map:          n.state.Map,
@@ -485,7 +496,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		Interface:    n.cfg.Interface,
 		LossRedial:   n.cfg.LossRedial,
 		Log:          log,
-		Blobs:        blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.blobDir(), log: log}, Log: log, TakeMap: n.saveMap}, n.plat.BlobNet),
+		Blobs:        n.blobs,
 		DNS:          n.cfg.DNS,
 		DNSUpstreams: n.cfg.DNSUpstreams,
 		RouteTable:   true,
@@ -750,7 +761,7 @@ func (n *Node) takeWorkersMap(space netmap.SpaceID, envelope []byte) error {
 	if space != n.state.Trust.SpaceID {
 		return errors.New("only the node's own space may replace its map")
 	}
-	err := n.saveMap(envelope)
+	err := n.watcher.save(envelope)
 	switch {
 	case errors.Is(err, errForeignMap):
 		return err

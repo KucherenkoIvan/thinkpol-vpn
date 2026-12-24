@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -33,41 +34,66 @@ type mapWatcher struct {
 	newest *netmap.Map
 }
 
-// errForeignMap is a map the space didn't sign, or no map.
-var errForeignMap = errors.New("not a map of this space")
+var (
+	// ErrMapRefused is a map the node can't use, whoever handed it over.
+	ErrMapRefused = errors.New("agent: map refused")
+	// errForeignMap is a map the space didn't sign, or no map.
+	errForeignMap = fmt.Errorf("%w: not a map of this space", ErrMapRefused)
+)
 
-// save replaces the file with a map a peer handed over, for run to find as one
-// copied there. It trusts nobody's word for what the envelope is: a server's worker
-// hands it over.
-func (w *mapWatcher) save(envelope []byte) error {
+// take replaces the file with a map a peer or a local caller handed over, for run
+// to find as one copied there. It trusts nobody's word for what the envelope is: a
+// server's worker hands it over. The newest map itself is no error.
+// It returns the map.
+func (w *mapWatcher) take(envelope []byte) (*netmap.Map, error) {
 	w.fileMu.Lock()
 	defer w.fileMu.Unlock()
+	newest := w.newestLocked()
+	if bytes.Equal(envelope, newest.Bytes()) {
+		return newest, nil
+	}
+	m, err := newest.Next(envelope)
+	if errors.Is(err, netmap.ErrNotNewer) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errForeignMap, err)
+	}
+	// One without this node is saved: the node follows its removal.
+	if _, err := openSection(m, w.keys); err != nil && !errors.Is(err, netmap.ErrNotRecipient) {
+		return nil, fmt.Errorf("%w: %w", ErrMapRefused, err)
+	}
+	d, err := openTrustedDir(filepath.Dir(w.path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = d.Close() }()
+	if err := d.write(filepath.Base(w.path), envelope); err != nil {
+		return nil, err
+	}
+	w.log.Info("saved a newer map", "version", m.Header().Version, "map", w.path)
+	return m, nil
+}
+
+func (w *mapWatcher) save(envelope []byte) error {
+	_, err := w.take(envelope)
+	return err
+}
+
+func (w *mapWatcher) newestLocked() *netmap.Map {
 	if file, _, err := readMap(w.path); err == nil {
 		if m, err := w.newest.Next(file); err == nil {
 			w.newest = m
 		}
 	}
-	m, err := w.newest.Next(envelope)
-	if errors.Is(err, netmap.ErrNotNewer) {
-		return err
-	}
-	if err != nil {
-		return fmt.Errorf("%w: %w", errForeignMap, err)
-	}
-	// One without this node is saved: the node follows its removal.
-	if _, err := openSection(m, w.keys); err != nil && !errors.Is(err, netmap.ErrNotRecipient) {
-		return err
-	}
-	d, err := openTrustedDir(filepath.Dir(w.path))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = d.Close() }()
-	if err := d.write(filepath.Base(w.path), envelope); err != nil {
-		return err
-	}
-	w.log.Info("saved a newer map from a peer", "version", m.Header().Version, "map", w.path)
-	return nil
+	return w.newest
+}
+
+// current is the newest map, which the node may not run yet.
+func (w *mapWatcher) current() *netmap.Map {
+	w.fileMu.Lock()
+	defer w.fileMu.Unlock()
+	return w.newestLocked()
 }
 
 func (w *mapWatcher) read() ([]byte, os.FileInfo, error) {

@@ -47,6 +47,7 @@ type Space struct {
 	network udpInMemory
 	key     netmap.WireGuardPrivateKey
 	section netmap.Section
+	place   netmap.NodeID
 }
 
 type (
@@ -78,7 +79,7 @@ func NewSpace(t testing.TB, opts ...memory.Option) *Space {
 		Node: netmap.NewNodeID(), Transport: linksettings.UDP, Credential: random(linksettings.MinSecretSize),
 		Until: time.Now().Add(7 * 24 * time.Hour).Truncate(time.Second),
 	}
-	s.section.Places = []netmap.Place{place}
+	s.section.Places, s.place = []netmap.Place{place}, place.Node
 	s.Link = join.Link{
 		Server: netmap.Endpoint{Transport: linksettings.UDP, Address: address, Credential: place.Credential},
 		Space:  netmap.SpaceID(random(16)), SigningKey: signing.Public().(ed25519.PublicKey), Admin: s.Admin.Public(), Until: place.Until,
@@ -138,7 +139,8 @@ func (s *Space) Request() join.Request {
 	s.t.Helper()
 	for {
 		waiting, changed := s.Server.Waiting()
-		if len(waiting) == 0 {
+		sealed, ok := waiting[s.place]
+		if !ok {
 			select {
 			case <-changed:
 				continue
@@ -146,7 +148,7 @@ func (s *Space) Request() join.Request {
 				s.t.Fatal("nobody asked")
 			}
 		}
-		r, err := join.OpenRequest(s.Admin, waiting[0].Sealed[:])
+		r, err := join.OpenRequest(s.Admin, sealed[:])
 		if err != nil {
 			s.t.Fatal(err)
 		}
