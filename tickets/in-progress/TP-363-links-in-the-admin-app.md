@@ -8,8 +8,8 @@ repo: thinkpol-admin
 size: M
 depends_on: [TP-039, TP-361]
 refs: [A1, D7, docs/design/control-plane.md#a-device-joins-by-a-link]
-owner: ""
-branch: ""
+owner: agent-links
+branch: tp-363-links
 ---
 
 ## Goal
@@ -30,3 +30,4 @@ In the lab the commands take a machine from a link to connected, with nobody cop
 ## Log
 - 2026-12-24 created in backlog
 - 2026-12-24 docs: the owner's two switches (overlay, tunnel)
+- 2026-12-24 backlog → in-progress — owner: agent-links, branch: tp-363-links (from TP-039's branch, for its contract)
