@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: [D7, A1, docs/design/control-plane.md#a-device-joins-by-a-link]
-owner: ""
-branch: ""
+owner: agent-place
+branch: tp-039-place
 ---
 
 ## Goal
@@ -38,3 +38,4 @@ In the lab a place in the map lets a test program with the link leave a request,
 - 2026-10-10 docs (TP-003 review): invites carry the space id for first-contact trust
 - 2026-10-13 docs (TP-062): redemption creates a pending device; approval publishes its section; pending devices expire
 - 2026-12-24 rewritten after the joining design with the owner; the joining machine is TP-362, the admin app's half TP-363
+- 2026-12-24 backlog → in-progress — owner: agent-place, branch: tp-039-place
