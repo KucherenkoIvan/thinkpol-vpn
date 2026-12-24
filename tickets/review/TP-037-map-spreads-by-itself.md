@@ -52,3 +52,4 @@ With two servers that aren't peers of each other and three devices, a new map pu
 - 2026-10-15 docs (backlog grooming, review fixes): follower semantics live in TP-075 Notes
 - 2026-12-24 rewritten after the design with the owner: nodes pass the map on themselves, on the links' own check messages; no push channel from a controller, which gives its map to one machine like anybody else. No longer waits for TP-036.
 - 2026-12-24 backlog → in-progress — owner: agent-map-spreads, branch: tp-037-map-spreads
+- 2026-12-24 in-progress → review — merged with TP-356, whose builds let a map travel. From the reviews: a device that is busy from its start hears its server's version (the lists' service gets its plan before links come up), a server that was away is offered the map as soon as it tells its old version instead of when the doubled wait ends, and a map that comes second isn't logged as a bad one.

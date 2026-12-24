@@ -388,7 +388,9 @@ func TestAFalseVersionCostsFewQuestions(t *testing.T) {
 					device.MapVersionHeard(netmap.NodeID{1}, 1000+i)
 					bubble.Pass(10 * time.Second)
 				}
-				if n := asked.Load(); n < 1 || n > 16 {
+				// 13, and a few for each time its first two waits fit between
+				// two messages: it seems gone then.
+				if n := asked.Load(); n < 1 || n > 30 {
 					t.Errorf("%d questions in a day, want at least one and few", n)
 				}
 				startMapNode(t, tn, 2, true, s.build(t, 2), 3)
