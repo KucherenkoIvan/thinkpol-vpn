@@ -300,6 +300,7 @@ func TestAMachineJoinsByALink(t *testing.T) {
 			if restarts {
 				restart(&service, machine)
 				ends(t, window, false, "stopped")
+				waitStatus(t, machine, problem("joining"))
 				window = machine.Start(t, "thinkpol", "join")
 				if again := shownCode(t, window); again != code {
 					t.Fatalf("another code after the service's restart: %s, was %s", again, code)
@@ -308,6 +309,7 @@ func TestAMachineJoinsByALink(t *testing.T) {
 				_, _ = service.Stop(), a.serverRun.Stop()
 				a.approve(t, place, r)
 				a.serverRun, service = startUp(t, server), startUp(t, machine)
+				waitStatus(t, machine) // it answers
 				window = machine.Start(t, "thinkpol", "join")
 			} else {
 				a.approve(t, place, r)
@@ -353,7 +355,7 @@ func TestALinkThatFailsSaysWhy(t *testing.T) {
 	t.Parallel()
 	week := time.Now().Add(7 * 24 * time.Hour).Truncate(time.Second)
 	declined := &joinMember{transport: linksettings.Reality, placeEnds: week}
-	short := &joinMember{transport: linksettings.Reality, placeEnds: time.Now().Add(2 * time.Minute).Truncate(time.Second)}
+	short := &joinMember{transport: linksettings.Reality, placeEnds: time.Now().Add(90 * time.Second).Truncate(time.Second)}
 	used := &joinMember{transport: linksettings.Reality, placeEnds: week}
 	a := startJoinSpace(t, declined, short, used)
 	first, second := a.l.Node(laptop), a.l.Node(phone)
