@@ -32,7 +32,9 @@ The admin's half of joining, as commands first: make a link, see who asked and w
 - Tunnel off only gives the machine no rules and no exit. If its own server is an exit, a changed thinkpol on that machine could still send internet traffic out there: the server lets every member do that.
 - `link list` says "connected" only for a machine this one has had a tunnel with. Any other one stays "approved, not seen from this machine yet".
 - A server that refused or missed a map is not chased: the command waits a minute for the link's server and says so.
-- Windows: the installed thinkpol's pipe isn't opened, so there are no link commands, and the folder isn't locked.
+- Windows: the link commands can't reach the installed thinkpol there and say it doesn't answer, and the folder isn't locked.
+- A server has 32 places, and a declined link holds one until its end date. The next link through it is refused.
+- The computer dies in the middle of `approve`, or between the secrets' file and the map's: `link` commands then ask for `map send`. `map build` gets out of it; first check that the spec has the machine.
 
 ## Done when
 In the lab the commands take a machine from a link to connected, with nobody copying a file.
@@ -41,3 +43,4 @@ In the lab the commands take a machine from a link to connected, with nobody cop
 - 2026-12-24 created in backlog
 - 2026-12-24 docs: the owner's two switches (overlay, tunnel)
 - 2026-12-24 backlog → in-progress — owner: agent-links, branch: tp-363-links (from TP-039's branch, for its contract)
+- 2026-12-24 in-progress → review — both reviews answered; lint, tests and build pass on the Mac. Not checked: the whole way in the lab, which is the joint test with TP-039 and TP-362 once both are merged; the commands ran against a test's local API. thinkpol-admin takes this repo at TP-039's contract commit and has to move to one on `master` before its merge
