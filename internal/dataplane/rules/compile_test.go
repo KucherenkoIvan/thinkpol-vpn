@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 var (

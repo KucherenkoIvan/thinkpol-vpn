@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/devmap"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 )
 
 func init() {

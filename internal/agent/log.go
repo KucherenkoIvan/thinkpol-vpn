@@ -12,7 +12,7 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/observability"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 const LogRingSize = 256 << 10

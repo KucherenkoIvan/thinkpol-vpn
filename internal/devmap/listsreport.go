@@ -5,7 +5,7 @@ import (
 	"io"
 	"text/tabwriter"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 )
 
 // WriteListsReport writes the evidence for each list's blob, then the

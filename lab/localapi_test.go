@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
+	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 

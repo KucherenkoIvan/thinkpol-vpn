@@ -2,7 +2,7 @@
 
 package supervisor
 
-import "github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+import "github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 
 type Supervisor struct{}
 

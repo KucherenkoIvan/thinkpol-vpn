@@ -11,7 +11,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // maxMapsIn is how many peers may be handing a map over at once, each one map:

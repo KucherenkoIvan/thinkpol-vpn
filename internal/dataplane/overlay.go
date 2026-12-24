@@ -8,7 +8,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/wg"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 const (
@@ -20,10 +21,9 @@ const (
 	MinOverlayMTU = path.MinOverlayMTU
 	// Below IPv6's minimum link MTU the overlay carries IPv4 only.
 	MinIPv6MTU = 1280
-	// MinLinkMTU leaves MinOverlayMTU on an unshaped udp link, the built-in
-	// transport with the most overhead (overlay_test.go checks it). A shaped
-	// link needs more; one that doesn't get it is skipped.
-	MinLinkMTU = 756
+	// MinLinkMTU is an unshaped link's. A shaped one needs more; one that
+	// doesn't get it is skipped.
+	MinLinkMTU = linksettings.MinLinkMTU
 	// An IPv6 header (the larger family, whatever the endpoint's) and UDP.
 	linkHeaders = 40 + 8
 )

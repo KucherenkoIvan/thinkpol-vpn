@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 var ErrUnsupported = errors.New("worker: needs Linux")

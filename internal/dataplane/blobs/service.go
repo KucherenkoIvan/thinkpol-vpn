@@ -11,18 +11,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 const (
-	// MaxBlobSize is well above real lists: a few hundred KB.
-	MaxBlobSize = 16 << 20
+	MaxBlobSize = netmap.MaxBlobSize
 	// MaxHeldSize bounds a device's blobs of the current map together.
 	MaxHeldSize = 64 << 20
 	// ServerMaxHeldSize bounds a server's: the header's whole set, held in
-	// a worker's memory per space it serves. A map builder keeps the
-	// header within it.
-	ServerMaxHeldSize = 16 << 20
+	// a worker's memory per space it serves.
+	ServerMaxHeldSize = netmap.ServerMaxHeldSize
 	// DefaultServeRate is bytes per second to all peers together.
 	DefaultServeRate = 2 << 20
 	// DefaultMinRate is the slowest average, in bytes per second, before a

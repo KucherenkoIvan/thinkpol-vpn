@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 func TestSpecErrorsNameTheirLocation(t *testing.T) {

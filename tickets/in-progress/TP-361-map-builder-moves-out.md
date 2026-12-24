@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: [A1, docs/design/control-plane.md#control-plane-the-controller-on-go-kernel]
-owner: ""
-branch: ""
+owner: agent-tp-361
+branch: tp-361-map-builder-moves-out
 ---
 
 ## Goal
@@ -35,3 +35,4 @@ Maps are made by `tpol-admin`, the program that holds the signing key. `thinkpol
 
 ## Log
 - 2026-12-24 created in backlog (owner: "we should take out map builder of main thinkpol binary and move it to the builder code")
+- 2026-12-24 backlog → in-progress — owner: agent-tp-361, branch: tp-361-map-builder-moves-out

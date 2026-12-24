@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // Allowed is what the node's own config.json lists, the most a map can have it

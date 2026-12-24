@@ -5,7 +5,7 @@ import (
 	"slices"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 )
 
 // Layout is a Want laid out for this OS's routing: policy routing on Linux,
