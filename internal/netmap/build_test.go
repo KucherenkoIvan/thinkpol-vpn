@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/shaping"
 )
@@ -155,6 +156,18 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"inbound shaping too long", entry(func(s *Section) { s.Inbound[0].Shaping = make([]byte, maxSettings+1) })},
 		{"inbound shaping undecodable", entry(func(s *Section) { s.Inbound[0].Shaping = []byte("pad=buckets") })},
 		{"inbound shaping with an unknown field", entry(func(s *Section) { s.Inbound[0].Shaping = append(bytes.Clone(bucketShaping), 0xf8, 0x06, 0x01) })},
+		{"previous credential shared", entry(func(s *Section) {
+			s.Inbound[3].Previous = &PreviousCredential{Credential: s.Inbound[1].Credential, Until: time.Unix(1, 0)}
+		})},
+		{"previous credentials shared", entry(func(s *Section) { s.Inbound[3].Previous = s.Inbound[1].Previous })},
+		{"previous credential without an end", entry(func(s *Section) {
+			s.Inbound[0].Previous = &PreviousCredential{Credential: []byte("old"), Until: time.Unix(0, 0)}
+		})},
+		{"previous credential empty", device(func(s *Section) {
+			e := s.Links[0].Endpoints[0]
+			e.Previous = &PreviousCredential{Until: time.Unix(1, 0)}
+			s.Links[0] = Link{Peer: s.Links[0].Peer, Endpoints: []Endpoint{e}}
+		})},
 		{"inbound credential shared", entry(func(s *Section) { s.Inbound[3].Credential = s.Inbound[1].Credential })},
 		// routes
 		{"route to self", entry(func(s *Section) { s.Routes = append(s.Routes, Route{Destination: entryID, NextHops: []NodeID{exitID}}) })},

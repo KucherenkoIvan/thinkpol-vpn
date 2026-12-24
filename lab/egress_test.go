@@ -21,7 +21,8 @@ import (
 // an IPv6 uplink, server-2 refuses IPv6 at once (ICMPv6 no route) and
 // leaks none; with its egress off, it forwards nothing while the overlay
 // through it still works. device-a keeps an older map (same link secrets)
-// that still sends its internet traffic to server-2. Last, server-1 and
+// that still sends its internet traffic to server-2: its disk is made
+// read-only, or it would take the servers' new one. Last, server-1 and
 // then server-2 are restarted with no mode set: in device mode, which
 // runs no server's section, each takes no link, relays and forwards
 // nothing, and leaves its host's network alone (TP-111).
@@ -40,7 +41,7 @@ func TestEgressThroughAnExit(t *testing.T) {
 	// The lab's networks are private, which egress and dials refuse
 	// unless the node says otherwise.
 	servers := egressTo(netip.PrefixFrom(inet4, 24).Masked())
-	space := &m0Space{builder: inet, spec: "/src/lab/maps/egress.yaml", flags: []string{"-insecure-secrets-seed", "egress-lab"}}
+	space := &m0Space{builder: inet, spec: "/src/lab/maps/egress.yaml"}
 	settings := func(egress, exit string) {
 		space.env = []string{
 			"SERVER_1_IPV4=" + s1.IPv4(lab.NetServers).String(), "SERVER_2_IPV4=" + exit4.String(),
@@ -160,6 +161,7 @@ func TestEgressThroughAnExit(t *testing.T) {
 	// own in internal/agent/supervisor.
 	settings("false", "server-3")
 	v3, version3 := space.build(t)
+	devA.MustExec(t, "sh", "-ec", "mount --bind "+spaceDir+" "+spaceDir+" && mount -o remount,bind,ro "+spaceDir)
 	putMap(t, s1, v3)
 	putMap(t, s2, v3)
 	waitLog(t, up["server-2"], `msg="map applied" .*version=`+version3+` .*ingress=off relay=off egress=off`)
@@ -184,6 +186,9 @@ func TestEgressThroughAnExit(t *testing.T) {
 	// comes up to it and nothing is relayed or forwarded; its status says
 	// mode_mismatch, and its host's network stays as the server-mode run
 	// left it on stopping.
+	waitLog(t, up["device-a"], "a newer map from a peer wasn't taken")
+	waitStatus(t, devA, mapApplied(version2))
+	devA.MustExec(t, "umount", spaceDir)
 	settings("true", "server-2")
 	v4, version4 := space.build(t)
 	for _, n := range nodes {

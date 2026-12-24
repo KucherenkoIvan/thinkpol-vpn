@@ -55,8 +55,9 @@
 //   - an entry gets the device ids it accepts ([Section].Inbound), the
 //     transport's verifier for each one's credential (a hash or public key
 //     where the transport allows, so a seized node can't impersonate its
-//     peers; the shared secret for a symmetric transport), and per-link
-//     transport settings and shaping;
+//     peers; the shared secret for a symmetric transport), the link's previous
+//     credential until its end ([PreviousCredential]; a dialer's endpoints have
+//     it too), and per-link transport settings and shaping;
 //   - a relay, and only a relay, gets its forwarding table
 //     ([Section].Routes): a reader refuses routes in a section without the
 //     relay role;

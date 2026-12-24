@@ -272,15 +272,17 @@ func syncDir(dir string) error {
 	return err
 }
 
-// WriteMap replaces the file only once the map is fully written and synced, so a
-// node reading it never sees half of one.
-func WriteMap(path string, envelope []byte) error {
+// staged is a file written and synced beside the one that commit replaces with
+// it, so a reader never sees half of it. Only the owner can read it.
+type staged struct{ tmp, path string }
+
+func stage(path string, data []byte) (staged, error) {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
-		return err
+		return staged{}, err
 	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	_, err = tmp.Write(envelope)
+	s := staged{tmp.Name(), path}
+	_, err = tmp.Write(data)
 	if err == nil {
 		err = tmp.Sync()
 	}
@@ -288,27 +290,45 @@ func WriteMap(path string, envelope []byte) error {
 		err = cerr
 	}
 	if err != nil {
-		return err
+		s.discard()
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	return syncDir(filepath.Dir(path))
+	return s, err
 }
+
+func (s staged) commit() error {
+	if err := os.Rename(s.tmp, s.path); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(s.path))
+}
+
+// discard does nothing after commit.
+func (s staged) discard() { _ = os.Remove(s.tmp) }
 
 type keyFields map[string]scalar
 
-// readKeyFile refuses a private file others can read (the mode can't be checked
-// on Windows). Fields are checked in the file's order, so the first wrong one is
+// checkPrivate refuses a file others can read. The mode can't be checked on
+// Windows.
+func checkPrivate(path string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+		return fmt.Errorf("%s: mode %04o lets others read a private key; chmod 600 it", path, perm)
+	}
+	return nil
+}
+
+// readKeyFile checks fields in the file's order, so the first wrong one is
 // reported.
 func readKeyFile(path string, private bool, layout keyfile.File) (keyFields, error) {
-	if private && runtime.GOOS != "windows" {
-		fi, err := os.Stat(path)
-		if err != nil {
+	if private {
+		if err := checkPrivate(path); err != nil {
 			return nil, err
-		}
-		if perm := fi.Mode().Perm(); perm&0o077 != 0 {
-			return nil, fmt.Errorf("%s: mode %04o lets others read a private key; chmod 600 it", path, perm)
 		}
 	}
 	data, err := os.ReadFile(path)

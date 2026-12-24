@@ -46,3 +46,4 @@ macOS: after `pfctl -F all` the kill switch is enforced again without a reboot. 
 - 2026-12-22 backlog → in-progress — owner: agent-tp-205, branch: tp-205-kill-switch-gaps
 - 2026-12-22 in-progress → review — reviewed by Grok and go-paranoid, every finding answered; the macOS part is not run on a Mac (Notes)
 - 2026-12-22 merged into master; stays in review until someone runs the Mac check in Notes
+- 2026-12-24 review → done — checked on a real Mac: after `pfctl -F all` the anchor line is back within 30 s, the status says in place, and a ping past the tunnel gets no answer (it does with the switch off). Step 3 of the Notes, another program's own ruleset, wasn't run

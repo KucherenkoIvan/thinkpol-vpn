@@ -493,6 +493,7 @@ func TestUnprotectedDNSIsReportedAndRetried(t *testing.T) {
 		if err := b.node.Connect(context.Background()); err != nil {
 			t.Errorf("Connect once protected: %v", err)
 		}
+		synctest.Wait() // Connect returns before the node looks at the DNS once more
 
 		// The configuration itself can say names may go elsewhere: told once
 		// the status says so (here, as the next map is taken).

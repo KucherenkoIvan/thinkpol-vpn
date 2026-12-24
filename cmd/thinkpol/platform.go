@@ -47,6 +47,7 @@ func platform() agent.Platform {
 			KillSwitch: inspectKillSwitch,
 			DNS:        dns.Inspect,
 			DropIns:    service.HostDropIns,
+			Service:    service.HostService,
 		},
 	}
 }

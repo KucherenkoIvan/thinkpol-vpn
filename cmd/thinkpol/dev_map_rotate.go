@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/devmap"
@@ -13,8 +12,8 @@ import (
 func init() {
 	register(command{
 		path:    "dev map rotate",
-		args:    "[-keys dir] [-out file] <spec.yaml>",
-		summary: "development tooling: rebuild the deployed map with fresh link credentials and a version past it",
+		args:    "[-keys dir] [-out file] [-force] <spec.yaml>",
+		summary: "development tooling: rebuild the deployed map with new link secrets and a version past it",
 		run:     runDevMapRotate,
 	})
 }
@@ -23,39 +22,20 @@ func init() {
 // the nodes is docs/runbook-pre-controller.md's.
 func runDevMapRotate(_ context.Context, e env, args []string) error {
 	fs := flag.NewFlagSet("dev map rotate", flag.ContinueOnError)
-	dir := fs.String("keys", "keys", "key directory: space.key, space.pub and <name>.pub for every node")
-	out := fs.String("out", "map.bin", "file to rotate: the deployed map is read from it and the next one written to it")
-	if err := parseFlags(fs, e, args); err != nil {
-		return err
-	}
-	if fs.NArg() != 1 {
-		return errUsage
-	}
-	data, err := os.ReadFile(fs.Arg(0))
-	if err != nil {
-		return input(err)
-	}
-	spec, err := devmap.ParseSpec(fs.Arg(0), data, os.LookupEnv)
+	o := devmap.BuildOptions{Rotate: true}
+	fs.StringVar(&o.KeysDir, "keys", "keys", "key directory: space.key, space.pub and <name>.pub for every node; the maps' link secrets are kept there too")
+	fs.StringVar(&o.Out, "out", "map.bin", "file to rotate: the deployed map is read from it and the next one written to it")
+	fs.BoolVar(&o.Force, "force", false, "rotate even while the secrets before the last change still work: nodes that have no newer map are cut off until they get this one")
+	spec, err := buildMap(e, fs, &o, args)
 	if err != nil {
 		return err
-	}
-	if err := devmap.ReadLists(spec, os.ReadFile); err != nil {
-		return err
-	}
-	keys, err := devmap.LoadKeys(*dir, spec)
-	if err != nil {
-		return inputAt(err, nil, []string{*dir})
-	}
-	version, nbytes, err := devmap.Rotate(spec, keys, *out)
-	if err != nil {
-		return inputAt(err, []string{*out}, nil)
 	}
 	names := make([]string, len(spec.Nodes))
 	for i, n := range spec.Nodes {
 		names[i] = n.Name
 	}
 	_, err = fmt.Fprintf(e.stdout,
-		"map version %d of space %v: %d nodes, %d bytes, written to %s\nrotate: copy %s to every node's map file; every node takes the same file, within its map poll or on SIGHUP: %s\n",
-		version, keys.Space, len(spec.Nodes), nbytes, *out, *out, strings.Join(names, ", "))
+		"rotate: copy %s to every node's map file; every node takes the same file, within its map poll or on SIGHUP: %s\n",
+		o.Out, strings.Join(names, ", "))
 	return err
 }

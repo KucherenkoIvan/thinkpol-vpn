@@ -87,6 +87,10 @@
 // it accepted; a dialer's link either carries on with a listener restarted
 // at the same endpoint or closes, so the layer above redials.
 //
+// A peer can have two links in the table, its credential and the one before,
+// which the table drops at its end ([PeerLink].Until, [PeerTable.DropExpired]);
+// to the listener that is a table change like any other.
+//
 // Each direction of a pair of nodes is its own link with its own
 // credential: A dialing B and B dialing A must never share a secret.
 //

@@ -27,6 +27,9 @@ func hostSystem() System {
 	return SCM{Query: queryService, WaitExit: waitExit, Poll: 100 * time.Millisecond}
 }
 
+// HostService is what Windows has of the service, for diag.
+func HostService() []string { return SCM{Query: queryService}.inspect() }
+
 func queryService() (SCMService, error) {
 	m, err := mgr.Connect()
 	if err != nil {

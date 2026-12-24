@@ -302,6 +302,18 @@ func (s *shared) announceGained(old, now map[transport.SpaceID]map[string]bool, 
 	}
 }
 
+// dropExpired leaves it to the next call while the listeners change: checking a
+// target takes seconds, which a session's loop must not wait for.
+func (s *shared) dropExpired() {
+	if !s.mu.TryLock() {
+		return
+	}
+	defer s.mu.Unlock()
+	for _, t := range s.tables {
+		t.DropExpired()
+	}
+}
+
 // s.mu held.
 func (s *shared) table(name string) *transport.PeerTable {
 	t := s.tables[name]

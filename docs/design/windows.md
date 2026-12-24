@@ -2,7 +2,7 @@
 
 r7, 2026-12-12, approved by the owner.
 
-How a Windows device meets what a macOS or Linux device does on master today (built by the tickets [below](#tickets)). Entry point: [DESIGN.md](../../DESIGN.md); `RRn` are [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md) rows, those not there yet are [proposed below](#proposed-residual-risks); `[n]` are [sources](#appendix-sources); "decision n" is in [Decided](#decided); the device is [the owner's machine](#the-owners-machine). A0's program is [`cmd/thinkpol-probe`](../../cmd/thinkpol-probe/main_windows.go); its checklist and plan B are where [TP-326's Notes](../../tickets/done/TP-326-windows-groundwork-and-probe.md#notes) say.
+How a Windows device meets what a macOS or Linux device does on master today (built by the tickets [below](#tickets)). Entry point: [DESIGN.md](../../DESIGN.md); `RRn` are [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md) rows; `[n]` are [sources](#appendix-sources); "decision n" is in [Decided](#decided); the device is [the owner's machine](#the-owners-machine). A0's program is [`cmd/thinkpol-probe`](../../cmd/thinkpol-probe/main_windows.go); its checklist and plan B are where [TP-326's Notes](../../tickets/done/TP-326-windows-groundwork-and-probe.md#notes) say.
 
 ## The detour
 
@@ -23,14 +23,7 @@ How a Windows device meets what a macOS or Linux device does on master today (bu
 
 ## Seams
 
-Windows code goes in `_windows.go` files of the package that owns each seam, where an `_other.go` stub refuses today. `cmd/thinkpol/platform.go` only wires.
-
-| Seam (master) | Windows provides | Ticket |
-|---|---|---|
-| `agent.KillSwitch` (`agent/killswitch.go:23`), `newKillSwitch`, `inspectKillSwitch`, `firewall.KillSwitchPlace` | the kill switch on WFP | W10 |
-| `agent.Inspector` and TP-133's offline readers | readers for winipcfg, NRPT, WFP, the service | built, but for the kill switch's: W11 |
-
-`linksMarked` (`agent/killswitch.go:128`) becomes true on Windows (W10): an entry on the LAN serving on 53 or 853 stays in `NoDNS`, and the agent's app-ID permit, like the mark, lets the agent through.
+Windows code goes in `_windows.go` files of the package that owns each seam; `cmd/thinkpol/platform.go` only wires. All of them are built.
 
 ## Files and paths
 
@@ -86,7 +79,7 @@ What Windows takes with thousands of direct routes [5] is measured in the ticket
 
 **mode `tunnel`.** Built (TP-334): the same rule for every name, and the [guard](../../internal/dataplane/firewall/doc.go) refusing DNS past the tunnel to every program but thinkpol, and everything but multicast to the DNS Client service (`Dnscache`), matched by its service SID [31][32]. The design had this rule under "Lost", with the TUN's resolver set on the adapter instead. It turned round: Windows sends each query to every adapter's servers at once [9], and waits for the refused ones, where the rule sends it to one place; Group Policy's own table, which overrides the rule [11], makes names fail, not leak (RR83); a volatile key takes the rule away at a restart. Whether `Dnscache` runs alone in its process isn't checked: sharing one would block more, not less (RR86).
 
-- **The divergence** (decision 16; [security.md](security.md#kill-switch) states it). With allow-LAN, Linux and macOS let DNS to the LAN out while connected; Windows can't tell the router's resolver from another LAN one, and multi-homed resolution would send it every query. So on Windows only, LAN and direct-set resolvers are refused (RR85), and a stop or crash with the toggle off leaves no names (RR18). The kill switch's static set refuses DNS everywhere (`NoDNS` and `Upstreams` covered by the agent's permit).
+- **The divergence** (decision 16; [security.md](security.md#kill-switch) states it). With allow-LAN, Linux and macOS let DNS to the LAN out while connected; Windows can't tell the router's resolver from another LAN one, and multi-homed resolution would send it every query. So on Windows only, LAN and direct-set resolvers are refused (RR85), and a stop or crash with the toggle off leaves no names (RR18). The kill switch refuses DNS everywhere too, connected or not.
 - **Upstreams.** Built with `network`. Direct queries leave from the agent, which the app-ID permit lets through.
 - LLMNR, mDNS and NetBIOS stay the LAN's (RR7). Apps' own DoH is RR3.
 - **Lost.** Resolvers on the TUN's adapter (above). Disabling multi-homed resolution: incomplete [9], machine-wide. Rewriting the uplinks' DNS: others' state, restored after a crash.
@@ -97,54 +90,29 @@ What Windows takes with thousands of direct routes [5] is measured in the ticket
 - **Built (decision 21, TP-328):** [`tun`](../../internal/dataplane/tun/doc.go) sets the TUN network's category to Private at each create, as Tailscale does [47]. Windows' Private-profile rules then decide what other nodes reach, as on a home network: Windows 11 keeps the inbound echo rule off on Private unless sharing is on, and no sshd runs by default; the owner allows those.
 - **The first-run prompt.** The resolver listens on the TUN's addresses, so the first `up` from a terminal makes Defender ask about `thinkpol.exe`; the answer stays as a rule for that path. Answer Cancel: `thinkpol.exe` takes no connection from other machines (devices don't listen; the resolver serves this host), and the block it leaves covers only unsolicited inbound to it. B1 checks names still resolve after it; A0 records whether the service prompts at all.
 
-## Firewall: two owners, two sessions
+## Firewall: two owners
 
-- Only mode `tunnel` uses it. **The guard is built (TP-334)**: [`firewall`](../../internal/dataplane/firewall/doc.go) "Windows". The rest of this section is the kill switch's (W10, `agent.KillSwitch` with TP-048's shapes), as designed for both.
-- **What the guard does without**, being one owner: the dynamic session, the change order, the lock, the watches and the engine errors below. It has one static session, and each Apply replaces its whole set in one transaction, so there is no state between two sets. Its permits for the TUN and for direct IPv6 outlive a crash with it: the TUN is gone then, and what is direct goes direct anyway. An engine that restarted is met by the next Apply (a minute at most). TP-076 should ask first whether the kill switch can do the same, its `Direct` included.
-- **Ownership.** Each owner has its own provider and sublayer, at weight `0xFFFF` [8][15]. Our permits are soft (no `CLEAR_ACTION_RIGHT`), so a packet passes only if no sublayer blocks it [16]. Every filter has a stable key, derived from (owner, role, layer, slot). Every change is made by key, an owner touches only its own provider's objects, and a provider or sublayer goes only when nothing of ours references it. So either owner's `Close` leaves the other whole. The two sessions:
-
-| Session | Holds | When the agent dies |
-|---|---|---|
-| **static**: non-dynamic, not `PERSISTENT` | providers, sublayers; the kill switch's down shape; the agent and loopback permits | stays until a change by key, rollback, a BFE stop, or a full restart [17] |
-| **dynamic**: `FWPM_SESSION_FLAG_DYNAMIC`, opened at connect, closed going down | the TUN permits; `Direct` | deleted by BFE when the session ends, a crash included [17] |
-
-- The kill switch's static set is the down shape whatever the shape asked for, because on Windows nothing in the down shape depends on being connected: `Allow` is static, DNS is refused everywhere, the agent passes by app ID. A dynamic filter in a static sublayer is the permitted direction (persistent objects can't reference non-persistent ones, not the reverse [17]); A0 proves it.
-- **One lock.** A WFP transaction belongs to its session handle, and both owners share the two handles, so one adapter lock serializes every transaction on either session, every re-apply (tick, watch, reopen) and the reopen itself; a change's three steps run under it as one.
-
-**Change order while up.** One logical change spans two sessions:
-1. **Add** the new dynamic permits, under the slot key not in use (dynamic transaction 1).
-2. **Change the static filters by key**: delete and add the changed ones in one transaction. If A0 shows a key can't be re-added in the transaction that deleted it, static filters alternate slots too.
-3. **Delete** the old slot's dynamic permits (dynamic transaction 2).
-
-- **Leaks:** the union of the old and new `Direct` while both slots are in: between steps 1 and 3, and after a failed step 2 or 3 until the next apply (within 10 s) deletes the unwanted slot; health shows the extra slot meanwhile. A crash drops both with the session.
-- **Blocks:** none: every state lets out what the shape in force allows, since the new permits are in first.
-- A failure is reported and the next tick retries; Apply compares the owner's provider with the wanted set by key and writes only differences.
-
-**Going down** (a tunnel drop or a disconnect) **closes the dynamic session** (`FwpmEngineClose0`): BFE deletes all of it at once [17], where deletes by key could half-fail and leave the old `Direct` open. Then the static sets change by key: on a disconnect the guard goes, and the kill switch too unless the toggle or the crash posture holds it. The next connect opens a new dynamic session.
-- **Leaks:** between the drop and the close, as on every OS. A close that errs still drops the handle; if enumeration then finds a dynamic filter of ours, the agent exits non-zero and BFE ends the session as after a crash.
-- **Blocks:** between the close and the static change, the down shape plus the guard's static set; with split tunnel `space` and the toggle off, a tunnel drop keeps the guard without its direct IPv6 permits until the reconnect.
-
-- **Watches.** Each owner subscribes (`FwpmFilterSubscribeChanges0`) to its own provider's filters only; a notification triggers a re-apply under the lock, a compare that writes only differences, so the watches can't undo each other.
-- **Engine errors** are exactly a dead handle (`ERROR_INVALID_HANDLE`), `RPC_S_SERVER_UNAVAILABLE` and `FWP_E_SESSION_ABORTED`: what a BFE stop or crash produces, with every object, session and subscription gone [17][33]. On one the adapter drops both sessions, reopens with backoff, re-subscribes, and re-applies each owner's last wanted set at once, not waiting for the keeper (its gate, `agent/killswitch.go:283`, would leave up to 10 s unenforced). Any other error (`FWP_E_TIMEOUT` behind another product's transaction) fails that change alone. While BFE is down nothing is enforced (RR78).
-- **Lost.** *Dynamic only* (wireguard-windows [8]): the kill switch vanishes on a crash. *Persistent* (Mullvad [15]): closes the boot window (RR77) but outlives a broken install (decision 10). *Boot-time filters*: useful only with persistent ones [18].
+- Only mode `tunnel` uses it. Built, the guard (TP-334) and the kill switch (TP-076), on the same code: [`firewall`](../../internal/dataplane/firewall/doc.go), "Windows" and "The kill switch".
+- **Ownership.** Each owner has its own provider and sublayer, at weight `0xFFFF` [8][15]. Our permits are soft (no `CLEAR_ACTION_RIGHT`), so a packet passes only if no sublayer blocks it [16]. An owner touches only its own objects, by their keys, so either one's `Close` leaves the other whole.
+- **One static set each**: not tied to the process, not `PERSISTENT`, so it stays until the next Apply, rollback, a stop of Windows' firewall engine or a full restart [17]. An Apply replaces all of it in one transaction, so there is no state between two sets and nothing to order, lock or watch; the kill switch's re-apply (10 s) and the guard's (a minute at most) mend what someone removed.
+- **Lost.** *What lets traffic through in a second, dynamic session that dies with the agent*: it would close the direct destinations at a crash, as Linux does within 30 s, for a second handle, a change order across the two and an engine restart to recover from. macOS keeps them until the next start too (RR18). *Dynamic only* (wireguard-windows [8]): the kill switch vanishes on a crash. *Persistent* (Mullvad [15]): closes the boot window (RR77) but outlives a broken install (decision 10). *Boot-time filters*: useful only with persistent ones [18].
 
 ## Service
 
 Built (TP-331): [`service`](../../internal/agent/service/doc.go), "Windows". Left out of the first design, as `service install` or a restart puts the same cases right: `failureflag` (it counts only from the next boot, so before it a stop would not have been followed by a restart; the agent ends without reporting STOPPED instead), the intended-stop marker (a service control of our own says it), preshutdown (a stop cut short is a crash), the displaced copy's name in the journal, and `sidtype`.
 
 - **BFE.** `net stop bfe` stops its dependents first, thinkpol among them, while BFE still runs; the restart starts BFE again. A0 proves the order; failing that, `sc.exe start thinkpol` or a restart brings it back (RR78).
-- **The engine.** The agent reports RUNNING at once, so nothing it waits for is a start timeout; its first engine open backs off until BFE answers. A stop cut short by a shutdown aborts any WFP transaction in flight, leaving the static set whole. A stop leaves the down shape ("a stop is not a disconnect").
+- **The engine.** The agent reports RUNNING at once, so nothing it waits for is a start timeout; the service depends on BFE, so the firewall is there before it. A stop cut short by a shutdown aborts any WFP transaction in flight, leaving the set whole. A stop leaves the down shape ("a stop is not a disconnect").
 - **Connect-on-boot** is a preference in `preferences.pb`: the boot session tells a boot's first start from a restart. A Fast Startup power-on resumes the hibernated agent rather than starting it, so connect-on-boot doesn't fire there: the agent comes back as it was left, as after sleep (A0 confirms).
 - **Fast Startup.** Windows' default "Shut down" hibernates the kernel session; "Restart" and `shutdown /s` don't [21]. A Fast Startup power-on is expected to keep the process, static objects, boot key, adapter and routes; A0 proves which survive.
 - **Lost.** A scheduled task (no restart or stop semantics); NSSM, WinSW (a third-party SYSTEM binary in front of ours); changes through `svc/mgr` (no command to show when one fails).
 
 ## Crash posture, boot session, recovery
 
-- **After a crash** the guard stays whole: IPv6, DNS off the TUN and the overlay's networks are refused until the next start, a rollback or a restart (RR18). The kill switch (W10) should leave its down shape (toggle on or crash posture), so that new flows to direct destinations are refused at once; Windows asks again about live flows when a filter changes, which A0 saw. SCM restarts the agent in about 5 s; its start-time cleanup clears routes and rules, then connects if the boot's record says so. Under `network` a crash holds nothing, as on macOS.
+- **After a crash** the guard stays whole: IPv6, DNS off the TUN and the overlay's networks are refused until the next start, a rollback or a restart (RR18). The kill switch (toggle on, or the crash posture) stays too, the direct destinations with it until the next start. SCM restarts the agent in about 5 s; its start-time cleanup clears routes and rules, then connects if the boot's record says so. Under `network` a crash holds nothing, as on macOS.
 - **Boot session.** `%ProgramData%\thinkpol\run` survives restarts, so records carry a boot session: a random nonce in the volatile key `HKLM\SOFTWARE\thinkpol\Boot`, gone at the next real boot. `REG_OPTION_VOLATILE` doesn't change an existing key [36], so the agent takes a new nonce only on `REG_CREATED_NEW_KEY`, and checks an existing key with a non-volatile probe subkey, which a volatile parent refuses (`ERROR_CHILD_MUST_BE_VOLATILE`) [36]; a non-volatile key is deleted and made anew, and health reports it.
-- **Rollback** is `thinkpol rollback` in an elevated terminal, as built (no flags): exit 75 while the host lock is held; it records the boot disconnected and runs `ClearHost` (the routes, the NRPT rule, the guard's objects, and with W10 the kill switch's), then reports what's left. `KillSwitchPlace` names the WFP sublayer `thinkpol-killswitch`.
+- **Rollback** is `thinkpol rollback` in an elevated terminal, as built (no flags): exit 75 while the host lock is held; it records the boot disconnected and runs `ClearHost` (the routes, the NRPT rule, the guard's and the kill switch's filters), then reports what's left.
 - **Exit codes** keep their numbers: `ERROR_ACCESS_DENIED` on a named input is 77; no pipe (`ERROR_FILE_NOT_FOUND`) is `service_down`, 69; `ERROR_PIPE_BUSY` after retries is 75.
-- **The stop note** (`KillSwitchStopNote`, `agent/killswitch.go:98`) gets Windows wording in W10: "a stop leaves the kill switch in place, as a crash does, and the service restarts in 5 s: only the entries (and the LAN with allow-LAN, its DNS refused) are reachable, and no names resolve, until the agent runs again; to stop with traffic going direct, run `thinkpol kill-switch off` and `thinkpol disconnect` first; once it is stopped and disabled, `thinkpol rollback` in an elevated terminal removes it".
 
 ### Recovery
 
@@ -155,6 +123,8 @@ sc.exe config thinkpol start= disabled
 taskkill /F /IM thinkpol.exe
 "%ProgramFiles%\thinkpol\thinkpol.exe" rollback
 ```
+
+What shows the machine's state without thinkpol: `netsh wfp show filters`, `route print`, `Get-DnsClientServerAddress`, `Get-DnsClientNrptPolicy`, `Resolve-DnsName` (not `nslookup`, which ignores NRPT [10]), `pktmon` [13].
 
 After fixing or reinstalling: `sc.exe config thinkpol start= auto`, then `sc.exe start thinkpol`. With the service disabled no start puts the kill switch back, so rollback needs no new options (decision 19). **A full restart** (Start → Power → Restart, or `shutdown /r /t 0`) clears the static objects, the boot session, the adapter and probably the routes, when the toggle is off. **"Shut down" is not a way out** while Fast Startup is on (A0 settles it).
 
@@ -189,11 +159,10 @@ TP-330 needs nothing before it; the rest go in this order. Each ticket files the
 | W4 | S | W3 | Built: `SIO_TCP_INFO` for TP-303's loss redial | session B1 shows the resent share in `diag` |
 | W5 | M | W3 | Local API over the named pipe (`ServerHandshake`, the owner check); one policy for every OS; the group; RR43's Windows wording | unit: `Policy` over principals and the DACL string, every OS; session B2: status, connect, disconnect, spaces, the settings commands and diag from an unelevated member's terminal; `logs` from an elevated one (admin-only, as on macOS and Linux) |
 | W6, W7 | — | W5 | Built (TP-331): the service, `service update` and `-rollback`, the crash trace, offline `diag` | session B3: TP-331's Notes |
-| W8, W9 | L | W7 | Built (TP-334): mode `tunnel`, its guard and DNS; what the design had and it does without is under [Addresses](#addresses-mtu-and-routes), [DNS](#dns) and [Firewall](#firewall-two-owners-two-sessions) | session C1: TP-334's Notes |
-| W10 | M | W9 | Kill switch on WFP (TP-076): crash posture, allow-LAN, forwarding (F) layers, `linksMarked`, the stop note, its wiring; RR77, RR79, RR81, RR84, RR87's kill-switch half, RR88; RR18, RR58, RR59 and RR62's Windows wording | unit: kill-switch goldens, going down on the fake engine; session C2: TP-076's acceptance |
-| W11 | S | W10 | Windows diag readers for WFP and the service; mechanism into package docs; the device checklist | session C3: `diag` online and offline after a crash, `net stop bfe`, Fast Startup |
+| W8, W9 | L | W7 | Built (TP-334): mode `tunnel`, its guard and DNS; what the design had and it does without is under [Addresses](#addresses-mtu-and-routes), [DNS](#dns) and [Firewall](#firewall-two-owners) | session C1: TP-334's Notes |
+| W10, W11 | M | W9 | Built (TP-076): the kill switch, and `diag` for it and the service; what the design had and it does without is under [Firewall](#firewall-two-owners) | session C2: TP-076's Notes |
 
-**Device sessions** (four instead of the seven first planned): A0 after TP-326; the first reach (A1, B1) after TP-328; B2 and B3 after TP-331; C1 to C3 after TP-076, or C1 alone after TP-334 if the owner wants mode `tunnel` sooner. Sessions before W6 run the agent from an elevated terminal, from `%ProgramFiles%\thinkpol` (W2's directory check; W3–W5 need no WFP); WFP probes before the service run as a SYSTEM scheduled task (`schtasks /ru SYSTEM`) from the installed path, so the agent permit matches.
+**Device sessions** (four instead of the seven first planned): A0 after TP-326; the first reach (A1, B1) after TP-328; B2 and B3 after TP-331; C1 after TP-334; C2 (with C3's `diag`) after TP-076. Sessions before W6 run the agent from an elevated terminal, from `%ProgramFiles%\thinkpol` (W2's directory check; W3–W5 need no WFP); WFP probes before the service run as a SYSTEM scheduled task (`schtasks /ru SYSTEM`) from the installed path, so the agent permit matches.
 
 ### The first reach
 
@@ -209,7 +178,7 @@ Facts (owner, 2026-12-12); only what this device has gets proven.
 |---|---|
 | Hardware, OS | x64; a stripped Windows 11 build, edition unknown; Smart App Control state unknown |
 | Virtualisation | no WSL2, Docker or Hyper-V: RR79 stays unproven |
-| Network | no native IPv6 at home: RR81 and RR15's Windows half stay unproven; no forwarding: RR88 stays unproven |
+| Network | no native IPv6 at home: neighbour discovery and MLD past the kill switch (RR13) and RR15's Windows half stay unproven; no forwarding: RR88 stays unproven |
 | Other VPNs | two other VPN clients: one using Wintun with its own WFP filters (a TUN mode), one with its own virtual adapter |
 
 A stripped build may lack services a stock one has, so A0 first records the edition and Smart App Control's state and checks that BFE and WFP, Defender Firewall, the network-list service (network category), the service control manager and the NRPT are present and working.
@@ -225,62 +194,6 @@ A stripped build may lack services a stock one has, so A0 first records the edit
 
 Another full tunnel is not refused: our routes are more specific than its default and lower than its halves, so they win, and the log names its adapter ([`routetable`](../../internal/dataplane/routetable/doc.go)). Whether both work is up to the other's firewall.
 
-## Mechanism (moves to package docs at their tickets)
-
-### Moves to `firewall/doc.go` at W10
-
-Layers: C = `ALE_AUTH_CONNECT`, R = `ALE_AUTH_RECV_ACCEPT`, F = `IPFORWARD` (ICS, the hotspot, WinNAT if it uses it: A0), each V4 and V6 unless marked. R matters because replies to accepted inbound connections never meet C. F is per packet and has no protocol or port conditions [43], so there a block drops rather than refuses. `FWP_UINT8` weights; the highest match in a sublayer decides.
-
-| W | Kill switch | Layers | Session |
-|---|---|---|---|
-| 15 | permit loopback | C R | static |
-| 14 | permit the agent: app ID of the installed `thinkpol.exe` **and** user LocalSystem | C R | static |
-| 13 | permit the TUN: by its LUID; on F two filters, leaving by it and arriving from it | C R F | dynamic |
-| 12 | **block** `Dnscache` (service-SID descriptor) to unicast and broadcast destinations (the two address types consecutive, so they OR), any port; only while it runs alone | C | static |
-| 11 | **block** DNS (UDP, TCP 53, 853) to anywhere | C | static |
-| 10 | permit `Allow` (entries; the LAN with allow-LAN); on F the entries only: to them, and from them to the LAN ranges | C R F | static |
-| 9 | permit `Direct`; on F, minus `lists.Local`, to it and from it to the LAN ranges | C R F | dynamic |
-| 8 | permit DHCPv4: local 68 → remote 67, and inbound from 67 to local 68; DHCPv6: 546 → 547 at `ff02::1:2`, and inbound from 547 to local 546 | C R | static |
-| 7 | permit ND 135/136 to and from anywhere; RS 133 to `ff02::2`; RA 134 and redirect 137 from `fe80::/10`; MLD 130–132, 143 to multicast | C6 R6 | static |
-| 0 | **block** all | C R F | static |
-
-- `Mark`, `NoDNS` and `Upstreams` are ignored: the agent's permit covers them. The app ID is the installed path, which updates keep and only Administrators can write.
-- **Forwarding (F)** mirrors `forwardRules` (`firewall/killswitch_linux.go:619-641`), in order:
-
-  | Linux | F | Can't be said, and what changes |
-  |---|---|---|
-  | `oifname` TUN, `iifname` TUN (:623) | 13, two filters: egress `IP_FORWARD_INTERFACE` = its LUID; arrival `SOURCE_INTERFACE_INDEX` = its index [43][45] | nothing (one filter would AND them) |
-  | a bridge to itself (:625-627) | none | a Hyper-V switch is layer 2, never routed by the host (RR79) |
-  | `noDNS` (:628) | none | no ports on F: down, DNS to an entry on the LAN passes (RR88); `NoDNS` is set only while down (`agent/killswitch.go:185-190`) |
-  | `Allow`, `Direct` by destination (:629) | 10 the entries; 9 `Direct` minus `lists.Local` | `Allow`'s LAN and `Direct`'s local ranges are left out: no LAN address but the entries (decision 18, for now) |
-  | by source, `ct direction reply` (:634-639) | 10, 9: from the set to the LAN ranges (allow-LAN's subnets and `firewall.LANScoped`) | no direction: not replies only (below) |
-  | reject (:640) | 0 block | dropped, not refused |
-
-  So a routed client reaches the TUN and back, the entries and `Direct` but its local ranges (any port, DNS included), no other LAN address, connected or not, allow-LAN or not. Split tunnels `off` and `domestic-direct` both send `local` direct (`rules.go`, `PresetRules`). A crash or the down shape drops forwarded `Direct` at once (F is per packet).
-- **Replies and NAT.** ICS and hotspot replies arrive addressed to the machine, so F can meet them only after translation; no Microsoft page says where ICS or WinNAT translate; A0 records it (plan B). Without NAT the source filters pass any packet from an entry or `Direct` to a LAN address, unsolicited too (RR88).
-- **Address sets** are one filter with consecutive remote-address conditions: conditions AND, but "consecutive conditions with the same fieldKey will be evaluated using the OR operator" [41], as wireguard-windows relies on [42]. If 10,000 don't fit one filter (A0 times it), the set is chunked into filters at the same weight and action.
-- ND and MLD can't be limited by hop limit at ALE (RR81); kernel-generated ND may never meet ALE, which A0 shows on native IPv6.
-- Interface-bound sockets (RR21) meet the same filters: ALE runs whatever routing chose.
-
-### Moves to the agent's diag doc at W11
-
-Built: the interface, thinkpol's routes, DNS (servers, local and Group Policy's rules), the guard's filters and others' that may decide before them (WFP keeps no per-filter counters). To come: the kill switch's filters; DNS (the multi-homed policy, DoH settings); the service as `sc.exe` reports it, flagged when it differs from `Render`. `schema_version` stays 2 (`localapi/json.go:27`). Offline, the same readers run in an elevated terminal; unelevated is 77, as TP-133 built. Evidence without thinkpol: `netsh wfp show filters`, `netsh wfp show state`, `route print`, `Get-DnsClientServerAddress`, `Get-DnsClientNrptPolicy`, `Resolve-DnsName` (not `nslookup`, which ignores NRPT [10]), `pktmon` [13].
-
-## Proposed residual risks
-
-Proposed, not yet in RESIDUAL-RISKS.md; numbered above master's highest row (RR76, link-health.md's). Each row's ticket files it.
-
-| # | Residual | When | What leaks, to whom | Breaks | Why accepted | Ticket |
-|---|---|---|---|---|---|---|
-| RR77 | Boot window (Windows) | toggle on, from power-on to the first apply (after a full restart; a Fast Startup power-on resumes the agent, per A0) | what the machine sends meanwhile goes direct | D4, R2 | static objects die at restart; persistent ones would outlive a broken install (decision 10) | W10 |
-| RR79 | Hyper-V guests and NAT (unproven) | WSL2 (NAT, mirrored), Sandbox, Docker on Hyper-V, VMs on a NAT or external switch | unproven: possibly all their traffic direct [19] | D4, D6, R2 | RR61's counterpart; "unproven" until a device with them runs A0's checks | W10 |
-| RR81 | MLD by type | kill switch in place | MLD to multicast from any process (neighbour discovery's half is filed, RR13) | D4 | no hop limit at ALE (RR13's counterpart); unproven without native IPv6 | W10 |
-| RR84 | DHCP to anywhere (Windows) | kill switch in place | UDP 68 → 67 and DHCPv6 546 → 547, and their replies, from any process that binds those ports | D4, R2 | RR60's reasoning; ALE can't tell the DHCP client's svchost from another | W10 |
-| RR87 | A restart loop (Windows) | filed; under `tunnel` with the toggle on: no network but the entries | nothing | — | fails closed; [recovery](#recovery) disables, kills, rolls back | W10 |
-| RR88 | Forwarded traffic (Windows) | the kill switch in place while the device forwards (hotspot, ICS, WinNAT) | down, a routed client's DNS to an entry on the LAN (Linux refuses it); packets from an entry or `Direct` to a LAN address, not only replies | R4 | F has no ports or direction; routed clients reach the TUN, the entries and `Direct` but `lists.Local` (decision 18); unproven: the owner's device doesn't forward | W10 |
-
-Existing rows, each changed by the ticket that ships the behaviour: RR18 gains the kill switch's part on Windows (W10); RR62 gains "Windows: DNS to the LAN, and `Dnscache` to any unicast address, is refused in both shapes (RR85); forwarded clients reach no LAN address but the entries (RR88)" (W10); RR58 gains Windows' window of about a second (W10); RR59 points to RR77 (W10).
-
 ## Decided
 
 The owner's answers, 2026-12-12:
@@ -293,7 +206,7 @@ The owner's answers, 2026-12-12:
 - (14) Slow direct routes (RR82): decided after C1; meanwhile accepted, tunnelled while they install.
 - (16) Under `tunnel`, DNS goes only through the tunnel: no LAN or direct-set resolver while connected (RR85), stated in security.md.
 - (17) The device doesn't forward: the forwarding checks stay unproven, and RR88 says so.
-- (18) Forwarded clients get no LAN address but the entries (F uses `Direct` minus `lists.Local`), for now.
+- (18) Forwarded clients get no LAN address but the entries, for now. As built (TP-076), an entry on the LAN isn't theirs either: the firewall isn't told which of the allowed addresses are entries, and they reach it through the tunnel.
 - (19) No Start-menu shortcut and no new rollback options: [recovery](#recovery) disables the service first.
 - (21) The TUN network set to Private at each create (W3).
 

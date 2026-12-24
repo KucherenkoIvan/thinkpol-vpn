@@ -34,8 +34,10 @@ import (
 type Node struct {
 	cfg   Config
 	state State
-	logs  Logs
-	plat  Platform
+	// saveMap (mapWatcher.save) is set by Adapters.
+	saveMap func(envelope []byte) error
+	logs    Logs
+	plat    Platform
 	// conn is set as the node starts, under the host lock
 	// (takeConnectChoice), then moved only by the goroutine that runs the
 	// node. bootChoice: this boot has no record yet, so the start records its
@@ -435,7 +437,9 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	if poll == 0 {
 		poll = mapPoll
 	}
-	watcher := &mapWatcher{path: n.state.MapPath, interval: poll, reload: reload, log: n.logs.Logger, last: n.state.mapFile}
+	watcher := &mapWatcher{path: n.state.MapPath, interval: poll, reload: reload, log: n.logs.Logger, last: n.state.mapFile,
+		keys: n.state.Keys, newest: n.state.Map}
+	n.saveMap = watcher.save
 	maps := make(chan []byte, 1)
 	return []app.Adapter{
 		{Name: "map watcher", Run: func(ctx context.Context) error { return watcher.run(ctx, maps) }},
@@ -475,7 +479,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		Interface:    n.cfg.Interface,
 		LossRedial:   n.cfg.LossRedial,
 		Log:          log,
-		Blobs:        blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.blobDir(), log: log}, Log: log}, n.plat.BlobNet),
+		Blobs:        blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.blobDir(), log: log}, Log: log, TakeMap: n.saveMap}, n.plat.BlobNet),
 		DNS:          n.cfg.DNS,
 		DNSUpstreams: n.cfg.DNSUpstreams,
 		RouteTable:   true,
@@ -716,6 +720,7 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 		// never a guest's (docs/design/security.md "Rules", rule 6).
 		Command: []string{"/proc/self/exe", "worker", "-log-level", level.String()},
 		Output:  ownerOutput(own, out),
+		TakeMap: n.takeWorkersMap,
 		NewRoot: func() (netcfg.Configurator, error) { return n.plat.NewConfigurator(netcfg.OwnerSupervisor) },
 	})
 	if err != nil {
@@ -730,6 +735,24 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	n.report.set(func(p *report) { p.workers = sup })
 	defer n.report.set(func(p *report) { p.workers, p.dnsUpstreamsRefused = nil, 0 })
 	return n.serverSpaces(sup, reg).run(ctx, maps)
+}
+
+// takeWorkersMap's error ends the worker: one that hands over what its space never
+// signed is broken or taken over, and its restarts' backoff bounds how much of it
+// is read.
+func (n *Node) takeWorkersMap(space netmap.SpaceID, envelope []byte) error {
+	if space != n.state.Trust.SpaceID {
+		return errors.New("only the node's own space may replace its map")
+	}
+	err := n.saveMap(envelope)
+	switch {
+	case errors.Is(err, errForeignMap):
+		return err
+	case errors.Is(err, netmap.ErrNotNewer):
+	case err != nil:
+		n.logs.Error("a newer map from a peer wasn't saved: this node keeps its map", "err", err)
+	}
+	return nil
 }
 
 func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpaces {

@@ -214,6 +214,13 @@
 // notices, written and read (ControlSent, ControlReceived), so that busy
 // links sending none shows from outside (the lab checks it).
 //
+// Probes and replies carry the version of the map the node runs
+// ([Node.SetVersion]; [Options.OnVersion] hears the far end's), always, so
+// their size never changes. On an idle link a new version goes with the next
+// exchange. On a busy one, which sends no probes, packets stop putting off the
+// wait I that is standing, so one probe goes at its end; if it is lost, another
+// after the next wait.
+//
 // Each link draws S, I and its first seq from a generator of its own
 // (math/rand/v2's ChaCha8), seeded once from crypto/rand when the link is
 // made; [Options.Rand] replaces them all, for tests.
@@ -257,6 +264,14 @@
 //     when the link on it closes. It is then left alone for 2 s, doubled
 //     per failure in a row up to 5 minutes; carrying for 5 minutes ends
 //     the row.
+//
+// The map may give an endpoint a previous credential with an end
+// ([Endpoint.PreviousUntil]), for a far end still on the map before. A dial
+// tries it right after the current one, at the same endpoint. Where the current
+// one met silence, which is mostly a blocked path, it is tried only once every
+// other endpoint failed too. A minute before the end a link on it is replaced
+// like a degraded one, but by the current credential only, and closed if that
+// isn't answered.
 //
 // Replacing a degraded link and going back are make before break: both ends
 // send on the new link once it was answered, the old one stays open and

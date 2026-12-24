@@ -252,7 +252,7 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	if c.LossRedial != redial {
 		t.Fatalf("the worker config's loss rule %+v", c.LossRedial)
 	}
-	dp := workerDataPlane(DataPlane{}, c, slog.New(slog.DiscardHandler), worker.NewSeeds())
+	dp := workerDataPlane(DataPlane{}, c, slog.New(slog.DiscardHandler), worker.NewSeeds(), nil)
 	if dp.LossRedial != redial {
 		t.Fatalf("the worker's data plane's loss rule %+v", dp.LossRedial)
 	}

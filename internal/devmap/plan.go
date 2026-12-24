@@ -2,15 +2,12 @@ package devmap
 
 import (
 	"crypto/ecdh"
-	"crypto/hmac"
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"math"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -74,9 +71,9 @@ func Links(s *Spec) ([]Link, error) {
 
 // Plan returns recipients in the spec's node order (see the package doc for the
 // rules). Nil secrets are fresh on every call.
-func Plan(s *Spec, k Keys, version uint64, secrets Secrets) (netmap.Contents, Names, error) {
+func Plan(s *Spec, k Keys, version uint64, secrets *Secrets) (netmap.Contents, Names, error) {
 	if secrets == nil {
-		secrets = RandomSecrets(nil)
+		secrets = NewSecrets(k.Space, time.Time{}, nil)
 	}
 	if version == 0 || version > netmap.MaxVersion {
 		return netmap.Contents{}, nil, fmt.Errorf("map version %d: must be from 1 to %d", version, uint64(netmap.MaxVersion))
@@ -108,6 +105,7 @@ func Plan(s *Spec, k Keys, version uint64, secrets Secrets) (netmap.Contents, Na
 		return netmap.Contents{}, nil, err
 	}
 	p.limitOverlayMTUs()
+	secrets.next = p.shape()
 	if err := p.addDeviceSettings(); err != nil {
 		return netmap.Contents{}, nil, err
 	}
@@ -125,7 +123,7 @@ func Plan(s *Spec, k Keys, version uint64, secrets Secrets) (netmap.Contents, Na
 type planner struct {
 	s       *Spec
 	k       Keys
-	secrets Secrets
+	secrets *Secrets
 
 	ids      []netmap.NodeID
 	names    Names
@@ -138,9 +136,12 @@ type planner struct {
 	header   []netmap.BlobRef
 	// budgets are the overlay MTUs the links leave, by both ends in both orders.
 	budgets map[[2]int]int
-	// By node index: fresh per build, like link secrets.
-	realityKeys map[int]*ecdh.PrivateKey
+	// By node index.
+	realityKeys map[int]realityKeys
 }
+
+// realityKeys are a listener's; previous is nil until the first is replaced.
+type realityKeys struct{ current, previous *ecdh.PrivateKey }
 
 func (p *planner) fail(n Node, format string, args ...any) error {
 	return &Error{File: p.s.File, Pos: n.Pos, Msg: n.Name + ": " + fmt.Sprintf(format, args...)}
@@ -203,11 +204,17 @@ func (p *planner) assignAddresses() error {
 	if !p.v6.IsValid() {
 		p.v6 = p.k.IPv6Network
 	}
+	last := make([]nodeShape, len(s.Nodes))
+	if p.secrets.last != nil {
+		for i, id := range p.ids {
+			last[i] = p.secrets.last.Nodes[id.String()]
+		}
+	}
 	var err error
-	if p.ipv4, err = assign(s, p.v4, func(n Node) netip.Addr { return n.IPv4 }); err != nil {
+	if p.ipv4, err = assign(s, p.v4, func(n Node) netip.Addr { return n.IPv4 }, func(i int) netip.Addr { return last[i].IPv4 }); err != nil {
 		return err
 	}
-	if p.ipv6, err = assign(s, p.v6, func(n Node) netip.Addr { return n.IPv6 }); err != nil {
+	if p.ipv6, err = assign(s, p.v6, func(n Node) netip.Addr { return n.IPv6 }, func(i int) netip.Addr { return last[i].IPv6 }); err != nil {
 		return err
 	}
 	return nil
@@ -224,10 +231,15 @@ func (p *planner) writeSections() error {
 		for _, l := range n.Listeners {
 			nl := netmap.Listener{Transport: l.Transport, Address: l.AddrPort}
 			if l.Transport == reality.Name {
+				keys := p.realityKeys[i]
+				pb := &transportv1.RealityListenSettings{
+					PrivateKey: keys.current.Bytes(), Target: n.Reality.Target.String(), ServerNames: n.Reality.ServerNames,
+				}
+				if keys.previous != nil {
+					pb.PreviousPrivateKey = keys.previous.Bytes()
+				}
 				var err error
-				if nl.Settings, err = proto.Marshal(&transportv1.RealityListenSettings{
-					PrivateKey: p.realityKeys[i].Bytes(), Target: n.Reality.Target.String(), ServerNames: n.Reality.ServerNames,
-				}); err != nil {
+				if nl.Settings, err = proto.Marshal(pb); err != nil {
 					return err
 				}
 			}
@@ -253,32 +265,40 @@ func (p *planner) writeSections() error {
 	return nil
 }
 
-// makeRealityKeys takes the listeners' X25519 keys from the link secrets'
-// source: fresh on every build, seeded for a lab spec.
 func (p *planner) makeRealityKeys() error {
-	p.realityKeys = map[int]*ecdh.PrivateKey{}
+	p.realityKeys = map[int]realityKeys{}
 	for i, n := range p.s.Nodes {
 		if n.Reality == nil {
 			continue
 		}
-		b, err := p.secrets(n.Name, n.Name, "reality listener key", reality.KeySize)
+		b, err := p.secrets.get(p.ids[i], p.ids[i], "reality listener key", reality.KeySize)
 		if err != nil {
 			return err
 		}
-		if p.realityKeys[i], err = ecdh.X25519().NewPrivateKey(b); err != nil {
+		var keys realityKeys
+		if keys.current, err = ecdh.X25519().NewPrivateKey(b.Secret); err != nil {
 			return p.fail(n, "reality key: %v", err)
 		}
+		if b.Previous != nil {
+			if keys.previous, err = ecdh.X25519().NewPrivateKey(b.Previous); err != nil {
+				return p.fail(n, "previous reality key: %v", err)
+			}
+		}
+		p.realityKeys[i] = keys
 	}
 	return nil
 }
 
-func (p *planner) endpointSettings(to int, tr string) ([]byte, error) {
+func (p *planner) endpointSettings(to int, tr string, key *ecdh.PrivateKey) ([]byte, error) {
 	if tr != reality.Name {
 		return nil, nil
 	}
+	if key == nil { // only in a file changed by hand
+		return nil, p.fail(p.s.Nodes[to], "%s holds no previous reality key for it, but previous secrets of its links", SecretsFile)
+	}
 	return proto.Marshal(&transportv1.RealityDialSettings{
 		ServerName:  p.s.Nodes[to].Reality.ServerNames[0],
-		PublicKey:   p.realityKeys[to].PublicKey().Bytes(),
+		PublicKey:   key.PublicKey().Bytes(),
 		Fingerprint: reality.FingerprintChrome,
 	})
 }
@@ -348,26 +368,36 @@ func (p *planner) addLinkSecrets() error {
 		from, to := s.Nodes[l.From], s.Nodes[l.To]
 		mtu := linkMTU(from, to)
 		budget := math.MaxInt
-		made := map[string][]byte{}
+		made := map[string]secret{}
 		link := netmap.Link{Peer: p.ids[l.To]}
 		for _, e := range to.Endpoints {
 			budget = min(budget, dataplane.OverlayBudget(transports[e.Transport].t, transport.Shaping{}, int(mtu)))
-			secret, ok := made[e.Transport]
+			sec, ok := made[e.Transport]
 			if !ok {
 				var err error
-				if secret, err = p.secrets(from.Name, to.Name, e.Transport, transports[e.Transport].secretSize); err != nil {
+				if sec, err = p.secrets.get(p.ids[l.From], p.ids[l.To], e.Transport, transports[e.Transport].secretSize); err != nil {
 					return err
 				}
-				made[e.Transport] = secret
-				p.sections[l.To].Inbound = append(p.sections[l.To].Inbound, netmap.InboundLink{
-					Peer: p.ids[l.From], PeerKind: from.Kind, Transport: e.Transport, Credential: secret, LinkMTU: mtu,
-				})
+				made[e.Transport] = sec
+				in := netmap.InboundLink{Peer: p.ids[l.From], PeerKind: from.Kind, Transport: e.Transport, Credential: sec.Secret, LinkMTU: mtu}
+				if sec.Previous != nil {
+					in.Previous = &netmap.PreviousCredential{Credential: sec.Previous, Until: p.secrets.previousUntil()}
+				}
+				p.sections[l.To].Inbound = append(p.sections[l.To].Inbound, in)
 			}
-			settings, err := p.endpointSettings(l.To, e.Transport)
+			keys := p.realityKeys[l.To]
+			settings, err := p.endpointSettings(l.To, e.Transport, keys.current)
 			if err != nil {
 				return err
 			}
-			link.Endpoints = append(link.Endpoints, netmap.Endpoint{Transport: e.Transport, Address: e.AddrPort, Credential: secret, Settings: settings, LinkMTU: mtu})
+			ep := netmap.Endpoint{Transport: e.Transport, Address: e.AddrPort, Credential: sec.Secret, Settings: settings, LinkMTU: mtu}
+			if sec.Previous != nil {
+				if settings, err = p.endpointSettings(l.To, e.Transport, keys.previous); err != nil {
+					return err
+				}
+				ep.Previous = &netmap.PreviousCredential{Credential: sec.Previous, Settings: settings, Until: p.secrets.previousUntil()}
+			}
+			link.Endpoints = append(link.Endpoints, ep)
 		}
 		p.sections[l.From].Links = append(p.sections[l.From].Links, link)
 		p.budgets[[2]int{l.From, l.To}], p.budgets[[2]int{l.To, l.From}] = budget, budget
@@ -585,7 +615,9 @@ func uniqueDests(f forwarding) []int {
 	return dests
 }
 
-func assign(s *Spec, network netip.Prefix, fixed func(Node) netip.Addr) ([]netip.Addr, error) {
+// assign gives a node the address the spec fixes, else the one it had in the last
+// map, else the lowest free one.
+func assign(s *Spec, network netip.Prefix, fixed func(Node) netip.Addr, last func(i int) netip.Addr) ([]netip.Addr, error) {
 	taken := map[netip.Addr]bool{network.Addr(): true}
 	for _, n := range s.Nodes {
 		if a := fixed(n); a.IsValid() {
@@ -593,10 +625,17 @@ func assign(s *Spec, network netip.Prefix, fixed func(Node) netip.Addr) ([]netip
 		}
 	}
 	out := make([]netip.Addr, len(s.Nodes))
+	for i, n := range s.Nodes {
+		if out[i] = fixed(n); out[i].IsValid() {
+			continue
+		}
+		if a := last(i); network.Contains(a) && !taken[a] {
+			out[i], taken[a] = a, true
+		}
+	}
 	next := network.Addr()
 	for i, n := range s.Nodes {
-		if a := fixed(n); a.IsValid() {
-			out[i] = a
+		if out[i].IsValid() {
 			continue
 		}
 		for taken[next] {
@@ -615,9 +654,14 @@ func assign(s *Spec, network netip.Prefix, fixed func(Node) netip.Addr) ([]netip
 func checkWithTransports(sec netmap.Section) error {
 	for _, l := range sec.Links {
 		for _, e := range l.Endpoints {
-			cfg := transport.DialConfig{Credential: e.Credential, Settings: e.Settings}
-			if err := transports[e.Transport].t.CheckEndpoint(e.Address.String(), cfg); err != nil {
-				return err
+			cfgs := []transport.DialConfig{{Credential: e.Credential, Settings: e.Settings}}
+			if p := e.Previous; p != nil {
+				cfgs = append(cfgs, transport.DialConfig{Credential: p.Credential, Settings: p.Settings})
+			}
+			for _, cfg := range cfgs {
+				if err := transports[e.Transport].t.CheckEndpoint(e.Address.String(), cfg); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -639,41 +683,7 @@ func NextVersion(now time.Time, previous []byte, trust netmap.Trust) uint64 {
 	return v
 }
 
-// Secrets makes a link's secret; from and to are node names.
-type Secrets func(from, to, transport string, size int) ([]byte, error)
-
-func RandomSecrets(r io.Reader) Secrets {
-	r = orCryptoRand(r)
-	return func(_, _, _ string, size int) ([]byte, error) {
-		b := make([]byte, size)
-		_, err := io.ReadFull(r, b)
-		return b, err
-	}
-}
-
-var ErrNotLab = errors.New("an insecure secrets seed is for lab specs only (lab: true): the seed gives away every link")
-
-// InsecureSeededSecrets gives a link the same secret in every build of one space
-// whatever else changed, so a lab test can hand some nodes a newer map and keep
-// others on an older one. The seed gives away every link, so only lab specs may
-// use it.
-func InsecureSeededSecrets(s *Spec, seed string) (Secrets, error) {
-	if !s.Lab {
-		return nil, fmt.Errorf("%s: %w", s.File, ErrNotLab)
-	}
-	return func(from, to, transport string, size int) ([]byte, error) {
-		var out []byte
-		for block := byte(0); len(out) < size; block++ {
-			m := hmac.New(sha256.New, []byte(seed))
-			m.Write([]byte("thinkpol dev map link secret\x00" + from + "\x00" + to + "\x00" + transport + "\x00"))
-			m.Write([]byte{block})
-			out = m.Sum(out)
-		}
-		return out[:size], nil
-	}, nil
-}
-
-func Build(s *Spec, k Keys, version uint64, secrets Secrets) ([]byte, error) {
+func Build(s *Spec, k Keys, version uint64, secrets *Secrets) ([]byte, error) {
 	c, _, err := Plan(s, k, version, secrets)
 	if err != nil {
 		return nil, err
@@ -685,25 +695,6 @@ func Build(s *Spec, k Keys, version uint64, secrets Secrets) ([]byte, error) {
 		return nil, fmt.Errorf("%s: %w (recipients are the nodes in spec order)", s.File, err)
 	}
 	return env, err
-}
-
-func Rotate(s *Spec, k Keys, path string) (version uint64, nbytes int, err error) {
-	previous, err := os.ReadFile(path)
-	if err != nil {
-		return 0, 0, fmt.Errorf("%s: %w; a rotation replaces a deployed map, the first build is dev map build", path, err)
-	}
-	if _, err := netmap.Verify(previous, k.Trust()); err != nil {
-		return 0, 0, fmt.Errorf("%s is not a valid map of space %v: %w", path, k.Space, err)
-	}
-	version = NextVersion(time.Now(), previous, k.Trust())
-	env, err := Build(s, k, version, nil)
-	if err != nil {
-		return 0, 0, err
-	}
-	if err := WriteMap(path, env); err != nil {
-		return 0, 0, err
-	}
-	return version, len(env), nil
 }
 
 // ReadLists reads the spec's list files and sets their references.

@@ -73,7 +73,7 @@ func TestHealthWithAnExitThatNeverHandshakes(t *testing.T) {
 	l := lab.Start(t, lab.Standard())
 	s1, s2, devA, inet := l.Node(lab.Server1), l.Node(lab.Server2), l.Node(lab.DeviceA), l.Node(lab.Internet)
 	inet4, exit4 := inet.IPv4(lab.NetServers), s2.IPv4(lab.NetServers)
-	space := &m0Space{builder: inet, spec: "/src/lab/maps/egress.yaml", flags: []string{"-insecure-secrets-seed", "egress-lab"}, env: []string{
+	space := &m0Space{builder: inet, spec: "/src/lab/maps/egress.yaml", env: []string{
 		"SERVER_1_IPV4=" + s1.IPv4(lab.NetServers).String(), "SERVER_2_IPV4=" + exit4.String(),
 		"SERVER_2_EGRESS=true", "EXIT=server-2",
 	}}

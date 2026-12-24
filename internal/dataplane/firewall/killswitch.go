@@ -17,22 +17,24 @@ import (
 type KillSwitchRules struct {
 	// TUN is empty while the tunnel is down.
 	TUN string
-	// Mark is the links' socket mark (routetable.Mark), zero for none. macOS,
-	// without socket marks, ignores it.
+	// Mark is the links' socket mark (routetable.Mark), zero for none. macOS and
+	// Windows, without socket marks, ignore it.
 	Mark uint32
 	// Allow holds the destinations any socket may reach even once the agent is
 	// dead: the entries, and with allow-LAN the LAN.
 	Allow *lists.Set
 	// Direct holds the destinations sent around the tunnel while connected. On
 	// Linux they expire DirectTimeout after the last Apply, so an agent that
-	// dies leaves only Allow; pf can't expire them, so macOS keeps them until
-	// the next start.
+	// dies leaves only Allow; pf and Windows' firewall can't expire them, so macOS
+	// and Windows keep them until the next start.
 	Direct *lists.Set
-	// Upstreams are the direct DNS upstreams, for an OS without socket marks.
+	// Upstreams are the direct DNS upstreams, for macOS: Linux has the mark, and
+	// Windows lets all of thinkpol out.
 	Upstreams []netip.AddrPort
 	// NoDNS are destinations DNS (UDP and TCP ports 53 and 853) is refused to
 	// even where Allow lets the rest out, so the OS's own resolvers (a home
 	// router forwarding in the clear) get no lookups while the tunnel is down.
+	// Windows refuses it to everything past the tunnel, always.
 	NoDNS *lists.Set
 }
 

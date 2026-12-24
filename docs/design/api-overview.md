@@ -105,8 +105,8 @@ Where each is and the check on all of them: [configuration](configuration.md#fou
 | File | Written by | Read by |
 |---|---|---|
 | `/etc/thinkpol/config.json` | the operator: by hand, `config init` or `service install` with its flags (which never replace one) | node at start, `config check`, `service install`, `rollback` |
-| `<data>/space/node.key`, `space.pub` | the operator (from `dev keygen`) | node at start; refused if `space.key` or `recovery.key` sits beside them |
-| `<data>/space/map.bin` | the operator (`dev map build`/`rotate`, copied in) | node, polled every 5 s and on SIGHUP |
+| `<data>/space/node.key`, `space.pub` | the operator (from `dev keygen`) | node at start; refused if `space.key`, `recovery.key` or `link-secrets.json` sits beside them |
+| `<data>/space/map.bin` | the operator (`dev map build`/`rotate`, copied in); node: a newer map from a peer | node, polled every 5 s and on SIGHUP |
 | `<data>/space/seeds/` | the operator, on a server that seeds lists | node |
 | `<data>/preferences.pb` | node, when the local API sets a choice | node at start, `rollback`; one that can't be decoded stops the node |
 | `<cache>/blobs/`, with its `index` | node, on a device: lists fetched from peers | node |
@@ -171,6 +171,7 @@ These live in the kernel's cgroup filesystem, not on disk. They are listed becau
 | `space.key`, `recovery.key` | `dev keygen space` | 0600 |
 | `space.pub` | `dev keygen space` | 0644 |
 | `<name>.key` / `<name>.pub` | `dev keygen node` | 0600 / 0644 |
+| `link-secrets.json` | `dev map build`, `dev map rotate` (written aside, then renamed, before the map) | 0600 |
 | `map.bin` | `dev map build`, `dev map rotate` (written aside, then renamed) | 0644 |
 | `<name>.geoip` | `dev lists build` (directory 0755) | 0644 |
 | the `diag -o` file | `diag` (written aside, then renamed; regular files only) | 0600 |

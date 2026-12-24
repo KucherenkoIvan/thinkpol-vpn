@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strconv"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/shaping"
 	netmapv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap/v1"
@@ -157,6 +158,18 @@ type Endpoint struct {
 	// LinkMTU is the MTU of the network under the link, IP header included; 0
 	// for the transport's default.
 	LinkMTU uint32
+	// Previous is nil for none.
+	Previous *PreviousCredential
+}
+
+// PreviousCredential is a link's credential before the space's secrets last
+// changed: until Until it links nodes of which only one has the new map.
+type PreviousCredential struct {
+	Credential []byte
+	// Settings go with it, on an Endpoint only.
+	Settings []byte
+	// Until has whole seconds.
+	Until time.Time
 }
 
 // InboundLink lets an adjacent node connect to this node's listener.
@@ -171,6 +184,8 @@ type InboundLink struct {
 	Settings   []byte
 	Shaping    []byte
 	LinkMTU    uint32
+	// Previous is accepted beside Credential; nil for none.
+	Previous *PreviousCredential
 }
 
 type Route struct {
@@ -449,6 +464,9 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 			if err := checkSettings(e.Settings, e.Shaping); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
 			}
+			if err := checkPrevious(e.Previous); err != nil {
+				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
+			}
 			k := transportAddr{e.Transport, e.Address}
 			if endpoints[k] {
 				return nil, fmt.Errorf("link to %v: endpoint %s %s listed twice", l.Peer, e.Transport, e.Address)
@@ -477,11 +495,20 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 		if err := checkSettings(in.Settings, in.Shaping); err != nil {
 			return nil, fmt.Errorf("inbound link from %v: %w", in.Peer, err)
 		}
-		k := transportCredential{in.Transport, string(in.Credential)}
-		if credentials[k] {
-			return nil, fmt.Errorf("inbound link from %v: credential shared with another peer on %s", in.Peer, in.Transport)
+		if err := checkPrevious(in.Previous); err != nil {
+			return nil, fmt.Errorf("inbound link from %v: %w", in.Peer, err)
 		}
-		credentials[k] = true
+		accepted := [][]byte{in.Credential}
+		if in.Previous != nil {
+			accepted = append(accepted, in.Previous.Credential)
+		}
+		for _, c := range accepted {
+			k := transportCredential{in.Transport, string(c)}
+			if credentials[k] {
+				return nil, fmt.Errorf("inbound link from %v: a credential listed twice on %s", in.Peer, in.Transport)
+			}
+			credentials[k] = true
+		}
 	}
 	return adjacent, nil
 }
@@ -579,6 +606,16 @@ func checkCredential(c []byte) error {
 	return nil
 }
 
+func checkPrevious(p *PreviousCredential) error {
+	if p == nil {
+		return nil
+	}
+	if p.Until.Unix() <= 0 {
+		return errors.New("a previous credential without an end")
+	}
+	return errors.Join(checkCredential(p.Credential), checkSettings(p.Settings))
+}
+
 // checkSettings decodes shaping with the transport port's rules, so the builder
 // never publishes shaping that every node would refuse.
 func checkSettings(settings []byte, shapingBytes ...[]byte) error {
@@ -633,6 +670,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		for _, e := range l.Endpoints {
 			pl.Endpoints = append(pl.Endpoints, &netmapv1.Endpoint{
 				Transport: e.Transport, Address: addrPortString(e.Address), Credential: e.Credential, Settings: e.Settings, Shaping: e.Shaping, LinkMtu: e.LinkMTU,
+				Previous: previousToProto(e.Previous),
 			})
 		}
 		pb.Links = append(pb.Links, pl)
@@ -641,6 +679,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		pb.InboundAllowlist = append(pb.InboundAllowlist, &netmapv1.InboundLink{
 			Peer: idBytes(in.Peer), PeerServer: presence[netmapv1.PeerServer](in.PeerKind == NodeServer), Transport: in.Transport,
 			Credential: in.Credential, Settings: in.Settings, Shaping: in.Shaping, LinkMtu: in.LinkMTU,
+			Previous: previousToProto(in.Previous),
 		})
 	}
 	for _, r := range s.Routes {
@@ -790,7 +829,7 @@ func linksFromProto(pbs []*netmapv1.Link) ([]Link, error) {
 			}
 			l.Endpoints = append(l.Endpoints, Endpoint{
 				Transport: e.GetTransport(), Address: addr, Credential: e.GetCredential(), Settings: e.GetSettings(), Shaping: e.GetShaping(),
-				LinkMTU: e.GetLinkMtu(),
+				LinkMTU: e.GetLinkMtu(), Previous: previousFromProto(e.GetPrevious()),
 			})
 		}
 		links = append(links, l)
@@ -802,7 +841,8 @@ func inboundFromProto(pbs []*netmapv1.InboundLink) ([]InboundLink, error) {
 	var inbound []InboundLink
 	var err error
 	for _, pin := range pbs {
-		in := InboundLink{Transport: pin.GetTransport(), Credential: pin.GetCredential(), Settings: pin.GetSettings(), Shaping: pin.GetShaping(), LinkMTU: pin.GetLinkMtu()}
+		in := InboundLink{Transport: pin.GetTransport(), Credential: pin.GetCredential(), Settings: pin.GetSettings(), Shaping: pin.GetShaping(), LinkMTU: pin.GetLinkMtu(),
+			Previous: previousFromProto(pin.GetPrevious())}
 		if in.Peer, err = toArray[NodeID]("inbound peer", pin.GetPeer()); err != nil {
 			return nil, err
 		}
@@ -813,6 +853,20 @@ func inboundFromProto(pbs []*netmapv1.InboundLink) ([]InboundLink, error) {
 		inbound = append(inbound, in)
 	}
 	return inbound, nil
+}
+
+func previousToProto(p *PreviousCredential) *netmapv1.PreviousCredential {
+	if p == nil {
+		return nil
+	}
+	return &netmapv1.PreviousCredential{Credential: p.Credential, Settings: p.Settings, Until: p.Until.Unix()}
+}
+
+func previousFromProto(pb *netmapv1.PreviousCredential) *PreviousCredential {
+	if pb == nil {
+		return nil
+	}
+	return &PreviousCredential{Credential: pb.GetCredential(), Settings: pb.GetSettings(), Until: time.Unix(pb.GetUntil(), 0)}
 }
 
 func routesFromProto(pbs []*netmapv1.Route) ([]Route, error) {

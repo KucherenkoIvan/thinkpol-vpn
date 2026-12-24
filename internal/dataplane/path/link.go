@@ -206,6 +206,9 @@ type link struct {
 	dialed    bool
 	transport string
 	endpoint  int
+	// until is when a dialed link's previous credential ends, zero for a link
+	// on the current one. Only the dial loop touches it.
+	until time.Time
 	lanes
 
 	done      chan struct{}
@@ -624,6 +627,9 @@ func (l *link) stampLocked(f []byte) stamp {
 	}
 	binary.BigEndian.PutUint32(f[off:], lv.latest)
 	binary.BigEndian.PutUint32(f[off+4:], lv.recv)
+	if livenessFrame(f) {
+		binary.BigEndian.PutUint64(f[probeVersion:], l.node.version.Load())
+	}
 	return stamp{seq: lv.latest, expects: expects}
 }
 

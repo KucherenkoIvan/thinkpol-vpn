@@ -30,21 +30,7 @@ func (f *fabric) dialEndpoints(from, to string, transports ...string) {
 	for i, name := range transports {
 		addr := fmt.Sprintf("%s/%d", to, i)
 		secret := []byte("secret " + from + ">" + addr)
-		peers := transport.NewPeerTable(transport.PeerLink{Peer: transport.Identity{Node: id(from)}, Verifier: secret})
-		l, err := f.tr.Listen(context.Background(), transport.ListenConfig{Address: addr}, transport.Admission{Peers: peers})
-		if err != nil {
-			f.t.Fatal(err)
-		}
-		n := f.node(to)
-		served := make(chan struct{})
-		go func() {
-			defer close(served)
-			_ = n.Serve(memory.Name, l)
-		}()
-		f.t.Cleanup(func() {
-			_ = l.Close()
-			<-served
-		})
+		f.listenAt(to, addr, transport.NewPeerTable(transport.PeerLink{Peer: transport.Identity{Node: id(from)}, Verifier: secret}))
 		link.Endpoints = append(link.Endpoints, path.Endpoint{
 			Transport: name, Dialer: silenceable{f: f, from: from, to: addr}, Address: addr,
 			Config: transport.DialConfig{Credential: secret},
@@ -54,6 +40,24 @@ func (f *fabric) dialEndpoints(from, to string, transports ...string) {
 	n.table.Links = append(n.table.Links, link)
 	n.Update(n.table)
 	f.waitUp(from, to)
+}
+
+func (f *fabric) listenAt(node, addr string, peers transport.Peers) {
+	f.t.Helper()
+	l, err := f.tr.Listen(context.Background(), transport.ListenConfig{Address: addr}, transport.Admission{Peers: peers})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	n := f.node(node)
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = n.Serve(memory.Name, l)
+	}()
+	f.t.Cleanup(func() {
+		_ = l.Close()
+		<-served
+	})
 }
 
 // on is the endpoint at's traffic to of goes to (-1 on an accepted link, -2

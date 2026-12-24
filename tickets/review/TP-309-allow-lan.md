@@ -35,7 +35,7 @@ In the lab: a device reaches a host on its own LAN with the kill switch on and o
 ## Notes
 - The older, longer notes: `git show 6005a763:tickets/backlog/TP-309-allow-lan-own-lan.md`. Where they differ, this ticket wins.
 
-- To check on a Mac (about five minutes), with thinkpol installed as the service, connected, split tunnel `space`, in a space whose rules send everything through a chain. `<lan-host>` is the address of a printer, a NAS or the router's own page on your Wi-Fi:
+- To check on a Mac (about five minutes), with thinkpol installed as the service, connected, split tunnel `space`, in a space whose rules send everything through a chain. `<lan-host>` is the address of a printer or a NAS on your Wi-Fi, not the router, which macOS always reaches directly:
 
   1. Without allow-LAN the LAN is in the tunnel: the route names a `utun` interface.
      ```sh
@@ -64,3 +64,4 @@ In the lab: a device reaches a host on its own LAN with the kill switch on and o
 - 2026-12-23 backlog → in-progress — owner: agent-tp-309, branch: tp-309-allow-lan
 - 2026-12-23 in-progress → review — in the lab: the device reaches its own network with the kill switch on and off and after moving to another one, another private range and a public on-link subnet stay in the tunnel. make lint, make test and every lab test pass (the full lab run went over its time budget on a busy machine). Not verified: a real Mac (steps in Notes); macOS routes and pf only on their fakes
 - 2026-12-23 merged; stays in review until the Mac check in Notes is done
+- 2026-12-24 on a real Mac: the local network answers with the kill switch on, off, and while disconnected, and the status names the subnet. Not shown: step 1, a local device going through the tunnel without allow-LAN; it was tried with the router's address, which macOS always reaches directly. Steps 3 and 5 not run

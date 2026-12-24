@@ -450,6 +450,15 @@ func (e *Engine) Inbound(transportName string) transport.Peers {
 	return t
 }
 
+// DropExpired drops the inbound links whose time is over. Call it now and then.
+func (e *Engine) DropExpired() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, t := range e.inbound {
+		t.DropExpired()
+	}
+}
+
 // Status holds no network addresses but the overlay's, and nothing quoted from
 // the map but its peers' names: what was skipped and what failed come from fixed
 // vocabularies.
@@ -578,6 +587,10 @@ func (e *Engine) statusLocked() Status {
 }
 
 func (e *Engine) TUNName() string { return e.tunName }
+
+// SetMapVersion sets the map version the engine tells its neighbors
+// (path.Node.SetVersion).
+func (e *Engine) SetMapVersion(v uint64) { e.node.SetVersion(v) }
 
 func (e *Engine) Close() error {
 	e.cancel()

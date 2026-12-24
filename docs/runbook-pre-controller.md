@@ -4,7 +4,7 @@ Until the controller exists (M4), a space's maps are built with the dev
 tooling and copied to the nodes by hand. This is the runbook for that
 period: rotating the map, restarting a node after a reboot, updating a
 binary, and keeping the nodes' clocks in agreement. Everything the
-controller will automate (SSH provisioning, map gossip, signed updates,
+controller will automate (SSH provisioning, building maps, signed updates,
 dashboards) is out of scope here; the design refs are PRD A4/A5,
 [docs/design/control-plane.md](design/control-plane.md#the-signed-map) and
 [docs/design/server-agent.md](design/server-agent.md#server-agent-one-worker-per-space).
@@ -103,7 +103,7 @@ that runs the network; create it with `dev keygen space -recovery-out
 (`spec.yaml`) describing the space lives next to it; `thinkpol dev map
 spec` prints its format.
 
-Never copy `space.key` or `recovery.key` onto a node: the agent refuses to
+Never copy `space.key`, `recovery.key` or `link-secrets.json` onto a node: the agent refuses to
 start when it finds a space's private key among its files, and a
 node that could sign maps breaks the trust model. A node needs only its own
 `<name>.key` (as `node.key`), `space.pub` and `map.bin`.
@@ -355,39 +355,79 @@ Edit `wgcf-profile.conf` as above and save it as `/etc/wireguard/exit0.conf`.
 
 ## Rotating and distributing the map
 
-The nodes follow the newest map they are given and never ask anything
-else: to change the network you issue a new map version and copy it to
-every node.
+The nodes follow the newest map they are given. To change the network you
+issue a new map version and put it on **one** machine that stays in the space
+and is connected: devices and servers hand it to each other from there,
+usually within a few minutes (`thinkpol status` shows each one's map
+version).
+
+Copy it by hand to
+
+- every machine, when the build says that the link secrets of the map before
+  were not kept: machines on the two maps can't link to each other, so nothing
+  can carry it;
+- a machine that the build names as cut off (it builds such a map only with
+  `-force`), or that is more than one map behind when its links change;
+- a server that no device has as a peer: one that every path only passes
+  through (the ends of a path in the spec are peers);
+- a server only reached through another one, if it was down while the map
+  spread and `thinkpol status` still shows the old version once it is back;
+- a machine that can reach none of its servers;
+- a machine whose log says it couldn't save the newer map.
+
+A machine the new map removes isn't told, and gets nothing from the others.
 
 1. Edit `spec.yaml`.
-2. Rotate the map:
+2. Build the map:
 
    ```sh
-   thinkpol dev map rotate -keys keys -out map.bin spec.yaml
+   thinkpol dev map build -keys keys -out map.bin spec.yaml
    ```
 
-   `dev map rotate` rebuilds the spec with fresh per-link credentials and a
-   version past the deployed map (so nodes take it). It requires a valid
-   signed map of the same space at `-out` (the file to replace); the first
-   build of a space is `thinkpol dev map build` instead. `thinkpol dev map
-   inspect -keys keys map.bin` shows what the new map says.
+   It takes a version past the map at `-out`, so nodes take it. `thinkpol
+   dev map inspect -keys keys map.bin` shows what it says.
 
-   Every `dev map build` and every rotation re-keys **all** links in the
-   spec, not only the ones you changed. Nodes on different map versions
-   cannot link to each other.
-3. Copy the same `map.bin` to every node. Whichever side of a link has
-   the new map can't link to the other until both have it, so go in this
-   order:
+   The links' secrets are kept in `keys/link-secrets.json`, as private as
+   `space.key`: keep it with the keys and back it up with them. A map keeps
+   the secrets of the links it doesn't change. The first map built 30 days
+   after they were made replaces them all, and says so; the old ones work for
+   30 more days, so a node that misses a map still connects for that long, and
+   both ends drop them by themselves then. A map built only to try something
+   counts too: the file follows the last map built, so a node left out of it
+   gets new secrets when it comes back, and a map that says every secret is new
+   has to be distributed. Back the file up again after such a map: an older copy
+   leads to new secrets that no node has.
 
-   - **Devices first.** They have no SSH path: deliver the file through
+   `thinkpol dev map rotate` (same flags) replaces every secret now, whatever
+   their age, for instance after a copy of the file got out. While
+   the old ones of an earlier change still work it refuses and says until when;
+   `-force` ends them, and cuts off the nodes that have nothing newer until
+   they get the map. If secrets are known to others, only their end shuts
+   those out: rotate, distribute, then rotate with `-force` and distribute
+   again.
+
+   Without the file (the first build with a version that keeps it, or a lost
+   one) every link gets a new secret, and nodes on the map before can't link
+   to nodes on the new one: the build says so, and that map has to reach every
+   node promptly.
+
+   The file also remembers what the last map's nodes are reached by. A map that
+   would leave a node where neither it nor the next map could reach it through
+   the network isn't built: the build names each such node, why, and what to do
+   instead. A server moves in two maps, for example: first with both addresses
+   in the spec, then, once every node has that map, with the new one only.
+   `dev map build -force` builds it anyway, and those nodes need it by hand. A
+   rotation can't be forced past this: build that map first, then rotate.
+3. Put `map.bin` on one machine, and on those listed above:
+
+   - **Devices** have no SSH path: deliver the file through
      whatever channel you use for device config. Stage it in the device's
      `space/` under a temporary name and rename it over `map.bin`
      (same directory, same filesystem — no torn write), the same way as
-     for servers. Each device drops off until the servers have the new map
-     too, so finish the servers right after.
-   - **Then every server, in parallel.** Admin access over the overlay can
-     drop mid-rollout as credentials change, so reach servers by their
-     **public** addresses from the spec. Per server, stage the file in a
+     for servers.
+   - **Servers.** Reach them by their **public** addresses from the spec:
+     a link that the map changes, or whose secret it replaces, reconnects.
+     Per server, stage the file in a
      directory made on the node, copy it into `space/` under a
      temporary name, and rename it over `map.bin`:
 
@@ -415,15 +455,14 @@ Notes:
 
 - Every node gets the same file: the envelope is signed for the whole
   space, and each node can open only its own sealed section inside it.
-- A rotation re-credentials every link. A node that already has the new
-  map refuses links from nodes still on the old one, and the other way
-  round, so distribute the file to all nodes promptly; links come back as
-  each end picks the new map up.
+- Two nodes on different maps link to each other as long as both maps have the
+  link with the same addresses and server names, the same end dialing (of two
+  servers, the first in the spec), and secrets at most one change apart.
 - A node refuses any map older than the one it holds on the normal poll
   path. A restart loads whatever `map.bin` verifies, so replacing the
-  file and restarting rolls **that** node back; peers already on the newer
-  map won't link to it until they roll back too or you issue a newer map
-  everyone takes.
+  file and restarting rolls **that** node back, until a peer hands it the newer
+  map again: they still link, as above. To undo a map, issue the old spec as a
+  newer one.
 - `space.pub` only changes when the space's keys themselves change; nodes
   already hold it.
 
@@ -439,7 +478,7 @@ again:
 
 Nothing else to do. The agent re-derives its firewall and network setup on
 start, removes what a dead predecessor left, and keeps serving the map it
-has until you rotate a new one.
+has until you give it a new one.
 
 ## Updating a binary over SSH
 
@@ -558,4 +597,4 @@ node whose clock is off by more cannot link to its peers.
 - `thinkpol logs`: the agent's own log ring (root only).
 - A node that its map no longer includes idles instead of failing: it
   starts, finds no section for itself, and waits. Adding it back to the
-  spec and rotating brings it in at the next map. 
+  spec brings it in at the next map. 

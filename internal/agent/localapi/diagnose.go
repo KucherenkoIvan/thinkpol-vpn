@@ -53,6 +53,7 @@ func diagnosticsProto(d agent.Diagnostics, now time.Time, version string) *local
 		KillSwitch:       killSwitchProto(d.KillSwitch),
 		Dns:              dnsProto(d.DNS),
 		ServiceDropIns:   &localapiv1.DiagDropIns{Unreadable: d.DropIns.Unreadable, Paths: d.DropIns.Paths},
+		Service:          d.Service,
 		LastRun:          &localapiv1.DiagLastRun{Unreadable: d.LastRun.Unreadable, Lines: traceLines(d.LastRun.Trace), Truncated: d.LastRun.Truncated},
 	}
 	if d.StatusUnreadable == "" {

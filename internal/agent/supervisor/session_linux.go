@@ -61,7 +61,7 @@ func (sn *session) awaitReady() (stopped bool, err error) {
 		default:
 		}
 		return nil
-	}, sn.w.reported)
+	}, sn.w.reported, func(envelope []byte) error { return sn.sup.opts.TakeMap(sn.w.space, envelope) })
 	timer := time.NewTimer(sn.sup.opts.ReadyTimeout)
 	defer timer.Stop()
 	select {
@@ -143,6 +143,7 @@ func (sn *session) serve() error {
 				return sn.stuck("listeners", err)
 			}
 		case <-countersTick.C:
+			sn.sup.shared.dropExpired()
 			// For the worker's telemetry; skipped when the socket is full.
 			if m, err := ipc.CountersMessage(sn.sup.shared.counters(transport.SpaceID(sn.w.space))); err == nil {
 				_ = sn.control.TrySend(m)
@@ -246,10 +247,10 @@ func (sn *session) sendSeeds() error {
 	}
 	for _, b := range seeds() {
 		sum := sha256.Sum256(b)
-		if sn.sentSeeds[sum] || len(b) == 0 || len(b) > ipc.MaxBlobSize {
+		if sn.sentSeeds[sum] || len(b) == 0 || len(b) > ipc.MaxFileSize {
 			continue
 		}
-		f, err := sealedMemfd("thinkpol-blob", b)
+		f, err := ipc.SealedFile("thinkpol-blob", b)
 		if err != nil {
 			return err
 		}
@@ -271,7 +272,7 @@ func (sn *session) sendConfig() error {
 	if 1+len(config) <= ipc.MaxMessageSize {
 		return sn.control.SendTimeout(ipc.ConfigMessage(config), sn.sup.opts.StopTimeout)
 	}
-	f, err := sealedMemfd("thinkpol-config", config)
+	f, err := ipc.SealedFile("thinkpol-config", config)
 	if err != nil {
 		return err
 	}
@@ -303,7 +304,7 @@ func (sn *session) readReplies(gone chan<- error) {
 
 // readControl reports the first message's outcome on ready, and later on gone what
 // ended it, EOF included.
-func readControl(conn *ipc.Conn, ready, gone chan<- error, known func([]uint32) error, reported func([]byte)) {
+func readControl(conn *ipc.Conn, ready, gone chan<- error, known func([]uint32) error, reported func([]byte), takeMap func([]byte) error) {
 	m, err := conn.Receive()
 	if err == nil && m.Kind != ipc.KindReady {
 		m.CloseFiles()
@@ -317,6 +318,17 @@ func readControl(conn *ipc.Conn, ready, gone chan<- error, known func([]uint32) 
 		m, err = conn.Receive()
 		if err != nil {
 			break
+		}
+		if m.Kind == ipc.KindMap {
+			var envelope []byte
+			if envelope, err = m.ReadFile(); err == nil {
+				err = takeMap(envelope)
+			}
+			if err != nil {
+				err = fmt.Errorf("a map from the worker: %w", err)
+				break
+			}
+			continue
 		}
 		m.CloseFiles()
 		if m.Kind == ipc.KindReport {

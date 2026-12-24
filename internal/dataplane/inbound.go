@@ -33,6 +33,11 @@ func InboundFrom(s netmap.Section, reg *transport.Registry, space transport.Spac
 			continue
 		}
 		c.Links[in.Transport] = append(c.Links[in.Transport], pl)
+		if p := in.Previous; p != nil {
+			prev := pl
+			prev.Verifier, prev.Until = p.Credential, p.Until
+			c.Links[in.Transport] = append(c.Links[in.Transport], prev)
+		}
 		if in.LinkMTU > 0 {
 			if c.LinkMTU == nil {
 				c.LinkMTU = make(map[string]map[transport.NodeID]int)

@@ -1,6 +1,7 @@
 // Package blobs fetches content-addressed files (lists, later releases)
 // from peers by hash, verifies, caches and serves them, with no outside
-// server (PRD R9, A9; docs/design/routing.md "Lists").
+// server (PRD R9, A9; docs/design/routing.md "Lists"). It also carries the
+// newest map between a device and its servers (PRD A5; "Maps" below).
 //
 // The signed map says which blobs exist: its header lists every blob the
 // space uses (the availability set servers hold and pass on), and each
@@ -81,6 +82,56 @@
 // request is answered busy, at [Limits].ServeRate bytes per second for all
 // of them together ([DefaultServeRate], 2 MiB/s); a client fetches one
 // blob at a time, one peer at a time.
+//
+// # Maps
+//
+// Nodes tell their neighbors the version of the map they run in every probe
+// (path.Node.SetVersion). A difference makes a device ask, and only a
+// device: it opens the connection, to a server's port, and whichever end has
+// the newer map sends it whole, so nothing listens on a device. The request is
+// as long as a blob's:
+//
+//	request:  "TPM" | version 1 | newest map taken [8] | version run [8] | its envelope's length [8] | zeros
+//	response: status [1]
+//	  statusOK    the server's map is newer:   length [8] | envelope
+//	  statusSend  the device's is: it sends the envelope, and the server answers
+//	              statusSame (taken) or statusBadRequest (refused)
+//	  statusSame  neither is
+//
+// Access is a blob's: the plan's peers, others closed unanswered, and a peer
+// the plan drops during a transfer gets nothing more and hands in nothing.
+//
+// An envelope is taken only through [netmap.Map.Next] on the plan's map (signed
+// by the space, newer), and goes to [Options].TakeMap; the service itself never
+// runs it. The owner puts it where the node looks for maps, and the next plan
+// has it. A version is taken once whatever TakeMap says: a node that can't
+// write its map file doesn't fetch the same map again.
+//
+// Whom a device asks:
+//
+//   - a peer that tells another version;
+//   - every peer, once its map was replaced, or once a neighbor tells an older
+//     version than the map it started with: servers it has no link to tell it
+//     nothing. The map doesn't say which peers are servers, so it tries the
+//     other devices too, whose port is closed;
+//   - every peer, when a server on the way that is no peer tells a newer
+//     version: that one can't hand it over, those behind it may.
+//
+// It asks one at a time, the first time after a wait of 2 to 10 s, drawn, so that
+// devices that heard at once don't ask at once. Each further question to a peer
+// waits twice as long as the one before, without a limit, until the device's own
+// map changes. That is the retry and the bound on a neighbor that lies about its
+// version: in a day it costs about a dozen questions. A neighbor that was away,
+// having told nothing between two failed questions, starts over at 2 to 10 s
+// with the first version it tells. A server behind another tells nothing, so it
+// gets the map no later after its return than it was away; and not at all if
+// every device that knew it lacks the map restarted or reconnected meanwhile,
+// since none asks at its start whom it can't hear.
+//
+// A server takes a map from at most two peers at once, one each, of at most
+// [netmap.MaxEnvelopeSize]; past that it is busy. What it sends counts against
+// [Limits].ServeRate, and both ways [Limits].MinRate and IdleTimeout end a
+// transfer that trickles or stalls.
 //
 // # What it shows
 //

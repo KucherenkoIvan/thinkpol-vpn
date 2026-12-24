@@ -32,6 +32,7 @@ type inspected struct {
 	killSwitch firewall.KillSwitchReport
 	dns        dns.HostReport
 	dropIns    DropInReport
+	service    []string
 }
 
 func (i *inspected) inspector() Inspector {
@@ -71,6 +72,7 @@ func (i *inspected) inspector() Inspector {
 			return i.dns
 		},
 		DropIns: func() DropInReport { return i.dropIns },
+		Service: func() []string { return i.service },
 	}
 }
 
@@ -96,6 +98,7 @@ func TestTheHostPartsAreRoots(t *testing.T) {
 			dns:        dns.HostReport{Sources: []dns.HostSource{{Name: "resolv.conf", Present: true, Resolvers: []dns.HostResolver{{Servers: []string{"192.0.2.53"}}}}}},
 			// Not a host part: paths only, the group sees them too.
 			dropIns: DropInReport{Paths: []string{"/etc/systemd/system/thinkpol.service.d/override.conf"}},
+			service: []string{"running"},
 		}
 		b := startDevice(t, s, reg, false, withInspector(insp))
 		b.tunnel(t, TunnelStopped)
@@ -107,8 +110,8 @@ func TestTheHostPartsAreRoots(t *testing.T) {
 			d.KillSwitch.Unreadable != UnreadableRootOnly || d.KillSwitch.Present || d.DNS.Unreadable != UnreadableRootOnly || d.DNS.Sources != nil {
 			t.Fatalf("not root: %d reads, %+v, %+v, %+v", insp.reads(), d.Routes, d.Guard, d.KillSwitch)
 		}
-		if !slices.Equal(d.DropIns.Paths, insp.dropIns.Paths) {
-			t.Fatalf("not root: drop-ins %+v", d.DropIns)
+		if !slices.Equal(d.DropIns.Paths, insp.dropIns.Paths) || !slices.Equal(d.Service, insp.service) {
+			t.Fatalf("not root: drop-ins %+v, service %q", d.DropIns, d.Service)
 		}
 		// Disconnected, what is left on the host still shows: a crash's.
 		d = b.node.Diagnose(ctx, true)

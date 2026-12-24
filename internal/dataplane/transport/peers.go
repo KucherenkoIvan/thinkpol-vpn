@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 )
 
 // PeerLink is what the map gives the listening end of one link.
@@ -15,6 +16,8 @@ type PeerLink struct {
 	Settings []byte
 	// Shaping is of what the listening end sends.
 	Shaping Shaping
+	// Until is when the table drops the link; zero is never.
+	Until time.Time
 }
 
 type PeerError struct {
@@ -35,6 +38,7 @@ type Peers interface {
 	Snapshot() ([]PeerLink, <-chan struct{})
 }
 
+// PeerTable has no timer: whoever holds one calls DropExpired now and then.
 type PeerTable struct {
 	mu      sync.Mutex
 	links   []PeerLink
@@ -42,16 +46,33 @@ type PeerTable struct {
 }
 
 func NewPeerTable(links ...PeerLink) *PeerTable {
-	return &PeerTable{links: slices.Clone(links), changed: make(chan struct{})}
+	t := &PeerTable{changed: make(chan struct{})}
+	t.Set(links)
+	return t
 }
 
 func (t *PeerTable) Set(links []PeerLink) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.links = slices.Clone(links)
+	t.setLocked(links)
+}
+
+func (t *PeerTable) setLocked(links []PeerLink) {
+	t.links = slices.DeleteFunc(slices.Clone(links), expired)
 	close(t.changed)
 	t.changed = make(chan struct{})
 }
+
+// DropExpired changes the table only if a link's time is over.
+func (t *PeerTable) DropExpired() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if slices.ContainsFunc(t.links, expired) {
+		t.setLocked(t.links)
+	}
+}
+
+func expired(pl PeerLink) bool { return !pl.Until.IsZero() && !time.Now().Before(pl.Until) }
 
 func (t *PeerTable) Snapshot() ([]PeerLink, <-chan struct{}) {
 	t.mu.Lock()

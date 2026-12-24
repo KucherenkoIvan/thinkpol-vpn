@@ -56,7 +56,7 @@ func (l *listener) serveHandoff(h transport.StreamHandoff) {
 		return
 	}
 	record := h.Consumed
-	id, peer, ok := l.authenticate(record)
+	sh, peer, ok := l.authenticate(record)
 	if !ok {
 		var tail []byte
 		if len(record) >= heldBack {
@@ -71,5 +71,5 @@ func (l *listener) serveHandoff(h transport.StreamHandoff) {
 	}
 	defer l.gate.live.untrack(h.Conn, h.Target)
 	ht := &handedTarget{Conn: h.Target, held: h.TargetRead, skip: len(record) - heldBack}
-	l.handshake(h.Conn, record, id, peer, func(context.Context, string, string) (net.Conn, error) { return ht, nil })
+	l.handshake(h.Conn, record, sh, peer, func(context.Context, string, string) (net.Conn, error) { return ht, nil })
 }

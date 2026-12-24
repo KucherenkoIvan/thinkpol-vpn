@@ -69,7 +69,10 @@ func (n *Net) Dial(ctx context.Context, local netip.Addr, remote netip.AddrPort)
 	reset := new(atomic.Bool)
 	select {
 	case l.conns <- &servedConn{Conn: server, remote: netip.AddrPortFrom(local, 1), reset: reset}:
-		return &dialedConn{Conn: client, reset: reset}, nil
+		c := &dialedConn{Conn: client, reset: reset, buffer: make(chan []byte, 64), closed: make(chan struct{})}
+		c.close = sync.OnceFunc(func() { close(c.closed) })
+		go c.send()
+		return c, nil
 	case <-l.closed:
 		return nil, syscall.ECONNREFUSED
 	case <-ctx.Done():
@@ -128,15 +131,38 @@ func (c *servedConn) SetLinger(sec int) error { c.reset.Store(sec == 0); return 
 
 type dialedConn struct {
 	net.Conn
-	reset *atomic.Bool
+	reset  *atomic.Bool
+	buffer chan []byte
+	closed chan struct{}
+	close  func()
 }
 
 // Write doesn't wait for a reader, as a socket's buffer doesn't: a busy server
-// answers without reading the request, which is one write.
+// answers without reading the request.
 func (c *dialedConn) Write(b []byte) (int, error) {
-	go func(b []byte) { _, _ = c.Conn.Write(b) }(slices.Clone(b))
-	return len(b), nil
+	select {
+	case c.buffer <- slices.Clone(b):
+		return len(b), nil
+	case <-c.closed:
+		return 0, net.ErrClosed
+	}
 }
+
+func (c *dialedConn) send() {
+	for {
+		select {
+		case b := <-c.buffer:
+			if _, err := c.Conn.Write(b); err != nil {
+				c.close() // the server's end is gone
+				return
+			}
+		case <-c.closed:
+			return
+		}
+	}
+}
+
+func (c *dialedConn) Close() error { c.close(); return c.Conn.Close() }
 
 func (c *dialedConn) Read(b []byte) (int, error) {
 	k, err := c.Conn.Read(b)

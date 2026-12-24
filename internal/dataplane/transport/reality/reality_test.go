@@ -54,7 +54,7 @@ func dial(t *testing.T, tr *Transport, address string, k keys, id []byte) (trans
 
 // acceptsNext says that l accepted nothing before, by the order of its
 // Accepts: a new dial of id's is the next one.
-func acceptsNext(t *testing.T, l transport.Listener, tr *Transport, address string, k keys, id []byte) {
+func acceptsNext(t *testing.T, l transport.Listener, tr *Transport, address string, k keys, id []byte) transport.Link {
 	t.Helper()
 	far, err := dial(t, tr, address, k, id)
 	if err != nil {
@@ -66,6 +66,7 @@ func acceptsNext(t *testing.T, l transport.Listener, tr *Transport, address stri
 	if n, err := link.ReadPacket(buf); err != nil || string(buf[:n]) != "the next one" {
 		t.Errorf("the listener's next Accept wasn't the next dial's: read %q, %v", buf[:n], err)
 	}
+	return link
 }
 
 // splicedWhole waits for the target to have received exactly what the

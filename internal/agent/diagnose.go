@@ -32,6 +32,8 @@ type Diagnostics struct {
 	KillSwitch firewall.KillSwitchReport
 	DNS        dns.HostReport
 	DropIns    DropInReport
+	// Service is what Windows' service manager has of the service.
+	Service []string
 	// LastRun is taken only for root: a panic's message or the error a run
 	// exited with may name a public address.
 	LastRun LastRun
@@ -107,6 +109,7 @@ func diagnoseHost(ctx context.Context, insp Inspector, presence AgentPresence, t
 		KillSwitch:       insp.KillSwitch(ctx),
 		DNS:              insp.DNS(ctx),
 		DropIns:          insp.DropIns(),
+		Service:          insp.Service(),
 		LastRun:          readLastRun(tracePath),
 	}
 }
@@ -142,6 +145,7 @@ type Inspector struct {
 	KillSwitch func(ctx context.Context) firewall.KillSwitchReport
 	DNS        func(ctx context.Context) dns.HostReport
 	DropIns    func() DropInReport
+	Service    func() []string
 }
 
 // Diagnose reads the status, the data plane's TUN name and its last Apply at
@@ -150,7 +154,7 @@ type Inspector struct {
 func (n *Node) Diagnose(ctx context.Context, withHostParts bool) Diagnostics {
 	st, tun, last := n.report.forDiagnostics()
 	d := Diagnostics{Status: st, TUN: netcfg.InterfaceReport{Unreadable: UnreadableNoTUN}, LastApply: ApplyReport{Unreadable: UnreadableNoApply},
-		DropIns: n.plat.Inspect.DropIns()}
+		DropIns: n.plat.Inspect.DropIns(), Service: n.plat.Inspect.Service()}
 	switch {
 	case st.Mode == ModeServer:
 		d.TUN.Unreadable, d.LastApply.Unreadable = UnreadableServer, UnreadableServer

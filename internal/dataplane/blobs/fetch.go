@@ -64,9 +64,23 @@ func sourceFor(own []netip.Addr, addr netip.Addr) (netip.Addr, bool) {
 
 // fetchOnce appends what arrives to *buf, within DialTimeout plus what is left at
 // MinRate: a peer that trickles can't hold the fetch loop up for longer.
-func (s *Service) fetchOnce(ctx context.Context, iface string, local netip.Addr, remote netip.AddrPort, ref netmap.BlobRef, buf *[]byte) (err error) {
+func (s *Service) fetchOnce(ctx context.Context, iface string, local netip.Addr, remote netip.AddrPort, ref netmap.BlobRef, buf *[]byte) error {
+	offset := uint64(len(*buf))
+	req := request{sha256: ref.SHA256, offset: offset}.encode()
+	return s.ask(ctx, iface, local, remote, req, ref.Size-offset, func(_ context.Context, conn net.Conn, idle func()) error {
+		if err := readResponseHeader(conn, ref, offset); err != nil {
+			return err
+		}
+		return readBlob(conn, ref.Size, buf, idle)
+	})
+}
+
+// ask sends req on a connection of its own, which rest then uses, within
+// DialTimeout plus what size takes at MinRate.
+func (s *Service) ask(ctx context.Context, iface string, local netip.Addr, remote netip.AddrPort, req [requestSize]byte, size uint64,
+	rest func(ctx context.Context, conn net.Conn, idle func()) error) (err error) {
 	parent := ctx
-	ctx, stopAll := context.WithTimeout(ctx, s.limits.transferTimeout(ref.Size-uint64(len(*buf)), s.limits.MinRate))
+	ctx, stopAll := context.WithTimeout(ctx, s.limits.transferTimeout(size, s.limits.MinRate))
 	defer stopAll()
 	defer func() {
 		if err != nil && parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -83,17 +97,12 @@ func (s *Service) fetchOnce(ctx context.Context, iface string, local netip.Addr,
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 
-	offset := uint64(len(*buf))
 	idle := func() { _ = conn.SetDeadline(time.Now().Add(s.limits.IdleTimeout)) }
 	idle()
-	req := request{sha256: ref.SHA256, offset: offset}.encode()
 	if _, err := conn.Write(req[:]); err != nil {
 		return err
 	}
-	if err := readResponseHeader(conn, ref, offset); err != nil {
-		return err
-	}
-	return readBlob(conn, ref.Size, buf, idle)
+	return rest(ctx, conn, idle)
 }
 
 func readResponseHeader(conn net.Conn, ref netmap.BlobRef, offset uint64) error {
