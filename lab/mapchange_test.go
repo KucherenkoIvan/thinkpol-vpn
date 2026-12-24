@@ -15,11 +15,16 @@ import (
 // connection to server-1 while both take a map with one more device, and the
 // connection stays. Then a map that replaces every secret reaches only server-1,
 // and another only device-a: each time device-a gets a new connection, over
-// reality still. The path has 40 ms of round trip, 0.5 % loss and 10 Mbit/s.
+// reality still. device-a can't reach the port that hands maps over, so each end
+// has the map it is given. The path has 40 ms of round trip, 0.5 % loss and
+// 10 Mbit/s.
 func TestANewMapKeepsTheLinksItDoesntChange(t *testing.T) {
 	t.Parallel()
 	k := newSendQueueLabOn(t, "fallback.yaml")
 	badNetwork(t, k, 0)
+	k.dev.MustExec(t, "nft", `add table inet nomaps
+add chain inet nomaps output { type filter hook output priority 0; }
+add rule inet nomaps output tcp dport 4717 drop`)
 	k.devUp = startUp(t, k.dev)
 	waitStatus(t, k.dev, activeLink("reality"), linksTo(1))
 	ping(t, k.dev, k.target)

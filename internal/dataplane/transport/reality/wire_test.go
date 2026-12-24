@@ -139,7 +139,7 @@ func writesUnderLoad(t *testing.T, tr *Transport) (writes [][]byte) {
 				}
 			}
 			// A probe of the far end's: a reply in the control lane.
-			feed(append([]byte{2, 0, 1, 2, 3, 4, 5, 6, 7, 8}, make([]byte, 8)...))
+			feed(append([]byte{2, 0, 1, 2, 3, 4, 5, 6, 7, 8}, make([]byte, 16)...))
 			open()
 		}
 
@@ -159,7 +159,7 @@ func writesUnderLoad(t *testing.T, tr *Transport) (writes [][]byte) {
 			t.Fatal("the node wrote no probe on its new link")
 		}
 		// Its first probe answered, the link is up.
-		probe := c.writes[0][frameHeader:][:18]
+		probe := c.writes[0][frameHeader:][:26]
 		feed(append([]byte{3}, probe[1:]...))
 		burst()
 		burst()

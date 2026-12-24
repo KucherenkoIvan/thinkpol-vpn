@@ -285,7 +285,15 @@ func (s *Service) serveConn(ctx context.Context, c net.Conn) {
 	}
 	defer s.release(key)
 
-	req, rest, ok := s.readRequest(c)
+	var b [requestSize]byte
+	if _, err := io.ReadFull(c, b[:]); err != nil {
+		return
+	}
+	if q, ok := decodeMapRequest(b); ok {
+		s.serveMap(ctx, c, remote, key, q)
+		return
+	}
+	req, rest, ok := s.findBlob(c, b)
 	if !ok {
 		return
 	}
@@ -297,20 +305,16 @@ func (s *Service) serveConn(ctx context.Context, c net.Conn) {
 	ctx = tctx
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
-	if !s.sendBlob(ctx, c, remote, key, rest, idle) {
+	if !s.send(ctx, c, remote, key, rest, idle) {
 		return
 	}
 	s.count(func(st *Status) { st.Served++ })
 	s.log.Debug("blob served", "blob", hex.EncodeToString(req.sha256[:6]), "peer", remote)
 }
 
-// readRequest answers c itself when the request can't be served, and returns
+// findBlob answers c itself when the request can't be served, and returns
 // false.
-func (s *Service) readRequest(c net.Conn) (request, []byte, bool) {
-	var b [requestSize]byte
-	if _, err := io.ReadFull(c, b[:]); err != nil {
-		return request{}, nil, false
-	}
+func (s *Service) findBlob(c net.Conn, b [requestSize]byte) (request, []byte, bool) {
 	req, err := decodeRequest(b)
 	if err != nil {
 		_, _ = c.Write([]byte{byte(statusBadRequest)})
@@ -333,14 +337,18 @@ func (s *Service) readRequest(c net.Conn) (request, []byte, bool) {
 	return req, data[req.offset:], true
 }
 
-// sendBlob returns false if it stopped short.
-func (s *Service) sendBlob(ctx context.Context, c net.Conn, remote netip.Addr, key string, rest []byte, idle func()) bool {
+// send answers statusOK with rest, and returns false if it stopped short.
+func (s *Service) send(ctx context.Context, c net.Conn, remote netip.Addr, key string, rest []byte, idle func()) bool {
 	var head [responseHeaderSize]byte
 	head[0] = byte(statusOK)
 	binary.BigEndian.PutUint64(head[1:], uint64(len(rest)))
 	if _, err := c.Write(head[:]); err != nil {
 		return false
 	}
+	return s.sendBytes(ctx, c, remote, key, rest, idle)
+}
+
+func (s *Service) sendBytes(ctx context.Context, c net.Conn, remote netip.Addr, key string, rest []byte, idle func()) bool {
 	const chunk = 16 << 10
 	for len(rest) > 0 {
 		n := min(chunk, len(rest))

@@ -211,11 +211,11 @@ func TestFramesOnTheLink(t *testing.T) {
 		f.route("R", "B", "B")
 		l := f.rawLink("X", "R")
 		for _, frame := range [][]byte{
-			{0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0},                       // unknown kind
-			packet(0, "B", "X", wgMsg("no hops")),                   // no hops left
-			packet(5, "B", "X", nil),                                // no message
-			packet(1, "B", "X", wgMsg("last hop")),                  // would reach B with none left
-			append([]byte{3, 0, 1, 2, 3, 4, 5, 6, 7, 8}, unread...), // a reply to no probe of R's
+			{0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0},                            // unknown kind
+			packet(0, "B", "X", wgMsg("no hops")),                        // no hops left
+			packet(5, "B", "X", nil),                                     // no message
+			packet(1, "B", "X", wgMsg("last hop")),                       // would reach B with none left
+			append([]byte{3, 0, 1, 2, 3, 4, 5, 6, 7, 8}, unreadProbe...), // a reply to no probe of R's
 		} {
 			if err := l.WritePacket(frame); err != nil {
 				t.Fatal(err)

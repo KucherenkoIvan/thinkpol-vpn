@@ -13,12 +13,13 @@ type NodeID = transport.NodeID
 // seals them, so none of this is visible on the wire.
 //
 //	packet:       kind=6 | hop limit [1] | destination [8] | source [8] | seq [4] | ack [4] | WireGuard message
-//	probe, reply: kind=2, 3 | flags [1] | token [8] | seq [4] | ack [4]
+//	probe, reply: kind=2, 3 | flags [1] | token [8] | seq [4] | ack [4] | map version [8]
 //
 // Flags: bit 1, a close notice (a probe the far end obeys by closing the link,
 // without a reply). Seq and ack are per link and serial numbers (RFC 1982): seq
 // starts at random, ack is the newest seq read, 0 before any
-// (docs/design/path-liveness.md, "Acks in the frames").
+// (docs/design/path-liveness.md, "Acks in the frames"). The map version
+// (Node.SetVersion) is there always, so a new map changes no frame's size.
 //
 // A frame of any other kind is dropped, so a kind added later is ignored by
 // nodes from before it.
@@ -35,11 +36,13 @@ const (
 	// relays.
 	DefaultHopLimit = 8
 
-	probeSize = 18
+	probeSize = 26
 
 	// Where a frame's seq and ack start.
 	packetSeq = 18
 	probeSeq  = 10
+
+	probeVersion = 18
 
 	// A WireGuard keepalive is a data message with no payload. Relays tell it by
 	// length alone, and a frame carrying one expects no answer.

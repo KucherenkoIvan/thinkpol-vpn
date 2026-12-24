@@ -27,6 +27,11 @@ const (
 	statusBusy
 	// statusBadRequest: malformed, or the offset is past the blob's end.
 	statusBadRequest
+	// The answers to a mapRequest, besides statusOK with the server's map.
+	// statusSame: neither end's map is news to the other, or the server took it.
+	statusSame
+	// statusSend: the server wants the asker's map.
+	statusSend
 )
 
 type request struct {
@@ -50,4 +55,32 @@ func decodeRequest(b [requestSize]byte) (request, error) {
 		return request{}, errBadRequest
 	}
 	return request{sha256: [32]byte(b[4:36]), offset: binary.BigEndian.Uint64(b[36:])}, nil
+}
+
+var mapMagic = [3]byte{'T', 'P', 'M'}
+
+// mapRequest is a request's size, so a server reads one size.
+type mapRequest struct {
+	// have is the newest version the asker took, which it may not run (yet).
+	have uint64
+	// The map it runs and offers.
+	version, size uint64
+}
+
+func (r mapRequest) encode() [requestSize]byte {
+	var b [requestSize]byte
+	copy(b[:3], mapMagic[:])
+	b[3] = protocolVersion
+	binary.BigEndian.PutUint64(b[4:], r.have)
+	binary.BigEndian.PutUint64(b[12:], r.version)
+	binary.BigEndian.PutUint64(b[20:], r.size)
+	return b
+}
+
+func decodeMapRequest(b [requestSize]byte) (mapRequest, bool) {
+	return mapRequest{
+		have:    binary.BigEndian.Uint64(b[4:]),
+		version: binary.BigEndian.Uint64(b[12:]),
+		size:    binary.BigEndian.Uint64(b[20:]),
+	}, [3]byte(b[:3]) == mapMagic && b[3] == protocolVersion
 }

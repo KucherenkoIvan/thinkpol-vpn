@@ -1,0 +1,349 @@
+package blobs
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
+	"net/netip"
+	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+)
+
+// maxMapsIn is how many peers may be handing a map over at once, each one map:
+// one that offers rubbish leaves room for another, and both together are held in
+// memory.
+const maxMapsIn = 2
+
+// mapWait is the longest a device waits before it first asks a peer.
+const mapWait = 10 * time.Second
+
+// mapState is guarded by the service's mu.
+type mapState struct {
+	take func(envelope []byte) error
+
+	// The plan's map.
+	version  uint64
+	envelope []byte
+	// have is the newest version taken, version until then: one that take
+	// failed on isn't asked for again.
+	have uint64
+	// peers are the plan's, on a node that asks (a device).
+	peers map[netmap.NodeID]*mapPeer
+	// behind: a peer told an older version since the plan's map came.
+	behind bool
+	// in are the peers handing a map over.
+	in map[string]bool
+}
+
+type mapPeer struct {
+	told uint64        // the version its latest probe or reply carried
+	at   time.Time     // when to ask it (zero: no need)
+	wait time.Duration // before the latest question; doubles
+	// gone: the latest question failed, and it told nothing since the one before.
+	gone bool
+}
+
+func (s *Service) updateMapLocked() {
+	m, p := &s.maps, s.plan
+	version := p.Map.Header().Version
+	replaced := m.version != 0 && version > m.version
+	if version != m.version {
+		m.version, m.have, m.envelope, m.behind = version, version, p.Map.Bytes(), false
+	}
+	previous := m.peers
+	m.peers = map[netmap.NodeID]*mapPeer{}
+	if len(p.Listen) > 0 || version == 0 || m.take == nil {
+		return
+	}
+	for _, peer := range p.Peers {
+		mp := previous[peer.ID]
+		if mp == nil {
+			mp = &mapPeer{}
+		}
+		if replaced {
+			mp.at, mp.wait = time.Time{}, 0
+		}
+		m.peers[peer.ID] = mp
+	}
+	if replaced {
+		s.offerAllLocked()
+	}
+}
+
+// offerAllLocked makes the node offer its map to every peer that hasn't told
+// that it has it: servers it has no link to, which tell it nothing, are among
+// them. Another device's port is closed.
+func (s *Service) offerAllLocked() {
+	s.maps.behind = true
+	for _, mp := range s.maps.peers {
+		if mp.told != s.maps.version {
+			s.askLaterLocked(mp)
+		}
+	}
+}
+
+func (s *Service) askLaterLocked(mp *mapPeer) {
+	if mp.at.IsZero() {
+		mp.wait = max(2*mp.wait, mapWait/5+rand.N(mapWait*4/5))
+		mp.at = time.Now().Add(mp.wait)
+	}
+}
+
+// MapVersionHeard takes a neighbor's word for the version it runs. It is a hint:
+// a wrong one costs a question, and each question to a peer waits twice as long
+// as the one before, until the node's own map changes or the peer was gone.
+func (s *Service) MapVersionHeard(from netmap.NodeID, version uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := &s.maps
+	mp := m.peers[from]
+	if version == 0 || mp != nil && version == mp.told {
+		return
+	}
+	if mp != nil {
+		mp.told = version
+		if mp.gone {
+			mp.at, mp.wait, mp.gone = time.Time{}, 0, false
+		}
+	}
+	switch {
+	case version > m.have && mp != nil:
+		s.askLaterLocked(mp)
+	case version > m.have:
+		// A server on the way to others that is no peer hands nothing
+		// over; those behind it may have the map.
+		for _, mp := range m.peers {
+			s.askLaterLocked(mp)
+		}
+	case version < m.version && !m.behind:
+		// So the map is new to the space: the node took it while it was
+		// down.
+		s.offerAllLocked()
+	case mp == nil:
+		return
+	case version < m.version:
+		s.askLaterLocked(mp)
+	default:
+		mp.at = time.Time{}
+	}
+	signal(s.wakeMaps)
+}
+
+// mapLoop asks one peer at a time.
+func (s *Service) mapLoop(ctx context.Context) {
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
+	for {
+		peer, next := s.nextToAsk()
+		if peer != nil {
+			s.askAboutMap(ctx, *peer)
+			continue
+		}
+		if next.IsZero() {
+			timer.Stop()
+		} else {
+			timer.Reset(time.Until(next))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.wakeMaps:
+		case <-timer.C:
+		}
+	}
+}
+
+// nextToAsk returns a peer due a question, one that told a version first (it is
+// there), or else when the next is due.
+func (s *Service) nextToAsk() (due *Peer, next time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	var dueTold bool
+	for _, peer := range s.plan.Peers {
+		mp := s.maps.peers[peer.ID]
+		if mp == nil || mp.at.IsZero() {
+			continue
+		}
+		// While a map taken waits for the node to run it, only a newer
+		// one is worth a question.
+		if s.maps.have > s.maps.version && mp.told <= s.maps.have {
+			mp.at = time.Time{}
+			continue
+		}
+		if mp.at.After(now) {
+			if next.IsZero() || mp.at.Before(next) {
+				next = mp.at
+			}
+			continue
+		}
+		if due == nil || mp.told != 0 && !dueTold {
+			due, dueTold = &peer, mp.told != 0
+		}
+	}
+	return due, next
+}
+
+func (s *Service) askAboutMap(ctx context.Context, peer Peer) {
+	s.mu.Lock()
+	p, m := s.plan, &s.maps
+	mp, envelope := m.peers[peer.ID], m.envelope
+	q := mapRequest{have: m.have, version: m.version, size: uint64(len(m.envelope))}
+	if mp == nil {
+		s.mu.Unlock()
+		return
+	}
+	mp.at = time.Time{} // before asking: a new map meanwhile sets it anew
+	s.mu.Unlock()
+	err := errNoSource
+	for _, addr := range peer.Addrs {
+		if local, ok := sourceFor(p.Local, addr); ok {
+			err = s.ask(ctx, p.Interface, local, netip.AddrPortFrom(addr, Port), q.encode(), netmap.MaxEnvelopeSize,
+				func(ctx context.Context, conn net.Conn, idle func()) error {
+					return s.tradeMaps(ctx, conn, addr, peer.ID.String(), envelope, idle)
+				})
+			break
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// One that told another version is asked until it tells this one: it may
+	// have lost the map it took.
+	if err != nil || mp.told != 0 && mp.told != m.version {
+		s.askLaterLocked(mp)
+	}
+	if err != nil {
+		mp.gone, mp.told = mp.told == 0, 0
+		s.log.Debug("map not exchanged with a peer", "peer", peer.ID, "again_in", mp.wait, "err", err)
+	}
+}
+
+func (s *Service) tradeMaps(ctx context.Context, conn net.Conn, addr netip.Addr, key string, envelope []byte, idle func()) error {
+	st, err := readStatus(conn)
+	if err == nil && st == statusSend {
+		if !s.sendBytes(ctx, conn, addr, key, envelope, idle) {
+			return io.ErrUnexpectedEOF
+		}
+		if st, err = readStatus(conn); err == nil && st == statusSame {
+			s.log.Info("map handed to a peer", "peer", key)
+		}
+	}
+	switch {
+	case err != nil:
+		return err
+	case st == statusBusy:
+		return errBusy
+	case st != statusOK:
+		return nil
+	}
+	var n [8]byte
+	if _, err := io.ReadFull(conn, n[:]); err != nil {
+		return err
+	}
+	size := binary.BigEndian.Uint64(n[:])
+	if size > netmap.MaxEnvelopeSize {
+		return fmt.Errorf("%w: a map of %d bytes", errProtocol, size)
+	}
+	var got []byte
+	if err := readBlob(conn, size, &got, idle); err != nil {
+		return err
+	}
+	s.takeMap(got, key)
+	return nil
+}
+
+func readStatus(conn net.Conn) (status, error) {
+	var b [1]byte
+	_, err := io.ReadFull(conn, b[:])
+	return status(b[0]), err
+}
+
+func (s *Service) takeMap(envelope []byte, from string) bool {
+	m, err := s.snapshot().Map.Next(envelope)
+	if errors.Is(err, netmap.ErrNotNewer) {
+		return false // another peer's came first
+	}
+	if err != nil {
+		s.count(func(st *Status) { st.Rejected++ })
+		s.log.Warn("map refused: a peer sent something else than a newer map of the space", "peer", from, "err", err)
+		return false
+	}
+	version := m.Header().Version
+	s.mu.Lock()
+	news := version > s.maps.have
+	if news {
+		s.maps.have = version
+	}
+	s.mu.Unlock()
+	if !news {
+		return true
+	}
+	if err := s.maps.take(envelope); err != nil {
+		s.log.Error("a newer map from a peer wasn't taken: this node keeps its map", "version", version, "peer", from, "err", err)
+	}
+	return true
+}
+
+func (s *Service) serveMap(ctx context.Context, c net.Conn, remote netip.Addr, key string, q mapRequest) {
+	ctx, cancel := context.WithTimeout(ctx, s.limits.transferTimeout(netmap.MaxEnvelopeSize, s.limits.MinRate))
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+	idle := func() { _ = c.SetDeadline(time.Now().Add(s.limits.IdleTimeout)) }
+
+	answer, envelope := s.answerMap(key, q)
+	switch answer {
+	case statusOK:
+		if s.send(ctx, c, remote, key, envelope, idle) {
+			s.log.Info("map handed to a peer", "peer", key)
+		}
+		return
+	case statusSend:
+		defer s.releaseMap(key)
+		if _, err := c.Write([]byte{byte(statusSend)}); err != nil {
+			return
+		}
+		var got []byte
+		if err := readBlob(c, q.size, &got, idle); err != nil || !s.stillPeer(remote, key) {
+			return
+		}
+		if answer = statusSame; !s.takeMap(got, key) {
+			answer = statusBadRequest
+		}
+	}
+	_, _ = c.Write([]byte{byte(answer)})
+}
+
+// answerMap with statusSend takes one of the maxMapsIn places, which
+// releaseMap gives back.
+func (s *Service) answerMap(key string, q mapRequest) (status, []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := &s.maps
+	switch {
+	case m.version > q.have:
+		return statusOK, m.envelope
+	case q.version <= m.have || m.version == 0 || m.take == nil:
+		return statusSame, nil
+	case q.size > netmap.MaxEnvelopeSize:
+		return statusBadRequest, nil
+	case m.in[key] || len(m.in) >= maxMapsIn:
+		return statusBusy, nil
+	}
+	if m.in == nil {
+		m.in = map[string]bool{}
+	}
+	m.in[key] = true
+	return statusSend, nil
+}
+
+func (s *Service) releaseMap(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.maps.in, key)
+}

@@ -172,6 +172,10 @@ type Options struct {
 	// the ring, or nil. Never a file. The output is the space's: the writer
 	// must neutralize control bytes. A slow writer slows that worker's logging.
 	Output func(space netmap.SpaceID) io.Writer
+	// TakeMap gets what a space's worker says is a newer map of its space. A
+	// worker is the least trusted part of a server: check it as a stranger's.
+	// An error ends the worker (nil TakeMap: always).
+	TakeMap func(space netmap.SpaceID, envelope []byte) error
 	// MemoryMax and PidsMax cap a worker's cgroup; zero is no limit. Without
 	// cgroup v2 only PidsMax holds, as the worker's own rlimit.
 	MemoryMax  int64
@@ -307,6 +311,9 @@ func (o Options) withDefaults() (Options, error) {
 	}
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
+	}
+	if o.TakeMap == nil {
+		o.TakeMap = func(netmap.SpaceID, []byte) error { return errors.New("this supervisor takes no maps") }
 	}
 	if o.Env == nil {
 		o.Env = []string{}

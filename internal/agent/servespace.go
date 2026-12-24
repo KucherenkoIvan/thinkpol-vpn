@@ -60,7 +60,7 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 
 		go answerReports(ctx, s, base.report, log)
 
-		dp := workerDataPlane(base, first, log, seeds)
+		dp := workerDataPlane(base, first, log, seeds, s.HandMap)
 		dp.Map, dp.Maps, dp.Registry = m, maps, reg
 		dp.Inbound = SharedInbound(ctx, reg, s.Listeners)
 		dp.dnsUpstreams = ups.changed
@@ -182,7 +182,7 @@ func sharedAttrs(s worker.Session, counters *ipc.SharedCounters) []any {
 	return attrs
 }
 
-func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds *worker.Seeds) DataPlane {
+func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds *worker.Seeds, takeMap func([]byte) error) DataPlane {
 	dp := base
 	dp.Device, dp.RouteTable = nil, false
 	dp.Keys, dp.Allowed = first.Keys, first.Allowed
@@ -193,6 +193,7 @@ func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds
 	dp.Forward = true
 	bo := base.tuning.blobOptions
 	bo.Store, bo.Log, bo.Limits.MaxHeld = seedStore{seeds}, log, blobs.ServerMaxHeldSize
+	bo.TakeMap = takeMap
 	dp.Blobs, dp.ServeBlobs = blobs.NewOnNet(bo, base.Namespace.BlobNet), true
 	dp.DNS, dp.DNSUpstreams, dp.markDNS = first.DNS, first.DNSUpstreams, first.MarkDNS
 	conn := newConnection(true, false) // a worker's: always meant to be up

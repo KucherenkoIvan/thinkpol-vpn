@@ -1,0 +1,27 @@
+# The map-spreading lab's map: server-1 and server-2 aren't peers, and device-b
+# is the only machine linked to both. Development tooling; the format is in
+# `thinkpol dev map spec`.
+
+nodes:
+  - name: server-1
+    kind: server
+    endpoints:
+      - udp://${SERVER_1_IPV4}:4500
+    ingress: true
+  - name: server-2
+    kind: server
+    endpoints:
+      - udp://${SERVER_2_IPV4}:4500
+    ingress: true
+  - name: device-a
+    kind: device
+  - name: device-b
+    kind: device
+  - name: device-c
+    kind: device
+
+paths:
+  - [device-a, server-1]
+  - [device-b, server-1]
+  - [device-b, server-2]
+  - [device-c, server-2]

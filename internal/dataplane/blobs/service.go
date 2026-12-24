@@ -104,6 +104,10 @@ type Options struct {
 	Store  Store
 	Log    *slog.Logger
 	Limits Limits
+	// TakeMap gets the envelope of a map newer than the plan's that a peer
+	// handed over, checked against the plan's: once per version, whatever it
+	// returns. Nil: the service takes no maps.
+	TakeMap func(envelope []byte) error
 }
 
 // Peer is a WireGuard peer, reached at its overlay addresses (tried in order).
@@ -113,6 +117,8 @@ type Peer struct {
 }
 
 type Plan struct {
+	// Map is the one the node runs, which its peers may have (nil: none).
+	Map *netmap.Map
 	// Want is in priority order. Only blobs the header lists, with the same
 	// kind and size, belong here.
 	Want []netmap.BlobRef
@@ -185,10 +191,11 @@ type Service struct {
 	cancelFetch context.CancelFunc
 	conns       map[string]int
 	nconns      int
+	maps        mapState
 	st          Status
 	subscribers []chan struct{}
 
-	wakeFetch, wakeListen chan struct{}
+	wakeFetch, wakeListen, wakeMaps chan struct{}
 }
 
 func New(o Options) *Service {
@@ -214,7 +221,9 @@ func NewOnNet(o Options, n Net) *Service {
 		conns:      map[string]int{},
 		wakeFetch:  make(chan struct{}, 1),
 		wakeListen: make(chan struct{}, 1),
+		wakeMaps:   make(chan struct{}, 1),
 	}
+	s.maps.take = o.TakeMap
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}
@@ -266,6 +275,7 @@ func (s *Service) Update(p Plan) {
 		s.mu.Unlock()
 		signal(s.wakeFetch)
 		signal(s.wakeListen)
+		signal(s.wakeMaps)
 	}()
 	if s.cancelFetch != nil {
 		s.cancelFetch()
@@ -281,6 +291,7 @@ func (s *Service) Update(p Plan) {
 	s.skipped = 0
 	s.wantLocked(p.Want)
 	s.dropUnwantedLocked(previous)
+	s.updateMapLocked()
 }
 
 // peersByAddr gives an address two peers list to the first one.
@@ -348,9 +359,10 @@ func (s *Service) dropUnwantedLocked(previous map[[32]byte]netmap.BlobRef) {
 
 func (s *Service) Run(ctx context.Context) {
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() { defer wg.Done(); s.fetchLoop(ctx) }()
 	go func() { defer wg.Done(); s.listenLoop(ctx) }()
+	go func() { defer wg.Done(); s.mapLoop(ctx) }()
 	wg.Wait()
 }
 

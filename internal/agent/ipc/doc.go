@@ -35,6 +35,7 @@
 //	supervisor → worker  Blob    (a sealed memfd attached) each of the space's blob seeds, once per worker, before the Config that names it
 //	supervisor → worker  Report  (empty) when the node's status is read; one at a time
 //	worker → supervisor  Report  (JSON, the agent's to read) after each Report
+//	worker → supervisor  Map     (a sealed memfd attached) a newer map a peer handed over, for the supervisor to check
 //	supervisor → worker  Stop    (empty) shut down and exit 0
 //
 // The data socket carries only Datagrams messages, both ways: one or more
