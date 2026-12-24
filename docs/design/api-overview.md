@@ -171,6 +171,7 @@ These live in the kernel's cgroup filesystem, not on disk. They are listed becau
 | `space.key`, `recovery.key` | `dev keygen space` | 0600 |
 | `space.pub` | `dev keygen space` | 0644 |
 | `<name>.key` / `<name>.pub` | `dev keygen node` | 0600 / 0644 |
+| `link-secrets.json` | `dev map build`, `dev map rotate` (written aside, then renamed, before the map) | 0600 |
 | `map.bin` | `dev map build`, `dev map rotate` (written aside, then renamed) | 0644 |
 | `<name>.geoip` | `dev lists build` (directory 0755) | 0644 |
 | the `diag -o` file | `diag` (written aside, then renamed; regular files only) | 0600 |

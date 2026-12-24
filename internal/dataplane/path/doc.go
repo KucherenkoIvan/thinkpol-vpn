@@ -258,6 +258,13 @@
 //     per failure in a row up to 5 minutes; carrying for 5 minutes ends
 //     the row.
 //
+// The map may give an endpoint a previous credential with an end
+// ([Endpoint.PreviousUntil]), for a far end still on the map before. A dial tries
+// it right after the current one, at the same endpoint, unless the current one's
+// dial ran out of time or a link on a current one showed that the far end has
+// this map. A minute before the end a link on it is replaced like a degraded
+// one, but by the current credential only, and closed if that isn't answered.
+//
 // Replacing a degraded link and going back are make before break: both ends
 // send on the new link once it was answered, the old one stays open and
 // reading for 10 s, and if the new one closes in that time the old one carries

@@ -5,6 +5,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
@@ -18,14 +19,14 @@ func TestPeerTableDropsALinkAtItsEnd(t *testing.T) {
 		if len(links) != 2 {
 			t.Fatalf("%d links, want 2: one's time is over already", len(links))
 		}
-		time.Sleep(time.Hour - time.Second)
+		bubble.Pass(time.Hour - time.Second)
 		table.DropExpired()
 		select {
 		case <-changed:
 			t.Fatal("changed before the end")
 		default:
 		}
-		time.Sleep(time.Second)
+		bubble.Pass(time.Second)
 		table.DropExpired()
 		select {
 		case <-changed:

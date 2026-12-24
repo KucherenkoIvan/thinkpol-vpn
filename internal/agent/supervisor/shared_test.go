@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/transporttest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
@@ -1275,7 +1276,7 @@ func TestDropExpiredDoesntWaitForAListenerChange(t *testing.T) {
 		if n := left(); n != 2 {
 			t.Fatalf("%d links before the end, want 2", n)
 		}
-		time.Sleep(time.Hour)
+		bubble.Pass(time.Hour)
 		s.mu.Lock() // as openListeners holds it while it checks a target
 		s.dropExpired()
 		s.mu.Unlock()
