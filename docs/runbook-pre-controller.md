@@ -1,11 +1,12 @@
 # Running a space by hand (before the controller)
 
-Until the controller exists (M4), a space's maps are built with the dev
-tooling and copied to the nodes by hand. This is the runbook for that
-period: rotating the map, restarting a node after a reboot, updating a
-binary, and keeping the nodes' clocks in agreement. Everything the
-controller will automate (SSH provisioning, building maps, signed updates,
-dashboards) is out of scope here; the design refs are PRD A4/A5,
+Until the controller exists (M4), a space's maps are built with `tpol-admin`
+([thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin)) and
+copied to the nodes by hand. This is the runbook for that period: rotating
+the map, restarting a node after a reboot, updating a binary, and keeping
+the nodes' clocks in agreement. Everything the controller will automate (SSH
+provisioning, building maps, signed updates, dashboards) is out of scope
+here; the design refs are PRD A4/A5,
 [docs/design/control-plane.md](design/control-plane.md#the-signed-map) and
 [docs/design/server-agent.md](design/server-agent.md#server-agent-one-worker-per-space).
 
@@ -96,13 +97,13 @@ or isn't 0600 (`chmod 600` it).
 (`thinkpol.service.d/`): drop-ins are unsupported, and `thinkpol diag` lists
 any it finds.
 
-The **admin's build machine** holds the `keys/` directory from
-`thinkpol dev keygen space` and `thinkpol dev keygen node`: `space.key`
-(the signing key — private), `recovery.key` (offline, never on any machine
-that runs the network; create it with `dev keygen space -recovery-out
-<dir>`), `space.pub`, and per node `<name>.key` and `<name>.pub`. The spec
-(`spec.yaml`) describing the space lives next to it; `thinkpol dev map
-spec` prints its format.
+The **admin's build machine** holds the `keys/` directory: `space.key` (the
+signing key — private), `recovery.key` (offline, never on any machine that
+runs the network) and `space.pub`, from `tpol-admin space keygen
+-recovery-out <dir>`, and every node's `<name>.pub`. A node's keys are made
+on the node, with `thinkpol keygen <name>`: only `<name>.pub` comes here.
+The spec (`spec.yaml`) describing the space lives next to `keys/`;
+`tpol-admin map spec` prints its format.
 
 Never copy `space.key`, `recovery.key` or `link-secrets.json` onto a node: the agent refuses to
 start when it finds a space's private key among its files, and a
@@ -382,11 +383,11 @@ A machine the new map removes isn't told, and gets nothing from the others.
 2. Build the map:
 
    ```sh
-   thinkpol dev map build -keys keys -out map.bin spec.yaml
+   tpol-admin map build -keys keys -out map.bin spec.yaml
    ```
 
-   It takes a version past the map at `-out`, so nodes take it. `thinkpol
-   dev map inspect -keys keys map.bin` shows what it says.
+   It takes a version past the map at `-out`, so nodes take it. `tpol-admin
+   map inspect -keys keys map.bin` shows what it says.
 
    The links' secrets are kept in `keys/link-secrets.json`, as private as
    `space.key`: keep it with the keys and back it up with them. A map keeps
@@ -399,7 +400,7 @@ A machine the new map removes isn't told, and gets nothing from the others.
    has to be distributed. Back the file up again after such a map: an older copy
    leads to new secrets that no node has.
 
-   `thinkpol dev map rotate` (same flags) replaces every secret now, whatever
+   `tpol-admin map rotate` (same flags) replaces every secret now, whatever
    their age, for instance after a copy of the file got out. While
    the old ones of an earlier change still work it refuses and says until when;
    `-force` ends them, and cuts off the nodes that have nothing newer until
@@ -417,7 +418,7 @@ A machine the new map removes isn't told, and gets nothing from the others.
    the network isn't built: the build names each such node, why, and what to do
    instead. A server moves in two maps, for example: first with both addresses
    in the spec, then, once every node has that map, with the new one only.
-   `dev map build -force` builds it anyway, and those nodes need it by hand. A
+   `tpol-admin map build -force` builds it anyway, and those nodes need it by hand. A
    rotation can't be forced past this: build that map first, then rotate.
 3. Put `map.bin` on one machine, and on those listed above:
 
@@ -442,7 +443,7 @@ A machine the new map removes isn't told, and gets nothing from the others.
 
      The rename is atomic (same directory, same filesystem), so an agent
      that starts or polls mid-copy sees the old map or the new one, never
-     a half-written file; the dev tooling writes its own output the same
+     a half-written file; `tpol-admin` writes its own output the same
      way. The file must end up owned by root (or the agent's user), 0600.
 4. Each node takes the new map within its map poll (5 s) and says so in `thinkpol status` (the map
    version). To take it at once, `ssh root@<node> systemctl reload

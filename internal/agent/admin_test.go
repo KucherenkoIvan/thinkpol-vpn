@@ -3,6 +3,9 @@ package agent
 import (
 	"context"
 	"errors"
+	"net"
+	"net/netip"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -23,8 +26,12 @@ func TestAnAdminsDevice(t *testing.T) {
 		tn := blobstest.New()
 		handed := make(chan []byte, 8)
 		server := startWorkerNode(t, s, reg, tn, 1, path.Range{}, handed)
+		var asked atomic.Int32
 		b := startDevice(t, s, reg, false, deviceOpt{prepare: func(_ *Config, plat *Platform) {
-			plat.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
+			plat.BlobNet = blobs.Net{Listen: tn.Listen, Dial: func(ctx context.Context, local netip.Addr, remote netip.AddrPort) (net.Conn, error) {
+				asked.Add(1)
+				return tn.Dial(ctx, local, remote)
+			}}
 		}})
 		go func() { _ = b.node.watcher.run(b.ctx, b.maps) }()
 
@@ -75,6 +82,16 @@ func TestAnAdminsDevice(t *testing.T) {
 		}
 		server.maps <- <-handed
 		hears("a map handed in", 2)
+
+		// Back after a while, it is asked at once.
+		server.stop()
+		bubble.Pass(5 * time.Minute)
+		startWorkerNode(t, s, reg, tn, 2, path.Range{}, handed)
+		before := asked.Load()
+		bubble.Pass(3 * time.Second)
+		if asked.Load() == before {
+			t.Error("a server that came back wasn't asked")
+		}
 
 		cancel()
 		if err := <-ended; !errors.Is(err, context.Canceled) {

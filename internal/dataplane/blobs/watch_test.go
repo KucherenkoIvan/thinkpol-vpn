@@ -233,7 +233,7 @@ func TestAServerThatAnswersWronglyIsNotAskedOften(t *testing.T) {
 		"no version":                    {answer(3, []byte{1, 2, 3}), 0},
 		"half a request":                {answer(100, make([]byte, 100)), 0},
 		"cut short":                     {answer(uint64(len(news.encode())), news.encode()[:40]), 0},
-		"more than a map has places":    {answer(uint64(maxNewsSize+waitingSize), make([]byte, 100)), 0},
+		"more than a map has places":    {answer(uint64(maxNewsSize+waitingSize), make([]byte, maxNewsSize+waitingSize)), 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

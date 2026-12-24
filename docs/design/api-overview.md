@@ -2,18 +2,18 @@
 
 This is everything a person or a script sees of thinkpol today: the CLI, the local API, the configuration, and the files on disk. It also lists the surface that three pre-M2 tickets plan to add and what TP-140 and TP-166 added since, and ends with a consistency review. It describes the `master` branch as built (TP-139). The command-by-command CLI and local API reference is in a second file, [API overview: reference](api-overview-reference.md), to keep each design file under 50 KB. The entry point is [DESIGN.md](../../DESIGN.md). Where this file and the code disagree, the code wins: this is a snapshot for review, not a source of truth.
 
-**Where the examples come from.** Every example output here and in the reference was captured on 2026-10-28 from this branch, in two ways. Commands that need no running node ran inside a lab node, through `run()` in a throwaway test (`make lab-gotest`). Commands that need one ran against `thinkpol up` in a lab topology (`go test -tags lab`): the M0 space, `device-a` started with `-connect=false`, `server-1` serving, and a systemd node for `service`. Neither capture test is committed. Users: `root`; `alice`, in the `thinkpol` group; `mallory`, in neither. Ids, versions and timings are random per run. The dev map uses `192.0.2.10` and `2001:db8::10` as the server's address. No output shown here names a lab address.
+**Where the examples come from.** Every example output here and in the reference was captured on 2026-10-28 from this branch, in two ways. Commands that need no running node ran inside a lab node, through `run()` in a throwaway test (`make lab-gotest`). Commands that need one ran against `thinkpol up` in a lab topology (`go test -tags lab`): the M0 space, `device-a` started with `-connect=false`, `server-1` serving, and a systemd node for `service`. Neither capture test is committed. Users: `root`; `alice`, in the `thinkpol` group; `mallory`, in neither. Ids, versions and timings are random per run. The example map uses `192.0.2.10` and `2001:db8::10` as the server's address. No output shown here names a lab address.
 
 ## Summary
 
 **What exists** (updated 2026-11-22; the findings below are the 2026-10-28 snapshot's).
 
-- **One binary, `thinkpol`, with 24 visible commands and two hidden ones.** There are four groups:
+- **One binary, `thinkpol`, with 20 visible commands and two hidden ones.** There are four groups:
   - the node: `up`, `rollback`;
   - local API clients: `status`, `connect`, `disconnect`, `spaces`, `split-tunnel`, `connect-on-boot`, `kill-switch`, `allow-lan`, `join`, `logs`, `diag`;
   - the operator's file: `config init|check` (TP-311);
   - the service: `service install|uninstall|update`;
-  - development tooling: `dev keygen|map|lists …`.
+  - keys for a map built by hand: `keygen`; the map itself is built with `tpol-admin` (thinkpol-admin).
   
   Plus `version`, the hidden `worker`, and the hidden `service connect-on-boot`, kept only to refuse with a message (TP-166).
 - **A gRPC local API, `LocalService`, with 16 calls,** over a Unix socket in a directory that only root and the `thinkpol` group can reach. The group may call everything except `TailLogs`. `Diagnose` gives the group its snapshot without the host parts.
@@ -43,7 +43,7 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 | [CLI](api-overview-reference.md#cli) (reference file) | dispatch, help, every command with flags, an example and its errors, as of the snapshot; its exit codes are stale: today's are [TP-167's](#tp-167-exit-codes-and-the-setting-shape) |
 | [Local API](api-overview-reference.md#local-api) (reference file) | the socket, the two gates, every call with its access and its shapes, refusals |
 | [Configuration](#configuration) | every key, its default and where it is documented; input files; lab variables |
-| [On-disk state](#on-disk-state) | every file the node, the service and the dev tools write or read |
+| [On-disk state](#on-disk-state) | every file the node, the service and `keygen` write or read |
 | [Built since the snapshot](#built-since-the-snapshot) | what TP-140, TP-166, TP-111, TP-048, TP-141, TP-195, TP-167 and TP-133 added |
 | [Consistency findings](#consistency-findings) | F1–F21 with suggested verdicts |
 | [Verdicts (owner, 2026-11-07)](#verdicts-owner-2026-11-07) | the decided conventions: configuration levels, status versus diag, exit codes, naming |
@@ -70,15 +70,6 @@ Variables the binary reads:
 
 - `SUDO_USER`: `service install -user`'s default.
 - `DBUS_SYSTEM_BUS_ADDRESS`: the DNS reader's bus on Linux.
-- the spec's `${NAME}` values, read by `dev map build` and `dev map rotate`.
-
-### Input files
-
-| File | Read by | Format | Documented in |
-|---|---|---|---|
-| map spec (`spec.yaml`) | `dev map build`, `dev map rotate` | YAML | `thinkpol dev map spec` (`internal/devmap/reference.yaml`), `internal/devmap/spec.go` |
-| GeoIP source | `dev lists build` | v2fly `geoip.dat` or DB-IP Lite CSV, optionally gzipped | the command's help; `lists/doc.go` |
-| list blobs (`<name>.geoip`) | `dev map build` (named in the spec's `lists`) | the blob format | `lists/doc.go` |
 
 ### Lab variables
 
@@ -105,8 +96,8 @@ Where each is and the check on all of them: [configuration](configuration.md#fou
 | File | Written by | Read by |
 |---|---|---|
 | `/etc/thinkpol/config.json` | the operator: by hand, `config init` or `service install` with its flags (which never replace one) | node at start, `config check`, `service install`, `rollback` |
-| `<data>/space/node.key`, `space.pub` | the operator (from `dev keygen`) | node at start; refused if `space.key`, `recovery.key` or `link-secrets.json` sits beside them |
-| `<data>/space/map.bin` | the operator (`dev map build`/`rotate`, copied in); node: a newer map from a peer | node, polled every 5 s and on SIGHUP |
+| `<data>/space/node.key`, `space.pub` | the operator (from `thinkpol keygen` and `tpol-admin space keygen`) | node at start; refused if `space.key`, `recovery.key` or `link-secrets.json` sits beside them |
+| `<data>/space/map.bin` | the operator (`tpol-admin map build`, copied in); node: a newer map from a peer | node, polled every 5 s and on SIGHUP |
 | `<data>/space/seeds/` | the operator, on a server that seeds lists | node |
 | `<data>/preferences.pb` | node, when the local API sets a choice | node at start, `rollback`; one that can't be decoded stops the node |
 | `<cache>/blobs/`, with its `index` | node, on a device: lists fetched from peers | node |
@@ -163,17 +154,12 @@ These live in the kernel's cgroup filesystem, not on disk. They are listed becau
 | systemd-resolved (Linux) | over D-Bus, the TUN is the link for every name; nothing on disk | the connection's |
 | SCDynamicStore (macOS) | the node's own service DNS key, overrides of the services' DNS, and a backup of the originals in `State:/Network/thinkpol/DNS` | in memory until reboot; put back at the next start after a crash |
 
-### Files the dev tools write
+### Files the operator's commands write
 
 | File | Written by | Mode |
 |---|---|---|
-| `keys/` | `dev keygen *` | 0700 |
-| `space.key`, `recovery.key` | `dev keygen space` | 0600 |
-| `space.pub` | `dev keygen space` | 0644 |
-| `<name>.key` / `<name>.pub` | `dev keygen node` | 0600 / 0644 |
-| `link-secrets.json` | `dev map build`, `dev map rotate` (written aside, then renamed, before the map) | 0600 |
-| `map.bin` | `dev map build`, `dev map rotate` (written aside, then renamed) | 0644 |
-| `<name>.geoip` | `dev lists build` (directory 0755) | 0644 |
+| `keys/` | `keygen` | 0700 |
+| `<name>.key` / `<name>.pub` | `keygen` | 0600 |
 | the `diag -o` file | `diag` (written aside, then renamed; regular files only) | 0600 |
 
 ### Logs
@@ -268,7 +254,7 @@ Every command exits by BSD `sysexits.h` ([verdict](#exit-codes-f4)). One table m
 | 0 | the requested state was reached | success; `-h`, `help`; root's `diag` with no agent running, the host read without it (the snapshot is all there is to take); a `service update` that held but couldn't remove its aside copy or clear its record (a warning names what stays; the next run removes it) |
 | 1 | not reached, or reached in part; a change made through the local API prints the status as it is now, then the error | `dns_not_protected` (connected, the tunnel stays up), `kill_switch_overlay_routes` (the kill switch turned on while the node routes the overlay alone: refused, nothing stored), `kill_switch_not_enforced` (a kill switch or allow-LAN toggle kept while the kill switch isn't as meant: `apply_failed`, `remove_failed`, `unsupported`, `not_applied`, the node retries; `overlay_routes`, the node routes the overlay alone, where a stored kill switch is never applied), `split_tunnel_unavailable` (kept, enforced failing closed), `split_tunnel_not_enforced` (kept, the router keeps the one it had; retried), `split_tunnel_incomplete` (kept and in place, the rest of its layout retried), `server_mode`, `no_space`, `already_in_space`, `not_joining`, `config_differs`, a join that ended without joining, `start_failed`, `membership_check_failed` (asking the OS for the caller's group failed: retrying won't help until it is fixed), a `service update` that rolled back (the node as it was) or refused before it changed anything, and anything not named below, a missing output directory included |
 | 64 | bad arguments | no command, an unknown command or group, a bad flag (where Go's `flag` exits 2), wrong arguments, a removed form (`service connect-on-boot`, `service install -connect-on-boot`), `unknown_split_tunnel`, `bad_link`, `nothing_asked`, `bad_name` |
-| 66 | a named input is missing | `ENOENT` on an input the command line names or defaults (`inputError`): `up`'s data directory or `space/`, its map, key or trust file, a spec, a key directory, a lists source, the map `dev map rotate` replaces, `dev map inspect`'s map and keys |
+| 66 | a named input is missing | `ENOENT` on an input the command line names or defaults (`inputError`): `up`'s data directory or `space/`, its map, key or trust file |
 | 69 | the service isn't running | `service update` that failed and couldn't put the node back as it was (the replaced binary's install failed, or its agent isn't back either: the message says where the replaced binary is); `service_down` (nothing listens at the socket), `not_running` (the service answers, its node doesn't run; a kill switch toggle or a split tunnel is kept for its next start); root's `diag` with the host read but short of the agent's snapshot: `service_not_answering` (something holds the socket and gives no snapshot within a minute), `service_restarted_during_read` (an agent answers once the host was read) |
 | 75 | busy, try again | another agent holds the host (`up`, `rollback`: while the installed service runs, retrying doesn't clear it); another `service update` runs; `membership_unknown` (the OS didn't say in time whether the caller is in the group) |
 | 77 | permission denied | `permission_denied`, `root_only`; `rollback` and `service install`, `service uninstall` not run as root, and `diag` with no agent answering not run as root, which reads the host itself (`agent.NeedsRootError`, `agent.ErrDiagNeedsRoot`); a named input the caller may not read (`up`'s files as a member). An `EACCES` deep in a command is 1 |
@@ -462,7 +448,7 @@ The hidden `worker` runs `agent.LoadConfig()`, which reads every `THINKPOL_*` va
 
 - **Suggested verdict: keep.** It is harmless while validation is deferred, and TP-145 moves env reads to the composition root anyway.
 
-### F19. `dev lists build -only kz` says "(it has 0 others)"
+### F19. `tpol-admin lists build -only kz` says "(it has 0 others)"
 
 The count is that of the requested lists it found, not of the source's lists. The source in the example has three.
 

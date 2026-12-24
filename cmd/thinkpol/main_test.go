@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -116,4 +117,22 @@ func TestWorkerIsHiddenAndNeedsASpace(t *testing.T) {
 	if code, _, _ := runCLI(t, "worker", "-space", "nothex"); code != exitFailure {
 		t.Fatalf("bad space id: exit %d", code)
 	}
+}
+
+func mustRunCLI(t *testing.T, args ...string) string {
+	t.Helper()
+	code, stdout, stderr := runCLI(t, args...)
+	if code != 0 {
+		t.Fatalf("thinkpol %s: exit %d\n%s", strings.Join(args, " "), code, stderr)
+	}
+	return stdout
+}
+
+func readTestFile(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

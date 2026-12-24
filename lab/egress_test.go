@@ -49,8 +49,8 @@ func TestEgressThroughAnExit(t *testing.T) {
 		}
 	}
 	space.builder.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
-		thinkpol dev keygen space -out keys >/dev/null
-		thinkpol dev keygen node -out keys server-1 server-2 server-3 device-a >/dev/null`)
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys server-1 server-2 server-3 device-a >/dev/null`)
 	inet.MustExec(t, "sh", "-ec", "echo egress-ok > /var/www/html/index.html && nginx")
 
 	settings("true", "server-2")

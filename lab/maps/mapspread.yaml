@@ -1,6 +1,6 @@
 # The map-spreading lab's map: server-1 and server-2 aren't peers, and device-b
 # is the only machine linked to both. Development tooling; the format is in
-# `thinkpol dev map spec`.
+# `tpol-admin map spec`.
 
 nodes:
   - name: server-1

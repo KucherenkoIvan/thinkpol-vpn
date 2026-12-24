@@ -93,8 +93,8 @@ func TestContainerExit(t *testing.T) {
 		"SERVER_2_EGRESS=true", "EXIT=server-2",
 	}}
 	space.builder.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
-		thinkpol dev keygen space -out keys >/dev/null
-		thinkpol dev keygen node -out keys server-1 server-2 server-3 device-a >/dev/null`)
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys server-1 server-2 server-3 device-a >/dev/null`)
 	inet.MustExec(t, "sh", "-ec", "echo egress-ok > /var/www/html/index.html && nginx")
 	envelope, version := space.build(t)
 	nodes := map[string]*lab.Node{"server-1": s1, "server-2": s2, "device-a": devA}
@@ -263,16 +263,16 @@ func transfer(t *testing.T, from, to *lab.Node, addr fmt.Stringer) {
 // TestContainerModeTellsTheHostsNetns checks container mode's tell for the
 // host's network namespace (supervisor.InInitialNetns) against a real
 // kernel, read-only: this process runs in the host's, as docker run
-// --network host would put the server, and it answers "host"; a container
-// and a lab node, with networks of their own, answer "not host".
+// --network host would put the server, and it answers yes; a container
+// and a lab node, with networks of their own, answer no.
 func TestContainerModeTellsTheHostsNetns(t *testing.T) {
 	l := containerLab(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.Server1, lab.DeviceA))
 	if runtime.GOOS == "linux" && !supervisor.InInitialNetns() {
 		t.Error("the host's network namespace is told as not the host's")
 	}
 	for _, name := range []string{lab.Server1, lab.DeviceA} {
-		if got := strings.TrimSpace(l.Node(name).MustExec(t, "thinkpol", "dev", "netns")); got != "not host" {
-			t.Errorf("%s: thinkpol dev netns says %q, want \"not host\"", name, got)
+		if got := strings.TrimSpace(l.Node(name).MustExec(t, "labctl", "netns")); got != "false" {
+			t.Errorf("%s: labctl netns says %q, want false", name, got)
 		}
 	}
 }

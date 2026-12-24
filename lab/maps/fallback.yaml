@@ -1,6 +1,6 @@
 # The lab's fallback map (TP-300): device-a reaches server-1 over reality,
 # with udp as the fallback endpoint, both on server-1's IPv4 address.
-# Development tooling; the format is in `thinkpol dev map spec`.
+# Development tooling; the format is in `tpol-admin map spec`.
 #
 # Docker assigns the addresses once the lab is up: set SERVER_1_IPV4 and
 # SERVER_1_IPV6 to server-1's on the servers network, and CAMOUFLAGE_IPV4

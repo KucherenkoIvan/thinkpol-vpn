@@ -8,15 +8,15 @@ The CLI and local API half of the [API overview](api-overview.md) (TP-139), spli
 
 ### Dispatch, help and exit codes
 
-Commands are registered one per file in `cmd/thinkpol/` with a space-separated path (`cmd/thinkpol/cli.go`). A group (`dev`, `dev map`, `service`) is never a command itself: naming one lists its commands. Flags are Go's `flag` package: a single dash (`-json`; `--json` works too), placed after the command path.
+Commands are registered one per file in `cmd/thinkpol/` with a space-separated path (`cmd/thinkpol/cli.go`). A group (`config`, `service`) is never a command itself: naming one lists its commands. Flags are Go's `flag` package: a single dash (`-json`; `--json` works too), placed after the command path.
 
 | Invocation | Prints | To | Exit |
 |---|---|---|---|
 | `thinkpol` (no arguments) | the command list | stderr | 2 |
 | `thinkpol help`, `-h`, `-help`, `--help` | the command list | stdout | 0 |
-| `thinkpol <group>` (e.g. `dev map`) | that group's commands | stderr | 2 |
+| `thinkpol <group>` (e.g. `service`) | that group's commands | stderr | 2 |
 | `thinkpol <group> help` | that group's commands | stdout | 0 |
-| `thinkpol nope`, `thinkpol dev nope` | `thinkpol: unknown command "dev nope"`, then the list | stderr | 2 |
+| `thinkpol nope`, `thinkpol service nope` | `thinkpol: unknown command "service nope"`, then the list | stderr | 2 |
 | `thinkpol <cmd> -h` | synopsis, summary, flags with defaults | stderr | 0 |
 | a bad flag | `flag provided but not defined: -bogus`, then synopsis and flags | stderr | 2 |
 | wrong arguments | synopsis and summary only, no reason | stderr | 2 |
@@ -30,15 +30,9 @@ usage: thinkpol <command> [arguments]
 
 commands:
   connect                  connect this device: bring its data plane up on the latest map
-  dev keygen node          development tooling: make nodes' ids, map and WireGuard keys
-  dev keygen space         development tooling: make a space's id, IPv6 network, signing and recovery keys
-  dev lists build          development tooling: build GeoIP list blobs (<out>/<name>.geoip) from a local v2fly geoip.dat or DB-IP Lite CSV; prints the source's attribution
-  dev map build            development tooling: build and sign a map from a spec (format: dev map spec)
-  dev map inspect          development tooling: verify a map and print its header, and a node's section
-  dev map rotate           development tooling: rebuild the deployed map with new link secrets and a version past it
-  dev map spec             development tooling: print the map spec format, annotated
   diag                     print a JSON snapshot of what the node changed on the host (root's names entry and other public addresses)
   disconnect               disconnect this device: take its data plane down (the service keeps running)
+  keygen                   make nodes' keys, for a map built by hand
   logs                     print the running node's in-memory log (root only)
   rollback                 after an agent died: remove what it left on this host (routes, leak guard, DNS changes, the kill switch) and record this boot disconnected; as root, refused (exit 75) while another thinkpol process holds the host
   service connect-on-boot  show or set whether the service connects this device at boot (off by default); setting it needs root
@@ -72,9 +66,7 @@ Signals. `up` owns SIGINT and SIGTERM: the go-kernel app shuts down gracefully, 
 | `service uninstall` | the service manager | root | a few lines | no |
 | `service update` | the binary to install, the service manager, `GetStatus` | root | a few lines | no |
 | `service connect-on-boot` | the service definition | anyone to show it, root to set it | one line | no |
-| `dev keygen node`, `dev keygen space` | files | anyone | file list | no |
-| `dev map build`, `dev map rotate`, `dev map inspect`, `dev map spec` | files | anyone | text | no |
-| `dev lists build` | files | anyone | table and attribution | no |
+| `keygen` | files | anyone | file list | no |
 | `worker` (hidden) | the supervisor's pipe | the supervisor | none | n/a |
 
 ### `version`
@@ -710,131 +702,21 @@ thinkpol rollback: another thinkpol process holds the host: a running agent, or 
 
 Not root: `rollback changes the host's routing, firewall and resolvers: run it as root (sudo)`, exit 1. Text output only for now: `-json` is TP-181's.
 
-### `dev keygen node`, `dev keygen space`
+### `keygen`
 
-Development tooling for a space without a controller (`docs/runbook-pre-controller.md`). Keys are never replaced.
-
-| Command | Flag | Default | Meaning |
-|---|---|---|---|
-| `dev keygen node [-out dir] <name>...` | `-out` | `keys` | directory for `<name>.key` (0600) and `<name>.pub` (0644) |
-| `dev keygen space [-out dir] [-recovery-out dir]` | `-out` | `keys` | directory for `space.key` (0600) and `space.pub` (0644) |
-| | `-recovery-out` | `-out` | directory for `recovery.key` (0600), e.g. removable media |
+Makes nodes' keys, for a space without a controller (`docs/runbook-pre-controller.md`). Keys are never replaced. Synopsis: `thinkpol keygen [-out dir] <name>...`; `-out` (default `keys`) is the directory for `<name>.key` and `<name>.pub`, both 0600. The space's keys, its maps and lists are made with `tpol-admin` ([thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), "Maps by hand").
 
 ```
-$ thinkpol dev keygen space -out keys
-space 0f511e930bf30548f2839ae4d6dc7b14, IPv6 fd6f:25b2:b1e9::/48
-  keys/space.key  signing key (private)
-  keys/space.pub  public keys, for every node
-  keys/recovery.key  recovery key (private): move it offline, nothing here needs it
-$ thinkpol dev keygen node -out keys server-1 device-a
+$ thinkpol keygen -out keys server-1 device-a
 node server-1, id bb4af31c4ce8d8dd
   keys/server-1.key  private, for server-1 only
   keys/server-1.pub  public, for the map builder
 node device-a, id 2c5ca96b4c413151
   keys/device-a.key  private, for device-a only
   keys/device-a.pub  public, for the map builder
-$ thinkpol dev keygen node -out keys device-a
-thinkpol dev keygen node: keys/device-a.key exists; keys are never replaced
+$ thinkpol keygen -out keys device-a
+thinkpol keygen: keys/device-a.key exists; keys are never replaced
 ```
-
-`dev keygen node` with no names is a usage error.
-
-### `dev map build`, `dev map rotate`, `dev map inspect`, `dev map spec`
-
-| Command | Flag | Default | Meaning |
-|---|---|---|---|
-| `dev map build [flags] <spec.yaml>` | `-keys` | `keys` | `space.key`, `space.pub` and every node's `<name>.pub`; the maps' link secrets are kept there, in `link-secrets.json` |
-| | `-out` | `map.bin` | the signed map (0644) |
-| | `-version` | `0`: the current Unix time, or one past the map in `-out` if higher | the map's version |
-| | `-force` | off | build even a map that cuts nodes off from the network; they need it by hand |
-| `dev map rotate [-keys dir] [-out file] [-force] <spec.yaml>` | `-keys`, `-out` | as above | rebuild with every link secret replaced and a version past the map in `-out`; the old secrets work for 30 more days |
-| | `-force` | off | rotate even while secrets from an earlier change still work, which ends them |
-| `dev map inspect [-keys dir] [-node-key file] <map.bin>` | `-keys` | `keys` | verify against `space.pub`; `<name>.pub` files name the node ids |
-| | `-node-key` | empty | a node's `<name>.key`: also print its section |
-| `dev map spec` | — | — | print the annotated spec format |
-
-Spec values may use `${NAME}` from the environment.
-
-```
-$ thinkpol dev map build -keys keys -out map.bin -version 5 lab/maps/m0.yaml
-map version 5 of space 0f511e930bf30548f2839ae4d6dc7b14: 3 nodes, 66130 bytes, written to map.bin
-$ thinkpol dev map rotate -keys keys -out map.bin lab/maps/m0.yaml
-map version 1793188125 of space 0f511e930bf30548f2839ae4d6dc7b14: 3 nodes, 66134 bytes, written to map.bin
-every link secret is new; the ones before work until 2026-11-27 11:48 UTC: every node needs this map or a later one by then
-rotate: copy map.bin to every node's map file; every node takes the same file, within its map poll or on SIGHUP: server-1, device-a, device-b
-$ thinkpol dev map inspect -keys keys -node-key keys/device-a.key map.bin
-valid map, signed by the space key in keys/space.pub
-space: 0f511e930bf30548f2839ae4d6dc7b14
-key epoch: 0
-version: 5
-signing key: dccb2c4b3aa7793297f9b0942fe43dae67ebabd040ce9df446ad8eee1866a8a6
-recovery key: 3f2d91126bb686f86b06057686b8f9f91f9bd5d8d582cbf8379ec9d506b4d9d3
-blobs: none
-sections: 8
-size: 66130 bytes
-
-section for keys/device-a.key
-node: 2c5ca96b4c413151 (device-a)
-kind: device
-min reader: 1
-ipv4: 100.64.0.2 in 100.64.0.0/10
-ipv6: fd6f:25b2:b1e9::2 in fd6f:25b2:b1e9::/48
-listeners: none
-peers:
-  - id: bb4af31c4ce8d8dd (server-1)
-    wireguard key: 106a991ed3b3f00ba8a460b92b5ae61ea493588e8a9b458b41346512f811c732
-    addresses: 100.64.0.1, fd6f:25b2:b1e9::1
-    first hops:
-      - bb4af31c4ce8d8dd (server-1)
-  …
-links:
-  - peer: bb4af31c4ce8d8dd (server-1)
-    endpoints:
-      - udp://192.0.2.10:4500, credential 32 bytes, sha256 7fc237b9…
-      - udp://[2001:db8::10]:4500, credential 32 bytes, sha256 7fc237b9…
-inbound: none
-routes: none
-blobs: none
-$ thinkpol dev map spec | head -4
-# thinkpol development tooling: the map spec format.
-#
-# A spec lists a space's nodes and the paths between them; everything else
-# in the map is derived from them.
-```
-
-Errors seen:
-
-- `thinkpol dev map rotate: the secrets replaced on <date> still work until <date>, for nodes without a newer map: …`
-- `thinkpol dev map build: this map would cut off: …`: each node, why, and what to do instead (`dev map rotate` too)
-- `thinkpol dev map build: open missing.yaml: no such file or directory`
-- `<map> is not a valid map of space <id>: …`
-- `…: no section for this node key`
-- the spec parser's errors, which name the spec's line
-
-### `dev lists build`
-
-Builds GeoIP list blobs from a local v2fly `geoip.dat` or DB-IP Lite CSV, and prints the source's attribution. Synopsis: `thinkpol dev lists build [-format v2fly|dbip] [-only ru,by] [-out dir] <source>`.
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `-format` | from the file name: `*.dat`, `*.csv`, optionally `.gz` | `v2fly` or `dbip` |
-| `-only` | every list in the source | comma-separated list names, case-insensitive |
-| `-out` | `.` | directory for `<name>.geoip` (0644) |
-
-```
-$ thinkpol dev lists build -out lists dbip-country-lite.csv
-  name                                                            sha256  bytes  v4 in  v4 out  v6 in  v6 out
-    by  db261e9f78a5b7207ed4f5bd46fd4c7149f787885e4581e453838d132688f613     11      1       1      0       0
-    ru  da1dd1e916249f1ede71626e196641289231f0e47fcedac975561c2347b4b307     19      2       2      1       1
-    zz  e14a079282a12451aa0c989f4c7047159a31158296d5a5dbbca491ab1bc6f83a      7      0       0      0       0
-
-IP Geolocation by DB-IP (CC BY 4.0): https://db-ip.com
-```
-
-Warnings go to stderr, for example `warning: zz: left out 1 IPv6 entries overlapping the IPv4-mapped range ::ffff:0:0/96`. Errors:
-
-- `lists: no such list in the source: "kz" (it has 0 others)` (see F19)
-- `lists: can't tell the format of "source.mmdb" from its name`
 
 ### `worker` (hidden)
 

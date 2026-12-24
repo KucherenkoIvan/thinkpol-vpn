@@ -1,7 +1,7 @@
 # The lab's chains map: device-a reaches the internet through two chains at
 # once, nl by two relays (server-ru, server-mid) and de straight.
 # server-us never runs: it is the exit of a chain device-a doesn't get.
-# Development tooling; the format is in `thinkpol dev map spec`.
+# Development tooling; the format is in `tpol-admin map spec`.
 
 nodes:
   - name: server-ru

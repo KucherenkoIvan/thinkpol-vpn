@@ -3,8 +3,10 @@ package dataplane_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/jointest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
@@ -128,4 +130,31 @@ func TestARestartedServerIsAskedAgain(t *testing.T) {
 	if r := s.Request(); r != m.request {
 		t.Errorf("the admin reads %+v, want %+v", r, m.request)
 	}
+}
+
+// A place ends without a map that says so: its request goes, a machine is told until
+// the server drops the secret, and hears nothing from then on.
+func TestAPlaceEndsByItself(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := jointest.NewSpace(t)
+		first := askToJoin(t, s, "laptop")
+		first.hears(t, join.Kept)
+		first.stop()
+		<-first.stopped
+		bubble.Pass(8 * 24 * time.Hour)
+		if waiting, _ := s.Server.Waiting(); len(waiting) != 0 {
+			t.Error("a request still waits after its place's end")
+		}
+		late := askToJoin(t, s, "laptop")
+		late.hears(t, join.Ended)
+		late.stop()
+		<-late.stopped
+
+		s.Server.DropExpired()
+		m := askToJoin(t, s, "laptop")
+		bubble.Pass(time.Minute)
+		if len(m.answers) != 0 {
+			t.Errorf("the place still answers: %v", (<-m.answers).Outcome)
+		}
+	})
 }

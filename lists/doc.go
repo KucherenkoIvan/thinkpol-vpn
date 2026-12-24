@@ -1,7 +1,7 @@
 // Package lists is the GeoIP list format: importers (v2fly geoip.dat, DB-IP
 // Lite country CSV), CIDR aggregation and the content-addressed blob the map
-// references (docs/design/routing.md "Lists"). Built offline by `thinkpol dev lists
-// build` (later by the controller), distributed by dataplane/blobs, read by
+// references (docs/design/routing.md "Lists"). Built offline by `tpol-admin
+// lists build`, distributed by dataplane/blobs, read by
 // the rules (dataplane/rules), whose compiled table the router enforces. Pure Go, buildable for Android.
 //
 // # Sources

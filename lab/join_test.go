@@ -146,7 +146,7 @@ func said(t *testing.T, p *lab.Process, times int, re string) []string {
 	return found
 }
 
-// joinSpace is a space made with `dev map build`, whose maps the test then builds
+// joinSpace is a space made with `tpol-admin map build`, whose maps the test then builds
 // itself, with places in them.
 type joinSpace struct {
 	signing    ed25519.PrivateKey
