@@ -12,7 +12,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // SecretsFile is in the key directory: private, stays with the map builder.

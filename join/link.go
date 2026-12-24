@@ -11,11 +11,14 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	joinv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/join/v1"
 )
 
 const linkPrefix = "thinkpol://join/"
+
+var linkEncoding = base64.RawURLEncoding
 
 // maxLink is several times a real link's length.
 const maxLink = 2048
@@ -41,8 +44,8 @@ func (l Link) check() error {
 	switch {
 	case !a.Addr().IsValid() || a.Addr().IsUnspecified() || a.Addr().Zone() != "" || a.Addr().Is4In6() || a.Port() == 0:
 		return fmt.Errorf("%w: the server's address", ErrLink)
-	case l.Server.Transport == "" || len(l.Server.Credential) == 0:
-		return fmt.Errorf("%w: how to reach the server", ErrLink)
+	case checkDial(l.Server) != nil:
+		return fmt.Errorf("%w: how to reach the server: %w", ErrLink, checkDial(l.Server))
 	case l.Space.IsZero():
 		return fmt.Errorf("%w: the space", ErrLink)
 	case len(l.SigningKey) != ed25519.PublicKeySize || l.Admin.Check() != nil:
@@ -51,6 +54,18 @@ func (l Link) check() error {
 		return fmt.Errorf("%w: the end date", ErrLink)
 	}
 	return nil
+}
+
+// checkDial knows the built-in transports: this machine can't dial another one.
+func checkDial(e netmap.Endpoint) error {
+	switch e.Transport {
+	case linksettings.UDP:
+		return linksettings.CheckUDPDial(e.Address.String(), e.Credential, e.Settings)
+	case linksettings.Reality:
+		_, err := linksettings.ParseRealityDial(e.Address.String(), e.Credential, e.Settings)
+		return err
+	}
+	return fmt.Errorf("transport %q", e.Transport)
 }
 
 // Encode returns the link's text.
@@ -70,7 +85,7 @@ func (l Link) Encode() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text := linkPrefix + base64.RawURLEncoding.EncodeToString(b)
+	text := linkPrefix + linkEncoding.EncodeToString(b)
 	if len(text) > maxLink {
 		return "", fmt.Errorf("%w: %d characters", ErrLink, len(text))
 	}
@@ -84,7 +99,7 @@ func ParseLink(text string) (Link, error) {
 	if !ok || len(text) > maxLink {
 		return Link{}, ErrLink
 	}
-	b, err := base64.RawURLEncoding.DecodeString(body)
+	b, err := linkEncoding.DecodeString(body)
 	if err != nil {
 		return Link{}, ErrLink
 	}

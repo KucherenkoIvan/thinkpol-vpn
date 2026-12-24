@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // Key files are a few `field: "value"` lines under comments, as `thinkpol dev

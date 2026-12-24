@@ -10,7 +10,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 var (

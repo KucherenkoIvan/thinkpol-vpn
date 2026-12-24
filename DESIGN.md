@@ -63,9 +63,11 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`dataplane/firewall`](internal/dataplane/firewall/doc.go) | the IPv6 leak guard and the kill switch (nftables, pf) |
 | [`dataplane/egress`](internal/dataplane/egress/doc.go) | a server's uplink |
 | [`dataplane/dns`](internal/dataplane/dns/doc.go) | the resolver; pointing the OS at it |
-| [`dataplane/blobs`](internal/dataplane/blobs/doc.go), [`lists`](internal/lists/doc.go) | lists and their distribution |
-| [`netmap`](internal/netmap/doc.go), [`devmap`](internal/devmap/doc.go) | the signed map; hand-made maps |
-| [`keyfile`](internal/keyfile/doc.go) | the key files' field names and typed values |
+| [`dataplane/blobs`](internal/dataplane/blobs/doc.go), [`lists`](lists/doc.go) | lists and their distribution |
+| [`netmap`](netmap/doc.go), [`devmap`](internal/devmap/doc.go) | the signed map; hand-made maps |
+| [`keyfile`](keyfile/doc.go) | the key files' field names and typed values |
+| [`linksettings`](linksettings/doc.go) | what the map says about a `udp` or `reality` link: sizes, checks, the overlay's MTU |
+| [`join`](join/doc.go) | joining by a link: its text, the sealed request, the server's answers, the six digits |
 | [`features`](internal/features/doc.go), [`shared`](internal/shared/doc.go) | the controller; the planned canvas |
 | `proto` | the buf module; `gen/` is generated |
 | [`lab`](lab/doc.go), [lab/README.md](lab/README.md) | the lab |
@@ -74,6 +76,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 ### Repository layout
 
 - **OS specifics** are per-OS files (`_linux.go`, `_darwin.go`, `_windows.go`) inside the package they belong to; there is no separate platform tree.
+- **What the map builder needs too** (`netmap`, `keyfile`, `lists`, `linksettings`, `join`) sits at the top, where another repository can import it; the rest is under `internal/`.
 - **Lists** sit outside `dataplane` because both planes use them: built offline (`dev lists build`, later the controller), distributed by `dataplane/blobs`, read by the rules.
 - **Dependency direction**: `dataplane`, `netmap`, `lists` and `agent` never import `features` or `shared`; `dataplane`, `netmap` and `lists` never import `agent`; `dataplane`, `netmap` and `lists` don't import go-kernel; `features` never import `dataplane` or `agent`, nor each other (cross-feature calls go through `shared/ports`); `shared` never imports `features`. The planes meet only through the signed map.
 - **Mobile**: everything under `dataplane`, `netmap` and `lists` is pure Go; all of it except `tun`, `egress` and `firewall` builds for Android.

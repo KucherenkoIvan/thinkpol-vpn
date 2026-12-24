@@ -3,7 +3,7 @@ package dataplane
 import (
 	"fmt"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 type Item uint8

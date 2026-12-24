@@ -13,10 +13,8 @@ import (
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // Reference is the spec format, annotated: a spec using every field.
@@ -613,7 +611,7 @@ func (c *checker) node(s *Spec, rn rawNode, ipv4s, ipv6s map[netip.Addr]string) 
 }
 
 func (c *checker) nodeReality(n Node, label string, rn rawNode) *Reality {
-	hasEndpoints := slices.ContainsFunc(n.Endpoints, func(e Address) bool { return e.Transport == reality.Name })
+	hasEndpoints := slices.ContainsFunc(n.Endpoints, func(e Address) bool { return e.Transport == linksettings.Reality })
 	raw := rn.Reality
 	switch {
 	case raw == nil && hasEndpoints:
@@ -632,7 +630,7 @@ func (c *checker) nodeReality(n Node, label string, rn rawNode) *Reality {
 		ok = false
 	} else if text, vok := c.value(raw.Target); !vok {
 		ok = false
-	} else if ap, err := transport.ParseEndpoint(text); err != nil {
+	} else if ap, err := linksettings.ParseEndpoint(text); err != nil {
 		c.errorf(raw.Target.pos, "%s: reality target: %v (an IP literal and port: nodes never resolve names)", label, err)
 		ok = false
 	} else {
@@ -777,7 +775,7 @@ func (c *checker) nodeAddresses(n *Node, label string, rn rawNode) {
 	}
 }
 
-// linkMTU: below dataplane.MinLinkMTU an unshaped udp link leaves the overlay
+// linkMTU: below linksettings.MinLinkMTU an unshaped udp link leaves the overlay
 // less than its minimum.
 func (c *checker) linkMTU(label string, v scalar) int {
 	if !v.set() {
@@ -788,8 +786,8 @@ func (c *checker) linkMTU(label string, v scalar) int {
 		return 0
 	}
 	mtu, err := strconv.Atoi(text)
-	if err != nil || mtu < dataplane.MinLinkMTU || mtu > 65535 {
-		c.errorf(v.pos, "%s: link_mtu %q: want %d to 65535", label, text, dataplane.MinLinkMTU)
+	if err != nil || mtu < linksettings.MinLinkMTU || mtu > 65535 {
+		c.errorf(v.pos, "%s: link_mtu %q: want %d to 65535", label, text, linksettings.MinLinkMTU)
 		return 0
 	}
 	return mtu

@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // RouteTable enforces the rules in the OS routing table: everything but the

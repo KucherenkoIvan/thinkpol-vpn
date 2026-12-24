@@ -1,4 +1,4 @@
-// The signed network map (docs/design/control-plane.md "The signed map"). Only internal/netmap
+// The signed network map (docs/design/control-plane.md "The signed map"). Only netmap
 // reads or writes it (depguard enforces this); it owns the invariants below.
 syntax = "proto3";
 

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // TestContainerTableNamesTheWorkersUser: the container's table names the

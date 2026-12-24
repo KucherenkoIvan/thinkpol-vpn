@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 )
 
 const dbipFixture = "5.3.0.0,5.3.255.255,RU\n" +

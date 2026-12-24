@@ -1,6 +1,9 @@
 package reality
 
-import "github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+import (
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
+)
 
 // table is a peer table as reality reads it; refused says why, by short id.
 type table struct {
@@ -18,7 +21,7 @@ func newTable(t *Transport, links []transport.PeerLink, prev map[shortID]transpo
 	usable := map[shortID][]transport.PeerLink{}
 	claims := map[shortID][]transport.SpaceID{} // every entry's space, refused ones too
 	for _, pl := range links {
-		id, err := parseShortID(pl.Verifier)
+		id, err := linksettings.ParseShortID(pl.Verifier)
 		if err == nil {
 			err = t.CheckInbound(pl)
 		}

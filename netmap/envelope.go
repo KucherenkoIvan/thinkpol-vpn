@@ -92,6 +92,14 @@ func (k BlobKind) String() string {
 	return "BlobKind(" + strconv.Itoa(int(k)) + ")"
 }
 
+const (
+	// MaxBlobSize is well above real lists: a few hundred KB.
+	MaxBlobSize = 16 << 20
+	// ServerMaxHeldSize bounds all the header's blobs together, which a server
+	// holds in memory. A map builder keeps the header within it.
+	ServerMaxHeldSize = 16 << 20
+)
+
 type BlobRef struct {
 	Kind   BlobKind
 	SHA256 [32]byte
