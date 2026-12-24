@@ -30,6 +30,7 @@ type sendQueueLab struct {
 	ifaces              []string // the router's, towards device-a and towards server-1
 	target              netip.Addr
 	version             string
+	space               *m0Space
 	iperf               *lab.Process
 	devUp               *lab.Process // device-a's agent, the cell's
 	serverUp            *lab.Process
@@ -56,7 +57,7 @@ func newSendQueueLabOn(t *testing.T, spec string) *sendQueueLab {
 	space.install(t, dev, "device-a", envelope)
 	space.install(t, server, "server-1", envelope)
 	target, _ := space.overlay(1)
-	k := &sendQueueLab{t: t, router: router, dev: dev, server: server, ifaces: ifaces, target: target, version: version}
+	k := &sendQueueLab{t: t, router: router, dev: dev, server: server, ifaces: ifaces, target: target, version: version, space: space}
 	configure(t, server, containerIsolation)
 	k.serverUp = startUp(t, server)
 	waitStatus(t, server, inMode("server"), mapApplied(version))

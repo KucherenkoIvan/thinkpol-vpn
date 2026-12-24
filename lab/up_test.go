@@ -82,8 +82,15 @@ func newM0SpaceOn(t *testing.T, builder, server *lab.Node, network string) *m0Sp
 // and its version.
 func (s *m0Space) build(t *testing.T) ([]byte, string) {
 	t.Helper()
+	return s.make(t, "build")
+}
+
+// make makes the space's next map with `dev map` and command, "build" or
+// "rotate" and its flags.
+func (s *m0Space) make(t *testing.T, command string) ([]byte, string) {
+	t.Helper()
 	out := s.builder.MustExec(t, append(append([]string{"env"}, s.env...),
-		"sh", "-ec", "cd /tmp/m0 && thinkpol dev map build -keys keys -out map.bin "+s.spec)...)
+		"sh", "-ec", "cd /tmp/m0 && thinkpol dev map "+command+" -keys keys -out map.bin "+s.spec)...)
 	v := regexp.MustCompile(`map version (\d+)`).FindStringSubmatch(out)
 	if v == nil {
 		t.Fatalf("build said %q", out)

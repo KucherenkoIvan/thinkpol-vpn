@@ -46,21 +46,7 @@ func TestConnectionsSwitchOnABadNetwork(t *testing.T) {
 	waitListeners(t, k.server, 5201, 1)
 	pings := k.dev.Start(t, "ping", "-D", "-i", "0.1", "-W", "1", k.target.String())
 	upload := k.dev.Start(t, "iperf3", "-c", k.target.String(), "-t", "600", "-i", "1", "--forceflush")
-	goesOn := func(when string) {
-		t.Helper()
-		seen := len(uploaded.FindAllString(upload.Output(), -1))
-		lab.Eventually(t, 30*time.Second, func() error {
-			select {
-			case <-upload.Done():
-				t.Fatalf("the upload ended %s: %v\n%s", when, upload.Err(), upload.Output())
-			default:
-			}
-			if n := len(uploaded.FindAllString(upload.Output(), -1)) - seen; n < 3 {
-				return fmt.Errorf("the upload moved data in %d of the seconds %s, want 3:\n%s", n, when, upload.Output())
-			}
-			return nil
-		})
-	}
+	goesOn := func(when string) { t.Helper(); uploadGoesOn(t, upload, when) }
 	goesOn("at first")
 
 	first := reality443Ports(t, k.dev)
@@ -111,6 +97,23 @@ nft add rule inet switching blocked ip saddr %[1]s tcp sport 443 drop`, server4)
 
 // uploaded matches an iperf3 interval that moved data.
 var uploaded = regexp.MustCompile(`(?m)sec +[0-9.]*[1-9][0-9.]* [KMG]?Bytes`)
+
+// uploadGoesOn: iperf3's upload moves data in three more of its seconds.
+func uploadGoesOn(t *testing.T, upload *lab.Process, when string) {
+	t.Helper()
+	seen := len(uploaded.FindAllString(upload.Output(), -1))
+	lab.Eventually(t, 30*time.Second, func() error {
+		select {
+		case <-upload.Done():
+			t.Fatalf("the upload ended %s: %v\n%s", when, upload.Err(), upload.Output())
+		default:
+		}
+		if n := len(uploaded.FindAllString(upload.Output(), -1)) - seen; n < 3 {
+			return fmt.Errorf("the upload moved data in %d of the seconds %s, want 3:\n%s", n, when, upload.Output())
+		}
+		return nil
+	})
+}
 
 // badNetwork gives the path between device-a and server-1 20 ms each way,
 // 10 Mbit/s and 0.5 % loss, and 6 % loss for device-a's connection from port
