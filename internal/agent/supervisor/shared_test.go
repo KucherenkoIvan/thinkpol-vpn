@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
@@ -1255,6 +1256,36 @@ func TestRoutesFollowTheCurrentIncarnation(t *testing.T) {
 
 // One secret listed by two spaces is nobody's: both entries are dropped and
 // reported, rather than one space guessed.
+func TestDropExpiredDoesntWaitForAListenerChange(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg, err := transport.NewRegistry(udp.New(udp.Options{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := newShared(reg, nil, slog.New(slog.DiscardHandler), time.Now)
+		defer s.close()
+		previous := transporttest.SymmetricPeer().PeerLink
+		previous.Until = time.Now().Add(time.Hour)
+		s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{{1}: {udp.Name: {transporttest.SymmetricPeer().PeerLink, previous}}})
+		left := func() int {
+			links, _ := s.tables[udp.Name].Snapshot()
+			return len(links)
+		}
+		s.dropExpired()
+		if n := left(); n != 2 {
+			t.Fatalf("%d links before the end, want 2", n)
+		}
+		time.Sleep(time.Hour)
+		s.mu.Lock() // as openListeners holds it while it checks a target
+		s.dropExpired()
+		s.mu.Unlock()
+		s.dropExpired()
+		if n := left(); n != 1 {
+			t.Fatalf("%d links after the end, want 1", n)
+		}
+	})
+}
+
 func TestASecretTwoSpacesShareIsRefused(t *testing.T) {
 	s := newTestShared(t, nil)
 	public := listenUDP(t, s)

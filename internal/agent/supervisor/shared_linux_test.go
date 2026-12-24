@@ -164,8 +164,9 @@ type sharedSpace struct {
 }
 
 type dialer struct {
-	Node   netmap.NodeID
-	Secret []byte
+	Node     netmap.NodeID
+	Secret   []byte
+	Previous *netmap.PreviousCredential // nil for none
 }
 
 func newDialer() dialer {
@@ -187,7 +188,7 @@ func handMadeSpace(t testing.TB, dialers ...dialer) sharedSpace {
 	sp := sharedSpace{ID: netmap.NewSpaceID(), Dialers: dialers}
 	section := netmap.Section{Node: netmap.NodeSettings{ID: netmap.NodeID(randomBytes(8)), Kind: netmap.NodeServer, AllowIngress: true}}
 	for _, d := range dialers {
-		section.Inbound = append(section.Inbound, netmap.InboundLink{Peer: d.Node, PeerKind: netmap.NodeDevice, Transport: udp.Name, Credential: d.Secret})
+		section.Inbound = append(section.Inbound, netmap.InboundLink{Peer: d.Node, PeerKind: netmap.NodeDevice, Transport: udp.Name, Credential: d.Secret, Previous: d.Previous})
 	}
 	reg, err := transport.NewRegistry(udp.New(udp.Options{}))
 	if err != nil {
@@ -375,6 +376,65 @@ func TestTwoSpacesShareAListener(t *testing.T) {
 			t.Errorf("space %s: %+v", sp.ID, w.Shared)
 		}
 	}
+}
+
+// A link's previous secret reaches the worker until its end; then the public
+// listener refuses it by itself, with no new map, and still takes the current one.
+func TestAPreviousSecretIsRefusedPastItsEnd(t *testing.T) {
+	needsLab(t)
+	current := newDialer()
+	previous := dialer{Node: current.Node, Secret: randomBytes(32)}
+	end := time.Now().Add(5 * time.Second)
+	current.Previous = &netmap.PreviousCredential{Credential: previous.Secret, Until: end}
+	sp := handMadeSpace(t, current)
+	s, err := supervisor.New(sharedOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := s.SetSpaces([]supervisor.Space{sp.Space}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetListeners([]supervisor.Listener{{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", sharedPort)}}); err != nil {
+		t.Fatal(err)
+	}
+	waitReady(t, s, sp.ID)
+	id := transport.Identity{Space: transport.SpaceID(sp.ID), Node: transport.NodeID(current.Node)}
+	reaches := func(d dialer, what string) {
+		t.Helper()
+		l := dialSpace(t, d)
+		supervisor.Await(t, 5*time.Second, what+" at the worker", func() error {
+			if err := l.WritePacket([]byte(what)); err != nil {
+				return err
+			}
+			if !hasLine(s, sp.ID, "packet "+id.String()+" "+what) {
+				return fmt.Errorf("output %q", probeLines(s, sp.ID))
+			}
+			return nil
+		})
+	}
+	reaches(previous, "previous")
+	if !time.Now().Before(end) {
+		t.Skip("the machine is too slow: the secret ended before it was tried")
+	}
+	late := dialSpace(t, previous)
+	supervisor.Await(t, 15*time.Second, "the previous secret refused", func() error {
+		if err := late.WritePacket([]byte("late")); err != nil {
+			return err
+		}
+		if ls := s.Listeners(); len(ls) != 1 || ls[0].Unauthenticated == 0 {
+			return fmt.Errorf("listeners %+v", ls)
+		}
+		return nil
+	})
+	if time.Now().Before(end) {
+		t.Error("refused before its end")
+	}
+	reaches(current, "current")
 }
 
 // The setup a shared supervisor process reads.
