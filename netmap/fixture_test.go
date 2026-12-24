@@ -38,6 +38,7 @@ func mustMarshal(s transport.Shaping) []byte {
 //   - entries route to devices directly and to the exit, the first entry
 //     through a hop group of the next two when there are four servers or
 //     more;
+//   - every entry has a place, and a declined one;
 //   - every link has a previous credential, tls with settings of its own;
 //   - devices use a named GeoIP blob (and don't listen: no direct paths
 //     between devices yet);
@@ -163,6 +164,12 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 			)
 			s.Peers = append(s.Peers, peer(d, []Path{{FirstHop: ids[d]}}))
 			s.Routes = append(s.Routes, Route{Destination: ids[d], NextHops: []NodeID{ids[d]}, Follow: true})
+		}
+		for i, declined := range []bool{false, true} {
+			s.Places = append(s.Places, Place{
+				Node: NewNodeID(), Transport: "udp", Credential: []byte(fmt.Sprintf("place-%d-%d-0123456789abcdefghijkl", e, i)),
+				Settings: []byte("sni=www.example.org"), Shaping: bucketShaping, Until: time.Unix(1_800_000_000, 0), Declined: declined,
+			})
 		}
 		if exit >= 0 {
 			hops := []NodeID{ids[exit]}

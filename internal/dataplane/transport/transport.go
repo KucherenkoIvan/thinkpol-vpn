@@ -53,6 +53,9 @@ func (id NodeID) String() string  { return hex.EncodeToString(id[:]) }
 type Identity struct {
 	Space SpaceID
 	Node  NodeID
+	// Place: not the node itself, but a machine that asks to become it
+	// (netmap.Place). Its links carry only that.
+	Place bool
 }
 
 func (id Identity) String() string { return id.Space.String() + "/" + id.Node.String() }

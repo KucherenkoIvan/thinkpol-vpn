@@ -29,6 +29,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
@@ -49,6 +50,37 @@ type fakeNode struct {
 	host *bool
 	// toggleErr is what a kill switch toggle returns once stored.
 	toggleErr error
+	// handedIn is the last map; handInErr refuses it.
+	handedIn  []byte
+	handInErr error
+	news      chan blobs.ServerNews
+}
+
+func (n *fakeNode) HandInMap(envelope []byte) (uint64, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.handInErr != nil {
+		return 0, n.handInErr
+	}
+	n.handedIn = envelope
+	return 8, nil
+}
+
+// WatchServers knows node 1 alone.
+func (n *fakeNode) WatchServers(ctx context.Context, servers []netmap.NodeID, got func(netmap.NodeID, blobs.ServerNews) error) error {
+	if len(servers) != 1 || servers[0] != (netmap.NodeID{1}) {
+		return agent.ErrUnknownNode
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case news := <-n.news:
+			if err := got(servers[0], news); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 // askedHost is what the last Diagnose was asked for: nil before any.

@@ -1,0 +1,81 @@
+//go:build unix
+
+package localapi
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
+)
+
+func TestTheAdminAppHandsInAMap(t *testing.T) {
+	s := serve(t, me())
+	c := dial(t, s.socket)
+	ctx := context.Background()
+
+	largest := bytes.Repeat([]byte{7}, netmap.MaxEnvelopeSize)
+	resp, err := c.api.HandInMap(ctx, &localapiv1.HandInMapRequest{Map: largest})
+	if err != nil || resp.GetVersion() != 8 {
+		t.Fatalf("%v, %v", resp, err)
+	}
+	s.node.mu.Lock()
+	defer s.node.mu.Unlock()
+	if !bytes.Equal(s.node.handedIn, largest) {
+		t.Errorf("the node got %d bytes", len(s.node.handedIn))
+	}
+	for _, tc := range []struct{ node, want error }{{agent.ErrMapRefused, ErrMapRefused}, {netmap.ErrNotNewer, ErrMapNotNewer}} {
+		s.node.handInErr = tc.node
+		s.node.mu.Unlock()
+		_, err := c.api.HandInMap(ctx, &localapiv1.HandInMapRequest{Map: largest[:9]})
+		s.node.mu.Lock()
+		if !errors.Is(c.explain(err), tc.want) {
+			t.Errorf("%v: got %v, want %v", tc.node, err, tc.want)
+		}
+	}
+}
+
+func TestTheAdminAppWatchesServers(t *testing.T) {
+	s := serve(t, me())
+	s.node.news = make(chan blobs.ServerNews)
+	c := dial(t, s.socket)
+	ctx := context.Background()
+
+	for name, servers := range map[string][]string{"none": nil, "no id": {"server one"}, "not in the map": {netmap.NodeID{2}.String()}} {
+		stream, err := c.api.WatchServers(ctx, &localapiv1.WatchServersRequest{Servers: servers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := stream.Recv(); !errors.Is(c.explain(err), ErrUnknownNode) {
+			t.Errorf("%s: %v, want ErrUnknownNode", name, err)
+		}
+	}
+
+	stream, err := c.api.WatchServers(ctx, &localapiv1.WatchServersRequest{Servers: []string{netmap.NodeID{1}.String()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := blobs.SealedRequest{1, 2, 0xff}
+	s.node.news <- blobs.ServerNews{MapVersion: 7}
+	s.node.news <- blobs.ServerNews{MapVersion: 8, Waiting: map[netmap.NodeID]blobs.SealedRequest{{5}: sealed}}
+	for _, want := range []*localapiv1.WatchServersResponse{
+		{Server: netmap.NodeID{1}.String(), MapVersion: 7},
+		{Server: netmap.NodeID{1}.String(), MapVersion: 8, Waiting: []*localapiv1.WaitingRequest{{Place: netmap.NodeID{5}.String(), Sealed: sealed[:]}}},
+	} {
+		if got, err := stream.Recv(); err != nil || !proto.Equal(got, want) {
+			t.Fatalf("got %v, %v; want %v", got, err, want)
+		}
+	}
+	s.stop()
+	if _, err := stream.Recv(); !errors.Is(err, io.EOF) {
+		t.Errorf("the service stopped: %v, want the stream's end", err)
+	}
+}

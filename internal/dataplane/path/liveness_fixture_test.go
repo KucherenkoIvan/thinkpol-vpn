@@ -237,8 +237,8 @@ func (h *harness) link(transportName string, s transport.Shaping) (la, lb *link,
 	if h.batches {
 		ends = []transport.Link{&batchEnd{pend: x}, &batchEnd{pend: y}}
 	}
-	la = h.a.addLink(h.b.id, ends[0], true, transportName, 0, s)
-	lb = h.b.addLink(h.a.id, ends[1], false, transportName, -1, transport.Shaping{})
+	la = h.a.addLink(transport.Identity{Node: h.b.id}, ends[0], true, transportName, 0, s)
+	lb = h.b.addLink(transport.Identity{Node: h.a.id}, ends[1], false, transportName, -1, transport.Shaping{})
 	h.until("the link up", 5*time.Second, func() bool { return la.up() && lb.up() }, nil)
 	h.run(h.step, nil) // the frames that brought it up are behind
 	return la, lb, ab, ba
@@ -261,7 +261,7 @@ func (h *harness) reattach(l *link) *link {
 	far.out.mu.Lock()
 	far.peer = e
 	far.out.mu.Unlock()
-	return l.node.addLink(l.nb.id, e, l.dialed, l.transport, l.endpoint, transport.Shaping{})
+	return l.node.addLink(transport.Identity{Node: l.nb.id}, e, l.dialed, l.transport, l.endpoint, transport.Shaping{})
 }
 
 // run steps the clock for d, calling each (if any) after every step.

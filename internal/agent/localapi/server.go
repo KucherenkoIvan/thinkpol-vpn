@@ -15,7 +15,9 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
@@ -28,6 +30,8 @@ type Node interface {
 	SetKillSwitch(ctx context.Context, on bool) error
 	SetAllowLAN(ctx context.Context, on bool) error
 	Diagnose(ctx context.Context, host bool) agent.Diagnostics
+	HandInMap(envelope []byte) (uint64, error)
+	WatchServers(ctx context.Context, servers []netmap.NodeID, got func(netmap.NodeID, blobs.ServerNews) error) error
 }
 
 type Options struct {
@@ -99,7 +103,7 @@ func NewGRPCServer(shutdown context.Context, o Options, p Policy) *grpc.Server {
 		log = slog.New(slog.DiscardHandler)
 	}
 	opts := append([]grpckit.ServerOption(nil), p.serverOptions(log)...)
-	opts = append(opts, grpckit.WithGRPCOptions(grpc.MaxConcurrentStreams(MaxStreams)))
+	opts = append(opts, grpckit.WithGRPCOptions(grpc.MaxConcurrentStreams(MaxStreams), grpc.MaxRecvMsgSize(netmap.MaxEnvelopeSize+1<<10)))
 	if o.Log != nil {
 		opts = append(opts, grpckit.WithLogger(o.Log))
 	}
@@ -206,6 +210,12 @@ func nodeError(err error) error {
 		return ErrSplitTunnelUnavailable
 	case errors.Is(err, agent.ErrDNSUnprotected):
 		return dnsUnprotected(dns.Causes(err))
+	case errors.Is(err, agent.ErrMapRefused):
+		return ErrMapRefused
+	case errors.Is(err, netmap.ErrNotNewer):
+		return ErrMapNotNewer
+	case errors.Is(err, agent.ErrUnknownNode):
+		return ErrUnknownNode
 	case errors.As(err, &se):
 		return startFailed(se.Step)
 	case errors.As(err, &ne):
@@ -244,6 +254,48 @@ func (s *server) SetAllowLAN(ctx context.Context, req *localapiv1.SetAllowLANReq
 		return nil, nodeError(err)
 	}
 	return &localapiv1.SetAllowLANResponse{Status: s.status()}, nil
+}
+
+func (s *server) HandInMap(_ context.Context, req *localapiv1.HandInMapRequest) (*localapiv1.HandInMapResponse, error) {
+	version, err := s.node.HandInMap(req.GetMap())
+	if err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.HandInMapResponse{Version: version}, nil
+}
+
+func (s *server) WatchServers(req *localapiv1.WatchServersRequest, stream grpc.ServerStreamingServer[localapiv1.WatchServersResponse]) error {
+	var servers []netmap.NodeID
+	for _, text := range req.GetServers() {
+		id, err := netmap.ParseNodeID(text)
+		if err != nil {
+			return ErrUnknownNode
+		}
+		servers = append(servers, id)
+	}
+	if len(servers) == 0 {
+		return ErrUnknownNode
+	}
+	ctx, cancel := context.WithCancel(stream.Context())
+	defer cancel()
+	go func() {
+		select {
+		case <-s.shutdown:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	err := s.node.WatchServers(ctx, servers, func(id netmap.NodeID, news blobs.ServerNews) error {
+		resp := &localapiv1.WatchServersResponse{Server: id.String(), MapVersion: news.MapVersion}
+		for place, sealed := range news.Waiting {
+			resp.Waiting = append(resp.Waiting, &localapiv1.WaitingRequest{Place: place.String(), Sealed: sealed[:]})
+		}
+		return stream.Send(resp)
+	})
+	if ctx.Err() != nil {
+		return stream.Context().Err()
+	}
+	return nodeError(err)
 }
 
 func (s *server) TailLogs(req *localapiv1.TailLogsRequest, stream grpc.ServerStreamingServer[localapiv1.TailLogsResponse]) error {

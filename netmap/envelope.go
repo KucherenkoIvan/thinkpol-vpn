@@ -251,6 +251,31 @@ func hiddenFromDevices(recipients []Recipient) error {
 	return nil
 }
 
+// placesAreNobodys: a place is on one server, and its id nobody's in the map: not
+// even another server may know it as a peer yet.
+func placesAreNobodys(recipients []Recipient) error {
+	places := make(map[NodeID]bool)
+	for i, r := range recipients {
+		for _, p := range r.Section.Places {
+			if places[p.Node] {
+				return fmt.Errorf("recipient %d: place %v is on another server too", i, p.Node)
+			}
+			places[p.Node] = true
+		}
+	}
+	for i, r := range recipients {
+		if places[r.Section.Node.ID] {
+			return fmt.Errorf("recipient %d: node %v is in the map and has a place", i, r.Section.Node.ID)
+		}
+		for _, p := range r.Section.Peers {
+			if places[p.ID] {
+				return fmt.Errorf("recipient %d: peer %v has only a place", i, p.ID)
+			}
+		}
+	}
+	return nil
+}
+
 // Build seals afresh on every call, so no section is shared between two
 // envelopes.
 func Build(signingKey ed25519.PrivateKey, c Contents) ([]byte, error) {
@@ -267,6 +292,9 @@ func Build(signingKey ed25519.PrivateKey, c Contents) ([]byte, error) {
 		return nil, err
 	}
 	if err := hiddenFromDevices(c.Recipients); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidContents, err)
+	}
+	if err := placesAreNobodys(c.Recipients); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidContents, err)
 	}
 	if err := chainsEndAtExits(c.Recipients); err != nil {

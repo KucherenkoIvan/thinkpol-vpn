@@ -33,6 +33,8 @@ type Section struct {
 	Peers   []Peer
 	Links   []Link
 	Inbound []InboundLink
+	// Places are for machines that aren't in the space yet.
+	Places []Place
 	// Routes are for relayed packets.
 	Routes []Route
 	// Each blob is in the header too.
@@ -188,6 +190,25 @@ type InboundLink struct {
 	Previous *PreviousCredential
 }
 
+// Place lets a machine that isn't in the space yet connect to this server and ask
+// to join, and nothing else. It is no peer and no adjacent node. Once the machine
+// is approved an [InboundLink] replaces it, with the place's credential as its
+// Previous, or the waiting machine is cut off without a word.
+type Place struct {
+	// Node is the id the machine will have.
+	Node      NodeID
+	Transport string
+	// Credential, Settings and Shaping are as an InboundLink's.
+	Credential []byte
+	Settings   []byte
+	Shaping    []byte
+	// Until has whole seconds.
+	Until time.Time
+	// Declined: whoever asks is told so. The place stays until its end for that
+	// alone.
+	Declined bool
+}
+
 type Route struct {
 	Destination NodeID
 	// NextHops are in priority order; several for a hop group in the middle of
@@ -201,6 +222,8 @@ const (
 	maxTransportName = 32
 	maxCredential    = 1024
 	maxSettings      = 4096
+	// MaxPlaces is a server's: each may cost it a request's memory.
+	MaxPlaces = 32
 )
 
 // The ranges a space's overlay networks live in: RFC 6598, and RFC 4193's
@@ -242,6 +265,9 @@ func (s *Section) wellFormed() error {
 		return err
 	}
 	if err := s.inboundWellFormed(); err != nil {
+		return err
+	}
+	if err := s.placesWellFormed(); err != nil {
 		return err
 	}
 	if err := s.routesWellFormed(); err != nil {
@@ -329,6 +355,37 @@ func (s *Section) inboundWellFormed() error {
 			return fmt.Errorf("inbound link from %v over %q listed twice", in.Peer, in.Transport)
 		}
 		inbound[k] = true
+	}
+	return nil
+}
+
+// placesWellFormed: a place whose id also is a peer's or a link's would be both a
+// stranger and a member.
+func (s *Section) placesWellFormed() error {
+	taken := make(map[NodeID]bool, len(s.Peers)+len(s.Links)+len(s.Inbound)+len(s.Places))
+	for _, p := range s.Peers {
+		taken[p.ID] = true
+	}
+	for _, l := range s.Links {
+		taken[l.Peer] = true
+	}
+	for _, in := range s.Inbound {
+		taken[in.Peer] = true
+	}
+	for _, r := range s.Routes {
+		taken[r.Destination] = true
+		for _, h := range r.NextHops {
+			taken[h] = true
+		}
+	}
+	for _, p := range s.Places {
+		if err := s.otherNode("place", p.Node); err != nil {
+			return err
+		}
+		if taken[p.Node] {
+			return fmt.Errorf("place %v: the id is a node's or another place's", p.Node)
+		}
+		taken[p.Node] = true
 	}
 	return nil
 }
@@ -438,6 +495,8 @@ func (s *Section) validateNode() error {
 	return nil
 }
 
+type transportCredential struct{ transport, credential string }
+
 // validateLinks returns the nodes adjacent by a link either way.
 func (s *Section) validateLinks() (map[NodeID]bool, error) {
 	n := &s.Node
@@ -476,8 +535,7 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 	}
 	// A listener maps a credential to a peer; two peers with one credential
 	// on one transport would be indistinguishable.
-	type transportCredential struct{ transport, credential string }
-	credentials := make(map[transportCredential]bool, len(s.Inbound))
+	credentials := make(map[transportCredential]bool, len(s.Inbound)+len(s.Places))
 	for _, in := range s.Inbound {
 		adjacent[in.Peer] = true
 		if !in.PeerKind.known() {
@@ -510,7 +568,31 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 			credentials[k] = true
 		}
 	}
-	return adjacent, nil
+	return adjacent, s.validatePlaces(credentials)
+}
+
+// credentials are the inbound links'.
+func (s *Section) validatePlaces(credentials map[transportCredential]bool) error {
+	if len(s.Places) > 0 && !s.Node.AllowIngress {
+		return errors.New("places on a node with ingress off")
+	}
+	if len(s.Places) > MaxPlaces {
+		return fmt.Errorf("%d places, at most %d", len(s.Places), MaxPlaces)
+	}
+	for _, p := range s.Places {
+		if err := errors.Join(checkTransport(p.Transport), checkCredential(p.Credential), checkSettings(p.Settings, p.Shaping)); err != nil {
+			return fmt.Errorf("place %v: %w", p.Node, err)
+		}
+		if p.Until.Unix() <= 0 {
+			return fmt.Errorf("place %v: no end", p.Node)
+		}
+		k := transportCredential{p.Transport, string(p.Credential)}
+		if credentials[k] {
+			return fmt.Errorf("place %v: a credential listed twice on %s", p.Node, p.Transport)
+		}
+		credentials[k] = true
+	}
+	return nil
 }
 
 func (s *Section) validatePeers(adjacent map[NodeID]bool) error {
@@ -682,6 +764,12 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 			Previous: previousToProto(in.Previous),
 		})
 	}
+	for _, p := range s.Places {
+		pb.Places = append(pb.Places, &netmapv1.Place{
+			Node: idBytes(p.Node), Transport: p.Transport, Credential: p.Credential, Settings: p.Settings, Shaping: p.Shaping,
+			Until: p.Until.Unix(), Declined: presence[netmapv1.Declined](p.Declined),
+		})
+	}
 	for _, r := range s.Routes {
 		pb.Routes = append(pb.Routes, &netmapv1.Route{Destination: idBytes(r.Destination), NextHops: idsBytes(r.NextHops), Follow: presence[netmapv1.Follow](r.Follow)})
 	}
@@ -740,6 +828,9 @@ func sectionFromProto(pb *netmapv1.Section) (Section, error) {
 		return s, err
 	}
 	if s.Inbound, err = inboundFromProto(pb.GetInboundAllowlist()); err != nil {
+		return s, err
+	}
+	if s.Places, err = placesFromProto(pb.GetPlaces()); err != nil {
 		return s, err
 	}
 	if s.Routes, err = routesFromProto(pb.GetRoutes()); err != nil {
@@ -853,6 +944,21 @@ func inboundFromProto(pbs []*netmapv1.InboundLink) ([]InboundLink, error) {
 		inbound = append(inbound, in)
 	}
 	return inbound, nil
+}
+
+func placesFromProto(pbs []*netmapv1.Place) ([]Place, error) {
+	var places []Place
+	for _, pp := range pbs {
+		id, err := toArray[NodeID]("place", pp.GetNode())
+		if err != nil {
+			return nil, err
+		}
+		places = append(places, Place{
+			Node: id, Transport: pp.GetTransport(), Credential: pp.GetCredential(), Settings: pp.GetSettings(), Shaping: pp.GetShaping(),
+			Until: time.Unix(pp.GetUntil(), 0), Declined: pp.GetDeclined() != nil,
+		})
+	}
+	return places, nil
 }
 
 func previousToProto(p *PreviousCredential) *netmapv1.PreviousCredential {

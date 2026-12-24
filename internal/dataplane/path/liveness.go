@@ -23,6 +23,9 @@ const (
 	// reordered but from a new link at the far end (a redial onto this one, its
 	// seq drawn afresh), and its seq is acked from then on.
 	reorderWindow = 1024
+	// A seq this far from the newest read, either way, is a new link's at the far
+	// end, not frames lost: its node may have restarted unseen (udp).
+	newFarEnd = 1 << 16
 )
 
 // The link's lmu guards it. Times are node times (zero: never).
@@ -386,7 +389,12 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 		}
 	}
 	seq, ack := binary.BigEndian.Uint32(f[off:]), binary.BigEndian.Uint32(f[off+4:])
-	if d := int32(seq - lv.recv); !lv.haveRecv || d > 0 || d < -reorderWindow {
+	d := int32(seq - lv.recv)
+	restarted := lv.haveRecv && (d > newFarEnd || d < -newFarEnd)
+	if restarted {
+		l.asking.answered, l.asking.askedAt = false, 0
+	}
+	if !lv.haveRecv || d > 0 || d < -reorderWindow {
 		lv.recv, lv.haveRecv = seq, true
 	}
 	l.pace.ackedLocked(ack, lv.latest, now, int64(l.node.opts.Response.Max))
@@ -399,10 +407,17 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 		lv.idleAt = idleAt
 	}
 	l.armLocked(now)
+	ask := l.dueToAskLocked(now)
 	l.lmu.Unlock()
+	if ask {
+		l.send(joinFrame(l.node.opts.Ask))
+	}
 	if up {
 		l.node.opts.Log.Info("link up", l.logAttrs(now)...)
 		l.node.linksChanged()
+	}
+	if on := l.node.opts.OnUp; on != nil && !l.nb.place && (up || restarted) {
+		on()
 	}
 }
 

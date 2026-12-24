@@ -126,6 +126,9 @@ type Plan struct {
 	Local []netip.Addr
 	// Listen is empty on a device, which only fetches.
 	Listen []netip.Addr
+	// Waiting, on a server with places, is who waits there (ServerNews); its
+	// channel is closed once that changes.
+	Waiting func() (map[netmap.NodeID]SealedRequest, <-chan struct{})
 	// Interface is the overlay's TUN, to which every socket is bound.
 	Interface string
 	// Skipped is for the log.
@@ -192,6 +195,9 @@ type Service struct {
 	maps        mapState
 	st          Status
 	subscribers []chan struct{}
+	questions   questions
+	// askAgain is closed, and replaced, at each Update and by AskAgain.
+	askAgain chan struct{}
 
 	wakeFetch, wakeListen, wakeMaps chan struct{}
 }
@@ -217,6 +223,8 @@ func NewOnNet(o Options, n Net) *Service {
 		failed:     map[[32]byte]bool{},
 		stored:     map[[32]byte]bool{},
 		conns:      map[string]int{},
+		questions:  questions{},
+		askAgain:   make(chan struct{}),
 		wakeFetch:  make(chan struct{}, 1),
 		wakeListen: make(chan struct{}, 1),
 		wakeMaps:   make(chan struct{}, 1),
@@ -290,6 +298,7 @@ func (s *Service) Update(p Plan) {
 	s.wantLocked(p.Want)
 	s.dropUnwantedLocked(previous)
 	s.updateMapLocked()
+	s.askAgainLocked()
 }
 
 // peersByAddr gives an address two peers list to the first one.

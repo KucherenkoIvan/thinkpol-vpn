@@ -67,6 +67,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`netmap`](netmap/doc.go) | the signed map |
 | [`keyfile`](keyfile/doc.go) | the key files: field names, typed values, writing them |
 | [`linksettings`](linksettings/doc.go) | what the map says about a `udp` or `reality` link: sizes, checks, the overlay's MTU |
+| [`join`](join/doc.go) | joining by a link: its text, the sealed request, the server's answers, the six digits |
 | `proto` | the buf module; `gen/` is generated |
 | [`lab`](lab/doc.go), [lab/README.md](lab/README.md) | the lab |
 | [`lab/devicetest`](lab/devicetest/doc.go), [`lab/devicetest/safety`](lab/devicetest/safety/doc.go) | the device-test harness: what a run guarantees, how a plan is written, and its frozen safety core |
@@ -74,10 +75,10 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 ### Repository layout
 
 - **OS specifics** are per-OS files (`_linux.go`, `_darwin.go`, `_windows.go`) inside the package they belong to; there is no separate platform tree.
-- **What the map builder needs too** ([thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), the control plane; `netmap`, `keyfile`, `lists`, `linksettings`) sits at the top, where another repository can import it; the rest is under `internal/`.
+- **What the map builder needs too** ([thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), the control plane; `netmap`, `keyfile`, `lists`, `linksettings`, `join`) sits at the top, where another repository can import it; the rest is under `internal/`.
 - **Lists** sit outside `dataplane` because both planes use them: built offline (`tpol-admin lists build`), distributed by `dataplane/blobs`, read by the rules.
 - **Dependency direction**: `dataplane` and what the map builder needs too import neither `agent` nor go-kernel. The planes meet only through the signed map: this repository never imports thinkpol-admin, but for the lab, which makes its maps with it (`lab/tools`).
-- **Mobile**: everything under `dataplane`, `netmap`, `lists` and `linksettings` is pure Go; all of it except `tun`, `egress` and `firewall` builds for Android.
+- **Mobile**: everything under `dataplane`, `netmap`, `lists`, `linksettings` and `join` is pure Go; all of it except `tun`, `egress` and `firewall` builds for Android.
 
 ## Open questions
 

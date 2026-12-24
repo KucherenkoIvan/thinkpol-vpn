@@ -1,7 +1,8 @@
 // Package blobs fetches content-addressed files (lists, later releases)
 // from peers by hash, verifies, caches and serves them, with no outside
 // server (PRD R9, A9; docs/design/routing.md "Lists"). It also carries the
-// newest map between a device and its servers (PRD A5; "Maps" below).
+// newest map between a device and its servers (PRD A5; "Maps" below), and tells the
+// admin's device what a server knows ("A server's news").
 //
 // The signed map says which blobs exist: its header lists every blob the
 // space uses (the availability set servers hold and pass on), and each
@@ -132,6 +133,28 @@
 // [netmap.MaxEnvelopeSize]; past that it is busy. What it sends counts against
 // [Limits].ServeRate, and both ways [Limits].MinRate and IdleTimeout end a
 // transfer that trickles or stalls.
+//
+// # A server's news
+//
+// The admin app wants to know which map each server runs and which machines wait
+// there to join (package join). Its device asks ([Service.WatchServer]):
+//
+//	request:  "TPW" | version 1 | SHA-256 of the news the asker has [32], zeros for none | zeros
+//	response: statusOK | length [8] | map version [8] | for each place: its id [8], the sealed request [512]
+//
+// The server answers once its news differs from what the asker has, at once or
+// weeks later, and nothing goes over the connection meanwhile, not even TCP's
+// keepalives: an open question adds nothing to the link's rhythm. The asker asks
+// again after each answer. It can't tell a question the far end has forgotten (the
+// server restarted, this device slept) from one that is still open, so it asks anew
+// when a neighbor's link comes up ([Service.AskAgain]) and with each new plan, never by the
+// clock. A question that failed goes again after 5 to 10 s, then after twice as long
+// each time, up to 10 to 20 min. A server behind another one that restarts is so
+// asked again only at the next of these.
+//
+// An open question takes none of the transfers' places. A peer has at most two; one
+// more ends its oldest, which is likely one its asker lost. Any peer of the plan may
+// ask: only the admin app can open a request.
 //
 // # What it shows
 //

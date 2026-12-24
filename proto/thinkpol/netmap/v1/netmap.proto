@@ -118,6 +118,8 @@ message Section {
   // Overlay names; devices' sections only: a server's holds no member names
   // (docs/design/security.md "Node safety"). Absent: no overlay names.
   DNS dns = 15;
+  // A server's places for machines that aren't in the space yet.
+  repeated Place places = 16;
 
   // Was the node's space name, before Section.dns.
   reserved 14;
@@ -322,6 +324,27 @@ message InboundLink {
   // Was peer_kind, before peer_server.
   reserved 2;
 }
+
+// Place lets a machine that isn't in the space yet connect to the server and
+// ask to join, and nothing else (docs/design/control-plane.md "A device joins
+// by a link"). Once the machine is approved, an InboundLink replaces it, with
+// the place's credential as its previous one.
+message Place {
+  // The id the machine will have.
+  bytes node = 1;
+  // As in an InboundLink.
+  string transport = 2;
+  bytes credential = 3;
+  bytes settings = 4;
+  bytes shaping = 5;
+  // Unix seconds: the server drops the place then, without a new map.
+  int64 until = 6;
+  // Present, the admin declined: whoever asks is told so. The place stays
+  // until its end for that alone.
+  Declined declined = 7;
+}
+
+message Declined {}
 
 // PeerServer marks an inbound link's peer as a server. An empty message,
 // not a bool, like ServerSettings' role markers: presence is the setting,

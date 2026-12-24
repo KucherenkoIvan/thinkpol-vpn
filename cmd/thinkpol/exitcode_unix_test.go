@@ -28,8 +28,9 @@ import (
 // exitNode is a device with status st whose every change fails with err
 // (nil: succeeds). Each change it is asked for counts in exitNodeChanges.
 type exitNode struct {
-	st  agent.Status
-	err error
+	localapi.Node // the calls no command makes
+	st            agent.Status
+	err           error
 }
 
 // exitNodeChanges counts the changes any exitNode was asked for: a row

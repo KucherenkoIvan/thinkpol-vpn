@@ -44,7 +44,7 @@ func TestOnlyANewerMapOfTheSpaceIsSaved(t *testing.T) {
 	other.b = s.b
 	forged := *s
 	forged.signing = other.signing
-	v2, v3 := s.build(t, 2), s.build(t, 3)
+	v2, v3, v4 := s.build(t, 2), s.build(t, 3), s.build(t, 4)
 	for name, tc := range map[string]struct {
 		inFile, offered []byte
 		saved           bool
@@ -53,6 +53,7 @@ func TestOnlyANewerMapOfTheSpaceIsSaved(t *testing.T) {
 		"newer, without this node":               {v2, s.buildWithout(t, 3, s.b), true},
 		"newer than an older one in the file":    {s.build(t, 1), v3, true},
 		"newer, over a broken file":              {[]byte("half a map"), v3, true},
+		"the file's own":                         {v4, v4, true},
 		"the same version":                       {v2, s.build(t, 2), false},
 		"older":                                  {v2, s.build(t, 1), false},
 		"older than the one started with alone":  {s.build(t, 1), s.build(t, 2), false},
@@ -123,7 +124,7 @@ func TestTheSupervisorsNodeChecksAWorkersMap(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newMapWatcher(t, s, v2)
-			n := &Node{state: State{Trust: s.trust()}, saveMap: w.save, logs: Logs{Logger: w.log}}
+			n := &Node{state: State{Trust: s.trust()}, watcher: w, logs: Logs{Logger: w.log}}
 			if err := n.takeWorkersMap(tc.space, tc.envelope); (err != nil) != tc.ends {
 				t.Errorf("%v, want an error: %v", err, tc.ends)
 			}

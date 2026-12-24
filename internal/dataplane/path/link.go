@@ -25,6 +25,7 @@ import (
 type neighbor struct {
 	node    *Node
 	id      NodeID
+	place   bool // in Node.places
 	follows bool // this node's id is the higher: it sends where answers come from
 	mu      sync.Mutex
 	links   []*link
@@ -228,6 +229,7 @@ type link struct {
 	lmu    sync.Mutex
 	lv     liveness
 	rand   io.Reader // the link's draws (linkRand)
+	asking asking
 	timer  *time.Timer
 	armed  int64  // the deadline the timer is set for
 	probed uint64 // probes sent: the latest one's token
@@ -254,7 +256,7 @@ type shapedLink interface{ Shaping() transport.Shaping }
 
 // addLink probes the link at once: neither end counts a link as up before an
 // answer.
-func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName string, endpoint int, s transport.Shaping) *link {
+func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, transportName string, endpoint int, s transport.Shaping) *link {
 	now := n.now()
 	if sl, ok := tl.(shapedLink); ok && !dialed {
 		s = sl.Shaping()
@@ -283,10 +285,14 @@ func (n *Node) addLink(id NodeID, tl transport.Link, dialed bool, transportName 
 	// between; joined before its goroutines start, so Close can't miss it, and
 	// spawning fails once it has cancelled.
 	n.nmu.Lock()
-	l.nb = n.neighbors[id]
+	id, in := peer.Node, n.neighbors
+	if peer.Place {
+		in = n.places
+	}
+	l.nb = in[id]
 	if l.nb == nil {
-		l.nb = &neighbor{node: n, id: id, follows: bytes.Compare(n.id[:], id[:]) > 0}
-		n.neighbors[id] = l.nb
+		l.nb = &neighbor{node: n, id: id, place: peer.Place, follows: bytes.Compare(n.id[:], id[:]) > 0}
+		in[id] = l.nb
 	}
 	l.nb.add(l)
 	n.nmu.Unlock()
@@ -622,13 +628,20 @@ func (l *link) stampLocked(f []byte) stamp {
 	lv := &l.lv
 	lv.latest++
 	off, expects := probeSeq, f[0] == kindProbe && !closeNotice(f)
-	if f[0] == kindPacket {
+	switch f[0] {
+	case kindPacket:
 		off, expects = packetSeq, !keepalive(f[HeaderSize:])
+	case kindJoin:
+		off = packetSeq
 	}
 	binary.BigEndian.PutUint32(f[off:], lv.latest)
 	binary.BigEndian.PutUint32(f[off+4:], lv.recv)
 	if livenessFrame(f) {
-		binary.BigEndian.PutUint64(f[probeVersion:], l.node.version.Load())
+		version := l.node.version.Load()
+		if l.nb.place {
+			version = 0
+		}
+		binary.BigEndian.PutUint64(f[probeVersion:], version)
 	}
 	return stamp{seq: lv.latest, expects: expects}
 }
