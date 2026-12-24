@@ -37,3 +37,4 @@ Choose the frontend design approach and the technical stack again, before any UI
 
 ## Log
 - 2026-10-15 created in backlog (owner: revisit frontend choices; admin panel and client apps get different frontends)
+- 2026-12-24 backlog → done — decided by the owner: the admin app is Go on go-kernel with a React page and React Flow, the tray app is native Rust without a web view, each in a repository of its own. Written into control-plane.md and desktop-client.md; the PRD's two lines wait for the owner

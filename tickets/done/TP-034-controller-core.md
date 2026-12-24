@@ -29,3 +29,4 @@ The controller exists as a go-kernel service with spaces, members and nodes.
 - 2026-10-10 created in backlog
 - 2026-10-12 docs (TP-013 review): notes from the ingress and egress settings
 - 2026-11-08 depends_on gains TP-199 (the map schema is versioned first)
+- 2026-12-24 backlog → done — replaced: the controller is the admin app, whose frame is built (thinkpol-admin). Spaces, members and nodes come with TP-042

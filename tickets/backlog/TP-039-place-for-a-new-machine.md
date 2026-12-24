@@ -1,0 +1,40 @@
+---
+id: TP-039
+title: "A server keeps a place for a machine that is not in the space yet"
+milestone: M4
+area: netmap
+stream: administration
+repo: thinkpol-vpn
+size: L
+depends_on: []
+refs: [D7, A1, docs/design/control-plane.md#a-device-joins-by-a-link]
+owner: ""
+branch: ""
+---
+
+## Goal
+The admin can give somebody a link instead of three files. This is the server's half and everything both halves share: the place in the map, the link's text, the sealed request, the six-digit code, and the way back to the waiting machine.
+
+## Decisions
+- The design is [A device joins by a link](../../docs/design/control-plane.md#a-device-joins-by-a-link) (owner, 2026-12-24).
+- A place says in the map what it is, in a field of its own, not by what an ordinary link lacks.
+- From a place the server accepts the request and nothing else: no packet is passed on, not even to be dropped later.
+- The admin's machine asks each server through the tunnel, on the port that passes maps and lists; the question stays open until there is an answer, so nothing repeats on a timer.
+- The local API gets what the admin app needs: wait for requests, hand in a map, and which map each server runs.
+
+## Won't handle
+- Any member could fetch the sealed requests. They can't read or remove them.
+- A request lost with a server's restart: the waiting machine sends it again.
+
+## Done when
+In the lab a place in the map lets a test program with the link leave a request, a second one is told "already used", the admin's machine reads it, and after the next map the first program is told it was approved. With a wrong or expired secret the server answers as its camouflage site.
+
+## Notes
+- **First,** pushed alone: the link, the request and the answer as protobuf and code with tests. TP-362 and TP-363 start from them.
+- The dialer can't tell an expired link from a wrong clock; one message covers both.
+
+## Log
+- 2026-10-10 created in backlog
+- 2026-10-10 docs (TP-003 review): invites carry the space id for first-contact trust
+- 2026-10-13 docs (TP-062): redemption creates a pending device; approval publishes its section; pending devices expire
+- 2026-12-24 rewritten after the joining design with the owner; the joining machine is TP-362, the admin app's half TP-363

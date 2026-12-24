@@ -6,9 +6,13 @@ The control plane: the controller on go-kernel, the signed map, joining, and the
 
 Until a space has its controller (or instead of one, by choice), it runs hand-operated: [docs/runbook-pre-controller.md](../runbook-pre-controller.md) is the operating model of that period — maps built with the dev tooling (`dev map build`, `dev map rotate`), copied to the nodes (when to all of them, the runbook says), restarts after reboots, binary updates, and chrony for the clock agreement the transports rely on.
 
-A DDD service: CLI plus `thinkpol admin serve` for the web panel, reachable **only through the overlay**. That is a network control, not access control: members' devices are on the overlay by design, and the controller holds the space's signing key. How the panel is organised, authenticated and authorised is open (see [Open questions](../../DESIGN.md#open-questions)); its canvas is planned in [`shared`](../../internal/shared/doc.go).
+**The controller is the admin app** (owner, 2026-12-24): `tpol-admin`, a program of its own in a repository of its own, [thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin). Go on go-kernel with a React page, one binary. It holds the space's signing key, builds the maps (the map builder leaves `thinkpol`, TP-361) and hands them to the `thinkpol` installed on the same machine. The contract between the two is the map format and the local API. `thinkpol`'s own commands then only talk to its service.
 
-**Each admin runs their own controller**, managing that admin's spaces. The space's signing key lives there and nowhere else, so no one can sign another admin's map. Its default place is a server the admin owns **outside the censor's jurisdiction** (PRD Decisions, "Controller placement").
+It runs on whichever machine the admin likes, while they use it: the network needs it only to change. For now it answers nobody but the admin's browser on that same machine, opened by a one-time link. Signing in from another device isn't designed (TP-186).
+
+**Each admin runs their own**, for that admin's spaces. The signing key lives there and nowhere else, so no one can sign another admin's map.
+
+The table is the plan from before the first release; what a ticket has decided since replaces its row.
 
 Everything is space-scoped: every aggregate carries its space id.
 
@@ -44,12 +48,29 @@ One per space: a signed envelope with a header (space id, key epoch, version, th
 ## Joining
 
 - Server: `thinkpol node add root@192.0.2.10` installs the binary and a systemd unit, hardens logging, enables forwarding, configures nftables, has the node **generate its own keys**, adds it to the map with ingress and egress off, and publishes; `thinkpol node set <node> --ingress --egress` opens it up. Every step is idempotent, so re-running is how you repair a node.
-- Device: `thinkpol join <invite>`. An invite travels through surveilled channels (chat apps, email), so holding a live one is not enough to join: redeeming it **creates a pending device**, which has registered its public keys and has **no section**, so it reaches nothing and learns nothing about the space. The admin **approves** it (panel or CLI), and approval publishes its section, which makes it a member's device. A pending device that isn't approved in time expires. The state is the one a removed device already has, a device the controller knows with no section in the map, so the map machinery needs nothing new.
+- Device: `tpol join <link>`; [A device joins by a link](#a-device-joins-by-a-link) below.
 - Sharing: the node owner runs `thinkpol grant offer <node> --ingress --cap 50mbit`, and the guest admin runs `thinkpol grant accept <token>`.
 - Updates: signed release binaries, distributed through the network like list files. The update signing key is pinned on a server when it is provisioned over SSH, which is the anchor; a node whose update fails the signature check keeps running its current binary and never bricks.
 
+## A device joins by a link
+
+Approved by the owner on 2026-12-24 as a first version; a richer process may follow. TP-039, TP-362 and TP-363 build it.
+
+**In short:** a link reserves a place for one machine on one server. The machine makes its own keys, connects to that place and leaves a request. When the admin approves, the place becomes the machine's own, and it gets its first map inside the tunnel, as every machine does.
+
+- **The link**, `thinkpol://join/…`, about 200 characters, holds: the server's address, camouflage name and public key; the secret of this one place; the space's id and signing key, so the machine takes only a map signed by this admin; the admin app's public key, which the request is sealed to; the end date. It lives 7 days (owner, 2026-12-24).
+- **The place** is in the map, inside that server's sealed section: "a machine may connect with this secret until this date". No keys, no overlay address, no route, so whoever has the link can only ask. It already has the id of the future machine. Without a valid secret the server answers as its camouflage site. A server restart keeps the place; the end date ends it with no new map.
+- **The request** is sealed to the admin app and always 512 bytes. In it: the machine's public keys and what it asks for: the name it would like, its system, and whether it wants all its traffic in the tunnel or only the space's machines (owner, 2026-12-24: a member sends preferences with the request). The admin sees these filled in and can change the name. Fields can be added later; an older app skips what it doesn't know. The server can't read a request, keeps the first one per place in memory only, and tells a second machine that the link was used.
+- **The code.** Both sides compute six digits (`417 702`) from the machine's public keys, the space and the place, and the server never passes them on. Computing it takes about a second on purpose, so a server in the wrong hands can't quickly find keys that give the same code. The two people compare it by voice.
+- **Approving** publishes a map in which the place has the machine's keys and a new secret; the old secret works for 7 more days. Making a link, approving and declining send a map at once, with only that change in it; the admin's other changes wait for Publish (owner, 2026-12-24). The server tells the waiting machine, which opens the tunnel and fetches the map from it, now as a WireGuard peer: a map never travels outside the tunnel.
+- **Declining** removes the place, and the machine is told (owner, 2026-12-24).
+- **The admin app may be off** for days: the request waits on the server, and the machine sends it again if the server restarted.
+- **Not handled:** the link's server is blocked (make a link through another one); the machine is already in a space (refused); somebody else used the link first (decline, make a new one); somebody has taken over the member's chat account (only a voice shows it).
+
+A server joins the same way later. It also has to be told on the machine itself that it is a server, and the first server of a space can't join by a link.
+
 ## Kernel usage
 
-`config`, `app`, `observability`, `sqlite` and `webui` for the controller; `grpckit` for the push channel to nodes, whose streaming RPCs go through grpckit's stream interceptors like the local API's already do. The node agent uses `config`, `app`, `grpckit`, `ddd` (the local API's refusals) and `observability`. There is no DDD in the packet path, which is plain ports and adapters: packets aren't domain events.
+`config`, `app`, `httpapi` and `sqlite` for the admin app. The node agent uses `config`, `app`, `grpckit`, `ddd` (the local API's refusals) and `observability`. There is no DDD in the packet path, which is plain ports and adapters: packets aren't domain events.
 
 **Protobuf contracts live in this repo** under `proto/`, buf-managed (the map format, the local service API, the controller's node API), never in go-kernel's `contracts/`. This is a deliberate thinkpol-only exception to the kernel convention of hosting consumers' contracts: these schemas are wire formats between thinkpol's own binaries, not contracts between separate services.

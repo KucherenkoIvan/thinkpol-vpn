@@ -2,7 +2,7 @@
 
 A self-hosted virtual network that survives a censor: your devices and VPS nodes form one private network (device ↔ device, device → exit node → internet), traffic between nodes is disguised by pluggable transports, and egress can be chained through several hops. The upkeep story Tailscale gets right — one command to join a node, keys and config handled for you — without its three problems: a WireGuard wire format the censor can block by protocol, clients depending on someone else's servers, and no chaining.
 
-Built for taste, not for a deadline: every layer is a port with swappable adapters, so the interesting parts (transports, routing policy, path selection) stay easy to change. Product name **thinkpol-vpn**; the binary is **`thinkpol`** (split into `thinkpol-<role>` binaries only if a real need appears). Requirements, users and the release plan are in [PRD.md](PRD.md); this document is how.
+Built for taste, not for a deadline: every layer is a port with swappable adapters, so the interesting parts (transports, routing policy, path selection) stay easy to change. Product name **thinkpol-vpn**; the binary is **`thinkpol`**; the admin app and the tray app are programs of their own, in the repositories [thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin) and [thinkpol-tray](https://github.com/KucherenkoIvan/thinkpol-tray) (owner, 2026-12-24). Requirements, users and the release plan are in [PRD.md](PRD.md); this document is how.
 
 This document is the model: what must stay true, and why. The mechanism (numbers, paths, OS details) is in the package docs, listed in [Where the mechanism lives](#where-the-mechanism-lives). What the design accepts falling short of is in [RESIDUAL-RISKS.md](RESIDUAL-RISKS.md), each case with its ticket (none for what the threat model leaves undefended).
 
@@ -41,9 +41,8 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 
 | Package | Role |
 |---|---|
-| `cmd/thinkpol` | the one binary (`up`, CLI, dev tools; `admin serve` planned, TP-042); composition roots |
+| `cmd/thinkpol` | the one binary (`up`, CLI, dev tools until TP-361); composition roots |
 | [`cmd/thinkpol-probe`](cmd/thinkpol-probe/main_windows.go) | asks a Windows machine what windows.md rests on; removed once the answers are in |
-| `cmd/thinkpol-tray` | planned (TP-049, its stack TP-086): the tray app, a local API client |
 | [`agent`](internal/agent/doc.go) | the node agent: maps, modes, host lock, connection, events, what a node keeps |
 | [`agent/service`](internal/agent/service/doc.go) | installing the agent as the host's service: the systemd unit, the launchd daemon, listing the unit's (unsupported) drop-ins |
 | [`agent/supervisor`](internal/agent/supervisor/doc.go) | servers: shared listeners, isolation, egress; the planned gatekeeper |
@@ -81,4 +80,4 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 
 ## Open questions
 
-- **Admin panel: organisation, authentication and authorization.** The owner hasn't decided how the panel is organised, so none of this is designed: who may sign in, what each role may see and change, sessions, CSRF on the forms, what the canvas endpoint exposes. To be designed before TP-042 starts; overlay reachability is not access control.
+- **Signing in to the admin app from another device.** For now it answers only the admin's browser on the machine it runs on ([control plane](docs/design/control-plane.md)). Who else may sign in, with what rights, isn't designed (TP-186); overlay reachability is not access control.

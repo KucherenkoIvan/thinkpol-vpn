@@ -34,3 +34,4 @@ The admin panel has a written design for how it is organised, who may sign in an
 
 ## Log
 - 2026-11-07 created in backlog (MVP triage against PRD A6, A8)
+- 2026-12-24 backlog → later — the admin app answers only on the machine it runs on (owner, 2026-12-24); this is needed when it should be reached from another device
