@@ -3,16 +3,14 @@
 package lab_test
 
 import (
-	"encoding/base64"
+	"context"
 	"fmt"
-	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -29,114 +27,54 @@ var joinerTopology = lab.Upstream().With(
 	lab.NodeSpec{Name: phone, Networks: []string{lab.NetDevices}, Gateway: lab.Router},
 ).Only(lab.Router, lab.Server1, lab.Camouflage, lab.DeviceA, lab.DeviceB, laptop, phone)
 
-// joinLab is a running space: server-1, device-a, the admin's, and device-b, whose
-// overlay names are theirs in the space "home".
-type joinLab struct {
-	*joinSpace
-	l        *lab.Lab
-	key      netmap.NodePrivateKey // the admin app's
-	endpoint netmap.Endpoint
-	links    []join.Link
-	places   []netmap.NodeID
-	v4, v6   netip.Addr // of the machine that joins
-	friend   netip.Addr // device-b's
-	server   *lab.Process
-	watch    *lab.Process
+// newHome is the space "home", with server-1, device-a and device-b: its folder is
+// on device-a, the admin's.
+func newHome(t *testing.T, l *lab.Lab, transport string) *m0Space {
+	t.Helper()
+	admin := l.Node(lab.DeviceA)
+	s := newM0Space(t, admin, l.Node(lab.Server1))
+	s.env = append(s.env, "CAMOUFLAGE_IPV4="+lab.StartCamouflage(t, l)[0].Addr().String())
+	spec := map[string]string{linksettings.Reality: "reality.yaml", linksettings.UDP: "m0.yaml"}[transport]
+	s.spec = "/tmp/m0/spec.yaml"
+	admin.MustExec(t, "sh", "-ec", `{ printf 'space:\n  name: home\n'; cat /src/lab/maps/`+spec+`; } >`+s.spec)
+	return s
 }
 
-// startJoinLab starts a space with a link for each of lives.
-func startJoinLab(t *testing.T, transport string, lives ...time.Duration) *joinLab {
+// tpolAdmin runs the admin's program in the space's folder, and returns what it says.
+func (s *m0Space) tpolAdmin(t *testing.T, args ...string) (lab.Result, error) {
 	t.Helper()
-	l := lab.Start(t, joinerTopology)
-	server := l.Node(lab.Server1)
-	space := newM0Space(t, l.Node(lab.Router), server)
-	space.spec = map[string]string{linksettings.Reality: "/src/lab/maps/reality.yaml", linksettings.UDP: "/src/lab/maps/m0.yaml"}[transport]
-	space.env = append(space.env, "CAMOUFLAGE_IPV4="+lab.StartCamouflage(t, l)[0].Addr().String())
-	names := []string{lab.Server1, lab.DeviceA, lab.DeviceB}
-	j := &joinLab{joinSpace: newJoinSpace(t, space, names...), l: l, key: netmap.GenerateNodeKey()}
-	j.v4, j.v6 = space.overlay(9)
-	named := map[netmap.NodeID]string{}
-	for i, name := range names {
-		named[j.recipients[i].Section.Node.ID] = name
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	return s.builder.Exec(ctx, append([]string{"sh", "-ec", `cd /tmp/m0 && exec tpol-admin "$@"`, "tpol-admin"}, args...)...)
+}
+
+func (s *m0Space) mustTpolAdmin(t *testing.T, args ...string) lab.Result {
+	t.Helper()
+	res, err := s.tpolAdmin(t, args...)
+	if err != nil {
+		t.Fatalf("tpol-admin %v: %v\n%s", args[:2], err, res.Stderr)
 	}
-	for _, r := range j.recipients[1:] {
-		for i := range r.Section.Peers {
-			r.Section.Peers[i].Name = named[r.Section.Peers[i].ID]
+	return res
+}
+
+// newLink is what the admin sends to one machine's owner.
+func (s *m0Space) newLink(t *testing.T, name string) string {
+	t.Helper()
+	return strings.TrimSpace(s.mustTpolAdmin(t, "link", "new", name, "-via", lab.Server1).Stdout)
+}
+
+// asks waits until the admin sees a machine that shows code.
+func (s *m0Space) asks(t *testing.T, code string) string {
+	t.Helper()
+	var list string
+	lab.Eventually(t, 90*time.Second, func() error {
+		res, err := s.tpolAdmin(t, "link", "list")
+		if list = res.Stdout; err != nil || !strings.Contains(list, code) {
+			return fmt.Errorf("no machine asks with the code %s: %w\n%s%s", code, err, list, res.Stderr)
 		}
-	}
-	for i := range j.recipients[1:] {
-		s := &j.recipients[1+i].Section
-		s.SpaceName, s.Node.Name = "home", names[1+i]
-	}
-	j.friend = j.recipients[2].Section.Node.IPv4
-	endpoints := j.recipients[1].Section.Links[0].Endpoints
-	j.endpoint = endpoints[slices.IndexFunc(endpoints, func(e netmap.Endpoint) bool { return e.Address.Addr().Is4() })]
-	for _, life := range lives {
-		place, link := j.place(j.endpoint, j.key.Public(), time.Now().Add(life))
-		j.places, j.links = append(j.places, place), append(j.links, link)
-	}
-	envelope := j.build(t)
-	for _, name := range names {
-		space.install(t, l.Node(name), name, envelope)
-	}
-	j.server = startUp(t, server)
-	for _, name := range names[1:] {
-		startUp(t, l.Node(name))
-		waitStatusFor(t, l.Node(name), 90*time.Second, nil, tunnelRunning, linkUp)
-	}
-	j.watch = startRole(t, l.Node(lab.DeviceA), "watch", j.recipients[0].Section.Node.ID.String())
-	return j
-}
-
-func (j *joinLab) text(t *testing.T, i int) string {
-	t.Helper()
-	text, err := j.links[i].Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return text
-}
-
-// request is what the admin's device hears waits at a link's place.
-func (j *joinLab) request(t *testing.T, i int) join.Request {
-	t.Helper()
-	sealed, err := base64.StdEncoding.DecodeString(said(t, j.watch, 1, ` waiting \[.*\b`+j.places[i].String()+`=([^ \]]+)`)[1])
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := join.OpenRequest(j.key, sealed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
-// publish hands the next map in at the admin's device, from where it spreads.
-func (j *joinLab) publish(t *testing.T) {
-	t.Helper()
-	admin := j.l.Node(lab.DeviceA)
-	admin.WriteFile(t, "/tmp/next.bin", j.build(t))
-	if err := startRole(t, admin, "hand-in", "/tmp/next.bin").Err(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// admit makes r's machine a device like device-a, that reaches device-b.
-func (j *joinLab) admit(t *testing.T, r join.Request) {
-	t.Helper()
-	j.approve(r, j.v4, j.v6)
-	server, b := &j.recipients[0].Section, &j.recipients[2].Section
-	in := server.Inbound[len(server.Inbound)-1]
-	server.Routes = append(server.Routes, netmap.Route{Destination: in.Peer, NextHops: []netmap.NodeID{in.Peer}})
-	b.Peers = append(b.Peers, netmap.Peer{ID: in.Peer, WireGuardKey: r.WireGuardKey, Name: r.Name,
-		Addresses: []netip.Addr{j.v4, j.v6}, Paths: []netmap.Path{{FirstHop: server.Node.ID}}})
-	s := j.recipients[1].Section
-	s.Node.ID, s.Node.IPv4, s.Node.IPv6, s.Node.Name = in.Peer, j.v4, j.v6, r.Name
-	own := j.endpoint
-	own.Credential = in.Credential
-	s.Links = []netmap.Link{{Peer: server.Node.ID, Endpoints: []netmap.Endpoint{own}}}
-	j.recipients = append(j.recipients, netmap.Recipient{Key: r.MapKey, Section: s})
-	j.publish(t)
+		return nil
+	})
+	return list
 }
 
 var joinCode = regexp.MustCompile(`\b\d{3} \d{3}\b`)
@@ -167,91 +105,123 @@ func ends(t *testing.T, p *lab.Process, joined bool, says string) {
 	}
 }
 
-// TestAMachineJoinsByALink: a machine that has thinkpol and nothing else opens a
-// link, shows the code the admin sees, and once approved reaches another machine by
-// its name, and is reached by its own. The links have the lab's delay and loss. Over
-// reality the service, the server and then both restart while it waits, and the
-// approval finds both down.
+// TestAMachineJoinsByALink: nobody copies a file. The admin's tpol-admin makes a
+// link, a machine that has thinkpol and nothing else opens it and shows a code, and
+// once the admin has approved that code it reaches another machine by its name, and is
+// reached by its own. The links have the lab's delay and loss. Over reality the service
+// and the server restart while the machine waits, and it is off when it is approved. The
+// next machine is declined, and says so.
 func TestAMachineJoinsByALink(t *testing.T) {
 	t.Parallel()
 	for transport, restarts := range map[string]bool{linksettings.UDP: false, linksettings.Reality: true} {
 		t.Run(transport, func(t *testing.T) {
 			t.Parallel()
-			j := startJoinLab(t, transport, 7*24*time.Hour)
-			machine, server := j.l.Node(laptop), j.l.Node(lab.Server1)
+			l := lab.Start(t, joinerTopology)
+			space, machine, server, friend := newHome(t, l, transport), l.Node(laptop), l.Node(lab.Server1), l.Node(lab.DeviceB)
+			envelope, _ := space.build(t)
+			for _, name := range []string{lab.Server1, lab.DeviceA, lab.DeviceB} {
+				space.install(t, l.Node(name), name, envelope)
+			}
+			serving := startUp(t, server)
+			for _, name := range []string{lab.DeviceA, lab.DeviceB} {
+				startUp(t, l.Node(name))
+				waitStatusFor(t, l.Node(name), 90*time.Second, nil, tunnelRunning, linkUp)
+			}
 			service := startUp(t, machine)
 			waitStatus(t, machine, problem("no_space"))
 
-			window := machine.Start(t, "thinkpol", "join", j.text(t, 0), "-name", "anns-laptop")
+			link := space.newLink(t, "ann")
+			window := machine.Start(t, "thinkpol", "join", link, "-name", "anns-laptop")
 			code := shownCode(t, window)
-			r := j.request(t, 0)
-			if want := join.Code(j.links[0].Space, j.links[0].Server.Credential, r.WireGuardKey, r.MapKey); code != want {
-				t.Fatalf("the machine shows %s, the admin sees %s", code, want)
-			}
-			if host := strings.TrimSpace(machine.MustExec(t, "hostname")); !r.Overlay || !r.Tunnel || r.Name != "anns-laptop" || r.Host != host || !strings.HasPrefix(r.System, "linux/") {
-				t.Errorf("it asked for %+v", r)
+			if list, host := space.asks(t, code), strings.TrimSpace(machine.MustExec(t, "hostname")); !strings.Contains(list, host+", linux/") || !strings.Contains(list, `"anns-laptop"`) {
+				t.Errorf("the admin reads\n%s", list)
 			}
 			if restarts {
 				_ = service.Stop()
 				ends(t, window, false, "stopped")
 				service = startUp(t, machine)
 				waitStatus(t, machine, problem("joining"))
-				window = machine.Start(t, "thinkpol", "join")
-				if again := shownCode(t, window); again != code {
+				if again := shownCode(t, machine.Start(t, "thinkpol", "join")); again != code {
 					t.Fatalf("another code after the service's restart: %s, was %s", again, code)
 				}
-				_ = j.server.Stop()
-				j.server = startUp(t, server)
-				_, _ = service.Stop(), j.server.Stop()
-				j.admit(t, r)
-				j.server, service = startUp(t, server), startUp(t, machine)
+				_ = serving.Stop() // it forgets who waits
+				serving = startUp(t, server)
+				space.asks(t, code)
+				_ = service.Stop()
+			}
+			approved := space.mustTpolAdmin(t, append([]string{"link", "approve", "ann", "-name", "anns-laptop"}, strings.Fields(code)...)...)
+			version := regexp.MustCompile(`map version (\d+)`).FindStringSubmatch(approved.Stderr)
+			if version == nil {
+				t.Fatalf("approving said %q", approved.Stderr)
+			}
+			if restarts {
+				_ = serving.Stop()
+				startUp(t, server)
+				service = startUp(t, machine)
 			} else {
-				j.admit(t, r)
 				ends(t, window, true, "Joined.")
 			}
-			waitStatusFor(t, machine, 3*time.Minute, nil, tunnelRunning, mapApplied(j.version()), linkUp)
-			friend := j.l.Node(lab.DeviceB)
-			mustResolve(t, machine, "device-b.home.tpol.internal", false, j.friend.String())
-			ping(t, machine, j.friend)
-			waitStatus(t, friend, mapApplied(j.version()))
-			mustResolve(t, friend, "anns-laptop.home.tpol.internal", false, j.v4.String())
-			ping(t, friend, j.v4)
+			waitStatusFor(t, machine, 3*time.Minute, nil, tunnelRunning, mapApplied(version[1]), linkUp)
+			theirs, _ := space.overlay(3)
+			own, _ := space.overlay(4) // the next free one
+			mustResolve(t, machine, "device-b.home.tpol.internal", false, theirs.String())
+			ping(t, machine, theirs)
+			waitStatus(t, friend, mapApplied(version[1]))
+			mustResolve(t, friend, "anns-laptop.home.tpol.internal", false, own.String())
+			ping(t, friend, own)
 			if out := machine.MustExec(t, "ls", dataDir); strings.Contains(out, "join.json") {
 				t.Errorf("the link is still on disk: %s", out)
 			}
-			if res, err := cli(t, machine, []string{"thinkpol", "join", j.text(t, 0)}); err == nil || !strings.Contains(res.Stderr, "already_in_space") {
+			if res, err := cli(t, machine, []string{"thinkpol", "join", link}); err == nil || !strings.Contains(res.Stderr, "already_in_space") {
 				t.Errorf("a machine in a space joins another: %v\n%s", err, res.Stderr)
 			}
+			ends(t, machine.Start(t, "thinkpol", "join"), true, "Joined.")
 			_ = service.Stop()
 			startUp(t, machine)
-			waitStatus(t, machine, mapApplied(j.version()), linkUp)
+			waitStatus(t, machine, mapApplied(version[1]), linkUp)
+
+			next := l.Node(phone)
+			startUp(t, next)
+			waitStatus(t, next, problem("no_space"))
+			window = next.Start(t, "thinkpol", "join", space.newLink(t, "bob"))
+			space.asks(t, shownCode(t, window))
+			space.mustTpolAdmin(t, "link", "decline", "bob")
+			ends(t, window, false, "Not accepted.")
+			waitStatus(t, next, problem("no_space"))
 		})
 	}
 }
 
-// TestALinkThatFailsSaysWhy: a link that was declined, one that expires while the
-// machine waits, and one that another machine used first each say so, and leave the
-// machine free to open the next one.
+// TestALinkThatFailsSaysWhy: a link that expires while the machine waits, and one that
+// another machine used first. tpol-admin's links live for 7 days, so these are the
+// test's own.
 func TestALinkThatFailsSaysWhy(t *testing.T) {
 	t.Parallel()
-	const declined, short, used = 0, 1, 2
-	j := startJoinLab(t, linksettings.Reality, time.Hour, 90*time.Second, time.Hour)
-	first, second := j.l.Node(laptop), j.l.Node(phone)
+	l := lab.Start(t, joinerTopology)
+	space, server := newHome(t, l, linksettings.Reality), l.Node(lab.Server1)
+	maps := newJoinSpace(t, space, lab.Server1, lab.DeviceA)
+	endpoints := maps.recipients[1].Section.Links[0].Endpoints
+	endpoint := endpoints[slices.IndexFunc(endpoints, func(e netmap.Endpoint) bool { return e.Address.Addr().Is4() })]
+	newLink := func(life time.Duration) string {
+		_, link := maps.place(endpoint, netmap.GenerateNodeKey().Public(), time.Now().Add(life))
+		text, err := link.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	short, used := newLink(90*time.Second), newLink(time.Hour)
+	space.install(t, server, lab.Server1, maps.build(t))
+	startUp(t, server)
+	first, second := l.Node(laptop), l.Node(phone)
 	for _, n := range []*lab.Node{first, second} {
 		startUp(t, n)
 		waitStatus(t, n, problem("no_space"))
 	}
-	open := func(n *lab.Node, i int) *lab.Process { return n.Start(t, "thinkpol", "join", j.text(t, i)) }
-
-	window, expiring := open(first, declined), open(second, short)
-	shownCode(t, window)
+	expiring := second.Start(t, "thinkpol", "join", short)
 	shownCode(t, expiring)
-	j.recipients[0].Section.Places[declined].Declined = true
-	j.publish(t)
-	ends(t, window, false, "Not accepted.")
-
-	shownCode(t, open(first, used))
+	shownCode(t, first.Start(t, "thinkpol", "join", used))
 	ends(t, expiring, false, "expired")
-	ends(t, open(second, used), false, "already used")
+	ends(t, second.Start(t, "thinkpol", "join", used), false, "already used")
 	waitStatus(t, second, problem("no_space"))
 }
