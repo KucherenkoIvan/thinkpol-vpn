@@ -175,8 +175,8 @@ func TestPaceMeasuresTheLink(t *testing.T) {
 		x, y, ab, ba := h.pipe()
 		ab.delay, ba.delay = 50*time.Millisecond, 50*time.Millisecond
 		vx := &viewing{pend: x}
-		la := h.a.addLink(h.b.id, vx, true, "reality", 0, transport.Shaping{})
-		lb := h.b.addLink(h.a.id, y, false, "reality", -1, transport.Shaping{})
+		la := h.a.addLink(transport.Identity{Node: h.b.id}, vx, true, "reality", 0, transport.Shaping{})
+		lb := h.b.addLink(transport.Identity{Node: h.a.id}, y, false, "reality", -1, transport.Shaping{})
 		h.until("the link up", 5*time.Second, func() bool { return la.up() && lb.up() }, nil)
 		both := func() {
 			data(la)
@@ -220,8 +220,8 @@ func TestTheWatcherHandsEveryLinkItsView(t *testing.T) {
 		h := newHarness(t, nil)
 		x, y, _, _ := h.pipe()
 		vx, vy := &viewing{pend: x}, &viewing{pend: y}
-		la := h.a.addLink(h.b.id, vx, true, "reality", 0, transport.Shaping{})
-		lb := h.b.addLink(h.a.id, vy, false, "reality", -1, transport.Shaping{})
+		la := h.a.addLink(transport.Identity{Node: h.b.id}, vx, true, "reality", 0, transport.Shaping{})
+		lb := h.b.addLink(transport.Identity{Node: h.a.id}, vy, false, "reality", -1, transport.Shaping{})
 		h.until("the link up", 5*time.Second, func() bool { return la.up() && lb.up() }, nil)
 		pass(5 * time.Second)
 		for _, c := range []struct {
@@ -263,8 +263,8 @@ func TestARefusedUnsentBoundIsCountedOnceAndLogged(t *testing.T) {
 		refused := &net.OpError{Op: "raw-control", Net: "tcp",
 			Source: net.TCPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.10:50123")), Err: errors.New("bad file descriptor")}
 		bx := &bounding{pend: x, n: 65536, err: refused}
-		la := h.a.addLink(h.b.id, bx, true, "reality", 0, transport.Shaping{})
-		h.b.addLink(h.a.id, y, false, "reality", -1, transport.Shaping{})
+		la := h.a.addLink(transport.Identity{Node: h.b.id}, bx, true, "reality", 0, transport.Shaping{})
+		h.b.addLink(transport.Identity{Node: h.a.id}, y, false, "reality", -1, transport.Shaping{})
 		for range 3 {
 			la.observe()
 		}

@@ -51,6 +51,24 @@ func InboundFrom(s netmap.Section, reg *transport.Registry, space transport.Spac
 	return c
 }
 
+func (c *InboundConfig) addPlaces(s netmap.Section, reg *transport.Registry, space transport.SpaceID) {
+	for _, p := range s.Places {
+		if !s.Node.AllowIngress {
+			c.Skipped = append(c.Skipped, skipOf(p.Node, ItemInbound, ReasonIngressOff, fmt.Errorf("a place over %q", p.Transport)))
+			continue
+		}
+		pl, reason, err := peerLink(netmap.InboundLink{
+			Peer: p.Node, Transport: p.Transport, Credential: p.Credential, Settings: p.Settings, Shaping: p.Shaping,
+		}, reg, space, s.Node.ID)
+		if err != nil {
+			c.Skipped = append(c.Skipped, skipOf(p.Node, ItemInbound, reason, fmt.Errorf("a place over %q: %w", p.Transport, err)))
+			continue
+		}
+		pl.Peer.Place, pl.Until = true, p.Until
+		c.Links[p.Transport] = append(c.Links[p.Transport], pl)
+	}
+}
+
 func peerLink(in netmap.InboundLink, reg *transport.Registry, space transport.SpaceID, self netmap.NodeID) (transport.PeerLink, Reason, error) {
 	if in.Peer.IsZero() || in.Peer == self {
 		return transport.PeerLink{}, ReasonNotANode, fmt.Errorf("not an adjacent node")
@@ -83,5 +101,6 @@ func AcceptedInbound(s netmap.Section, reg *transport.Registry, space transport.
 	b := newLinkBudgets(reg)
 	b.max = int(min(s.Node.MaxOverlayMTU, math.MaxInt32))
 	b.budgetAndDropTooSmall(nil, &in)
+	in.addPlaces(s, reg, space) // no overlay traffic, so no budget
 	return in, b
 }

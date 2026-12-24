@@ -38,6 +38,25 @@
 // off, and none forwards a packet that would arrive with none left. So a
 // routing loop the maps contain ends after at most HopLimit-1 relays.
 //
+// # Machines that ask to join
+//
+// A link whose identity is a place (transport.Identity.Place) belongs to a
+// machine that isn't in the space yet, a stranger with a secret. The node keeps
+// it apart from its neighbors, so nothing that goes through those (routes,
+// source checks, [Node.Neighbors]) sees it. It carries liveness and join frames
+// alone: anything else closes it, as does an ask that [Options.OnAsk] refuses or
+// the ninth on one connection. Its probes tell map version 0, and the version it
+// tells is ignored. To an observer it is an idle link: an ask and its answer
+// have lengths a packet has.
+//
+// The asking end ([Options.Ask]) asks once on each connection. Over udp an ask
+// or its answer may be lost: with none after 5 s it goes again behind the link's
+// next frame, an idle link's probe at the latest, so nothing has a timer of its
+// own. When an answer changes, the server closes the connection with a notice
+// ([Node.HangUp]); the machine dials again, as for any lost link, and asks.
+// Join frames are answered on a neighbor's link too: the machine may still ask
+// when the map already has it as a node.
+//
 // # Send queue
 //
 // One writer per link writes its frames in three lanes: probes, replies

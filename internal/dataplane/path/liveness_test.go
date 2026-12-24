@@ -809,7 +809,7 @@ func TestALinkNeverAnswered(t *testing.T) {
 		h := newHarness(t, func(o *Options) { o.Rand = &firstSeqs{seqs: []uint32{41}} })
 		x, _, ab, _ := h.pipe()
 		lose(ab)
-		la := h.a.addLink(NodeID{9}, x, true, "udp", 0, transport.Shaping{})
+		la := h.a.addLink(transport.Identity{Node: NodeID{9}}, x, true, "udp", 0, transport.Shaping{})
 		took := h.until("the link closed", 10*time.Second, la.closed, func() { data(la) })
 		near(t, "closed", took, DefaultDialTimeout, 2*h.step)
 		if n := probes(ab, 0); n != 3 {
@@ -833,8 +833,8 @@ func TestALostFirstProbeIsSentAgain(t *testing.T) {
 		h := newHarness(t, nil)
 		x, y, ab, ba := h.pipe()
 		lose(ab, ba)
-		la := h.a.addLink(h.b.id, x, true, "udp", 0, transport.Shaping{})
-		lb := h.b.addLink(h.a.id, y, false, "udp", -1, transport.Shaping{})
+		la := h.a.addLink(transport.Identity{Node: h.b.id}, x, true, "udp", 0, transport.Shaping{})
+		lb := h.b.addLink(transport.Identity{Node: h.a.id}, y, false, "udp", -1, transport.Shaping{})
 		h.run(time.Second, nil)
 		for _, w := range []*wire{ab, ba} {
 			w.mu.Lock()
@@ -909,7 +909,7 @@ func TestEachLinkDrawsApart(t *testing.T) {
 		var ls []*link
 		for range 2 {
 			x, _, _, _ := h.pipe()
-			ls = append(ls, n.addLink(NodeID{9}, x, true, "udp", 0, transport.Shaping{}))
+			ls = append(ls, n.addLink(transport.Identity{Node: NodeID{9}}, x, true, "udp", 0, transport.Shaping{}))
 		}
 		a, b := &ls[0].lv, &ls[1].lv
 		if a.highAck == b.highAck || a.spacing == b.spacing && a.idleAt-ls[0].created == b.idleAt-ls[1].created {
@@ -929,7 +929,7 @@ func TestEachLinkDrawsApart(t *testing.T) {
 		}()
 		h := &harness{t: t}
 		x, _, _, _ := h.pipe()
-		n.addLink(NodeID{9}, x, true, "udp", 0, transport.Shaping{})
+		n.addLink(transport.Identity{Node: NodeID{9}}, x, true, "udp", 0, transport.Shaping{})
 	})
 }
 
