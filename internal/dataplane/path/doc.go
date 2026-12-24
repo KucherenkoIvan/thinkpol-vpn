@@ -52,7 +52,8 @@
 // The asking end ([Options.Ask]) asks once on each connection. Over udp an ask
 // or its answer may be lost: with none after 5 s it goes again behind the link's
 // next frame, an idle link's probe at the latest, so nothing has a timer of its
-// own. When an answer changes, the server closes the connection with a notice
+// own. It goes again too when the far end's link is a new one: a server that
+// restarted has forgotten the request. When an answer changes, the server closes the connection with a notice
 // ([Node.HangUp]); the machine dials again, as for any lost link, and asks.
 // Join frames are answered on a neighbor's link too: the machine may still ask
 // when the map already has it as a node.
@@ -195,7 +196,9 @@
 // Received traffic alone proves only that the far end reaches this one.
 // A seq more than a reorder window (1024) behind the newest read is a new
 // link at the far end (a udp redial or restart lands on this end's open
-// link) and is acked from then on.
+// link) and is acked from then on. One further than 65536 either way tells this end
+// that the neighbor may have restarted without the link going down here
+// ([Options.OnUp]).
 //
 // Busy: a frame that expects an answer (any but replies, close notices
 // and WireGuard keepalives, told by length) written S after both the
