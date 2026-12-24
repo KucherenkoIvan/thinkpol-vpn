@@ -106,7 +106,7 @@ Where each is and the check on all of them: [configuration](configuration.md#fou
 |---|---|---|
 | `/etc/thinkpol/config.json` | the operator: by hand, `config init` or `service install` with its flags (which never replace one) | node at start, `config check`, `service install`, `rollback` |
 | `<data>/space/node.key`, `space.pub` | the operator (from `dev keygen`) | node at start; refused if `space.key` or `recovery.key` sits beside them |
-| `<data>/space/map.bin` | the operator (`dev map build`/`rotate`, copied in) | node, polled every 5 s and on SIGHUP |
+| `<data>/space/map.bin` | the operator (`dev map build`/`rotate`, copied in); node: a newer map from a peer | node, polled every 5 s and on SIGHUP |
 | `<data>/space/seeds/` | the operator, on a server that seeds lists | node |
 | `<data>/preferences.pb` | node, when the local API sets a choice | node at start, `rollback`; one that can't be decoded stops the node |
 | `<cache>/blobs/`, with its `index` | node, on a device: lists fetched from peers | node |

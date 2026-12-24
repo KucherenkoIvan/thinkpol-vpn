@@ -214,6 +214,13 @@
 // notices, written and read (ControlSent, ControlReceived), so that busy
 // links sending none shows from outside (the lab checks it).
 //
+// Probes and replies carry the version of the map the node runs
+// ([Node.SetVersion]; [Options.OnVersion] hears the far end's), always, so
+// their size never changes. On an idle link a new version goes with the next
+// exchange. On a busy one, which sends no probes, packets stop putting off the
+// wait I that is standing, so one probe goes at its end; if it is lost, another
+// after the next wait.
+//
 // Each link draws S, I and its first seq from a generator of its own
 // (math/rand/v2's ChaCha8), seeded once from crypto/rand when the link is
 // made; [Options.Rand] replaces them all, for tests.

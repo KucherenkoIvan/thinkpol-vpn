@@ -4,7 +4,7 @@ Until the controller exists (M4), a space's maps are built with the dev
 tooling and copied to the nodes by hand. This is the runbook for that
 period: rotating the map, restarting a node after a reboot, updating a
 binary, and keeping the nodes' clocks in agreement. Everything the
-controller will automate (SSH provisioning, map gossip, signed updates,
+controller will automate (SSH provisioning, building maps, signed updates,
 dashboards) is out of scope here; the design refs are PRD A4/A5,
 [docs/design/control-plane.md](design/control-plane.md#the-signed-map) and
 [docs/design/server-agent.md](design/server-agent.md#server-agent-one-worker-per-space).
@@ -355,9 +355,24 @@ Edit `wgcf-profile.conf` as above and save it as `/etc/wireguard/exit0.conf`.
 
 ## Rotating and distributing the map
 
-The nodes follow the newest map they are given and never ask anything
-else: to change the network you issue a new map version and copy it to
-every node.
+The nodes follow the newest map they are given. To change the network you
+issue a new map version and put it on **one** machine that stays in the space
+and is connected: devices and servers hand it to each other from there,
+usually within a few minutes (`thinkpol status` shows each one's map
+version).
+
+Copy it by hand to
+
+- **every machine, when the new map re-keys the links**: machines on
+  different versions then can't link to each other, so nothing can carry it.
+  Every `dev map build` and `dev map rotate` re-keys them all today, so for
+  now this is the way for any change, in the order below;
+- a server that no device has as a peer: one that every path only passes
+  through (the ends of a path in the spec are peers);
+- a machine that can reach none of its servers;
+- a machine whose log says it couldn't save the newer map.
+
+A machine the new map removes isn't told, and gets nothing from the others.
 
 1. Edit `spec.yaml`.
 2. Rotate the map:
@@ -375,7 +390,7 @@ every node.
    Every `dev map build` and every rotation re-keys **all** links in the
    spec, not only the ones you changed. Nodes on different map versions
    cannot link to each other.
-3. Copy the same `map.bin` to every node. Whichever side of a link has
+3. Copy the same `map.bin` to every node (above). Whichever side of a link has
    the new map can't link to the other until both have it, so go in this
    order:
 
@@ -421,9 +436,9 @@ Notes:
   each end picks the new map up.
 - A node refuses any map older than the one it holds on the normal poll
   path. A restart loads whatever `map.bin` verifies, so replacing the
-  file and restarting rolls **that** node back; peers already on the newer
-  map won't link to it until they roll back too or you issue a newer map
-  everyone takes.
+  file and restarting rolls **that** node back, until a peer that still links
+  to it hands it the newer map again. To undo a map, issue the old spec as a
+  newer one.
 - `space.pub` only changes when the space's keys themselves change; nodes
   already hold it.
 
