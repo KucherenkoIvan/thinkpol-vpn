@@ -23,6 +23,9 @@ const (
 	// coolMax. Carrying for coolMax ends the row.
 	coolMin = 2 * time.Second
 	coolMax = 5 * time.Minute
+	// previousEndsEarly is how long before its end a previous credential is no
+	// longer used: its link moves while the far end still has it.
+	previousEndsEarly = time.Minute
 )
 
 const (
@@ -60,7 +63,11 @@ type dialLoop struct {
 
 	// Only the loop touches these.
 	cooldowns []cooldown // per endpoint
-	redialed  []int64    // when, the last hour's, each up to a quarter of MinWait late
+	// farEndCurrent: the far end took a current credential, so it has this map
+	// and the previous ones aren't worth a dial, until a dial fails with nothing
+	// carrying.
+	farEndCurrent bool
+	redialed      []int64 // when, the last hour's, each up to a quarter of MinWait late
 }
 
 type cooldown struct {
@@ -90,6 +97,7 @@ func (d *dialLoop) run() {
 		wait := jitter(backoff)
 		if err != nil && d.ctx.Err() == nil {
 			d.failed.Store(true)
+			d.farEndCurrent = false
 			level := slog.LevelDebug
 			if failures++; failures == 1 {
 				level = slog.LevelInfo
@@ -108,16 +116,35 @@ func (d *dialLoop) run() {
 }
 
 // open returns a link to endpoint i that was answered. If ctx ends just as it is,
-// the link is the caller's all the same.
+// the link is the caller's all the same. A dial that ran out of time says nothing
+// about the credential, so the previous one isn't tried.
 func (d *dialLoop) open(ctx context.Context, i int) (*link, error) {
+	ep := d.endpoints[i]
+	l, err := d.dial(ctx, i, ep.Config)
+	if err == nil {
+		d.farEndCurrent = true
+		return l, nil
+	}
+	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || d.farEndCurrent || time.Until(ep.PreviousUntil) <= previousEndsEarly {
+		return nil, err
+	}
+	l, perr := d.dial(ctx, i, ep.Previous)
+	if perr != nil {
+		return nil, errors.Join(err, perr)
+	}
+	l.until = ep.PreviousUntil
+	return l, nil
+}
+
+func (d *dialLoop) dial(ctx context.Context, i int, cfg transport.DialConfig) (*link, error) {
 	n, ep := d.node, d.endpoints[i]
 	dctx, cancel := context.WithTimeout(ctx, n.opts.DialTimeout)
 	defer cancel()
-	tl, err := ep.Dialer.Dial(dctx, ep.Address, ep.Config)
+	tl, err := ep.Dialer.Dial(dctx, ep.Address, cfg)
 	if err != nil {
 		return nil, err
 	}
-	l := n.addLink(d.id, tl, true, ep.Transport, i, ep.Config.Shaping)
+	l := n.addLink(d.id, tl, true, ep.Transport, i, cfg.Shaping)
 	select {
 	case <-l.upCh:
 	case <-l.done: // at the latest DialTimeout from now
@@ -180,7 +207,12 @@ func (d *dialLoop) carry(l *link) int {
 			l.close("its transport reports it "+h.String(), nil)
 			continue
 		}
-		if i, why := d.better(l, h); why != "" {
+		if !l.until.IsZero() && time.Until(l.until) <= previousEndsEarly {
+			old := l
+			if l = d.move(old, old.endpoint, "its previous credential ends"); l == old {
+				l.close("its previous credential ended", nil)
+			}
+		} else if i, why := d.better(l, h); why != "" {
 			l = d.move(l, i, why)
 		}
 		check.Reset(jitter(checkEvery))

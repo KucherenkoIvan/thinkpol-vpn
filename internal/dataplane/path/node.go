@@ -158,6 +158,10 @@ type Endpoint struct {
 	Dialer    transport.Dialer
 	Address   string
 	Config    transport.DialConfig
+	// Previous, until PreviousUntil (zero: none), is dialed where Config isn't
+	// answered: the far end may still have the map before the credential changed.
+	Previous      transport.DialConfig
+	PreviousUntil time.Time
 }
 
 // NextHops are adjacent nodes in priority order; one may be the destination
@@ -347,10 +351,12 @@ func (n *Node) pruneLocked() {
 func sameEndpoints(a, b []Endpoint) bool {
 	return slices.EqualFunc(a, b, func(x, y Endpoint) bool {
 		return x.Transport == y.Transport && sameDialer(x.Dialer, y.Dialer) && x.Address == y.Address &&
-			bytes.Equal(x.Config.Credential, y.Config.Credential) &&
-			bytes.Equal(x.Config.Settings, y.Config.Settings) &&
-			x.Config.Shaping == y.Config.Shaping
+			sameConfig(x.Config, y.Config) && sameConfig(x.Previous, y.Previous) && x.PreviousUntil.Equal(y.PreviousUntil)
 	})
+}
+
+func sameConfig(x, y transport.DialConfig) bool {
+	return bytes.Equal(x.Credential, y.Credential) && bytes.Equal(x.Settings, y.Settings) && x.Shaping == y.Shaping
 }
 
 // Dialers of a type == can't compare are never the same, so their links are

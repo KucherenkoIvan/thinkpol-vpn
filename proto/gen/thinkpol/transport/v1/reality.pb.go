@@ -40,9 +40,13 @@ type RealityListenSettings struct {
 	// in seconds, which is also how long a sealed session id is remembered
 	// against replays. 0 means the default, five minutes, which is also the
 	// most.
-	TimeWindowS   uint32 `protobuf:"varint,4,opt,name=time_window_s,json=timeWindowS,proto3" json:"time_window_s,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	TimeWindowS uint32 `protobuf:"varint,4,opt,name=time_window_s,json=timeWindowS,proto3" json:"time_window_s,omitempty"`
+	// The key before private_key, 32 bytes, or empty: hellos sealed to either
+	// are served. It admits nobody by itself: that is the short id's, which
+	// has an end date.
+	PreviousPrivateKey []byte `protobuf:"bytes,5,opt,name=previous_private_key,json=previousPrivateKey,proto3" json:"previous_private_key,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *RealityListenSettings) Reset() {
@@ -101,6 +105,13 @@ func (x *RealityListenSettings) GetTimeWindowS() uint32 {
 		return x.TimeWindowS
 	}
 	return 0
+}
+
+func (x *RealityListenSettings) GetPreviousPrivateKey() []byte {
+	if x != nil {
+		return x.PreviousPrivateKey
+	}
+	return nil
 }
 
 // Settings of the dialing end of a reality link: a device's endpoint.
@@ -209,13 +220,14 @@ var File_thinkpol_transport_v1_reality_proto protoreflect.FileDescriptor
 
 const file_thinkpol_transport_v1_reality_proto_rawDesc = "" +
 	"\n" +
-	"#thinkpol/transport/v1/reality.proto\x12\x15thinkpol.transport.v1\"\x97\x01\n" +
+	"#thinkpol/transport/v1/reality.proto\x12\x15thinkpol.transport.v1\"\xc9\x01\n" +
 	"\x15RealityListenSettings\x12\x1f\n" +
 	"\vprivate_key\x18\x01 \x01(\fR\n" +
 	"privateKey\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12!\n" +
 	"\fserver_names\x18\x03 \x03(\tR\vserverNames\x12\"\n" +
-	"\rtime_window_s\x18\x04 \x01(\rR\vtimeWindowS\"w\n" +
+	"\rtime_window_s\x18\x04 \x01(\rR\vtimeWindowS\x120\n" +
+	"\x14previous_private_key\x18\x05 \x01(\fR\x12previousPrivateKey\"w\n" +
 	"\x13RealityDialSettings\x12\x1f\n" +
 	"\vserver_name\x18\x01 \x01(\tR\n" +
 	"serverName\x12\x1d\n" +

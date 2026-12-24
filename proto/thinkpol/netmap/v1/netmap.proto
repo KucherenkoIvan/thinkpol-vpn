@@ -283,6 +283,20 @@ message Endpoint {
   // The MTU of the network under the link, IP header included, when the
   // map knows it; 0 for the transport's default.
   uint32 link_mtu = 6;
+  // What to dial the same address with while the far end still has the map
+  // before the credential changed.
+  PreviousCredential previous = 7;
+}
+
+// PreviousCredential is what a link's credential was before the latest
+// change of the space's secrets. An older node that ignores it only lacks
+// the way back.
+message PreviousCredential {
+  bytes credential = 1;
+  // On an Endpoint, the settings that went with it; empty on an InboundLink.
+  bytes settings = 2;
+  // Unix seconds: both ends drop it then, without a new map.
+  int64 until = 3;
 }
 
 message InboundLink {
@@ -302,6 +316,8 @@ message InboundLink {
   bytes shaping = 6;
   // The MTU of the network under the link, as on an Endpoint.
   uint32 link_mtu = 7;
+  // Accepted beside credential.
+  PreviousCredential previous = 9;
 
   // Was peer_kind, before peer_server.
   reserved 2;

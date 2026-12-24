@@ -72,24 +72,24 @@ type helloCheck struct {
 }
 
 // check: a nil serves is any space.
-func (c helloCheck) check(ls listenSettings, record []byte, lookup func(shortID) (transport.PeerLink, bool), serves func(transport.Identity) bool) (shortID, transport.Identity, transport.StreamVerdict) {
+func (c helloCheck) check(ls listenSettings, record []byte, lookup func(shortID) (transport.PeerLink, bool), serves func(transport.Identity) bool) (sealedHello, transport.Identity, transport.StreamVerdict) {
 	h, sh, ok := ls.openHello(record)
 	if !ok {
-		return shortID{}, transport.Identity{}, transport.StreamUnknown
+		return sealedHello{}, transport.Identity{}, transport.StreamUnknown
 	}
 	pl, ok := lookup(sh.shortID)
 	if !ok {
-		return shortID{}, transport.Identity{}, transport.StreamUnknown
+		return sealedHello{}, transport.Identity{}, transport.StreamUnknown
 	}
 	if serves != nil && !serves(pl.Peer) {
-		return sh.shortID, pl.Peer, transport.StreamUnserved
+		return sh, pl.Peer, transport.StreamUnserved
 	}
 	now := c.t.now()
 	if !transport.FreshWithin(sh.sent, now, ls.window) || c.start.Refuses(sh.sent, now) {
-		return sh.shortID, pl.Peer, transport.StreamStale
+		return sh, pl.Peer, transport.StreamStale
 	}
 	if c.replay != nil && !c.replay.admit(pl.Peer.Space, sh.shortID, h.sessionID, sh.sent, now) {
-		return sh.shortID, pl.Peer, transport.StreamReplayed
+		return sh, pl.Peer, transport.StreamReplayed
 	}
-	return sh.shortID, pl.Peer, transport.StreamRouted
+	return sh, pl.Peer, transport.StreamRouted
 }

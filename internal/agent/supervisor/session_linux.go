@@ -143,6 +143,7 @@ func (sn *session) serve() error {
 				return sn.stuck("listeners", err)
 			}
 		case <-countersTick.C:
+			sn.sup.shared.dropExpired()
 			// For the worker's telemetry; skipped when the socket is full.
 			if m, err := ipc.CountersMessage(sn.sup.shared.counters(transport.SpaceID(sn.w.space))); err == nil {
 				_ = sn.control.TrySend(m)
