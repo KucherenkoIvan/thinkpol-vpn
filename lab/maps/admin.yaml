@@ -1,0 +1,42 @@
+# The space that the admin app's test opens and edits: two servers with an exit
+# each, and three devices with a link to both. Development tooling; the format is
+# in `tpol-admin map spec`.
+space:
+  name: home
+
+nodes:
+  - name: server-1
+    kind: server
+    endpoints:
+      - udp://${SERVER_1_IPV4}:4500
+    ingress: true
+    relay: true
+    egress: true
+  - name: server-2 # the far one
+    kind: server
+    endpoints:
+      - udp://${SERVER_2_IPV4}:4500
+    ingress: true
+    relay: true
+    egress: true
+  - name: device-a
+    kind: device
+  - name: device-b
+    kind: device
+  - name: device-c
+    kind: device
+
+paths:
+  - [device-a, server-1]
+  - [device-a, server-2]
+  - [device-b, server-1]
+  - [device-b, server-2]
+  - [device-c, server-1]
+  - [device-c, server-2]
+
+rules:
+  - default -> chain:near
+
+chains:
+  - {name: near, exit: server-1}
+  - {name: far, exit: server-2}
