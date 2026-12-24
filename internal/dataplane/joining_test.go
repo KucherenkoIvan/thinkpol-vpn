@@ -141,16 +141,22 @@ func TestAPlaceEndsByItself(t *testing.T) {
 		first.hears(t, join.Kept)
 		first.stop()
 		<-first.stopped
+		_, changed := s.Server.Waiting()
 		bubble.Pass(8 * 24 * time.Hour)
-		if waiting, _ := s.Server.Waiting(); len(waiting) != 0 {
-			t.Error("a request still waits after its place's end")
-		}
 		late := askToJoin(t, s, "laptop")
 		late.hears(t, join.Ended)
 		late.stop()
 		<-late.stopped
 
 		s.Server.DropExpired()
+		select {
+		case <-changed:
+		default:
+			t.Error("the admin isn't told that a request is gone")
+		}
+		if waiting, _ := s.Server.Waiting(); len(waiting) != 0 {
+			t.Error("a request still waits after its place's end")
+		}
 		m := askToJoin(t, s, "laptop")
 		bubble.Pass(time.Minute)
 		if len(m.answers) != 0 {

@@ -457,13 +457,15 @@ func (e *Engine) Inbound(transportName string) transport.Peers {
 	return t
 }
 
-// DropExpired drops the inbound links whose time is over. Call it now and then.
+// DropExpired drops the inbound links whose time is over, and the requests of ended
+// places. Call it now and then.
 func (e *Engine) DropExpired() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, t := range e.inbound {
 		t.DropExpired()
 	}
+	e.waiting.dropEnded()
 }
 
 // Status holds no network addresses but the overlay's, and nothing quoted from

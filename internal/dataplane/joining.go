@@ -40,13 +40,23 @@ func (w *waitingRoom) follow(s netmap.Section) []netmap.NodeID {
 		}
 	}
 	w.section = s
+	w.dropLocked()
+	return decided
+}
+
+func (w *waitingRoom) dropEnded() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.dropLocked()
+}
+
+func (w *waitingRoom) dropLocked() {
 	for id := range w.kept {
-		if p, ok := placeOf(&s, id); !ok || p.Declined {
+		if p, ok := placeOf(&w.section, id); !ok || p.Declined || !time.Now().Before(p.Until) {
 			delete(w.kept, id)
 			w.changedLocked()
 		}
 	}
-	return decided
 }
 
 func (w *waitingRoom) changedLocked() {
@@ -127,17 +137,14 @@ func (w *waitingRoom) answerNodeLocked(id netmap.NodeID, ask join.Ask) (join.Ans
 }
 
 // Waiting is the sealed requests of the machines that wait for the admin, by
-// place. Its channel is closed once they change (one whose place ends goes without
-// that).
+// place. Its channel is closed once they change.
 func (e *Engine) Waiting() (map[netmap.NodeID][join.SealedSize]byte, <-chan struct{}) {
 	w := e.waiting
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	out := make(map[netmap.NodeID][join.SealedSize]byte, len(w.kept))
 	for id, ask := range w.kept {
-		if p, ok := placeOf(&w.section, id); ok && time.Now().Before(p.Until) {
-			out[id] = ask.Sealed
-		}
+		out[id] = ask.Sealed
 	}
 	return out, w.changed
 }

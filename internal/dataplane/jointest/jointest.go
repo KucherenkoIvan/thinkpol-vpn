@@ -179,10 +179,3 @@ func (s *Space) Decline() {
 	s.section.Places = places
 	s.apply()
 }
-
-// Remove takes the place out of the server's map without a word.
-func (s *Space) Remove() {
-	s.t.Helper()
-	s.section.Places = nil
-	s.apply()
-}
