@@ -121,8 +121,9 @@ message WatchServersResponse {
   string server = 1;
   // The map it runs.
   uint64 map_version = 2;
-  // Who waits there, in no order. One that the server's map has decided on
-  // is gone from here.
+  // Who waits there, in no order. One that the server's map has decided on, or
+  // whose place has ended, is gone from here; after the server restarts so is
+  // everyone, until each has asked again.
   repeated WaitingRequest waiting = 3;
 }
 

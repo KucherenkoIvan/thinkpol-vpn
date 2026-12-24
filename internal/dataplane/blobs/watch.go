@@ -139,7 +139,7 @@ func quiet(c net.Conn) {
 	}
 }
 
-// AskAgain asks every server watched anew: a neighbor came up, so the server may
+// AskAgain asks every server watched anew: a neighbor's link came up, so the server may
 // have restarted, or this node slept, and the open questions may be lost.
 func (s *Service) AskAgain() {
 	s.mu.Lock()
@@ -171,11 +171,14 @@ func (s *Service) WatchServer(ctx context.Context, server netmap.NodeID, got fun
 			case <-turn.Done():
 			}
 		}()
+		var n ServerNews
 		news, err := s.askNews(turn, p, server, have)
+		if err == nil {
+			n, err = decodeNews(news)
+		}
 		pause := time.Second/2 + rand.N(time.Second) // what comes at once is told at once
 		switch {
 		case err == nil:
-			n, _ := decodeNews(news) // checked by askNewsAt
 			got(n)
 			have, wait = sha256.Sum256(news), 0
 		case turn.Err() != nil:
@@ -252,6 +255,5 @@ func (s *Service) askNewsAt(ctx context.Context, iface string, local netip.Addr,
 	if sha256.Sum256(news) == have {
 		return nil, fmt.Errorf("%w: the same news again", errProtocol)
 	}
-	_, err = decodeNews(news)
-	return news, err
+	return news, nil
 }

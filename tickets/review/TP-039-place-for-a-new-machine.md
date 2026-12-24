@@ -27,6 +27,9 @@ The admin can give somebody a link instead of three files. This is the server's 
 - A request lost with a server's restart: the waiting machine sends it again.
 - A server that only another server links to restarts: nothing tells the admin's device, so it asks again when a neighbor of its own comes up, or with the next map.
 - More than two programs watching one server from one device end each other's questions by turns, and each hears later.
+- A machine that is connected when its link ends isn't told: the server cuts it off. It knows the end date from its link.
+- Over `udp`, a second machine that asks just while the first one connects again can make the first hear "already used", once: they share the place's one link. The admin declines and makes a new link.
+- Somebody with the link of an approved machine can draw its sealed traffic for 7 days (RR101).
 
 ## Done when
 In the lab a place in the map lets a test program with the link leave a request, a second one is told "already used", the admin's machine reads it, and after the next map the first program is told it was approved. With a wrong or expired secret the server answers as its camouflage site.
@@ -43,3 +46,4 @@ In the lab a place in the map lets a test program with the link leave a request,
 - 2026-12-24 backlog → in-progress — owner: agent-place, branch: tp-039-place
 - 2026-12-24 the contract is ready: `join` (link, request, answers, code), places in `netmap`, the local API's messages; nothing calls them yet. Design corrected: a declined place stays in the map, marked, until its end date, and a link has about 250 characters
 - 2026-12-24 the server's half: a place authenticates in the inbound table as such, the path layer takes only a request from it, the engine keeps and answers it; the admin's device keeps one question open at each server on port 4717; `HandInMap` and `WatchServers` in the local API. Found in the lab: over `udp` a server can restart without its neighbors noticing, so a request and an open question were lost for good; the frame numbers now tell
+- 2026-12-25 in-progress → review — built; both reviews answered. Not verified: a whole join with the real joining machine and the admin app (TP-362, TP-363), and nothing here has run on a real network
