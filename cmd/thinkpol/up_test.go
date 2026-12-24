@@ -57,6 +57,9 @@ func m0Node(t *testing.T, node string) (dir, keys string) {
 	keys, mapFile := filepath.Join(dir, "keys"), filepath.Join(dir, "map.bin")
 	t.Setenv("SERVER_1_IPV4", "192.0.2.10")
 	t.Setenv("SERVER_1_IPV6", "2001:db8::10")
+	// go test caches a pass by the files the test itself opens.
+	readTestFile(t, "../../lab/tools/go.mod")
+	readTestFile(t, "../../lab/maps/m0.yaml")
 	runAdmin(t, "space", "keygen", "-out", keys)
 	mustRunCLI(t, "keygen", "-out", keys, "server-1", "device-a", "device-b")
 	runAdmin(t, "map", "build", "-keys", keys, "-out", mapFile, "../../lab/maps/m0.yaml")

@@ -9,18 +9,10 @@ import (
 	"testing"
 )
 
-// Every node is random, its id too, and its WireGuard key is clamped.
-func TestNodeKeysAreRandom(t *testing.T) {
-	m, err := NewNodeKeys(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	n, _ := NewNodeKeys(nil)
-	if m.ID == n.ID || m.ID.IsZero() || m.Map == n.Map || m.WireGuard == n.WireGuard {
+func TestEveryNodeIsItsOwn(t *testing.T) {
+	m, n := NewNodeKeys(), NewNodeKeys()
+	if m.ID.IsZero() || m.ID == n.ID || m.Map == n.Map || m.WireGuard == n.WireGuard {
 		t.Fatal("two nodes share values")
-	}
-	if m.WireGuard[0]&7 != 0 || m.WireGuard[31]&0x80 != 0 || m.WireGuard[31]&0x40 == 0 {
-		t.Fatal("WireGuard private key not clamped")
 	}
 }
 

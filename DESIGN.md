@@ -76,8 +76,8 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 - **OS specifics** are per-OS files (`_linux.go`, `_darwin.go`, `_windows.go`) inside the package they belong to; there is no separate platform tree.
 - **What the map builder needs too** ([thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), the control plane; `netmap`, `keyfile`, `lists`, `linksettings`) sits at the top, where another repository can import it; the rest is under `internal/`.
 - **Lists** sit outside `dataplane` because both planes use them: built offline (`tpol-admin lists build`), distributed by `dataplane/blobs`, read by the rules.
-- **Dependency direction**: `dataplane`, `netmap` and `lists` import neither `agent` nor go-kernel. The planes meet only through the signed map: this repository never imports thinkpol-admin, but for the lab, which makes its maps with it (`lab/tools`).
-- **Mobile**: everything under `dataplane`, `netmap` and `lists` is pure Go; all of it except `tun`, `egress` and `firewall` builds for Android.
+- **Dependency direction**: `dataplane` and what the map builder needs too import neither `agent` nor go-kernel. The planes meet only through the signed map: this repository never imports thinkpol-admin, but for the lab, which makes its maps with it (`lab/tools`).
+- **Mobile**: everything under `dataplane`, `netmap`, `lists` and `linksettings` is pure Go; all of it except `tun`, `egress` and `firewall` builds for Android.
 
 ## Open questions
 

@@ -5,38 +5,30 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
 	"slices"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
+// NodeKeys never leave the node, except to its own sandboxed workers over their
+// sockets.
 type NodeKeys struct {
 	ID        netmap.NodeID
 	Map       netmap.NodePrivateKey
 	WireGuard netmap.WireGuardPrivateKey
 }
 
-// NewNodeKeys reads crypto/rand when random is nil.
-func NewNodeKeys(random io.Reader) (NodeKeys, error) {
-	if random == nil {
-		random = rand.Reader
-	}
-	var k NodeKeys
+// String keeps the keys out of logs and error messages.
+func (k NodeKeys) String() string   { return "NodeKeys(" + k.ID.String() + ", redacted)" }
+func (k NodeKeys) GoString() string { return k.String() }
+
+func NewNodeKeys() NodeKeys {
+	k := NodeKeys{Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
 	for k.ID.IsZero() {
-		if _, err := io.ReadFull(random, k.ID[:]); err != nil {
-			return NodeKeys{}, err
-		}
+		_, _ = rand.Read(k.ID[:])
 	}
-	for _, b := range [][]byte{k.Map[:], k.WireGuard[:]} {
-		if _, err := io.ReadFull(random, b); err != nil {
-			return NodeKeys{}, err
-		}
-	}
-	k.WireGuard[0] &= 248 // clamped, as `wg genkey` does
-	k.WireGuard[31] = k.WireGuard[31]&127 | 64
-	return k, nil
+	return k
 }
 
 // GenerateNodes makes each node's NodeKeyFile and NodePublicFile in dir, all or
@@ -56,10 +48,7 @@ func GenerateNodes(dir string, names []string) ([]NodeKeys, error) {
 	keys := make([]NodeKeys, len(names))
 	var files []Contents
 	for i, name := range names {
-		k, err := NewNodeKeys(nil)
-		if err != nil {
-			return nil, err
-		}
+		k := NewNodeKeys()
 		keys[i] = k
 		id := k.ID.String()
 		files = append(files,

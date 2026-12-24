@@ -96,13 +96,13 @@ or isn't 0600 (`chmod 600` it).
 (`thinkpol.service.d/`): drop-ins are unsupported, and `thinkpol diag` lists
 any it finds.
 
-The **admin's build machine** holds the `keys/` directory from `tpol-admin
-space keygen` and `thinkpol keygen`: `space.key` (the signing key —
-private), `recovery.key` (offline, never on any machine that runs the
-network; create it with `tpol-admin space keygen -recovery-out <dir>`),
-`space.pub`, and per node `<name>.key` and `<name>.pub`. The spec
-(`spec.yaml`) describing the space lives next to it; `tpol-admin map spec`
-prints its format.
+The **admin's build machine** holds the `keys/` directory: `space.key` (the
+signing key — private), `recovery.key` (offline, never on any machine that
+runs the network) and `space.pub`, from `tpol-admin space keygen
+-recovery-out <dir>`, and every node's `<name>.pub`. A node's keys are made
+on the node, with `thinkpol keygen <name>`: only `<name>.pub` comes here.
+The spec (`spec.yaml`) describing the space lives next to `keys/`;
+`tpol-admin map spec` prints its format.
 
 Never copy `space.key`, `recovery.key` or `link-secrets.json` onto a node: the agent refuses to
 start when it finds a space's private key among its files, and a

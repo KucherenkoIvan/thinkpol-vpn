@@ -45,7 +45,7 @@ func Write(files ...Contents) (err error) {
 		}
 		dirs[dir] = true
 		var b strings.Builder
-		b.WriteString("# thinkpol development keys. " + f.Comment + ".\n")
+		b.WriteString("# thinkpol keys. " + f.Comment + ".\n")
 		for _, field := range f.Layout.fields {
 			v, ok := f.Values[field]
 			if !ok {
