@@ -26,6 +26,7 @@
 //     asked, what follows.
 //   - Diagnose: a snapshot of what the node changed on the host and what
 //     the host shows of it (below).
+//   - HandInMap and WatchServers, for the admin app.
 //
 // Connect and Disconnect bring a device's data plane up and down while the
 // service keeps running and keeps following its space's maps
@@ -65,6 +66,21 @@
 // GetStatus
 // shows the toggles and whether the kill switch is in place as meant.
 //
+// HandInMap takes a map the way one from another node comes
+// ([agent.Node.HandInMap]): checked against the space's key, saved over the map
+// file and picked up from there, on a device and a server alike. Whoever may
+// control the node may call it, since only the space's signature makes a map.
+// Another space's, a damaged one or one this release can't read is refused as
+// map_refused; an older one, or another of the same version, as map_not_newer; the
+// node's own is no refusal, so a caller may repeat itself.
+//
+// WatchServers streams what each server named says of itself
+// ([agent.Node.WatchServers]): the map it runs, and the sealed requests of the
+// machines that wait there to join. It lasts until the caller goes. A server that
+// can't be reached, or a device that is disconnected, is no error: the news comes
+// when it can. More than two callers on one device take a server's two questions
+// from each other (package blobs, "A server's news").
+//
 // # Where the socket is
 //
 // The socket is [agent.Config.APISocket] (-api-socket), by default
@@ -98,7 +114,7 @@
 // LOCAL_PEERCRED on macOS), against the call's level ([Policy]): root and
 // the service's own user may do everything; members of the group see the
 // status and the spaces, control the node (Connect, Disconnect), set the
-// member's toggles (SetSplitTunnel, SetConnectOnBoot, SetKillSwitch, SetAllowLAN) and take the diagnostics without their host parts; the
+// member's toggles (SetSplitTunnel, SetConnectOnBoot, SetKillSwitch, SetAllowLAN) hand in a map, watch servers and take the diagnostics without their host parts; the
 // log is root's only, because its debug lines may quote the map. A call
 // not listed needs everything. On macOS the recorded groups are only those
 // the caller's process got at login, and only the first 16 of those

@@ -407,6 +407,10 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	if up {
 		l.node.opts.Log.Info("link up", l.logAttrs(now)...)
 		l.node.linksChanged()
+		if on := l.node.opts.OnUp; on != nil && !l.nb.place &&
+			!slices.ContainsFunc(l.nb.all(), func(o *link) bool { return o != l && o.up() }) {
+			on(l.nb.id)
+		}
 	}
 }
 

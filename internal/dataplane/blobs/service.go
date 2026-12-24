@@ -126,6 +126,9 @@ type Plan struct {
 	Local []netip.Addr
 	// Listen is empty on a device, which only fetches.
 	Listen []netip.Addr
+	// Waiting, on a server with places, is who waits there (ServerNews); its
+	// channel is closed once that changes.
+	Waiting func() (map[netmap.NodeID]SealedRequest, <-chan struct{})
 	// Interface is the overlay's TUN, to which every socket is bound.
 	Interface string
 	// Skipped is for the log.
@@ -192,6 +195,9 @@ type Service struct {
 	maps        mapState
 	st          Status
 	subscribers []chan struct{}
+	questions   questions
+	// Both are closed, and replaced: at each Update, and by AskAgain.
+	planChanged, askAgain chan struct{}
 
 	wakeFetch, wakeListen, wakeMaps chan struct{}
 }
@@ -207,19 +213,22 @@ func NewOnNet(o Options, n Net) *Service {
 		panic("blobs: a Net sets both Listen and Dial, or neither")
 	}
 	s := &Service{
-		store:      o.Store,
-		limits:     o.Limits.withDefaults(),
-		log:        o.Log,
-		net:        n,
-		want:       map[[32]byte]netmap.BlobRef{},
-		held:       map[[32]byte]netmap.BlobRef{},
-		data:       map[[32]byte][]byte{},
-		failed:     map[[32]byte]bool{},
-		stored:     map[[32]byte]bool{},
-		conns:      map[string]int{},
-		wakeFetch:  make(chan struct{}, 1),
-		wakeListen: make(chan struct{}, 1),
-		wakeMaps:   make(chan struct{}, 1),
+		store:       o.Store,
+		limits:      o.Limits.withDefaults(),
+		log:         o.Log,
+		net:         n,
+		want:        map[[32]byte]netmap.BlobRef{},
+		held:        map[[32]byte]netmap.BlobRef{},
+		data:        map[[32]byte][]byte{},
+		failed:      map[[32]byte]bool{},
+		stored:      map[[32]byte]bool{},
+		conns:       map[string]int{},
+		questions:   questions{},
+		planChanged: make(chan struct{}),
+		askAgain:    make(chan struct{}),
+		wakeFetch:   make(chan struct{}, 1),
+		wakeListen:  make(chan struct{}, 1),
+		wakeMaps:    make(chan struct{}, 1),
 	}
 	s.maps.take = o.TakeMap
 	if s.log == nil {
@@ -290,6 +299,8 @@ func (s *Service) Update(p Plan) {
 	s.wantLocked(p.Want)
 	s.dropUnwantedLocked(previous)
 	s.updateMapLocked()
+	close(s.planChanged)
+	s.planChanged = make(chan struct{})
 }
 
 // peersByAddr gives an address two peers list to the first one.

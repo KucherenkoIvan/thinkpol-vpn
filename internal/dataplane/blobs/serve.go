@@ -283,7 +283,8 @@ func (s *Service) serveConn(ctx context.Context, c net.Conn) {
 		_, _ = c.Write([]byte{byte(statusBusy)})
 		return
 	}
-	defer s.release(key)
+	release := sync.OnceFunc(func() { s.release(key) })
+	defer release()
 
 	var b [requestSize]byte
 	if _, err := io.ReadFull(c, b[:]); err != nil {
@@ -291,6 +292,11 @@ func (s *Service) serveConn(ctx context.Context, c net.Conn) {
 	}
 	if q, ok := decodeMapRequest(b); ok {
 		s.serveMap(ctx, c, remote, key, q)
+		return
+	}
+	if q, ok := decodeWatchRequest(b); ok {
+		release() // it may stay open for days
+		s.serveWatch(ctx, c, remote, key, q)
 		return
 	}
 	req, rest, ok := s.findBlob(c, b)

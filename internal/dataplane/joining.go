@@ -1,7 +1,6 @@
 package dataplane
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"net/netip"
@@ -127,25 +126,19 @@ func (w *waitingRoom) answerNodeLocked(id netmap.NodeID, ask join.Ask) (join.Ans
 	return join.Answer{Outcome: join.Approved, Approval: a}, true
 }
 
-// WaitingRequest is a machine's that waits for the admin at a place.
-type WaitingRequest struct {
-	Place  netmap.NodeID
-	Sealed [join.SealedSize]byte
-}
-
-// Waiting's are sorted by place, and its channel is closed once they change (one
-// whose place ends goes without that).
-func (e *Engine) Waiting() ([]WaitingRequest, <-chan struct{}) {
+// Waiting is the sealed requests of the machines that wait for the admin, by
+// place. Its channel is closed once they change (one whose place ends goes without
+// that).
+func (e *Engine) Waiting() (map[netmap.NodeID][join.SealedSize]byte, <-chan struct{}) {
 	w := e.waiting
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	out := make([]WaitingRequest, 0, len(w.kept))
+	out := make(map[netmap.NodeID][join.SealedSize]byte, len(w.kept))
 	for id, ask := range w.kept {
 		if p, ok := placeOf(&w.section, id); ok && time.Now().Before(p.Until) {
-			out = append(out, WaitingRequest{Place: id, Sealed: ask.Sealed})
+			out[id] = ask.Sealed
 		}
 	}
-	slices.SortFunc(out, func(a, b WaitingRequest) int { return bytes.Compare(a.Place[:], b.Place[:]) })
 	return out, w.changed
 }
 

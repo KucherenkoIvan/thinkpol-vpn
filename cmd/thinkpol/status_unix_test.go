@@ -35,8 +35,9 @@ import (
 // serves only the status: anything else fails the test, so `status` is
 // seen to read the service's state and nothing more.
 type statusNode struct {
-	t  *testing.T
-	st agent.Status
+	localapi.Node // the calls no command makes
+	t             *testing.T
+	st            agent.Status
 }
 
 func (n *statusNode) Status() agent.Status { return n.st }

@@ -33,6 +33,22 @@
 // ends after its revocations. Re-compiling the rules outside an Apply
 // (SetRules) records nothing.
 //
+// # Machines that ask to join
+//
+// A place in the section ([netmap.Place]) becomes an inbound credential whose
+// identity says so (transport.Identity.Place), in the same table as the links',
+// so a supervisor passes such a connection on and a wrong or ended secret gets the
+// camouflage like anyone's. It has no link budget and no route. The path layer
+// takes nothing but a request from it (package path, "Machines that ask to join");
+// the engine keeps the first request at each place in memory ([Engine.Waiting]) and
+// answers from the section alone: by the place, or, when a map has made the place's
+// id a peer, by whether the peer has the asking machine's key. A map that changes a
+// place's answer makes the engine close the machine's connection, and the machine
+// asks again. This does it even when the map takes the old secret away too: the
+// machine then hears nothing any more, as the holder of any removed secret.
+//
+// [AskToJoin] is the machine's end; package jointest has a server for its tests.
+//
 // # The overlay's MTU
 //
 // Each link's budget ([LinkBudgets]) is what it leaves after the

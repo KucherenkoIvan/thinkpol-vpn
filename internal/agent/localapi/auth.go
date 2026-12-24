@@ -53,6 +53,8 @@ var methodAccess = map[string]Access{
 	localapiv1.LocalService_SetKillSwitch_FullMethodName:    AccessControl,
 	localapiv1.LocalService_SetAllowLAN_FullMethodName:      AccessControl,
 	localapiv1.LocalService_Diagnose_FullMethodName:         AccessControl,
+	localapiv1.LocalService_HandInMap_FullMethodName:        AccessControl,
+	localapiv1.LocalService_WatchServers_FullMethodName:     AccessControl,
 	localapiv1.LocalService_TailLogs_FullMethodName:         AccessAdmin,
 }
 

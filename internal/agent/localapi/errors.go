@@ -62,6 +62,11 @@ var (
 	ErrKillSwitchNotEnforced = Error{code: "kill_switch_not_enforced"}
 	// ErrKillSwitchOverlayRoutes: refused with nothing stored.
 	ErrKillSwitchOverlayRoutes = Error{code: "kill_switch_overlay_routes"}
+	// ErrMapRefused: not the space's, or damaged.
+	ErrMapRefused = Error{code: "map_refused"}
+	// ErrMapNotNewer: an older map than the node's, or another of its version.
+	ErrMapNotNewer = Error{code: "map_not_newer"}
+	ErrUnknownNode = Error{code: "unknown_node"}
 	// ErrServiceDown: nothing listens at the socket. Found by the client, never
 	// sent.
 	ErrServiceDown = Error{code: "service_down"}
@@ -98,6 +103,9 @@ var refusals = []struct {
 	{ErrStartFailed, codes.FailedPrecondition, "starting the data plane failed at step %q", true},
 	{ErrKillSwitchNotEnforced, codes.FailedPrecondition, "the setting is kept, but the kill switch is not enforced: %s", true},
 	{ErrKillSwitchOverlayRoutes, codes.FailedPrecondition, "this device routes the overlay alone (config.json's mode \"network\"): a kill switch would refuse everything outside it, so it can't be turned on", false},
+	{ErrMapRefused, codes.FailedPrecondition, "not a map this node can use: another space's, or damaged", false},
+	{ErrMapNotNewer, codes.FailedPrecondition, "the node has a newer map, or another one with the same version", false},
+	{ErrUnknownNode, codes.InvalidArgument, "no such node in this node's map", false},
 	{ErrServiceDown, codes.Unavailable, "the thinkpol service is not running", false},
 	{ErrServiceNotAnswering, codes.Unavailable, "the thinkpol service is not answering", false},
 	{ErrServiceRestarted, codes.Unavailable, "the thinkpol service came up while diag read the host", false},
