@@ -31,6 +31,8 @@ TP-223's lab measured that a censor counting TLS records in each direction sees 
 ## Notes
 - Owner, 2026-11-16: "Real fix: random cover records in both directions … this as a new ticket".
 - Browser-like shaping was scheduled after the MVP (owner, 2026-11-07); the owner sets this ticket's milestone.
+- From the owner's feature request of 2026-12-24: cover records the size of HTTP/2 control frames (about 30 to 45 bytes on the wire: WINDOW_UPDATE, PING, SETTINGS ACK), WireGuard's handshake messages padded to random sizes, at a random rate first or tied to the traffic (a small record after every so many KB received). Weigh it together with the number of records: browsing through the tunnel writes 896 records down where a browser writes 105 (transports.md, TP-338), and cover records add to that.
 
 ## Log
 - 2026-11-16 created in backlog (owner decisions on the M2 rhythm findings)
+- 2026-12-24 note from the owner's feature request on idle links and cover records
