@@ -7,7 +7,7 @@ stream: clients
 repo: thinkpol-vpn
 size: M
 depends_on: []
-refs: [R10, docs/design/milestones.md]
+refs: [R10]
 owner: ""
 branch: ""
 ---
