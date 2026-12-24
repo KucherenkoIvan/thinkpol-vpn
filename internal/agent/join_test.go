@@ -346,6 +346,10 @@ func TestAMachineJoinsByALink(t *testing.T) {
 		if err := n.StopJoin(); !errors.Is(err, ErrAlreadyInSpace) {
 			t.Errorf("a member's join: %v", err)
 		}
+		// Whoever closed the window and asks again reads how it ended.
+		if p, _, err := n.JoinProgress(); err != nil || p.State != JoinJoined {
+			t.Errorf("a member's progress: %+v, %v", p, err)
+		}
 	})
 }
 
@@ -633,6 +637,20 @@ func TestAMapTheLinkDoesntVouchForIsNotTaken(t *testing.T) {
 	})
 }
 
+// Whoever stops the service is waiting for its end, not for a node's start.
+func TestAStopWhileItSavesIsAStop(t *testing.T) {
+	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
+		m.start()
+		m.record.saved = m.stop
+		m.join(s)
+		m.reaches(JoinWaiting)
+		s.publish(s.request())
+		m.reaches(JoinJoined)
+		m.halt()
+		m.isMember(s)
+	})
+}
+
 func TestStopJoinForgetsTheLink(t *testing.T) {
 	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
 		m.start()
@@ -641,6 +659,12 @@ func TestStopJoinForgetsTheLink(t *testing.T) {
 		if p, err := m.n.Join(JoinRequest{Link: s.text(), Overlay: true}); err != nil || p.State != JoinWaiting || p.Code != code {
 			t.Errorf("the same link again: %+v, %v", p, err)
 		}
+		// What a crash before the map was saved leaves.
+		if err := os.MkdirAll(m.cfg.spaceDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(m.cfg.spaceDir(), NodeKeyFile), nodeKeyText(s.b), 0o600)
+		writeFile(t, filepath.Join(m.cfg.spaceDir(), TrustFile), trustText(s.trust()), 0o600)
 		if err := m.n.StopJoin(); err != nil {
 			t.Fatal(err)
 		}

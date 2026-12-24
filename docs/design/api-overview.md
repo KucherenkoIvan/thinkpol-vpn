@@ -209,8 +209,8 @@ There is no captive-portal pause (owner, 2026-11-12): behind a portal the member
 
 | Surface | Behaviour |
 |---|---|
-| `thinkpol join <link>`, local API `Join`, `WatchJoin` | asks to join ([control plane](control-plane.md#a-device-joins-by-a-link)) and shows how it goes: the six digits to read out while it waits, then how it ended. The service does the work, over restarts too, so closing the command stops nothing, and `thinkpol join` alone shows it again. `-overlay=false`, `-tunnel=false` (not both) and `-name` say what to ask for. Exit 0 once joined; 1 when the link was declined, already used or expired, or the service stopped. The access group may call it |
-| `thinkpol join -cancel`, local API `StopJoin` | stops and forgets the link; the request stays at the server until the link ends |
+| `thinkpol join <link>`, local API `Join`, `WatchJoin` | asks to join ([control plane](control-plane.md#a-device-joins-by-a-link)) and shows how it goes: the six digits to read out while it waits, then how it ended. The service does the work, over restarts too, so closing the command stops nothing, and `thinkpol join` alone shows it again, after it has joined too. `-overlay=false`, `-tunnel=false` (not both) and `-name` say what to ask for. Exit 0 once joined; 1 when the link was declined, already used or expired, or the service stopped. The access group may call it |
+| `thinkpol join -cancel`, local API `StopJoin` | stops and forgets the link, and any keys a crash left without a map; the request stays at the server until the link ends |
 | `up` without a space | `status` says `space: none yet: thinkpol join <link> joins one`, health `no_space`, or `joining` with a link; `spaces` prints nothing; `connect` and every setting are refused (`no_space`, 1) |
 | refusals of `Join` | 64: `bad_link`, `nothing_asked`, `bad_name`. 1: `already_in_space` (the message says how to leave it), `config_differs` (a `config.json` with the other mode, or without the link's transport: a join never changes one), `server_mode`; `not_joining` for `WatchJoin` without a link |
 | after joining | connected; connect-on-boot stays off, as on any device |

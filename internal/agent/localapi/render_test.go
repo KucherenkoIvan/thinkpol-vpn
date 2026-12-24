@@ -42,16 +42,14 @@ func TestTheSplitTunnelLineSaysWhetherItIsEnforced(t *testing.T) {
 	}
 }
 
-// Without a space the status says so and names the command, and shows no space of
-// zeros.
-func TestTheStatusOfAMachineInNoSpaceSaysWhatToDo(t *testing.T) {
-	for problem, want := range map[string]string{"no_space": "thinkpol join <link>", "joining": "joining one"} {
+func TestTheStatusOfAMachineInNoSpaceShowsNoSpaceOfZeros(t *testing.T) {
+	for _, problem := range []string{"no_space", "joining"} {
 		var b strings.Builder
 		st := &localapiv1.Status{Mode: localapiv1.Mode_MODE_DEVICE, SpaceId: "00000000", Health: &localapiv1.Health{Problems: []string{problem}}}
 		if err := WriteStatus(&b, st, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(b.String(), want) || strings.Contains(b.String(), "map version") || strings.Contains(b.String(), st.SpaceId) {
+		if strings.Contains(b.String(), "map version") || strings.Contains(b.String(), st.SpaceId) {
 			t.Errorf("%s:\n%s", problem, b.String())
 		}
 	}

@@ -28,6 +28,10 @@ Whoever gets a link pastes it into `tpol join`, reads out six digits, and is con
 - A machine that is already in a space: refused, with the way to leave it.
 - A link opened by a click: with the tray app (TP-050); it hands the link to the same call.
 - Servers: later.
+- A machine that is on but offline from before the link's end until more than ten minutes after it, and approved meanwhile: it says the link has expired; the admin sends a new one. Going on would leave a truly dead link "connecting" for days.
+- A link pasted in the second or two in which its server takes a new map: it may be called expired. Pasting it again works.
+- The same link with other switches while it is being joined by: nothing changes, as the server has the first request; the command's help says to cancel and ask for a new link.
+- A kill switch left on by an earlier space whose directory was deleted without `service uninstall`: joining may not get out. Nothing leaks; `thinkpol rollback` clears it.
 
 ## Done when
 In the lab, on a network with loss and delay: a machine with nothing but the binary and a link joins, shows the same code as the admin's side, and reaches another machine by name after the approval. The same after the service, the server or both restarted in between. Declined, expired and already used links each say so.

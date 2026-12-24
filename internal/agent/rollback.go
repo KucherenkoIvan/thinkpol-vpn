@@ -89,11 +89,10 @@ func (r *RollbackReport) err() error {
 
 // nextStart is what a service's next start does after a rollback, for the report.
 // idle: the map makes the node a server and its config.json a device, which
-// carries nothing then and leaves the host alone. noSpace: it waits for a link. err: the node's settings can't
-// be read, so none of it is known.
+// carries nothing then and leaves the host alone. err: the node's settings can't
+// be read, so none of it is known. A machine in no space has a device's zero one.
 type nextStart struct {
 	server, idle, network bool
-	noSpace               bool
 	killSwitch            bool
 	err                   error
 }
@@ -104,7 +103,7 @@ func readNextStart(cfg Config) nextStart {
 		return nextStart{err: err}
 	}
 	if OutsideSpace(cfg) {
-		return nextStart{noSpace: true}
+		return nextStart{}
 	}
 	st, err := LoadState(cfg)
 	if err != nil {
@@ -156,7 +155,7 @@ func (r *RollbackReport) recordLine() string {
 		return "recorded: disconnected, as this boot's connect choice; a server's start doesn't read it"
 	case r.RecordErr != nil:
 		line := fmt.Sprintf("NOT RECORDED: this boot's connect choice: %v; a service's next start in this boot may connect", r.RecordErr)
-		if r.next.network || r.next.idle || r.next.noSpace {
+		if r.next.network || r.next.idle {
 			return line
 		}
 		return line + " and put the kill switch back"
@@ -183,11 +182,8 @@ func (r *RollbackReport) directLine() string {
 			"its toggle is on (`thinkpol kill-switch off` once the agent runs)"
 	}
 	why := "the kill switch's toggle is off"
-	switch {
-	case r.next.network:
+	if r.next.network {
 		why = "network mode has no kill switch"
-	case r.next.noSpace:
-		why = "the machine is in no space"
 	}
 	return direct + ", and stays so at a service's next start in this boot: " + why
 }

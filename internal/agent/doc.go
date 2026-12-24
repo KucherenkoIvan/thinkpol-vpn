@@ -488,7 +488,7 @@
 // days after one.
 //
 // A device in a space refuses Join. Leaving is by hand: uninstall the service,
-// delete the space directory, install it again.
+// which removes its binary too, delete the space directory, and install it again.
 //
 // # A node's files
 //

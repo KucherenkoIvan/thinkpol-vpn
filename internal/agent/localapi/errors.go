@@ -115,7 +115,7 @@ var refusals = []struct {
 	{ErrKillSwitchOverlayRoutes, codes.FailedPrecondition, "this device routes the overlay alone (config.json's mode \"network\"): a kill switch would refuse everything outside it, so it can't be turned on", false},
 	{ErrNoSpace, codes.FailedPrecondition, "this machine isn't in a space yet: `thinkpol join <link>` joins one", false},
 	{ErrAlreadyInSpace, codes.FailedPrecondition, "this machine is already in a space. To leave it: `thinkpol service uninstall`, delete " +
-		filepath.Join(agent.DefaultDataDir, agent.SpaceDir) + ", `thinkpol service install`", false},
+		filepath.Join(agent.DefaultDataDir, agent.SpaceDir) + ", then install thinkpol again as the first time", false},
 	{ErrNotJoining, codes.FailedPrecondition, "this machine isn't joining a space: `thinkpol join <link>` starts it", false},
 	{ErrBadLink, codes.InvalidArgument, "this isn't a whole join link: copy it again, from thinkpol:// to its end", false},
 	{ErrNothingAsked, codes.InvalidArgument, "-overlay and -tunnel are both off: leave at least one on", false},

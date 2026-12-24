@@ -250,10 +250,12 @@ func (n *Newcomer) write(f joinFile) error {
 	return d.write(JoinFile, data)
 }
 
-func removeJoinFile(dir string) error {
+func removeJoinFile(dir string) error { return removeTrusted(dir, JoinFile) }
+
+func removeTrusted(dir, name string) error {
 	d, err := openTrustedDir(dir)
 	if err == nil {
-		err = d.remove(JoinFile)
+		err = d.remove(name)
 		_ = d.Close()
 	}
 	if errors.Is(err, fs.ErrNotExist) {
@@ -345,7 +347,15 @@ func (n *Newcomer) StopJoin() error {
 	if n.joining != nil && n.joining.progress.State == JoinJoined {
 		return ErrAlreadyInSpace
 	}
-	if err := removeJoinFile(n.none.cfg.DataDir); err != nil {
+	cfg := n.none.cfg
+	// Keys that a crash left without a map would keep the next start from running;
+	// the link goes last, so that one more crash changes nothing.
+	for _, name := range []string{NodeKeyFile, TrustFile} {
+		if err := removeTrusted(cfg.spaceDir(), name); err != nil {
+			return err
+		}
+	}
+	if err := removeJoinFile(cfg.DataDir); err != nil {
 		return err
 	}
 	n.replaceLocked(nil)
@@ -387,11 +397,11 @@ func (n *Newcomer) run(ctx context.Context) error {
 		n.mu.Unlock()
 		state := n.pursue(work, j)
 		cancel()
+		if ctx.Err() != nil { // even if it has just joined: the next start is a node's
+			return nil
+		}
 		if state == JoinJoined {
 			return ErrJoined
-		}
-		if ctx.Err() != nil {
-			return nil
 		}
 	}
 }
@@ -679,10 +689,8 @@ func (n *Newcomer) save(j *joining, keys NodeKeys, m *netmap.Map) error {
 		return context.Canceled
 	}
 	cfg, log := n.none.cfg, n.none.logs
-	if cfg.builtin {
-		if err := writeJoinedConfig(cfg.ConfigPath, j.file.Tunnel); err != nil && !errors.Is(err, fs.ErrExist) {
-			return err
-		}
+	if err := writeJoinedConfig(cfg.ConfigPath, j.file.Tunnel); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
 	}
 	if keepsConnect(cfg) {
 		if err := n.none.plat.ConnectRecord.Save(true); err != nil {
@@ -764,7 +772,10 @@ func (*Newcomer) WatchServers(context.Context, []netmap.NodeID, func(netmap.Node
 func (n *Node) Join(JoinRequest) (JoinProgress, error) { return JoinProgress{}, n.StopJoin() }
 
 func (n *Node) JoinProgress() (JoinProgress, <-chan struct{}, error) {
-	return JoinProgress{}, nil, ErrNotJoining
+	if n.Mode() == ModeServer {
+		return JoinProgress{}, nil, ErrServerMode
+	}
+	return JoinProgress{State: JoinJoined}, nil, nil
 }
 
 func (n *Node) StopJoin() error {

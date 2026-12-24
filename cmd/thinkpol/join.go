@@ -18,7 +18,8 @@ func init() {
 		path: "join",
 		args: "[-socket path] [-name name] [-overlay=false] [-tunnel=false] <link> | [-socket path] [-cancel]",
 		summary: "ask to join a space by a link, and show the six digits to compare with whoever sent it; " +
-			"the service goes on when this command is closed, and `thinkpol join` alone shows how it goes",
+			"the service goes on when this command is closed, and `thinkpol join` alone shows how it goes. " +
+			"The same link with other flags changes nothing: -cancel, and ask for a new one",
 		run: runJoin,
 	})
 }

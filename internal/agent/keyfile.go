@@ -60,23 +60,15 @@ func keyFields(path string, data []byte, layout keyfile.File) (map[string]string
 type NodeKeys = keyfile.NodeKeys
 
 func nodeKeyText(k NodeKeys) []byte {
-	return keyText("# This node's keys: private, they never leave it", keyfile.NodeKey(), map[keyfile.Field]string{
+	return keyfile.NodeKey().Text("This node's own: private, they never leave it", map[keyfile.Field]string{
 		keyfile.NodeID(): k.ID.String(), keyfile.MapPrivateKey(): hex.EncodeToString(k.Map[:]), keyfile.WireGuardPrivateKey(): hex.EncodeToString(k.WireGuard[:]),
 	})
 }
 
 func trustText(t netmap.Trust) []byte {
-	return keyText("# The space's public keys: every map is verified with them", keyfile.SpacePublic(), map[keyfile.Field]string{
+	return keyfile.SpacePublic().Text("The space's public ones: every map is verified with them", map[keyfile.Field]string{
 		keyfile.SpaceID(): t.SpaceID.String(), keyfile.SigningPublicKey(): hex.EncodeToString(t.SigningKey), keyfile.RecoveryPublicKey(): hex.EncodeToString(t.RecoveryKey),
 	})
-}
-
-func keyText(comment string, layout keyfile.File, values map[keyfile.Field]string) []byte {
-	out := []byte(comment + "\n")
-	for _, f := range layout.Fields() {
-		out = fmt.Appendf(out, "%s: %q\n", f.Name, f.Format(values[f]))
-	}
-	return out
 }
 
 func parseNodeKeys(path string, data []byte) (NodeKeys, error) {
