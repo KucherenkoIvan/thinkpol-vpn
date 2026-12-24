@@ -447,6 +447,40 @@ func TestPeersOfferingRubbishAreBounded(t *testing.T) {
 	})
 }
 
+// The map that comes while a server is still being asked about the last one is
+// offered to that server too.
+func TestAMapThatComesDuringAQuestionIsOffered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, tn := newMapSpace(t), blobstest.New()
+		device := startMapNode(t, tn, 3, false, s.build(t, 1), 1)
+		offered, answer := make(chan uint64, 8), make(chan struct{})
+		tn.Fake(t, netip.AddrPortFrom(overlay(1), Port), func(c net.Conn) {
+			var b [requestSize]byte
+			if _, err := io.ReadFull(c, b[:]); err != nil {
+				return
+			}
+			q, _ := decodeMapRequest(b)
+			offered <- q.version
+			<-answer
+			_, _ = c.Write([]byte{byte(statusSame)})
+		})
+		device.runs(s.build(t, 2))
+		if got := <-offered; got != 2 {
+			t.Fatalf("version %d offered first", got)
+		}
+		device.runs(s.build(t, 3))
+		close(answer)
+		select {
+		case got := <-offered:
+			if got != 3 {
+				t.Errorf("version %d offered next, want 3", got)
+			}
+		case <-time.After(time.Hour):
+			t.Error("version 3 was never offered")
+		}
+	})
+}
+
 // Two devices that offer the same map at the same moment are both served, and the
 // node gets it once.
 func TestAMapHandedOverTwiceIsTakenOnce(t *testing.T) {

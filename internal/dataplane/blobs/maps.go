@@ -185,10 +185,12 @@ func (s *Service) askAboutMap(ctx context.Context, peer Peer) {
 	p, m := s.plan, &s.maps
 	mp, envelope := m.peers[peer.ID], m.envelope
 	q := mapRequest{have: m.have, version: m.version, size: uint64(len(m.envelope))}
-	s.mu.Unlock()
 	if mp == nil {
+		s.mu.Unlock()
 		return
 	}
+	mp.at = time.Time{} // before asking: a new map meanwhile sets it anew
+	s.mu.Unlock()
 	err := errNoSource
 	for _, addr := range peer.Addrs {
 		if local, ok := sourceFor(p.Local, addr); ok {
@@ -201,7 +203,6 @@ func (s *Service) askAboutMap(ctx context.Context, peer Peer) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	mp.at = time.Time{}
 	// One that told another version is asked until it tells this one: it may
 	// have lost the map it took.
 	if err != nil || mp.told != 0 && mp.told != m.version {
@@ -292,7 +293,7 @@ func (s *Service) serveMap(ctx context.Context, c net.Conn, remote netip.Addr, k
 		}
 		return
 	case statusSend:
-		defer s.mapIn(key)
+		defer s.releaseMap(key)
 		if _, err := c.Write([]byte{byte(statusSend)}); err != nil {
 			return
 		}
@@ -307,8 +308,8 @@ func (s *Service) serveMap(ctx context.Context, c net.Conn, remote netip.Addr, k
 	_, _ = c.Write([]byte{byte(answer)})
 }
 
-// answerMap with statusSend takes one of the maxMapsIn places, which mapIn gives
-// back.
+// answerMap with statusSend takes one of the maxMapsIn places, which
+// releaseMap gives back.
 func (s *Service) answerMap(key string, q mapRequest) (status, []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -330,7 +331,7 @@ func (s *Service) answerMap(key string, q mapRequest) (status, []byte) {
 	return statusSend, nil
 }
 
-func (s *Service) mapIn(key string) {
+func (s *Service) releaseMap(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.maps.in, key)
