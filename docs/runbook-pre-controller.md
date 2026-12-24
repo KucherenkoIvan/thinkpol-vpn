@@ -369,6 +369,8 @@ Copy it by hand to
   now this is the way for any change, in the order below;
 - a server that no device has as a peer: one that every path only passes
   through (the ends of a path in the spec are peers);
+- a server only reached through another one, if it was down while the map
+  spread and `thinkpol status` still shows the old version once it is back;
 - a machine that can reach none of its servers;
 - a machine whose log says it couldn't save the newer map.
 

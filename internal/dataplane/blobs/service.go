@@ -48,9 +48,6 @@ type Limits struct {
 	// DialTimeout's default leaves room for WireGuard's handshake. IdleTimeout
 	// bounds any wait for the other end during a transfer.
 	DialTimeout, IdleTimeout time.Duration
-	// MapWait is the longest a device waits before it asks a server about a
-	// map: the wait is drawn, so that devices don't all ask at once.
-	MapWait time.Duration
 }
 
 func (l Limits) withDefaults() Limits {
@@ -80,7 +77,6 @@ func (l Limits) withDefaults() Limits {
 	defDur(&l.ListenRetry, 5*time.Second)
 	defDur(&l.DialTimeout, 15*time.Second)
 	defDur(&l.IdleTimeout, 30*time.Second)
-	defDur(&l.MapWait, 10*time.Second)
 	l.RetryMax = max(l.RetryMax, l.RetryMin)
 	return l
 }

@@ -117,13 +117,16 @@
 //   - every peer, when a server on the way that is no peer tells a newer
 //     version: that one can't hand it over, those behind it may.
 //
-// It asks one at a time, the first time after a wait drawn from a fifth of
-// [Limits].MapWait to all of it (2 to 10 s), so that devices that heard at once
-// don't ask at once. Each further question to a peer waits twice as long as the
-// one before, without a limit, until the device's own map changes. That is the
-// retry (a server that was away gets the map no later after its return than it
-// was away) and the bound on a neighbor that lies about its version: in a day
-// it costs about a dozen questions.
+// It asks one at a time, the first time after a wait of 2 to 10 s, drawn, so that
+// devices that heard at once don't ask at once. Each further question to a peer
+// waits twice as long as the one before, without a limit, until the device's own
+// map changes. That is the retry and the bound on a neighbor that lies about its
+// version: in a day it costs about a dozen questions. A neighbor that was away,
+// having told nothing between two failed questions, starts over at 2 to 10 s
+// with the first version it tells. A server behind another tells nothing, so it
+// gets the map no later after its return than it was away; and not at all if
+// every device that knew it lacks the map restarted or reconnected meanwhile,
+// since none asks at its start whom it can't hear.
 //
 // A server takes a map from at most two peers at once, one each, of at most
 // [netmap.MaxEnvelopeSize]; past that it is busy. What it sends counts against

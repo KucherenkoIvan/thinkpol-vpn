@@ -214,6 +214,23 @@ func TestAServerThatWasAwayIsOfferedTheMap(t *testing.T) {
 	})
 }
 
+// One the device has a link to says that it is back, and needn't wait that long.
+func TestANeighborThatWasAwayIsOfferedTheMapAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, tn := newMapSpace(t), blobstest.New()
+		d3 := startMapNode(t, tn, 3, false, s.build(t, 1), 1)
+		d3.MapVersionHeard(netmap.NodeID{1}, 1)
+		d3.runs(s.build(t, 2))
+		bubble.Pass(8 * time.Hour)
+		s1 := startMapNode(t, tn, 1, true, s.build(t, 1), 3)
+		d3.MapVersionHeard(s1.id(), 1)
+		bubble.Pass(time.Minute)
+		if got := s1.takes(); !slices.Equal(got, []uint64{2}) {
+			t.Errorf("the server took %v, want version 2", got)
+		}
+	})
+}
+
 // bad are the envelopes that no node running version 2 of s takes.
 func bad(t *testing.T, s *mapSpace) map[string][]byte {
 	t.Helper()
@@ -291,7 +308,7 @@ func offer(t *testing.T, tn *blobstest.Net, from, to netip.Addr, version uint64,
 }
 
 // serveMaps is a raw server that answers any question with envelope's (nil: it has
-// nothing to give).
+// nothing to give; empty: it hangs up).
 func serveMaps(t *testing.T, tn *blobstest.Net, n byte, asked *atomic.Int32, envelope func() []byte) {
 	tn.Fake(t, netip.AddrPortFrom(overlay(n), Port), func(c net.Conn) {
 		var req [requestSize]byte
@@ -302,6 +319,9 @@ func serveMaps(t *testing.T, tn *blobstest.Net, n byte, asked *atomic.Int32, env
 		b := envelope()
 		if b == nil {
 			_, _ = c.Write([]byte{byte(statusSame)})
+			return
+		}
+		if len(b) == 0 {
 			return
 		}
 		head := [responseHeaderSize]byte{byte(statusOK)}
@@ -355,9 +375,9 @@ func TestOnlyAPeerGetsAMapOrHandsOneIn(t *testing.T) {
 }
 
 // A neighbor that tells a new, higher version in every message and has nothing, or
-// rubbish, to give costs ever fewer questions, and keeps no map from another one.
+// rubbish, to give, or hangs up, costs ever fewer questions, and keeps no map from another one.
 func TestAFalseVersionCostsFewQuestions(t *testing.T) {
-	for name, gives := range map[string][]byte{"nothing": nil, "rubbish": bytes.Repeat([]byte{7}, 1000)} {
+	for name, gives := range map[string][]byte{"nothing": nil, "no answer": {}, "rubbish": bytes.Repeat([]byte{7}, 1000)} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s, tn := newMapSpace(t), blobstest.New()

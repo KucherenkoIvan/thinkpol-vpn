@@ -300,7 +300,6 @@ func (r *runner) start(ctx context.Context) error {
 	}
 	// The engine owns all openPorts opened now: its Close takes them down.
 	undo = undoStack{func() { _ = engine.Close() }, closeResolver}
-	engine.SetMapVersion(r.follow.cur.Header().Version)
 	if err := engine.Apply(ctx, r.follow.section); err != nil {
 		step := engine.Status().LastApplyError
 		undo.run()
@@ -832,7 +831,8 @@ func (r *runner) updateBlobs() {
 
 func (r *runner) applied() {
 	r.updateBlobs()
-	// Told once the plan has the map: the neighbors may ask for it.
+	// Told once the plan has the map: the neighbors may ask for it, and what
+	// they told a start before now went unheard. The answers bring it again.
 	r.engine.SetMapVersion(r.follow.cur.Header().Version)
 	st := r.engine.Status()
 	attrs := []any{"version", r.follow.cur.Header().Version, "node", r.dp.Keys.ID, "ipv4", r.follow.section.Node.IPv4,

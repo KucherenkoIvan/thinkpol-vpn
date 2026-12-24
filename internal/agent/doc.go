@@ -469,9 +469,8 @@
 // node refuses.
 //
 // `thinkpol up` reads and watches the map and won't start without a valid
-// one; whoever provisions or updates the node puts it there. Not yet: the node
-// replacing it atomically whenever it takes a newer map from the network
-// (TP-037).
+// one: whoever provisions the node puts the first there, and the node replaces
+// it with the newer ones its peers hand over.
 //
 // A server only reads its seeds: the lists of its space that provisioning put
 // there, which the supervisor reads when it sends them to a worker (one sealed

@@ -3,6 +3,7 @@ package blobs
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -17,6 +18,9 @@ import (
 // one that offers rubbish leaves room for another, and both together are held in
 // memory.
 const maxMapsIn = 2
+
+// mapWait is the longest a device waits before it first asks a peer.
+const mapWait = 10 * time.Second
 
 // mapState is guarded by the service's mu.
 type mapState struct {
@@ -40,6 +44,8 @@ type mapPeer struct {
 	told uint64        // the version its latest probe or reply carried
 	at   time.Time     // when to ask it (zero: no need)
 	wait time.Duration // before the latest question; doubles
+	// gone: the latest question failed, and it told nothing since the one before.
+	gone bool
 }
 
 func (s *Service) updateMapLocked() {
@@ -83,14 +89,14 @@ func (s *Service) offerAllLocked() {
 
 func (s *Service) askLaterLocked(mp *mapPeer) {
 	if mp.at.IsZero() {
-		mp.wait = max(2*mp.wait, s.limits.MapWait/5+rand.N(s.limits.MapWait*4/5))
+		mp.wait = max(2*mp.wait, mapWait/5+rand.N(mapWait*4/5))
 		mp.at = time.Now().Add(mp.wait)
 	}
 }
 
 // MapVersionHeard takes a neighbor's word for the version it runs. It is a hint:
 // a wrong one costs a question, and each question to a peer waits twice as long
-// as the one before, until the node's own map changes.
+// as the one before, until the node's own map changes or the peer was gone.
 func (s *Service) MapVersionHeard(from netmap.NodeID, version uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -101,6 +107,9 @@ func (s *Service) MapVersionHeard(from netmap.NodeID, version uint64) {
 	}
 	if mp != nil {
 		mp.told = version
+		if mp.gone {
+			mp.at, mp.wait, mp.gone = time.Time{}, 0, false
+		}
 	}
 	switch {
 	case version > m.have && mp != nil:
@@ -209,6 +218,7 @@ func (s *Service) askAboutMap(ctx context.Context, peer Peer) {
 		s.askLaterLocked(mp)
 	}
 	if err != nil {
+		mp.gone, mp.told = mp.told == 0, 0
 		s.log.Debug("map not exchanged with a peer", "peer", peer.ID, "again_in", mp.wait, "err", err)
 	}
 }
@@ -255,6 +265,9 @@ func readStatus(conn net.Conn) (status, error) {
 
 func (s *Service) takeMap(envelope []byte, from string) bool {
 	m, err := s.snapshot().Map.Next(envelope)
+	if errors.Is(err, netmap.ErrNotNewer) {
+		return false // another peer's came first
+	}
 	if err != nil {
 		s.count(func(st *Status) { st.Rejected++ })
 		s.log.Warn("map refused: a peer sent something else than a newer map of the space", "peer", from, "err", err)
@@ -272,9 +285,7 @@ func (s *Service) takeMap(envelope []byte, from string) bool {
 	}
 	if err := s.maps.take(envelope); err != nil {
 		s.log.Error("a newer map from a peer wasn't taken: this node keeps its map", "version", version, "peer", from, "err", err)
-		return true
 	}
-	s.log.Info("newer map taken from a peer", "version", version, "peer", from)
 	return true
 }
 

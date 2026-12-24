@@ -3,9 +3,11 @@ package agent
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -15,6 +17,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs/blobstest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
@@ -133,6 +138,27 @@ func TestTheSupervisorsNodeChecksAWorkersMap(t *testing.T) {
 	}
 }
 
+// startWorkerNode runs server a as its worker does; what it is handed goes to handed.
+// idle zero is fastPaths'.
+func startWorkerNode(t *testing.T, s *testSpace, reg *transport.Registry, tn *blobstest.Net, version uint64, idle path.Range, handed chan []byte) *runningNode {
+	t.Helper()
+	config, err := DecodeWorkerConfig(s.workerConfig(t, s.a, version))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newRunningNode()
+	base := a.dataPlane(reg, NodeKeys{}, nil)
+	base.tuning.blobOptions = blobs.Options{Limits: fastBlobs}
+	if idle != (path.Range{}) {
+		base.tuning.path.IdleDefault = idle
+	}
+	base.Namespace.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
+	dp := workerDataPlane(base, config, base.Log, worker.NewSeeds(), func(b []byte) error { handed <- b; return nil })
+	dp.Map, dp.Maps, dp.Inbound = s.verified(t, version), a.maps, DirectInbound(reg)
+	a.run(t, dp)
+	return a
+}
+
 // Server a runs as in its worker, device b as a node does, over a real path layer:
 // whichever has the newer map, the other takes it, from the version in the probes.
 func TestAServerAndADeviceBringEachOtherTheNewerMap(t *testing.T) {
@@ -143,18 +169,8 @@ func TestAServerAndADeviceBringEachOtherTheNewerMap(t *testing.T) {
 				_, reg := memoryRegistry(t)
 				tn := blobstest.New()
 
-				config, err := DecodeWorkerConfig(s.workerConfig(t, s.a, 1))
-				if err != nil {
-					t.Fatal(err)
-				}
-				a := newRunningNode()
-				base := a.dataPlane(reg, NodeKeys{}, nil)
-				base.tuning.blobOptions = blobs.Options{Limits: fastBlobs}
-				base.Namespace.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
 				handed := make(chan []byte, 8)
-				dpA := workerDataPlane(base, config, base.Log, worker.NewSeeds(), func(b []byte) error { handed <- b; return nil })
-				dpA.Map, dpA.Maps, dpA.Inbound = s.verified(t, 1), a.maps, DirectInbound(reg)
-				a.run(t, dpA)
+				a := startWorkerNode(t, s, reg, tn, 1, path.Range{}, handed)
 
 				b := newRunningNode()
 				dp := b.dataPlane(reg, s.b, s.verified(t, 1))
@@ -185,4 +201,60 @@ func TestAServerAndADeviceBringEachOtherTheNewerMap(t *testing.T) {
 			})
 		})
 	}
+}
+
+// linkedFirst is an interface that takes until the node's first link is up to
+// configure.
+type linkedFirst struct {
+	netcfg.Configurator
+	slog.Handler
+	up   chan struct{}
+	once sync.Once
+}
+
+func (l *linkedFirst) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "link up" {
+		l.once.Do(func() { close(l.up) })
+	}
+	return l.Handler.Handle(ctx, r)
+}
+func (l *linkedFirst) Apply(context.Context, netcfg.Config) error {
+	<-l.up
+	return nil
+}
+func (l *linkedFirst) Watch(context.Context) (<-chan struct{}, error) {
+	return nil, errors.ErrUnsupported
+}
+func (l *linkedFirst) Close() error { return nil }
+
+// A device that was away while the map spread, and is busy from its first moment,
+// still learns that its server runs a newer one.
+func TestADeviceBusyFromItsStartTakesTheNewerMap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		tn := blobstest.New()
+		idle := path.Range{Min: 20 * time.Second, Max: 30 * time.Second}
+		startWorkerNode(t, s, reg, tn, 2, idle, nil)
+
+		b := newRunningNode()
+		dp := b.dataPlane(reg, s.b, s.verified(t, 1))
+		dp.tuning.path.IdleDefault = idle
+		taken := make(chan []byte, 8)
+		dp.Blobs = blobs.NewOnNet(blobs.Options{Log: dp.Log, Limits: fastBlobs, TakeMap: func(b []byte) error { taken <- b; return nil }},
+			blobs.Net{Listen: tn.Listen, Dial: tn.Dial})
+		l := &linkedFirst{Handler: dp.Log.Handler(), up: make(chan struct{})}
+		dp.Namespace.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) { return l, nil }
+		dp.Log = slog.New(l)
+		b.run(t, dp)
+		a4, _ := overlay(1)
+		b4, _ := overlay(2)
+		for range 600 {
+			b.ping(t, b4, a4)
+			bubble.Pass(100 * time.Millisecond)
+		}
+		if len(taken) != 1 {
+			t.Errorf("the device took %d maps in a busy minute, want the server's", len(taken))
+		}
+	})
 }
