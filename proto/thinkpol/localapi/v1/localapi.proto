@@ -5,7 +5,9 @@ syntax = "proto3";
 // (docs/design/desktop-client.md "Desktop client"). Nothing in it is a public address, a key
 // or a secret (PRD S1, S4): nodes and spaces are opaque ids (hex),
 // addresses are the overlay's, and what failed is named from fixed
-// vocabularies. The exception is Diagnose's host parts, root's only.
+// vocabularies. The exceptions: Diagnose's host parts, root's only, and
+// what a caller hands in or passes on to the admin app, sealed or not:
+// Join's link, HandInMap's map, a WaitingRequest.
 //
 // Who may call what is the service's: the socket's directory admits root
 // and the `thinkpol` group; every call checks the caller's credentials
@@ -65,6 +67,118 @@ service LocalService {
   // group gets the parts without public addresses; the rest are root's,
   // and the group's snapshot marks them unreadable.
   rpc Diagnose(DiagnoseRequest) returns (DiagnoseResponse);
+
+  // HandInMap gives the node a map, as if another node had passed it on:
+  // checked against the node's space and signing key, saved, and picked up
+  // within seconds. The map's signature protects it, not who calls.
+  // Handing in the map the node already has succeeds. FAILED_PRECONDITION
+  // "map_refused" for one that isn't the space's or is damaged,
+  // "map_not_newer" for an older one, or another of the same version.
+  rpc HandInMap(HandInMapRequest) returns (HandInMapResponse);
+  // WatchServers asks servers, through the tunnel, which map they run and
+  // who waits to join there, and sends each server's answer when it first
+  // comes and whenever it changes, until the client goes away or the
+  // service stops. A server that doesn't answer sends nothing. For the
+  // admin app, on a device. FAILED_PRECONDITION "server_mode" on a server,
+  // INVALID_ARGUMENT "unknown_node" for an id the node's map doesn't have.
+  rpc WatchServers(WatchServersRequest) returns (stream WatchServersResponse);
+
+  // Join asks to join a space by a link (docs/design/control-plane.md "A
+  // device joins by a link") and returns at once. The service goes on with
+  // it until it is over or StopJoin, whoever watches. The same link again
+  // changes nothing; another one replaces it. INVALID_ARGUMENT "bad_link",
+  // "nothing_asked" (neither the overlay nor the tunnel) or "bad_name";
+  // FAILED_PRECONDITION "already_in_space" or "server_mode".
+  rpc Join(JoinRequest) returns (JoinResponse);
+  // WatchJoin sends how the joining goes at once, then on every change; it
+  // ends after a state that is final, or when the service stops.
+  // FAILED_PRECONDITION "not_joining" without a Join.
+  rpc WatchJoin(WatchJoinRequest) returns (stream WatchJoinResponse);
+  // StopJoin gives the joining up and forgets the link. The request stays
+  // on the server until the link ends. Without a Join it does nothing.
+  rpc StopJoin(StopJoinRequest) returns (StopJoinResponse);
+}
+
+message HandInMapRequest {
+  // The whole signed envelope.
+  bytes map = 1;
+}
+
+message HandInMapResponse {
+  uint64 version = 1;
+}
+
+message WatchServersRequest {
+  // Node ids; at least one.
+  repeated string servers = 1;
+}
+
+// One server's answer, which replaces its earlier one.
+message WatchServersResponse {
+  string server = 1;
+  // The map it runs.
+  uint64 map_version = 2;
+  // Who waits there, in no order. One that the server's map has decided on
+  // is gone from here.
+  repeated WaitingRequest waiting = 3;
+}
+
+message WaitingRequest {
+  // The id its place has in the map.
+  string place = 1;
+  // Only the admin app's key opens it (join.OpenRequest).
+  bytes sealed = 2;
+}
+
+message JoinRequest {
+  string link = 1;
+  // What the machine's user wants it to be called; empty for the host's
+  // name.
+  string name = 2;
+  // Reach the space's machines and be reached by them.
+  bool overlay = 3;
+  // Internet traffic through the space.
+  bool tunnel = 4;
+}
+
+message JoinResponse {
+  JoinProgress progress = 1;
+}
+
+message WatchJoinRequest {}
+
+message WatchJoinResponse {
+  JoinProgress progress = 1;
+}
+
+message StopJoinRequest {}
+
+message StopJoinResponse {}
+
+message JoinProgress {
+  JoinState state = 1;
+  // The six digits to compare with the admin (`417 702`); empty until they
+  // are computed.
+  string code = 2;
+  // When the link ends.
+  google.protobuf.Timestamp until = 3;
+}
+
+enum JoinState {
+  JOIN_STATE_UNSPECIFIED = 0;
+  // On the way to the link's server; retried until the link ends.
+  JOIN_STATE_CONNECTING = 1;
+  // The server keeps the request, and the admin hasn't decided.
+  JOIN_STATE_WAITING = 2;
+  // Fetching the first map through the tunnel.
+  JOIN_STATE_APPROVED = 3;
+  // The rest are final.
+  JOIN_STATE_JOINED = 4;
+  // Another machine used the link.
+  JOIN_STATE_USED = 5;
+  JOIN_STATE_DECLINED = 6;
+  // The link has ended, or this machine's clock is wrong.
+  JOIN_STATE_ENDED = 7;
 }
 
 message GetStatusRequest {}

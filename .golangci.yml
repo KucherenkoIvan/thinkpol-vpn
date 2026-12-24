@@ -49,6 +49,7 @@ linters:
             - "**/internal/netmap/**"
             - "**/internal/lists/**"
             - "**/internal/shaping/**"
+            - "**/join/**"
             - "**/internal/agent/**"
           deny:
             - pkg: github.com/KucherenkoIvan/thinkpol-vpn/internal/features
@@ -63,6 +64,7 @@ linters:
             - "**/internal/netmap/**"
             - "**/internal/lists/**"
             - "**/internal/shaping/**"
+            - "**/join/**"
           deny:
             - pkg: github.com/KucherenkoIvan/thinkpol-vpn/internal/agent
               desc: the agent drives the data plane; the data plane, the map and the lists never import it
@@ -91,6 +93,7 @@ linters:
             - "**/internal/netmap/**"
             - "**/internal/lists/**"
             - "**/internal/shaping/**"
+            - "**/join/**"
           deny:
             - pkg: github.com/KucherenkoIvan/go-kernel
               desc: the data plane, the map and the lists stay free of go-kernel
@@ -129,6 +132,23 @@ linters:
           deny:
             - pkg: github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap
               desc: only internal/netmap encodes or decodes the map; use its types
+        # what a link leads to, between a server, a new machine and the admin app
+        join-schema-only-in-join:
+          list-mode: lax
+          files:
+            - $all
+            - "!**/join/**"
+          deny:
+            - pkg: github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/join
+              desc: only join encodes or decodes links, requests and answers; use its types
+        # the admin app imports it
+        join-without-data-plane:
+          list-mode: lax
+          files:
+            - "**/join/**"
+          deny:
+            - pkg: github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane
+              desc: join is shared with the admin app, which has no data plane
         # development tooling: hand-made maps are cmd/thinkpol's `dev`
         # commands only; nodes read keys and maps with their own code
         devmap-only-in-cmd:

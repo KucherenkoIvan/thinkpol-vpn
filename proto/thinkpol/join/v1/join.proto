@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+// How a machine that is not in a space yet asks to join it
+// (docs/design/control-plane.md "A device joins by a link"). Only the join
+// package reads or writes it (depguard enforces this).
+package thinkpol.join.v1;
+
+// Link is what thinkpol://join/ carries, in base64url without padding. Every
+// field but shaping is required.
+message Link {
+  // The server's address and port, as netip.AddrPort marshals them.
+  bytes address = 1;
+  // How to dial it, as an Endpoint of the map has it.
+  string transport = 2;
+  // The secret of this one place.
+  bytes credential = 3;
+  bytes settings = 4;
+  bytes shaping = 5;
+  bytes space_id = 6;
+  // The space's Ed25519 key: the machine takes only a map it signed.
+  bytes signing_public_key = 7;
+  // The admin app's X25519 key, which the request is sealed to.
+  bytes admin_public_key = 8;
+  // Unix seconds.
+  int64 until = 9;
+}
+
+// Request is padded and sealed to the admin app (an anonymous NaCl box). The
+// strings are the machine's own words.
+message Request {
+  bytes wireguard_public_key = 1;
+  // The key the machine's map section will be sealed to.
+  bytes map_public_key = 2;
+  string host = 3;
+  string system = 4;
+  // thinkpol's.
+  string version = 5;
+  // The name its user asks for; empty for none.
+  string name = 6;
+  // Reach the space's machines and be reached by them.
+  bool overlay = 7;
+  // Internet traffic through the space.
+  bool tunnel = 8;
+}
+
+// Answer is the server's to a machine that asked, padded to one size.
+message Answer {
+  Outcome outcome = 1;
+  // With OUTCOME_APPROVED only.
+  Approval approval = 2;
+}
+
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  // The request waits for the admin.
+  OUTCOME_KEPT = 1;
+  // Another machine asked first, or has the place.
+  OUTCOME_USED = 2;
+  OUTCOME_APPROVED = 3;
+  OUTCOME_DECLINED = 4;
+  // The place's end date has passed.
+  OUTCOME_ENDED = 5;
+}
+
+// Approval is what the machine needs to open the tunnel to the server, through
+// which it fetches its first map. The link's secret still connects it.
+message Approval {
+  // The machine's own id, and its overlay addresses with their networks'
+  // lengths, as netip.Prefix marshals them.
+  bytes node = 1;
+  bytes address_v4 = 2;
+  bytes address_v6 = 3;
+  // The server: its id, WireGuard key and overlay addresses (as netip.Addr
+  // marshals them).
+  bytes server = 4;
+  bytes server_wireguard_public_key = 5;
+  repeated bytes server_addresses = 6;
+}

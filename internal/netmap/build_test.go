@@ -25,6 +25,7 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 			s.Peers = append([]Peer(nil), s.Peers...)
 			s.Links = append([]Link(nil), s.Links...)
 			s.Inbound = append([]InboundLink(nil), s.Inbound...)
+			s.Places = append([]Place(nil), s.Places...)
 			s.Routes = append([]Route(nil), s.Routes...)
 			s.Blobs = append([]BlobRef(nil), s.Blobs...)
 			s.Rules = append([]Rule(nil), s.Rules...)
@@ -169,6 +170,45 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 			s.Links[0] = Link{Peer: s.Links[0].Peer, Endpoints: []Endpoint{e}}
 		})},
 		{"inbound credential shared", entry(func(s *Section) { s.Inbound[3].Credential = s.Inbound[1].Credential })},
+		// places
+		{"place on a device", device(func(s *Section) { s.Places = f.contents.Recipients[0].Section.Places })},
+		{"place on a server with ingress off", exit(func(s *Section) {
+			s.Places = []Place{{Node: NodeID{7}, Transport: "udp", Credential: []byte("its secret"), Until: time.Unix(1, 0)}}
+		})},
+		{"place for self", entry(func(s *Section) { s.Places[0].Node = entryID })},
+		{"place for nobody", entry(func(s *Section) { s.Places[0].Node = NodeID{} })},
+		{"place for a device of the map", entry(func(s *Section) { s.Places[0].Node = deviceID })},
+		{"place for a node another section names", func(c *Contents) {
+			entry(func(s *Section) { s.Places[0].Node = NodeID{7, 7} })(c)
+			device(func(s *Section) {
+				s.Peers = append(s.Peers, Peer{
+					ID: NodeID{7, 7}, WireGuardKey: WireGuardKey{1}, Addresses: []netip.Addr{netip.MustParseAddr("100.100.77.7")}, Paths: s.Peers[0].Paths,
+				})
+			})(c)
+		}},
+		{"two places for one machine", entry(func(s *Section) { s.Places[1].Node = s.Places[0].Node })},
+		{"places for one machine on two servers", func(c *Contents) {
+			place := f.contents.Recipients[0].Section.Places[0]
+			exit(func(s *Section) { s.Node.AllowIngress = true; s.Places = []Place{place} })(c)
+		}},
+		{"place without a transport", entry(func(s *Section) { s.Places[0].Transport = "" })},
+		{"place without a credential", entry(func(s *Section) { s.Places[0].Credential = nil })},
+		{"place settings too long", entry(func(s *Section) { s.Places[0].Settings = make([]byte, maxSettings+1) })},
+		{"place shaping undecodable", entry(func(s *Section) { s.Places[0].Shaping = []byte("pad=buckets") })},
+		{"place without an end", entry(func(s *Section) { s.Places[0].Until = time.Unix(0, 0) })},
+		{"place with an inbound link's credential", entry(func(s *Section) {
+			s.Places[0].Transport, s.Places[0].Credential = s.Inbound[1].Transport, s.Inbound[1].Credential
+		})},
+		{"place with a previous credential", entry(func(s *Section) {
+			s.Places[0].Transport, s.Places[0].Credential = s.Inbound[1].Transport, s.Inbound[1].Previous.Credential
+		})},
+		{"two places with one credential", entry(func(s *Section) { s.Places[1].Credential = s.Places[0].Credential })},
+		{"too many places", entry(func(s *Section) {
+			s.Places = nil
+			for i := range MaxPlaces + 1 {
+				s.Places = append(s.Places, Place{Node: NodeID{7, byte(i)}, Transport: "udp", Credential: []byte{7, byte(i)}, Until: time.Unix(1, 0)})
+			}
+		})},
 		// routes
 		{"route to self", entry(func(s *Section) { s.Routes = append(s.Routes, Route{Destination: entryID, NextHops: []NodeID{exitID}}) })},
 		{"route to zero", entry(func(s *Section) { s.Routes = append(s.Routes, Route{NextHops: []NodeID{exitID}}) })},

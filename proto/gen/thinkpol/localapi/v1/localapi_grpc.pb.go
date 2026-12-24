@@ -9,7 +9,9 @@
 // (docs/design/desktop-client.md "Desktop client"). Nothing in it is a public address, a key
 // or a secret (PRD S1, S4): nodes and spaces are opaque ids (hex),
 // addresses are the overlay's, and what failed is named from fixed
-// vocabularies. The exception is Diagnose's host parts, root's only.
+// vocabularies. The exceptions: Diagnose's host parts, root's only, and
+// what a caller hands in or passes on to the admin app, sealed or not:
+// Join's link, HandInMap's map, a WaitingRequest.
 //
 // Who may call what is the service's: the socket's directory admits root
 // and the `thinkpol` group; every call checks the caller's credentials
@@ -41,6 +43,11 @@ const (
 	LocalService_SetAllowLAN_FullMethodName      = "/thinkpol.localapi.v1.LocalService/SetAllowLAN"
 	LocalService_TailLogs_FullMethodName         = "/thinkpol.localapi.v1.LocalService/TailLogs"
 	LocalService_Diagnose_FullMethodName         = "/thinkpol.localapi.v1.LocalService/Diagnose"
+	LocalService_HandInMap_FullMethodName        = "/thinkpol.localapi.v1.LocalService/HandInMap"
+	LocalService_WatchServers_FullMethodName     = "/thinkpol.localapi.v1.LocalService/WatchServers"
+	LocalService_Join_FullMethodName             = "/thinkpol.localapi.v1.LocalService/Join"
+	LocalService_WatchJoin_FullMethodName        = "/thinkpol.localapi.v1.LocalService/WatchJoin"
+	LocalService_StopJoin_FullMethodName         = "/thinkpol.localapi.v1.LocalService/StopJoin"
 )
 
 // LocalServiceClient is the client API for LocalService service.
@@ -96,6 +103,34 @@ type LocalServiceClient interface {
 	// group gets the parts without public addresses; the rest are root's,
 	// and the group's snapshot marks them unreadable.
 	Diagnose(ctx context.Context, in *DiagnoseRequest, opts ...grpc.CallOption) (*DiagnoseResponse, error)
+	// HandInMap gives the node a map, as if another node had passed it on:
+	// checked against the node's space and signing key, saved, and picked up
+	// within seconds. The map's signature protects it, not who calls.
+	// Handing in the map the node already has succeeds. FAILED_PRECONDITION
+	// "map_refused" for one that isn't the space's or is damaged,
+	// "map_not_newer" for an older one, or another of the same version.
+	HandInMap(ctx context.Context, in *HandInMapRequest, opts ...grpc.CallOption) (*HandInMapResponse, error)
+	// WatchServers asks servers, through the tunnel, which map they run and
+	// who waits to join there, and sends each server's answer when it first
+	// comes and whenever it changes, until the client goes away or the
+	// service stops. A server that doesn't answer sends nothing. For the
+	// admin app, on a device. FAILED_PRECONDITION "server_mode" on a server,
+	// INVALID_ARGUMENT "unknown_node" for an id the node's map doesn't have.
+	WatchServers(ctx context.Context, in *WatchServersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchServersResponse], error)
+	// Join asks to join a space by a link (docs/design/control-plane.md "A
+	// device joins by a link") and returns at once. The service goes on with
+	// it until it is over or StopJoin, whoever watches. The same link again
+	// changes nothing; another one replaces it. INVALID_ARGUMENT "bad_link",
+	// "nothing_asked" (neither the overlay nor the tunnel) or "bad_name";
+	// FAILED_PRECONDITION "already_in_space" or "server_mode".
+	Join(ctx context.Context, in *JoinRequest, opts ...grpc.CallOption) (*JoinResponse, error)
+	// WatchJoin sends how the joining goes at once, then on every change; it
+	// ends after a state that is final, or when the service stops.
+	// FAILED_PRECONDITION "not_joining" without a Join.
+	WatchJoin(ctx context.Context, in *WatchJoinRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchJoinResponse], error)
+	// StopJoin gives the joining up and forgets the link. The request stays
+	// on the server until the link ends. Without a Join it does nothing.
+	StopJoin(ctx context.Context, in *StopJoinRequest, opts ...grpc.CallOption) (*StopJoinResponse, error)
 }
 
 type localServiceClient struct {
@@ -234,6 +269,74 @@ func (c *localServiceClient) Diagnose(ctx context.Context, in *DiagnoseRequest, 
 	return out, nil
 }
 
+func (c *localServiceClient) HandInMap(ctx context.Context, in *HandInMapRequest, opts ...grpc.CallOption) (*HandInMapResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HandInMapResponse)
+	err := c.cc.Invoke(ctx, LocalService_HandInMap_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *localServiceClient) WatchServers(ctx context.Context, in *WatchServersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchServersResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &LocalService_ServiceDesc.Streams[2], LocalService_WatchServers_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchServersRequest, WatchServersResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type LocalService_WatchServersClient = grpc.ServerStreamingClient[WatchServersResponse]
+
+func (c *localServiceClient) Join(ctx context.Context, in *JoinRequest, opts ...grpc.CallOption) (*JoinResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(JoinResponse)
+	err := c.cc.Invoke(ctx, LocalService_Join_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *localServiceClient) WatchJoin(ctx context.Context, in *WatchJoinRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchJoinResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &LocalService_ServiceDesc.Streams[3], LocalService_WatchJoin_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchJoinRequest, WatchJoinResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type LocalService_WatchJoinClient = grpc.ServerStreamingClient[WatchJoinResponse]
+
+func (c *localServiceClient) StopJoin(ctx context.Context, in *StopJoinRequest, opts ...grpc.CallOption) (*StopJoinResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StopJoinResponse)
+	err := c.cc.Invoke(ctx, LocalService_StopJoin_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // LocalServiceServer is the server API for LocalService service.
 // All implementations must embed UnimplementedLocalServiceServer
 // for forward compatibility.
@@ -287,6 +390,34 @@ type LocalServiceServer interface {
 	// group gets the parts without public addresses; the rest are root's,
 	// and the group's snapshot marks them unreadable.
 	Diagnose(context.Context, *DiagnoseRequest) (*DiagnoseResponse, error)
+	// HandInMap gives the node a map, as if another node had passed it on:
+	// checked against the node's space and signing key, saved, and picked up
+	// within seconds. The map's signature protects it, not who calls.
+	// Handing in the map the node already has succeeds. FAILED_PRECONDITION
+	// "map_refused" for one that isn't the space's or is damaged,
+	// "map_not_newer" for an older one, or another of the same version.
+	HandInMap(context.Context, *HandInMapRequest) (*HandInMapResponse, error)
+	// WatchServers asks servers, through the tunnel, which map they run and
+	// who waits to join there, and sends each server's answer when it first
+	// comes and whenever it changes, until the client goes away or the
+	// service stops. A server that doesn't answer sends nothing. For the
+	// admin app, on a device. FAILED_PRECONDITION "server_mode" on a server,
+	// INVALID_ARGUMENT "unknown_node" for an id the node's map doesn't have.
+	WatchServers(*WatchServersRequest, grpc.ServerStreamingServer[WatchServersResponse]) error
+	// Join asks to join a space by a link (docs/design/control-plane.md "A
+	// device joins by a link") and returns at once. The service goes on with
+	// it until it is over or StopJoin, whoever watches. The same link again
+	// changes nothing; another one replaces it. INVALID_ARGUMENT "bad_link",
+	// "nothing_asked" (neither the overlay nor the tunnel) or "bad_name";
+	// FAILED_PRECONDITION "already_in_space" or "server_mode".
+	Join(context.Context, *JoinRequest) (*JoinResponse, error)
+	// WatchJoin sends how the joining goes at once, then on every change; it
+	// ends after a state that is final, or when the service stops.
+	// FAILED_PRECONDITION "not_joining" without a Join.
+	WatchJoin(*WatchJoinRequest, grpc.ServerStreamingServer[WatchJoinResponse]) error
+	// StopJoin gives the joining up and forgets the link. The request stays
+	// on the server until the link ends. Without a Join it does nothing.
+	StopJoin(context.Context, *StopJoinRequest) (*StopJoinResponse, error)
 	mustEmbedUnimplementedLocalServiceServer()
 }
 
@@ -329,6 +460,21 @@ func (UnimplementedLocalServiceServer) TailLogs(*TailLogsRequest, grpc.ServerStr
 }
 func (UnimplementedLocalServiceServer) Diagnose(context.Context, *DiagnoseRequest) (*DiagnoseResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Diagnose not implemented")
+}
+func (UnimplementedLocalServiceServer) HandInMap(context.Context, *HandInMapRequest) (*HandInMapResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method HandInMap not implemented")
+}
+func (UnimplementedLocalServiceServer) WatchServers(*WatchServersRequest, grpc.ServerStreamingServer[WatchServersResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchServers not implemented")
+}
+func (UnimplementedLocalServiceServer) Join(context.Context, *JoinRequest) (*JoinResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Join not implemented")
+}
+func (UnimplementedLocalServiceServer) WatchJoin(*WatchJoinRequest, grpc.ServerStreamingServer[WatchJoinResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchJoin not implemented")
+}
+func (UnimplementedLocalServiceServer) StopJoin(context.Context, *StopJoinRequest) (*StopJoinResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopJoin not implemented")
 }
 func (UnimplementedLocalServiceServer) mustEmbedUnimplementedLocalServiceServer() {}
 func (UnimplementedLocalServiceServer) testEmbeddedByValue()                      {}
@@ -535,6 +681,82 @@ func _LocalService_Diagnose_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _LocalService_HandInMap_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HandInMapRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LocalServiceServer).HandInMap(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LocalService_HandInMap_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LocalServiceServer).HandInMap(ctx, req.(*HandInMapRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LocalService_WatchServers_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchServersRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(LocalServiceServer).WatchServers(m, &grpc.GenericServerStream[WatchServersRequest, WatchServersResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type LocalService_WatchServersServer = grpc.ServerStreamingServer[WatchServersResponse]
+
+func _LocalService_Join_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(JoinRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LocalServiceServer).Join(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LocalService_Join_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LocalServiceServer).Join(ctx, req.(*JoinRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LocalService_WatchJoin_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchJoinRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(LocalServiceServer).WatchJoin(m, &grpc.GenericServerStream[WatchJoinRequest, WatchJoinResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type LocalService_WatchJoinServer = grpc.ServerStreamingServer[WatchJoinResponse]
+
+func _LocalService_StopJoin_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopJoinRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LocalServiceServer).StopJoin(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LocalService_StopJoin_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LocalServiceServer).StopJoin(ctx, req.(*StopJoinRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // LocalService_ServiceDesc is the grpc.ServiceDesc for LocalService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -578,6 +800,18 @@ var LocalService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "Diagnose",
 			Handler:    _LocalService_Diagnose_Handler,
 		},
+		{
+			MethodName: "HandInMap",
+			Handler:    _LocalService_HandInMap_Handler,
+		},
+		{
+			MethodName: "Join",
+			Handler:    _LocalService_Join_Handler,
+		},
+		{
+			MethodName: "StopJoin",
+			Handler:    _LocalService_StopJoin_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -588,6 +822,16 @@ var LocalService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "TailLogs",
 			Handler:       _LocalService_TailLogs_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchServers",
+			Handler:       _LocalService_WatchServers_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchJoin",
+			Handler:       _LocalService_WatchJoin_Handler,
 			ServerStreams: true,
 		},
 	},

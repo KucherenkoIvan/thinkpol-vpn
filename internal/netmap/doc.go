@@ -58,6 +58,11 @@
 //     peers; the shared secret for a symmetric transport), the link's previous
 //     credential until its end ([PreviousCredential]; a dialer's endpoints have
 //     it too), and per-link transport settings and shaping;
+//   - an entry also gets its places ([Section].Places): what lets a machine
+//     that isn't in the space yet connect and ask to join, and nothing else,
+//     until an end date. A reader refuses one whose id also is a node's in the
+//     section; Build also one that is anybody's in the map, on two servers, or
+//     on a server with ingress off;
 //   - a relay, and only a relay, gets its forwarding table
 //     ([Section].Routes): a reader refuses routes in a section without the
 //     relay role;
