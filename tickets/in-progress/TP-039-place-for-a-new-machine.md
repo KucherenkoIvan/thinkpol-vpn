@@ -39,3 +39,4 @@ In the lab a place in the map lets a test program with the link leave a request,
 - 2026-10-13 docs (TP-062): redemption creates a pending device; approval publishes its section; pending devices expire
 - 2026-12-24 rewritten after the joining design with the owner; the joining machine is TP-362, the admin app's half TP-363
 - 2026-12-24 backlog → in-progress — owner: agent-place, branch: tp-039-place
+- 2026-12-24 the contract is ready: `join` (link, request, answers, code), places in `netmap`, the local API's messages; nothing calls them yet. Design corrected: a declined place stays in the map, marked, until its end date, and a link has about 250 characters
