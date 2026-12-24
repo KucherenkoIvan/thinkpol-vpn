@@ -1,0 +1,42 @@
+---
+id: TP-356
+title: "A new map keeps the links it doesn't change"
+milestone: M4
+area: control-plane/devmap
+stream: administration
+repo: thinkpol-vpn
+size: L
+depends_on: []
+refs: [A5, docs/design/control-plane.md#the-signed-map]
+owner: ""
+branch: ""
+---
+
+## Goal
+An admin changes one thing in the network and only that changes. Today every build of a map makes new secrets for every link, so all links drop, and two nodes on different maps can't connect at all. After this, a link that isn't changed stays up through a new map, and nodes on two maps in a row can always talk to each other. That is what lets a map travel through the network itself (TP-037).
+
+## Decisions
+- **Secrets are reused** (owner, 2026-12-24), with a limit on how many a node holds and for how long. They stay random: they are not calculated from the signing key, which would make that key open every link ever made.
+- The builder remembers them in a private file beside the space's keys (0600, like `space.key`): by the two nodes' ids and the transport, not by names. A server's `reality` listener key is kept there the same way.
+- **New keys for a node** make a new id, so all its links get new secrets. A link or node that leaves the spec leaves the file.
+- **How long:** a secret older than 30 days is replaced by the next map built. The old one still works for 30 more days, then both ends drop it by themselves, without a new map. If no map is built, the current secrets keep working: a network with nobody at the controls doesn't stop.
+- **How many:** a node holds secrets for its own links only, and per link and transport at most two: the current one and the one before it.
+- **Both ends have both.** The dialing end tries the new one first and then the old one at the same address, before the link's next transport. If only the listening end had both, a server that was off during the change could never be reached again with the new map.
+- `thinkpol dev map rotate` replaces every secret now, whatever its age, with the same 30 days for the old ones. While old ones from an earlier change still run, it refuses and says until when, unless forced: a third secret would cut off whoever is still on the first.
+
+## Won't handle
+- A node that is off for longer than the old secret lives can't connect with its old map: it needs the new one by hand.
+- The first map built this way changes every link once, so it is still carried to every node by hand. So is the map after the file is lost.
+- A node's own copy of an old map file elsewhere on its disk (a backup) isn't hunted down.
+
+## Done when
+A device is added to a running network: the links of the others stay up with traffic on them while the new map is applied. A node left on the previous map still connects to nodes on the new one, in both directions, also when that map replaced all secrets. Once the old secrets' time is over, they are refused.
+
+## Notes
+- `internal/devmap/plan.go`: `Secrets`, `makeRealityKeys`, `addLinkSecrets`. A running node already keeps links whose endpoints didn't change (`internal/dataplane/path/node.go`, `Update`).
+- The map needs an end date on a dialer's endpoint and on an inbound link, and a second inbound entry per peer and transport (`inboundWellFormed` refuses it today). `reality`'s listener has one private key today; for 30 days it needs two.
+- A server's root listeners and its workers each read the map: both have to drop an old secret on time.
+- Tests can set the dates; nothing waits 30 days.
+
+## Log
+- 2026-12-24 created in backlog
