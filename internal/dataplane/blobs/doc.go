@@ -147,7 +147,7 @@
 // keepalives: an open question adds nothing to the link's rhythm. The asker asks
 // again after each answer. It can't tell a question the far end has forgotten (the
 // server restarted, this device slept) from one that is still open, so it asks anew
-// when a neighbor comes up ([Service.AskAgain]) and with each new plan, never by the
+// when a neighbor's link comes up ([Service.AskAgain]) and with each new plan, never by the
 // clock. A question that failed goes again after 5 to 10 s, then after twice as long
 // each time, up to 10 to 20 min. A server behind another one that restarts is so
 // asked again only at the next of these.

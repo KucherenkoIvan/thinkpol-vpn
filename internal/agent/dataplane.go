@@ -404,7 +404,7 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		cfg.DNS = dnsResolver{s: resolver, listen: r.dp.tuning.dnsListen, scope: r.dp.RouteScope}
 	}
 	if b := r.dp.Blobs; b != nil {
-		cfg.Path.OnUp = func(path.NodeID) { b.AskAgain() }
+		cfg.Path.OnUp = b.AskAgain
 		cfg.Path.OnVersion = func(from path.NodeID, version uint64) { b.MapVersionHeard(netmap.NodeID(from), version) }
 		// The current map's lists once held, the previous version until then.
 		cfg.Blobs = func(ref netmap.BlobRef) ([]byte, bool) { return b.Get(ref.SHA256) }

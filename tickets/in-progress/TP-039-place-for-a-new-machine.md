@@ -28,6 +28,8 @@ The admin can give somebody a link instead of three files. This is the server's 
 - A server that only another server links to restarts: nothing tells the admin's device, so it asks again when a neighbor of its own comes up, or with the next map.
 - More than two programs watching one server from one device end each other's questions by turns, and each hears later.
 - A machine that is connected when its link ends isn't told: the server cuts it off. It knows the end date from its link.
+- Over `udp`, a second machine that asks just while the first one connects again can make the first hear "already used", once: they share the place's one link. The admin declines and makes a new link.
+- Somebody with the link of an approved machine can draw its sealed traffic for 7 days (RR101).
 
 ## Done when
 In the lab a place in the map lets a test program with the link leave a request, a second one is told "already used", the admin's machine reads it, and after the next map the first program is told it was approved. With a wrong or expired secret the server answers as its camouflage site.

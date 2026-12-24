@@ -525,8 +525,9 @@ type WatchServersResponse struct {
 	Server string                 `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
 	// The map it runs.
 	MapVersion uint64 `protobuf:"varint,2,opt,name=map_version,json=mapVersion,proto3" json:"map_version,omitempty"`
-	// Who waits there, in no order. One that the server's map has decided on
-	// is gone from here.
+	// Who waits there, in no order. One that the server's map has decided on, or
+	// whose place has ended, is gone from here; after the server restarts so is
+	// everyone, until each has asked again.
 	Waiting       []*WaitingRequest `protobuf:"bytes,3,rep,name=waiting,proto3" json:"waiting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
