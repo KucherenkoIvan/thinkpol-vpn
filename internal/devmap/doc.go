@@ -150,7 +150,7 @@
 // leave nodes where neither it nor the next one could reach them through the
 // network isn't built, unless forced (dev map build -force).
 //
-// A map travels between two WireGuard peers, one of them a server, over the
+// A map travels between a device and a server that are WireGuard peers, over the
 // overlay. A path between them works, whichever of the two maps each node has,
 // if both maps have it, its ends keep their IPv4 addresses in the space, and on
 // each link the same end dials and an endpoint stays: for reality, each map's

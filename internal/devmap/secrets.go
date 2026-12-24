@@ -234,8 +234,8 @@ func (b *Built) compare(s *Spec, k Keys, last, next *mapShape, allowCutOff bool)
 	for _, c := range cut {
 		b.CutOff = append(b.CutOff, c.name)
 	}
-	for _, n := range last.Nodes {
-		if !next.hasName(n.Name) {
+	for id, n := range last.Nodes {
+		if _, ok := next.Nodes[id]; !ok && !next.hasName(n.Name) {
 			b.Removed = append(b.Removed, n.Name)
 		}
 	}

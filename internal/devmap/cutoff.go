@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
 )
 
 // mapShape is what the builder keeps of a map to compare the next one with.
@@ -15,22 +16,24 @@ import (
 type mapShape struct {
 	Nodes map[string]nodeShape `json:"nodes"`
 	Dials []string             `json:"dials"` // "<dialer> <dialed>"
-	// Paths are those a map can travel over: one end is a server.
+	// Paths are those a map can travel over: between a device, which asks, and a
+	// server, which answers.
 	Paths [][]string `json:"paths"`
 }
 
 type nodeShape struct {
 	Name        string     `json:"name"`
+	Server      bool       `json:"server"`
 	IPv4        netip.Addr `json:"ipv4"`
 	IPv6        netip.Addr `json:"ipv6"`
-	Endpoints   []string   `json:"endpoints,omitempty"` // servers have some
+	Endpoints   []string   `json:"endpoints,omitempty"`
 	ServerNames []string   `json:"server-names,omitempty"`
 }
 
 func (p *planner) shape() *mapShape {
 	m := &mapShape{Nodes: map[string]nodeShape{}}
 	for i, n := range p.s.Nodes {
-		ns := nodeShape{Name: n.Name, IPv4: p.ipv4[i], IPv6: p.ipv6[i]}
+		ns := nodeShape{Name: n.Name, Server: n.Kind == netmap.NodeServer, IPv4: p.ipv4[i], IPv6: p.ipv6[i]}
 		for _, e := range n.Endpoints {
 			ns.Endpoints = append(ns.Endpoints, e.String())
 		}
@@ -47,7 +50,7 @@ func (p *planner) shape() *mapShape {
 		for _, n := range path.Nodes {
 			ids = append(ids, p.ids[n].String())
 		}
-		if m.server(ids[0]) || m.server(ids[len(ids)-1]) {
+		if m.Nodes[ids[0]].Server != m.Nodes[ids[len(ids)-1]].Server {
 			m.Paths = append(m.Paths, ids)
 		}
 	}
@@ -57,8 +60,6 @@ func (p *planner) shape() *mapShape {
 func (m *mapShape) wellFormed() bool {
 	return m == nil || !slices.ContainsFunc(m.Paths, func(p []string) bool { return len(p) < 2 })
 }
-
-func (m *mapShape) server(id string) bool { return len(m.Nodes[id].Endpoints) > 0 }
 
 func (m *mapShape) hasPath(path []string) bool {
 	back := slices.Clone(path)
@@ -119,8 +120,8 @@ func (m *mapShape) breaks(next *mapShape, path []string) *change {
 		}
 	}
 	if !next.hasPath(path) {
-		return &change{fmt.Sprintf("the path between %s and %s leaves the spec", m.Nodes[path[0]].Name, m.Nodes[path[len(path)-1]].Name),
-			"keep it beside what replaces it, remove it in the next map"}
+		return &change{fmt.Sprintf("%s and %s have no path to each other any more", m.Nodes[path[0]].Name, m.Nodes[path[len(path)-1]].Name),
+			"keep the path, and a chain that uses it if it leads to an exit, beside what replaces it, remove it in the next map"}
 	}
 	return nil
 }
@@ -165,7 +166,7 @@ func (m *mapShape) cutOff(next *mapShape, order []string) []cutNode {
 	size, hasServer := map[string]int{}, map[string]bool{}
 	for _, id := range order {
 		size[now[id]]++
-		hasServer[now[id]] = hasServer[now[id]] || m.server(id)
+		hasServer[now[id]] = hasServer[now[id]] || m.Nodes[id].Server
 	}
 	// Of the groups that one falls into, the largest with a server is the
 	// network; the rest are cut off from it.
@@ -195,7 +196,7 @@ func (m *mapShape) explain(next *mapShape, now map[string]string, id string) cut
 		if peer == "" {
 			continue
 		}
-		if m.server(peer) && !slices.Contains(servers, m.Nodes[peer].Name) {
+		if m.Nodes[peer].Server && !slices.Contains(servers, m.Nodes[peer].Name) {
 			servers = append(servers, m.Nodes[peer].Name)
 		}
 		if why == nil && now[peer] != now[id] {
@@ -206,7 +207,7 @@ func (m *mapShape) explain(next *mapShape, now map[string]string, id string) cut
 		return c
 	}
 	c.reason, c.instead = why.what, why.instead
-	if !m.server(id) && len(servers) == 1 {
+	if !m.Nodes[id].Server && len(servers) == 1 {
 		c.reason = servers[0] + " is its only server, and " + c.reason
 	}
 	return c

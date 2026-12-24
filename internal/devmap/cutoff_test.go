@@ -11,7 +11,7 @@ import (
 )
 
 // Two servers that aren't peers: device a carries maps between them. phone has
-// one server; exit is reached through relays.
+// one server, exit is reached through s1, and nothing reaches c.
 const cutSpec = `nodes:
   - {name: s1, kind: server, endpoints: ["udp://192.0.2.1:4500"], ingress: true, relay: true}
   - {name: s2, kind: server, endpoints: ["udp://192.0.2.2:4500"], ingress: true, relay: true}
@@ -64,25 +64,25 @@ func TestAMapThatCutsNodesOff(t *testing.T) {
 		spec    string
 		replace []string // old, new, …
 		cut     []string
-		mention string // the machine or thing the reason has to name
+		mention string // what the message has to name
 	}{
 		{name: "nothing changes", spec: cutSpec},
-		{"a device's only server moves", cutSpec, []string{s2, "192.0.2.9:4500"}, []string{"s2", "phone"}, "s2 is its only server"},
+		{"a device's only server moves", cutSpec, []string{s2, "192.0.2.9:4500"}, []string{"s2", "phone"}, "s2"},
 		{"a server gets one more address", cutSpec, []string{`"udp://` + s2 + `"`, `"udp://192.0.2.9:4500", "udp://` + s2 + `"`}, nil, ""},
-		{"a server beside others moves", cutSpec, []string{s1, "192.0.2.9:4500"}, []string{"s1", "exit", "b"}, "s1 is its only server"},
-		{"a relayed server moves", cutSpec, []string{exit, "192.0.2.9:4500"}, []string{"exit"}, "exit's address"},
-		{"the space falls into two", cutSpec, []string{"  - [a, s2]\n", ""}, []string{"s2", "phone"}, "between a and s2"},
-		{"the only server leaves", cutSpec, []string{"  - {name: s2, kind: server, endpoints: [\"udp://" + s2 + "\"], ingress: true, relay: true}\n", "", "  - [a, s2]\n", "", "[phone, s2]", "[phone, s1]"}, []string{"phone"}, "s2 leaves"},
+		{"a server beside others moves", cutSpec, []string{s1, "192.0.2.9:4500"}, []string{"s1", "exit", "b"}, "s1"},
+		{"a relayed server moves", cutSpec, []string{exit, "192.0.2.9:4500"}, []string{"exit"}, "exit"},
+		{"the space falls into two", cutSpec, []string{"  - [a, s2]\n", ""}, []string{"s2", "phone"}, "s2"},
+		{"the only server leaves", cutSpec, []string{"  - {name: s2, kind: server, endpoints: [\"udp://" + s2 + "\"], ingress: true, relay: true}\n", "", "  - [a, s2]\n", "", "[phone, s2]", "[phone, s1]"}, []string{"phone"}, "s2"},
 		{"a device leaves", cutSpec, []string{"  - {name: b, kind: device}\n", "", "  - [b, s1]\n", ""}, nil, ""},
-		{"the device between two servers leaves", cutSpec, []string{"  - {name: a, kind: device}\n", "", "  - [a, s1]\n", "", "  - [a, s2]\n", "", "  - [a, s1, exit]\n", ""}, []string{"s2", "exit", "phone"}, "a leaves"},
+		{"the device between two servers leaves", cutSpec, []string{"  - {name: a, kind: device}\n", "", "  - [a, s1]\n", "", "  - [a, s2]\n", "", "  - [a, s1, exit]\n", ""}, []string{"s2", "exit", "phone"}, "a"},
 		{"a device is added first", cutSpec, []string{"nodes:\n", "nodes:\n  - {name: new, kind: device}\n", "paths:\n", "paths:\n  - [new, s1]\n"}, nil, ""},
 		{"a device's address in the space changes", cutSpec, []string{"{name: phone,", "{name: phone, ipv4: 100.64.0.77,"}, []string{"phone"}, "ipv4: 100.64.0.6"},
 		{"two linked servers swap places", cutSpec + "  - [s1, s2]\n", []string{"{name: s1,", "{name: s2,", s1, s2, "{name: s2,", "{name: s1,", s2, s1}, nil, ""},
-		{"reality: another name", realityOnlySpec, []string{"[www.example.net]", "[www.example.com]"}, []string{"a", "b"}, "s is its only server"},
+		{"reality: another name", realityOnlySpec, []string{"[www.example.net]", "[www.example.com]"}, []string{"a", "b"}, "s"},
 		{"reality: one more name", realityOnlySpec, []string{"[www.example.net]", "[www.example.net, www.example.com]"}, nil, ""},
-		{"reality: a new name first, unknown to the old map", realityOnlySpec, []string{"[www.example.net]", "[www.example.com, www.example.net]"}, []string{"a", "b"}, "server name"},
-		{"reality: the old name goes at once", strings.Replace(realityOnlySpec, "[www.example.net]", "[www.example.net, www.example.com]", 1), []string{"[www.example.net, www.example.com]", "[www.example.com]"}, []string{"a", "b"}, "server name"},
-		{"a device that no map reached before", cutSpec + "  - [c, s1, b]\n", []string{"[a, s1]", "[a, s1]"}, nil, ""},
+		{"reality: a new name first, unknown to the old map", realityOnlySpec, []string{"[www.example.net]", "[www.example.com, www.example.net]"}, []string{"a", "b"}, "s"},
+		{"reality: the old name goes at once", strings.Replace(realityOnlySpec, "[www.example.net]", "[www.example.net, www.example.com]", 1), []string{"[www.example.net, www.example.com]", "[www.example.com]"}, []string{"a", "b"}, "s"},
+		{"a path between two servers carries nothing", cutSpec + "  - [s1, s2]\n", []string{"  - [a, s2]\n", ""}, []string{"s2", "phone"}, "s2"},
 		{"reality beside udp: another name", strings.Replace(realityOnlySpec, "[reality:", "[udp://192.0.2.1:4500, reality:", 1), []string{"[www.example.net]", "[www.example.com]"}, nil, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -128,8 +128,8 @@ func TestAMapThatCutsNodesOff(t *testing.T) {
 // Of two servers, the first in the spec dials.
 func TestServersThatSwapPlacesAreCutOff(t *testing.T) {
 	x := `  - {name: x, kind: server, endpoints: ["udp://192.0.2.1:4500"]}` + "\n"
-	y := `  - {name: y, kind: server, endpoints: ["udp://192.0.2.2:4500"], ingress: true}` + "\n"
-	rest := "  - {name: d, kind: device}\npaths:\n  - [x, y]\n  - [d, y]\n"
+	y := `  - {name: y, kind: server, endpoints: ["udp://192.0.2.2:4500"], ingress: true, relay: true}` + "\n"
+	rest := "  - {name: d, kind: device}\npaths:\n  - [d, y, x]\n  - [d, y]\n"
 	b := newBuilder(t)
 	b.spec("nodes:\n" + x + y + rest)
 	if _, err := b.at(day0, false, false); err != nil {

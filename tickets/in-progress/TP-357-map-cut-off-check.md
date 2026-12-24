@@ -32,6 +32,8 @@ Once maps travel through the network itself, a map can also break the way the ne
 - Servers never go back to an older map by themselves: whoever blocks a server for long enough would bring a removed device back.
 - What is compared is the last map built, not the one the nodes have: a map built only to try something, or one lost in a crash between writing the secrets and the map, counts.
 - A machine still on the map before the last one isn't noticed: the second step of a move has to wait until everybody has the first.
+- A server that was no device's peer in the last map, a spare exit for example, isn't named when this map puts it to use: it needs this one by hand, and until then doesn't answer the devices that are new to it. It is so with every new machine.
+- When the space's own network changes, or another machine is given a machine's address, the advice to keep the address can't be followed as it stands: undo that change, or force the map.
 - Of a server's `listen`, nothing is compared: a listener that moves while its endpoint stays looks like a forwarded port.
 
 ## Done when
@@ -40,7 +42,7 @@ Moving a device's only server to a new address is refused with that message; wit
 ## Notes
 - The file TP-356 adds (`link-secrets.json`) has the links' secrets by node id, nothing of their addresses, `reality` names or which end dials. The last map itself doesn't help: each section is sealed to its node. So the builder has to remember what it compares.
 - The first build after this has nothing to compare with; that map goes by hand anyway (TP-356).
-- A map travels between nodes that are WireGuard peers (TP-037), not between any two that are linked.
+- A map travels between a device and a server that are WireGuard peers (TP-037): servers never ask each other.
 
 ## Log
 - 2026-12-24 created in backlog
