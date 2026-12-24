@@ -21,8 +21,18 @@ The admin's half of joining, as commands first: make a link, see who asked and w
 - The admin sees what the machine sent: name, system, version, and its two switches, overlay and tunnel (owner, 2026-12-24). The name and the switches can be changed while approving.
 - **Overlay** on gives the machine paths to the other machines and them to it; off, it is nobody's peer. **Tunnel** on gives it the space's default exit; off, no way to the internet.
 
+- **"Only that change":** the map is made from what the last one was built from, which the builder now keeps (the spec's text, the lists' hashes, the public keys) beside the link secrets. `map build` is what publishes the spec's edits; `map send` gives its map to the installed thinkpol. A folder whose last map isn't the one this machine runs is refused.
+- An approved machine goes into the spec's file too, as if typed there, so the next `map build` has it. The spec has the two switches: `overlay: false`, `tunnel: false`.
+- "To the other machines" is a path to every other device whose overlay is on, through the link's server, and through a second server for a device connected elsewhere.
+- `approve` takes the six digits and refuses a machine with other ones.
+- The key that requests are sealed to is in link-secrets.json, made with the first link.
+
 ## Won't handle
 - The pages: with the canvas on a real space (TP-042).
+- Tunnel off only gives the machine no rules and no exit. If its own server is an exit, a changed thinkpol on that machine could still send internet traffic out there: the server lets every member do that.
+- `link list` says "connected" only for a machine this one has had a tunnel with. Any other one stays "approved, not seen from this machine yet".
+- A server that refused or missed a map is not chased: the command waits a minute for the link's server and says so.
+- Windows: the installed thinkpol's pipe isn't opened, so there are no link commands, and the folder isn't locked.
 
 ## Done when
 In the lab the commands take a machine from a link to connected, with nobody copying a file.
