@@ -463,4 +463,9 @@ esac
 	wantNoService()
 	reboot()
 	wantNoService()
+
+	// A machine that never had thinkpol: installed, it waits for a link.
+	dev.MustExec(t, "rm", "-r", dataDir)
+	dev.MustExec(t, "/opt/thinkpol/bin/thinkpol", "service", "install")
+	waitStatus(t, dev, problem("no_space"))
 }

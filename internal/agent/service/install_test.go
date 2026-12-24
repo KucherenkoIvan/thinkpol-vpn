@@ -289,7 +289,7 @@ func (h *fakeHost) installer(sys System) (Installer, *bytes.Buffer) {
 	exe := filepath.Join(h.root, "home", "thinkpol")
 	// The host has its manager, and somewhere to copy from.
 	for _, dir := range []string{filepath.Dir(exe), filepath.Join(h.root, filepath.Dir(sys.DefinitionPath())),
-		filepath.Join(h.root, "run/systemd/system"), filepath.Join(h.root, filepath.Dir(testCrashTrace))} {
+		filepath.Join(h.root, "run/systemd/system")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			h.t.Fatal(err)
 		}
@@ -880,6 +880,9 @@ func TestOnlyADevicesDefinitionKeepsACrashTrace(t *testing.T) {
 			in, out := h.installer(sys)
 			ctx := context.Background()
 			trace := filepath.Join(h.root, testCrashTrace)
+			if err := os.MkdirAll(filepath.Dir(trace), 0o700); err != nil {
+				t.Fatal(err)
+			}
 			// Someone else's file, world-readable, is there before.
 			if err := os.WriteFile(trace, []byte("planted\n"), 0o644); err != nil {
 				t.Fatal(err)

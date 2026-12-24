@@ -218,7 +218,10 @@ func detached(t *testing.T, stderr *os.File) {
 // install's file replaces whatever was at the path, a symlink too, and
 // is the caller's, 0600 and empty.
 func TestCreateCrashTraceReplacesWhatWasThere(t *testing.T) {
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	path, target := filepath.Join(dir, CrashTraceFile), filepath.Join(dir, "target")
 	if err := os.WriteFile(target, []byte("someone's\n"), 0o644); err != nil {
 		t.Fatal(err)
