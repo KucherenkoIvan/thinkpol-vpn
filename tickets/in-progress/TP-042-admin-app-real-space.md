@@ -8,8 +8,8 @@ repo: thinkpol-admin
 size: L
 depends_on: [TP-043, TP-361]
 refs: [A1, A5, A6, A7, docs/design/control-plane.md#control-plane-the-controller-on-go-kernel]
-owner: ""
-branch: ""
+owner: agent-admin
+branch: tp-042-real-space
 ---
 
 ## Goal
@@ -43,3 +43,4 @@ In the lab: a space of two servers and three devices is opened, a chain is chang
 - 2026-10-15 docs: depends on TP-086 (frontend stack revisit)
 - 2026-11-07 docs: the panel design is TP-186; depends on it
 - 2026-12-24 blocked → backlog — rewritten as one feature: the panel is the admin app, and it answers only on the machine it runs on, so it no longer waits for TP-186
+- 2026-12-25 backlog → in-progress — owner: agent-admin, branch: tp-042-real-space
