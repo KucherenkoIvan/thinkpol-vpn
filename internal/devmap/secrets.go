@@ -201,24 +201,10 @@ func BuildFile(s *Spec, k Keys, o BuildOptions) (Built, error) {
 		return Built{}, err
 	}
 	b.Size = len(env)
-	if last := secrets.last; last != nil {
-		var order []string
-		for _, n := range s.Nodes {
-			order = append(order, k.Nodes[n.Name].ID.String())
+	if secrets.last != nil {
+		if err := b.compare(s, k, secrets.last, secrets.next, o.AllowCutOff); err != nil {
+			return Built{}, err
 		}
-		cut := last.cutOff(secrets.next, order)
-		if len(cut) > 0 && !o.AllowCutOff {
-			return Built{}, cutOffError(cut)
-		}
-		for _, c := range cut {
-			b.CutOff = append(b.CutOff, c.name)
-		}
-		for _, n := range last.Nodes {
-			if !secrets.next.hasName(n.Name) {
-				b.Removed = append(b.Removed, n.Name)
-			}
-		}
-		slices.Sort(b.Removed)
 	}
 	newSecrets, err := secrets.stage(path)
 	if err != nil {
@@ -234,6 +220,27 @@ func BuildFile(s *Spec, k Keys, o BuildOptions) (Built, error) {
 		return Built{}, err
 	}
 	return b, newMap.commit()
+}
+
+func (b *Built) compare(s *Spec, k Keys, last, next *mapShape, allowCutOff bool) error {
+	var order []string
+	for _, n := range s.Nodes {
+		order = append(order, k.Nodes[n.Name].ID.String())
+	}
+	cut := last.cutOff(next, order)
+	if len(cut) > 0 && !allowCutOff {
+		return cutOffError(cut)
+	}
+	for _, c := range cut {
+		b.CutOff = append(b.CutOff, c.name)
+	}
+	for _, n := range last.Nodes {
+		if !next.hasName(n.Name) {
+			b.Removed = append(b.Removed, n.Name)
+		}
+	}
+	slices.Sort(b.Removed)
+	return nil
 }
 
 // Date is how the builder shows when secrets end.

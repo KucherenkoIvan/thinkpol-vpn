@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
 // mapShape is what the builder keeps of a map to compare the next one with.
@@ -109,8 +111,9 @@ func (m *mapShape) breaks(next *mapShape, path []string) *change {
 		if len(same) == 0 {
 			return &change{was.Name + "'s address changes", "keep the old address too, remove it in the next map"}
 		}
-		isReality := func(e string) bool { return strings.HasPrefix(e, "reality://") }
-		if !slices.ContainsFunc(same, func(e string) bool { return !isReality(e) }) && !(knowsAsked(was, now) && knowsAsked(now, was)) {
+		namesFit := knowsAsked(was, now) && knowsAsked(now, was)
+		works := func(e string) bool { return namesFit || !strings.HasPrefix(e, reality.Name+"://") }
+		if !slices.ContainsFunc(same, works) {
 			return &change{was.Name + "'s reality server name changes",
 				"add the new name after the old one, put it first in the next map, remove the old one in the map after"}
 		}
