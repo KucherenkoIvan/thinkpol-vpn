@@ -76,9 +76,10 @@ Every key, its type and its default is in
 (`thinkpol up -help` lists them too). `thinkpol config check`, as root,
 prints `ok`, or what `up` would refuse in it; run it where the node runs, a
 container's in its container. The keys, the map, `preferences.pb` and the
-rest of the host aren't checked. Without a `config.json` `up` exits 78, and so
-does `service install`, unless it is given `config init`'s flags, from which
-it writes one; `up -no-config` runs a device on the defaults, for a try by
+rest of the host aren't checked. Without a `config.json` a node in a space exits 78 at `up`, and
+so it does at `service install`, unless it is given `config init`'s flags, from
+which it writes one (a machine in no space needs none: it waits for
+`thinkpol join <link>`); `up -no-config` runs a device on the defaults, for a try by
 hand. While `up` refuses to start, a device has no kill switch after a
 reboot: it sends in the clear. **A server needs `"mode": "server"`**: a
 device, whatever its kind in the map, runs no server's section: it opens no

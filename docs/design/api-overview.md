@@ -8,15 +8,15 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 
 **What exists** (updated 2026-11-22; the findings below are the 2026-10-28 snapshot's).
 
-- **One binary, `thinkpol`, with 23 visible commands and two hidden ones.** There are four groups:
+- **One binary, `thinkpol`, with 24 visible commands and two hidden ones.** There are four groups:
   - the node: `up`, `rollback`;
-  - local API clients: `status`, `connect`, `disconnect`, `spaces`, `split-tunnel`, `connect-on-boot`, `kill-switch`, `allow-lan`, `logs`, `diag`;
+  - local API clients: `status`, `connect`, `disconnect`, `spaces`, `split-tunnel`, `connect-on-boot`, `kill-switch`, `allow-lan`, `join`, `logs`, `diag`;
   - the operator's file: `config init|check` (TP-311);
   - the service: `service install|uninstall|update`;
   - development tooling: `dev keygen|map|lists …`.
   
   Plus `version`, the hidden `worker`, and the hidden `service connect-on-boot`, kept only to refuse with a message (TP-166).
-- **A gRPC local API, `LocalService`, with 11 calls,** over a Unix socket in a directory that only root and the `thinkpol` group can reach. The group may call everything except `TailLogs`. `Diagnose` gives the group its snapshot without the host parts.
+- **A gRPC local API, `LocalService`, with 14 calls,** over a Unix socket in a directory that only root and the `thinkpol` group can reach. The group may call everything except `TailLogs`. `Diagnose` gives the group its snapshot without the host parts.
 - **Configuration is flags and one file, `config.json`** ([configuration](configuration.md#configjson)). Nothing is read from the environment; a member's choices live in `preferences.pb`. A lab node's `thinkpol` also reads the lab variables below. The installed service runs `thinkpol up -service` and sets nothing.
 - **On-disk state:**
   - the [four places](configuration.md#four-places): `config.json`; `space/`; a device's `preferences.pb`, with its `crash-trace`; a device's cache;
@@ -204,7 +204,7 @@ Connect-on-boot is the member's toggle (`thinkpol connect-on-boot on|off`, local
 |---|---|
 | `config.json` `mode`, flag `-mode` | `tunnel` (the default under `-no-config`), `network` or `server`; the map's node kind never picks how a node runs (PRD A4). Any other value exits 78 |
 | a server section run as a device | runs nothing of the map: no listener, link, relay or egress, and the host's network is left alone; status shows `mode_mismatch`, and the log says to set `"mode": "server"` in `config.json` and restart. A map that makes a running device a server stops its data plane the same way |
-| `service install` | a node without a `config.json` is refused (78), unless `config init`'s flags are given, with which it writes one first (TP-311) |
+| `service install` | a node in a space without a `config.json` is refused (78), unless `config init`'s flags are given, with which it writes one first (TP-311) |
 
 
 ### TP-048: the kill switch and allow-LAN
@@ -218,6 +218,16 @@ Connect-on-boot is the member's toggle (`thinkpol connect-on-boot on|off`, local
 | health | `kill_switch_not_enforced` (degraded): putting it in place or removing it failed, or it is in place but not whole (on macOS pf skips an interface, which the agent's log names), retried at the node's next event or tick (a pf skip at the first one at least 5 s, half the 10 s re-apply period, after the attempt: at worst about 15 s later; a toggle at once); `kill_switch_unsupported` (degraded): the OS can't hold it while it should be in |
 
 There is no captive-portal pause (owner, 2026-11-12): behind a portal the member turns the kill switch off and back on, and the tray makes the off state unmissable (TP-049; RR17). Exit codes: [TP-167](#tp-167-exit-codes-and-the-setting-shape).
+
+### TP-362: joining by a link
+
+| Surface | Behaviour |
+|---|---|
+| `thinkpol join <link>`, local API `Join`, `WatchJoin` | asks to join ([control plane](control-plane.md#a-device-joins-by-a-link)) and shows how it goes: the six digits to read out while it waits, then how it ended. The service does the work, over restarts too, so closing the command stops nothing, and `thinkpol join` alone shows it again. `-overlay=false`, `-tunnel=false` (not both) and `-name` say what to ask for. Exit 0 once joined; 1 when the link was declined, already used or expired, or the service stopped. The access group may call it |
+| `thinkpol join -cancel`, local API `StopJoin` | stops and forgets the link; the request stays at the server until the link ends |
+| `up` without a space | `status` says `space: none yet: thinkpol join <link> joins one`, health `no_space`, or `joining` with a link; `spaces` prints nothing; `connect` and every setting are refused (`no_space`, 1) |
+| refusals of `Join` | 64: `bad_link`, `nothing_asked`, `bad_name`. 1: `already_in_space` (the message says how to leave it), `config_differs` (a `config.json` with the other mode, or without the link's transport: a join never changes one), `server_mode`; `not_joining` for `WatchJoin` without a link |
+| after joining | connected; connect-on-boot stays off, as on any device |
 
 ### TP-296: overlay-only routes
 
@@ -234,7 +244,7 @@ There is no captive-portal pause (owner, 2026-11-12): behind a portal the member
 | Surface | Behaviour |
 |---|---|
 | file | `crash-trace` in the data directory, chosen over the runtime directory because it survives a reboot (`/run` is a tmpfs on Linux) and exists before the agent makes any directory, so the manager can open it. A device's `service install` creates it 0600 root (exclusively, not through a symlink) before the service starts. A start that finds it wider, or someone else's, fixes it and logs what it fixed; one with another link isn't read (emptied, removed, the run's stderr sent to the null device); one it can't fix, cut or empty stops the start without writing to it. Holds what the runtime writes to stderr and the error `up` exits with, never the log (which then goes only to the ring) and nothing on a clean stop. A start reads its head (64 KiB, kept in memory as valid UTF-8) and cuts the file to it; the node empties it once it has the trace, so a start that fails before keeps the trace and adds its error |
-| service definition | a device's plist gets `StandardErrorPath`, its unit `StandardError=append:` (systemd 240+; an older one ignores the line and keeps no trace); a server's is unchanged. `service install` picks one by the mode the node will run in: `config.json`'s, without which it is refused (TP-311). An agent that runs as a server under a device's definition detaches from the file and removes it, and warns to reinstall; right after reading it, before anything else can fail, unless the node is known to be a device (its `config.json` says so), so a failing start of a server, or of a node without a `config.json`, adds nothing to it |
+| service definition | a device's plist gets `StandardErrorPath`, its unit `StandardError=append:` (systemd 240+; an older one ignores the line and keeps no trace); a server's is unchanged. `service install` picks one by the mode the node will run in: `config.json`'s, without which it is refused (TP-311), or a device's for a machine in no space yet. An agent that runs as a server under a device's definition detaches from the file and removes it, and warns to reinstall; right after reading it, before anything else can fail, unless the node is known to be a device (its `config.json` says so, or it is in no space yet), so a failing start of a server, or of a node in a space without a `config.json`, adds nothing to it |
 | `diag` | `last_run`: `unreadable`, `lines` (the trace's head, line by line) and `truncated`. Root only: the group's snapshot has it unreadable, "root only", when there is one. Schema 2 at head (`localapi.SchemaVersion`) |
 | `status` | `last_run_crashed` and `last_run_unreadable` (`-json`), and a `last run:` line in the text for each. No health problem: health is the node's state now, and a code would hold until the next restart |
 
@@ -256,13 +266,13 @@ Every command exits by BSD `sysexits.h` ([verdict](#exit-codes-f4)). One table m
 | Exit | When | What maps to it |
 |---|---|---|
 | 0 | the requested state was reached | success; `-h`, `help`; root's `diag` with no agent running, the host read without it (the snapshot is all there is to take); a `service update` that held but couldn't remove its aside copy or clear its record (a warning names what stays; the next run removes it) |
-| 1 | not reached, or reached in part; a change made through the local API prints the status as it is now, then the error | `dns_not_protected` (connected, the tunnel stays up), `kill_switch_overlay_routes` (the kill switch turned on while the node routes the overlay alone: refused, nothing stored), `kill_switch_not_enforced` (a kill switch or allow-LAN toggle kept while the kill switch isn't as meant: `apply_failed`, `remove_failed`, `unsupported`, `not_applied`, the node retries; `overlay_routes`, the node routes the overlay alone, where a stored kill switch is never applied), `split_tunnel_unavailable` (kept, enforced failing closed), `split_tunnel_not_enforced` (kept, the router keeps the one it had; retried), `split_tunnel_incomplete` (kept and in place, the rest of its layout retried), `server_mode`, `start_failed`, `membership_check_failed` (asking the OS for the caller's group failed: retrying won't help until it is fixed), a `service update` that rolled back (the node as it was) or refused before it changed anything, and anything not named below, a missing output directory included |
-| 64 | bad arguments | no command, an unknown command or group, a bad flag (where Go's `flag` exits 2), wrong arguments, a removed form (`service connect-on-boot`, `service install -connect-on-boot`), `unknown_split_tunnel` |
+| 1 | not reached, or reached in part; a change made through the local API prints the status as it is now, then the error | `dns_not_protected` (connected, the tunnel stays up), `kill_switch_overlay_routes` (the kill switch turned on while the node routes the overlay alone: refused, nothing stored), `kill_switch_not_enforced` (a kill switch or allow-LAN toggle kept while the kill switch isn't as meant: `apply_failed`, `remove_failed`, `unsupported`, `not_applied`, the node retries; `overlay_routes`, the node routes the overlay alone, where a stored kill switch is never applied), `split_tunnel_unavailable` (kept, enforced failing closed), `split_tunnel_not_enforced` (kept, the router keeps the one it had; retried), `split_tunnel_incomplete` (kept and in place, the rest of its layout retried), `server_mode`, `no_space`, `already_in_space`, `not_joining`, `config_differs`, a join that ended without joining, `start_failed`, `membership_check_failed` (asking the OS for the caller's group failed: retrying won't help until it is fixed), a `service update` that rolled back (the node as it was) or refused before it changed anything, and anything not named below, a missing output directory included |
+| 64 | bad arguments | no command, an unknown command or group, a bad flag (where Go's `flag` exits 2), wrong arguments, a removed form (`service connect-on-boot`, `service install -connect-on-boot`), `unknown_split_tunnel`, `bad_link`, `nothing_asked`, `bad_name` |
 | 66 | a named input is missing | `ENOENT` on an input the command line names or defaults (`inputError`): `up`'s data directory or `space/`, its map, key or trust file, a spec, a key directory, a lists source, the map `dev map rotate` replaces, `dev map inspect`'s map and keys |
 | 69 | the service isn't running | `service update` that failed and couldn't put the node back as it was (the replaced binary's install failed, or its agent isn't back either: the message says where the replaced binary is); `service_down` (nothing listens at the socket), `not_running` (the service answers, its node doesn't run; a kill switch toggle or a split tunnel is kept for its next start); root's `diag` with the host read but short of the agent's snapshot: `service_not_answering` (something holds the socket and gives no snapshot within a minute), `service_restarted_during_read` (an agent answers once the host was read) |
 | 75 | busy, try again | another agent holds the host (`up`, `rollback`: while the installed service runs, retrying doesn't clear it); another `service update` runs; `membership_unknown` (the OS didn't say in time whether the caller is in the group) |
 | 77 | permission denied | `permission_denied`, `root_only`; `rollback` and `service install`, `service uninstall` not run as root, and `diag` with no agent answering not run as root, which reads the host itself (`agent.NeedsRootError`, `agent.ErrDiagNeedsRoot`); a named input the caller may not read (`up`'s files as a member). An `EACCES` deep in a command is 1 |
-| 78 | bad configuration | no `config.json` (without `-no-config`), or one or a flag value `up` can't run with (`agent.ConfigError`): `up`, `config check`, `config init`, `service install` |
+| 78 | bad configuration | no `config.json` in a space (without `-no-config`), or one or a flag value `up` can't run with (`agent.ConfigError`): `up`, `config check`, `config init`, `service install` |
 
 | Surface | Behaviour |
 |---|---|

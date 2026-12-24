@@ -97,7 +97,8 @@
 // recorded at connect time (SO_PEERCRED and SO_PEERGROUPS on Linux,
 // LOCAL_PEERCRED on macOS), against the call's level ([Policy]): root and
 // the service's own user may do everything; members of the group see the
-// status and the spaces, control the node (Connect, Disconnect), set the
+// status and the spaces, control the node (Connect, Disconnect), join a space where the
+// machine is in none (Join, WatchJoin, StopJoin), set the
 // member's toggles (SetSplitTunnel, SetConnectOnBoot, SetKillSwitch, SetAllowLAN) and take the diagnostics without their host parts; the
 // log is root's only, because its debug lines may quote the map. A call
 // not listed needs everything. On macOS the recorded groups are only those
