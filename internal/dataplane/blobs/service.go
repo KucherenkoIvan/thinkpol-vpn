@@ -196,8 +196,8 @@ type Service struct {
 	st          Status
 	subscribers []chan struct{}
 	questions   questions
-	// Both are closed, and replaced: at each Update, and by AskAgain.
-	planChanged, askAgain chan struct{}
+	// askAgain is closed, and replaced, at each Update and by AskAgain.
+	askAgain chan struct{}
 
 	wakeFetch, wakeListen, wakeMaps chan struct{}
 }
@@ -213,22 +213,21 @@ func NewOnNet(o Options, n Net) *Service {
 		panic("blobs: a Net sets both Listen and Dial, or neither")
 	}
 	s := &Service{
-		store:       o.Store,
-		limits:      o.Limits.withDefaults(),
-		log:         o.Log,
-		net:         n,
-		want:        map[[32]byte]netmap.BlobRef{},
-		held:        map[[32]byte]netmap.BlobRef{},
-		data:        map[[32]byte][]byte{},
-		failed:      map[[32]byte]bool{},
-		stored:      map[[32]byte]bool{},
-		conns:       map[string]int{},
-		questions:   questions{},
-		planChanged: make(chan struct{}),
-		askAgain:    make(chan struct{}),
-		wakeFetch:   make(chan struct{}, 1),
-		wakeListen:  make(chan struct{}, 1),
-		wakeMaps:    make(chan struct{}, 1),
+		store:      o.Store,
+		limits:     o.Limits.withDefaults(),
+		log:        o.Log,
+		net:        n,
+		want:       map[[32]byte]netmap.BlobRef{},
+		held:       map[[32]byte]netmap.BlobRef{},
+		data:       map[[32]byte][]byte{},
+		failed:     map[[32]byte]bool{},
+		stored:     map[[32]byte]bool{},
+		conns:      map[string]int{},
+		questions:  questions{},
+		askAgain:   make(chan struct{}),
+		wakeFetch:  make(chan struct{}, 1),
+		wakeListen: make(chan struct{}, 1),
+		wakeMaps:   make(chan struct{}, 1),
 	}
 	s.maps.take = o.TakeMap
 	if s.log == nil {
@@ -299,8 +298,7 @@ func (s *Service) Update(p Plan) {
 	s.wantLocked(p.Want)
 	s.dropUnwantedLocked(previous)
 	s.updateMapLocked()
-	close(s.planChanged)
-	s.planChanged = make(chan struct{})
+	s.askAgainLocked()
 }
 
 // peersByAddr gives an address two peers list to the first one.

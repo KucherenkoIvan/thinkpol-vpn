@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -37,8 +36,8 @@ const (
 	// its oldest, which its asker may have lost long ago (a laptop that slept).
 	questionsPerPeer = 2
 
-	// watchWait is the first wait after a failed question, to twice that at
-	// random; it doubles up to watchWaitMax.
+	// watchWait is the wait after a failed question, up to twice that at random; it
+	// doubles up to watchWaitMax.
 	watchWait    = 5 * time.Second
 	watchWaitMax = 10 * time.Minute
 )
@@ -63,14 +62,15 @@ func decodeNews(b []byte) (ServerNews, error) {
 	return n, nil
 }
 
-// newsLocked's channel is closed once the news may have changed, or the peers.
-func (s *Service) newsLocked() (news []byte, changed []<-chan struct{}) {
+// news's channels: one is closed once the news may have changed, or the peers.
+func (s *Service) news() (news []byte, planned, waiting <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	n := ServerNews{MapVersion: s.maps.version}
-	changed = []<-chan struct{}{s.planChanged, nil}
 	if s.plan.Waiting != nil {
-		n.Waiting, changed[1] = s.plan.Waiting()
+		n.Waiting, waiting = s.plan.Waiting()
 	}
-	return n.encode(), changed
+	return n.encode(), s.askAgain, waiting
 }
 
 // questions are the open ones' connections, by peer, oldest first.
@@ -112,9 +112,7 @@ func (s *Service) serveWatch(ctx context.Context, c net.Conn, remote netip.Addr,
 		cancel()
 	}()
 	for {
-		s.mu.Lock()
-		news, changed := s.newsLocked()
-		s.mu.Unlock()
+		news, planned, waiting := s.news()
 		if !s.stillPeer(remote, key) {
 			abort(c)
 			return
@@ -126,8 +124,8 @@ func (s *Service) serveWatch(ctx context.Context, c net.Conn, remote netip.Addr,
 		select {
 		case <-ctx.Done():
 			return
-		case <-changed[0]:
-		case <-changed[1]:
+		case <-planned:
+		case <-waiting:
 		}
 	}
 }
@@ -146,11 +144,13 @@ func quiet(c net.Conn) {
 func (s *Service) AskAgain() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.askAgainLocked()
+}
+
+func (s *Service) askAgainLocked() {
 	close(s.askAgain)
 	s.askAgain = make(chan struct{})
 }
-
-var errAskAgain = errors.New("blobs: the question may be lost")
 
 // WatchServer calls got with a server's news once it comes and each time it
 // changes, until ctx ends. One question is open at a time. It is asked anew after
@@ -159,76 +159,52 @@ var errAskAgain = errors.New("blobs: the question may be lost")
 func (s *Service) WatchServer(ctx context.Context, server netmap.NodeID, got func(ServerNews)) {
 	var have [sha256.Size]byte
 	wait := time.Duration(0)
-	for {
+	for ctx.Err() == nil {
 		s.mu.Lock()
-		p, again, planned := s.plan, s.askAgain, s.planChanged
+		p, again := s.plan, s.askAgain
 		s.mu.Unlock()
+		turn, end := context.WithCancel(ctx)
+		go func() {
+			defer end()
+			select {
+			case <-again:
+			case <-turn.Done():
+			}
+		}()
+		news, err := s.askNews(turn, p, server, have)
 		pause := time.Second/2 + rand.N(time.Second) // what comes at once is told at once
-		news, err := s.askNews(ctx, p, server, have, again, planned)
 		switch {
-		case ctx.Err() != nil:
-			return
 		case err == nil:
-			n, _ := decodeNews(news)
+			n, _ := decodeNews(news) // checked by askNewsAt
 			got(n)
 			have, wait = sha256.Sum256(news), 0
-		case errors.Is(err, errAskAgain):
+		case turn.Err() != nil:
 			wait = 0
 		default:
 			wait = min(max(2*wait, watchWait), watchWaitMax)
-			pause = wait/2 + rand.N(wait)
+			pause = wait + rand.N(wait)
 			s.log.Debug("a server didn't tell its news", "server", server, "again_in", pause, "err", err)
 		}
-		if !sleep(ctx, pause, wait > 0, again, planned) {
-			return
-		}
-	}
-}
-
-// sleep returns false once ctx ended. early: a or b cut it short.
-func sleep(ctx context.Context, d time.Duration, early bool, a, b <-chan struct{}) bool {
-	if !early {
-		a, b = nil, nil
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-	case <-a:
-	case <-b:
-	}
-	return true
-}
-
-func (s *Service) askNews(ctx context.Context, p Plan, server netmap.NodeID, have [sha256.Size]byte, again, planned <-chan struct{}) ([]byte, error) {
-	i := slices.IndexFunc(p.Peers, func(peer Peer) bool { return peer.ID == server })
-	if i < 0 {
-		return nil, errNoSource
-	}
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	go func() {
 		select {
-		case <-again:
-			cancel(errAskAgain)
-		case <-planned:
-			cancel(errAskAgain)
-		case <-ctx.Done():
+		case <-turn.Done():
+		case <-time.After(pause):
 		}
-	}()
-	var news []byte
-	err := errNoSource
-	for _, addr := range p.Peers[i].Addrs {
-		if local, ok := sourceFor(p.Local, addr); ok {
+		end()
+	}
+}
+
+func (s *Service) askNews(ctx context.Context, p Plan, server netmap.NodeID, have [sha256.Size]byte) (news []byte, err error) {
+	err = errNoSource
+	for _, peer := range p.Peers {
+		for _, addr := range peer.Addrs {
+			local, ok := sourceFor(p.Local, addr)
+			if peer.ID != server || !ok {
+				continue
+			}
 			if news, err = s.askNewsAt(ctx, p.Interface, local, netip.AddrPortFrom(addr, Port), have); err == nil {
 				return news, nil
 			}
 		}
-	}
-	if errors.Is(context.Cause(ctx), errAskAgain) {
-		return nil, errAskAgain
 	}
 	return nil, err
 }
