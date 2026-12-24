@@ -16,6 +16,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
@@ -28,6 +29,9 @@ type Node interface {
 	SetKillSwitch(ctx context.Context, on bool) error
 	SetAllowLAN(ctx context.Context, on bool) error
 	Diagnose(ctx context.Context, host bool) agent.Diagnostics
+	Join(r agent.JoinRequest) (agent.JoinProgress, error)
+	JoinProgress() (p agent.JoinProgress, changed <-chan struct{}, err error)
+	StopJoin() error
 }
 
 type Options struct {
@@ -192,6 +196,20 @@ func nodeError(err error) error {
 	switch {
 	case errors.Is(err, agent.ErrServerMode):
 		return ErrServerMode
+	case errors.Is(err, agent.ErrNoSpace):
+		return ErrNoSpace
+	case errors.Is(err, agent.ErrAlreadyInSpace):
+		return ErrAlreadyInSpace
+	case errors.Is(err, agent.ErrNotJoining):
+		return ErrNotJoining
+	case errors.Is(err, join.ErrLink):
+		return ErrBadLink
+	case errors.Is(err, join.ErrNothingAsked):
+		return ErrNothingAsked
+	case errors.Is(err, agent.ErrBadJoinName):
+		return ErrBadName
+	case errors.Is(err, agent.ErrConfigDiffers):
+		return ErrConfigDiffers
 	case errors.Is(err, agent.ErrKillSwitchOverlayRoutes):
 		return ErrKillSwitchOverlayRoutes
 	case errors.Is(err, agent.ErrNotRunning):
@@ -215,7 +233,48 @@ func nodeError(err error) error {
 }
 
 func (s *server) ListSpaces(context.Context, *localapiv1.ListSpacesRequest) (*localapiv1.ListSpacesResponse, error) {
-	return &localapiv1.ListSpacesResponse{Spaces: []*localapiv1.Space{{Id: s.node.Status().Space.String(), Active: true}}}, nil
+	st := s.node.Status()
+	if st.NoSpace {
+		return &localapiv1.ListSpacesResponse{}, nil
+	}
+	return &localapiv1.ListSpacesResponse{Spaces: []*localapiv1.Space{{Id: st.Space.String(), Active: true}}}, nil
+}
+
+func (s *server) Join(_ context.Context, req *localapiv1.JoinRequest) (*localapiv1.JoinResponse, error) {
+	p, err := s.node.Join(agent.JoinRequest{Link: req.GetLink(), Name: req.GetName(), Overlay: req.GetOverlay(), Tunnel: req.GetTunnel()})
+	if err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.JoinResponse{Progress: joinProgressProto(p)}, nil
+}
+
+func (s *server) WatchJoin(_ *localapiv1.WatchJoinRequest, stream grpc.ServerStreamingServer[localapiv1.WatchJoinResponse]) error {
+	stopping := false
+	for {
+		p, changed, err := s.node.JoinProgress()
+		if err != nil {
+			return nodeError(err)
+		}
+		if err := stream.Send(&localapiv1.WatchJoinResponse{Progress: joinProgressProto(p)}); err != nil || stopping || p.State.Final() {
+			return err
+		}
+		select {
+		case <-stream.Context().Done():
+			return stream.Context().Err()
+		case <-changed:
+		case <-s.shutdown:
+			// The machine that has just joined stops this API: its last state
+			// is sent all the same.
+			stopping = true
+		}
+	}
+}
+
+func (s *server) StopJoin(context.Context, *localapiv1.StopJoinRequest) (*localapiv1.StopJoinResponse, error) {
+	if err := s.node.StopJoin(); err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.StopJoinResponse{}, nil
 }
 
 func (s *server) SetSplitTunnel(ctx context.Context, req *localapiv1.SetSplitTunnelRequest) (*localapiv1.SetSplitTunnelResponse, error) {

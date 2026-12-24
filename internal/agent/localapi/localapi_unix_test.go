@@ -49,6 +49,39 @@ type fakeNode struct {
 	host *bool
 	// toggleErr is what a kill switch toggle returns once stored.
 	toggleErr error
+	// joinErr is what Join and StopJoin return, progress what JoinProgress does.
+	joinErr      error
+	asked        agent.JoinRequest
+	progress     agent.JoinProgress
+	joinsChanged chan struct{}
+}
+
+func (n *fakeNode) Join(r agent.JoinRequest) (agent.JoinProgress, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.asked = r
+	return n.progress, n.joinErr
+}
+
+func (n *fakeNode) JoinProgress() (agent.JoinProgress, <-chan struct{}, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.progress.State == 0 {
+		return n.progress, nil, agent.ErrNotJoining
+	}
+	return n.progress, n.joinsChanged, nil
+}
+
+func (n *fakeNode) StopJoin() error { return n.joinErr }
+
+// joins moves the joining on.
+func (n *fakeNode) joins(p agent.JoinProgress) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.joinsChanged != nil {
+		close(n.joinsChanged)
+	}
+	n.progress, n.joinsChanged = p, make(chan struct{})
 }
 
 // askedHost is what the last Diagnose was asked for: nil before any.

@@ -241,20 +241,56 @@ func (s *Service) tradeMaps(ctx context.Context, conn net.Conn, addr netip.Addr,
 	case st != statusOK:
 		return nil
 	}
-	var n [8]byte
-	if _, err := io.ReadFull(conn, n[:]); err != nil {
-		return err
-	}
-	size := binary.BigEndian.Uint64(n[:])
-	if size > netmap.MaxEnvelopeSize {
-		return fmt.Errorf("%w: a map of %d bytes", errProtocol, size)
-	}
-	var got []byte
-	if err := readBlob(conn, size, &got, idle); err != nil {
+	got, err := readEnvelope(conn, idle)
+	if err != nil {
 		return err
 	}
 	s.takeMap(got, key)
 	return nil
+}
+
+// readEnvelope reads what follows statusOK.
+func readEnvelope(conn net.Conn, idle func()) ([]byte, error) {
+	var n [8]byte
+	if _, err := io.ReadFull(conn, n[:]); err != nil {
+		return nil, err
+	}
+	size := binary.BigEndian.Uint64(n[:])
+	if size > netmap.MaxEnvelopeSize {
+		return nil, fmt.Errorf("%w: a map of %d bytes", errProtocol, size)
+	}
+	var got []byte
+	err := readBlob(conn, size, &got, idle)
+	return got, err
+}
+
+// FirstMap asks peer for its map, for a node that has none yet: the caller checks
+// what it returns. It needs no plan, and the service needn't run.
+func (s *Service) FirstMap(ctx context.Context, iface string, local []netip.Addr, peer Peer) (envelope []byte, err error) {
+	err = errNoSource
+	for _, addr := range peer.Addrs {
+		from, ok := sourceFor(local, addr)
+		if !ok {
+			continue
+		}
+		err = s.ask(ctx, iface, from, netip.AddrPortFrom(addr, Port), mapRequest{}.encode(), netmap.MaxEnvelopeSize,
+			func(_ context.Context, conn net.Conn, idle func()) error {
+				switch st, err := readStatus(conn); {
+				case err != nil:
+					return err
+				case st == statusBusy:
+					return errBusy
+				case st != statusOK:
+					return fmt.Errorf("%w: status %d", errProtocol, st)
+				}
+				envelope, err = readEnvelope(conn, idle)
+				return err
+			})
+		if err == nil {
+			return envelope, nil
+		}
+	}
+	return nil, err
 }
 
 func readStatus(conn net.Conn) (status, error) {

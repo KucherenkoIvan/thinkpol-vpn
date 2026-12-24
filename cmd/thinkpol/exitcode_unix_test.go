@@ -46,6 +46,13 @@ func (n *exitNode) SetSplitTunnel(context.Context, string) error { return n.chan
 func (n *exitNode) SetConnectOnBoot(bool) error                  { return n.change() }
 func (n *exitNode) SetKillSwitch(context.Context, bool) error    { return n.change() }
 func (n *exitNode) SetAllowLAN(context.Context, bool) error      { return n.change() }
+func (n *exitNode) Join(agent.JoinRequest) (agent.JoinProgress, error) {
+	return agent.JoinProgress{}, n.change()
+}
+func (n *exitNode) JoinProgress() (agent.JoinProgress, <-chan struct{}, error) {
+	return agent.JoinProgress{State: agent.JoinJoined}, nil, nil
+}
+func (n *exitNode) StopJoin() error { return n.change() }
 func (n *exitNode) Diagnose(context.Context, bool) agent.Diagnostics {
 	return agent.Diagnostics{Status: n.st}
 }
@@ -141,6 +148,8 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"connect-on-boot"}},
 		{path: []string{"connect"}, partials: []partial{{err: agent.ErrDNSUnprotected, code: "dns_not_protected"}}},
 		{path: []string{"disconnect"}, partials: []partial{serverMode}},
+		{path: []string{"join"}},
+		{path: []string{"join"}, values: []string{"thinkpol://join/x"}, partials: []partial{serverMode, {err: agent.ErrAlreadyInSpace, code: "already_in_space"}, {err: agent.ErrConfigDiffers, code: "config_differs"}}},
 		{path: []string{"kill-switch"}, values: []string{"on"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
 		{path: []string{"kill-switch"}, values: []string{"off"}, partials: []partial{notEnforced(agent.KillSwitchRemoveFailed, removeFailed)}},
 		{path: []string{"allow-lan"}, values: []string{"off"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},

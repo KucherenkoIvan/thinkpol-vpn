@@ -27,7 +27,10 @@ type Status struct {
 	// MapsRefused counts maps that were invalid, or not for this node, since it
 	// started; one merely not newer isn't counted.
 	MapsRefused uint64
-	Removed     bool
+	// NoSpace: the machine is in no space (Newcomer). Joining: it is on the way
+	// into one.
+	NoSpace, Joining bool
+	Removed          bool
 	// ModeMismatch: the map makes a node run in device mode a server, or the
 	// reverse; it runs nothing of the map, as while removed.
 	ModeMismatch bool
@@ -409,6 +412,10 @@ type Health struct {
 type Problem string
 
 const (
+	// The machine is in no space, or on the way into one.
+	ProblemNoSpace Problem = "no_space"
+	ProblemJoining Problem = "joining"
+
 	ProblemStopped Problem = "stopped"
 	ProblemRemoved Problem = "removed_from_space"
 	// The map makes a node run in device mode a server, or the reverse; it
@@ -505,6 +512,12 @@ func (s Status) Health() Health {
 	add := func(level HealthLevel, problem Problem) {
 		h.Level = max(h.Level, level)
 		h.Problems = append(h.Problems, problem)
+	}
+	if s.NoSpace {
+		if s.Joining {
+			return Health{Level: HealthDown, Problems: []Problem{ProblemJoining}}
+		}
+		return Health{Level: HealthDown, Problems: []Problem{ProblemNoSpace}}
 	}
 	if s.Removed {
 		add(HealthDown, ProblemRemoved)

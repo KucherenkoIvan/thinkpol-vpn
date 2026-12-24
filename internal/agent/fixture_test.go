@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 
@@ -20,7 +18,6 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
-	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
@@ -219,31 +216,6 @@ func (s *testSpace) verified(t *testing.T, version uint64) *netmap.Map {
 	return m
 }
 
-// nodeKeyFile is a node.key as `thinkpol dev keygen node` writes it.
-func nodeKeyFile(k NodeKeys) string {
-	return keyFileText("# Keys of node x: private, only x gets this file", keyfile.NodeKey(), map[keyfile.Field]string{
-		keyfile.NodeID(): k.ID.String(), keyfile.MapPrivateKey(): hex.EncodeToString(k.Map[:]), keyfile.WireGuardPrivateKey(): hex.EncodeToString(k.WireGuard[:]),
-	})
-}
-
-// trustFile is a space.pub as `thinkpol dev keygen space` writes it.
-func trustFile(tr netmap.Trust) string {
-	return keyFileText("# Space public keys: every node verifies its maps with them", keyfile.SpacePublic(), map[keyfile.Field]string{
-		keyfile.SpaceID(): tr.SpaceID.String(), keyfile.SigningPublicKey(): hex.EncodeToString(tr.SigningKey), keyfile.RecoveryPublicKey(): hex.EncodeToString(tr.RecoveryKey),
-	})
-}
-
-// keyFileText lays a key file out as keygen does: a comment, then each of
-// layout's fields with its typed value.
-func keyFileText(comment string, layout keyfile.File, values map[keyfile.Field]string) string {
-	var b strings.Builder
-	b.WriteString(comment + "\n")
-	for _, f := range layout.Fields() {
-		fmt.Fprintf(&b, "%s: %q\n", f.Name, f.Format(values[f]))
-	}
-	return b.String()
-}
-
 // nodeDir lays out node k's space with a map at version, in a tree of its own that
 // located finds: no config.json, preferences or cache.
 func (s *testSpace) nodeDir(t *testing.T, k NodeKeys, version uint64) string {
@@ -253,8 +225,8 @@ func (s *testSpace) nodeDir(t *testing.T, k NodeKeys, version uint64) string {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, NodeKeyFile), []byte(nodeKeyFile(k)), 0o600)
-	writeFile(t, filepath.Join(dir, TrustFile), []byte(trustFile(s.trust())), 0o600)
+	writeFile(t, filepath.Join(dir, NodeKeyFile), nodeKeyText(k), 0o600)
+	writeFile(t, filepath.Join(dir, TrustFile), trustText(s.trust()), 0o600)
 	writeFile(t, filepath.Join(dir, MapFileName), s.build(t, version), 0o600)
 	return root
 }

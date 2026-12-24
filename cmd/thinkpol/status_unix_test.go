@@ -64,6 +64,18 @@ func (n *statusNode) SetAllowLAN(context.Context, bool) error {
 	n.t.Error("status called SetAllowLAN")
 	return nil
 }
+func (n *statusNode) Join(agent.JoinRequest) (agent.JoinProgress, error) {
+	n.t.Error("status called Join")
+	return agent.JoinProgress{}, nil
+}
+func (n *statusNode) JoinProgress() (agent.JoinProgress, <-chan struct{}, error) {
+	n.t.Error("status called JoinProgress")
+	return agent.JoinProgress{}, nil, nil
+}
+func (n *statusNode) StopJoin() error {
+	n.t.Error("status called StopJoin")
+	return nil
+}
 func (n *statusNode) Diagnose(context.Context, bool) agent.Diagnostics {
 	n.t.Error("status called Diagnose, which reads the host")
 	return agent.Diagnostics{}
