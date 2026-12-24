@@ -18,7 +18,8 @@ The admin sees their machines and links on one canvas, switched between Network 
 ## Decisions
 - (owner, 2026-12-24) The first iteration is built as the approved mock-up has it. The visual style is a separate question, answered on the running app: keep every colour, border and font in one place.
 - (owner) One change of direction at a time from here on: layout, visual style or behaviour, so each can be judged.
-- (owner) Labels only, no explaining sentences. Nothing is linked by itself to a new machine. Nothing splits or moves on hover. A link's window is separate from a machine's, and health is separate from settings. Links are never hidden or bundled. `Arrange` stays, and works only when pressed.
+- (owner) Labels only, no explaining sentences. Nothing is linked by itself to a new machine. Nothing splits or moves on hover. A link's window is separate from a machine's.
+- (owner, 2026-12-24) Health is a tab of its own in the machine's and the link's window, beside Settings. The canvas shows no live numbers and no bars; health appears on it only when something is wrong. Links are never hidden or bundled. `Arrange` stays, and works only when pressed.
 - Three colours carry state and nothing else does: grey is live, blue is mine and not published, red is broken. A device that is off is grey.
 - The page never decides what is allowed: the Go side answers what a pulled line would do and what is in the way.
 
@@ -38,3 +39,4 @@ On the example network of 5 and of 28 machines: add a machine, link it, set wher
 - 2026-10-15 docs: depends on TP-086 (frontend stack revisit)
 - 2026-11-07 docs: the panel design is TP-186; depends on it
 - 2026-12-24 blocked → backlog — rewritten as one feature of the admin app: the owner decided the stack (TP-086), the place and the look of a first iteration. Signing in from other devices is not part of it (TP-186)
+- 2026-12-24 docs: health is a tab in the windows; on the canvas only when something is wrong

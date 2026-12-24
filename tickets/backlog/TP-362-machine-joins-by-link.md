@@ -18,14 +18,15 @@ Whoever gets a link pastes it into `tpol join`, reads out six digits, and is con
 ## Decisions
 - The design is [A device joins by a link](../../docs/design/control-plane.md#a-device-joins-by-a-link) (owner, 2026-12-24).
 - The service does the joining, through the local API; `tpol join <link>` shows its progress and may be closed. The tray app will use the same calls.
-- With the request go this machine's wishes: `-name` (its own hostname unless given), its system, and whether all its traffic goes into the tunnel or only what is for the space's machines, as its `config.json` says.
+- (owner, 2026-12-24) The machine that opened the link joins, and the service sends all details by itself: host name, system, thinkpol's version. Nobody is asked for them.
+- (owner, 2026-12-24) Two switches, one independent of the other, go with the request: `-overlay` (reach the space's machines and be reached) and `-tunnel` (internet traffic through the space). Both are on unless said otherwise; both off is refused. `-name` asks for another name than the host's. With `-tunnel` on, the machine runs in mode `tunnel`, without it in `network`; the map does the rest.
 - The service runs without a space until then, and says so in the status.
 - The first map is taken only inside the tunnel, and only if the signing key from the link signed it.
 - Keys are made on this machine and never leave it.
 
 ## Won't handle
 - A machine that is already in a space: refused, with the way to leave it.
-- A link opened by a click: with the tray app (TP-050).
+- A link opened by a click: with the tray app (TP-050); it hands the link to the same call.
 - Servers: later.
 
 ## Done when
@@ -33,3 +34,4 @@ In the lab, on a network with loss and delay: a machine with nothing but the bin
 
 ## Log
 - 2026-12-24 created in backlog
+- 2026-12-24 docs: the owner's two switches (overlay, tunnel); the machine sends its details by itself
