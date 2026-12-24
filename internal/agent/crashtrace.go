@@ -190,8 +190,19 @@ func (ct *CrashTrace) LogOutput(stderr io.Writer, service bool) io.Writer {
 
 // CreateCrashTrace makes the file 0600 before the service manager opens it: one
 // the manager creates has its own mode, which another user could open in the
-// moment before the agent fixes it.
+// moment before the agent fixes it. On a machine that never ran thinkpol it makes
+// the data directory too.
 func CreateCrashTrace(path string) error {
+	dataDir := filepath.Dir(path)
+	// A Mac has no /private/var/lib, and it isn't thinkpol's alone.
+	if err := os.MkdirAll(filepath.Dir(dataDir), 0o755); err != nil {
+		return err
+	}
+	d, err := makeTrustedDir(dataDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
