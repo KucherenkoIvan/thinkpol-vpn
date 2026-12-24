@@ -11,8 +11,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// Key files are a few `field: "value"` lines under comments, as `thinkpol dev
-// keygen` writes them.
+// Key files are a few `field: "value"` lines under comments, as
+// keyfile.Write lays them out.
 
 // keyFields refuses an untyped value, or one typed as another field's, and returns
 // the values without their type prefix.
@@ -57,17 +57,7 @@ func keyFields(path string, data []byte, layout keyfile.File) (map[string]string
 	return fields, nil
 }
 
-// NodeKeys never leave the node, except to its own sandboxed workers over their
-// sockets.
-type NodeKeys struct {
-	ID        netmap.NodeID
-	Map       netmap.NodePrivateKey
-	WireGuard netmap.WireGuardPrivateKey
-}
-
-// String keeps the keys out of logs and error messages.
-func (k NodeKeys) String() string   { return "NodeKeys(" + k.ID.String() + ", redacted)" }
-func (k NodeKeys) GoString() string { return k.String() }
+type NodeKeys = keyfile.NodeKeys
 
 func parseNodeKeys(path string, data []byte) (NodeKeys, error) {
 	f, err := keyFields(path, data, keyfile.NodeKey())

@@ -101,8 +101,8 @@ func membersLeaveByTheEgressInterface(t *testing.T, isolation string) {
 		"SERVER_1_IPV4=" + relay4.String(), "SERVER_2_IPV4=" + own4.String(),
 	}}
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
-		thinkpol dev keygen space -out keys >/dev/null
-		thinkpol dev keygen node -out keys server-1 server-2 device-a >/dev/null`)
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys server-1 server-2 device-a >/dev/null`)
 	envelope, version := space.build(t)
 	for name, n := range map[string]*lab.Node{"server-1": s1, "server-2": s2, "device-a": devA} {
 		space.install(t, n, name, envelope)

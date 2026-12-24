@@ -65,7 +65,7 @@ add rule inet nomaps output tcp dport 4717 drop`)
 	}
 
 	k.space.builder.MustExec(t, "sh", "-ec", `cd /tmp/m0
-		thinkpol dev keygen node -out keys device-c >/dev/null
+		thinkpol keygen -out keys device-c >/dev/null
 		sed -e 's/^paths:/  - name: device-c\n    kind: device\n\npaths:\n  - [device-c, server-1]/' `+k.space.spec+` > one-more.yaml`)
 	k.space.spec = "one-more.yaml"
 	envelope, version := k.space.build(t)

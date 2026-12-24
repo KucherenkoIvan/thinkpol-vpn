@@ -68,8 +68,8 @@ func newM0SpaceOn(t *testing.T, builder, server *lab.Node, network string) *m0Sp
 		"SERVER_1_IPV6=" + server.IPv6(network).String(),
 	}}
 	builder.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
-		thinkpol dev keygen space -out keys >/dev/null
-		thinkpol dev keygen node -out keys server-1 device-a device-b >/dev/null`)
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys server-1 device-a device-b >/dev/null`)
 	m := regexp.MustCompile(`ipv6-network: "([^"]+)"`).FindStringSubmatch(builder.MustExec(t, "cat", "/tmp/m0/keys/space.key"))
 	if m == nil {
 		t.Fatal("no IPv6 network in space.key")
@@ -85,12 +85,12 @@ func (s *m0Space) build(t *testing.T) ([]byte, string) {
 	return s.make(t, "build")
 }
 
-// make makes the space's next map with `dev map` and command, "build" or
+// make makes the space's next map with `tpol-admin map` and command, "build" or
 // "rotate" and its flags.
 func (s *m0Space) make(t *testing.T, command string) ([]byte, string) {
 	t.Helper()
 	out := s.builder.MustExec(t, append(append([]string{"env"}, s.env...),
-		"sh", "-ec", "cd /tmp/m0 && thinkpol dev map "+command+" -keys keys -out map.bin "+s.spec)...)
+		"sh", "-ec", "cd /tmp/m0 && tpol-admin map "+command+" -keys keys -out map.bin "+s.spec)...)
 	v := regexp.MustCompile(`map version (\d+)`).FindStringSubmatch(out)
 	if v == nil {
 		t.Fatalf("build said %q", out)

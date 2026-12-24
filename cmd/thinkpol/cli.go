@@ -17,7 +17,7 @@ import (
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-// A command's path is space-separated ("dev map build"); a group is nothing
+// A command's path is space-separated ("service install"); a group is nothing
 // but a shared prefix.
 type command struct {
 	path        string
@@ -43,7 +43,7 @@ func register(c command) {
 	if _, dup := commands[c.path]; dup {
 		panic("thinkpol: command registered twice: " + c.path)
 	}
-	// A group prefix is never itself a command, so `thinkpol dev` always
+	// A group prefix is never itself a command, so `thinkpol service` always
 	// lists the group instead of running something.
 	for path := range commands {
 		if strings.HasPrefix(path, c.path+" ") || strings.HasPrefix(c.path, path+" ") {

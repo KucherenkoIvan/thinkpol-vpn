@@ -46,7 +46,7 @@ func TestTheWatcherDeliversChangedMaps(t *testing.T) {
 		case <-time.After(10 * w.interval):
 		}
 
-		// Replaced the way `dev map build` writes it: a new file renamed over.
+		// Replaced the way `tpol-admin map build` writes it: a new file renamed over.
 		tmp := filepath.Join(dir, "map.tmp")
 		writeFile(t, tmp, []byte("version 2"), 0o600)
 		if err := os.Rename(tmp, path); err != nil {
