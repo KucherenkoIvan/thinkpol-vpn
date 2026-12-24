@@ -579,10 +579,11 @@ func TestAWaitingMachineIsNotSentAwayByAServerThatStarts(t *testing.T) {
 		m.reaches(JoinWaiting)
 		m.halt()
 		real := m.reg
-		var err error
-		if m.reg, err = transport.NewRegistry(refusingUDP{memoryUDP{memory.NewNetwork(memory.Datagram)}}); err != nil {
+		refusing, err := transport.NewRegistry(refusingUDP{memoryUDP{memory.NewNetwork(memory.Datagram)}})
+		if err != nil {
 			t.Fatal(err)
 		}
+		m.reg = refusing
 		m.start()
 		bubble.Pass(time.Hour)
 		m.reaches(JoinConnecting)
@@ -590,6 +591,18 @@ func TestAWaitingMachineIsNotSentAwayByAServerThatStarts(t *testing.T) {
 		m.reg = real
 		m.start()
 		m.reaches(JoinWaiting)
+
+		// Past the link's end it isn't waited for, but the approval isn't lost.
+		m.halt()
+		s.publish(s.request())
+		bubble.Pass(linkLife)
+		m.reg = refusing
+		m.start()
+		m.reaches(JoinEnded)
+		m.halt()
+		m.reg = real
+		m.start()
+		m.joined(s)
 	})
 }
 

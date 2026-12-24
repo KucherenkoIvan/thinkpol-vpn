@@ -27,6 +27,8 @@
 //   - Diagnose: a snapshot of what the node changed on the host and what
 //     the host shows of it (below).
 //   - HandInMap and WatchServers, for the admin app.
+//   - Join, WatchJoin and StopJoin, for a machine in no space (internal/agent's
+//     doc.go, "Joining a space").
 //
 // Connect and Disconnect bring a device's data plane up and down while the
 // service keeps running and keeps following its space's maps

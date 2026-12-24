@@ -181,7 +181,6 @@ type Newcomer struct {
 	// none answers what a node without a data plane answers.
 	none    *Node
 	version string
-	ask     func(context.Context, *transport.Registry, join.Link, join.Ask, path.Options, func(join.Answer)) error
 	code    func(netmap.SpaceID, []byte, netmap.WireGuardKey, netmap.NodePublicKey) string
 
 	mu      sync.Mutex
@@ -202,7 +201,7 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 	}
 	n := &Newcomer{
 		none:    &Node{cfg: cfg, logs: logs, plat: plat, report: report{mode: cfg.Mode, routeScope: cfg.RouteScope}},
-		version: version, ask: dataplane.AskToJoin, code: join.Code, cancel: func() {}, changed: make(chan struct{}),
+		version: version, code: join.Code, cancel: func() {}, changed: make(chan struct{}),
 	}
 	n.none.report.killSwitch = KillSwitchStatus{Error: KillSwitchNotApplied}
 	j, err := readJoinFile(cfg.DataDir)
@@ -416,9 +415,6 @@ func (n *Newcomer) pursue(ctx context.Context, j *joining) JoinState {
 		}
 		if err == nil {
 			log.Info("joining a space is over", "state", state)
-			if state == JoinEnded {
-				n.setKept(j, false) // so a restart says so at once
-			}
 			n.show(j, func(p *JoinProgress) { p.State = state })
 			return state
 		}
@@ -510,7 +506,7 @@ func (n *Newcomer) askServer(ctx context.Context, j *joining, reg *transport.Reg
 	go func() {
 		opts := n.none.tuning.path
 		opts.Log, opts.LossRedial = n.none.logs.Logger, n.none.cfg.LossRedial
-		stopped <- n.ask(ctx, reg, j.link, ask, opts, func(a join.Answer) {
+		stopped <- dataplane.AskToJoin(ctx, reg, j.link, ask, opts, func(a join.Answer) {
 			select {
 			case answers <- a:
 			case <-ctx.Done():
@@ -535,15 +531,19 @@ func (n *Newcomer) askServer(ctx context.Context, j *joining, reg *transport.Reg
 			running = false
 			return ended, errors.Join(err, ctx.Err())
 		case <-timer.C:
+			n.setKept(j, false) // so a restart says so at once
 			return ended, nil
 		case err := <-dials:
 			if !errors.Is(err, reality.ErrNotAuthenticated) {
 				refused = 0
 			} else if refused++; refused >= refusedInARow && (!kept || !time.Now().Before(j.link.Until)) {
+				// Still kept: if the server was only starting, a restart, or the
+				// link once more, may find an approval.
 				return ended, nil
 			}
 		case a := <-answers:
 			if a.Outcome != join.Kept {
+				n.setKept(j, a.Outcome == join.Approved)
 				return a, nil
 			}
 			timer.Reset(time.Until(j.link.Until.Add(waitingAfterEnd)))

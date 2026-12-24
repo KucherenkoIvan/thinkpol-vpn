@@ -30,6 +30,7 @@ Whoever gets a link pastes it into `tpol join`, reads out six digits, and is con
 - Servers: later.
 - A machine that is on but offline from before the link's end until more than ten minutes after it, and approved meanwhile: it says the link has expired; the admin sends a new one. Going on would leave a truly dead link "connecting" for days.
 - A link pasted in the second or two in which its server takes a new map: it may be called expired. Pasting it again works.
+- The same link after `join -cancel`: "already used", as the keys are gone and the server has the first request; the command says to ask for a new link.
 - The same link with other switches while it is being joined by: nothing changes, as the server has the first request; the command's help says to cancel and ask for a new link.
 - A kill switch left on by an earlier space whose directory was deleted without `service uninstall`: joining may not get out. Nothing leaks; `thinkpol rollback` clears it.
 
@@ -40,3 +41,5 @@ In the lab, on a network with loss and delay: a machine with nothing but the bin
 - 2026-12-24 created in backlog
 - 2026-12-24 docs: the owner's two switches (overlay, tunnel); the machine sends its details by itself
 - 2026-12-24 backlog → in-progress — owner: agent-join, branch: tp-362-join (on top of tp-039-place, whose contract is ready)
+- 2026-12-25 whoever may use the local API (root and its group) may join and cancel. A `config.json` that doesn't fit the link's transport or the `-tunnel` switch is refused and never changed. After joining the machine is connected, and connect-on-boot stays off, as on any device
+- 2026-12-25 in-progress → review — reviewed twice, findings answered. The lab proves Linux; macOS and Windows have the unit tests and the linter only, nobody has joined a space on one yet
