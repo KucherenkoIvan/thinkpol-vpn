@@ -588,6 +588,24 @@ func TestAWaitingMachineIsNotSentAwayByAServerThatStarts(t *testing.T) {
 	})
 }
 
+// A map the link's key signed is no use to a machine it has no section for, nor to
+// one it takes for another.
+func TestAMapForAnotherMachineIsNotTaken(t *testing.T) {
+	s := newTestSpace(t)
+	l := join.Link{Space: s.id, SigningKey: s.trust().SigningKey}
+	envelope := s.build(t, 1)
+	if m, err := checkFirstMap(envelope, l, s.b); err != nil || m == nil {
+		t.Errorf("its own map: %v", err)
+	}
+	stranger, renamed := NodeKeys{ID: s.b.ID, Map: netmap.GenerateNodeKey(), WireGuard: s.b.WireGuard}, s.b
+	renamed.ID = s.a.ID
+	for name, keys := range map[string]NodeKeys{"no section": stranger, "another id": renamed} {
+		if _, err := checkFirstMap(envelope, l, keys); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+}
+
 func TestAMapTheLinkDoesntVouchForIsNotTaken(t *testing.T) {
 	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
 		other, _, err := ed25519.GenerateKey(nil)
@@ -717,7 +735,6 @@ func TestOutsideSpace(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, false},
-		"no local API": {configDir(t, nil), nil, func(_ *testing.T, c *Config) { c.APISocket = "" }, false},
 	} {
 		c := located(tc.root)
 		c.APISocket, c.NoConfig = "/run/none/api.sock", slices.Contains(tc.args, "-no-config")
@@ -731,10 +748,18 @@ func TestOutsideSpace(t *testing.T) {
 			t.Errorf("%s: outside a space: %v", name, got)
 		}
 	}
-	if err := ApplySettings(new(located(configDir(t, nil))), configFlags(t, "-mode", "server", "-server.roles", "relay", "-transports", "udp")); !errors.As(err, new(noConfigError)) {
-		t.Errorf("a server's flags without a config.json: %v", err)
-	}
-	if err := ApplySettings(new(located(s.nodeDir(t, s.b, 1))), nil); !errors.As(err, new(noConfigError)) {
-		t.Errorf("a member without a config.json: %v", err)
+	for name, tc := range map[string]struct {
+		root, socket string
+		args         []string
+	}{
+		"a server's flags": {configDir(t, nil), "/run/none/api.sock", []string{"-mode", "server", "-server.roles", "relay", "-transports", "udp"}},
+		"a member":         {s.nodeDir(t, s.b, 1), "/run/none/api.sock", nil},
+		"no local API":     {configDir(t, nil), "", nil},
+	} {
+		c := located(tc.root)
+		c.APISocket = tc.socket
+		if err := ApplySettings(&c, configFlags(t, tc.args...)); !errors.As(err, new(noConfigError)) {
+			t.Errorf("%s, without a config.json: %v", name, err)
+		}
 	}
 }

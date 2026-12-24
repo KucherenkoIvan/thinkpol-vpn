@@ -153,11 +153,11 @@ func (f joinFile) open() (*joining, error) {
 	return j, nil
 }
 
-// outsideSpace goes by the files alone. Without a map a JoinFile means that the
-// joining isn't over, whatever it has saved already. With -no-config the node must
-// have its space: such a start is by hand, and a wrong -data shows.
+// outsideSpace goes by the files. Without a map a JoinFile means that the joining
+// isn't over, whatever it has saved already. With -no-config, or no local API to
+// get a link by, the node must have its space.
 func (c Config) outsideSpace() bool {
-	if c.DataDir == "" || c.NoConfig {
+	if c.DataDir == "" || c.NoConfig || c.APISocket == "" {
 		return false
 	}
 	missing := func(path string) bool {
@@ -173,7 +173,7 @@ func (c Config) outsideSpace() bool {
 
 // OutsideSpace: cfg is a device's that is in no space yet, for a [Newcomer] to run.
 func OutsideSpace(cfg Config) bool {
-	return cfg.Mode == ModeDevice && cfg.APISocket != "" && cfg.outsideSpace()
+	return cfg.Mode == ModeDevice && cfg.outsideSpace()
 }
 
 // Newcomer runs a machine that is in no space (doc.go, "Joining a space").
