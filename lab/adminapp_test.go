@@ -92,6 +92,15 @@ func (a *adminApp) do(t *testing.T, action map[string]string) {
 	}
 }
 
+// leavesBy wants the device's traffic to go through server. A path is chosen for a
+// packet, so there has to be one.
+func leavesBy(t *testing.T, device *lab.Node, server string) {
+	t.Helper()
+	pings := device.Start(t, "ping", "-i", "0.2", "203.0.113.1")
+	waitStatus(t, device, linkUp, via(server))
+	_ = pings.Stop()
+}
+
 // TestTheAdminAppPublishes: tpol-admin serve opens a space of two servers and three
 // devices on one of them. The admin gives another device the other exit and
 // publishes; every machine runs the new map, and that device's traffic goes through
@@ -123,7 +132,8 @@ func TestTheAdminAppPublishes(t *testing.T) {
 	app := openAdminApp(t, admin, "/tmp/m0")
 	all := func(v adminView) bool { return v.Problem == "" && v.Known == 3 && v.UpToDate == 3 && !v.Publishing }
 	v := app.see(t, 90*time.Second, "this machine and both servers on the first map", all)
-	waitStatusFor(t, friend, 90*time.Second, nil, mapApplied(version), linkUp, via(v.named(lab.Server1).ID))
+	waitStatus(t, friend, mapApplied(version))
+	leavesBy(t, friend, lab.Server1)
 
 	app.do(t, map[string]string{"do": "exit", "on": v.named(lab.DeviceB).ID, "to": v.named(lab.Server2).ID})
 	if v = app.see(t, 10*time.Second, "one change", func(v adminView) bool { return len(v.Changes) == 1 }); v.CantBuild != "" {
@@ -146,8 +156,8 @@ func TestTheAdminAppPublishes(t *testing.T) {
 	for _, name := range names {
 		waitStatusFor(t, l.Node(name), 3*time.Minute, nil, mapApplied(second))
 	}
-	waitStatus(t, friend, linkUp, via(v.named(lab.Server2).ID))
-	waitStatus(t, l.Node(deviceC), linkUp, via(v.named(lab.Server1).ID))
+	leavesBy(t, friend, lab.Server2)
+	leavesBy(t, l.Node(deviceC), lab.Server1)
 	app.see(t, time.Minute, "the second map on all it knows", func(v adminView) bool { return all(v) && v.Version == 2 && len(v.Changes) == 0 })
 	spec := string(space.file(t, "spec.yaml"))
 	if !strings.Contains(spec, "- name: server-2 # the far one\n") || !strings.Contains(spec, "udp://${SERVER_2_IPV4}:4500") {
@@ -170,6 +180,6 @@ func TestTheAdminAppPublishes(t *testing.T) {
 	for _, name := range append(names, laptop) {
 		waitStatusFor(t, l.Node(name), 3*time.Minute, nil, mapApplied(last))
 	}
-	waitStatus(t, machine, linkUp, via(v.named(lab.Server1).ID))
+	leavesBy(t, machine, lab.Server1)
 	app.see(t, time.Minute, laptop+" in the space", func(v adminView) bool { return all(v) && v.named(laptop).ID != "n1" && len(v.Changes) == 0 })
 }
