@@ -270,20 +270,14 @@ func TestAMachineAsksToJoinByALink(t *testing.T) {
 			second := start(link)
 			said(t, second, 1, `^answer: used$`)
 
-			request := func(times int) join.Request {
-				t.Helper()
-				m := said(t, watch, times, `^map `+maps.version()+` waiting \[`+place.String()+`=(\S+)\]$`)
-				sealed, err := base64.StdEncoding.DecodeString(m[1])
-				if err != nil {
-					t.Fatal(err)
-				}
-				r, err := join.OpenRequest(key, sealed)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return r
+			sealed, err := base64.StdEncoding.DecodeString(said(t, watch, 1, `^map `+maps.version()+` waiting \[`+place.String()+`=(\S+)\]$`)[1])
+			if err != nil {
+				t.Fatal(err)
 			}
-			r := request(1)
+			r, err := join.OpenRequest(key, sealed)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if code := said(t, first, 1, `^code: (.*)$`)[1]; r.Host != "laptop" || code != join.Code(link.Space, link.Server.Credential, r.WireGuardKey, r.MapKey) {
 				t.Fatalf("the admin sees %+v, whose code isn't the machine's %s", r, code)
 			}
@@ -302,11 +296,11 @@ func TestAMachineAsksToJoinByALink(t *testing.T) {
 				}
 			}
 
+			// The admin's device, which has the request already, hears nothing of this.
 			_ = srv.Stop()
+			kept := strings.Count(first.Output(), "answer: kept")
 			startUp(t, server)
-			if again := request(2); again.WireGuardKey != r.WireGuardKey {
-				t.Error("another machine asks after the server's restart")
-			}
+			said(t, first, kept+1, `^answer: kept$`)
 
 			v4, v6 := space.overlay(9)
 			maps.approve(r, v4, v6)
