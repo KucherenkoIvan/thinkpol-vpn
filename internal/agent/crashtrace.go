@@ -123,8 +123,8 @@ func (ct *CrashTrace) Release() error {
 }
 
 // KeepOnlyOnADevice detaches stderr from the trace file unless the config.json
-// at cfg.ConfigPath says the node is a device and it doesn't run in
-// server mode: a server keeps no trace (PRD S2). A mode given only by a flag, or
+// at cfg.ConfigPath says the node is a device, or the machine is in no space yet,
+// and it doesn't run in server mode: a server keeps no trace (PRD S2). A mode given only by a flag, or
 // by -no-config, isn't enough: the service's next start isn't given it. Call it
 // as soon as cfg is read, before anything that can fail or panic, or a server
 // under a device's definition adds each failed start's error to the file.

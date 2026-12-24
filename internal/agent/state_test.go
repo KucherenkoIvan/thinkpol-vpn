@@ -93,9 +93,9 @@ func TestLoadStateRefuses(t *testing.T) {
 			writeFile(t, filepath.Join(dir, "link-secrets.json"), []byte("x"), 0o600)
 		}, "no place on a node"},
 		{"a map signed by another key", func(t *testing.T, _ *testSpace, dir string) {
-			writeFile(t, filepath.Join(dir, TrustFile), []byte(trustFile(netmap.Trust{
+			writeFile(t, filepath.Join(dir, TrustFile), trustText(netmap.Trust{
 				SpaceID: other.id, SigningKey: other.signing.Public().(ed25519.PublicKey), RecoveryKey: other.recovery,
-			})), 0o600)
+			}), 0o600)
 		}, "not a valid map"},
 		{"a tampered map", func(t *testing.T, s *testSpace, dir string) {
 			env := s.build(t, 1)
@@ -105,7 +105,7 @@ func TestLoadStateRefuses(t *testing.T) {
 		{"another node's id", func(t *testing.T, s *testSpace, dir string) {
 			k := s.b
 			k.ID = s.a.ID
-			writeFile(t, filepath.Join(dir, NodeKeyFile), []byte(nodeKeyFile(k)), 0o600)
+			writeFile(t, filepath.Join(dir, NodeKeyFile), nodeKeyText(k), 0o600)
 		}, "the key file says"},
 		{"a map too large", func(t *testing.T, _ *testSpace, dir string) {
 			writeFile(t, filepath.Join(dir, MapFileName), make([]byte, netmap.MaxEnvelopeSize+1), 0o600)
@@ -132,23 +132,23 @@ func remove(t *testing.T, dir, name string) {
 
 func TestKeyFilesParse(t *testing.T) {
 	k := NodeKeys{ID: netmap.NodeID{1, 2, 3}, Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
-	got, err := parseNodeKeys("node.key", []byte(nodeKeyFile(k)))
+	got, err := parseNodeKeys("node.key", nodeKeyText(k))
 	if err != nil || got != k {
 		t.Fatalf("got %v, %v", got, err)
 	}
 	// Unquoted values read the same.
-	plain := strings.ReplaceAll(nodeKeyFile(k), `"`, "")
+	plain := strings.ReplaceAll(string(nodeKeyText(k)), `"`, "")
 	if got, err := parseNodeKeys("node.key", []byte(plain)); err != nil || got != k {
 		t.Fatalf("unquoted: %v, %v", got, err)
 	}
 	mapHex := hex.EncodeToString(k.Map[:])
 	for _, tc := range []struct{ name, file, want string }{
-		{"unknown field", nodeKeyFile(k) + "extra: \"" + mapHex + "\"\n", `node.key:5: unknown field "extra"`},
-		{"twice", nodeKeyFile(k) + "node-id: \"tpnid:01\"\n", "node.key:5: node-id given twice"},
-		{"missing", strings.Replace(nodeKeyFile(k), "map-private-key", "# map-private-key", 1), "map-private-key is missing"},
-		{"not a field", nodeKeyFile(k) + "junk\n", "node.key:5: not a `field: value` line"},
-		{"bad key", strings.Replace(nodeKeyFile(k), mapHex, mapHex[2:], 1), "map-private-key: must be 32 hex bytes"},
-		{"zero id", strings.Replace(nodeKeyFile(k), k.ID.String(), netmap.NodeID{}.String(), 1), "node-id is zero"},
+		{"unknown field", string(nodeKeyText(k)) + "extra: \"" + mapHex + "\"\n", `node.key:5: unknown field "extra"`},
+		{"twice", string(nodeKeyText(k)) + "node-id: \"tpnid:01\"\n", "node.key:5: node-id given twice"},
+		{"missing", strings.Replace(string(nodeKeyText(k)), "map-private-key", "# map-private-key", 1), "map-private-key is missing"},
+		{"not a field", string(nodeKeyText(k)) + "junk\n", "node.key:5: not a `field: value` line"},
+		{"bad key", strings.Replace(string(nodeKeyText(k)), mapHex, mapHex[2:], 1), "map-private-key: must be 32 hex bytes"},
+		{"zero id", strings.Replace(string(nodeKeyText(k)), k.ID.String(), netmap.NodeID{}.String(), 1), "node-id is zero"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := parseNodeKeys("node.key", []byte(tc.file))
@@ -179,8 +179,8 @@ func TestKeyFilesRefuseAValueOfAnotherKind(t *testing.T) {
 		text   string
 		parse  func([]byte) error
 	}{
-		{keyfile.NodeKey(), nodeKeyFile(k), func(b []byte) error { _, err := parseNodeKeys("node.key", b); return err }},
-		{keyfile.SpacePublic(), trustFile(tr), func(b []byte) error { _, err := parseTrust("space.pub", b); return err }},
+		{keyfile.NodeKey(), string(nodeKeyText(k)), func(b []byte) error { _, err := parseNodeKeys("node.key", b); return err }},
+		{keyfile.SpacePublic(), string(trustText(tr)), func(b []byte) error { _, err := parseTrust("space.pub", b); return err }},
 	} {
 		if err := file.parse([]byte(file.text)); err != nil {
 			t.Fatalf("%s as written: %v", file.layout.Name, err)

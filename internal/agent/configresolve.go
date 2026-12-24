@@ -18,9 +18,15 @@ import (
 )
 
 // ApplySettings takes each setting from its flag if given, else the
-// ConfigFile, else the built-in default.
+// ConfigFile, else the built-in default. A device in no space yet needs no
+// ConfigFile.
 func ApplySettings(cfg *Config, cf *ConfigFlags) error {
 	r, err := readSettings(cfg.ConfigPath, cfg.NoConfig, cf)
+	server := cf != nil && cf.byName["mode"].text == string(ModeServer)
+	if errors.As(err, new(noConfigError)) && !server && cfg.outsideSpace() {
+		cfg.builtin = true
+		r, err = readSettings(cfg.ConfigPath, true, cf)
+	}
 	if err != nil {
 		return err
 	}

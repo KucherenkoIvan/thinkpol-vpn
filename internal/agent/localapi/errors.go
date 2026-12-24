@@ -3,6 +3,7 @@ package localapi
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/KucherenkoIvan/go-kernel/ddd"
@@ -62,6 +63,15 @@ var (
 	ErrKillSwitchNotEnforced = Error{code: "kill_switch_not_enforced"}
 	// ErrKillSwitchOverlayRoutes: refused with nothing stored.
 	ErrKillSwitchOverlayRoutes = Error{code: "kill_switch_overlay_routes"}
+	// ErrNoSpace: a control that needs a space, on a machine that is in none.
+	ErrNoSpace        = Error{code: "no_space"}
+	ErrAlreadyInSpace = Error{code: "already_in_space"}
+	ErrNotJoining     = Error{code: "not_joining"}
+	ErrBadLink        = Error{code: "bad_link"}
+	ErrNothingAsked   = Error{code: "nothing_asked"}
+	ErrBadName        = Error{code: "bad_name"}
+	// ErrConfigDiffers: the operator's config.json is never changed by a join.
+	ErrConfigDiffers = Error{code: "config_differs"}
 	// ErrMapRefused: not the space's, or damaged.
 	ErrMapRefused = Error{code: "map_refused"}
 	// ErrMapNotNewer: an older map than the node's, or another of its version.
@@ -103,6 +113,15 @@ var refusals = []struct {
 	{ErrStartFailed, codes.FailedPrecondition, "starting the data plane failed at step %q", true},
 	{ErrKillSwitchNotEnforced, codes.FailedPrecondition, "the setting is kept, but the kill switch is not enforced: %s", true},
 	{ErrKillSwitchOverlayRoutes, codes.FailedPrecondition, "this device routes the overlay alone (config.json's mode \"network\"): a kill switch would refuse everything outside it, so it can't be turned on", false},
+	{ErrNoSpace, codes.FailedPrecondition, "this machine isn't in a space yet: `thinkpol join <link>` joins one", false},
+	{ErrAlreadyInSpace, codes.FailedPrecondition, "this machine is already in a space. To leave it: `thinkpol service uninstall`, delete " +
+		filepath.Join(agent.DefaultDataDir, agent.SpaceDir) + ", then install thinkpol again as the first time", false},
+	{ErrNotJoining, codes.FailedPrecondition, "this machine isn't joining a space: `thinkpol join <link>` starts it", false},
+	{ErrBadLink, codes.InvalidArgument, "this isn't a whole join link: copy it again, from thinkpol:// to its end", false},
+	{ErrNothingAsked, codes.InvalidArgument, "-overlay and -tunnel are both off: leave at least one on", false},
+	{ErrBadName, codes.InvalidArgument, "a name has 1 to 63 lowercase letters, digits and dashes, and starts and ends with a letter or digit", false},
+	{ErrConfigDiffers, codes.FailedPrecondition, "this machine's config.json doesn't fit: -tunnel needs its mode \"tunnel\", -tunnel=false needs \"network\", " +
+		"and the link's transport must be in it. Change or remove " + agent.DefaultConfigPath + ", then restart the service", false},
 	{ErrMapRefused, codes.FailedPrecondition, "not a map this node can use: another space's, or damaged", false},
 	{ErrMapNotNewer, codes.FailedPrecondition, "the node has a newer map, or another one with the same version", false},
 	{ErrUnknownNode, codes.InvalidArgument, "no such node in this node's map", false},

@@ -22,7 +22,7 @@ func init() {
 	register(command{
 		path:        "up",
 		args:        "[-config file] [-data dir] [-cache dir] [-map file] [-no-config] [flags]",
-		summary:     "run this node from the keys and map in its data directory (each setting: its flag, else config.json's, else the default); exits 78 without a config.json, unless -no-config is given",
+		summary:     "run this node from the keys and map in its data directory (each setting: its flag, else config.json's, else the default); exits 78 without a config.json, unless -no-config is given or the machine is in no space yet: then it waits for thinkpol join",
 		ownsSignals: true,
 		run:         runUp,
 	})
@@ -62,6 +62,15 @@ func runUp(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if agent.OutsideSpace(cfg) {
+		if err := runNewcomer(ctx, cfg, logs, plat, trace); !errors.Is(err, agent.ErrJoined) {
+			return agent.CleanStop(err)
+		}
+		// A start from the files, as any other: joining wrote them.
+		if cfg, err = upConfig("up", e, args); err != nil {
+			return err
+		}
+	}
 	node, err := agent.Prepare(cfg, logs, plat)
 	if err != nil {
 		return inputAt(err, []string{cfg.MapPath()}, []string{cfg.DataDir, filepath.Join(cfg.DataDir, agent.SpaceDir), cfg.CacheDir})
@@ -77,12 +86,32 @@ func runUp(ctx context.Context, e env, args []string) error {
 		return err
 	}
 	if cfg.APISocket != "" {
-		adapters = append(adapters, localapi.Adapter(localapi.Options{
-			Socket: cfg.APISocket, Group: cfg.APIGroup, Node: node, Logs: logs.Ring,
-			Log: logs.With("component", "local API"), Version: resolveVersion(),
-		}))
+		adapters = append(adapters, apiAdapter(cfg, logs, node))
 	}
 	return agent.CleanStop(app.RunWith(ctx, app.Options{Logger: logs.Logger}, adapters...))
+}
+
+func apiAdapter(cfg agent.Config, logs agent.Logs, node localapi.Node) app.Adapter {
+	return localapi.Adapter(localapi.Options{
+		Socket: cfg.APISocket, Group: cfg.APIGroup, Node: node, Logs: logs.Ring,
+		Log: logs.With("component", "local API"), Version: resolveVersion(),
+	})
+}
+
+// runNewcomer ends with agent.ErrJoined once the machine is in a space.
+func runNewcomer(ctx context.Context, cfg agent.Config, logs agent.Logs, plat agent.Platform, trace *agent.CrashTrace) error {
+	n, err := agent.PrepareNewcomer(cfg, logs, plat, resolveVersion())
+	if err != nil {
+		return err
+	}
+	if err := n.KeepLastRun(trace); err != nil {
+		return err
+	}
+	adapters, err := n.Adapters()
+	if err != nil {
+		return err
+	}
+	return app.RunWith(ctx, app.Options{Logger: logs.Logger}, append(adapters, apiAdapter(cfg, logs, n))...)
 }
 
 func upConfig(name string, e env, args []string) (agent.Config, error) {

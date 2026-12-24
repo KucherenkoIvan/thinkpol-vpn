@@ -120,13 +120,16 @@ type LocalServiceClient interface {
 	// Join asks to join a space by a link (docs/design/control-plane.md "A
 	// device joins by a link") and returns at once. The service goes on with
 	// it until it is over or StopJoin, whoever watches. The same link again
-	// changes nothing; another one replaces it. INVALID_ARGUMENT "bad_link",
+	// changes nothing, its name and switches included; another one replaces it. INVALID_ARGUMENT "bad_link",
 	// "nothing_asked" (neither the overlay nor the tunnel) or "bad_name";
-	// FAILED_PRECONDITION "already_in_space" or "server_mode".
+	// FAILED_PRECONDITION "already_in_space", "server_mode" or
+	// "config_differs" (the machine's config.json has another mode than the
+	// tunnel switch asks for, or lacks the link's transport).
 	Join(ctx context.Context, in *JoinRequest, opts ...grpc.CallOption) (*JoinResponse, error)
 	// WatchJoin sends how the joining goes at once, then on every change; it
 	// ends after a state that is final, or when the service stops.
-	// FAILED_PRECONDITION "not_joining" without a Join.
+	// FAILED_PRECONDITION "not_joining" without a Join, "server_mode"; a
+	// device in a space has joined.
 	WatchJoin(ctx context.Context, in *WatchJoinRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchJoinResponse], error)
 	// StopJoin gives the joining up and forgets the link. The request stays
 	// on the server until the link ends. Without a Join it does nothing.
@@ -407,13 +410,16 @@ type LocalServiceServer interface {
 	// Join asks to join a space by a link (docs/design/control-plane.md "A
 	// device joins by a link") and returns at once. The service goes on with
 	// it until it is over or StopJoin, whoever watches. The same link again
-	// changes nothing; another one replaces it. INVALID_ARGUMENT "bad_link",
+	// changes nothing, its name and switches included; another one replaces it. INVALID_ARGUMENT "bad_link",
 	// "nothing_asked" (neither the overlay nor the tunnel) or "bad_name";
-	// FAILED_PRECONDITION "already_in_space" or "server_mode".
+	// FAILED_PRECONDITION "already_in_space", "server_mode" or
+	// "config_differs" (the machine's config.json has another mode than the
+	// tunnel switch asks for, or lacks the link's transport).
 	Join(context.Context, *JoinRequest) (*JoinResponse, error)
 	// WatchJoin sends how the joining goes at once, then on every change; it
 	// ends after a state that is final, or when the service stops.
-	// FAILED_PRECONDITION "not_joining" without a Join.
+	// FAILED_PRECONDITION "not_joining" without a Join, "server_mode"; a
+	// device in a space has joined.
 	WatchJoin(*WatchJoinRequest, grpc.ServerStreamingServer[WatchJoinResponse]) error
 	// StopJoin gives the joining up and forgets the link. The request stays
 	// on the server until the link ends. Without a Join it does nothing.

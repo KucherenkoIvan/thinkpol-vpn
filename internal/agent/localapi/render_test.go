@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
@@ -37,6 +38,19 @@ func TestTheSplitTunnelLineSaysWhetherItIsEnforced(t *testing.T) {
 		writeDeviceSettings(line, tc.st)
 		if b.String() != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, b.String(), tc.want)
+		}
+	}
+}
+
+func TestTheStatusOfAMachineInNoSpaceShowsNoSpaceOfZeros(t *testing.T) {
+	for _, problem := range []string{"no_space", "joining"} {
+		var b strings.Builder
+		st := &localapiv1.Status{Mode: localapiv1.Mode_MODE_DEVICE, SpaceId: "00000000", Health: &localapiv1.Health{Problems: []string{problem}}}
+		if err := WriteStatus(&b, st, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(b.String(), "map version") || strings.Contains(b.String(), st.SpaceId) {
+			t.Errorf("%s:\n%s", problem, b.String())
 		}
 	}
 }
