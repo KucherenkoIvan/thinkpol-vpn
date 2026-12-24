@@ -27,6 +27,9 @@ An admin changes one thing in the network and only that changes. Today every bui
 ## Won't handle
 - A node that is off for longer than the old secret lives can't connect with its old map: it needs the new one by hand.
 - The first map built this way changes every link once, so it is still carried to every node by hand. So is the map after the file is lost.
+- Two nodes on different maps don't link if the map between them changed the server's address, its `reality` names or which of two servers dials (TP-357 is about addresses).
+- `udp` can't tell an unknown secret from a dead path, so a dialer whose far end is still on the map before waits 6 s before it tries the old secret, each time it connects.
+- The file follows the last map built, also one built only to try a smaller spec: what that leaves out gets new secrets when it comes back.
 - A node's own copy of an old map file elsewhere on its disk (a backup) isn't hunted down.
 
 ## Done when
@@ -41,3 +44,4 @@ A device is added to a running network: the links of the others stay up with tra
 ## Log
 - 2026-12-24 created in backlog
 - 2026-12-24 backlog → in-progress — owner: agent-link-secrets, branch: tp-356-link-secrets
+- 2026-12-24 decided while building: all of a space's secrets have one age and are replaced together, so a dialer's old short id always goes with the server's old key; a link added in between has its first secret for less than 30 days. The map carries the old secret inside the endpoint and the inbound link, not as a second inbound entry: an older reader skips it and only misses the old secret. `-insecure-secrets-seed` and the spec's `lab:` are gone; the labs use the file. The old `reality` key stays in the listener until the next replacement; past the end date no listed short id goes with it.
