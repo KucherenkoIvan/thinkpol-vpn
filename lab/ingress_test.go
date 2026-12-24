@@ -63,7 +63,7 @@ func TestIngressOffAdmitsOnlyServers(t *testing.T) {
 	ping(t, devA, server2)                             // through server-1
 
 	settings("false", "server-1")
-	v2, version2 := space.build(t)
+	v2, version2 := space.make(t, "build -force") // it cuts device-b off
 	for _, device := range []string{"device-a", "device-b"} {
 		section := space.builder.MustExec(t, "sh", "-ec", "cd /tmp/m0 && thinkpol dev map inspect -keys keys -node-key keys/"+device+".key map.bin")
 		if !strings.Contains(section, s1Addr) || strings.Contains(section, s2Addr) {
