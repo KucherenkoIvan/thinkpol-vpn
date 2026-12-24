@@ -342,6 +342,8 @@ func TestTheRollbackReportSaysWhatIsLeftAndWhatComesNext(t *testing.T) {
 				direct + " until a service's next start runs the server again\n", nil},
 		{"network mode", &RollbackReport{Parts: clear, next: nextStart{network: true}}, dns + ks + recorded +
 			direct + ", and stays so at a service's next start in this boot: network mode has no kill switch\n", nil},
+		{"in no space", &RollbackReport{Parts: clear, next: nextStart{noSpace: true}}, dns + ks + recorded +
+			direct + ", and stays so at a service's next start in this boot: the machine is in no space\n", nil},
 		{"network mode, not recorded", &RollbackReport{Parts: left, RecordErr: readOnly, next: nextStart{network: true}}, dns + "LEFT: the kill switch (the table): nft refused\n" +
 			"NOT RECORDED: this boot's connect choice: a read-only /run; a service's next start in this boot may connect\n",
 			[]error{errRollbackLeft, errRollbackNotRecorded}},
@@ -382,6 +384,11 @@ func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	}
 	if got := readNextStart(located(t.TempDir())); got.err == nil {
 		t.Errorf("no node: %+v, want an error", got)
+	}
+	installed := located(configDir(t, nil))
+	installed.APISocket = "api.sock"
+	if got := readNextStart(installed); got != (nextStart{noSpace: true}) {
+		t.Errorf("installed, in no space yet: %+v", got)
 	}
 	// config.json's kill switch default, under the member's toggle; its
 	// mode, whatever the map.

@@ -32,6 +32,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
@@ -890,5 +891,82 @@ func TestTailLogsTakesAnyLineCount(t *testing.T) {
 		}); err != nil || len(got) != 5 {
 			t.Errorf("%d lines: %d, %v", n, len(got), err)
 		}
+	}
+}
+
+// A member of the group asks to join, follows it to its end and gives it up; and
+// a service that stops as the machine has joined still tells it.
+func TestAMemberJoinsAndWatches(t *testing.T) {
+	uid := strconv.Itoa(os.Geteuid())
+	s := serveGated(t, Policy{Service: "4294967000", Group: "4242", Membership: &fakeMembership{members: map[string]bool{uid: true}}}, me())
+	c := dial(t, s.socket)
+	watch := func() (<-chan *localapiv1.JoinProgress, <-chan error) {
+		seen, done := make(chan *localapiv1.JoinProgress, 8), make(chan error, 1)
+		go func() {
+			done <- c.WatchJoin(context.Background(), func(p *localapiv1.JoinProgress) error { seen <- p; return nil })
+		}()
+		return seen, done
+	}
+	if _, done := watch(); !errors.Is(<-done, ErrNotJoining) {
+		t.Error("watched a machine that isn't joining")
+	}
+
+	until := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	s.node.joins(agent.JoinProgress{State: agent.JoinWaiting, Code: "417 702", Until: until})
+	p, err := c.Join(context.Background(), &localapiv1.JoinRequest{Link: "a link", Name: "laptop", Overlay: true})
+	if err != nil || p.GetState() != localapiv1.JoinState_JOIN_STATE_WAITING || p.GetCode() != "417 702" || !p.GetUntil().AsTime().Equal(until) {
+		t.Fatalf("joining: %v, %v", p, err)
+	}
+	if want := (agent.JoinRequest{Link: "a link", Name: "laptop", Overlay: true}); s.node.asked != want {
+		t.Errorf("the node was asked %+v, want %+v", s.node.asked, want)
+	}
+
+	seen, done := watch()
+	next := func(want localapiv1.JoinState) {
+		t.Helper()
+		select {
+		case p := <-seen:
+			if p.GetState() != want {
+				t.Fatalf("saw %v, want %v", p.GetState(), want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("never saw %v", want)
+		}
+	}
+	next(localapiv1.JoinState_JOIN_STATE_WAITING)
+	s.node.joins(agent.JoinProgress{State: agent.JoinApproved})
+	next(localapiv1.JoinState_JOIN_STATE_APPROVED)
+	s.node.joins(agent.JoinProgress{State: agent.JoinDeclined})
+	next(localapiv1.JoinState_JOIN_STATE_DECLINED)
+	if err := <-done; err != nil {
+		t.Errorf("the watch ended with %v", err)
+	}
+
+	for err, want := range map[error]Error{
+		agent.ErrAlreadyInSpace: ErrAlreadyInSpace, agent.ErrServerMode: ErrServerMode, agent.ErrBadJoinName: ErrBadName,
+		agent.ErrConfigDiffers: ErrConfigDiffers, join.ErrLink: ErrBadLink, join.ErrNothingAsked: ErrNothingAsked,
+	} {
+		s.node.joinErr = err
+		if _, got := c.Join(context.Background(), &localapiv1.JoinRequest{}); !errors.Is(got, want) {
+			t.Errorf("the node's %v came as %v, want %v", err, got, want)
+		}
+	}
+	s.node.joinErr = nil
+	if err := c.StopJoin(context.Background()); err != nil {
+		t.Error(err)
+	}
+
+	// The state changes without a word to the watcher, as when it changes while
+	// the service stops.
+	s.node.joins(agent.JoinProgress{State: agent.JoinApproved})
+	seen, done = watch()
+	next(localapiv1.JoinState_JOIN_STATE_APPROVED)
+	s.node.mu.Lock()
+	s.node.progress.State = agent.JoinJoined
+	s.node.mu.Unlock()
+	s.stop()
+	next(localapiv1.JoinState_JOIN_STATE_JOINED)
+	if err := <-done; err != nil {
+		t.Errorf("the watch ended with %v", err)
 	}
 }

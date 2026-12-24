@@ -563,3 +563,35 @@ func TestDevicesAskAtDifferentMoments(t *testing.T) {
 		}
 	})
 }
+
+// A machine with no map yet, whose service never ran, gets one from the server it
+// may ask, whichever of its addresses answers, and nothing from what isn't a map.
+func TestAFirstMapIsAskedForWithoutAPlan(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, tn := newMapSpace(t), blobstest.New()
+		m := s.build(t, 2)
+		startMapNode(t, tn, 1, true, m, 3)
+		var asked atomic.Int32
+		serveMaps(t, tn, 5, &asked, func() []byte { return nil })
+		serveMaps(t, tn, 6, &asked, func() []byte { return make([]byte, netmap.MaxEnvelopeSize+1) })
+		newcomer := NewOnNet(Options{Limits: fast, Log: slog.New(slog.DiscardHandler)}, Net{Listen: tn.Listen, Dial: tn.Dial})
+		for _, tc := range []struct {
+			name  string
+			local netip.Addr
+			addrs []netip.Addr
+			want  []byte
+		}{
+			{"a server", overlay(3), []netip.Addr{overlay(1)}, m.Bytes()},
+			{"its second address", overlay(3), []netip.Addr{overlay(9), overlay(1)}, m.Bytes()},
+			{"a server that doesn't know it", overlay(4), []netip.Addr{overlay(1)}, nil},
+			{"a server without a map to give", overlay(3), []netip.Addr{overlay(5)}, nil},
+			{"more than a map can be", overlay(3), []netip.Addr{overlay(6)}, nil},
+			{"nobody", overlay(3), nil, nil},
+		} {
+			got, err := newcomer.FirstMap(context.Background(), "", []netip.Addr{tc.local}, Peer{ID: netmap.NodeID{1}, Addrs: tc.addrs})
+			if !bytes.Equal(got, tc.want) || (err == nil) != (tc.want != nil) {
+				t.Errorf("%s: %d bytes, %v; want %d bytes", tc.name, len(got), err, len(tc.want))
+			}
+		}
+	})
+}

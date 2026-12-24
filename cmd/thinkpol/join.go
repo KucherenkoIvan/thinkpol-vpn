@@ -47,13 +47,13 @@ func runJoin(ctx context.Context, e env, args []string) error {
 		return errUsage
 	case *stop:
 		if err := c.StopJoin(ctx); err != nil {
-			return err
+			return printOutcome(ctx, e, c, nil, err)
 		}
 		_, err := fmt.Fprintln(e.stdout, "Not joining any more. To join later, ask for a new link.")
 		return err
 	case link != "":
 		if _, err := c.Join(ctx, &localapiv1.JoinRequest{Link: link, Name: *name, Overlay: *overlay, Tunnel: *tunnel}); err != nil {
-			return err
+			return printOutcome(ctx, e, c, nil, err)
 		}
 	}
 	return watchJoin(ctx, e.stdout, c)
