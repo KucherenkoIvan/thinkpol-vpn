@@ -8,8 +8,8 @@ repo: thinkpol-admin
 size: L
 depends_on: []
 refs: [A7, docs/design/control-plane.md#control-plane-the-controller-on-go-kernel]
-owner: ""
-branch: ""
+owner: "agent-canvas"
+branch: "tp-043-canvas"
 ---
 
 ## Goal
@@ -40,3 +40,4 @@ On the example network of 5 and of 28 machines: add a machine, link it, set wher
 - 2026-11-07 docs: the panel design is TP-186; depends on it
 - 2026-12-24 blocked → backlog — rewritten as one feature of the admin app: the owner decided the stack (TP-086), the place and the look of a first iteration. Signing in from other devices is not part of it (TP-186)
 - 2026-12-24 docs: health is a tab in the windows; on the canvas only when something is wrong; the owner chose the Windows 95 look
+- 2026-12-24 backlog → in-progress — owner: agent-canvas, branch: tp-043-canvas (in thinkpol-admin too)
