@@ -27,6 +27,9 @@ The admin sees their machines and links on one canvas, switched between Network 
 - A real space, real health, publishing: TP-042. Until then the app says that it shows an example.
 - Phones and narrow windows below 700 px.
 - Space policies, sites, a trace of one packet: later.
+- A line let go within the few milliseconds before the app has answered what it would do: nothing happens, pull again.
+- A move sent to the app's API without one of its coordinates puts the card at 0 there. The page always sends both.
+- Pulling a line without a mouse. Everything else has a key or a button.
 
 ## Done when
 On the example network of 5 and of 28 machines: add a machine, link it, set where its traffic leaves, undo and redo, see the list of changes, throw them away. All with the mouse, and the same after a restart.
@@ -41,3 +44,4 @@ On the example network of 5 and of 28 machines: add a machine, link it, set wher
 - 2026-12-24 blocked → backlog — rewritten as one feature of the admin app: the owner decided the stack (TP-086), the place and the look of a first iteration. Signing in from other devices is not part of it (TP-186)
 - 2026-12-24 docs: health is a tab in the windows; on the canvas only when something is wrong; the owner chose the Windows 95 look
 - 2026-12-24 backlog → in-progress — owner: agent-canvas, branch: tp-043-canvas (in thinkpol-admin too)
+- 2026-12-24 in-progress → review — both reviews answered; `make lint`, `make test`, `make build` and `make test-page` (the installed Chrome, headless) pass. Not verified: Safari and Firefox, a real trackpad (a fast swipe may zoom instead of move), a screen reader
