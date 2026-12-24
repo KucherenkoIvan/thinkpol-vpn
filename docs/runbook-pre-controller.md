@@ -376,7 +376,9 @@ every node.
    30 more days, so a node that misses a map still connects for that long, and
    both ends drop them by themselves then. A map built only to try something
    counts too: the file follows the last map built, so a node left out of it
-   gets new secrets when it comes back.
+   gets new secrets when it comes back, and a map that says every secret is new
+   has to be distributed. Back the file up again after such a map: an older copy
+   leads to new secrets that no node has.
 
    `thinkpol dev map rotate` (same flags) replaces every secret now, whatever
    their age, for instance after a copy of the file got out. While

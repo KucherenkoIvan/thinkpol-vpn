@@ -1255,8 +1255,6 @@ func TestRoutesFollowTheCurrentIncarnation(t *testing.T) {
 	}
 }
 
-// One secret listed by two spaces is nobody's: both entries are dropped and
-// reported, rather than one space guessed.
 func TestDropExpiredDoesntWaitForAListenerChange(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reg, err := transport.NewRegistry(udp.New(udp.Options{}))
@@ -1287,6 +1285,8 @@ func TestDropExpiredDoesntWaitForAListenerChange(t *testing.T) {
 	})
 }
 
+// One secret listed by two spaces is nobody's: both entries are dropped and
+// reported, rather than one space guessed.
 func TestASecretTwoSpacesShareIsRefused(t *testing.T) {
 	s := newTestShared(t, nil)
 	public := listenUDP(t, s)

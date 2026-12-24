@@ -384,7 +384,7 @@ func TestAPreviousSecretIsRefusedPastItsEnd(t *testing.T) {
 	needsLab(t)
 	current := newDialer()
 	previous := dialer{Node: current.Node, Secret: randomBytes(32)}
-	end := time.Now().Add(5 * time.Second)
+	end := time.Now().Add(10 * time.Second)
 	current.Previous = &netmap.PreviousCredential{Credential: previous.Secret, Until: end}
 	sp := handMadeSpace(t, current)
 	s, err := supervisor.New(sharedOptions())
@@ -419,7 +419,7 @@ func TestAPreviousSecretIsRefusedPastItsEnd(t *testing.T) {
 	}
 	reaches(previous, "previous")
 	if !time.Now().Before(end) {
-		t.Skip("the machine is too slow: the secret ended before it was tried")
+		t.Fatal("too slow: the secret ended before it was tried")
 	}
 	late := dialSpace(t, previous)
 	supervisor.Await(t, 15*time.Second, "the previous secret refused", func() error {

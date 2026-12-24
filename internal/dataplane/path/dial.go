@@ -63,11 +63,8 @@ type dialLoop struct {
 
 	// Only the loop touches these.
 	cooldowns []cooldown // per endpoint
-	// farEndCurrent: the far end took a current credential, so it has this map
-	// and the previous ones aren't worth a dial, until a dial fails with nothing
-	// carrying.
-	farEndCurrent bool
-	redialed      []int64 // when, the last hour's, each up to a quarter of MinWait late
+	failures  int        // dials in a row that failed with nothing carrying
+	redialed  []int64    // when, the last hour's, each up to a quarter of MinWait late
 }
 
 type cooldown struct {
@@ -87,23 +84,22 @@ func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
 
 func (d *dialLoop) run() {
 	o := &d.node.opts
-	backoff, at, failures := o.RedialMin, 0, 0
+	backoff, at := o.RedialMin, 0
 	for d.ctx.Err() == nil {
 		l, err := d.open(d.ctx, at)
 		if err == nil {
 			at = d.after(d.carry(l))
-			backoff, failures = o.RedialMin, 0
+			backoff, d.failures = o.RedialMin, 0
 		}
 		wait := jitter(backoff)
 		if err != nil && d.ctx.Err() == nil {
 			d.failed.Store(true)
-			d.farEndCurrent = false
 			level := slog.LevelDebug
-			if failures++; failures == 1 {
+			if d.failures++; d.failures == 1 {
 				level = slog.LevelInfo
 			}
 			o.Log.Log(d.ctx, level, "dial failed", "neighbor", d.id, "transport", d.endpoints[at].Transport, "endpoint", at,
-				"failures", failures, "retry_in", wait, "err", redact(err))
+				"failures", d.failures, "retry_in", wait, "err", redact(err))
 			backoff = min(2*backoff, o.RedialMax)
 			// Every endpoint in turn, cooling down or not: nothing carries.
 			at = (at + 1) % len(d.endpoints)
@@ -116,16 +112,17 @@ func (d *dialLoop) run() {
 }
 
 // open returns a link to endpoint i that was answered. If ctx ends just as it is,
-// the link is the caller's all the same. A dial that ran out of time says nothing
-// about the credential, so the previous one isn't tried.
+// the link is the caller's all the same. The previous credential gets a dial of its
+// own at once where the far end refused the current one. Silence is more often a
+// blocked path, so the other endpoints go first.
 func (d *dialLoop) open(ctx context.Context, i int) (*link, error) {
-	ep := d.endpoints[i]
+	ep, start := d.endpoints[i], d.node.now()
 	l, err := d.dial(ctx, i, ep.Config)
 	if err == nil {
-		d.farEndCurrent = true
 		return l, nil
 	}
-	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || d.farEndCurrent || time.Until(ep.PreviousUntil) <= previousEndsEarly {
+	silent := d.node.now()-start >= int64(d.node.opts.DialTimeout)
+	if ctx.Err() != nil || silent && d.failures < len(d.endpoints)-1 || time.Until(ep.PreviousUntil) <= previousEndsEarly {
 		return nil, err
 	}
 	l, perr := d.dial(ctx, i, ep.Previous)

@@ -759,7 +759,7 @@ $ thinkpol dev map build -keys keys -out map.bin -version 5 lab/maps/m0.yaml
 map version 5 of space 0f511e930bf30548f2839ae4d6dc7b14: 3 nodes, 66130 bytes, written to map.bin
 $ thinkpol dev map rotate -keys keys -out map.bin lab/maps/m0.yaml
 map version 1793188125 of space 0f511e930bf30548f2839ae4d6dc7b14: 3 nodes, 66134 bytes, written to map.bin
-every link secret is new; the ones before work until 2026-12-28 09:08 UTC: every node needs this map or a later one by then
+every link secret is new; the ones before work until 2026-11-27 11:48 UTC: every node needs this map or a later one by then
 rotate: copy map.bin to every node's map file; every node takes the same file, within its map poll or on SIGHUP: server-1, device-a, device-b
 $ thinkpol dev map inspect -keys keys -node-key keys/device-a.key map.bin
 valid map, signed by the space key in keys/space.pub

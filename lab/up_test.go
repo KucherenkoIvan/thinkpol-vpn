@@ -78,7 +78,7 @@ func newM0SpaceOn(t *testing.T, builder, server *lab.Node, network string) *m0Sp
 	return s
 }
 
-// build makes a new map version (with fresh link secrets) and returns it
+// build makes a new map version and returns it
 // and its version.
 func (s *m0Space) build(t *testing.T) ([]byte, string) {
 	t.Helper()

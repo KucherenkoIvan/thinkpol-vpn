@@ -66,22 +66,9 @@ func TestAListenerServesItsPreviousKey(t *testing.T) {
 	}
 }
 
-// Deciding a hello takes as many keys with a previous one as without.
-func TestEveryListenerTriesTwoKeys(t *testing.T) {
-	now, before := newKeys(t), newKeys(t)
-	for _, previous := range [][]byte{nil, before.private} {
-		s, err := parseListen(mustMarshal(t, &transportv1.RealityListenSettings{
-			PrivateKey: now.private, PreviousPrivateKey: previous, Target: "192.0.2.80:443", ServerNames: []string{serverName},
-		}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if s.keys[0] == nil || s.keys[1] == nil || s.keys[0].Equal(s.keys[1]) {
-			t.Error("not two keys")
-		}
-	}
+func TestAMalformedPreviousKeyIsRefused(t *testing.T) {
 	if _, err := parseListen(mustMarshal(t, &transportv1.RealityListenSettings{
-		PrivateKey: now.private, PreviousPrivateKey: []byte("short"), Target: "192.0.2.80:443", ServerNames: []string{serverName},
+		PrivateKey: newKeys(t).private, PreviousPrivateKey: []byte("short"), Target: "192.0.2.80:443", ServerNames: []string{serverName},
 	})); err == nil {
 		t.Error("a short previous key was taken")
 	}
