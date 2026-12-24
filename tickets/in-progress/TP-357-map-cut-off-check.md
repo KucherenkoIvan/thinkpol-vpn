@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-356]
 refs: [A5, docs/design/control-plane.md#the-signed-map]
-owner: ""
-branch: ""
+owner: agent-cut-off-check
+branch: tp-357-cut-off-check
 ---
 
 ## Goal
@@ -42,3 +42,4 @@ Moving a device's only server to a new address is refused with that message; wit
 ## Log
 - 2026-12-24 created in backlog
 - 2026-12-24 notes corrected after TP-356 was built: its file doesn't hold what a map is compared by
+- 2026-12-24 backlog → in-progress — owner: agent-cut-off-check, branch: tp-357-cut-off-check (cut from the branch that has TP-356, which is in review)
