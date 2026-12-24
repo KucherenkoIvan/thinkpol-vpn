@@ -3,6 +3,7 @@ package path
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -66,6 +67,10 @@ type Options struct {
 	// traffic moves to another link, on the goroutine that saw it: it must
 	// neither block nor call into the node.
 	OnLinks func()
+	// OnVersion is called with the map version in each probe and reply a
+	// neighbor sent, on the link's reader: it must neither block nor call into
+	// the node. Only the link's seal vouches for it.
+	OnVersion func(from NodeID, version uint64)
 	// HopLimit is what this node's packets start with and the most a
 	// packet it relays may keep (default DefaultHopLimit).
 	HopLimit uint8
@@ -194,6 +199,7 @@ type Node struct {
 	peers  atomic.Pointer[map[NodeID]*peerState] // every Bind's peers
 
 	counters counters
+	version  atomic.Uint64
 
 	randMu sync.Mutex // Options.Rand, if set
 }
@@ -224,6 +230,30 @@ func (n *Node) ID() NodeID { return n.id }
 
 // now is never zero, which means "never" in the timestamps below.
 func (n *Node) now() int64 { return max(int64(time.Since(n.start)), 0) + 1 }
+
+// SetVersion sets the map version the links' probes and replies carry. A link
+// that is up tells a new one within an idle link's wait (Options.Idle), busy or
+// not.
+func (n *Node) SetVersion(v uint64) {
+	if n.version.Swap(v) == v {
+		return
+	}
+	n.nmu.RLock()
+	defer n.nmu.RUnlock()
+	for _, nb := range n.neighbors {
+		for _, l := range nb.all() {
+			l.lmu.Lock()
+			l.lv.untoldSince = n.now()
+			l.lmu.Unlock()
+		}
+	}
+}
+
+func (n *Node) heardVersion(l *link, f []byte) {
+	if n.opts.OnVersion != nil {
+		n.opts.OnVersion(l.nb.id, binary.BigEndian.Uint64(f[probeVersion:]))
+	}
+}
 
 func (n *Node) wall(t int64) time.Time { return n.start.Add(time.Duration(t - 1)) }
 
@@ -477,6 +507,7 @@ func (n *Node) handle(l *link, b *[]byte) {
 			l.close("the far end closed it", nil)
 			return
 		}
+		n.heardVersion(l, f)
 		f[0] = kindProbeReply
 		l.sendControl(b)
 		return
@@ -486,6 +517,7 @@ func (n *Node) handle(l *link, b *[]byte) {
 		}
 		n.counters.controlReceived.Add(1)
 		l.onFrame(now, f, probeSeq, l.awaited(f))
+		n.heardVersion(l, f)
 		putBuf(b)
 		return
 	case kindPacket:

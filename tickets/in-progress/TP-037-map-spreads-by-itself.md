@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: [A5, docs/design/control-plane.md#the-signed-map]
-owner: ""
-branch: ""
+owner: agent-map-spreads
+branch: tp-037-map-spreads
 ---
 
 ## Goal
@@ -49,3 +49,4 @@ With two servers that aren't peers of each other and three devices, a new map pu
 - 2026-10-15 docs (backlog grooming): map follower work points at TP-075; refs fixed
 - 2026-10-15 docs (backlog grooming, review fixes): follower semantics live in TP-075 Notes
 - 2026-12-24 rewritten after the design with the owner: nodes pass the map on themselves, on the links' own check messages; no push channel from a controller, which gives its map to one machine like anybody else. No longer waits for TP-036.
+- 2026-12-24 backlog → in-progress — owner: agent-map-spreads, branch: tp-037-map-spreads

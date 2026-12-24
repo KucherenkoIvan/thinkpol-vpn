@@ -38,6 +38,10 @@ type liveness struct {
 
 	suspectAt int64 // the earliest standing deadline for an answer
 	idleAt    int64 // the latest answer plus I
+	// untoldSince is when the node's map version changed, until the far end
+	// answers a probe sent since (0). Meanwhile packets don't put idleAt off, so
+	// a busy link probes once too.
+	untoldSince int64
 
 	writing int64 // when the transport call in progress began (heldLocked)
 
@@ -377,6 +381,9 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	if answered {
 		l.sampleLocked(now - probeSent)
 		l.pace.probedLocked(now-probeSent, now)
+		if probeSent > lv.untoldSince {
+			lv.untoldSince = 0
+		}
 	}
 	seq, ack := binary.BigEndian.Uint32(f[off:]), binary.BigEndian.Uint32(f[off+4:])
 	if d := int32(seq - lv.recv); !lv.haveRecv || d > 0 || d < -reorderWindow {
@@ -386,7 +393,11 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	if l.ackAnswerLocked(ack) {
 		answered = true
 	}
+	idleAt := lv.idleAt
 	up := answered && lv.closeAt == 0 && l.answeredLocked(now)
+	if lv.untoldSince != 0 && f[0] == kindPacket && idleAt > now {
+		lv.idleAt = idleAt
+	}
 	l.armLocked(now)
 	l.lmu.Unlock()
 	if up {

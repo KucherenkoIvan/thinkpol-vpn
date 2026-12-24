@@ -215,7 +215,7 @@ func TestFramesOnTheLink(t *testing.T) {
 			packet(0, "B", "X", wgMsg("no hops")),                   // no hops left
 			packet(5, "B", "X", nil),                                // no message
 			packet(1, "B", "X", wgMsg("last hop")),                  // would reach B with none left
-			append([]byte{3, 0, 1, 2, 3, 4, 5, 6, 7, 8}, unread...), // a reply to no probe of R's
+			append([]byte{3, 0, 1, 2, 3, 4, 5, 6, 7, 8}, unreadProbe...), // a reply to no probe of R's
 		} {
 			if err := l.WritePacket(frame); err != nil {
 				t.Fatal(err)

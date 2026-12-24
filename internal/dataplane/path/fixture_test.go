@@ -301,7 +301,7 @@ func (f *fabric) rawLink(from, to string) transport.Link {
 			}
 		}
 	}()
-	probe := append([]byte{2, 0, 1, 2, 3, 4, 5, 6, 7, 8}, unread...)
+	probe := append([]byte{2, 0, 1, 2, 3, 4, 5, 6, 7, 8}, unreadProbe...)
 	if err := l.WritePacket(probe); err != nil {
 		f.t.Fatal(err)
 	}
@@ -314,6 +314,9 @@ func (f *fabric) rawLink(from, to string) transport.Link {
 // unread is the seq and ack of a frame spoken by hand: 0, as if nothing had been
 // read, which no node counts as an answer.
 var unread = make([]byte, 8)
+
+// unreadProbe is a probe's or reply's: its map version, 0, too.
+var unreadProbe = make([]byte, 16)
 
 // packet is a packet frame spoken by hand.
 func packet(hops byte, dst, src string, msg []byte) []byte {

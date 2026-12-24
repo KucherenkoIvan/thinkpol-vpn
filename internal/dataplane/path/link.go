@@ -624,6 +624,9 @@ func (l *link) stampLocked(f []byte) stamp {
 	}
 	binary.BigEndian.PutUint32(f[off:], lv.latest)
 	binary.BigEndian.PutUint32(f[off+4:], lv.recv)
+	if livenessFrame(f) {
+		binary.BigEndian.PutUint64(f[probeVersion:], l.node.version.Load())
+	}
 	return stamp{seq: lv.latest, expects: expects}
 }
 
