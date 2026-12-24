@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: [A5, docs/design/control-plane.md#the-signed-map]
-owner: ""
-branch: ""
+owner: agent-link-secrets
+branch: tp-356-link-secrets
 ---
 
 ## Goal
@@ -40,3 +40,4 @@ A device is added to a running network: the links of the others stay up with tra
 
 ## Log
 - 2026-12-24 created in backlog
+- 2026-12-24 backlog → in-progress — owner: agent-link-secrets, branch: tp-356-link-secrets
