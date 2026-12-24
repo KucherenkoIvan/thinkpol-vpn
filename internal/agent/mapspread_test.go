@@ -236,6 +236,7 @@ func TestADeviceBusyFromItsStartTakesTheNewerMap(t *testing.T) {
 		tn := blobstest.New()
 		idle := path.Range{Min: 20 * time.Second, Max: 30 * time.Second}
 		startWorkerNode(t, s, reg, tn, 2, idle, nil)
+		bubble.Pass(time.Second) // it listens: a second dial needs the clock, which Apply's lock stops
 
 		b := newRunningNode()
 		dp := b.dataPlane(reg, s.b, s.verified(t, 1))
