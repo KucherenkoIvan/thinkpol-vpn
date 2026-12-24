@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 )
 
 // Version is carried in Init, so a half-replaced binary can't mismatch its
 // supervisor. Bump it on any wire change here.
-const Version = 8
+const Version = 9
 
 var ErrFull = errors.New("ipc: send buffer full")
 
@@ -33,6 +34,9 @@ const (
 	// Empty from the supervisor, which asks; the worker's answer is JSON, opaque
 	// here.
 	KindReport Kind = 11
+	// A newer map of the space that a peer handed the worker, a sealed memfd
+	// attached.
+	KindMap Kind = 12
 )
 
 func (k Kind) String() string {
@@ -59,6 +63,8 @@ func (k Kind) String() string {
 		return "listeners known"
 	case KindReport:
 		return "report"
+	case KindMap:
+		return "map"
 	}
 	return fmt.Sprintf("Kind(%d)", uint8(k))
 }
@@ -67,9 +73,10 @@ const (
 	// MaxMessageSize includes the kind byte.
 	MaxMessageSize = 64 << 10
 	MaxFiles       = 4
-	MaxBlobSize    = 16 << 20
-	ControlFD      = 3
-	DataFD         = 4
+	// MaxFileSize bounds a blob seed and a map (netmap.MaxEnvelopeSize).
+	MaxFileSize = 16 << 20
+	ControlFD   = 3
+	DataFD      = 4
 )
 
 type Message struct {
@@ -128,6 +135,24 @@ func DecodeInit(m Message) (Init, error) {
 // in Files, never a disk file.
 func ConfigMessage(config []byte) Message {
 	return Message{Kind: KindConfig, Payload: config}
+}
+
+// ReadFile returns the one file attached, from its start (a sender's file is at
+// its end), and closes it. What it holds is only as good as the sender: a worker
+// can send any file, and any bytes.
+func (m Message) ReadFile() ([]byte, error) {
+	defer m.CloseFiles()
+	if len(m.Files) != 1 {
+		return nil, fmt.Errorf("ipc: %d files attached, want one", len(m.Files))
+	}
+	fi, err := m.Files[0].Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() <= 0 || fi.Size() > MaxFileSize {
+		return nil, fmt.Errorf("ipc: a file of %d bytes, mode %v", fi.Size(), fi.Mode())
+	}
+	return io.ReadAll(io.NewSectionReader(m.Files[0], 0, fi.Size()))
 }
 
 func (m Message) CloseFiles() {

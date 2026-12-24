@@ -73,6 +73,7 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 		SharedCounters: ch.counters,
 		ReportAsked:    ch.reports,
 		Report:         func(b []byte) error { return control.Send(ipc.Message{Kind: ipc.KindReport, Payload: b}) },
+		HandMap:        func(envelope []byte) error { return handMap(control, envelope) },
 		Seeds:          seeds,
 	})
 	switch cause := context.Cause(ctx); {
@@ -84,6 +85,15 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 		return cause
 	}
 	return errors.New("worker: the data plane stopped on its own")
+}
+
+func handMap(control *ipc.Conn, envelope []byte) error {
+	f, err := ipc.SealedFile("thinkpol-map", envelope)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	return control.Send(ipc.Message{Kind: ipc.KindMap, Files: []*os.File{f}})
 }
 
 func connFromFD(fd int, name string) (*ipc.Conn, error) {
@@ -170,7 +180,7 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 		latest(ch.config, config)
 	case ipc.KindBlob:
 		// Held before the next message (the config naming it) is read.
-		b, err := readBlob(m)
+		b, err := m.ReadFile()
 		if err != nil {
 			return fmt.Errorf("worker: blob: %w", err)
 		}
@@ -236,21 +246,6 @@ func readConfig(m ipc.Message) ([]byte, error) {
 		return nil, err
 	}
 	return io.ReadAll(io.NewSectionReader(f, 0, fi.Size()))
-}
-
-func readBlob(m ipc.Message) ([]byte, error) {
-	defer m.CloseFiles()
-	if len(m.Files) != 1 {
-		return nil, fmt.Errorf("%d files attached", len(m.Files))
-	}
-	fi, err := m.Files[0].Stat()
-	if err != nil {
-		return nil, err
-	}
-	if fi.Size() <= 0 || fi.Size() > ipc.MaxBlobSize {
-		return nil, fmt.Errorf("a blob of %d bytes", fi.Size())
-	}
-	return io.ReadAll(io.NewSectionReader(m.Files[0], 0, fi.Size()))
 }
 
 // streamHandoff closes the files either way.

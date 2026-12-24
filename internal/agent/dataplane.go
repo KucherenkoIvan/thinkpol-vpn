@@ -300,6 +300,7 @@ func (r *runner) start(ctx context.Context) error {
 	}
 	// The engine owns all openPorts opened now: its Close takes them down.
 	undo = undoStack{func() { _ = engine.Close() }, closeResolver}
+	engine.SetMapVersion(r.follow.cur.Header().Version)
 	if err := engine.Apply(ctx, r.follow.section); err != nil {
 		step := engine.Status().LastApplyError
 		undo.run()
@@ -399,6 +400,7 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		cfg.DNS = dnsResolver{s: resolver, listen: r.dp.tuning.dnsListen, scope: r.dp.RouteScope}
 	}
 	if b := r.dp.Blobs; b != nil {
+		cfg.Path.OnVersion = func(from path.NodeID, version uint64) { b.MapVersionHeard(netmap.NodeID(from), version) }
 		// The current map's lists once held, the previous version until then.
 		cfg.Blobs = func(ref netmap.BlobRef) ([]byte, bool) { return b.Get(ref.SHA256) }
 		cfg.StandIn = b.Latest
@@ -823,11 +825,15 @@ func (r *runner) updateBlobs() {
 		r.dp.Blobs.Update(blobs.Plan{Want: p.Want})
 		return
 	}
-	r.dp.Blobs.Update(blobs.PlanFrom(r.follow.cur.Header().Blobs, r.follow.section, r.engine.Status().IPv6, r.tun, r.dp.ServeBlobs))
+	p := blobs.PlanFrom(r.follow.cur.Header().Blobs, r.follow.section, r.engine.Status().IPv6, r.tun, r.dp.ServeBlobs)
+	p.Map = r.follow.cur
+	r.dp.Blobs.Update(p)
 }
 
 func (r *runner) applied() {
 	r.updateBlobs()
+	// Told once the plan has the map: the neighbors may ask for it.
+	r.engine.SetMapVersion(r.follow.cur.Header().Version)
 	st := r.engine.Status()
 	attrs := []any{"version", r.follow.cur.Header().Version, "node", r.dp.Keys.ID, "ipv4", r.follow.section.Node.IPv4,
 		"mtu", st.MTU, "peers", len(st.Peers), "skipped", len(st.Skipped)}
