@@ -17,16 +17,24 @@ branch: tp-042-real-space
 
 ## Decisions
 - (owner, 2026-12-24) thinkpol's API is the contract: the app gives the map to the installed thinkpol through the local API. That call checks it like a map from another machine, and it can be tried by hand.
-- Opening a space reads its spec, keys and the map in use; nothing is written before Publish.
+- Opening a space writes nothing. The spec is the draft: an edit changes its lines at once, and only those it is about, so comments, order and what the canvas doesn't show stay. The live map is what was last built. The app's own file holds the cards' places, undo and the devices that wait to join.
+- The spec may be edited by hand while the app runs. That text wins: the edit that met it is refused once, and Undo starts anew.
 - Before Publish the app shows what changes, which links reconnect, and who would be cut off. A map that cuts a machine off is refused, as the builder does.
 - After it, each machine shows which map it runs. One that is off takes it when it returns.
 - Every published map is kept, and an earlier one can be brought back as unpublished changes.
 - One app per folder: a second one says so and stops.
+- "No exit" is the device's `tunnel: false`. Devices whose exit is removed fall back to the space's default rule.
+- Changing a device's exit keeps its link to the old server, by `chains:` in the spec. Without that the map would leave the link out, as the device has no other use for it.
+- A new device's link and its approval each publish a map with only that change, so Undo ends there.
+- A rename moves the public key file, never a private one.
 
 ## Won't handle
 - Creating a new space or adding a server: their own designs come first.
 - What the servers see of each other: the app shows only what the thinkpol on its machine knows.
 - Signing in from another device: TP-186.
+- A line of the spec that stands for several paths, where an edit fits only some of them: refused with the line's number.
+- A link that the spec has and the live map leaves out, as the device doesn't use that exit: drawn as any other, without health.
+- What the canvas has no picture for (lists, presets, other rules): counted as one change, "other settings", and edited by hand.
 
 ## Done when
 In the lab: a space of two servers and three devices is opened, a chain is changed on the canvas, Publish is pressed, and every machine runs the new map.
