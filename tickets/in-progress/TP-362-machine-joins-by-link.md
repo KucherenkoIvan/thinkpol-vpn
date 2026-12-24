@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-039]
 refs: [D7, D8, docs/design/control-plane.md#a-device-joins-by-a-link]
-owner: ""
-branch: ""
+owner: agent-join
+branch: tp-362-join
 ---
 
 ## Goal
@@ -35,3 +35,4 @@ In the lab, on a network with loss and delay: a machine with nothing but the bin
 ## Log
 - 2026-12-24 created in backlog
 - 2026-12-24 docs: the owner's two switches (overlay, tunnel); the machine sends its details by itself
+- 2026-12-24 backlog → in-progress — owner: agent-join, branch: tp-362-join (on top of tp-039-place, whose contract is ready)
