@@ -78,8 +78,8 @@ func TestHealthWithAnExitThatNeverHandshakes(t *testing.T) {
 		"SERVER_2_EGRESS=true", "EXIT=server-2",
 	}}
 	space.builder.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
-		thinkpol dev keygen space -out keys >/dev/null
-		thinkpol dev keygen node -out keys server-1 server-2 server-3 device-a >/dev/null`)
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys server-1 server-2 server-3 device-a >/dev/null`)
 	envelope, version := space.build(t)
 
 	// A relayed initiation reaches server-2 as one unpadded udp datagram:

@@ -23,7 +23,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/devmap"
 )
 
 // exitNode is a device with status st whose every change fails with err
@@ -191,9 +190,9 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	}
 	rows = append(rows, exitRow{name: "split-tunnel: no such value", args: []string{"split-tunnel", "-socket", socket(agent.ErrUnknownSplitTunnel, nil), "sometimes"}, code: exitUsage, stderr: `\[unknown_split_tunnel\]`})
 
-	state, keys := m0Node(t, "device-a")
+	state, _ := m0Node(t, "device-a")
 	dir := trusteddirtest.TempDir(t)
-	spec, mapFile, missing := "../../lab/maps/m0.yaml", filepath.Join(dir, "map.bin"), filepath.Join(dir, "missing.csv")
+	missing := filepath.Join(dir, "missing")
 	noMap, _ := m0Node(t, "device-a")
 	if err := os.Remove(mapPath(noMap)); err != nil {
 		t.Fatal(err)
@@ -201,31 +200,6 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	line := func(command string, args ...string) []string { return append(strings.Fields(command), args...) }
 	newConfig, noNode := configPath(trusteddirtest.TempDir(t)), filepath.Join(dir, "nonode")
 	noNodeUp := line("up", "-config", configPath(state), "-data", noNode, "-no-config")
-	// Key directories that lack one file each: a file directly in a named
-	// directory is a named input, whichever it is.
-	without := func(file string) string {
-		d := trusteddirtest.TempDir(t)
-		entries, err := os.ReadDir(keys)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, e := range entries {
-			info, err := e.Info()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if e.Name() != file {
-				if err := os.WriteFile(filepath.Join(d, e.Name()), readTestFile(t, filepath.Join(keys, e.Name())), info.Mode().Perm()); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-		return d
-	}
-	source := filepath.Join(dir, "dbip.csv")
-	if err := os.WriteFile(source, []byte(dbipFixture), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	rows = append(rows,
 		exitRow{name: "no command", args: nil, code: exitUsage},
 		exitRow{name: "unknown command", args: []string{"nope"}, code: exitUsage},
@@ -252,28 +226,8 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		exitRow{name: "service update: a binary and -rollback", args: []string{"service", "update", "-rollback", "now"}, code: exitUsage},
 		exitRow{name: "service update: no wait", args: []string{"service", "update", "-wait", "0s", "now"}, code: exitUsage},
 		exitRow{name: "service connect-on-boot: removed", args: []string{"service", "connect-on-boot", "on"}, code: exitUsage, stderr: `thinkpol connect-on-boot \[on\|off\]`},
-		exitRow{name: "dev keygen space: success", args: []string{"dev", "keygen", "space", "-out", filepath.Join(dir, "keys")}, code: exitOK},
-		exitRow{name: "dev keygen space: bad arguments", args: []string{"dev", "keygen", "space", "now"}, code: exitUsage},
-		exitRow{name: "dev keygen node: success", args: []string{"dev", "keygen", "node", "-out", filepath.Join(dir, "keys"), "device-c"}, code: exitOK},
-		exitRow{name: "dev keygen node: bad arguments", args: []string{"dev", "keygen", "node"}, code: exitUsage},
-		exitRow{name: "dev map build: success", args: []string{"dev", "map", "build", "-keys", keys, "-out", mapFile, spec}, code: exitOK},
-		exitRow{name: "dev map build: bad arguments", args: []string{"dev", "map", "build", "-keys", keys}, code: exitUsage},
-		exitRow{name: "dev map build: missing spec", args: []string{"dev", "map", "build", "-keys", keys, "-out", mapFile, missing}, code: exitNoInput},
-		exitRow{name: "dev map build: missing key directory", args: []string{"dev", "map", "build", "-keys", filepath.Join(dir, "nokeys"), "-out", mapFile, spec}, code: exitNoInput},
-		exitRow{name: "dev map build: missing space key", args: []string{"dev", "map", "build", "-keys", without(devmap.SpaceKeyFile), "-out", mapFile, spec}, code: exitNoInput},
-		exitRow{name: "dev map build: missing node key", args: []string{"dev", "map", "build", "-keys", without(devmap.NodePublicFile("device-b")), "-out", mapFile, spec}, code: exitNoInput},
-		exitRow{name: "dev map build: missing output directory", args: []string{"dev", "map", "build", "-keys", keys, "-out", filepath.Join(dir, "nodir", "map.bin"), spec}, code: exitFailure},
-		exitRow{name: "dev map rotate: success", args: []string{"dev", "map", "rotate", "-keys", keys, "-out", mapFile, spec}, code: exitOK},
-		exitRow{name: "dev map rotate: bad arguments", args: []string{"dev", "map", "rotate", "-keys", keys}, code: exitUsage},
-		exitRow{name: "dev map rotate: missing map", args: []string{"dev", "map", "rotate", "-keys", keys, "-out", missing, spec}, code: exitNoInput},
-		exitRow{name: "dev map inspect: success", args: []string{"dev", "map", "inspect", "-keys", keys, mapFile}, code: exitOK},
-		exitRow{name: "dev map inspect: bad arguments", args: []string{"dev", "map", "inspect", "-keys", keys}, code: exitUsage},
-		exitRow{name: "dev map inspect: missing map", args: []string{"dev", "map", "inspect", "-keys", keys, missing}, code: exitNoInput},
-		exitRow{name: "dev map spec: success", args: []string{"dev", "map", "spec"}, code: exitOK},
-		exitRow{name: "dev map spec: bad arguments", args: []string{"dev", "map", "spec", "now"}, code: exitUsage},
-		exitRow{name: "dev lists build: success", args: []string{"dev", "lists", "build", "-only", "RU", "-out", filepath.Join(dir, "lists"), source}, code: exitOK},
-		exitRow{name: "dev lists build: bad arguments", args: []string{"dev", "lists", "build"}, code: exitUsage},
-		exitRow{name: "dev lists build: missing source", args: []string{"dev", "lists", "build", "-out", filepath.Join(dir, "lists"), missing}, code: exitNoInput},
+		exitRow{name: "keygen: success", args: []string{"keygen", "-out", filepath.Join(dir, "keys"), "device-c"}, code: exitOK},
+		exitRow{name: "keygen: bad arguments", args: []string{"keygen"}, code: exitUsage},
 	)
 	// Root reads whatever it is refused by its mode.
 	if !root {

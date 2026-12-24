@@ -156,8 +156,7 @@ func TestRelaysDropSourcesTheyDontKnow(t *testing.T) {
 	})
 }
 
-// The asymmetric case in devmap's reference map (internal/devmap/
-// reference.yaml): device-a reaches server-3 through server-1 and server-2,
+// The asymmetric case in the map spec's reference (`tpol-admin map spec`): device-a reaches server-3 through server-1 and server-2,
 // but server-2 routes back to device-a directly, so server-3's replies
 // arrive through a hop that isn't one of device-a's first hops for it.
 // Both directions deliver, and device-a keeps its own first hop.

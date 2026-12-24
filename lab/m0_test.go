@@ -18,7 +18,7 @@ import (
 
 // TestM0 is M0's "done when" (docs/design/milestones.md, Milestones; lab/M0.md): with
 // `thinkpol up` on server-1, device-a and device-b and a map made by
-// `thinkpol dev`, devices ping server-1 directly and each other through
+// `tpol-admin`, devices ping server-1 directly and each other through
 // server-1 as relay, over overlay IPv4 and IPv6; server-1 runs the space in
 // a worker of its own; the relayed traffic goes through server-1 and never
 // straight from device to device; and nothing on the wire at the router
@@ -144,7 +144,7 @@ func testM0(t *testing.T, ipv6 bool) {
 // device-b's only first hop is server-1.
 func checkM0Map(t *testing.T, space *m0Space, server *lab.Node, ipv6 bool) {
 	t.Helper()
-	out := space.builder.MustExec(t, "sh", "-ec", "cd /tmp/m0 && thinkpol dev map inspect -keys keys -node-key keys/device-a.key map.bin")
+	out := space.builder.MustExec(t, "sh", "-ec", "cd /tmp/m0 && tpol-admin map inspect -keys keys -node-key keys/device-a.key map.bin")
 	_, section, ok := strings.Cut(out, "\nsection for keys/device-a.key\n")
 	if !ok {
 		t.Fatalf("no section for device-a:\n%s", out)

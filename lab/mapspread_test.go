@@ -24,8 +24,8 @@ func TestANewMapSpreadsByItself(t *testing.T) {
 		}}
 	names := []string{lab.Server1, lab.Server2, lab.DeviceA, lab.DeviceB, "device-c"}
 	space.builder.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
-		thinkpol dev keygen space -out keys >/dev/null
-		thinkpol dev keygen node -out keys server-1 server-2 device-a device-b device-c >/dev/null`)
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys server-1 server-2 device-a device-b device-c >/dev/null`)
 	v1, version := space.build(t)
 	for _, name := range names {
 		space.install(t, l.Node(name), name, v1)

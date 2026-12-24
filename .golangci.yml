@@ -41,22 +41,6 @@ linters:
       # Dependency direction from DESIGN.md "Repository layout". Deny entries
       # are prefix matches, so they cover every subpackage.
       rules:
-        # the planes run on every node without the controller
-        planes-without-control-plane:
-          list-mode: lax
-          files:
-            - "**/internal/dataplane/**"
-            - "**/netmap/**"
-            - "**/lists/**"
-            - "**/keyfile/**"
-            - "**/linksettings/**"
-            - "**/internal/shaping/**"
-            - "**/internal/agent/**"
-          deny:
-            - pkg: github.com/KucherenkoIvan/thinkpol-vpn/internal/features
-              desc: the node side must not import the control plane
-            - pkg: github.com/KucherenkoIvan/thinkpol-vpn/internal/shared
-              desc: shared is the control plane's; the node side must not import it
         # the agent drives the data plane, never the other way round
         planes-without-agent:
           list-mode: lax
@@ -100,23 +84,6 @@ linters:
           deny:
             - pkg: github.com/KucherenkoIvan/go-kernel
               desc: the data plane, the map and the lists stay free of go-kernel
-        # the control plane reaches nodes only through the signed map
-        features-without-node-side:
-          list-mode: lax
-          files:
-            - "**/internal/features/**"
-          deny:
-            - pkg: github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane
-              desc: control plane features must not import the data plane
-            - pkg: github.com/KucherenkoIvan/thinkpol-vpn/internal/agent
-              desc: control plane features must not import the node agent
-        shared-without-features:
-          list-mode: lax
-          files:
-            - "**/internal/shared/**"
-          deny:
-            - pkg: github.com/KucherenkoIvan/thinkpol-vpn/internal/features
-              desc: shared code must not depend on a feature
         # the lab drives the product from outside; the product never needs it
         product-without-lab:
           list-mode: lax
@@ -139,17 +106,6 @@ linters:
           deny:
             - pkg: github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap
               desc: only netmap encodes or decodes the map; use its types
-        # development tooling: hand-made maps are cmd/thinkpol's `dev`
-        # commands only; nodes read keys and maps with their own code
-        devmap-only-in-cmd:
-          list-mode: lax
-          files:
-            - $all
-            - "!**/cmd/thinkpol/**"
-            - "!**/internal/devmap/**"
-          deny:
-            - pkg: github.com/KucherenkoIvan/thinkpol-vpn/internal/devmap
-              desc: development tooling, used only by cmd/thinkpol's dev commands
         # device-test plans are data: nothing but their own types and a
         # few standard packages, so no plan runs a command or reaches the
         # safety core (lab/devicetest/doc.go)
@@ -183,14 +139,6 @@ linters:
             - fmt
             - os
             - github.com/KucherenkoIvan/thinkpol-vpn/lab/devicetest/safety
-        # Each feature adds a rule denying the other features, e.g.:
-        # feature-spaces:
-        #   list-mode: lax
-        #   files: ["**/internal/features/spaces/**"]
-        #   allow: [github.com/KucherenkoIvan/thinkpol-vpn/internal/features/spaces]
-        #   deny:
-        #     - pkg: github.com/KucherenkoIvan/thinkpol-vpn/internal/features
-        #       desc: features talk to each other only through shared/ports
   exclusions:
     generated: lax
     paths:
