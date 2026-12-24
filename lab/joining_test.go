@@ -27,8 +27,8 @@ var joinerTopology = lab.Upstream().With(
 	lab.NodeSpec{Name: phone, Networks: []string{lab.NetDevices}, Gateway: lab.Router},
 ).Only(lab.Router, lab.Server1, lab.Camouflage, lab.DeviceA, lab.DeviceB, laptop, phone)
 
-// newHome is the space "home", with server-1, device-a and device-b: its folder is
-// on device-a, the admin's.
+// newHome is the space "home", with server-1, its exit, device-a and device-b: its
+// folder is on device-a, the admin's.
 func newHome(t *testing.T, l *lab.Lab, transport string) *m0Space {
 	t.Helper()
 	admin := l.Node(lab.DeviceA)
@@ -36,7 +36,12 @@ func newHome(t *testing.T, l *lab.Lab, transport string) *m0Space {
 	s.env = append(s.env, "CAMOUFLAGE_IPV4="+lab.StartCamouflage(t, l)[0].Addr().String())
 	spec := map[string]string{linksettings.Reality: "reality.yaml", linksettings.UDP: "m0.yaml"}[transport]
 	s.spec = "/tmp/m0/spec.yaml"
-	admin.MustExec(t, "sh", "-ec", `{ printf 'space:\n  name: home\n'; cat /src/lab/maps/`+spec+`; } >`+s.spec)
+	// Named, and with an exit: a machine asks for the tunnel unless told otherwise.
+	admin.MustExec(t, "sh", "-ec", `{
+		printf 'space:\n  name: home\n'
+		sed 's/^    relay: true$/&\n    egress: true/' /src/lab/maps/`+spec+`
+		printf 'rules:\n  - default -> chain:out\nchains:\n  - name: out\n    exit: server-1\n'
+	} >`+s.spec)
 	return s
 }
 
