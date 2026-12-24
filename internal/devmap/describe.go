@@ -68,7 +68,7 @@ func DescribeSection(w io.Writer, s netmap.Section, names Names) error {
 		p.line(1, "- peer: %s", names.Of(l.Peer))
 		p.line(2, "endpoints:")
 		for _, e := range l.Endpoints {
-			p.line(3, "- %s://%v, credential %s%s", e.Transport, e.Address, fingerprint(e.Credential), settings(e.Settings))
+			p.line(3, "- %s://%v, credential %s%s", e.Transport, e.Address, fingerprint(e.Credential), settings(e.Settings)+previous(e.Previous))
 		}
 	})
 	p.list(0, "inbound", len(s.Inbound), func(i int) {
@@ -78,7 +78,7 @@ func DescribeSection(w io.Writer, s netmap.Section, names Names) error {
 			refused = " (refused: ingress off)"
 		}
 		p.line(1, "- peer: %s, %v%s", names.Of(in.Peer), in.PeerKind, refused)
-		p.line(2, "%s, credential %s%s", in.Transport, fingerprint(in.Credential), settings(in.Settings))
+		p.line(2, "%s, credential %s%s", in.Transport, fingerprint(in.Credential), settings(in.Settings)+previous(in.Previous))
 	})
 	p.list(0, "routes", len(s.Routes), func(i int) {
 		r := s.Routes[i]
@@ -123,6 +123,13 @@ func settings(b []byte) string {
 		return ""
 	}
 	return fmt.Sprintf(", settings %d bytes", len(b))
+}
+
+func previous(c *netmap.PreviousCredential) string {
+	if c == nil {
+		return ""
+	}
+	return fmt.Sprintf(", previous credential %s until %s", fingerprint(c.Credential), Date(c.Until))
 }
 
 type printer struct {

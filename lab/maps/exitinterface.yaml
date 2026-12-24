@@ -3,7 +3,6 @@
 # comes first, so of the two servers it dials: a dial out of the exit itself.
 # The links' MTU gives an overlay of 1320, more than the interface's 1280.
 # Development tooling; the format is in `thinkpol dev map spec`.
-lab: true
 
 nodes:
   - name: server-2

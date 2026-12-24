@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
@@ -102,10 +103,8 @@ func TestKeyFileModes(t *testing.T) {
 			if _, err := GenerateNodes(dir, []string{"server-1"}); err != nil {
 				t.Fatal(err)
 			}
-			if err := WriteMap(filepath.Join(dir, "map.bin"), []byte("x")); err != nil {
-				t.Fatal(err)
-			}
-			for _, file := range []string{SpaceKeyFile, RecoveryKeyFile, TrustFile, "server-1.key", "server-1.pub", "map.bin"} {
+			buildFile(t, newFixture(t, "spec.yaml", []byte(pairSpec), nil), BuildOptions{KeysDir: dir, Out: filepath.Join(dir, "map.bin"), Now: time.Now()})
+			for _, file := range []string{SpaceKeyFile, RecoveryKeyFile, TrustFile, "server-1.key", "server-1.pub", "map.bin", SecretsFile} {
 				fi, err := os.Stat(filepath.Join(dir, file))
 				if err != nil {
 					t.Fatal(err)
