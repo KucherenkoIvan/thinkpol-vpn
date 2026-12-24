@@ -105,6 +105,7 @@ func Plan(s *Spec, k Keys, version uint64, secrets *Secrets) (netmap.Contents, N
 		return netmap.Contents{}, nil, err
 	}
 	p.limitOverlayMTUs()
+	secrets.next = p.shape()
 	if err := p.addDeviceSettings(); err != nil {
 		return netmap.Contents{}, nil, err
 	}
@@ -203,11 +204,17 @@ func (p *planner) assignAddresses() error {
 	if !p.v6.IsValid() {
 		p.v6 = p.k.IPv6Network
 	}
+	last := make([]nodeShape, len(s.Nodes))
+	if p.secrets.last != nil {
+		for i, id := range p.ids {
+			last[i] = p.secrets.last.Nodes[id.String()]
+		}
+	}
 	var err error
-	if p.ipv4, err = assign(s, p.v4, func(n Node) netip.Addr { return n.IPv4 }); err != nil {
+	if p.ipv4, err = assign(s, p.v4, func(n Node) netip.Addr { return n.IPv4 }, func(i int) netip.Addr { return last[i].IPv4 }); err != nil {
 		return err
 	}
-	if p.ipv6, err = assign(s, p.v6, func(n Node) netip.Addr { return n.IPv6 }); err != nil {
+	if p.ipv6, err = assign(s, p.v6, func(n Node) netip.Addr { return n.IPv6 }, func(i int) netip.Addr { return last[i].IPv6 }); err != nil {
 		return err
 	}
 	return nil
@@ -608,7 +615,9 @@ func uniqueDests(f forwarding) []int {
 	return dests
 }
 
-func assign(s *Spec, network netip.Prefix, fixed func(Node) netip.Addr) ([]netip.Addr, error) {
+// assign gives a node the address the spec fixes, else the one it had in the last
+// map, else the lowest free one.
+func assign(s *Spec, network netip.Prefix, fixed func(Node) netip.Addr, last func(i int) netip.Addr) ([]netip.Addr, error) {
 	taken := map[netip.Addr]bool{network.Addr(): true}
 	for _, n := range s.Nodes {
 		if a := fixed(n); a.IsValid() {
@@ -616,10 +625,17 @@ func assign(s *Spec, network netip.Prefix, fixed func(Node) netip.Addr) ([]netip
 		}
 	}
 	out := make([]netip.Addr, len(s.Nodes))
+	for i, n := range s.Nodes {
+		if out[i] = fixed(n); out[i].IsValid() {
+			continue
+		}
+		if a := last(i); network.Contains(a) && !taken[a] {
+			out[i], taken[a] = a, true
+		}
+	}
 	next := network.Addr()
 	for i, n := range s.Nodes {
-		if a := fixed(n); a.IsValid() {
-			out[i] = a
+		if out[i].IsValid() {
 			continue
 		}
 		for taken[next] {

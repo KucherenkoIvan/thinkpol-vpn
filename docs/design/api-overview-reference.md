@@ -746,6 +746,7 @@ thinkpol dev keygen node: keys/device-a.key exists; keys are never replaced
 | `dev map build [flags] <spec.yaml>` | `-keys` | `keys` | `space.key`, `space.pub` and every node's `<name>.pub`; the maps' link secrets are kept there, in `link-secrets.json` |
 | | `-out` | `map.bin` | the signed map (0644) |
 | | `-version` | `0`: the current Unix time, or one past the map in `-out` if higher | the map's version |
+| | `-force` | off | build even a map that cuts nodes off from the network; they need it by hand |
 | `dev map rotate [-keys dir] [-out file] [-force] <spec.yaml>` | `-keys`, `-out` | as above | rebuild with every link secret replaced and a version past the map in `-out`; the old secrets work for 30 more days |
 | | `-force` | off | rotate even while secrets from an earlier change still work, which ends them |
 | `dev map inspect [-keys dir] [-node-key file] <map.bin>` | `-keys` | `keys` | verify against `space.pub`; `<name>.pub` files name the node ids |
@@ -804,6 +805,7 @@ $ thinkpol dev map spec | head -4
 Errors seen:
 
 - `thinkpol dev map rotate: the secrets replaced on <date> still work until <date>, for nodes without a newer map: …`
+- `thinkpol dev map build: this map would cut off: …`: each node, why, and what to do instead (`dev map rotate` too)
 - `thinkpol dev map build: open missing.yaml: no such file or directory`
 - `<map> is not a valid map of space <id>: …`
 - `…: no section for this node key`

@@ -392,6 +392,14 @@ every node.
    one) every link gets a new secret, and nodes on the map before can't link
    to nodes on the new one: the build says so, and that map has to reach every
    node promptly.
+
+   The file also remembers what the last map's nodes are reached by. A map that
+   would leave a node where neither it nor the next map could reach it through
+   the network isn't built: the build names each such node, why, and what to do
+   instead. A server moves in two maps, for example: first with both addresses
+   in the spec, then, once every node has that map, with the new one only.
+   `dev map build -force` builds it anyway, and those nodes need it by hand. A
+   rotation can't be forced past this: build that map first, then rotate.
 3. Copy the same `map.bin` to every node, in any order:
 
    - **Devices** have no SSH path: deliver the file through

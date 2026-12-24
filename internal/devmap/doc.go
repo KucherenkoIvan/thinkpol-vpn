@@ -55,8 +55,9 @@
 //
 // # Derivation
 //
-//   - Addresses: nodes without a fixed overlay address get the lowest free
-//     host address of the network, in spec order. The IPv6 network is the
+//   - Addresses: nodes without a fixed overlay address keep the one they had
+//     in the last map, else get the lowest free host address of the network,
+//     in spec order. The IPv6 network is the
 //     spec's, else the random ULA /48 `dev keygen space` stored in
 //     space.key.
 //   - Listeners: without listen, one per transport, port and address family
@@ -141,6 +142,25 @@
 // The file is written before the map. A crash in between leaves secrets no node
 // has as the current ones and the nodes' own as the previous ones, and the next
 // build makes a map of them.
+//
+// # A map that would cut nodes off
+//
+// The file also remembers the last map: each node's name, addresses, endpoints
+// and reality server names, who dials whom, and the paths. A map that would
+// leave nodes where neither it nor the next one could reach them through the
+// network isn't built, unless forced (dev map build -force).
+//
+// A map travels between two WireGuard peers, one of them a server, over the
+// overlay. A path between them works, whichever of the two maps each node has,
+// if both maps have it, its ends keep their IPv4 addresses in the space, and on
+// each link the same end dials and an endpoint stays: for reality, each map's
+// listener must also take the name the other map's dialer asks for. The nodes
+// that are in both maps must hang together over such paths as they did over all
+// of the last map's. Of the parts they fall into, the largest with a server is
+// the network, and the others are cut off. One comparison covers this map and
+// the next: what stays works before, while and after this one spreads, and the
+// next build compares with this one. A file without the last map, or none, means
+// there is nothing to compare with.
 //
 // This package is development tooling for cmd/thinkpol only (depguard):
 // the node agent reads its keys and maps with its own code.

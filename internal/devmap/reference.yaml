@@ -39,9 +39,9 @@ nodes:
                               # node's key files (server-1.key, .pub)
     kind: server              # server (relays, has endpoints) or device
                               # (dials servers: no endpoints, no listen)
-    # Overlay addresses: optional. Nodes without one get the lowest free host
-    # address of the network, in the order nodes are listed. A fixed ipv6
-    # needs space.ipv6.
+    # Overlay addresses: optional. Nodes without one keep the last map's, or
+    # get the lowest free host address of the network, in the order listed.
+    # A fixed ipv6 needs space.ipv6.
     ipv4: 100.64.0.1
     ipv6: fd12:3456:789a::1
     # Endpoints: where other nodes dial this one, transport://ip:port. IP
