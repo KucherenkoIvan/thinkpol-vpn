@@ -52,10 +52,15 @@ func TestAListenerServesItsPreviousKey(t *testing.T) {
 				address = l.Addr().String()
 			}
 			acceptsNext(t, l, tr, address, now, id)
-			acceptsNext(t, l, tr, address, before, oldID)
+			old := acceptsNext(t, l, tr, address, before, oldID)
 
 			previous.Until = time.Now()
 			table.Set([]transport.PeerLink{current, previous})
+			if !shared { // a listener takes the change in its own time, and closes the link then
+				if _, err := old.ReadPacket(make([]byte, 64)); !errors.Is(err, transport.ErrRevoked) {
+					t.Fatalf("the previous short id's link past its end: %v, want %v", err, transport.ErrRevoked)
+				}
+			}
 			for what, k := range map[string]keys{"the previous key": before, "the current key": now} {
 				if _, err := dial(t, tr, address, k, oldID); !errors.Is(err, ErrNotAuthenticated) {
 					t.Fatalf("the previous short id past its end, with %s: %v, want %v", what, err, ErrNotAuthenticated)
