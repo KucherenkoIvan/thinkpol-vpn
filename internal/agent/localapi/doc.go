@@ -114,7 +114,7 @@
 // LOCAL_PEERCRED on macOS), against the call's level ([Policy]): root and
 // the service's own user may do everything; members of the group see the
 // status and the spaces, control the node (Connect, Disconnect), set the
-// member's toggles (SetSplitTunnel, SetConnectOnBoot, SetKillSwitch, SetAllowLAN) hand in a map, watch servers and take the diagnostics without their host parts; the
+// member's toggles (SetSplitTunnel, SetConnectOnBoot, SetKillSwitch, SetAllowLAN), hand in a map, watch servers and take the diagnostics without their host parts; the
 // log is root's only, because its debug lines may quote the map. A call
 // not listed needs everything. On macOS the recorded groups are only those
 // the caller's process got at login, and only the first 16 of those

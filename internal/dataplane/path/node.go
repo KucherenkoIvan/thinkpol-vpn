@@ -67,9 +67,9 @@ type Options struct {
 	// traffic moves to another link, on the goroutine that saw it: it must
 	// neither block nor call into the node.
 	OnLinks func()
-	// OnUp is called, as OnLinks is, when a neighbor with no link that is up gets
-	// one, and when a link's far end is a new one: the neighbor may have restarted.
-	OnUp func(NodeID)
+	// OnUp is called, as OnLinks is, when a neighbor's link comes up, and when a
+	// link's far end is a new one: the neighbor may have restarted.
+	OnUp func()
 	// OnVersion is called with the map version in each probe and reply a
 	// neighbor sent, on the link's reader: it must neither block nor call into
 	// the node. Only the link's seal vouches for it.

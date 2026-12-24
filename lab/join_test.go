@@ -296,7 +296,7 @@ func TestAMachineAsksToJoinByALink(t *testing.T) {
 				}
 			}
 
-			// The admin's device, which has the request already, hears nothing of this.
+			// The admin's device may hear of an empty list first, or of nothing.
 			_ = srv.Stop()
 			kept := strings.Count(first.Output(), "answer: kept")
 			startUp(t, server)
