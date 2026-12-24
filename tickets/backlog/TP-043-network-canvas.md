@@ -16,7 +16,7 @@ branch: ""
 The admin sees their machines and links on one canvas, switched between Network (the real connections) and Overlay (where traffic goes), and changes both by hand: pull a line, drop a server, open a window. With example data; a real space comes with TP-042.
 
 ## Decisions
-- (owner, 2026-12-24) The first iteration is built as the approved mock-up has it. The visual style is a separate question, answered on the running app: keep every colour, border and font in one place.
+- (owner, 2026-12-24) The first iteration is built as the approved mock-up has it, in the Windows 95 look (grey bevelled controls, navy title bars, a white canvas). Every colour, border and font stays in one place, so the look can change without the layout.
 - (owner) One change of direction at a time from here on: layout, visual style or behaviour, so each can be judged.
 - (owner) Labels only, no explaining sentences. Nothing is linked by itself to a new machine. Nothing splits or moves on hover. A link's window is separate from a machine's.
 - (owner, 2026-12-24) Health is a tab of its own in the machine's and the link's window, beside Settings. The canvas shows no live numbers and no bars; health appears on it only when something is wrong. Links are never hidden or bundled. `Arrange` stays, and works only when pressed.
@@ -39,4 +39,4 @@ On the example network of 5 and of 28 machines: add a machine, link it, set wher
 - 2026-10-15 docs: depends on TP-086 (frontend stack revisit)
 - 2026-11-07 docs: the panel design is TP-186; depends on it
 - 2026-12-24 blocked → backlog — rewritten as one feature of the admin app: the owner decided the stack (TP-086), the place and the look of a first iteration. Signing in from other devices is not part of it (TP-186)
-- 2026-12-24 docs: health is a tab in the windows; on the canvas only when something is wrong
+- 2026-12-24 docs: health is a tab in the windows; on the canvas only when something is wrong; the owner chose the Windows 95 look
