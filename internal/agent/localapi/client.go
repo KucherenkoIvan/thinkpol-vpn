@@ -113,6 +113,37 @@ func (c *Client) Spaces(ctx context.Context) ([]*localapiv1.Space, error) {
 	return sanitized(resp).GetSpaces(), nil
 }
 
+func (c *Client) Join(ctx context.Context, r *localapiv1.JoinRequest) (*localapiv1.JoinProgress, error) {
+	resp, err := c.api.Join(ctx, r)
+	if err != nil {
+		return nil, c.explain(err)
+	}
+	return sanitized(resp).GetProgress(), nil
+}
+
+// WatchJoin calls fn at once, then at every change, until a final state, ctx ends
+// (nil), fn fails, or the service stops.
+func (c *Client) WatchJoin(ctx context.Context, fn func(*localapiv1.JoinProgress) error) error {
+	stream, err := c.api.WatchJoin(ctx, &localapiv1.WatchJoinRequest{})
+	if err != nil {
+		return c.explain(err)
+	}
+	for {
+		resp, err := stream.Recv()
+		if err != nil {
+			return c.streamEnd(ctx, err)
+		}
+		if err := fn(sanitized(resp).GetProgress()); err != nil {
+			return err
+		}
+	}
+}
+
+func (c *Client) StopJoin(ctx context.Context) error {
+	_, err := c.api.StopJoin(ctx, &localapiv1.StopJoinRequest{})
+	return c.explain(err)
+}
+
 func (c *Client) SetSplitTunnel(ctx context.Context, splitTunnel string) (*localapiv1.Status, error) {
 	resp, err := c.api.SetSplitTunnel(ctx, &localapiv1.SetSplitTunnelRequest{SplitTunnel: splitTunnel})
 	if err != nil {

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 )
 
 // Contents is a key file to write.
@@ -28,6 +27,11 @@ func Write(files ...Contents) (err error) {
 		if len(f.Values) != len(f.Layout.fields) {
 			return fmt.Errorf("%s: %d values for %s's %d fields", f.Path, len(f.Values), f.Layout.Name, len(f.Layout.fields))
 		}
+		for _, field := range f.Layout.fields {
+			if _, ok := f.Values[field]; !ok {
+				return fmt.Errorf("%s: no value for %s", f.Path, field.Name)
+			}
+		}
 	}
 	var written []string
 	defer func() {
@@ -44,16 +48,7 @@ func Write(files ...Contents) (err error) {
 			return err
 		}
 		dirs[dir] = true
-		var b strings.Builder
-		b.WriteString("# thinkpol keys. " + f.Comment + ".\n")
-		for _, field := range f.Layout.fields {
-			v, ok := f.Values[field]
-			if !ok {
-				return fmt.Errorf("%s: no value for %s", f.Path, field.Name)
-			}
-			fmt.Fprintf(&b, "%s: %q\n", field.Name, field.Format(v))
-		}
-		if err := writeNew(f.Path, []byte(b.String())); err != nil {
+		if err := writeNew(f.Path, f.Layout.Text(f.Comment, f.Values)); err != nil {
 			return err
 		}
 		written = append(written, f.Path)
@@ -64,6 +59,15 @@ func Write(files ...Contents) (err error) {
 		}
 	}
 	return nil
+}
+
+// Text is the file as Write lays it out.
+func (f File) Text(comment string, values map[Field]string) []byte {
+	b := []byte("# thinkpol keys. " + comment + ".\n")
+	for _, field := range f.fields {
+		b = fmt.Appendf(b, "%s: %q\n", field.Name, field.Format(values[field]))
+	}
+	return b
 }
 
 // writeNew creates path 0600: a node takes no file others can read.

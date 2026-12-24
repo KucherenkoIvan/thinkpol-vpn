@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -183,7 +184,7 @@ func PrepareService(at Config, init *ConfigInit) (mode Mode, note string, err er
 	cfg, err := readOperatorSettings(at)
 	var file []byte
 	switch {
-	case init.given() && errors.As(err, new(noConfigError)):
+	case init.given() && (cfg.builtin || errors.As(err, new(noConfigError))):
 		var written Config
 		file, written, err = init.file()
 		cfg.Mode, cfg.Isolation = written.Mode, written.Isolation
@@ -198,7 +199,9 @@ func PrepareService(at Config, init *ConfigInit) (mode Mode, note string, err er
 		return "", "", &ConfigError{fmt.Errorf("%s: key %q: container, the default, is a server run in a container, not by the host's service manager: "+
 			`set "server": {"isolation": "supervisor"} (for a new file, -isolation supervisor)`, path, "server.isolation")}
 	}
-	if _, err := LoadState(cfg); err != nil {
+	if OutsideSpace(cfg) {
+		note = strings.TrimPrefix(note+"\nin no space yet: thinkpol join <link> joins one", "\n")
+	} else if _, err := LoadState(cfg); err != nil {
 		return "", "", err
 	}
 	if file != nil {
@@ -423,6 +426,9 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	unlock, err := n.plat.LockHost()
 	if err != nil {
 		return nil, err
+	}
+	if err := removeJoinFile(n.cfg.DataDir); err != nil {
+		n.logs.Warn("the link this machine joined by is still on disk", "err", err)
 	}
 	n.takeConnectChoice()
 	// Overlay-only routes leave the links to the OS's routing, another

@@ -383,6 +383,11 @@ func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	if got := readNextStart(located(t.TempDir())); got.err == nil {
 		t.Errorf("no node: %+v, want an error", got)
 	}
+	installed := located(configDir(t, nil))
+	installed.APISocket = "api.sock"
+	if got := readNextStart(installed); got != (nextStart{}) {
+		t.Errorf("installed, in no space yet: %+v", got)
+	}
 	// config.json's kill switch default, under the member's toggle; its
 	// mode, whatever the map.
 	if got := readNextStart(located(withConfig(t, s.nodeDir(t, s.b, 1), `{"mode": "tunnel", "transports": {"udp": {}}}`))); got != (nextStart{}) {

@@ -20,13 +20,14 @@ Each is wiped for its own reason, and wiping one never touches another.
 
 | Kind | Files | Linux | macOS | Written by | Wiping it means |
 |---|---|---|---|---|---|
-| Config | `config.json` | `/etc/thinkpol/` | `/private/etc/thinkpol/` | the operator: by hand, `config init` or `service install`; never the agent | no start until there is a new one |
-| Space | `node.key`, `space.pub`, `map.bin`, a server's `seeds/` | `/var/lib/thinkpol/space/` | `/private/var/lib/thinkpol/space/` | whoever provisions the node | leaving the space |
+| Config | `config.json` | `/etc/thinkpol/` | `/private/etc/thinkpol/` | the operator: by hand, `config init` or `service install`; the agent only as it joins a space by a link and finds none | no start until there is a new one |
+| Space | `node.key`, `space.pub`, `map.bin`, a server's `seeds/` | `/var/lib/thinkpol/space/` | `/private/var/lib/thinkpol/space/` | whoever provisions the node, or the service as it [joins by a link](control-plane.md#a-device-joins-by-a-link) | leaving the space |
 | Preferences | `preferences.pb` | `/var/lib/thinkpol/` | `/private/var/lib/thinkpol/` | the service | every choice back to its default |
 | Cache, a device's only | `blobs/` | `/var/cache/thinkpol/` | `/private/var/db/thinkpol-cache/` | the agent | nothing: fetched again from peers |
 
 - **Flags move them:** `-config` (the file), `-data` (the directory of `space/` and `preferences.pb`), `-cache` and `-map` (default `<data>/space/map.bin`). The service runs on the defaults.
 - **`crash-trace`**, a device service's stderr with its last run's crash, is in the data directory too. It isn't in a log directory: PRD S2 allows a device no log but this one, and `/var/log` is group-writable on Ubuntu.
+- **`join.json`**, in the data directory from `thinkpol join <link>` until the first map is saved or the joining is cancelled, holds the link and the keys the machine made for it.
 - **A server caches nothing on disk,** so a seized one exposes no list beyond the seeds it was given (owner, 2026-12-11). What its workers fetch stays in their memory.
 - **Per-boot records** (locks, the connect choice, macOS's route records) are in `/run/thinkpol/`, or `/private/var/db/thinkpol/`. Nobody wipes them by hand.
 
@@ -42,7 +43,7 @@ A setting comes from the first of these that has it: a flag on `up`, `config.jso
 - **Where the files are and how the node is run** are flags only, never in the file: the four above, `-api-socket`, `-api-group`, `-service`, `-connect`.
 - **A bad value in the file stops `up`** even when a flag overrides it.
 
-**No `config.json` exits 78.** `up -no-config` runs without one on purpose: the flags over the defaults, a tunnel device with both transports; with `-mode server` the roles and the transports still have to be given. It is refused beside a file.
+**No `config.json` exits 78,** unless the machine is in no space yet: then `up` waits for `thinkpol join <link>`, and joining writes the file, mode `tunnel`, or `network` when the tunnel wasn't asked for. A file that is there stays as it is, and a join it doesn't fit is refused (`config_differs`). `up -no-config` runs without one on purpose: the flags over the defaults, a tunnel device with both transports; with `-mode server` the roles and the transports still have to be given. It is refused beside a file.
 
 **`thinkpol config init -mode tunnel|network|server`** writes a file with every key that has a default, and never over one. A server needs `-roles` and `-transports`, and on a bare host `-isolation supervisor`. `service install` takes the same flags and passes them on when there is no file. **`thinkpol config check`** exits 78 on what `up` would refuse in the file and the flags; it doesn't check the other places or the rest of the host.
 

@@ -112,13 +112,13 @@ func TestUpExitsByATraceItCouldNotDrop(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = stderr.Close() }()
-			// Not a known device: the file is to be removed, which its
-			// directory refuses.
+			// Not a known device, in a space without a config.json: the file
+			// is to be removed, which its directory refuses.
 			if err := os.Chmod(dir, 0o500); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-			err = runUp(context.Background(), env{stdin: strings.NewReader(""), stdout: io.Discard, stderr: stderr}, at(trusteddirtest.TempDir(t), args...))
+			err = runUp(context.Background(), env{stdin: strings.NewReader(""), stdout: io.Discard, stderr: stderr}, at(failingNode(t, "device-a"), args...))
 			if code := exitCode(err); code != exitFailure || err == nil || !strings.Contains(err.Error(), "crash trace") {
 				t.Fatalf("up %s: %v, exit %d; want the trace's failure, exit %d", args[0], err, code, exitFailure)
 			}

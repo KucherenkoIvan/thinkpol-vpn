@@ -27,6 +27,8 @@
 //   - Diagnose: a snapshot of what the node changed on the host and what
 //     the host shows of it (below).
 //   - HandInMap and WatchServers, for the admin app.
+//   - Join, WatchJoin and StopJoin, for a machine in no space (internal/agent's
+//     doc.go, "Joining a space").
 //
 // Connect and Disconnect bring a device's data plane up and down while the
 // service keeps running and keeps following its space's maps
@@ -113,8 +115,10 @@
 // recorded at connect time (SO_PEERCRED and SO_PEERGROUPS on Linux,
 // LOCAL_PEERCRED on macOS), against the call's level ([Policy]): root and
 // the service's own user may do everything; members of the group see the
-// status and the spaces, control the node (Connect, Disconnect), set the
-// member's toggles (SetSplitTunnel, SetConnectOnBoot, SetKillSwitch, SetAllowLAN), hand in a map, watch servers and take the diagnostics without their host parts; the
+// status and the spaces, control the node (Connect, Disconnect), join a space where
+// the machine is in none (Join, WatchJoin, StopJoin), set the member's toggles
+// (SetSplitTunnel, SetConnectOnBoot, SetKillSwitch, SetAllowLAN), hand in a map,
+// watch servers and take the diagnostics without their host parts; the
 // log is root's only, because its debug lines may quote the map. A call
 // not listed needs everything. On macOS the recorded groups are only those
 // the caller's process got at login, and only the first 16 of those

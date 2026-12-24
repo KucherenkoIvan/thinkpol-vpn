@@ -96,6 +96,9 @@ type Config struct {
 	TransportOptions map[string]json.RawMessage
 	// Allowed are the transports and roles config.json lists.
 	Allowed Allowed
+	// builtin: there is no config.json, and the machine is in no space yet, so
+	// it runs on the defaults until joining one writes it.
+	builtin bool
 }
 
 func DefaultConfig() Config {

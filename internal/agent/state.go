@@ -22,6 +22,7 @@ import (
 //	  map.bin         the latest map: only the node's own section is readable
 //	  seeds/          a server's lists as provisioned, named as the cache's
 //	<data>/preferences.pb  the member's choices on a device (PreferencesFile)
+//	<data>/join.json       a link this machine joins its space by, until it has (JoinFile)
 //	<data>/crash-trace     a device's service's stderr: its last run's crash (CrashTraceFile)
 //	<cache>/blobs/  a device's lists, each in a file named by its SHA-256 (hex)
 //
@@ -156,7 +157,7 @@ func LoadState(cfg Config) (State, error) {
 // namesIn is what belongs in the data directory: on Windows the other places do
 // too.
 func (c Config) namesIn(dataDir string) []string {
-	names := []string{SpaceDir, PreferencesFile, CrashTraceFile}
+	names := []string{SpaceDir, PreferencesFile, CrashTraceFile, JoinFile}
 	for _, p := range []string{c.ConfigPath, c.CacheDir, HostLockDir()} {
 		if filepath.Dir(p) == dataDir {
 			names = append(names, filepath.Base(p))

@@ -251,6 +251,7 @@ type memConnectRecord struct {
 	mu      sync.Mutex
 	connect bool
 	ok      bool
+	saved   func() // if set, called by Save
 }
 
 func (r *memConnectRecord) Load() (bool, bool, error) {
@@ -263,6 +264,9 @@ func (r *memConnectRecord) Save(connect bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.connect, r.ok = connect, true
+	if r.saved != nil {
+		r.saved()
+	}
 	return nil
 }
 

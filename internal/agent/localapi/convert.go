@@ -75,6 +75,20 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 	return sanitized(out)
 }
 
+var joinStates = map[agent.JoinState]localapiv1.JoinState{
+	agent.JoinConnecting: localapiv1.JoinState_JOIN_STATE_CONNECTING,
+	agent.JoinWaiting:    localapiv1.JoinState_JOIN_STATE_WAITING,
+	agent.JoinApproved:   localapiv1.JoinState_JOIN_STATE_APPROVED,
+	agent.JoinJoined:     localapiv1.JoinState_JOIN_STATE_JOINED,
+	agent.JoinUsed:       localapiv1.JoinState_JOIN_STATE_USED,
+	agent.JoinDeclined:   localapiv1.JoinState_JOIN_STATE_DECLINED,
+	agent.JoinEnded:      localapiv1.JoinState_JOIN_STATE_ENDED,
+}
+
+func joinProgressProto(p agent.JoinProgress) *localapiv1.JoinProgress {
+	return &localapiv1.JoinProgress{State: joinStates[p.State], Code: p.Code, Until: timestamp(p.Until)}
+}
+
 func problemCodes(ps []agent.Problem) []string {
 	out := make([]string, 0, len(ps))
 	for _, p := range ps {

@@ -34,7 +34,15 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 		health += ": " + strings.Join(p, ", ")
 	}
 	line("health:\t%s", health)
-	line("space:\t%s, map version %d", st.GetSpaceId(), st.GetMapVersion())
+	problems := st.GetHealth().GetProblems()
+	switch {
+	case slices.Contains(problems, string(agent.ProblemNoSpace)):
+		line("space:\tnone yet: thinkpol join <link> joins one")
+	case slices.Contains(problems, string(agent.ProblemJoining)):
+		line("space:\tnone yet, joining one: thinkpol join shows how it goes")
+	default:
+		line("space:\t%s, map version %d", st.GetSpaceId(), st.GetMapVersion())
+	}
 	if n := st.GetMapsRefused(); n > 0 {
 		line("maps refused:\t%d since the node started (the service's log says why)", n)
 	}

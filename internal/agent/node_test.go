@@ -65,8 +65,25 @@ func TestPrepareServiceGivesTheNodesMode(t *testing.T) {
 			t.Errorf("%s: known to be a device: %v", name, knownDevice(located(tc.dir)))
 		}
 	}
-	if _, _, err := PrepareService(located(configDir(t, []byte(tunnel))), nil); err == nil {
-		t.Error("a node without keys can run")
+	// In no space yet, a device waits for a link and is a device already. A
+	// server can't join by one.
+	for name, tc := range map[string]struct {
+		file []byte
+		mode Mode // "": an error
+	}{
+		"no config.json": {nil, ModeDevice},
+		"tunnel":         {[]byte(tunnel), ModeDevice},
+		"server":         {[]byte(server), ""},
+	} {
+		at := located(configDir(t, tc.file))
+		at.APISocket = "api.sock"
+		mode, note, err := PrepareService(at, nil)
+		if mode != tc.mode || (err == nil) != (tc.mode != "") || (note != "") != (tc.mode != "") {
+			t.Errorf("in no space, %s: %q, note %q, %v", name, mode, note, err)
+		}
+		if knownDevice(at) != (tc.mode == ModeDevice) {
+			t.Errorf("in no space, %s: known to be a device: %v", name, knownDevice(at))
+		}
 	}
 	for name, tc := range map[string]struct{ dir, want string }{
 		"a device's map, no config.json": {s.nodeDir(t, s.b, 1), "thinkpol config init"},
@@ -88,7 +105,6 @@ func TestPrepareServiceGivesTheNodesMode(t *testing.T) {
 // said so.
 func TestPrepareServiceWritesAMissingConfig(t *testing.T) {
 	s := newTestSpace(t)
-	keyless := configDir(t, nil)
 	for name, tc := range map[string]struct {
 		dir  string
 		args []string
@@ -99,10 +115,12 @@ func TestPrepareServiceWritesAMissingConfig(t *testing.T) {
 		"none, a server":             {s.nodeDir(t, s.a, 1), []string{"-mode", "server", "-roles", "relay", "-transports", "udp", "-isolation", "supervisor"}, ModeServer, "wrote "},
 		"none, a container's server": {s.nodeDir(t, s.a, 1), []string{"-mode", "server", "-roles", "relay", "-transports", "udp"}, "", "-isolation supervisor"},
 		"none, a refused flag":       {s.nodeDir(t, s.b, 1), []string{"-mode", "tunnel", "-transports", "tls"}, "", `"tls"`},
-		"none, no keys":              {keyless, []string{"-mode", "tunnel"}, "", "data directory"},
+		"none, in no space":          {configDir(t, nil), []string{"-mode", "tunnel"}, ModeDevice, "in no space yet"},
 	} {
-		mode, note, err := PrepareService(located(tc.dir), initFlags(t, nil, tc.args...))
-		data, rerr := os.ReadFile(located(tc.dir).ConfigPath)
+		at := located(tc.dir)
+		at.APISocket = "api.sock"
+		mode, note, err := PrepareService(at, initFlags(t, nil, tc.args...))
+		data, rerr := os.ReadFile(at.ConfigPath)
 		if tc.mode == "" {
 			if err == nil || !strings.Contains(err.Error(), tc.says) || rerr == nil {
 				t.Errorf("%s: %v, want %q; wrote %q", name, err, tc.says, data)
@@ -113,8 +131,8 @@ func TestPrepareServiceWritesAMissingConfig(t *testing.T) {
 			t.Errorf("%s: %q, note %q, %v, %v", name, mode, note, err, rerr)
 		}
 		// Run again with other flags: the file is the operator's now.
-		again, note, err := PrepareService(located(tc.dir), initFlags(t, nil, "-mode", "tunnel"))
-		now, rerr := os.ReadFile(located(tc.dir).ConfigPath)
+		again, note, err := PrepareService(at, initFlags(t, nil, "-mode", "tunnel"))
+		now, rerr := os.ReadFile(at.ConfigPath)
 		if err != nil || again != tc.mode || !strings.Contains(note, "weren't used") || rerr != nil || !bytes.Equal(now, data) {
 			t.Errorf("%s, again: %q, note %q, %v, file %q, %v", name, again, note, err, now, rerr)
 		}

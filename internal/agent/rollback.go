@@ -90,7 +90,7 @@ func (r *RollbackReport) err() error {
 // nextStart is what a service's next start does after a rollback, for the report.
 // idle: the map makes the node a server and its config.json a device, which
 // carries nothing then and leaves the host alone. err: the node's settings can't
-// be read, so none of it is known.
+// be read, so none of it is known. A machine in no space has a device's zero one.
 type nextStart struct {
 	server, idle, network bool
 	killSwitch            bool
@@ -101,6 +101,9 @@ func readNextStart(cfg Config) nextStart {
 	cfg, err := readOperatorSettings(cfg)
 	if err != nil {
 		return nextStart{err: err}
+	}
+	if OutsideSpace(cfg) {
+		return nextStart{}
 	}
 	st, err := LoadState(cfg)
 	if err != nil {

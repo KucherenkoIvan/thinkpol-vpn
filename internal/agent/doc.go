@@ -50,7 +50,7 @@
 //
 // [ConfigFile] (docs/design/configuration.md "config.json") is the
 // operator's settings: one JSON object, root's, 0600, written by
-// hand, by provisioning or by `thinkpol config init`, never by the agent. Its keys, sections, types,
+// hand, by provisioning or by `thinkpol config init`; the agent writes one only as it joins a space and finds none. Its keys, sections, types,
 // bounds, defaults and flags come from one tagged struct, [FileConfig]:
 // walking its tags lists every key (configKeys), applies the defaults,
 // reads the file, and generates each key's flag, its path in kebab-case
@@ -150,10 +150,11 @@
 // reading the file, before anything else that can fail, `up` detaches
 // stderr from it (emptied, removed, stderr to the null device) unless the
 // node is known to be a device: its config.json says so (tunnel or
-// network), whatever its map ([CrashTrace.KeepOnlyOnADevice]). A device
-// mode given only by a flag or by -no-config isn't enough, and a node
-// whose config.json is missing or can't be read as `up` reads it keeps
-// none, even of the start's own error: `thinkpol config check` says it. A
+// network), whatever its map, or it is in no space yet, which only a device
+// can be ([CrashTrace.KeepOnlyOnADevice]). A device
+// mode given only by a flag or by -no-config isn't enough, and a node in a
+// space whose config.json is missing, or one that can't be read as `up` reads
+// it, keeps none, even of the start's own error: `thinkpol config check` says it. A
 // server's start detaches the same way once the node is prepared
 // ([Node.KeepLastRun]), warning that a device's definition runs it, and
 // warns of a crash-trace it finds in its data directory otherwise. A
@@ -455,6 +456,40 @@
 // retry that fails again, and again only once the status said otherwise or
 // the data plane went down.
 //
+// # Joining a space
+//
+// A device whose data directory holds no key, no trust and no map is in no space
+// ([OutsideSpace]), and `up` runs a [Newcomer] in place of a [Node]: the host's
+// agent lock and the local API, and nothing else until there is a link. No timer
+// runs, and no route, firewall rule or resolver is touched. It needs no
+// config.json; one that is there says how the machine will run, and a server's
+// can't join by a link.
+//
+// Join writes the link and fresh keys to [JoinFile] and returns; from there the
+// service does the work, whoever watches. It asks at the link's server over the
+// link's transport ([dataplane.AskToJoin]) and stays connected until the answer is
+// final. Approved, it opens a tunnel to that server and to nothing else, with no
+// exit and no names, and fetches the map through it ([blobs.Service.FirstMap]). The
+// map is taken only if the link's key signed it and it has this machine's section.
+// Then the files of a node are written: config.json if there was none (mode tunnel,
+// or network without the tunnel switch), the connect record, node.key, space.pub,
+// and the map last. The newcomer's adapter returns [ErrJoined], and `up` goes on as
+// at any start, from the files.
+//
+// The map decides which it is. A start without one, but with a JoinFile, goes on
+// joining with the same keys, and so shows the same code, whatever was saved
+// besides; a start with one is a node's, and removes the JoinFile if it is still
+// there. So a crash between any two writes ends as waiting or as joined.
+//
+// A dead link can't be told from a wrong clock: a reality server answers both as
+// its camouflage site, and udp says nothing to either ([JoinEnded]). A link past its
+// end isn't tried, unless the server had the request once (kept in the JoinFile): an
+// approval may have come while the machine was off, and the old secret works for 7
+// days after one.
+//
+// A device in a space refuses Join. Leaving is by hand: uninstall the service,
+// which removes its binary too, delete the space directory, and install it again.
+//
 // # A node's files
 //
 // Of its own, a node keeps the four places of docs/design/configuration.md
@@ -468,9 +503,9 @@
 // ([PlaceSpace]): a file copied by hand would be its user's own, which the
 // node refuses.
 //
-// `thinkpol up` reads and watches the map and won't start without a valid
-// one: whoever provisions the node puts the first there, and the node replaces
-// it with the newer ones its peers hand over.
+// `thinkpol up` reads and watches the map, and a node won't start without a valid
+// one: whoever provisions the node puts the first there, or the machine gets it as it
+// joins (above), and the node replaces it with the newer ones its peers hand over.
 //
 // A server only reads its seeds: the lists of its space that provisioning put
 // there, which the supervisor reads when it sends them to a worker (one sealed
