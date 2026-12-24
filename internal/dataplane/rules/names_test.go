@@ -3,7 +3,7 @@ package rules
 import (
 	"testing"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 func TestNamesFollowTheRulesFirstMatchWins(t *testing.T) {

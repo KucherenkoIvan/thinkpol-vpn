@@ -3,7 +3,7 @@ package blobs
 import (
 	"net/netip"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // PlanFrom is what a node's map asks of its service: a node that only fetches (a

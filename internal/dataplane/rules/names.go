@@ -4,7 +4,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // Names is a rule list compiled for DNS names (docs/design/routing.md "DNS is

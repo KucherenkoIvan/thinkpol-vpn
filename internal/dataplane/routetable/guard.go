@@ -6,7 +6,7 @@ import (
 	"net/netip"
 	"slices"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 )
 
 // Guard is the firewall half of enforcement: it refuses on the physical

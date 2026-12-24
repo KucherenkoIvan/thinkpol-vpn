@@ -15,6 +15,7 @@ import (
 	utls "github.com/refraction-networking/utls"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 )
 
 // ErrNotAuthenticated: the far end answered with a certificate of its own (a real
@@ -26,11 +27,11 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 	if err != nil {
 		return nil, err
 	}
-	tcp, err := t.dialTCP(ctx, dt.addr.String())
+	tcp, err := t.dialTCP(ctx, dt.Endpoint.String())
 	if err != nil {
 		return nil, fmt.Errorf("reality: %w", err)
 	}
-	tlsConn, err := t.handshake(ctx, tcp, dt.settings, dt.id)
+	tlsConn, err := t.handshake(ctx, tcp, dt)
 	if err != nil {
 		_ = tcp.Close()
 		return nil, err
@@ -75,11 +76,11 @@ func connect(ctx context.Context, dial func(context.Context, string, string) (ne
 // real certificate fails the dial only after the handshake completes, as a browser's
 // preconnect it never used would end, rather than with an alert no browser sends to
 // a site whose certificate is valid.
-func (t *Transport) handshake(ctx context.Context, tcp net.Conn, ds dialSettings, id shortID) (*utls.UConn, error) {
+func (t *Transport) handshake(ctx context.Context, tcp net.Conn, d linksettings.RealityDial) (*utls.UConn, error) {
 	var authKey []byte
 	authenticated := false
 	uc := utls.UClient(tcp, &utls.Config{
-		ServerName:                  ds.serverName,
+		ServerName:                  d.ServerName,
 		InsecureSkipVerify:          true, // VerifyPeerCertificate is the check
 		SessionTicketsDisabled:      true,
 		DynamicRecordSizingDisabled: true, // one write, one record: shaping sizes records
@@ -92,7 +93,7 @@ func (t *Transport) handshake(ctx context.Context, tcp net.Conn, ds dialSettings
 		return nil, fmt.Errorf("reality: build the ClientHello: %w", err)
 	}
 	var err error
-	if authKey, err = sealHello(uc, ds.serverKey, id, uint32(t.now().Unix())); err != nil {
+	if authKey, err = sealHello(uc, d.ServerKey, d.ShortID, uint32(t.now().Unix())); err != nil {
 		return nil, err
 	}
 	if err := uc.HandshakeContext(ctx); err != nil {

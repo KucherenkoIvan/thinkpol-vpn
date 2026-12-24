@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // SplitTunnel is the base of a device's rules: the space's own, or a preset built

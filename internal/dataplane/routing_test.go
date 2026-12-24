@@ -18,8 +18,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // How the router took a packet: through an egress (its name), or not.

@@ -4,11 +4,11 @@ import (
 	"crypto/x509"
 	"log/slog"
 	"net"
-	"net/netip"
 	"syscall"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 )
 
 type Options struct {
@@ -99,32 +99,16 @@ func (t *Transport) CheckEndpoint(endpoint string, cfg transport.DialConfig) err
 	return err
 }
 
-type dialTarget struct {
-	addr     netip.AddrPort
-	settings dialSettings
-	id       shortID
-}
-
-func checkDial(endpoint string, cfg transport.DialConfig) (dialTarget, error) {
-	var d dialTarget
-	var err error
-	if d.addr, err = transport.ParseEndpoint(endpoint); err != nil {
-		return d, invalid("endpoint: %v", err)
-	}
-	if d.id, err = parseShortID(cfg.Credential); err != nil {
-		return d, err
-	}
-	if d.settings, err = parseDial(cfg.Settings); err != nil {
+func checkDial(endpoint string, cfg transport.DialConfig) (linksettings.RealityDial, error) {
+	d, err := linksettings.ParseRealityDial(endpoint, cfg.Credential, cfg.Settings)
+	if err != nil {
 		return d, err
 	}
 	return d, checkShaping(cfg.Shaping)
 }
 
 func (t *Transport) CheckInbound(pl transport.PeerLink) error {
-	if _, err := parseShortID(pl.Verifier); err != nil {
-		return err
-	}
-	if err := parseInbound(pl.Settings); err != nil {
+	if err := linksettings.CheckRealityInbound(pl.Verifier, pl.Settings); err != nil {
 		return err
 	}
 	return checkShaping(pl.Shaping)

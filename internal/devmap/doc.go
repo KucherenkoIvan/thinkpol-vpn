@@ -118,7 +118,7 @@
 // builder reads). recovery.key (private) belongs offline. Private files are
 // written 0600 and refused when others can read them; no file is ever
 // replaced, and a keygen run writes all its files or none. Each file is a
-// few `field: "value"` lines laid out as internal/keyfile says, each key
+// few `field: "value"` lines laid out as keyfile says, each key
 // value typed with a prefix naming its kind (tpmapsk:, tpwgpk:, …): a
 // value of another kind or an untyped one is refused, naming the field, and
 // no error quotes a value.

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // fixture is a parsed spec with deterministic keys for every node.

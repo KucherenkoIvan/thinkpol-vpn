@@ -16,24 +16,24 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	transportv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/transport/v1"
 )
 
 // secretSize is the length of the link secret Plan makes: udp's is the shared
 // secret, reality's the short id (credential and verifier).
 var transports = map[string]struct {
-	t          transport.Transport
-	secretSize int
+	secretSize   int
+	checkDial    func(endpoint string, credential, settings []byte) error
+	checkInbound func(verifier, settings []byte) error
 }{
-	udp.Name:     {udp.New(udp.Options{}), udp.MinSecretSize},
-	reality.Name: {reality.New(reality.Options{}), reality.ShortIDSize},
+	linksettings.UDP: {linksettings.MinSecretSize, linksettings.CheckUDPDial, linksettings.CheckUDPInbound},
+	linksettings.Reality: {linksettings.ShortIDSize, func(endpoint string, credential, settings []byte) error {
+		_, err := linksettings.ParseRealityDial(endpoint, credential, settings)
+		return err
+	}, linksettings.CheckRealityInbound},
 }
 
 func transportNames() []string { return slices.Sorted(maps.Keys(transports)) }
@@ -230,7 +230,7 @@ func (p *planner) writeSections() error {
 		}
 		for _, l := range n.Listeners {
 			nl := netmap.Listener{Transport: l.Transport, Address: l.AddrPort}
-			if l.Transport == reality.Name {
+			if l.Transport == linksettings.Reality {
 				keys := p.realityKeys[i]
 				pb := &transportv1.RealityListenSettings{
 					PrivateKey: keys.current.Bytes(), Target: n.Reality.Target.String(), ServerNames: n.Reality.ServerNames,
@@ -255,8 +255,8 @@ func (p *planner) writeSections() error {
 		if l.Ref.Size == 0 {
 			return &Error{File: s.File, Pos: l.Pos, Msg: "list " + l.Name + ": not read (ReadLists)"}
 		}
-		if total += l.Ref.Size; total > blobs.ServerMaxHeldSize {
-			return &Error{File: s.File, Pos: l.Pos, Msg: fmt.Sprintf("list %s: the lists together pass %d bytes, what a server holds", l.Name, blobs.ServerMaxHeldSize)}
+		if total += l.Ref.Size; total > netmap.ServerMaxHeldSize {
+			return &Error{File: s.File, Pos: l.Pos, Msg: fmt.Sprintf("list %s: the lists together pass %d bytes, what a server holds", l.Name, netmap.ServerMaxHeldSize)}
 		}
 		ref := l.Ref
 		ref.Name = "" // the header lists blobs unnamed
@@ -271,7 +271,7 @@ func (p *planner) makeRealityKeys() error {
 		if n.Reality == nil {
 			continue
 		}
-		b, err := p.secrets.get(p.ids[i], p.ids[i], "reality listener key", reality.KeySize)
+		b, err := p.secrets.get(p.ids[i], p.ids[i], "reality listener key", linksettings.KeySize)
 		if err != nil {
 			return err
 		}
@@ -290,7 +290,7 @@ func (p *planner) makeRealityKeys() error {
 }
 
 func (p *planner) endpointSettings(to int, tr string, key *ecdh.PrivateKey) ([]byte, error) {
-	if tr != reality.Name {
+	if tr != linksettings.Reality {
 		return nil, nil
 	}
 	if key == nil { // only in a file changed by hand
@@ -299,7 +299,7 @@ func (p *planner) endpointSettings(to int, tr string, key *ecdh.PrivateKey) ([]b
 	return proto.Marshal(&transportv1.RealityDialSettings{
 		ServerName:  p.s.Nodes[to].Reality.ServerNames[0],
 		PublicKey:   key.PublicKey().Bytes(),
-		Fingerprint: reality.FingerprintChrome,
+		Fingerprint: linksettings.FingerprintChrome,
 	})
 }
 
@@ -356,7 +356,7 @@ func linkMTU(a, b Node) uint32 {
 	if a.LinkMTU > 0 && b.LinkMTU > 0 {
 		m = min(a.LinkMTU, b.LinkMTU)
 	}
-	return uint32(m) //nolint:gosec // 0, or dataplane.MinLinkMTU to 65535 (checker.linkMTU)
+	return uint32(m) //nolint:gosec // 0, or linksettings.MinLinkMTU to 65535 (checker.linkMTU)
 }
 
 // addLinkSecrets gives both ends the same bytes: udp's shared secret and
@@ -371,7 +371,7 @@ func (p *planner) addLinkSecrets() error {
 		made := map[string]secret{}
 		link := netmap.Link{Peer: p.ids[l.To]}
 		for _, e := range to.Endpoints {
-			budget = min(budget, dataplane.OverlayBudget(transports[e.Transport].t, transport.Shaping{}, int(mtu)))
+			budget = min(budget, linksettings.OverlayMTU(e.Transport, int(mtu)))
 			sec, ok := made[e.Transport]
 			if !ok {
 				var err error
@@ -419,7 +419,7 @@ func (p *planner) limitOverlayMTUs() {
 				if p.s.Nodes[hops[h+1]].Kind == netmap.NodeDevice {
 					continue
 				}
-				budget := uint32(p.budgets[[2]int{hops[h], hops[h+1]}]) //nolint:gosec // a link's MTU, checked above dataplane.MinLinkMTU
+				budget := uint32(p.budgets[[2]int{hops[h], hops[h+1]}]) //nolint:gosec // a link's MTU, checked above linksettings.MinLinkMTU
 				if node.MaxOverlayMTU == 0 || budget < node.MaxOverlayMTU {
 					node.MaxOverlayMTU = budget
 				}
@@ -654,19 +654,19 @@ func assign(s *Spec, network netip.Prefix, fixed func(Node) netip.Addr, last fun
 func checkWithTransports(sec netmap.Section) error {
 	for _, l := range sec.Links {
 		for _, e := range l.Endpoints {
-			cfgs := []transport.DialConfig{{Credential: e.Credential, Settings: e.Settings}}
-			if p := e.Previous; p != nil {
-				cfgs = append(cfgs, transport.DialConfig{Credential: p.Credential, Settings: p.Settings})
+			check := transports[e.Transport].checkDial
+			if err := check(e.Address.String(), e.Credential, e.Settings); err != nil {
+				return err
 			}
-			for _, cfg := range cfgs {
-				if err := transports[e.Transport].t.CheckEndpoint(e.Address.String(), cfg); err != nil {
+			if p := e.Previous; p != nil {
+				if err := check(e.Address.String(), p.Credential, p.Settings); err != nil {
 					return err
 				}
 			}
 		}
 	}
 	for _, in := range sec.Inbound {
-		if err := transports[in.Transport].t.CheckInbound(transport.PeerLink{Verifier: in.Credential, Settings: in.Settings}); err != nil {
+		if err := transports[in.Transport].checkInbound(in.Credential, in.Settings); err != nil {
 			return err
 		}
 	}
@@ -715,13 +715,13 @@ func ReadLists(s *Spec, read func(path string) ([]byte, error)) error {
 			fail(l, "%v", err)
 			continue
 		}
-		if len(data) > blobs.MaxBlobSize {
-			fail(l, "%s is %d bytes, more than a node holds (%d)", path, len(data), blobs.MaxBlobSize)
+		if len(data) > netmap.MaxBlobSize {
+			fail(l, "%s is %d bytes, more than a node holds (%d)", path, len(data), netmap.MaxBlobSize)
 			continue
 		}
 		// The header lists every list, and servers hold all of them.
-		if total += len(data); total > blobs.ServerMaxHeldSize {
-			fail(l, "the lists together pass %d bytes, what a server holds", blobs.ServerMaxHeldSize)
+		if total += len(data); total > netmap.ServerMaxHeldSize {
+			fail(l, "the lists together pass %d bytes, what a server holds", netmap.ServerMaxHeldSize)
 			continue
 		}
 		if _, err := lists.Decode(data); err != nil {

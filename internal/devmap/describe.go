@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 func DescribeHeader(w io.Writer, m *netmap.Map) error {

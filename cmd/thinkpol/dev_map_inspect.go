@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/devmap"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 func init() {

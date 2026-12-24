@@ -17,8 +17,8 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 )
 
 // diagSnapshot is the part of `thinkpol diag`'s JSON the lab checks.

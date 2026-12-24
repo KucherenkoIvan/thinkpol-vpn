@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/netip"
 	"time"
 )
 
@@ -110,20 +109,6 @@ type DialConfig struct {
 	Settings []byte
 	// Shaping is of what this end sends.
 	Shaping Shaping
-}
-
-// ParseEndpoint checks what a dialer dials: an IP literal and a port, neither
-// unset. Not for listen addresses, which may be unspecified. An IPv4-mapped
-// address is returned as IPv4.
-func ParseEndpoint(endpoint string) (netip.AddrPort, error) {
-	ap, err := netip.ParseAddrPort(endpoint)
-	if err != nil {
-		return ap, fmt.Errorf("%q is not an IP literal and port: %w", endpoint, err)
-	}
-	if ap.Port() == 0 || ap.Addr().IsUnspecified() {
-		return ap, fmt.Errorf("%q: no address or port", endpoint)
-	}
-	return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), nil
 }
 
 // Dialer opens links; one serves every link of its transport.

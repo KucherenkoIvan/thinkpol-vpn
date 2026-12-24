@@ -14,8 +14,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	transportv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/transport/v1"
 )
 
@@ -124,7 +124,7 @@ func (b *builder) links() map[string]linkKeys {
 	server := open("s")
 	var listen transportv1.RealityListenSettings
 	for _, l := range server.Node.Listeners {
-		if l.Transport == reality.Name {
+		if l.Transport == linksettings.Reality {
 			if err := proto.Unmarshal(l.Settings, &listen); err != nil {
 				t.Fatal(err)
 			}
@@ -171,7 +171,7 @@ func (b *builder) links() map[string]linkKeys {
 					t.Fatalf("the ends of %s's previous %s link differ", n.Name, e.Transport)
 				}
 			}
-			if e.Transport == reality.Name && (k.listener != pub(listen.GetPrivateKey()) || k.previous != "" && k.previousListen != pub(listen.GetPreviousPrivateKey())) {
+			if e.Transport == linksettings.Reality && (k.listener != pub(listen.GetPrivateKey()) || k.previous != "" && k.previousListen != pub(listen.GetPreviousPrivateKey())) {
 				t.Fatalf("%s dials another reality key than the listener's", n.Name)
 			}
 			out[n.Name+" "+e.Transport] = k

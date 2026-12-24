@@ -46,8 +46,10 @@ linters:
           list-mode: lax
           files:
             - "**/internal/dataplane/**"
-            - "**/internal/netmap/**"
-            - "**/internal/lists/**"
+            - "**/netmap/**"
+            - "**/lists/**"
+            - "**/keyfile/**"
+            - "**/linksettings/**"
             - "**/internal/shaping/**"
             - "**/internal/agent/**"
           deny:
@@ -60,8 +62,10 @@ linters:
           list-mode: lax
           files:
             - "**/internal/dataplane/**"
-            - "**/internal/netmap/**"
-            - "**/internal/lists/**"
+            - "**/netmap/**"
+            - "**/lists/**"
+            - "**/keyfile/**"
+            - "**/linksettings/**"
             - "**/internal/shaping/**"
           deny:
             - pkg: github.com/KucherenkoIvan/thinkpol-vpn/internal/agent
@@ -88,8 +92,10 @@ linters:
           list-mode: lax
           files:
             - "**/internal/dataplane/**"
-            - "**/internal/netmap/**"
-            - "**/internal/lists/**"
+            - "**/netmap/**"
+            - "**/lists/**"
+            - "**/keyfile/**"
+            - "**/linksettings/**"
             - "**/internal/shaping/**"
           deny:
             - pkg: github.com/KucherenkoIvan/go-kernel
@@ -117,6 +123,10 @@ linters:
           files:
             - "**/cmd/**"
             - "**/internal/**"
+            - "**/netmap/**"
+            - "**/lists/**"
+            - "**/keyfile/**"
+            - "**/linksettings/**"
           deny:
             - pkg: github.com/KucherenkoIvan/thinkpol-vpn/lab
               desc: the lab harness is for tests driving nodes from outside
@@ -125,10 +135,10 @@ linters:
           list-mode: lax
           files:
             - $all
-            - "!**/internal/netmap/**"
+            - "!**/netmap/**"
           deny:
             - pkg: github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap
-              desc: only internal/netmap encodes or decodes the map; use its types
+              desc: only netmap encodes or decodes the map; use its types
         # development tooling: hand-made maps are cmd/thinkpol's `dev`
         # commands only; nodes read keys and maps with their own code
         devmap-only-in-cmd:

@@ -15,7 +15,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/transporttest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 func udpRegistry(t *testing.T) *transport.Registry {
@@ -238,6 +239,18 @@ func TestMinLinkMTU(t *testing.T) {
 	}
 	if m, _ := b.Budget("udp", transport.Shaping{}, dataplane.MinLinkMTU-1); m >= dataplane.MinOverlayMTU {
 		t.Errorf("udp on %d: %d for the overlay, want less than %d", dataplane.MinLinkMTU-1, m, dataplane.MinOverlayMTU)
+	}
+}
+
+// A map builder budgets links with linksettings' numbers, the engine with the
+// transports themselves.
+func TestTheBuildersBudgetIsTheEngines(t *testing.T) {
+	for _, tr := range []transport.Transport{udp.New(udp.Options{}), reality.New(reality.Options{})} {
+		for _, mtu := range []int{0, dataplane.MinLinkMTU, 1300, 1500, 8313, 8314, 8315, 65535} {
+			if got, want := linksettings.OverlayMTU(tr.Name(), mtu), dataplane.OverlayBudget(tr, transport.Shaping{}, mtu); got != want {
+				t.Errorf("%s on %d: the builder leaves the overlay %d, the engine %d", tr.Name(), mtu, got, want)
+			}
+		}
 	}
 }
 
