@@ -5,6 +5,7 @@ package lab_test
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -463,4 +464,12 @@ esac
 	wantNoService()
 	reboot()
 	wantNoService()
+
+	// A machine that never had thinkpol: installed, it waits for a link.
+	dev.MustExec(t, "rm", "-r", dataDir, filepath.Dir(configPath))
+	dev.MustExec(t, "/opt/thinkpol/bin/thinkpol", "service", "install")
+	if got := dev.MustExec(t, "stat", "-c", "%a %U", dataDir); got != "700 root\n" {
+		t.Fatalf("the data directory: %q", got)
+	}
+	waitStatus(t, dev, problem("no_space"))
 }

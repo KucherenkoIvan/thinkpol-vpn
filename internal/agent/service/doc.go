@@ -209,7 +209,8 @@
 // removed first, created exclusively, not through a symlink), so the
 // manager opens it as it is instead of creating it with its own mode,
 // which another user could open in the moment before the agent fixes it;
-// a trace left from before the install is gone with it. A server's
+// a trace left from before the install is gone with it. A machine that
+// never ran thinkpol gets its data directory here, root's and 0700. A server's
 // install removes the file, after the installed service is stopped, so an
 // agent crashing on the way out doesn't leave one behind.
 //

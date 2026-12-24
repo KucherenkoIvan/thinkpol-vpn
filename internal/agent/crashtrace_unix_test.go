@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
 // openAsStderr opens path as a service manager opens a definition's
@@ -218,7 +220,7 @@ func detached(t *testing.T, stderr *os.File) {
 // install's file replaces whatever was at the path, a symlink too, and
 // is the caller's, 0600 and empty.
 func TestCreateCrashTraceReplacesWhatWasThere(t *testing.T) {
-	dir := t.TempDir()
+	dir := trusteddirtest.TempDir(t)
 	path, target := filepath.Join(dir, CrashTraceFile), filepath.Join(dir, "target")
 	if err := os.WriteFile(target, []byte("someone's\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -497,7 +499,7 @@ func TestOnlyAKnownDeviceKeepsTracing(t *testing.T) {
 // A device that stops tracing makes the file anew, root's 0600 and empty,
 // instead of leaving the service manager to create it with its own mode.
 func TestADeviceDetachedMakesTheFileAnew(t *testing.T) {
-	path := filepath.Join(t.TempDir(), CrashTraceFile)
+	path := filepath.Join(trusteddirtest.TempDir(t), CrashTraceFile)
 	if err := os.WriteFile(path, []byte("panic: boom\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
