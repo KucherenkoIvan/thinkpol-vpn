@@ -452,7 +452,7 @@
 // "Four places" on disk, and on macOS the records listed under "What else is on
 // the host" (PRD S1). [LoadState] reads and checks them; the comment at
 // [SpaceDir] says what each file is and why nobody else may write one. A space's
-// private key found there (space.key, recovery.key) stops the node; anything
+// private keys found there (space.key, recovery.key, link-secrets.json) stop the node; anything
 // else unexpected is reported and not used. On Windows they are in one
 // directory, %ProgramData%\thinkpol, with run\ for the locks and the connect
 // record, and `thinkpol prepare` puts the key, space.pub and the map there

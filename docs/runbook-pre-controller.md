@@ -103,7 +103,7 @@ that runs the network; create it with `dev keygen space -recovery-out
 (`spec.yaml`) describing the space lives next to it; `thinkpol dev map
 spec` prints its format.
 
-Never copy `space.key` or `recovery.key` onto a node: the agent refuses to
+Never copy `space.key`, `recovery.key` or `link-secrets.json` onto a node: the agent refuses to
 start when it finds a space's private key among its files, and a
 node that could sign maps breaks the trust model. A node needs only its own
 `<name>.key` (as `node.key`), `space.pub` and `map.bin`.

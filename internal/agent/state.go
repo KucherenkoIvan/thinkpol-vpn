@@ -47,9 +47,9 @@ const (
 
 const keyFileLimit = 4 << 10
 
-// neverOnANode are files a space's admin keeps: a node holding one could
-// sign its space's maps.
-var neverOnANode = []string{"space.key", "recovery.key"}
+// neverOnANode are files a space's admin keeps: a node holding one could sign its
+// space's maps, or connect as any node.
+var neverOnANode = []string{"space.key", "recovery.key", "link-secrets.json"}
 
 // State is what a node runs from, checked: Map is verified.
 type State struct {
@@ -173,7 +173,7 @@ func (st *State) checkNames(d *trustedDir, known ...string) error {
 		path := filepath.Join(d.path, name)
 		switch {
 		case slices.Contains(neverOnANode, name):
-			return &ConfigError{fmt.Errorf("%s: a space's private key has no place on a node; remove it and keep it where maps are built", path)}
+			return &ConfigError{fmt.Errorf("%s: a space's private keys have no place on a node; remove the file and keep it where maps are built", path)}
 		case !slices.Contains(known, name):
 			st.Unexpected = append(st.Unexpected, path)
 		}
