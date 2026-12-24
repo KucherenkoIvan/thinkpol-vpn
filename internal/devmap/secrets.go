@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
@@ -31,6 +32,8 @@ type Secrets struct {
 	kept   map[string]secret
 	// used are those of the map being built, all the next file holds.
 	used map[string]secret
+	// last is nil if the file has none; next is the map's being built.
+	last, next *mapShape
 }
 
 type secret struct {
@@ -43,6 +46,7 @@ type secretsJSON struct {
 	Space   string            `json:"space-id"`
 	Made    time.Time         `json:"made"`
 	Secrets map[string]secret `json:"secrets"`
+	LastMap *mapShape         `json:"last-map,omitempty"`
 }
 
 // NewSecrets reads crypto/rand when random is nil.
@@ -67,21 +71,21 @@ func readSecrets(path string, space netmap.SpaceID) (*Secrets, error) {
 	var f secretsJSON
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if d.Decode(&f) != nil || f.Made.IsZero() {
+	if d.Decode(&f) != nil || f.Made.IsZero() || !f.LastMap.wellFormed() {
 		return nil, fmt.Errorf("%s: not a file of link secrets; restore it, or remove it to give every link a new secret, which cuts off every node until it has the next map", path)
 	}
 	if f.Space != space.String() {
 		return nil, fmt.Errorf("%s: holds the link secrets of another space, not %v", path, space)
 	}
 	s := NewSecrets(space, f.Made, nil)
-	s.kept = f.Secrets
+	s.kept, s.last = f.Secrets, f.LastMap
 	return s, nil
 }
 
 func (s *Secrets) stage(path string) (staged, error) {
 	data, err := json.MarshalIndent(secretsJSON{
 		Comment: "thinkpol development keys. Link secrets of the last map built: private, keep it where maps are built.",
-		Space:   s.space.String(), Made: s.made.UTC(), Secrets: s.used,
+		Space:   s.space.String(), Made: s.made.UTC(), Secrets: s.used, LastMap: s.next,
 	}, "", "  ")
 	if err != nil {
 		return staged{}, err
@@ -136,6 +140,8 @@ type BuildOptions struct {
 	// Force rotates even while secrets from an earlier change still work, and
 	// so cuts off the nodes that have only those.
 	Force bool
+	// AllowCutOff builds a map that cuts nodes off from the network.
+	AllowCutOff bool
 }
 
 type Built struct {
@@ -147,6 +153,9 @@ type Built struct {
 	// NothingKept: Out held a map, but no secrets of it were kept, so nodes
 	// that have it can't connect to nodes that have the new one.
 	NothingKept bool
+	// Removed are the last map's nodes that aren't in the spec any more, CutOff
+	// those that need this map by hand (AllowCutOff).
+	Removed, CutOff []string
 }
 
 // BuildFile builds the space's next map and writes it with its secrets. The
@@ -192,6 +201,11 @@ func BuildFile(s *Spec, k Keys, o BuildOptions) (Built, error) {
 		return Built{}, err
 	}
 	b.Size = len(env)
+	if secrets.last != nil {
+		if err := b.compare(s, k, secrets.last, secrets.next, o.AllowCutOff); err != nil {
+			return Built{}, err
+		}
+	}
 	newSecrets, err := secrets.stage(path)
 	if err != nil {
 		return Built{}, err
@@ -206,6 +220,27 @@ func BuildFile(s *Spec, k Keys, o BuildOptions) (Built, error) {
 		return Built{}, err
 	}
 	return b, newMap.commit()
+}
+
+func (b *Built) compare(s *Spec, k Keys, last, next *mapShape, allowCutOff bool) error {
+	var order []string
+	for _, n := range s.Nodes {
+		order = append(order, k.Nodes[n.Name].ID.String())
+	}
+	cut := last.cutOff(next, order)
+	if len(cut) > 0 && !allowCutOff {
+		return cutOffError(cut)
+	}
+	for _, c := range cut {
+		b.CutOff = append(b.CutOff, c.name)
+	}
+	for id, n := range last.Nodes {
+		if _, ok := next.Nodes[id]; !ok && !next.hasName(n.Name) {
+			b.Removed = append(b.Removed, n.Name)
+		}
+	}
+	slices.Sort(b.Removed)
+	return nil
 }
 
 // Date is how the builder shows when secrets end.

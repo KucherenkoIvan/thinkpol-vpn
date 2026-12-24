@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/devmap"
@@ -14,7 +15,7 @@ import (
 func init() {
 	register(command{
 		path:    "dev map build",
-		args:    "[-keys dir] [-out file] [-version n] <spec.yaml>",
+		args:    "[-keys dir] [-out file] [-version n] [-force] <spec.yaml>",
 		summary: "development tooling: build and sign a map from a spec (format: dev map spec)",
 		run:     runDevMapBuild,
 	})
@@ -26,6 +27,7 @@ func runDevMapBuild(_ context.Context, e env, args []string) error {
 	fs.StringVar(&o.KeysDir, "keys", "keys", "key directory: space.key, space.pub and <name>.pub for every node; the maps' link secrets are kept there too")
 	fs.StringVar(&o.Out, "out", "map.bin", "file to write the signed map to")
 	fs.Uint64Var(&o.Version, "version", 0, "map version (default: the current Unix time, or one past the map in -out if that is higher)")
+	fs.BoolVar(&o.AllowCutOff, "force", false, "build the map even if it cuts nodes off from the network: they need it by hand")
 	_, err := buildMap(e, fs, &o, args)
 	return err
 }
@@ -64,6 +66,12 @@ func buildMap(e env, fs *flag.FlagSet, o *devmap.BuildOptions, args []string) (*
 	}
 	if !b.PreviousUntil.IsZero() {
 		msg += fmt.Sprintf("every link secret is new; the ones before work until %s: every node needs this map or a later one by then\n", devmap.Date(b.PreviousUntil))
+	}
+	if len(b.Removed) > 0 {
+		msg += "taken out: " + strings.Join(b.Removed, ", ") + "\n"
+	}
+	if len(b.CutOff) > 0 {
+		msg += "cut off until they get this map by hand: " + strings.Join(b.CutOff, ", ") + "\n"
 	}
 	_, err = fmt.Fprint(e.stdout, msg)
 	return spec, err

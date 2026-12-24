@@ -366,9 +366,8 @@ Copy it by hand to
 - every machine, when the build says that the link secrets of the map before
   were not kept: machines on the two maps can't link to each other, so nothing
   can carry it;
-- a machine whose links the new map changes otherwise, such as a new address of
-  its only server, or that is more than one change of the secrets behind (see
-  the notes below);
+- a machine that the build names as cut off (it builds such a map only with
+  `-force`), or that is more than one map behind when its links change;
 - a server that no device has as a peer: one that every path only passes
   through (the ends of a path in the spec are peers);
 - a server only reached through another one, if it was down while the map
@@ -411,6 +410,14 @@ A machine the new map removes isn't told, and gets nothing from the others.
    one) every link gets a new secret, and nodes on the map before can't link
    to nodes on the new one: the build says so, and that map has to reach every
    node promptly.
+
+   The file also remembers what the last map's nodes are reached by. A map that
+   would leave a node where neither it nor the next map could reach it through
+   the network isn't built: the build names each such node, why, and what to do
+   instead. A server moves in two maps, for example: first with both addresses
+   in the spec, then, once every node has that map, with the new one only.
+   `dev map build -force` builds it anyway, and those nodes need it by hand. A
+   rotation can't be forced past this: build that map first, then rotate.
 3. Put `map.bin` on one machine, and on those listed above:
 
    - **Devices** have no SSH path: deliver the file through
