@@ -292,12 +292,12 @@ func (l *listener) serve(conn net.Conn) {
 		l.serveCamouflaged(conn)
 		return
 	}
-	var id shortID
+	var sh sealedHello
 	var peer transport.Identity
 	_ = conn.SetReadDeadline(time.Now().Add(l.gate.helloTimeout))
 	p, d := l.gate.decide(conn, func(record []byte) bool {
 		var ok bool
-		id, peer, ok = l.authenticate(record)
+		sh, peer, ok = l.authenticate(record)
 		return ok
 	}, nil)
 	if d != passedOn {
@@ -305,7 +305,7 @@ func (l *listener) serve(conn net.Conn) {
 	}
 	defer l.gate.live.untrack(conn, p.target)
 	ht := &handedTarget{Conn: p.target, held: p.held, skip: len(p.record) - heldBack}
-	l.handshake(conn, p.record, id, peer, func(context.Context, string, string) (net.Conn, error) { return ht, nil })
+	l.handshake(conn, p.record, sh, peer, func(context.Context, string, string) (net.Conn, error) { return ht, nil })
 }
 
 // serveCamouflaged reads the hello whole, or for helloTimeout, before anything is
@@ -325,12 +325,12 @@ func (l *listener) serveCamouflaged(conn net.Conn) {
 	record, err := readRecord(conn)
 	_ = conn.SetReadDeadline(time.Time{})
 	var (
-		id   shortID
+		sh   sealedHello
 		peer transport.Identity
 		ok   bool
 	)
 	if err == nil {
-		id, peer, ok = l.authenticate(record)
+		sh, peer, ok = l.authenticate(record)
 	}
 	decided()
 	if !ok {
@@ -340,22 +340,22 @@ func (l *listener) serveCamouflaged(conn net.Conn) {
 	}
 	defer l.gate.live.untrack(conn)
 	d := &net.Dialer{Control: l.t.control, Timeout: targetDialTimeout}
-	l.handshake(conn, record, id, peer, d.DialContext)
+	l.handshake(conn, record, sh, peer, d.DialContext)
 }
 
-func (l *listener) handshake(conn net.Conn, record []byte, id shortID, peer transport.Identity, dial func(ctx context.Context, network, address string) (net.Conn, error)) {
+func (l *listener) handshake(conn net.Conn, record []byte, sh sealedHello, peer transport.Identity, dial func(ctx context.Context, network, address string) (net.Conn, error)) {
 	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
-	tlsConn, err := xreality.Server(context.Background(), &replayConn{Conn: conn, prefix: record}, l.realityConfig(id, dial))
+	tlsConn, err := xreality.Server(context.Background(), &replayConn{Conn: conn, prefix: record}, l.realityConfig(sh, dial))
 	if err != nil {
 		return // REALITY spliced the connection to the target or closed it
 	}
 	_ = conn.SetDeadline(time.Time{})
-	l.admit(tlsConn, conn, id, peer)
+	l.admit(tlsConn, conn, sh.shortID, peer)
 }
 
-func (l *listener) authenticate(record []byte) (shortID, transport.Identity, bool) {
-	id, peer, v := l.check.check(l.settings, record, l.lookup, nil)
-	return id, peer, v == transport.StreamRouted
+func (l *listener) authenticate(record []byte) (sealedHello, transport.Identity, bool) {
+	sh, peer, v := l.check.check(l.settings, record, l.lookup, nil)
+	return sh, peer, v == transport.StreamRouted
 }
 
 func (l *listener) lookup(id shortID) (transport.PeerLink, bool) {
@@ -370,11 +370,14 @@ func (ls listenSettings) openHello(record []byte) (*clientHello, sealedHello, bo
 	if err != nil || !ls.names[h.serverName] {
 		return nil, sealedHello{}, false
 	}
-	s, err := open(ls.key, h)
-	if err != nil {
-		return nil, sealedHello{}, false
+	// Every key is tried, whichever opens it: the time says nothing.
+	var found sealedHello
+	for _, key := range ls.keys {
+		if s, err := open(key, h); err == nil {
+			found = s
+		}
 	}
-	return h, s, true
+	return h, found, found.key != nil
 }
 
 // admit makes an established connection a link and waits for Accept. A refused unsent
@@ -434,15 +437,15 @@ func (l *listener) forget(id shortID, lk *link) {
 	l.links[id] = lks
 }
 
-func (l *listener) realityConfig(id shortID, dial func(ctx context.Context, network, address string) (net.Conn, error)) *xreality.Config {
+func (l *listener) realityConfig(sh sealedHello, dial func(ctx context.Context, network, address string) (net.Conn, error)) *xreality.Config {
 	return &xreality.Config{
 		DialContext:                 dial,
 		Type:                        "tcp",
 		Dest:                        l.settings.target.String(),
 		ServerNames:                 l.settings.names,
-		PrivateKey:                  l.settings.key.Bytes(),
+		PrivateKey:                  sh.key.Bytes(),
 		MaxTimeDiff:                 l.settings.window,
-		ShortIds:                    map[[ShortIDSize]byte]bool{id: true},
+		ShortIds:                    map[[ShortIDSize]byte]bool{sh.shortID: true},
 		SessionTicketsDisabled:      true,
 		DynamicRecordSizingDisabled: true, // one write, one record: shaping sizes records
 	}

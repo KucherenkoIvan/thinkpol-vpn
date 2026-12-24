@@ -146,5 +146,9 @@ func pathEndpoint(e netmap.Endpoint, reg *transport.Registry) (path.Endpoint, Re
 	if err := tr.CheckEndpoint(ep.Address, ep.Config); err != nil {
 		return path.Endpoint{}, ReasonRefused, err
 	}
+	if p := e.Previous; p != nil {
+		ep.Previous = transport.DialConfig{Credential: p.Credential, Settings: p.Settings, Shaping: shaping}
+		ep.PreviousUntil = p.Until
+	}
 	return ep, 0, nil
 }

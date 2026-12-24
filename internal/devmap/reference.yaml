@@ -12,12 +12,6 @@
 # addresses known only at run time. Quote a value that YAML could misread
 # (e.g. one starting with ':').
 
-# Lab: optional, false unless written. true marks a spec for lab tests
-# only, the one kind `dev map build -insecure-secrets-seed` takes (the seed
-# gives away every link). It puts nothing into the map. Written as is, not
-# with ${NAME}.
-lab: false
-
 space:                        # optional
   # The space's name: devices resolve each node they have as a peer as
   # <node>.<space>.tpol.internal. Without it the map holds no names. Only
@@ -70,7 +64,7 @@ nodes:
     # the choice is security-relevant); server_names are names the target
     # serves, the first being what dialers ask for. The target's
     # certificate must verify against the node's roots, over TLS 1.3. The
-    # listener's key is fresh on every build, like link secrets.
+    # listener's key is kept from map to map, like the links' secrets.
     reality:
       target: 192.0.2.80:443
       server_names: [www.example.net]
@@ -140,8 +134,9 @@ nodes:
 # behind the entries.
 #
 # Neighbours on a path are linked: a device dials the server, which must have
-# ingress on; of two servers, the one listed first in nodes dials. Each link gets a fresh random secret
-# on every build. Paths that would let a packet go round in circles (two
+# ingress on; of two servers, the one listed first in nodes dials. Each link
+# has a random secret, which the next maps keep (link-secrets.json, beside the
+# keys) until it is 30 days old. Paths that would let a packet go round in circles (two
 # paths crossing the same relays in opposite directions) are refused.
 paths:
   - [device-a, server-1]                # device-a and server-1, directly

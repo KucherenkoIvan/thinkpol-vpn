@@ -2,8 +2,6 @@
 # is the only machine linked to both. Development tooling; the format is in
 # `thinkpol dev map spec`.
 
-lab: true
-
 nodes:
   - name: server-1
     kind: server

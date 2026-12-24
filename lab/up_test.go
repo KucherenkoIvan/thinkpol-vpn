@@ -53,8 +53,6 @@ type m0Space struct {
 	env     []string
 	ula     netip.Prefix
 	spec    string // the map spec on the builder
-	// flags are extra `dev map build` flags.
-	flags []string
 }
 
 func newM0Space(t *testing.T, builder, server *lab.Node) *m0Space {
@@ -80,12 +78,19 @@ func newM0SpaceOn(t *testing.T, builder, server *lab.Node, network string) *m0Sp
 	return s
 }
 
-// build makes a new map version (with fresh link secrets) and returns it
+// build makes a new map version and returns it
 // and its version.
 func (s *m0Space) build(t *testing.T) ([]byte, string) {
 	t.Helper()
+	return s.make(t, "build")
+}
+
+// make makes the space's next map with `dev map` and command, "build" or
+// "rotate" and its flags.
+func (s *m0Space) make(t *testing.T, command string) ([]byte, string) {
+	t.Helper()
 	out := s.builder.MustExec(t, append(append([]string{"env"}, s.env...),
-		"sh", "-ec", "cd /tmp/m0 && thinkpol dev map build -keys keys -out map.bin "+strings.Join(append(s.flags, s.spec), " "))...)
+		"sh", "-ec", "cd /tmp/m0 && thinkpol dev map "+command+" -keys keys -out map.bin "+s.spec)...)
 	v := regexp.MustCompile(`map version (\d+)`).FindStringSubmatch(out)
 	if v == nil {
 		t.Fatalf("build said %q", out)

@@ -309,6 +309,53 @@ func TestDataPlaneRunsAndFollowsTheMap(t *testing.T) {
 	})
 }
 
+// Two nodes of which one has a map with the link's secret replaced connect with
+// the old one, whichever end has it, until the old one ends: then the node with
+// the new map drops it by itself.
+func TestANodeOnTheMapBeforeConnectsUntilItsSecretEnds(t *testing.T) {
+	for _, name := range []string{"the listener has the new map", "the dialer has the new map"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newTestSpace(t)
+				_, reg := memoryRegistry(t)
+				until := time.Now().Add(time.Hour)
+				fresh := []byte("the link's next secret")
+				before := s.verified(t, 1)
+				env := s.buildBoth(t, 2, func(a, b *netmap.Section) {
+					previous := &netmap.PreviousCredential{Credential: s.secret, Until: until}
+					a.Inbound[0].Credential, a.Inbound[0].Previous = fresh, previous
+					b.Links[0].Endpoints[0].Credential, b.Links[0].Endpoints[0].Previous = fresh, previous
+				})
+				after, err := netmap.Verify(env, s.trust())
+				if err != nil {
+					t.Fatal(err)
+				}
+				maps := [2]*netmap.Map{after, before}
+				if name == "the dialer has the new map" {
+					maps = [2]*netmap.Map{before, after}
+				}
+				a := startNode(t, reg, s.a, maps[0])
+				b := startNode(t, reg, s.b, maps[1])
+				a4, _ := overlay(1)
+				b4, _ := overlay(2)
+				b.ping(t, b4, a4)
+				bubble.Pass(time.Hour - 2*time.Minute)
+				a.ping(t, a4, b4)
+				bubble.Pass(2*time.Minute + 2*killSwitchReapply)
+				if b.answered(b4, a4, 10*time.Second) {
+					t.Error("still connected past the old secret's end")
+				}
+				a.maps <- env
+				b.maps <- env
+				a.applied(t, 2)
+				b.applied(t, 2)
+				bubble.Pass(time.Minute)
+				b.ping(t, b4, a4)
+			})
+		})
+	}
+}
+
 // The same map given again (a SIGHUP, a touched file) is no refusal: the
 // count says only what was invalid or not the node's.
 func TestARepeatedMapIsNotARefusal(t *testing.T) {

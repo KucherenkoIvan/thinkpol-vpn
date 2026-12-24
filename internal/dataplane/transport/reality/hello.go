@@ -185,11 +185,12 @@ func sealKey(shared, random []byte) (authKey []byte, aead cipher.AEAD, err error
 
 type sealedHello struct {
 	shortID shortID
-	sent    uint32 // Unix seconds, wraps in 2106
+	sent    uint32           // Unix seconds, wraps in 2106
+	key     *ecdh.PrivateKey // the listener's that opened it
 }
 
 func open(key *ecdh.PrivateKey, h *clientHello) (sealedHello, error) {
-	var s sealedHello
+	s := sealedHello{key: key}
 	pub, err := ecdh.X25519().NewPublicKey(h.share)
 	if err != nil {
 		return s, err

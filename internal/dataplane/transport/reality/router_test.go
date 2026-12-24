@@ -53,6 +53,10 @@ func listenShared(t *testing.T, tr *Transport, tg *target, k keys) *sharedNode {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
+	return newSharedNode(tr, ln, table)
+}
+
+func newSharedNode(tr *Transport, ln transport.StreamListener, table *transport.PeerTable) *sharedNode {
 	return &sharedNode{tr: tr, ln: ln, table: table, workers: map[transport.SpaceID]transport.HandoffListener{},
 		handed: make(chan transport.Identity, 16), verdicts: make(chan transport.StreamVerdict, 64), unserved: map[transport.SpaceID]bool{}}
 }

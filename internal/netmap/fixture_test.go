@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/transporttest"
@@ -37,6 +38,7 @@ func mustMarshal(s transport.Shaping) []byte {
 //   - entries route to devices directly and to the exit, the first entry
 //     through a hop group of the next two when there are four servers or
 //     more;
+//   - every link has a previous credential, tls with settings of its own;
 //   - devices use a named GeoIP blob (and don't listen: no direct paths
 //     between devices yet);
 //   - with an exit, devices have routing rules sending all but local and
@@ -91,6 +93,16 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 	cred := func(a, b int, transport string) []byte {
 		return []byte(fmt.Sprintf("%s-link-key-%d-%d-0123456789abcdef", transport, min(a, b), max(a, b)))
 	}
+	previous := func(a, b int, transport, settings string) *PreviousCredential {
+		p := &PreviousCredential{Credential: []byte(fmt.Sprintf("old-%d-%d", min(a, b), max(a, b))), Until: time.Unix(1_800_000_000, 0)}
+		if settings != "" {
+			p.Settings = []byte(settings)
+		}
+		if transport == "udp" {
+			p.Credential = append(p.Credential, "-0123456789abcdefghijkl"...) // 32 bytes, as udp's are
+		}
+		return p
+	}
 	exit := -1
 	if servers >= 2 {
 		exit = servers - 1
@@ -131,10 +143,10 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 		}
 		for j := i + 1; j < servers; j++ {
 			s.Links = append(s.Links, Link{Peer: ids[j], Endpoints: []Endpoint{
-				{Transport: "udp", Address: netip.MustParseAddrPort(fmt.Sprintf("198.51.100.%d:4500", j+1)), Credential: cred(i, j, "udp")},
+				{Transport: "udp", Address: netip.MustParseAddrPort(fmt.Sprintf("198.51.100.%d:4500", j+1)), Credential: cred(i, j, "udp"), Previous: previous(i, j, "udp", "")},
 			}})
 			sections[j].Inbound = append(sections[j].Inbound, InboundLink{
-				Peer: ids[i], PeerKind: NodeServer, Transport: "udp", Credential: cred(i, j, "udp"),
+				Peer: ids[i], PeerKind: NodeServer, Transport: "udp", Credential: cred(i, j, "udp"), Previous: previous(i, j, "udp", ""),
 			})
 		}
 	}
@@ -146,8 +158,8 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 		s.Node.AllowIngress, s.Node.AllowRelay = true, true
 		for d := servers; d < n; d++ {
 			s.Inbound = append(s.Inbound,
-				InboundLink{Peer: ids[d], PeerKind: NodeDevice, Transport: "udp", Credential: cred(e, d, "udp"), LinkMTU: 1400},
-				InboundLink{Peer: ids[d], PeerKind: NodeDevice, Transport: "tls", Credential: cred(e, d, "tls"), Settings: []byte("sni=www.example.org"), Shaping: bucketShaping},
+				InboundLink{Peer: ids[d], PeerKind: NodeDevice, Transport: "udp", Credential: cred(e, d, "udp"), LinkMTU: 1400, Previous: previous(e, d, "udp", "")},
+				InboundLink{Peer: ids[d], PeerKind: NodeDevice, Transport: "tls", Credential: cred(e, d, "tls"), Settings: []byte("sni=www.example.org"), Shaping: bucketShaping, Previous: previous(e, d, "tls", "")},
 			)
 			s.Peers = append(s.Peers, peer(d, []Path{{FirstHop: ids[d]}}))
 			s.Routes = append(s.Routes, Route{Destination: ids[d], NextHops: []NodeID{ids[d]}, Follow: true})
@@ -173,8 +185,8 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 		s.Blobs = []BlobRef{{Kind: BlobGeoIP, SHA256: testGeoIP.SHA256, Size: testGeoIP.Size, Name: "ru"}}
 		for _, e := range entries {
 			s.Links = append(s.Links, Link{Peer: ids[e], Endpoints: []Endpoint{
-				{Transport: "udp", Address: netip.MustParseAddrPort(fmt.Sprintf("203.0.113.%d:4500", e+1)), Credential: cred(e, d, "udp"), LinkMTU: 1400},
-				{Transport: "tls", Address: netip.MustParseAddrPort(fmt.Sprintf("[2001:db8::%x]:443", e+1)), Credential: cred(e, d, "tls"), Settings: []byte("pin=sha256:abcd"), Shaping: randomShaping},
+				{Transport: "udp", Address: netip.MustParseAddrPort(fmt.Sprintf("203.0.113.%d:4500", e+1)), Credential: cred(e, d, "udp"), LinkMTU: 1400, Previous: previous(e, d, "udp", "")},
+				{Transport: "tls", Address: netip.MustParseAddrPort(fmt.Sprintf("[2001:db8::%x]:443", e+1)), Credential: cred(e, d, "tls"), Settings: []byte("pin=sha256:abcd"), Shaping: randomShaping, Previous: previous(e, d, "tls", "pin=sha256:1234")},
 			}})
 			s.Peers = append(s.Peers, peer(e, []Path{{FirstHop: ids[e]}}))
 		}

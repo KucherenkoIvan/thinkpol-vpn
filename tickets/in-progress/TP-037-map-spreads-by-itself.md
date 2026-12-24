@@ -27,7 +27,7 @@ The admin puts a new map on any one machine of the network, and every other mach
 ## Won't handle
 - A server that is no device's WireGuard peer, only passed through: it still gets the file by hand.
 - A server reached only through another one that was down while the map spread, once every device has restarted or reconnected since: it tells the devices nothing, and asking every silent peer at each connect would show. It gets the file by hand, or the next map.
-- Until TP-356, `dev map build` and `rotate` re-key every link, so machines on different versions can't link and such a map is still copied by hand (runbook). What spreads is a map that keeps the links' secrets.
+- A map that keeps none of the old link secrets (the build says so), or changes the address of a machine's only server: that machine can't link to those on the new map, and gets it by hand.
 - A machine none of whose servers can be reached any more (TP-358).
 - A removed machine isn't told: it can't connect any more.
 - A node whose map file can't be written keeps its map, says so, and doesn't fetch the same one again and again.

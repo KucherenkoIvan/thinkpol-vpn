@@ -35,8 +35,10 @@ Once maps travel through the network itself, a map can also break the way the ne
 Moving a device's only server to a new address is refused with that message; with both addresses in the spec it builds, and the old one can go in the map after.
 
 ## Notes
-- What the last map had is in the file TP-356 adds.
+- The file TP-356 adds (`link-secrets.json`) has the links' secrets by node id, nothing of their addresses, `reality` names or which end dials. The last map itself doesn't help: each section is sealed to its node. So the builder has to remember what it compares.
+- The first build after this has nothing to compare with; that map goes by hand anyway (TP-356).
 - A map travels between nodes that are WireGuard peers (TP-037), not between any two that are linked.
 
 ## Log
 - 2026-12-24 created in backlog
+- 2026-12-24 notes corrected after TP-356 was built: its file doesn't hold what a map is compared by

@@ -21,6 +21,10 @@ message RealityListenSettings {
   // against replays. 0 means the default, five minutes, which is also the
   // most.
   uint32 time_window_s = 4;
+  // The key before private_key, 32 bytes, or empty: hellos sealed to either
+  // are served. It admits nobody by itself: that is the short id's, which
+  // has an end date.
+  bytes previous_private_key = 5;
 }
 
 // Settings of the dialing end of a reality link: a device's endpoint.

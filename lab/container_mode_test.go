@@ -88,7 +88,7 @@ func TestContainerExit(t *testing.T) {
 	// unless the node says otherwise: the internet's, and server-2's for
 	// server-1's dial to it.
 	allowed := egressTo(netip.PrefixFrom(inet4, 24).Masked(), netip.PrefixFrom(exit4, 24).Masked())
-	space := &m0Space{builder: inet, spec: "/src/lab/maps/egress.yaml", flags: []string{"-insecure-secrets-seed", "egress-lab"}, env: []string{
+	space := &m0Space{builder: inet, spec: "/src/lab/maps/egress.yaml", env: []string{
 		"SERVER_1_IPV4=" + s1.IPv4(lab.NetServers).String(), "SERVER_2_IPV4=" + exit4.String(),
 		"SERVER_2_EGRESS=true", "EXIT=server-2",
 	}}

@@ -506,6 +506,9 @@ func (r *runner) loop(ctx context.Context) error {
 	reapply := time.NewTicker(every)
 	defer reapply.Stop()
 	for {
+		if r.engine != nil {
+			r.engine.DropExpired()
+		}
 		var ended <-chan struct{}
 		if r.listeners != nil {
 			r.listeners.reconcile(ctx, r.dp.Inbound.Listeners(r.follow.section))

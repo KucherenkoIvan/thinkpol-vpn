@@ -35,7 +35,7 @@ commands:
   dev lists build          development tooling: build GeoIP list blobs (<out>/<name>.geoip) from a local v2fly geoip.dat or DB-IP Lite CSV; prints the source's attribution
   dev map build            development tooling: build and sign a map from a spec (format: dev map spec)
   dev map inspect          development tooling: verify a map and print its header, and a node's section
-  dev map rotate           development tooling: rebuild the deployed map with fresh link credentials and a version past it
+  dev map rotate           development tooling: rebuild the deployed map with new link secrets and a version past it
   dev map spec             development tooling: print the map spec format, annotated
   diag                     print a JSON snapshot of what the node changed on the host (root's names entry and other public addresses)
   disconnect               disconnect this device: take its data plane down (the service keeps running)
@@ -743,11 +743,11 @@ thinkpol dev keygen node: keys/device-a.key exists; keys are never replaced
 
 | Command | Flag | Default | Meaning |
 |---|---|---|---|
-| `dev map build [flags] <spec.yaml>` | `-keys` | `keys` | `space.key`, `space.pub` and every node's `<name>.pub` |
+| `dev map build [flags] <spec.yaml>` | `-keys` | `keys` | `space.key`, `space.pub` and every node's `<name>.pub`; the maps' link secrets are kept there, in `link-secrets.json` |
 | | `-out` | `map.bin` | the signed map (0644) |
 | | `-version` | `0`: the current Unix time, or one past the map in `-out` if higher | the map's version |
-| | `-insecure-secrets-seed` | empty | derive link secrets from a seed; refused unless the spec says `lab: true` |
-| `dev map rotate [-keys dir] [-out file] <spec.yaml>` | `-keys`, `-out` | as above | rebuild with fresh link secrets and a version past the map in `-out` |
+| `dev map rotate [-keys dir] [-out file] [-force] <spec.yaml>` | `-keys`, `-out` | as above | rebuild with every link secret replaced and a version past the map in `-out`; the old secrets work for 30 more days |
+| | `-force` | off | rotate even while secrets from an earlier change still work, which ends them |
 | `dev map inspect [-keys dir] [-node-key file] <map.bin>` | `-keys` | `keys` | verify against `space.pub`; `<name>.pub` files name the node ids |
 | | `-node-key` | empty | a node's `<name>.key`: also print its section |
 | `dev map spec` | — | — | print the annotated spec format |
@@ -759,6 +759,7 @@ $ thinkpol dev map build -keys keys -out map.bin -version 5 lab/maps/m0.yaml
 map version 5 of space 0f511e930bf30548f2839ae4d6dc7b14: 3 nodes, 66130 bytes, written to map.bin
 $ thinkpol dev map rotate -keys keys -out map.bin lab/maps/m0.yaml
 map version 1793188125 of space 0f511e930bf30548f2839ae4d6dc7b14: 3 nodes, 66134 bytes, written to map.bin
+every link secret is new; the ones before work until 2026-11-27 11:48 UTC: every node needs this map or a later one by then
 rotate: copy map.bin to every node's map file; every node takes the same file, within its map poll or on SIGHUP: server-1, device-a, device-b
 $ thinkpol dev map inspect -keys keys -node-key keys/device-a.key map.bin
 valid map, signed by the space key in keys/space.pub
@@ -802,7 +803,7 @@ $ thinkpol dev map spec | head -4
 
 Errors seen:
 
-- `thinkpol dev map build: lab/maps/m0.yaml: an insecure secrets seed is for lab specs only (lab: true): the seed gives away every link`
+- `thinkpol dev map rotate: the secrets replaced on <date> still work until <date>, for nodes without a newer map: …`
 - `thinkpol dev map build: open missing.yaml: no such file or directory`
 - `<map> is not a valid map of space <id>: …`
 - `…: no section for this node key`

@@ -2,6 +2,7 @@ package reality
 
 import (
 	"crypto/ecdh"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -43,7 +44,9 @@ func parseShortID(b []byte) (shortID, error) {
 }
 
 type listenSettings struct {
-	key    *ecdh.PrivateKey
+	// keys are the current one and the one before; without one before, a key
+	// nobody knows, so that a hello takes as long to decide on every server.
+	keys   [2]*ecdh.PrivateKey
 	target netip.AddrPort
 	names  map[string]bool
 	window time.Duration
@@ -55,14 +58,20 @@ func parseListen(b []byte) (listenSettings, error) {
 		return listenSettings{}, invalid("listener settings: %v", err)
 	}
 	var s listenSettings
-	if len(pb.GetPrivateKey()) != KeySize {
-		return s, invalid("the private key is %d bytes, not %d", len(pb.GetPrivateKey()), KeySize)
+	previous := pb.GetPreviousPrivateKey()
+	if len(previous) == 0 {
+		previous = make([]byte, KeySize)
+		_, _ = rand.Read(previous) // never fails
 	}
-	key, err := ecdh.X25519().NewPrivateKey(pb.GetPrivateKey())
-	if err != nil {
-		return s, invalid("private key: %v", err)
+	var err error
+	for i, b := range [][]byte{pb.GetPrivateKey(), previous} {
+		if len(b) != KeySize {
+			return s, invalid("a private key is %d bytes, not %d", len(b), KeySize)
+		}
+		if s.keys[i], err = ecdh.X25519().NewPrivateKey(b); err != nil {
+			return s, invalid("private key: %v", err)
+		}
 	}
-	s.key = key
 	if s.target, err = transport.ParseEndpoint(pb.GetTarget()); err != nil {
 		return s, invalid("target: %v", err)
 	}

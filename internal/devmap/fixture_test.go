@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/netmap"
@@ -68,7 +69,7 @@ func labFixture(t *testing.T) fixture {
 // sections builds f's map, verifies it and opens every node's section.
 func (f fixture) sections(t *testing.T, version uint64) (*netmap.Map, map[string]netmap.Section, Names) {
 	t.Helper()
-	env, err := Build(f.spec, f.keys, version, RandomSecrets(rand.NewChaCha8([32]byte{2})))
+	env, err := Build(f.spec, f.keys, version, NewSecrets(f.keys.Space, time.Now(), rand.NewChaCha8([32]byte{2})))
 	if err != nil {
 		t.Fatal(err)
 	}

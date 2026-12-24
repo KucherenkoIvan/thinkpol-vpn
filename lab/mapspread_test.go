@@ -13,12 +13,11 @@ import (
 // device-a alone, and waits until every machine runs it: it goes device-a,
 // server-1, device-b, server-2, device-c. Then the other way: a map put on
 // server-2 alone, which asks nobody. The links are the lab's, with delay and
-// loss, and both builds share their link secrets, so that no link closes on the
-// way.
+// loss.
 func TestANewMapSpreadsByItself(t *testing.T) {
 	t.Parallel()
 	l := lab.Start(t, lab.Standard().With(lab.NodeSpec{Name: "device-c", Networks: []string{lab.NetDevices}, Gateway: lab.Router}))
-	space := &m0Space{builder: l.Node(lab.Router), spec: "/src/lab/maps/mapspread.yaml", flags: []string{"-insecure-secrets-seed", "mapspread-lab"},
+	space := &m0Space{builder: l.Node(lab.Router), spec: "/src/lab/maps/mapspread.yaml",
 		env: []string{
 			"SERVER_1_IPV4=" + l.Node(lab.Server1).IPv4(lab.NetServers).String(),
 			"SERVER_2_IPV4=" + l.Node(lab.Server2).IPv4(lab.NetServers).String(),

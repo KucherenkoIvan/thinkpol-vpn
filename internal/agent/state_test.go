@@ -89,6 +89,9 @@ func TestLoadStateRefuses(t *testing.T) {
 		{"the space's recovery key", func(t *testing.T, _ *testSpace, dir string) {
 			writeFile(t, filepath.Join(dir, "recovery.key"), []byte("x"), 0o600)
 		}, "no place on a node"},
+		{"the maps' link secrets", func(t *testing.T, _ *testSpace, dir string) {
+			writeFile(t, filepath.Join(dir, "link-secrets.json"), []byte("x"), 0o600)
+		}, "no place on a node"},
 		{"a map signed by another key", func(t *testing.T, _ *testSpace, dir string) {
 			writeFile(t, filepath.Join(dir, TrustFile), []byte(trustFile(netmap.Trust{
 				SpaceID: other.id, SigningKey: other.signing.Public().(ed25519.PublicKey), RecoveryKey: other.recovery,

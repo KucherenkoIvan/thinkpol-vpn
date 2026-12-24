@@ -21,12 +21,16 @@
 //
 // The listener reads the first TLS record before answering anything. It
 // must be one ClientHello for one of the listener's server names, offering
-// TLS 1.3, whose seal opens under the listener's key, names a short id in
+// TLS 1.3, whose seal opens under one of the listener's keys, names a short id in
 // the table, was sealed within the time window (five minutes by default,
 // transport.MaxClockSkew, never more) on the listener's clock
 // (Options.Now), not before the second the listener started in (udp's
 // start rule, transport.StartRule: its replay memory starts empty), and
-// wasn't seen before.
+// wasn't seen before. A listener has two keys, the current one and the one from
+// before the space's secrets were last replaced (one nobody knows, if there is
+// none), and always tries both, so its answer takes as long on every server. The
+// handshake goes on with the key that opened the seal. The previous key stays
+// until a map drops it: past its end no listed short id goes with it.
 //
 // Without an Admission.Camouflage, what fails is spliced to the target, raw
 // and whole, so a prober completes a handshake with the real site and sees
@@ -377,7 +381,7 @@
 //
 // # Settings
 //
-// The listener's settings are a RealityListenSettings (X25519 private key,
+// The listener's settings are a RealityListenSettings (X25519 private key, the previous one,
 // target IP:port, server names, time window); a dialer's a
 // RealityDialSettings (server name, the listener's public key,
 // fingerprint: only "chrome" so far); a peer link's a
