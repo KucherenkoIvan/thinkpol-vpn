@@ -6,6 +6,8 @@ import (
 	"context"
 	"runtime"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
@@ -14,4 +16,11 @@ func newGuard() routetable.Guard { return nil }
 
 func inspectGuard(context.Context) routetable.GuardReport {
 	return routetable.GuardReport{Unreadable: "no leak guard on " + runtime.GOOS}
+}
+
+// newKillSwitch: not implemented here yet.
+func newKillSwitch() agent.KillSwitch { return nil }
+
+func inspectKillSwitch(context.Context) firewall.KillSwitchReport {
+	return firewall.KillSwitchReport{Unreadable: "no kill switch on " + runtime.GOOS}
 }

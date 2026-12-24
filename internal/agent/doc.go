@@ -519,8 +519,9 @@
 //     a restart clears too (package firewall).
 //   - A device's kill switch: an nftables table on Linux; a pf anchor and
 //     an enable reference (its record pf-killswitch.token, next to the
-//     guard's) on macOS (package firewall). It outlives a crash and a
-//     stop on purpose (above).
+//     guard's) on macOS; filters of the Windows Filtering Platform
+//     (package firewall). It outlives a crash and a stop on purpose
+//     (above).
 //   - The OS's resolver configuration (package dns): on Linux
 //     systemd-resolved's link for the TUN, or /etc/resolv.conf rewritten
 //     with the overlay resolver's addresses and the space's zone, the

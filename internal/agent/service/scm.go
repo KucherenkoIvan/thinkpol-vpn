@@ -169,6 +169,9 @@ func (s SCM) Remove(ctx context.Context, run Runner) error {
 
 func (s SCM) State(context.Context, Runner) string {
 	st, err := s.Query()
+	if errors.Is(err, fs.ErrNotExist) {
+		return "Windows has no service " + ServiceName
+	}
 	if err != nil {
 		return fmt.Sprintf("Windows couldn't be asked about the service (%v)", err)
 	}
@@ -184,6 +187,14 @@ func (s SCM) State(context.Context, Runner) string {
 		start = "it starts with Windows"
 	}
 	return fmt.Sprintf("Windows reports the service %s; %s", state, start)
+}
+
+func (s SCM) inspect() []string {
+	lines := []string{s.State(context.Background(), nil)}
+	if definition, err := s.Installed(""); err == nil {
+		lines = append(lines, strings.Split(strings.TrimSpace(string(definition)), "\n")...)
+	}
+	return lines
 }
 
 func (SCM) Forget(ctx context.Context, run Runner, _ string) error {

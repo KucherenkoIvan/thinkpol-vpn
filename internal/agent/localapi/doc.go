@@ -247,8 +247,9 @@
 //     chains, rules (rendered nft-like) with their counters, and each
 //     set's size; on macOS the pf anchor's rules with their counters, its
 //     tables' sizes, pf's enabled state, and the kill switch's own
-//     `pfctl -E` reference and whether pf still holds it. Sizes only: the
-//     entries are public addresses, the direct ones possibly thousands;
+//     `pfctl -E` reference and whether pf still holds it; on Windows its
+//     filters. Sizes only: the entries are public addresses, the direct
+//     ones possibly thousands;
 //   - the resolvers the host uses, for the overlay's names and the rest
 //     ([dns.Inspect]): resolv.conf and systemd-resolved's links on Linux,
 //     `scutil --dns` on macOS;
@@ -256,6 +257,9 @@
 //     (thinkpol.service.d/*.conf and service.d/*.conf), by path, unsupported and reported
 //     ([agent.DropInReport]); none on macOS. Not a host part: paths only,
 //     the group gets them too;
+//   - `service`, on Windows: the service as its manager has it, a line for
+//     its state, then its definition. The group gets it too, as any user may
+//     read it there;
 //   - `last_run`: what the previous run under a device's service left on
 //     its stderr ([agent.LastRun]: a panic's or a fatal error's trace, or
 //     the error it exited with), its head line by line, up to 64 KiB

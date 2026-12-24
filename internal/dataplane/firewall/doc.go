@@ -3,9 +3,9 @@
 // port that the agent composes with the route table (TP-021: nftables on
 // Linux; TP-078: a pf anchor on macOS; TP-334: the Windows Filtering
 // Platform), and the kill switch ([KillSwitch], TP-048: nftables on Linux, a
-// pf anchor on macOS; Windows' is TP-076's), which the agent applies on its
-// own. Desktop-only: it
-// imports routetable, never the other way round.
+// pf anchor on macOS; TP-076: the Windows Filtering Platform), which the
+// agent applies on its own. Desktop-only: it imports routetable, never the
+// other way round.
 //
 // # The leak guard
 //
@@ -538,9 +538,12 @@
 //
 // The guard is one sublayer of the Windows Filtering Platform (WFP), at the
 // heaviest weight, where Windows asks about each flow as it starts or
-// arrives (ALE_AUTH_CONNECT and ALE_AUTH_RECV_ACCEPT). wfpRules decides its
-// filters, the first that matches winning, on every desktop OS for the
-// tests; guard_windows.go puts them in through tailscale/wf.
+// arrives (ALE_AUTH_CONNECT and ALE_AUTH_RECV_ACCEPT). guardFilters decides
+// its filters, the first that matches winning, on every desktop OS for the
+// tests; wfp_windows.go puts them in through tailscale/wf. The kill switch
+// (below) is a second sublayer made by the same code, and a flow must pass
+// both. A list of addresses longer than 10,000, as many as a filter was seen to
+// take, is split across filters.
 //
 //	permit  loopback
 //	permit  thinkpol.exe, by its file
@@ -580,8 +583,8 @@
 // watches for it, as only an administrator can stop it, and that stops
 // thinkpol's service first.
 //
-// Not guarded: what the machine forwards for others (devices don't offer
-// it), and IPv4 past the tunnel, the kill switch's (RR21).
+// Not guarded: what the machine forwards for others, and IPv4 past the
+// tunnel, both the kill switch's (RR21).
 //
 // # The kill switch
 //
@@ -757,6 +760,37 @@
 // unicast and multicast, which the guard passes whole. With no pfctl at
 // all it is unsupported. The device checks are in TP-048's Notes.
 //
+// On Windows it is a sublayer of its own, made, replaced and removed as the
+// guard's is ("Windows" above); [KillSwitch.Close] leaves the guard's whole,
+// and the other way round. killSwitchFilters decides its filters:
+//
+//	permit  loopback; thinkpol.exe; the TUN (connected)
+//	block   Windows' DNS client to anything but multicast; remote ports 53 and 853
+//	permit  Allow and Direct
+//	permit  DHCP: UDP 68 with 67, and 546 with 547 at ff02::1:2 or fe80::/10
+//	permit  neighbour and router discovery (ICMPv6 133-137)
+//	permit  MLD (ICMPv6 130-132, 143) with ff00::/8 or fe80::/10
+//	permit  forwarded: into and out of the TUN (connected); to and from Allow
+//	        and Direct but for local addresses ([lists.Local])
+//	block   everything else, forwarded too
+//
+// DNS past the TUN is refused in every shape, to an entry too, so NoDNS and
+// Upstreams have no filter: thinkpol's own passes as the program's. Each
+// filter is there for both directions, so a neighbour's connection to this
+// machine is held as the machine's own are; and as each Apply changes every
+// place Windows asks at, the flows open before it, whoever began them, are
+// asked about again at their next packet.
+//
+// After a crash the set stays as it was, as on macOS: the TUN's filters name
+// an adapter that is gone, by its LUID and its index, and the direct destinations stay reachable until
+// the next start narrows them (RESIDUAL-RISKS.md RR18). A restart of Windows
+// clears it (RR77).
+//
+// What Windows forwards for others (a hotspot, ICS, WinNAT) is asked about
+// packet by packet, without ports or a direction: hence no local address,
+// which may be a resolver, and what Allow and Direct send passes whether or
+// not it was asked for. It is dropped, not refused, and unproven (RR88).
+//
 // # The kill switch: reading it back
 //
 // [InspectKillSwitch] reads the kill switch as the host holds it, for
@@ -772,7 +806,10 @@
 // out), pf's enabled state, and the kill switch's own `pfctl -E`
 // reference with whether pf lists it as held, the guard's apart. Only
 // the sizes of the sets and tables: their entries are public addresses,
-// and the direct ones may run to thousands. No table, or an anchor
-// listing no rules, is no kill switch, not an unreadable one; a part that
-// can't be read says why, as the guard's report does.
+// and the direct ones may run to thousands. On Windows: the sublayer's
+// filters, first the one that decides first, with how many addresses each
+// holds and its adapter; the other programs' filters that may decide before
+// them are in the guard's report. No table, an anchor listing no rules, or
+// no filter is no kill switch, not an unreadable one; a part that can't be
+// read says why, as the guard's report does.
 package firewall

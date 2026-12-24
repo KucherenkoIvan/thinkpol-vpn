@@ -70,6 +70,7 @@ func (h *hostCalls) record(plat *Platform) {
 		},
 		DNS:     func(ctx context.Context) dns.HostReport { h.add("Inspect.DNS"); return insp.DNS(ctx) },
 		DropIns: func() DropInReport { h.add("Inspect.DropIns"); return insp.DropIns() },
+		Service: func() []string { h.add("Inspect.Service"); return insp.Service() },
 	}
 	plat.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) {
 		h.add("NewConfigurator")

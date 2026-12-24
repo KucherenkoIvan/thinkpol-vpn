@@ -82,6 +82,7 @@ func testPlatform() Platform {
 			},
 			DNS:     func(context.Context) dns.HostReport { return dns.HostReport{Unreadable: "no resolvers in this test"} },
 			DropIns: func() DropInReport { return DropInReport{Unreadable: "no service in this test"} },
+			Service: func() []string { return nil },
 		},
 	}
 }

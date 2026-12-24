@@ -1328,7 +1328,10 @@ type Diagnostics struct {
 	// nothing (it stopped cleanly) and on a server, which keeps no trace.
 	// Root only, like the host parts: the group's snapshot has it
 	// unreadable when there is one.
-	LastRun       *DiagLastRun `protobuf:"bytes,14,opt,name=last_run,json=lastRun,proto3" json:"last_run,omitempty"`
+	LastRun *DiagLastRun `protobuf:"bytes,14,opt,name=last_run,json=lastRun,proto3" json:"last_run,omitempty"`
+	// Windows: what its service manager has of the service, the state first,
+	// then the definition. Empty elsewhere.
+	Service       []string `protobuf:"bytes,18,rep,name=service,proto3" json:"service,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1478,6 +1481,13 @@ func (x *Diagnostics) GetServiceDropIns() *DiagDropIns {
 func (x *Diagnostics) GetLastRun() *DiagLastRun {
 	if x != nil {
 		return x.LastRun
+	}
+	return nil
+}
+
+func (x *Diagnostics) GetService() []string {
+	if x != nil {
+		return x.Service
 	}
 	return nil
 }
@@ -2347,12 +2357,12 @@ func (x *DiagGuard) GetPf() *DiagPf {
 }
 
 // The kill switch as the host holds it: Linux's nftables table, macOS's
-// pf anchor and its tables.
+// pf anchor and its tables, Windows' WFP filters.
 type DiagKillSwitch struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Unreadable string                 `protobuf:"bytes,1,opt,name=unreadable,proto3" json:"unreadable,omitempty"`
 	// "nftables table inet thinkpol-killswitch", "pf anchor
-	// com.apple/001.thinkpol-killswitch".
+	// com.apple/001.thinkpol-killswitch", on Windows its WFP sublayer.
 	Where string `protobuf:"bytes,2,opt,name=where,proto3" json:"where,omitempty"`
 	// The host holds it (the table exists; the anchor lists rules). Unset,
 	// and left out of the JSON, when that couldn't be told (the anchor's
@@ -2361,7 +2371,8 @@ type DiagKillSwitch struct {
 	// Its rules in order with their counters, as the guard's are.
 	Rules *DiagGuardRules `protobuf:"bytes,4,opt,name=rules,proto3" json:"rules,omitempty"`
 	// Its nftables sets or pf tables, by name, each with its size; their
-	// entries (public addresses) are left out.
+	// entries (public addresses) are left out. None on Windows, whose rules
+	// say how many addresses they hold.
 	Sets          *DiagKillSwitchSets `protobuf:"bytes,5,opt,name=sets,proto3" json:"sets,omitempty"`
 	Nftables      *DiagNftables       `protobuf:"bytes,6,opt,name=nftables,proto3" json:"nftables,omitempty"`
 	Pf            *DiagKillSwitchPf   `protobuf:"bytes,7,opt,name=pf,proto3" json:"pf,omitempty"`
@@ -5113,7 +5124,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x06missed\x18\x02 \x01(\x04R\x06missed\"\x11\n" +
 	"\x0fDiagnoseRequest\"W\n" +
 	"\x10DiagnoseResponse\x12C\n" +
-	"\vdiagnostics\x18\x01 \x01(\v2!.thinkpol.localapi.v1.DiagnosticsR\vdiagnostics\"\xe7\x06\n" +
+	"\vdiagnostics\x18\x01 \x01(\v2!.thinkpol.localapi.v1.DiagnosticsR\vdiagnostics\"\x81\a\n" +
 	"\vDiagnostics\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x125\n" +
 	"\btaken_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\atakenAt\x12\x0e\n" +
@@ -5135,7 +5146,8 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"killSwitch\x12/\n" +
 	"\x03dns\x18\f \x01(\v2\x1d.thinkpol.localapi.v1.DiagDnsR\x03dns\x12K\n" +
 	"\x10service_drop_ins\x18\r \x01(\v2!.thinkpol.localapi.v1.DiagDropInsR\x0eserviceDropIns\x12<\n" +
-	"\blast_run\x18\x0e \x01(\v2!.thinkpol.localapi.v1.DiagLastRunR\alastRun\"a\n" +
+	"\blast_run\x18\x0e \x01(\v2!.thinkpol.localapi.v1.DiagLastRunR\alastRun\x12\x18\n" +
+	"\aservice\x18\x12 \x03(\tR\aservice\"a\n" +
 	"\vDiagLastRun\x12\x1e\n" +
 	"\n" +
 	"unreadable\x18\x01 \x01(\tR\n" +

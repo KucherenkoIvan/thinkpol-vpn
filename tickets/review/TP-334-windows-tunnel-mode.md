@@ -7,7 +7,7 @@ stream: core
 repo: thinkpol-vpn
 size: L
 depends_on: [TP-331]
-refs: [D4, R4, docs/design/windows.md#addresses-mtu-and-routes, docs/design/windows.md#dns, docs/design/windows.md#firewall-two-owners-two-sessions]
+refs: [D4, R4, docs/design/windows.md#addresses-mtu-and-routes, docs/design/windows.md#dns, docs/design/windows.md#firewall-two-owners]
 needs_human: windows
 owner: agent-tp-334
 branch: tp-334-windows-tunnel
@@ -33,7 +33,7 @@ On the owner's machine: a page shows the exit's address, DNS and IPv6 leak check
 ## Notes
 - Read the probe's report first; plan B for each "no" is in `git show 76976bfb:tickets/backlog/TP-047-windows-dataplane.md`.
 - The older texts: `git show 76976bfb:tickets/backlog/TP-333-windows-wfp-engine-adapter.md`, `git show 76976bfb:tickets/backlog/TP-334-windows-routes-all-the-wfp-guard-dns-on-the-tun.md`. Where they differ, this ticket wins.
-- How it works: [`firewall`](../../internal/dataplane/firewall/doc.go) "Windows", [`routetable`](../../internal/dataplane/routetable/doc.go) "Windows: split routes", [`dns`](../../internal/dataplane/dns/doc.go) "Windows". What the design asked for and isn't built: [windows.md](../../docs/design/windows.md#firewall-two-owners-two-sessions).
+- How it works: [`firewall`](../../internal/dataplane/firewall/doc.go) "Windows", [`routetable`](../../internal/dataplane/routetable/doc.go) "Windows: split routes", [`dns`](../../internal/dataplane/dns/doc.go) "Windows". What the design asked for and isn't built: [windows.md](../../docs/design/windows.md#firewall-two-owners).
 
 ### The session on Windows, about 20 minutes
 
@@ -108,7 +108,7 @@ Names: `<test-site>` is a page that shows the caller's address and that the spac
    (Get-NetRoute | Where-Object RouteMetric -eq 29808).Count
    thinkpol status
    ```
-   Expect the real adapter and the router for the domestic site, the exit's address from the test site, and `health: degraded` with `kill_switch_unsupported` alone: with `off` and `domestic-direct` a crash should leave the kill switch, which Windows doesn't have yet (TP-076). The log's `routes=` and `took=` are what decision 14 waits for: write them down. The count is thinkpol's routes past the tunnel, known by that metric: about `routes=`, never 0.
+   Expect the real adapter and the router for the domestic site, the exit's address from the test site, and `health: ok` (before TP-076: `health: degraded` with `kill_switch_unsupported` alone). The log's `routes=` and `took=` are what decision 14 waits for: write them down. The count is thinkpol's routes past the tunnel, known by that metric: about `routes=`, never 0.
 6. **What `diag` says.**
    ```powershell
    thinkpol diag > diag.txt
@@ -132,7 +132,7 @@ Names: `<test-site>` is a page that shows the caller's address and that the spac
    curl.exe -s -m 5 -o NUL -w "%{http_code}`n" http://<public-ip>
    netsh wfp show filters file=filters.xml | Out-Null; (Select-String filters.xml -Pattern "<name>thinkpol" -AllMatches).Count
    ```
-   Expect both lookups to fail, the page by its address to answer (IPv4 goes direct until the kill switch, TP-076), and a count above zero.
+   Expect both lookups to fail, the page by its address to answer (with the kill switch off and split tunnel `space`, IPv4 goes direct), and a count above zero.
 9. **`rollback`.**
    ```powershell
    thinkpol rollback

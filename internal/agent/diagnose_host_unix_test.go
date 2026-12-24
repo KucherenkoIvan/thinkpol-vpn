@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,6 +36,7 @@ func deadAgentsHost() *inspected {
 			PF:   &firewall.KillSwitchPFReport{Enabled: true, Reference: ref}},
 		dns:     dns.HostReport{Sources: []dns.HostSource{{Name: "scutil --dns", Present: true, Resolvers: []dns.HostResolver{{Servers: []string{"100.64.0.53"}, NodeWritten: true}}}}},
 		dropIns: DropInReport{Paths: []string{"/etc/systemd/system/thinkpol.service.d/override.conf"}},
+		service: []string{"stopped"},
 	}
 }
 
@@ -59,7 +61,7 @@ func TestTheHostIsReadWithoutTheAgent(t *testing.T) {
 			t.Fatalf("%s: %d host reads, interfaces asked %v", presence, insp.reads(), insp.names())
 		}
 		if !reflect.DeepEqual(d.Routes, insp.routes) || !reflect.DeepEqual(d.Guard, insp.guard) || !reflect.DeepEqual(d.KillSwitch, insp.killSwitch) ||
-			!reflect.DeepEqual(d.DNS, insp.dns) || !reflect.DeepEqual(d.DropIns, insp.dropIns) {
+			!reflect.DeepEqual(d.DNS, insp.dns) || !reflect.DeepEqual(d.DropIns, insp.dropIns) || !slices.Equal(d.Service, insp.service) {
 			t.Fatalf("%s: the host parts aren't the readers':\n%+v", presence, d)
 		}
 		if d.LastRun.Trace != "panic: boom\n\ngoroutine 1 [running]:\n" || d.LastRun.Unreadable != "" || d.LastRun.Truncated {

@@ -218,6 +218,9 @@ message Diagnostics {
   // Root only, like the host parts: the group's snapshot has it
   // unreadable when there is one.
   DiagLastRun last_run = 14;
+  // Windows: what its service manager has of the service, the state first,
+  // then the definition. Empty elsewhere.
+  repeated string service = 18;
 }
 
 // The head of the previous run's stderr, line by line.
@@ -349,11 +352,11 @@ message DiagGuard {
 }
 
 // The kill switch as the host holds it: Linux's nftables table, macOS's
-// pf anchor and its tables.
+// pf anchor and its tables, Windows' WFP filters.
 message DiagKillSwitch {
   string unreadable = 1;
   // "nftables table inet thinkpol-killswitch", "pf anchor
-  // com.apple/001.thinkpol-killswitch".
+  // com.apple/001.thinkpol-killswitch", on Windows its WFP sublayer.
   string where = 2;
   // The host holds it (the table exists; the anchor lists rules). Unset,
   // and left out of the JSON, when that couldn't be told (the anchor's
@@ -362,7 +365,8 @@ message DiagKillSwitch {
   // Its rules in order with their counters, as the guard's are.
   DiagGuardRules rules = 4;
   // Its nftables sets or pf tables, by name, each with its size; their
-  // entries (public addresses) are left out.
+  // entries (public addresses) are left out. None on Windows, whose rules
+  // say how many addresses they hold.
   DiagKillSwitchSets sets = 5;
   DiagNftables nftables = 6;
   DiagKillSwitchPf pf = 7;
