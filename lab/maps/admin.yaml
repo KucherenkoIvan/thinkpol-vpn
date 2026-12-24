@@ -1,5 +1,5 @@
 # The space that the admin app's test opens and edits: two servers with an exit
-# each, and three devices with a link to both. Development tooling; the format is
+# each, and three devices that may use both. Development tooling; the format is
 # in `tpol-admin map spec`.
 space:
   name: home
@@ -21,6 +21,7 @@ nodes:
     egress: true
   - name: device-a
     kind: device
+    chains: [far] # or its map would leave out server-2
   - name: device-b
     kind: device
   - name: device-c
