@@ -44,7 +44,7 @@ BUF_BREAKING_AGAINST ?= master
 # cgo is off unless a target turns it on (test-race).
 export CGO_ENABLED := 0
 
-.PHONY: help build build-windows test test-race lint vulncheck nocgo proto-check fmt proto tools lab lab-test lab-perf lab-gotest lab-dpi lab-down lab-seccomp lab-seccomp-check
+.PHONY: help build build-windows test test-race plugin-test lint vulncheck nocgo proto-check fmt proto tools lab lab-test lab-perf lab-gotest lab-dpi lab-down lab-seccomp lab-seccomp-check
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -78,6 +78,14 @@ test: ## unit tests (lab tests skip outside the lab)
 
 test-race: ## unit tests with the race detector (needs cgo)
 	$(TEST_UMASK) && CGO_ENABLED=1 go test -race ./...
+
+plugin-test: export THINKPOL_PLUGIN = $(abspath $(PROGRAM))
+plugin-test: export THINKPOL_PLUGIN_OPTIONS = $(value OPTIONS)
+plugin-test: export THINKPOL_PLUGIN_LISTEN_SETTINGS = $(value LISTEN_SETTINGS)
+plugin-test: export THINKPOL_PLUGIN_DIAL_SETTINGS = $(value DIAL_SETTINGS)
+plugin-test: ## test a transport plugin's program: PROGRAM=/path/to/it (docs/writing-a-transport.md)
+	@test -x "$$THINKPOL_PLUGIN" || { echo "PROGRAM=/path/to/the/program is required" >&2; exit 2; }
+	$(TEST_UMASK) && go test -count=1 -run '^TestConformance$$' ./internal/dataplane/transport/program $(if $(V),-v)
 
 lint: $(TOOLS_STAMP) ## gofmt, then go vet + golangci-lint per OS (lab tests included), the Android build, the no-cgo check and vulncheck
 	@python3 tickets/test_board.py -q 2>&1 | tail -1 | grep -qx OK || { python3 tickets/test_board.py; exit 1; }

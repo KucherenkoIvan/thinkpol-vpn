@@ -1,0 +1,127 @@
+syntax = "proto3";
+
+// What a transport plugin and thinkpol say to each other. A plugin is a program
+// that carries packets between two machines, in any language with gRPC:
+// docs/writing-a-transport.md takes you from nothing to a running link.
+//
+// thinkpol starts the program, once for all links of its transport, and calls it.
+// The program is a gRPC server on a Unix socket; it never calls thinkpol.
+package thinkpol.plugin.v1;
+
+service TransportService {
+  // Describe is the first call, and comes again every few seconds: a plugin that
+  // doesn't answer within 5 seconds is killed and started again.
+  rpc Describe(DescribeRequest) returns (DescribeResponse);
+
+  // Listen waits for the links other machines dial. thinkpol calls it only on a
+  // machine whose map has a listener of this transport. It lasts until thinkpol ends
+  // its side of the stream: close your socket then, and end yours after it.
+  rpc Listen(stream ListenRequest) returns (stream ListenResponse);
+
+  // Link is one link, from its opening to its end: the link is closed when the call
+  // ends, whoever ends it. The status a plugin ends it with is what the user reads.
+  rpc Link(stream LinkRequest) returns (stream LinkResponse);
+}
+
+message DescribeRequest {}
+
+message DescribeResponse {
+  // Your transport's name and version, for people to read.
+  string name = 1;
+  string version = 2;
+
+  // The largest packet you carry in one piece, in bytes. thinkpol sizes its packets
+  // to fit. 0: any size, because you split packets yourself or send them over TCP.
+  uint32 max_packet_bytes = 3;
+
+  // How much longer than on an ordinary network an answer may take, up to 30
+  // seconds. 0 is right for anything that sends a packet as soon as it gets it.
+  uint32 wakeup_limit_seconds = 4;
+
+  // How often a link that carries nothing is checked with a small packet and its
+  // answer. Left out: every 5 to 14 seconds.
+  IdleCheck idle_check = 5;
+}
+
+// Each wait is drawn at random between min and max: 5 seconds to 10 minutes.
+message IdleCheck {
+  uint32 min_seconds = 1;
+  uint32 max_seconds = 2;
+}
+
+// The first message has address, settings and options; every message has all the
+// peers, and replaces the ones before it. Answer each with an empty message.
+message ListenRequest {
+  // Where to listen, as the map says it: an IP address and port, or empty.
+  string address = 1;
+
+  // Your own settings for a listener, as whoever made the map wrote them.
+  bytes settings = 2;
+
+  // transports.<name>.options of this machine's config: a JSON object.
+  string options_json = 3;
+
+  // Who may connect. Let nobody else in.
+  repeated Peer peers = 4;
+}
+
+message Peer {
+  // Say this number when this peer connects. It stays the peer's for the call.
+  uint64 id = 1;
+
+  // The secret this peer's end dials with: LinkRequest's Dial has the same bytes.
+  bytes credential = 2;
+
+  // Your own settings for this peer's links, from the map.
+  bytes settings = 3;
+}
+
+// An empty message says that you listen for the peers of the latest ListenRequest. Any
+// other one is a peer that connected.
+message ListenResponse {
+  // The connected peer's id.
+  uint64 peer = 1;
+
+  // A number of your choice that your program hasn't used before. thinkpol then
+  // calls Link with it to get the peer's packets; if it doesn't within 10 seconds,
+  // hang up.
+  uint64 link = 2;
+}
+
+// The first message has dial or accept and says which link the call is; all others
+// have packets.
+message LinkRequest {
+  oneof link {
+    // Open a link to another machine.
+    Dial dial = 1;
+
+    // Take the link that ListenResponse announced under this number.
+    uint64 accept = 2;
+  }
+
+  // Packets to send to the other machine: up to 64, of 1 to 8192 bytes each. They
+  // are encrypted and authenticated already. When you can't keep up, stop reading or
+  // drop them: thinkpol copes with loss.
+  repeated bytes packets = 3;
+}
+
+message Dial {
+  // The other machine's address, as the map says it: an IP address and port, or empty.
+  string address = 1;
+
+  // The secret that shows the other end who you are. Never send it in the clear.
+  bytes credential = 2;
+
+  // Your own settings for this link, from the map.
+  bytes settings = 3;
+
+  // transports.<name>.options of this machine's config: a JSON object.
+  string options_json = 4;
+}
+
+// The first message is empty and says that the link is open.
+message LinkResponse {
+  // Packets that came from the other machine, each exactly as it was sent: up to
+  // 256 KiB in one message. Send what you have, don't wait for more.
+  repeated bytes packets = 1;
+}

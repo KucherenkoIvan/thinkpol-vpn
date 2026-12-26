@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-368]
 refs: [C2, docs/design/transports.md#plugins-after-the-mvp, docs/design/security.md#threat-model]
-owner: ""
-branch: ""
+owner: agent-tp-369
+branch: tp-369-transport-programs
 ---
 
 ## Goal
@@ -44,3 +44,4 @@ Somebody writes a transport in the language they like, names the program in the 
 
 ## Log
 - 2026-12-26 created and approved (owner)
+- 2026-12-26 backlog → in-progress — owner: agent-tp-369, branch: tp-369-transport-programs

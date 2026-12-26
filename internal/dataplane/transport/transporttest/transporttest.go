@@ -55,6 +55,9 @@ type Harness struct {
 	// transport that reports links degraded must: a fresh one is dialed beside
 	// the old.
 	KeepsTwo bool
+	// HidesStrangers says the transport deals with strangers itself: they never
+	// reach core's camouflage.
+	HidesStrangers bool
 	// InMemory: nothing the transport waits for is outside the process, so each
 	// test runs in a synctest bubble, on a fake clock.
 	InMemory bool
@@ -514,13 +517,18 @@ func testBadCredential(t *testing.T, h Harness) {
 	bad.Peer = good.Peer
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
+	turnedAway := func() {
+		if !h.HidesStrangers {
+			e.camo.Await(t, 1)
+		}
+	}
 	if l, err := h.Dialer.Dial(ctx, e.dialTo, e.dialConfig(bad)); err == nil {
 		probe := watch(t, l)
 		_ = probe.WritePacket([]byte("let me in"))
-		e.camo.Await(t, 1)
+		turnedAway()
 		probe.expectNothing()
 	}
-	e.camo.Await(t, 1)
+	turnedAway()
 	e.expectNoAccept()
 
 	client, server := e.connect(good)
