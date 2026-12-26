@@ -168,7 +168,7 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 	}
 	section, leftOut := dp.Allowed.narrow(section)
 	r := &runner{
-		dp: dp, maps: dp.Maps, conn: dp.conn, guard: &dnsGuard{supplemental: dp.RouteScope == routetable.RouteScopeOverlay}, tun: dp.Interface,
+		dp: dp, maps: dp.Maps, conn: dp.conn, guard: &dnsGuard{}, tun: dp.Interface,
 		follow: mapFollower{
 			log: dp.Log, keys: dp.Keys, report: dp.report, cur: dp.Map, section: section,
 			removedMsg: "the data plane stops until a map includes it again",
@@ -213,12 +213,12 @@ type connectRequest struct {
 	done    chan<- error
 }
 
-// rulesRequest replaces a device's own rules. The goroutine that runs the device
-// calls take once it has the request (a stopped node's caller calls it instead):
-// take stores the rules and returns them, or fails having changed nothing. done
-// must have room for take's error or what enforcing the rules said.
+// rulesRequest changes a device's own rules or its route scope. The goroutine that
+// runs the device calls take once it has the request (a stopped node's caller calls
+// it instead): take stores the change and returns the settings, or fails having
+// changed nothing. done must have room for take's error or what enforcing them said.
 type rulesRequest struct {
-	take func() (rules.Local, error)
+	take func() (DeviceSettings, error)
 	done chan<- error
 }
 
@@ -271,6 +271,7 @@ const tunMTU = 1420
 
 // start fails with a *StartError, having undone what it set up, last first.
 func (r *runner) start(ctx context.Context) error {
+	r.guard.scope(r.dp.RouteScope)
 	r.followLAN()
 	var undo undoStack
 	ports, err := r.openPorts(&undo)
@@ -373,7 +374,7 @@ func (r *runner) openPorts(undo *undoStack) (startPorts, error) {
 			}
 		}
 		routes := newRouteTable(rt, r.dp.RouteScope)
-		r.dp.programUsers.follow(routes)
+		r.dp.programUsers.follow(routes, r.dp.Log)
 		p.routes = routes
 		undo.push(func() { _ = routes.Close() })
 	}
@@ -564,13 +565,16 @@ func (r *runner) loop(ctx context.Context) error {
 // takeRules stores the rules first: a store that fails changes nothing. The kill
 // switch follows the split tunnel (the crash posture) before the reply.
 func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
-	l, err := req.take()
+	s, err := req.take()
 	if err != nil {
 		return err
 	}
+	l := s.Rules
 	l.LAN = r.dp.Rules.LAN
 	r.dp.Rules = l
-	if r.engine != nil {
+	if s.RouteScope != r.dp.RouteScope {
+		err = r.changeScope(ctx, s.RouteScope)
+	} else if r.engine != nil {
 		r.dp.report.set(func(p *report) { p.switching = l.SplitTunnel.String() })
 		err = r.layOutRules()
 	}
@@ -582,6 +586,27 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	r.enforceKillSwitch(ctx, false)
 	r.publish()
 	return err
+}
+
+// changeScope brings a data plane that is meant up down and up again. The kill
+// switch, whatever its toggle, refuses everything meanwhile: with the tunnel's
+// routes gone, traffic for the space's machines too would leave in the clear.
+func (r *runner) changeScope(ctx context.Context, scope routetable.RouteScope) error {
+	if r.conn.stopped() || r.follow.out() {
+		r.dp.RouteScope = scope
+		return nil
+	}
+	if r.dp.killSwitch != nil {
+		r.dp.killSwitch(ctx, killSwitchView{changing: true, due: true, entries: entries(r.follow.section, r.dp.Registry), lan: r.dp.lan(r.follow.section)})
+	}
+	if err := r.conn.resume(); err != nil {
+		logRefused(r.dp.Log, err)
+		return err
+	}
+	r.stop()
+	r.updateBlobs()
+	r.dp.RouteScope = scope
+	return r.startResumed(ctx)
 }
 
 // layOutRules leaves a failure to the next Apply, which lays out the rules the
@@ -622,6 +647,7 @@ func (r *runner) publish() {
 	links := r.follow.section.Links
 	noEndpoint := len(links) > 0 && !slices.ContainsFunc(links, func(l netmap.Link) bool { return len(l.Endpoints) > 0 })
 	r.dp.report.set(func(p *report) {
+		p.section = r.follow.section
 		p.engine, p.version, p.removed, p.retrying, p.listeners, p.conn, p.dns =
 			r.engine, r.follow.cur.Header().Version, r.follow.removed, !r.retryAt.IsZero(), n, r.conn.state, r.guard.problem
 		p.mismatch, p.leftOut, p.noEndpoint, p.layoutFailed = r.follow.mismatch, r.follow.notAllowed(), noEndpoint, r.rulesPending
@@ -777,14 +803,19 @@ func (r *runner) tryStart(ctx context.Context) {
 		logRefused(r.dp.Log, err)
 		return
 	}
+	_ = r.startResumed(ctx) // logged, retried and in the status
+}
+
+func (r *runner) startResumed(ctx context.Context) error {
 	if err := r.start(ctx); err != nil {
 		logRefused(r.dp.Log, r.conn.startFailed(true))
 		r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
 		r.dp.Log.Warn("starting the data plane failed, retrying", "version", r.follow.cur.Header().Version, "in", r.dp.tuning.retryAfter, "err", path.RedactError(err))
-		return
+		return err
 	}
 	logRefused(r.dp.Log, r.conn.started())
 	r.tell(EventTunnelRunning)
+	return nil
 }
 
 // A successful Apply also lays out rules whose layout failed (rulesPending).

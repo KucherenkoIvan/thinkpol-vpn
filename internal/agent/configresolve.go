@@ -164,9 +164,6 @@ func (c FileConfig) check(inFile, set map[string]bool) error {
 	if server && c.Server.Ingress == nil && c.Server.Relay == nil && c.Server.Egress == nil {
 		errs = append(errs, fmt.Errorf("key %q: a server with no role listed: list ingress, relay or egress (in the file or with -server.roles)", "server"))
 	}
-	if c.Mode == "network" && c.Device.Defaults.KillSwitch {
-		errs = append(errs, fmt.Errorf("key %q: true in network mode, which has no kill switch: it would refuse everything outside the overlay", "device.defaults.kill_switch"))
-	}
 	return errors.Join(errs...)
 }
 
@@ -200,12 +197,14 @@ func configureTransports(c FileConfig) (map[string]json.RawMessage, error) {
 }
 
 func (r resolvedConfig) applyTo(cfg *Config) error {
-	cfg.Mode, cfg.RouteScope = ModeDevice, routetable.RouteScopeAll
+	d := r.Device.Defaults
+	cfg.Mode = ModeDevice
+	cfg.Defaults = DeviceSettings{ConnectOnBoot: d.ConnectOnBoot, KillSwitch: d.KillSwitch, AllowLAN: d.AllowLAN, RouteScope: routetable.RouteScopeAll}
 	cfg.Allowed = Allowed{Transports: slices.Sorted(maps.Keys(r.options))}
 	upstreams, allowed := r.DNS.Upstream, []string(nil)
 	switch r.Mode {
 	case "network":
-		cfg.RouteScope = routetable.RouteScopeOverlay
+		cfg.Defaults.RouteScope = routetable.RouteScopeOverlay
 	case string(ModeServer):
 		cfg.Mode, cfg.Isolation = ModeServer, supervisor.Isolation(r.Server.Isolation)
 		cfg.Allowed.Ingress, cfg.Allowed.Relay, cfg.Allowed.Egress = r.Server.Ingress != nil, r.Server.Relay != nil, r.Server.Egress != nil
@@ -222,8 +221,6 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 		return err
 	}
 	cfg.Interface, cfg.LogLevel, cfg.DNS = r.InterfaceName, r.LogLevel, r.DNS.Enabled
-	d := r.Device.Defaults
-	cfg.Defaults = DeviceSettings{ConnectOnBoot: d.ConnectOnBoot, KillSwitch: d.KillSwitch, AllowLAN: d.AllowLAN}
 	if cfg.Defaults.Rules.SplitTunnel, err = rules.ParseSplitTunnel(d.SplitTunnel); err != nil {
 		return err
 	}

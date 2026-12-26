@@ -222,7 +222,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 // server's into a container-isolated exit.
 func TestTheNotesSamplesResolve(t *testing.T) {
 	dev := mustResolve(t, deviceSample)
-	if dev.Mode != ModeDevice || dev.RouteScope != routetable.RouteScopeAll || !dev.Defaults.KillSwitch || text(dev.DNSUpstreams) != "192.0.2.53:53" || !dev.FailClosedAfterCrash ||
+	if dev.Mode != ModeDevice || dev.Defaults.RouteScope != routetable.RouteScopeAll || !dev.Defaults.KillSwitch || text(dev.DNSUpstreams) != "192.0.2.53:53" || !dev.FailClosedAfterCrash ||
 		dev.LinkOptions["reality"].LossRedial != (path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}) {
 		t.Errorf("device sample: %+v", dev)
 	}
@@ -237,7 +237,7 @@ func TestTheNotesSamplesResolve(t *testing.T) {
 		t.Errorf("server sample: %v", err)
 	}
 	net := mustResolve(t, `{"mode": "network", "transports": {"udp": {}}}`)
-	if net.Mode != ModeDevice || net.RouteScope != routetable.RouteScopeOverlay {
+	if net.Mode != ModeDevice || net.Defaults.RouteScope != routetable.RouteScopeOverlay {
 		t.Errorf("network mode: %+v", net)
 	}
 	sup := mustResolve(t, `{"mode": "server", "server": {"isolation": "supervisor", "ingress": {}}, "transports": {"udp": {}}}`)
@@ -560,11 +560,11 @@ func TestSettingsOfAConfigPath(t *testing.T) {
 		}, ""},
 		"a file refused": {`{"mode": "tunnel"}`, nil, nil, "config.json: key \"transports\": no transport listed"},
 		"-no-config": {"", nil, func(c Config) bool {
-			return c.Mode == ModeDevice && c.RouteScope == routetable.RouteScopeAll && reflect.DeepEqual(c.Defaults, DeviceSettings{}) && c.FailClosedAfterCrash && c.DNS &&
+			return c.Mode == ModeDevice && c.Defaults.RouteScope == routetable.RouteScopeAll && reflect.DeepEqual(c.Defaults, DeviceSettings{}) && c.FailClosedAfterCrash && c.DNS &&
 				c.LogLevel == "info" && len(c.TransportOptions) == 2 && c.LinkOptions["reality"].LossRedial == path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}
 		}, ""},
 		"-no-config, flags": {"", []string{"-mode", "network", "-transports", "reality", "-log-level", "warn"}, func(c Config) bool {
-			return c.Mode == ModeDevice && c.RouteScope == routetable.RouteScopeOverlay && len(c.TransportOptions) == 1 && c.LogLevel == "warn"
+			return c.Mode == ModeDevice && c.Defaults.RouteScope == routetable.RouteScopeOverlay && len(c.TransportOptions) == 1 && c.LogLevel == "warn"
 		}, ""},
 		"-no-config, a server": {"", []string{"-mode", "server", "-transports", "udp", "-server.roles", "relay"}, func(c Config) bool {
 			return c.Mode == ModeServer && c.Isolation == supervisor.IsolationContainer && len(c.TransportOptions) == 1

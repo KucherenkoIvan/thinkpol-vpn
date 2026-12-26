@@ -22,7 +22,7 @@ import (
 func testConfig(dir string) Config {
 	c := located(dir)
 	c.Mode, c.LogLevel, c.Interface = ModeDevice, "info", "thinkpol0"
-	c.Connect, c.APISocket, c.RouteScope = true, "/run/thinkpol-api/api.sock", routetable.RouteScopeAll
+	c.Connect, c.APISocket, c.Defaults.RouteScope = true, "/run/thinkpol-api/api.sock", routetable.RouteScopeAll
 	redial := path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}
 	c.LinkOptions = map[string]path.LinkOptions{
 		"reality": {Timing: transport.Timing{IdleCheckMin: 8 * time.Second, IdleCheckMax: 24 * time.Second}, LossRedial: redial},

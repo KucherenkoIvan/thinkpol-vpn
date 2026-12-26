@@ -29,7 +29,7 @@ func runConfigCheck(_ context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := supportedMode(cfg.Mode, cfg.RouteScope); err != nil {
+	if err := supportedMode(cfg.Mode); err != nil {
 		return &agent.ConfigError{Err: err}
 	}
 	if err := agent.CheckIsolation(cfg, checkConfined); err != nil {

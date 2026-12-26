@@ -11,7 +11,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
 type Mode string
@@ -51,7 +50,7 @@ type Config struct {
 	// Mode is the node's own: the map's node kind never picks it (PRD A4: a
 	// node forwards nothing unless its operator runs it as a server).
 	// config.json's tunnel and network are ModeDevice, told apart by
-	// RouteScope.
+	// Defaults.RouteScope.
 	Mode Mode
 	// Isolation is a server's: supervisor gives each worker namespaces of its
 	// own; container takes the container the server runs in as its one space's
@@ -79,11 +78,6 @@ type Config struct {
 	// Defaults are a device's choices until a member makes their own through the
 	// local API (PreferencesFile).
 	Defaults DeviceSettings
-	// RouteScope is what a device takes into the tunnel: everything (mode
-	// tunnel) or the other nodes' overlay addresses alone (mode network),
-	// where the rules, chains and split tunnel don't apply and there is no kill
-	// switch or IPv6 leak guard.
-	RouteScope routetable.RouteScope
 	// FailClosedAfterCrash keeps the kill switch's rules in place after a
 	// crash with split tunnel "off" or "domestic-direct" even with
 	// the toggle off (PRD D4, "Crash posture").

@@ -104,9 +104,11 @@ type LocalServiceClient interface {
 	// what the rules send direct, or the space's own machines alone (the
 	// desktop app's Tunnel and LAN). Stored in the device's preferences, over
 	// config.json's mode, and in effect once it returns; a device that is
-	// connected stays so, with a short break. INVALID_ARGUMENT
-	// "unknown_route_scope"; FAILED_PRECONDITION "no_exit" for
-	// ROUTE_SCOPE_ALL where Status.exits is empty, "server_mode" on a server.
+	// connected stays so, with a short break, in which the kill switch holds
+	// whatever its toggle. INVALID_ARGUMENT "unknown_route_scope";
+	// FAILED_PRECONDITION "no_exit" for ROUTE_SCOPE_ALL where Status.exits is
+	// empty, "server_mode" on a server, "start_failed:" and Connect's step when
+	// the data plane didn't come back: the choice is kept and the start retried.
 	SetRouteScope(ctx context.Context, in *SetRouteScopeRequest, opts ...grpc.CallOption) (*SetRouteScopeResponse, error)
 	// SetExit picks one of Status.exits to stand in for the device's usual exit:
 	// in the space's default rule, the presets and the member's address rules.
@@ -483,9 +485,11 @@ type LocalServiceServer interface {
 	// what the rules send direct, or the space's own machines alone (the
 	// desktop app's Tunnel and LAN). Stored in the device's preferences, over
 	// config.json's mode, and in effect once it returns; a device that is
-	// connected stays so, with a short break. INVALID_ARGUMENT
-	// "unknown_route_scope"; FAILED_PRECONDITION "no_exit" for
-	// ROUTE_SCOPE_ALL where Status.exits is empty, "server_mode" on a server.
+	// connected stays so, with a short break, in which the kill switch holds
+	// whatever its toggle. INVALID_ARGUMENT "unknown_route_scope";
+	// FAILED_PRECONDITION "no_exit" for ROUTE_SCOPE_ALL where Status.exits is
+	// empty, "server_mode" on a server, "start_failed:" and Connect's step when
+	// the data plane didn't come back: the choice is kept and the start retried.
 	SetRouteScope(context.Context, *SetRouteScopeRequest) (*SetRouteScopeResponse, error)
 	// SetExit picks one of Status.exits to stand in for the device's usual exit:
 	// in the space's default rule, the presets and the member's address rules.

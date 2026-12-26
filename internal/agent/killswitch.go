@@ -53,9 +53,6 @@ const (
 	// The node hasn't put it as meant yet: it hasn't started, or waits as a
 	// server's section in device mode, leaving the host as it is.
 	KillSwitchNotApplied KillSwitchError = "not_applied"
-	// It is on, but the node routes the overlay alone, where it is never
-	// applied: it would refuse everything outside the overlay.
-	KillSwitchOverlayRoutes KillSwitchError = "overlay_routes"
 )
 
 // killSwitchReapply is how often the kill switch in place is applied again, which
@@ -115,17 +112,15 @@ type killSwitchView struct {
 	lan []netip.Prefix
 	// due: put it as meant now, not waiting for the re-apply period.
 	due bool
+	// changing: the data plane is about to go down and come back with another
+	// route scope. Whatever the settings, nothing leaves until it did.
+	changing bool
 }
 
 // active: with the toggle off, a device whose split tunnel isn't the space's still
 // fails closed after a crash (PRD D4, "Crash posture").
 func (s killSwitchSettings) active(meantUp bool) bool {
 	return s.routeScope != routetable.RouteScopeOverlay && (s.on || s.failClosed && meantUp && s.splitTunnel != rules.SplitTunnelSpace)
-}
-
-// refused: the toggle is on where the route scope refuses a kill switch.
-func (s killSwitchSettings) refused() bool {
-	return s.on && s.routeScope == routetable.RouteScopeOverlay
 }
 
 // rules are the kill switch's rules for v. Down, DNS to the LAN is refused even
@@ -297,8 +292,6 @@ func (k *killSwitchKeeper) fail(err error) {
 func (k *killSwitchKeeper) status(s killSwitchSettings, active bool) KillSwitchStatus {
 	st := KillSwitchStatus{On: s.on, AllowLAN: s.allowLAN, Active: active, Enforced: k.failed == nil}
 	switch {
-	case k.failed == nil && s.refused():
-		st.Enforced, st.Error = false, KillSwitchOverlayRoutes
 	case k.failed == nil:
 	case errors.Is(k.failed, firewall.ErrKillSwitchUnsupported):
 		st.Error = KillSwitchUnsupported
@@ -311,22 +304,19 @@ func (k *killSwitchKeeper) status(s killSwitchSettings, active bool) KillSwitchS
 }
 
 func (s killSwitchSettings) notApplied() KillSwitchStatus {
-	if s.refused() {
-		return KillSwitchStatus{On: s.on, AllowLAN: s.allowLAN, Error: KillSwitchOverlayRoutes}
-	}
 	return KillSwitchStatus{On: s.on, AllowLAN: s.allowLAN, Error: KillSwitchNotApplied}
 }
 
 func (n *Node) killSwitchSettings() killSwitchSettings {
 	d := n.settings()
 	return killSwitchSettings{on: d.KillSwitch, allowLAN: d.AllowLAN, failClosed: n.cfg.FailClosedAfterCrash, splitTunnel: d.Rules.SplitTunnel,
-		marked: linksMarked, routeScope: n.cfg.RouteScope}
+		marked: linksMarked, routeScope: d.RouteScope}
 }
 
 // enforceKillSwitch is called only by the goroutine that runs a device.
 func (n *Node) enforceKillSwitch(ctx context.Context, v killSwitchView) {
 	s := n.killSwitchSettings()
-	active := s.active(v.meantUp)
+	active := v.changing || s.active(v.meantUp)
 	n.ks.keep(ctx, active, s.rules(v), v.due)
 	st := n.ks.status(s, active)
 	st.LAN = v.lan
@@ -346,19 +336,11 @@ func (e *KillSwitchNotEnforcedError) Error() string {
 
 func (e *KillSwitchNotEnforcedError) Is(target error) bool { return target == ErrKillSwitchNotEnforced }
 
-// ErrKillSwitchOverlayRoutes: nothing is stored. The kill switch would refuse
-// everything outside the overlay, which such a device leaves to the OS (another
-// VPN).
-var ErrKillSwitchOverlayRoutes = errors.New("agent: the kill switch can't be on while the node routes the overlay alone")
-
 // SetKillSwitch stores a device's toggle and returns once the node acted on it:
-// nil only when the kill switch is then as meant. Turning it off is taken with
-// overlay-only routes too. ErrNotRunning is a stopped node, which takes the
-// stored toggle at its next start.
+// nil only when the kill switch is then as meant: with overlay-only routes, not
+// applied. ErrNotRunning is a stopped node, which takes the stored toggle at its
+// next start.
 func (n *Node) SetKillSwitch(ctx context.Context, on bool) error {
-	if on && n.cfg.RouteScope == routetable.RouteScopeOverlay {
-		return ErrKillSwitchOverlayRoutes
-	}
 	return n.setToggle(ctx, func(p *preferencesv1.Preferences) { p.KillSwitch = &on }, "kill switch set", "kill_switch", on)
 }
 

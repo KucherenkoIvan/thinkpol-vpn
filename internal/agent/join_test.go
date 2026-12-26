@@ -337,8 +337,8 @@ func TestAMachineJoinsByALink(t *testing.T) {
 		}
 		s.publish(r)
 		n := m.joined(s)
-		if n.cfg.RouteScope != routetable.RouteScopeAll || m.hasJoinFile() {
-			t.Errorf("joined with route scope %q, its link still there: %v", n.cfg.RouteScope, m.hasJoinFile())
+		if n.cfg.Defaults.RouteScope != routetable.RouteScopeAll || m.hasJoinFile() {
+			t.Errorf("joined with route scope %q, its link still there: %v", n.cfg.Defaults.RouteScope, m.hasJoinFile())
 		}
 		if connect, ok, _ := m.record.Load(); !ok || !connect {
 			t.Error("a machine that has just joined starts disconnected")
@@ -494,8 +494,8 @@ func TestTheModeFollowsTheTunnelSwitch(t *testing.T) {
 			t.Errorf("asked %+v", r)
 		}
 		s.publish(r)
-		if n := m.joined(s); n.cfg.RouteScope != routetable.RouteScopeOverlay {
-			t.Errorf("runs with route scope %q", n.cfg.RouteScope)
+		if n := m.joined(s); n.cfg.Defaults.RouteScope != routetable.RouteScopeOverlay {
+			t.Errorf("runs with route scope %q", n.cfg.Defaults.RouteScope)
 		}
 	})
 }

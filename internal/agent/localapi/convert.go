@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
@@ -34,6 +36,10 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		SplitTunnel: st.SplitTunnel, RulesEnforced: st.RulesEnforced, SplitTunnelUnavailable: st.SplitTunnelUnavailable,
 		ConnectOnBoot: st.ConnectOnBoot, RouteScope: routeScopeProto(st.RouteScope), LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
 		AgentVersion: version, DataPlaneError: string(st.DataPlaneError), Programs: programs(st),
+		SpaceName: st.SpaceName,
+	}
+	for _, r := range st.AddressRules {
+		out.AddressRules = append(out.AddressRules, &localapiv1.AddressRule{Prefix: r.Match.Prefix.String(), Action: addressActions[r.Action]})
 	}
 	if r := st.Reach(); r != nil {
 		out.Reach = &localapiv1.Reach{RelaysUp: uint32(r.Up), Relays: uint32(r.Total), Via: r.Via}
@@ -255,6 +261,49 @@ func routeScopeProto(r routetable.RouteScope) localapiv1.RouteScope {
 		return localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY
 	}
 	return localapiv1.RouteScope_ROUTE_SCOPE_UNSPECIFIED
+}
+
+var addressActions = map[netmap.Action]localapiv1.AddressAction{
+	netmap.Direct: localapiv1.AddressAction_ADDRESS_ACTION_DIRECT,
+	rules.ToExit:  localapiv1.AddressAction_ADDRESS_ACTION_TUNNEL,
+	netmap.Block:  localapiv1.AddressAction_ADDRESS_ACTION_BLOCK,
+}
+
+func addressRules(in []*localapiv1.AddressRule) ([]netmap.Rule, error) {
+	if len(in) > rules.MaxLocalRules {
+		return nil, ErrBadAddressRule
+	}
+	var out []netmap.Rule
+	for _, r := range in {
+		p, err := parsePrefix(r.GetPrefix())
+		if err != nil {
+			return nil, ErrBadAddressRule
+		}
+		rule := netmap.Rule{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: p}}
+		for a, v := range addressActions {
+			if v == r.GetAction() {
+				rule.Action = a
+			}
+		}
+		if rule.Action == (netmap.Action{}) {
+			return nil, ErrBadAddressRule
+		}
+		out = append(out, rule)
+	}
+	return out, nil
+}
+
+// parsePrefix takes an address too, and drops host bits.
+func parsePrefix(s string) (netip.Prefix, error) {
+	if a, err := netip.ParseAddr(s); err == nil && a.Zone() == "" {
+		s = netip.PrefixFrom(a, a.BitLen()).String()
+	}
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		return p, err
+	}
+	m, err := netmap.ParseMatch("cidr:" + p.Masked().String())
+	return m.Prefix, err
 }
 
 func ModeOf(m localapiv1.Mode) agent.Mode {

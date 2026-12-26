@@ -10,7 +10,6 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	pluginv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/plugin/v1"
@@ -153,17 +152,20 @@ func (a attachedPrograms) programDown(name string, why error) { a.transport(name
 // firewall and by the route table, while there is one.
 type programUsers struct {
 	let func(users []uint32) error // DeviceHost.PassUsers
+	// around is whether there is a tunnel to go around: not while the overlay
+	// alone is routed.
+	around func() bool
 
 	mu      sync.Mutex
 	running []uint32
 	routes  *routeTable
 }
 
-func newProgramUsers(cfg Config, h DeviceHost) *programUsers {
-	if len(cfg.Programs) == 0 || cfg.RouteScope == routetable.RouteScopeOverlay {
+func newProgramUsers(cfg Config, h DeviceHost, around func() bool) *programUsers {
+	if len(cfg.Programs) == 0 {
 		return nil
 	}
-	return &programUsers{let: h.PassUsers}
+	return &programUsers{let: h.PassUsers, around: around}
 }
 
 func (u *programUsers) pass(ctx context.Context, uid uint32, on bool, log *slog.Logger) error {
@@ -180,10 +182,17 @@ func (u *programUsers) pass(ctx context.Context, uid uint32, on bool, log *slog.
 			log.Warn("the route table takes a transport's program later", "err", err) // it keeps trying
 		}
 	}
-	return u.let(running)
+	return u.letOut()
 }
 
-func (u *programUsers) follow(routes *routeTable) {
+func (u *programUsers) letOut() error {
+	if !u.around() {
+		return nil // the firewall forgets those from before
+	}
+	return u.let(u.running)
+}
+
+func (u *programUsers) follow(routes *routeTable, log *slog.Logger) {
 	if u == nil {
 		return
 	}
@@ -191,4 +200,9 @@ func (u *programUsers) follow(routes *routeTable) {
 	defer u.mu.Unlock()
 	u.routes = routes
 	_ = routes.SetUsers(context.Background(), u.running) // kept for the first Enforce
+	if len(u.running) > 0 {
+		if err := u.letOut(); err != nil {
+			log.Warn("letting the transports' programs around the tunnel failed; their next renewal tries again", "err", err)
+		}
+	}
 }

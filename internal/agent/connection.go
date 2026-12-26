@@ -91,9 +91,11 @@ func (c *connection) connect(inSpace bool) error {
 	return nil
 }
 
+// resume is a start nobody asked for, or, from running, of a data plane that comes
+// back with another route scope.
 func (c *connection) resume() error {
 	switch c.state {
-	case TunnelRemoved, TunnelRetrying:
+	case TunnelRemoved, TunnelRetrying, TunnelRunning:
 		c.state = TunnelStarting
 		return nil
 	}

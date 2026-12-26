@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"math"
 	"net"
+	"slices"
 	"syscall"
 	"time"
 
@@ -203,6 +204,55 @@ func (c *Client) SetAllowLAN(ctx context.Context, on bool) (*localapiv1.Status, 
 		return nil, c.explain(err)
 	}
 	return sanitized(resp).GetStatus(), nil
+}
+
+// RouteScope fails with ErrServerMode on a server.
+func (c *Client) RouteScope(ctx context.Context) (localapiv1.RouteScope, error) {
+	st, err := c.deviceStatus(ctx)
+	return st.GetRouteScope(), err
+}
+
+func (c *Client) SetRouteScope(ctx context.Context, scope localapiv1.RouteScope) (*localapiv1.Status, error) {
+	resp, err := c.api.SetRouteScope(ctx, &localapiv1.SetRouteScopeRequest{RouteScope: scope})
+	if err != nil {
+		return nil, c.explain(err)
+	}
+	return sanitized(resp).GetStatus(), nil
+}
+
+// AddressRules fails with ErrServerMode on a server.
+func (c *Client) AddressRules(ctx context.Context) ([]*localapiv1.AddressRule, error) {
+	st, err := c.deviceStatus(ctx)
+	return st.GetAddressRules(), err
+}
+
+func (c *Client) SetAddressRules(ctx context.Context, own []*localapiv1.AddressRule) (*localapiv1.Status, error) {
+	resp, err := c.api.SetAddressRules(ctx, &localapiv1.SetAddressRulesRequest{Rules: own})
+	if err != nil {
+		return nil, c.explain(err)
+	}
+	return sanitized(resp).GetStatus(), nil
+}
+
+// ChangeAddressRule gives prefix another action, or none (unspecified). The rule
+// goes before the first that holds its prefix, so that it decides.
+func ChangeAddressRule(own []*localapiv1.AddressRule, prefix string, a localapiv1.AddressAction) ([]*localapiv1.AddressRule, error) {
+	p, err := parsePrefix(prefix)
+	if err != nil {
+		return nil, &clientError{refusalMsg(ErrBadAddressRule, ""), ErrBadAddressRule}
+	}
+	own = slices.DeleteFunc(slices.Clone(own), func(r *localapiv1.AddressRule) bool { return r.GetPrefix() == p.String() })
+	if a == localapiv1.AddressAction_ADDRESS_ACTION_UNSPECIFIED {
+		return own, nil
+	}
+	at := slices.IndexFunc(own, func(r *localapiv1.AddressRule) bool {
+		o, err := parsePrefix(r.GetPrefix())
+		return err == nil && o.Bits() <= p.Bits() && o.Contains(p.Addr())
+	})
+	if at < 0 {
+		at = len(own)
+	}
+	return slices.Insert(own, at, &localapiv1.AddressRule{Prefix: p.String(), Action: a}), nil
 }
 
 // TailLogs calls fn with the last lines (0: the service's default), then, when

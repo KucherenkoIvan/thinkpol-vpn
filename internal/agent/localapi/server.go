@@ -17,6 +17,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
@@ -30,6 +31,8 @@ type Node interface {
 	SetConnectOnBoot(on bool) error
 	SetKillSwitch(ctx context.Context, on bool) error
 	SetAllowLAN(ctx context.Context, on bool) error
+	SetRouteScope(ctx context.Context, scope routetable.RouteScope) error
+	SetAddressRules(ctx context.Context, own []netmap.Rule) error
 	Diagnose(ctx context.Context, host bool) agent.Diagnostics
 	Join(r agent.JoinRequest) (agent.JoinProgress, error)
 	JoinProgress() (p agent.JoinProgress, changed <-chan struct{}, err error)
@@ -214,8 +217,8 @@ func nodeError(err error) error {
 		return ErrBadName
 	case errors.Is(err, agent.ErrConfigDiffers):
 		return ErrConfigDiffers
-	case errors.Is(err, agent.ErrKillSwitchOverlayRoutes):
-		return ErrKillSwitchOverlayRoutes
+	case errors.Is(err, agent.ErrNoExit):
+		return ErrNoExit
 	case errors.Is(err, agent.ErrNotRunning):
 		return ErrNotRunning
 	case errors.Is(err, agent.ErrUnknownSplitTunnel):
@@ -251,7 +254,7 @@ func (s *server) ListSpaces(context.Context, *localapiv1.ListSpacesRequest) (*lo
 }
 
 func (s *server) Join(_ context.Context, req *localapiv1.JoinRequest) (*localapiv1.JoinResponse, error) {
-	p, err := s.node.Join(agent.JoinRequest{Link: req.GetLink(), Name: req.GetName(), Overlay: req.GetOverlay(), Tunnel: req.GetTunnel()})
+	p, err := s.node.Join(agent.JoinRequest{Link: req.GetLink(), Name: req.GetName(), Overlay: req.GetOverlay(), Tunnel: req.GetTunnel(), KillSwitch: req.GetKillSwitch()})
 	if err != nil {
 		return nil, nodeError(err)
 	}
@@ -313,6 +316,32 @@ func (s *server) SetAllowLAN(ctx context.Context, req *localapiv1.SetAllowLANReq
 		return nil, nodeError(err)
 	}
 	return &localapiv1.SetAllowLANResponse{Status: s.status()}, nil
+}
+
+func (s *server) SetRouteScope(ctx context.Context, req *localapiv1.SetRouteScopeRequest) (*localapiv1.SetRouteScopeResponse, error) {
+	scope := routetable.RouteScopeAll
+	switch req.GetRouteScope() {
+	case localapiv1.RouteScope_ROUTE_SCOPE_ALL:
+	case localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY:
+		scope = routetable.RouteScopeOverlay
+	default:
+		return nil, ErrUnknownRouteScope
+	}
+	if err := s.node.SetRouteScope(ctx, scope); err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.SetRouteScopeResponse{Status: s.status()}, nil
+}
+
+func (s *server) SetAddressRules(ctx context.Context, req *localapiv1.SetAddressRulesRequest) (*localapiv1.SetAddressRulesResponse, error) {
+	own, err := addressRules(req.GetRules())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.node.SetAddressRules(ctx, own); err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.SetAddressRulesResponse{Status: s.status()}, nil
 }
 
 func (s *server) HandInMap(_ context.Context, req *localapiv1.HandInMapRequest) (*localapiv1.HandInMapResponse, error) {

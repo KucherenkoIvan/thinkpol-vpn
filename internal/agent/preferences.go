@@ -4,11 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"path/filepath"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
@@ -18,8 +21,8 @@ const PreferencesFile = "preferences.pb"
 
 const preferencesLimit = 64 << 10
 
-// DeviceSettings are a device's choices: config.json's device.defaults, and the
-// member's over them.
+// DeviceSettings are a device's choices: config.json's mode and device.defaults,
+// and the member's over them.
 type DeviceSettings struct {
 	// ConnectOnBoot: PRD D5, off unless the operator or the member turns it on.
 	ConnectOnBoot bool
@@ -27,6 +30,11 @@ type DeviceSettings struct {
 	Rules rules.Local
 	// KillSwitch and AllowLAN are docs/design/security.md "Kill switch".
 	KillSwitch, AllowLAN bool
+	// RouteScope is what a device takes into the tunnel: everything (mode
+	// tunnel) or the other nodes' overlay addresses alone (mode network), where
+	// the rules, chains and split tunnel don't apply, the kill switch is kept but
+	// not applied, and there is no IPv6 leak guard.
+	RouteScope routetable.RouteScope
 }
 
 var splitTunnels = map[rules.SplitTunnel]preferencesv1.SplitTunnel{
@@ -54,7 +62,42 @@ func (s DeviceSettings) with(p *preferencesv1.Preferences) DeviceSettings {
 	if p.AllowLan != nil {
 		s.AllowLAN = p.GetAllowLan()
 	}
+	if p.RouteScope != nil {
+		// As above: a value from a newer binary takes everything.
+		s.RouteScope = routetable.RouteScopeAll
+		if p.GetRouteScope() == preferencesv1.RouteScope_ROUTE_SCOPE_OVERLAY {
+			s.RouteScope = routetable.RouteScopeOverlay
+		}
+	}
+	if p.AddressRules != nil {
+		s.Rules.Rules = addressRules(p)
+	}
 	return s
+}
+
+var addressActions = map[netmap.Action]preferencesv1.AddressAction{
+	netmap.Direct: preferencesv1.AddressAction_ADDRESS_ACTION_DIRECT,
+	rules.ToExit:  preferencesv1.AddressAction_ADDRESS_ACTION_TUNNEL,
+	netmap.Block:  preferencesv1.AddressAction_ADDRESS_ACTION_BLOCK,
+}
+
+// addressRules are the member's own; an action from a newer binary blocks.
+func addressRules(p *preferencesv1.Preferences) []netmap.Rule {
+	var out []netmap.Rule
+	for _, r := range p.GetAddressRules().GetRules() {
+		prefix, err := netip.ParsePrefix(r.GetPrefix())
+		if err != nil {
+			continue
+		}
+		rule := netmap.Rule{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: prefix}, Action: netmap.Block}
+		for a, stored := range addressActions {
+			if stored == r.GetAction() {
+				rule.Action = a
+			}
+		}
+		out = append(out, rule)
+	}
+	return out
 }
 
 // readPreferences refuses a file it can't read or decode: read as no choices, it
@@ -105,6 +148,10 @@ func (n *Node) setPreference(set func(*preferencesv1.Preferences)) error {
 	n.preferences = next
 	return nil
 }
+
+// ErrNoExit: the space sends the device's internet traffic nowhere, so there is
+// nothing to take all of it to.
+var ErrNoExit = errors.New("agent: the space has no way out to the internet for this device")
 
 var ErrUnknownSplitTunnel = errors.New("agent: no such split tunnel")
 

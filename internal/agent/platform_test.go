@@ -146,7 +146,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			plat := testPlatform()
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.nodeDir(t, tc.keys, 1))
-			cfg.Mode, cfg.RouteScope = tc.mode, tc.scope
+			cfg.Mode, cfg.Defaults.RouteScope = tc.mode, tc.scope
 			cfg.TransportOptions = map[string]json.RawMessage{"udp": json.RawMessage(`{"max_send_mtu":1400}`)}
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {

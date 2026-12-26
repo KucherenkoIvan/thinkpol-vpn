@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"syscall"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -15,7 +16,8 @@ import (
 )
 
 type TransportOptions struct {
-	MarkSockets bool
+	// MarkSockets is asked at every dial; nil: never.
+	MarkSockets func() bool
 	// Options are config.json's options objects by transport name. A name that
 	// isn't the build's is a program's (program.Transport, not attached).
 	Options map[string]json.RawMessage
@@ -31,8 +33,13 @@ type TransportOptions struct {
 func Transports(o TransportOptions) (*transport.Registry, error) {
 	var uo udp.Options
 	ro := reality.Options{NotSentAuto: true, Log: o.Log}
-	if o.MarkSockets {
-		uo.Control = routetable.SocketControl()
+	if control := routetable.SocketControl(); control != nil && o.MarkSockets != nil {
+		uo.Control = func(network, address string, c syscall.RawConn) error {
+			if !o.MarkSockets() {
+				return nil
+			}
+			return control(network, address, c)
+		}
 		ro.Control = uo.Control
 	}
 	all := []transport.Transport{udp.New(uo), reality.New(ro)}

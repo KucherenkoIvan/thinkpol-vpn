@@ -98,7 +98,7 @@ type overlayScope struct {
 
 func (o *overlayScope) opt() deviceOpt {
 	return deviceOpt{prepare: func(c *Config, p *Platform) {
-		c.RouteScope = routetable.RouteScopeOverlay
+		c.Defaults.RouteScope = routetable.RouteScopeOverlay
 		p.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) { return o.ifc, nil }
 		p.NewGuard = func() routetable.Guard { return o.stale }
 		p.NewRouteTable = func(_ *slog.Logger, g routetable.Guard) (RouteEnforcer, error) {
@@ -220,7 +220,7 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 func TestAnOverlayScopeDevicesStoredKillSwitchReadsRefusedFromTheStart(t *testing.T) {
 	s := newTestSpace(t)
 	cfg := testConfig(s.nodeDir(t, s.b, 1))
-	cfg.RouteScope = routetable.RouteScopeOverlay
+	cfg.Defaults.RouteScope = routetable.RouteScopeOverlay
 	writePreferences(t, cfg, &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
 	n, err := Prepare(cfg, Logs{}, testPlatform())
 	if err != nil {

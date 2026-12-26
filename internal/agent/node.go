@@ -60,12 +60,11 @@ type Node struct {
 	// take it too.
 	settingsMu  sync.Mutex
 	preferences *preferencesv1.Preferences
-	// splitTunnelTurn (one slot) has one SetSplitTunnel at a time, waited for
-	// under the caller's ctx, so a stopped node's store and its report keep
+	// rulesTurn (one slot) has one changeRules at a time, waited for under the caller's ctx, so a stopped node's store and its report keep
 	// one order. Never wait for it holding settingsMu: the request's take, on
 	// the node's goroutine, takes settingsMu.
-	splitTunnelTurn chan struct{}
-	rulesRequests   chan rulesRequest
+	rulesTurn     chan struct{}
+	rulesRequests chan rulesRequest
 	// killSwitchRequests tells the node's goroutine a toggle was stored; it
 	// closes the channel sent once it acted.
 	killSwitchRequests chan chan struct{}
@@ -107,17 +106,17 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	}
 	n := &Node{
 		cfg: cfg, state: st, logs: logs, plat: plat,
-		requests: make(chan connectRequest), stopped: make(chan struct{}), rulesRequests: make(chan rulesRequest), splitTunnelTurn: make(chan struct{}, 1),
+		requests: make(chan connectRequest), stopped: make(chan struct{}), rulesRequests: make(chan rulesRequest), rulesTurn: make(chan struct{}, 1),
 		killSwitchRequests: make(chan chan struct{}),
 		ks:                 killSwitchKeeper{newKS: plat.NewKillSwitch, every: plat.reapplyEvery(), log: logs.Logger},
 	}
 	n.preferences = st.Preferences
 	chosen := n.settings()
 	n.report = report{mode: cfg.Mode, space: st.Trust.SpaceID, version: st.Map.Header().Version, removed: st.Removed,
-		mismatch: modeMismatch(cfg.Mode, st.Section.Node.Kind), splitTunnel: chosen.Rules.SplitTunnel.String(), connectOnBoot: chosen.ConnectOnBoot}
+		section: st.Section, mismatch: modeMismatch(cfg.Mode, st.Section.Node.Kind), splitTunnel: chosen.Rules.SplitTunnel.String(), connectOnBoot: chosen.ConnectOnBoot}
 	if cfg.Mode != ModeServer {
 		n.report.killSwitch = n.killSwitchSettings().notApplied()
-		n.report.routeScope = cfg.RouteScope
+		n.report.routeScope, n.report.addressRules = chosen.RouteScope, addressRules(st.Preferences)
 	}
 	return n, nil
 }
@@ -245,13 +244,7 @@ func (n *Node) Disconnect(ctx context.Context) error {
 	return err
 }
 
-// SetSplitTunnel keeps the device's own rules. A caller
-// whose ctx ends before the node took the request changed nothing; once taken, it
-// gets the outcome.
-//
-// ErrSplitTunnelUnavailable, ErrSplitTunnelNotEnforced and ErrSplitTunnelIncomplete all mean the
-// choice is stored; so does ErrNotRunning from a stopped node, whose next start
-// uses it.
+// SetSplitTunnel's error is ErrSplitTunnelUnavailable or one of changeRules'.
 func (n *Node) SetSplitTunnel(ctx context.Context, splitTunnel string) error {
 	if n.Mode() == ModeServer {
 		return ErrServerMode
@@ -260,13 +253,61 @@ func (n *Node) SetSplitTunnel(ctx context.Context, splitTunnel string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnknownSplitTunnel, err)
 	}
+	return n.changeRules(ctx, func(p *preferencesv1.Preferences) { p.SplitTunnel = splitTunnels[v].Enum() }, "split tunnel set", "split_tunnel", v)
+}
+
+// SetRouteScope sets what the device takes into the tunnel. One that is connected
+// has a new data plane when it returns, or a *StartError: the choice is kept, and
+// the start retried.
+func (n *Node) SetRouteScope(ctx context.Context, scope routetable.RouteScope) error {
+	if n.Mode() == ModeServer {
+		return ErrServerMode
+	}
+	stored := preferencesv1.RouteScope_ROUTE_SCOPE_OVERLAY
+	if scope == routetable.RouteScopeAll {
+		stored = preferencesv1.RouteScope_ROUTE_SCOPE_ALL
+		if !n.report.hasExit() {
+			return ErrNoExit
+		}
+	}
+	return ignoreUnavailable(n.changeRules(ctx, func(p *preferencesv1.Preferences) { p.RouteScope = &stored }, "route scope set", "route_scope", scope))
+}
+
+// SetAddressRules replaces the member's own rules: cidr ones, to Direct, Block or
+// rules.ToExit. Its error is one of changeRules'.
+func (n *Node) SetAddressRules(ctx context.Context, own []netmap.Rule) error {
+	if n.Mode() == ModeServer {
+		return ErrServerMode
+	}
+	stored := &preferencesv1.AddressRules{}
+	for _, r := range own {
+		stored.Rules = append(stored.Rules, &preferencesv1.AddressRule{Prefix: r.Match.Prefix.String(), Action: addressActions[r.Action]})
+	}
+	return ignoreUnavailable(n.changeRules(ctx, func(p *preferencesv1.Preferences) { p.AddressRules = stored }, "address rules set", "rules", len(own)))
+}
+
+// ignoreUnavailable: a split tunnel the space can't build is news only to who picks it.
+func ignoreUnavailable(err error) error {
+	if errors.Is(err, ErrSplitTunnelUnavailable) {
+		return nil
+	}
+	return err
+}
+
+// changeRules stores a change of the device's rules or route scope and has the data
+// plane follow it. A caller whose ctx ends before the node took the request changed
+// nothing; once taken, it gets the outcome.
+//
+// ErrSplitTunnelNotEnforced and ErrSplitTunnelIncomplete mean the choice is stored;
+// so does ErrNotRunning from a stopped node, whose next start uses it.
+func (n *Node) changeRules(ctx context.Context, set func(*preferencesv1.Preferences), msg string, attrs ...any) error {
 	select {
-	case n.splitTunnelTurn <- struct{}{}:
+	case n.rulesTurn <- struct{}{}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	defer func() { <-n.splitTunnelTurn }()
-	take := func() (rules.Local, error) { return n.storeSplitTunnel(v) }
+	defer func() { <-n.rulesTurn }()
+	take := func() (DeviceSettings, error) { return n.storeRules(set, msg, attrs...) }
 	done := make(chan error, 1)
 	select {
 	case n.rulesRequests <- rulesRequest{take: take, done: done}:
@@ -274,39 +315,42 @@ func (n *Node) SetSplitTunnel(ctx context.Context, splitTunnel string) error {
 		if err := n.takeIdle(rulesRequest{take: take}); err != nil {
 			return err
 		}
-		return fmt.Errorf("%w: the split tunnel is stored for its next start", ErrNotRunning)
+		return fmt.Errorf("%w: the choice is stored for its next start", ErrNotRunning)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	// Taken: every goroutine that receives rulesRequests replies in the same
 	// step. The wait ignores ctx, so the caller hears what happened. It is
 	// bounded by a file write, one Engine.SetRules (its OS routing table
-	// change has no deadline of its own; only the engine's Close ends it) and
-	// the kill switch's Apply or Close (on macOS several pfctl runs of up to
-	// the firewall's pfctlTimeout each).
+	// change has no deadline of its own; only the engine's Close ends it) or a
+	// Disconnect and a Connect, and the kill switch's Apply or Close (on macOS
+	// several pfctl runs of up to the firewall's pfctlTimeout each).
 	return <-done
 }
 
 // takeIdle takes the rules while no data plane runs. Run reads the stored rules
 // before its data plane starts, so that start follows them.
 func (n *Node) takeIdle(req rulesRequest) error {
-	l, err := req.take()
+	s, err := req.take()
 	if err != nil {
 		return err
 	}
-	n.report.set(func(p *report) { p.splitTunnel = l.SplitTunnel.String() })
+	n.report.set(func(p *report) { p.splitTunnel = s.Rules.SplitTunnel.String() })
 	return nil
 }
 
-func (n *Node) storeSplitTunnel(v rules.SplitTunnel) (rules.Local, error) {
+func (n *Node) storeRules(set func(*preferencesv1.Preferences), msg string, attrs ...any) (DeviceSettings, error) {
 	n.settingsMu.Lock()
-	err := n.setPreference(func(p *preferencesv1.Preferences) { p.SplitTunnel = splitTunnels[v].Enum() })
+	err := n.setPreference(set)
+	own := addressRules(n.preferences)
 	n.settingsMu.Unlock()
 	if err != nil {
-		return rules.Local{}, err
+		return DeviceSettings{}, err
 	}
-	n.logs.Info("split tunnel set", "split_tunnel", v)
-	return n.settings().Rules, nil
+	n.logs.Info(msg, attrs...)
+	s := n.settings()
+	n.report.set(func(p *report) { p.routeScope, p.addressRules = s.RouteScope, own })
+	return s, nil
 }
 
 // SetConnectOnBoot takes effect at the next boot: a start later in the same boot,
@@ -390,7 +434,7 @@ func (n *Node) keepNoTrace() {
 
 // Subscribe has f hear the node's events, each once Status shows what it says, on
 // the goroutine that runs the node: f must return quickly, and may read Status
-// but not call Connect, Disconnect or SetSplitTunnel, which wait for that
+// but not call Connect, Disconnect or what changes the rules, which wait for that
 // goroutine. Call it before the node runs.
 func (n *Node) Subscribe(f func(Event)) { n.subscribers = append(n.subscribers, f) }
 
@@ -409,6 +453,11 @@ func (n *Node) tell(f func(Event), ev Event) {
 	f(ev)
 }
 
+// routesAll is whether the links' sockets have a tunnel to go around.
+func (n *Node) routesAll() bool {
+	return n.Mode() == ModeServer || n.settings().RouteScope != routetable.RouteScopeOverlay
+}
+
 func (n *Node) State() State { return n.state }
 
 // Adapters are the map watcher and the node, for the caller to run with
@@ -417,7 +466,7 @@ func (n *Node) State() State { return n.state }
 // map file at once. Adapters takes the host's agent lock, held until the node
 // adapter returns, or the process ends. Call it once.
 func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
-	if err := Supported(n.Mode(), n.cfg.RouteScope); err != nil {
+	if err := Supported(n.Mode()); err != nil {
 		return nil, err
 	}
 	// One node agent per host, taken before anything of this node (or the
@@ -434,7 +483,7 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	// Overlay-only routes leave the links to the OS's routing, another
 	// VPN's included: nothing would route them into the TUN.
 	reg, err := n.plat.Transports(TransportOptions{
-		MarkSockets: n.cfg.RouteScope != routetable.RouteScopeOverlay, Options: n.cfg.TransportOptions, Log: n.logs.Logger,
+		MarkSockets: n.routesAll, Options: n.cfg.TransportOptions, Log: n.logs.Logger,
 	})
 	if err != nil {
 		unlock()
@@ -475,8 +524,8 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	if n.bootChoice && n.Mode() != ModeServer {
 		n.remember(!n.conn.stopped())
 	}
-	if n.cfg.RouteScope == routetable.RouteScopeOverlay {
-		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the split tunnel don't apply, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard",
+	if !n.routesAll() {
+		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the split tunnel don't apply, names outside the space resolve direct, the kill switch isn't applied, and there is no or IPv6 leak guard",
 			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
 	if !n.takeHost(ctx, reg, maps) {
@@ -486,7 +535,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		return n.runServer(ctx, reg, maps)
 	}
 	log := n.spaceLog()
-	users := newProgramUsers(n.cfg, n.plat.DeviceHost)
+	users := newProgramUsers(n.cfg, n.plat.DeviceHost, n.routesAll)
 	defer runPrograms(ctx, n.cfg.Programs, n.logs.Logger, &n.report, users, attachedPrograms{reg})()
 	dp := DataPlane{
 		Keys:         n.state.Keys,
@@ -502,7 +551,6 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		DNS:          n.cfg.DNS,
 		DNSUpstreams: n.cfg.DNSUpstreams,
 		RouteTable:   true,
-		RouteScope:   n.cfg.RouteScope,
 		Namespace:    n.plat.WorkerHost,
 		Device:       &n.plat.DeviceHost,
 
@@ -518,7 +566,8 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		killSwitchRequests: n.killSwitchRequests,
 		programUsers:       users,
 	}
-	dp.Rules = n.settings().Rules
+	s := n.settings()
+	dp.Rules, dp.RouteScope = s.Rules, s.RouteScope
 	dp.tuning = n.tuning
 	return RunDataPlane(ctx, dp)
 }
@@ -609,7 +658,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 	}
 	publish := func() {
 		n.report.set(func(p *report) {
-			p.version, p.removed, p.mismatch, p.conn = f.cur.Header().Version, f.removed, f.mismatch, n.conn.state
+			p.version, p.removed, p.mismatch, p.conn, p.section = f.cur.Header().Version, f.removed, f.mismatch, n.conn.state, f.section
 			p.serverRunning = ctx.Err() == nil
 		})
 	}
@@ -955,7 +1004,7 @@ func (s *serverSpaces) run(ctx context.Context, maps <-chan []byte) error {
 	for {
 		s.report.set(func(p *report) {
 			p.version, p.removed, p.retrying = s.follow.cur.Header().Version, s.follow.removed, retry != nil
-			p.mismatch, p.leftOut, p.serving = s.follow.mismatch, s.follow.notAllowed(), s.servesMap()
+			p.mismatch, p.leftOut, p.serving, p.section = s.follow.mismatch, s.follow.notAllowed(), s.servesMap(), s.follow.section
 		})
 		for _, kind := range told {
 			s.events.emit(kind, s.follow.cur.Header().Version)

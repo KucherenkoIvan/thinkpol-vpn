@@ -69,6 +69,10 @@ type Status struct {
 	KillSwitch             KillSwitchStatus
 	// RouteScope is empty on a server.
 	RouteScope routetable.RouteScope
+	// AddressRules are the member's own (Node.SetAddressRules), not config.json's.
+	AddressRules []netmap.Rule
+	// SpaceName is empty where the map gives none.
+	SpaceName string
 	// LastRunCrashed: the previous run under a device's service left a trace on
 	// its stderr; Diagnostics has it.
 	LastRunCrashed bool
@@ -189,7 +193,10 @@ type report struct {
 	layoutFailed bool
 	killSwitch   KillSwitchStatus
 	routeScope   routetable.RouteScope
-	lastRun      LastRun
+	addressRules []netmap.Rule
+	// section is the last one the node had.
+	section netmap.Section
+	lastRun LastRun
 	// dns says why a device's OS may resolve outside its resolver.
 	dns func() error
 	// dnsNoUpstream is nil while no resolver runs.
@@ -213,6 +220,12 @@ func (p *report) set(f func(p *report)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	f(p)
+}
+
+func (p *report) hasExit() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.section.Presets.Chain != ""
 }
 
 func (p *report) status() Status {
@@ -252,10 +265,10 @@ func (p *report) lastRunTrace() LastRun {
 // statusWith takes the engine's status if it was read already (nil: read it now).
 func (p *report) statusWith(dp *dataplane.Status) Status {
 	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, Programs: p.allPrograms(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
-		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != ""}
+		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName}
 	if p.mode != ModeServer {
 		s.SplitTunnel, s.ConnectOnBoot = p.splitTunnel, p.connectOnBoot
-		s.KillSwitch, s.RouteScope = p.killSwitch, p.routeScope
+		s.KillSwitch, s.RouteScope, s.AddressRules = p.killSwitch, p.routeScope, p.addressRules
 	}
 	switch {
 	case p.mode != ModeServer:

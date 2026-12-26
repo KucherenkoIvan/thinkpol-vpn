@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/go-kernel/app"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
@@ -29,6 +30,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/tun"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // JoinFile, in the data directory, is the link a machine joins by, with the keys
@@ -45,8 +47,7 @@ var (
 	ErrAlreadyInSpace = errors.New("agent: this machine is in a space")
 	ErrNotJoining     = errors.New("agent: not joining a space")
 	ErrBadJoinName    = errors.New("agent: not a name for a machine")
-	// ErrConfigDiffers: config.json has another mode than the join asks for, or
-	// lacks the link's transport.
+	// ErrConfigDiffers: config.json lacks the link's transport.
 	ErrConfigDiffers = errors.New("agent: config.json doesn't fit the join")
 )
 
@@ -72,6 +73,8 @@ type JoinRequest struct {
 	// Name empty is the host's.
 	Name            string
 	Overlay, Tunnel bool
+	// KillSwitch is ignored without Tunnel.
+	KillSwitch bool
 }
 
 type JoinState uint8
@@ -123,6 +126,7 @@ type joinFile struct {
 	Name         string `json:"name,omitempty"`
 	Overlay      bool   `json:"overlay"`
 	Tunnel       bool   `json:"tunnel"`
+	KillSwitch   bool   `json:"kill_switch"`
 	MapKey       string `json:"map_private_key"`
 	WireGuardKey string `json:"wireguard_private_key"`
 	// Kept: the server had the request once, so it may have been approved
@@ -200,7 +204,7 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 		logs.Logger = slog.New(slog.DiscardHandler)
 	}
 	n := &Newcomer{
-		none:    &Node{cfg: cfg, logs: logs, plat: plat, report: report{mode: cfg.Mode, routeScope: cfg.RouteScope}},
+		none:    &Node{cfg: cfg, logs: logs, plat: plat, report: report{mode: cfg.Mode, routeScope: cfg.Defaults.RouteScope}},
 		version: version, code: join.Code, cancel: func() {}, changed: make(chan struct{}),
 	}
 	n.none.report.killSwitch = KillSwitchStatus{Error: KillSwitchNotApplied}
@@ -279,7 +283,8 @@ func (n *Newcomer) Join(r JoinRequest) (JoinProgress, error) {
 			return JoinProgress{}, fmt.Errorf("%w: %w", ErrBadJoinName, err)
 		}
 	}
-	if !n.configFits(r, link) {
+	// A config.json that is there stays as its operator wrote it.
+	if cfg := n.none.cfg; !cfg.builtin && !slices.Contains(cfg.Allowed.Transports, link.Server.Transport) {
 		return JoinProgress{}, ErrConfigDiffers
 	}
 	text, err := link.Encode()
@@ -302,7 +307,7 @@ func (n *Newcomer) Join(r JoinRequest) (JoinProgress, error) {
 			f = j.file
 		}
 	}
-	f.Link, f.Name, f.Overlay, f.Tunnel = text, r.Name, r.Overlay, r.Tunnel
+	f.Link, f.Name, f.Overlay, f.Tunnel, f.KillSwitch = text, r.Name, r.Overlay, r.Tunnel, r.KillSwitch
 	j, err := f.open()
 	if err != nil {
 		return JoinProgress{}, err
@@ -312,12 +317,6 @@ func (n *Newcomer) Join(r JoinRequest) (JoinProgress, error) {
 	}
 	n.replaceLocked(j)
 	return j.progress, nil
-}
-
-// configFits: a config.json that is there stays as its operator wrote it.
-func (n *Newcomer) configFits(r JoinRequest, l join.Link) bool {
-	cfg := n.none.cfg
-	return cfg.builtin || r.Tunnel == (cfg.RouteScope != routetable.RouteScopeOverlay) && slices.Contains(cfg.Allowed.Transports, l.Server.Transport)
 }
 
 func (n *Newcomer) replaceLocked(j *joining) {
@@ -365,7 +364,7 @@ func (n *Newcomer) StopJoin() error {
 // Adapters takes the host's agent lock, as [Node.Adapters] does. The adapter
 // returns ErrJoined once a [Node] can take over from the files.
 func (n *Newcomer) Adapters() ([]app.Adapter, error) {
-	if err := Supported(ModeDevice, routetable.RouteScopeOverlay); err != nil {
+	if err := Supported(ModeDevice); err != nil {
 		return nil, err
 	}
 	unlock, err := n.none.plat.LockHost()
@@ -694,6 +693,9 @@ func (n *Newcomer) save(j *joining, keys NodeKeys, m *netmap.Map) error {
 	if err := writeJoinedConfig(cfg.ConfigPath, j.file.Tunnel); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
+	if err := savePreferences(cfg.DataDir, j.file); err != nil {
+		return err
+	}
 	if keepsConnect(cfg) {
 		if err := n.none.plat.ConnectRecord.Save(true); err != nil {
 			log.Error("this machine joins its space disconnected: thinkpol connect connects it", "err", err)
@@ -717,6 +719,28 @@ func (n *Newcomer) save(j *joining, keys NodeKeys, m *netmap.Map) error {
 	j.progress.State = JoinJoined
 	n.changedLocked()
 	return nil
+}
+
+// savePreferences leaves the member's other choices as they are.
+func savePreferences(dir string, f joinFile) error {
+	d, err := makeTrustedDir(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	p, err := readPreferences(d)
+	if err != nil {
+		return err
+	}
+	p.RouteScope = preferencesv1.RouteScope_ROUTE_SCOPE_OVERLAY.Enum()
+	if f.Tunnel {
+		p.RouteScope, p.KillSwitch = preferencesv1.RouteScope_ROUTE_SCOPE_ALL.Enum(), &f.KillSwitch
+	}
+	data, err := proto.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return d.write(PreferencesFile, data)
 }
 
 func writeTrusted(path string, data []byte) error {
@@ -757,13 +781,15 @@ func (n *Newcomer) Diagnose(ctx context.Context, withHostParts bool) Diagnostics
 	return d
 }
 
-func (*Newcomer) Connect(context.Context) error                { return ErrNoSpace }
-func (*Newcomer) Disconnect(context.Context) error             { return ErrNoSpace }
-func (*Newcomer) SetSplitTunnel(context.Context, string) error { return ErrNoSpace }
-func (*Newcomer) SetConnectOnBoot(bool) error                  { return ErrNoSpace }
-func (*Newcomer) SetKillSwitch(context.Context, bool) error    { return ErrNoSpace }
-func (*Newcomer) SetAllowLAN(context.Context, bool) error      { return ErrNoSpace }
-func (*Newcomer) HandInMap([]byte) (uint64, error)             { return 0, ErrNoSpace }
+func (*Newcomer) Connect(context.Context) error                              { return ErrNoSpace }
+func (*Newcomer) Disconnect(context.Context) error                           { return ErrNoSpace }
+func (*Newcomer) SetSplitTunnel(context.Context, string) error               { return ErrNoSpace }
+func (*Newcomer) SetConnectOnBoot(bool) error                                { return ErrNoSpace }
+func (*Newcomer) SetKillSwitch(context.Context, bool) error                  { return ErrNoSpace }
+func (*Newcomer) SetAllowLAN(context.Context, bool) error                    { return ErrNoSpace }
+func (*Newcomer) SetRouteScope(context.Context, routetable.RouteScope) error { return ErrNoSpace }
+func (*Newcomer) SetAddressRules(context.Context, []netmap.Rule) error       { return ErrNoSpace }
+func (*Newcomer) HandInMap([]byte) (uint64, error)                           { return 0, ErrNoSpace }
 
 func (*Newcomer) WatchServers(context.Context, []netmap.NodeID, func(netmap.NodeID, blobs.ServerNews) error) error {
 	return ErrNoSpace

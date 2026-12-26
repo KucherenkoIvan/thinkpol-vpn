@@ -130,7 +130,7 @@ type HostPart struct {
 
 func (p Platform) clearHost() []HostPart {
 	var parts []HostPart
-	if Supported(ModeServer, "") == nil {
+	if Supported(ModeServer) == nil {
 		undone, err := supervisor.ClearLeftovers(supervisor.Options{
 			NewRoot: func() (netcfg.Configurator, error) { return p.NewConfigurator(netcfg.OwnerSupervisor) },
 		})

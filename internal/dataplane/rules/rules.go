@@ -65,6 +65,10 @@ func PresetRules(p SplitTunnel, space []netmap.Rule, s netmap.RulePresets) ([]ne
 	return []netmap.Rule{local, domestic, tunnel}, nil
 }
 
+// ToExit, in Local's Rules, is through the exit the presets use; where the space
+// has none it blocks.
+var ToExit = netmap.ToChain("")
+
 // Local is a device's own choice of rules, never in the map. Rules go
 // ahead of the split tunnel's.
 type Local struct {
@@ -107,6 +111,12 @@ type Entry struct {
 func Effective(space []netmap.Rule, presets netmap.RulePresets, l Local) ([]Entry, error) {
 	var entries []Entry
 	for i, r := range l.Rules {
+		if r.Action == ToExit {
+			r.Action = netmap.ToChain(presets.Chain)
+			if presets.Chain == "" {
+				r.Action = netmap.Block
+			}
+		}
 		entries = append(entries, Entry{Rule: r, Origin: OriginLocal, Index: i})
 	}
 	origin := OriginPreset
