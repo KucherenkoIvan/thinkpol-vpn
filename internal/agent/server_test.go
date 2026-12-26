@@ -221,15 +221,18 @@ func TestTheWorkerConfigCarriesTheUpstreamsTheEgressDidNotRefuse(t *testing.T) {
 	})
 }
 
-// The worker's config carries the loss rule and the transport options of
+// The worker's config carries the link options and the transport options of
 // the node's configuration, reality's coalesce among them, and the
-// worker's data plane and engine take the loss rule from it.
+// worker's data plane and engine take the link options from it.
 func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
-	redial := map[string]path.LossRedial{"reality": {Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2}}
+	links := map[string]path.LinkOptions{"reality": {
+		Timing:     transport.Timing{AnswerSlack: 8 * time.Second, IdleMin: time.Minute, IdleMax: 2 * time.Minute},
+		LossRedial: path.LossRedial{Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2},
+	}}
 	cfg := serverConfig(s.nodeDir(t, s.a, 1))
-	cfg.LossRedial = redial
+	cfg.LinkOptions = links
 	cfg.TransportOptions = map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":true}`), "udp": json.RawMessage(`{"max_send_mtu":1400}`)}
 	n, err := Prepare(cfg, Logs{}, testPlatform())
 	if err != nil {
@@ -250,16 +253,16 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	if !reflect.DeepEqual(c.TransportOptions, cfg.TransportOptions) {
 		t.Fatalf("the worker config's transport options %q", c.TransportOptions)
 	}
-	if !maps.Equal(c.LossRedial, redial) {
-		t.Fatalf("the worker config's loss rule %+v", c.LossRedial)
+	if !maps.Equal(c.LinkOptions, links) {
+		t.Fatalf("the worker config's link options %+v", c.LinkOptions)
 	}
 	dp := workerDataPlane(DataPlane{}, c, slog.New(slog.DiscardHandler), worker.NewSeeds(), nil)
-	if !maps.Equal(dp.LossRedial, redial) {
-		t.Fatalf("the worker's data plane's loss rule %+v", dp.LossRedial)
+	if !maps.Equal(dp.LinkOptions, links) {
+		t.Fatalf("the worker's data plane's link options %+v", dp.LinkOptions)
 	}
 	r := &runner{dp: dp, follow: mapFollower{cur: s.verified(t, 1)}}
-	if got := r.engineConfig(startPorts{}, nil).Path.LossRedial; !maps.Equal(got, redial) {
-		t.Fatalf("the engine's loss rule %+v", got)
+	if got := r.engineConfig(startPorts{}, nil).Path.Links; !maps.Equal(got, links) {
+		t.Fatalf("the engine's link options %+v", got)
 	}
 }
 

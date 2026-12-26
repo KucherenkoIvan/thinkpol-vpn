@@ -146,6 +146,11 @@ func (c FileConfig) check(inFile, set map[string]bool) error {
 	if len(c.Transports.listed()) == 0 {
 		errs = append(errs, fmt.Errorf("key %q: no transport listed: list any of %s (in the file or with -transports)", "transports", strings.Join(transportNames(), ", ")))
 	}
+	for _, name := range slices.Sorted(maps.Keys(c.Transports)) {
+		if i := c.Transports[name].IdleCheck; i.Min > i.Max {
+			errs = append(errs, fmt.Errorf("key %q: min %v is above max %v (what isn't set is the transport's default)", "transports."+name+".idle_check", i.Min, i.Max))
+		}
+	}
 	if server && c.Server.Ingress == nil && c.Server.Relay == nil && c.Server.Egress == nil {
 		errs = append(errs, fmt.Errorf("key %q: a server with no role listed: list ingress, relay or egress (in the file or with -server.roles)", "server"))
 	}
@@ -205,9 +210,12 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 		return err
 	}
 	cfg.FailClosedAfterCrash = r.Device.FailClosedAfterCrash
-	cfg.LossRedial = map[string]path.LossRedial{}
+	cfg.LinkOptions = map[string]path.LinkOptions{}
 	for name, t := range r.Transports {
-		cfg.LossRedial[name] = path.LossRedial{Off: t.Redial.Off, MinWait: t.Redial.MinWait, MaxPerHour: t.Redial.MaxAttemptsH}
+		cfg.LinkOptions[name] = path.LinkOptions{
+			Timing:     transport.Timing{AnswerSlack: t.AnswerSlack, IdleMin: t.IdleCheck.Min, IdleMax: t.IdleCheck.Max},
+			LossRedial: path.LossRedial{Off: t.Redial.Off, MinWait: t.Redial.MinWait, MaxPerHour: t.Redial.MaxAttemptsH},
+		}
 	}
 	cfg.TransportOptions = r.options
 	return nil

@@ -35,7 +35,8 @@ type Transport interface {
 	// a server's firewall opens for them.
 	Network() string
 	Dialer() Dialer
-	Traits() Traits
+	// DefaultTiming holds where the config sets no other.
+	DefaultTiming() Timing
 	Listen(ctx context.Context, cfg ListenConfig, admission Admission) (Listener, error)
 	// CheckEndpoint, like CheckInbound, also refuses shaping that is invalid or
 	// that the adapter can't honour.
@@ -73,6 +74,9 @@ func NewRegistry(transports ...Transport) (*Registry, error) {
 		if _, dup := r.byName[t.Name()]; dup {
 			return nil, fmt.Errorf("transport: %q registered twice", t.Name())
 		}
+		if err := t.DefaultTiming().check(); err != nil {
+			return nil, fmt.Errorf("transport: %q: %w", t.Name(), err)
+		}
 		r.byName[t.Name()] = t
 	}
 	return r, nil
@@ -81,14 +85,6 @@ func NewRegistry(transports ...Transport) (*Registry, error) {
 func (r *Registry) Get(name string) (Transport, bool) {
 	t, ok := r.byName[name]
 	return t, ok
-}
-
-// Traits are the named transport's, within core's bounds.
-func (r *Registry) Traits(name string) Traits {
-	if t, ok := r.byName[name]; ok {
-		return t.Traits().Bounded()
-	}
-	return Traits{}.Bounded()
 }
 
 func (r *Registry) Names() []string {

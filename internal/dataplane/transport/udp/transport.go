@@ -26,6 +26,13 @@ const MinSecretSize = linksettings.MinSecretSize
 // PPPoE and mobile networks commonly take.
 const DefaultLinkMTU = 1460
 
+// DefaultTiming's (docs/design/path-liveness.md, owner's decision 2).
+const (
+	DefaultAnswerSlack = 0
+	DefaultIdleMin     = 5 * time.Second
+	DefaultIdleMax     = 14 * time.Second
+)
+
 type Options struct {
 	// Control, if set, is called on every socket before it is bound or
 	// connected, e.g. to set a firewall mark so it bypasses the tunnel.
@@ -63,9 +70,8 @@ func (t *Transport) Name() string { return Name }
 
 func (t *Transport) Dialer() transport.Dialer { return t }
 
-// Traits: an idle link is checked often enough to keep a NAT mapping of 15 s.
-func (t *Transport) Traits() transport.Traits {
-	return transport.Traits{IdleMin: 5 * time.Second, IdleMax: 14 * time.Second}
+func (t *Transport) DefaultTiming() transport.Timing {
+	return transport.Timing{AnswerSlack: DefaultAnswerSlack, IdleMin: DefaultIdleMin, IdleMax: DefaultIdleMax}
 }
 
 func (t *Transport) DefaultLinkMTU() int { return DefaultLinkMTU }

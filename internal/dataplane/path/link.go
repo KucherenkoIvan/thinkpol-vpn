@@ -223,10 +223,8 @@ type link struct {
 	upSince    atomic.Int64
 	rtt        atomic.Int64 // smoothed probe round trip
 
-	delay int64 // D (Node.delay)
-	// carried: a packet was sent since the dial loop's last check.
-	carried atomic.Bool
-	idle    Range // I's range, the transport's
+	delay int64 // D: both ends' shaping delay, and the transport's slack
+	idle  Range // I's range, the transport's
 
 	lmu    sync.Mutex
 	lv     liveness
@@ -256,11 +254,13 @@ type link struct {
 // An accepted link that isn't a shapedLink counts as unshaped.
 type shapedLink interface{ Shaping() transport.Shaping }
 
-// delay is D: how much longer than on any network an answer may take. The far
-// end's shaping isn't known here: it is taken to be this end's, as the map sets
-// both ends of a link.
-func (n *Node) delay(transportName string, s transport.Shaping) time.Duration {
-	return 2*s.MaxDelay() + n.opts.Traits(transportName).AnswerWithin
+func (n *Node) slack(transportName string) time.Duration {
+	return n.opts.Links[transportName].Timing.AnswerSlack
+}
+
+// dialTimeout is the longest a dial, and a link never answered, may take.
+func (n *Node) dialTimeout(transportName string) time.Duration {
+	return n.opts.DialTimeout + n.slack(transportName)
 }
 
 // addLink probes the link at once: neither end counts a link as up before an
@@ -272,8 +272,8 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 	}
 	idle := n.opts.Idle
 	if idle == (Range{}) {
-		t := n.opts.Traits(transportName)
-		idle = Range{t.IdleMin, t.IdleMax}
+		t := n.opts.Links[transportName].Timing
+		idle = Range{max(t.IdleMin, transport.MinIdle), max(t.IdleMax, transport.MinIdle)}
 	}
 	l := &link{
 		tl: tl, node: n, dialed: dialed, transport: transportName, endpoint: endpoint,
@@ -281,9 +281,11 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 		done:  make(chan struct{}), upCh: make(chan struct{}), created: now,
 		probes:    make(map[uint64]int64),
 		localPort: portOf(tl.LocalAddr()),
-		delay:     int64(n.delay(transportName, s)),
-		idle:      idle,
-		rand:      n.linkRand(),
+		// The far end's shaping isn't known here: it is taken to be this
+		// end's, as the map sets both ends of a link.
+		delay: int64(2*s.MaxDelay() + n.slack(transportName)),
+		idle:  idle,
+		rand:  n.linkRand(),
 	}
 	l.pace.rate.max = true
 	l.initLiveness(now)
@@ -497,7 +499,6 @@ const wgControlBurst = 4
 
 // send owns b from then on.
 func (l *link) send(b *[]byte) bool {
-	l.carried.Store(true)
 	if wgControlFrame(*b) {
 		return l.enqueue(l.wgControl, b, &l.wgControlQueueFull, &l.node.counters.wgControlQueueFull)
 	}

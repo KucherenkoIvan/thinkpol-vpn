@@ -187,7 +187,7 @@ func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds
 	dp.Device, dp.RouteTable = nil, false
 	dp.Keys, dp.Allowed = first.Keys, first.Allowed
 	dp.Interface, dp.Log = first.Interface, log
-	dp.LossRedial = first.LossRedial
+	dp.LinkOptions = first.LinkOptions
 	// The worker's namespace forwards and SNATs, and the supervisor's
 	// tables confine it, so a server allowing egress is an exit here.
 	dp.Forward = true

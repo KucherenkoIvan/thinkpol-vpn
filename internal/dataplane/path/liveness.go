@@ -123,7 +123,7 @@ func (l *link) responseLocked() int64 {
 }
 
 // answerBy is when a link never answered closes.
-func (l *link) answerBy() int64 { return l.created + int64(l.node.opts.DialTimeout) + l.delay }
+func (l *link) answerBy() int64 { return l.created + int64(l.node.dialTimeout(l.transport)) }
 
 // holdLocked is T: a probe's longest round trip, held at both ends and
 // shaped by both.

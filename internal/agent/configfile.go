@@ -24,7 +24,8 @@ const configFileLimit = 64 << 10
 //     omitzero: a value with no default, or an entry or a section that may
 //     be left out, which `config init` then leaves out: up refuses it empty.
 //   - default: the built-in default, as a flag would give it; every key has
-//     one, empty where the default is "none" or the platform's.
+//     one, empty where the default is "none" or the platform's; none at all
+//     where it is the transport's own (Transport.DefaultTiming).
 //   - enum: the values a string takes. min, max: a number's or a
 //     duration's bounds. check: a named check of a string or of each list
 //     entry (interface, upstream, prefix, rule).
@@ -90,7 +91,7 @@ func (c *TransportsConfig) list(name string) *TransportConfig {
 		*c = TransportsConfig{}
 	}
 	if (*c)[name] == nil {
-		(*c)[name] = newEntry(reflect.TypeFor[*TransportConfig]()).Interface().(*TransportConfig)
+		(*c)[name] = newTransportConfig(name)
 	}
 	return (*c)[name]
 }
@@ -103,11 +104,42 @@ func (c TransportsConfig) listed() map[string]json.RawMessage {
 	return options
 }
 
+func newTransportConfig(name string) *TransportConfig {
+	c := newEntry(reflect.TypeFor[*TransportConfig]()).Interface().(*TransportConfig)
+	if t, ok := buildTransports().Get(name); ok {
+		d := t.DefaultTiming()
+		c.AnswerSlack, c.IdleCheck = d.AnswerSlack, IdleCheck{d.IdleMin, d.IdleMax}
+	}
+	return c
+}
+
 // TransportConfig's redial is path.LossRedial, for a transport that reports a
 // link degraded: of the built-in ones, reality.
 type TransportConfig struct {
-	Redial  Redial          `json:"redial" default:"on" help:"off, or on: a link its transport reports degraded redials its endpoint within the limits below"`
-	Options json.RawMessage `json:"options" default:"{}" help:"the transport's own options (its package's doc), a JSON object over the file's, key by key"`
+	Redial Redial `json:"redial" default:"on" help:"off, or on: a link its transport reports degraded redials its endpoint within the limits below"`
+	// These two are its transport.Timing: the defaults are the transport's.
+	AnswerSlack time.Duration   `json:"answer_slack" min:"0s" max:"30s" help:"how much longer than on any network an answer may take before the link counts as dead, 0s to 30s; the same at both ends of a link"`
+	IdleCheck   IdleCheck       `json:"idle_check"`
+	Options     json.RawMessage `json:"options" default:"{}" help:"the transport's own options (its package's doc), a JSON object over the file's, key by key"`
+}
+
+// IdleCheck's min isn't above its max (FileConfig.check).
+type IdleCheck struct {
+	Min time.Duration `json:"min" min:"5s" max:"10m" help:"the shortest wait before an idle link is checked, 5s to 10m"`
+	Max time.Duration `json:"max" min:"5s" max:"10m" help:"the longest wait before an idle link is checked, 5s to 10m"`
+}
+
+func (c TransportConfig) MarshalJSON() ([]byte, error) {
+	type idle struct {
+		Min string `json:"min"`
+		Max string `json:"max"`
+	}
+	return json.Marshal(struct {
+		Redial      Redial          `json:"redial"`
+		AnswerSlack string          `json:"answer_slack"`
+		IdleCheck   idle            `json:"idle_check"`
+		Options     json.RawMessage `json:"options"`
+	}{c.Redial, c.AnswerSlack.String(), idle{c.IdleCheck.Min.String(), c.IdleCheck.Max.String()}, c.Options})
 }
 
 // Redial is "off" or an object of its limits. In a flag, -<key> takes off or

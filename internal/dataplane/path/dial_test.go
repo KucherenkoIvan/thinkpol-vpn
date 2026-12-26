@@ -298,7 +298,7 @@ func TestReplacementsAreLimited(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
-				f.opts.LossRedial = map[string]path.LossRedial{"one": c.o, "other": {MinWait: time.Second, MaxPerHour: 60}}
+				f.opts.Links = map[string]path.LinkOptions{"one": {LossRedial: c.o}, "other": {LossRedial: path.LossRedial{MinWait: time.Second, MaxPerHour: 60}}}
 				f.verdict = func(string, string, int) transport.Report { return lossy }
 				f.add("A", "B")
 				f.dialEndpoints("A", "B", "one")
@@ -623,7 +623,7 @@ func TestAConnectionReportedDownIsClosed(t *testing.T) {
 // transport has to show.
 func TestHealthIsTheDialingEnds(t *testing.T) {
 	inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
-		f.opts.LossRedial = map[string]path.LossRedial{"one": {Off: true}}
+		f.opts.Links = map[string]path.LinkOptions{"one": {LossRedial: path.LossRedial{Off: true}}}
 		f.verdict = func(string, string, int) transport.Report { return lossy }
 		f.add("A", "B")
 		f.dialEndpoints("A", "B", "one")
@@ -658,7 +658,7 @@ func TestDialsAreSpread(t *testing.T) {
 	})
 	t.Run("replacements", func(t *testing.T) {
 		inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
-			f.opts.LossRedial = map[string]path.LossRedial{"one": {MinWait: 10 * time.Minute, MaxPerHour: 60}}
+			f.opts.Links = map[string]path.LinkOptions{"one": {LossRedial: path.LossRedial{MinWait: 10 * time.Minute, MaxPerHour: 60}}}
 			f.verdict = func(string, string, int) transport.Report { return lossy }
 			f.add("A", "B")
 			f.dialEndpoints("A", "B", "one")

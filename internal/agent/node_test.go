@@ -15,6 +15,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -22,7 +23,11 @@ func testConfig(dir string) Config {
 	c := located(dir)
 	c.Mode, c.LogLevel, c.Interface = ModeDevice, "info", "thinkpol0"
 	c.Connect, c.APISocket, c.RouteScope = true, "/run/thinkpol-api/api.sock", routetable.RouteScopeAll
-	c.LossRedial = map[string]path.LossRedial{"reality": {MinWait: 2 * time.Minute, MaxPerHour: 4}, "udp": {MinWait: 2 * time.Minute, MaxPerHour: 4}}
+	redial := path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}
+	c.LinkOptions = map[string]path.LinkOptions{
+		"reality": {Timing: transport.Timing{IdleMin: 8 * time.Second, IdleMax: 24 * time.Second}, LossRedial: redial},
+		"udp":     {Timing: transport.Timing{IdleMin: 5 * time.Second, IdleMax: 14 * time.Second}, LossRedial: redial},
+	}
 	c.Allowed = everything
 	return c
 }

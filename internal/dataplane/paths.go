@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
-	"slices"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -18,6 +17,21 @@ type PathConfig struct {
 	// (0: none); nil for a link with none set.
 	LinkMTU map[path.NodeID][]int
 	Skipped []SkipDetail
+}
+
+// linkOptions are given, with the transport's own default timing where none is
+// set.
+func linkOptions(reg *transport.Registry, given map[string]path.LinkOptions) map[string]path.LinkOptions {
+	all := map[string]path.LinkOptions{}
+	for _, name := range reg.Names() {
+		o := given[name]
+		if o.Timing == (transport.Timing{}) {
+			t, _ := reg.Get(name)
+			o.Timing = t.DefaultTiming()
+		}
+		all[name] = o
+	}
+	return all
 }
 
 // PathConfigFrom skips what only the map builder rules out: the map's reader
@@ -57,13 +71,6 @@ func (b *pathConfigBuilder) links(links []netmap.Link, reg *transport.Registry) 
 		link := path.Link{Node: path.NodeID(l.Peer)}
 		var mtus []int
 		set := false
-		lastResort := func(e netmap.Endpoint) int {
-			if reg.Traits(e.Transport).LastResort {
-				return 1
-			}
-			return 0
-		}
-		l.Endpoints = slices.SortedStableFunc(slices.Values(l.Endpoints), func(a, b netmap.Endpoint) int { return lastResort(a) - lastResort(b) })
 		for i, e := range l.Endpoints {
 			ep, reason, err := pathEndpoint(e, reg)
 			if err != nil {

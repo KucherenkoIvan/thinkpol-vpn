@@ -1442,10 +1442,12 @@ type lineTransport struct {
 	accepting func()
 }
 
-func (lineTransport) Name() string                                     { return "line" }
-func (lineTransport) Dialer() transport.Dialer                         { return nil }
-func (lineTransport) Overhead(transport.Shaping) int                   { return 0 }
-func (lineTransport) Traits() transport.Traits                         { return transport.Traits{} }
+func (lineTransport) Name() string                   { return "line" }
+func (lineTransport) Dialer() transport.Dialer       { return nil }
+func (lineTransport) Overhead(transport.Shaping) int { return 0 }
+func (lineTransport) DefaultTiming() transport.Timing {
+	return transport.Timing{IdleMin: transport.MinIdle, IdleMax: transport.MinIdle}
+}
 func (lineTransport) Configure(json.RawMessage) error                  { return nil }
 func (lineTransport) Network() string                                  { return "tcp" }
 func (lineTransport) CheckEndpoint(string, transport.DialConfig) error { return nil }

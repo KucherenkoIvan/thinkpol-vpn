@@ -40,18 +40,17 @@ type Options struct {
 	// turns suspect: the probes' smoothed round trip plus four deviations,
 	// clamped to it (default 250 ms–1 s); Max until measured.
 	Response Range
-	// Traits is what the named transport says is normal for its links, dialed and
-	// accepted alike (transport.Registry.Traits).
-	Traits func(transportName string) transport.Traits
-	// Idle, for tests, is I's range in place of every transport's own: a link
-	// that got no answer for I probes.
+	// Links are by transport name, for the links dialed and accepted alike. A
+	// transport's Timing has I's range: a link that got no answer for I probes.
+	Links map[string]LinkOptions
+	// Idle, for tests, is I's range in place of every transport's own.
 	Idle Range
 	// ControlHold is the longest each end's transport may hold a control
 	// frame (default transport.MaxControlHold). A suspect link waits
 	// T = 2·ControlHold + D + R for an answer before it is closed.
 	ControlHold time.Duration
 	// DialTimeout is how long a dial, and a link that was never answered, may
-	// take, besides D (default DefaultDialTimeout).
+	// take, besides the transport's slack (default DefaultDialTimeout).
 	DialTimeout time.Duration
 	// Rand, for tests, is where every link's draws come from. A Rand that fails
 	// panics.
@@ -61,8 +60,6 @@ type Options struct {
 	FollowFor time.Duration
 	// Between dials of one adjacent node (defaults 250 ms and 5 s).
 	RedialMin, RedialMax time.Duration
-	// LossRedial is by transport name.
-	LossRedial map[string]LossRedial
 	// OnLinks is called each time a link comes up or closes, or a neighbor's
 	// traffic moves to another link, on the goroutine that saw it: it must
 	// neither block nor call into the node.
@@ -96,6 +93,12 @@ type Options struct {
 	Log *slog.Logger
 }
 
+// LinkOptions are one transport's.
+type LinkOptions struct {
+	Timing     transport.Timing
+	LossRedial LossRedial
+}
+
 const watchEvery = 500 * time.Millisecond
 
 func (o Options) withDefaults() (Options, error) {
@@ -111,9 +114,6 @@ func (o Options) withDefaults() (Options, error) {
 	}
 	defRange(&o.Burst, Range{500 * time.Millisecond, 1500 * time.Millisecond})
 	defRange(&o.Response, Range{250 * time.Millisecond, time.Second})
-	if o.Traits == nil {
-		o.Traits = func(string) transport.Traits { return transport.Traits{}.Bounded() }
-	}
 	def(&o.ControlHold, transport.MaxControlHold)
 	def(&o.DialTimeout, DefaultDialTimeout)
 	def(&o.FollowFor, o.DialTimeout)
@@ -153,8 +153,7 @@ type Table struct {
 
 type Link struct {
 	Node NodeID
-	// Endpoints are in priority order, last resorts at the end (doc.go,
-	// "Switching").
+	// Endpoints are in priority order (doc.go, "Switching").
 	Endpoints []Endpoint
 }
 

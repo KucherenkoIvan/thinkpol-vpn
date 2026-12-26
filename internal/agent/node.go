@@ -494,7 +494,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		Registry:     reg,
 		Inbound:      DirectInbound(reg),
 		Interface:    n.cfg.Interface,
-		LossRedial:   n.cfg.LossRedial,
+		LinkOptions:  n.cfg.LinkOptions,
 		Log:          log,
 		Blobs:        n.blobs,
 		DNS:          n.cfg.DNS,
@@ -775,7 +775,7 @@ func (n *Node) takeWorkersMap(space netmap.SpaceID, envelope []byte) error {
 func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpaces {
 	return &serverSpaces{
 		sup: sup, reg: reg, trust: n.state.Trust,
-		iface: n.cfg.Interface, lossRedial: n.cfg.LossRedial,
+		iface: n.cfg.Interface, linkOptions: n.cfg.LinkOptions,
 		transportOptions: n.cfg.TransportOptions,
 		dns:              n.cfg.DNS, dnsUpstreams: n.cfg.DNSUpstreams, egressAllowed: n.cfg.EgressAllowed,
 		markDNS:    n.cfg.EgressInterface != "",
@@ -811,7 +811,7 @@ type serverSpaces struct {
 	reg              *transport.Registry
 	trust            netmap.Trust
 	iface            string
-	lossRedial       map[string]path.LossRedial
+	linkOptions      map[string]path.LinkOptions
 	transportOptions map[string]json.RawMessage
 	retryAfter       time.Duration
 	// after nil is time.After; tests move a fake clock with it.
@@ -861,7 +861,7 @@ func (s *serverSpaces) apply() error {
 	e := s.sup.Egress()
 	config, err := WorkerConfig{
 		Keys: s.follow.keys, Trust: s.trust, Map: s.follow.cur.Bytes(), Allowed: s.follow.allowed, Interface: s.iface,
-		LossRedial: s.lossRedial, TransportOptions: s.transportOptions,
+		LinkOptions: s.linkOptions, TransportOptions: s.transportOptions,
 		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e), MarkDNS: s.markDNS,
 	}.Encode()
 	if err != nil {

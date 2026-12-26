@@ -22,7 +22,8 @@ type configKey struct {
 	path  string // dns.upstream
 	flag  string // the path in kebab-case
 	field reflect.StructField
-	index []int // from FileConfig or the transport's entry, for reflect.Value.FieldByIndexErr
+	def   string // as its flag's text; a transport's timings are its own
+	index []int  // from FileConfig or the transport's entry, for reflect.Value.FieldByIndexErr
 	// transport is the name whose entry the key is in, if it is in one.
 	transport string
 	// entry is the listed entry the key belongs to (transports.reality),
@@ -78,7 +79,11 @@ func walkConfig() (keys []configKey, entries []grantEntry) {
 				ft = ft.Elem()
 			}
 			if !isSection(ft) || ft == redialType {
-				keys = append(keys, configKey{path: path, flag: flagName(path), field: f, index: index, entry: e, grant: g, transport: transport})
+				def := f.Tag.Get("default")
+				if ft == durationType && def == "" {
+					def = reflect.ValueOf(newTransportConfig(transport)).Elem().FieldByIndex(index).Interface().(time.Duration).String()
+				}
+				keys = append(keys, configKey{path: path, flag: flagName(path), field: f, def: def, index: index, entry: e, grant: g, transport: transport})
 			}
 			if isSection(ft) {
 				walk(ft, index, path, e, g, transport)
@@ -440,7 +445,7 @@ func BindConfigFlags(fs *flag.FlagSet) *ConfigFlags {
 		fs.Lookup(name).DefValue = def
 	}
 	for _, k := range configKeys() {
-		add(k.flag, "config.json's "+k.path+": "+k.field.Tag.Get("help"), k.field.Tag.Get("default"), k.field.Type.Kind() == reflect.Bool)
+		add(k.flag, "config.json's "+k.path+": "+k.field.Tag.Get("help"), k.def, k.field.Type.Kind() == reflect.Bool)
 	}
 	lists := map[string][]string{}
 	var order []string

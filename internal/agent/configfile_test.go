@@ -17,6 +17,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 )
@@ -129,6 +130,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 				continue
 			}
 			_, def := f.Tag.Lookup("default")
+			def = def || strings.HasPrefix(prefix, "transports.") && ft == durationType // the transport's own
 			switch {
 			case ft.Kind() == reflect.Struct:
 				if ft == reflect.TypeFor[Redial]() {
@@ -168,7 +170,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 	for name := range flags {
 		t.Errorf("flag -%s is no key's", name)
 	}
-	if len(keys) != 23 { // the note's table, each transport's keys counted per transport
+	if len(keys) != 29 { // the note's table, each transport's keys counted per transport
 		t.Errorf("only %d keys walked", len(keys))
 	}
 	// Every default parses (defaultFileConfig panics on one that doesn't)
@@ -197,7 +199,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 				t.Errorf("key %s: the help gives empty a meaning: %v", k.path, err)
 			}
 		}
-		def := k.field.Tag.Get("default")
+		def := k.def
 		switch {
 		case k.field.Type == redialType:
 			if def != "on" { // applyDefaults leaves Off false
@@ -221,7 +223,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 func TestTheNotesSamplesResolve(t *testing.T) {
 	dev := mustResolve(t, deviceSample)
 	if dev.Mode != ModeDevice || dev.RouteScope != routetable.RouteScopeAll || !dev.Defaults.KillSwitch || text(dev.DNSUpstreams) != "192.0.2.53:53" || !dev.FailClosedAfterCrash ||
-		dev.LossRedial["reality"] != (path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}) {
+		dev.LinkOptions["reality"].LossRedial != (path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}) {
 		t.Errorf("device sample: %+v", dev)
 	}
 	if got := dev.TransportOptions; len(got) != 2 || string(got["reality"]) != `{"connect_timeout":"2s"}` || string(got["udp"]) != "{}" {
@@ -262,7 +264,7 @@ func TestATransportsRedialIsThePathLayers(t *testing.T) {
 		"a flag turns it off":     {`{"mode": "tunnel", "transports": {"reality": {}}}`, []string{"-transports.reality.redial", "off"}, off},
 		"a limit's flag turns on": {`{"mode": "tunnel", "transports": {"reality": {"redial": "off"}}}`, []string{"-transports.reality.redial.min-wait", "3m"}, path.LossRedial{MinWait: 3 * time.Minute, MaxPerHour: 4}},
 	} {
-		if got := mustResolve(t, tc.file, tc.args...).LossRedial["reality"]; got != tc.want {
+		if got := mustResolve(t, tc.file, tc.args...).LinkOptions["reality"].LossRedial; got != tc.want {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
 		}
 	}
@@ -290,6 +292,44 @@ func TestConfigPrecedence(t *testing.T) {
 	}
 }
 
+// A transport's timings come from the config, or else from the transport.
+func TestATransportsTimingsAreItsLinks(t *testing.T) {
+	timing := func(slack, lo, hi time.Duration) transport.Timing {
+		return transport.Timing{AnswerSlack: slack, IdleMin: lo, IdleMax: hi}
+	}
+	const file = `{"mode": "tunnel", "transports": {"reality": {}, "udp": {"answer_slack": "8s", "idle_check": {"max": "1m"}}}}`
+	for name, tc := range map[string]struct {
+		file         string
+		args         []string
+		reality, udp transport.Timing
+	}{
+		"the transports' own": {`{"mode": "tunnel", "transports": {"reality": {}, "udp": {}}}`, nil, timing(0, 8*time.Second, 24*time.Second), timing(0, 5*time.Second, 14*time.Second)},
+		"the file's":          {file, nil, timing(0, 8*time.Second, 24*time.Second), timing(8*time.Second, 5*time.Second, time.Minute)},
+		"the flags'": {file, []string{"-transports.udp.answer-slack", "30s", "-transports.udp.idle-check.min", "10m", "-transports.udp.idle-check.max", "10m"},
+			timing(0, 8*time.Second, 24*time.Second), timing(30*time.Second, 10*time.Minute, 10*time.Minute)},
+	} {
+		got := mustResolve(t, tc.file, tc.args...).LinkOptions
+		if got["reality"].Timing != tc.reality || got["udp"].Timing != tc.udp {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	// The keys' bounds are the ones every transport is held to.
+	bounds := map[string][2]time.Duration{
+		"answer_slack": {0, transport.MaxAnswerSlack}, "idle_check.min": {transport.MinIdle, transport.MaxIdle}, "idle_check.max": {transport.MinIdle, transport.MaxIdle},
+	}
+	for _, k := range configKeys() {
+		b, ok := bounds[strings.TrimPrefix(k.path, "transports."+k.transport+".")]
+		if !ok {
+			continue
+		}
+		for tag, want := range map[string]time.Duration{"min": b[0], "max": b[1]} {
+			if got, err := time.ParseDuration(k.field.Tag.Get(tag)); err != nil || got != want {
+				t.Errorf("key %s: %s %v, want %v", k.path, tag, got, want)
+			}
+		}
+	}
+}
+
 // config.json is read strictly: each refusal names the key's path.
 func TestConfigFileIsStrict(t *testing.T) {
 	for name, tc := range map[string]struct{ file, want string }{
@@ -304,6 +344,11 @@ func TestConfigFileIsStrict(t *testing.T) {
 		"unknown nested key":        {`{"mode": "tunnel", "dns": {"upstreams": []}, "transports": {"udp": {}}}`, `unknown key "dns.upstreams"`},
 		"unknown transport":         {`{"mode": "tunnel", "transports": {"tls": {}}}`, `unknown key "transports.tls": this build has reality, udp`},
 		"unknown redial key":        {`{"mode": "tunnel", "transports": {"reality": {"redial": {"wait": "1m"}}}}`, `unknown key "transports.reality.redial.wait"`},
+		"slack too long":            {`{"mode": "tunnel", "transports": {"udp": {"answer_slack": "31s"}}}`, `key "transports.udp.answer_slack": "31s": want a duration from 0s to 30s`},
+		"slack below zero":          {`{"mode": "tunnel", "transports": {"udp": {"answer_slack": "-1s"}}}`, `key "transports.udp.answer_slack": "-1s": want a duration from 0s to 30s`},
+		"idle check too often":      {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"min": "4s"}}}}`, `key "transports.udp.idle_check.min": "4s": want a duration from 5s to 10m0s`},
+		"idle check too rare":       {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"max": "11m"}}}}`, `key "transports.udp.idle_check.max": "11m": want a duration from 5s to 10m0s`},
+		"idle check upside down":    {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"min": "1m"}}}}`, `key "transports.udp.idle_check": min 1m0s is above max 14s`},
 		"duplicate key":             {`{"mode": "tunnel", "mode": "network", "transports": {"udp": {}}}`, `key "mode" given twice`},
 		"duplicate nested key":      {`{"mode": "tunnel", "dns": {"enabled": true, "enabled": false}, "transports": {"udp": {}}}`, `key "dns.enabled" given twice`},
 		"duplicate option":          {`{"mode": "tunnel", "transports": {"reality": {"options": {"coalesce": true, "coalesce": false}}}}`, `key "transports.reality.options.coalesce" given twice`},
@@ -413,7 +458,7 @@ func TestOnlyTheListFlagsGrant(t *testing.T) {
 	}
 	// The flag's list replaces the file's: reality's settings go with it.
 	cfg := mustResolve(t, `{"mode": "tunnel", "transports": {"reality": {"redial": "off"}}}`, "-transports", "udp")
-	if _, ok := cfg.TransportOptions["reality"]; ok || cfg.LossRedial["reality"].Off {
+	if _, ok := cfg.TransportOptions["reality"]; ok || cfg.LinkOptions["reality"].LossRedial.Off {
 		t.Errorf("reality delisted by the flag: %+v", cfg)
 	}
 	// A list flag's entry gets its defaults.
@@ -519,7 +564,7 @@ func TestSettingsOfAConfigPath(t *testing.T) {
 		"a file refused": {`{"mode": "tunnel"}`, nil, nil, "config.json: key \"transports\": no transport listed"},
 		"-no-config": {"", nil, func(c Config) bool {
 			return c.Mode == ModeDevice && c.RouteScope == routetable.RouteScopeAll && reflect.DeepEqual(c.Defaults, DeviceSettings{}) && c.FailClosedAfterCrash && c.DNS &&
-				c.LogLevel == "info" && len(c.TransportOptions) == 2 && c.LossRedial["reality"] == path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}
+				c.LogLevel == "info" && len(c.TransportOptions) == 2 && c.LinkOptions["reality"].LossRedial == path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}
 		}, ""},
 		"-no-config, flags": {"", []string{"-mode", "network", "-transports", "reality", "-log-level", "warn"}, func(c Config) bool {
 			return c.Mode == ModeDevice && c.RouteScope == routetable.RouteScopeOverlay && len(c.TransportOptions) == 1 && c.LogLevel == "warn"

@@ -505,7 +505,7 @@ func (n *Newcomer) askServer(ctx context.Context, j *joining, reg *transport.Reg
 	answers, stopped := make(chan join.Answer, 16), make(chan error, 1)
 	go func() {
 		opts := n.none.tuning.path
-		opts.Log, opts.LossRedial = n.none.logs.Logger, n.none.cfg.LossRedial
+		opts.Log, opts.Links = n.none.logs.Logger, n.none.cfg.LinkOptions
 		stopped <- dataplane.AskToJoin(ctx, reg, j.link, ask, opts, func(a join.Answer) {
 			select {
 			case answers <- a:
@@ -625,7 +625,7 @@ func (n *Newcomer) firstMap(ctx context.Context, l join.Link, keys NodeKeys, a j
 	defer cancel()
 	none := n.none
 	r := &runner{dp: DataPlane{
-		Keys: keys, Registry: reg, Interface: none.cfg.Interface, LossRedial: none.cfg.LossRedial, Log: none.logs.Logger,
+		Keys: keys, Registry: reg, Interface: none.cfg.Interface, LinkOptions: none.cfg.LinkOptions, Log: none.logs.Logger,
 		RouteTable: true, RouteScope: routetable.RouteScopeOverlay, Namespace: none.plat.WorkerHost, Device: &none.plat.DeviceHost,
 		tuning: none.tuning,
 	}}

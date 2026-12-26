@@ -88,9 +88,9 @@ type Config struct {
 	// crash with split tunnel "off" or "domestic-direct" even with
 	// the toggle off (PRD D4, "Crash posture").
 	FailClosedAfterCrash bool
-	// LossRedial is each transport's transports.<name>.redial
-	// (docs/design/link-health.md "The endpoint rule and cooldowns").
-	LossRedial map[string]path.LossRedial
+	// LinkOptions are each transport's transports.<name>.redial, answer_slack and
+	// idle_check (docs/design/link-health.md "Configuration").
+	LinkOptions map[string]path.LinkOptions
 	// TransportOptions are each transport's options, passed unread to its
 	// Configure; ApplySettings checked them.
 	TransportOptions map[string]json.RawMessage

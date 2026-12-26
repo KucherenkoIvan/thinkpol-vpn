@@ -51,12 +51,14 @@ func Transports(o TransportOptions) (*transport.Registry, error) {
 }
 
 // transportNames are the build's transports, sorted.
-func transportNames() []string {
+func transportNames() []string { return buildTransports().Names() }
+
+func buildTransports() *transport.Registry {
 	reg, err := Transports(TransportOptions{})
 	if err != nil {
 		panic(err) // two of the build's transports share a name
 	}
-	return reg.Names()
+	return reg
 }
 
 // TransportConfigError is a transport's refusal of its options, or options for a

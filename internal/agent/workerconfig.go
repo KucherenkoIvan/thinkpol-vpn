@@ -25,7 +25,7 @@ type WorkerConfig struct {
 	// signed map itself.
 	Allowed          Allowed
 	Interface        string
-	LossRedial       map[string]path.LossRedial
+	LinkOptions      map[string]path.LinkOptions
 	TransportOptions map[string]json.RawMessage
 	// The node picks DNSUpstreams (serverSpaces.workerUpstreams); the worker
 	// never falls back to others (docs/design/routing.md "Upstreams").
@@ -42,21 +42,21 @@ const workerConfigVersion = 8
 // workerConfigJSON is the worker socket's own encoding, not a key file's; it
 // changes with workerConfigVersion only.
 type workerConfigJSON struct {
-	Version      int                        `json:"version"`
-	NodeID       string                     `json:"node-id"`
-	MapKey       string                     `json:"map-key"`
-	WireGuardKey string                     `json:"wireguard-key"`
-	SpaceID      string                     `json:"space-id"`
-	SigningKey   string                     `json:"signing-key"`
-	RecoveryKey  string                     `json:"recovery-key"`
-	Map          []byte                     `json:"map"`
-	Allowed      Allowed                    `json:"allowed"`
-	Interface    string                     `json:"interface"`
-	LossRedial   map[string]path.LossRedial `json:"loss-redial"`
-	Options      map[string]json.RawMessage `json:"transport-options"`
-	DNS          bool                       `json:"dns"`
-	DNSUpstreams []netip.AddrPort           `json:"dns-upstreams"`
-	MarkDNS      bool                       `json:"mark-dns"`
+	Version      int                         `json:"version"`
+	NodeID       string                      `json:"node-id"`
+	MapKey       string                      `json:"map-key"`
+	WireGuardKey string                      `json:"wireguard-key"`
+	SpaceID      string                      `json:"space-id"`
+	SigningKey   string                      `json:"signing-key"`
+	RecoveryKey  string                      `json:"recovery-key"`
+	Map          []byte                      `json:"map"`
+	Allowed      Allowed                     `json:"allowed"`
+	Interface    string                      `json:"interface"`
+	LinkOptions  map[string]path.LinkOptions `json:"link-options"`
+	Options      map[string]json.RawMessage  `json:"transport-options"`
+	DNS          bool                        `json:"dns"`
+	DNSUpstreams []netip.AddrPort            `json:"dns-upstreams"`
+	MarkDNS      bool                        `json:"mark-dns"`
 }
 
 // String keeps the keys out of logs.
@@ -76,7 +76,7 @@ func (c WorkerConfig) Encode() ([]byte, error) {
 		Map:          c.Map,
 		Allowed:      c.Allowed,
 		Interface:    c.Interface,
-		LossRedial:   c.LossRedial,
+		LinkOptions:  c.LinkOptions,
 		Options:      c.TransportOptions,
 		DNS:          c.DNS,
 		DNSUpstreams: c.DNSUpstreams,
@@ -124,7 +124,7 @@ func DecodeWorkerConfig(b []byte) (WorkerConfig, error) {
 		return WorkerConfig{}, fmt.Errorf("worker config: bad %w", errors.Join(errs...))
 	}
 	c.Map, c.Allowed, c.Interface = j.Map, j.Allowed, j.Interface
-	c.LossRedial, c.TransportOptions = j.LossRedial, j.Options
+	c.LinkOptions, c.TransportOptions = j.LinkOptions, j.Options
 	c.DNS, c.DNSUpstreams, c.MarkDNS = j.DNS, j.DNSUpstreams, j.MarkDNS
 	return c, nil
 }
