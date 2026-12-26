@@ -16,12 +16,12 @@ branch: ""
 Core carries traffic over a transport that needs seconds for an answer and that neither end can dial at an IP address. Today the map refuses it, and its links are declared dead every minute or two.
 
 ## Decisions
-- **The transport says three things about itself,** and core caps the first two: how long an answer may take (at most 30 s), how rarely an idle link is checked (at most 10 minutes), and whether it is a last resort. The table of idle times by transport name in core goes away: `reality` and `udp` say theirs too.
+- **Two timings per transport, as settings** (owner, 2026-12-26: "proper constants for configurations"): how much longer than usual an answer may take (at most 30 s), and how often an idle link is checked (a range, at most 10 minutes). They are keys under `transports.<name>` in the config, beside `redial`, with bounds and defaults like every other key. The defaults are named constants that each transport declares in one place: `udp` 0 s and 5 to 14 s, `reality` 0 s and 8 to 24 s, as today. The table of idle times by transport name in core goes away.
 - **Whether core believes a link is alive stays core's own judgement,** by the answers it gets. The transport only says what is normal for it.
 - **An endpoint and a listener may have no address.** The transport's own check decides whether it can do without; `udp` and `reality` still refuse.
-- **A last resort is tried after everything else,** whatever the map's order. While it carries the traffic, the other endpoints are tried again at least once a minute, not up to 5 minutes apart.
+- **The map's order of endpoints alone says what is tried first and what last** (owner, 2026-12-26). A transport has no say in it. Going back to an earlier endpoint works as today: at once when the network changes, otherwise up to 5 minutes apart.
 - **Transports are named freely in the config,** not one field each. An unknown name is refused with the names that exist.
-- **The builder takes a transport it doesn't know:** name, no address, settings passed on unread. (thinkpol-admin, same ticket.)
+- **The builder takes a transport it doesn't know:** name, no address, settings passed on unread, in the place where the spec lists it. (thinkpol-admin, same ticket.)
 
 ## Won't handle
 - Joining a space over such a transport, and showing it on the canvas.
@@ -31,7 +31,8 @@ Core carries traffic over a transport that needs seconds for an answer and that 
 
 ## Done when
 - Two nodes over a test transport with answers of 0.8 s, now and then 3 s, keep their link through 20 minutes of idling and of traffic (simulated clock).
-- A fast link that comes back carries the traffic again within 90 s, and nothing is lost in the change.
+- With the slow transport listed last, traffic moves to it when the fast link dies and back when that returns, and nothing is lost in the change back.
+- Both timings can be set in the config and are checked there; a wrong value names its bounds.
 - `udp` and `reality` behave as before: their liveness tests pass unchanged.
 
 ## Notes
@@ -40,3 +41,4 @@ Core carries traffic over a transport that needs seconds for an answer and that 
 
 ## Log
 - 2026-12-26 created and approved (owner)
+- 2026-12-26 the owner went through the design: timings are settings, the map's order decides, no "last resort"
