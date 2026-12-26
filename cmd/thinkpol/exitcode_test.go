@@ -10,6 +10,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
 
 // wrap is err as a command returns it, with context.
@@ -53,6 +54,7 @@ func TestExitCodeMapsEachFailure(t *testing.T) {
 		{wrap(localapi.ErrStartFailed), exitFailure},
 		{wrap(localapi.ErrKillSwitchNotEnforced), exitFailure},
 		{wrap(service.ErrUpdateRunning), exitTempFail},
+		{wrap(trusteddir.ErrLocked), exitTempFail},
 		{wrap(service.ErrNotBack), exitUnavailable},
 		// A failed update that rolled back, the node as it was: 1.
 		{errors.New("update to v2 failed: ...; rolled back"), exitFailure},

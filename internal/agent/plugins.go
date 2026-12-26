@@ -71,10 +71,6 @@ func (p Plugins) Add(ctx context.Context, file, name string, options []byte) (as
 			return "", nil, fmt.Errorf("the options: %w", err)
 		}
 	}
-	config, err := p.config()
-	if err != nil {
-		return "", nil, err
-	}
 	// What is copied is what runs: the file it came from may change any time.
 	fresh := filepath.Join(p.Dir, newPlugin)
 	defer func() { _ = os.Remove(fresh) }()
@@ -90,6 +86,10 @@ func (p Plugins) Add(ctx context.Context, file, name string, options []byte) (as
 		return "", nil, fmt.Errorf("not installed: %q can't be a transport's name (a-z, then also 0-9 and -, 32 at most): give it another with -name", name)
 	case slices.Contains(transportNames(), name):
 		return "", nil, fmt.Errorf("not installed: %s is built into thinkpol: give this one another name with -name", name)
+	}
+	config, err := p.config()
+	if err != nil {
+		return "", nil, err
 	}
 	path := filepath.Join(p.Dir, name)
 	config, err = editTransports(config, func(all transportEntries) {
@@ -179,16 +179,7 @@ func (p Plugins) config() ([]byte, error) {
 	return data, err
 }
 
-// write first has the programs' directory on disk: a config that names a program that
-// a power cut took would stop the node.
 func (p Plugins) write(config []byte) error {
-	dir, err := os.Open(p.Dir)
-	if err != nil {
-		return err
-	}
-	if err := errors.Join(dir.Sync(), dir.Close()); err != nil {
-		return err
-	}
 	d, err := openTrustedDir(filepath.Dir(p.ConfigPath))
 	if err != nil {
 		return err
@@ -267,7 +258,7 @@ func editTransports(config []byte, edit func(transportEntries)) ([]byte, error) 
 		_ = dec.Decode(&value)
 	}
 	entries := transportEntries{}
-	if key != "transports" || json.Unmarshal(value, &entries) != nil {
+	if key != "transports" || json.Unmarshal(value, &entries) != nil || entries == nil {
 		return nil, &ConfigError{fmt.Errorf("key %q: want an object of objects", "transports")}
 	}
 	edit(entries)

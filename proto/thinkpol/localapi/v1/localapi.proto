@@ -710,7 +710,8 @@ message TransportProgram {
   string transport = 1;
   // As the program said when it last ran, empty before that.
   string version = 2;
-  // "running", "starting", or why it doesn't run, a code of Health's programs_down.
+  // "running", why it doesn't run (a code of Health's programs_down), or "not_running":
+  // it is about to start, or the machine has no use for it, being in no space.
   string state = 3;
 }
 

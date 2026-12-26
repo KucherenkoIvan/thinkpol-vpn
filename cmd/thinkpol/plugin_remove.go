@@ -18,7 +18,9 @@ func init() {
 		path:    "plugin remove",
 		args:    "[-socket path] <name>",
 		summary: "remove a transport plugin, after saying which links use it and asking; as root",
-		run:     runPluginRemove,
+		// Ctrl-C at the question ends it.
+		ownsSignals: true,
+		run:         runPluginRemove,
 	})
 }
 

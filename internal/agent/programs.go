@@ -26,7 +26,8 @@ const (
 	trialUID = programUIDBase - 1
 )
 
-// ProgramStatus is a transport's program: running, down for a reason, or neither yet.
+// ProgramStatus is a transport's program: running, down for a reason, or neither while
+// nothing has it run.
 type ProgramStatus struct {
 	Transport string
 	Version   string // as the program said last
@@ -57,12 +58,7 @@ func programUserIDs(paths map[string]string) []uint32 {
 // them does. users nil lets nobody around a tunnel.
 func runPrograms(ctx context.Context, paths map[string]string, log *slog.Logger, r *report, users *programUsers, sink programSink) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
-	r.set(func(r *report) {
-		r.programs = map[string]ProgramStatus{}
-		for name := range paths {
-			r.programs[name] = ProgramStatus{Transport: name}
-		}
-	})
+	r.programsIdle(paths)
 	_ = os.RemoveAll(programsDir) // a killed thinkpol's: another program may have its user now
 	var running sync.WaitGroup
 	for name, uid := range programUIDs(paths) {
@@ -83,7 +79,16 @@ func runPrograms(ctx context.Context, paths map[string]string, log *slog.Logger,
 		}
 		running.Go(func() { p.Keep(ctx, up, down) })
 	}
-	return func() { cancel(); running.Wait() }
+	return func() { cancel(); running.Wait(); r.programsIdle(paths) }
+}
+
+func (p *report) programsIdle(paths map[string]string) {
+	p.set(func(p *report) {
+		p.programs = map[string]ProgramStatus{}
+		for name := range paths {
+			p.programs[name] = ProgramStatus{Transport: name}
+		}
+	})
 }
 
 func (p *report) programRuns(name, version string) {

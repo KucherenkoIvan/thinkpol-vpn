@@ -9,6 +9,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
 
 // BSD sysexits.h's codes, a contract scripts branch on
@@ -38,7 +39,7 @@ var exitCodes = []struct {
 	}},
 	{exitConfig, func(err error) bool { return errors.As(err, new(*agent.ConfigError)) }},
 	{exitTempFail, func(err error) bool {
-		return errors.Is(err, agent.ErrAnotherAgent) || errors.Is(err, service.ErrUpdateRunning)
+		return errors.Is(err, agent.ErrAnotherAgent) || errors.Is(err, service.ErrUpdateRunning) || errors.Is(err, trusteddir.ErrLocked)
 	}},
 	{exitUnavailable, func(err error) bool { return errors.Is(err, service.ErrNotBack) }},
 	{exitNoPerm, func(err error) bool { return errors.As(err, new(*agent.NeedsRootError)) }},

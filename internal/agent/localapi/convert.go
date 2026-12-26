@@ -326,7 +326,7 @@ func programsDown(st agent.Status) []*localapiv1.Skip {
 func programs(st agent.Status) []*localapiv1.TransportProgram {
 	var out []*localapiv1.TransportProgram
 	for _, p := range st.Programs {
-		state := cmp.Or(string(p.Down), "starting")
+		state := cmp.Or(string(p.Down), "not_running")
 		if p.Running {
 			state = "running"
 		}

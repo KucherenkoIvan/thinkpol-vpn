@@ -10,7 +10,8 @@ import (
 )
 
 // ConfigFile is the operator's (docs/design/configuration.md "config.json"),
-// written by hand or by `thinkpol config init`, never by the agent.
+// written by hand, by `thinkpol config init` or by `thinkpol plugin`, never by the
+// agent.
 const ConfigFile = "config.json"
 
 const configFileLimit = 64 << 10

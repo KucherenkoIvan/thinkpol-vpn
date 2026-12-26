@@ -152,3 +152,34 @@ func TestTheStatusSaysWhyAProgramDoesntRun(t *testing.T) {
 		}
 	}
 }
+
+type noSink struct{}
+
+func (noSink) programUp(context.Context, string, program.Dial) error { return nil }
+func (noSink) programDown(string, error)                             {}
+
+// A machine in no space has its programs run only while it asks to join.
+func TestAProgramNoLongerRunIsNotShownAsRunning(t *testing.T) {
+	r := &report{}
+	stop := runPrograms(t.Context(), map[string]string{"pigeon": "/nonexistent"}, slog.New(slog.DiscardHandler), r, nil, noSink{})
+	r.programRuns("pigeon", "3")
+	stop()
+	if got := r.status().Programs; !slices.Equal(got, []ProgramStatus{{Transport: "pigeon"}}) {
+		t.Errorf("programs %+v", got)
+	}
+}
+
+func TestAMachineInNoSpaceShowsItsPrograms(t *testing.T) {
+	cfg := located(configDir(t, nil))
+	if err := ApplySettings(&cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Programs = map[string]string{"pigeon": "/nonexistent"}
+	n, err := PrepareNewcomer(cfg, Logs{}, Platform{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := n.none.report.status().Programs; !slices.Equal(got, []ProgramStatus{{Transport: "pigeon"}}) {
+		t.Errorf("programs %+v", got)
+	}
+}

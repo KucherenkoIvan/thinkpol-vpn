@@ -28,6 +28,8 @@ branch: tp-370-plugin-commands
 - A program of several files: one file is copied. The others go into it (Python's `zipapp`) or are installed for everybody.
 - A machine whose only transport is the plugin: `remove` is refused, since thinkpol wouldn't start. Another transport goes into the config first.
 - A thinkpol run with `-config` or `-data`: the commands know the default places, as the service does. There the file is copied and the config written by hand.
+- Before that next start, a replaced or removed program that ends by itself is started again from what is there: the new file, or none, which the status then says.
+- `remove` while thinkpol runs but doesn't answer: it says so and changes nothing. With thinkpol stopped it works.
 
 ## Done when
 In the lab a machine gets a plugin, runs a link over it, and loses it again, each with one command.

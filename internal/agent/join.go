@@ -204,6 +204,7 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 		version: version, code: join.Code, cancel: func() {}, changed: make(chan struct{}),
 	}
 	n.none.report.killSwitch = KillSwitchStatus{Error: KillSwitchNotApplied}
+	n.none.report.programsIdle(cfg.Programs)
 	j, err := readJoinFile(cfg.DataDir)
 	if err != nil {
 		return nil, &ConfigError{fmt.Errorf("%s: %w; remove it, and join with a new link", filepath.Join(cfg.DataDir, JoinFile), err)}

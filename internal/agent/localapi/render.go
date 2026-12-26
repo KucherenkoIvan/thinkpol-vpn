@@ -223,7 +223,7 @@ func linkText(l *localapiv1.Link, neighborUp bool) string {
 }
 
 // LinksOver are the names of the nodes with a link up over transport. known is false
-// if the service didn't say: st is nil, or without its worker's report.
+// if no data plane says: st is nil, or without its report.
 func LinksOver(st *localapiv1.Status, transport string) (nodes []string, known bool) {
 	names := map[string]string{}
 	for _, p := range st.GetDataPlane().GetPeers() {
@@ -236,7 +236,7 @@ func LinksOver(st *localapiv1.Status, transport string) (nodes []string, known b
 			}
 		}
 	}
-	return nodes, st != nil && st.GetDataPlaneError() == ""
+	return nodes, st.GetDataPlane() != nil
 }
 
 // WritePlugins lists the config's plugins, nil if this user may not read it, and the

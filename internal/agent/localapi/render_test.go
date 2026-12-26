@@ -72,8 +72,8 @@ func TestPluginsAreListedWithTheLinksThatUseThem(t *testing.T) {
 	if nodes, known := LinksOver(st, "pigeon"); !known || strings.Join(nodes, " ") != "server 2" {
 		t.Errorf("links over pigeon: %v, %v", nodes, known)
 	}
-	if _, known := LinksOver(&localapiv1.Status{DataPlaneError: "no_answer"}, "pigeon"); known {
-		t.Error("the links of a worker that doesn't answer are known")
+	if _, known := LinksOver(&localapiv1.Status{}, "pigeon"); known {
+		t.Error("the links of a worker that isn't ready are known")
 	}
 	row := func(installed map[string]string, st *localapiv1.Status, name string) []string {
 		t.Helper()

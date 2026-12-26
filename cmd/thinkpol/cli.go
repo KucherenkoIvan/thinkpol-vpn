@@ -24,7 +24,7 @@ type command struct {
 	args        string // synopsis, e.g. "[-out file] <spec.yaml>"
 	summary     string
 	hidden      bool // left out of the usage listings
-	ownsSignals bool // runs under app.RunWith, which owns SIGINT/SIGTERM
+	ownsSignals bool // its context doesn't end at SIGINT/SIGTERM: app.RunWith takes them, or they kill it
 	run         func(ctx context.Context, e env, args []string) error
 }
 

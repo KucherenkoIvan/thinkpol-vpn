@@ -4485,7 +4485,8 @@ type TransportProgram struct {
 	Transport string                 `protobuf:"bytes,1,opt,name=transport,proto3" json:"transport,omitempty"`
 	// As the program said when it last ran, empty before that.
 	Version string `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
-	// "running", "starting", or why it doesn't run, a code of Health's programs_down.
+	// "running", why it doesn't run (a code of Health's programs_down), or "not_running":
+	// it is about to start, or the machine has no use for it, being in no space.
 	State         string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
