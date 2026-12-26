@@ -220,7 +220,7 @@
 // transport.WriteControl, and if no answer came by T/2 again, to its
 // siblings too (its neighbor's other links, and the next up candidate of
 // every peer and route on its neighbor), which turn suspect themselves.
-// With no answer within T = 2·[Options.ControlHold] + D + R it closes,
+// With no answer within T = 2·[Options.ControlHold] + D + W + R it closes,
 // sending a close notice the far end obeys, and the dialing end opens
 // another ("Switching").
 // So a link dying under traffic is found within S + R + T of its last
@@ -249,14 +249,14 @@
 //
 // D is this end's shaping delay (transport.Shaping.MaxDelay), from the
 // dial config or, on an accepted link, the link itself, doubled: the far
-// end's isn't known here and is taken to be the same. Added to it is the
-// transport's wakeup limit ([LinkOptions]). Today's transports refuse delay
-// shaping and have no wakeup limit by default, so D is 0 on them.
+// end's isn't known here and is taken to be the same. Today's transports
+// refuse delay shaping, so it is 0 on them. W is the transport's wakeup limit
+// ([LinkOptions]), 0 by default.
 //
 // A link never answered probes every 2 s, whatever else it writes, and
 // closes after [Options.DialTimeout] (6 s by default) and the wakeup limit. [Node.Neighbors]
 // lists a dialed node that never gave a link as down once a dial attempt
-// has failed (as with no route) or DialTimeout has passed since the dial
+// has failed (as with no route) or as long has passed since the dial
 // started, whichever comes first, so a dial that
 // never succeeds reads like a link that died; a first dial still waiting
 // for an answer isn't listed before that. The deadline counts from the
@@ -298,7 +298,7 @@
 //
 // Replacing a degraded link and going back are make before break: both ends
 // send on the new link once it was answered, the old one stays open and
-// reading for 10 s, and if the new one closes in that time the old one carries
+// reading for 10 s (and W), and if the new one closes in that time the old one carries
 // on. A follower that dialed the new link sends there until the leader's packets follow; the
 // leader follows a link it accepted once the follower's packets come on it,
 // if that link is newer or its own is suspect. The neighbor counts as up

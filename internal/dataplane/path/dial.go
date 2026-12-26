@@ -17,7 +17,8 @@ const (
 	// connection looked for.
 	checkEvery = 2 * time.Second
 	// overlap is how long the old connection stays open after the traffic moved:
-	// longer than a busy link needs to notice that it is dead.
+	// longer than a busy link needs to notice that it is dead, but for its
+	// transport's wakeup limit, which is added.
 	overlap = 10 * time.Second
 	// An endpoint that failed waits coolMin, doubled for each failure in a row up to
 	// coolMax. Carrying for coolMax ends the row.
@@ -275,7 +276,7 @@ func (d *dialLoop) move(old *link, i int, why string) *link {
 	}
 	old.nb.moveTo(l, old)
 	n.opts.Log.Info("link moved", append(l.logAttrs(n.now()), "from_transport", old.transport, "from_endpoint", old.endpoint, "from_local_port", old.localPort, "why", why)...)
-	t := time.NewTimer(overlap)
+	t := time.NewTimer(overlap + n.wakeupLimit(l.transport))
 	defer t.Stop()
 	select {
 	case <-t.C:

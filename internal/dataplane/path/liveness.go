@@ -126,9 +126,9 @@ func (l *link) responseLocked() int64 {
 func (l *link) answerBy() int64 { return l.created + int64(l.node.dialTimeout(l.transport)) }
 
 // holdLocked is T: a probe's longest round trip, held at both ends and
-// shaped by both.
+// shaped by both, and the transport's wakeup limit.
 func (l *link) holdLocked() int64 {
-	return 2*int64(l.node.opts.ControlHold) + l.delay + l.responseLocked()
+	return 2*int64(l.node.opts.ControlHold) + l.delay + int64(l.node.wakeupLimit(l.transport)) + l.responseLocked()
 }
 
 func (l *link) sampleLocked(rtt int64) {

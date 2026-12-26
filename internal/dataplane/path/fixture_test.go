@@ -2,6 +2,7 @@ package path_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -204,7 +205,7 @@ func (f *fabric) dial(from, to string) {
 	a := f.node(from)
 	a.table.Links = append(a.table.Links, path.Link{Node: id(to), Endpoints: []path.Endpoint{{
 		Transport: memory.Name,
-		Dialer:    silenceable{f: f, from: from, to: to, tr: f.tr},
+		Dialer:    silenceable{f: f, from: from, to: to},
 		Address:   to,
 		Config:    transport.DialConfig{Credential: secret},
 	}}})
@@ -366,11 +367,11 @@ func exchange(a, b *rawBind, toB conn.Endpoint, msg []byte) (aHop, bHop string) 
 type silenceable struct {
 	f        *fabric
 	from, to string
-	tr       *memory.Network
+	tr       *memory.Network // nil: the fabric's
 }
 
 func (d silenceable) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
-	l, err := d.tr.Dial(ctx, endpoint, cfg)
+	l, err := cmp.Or(d.tr, d.f.tr).Dial(ctx, endpoint, cfg)
 	if err != nil {
 		return nil, err
 	}

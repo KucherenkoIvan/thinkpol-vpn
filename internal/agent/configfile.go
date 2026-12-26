@@ -135,18 +135,11 @@ type IdleCheck struct {
 	Max time.Duration `json:"max" min:"5s" max:"10m0s" help:"the longest wait before an idle link is checked, 5s to 10m"`
 }
 
-func (c TransportConfig) MarshalJSON() ([]byte, error) {
-	type idle struct {
+func (c IdleCheck) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
 		Min string `json:"min"`
 		Max string `json:"max"`
-	}
-	return json.Marshal(struct {
-		Program            string          `json:"program,omitzero"`
-		Redial             Redial          `json:"redial"`
-		WakeupLimitSeconds int             `json:"wakeup_limit_seconds"`
-		IdleCheck          idle            `json:"idle_check"`
-		Options            json.RawMessage `json:"options"`
-	}{c.Program, c.Redial, c.WakeupLimitSeconds, idle{c.IdleCheck.Min.String(), c.IdleCheck.Max.String()}, c.Options})
+	}{c.Min.String(), c.Max.String()})
 }
 
 // Redial is "off" or an object of its limits. In a flag, -<key> takes off or
