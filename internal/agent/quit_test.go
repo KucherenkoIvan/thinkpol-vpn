@@ -1,0 +1,213 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+)
+
+// ended is how the node's adapter ended.
+func (d *deviceNode) ended(t *testing.T) error {
+	t.Helper()
+	synctest.Wait()
+	select {
+	case err := <-d.done:
+		d.done <- nil // for the cleanup
+		return err
+	default:
+		t.Fatal("the node runs on")
+		return nil
+	}
+}
+
+// A Quit ends the node from any state it is in, with the kill switch off and gone
+// and the tunnel down, and the next start comes up the same.
+func TestQuitLeavesTheHostAsItWas(t *testing.T) {
+	connect := func(t *testing.T, _ *testSpace, d *deviceNode, _ *memKillSwitches) {
+		if err := d.node.Connect(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		d.tunnel(t, TunnelRunning)
+	}
+	for name, tc := range map[string]struct {
+		opts []deviceOpt
+		in   func(t *testing.T, s *testSpace, d *deviceNode, host *memKillSwitches)
+	}{
+		"connected":    {in: connect},
+		"disconnected": {in: func(*testing.T, *testSpace, *deviceNode, *memKillSwitches) {}},
+		// Its kill switch is in place while the connection is meant up, whatever
+		// the toggle, and here can't be renewed.
+		"split tunnel off, applying fails": {[]deviceOpt{withSplitTunnel(rules.SplitTunnelOff)}, func(t *testing.T, s *testSpace, d *deviceNode, host *memKillSwitches) {
+			connect(t, s, d, host)
+			host.failWith(errors.New("nftables says no"))
+		}},
+		"removed from its space": {in: func(t *testing.T, s *testSpace, d *deviceNode, _ *memKillSwitches) {
+			d.maps <- s.buildWithout(t, 2, s.b)
+			soon(t, func() bool { return d.node.Status().Removed })
+		}},
+		"a server by its map": {in: func(t *testing.T, s *testSpace, d *deviceNode, _ *memKillSwitches) {
+			d.maps <- s.buildWithout(t, 2, s.b)
+			soon(t, func() bool { return d.node.Status().Removed })
+			d.maps <- s.buildBoth(t, 3, func(a, b *netmap.Section) { b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer })
+			soon(t, func() bool { return d.node.Status().ModeMismatch })
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newTestSpace(t)
+				_, reg := memoryRegistry(t)
+				startNode(t, reg, s.a, s.verified(t, 1))
+				host, record := &memKillSwitches{}, &memConnectRecord{}
+				b := startDevice(t, s, reg, false, append(tc.opts, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, p *Platform) { c.Service, p.ConnectRecord = true, record }})...)
+				if err := b.node.SetKillSwitch(context.Background(), true); err != nil {
+					t.Fatal(err)
+				}
+				tc.in(t, s, b, host)
+				if host.rules() == nil {
+					t.Fatal("no kill switch to quit with")
+				}
+
+				gone, cancel := context.WithCancel(context.Background())
+				cancel() // the caller doesn't wait
+				if err := b.node.Quit(gone); err != nil {
+					t.Fatal(err)
+				}
+				if err := b.ended(t); !errors.Is(err, ErrQuit) {
+					t.Fatalf("ended with %v", err)
+				}
+				if host.rules() != nil || b.node.Status().Tunnel == TunnelRunning {
+					t.Errorf("left: kill switch %+v, tunnel %v", host.rules(), b.node.Status().Tunnel)
+				}
+				if up, ok, _ := record.Load(); up || !ok {
+					t.Error("the next start connects")
+				}
+				if p := storedPreferences(t, b.node.cfg); p.KillSwitch == nil || p.GetKillSwitch() {
+					t.Errorf("the next start's preferences: %v", p)
+				}
+				if err := b.node.Quit(gone); !errors.Is(err, ErrNotRunning) {
+					t.Errorf("a second quit: %v", err)
+				}
+			})
+		})
+	}
+}
+
+// What can't be put back keeps the service running: a kill switch that stays would
+// block the machine with nothing left to remove it, so the tunnel stays up too.
+func TestAQuitThatCantLeaveTheHostRunsOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		host := &memKillSwitches{}
+		var failDNS error
+		b := startDevice(t, s, reg, false, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, p *Platform) {
+			c.Service, p.RestoreDNS = true, func() error { return failDNS }
+		}})
+		ctx := context.Background()
+		if err := errors.Join(b.node.SetKillSwitch(ctx, true), b.node.Connect(ctx)); err != nil {
+			t.Fatal(err)
+		}
+		b.tunnel(t, TunnelRunning)
+
+		host.failCloseWith(errors.New("nftables says no"))
+		var stuck *KillSwitchNotEnforcedError
+		if err := b.node.Quit(ctx); !errors.As(err, &stuck) || stuck.Reason != KillSwitchRemoveFailed {
+			t.Fatalf("with a kill switch that stays: %v", err)
+		}
+		b.tunnel(t, TunnelRunning)
+		if up, _, _ := b.node.plat.ConnectRecord.Load(); !up {
+			t.Error("connected, and the next start isn't")
+		}
+
+		host.failCloseWith(nil)
+		failDNS = errors.New("resolved says no")
+		var left *HostNotRestoredError
+		if err := b.node.Quit(ctx); !errors.As(err, &left) || !slices.Equal(left.Left, []string{"dns"}) {
+			t.Fatalf("with a resolver configuration that stays: %v", err)
+		}
+		b.tunnel(t, TunnelStopped)
+		if host.rules() != nil {
+			t.Error("the kill switch stays")
+		}
+
+		failDNS = nil
+		if err := b.node.Quit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.ended(t); !errors.Is(err, ErrQuit) {
+			t.Fatalf("ended with %v", err)
+		}
+	})
+}
+
+// A toggle that a Quit overtakes is for the next start: it puts nothing back on a
+// host nothing would clear.
+func TestAToggleDuringAQuitPutsNothingBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		host := &memKillSwitches{}
+		var quitting atomic.Bool
+		toggled := make(chan error, 1)
+		b := startDevice(t, s, reg, false, withKillSwitch(host, nil), deviceOpt{node: func(n *Node) {
+			n.plat.RestoreDNS = func() error {
+				if quitting.Load() {
+					go func() { toggled <- n.SetKillSwitch(context.Background(), true) }()
+					bubble.Sleep(time.Millisecond) // until the toggle waits for the node
+				}
+				return nil
+			}
+		}})
+		b.tunnel(t, TunnelStopped)
+		quitting.Store(true)
+		if err := b.node.Quit(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-toggled; !errors.Is(err, ErrNotRunning) {
+			t.Errorf("the toggle: %v", err)
+		}
+		if host.rules() != nil {
+			t.Error("a kill switch with no service to remove it")
+		}
+	})
+}
+
+// Whoever waits for an approval quits and goes on with the same link later.
+func TestQuitWhileJoining(t *testing.T) {
+	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
+		quit := func() {
+			t.Helper()
+			if err := m.n.Quit(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-m.done; !errors.Is(err, ErrQuit) {
+				t.Fatalf("ended with %v", err)
+			}
+		}
+		m.start()
+		quit() // no link yet
+		m.start()
+		m.join(s)
+		code := m.reaches(JoinWaiting).Code
+		quit()
+		m.start()
+		if again := m.reaches(JoinWaiting).Code; again != code {
+			t.Errorf("the code was %s, now %s", code, again)
+		}
+		s.publish(s.request())
+		m.reaches(JoinJoined)
+		if err := m.n.Quit(context.Background()); !errors.Is(err, ErrNotRunning) {
+			t.Errorf("once joined: %v", err)
+		}
+		m.joined(s)
+	})
+}

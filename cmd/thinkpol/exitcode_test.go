@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -62,6 +63,35 @@ func TestExitCodeMapsEachFailure(t *testing.T) {
 		if got := exitCode(c.err); got != c.code {
 			t.Errorf("%v: exit %d, want %d", c.err, got, c.code)
 		}
+	}
+}
+
+// The service manager restarts an agent by its exit status: after everything but a
+// member's quit. What ends without an error prints nothing into the crash trace.
+func TestOnlyAQuitEndsTheServiceForGood(t *testing.T) {
+	service := agent.Config{Service: true}
+	failed := errors.New("a failure")
+	for _, c := range []struct {
+		name string
+		cfg  agent.Config
+		err  error
+		code int
+	}{
+		{"a quit", service, wrap(agent.ErrQuit), 0},
+		{"a quit, run by hand", agent.Config{}, agent.ErrQuit, 0},
+		{"a stop", service, nil, 143},
+		{"a stop by a signal", service, context.Canceled, 143},
+		{"a stop, run by hand", agent.Config{}, nil, 0},
+		{"a failure", service, failed, exitFailure},
+	} {
+		if got := exitCode(upEnded(c.cfg, c.err)); got != c.code {
+			t.Errorf("%s: exit %d, want %d", c.name, got, c.code)
+		}
+	}
+	register(command{path: "stopped-for-test", hidden: true, run: func(context.Context, env, []string) error { return upEnded(service, nil) }})
+	t.Cleanup(func() { delete(commands, "stopped-for-test") })
+	if code, stdout, stderr := runCLI(t, "stopped-for-test"); code != 143 || stdout+stderr != "" {
+		t.Errorf("a clean stop: exit %d, said %q", code, stdout+stderr)
 	}
 }
 
