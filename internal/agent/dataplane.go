@@ -215,11 +215,10 @@ type connectRequest struct {
 }
 
 // rulesRequest replaces a device's own rules, or, with transports, which transport
-// goes first to a relay. The goroutine that runs the device
-// calls take once it has the request (a stopped node's caller calls it instead):
-// take stores the choice and returns what the device now runs with, or fails having
-// changed nothing. done
-// must have room for take's error or what enforcing the choice said.
+// goes first to a relay. The goroutine that runs the device calls take once it has
+// the request (a stopped node's caller calls it instead): take stores the choice and
+// returns what the device now runs with, or fails having changed nothing. done must
+// have room for take's error or what enforcing the choice said.
 type rulesRequest struct {
 	take       func() (DeviceSettings, error)
 	transports bool
