@@ -24,7 +24,7 @@ const hostRoot = ""
 func runtimeDirs() []string { return []string{filepath.Join(agent.DefaultDataDir, "run")} }
 
 func hostSystem() System {
-	return SCM{Query: queryService, WaitExit: waitExit, Poll: 100 * time.Millisecond}
+	return SCM{Query: queryService, WaitExit: waitExit, GroupSID: groupSID, Poll: 100 * time.Millisecond}
 }
 
 // HostService is what Windows has of the service, for diag.

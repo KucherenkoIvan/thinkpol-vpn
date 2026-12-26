@@ -106,6 +106,12 @@ func (c *Client) Disconnect(ctx context.Context) (*localapiv1.Status, error) {
 	return sanitized(resp).GetStatus(), nil
 }
 
+// Quit returns once traffic goes direct and the service is about to end.
+func (c *Client) Quit(ctx context.Context) error {
+	_, err := c.api.Quit(ctx, &localapiv1.QuitRequest{})
+	return c.explain(err)
+}
+
 func (c *Client) Spaces(ctx context.Context) ([]*localapiv1.Space, error) {
 	resp, err := c.api.ListSpaces(ctx, &localapiv1.ListSpacesRequest{})
 	if err != nil {
@@ -307,12 +313,14 @@ type clientError struct {
 func (e *clientError) Error() string { return e.msg }
 func (e *clientError) Unwrap() error { return e.err }
 
+const downHint = "`thinkpol start` starts it; if it doesn't stay up, " + agent.ConfigCheckHint
+
 func dialError(path string, err error) error {
 	switch {
 	case errors.Is(err, fs.ErrPermission):
 		return &clientError{fmt.Sprintf("%s (%s)", refusalMsg(ErrPermissionDenied, ""), path), ErrPermissionDenied}
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ECONNREFUSED):
-		return &clientError{fmt.Sprintf("%s (nothing listens at %s): %s", refusalMsg(ErrServiceDown, ""), path, agent.ConfigCheckHint), ErrServiceDown}
+		return &clientError{fmt.Sprintf("%s (nothing listens at %s): %s", refusalMsg(ErrServiceDown, ""), path, downHint), ErrServiceDown}
 	}
 	return fmt.Errorf("connecting to the local API at %s: %w", path, err)
 }
@@ -333,7 +341,7 @@ func (c *Client) explain(err error) error {
 	if st, ok := status.FromError(err); ok {
 		if st.Code() == codes.Unavailable {
 			// It answered Dial and is gone now.
-			return &clientError{refusalMsg(ErrServiceDown, "") + ": " + agent.ConfigCheckHint, ErrServiceDown}
+			return &clientError{refusalMsg(ErrServiceDown, "") + ": " + downHint, ErrServiceDown}
 		}
 		return fmt.Errorf("%s: %s", st.Code(), agent.Sanitize(st.Message()))
 	}

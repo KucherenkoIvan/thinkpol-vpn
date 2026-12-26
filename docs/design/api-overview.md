@@ -8,15 +8,15 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 
 **What exists** (updated 2026-11-22; the findings below are the 2026-10-28 snapshot's).
 
-- **One binary, `thinkpol`, with 27 visible commands and two hidden ones.** There are four groups:
+- **One binary, `thinkpol`, with 29 visible commands and three hidden ones.** There are four groups:
   - the node: `up`, `rollback`;
-  - local API clients: `status`, `connect`, `disconnect`, `spaces`, `mode`, `split-tunnel`, `exit`, `transport`, `address`, `connect-on-boot`, `kill-switch`, `allow-lan`, `join`, `logs`, `diag`;
+  - local API clients: `status`, `connect`, `disconnect`, `quit`, `spaces`, `mode`, `split-tunnel`, `exit`, `transport`, `address`, `connect-on-boot`, `kill-switch`, `allow-lan`, `join`, `logs`, `diag`;
   - the operator's file: `config init|check` (TP-311), `plugin add|list|remove` (TP-370);
-  - the service: `service install|uninstall|update`;
+  - the service: `start`, `service install|uninstall|update`;
   - keys for a map built by hand: `keygen`; the map itself is built with `tpol-admin` (thinkpol-admin).
   
-  Plus `version`, the hidden `worker`, and the hidden `service connect-on-boot`, kept only to refuse with a message (TP-166).
-- **A gRPC local API, `LocalService`, with 18 calls,** over a Unix socket in a directory that only root and the `thinkpol` group can reach. The group may call everything except `TailLogs`. `Diagnose` gives the group its snapshot without the host parts.
+  Plus `version`, the hidden `worker` and `service start-requested` (what the system runs for `start`), and the hidden `service connect-on-boot`, kept only to refuse with a message (TP-166).
+- **A gRPC local API, `LocalService`, with 21 calls,** over a Unix socket in a directory that only root and the `thinkpol` group can reach. The group may call everything except `TailLogs`. `Diagnose` gives the group its snapshot without the host parts.
 - **Configuration is flags and one file, `config.json`** ([configuration](configuration.md#configjson)). Nothing is read from the environment; a member's choices live in `preferences.pb`. A lab node's `thinkpol` also reads the lab variables below. The installed service runs `thinkpol up -service` and sets nothing.
 - **On-disk state:**
   - the [four places](configuration.md#four-places): `config.json`; `space/`; a device's `preferences.pb`, with its `crash-trace`; a device's cache;
@@ -135,6 +135,7 @@ A server's worker gets a private tmpfs mounted at `/run/thinkpol` inside its san
 | `/usr/local/bin/.thinkpol.staged-*`, `.thinkpol.previous.aside` | `service update`, while it runs: the binary being installed (a name of its own), and the older previous while the replaced one is linked in its place | 0700 root; the older previous's | `service update`; removed when it ends, and by the next run after one killed midway |
 | `/etc/systemd/system/thinkpol.service` | `service install` | 0644 | systemd; `service install` warns of one that isn't byte for byte what it writes and writes it over; `service uninstall` removes it without comparing |
 | `/Library/LaunchDaemons/org.thinkpol.agent.plist` (macOS) | same | 0644 | launchd; `service install`, the same way |
+| `/etc/systemd/system/thinkpol-start.socket`, `thinkpol-start@.service`; `/Library/LaunchDaemons/org.thinkpol.start.plist` (macOS) | same | 0644 | the same way; the system holds the socket, `/run/thinkpol-start.sock` or `/private/var/run/org.thinkpol.start.sock`, 0660 for the group |
 | `/etc/systemd/system/thinkpol.service.d/*.conf` (Linux) | no thinkpol command: only an operator, by hand | — | systemd only. `diag` lists drop-ins; thinkpol never changes or removes them |
 | the `thinkpol` group | `service install` | — | the local API's policy |
 
@@ -266,6 +267,7 @@ Every command exits by BSD `sysexits.h` ([verdict](#exit-codes-f4)). One table m
 | 69 | the service isn't running | `service update` that failed and couldn't put the node back as it was (the replaced binary's install failed, or its agent isn't back either: the message says where the replaced binary is); `service_down` (nothing listens at the socket), `not_running` (the service answers, its node doesn't run; a kill switch toggle or a split tunnel is kept for its next start); root's `diag` with the host read but short of the agent's snapshot: `service_not_answering` (something holds the socket and gives no snapshot within a minute), `service_restarted_during_read` (an agent answers once the host was read) |
 | 75 | busy, try again | another agent holds the host (`up`, `rollback`: while the installed service runs, retrying doesn't clear it); another `service update` runs; another `plugin add` or `plugin remove` runs, or waits at its question; `membership_unknown` (the OS didn't say in time whether the caller is in the group) |
 | 77 | permission denied | `permission_denied`, `root_only`; `rollback` and `service install`, `service uninstall` not run as root, and `diag` with no agent answering not run as root, which reads the host itself (`agent.NeedsRootError`, `agent.ErrDiagNeedsRoot`); a named input the caller may not read (`up`'s files as a member). An `EACCES` deep in a command is 1 |
+| 143 | `up -service` stopped, but not by a member's `quit`: silent, and the system starts it again unless it stopped it ([service](../../internal/agent/service/doc.go), "Quit and start") | |
 | 78 | bad configuration | no `config.json` in a space (without `-no-config`), or one or a flag value `up` can't run with (`agent.ConfigError`): `up`, `config check`, `config init`, `service install` |
 
 | Surface | Behaviour |

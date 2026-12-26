@@ -74,8 +74,9 @@ type Node struct {
 	// writes back.
 	rememberMu sync.Mutex
 	choice     bool
-	// ks is used only on the node's goroutine.
-	ks killSwitchKeeper
+	// ks and quit (a Quit was taken) are used only on the node's goroutine.
+	ks   killSwitchKeeper
+	quit bool
 }
 
 // Prepare reads and checks what a node runs from: a node whose map is invalid
@@ -235,7 +236,7 @@ func (n *Node) Disconnect(ctx context.Context) error {
 		return ErrServerMode
 	}
 	n.record(func() bool { return false })
-	taken, err := n.ask(ctx, false)
+	taken, err := n.ask(ctx, connectRequest{})
 	if !taken {
 		select {
 		case <-n.stopped:
@@ -422,17 +423,18 @@ func (n *Node) SetConnectOnBoot(on bool) error {
 }
 
 func (n *Node) request(ctx context.Context, connect bool) error {
-	_, err := n.ask(ctx, connect)
+	_, err := n.ask(ctx, connectRequest{connect: connect})
 	return err
 }
 
-func (n *Node) ask(ctx context.Context, connect bool) (taken bool, err error) {
+func (n *Node) ask(ctx context.Context, req connectRequest) (taken bool, err error) {
 	if n.Mode() == ModeServer {
 		return false, ErrServerMode
 	}
 	done := make(chan error, 1)
+	req.done = done
 	select {
-	case n.requests <- connectRequest{connect: connect, done: done}:
+	case n.requests <- req:
 	case <-n.stopped:
 		return false, ErrNotRunning
 	case <-ctx.Done():
@@ -581,7 +583,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
 	if !n.takeHost(ctx, reg, maps) {
-		return nil
+		return n.ended(nil)
 	}
 	if n.Mode() == ModeServer {
 		return n.runServer(ctx, reg, maps)
@@ -616,16 +618,25 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		killSwitch:         n.enforceKillSwitch,
 		lan:                n.lan,
 		killSwitchRequests: n.killSwitchRequests,
+		dropKillSwitch:     n.dropKillSwitch,
+		leaveHost:          n.leaveHost,
 		programUsers:       users,
 	}
 	chosen := n.settings()
 	dp.Rules, dp.Transports, dp.RouteScope = chosen.Rules, chosen.Transports, chosen.RouteScope
 	dp.tuning = n.tuning
-	return RunDataPlane(ctx, dp)
+	return n.ended(RunDataPlane(ctx, dp))
+}
+
+func (n *Node) ended(err error) error {
+	if n.quit {
+		return ErrQuit
+	}
+	return err
 }
 
 // takeHost puts back what an earlier run left on the host and waits for a map
-// with a section the node runs; false once ctx ends.
+// with a section the node runs; false once ctx ends or the member quit.
 func (n *Node) takeHost(ctx context.Context, reg *transport.Registry, maps <-chan []byte) bool {
 	mismatch := modeMismatch(n.Mode(), n.state.Section.Node.Kind)
 	// The map says the box is a server's, so a device leaves it alone until a
@@ -696,9 +707,9 @@ func (n *Node) restoreHost() {
 }
 
 // awaitSection follows the space's maps until one gives the node a section it
-// runs (true) or ctx ends (false). A node removed while it was down waits here
-// instead of failing, which under a service manager would only restart it over
-// and over.
+// runs (true), or ctx ends or the member quits (false). A node removed while it
+// was down waits here instead of failing, which under a service manager would only
+// restart it over and over.
 func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 	f := mapFollower{log: n.logs.Logger, keys: n.state.Keys, report: &n.report,
 		removedMsg: "waiting for a map that includes it", mode: n.Mode(), allowed: n.cfg.Allowed}
@@ -744,18 +755,16 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 		case req := <-n.rulesRequests:
 			n.takeWaitingRules(ctx, req, f.mismatch)
 		case req := <-n.requests:
-			n.remember(req.connect)
-			var err error
-			switch {
-			case req.connect && n.conn.stopped():
-				err = n.conn.connect(false)
-			case !req.connect && !n.conn.stopped():
-				err = n.conn.disconnect()
-			}
-			logRefused(n.logs.Logger, err)
+			err := n.takeWaitingRequest(ctx, req)
 			keepKillSwitch(ctx, !n.conn.stopped(), false)
 			publish()
+			if req.quit && err == nil {
+				err = n.leaveHost()
+			}
 			req.done <- err
+			if n.quit {
+				return false
+			}
 		case env, ok := <-maps:
 			if !ok {
 				maps = nil
@@ -783,6 +792,23 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 			return true
 		}
 	}
+}
+
+func (n *Node) takeWaitingRequest(ctx context.Context, req connectRequest) (err error) {
+	if req.quit {
+		if err := n.dropKillSwitch(ctx); err != nil {
+			return err
+		}
+	}
+	n.remember(req.connect)
+	switch {
+	case req.connect && n.conn.stopped():
+		err = n.conn.connect(false)
+	case !req.connect && !n.conn.stopped():
+		err = n.conn.disconnect()
+	}
+	logRefused(n.logs.Logger, err)
+	return err
 }
 
 // takeWaitingMap keeps the kill switch at once when a map moves the node into or

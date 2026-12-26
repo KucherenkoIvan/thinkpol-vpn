@@ -36,6 +36,7 @@ commands:
   keygen                   make nodes' keys, for a map built by hand
   mode                     show or set what goes through the space: the internet too (tunnel), or its own machines alone (lan)
   logs                     print the running node's in-memory log (root only)
+  quit                     turn the kill switch off, disconnect this device and end the service, with traffic going direct; it stays down until thinkpol start or the machine's restart
   rollback                 after an agent died: remove what it left on this host (routes, leak guard, DNS changes, the kill switch) and record this boot disconnected; as root, refused (exit 75) while another thinkpol process holds the host
   service connect-on-boot  show or set whether the service connects this device at boot (off by default); setting it needs root
   service install          run this node as a service (systemd, launchd), started at boot; as root
@@ -43,6 +44,7 @@ commands:
   service update           install another thinkpol binary as the service's, keeping the installed one, and put it back unless the agent comes back as it was; as root
   spaces                   list the spaces this node is enrolled in
   split-tunnel             show or set what this device sends into the tunnel
+  start                    start the installed service if it is down; after a quit it comes up disconnected; for the thinkpol group, no root needed
   status                   show the running node's state: tunnel, relays that answer, health, links, peers
   up                       run this node from its keys, map and config.json
   version                  print the version
@@ -59,6 +61,8 @@ Signals. `up` owns SIGINT and SIGTERM: the go-kernel app shuts down gracefully, 
 | `status` | local API `GetStatus` / `WatchStatus` | root, group | status block | `-json` |
 | `connect` | `Connect` | root, group | status block | no |
 | `disconnect` | `Disconnect` | root, group | status block | no |
+| `quit` | `Quit` | root, group | one line | no |
+| `start` | the service manager | root, group | `ok` | no |
 | `spaces` | `ListSpaces` | root, group | one id per line | no |
 | `split-tunnel` | `SetSplitTunnel` | root, group | status block | no |
 | `mode` | `SetRouteScope` | root, group | status block | no |
@@ -144,7 +148,7 @@ Errors that every client can print (`internal/agent/localapi/client.go`, `errors
 
 | Situation | Message (after `thinkpol <cmd>: `) |
 |---|---|
-| nothing listens at the socket | ``the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock): `thinkpol config check`, run as root or an administrator, says whether its settings stop it`` |
+| nothing listens at the socket | ``the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock): `thinkpol start` starts it; if it doesn't stay up, `thinkpol config check`, run as root or an administrator, says whether its settings stop it`` |
 | the socket's directory refuses the caller | `permission denied: the local API at /run/thinkpol-api/api.sock is for root and the members of its group` |
 | a call the caller's level doesn't allow | `permission denied: only root may do that` |
 | a server refusing a device-only call | `this node is a server: it serves its spaces whenever it runs` |
@@ -152,7 +156,7 @@ Errors that every client can print (`internal/agent/localapi/client.go`, `errors
 | a data plane that failed to start | `starting the data plane failed at step "tun"; the service's log has the details` |
 | the socket can't be reached for another reason | `connecting to the local API at /run/thinkpol-api/api.sock: <err>` |
 | a code the client doesn't know (a newer service) | `refused: <code>` |
-| the service stops during a call | ``the thinkpol service is not running: `thinkpol config check`, run as root or an administrator, says whether its settings stop it`` |
+| the service stops during a call | ``the thinkpol service is not running: `thinkpol start` starts it; if it doesn't stay up, `thinkpol config check`, run as root or an administrator, says whether its settings stop it`` |
 | any other gRPC failure | `<grpc code>: <message, sanitized>` |
 
 #### `status`
@@ -521,7 +525,7 @@ alice is in group thinkpol: the local API is theirs from their next login
 installed and started /etc/systemd/system/thinkpol.service (connect-on-boot off)
 ```
 
-The unit it writes (the whole file; thinkpol writes nothing else for the service, though on Linux a systemd drop-in in `/etc/systemd/system/thinkpol.service.d/` can still add settings that thinkpol neither sees nor removes: see [F1](api-overview.md#f1-there-is-no-place-for-a-node-setting-except-the-environment-and-flags)):
+The unit it writes (the whole file; beside it only the start socket's two, `thinkpol-start.socket` and `thinkpol-start@.service`, though on Linux a systemd drop-in in `/etc/systemd/system/thinkpol.service.d/` can still add settings that thinkpol neither sees nor removes: see [F1](api-overview.md#f1-there-is-no-place-for-a-node-setting-except-the-environment-and-flags)):
 
 ```ini
 # Written by thinkpol service install; thinkpol service uninstall removes it.
@@ -538,15 +542,19 @@ ExecStart=/usr/local/bin/thinkpol up -service
 # don't handle it, so never signal the whole unit.
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
+# 0 is a member's quit alone; 143 any other clean stop.
+RestartPreventExitStatus=0
+SuccessExitStatus=143
 RestartSec=5
 KillMode=mixed
 TimeoutStopSec=60
 
 [Install]
 WantedBy=multi-user.target
+Also=thinkpol-start.socket
 ```
 
-The launchd plist carries the same settings: `ProgramArguments` `up -service`, `RunAtLoad`, `KeepAlive`, `ThrottleInterval` 5 and `ExitTimeOut` 60. It has no `StandardOutPath`; since TP-141 a device's has `StandardErrorPath`, its crash trace (a device's unit `StandardError=append:`), and a server's has none ([API overview](api-overview.md#tp-141-a-devices-crash-trace)).
+The launchd plist carries the same settings: `ProgramArguments` `up -service`, `RunAtLoad`, `KeepAlive` unless it exits 0, `ThrottleInterval` 5 and `ExitTimeOut` 60. It has no `StandardOutPath`; since TP-141 a device's has `StandardErrorPath`, its crash trace (a device's unit `StandardError=append:`), and a server's has none ([API overview](api-overview.md#tp-141-a-devices-crash-trace)).
 
 Errors:
 
@@ -645,7 +653,7 @@ Two builds of one version (a `-dirty` one) print `v0.3.0 → v0.3.0 (another bui
 $ sudo thinkpol service update ./thinkpol
 update: v0.2.0 → v0.3.0
   installed and started /etc/systemd/system/thinkpol.service
-update failed: the agent wasn't back as it was within 1m0s: its local API doesn't answer: the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock): `thinkpol config check`, run as root or an administrator, says whether its settings stop it; putting v0.2.0 back
+update failed: the agent wasn't back as it was within 1m0s: its local API doesn't answer: the thinkpol service is not running (nothing listens at /run/thinkpol-api/api.sock): `thinkpol start` starts it; if it doesn't stay up, `thinkpol config check`, run as root or an administrator, says whether its settings stop it; putting v0.2.0 back
   installed and started /etc/systemd/system/thinkpol.service
 thinkpol service update: update to v0.3.0 failed: the agent wasn't back as it was within 1m0s: …; rolled back: the binary it replaced runs again, back as it was
 ```
@@ -755,6 +763,7 @@ Limits: 32 connections and 16 calls per connection. All watchers share one statu
 | `WatchStatus` | server stream | control | `{ interval: Duration }` (unset: 1s; at least 250ms) | stream of `{ status: Status }`, the first at once | — |
 | `Connect` | unary | control | `{}` | `{ status: Status }` once up and the kill switch follows | `server_mode`, `not_running`, `dns_not_protected` (`dns_not_protected:<causes>`), `start_failed:<step>` |
 | `Disconnect` | unary | control | `{}` | `{ status: Status }` once down and the kill switch follows | `server_mode`, `not_running` |
+| `Quit` | unary | control | `{}` | `{}` once traffic goes direct, just before the service ends | `server_mode`, `not_running`, `kill_switch_not_enforced:remove_failed`, `host_not_restored:<what is left>` |
 | `ListSpaces` | unary | control | `{}` | `{ spaces: [ { id, active } ] }` (always one, active) | — |
 | `SetSplitTunnel` | unary | control | `{ split_tunnel: string }` | `{ status: Status }` once the data plane and the kill switch follow | `unknown_split_tunnel`, `split_tunnel_unavailable` (stored anyway), `split_tunnel_not_enforced` (stored, the router keeps the one it had until a retry lays it out), `split_tunnel_incomplete` (stored and in place, the rest of its layout retried), `not_running` (stored for the next start), `server_mode` |
 | `TailLogs` | server stream | admin | `{ lines: uint32 (0: 100), follow: bool }` | stream of `{ lines: [string], missed: uint64 }` | — |

@@ -20,3 +20,7 @@ func HostUpdater(io.Writer, func(context.Context) (AgentState, error), time.Dura
 }
 
 func InstallingUser() string { return "" }
+
+func AnswerStart(context.Context, io.Writer) error { return errors.ErrUnsupported }
+
+func RequestStart(context.Context) error { return errors.ErrUnsupported }

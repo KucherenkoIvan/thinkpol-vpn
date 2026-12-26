@@ -17,6 +17,8 @@ type SCM struct {
 	Query func() (SCMService, error)
 	// WaitExit returns once the process is gone, or after limit.
 	WaitExit func(pid uint32, limit time.Duration)
+	// GroupSID is a local group's.
+	GroupSID func(name string) (string, error)
 	// Poll is how often a stop looks: Windows' notification of a state change
 	// wants a thread that sleeps for it.
 	Poll time.Duration
@@ -59,7 +61,10 @@ const (
 // serviceRights are Windows' default ones without CR, the right to send a control of
 // a service's own, for whoever isn't SYSTEM or an administrator: with it any user
 // could stop the agent for good (controlStopForGood).
-const serviceRights = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLORC;;;IU)(A;;CCLCSWLORC;;;SU)"
+//
+// The group may also start the service, never stop it: a quit goes through the
+// agent, which leaves nothing on the host.
+const serviceRights = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLORC;;;IU)(A;;CCLCSWLORC;;;SU)(A;;CCLCSWRPLORC;;;%s)"
 
 func scmService(d Definition) SCMService {
 	return SCMService{
@@ -103,7 +108,7 @@ func (s SCM) Define(ctx context.Context, run Runner, _ string, d Definition) err
 		"depend=", strings.Join(want.DependsOn, "/"), "obj=", want.Account); err != nil {
 		return err
 	}
-	if _, err := run(ctx, "sc.exe", "sdset", ServiceName, serviceRights); err != nil {
+	if _, err := run(ctx, "sc.exe", "sdset", ServiceName, fmt.Sprintf(serviceRights, d.GroupID)); err != nil {
 		return err
 	}
 	_, err := run(ctx, "sc.exe", "failure", ServiceName, "reset=", fmt.Sprint(want.ResetSeconds),
@@ -203,12 +208,13 @@ func (SCM) Forget(ctx context.Context, run Runner, _ string) error {
 }
 
 // EnsureGroup asks first: net.exe has one exit code for every failure.
-func (SCM) EnsureGroup(ctx context.Context, run Runner, group string) error {
-	if _, err := run(ctx, "net.exe", "localgroup", group); err == nil {
-		return nil
+func (s SCM) EnsureGroup(ctx context.Context, run Runner, group string) (string, error) {
+	if _, err := run(ctx, "net.exe", "localgroup", group); err != nil {
+		if _, err := run(ctx, "net.exe", "localgroup", group, "/add"); err != nil {
+			return "", err
+		}
 	}
-	_, err := run(ctx, "net.exe", "localgroup", group, "/add")
-	return err
+	return s.GroupSID(group)
 }
 
 // AddToGroup looks for the name on a line of its own, which no language changes.

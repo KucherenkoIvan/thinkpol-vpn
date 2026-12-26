@@ -191,7 +191,9 @@ type Newcomer struct {
 	joining *joining // nil: no link
 	// cancel stops the work on joining.
 	cancel  context.CancelFunc
-	changed chan struct{} // closed at the next change of joining
+	changed chan struct{} // closed at the next change of joining, or at a Quit
+	quit    bool
+	stopped chan struct{} // closed once the adapter returned
 }
 
 // PrepareNewcomer's version is this binary's, told to the admin.
@@ -205,7 +207,7 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 	}
 	n := &Newcomer{
 		none:    &Node{cfg: cfg, logs: logs, plat: plat, report: report{mode: cfg.Mode, routeScope: cfg.Defaults.RouteScope}},
-		version: version, code: join.Code, cancel: func() {}, changed: make(chan struct{}),
+		version: version, code: join.Code, cancel: func() {}, changed: make(chan struct{}), stopped: make(chan struct{}),
 	}
 	n.none.report.killSwitch = KillSwitchStatus{Error: KillSwitchNotApplied}
 	n.none.report.programsIdle(cfg.Programs)
@@ -378,28 +380,33 @@ func (n *Newcomer) Adapters() ([]app.Adapter, error) {
 }
 
 func (n *Newcomer) run(ctx context.Context) error {
+	defer close(n.stopped)
 	n.none.logs.Info("this machine is in no space: `thinkpol join <link>` joins one")
 	for {
 		n.mu.Lock()
+		if n.quit {
+			n.mu.Unlock()
+			return ErrQuit
+		}
+		if ctx.Err() != nil { // even if it has just joined: the next start is a node's
+			n.mu.Unlock()
+			return nil
+		}
 		j, changed := n.joining, n.changed
 		if j == nil || j.progress.State.Final() {
 			n.mu.Unlock()
 			select {
 			case <-ctx.Done():
-				return nil
 			case <-changed:
-				continue
 			}
+			continue
 		}
 		work, cancel := context.WithCancel(ctx)
 		n.cancel = cancel
 		n.mu.Unlock()
 		state := n.pursue(work, j)
 		cancel()
-		if ctx.Err() != nil { // even if it has just joined: the next start is a node's
-			return nil
-		}
-		if state == JoinJoined {
+		if state == JoinJoined && ctx.Err() == nil {
 			return ErrJoined
 		}
 	}
@@ -686,7 +693,7 @@ func checkFirstMap(envelope []byte, l join.Link, keys NodeKeys) (*netmap.Map, er
 func (n *Newcomer) save(j *joining, keys NodeKeys, m *netmap.Map) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.joining != j {
+	if n.joining != j || n.quit {
 		return context.Canceled
 	}
 	cfg, log := n.none.cfg, n.none.logs

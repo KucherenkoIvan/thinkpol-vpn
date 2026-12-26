@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,6 +42,8 @@ type Node interface {
 	StopJoin() error
 	HandInMap(envelope []byte) (uint64, error)
 	WatchServers(ctx context.Context, servers []netmap.NodeID, got func(netmap.NodeID, blobs.ServerNews) error) error
+	// Quit returns once the node has ended, which stops this API.
+	Quit(ctx context.Context) error
 }
 
 type Options struct {
@@ -197,11 +200,19 @@ func (s *server) Disconnect(ctx context.Context, _ *localapiv1.DisconnectRequest
 	return &localapiv1.DisconnectResponse{Status: s.status()}, nil
 }
 
+func (s *server) Quit(ctx context.Context, _ *localapiv1.QuitRequest) (*localapiv1.QuitResponse, error) {
+	if err := s.node.Quit(ctx); err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.QuitResponse{}, nil
+}
+
 // nodeError tells a failed start only by its step: the detail went to the node's
 // log.
 func nodeError(err error) error {
 	var se *agent.StartError
 	var ne *agent.KillSwitchNotEnforcedError
+	var left *agent.HostNotRestoredError
 	switch {
 	case errors.Is(err, agent.ErrServerMode):
 		return ErrServerMode
@@ -249,6 +260,8 @@ func nodeError(err error) error {
 		return startFailed(se.Step)
 	case errors.As(err, &ne):
 		return killSwitchNotEnforced(ne.Reason)
+	case errors.As(err, &left):
+		return ErrHostNotRestored.withDetail(strings.Join(left.Left, ", "))
 	}
 	return err
 }

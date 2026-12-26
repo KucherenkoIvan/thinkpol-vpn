@@ -54,9 +54,10 @@
 //     at [PlistPath]), a device's or a server's (see "The definitions"),
 //     0644, replaced atomically: the manager reads it only when started
 //     below;
-//   - stops an installed service, checks the host lock, and (re)starts
-//     it: `systemctl daemon-reload`, `enable` and `restart`; `launchctl
-//     bootstrap`. launchd may refuse a bootstrap with EIO just after the
+//   - writes the start socket's definition beside it ("Quit and start");
+//   - stops an installed service, its start socket first, checks the host
+//     lock, and (re)starts both: `systemctl daemon-reload`, `enable` and
+//     `restart`; `launchctl bootstrap`. launchd may refuse a bootstrap with EIO just after the
 //     job it replaces is gone, and may say EIO of one that loaded the job:
 //     after an EIO, a job `launchctl print` shows counts as started; else
 //     the bootstrap is retried briefly (5 tries), and a print that fails
@@ -153,10 +154,10 @@
 // its connect choice for the boot, so a start in the same boot (after a
 // crash, a restart) comes back as the device was left, whatever
 // connect-on-boot says (package agent, "A device's connection"). Both
-// restart the agent whenever it exits, after [RestartAfterSeconds] seconds,
+// restart the agent unless a member quit, after [RestartAfterSeconds] seconds,
 // without a limit (crash posture: docs/design/security.md "Kill switch"):
 // systemd's Restart=always with StartLimitIntervalSec=0; launchd's KeepAlive
-// with ThrottleInterval. A stop waits [StopTimeoutSeconds] for the agent to
+// (SuccessfulExit false) with ThrottleInterval. A stop waits [StopTimeoutSeconds] for the agent to
 // take its data plane down (TimeoutStopSec, ExitTimeOut).
 //
 // The systemd unit:
@@ -214,6 +215,23 @@
 // install removes the file, after the installed service is stopped, so an
 // agent crashing on the way out doesn't leave one behind.
 //
+// # Quit and start
+//
+// A member's quit (agent.Node.Quit) ends the agent with exit status 0, the one
+// after which the manager leaves the service down until the machine's next start
+// or someone's. Every other clean stop is [ExitStopped], so an agent that a stray
+// SIGTERM ends comes back. An install or an update starts a service that was quit.
+//
+// Starting it takes no root for the members of [Group]. The manager holds a
+// socket only they can open: a systemd socket unit, a launchd job of its own.
+// Each connection runs the hidden `thinkpol service start-requested`, as root,
+// which reads nothing from it, asks the manager to start the service, answers "ok"
+// or why not, and ends ([RequestStart] is the other side). A service that runs is
+// an "ok"; one that is just ending can be too, and then stays down: start it
+// again. A server gets the socket as well. On Windows the group has the right to
+// start the service, not to stop it, and there is no socket; a member who starts
+// it in the middle of an install can make that fail: install again.
+//
 // # Connect-on-boot and drop-ins
 //
 // Connect-on-boot is no longer the definition's: a member of the group
@@ -236,7 +254,7 @@
 // # What uninstall leaves
 //
 // Nothing of the service but its group. It stops the service, disabled
-// (systemctl disable --now; launchd's bootout), and waits for the agent to
+// (systemctl disable --now; launchd's bootout) and with its start socket gone, and waits for the agent to
 // exit (which takes its data plane down: TUN, routes, leak guard, the
 // resolver configuration), then takes the host's agent lock: while an
 // agent still holds it (one run by hand, one the stop didn't end)
@@ -264,7 +282,7 @@
 // past the failure, reporting it as left on the host, and removes the
 // service as below.
 //
-// Then it removes the definition (systemd forgets the unit), the binary,
+// Then it removes the definitions (systemd forgets the units), the binary,
 // the previous one, `tpol` and whatever else updates left beside them, and in the agent's runtime directories (its lock's directory, the local
 // API's) the locks, the boot's connect record and stale sockets, then the
 // directories left empty, and the device's crash trace: the service whose
@@ -345,7 +363,8 @@
 // leaving nothing, before and after a reboot; and a server under systemd
 // (lab TestServiceUninstallAfterAServerCrash): killed while it serves a
 // space's egress, uninstalled at once, leaving none of its supervisor's
-// forwarding, tables, veths or routes. The device's lab test also
+// forwarding, tables, veths or routes. A member's quit and start are lab
+// TestKillSwitchUnderSystemd's "quit". The device's lab test also
 // updates the running, connected agent with `service update`: to another
 // version (back connected and running it, the replaced binary kept as
 // the previous), to a

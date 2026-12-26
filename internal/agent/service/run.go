@@ -14,7 +14,8 @@ const (
 )
 
 // supervise runs the agent until it ends, or until limit after a control asked it
-// to stop. again: Windows is to start the agent again. Only a shutdown and install's,
+// to stop. again: Windows is to start the agent again, unless the member quit (0;
+// ExitStopped). Only a shutdown and install's,
 // update's and uninstall's own stop are meant to last: any other also comes from
 // Windows itself, which stops the services that depend on one it stops.
 func supervise(controls <-chan uint32, stopping func(), limit time.Duration, agent func(context.Context) int) (code int, again bool) {
@@ -27,7 +28,7 @@ func supervise(controls <-chan uint32, stopping func(), limit time.Duration, age
 	for {
 		select {
 		case code := <-ended:
-			return code, again
+			return code, again && code != 0
 		case <-late:
 			return 1, again
 		case c := <-controls:

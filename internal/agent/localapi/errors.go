@@ -66,6 +66,9 @@ var (
 	// ErrNoExit: refused with nothing stored.
 	ErrNoExit         = Error{code: "no_exit"}
 	ErrBadAddressRule = Error{code: "bad_address_rule"}
+	// ErrHostNotRestored: a Quit left something of the node on the host. Its detail
+	// is what (agent.HostNotRestoredError).
+	ErrHostNotRestored = Error{code: "host_not_restored"}
 	// ErrNoSpace: a control that needs a space, on a machine that is in none.
 	ErrNoSpace        = Error{code: "no_space"}
 	ErrAlreadyInSpace = Error{code: "already_in_space"}
@@ -122,6 +125,7 @@ var refusals = []struct {
 	{ErrUnknownRouteScope, codes.InvalidArgument, "no such mode: tunnel or lan", false},
 	{ErrNoExit, codes.FailedPrecondition, "this space gives this device no way out to the internet, so it can't be in mode tunnel", false},
 	{ErrBadAddressRule, codes.InvalidArgument, fmt.Sprintf("not a rule for addresses: want an address or a prefix like 192.0.2.0/24 (IPv4 as IPv4), and direct, tunnel or block; at most %d", rules.MaxLocalRules), false},
+	{ErrHostNotRestored, codes.FailedPrecondition, "some of what the service changed on this machine couldn't be put back (%s), so it runs on, disconnected: try again", true},
 	{ErrNoSpace, codes.FailedPrecondition, "this machine isn't in a space yet: `thinkpol join <link>` joins one", false},
 	{ErrAlreadyInSpace, codes.FailedPrecondition, "this machine is already in a space. To leave it: `thinkpol service uninstall`, delete " +
 		filepath.Join(agent.DefaultDataDir, agent.SpaceDir) + ", then install thinkpol again as the first time", false},

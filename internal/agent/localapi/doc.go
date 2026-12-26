@@ -18,7 +18,8 @@
 //     and what the map held that the node skipped (on a server, as its
 //     worker reports them); on a server, its workers, its uplink and its
 //     public listeners.
-//   - Connect and Disconnect.
+//   - Connect and Disconnect, and Quit, which ends the service
+//     ([agent.Node.Quit]).
 //   - ListSpaces: the enrolled spaces (one per node until a device enrolls
 //     in several, TP-049).
 //   - SetSplitTunnel, SetRouteScope, SetExit, SetAddressRules and SetTransport:
@@ -44,7 +45,7 @@
 // in the same boot comes back as the last Connect or Disconnect left it
 // ([agent.ConnectRecord]). A server
 // serves its spaces whenever it runs: it reports its workers and public
-// listeners and refuses Connect, Disconnect, SetSplitTunnel,
+// listeners and refuses Connect, Disconnect, Quit, SetSplitTunnel,
 // SetRouteScope, SetExit, SetAddressRules, SetTransport, SetConnectOnBoot,
 // SetKillSwitch and SetAllowLAN.
 //
@@ -115,7 +116,7 @@
 // recorded at connect time (SO_PEERCRED and SO_PEERGROUPS on Linux,
 // LOCAL_PEERCRED on macOS), against the call's level ([Policy]): root and
 // the service's own user may do everything; members of the group see the
-// status and the spaces, control the node (Connect, Disconnect), join a space where
+// status and the spaces, control the node (Connect, Disconnect, Quit), join a space where
 // the machine is in none (Join, WatchJoin, StopJoin), set the member's toggles
 // (SetSplitTunnel, SetRouteScope, SetExit, SetAddressRules, SetTransport,
 // SetConnectOnBoot, SetKillSwitch, SetAllowLAN), hand in a map,

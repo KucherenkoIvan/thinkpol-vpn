@@ -23,6 +23,7 @@ const (
 	exitTempFail    = 75 // EX_TEMPFAIL: busy, try again
 	exitNoPerm      = 77 // EX_NOPERM
 	exitConfig      = 78 // EX_CONFIG
+	exitStopped     = service.ExitStopped
 )
 
 // First match wins, and the order is the tie-break: a ConfigError wrapping a
@@ -34,6 +35,7 @@ var exitCodes = []struct {
 	is   func(error) bool
 }{
 	{exitOK, func(err error) bool { return errors.Is(err, flag.ErrHelp) }},
+	{exitStopped, func(err error) bool { return errors.Is(err, errStopped) }},
 	{exitUsage, func(err error) bool {
 		return errors.Is(err, errUsage) || errors.Is(err, errUsagePrinted) || errors.As(err, new(argsError))
 	}},
@@ -60,6 +62,7 @@ var refusalExits = map[string]int{
 	localapi.ErrSplitTunnelIncomplete.Code():  exitFailure,
 	localapi.ErrUnknownSplitTunnel.Code():     exitUsage,
 	localapi.ErrDNSUnprotected.Code():         exitFailure,
+	localapi.ErrHostNotRestored.Code():        exitFailure,
 	localapi.ErrNoSpace.Code():                exitFailure,
 	localapi.ErrAlreadyInSpace.Code():         exitFailure,
 	localapi.ErrNotJoining.Code():             exitFailure,

@@ -64,7 +64,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 	}
 	if agent.OutsideSpace(cfg) {
 		if err := runNewcomer(ctx, cfg, logs, plat, trace); !errors.Is(err, agent.ErrJoined) {
-			return agent.CleanStop(err)
+			return upEnded(cfg, err)
 		}
 		// A start from the files, as any other: joining wrote them.
 		if cfg, err = upConfig("up", e, args); err != nil {
@@ -88,7 +88,23 @@ func runUp(ctx context.Context, e env, args []string) error {
 	if cfg.APISocket != "" {
 		adapters = append(adapters, apiAdapter(cfg, logs, node))
 	}
-	return agent.CleanStop(app.RunWith(ctx, app.Options{Logger: logs.Logger}, adapters...))
+	return upEnded(cfg, app.RunWith(ctx, app.Options{Logger: logs.Logger}, adapters...))
+}
+
+// errStopped is a clean stop under the service that nobody quit: the service
+// manager starts the agent again, unless it is the one that stopped it.
+var errStopped = errors.New("stopped")
+
+// upEnded: under the service only a Quit returns nil (service.ExitStopped).
+func upEnded(cfg agent.Config, err error) error {
+	err = agent.CleanStop(err)
+	switch {
+	case errors.Is(err, agent.ErrQuit):
+		return nil
+	case err == nil && cfg.Service:
+		return errStopped
+	}
+	return err
 }
 
 func apiAdapter(cfg agent.Config, logs agent.Logs, node localapi.Node) app.Adapter {

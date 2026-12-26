@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: [D2, D4, D5, docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: "agent-quit"
+branch: "tp-373-quit-and-start"
 ---
 
 ## Goal
@@ -25,9 +25,15 @@ Quitting thinkpol ends the service, and opening the app starts it again, on macO
 ## Won't handle
 - A server: its operator uses the system's own tools.
 - A `Quit` lost with the caller half-way: the service ends all the same or says it didn't.
+- A start in the moment the service is still ending: it can answer "ok" and the service stays down; start again.
+- Windows: a member's start in the middle of an install can fail the install; install again.
+- An install or an update of a service that was quit starts it.
+- A rollback to a version from before the start socket: that binary leaves the socket's files; installing this one again and uninstalling removes them.
 
 ## Done when
 A member of the group without root quits with the kill switch on: the internet works, nothing of thinkpol is left in the firewall, the routes or DNS, and the service is still down a minute later. `tpol start` has it running, not connected and with the kill switch off, within seconds. A killed agent is still restarted. A user outside the group can do neither.
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress — owner: agent-quit, branch: tp-373-quit-and-start
+- 2026-12-27 built; the labs haven't run yet: `TestKillSwitchUnderSystemd` (its new part `quit`), `TestServiceUnderSystemd`, `TestServiceUninstallAfterAServerCrash`, `TestRollback*`. launchd and Windows are the owner's device steps.

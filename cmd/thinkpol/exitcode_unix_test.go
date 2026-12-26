@@ -44,6 +44,7 @@ func (n *exitNode) change() error { exitNodeChanges.Add(1); return n.err }
 func (n *exitNode) Status() agent.Status                         { return n.st }
 func (n *exitNode) Connect(context.Context) error                { return n.change() }
 func (n *exitNode) Disconnect(context.Context) error             { return n.change() }
+func (n *exitNode) Quit(context.Context) error                   { return n.change() }
 func (n *exitNode) SetSplitTunnel(context.Context, string) error { return n.change() }
 func (n *exitNode) SetExit(context.Context, string) error        { return n.change() }
 func (n *exitNode) SetConnectOnBoot(bool) error                  { return n.change() }
@@ -160,6 +161,8 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"address"}},
 		{path: []string{"address"}, values: []string{"192.0.2.0/24", "block"}, partials: []partial{serverMode,
 			{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},
+		{path: []string{"quit"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchRemoveFailed, removeFailed),
+			{err: &agent.HostNotRestoredError{Left: []string{"dns"}}, code: "host_not_restored"}}},
 		{path: []string{"join"}},
 		{path: []string{"join"}, values: []string{"thinkpol://join/x"}, partials: []partial{serverMode, {err: agent.ErrAlreadyInSpace, code: "already_in_space"}, {err: agent.ErrConfigDiffers, code: "config_differs"}}},
 		{path: []string{"kill-switch"}, values: []string{"on"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
@@ -252,6 +255,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		exitRow{name: "plugin add: missing options", args: []string{"plugin", "add", "-options", "/nonexistent", "/bin/sh"}, code: exitNoInput},
 		exitRow{name: "plugin list: bad arguments", args: []string{"plugin", "list", "now"}, code: exitUsage},
 		exitRow{name: "plugin remove: bad arguments", args: []string{"plugin", "remove"}, code: exitUsage},
+		exitRow{name: "start: bad arguments", args: []string{"start", "now"}, code: exitUsage},
 		exitRow{name: "rollback: bad arguments", args: []string{"rollback", "now"}, code: exitUsage},
 		exitRow{name: "service install: bad arguments", args: []string{"service", "install", "now"}, code: exitUsage},
 		exitRow{name: "service install: a removed flag", args: []string{"service", "install", "-connect-on-boot", "on"}, code: exitUsage, stderr: `thinkpol connect-on-boot \[on\|off\]`},

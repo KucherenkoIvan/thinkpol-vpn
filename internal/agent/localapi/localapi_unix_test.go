@@ -46,6 +46,8 @@ type fakeNode struct {
 	mu         sync.Mutex
 	st         agent.Status
 	connectErr error
+	quitErr    error
+	ended      func()
 	// spacePresetErr is what SetSplitTunnel("space") returns.
 	spacePresetErr error
 	// diag is what Diagnose reports besides the status; host records
@@ -256,6 +258,16 @@ func (n *fakeNode) Disconnect(context.Context) error {
 	return nil
 }
 
+// Quit ends the API's server, as the node's adapter does by returning.
+func (n *fakeNode) Quit(context.Context) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.quitErr == nil {
+		n.ended()
+	}
+	return n.quitErr
+}
+
 // shortTempDir is a temporary directory short enough for a socket path
 // (macOS allows about 104 bytes).
 func shortTempDir(t *testing.T) string {
@@ -297,6 +309,7 @@ func serveGated(t *testing.T, p, gate Policy) *served {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.stop = cancel
+	s.node.ended = cancel
 	srv := NewGRPCServer(ctx, Options{Node: s.node, Logs: s.logs, Log: slog.New(slog.DiscardHandler), Version: testVersion}, p)
 	go func() { s.done <- grpckit.Serve(ctx, srv, l) }()
 	t.Cleanup(func() {
@@ -321,6 +334,42 @@ func dial(t *testing.T, socket string) *Client {
 }
 
 func me() Policy { return Policy{Service: strconv.Itoa(os.Geteuid())} }
+
+// A quit is answered though it ends the server that answers.
+func TestAQuitIsAnswered(t *testing.T) {
+	s := serve(t, me())
+	c := dial(t, s.socket)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		node error
+		want Error
+		said string
+	}{
+		{agent.ErrServerMode, ErrServerMode, ""},
+		{&agent.KillSwitchNotEnforcedError{Reason: agent.KillSwitchRemoveFailed}, ErrKillSwitchNotEnforced, string(agent.KillSwitchRemoveFailed)},
+		{&agent.HostNotRestoredError{Left: []string{"routes", "dns"}}, ErrHostNotRestored, "routes, dns"},
+	} {
+		s.node.mu.Lock()
+		s.node.quitErr = tc.node
+		s.node.mu.Unlock()
+		if err := c.Quit(ctx); !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.said) {
+			t.Errorf("got %v, want %v", err, tc.want)
+		}
+	}
+	s.node.mu.Lock()
+	s.node.quitErr = nil
+	s.node.mu.Unlock()
+	if err := c.Quit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-s.done; err != nil {
+		t.Errorf("the server ended with %v", err)
+	}
+	s.done <- nil // for the cleanup
+	if err := c.Quit(ctx); !errors.Is(err, ErrServiceDown) {
+		t.Errorf("once down: %v", err)
+	}
+}
 
 func TestTheCLIControlsTheNode(t *testing.T) {
 	s := serve(t, me())

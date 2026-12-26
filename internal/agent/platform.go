@@ -122,7 +122,9 @@ func (p Platform) ClearHost() ([]string, error) {
 // what a server's part can tell; a nil Err means none of it is left, whether or
 // not there was any.
 type HostPart struct {
-	What   string
+	What string
+	// name is a device's part in a HostNotRestoredError.
+	name   string
 	Undone []string
 	Err    error
 	server bool
@@ -137,13 +139,17 @@ func (p Platform) clearHost() []HostPart {
 		parts = append(parts, HostPart{What: "a server's leftovers (the spaces' veths, the forwarding its supervisor turned on, its nftables tables)",
 			Undone: undone, Err: err, server: true})
 	}
-	return append(parts,
-		HostPart{What: "the route table's routes and policy rules, and its IPv6 leak guard", Err: p.clearRouteTable()},
-		HostPart{What: "the overlay's routes", Err: p.clearOverlay()},
-		HostPart{What: "the OS's resolver configuration (what a crashed run changed, put back)", Err: p.RestoreDNS()},
-		HostPart{What: "the kill switch (" + firewall.KillSwitchPlace + ")", Err: p.removeKillSwitch()},
-		HostPart{What: "the way around it of the transports' programs", Err: p.PassUsers(nil)},
-	)
+	return append(parts, p.clearDevice()...)
+}
+
+func (p Platform) clearDevice() []HostPart {
+	return []HostPart{
+		{name: "routes", What: "the route table's routes and policy rules, and its IPv6 leak guard", Err: p.clearRouteTable()},
+		{name: "overlay_routes", What: "the overlay's routes", Err: p.clearOverlay()},
+		{name: "dns", What: "the OS's resolver configuration (what a crashed run changed, put back)", Err: p.RestoreDNS()},
+		{name: "kill_switch", What: "the kill switch (" + firewall.KillSwitchPlace + ")", Err: p.removeKillSwitch()},
+		{name: "programs", What: "the way around it of the transports' programs", Err: p.PassUsers(nil)},
+	}
 }
 
 func partsLeft(parts []HostPart) bool {
