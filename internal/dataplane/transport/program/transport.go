@@ -19,13 +19,13 @@ import (
 )
 
 const (
-	// AnswerWithin is the longest a working program takes to answer anything that
+	// answerWithin is the longest a working program takes to answer anything that
 	// doesn't wait for the network.
-	AnswerWithin = 5 * time.Second
+	answerWithin = 5 * time.Second
 	// maxMessage bounds what one message of a program's makes core allocate.
 	maxMessage = 256 << 10
 	// streamWindow bounds what a program can send of a link nobody reads.
-	streamWindow = 1 << 20
+	streamWindow = 64 << 10
 	// maxPackets of maxFrame bytes stay under the 4 MiB gRPC takes by default.
 	maxPackets = 64
 	// linkHeaders are IPv6's and UDP's, which core takes off a link's network MTU.
@@ -122,14 +122,14 @@ func connect(ctx context.Context, c net.Conn) (*grpc.ClientConn, *pluginv1.Descr
 func dialOptions() []grpc.DialOption {
 	return []grpc.DialOption{
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMessage), grpc.MaxCallSendMsgSize(2*maxPackets*transport.MaxPacketSize)),
-		grpc.WithInitialWindowSize(streamWindow), grpc.WithInitialConnWindowSize(4 * streamWindow),
+		grpc.WithInitialWindowSize(streamWindow), grpc.WithInitialConnWindowSize(16 * streamWindow),
 		grpc.WithIdleTimeout(0), // the connection can't be made again
 		grpc.WithDisableServiceConfig(),
 	}
 }
 
 func describe(ctx context.Context, conn *grpc.ClientConn) (*pluginv1.DescribeResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, AnswerWithin)
+	ctx, cancel := context.WithTimeout(ctx, answerWithin)
 	defer cancel()
 	about, err := pluginv1.NewTransportServiceClient(conn).Describe(ctx, &pluginv1.DescribeRequest{})
 	if err != nil {

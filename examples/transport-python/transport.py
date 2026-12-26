@@ -44,7 +44,7 @@ class PassThrough(pb_grpc.TransportServiceServicer):
             yield pb.LinkResponse()  # the link is open
             while True:
                 size = await reader.readexactly(2)
-                yield pb.LinkResponse(packets=[await reader.readexactly(int.from_bytes(size))])
+                yield pb.LinkResponse(packets=[await reader.readexactly(int.from_bytes(size, "big"))])
         except (OSError, asyncio.IncompleteReadError) as e:
             await context.abort(grpc.StatusCode.UNAVAILABLE, f"the connection ended: {e}")
         finally:
@@ -60,12 +60,11 @@ class PassThrough(pb_grpc.TransportServiceServicer):
         def admit(request):
             peers.clear()
             peers.update({hashlib.sha256(p.credential).digest(): p.id for p in request.peers})
-            answers.put_nowait(pb.ListenResponse())
 
         async def connected(reader, writer):
             try:
                 hello = await asyncio.wait_for(reader.readexactly(32), 10)
-            except (OSError, asyncio.IncompleteReadError, TimeoutError):
+            except (OSError, asyncio.IncompleteReadError, asyncio.TimeoutError):
                 hello = None
             if hello not in peers:
                 writer.close()
@@ -87,6 +86,7 @@ class PassThrough(pb_grpc.TransportServiceServicer):
         except OSError as e:
             await context.abort(grpc.StatusCode.UNAVAILABLE, str(e))
         admit(first)
+        answers.put_nowait(pb.ListenResponse())  # it listens
         following = asyncio.create_task(follow())
         try:
             while (answer := await answers.get()) is not None:
@@ -101,7 +101,7 @@ async def send(requests, writer):
     try:
         async for request in requests:
             for packet in request.packets:
-                writer.write(len(packet).to_bytes(2) + packet)
+                writer.write(len(packet).to_bytes(2, "big") + packet)
             await writer.drain()
     finally:
         writer.close()  # ends the reading too
@@ -115,7 +115,8 @@ def host_port(address):
 async def main():
     if os.environ.get("THINKPOL_TRANSPORT_PLUGIN") != "1":
         sys.exit("thinkpol starts this program: see docs/writing-a-transport.md")
-    server = grpc.aio.server()
+    # A small window, that doesn't grow: what waits in it, thinkpol can no longer drop.
+    server = grpc.aio.server(options=[("grpc.http2.lookahead_bytes", 64 << 10), ("grpc.http2.bdp_probe", 0)])
     pb_grpc.add_TransportServiceServicer_to_server(PassThrough(), server)
     path = os.path.join(os.environ["PLUGIN_UNIX_SOCKET_DIR"], "transport.sock")
     server.add_insecure_port("unix:" + path)
@@ -123,7 +124,7 @@ async def main():
     print(f"1|1|unix|{path}|grpc", flush=True)
     # thinkpol holds the other end of standard input for as long as it lives.
     await asyncio.to_thread(sys.stdin.buffer.read)
-    os._exit(0)
+    await server.stop(None)  # ends the calls; Link and Listen close what they opened
 
 
 if __name__ == "__main__":
