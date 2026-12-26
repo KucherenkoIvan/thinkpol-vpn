@@ -32,24 +32,6 @@ func servedAsPlugin() bool {
 	return true
 }
 
-func TestSettingAKeyLeavesTheRestAsItWas(t *testing.T) {
-	const obj = `{"b": {"y": 1, "x": "<&>"}, "a": [1.50, null], "c": 1e3}`
-	for _, tc := range []struct{ key, value, want string }{
-		{"a", `{}`, `{"b":{"y": 1, "x": "<&>"},"a":{},"c":1e3}`},
-		{"d", `2`, `{"b":{"y": 1, "x": "<&>"},"a":[1.50, null],"c":1e3,"d":2}`},
-		{"b", ``, `{"a":[1.50, null],"c":1e3}`},
-		{"d", ``, `{"b":{"y": 1, "x": "<&>"},"a":[1.50, null],"c":1e3}`},
-	} {
-		var value json.RawMessage
-		if tc.value != "" {
-			value = json.RawMessage(tc.value)
-		}
-		if got, err := setKey([]byte(obj), tc.key, value); err != nil || string(got) != tc.want {
-			t.Errorf("%s to %q: %s (%v), want %s", tc.key, tc.value, got, err, tc.want)
-		}
-	}
-}
-
 // pluginHost is a machine with config as its ConfigFile.
 type pluginHost struct {
 	*testing.T
@@ -133,8 +115,8 @@ func TestAPluginIsAddedReplacedAndRemoved(t *testing.T) {
 		t.Errorf("added %s, %v", name, about)
 	}
 	path := filepath.Join(h.Dir, "pigeon")
-	entry := `{"program": "` + path + `", "options": {"key":"<secret>"}}`
-	h.configIs(`{"transports": {"udp": {"redial": "off"}, "pigeon": ` + entry + `}, "mode": "tunnel", "log_level": "debug"}`)
+	entry := `{"options": {"key":"<secret>"}, "program": "` + path + `"}`
+	h.configIs(`{"transports": {"pigeon": ` + entry + `, "udp": {"redial": "off"}}, "mode": "tunnel", "log_level": "debug"}`)
 	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o755 {
 		t.Errorf("%v, %v", fi, err)
 	}
@@ -149,17 +131,17 @@ func TestAPluginIsAddedReplacedAndRemoved(t *testing.T) {
 	if _, _, err := h.Add(t.Context(), h.self, "raven", nil); err != nil {
 		t.Fatal(err)
 	}
-	h.configIs(`{"transports": {"udp": {"redial": "off"}, "pigeon": ` + entry + `, "raven": {"program": "` + filepath.Join(h.Dir, "raven") + `"}}, "mode": "tunnel", "log_level": "debug"}`)
+	h.configIs(`{"transports": {"pigeon": ` + entry + `, "raven": {"program": "` + filepath.Join(h.Dir, "raven") + `"}, "udp": {"redial": "off"}}, "mode": "tunnel", "log_level": "debug"}`)
 
 	before := string(h.read(h.ConfigPath))
-	if _, err := h.Remove("pigeon", func() bool { return false }); err == nil {
+	if err := h.Remove("pigeon", func() bool { return false }); err == nil {
 		t.Error("removed against the answer")
 	}
 	h.configIs(before)
-	if kept, err := h.Remove("pigeon", func() bool { return true }); err != nil || kept != "" {
-		t.Errorf("%q, %v", kept, err)
+	if err := h.Remove("pigeon", func() bool { return true }); err != nil {
+		t.Error(err)
 	}
-	h.configIs(`{"transports": {"udp": {"redial": "off"}, "raven": {"program": "` + filepath.Join(h.Dir, "raven") + `"}}, "mode": "tunnel", "log_level": "debug"}`)
+	h.configIs(`{"transports": {"raven": {"program": "` + filepath.Join(h.Dir, "raven") + `"}, "udp": {"redial": "off"}}, "mode": "tunnel", "log_level": "debug"}`)
 	if got := h.programs(); !slices.Equal(got, []string{"raven"}) {
 		t.Errorf("programs %v", got)
 	}
@@ -203,11 +185,14 @@ func TestAPluginThatCantBeAddedChangesNothing(t *testing.T) {
 }
 
 func TestAPluginOfTheOperatorsOwnKeepsItsFile(t *testing.T) {
-	h := newPluginHost(t, `{"mode": "tunnel", "transports": {"udp": {}, "pigeon": {"program": "/opt/pigeon"}}}`)
-	if kept, err := h.Remove("pigeon", func() bool { return true }); err != nil || kept != "/opt/pigeon" {
-		t.Errorf("%q, %v", kept, err)
+	theirs := filepath.Join(t.TempDir(), "pigeon")
+	h := newPluginHost(t, `{"mode": "tunnel", "transports": {"udp": {}, "pigeon": {"program": "`+theirs+`"}}}`)
+	h.file(theirs, "")
+	if err := h.Remove("pigeon", func() bool { return true }); err != nil {
+		t.Error(err)
 	}
 	h.configIs(`{"mode": "tunnel", "transports": {"udp": {}}}`)
+	h.read(theirs)
 }
 
 // A node without a transport wouldn't start.
@@ -217,7 +202,7 @@ func TestTheOnlyTransportStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := string(h.read(h.ConfigPath))
-	if _, err := h.Remove("pigeon", func() bool { return true }); err == nil {
+	if err := h.Remove("pigeon", func() bool { return true }); err == nil {
 		t.Error("removed")
 	}
 	h.configIs(before)

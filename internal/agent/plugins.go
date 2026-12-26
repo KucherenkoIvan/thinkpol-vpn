@@ -92,13 +92,16 @@ func (p Plugins) Add(ctx context.Context, file, name string, options []byte) (as
 		return "", nil, fmt.Errorf("not installed: %s is built into thinkpol: give this one another name with -name", name)
 	}
 	path := filepath.Join(p.Dir, name)
-	if config, err = editTransport(config, name, func(entry []byte) ([]byte, error) {
-		entry, err := setKey(entry, "program", quoted(path))
-		if err == nil && options != nil {
-			entry, err = setKey(entry, "options", options)
+	config, err = editTransports(config, func(all transportEntries) {
+		if all[name] == nil {
+			all[name] = map[string]json.RawMessage{}
 		}
-		return entry, err
-	}); err != nil {
+		all[name]["program"], _ = json.Marshal(path)
+		if options != nil {
+			all[name]["options"] = options
+		}
+	})
+	if err != nil {
 		return "", nil, fmt.Errorf("not installed: %w", err)
 	}
 	if err := os.Rename(fresh, path); err != nil {
@@ -110,39 +113,36 @@ func (p Plugins) Add(ctx context.Context, file, name string, options []byte) (as
 	return name, about, nil
 }
 
-// Remove asks, takes the transport name out of the config, and then its program away
-// unless it was installed by hand: kept is its path then.
-func (p Plugins) Remove(name string, ask func() bool) (kept string, err error) {
+// Remove asks, takes the transport name out of the config, and then its program away,
+// unless that was installed by hand.
+func (p Plugins) Remove(name string, ask func() bool) error {
 	unlock, err := p.lock()
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer unlock()
 	installed, err := p.Installed()
 	if err != nil {
-		return "", err
+		return err
 	}
 	path, ok := installed[name]
 	switch {
 	case !ok:
-		return "", fmt.Errorf("no plugin %q: `thinkpol plugin list` shows them", name)
+		return fmt.Errorf("no plugin %q: `thinkpol plugin list` shows them", name)
 	case !ask():
-		return "", errors.New("nothing changed")
+		return errors.New("nothing changed")
 	}
 	config, err := p.config()
 	if err == nil {
-		config, err = editTransport(config, name, nil)
+		config, err = editTransports(config, func(all transportEntries) { delete(all, name) })
 	}
 	if err == nil {
 		err = p.write(config)
 	}
-	if err != nil {
-		return "", err
+	if err == nil && filepath.Dir(path) == p.Dir {
+		err = os.RemoveAll(path) // no error if it is gone
 	}
-	if filepath.Dir(path) != p.Dir {
-		return path, nil
-	}
-	return "", os.Remove(path)
+	return err
 }
 
 // lock makes Dir, which the programs' users pass through the data directory to: what
@@ -219,6 +219,7 @@ func (p Plugins) try(ctx context.Context, path string) (*pluginv1.DescribeRespon
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
 	case about == nil:
+		err = fmt.Errorf("it doesn't run as a transport plugin: %w", err)
 		if wrote := bytes.TrimSpace(said.Bytes()); len(wrote) > 0 {
 			err = fmt.Errorf("%w; it wrote:\n%s", err, wrote)
 		}
@@ -227,7 +228,8 @@ func (p Plugins) try(ctx context.Context, path string) (*pluginv1.DescribeRespon
 	return about, nil
 }
 
-// copyProgram copies the bytes alone, not the capabilities or a setuid bit.
+// copyProgram copies the bytes alone, not the capabilities or a setuid bit, over what a
+// killed run left.
 func copyProgram(from, to string) error {
 	if fi, err := os.Stat(from); err != nil {
 		return err
@@ -239,7 +241,7 @@ func copyProgram(from, to string) error {
 		return err
 	}
 	defer func() { _ = in.Close() }()
-	_ = os.Remove(to)                                                     // a killed run's
+	_ = os.Remove(to)
 	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700) //nolint:gosec // it is a program
 	if err != nil {
 		return err
@@ -248,76 +250,43 @@ func copyProgram(from, to string) error {
 	return errors.Join(err, out.Chmod(0o755), out.Sync(), out.Close()) //nolint:gosec // its user runs it
 }
 
-// editTransport is config with name's entry as edit makes it, or without it if edit is
-// nil, and the rest as it was. It is laid out as `config init` does, and one a node
-// would refuse is an error.
-func editTransport(config []byte, name string, edit func(entry []byte) ([]byte, error)) ([]byte, error) {
-	top, err := jsonObject(config)
-	if err != nil {
-		return nil, &ConfigError{fmt.Errorf("%s: %w", ConfigFile, err)}
+type transportEntries map[string]map[string]json.RawMessage
+
+// editTransports is config with its transports as edit leaves them and the rest as it
+// was, laid out as `config init` does. One that a node would refuse is an error.
+func editTransports(config []byte, edit func(transportEntries)) ([]byte, error) {
+	if _, err := jsonObject(config); err != nil {
+		return nil, &ConfigError{err}
 	}
-	transports := cmp.Or(string(top["transports"]), "{}")
-	var entry json.RawMessage
-	if edit != nil {
-		listed, err := jsonObject([]byte(transports))
-		if err != nil {
-			return nil, &ConfigError{fmt.Errorf("key %q: %w", "transports", err)}
-		}
-		if entry, err = edit([]byte(cmp.Or(string(listed[name]), "{}"))); err != nil {
-			return nil, err
-		}
+	dec := json.NewDecoder(bytes.NewReader(config))
+	_, _ = dec.Token()
+	var key json.Token
+	var value json.RawMessage
+	for dec.More() && key != "transports" {
+		key, _ = dec.Token()
+		_ = dec.Decode(&value)
 	}
-	changed, err := setKey([]byte(transports), name, entry)
-	if err == nil {
-		config, err = setKey(config, "transports", changed)
+	entries := transportEntries{}
+	if key != "transports" || json.Unmarshal(value, &entries) != nil {
+		return nil, &ConfigError{fmt.Errorf("key %q: want an object of objects", "transports")}
 	}
-	if err != nil {
+	edit(entries)
+	end := int(dec.InputOffset())
+	var edited, out bytes.Buffer
+	edited.Write(config[:end-len(value)])
+	enc := json.NewEncoder(&edited)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(entries); err != nil {
 		return nil, err
 	}
-	var out bytes.Buffer
-	if err := json.Indent(&out, config, "", "  "); err != nil {
+	edited.Write(config[end:])
+	if err := json.Indent(&out, bytes.TrimSpace(edited.Bytes()), "", "  "); err != nil {
 		return nil, err
 	}
 	out.WriteByte('\n')
 	if out.Len() > configFileLimit {
 		return nil, &ConfigError{fmt.Errorf("%s would be larger than %d bytes", ConfigFile, configFileLimit)}
 	}
-	_, err = configOf(out.Bytes())
+	_, err := configOf(out.Bytes())
 	return out.Bytes(), err
-}
-
-// setKey is the JSON object obj with key's value, or without key if that is nil, and
-// everything else as it was, in its order.
-func setKey(obj []byte, key string, value json.RawMessage) ([]byte, error) {
-	dec := json.NewDecoder(bytes.NewReader(obj))
-	if _, err := dec.Token(); err != nil {
-		return nil, err
-	}
-	var members [][]byte
-	add := func(k string, v []byte) { members = append(members, slices.Concat(quoted(k), []byte(":"), v)) }
-	for dec.More() {
-		k, err := dec.Token()
-		if err != nil {
-			return nil, err
-		}
-		var v json.RawMessage
-		if err := dec.Decode(&v); err != nil {
-			return nil, err
-		}
-		if k == key {
-			v, value = value, nil
-		}
-		if v != nil {
-			add(k.(string), v)
-		}
-	}
-	if value != nil {
-		add(key, value)
-	}
-	return slices.Concat([]byte("{"), bytes.Join(members, []byte(",")), []byte("}")), nil
-}
-
-func quoted(s string) json.RawMessage {
-	b, _ := json.Marshal(s) // a string always has one
-	return b
 }

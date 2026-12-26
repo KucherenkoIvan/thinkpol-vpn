@@ -63,8 +63,7 @@ func TestPluginsAreListedWithTheLinksThatUseThem(t *testing.T) {
 		return ls
 	}
 	st := &localapiv1.Status{
-		Programs: []*localapiv1.TransportProgram{{Transport: "gone", Version: "1", Running: true}, {Transport: "owl"}, {Transport: "pigeon", Version: "7", Running: true}},
-		Health:   &localapiv1.Health{ProgramsDown: []*localapiv1.Skip{{Item: "owl", Reason: "exited"}}},
+		Programs: []*localapiv1.TransportProgram{{Transport: "gone", Version: "1", State: "running"}, {Transport: "owl", State: "exited"}, {Transport: "pigeon", Version: "7", State: "running"}},
 		DataPlane: &localapiv1.DataPlane{
 			Peers:     []*localapiv1.Peer{{NodeId: "1", Name: "server"}},
 			Neighbors: []*localapiv1.Neighbor{{NodeId: "1", Links: links(true)}, {NodeId: "2", Links: links(true)}, {NodeId: "3", Links: links(false)}},

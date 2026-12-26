@@ -246,10 +246,6 @@ func WritePlugins(w io.Writer, installed map[string]string, st *localapiv1.Statu
 	for _, p := range st.GetPrograms() {
 		running[p.GetTransport()] = p
 	}
-	why := map[string]string{}
-	for _, p := range st.GetHealth().GetProgramsDown() {
-		why[p.GetItem()] = p.GetReason()
-	}
 	all := maps.Clone(running)
 	for name := range installed {
 		all[name] = running[name]
@@ -261,16 +257,12 @@ func WritePlugins(w io.Writer, installed map[string]string, st *localapiv1.Statu
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "NAME\tVERSION\tSTATE\tLINKS")
 	for _, name := range slices.Sorted(maps.Keys(all)) {
-		p, state := all[name], "starting"
+		p, state := all[name], all[name].GetState()
 		switch {
 		case st == nil:
 			state = "thinkpol isn't running"
 		case p == nil:
 			state = "added, runs once thinkpol restarts"
-		case p.GetRunning():
-			state = "running"
-		case why[name] != "":
-			state = "down: " + why[name]
 		}
 		if _, in := installed[name]; !in && installed != nil {
 			state += ", removed once thinkpol restarts"

@@ -1,6 +1,7 @@
 package localapi
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -325,7 +326,11 @@ func programsDown(st agent.Status) []*localapiv1.Skip {
 func programs(st agent.Status) []*localapiv1.TransportProgram {
 	var out []*localapiv1.TransportProgram
 	for _, p := range st.Programs {
-		out = append(out, &localapiv1.TransportProgram{Transport: p.Transport, Version: p.Version, Running: p.Running})
+		state := cmp.Or(string(p.Down), "starting")
+		if p.Running {
+			state = "running"
+		}
+		out = append(out, &localapiv1.TransportProgram{Transport: p.Transport, Version: p.Version, State: state})
 	}
 	return out
 }

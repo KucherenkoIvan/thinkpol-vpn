@@ -4485,8 +4485,8 @@ type TransportProgram struct {
 	Transport string                 `protobuf:"bytes,1,opt,name=transport,proto3" json:"transport,omitempty"`
 	// As the program said when it last ran, empty before that.
 	Version string `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
-	// Not running, it is in Health's programs_down with why, or hasn't started yet.
-	Running       bool `protobuf:"varint,3,opt,name=running,proto3" json:"running,omitempty"`
+	// "running", "starting", or why it doesn't run, a code of Health's programs_down.
+	State         string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4535,11 +4535,11 @@ func (x *TransportProgram) GetVersion() string {
 	return ""
 }
 
-func (x *TransportProgram) GetRunning() bool {
+func (x *TransportProgram) GetState() string {
 	if x != nil {
-		return x.Running
+		return x.State
 	}
-	return false
+	return ""
 }
 
 // Reach counts a device's relays: the nodes it links to itself.
@@ -6142,11 +6142,11 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"routeScope\x121\n" +
 	"\x05reach\x18\x16 \x01(\v2\x1b.thinkpol.localapi.v1.ReachR\x05reach\x12(\n" +
 	"\x10data_plane_error\x18\x17 \x01(\tR\x0edataPlaneError\x12B\n" +
-	"\bprograms\x18\x18 \x03(\v2&.thinkpol.localapi.v1.TransportProgramR\bprograms\"d\n" +
+	"\bprograms\x18\x18 \x03(\v2&.thinkpol.localapi.v1.TransportProgramR\bprograms\"`\n" +
 	"\x10TransportProgram\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\tR\aversion\x12\x18\n" +
-	"\arunning\x18\x03 \x01(\bR\arunning\"N\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12\x14\n" +
+	"\x05state\x18\x03 \x01(\tR\x05state\"N\n" +
 	"\x05Reach\x12\x1b\n" +
 	"\trelays_up\x18\x01 \x01(\rR\brelaysUp\x12\x16\n" +
 	"\x06relays\x18\x02 \x01(\rR\x06relays\x12\x10\n" +

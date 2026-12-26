@@ -710,8 +710,8 @@ message TransportProgram {
   string transport = 1;
   // As the program said when it last ran, empty before that.
   string version = 2;
-  // Not running, it is in Health's programs_down with why, or hasn't started yet.
-  bool running = 3;
+  // "running", "starting", or why it doesn't run, a code of Health's programs_down.
+  string state = 3;
 }
 
 // Reach counts a device's relays: the nodes it links to itself.

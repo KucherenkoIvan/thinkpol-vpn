@@ -29,24 +29,19 @@ func runPluginRemove(ctx context.Context, e env, args []string) error {
 		return err
 	}
 	name := cmd.Arg(0)
-	kept, err := agent.HostPlugins().Remove(name, func() bool { return confirm(e, linksText(st, name)+" Remove it? [y/N] ") })
+	err = agent.HostPlugins().Remove(name, func() bool { return confirm(e, linksText(st, name)+" Remove it? [y/N] ") })
 	if err != nil {
 		return err
 	}
-	if kept != "" {
-		kept = "\nIts program stays, as it wasn't put there by `thinkpol plugin add`: " + kept
-	}
-	_, err = fmt.Fprintf(e.stdout, "%s is removed. It runs until thinkpol restarts: %s.%s\n", name, howToRestart, kept)
+	_, err = fmt.Fprintf(e.stdout, "%s is removed. It runs until thinkpol restarts: %s.\n", name, howToRestart)
 	return err
 }
 
 func linksText(st *localapiv1.Status, name string) string {
 	nodes, known := localapi.LinksOver(st, name)
 	switch {
-	case st == nil:
-		return "thinkpol isn't running, so no link uses " + name + " now."
 	case !known:
-		return "The links over " + name + " aren't known now; they would go down."
+		return "thinkpol doesn't say which links use " + name + " now; they go down."
 	case len(nodes) == 0:
 		return "No link uses " + name + " now."
 	}
