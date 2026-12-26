@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/checksum"
+	ipsum "github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/checksum"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -122,7 +122,7 @@ func finPacket(src, dst netip.Addr) []byte {
 	clear(p[24:])
 	p[27], p[31] = 1, 1 // sequence and acknowledgement numbers
 	p[32], p[33], p[34] = 5<<4, finAck, 1
-	checksum.Fix(p)
+	ipsum.Fix(p)
 	return p
 }
 
