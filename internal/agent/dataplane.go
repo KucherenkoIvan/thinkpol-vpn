@@ -591,6 +591,7 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 // changeScope brings a data plane that is meant up down and up again. The kill
 // switch, whatever its toggle, refuses everything meanwhile: with the tunnel's
 // routes gone, traffic for the space's machines too would leave in the clear.
+// After a start that fails it is as meant for the new scope.
 func (r *runner) changeScope(ctx context.Context, scope routetable.RouteScope) error {
 	if r.conn.stopped() || r.follow.out() {
 		r.dp.RouteScope = scope

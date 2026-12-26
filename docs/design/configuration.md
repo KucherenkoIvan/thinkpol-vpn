@@ -146,7 +146,7 @@ What the member chose on this device: binary protobuf, written whole and atomica
 | `address_rules` | `thinkpol address <prefix> direct\|tunnel\|block\|remove` | none |
 
 - **`split_tunnel`:** `space` is what the space's rules say. `off` sends everything but the local ranges into the tunnel. `domestic-direct` is `off` with the space's domestic list going direct: the home country's, also for a member travelling abroad, which is a known limitation.
-- **`address_rules`** go ahead of the split tunnel, the first that matches decides. Once the member has set one, the list stands in for `config.json`'s `device.defaults.routing_rules`, empty too. `tunnel` is the chain the split tunnels use; without one it blocks.
+- **`address_rules`** go ahead of the split tunnel, the first that matches decides. Once the member has set one, the list stands in for `config.json`'s `device.defaults.routing_rules`, empty too. `tunnel` is the exit in use: the chain of the split tunnel's default rule, else the presets'; without one it blocks. In a space without rules what no rule names stays direct.
 - **A newer binary's choices survive an older one:** the service edits the message as it read it, so a field it doesn't know stays in the file. A `split_tunnel` it doesn't know runs as `off`, with nothing around the tunnel; an unknown `route_scope` is everything, an unknown address action blocks.
 - **A file that doesn't decode stops the start** (78): read as no choices, it could turn the kill switch off. Removing it puts every choice back to its default.
 
@@ -162,7 +162,7 @@ What the member chose on this device: binary protobuf, written whole and atomica
 | `config.json` | at the next start of `up`; SIGHUP re-reads only the map |
 | `split-tunnel` | at once: the call returns once the node stored it and its data plane follows it. A stopped node stores it for its next start and answers `not_running`. If laying it out fails, it stays stored and is retried: `split_tunnel_not_enforced` while the router still has the old one, `split_tunnel_incomplete` once it enforces the new one with the rest missing |
 | `address` | as `split-tunnel` |
-| `mode` | at once: a connected device goes down and comes back in the other mode, with the kill switch in place meanwhile whatever its toggle. A start that fails is `start_failed`, and retried; the mode stays chosen |
+| `mode` | at once: a connected device goes down and comes back in the other mode, with the kill switch in place meanwhile whatever its toggle, so other connections, the LAN's too without allow-LAN, break. A start that fails is `start_failed`, and retried; the mode stays chosen, and the kill switch is as the new mode and its toggle have it |
 | `connect-on-boot` | at the next boot |
 | `kill-switch`, `allow-lan` | at once |
 

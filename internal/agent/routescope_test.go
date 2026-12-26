@@ -94,16 +94,21 @@ func TestAConnectedDeviceChangesItsRouteScope(t *testing.T) {
 	for name, tc := range map[string]struct {
 		on     bool
 		split  rules.SplitTunnel
-		tunnel string // the kill switch in place in mode tunnel
+		space  []netmap.Rule // in place of the presets, for the way out
+		tunnel string        // the kill switch in place in mode tunnel
 	}{
 		"kill switch on":  {on: true, tunnel: "connected"},
 		"kill switch off": {tunnel: "none"},
 		"crash posture":   {split: rules.SplitTunnelOff, tunnel: "connected"},
+		"no presets":      {space: []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.ToChain("nl")}}, tunnel: "none"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := newTestSpace(t)
 				s.withExit()
+				if tc.space != nil {
+					s.deviceRules, s.devicePresets = tc.space, netmap.RulePresets{}
+				}
 				_, reg := memoryRegistry(t)
 				startNode(t, reg, s.a, s.verified(t, 1))
 				host := &breakHost{}
@@ -213,11 +218,14 @@ func TestARouteScopeChosenWhileDownIsTheNextStarts(t *testing.T) {
 		// Removed from the space it waits, and comes back with the last one chosen.
 		b.maps <- s.buildWithout(t, 2, s.b)
 		b.tunnel(t, TunnelRemoved)
-		if err := b.node.SetRouteScope(t.Context(), routetable.RouteScopeAll); err != nil && !errors.Is(err, ErrNoExit) {
+		if err := b.node.SetRouteScope(t.Context(), routetable.RouteScopeAll); err != nil {
 			t.Fatal(err)
 		}
 		b.maps <- s.build(t, 3)
 		b.tunnel(t, TunnelRunning)
+		if host.want().RouteScope == routetable.RouteScopeOverlay {
+			t.Error("back in the space with the overlay's routes alone")
+		}
 	})
 }
 

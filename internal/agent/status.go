@@ -225,7 +225,7 @@ func (p *report) set(f func(p *report)) {
 func (p *report) hasExit() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.section.Presets.Chain != ""
+	return rules.Exit(p.section.Rules, p.section.Presets) != ""
 }
 
 func (p *report) status() Status {

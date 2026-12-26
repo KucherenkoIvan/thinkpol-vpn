@@ -26,6 +26,9 @@ A member switches between Tunnel and LAN, and says which addresses go direct, th
 
 ## Won't handle
 - Rules by site or by app: later.
+- A kill switch the system refuses during the change of mode: the change goes on, as a connect does, and the status says `kill_switch_not_enforced`.
+- Holding everything after a start that failed in the change: the new mode and the kill switch's toggle decide, as after any failed start.
+- Connections to the LAN break in the change without allow-LAN.
 
 ## Done when
 In the lab, a connected device goes from Tunnel to LAN and back, by the call alone: its internet traffic follows, its links to the other machines work throughout but for the break, and with the kill switch on nothing leaves in the clear while it goes back to Tunnel. An address set to direct, tunnel and block does each at once. All of it is still so after the service restarted.
@@ -33,3 +36,4 @@ In the lab, a connected device goes from Tunnel to LAN and back, by the call alo
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 backlog → in-progress — owner: agent-mode, branch: tp-371-mode-and-addresses
+- 2026-12-27 built and reviewed; the lab still to run: `TestTheModeAndAddressesChangeByACallAlone` (new), and what this touches: `TestOverlayRoutesLeaveTheRestToAnotherVPN`, `TestKillSwitchUnderSystemd`, `TestAMachineJoinsByALink`, `TestTheAdminAppPublishes`, `TestRouteTableSendsOnlyDirectAroundTheTunnel`, `TestLocalAPI` and the rollback tests

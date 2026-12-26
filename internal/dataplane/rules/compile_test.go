@@ -390,16 +390,42 @@ func TestEffectiveOverridesAndPresets(t *testing.T) {
 }
 
 // Through the exit is the presets' chain, whichever that is, and nowhere without one.
-func TestToExitIsThePresetsChain(t *testing.T) {
+func TestToExitIsTheExitInUse(t *testing.T) {
 	prefix := netip.MustParsePrefix("198.51.100.0/24")
-	l := Local{Rules: []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: prefix}, Action: ToExit}}}
-	for chain, want := range map[string]netmap.Action{"nl": nl, "de": de, "": netmap.Block} {
-		entries, err := Effective(mustRules(t, "default -> direct"), netmap.RulePresets{Chain: chain}, l)
+	own := []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: prefix}, Action: ToExit}}
+	for name, tc := range map[string]struct {
+		space, presets string
+		split          SplitTunnel
+		want           netmap.Action
+	}{
+		"the default rule's":                {space: "cidr:192.0.2.0/24 -> chain:de\ndefault -> chain:nl", want: nl},
+		"the default rule's, with a preset": {space: "default -> chain:nl", presets: "de", want: nl},
+		"the preset's":                      {space: "default -> chain:nl", presets: "de", split: SplitTunnelOff, want: de},
+		"all else direct":                   {space: "default -> direct", presets: "nl", want: nl},
+		"no rules":                          {presets: "nl", want: nl},
+		"none":                              {space: "default -> direct", want: netmap.Block},
+	} {
+		entries, err := Effective(mustRules(t, tc.space), netmap.RulePresets{Chain: tc.presets}, Local{SplitTunnel: tc.split, Rules: own})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := Compile(entries, Options{Overlay: overlay}).Lookup(prefix.Addr()); got != want {
-			t.Errorf("with the presets' chain %q: %v, want %v", chain, got, want)
+		if got, _ := Compile(entries, Options{Overlay: overlay}).Lookup(prefix.Addr()); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// In a space without rules everything goes direct, and what a device's own rules
+// don't name still does.
+func TestOwnRulesInASpaceWithoutRulesLeaveTheRestDirect(t *testing.T) {
+	entries, err := Effective(nil, netmap.RulePresets{}, Local{Rules: mustRules(t, "cidr:198.51.100.0/24 -> block")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := Compile(entries, Options{Overlay: overlay})
+	for address, want := range map[string]netmap.Action{"198.51.100.1": netmap.Block, "192.0.2.1": netmap.Direct, "2001:db8::1": netmap.Direct} {
+		if got, _ := table.Lookup(netip.MustParseAddr(address)); got != want {
+			t.Errorf("%s: %v, want %v", address, got, want)
 		}
 	}
 }
