@@ -170,11 +170,11 @@ func TestAProgramNoLongerRunIsNotShownAsRunning(t *testing.T) {
 }
 
 func TestAMachineInNoSpaceShowsItsPrograms(t *testing.T) {
-	cfg := located(configDir(t, nil))
+	cfg := located(configDir(t, []byte(`{"mode": "tunnel", "transports": {"udp": {}}}`)))
 	if err := ApplySettings(&cfg, nil); err != nil {
 		t.Fatal(err)
 	}
-	cfg.Programs = map[string]string{"pigeon": "/nonexistent"}
+	cfg.APISocket, cfg.Programs = "/run/none/api.sock", map[string]string{"pigeon": "/nonexistent"}
 	n, err := PrepareNewcomer(cfg, Logs{}, Platform{}, "")
 	if err != nil {
 		t.Fatal(err)
