@@ -27,6 +27,8 @@ type Node interface {
 	Connect(ctx context.Context) error
 	Disconnect(ctx context.Context) error
 	SetSplitTunnel(ctx context.Context, splitTunnel string) error
+	SetExit(ctx context.Context, exit string) error
+	SetTransport(ctx context.Context, relay netmap.NodeID, transport string) error
 	SetConnectOnBoot(on bool) error
 	SetKillSwitch(ctx context.Context, on bool) error
 	SetAllowLAN(ctx context.Context, on bool) error
@@ -220,6 +222,12 @@ func nodeError(err error) error {
 		return ErrNotRunning
 	case errors.Is(err, agent.ErrUnknownSplitTunnel):
 		return ErrUnknownSplitTunnel
+	case errors.Is(err, agent.ErrUnknownExit):
+		return ErrUnknownExit
+	case errors.Is(err, agent.ErrUnknownTransport):
+		return ErrUnknownTransport
+	case errors.Is(err, agent.ErrFallbackOnly):
+		return ErrFallbackOnly
 	case errors.Is(err, agent.ErrSplitTunnelNotEnforced):
 		return ErrSplitTunnelNotEnforced
 	case errors.Is(err, agent.ErrSplitTunnelIncomplete):
@@ -292,6 +300,22 @@ func (s *server) SetSplitTunnel(ctx context.Context, req *localapiv1.SetSplitTun
 		return nil, nodeError(err)
 	}
 	return &localapiv1.SetSplitTunnelResponse{Status: s.status()}, nil
+}
+
+func (s *server) SetExit(ctx context.Context, req *localapiv1.SetExitRequest) (*localapiv1.SetExitResponse, error) {
+	if err := s.node.SetExit(ctx, req.GetExit()); err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.SetExitResponse{Status: s.status()}, nil
+}
+
+func (s *server) SetTransport(ctx context.Context, req *localapiv1.SetTransportRequest) (*localapiv1.SetTransportResponse, error) {
+	// An id that doesn't parse is the zero one, no node's.
+	relay, _ := netmap.ParseNodeID(req.GetNodeId())
+	if err := s.node.SetTransport(ctx, relay, req.GetTransport()); err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.SetTransportResponse{Status: s.status()}, nil
 }
 
 func (s *server) SetConnectOnBoot(_ context.Context, req *localapiv1.SetConnectOnBootRequest) (*localapiv1.SetConnectOnBootResponse, error) {

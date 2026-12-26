@@ -43,6 +43,7 @@ func (n *exitNode) Status() agent.Status                         { return n.st }
 func (n *exitNode) Connect(context.Context) error                { return n.change() }
 func (n *exitNode) Disconnect(context.Context) error             { return n.change() }
 func (n *exitNode) SetSplitTunnel(context.Context, string) error { return n.change() }
+func (n *exitNode) SetExit(context.Context, string) error        { return n.change() }
 func (n *exitNode) SetConnectOnBoot(bool) error                  { return n.change() }
 func (n *exitNode) SetKillSwitch(context.Context, bool) error    { return n.change() }
 func (n *exitNode) SetAllowLAN(context.Context, bool) error      { return n.change() }
@@ -154,6 +155,9 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"kill-switch"}, values: []string{"off"}, partials: []partial{notEnforced(agent.KillSwitchRemoveFailed, removeFailed)}},
 		{path: []string{"allow-lan"}, values: []string{"off"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
 		{path: []string{"connect-on-boot"}, values: []string{"on"}, partials: []partial{serverMode}},
+		{path: []string{"exit"}},
+		{path: []string{"exit"}, values: []string{"de"}, partials: []partial{{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},
+		{path: []string{"transport"}},
 		{path: []string{"split-tunnel"}, values: []string{"off"}, partials: []partial{
 			{err: agent.ErrSplitTunnelUnavailable, code: "split_tunnel_unavailable"},
 			{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"},

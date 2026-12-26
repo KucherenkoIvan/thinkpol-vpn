@@ -77,6 +77,14 @@ func (f *mapFollower) take(envelope []byte) (taken, removed, back bool) {
 // out is whether the node runs nothing of the map.
 func (f *mapFollower) out() bool { return f.removed || f.mismatch }
 
+// inUse is the section while the node runs it, else empty.
+func (f *mapFollower) inUse() netmap.Section {
+	if f.out() {
+		return netmap.Section{}
+	}
+	return f.section
+}
+
 // check compares the section with the node's mode, and says what isn't run of it.
 func (f *mapFollower) check() {
 	was, version := f.mismatch, f.cur.Header().Version

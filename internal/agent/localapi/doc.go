@@ -21,7 +21,7 @@
 //   - Connect and Disconnect.
 //   - ListSpaces: the enrolled spaces (one per node until a device enrolls
 //     in several, TP-049).
-//   - SetSplitTunnel.
+//   - SetSplitTunnel, SetExit and SetTransport.
 //   - TailLogs: the agent's in-memory log, its last lines and then, if
 //     asked, what follows.
 //   - Diagnose: a snapshot of what the node changed on the host and what
@@ -42,8 +42,8 @@
 // in the same boot comes back as the last Connect or Disconnect left it
 // ([agent.ConnectRecord]). A server
 // serves its spaces whenever it runs: it reports its workers and public
-// listeners and refuses Connect, Disconnect, SetSplitTunnel,
-// SetConnectOnBoot, SetKillSwitch and SetAllowLAN.
+// listeners and refuses Connect, Disconnect, SetSplitTunnel, SetExit,
+// SetTransport, SetConnectOnBoot, SetKillSwitch and SetAllowLAN.
 //
 // SetKillSwitch and SetAllowLAN set a device's kill switch toggles
 // (`thinkpol kill-switch on|off`, `thinkpol allow-lan on|off`), stored in
@@ -117,7 +117,8 @@
 // the service's own user may do everything; members of the group see the
 // status and the spaces, control the node (Connect, Disconnect), join a space where
 // the machine is in none (Join, WatchJoin, StopJoin), set the member's toggles
-// (SetSplitTunnel, SetConnectOnBoot, SetKillSwitch, SetAllowLAN), hand in a map,
+// (SetSplitTunnel, SetExit, SetTransport, SetConnectOnBoot, SetKillSwitch,
+// SetAllowLAN), hand in a map,
 // watch servers and take the diagnostics without their host parts; the
 // log is root's only, because its debug lines may quote the map. A call
 // not listed needs everything. On macOS the recorded groups are only those
@@ -222,7 +223,8 @@
 // kept and retried, refused by where the failure left the router
 // (`split_tunnel_not_enforced`: the one it had; `split_tunnel_incomplete`:
 // the new one, the rest missing). A node that isn't running stores it for
-// its next start, refused as not_running.
+// its next start, refused as not_running. An exit picked through SetExit is the
+// same, with the same codes.
 //
 // # Diagnostics
 //

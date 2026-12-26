@@ -165,6 +165,8 @@ type Endpoint struct {
 	LinkMTU uint32
 	// Previous is nil for none.
 	Previous *PreviousCredential
+	// FallbackOnly: the device's member may not put it first.
+	FallbackOnly bool
 }
 
 // PreviousCredential is a link's credential before the space's secrets last
@@ -510,7 +512,10 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 			return nil, fmt.Errorf("link to %v: no endpoints", l.Peer)
 		}
 		endpoints := make(map[transportAddr]bool, len(l.Endpoints))
-		for _, e := range l.Endpoints {
+		if l.Endpoints[0].FallbackOnly {
+			return nil, fmt.Errorf("link to %v: only fallbacks", l.Peer)
+		}
+		for i, e := range l.Endpoints {
 			if err := CheckTransport(e.Transport); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
 			}
@@ -528,6 +533,9 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 			}
 			if err := checkPrevious(e.Previous); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
+			}
+			if i > 0 && l.Endpoints[i-1].FallbackOnly && !e.FallbackOnly {
+				return nil, fmt.Errorf("link to %v: endpoint %s %s comes after a fallback", l.Peer, e.Transport, e.Address)
 			}
 			k := transportAddr{e.Transport, e.Address}
 			if endpoints[k] {
@@ -761,7 +769,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		for _, e := range l.Endpoints {
 			pl.Endpoints = append(pl.Endpoints, &netmapv1.Endpoint{
 				Transport: e.Transport, Address: AddrPortString(e.Address), Credential: e.Credential, Settings: e.Settings, Shaping: e.Shaping, LinkMtu: e.LinkMTU,
-				Previous: previousToProto(e.Previous),
+				Previous: previousToProto(e.Previous), FallbackOnly: e.FallbackOnly,
 			})
 		}
 		pb.Links = append(pb.Links, pl)
@@ -930,6 +938,7 @@ func linksFromProto(pbs []*netmapv1.Link) ([]Link, error) {
 			l.Endpoints = append(l.Endpoints, Endpoint{
 				Transport: e.GetTransport(), Address: addr, Credential: e.GetCredential(), Settings: e.GetSettings(), Shaping: e.GetShaping(),
 				LinkMTU: e.GetLinkMtu(), Previous: previousFromProto(e.GetPrevious()),
+				FallbackOnly: e.GetFallbackOnly(),
 			})
 		}
 		links = append(links, l)

@@ -311,6 +311,51 @@ func TestRulesFollowListsAndLocalChoices(t *testing.T) {
 	})
 }
 
+// A picked exit takes over from the usual one in the space's default rule and in
+// the presets, at once and only while the map offers it; the space's other rules
+// keep their chain.
+func TestAPickedExitReplacesTheUsualOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		a, s, b := m0()
+		withChain(t, a, s, "cidr:198.51.100.0/24 -> chain:nl", "default -> chain:nl")
+		a.section.Chains = append(a.section.Chains, netmap.Chain{Name: "de", Exit: b.id})
+		a.section.Presets = netmap.RulePresets{Chain: "nl", Exits: []string{"nl", "de"}}
+		for _, nd := range []*node{s, a, b} {
+			nd.start(t, net)
+		}
+		site, ruled := netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("198.51.100.1")
+		check := func(when, wantSite, wantRuled string) {
+			t.Helper()
+			if got := routeOf(t, a, site); got != wantSite {
+				t.Errorf("%s: a site goes %s, want %s", when, got, wantSite)
+			}
+			if got := routeOf(t, a, ruled); got != wantRuled {
+				t.Errorf("%s: what a rule names goes %s, want %s", when, got, wantRuled)
+			}
+		}
+		set := func(l rules.Local) {
+			t.Helper()
+			if err := a.engine.SetRules(l); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check("the space's choice", exitOf(s), exitOf(s))
+		set(rules.Local{Exit: "de"})
+		check("de picked", exitOf(b), exitOf(s))
+		set(rules.Local{Exit: "de", SplitTunnel: rules.SplitTunnelOff})
+		check("de picked, everything into the tunnel", exitOf(b), exitOf(b))
+
+		set(rules.Local{Exit: "de"})
+		a.section.Presets.Exits = []string{"nl"}
+		a.apply(t)
+		check("de no longer offered", exitOf(s), exitOf(s))
+		a.section.Presets.Exits = []string{"nl", "de"}
+		a.apply(t)
+		check("de offered again", exitOf(b), exitOf(s))
+	})
+}
+
 // The default exits are what carries each family's background route, not
 // the default rule's chain: with every address claimed for nl before it,
 // the default rule (direct) gets nothing, and nl's exit carries all.

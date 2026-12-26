@@ -93,7 +93,7 @@ func TestReadersKeepRulesTheyCannotEnforce(t *testing.T) {
 	if !reflect.DeepEqual(got.Rules, want) {
 		t.Errorf("rules\n%+v\nwant\n%+v", got.Rules, want)
 	}
-	if len(got.Chains) != 2 || got.Chains[1].Name != "Odd Name" || got.Presets != device.Presets {
+	if len(got.Chains) != 2 || got.Chains[1].Name != "Odd Name" || !reflect.DeepEqual(got.Presets, device.Presets) {
 		t.Errorf("chains %+v, presets %+v", got.Chains, got.Presets)
 	}
 	if got.Rules[len(device.Rules)].String() != "MatchKind(42):asn:13335 -> direct" {

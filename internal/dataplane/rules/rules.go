@@ -69,9 +69,27 @@ func PresetRules(p SplitTunnel, space []netmap.Rule, s netmap.RulePresets) ([]ne
 // ahead of the split tunnel's.
 type Local struct {
 	SplitTunnel SplitTunnel
-	Rules       []netmap.Rule
+	// Exit is the chain picked in place of the usual one; empty for none.
+	Exit  string
+	Rules []netmap.Rule
 	// LAN are the subnets allow-LAN sends direct, ahead of every rule.
 	LAN []netip.Prefix
+}
+
+// WithExit puts the exit a device picked in place of the usual one, in the default
+// rule and the presets. One the map doesn't offer changes nothing.
+func WithExit(space []netmap.Rule, presets netmap.RulePresets, exit string) ([]netmap.Rule, netmap.RulePresets) {
+	if !slices.Contains(presets.Exits, exit) {
+		return space, presets
+	}
+	presets.Chain = exit
+	space = slices.Clone(space)
+	for i, r := range space {
+		if r.Match.Kind == netmap.MatchDefault && r.Action.Kind == netmap.ActionChain {
+			space[i].Action.Chain = exit
+		}
+	}
+	return space, presets
 }
 
 const MaxLocalRules = 1024

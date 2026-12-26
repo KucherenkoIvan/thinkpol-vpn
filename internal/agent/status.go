@@ -65,8 +65,14 @@ type Status struct {
 	RulesEnforced          bool
 	SplitTunnelUnavailable bool
 	RulesIncomplete        bool
-	ConnectOnBoot          bool
-	KillSwitch             KillSwitchStatus
+	// Exits are the chains the member may pick from (SetExit), the space's own
+	// choice first. Exit is the one in use, to be read as SplitTunnel is.
+	Exits []string
+	Exit  string
+	// Relays are the nodes a device links to itself, connected or not.
+	Relays        []RelayStatus
+	ConnectOnBoot bool
+	KillSwitch    KillSwitchStatus
 	// RouteScope is empty on a server.
 	RouteScope routetable.RouteScope
 	// LastRunCrashed: the previous run under a device's service left a trace on
@@ -108,6 +114,21 @@ type Status struct {
 	ExitsUnanswered       int
 	DefaultExitUnanswered bool
 	Programs              []ProgramStatus
+}
+
+type RelayStatus struct {
+	ID netmap.NodeID
+	// Name is the id where the map names none.
+	Name string
+	// Transports are in the order they are tried.
+	Transports []RelayTransport
+	// Picked is the one the member put first; empty for the space's order.
+	Picked string
+}
+
+type RelayTransport struct {
+	Name         string
+	FallbackOnly bool
 }
 
 type WorkerStatus struct {
@@ -181,15 +202,18 @@ type report struct {
 	engine        *dataplane.Engine
 	listeners     int
 	workers       workerReporter
-	splitTunnel   string
 	connectOnBoot bool
-	// switching is the split tunnel the data plane is laying out ("" when
-	// none); layoutFailed is about splitTunnel.
-	switching    string
-	layoutFailed bool
-	killSwitch   KillSwitchStatus
-	routeScope   routetable.RouteScope
-	lastRun      LastRun
+	// chosen is the device's choice of rules, and switching the one the data
+	// plane is laying out (zero when none); layoutFailed is about chosen.
+	chosen, switching ruleChoice
+	layoutFailed      bool
+	// section is the map's for the node while it runs it, else empty, and
+	// transports are DeviceSettings.Transports.
+	section    netmap.Section
+	transports map[string]string
+	killSwitch KillSwitchStatus
+	routeScope routetable.RouteScope
+	lastRun    LastRun
 	// dns says why a device's OS may resolve outside its resolver.
 	dns func() error
 	// dnsNoUpstream is nil while no resolver runs.
@@ -204,6 +228,19 @@ type workerReporter interface {
 	Report(netmap.SpaceID) ([]byte, error)
 	Listeners() []supervisor.ListenerInfo
 	Egress() supervisor.EgressInfo
+}
+
+type ruleChoice struct{ splitTunnel, exit string }
+
+func choiceOf(l rules.Local) ruleChoice { return ruleChoice{l.SplitTunnel.String(), l.Exit} }
+
+func routedChoice(st dataplane.RuleStatus) ruleChoice {
+	return ruleChoice{st.SplitTunnel.String(), st.Exit}
+}
+
+// take runs under mu once p is shared.
+func (p *report) take(s DeviceSettings) {
+	p.chosen, p.transports = choiceOf(s.Rules), s.Transports
 }
 
 func (p *report) set(f func(p *report)) {
@@ -253,8 +290,9 @@ func (p *report) lastRunTrace() LastRun {
 func (p *report) statusWith(dp *dataplane.Status) Status {
 	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, Programs: p.allPrograms(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != ""}
+	shown := p.chosen
 	if p.mode != ModeServer {
-		s.SplitTunnel, s.ConnectOnBoot = p.splitTunnel, p.connectOnBoot
+		s.ConnectOnBoot = p.connectOnBoot
 		s.KillSwitch, s.RouteScope = p.killSwitch, p.routeScope
 	}
 	switch {
@@ -283,12 +321,12 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		// whose router took the new one shows it while the OS routing
 		// table catches up; choosing the stored one again is no switch, so
 		// its failed layout stays shown.
-		routed := st.Rules.SplitTunnel.String()
-		switched := p.switching != "" && p.switching != p.splitTunnel && routed == p.switching
+		routed := routedChoice(st.Rules)
+		switched := p.switching != ruleChoice{} && p.switching != p.chosen && routed == p.switching
 		if switched {
-			s.SplitTunnel = routed
+			shown = routed
 		}
-		s.RulesEnforced = s.SplitTunnel == routed
+		s.RulesEnforced = shown == routed
 		s.SplitTunnelUnavailable = s.RulesEnforced && st.Rules.SplitTunnelUnavailable
 		// A switch the router took is being laid out: an earlier
 		// one's failed layout isn't its.
@@ -305,6 +343,15 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		s.DNSNoUpstream = !s.DNSUpstreamsStale &&
 			(errors.Is(problem, dns.ErrNoSystemUpstream) || p.dnsNoUpstream != nil && p.dnsNoUpstream())
 		s.ExitsUnanswered, s.DefaultExitUnanswered = exitHandshakes(&st, p.exitDeadline)
+	}
+	if p.mode != ModeServer {
+		s.SplitTunnel, s.Exits = shown.splitTunnel, p.section.Presets.Exits
+		if slices.Contains(s.Exits, shown.exit) {
+			s.Exit = shown.exit
+		} else if len(s.Exits) > 0 {
+			s.Exit = s.Exits[0]
+		}
+		s.Relays = relays(withPicked(p.section, p.transports), p.transports)
 	}
 	if p.workers != nil {
 		for _, w := range p.workers.Workers() {
@@ -324,6 +371,47 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		}
 	}
 	return s
+}
+
+// withPicked is s with the transports picked first on their links. One the map has
+// no more, or keeps as a fallback, changes nothing.
+func withPicked(s netmap.Section, transports map[string]string) netmap.Section {
+	s.Links = slices.Clone(s.Links)
+	for i, l := range s.Links {
+		picked, rest := []netmap.Endpoint(nil), []netmap.Endpoint(nil)
+		for _, e := range l.Endpoints {
+			if e.Transport == transports[l.Peer.String()] && !e.FallbackOnly {
+				picked = append(picked, e)
+			} else {
+				rest = append(rest, e)
+			}
+		}
+		s.Links[i].Endpoints = append(picked, rest...)
+	}
+	return s
+}
+
+// relays are those of a section that withPicked ordered.
+func relays(s netmap.Section, transports map[string]string) []RelayStatus {
+	names := map[netmap.NodeID]string{}
+	for _, p := range s.Peers {
+		names[p.ID] = p.Name
+	}
+	var out []RelayStatus
+	for _, l := range s.Links {
+		r := RelayStatus{ID: l.Peer, Name: cmp.Or(names[l.Peer], l.Peer.String())}
+		for _, e := range l.Endpoints {
+			t := RelayTransport{Name: e.Transport, FallbackOnly: e.FallbackOnly}
+			if !slices.Contains(r.Transports, t) {
+				r.Transports = append(r.Transports, t)
+			}
+			if !e.FallbackOnly && e.Transport == transports[l.Peer.String()] {
+				r.Picked = e.Transport
+			}
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // Reach counts a device's relays, the nodes it links to itself.

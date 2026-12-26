@@ -44,6 +44,17 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		for _, p := range k.LAN {
 			out.KillSwitch.LanSubnets = append(out.KillSwitch.LanSubnets, p.String())
 		}
+		out.Exit = st.Exit
+		for _, name := range st.Exits {
+			out.Exits = append(out.Exits, &localapiv1.Exit{Name: name})
+		}
+		for _, r := range st.Relays {
+			rp := &localapiv1.Relay{NodeId: idString(r.ID), Name: r.Name, Picked: r.Picked}
+			for _, t := range r.Transports {
+				rp.Transports = append(rp.Transports, &localapiv1.RelayTransport{Transport: t.Name, FallbackOnly: t.FallbackOnly})
+			}
+			out.Relays = append(out.Relays, rp)
+		}
 	}
 	if dp := st.DataPlane; dp != nil {
 		out.DataPlane = dataPlaneProto(dp, st.Listeners, st.Interface)

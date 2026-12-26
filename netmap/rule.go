@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -126,6 +127,8 @@ type RulePresets struct {
 	// Domestic names a geoip blob of the section, e.g. a country code.
 	Domestic string
 	Chain    string
+	// Exits are the chains the device's member may pick, the usual one first.
+	Exits []string
 }
 
 const (
@@ -375,6 +378,14 @@ func (s *Section) validateRules() error {
 	if c := s.Presets.Chain; c != "" && !chains[c] {
 		return fmt.Errorf("presets: no chain %q", c)
 	}
+	for i, c := range s.Presets.Exits {
+		switch {
+		case !chains[c]:
+			return fmt.Errorf("presets: no chain %q to offer as an exit", c)
+		case slices.Contains(s.Presets.Exits[:i], c):
+			return fmt.Errorf("presets: exit %q is offered twice", c)
+		}
+	}
 	return nil
 }
 
@@ -428,8 +439,8 @@ func rulesToProto(s *Section, pb *netmapv1.Section) {
 	for _, c := range s.Chains {
 		pb.Chains = append(pb.Chains, &netmapv1.Chain{Name: c.Name, Exit: idBytes(c.Exit)})
 	}
-	if s.Presets != (RulePresets{}) {
-		pb.DevicePresets = &netmapv1.RulePresets{Domestic: s.Presets.Domestic, Chain: s.Presets.Chain}
+	if p := s.Presets; p.Domestic != "" || p.Chain != "" || len(p.Exits) > 0 {
+		pb.DevicePresets = &netmapv1.RulePresets{Domestic: p.Domestic, Chain: p.Chain, Exits: p.Exits}
 	}
 }
 
@@ -458,7 +469,7 @@ func rulesFromProto(pb *netmapv1.Section, s *Section) error {
 		s.Chains = append(s.Chains, Chain{Name: pc.GetName(), Exit: exit})
 	}
 	if p := pb.GetDevicePresets(); p != nil {
-		s.Presets = RulePresets{Domestic: p.GetDomestic(), Chain: p.GetChain()}
+		s.Presets = RulePresets{Domestic: p.GetDomestic(), Chain: p.GetChain(), Exits: p.GetExits()}
 	}
 	return nil
 }

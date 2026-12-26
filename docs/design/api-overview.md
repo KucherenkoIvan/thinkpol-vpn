@@ -10,7 +10,7 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 
 - **One binary, `thinkpol`, with 23 visible commands and two hidden ones.** There are four groups:
   - the node: `up`, `rollback`;
-  - local API clients: `status`, `connect`, `disconnect`, `spaces`, `split-tunnel`, `connect-on-boot`, `kill-switch`, `allow-lan`, `join`, `logs`, `diag`;
+  - local API clients: `status`, `connect`, `disconnect`, `spaces`, `split-tunnel`, `exit`, `transport`, `connect-on-boot`, `kill-switch`, `allow-lan`, `join`, `logs`, `diag`;
   - the operator's file: `config init|check` (TP-311), `plugin add|list|remove` (TP-370);
   - the service: `service install|uninstall|update`;
   - keys for a map built by hand: `keygen`; the map itself is built with `tpol-admin` (thinkpol-admin).

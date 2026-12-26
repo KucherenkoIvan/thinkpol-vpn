@@ -36,7 +36,9 @@
 // Each device can override it locally (the "what goes through the tunnel"
 // switch): its settings ([Local], package agent's) pick a base, either the
 // space's rules or a preset ([SplitTunnel]), and the device's own rules go
-// ahead of it. Allow-LAN's subnets go direct ahead of all of them, unless
+// ahead of it. An exit picked from those the map offers
+// (netmap.RulePresets.Exits) first replaces the usual one in the default rule
+// and the presets ([WithExit]). Allow-LAN's subnets go direct ahead of all of them, unless
 // there are no rules: then everything is direct already, and one rule would
 // block the rest. [Effective] puts them in order. The presets ([PresetRules]):
 //

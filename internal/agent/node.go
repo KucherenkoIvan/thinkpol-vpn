@@ -60,7 +60,7 @@ type Node struct {
 	// take it too.
 	settingsMu  sync.Mutex
 	preferences *preferencesv1.Preferences
-	// splitTunnelTurn (one slot) has one SetSplitTunnel at a time, waited for
+	// splitTunnelTurn (one slot) has one rulesRequest at a time, waited for
 	// under the caller's ctx, so a stopped node's store and its report keep
 	// one order. Never wait for it holding settingsMu: the request's take, on
 	// the node's goroutine, takes settingsMu.
@@ -114,7 +114,11 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	n.preferences = st.Preferences
 	chosen := n.settings()
 	n.report = report{mode: cfg.Mode, space: st.Trust.SpaceID, version: st.Map.Header().Version, removed: st.Removed,
-		mismatch: modeMismatch(cfg.Mode, st.Section.Node.Kind), splitTunnel: chosen.Rules.SplitTunnel.String(), connectOnBoot: chosen.ConnectOnBoot}
+		mismatch: modeMismatch(cfg.Mode, st.Section.Node.Kind), connectOnBoot: chosen.ConnectOnBoot}
+	n.report.take(chosen)
+	if !n.report.removed && !n.report.mismatch {
+		n.report.section = st.Section
+	}
 	if cfg.Mode != ModeServer {
 		n.report.killSwitch = n.killSwitchSettings().notApplied()
 		n.report.routeScope = cfg.RouteScope
@@ -260,53 +264,107 @@ func (n *Node) SetSplitTunnel(ctx context.Context, splitTunnel string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnknownSplitTunnel, err)
 	}
+	return n.choose(ctx, false, func(p *preferencesv1.Preferences) { p.SplitTunnel = splitTunnels[v].Enum() }, "split_tunnel", v)
+}
+
+// SetExit picks one of Status.Exits, or the space's choice (empty). Its errors are
+// SetSplitTunnel's, and ErrUnknownExit.
+func (n *Node) SetExit(ctx context.Context, exit string) error {
+	if n.Mode() == ModeServer {
+		return ErrServerMode
+	}
+	if exit != "" && !slices.Contains(n.Status().Exits, exit) {
+		return ErrUnknownExit
+	}
+	return n.choose(ctx, false, func(p *preferencesv1.Preferences) {
+		p.Exit = &exit
+		if exit == "" {
+			p.Exit = nil
+		}
+	}, "exit", exit)
+}
+
+// SetTransport puts transport first on the links to relay, or goes back to the
+// space's order (empty). One the data plane fails to move to is stored, and retried
+// as a map is.
+func (n *Node) SetTransport(ctx context.Context, relay netmap.NodeID, transport string) error {
+	if n.Mode() == ModeServer {
+		return ErrServerMode
+	}
+	relays := n.Status().Relays
+	i := slices.IndexFunc(relays, func(r RelayStatus) bool { return r.ID == relay })
+	if i < 0 {
+		return ErrUnknownNode
+	}
+	if transport != "" {
+		t := slices.IndexFunc(relays[i].Transports, func(t RelayTransport) bool { return t.Name == transport })
+		switch {
+		case t < 0:
+			return ErrUnknownTransport
+		case relays[i].Transports[t].FallbackOnly:
+			return ErrFallbackOnly
+		}
+	}
+	return n.choose(ctx, true, func(p *preferencesv1.Preferences) {
+		if transport == "" {
+			delete(p.Transports, relay.String())
+			return
+		}
+		if p.Transports == nil {
+			p.Transports = map[string]string{}
+		}
+		p.Transports[relay.String()] = transport
+	}, "relay", relay, "transport", transport)
+}
+
+// choose stores a choice and has the data plane follow it, one at a time; said is
+// what the log says of it.
+func (n *Node) choose(ctx context.Context, transports bool, set func(*preferencesv1.Preferences), said ...any) error {
 	select {
 	case n.splitTunnelTurn <- struct{}{}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	defer func() { <-n.splitTunnelTurn }()
-	take := func() (rules.Local, error) { return n.storeSplitTunnel(v) }
+	take := func() (DeviceSettings, error) {
+		n.settingsMu.Lock()
+		err := n.setPreference(set)
+		n.settingsMu.Unlock()
+		if err != nil {
+			return DeviceSettings{}, err
+		}
+		n.logs.Info("the device's choice set", said...)
+		return n.settings(), nil
+	}
 	done := make(chan error, 1)
 	select {
-	case n.rulesRequests <- rulesRequest{take: take, done: done}:
+	case n.rulesRequests <- rulesRequest{take: take, transports: transports, done: done}:
 	case <-n.stopped:
 		if err := n.takeIdle(rulesRequest{take: take}); err != nil {
 			return err
 		}
-		return fmt.Errorf("%w: the split tunnel is stored for its next start", ErrNotRunning)
+		return fmt.Errorf("%w: the choice is stored for its next start", ErrNotRunning)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	// Taken: every goroutine that receives rulesRequests replies in the same
 	// step. The wait ignores ctx, so the caller hears what happened. It is
-	// bounded by a file write, one Engine.SetRules (its OS routing table
+	// bounded by a file write, one Engine.SetRules or Apply (its OS routing table
 	// change has no deadline of its own; only the engine's Close ends it) and
 	// the kill switch's Apply or Close (on macOS several pfctl runs of up to
 	// the firewall's pfctlTimeout each).
 	return <-done
 }
 
-// takeIdle takes the rules while no data plane runs. Run reads the stored rules
-// before its data plane starts, so that start follows them.
+// takeIdle takes the choice while no data plane runs. Run reads the stored one
+// before its data plane starts, so that start follows it.
 func (n *Node) takeIdle(req rulesRequest) error {
-	l, err := req.take()
+	s, err := req.take()
 	if err != nil {
 		return err
 	}
-	n.report.set(func(p *report) { p.splitTunnel = l.SplitTunnel.String() })
+	n.report.set(func(p *report) { p.take(s) })
 	return nil
-}
-
-func (n *Node) storeSplitTunnel(v rules.SplitTunnel) (rules.Local, error) {
-	n.settingsMu.Lock()
-	err := n.setPreference(func(p *preferencesv1.Preferences) { p.SplitTunnel = splitTunnels[v].Enum() })
-	n.settingsMu.Unlock()
-	if err != nil {
-		return rules.Local{}, err
-	}
-	n.logs.Info("split tunnel set", "split_tunnel", v)
-	return n.settings().Rules, nil
 }
 
 // SetConnectOnBoot takes effect at the next boot: a start later in the same boot,
@@ -518,7 +576,8 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		killSwitchRequests: n.killSwitchRequests,
 		programUsers:       users,
 	}
-	dp.Rules = n.settings().Rules
+	chosen := n.settings()
+	dp.Rules, dp.Transports = chosen.Rules, chosen.Transports
 	dp.tuning = n.tuning
 	return RunDataPlane(ctx, dp)
 }
@@ -610,7 +669,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 	publish := func() {
 		n.report.set(func(p *report) {
 			p.version, p.removed, p.mismatch, p.conn = f.cur.Header().Version, f.removed, f.mismatch, n.conn.state
-			p.serverRunning = ctx.Err() == nil
+			p.section, p.serverRunning = f.inUse(), ctx.Err() == nil
 		})
 	}
 	keepKillSwitch := func(ctx context.Context, meantUp, due bool) { n.keepRemovedKillSwitch(ctx, f.mismatch, meantUp, due) }

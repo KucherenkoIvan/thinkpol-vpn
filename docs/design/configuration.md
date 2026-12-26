@@ -140,6 +140,8 @@ What the member chose on this device: binary protobuf, written whole and atomica
 |---|---|---|
 | `connect_on_boot` | `thinkpol connect-on-boot on\|off` | off (PRD D5) |
 | `split_tunnel` | `thinkpol split-tunnel space\|off\|domestic-direct` | `space` |
+| `exit` | `thinkpol exit <name>` | the space's choice |
+| `transports` | `thinkpol transport <server> <name>` | the space's order |
 | `kill_switch` | `thinkpol kill-switch on\|off` | off (PRD D4) |
 | `allow_lan` | `thinkpol allow-lan on\|off` | off |
 
@@ -158,6 +160,8 @@ What the member chose on this device: binary protobuf, written whole and atomica
 |---|---|
 | `config.json` | at the next start of `up`; SIGHUP re-reads only the map |
 | `split-tunnel` | at once: the call returns once the node stored it and its data plane follows it. A stopped node stores it for its next start and answers `not_running`. If laying it out fails, it stays stored and is retried: `split_tunnel_not_enforced` while the router still has the old one, `split_tunnel_incomplete` once it enforces the new one with the rest missing |
+| `exit` | as `split-tunnel`, with the same codes. One the space no longer offers gives way to the space's choice until it is back |
+| `transport` | at once: the link breaks for a moment, as when a new map changes it |
 | `connect-on-boot` | at the next boot |
 | `kill-switch`, `allow-lan` | at once |
 
