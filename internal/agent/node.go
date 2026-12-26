@@ -479,7 +479,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the split tunnel don't apply, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard",
 			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
-	if !n.takeHost(ctx, maps) {
+	if !n.takeHost(ctx, reg, maps) {
 		return nil
 	}
 	if n.Mode() == ModeServer {
@@ -525,7 +525,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 
 // takeHost puts back what an earlier run left on the host and waits for a map
 // with a section the node runs; false once ctx ends.
-func (n *Node) takeHost(ctx context.Context, maps <-chan []byte) bool {
+func (n *Node) takeHost(ctx context.Context, reg *transport.Registry, maps <-chan []byte) bool {
 	mismatch := modeMismatch(n.Mode(), n.state.Section.Node.Kind)
 	// The map says the box is a server's, so a device leaves it alone until a
 	// map makes it a device. A server's own box is cleaned at once: a device
@@ -535,7 +535,7 @@ func (n *Node) takeHost(ctx context.Context, maps <-chan []byte) bool {
 	// out what it let out connected (on macOS DNS to the direct upstreams
 	// from any socket), and restoring the host points the OS at them.
 	clean := func() {
-		n.startKillSwitch(ctx)
+		n.startKillSwitch(ctx, reg)
 		n.restoreHost()
 	}
 	if !leave {
@@ -554,14 +554,14 @@ func (n *Node) takeHost(ctx context.Context, maps <-chan []byte) bool {
 // shape (or removes it, if not meant) before anything connects. A server removes
 // what a device run on the host left: it would refuse the server's traffic but
 // to the entries.
-func (n *Node) startKillSwitch(ctx context.Context) {
+func (n *Node) startKillSwitch(ctx context.Context, reg *transport.Registry) {
 	if n.Mode() == ModeServer {
 		n.removeDeviceKillSwitch()
 		return
 	}
 	v := killSwitchView{meantUp: !n.conn.stopped()}
 	if !n.state.Removed {
-		v.entries = entries(n.state.Section)
+		v.entries = entries(n.state.Section, reg)
 	}
 	v.lan = n.lan(n.state.Section)
 	n.enforceKillSwitch(ctx, v)

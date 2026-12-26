@@ -64,6 +64,13 @@ type SendMTULimiter interface {
 	MaxSendMTU() int
 }
 
+// SelfRouted is a transport whose connections aren't the machine's to route: what
+// carries them has a way around the tunnel of its own, so routes and firewall open its
+// endpoints to nobody.
+type SelfRouted interface {
+	SelfRouted()
+}
+
 type Registry struct {
 	byName map[string]Transport
 }

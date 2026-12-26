@@ -1074,7 +1074,7 @@ func TestAServerStartRemovesWhatADeviceRunLeft(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			n.takeHost(ctx, make(chan []byte))
+			n.takeHost(ctx, nil, make(chan []byte))
 			if r := host.rules(); r != nil || !restored {
 				t.Errorf("still in place: kill switch %+v, resolver restored %v", r, restored)
 			}

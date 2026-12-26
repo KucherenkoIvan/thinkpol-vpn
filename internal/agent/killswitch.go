@@ -12,6 +12,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
@@ -164,10 +165,13 @@ func (s killSwitchSettings) rules(v killSwitchView) firewall.KillSwitchRules {
 	return r
 }
 
-func entries(section netmap.Section) []netip.AddrPort {
+func entries(section netmap.Section, reg *transport.Registry) []netip.AddrPort {
 	var out []netip.AddrPort
 	for _, l := range section.Links {
 		for _, e := range l.Endpoints {
+			if isProgram(reg, e.Transport) {
+				continue
+			}
 			a := e.Address.Addr().Unmap().WithZone("")
 			if ap := netip.AddrPortFrom(a, e.Address.Port()); a.IsValid() && !slices.Contains(out, ap) {
 				out = append(out, ap)

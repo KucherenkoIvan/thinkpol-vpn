@@ -486,7 +486,7 @@ func (r *runner) keepKillSwitch(ctx context.Context, meantUp, due bool) {
 	}
 	v := killSwitchView{meantUp: meantUp, tun: r.tun, lan: r.dp.Rules.LAN, due: due}
 	if !r.follow.out() {
-		v.entries = entries(r.follow.section)
+		v.entries = entries(r.follow.section, r.dp.Registry)
 	}
 	if r.engine != nil && r.routes != nil {
 		if e, ok := r.routes.exempt(); ok {

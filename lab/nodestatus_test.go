@@ -117,6 +117,11 @@ type nodeStatus struct {
 			Item   string `json:"item"`
 			Reason string `json:"reason"`
 		} `json:"not_allowed"`
+		// ProgramsDown are the transports whose program doesn't run.
+		ProgramsDown []struct {
+			Item   string `json:"item"`
+			Reason string `json:"reason"`
+		} `json:"programs_down"`
 	} `json:"health"`
 	Reach *struct {
 		RelaysUp int    `json:"relays_up"`

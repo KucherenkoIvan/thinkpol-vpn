@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 const programSample = `{"mode": "tunnel", "transports": {"udp": {}, "pigeon": {
@@ -120,6 +123,19 @@ func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
 	}
 	if want := [][]uint32{{8}, {7, 8}, {7, 8}, {7}, {}}; !reflect.DeepEqual(let, want) {
 		t.Errorf("let out %v, want %v", let, want)
+	}
+}
+
+// Every program on the machine may reach what the kill switch lets out as an entry.
+func TestAProgramsEndpointIsNoEntry(t *testing.T) {
+	reg, err := Transports(TransportOptions{Options: map[string]json.RawMessage{"pigeon": nil}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pigeons, udp := netip.MustParseAddrPort("192.0.2.1:443"), netip.MustParseAddrPort("192.0.2.2:4500")
+	got := entries(netmap.Section{Links: []netmap.Link{{Endpoints: []netmap.Endpoint{{Transport: "pigeon", Address: pigeons}, {Transport: "udp", Address: udp}}}}}, reg)
+	if !slices.Equal(got, []netip.AddrPort{udp}) {
+		t.Errorf("entries %v, want %v alone", got, udp)
 	}
 }
 

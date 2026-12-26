@@ -99,7 +99,7 @@ func (p *report) downPrograms() []ProgramDown {
 
 func isProgram(reg *transport.Registry, name string) bool {
 	t, _ := reg.Get(name)
-	_, is := t.(*program.Transport)
+	_, is := t.(transport.SelfRouted)
 	return is
 }
 

@@ -51,11 +51,15 @@ type Transport struct {
 var _ interface {
 	transport.Transport
 	transport.SendMTULimiter
+	transport.SelfRouted
 } = (*Transport)(nil)
 
 func New(name string) *Transport {
 	return &Transport{name: name, tried: make(chan struct{}), why: errNotRunning, about: &pluginv1.DescribeResponse{}}
 }
+
+// SelfRouted: only the program's user has a way out.
+func (*Transport) SelfRouted() {}
 
 // Attach has new links go over c, a connection to the program, which it owns.
 func (t *Transport) Attach(ctx context.Context, c net.Conn) error {
