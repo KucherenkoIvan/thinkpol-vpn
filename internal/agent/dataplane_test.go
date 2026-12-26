@@ -34,6 +34,9 @@ import (
 // panics outside of it: nothing is collected here (600 MB a run, so mind
 // -count).
 func TestMain(m *testing.M) {
+	if servedAsPlugin() {
+		return
+	}
 	debug.SetGCPercent(-1)
 	os.Exit(m.Run())
 }
