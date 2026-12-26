@@ -71,9 +71,6 @@ message Peer {
 
   // The secret this peer's end dials with: LinkRequest's Dial has the same bytes.
   bytes credential = 2;
-
-  // Your own settings for this peer's links, from the map.
-  bytes settings = 3;
 }
 
 // An empty message says that you listen for the peers of the latest ListenRequest. Any

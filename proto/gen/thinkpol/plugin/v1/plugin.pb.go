@@ -279,9 +279,7 @@ type Peer struct {
 	// Say this number when this peer connects. It stays the peer's for the call.
 	Id uint64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	// The secret this peer's end dials with: LinkRequest's Dial has the same bytes.
-	Credential []byte `protobuf:"bytes,2,opt,name=credential,proto3" json:"credential,omitempty"`
-	// Your own settings for this peer's links, from the map.
-	Settings      []byte `protobuf:"bytes,3,opt,name=settings,proto3" json:"settings,omitempty"`
+	Credential    []byte `protobuf:"bytes,2,opt,name=credential,proto3" json:"credential,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -326,13 +324,6 @@ func (x *Peer) GetId() uint64 {
 func (x *Peer) GetCredential() []byte {
 	if x != nil {
 		return x.Credential
-	}
-	return nil
-}
-
-func (x *Peer) GetSettings() []byte {
-	if x != nil {
-		return x.Settings
 	}
 	return nil
 }
@@ -633,13 +624,12 @@ const file_thinkpol_plugin_v1_plugin_proto_rawDesc = "" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x1a\n" +
 	"\bsettings\x18\x02 \x01(\fR\bsettings\x12!\n" +
 	"\foptions_json\x18\x03 \x01(\tR\voptionsJson\x12.\n" +
-	"\x05peers\x18\x04 \x03(\v2\x18.thinkpol.plugin.v1.PeerR\x05peers\"R\n" +
+	"\x05peers\x18\x04 \x03(\v2\x18.thinkpol.plugin.v1.PeerR\x05peers\"6\n" +
 	"\x04Peer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x1e\n" +
 	"\n" +
 	"credential\x18\x02 \x01(\fR\n" +
-	"credential\x12\x1a\n" +
-	"\bsettings\x18\x03 \x01(\fR\bsettings\"8\n" +
+	"credential\"8\n" +
 	"\x0eListenResponse\x12\x12\n" +
 	"\x04peer\x18\x01 \x01(\x04R\x04peer\x12\x12\n" +
 	"\x04link\x18\x02 \x01(\x04R\x04link\"y\n" +
