@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: [D2, D3, D4, docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: "agent-mode"
+branch: "tp-371-mode-and-addresses"
 ---
 
 ## Goal
@@ -32,3 +32,4 @@ In the lab, a connected device goes from Tunnel to LAN and back, by the call alo
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress — owner: agent-mode, branch: tp-371-mode-and-addresses
