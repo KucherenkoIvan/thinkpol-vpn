@@ -292,7 +292,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != ""}
 	shown := p.chosen
 	if p.mode != ModeServer {
-		s.ConnectOnBoot = p.connectOnBoot
+		s.ConnectOnBoot, s.Relays = p.connectOnBoot, relays(withPicked(p.section, p.transports), p.transports)
 		s.KillSwitch, s.RouteScope = p.killSwitch, p.routeScope
 	}
 	switch {
@@ -345,13 +345,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		s.ExitsUnanswered, s.DefaultExitUnanswered = exitHandshakes(&st, p.exitDeadline)
 	}
 	if p.mode != ModeServer {
-		s.SplitTunnel, s.Exits = shown.splitTunnel, p.section.Presets.Exits
-		if slices.Contains(s.Exits, shown.exit) {
-			s.Exit = shown.exit
-		} else if len(s.Exits) > 0 {
-			s.Exit = s.Exits[0]
-		}
-		s.Relays = relays(withPicked(p.section, p.transports), p.transports)
+		s.SplitTunnel, s.Exits, s.Exit = shown.splitTunnel, p.section.Presets.Exits, p.exit(shown)
 	}
 	if p.workers != nil {
 		for _, w := range p.workers.Workers() {
@@ -371,6 +365,18 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		}
 	}
 	return s
+}
+
+// exit is the one in use with a choice of rules, "" where the map offers none.
+func (p *report) exit(c ruleChoice) string {
+	exits := p.section.Presets.Exits
+	switch {
+	case slices.Contains(exits, c.exit):
+		return c.exit
+	case len(exits) > 0:
+		return exits[0]
+	}
+	return ""
 }
 
 // withPicked is s with the transports picked first on their links. One the map has
