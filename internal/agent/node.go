@@ -518,7 +518,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		killSwitch:         n.enforceKillSwitch,
 		lan:                n.lan,
 		killSwitchRequests: n.killSwitchRequests,
-		killSwitchStuck:    n.killSwitchStuck,
+		dropKillSwitch:     n.dropKillSwitch,
 		leaveHost:          n.leaveHost,
 		programUsers:       users,
 	}
@@ -654,7 +654,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 		case req := <-n.rulesRequests:
 			n.takeWaitingRules(ctx, req, f.mismatch)
 		case req := <-n.requests:
-			err := n.takeWaitingRequest(req.connect)
+			err := n.takeWaitingRequest(ctx, req)
 			keepKillSwitch(ctx, !n.conn.stopped(), false)
 			publish()
 			if req.quit && err == nil {
@@ -693,12 +693,17 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 	}
 }
 
-func (n *Node) takeWaitingRequest(connect bool) (err error) {
-	n.remember(connect)
+func (n *Node) takeWaitingRequest(ctx context.Context, req connectRequest) (err error) {
+	if req.quit {
+		if err := n.dropKillSwitch(ctx); err != nil {
+			return err
+		}
+	}
+	n.remember(req.connect)
 	switch {
-	case connect && n.conn.stopped():
+	case req.connect && n.conn.stopped():
 		err = n.conn.connect(false)
-	case !connect && !n.conn.stopped():
+	case !req.connect && !n.conn.stopped():
 		err = n.conn.disconnect()
 	}
 	logRefused(n.logs.Logger, err)

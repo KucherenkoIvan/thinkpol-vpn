@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
@@ -26,7 +27,7 @@ func (e *HostNotRestoredError) Error() string {
 //
 // A kill switch that can't be removed fails it before the tunnel goes, which
 // would leave the machine blocked. A node that ends meanwhile for another reason
-// (ErrNotRunning) comes back with the kill switch off.
+// (ErrNotRunning) comes back disconnected, the kill switch off.
 func (n *Node) Quit(ctx context.Context) error {
 	if n.Mode() == ModeServer {
 		return ErrServerMode
@@ -38,16 +39,21 @@ func (n *Node) Quit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	n.record(func() bool { return false }) // as Disconnect does
 	if _, err := n.ask(context.WithoutCancel(ctx), connectRequest{quit: true}); err != nil {
+		if !errors.Is(err, ErrNotRunning) {
+			n.record(func() bool { return n.choice })
+		}
 		return err
 	}
 	<-n.stopped
 	return nil
 }
 
-// killSwitchStuck is on the node's goroutine, after the kill switch followed its
-// toggle.
-func (n *Node) killSwitchStuck() error {
+// dropKillSwitch is a Quit's first step, on the node's goroutine. The crash posture
+// holds it no longer.
+func (n *Node) dropKillSwitch(ctx context.Context) error {
+	n.ks.keep(ctx, false, firewall.KillSwitchRules{}, true)
 	if errors.Is(n.ks.failed, errKillSwitchRemove) {
 		return &KillSwitchNotEnforcedError{Reason: KillSwitchRemoveFailed}
 	}

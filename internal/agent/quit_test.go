@@ -9,6 +9,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	wgtun "golang.zx2c4.com/wireguard/tun"
+
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -103,13 +105,19 @@ func TestQuitLeavesTheHostAsItWas(t *testing.T) {
 // What can't be put back keeps the service running: a kill switch that stays would
 // block the machine with nothing left to remove it, so the tunnel stays up too.
 func TestAQuitThatCantLeaveTheHostRunsOn(t *testing.T) {
+	for _, p := range []rules.SplitTunnel{rules.SplitTunnelSpace, rules.SplitTunnelOff} { // off: under the crash posture
+		t.Run(p.String(), func(t *testing.T) { quitCantLeaveTheHost(t, p) })
+	}
+}
+
+func quitCantLeaveTheHost(t *testing.T, split rules.SplitTunnel) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		host := &memKillSwitches{}
 		var failDNS error
-		b := startDevice(t, s, reg, false, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, p *Platform) {
+		b := startDevice(t, s, reg, false, withSplitTunnel(split), withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, p *Platform) {
 			c.Service, p.RestoreDNS = true, func() error { return failDNS }
 		}})
 		ctx := context.Background()
@@ -124,8 +132,8 @@ func TestAQuitThatCantLeaveTheHostRunsOn(t *testing.T) {
 			t.Fatalf("with a kill switch that stays: %v", err)
 		}
 		b.tunnel(t, TunnelRunning)
-		if up, _, _ := b.node.plat.ConnectRecord.Load(); !up {
-			t.Error("connected, and the next start isn't")
+		if up, _, _ := b.node.plat.ConnectRecord.Load(); !up || host.rules() == nil {
+			t.Errorf("connected: the next start is %v, the kill switch in place %+v", up, host.rules())
 		}
 
 		host.failCloseWith(nil)
@@ -145,6 +153,38 @@ func TestAQuitThatCantLeaveTheHostRunsOn(t *testing.T) {
 		}
 		if err := b.ended(t); !errors.Is(err, ErrQuit) {
 			t.Fatalf("ended with %v", err)
+		}
+	})
+}
+
+// A start that fails time and again leaves a member one way out: the quit it doesn't
+// take makes the next start a disconnected one, which takes it.
+func TestAQuitDuringAStartThatFailsHoldsForTheNext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		record := &memConnectRecord{}
+		if err := record.Save(true); err != nil {
+			t.Fatal(err)
+		}
+		quit := make(chan error, 1)
+		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, p *Platform) {
+			c.Service, p.ConnectRecord = true, record
+		}, node: func(n *Node) {
+			n.plat.NewTUN = func(string, int) (wgtun.Device, error) {
+				go func() { quit <- n.Quit(context.Background()) }()
+				bubble.Sleep(time.Millisecond) // until the quit waits for the node
+				return nil, errors.New("no TUN")
+			}
+		}})
+		if err := <-quit; !errors.Is(err, ErrNotRunning) {
+			t.Fatalf("the quit: %v", err)
+		}
+		if err := b.ended(t); err == nil || errors.Is(err, ErrQuit) {
+			t.Fatalf("ended with %v", err)
+		}
+		if up, _, _ := record.Load(); up {
+			t.Error("the next start connects, and fails again")
 		}
 	})
 }
@@ -195,6 +235,14 @@ func TestQuitWhileJoining(t *testing.T) {
 		}
 		m.start()
 		quit() // no link yet
+		m.start()
+		m.n.mu.Lock() // the system stops it in the same moment
+		m.stop()
+		m.n.quit = true
+		m.n.mu.Unlock()
+		if err := <-m.done; !errors.Is(err, ErrQuit) {
+			t.Fatalf("stopped while quitting: %v", err)
+		}
 		m.start()
 		m.join(s)
 		code := m.reaches(JoinWaiting).Code

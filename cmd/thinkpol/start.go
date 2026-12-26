@@ -26,13 +26,13 @@ func runStart(ctx context.Context, e env, args []string) error {
 	if flags.NArg() > 0 {
 		return errUsage
 	}
-	answer, err := service.RequestStart(ctx)
+	err := service.RequestStart(ctx)
 	if errors.Is(err, fs.ErrPermission) {
 		return inputError{err} // exits 77
 	}
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(e.stdout, answer)
+	_, err = fmt.Fprintln(e.stdout, "ok")
 	return err
 }

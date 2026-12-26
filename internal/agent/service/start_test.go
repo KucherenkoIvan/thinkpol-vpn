@@ -112,7 +112,7 @@ func TestAStartRequestsAnswer(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "s")
-	if _, err := requestStart(context.Background(), socket); !errors.Is(err, ErrNotInstalled) {
+	if err := requestStart(context.Background(), socket); !errors.Is(err, ErrNotInstalled) {
 		t.Fatalf("without a socket: %v", err)
 	}
 	l, err := net.Listen("unix", socket)
@@ -120,7 +120,7 @@ func TestAStartRequestsAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = l.Close() })
-	request := func(serve func(net.Conn)) (string, error) {
+	request := func(serve func(net.Conn)) error {
 		go func() {
 			c, err := l.Accept()
 			if err != nil {
@@ -139,13 +139,13 @@ func TestAStartRequestsAnswer(t *testing.T) {
 			}
 		}
 	}
-	if got, err := request(answering(nil)); err != nil || got != "ok" {
-		t.Errorf("started: %q, %v", got, err)
+	if err := request(answering(nil)); err != nil {
+		t.Errorf("started: %v", err)
 	}
-	if _, err := request(answering(errors.New("masked"))); err == nil || !strings.Contains(err.Error(), "masked") {
+	if err := request(answering(errors.New("masked"))); err == nil || !strings.Contains(err.Error(), "masked") {
 		t.Errorf("not started: %v", err)
 	}
-	if _, err := request(func(net.Conn) {}); err == nil {
+	if err := request(func(net.Conn) {}); err == nil {
 		t.Error("no answer reads as started") // systemd over MaxConnections
 	}
 	if os.Geteuid() == 0 {
@@ -154,7 +154,7 @@ func TestAStartRequestsAnswer(t *testing.T) {
 	if err := os.Chmod(socket, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := requestStart(context.Background(), socket); !errors.Is(err, fs.ErrPermission) {
+	if err := requestStart(context.Background(), socket); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("outside the group: %v", err)
 	}
 }

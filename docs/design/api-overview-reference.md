@@ -521,7 +521,7 @@ alice is in group thinkpol: the local API is theirs from their next login
 installed and started /etc/systemd/system/thinkpol.service (connect-on-boot off)
 ```
 
-The unit it writes (the whole file; thinkpol writes nothing else for the service, though on Linux a systemd drop-in in `/etc/systemd/system/thinkpol.service.d/` can still add settings that thinkpol neither sees nor removes: see [F1](api-overview.md#f1-there-is-no-place-for-a-node-setting-except-the-environment-and-flags)):
+The unit it writes (the whole file; beside it only the start socket's two, `thinkpol-start.socket` and `thinkpol-start@.service`, though on Linux a systemd drop-in in `/etc/systemd/system/thinkpol.service.d/` can still add settings that thinkpol neither sees nor removes: see [F1](api-overview.md#f1-there-is-no-place-for-a-node-setting-except-the-environment-and-flags)):
 
 ```ini
 # Written by thinkpol service install; thinkpol service uninstall removes it.

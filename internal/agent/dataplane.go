@@ -105,10 +105,11 @@ type DataPlane struct {
 	killSwitch         func(ctx context.Context, v killSwitchView)
 	lan                func(netmap.Section) []netip.Prefix // Node.lan; nil in a worker
 	killSwitchRequests <-chan chan struct{}
-	// killSwitchStuck and leaveHost are a Quit's (Node), before and after the
+	// dropKillSwitch and leaveHost are a Quit's (Node), before and after the
 	// tunnel goes; nil in a worker, which gets none.
-	killSwitchStuck, leaveHost func() error
-	programUsers               *programUsers // nil: no transport is a program
+	dropKillSwitch func(context.Context) error
+	leaveHost      func() error
+	programUsers   *programUsers // nil: no transport is a program
 
 	tuning tuning
 }
@@ -658,8 +659,8 @@ func (r *runner) tell(kind EventKind) { r.told = append(r.told, kind) }
 
 func (r *runner) request(ctx context.Context, req connectRequest) (quit bool) {
 	if req.quit {
-		r.enforceKillSwitch(ctx, false)
-		if err := r.dp.killSwitchStuck(); err != nil {
+		if err := r.dp.dropKillSwitch(ctx); err != nil {
+			r.enforceKillSwitch(ctx, false)
 			r.publish()
 			req.done <- err
 			return false

@@ -389,25 +389,25 @@ func (n *Newcomer) run(ctx context.Context) error {
 			n.mu.Unlock()
 			return ErrQuit
 		}
+		if ctx.Err() != nil { // even if it has just joined: the next start is a node's
+			n.mu.Unlock()
+			return nil
+		}
 		j, changed := n.joining, n.changed
 		if j == nil || j.progress.State.Final() {
 			n.mu.Unlock()
 			select {
 			case <-ctx.Done():
-				return nil
 			case <-changed:
-				continue
 			}
+			continue
 		}
 		work, cancel := context.WithCancel(ctx)
 		n.cancel = cancel
 		n.mu.Unlock()
 		state := n.pursue(work, j)
 		cancel()
-		if ctx.Err() != nil { // even if it has just joined: the next start is a node's
-			return nil
-		}
-		if state == JoinJoined {
+		if state == JoinJoined && ctx.Err() == nil {
 			return ErrJoined
 		}
 	}
