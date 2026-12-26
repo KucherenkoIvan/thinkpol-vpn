@@ -232,7 +232,7 @@ func hiddenFromDevices(recipients []Recipient) error {
 				continue
 			}
 			for _, e := range l.Endpoints {
-				if addrs[e.Address.Addr()] {
+				if e.Address.IsValid() && addrs[e.Address.Addr()] {
 					return fmt.Errorf("recipient %d: a device dials %v, an address of a server with ingress off", i, e.Address)
 				}
 			}

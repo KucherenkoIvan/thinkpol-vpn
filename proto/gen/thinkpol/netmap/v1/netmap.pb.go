@@ -1240,7 +1240,7 @@ type Listener struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Transport string                 `protobuf:"bytes,1,opt,name=transport,proto3" json:"transport,omitempty"`
 	// ip:port to bind, canonical text form; an unspecified IP (0.0.0.0, ::)
-	// binds every address of that family.
+	// binds every address of that family. Empty for a transport that needs none.
 	Address string `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
 	// Transport-owned settings (camouflage target, certificate source, …),
 	// encoded by the transport.
@@ -1532,6 +1532,7 @@ type Endpoint struct {
 	Transport string                 `protobuf:"bytes,1,opt,name=transport,proto3" json:"transport,omitempty"`
 	// ip:port to dial, canonical text form. Never a host name: the controller
 	// resolves names, so nodes never ask DNS at dial time, past the tunnel.
+	// Empty for a transport that needs none.
 	Address string `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
 	// Transport-specific credential for this link.
 	Credential []byte `protobuf:"bytes,3,opt,name=credential,proto3" json:"credential,omitempty"`

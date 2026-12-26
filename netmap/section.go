@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/shaping"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 	netmapv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap/v1"
 )
 
@@ -110,7 +111,8 @@ func MayLink(a, b *NodeSettings) bool {
 
 type Listener struct {
 	Transport string
-	// Address may have an unspecified IP: every address of its family.
+	// Address may have an unspecified IP: every address of its family. The
+	// zero value is none, for a transport that needs none.
 	Address netip.AddrPort
 	// Settings are transport-owned, encoded by the transport (camouflage
 	// target, certificate source).
@@ -148,7 +150,8 @@ type Link struct {
 type Endpoint struct {
 	Transport string
 	// Address is never a host name: the controller resolves names, so nodes
-	// never ask DNS at dial time, past the tunnel.
+	// never ask DNS at dial time, past the tunnel. The zero value is none, for a
+	// transport that needs none.
 	Address    netip.AddrPort
 	Credential []byte
 	// Settings are transport-owned, encoded by the transport (certificate pin,
@@ -480,7 +483,7 @@ func (s *Section) validateNode() error {
 		if err := checkTransport(l.Transport); err != nil {
 			return fmt.Errorf("listener: %w", err)
 		}
-		if err := checkAddrPort(l.Address); err != nil {
+		if err := checkAddrPort(l.Transport, l.Address); err != nil {
 			return fmt.Errorf("listener: %w", err)
 		}
 		if err := checkSettings(l.Settings); err != nil {
@@ -511,7 +514,7 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 			if err := checkTransport(e.Transport); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
 			}
-			if err := checkAddrPort(e.Address); err != nil {
+			if err := checkAddrPort(e.Transport, e.Address); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
 			}
 			if e.Address.Addr().IsUnspecified() {
@@ -673,7 +676,12 @@ func checkTransport(name string) error {
 	return nil
 }
 
-func checkAddrPort(a netip.AddrPort) error {
+// checkAddrPort lets a transport this package doesn't know have no address: the
+// transport checks its endpoints itself.
+func checkAddrPort(transport string, a netip.AddrPort) error {
+	if a == (netip.AddrPort{}) && !linksettings.NeedsAddress(transport) {
+		return nil
+	}
 	ip := a.Addr()
 	if !ip.IsValid() || ip.Zone() != "" || ip.Is4In6() || a.Port() == 0 {
 		return fmt.Errorf("address %v is not an IP and a port", a)
