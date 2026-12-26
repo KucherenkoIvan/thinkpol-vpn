@@ -195,20 +195,7 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 		}
 		known := shared.update(ls)
 		latest(ch.listeners, known)
-		// The supervisor routes to this process, and serves a new listener,
-		// only once it has the answer (or, for the listener, StopTimeout
-		// passed).
-		ids := make([]uint32, len(known))
-		for i, l := range known {
-			ids[i] = l.ID
-		}
-		ack, err := ipc.ListenersKnownMessage(ids)
-		if err != nil {
-			return fmt.Errorf("worker: %w", err)
-		}
-		if err := control.Send(ack); err != nil {
-			return fmt.Errorf("worker: %w", err)
-		}
+		return answerListeners(control, known)
 	case ipc.KindCounters:
 		c, err := ipc.DecodeCounters(m)
 		if err != nil {
@@ -233,6 +220,23 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 	default:
 		m.CloseFiles()
 		return fmt.Errorf("worker: unexpected %v message", m.Kind)
+	}
+	return nil
+}
+
+// answerListeners: the supervisor routes to this process, and serves a new listener,
+// only once it has the answer (or, for the listener, StopTimeout passed).
+func answerListeners(control *ipc.Conn, known []SharedListener) error {
+	ids := make([]uint32, len(known))
+	for i, l := range known {
+		ids[i] = l.ID
+	}
+	ack, err := ipc.ListenersKnownMessage(ids)
+	if err == nil {
+		err = control.Send(ack)
+	}
+	if err != nil {
+		return fmt.Errorf("worker: %w", err)
 	}
 	return nil
 }

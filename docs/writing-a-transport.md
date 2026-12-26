@@ -130,8 +130,9 @@ thinkpol keygen -out keys server laptop
 tpol-admin map build -keys keys -out map.bin spec.yaml
 ```
 
-**2. The files, on both machines,** as root. `node.key` is the machine's own: `server.key`
-on one, `laptop.key` on the other.
+**2. The files, on both machines,** as root. Copy `map.bin`, `keys/space.pub` and the
+machine's own key there, `keys/server.key` or `keys/laptop.key`, and nothing else from
+`keys`. On the server:
 
 ```sh
 install -d -m 700 /etc/thinkpol /var/lib/thinkpol /var/lib/thinkpol/space

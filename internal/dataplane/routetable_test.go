@@ -14,6 +14,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -102,6 +103,10 @@ func TestRouteTableFollowsTheRules(t *testing.T) {
 		a.section.Presets = netmap.RulePresets{Chain: "nl"}
 		rt := &fakeRouteTable{}
 		a.routes = rt
+		// The routes open nothing for a program, whose user has a way of its own.
+		a.more = append(a.more, program.New("pigeon"))
+		a.section.Links[0].Endpoints = append(a.section.Links[0].Endpoints,
+			netmap.Endpoint{Transport: "pigeon", Address: netip.MustParseAddrPort("203.0.113.9:443"), Credential: []byte("x")})
 		s.start(t, net)
 		a.start(t, net)
 
