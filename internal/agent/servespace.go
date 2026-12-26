@@ -59,10 +59,11 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		go followCounters(ctx, s, &counters)
 
 		go answerReports(ctx, s, base.report, log)
+		go followPrograms(ctx, s.Programs, attachedPrograms{reg}, log)
 
 		dp := workerDataPlane(base, first, log, seeds, s.HandMap)
 		dp.Map, dp.Maps, dp.Registry = m, maps, reg
-		dp.Inbound = SharedInbound(ctx, reg, s.Listeners)
+		dp.Inbound = programInbound{SharedInbound(ctx, reg, s.Listeners), reg}
 		dp.dnsUpstreams = ups.changed
 		// The space's own figures only.
 		dp.StatusAttrs = func() []any { return sharedAttrs(s, counters.Load()) }
@@ -152,6 +153,24 @@ func followConfigs(ctx context.Context, s worker.Session, first WorkerConfig, se
 			default:
 			}
 			maps <- c.Map
+		}
+	}
+}
+
+func followPrograms(ctx context.Context, programs <-chan worker.Program, a attachedPrograms, log *slog.Logger) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case p := <-programs:
+			if p.Conn == nil {
+				a.programDown(p.Transport, errors.New(p.Why))
+				continue
+			}
+			if err := a.transport(p.Transport).Attach(ctx, p.Conn); err != nil {
+				log.Warn("a transport's program doesn't serve this space", "transport", p.Transport, "err", err)
+				a.programDown(p.Transport, err)
+			}
 		}
 	}
 }

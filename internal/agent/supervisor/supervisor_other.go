@@ -2,14 +2,20 @@
 
 package supervisor
 
-import "github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+import (
+	"net"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+)
 
 type Supervisor struct{}
 
 func New(Options) (*Supervisor, error) { return nil, ErrUnsupported }
 
-func (*Supervisor) SetSpaces([]Space) error               { return ErrUnsupported }
-func (*Supervisor) SetListeners([]Listener) error         { return ErrUnsupported }
+func (*Supervisor) SetSpaces([]Space) error       { return ErrUnsupported }
+func (*Supervisor) SetListeners([]Listener) error { return ErrUnsupported }
+func (*Supervisor) SetProgram(string, func() (net.Conn, error), string) {
+}
 func (*Supervisor) Listeners() []ListenerInfo             { return nil }
 func (*Supervisor) Workers() []WorkerInfo                 { return nil }
 func (*Supervisor) Output(netmap.SpaceID) []string        { return nil }

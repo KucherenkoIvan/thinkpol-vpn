@@ -741,10 +741,11 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 		Log:             n.logs.With("component", "supervisor"),
 		// Only the node owner's space's output goes into the node's log stream,
 		// never a guest's (docs/design/security.md "Rules", rule 6).
-		Command: []string{"/proc/self/exe", "worker", "-log-level", level.String()},
-		Output:  ownerOutput(own, out),
-		TakeMap: n.takeWorkersMap,
-		NewRoot: func() (netcfg.Configurator, error) { return n.plat.NewConfigurator(netcfg.OwnerSupervisor) },
+		Command:      []string{"/proc/self/exe", "worker", "-log-level", level.String()},
+		Output:       ownerOutput(own, out),
+		TakeMap:      n.takeWorkersMap,
+		ProgramUsers: programUserIDs(n.cfg.Programs),
+		NewRoot:      func() (netcfg.Configurator, error) { return n.plat.NewConfigurator(netcfg.OwnerSupervisor) },
 	})
 	if err != nil {
 		return err
@@ -757,6 +758,7 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	// Cleared before the supervisor closes (deferred calls run last first).
 	n.report.set(func(p *report) { p.workers = sup })
 	defer n.report.set(func(p *report) { p.workers, p.dnsUpstreamsRefused = nil, 0 })
+	defer runPrograms(ctx, n.cfg.Programs, n.logs.Logger, &n.report, nil, supervisedPrograms{sup.SetProgram})()
 	return n.serverSpaces(sup, reg).run(ctx, maps)
 }
 
@@ -889,7 +891,7 @@ func (s *serverSpaces) apply() error {
 		return fmt.Errorf("serving space %v: %w", id, err)
 	}
 	ls := make([]supervisor.Listener, 0, len(s.follow.section.Node.Listeners))
-	for _, l := range s.follow.section.Node.Listeners {
+	for _, l := range s.publicListeners() {
 		ls = append(ls, supervisor.Listener{Transport: l.Transport, Address: netmap.AddrPortString(l.Address), Settings: l.Settings})
 	}
 	if err := s.sup.SetListeners(ls); err != nil {
@@ -915,13 +917,13 @@ func (s *serverSpaces) egressAttrs(e supervisor.EgressInfo) []any {
 }
 
 // dials are the endpoints the section's links dial: the worker reaches them out
-// of its namespace whatever the egress.
+// of its namespace whatever the egress. A program dials its own.
 func dials(section netmap.Section, reg *transport.Registry) []supervisor.Dial {
 	var out []supervisor.Dial
 	for _, l := range section.Links {
 		for _, e := range l.Endpoints {
 			t, ok := reg.Get(e.Transport)
-			if !ok || !e.Address.IsValid() || e.Address.Port() == 0 {
+			if !ok || isProgram(reg, e.Transport) || !e.Address.IsValid() || e.Address.Port() == 0 {
 				continue
 			}
 			d := supervisor.Dial{Address: netip.AddrPortFrom(e.Address.Addr().Unmap(), e.Address.Port()), Network: t.Network()}
@@ -1002,7 +1004,12 @@ func (s *serverSpaces) servesMap() bool {
 	if s.follow.out() {
 		return false
 	}
-	return len(s.follow.section.Node.Listeners) == 0 || len(s.sup.Listeners()) > 0
+	return len(s.publicListeners()) == 0 || len(s.sup.Listeners()) > 0
+}
+
+// publicListeners leaves out those of programs, which the worker opens.
+func (s *serverSpaces) publicListeners() []netmap.Listener {
+	return slices.DeleteFunc(slices.Clone(s.follow.section.Node.Listeners), func(l netmap.Listener) bool { return isProgram(s.reg, l.Transport) })
 }
 
 // retryIn draws the wait uniformly from 60% to 140% of retryAfter. A reality

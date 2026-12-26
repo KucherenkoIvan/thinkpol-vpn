@@ -31,6 +31,8 @@ type session struct {
 	// message.
 	answered  chan struct{}
 	sentSeeds map[[32]byte]bool
+	// sentPrograms are the changes the process has had, by transport.
+	sentPrograms map[string]uint64
 }
 
 func newSession(sup *Supervisor, w *worker, p *process, wired *wiring, control, data *ipc.Conn, log *slog.Logger) *session {
@@ -38,7 +40,7 @@ func newSession(sup *Supervisor, w *worker, p *process, wired *wiring, control, 
 		sup: sup, w: w, p: p, wired: wired, control: control, data: data, log: log,
 		ws:    &workerSockets{data: data, control: control},
 		ready: make(chan error, 1), gone: make(chan error, 1),
-		answered: make(chan struct{}, 1), sentSeeds: map[[32]byte]bool{},
+		answered: make(chan struct{}, 1), sentSeeds: map[[32]byte]bool{}, sentPrograms: map[string]uint64{},
 	}
 }
 
@@ -142,6 +144,10 @@ func (sn *session) serve() error {
 			if err := sn.sendListeners(); err != nil {
 				return sn.stuck("listeners", err)
 			}
+		case <-sn.w.programsChanged:
+			if err := sn.sendPrograms(); err != nil {
+				return sn.stuck("programs", err)
+			}
 		case <-countersTick.C:
 			sn.sup.shared.dropExpired()
 			// For the worker's telemetry; skipped when the socket is full.
@@ -192,6 +198,7 @@ func (sn *session) sendInitial() error {
 		{"listeners", sn.sendListeners},
 		{"blob seeds", sn.sendSeeds},
 		{"config", sn.sendConfig},
+		{"programs", sn.sendPrograms},
 	} {
 		if err := step.send(); err != nil {
 			return sn.stuck(step.what, err)

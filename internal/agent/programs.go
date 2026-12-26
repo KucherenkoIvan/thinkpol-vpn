@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net"
 	"slices"
 	"sync"
 
@@ -39,6 +40,10 @@ func programUIDs(paths map[string]string) map[string]uint32 {
 		uids[name] = programUIDBase + uint32(i) //nolint:gosec // a file of 64 KiB names no 4 billion
 	}
 	return uids
+}
+
+func programUserIDs(paths map[string]string) []uint32 {
+	return slices.Sorted(maps.Values(programUIDs(paths)))
 }
 
 // runPrograms keeps the programs at paths running until stop, after which nothing of
@@ -91,6 +96,24 @@ func (p *report) downPrograms() []ProgramDown {
 	}
 	return out
 }
+
+func isProgram(reg *transport.Registry, name string) bool {
+	t, _ := reg.Get(name)
+	_, is := t.(*program.Transport)
+	return is
+}
+
+// supervisedPrograms has the spaces' workers use the programs.
+type supervisedPrograms struct {
+	set func(name string, dial func() (net.Conn, error), why string) // Supervisor.SetProgram
+}
+
+func (s supervisedPrograms) programUp(_ context.Context, name string, dial program.Dial) error {
+	s.set(name, dial, "")
+	return nil
+}
+
+func (s supervisedPrograms) programDown(name string, why error) { s.set(name, nil, why.Error()) }
 
 // attachedPrograms has a registry's transports use the programs in this process.
 type attachedPrograms struct{ reg *transport.Registry }

@@ -339,3 +339,42 @@ func TestAReturnLowersTheMTUAtBothEnds(t *testing.T) {
 		})
 	}
 }
+
+// sized is flaky with a largest packet that it learns late, as a program's transport.
+type sized struct {
+	*flaky
+	max atomic.Int64
+}
+
+func (s *sized) Dialer() transport.Dialer { return s }
+func (s *sized) MaxSendMTU() int          { return int(s.max.Load()) }
+
+// A transport that says only once it runs how large a packet it carries gets no larger
+// ones from then on.
+func TestTheMTUFollowsATransportThatSaysItsLargestPacketLate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		late := &sized{flaky: &flaky{Transport: net, net: net, dialed: make(chan struct{}, 1)}}
+		late.refuse.Store(true)
+		dev := newSpaceNode("device", 1, "")
+		srv := newSpaceNode("server", 5, "192.0.2.5:4500")
+		link(dev, srv)
+		dev.section.Links[0].Endpoints = []netmap.Endpoint{{Transport: "flaky", Address: netip.MustParseAddrPort("192.0.2.5:4501"), Credential: []byte("flaky")}}
+		srv.section.Inbound = []netmap.InboundLink{{Peer: dev.id, Transport: "flaky", Credential: []byte("flaky")}}
+		peer(dev, srv, srv)
+		peer(srv, dev, dev)
+		dev.more, srv.more = []transport.Transport{late}, []transport.Transport{late}
+		srv.start(t, net)
+		srv.serveFlaky(t, late.flaky, "192.0.2.5:4501")
+		dev.start(t, net)
+		bubble.Pass(linksSettle)
+		hasMTU(t, dev, dataplane.DefaultLinkMTU-48-path.HeaderSize-32, true)
+
+		late.max.Store(1300)
+		late.refuse.Store(false)
+		<-late.dialed
+		bubble.Pass(linksSettle)
+		hasMTU(t, dev, 1300-48-path.HeaderSize-32, false)
+		hasMTU(t, srv, 1300-48-path.HeaderSize-32, false)
+	})
+}

@@ -53,7 +53,8 @@ import (
 //	  chain output { hook output priority filter;
 //	    with Options.EgressInterface: meta oiftype != none oifname != lo
 //	      ct state related drop
-//	    meta skuid <the worker's uid> goto worker_out }
+//	    meta skuid <the worker's uid> goto worker_out
+//	    per program's user: meta skuid <uid> goto program_out }
 //	  chain worker_out {
 //	    oifname lo accept
 //	    meta oiftype none accept
@@ -67,6 +68,14 @@ import (
 //	    with Options.EgressInterface, while there is an exit:
 //	      oifname <uplink> meta l4proto != tcp meta mark != routetable.Mark accept
 //	    drop }
+//	  chain program_out {
+//	    oifname lo daddr { 127.0.0.0/8, ::1 } accept
+//	    ct state established accept
+//	    ct state new ct count over <MaxFlowsPerSpace> drop
+//	    daddr in EgressAllowed goto program_accept
+//	    daddr in egressBlocked drop
+//	    goto program_accept }
+//	  chain program_accept { oifname <uplink> accept; drop }
 //	  chain postrouting { type nat hook postrouting priority srcnat;
 //	    meta mark & spaceMark != 0 oifname <exit> masquerade to :MasqueradePorts }
 //	}
@@ -281,6 +290,8 @@ func shareLockDir() error {
 	return os.Chmod(netcfg.LockDir, 0o1733)
 }
 
+var loopback = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
+
 type containerState struct {
 	// uplink and exit are waysOut's; empty: no dials, no egress.
 	// exitInterface is Options.EgressInterface.
@@ -292,6 +303,7 @@ type containerState struct {
 	// carried or not.
 	egress, granted [2]bool
 	dials           []Dial
+	programs        []uint32
 	maxFlows        int
 	egressAllowed   []netip.Prefix
 }
@@ -299,7 +311,7 @@ type containerState struct {
 // containerState: the caller holds s.mu. The one worker is in slot 0 and so runs as
 // UIDBase: the table names that user before the worker runs.
 func (s *Supervisor) containerState() (containerState, error) {
-	st := containerState{uplink: s.uplink.Name, exit: s.exit.Name, exitInterface: s.opts.EgressInterface, uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed}
+	st := containerState{uplink: s.uplink.Name, exit: s.exit.Name, exitInterface: s.opts.EgressInterface, uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed, programs: s.opts.ProgramUsers}
 	if st.workers > 1 {
 		return st, fmt.Errorf("container isolation with %d workers", st.workers)
 	}
@@ -364,6 +376,9 @@ func buildContainerTable(st containerState) error {
 	addFlowCap(add, workerOut, st.maxFlows)
 	addRefusals(add, workerOut, workerAccept, st.egressAllowed, egressBlocked)
 	st.addAccepts(add, spaceAccept, workerAccept)
+	if len(st.programs) > 0 {
+		st.addPrograms(add, output, regular("program_out"), regular("program_accept"))
+	}
 
 	if st.exit != "" {
 		add(nat, all(markBit(spaceMark), linkExact(expr.MetaKeyOIFNAME, st.exit), []expr.Any{
@@ -405,6 +420,22 @@ func (st *containerState) addAccepts(add func(*nftables.Chain, ...expr.Any), spa
 		}
 	}
 	add(worker, drop(nil)...)
+}
+
+func (st *containerState) addPrograms(add func(*nftables.Chain, ...expr.Any), output, out, accepting *nftables.Chain) {
+	for _, uid := range st.programs {
+		add(output, all(skuid(uid), jump(out))...)
+	}
+	for _, p := range loopback {
+		add(out, all(linkExact(expr.MetaKeyOIFNAME, "lo"), daddrIn(p), accept())...)
+	}
+	add(out, all(ctState(expr.CtStateBitESTABLISHED), accept())...)
+	addFlowCap(add, out, st.maxFlows)
+	addRefusals(add, out, accepting, st.egressAllowed, egressBlocked)
+	if st.uplink != "" {
+		add(accepting, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), accept())...)
+	}
+	add(accepting, drop(nil)...)
 }
 
 func addFlowCap(add func(*nftables.Chain, ...expr.Any), chain *nftables.Chain, maxFlows int) {

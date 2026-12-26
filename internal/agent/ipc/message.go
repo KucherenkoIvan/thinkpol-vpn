@@ -12,7 +12,7 @@ import (
 
 // Version is carried in Init, so a half-replaced binary can't mismatch its
 // supervisor. Bump it on any wire change here.
-const Version = 9
+const Version = 10
 
 var ErrFull = errors.New("ipc: send buffer full")
 
@@ -37,6 +37,8 @@ const (
 	// A newer map of the space that a peer handed the worker, a sealed memfd
 	// attached.
 	KindMap Kind = 12
+	// JSON Program, a connection to it attached while it runs.
+	KindProgram Kind = 13
 )
 
 func (k Kind) String() string {
@@ -65,6 +67,8 @@ func (k Kind) String() string {
 		return "report"
 	case KindMap:
 		return "map"
+	case KindProgram:
+		return "program"
 	}
 	return fmt.Sprintf("Kind(%d)", uint8(k))
 }
@@ -191,6 +195,42 @@ func DecodeListeners(m Message) ([]Listener, error) {
 		return nil, fmt.Errorf("ipc: decode listeners: %w", err)
 	}
 	return ls, nil
+}
+
+// Program is a transport's program: it runs, or it doesn't, and Why.
+type Program struct {
+	Transport string `json:"transport"`
+	Why       string `json:"why"`
+}
+
+// ProgramMessage takes a nil conn for a program that doesn't run.
+func ProgramMessage(p Program, conn *os.File) (Message, error) {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return Message{}, fmt.Errorf("ipc: encode program: %w", err)
+	}
+	m := Message{Kind: KindProgram, Payload: b}
+	if conn != nil {
+		m.Files = []*os.File{conn}
+	}
+	return m, nil
+}
+
+// DecodeProgram's file, nil for a program that doesn't run, is the caller's to close.
+func DecodeProgram(m Message) (Program, *os.File, error) {
+	var p Program
+	if m.Kind != KindProgram || len(m.Files) > 1 {
+		m.CloseFiles()
+		return p, nil, fmt.Errorf("ipc: expected %v, got %v with %d files", KindProgram, m.Kind, len(m.Files))
+	}
+	if err := json.Unmarshal(m.Payload, &p); err != nil {
+		m.CloseFiles()
+		return p, nil, fmt.Errorf("ipc: decode program: %w", err)
+	}
+	if len(m.Files) == 0 {
+		return p, nil, nil
+	}
+	return p, m.Files[0], nil
 }
 
 func ListenersKnownMessage(ids []uint32) (Message, error) {

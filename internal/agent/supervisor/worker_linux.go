@@ -28,6 +28,7 @@ type worker struct {
 	notify           chan struct{} // config changed; coalesced
 	listenersChanged chan struct{}
 	egressChanged    chan struct{}
+	programsChanged  chan struct{}
 	reportWanted     chan struct{}
 
 	mu             sync.Mutex
@@ -65,6 +66,7 @@ func (s *Supervisor) newWorker(sp Space, slot int) *worker {
 
 		listenersChanged: make(chan struct{}, 1),
 		egressChanged:    make(chan struct{}, 1),
+		programsChanged:  make(chan struct{}, 1),
 		reportWanted:     make(chan struct{}, 1),
 	}
 	s.iso.place(w)

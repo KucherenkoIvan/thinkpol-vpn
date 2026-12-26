@@ -57,7 +57,7 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 	defer cancel(nil)
 	shared := newSharedListeners(data)
 	defer shared.update(nil)
-	ch := channels{config: make(chan []byte, 1), listeners: make(chan []SharedListener, 1), counters: make(chan ipc.SharedCounters, 1), reports: make(chan struct{}, 1)}
+	ch := channels{config: make(chan []byte, 1), listeners: make(chan []SharedListener, 1), counters: make(chan ipc.SharedCounters, 1), reports: make(chan struct{}, 1), programs: make(chan Program, 64)}
 	seeds := NewSeeds()
 	go readControl(control, shared, ch, seeds, cancel)
 	go readData(data, shared, cancel)
@@ -74,6 +74,7 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 		ReportAsked:    ch.reports,
 		Report:         func(b []byte) error { return control.Send(ipc.Message{Kind: ipc.KindReport, Payload: b}) },
 		HandMap:        func(envelope []byte) error { return handMap(control, envelope) },
+		Programs:       ch.programs,
 		Seeds:          seeds,
 	})
 	switch cause := context.Cause(ctx); {
@@ -114,6 +115,7 @@ type channels struct {
 	listeners chan []SharedListener
 	counters  chan ipc.SharedCounters
 	reports   chan struct{}
+	programs  chan Program
 }
 
 // latest replaces a pending value the serve loop hasn't taken. Only the
@@ -213,6 +215,16 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 			return fmt.Errorf("worker: %w", err)
 		}
 		latest(ch.counters, c)
+	case ipc.KindProgram:
+		p, err := program(m)
+		if err != nil {
+			return fmt.Errorf("worker: %w", err)
+		}
+		select {
+		case ch.programs <- p:
+		default:
+			return errors.New("worker: the transports' programs start faster than they are taken")
+		}
 	case ipc.KindReport:
 		m.CloseFiles()
 		latest(ch.reports, struct{}{})
@@ -231,6 +243,16 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 		return fmt.Errorf("worker: unexpected %v message", m.Kind)
 	}
 	return nil
+}
+
+func program(m ipc.Message) (Program, error) {
+	p, f, err := ipc.DecodeProgram(m)
+	if err != nil || f == nil {
+		return Program{Transport: p.Transport, Why: p.Why}, err
+	}
+	conn, err := net.FileConn(f)
+	_ = f.Close()
+	return Program{Transport: p.Transport, Conn: conn}, err
 }
 
 // A memfd is read from offset 0, not from the file's current position: the

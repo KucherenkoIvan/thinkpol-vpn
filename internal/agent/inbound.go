@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -81,6 +82,18 @@ func SharedInbound(ctx context.Context, reg *transport.Registry, updates <-chan 
 		}
 	}()
 	return s
+}
+
+// programInbound adds to a server's shared listeners the section's on programs, which
+// open their own sockets: one that can't is retried alone.
+type programInbound struct {
+	Inbound
+	reg *transport.Registry
+}
+
+func (p programInbound) Listeners(s netmap.Section) []Listener {
+	own := slices.DeleteFunc(DirectInbound(p.reg).Listeners(s), func(l Listener) bool { return !isProgram(p.reg, l.Transport) })
+	return append(p.Inbound.Listeners(s), own...)
 }
 
 type sharedInbound struct {

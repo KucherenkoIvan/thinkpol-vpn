@@ -24,6 +24,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -193,6 +194,42 @@ func TestServerServesTheSpaceAndItsListeners(t *testing.T) {
 		c, err := DecodeWorkerConfig(sp[0].Config)
 		if err != nil || !c.sameNode(WorkerConfig{Keys: s.a, Trust: s.trust()}) {
 			t.Fatalf("worker config %v, %v", c, err)
+		}
+	})
+}
+
+// A listener and a dial of a program are its own: the supervisor opens no shared
+// listener for it and no way out, serves the others, and the worker opens it.
+func TestAProgramsListenerIsTheWorkers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		sup := &fakeSupervisor{}
+		_, memory := memoryRegistry(t)
+		shared, _ := memory.Get(memory.Names()[0])
+		reg, err := transport.NewRegistry(shared, program.New("pigeon"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var section netmap.Section
+		at := netip.MustParseAddrPort("192.0.2.9:7000")
+		runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.reg = reg }, func(sec *netmap.Section) {
+			sec.Node.Listeners = append(sec.Node.Listeners, netmap.Listener{Transport: "pigeon", Address: at})
+			sec.Links = append(sec.Links, netmap.Link{Endpoints: []netmap.Endpoint{{Transport: "pigeon", Address: at}}})
+			section = *sec
+		})
+		soon(t, func() bool { _, ls, _ := sup.last(); return ls != nil })
+		sp, ls, _ := sup.last()
+		if len(ls) != 1 || ls[0].Transport != shared.Name() {
+			t.Errorf("shared listeners %+v", ls)
+		}
+		for _, d := range sp[0].Dials {
+			if d.Address == at {
+				t.Errorf("the space may dial %v itself", at)
+			}
+		}
+		own := programInbound{SharedInbound(t.Context(), reg, nil), reg}.Listeners(section)
+		if len(own) != 1 || own[0].Transport != "pigeon" {
+			t.Errorf("the worker opens %+v", own)
 		}
 	})
 }
