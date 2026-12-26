@@ -228,6 +228,10 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		exitRow{name: "config check: success", args: line("config check", at(state, "-no-config")...), code: exitOK},
 		exitRow{name: "config check: bad arguments", args: line("config check", at(state, "now")...), code: exitUsage},
 		exitRow{name: "config check: bad configuration", args: line("config check", at(state)...), code: exitConfig},
+		exitRow{name: "plugin add: bad arguments", args: []string{"plugin", "add"}, code: exitUsage},
+		exitRow{name: "plugin add: missing options", args: []string{"plugin", "add", "-options", "/nonexistent", "/bin/sh"}, code: exitNoInput},
+		exitRow{name: "plugin list: bad arguments", args: []string{"plugin", "list", "now"}, code: exitUsage},
+		exitRow{name: "plugin remove: bad arguments", args: []string{"plugin", "remove"}, code: exitUsage},
 		exitRow{name: "rollback: bad arguments", args: []string{"rollback", "now"}, code: exitUsage},
 		exitRow{name: "service install: bad arguments", args: []string{"service", "install", "now"}, code: exitUsage},
 		exitRow{name: "service install: a removed flag", args: []string{"service", "install", "-connect-on-boot", "on"}, code: exitUsage, stderr: `thinkpol connect-on-boot \[on\|off\]`},
@@ -256,6 +260,17 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Chmod(taken, 0o700) })
 		rows = append(rows, exitRow{name: "config init: a directory it can't write", args: line("config init", "-config", filepath.Join(taken, "config.json"), "-mode", "tunnel"), code: exitNoPerm, stderr: "permission denied"})
+	}
+	switch remove := []string{"plugin", "remove", "-socket", down, "pigeon"}; {
+	case runtime.GOOS != "linux":
+		rows = append(rows,
+			exitRow{name: "plugin add: not Linux", args: []string{"plugin", "add", "/bin/sh"}, code: exitFailure, stderr: "needs Linux"},
+			exitRow{name: "plugin list: not Linux", args: []string{"plugin", "list", "-socket", down}, code: exitFailure, stderr: "needs Linux"},
+			exitRow{name: "plugin remove: not Linux", args: remove, code: exitFailure, stderr: "needs Linux"})
+	case !root:
+		rows = append(rows,
+			exitRow{name: "plugin add: permission denied", args: []string{"plugin", "add", "/bin/sh"}, code: exitNoPerm, stderr: "as root"},
+			exitRow{name: "plugin remove: permission denied", args: remove, code: exitNoPerm, stderr: "as root"})
 	}
 	// Root (a lab node) would act on the host; an OS without a service
 	// manager refuses as unsupported first.
