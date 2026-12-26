@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -118,9 +117,8 @@ func newOverlayScope() *overlayScope {
 // other nodes' addresses and nothing else, the TUN's own addresses are
 // host routes, the overlay works, there is no leak guard (a crashed
 // run's is removed) and no kill switch (a crashed run's is removed, the
-// crash posture holds nothing, a stored "on" reads refused), the rule
-// preset raises no problem, and the status and the log say what the mode
-// leaves out.
+// crash posture holds nothing, one that is on is kept for mode tunnel and
+// raises no problem), and the rule preset raises none either.
 func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
@@ -167,40 +165,31 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 
 		inPlace(t, host, "none")
 		st := b.node.Status()
-		if k := st.KillSwitch; !k.On || k.Active || k.Enforced || k.Error != KillSwitchOverlayRoutes {
-			t.Errorf("kill switch %+v, want on, not active, not enforced (overlay_routes)", k)
+		if k := st.KillSwitch; !k.On || k.Active || !k.Enforced || k.Error != "" {
+			t.Errorf("kill switch %+v, want on, not active, as meant", k)
 		}
 		if st.RouteScope != routetable.RouteScopeOverlay {
 			t.Errorf("route scope %q", st.RouteScope)
 		}
 		h := st.Health()
-		if !slices.Contains(h.Problems, ProblemKillSwitch) {
-			t.Errorf("health %+v: a stored kill switch not applied isn't reported", h)
-		}
-		for _, p := range []Problem{ProblemSplitTunnelUnavailable, ProblemSplitTunnelNotEnforced, ProblemSplitTunnelIncomplete} {
+		for _, p := range []Problem{ProblemKillSwitch, ProblemSplitTunnelUnavailable, ProblemSplitTunnelNotEnforced, ProblemSplitTunnelIncomplete} {
 			if slices.Contains(h.Problems, p) {
-				t.Errorf("health %+v: the preset's %s, which routes nothing here", h, p)
+				t.Errorf("health %+v: %s, which doesn't apply here", h, p)
 			}
 		}
-		if n := strings.Count(b.log.String(), "routes: overlay only"); n != 1 {
-			t.Errorf("the start says overlay only %d times, want once:\n%s", n, b.log)
-		}
 
-		// Turning it on is refused, and nothing is stored; off is taken, and
-		// clears the report.
+		// The toggle is kept, and never applied.
 		ctx := context.Background()
-		before := storedPreferences(t, b.node.cfg)
-		if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, ErrKillSwitchOverlayRoutes) {
-			t.Errorf("SetKillSwitch(on): %v, want ErrKillSwitchOverlayRoutes", err)
-		}
-		if after := storedPreferences(t, b.node.cfg); !proto.Equal(after, before) {
-			t.Errorf("a refused toggle is stored: %v, was %v", after, before)
-		}
-		if err := b.node.SetKillSwitch(ctx, false); err != nil {
-			t.Fatalf("SetKillSwitch(off): %v", err)
-		}
-		if k := b.node.Status().KillSwitch; k.On || k.Error != "" || !k.Enforced {
-			t.Errorf("after off: %+v", k)
+		for _, on := range []bool{false, true} {
+			if err := b.node.SetKillSwitch(ctx, on); err != nil {
+				t.Fatalf("SetKillSwitch(%v): %v", on, err)
+			}
+			if k := b.node.Status().KillSwitch; k.On != on || k.Active || k.Error != "" || !k.Enforced {
+				t.Errorf("after %v: %+v", on, k)
+			}
+			if got := storedPreferences(t, b.node.cfg).GetKillSwitch(); got != on {
+				t.Errorf("stored %v after %v", got, on)
+			}
 		}
 		if host.rules() != nil || host.count() != 0 {
 			t.Errorf("the kill switch was applied %d times, holds %+v", host.count(), host.rules())
@@ -213,29 +202,6 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 			t.Errorf("after a disconnect: %+v", host.rules())
 		}
 	})
-}
-
-// Before the node acts, a stored "on" already reads refused by the route
-// scope, not pending.
-func TestAnOverlayScopeDevicesStoredKillSwitchReadsRefusedFromTheStart(t *testing.T) {
-	s := newTestSpace(t)
-	cfg := testConfig(s.nodeDir(t, s.b, 1))
-	cfg.Defaults.RouteScope = routetable.RouteScopeOverlay
-	writePreferences(t, cfg, &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
-	n, err := Prepare(cfg, Logs{}, testPlatform())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if k := n.Status().KillSwitch; !k.On || k.Enforced || k.Error != KillSwitchOverlayRoutes {
-		t.Errorf("kill switch %+v, want on, not enforced, overlay_routes", k)
-	}
-	writePreferences(t, cfg, &preferencesv1.Preferences{KillSwitch: proto.Bool(false)})
-	if n, err = Prepare(cfg, Logs{}, testPlatform()); err != nil {
-		t.Fatal(err)
-	}
-	if k := n.Status().KillSwitch; k.Error != KillSwitchNotApplied {
-		t.Errorf("kill switch off: %+v, want not_applied", k)
-	}
 }
 
 // The direct upstreams' sockets are marked (Linux) or bound (macOS) past
@@ -330,6 +296,7 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		s.deviceSpaceName = "home"
+		s.withExit()
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		sys := &fakeSystem{failSets: 1}
@@ -375,6 +342,17 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 		}
 		b.maps <- s.build(t, 2)
 		b.applied(t, 2)
-		b.events.are(t, Event{EventTunnelRunning, 1})
+
+		// With all the routes every name should go through it: another VPN's is told of.
+		if err := b.node.SetRouteScope(context.Background(), routetable.RouteScopeAll); err != nil {
+			t.Fatal(err)
+		}
+		sys.mu.Lock()
+		got = sys.set[len(sys.set)-1]
+		sys.mu.Unlock()
+		if got.Supplemental {
+			t.Errorf("with all the routes the system was given %+v", got)
+		}
+		b.events.are(t, Event{EventTunnelRunning, 1}, Event{EventTunnelRunning, 2}, Event{EventDNSUnprotected, 2})
 	})
 }

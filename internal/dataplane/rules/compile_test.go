@@ -389,6 +389,21 @@ func TestEffectiveOverridesAndPresets(t *testing.T) {
 	}
 }
 
+// Through the exit is the presets' chain, whichever that is, and nowhere without one.
+func TestToExitIsThePresetsChain(t *testing.T) {
+	prefix := netip.MustParsePrefix("198.51.100.0/24")
+	l := Local{Rules: []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: prefix}, Action: ToExit}}}
+	for chain, want := range map[string]netmap.Action{"nl": nl, "de": de, "": netmap.Block} {
+		entries, err := Effective(mustRules(t, "default -> direct"), netmap.RulePresets{Chain: chain}, l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := Compile(entries, Options{Overlay: overlay}).Lookup(prefix.Addr()); got != want {
+			t.Errorf("with the presets' chain %q: %v, want %v", chain, got, want)
+		}
+	}
+}
+
 // Allow-LAN's subnets go direct whatever the rules say, and nothing else does
 // that didn't.
 func TestAllowLANIsARuleAheadOfAll(t *testing.T) {

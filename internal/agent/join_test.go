@@ -28,6 +28,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 	transportv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/transport/v1"
 )
 
@@ -337,8 +338,8 @@ func TestAMachineJoinsByALink(t *testing.T) {
 		}
 		s.publish(r)
 		n := m.joined(s)
-		if n.cfg.Defaults.RouteScope != routetable.RouteScopeAll || m.hasJoinFile() {
-			t.Errorf("joined with route scope %q, its link still there: %v", n.cfg.Defaults.RouteScope, m.hasJoinFile())
+		if n.settings().RouteScope != routetable.RouteScopeAll || m.hasJoinFile() {
+			t.Errorf("joined with route scope %q, its link still there: %v", n.settings().RouteScope, m.hasJoinFile())
 		}
 		if connect, ok, _ := m.record.Load(); !ok || !connect {
 			t.Error("a machine that has just joined starts disconnected")
@@ -451,7 +452,7 @@ func TestJoiningSurvivesACrashWhileItSaves(t *testing.T) {
 		s.publish(s.request())
 		m.joined(s)
 
-		saved := []string{m.cfg.ConfigPath, filepath.Join(m.cfg.spaceDir(), NodeKeyFile), filepath.Join(m.cfg.spaceDir(), TrustFile), m.cfg.MapPath()}
+		saved := []string{m.cfg.ConfigPath, filepath.Join(m.cfg.DataDir, PreferencesFile), filepath.Join(m.cfg.spaceDir(), NodeKeyFile), filepath.Join(m.cfg.spaceDir(), TrustFile), m.cfg.MapPath()}
 		data := map[string][]byte{}
 		for _, path := range saved {
 			if data[path], err = os.ReadFile(path); err != nil {
@@ -482,22 +483,48 @@ func TestJoiningSurvivesACrashWhileItSaves(t *testing.T) {
 	})
 }
 
-func TestTheModeFollowsTheTunnelSwitch(t *testing.T) {
-	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
-		m.start()
-		if _, err := m.n.Join(JoinRequest{Link: s.text(), Overlay: true}); err != nil {
-			t.Fatal(err)
-		}
-		m.reaches(JoinWaiting)
-		r := s.request()
-		if r.Tunnel || !r.Overlay || r.Name != "" {
-			t.Errorf("asked %+v", r)
-		}
-		s.publish(r)
-		if n := m.joined(s); n.cfg.Defaults.RouteScope != routetable.RouteScopeOverlay {
-			t.Errorf("runs with route scope %q", n.cfg.Defaults.RouteScope)
-		}
-	})
+// The mode and the kill switch are the member's own from the first start, over
+// config.json's; the kill switch is only the tunnel's to choose, and what the
+// member chose before stays.
+func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
+	const network = `{"mode": "network", "device": {"defaults": {"kill_switch": true}}, "transports": {"udp": {}}}`
+	for name, tc := range map[string]struct {
+		config             string
+		tunnel, killSwitch bool
+		scope              routetable.RouteScope
+		on                 bool
+	}{
+		"the space's machines alone":     {"", false, true, routetable.RouteScopeOverlay, false},
+		"the tunnel and the kill switch": {"", true, true, routetable.RouteScopeAll, true},
+		"the tunnel without the switch":  {"", true, false, routetable.RouteScopeAll, false},
+		"over a config.json, both":       {network, true, false, routetable.RouteScopeAll, false},
+		"over a config.json, no tunnel":  {network, false, false, routetable.RouteScopeOverlay, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
+				if tc.config != "" {
+					withConfig(t, filepath.Dir(m.cfg.DataDir), tc.config)
+				}
+				if err := os.MkdirAll(m.cfg.DataDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				writePreferences(t, m.cfg, &preferencesv1.Preferences{AllowLan: proto.Bool(true)})
+				m.start()
+				if _, err := m.n.Join(JoinRequest{Link: s.text(), Overlay: true, Tunnel: tc.tunnel, KillSwitch: tc.killSwitch}); err != nil {
+					t.Fatal(err)
+				}
+				m.reaches(JoinWaiting)
+				r := s.request()
+				if r.Tunnel != tc.tunnel || !r.Overlay || r.Name != "" {
+					t.Errorf("asked %+v", r)
+				}
+				s.publish(r)
+				if got := m.joined(s).settings(); got.RouteScope != tc.scope || got.KillSwitch != tc.on || !got.AllowLAN {
+					t.Errorf("runs with %+v, want %s, kill switch %v, allow-LAN", got, tc.scope, tc.on)
+				}
+			})
+		})
+	}
 }
 
 func TestALinkThatDoesntWorkSaysWhy(t *testing.T) {
@@ -736,9 +763,8 @@ func TestJoinRefusals(t *testing.T) {
 			"no link":                     {"", JoinRequest{Link: "https://example.net/", Overlay: true}, join.ErrLink},
 			"both off":                    {"", JoinRequest{Link: s.text()}, join.ErrNothingAsked},
 			"no name":                     {"", JoinRequest{Link: s.text(), Overlay: true, Name: "Ann's laptop"}, ErrBadJoinName},
-			"another mode in the config":  {network, JoinRequest{Link: s.text(), Overlay: true, Tunnel: true}, ErrConfigDiffers},
 			"a transport it doesn't list": {network, JoinRequest{Link: overReality, Overlay: true}, ErrConfigDiffers},
-			"a config that fits":          {network, JoinRequest{Link: s.text(), Overlay: true}, nil},
+			"another mode in the config":  {network, JoinRequest{Link: s.text(), Overlay: true, Tunnel: true}, nil},
 			"no config":                   {"", JoinRequest{Link: overReality, Tunnel: true}, nil},
 		} {
 			m := newJoinMachine(t, s)

@@ -160,11 +160,18 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			want := TransportOptions{MarkSockets: tc.mark, Options: cfg.TransportOptions}
+			want := TransportOptions{Options: cfg.TransportOptions}
 			if asks.unloggedCalls() != 0 {
 				t.Error("transports asked for without the node's logger")
 			}
-			if got := asks.got(); !reflect.DeepEqual(got, []TransportOptions{want}) {
+			got := asks.got()
+			for i := range got {
+				if got[i].MarkSockets() != tc.mark {
+					t.Errorf("sockets marked: %v, want %v", !tc.mark, tc.mark)
+				}
+				got[i].MarkSockets = nil
+			}
+			if !reflect.DeepEqual(got, []TransportOptions{want}) {
 				t.Errorf("transports asked %+v", got)
 			}
 		})

@@ -60,9 +60,10 @@ type Node struct {
 	// take it too.
 	settingsMu  sync.Mutex
 	preferences *preferencesv1.Preferences
-	// rulesTurn (one slot) has one changeRules at a time, waited for under the caller's ctx, so a stopped node's store and its report keep
-	// one order. Never wait for it holding settingsMu: the request's take, on
-	// the node's goroutine, takes settingsMu.
+	// rulesTurn (one slot) has one changeRules at a time, waited for under the
+	// caller's ctx, so a stopped node's store and its report keep one order.
+	// Never wait for it holding settingsMu: the request's take, on the node's
+	// goroutine, takes settingsMu.
 	rulesTurn     chan struct{}
 	rulesRequests chan rulesRequest
 	// killSwitchRequests tells the node's goroutine a toggle was stored; it
@@ -525,7 +526,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		n.remember(!n.conn.stopped())
 	}
 	if !n.routesAll() {
-		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the split tunnel don't apply, names outside the space resolve direct, the kill switch isn't applied, and there is no or IPv6 leak guard",
+		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the split tunnel don't apply, names outside the space resolve direct, the kill switch isn't applied, and there is no IPv6 leak guard",
 			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
 	if !n.takeHost(ctx, reg, maps) {

@@ -21,7 +21,7 @@ func TestConnectionLifecycle(t *testing.T) {
 		{"connect out of its space", func(c *connection) error { return c.connect(false) },
 			[5]Tunnel{TunnelRemoved, refused, refused, refused, refused}},
 		{"resume", (*connection).resume,
-			[5]Tunnel{refused, refused, refused, TunnelStarting, TunnelStarting}},
+			[5]Tunnel{refused, refused, TunnelStarting, TunnelStarting, TunnelStarting}},
 		{"started", (*connection).started,
 			[5]Tunnel{refused, TunnelRunning, refused, refused, refused}},
 		{"start failed, retried", func(c *connection) error { return c.startFailed(true) },

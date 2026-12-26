@@ -47,7 +47,7 @@ func (n *joiningNode) StopJoin() error { n.stopped = true; return nil }
 // how it ended; without a link it shows the same.
 func TestJoinShowsTheCodeAndExitsByTheEnd(t *testing.T) {
 	waiting := agent.JoinProgress{State: agent.JoinWaiting, Code: "417 702", Until: time.Now().Add(time.Hour)}
-	both := agent.JoinRequest{Link: "thinkpol://join/x", Overlay: true, Tunnel: true}
+	both := agent.JoinRequest{Link: "thinkpol://join/x", Overlay: true, Tunnel: true, KillSwitch: true}
 	ends := map[agent.JoinState]string{}
 	for _, tc := range []struct {
 		name string
@@ -57,8 +57,9 @@ func TestJoinShowsTheCodeAndExitsByTheEnd(t *testing.T) {
 		want agent.JoinRequest
 	}{
 		{"joined", []string{both.Link}, agent.JoinJoined, exitOK, both},
-		{"flags before the link", []string{"-name", "laptop", "-tunnel=false", both.Link}, agent.JoinJoined, exitOK, agent.JoinRequest{Link: both.Link, Name: "laptop", Overlay: true}},
-		{"flags after the link", []string{both.Link, "-overlay=false", "-name", "laptop"}, agent.JoinJoined, exitOK, agent.JoinRequest{Link: both.Link, Name: "laptop", Tunnel: true}},
+		{"flags before the link", []string{"-name", "laptop", "-tunnel=false", both.Link}, agent.JoinJoined, exitOK, agent.JoinRequest{Link: both.Link, Name: "laptop", Overlay: true, KillSwitch: true}},
+		{"flags after the link", []string{both.Link, "-overlay=false", "-name", "laptop"}, agent.JoinJoined, exitOK, agent.JoinRequest{Link: both.Link, Name: "laptop", Tunnel: true, KillSwitch: true}},
+		{"without the kill switch", []string{both.Link, "-kill-switch=false"}, agent.JoinJoined, exitOK, agent.JoinRequest{Link: both.Link, Overlay: true, Tunnel: true}},
 		{"watching", nil, agent.JoinJoined, exitOK, agent.JoinRequest{}},
 		{"used", []string{both.Link}, agent.JoinUsed, exitFailure, both},
 		{"declined", []string{both.Link}, agent.JoinDeclined, exitFailure, both},

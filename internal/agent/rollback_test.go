@@ -140,7 +140,7 @@ func serverPartErr(t *testing.T, r *RollbackReport) error {
 	if r == nil || len(r.Parts) == 0 {
 		t.Fatalf("the report has no parts: %+v", r)
 	}
-	if canServe := Supported(ModeServer, "") == nil; r.Parts[0].server != canServe {
+	if canServe := Supported(ModeServer) == nil; r.Parts[0].server != canServe {
 		t.Fatalf("a server's part in the report: %v, want %v (where a server runs)", r.Parts[0].server, canServe)
 	}
 	if !r.Parts[0].server {
@@ -265,7 +265,7 @@ func TestClearHostNamesEachPartLeftOnce(t *testing.T) {
 	_, err := h.platform().ClearHost()
 	want := "the OS's resolver configuration (what a crashed run changed, put back): a backup it can't read\n" +
 		"the kill switch (" + firewall.KillSwitchPlace + "): nft refused"
-	server := Supported(ModeServer, "") == nil
+	server := Supported(ModeServer) == nil
 	if server {
 		want += "\na server's leftovers (the spaces' veths, the forwarding its supervisor turned on, its nftables tables): "
 	}
@@ -341,7 +341,7 @@ func TestTheRollbackReportSaysWhatIsLeftAndWhatComesNext(t *testing.T) {
 				"recorded: disconnected, as this boot's connect choice; a server's start doesn't read it\n" +
 				direct + " until a service's next start runs the server again\n", nil},
 		{"network mode", &RollbackReport{Parts: clear, next: nextStart{network: true}}, dns + ks + recorded +
-			direct + ", and stays so at a service's next start in this boot: network mode has no kill switch\n", nil},
+			direct + ", and stays so at a service's next start in this boot: mode lan has no kill switch\n", nil},
 		{"network mode, not recorded", &RollbackReport{Parts: left, RecordErr: readOnly, next: nextStart{network: true}}, dns + "LEFT: the kill switch (the table): nft refused\n" +
 			"NOT RECORDED: this boot's connect choice: a read-only /run; a service's next start in this boot may connect\n",
 			[]error{errRollbackLeft, errRollbackNotRecorded}},
@@ -406,6 +406,10 @@ func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	writePreferences(t, located(network), &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
 	if got := readNextStart(located(network)); got != (nextStart{network: true}) {
 		t.Errorf("the member's toggle on in network mode: %+v", got)
+	}
+	writePreferences(t, located(network), &preferencesv1.Preferences{KillSwitch: proto.Bool(true), RouteScope: preferencesv1.RouteScope_ROUTE_SCOPE_ALL.Enum()})
+	if got := readNextStart(located(network)); got != (nextStart{killSwitch: true}) {
+		t.Errorf("the member's mode tunnel over config.json's network: %+v", got)
 	}
 	if got := readNextStart(located(withConfig(t, s.nodeDir(t, s.a, 1), killSwitchOn))); got != (nextStart{idle: true}) {
 		t.Errorf("a server's map, config.json tunnel with the kill switch on: %+v", got)

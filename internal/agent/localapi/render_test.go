@@ -29,7 +29,7 @@ func TestTheSplitTunnelLineSaysWhetherItIsEnforced(t *testing.T) {
 			"split tunnel:\toff (unavailable in this space: failing closed)\n"},
 		{"overlay only", &localapiv1.Status{SplitTunnel: "off", SplitTunnelUnavailable: true, DataPlane: &localapiv1.DataPlane{}, RouteScope: localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY},
 			"split tunnel:\toff (doesn't apply: this device routes the overlay alone)\n" +
-				"routes:\toverlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; no kill switch or IPv6 guard)\n"},
+				"routes:\toverlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)\n"},
 		{"all routes", &localapiv1.Status{SplitTunnel: "space", RulesEnforced: true, DataPlane: &localapiv1.DataPlane{}, RouteScope: localapiv1.RouteScope_ROUTE_SCOPE_ALL}, "split tunnel:\tspace\n"},
 	} {
 		var b strings.Builder

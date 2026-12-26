@@ -383,7 +383,7 @@ func TestConfigFileIsStrict(t *testing.T) {
 }
 
 // What config.json can't start with: no transport listed, a server with
-// no role, the kill switch in network mode, a device's DNS upstream on a
+// no role, a device's DNS upstream on a
 // server.
 func TestConfigStartRefusals(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -391,14 +391,11 @@ func TestConfigStartRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		"no transports":            {`{"mode": "tunnel"}`, nil, `key "transports": no transport listed`},
-		"an empty transports":      {`{"mode": "tunnel", "transports": {}}`, nil, `key "transports": no transport listed`},
-		"the list flag empties it": {`{"mode": "tunnel", "transports": {"udp": {}}}`, []string{"-transports", ""}, `key "transports": no transport listed`},
-		"a server with no role":    {`{"mode": "server", "server": {"isolation": "supervisor"}, "transports": {"udp": {}}}`, nil, `key "server": a server with no role listed`},
-		"a server with no section": {`{"mode": "server", "transports": {"udp": {}}}`, nil, `key "server": a server with no role listed`},
-		"kill switch, network":     {`{"mode": "network", "device": {"defaults": {"kill_switch": true}}, "transports": {"udp": {}}}`, nil, `key "device.defaults.kill_switch": true in network mode`},
-		"kill switch flag, network": {`{"mode": "network", "transports": {"udp": {}}}`, []string{"-device.defaults.kill-switch"},
-			`key "device.defaults.kill_switch": true in network mode`},
+		"no transports":               {`{"mode": "tunnel"}`, nil, `key "transports": no transport listed`},
+		"an empty transports":         {`{"mode": "tunnel", "transports": {}}`, nil, `key "transports": no transport listed`},
+		"the list flag empties it":    {`{"mode": "tunnel", "transports": {"udp": {}}}`, []string{"-transports", ""}, `key "transports": no transport listed`},
+		"a server with no role":       {`{"mode": "server", "server": {"isolation": "supervisor"}, "transports": {"udp": {}}}`, nil, `key "server": a server with no role listed`},
+		"a server with no section":    {`{"mode": "server", "transports": {"udp": {}}}`, nil, `key "server": a server with no role listed`},
 		"a device's upstream, server": {`{"mode": "server", "dns": {"upstream": ["192.0.2.53"]}, "server": {"relay": {}}, "transports": {"udp": {}}}`, nil, `key "dns.upstream": a device's`},
 		"a server section by flag":    {`{"mode": "tunnel", "transports": {"udp": {}}}`, []string{"-server.isolation", "supervisor"}, `key "server": a server's section`},
 		"a flag's mode, file's other": {`{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`, []string{"-mode", "tunnel"}, `key "server": a server's section, and the mode is tunnel`},
@@ -560,7 +557,7 @@ func TestSettingsOfAConfigPath(t *testing.T) {
 		}, ""},
 		"a file refused": {`{"mode": "tunnel"}`, nil, nil, "config.json: key \"transports\": no transport listed"},
 		"-no-config": {"", nil, func(c Config) bool {
-			return c.Mode == ModeDevice && c.Defaults.RouteScope == routetable.RouteScopeAll && reflect.DeepEqual(c.Defaults, DeviceSettings{}) && c.FailClosedAfterCrash && c.DNS &&
+			return c.Mode == ModeDevice && reflect.DeepEqual(c.Defaults, DeviceSettings{RouteScope: routetable.RouteScopeAll}) && c.FailClosedAfterCrash && c.DNS &&
 				c.LogLevel == "info" && len(c.TransportOptions) == 2 && c.LinkOptions["reality"].LossRedial == path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}
 		}, ""},
 		"-no-config, flags": {"", []string{"-mode", "network", "-transports", "reality", "-log-level", "warn"}, func(c Config) bool {
@@ -631,11 +628,11 @@ func TestTheActingKeysCarryOver(t *testing.T) {
   "transports": { "udp": {} }
 }`)
 	if dev.Interface != "tp9" || dev.LogLevel != "debug" || dev.DNS || dev.FailClosedAfterCrash || !reflect.DeepEqual(dev.Defaults, DeviceSettings{
-		ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: parsedRules(t, "cidr:192.0.2.0/24 -> direct")}, KillSwitch: true, AllowLAN: true}) {
+		ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: parsedRules(t, "cidr:192.0.2.0/24 -> direct")}, KillSwitch: true, AllowLAN: true, RouteScope: routetable.RouteScopeAll}) {
 		t.Errorf("device: %+v", dev)
 	}
 	def := mustResolve(t, `{"mode": "tunnel", "transports": {"udp": {}}}`)
-	if def.Interface != "" || def.LogLevel != "info" || !def.DNS || !def.FailClosedAfterCrash || !reflect.DeepEqual(def.Defaults, DeviceSettings{}) {
+	if def.Interface != "" || def.LogLevel != "info" || !def.DNS || !def.FailClosedAfterCrash || !reflect.DeepEqual(def.Defaults, DeviceSettings{RouteScope: routetable.RouteScopeAll}) {
 		t.Errorf("device defaults: %+v", def)
 	}
 	srv := mustResolve(t, `{

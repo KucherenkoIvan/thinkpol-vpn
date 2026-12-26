@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
@@ -76,7 +75,6 @@ func TestUpAndConfigCheckRefuseTheSame(t *testing.T) {
 		"the other mode's section": {`{"mode": "tunnel", "server": {}, "transports": {"udp": {}}}`, nil, []string{file, `"server"`}},
 		"no transport":             {`{"mode": "tunnel"}`, nil, []string{file, "no transport listed"}},
 		"a server with no role":    {`{"mode": "server", "transports": {"udp": {}}}`, nil, []string{file, "no role listed"}},
-		"network's kill switch":    {`{"mode": "network", "device": {"defaults": {"kill_switch": true}}, "transports": {"udp": {}}}`, nil, []string{file, `"device.defaults.kill_switch"`}},
 		"a transport's option":     {`{"mode": "tunnel", "transports": {"udp": {"options": {"mtu": 1}}}}`, nil, []string{file, "transports.udp.options.mtu"}},
 		"an unlisted entry's flag": {good, []string{"-transports.reality.redial", "off"}, []string{file, "transports.reality isn't listed"}},
 		"a bad flag":               {good, []string{"-log-level", "loud"}, []string{file, `flag -log-level: "loud"`}},
@@ -107,17 +105,17 @@ func TestUpAndConfigCheckRefuseTheSame(t *testing.T) {
 }
 
 // fakeSupported has config check take the OS's word from supported.
-func fakeSupported(t *testing.T, supported func(agent.Mode, routetable.RouteScope) error) {
+func fakeSupported(t *testing.T, supported func(agent.Mode) error) {
 	real := supportedMode
 	t.Cleanup(func() { supportedMode = real })
 	supportedMode = supported
 }
 
-func everyMode(agent.Mode, routetable.RouteScope) error { return nil }
+func everyMode(agent.Mode) error { return nil }
 
 // A mode this OS can't run, a server on macOS say, is refused (78).
 func TestConfigCheckRefusesAModeTheOSCannotRun(t *testing.T) {
-	fakeSupported(t, func(m agent.Mode, _ routetable.RouteScope) error {
+	fakeSupported(t, func(m agent.Mode) error {
 		if m == agent.ModeServer {
 			return errors.New("not on this OS")
 		}

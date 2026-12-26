@@ -22,7 +22,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // exitNode is a device with status st whose every change fails with err
@@ -46,6 +48,10 @@ func (n *exitNode) SetSplitTunnel(context.Context, string) error { return n.chan
 func (n *exitNode) SetConnectOnBoot(bool) error                  { return n.change() }
 func (n *exitNode) SetKillSwitch(context.Context, bool) error    { return n.change() }
 func (n *exitNode) SetAllowLAN(context.Context, bool) error      { return n.change() }
+func (n *exitNode) SetRouteScope(context.Context, routetable.RouteScope) error {
+	return n.change()
+}
+func (n *exitNode) SetAddressRules(context.Context, []netmap.Rule) error { return n.change() }
 func (n *exitNode) Join(agent.JoinRequest) (agent.JoinProgress, error) {
 	return agent.JoinProgress{}, n.change()
 }
@@ -148,6 +154,11 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"connect-on-boot"}},
 		{path: []string{"connect"}, partials: []partial{{err: agent.ErrDNSUnprotected, code: "dns_not_protected"}}},
 		{path: []string{"disconnect"}, partials: []partial{serverMode}},
+		{path: []string{"mode"}},
+		{path: []string{"mode"}, values: []string{"tunnel"}, partials: []partial{serverMode, {err: agent.ErrNoExit, code: "no_exit"}}},
+		{path: []string{"address"}},
+		{path: []string{"address"}, values: []string{"192.0.2.0/24", "block"}, partials: []partial{serverMode,
+			{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},
 		{path: []string{"join"}},
 		{path: []string{"join"}, values: []string{"thinkpol://join/x"}, partials: []partial{serverMode, {err: agent.ErrAlreadyInSpace, code: "already_in_space"}, {err: agent.ErrConfigDiffers, code: "config_differs"}}},
 		{path: []string{"kill-switch"}, values: []string{"on"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
@@ -199,6 +210,11 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		}
 	}
 	rows = append(rows, exitRow{name: "split-tunnel: no such value", args: []string{"split-tunnel", "-socket", socket(agent.ErrUnknownSplitTunnel, nil), "sometimes"}, code: exitUsage, stderr: `\[unknown_split_tunnel\]`})
+
+	rows = append(rows,
+		exitRow{name: "mode: no such mode", args: []string{"mode", "-socket", ok, "vpn"}, code: exitUsage},
+		exitRow{name: "address: no such way", args: []string{"address", "-socket", ok, "192.0.2.0/24", "sideways"}, code: exitUsage},
+		exitRow{name: "address: a bad prefix", args: []string{"address", "-socket", ok, "192.0.2.300", "block"}, code: exitUsage})
 
 	state, _ := m0Node(t, "device-a")
 	dir := trusteddirtest.TempDir(t)

@@ -81,7 +81,8 @@ func TestATransportsProgramIsRefused(t *testing.T) {
 
 func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
 	var let [][]uint32
-	users := &programUsers{let: func(u []uint32) error { let = append(let, u); return nil }}
+	around := false // the overlay alone is routed
+	users := &programUsers{let: func(u []uint32) error { let = append(let, u); return nil }, around: func() bool { return around }}
 	log := slog.New(slog.DiscardHandler)
 	pass := func(uid uint32, on bool) {
 		t.Helper()
@@ -96,8 +97,12 @@ func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
 		return table.wants[len(table.wants)-1].Users
 	}
 	pass(8, true)
+	if len(let) != 0 {
+		t.Errorf("let out %v with nothing to go around", let)
+	}
+	around = true // the data plane comes back routing everything
 	rt := newRouteTable(table, routetable.RouteScopeAll)
-	users.follow(rt)
+	users.follow(rt, log)
 	if err := rt.Enforce(context.Background(), dataplane.RouteTableWant{TUN: "tun0"}); err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
@@ -38,10 +39,18 @@ func TestAChoiceFallsBackToTheOperatorsThenTheBuiltIn(t *testing.T) {
 		}, DeviceSettings{Rules: rules.Local{Rules: own}}},
 		"one of each": {operators, &preferencesv1.Preferences{KillSwitch: proto.Bool(false)},
 			DeviceSettings{ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: own}, AllowLAN: true}},
+		"no address rules, over the operator's": {operators, &preferencesv1.Preferences{AddressRules: &preferencesv1.AddressRules{}},
+			DeviceSettings{ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff}, KillSwitch: true, AllowLAN: true}},
+		"the operator's mode": {`{"mode": "network", "transports": {"udp": {}}}`, nil, DeviceSettings{RouteScope: routetable.RouteScopeOverlay}},
+		"the member's mode over the operator's": {`{"mode": "network", "transports": {"udp": {}}}`, &preferencesv1.Preferences{RouteScope: preferencesv1.RouteScope_ROUTE_SCOPE_ALL.Enum()},
+			DeviceSettings{RouteScope: routetable.RouteScopeAll}},
 		"a split tunnel of a newer binary": {builtIn, &preferencesv1.Preferences{SplitTunnel: preferencesv1.SplitTunnel(99).Enum()},
 			DeviceSettings{Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff}}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if tc.want.RouteScope == "" {
+				tc.want.RouteScope = routetable.RouteScopeAll
+			}
 			s := newTestSpace(t)
 			c := testConfig(withConfig(t, s.nodeDir(t, s.b, 1), tc.file))
 			if tc.chosen != nil {

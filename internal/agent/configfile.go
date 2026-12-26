@@ -65,7 +65,7 @@ type DeviceDefaults struct {
 	ConnectOnBoot bool     `json:"connect_on_boot" default:"false" help:"a device's connect-on-boot until a member sets it"`
 	SplitTunnel   string   `json:"split_tunnel" enum:"space,off,domestic-direct" default:"space" help:"space, off or domestic-direct, until a member sets it"`
 	RoutingRules  []string `json:"routing_rules,omitzero" check:"rule" default:"" help:"a device's own rules ahead of the space's, each 'match -> action'"`
-	KillSwitch    bool     `json:"kill_switch" default:"false" help:"a device's kill switch until a member sets it; refused in network mode"`
+	KillSwitch    bool     `json:"kill_switch" default:"false" help:"a device's kill switch until a member sets it; not applied in network mode"`
 	AllowLAN      bool     `json:"allow_lan" default:"false" help:"whether the private subnets the device is on go direct, past the kill switch too, until a member sets it"`
 }
 
