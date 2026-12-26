@@ -31,17 +31,11 @@ func TestATransportsProgramIsConfigured(t *testing.T) {
 		t.Errorf("programs %v", p)
 	}
 	set := map[string]bool{}
-	if err := configFlags(t, "-transports", "pigeon").apply(&c, set); err != nil {
-		t.Fatal(err)
-	}
-	if len(c.Transports) != 1 || c.Transports["pigeon"] == nil {
-		t.Errorf("listed by the flag: %v", c.Transports)
-	}
 	if err := configFlags(t, "-transports", "udp").apply(&c, set); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Transports) != 1 || c.Transports["udp"] == nil {
-		t.Errorf("the flag left the program: %v", c.Transports)
+	if len(c.Transports) != 2 || c.Transports["udp"] == nil || c.Transports["pigeon"] == nil {
+		t.Errorf("the flag lists the built-in ones alone, the file grants its programs: %v", c.Transports)
 	}
 
 	cfg, err := resolve(t, programSample)

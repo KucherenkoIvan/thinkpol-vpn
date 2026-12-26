@@ -30,6 +30,9 @@ Somebody writes a transport in the language they like, names the program in the 
 - Servers in supervisor mode: refused the same way.
 - Listeners on the server's shared public port: a plugin dials, or both ends dial a third party.
 - Looking up names for a plugin: thinkpol's resolver may need the very link the plugin carries. It takes addresses from its settings or asks a resolver itself.
+- A program that runs while one process fails to connect to it (a space's worker, or thinkpol itself, on a machine out of files or memory): that process has no link over it until the program's next start.
+- A program that answers `Describe` but hangs on `Listen`: a server's other listeners, and its map changes, wait up to 5 s each time it is tried again. A shorter wait would shut out slow transports.
+- A firewall's own reverse-path check of IPv6 (firewalld has one): it may drop the replies to a program's IPv6 connections. The user turns it off or uses IPv4.
 
 ## Done when
 - In the lab two machines talk over the pass-through example, on a bad network, and the transport conformance suite passes against it.

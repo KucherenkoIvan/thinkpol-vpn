@@ -3,7 +3,11 @@
 package firewall
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/binaryutil"
@@ -17,7 +21,7 @@ const (
 	usersSet   = "users"
 )
 
-// PassUsers lets what users send for UsersPassFor, and nobody else's packets by it,
+// PassUsers lets what users send for DirectTimeout, and nobody else's packets by it,
 // around the kill switch and the IPv6 guard, with one table in the calling thread's
 // network namespace that replaces the one before; without users it's removed:
 //
@@ -32,8 +36,19 @@ const (
 // routes the packets: routetable.Want.Users does. A thinkpol that is killed leaves the
 // table, and no user in it 30 seconds later.
 func PassUsers(users []uint32) error {
+	if len(users) > 0 {
+		if err := checkReversePath("/proc"); err != nil {
+			return err
+		}
+	}
 	c, err := nftConn(-1)
 	if err != nil {
+		return err
+	}
+	if err := new(KillSwitch).probe(c); err != nil {
+		if len(users) == 0 && errors.Is(err, ErrKillSwitchUnsupported) {
+			return nil // no table to remove
+		}
 		return err
 	}
 	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: usersTable}
@@ -41,7 +56,7 @@ func PassUsers(users []uint32) error {
 	c.DelTable(table)
 	if len(users) > 0 {
 		c.AddTable(table)
-		set := &nftables.Set{Table: table, Name: usersSet, KeyType: nftables.TypeUID, HasTimeout: true, Timeout: UsersPassFor}
+		set := &nftables.Set{Table: table, Name: usersSet, KeyType: nftables.TypeUID, HasTimeout: true, Timeout: DirectTimeout}
 		var elements []nftables.SetElement
 		for _, u := range users {
 			elements = append(elements, nftables.SetElement{Key: binaryutil.NativeEndian.PutUint32(u)})
@@ -61,6 +76,32 @@ func PassUsers(users []uint32) error {
 	}
 	if err := c.Flush(); err != nil {
 		return fmt.Errorf("firewall: let the programs' users out: %w", err)
+	}
+	return nil
+}
+
+// checkReversePath is an error where a strict rp_filter on the way out drops the
+// programs' replies: the kernel looks for the way back without the user, and finds the
+// tunnel.
+func checkReversePath(proc string) error {
+	filter := func(where string) string {
+		b, _ := os.ReadFile(filepath.Join(proc, "sys/net/ipv4/conf", where, "rp_filter"))
+		return strings.TrimSpace(string(b))
+	}
+	routes, err := os.ReadFile(filepath.Join(proc, "net/route")) // the main table's
+	if err != nil {
+		return fmt.Errorf("firewall: %w", err)
+	}
+	all := filter("all")
+	for line := range strings.Lines(string(routes)) {
+		f := strings.Fields(line)
+		if len(f) < 2 || f[1] != "00000000" {
+			continue
+		}
+		// The kernel takes the greater of the two.
+		if own := filter(f[0]); max(all, own) == "1" {
+			return fmt.Errorf("firewall: rp_filter drops what a transport's program receives on %s: run sysctl -w net.ipv4.conf.all.rp_filter=2", f[0])
+		}
 	}
 	return nil
 }

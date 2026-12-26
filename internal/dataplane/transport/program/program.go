@@ -22,8 +22,8 @@ import (
 const (
 	startWithin = 10 * time.Second
 	endWithin   = 2 * time.Second
-	// CheckEvery is how often a running program is asked to describe itself.
-	CheckEvery = 10 * time.Second
+	// checkEvery is how often a running program is asked to describe itself.
+	checkEvery = 10 * time.Second
 
 	firstPause = 500 * time.Millisecond
 	maxPause   = 30 * time.Second
@@ -43,7 +43,7 @@ type Program struct {
 	// file taken as it is.
 	UID uint32
 	// Pass, if set, lets the user's packets around the tunnel. It is called with
-	// true before the program starts and then every CheckEvery, and with false
+	// true before the program starts and then every 10 seconds, and with false
 	// once nothing of it runs.
 	Pass func(on bool) error
 }
@@ -56,7 +56,7 @@ const (
 	Refused  Reason = "refused"   // others than root could change its file
 	NoStart  Reason = "no_start"  // it can't be started, or isn't a transport plugin
 	Exited   Reason = "exited"    // by itself
-	NoAnswer Reason = "no_answer" // killed: it answered nothing for AnswerWithin
+	NoAnswer Reason = "no_answer" // killed: it answered nothing for answerWithin
 )
 
 // EndError is what Run returns.
@@ -121,7 +121,7 @@ func (p *Program) Run(ctx context.Context, up func(Dial) error) error {
 	}
 
 	r := &run{Program: p, dir: dir, out: output{log: p.Log.With("program", p.Path)}}
-	r.client = r.newClient()
+	r.client = r.newClient(ctx)
 	reason, err := r.serve(ctx, up)
 	if r.proc == nil || !r.proc.started {
 		return fail(reason, err)
@@ -137,9 +137,6 @@ func (p *Program) Run(ctx context.Context, up func(Dial) error) error {
 		p.Log.Error("ending a transport's program", "program", p.Path, "err", err)
 	}
 	r.client.Kill() // what go-plugin has left of it: the output, read to its end
-	if last := r.out.lastLine(); last != "" {
-		err = fmt.Errorf("%w (it said: %s)", err, last)
-	}
 	return fail(reason, err)
 }
 
@@ -153,7 +150,7 @@ type run struct {
 	socket string   // once checked
 }
 
-func (r *run) newClient() *plugin.Client {
+func (r *run) newClient(ctx context.Context) *plugin.Client {
 	return plugin.NewClient(&plugin.ClientConfig{
 		HandshakeConfig:  transportplugin.Handshake,
 		Plugins:          plugin.PluginSet{},
@@ -170,7 +167,7 @@ func (r *run) newClient() *plugin.Client {
 			cmd := r.command()
 			cmd.Dir = r.dir
 			cmd.Env = append(spec.Env, plugin.EnvUnixSocketDir+"="+r.dir, "PATH=/usr/local/bin:/usr/bin:/bin", "HOME="+r.dir, "TMPDIR="+r.dir)
-			r.proc = &process{cmd: cmd, gone: make(chan struct{})}
+			r.proc = &process{cmd: cmd, stop: ctx.Done(), gone: make(chan struct{})}
 			return r.proc, nil
 		},
 	})
@@ -181,7 +178,7 @@ func (r *run) dial() (c net.Conn, err error) {
 		return nil, errNotRunning
 	}
 	err = r.as(r.UID, func() error {
-		c, err = net.DialTimeout("unix", r.socket, AnswerWithin)
+		c, err = net.DialTimeout("unix", r.socket, answerWithin)
 		return err
 	})
 	return c, err
@@ -240,7 +237,7 @@ func (r *run) serve(ctx context.Context, up func(Dial) error) (Reason, error) {
 	if err := up(r.dial); err != nil {
 		return NoAnswer, err
 	}
-	tick := time.NewTicker(CheckEvery)
+	tick := time.NewTicker(checkEvery)
 	defer tick.Stop()
 	for {
 		select {

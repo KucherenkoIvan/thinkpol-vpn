@@ -474,19 +474,12 @@ func BindConfigFlags(fs *flag.FlagSet) *ConfigFlags {
 // file's lists; a key's flag under an entry that isn't listed then is refused,
 // because only the list flags grant.
 func (cf *ConfigFlags) apply(c *FileConfig, set map[string]bool) error {
-	if cf.byName["transports"].set {
-		listed, err := cf.listed("transports", c)
-		if err != nil {
-			return err
-		}
-		maps.DeleteFunc(c.Transports, func(name string, t *TransportConfig) bool { return t.Program != "" && !listed[name] })
-	}
 	for _, e := range grantEntries() {
 		f := cf.byName[e.flag]
 		if !f.set {
 			continue
 		}
-		listed, err := cf.listed(e.flag, c)
+		listed, err := cf.listed(e.flag)
 		if err != nil {
 			return err
 		}
@@ -575,11 +568,8 @@ func (cf *ConfigFlags) applyKey(c *FileConfig, k configKey, text string, set map
 	return nil
 }
 
-func (cf *ConfigFlags) listed(name string, c *FileConfig) (map[string]bool, error) {
+func (cf *ConfigFlags) listed(name string) (map[string]bool, error) {
 	var known []string
-	if name == "transports" {
-		known = slices.Sorted(maps.Keys(c.programs()))
-	}
 	for _, e := range grantEntries() {
 		if e.flag == name {
 			known = append(known, e.name)

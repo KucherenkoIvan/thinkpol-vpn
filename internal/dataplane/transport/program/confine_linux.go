@@ -3,9 +3,7 @@
 package program
 
 import (
-	"errors"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +23,7 @@ import (
 // first the kernel kills.
 const (
 	maxMemory  = 512 << 20
-	maxThreads = 512
+	maxThreads = 256
 	niceness   = 5
 )
 
@@ -56,8 +54,10 @@ func (p *Program) checkFile() error {
 		return fmt.Errorf("%s: owned by uid %d, not by root; chown it to root", p.Path, st.Uid)
 	case st.Mode&0o022 != 0:
 		return fmt.Errorf("%s: mode %04o lets others than root change it; chmod 755 it", p.Path, st.Mode&0o7777)
-	case st.Mode&0o001 == 0:
-		return fmt.Errorf("%s: mode %04o doesn't let its own user run it; chmod 755 it", p.Path, st.Mode&0o7777)
+	}
+	if _, err := unix.Lgetxattr(p.Path, "security.capability", nil); err == nil {
+		// The kernel would run it without the signal that ends it with thinkpol.
+		return fmt.Errorf("%s: has capabilities of its own; setcap -r it", p.Path)
 	}
 	return nil
 }
@@ -83,15 +83,11 @@ func (p *Program) command() *exec.Cmd {
 }
 
 // RunConfined becomes the program at path, which runs with what this process has left:
-// no way to more privileges, bounded memory, and only its standard files open.
+// no way to more privileges, and bounded memory.
 func RunConfined(path string) error {
 	runtime.LockOSThread() // the thread that calls exec gives the program its own limits
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("no_new_privs: %w", err)
-	}
-	unix.Umask(0o077)
-	if err := unix.CloseRange(3, math.MaxInt32, unix.CLOSE_RANGE_CLOEXEC); err != nil && !errors.Is(err, unix.ENOSYS) {
-		return fmt.Errorf("close_range: %w", err)
 	}
 	if err := unix.Setpriority(unix.PRIO_PROCESS, 0, niceness); err != nil {
 		return fmt.Errorf("setpriority: %w", err)

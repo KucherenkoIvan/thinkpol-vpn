@@ -20,6 +20,8 @@ const settle = 500 * time.Millisecond
 // and waits without end for one that is frozen.
 type process struct {
 	cmd *exec.Cmd
+	// stop ends its standard input, also while go-plugin still waits for it to start.
+	stop <-chan struct{}
 	// life is the other end of its standard input.
 	life        *os.File
 	out, errOut *os.File
@@ -69,6 +71,13 @@ func (p *process) Start(context.Context) error {
 		return err
 	}
 	p.started = true
+	go func() {
+		select {
+		case <-p.stop:
+			_ = p.life.Close()
+		case <-p.gone:
+		}
+	}()
 	return nil
 }
 
@@ -153,7 +162,6 @@ type output struct {
 
 	mu    sync.Mutex
 	line  []byte
-	last  string
 	since time.Time
 	lines int
 }
@@ -179,18 +187,10 @@ func (o *output) logLine() {
 	if line == "" {
 		return
 	}
-	o.last = line
 	if now := time.Now(); now.Sub(o.since) >= linesFor {
 		o.since, o.lines = now, 0
 	}
 	if o.lines++; o.lines <= linesEvery {
 		o.log.Info("a transport's program says", "line", line)
 	}
-}
-
-// lastLine is empty if it said nothing.
-func (o *output) lastLine() string {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.last
 }

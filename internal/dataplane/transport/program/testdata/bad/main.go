@@ -21,8 +21,10 @@ func main() {
 	name := filepath.Base(os.Args[0])
 	switch name {
 	case "exits":
-		fmt.Fprintln(os.Stderr, "no such door")
 		os.Exit(3)
+	case "never-starts":
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
 	case "talks":
 		fmt.Println("hello")
 		time.Sleep(time.Hour)
@@ -52,18 +54,24 @@ type bad struct {
 func (b bad) Describe(context.Context, *pluginv1.DescribeRequest) (*pluginv1.DescribeResponse, error) {
 	if b.name == "freezes" {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGSTOP)
+		select {} // the first of a PID namespace can't stop itself
 	}
 	return &pluginv1.DescribeResponse{Name: b.name}, nil
 }
 
 func (b bad) Link(stream pluginv1.TransportService_LinkServer) error {
-	if _, err := stream.Recv(); err != nil {
+	first, err := stream.Recv()
+	if err != nil {
 		return err
 	}
 	if err := stream.Send(&pluginv1.LinkResponse{}); err != nil {
 		return err
 	}
 	switch b.name {
+	case "says-goodbye":
+		<-stream.Context().Done()
+		time.Sleep(200 * time.Millisecond)
+		return os.WriteFile(string(first.GetDial().GetSettings()), nil, 0o600)
 	case "loops":
 		for range 8 {
 			go func() {

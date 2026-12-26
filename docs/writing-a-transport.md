@@ -26,11 +26,16 @@ to start with a plugin in its config.
    The second number is the version of the contract. This is
    [go-plugin](https://github.com/hashicorp/go-plugin)'s handshake, and the program has
    10 seconds for it.
-2. **Answers calls**, several at a time, until it ends.
+2. **Answers calls**, several at a time, until it ends. Fix gRPC's receive window at 64 KiB
+   a call: left alone it grows to megabytes, and a slow link's packets wait there, where
+   thinkpol can't drop them.
 3. **Ends when its standard input ends.** That's how thinkpol stops it, and how it learns
-   that thinkpol was killed. Two seconds later it's killed.
+   that thinkpol was killed. End the open calls first, and tell the other machine that you
+   go, if your transport can: otherwise it waits until it notices. Two seconds later the
+   program is killed.
 
-In Go, `transportplugin.Serve(yourServer)` does all three:
+In Go, `transportplugin.Serve(yourServer)` does all three. When thinkpol stops the program,
+the calls' contexts end, and `Serve` waits for your methods to return:
 
 ```sh
 go get github.com/KucherenkoIvan/thinkpol-vpn@tp-369-transport-programs
@@ -57,7 +62,7 @@ says `transport_program_down` and why.
   opens no raw sockets and reads no files but those everybody can.
 - **One folder it can write to,** gone when it ends: its working directory, `HOME` and
   `TMPDIR`.
-- **512 MiB of memory and 512 threads.** Under pressure it's the first the kernel kills.
+- **512 MiB of memory and 256 threads.** Under pressure it's the first the kernel kills.
 - **The network as it is without the tunnel,** also with the kill switch on. That holds for
   your program alone, so a program that carries other programs' traffic opens a way around
   the kill switch. In a server's container it reaches the internet, but no private
@@ -95,7 +100,6 @@ What the tests don't tell you:
 - `BadCredential` checks that a stranger doesn't get in, not what the stranger sees.
 - The tests named after shaping and `Overhead` check thinkpol, not your program: a plugin has
   no shaping settings of the map's.
-- Peers have no settings of their own (`Peer.settings` is empty).
 - They want an open link and each packet within 5 seconds. A slower transport can't pass
   them as they are.
 
@@ -141,8 +145,8 @@ install -m 600 space.pub map.bin /var/lib/thinkpol/space/
 install -D -m 755 your-program /opt/transports/pass-through
 ```
 
-Nobody but root may be able to change the program or the folders it's in, or thinkpol
-refuses it.
+Nobody but root may be able to change the program or the folders it's in, and it may have
+no capabilities of its own (`setcap`), or thinkpol refuses it.
 
 **3. The config,** `/etc/thinkpol/config.json`, also for root alone (`chmod 600`). On the
 laptop:
@@ -162,9 +166,11 @@ On the server:
 
 **4. The server's container.** Its image has thinkpol at `/usr/local/bin/thinkpol` and
 whatever your program needs. Start it with [the runbook's run
-line](runbook-pre-controller.md#running-a-relay-in-a-container), with these three changed:
+line](runbook-pre-controller.md#running-a-relay-in-a-container), with these changed (`--init`
+clears away what your program started and left):
 
 ```sh
+  --init \
   -v /etc/thinkpol:/etc/thinkpol -v /var/lib/thinkpol:/var/lib/thinkpol \
   -v /opt/transports:/opt/transports:ro \
   -p 7000:7000/tcp your-image thinkpol up
@@ -179,4 +185,5 @@ ping 100.64.0.1        # the server's address inside the network
 
 If the link doesn't come up, `thinkpol status` names the problem and `thinkpol up` prints
 the rest. A program that never dialed is `no_start` (it didn't write its line or serve its
-socket) or `refused` (somebody else could change its file).
+socket, or the log names a system setting that keeps its replies out) or `refused`
+(somebody else could change its file).

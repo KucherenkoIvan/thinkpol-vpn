@@ -6,11 +6,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+	"time"
+
+	"google.golang.org/grpc"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
+	pluginv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/plugin/v1"
 )
 
 // badPrograms is testdata/bad under each name.
@@ -43,13 +46,99 @@ func TestProgramThatDoesNotServe(t *testing.T) {
 			if !errors.As(err, &ended) || ended.Reason != reason {
 				t.Fatalf("ended with %v, want reason %s", err, reason)
 			}
-			if name == "exits" && !strings.Contains(err.Error(), "no such door") {
-				t.Errorf("%q leaves out the program's last words", err)
-			}
 			if left, _ := os.ReadDir(p.Dir); len(left) > 0 {
 				t.Errorf("left %v", left)
 			}
 		})
+	}
+}
+
+// A stop doesn't wait for a program that has still not started.
+func TestStopDuringTheStart(t *testing.T) {
+	t.Parallel()
+	p := newProgram(t, badPrograms(t, "never-starts")["never-starts"])
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	began := time.Now()
+	_ = p.Run(ctx, func(program.Dial) error { t.Error("it counted as running"); return nil })
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("it took %v", took)
+	}
+}
+
+// A stop leaves a program the time to end its links in its own way.
+func TestStopLetsTheLinksEnd(t *testing.T) {
+	t.Parallel()
+	p := newProgram(t, badPrograms(t, "says-goodbye")["says-goodbye"])
+	tr := program.New("tested")
+	goodbye := filepath.Join(t.TempDir(), "goodbye")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_ = p.Run(ctx, func(dial program.Dial) error {
+		defer cancel()
+		c, err := dial()
+		if err == nil {
+			err = tr.Attach(ctx, c)
+		}
+		if err == nil {
+			_, err = tr.Dial(ctx, "", transport.DialConfig{Settings: []byte(goodbye)})
+		}
+		if err != nil {
+			t.Error(err)
+		}
+		return err
+	})
+	if _, err := os.Stat(goodbye); err != nil {
+		t.Error(err)
+	}
+}
+
+// takesOne is a program that takes one call at a time.
+type takesOne struct {
+	pluginv1.UnimplementedTransportServiceServer
+}
+
+func (takesOne) Describe(context.Context, *pluginv1.DescribeRequest) (*pluginv1.DescribeResponse, error) {
+	return &pluginv1.DescribeResponse{}, nil
+}
+
+func (takesOne) Link(stream pluginv1.TransportService_LinkServer) error {
+	_ = stream.Send(&pluginv1.LinkResponse{})
+	<-stream.Context().Done()
+	return nil
+}
+
+func TestDialEndsWhenTheProgramTakesNoMoreCalls(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("", "tp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	l, err := net.Listen("unix", filepath.Join(dir, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := grpc.NewServer(grpc.MaxConcurrentStreams(1))
+	pluginv1.RegisterTransportServiceServer(s, takesOne{})
+	go func() { _ = s.Serve(l) }()
+	t.Cleanup(s.Stop)
+	c, err := net.Dial("unix", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := program.New("tested")
+	if err := tr.Attach(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tr.Detach(errors.New("done")) })
+	if _, err := tr.Dial(t.Context(), "", transport.DialConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := tr.Dial(ctx, "", transport.DialConfig{}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("%v, want the dial's own deadline", err)
 	}
 }
 

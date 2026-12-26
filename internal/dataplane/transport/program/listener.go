@@ -40,10 +40,6 @@ type listener struct {
 	table  transport.Peers
 	accept *transport.Inbox[accepted]
 	served chan struct{} // closed when the program ended its side
-	// applied has a value when the program answered with its new table.
-	applied chan struct{}
-
-	sendMu sync.Mutex
 
 	mu     sync.Mutex
 	lastID uint64
@@ -69,6 +65,9 @@ func (t *Transport) Listen(ctx context.Context, cfg transport.ListenConfig, admi
 		cancel()
 		return nil, fmt.Errorf("transport %s: listen: %w", t.name, err)
 	}
+	ctx, stop := context.WithTimeout(ctx, answerWithin)
+	defer stop()
+	defer context.AfterFunc(ctx, cancel)()
 	stream, err := client.Listen(sctx)
 	if err != nil {
 		return fail(said(err))
@@ -76,12 +75,9 @@ func (t *Transport) Listen(ctx context.Context, cfg transport.ListenConfig, admi
 	ls := &listener{
 		t: t, client: client, stream: stream, cancel: cancel, addr: addr{t.name, cfg.Address},
 		table: admission.Peers, accept: transport.NewInbox[accepted](acceptQueue), served: make(chan struct{}),
-		applied: make(chan struct{}, 1), peers: map[uint64]*listed{},
+		peers: map[uint64]*listed{},
 	}
 	links, changed := ls.table.Snapshot()
-	ctx, stop := context.WithTimeout(ctx, AnswerWithin)
-	defer stop()
-	defer context.AfterFunc(ctx, cancel)()
 	peers, _ := ls.take(links)
 	first := &pluginv1.ListenRequest{Address: cfg.Address, Settings: cfg.Settings, OptionsJson: options, Peers: peers}
 	if err := stream.Send(first); err != nil && !errors.Is(err, io.EOF) {
@@ -129,7 +125,7 @@ func (ls *listener) take(links []transport.PeerLink) (peers []*pluginv1.Peer, cl
 			delete(old, id)
 		}
 		ls.peers[id] = p
-		out = append(out, &pluginv1.Peer{Id: id, Credential: pl.Verifier, Settings: pl.Settings})
+		out = append(out, &pluginv1.Peer{Id: id, Credential: pl.Verifier})
 	}
 	return out, func() {
 		for id, p := range old {
@@ -153,28 +149,20 @@ func idOf(peers map[uint64]*listed, pl transport.PeerLink) (uint64, bool) {
 	return 0, false
 }
 
+// followPeers is the stream's only sender.
 func (ls *listener) followPeers(changed <-chan struct{}) {
 	for {
 		select {
 		case <-ls.accept.Done():
+			_ = ls.stream.CloseSend()
 			return
 		case <-changed:
 		}
 		var links []transport.PeerLink
 		links, changed = ls.table.Snapshot()
 		peers, closeOld := ls.take(links)
-		m := &pluginv1.ListenRequest{Peers: peers}
-		ls.sendMu.Lock()
-		if !ls.accept.Closed() {
-			_ = ls.stream.Send(m) // serve gets the reason of an error
-		}
-		ls.sendMu.Unlock()
-		select {
-		case <-ls.applied:
-		case <-ls.accept.Done():
-		case <-time.After(AnswerWithin):
-		}
 		closeOld()
+		_ = ls.stream.Send(&pluginv1.ListenRequest{Peers: peers}) // serve gets the reason of an error
 	}
 }
 
@@ -189,11 +177,6 @@ func (ls *listener) serve() {
 		}
 		if m.GetPeer() != 0 {
 			ls.connected(m.GetPeer(), m.GetLink())
-			continue
-		}
-		select {
-		case ls.applied <- struct{}{}:
-		default:
 		}
 	}
 }
@@ -207,7 +190,9 @@ func (ls *listener) connected(peer, id uint64) {
 	if p == nil {
 		return
 	}
-	l, err := ls.t.start(ls.client, "", &pluginv1.LinkRequest{Link: &pluginv1.LinkRequest_Accept{Accept: id}})
+	ctx, stop := context.WithTimeout(context.Background(), answerWithin)
+	defer stop()
+	l, err := ls.t.start(ctx, ls.client, "", &pluginv1.LinkRequest{Link: &pluginv1.LinkRequest_Accept{Accept: id}})
 	if err != nil {
 		return
 	}
@@ -251,9 +236,6 @@ func (ls *listener) Addr() net.Addr { return ls.addr }
 // Close gives the program a second to free its address.
 func (ls *listener) Close() error {
 	ls.shut(nil)
-	ls.sendMu.Lock()
-	_ = ls.stream.CloseSend()
-	ls.sendMu.Unlock()
 	select {
 	case <-ls.served:
 	case <-time.After(time.Second):

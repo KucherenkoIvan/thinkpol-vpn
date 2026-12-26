@@ -32,7 +32,7 @@ type link struct {
 
 // open starts the call of one link and waits until the program says that it is open.
 func (t *Transport) open(ctx context.Context, client pluginv1.TransportServiceClient, remote string, first *pluginv1.LinkRequest) (*link, error) {
-	l, err := t.start(client, remote, first)
+	l, err := t.start(ctx, client, remote, first)
 	if err != nil {
 		return nil, err
 	}
@@ -55,14 +55,19 @@ func (t *Transport) open(ctx context.Context, client pluginv1.TransportServiceCl
 	return l, nil
 }
 
-func (t *Transport) start(client pluginv1.TransportServiceClient, remote string, first *pluginv1.LinkRequest) (*link, error) {
-	ctx, cancel := context.WithCancel(context.Background())
-	stream, err := client.Link(ctx)
+// start gives up when ctx ends: a program that takes no calls holds one up without end.
+func (t *Transport) start(ctx context.Context, client pluginv1.TransportServiceClient, remote string, first *pluginv1.LinkRequest) (*link, error) {
+	sctx, cancel := context.WithCancel(context.Background())
+	defer context.AfterFunc(ctx, cancel)()
+	stream, err := client.Link(sctx)
 	if err == nil {
 		err = stream.Send(first)
 	}
 	if err != nil && !errors.Is(err, io.EOF) { // which the first read explains
 		cancel()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, said(err)
 	}
 	return &link{stream: stream, cancel: cancel, local: addr{t.name, ""}, remote: addr{t.name, remote}, closed: make(chan struct{})}, nil

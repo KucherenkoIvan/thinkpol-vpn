@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"os"
 	"slices"
 	"sync"
 
@@ -50,6 +51,7 @@ func programUserIDs(paths map[string]string) []uint32 {
 // them does. users nil lets nobody around a tunnel.
 func runPrograms(ctx context.Context, paths map[string]string, log *slog.Logger, r *report, users *programUsers, sink programSink) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
+	_ = os.RemoveAll(programsDir) // a killed thinkpol's: another program may have its user now
 	var running sync.WaitGroup
 	for name, uid := range programUIDs(paths) {
 		p := program.Program{Path: paths[name], Dir: programsDir, Log: log.With("transport", name), UID: uid}
