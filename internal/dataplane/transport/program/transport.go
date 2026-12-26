@@ -28,8 +28,7 @@ const (
 	streamWindow = 1 << 20
 	// maxPackets of maxFrame bytes stay under the 4 MiB gRPC takes by default.
 	maxPackets = 64
-	// linkHeaders are IPv6's and UDP's, which core takes off a datagram
-	// transport's link MTU.
+	// linkHeaders are IPv6's and UDP's, which core takes off a link's network MTU.
 	linkHeaders = 40 + 8
 )
 
@@ -38,6 +37,9 @@ var errNotRunning = errors.New("the program isn't running")
 // Transport carries links over a program that Attach connects it to.
 type Transport struct {
 	name string
+	// tried is closed once a program ran, or failed to.
+	tried     chan struct{}
+	triedOnce sync.Once
 
 	mu      sync.Mutex
 	options json.RawMessage
@@ -46,10 +48,13 @@ type Transport struct {
 	about   *pluginv1.DescribeResponse
 }
 
-var _ transport.Transport = (*Transport)(nil)
+var _ interface {
+	transport.Transport
+	transport.SendMTULimiter
+} = (*Transport)(nil)
 
 func New(name string) *Transport {
-	return &Transport{name: name, why: errNotRunning, about: &pluginv1.DescribeResponse{}}
+	return &Transport{name: name, tried: make(chan struct{}), why: errNotRunning, about: &pluginv1.DescribeResponse{}}
 }
 
 // Attach has new links go over c, a connection to the program, which it owns.
@@ -73,6 +78,7 @@ func (t *Transport) replace(conn *grpc.ClientConn, about *pluginv1.DescribeRespo
 		t.about = about
 	}
 	t.mu.Unlock()
+	t.triedOnce.Do(func() { close(t.tried) })
 	if old != nil {
 		_ = old.Close()
 	}
@@ -141,7 +147,13 @@ func said(err error) error {
 	return errors.New(s.Message())
 }
 
-func (t *Transport) client() (pluginv1.TransportServiceClient, string, error) {
+// client waits, until ctx ends, only for the first program.
+func (t *Transport) client(ctx context.Context) (pluginv1.TransportServiceClient, string, error) {
+	select {
+	case <-t.tried:
+	case <-ctx.Done():
+		return nil, "", fmt.Errorf("transport %s: it hasn't started: %w", t.name, ctx.Err())
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.conn == nil {
@@ -169,7 +181,7 @@ func (t *Transport) Configure(options json.RawMessage) error {
 func (t *Transport) Dialer() transport.Dialer { return t }
 
 // Network is of a datagram transport where the program has a largest packet: core
-// then keeps packets within DefaultLinkMTU.
+// then keeps packets within MaxSendMTU.
 func (t *Transport) Network() string {
 	if t.described().GetMaxPacketBytes() > 0 {
 		return "udp"
@@ -177,8 +189,11 @@ func (t *Transport) Network() string {
 	return "tcp"
 }
 
-func (t *Transport) DefaultLinkMTU() int {
-	return int(min(t.described().GetMaxPacketBytes(), transport.MaxPacketSize)) + linkHeaders
+func (t *Transport) MaxSendMTU() int {
+	if biggest := t.described().GetMaxPacketBytes(); biggest > 0 {
+		return int(min(biggest, transport.MaxPacketSize)) + linkHeaders
+	}
+	return 0
 }
 
 func (t *Transport) Overhead(transport.Shaping) int { return 0 }
@@ -218,7 +233,7 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 	if err := t.CheckEndpoint(endpoint, cfg); err != nil {
 		return nil, err
 	}
-	client, options, err := t.client()
+	client, options, err := t.client(ctx)
 	if err != nil {
 		return nil, err
 	}

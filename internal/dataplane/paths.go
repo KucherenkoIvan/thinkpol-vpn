@@ -19,16 +19,13 @@ type PathConfig struct {
 	Skipped []SkipDetail
 }
 
-// linkOptions are given, with the transport's own default timing where none is
-// set.
+// linkOptions are given, for every transport, with its own default timing.
 func linkOptions(reg *transport.Registry, given map[string]path.LinkOptions) map[string]path.LinkOptions {
 	all := map[string]path.LinkOptions{}
 	for _, name := range reg.Names() {
 		o := given[name]
-		if o.Timing == (transport.Timing{}) {
-			t, _ := reg.Get(name)
-			o.Timing = t.DefaultTiming()
-		}
+		t, _ := reg.Get(name)
+		o.DefaultTiming = t.DefaultTiming
 		all[name] = o
 	}
 	return all

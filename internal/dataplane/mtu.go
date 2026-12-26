@@ -61,6 +61,11 @@ func (e *Engine) followLinks() {
 			e.serial.Unlock()
 			continue
 		}
+		if e.whole && e.budgets.outdated() {
+			// Failed, it leaves the budgets as new as they get: retried below.
+			_, err := e.reapplyLocked(e.mtu)
+			failed = failed || err != nil
+		}
 		target, ok := e.budgets.upMTU(e.node.Neighbors())
 		now := time.Now()
 		want := e.mtu

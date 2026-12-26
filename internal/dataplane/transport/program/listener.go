@@ -19,6 +19,8 @@ import (
 
 const (
 	acceptQueue = 64
+	// listenWaits is short: who listens is held up, and tries again.
+	listenWaits = time.Second
 	// linksKept is how many of its newest links a peer keeps, so that it can move
 	// to a new one before it leaves the old.
 	linksKept = 2
@@ -56,7 +58,9 @@ type listed struct {
 
 // Listen's camouflage is the program's own: strangers never reach core.
 func (t *Transport) Listen(ctx context.Context, cfg transport.ListenConfig, admission transport.Admission) (transport.Listener, error) {
-	client, options, err := t.client()
+	starting, stopWaiting := context.WithTimeout(ctx, listenWaits)
+	defer stopWaiting()
+	client, options, err := t.client(starting)
 	if err != nil {
 		return nil, err
 	}

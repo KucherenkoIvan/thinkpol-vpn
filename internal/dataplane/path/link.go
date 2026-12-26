@@ -255,7 +255,7 @@ type link struct {
 type shapedLink interface{ Shaping() transport.Shaping }
 
 func (n *Node) wakeupLimit(transportName string) time.Duration {
-	return n.opts.Links[transportName].Timing.WakeupLimit
+	return n.opts.Links[transportName].timing().WakeupLimit
 }
 
 // dialTimeout is the longest a dial, and a link never answered, may take.
@@ -272,7 +272,7 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 	}
 	idle := n.opts.Idle
 	if idle == (Range{}) {
-		t := n.opts.Links[transportName].Timing
+		t := n.opts.Links[transportName].timing()
 		idle = Range{max(t.IdleCheckMin, transport.MinIdleCheck), max(t.IdleCheckMax, transport.MinIdleCheck)}
 	}
 	l := &link{

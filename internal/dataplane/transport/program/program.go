@@ -14,6 +14,7 @@ import (
 	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/go-plugin"
 	"github.com/hashicorp/go-plugin/runner"
+	"google.golang.org/grpc"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/transportplugin"
 )
@@ -21,7 +22,8 @@ import (
 const (
 	startWithin = 10 * time.Second
 	endWithin   = 2 * time.Second
-	checkEvery  = 10 * time.Second
+	// CheckEvery is how often a running program is asked to describe itself.
+	CheckEvery = 10 * time.Second
 
 	firstPause = 500 * time.Millisecond
 	maxPause   = 30 * time.Second
@@ -36,7 +38,35 @@ type Program struct {
 	// anything else it writes.
 	Dir string
 	Log *slog.Logger
+	// UID is the user and group the program alone runs as, confined
+	// (RunConfined). Zero, as in tests, is this process's own user, with the
+	// file taken as it is.
+	UID uint32
+	// Pass, if set, lets the user's packets around the tunnel. It is called with
+	// true before the program starts and then every CheckEvery, and with false
+	// once nothing of it runs.
+	Pass func(on bool) error
 }
+
+// Reason is why no program runs, in a word that names nothing of the machine's or the
+// program's.
+type Reason string
+
+const (
+	Refused  Reason = "refused"   // others than root could change its file
+	NoStart  Reason = "no_start"  // it can't be started, or isn't a transport plugin
+	Exited   Reason = "exited"    // by itself
+	NoAnswer Reason = "no_answer" // killed: it answered nothing for AnswerWithin
+)
+
+// EndError is what Run returns.
+type EndError struct {
+	Reason Reason
+	Err    error
+}
+
+func (e *EndError) Error() string { return e.Err.Error() }
+func (e *EndError) Unwrap() error { return e.Err }
 
 // Dial connects to a running program.
 type Dial func() (net.Conn, error)
@@ -65,122 +95,177 @@ func (p *Program) Keep(ctx context.Context, up func(Dial) error, down func(why e
 	}
 }
 
-// Run starts the program once and returns why it ended. Nothing of it is left then.
+// Run starts the program once and returns why it ended, an *EndError. Nothing of it is
+// left then.
 func (p *Program) Run(ctx context.Context, up func(Dial) error) error {
-	dir, err := os.MkdirTemp(p.Dir, "run-")
-	if err != nil {
-		return err
+	fail := func(r Reason, err error) error { return &EndError{r, err} }
+	if err := p.checkFile(); err != nil {
+		return fail(Refused, err)
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	if err := p.killUser(); err != nil {
+		return fail(NoStart, err)
+	}
+	dir, err := p.makeDir()
+	if err != nil {
+		return fail(NoStart, err)
+	}
+	defer func() {
+		_ = p.as(p.UID, func() error { return os.RemoveAll(dir) }) // what is in it
+		_ = os.RemoveAll(dir)
+	}()
+	if p.Pass != nil {
+		if err := p.Pass(true); err != nil {
+			return fail(NoStart, err)
+		}
+		defer func() { _ = p.Pass(false) }()
+	}
 
-	out := &output{log: p.Log.With("program", p.Path)}
-	var proc *process
-	client := plugin.NewClient(&plugin.ClientConfig{
+	r := &run{Program: p, dir: dir, out: output{log: p.Log.With("program", p.Path)}}
+	r.client = r.newClient()
+	reason, err := r.serve(ctx, up)
+	if r.proc == nil || !r.proc.started {
+		return fail(reason, err)
+	}
+	if ctx.Err() == nil && r.proc.endedItself() {
+		err = r.proc.why()
+		if reason == NoAnswer {
+			reason = Exited
+		}
+	}
+	r.proc.end(endWithin)
+	if err := p.killUser(); err != nil {
+		p.Log.Error("ending a transport's program", "program", p.Path, "err", err)
+	}
+	r.client.Kill() // what go-plugin has left of it: the output, read to its end
+	if last := r.out.lastLine(); last != "" {
+		err = fmt.Errorf("%w (it said: %s)", err, last)
+	}
+	return fail(reason, err)
+}
+
+// run is one start of the program.
+type run struct {
+	*Program
+	dir    string
+	out    output
+	client *plugin.Client
+	proc   *process // once go-plugin asked for it
+	socket string   // once checked
+}
+
+func (r *run) newClient() *plugin.Client {
+	return plugin.NewClient(&plugin.ClientConfig{
 		HandshakeConfig:  transportplugin.Handshake,
 		Plugins:          plugin.PluginSet{},
 		AllowedProtocols: []plugin.Protocol{plugin.ProtocolGRPC},
-		GRPCDialOptions:  dialOptions(),
+		GRPCDialOptions: append(dialOptions(), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
+			return r.dial()
+		})),
 		SkipHostEnv:      true,
 		StartTimeout:     startWithin,
-		UnixSocketConfig: &plugin.UnixSocketConfig{TempDir: dir},
+		UnixSocketConfig: &plugin.UnixSocketConfig{TempDir: r.dir},
 		Logger:           hclog.NewNullLogger(),
-		Stderr:           out, SyncStdout: out, SyncStderr: out,
+		Stderr:           &r.out, SyncStdout: &r.out, SyncStderr: &r.out,
 		RunnerFunc: func(_ hclog.Logger, spec *exec.Cmd, _ string) (runner.Runner, error) {
-			cmd := exec.Command(p.Path)
-			cmd.Dir = dir
-			cmd.Env = append(spec.Env, plugin.EnvUnixSocketDir+"="+dir, "PATH=/usr/local/bin:/usr/bin:/bin", "HOME="+dir, "TMPDIR="+dir)
-			proc = &process{cmd: cmd, gone: make(chan struct{})}
-			return proc, nil
+			cmd := r.command()
+			cmd.Dir = r.dir
+			cmd.Env = append(spec.Env, plugin.EnvUnixSocketDir+"="+r.dir, "PATH=/usr/local/bin:/usr/bin:/bin", "HOME="+r.dir, "TMPDIR="+r.dir)
+			r.proc = &process{cmd: cmd, gone: make(chan struct{})}
+			return r.proc, nil
 		},
 	})
-	defer func() {
-		if proc != nil && proc.started {
-			proc.end(endWithin)
-			client.Kill() // what go-plugin has left of it
-		}
-	}()
+}
 
-	ended := func(err error) error {
-		if proc == nil || !proc.started {
+func (r *run) dial() (c net.Conn, err error) {
+	if r.socket == "" {
+		return nil, errNotRunning
+	}
+	err = r.as(r.UID, func() error {
+		c, err = net.DialTimeout("unix", r.socket, AnswerWithin)
+		return err
+	})
+	return c, err
+}
+
+// makeDir's directory is the program's and root's alone. Root, which may have no
+// capability to enter other users' directories, owns it; the program has it by its group.
+func (p *Program) makeDir() (dir string, err error) {
+	if err := os.MkdirAll(p.Dir, 0o711); err != nil {
+		return "", err
+	}
+	if p.UID == 0 {
+		return os.MkdirTemp(p.Dir, "run-")
+	}
+	if err := os.Chmod(p.Dir, 0o711); err != nil { //nolint:gosec // the program's user passes through it
+		return "", err
+	}
+	err = p.as(0, func() error {
+		if dir, err = os.MkdirTemp(p.Dir, "run-"); err != nil {
 			return err
 		}
-		select {
-		case <-proc.gone:
-			client.Kill() // reads the output to its end
-			err = proc.why()
-		default:
-		}
-		if last := out.lastLine(); last != "" {
-			err = fmt.Errorf("%w (it said: %s)", err, last)
-		}
-		return err
-	}
-	address, err := client.Start()
-	if err != nil {
-		return ended(fmt.Errorf("it didn't start as a transport plugin: %w", err))
-	}
-	dial, err := dialer(dir, address)
-	if err != nil {
-		return err
-	}
-	if err := p.watch(ctx, client, proc, func() error { return up(dial) }); err != nil {
-		return ended(err)
-	}
-	return nil
+		return os.Chmod(dir, 0o770) //nolint:gosec // its group is the program's own
+	})
+	return dir, err
 }
 
-// dialer refuses an address that others could serve or reach.
-func dialer(dir string, address net.Addr) (Dial, error) {
-	if address.Network() != "unix" || !filepath.IsAbs(address.String()) {
-		return nil, fmt.Errorf("it serves %s %s, not a Unix socket", address.Network(), address)
-	}
-	in, err := filepath.EvalSymlinks(filepath.Dir(address.String()))
+// serve starts the program and returns why it has to end, or has ended.
+func (r *run) serve(ctx context.Context, up func(Dial) error) (Reason, error) {
+	address, err := r.client.Start()
 	if err != nil {
-		return nil, err
+		return NoStart, fmt.Errorf("it didn't start as a transport plugin: %w", err)
 	}
-	own, err := filepath.EvalSymlinks(dir)
+	if err := checkSocket(r.dir, address); err != nil {
+		return NoStart, err
+	}
+	r.socket = address.String()
+	served, err := r.client.Client() // its connection also takes the output of a Go program
 	if err != nil {
-		return nil, err
-	}
-	if rel, err := filepath.Rel(own, in); err != nil || !filepath.IsLocal(rel) {
-		return nil, fmt.Errorf("its socket %s is outside %s", address, plugin.EnvUnixSocketDir)
-	}
-	return func() (net.Conn, error) {
-		return net.DialTimeout("unix", address.String(), AnswerWithin)
-	}, nil
-}
-
-// watch returns why the program has to end, or has ended.
-func (p *Program) watch(ctx context.Context, client *plugin.Client, proc *process, up func() error) error {
-	served, err := client.Client() // go-plugin's own connection, which takes the output of a Go program
-	if err != nil {
-		return err
+		return NoStart, err
 	}
 	conn := served.(*plugin.GRPCClient).Conn
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() {
-		<-proc.gone
-		cancel()
+		select {
+		case <-r.proc.gone:
+			cancel()
+		case <-ctx.Done():
+		}
 	}()
 	about, err := describe(ctx, conn)
 	if err != nil {
-		return err
+		return NoAnswer, err
 	}
-	p.Log.Info("a transport's program runs", "program", p.Path, "pid", proc.ID(), "name", about.GetName(), "version", about.GetVersion())
-	if err := up(); err != nil {
-		return err
+	r.Log.Info("a transport's program runs", "program", r.Path, "pid", r.proc.ID(), "name", about.GetName(), "version", about.GetVersion())
+	if err := up(r.dial); err != nil {
+		return NoAnswer, err
 	}
-	tick := time.NewTicker(checkEvery)
+	tick := time.NewTicker(CheckEvery)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return errors.New("stopped")
+			return NoAnswer, errors.New("stopped")
 		case <-tick.C:
 		}
 		if _, err := describe(ctx, conn); err != nil {
-			return err
+			return NoAnswer, err
+		}
+		if r.Pass != nil {
+			if err := r.Pass(true); err != nil {
+				return NoStart, err
+			}
 		}
 	}
+}
+
+// checkSocket refuses an address that others could serve or reach.
+func checkSocket(dir string, address net.Addr) error {
+	if address.Network() != "unix" {
+		return fmt.Errorf("it serves %s %s, not a Unix socket", address.Network(), address)
+	}
+	if filepath.Dir(address.String()) != dir {
+		return fmt.Errorf("its socket %s isn't in %s", address, plugin.EnvUnixSocketDir)
+	}
+	return nil
 }

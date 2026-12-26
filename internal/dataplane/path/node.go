@@ -95,8 +95,37 @@ type Options struct {
 
 // LinkOptions are one transport's.
 type LinkOptions struct {
+	// Timing's fields that aren't set (a WakeupLimit below zero) are
+	// DefaultTiming's, all of them where none is.
 	Timing     transport.Timing
 	LossRedial LossRedial
+	// DefaultTiming is the transport's: a program of its own says it only once it
+	// runs.
+	DefaultTiming func() transport.Timing `json:"-"`
+}
+
+func (o LinkOptions) timing() transport.Timing {
+	t := o.Timing
+	if o.DefaultTiming == nil {
+		return t
+	}
+	d := o.DefaultTiming()
+	if t == (transport.Timing{}) {
+		return d
+	}
+	if t.WakeupLimit < 0 {
+		t.WakeupLimit = d.WakeupLimit
+	}
+	if t.IdleCheckMin == 0 {
+		t.IdleCheckMin = d.IdleCheckMin
+		if t.IdleCheckMax != 0 {
+			t.IdleCheckMin = min(t.IdleCheckMin, t.IdleCheckMax)
+		}
+	}
+	if t.IdleCheckMax == 0 {
+		t.IdleCheckMax = max(t.IdleCheckMin, d.IdleCheckMax)
+	}
+	return t
 }
 
 const watchEvery = 500 * time.Millisecond

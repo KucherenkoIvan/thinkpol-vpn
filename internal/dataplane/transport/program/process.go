@@ -14,6 +14,8 @@ import (
 	"time"
 )
 
+const settle = 500 * time.Millisecond
+
 // process is go-plugin's Runner: its own hands the program the host's standard input
 // and waits without end for one that is frozen.
 type process struct {
@@ -23,8 +25,10 @@ type process struct {
 	out, errOut *os.File
 
 	started bool
-	gone    chan struct{} // closed once it's reaped
-	err     error         // how it exited, set before gone closes
+	// ending is set once it was told to end, itself if it had ended before.
+	ending, itself bool
+	gone           chan struct{} // closed once it's reaped
+	err            error         // how it exited, set before gone closes
 }
 
 func (p *process) Start(context.Context) error {
@@ -68,8 +72,21 @@ func (p *process) Start(context.Context) error {
 	return nil
 }
 
-// end gives the program within to end by itself.
+// endedItself waits a little: its connection and its output end before it does.
+func (p *process) endedItself() bool {
+	if !p.ending {
+		select {
+		case <-p.gone:
+			p.itself = true
+		case <-time.After(settle):
+		}
+	}
+	return p.itself
+}
+
+// end gives the program within to end once its standard input has.
 func (p *process) end(within time.Duration) {
+	p.ending = true
 	_ = p.life.Close()
 	select {
 	case <-p.gone:
@@ -84,6 +101,7 @@ func (p *process) end(within time.Duration) {
 }
 
 func (p *process) Kill(context.Context) error {
+	p.endedItself()
 	p.end(0)
 	return nil
 }

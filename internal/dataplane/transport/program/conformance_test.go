@@ -75,26 +75,36 @@ func freeAddress(t *testing.T, last *atomic.Int64) string {
 	return ""
 }
 
-// build makes the program of an example, or of a directory in testdata.
+// build makes the program of an example.
 func build(t *testing.T, name string) string {
 	t.Helper()
-	from := filepath.Join("..", "..", "..", "..", "examples", name)
+	return buildFrom(t, "./"+filepath.Join("..", "..", "..", "..", "examples", name), name)
+}
+
+func buildFrom(t *testing.T, from, name string) string {
+	t.Helper()
 	out := filepath.Join(t.TempDir(), name)
-	if b, err := exec.Command("go", "build", "-o", out, "./"+from).CombinedOutput(); err != nil {
+	if b, err := exec.Command("go", "build", "-o", out, from).CombinedOutput(); err != nil {
 		t.Fatalf("build %s: %v\n%s", name, err, b)
 	}
 	return out
+}
+
+func newProgram(t *testing.T, path string) *program.Program {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "tp") // t.TempDir's paths are too long for a socket's
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return &program.Program{Path: path, Dir: dir, Log: slog.New(slog.NewTextHandler(t.Output(), nil))}
 }
 
 // run keeps the program running until the test ends, and returns its transport once
 // it's up.
 func run(t *testing.T, path string) *program.Transport {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "tp") // t.TempDir's paths are too long for a socket's
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &program.Program{Path: path, Dir: dir, Log: slog.New(slog.NewTextHandler(t.Output(), nil))}
+	p := newProgram(t, path)
 	tr := program.New("tested")
 	if options := os.Getenv("THINKPOL_PLUGIN_OPTIONS"); options != "" {
 		if err := tr.Configure(json.RawMessage(options)); err != nil {
@@ -127,7 +137,6 @@ func run(t *testing.T, path string) *program.Transport {
 	t.Cleanup(func() {
 		cancel()
 		<-ended
-		_ = os.RemoveAll(dir)
 	})
 	if err := <-up; err != nil {
 		t.Fatalf("%s: %v", path, err)

@@ -3,6 +3,7 @@ package dataplane
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
@@ -66,10 +67,27 @@ type LinkBudgets struct {
 
 	reg *transport.Registry
 	max int // the section's MaxOverlayMTU
+	// networks are the transports' network MTUs these budgets were made with.
+	networks map[string]int
 }
 
 func newLinkBudgets(reg *transport.Registry) LinkBudgets {
-	return LinkBudgets{Dialed: make(map[path.NodeID][]int), Accepted: make(map[string]map[path.NodeID]int), reg: reg}
+	return LinkBudgets{Dialed: make(map[path.NodeID][]int), Accepted: make(map[string]map[path.NodeID]int), reg: reg, networks: networkMTUs(reg)}
+}
+
+func networkMTUs(reg *transport.Registry) map[string]int {
+	mtus := map[string]int{}
+	for _, name := range reg.Names() {
+		t, _ := reg.Get(name)
+		mtus[name] = networkMTU(t, 0)
+	}
+	return mtus
+}
+
+// outdated: a transport that is a program of its own said since how large a packet it
+// carries.
+func (b LinkBudgets) outdated() bool {
+	return !maps.Equal(b.networks, networkMTUs(b.reg))
 }
 
 // Initial is the overlay MTU while no link carries traffic.
