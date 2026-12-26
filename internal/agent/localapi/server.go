@@ -207,55 +207,47 @@ func (s *server) Quit(ctx context.Context, _ *localapiv1.QuitRequest) (*localapi
 	return &localapiv1.QuitResponse{}, nil
 }
 
+// nodeErrors are the node's errors that say nothing more than their code.
+var nodeErrors = []struct {
+	node error
+	code Error
+}{
+	{agent.ErrServerMode, ErrServerMode},
+	{agent.ErrNoSpace, ErrNoSpace},
+	{agent.ErrAlreadyInSpace, ErrAlreadyInSpace},
+	{agent.ErrNotJoining, ErrNotJoining},
+	{join.ErrLink, ErrBadLink},
+	{join.ErrNothingAsked, ErrNothingAsked},
+	{agent.ErrBadJoinName, ErrBadName},
+	{agent.ErrConfigDiffers, ErrConfigDiffers},
+	{agent.ErrNoExit, ErrNoExit},
+	{agent.ErrNotRunning, ErrNotRunning},
+	{agent.ErrUnknownSplitTunnel, ErrUnknownSplitTunnel},
+	{agent.ErrUnknownExit, ErrUnknownExit},
+	{agent.ErrUnknownTransport, ErrUnknownTransport},
+	{agent.ErrFallbackOnly, ErrFallbackOnly},
+	{agent.ErrSplitTunnelNotEnforced, ErrSplitTunnelNotEnforced},
+	{agent.ErrSplitTunnelIncomplete, ErrSplitTunnelIncomplete},
+	{agent.ErrSplitTunnelUnavailable, ErrSplitTunnelUnavailable},
+	{agent.ErrMapRefused, ErrMapRefused},
+	{netmap.ErrNotNewer, ErrMapNotNewer},
+	{agent.ErrUnknownNode, ErrUnknownNode},
+}
+
 // nodeError tells a failed start only by its step: the detail went to the node's
 // log.
 func nodeError(err error) error {
+	for _, e := range nodeErrors {
+		if errors.Is(err, e.node) {
+			return e.code
+		}
+	}
 	var se *agent.StartError
 	var ne *agent.KillSwitchNotEnforcedError
 	var left *agent.HostNotRestoredError
 	switch {
-	case errors.Is(err, agent.ErrServerMode):
-		return ErrServerMode
-	case errors.Is(err, agent.ErrNoSpace):
-		return ErrNoSpace
-	case errors.Is(err, agent.ErrAlreadyInSpace):
-		return ErrAlreadyInSpace
-	case errors.Is(err, agent.ErrNotJoining):
-		return ErrNotJoining
-	case errors.Is(err, join.ErrLink):
-		return ErrBadLink
-	case errors.Is(err, join.ErrNothingAsked):
-		return ErrNothingAsked
-	case errors.Is(err, agent.ErrBadJoinName):
-		return ErrBadName
-	case errors.Is(err, agent.ErrConfigDiffers):
-		return ErrConfigDiffers
-	case errors.Is(err, agent.ErrNoExit):
-		return ErrNoExit
-	case errors.Is(err, agent.ErrNotRunning):
-		return ErrNotRunning
-	case errors.Is(err, agent.ErrUnknownSplitTunnel):
-		return ErrUnknownSplitTunnel
-	case errors.Is(err, agent.ErrUnknownExit):
-		return ErrUnknownExit
-	case errors.Is(err, agent.ErrUnknownTransport):
-		return ErrUnknownTransport
-	case errors.Is(err, agent.ErrFallbackOnly):
-		return ErrFallbackOnly
-	case errors.Is(err, agent.ErrSplitTunnelNotEnforced):
-		return ErrSplitTunnelNotEnforced
-	case errors.Is(err, agent.ErrSplitTunnelIncomplete):
-		return ErrSplitTunnelIncomplete
-	case errors.Is(err, agent.ErrSplitTunnelUnavailable):
-		return ErrSplitTunnelUnavailable
 	case errors.Is(err, agent.ErrDNSUnprotected):
 		return dnsUnprotected(dns.Causes(err))
-	case errors.Is(err, agent.ErrMapRefused):
-		return ErrMapRefused
-	case errors.Is(err, netmap.ErrNotNewer):
-		return ErrMapNotNewer
-	case errors.Is(err, agent.ErrUnknownNode):
-		return ErrUnknownNode
 	case errors.As(err, &se):
 		return startFailed(se.Step)
 	case errors.As(err, &ne):

@@ -257,11 +257,11 @@ func (p *report) set(f func(p *report)) {
 	f(p)
 }
 
+// hasExit is by the last section the node had: it may be back in the space with it.
 func (p *report) hasExit() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := p.inUse()
-	return rules.Exit(s.Rules, s.Presets) != ""
+	return rules.Exit(p.section.Rules, p.section.Presets) != ""
 }
 
 // inUse is the section while the node runs it, else empty.
