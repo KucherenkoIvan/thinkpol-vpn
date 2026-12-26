@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-369]
 refs: [C2]
-owner: ""
-branch: ""
+owner: agent-tp-370
+branch: tp-370-plugin-commands
 ---
 
 ## Goal
@@ -29,3 +29,4 @@ In the lab a machine gets a plugin, runs a link over it, and loses it again, eac
 
 ## Log
 - 2026-12-26 created and approved (owner)
+- 2026-12-26 backlog → in-progress — owner: agent-tp-370, branch: tp-370-plugin-commands (cut from tp-369-transport-programs)
