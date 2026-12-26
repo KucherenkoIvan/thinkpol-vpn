@@ -195,7 +195,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	}
 	linkEvents := make(chan struct{}, 1)
 	opts := cfg.Path
-	opts.Space = cfg.Space
+	opts.Space, opts.Traits = cfg.Space, cfg.Registry.Traits
 	if opts.Log == nil {
 		opts.Log = cfg.Log
 	}

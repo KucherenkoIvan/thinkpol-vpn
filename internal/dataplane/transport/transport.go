@@ -116,7 +116,7 @@ type DialConfig struct {
 
 // Dialer opens links; one serves every link of its transport.
 type Dialer interface {
-	// endpoint is an IP literal and port.
+	// endpoint is an IP literal and port, or empty where CheckEndpoint takes that.
 	Dial(ctx context.Context, endpoint string, cfg DialConfig) (Link, error)
 }
 

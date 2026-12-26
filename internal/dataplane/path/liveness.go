@@ -122,6 +122,9 @@ func (l *link) responseLocked() int64 {
 	return min(max(l.lv.srtt+4*l.lv.rttvar, int64(r.Min)), int64(r.Max))
 }
 
+// answerBy is when a link never answered closes.
+func (l *link) answerBy() int64 { return l.created + int64(l.node.opts.DialTimeout) + l.delay }
+
 // holdLocked is T: a probe's longest round trip, held at both ends and
 // shaped by both.
 func (l *link) holdLocked() int64 {
@@ -249,7 +252,7 @@ func (l *link) nextLocked() int64 {
 	}
 	switch {
 	case l.lastAnswer.Load() == 0:
-		at(l.created + int64(l.node.opts.DialTimeout))
+		at(l.answerBy())
 		at(lv.nextProbe)
 	case lv.suspectSince != 0:
 		if !lv.secondSent {
@@ -305,8 +308,8 @@ func (l *link) checkLocked(now int64) actions {
 		if now >= lv.closeAt {
 			a.close = lv.closeWhy
 		}
-	case unanswered && now-l.created >= int64(l.node.opts.DialTimeout):
-		a.close = "no answer within " + l.node.opts.DialTimeout.String()
+	case unanswered && now >= l.answerBy():
+		a.close = "no answer within " + time.Duration(l.answerBy()-l.created).String()
 	case unanswered:
 		if now >= lv.nextProbe {
 			lv.nextProbe = now + int64(firstProbeEvery)

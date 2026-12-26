@@ -11,10 +11,20 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 )
 
 // The liveness tests run two nodes over a pipe on a bubble's fake clock, where
 // each direction of the pipe can lose, hold back, refuse or answer frames.
+
+var builtIn = func() *transport.Registry {
+	r, err := transport.NewRegistry(udp.New(udp.Options{}), reality.New(reality.Options{}))
+	if err != nil {
+		panic(err)
+	}
+	return r
+}()
 
 // bubble runs f, a liveness test's body, in a synctest bubble.
 func inBubble(t *testing.T, f func(t *testing.T)) {
@@ -195,7 +205,7 @@ func newHarness(t *testing.T, tune func(*Options)) *harness {
 	opts := func() Options {
 		// Not from 0: the ack of a frame written before anything was read
 		// would cover it.
-		o := Options{Rand: &firstSeqs{seqs: []uint32{1 << 20}}}
+		o := Options{Rand: &firstSeqs{seqs: []uint32{1 << 20}}, Traits: builtIn.Traits}
 		if tune != nil {
 			tune(&o)
 		}

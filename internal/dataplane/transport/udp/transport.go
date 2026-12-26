@@ -63,6 +63,11 @@ func (t *Transport) Name() string { return Name }
 
 func (t *Transport) Dialer() transport.Dialer { return t }
 
+// Traits: an idle link is checked often enough to keep a NAT mapping of 15 s.
+func (t *Transport) Traits() transport.Traits {
+	return transport.Traits{IdleMin: 5 * time.Second, IdleMax: 14 * time.Second}
+}
+
 func (t *Transport) DefaultLinkMTU() int { return DefaultLinkMTU }
 
 func (t *Transport) Network() string { return "udp" }

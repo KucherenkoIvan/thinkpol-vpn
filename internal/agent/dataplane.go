@@ -45,7 +45,7 @@ type DataPlane struct {
 	// name ("utun" is the next free utunN), so the data plane goes by the
 	// TUN's own name once it exists.
 	Interface  string
-	LossRedial path.LossRedial
+	LossRedial map[string]path.LossRedial
 	// Log may get quotes of the map at debug level: keep it local (stderr and
 	// the in-memory ring).
 	Log *slog.Logger

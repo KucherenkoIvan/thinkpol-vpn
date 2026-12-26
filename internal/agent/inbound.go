@@ -39,7 +39,7 @@ type directInbound struct{ reg *transport.Registry }
 func (d directInbound) Listeners(s netmap.Section) []Listener {
 	out := make([]Listener, 0, len(s.Node.Listeners))
 	for _, l := range s.Node.Listeners {
-		cfg := transport.ListenConfig{Address: l.Address.String(), Settings: l.Settings}
+		cfg := transport.ListenConfig{Address: netmap.AddrPortString(l.Address), Settings: l.Settings}
 		out = append(out, Listener{
 			Key:       l.Transport + " " + cfg.Address + " " + hex.EncodeToString(l.Settings),
 			Transport: l.Transport,

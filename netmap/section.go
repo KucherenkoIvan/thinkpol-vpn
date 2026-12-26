@@ -751,7 +751,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		pl := &netmapv1.Link{Peer: idBytes(l.Peer)}
 		for _, e := range l.Endpoints {
 			pl.Endpoints = append(pl.Endpoints, &netmapv1.Endpoint{
-				Transport: e.Transport, Address: addrPortString(e.Address), Credential: e.Credential, Settings: e.Settings, Shaping: e.Shaping, LinkMtu: e.LinkMTU,
+				Transport: e.Transport, Address: AddrPortString(e.Address), Credential: e.Credential, Settings: e.Settings, Shaping: e.Shaping, LinkMtu: e.LinkMTU,
 				Previous: previousToProto(e.Previous),
 			})
 		}
@@ -793,7 +793,7 @@ func serverToProto(n *NodeSettings) *netmapv1.ServerSettings {
 		Egress:  presence[netmapv1.Egress](n.AllowEgress),
 	}
 	for _, l := range n.Listeners {
-		pb.Listeners = append(pb.Listeners, &netmapv1.Listener{Transport: l.Transport, Address: addrPortString(l.Address), Settings: l.Settings})
+		pb.Listeners = append(pb.Listeners, &netmapv1.Listener{Transport: l.Transport, Address: AddrPortString(l.Address), Settings: l.Settings})
 	}
 	return pb
 }
@@ -1076,7 +1076,8 @@ func parseAddr(s string) (netip.Addr, error) {
 	return a, nil
 }
 
-func addrPortString(a netip.AddrPort) string {
+// AddrPortString is a in the map's form: empty for no address.
+func AddrPortString(a netip.AddrPort) string {
 	if !a.IsValid() {
 		return ""
 	}

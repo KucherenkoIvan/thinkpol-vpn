@@ -89,6 +89,7 @@ func NewNetwork(sem Semantics, opts ...Option) *Network {
 func (n *Network) Name() string                   { return Name }
 func (n *Network) Dialer() transport.Dialer       { return n }
 func (n *Network) Overhead(transport.Shaping) int { return 0 }
+func (n *Network) Traits() transport.Traits       { return transport.Traits{} }
 
 func (n *Network) Configure(options json.RawMessage) error {
 	return transport.DecodeOptions(options, &struct{}{})

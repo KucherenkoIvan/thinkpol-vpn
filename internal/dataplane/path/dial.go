@@ -23,6 +23,10 @@ const (
 	// coolMax. Carrying for coolMax ends the row.
 	coolMin = 2 * time.Second
 	coolMax = 5 * time.Minute
+	// lastResortRetry is the longest wait after a dial that failed while a last
+	// resort carries traffic: with its spread, the dial and the check at most a
+	// minute from one try to the next.
+	lastResortRetry = 40 * time.Second
 	// previousEndsEarly is how long before its end a previous credential is no
 	// longer used: its link moves while the far end still has it.
 	previousEndsEarly = time.Minute
@@ -39,6 +43,16 @@ type LossRedial struct {
 	Off        bool
 	MinWait    time.Duration // between two (default 2 minutes)
 	MaxPerHour int           // default 4
+}
+
+func (r LossRedial) withDefaults() LossRedial {
+	if r.MinWait <= 0 {
+		r.MinWait = defaultLossRedialMinWait
+	}
+	if r.MaxPerHour <= 0 {
+		r.MaxPerHour = defaultLossRedialsPerHour
+	}
+	return r
 }
 
 // jitter keeps a device's dials from a rhythm an observer could match.
@@ -70,6 +84,7 @@ type dialLoop struct {
 type cooldown struct {
 	failures int // in a row
 	until    int64
+	soon     int64 // until, while a last resort carries traffic
 }
 
 func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
@@ -121,7 +136,7 @@ func (d *dialLoop) open(ctx context.Context, i int) (*link, error) {
 	if err == nil {
 		return l, nil
 	}
-	silent := d.node.now()-start >= int64(d.node.opts.DialTimeout)
+	silent := d.node.now()-start >= int64(d.timeout(ep))
 	if ctx.Err() != nil || silent && d.failures < len(d.endpoints)-1 || time.Until(ep.PreviousUntil) <= previousEndsEarly {
 		return nil, err
 	}
@@ -133,9 +148,17 @@ func (d *dialLoop) open(ctx context.Context, i int) (*link, error) {
 	return l, nil
 }
 
+func (d *dialLoop) timeout(ep Endpoint) time.Duration {
+	return d.node.opts.DialTimeout + d.node.delay(ep.Transport, ep.Config.Shaping)
+}
+
+func (d *dialLoop) lastResort(i int) bool {
+	return d.node.opts.Traits(d.endpoints[i].Transport).LastResort
+}
+
 func (d *dialLoop) dial(ctx context.Context, i int, cfg transport.DialConfig) (*link, error) {
 	n, ep := d.node, d.endpoints[i]
-	dctx, cancel := context.WithTimeout(ctx, n.opts.DialTimeout)
+	dctx, cancel := context.WithTimeout(ctx, d.timeout(ep))
 	defer cancel()
 	tl, err := ep.Dialer.Dial(dctx, ep.Address, cfg)
 	if err != nil {
@@ -144,7 +167,7 @@ func (d *dialLoop) dial(ctx context.Context, i int, cfg transport.DialConfig) (*
 	l := n.addLink(transport.Identity{Node: d.id}, tl, true, ep.Transport, i, cfg.Shaping)
 	select {
 	case <-l.upCh:
-	case <-l.done: // at the latest DialTimeout from now
+	case <-l.done: // at the latest timeout from now
 	case <-ctx.Done():
 	}
 	if !l.up() {
@@ -157,17 +180,23 @@ func (d *dialLoop) dial(ctx context.Context, i int, cfg transport.DialConfig) (*
 const noLongerDialed = "no longer needed (the table changed, the node stopped, or the link it was to replace closed)"
 
 // after is the endpoint to dial once the link on i died: the next in the map's
-// order that isn't cooling down, or else the first to be done, i included.
+// order that isn't cooling down, a last resort only after all others, or else the
+// first to be done, i included.
 func (d *dialLoop) after(i int) int {
 	now, count := d.node.now(), len(d.endpoints)
 	first := i
-	for k := 1; k < count; k++ {
-		j := (i + k) % count
-		if now >= d.cooldowns[j].until {
-			return j
-		}
-		if d.cooldowns[j].until < d.cooldowns[first].until {
-			first = j
+	for _, last := range []bool{false, true} {
+		for k := 1; k < count; k++ {
+			j := (i + k) % count
+			if d.lastResort(j) != last {
+				continue
+			}
+			if now >= d.cooldowns[j].until {
+				return j
+			}
+			if d.cooldowns[j].until < d.cooldowns[first].until {
+				first = j
+			}
 		}
 	}
 	return first
@@ -179,6 +208,7 @@ func (d *dialLoop) cool(i int) {
 	wait := min(coolMin<<min(c.failures, 10), coolMax)
 	c.failures++
 	c.until = d.node.now() + int64(jitter(wait))
+	c.soon = c.until
 }
 
 // carry keeps the traffic on l, or on what replaces it, until that link closes,
@@ -222,12 +252,15 @@ func (d *dialLoop) carry(l *link) int {
 // credential.
 func (d *dialLoop) better(l *link, h transport.Report) (int, string) {
 	now := d.node.now()
+	// Only while it carries packets: nobody gains by dials on an idle phone.
+	hurry := l.carried.Swap(false) && d.lastResort(l.endpoint)
 	for i, e := range d.endpoints[:l.endpoint] {
-		if e.Transport != l.transport && now >= d.cooldowns[i].until {
+		c := d.cooldowns[i]
+		if e.Transport != l.transport && (now >= c.until || hurry && now >= c.soon) {
 			return i, "back to a preferred endpoint"
 		}
 	}
-	o := d.node.opts.LossRedial
+	o := d.node.opts.LossRedial[l.transport].withDefaults()
 	if h.Health != transport.Degraded || o.Off {
 		return 0, ""
 	}
@@ -260,12 +293,15 @@ func (d *dialLoop) move(old *link, i int, why string) *link {
 		// Also when old's death ended the dial: one still under way then mostly
 		// hangs, and with no wait it could be the next dial.
 		d.cool(i)
+		// Not after a connection that came up and died: it would swing.
+		d.cooldowns[i].soon = min(d.cooldowns[i].until, n.now()+int64(jitter(lastResortRetry)))
 		n.opts.Log.Debug("link kept: no new connection", append(old.logAttrs(n.now()), "to_endpoint", i, "why", why, "err", redact(err))...)
 		return old
 	}
 	old.nb.moveTo(l, old)
 	n.opts.Log.Info("link moved", append(l.logAttrs(n.now()), "from_transport", old.transport, "from_endpoint", old.endpoint, "from_local_port", old.localPort, "why", why)...)
-	t := time.NewTimer(overlap)
+	// What is still on its way over a slow link arrives.
+	t := time.NewTimer(overlap + time.Duration(max(old.delay, l.delay)))
 	defer t.Stop()
 	select {
 	case <-t.C:

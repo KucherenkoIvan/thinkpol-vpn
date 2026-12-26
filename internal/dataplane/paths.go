@@ -3,6 +3,8 @@ package dataplane
 import (
 	"fmt"
 	"math"
+	"net/netip"
+	"slices"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -55,6 +57,13 @@ func (b *pathConfigBuilder) links(links []netmap.Link, reg *transport.Registry) 
 		link := path.Link{Node: path.NodeID(l.Peer)}
 		var mtus []int
 		set := false
+		lastResort := func(e netmap.Endpoint) int {
+			if reg.Traits(e.Transport).LastResort {
+				return 1
+			}
+			return 0
+		}
+		l.Endpoints = slices.SortedStableFunc(slices.Values(l.Endpoints), func(a, b netmap.Endpoint) int { return lastResort(a) - lastResort(b) })
 		for i, e := range l.Endpoints {
 			ep, reason, err := pathEndpoint(e, reg)
 			if err != nil {
@@ -130,7 +139,8 @@ func pathEndpoint(e netmap.Endpoint, reg *transport.Registry) (path.Endpoint, Re
 	if !ok {
 		return path.Endpoint{}, ReasonUnknownTransport, fmt.Errorf("unknown transport %q", e.Transport)
 	}
-	if !e.Address.IsValid() || e.Address.Port() == 0 || e.Address.Addr().IsUnspecified() {
+	// With no address at all, the transport's own check decides.
+	if a := e.Address; a != (netip.AddrPort{}) && (!a.IsValid() || a.Port() == 0 || a.Addr().IsUnspecified()) {
 		return path.Endpoint{}, ReasonUnusableAddress, fmt.Errorf("unusable address %q", e.Address)
 	}
 	shaping, err := transport.ParseShaping(e.Shaping)
@@ -140,7 +150,7 @@ func pathEndpoint(e netmap.Endpoint, reg *transport.Registry) (path.Endpoint, Re
 	ep := path.Endpoint{
 		Transport: e.Transport,
 		Dialer:    tr.Dialer(),
-		Address:   e.Address.String(),
+		Address:   netmap.AddrPortString(e.Address),
 		Config:    transport.DialConfig{Credential: e.Credential, Settings: e.Settings, Shaping: shaping},
 	}
 	if err := tr.CheckEndpoint(ep.Address, ep.Config); err != nil {

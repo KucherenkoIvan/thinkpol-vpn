@@ -256,7 +256,7 @@ func TestOneWayLossOnAnAcceptedLinkIsDetected(t *testing.T) {
 				down = elapsed
 			}
 		})
-		if lo := testOptions.IdleDefault.Min; down == 0 || down < lo || down > deadIdle+2*step {
+		if lo := testOptions.Idle.Min; down == 0 || down < lo || down > deadIdle+2*step {
 			t.Fatalf("R saw its link to A down %v after the loss began, want between %v and %v", down, lo, deadIdle+2*step)
 		}
 	})

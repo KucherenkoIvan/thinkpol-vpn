@@ -88,6 +88,11 @@ func (t *Transport) Network() string { return "tcp" }
 
 func (t *Transport) Dialer() transport.Dialer { return t }
 
+// Traits: docs/design/path-liveness.md, owner's decision 2.
+func (t *Transport) Traits() transport.Traits {
+	return transport.Traits{IdleMin: 8 * time.Second, IdleMax: 24 * time.Second}
+}
+
 func (t *Transport) Overhead(s transport.Shaping) int {
 	return Overhead + effectiveShaping(s).Padding.Growth()
 }

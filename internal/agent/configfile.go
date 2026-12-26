@@ -5,9 +5,8 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"reflect"
 	"time"
-
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
 // ConfigFile is the operator's (docs/design/configuration.md "config.json"),
@@ -29,9 +28,10 @@ const configFileLimit = 64 << 10
 //   - enum: the values a string takes. min, max: a number's or a
 //     duration's bounds. check: a named check of a string or of each list
 //     entry (interface, upstream, prefix, rule).
-//   - grant: the list flag that lists the entry (a transport, a server
-//     role): a pointer, nil when neither the file nor that flag lists it.
-//     Listing it is the permission to use it; only the list flags grant.
+//   - grant: the list flag that lists the entry (a server role): a pointer,
+//     nil when neither the file nor that flag lists it. On the map of
+//     transports, every entry's: the names are the build's. Listing one is the
+//     permission to use it; only the list flags grant.
 //
 // A list flag is comma-separated. A transport's options object is the
 // plugin's (Transport.Configure): core checks the file down to it and
@@ -44,7 +44,7 @@ type FileConfig struct {
 	DNS           DNSConfig        `json:"dns"`
 	Device        DeviceConfig     `json:"device,omitzero"`
 	Server        ServerConfig     `json:"server,omitzero"`
-	Transports    TransportsConfig `json:"transports"`
+	Transports    TransportsConfig `json:"transports" grant:"transports"`
 }
 
 type DNSConfig struct {
@@ -81,31 +81,33 @@ type EgressConfig struct {
 	DNSUpstream     []string `json:"dns_upstream,omitzero" check:"upstream" default:"" help:"the exit's resolvers, IPs or IP:ports; empty: the public resolvers"`
 }
 
-type TransportsConfig struct {
-	Reality *RealityConfig `json:"reality,omitzero" grant:"transports"`
-	UDP     *UDPConfig     `json:"udp,omitzero" grant:"transports"`
+// TransportsConfig is by the names the build has (transportNames).
+type TransportsConfig map[string]*TransportConfig
+
+// list adds name's entry, at its defaults, unless it is there.
+func (c *TransportsConfig) list(name string) *TransportConfig {
+	if *c == nil {
+		*c = TransportsConfig{}
+	}
+	if (*c)[name] == nil {
+		(*c)[name] = newEntry(reflect.TypeFor[*TransportConfig]()).Interface().(*TransportConfig)
+	}
+	return (*c)[name]
 }
 
 func (c TransportsConfig) listed() map[string]json.RawMessage {
 	options := map[string]json.RawMessage{}
-	if c.Reality != nil {
-		options[reality.Name] = c.Reality.Options
-	}
-	if c.UDP != nil {
-		options["udp"] = c.UDP.Options
+	for name, t := range c {
+		options[name] = t.Options
 	}
 	return options
 }
 
-// RealityConfig's redial is path.LossRedial: reality alone reports a link
-// degraded.
-type RealityConfig struct {
-	Redial  Redial          `json:"redial" default:"on" help:"off, or on: a degraded link redials its endpoint within the limits below"`
-	Options json.RawMessage `json:"options" default:"{}" help:"reality's own options (package reality's doc), a JSON object over the file's, key by key"`
-}
-
-type UDPConfig struct {
-	Options json.RawMessage `json:"options" default:"{}" help:"udp's own options (package udp's doc), a JSON object over the file's, key by key"`
+// TransportConfig's redial is path.LossRedial, for a transport that reports a
+// link degraded: of the built-in ones, reality.
+type TransportConfig struct {
+	Redial  Redial          `json:"redial" default:"on" help:"off, or on: a link its transport reports degraded redials its endpoint within the limits below"`
+	Options json.RawMessage `json:"options" default:"{}" help:"the transport's own options (its package's doc), a JSON object over the file's, key by key"`
 }
 
 // Redial is "off" or an object of its limits. In a flag, -<key> takes off or

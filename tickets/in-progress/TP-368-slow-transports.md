@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: []
 refs: [docs/design/path-liveness.md#busy-links, docs/design/link-health.md#the-plugin-interface]
-owner: ""
-branch: ""
+owner: agent-tp-368
+branch: tp-368-slow-transports
 ---
 
 ## Goal
@@ -40,3 +40,4 @@ Core carries traffic over a transport that needs seconds for an answer and that 
 
 ## Log
 - 2026-12-26 created and approved (owner)
+- 2026-12-26 backlog → in-progress — owner: agent-tp-368, branch: tp-368-slow-transports

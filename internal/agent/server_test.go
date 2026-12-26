@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"reflect"
 	"regexp"
@@ -226,7 +227,7 @@ func TestTheWorkerConfigCarriesTheUpstreamsTheEgressDidNotRefuse(t *testing.T) {
 func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
-	redial := path.LossRedial{Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2}
+	redial := map[string]path.LossRedial{"reality": {Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2}}
 	cfg := serverConfig(s.nodeDir(t, s.a, 1))
 	cfg.LossRedial = redial
 	cfg.TransportOptions = map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":true}`), "udp": json.RawMessage(`{"max_send_mtu":1400}`)}
@@ -249,15 +250,15 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	if !reflect.DeepEqual(c.TransportOptions, cfg.TransportOptions) {
 		t.Fatalf("the worker config's transport options %q", c.TransportOptions)
 	}
-	if c.LossRedial != redial {
+	if !maps.Equal(c.LossRedial, redial) {
 		t.Fatalf("the worker config's loss rule %+v", c.LossRedial)
 	}
 	dp := workerDataPlane(DataPlane{}, c, slog.New(slog.DiscardHandler), worker.NewSeeds(), nil)
-	if dp.LossRedial != redial {
+	if !maps.Equal(dp.LossRedial, redial) {
 		t.Fatalf("the worker's data plane's loss rule %+v", dp.LossRedial)
 	}
 	r := &runner{dp: dp, follow: mapFollower{cur: s.verified(t, 1)}}
-	if got := r.engineConfig(startPorts{}, nil).Path.LossRedial; got != redial {
+	if got := r.engineConfig(startPorts{}, nil).Path.LossRedial; !maps.Equal(got, redial) {
 		t.Fatalf("the engine's loss rule %+v", got)
 	}
 }

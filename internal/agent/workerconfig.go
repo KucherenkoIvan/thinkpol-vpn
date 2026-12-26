@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -26,7 +25,7 @@ type WorkerConfig struct {
 	// signed map itself.
 	Allowed          Allowed
 	Interface        string
-	LossRedial       path.LossRedial
+	LossRedial       map[string]path.LossRedial
 	TransportOptions map[string]json.RawMessage
 	// The node picks DNSUpstreams (serverSpaces.workerUpstreams); the worker
 	// never falls back to others (docs/design/routing.md "Upstreams").
@@ -38,7 +37,7 @@ type WorkerConfig struct {
 
 // workerConfigVersion changes with the encoding; supervisor and worker are
 // always one build, so a mismatch is a bug, refused.
-const workerConfigVersion = 7
+const workerConfigVersion = 8
 
 // workerConfigJSON is the worker socket's own encoding, not a key file's; it
 // changes with workerConfigVersion only.
@@ -53,9 +52,7 @@ type workerConfigJSON struct {
 	Map          []byte                     `json:"map"`
 	Allowed      Allowed                    `json:"allowed"`
 	Interface    string                     `json:"interface"`
-	RedialOff    bool                       `json:"redial-off"`
-	RedialWait   time.Duration              `json:"redial-min-wait"`
-	RedialHourly int                        `json:"redial-max-per-hour"`
+	LossRedial   map[string]path.LossRedial `json:"loss-redial"`
 	Options      map[string]json.RawMessage `json:"transport-options"`
 	DNS          bool                       `json:"dns"`
 	DNSUpstreams []netip.AddrPort           `json:"dns-upstreams"`
@@ -79,9 +76,7 @@ func (c WorkerConfig) Encode() ([]byte, error) {
 		Map:          c.Map,
 		Allowed:      c.Allowed,
 		Interface:    c.Interface,
-		RedialOff:    c.LossRedial.Off,
-		RedialWait:   c.LossRedial.MinWait,
-		RedialHourly: c.LossRedial.MaxPerHour,
+		LossRedial:   c.LossRedial,
 		Options:      c.TransportOptions,
 		DNS:          c.DNS,
 		DNSUpstreams: c.DNSUpstreams,
@@ -129,8 +124,7 @@ func DecodeWorkerConfig(b []byte) (WorkerConfig, error) {
 		return WorkerConfig{}, fmt.Errorf("worker config: bad %w", errors.Join(errs...))
 	}
 	c.Map, c.Allowed, c.Interface = j.Map, j.Allowed, j.Interface
-	c.LossRedial = path.LossRedial{Off: j.RedialOff, MinWait: j.RedialWait, MaxPerHour: j.RedialHourly}
-	c.TransportOptions = j.Options
+	c.LossRedial, c.TransportOptions = j.LossRedial, j.Options
 	c.DNS, c.DNSUpstreams, c.MarkDNS = j.DNS, j.DNSUpstreams, j.MarkDNS
 	return c, nil
 }

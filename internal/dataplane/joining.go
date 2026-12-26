@@ -161,7 +161,7 @@ func AskToJoin(ctx context.Context, reg *transport.Registry, l join.Link, ask jo
 	if err != nil {
 		return fmt.Errorf("dataplane: the link's server: %w", err)
 	}
-	opts.Ask = ask.Encode()
+	opts.Ask, opts.Traits = ask.Encode(), reg.Traits
 	opts.OnAnswer = func(b []byte) {
 		if a, err := join.DecodeAnswer(b); err == nil {
 			onAnswer(a)

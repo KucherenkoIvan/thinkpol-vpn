@@ -24,8 +24,8 @@ import (
 // testOptions close a link silent under traffic within deadBusy (S + R + T),
 // an idle one within deadIdle (I + T; T is 2 s unshaped).
 var testOptions = path.Options{
-	IdleDefault: path.Range{Min: 2 * time.Second, Max: 4 * time.Second},
-	HoldDown:    holdDown,
+	Idle:     path.Range{Min: 2 * time.Second, Max: 4 * time.Second},
+	HoldDown: holdDown,
 }
 
 const (

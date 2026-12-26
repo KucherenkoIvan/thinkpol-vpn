@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -40,7 +39,7 @@ func builtinConfig(cf *ConfigFlags) []byte {
 	if cf != nil && cf.byName["mode"].text == string(ModeServer) {
 		return []byte(`{"mode": "server"}`)
 	}
-	return []byte(`{"mode": "tunnel", "transports": {"reality": {}, "udp": {}}}`)
+	return []byte(`{"mode": "tunnel", "transports": {"` + strings.Join(transportNames(), `": {}, "`) + `": {}}}`)
 }
 
 type resolvedConfig struct {
@@ -145,7 +144,7 @@ func (c FileConfig) check(inFile, set map[string]bool) error {
 		errs = append(errs, fmt.Errorf("key %q: a device's; a server's resolvers are server.egress.dns_upstream", "dns.upstream"))
 	}
 	if len(c.Transports.listed()) == 0 {
-		errs = append(errs, fmt.Errorf("key %q: no transport listed: list reality, udp or both (in the file or with -transports)", "transports"))
+		errs = append(errs, fmt.Errorf("key %q: no transport listed: list any of %s (in the file or with -transports)", "transports", strings.Join(transportNames(), ", ")))
 	}
 	if server && c.Server.Ingress == nil && c.Server.Relay == nil && c.Server.Egress == nil {
 		errs = append(errs, fmt.Errorf("key %q: a server with no role listed: list ingress, relay or egress (in the file or with -server.roles)", "server"))
@@ -206,11 +205,10 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 		return err
 	}
 	cfg.FailClosedAfterCrash = r.Device.FailClosedAfterCrash
-	redial := defaultRealityConfig().Redial
-	if c := r.Transports.Reality; c != nil {
-		redial = c.Redial
+	cfg.LossRedial = map[string]path.LossRedial{}
+	for name, t := range r.Transports {
+		cfg.LossRedial[name] = path.LossRedial{Off: t.Redial.Off, MinWait: t.Redial.MinWait, MaxPerHour: t.Redial.MaxAttemptsH}
 	}
-	cfg.LossRedial = path.LossRedial{Off: redial.Off, MinWait: redial.MinWait, MaxPerHour: redial.MaxAttemptsH}
 	cfg.TransportOptions = r.options
 	return nil
 }
@@ -225,8 +223,4 @@ func parseAll[T any](in []string, parse func(string) (T, error)) ([]T, error) {
 		out = append(out, v)
 	}
 	return out, nil
-}
-
-func defaultRealityConfig() RealityConfig {
-	return *newEntry(reflect.TypeFor[*RealityConfig]()).Interface().(*RealityConfig)
 }

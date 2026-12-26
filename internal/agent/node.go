@@ -811,7 +811,7 @@ type serverSpaces struct {
 	reg              *transport.Registry
 	trust            netmap.Trust
 	iface            string
-	lossRedial       path.LossRedial
+	lossRedial       map[string]path.LossRedial
 	transportOptions map[string]json.RawMessage
 	retryAfter       time.Duration
 	// after nil is time.After; tests move a fake clock with it.
@@ -884,7 +884,7 @@ func (s *serverSpaces) apply() error {
 	}
 	ls := make([]supervisor.Listener, 0, len(s.follow.section.Node.Listeners))
 	for _, l := range s.follow.section.Node.Listeners {
-		ls = append(ls, supervisor.Listener{Transport: l.Transport, Address: l.Address.String(), Settings: l.Settings})
+		ls = append(ls, supervisor.Listener{Transport: l.Transport, Address: netmap.AddrPortString(l.Address), Settings: l.Settings})
 	}
 	if err := s.sup.SetListeners(ls); err != nil {
 		return errListeners{err}
