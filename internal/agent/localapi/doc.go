@@ -21,7 +21,8 @@
 //   - Connect and Disconnect.
 //   - ListSpaces: the enrolled spaces (one per node until a device enrolls
 //     in several, TP-049).
-//   - SetSplitTunnel.
+//   - SetSplitTunnel, SetRouteScope and SetAddressRules: what goes into the
+//     tunnel ([agent.Node.SetRouteScope], [agent.Node.SetAddressRules]).
 //   - TailLogs: the agent's in-memory log, its last lines and then, if
 //     asked, what follows.
 //   - Diagnose: a snapshot of what the node changed on the host and what
@@ -43,7 +44,8 @@
 // ([agent.ConnectRecord]). A server
 // serves its spaces whenever it runs: it reports its workers and public
 // listeners and refuses Connect, Disconnect, SetSplitTunnel,
-// SetConnectOnBoot, SetKillSwitch and SetAllowLAN.
+// SetRouteScope, SetAddressRules, SetConnectOnBoot, SetKillSwitch and
+// SetAllowLAN.
 //
 // SetKillSwitch and SetAllowLAN set a device's kill switch toggles
 // (`thinkpol kill-switch on|off`, `thinkpol allow-lan on|off`), stored in
@@ -61,12 +63,9 @@
 // not_running; a device that waits on a map making it a server (mode
 // mismatch, at its start or after waiting removed from its space) stores
 // them and leaves the host alone, refused as
-// kill_switch_not_enforced:not_applied. Turning the kill switch on while
-// the node routes the overlay alone (agent.Config.RouteScope "overlay") is
-// refused as kill_switch_overlay_routes, nothing stored; a stored "on"
-// there reads kill_switch error overlay_routes, never applied.
-// GetStatus
-// shows the toggles and whether the kill switch is in place as meant.
+// kill_switch_not_enforced:not_applied. While the node routes the overlay
+// alone a toggle is only stored, which is as meant. GetStatus shows the
+// toggles and whether the kill switch is in place as meant.
 //
 // HandInMap takes a map the way one from another node comes
 // ([agent.Node.HandInMap]): checked against the space's key, saved over the map
@@ -117,7 +116,7 @@
 // the service's own user may do everything; members of the group see the
 // status and the spaces, control the node (Connect, Disconnect), join a space where
 // the machine is in none (Join, WatchJoin, StopJoin), set the member's toggles
-// (SetSplitTunnel, SetConnectOnBoot, SetKillSwitch, SetAllowLAN), hand in a map,
+// (SetSplitTunnel, SetRouteScope, SetAddressRules, SetConnectOnBoot, SetKillSwitch, SetAllowLAN), hand in a map,
 // watch servers and take the diagnostics without their host parts; the
 // log is root's only, because its debug lines may quote the map. A call
 // not listed needs everything. On macOS the recorded groups are only those

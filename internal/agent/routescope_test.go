@@ -223,29 +223,31 @@ func TestARouteScopeChosenWhileDownIsTheNextStarts(t *testing.T) {
 
 // Everything can't go to a space with no way out for this device: nothing changes.
 func TestEverythingNeedsAWayOut(t *testing.T) {
-	s := newTestSpace(t)
-	cfg := testConfig(s.nodeDir(t, s.b, 1))
-	cfg.Defaults.RouteScope = routetable.RouteScopeOverlay
-	n, err := Prepare(cfg, Logs{}, testPlatform())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := n.SetRouteScope(t.Context(), routetable.RouteScopeAll); !errors.Is(err, ErrNoExit) {
-		t.Errorf("got %v, want ErrNoExit", err)
-	}
-	if n.settings().RouteScope != routetable.RouteScopeOverlay {
-		t.Error("the refused scope is chosen")
-	}
-	a, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, testPlatform())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.SetRouteScope(t.Context(), routetable.RouteScopeOverlay); !errors.Is(err, ErrServerMode) {
-		t.Errorf("a server: %v", err)
-	}
-	if err := a.SetAddressRules(t.Context(), nil); !errors.Is(err, ErrServerMode) {
-		t.Errorf("a server's address rules: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) { // a call that waits for the node ends as a deadlock
+		s := newTestSpace(t)
+		cfg := testConfig(s.nodeDir(t, s.b, 1))
+		cfg.Defaults.RouteScope = routetable.RouteScopeOverlay
+		n, err := Prepare(cfg, Logs{}, testPlatform())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := n.SetRouteScope(t.Context(), routetable.RouteScopeAll); !errors.Is(err, ErrNoExit) {
+			t.Errorf("got %v, want ErrNoExit", err)
+		}
+		if n.settings().RouteScope != routetable.RouteScopeOverlay {
+			t.Error("the refused scope is chosen")
+		}
+		a, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, testPlatform())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.SetRouteScope(t.Context(), routetable.RouteScopeOverlay); !errors.Is(err, ErrServerMode) {
+			t.Errorf("a server: %v", err)
+		}
+		if err := a.SetAddressRules(t.Context(), nil); !errors.Is(err, ErrServerMode) {
+			t.Errorf("a server's address rules: %v", err)
+		}
+	})
 }
 
 func addressRule(prefix string, a netmap.Action) netmap.Rule {

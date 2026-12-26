@@ -29,10 +29,12 @@ The command list (`thinkpol help`):
 usage: thinkpol <command> [arguments]
 
 commands:
+  address                  list this device's own rules for addresses, or change one
   connect                  connect this device: bring its data plane up on the latest map
   diag                     print a JSON snapshot of what the node changed on the host (root's names entry and other public addresses)
   disconnect               disconnect this device: take its data plane down (the service keeps running)
   keygen                   make nodes' keys, for a map built by hand
+  mode                     show or set what goes through the space: the internet too (tunnel), or its own machines alone (lan)
   logs                     print the running node's in-memory log (root only)
   rollback                 after an agent died: remove what it left on this host (routes, leak guard, DNS changes, the kill switch) and record this boot disconnected; as root, refused (exit 75) while another thinkpol process holds the host
   service connect-on-boot  show or set whether the service connects this device at boot (off by default); setting it needs root
@@ -59,6 +61,8 @@ Signals. `up` owns SIGINT and SIGTERM: the go-kernel app shuts down gracefully, 
 | `disconnect` | `Disconnect` | root, group | status block | no |
 | `spaces` | `ListSpaces` | root, group | one id per line | no |
 | `split-tunnel` | `SetSplitTunnel` | root, group | status block | no |
+| `mode` | `SetRouteScope` | root, group | status block | no |
+| `address` | `SetAddressRules` | root, group | one rule per line | no |
 | `logs` | `TailLogs` | root | log lines | no |
 | `diag` | `Diagnose` | root (whole), group (no host parts) | JSON | always JSON |
 | `rollback` | the host | root | one line per part | not yet (TP-181) |
@@ -687,7 +691,7 @@ recorded: disconnected, as this boot's connect choice: a service's next start in
 the host has no tunnel: traffic goes direct, and stays so at a service's next start in this boot: the kill switch's toggle is off
 ```
 
-`none left` means none of that part is on the host now, whether or not the dead agent left any of it. A server's part prints an `undid: …` line for each thing it undid, as uninstall's. The last line depends on the node's settings: with the toggle on, ``the host has no tunnel: traffic goes direct until a service's next start in this boot puts the kill switch back, in the down shape: its toggle is on (`thinkpol kill-switch off` once the agent runs)``; on a server, `recorded: …; a server's start doesn't read it` and `… traffic goes direct until a service's next start runs the server again`; in network mode, `…: network mode has no kill switch`; on a node its map makes a server and its `config.json` a device, `…; a service's next start carries nothing: the map makes this node a server, and it serves once config.json sets "mode": "server"`; settings that can't be read, a missing `config.json` included, say so, and that the toggle decides.
+`none left` means none of that part is on the host now, whether or not the dead agent left any of it. A server's part prints an `undid: …` line for each thing it undid, as uninstall's. The last line depends on the node's settings: with the toggle on, ``the host has no tunnel: traffic goes direct until a service's next start in this boot puts the kill switch back, in the down shape: its toggle is on (`thinkpol kill-switch off` once the agent runs)``; on a server, `recorded: …; a server's start doesn't read it` and `… traffic goes direct until a service's next start runs the server again`; in mode `lan`, `…: mode lan has no kill switch`; on a node its map makes a server and its `config.json` a device, `…; a service's next start carries nothing: the map makes this node a server, and it serves once config.json sets "mode": "server"`; settings that can't be read, a missing `config.json` included, say so, and that the toggle decides.
 
 Exit codes:
 
@@ -792,7 +796,8 @@ Refusals travel as go-kernel domain error codes over gRPC status codes. The clie
 - `split_tunnel`, `rules_enforced`, `split_tunnel_unavailable`, `connect_on_boot`: a device's toggles (TP-048 adds the kill switch and allow-LAN here); `rules_enforced` is set only while the data plane's router enforces `split_tunnel` (unset while stopped, and while the router still enforces the one it had; a router that enforces it while the rest of its layout is retried leaves it set, with the problem `split_tunnel_incomplete`);
 - `maps_refused`, `last_run_crashed`, `last_run_unreadable`;
 - `agent_version`: the running agent's `thinkpol version` (TP-298), empty from an older agent;
-- `route_scope`: `all` for a device in `tunnel` mode, `overlay` in `network` mode (TP-296: the route table takes the other nodes' overlay addresses alone, the rules and the split tunnel route nothing, names outside the space resolve direct, and there is no kill switch or IPv6 leak guard); `unspecified` on a server;
+- `space_name`; `address_rules`: the member's own (TP-371);
+- `route_scope`: `all` for a device in `tunnel` mode, `overlay` in `network` mode, the member's choice over `config.json`'s (TP-296: the route table takes the other nodes' overlay addresses alone, the rules and the split tunnel route nothing, names outside the space resolve direct, the kill switch isn't applied and there is no IPv6 leak guard); `unspecified` on a server;
 - no `schema_version` on the wire: the CLI's JSON adds its own (the localapi package doc's "JSON").
 
 `data_plane` also has `interface`, the TUN's name.

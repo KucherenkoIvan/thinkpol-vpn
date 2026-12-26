@@ -112,10 +112,7 @@ func Effective(space []netmap.Rule, presets netmap.RulePresets, l Local) ([]Entr
 	var entries []Entry
 	for i, r := range l.Rules {
 		if r.Action == ToExit {
-			r.Action = netmap.ToChain(presets.Chain)
-			if presets.Chain == "" {
-				r.Action = netmap.Block
-			}
+			r.Action = netmap.ToChain(presets.Chain) // Compile blocks one without a name
 		}
 		entries = append(entries, Entry{Rule: r, Origin: OriginLocal, Index: i})
 	}

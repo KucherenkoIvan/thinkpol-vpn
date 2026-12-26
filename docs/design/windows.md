@@ -53,7 +53,7 @@ Built (TP-328): [`tun`](../../internal/dataplane/tun/doc.go). Its GUID is derive
 ## Addresses, MTU and routes
 
 - **Built (TP-328):** [`netcfg`](../../internal/dataplane/netcfg/doc.go) on winipcfg [3], and (TP-334) mode `tunnel`'s and `network`'s layouts in [`routetable`](../../internal/dataplane/routetable/doc.go). A1 records whether Windows takes an IPv6 MTU below 1280, which netcfg never sets.
-- **mode `network`**: the links' sockets are not bound and DNS upstreams follow the OS, as on macOS and Linux; the guard isn't loaded, and the kill switch is refused.
+- **mode `network`**: the links' sockets are not bound and DNS upstreams follow the OS, as on macOS and Linux; the guard isn't loaded, and the kill switch isn't applied.
 - **Equal prefixes.** Windows keeps two routes to one prefix and takes the lower metric (route plus interface). Ours is 0 on both (A1 records whether Windows takes it). A foreign one no higher is `overlay_routes_ahead` in `network`, and under `tunnel` one of a halve's or a host's length counts in `Ahead` (RR22).
 
 **mode `tunnel`**: built (TP-334), macOS's layout without rejects or upstream routes: [`routetable`](../../internal/dataplane/routetable/doc.go) "Windows: split routes", [`netcfg`](../../internal/dataplane/netcfg/doc.go) "Windows". Two things came out smaller than designed:

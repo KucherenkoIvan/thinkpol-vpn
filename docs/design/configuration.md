@@ -44,7 +44,7 @@ A setting comes from the first of these that has it: a flag on `up`, `config.jso
 - **Where the files are and how the node is run** are flags only, never in the file: the four above, `-api-socket`, `-api-group`, `-service`, `-connect`.
 - **A bad value in the file stops `up`** even when a flag overrides it.
 
-**No `config.json` exits 78,** unless the machine is in no space yet: then `up` waits for `thinkpol join <link>`, and joining writes the file, mode `tunnel`, or `network` when the tunnel wasn't asked for. A file that is there stays as it is, and a join it doesn't fit is refused (`config_differs`). `up -no-config` runs without one on purpose: the flags over the defaults, a tunnel device with both transports; with `-mode server` the roles and the transports still have to be given. It is refused beside a file.
+**No `config.json` exits 78,** unless the machine is in no space yet: then `up` waits for `thinkpol join <link>`, and joining writes the file, mode `tunnel`, or `network` when the tunnel wasn't asked for. A file that is there stays as it is: the mode and the kill switch asked for go into the member's [preferences](#preferencespb), and a link whose transport it doesn't list is refused (`config_differs`). `up -no-config` runs without one on purpose: the flags over the defaults, a tunnel device with both transports; with `-mode server` the roles and the transports still have to be given. It is refused beside a file.
 
 **`thinkpol config init -mode tunnel|network|server`** writes a file with every key that has a default, and never over one. A server needs `-roles` and `-transports`, and on a bare host `-isolation supervisor`. `service install` takes the same flags and passes them on when there is no file. **`thinkpol config check`** exits 78 on what `up` would refuse in the file and the flags; it doesn't check the other places or the rest of the host.
 
@@ -79,7 +79,7 @@ A server's:
 
 | Key | Type | Example | Default | Bounds, notes |
 |---|---|---|---|---|
-| `mode` | enum | `"tunnel"` | none: required in a file | `tunnel`: everything into the tunnel but what the rules send direct. `network`: only the space's network, beside whatever else the host runs (below). `server`. The map never changes it |
+| `mode` | enum | `"tunnel"` | none: required in a file | `tunnel`: everything into the tunnel but what the rules send direct. `network`: only the space's network, beside whatever else the host runs (below). `server`. The map never changes it; a device's member chooses between the first two over it (`thinkpol mode`) |
 | `interface_name` | string | `"tp0"` | the platform's | 1–15 printable ASCII, no `/`, `:` or space, not `.` or `..` |
 | `log_level` | enum | `"info"` | `"info"` | `debug`, `info`, `warn`, `error` |
 | `dns.enabled` | bool | `true` | `true` | the node's resolver: in `tunnel` the OS resolves through it; in `network` only the space's names; an exit serves devices with it |
@@ -106,9 +106,9 @@ A server's:
 | `transports.reality.options.coalesce` | bool | `false` | `true` | writes queued frames as full records (TP-304) |
 | `transports.udp.options.max_send_mtu` | int | `1420` | 0: no cap | 0, or 756–65535, IPv6 terms (an IPv4 path MTU plus 20). A cap on what the map gives the link, else on 1460: it never raises either (the map's `link_mtu` does). Caps the outer datagrams of `udp` links only, and only what this node sends (RR70) |
 
-**Refused at start (exit 78):** a section of the other mode, no transport listed or one this build doesn't have, a server with no role, `device.defaults.kill_switch: true` in `network` mode.
+**Refused at start (exit 78):** a section of the other mode, no transport listed or one this build doesn't have, a server with no role.
 
-**`network` mode** takes only the space's own network into the tunnel ([routing](routing.md)): the rules and the split tunnel route nothing, and there is no kill switch or IPv6 guard. A stored `kill_switch` that is on isn't enforced there, and the status says so.
+**`network` mode** takes only the space's own network into the tunnel ([routing](routing.md)): the rules and the split tunnel route nothing, and there is no kill switch or IPv6 guard. A `kill_switch` that is on is kept there and not applied, which is no problem.
 
 What the link settings do: [link-health](link-health.md#configuration).
 
@@ -142,9 +142,12 @@ What the member chose on this device: binary protobuf, written whole and atomica
 | `split_tunnel` | `thinkpol split-tunnel space\|off\|domestic-direct` | `space` |
 | `kill_switch` | `thinkpol kill-switch on\|off` | off (PRD D4) |
 | `allow_lan` | `thinkpol allow-lan on\|off` | off |
+| `route_scope` | `thinkpol mode tunnel\|lan`, joining | `config.json`'s `mode`: `tunnel` everything, `network` (the CLI's `lan`) the overlay alone |
+| `address_rules` | `thinkpol address <prefix> direct\|tunnel\|block\|remove` | none |
 
 - **`split_tunnel`:** `space` is what the space's rules say. `off` sends everything but the local ranges into the tunnel. `domestic-direct` is `off` with the space's domestic list going direct: the home country's, also for a member travelling abroad, which is a known limitation.
-- **A newer binary's choices survive an older one:** the service edits the message as it read it, so a field it doesn't know stays in the file. A `split_tunnel` it doesn't know runs as `off`, with nothing around the tunnel.
+- **`address_rules`** go ahead of the split tunnel, the first that matches decides. Once the member has set one, the list stands in for `config.json`'s `device.defaults.routing_rules`, empty too. `tunnel` is the chain the split tunnels use; without one it blocks.
+- **A newer binary's choices survive an older one:** the service edits the message as it read it, so a field it doesn't know stays in the file. A `split_tunnel` it doesn't know runs as `off`, with nothing around the tunnel; an unknown `route_scope` is everything, an unknown address action blocks.
 - **A file that doesn't decode stops the start** (78): read as no choices, it could turn the kill switch off. Removing it puts every choice back to its default.
 
 ## File formats
@@ -158,6 +161,8 @@ What the member chose on this device: binary protobuf, written whole and atomica
 |---|---|
 | `config.json` | at the next start of `up`; SIGHUP re-reads only the map |
 | `split-tunnel` | at once: the call returns once the node stored it and its data plane follows it. A stopped node stores it for its next start and answers `not_running`. If laying it out fails, it stays stored and is retried: `split_tunnel_not_enforced` while the router still has the old one, `split_tunnel_incomplete` once it enforces the new one with the rest missing |
+| `address` | as `split-tunnel` |
+| `mode` | at once: a connected device goes down and comes back in the other mode, with the kill switch in place meanwhile whatever its toggle. A start that fails is `start_failed`, and retried; the mode stays chosen |
 | `connect-on-boot` | at the next boot |
 | `kill-switch`, `allow-lan` | at once |
 

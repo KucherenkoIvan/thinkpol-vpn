@@ -66,9 +66,8 @@
 // bad value, invalid JSON, an empty file and a section of the other mode
 // (server in tunnel or network, device in server) are each refused, naming
 // the key's path. So is what can't start: no transport listed, a server
-// with no role, the kill switch in network mode. A bad value is refused
-// even when a flag overrides it: the file is the operator's, and a mistake
-// in it is never passed over. So is a file that isn't the service's user's
+// with no role. A bad value is refused even when a flag overrides it: the
+// file is the operator's, and a mistake in it is never passed over. So is a file that isn't the service's user's
 // (root's) or that others may read, the message saying what to chmod or
 // chown. Each stops `up` with a [*ConfigError], which the CLI exits with
 // as EX_CONFIG (78), as it does for a bad flag value, and for a device
@@ -371,6 +370,14 @@
 // [ErrSplitTunnelIncomplete]. Either way the data plane retries with its next
 // Apply, which lays out the preset the engine kept.
 //
+// The member's rules for addresses ([Node.SetAddressRules]) go the same way. So
+// does the route scope ([Node.SetRouteScope]: what `up` takes from config.json's
+// mode, over which the member chooses), but a data plane that is up goes down
+// and comes back for it, as nothing of it is built to change scope: the
+// connection stays meant up, and the kill switch is put in place first,
+// whatever its toggle, and is as meant again once the new one runs. A start that
+// fails is retried in the new scope.
+//
 // What the member chose ([PreferencesFile], docs/design/configuration.md
 // "preferences.pb") is written only by the service, atomically, when a member of
 // the API group changes a choice. One the member hasn't made is config.json's
@@ -387,13 +394,9 @@
 // removed), unless config.json opts out (device.fail_closed_after_crash): the
 // crash posture, so a crash leaves it. Otherwise it is removed, and
 // always on a device whose node routes the overlay alone
-// ([Config.RouteScope] [routetable.RouteScopeOverlay]): there it would
-// refuse everything outside the overlay, which the OS routes (another
-// VPN), so the node's own kill_switch true is refused with it (exit 78),
-// [Node.SetKillSwitch] refuses to turn it on
-// ([ErrKillSwitchOverlayRoutes]), and the member's stored "on"
-// reads on, not enforced, [KillSwitchOverlayRoutes] (health
-// kill_switch_not_enforced): never applied. Its rules
+// ([DeviceSettings.RouteScope] [routetable.RouteScopeOverlay]): there it
+// would refuse everything outside the overlay, which the OS routes (another
+// VPN), so the toggle is only kept. Its rules
 // ([firewall.KillSwitchRules]) are the down shape (the endpoints of the
 // links in the device's section, none while removed, and with allow-LAN
 // the LAN (the subnets it sends direct, LAN in [rules.Local], and
@@ -480,7 +483,8 @@
 // exit and no names, and fetches the map through it ([blobs.Service.FirstMap]). The
 // map is taken only if the link's key signed it and it has this machine's section.
 // Then the files of a node are written: config.json if there was none (mode tunnel,
-// or network without the tunnel switch), the connect record, node.key, space.pub,
+// or network without the tunnel switch), the member's mode and, with the tunnel,
+// kill switch over whatever is in it ([PreferencesFile]), the connect record, node.key, space.pub,
 // and the map last. The newcomer's adapter returns [ErrJoined], and `up` goes on as
 // at any start, from the files.
 //
