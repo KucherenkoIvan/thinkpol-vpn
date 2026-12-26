@@ -17,12 +17,17 @@ branch: tp-370-plugin-commands
 
 ## Decisions
 - **`add`** starts the program once, as the plugin user, and shows what it says about itself: name, version, contract. Then it copies the file to where only root can write and turns the transport on in the config. A newer file under the same name replaces the old one.
+- **The file goes to `plugins/` in the data directory,** which a server's container keeps, under the transport's name: what the plugin calls itself, or `-name`. `-options` takes the plugin's options from a file, since a key doesn't belong on a command line; without it a plugin added again keeps the ones it has.
+- **The order:** copy, start the copy, move it into place, write the config; `remove` the other way round. A stop at any point leaves a config that names a program that is there.
 - **`list`** shows name, version, whether it runs, and how many links use it.
 - **`remove`** says which links use it and asks first. Those links go down; other ways to the same machine take over.
-- `add` and `remove` need root, take effect without a restart of thinkpol if that is little work, and otherwise say that one is needed.
+- `add` and `remove` need root and take effect with thinkpol's next start, which they say how to do: a node reads its config and makes its transports once, as it starts.
 
 ## Won't handle
 - Fetching plugins from an address, updates by themselves, sending them to the space's other machines.
+- A program of several files: one file is copied. The others go into it (Python's `zipapp`) or are installed for everybody.
+- A machine whose only transport is the plugin: `remove` is refused, since thinkpol wouldn't start. Another transport goes into the config first.
+- A thinkpol run with `-config` or `-data`: the commands know the default places, as the service does. There the file is copied and the config written by hand.
 
 ## Done when
 In the lab a machine gets a plugin, runs a link over it, and loses it again, each with one command.
