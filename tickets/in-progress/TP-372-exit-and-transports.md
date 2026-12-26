@@ -34,3 +34,4 @@ In the lab, a connected device with two exits switches between them by the call 
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 backlog → in-progress — owner: agent-exit, branch: tp-372-exit-and-transports
+- 2026-12-27 built in thinkpol-vpn and thinkpol-admin, both on this branch; `TestAMemberPicksTheExitAndTheTransport` is written and compiles, not yet run in the lab

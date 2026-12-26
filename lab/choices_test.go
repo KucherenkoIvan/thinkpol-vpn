@@ -1,0 +1,124 @@
+//go:build lab
+
+package lab_test
+
+import (
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
+)
+
+// TestAMemberPicksTheExitAndTheTransport runs lab/maps/choices.yaml: a site sees
+// the picked exit's address as soon as the call is back, a picked transport carries
+// the link while it works, and one kept as a fallback can't be picked but takes over.
+func TestAMemberPicksTheExitAndTheTransport(t *testing.T) {
+	t.Parallel()
+	l := lab.Start(t, lab.Upstream().With(server(serverNL), server(serverDE)).
+		Only(lab.Router, lab.DeviceA, serverNL, serverDE, lab.Internet, lab.Camouflage))
+	router, dev, inet := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Internet)
+	addr := func(name string) netip.Addr { return l.Node(name).IPv4(lab.NetServers) }
+
+	space := &m0Space{builder: inet, spec: "/src/lab/maps/choices.yaml", env: []string{
+		"NL_IPV4=" + addr(serverNL).String(), "DE_IPV4=" + addr(serverDE).String(),
+		"CAMOUFLAGE_IPV4=" + lab.StartCamouflage(t, l)[0].Addr().String(),
+	}}
+	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys server-nl server-de server-us device-a >/dev/null`)
+	envelope, version := space.build(t)
+	for _, name := range []string{serverNL, serverDE} {
+		n := l.Node(name)
+		space.install(t, n, name, envelope)
+		configure(t, n, egressTo(netip.PrefixFrom(addr(name), 24).Masked()))
+		startUp(t, n)
+	}
+	space.install(t, dev, lab.DeviceA, envelope)
+	startUp(t, dev)
+	st := waitStatus(t, dev, mapApplied(version), reach(2, 2))
+	if offered := fmt.Sprint(st.Exits); offered != "[{nl} {de}]" || st.Exit != "nl" {
+		t.Errorf("exits %s, in use %q, want nl and de, on nl", offered, st.Exit)
+	}
+
+	inet.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", "SYSTEM:echo $SOCAT_PEERADDR")
+	waitListeners(t, inet, 5001, 1)
+	seenAt := func(exit string) error {
+		out, err := execRead(dev, 30*time.Second, "socat", "-u", "TCP:"+addr(lab.Internet).String()+":5001,connect-timeout=20", "-")
+		if got := strings.TrimSpace(out); err != nil || got != addr(exit).String() {
+			return fmt.Errorf("the site saw %q, want %s's %s: %v", got, exit, addr(exit), err)
+		}
+		return nil
+	}
+	leavesAt := func(exit string) {
+		t.Helper()
+		if err := seenAt(exit); err != nil {
+			t.Error(err)
+		}
+	}
+	refused := func(code int, args ...string) {
+		t.Helper()
+		if res, err := cli(t, dev, as("", "", args...)); err == nil || res.ExitCode != code {
+			t.Errorf("thinkpol %v: %v, want exit code %d\n%s%s", args, err, code, res.Stdout, res.Stderr)
+		}
+	}
+	linkOver := func(server, transport string) statusCheck {
+		return func(st nodeStatus) error {
+			id := ""
+			for _, r := range st.Relays {
+				if r.Name == server {
+					id = r.NodeID
+				}
+			}
+			for _, n := range st.DataPlane.Neighbors {
+				if n.NodeID == id && slices.ContainsFunc(n.Links, func(l linkStatus) bool { return l.Active && l.Up && l.Transport == transport }) {
+					return nil
+				}
+			}
+			return fmt.Errorf("no active %s link to %s", transport, server)
+		}
+	}
+	// A link is found dead sooner under traffic.
+	dev.Start(t, "ping", "-i", "0.2", addr(lab.Internet).String())
+	// cut runs during while the router drops what goes to and from a server's port.
+	cut := func(server, port string, during func()) {
+		t.Helper()
+		proto, number, _ := strings.Cut(port, " ")
+		router.MustExec(t, "sh", "-ec", fmt.Sprintf(`nft add table inet choices
+nft add chain inet choices cut '{ type filter hook forward priority 0; }'
+nft add rule inet choices cut ip daddr %[1]s %[2]s dport %[3]s drop
+nft add rule inet choices cut ip saddr %[1]s %[2]s sport %[3]s drop`, addr(server), proto, number))
+		during()
+		router.MustExec(t, "nft", "delete", "table", "inet", "choices")
+	}
+
+	lab.Eventually(t, 60*time.Second, func() error { return seenAt(serverNL) })
+	dev.MustExec(t, "thinkpol", "exit", "de")
+	leavesAt(serverDE)
+	refused(64, "exit", "us")
+	leavesAt(serverDE)
+	dev.MustExec(t, "thinkpol", "exit", "-auto")
+	leavesAt(serverNL)
+
+	waitStatus(t, dev, linkOver(serverNL, "reality"))
+	dev.MustExec(t, "thinkpol", "transport", serverNL, "udp")
+	waitStatusFor(t, dev, backBound, nil, linkOver(serverNL, "udp"))
+	leavesAt(serverNL)
+	cut(serverNL, "udp 4500", func() {
+		waitStatusFor(t, dev, deadBound, nil, linkOver(serverNL, "reality"))
+		leavesAt(serverNL)
+	})
+	waitStatusFor(t, dev, backBound, nil, linkOver(serverNL, "udp"))
+
+	dev.MustExec(t, "thinkpol", "exit", "de")
+	refused(1, "transport", serverDE, "udp")
+	waitStatus(t, dev, linkOver(serverDE, "reality"))
+	cut(serverDE, "tcp 443", func() {
+		waitStatusFor(t, dev, deadBound, nil, linkOver(serverDE, "udp"))
+		leavesAt(serverDE)
+	})
+	waitStatusFor(t, dev, backBound, nil, linkOver(serverDE, "reality"))
+}

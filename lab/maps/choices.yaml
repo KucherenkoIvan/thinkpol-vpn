@@ -1,0 +1,55 @@
+# The lab's map of what a member may pick (TP-372): device-a's internet traffic
+# leaves at server-nl, or at server-de if its member says so. server-us never
+# runs: only a rule uses its chain, so no one may pick it.
+# Development tooling; the format is in `tpol-admin map spec`.
+
+nodes:
+  - name: server-nl
+    kind: server
+    endpoints:
+      - reality://${NL_IPV4}:443
+      - udp://${NL_IPV4}:4500
+    reality:
+      target: ${CAMOUFLAGE_IPV4}:443
+      server_names: [camouflage.example.net]
+    ingress: true
+    relay: true
+    egress: true
+  - name: server-de
+    kind: server
+    endpoints:
+      - reality://${DE_IPV4}:443
+      - udp://${DE_IPV4}:4500
+    reality:
+      target: ${CAMOUFLAGE_IPV4}:443
+      server_names: [camouflage.example.net]
+    ingress: true
+    egress: true
+  - name: server-us
+    kind: server
+    endpoints:
+      - udp://192.0.2.5:4500
+    egress: true
+  - name: device-a
+    kind: device
+    exits: [de]
+
+paths:
+  - [device-a, server-nl]
+  - [device-a, server-de]
+  - [device-a, server-nl, server-us]
+
+links:
+  - {between: [device-a, server-de], transports: [reality], fallback: [udp]}
+
+rules:
+  - cidr:203.0.113.100/32 -> chain:us
+  - default -> chain:nl
+
+chains:
+  - name: nl
+    exit: server-nl
+  - name: de
+    exit: server-de
+  - name: us
+    exit: server-us
