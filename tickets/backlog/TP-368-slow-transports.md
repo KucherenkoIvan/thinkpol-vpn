@@ -16,7 +16,7 @@ branch: ""
 Core carries traffic over a transport that needs seconds for an answer and that neither end can dial at an IP address. Today the map refuses it, and its links are declared dead every minute or two.
 
 ## Decisions
-- **Two timings per transport, as settings** (owner, 2026-12-26: "proper constants for configurations"): how much longer than usual an answer may take (at most 30 s), and how often an idle link is checked (a range, at most 10 minutes). They are keys under `transports.<name>` in the config, beside `redial`, with bounds and defaults like every other key. The defaults are named constants that each transport declares in one place: `udp` 0 s and 5 to 14 s, `reality` 0 s and 8 to 24 s, as today. The table of idle times by transport name in core goes away.
+- **Two timings per transport, as settings** (owner, 2026-12-26: "proper constants for configurations"): `wakeup_limit_seconds` (name by the owner), how much longer than usual an answer may take, a whole number of seconds, at most 30; and `idle_check`, how often an idle link is checked, a range `min` to `max`, at most 10 minutes. They are keys under `transports.<name>` in the config, beside `redial`, with bounds and defaults like every other key. The defaults are named constants that each transport declares in one place: `udp` 0 s and 5 to 14 s, `reality` 0 s and 8 to 24 s, as today. The table of idle times by transport name in core goes away.
 - **Whether core believes a link is alive stays core's own judgement,** by the answers it gets. The transport only says what is normal for it.
 - **An endpoint and a listener may have no address.** The transport's own check decides whether it can do without; `udp` and `reality` still refuse.
 - **The map's order of endpoints alone says what is tried first and what last** (owner, 2026-12-26). A transport has no say in it. Going back to an earlier endpoint works as today: at once when the network changes, otherwise up to 5 minutes apart.
@@ -42,3 +42,4 @@ Core carries traffic over a transport that needs seconds for an answer and that 
 ## Log
 - 2026-12-26 created and approved (owner)
 - 2026-12-26 the owner went through the design: timings are settings, the map's order decides, no "last resort"
+- 2026-12-26 the owner agreed to the rest, going back to an earlier endpoint as today included
