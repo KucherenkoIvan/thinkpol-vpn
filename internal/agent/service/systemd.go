@@ -28,18 +28,23 @@ func (Systemd) Present(root string) error {
 
 func (Systemd) DefinitionPath() string { return UnitPath }
 
-func (Systemd) Render(d Definition) []byte { return SystemdUnit(d) }
+func (Systemd) files(d Definition) []file {
+	return []file{{UnitPath, SystemdUnit(d)}, {startSocketPath, systemdStartSocket()}, {startServicePath, systemdStartService(d)}}
+}
+
+func (s Systemd) Render(d Definition) []byte { return render(s.files(d)) }
 
 func (Systemd) Installed(root string) ([]byte, error) {
-	return os.ReadFile(filepath.Join(root, UnitPath))
+	return installed(root, UnitPath, startSocketPath, startServicePath)
 }
 
-func (Systemd) Define(_ context.Context, _ Runner, root string, d Definition) error {
-	return replaceFile(filepath.Join(root, UnitPath), SystemdUnit(d), 0o644, os.Rename)
+func (s Systemd) Define(_ context.Context, _ Runner, root string, d Definition) error {
+	return define(root, s.files(d))
 }
 
+// Start enables the socket with the unit (its Also=).
 func (Systemd) Start(ctx context.Context, run Runner) error {
-	for _, args := range [][]string{{"daemon-reload"}, {"enable", UnitName}, {"restart", UnitName}} {
+	for _, args := range [][]string{{"daemon-reload"}, {"enable", UnitName}, {"restart", UnitName}, {"restart", startSocketUnit}} {
 		if _, err := run(ctx, "systemctl", args...); err != nil {
 			return err
 		}
@@ -47,14 +52,28 @@ func (Systemd) Start(ctx context.Context, run Runner) error {
 	return nil
 }
 
-// Stop counts a unit systemd doesn't have as stopped. An install that died
+// StartInstalled starts the service unless it runs. It never takes the place of a
+// stop systemd has under way (an install's, a shutdown's).
+func (Systemd) StartInstalled(ctx context.Context, run Runner) error {
+	_, err := run(ctx, "systemctl", "start", "--job-mode=fail", UnitName)
+	return err
+}
+
+// Stop closes the socket first: nobody starts the service in the middle of an
+// install. It counts a unit systemd doesn't have as stopped. An install that died
 // before its daemon-reload is fine too: systemd (252) loads the unit file for
 // the stop and answers 0.
 func (Systemd) Stop(ctx context.Context, run Runner) error {
+	if err := stopped(run(ctx, "systemctl", "stop", startSocketUnit)); err != nil {
+		return err
+	}
 	return stopped(run(ctx, "systemctl", "stop", UnitName))
 }
 
 func (Systemd) Remove(ctx context.Context, run Runner) error {
+	if err := stopped(run(ctx, "systemctl", "stop", startSocketUnit)); err != nil {
+		return err
+	}
 	return stopped(run(ctx, "systemctl", "disable", "--now", UnitName))
 }
 
@@ -113,7 +132,7 @@ var (
 
 // Forget also drops a failed state the unit had.
 func (Systemd) Forget(ctx context.Context, run Runner, root string) error {
-	if err := os.Remove(filepath.Join(root, UnitPath)); err != nil {
+	if err := forget(root, UnitPath, startSocketPath, startServicePath); err != nil {
 		return err
 	}
 	if _, err := run(ctx, "systemctl", "daemon-reload"); err != nil {
@@ -123,10 +142,10 @@ func (Systemd) Forget(ctx context.Context, run Runner, root string) error {
 	return nil
 }
 
-// EnsureGroup: -f succeeds if the group exists.
-func (Systemd) EnsureGroup(ctx context.Context, run Runner, group string) error {
+// EnsureGroup: -f succeeds if the group exists. The units have its name.
+func (Systemd) EnsureGroup(ctx context.Context, run Runner, group string) (string, error) {
 	_, err := run(ctx, "groupadd", "-f", "-r", group)
-	return err
+	return "", err
 }
 
 // AddToGroup: without -a, the user would lose their other groups.

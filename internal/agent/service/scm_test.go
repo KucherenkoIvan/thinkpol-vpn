@@ -35,10 +35,18 @@ type windowsHost struct {
 
 func (h *fakeHost) system(sys System) System {
 	if _, ok := sys.(SCM); ok {
-		return SCM{Query: h.query, WaitExit: func(uint32, time.Duration) { h.agentImage = nil }, Poll: time.Millisecond}
+		return SCM{Query: h.query, WaitExit: func(uint32, time.Duration) { h.agentImage = nil }, Poll: time.Millisecond,
+			GroupSID: func(name string) (string, error) {
+				if !h.hasGroup(name) {
+					return "", errors.New("no such group")
+				}
+				return testSID, nil
+			}}
 	}
 	return sys
 }
+
+const testSID = "S-1-5-21-1-2-3-1001"
 
 func (h *fakeHost) query() (SCMService, error) {
 	h.mu.Lock()
@@ -176,7 +184,7 @@ func TestInstallUnderWindows(t *testing.T) {
 		if err := in.Install(ctx, Options{User: "alice"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := in.installed(); err != nil {
+		if err := in.installed(testGID); err != nil {
 			t.Fatal(err)
 		}
 		if h.service.State != scmRunning || h.service.Start != 2 || !slices.Equal(h.groups[Group], []string{"alice"}) {
@@ -187,13 +195,13 @@ func TestInstallUnderWindows(t *testing.T) {
 		}
 	}
 	h.service.Command += " -log-level debug"
-	if err := in.installed(); !errors.Is(err, ErrDefinitionChanged) {
+	if err := in.installed(testGID); !errors.Is(err, ErrDefinitionChanged) {
 		t.Fatalf("a service changed by hand: %v", err)
 	}
 	if err := in.Install(ctx, Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := in.installed(); err != nil {
+	if err := in.installed(testGID); err != nil {
 		t.Fatalf("after an install over it: %v", err)
 	}
 }
@@ -224,16 +232,24 @@ func TestOnlyAdministratorsStopTheAgentForGood(t *testing.T) {
 		t.Fatal(err)
 	}
 	const start, stop, own, setRights, setOwner, change, remove = "RP", "WP", "CR", "WD", "WO", "DC", "SD"
-	entries := regexp.MustCompile(`\(A;;([A-Z]+);;;([A-Z]+)\)`).FindAllStringSubmatch(h.rights, -1)
+	entries := regexp.MustCompile(`\(A;;([A-Z]+);;;([^)]+)\)`).FindAllStringSubmatch(h.rights, -1)
 	if len(entries) == 0 {
 		t.Fatalf("the service has the default rights: %q", h.rights)
 	}
+	groupStarts := false
 	for _, e := range entries {
 		for right := range slices.Chunk([]byte(e[1]), 2) {
 			if e[2] != "SY" && e[2] != "BA" && slices.Contains([]string{start, stop, own, setRights, setOwner, change, remove}, string(right)) {
+				if e[2] == testSID && string(right) == start {
+					groupStarts = true
+					continue
+				}
 				t.Errorf("%s has %s", e[2], right)
 			}
 		}
+	}
+	if !groupStarts {
+		t.Errorf("the group can't start the service: %s", h.rights)
 	}
 }
 
@@ -316,7 +332,6 @@ func TestAStartWindowsWasFasterWithIsNoError(t *testing.T) {
 }
 
 func TestWhatWindowsIsToRestart(t *testing.T) {
-	const never = 0
 	for name, tc := range map[string]struct {
 		controls []uint32
 		hangs    bool
@@ -324,14 +339,15 @@ func TestWhatWindowsIsToRestart(t *testing.T) {
 		again    bool
 	}{
 		"the agent ends":              {code: 78, again: true},
-		"a stop by anyone":            {controls: []uint32{controlStop}, code: 0, again: true},
-		"install's stop":              {controls: []uint32{controlStopForGood}, code: 0},
-		"a shutdown":                  {controls: []uint32{controlShutdown}, code: 0},
+		"a member quits":              {code: 0},
+		"a stop by anyone":            {controls: []uint32{controlStop}, code: ExitStopped, again: true},
+		"install's stop":              {controls: []uint32{controlStopForGood}, code: ExitStopped},
+		"a shutdown":                  {controls: []uint32{controlShutdown}, code: ExitStopped},
 		"a shutdown during a stop":    {controls: []uint32{controlStop, controlShutdown}, hangs: true, code: 1},
 		"a stop during a shutdown":    {controls: []uint32{controlShutdown, controlStop}, hangs: true, code: 1},
 		"install's stop, never done":  {controls: []uint32{controlStopForGood}, hangs: true, code: 1},
 		"anyone's stop, never done":   {controls: []uint32{controlStop}, hangs: true, code: 1, again: true},
-		"a control that asks nothing": {controls: []uint32{4, controlStopForGood}, code: 0},
+		"a control that asks nothing": {controls: []uint32{4, controlStopForGood}, code: ExitStopped},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -345,13 +361,13 @@ func TestWhatWindowsIsToRestart(t *testing.T) {
 				stops := 0
 				code, again := supervise(controls, func() { stops++ }, time.Minute, func(ctx context.Context) int {
 					if len(tc.controls) == 0 {
-						return 78
+						return tc.code
 					}
 					<-ctx.Done()
 					if tc.hangs {
 						<-release
 					}
-					return never
+					return ExitStopped
 				})
 				close(release)
 				if code != tc.code || again != tc.again || stops != min(len(tc.controls), 1) {

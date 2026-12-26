@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -430,9 +431,9 @@ func (u Updater) recoverFrom(j *journal, o op) error {
 // checked, then run, from there.
 func (u Updater) checkInstalled() error {
 	in := u.Installer
-	if err := in.installed(); errors.Is(err, ErrNotInstalled) {
+	if _, err := in.System.Installed(in.Root); errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%w (no %s): thinkpol service install installs it", ErrNotInstalled, in.System.DefinitionPath())
-	} else if err != nil && !errors.Is(err, ErrDefinitionChanged) {
+	} else if err != nil {
 		return err
 	}
 	if !u.exists(BinaryPath) {

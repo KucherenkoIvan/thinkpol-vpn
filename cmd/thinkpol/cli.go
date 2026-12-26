@@ -157,7 +157,8 @@ func run(ctx context.Context, e env, args []string) int {
 		err := c.run(ctx, e, rest)
 		code := exitCode(err)
 		switch {
-		case code == exitOK, errors.Is(err, errUsagePrinted):
+		// A clean stop says nothing: stderr is the crash trace.
+		case code == exitOK, errors.Is(err, errUsagePrinted), errors.Is(err, errStopped):
 		case errors.Is(err, errUsage):
 			synopsis(e.stderr, c.path)
 		default:

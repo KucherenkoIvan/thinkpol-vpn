@@ -105,7 +105,10 @@ type DataPlane struct {
 	killSwitch         func(ctx context.Context, v killSwitchView)
 	lan                func(netmap.Section) []netip.Prefix // Node.lan; nil in a worker
 	killSwitchRequests <-chan chan struct{}
-	programUsers       *programUsers // nil: no transport is a program
+	// killSwitchStuck and leaveHost are a Quit's (Node), before and after the
+	// tunnel goes; nil in a worker, which gets none.
+	killSwitchStuck, leaveHost func() error
+	programUsers               *programUsers // nil: no transport is a program
 
 	tuning tuning
 }
@@ -210,7 +213,9 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 // connectRequest's done must have room for the outcome.
 type connectRequest struct {
 	connect bool
-	done    chan<- error
+	// quit: disconnect, then end the node (Node.Quit).
+	quit bool
+	done chan<- error
 }
 
 // rulesRequest replaces a device's own rules. The goroutine that runs the device
@@ -552,7 +557,9 @@ func (r *runner) loop(ctx context.Context) error {
 			r.publish()
 			close(done)
 		case req := <-r.dp.requests:
-			r.request(ctx, req)
+			if r.request(ctx, req) {
+				return nil
+			}
 		case ups := <-r.dp.dnsUpstreams:
 			r.setUpstreams(ups)
 		case req := <-r.dp.rulesRequests:
@@ -649,7 +656,16 @@ func (r *runner) publish() {
 // tell queues kind for publish.
 func (r *runner) tell(kind EventKind) { r.told = append(r.told, kind) }
 
-func (r *runner) request(ctx context.Context, req connectRequest) {
+func (r *runner) request(ctx context.Context, req connectRequest) (quit bool) {
+	if req.quit {
+		r.enforceKillSwitch(ctx, false)
+		if err := r.dp.killSwitchStuck(); err != nil {
+			r.dp.remember(!r.conn.stopped())
+			r.publish()
+			req.done <- err
+			return false
+		}
+	}
 	if r.dp.remember != nil {
 		r.dp.remember(req.connect)
 	}
@@ -658,7 +674,12 @@ func (r *runner) request(ctx context.Context, req connectRequest) {
 	// a reply ahead of it would show the switch from before the change.
 	r.enforceKillSwitch(ctx, false)
 	r.publish()
+	if req.quit && err == nil {
+		err = r.dp.leaveHost()
+		quit = err == nil
+	}
 	req.done <- err
+	return quit
 }
 
 func (r *runner) connect(ctx context.Context, connect bool) error {

@@ -63,6 +63,9 @@ var (
 	ErrKillSwitchNotEnforced = Error{code: "kill_switch_not_enforced"}
 	// ErrKillSwitchOverlayRoutes: refused with nothing stored.
 	ErrKillSwitchOverlayRoutes = Error{code: "kill_switch_overlay_routes"}
+	// ErrHostNotRestored: a Quit left something of the node on the host. Its detail
+	// is what (agent.HostNotRestoredError).
+	ErrHostNotRestored = Error{code: "host_not_restored"}
 	// ErrNoSpace: a control that needs a space, on a machine that is in none.
 	ErrNoSpace        = Error{code: "no_space"}
 	ErrAlreadyInSpace = Error{code: "already_in_space"}
@@ -113,6 +116,7 @@ var refusals = []struct {
 	{ErrStartFailed, codes.FailedPrecondition, "starting the data plane failed at step %q", true},
 	{ErrKillSwitchNotEnforced, codes.FailedPrecondition, "the setting is kept, but the kill switch is not enforced: %s", true},
 	{ErrKillSwitchOverlayRoutes, codes.FailedPrecondition, "this device routes the overlay alone (config.json's mode \"network\"): a kill switch would refuse everything outside it, so it can't be turned on", false},
+	{ErrHostNotRestored, codes.FailedPrecondition, "some of what the service changed on this machine couldn't be put back (%s), so it runs on, disconnected: try again", true},
 	{ErrNoSpace, codes.FailedPrecondition, "this machine isn't in a space yet: `thinkpol join <link>` joins one", false},
 	{ErrAlreadyInSpace, codes.FailedPrecondition, "this machine is already in a space. To leave it: `thinkpol service uninstall`, delete " +
 		filepath.Join(agent.DefaultDataDir, agent.SpaceDir) + ", then install thinkpol again as the first time", false},

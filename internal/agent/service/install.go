@@ -44,7 +44,8 @@ type System interface {
 	State(ctx context.Context, run Runner) string
 	// Forget removes the definition.
 	Forget(ctx context.Context, run Runner, root string) error
-	EnsureGroup(ctx context.Context, run Runner, group string) error
+	// EnsureGroup returns the group's id where a definition needs it.
+	EnsureGroup(ctx context.Context, run Runner, group string) (id string, err error)
 	AddToGroup(ctx context.Context, run Runner, user, group string) error
 }
 
@@ -130,13 +131,13 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 	if note != "" {
 		in.say("%s", note)
 	}
-	def := in.definition(mode)
-	err = in.installed()
-	if err != nil && !errors.Is(err, ErrNotInstalled) {
-		in.say("warning: %v; installing anew", err)
-	}
-	if err := in.System.EnsureGroup(ctx, in.Run, Group); err != nil {
+	groupID, err := in.System.EnsureGroup(ctx, in.Run, Group)
+	if err != nil {
 		return fmt.Errorf("group %s: %w", Group, err)
+	}
+	def := in.definition(mode, groupID)
+	if err := in.installed(groupID); err != nil && !errors.Is(err, ErrNotInstalled) {
+		in.say("warning: %v; installing anew", err)
 	}
 	if opts.User != "" {
 		if err := in.System.AddToGroup(ctx, in.Run, opts.User, Group); err != nil {
@@ -279,7 +280,7 @@ func (in Installer) defined() bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-func (in Installer) installed() error {
+func (in Installer) installed(groupID string) error {
 	data, err := in.System.Installed(in.Root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ErrNotInstalled
@@ -289,15 +290,15 @@ func (in Installer) installed() error {
 	}
 	// Either mode's: the node's mode may have changed since.
 	for _, mode := range []agent.Mode{agent.ModeDevice, agent.ModeServer} {
-		if bytes.Equal(data, in.System.Render(in.definition(mode))) {
+		if bytes.Equal(data, in.System.Render(in.definition(mode, groupID))) {
 			return nil
 		}
 	}
 	return fmt.Errorf("%w: %s; install again", ErrDefinitionChanged, in.System.DefinitionPath())
 }
 
-func (in Installer) definition(mode agent.Mode) Definition {
-	d := Definition{Binary: BinaryPath}
+func (in Installer) definition(mode agent.Mode, groupID string) Definition {
+	d := Definition{Binary: BinaryPath, GroupID: groupID}
 	if mode != agent.ModeServer {
 		d.CrashTrace = in.CrashTrace
 	}
