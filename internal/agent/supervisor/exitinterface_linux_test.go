@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/checksum"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -64,7 +65,8 @@ func exitUp(t *testing.T, name string) {
 
 // openExit makes the egress interface, a TUN device whose far end (a VPN provider) is
 // the test: it notes each UDP datagram the node sends it as "<source> <payload>" and
-// answers it, and again with a hop limit that ends at the node.
+// answers it, and again with a hop limit that ends at the node. Of a TCP segment it
+// notes "<source> tcp".
 func (a *arrivals) openExit(t *testing.T) *os.File {
 	t.Helper()
 	f := openTun(t, exitName)
@@ -82,16 +84,22 @@ func (a *arrivals) openExit(t *testing.T) *os.File {
 			if pkt[0]>>4 == 6 {
 				addrs, hdr, l4 = 8, 40, pkt[6]
 			}
-			if l4 != unix.IPPROTO_UDP {
+			if l4 != unix.IPPROTO_UDP && l4 != unix.IPPROTO_TCP {
 				continue
 			}
 			size := (hdr - addrs) / 2
 			src, _ := netip.AddrFromSlice(pkt[addrs : addrs+size])
 			dst, _ := netip.AddrFromSlice(pkt[addrs+size : hdr])
-			udp := pkt[hdr:]
+			udp, payload := pkt[hdr:], "tcp"
+			if l4 == unix.IPPROTO_UDP {
+				payload = string(udp[8:])
+			}
 			a.mu.Lock()
-			a.got = append(a.got, fmt.Sprintf("%s %s", src, udp[8:]))
+			a.got = append(a.got, fmt.Sprintf("%s %s", src, payload))
 			a.mu.Unlock()
+			if l4 == unix.IPPROTO_TCP {
+				continue
+			}
 			if src.Is4() {
 				answer := udp4Packet(dst, src, int(binary.BigEndian.Uint16(udp[2:])), int(binary.BigEndian.Uint16(udp)), udp[8:])
 				for _, ttl := range []byte{64, 1} {
@@ -103,6 +111,19 @@ func (a *arrivals) openExit(t *testing.T) *os.File {
 		}
 	}()
 	return f
+}
+
+// finPacket ends a TCP connection that conntrack has never seen, as a member's system
+// does with the ones it had open when the server restarted.
+func finPacket(src, dst netip.Addr) []byte {
+	const finAck = 0x11
+	p := udp4Packet(src, dst, probePort, 443, make([]byte, 12)) // 20 bytes of TCP header
+	p[9] = unix.IPPROTO_TCP
+	clear(p[24:])
+	p[27], p[31] = 1, 1 // sequence and acknowledgement numbers
+	p[32], p[33], p[34] = 5<<4, finAck, 1
+	checksum.Fix(p)
+	return p
 }
 
 // exitRouting is the supervisor's policy routing in the root namespace, as ip shows it.
@@ -152,6 +173,7 @@ func defaultByUplink(t *testing.T) {
 // open ones, leaves by it from its addresses and is answered, under strict reverse-path
 // filtering too. Whatever becomes of the interface none of it leaves by the uplink,
 // where the dials go on throughout: a member's packet to a dial's own endpoint neither.
+// The end of a connection nobody here knows, which isn't masqueraded, leaves by nothing.
 // Close leaves no routing behind, and nothing that sites still send is answered.
 func TestEgressInterface(t *testing.T) {
 	needsLab(t)
@@ -233,6 +255,7 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 		ipChecksum(d[:20])
 		datagrams = append(datagrams, d)
 	}
+	datagrams = append(datagrams, finPacket(memberAddr, internet4))
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -285,6 +308,11 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 		}
 		if got := atUplink.list(); len(got) > 0 {
 			t.Fatalf("%s: members' traffic left by the uplink: %q", what, got)
+		}
+		for _, l := range atExit.list() {
+			if strings.HasSuffix(l, " tcp") || strings.HasPrefix(l, memberAddr.String()+" ") {
+				t.Fatalf("%s: left by the interface: %q", what, l)
+			}
 		}
 		if n := dialed.count(tagged("member to the dial")); n > 0 {
 			t.Fatalf("%s: %d of a member's packets left as the dial's", what, n)
