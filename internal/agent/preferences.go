@@ -28,6 +28,8 @@ type DeviceSettings struct {
 	ConnectOnBoot bool
 	// Rules are docs/design/routing.md "Routing rules and DNS".
 	Rules rules.Local
+	// Transports go first on the links to a relay, by its node id in hex.
+	Transports map[string]string
 	// KillSwitch and AllowLAN are docs/design/security.md "Kill switch".
 	KillSwitch, AllowLAN bool
 	// RouteScope is what a device takes into the tunnel: everything (mode
@@ -56,6 +58,7 @@ func (s DeviceSettings) with(p *preferencesv1.Preferences) DeviceSettings {
 			}
 		}
 	}
+	s.Rules.Exit, s.Transports = p.GetExit(), p.GetTransports()
 	if p.KillSwitch != nil {
 		s.KillSwitch = p.GetKillSwitch()
 	}
@@ -149,9 +152,15 @@ func (n *Node) setPreference(set func(*preferencesv1.Preferences)) error {
 	return nil
 }
 
-// ErrNoExit: the space sends the device's internet traffic nowhere, so there is
-// nothing to take all of it to.
-var ErrNoExit = errors.New("agent: the space has no way out to the internet for this device")
+var (
+	// ErrNoExit: the space sends the device's internet traffic nowhere, so there is
+	// nothing to take all of it to.
+	ErrNoExit           = errors.New("agent: the space has no way out to the internet for this device")
+	ErrUnknownExit      = errors.New("agent: the space offers this device no such exit")
+	ErrUnknownTransport = errors.New("agent: the space has no such transport to this node")
+	// ErrFallbackOnly is a transport the space keeps for when the others fail.
+	ErrFallbackOnly = errors.New("agent: the space keeps this transport for when the others fail")
+)
 
 var ErrUnknownSplitTunnel = errors.New("agent: no such split tunnel")
 

@@ -78,6 +78,9 @@ var refusalExits = map[string]int{
 	localapi.ErrUnknownRouteScope.Code():      exitUsage,
 	localapi.ErrNoExit.Code():                 exitFailure,
 	localapi.ErrBadAddressRule.Code():         exitUsage,
+	localapi.ErrFallbackOnly.Code():           exitFailure,
+	localapi.ErrUnknownExit.Code():            exitUsage,
+	localapi.ErrUnknownTransport.Code():       exitUsage,
 }
 
 func exitCode(err error) int {

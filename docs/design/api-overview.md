@@ -8,15 +8,15 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 
 **What exists** (updated 2026-11-22; the findings below are the 2026-10-28 snapshot's).
 
-- **One binary, `thinkpol`, with 23 visible commands and two hidden ones.** There are four groups:
+- **One binary, `thinkpol`, with 27 visible commands and two hidden ones.** There are four groups:
   - the node: `up`, `rollback`;
-  - local API clients: `status`, `connect`, `disconnect`, `spaces`, `mode`, `split-tunnel`, `address`, `connect-on-boot`, `kill-switch`, `allow-lan`, `join`, `logs`, `diag`;
+  - local API clients: `status`, `connect`, `disconnect`, `spaces`, `mode`, `split-tunnel`, `exit`, `transport`, `address`, `connect-on-boot`, `kill-switch`, `allow-lan`, `join`, `logs`, `diag`;
   - the operator's file: `config init|check` (TP-311), `plugin add|list|remove` (TP-370);
   - the service: `service install|uninstall|update`;
   - keys for a map built by hand: `keygen`; the map itself is built with `tpol-admin` (thinkpol-admin).
   
   Plus `version`, the hidden `worker`, and the hidden `service connect-on-boot`, kept only to refuse with a message (TP-166).
-- **A gRPC local API, `LocalService`, with 16 calls,** over a Unix socket in a directory that only root and the `thinkpol` group can reach. The group may call everything except `TailLogs`. `Diagnose` gives the group its snapshot without the host parts.
+- **A gRPC local API, `LocalService`, with 18 calls,** over a Unix socket in a directory that only root and the `thinkpol` group can reach. The group may call everything except `TailLogs`. `Diagnose` gives the group its snapshot without the host parts.
 - **Configuration is flags and one file, `config.json`** ([configuration](configuration.md#configjson)). Nothing is read from the environment; a member's choices live in `preferences.pb`. A lab node's `thinkpol` also reads the lab variables below. The installed service runs `thinkpol up -service` and sets nothing.
 - **On-disk state:**
   - the [four places](configuration.md#four-places): `config.json`; `space/`; a device's `preferences.pb`, with its `crash-trace`; a device's cache;

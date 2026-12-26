@@ -92,9 +92,10 @@ type DataPlane struct {
 	requests <-chan connectRequest
 	remember func(connect bool)
 	events   emitter
-	// Rules are the device's own rule choice (DeviceSettings); rulesRequests
-	// replace them while it runs.
+	// Rules and Transports are the device's own choice (DeviceSettings);
+	// rulesRequests replace them while it runs.
 	Rules         rules.Local
+	Transports    map[string]string
 	rulesRequests <-chan rulesRequest
 	// dnsUpstreams delivers a later config's changed list, latest-wins (a
 	// worker's; nil without one).
@@ -213,13 +214,16 @@ type connectRequest struct {
 	done    chan<- error
 }
 
-// rulesRequest changes a device's own rules or its route scope. The goroutine that
-// runs the device calls take once it has the request (a stopped node's caller calls
-// it instead): take stores the change and returns the settings, or fails having
-// changed nothing. done must have room for take's error or what enforcing them said.
+// rulesRequest changes a device's own rules, its route scope or, with transports,
+// which transport goes first to a relay. The goroutine that runs the device calls
+// take once it has the request (a stopped node's caller calls it instead): take
+// stores the choice and returns what the device now runs with, or fails having
+// changed nothing. done must have room for take's error or what enforcing the choice
+// said.
 type rulesRequest struct {
-	take func() (DeviceSettings, error)
-	done chan<- error
+	take       func() (DeviceSettings, error)
+	transports bool
+	done       chan<- error
 }
 
 type runner struct {
@@ -306,7 +310,7 @@ func (r *runner) start(ctx context.Context) error {
 	// once.
 	r.runBlobs(engine)
 	engine.SetMapVersion(r.follow.cur.Header().Version)
-	if err := engine.Apply(ctx, r.follow.section); err != nil {
+	if err := engine.Apply(ctx, withPicked(r.follow.section, r.dp.Transports)); err != nil {
 		step := engine.Status().LastApplyError
 		undo.run()
 		r.updateBlobs()
@@ -562,26 +566,30 @@ func (r *runner) loop(ctx context.Context) error {
 	}
 }
 
-// takeRules stores the rules first: a store that fails changes nothing. The kill
+// takeRules stores the choice first: a store that fails changes nothing. The kill
 // switch follows the split tunnel (the crash posture) before the reply.
 func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	s, err := req.take()
 	if err != nil {
 		return err
 	}
-	l := s.Rules
-	l.LAN = r.dp.Rules.LAN
-	r.dp.Rules = l
-	if s.RouteScope != r.dp.RouteScope {
+	s.Rules.LAN = r.dp.Rules.LAN
+	r.dp.Rules, r.dp.Transports = s.Rules, s.Transports
+	switch {
+	case s.RouteScope != r.dp.RouteScope:
 		err = r.changeScope(ctx, s.RouteScope)
-	} else if r.engine != nil {
-		r.dp.report.set(func(p *report) { p.switching = l.SplitTunnel.String() })
+	case r.engine == nil:
+	case req.transports:
+		r.apply(ctx) // logged, retried and in the status
+	default:
+		r.dp.report.set(func(p *report) { p.switching = choiceOf(s.Rules) })
 		err = r.layOutRules()
 	}
-	// layoutFailed goes with the split tunnel: publish would leave a moment
+	// layoutFailed goes with the choice: publish would leave a moment
 	// showing this one with the previous one's layout failure.
 	r.dp.report.set(func(p *report) {
-		p.splitTunnel, p.switching, p.layoutFailed = l.SplitTunnel.String(), "", r.rulesPending
+		p.take(s)
+		p.switching, p.layoutFailed = ruleChoice{}, r.rulesPending
 	})
 	r.enforceKillSwitch(ctx, false)
 	r.publish()
@@ -632,7 +640,7 @@ func (r *runner) layOutRules() error {
 	r.rulesPending = true
 	r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
 	r.dp.Log.Warn("laying out the rules failed, retrying", "split_tunnel", r.dp.Rules.SplitTunnel, "in", r.dp.tuning.retryAfter, "err", path.RedactError(err))
-	if st.Rules.SplitTunnel == r.dp.Rules.SplitTunnel {
+	if routedChoice(st.Rules) == choiceOf(r.dp.Rules) {
 		return fmt.Errorf("%w: %w", ErrSplitTunnelIncomplete, err)
 	}
 	return fmt.Errorf("%w: %w", ErrSplitTunnelNotEnforced, err)
@@ -821,7 +829,7 @@ func (r *runner) startResumed(ctx context.Context) error {
 
 // A successful Apply also lays out rules whose layout failed (rulesPending).
 func (r *runner) apply(ctx context.Context) {
-	if err := r.engine.Apply(ctx, r.follow.section); err != nil {
+	if err := r.engine.Apply(ctx, withPicked(r.follow.section, r.dp.Transports)); err != nil {
 		r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
 		failed := failedApply{version: r.follow.cur.Header().Version, step: r.engine.Status().LastApplyError}
 		level := slog.LevelWarn

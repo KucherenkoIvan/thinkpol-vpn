@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"time"
 
@@ -165,6 +166,8 @@ type Endpoint struct {
 	LinkMTU uint32
 	// Previous is nil for none.
 	Previous *PreviousCredential
+	// FallbackOnly: the device's member may not put it first.
+	FallbackOnly bool
 }
 
 // PreviousCredential is a link's credential before the space's secrets last
@@ -500,6 +503,12 @@ func (s *Section) validateNode() error {
 
 type transportCredential struct{ transport, credential string }
 
+// fallbacksLast: the first endpoint is none, and nothing else follows one.
+func fallbacksLast(endpoints []Endpoint) bool {
+	i := slices.IndexFunc(endpoints, func(e Endpoint) bool { return e.FallbackOnly })
+	return i < 0 || i > 0 && !slices.ContainsFunc(endpoints[i:], func(e Endpoint) bool { return !e.FallbackOnly })
+}
+
 // validateLinks returns the nodes adjacent by a link either way.
 func (s *Section) validateLinks() (map[NodeID]bool, error) {
 	n := &s.Node
@@ -510,6 +519,9 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 			return nil, fmt.Errorf("link to %v: no endpoints", l.Peer)
 		}
 		endpoints := make(map[transportAddr]bool, len(l.Endpoints))
+		if !fallbacksLast(l.Endpoints) {
+			return nil, fmt.Errorf("link to %v: a fallback comes before the other endpoints", l.Peer)
+		}
 		for _, e := range l.Endpoints {
 			if err := CheckTransport(e.Transport); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
@@ -761,7 +773,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		for _, e := range l.Endpoints {
 			pl.Endpoints = append(pl.Endpoints, &netmapv1.Endpoint{
 				Transport: e.Transport, Address: AddrPortString(e.Address), Credential: e.Credential, Settings: e.Settings, Shaping: e.Shaping, LinkMtu: e.LinkMTU,
-				Previous: previousToProto(e.Previous),
+				Previous: previousToProto(e.Previous), FallbackOnly: e.FallbackOnly,
 			})
 		}
 		pb.Links = append(pb.Links, pl)
@@ -930,6 +942,7 @@ func linksFromProto(pbs []*netmapv1.Link) ([]Link, error) {
 			l.Endpoints = append(l.Endpoints, Endpoint{
 				Transport: e.GetTransport(), Address: addr, Credential: e.GetCredential(), Settings: e.GetSettings(), Shaping: e.GetShaping(),
 				LinkMTU: e.GetLinkMtu(), Previous: previousFromProto(e.GetPrevious()),
+				FallbackOnly: e.GetFallbackOnly(),
 			})
 		}
 		links = append(links, l)

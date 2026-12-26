@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: [C1, D2, D3, docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: "agent-exit"
+branch: "tp-372-exit-and-transports"
 ---
 
 ## Goal
@@ -27,9 +27,14 @@ A member picks the way out among those the admin offers to that machine, and whi
 ## Won't handle
 - A picked exit that the admin no longer offers, or a transport gone from the map: the space's choice is used until it is back.
 - Buttons for the two settings in the admin app: later; its edits keep what the description says.
+- A chain that `config.json`'s own `routing_rules` name: it keeps its chain, as the space's other rules do. The status doesn't look at those rules, so it can name another exit than a `default` rule there uses.
+- The member's address rules: they come with TP-371, which uses the exit in use.
 
 ## Done when
 In the lab, a connected device with two exits switches between them by the call alone, and a site sees the other address at once; a third chain it has only for a rule isn't offered. With `reality` and `udp` to a server, picking `udp` moves the link there, and cutting `udp` moves it back; as a fallback only, `udp` can't be picked and still takes over.
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress — owner: agent-exit, branch: tp-372-exit-and-transports
+- 2026-12-27 built in thinkpol-vpn and thinkpol-admin, both on this branch; `TestAMemberPicksTheExitAndTheTransport` is written and compiles, not yet run in the lab
+- 2026-12-27 one review by two reviewers. `Status.exit` now follows the rules in force, so it is empty where they send the internet around the tunnel; the lab's map names its space, without which no server has a name

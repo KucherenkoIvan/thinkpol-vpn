@@ -60,11 +60,11 @@ type Node struct {
 	// take it too.
 	settingsMu  sync.Mutex
 	preferences *preferencesv1.Preferences
-	// rulesTurn (one slot) has one changeRules at a time, waited for under the
+	// choiceTurn (one slot) has one rulesRequest at a time, waited for under the
 	// caller's ctx, so a stopped node's store and its report keep one order.
 	// Never wait for it holding settingsMu: the request's take, on the node's
 	// goroutine, takes settingsMu.
-	rulesTurn     chan struct{}
+	choiceTurn    chan struct{}
 	rulesRequests chan rulesRequest
 	// killSwitchRequests tells the node's goroutine a toggle was stored; it
 	// closes the channel sent once it acted.
@@ -107,14 +107,15 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	}
 	n := &Node{
 		cfg: cfg, state: st, logs: logs, plat: plat,
-		requests: make(chan connectRequest), stopped: make(chan struct{}), rulesRequests: make(chan rulesRequest), rulesTurn: make(chan struct{}, 1),
+		requests: make(chan connectRequest), stopped: make(chan struct{}), rulesRequests: make(chan rulesRequest), choiceTurn: make(chan struct{}, 1),
 		killSwitchRequests: make(chan chan struct{}),
 		ks:                 killSwitchKeeper{newKS: plat.NewKillSwitch, every: plat.reapplyEvery(), log: logs.Logger},
 	}
 	n.preferences = st.Preferences
 	chosen := n.settings()
 	n.report = report{mode: cfg.Mode, space: st.Trust.SpaceID, version: st.Map.Header().Version, removed: st.Removed,
-		section: st.Section, mismatch: modeMismatch(cfg.Mode, st.Section.Node.Kind), splitTunnel: chosen.Rules.SplitTunnel.String(), connectOnBoot: chosen.ConnectOnBoot}
+		section: st.Section, mismatch: modeMismatch(cfg.Mode, st.Section.Node.Kind), connectOnBoot: chosen.ConnectOnBoot}
+	n.report.take(chosen)
 	if cfg.Mode != ModeServer {
 		n.report.killSwitch = n.killSwitchSettings().notApplied()
 		n.report.routeScope, n.report.addressRules = chosen.RouteScope, addressRules(st.Preferences)
@@ -254,7 +255,7 @@ func (n *Node) SetSplitTunnel(ctx context.Context, splitTunnel string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnknownSplitTunnel, err)
 	}
-	return n.changeRules(ctx, func(p *preferencesv1.Preferences) { p.SplitTunnel = splitTunnels[v].Enum() }, "split tunnel set", "split_tunnel", v)
+	return n.choose(ctx, false, func(p *preferencesv1.Preferences) { p.SplitTunnel = splitTunnels[v].Enum() }, "split_tunnel", v)
 }
 
 // SetRouteScope sets what the device takes into the tunnel. One that is connected
@@ -271,11 +272,11 @@ func (n *Node) SetRouteScope(ctx context.Context, scope routetable.RouteScope) e
 			return ErrNoExit
 		}
 	}
-	return ignoreUnavailable(n.changeRules(ctx, func(p *preferencesv1.Preferences) { p.RouteScope = &stored }, "route scope set", "route_scope", scope))
+	return ignoreUnavailable(n.choose(ctx, false, func(p *preferencesv1.Preferences) { p.RouteScope = &stored }, "route_scope", scope))
 }
 
 // SetAddressRules replaces the member's own rules: cidr ones, to Direct, Block or
-// rules.ToExit. Its error is one of changeRules'.
+// rules.ToExit. Its error is one of choose's.
 func (n *Node) SetAddressRules(ctx context.Context, own []netmap.Rule) error {
 	if n.Mode() == ModeServer {
 		return ErrServerMode
@@ -284,7 +285,57 @@ func (n *Node) SetAddressRules(ctx context.Context, own []netmap.Rule) error {
 	for _, r := range own {
 		stored.Rules = append(stored.Rules, &preferencesv1.AddressRule{Prefix: r.Match.Prefix.String(), Action: addressActions[r.Action]})
 	}
-	return ignoreUnavailable(n.changeRules(ctx, func(p *preferencesv1.Preferences) { p.AddressRules = stored }, "address rules set", "rules", len(own)))
+	return ignoreUnavailable(n.choose(ctx, false, func(p *preferencesv1.Preferences) { p.AddressRules = stored }, "rules", len(own)))
+}
+
+// SetExit picks one of Status.Exits, or the space's choice (empty). Its errors are
+// SetSplitTunnel's, and ErrUnknownExit.
+func (n *Node) SetExit(ctx context.Context, exit string) error {
+	if n.Mode() == ModeServer {
+		return ErrServerMode
+	}
+	if exit != "" && !slices.Contains(n.Status().Exits, exit) {
+		return ErrUnknownExit
+	}
+	return n.choose(ctx, false, func(p *preferencesv1.Preferences) {
+		p.Exit = &exit
+		if exit == "" {
+			p.Exit = nil
+		}
+	}, "exit", exit)
+}
+
+// SetTransport puts transport first on the links to relay, or goes back to the
+// space's order (empty). One the data plane fails to move to is stored, and retried
+// as a map is.
+func (n *Node) SetTransport(ctx context.Context, relay netmap.NodeID, transport string) error {
+	if n.Mode() == ModeServer {
+		return ErrServerMode
+	}
+	relays := n.Status().Relays
+	i := slices.IndexFunc(relays, func(r RelayStatus) bool { return r.ID == relay })
+	if i < 0 {
+		return ErrUnknownNode
+	}
+	if transport != "" {
+		t := slices.IndexFunc(relays[i].Transports, func(t RelayTransport) bool { return t.Name == transport })
+		switch {
+		case t < 0:
+			return ErrUnknownTransport
+		case relays[i].Transports[t].FallbackOnly:
+			return ErrFallbackOnly
+		}
+	}
+	return n.choose(ctx, true, func(p *preferencesv1.Preferences) {
+		if transport == "" {
+			delete(p.Transports, relay.String())
+			return
+		}
+		if p.Transports == nil {
+			p.Transports = map[string]string{}
+		}
+		p.Transports[relay.String()] = transport
+	}, "relay", relay, "transport", transport)
 }
 
 // ignoreUnavailable: a split tunnel the space can't build is news only to who picks it.
@@ -295,23 +346,23 @@ func ignoreUnavailable(err error) error {
 	return err
 }
 
-// changeRules stores a change of the device's rules or route scope and has the data
-// plane follow it. A caller whose ctx ends before the node took the request changed
-// nothing; once taken, it gets the outcome.
+// choose stores a choice and has the data plane follow it, one at a time; said is
+// what the log says of it. A caller whose ctx ends before the node took the request
+// changed nothing; once taken, it gets the outcome.
 //
 // ErrSplitTunnelNotEnforced and ErrSplitTunnelIncomplete mean the choice is stored;
 // so does ErrNotRunning from a stopped node, whose next start uses it.
-func (n *Node) changeRules(ctx context.Context, set func(*preferencesv1.Preferences), msg string, attrs ...any) error {
+func (n *Node) choose(ctx context.Context, transports bool, set func(*preferencesv1.Preferences), said ...any) error {
 	select {
-	case n.rulesTurn <- struct{}{}:
+	case n.choiceTurn <- struct{}{}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	defer func() { <-n.rulesTurn }()
-	take := func() (DeviceSettings, error) { return n.storeRules(set, msg, attrs...) }
+	defer func() { <-n.choiceTurn }()
+	take := func() (DeviceSettings, error) { return n.storeChoice(set, said...) }
 	done := make(chan error, 1)
 	select {
-	case n.rulesRequests <- rulesRequest{take: take, done: done}:
+	case n.rulesRequests <- rulesRequest{take: take, transports: transports, done: done}:
 	case <-n.stopped:
 		if err := n.takeIdle(rulesRequest{take: take}); err != nil {
 			return err
@@ -322,25 +373,25 @@ func (n *Node) changeRules(ctx context.Context, set func(*preferencesv1.Preferen
 	}
 	// Taken: every goroutine that receives rulesRequests replies in the same
 	// step. The wait ignores ctx, so the caller hears what happened. It is
-	// bounded by a file write, one Engine.SetRules (its OS routing table
+	// bounded by a file write, one Engine.SetRules or Apply (its OS routing table
 	// change has no deadline of its own; only the engine's Close ends it) or a
 	// Disconnect and a Connect, and the kill switch's Apply or Close (on macOS
 	// several pfctl runs of up to the firewall's pfctlTimeout each).
 	return <-done
 }
 
-// takeIdle takes the rules while no data plane runs. Run reads the stored rules
-// before its data plane starts, so that start follows them.
+// takeIdle takes the choice while no data plane runs. Run reads the stored one
+// before its data plane starts, so that start follows it.
 func (n *Node) takeIdle(req rulesRequest) error {
 	s, err := req.take()
 	if err != nil {
 		return err
 	}
-	n.report.set(func(p *report) { p.splitTunnel = s.Rules.SplitTunnel.String() })
+	n.report.set(func(p *report) { p.take(s) })
 	return nil
 }
 
-func (n *Node) storeRules(set func(*preferencesv1.Preferences), msg string, attrs ...any) (DeviceSettings, error) {
+func (n *Node) storeChoice(set func(*preferencesv1.Preferences), said ...any) (DeviceSettings, error) {
 	n.settingsMu.Lock()
 	err := n.setPreference(set)
 	own := addressRules(n.preferences)
@@ -348,7 +399,7 @@ func (n *Node) storeRules(set func(*preferencesv1.Preferences), msg string, attr
 	if err != nil {
 		return DeviceSettings{}, err
 	}
-	n.logs.Info(msg, attrs...)
+	n.logs.Info("the device's choice set", said...)
 	s := n.settings()
 	n.report.set(func(p *report) { p.routeScope, p.addressRules = s.RouteScope, own })
 	return s, nil
@@ -567,8 +618,8 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		killSwitchRequests: n.killSwitchRequests,
 		programUsers:       users,
 	}
-	s := n.settings()
-	dp.Rules, dp.RouteScope = s.Rules, s.RouteScope
+	chosen := n.settings()
+	dp.Rules, dp.Transports, dp.RouteScope = chosen.Rules, chosen.Transports, chosen.RouteScope
 	dp.tuning = n.tuning
 	return RunDataPlane(ctx, dp)
 }

@@ -784,6 +784,8 @@ func (n *Newcomer) Diagnose(ctx context.Context, withHostParts bool) Diagnostics
 func (*Newcomer) Connect(context.Context) error                              { return ErrNoSpace }
 func (*Newcomer) Disconnect(context.Context) error                           { return ErrNoSpace }
 func (*Newcomer) SetSplitTunnel(context.Context, string) error               { return ErrNoSpace }
+func (*Newcomer) SetExit(context.Context, string) error                      { return ErrNoSpace }
+func (*Newcomer) SetTransport(context.Context, netmap.NodeID, string) error  { return ErrNoSpace }
 func (*Newcomer) SetConnectOnBoot(bool) error                                { return ErrNoSpace }
 func (*Newcomer) SetKillSwitch(context.Context, bool) error                  { return ErrNoSpace }
 func (*Newcomer) SetAllowLAN(context.Context, bool) error                    { return ErrNoSpace }

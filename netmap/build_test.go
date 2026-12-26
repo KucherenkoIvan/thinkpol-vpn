@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -252,6 +253,17 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 			e.Shaping = []byte{0x0a, 0x04, 0x08, 0x80, 0x02, 0x08} // buckets: 256, then a truncated size
 			s.Links[0] = Link{Peer: s.Links[0].Peer, Endpoints: []Endpoint{e}}
 		})},
+		{"link of fallbacks only", device(func(s *Section) {
+			s.Links[0].Endpoints = slices.Clone(s.Links[0].Endpoints[:1])
+			s.Links[0].Endpoints[0].FallbackOnly = true
+		})},
+		{"endpoint after a fallback", device(func(s *Section) {
+			es := slices.Clone(s.Links[0].Endpoints)
+			es = append(es, es[1])
+			es[2].Address = netip.MustParseAddrPort("192.0.2.77:443")
+			es[2].FallbackOnly = false
+			s.Links[0].Endpoints = es
+		})},
 		// peers
 		{"peer is self", device(func(s *Section) { s.Peers[0].ID = s.Node.ID })},
 		{"peer repeated", device(func(s *Section) { s.Peers = append(s.Peers, s.Peers[0]) })},
@@ -300,6 +312,8 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"two chains to one exit", device(func(s *Section) { s.Chains = append(s.Chains, Chain{Name: "nl2", Exit: exitID}) })},
 		{"preset domestic without a blob", device(func(s *Section) { s.Presets.Domestic = "de" })},
 		{"preset chain unknown", device(func(s *Section) { s.Presets.Chain = "de" })},
+		{"exit offered is no chain", device(func(s *Section) { s.Presets.Exits = []string{"nl", "de"} })},
+		{"exit offered twice", device(func(s *Section) { s.Presets.Exits = []string{"nl", "nl"} })},
 		{"two geoip blobs with one name", device(func(s *Section) {
 			s.Blobs = append(s.Blobs, BlobRef{Kind: BlobGeoIP, SHA256: testGeoSite.SHA256, Size: testGeoSite.Size, Name: "ru"})
 		})},
@@ -345,7 +359,7 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 func TestATransportMayHaveNoAddress(t *testing.T) {
 	build := func(at string, address netip.AddrPort) error {
 		f := newFixture(t, 2, 2) // 0 entry (ingress on), 1 exit (ingress off), 2 and 3 devices
-		e := Endpoint{Transport: "pigeon", Address: address, Credential: []byte{1}, Settings: []byte("the pigeon's own")}
+		e := Endpoint{Transport: "pigeon", Address: address, Credential: []byte{1}, Settings: []byte("the pigeon's own"), FallbackOnly: true}
 		entry, device := &f.contents.Recipients[0].Section, &f.contents.Recipients[2].Section
 		if at != "endpoint" {
 			entry.Node.Listeners = append(entry.Node.Listeners, Listener{Transport: e.Transport, Address: address, Settings: e.Settings})

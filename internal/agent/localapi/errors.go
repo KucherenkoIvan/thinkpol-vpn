@@ -80,6 +80,10 @@ var (
 	// ErrMapNotNewer: an older map than the node's, or another of its version.
 	ErrMapNotNewer = Error{code: "map_not_newer"}
 	ErrUnknownNode = Error{code: "unknown_node"}
+	// ErrFallbackOnly: the space keeps the transport for when the others fail.
+	ErrFallbackOnly     = Error{code: "fallback_only"}
+	ErrUnknownExit      = Error{code: "unknown_exit"}
+	ErrUnknownTransport = Error{code: "unknown_transport"}
 	// ErrServiceDown: nothing listens at the socket. Found by the client, never
 	// sent.
 	ErrServiceDown = Error{code: "service_down"}
@@ -129,6 +133,9 @@ var refusals = []struct {
 	{ErrMapRefused, codes.FailedPrecondition, "not a map this node can use: another space's, or damaged", false},
 	{ErrMapNotNewer, codes.FailedPrecondition, "the node has a newer map, or another one with the same version", false},
 	{ErrUnknownNode, codes.InvalidArgument, "no such node in this node's map", false},
+	{ErrFallbackOnly, codes.FailedPrecondition, "the space keeps this transport for when the others fail", false},
+	{ErrUnknownExit, codes.InvalidArgument, "the space offers this device no such exit", false},
+	{ErrUnknownTransport, codes.InvalidArgument, "the space has no such transport to this node", false},
 	{ErrServiceDown, codes.Unavailable, "the thinkpol service is not running", false},
 	{ErrServiceNotAnswering, codes.Unavailable, "the thinkpol service is not answering", false},
 	{ErrServiceRestarted, codes.Unavailable, "the thinkpol service came up while diag read the host", false},

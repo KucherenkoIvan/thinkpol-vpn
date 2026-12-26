@@ -153,19 +153,36 @@ func (c *Client) SetSplitTunnel(ctx context.Context, splitTunnel string) (*local
 	return sanitized(resp).GetStatus(), nil
 }
 
+func (c *Client) SetExit(ctx context.Context, exit string) (*localapiv1.Status, error) {
+	resp, err := c.api.SetExit(ctx, &localapiv1.SetExitRequest{Exit: exit})
+	if err != nil {
+		return nil, c.explain(err)
+	}
+	return sanitized(resp).GetStatus(), nil
+}
+
+func (c *Client) SetTransport(ctx context.Context, nodeID, transport string) (*localapiv1.Status, error) {
+	resp, err := c.api.SetTransport(ctx, &localapiv1.SetTransportRequest{NodeId: nodeID, Transport: transport})
+	if err != nil {
+		return nil, c.explain(err)
+	}
+	return sanitized(resp).GetStatus(), nil
+}
+
 // ConnectOnBoot fails with ErrServerMode on a server.
 func (c *Client) ConnectOnBoot(ctx context.Context) (bool, error) {
-	st, err := c.deviceStatus(ctx)
+	st, err := c.DeviceStatus(ctx)
 	return st.GetConnectOnBoot(), err
 }
 
 // SplitTunnel fails with ErrServerMode on a server.
 func (c *Client) SplitTunnel(ctx context.Context) (string, error) {
-	st, err := c.deviceStatus(ctx)
+	st, err := c.DeviceStatus(ctx)
 	return st.GetSplitTunnel(), err
 }
 
-func (c *Client) deviceStatus(ctx context.Context) (*localapiv1.Status, error) {
+// DeviceStatus fails with ErrServerMode on a server.
+func (c *Client) DeviceStatus(ctx context.Context) (*localapiv1.Status, error) {
 	st, err := c.Status(ctx)
 	if err != nil {
 		return nil, err
@@ -186,7 +203,7 @@ func (c *Client) SetConnectOnBoot(ctx context.Context, on bool) (*localapiv1.Sta
 
 // KillSwitch fails with ErrServerMode on a server.
 func (c *Client) KillSwitch(ctx context.Context) (*localapiv1.KillSwitch, error) {
-	st, err := c.deviceStatus(ctx)
+	st, err := c.DeviceStatus(ctx)
 	return st.GetKillSwitch(), err
 }
 
@@ -208,7 +225,7 @@ func (c *Client) SetAllowLAN(ctx context.Context, on bool) (*localapiv1.Status, 
 
 // RouteScope fails with ErrServerMode on a server.
 func (c *Client) RouteScope(ctx context.Context) (localapiv1.RouteScope, error) {
-	st, err := c.deviceStatus(ctx)
+	st, err := c.DeviceStatus(ctx)
 	return st.GetRouteScope(), err
 }
 
@@ -222,7 +239,7 @@ func (c *Client) SetRouteScope(ctx context.Context, scope localapiv1.RouteScope)
 
 // AddressRules fails with ErrServerMode on a server.
 func (c *Client) AddressRules(ctx context.Context) ([]*localapiv1.AddressRule, error) {
-	st, err := c.deviceStatus(ctx)
+	st, err := c.DeviceStatus(ctx)
 	return st.GetAddressRules(), err
 }
 

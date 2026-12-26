@@ -85,7 +85,7 @@ A server's:
 | `dns.enabled` | bool | `true` | `true` | the node's resolver: in `tunnel` the OS resolves through it; in `network` only the space's names; an exit serves devices with it |
 | `dns.upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | what the OS used | a device's only, refused on a server (an exit's is `server.egress.dns_upstream`) |
 | `device.fail_closed_after_crash` | bool | `true` | `true` | after a crash, with split tunnel `off` or `domestic-direct`, nothing but the entries gets out until the device connects again ([security](security.md#kill-switch)); with `space` only the kill switch does that; holds nothing in `network` |
-| `device.defaults.<preference>` | the preference's type | `"kill_switch": true` | the built-in default | the choice a member hasn't made, for any [preference](#preferencespb), and `routing_rules`, a list of `"match -> action"` ahead of the space's; each optional |
+| `device.defaults.<preference>` | the preference's type | `"kill_switch": true` | the built-in default | the choice a member hasn't made, for any [preference](#preferencespb) but `exit` and `transports`, and `routing_rules`, a list of `"match -> action"` ahead of the space's; each optional |
 | `server.isolation` | enum | `"container"` | `"container"` | `container`: the container the agent runs in isolates its one space; least rights; refused on a bare host (`/proc/sys/net` writable, or the host's network namespace). `supervisor`: the supervisor builds namespaces per space; several spaces; needs SYS_ADMIN |
 | `server.ingress` | object | `{}` | absent: forbidden | the role is allowed by being listed; no keys yet |
 | `server.relay` | object | `{}` | absent: forbidden | as above; relaying is explicit, no longer implied |
@@ -140,6 +140,8 @@ What the member chose on this device: binary protobuf, written whole and atomica
 |---|---|---|
 | `connect_on_boot` | `thinkpol connect-on-boot on\|off` | off (PRD D5) |
 | `split_tunnel` | `thinkpol split-tunnel space\|off\|domestic-direct` | `space` |
+| `exit` | `thinkpol exit <name>` | the space's choice |
+| `transports` | `thinkpol transport <server> <name>` | the space's order |
 | `kill_switch` | `thinkpol kill-switch on\|off` | off (PRD D4) |
 | `allow_lan` | `thinkpol allow-lan on\|off` | off |
 | `route_scope` | `thinkpol mode tunnel\|lan`, joining | `config.json`'s `mode`: `tunnel` everything, `network` (the CLI's `lan`) the overlay alone |
@@ -163,6 +165,8 @@ What the member chose on this device: binary protobuf, written whole and atomica
 | `split-tunnel` | at once: the call returns once the node stored it and its data plane follows it. A stopped node stores it for its next start and answers `not_running`. If laying it out fails, it stays stored and is retried: `split_tunnel_not_enforced` while the router still has the old one, `split_tunnel_incomplete` once it enforces the new one with the rest missing |
 | `address` | as `split-tunnel` |
 | `mode` | at once: a connected device goes down and comes back in the other mode, with the kill switch in place meanwhile whatever its toggle, so other connections, the LAN's too without allow-LAN, break. A start that fails is `start_failed`, and retried; the mode stays chosen, and the kill switch is as the new mode and its toggle have it |
+| `exit` | as `split-tunnel`, with the same codes. One the space no longer offers gives way to the space's choice until it is back |
+| `transport` | at once: the link breaks for a moment, as when a new map changes it |
 | `connect-on-boot` | at the next boot |
 | `kill-switch`, `allow-lan` | at once |
 

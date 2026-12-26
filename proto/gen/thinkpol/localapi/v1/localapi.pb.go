@@ -4782,7 +4782,8 @@ type Status struct {
 	// What a device's member may pick from (SetExit), the space's own choice
 	// first; empty where the space sends the device's internet traffic nowhere.
 	Exits []*Exit `protobuf:"bytes,26,rep,name=exits,proto3" json:"exits,omitempty"`
-	// The one in use: the member's, else the space's.
+	// The one in use: the member's, else the space's; empty where the split tunnel
+	// in force has the internet's traffic leave by none.
 	Exit string `protobuf:"bytes,27,opt,name=exit,proto3" json:"exit,omitempty"`
 	// A device's own rules for addresses, as SetAddressRules stored them.
 	AddressRules []*AddressRule `protobuf:"bytes,28,rep,name=address_rules,json=addressRules,proto3" json:"address_rules,omitempty"`

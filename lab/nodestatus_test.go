@@ -163,6 +163,14 @@ type nodeStatus struct {
 	KillSwitch struct {
 		LANSubnets []netip.Prefix `json:"lan_subnets"`
 	} `json:"kill_switch"`
+	Exits []struct {
+		Name string `json:"name"`
+	} `json:"exits"`
+	Exit   string `json:"exit"`
+	Relays []struct {
+		NodeID string `json:"node_id"`
+		Name   string `json:"name"`
+	} `json:"relays"`
 	SchemaVersion int `json:"schema_version"`
 
 	raw string

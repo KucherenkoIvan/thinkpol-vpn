@@ -12,13 +12,15 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// RuleStatus quotes nothing from the rules: skipped rules are named by origin
-// and position.
+// RuleStatus quotes nothing from the rules but the exit picked: skipped rules are
+// named by origin and position.
 type RuleStatus struct {
 	// SplitTunnel is the device's own choice, even when the map can't build it
 	// (SplitTunnelUnavailable).
 	SplitTunnel            rules.SplitTunnel
 	SplitTunnelUnavailable bool
+	// Exit is rules.Local.Exit, also while the map doesn't offer it.
+	Exit string
 	// Direct4 and Direct6 count the prefixes that go around the tunnel.
 	Direct4, Direct6 int
 	// Skipped are the rules not enforced as written.
@@ -105,8 +107,9 @@ func ruleInputOf(s netmap.Section) *ruleInput {
 // A preset the map can't build, or whose chain can't carry traffic, fails
 // closed and is reported as ErrSplitTunnelUnavailable.
 func (e *Engine) compileRules(s *ruleInput, networks []netip.Prefix) error {
-	entries, err := rules.Effective(s.rules, s.presets, e.ownRules)
-	if _, ok := e.chainExit[s.presets.Chain]; err == nil && e.ownRules.SplitTunnel != rules.SplitTunnelSpace && !ok {
+	space, presets := rules.WithExit(s.rules, s.presets, e.ownRules.Exit)
+	entries, err := rules.Effective(space, presets, e.ownRules)
+	if _, ok := e.chainExit[presets.Chain]; err == nil && e.ownRules.SplitTunnel != rules.SplitTunnelSpace && !ok {
 		err = fmt.Errorf("%w: chain unavailable", rules.ErrSplitTunnelUnavailable)
 	}
 	standIns := make(map[[32]byte]bool)
@@ -132,7 +135,7 @@ func (e *Engine) compileRules(s *ruleInput, networks []netip.Prefix) error {
 	for _, c := range t.Chains() {
 		e.usedExits[e.chainExit[c]] = true
 	}
-	e.ruleStatus = RuleStatus{SplitTunnel: e.ownRules.SplitTunnel, SplitTunnelUnavailable: err != nil, Skipped: slices.Clone(t.Skipped())}
+	e.ruleStatus = RuleStatus{SplitTunnel: e.ownRules.SplitTunnel, SplitTunnelUnavailable: err != nil, Exit: e.ownRules.Exit, Skipped: slices.Clone(t.Skipped())}
 	for f, a := range t.Background() {
 		if a.Kind == netmap.ActionChain {
 			e.ruleStatus.DefaultExits[f] = e.chainExit[a.Chain]

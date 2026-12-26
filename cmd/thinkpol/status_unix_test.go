@@ -53,6 +53,14 @@ func (n *statusNode) SetSplitTunnel(context.Context, string) error {
 	n.t.Error("status called SetSplitTunnel")
 	return nil
 }
+func (n *statusNode) SetExit(context.Context, string) error {
+	n.t.Error("status called SetExit")
+	return nil
+}
+func (n *statusNode) SetTransport(context.Context, netmap.NodeID, string) error {
+	n.t.Error("status called SetTransport")
+	return nil
+}
 func (n *statusNode) SetConnectOnBoot(bool) error {
 	n.t.Error("status called SetConnectOnBoot")
 	return nil

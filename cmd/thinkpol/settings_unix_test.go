@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"regexp"
 	"sync"
@@ -110,5 +111,57 @@ func TestAddressRulesAreChangedOneAtATimeAndListed(t *testing.T) {
 		if code, stdout, stderr := runCLI(t, append([]string{"address", "-socket", socket}, step.args...)...); code != exitOK || stdout != step.want {
 			t.Errorf("address %v: exit %d, %q, want %q\n%s", step.args, code, stdout, step.want, stderr)
 		}
+	}
+}
+
+func (n *settingNode) SetExit(_ context.Context, exit string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.st.Exit = cmp.Or(exit, n.st.Exits[0])
+	return nil
+}
+
+func (n *settingNode) SetTransport(_ context.Context, relay netmap.NodeID, transport string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for i, r := range n.st.Relays {
+		if r.ID == relay {
+			n.st.Relays[i].Picked = transport
+			return nil
+		}
+	}
+	return agent.ErrUnknownNode
+}
+
+func TestTheExitAndTheTransportsArePickedByName(t *testing.T) {
+	node := &settingNode{exitNode: exitNode{st: connectedDevice(t).st}}
+	node.st.Exits, node.st.Exit = []string{"nl", "de"}, "nl"
+	node.st.Relays = []agent.RelayStatus{
+		{ID: netmap.NodeID{1}, Name: "entry", Transports: []agent.RelayTransport{{Name: "reality"}, {Name: "udp"}, {Name: "xhttp", FallbackOnly: true}}},
+		{ID: netmap.NodeID{2}, Name: "other", Transports: []agent.RelayTransport{{Name: "udp"}}},
+	}
+	socket := serveStatus(t, node)
+	for _, c := range []struct {
+		set  []string
+		show string
+		want string
+	}{
+		{nil, "exit", "* nl\n  de\n"},
+		{[]string{"exit", "-socket", socket, "de"}, "exit", "  nl\n* de\n"},
+		{[]string{"exit", "-socket", socket, "-auto"}, "exit", "* nl\n  de\n"},
+		{[]string{"transport", "-socket", socket, "entry", "udp"}, "transport", "entry: reality, udp (picked), xhttp (fallback only)\nother: udp\n"},
+		{[]string{"transport", "-socket", socket, "entry", "auto"}, "transport", "entry: reality, udp, xhttp (fallback only)\nother: udp\n"},
+	} {
+		if c.set != nil {
+			if code, stdout, stderr := runCLI(t, c.set...); code != exitOK {
+				t.Errorf("%v: exit %d\n%s%s", c.set, code, stdout, stderr)
+			}
+		}
+		if code, stdout, stderr := runCLI(t, c.show, "-socket", socket); code != exitOK || stdout != c.want {
+			t.Errorf("%s after %v: exit %d, printed %q, want %q\n%s", c.show, c.set, code, stdout, c.want, stderr)
+		}
+	}
+	if code, _, stderr := runCLI(t, "transport", "-socket", socket, "nowhere", "udp"); code != exitUsage || !regexp.MustCompile(`\[unknown_node\]`).MatchString(stderr) {
+		t.Errorf("a server that isn't there: exit %d, %s", code, stderr)
 	}
 }
