@@ -26,7 +26,7 @@ func (e *HostNotRestoredError) Error() string {
 //
 // A kill switch that can't be removed fails it before the tunnel goes, which
 // would leave the machine blocked. A node that ends meanwhile for another reason
-// (ErrNotRunning) comes back disconnected, the kill switch off.
+// (ErrNotRunning) comes back with the kill switch off.
 func (n *Node) Quit(ctx context.Context) error {
 	if n.Mode() == ModeServer {
 		return ErrServerMode
@@ -38,7 +38,6 @@ func (n *Node) Quit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	n.record(func() bool { return false })
 	if _, err := n.ask(context.WithoutCancel(ctx), connectRequest{quit: true}); err != nil {
 		return err
 	}

@@ -431,14 +431,15 @@ esac
 	dev.MustExec(t, "systemctl", "daemon-reload")
 	wantNoService := func() {
 		t.Helper()
-		for _, p := range []string{"/etc/systemd/system/thinkpol.service", "/usr/local/bin/thinkpol", "/run/thinkpol", "/run/thinkpol-api", dataDir + "/crash-trace"} {
+		for _, p := range []string{"/etc/systemd/system/thinkpol.service", "/etc/systemd/system/thinkpol-start.socket", "/etc/systemd/system/thinkpol-start@.service",
+			"/run/thinkpol-start.sock", "/usr/local/bin/thinkpol", "/run/thinkpol", "/run/thinkpol-api", dataDir + "/crash-trace"} {
 			if res, err := execResult(dev, execTimeout, "test", "!", "-e", p); err != nil {
 				t.Errorf("%s is left: %v %s", p, err, res.Stderr)
 			}
 		}
 		// A link to nothing doesn't exist to -e.
 		dev.MustExec(t, "test", "!", "-L", "/usr/local/bin/tpol")
-		if res, _ := execResult(dev, execTimeout, "systemctl", "list-unit-files", "--no-legend", "thinkpol.service"); strings.TrimSpace(res.Stdout) != "" {
+		if res, _ := execResult(dev, execTimeout, "systemctl", "list-unit-files", "--no-legend", "thinkpol*"); strings.TrimSpace(res.Stdout) != "" {
 			t.Errorf("systemd still knows the unit: %s", res.Stdout)
 		}
 		// The group stays (it may be older than the service).
