@@ -13,6 +13,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
+	pluginv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/plugin/v1"
 )
 
 const (
@@ -20,12 +21,17 @@ const (
 	// programUIDBase is the first program's user and group, above the workers'
 	// (supervisor.DefaultUIDBase).
 	programUIDBase = 2_000_310_000
+	// trialUID is whom a program runs as before it is installed (Plugins.Add): another
+	// user than any that runs in service, since a run first ends what its user has.
+	trialUID = programUIDBase - 1
 )
 
-// ProgramDown is a transport's program that doesn't run.
-type ProgramDown struct {
+// ProgramStatus is a transport's program: running, down for a reason, or neither yet.
+type ProgramStatus struct {
 	Transport string
-	Reason    program.Reason
+	Version   string // as the program said last
+	Running   bool
+	Down      program.Reason
 }
 
 // programSink is told when a transport's program runs and when it no longer does.
@@ -51,6 +57,12 @@ func programUserIDs(paths map[string]string) []uint32 {
 // them does. users nil lets nobody around a tunnel.
 func runPrograms(ctx context.Context, paths map[string]string, log *slog.Logger, r *report, users *programUsers, sink programSink) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
+	r.set(func(r *report) {
+		r.programs = map[string]ProgramStatus{}
+		for name := range paths {
+			r.programs[name] = ProgramStatus{Transport: name}
+		}
+	})
 	_ = os.RemoveAll(programsDir) // a killed thinkpol's: another program may have its user now
 	var running sync.WaitGroup
 	for name, uid := range programUIDs(paths) {
@@ -58,11 +70,11 @@ func runPrograms(ctx context.Context, paths map[string]string, log *slog.Logger,
 		if users != nil {
 			p.Pass = func(on bool) error { return users.pass(ctx, uid, on, log) }
 		}
-		up := func(dial program.Dial) error {
+		up := func(dial program.Dial, about *pluginv1.DescribeResponse) error {
 			if err := sink.programUp(ctx, name, dial); err != nil {
 				return err
 			}
-			r.programRuns(name)
+			r.programRuns(name, about.GetVersion())
 			return nil
 		}
 		down := func(why error) {
@@ -74,8 +86,8 @@ func runPrograms(ctx context.Context, paths map[string]string, log *slog.Logger,
 	return func() { cancel(); running.Wait() }
 }
 
-func (p *report) programRuns(name string) {
-	p.set(func(p *report) { delete(p.programsDown, name) })
+func (p *report) programRuns(name, version string) {
+	p.set(func(p *report) { p.programs[name] = ProgramStatus{Transport: name, Version: version, Running: true} })
 }
 
 func (p *report) programEnded(name string, why error) {
@@ -84,17 +96,14 @@ func (p *report) programEnded(name string, why error) {
 		return
 	}
 	p.set(func(p *report) {
-		if p.programsDown == nil {
-			p.programsDown = map[string]program.Reason{}
-		}
-		p.programsDown[name] = end.Reason
+		p.programs[name] = ProgramStatus{Transport: name, Version: p.programs[name].Version, Down: end.Reason}
 	})
 }
 
-func (p *report) downPrograms() []ProgramDown {
-	var out []ProgramDown
-	for _, name := range slices.Sorted(maps.Keys(p.programsDown)) {
-		out = append(out, ProgramDown{name, p.programsDown[name]})
+func (p *report) allPrograms() []ProgramStatus {
+	var out []ProgramStatus
+	for _, name := range slices.Sorted(maps.Keys(p.programs)) {
+		out = append(out, p.programs[name])
 	}
 	return out
 }

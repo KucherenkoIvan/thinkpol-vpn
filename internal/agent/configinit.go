@@ -49,18 +49,24 @@ func (ci *ConfigInit) given() bool {
 }
 
 func (ci *ConfigInit) file() ([]byte, Config, error) {
-	var cfg Config
 	data, err := ci.render()
+	if err != nil {
+		return nil, Config{}, &ConfigError{err}
+	}
+	cfg, err := configOf(data)
+	return data, cfg, err
+}
+
+// configOf is what a ConfigFile of data makes of the built-in defaults.
+func configOf(data []byte) (cfg Config, err error) {
+	r, err := resolveConfig(data, nil)
 	if err == nil {
-		var r resolvedConfig
-		if r, err = resolveConfig(data, nil); err == nil {
-			err = r.applyTo(&cfg)
-		}
+		err = r.applyTo(&cfg)
 	}
 	if err != nil {
-		return nil, cfg, &ConfigError{err}
+		return cfg, &ConfigError{err}
 	}
-	return data, cfg, nil
+	return cfg, nil
 }
 
 func (ci *ConfigInit) render() ([]byte, error) {

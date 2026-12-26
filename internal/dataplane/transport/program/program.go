@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/go-plugin/runner"
 	"google.golang.org/grpc"
 
+	pluginv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/plugin/v1"
 	"github.com/KucherenkoIvan/thinkpol-vpn/transportplugin"
 )
 
@@ -71,9 +72,12 @@ func (e *EndError) Unwrap() error { return e.Err }
 // Dial connects to a running program.
 type Dial func() (net.Conn, error)
 
+// Up is called once a program runs, with what it says about itself.
+type Up func(Dial, *pluginv1.DescribeResponse) error
+
 // Keep runs the program until ctx ends, and starts it again whenever it ends. up is
 // called each time it runs, and down with the reason each time it no longer does.
-func (p *Program) Keep(ctx context.Context, up func(Dial) error, down func(why error)) {
+func (p *Program) Keep(ctx context.Context, up Up, down func(why error)) {
 	var pause time.Duration
 	for {
 		began := time.Now()
@@ -97,7 +101,7 @@ func (p *Program) Keep(ctx context.Context, up func(Dial) error, down func(why e
 
 // Run starts the program once and returns why it ended, an *EndError. Nothing of it is
 // left then.
-func (p *Program) Run(ctx context.Context, up func(Dial) error) error {
+func (p *Program) Run(ctx context.Context, up Up) error {
 	fail := func(r Reason, err error) error { return &EndError{r, err} }
 	if err := p.checkFile(); err != nil {
 		return fail(Refused, err)
@@ -206,7 +210,7 @@ func (p *Program) makeDir() (dir string, err error) {
 }
 
 // serve starts the program and returns why it has to end, or has ended.
-func (r *run) serve(ctx context.Context, up func(Dial) error) (Reason, error) {
+func (r *run) serve(ctx context.Context, up Up) (Reason, error) {
 	address, err := r.client.Start()
 	if err != nil {
 		return NoStart, fmt.Errorf("it didn't start as a transport plugin: %w", err)
@@ -234,7 +238,7 @@ func (r *run) serve(ctx context.Context, up func(Dial) error) (Reason, error) {
 		return NoAnswer, err
 	}
 	r.Log.Info("a transport's program runs", "program", r.Path, "pid", r.proc.ID(), "name", about.GetName(), "version", about.GetVersion())
-	if err := up(r.dial); err != nil {
+	if err := up(r.dial, about); err != nil {
 		return NoAnswer, err
 	}
 	tick := time.NewTicker(checkEvery)

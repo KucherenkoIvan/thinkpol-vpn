@@ -394,7 +394,7 @@ func TestTheStatusNamesWhatTheConfigDoesNotAllow(t *testing.T) {
 	st := agent.Status{Mode: agent.ModeServer, Tunnel: agent.TunnelServing, LeftOut: []agent.LeftOut{
 		{What: "relay", Why: agent.ProblemRoleNotAllowed},
 		{What: "link to evil\x1b over udp", Why: agent.ProblemTransportNotAllowed}, {What: "udp listener", Why: agent.ProblemTransportNotAllowed},
-	}, ProgramsDown: []agent.ProgramDown{{Transport: "pigeon", Reason: program.Exited}}}
+	}, Programs: []agent.ProgramStatus{{Transport: "pigeon", Down: program.Exited}, {Transport: "raven", Running: true}}}
 	out := statusProto(st, "")
 	var text, js bytes.Buffer
 	if err := errors.Join(WriteStatus(&text, out, time.Now()), WriteJSON(&js, out)); err != nil {

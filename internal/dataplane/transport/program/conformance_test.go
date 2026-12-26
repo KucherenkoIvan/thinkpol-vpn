@@ -18,6 +18,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/transporttest"
+	pluginv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/plugin/v1"
 )
 
 // TestConformance is the suite of every transport, over examples/transport-go or, with
@@ -115,7 +116,7 @@ func run(t *testing.T, path string) *program.Transport {
 	up, ended := make(chan error, 1), make(chan struct{})
 	go func() {
 		defer close(ended)
-		err := p.Run(ctx, func(dial program.Dial) error {
+		err := p.Run(ctx, func(dial program.Dial, _ *pluginv1.DescribeResponse) error {
 			c, err := dial()
 			if err == nil {
 				err = tr.Attach(ctx, c)

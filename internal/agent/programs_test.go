@@ -135,17 +135,20 @@ func TestAProgramsEndpointIsNoEntry(t *testing.T) {
 
 // The report has why a program doesn't run until it runs again.
 func TestTheStatusSaysWhyAProgramDoesntRun(t *testing.T) {
-	r := &report{}
-	r.programEnded("pigeon", fmt.Errorf("its program ended: %w", &program.EndError{Reason: program.Exited, Err: errors.New("exit status 3")}))
-	st := r.status()
-	if want := []ProgramDown{{"pigeon", program.Exited}}; !slices.Equal(st.ProgramsDown, want) {
-		t.Errorf("down: %v, want %v", st.ProgramsDown, want)
-	}
-	if h := st.Health(); h.Level < HealthDegraded || !slices.Contains(h.Problems, ProblemTransportProgramDown) {
-		t.Errorf("health %+v", h)
-	}
-	r.programRuns("pigeon")
-	if st := r.status(); len(st.ProgramsDown) != 0 {
-		t.Errorf("running: %v", st.ProgramsDown)
+	r := &report{programs: map[string]ProgramStatus{"pigeon": {Transport: "pigeon"}}}
+	r.programRuns("pigeon", "3")
+	for _, want := range []ProgramStatus{{Transport: "pigeon", Version: "3", Down: program.Exited}, {Transport: "pigeon", Version: "4", Running: true}} {
+		if want.Running {
+			r.programRuns("pigeon", "4")
+		} else {
+			r.programEnded("pigeon", fmt.Errorf("its program ended: %w", &program.EndError{Reason: program.Exited, Err: errors.New("exit status 3")}))
+		}
+		st := r.status()
+		if !slices.Equal(st.Programs, []ProgramStatus{want}) {
+			t.Errorf("programs %+v, want %+v", st.Programs, want)
+		}
+		if h := st.Health(); slices.Contains(h.Problems, ProblemTransportProgramDown) == want.Running {
+			t.Errorf("%+v has health %+v", want, h)
+		}
 	}
 }

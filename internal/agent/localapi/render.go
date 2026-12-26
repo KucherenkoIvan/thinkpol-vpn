@@ -222,6 +222,68 @@ func linkText(l *localapiv1.Link, neighborUp bool) string {
 	return l.GetTransport() + parenthesized(strings.Join(notes, ", "))
 }
 
+// LinksOver are the names of the nodes with a link up over transport. known is false
+// if the service didn't say: st is nil, or without its worker's report.
+func LinksOver(st *localapiv1.Status, transport string) (nodes []string, known bool) {
+	names := map[string]string{}
+	for _, p := range st.GetDataPlane().GetPeers() {
+		names[p.GetNodeId()] = p.GetName()
+	}
+	for _, n := range st.GetDataPlane().GetNeighbors() {
+		for _, l := range n.GetLinks() {
+			if l.GetTransport() == transport && l.GetUp() {
+				nodes = append(nodes, cmp.Or(names[n.GetNodeId()], n.GetNodeId()))
+			}
+		}
+	}
+	return nodes, st != nil && st.GetDataPlaneError() == ""
+}
+
+// WritePlugins lists the config's plugins, nil if this user may not read it, and the
+// running service's, st nil if none answers.
+func WritePlugins(w io.Writer, installed map[string]string, st *localapiv1.Status) error {
+	running := map[string]*localapiv1.TransportProgram{}
+	for _, p := range st.GetPrograms() {
+		running[p.GetTransport()] = p
+	}
+	why := map[string]string{}
+	for _, p := range st.GetHealth().GetProgramsDown() {
+		why[p.GetItem()] = p.GetReason()
+	}
+	all := maps.Clone(running)
+	for name := range installed {
+		all[name] = running[name]
+	}
+	if len(all) == 0 {
+		_, err := fmt.Fprintln(w, "No plugins. `thinkpol plugin add <file>` adds one.")
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "NAME\tVERSION\tSTATE\tLINKS")
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		p, state := all[name], "starting"
+		switch {
+		case st == nil:
+			state = "thinkpol isn't running"
+		case p == nil:
+			state = "added, runs once thinkpol restarts"
+		case p.GetRunning():
+			state = "running"
+		case why[name] != "":
+			state = "down: " + why[name]
+		}
+		if _, in := installed[name]; !in && installed != nil {
+			state += ", removed once thinkpol restarts"
+		}
+		links := "unknown"
+		if nodes, known := LinksOver(st, name); known {
+			links = fmt.Sprint(len(nodes))
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", name, cmp.Or(p.GetVersion(), "-"), state, links)
+	}
+	return tw.Flush()
+}
+
 func parenthesized(s string) string {
 	if s == "" {
 		return ""

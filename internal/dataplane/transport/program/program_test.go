@@ -41,7 +41,7 @@ func TestProgramThatDoesNotServe(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := newProgram(t, paths[name])
-			err := p.Run(t.Context(), func(program.Dial) error { t.Error("it counted as running"); return nil })
+			err := p.Run(t.Context(), func(program.Dial, *pluginv1.DescribeResponse) error { t.Error("it counted as running"); return nil })
 			var ended *program.EndError
 			if !errors.As(err, &ended) || ended.Reason != reason {
 				t.Fatalf("ended with %v, want reason %s", err, reason)
@@ -60,7 +60,7 @@ func TestStopDuringTheStart(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	began := time.Now()
-	_ = p.Run(ctx, func(program.Dial) error { t.Error("it counted as running"); return nil })
+	_ = p.Run(ctx, func(program.Dial, *pluginv1.DescribeResponse) error { t.Error("it counted as running"); return nil })
 	if took := time.Since(began); took > 5*time.Second {
 		t.Errorf("it took %v", took)
 	}
@@ -74,7 +74,7 @@ func TestStopLetsTheLinksEnd(t *testing.T) {
 	goodbye := filepath.Join(t.TempDir(), "goodbye")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_ = p.Run(ctx, func(dial program.Dial) error {
+	_ = p.Run(ctx, func(dial program.Dial, _ *pluginv1.DescribeResponse) error {
 		defer cancel()
 		c, err := dial()
 		if err == nil {
@@ -151,7 +151,7 @@ func TestCrashedProgramIsStartedAgain(t *testing.T) {
 	ups, downs, kept := make(chan struct{}, 8), make(chan error, 8), make(chan struct{})
 	go func() {
 		defer close(kept)
-		p.Keep(ctx, func(dial program.Dial) error {
+		p.Keep(ctx, func(dial program.Dial, _ *pluginv1.DescribeResponse) error {
 			c, err := dial()
 			if err == nil {
 				err = tr.Attach(ctx, c)

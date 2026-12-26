@@ -702,6 +702,16 @@ message Status {
   // Why a ready worker's data plane isn't shown: "no_answer" (it gave
   // none in time) or "bad_report" (what it gave can't be read).
   string data_plane_error = 23;
+  // The transports that are programs of their own, as the service started with them.
+  repeated TransportProgram programs = 24;
+}
+
+message TransportProgram {
+  string transport = 1;
+  // As the program said when it last ran, empty before that.
+  string version = 2;
+  // Not running, it is in Health's programs_down with why, or hasn't started yet.
+  bool running = 3;
 }
 
 // Reach counts a device's relays: the nodes it links to itself.

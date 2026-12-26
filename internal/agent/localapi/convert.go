@@ -32,7 +32,7 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		Health:      &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st), NotAllowed: notAllowed(st), ProgramsDown: programsDown(st)},
 		SplitTunnel: st.SplitTunnel, RulesEnforced: st.RulesEnforced, SplitTunnelUnavailable: st.SplitTunnelUnavailable,
 		ConnectOnBoot: st.ConnectOnBoot, RouteScope: routeScopeProto(st.RouteScope), LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
-		AgentVersion: version, DataPlaneError: string(st.DataPlaneError),
+		AgentVersion: version, DataPlaneError: string(st.DataPlaneError), Programs: programs(st),
 	}
 	if r := st.Reach(); r != nil {
 		out.Reach = &localapiv1.Reach{RelaysUp: uint32(r.Up), Relays: uint32(r.Total), Via: r.Via}
@@ -314,8 +314,18 @@ func notAllowed(st agent.Status) []*localapiv1.Skip {
 
 func programsDown(st agent.Status) []*localapiv1.Skip {
 	var out []*localapiv1.Skip
-	for _, p := range st.ProgramsDown {
-		out = append(out, &localapiv1.Skip{Item: p.Transport, Reason: string(p.Reason)})
+	for _, p := range st.Programs {
+		if p.Down != "" {
+			out = append(out, &localapiv1.Skip{Item: p.Transport, Reason: string(p.Down)})
+		}
+	}
+	return out
+}
+
+func programs(st agent.Status) []*localapiv1.TransportProgram {
+	var out []*localapiv1.TransportProgram
+	for _, p := range st.Programs {
+		out = append(out, &localapiv1.TransportProgram{Transport: p.Transport, Version: p.Version, Running: p.Running})
 	}
 	return out
 }

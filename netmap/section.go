@@ -480,7 +480,7 @@ func (s *Section) validateNode() error {
 
 	listeners := make(map[transportAddr]bool, len(n.Listeners))
 	for _, l := range n.Listeners {
-		if err := checkTransport(l.Transport); err != nil {
+		if err := CheckTransport(l.Transport); err != nil {
 			return fmt.Errorf("listener: %w", err)
 		}
 		if err := checkAddrPort(l.Transport, l.Address); err != nil {
@@ -511,7 +511,7 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 		}
 		endpoints := make(map[transportAddr]bool, len(l.Endpoints))
 		for _, e := range l.Endpoints {
-			if err := checkTransport(e.Transport); err != nil {
+			if err := CheckTransport(e.Transport); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
 			}
 			if err := checkAddrPort(e.Transport, e.Address); err != nil {
@@ -547,7 +547,7 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 		if !n.AcceptsInbound(in) {
 			return nil, fmt.Errorf("inbound link from %v: a %v's, on a server with ingress off", in.Peer, in.PeerKind)
 		}
-		if err := checkTransport(in.Transport); err != nil {
+		if err := CheckTransport(in.Transport); err != nil {
 			return nil, fmt.Errorf("inbound link from %v: %w", in.Peer, err)
 		}
 		if err := checkCredential(in.Credential); err != nil {
@@ -583,7 +583,7 @@ func (s *Section) validatePlaces(credentials map[transportCredential]bool) error
 		return fmt.Errorf("%d places, at most %d", len(s.Places), MaxPlaces)
 	}
 	for _, p := range s.Places {
-		if err := errors.Join(checkTransport(p.Transport), checkCredential(p.Credential), checkSettings(p.Settings, p.Shaping)); err != nil {
+		if err := errors.Join(CheckTransport(p.Transport), checkCredential(p.Credential), checkSettings(p.Settings, p.Shaping)); err != nil {
 			return fmt.Errorf("place %v: %w", p.Node, err)
 		}
 		if p.Until.Unix() <= 0 {
@@ -663,7 +663,8 @@ func (s *Section) validateBlobs(headerBlobs []BlobRef) error {
 	return nil
 }
 
-func checkTransport(name string) error {
+// CheckTransport is an error for a name no map may give a transport.
+func CheckTransport(name string) error {
 	if name == "" || len(name) > maxTransportName {
 		return fmt.Errorf("transport name %q", name)
 	}

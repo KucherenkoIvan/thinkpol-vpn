@@ -157,7 +157,7 @@ func LoadState(cfg Config) (State, error) {
 // namesIn is what belongs in the data directory: on Windows the other places do
 // too.
 func (c Config) namesIn(dataDir string) []string {
-	names := []string{SpaceDir, PreferencesFile, CrashTraceFile, JoinFile}
+	names := []string{SpaceDir, PreferencesFile, CrashTraceFile, JoinFile, PluginDir}
 	for _, p := range []string{c.ConfigPath, c.CacheDir, HostLockDir()} {
 		if filepath.Dir(p) == dataDir {
 			names = append(names, filepath.Base(p))

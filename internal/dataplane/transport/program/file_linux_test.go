@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
+	pluginv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/plugin/v1"
 )
 
 // A program that others than root can replace isn't started, whoever runs the test.
@@ -30,7 +31,7 @@ func TestProgramOthersCanChangeIsRefused(t *testing.T) {
 			}
 			return nil
 		}}
-	err := p.Run(t.Context(), func(program.Dial) error { t.Error("it ran"); return nil })
+	err := p.Run(t.Context(), func(program.Dial, *pluginv1.DescribeResponse) error { t.Error("it ran"); return nil })
 	var ended *program.EndError
 	if !errors.As(err, &ended) || ended.Reason != program.Refused {
 		t.Errorf("ended with %v, want reason %s", err, program.Refused)

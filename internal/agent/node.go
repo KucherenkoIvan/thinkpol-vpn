@@ -744,7 +744,7 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 		Command:      []string{"/proc/self/exe", "worker", "-log-level", level.String()},
 		Output:       ownerOutput(own, out),
 		TakeMap:      n.takeWorkersMap,
-		ProgramUsers: programUserIDs(n.cfg.Programs),
+		ProgramUsers: append(programUserIDs(n.cfg.Programs), trialUID),
 		NewRoot:      func() (netcfg.Configurator, error) { return n.plat.NewConfigurator(netcfg.OwnerSupervisor) },
 	})
 	if err != nil {
