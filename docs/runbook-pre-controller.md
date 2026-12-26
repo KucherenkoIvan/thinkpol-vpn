@@ -343,6 +343,11 @@ nsenter -t "$pid" -n ip addr add 192.0.2.2/32 dev exit0
 nsenter -t "$pid" -n ip link set exit0 mtu 1280 up
 ```
 
+An interface made inside the container instead sends its tunnel from there. If
+its peer has a private address, list that address in
+`server.egress.private_prefixes`: without it members' name lookups fail, and
+the status says nothing about it.
+
 **Example: Cloudflare WARP**, which is free. The tool that makes a WireGuard
 configuration for it, [`wgcf`](https://github.com/ViRb3/wgcf), is unofficial:
 Cloudflare can end an account made with it, and then members have no internet
