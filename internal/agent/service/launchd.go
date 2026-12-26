@@ -233,7 +233,7 @@ func (Launchd) EnsureGroup(ctx context.Context, run Runner, group string) (strin
 	if m := primaryGroupID.FindStringSubmatch(out); m != nil {
 		return m[1], nil
 	}
-	return "", errors.New("Directory Services doesn't say its gid")
+	return "", errors.New("no gid in what Directory Services says of it")
 }
 
 var primaryGroupID = regexp.MustCompile(`:PrimaryGroupID\s*-\s+(\d+)\s`)

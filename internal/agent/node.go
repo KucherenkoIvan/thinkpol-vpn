@@ -606,9 +606,9 @@ func (n *Node) restoreHost() {
 }
 
 // awaitSection follows the space's maps until one gives the node a section it
-// runs (true), or ctx ends or the member quits (false). A node removed while it was down waits here
-// instead of failing, which under a service manager would only restart it over
-// and over.
+// runs (true), or ctx ends or the member quits (false). A node removed while it
+// was down waits here instead of failing, which under a service manager would only
+// restart it over and over.
 func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 	f := mapFollower{log: n.logs.Logger, keys: n.state.Keys, report: &n.report,
 		removedMsg: "waiting for a map that includes it", mode: n.Mode(), allowed: n.cfg.Allowed}
@@ -654,15 +654,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 		case req := <-n.rulesRequests:
 			n.takeWaitingRules(ctx, req, f.mismatch)
 		case req := <-n.requests:
-			n.remember(req.connect)
-			var err error
-			switch {
-			case req.connect && n.conn.stopped():
-				err = n.conn.connect(false)
-			case !req.connect && !n.conn.stopped():
-				err = n.conn.disconnect()
-			}
-			logRefused(n.logs.Logger, err)
+			err := n.takeWaitingRequest(req.connect)
 			keepKillSwitch(ctx, !n.conn.stopped(), false)
 			publish()
 			if req.quit && err == nil {
@@ -699,6 +691,18 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 			return true
 		}
 	}
+}
+
+func (n *Node) takeWaitingRequest(connect bool) (err error) {
+	n.remember(connect)
+	switch {
+	case connect && n.conn.stopped():
+		err = n.conn.connect(false)
+	case !connect && !n.conn.stopped():
+		err = n.conn.disconnect()
+	}
+	logRefused(n.logs.Logger, err)
+	return err
 }
 
 // takeWaitingMap keeps the kill switch at once when a map moves the node into or

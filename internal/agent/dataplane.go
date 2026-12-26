@@ -660,7 +660,6 @@ func (r *runner) request(ctx context.Context, req connectRequest) (quit bool) {
 	if req.quit {
 		r.enforceKillSwitch(ctx, false)
 		if err := r.dp.killSwitchStuck(); err != nil {
-			r.dp.remember(!r.conn.stopped())
 			r.publish()
 			req.done <- err
 			return false
