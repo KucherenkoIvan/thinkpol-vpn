@@ -415,7 +415,7 @@ func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 		line("routes:\toverlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)")
 	}
 	if n := len(st.GetAddressRules()); n > 0 {
-		line("address rules:\t%d (tpol address lists them)", n)
+		line("address rules:\t%d (thinkpol address lists them)", n)
 	}
 	if st.GetMode() != localapiv1.Mode_MODE_SERVER {
 		line("connect-on-boot:\t%s", onOff(st.GetConnectOnBoot()))
