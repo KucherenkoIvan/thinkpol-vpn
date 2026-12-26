@@ -1,0 +1,141 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
+)
+
+const programSample = `{"mode": "tunnel", "transports": {"udp": {}, "pigeon": {
+  "program": "/opt/thinkpol/pigeon", "idle_check": {"min": "20s"}, "options": {"loft": 3}}}}`
+
+func TestATransportsProgramIsConfigured(t *testing.T) {
+	c := defaultFileConfig()
+	if err := decodeConfigFile([]byte(programSample), &c, map[string]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	if p := c.programs(); len(p) != 1 || p["pigeon"] != "/opt/thinkpol/pigeon" {
+		t.Errorf("programs %v", p)
+	}
+	set := map[string]bool{}
+	if err := configFlags(t, "-transports", "pigeon").apply(&c, set); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Transports) != 1 || c.Transports["pigeon"] == nil {
+		t.Errorf("listed by the flag: %v", c.Transports)
+	}
+	if err := configFlags(t, "-transports", "udp").apply(&c, set); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Transports) != 1 || c.Transports["udp"] == nil {
+		t.Errorf("the flag left the program: %v", c.Transports)
+	}
+
+	cfg, err := resolve(t, programSample)
+	if unsupported := program.Supported(); unsupported != nil {
+		if err == nil || !strings.Contains(err.Error(), unsupported.Error()) || !strings.Contains(err.Error(), "transports.pigeon.program") {
+			t.Errorf("%v, want %v", err, unsupported)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Programs["pigeon"] != "/opt/thinkpol/pigeon" || string(cfg.TransportOptions["pigeon"]) != `{"loft":3}` || !slices.Contains(cfg.Allowed.Transports, "pigeon") {
+		t.Errorf("%+v", cfg)
+	}
+	// What the file leaves to the program is asked of it later.
+	if got := cfg.LinkOptions["pigeon"].Timing; got.WakeupLimit >= 0 || got.IdleCheckMin != 20*time.Second || got.IdleCheckMax != 0 {
+		t.Errorf("timing %+v", got)
+	}
+	reg, err := Transports(TransportOptions{Options: cfg.TransportOptions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reg.Names(); !slices.Equal(got, []string{"pigeon", "reality", "udp"}) {
+		t.Errorf("transports %v", got)
+	}
+}
+
+func TestATransportsProgramIsRefused(t *testing.T) {
+	for name, tc := range map[string]struct{ file, want string }{
+		"no program":     {`{"mode": "tunnel", "transports": {"pigeon": {}}}`, `unknown key "transports.pigeon"`},
+		"a built-in one": {`{"mode": "tunnel", "transports": {"udp": {"program": "/opt/x"}}}`, `key "transports.udp.program"`},
+		"relative":       {`{"mode": "tunnel", "transports": {"pigeon": {"program": "pigeon"}}}`, `key "transports.pigeon.program"`},
+		"not clean":      {`{"mode": "tunnel", "transports": {"pigeon": {"program": "/opt/../tmp/pigeon"}}}`, `key "transports.pigeon.program"`},
+		"supervisor mode": {`{"mode": "server", "server": {"isolation": "supervisor", "relay": {}}, "transports": {"pigeon": {"program": "/opt/x"}}}`,
+			`key "transports.pigeon.program"`},
+	} {
+		if _, err := resolve(t, tc.file); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
+	var let [][]uint32
+	users := &programUsers{let: func(u []uint32) error { let = append(let, u); return nil }}
+	log := slog.New(slog.DiscardHandler)
+	pass := func(uid uint32, on bool) {
+		t.Helper()
+		if err := users.pass(t.Context(), uid, on, log); err != nil {
+			t.Fatal(err)
+		}
+	}
+	table := &wantsTable{}
+	routed := func() []uint32 {
+		table.mu.Lock()
+		defer table.mu.Unlock()
+		return table.wants[len(table.wants)-1].Users
+	}
+	pass(8, true)
+	rt := newRouteTable(table, routetable.RouteScopeAll)
+	users.follow(rt)
+	if err := rt.Enforce(context.Background(), dataplane.RouteTableWant{TUN: "tun0"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := routed(); !slices.Equal(got, []uint32{8}) {
+		t.Errorf("routed at first: %v", got)
+	}
+	pass(7, true)
+	enforced := len(table.wants)
+	pass(7, true) // renewed: the firewall forgets, the route table doesn't
+	if got := routed(); !slices.Equal(got, []uint32{7, 8}) || len(table.wants) != enforced {
+		t.Errorf("routed %v, enforced %d times more", got, len(table.wants)-enforced)
+	}
+	pass(8, false)
+	pass(7, false)
+	if got := routed(); len(got) != 0 {
+		t.Errorf("routed at last: %v", got)
+	}
+	if want := [][]uint32{{8}, {7, 8}, {7, 8}, {7}, {}}; !reflect.DeepEqual(let, want) {
+		t.Errorf("let out %v, want %v", let, want)
+	}
+}
+
+// The report has why a program doesn't run until it runs again.
+func TestTheStatusSaysWhyAProgramDoesntRun(t *testing.T) {
+	r := &report{}
+	r.programEnded("pigeon", fmt.Errorf("its program ended: %w", &program.EndError{Reason: program.Exited, Err: errors.New("exit status 3")}))
+	st := r.status()
+	if want := []ProgramDown{{"pigeon", program.Exited}}; !slices.Equal(st.ProgramsDown, want) {
+		t.Errorf("down: %v, want %v", st.ProgramsDown, want)
+	}
+	if h := st.Health(); h.Level < HealthDegraded || !slices.Contains(h.Problems, ProblemTransportProgramDown) {
+		t.Errorf("health %+v", h)
+	}
+	r.programRuns("pigeon")
+	if st := r.status(); len(st.ProgramsDown) != 0 {
+		t.Errorf("running: %v", st.ProgramsDown)
+	}
+}

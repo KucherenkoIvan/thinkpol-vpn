@@ -33,6 +33,7 @@ const configFileLimit = 64 << 10
 //     nil when neither the file nor that flag lists it. On the map of
 //     transports, every entry's: the names are the build's. Listing one is the
 //     permission to use it; only the list flags grant.
+//   - flag: "-" for a key without one.
 //
 // A list flag is comma-separated. A transport's options object is the
 // plugin's (Transport.Configure): core checks the file down to it and
@@ -82,7 +83,8 @@ type EgressConfig struct {
 	DNSUpstream     []string `json:"dns_upstream,omitzero" check:"upstream" default:"" help:"the exit's resolvers, IPs or IP:ports; empty: the public resolvers"`
 }
 
-// TransportsConfig is by the names the build has (transportNames).
+// TransportsConfig is by the names the build has (transportNames), and by the
+// operator's own for a transport that is a program.
 type TransportsConfig map[string]*TransportConfig
 
 // list adds name's entry, at its defaults, unless it is there.
@@ -106,6 +108,7 @@ func (c TransportsConfig) listed() map[string]json.RawMessage {
 
 func newTransportConfig(name string) *TransportConfig {
 	c := newEntry(reflect.TypeFor[*TransportConfig]()).Interface().(*TransportConfig)
+	c.WakeupLimitSeconds = -1 // a program says its own timings once it runs
 	if t, ok := buildTransports().Get(name); ok {
 		d := t.DefaultTiming()
 		c.WakeupLimitSeconds, c.IdleCheck = int(d.WakeupLimit/time.Second), IdleCheck{d.IdleCheckMin, d.IdleCheckMax}
@@ -116,7 +119,10 @@ func newTransportConfig(name string) *TransportConfig {
 // TransportConfig's redial is path.LossRedial, for a transport that reports a
 // link degraded: of the built-in ones, reality.
 type TransportConfig struct {
-	Redial Redial `json:"redial" default:"on" help:"off, or on: a link its transport reports degraded redials its endpoint within the limits below"`
+	// Program makes the entry a transport of the operator's, and has no flag:
+	// what thinkpol runs is the file's alone to say.
+	Program string `json:"program,omitzero" flag:"-" check:"program" default:""`
+	Redial  Redial `json:"redial" default:"on" help:"off, or on: a link its transport reports degraded redials its endpoint within the limits below"`
 	// These two are its transport.Timing: the defaults are the transport's.
 	WakeupLimitSeconds int             `json:"wakeup_limit_seconds" min:"0" max:"30" help:"how much longer than usual an answer may take before the link counts as dead, 0 to 30 seconds; the same at both ends of a link"`
 	IdleCheck          IdleCheck       `json:"idle_check"`
@@ -135,11 +141,12 @@ func (c TransportConfig) MarshalJSON() ([]byte, error) {
 		Max string `json:"max"`
 	}
 	return json.Marshal(struct {
+		Program            string          `json:"program,omitzero"`
 		Redial             Redial          `json:"redial"`
 		WakeupLimitSeconds int             `json:"wakeup_limit_seconds"`
 		IdleCheck          idle            `json:"idle_check"`
 		Options            json.RawMessage `json:"options"`
-	}{c.Redial, c.WakeupLimitSeconds, idle{c.IdleCheck.Min.String(), c.IdleCheck.Max.String()}, c.Options})
+	}{c.Program, c.Redial, c.WakeupLimitSeconds, idle{c.IdleCheck.Min.String(), c.IdleCheck.Max.String()}, c.Options})
 }
 
 // Redial is "off" or an object of its limits. In a flag, -<key> takes off or

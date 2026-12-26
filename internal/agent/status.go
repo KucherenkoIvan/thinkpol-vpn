@@ -12,6 +12,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -107,6 +108,7 @@ type Status struct {
 	// lost.
 	ExitsUnanswered       int
 	DefaultExitUnanswered bool
+	ProgramsDown          []ProgramDown
 }
 
 type WorkerStatus struct {
@@ -195,6 +197,7 @@ type report struct {
 	dnsNoUpstream       func() bool
 	dnsUpstreamsRefused int
 	exitDeadline        time.Duration
+	programsDown        map[string]program.Reason
 }
 
 type workerReporter interface {
@@ -249,7 +252,7 @@ func (p *report) lastRunTrace() LastRun {
 
 // statusWith takes the engine's status if it was read already (nil: read it now).
 func (p *report) statusWith(dp *dataplane.Status) Status {
-	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
+	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, ProgramsDown: p.downPrograms(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != ""}
 	if p.mode != ModeServer {
 		s.SplitTunnel, s.ConnectOnBoot = p.splitTunnel, p.connectOnBoot
@@ -426,6 +429,9 @@ const (
 	ProblemTransportNotAllowed Problem = "transport_not_allowed"
 	ProblemRoleNotAllowed      Problem = "role_not_allowed"
 
+	// A transport's program doesn't run (ProgramsDown) and is started again.
+	ProblemTransportProgramDown Problem = "transport_program_down"
+
 	ProblemStarting       Problem = "starting"
 	ProblemRetrying       Problem = "retrying"
 	ProblemApplyFailed    Problem = "apply_failed"    // DataPlane.LastApplyError says where
@@ -550,6 +556,9 @@ func (s Status) Health() Health {
 		add(HealthDegraded, ProblemKillSwitchUnsupported)
 	default:
 		add(HealthDegraded, ProblemKillSwitch)
+	}
+	if len(s.ProgramsDown) > 0 {
+		add(HealthDegraded, ProblemTransportProgramDown)
 	}
 	for _, l := range s.LeftOut {
 		if !slices.Contains(h.Problems, l.Why) {

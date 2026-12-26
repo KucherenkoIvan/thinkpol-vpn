@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -242,7 +241,7 @@ func TestWorkerConfigRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !got.sameNode(c) || !bytes.Equal(got.Map, c.Map) || got.Interface != "tp0" ||
-		!maps.Equal(got.LinkOptions, links) || !got.DNS || !got.MarkDNS || !slices.Equal(got.DNSUpstreams, c.DNSUpstreams) ||
+		!reflect.DeepEqual(got.LinkOptions, links) || !got.DNS || !got.MarkDNS || !slices.Equal(got.DNSUpstreams, c.DNSUpstreams) ||
 		!reflect.DeepEqual(got.TransportOptions, c.TransportOptions) {
 		t.Fatalf("round trip: %v", got)
 	}

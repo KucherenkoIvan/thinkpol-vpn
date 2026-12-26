@@ -109,7 +109,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 		for i := range rt.NumField() {
 			f := rt.Field(i)
 			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-			if name == "" || name == "-" {
+			if name == "" || name == "-" || f.Tag.Get("flag") == "-" {
 				continue
 			}
 			path := name

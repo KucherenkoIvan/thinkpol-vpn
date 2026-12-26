@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -57,7 +58,7 @@ func walkConfig() (keys []configKey, entries []grantEntry) {
 		for i := range t.NumField() {
 			f := t.Field(i)
 			name := jsonName(f)
-			if name == "" || name == "-" {
+			if name == "" || name == "-" || f.Tag.Get("flag") == "-" {
 				continue
 			}
 			path, index := joinKey(prefix, name), append(slices.Clone(at), i)
@@ -223,6 +224,11 @@ func checkString(f reflect.StructField, s string) error {
 	case "rule":
 		_, err := netmap.ParseRule(s)
 		return err
+	case "program":
+		if !filepath.IsAbs(s) || filepath.Clean(s) != s {
+			return fmt.Errorf("%q: want the program's absolute path", s)
+		}
+		return nil
 	case "":
 		return nil
 	default:
@@ -399,12 +405,15 @@ func decodeTransports(c *TransportsConfig, obj map[string]json.RawMessage, prefi
 	names := transportNames()
 	for _, name := range slices.Sorted(maps.Keys(obj)) {
 		path := joinKey(prefix, name)
-		if !slices.Contains(names, name) {
-			return fmt.Errorf("unknown key %q: this build has %s", path, strings.Join(names, ", "))
-		}
 		sub, err := jsonObject(obj[name])
 		if err != nil {
 			return fmt.Errorf("key %q: %w", path, err)
+		}
+		switch _, program := sub["program"]; {
+		case !program && !slices.Contains(names, name):
+			return fmt.Errorf("unknown key %q: this build has %s, and any other needs its %q", path, strings.Join(names, ", "), "program")
+		case program && slices.Contains(names, name):
+			return fmt.Errorf("key %q: %s is built in: give the program's transport another name", path+".program", name)
 		}
 		set[path] = true
 		if err := decodeSection(reflect.ValueOf(c.list(name)).Elem(), sub, path, set); err != nil {
@@ -465,12 +474,19 @@ func BindConfigFlags(fs *flag.FlagSet) *ConfigFlags {
 // file's lists; a key's flag under an entry that isn't listed then is refused,
 // because only the list flags grant.
 func (cf *ConfigFlags) apply(c *FileConfig, set map[string]bool) error {
+	if cf.byName["transports"].set {
+		listed, err := cf.listed("transports", c)
+		if err != nil {
+			return err
+		}
+		maps.DeleteFunc(c.Transports, func(name string, t *TransportConfig) bool { return t.Program != "" && !listed[name] })
+	}
 	for _, e := range grantEntries() {
 		f := cf.byName[e.flag]
 		if !f.set {
 			continue
 		}
-		listed, err := cf.listed(e.flag)
+		listed, err := cf.listed(e.flag, c)
 		if err != nil {
 			return err
 		}
@@ -559,8 +575,11 @@ func (cf *ConfigFlags) applyKey(c *FileConfig, k configKey, text string, set map
 	return nil
 }
 
-func (cf *ConfigFlags) listed(name string) (map[string]bool, error) {
+func (cf *ConfigFlags) listed(name string, c *FileConfig) (map[string]bool, error) {
 	var known []string
+	if name == "transports" {
+		known = slices.Sorted(maps.Keys(c.programs()))
+	}
 	for _, e := range grantEntries() {
 		if e.flag == name {
 			known = append(known, e.name)

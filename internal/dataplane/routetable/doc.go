@@ -24,9 +24,12 @@
 //
 // # Linux: policy routing
 //
-// [PolicyRouting] lays the table out per family, in four rules and a
+// [PolicyRouting] lays the table out per family, in these rules and a
 // table of its own ([Table], 0x7470):
 //
+//   - Rule 5297 ([PriorityUsers]) looks up main for the packets of each
+//     user a transport's program runs as, while it runs. The program opens
+//     its own sockets, which carry no mark of thinkpol's.
 //   - Rule 5298 ([PriorityLinks]) looks up the main table, without its
 //     default routes, for lookups bound to an interface (oif): one rule
 //     per link but the TUN and loopback, kept up to date as links come and

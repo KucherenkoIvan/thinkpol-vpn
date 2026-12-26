@@ -804,6 +804,10 @@ message Health {
   // udp". reason is the problem it is under, "role_not_allowed" or
   // "transport_not_allowed".
   repeated Skip not_allowed = 4;
+  // The transports whose program doesn't run ("transport_program_down"): item is
+  // the transport, reason a code: "refused" (others than root could change its
+  // file), "no_start", "exited", "no_answer". The node's log has the rest.
+  repeated Skip programs_down = 5;
 }
 
 enum HealthLevel {

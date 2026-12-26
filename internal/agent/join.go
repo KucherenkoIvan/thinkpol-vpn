@@ -453,6 +453,7 @@ func (n *Newcomer) attempt(ctx context.Context, j *joining) (JoinState, error) {
 	if err != nil {
 		return 0, err
 	}
+	defer runPrograms(ctx, cfg.Programs, n.none.logs.Logger, &n.none.report, nil, attachedPrograms{reg})()
 	a, err := n.askServer(ctx, j, reg)
 	if err != nil {
 		return 0, err

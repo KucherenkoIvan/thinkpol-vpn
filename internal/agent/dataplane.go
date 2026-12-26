@@ -105,6 +105,7 @@ type DataPlane struct {
 	killSwitch         func(ctx context.Context, v killSwitchView)
 	lan                func(netmap.Section) []netip.Prefix // Node.lan; nil in a worker
 	killSwitchRequests <-chan chan struct{}
+	programUsers       *programUsers // nil: no transport is a program
 
 	tuning tuning
 }
@@ -372,6 +373,7 @@ func (r *runner) openPorts(undo *undoStack) (startPorts, error) {
 			}
 		}
 		routes := newRouteTable(rt, r.dp.RouteScope)
+		r.dp.programUsers.follow(routes)
 		p.routes = routes
 		undo.push(func() { _ = routes.Close() })
 	}

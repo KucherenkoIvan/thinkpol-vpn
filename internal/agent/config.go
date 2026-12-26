@@ -94,6 +94,8 @@ type Config struct {
 	// TransportOptions are each transport's options, passed unread to its
 	// Configure; ApplySettings checked them.
 	TransportOptions map[string]json.RawMessage
+	// Programs are the paths of the transports that are programs of their own.
+	Programs map[string]string
 	// Allowed are the transports and roles config.json lists.
 	Allowed Allowed
 	// builtin: there is no config.json, and the machine is in no space yet, so

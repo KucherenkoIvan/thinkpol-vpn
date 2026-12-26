@@ -56,6 +56,8 @@ type DeviceHost struct {
 	Subnets func() []netip.Prefix
 	// NewKillSwitch returns nil where the host has none.
 	NewKillSwitch func() KillSwitch
+	// PassUsers is firewall.PassUsers.
+	PassUsers func(users []uint32) error
 	// KillSwitchReapply replaces the default period when set and shorter; zero
 	// in production. The lab's kill-switch test shortens it.
 	KillSwitchReapply time.Duration
@@ -140,6 +142,7 @@ func (p Platform) clearHost() []HostPart {
 		HostPart{What: "the overlay's routes", Err: p.clearOverlay()},
 		HostPart{What: "the OS's resolver configuration (what a crashed run changed, put back)", Err: p.RestoreDNS()},
 		HostPart{What: "the kill switch (" + firewall.KillSwitchPlace + ")", Err: p.removeKillSwitch()},
+		HostPart{What: "the way around it of the transports' programs", Err: p.PassUsers(nil)},
 	)
 }
 

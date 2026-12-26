@@ -2,7 +2,6 @@ package agent
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -10,13 +9,15 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 )
 
 type TransportOptions struct {
 	MarkSockets bool
-	// Options are config.json's options objects by transport name.
+	// Options are config.json's options objects by transport name. A name that
+	// isn't the build's is a program's (program.Transport, not attached).
 	Options map[string]json.RawMessage
 	Log     *slog.Logger
 }
@@ -34,15 +35,19 @@ func Transports(o TransportOptions) (*transport.Registry, error) {
 		uo.Control = routetable.SocketControl()
 		ro.Control = uo.Control
 	}
-	reg, err := transport.NewRegistry(udp.New(uo), reality.New(ro))
+	all := []transport.Transport{udp.New(uo), reality.New(ro)}
+	names := slices.Sorted(maps.Keys(o.Options))
+	for _, name := range names {
+		if !slices.ContainsFunc(all, func(t transport.Transport) bool { return t.Name() == name }) {
+			all = append(all, program.New(name))
+		}
+	}
+	reg, err := transport.NewRegistry(all...)
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range slices.Sorted(maps.Keys(o.Options)) {
-		t, ok := reg.Get(name)
-		if !ok {
-			return nil, &TransportConfigError{Name: name, Err: errors.New("no such transport in this build")}
-		}
+	for _, name := range names {
+		t, _ := reg.Get(name)
 		if err := t.Configure(o.Options[name]); err != nil {
 			return nil, &TransportConfigError{Name: name, Err: err}
 		}
@@ -61,8 +66,7 @@ func buildTransports() *transport.Registry {
 	return reg
 }
 
-// TransportConfigError is a transport's refusal of its options, or options for a
-// transport the build doesn't have.
+// TransportConfigError is a transport's refusal of its options.
 type TransportConfigError struct {
 	Name string
 	Err  error

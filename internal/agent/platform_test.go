@@ -57,6 +57,7 @@ func testHost() Host {
 			},
 			Subnets:       func() []netip.Prefix { return nil },
 			NewKillSwitch: (&memKillSwitches{}).new,
+			PassUsers:     func([]uint32) error { return nil },
 		},
 	}
 }

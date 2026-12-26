@@ -14,6 +14,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -148,8 +149,16 @@ func (c FileConfig) check(inFile, set map[string]bool) error {
 		errs = append(errs, fmt.Errorf("key %q: no transport listed: list any of %s (in the file or with -transports)", "transports", strings.Join(transportNames(), ", ")))
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Transports)) {
-		if i := c.Transports[name].IdleCheck; i.Min > i.Max {
+		if i := c.Transports[name].IdleCheck; i.Min > i.Max && i.Max > 0 {
 			errs = append(errs, fmt.Errorf("key %q: min %v is above max %v (what isn't set is the transport's default)", "transports."+name+".idle_check", i.Min, i.Max))
+		}
+	}
+	if programs := c.programs(); len(programs) > 0 {
+		key := "transports." + slices.Min(slices.Collect(maps.Keys(programs))) + ".program"
+		if err := program.Supported(); err != nil {
+			errs = append(errs, fmt.Errorf("key %q: %w", key, err))
+		} else if server && c.Server.Isolation != string(supervisor.IsolationContainer) {
+			errs = append(errs, fmt.Errorf("key %q: a server runs a transport's program only with isolation container", key))
 		}
 	}
 	if server && c.Server.Ingress == nil && c.Server.Relay == nil && c.Server.Egress == nil {
@@ -159,6 +168,17 @@ func (c FileConfig) check(inFile, set map[string]bool) error {
 		errs = append(errs, fmt.Errorf("key %q: true in network mode, which has no kill switch: it would refuse everything outside the overlay", "device.defaults.kill_switch"))
 	}
 	return errors.Join(errs...)
+}
+
+// programs are the paths by their transports' names.
+func (c FileConfig) programs() map[string]string {
+	programs := map[string]string{}
+	for name, t := range c.Transports {
+		if t.Program != "" {
+			programs[name] = t.Program
+		}
+	}
+	return programs
 }
 
 // configureTransports passes each listed transport's options, unread, to its
@@ -218,7 +238,7 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 			LossRedial: path.LossRedial{Off: t.Redial.Off, MinWait: t.Redial.MinWait, MaxPerHour: t.Redial.MaxAttemptsH},
 		}
 	}
-	cfg.TransportOptions = r.options
+	cfg.TransportOptions, cfg.Programs = r.options, r.programs()
 	return nil
 }
 

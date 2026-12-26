@@ -297,6 +297,10 @@ func problemsWithCauses(h *localapiv1.Health) []string {
 	for _, l := range h.GetNotAllowed() {
 		causes[l.GetReason()] = append(causes[l.GetReason()], l.GetItem())
 	}
+	down := string(agent.ProblemTransportProgramDown)
+	for _, p := range h.GetProgramsDown() {
+		causes[down] = append(causes[down], p.GetItem()+": "+p.GetReason())
+	}
 	var out []string
 	for _, p := range h.GetProblems() {
 		out = append(out, p+parenthesized(strings.Join(causes[p], "; ")))

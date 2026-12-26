@@ -486,6 +486,8 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		return n.runServer(ctx, reg, maps)
 	}
 	log := n.spaceLog()
+	users := newProgramUsers(n.cfg, n.plat.DeviceHost)
+	defer runPrograms(ctx, n.cfg.Programs, n.logs.Logger, &n.report, users, attachedPrograms{reg})()
 	dp := DataPlane{
 		Keys:         n.state.Keys,
 		Map:          n.state.Map,
@@ -514,6 +516,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		killSwitch:         n.enforceKillSwitch,
 		lan:                n.lan,
 		killSwitchRequests: n.killSwitchRequests,
+		programUsers:       users,
 	}
 	dp.Rules = n.settings().Rules
 	dp.tuning = n.tuning
@@ -582,6 +585,9 @@ func (n *Node) restoreHost() {
 		// A device that starts without connecting has nothing holding what a
 		// crash left in the host's routing; connecting takes it over anyway.
 		n.plat.clearNetwork(n.logs.Logger)
+	}
+	if err := n.plat.PassUsers(nil); err != nil {
+		n.logs.Warn("removing the way around the kill switch of a previous run's programs failed", "err", err)
 	}
 	if err := n.plat.RestoreDNS(); err != nil {
 		n.logs.Warn("DNS: restoring the system's resolver configuration left behind", "err", err)

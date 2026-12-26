@@ -23,6 +23,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
@@ -393,13 +394,13 @@ func TestTheStatusNamesWhatTheConfigDoesNotAllow(t *testing.T) {
 	st := agent.Status{Mode: agent.ModeServer, Tunnel: agent.TunnelServing, LeftOut: []agent.LeftOut{
 		{What: "relay", Why: agent.ProblemRoleNotAllowed},
 		{What: "link to evil\x1b over udp", Why: agent.ProblemTransportNotAllowed}, {What: "udp listener", Why: agent.ProblemTransportNotAllowed},
-	}}
+	}, ProgramsDown: []agent.ProgramDown{{Transport: "pigeon", Reason: program.Exited}}}
 	out := statusProto(st, "")
 	var text, js bytes.Buffer
 	if err := errors.Join(WriteStatus(&text, out, time.Now()), WriteJSON(&js, out)); err != nil {
 		t.Fatal(err)
 	}
-	if want := `degraded: role_not_allowed (relay), transport_not_allowed (link to evil\x1b over udp; udp listener)`; !strings.Contains(text.String(), want) {
+	if want := `degraded: transport_program_down (pigeon: exited), role_not_allowed (relay), transport_not_allowed (link to evil\x1b over udp; udp listener)`; !strings.Contains(text.String(), want) {
 		t.Errorf("no %q in\n%s", want, text.String())
 	}
 	if na := out.GetHealth().GetNotAllowed(); len(na) != 3 || na[0].GetItem() != "relay" || na[0].GetReason() != "role_not_allowed" || !strings.Contains(js.String(), `"not_allowed": [`) {
