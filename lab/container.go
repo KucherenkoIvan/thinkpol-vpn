@@ -22,7 +22,7 @@ var tooMuch = regexp.MustCompile(`--privileged|--(pid|ipc|uts|userns|mount|volum
 // very line. What differs: the hub's network namespace, which holds
 // nothing but this node's interface, stands in for the Docker network and
 // its published port, tmpfs for the volumes, and the lab's image, idle, for
-// the operator's, with a tmpfs for what that has in ProgramsDir.
+// the operator's.
 func (n *Node) runContainer(ctx context.Context) error {
 	root, err := Root()
 	if err != nil {
@@ -44,7 +44,7 @@ func (n *Node) runContainer(ctx context.Context) error {
 		{"--name thinkpol-relay --restart unless-stopped", "--name " + n.containerName() + " --label " + labelRoot + "=" + root +
 			" -e PATH=" + nodePath + " -v " + bin + ":" + BinDir + ":ro -v " + root + ":" + SrcDir + ":ro"},
 		{"--network thinkpol-relay", "--network container:" + hub},
-		{"-v thinkpol-config:/etc/thinkpol -v thinkpol-data:/var/lib/thinkpol", "--tmpfs /etc/thinkpol --tmpfs /var/lib/thinkpol --tmpfs " + ProgramsDir + ":exec,mode=755"},
+		{"-v thinkpol-config:/etc/thinkpol -v thinkpol-data:/var/lib/thinkpol", "--tmpfs /etc/thinkpol --tmpfs /var/lib/thinkpol:exec"},
 		{"-p 443:443/tcp thinkpol thinkpol up", os.Getenv(hubImageEnv) + " sleep infinity"},
 	} {
 		if !strings.Contains(line, r[0]) {

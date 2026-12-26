@@ -8,10 +8,10 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 
 **What exists** (updated 2026-11-22; the findings below are the 2026-10-28 snapshot's).
 
-- **One binary, `thinkpol`, with 20 visible commands and two hidden ones.** There are four groups:
+- **One binary, `thinkpol`, with 23 visible commands and two hidden ones.** There are four groups:
   - the node: `up`, `rollback`;
   - local API clients: `status`, `connect`, `disconnect`, `spaces`, `split-tunnel`, `connect-on-boot`, `kill-switch`, `allow-lan`, `join`, `logs`, `diag`;
-  - the operator's file: `config init|check` (TP-311);
+  - the operator's file: `config init|check` (TP-311), `plugin add|list|remove` (TP-370);
   - the service: `service install|uninstall|update`;
   - keys for a map built by hand: `keygen`; the map itself is built with `tpol-admin` (thinkpol-admin).
   
@@ -95,12 +95,13 @@ Where each is and the check on all of them: [configuration](configuration.md#fou
 
 | File | Written by | Read by |
 |---|---|---|
-| `/etc/thinkpol/config.json` | the operator: by hand, `config init` or `service install` with its flags (which never replace one) | node at start, `config check`, `service install`, `rollback` |
+| `/etc/thinkpol/config.json` | the operator: by hand, `config init` or `service install` with its flags (which never replace one), `plugin add` and `remove` | node at start, `config check`, `service install`, `rollback` |
 | `<data>/space/node.key`, `space.pub` | the operator (from `thinkpol keygen` and `tpol-admin space keygen`) | node at start; refused if `space.key`, `recovery.key` or `link-secrets.json` sits beside them |
 | `<data>/space/map.bin` | the operator (`tpol-admin map build`, copied in); node: a newer map from a peer | node, polled every 5 s and on SIGHUP |
 | `<data>/space/seeds/` | the operator, on a server that seeds lists | node |
 | `<data>/preferences.pb` | node, when the local API sets a choice | node at start, `rollback`; one that can't be decoded stops the node |
 | `<cache>/blobs/`, with its `index` | node, on a device: lists fetched from peers | node |
+| `<data>/plugins/<transport>` | `plugin add`: a plugin's program, 0755; `.lock` beside them is its lock | node, which runs it |
 | `<data>/crash-trace` | a device's `service install`, created 0600 before the service starts; then its service manager: the agent's stderr (TP-141) | node at start, which empties it once it has the trace; removed by a server's `service install` (after the stop), by `service uninstall`, and by an agent that runs as a server under a device's definition |
 
 ### Runtime directory: `/run/thinkpol` (`/private/var/db/thinkpol`)

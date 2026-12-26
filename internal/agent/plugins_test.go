@@ -189,9 +189,11 @@ func TestAPluginThatCantBeAddedChangesNothing(t *testing.T) {
 			if tc.options != "" {
 				options = []byte(tc.options)
 			}
-			if _, _, err := h.Add(t.Context(), file, tc.as, options); err == nil {
+			_, _, err := h.Add(t.Context(), file, tc.as, options)
+			if err == nil {
 				t.Error("added")
 			}
+			t.Log(err)
 			h.configIs(tc.config)
 			if got := h.programs(); len(got) != 0 {
 				t.Errorf("left %v", got)

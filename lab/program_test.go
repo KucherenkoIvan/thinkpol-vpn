@@ -40,6 +40,18 @@ func addPrograms(t *testing.T, n *lab.Node, binary string, names ...string) stri
 	return string(b)
 }
 
+// addPlugin installs a program of the lab's binaries as whoever runs a node does, and
+// returns the name it got.
+func addPlugin(t *testing.T, n *lab.Node, binary string) (transport string) {
+	t.Helper()
+	n.MustExec(t, "thinkpol", "plugin", "add", path.Join(lab.BinDir, binary))
+	rows := strings.Split(strings.TrimSpace(n.MustExec(t, "thinkpol", "plugin", "list")), "\n")
+	if len(rows) != 2 {
+		t.Fatalf("%s lists %q, want one plugin", n.Name, rows)
+	}
+	return strings.Fields(rows[1])[0]
+}
+
 // carry has device dial the server, both recipients of j's by their places, over a
 // transport nobody but its program knows, at port and nowhere else.
 func (j *joinSpace) carry(device int, transport string, port uint16) netip.AddrPort {
@@ -90,11 +102,12 @@ func programProcesses(t *testing.T, n *lab.Node) []string {
 }
 
 // TestContainerTransportProgram links device-a to server-1, a real container
-// (containerLab), over a transport that is a program of its own on both, on the lab's
+// (containerLab), over a plugin that `thinkpol plugin add` installed on both, on the lab's
 // bad network, beside device-b's reality: pings and transfers between the devices. With
 // the kill switch on, only the program's user reaches the program's far end, and nobody
 // once thinkpol stopped. In the container the program's user reaches what the server's
-// egress may and none of the private networks.
+// egress may and none of the private networks. `thinkpol plugin remove` ends the link
+// with thinkpol's next start.
 func TestContainerTransportProgram(t *testing.T) {
 	l := containerLab(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Camouflage))
 	router, server, devA, devB := l.Node(lab.Router), l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB)
@@ -109,8 +122,12 @@ func TestContainerTransportProgram(t *testing.T) {
 	for name, n := range map[string]*lab.Node{"server-1": server, "device-a": devA, "device-b": devB} {
 		space.install(t, n, name, envelope)
 	}
-	configure(t, server, containerIsolation, egressTo(netip.PrefixFrom(site.Addr(), 32)), addPrograms(t, server, "transport-go", transport))
-	configure(t, devA, addPrograms(t, devA, "transport-go", transport))
+	configure(t, server, containerIsolation, egressTo(netip.PrefixFrom(site.Addr(), 32)))
+	for _, n := range []*lab.Node{server, devA} {
+		if got := addPlugin(t, n, "transport-go"); got != transport {
+			t.Fatalf("%s has the plugin %q", n.Name, got)
+		}
+	}
 	up := startUp(t, server)
 	waitLog(t, up, workerApplied(plan.version()))
 	upA := startUp(t, devA)
@@ -171,6 +188,18 @@ func TestContainerTransportProgram(t *testing.T) {
 		if left := programProcesses(t, n); len(left) > 0 {
 			t.Errorf("%s: a stop left %v", n.Name, left)
 		}
+	}
+
+	devA.MustExec(t, "sh", "-c", "echo y | thinkpol plugin remove "+transport)
+	startUp(t, devA)
+	waitStatus(t, devA, tunnelRunning, func(st nodeStatus) error {
+		if len(st.Health.NotAllowed) == 0 || len(st.Health.ProgramsDown) > 0 || linkUp(st) == nil {
+			return fmt.Errorf("the link over the removed plugin isn't left out: %+v", st.Health)
+		}
+		return nil
+	})
+	if running := programProcesses(t, devA); len(running) > 0 {
+		t.Errorf("the removed plugin runs: %v", running)
 	}
 }
 

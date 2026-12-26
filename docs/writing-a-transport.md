@@ -134,54 +134,59 @@ thinkpol keygen -out keys server laptop
 tpol-admin map build -keys keys -out map.bin spec.yaml
 ```
 
-**2. The files, on both machines,** as root. Copy `map.bin`, `keys/space.pub` and the
+**2. The space's files, on both machines,** as root. Copy `map.bin`, `keys/space.pub` and the
 machine's own key there, `keys/server.key` or `keys/laptop.key`, and nothing else from
 `keys`. On the server:
 
 ```sh
-install -d -m 700 /etc/thinkpol /var/lib/thinkpol /var/lib/thinkpol/space
+install -d -m 700 /var/lib/thinkpol /var/lib/thinkpol/space
 install -m 600 server.key /var/lib/thinkpol/space/node.key
 install -m 600 space.pub map.bin /var/lib/thinkpol/space/
-install -D -m 755 your-program /opt/transports/pass-through
 ```
 
-Nobody but root may be able to change the program or the folders it's in, and it may have
-no capabilities of its own (`setcap`), or thinkpol refuses it.
+**3. The laptop,** as root:
 
-**3. The config,** `/etc/thinkpol/config.json`, also for root alone (`chmod 600`). On the
-laptop:
-
-```json
-{"mode": "tunnel", "transports": {"pass-through": {"program": "/opt/transports/pass-through"}}}
+```sh
+thinkpol config init -mode tunnel
+thinkpol plugin add your-program
+thinkpol up
 ```
 
-On the server:
-
-```json
-{"mode": "server", "server": {"ingress": {}},
- "transports": {"pass-through": {"program": "/opt/transports/pass-through"}}}
-```
-
-`"options": {…}` beside `program` is yours: the program gets it as it is.
+`plugin add` starts your program once, for its name and version, then copies it to where
+only root can change it and names it in `config.json`. The copy is one file: what your
+program needs beside itself has to be in it (Python: `zipapp`) or installed for everybody.
+`-name` gives the transport another name than your program does, and `-options file` your
+options, a JSON object that the program gets as it is.
 
 **4. The server's container.** Its image has thinkpol at `/usr/local/bin/thinkpol` and
-whatever your program needs. Start it with [the runbook's run
-line](runbook-pre-controller.md#running-a-relay-in-a-container), with these changed (`--init`
+whatever your program needs. In [the runbook's run
+line](runbook-pre-controller.md#running-a-relay-in-a-container), change these (`--init`
 clears away what your program started and left):
 
 ```sh
   --init \
   -v /etc/thinkpol:/etc/thinkpol -v /var/lib/thinkpol:/var/lib/thinkpol \
-  -v /opt/transports:/opt/transports:ro \
   -p 7000:7000/tcp your-image thinkpol up
 ```
 
-**5. The laptop:** `thinkpol up` as root, and in another terminal:
+Before that, run it twice with `--rm` instead of `-d --restart unless-stopped`, and at its
+end, instead of `thinkpol up`:
+
+```sh
+thinkpol config init -mode server -roles ingress -transports udp
+thinkpol plugin add /src/your-program     # with -v "$PWD":/src:ro
+```
+
+**5. On the laptop,** in another terminal:
 
 ```sh
 thinkpol status        # the link to the server, over pass-through
+thinkpol plugin list   # your program's version, whether it runs, how many links use it
 ping 100.64.0.1        # the server's address inside the network
 ```
+
+A newer program goes in with `plugin add` again, and `plugin remove pass-through` takes it
+out. thinkpol takes either when it restarts.
 
 If the link doesn't come up, `thinkpol status` names the problem and `thinkpol up` prints
 the rest. A program that never dialed is `no_start` (it didn't write its line or serve its

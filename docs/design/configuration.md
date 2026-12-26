@@ -20,12 +20,13 @@ Each is wiped for its own reason, and wiping one never touches another.
 
 | Kind | Files | Linux | macOS | Written by | Wiping it means |
 |---|---|---|---|---|---|
-| Config | `config.json` | `/etc/thinkpol/` | `/private/etc/thinkpol/` | the operator: by hand, `config init` or `service install`; the agent only as it joins a space by a link and finds none | no start until there is a new one |
+| Config | `config.json` | `/etc/thinkpol/` | `/private/etc/thinkpol/` | the operator: by hand, `config init`, `plugin add` or `remove`, or `service install`; the agent only as it joins a space by a link and finds none | no start until there is a new one |
 | Space | `node.key`, `space.pub`, `map.bin`, a server's `seeds/` | `/var/lib/thinkpol/space/` | `/private/var/lib/thinkpol/space/` | whoever provisions the node, or the service as it [joins by a link](control-plane.md#a-device-joins-by-a-link) | leaving the space |
 | Preferences | `preferences.pb` | `/var/lib/thinkpol/` | `/private/var/lib/thinkpol/` | the service | every choice back to its default |
 | Cache, a device's only | `blobs/` | `/var/cache/thinkpol/` | `/private/var/db/thinkpol-cache/` | the agent | nothing: fetched again from peers |
 
 - **Flags move them:** `-config` (the file), `-data` (the directory of `space/` and `preferences.pb`), `-cache` and `-map` (default `<data>/space/map.bin`). The service runs on the defaults.
+- **`plugins/`**, in the data directory, has the [plugins'](transports.md#transport-plugins) programs that `thinkpol plugin add` installed. Their users have to get there, so the data directory is then 0711 and `plugins/` 0755; each other file and directory stays its owner's alone.
 - **`crash-trace`**, a device service's stderr with its last run's crash, is in the data directory too. It isn't in a log directory: PRD S2 allows a device no log but this one, and `/var/log` is group-writable on Ubuntu.
 - **`join.json`**, in the data directory from `thinkpol join <link>` until the first map is saved or the joining is cancelled, holds the link and the keys the machine made for it.
 - **A server caches nothing on disk,** so a seized one exposes no list beyond the seeds it was given (owner, 2026-12-11). What its workers fetch stays in their memory.
@@ -46,6 +47,8 @@ A setting comes from the first of these that has it: a flag on `up`, `config.jso
 **No `config.json` exits 78,** unless the machine is in no space yet: then `up` waits for `thinkpol join <link>`, and joining writes the file, mode `tunnel`, or `network` when the tunnel wasn't asked for. A file that is there stays as it is, and a join it doesn't fit is refused (`config_differs`). `up -no-config` runs without one on purpose: the flags over the defaults, a tunnel device with both transports; with `-mode server` the roles and the transports still have to be given. It is refused beside a file.
 
 **`thinkpol config init -mode tunnel|network|server`** writes a file with every key that has a default, and never over one. A server needs `-roles` and `-transports`, and on a bare host `-isolation supervisor`. `service install` takes the same flags and passes them on when there is no file. **`thinkpol config check`** exits 78 on what `up` would refuse in the file and the flags; it doesn't check the other places or the rest of the host.
+
+**`thinkpol plugin add <program>` and `plugin remove <name>`** change one transport's entry and leave the rest of the file as it is ([plugins](transports.md#transport-plugins)). A file that `up` would refuse isn't written: the last transport can't be removed, and a server in supervisor mode gets no plugin.
 
 ## config.json
 
@@ -92,7 +95,7 @@ A server's:
 | `server.egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit's resolvers; asked by `server.egress.interface` when that is set, so one on the server's own network then doesn't answer |
 | `transports.reality` | object | `{}` | absent: forbidden | listing it allows `reality` |
 | `transports.udp` | object | `{}` | absent: forbidden | listing it allows `udp` |
-| `transports.<name>.program` | string | `"/opt/transports/pigeon"` | none | makes `<name>`, any name but the built-in ones, a [plugin's](transports.md#transport-plugins) transport: the absolute path of its program, which only root can change, nor any directory it is in. The `-transports` flag lists the built-in ones alone. Linux only, and not with `server.isolation` `supervisor` |
+| `transports.<name>.program` | string | `"/var/lib/thinkpol/plugins/pigeon"` | none | written by `thinkpol plugin add`; makes `<name>`, any name but the built-in ones, a [plugin's](transports.md#transport-plugins) transport: the absolute path of its program, which only root can change, nor any directory it is in. The `-transports` flag lists the built-in ones alone. Linux only, and not with `server.isolation` `supervisor` |
 | `transports.<name>.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | core's; only `reality` can tell that a link is degraded: `min_wait` 10 s to 1 h, `max_attempts_h` 1 to 60 |
 | `transports.<name>.wakeup_limit_seconds` | int | `8` | the transport's: 0 for `udp` and `reality` | 0 to 30: how much longer than usual an answer may take before core counts the link as dead, and a dial as failed. A dead link is found that much later. Set it alike at both ends: with different values the end with the lower one closes links the other would keep |
 | `transports.<name>.idle_check` | object | `{ "min": "1m", "max": "2m" }` | the transport's: `{ "min": "5s", "max": "14s" }` for `udp`, `{ "min": "8s", "max": "24s" }` for `reality` | an idle link is checked after a wait drawn from this range: each 5 s to 10 min, `min` not above `max`. A dead idle link is found that much later. Set it alike at both ends: with different values the link is checked as often as the shorter range says. `udp` behind a NAT needs a check before the NAT forgets the mapping |
