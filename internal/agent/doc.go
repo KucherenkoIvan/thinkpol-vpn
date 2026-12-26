@@ -323,6 +323,11 @@
 // from it. A worker that gives none leaves DataPlane nil and
 // Status.DataPlaneError saying so.
 //
+// [Node.Quit] is a disconnect that also turns the member's kill switch off,
+// clears a device's part of the host ([Platform.ClearHost]'s, in a mode mismatch
+// too) and ends the node with [ErrQuit]. What can't be cleared keeps the node
+// running: its process is what tries again.
+//
 // The service runs `up -service` ([Config.Service]). Connect-on-boot is the
 // member's toggle in [PreferencesFile], set through the local
 // API ([Node.SetConnectOnBoot]; PRD D5: off unless the member, or the

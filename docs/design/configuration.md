@@ -140,7 +140,7 @@ What the member chose on this device: binary protobuf, written whole and atomica
 |---|---|---|
 | `connect_on_boot` | `thinkpol connect-on-boot on\|off` | off (PRD D5) |
 | `split_tunnel` | `thinkpol split-tunnel space\|off\|domestic-direct` | `space` |
-| `kill_switch` | `thinkpol kill-switch on\|off` | off (PRD D4) |
+| `kill_switch` | `thinkpol kill-switch on\|off`; `thinkpol quit` turns it off | off (PRD D4) |
 | `allow_lan` | `thinkpol allow-lan on\|off` | off |
 
 - **`split_tunnel`:** `space` is what the space's rules say. `off` sends everything but the local ranges into the tunnel. `domestic-direct` is `off` with the space's domestic list going direct: the home country's, also for a member travelling abroad, which is a known limitation.

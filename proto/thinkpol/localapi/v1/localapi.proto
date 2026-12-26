@@ -91,7 +91,10 @@ service LocalService {
   // service, which then stays down until someone starts it or the machine
   // restarts. It returns once traffic goes direct, just before the end; when
   // it fails the service runs on. Started again in the same boot, the service
-  // doesn't connect. FAILED_PRECONDITION "server_mode" on a server.
+  // doesn't connect. FAILED_PRECONDITION "server_mode" on a server,
+  // "kill_switch_not_enforced" with the kill switch still in place and the
+  // connection as it was, "host_not_restored" (its detail: what is left) with
+  // the device disconnected.
   //
   // Starting it needs no root either. On macOS and Linux the system keeps a
   // socket for the group while the service is down,
