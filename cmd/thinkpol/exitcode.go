@@ -75,6 +75,9 @@ var refusalExits = map[string]int{
 	localapi.ErrMapRefused.Code():             exitFailure,
 	localapi.ErrMapNotNewer.Code():            exitFailure,
 	localapi.ErrUnknownNode.Code():            exitUsage,
+	localapi.ErrFallbackOnly.Code():           exitFailure,
+	localapi.ErrUnknownExit.Code():            exitUsage,
+	localapi.ErrUnknownTransport.Code():       exitUsage,
 	// Not 78: the node's setting refuses the call, the CLI's
 	// configuration isn't bad.
 	localapi.ErrKillSwitchOverlayRoutes.Code(): exitFailure,
