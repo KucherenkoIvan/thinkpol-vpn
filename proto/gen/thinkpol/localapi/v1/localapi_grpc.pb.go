@@ -11,7 +11,8 @@
 // addresses are the overlay's, and what failed is named from fixed
 // vocabularies. The exceptions: Diagnose's host parts, root's only, and
 // what a caller hands in or passes on to the admin app, sealed or not:
-// Join's link, HandInMap's map, a WaitingRequest.
+// Join's link, HandInMap's map, a WaitingRequest, the member's own
+// AddressRules.
 //
 // Who may call what is the service's: the socket's directory admits root
 // and the `thinkpol` group; every call checks the caller's credentials
@@ -41,6 +42,11 @@ const (
 	LocalService_SetConnectOnBoot_FullMethodName = "/thinkpol.localapi.v1.LocalService/SetConnectOnBoot"
 	LocalService_SetKillSwitch_FullMethodName    = "/thinkpol.localapi.v1.LocalService/SetKillSwitch"
 	LocalService_SetAllowLAN_FullMethodName      = "/thinkpol.localapi.v1.LocalService/SetAllowLAN"
+	LocalService_SetRouteScope_FullMethodName    = "/thinkpol.localapi.v1.LocalService/SetRouteScope"
+	LocalService_SetExit_FullMethodName          = "/thinkpol.localapi.v1.LocalService/SetExit"
+	LocalService_SetTransport_FullMethodName     = "/thinkpol.localapi.v1.LocalService/SetTransport"
+	LocalService_SetAddressRules_FullMethodName  = "/thinkpol.localapi.v1.LocalService/SetAddressRules"
+	LocalService_Quit_FullMethodName             = "/thinkpol.localapi.v1.LocalService/Quit"
 	LocalService_TailLogs_FullMethodName         = "/thinkpol.localapi.v1.LocalService/TailLogs"
 	LocalService_Diagnose_FullMethodName         = "/thinkpol.localapi.v1.LocalService/Diagnose"
 	LocalService_HandInMap_FullMethodName        = "/thinkpol.localapi.v1.LocalService/HandInMap"
@@ -94,6 +100,46 @@ type LocalServiceClient interface {
 	// past the kill switch too (as do link-local and multicast addresses),
 	// stored and in effect as SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
 	SetAllowLAN(ctx context.Context, in *SetAllowLANRequest, opts ...grpc.CallOption) (*SetAllowLANResponse, error)
+	// SetRouteScope sets what a device takes into the tunnel: everything but
+	// what the rules send direct, or the space's own machines alone (the
+	// desktop app's Tunnel and LAN). Stored in the device's preferences, over
+	// config.json's mode, and in effect once it returns; a device that is
+	// connected stays so, with a short break. INVALID_ARGUMENT
+	// "unknown_route_scope"; FAILED_PRECONDITION "no_exit" for
+	// ROUTE_SCOPE_ALL where Status.exits is empty, "server_mode" on a server.
+	SetRouteScope(ctx context.Context, in *SetRouteScopeRequest, opts ...grpc.CallOption) (*SetRouteScopeResponse, error)
+	// SetExit picks one of Status.exits to stand in for the device's usual exit:
+	// in the space's default rule, the presets and the member's address rules.
+	// The space's other rules keep their chain. Empty: the space's choice.
+	// Stored and in effect as SetSplitTunnel. A picked exit that
+	// the space no longer offers gives way to the space's choice until it is
+	// offered again. INVALID_ARGUMENT "unknown_exit"; FAILED_PRECONDITION
+	// "server_mode" on a server.
+	SetExit(ctx context.Context, in *SetExitRequest, opts ...grpc.CallOption) (*SetExitResponse, error)
+	// SetTransport puts a transport ahead of the others on the device's links to
+	// a relay; the others still take over when it fails. Empty: the space's
+	// order. Stored, and in effect at once. INVALID_ARGUMENT "unknown_node",
+	// "unknown_transport"; FAILED_PRECONDITION "fallback_only" for one the space
+	// keeps for when the others fail, "server_mode" on a server.
+	SetTransport(ctx context.Context, in *SetTransportRequest, opts ...grpc.CallOption) (*SetTransportResponse, error)
+	// SetAddressRules replaces the device's own rules for addresses, which go
+	// ahead of the split tunnel's; the first that matches decides. Stored and in
+	// effect as SetSplitTunnel. INVALID_ARGUMENT "bad_address_rule" (not a
+	// prefix, an unspecified action, or more than 1024); FAILED_PRECONDITION
+	// "server_mode" on a server.
+	SetAddressRules(ctx context.Context, in *SetAddressRulesRequest, opts ...grpc.CallOption) (*SetAddressRulesResponse, error)
+	// Quit turns the kill switch off, takes the data plane down and ends the
+	// service, which then stays down until someone starts it or the machine
+	// restarts. It returns once traffic goes direct, just before the end; when
+	// it fails the service runs on. Started again in the same boot, the service
+	// doesn't connect. FAILED_PRECONDITION "server_mode" on a server.
+	//
+	// Starting it needs no root either. On macOS and Linux the system keeps a
+	// socket for the group while the service is down,
+	// /private/var/run/org.thinkpol.start.sock and /run/thinkpol-start.sock:
+	// connecting to it starts the service, and what can be read from it until
+	// it closes is "ok" or why not. On Windows the group may start the service.
+	Quit(ctx context.Context, in *QuitRequest, opts ...grpc.CallOption) (*QuitResponse, error)
 	// TailLogs sends the agent's in-memory log: the last lines, then, when
 	// following, every new line until the client goes away or the service
 	// stops. Root only: debug lines may quote the map.
@@ -123,8 +169,7 @@ type LocalServiceClient interface {
 	// changes nothing, its name and switches included; another one replaces it. INVALID_ARGUMENT "bad_link",
 	// "nothing_asked" (neither the overlay nor the tunnel) or "bad_name";
 	// FAILED_PRECONDITION "already_in_space", "server_mode" or
-	// "config_differs" (the machine's config.json has another mode than the
-	// tunnel switch asks for, or lacks the link's transport).
+	// "config_differs" (the machine's config.json lacks the link's transport).
 	Join(ctx context.Context, in *JoinRequest, opts ...grpc.CallOption) (*JoinResponse, error)
 	// WatchJoin sends how the joining goes at once, then on every change; it
 	// ends after a state that is final, or when the service stops.
@@ -237,6 +282,56 @@ func (c *localServiceClient) SetAllowLAN(ctx context.Context, in *SetAllowLANReq
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetAllowLANResponse)
 	err := c.cc.Invoke(ctx, LocalService_SetAllowLAN_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *localServiceClient) SetRouteScope(ctx context.Context, in *SetRouteScopeRequest, opts ...grpc.CallOption) (*SetRouteScopeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetRouteScopeResponse)
+	err := c.cc.Invoke(ctx, LocalService_SetRouteScope_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *localServiceClient) SetExit(ctx context.Context, in *SetExitRequest, opts ...grpc.CallOption) (*SetExitResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetExitResponse)
+	err := c.cc.Invoke(ctx, LocalService_SetExit_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *localServiceClient) SetTransport(ctx context.Context, in *SetTransportRequest, opts ...grpc.CallOption) (*SetTransportResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetTransportResponse)
+	err := c.cc.Invoke(ctx, LocalService_SetTransport_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *localServiceClient) SetAddressRules(ctx context.Context, in *SetAddressRulesRequest, opts ...grpc.CallOption) (*SetAddressRulesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetAddressRulesResponse)
+	err := c.cc.Invoke(ctx, LocalService_SetAddressRules_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *localServiceClient) Quit(ctx context.Context, in *QuitRequest, opts ...grpc.CallOption) (*QuitResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(QuitResponse)
+	err := c.cc.Invoke(ctx, LocalService_Quit_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -384,6 +479,46 @@ type LocalServiceServer interface {
 	// past the kill switch too (as do link-local and multicast addresses),
 	// stored and in effect as SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
 	SetAllowLAN(context.Context, *SetAllowLANRequest) (*SetAllowLANResponse, error)
+	// SetRouteScope sets what a device takes into the tunnel: everything but
+	// what the rules send direct, or the space's own machines alone (the
+	// desktop app's Tunnel and LAN). Stored in the device's preferences, over
+	// config.json's mode, and in effect once it returns; a device that is
+	// connected stays so, with a short break. INVALID_ARGUMENT
+	// "unknown_route_scope"; FAILED_PRECONDITION "no_exit" for
+	// ROUTE_SCOPE_ALL where Status.exits is empty, "server_mode" on a server.
+	SetRouteScope(context.Context, *SetRouteScopeRequest) (*SetRouteScopeResponse, error)
+	// SetExit picks one of Status.exits to stand in for the device's usual exit:
+	// in the space's default rule, the presets and the member's address rules.
+	// The space's other rules keep their chain. Empty: the space's choice.
+	// Stored and in effect as SetSplitTunnel. A picked exit that
+	// the space no longer offers gives way to the space's choice until it is
+	// offered again. INVALID_ARGUMENT "unknown_exit"; FAILED_PRECONDITION
+	// "server_mode" on a server.
+	SetExit(context.Context, *SetExitRequest) (*SetExitResponse, error)
+	// SetTransport puts a transport ahead of the others on the device's links to
+	// a relay; the others still take over when it fails. Empty: the space's
+	// order. Stored, and in effect at once. INVALID_ARGUMENT "unknown_node",
+	// "unknown_transport"; FAILED_PRECONDITION "fallback_only" for one the space
+	// keeps for when the others fail, "server_mode" on a server.
+	SetTransport(context.Context, *SetTransportRequest) (*SetTransportResponse, error)
+	// SetAddressRules replaces the device's own rules for addresses, which go
+	// ahead of the split tunnel's; the first that matches decides. Stored and in
+	// effect as SetSplitTunnel. INVALID_ARGUMENT "bad_address_rule" (not a
+	// prefix, an unspecified action, or more than 1024); FAILED_PRECONDITION
+	// "server_mode" on a server.
+	SetAddressRules(context.Context, *SetAddressRulesRequest) (*SetAddressRulesResponse, error)
+	// Quit turns the kill switch off, takes the data plane down and ends the
+	// service, which then stays down until someone starts it or the machine
+	// restarts. It returns once traffic goes direct, just before the end; when
+	// it fails the service runs on. Started again in the same boot, the service
+	// doesn't connect. FAILED_PRECONDITION "server_mode" on a server.
+	//
+	// Starting it needs no root either. On macOS and Linux the system keeps a
+	// socket for the group while the service is down,
+	// /private/var/run/org.thinkpol.start.sock and /run/thinkpol-start.sock:
+	// connecting to it starts the service, and what can be read from it until
+	// it closes is "ok" or why not. On Windows the group may start the service.
+	Quit(context.Context, *QuitRequest) (*QuitResponse, error)
 	// TailLogs sends the agent's in-memory log: the last lines, then, when
 	// following, every new line until the client goes away or the service
 	// stops. Root only: debug lines may quote the map.
@@ -413,8 +548,7 @@ type LocalServiceServer interface {
 	// changes nothing, its name and switches included; another one replaces it. INVALID_ARGUMENT "bad_link",
 	// "nothing_asked" (neither the overlay nor the tunnel) or "bad_name";
 	// FAILED_PRECONDITION "already_in_space", "server_mode" or
-	// "config_differs" (the machine's config.json has another mode than the
-	// tunnel switch asks for, or lacks the link's transport).
+	// "config_differs" (the machine's config.json lacks the link's transport).
 	Join(context.Context, *JoinRequest) (*JoinResponse, error)
 	// WatchJoin sends how the joining goes at once, then on every change; it
 	// ends after a state that is final, or when the service stops.
@@ -460,6 +594,21 @@ func (UnimplementedLocalServiceServer) SetKillSwitch(context.Context, *SetKillSw
 }
 func (UnimplementedLocalServiceServer) SetAllowLAN(context.Context, *SetAllowLANRequest) (*SetAllowLANResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetAllowLAN not implemented")
+}
+func (UnimplementedLocalServiceServer) SetRouteScope(context.Context, *SetRouteScopeRequest) (*SetRouteScopeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetRouteScope not implemented")
+}
+func (UnimplementedLocalServiceServer) SetExit(context.Context, *SetExitRequest) (*SetExitResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetExit not implemented")
+}
+func (UnimplementedLocalServiceServer) SetTransport(context.Context, *SetTransportRequest) (*SetTransportResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetTransport not implemented")
+}
+func (UnimplementedLocalServiceServer) SetAddressRules(context.Context, *SetAddressRulesRequest) (*SetAddressRulesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetAddressRules not implemented")
+}
+func (UnimplementedLocalServiceServer) Quit(context.Context, *QuitRequest) (*QuitResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Quit not implemented")
 }
 func (UnimplementedLocalServiceServer) TailLogs(*TailLogsRequest, grpc.ServerStreamingServer[TailLogsResponse]) error {
 	return status.Error(codes.Unimplemented, "method TailLogs not implemented")
@@ -658,6 +807,96 @@ func _LocalService_SetAllowLAN_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _LocalService_SetRouteScope_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetRouteScopeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LocalServiceServer).SetRouteScope(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LocalService_SetRouteScope_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LocalServiceServer).SetRouteScope(ctx, req.(*SetRouteScopeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LocalService_SetExit_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetExitRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LocalServiceServer).SetExit(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LocalService_SetExit_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LocalServiceServer).SetExit(ctx, req.(*SetExitRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LocalService_SetTransport_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetTransportRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LocalServiceServer).SetTransport(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LocalService_SetTransport_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LocalServiceServer).SetTransport(ctx, req.(*SetTransportRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LocalService_SetAddressRules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetAddressRulesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LocalServiceServer).SetAddressRules(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LocalService_SetAddressRules_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LocalServiceServer).SetAddressRules(ctx, req.(*SetAddressRulesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LocalService_Quit_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QuitRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LocalServiceServer).Quit(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LocalService_Quit_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LocalServiceServer).Quit(ctx, req.(*QuitRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _LocalService_TailLogs_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(TailLogsRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -801,6 +1040,26 @@ var LocalService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetAllowLAN",
 			Handler:    _LocalService_SetAllowLAN_Handler,
+		},
+		{
+			MethodName: "SetRouteScope",
+			Handler:    _LocalService_SetRouteScope_Handler,
+		},
+		{
+			MethodName: "SetExit",
+			Handler:    _LocalService_SetExit_Handler,
+		},
+		{
+			MethodName: "SetTransport",
+			Handler:    _LocalService_SetTransport_Handler,
+		},
+		{
+			MethodName: "SetAddressRules",
+			Handler:    _LocalService_SetAddressRules_Handler,
+		},
+		{
+			MethodName: "Quit",
+			Handler:    _LocalService_Quit_Handler,
 		},
 		{
 			MethodName: "Diagnose",

@@ -7,7 +7,8 @@ syntax = "proto3";
 // addresses are the overlay's, and what failed is named from fixed
 // vocabularies. The exceptions: Diagnose's host parts, root's only, and
 // what a caller hands in or passes on to the admin app, sealed or not:
-// Join's link, HandInMap's map, a WaitingRequest.
+// Join's link, HandInMap's map, a WaitingRequest, the member's own
+// AddressRules.
 //
 // Who may call what is the service's: the socket's directory admits root
 // and the `thinkpol` group; every call checks the caller's credentials
@@ -58,6 +59,46 @@ service LocalService {
   // past the kill switch too (as do link-local and multicast addresses),
   // stored and in effect as SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
   rpc SetAllowLAN(SetAllowLANRequest) returns (SetAllowLANResponse);
+  // SetRouteScope sets what a device takes into the tunnel: everything but
+  // what the rules send direct, or the space's own machines alone (the
+  // desktop app's Tunnel and LAN). Stored in the device's preferences, over
+  // config.json's mode, and in effect once it returns; a device that is
+  // connected stays so, with a short break. INVALID_ARGUMENT
+  // "unknown_route_scope"; FAILED_PRECONDITION "no_exit" for
+  // ROUTE_SCOPE_ALL where Status.exits is empty, "server_mode" on a server.
+  rpc SetRouteScope(SetRouteScopeRequest) returns (SetRouteScopeResponse);
+  // SetExit picks one of Status.exits to stand in for the device's usual exit:
+  // in the space's default rule, the presets and the member's address rules.
+  // The space's other rules keep their chain. Empty: the space's choice.
+  // Stored and in effect as SetSplitTunnel. A picked exit that
+  // the space no longer offers gives way to the space's choice until it is
+  // offered again. INVALID_ARGUMENT "unknown_exit"; FAILED_PRECONDITION
+  // "server_mode" on a server.
+  rpc SetExit(SetExitRequest) returns (SetExitResponse);
+  // SetTransport puts a transport ahead of the others on the device's links to
+  // a relay; the others still take over when it fails. Empty: the space's
+  // order. Stored, and in effect at once. INVALID_ARGUMENT "unknown_node",
+  // "unknown_transport"; FAILED_PRECONDITION "fallback_only" for one the space
+  // keeps for when the others fail, "server_mode" on a server.
+  rpc SetTransport(SetTransportRequest) returns (SetTransportResponse);
+  // SetAddressRules replaces the device's own rules for addresses, which go
+  // ahead of the split tunnel's; the first that matches decides. Stored and in
+  // effect as SetSplitTunnel. INVALID_ARGUMENT "bad_address_rule" (not a
+  // prefix, an unspecified action, or more than 1024); FAILED_PRECONDITION
+  // "server_mode" on a server.
+  rpc SetAddressRules(SetAddressRulesRequest) returns (SetAddressRulesResponse);
+  // Quit turns the kill switch off, takes the data plane down and ends the
+  // service, which then stays down until someone starts it or the machine
+  // restarts. It returns once traffic goes direct, just before the end; when
+  // it fails the service runs on. Started again in the same boot, the service
+  // doesn't connect. FAILED_PRECONDITION "server_mode" on a server.
+  //
+  // Starting it needs no root either. On macOS and Linux the system keeps a
+  // socket for the group while the service is down,
+  // /private/var/run/org.thinkpol.start.sock and /run/thinkpol-start.sock:
+  // connecting to it starts the service, and what can be read from it until
+  // it closes is "ok" or why not. On Windows the group may start the service.
+  rpc Quit(QuitRequest) returns (QuitResponse);
   // TailLogs sends the agent's in-memory log: the last lines, then, when
   // following, every new line until the client goes away or the service
   // stops. Root only: debug lines may quote the map.
@@ -89,8 +130,7 @@ service LocalService {
   // changes nothing, its name and switches included; another one replaces it. INVALID_ARGUMENT "bad_link",
   // "nothing_asked" (neither the overlay nor the tunnel) or "bad_name";
   // FAILED_PRECONDITION "already_in_space", "server_mode" or
-  // "config_differs" (the machine's config.json has another mode than the
-  // tunnel switch asks for, or lacks the link's transport).
+  // "config_differs" (the machine's config.json lacks the link's transport).
   rpc Join(JoinRequest) returns (JoinResponse);
   // WatchJoin sends how the joining goes at once, then on every change; it
   // ends after a state that is final, or when the service stops.
@@ -143,6 +183,8 @@ message JoinRequest {
   bool overlay = 3;
   // Internet traffic through the space.
   bool tunnel = 4;
+  // The kill switch, on once the machine has joined; ignored without tunnel.
+  bool kill_switch = 5;
 }
 
 message JoinResponse {
@@ -249,6 +291,46 @@ message SetAllowLANRequest {
 message SetAllowLANResponse {
   Status status = 1;
 }
+
+message SetRouteScopeRequest {
+  RouteScope route_scope = 1;
+}
+
+message SetRouteScopeResponse {
+  Status status = 1;
+}
+
+message SetExitRequest {
+  // An Exit's name.
+  string exit = 1;
+}
+
+message SetExitResponse {
+  Status status = 1;
+}
+
+message SetTransportRequest {
+  // A Relay's node_id.
+  string node_id = 1;
+  string transport = 2;
+}
+
+message SetTransportResponse {
+  Status status = 1;
+}
+
+message SetAddressRulesRequest {
+  // All of them, in order.
+  repeated AddressRule rules = 1;
+}
+
+message SetAddressRulesResponse {
+  Status status = 1;
+}
+
+message QuitRequest {}
+
+message QuitResponse {}
 
 message TailLogsRequest {
   // The last lines to send first; 0 sends 100.
@@ -694,8 +776,8 @@ message Status {
   // The running agent's version, as `thinkpol version` prints it: after
   // `thinkpol service update`, the installed binary's.
   string agent_version = 20;
-  // What a device's route table takes into the tunnel, by config.json's
-  // mode, tunnel or network; unspecified on a server.
+  // What a device's route table takes into the tunnel: the member's choice,
+  // else config.json's mode, tunnel or network; unspecified on a server.
   RouteScope route_scope = 21;
   // Which of a device's relays answer, while its data plane is up.
   Reach reach = 22;
@@ -704,6 +786,57 @@ message Status {
   string data_plane_error = 23;
   // The transports that are programs of their own, as the service started with them.
   repeated TransportProgram programs = 24;
+  // The active space's name; empty where the map gives none.
+  string space_name = 25;
+  // What a device's member may pick from (SetExit), the space's own choice
+  // first; empty where the space sends the device's internet traffic nowhere.
+  repeated Exit exits = 26;
+  // The one in use: the member's, else the space's.
+  string exit = 27;
+  // A device's own rules for addresses, as SetAddressRules stored them.
+  repeated AddressRule address_rules = 28;
+  // The nodes a device links to itself, whether or not it is connected; how
+  // each link does is DataPlane.neighbors', by node_id.
+  repeated Relay relays = 29;
+}
+
+// Exit is a way out to the internet.
+message Exit {
+  // Its chain's name in the space.
+  string name = 1;
+}
+
+// Relay is a node the device links to itself.
+message Relay {
+  string node_id = 1;
+  // As in Reach.via.
+  string name = 2;
+  // In the order they are tried.
+  repeated RelayTransport transports = 3;
+  // The one the member put first; empty for the space's order.
+  string picked = 4;
+}
+
+message RelayTransport {
+  string transport = 1;
+  // The space keeps it for when the others fail: SetTransport refuses it.
+  bool fallback_only = 2;
+}
+
+// AddressRule is a device's own `prefix, action`.
+message AddressRule {
+  // An address or a prefix; the status has it as a prefix in canonical form.
+  string prefix = 1;
+  AddressAction action = 2;
+}
+
+enum AddressAction {
+  ADDRESS_ACTION_UNSPECIFIED = 0;
+  // Around the tunnel.
+  ADDRESS_ACTION_DIRECT = 1;
+  // Through the exit in use.
+  ADDRESS_ACTION_TUNNEL = 2;
+  ADDRESS_ACTION_BLOCK = 3;
 }
 
 message TransportProgram {
@@ -737,9 +870,9 @@ message KillSwitch {
   // The host holds what is meant (in place, or rightly not); error says
   // why not: "apply_failed", "remove_failed", "unsupported",
   // "not_applied" (the agent hasn't put it as meant yet: it is starting,
-  // or leaves the host alone while its map makes it a server), or
-  // "overlay_routes" (it is on, but the device routes the overlay alone,
-  // where it is never applied).
+  // or leaves the host alone while its map makes it a server). A device that
+  // routes the overlay alone keeps the toggle and never applies it: on, not
+  // active, and no error.
   bool enforced = 4;
   string error = 5;
   // The subnets allow-LAN sends direct now, on whether the kill switch is or

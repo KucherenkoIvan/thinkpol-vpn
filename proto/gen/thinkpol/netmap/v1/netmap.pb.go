@@ -918,8 +918,12 @@ func (x *Chain) GetExit() []byte {
 type RulePresets struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A geoip blob name, e.g. a country code.
-	Domestic      string `protobuf:"bytes,1,opt,name=domestic,proto3" json:"domestic,omitempty"`
-	Chain         string `protobuf:"bytes,2,opt,name=chain,proto3" json:"chain,omitempty"`
+	Domestic string `protobuf:"bytes,1,opt,name=domestic,proto3" json:"domestic,omitempty"`
+	Chain    string `protobuf:"bytes,2,opt,name=chain,proto3" json:"chain,omitempty"`
+	// The section's chains the device's member may put in place of `chain`,
+	// there and in the default rule, `chain` itself first; empty where the
+	// device has no way out.
+	Exits         []string `protobuf:"bytes,3,rep,name=exits,proto3" json:"exits,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -966,6 +970,13 @@ func (x *RulePresets) GetChain() string {
 		return x.Chain
 	}
 	return ""
+}
+
+func (x *RulePresets) GetExits() []string {
+	if x != nil {
+		return x.Exits
+	}
+	return nil
 }
 
 type NodeSettings struct {
@@ -1547,7 +1558,10 @@ type Endpoint struct {
 	LinkMtu uint32 `protobuf:"varint,6,opt,name=link_mtu,json=linkMtu,proto3" json:"link_mtu,omitempty"`
 	// What to dial the same address with while the far end still has the map
 	// before the credential changed.
-	Previous      *PreviousCredential `protobuf:"bytes,7,opt,name=previous,proto3" json:"previous,omitempty"`
+	Previous *PreviousCredential `protobuf:"bytes,7,opt,name=previous,proto3" json:"previous,omitempty"`
+	// The device's member may not put it first. It comes after the endpoints
+	// that aren't.
+	FallbackOnly  bool `protobuf:"varint,8,opt,name=fallback_only,json=fallbackOnly,proto3" json:"fallback_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1629,6 +1643,13 @@ func (x *Endpoint) GetPrevious() *PreviousCredential {
 		return x.Previous
 	}
 	return nil
+}
+
+func (x *Endpoint) GetFallbackOnly() bool {
+	if x != nil {
+		return x.FallbackOnly
+	}
+	return false
 }
 
 // PreviousCredential is what a link's credential was before the latest
@@ -2259,10 +2280,11 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\x05chain\x18\x04 \x01(\tR\x05chain\"/\n" +
 	"\x05Chain\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04exit\x18\x02 \x01(\fR\x04exit\"?\n" +
+	"\x04exit\x18\x02 \x01(\fR\x04exit\"U\n" +
 	"\vRulePresets\x12\x1a\n" +
 	"\bdomestic\x18\x01 \x01(\tR\bdomestic\x12\x14\n" +
-	"\x05chain\x18\x02 \x01(\tR\x05chain\"\xc6\x01\n" +
+	"\x05chain\x18\x02 \x01(\tR\x05chain\x12\x14\n" +
+	"\x05exits\x18\x03 \x03(\tR\x05exits\"\xc6\x01\n" +
 	"\fNodeSettings\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\fR\x02id\x12\x1d\n" +
 	"\n" +
@@ -2295,7 +2317,7 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\tfirst_hop\x18\x01 \x01(\fR\bfirstHop\"V\n" +
 	"\x04Link\x12\x12\n" +
 	"\x04peer\x18\x01 \x01(\fR\x04peer\x12:\n" +
-	"\tendpoints\x18\x02 \x03(\v2\x1c.thinkpol.netmap.v1.EndpointR\tendpoints\"\xf7\x01\n" +
+	"\tendpoints\x18\x02 \x03(\v2\x1c.thinkpol.netmap.v1.EndpointR\tendpoints\"\x9c\x02\n" +
 	"\bEndpoint\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x1e\n" +
@@ -2305,7 +2327,8 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\bsettings\x18\x04 \x01(\fR\bsettings\x12\x18\n" +
 	"\ashaping\x18\x05 \x01(\fR\ashaping\x12\x19\n" +
 	"\blink_mtu\x18\x06 \x01(\rR\alinkMtu\x12B\n" +
-	"\bprevious\x18\a \x01(\v2&.thinkpol.netmap.v1.PreviousCredentialR\bprevious\"f\n" +
+	"\bprevious\x18\a \x01(\v2&.thinkpol.netmap.v1.PreviousCredentialR\bprevious\x12#\n" +
+	"\rfallback_only\x18\b \x01(\bR\ffallbackOnly\"f\n" +
 	"\x12PreviousCredential\x12\x1e\n" +
 	"\n" +
 	"credential\x18\x01 \x01(\fR\n" +
