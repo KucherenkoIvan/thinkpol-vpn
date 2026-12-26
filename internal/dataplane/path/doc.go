@@ -229,7 +229,7 @@
 // suspect at once.
 //
 // Idle: a link without an answer for I, drawn per wait from its
-// transport's range ([Options.Idle]: 8–24 s on reality, 5–14 s on udp),
+// transport's range ([LinkOptions]: by default 8–24 s on reality, 5–14 s on udp),
 // turns suspect: one exchange per drawn wait, a dead idle link found
 // within I + T. A link is up from its first answer until it closes.
 // [Counters] counts liveness's own frames, probes, replies and close
@@ -249,11 +249,12 @@
 //
 // D is this end's shaping delay (transport.Shaping.MaxDelay), from the
 // dial config or, on an accepted link, the link itself, doubled: the far
-// end's isn't known here and is taken to be the same. Today's transports
-// refuse delay shaping, so D is 0 on them.
+// end's isn't known here and is taken to be the same. Added to it is the
+// transport's wakeup limit ([LinkOptions]). Today's transports refuse delay
+// shaping and have no wakeup limit by default, so D is 0 on them.
 //
 // A link never answered probes every 2 s, whatever else it writes, and
-// closes after [Options.DialTimeout] (6 s by default). [Node.Neighbors]
+// closes after [Options.DialTimeout] (6 s by default) and the wakeup limit. [Node.Neighbors]
 // lists a dialed node that never gave a link as down once a dial attempt
 // has failed (as with no route) or DialTimeout has passed since the dial
 // started, whichever comes first, so a dial that

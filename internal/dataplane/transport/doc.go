@@ -59,8 +59,8 @@
 // # Dialing and listening
 //
 // A [Dialer] opens a link to an endpoint with the [DialConfig] the map gives
-// for that link. Endpoints are IP literals: the controller resolves names,
-// nodes never do at dial time. Dial may return before the far end has seen
+// for that link. Endpoints are IP literals, or empty (below): the controller resolves
+// names, nodes never do at dial time. Dial may return before the far end has seen
 // anything (datagram transports have no handshake); a dial with a
 // credential the far end doesn't accept either fails or yields a link that
 // never delivers.
@@ -110,7 +110,8 @@
 //
 // Endpoints and listener addresses in the map are IP literals: the
 // controller resolves names, and nodes never ask DNS at dial time, past
-// the tunnel. Transports may rely on clocks: nodes' clocks must agree
+// the tunnel. A transport that finds its way by its settings alone has
+// none; its own check decides, and udp and reality refuse. Transports may rely on clocks: nodes' clocks must agree
 // within five minutes ([MaxClockSkew]), and a transport that seals a send
 // time checks it with [FreshUnix] (udp drops datagrams sealed further than
 // that from its own clock), or with [FreshWithin] for a narrower window.

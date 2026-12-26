@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
@@ -213,7 +214,7 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 	cfg.LinkOptions = map[string]path.LinkOptions{}
 	for name, t := range r.Transports {
 		cfg.LinkOptions[name] = path.LinkOptions{
-			Timing:     transport.Timing{AnswerSlack: t.AnswerSlack, IdleMin: t.IdleCheck.Min, IdleMax: t.IdleCheck.Max},
+			Timing:     transport.Timing{WakeupLimit: time.Duration(t.WakeupLimitSeconds) * time.Second, IdleCheckMin: t.IdleCheck.Min, IdleCheckMax: t.IdleCheck.Max},
 			LossRedial: path.LossRedial{Off: t.Redial.Off, MinWait: t.Redial.MinWait, MaxPerHour: t.Redial.MaxAttemptsH},
 		}
 	}

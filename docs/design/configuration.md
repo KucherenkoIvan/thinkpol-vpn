@@ -92,7 +92,9 @@ A server's:
 | `server.egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit's resolvers; asked by `server.egress.interface` when that is set, so one on the server's own network then doesn't answer |
 | `transports.reality` | object | `{}` | absent: forbidden | listing it allows `reality` |
 | `transports.udp` | object | `{}` | absent: forbidden | listing it allows `udp` |
-| `transports.reality.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | core's; only `reality` can tell that a link is degraded: `min_wait` 10 s to 1 h, `max_attempts_h` 1 to 60 |
+| `transports.<name>.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | core's; only `reality` can tell that a link is degraded: `min_wait` 10 s to 1 h, `max_attempts_h` 1 to 60 |
+| `transports.<name>.wakeup_limit_seconds` | int | `8` | the transport's: 0 for `udp` and `reality` | 0 to 30: how much longer than usual an answer may take before core counts the link as dead, and a dial as failed. A dead link is found that much later. Set it alike at both ends: with different values the end with the lower one closes links the other would keep |
+| `transports.<name>.idle_check` | object | `{ "min": "1m", "max": "2m" }` | the transport's: `{ "min": "5s", "max": "14s" }` for `udp`, `{ "min": "8s", "max": "24s" }` for `reality` | an idle link is checked after a wait drawn from this range: each 5 s to 10 min, `min` not above `max`. A dead idle link is found that much later. Set it alike at both ends: with different values the link is checked as often as the shorter range says. `udp` behind a NAT needs a check before the NAT forgets the mapping |
 | `transports.<name>.options` | object | `{}` | `{}` | the plugin's own keys, validated by the plugin |
 | `transports.reality.options.connect_timeout` | duration | `"2s"` | `"2s"` | 500 ms to under 6 s (the dial's own timeout) |
 | `transports.reality.options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304 |
@@ -100,7 +102,7 @@ A server's:
 | `transports.reality.options.coalesce` | bool | `false` | `true` | writes queued frames as full records (TP-304) |
 | `transports.udp.options.max_send_mtu` | int | `1420` | 0: no cap | 0, or 756–65535, IPv6 terms (an IPv4 path MTU plus 20). A cap on what the map gives the link, else on 1460: it never raises either (the map's `link_mtu` does). Caps the outer datagrams of `udp` links only, and only what this node sends (RR70) |
 
-**Refused at start (exit 78):** a section of the other mode, no transport listed, a server with no role, `device.defaults.kill_switch: true` in `network` mode.
+**Refused at start (exit 78):** a section of the other mode, no transport listed or one this build doesn't have, a server with no role, `device.defaults.kill_switch: true` in `network` mode.
 
 **`network` mode** takes only the space's own network into the tunnel ([routing](routing.md)): the rules and the split tunnel route nothing, and there is no kill switch or IPv6 guard. A stored `kill_switch` that is on isn't enforced there, and the status says so.
 

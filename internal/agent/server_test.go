@@ -228,7 +228,7 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	links := map[string]path.LinkOptions{"reality": {
-		Timing:     transport.Timing{AnswerSlack: 8 * time.Second, IdleMin: time.Minute, IdleMax: 2 * time.Minute},
+		Timing:     transport.Timing{WakeupLimit: 8 * time.Second, IdleCheckMin: time.Minute, IdleCheckMax: 2 * time.Minute},
 		LossRedial: path.LossRedial{Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2},
 	}}
 	cfg := serverConfig(s.nodeDir(t, s.a, 1))

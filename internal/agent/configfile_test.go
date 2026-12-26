@@ -130,7 +130,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 				continue
 			}
 			_, def := f.Tag.Lookup("default")
-			def = def || strings.HasPrefix(prefix, "transports.") && ft == durationType // the transport's own
+			def = def || strings.HasPrefix(prefix, "transports.") && (ft == durationType || name == "wakeup_limit_seconds") // the transport's own
 			switch {
 			case ft.Kind() == reflect.Struct:
 				if ft == reflect.TypeFor[Redial]() {
@@ -294,10 +294,10 @@ func TestConfigPrecedence(t *testing.T) {
 
 // A transport's timings come from the config, or else from the transport.
 func TestATransportsTimingsAreItsLinks(t *testing.T) {
-	timing := func(slack, lo, hi time.Duration) transport.Timing {
-		return transport.Timing{AnswerSlack: slack, IdleMin: lo, IdleMax: hi}
+	timing := func(wakeup, lo, hi time.Duration) transport.Timing {
+		return transport.Timing{WakeupLimit: wakeup, IdleCheckMin: lo, IdleCheckMax: hi}
 	}
-	const file = `{"mode": "tunnel", "transports": {"reality": {}, "udp": {"answer_slack": "8s", "idle_check": {"max": "1m"}}}}`
+	const file = `{"mode": "tunnel", "transports": {"reality": {}, "udp": {"wakeup_limit_seconds": 8, "idle_check": {"max": "1m"}}}}`
 	for name, tc := range map[string]struct {
 		file         string
 		args         []string
@@ -305,7 +305,7 @@ func TestATransportsTimingsAreItsLinks(t *testing.T) {
 	}{
 		"the transports' own": {`{"mode": "tunnel", "transports": {"reality": {}, "udp": {}}}`, nil, timing(0, 8*time.Second, 24*time.Second), timing(0, 5*time.Second, 14*time.Second)},
 		"the file's":          {file, nil, timing(0, 8*time.Second, 24*time.Second), timing(8*time.Second, 5*time.Second, time.Minute)},
-		"the flags'": {file, []string{"-transports.udp.answer-slack", "30s", "-transports.udp.idle-check.min", "10m", "-transports.udp.idle-check.max", "10m"},
+		"the flags'": {file, []string{"-transports.udp.wakeup-limit-seconds", "30", "-transports.udp.idle-check.min", "10m", "-transports.udp.idle-check.max", "10m"},
 			timing(0, 8*time.Second, 24*time.Second), timing(30*time.Second, 10*time.Minute, 10*time.Minute)},
 	} {
 		got := mustResolve(t, tc.file, tc.args...).LinkOptions
@@ -314,18 +314,14 @@ func TestATransportsTimingsAreItsLinks(t *testing.T) {
 		}
 	}
 	// The keys' bounds are the ones every transport is held to.
-	bounds := map[string][2]time.Duration{
-		"answer_slack": {0, transport.MaxAnswerSlack}, "idle_check.min": {transport.MinIdle, transport.MaxIdle}, "idle_check.max": {transport.MinIdle, transport.MaxIdle},
+	idle := [2]string{transport.MinIdleCheck.String(), transport.MaxIdleCheck.String()}
+	bounds := map[string][2]string{
+		"wakeup_limit_seconds": {"0", fmt.Sprint(transport.MaxWakeupLimit.Seconds())}, "idle_check.min": idle, "idle_check.max": idle,
 	}
 	for _, k := range configKeys() {
 		b, ok := bounds[strings.TrimPrefix(k.path, "transports."+k.transport+".")]
-		if !ok {
-			continue
-		}
-		for tag, want := range map[string]time.Duration{"min": b[0], "max": b[1]} {
-			if got, err := time.ParseDuration(k.field.Tag.Get(tag)); err != nil || got != want {
-				t.Errorf("key %s: %s %v, want %v", k.path, tag, got, want)
-			}
+		if got := [2]string{k.field.Tag.Get("min"), k.field.Tag.Get("max")}; ok && got != b {
+			t.Errorf("key %s: bounds %v, want %v", k.path, got, b)
 		}
 	}
 }
@@ -344,8 +340,9 @@ func TestConfigFileIsStrict(t *testing.T) {
 		"unknown nested key":        {`{"mode": "tunnel", "dns": {"upstreams": []}, "transports": {"udp": {}}}`, `unknown key "dns.upstreams"`},
 		"unknown transport":         {`{"mode": "tunnel", "transports": {"tls": {}}}`, `unknown key "transports.tls": this build has reality, udp`},
 		"unknown redial key":        {`{"mode": "tunnel", "transports": {"reality": {"redial": {"wait": "1m"}}}}`, `unknown key "transports.reality.redial.wait"`},
-		"slack too long":            {`{"mode": "tunnel", "transports": {"udp": {"answer_slack": "31s"}}}`, `key "transports.udp.answer_slack": "31s": want a duration from 0s to 30s`},
-		"slack below zero":          {`{"mode": "tunnel", "transports": {"udp": {"answer_slack": "-1s"}}}`, `key "transports.udp.answer_slack": "-1s": want a duration from 0s to 30s`},
+		"wakeup limit too long":     {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": 31}}}`, `key "transports.udp.wakeup_limit_seconds": "31": want a whole number from 0 to 30`},
+		"wakeup limit below zero":   {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": -1}}}`, `key "transports.udp.wakeup_limit_seconds": "-1": want a whole number from 0 to 30`},
+		"wakeup limit with a unit":  {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": "8s"}}}`, `key "transports.udp.wakeup_limit_seconds": want `},
 		"idle check too often":      {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"min": "4s"}}}}`, `key "transports.udp.idle_check.min": "4s": want a duration from 5s to 10m0s`},
 		"idle check too rare":       {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"max": "11m"}}}}`, `key "transports.udp.idle_check.max": "11m": want a duration from 5s to 10m0s`},
 		"idle check upside down":    {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"min": "1m"}}}}`, `key "transports.udp.idle_check": min 1m0s is above max 14s`},

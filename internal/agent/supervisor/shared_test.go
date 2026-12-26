@@ -1446,7 +1446,7 @@ func (lineTransport) Name() string                   { return "line" }
 func (lineTransport) Dialer() transport.Dialer       { return nil }
 func (lineTransport) Overhead(transport.Shaping) int { return 0 }
 func (lineTransport) DefaultTiming() transport.Timing {
-	return transport.Timing{IdleMin: transport.MinIdle, IdleMax: transport.MinIdle}
+	return transport.Timing{IdleCheckMin: transport.MinIdleCheck, IdleCheckMax: transport.MinIdleCheck}
 }
 func (lineTransport) Configure(json.RawMessage) error                  { return nil }
 func (lineTransport) Network() string                                  { return "tcp" }

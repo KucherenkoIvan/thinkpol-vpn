@@ -108,7 +108,7 @@ func newTransportConfig(name string) *TransportConfig {
 	c := newEntry(reflect.TypeFor[*TransportConfig]()).Interface().(*TransportConfig)
 	if t, ok := buildTransports().Get(name); ok {
 		d := t.DefaultTiming()
-		c.AnswerSlack, c.IdleCheck = d.AnswerSlack, IdleCheck{d.IdleMin, d.IdleMax}
+		c.WakeupLimitSeconds, c.IdleCheck = int(d.WakeupLimit/time.Second), IdleCheck{d.IdleCheckMin, d.IdleCheckMax}
 	}
 	return c
 }
@@ -118,15 +118,15 @@ func newTransportConfig(name string) *TransportConfig {
 type TransportConfig struct {
 	Redial Redial `json:"redial" default:"on" help:"off, or on: a link its transport reports degraded redials its endpoint within the limits below"`
 	// These two are its transport.Timing: the defaults are the transport's.
-	AnswerSlack time.Duration   `json:"answer_slack" min:"0s" max:"30s" help:"how much longer than on any network an answer may take before the link counts as dead, 0s to 30s; the same at both ends of a link"`
-	IdleCheck   IdleCheck       `json:"idle_check"`
-	Options     json.RawMessage `json:"options" default:"{}" help:"the transport's own options (its package's doc), a JSON object over the file's, key by key"`
+	WakeupLimitSeconds int             `json:"wakeup_limit_seconds" min:"0" max:"30" help:"how much longer than usual an answer may take before the link counts as dead, 0 to 30 seconds; the same at both ends of a link"`
+	IdleCheck          IdleCheck       `json:"idle_check"`
+	Options            json.RawMessage `json:"options" default:"{}" help:"the transport's own options (its package's doc), a JSON object over the file's, key by key"`
 }
 
 // IdleCheck's min isn't above its max (FileConfig.check).
 type IdleCheck struct {
-	Min time.Duration `json:"min" min:"5s" max:"10m" help:"the shortest wait before an idle link is checked, 5s to 10m"`
-	Max time.Duration `json:"max" min:"5s" max:"10m" help:"the longest wait before an idle link is checked, 5s to 10m"`
+	Min time.Duration `json:"min" min:"5s" max:"10m0s" help:"the shortest wait before an idle link is checked, 5s to 10m"`
+	Max time.Duration `json:"max" min:"5s" max:"10m0s" help:"the longest wait before an idle link is checked, 5s to 10m"`
 }
 
 func (c TransportConfig) MarshalJSON() ([]byte, error) {
@@ -135,11 +135,11 @@ func (c TransportConfig) MarshalJSON() ([]byte, error) {
 		Max string `json:"max"`
 	}
 	return json.Marshal(struct {
-		Redial      Redial          `json:"redial"`
-		AnswerSlack string          `json:"answer_slack"`
-		IdleCheck   idle            `json:"idle_check"`
-		Options     json.RawMessage `json:"options"`
-	}{c.Redial, c.AnswerSlack.String(), idle{c.IdleCheck.Min.String(), c.IdleCheck.Max.String()}, c.Options})
+		Redial             Redial          `json:"redial"`
+		WakeupLimitSeconds int             `json:"wakeup_limit_seconds"`
+		IdleCheck          idle            `json:"idle_check"`
+		Options            json.RawMessage `json:"options"`
+	}{c.Redial, c.WakeupLimitSeconds, idle{c.IdleCheck.Min.String(), c.IdleCheck.Max.String()}, c.Options})
 }
 
 // Redial is "off" or an object of its limits. In a flag, -<key> takes off or

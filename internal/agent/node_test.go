@@ -25,8 +25,8 @@ func testConfig(dir string) Config {
 	c.Connect, c.APISocket, c.RouteScope = true, "/run/thinkpol-api/api.sock", routetable.RouteScopeAll
 	redial := path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}
 	c.LinkOptions = map[string]path.LinkOptions{
-		"reality": {Timing: transport.Timing{IdleMin: 8 * time.Second, IdleMax: 24 * time.Second}, LossRedial: redial},
-		"udp":     {Timing: transport.Timing{IdleMin: 5 * time.Second, IdleMax: 14 * time.Second}, LossRedial: redial},
+		"reality": {Timing: transport.Timing{IdleCheckMin: 8 * time.Second, IdleCheckMax: 24 * time.Second}, LossRedial: redial},
+		"udp":     {Timing: transport.Timing{IdleCheckMin: 5 * time.Second, IdleCheckMax: 14 * time.Second}, LossRedial: redial},
 	}
 	c.Allowed = everything
 	return c

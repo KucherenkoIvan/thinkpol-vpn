@@ -72,6 +72,7 @@ func during(d time.Duration, each func()) {
 type fabric struct {
 	t       *testing.T
 	tr      *memory.Network
+	slow    *memory.Network // for the endpoints of the transport "slow"
 	opts    path.Options
 	changed chan struct{} // a node's links changed (path.Options.OnLinks)
 
@@ -203,7 +204,7 @@ func (f *fabric) dial(from, to string) {
 	a := f.node(from)
 	a.table.Links = append(a.table.Links, path.Link{Node: id(to), Endpoints: []path.Endpoint{{
 		Transport: memory.Name,
-		Dialer:    silenceable{f: f, from: from, to: to},
+		Dialer:    silenceable{f: f, from: from, to: to, tr: f.tr},
 		Address:   to,
 		Config:    transport.DialConfig{Credential: secret},
 	}}})
@@ -365,10 +366,11 @@ func exchange(a, b *rawBind, toB conn.Endpoint, msg []byte) (aHop, bHop string) 
 type silenceable struct {
 	f        *fabric
 	from, to string
+	tr       *memory.Network
 }
 
 func (d silenceable) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
-	l, err := d.f.tr.Dial(ctx, endpoint, cfg)
+	l, err := d.tr.Dial(ctx, endpoint, cfg)
 	if err != nil {
 		return nil, err
 	}

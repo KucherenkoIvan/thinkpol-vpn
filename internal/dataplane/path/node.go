@@ -50,7 +50,7 @@ type Options struct {
 	// T = 2·ControlHold + D + R for an answer before it is closed.
 	ControlHold time.Duration
 	// DialTimeout is how long a dial, and a link that was never answered, may
-	// take, besides the transport's slack (default DefaultDialTimeout).
+	// take, besides the transport's wakeup limit (default DefaultDialTimeout).
 	DialTimeout time.Duration
 	// Rand, for tests, is where every link's draws come from. A Rand that fails
 	// panics.

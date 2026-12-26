@@ -227,7 +227,7 @@ func TestNodeKeysNeverPrint(t *testing.T) {
 func TestWorkerConfigRoundTrip(t *testing.T) {
 	s := newTestSpace(t)
 	links := map[string]path.LinkOptions{"reality": {
-		Timing:     transport.Timing{AnswerSlack: 8 * time.Second, IdleMin: time.Minute, IdleMax: 2 * time.Minute},
+		Timing:     transport.Timing{WakeupLimit: 8 * time.Second, IdleCheckMin: time.Minute, IdleCheckMax: 2 * time.Minute},
 		LossRedial: path.LossRedial{Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2},
 	}}
 	c := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 3), Interface: "tp0",

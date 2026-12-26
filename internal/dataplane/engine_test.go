@@ -681,3 +681,50 @@ func TestANodeReachesItsOwnAddresses(t *testing.T) {
 		}
 	})
 }
+
+// pigeon is a transport that needs no address: its settings say where to go. Its
+// listener has no address either.
+type pigeon struct{ transport.Transport }
+
+func (pigeon) Name() string               { return "pigeon" }
+func (p pigeon) Dialer() transport.Dialer { return p }
+
+func (p pigeon) CheckEndpoint(endpoint string, cfg transport.DialConfig) error {
+	if endpoint != "" {
+		return fmt.Errorf("pigeon: address %q", endpoint)
+	}
+	return p.Transport.CheckEndpoint(string(cfg.Settings), cfg)
+}
+
+func (p pigeon) Dial(ctx context.Context, _ string, cfg transport.DialConfig) (transport.Link, error) {
+	return p.Transport.Dialer().Dial(ctx, string(cfg.Settings), cfg)
+}
+
+// Two nodes talk over a transport neither end has an address for, last in the
+// map's order, once the first endpoint is gone.
+func TestALinkWithoutAnAddress(t *testing.T) {
+	net := memory.NewNetwork(memory.Datagram)
+	birds := pigeon{memory.NewNetwork(memory.Datagram)}
+	a, s := newSpaceNode("a", 1, ""), newSpaceNode("s", 2, "192.0.2.1:4500")
+	link(a, s)
+	peer(a, s, s)
+	peer(s, a, a)
+	eps := &a.section.Links[0].Endpoints
+	*eps = append(*eps, netmap.Endpoint{Transport: "pigeon", Credential: secret(a, s), Settings: []byte("the loft")})
+	(*eps)[0].Address = netip.MustParseAddrPort("192.0.2.9:4500") // nobody there
+	s.section.Inbound = append(s.section.Inbound, netmap.InboundLink{Peer: a.id, Transport: "pigeon", Credential: secret(a, s)})
+	a.more, s.more = []transport.Transport{birds}, []transport.Transport{birds}
+	s.start(t, net)
+	l, err := birds.Listen(context.Background(), transport.ListenConfig{Address: "the loft"}, transport.Admission{Peers: s.engine.Inbound("pigeon")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan struct{})
+	go func() { defer close(served); _ = s.engine.Serve("pigeon", l) }()
+	t.Cleanup(func() { _ = l.Close(); <-served })
+	a.start(t, net)
+	ping(t, a, s.v4)
+	if st := a.engine.Status(); len(st.Skipped) != 0 || st.Neighbors[0].Links[0].Transport != "pigeon" {
+		t.Errorf("status %+v", st)
+	}
+}

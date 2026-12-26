@@ -10,6 +10,7 @@ How a node judges its links and when it moves to another connection. Approved (o
 type Transport interface {
 	Name() string
 	Configure(options json.RawMessage) error // transports.<name>.options; the plugin validates
+	DefaultTiming() Timing // wakeup_limit_seconds and idle_check where the config sets none
 	Dialer() Dialer
 	Listen(ctx context.Context, cfg ListenConfig, a Admission) (Listener, error)
 }
@@ -25,7 +26,8 @@ type Link interface {
 - Core asks the health of the link it dialed and that carries the traffic, every 2 s; never an accepted link's.
 - `reality` reports `degraded: loss` ([when](path-liveness.md#loss)), `udp` nothing: it can't see its loss. Neither reports `down` (RR75).
 - Every call is a small message, so it can cross a process boundary later.
-- Where core still knows its transports: the idle range is a table keyed by the name `reality`, and core acts on the unsent bound a link returns.
+- **An endpoint or a listener may have no address:** the transport's `CheckEndpoint` and `Listen` decide; `udp` and `reality` refuse.
+- Where core still knows its transports: core acts on the unsent bound a link returns, and the map's check, which has no transports to ask, knows `udp` and `reality` by name (`linksettings.NeedsAddress`): only others may leave an address out.
 
 ## The endpoint rule and cooldowns
 
@@ -48,9 +50,11 @@ In `config.json` only; nothing of it is in the map. Core checks the file down to
 
 | Key | Type | Example | Default | Bounds, notes |
 |---|---|---|---|---|
-| `transports.reality.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | `reality` alone reports `degraded` |
+| `transports.<name>.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | `reality` alone reports `degraded` |
 | `….redial.min_wait` | duration | `"5m"` | `"2m"` | 10 s to 1 h |
 | `….redial.max_attempts_h` | int | `2` | `4` | 1 to 60, per neighbour |
+| `transports.<name>.wakeup_limit_seconds` | int | `8` | the transport's | 0 to 30 ([configuration](configuration.md)) |
+| `transports.<name>.idle_check` | object | `{ "min": "1m", "max": "2m" }` | the transport's | 5 s to 10 min |
 | `transports.<name>.options` | object | `{}` | `{}` | the plugin's own keys |
 | `reality` `options.connect_timeout` | duration | `"3s"` | `"2s"` | 500 ms to under 6 s |
 | `reality` `options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304 |

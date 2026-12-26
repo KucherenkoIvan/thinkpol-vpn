@@ -275,8 +275,7 @@ func (d *dialLoop) move(old *link, i int, why string) *link {
 	}
 	old.nb.moveTo(l, old)
 	n.opts.Log.Info("link moved", append(l.logAttrs(n.now()), "from_transport", old.transport, "from_endpoint", old.endpoint, "from_local_port", old.localPort, "why", why)...)
-	// What is still on its way over a slow link arrives.
-	t := time.NewTimer(overlap + max(n.slack(old.transport), n.slack(l.transport)))
+	t := time.NewTimer(overlap)
 	defer t.Stop()
 	select {
 	case <-t.C:

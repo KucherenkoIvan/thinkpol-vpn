@@ -80,8 +80,8 @@ func walkConfig() (keys []configKey, entries []grantEntry) {
 			}
 			if !isSection(ft) || ft == redialType {
 				def := f.Tag.Get("default")
-				if ft == durationType && def == "" {
-					def = reflect.ValueOf(newTransportConfig(transport)).Elem().FieldByIndex(index).Interface().(time.Duration).String()
+				if _, given := f.Tag.Lookup("default"); !given {
+					def = fmt.Sprint(reflect.ValueOf(newTransportConfig(transport)).Elem().FieldByIndex(index))
 				}
 				keys = append(keys, configKey{path: path, flag: flagName(path), field: f, def: def, index: index, entry: e, grant: g, transport: transport})
 			}

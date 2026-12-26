@@ -58,7 +58,7 @@ type Network struct {
 	mu        sync.Mutex
 	listeners map[string]*Listener
 	dials     atomic.Uint64
-	latency   time.Duration
+	latency   func() time.Duration // nil: none
 }
 
 var _ transport.Transport = (*Network)(nil)
@@ -75,6 +75,12 @@ func AcceptShaping() Option {
 // what an end wrote before it closed still reaches the other, and what was on
 // its way to an end that closed is lost.
 func Latency(d time.Duration) Option {
+	return VaryingLatency(func() time.Duration { return d })
+}
+
+// VaryingLatency is Latency with a d for each packet. A packet never overtakes
+// the one before it.
+func VaryingLatency(d func() time.Duration) Option {
 	return func(n *Network) { n.latency = d }
 }
 
@@ -90,7 +96,7 @@ func (n *Network) Name() string                   { return Name }
 func (n *Network) Dialer() transport.Dialer       { return n }
 func (n *Network) Overhead(transport.Shaping) int { return 0 }
 func (n *Network) DefaultTiming() transport.Timing {
-	return transport.Timing{IdleMin: 5 * time.Second, IdleMax: 14 * time.Second}
+	return transport.Timing{IdleCheckMin: 5 * time.Second, IdleCheckMax: 14 * time.Second}
 }
 
 func (n *Network) Configure(options json.RawMessage) error {
@@ -208,7 +214,7 @@ func (l *Listener) connect(ctx context.Context, local Addr, cred []byte) (transp
 	l.live = slices.DeleteFunc(l.live, func(le liveEnd) bool { return le.e.in.Closed() })
 	l.live = append(l.live, liveEnd{server, pl})
 	l.mu.Unlock()
-	if l.net.latency > 0 {
+	if l.net.latency != nil {
 		client.startWire(l.net.latency)
 		server.startWire(l.net.latency)
 	}
@@ -329,7 +335,7 @@ type end struct {
 	other         *end         // nil for a dialer the listener didn't accept
 	camo          func([]byte) // where such a dialer's packets go
 	onClose       func()
-	latency       time.Duration
+	latency       func() time.Duration
 	wire          chan wired // to other, with Latency; nil without
 
 	in *transport.Inbox[[]byte]
@@ -346,7 +352,7 @@ type wired struct {
 	closing bool
 }
 
-func (e *end) startWire(d time.Duration) {
+func (e *end) startWire(d func() time.Duration) {
 	e.latency, e.wire = d, make(chan wired, linkQueue)
 	go e.carry()
 }
@@ -422,12 +428,12 @@ func (e *end) WritePacket(p []byte) error {
 		e.camo(c)
 	case e.wire != nil && e.sem == Datagram:
 		select {
-		case e.wire <- wired{p: c, due: time.Now().Add(e.latency)}:
+		case e.wire <- wired{p: c, due: time.Now().Add(e.latency())}:
 		default: // more on its way than a reader may fall behind: drop
 		}
 	case e.wire != nil:
 		select {
-		case e.wire <- wired{p: c, due: time.Now().Add(e.latency)}:
+		case e.wire <- wired{p: c, due: time.Now().Add(e.latency())}:
 		case <-e.in.Done():
 			return e.in.Err()
 		}
@@ -465,7 +471,7 @@ func (e *end) shut(reason error) {
 		return
 	}
 	// Don't block a closer that holds the listener's lock.
-	w := wired{due: time.Now().Add(e.latency), closing: true}
+	w := wired{due: time.Now().Add(e.latency()), closing: true}
 	go func() {
 		select {
 		case e.wire <- w:

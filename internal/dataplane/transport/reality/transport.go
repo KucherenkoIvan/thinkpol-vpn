@@ -13,9 +13,9 @@ import (
 
 // DefaultTiming's (docs/design/path-liveness.md, owner's decision 2).
 const (
-	DefaultAnswerSlack = 0
-	DefaultIdleMin     = 8 * time.Second
-	DefaultIdleMax     = 24 * time.Second
+	DefaultWakeupLimit  = 0
+	DefaultIdleCheckMin = 8 * time.Second
+	DefaultIdleCheckMax = 24 * time.Second
 )
 
 type Options struct {
@@ -96,7 +96,7 @@ func (t *Transport) Network() string { return "tcp" }
 func (t *Transport) Dialer() transport.Dialer { return t }
 
 func (t *Transport) DefaultTiming() transport.Timing {
-	return transport.Timing{AnswerSlack: DefaultAnswerSlack, IdleMin: DefaultIdleMin, IdleMax: DefaultIdleMax}
+	return transport.Timing{WakeupLimit: DefaultWakeupLimit, IdleCheckMin: DefaultIdleCheckMin, IdleCheckMax: DefaultIdleCheckMax}
 }
 
 func (t *Transport) Overhead(s transport.Shaping) int {
