@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: [C1, D2, D3, docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: "agent-exit"
+branch: "tp-372-exit-and-transports"
 ---
 
 ## Goal
@@ -33,3 +33,4 @@ In the lab, a connected device with two exits switches between them by the call 
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress — owner: agent-exit, branch: tp-372-exit-and-transports
