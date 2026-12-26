@@ -251,3 +251,27 @@ func TestAPickedExitIsTheDevices(t *testing.T) {
 		}
 	})
 }
+
+// The status names the exit that the rules in force use, not the first one offered.
+func TestTheExitInUseIsTheRules(t *testing.T) {
+	for _, c := range []struct {
+		name, splitTunnel, picked string
+		byDefault                 netmap.Action
+		want                      string
+	}{
+		{"the space keeps the internet out", "space", "", netmap.Direct, ""},
+		{"picked, but the space keeps the internet out", "space", "us", netmap.Direct, ""},
+		{"everything into the tunnel", "off", "", netmap.Direct, "nl"},
+		{"picked, everything into the tunnel", "off", "us", netmap.Direct, "us"},
+		{"the space's rules name another", "space", "", netmap.ToChain("de"), "de"},
+		{"picked over the space's rules", "space", "us", netmap.ToChain("de"), "us"},
+	} {
+		p := report{mode: ModeDevice, chosen: ruleChoice{c.splitTunnel, c.picked}, section: netmap.Section{
+			Rules:   []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: c.byDefault}},
+			Presets: netmap.RulePresets{Chain: "nl", Exits: []string{"nl", "us"}},
+		}}
+		if got := p.statusWith(nil).Exit; got != c.want {
+			t.Errorf("%s: exit %q, want %q", c.name, got, c.want)
+		}
+	}
+}

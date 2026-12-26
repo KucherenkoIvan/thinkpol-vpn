@@ -346,9 +346,11 @@
 // logged and connect-on-boot decides.
 //
 // A split tunnel or an exit chosen through the local API
-// ([Node.SetSplitTunnel], [Node.SetExit]) is taken by the goroutine that runs the data plane: it stores the choice
-// in [PreferencesFile], hands it to the engine ([dataplane.Engine.SetRules])
-// at once, and only then has Status show it. With no data plane running
+// ([Node.SetSplitTunnel], [Node.SetExit]) is taken by the goroutine that runs
+// the data plane: it stores the choice in [PreferencesFile], hands it to the
+// engine ([dataplane.Engine.SetRules]) at once, and only then has Status show
+// it. A transport ([Node.SetTransport]) goes the same way, but as an Apply,
+// whose failure is retried as a map's is and not returned. With no data plane running
 // (the node waits for a section, or stopped) it is stored and shown, and
 // the next start takes it (a stopped node says [ErrNotRunning], as a kill
 // switch toggle does): every start takes the stored preset as

@@ -3,6 +3,9 @@
 # runs: only a rule uses its chain, so no one may pick it.
 # Development tooling; the format is in `tpol-admin map spec`.
 
+space:
+  name: lab
+
 nodes:
   - name: server-nl
     kind: server

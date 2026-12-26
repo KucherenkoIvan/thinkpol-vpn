@@ -367,14 +367,17 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 	return s
 }
 
-// exit is the one in use with a choice of rules, "" where the map offers none.
+// exit is the chain the internet's traffic takes with a choice of rules, "" where the
+// rules send it around the tunnel or nowhere.
 func (p *report) exit(c ruleChoice) string {
-	exits := p.section.Presets.Exits
-	switch {
-	case slices.Contains(exits, c.exit):
-		return c.exit
-	case len(exits) > 0:
-		return exits[0]
+	space, presets := rules.WithExit(p.section.Rules, p.section.Presets, c.exit)
+	if c.splitTunnel != rules.SplitTunnelSpace.String() {
+		return presets.Chain
+	}
+	for _, r := range space {
+		if r.Match.Kind == netmap.MatchDefault {
+			return r.Action.Chain
+		}
 	}
 	return ""
 }

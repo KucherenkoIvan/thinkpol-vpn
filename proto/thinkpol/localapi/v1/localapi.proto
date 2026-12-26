@@ -791,7 +791,8 @@ message Status {
   // What a device's member may pick from (SetExit), the space's own choice
   // first; empty where the space sends the device's internet traffic nowhere.
   repeated Exit exits = 26;
-  // The one in use: the member's, else the space's.
+  // The one in use: the member's, else the space's; empty where the split tunnel
+  // in force has the internet's traffic leave by none.
   string exit = 27;
   // A device's own rules for addresses, as SetAddressRules stored them.
   repeated AddressRule address_rules = 28;

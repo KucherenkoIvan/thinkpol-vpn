@@ -412,7 +412,7 @@ func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 		line("split tunnel:\t%s", p)
 	}
 	if len(st.GetExits()) > 1 {
-		line("exit:\t%s", st.GetExit())
+		line("exit:\t%s", cmp.Or(st.GetExit(), "none: the space's rules keep the internet out of the tunnel"))
 	}
 	if st.GetRouteScope() == localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY {
 		line("routes:\toverlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; no kill switch or IPv6 guard)")

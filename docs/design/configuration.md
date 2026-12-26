@@ -85,7 +85,7 @@ A server's:
 | `dns.enabled` | bool | `true` | `true` | the node's resolver: in `tunnel` the OS resolves through it; in `network` only the space's names; an exit serves devices with it |
 | `dns.upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | what the OS used | a device's only, refused on a server (an exit's is `server.egress.dns_upstream`) |
 | `device.fail_closed_after_crash` | bool | `true` | `true` | after a crash, with split tunnel `off` or `domestic-direct`, nothing but the entries gets out until the device connects again ([security](security.md#kill-switch)); with `space` only the kill switch does that; holds nothing in `network` |
-| `device.defaults.<preference>` | the preference's type | `"kill_switch": true` | the built-in default | the choice a member hasn't made, for any [preference](#preferencespb), and `routing_rules`, a list of `"match -> action"` ahead of the space's; each optional |
+| `device.defaults.<preference>` | the preference's type | `"kill_switch": true` | the built-in default | the choice a member hasn't made, for any [preference](#preferencespb) but `exit` and `transports`, and `routing_rules`, a list of `"match -> action"` ahead of the space's; each optional |
 | `server.isolation` | enum | `"container"` | `"container"` | `container`: the container the agent runs in isolates its one space; least rights; refused on a bare host (`/proc/sys/net` writable, or the host's network namespace). `supervisor`: the supervisor builds namespaces per space; several spaces; needs SYS_ADMIN |
 | `server.ingress` | object | `{}` | absent: forbidden | the role is allowed by being listed; no keys yet |
 | `server.relay` | object | `{}` | absent: forbidden | as above; relaying is explicit, no longer implied |
