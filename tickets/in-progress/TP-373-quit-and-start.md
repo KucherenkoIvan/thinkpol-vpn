@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: [D2, D4, D5, docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: "agent-quit"
+branch: "tp-373-quit-and-start"
 ---
 
 ## Goal
@@ -31,3 +31,4 @@ A member of the group without root quits with the kill switch on: the internet w
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress — owner: agent-quit, branch: tp-373-quit-and-start
