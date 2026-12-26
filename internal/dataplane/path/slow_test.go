@@ -72,6 +72,21 @@ func TestASlowLinkIsKept(t *testing.T) {
 			}
 		})
 	})
+	t.Run("a message now and then", func(t *testing.T) {
+		slowly(t, func(t *testing.T, f *fabric) {
+			f.dialEndpoints("A", "B", slow)
+			k := f.count("A", "B")
+			f.keepsItsLink(d, func() {
+				for range d / (7 * time.Second) {
+					k.step()
+					pass(7*time.Second - step)
+				}
+			})
+			if lost := k.lost(); lost != 0 {
+				t.Errorf("%d of %d messages lost", lost, 2*k.n)
+			}
+		})
+	})
 	// Later than a dial may take on any other transport.
 	t.Run("first answer after 9 s", func(t *testing.T) {
 		slowly(t, func(_ *testing.T, f *fabric) {
@@ -106,6 +121,50 @@ func TestTrafficReturnsFromASlowLink(t *testing.T) {
 			t.Error("not on the fast link a minute later")
 		}
 	})
+}
+
+// A slow link that dies as soon as the traffic moved to it leaves the old one open.
+func TestASlowLinkThatDiesAtOnceGivesTheTrafficBack(t *testing.T) {
+	slowly(t, func(t *testing.T, f *fabric) {
+		f.dialEndpoints("A", "B", slow, "fast")
+		k := f.count("A", "B")
+		on := func(endpoint int) func() bool {
+			return func() bool { i, _ := f.on("A", "B"); return i == endpoint }
+		}
+		k.during(time.Minute)
+		f.silence("A", "B/0", true)
+		k.until("on the fast link", wait, on(1))
+		k.during(time.Minute)
+		f.silence("A", "B/0", false)
+		k.until("on the slow link", 7*time.Minute, on(0))
+		n := len(f.dials("A", "B/1"))
+		f.silence("A", "B/0", true)
+		k.until("back on the fast link", wait, on(1))
+		if len(f.dials("A", "B/1")) != n {
+			t.Error("the fast link was dialed again, want the old one kept")
+		}
+	})
+}
+
+// A wakeup limit leaves the wait before a probe as it is: under one-way traffic a
+// link probes no more often, and no closer to a fixed beat.
+func TestAWakeupLimitDoesntHurryProbes(t *testing.T) {
+	probes := func(limit time.Duration) (n uint64) {
+		inBubble(t, memory.Datagram, func(t *testing.T, f *fabric) {
+			f.opts.Links = map[string]path.LinkOptions{"fast": {Timing: transport.Timing{WakeupLimit: limit}}}
+			f.add("A", "B")
+			f.dialEndpoints("A", "B", "fast")
+			a := f.bind("A", peer("B", "B"))
+			to := a.endpoint(t, "B")
+			before := f.node("A").Counters().ControlSent
+			during(5*time.Minute, func() { _ = a.Send([][]byte{wgMsg("one way")}, to) })
+			n = f.node("A").Counters().ControlSent - before
+		})
+		return n
+	}
+	if without, with := probes(0), probes(8*time.Second); without == 0 || with > without*6/5 {
+		t.Errorf("%d probes in 5 min with a wakeup limit, %d without", with, without)
+	}
 }
 
 // counted is traffic both ways between two adjacent nodes, a message each way a

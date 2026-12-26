@@ -14,10 +14,9 @@ import (
 
 const (
 	// replyWindow is how long a link's remote end stays a destination for the
-	// worker's replies. An active link never loses it: WireGuard sends at least
-	// every 2 minutes on a live session, and the path layer probes each link
-	// every 2 s. NAT mappings expire on a similar scale.
-	replyWindow = 2 * time.Minute
+	// worker's replies. A live link never loses it: an idle one is checked at
+	// least every MaxIdleCheck.
+	replyWindow = transport.MaxIdleCheck + time.Minute
 	// replyPeersPerLink bounds the remote ends one link keeps; a new one
 	// evicts that link's oldest, never another link's.
 	replyPeersPerLink = 8

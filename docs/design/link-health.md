@@ -36,11 +36,11 @@ One loop per neighbour, on the dialing end:
 | The connection that carries | The loop |
 |---|---|
 | closed, or `down` | dials the next endpoint in the map's order that isn't cooling down |
-| `degraded` | opens a fresh one to the same endpoint, moves the traffic once it was answered, and closes the old one 10 s later. At most 4 times an hour, at least 2 minutes apart, spread (`redial`), and only while the connection still reads `degraded` |
+| `degraded` | opens a fresh one to the same endpoint, moves the traffic once it was answered, and closes the old one 10 s later, plus the new one's `wakeup_limit_seconds`. At most 4 times an hour, at least 2 minutes apart, spread (`redial`), and only while the connection still reads `degraded` |
 | on a later endpoint | tries the earlier ones of other transports that aren't cooling down, and moves back the same way |
 
 - **An endpoint that failed cools down** for 2 s, doubled for each failure in a row, up to 5 minutes, spread ±25 %. A failure is a dial that failed while another connection carried, or a connection that closed; an endpoint whose connection carried for 5 minutes starts over. So a censor that lets a connection up and kills it under traffic can't keep the link swinging.
-- **A new connection isn't compared with the old one.** If it is as lossy, it stays until the next try (RR73). If it closes in its first 10 s, the old one, still open, carries on.
+- **A new connection isn't compared with the old one.** If it is as lossy, it stays until the next try (RR73). If it closes in that time, the old one, still open, carries on.
 - **Known limit: a connection that moved on to an endpoint of its own transport stays there** until it dies. Going back can't be make before break: a `udp` listener keeps one link per credential.
 - A map edit that changes the neighbour's endpoints reconnects, and starts the cooldowns and counts over.
 

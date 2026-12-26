@@ -223,7 +223,7 @@ type link struct {
 	upSince    atomic.Int64
 	rtt        atomic.Int64 // smoothed probe round trip
 
-	delay int64 // D: both ends' shaping delay, and the transport's wakeup limit
+	delay int64 // D: both ends' shaping delay
 	idle  Range // I's range, the transport's
 
 	lmu    sync.Mutex
@@ -283,7 +283,7 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 		localPort: portOf(tl.LocalAddr()),
 		// The far end's shaping isn't known here: it is taken to be this
 		// end's, as the map sets both ends of a link.
-		delay: int64(2*s.MaxDelay() + n.wakeupLimit(transportName)),
+		delay: int64(2 * s.MaxDelay()),
 		idle:  idle,
 		rand:  n.linkRand(),
 	}

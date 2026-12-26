@@ -28,6 +28,9 @@ Core carries traffic over a transport that needs seconds for an answer and that 
 - Names: core still looks none up. A transport takes addresses from its settings.
 - WireGuard gives up on an answer after 5 s: a transport slower than that never connects.
 - A silent link when there is no other: decided after the phone's nights (TP-364).
+- A server behind the supervisor opens only listeners whose transport the supervisor can route (`PacketRoutable`, `StreamRoutable`): any other is refused, and the apply retried. TP-369 says how such a transport listens.
+- The kill switch and a worker's isolation let out only the map's addresses. A transport that dials an address of its settings itself is blocked there, so nothing leaks: TP-369.
+- Behind a relay, packets unanswered for 5 to 8 s move to another first hop, if there is one, whatever the wakeup limit.
 
 ## Done when
 - Two nodes over a test transport with answers of 0.8 s, now and then 3 s, keep their link through 20 minutes of idling and of traffic (simulated clock).

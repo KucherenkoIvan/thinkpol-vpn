@@ -762,7 +762,7 @@ func (n *Node) Neighbors() []NeighborStatus {
 	// A dialed node keeps its neighbor once it had a link (pruning spares
 	// dialed nodes), so what is left never linked since its dial started.
 	for id, d := range dialing {
-		if d.failed.Load() || now-d.started >= int64(n.opts.DialTimeout) {
+		if d.failed.Load() || now-d.started >= int64(n.dialTimeout(d.endpoints[0].Transport)) {
 			out = append(out, NeighborStatus{Node: id, Dialed: true, Redials: d.redials.Load()})
 		}
 	}
