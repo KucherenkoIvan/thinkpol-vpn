@@ -135,14 +135,8 @@ func (t *passThrough) Listen(stream pluginv1.TransportService_ListenServer) erro
 		return err
 	}
 	var mu sync.Mutex // of peers and of sending
-	var peers []*pluginv1.Peer
-	admit := func(m *pluginv1.ListenRequest) error {
-		mu.Lock()
-		defer mu.Unlock()
-		peers = m.GetPeers()
-		return stream.Send(&pluginv1.ListenResponse{})
-	}
-	if err := admit(first); err != nil {
+	peers := first.GetPeers()
+	if err := stream.Send(&pluginv1.ListenResponse{}); err != nil {
 		_ = ln.Close()
 		return err
 	}
@@ -174,10 +168,9 @@ func (t *passThrough) Listen(stream pluginv1.TransportService_ListenServer) erro
 		if err != nil { // thinkpol is done listening
 			return ln.Close()
 		}
-		if err := admit(m); err != nil {
-			_ = ln.Close()
-			return err
-		}
+		mu.Lock()
+		peers = m.GetPeers()
+		mu.Unlock()
 	}
 }
 

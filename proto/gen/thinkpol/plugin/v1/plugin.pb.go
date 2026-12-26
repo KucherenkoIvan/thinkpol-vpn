@@ -201,7 +201,8 @@ func (x *IdleCheck) GetMaxSeconds() uint32 {
 }
 
 // The first message has address, settings and options; every message has all the
-// peers, and replaces the ones before it. Answer each with an empty message.
+// peers, and replaces the ones before it. Answer the first within 5 seconds, with an
+// empty message or by ending the call with what went wrong.
 type ListenRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Where to listen, as the map says it: an IP address and port, or empty.
@@ -328,8 +329,8 @@ func (x *Peer) GetCredential() []byte {
 	return nil
 }
 
-// An empty message says that you listen for the peers of the latest ListenRequest. Any
-// other one is a peer that connected.
+// The first message is empty and says that you listen. Any other one is a peer that
+// connected; more empty ones mean nothing.
 type ListenResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The connected peer's id.
