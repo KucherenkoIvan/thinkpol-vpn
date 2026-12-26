@@ -150,10 +150,7 @@ func (sn *session) serve() error {
 			}
 		case <-countersTick.C:
 			sn.sup.shared.dropExpired()
-			// For the worker's telemetry; skipped when the socket is full.
-			if m, err := ipc.CountersMessage(sn.sup.shared.counters(transport.SpaceID(sn.w.space))); err == nil {
-				_ = sn.control.TrySend(m)
-			}
+			sn.trySendCounters()
 		case <-sn.w.reportWanted:
 			if sn.control.TrySend(ipc.Message{Kind: ipc.KindReport}) != nil {
 				sn.w.reported(nil)
@@ -187,6 +184,13 @@ func (sn *session) serve() error {
 		case <-sn.w.ctx.Done():
 			return sn.stop()
 		}
+	}
+}
+
+// trySendCounters is for the worker's telemetry; skipped when the socket is full.
+func (sn *session) trySendCounters() {
+	if m, err := ipc.CountersMessage(sn.sup.shared.counters(transport.SpaceID(sn.w.space))); err == nil {
+		_ = sn.control.TrySend(m)
 	}
 }
 

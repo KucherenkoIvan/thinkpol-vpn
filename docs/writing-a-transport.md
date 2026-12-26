@@ -7,7 +7,11 @@ reorder them, as any network does.
 
 - The contract, with every field explained:
   [plugin.proto](../proto/thinkpol/plugin/v1/plugin.proto).
-- A whole plugin in Go, over TCP: [examples/transport-go](../examples/transport-go/main.go).
+- A whole plugin, over TCP: [in Go](../examples/transport-go/main.go) and
+  [in Python](../examples/transport-python/transport.py). The two understand each other.
+
+Both machines run Linux: a device, and a server in a container. Elsewhere thinkpol refuses
+to start with a plugin in its config.
 
 ## What the program does
 
@@ -32,9 +36,34 @@ In Go, `transportplugin.Serve(yourServer)` does all three:
 go get github.com/KucherenkoIvan/thinkpol-vpn@tp-369-transport-programs
 ```
 
-What it writes to standard error goes into thinkpol's log, 1 KiB a line and 20 lines in 10
-seconds at most. If it exits, thinkpol shows its last line in the link's status and starts
-it again, after a longer pause each time.
+In Python the contract's code is generated, once, in a checkout of thinkpol:
+
+```sh
+pip install -r examples/transport-python/requirements.txt
+python -m grpc_tools.protoc -I proto --python_out=. --grpc_python_out=. \
+  thinkpol/plugin/v1/plugin.proto
+```
+
+The folder `thinkpol` this makes belongs beside your program.
+
+What the program writes to standard error goes into thinkpol's log, 1 KiB a line and 20
+lines in 10 seconds at most. If it exits, or leaves a `Describe` unanswered, its links end
+and thinkpol starts it again, after a longer pause each time. Meanwhile `thinkpol status`
+says `transport_program_down` and why.
+
+## What the program lives in
+
+- **A user of its own,** which nobody else on the machine is, without any privileges: it
+  opens no raw sockets and reads no files but those everybody can.
+- **One folder it can write to,** gone when it ends: its working directory, `HOME` and
+  `TMPDIR`.
+- **512 MiB of memory and 512 threads.** Under pressure it's the first the kernel kills.
+- **The network as it is without the tunnel,** also with the kill switch on. That holds for
+  your program alone, so a program that carries other programs' traffic opens a way around
+  the kill switch. In a server's container it reaches the internet, but no private
+  networks.
+- **No name lookup through the tunnel:** the tunnel may need the very link your program
+  opens. Take IP addresses, or ask a resolver yourself.
 
 ## Test it
 
@@ -69,3 +98,84 @@ What the tests don't tell you:
 - Peers have no settings of their own (`Peer.settings` is empty).
 - They want an open link and each packet within 5 seconds. A slower transport can't pass
   them as they are.
+
+## Run it
+
+You need both machines, thinkpol, and `tpol-admin` from
+[thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), which makes the map: the
+signed file that tells machines about each other. Here the server is 192.0.2.1 and the
+transport is called `pass-through`; yours is called what you like.
+
+**1. The map.** On your own computer, in an empty folder, write `spec.yaml`:
+
+```yaml
+nodes:
+  - name: server
+    kind: server
+    endpoints:
+      - {transport: pass-through, address: "192.0.2.1:7000"}
+    ingress: true
+  - name: laptop
+    kind: device
+paths:
+  - [laptop, server]
+```
+
+An endpoint can also have `settings: "any text"`, which both programs get. Leave `address`
+out if your transport needs none. Then:
+
+```sh
+tpol-admin space keygen -out keys
+thinkpol keygen -out keys server laptop
+tpol-admin map build -keys keys -out map.bin spec.yaml
+```
+
+**2. The files, on both machines,** as root. `node.key` is the machine's own: `server.key`
+on one, `laptop.key` on the other.
+
+```sh
+install -d -m 700 /etc/thinkpol /var/lib/thinkpol /var/lib/thinkpol/space
+install -m 600 server.key /var/lib/thinkpol/space/node.key
+install -m 600 space.pub map.bin /var/lib/thinkpol/space/
+install -D -m 755 your-program /opt/transports/pass-through
+```
+
+Nobody but root may be able to change the program or the folders it's in, or thinkpol
+refuses it.
+
+**3. The config,** `/etc/thinkpol/config.json`, also for root alone (`chmod 600`). On the
+laptop:
+
+```json
+{"mode": "tunnel", "transports": {"pass-through": {"program": "/opt/transports/pass-through"}}}
+```
+
+On the server:
+
+```json
+{"mode": "server", "server": {"ingress": {}},
+ "transports": {"pass-through": {"program": "/opt/transports/pass-through"}}}
+```
+
+`"options": {…}` beside `program` is yours: the program gets it as it is.
+
+**4. The server's container.** Its image has thinkpol at `/usr/local/bin/thinkpol` and
+whatever your program needs. Start it with [the runbook's run
+line](runbook-pre-controller.md#running-a-relay-in-a-container), with these three changed:
+
+```sh
+  -v /etc/thinkpol:/etc/thinkpol -v /var/lib/thinkpol:/var/lib/thinkpol \
+  -v /opt/transports:/opt/transports:ro \
+  -p 7000:7000/tcp your-image thinkpol up
+```
+
+**5. The laptop:** `thinkpol up` as root, and in another terminal:
+
+```sh
+thinkpol status        # the link to the server, over pass-through
+ping 100.64.0.1        # the server's address inside the network
+```
+
+If the link doesn't come up, `thinkpol status` names the problem and `thinkpol up` prints
+the rest. A program that never dialed is `no_start` (it didn't write its line or serve its
+socket) or `refused` (somebody else could change its file).

@@ -25,7 +25,7 @@ type Link interface {
 
 - Core asks the health of the link it dialed and that carries the traffic, every 2 s; never an accepted link's.
 - `reality` reports `degraded: loss` ([when](path-liveness.md#loss)), `udp` nothing: it can't see its loss. Neither reports `down` (RR75).
-- Every call is a small message, so it can cross a process boundary later.
+- Every call is a small message: a transport may be [a program of its own](transports.md#transport-plugins).
 - **An endpoint or a listener may have no address:** the transport's `CheckEndpoint` and `Listen` decide; `udp` and `reality` refuse.
 - Where core still knows its transports: core acts on the unsent bound a link returns, and the map's check, which has no transports to ask, knows `udp` and `reality` by name (`linksettings.NeedsAddress`): only others may leave an address out.
 

@@ -216,15 +216,7 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 		}
 		latest(ch.counters, c)
 	case ipc.KindProgram:
-		p, err := program(m)
-		if err != nil {
-			return fmt.Errorf("worker: %w", err)
-		}
-		select {
-		case ch.programs <- p:
-		default:
-			return errors.New("worker: the transports' programs start faster than they are taken")
-		}
+		return deliverProgram(m, ch.programs)
 	case ipc.KindReport:
 		m.CloseFiles()
 		latest(ch.reports, struct{}{})
@@ -245,14 +237,22 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 	return nil
 }
 
-func program(m ipc.Message) (Program, error) {
-	p, f, err := ipc.DecodeProgram(m)
-	if err != nil || f == nil {
-		return Program{Transport: p.Transport, Why: p.Why}, err
+func deliverProgram(m ipc.Message, to chan<- Program) error {
+	got, f, err := ipc.DecodeProgram(m)
+	p := Program{Transport: got.Transport, Why: got.Why}
+	if f != nil {
+		p.Conn, err = net.FileConn(f)
+		_ = f.Close()
 	}
-	conn, err := net.FileConn(f)
-	_ = f.Close()
-	return Program{Transport: p.Transport, Conn: conn}, err
+	if err != nil {
+		return fmt.Errorf("worker: %w", err)
+	}
+	select {
+	case to <- p:
+		return nil
+	default:
+		return errors.New("worker: the transports' programs start faster than they are taken")
+	}
 }
 
 // A memfd is read from offset 0, not from the file's current position: the

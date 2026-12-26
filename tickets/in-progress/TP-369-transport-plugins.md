@@ -7,7 +7,7 @@ stream: transports
 repo: thinkpol-vpn
 size: L
 depends_on: [TP-368]
-refs: [C2, docs/design/transports.md#plugins-after-the-mvp, docs/design/security.md#threat-model]
+refs: [C2, docs/design/transports.md#transport-plugins, docs/design/security.md#threat-model]
 owner: agent-tp-369
 branch: tp-369-transport-programs
 ---

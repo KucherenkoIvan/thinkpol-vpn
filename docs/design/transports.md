@@ -122,25 +122,21 @@ So coalescing brings a download nearer to a browser's and leaves browsing as it 
 
 The gain is where the writer is the limit: at LAN speed through a relay, 2.5 times the throughput on a busy machine (3.3 on a quiet one, above), with half the ping beside it.
 
-## Plugins (after the MVP)
+## Transport plugins
 
-(owner, 2026-11-07)
+A transport can be a program of its own, in any language with gRPC (owner, 2026-12-26; TP-369): [how to write one](../writing-a-transport.md). `udp` and `reality` stay compiled in. All of them use the public transport contract alone ([`transport`](../../internal/dataplane/transport/doc.go)), never the engine's internals, and pass the same conformance suite.
 
-**In M2 only `reality` lands,** built on the in-process transport contract that exists: the `Transport` interface, the registry, opaque per-transport settings in the map, and `transporttest` as the conformance suite ([`transport`](../../internal/dataplane/transport/doc.go)). The rule from now on: built-in transports use only that public contract, never the engine's internals.
+**The transport boundary counts as the wire.** The core trusts nothing a transport hands it more than a packet from the internet: sizes and counts are bounded, queues drop, and WireGuard authenticates every packet, so a plugin can lose, delay or flood, and not read or forge.
 
-**The transport boundary counts as the wire.** The core trusts nothing a transport hands it more than a packet from the internet.
+- **What a stranger's program does on the machine is for whoever installs it** (owner, 2026-12-26): no hashes, signatures or sandbox. Ours to hold: no other program gets around the kill switch because of a plugin, and a plugin can't stop thinkpol or another link. So only root may be able to change the program's file, or it isn't started: anybody else who could would have the plugin's way out.
+- **The contract is one versioned `.proto`** ([plugin.proto](../../proto/thinkpol/plugin/v1/plugin.proto)) over hashicorp/go-plugin's handshake; core refuses a version it doesn't know. Packets go over a gRPC stream too, many in one message, for every language's sake. No mTLS: the socket lies in a directory that only root and the plugin's user can enter. Settings and keys come over it, never on the command line.
+- **A plugin opens its own connections,** so every library works. It runs as a user of its own, without capabilities. A route rule and a firewall mark by that user take its traffic around the tunnel, on a device, only while it runs; the addresses its endpoints have in the map are opened to nobody else. Sockets handed over by core were tried and dropped: a program can point one at another address.
+- **One process per transport.** It ends with thinkpol, however that ends. One that crashes or hangs is stopped, its links go down, the status says why, and it is started again after growing pauses.
+- **On a server, in container mode only.** The supervisor starts the plugin, since the worker can't change users, and hands the worker connections to it ([server agent](server-agent.md#container-mode)).
+- **Linux only.** Elsewhere, in supervisor mode and on phones, which can't start programs, a config that names a program is refused.
 
-**Out-of-process plugins, after the MVP.** Transports as separate processes in any language, in the style of hashicorp/go-plugin; Tor's Pluggable Transports spec is one possible adapter (obfs4, webtunnel, Snowflake). Written down now so the contract doesn't close the door:
+## Settings per space (after the MVP)
 
-- Control goes over gRPC on a private channel. Packets go over an anonymous socket pair handed to the plugin at start: no path, no port. go-plugin's Windows TCP fallback is acceptable for control, with mutual TLS, never for packets.
-- A plugin runs as its own unprivileged user and is non-dumpable.
-- WireGuard authenticates every packet, so a plugin injecting packets can only flood: queues are bounded and drop on overflow.
-- A plugin's claims about which link a packet came on are advisory.
-- A transport's secrets reach the plugin only over the private control channel.
-- A dead or misbehaving plugin takes its link down, and the kill switch holds.
-- The map names plugins by hash; they are delivered signed (TP-044).
-- Separate plugin processes don't fit Android, so mobile builds compile their transports in.
-
-**Per-space variation, after the MVP.** The controller picks the built-in transports' settings per space within safe ranges (padding and batching buckets, timing, record sizes, cover traffic, the imitated site, ports), so deployments don't share one shape. Variation alone isn't the defence: generic "fully encrypted / unknown protocol" classifiers flag rare protocols however they vary. Imitating common traffic is the main defence.
+(owner, 2026-11-07) The controller picks the built-in transports' settings per space within safe ranges (padding and batching buckets, timing, record sizes, cover traffic, the imitated site, ports), so deployments don't share one shape. Variation alone isn't the defence: generic "fully encrypted / unknown protocol" classifiers flag rare protocols however they vary. Imitating common traffic is the main defence.
 
 Ticket: TP-187.

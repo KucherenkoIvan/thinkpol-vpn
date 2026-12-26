@@ -99,6 +99,14 @@
 // transports ([Transports]: a device's, the supervisor's, and a worker's
 // through [WorkerConfig]).
 //
+// A transport with a program (transports.<name>.program) is one the build
+// doesn't know: a name among the options that isn't built in stands for it
+// everywhere. The node runs the programs (package program), each as a user of
+// its own, from before its data plane starts until after it ends. A device lets
+// those users around the tunnel, by the route table and the firewall, and
+// connects its own transports to them; a server's supervisor hands connections
+// to its worker.
+//
 // The lab's switches (THINKPOL_LAB_*, lab/README.md
 // "Environment") are no settings and can't weaken a real node: only
 // cmd/thinkpol's composition root reads one, and only with THINKPOL_LAB=1

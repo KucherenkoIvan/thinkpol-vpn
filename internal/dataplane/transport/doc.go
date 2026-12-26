@@ -2,8 +2,9 @@
 // authentication, framing and traffic shape (docs/design/overlay.md "Data plane",
 // docs/design/transports.md "Transports own traffic shape"). Each transport is an adapter in its own
 // subpackage, transport/<name>; transport/transporttest is the conformance
-// suite every adapter passes, and transport/memory is an in-process adapter
-// for tests of the layers above.
+// suite every adapter passes, transport/program is the adapter to a program
+// of somebody's own, and transport/memory is an in-process one for tests of
+// the layers above.
 //
 // # Links
 //
