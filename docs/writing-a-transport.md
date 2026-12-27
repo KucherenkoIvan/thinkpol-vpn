@@ -38,7 +38,7 @@ In Go, `transportplugin.Serve(yourServer)` does all three. When thinkpol stops t
 the calls' contexts end, and `Serve` waits for your methods to return:
 
 ```sh
-go get github.com/KucherenkoIvan/thinkpol-vpn@tp-369-transport-programs
+go get github.com/KucherenkoIvan/thinkpol-vpn@master
 ```
 
 In Python the contract's code is generated, once, in a checkout of thinkpol:

@@ -22,7 +22,7 @@ const (
 	// (supervisor.DefaultUIDBase).
 	programUIDBase = 2_000_310_000
 	// trialUID is whom a program runs as before it is installed (Plugins.Add): another
-	// user than any that runs in service, since a run first ends what its user has.
+	// user than any that runs in service: in a container a run first ends what its user has.
 	trialUID = programUIDBase - 1
 )
 
