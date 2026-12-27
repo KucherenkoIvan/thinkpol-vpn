@@ -36,3 +36,4 @@ The two files M2's features land on are split by responsibility before those fea
 ## Log
 - 2026-11-07 created in backlog
 - 2026-11-07 milestone → later (owner's MVP cut: refactor)
+- 2026-12-27 the agent's half is done differently in TP-384 to TP-386; what remains here is `engine.go`
