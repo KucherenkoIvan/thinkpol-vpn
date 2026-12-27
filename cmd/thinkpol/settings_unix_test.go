@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -34,10 +35,10 @@ func (n *settingNode) SetKillSwitch(_ context.Context, on bool) error {
 	return nil
 }
 
-func (n *settingNode) SetMode(_ context.Context, mode routetable.Mode) error {
+func (n *settingNode) SetMode(_ context.Context, mode domain.Mode) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.st.Mode = mode
+	n.st.Mode = routetable.Mode(mode)
 	return nil
 }
 
@@ -84,8 +85,8 @@ func TestASettingIsShownWithNoValueAndSetWithOne(t *testing.T) {
 func TestTheModeIsShownAndSet(t *testing.T) {
 	node := &settingNode{exitNode: exitNode{st: connectedDevice(t).st}}
 	socket := serveStatus(t, node)
-	for arg, mode := range map[string]routetable.Mode{"tunnel": routetable.ModeTunnel, "lan": routetable.ModeLAN} {
-		if code, _, stderr := runCLI(t, "mode", "-socket", socket, arg); code != exitOK || node.Status().Mode != mode {
+	for arg, mode := range map[string]domain.Mode{"tunnel": domain.ModeTunnel, "lan": domain.ModeLAN} {
+		if code, _, stderr := runCLI(t, "mode", "-socket", socket, arg); code != exitOK || node.Status().Mode != routetable.Mode(mode) {
 			t.Errorf("mode %s: exit %d, mode %q\n%s", mode, code, node.Status().Mode, stderr)
 		}
 		if code, stdout, _ := runCLI(t, "mode", "-socket", socket); code != exitOK || stdout != "mode: "+arg+"\n" {

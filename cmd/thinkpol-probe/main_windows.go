@@ -7,6 +7,8 @@
 // that process's dynamic filters the moment it ends. What can outlive a process is
 // harmless where it is (filters that name this program alone, services nothing
 // starts, a DNS rule for a name nobody uses), and cleanup removes it.
+//
+//archcheck:ignore entry-past-use-cases it asks Windows its questions through the adapters themselves
 package main
 
 import (

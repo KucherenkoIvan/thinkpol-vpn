@@ -269,6 +269,7 @@ type idleConn struct {
 	net.Conn
 	timeout      atomic.Int64 // a time.Duration; 0 is none
 	writeTimeout time.Duration
+	taking       sync.Mutex  // held from a write that may take the reset until reset says so
 	reset        atomic.Bool // a write failed on the peer's reset, no FIN before it
 	stalled      atomic.Bool // a write waits for room
 	noWaiting    atomic.Bool // a write that would wait fails instead
@@ -281,8 +282,12 @@ func (c *idleConn) Read(p []byte) (int, error) {
 		_ = c.SetReadDeadline(time.Now().Add(d))
 	}
 	n, err := c.Conn.Read(p)
-	if err == io.EOF && c.reset.Load() {
-		err = syscall.ECONNRESET
+	if err == io.EOF {
+		c.taking.Lock()
+		defer c.taking.Unlock()
+		if c.reset.Load() {
+			err = syscall.ECONNRESET
+		}
 	}
 	return n, err
 }

@@ -15,10 +15,12 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/grpckit"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
@@ -34,7 +36,7 @@ type Node interface {
 	SetConnectOnBoot(on bool) error
 	SetKillSwitch(ctx context.Context, on bool) error
 	SetAllowLocalNetwork(ctx context.Context, on bool) error
-	SetMode(ctx context.Context, mode routetable.Mode) error
+	SetMode(ctx context.Context, mode domain.Mode) error
 	SetAddressRules(ctx context.Context, own []netmap.Rule) error
 	Diagnose(ctx context.Context, host bool) agent.Diagnostics
 	Join(r agent.JoinRequest) (agent.JoinProgress, error)
@@ -214,23 +216,23 @@ var nodeErrors = []struct {
 	node error
 	code Error
 }{
-	{agent.ErrClosedOff, ErrClosedOff},
+	{domain.ErrClosedOff, ErrClosedOff},
 	{agent.ErrNoSpace, ErrNoSpace},
 	{agent.ErrAlreadyInSpace, ErrAlreadyInSpace},
-	{agent.ErrNotJoining, ErrNotJoining},
+	{domain.ErrNotJoining, ErrNotJoining},
 	{join.ErrLink, ErrBadLink},
 	{join.ErrNothingAsked, ErrNothingAsked},
 	{agent.ErrBadJoinName, ErrBadName},
 	{agent.ErrConfigDiffers, ErrConfigDiffers},
 	{agent.ErrNoExit, ErrNoExit},
-	{agent.ErrNotRunning, ErrNotRunning},
-	{agent.ErrUnknownSplitTunnel, ErrUnknownSplitTunnel},
+	{ports.ErrNotRunning, ErrNotRunning},
+	{domain.ErrUnknownSplitTunnel, ErrUnknownSplitTunnel},
 	{agent.ErrUnknownExit, ErrUnknownExit},
 	{agent.ErrUnknownTransport, ErrUnknownTransport},
 	{agent.ErrFallbackOnly, ErrFallbackOnly},
 	{agent.ErrSplitTunnelNotEnforced, ErrSplitTunnelNotEnforced},
 	{agent.ErrSplitTunnelIncomplete, ErrSplitTunnelIncomplete},
-	{agent.ErrSplitTunnelUnavailable, ErrSplitTunnelUnavailable},
+	{rules.ErrSplitTunnelUnavailable, ErrSplitTunnelUnavailable},
 	{agent.ErrMapRefused, ErrMapRefused},
 	{netmap.ErrNotNewer, ErrMapNotNewer},
 	{agent.ErrUnknownNode, ErrUnknownNode},
@@ -367,11 +369,11 @@ func (s *server) SetAllowLocalNetwork(ctx context.Context, req *localapiv1.SetAl
 }
 
 func (s *server) SetMode(ctx context.Context, req *localapiv1.SetModeRequest) (*localapiv1.SetModeResponse, error) {
-	mode := routetable.ModeTunnel
+	mode := domain.ModeTunnel
 	switch req.GetMode() {
 	case localapiv1.Mode_MODE_TUNNEL:
 	case localapiv1.Mode_MODE_LAN:
-		mode = routetable.ModeLAN
+		mode = domain.ModeLAN
 	default:
 		return nil, ErrUnknownMode
 	}

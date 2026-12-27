@@ -29,6 +29,7 @@ import (
 
 	"github.com/KucherenkoIvan/go-kernel/grpckit"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
@@ -80,7 +81,7 @@ func (n *fakeNode) JoinProgress() (agent.JoinProgress, <-chan struct{}, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.progress.State == 0 {
-		return n.progress, nil, agent.ErrNotJoining
+		return n.progress, nil, domain.ErrNotJoining
 	}
 	return n.progress, n.joinsChanged, nil
 }
@@ -156,13 +157,13 @@ func (n *fakeNode) SetSplitTunnel(_ context.Context, preset string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if preset == "domestic-direct" {
-		return agent.ErrSplitTunnelUnavailable
+		return rules.ErrSplitTunnelUnavailable
 	}
 	if preset == "space" {
 		return n.spacePresetErr
 	}
 	if preset != "off" {
-		return agent.ErrUnknownSplitTunnel
+		return domain.ErrUnknownSplitTunnel
 	}
 	n.st.SplitTunnel = preset
 	return nil
@@ -173,7 +174,7 @@ func (n *fakeNode) SetExit(_ context.Context, exit string) error {
 	defer n.mu.Unlock()
 	switch {
 	case n.st.ClosedOff():
-		return agent.ErrClosedOff
+		return domain.ErrClosedOff
 	case exit != "" && !slices.Contains(n.st.Exits, exit):
 		return agent.ErrUnknownExit
 	}
@@ -202,7 +203,7 @@ func (n *fakeNode) SetConnectOnBoot(on bool) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.st.ClosedOff() {
-		return agent.ErrClosedOff
+		return domain.ErrClosedOff
 	}
 	n.st.ConnectOnBoot = on
 	return nil
@@ -212,19 +213,19 @@ func (n *fakeNode) SetKillSwitch(_ context.Context, on bool) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.st.ClosedOff() {
-		return agent.ErrClosedOff
+		return domain.ErrClosedOff
 	}
 	n.st.KillSwitch.On, n.st.KillSwitch.Active, n.st.KillSwitch.Enforced = on, on, n.toggleErr == nil
 	return n.toggleErr
 }
 
-func (n *fakeNode) SetMode(_ context.Context, mode routetable.Mode) error {
+func (n *fakeNode) SetMode(_ context.Context, mode domain.Mode) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.st.ClosedOff() {
-		return agent.ErrClosedOff
+		return domain.ErrClosedOff
 	}
-	n.st.Mode = mode
+	n.st.Mode = routetable.Mode(mode)
 	return n.toggleErr
 }
 
@@ -232,7 +233,7 @@ func (n *fakeNode) SetAddressRules(_ context.Context, own []netmap.Rule) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.st.ClosedOff() {
-		return agent.ErrClosedOff
+		return domain.ErrClosedOff
 	}
 	n.st.AddressRules = own
 	return n.toggleErr
@@ -242,7 +243,7 @@ func (n *fakeNode) SetAllowLocalNetwork(_ context.Context, on bool) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.st.ClosedOff() {
-		return agent.ErrClosedOff
+		return domain.ErrClosedOff
 	}
 	n.st.KillSwitch.AllowLocalNetwork = on
 	return n.toggleErr
@@ -359,7 +360,7 @@ func TestAQuitIsAnswered(t *testing.T) {
 		want Error
 		said string
 	}{
-		{agent.ErrClosedOff, ErrClosedOff, ""},
+		{domain.ErrClosedOff, ErrClosedOff, ""},
 		{&agent.KillSwitchNotEnforcedError{Reason: agent.KillSwitchRemoveFailed}, ErrKillSwitchNotEnforced, string(agent.KillSwitchRemoveFailed)},
 		{&agent.HostNotRestoredError{Left: []string{"routes", "dns"}}, ErrHostNotRestored, "routes, dns"},
 	} {
@@ -559,7 +560,7 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		t.Fatalf("got %v, want ErrStartFailed", err)
 	}
 	s.node.mu.Lock()
-	s.node.connectErr = agent.ErrClosedOff
+	s.node.connectErr = domain.ErrClosedOff
 	s.node.mu.Unlock()
 	if _, err := c.Connect(ctx); !errors.Is(err, ErrClosedOff) {
 		t.Fatalf("got %v, want ErrClosedOff", err)
@@ -1181,7 +1182,7 @@ func TestAMemberJoinsAndWatches(t *testing.T) {
 	}
 
 	for err, want := range map[error]Error{
-		agent.ErrAlreadyInSpace: ErrAlreadyInSpace, agent.ErrClosedOff: ErrClosedOff, agent.ErrBadJoinName: ErrBadName,
+		agent.ErrAlreadyInSpace: ErrAlreadyInSpace, domain.ErrClosedOff: ErrClosedOff, agent.ErrBadJoinName: ErrBadName,
 		agent.ErrConfigDiffers: ErrConfigDiffers, join.ErrLink: ErrBadLink, join.ErrNothingAsked: ErrNothingAsked,
 	} {
 		s.node.joinErr = err

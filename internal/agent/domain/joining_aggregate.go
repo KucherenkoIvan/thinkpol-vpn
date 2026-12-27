@@ -102,7 +102,7 @@ type JoinProgress struct {
 	Until    time.Time
 }
 
-// Joining is one machine's way into a space by one link.
+// Joining is one machine's way into a space, by one link or as the computer it begins on.
 type Joining struct {
 	record   JoinRecord
 	link     join.Link
@@ -123,9 +123,31 @@ func ResumeJoining(r JoinRecord) (*Joining, error) {
 	return &Joining{record: r, link: link, progress: JoinProgress{State: JoinConnecting, Until: link.Until}}, nil
 }
 
-// JoinedFirst is over at once: a space began on this machine, so there was no link and
-// nobody to wait for.
-func JoinedFirst() *Joining { return &Joining{progress: JoinProgress{State: JoinJoined}} }
+// BeginSpace is the way in of the computer that a space begins on: no link and nobody to
+// wait for, only r's keys until TakeFirstMap.
+func BeginSpace(r JoinRecord) *Joining { return &Joining{record: r} }
+
+// TakeFirstMap opens the map that makes the machine a node; nil j is one without keys.
+// What the map has it do is as if the member had asked for that by a link.
+func (j *Joining) TakeFirstMap(trust netmap.Trust, envelope []byte, transports []string) (*netmap.Map, error) {
+	if j == nil {
+		return nil, fmt.Errorf("%w: this machine made no keys for it", ErrMapRefused)
+	}
+	m, section, err := OpenMap(envelope, trust, j.record.Map, j.record.Node)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrMapRefused, err)
+	}
+	if !Fits(false, section) {
+		return nil, fmt.Errorf("%w: it asks this machine to serve", ErrMapRefused)
+	}
+	if transports != nil && !slices.ContainsFunc(section.Links, func(l netmap.Link) bool {
+		return slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool { return slices.Contains(transports, e.Transport) })
+	}) {
+		return nil, ErrConfigDiffers
+	}
+	j.record.JoinRequest = JoinRequest{LAN: section.Node.LAN, Tunnel: section.Node.Tunnel, KillSwitch: true}
+	return m, nil
+}
 
 // Join is the joining that r asks for, on a machine whose config.json lists transports
 // (nil: it has none and takes any). It is j itself while the same link is under way.

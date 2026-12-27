@@ -12,6 +12,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
@@ -75,32 +76,24 @@ type DataPlane struct {
 	// server's worker, which then never asks or points the OS's resolvers.
 	Device *DeviceHost
 
-	// member, with a map the node runs, and conn are required. remember records each
-	// request before it is acted on (nil: nothing).
+	// membership and conn are required.
 	report     *report
 	membership *domain.Membership
 	conn       *domain.Connection
-	requests   <-chan connectRequest
-	remember   func(connect bool)
-	events     emitter
-	// Rules and Transports are the device's own choice (domain.Settings);
-	// rulesRequests replace them while it runs.
-	Rules         rules.Local
-	Transports    domain.TransportChoices
-	rulesRequests <-chan rulesRequest
+	// turns are the member's requests; nil in a worker.
+	turns  <-chan turn
+	events emitter
+	// Rules, Transports and Mode are the device's choice (domain.Settings), until a turn
+	// brings another.
+	Rules      rules.Local
+	Transports domain.TransportChoices
 	// dnsUpstreams delivers a later config's changed list, latest-wins (a
 	// worker's; nil without one).
 	dnsUpstreams <-chan []netip.AddrPort
-	// killSwitch is nil in a worker. It is called at every change, every
-	// re-apply period, and when killSwitchRequests asks after a toggle
-	// changed (closing the channel it sent once done).
-	killSwitch         func(ctx context.Context, v killSwitchView)
-	localNetwork       func(netmap.Section) []netip.Prefix // Node.localNetwork; nil in a worker
-	killSwitchRequests <-chan chan struct{}
-	// dropKillSwitch and leaveHost are a Quit's (Node), before and after the
-	// tunnel goes; nil in a worker, which gets none.
+	// killSwitch, dropKillSwitch and localNetwork are the Node's; nil in a worker.
+	killSwitch     func(ctx context.Context, v killSwitchView) error
 	dropKillSwitch func(context.Context) error
-	leaveHost      func() error
+	localNetwork   func(netmap.Section) []netip.Prefix
 	programUsers   *programUsers // nil: no transport is a program
 	p2p            *p2pLinks     // nil: no p2p links
 
@@ -133,10 +126,22 @@ const RetryAfter = 5 * time.Second
 
 const statusEvery = 30 * time.Second
 
-// RunDataPlane runs a space's data plane until ctx ends (nil) or it can't start
-// (an error). On return the TUN, its addresses and routes, the listeners and the
-// path layer are gone.
+// RunDataPlane runs a space's data plane, with no member to ask anything of it, until ctx
+// ends (nil) or it can't start (an error). On return the TUN, its addresses and routes,
+// the listeners and the path layer are gone.
 func RunDataPlane(ctx context.Context, dp DataPlane) error {
+	r := &runner{}
+	if err := r.init(dp); err != nil {
+		return err
+	}
+	if dp.membership.Out() {
+		return errors.New("agent: a data plane can't start on a map with no section that the node runs")
+	}
+	return r.run(ctx)
+}
+
+// init is a device's too, whose commands are the Node's.
+func (r *runner) init(dp DataPlane) error {
 	if dp.Interface == "" {
 		dp.Interface = tun.DefaultName
 	}
@@ -152,60 +157,43 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 	if dp.conn == nil || dp.membership == nil {
 		return errors.New("agent: a data plane needs its connection and membership")
 	}
-	if dp.membership.Out() {
-		return errors.New("agent: a data plane can't start on a map with no section that the node runs")
-	}
 	if dp.RouteTable && dp.Device == nil {
 		return errors.New("agent: a route table needs a device's host")
 	}
-	r := &runner{dp: dp, maps: dp.Maps, membership: dp.membership, conn: dp.conn, guard: &dnsGuard{}, tun: dp.Interface}
+	r.dp, r.maps, r.membership, r.conn, r.guard, r.tun = dp, dp.Maps, dp.membership, dp.conn, &dnsGuard{}, dp.Interface
 	if dp.Blobs != nil {
 		r.blobsChanged = dp.Blobs.Subscribe()
 	}
-	// The first map must run: a node that can't carry it shouldn't look
-	// up. A shutdown meanwhile is no failure.
-	if r.conn.State() == ConnectionStarting {
-		if err := r.start(ctx); err != nil {
-			r.conn.End()
-			r.publish()
-			if ctx.Err() != nil {
-				return nil
-			}
-			return err
+	if r.commands == nil {
+		r.commands = &usecases.DeviceCommands{
+			MapCommands: usecases.MapCommands{Member: dp.membership, Conn: dp.conn, Report: dp.report, Log: dp.Log},
+			Plane:       r, KillSwitch: r, View: r,
 		}
 	}
-	defer r.shutdown()
-	if dp.Blobs != nil {
+	return nil
+}
+
+func (r *runner) run(ctx context.Context) error {
+	if err := r.commands.Begin(ctx); err != nil {
+		if ctx.Err() != nil {
+			return nil // a shutdown meanwhile is no failure
+		}
+		return err
+	}
+	defer r.commands.End(killSwitchStopTimeout)
+	if r.dp.Blobs != nil {
 		// Stopped before the data plane, whose TUN its sockets are on.
 		bctx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
-		go func() { defer close(done); dp.Blobs.Run(bctx) }()
+		go func() { defer close(done); r.dp.Blobs.Run(bctx) }()
 		defer func() { cancel(); <-done }()
 	}
 	return r.loop(ctx)
 }
 
-// connectRequest's done must have room for the outcome.
-type connectRequest struct {
-	connect bool
-	// quit: disconnect, then end the node (Node.Quit).
-	quit bool
-	done chan<- error
-}
-
-// rulesRequest changes a device's own rules, its mode or, with entry,
-// which of its transports are tried, if any. The goroutine that runs the device calls
-// take once it has the request (a stopped node's caller calls it instead): take
-// stores the choice and returns what the device now runs with, or fails having
-// changed nothing. done must have room for take's error or what enforcing the choice
-// said.
-type rulesRequest struct {
-	take  func() (domain.Settings, error)
-	entry netmap.NodeID
-	done  chan<- error
-}
-
+// runner is the use cases' data plane, kill switch and view.
 type runner struct {
+	commands   *usecases.DeviceCommands
 	dp         DataPlane
 	maps       <-chan []byte
 	membership *domain.Membership
@@ -251,8 +239,18 @@ type failedApply struct {
 // tunMTU is the overlay's, below its links' network MTU.
 const tunMTU = 1420
 
-// start fails with a *StartError, having undone what it set up, last first.
-func (r *runner) start(ctx context.Context) error {
+// Start fails with a *StartError, having undone what it set up, last first. It is retried
+// after RetryAfter if the connection has it so.
+func (r *runner) Start(ctx context.Context, up func()) error {
+	err := r.start(ctx, up)
+	if err != nil {
+		r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
+		r.dp.Log.Warn("starting the data plane failed", "version", r.membership.Map().Header().Version, "err", path.RedactError(err))
+	}
+	return err
+}
+
+func (r *runner) start(ctx context.Context, up func()) error {
 	r.guard.setMode(r.dp.Mode)
 	r.followLocalNetwork()
 	var undo undoStack
@@ -299,7 +297,7 @@ func (r *runner) start(ctx context.Context) error {
 		return &StartError{Step: step, Err: fmt.Errorf("applying map version %d: %w", r.membership.Map().Header().Version, err)}
 	}
 	r.engine, r.resolver, r.routes = engine, resolver, ports.routes
-	logRefused(r.dp.Log, r.conn.Started())
+	up()
 	if r.resolver != nil && r.routes != nil {
 		if err := r.routes.SetDirectUpstreams(ctx, r.upstreams); err != nil {
 			r.dp.Log.Warn("DNS: keeping the direct upstreams reachable failed", "err", path.RedactError(err))
@@ -404,6 +402,12 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 	return cfg
 }
 
+func (r *runner) Stop() {
+	r.stop()
+	r.retryAt = time.Time{}
+	r.updateBlobs()
+}
+
 // stop's callers move the connection (and take the map) first: the report gets
 // the whole new state at once, with the engine gone before it closes, so a
 // status read meanwhile is never a mix of before and after.
@@ -411,7 +415,7 @@ func (r *runner) stop() {
 	if r.engine == nil {
 		// Down with nothing running (a start that failed, a node removed
 		// before it ran): what a crashed run left goes now.
-		if r.dp.RouteTable {
+		if r.dp.RouteTable && !r.membership.KeepsHostAsFound() {
 			r.dp.Device.clearNetwork(r.dp.Log)
 		}
 		return
@@ -420,7 +424,7 @@ func (r *runner) stop() {
 	r.engine, r.listeners, r.resolver, r.routes = nil, nil, nil, nil
 	r.followP2P(nil)
 	r.retryAt = time.Time{}
-	r.publish()
+	r.Show()
 	r.restoreSystem()
 	if resolver != nil {
 		_ = resolver.Close()
@@ -432,20 +436,11 @@ func (r *runner) stop() {
 	listeners.wait()
 }
 
-func (r *runner) shutdown() {
-	r.conn.End()
-	r.stop()
-	// The kill switch is narrowed to the down shape (an update that fails to start
-	// leaks nothing). The node's context is done.
-	ctx, cancel := context.WithTimeout(context.Background(), killSwitchStopTimeout)
-	defer cancel()
-	r.enforceKillSwitch(ctx, true)
-	r.publish()
-}
+func (r *runner) Drop(ctx context.Context) error { return r.dp.dropKillSwitch(ctx) }
 
-func (r *runner) enforceKillSwitch(ctx context.Context, due bool) {
+func (r *runner) Follow(ctx context.Context, due bool) error {
 	if r.dp.killSwitch == nil {
-		return
+		return nil
 	}
 	r.followLocalNetwork()
 	v := killSwitchView{tun: r.tun, endpoints: dataplane.DialedEndpoints(r.membership.InUse(), r.dp.Registry, false),
@@ -455,7 +450,7 @@ func (r *runner) enforceKillSwitch(ctx context.Context, due bool) {
 			v.connected = &e
 		}
 	}
-	r.dp.killSwitch(ctx, v)
+	return r.dp.killSwitch(ctx, v)
 }
 
 // followLocalNetwork lays the rules out again when the local network's subnets changed: the
@@ -499,7 +494,7 @@ func (r *runner) openP2PLinks(ctx context.Context) {
 			r.dp.Log.Warn("routes to a p2p link failed", "err", path.RedactError(err))
 		}
 	}
-	r.enforceKillSwitch(ctx, false)
+	_ = r.Follow(ctx, false)
 }
 
 func (r *runner) loop(ctx context.Context) error {
@@ -527,8 +522,8 @@ func (r *runner) loop(ctx context.Context) error {
 		if r.routes != nil {
 			networkChanged = r.routes.rt.Changed()
 		}
-		r.enforceKillSwitch(ctx, false)
-		r.publish()
+		_ = r.Follow(ctx, false)
+		r.Show()
 		if at, ok := r.nextRetry(); ok {
 			retry.Reset(time.Until(at))
 		} else {
@@ -542,7 +537,7 @@ func (r *runner) loop(ctx context.Context) error {
 				r.maps = nil // no more maps: run on this one
 				continue
 			}
-			r.next(ctx, env)
+			r.commands.TakeMap(ctx, env)
 		case <-r.dp.Inbound.Changed():
 		case <-r.dp.p2p.changed():
 			r.openP2PLinks(ctx)
@@ -555,96 +550,40 @@ func (r *runner) loop(ctx context.Context) error {
 			r.logStatus()
 		case <-reapply.C:
 		case <-networkChanged:
-		case done := <-r.dp.killSwitchRequests:
-			r.enforceKillSwitch(ctx, true)
-			r.publish()
-			close(done)
-		case req := <-r.dp.requests:
-			if r.request(ctx, req) {
+		case t := <-r.dp.turns:
+			t.done <- t.do(ctx)
+			if r.conn.HasQuit() {
 				return nil
 			}
 		case ups := <-r.dp.dnsUpstreams:
 			r.setUpstreams(ups)
-		case req := <-r.dp.rulesRequests:
-			req.done <- r.takeRules(ctx, req)
 		}
 	}
 }
 
-// takeRules stores the choice first: a store that fails changes nothing. The kill
-// switch follows the split tunnel (the crash posture) before the reply.
-func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
-	s, err := req.take()
-	if err != nil {
-		return err
-	}
+func (r *runner) Use(s domain.Settings) {
 	s.Rules.LocalNetwork = r.dp.Rules.LocalNetwork
-	r.dp.Rules, r.dp.Transports = s.Rules, s.Transports
-	switch {
-	case routetable.Mode(s.Mode) != r.dp.Mode:
-		err = r.changeMode(ctx, routetable.Mode(s.Mode))
-	case r.engine == nil:
-	case req.entry != (netmap.NodeID{}):
-		r.apply(ctx, req.entry) // logged, retried and in the status
-	default:
-		r.dp.report.set(func(p *report) { p.switching = choiceOf(s.Rules) })
-		err = r.layOutRules()
-	}
-	// layoutFailed goes with the choice: publish would leave a moment
-	// showing this one with the previous one's layout failure.
-	r.dp.report.set(func(p *report) {
-		p.take(s)
-		p.switching, p.layoutFailed = ruleChoice{}, r.rulesPending
-	})
-	r.enforceKillSwitch(ctx, false)
-	r.publish()
-	return err
+	r.dp.Rules, r.dp.Transports, r.dp.Mode = s.Rules, s.Transports, routetable.Mode(s.Mode)
 }
 
-// changeMode leaves the kill switch as meant for the new mode after a start that fails.
-func (r *runner) changeMode(ctx context.Context, mode routetable.Mode) error {
-	step := r.conn.ModeChanged()
-	if step == domain.Start {
-		r.enforceKillSwitch(ctx, true)
-		r.stop()
-		r.updateBlobs()
-	}
-	r.dp.Mode = mode
-	return r.do(ctx, step)
-}
-
-// do is the one place the connection's moves reach the data plane.
-func (r *runner) do(ctx context.Context, step domain.Step) error {
-	switch step {
-	case domain.Start:
-		return r.tryStart(ctx)
-	case domain.Apply:
-		r.apply(ctx, netmap.NodeID{})
-	case domain.Stop:
-		r.stop()
-		r.retryAt = time.Time{}
-		r.updateBlobs()
-	}
-	return nil
-}
-
-func (r *runner) tryStart(ctx context.Context) error {
-	err := r.start(ctx)
-	if err == nil {
+func (r *runner) LayOut() error {
+	if r.engine == nil {
 		return nil
 	}
-	logRefused(r.dp.Log, r.conn.StartFailed())
-	log := r.dp.Log.With("version", r.membership.Map().Header().Version, "err", path.RedactError(err))
-	if r.conn.State() == ConnectionRetrying {
-		r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
-		log.Warn("starting the data plane failed, retrying", "in", r.dp.tuning.retryAfter)
-		return err
-	}
-	if r.dp.remember != nil {
-		r.dp.remember(r.conn.MeantUp())
-	}
-	log.Warn("connecting failed")
+	chosen := choiceOf(r.dp.Rules)
+	r.dp.report.set(func(p *report) { p.switching = chosen })
+	err := r.layOutRules()
+	// layoutFailed goes with the choice: Show would leave a moment
+	// showing this one with the previous one's layout failure.
+	r.dp.report.set(func(p *report) { p.chosen, p.switching, p.layoutFailed = chosen, ruleChoice{}, r.rulesPending })
 	return err
+}
+
+func (r *runner) Unprotected() error {
+	if err := r.guard.problem(); dns.Unprotected(err) {
+		return fmt.Errorf("%w: %w", ErrDNSUnprotected, err)
+	}
+	return nil
 }
 
 // layOutRules leaves a failure to the next Apply, which lays out the rules the
@@ -675,9 +614,9 @@ func (r *runner) layOutRules() error {
 	return fmt.Errorf("%w: %w", ErrSplitTunnelNotEnforced, err)
 }
 
-// publish updates the device's report, then tells the events that state shows:
+// Show updates the device's report, then tells the events that state shows:
 // those recorded, then the problems the report didn't show before.
-func (r *runner) publish() {
+func (r *runner) Show() {
 	n := 0
 	if r.listeners != nil {
 		n = len(r.listeners.serving)
@@ -686,7 +625,8 @@ func (r *runner) publish() {
 	noEndpoint := len(links) > 0 && !slices.ContainsFunc(links, func(l netmap.Link) bool { return len(l.Endpoints) > 0 })
 	r.dp.report.set(func(p *report) {
 		p.show(r.membership, r.conn)
-		p.engine, p.retrying, p.listeners, p.dns = r.engine, !r.retryAt.IsZero(), n, r.guard.problem
+		p.engine, p.listeners, p.dns = r.engine, n, r.guard.problem
+		p.retrying = !r.retryAt.IsZero() && r.conn.State() != ConnectionStopped
 		p.noEndpoint, p.layoutFailed = noEndpoint, r.rulesPending
 		p.dnsNoUpstream = r.noUpstream()
 		p.exitDeadline = r.dp.tuning.exitDeadline
@@ -704,58 +644,6 @@ func (r *runner) publish() {
 		r.dp.events.emit(EventRouteTableNotEnforced, version)
 	}
 	r.shown.dnsUnprotected, r.shown.routeTableFailing = dnsUnprotected, routeTableFailing
-}
-
-func (r *runner) request(ctx context.Context, req connectRequest) (quit bool) {
-	if req.quit {
-		if err := r.dp.dropKillSwitch(ctx); err != nil {
-			r.enforceKillSwitch(ctx, false)
-			r.publish()
-			req.done <- err
-			return false
-		}
-	}
-	if r.dp.remember != nil {
-		r.dp.remember(req.connect)
-	}
-	err := r.connect(ctx, req.connect)
-	// The kill switch follows before the reply, which carries the status:
-	// a reply ahead of it would show the switch from before the change.
-	r.enforceKillSwitch(ctx, false)
-	r.publish()
-	if req.quit && err == nil {
-		err = r.dp.leaveHost()
-		quit = err == nil
-	}
-	req.done <- err
-	return quit
-}
-
-func (r *runner) connect(ctx context.Context, connect bool) error {
-	step, err := move(r.conn, connect, r.membership.Out())
-	if err != nil {
-		logRefused(r.dp.Log, err)
-		return err
-	}
-	if err := r.do(ctx, step); err != nil || !connect {
-		return err
-	}
-	switch r.conn.State() {
-	case ConnectionRemoved:
-		r.dp.Log.Info("connecting once a map has a section that this node runs")
-	case ConnectionRunning:
-		if err := r.guard.problem(); dns.Unprotected(err) {
-			return fmt.Errorf("%w: %w", ErrDNSUnprotected, err)
-		}
-	}
-	return nil
-}
-
-func move(c *domain.Connection, connect, out bool) (domain.Step, error) {
-	if connect {
-		return c.Connect(out)
-	}
-	return c.Disconnect()
 }
 
 func (r *runner) nextRetry() (time.Time, bool) {
@@ -782,21 +670,16 @@ func (r *runner) retry(ctx context.Context) {
 	if r.retryAt.IsZero() || time.Now().Before(r.retryAt) {
 		return
 	}
-	_ = r.do(ctx, r.conn.RetryDue()) // logged, retried and in the status
-}
-
-func (r *runner) next(ctx context.Context, envelope []byte) {
-	if !takeMap(r.membership, envelope, r.dp.Log, r.dp.report) {
-		return
-	}
-	step, err := r.conn.MapTaken(r.membership.Out())
-	logRefused(r.dp.Log, err)
-	_ = r.do(ctx, step) // logged, retried and in the status
+	r.retryAt = time.Time{}
+	r.commands.Retry(ctx)
 }
 
 // A successful Apply also lays out rules whose layout failed (rulesPending). picked
 // is the entry node whose transports were just picked, if any were.
-func (r *runner) apply(ctx context.Context, picked netmap.NodeID) {
+func (r *runner) Apply(ctx context.Context, picked netmap.NodeID) {
+	if r.engine == nil {
+		return
+	}
 	r.followP2P(r.engine)
 	if err := r.engine.ApplyPicked(ctx, r.dialed(), picked); err != nil {
 		r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)

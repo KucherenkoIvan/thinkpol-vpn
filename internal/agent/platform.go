@@ -10,6 +10,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
@@ -87,7 +88,7 @@ type Platform struct {
 	// RestoreDNS puts back what a crashed run left in the OS's resolver
 	// configuration.
 	RestoreDNS    func() error
-	ConnectRecord ConnectRecord
+	ConnectRecord ports.ConnectRecord
 	Inspect       Inspector
 	// MapPoll zero, as in production, is mapPoll; the lab sets it.
 	MapPoll time.Duration

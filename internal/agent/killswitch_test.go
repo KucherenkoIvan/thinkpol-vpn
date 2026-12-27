@@ -15,6 +15,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
@@ -270,7 +271,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 	}
 	preset := func(t *testing.T, n *Node, p string) {
 		t.Helper()
-		if err := n.SetSplitTunnel(ctx, p); err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
+		if err := n.SetSplitTunnel(ctx, p); err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
 			t.Fatal(err)
 		}
 	}
@@ -290,7 +291,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 				t.Fatal(err)
 			}
 			held(t, "disconnect", host, b.node, false, "none")
-			if err := b.node.Connect(ctx); err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
+			if err := b.node.Connect(ctx); err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
 				t.Fatal(err)
 			}
 			held(t, "connect", host, b.node, true, "connected")
@@ -660,7 +661,7 @@ func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
 			t.Fatal("the node didn't stop")
 		}
 		b.done <- nil // for the cleanup
-		if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, ErrNotRunning) {
+		if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, ports.ErrNotRunning) {
 			t.Fatalf("on with the node stopped: %v, want ErrNotRunning", err)
 		}
 		if p := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{}); !p.KillSwitch {
@@ -956,7 +957,7 @@ func TestADisconnectWaitedOutThroughAFailingStartIsHonouredAtTheNextStart(t *tes
 		case <-time.After(10 * time.Second):
 			t.Fatal("the start didn't return")
 		}
-		if err := <-disconnected; !errors.Is(err, ErrNotRunning) {
+		if err := <-disconnected; !errors.Is(err, ports.ErrNotRunning) {
 			t.Errorf("Disconnect: %v, want ErrNotRunning", err)
 		}
 		inPlace(t, host, "down") // the crash posture holds while the agent is down
@@ -1029,9 +1030,7 @@ func TestAServerStartRemovesWhatADeviceRunLeft(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
-			n.takeHost(ctx, nil, make(chan []byte))
+			n.takeServerHost()
 			if r := host.rules(); r != nil || !restored {
 				t.Errorf("still in place: kill switch %+v, resolver restored %v", r, restored)
 			}

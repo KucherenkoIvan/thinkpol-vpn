@@ -20,9 +20,11 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -50,7 +52,7 @@ func (n *exitNode) SetExit(context.Context, string) error            { return n.
 func (n *exitNode) SetConnectOnBoot(bool) error                      { return n.change() }
 func (n *exitNode) SetKillSwitch(context.Context, bool) error        { return n.change() }
 func (n *exitNode) SetAllowLocalNetwork(context.Context, bool) error { return n.change() }
-func (n *exitNode) SetMode(context.Context, routetable.Mode) error {
+func (n *exitNode) SetMode(context.Context, domain.Mode) error {
 	return n.change()
 }
 func (n *exitNode) SetAddressRules(context.Context, []netmap.Rule) error { return n.change() }
@@ -145,7 +147,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	notEnforced := func(reason agent.KillSwitchError, st *agent.KillSwitchStatus) partial {
 		return partial{&agent.KillSwitchNotEnforcedError{Reason: reason}, "kill_switch_not_enforced", st, `kill switch: .*\(not enforced: ` + string(reason)}
 	}
-	serverMode := partial{err: agent.ErrClosedOff, code: "closed_off"}
+	serverMode := partial{err: domain.ErrClosedOff, code: "closed_off"}
 
 	var rows []exitRow
 	for _, c := range []apiCommandLine{
@@ -175,7 +177,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"exit"}, values: []string{"de"}, partials: []partial{{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},
 		{path: []string{"transport"}},
 		{path: []string{"split-tunnel"}, values: []string{"off"}, partials: []partial{
-			{err: agent.ErrSplitTunnelUnavailable, code: "split_tunnel_unavailable"},
+			{err: rules.ErrSplitTunnelUnavailable, code: "split_tunnel_unavailable"},
 			{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"},
 			{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelIncomplete), code: "split_tunnel_incomplete"},
 		}},
@@ -208,7 +210,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 			rows = append(rows, exitRow{name: name + ": permission denied", args: line("-socket", denied), code: exitNoPerm, stderr: `\[` + refused + `\]`})
 		}
 		if len(c.partials) > 0 {
-			rows = append(rows, exitRow{name: name + ": node not running", args: line("-socket", socket(agent.ErrNotRunning, nil)), code: exitUnavailable, stderr: `\[not_running\]`})
+			rows = append(rows, exitRow{name: name + ": node not running", args: line("-socket", socket(ports.ErrNotRunning, nil)), code: exitUnavailable, stderr: `\[not_running\]`})
 		}
 		for _, p := range c.partials {
 			out := status
@@ -218,7 +220,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 			rows = append(rows, exitRow{name: name + ": not reached, or in part: " + p.code, args: line("-socket", socket(p.err, p.st)), code: exitFailure, stdout: out, stderr: `\[` + p.code + `\]`, outcome: true})
 		}
 	}
-	rows = append(rows, exitRow{name: "split-tunnel: no such value", args: []string{"split-tunnel", "-socket", socket(agent.ErrUnknownSplitTunnel, nil), "sometimes"}, code: exitUsage, stderr: `\[unknown_split_tunnel\]`})
+	rows = append(rows, exitRow{name: "split-tunnel: no such value", args: []string{"split-tunnel", "-socket", socket(domain.ErrUnknownSplitTunnel, nil), "sometimes"}, code: exitUsage, stderr: `\[unknown_split_tunnel\]`})
 
 	rows = append(rows,
 		exitRow{name: "mode: no such mode", args: []string{"mode", "-socket", ok, "vpn"}, code: exitUsage},

@@ -220,8 +220,8 @@
 //
 // Failing closed costs this: a member's machine that crashed while connected and
 // comes back on a map that asks what needs a closed off node keeps what the crashed
-// run left: its kill switch until another map comes, its resolver configuration and the
-// route table's rules until one fits. `thinkpol rollback` ([Rollback]) or
+// run left (its kill switch, its resolver configuration and the route table's rules) until
+// a map says otherwise. `thinkpol rollback` ([Rollback]) or
 // `thinkpol service uninstall` clears the host ([Platform.ClearHost]) while no agent
 // runs. `thinkpol disconnect` and
 // `thinkpol kill-switch off` in that state clear none of it: the
@@ -259,25 +259,19 @@
 //
 // # A device's connection
 //
-// Package domain has its states and what leads between them; [Status] shows them. A move
-// its state can't make is logged as a bug. A failed start is retried after [RetryAfter].
+// Package domain has its states and what leads between them, package usecases what a
+// member asks of it, [Status] shows it. A failed start is retried after [RetryAfter], but
+// for the one a node begins with, which ends it.
 //
-// [Node.Connect] and [Node.Disconnect] (the local API's) bring a device's
-// data plane up and down while the service keeps running and following its
-// space's maps. Connect starts it at once on the current map and returns
-// once it is up, or with the step it failed at (a [*StartError]). -connect=false
-// starts a device stopped, which then needs the
-// local API to connect. A server serves its spaces whenever it runs and
-// refuses both ([ErrClosedOff]). It serves if at least one of the
+// A server serves its spaces whenever it runs. It serves if at least one of the
 // map's listeners does (or it lists none), any other failed being
 // retried ([Status.Retrying], health degraded). A listener serves once the worker of
 // each space it may be routed to is routed to and knows it, or after the
 // supervisor's StopTimeout, when a worker not routed to yet reads not
 // ready (health down: worker_down). A later map shows its version once its
 // serve has ended, served or retried, and the "map applied" log line
-// comes once one has served every listener. A node, device or server,
-// that isn't running (stopped, or its first start failed) reads
-// stopped.
+// comes once one has served every listener. A node that isn't running
+// (stopped, or its first start failed) reads stopped.
 //
 // A server's engine runs in its space's worker, so its Status.DataPlane is
 // what the worker answers when the status is read, in JSON, within a second. It
@@ -285,68 +279,36 @@
 // from it. A worker that gives none leaves DataPlane nil and
 // Status.DataPlaneError saying so.
 //
-// [Node.Quit] is a disconnect that also turns the member's kill switch off,
-// clears a device's part of the host ([Platform.ClearHost]'s, in a mode mismatch
+// [Node.Quit] clears a device's part of the host ([Platform.ClearHost]'s, in a mismatch
 // too) and ends the node with [ErrQuit]. What can't be cleared keeps the node
 // running: its process is what tries again.
 //
-// The service runs `up -service` ([Config.Service]). Connect-on-boot is the
-// member's toggle in preferences.pb, set through the local
-// API ([Node.SetConnectOnBoot]; PRD D5: off unless the member, or the
-// owner's default, turns it on); it takes effect at the next boot. Under the service a device keeps its
-// connect choice for the boot ([ConnectRecord]: [ConnectRecordFile] next to
-// the host's agent lock, stamped with the boot session): the first start of
-// a boot (no record, or one of an earlier boot) connects if connect-on-boot
-// is on and records that; each Connect and Disconnect is recorded before it
-// is acted on, and a Connect that fails, leaving the device down, records it
-// down again; `thinkpol rollback` records it down too ([Rollback]). A later
-// start in the same boot follows the record: a crash and the service's
+// The service runs `up -service` ([Config.Service]), under which a device keeps its
+// connect choice for the boot ([ports.ConnectRecord]: [ConnectRecordFile] next to
+// the host's agent lock, stamped with the boot session). The first start of a boot goes by
+// connect-on-boot (PRD D5: off unless the member, or the owner's default, turns it on), a
+// later one by the record: a crash and the service's
 // restart neither drop a connected member (whose traffic would go direct)
-// nor undo their disconnect or rollback, whatever connect-on-boot says by
-// then. A start reads the record under the host's agent lock
-// ([Node.Adapters]), which rollback writes it under: a start whose process
-// began while a rollback ran either is refused the lock or reads the
-// rollback's record. -service needs the local API, without which nothing
+// nor undo their disconnect or rollback. Each Connect, Disconnect and [Rollback] is
+// recorded before it is acted on, and a Connect that fails, leaving the device down,
+// records it down again. -service needs the local API, without which nothing
 // could change the choice (Validate refuses it). Run by hand, without it,
-// -connect decides every start and nothing is recorded. A record that can't
-// be written is logged and the node goes ahead; one that can't be read is
-// logged and connect-on-boot decides.
+// -connect decides every start and nothing is recorded.
 //
-// A split tunnel or an exit chosen through the local API
-// ([Node.SetSplitTunnel], [Node.SetExit]) is taken by the goroutine that runs
-// the data plane: it stores the choice in preferences.pb, hands it to the
-// engine ([dataplane.Engine.SetRules]) at once, and only then has Status show
-// it. An entry node's transports ([Node.SetTransports]) go the same way, but as an Apply
+// A split tunnel, an exit and the member's rules for addresses go to the engine at once
+// ([dataplane.Engine.SetRules]); an entry node's transports as an Apply
 // of the section without what the member ruled out (domain.TransportChoices), whose
-// failure is retried as a map's is and not returned. Turning off the last entry node
-// that is on is a Disconnect instead. With no data plane running
-// (the node waits for a section, or stopped) it is stored and shown, and
-// the next start takes it (a stopped node says [ErrNotRunning], as a kill
-// switch toggle does): every start takes the stored preset as
-// [dataplane.EngineConfig.Rules]. A request the node never took (its
-// caller gave up first) changes nothing, and a store that fails leaves
-// the old preset everywhere. Status says the preset is enforced
+// failure is retried as a map's is and not returned. For another mode a data plane that is
+// up goes down and comes back, as nothing of it is built to change mode, with the kill
+// switch put in place first. Status says the preset is enforced
 // (RulesEnforced) only while the engine's router enforces that preset
-// ([dataplane.RuleStatus.SplitTunnel]); while the data plane switches, it
-// shows the new preset as soon as the router enforces it, as the OS
-// routing table catches up. When laying it out fails, the engine keeps
-// the preset all the same, and the failure is told by where it left the
-// router. Failing before the router took it, the router keeps the preset
-// it had: the stored one is shown as not enforced yet
-// ([ProblemSplitTunnelNotEnforced]) and the caller gets
-// [ErrSplitTunnelNotEnforced]. Failing after (an exit node's device, or the OS
-// routing table, once the router's table changed), the router enforces
-// the new preset with the rest missing: it is shown enforced and
-// incomplete ([ProblemSplitTunnelIncomplete]; a chain's exit without its
-// device drops that chain's traffic) and the caller gets
-// [ErrSplitTunnelIncomplete]. Either way the data plane retries with its next
-// Apply, which lays out the preset the engine kept.
-//
-// The member's rules for addresses ([Node.SetAddressRules]) go the same way. So
-// does the mode ([Node.SetMode]: what `up` takes from config.json's
-// mode, over which the member chooses), but a data plane that is up goes down
-// and comes back for it, as nothing of it is built to change mode, with the kill switch
-// put in place first.
+// ([dataplane.RuleStatus.SplitTunnel]). When laying it out fails, the engine keeps
+// it all the same, its next Apply lays it out again, and the failure is told by where it
+// left the router. Before the router took it, the router keeps the preset
+// it had ([ProblemSplitTunnelNotEnforced], [ErrSplitTunnelNotEnforced]). After (an exit
+// node's device, or the OS routing table), it enforces the new one with the rest missing:
+// enforced and incomplete ([ProblemSplitTunnelIncomplete], [ErrSplitTunnelIncomplete]; a
+// chain's exit without its device drops that chain's traffic).
 //
 // # The kill switch
 //
@@ -359,40 +321,28 @@
 // data plane up, the TUN, and the direct destinations and upstreams the route table
 // exempts (routetable.GuardFor of the last Want) on top.
 //
-// When: at start, before connecting and before the resolver configuration a
-// crash left is put back (a crashed or stopped run's rules are narrowed to
-// the down shape, or removed if not meant); at every turn of the node's loop
-// (a connect, a disconnect, a map, a preset, a retry); at every 10 s tick (a
+// When: as the node begins, before anything else is done to the host (a crashed or stopped
+// run's rules are narrowed to the down shape, or removed if not meant); at every turn of
+// the node's loop, before a caller hears back, so the Status it reads then is the kill
+// switch after the change; and at every 10 s tick (a
 // re-apply checks it is whole, and on Linux renews the direct destinations,
 // which expire 30 s after the last one; an apply between ticks can push the
 // next re-apply a tick later, so they are renewed, and a change from outside
 // repaired, at most about 15 s apart, and a node loop stalled for about 15 s
 // lets them expire; a lab node may shorten the tick,
 // [DeviceHost.KillSwitchReapply], and the kill switch's keeper sets the
-// expiry to three ticks, 30 s by default); and when a member changes a
-// toggle ([Node.SetKillSwitch], [Node.SetAllowLocalNetwork]), which return once it
-// was acted on, with a [KillSwitchNotEnforcedError] if the kill switch is
-// then not as meant (the toggle stays), or [ErrNotRunning] from a stopped
-// node (stored for its next start). A connect, a disconnect and a split
-// tunnel ([Node.Connect], [Node.Disconnect], [Node.SetSplitTunnel]) also
-// return only once the kill switch followed them, so the Status a caller
-// reads then (and the CLI prints) is the kill switch after the change, a
-// failed apply or remove included; their error doesn't say it. The node returning leaves
-// the kill switch that holds, narrowed as without a data plane, and warns so
-// ([KillSwitchStopNote]) whenever rules are in place, an apply that put them
+// expiry to three ticks, 30 s by default). Only its two toggles return a failure to put it
+// ([KillSwitchNotEnforcedError]; the toggle stays).
+//
+// The node returning leaves the kill switch that holds, narrowed as without a data plane,
+// and warns so ([KillSwitchStopNote]) whenever rules are in place, an apply that put them
 // there but failed ([firewall.ErrKillSwitchInPlace]) included. Only a
 // deliberate disconnect with the toggle off (or no crash posture), a start
-// that comes up so, `rollback` ([Rollback]) or `service uninstall`
-// ([Platform.ClearHost]) removes it. A disconnect is recorded for the boot
-// before the node hears of it ([Node.Disconnect]), so one sent while a slow
-// first start hangs, and waited on until it fails, is honoured by the next
-// start; one whose caller gives up while the node runs puts the node's own
-// choice back. A start that fails at once serves the local API for
-// milliseconds, so there the way out is `sudo thinkpol rollback`
-// ([Rollback]: under the host lock, the boot's connect choice recorded down,
-// so the service's next start comes up disconnected, then the agent's
-// start-time cleanup, the kill switch with it; the member choosing no tunnel
-// over failing closed) or `service uninstall`. A mode mismatch leaves a
+// that comes up so, a quit, `rollback` ([Rollback]) or `service uninstall`
+// ([Platform.ClearHost]) removes it. A start that fails at once serves the local API for
+// milliseconds, so there the way out is `sudo thinkpol rollback`: under the host lock, the
+// boot's connect choice recorded down, then the agent's start-time cleanup, the kill
+// switch with it; the member choosing no tunnel over failing closed. A mismatch leaves a
 // previous run's kill switch alone (above); until the node applies it, the
 // status says it isn't applied yet (`not_applied`, which the health leaves
 // to the start). A failure is logged, retried at the next turn or within 10
@@ -553,7 +503,7 @@
 //   - On a server, the supervisor's nftables tables and the forwarding it
 //     turned on, recorded in /run/thinkpol (package supervisor).
 //
-//archcheck:ports-only until its use cases move out with TP-404
+//archcheck:ports-only until the status, plugins and what serves a space move out of it too
 //archcheck:ignore logic-imports-adapter until TP-386 its ports speak the supervisor's and the firewall's types
 //archcheck:ignore port-bound-outside-root until TP-386 it makes the transports and what p2p needs itself
 //archcheck:ignore logic-reaches-host until plugins, config.json and the crash trace get adapters with TP-406; starting a worker is all system calls

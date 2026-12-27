@@ -187,7 +187,7 @@ func TestALinkAndABeginningReplaceEachOther(t *testing.T) {
 		if _, err := m.n.MakeKeys(); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := m.n.JoinProgress(); !errors.Is(err, ErrNotJoining) {
+		if _, _, err := m.n.JoinProgress(); !errors.Is(err, domain.ErrNotJoining) {
 			t.Errorf("the link is still under way: %v", err)
 		}
 		m.join(s)
@@ -195,5 +195,20 @@ func TestALinkAndABeginningReplaceEachOther(t *testing.T) {
 		m.halt()
 		m.start()
 		m.reaches(JoinUsed)
+	})
+}
+
+// Keys that another admin's app put there over SSH stay, before the service has seen them.
+func TestABeginningLeavesTheKeysThatAreThere(t *testing.T) {
+	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
+		m.start()
+		if _, err := m.cfg.folder().MakeKeys(s.trustFile()); err != nil {
+			t.Fatal(err)
+		}
+		_, errKeys := m.n.MakeKeys()
+		_, errMap := m.n.HandInFirstMap(s.trustFile(), s.envelope)
+		if !errors.Is(errKeys, ErrAlreadyInSpace) || !errors.Is(errMap, ErrAlreadyInSpace) || m.hasJoinFile() {
+			t.Errorf("%v, %v, a join record: %v", errKeys, errMap, m.hasJoinFile())
+		}
 	})
 }

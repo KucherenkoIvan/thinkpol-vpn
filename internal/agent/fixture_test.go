@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
@@ -287,7 +288,7 @@ func withConfig(t *testing.T, root, file string) string {
 	return root
 }
 
-func choicesOf(t *testing.T, c Config) choiceStore {
+func choicesOf(t *testing.T, c Config) ports.Choices {
 	t.Helper()
 	store, err := c.folder().Choices()
 	if err != nil {
