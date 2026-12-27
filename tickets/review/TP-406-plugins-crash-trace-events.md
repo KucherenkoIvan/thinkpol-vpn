@@ -21,6 +21,9 @@ The rules for installing a plugin and for keeping a crash trace can be tested wi
 - What a plugin must answer before it is installed, and that a server keeps no trace, are rules of the agent. The files and system calls are `adapters/plugins` and `adapters/crashtrace`, a port each.
 - `events.go` and `Node.Subscribe` have only tests as listeners: the domain's events (TP-384) replace them, or they go.
 
+## Won't handle
+- `TestServeSpace` asks the resolver until it answers, up to 10 s: nothing tells when a worker's resolver runs, and a hook for a test alone isn't worth it.
+
 ## Done when
 Both sets of rules have tests without files, and installing, removing and a plugin's crash behave as before in the lab.
 
@@ -33,6 +36,4 @@ Both sets of rules have tests without files, and installing, removing and a plug
 - 2026-12-28 the edit of `config.json` stays in `internal/agent` as the adapter of `ports.PluginConfig`: it is checked by the same parser that a start uses.
 - 2026-12-28 review, one round, two reviewers: no break found in what the product does. Fixed: a machine that a join leaves closed off drops its trace at once, before anything else can fail (it was open before this ticket); the drop is decided in one place, so the second one in `Node.KeepLastRun` went; tests for the order "emptied, then detached", another name of the trace, and a trace that can't be removed.
 - 2026-12-28 the warning to install the service anew, which docs/design/api-overview.md named, never came at an ordinary start, since `up` has dropped the trace before the node looks: the code and the sentence are gone.
-
-## Won't handle
-- `TestServeSpace` asks the resolver until it answers, up to 10 s: nothing tells when a worker's resolver runs, and a hook for a test alone isn't worth it.
+- 2026-12-28 in-progress → review — lint, unit tests and the full lab pass on the last commit that changes code. The first full lab lost `TestNodesMeetWithoutTheirServers` by its limit of 30 s; alone it takes 22 s, and the next full lab passed. Not verified: Windows, which was only built and linted (detaching stderr, placing the binary, the elevation check), and the second reading of the settings after a join, which has no test through a whole start.
