@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-374]
 refs: [docs/design/path-liveness.md#busy-links, docs/design/overlay.md#data-plane-every-node-one-binary]
-owner: ""
-branch: ""
+owner: "agent-path"
+branch: "tp-403-path-decisions"
 ---
 
 ## Goal
@@ -31,3 +31,4 @@ The decisions have tests without a link, a timer or a goroutine, and tests that 
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress — owner: agent-path, branch: tp-403-path-decisions
