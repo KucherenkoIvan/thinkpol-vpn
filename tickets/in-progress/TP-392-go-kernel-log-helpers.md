@@ -25,6 +25,10 @@ go-kernel 0.24 has what this repo wrote for itself: gRPC's log goes through slog
 ## Done when
 `RouteGRPCLog`, its type and `agent.ParseLevel` are gone, `tpol logs` still shows gRPC's errors, and the log levels in `config.json` and `-log-level` work as before.
 
+## Notes
+- gRPC's lines in the log carry `library=grpc`, before `component=grpc`.
+- After a fatal error gRPC exits with status 1 and prints no trace, so on a device the reason is lost with the log in memory. grpc-go calls it only for a service registered wrongly, which every start and every test of the local API would hit.
+
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 backlog → in-progress — owner: agent-392-393, branch: tp-392-go-kernel-log-helpers
