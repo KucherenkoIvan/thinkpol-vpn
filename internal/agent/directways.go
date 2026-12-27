@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -45,7 +46,7 @@ type directPlan struct {
 	observers []direct.Observer
 	transport *direct.Transport
 	linkUp    func(netmap.NodeID) bool
-	ask       func(ctx context.Context, peer netip.Addr, r direct.Request) (direct.Answer, error)
+	ask       func(ctx context.Context, peer netip.Addr, r blobs.DirectRequest) ([]netip.AddrPort, error)
 }
 
 var errNoDirectWays = errors.New("agent: no direct ways here")
@@ -177,6 +178,11 @@ func onlyDirect(l netmap.Link) bool {
 	return hasDirect(l) && !slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool { return !isDirect(e) })
 }
 
+// answersDirect: a peer dials this node directly.
+func answersDirect(s netmap.Section) bool {
+	return slices.ContainsFunc(s.Inbound, func(in netmap.InboundLink) bool { return in.Transport == direct.Name })
+}
+
 func onlyDirectPeers(links []netmap.Link) (out []path.NodeID) {
 	for _, l := range links {
 		if onlyDirect(l) {
@@ -198,7 +204,7 @@ func (d *directWays) changed() <-chan struct{} {
 // another VPN: with the other scope the links' endpoints have them.
 func (d *directWays) scopedObservers(scope routetable.RouteScope) (out []netip.Addr) {
 	p := d.plan()
-	if scope != routetable.RouteScopeOverlay || p == nil || !slices.ContainsFunc(p.section.Links, hasDirect) {
+	if scope != routetable.RouteScopeOverlay || p == nil || !slices.ContainsFunc(p.section.Links, hasDirect) && !answersDirect(p.section) {
 		return nil
 	}
 	for _, o := range p.observers {
@@ -209,12 +215,31 @@ func (d *directWays) scopedObservers(scope routetable.RouteScope) (out []netip.A
 	return out
 }
 
+// own is what no learned address may be in: the space's network, and for a server those
+// it is attached to. Two devices in one house meet in its network, so a device refuses
+// only itself there, and the address that is everybody's.
 func (d *directWays) own() ([]netip.Prefix, error) {
 	own, err := supervisor.AttachedNetworks()
+	if d.opened != nil {
+		own = selfAndBroadcast(own)
+	}
 	if p := d.plan(); err == nil && p != nil {
 		own = append(own, p.section.Node.IPv4Network)
 	}
 	return own, err
+}
+
+// selfAndBroadcast takes each interface's address with its network.
+func selfAndBroadcast(attached []netip.Prefix) (out []netip.Prefix) {
+	for _, p := range attached {
+		if !p.Addr().Is4() {
+			continue
+		}
+		last := p.Addr().As4()
+		binary.BigEndian.PutUint32(last[:], binary.BigEndian.Uint32(last[:])|uint32(1<<(32-p.Bits())-1))
+		out = append(out, netip.PrefixFrom(p.Addr(), 32), netip.PrefixFrom(netip.AddrFrom4(last), 32))
+	}
+	return out
 }
 
 // usable are the peer's addresses this machine may learn. None is no error: the peer
@@ -233,12 +258,12 @@ func (d *directWays) ask(ctx context.Context, peer netip.Addr, r direct.Request)
 	if p == nil || !p.reaches(peer) {
 		return direct.Answer{}, direct.ErrNoTunnel
 	}
-	a, err := p.ask(ctx, peer, r)
+	addrs, err := p.ask(ctx, peer, blobs.DirectRequest(r))
 	if err != nil {
 		return direct.Answer{}, err
 	}
-	a.Addrs, err = d.usable(a.Addrs)
-	return a, err
+	addrs, err = d.usable(addrs)
+	return direct.Answer{Addrs: addrs}, err
 }
 
 func (p *directPlan) reaches(peer netip.Addr) bool {
@@ -250,24 +275,25 @@ func (p *directPlan) reaches(peer netip.Addr) bool {
 	return false
 }
 
-// answer is blobs.Options' AnswerDirect.
-func (d *directWays) answer(ctx context.Context, from netmap.NodeID, r direct.Request) (direct.Answer, error) {
+// answer is for blobs.AnswerDirect.
+func (d *directWays) answer(ctx context.Context, from netmap.NodeID, r blobs.DirectRequest) ([]netip.AddrPort, error) {
 	p := d.plan()
 	if p == nil {
-		return direct.Answer{}, errNoDirectWays
+		return nil, errNoDirectWays
 	}
 	var err error
 	if r.Addrs, err = d.usable(r.Addrs); err != nil {
-		return direct.Answer{}, err
+		return nil, err
 	}
-	return p.transport.Answer(ctx, transport.Identity{Space: p.space, Node: transport.NodeID(from)}, r)
+	a, err := p.transport.Answer(ctx, transport.Identity{Space: p.space, Node: transport.NodeID(from)}, direct.Request(r))
+	return a.Addrs, err
 }
 
 // listener is the one that takes the peers' direct links, if the map has any. Nothing
 // in the map says where: each link has a socket of its own.
 func (d *directWays) listener(s netmap.Section, reg *transport.Registry) []Listener {
 	t, ok := reg.Get(direct.Name)
-	if d == nil || !ok || !slices.ContainsFunc(s.Inbound, func(in netmap.InboundLink) bool { return in.Transport == direct.Name }) {
+	if d == nil || !ok || !answersDirect(s) {
 		return nil
 	}
 	return []Listener{{Key: direct.Name, Transport: direct.Name, Open: func(ctx context.Context, peers transport.Peers) (transport.Listener, error) {

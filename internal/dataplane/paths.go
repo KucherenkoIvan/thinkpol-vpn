@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"slices"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -42,7 +43,7 @@ func PathConfigFrom(s netmap.Section, reg *transport.Registry, exitInterface boo
 			b.adjacent[in.Peer] = true
 		}
 	}
-	b.links(s.Links, reg)
+	b.links(s, reg)
 	b.routes(s.Routes)
 	b.peers(s.Peers, s.Node.Kind == netmap.NodeDevice)
 	return b.c
@@ -60,13 +61,14 @@ func (b *pathConfigBuilder) skip(node netmap.NodeID, what Item, reason Reason, e
 	b.c.Skipped = append(b.c.Skipped, skipOf(node, what, reason, err))
 }
 
-func (b *pathConfigBuilder) links(links []netmap.Link, reg *transport.Registry) {
-	for _, l := range links {
+func (b *pathConfigBuilder) links(s netmap.Section, reg *transport.Registry) {
+	for _, l := range s.Links {
 		if l.Peer.IsZero() || l.Peer == b.self {
 			b.skip(l.Peer, ItemLink, ReasonNotANode, nil)
 			continue
 		}
-		link := path.Link{Node: path.NodeID(l.Peer)}
+		link := path.Link{Node: path.NodeID(l.Peer),
+			OnDemand: slices.ContainsFunc(s.Peers, func(p netmap.Peer) bool { return p.ID == l.Peer && p.Device })}
 		var mtus []int
 		set := false
 		for i, e := range l.Endpoints {

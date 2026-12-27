@@ -573,7 +573,8 @@ func (n *Node) openMaps(reload <-chan os.Signal) {
 		keys: n.state.Keys, newest: n.state.Map}
 	if n.Mode() != ModeServer {
 		log := n.spaceLog()
-		n.blobs = blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.blobDir(), log: log}, Log: log, TakeMap: n.watcher.save}, n.plat.BlobNet)
+		n.blobs = blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.blobDir(), log: log}, Log: log, TakeMap: n.watcher.save,
+			Answers: []blobs.Answer{blobs.AnswerDirect(n.direct.answer)}}, n.plat.BlobNet)
 	}
 }
 

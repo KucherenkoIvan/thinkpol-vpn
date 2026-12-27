@@ -189,6 +189,9 @@ type Link struct {
 	Node NodeID
 	// Endpoints are in priority order (doc.go, "Switching").
 	Endpoints []Endpoint
+	// OnDemand: the link is there only while there is traffic with Node, by
+	// whatever way (doc.go, "Links on demand").
+	OnDemand bool
 }
 
 type Endpoint struct {
@@ -231,7 +234,9 @@ type Node struct {
 
 	mu    sync.Mutex // the table, the dials and the Binds' peers
 	dials map[NodeID]*dialLoop
-	binds map[*Bind]struct{}
+	// onDemand are the dials of the links on demand.
+	onDemand atomic.Pointer[map[NodeID]*dialLoop]
+	binds    map[*Bind]struct{}
 
 	nmu       sync.RWMutex
 	neighbors map[NodeID]*neighbor
@@ -265,6 +270,7 @@ func NewNode(id NodeID, opts Options) (*Node, error) {
 		neighbors: make(map[NodeID]*neighbor),
 		places:    make(map[NodeID]*neighbor),
 	}
+	n.onDemand.Store(&map[NodeID]*dialLoop{})
 	n.routes.Store(&map[NodeID]*routeState{})
 	n.peers.Store(&map[NodeID]*peerState{})
 	n.spawn(n.watch)
@@ -327,9 +333,9 @@ func (n *Node) spawn(f func()) bool {
 // that stay. Entries naming no node, the node itself, or nowhere to go are
 // skipped: the map's reader doesn't rule them out.
 func (n *Node) Update(t Table) {
-	want := make(map[NodeID][]Endpoint, len(t.Links))
+	want := make(map[NodeID]Link, len(t.Links))
 	for _, l := range t.Links {
-		if l.Node == (NodeID{}) || l.Node == n.id || want[l.Node] != nil {
+		if l.Node == (NodeID{}) || l.Node == n.id || want[l.Node].Endpoints != nil {
 			continue
 		}
 		var eps []Endpoint
@@ -339,7 +345,7 @@ func (n *Node) Update(t Table) {
 			}
 		}
 		if len(eps) > 0 {
-			want[l.Node] = eps
+			want[l.Node] = Link{Node: l.Node, Endpoints: eps, OnDemand: l.OnDemand}
 		}
 	}
 
@@ -371,16 +377,21 @@ func (n *Node) Update(t Table) {
 	n.routes.Store(&routes)
 
 	for id, d := range n.dials {
-		if eps, ok := want[id]; !ok || !sameEndpoints(d.endpoints, eps) {
+		if l, ok := want[id]; !ok || d.onDemand != l.OnDemand || !sameEndpoints(d.endpoints, l.Endpoints) {
 			d.stop()
 			delete(n.dials, id)
 		}
 	}
-	for id, eps := range want {
+	onDemand := map[NodeID]*dialLoop{}
+	for id, l := range want {
 		if _, ok := n.dials[id]; !ok {
-			n.dials[id] = n.startDial(id, eps)
+			n.dials[id] = n.startDial(l)
+		}
+		if l.OnDemand {
+			onDemand[id] = n.dials[id]
 		}
 	}
+	n.onDemand.Store(&onDemand)
 	n.pruneLocked()
 }
 

@@ -44,7 +44,10 @@ type Status struct {
 	// onlyDirect are the neighbors with no other link: a way that doesn't open is no
 	// problem.
 	onlyDirect []path.NodeID
-	Tunnel     Tunnel
+	// devices are the peers that are. The ways to them open with traffic, so the
+	// data plane's neighbors have them only while they are up.
+	devices []path.NodeID
+	Tunnel  Tunnel
 	// Retrying: a start, an Apply or (on a server) serving the map failed and
 	// waits to be retried.
 	Retrying bool
@@ -313,7 +316,7 @@ func (p *report) lastRunTrace() LastRun {
 // statusWith takes the engine's status if it was read already (nil: read it now).
 func (p *report) statusWith(dp *dataplane.Status) Status {
 	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, Programs: p.allPrograms(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
-		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyDirect: onlyDirectPeers(p.section.Links)}
+		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyDirect: onlyDirectPeers(p.section.Links), devices: devicePeers(p.section)}
 	shown, section := p.chosen, p.inUse()
 	if p.mode != ModeServer {
 		s.ConnectOnBoot, s.Relays = p.connectOnBoot, relays(withPicked(section, p.transports), p.transports)
@@ -339,6 +342,11 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 			dp = &st
 		}
 		st := *dp
+		if p.mode != ModeServer {
+			st.Neighbors = slices.DeleteFunc(slices.Clone(st.Neighbors), func(n path.NeighborStatus) bool {
+				return !n.Up && slices.Contains(s.devices, n.Node)
+			})
+		}
 		s.DataPlane, s.Interface = &st, p.engine.TUNName()
 		// The router may still enforce the previous one: Status shows
 		// the stored one, enforced only once the router is on it. A switch
@@ -424,14 +432,27 @@ func withPicked(s netmap.Section, transports map[string]string) netmap.Section {
 	return s
 }
 
+func devicePeers(s netmap.Section) (out []path.NodeID) {
+	for _, p := range s.Peers {
+		if p.Device {
+			out = append(out, path.NodeID(p.ID))
+		}
+	}
+	return out
+}
+
 // relays are those of a section that withPicked ordered.
 func relays(s netmap.Section, transports map[string]string) []RelayStatus {
 	names := map[netmap.NodeID]string{}
 	for _, p := range s.Peers {
 		names[p.ID] = p.Name
 	}
+	devices := devicePeers(s)
 	var out []RelayStatus
 	for _, l := range s.Links {
+		if slices.Contains(devices, path.NodeID(l.Peer)) {
+			continue
+		}
 		r := RelayStatus{ID: l.Peer, Name: cmp.Or(names[l.Peer], l.Peer.String())}
 		for _, e := range l.Endpoints {
 			t := RelayTransport{Name: e.Transport, FallbackOnly: e.FallbackOnly}
@@ -447,7 +468,7 @@ func relays(s netmap.Section, transports map[string]string) []RelayStatus {
 	return out
 }
 
-// Reach counts a device's relays, the nodes it links to itself.
+// Reach counts a device's relays, the servers it links to itself.
 type Reach struct {
 	Up, Total int
 	// Via names the relay that carries the background traffic now: the first
@@ -463,9 +484,13 @@ func (s Status) Reach() *Reach {
 	if s.Mode == ModeServer || s.DataPlane == nil {
 		return nil
 	}
-	r := &Reach{Total: len(s.DataPlane.Neighbors)}
+	r := &Reach{}
 	names := map[netmap.NodeID]string{}
 	for _, n := range s.DataPlane.Neighbors {
+		if slices.Contains(s.devices, n.Node) {
+			continue
+		}
+		r.Total++
 		if n.Up {
 			r.Up++
 		}

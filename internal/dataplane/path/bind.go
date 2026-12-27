@@ -264,9 +264,14 @@ func (b *Bind) deliver(ps *peerState, via NodeID, buf *[]byte, now int64) {
 	}
 	ep := ps.endpoint(via)
 	// Cookie replies and junk are no sign of it either.
-	if t := wgType((*buf)[HeaderSize:]); t != 0 && t != wgCookie && ps.has(via) {
+	m := (*buf)[HeaderSize:]
+	t := wgType(m)
+	if t != 0 && t != wgCookie && ps.has(via) {
 		ep.lastSeen.Store(now)
 		b.node.peerVia(ps, via, now)
+	}
+	if t != 0 && t != wgCookie && !keepalive(m) {
+		b.node.sawTraffic(ps.to, now)
 	}
 	select {
 	case b.in <- inbound{buf: buf, ep: ep}:
@@ -292,6 +297,9 @@ func (b *Bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 			cookies = false
 			asks = asks || !keepalive(m)
 		}
+	}
+	if asks {
+		n.sawTraffic(pe.peer, n.now())
 	}
 	l := ps.route(n, pe, cookies, asks)
 	if l == nil {

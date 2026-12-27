@@ -1,9 +1,6 @@
 package blobs
 
-import (
-	"encoding/binary"
-	"errors"
-)
+import "encoding/binary"
 
 // Port is served on overlay addresses only.
 const Port uint16 = 4717
@@ -25,7 +22,8 @@ const (
 	// statusNotHere: the server holds no such blob (or won't say).
 	statusNotHere
 	statusBusy
-	// statusBadRequest: malformed, or the offset is past the blob's end.
+	// statusBadRequest: malformed, of a kind the node doesn't answer, or the
+	// offset is past the blob's end.
 	statusBadRequest
 	// The answers to a mapRequest, besides statusOK with the server's map.
 	// statusSame: neither end's map is news to the other, or the server took it.
@@ -48,13 +46,8 @@ func (r request) encode() [requestSize]byte {
 	return b
 }
 
-var errBadRequest = errors.New("blobs: malformed request")
-
-func decodeRequest(b [requestSize]byte) (request, error) {
-	if [3]byte(b[:3]) != requestMagic || b[3] != protocolVersion {
-		return request{}, errBadRequest
-	}
-	return request{sha256: [32]byte(b[4:36]), offset: binary.BigEndian.Uint64(b[36:])}, nil
+func decodeRequest(b [requestSize]byte) request {
+	return request{sha256: [32]byte(b[4:36]), offset: binary.BigEndian.Uint64(b[36:])}
 }
 
 var mapMagic = [3]byte{'T', 'P', 'M'}
@@ -91,14 +84,14 @@ func (r watchRequest) encode() [requestSize]byte {
 	return b
 }
 
-func decodeWatchRequest(b [requestSize]byte) (watchRequest, bool) {
-	return watchRequest{have: [32]byte(b[4:36])}, [3]byte(b[:3]) == watchMagic && b[3] == protocolVersion
+func decodeWatchRequest(b [requestSize]byte) watchRequest {
+	return watchRequest{have: [32]byte(b[4:36])}
 }
 
-func decodeMapRequest(b [requestSize]byte) (mapRequest, bool) {
+func decodeMapRequest(b [requestSize]byte) mapRequest {
 	return mapRequest{
 		have:    binary.BigEndian.Uint64(b[4:]),
 		version: binary.BigEndian.Uint64(b[12:]),
 		size:    binary.BigEndian.Uint64(b[20:]),
-	}, [3]byte(b[:3]) == mapMagic && b[3] == protocolVersion
+	}
 }

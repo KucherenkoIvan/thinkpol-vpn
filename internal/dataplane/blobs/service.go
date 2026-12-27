@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -107,14 +106,17 @@ type Options struct {
 	// handed over, checked against the plan's: once per version, whatever it
 	// returns. Nil: the service takes no maps.
 	TakeMap func(envelope []byte) error
-	// AnswerDirect answers a peer that asks for a direct way. Nil: refused.
-	AnswerDirect func(ctx context.Context, from netmap.NodeID, r direct.Request) (direct.Answer, error)
+	// Answers are the kinds of question this node answers. One that answers for
+	// maps is asked for them and asks nobody.
+	Answers []Answer
 }
 
 // Peer is a WireGuard peer, reached at its overlay addresses (tried in order).
 type Peer struct {
 	ID    netmap.NodeID
 	Addrs []netip.Addr
+	// Device: it answers for no lists and maps.
+	Device bool
 }
 
 type Plan struct {
@@ -127,7 +129,7 @@ type Plan struct {
 	Peers []Peer
 	// Local are the sources of fetches.
 	Local []netip.Addr
-	// Listen is empty on a device, which only fetches.
+	// Listen is empty on a node nobody asks anything: most devices.
 	Listen []netip.Addr
 	// Waiting, on a server with places, is who waits there (ServerNews); its
 	// channel is closed once that changes.
@@ -172,7 +174,7 @@ type Service struct {
 	net    Net
 	rate   *limiter
 
-	answerDirect func(ctx context.Context, from netmap.NodeID, r direct.Request) (direct.Answer, error)
+	answer map[[3]byte]Answer // by kind
 
 	mu   sync.Mutex
 	plan Plan
@@ -223,7 +225,7 @@ func NewOnNet(o Options, n Net) *Service {
 		log:    o.Log,
 		net:    n,
 
-		answerDirect: o.AnswerDirect,
+		answer: map[[3]byte]Answer{},
 
 		want:       map[[32]byte]netmap.BlobRef{},
 		held:       map[[32]byte]netmap.BlobRef{},
@@ -236,6 +238,9 @@ func NewOnNet(o Options, n Net) *Service {
 		wakeFetch:  make(chan struct{}, 1),
 		wakeListen: make(chan struct{}, 1),
 		wakeMaps:   make(chan struct{}, 1),
+	}
+	for _, a := range o.Answers {
+		s.answer[a.kind] = a
 	}
 	s.maps.take = o.TakeMap
 	if s.log == nil {
@@ -685,6 +690,9 @@ func (s *Service) obtain(ctx context.Context, gen uint64, ref netmap.BlobRef) {
 	}
 	p := s.snapshot()
 	for _, peer := range p.Peers {
+		if peer.Device {
+			continue
+		}
 		if ctx.Err() != nil || !s.current(gen) {
 			return
 		}

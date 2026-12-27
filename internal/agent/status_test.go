@@ -614,8 +614,14 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 		"none answers":             {device(false, false, netmap.NodeID{}), &Reach{0, 2, ""}},
 		"none dialed out yet":      {Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{}}, &Reach{}},
 		"only the overlay routed":  {Status{Tunnel: TunnelRunning, RouteScope: routetable.RouteScopeOverlay, DataPlane: device(true, true, relay1).DataPlane}, &Reach{2, 2, ""}},
-		"stopped":                  {Status{Tunnel: TunnelStopped}, nil},
-		"a server's come and go":   {Status{Mode: ModeServer, DataPlane: device(true, true, relay1).DataPlane}, nil},
+		"another device in reach": {func() Status {
+			st := device(false, true, relay2)
+			st.DataPlane.Neighbors = append(st.DataPlane.Neighbors, path.NeighborStatus{Node: path.NodeID{9}, Up: true})
+			st.devices = []path.NodeID{{9}}
+			return st
+		}(), &Reach{1, 2, relay2.String()}},
+		"stopped":                {Status{Tunnel: TunnelStopped}, nil},
+		"a server's come and go": {Status{Mode: ModeServer, DataPlane: device(true, true, relay1).DataPlane}, nil},
 	} {
 		if got := tc.st.Reach(); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)

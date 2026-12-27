@@ -27,6 +27,8 @@ const (
 	// previousEndsEarly is how long before its end a previous credential is no
 	// longer used: its link moves while the far end still has it.
 	previousEndsEarly = time.Minute
+	// quietAfter is how long after the last traffic a link on demand is closed.
+	quietAfter = 3 * time.Minute
 )
 
 const (
@@ -72,6 +74,10 @@ type dialLoop struct {
 	failed    atomic.Bool   // a dial attempt has failed since started
 	redials   atomic.Uint64 // fresh connections dialed for a degraded one
 
+	onDemand bool
+	traffic  atomic.Int64  // when the latest was (0: none yet)
+	wake     chan struct{} // there was some
+
 	// Only the loop touches these.
 	cooldowns []cooldown // per endpoint
 	failures  int        // dials in a row that failed with nothing carrying
@@ -84,20 +90,51 @@ type cooldown struct {
 	redialAt int64 // Options.RedialInterval after its last dial
 }
 
-func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
+func (n *Node) startDial(to Link) *dialLoop {
 	ctx, cancel := context.WithCancel(n.ctx)
 	d := &dialLoop{
-		node: n, id: id, endpoints: eps, ctx: ctx, stop: cancel, started: n.now(),
-		cooldowns: make([]cooldown, len(eps)),
+		node: n, id: to.Node, endpoints: to.Endpoints, ctx: ctx, stop: cancel, started: n.now(),
+		onDemand: to.OnDemand, wake: make(chan struct{}, 1),
+		cooldowns: make([]cooldown, len(to.Endpoints)),
 	}
 	n.spawn(d.run)
 	return d
 }
 
+// sawTraffic: WireGuard messages with something in them went to peer or came
+// from it.
+func (n *Node) sawTraffic(peer NodeID, now int64) {
+	d := (*n.onDemand.Load())[peer]
+	if d == nil {
+		return
+	}
+	d.traffic.Store(now)
+	select {
+	case d.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (d *dialLoop) quiet() bool {
+	at := d.traffic.Load()
+	return d.onDemand && (at == 0 || d.node.now()-at >= int64(quietAfter))
+}
+
+// wanted waits until the link is; false once the loop is stopped.
+func (d *dialLoop) wanted() bool {
+	for d.ctx.Err() == nil && d.quiet() {
+		select {
+		case <-d.ctx.Done():
+		case <-d.wake:
+		}
+	}
+	return d.ctx.Err() == nil
+}
+
 func (d *dialLoop) run() {
 	o := &d.node.opts
 	backoff, at := o.RedialMin, 0
-	for d.ctx.Err() == nil {
+	for d.wanted() {
 		l, err := d.open(d.ctx, at)
 		// Every endpoint in turn, cooling down or not: nothing carries.
 		next := (at + 1) % len(d.endpoints)
@@ -225,6 +262,11 @@ func (d *dialLoop) carry(l *link) int {
 			l.close(noLongerDialed, nil)
 			return l.endpoint
 		case <-check.C:
+		}
+		if d.quiet() {
+			l.retire("there was no traffic")
+			<-l.done
+			return len(d.endpoints) - 1 // the next link starts from the first
 		}
 		if d.node.now()-l.upSince.Load() >= int64(coolMax) {
 			d.cooldowns[l.endpoint].failures = 0

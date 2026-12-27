@@ -273,8 +273,7 @@ func (s *Service) release(key string) {
 
 func (s *Service) serveConn(ctx context.Context, c net.Conn) {
 	remote := remoteAddr(c)
-	idle := func() { _ = c.SetDeadline(time.Now().Add(s.limits.IdleTimeout)) }
-	idle()
+	_ = c.SetDeadline(time.Now().Add(s.limits.IdleTimeout))
 	key, err := s.admit(remote)
 	switch {
 	case errors.Is(err, errNotPeer):
@@ -286,24 +285,21 @@ func (s *Service) serveConn(ctx context.Context, c net.Conn) {
 	release := sync.OnceFunc(func() { s.release(key) })
 	defer release()
 
-	var b [requestSize]byte
-	if _, err := io.ReadFull(c, b[:]); err != nil {
+	q := &question{conn: c, remote: remote, peer: key, release: release}
+	if _, err := io.ReadFull(c, q.head[:]); err != nil {
 		return
 	}
-	if q, ok := decodeMapRequest(b); ok {
-		s.serveMap(ctx, c, remote, key, q)
+	a, ok := s.answer[[3]byte(q.head[:3])]
+	if !ok || q.head[3] != protocolVersion {
+		_, _ = c.Write([]byte{byte(statusBadRequest)})
 		return
 	}
-	if q, ok := decodeWatchRequest(b); ok {
-		release() // it may stay open for days
-		s.serveWatch(ctx, c, remote, key, q)
-		return
-	}
-	if q, ok := decodeDirectRequest(b); ok {
-		s.serveDirect(ctx, c, key, q)
-		return
-	}
-	req, rest, ok := s.findBlob(c, b)
+	a.serve(s, ctx, q)
+}
+
+func (s *Service) serveBlob(ctx context.Context, q *question) {
+	req := decodeRequest(q.head)
+	rest, ok := s.findBlob(q.conn, req)
 	if !ok {
 		return
 	}
@@ -313,23 +309,18 @@ func (s *Service) serveConn(ctx context.Context, c net.Conn) {
 	tctx, cancel := context.WithTimeout(ctx, s.limits.transferTimeout(uint64(len(rest)), rate))
 	defer cancel()
 	ctx = tctx
-	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	stop := context.AfterFunc(ctx, func() { _ = q.conn.Close() })
 	defer stop()
-	if !s.send(ctx, c, remote, key, rest, idle) {
+	if !s.send(ctx, q.conn, q.remote, q.peer, rest, func() { _ = q.conn.SetDeadline(time.Now().Add(s.limits.IdleTimeout)) }) {
 		return
 	}
 	s.count(func(st *Status) { st.Served++ })
-	s.log.Debug("blob served", "blob", hex.EncodeToString(req.sha256[:6]), "peer", remote)
+	s.log.Debug("blob served", "blob", hex.EncodeToString(req.sha256[:6]), "peer", q.remote)
 }
 
 // findBlob answers c itself when the request can't be served, and returns
 // false.
-func (s *Service) findBlob(c net.Conn, b [requestSize]byte) (request, []byte, bool) {
-	req, err := decodeRequest(b)
-	if err != nil {
-		_, _ = c.Write([]byte{byte(statusBadRequest)})
-		return request{}, nil, false
-	}
+func (s *Service) findBlob(c net.Conn, req request) ([]byte, bool) {
 	s.mu.Lock()
 	data, ok := s.data[req.sha256]
 	if !ok {
@@ -339,12 +330,12 @@ func (s *Service) findBlob(c net.Conn, b [requestSize]byte) (request, []byte, bo
 	switch {
 	case !ok:
 		_, _ = c.Write([]byte{byte(statusNotHere)})
-		return request{}, nil, false
+		return nil, false
 	case req.offset > uint64(len(data)):
 		_, _ = c.Write([]byte{byte(statusBadRequest)})
-		return request{}, nil, false
+		return nil, false
 	}
-	return req, data[req.offset:], true
+	return data[req.offset:], true
 }
 
 // send answers statusOK with rest, and returns false if it stopped short.

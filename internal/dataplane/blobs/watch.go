@@ -98,7 +98,9 @@ func (s *Service) closeQuestion(key string, c net.Conn) {
 
 // serveWatch answers once the server's news differs from what the asker has,
 // however long that takes: nothing goes over an open question meanwhile.
-func (s *Service) serveWatch(ctx context.Context, c net.Conn, remote netip.Addr, key string, q watchRequest) {
+func (s *Service) serveWatch(ctx context.Context, asked *question) {
+	asked.release() // it may stay open for days
+	c, remote, key, q := asked.conn, asked.remote, asked.peer, decodeWatchRequest(asked.head)
 	s.openQuestion(key, c)
 	defer s.closeQuestion(key, c)
 	quiet(c)

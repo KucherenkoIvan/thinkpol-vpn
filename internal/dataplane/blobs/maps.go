@@ -32,7 +32,7 @@ type mapState struct {
 	// have is the newest version taken, version until then: one that take
 	// failed on isn't asked for again.
 	have uint64
-	// peers are the plan's, on a node that asks (a device).
+	// peers are the plan's servers, on a node that asks (a device).
 	peers map[netmap.NodeID]*mapPeer
 	// behind: a peer told an older version since the plan's map came.
 	behind bool
@@ -57,10 +57,13 @@ func (s *Service) updateMapLocked() {
 	}
 	previous := m.peers
 	m.peers = map[netmap.NodeID]*mapPeer{}
-	if len(p.Listen) > 0 || version == 0 || m.take == nil {
+	if s.answers(mapMagic) || version == 0 || m.take == nil {
 		return
 	}
 	for _, peer := range p.Peers {
+		if peer.Device {
+			continue
+		}
 		mp := previous[peer.ID]
 		if mp == nil {
 			mp = &mapPeer{}
@@ -77,7 +80,7 @@ func (s *Service) updateMapLocked() {
 
 // offerAllLocked makes the node offer its map to every peer that hasn't told
 // that it has it: servers it has no link to, which tell it nothing, are among
-// them. Another device's port is closed.
+// them.
 func (s *Service) offerAllLocked() {
 	s.maps.behind = true
 	for _, mp := range s.maps.peers {
@@ -115,8 +118,8 @@ func (s *Service) MapVersionHeard(from netmap.NodeID, version uint64) {
 	case version > m.have && mp != nil:
 		s.askLaterLocked(mp)
 	case version > m.have:
-		// A server on the way to others that is no peer hands nothing
-		// over; those behind it may have the map.
+		// A device, or a server on the way to others that is no peer, hands
+		// nothing over; the servers that are peers may have the map.
 		for _, mp := range m.peers {
 			s.askLaterLocked(mp)
 		}
@@ -325,7 +328,8 @@ func (s *Service) takeMap(envelope []byte, from string) bool {
 	return true
 }
 
-func (s *Service) serveMap(ctx context.Context, c net.Conn, remote netip.Addr, key string, q mapRequest) {
+func (s *Service) serveMap(ctx context.Context, asked *question) {
+	c, remote, key, q := asked.conn, asked.remote, asked.peer, decodeMapRequest(asked.head)
 	ctx, cancel := context.WithTimeout(ctx, s.limits.transferTimeout(netmap.MaxEnvelopeSize, s.limits.MinRate))
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })

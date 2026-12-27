@@ -10,7 +10,7 @@ import (
 	"net/netip"
 	"slices"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 var (
@@ -24,16 +24,19 @@ const (
 	maxDirectAddrs = 8
 )
 
-func encodeDirectRequest(r direct.Request) [requestSize]byte {
+// DirectRequest asks a peer for a direct way: what the two ends prove themselves by
+// and where the asking one may be reached.
+type DirectRequest struct {
+	Secret [32]byte
+	Addrs  []netip.AddrPort
+}
+
+func encodeDirectRequest(r DirectRequest) [requestSize]byte {
 	var b [requestSize]byte
 	copy(b[:3], directMagic[:])
 	b[3] = protocolVersion
 	copy(b[4:36], r.Secret[:])
 	return b
-}
-
-func decodeDirectRequest(b [requestSize]byte) (direct.Request, bool) {
-	return direct.Request{Secret: [32]byte(b[4:36])}, [3]byte(b[:3]) == directMagic && b[3] == protocolVersion
 }
 
 // writeDirectAddrs leaves out what isn't IPv4, and those past maxDirectAddrs.
@@ -68,16 +71,15 @@ func readDirectAddrs(r io.Reader) ([]netip.AddrPort, error) {
 	return addrs, nil
 }
 
-// AskDirect is direct.Options' Ask: peer is one of the plan's, by an overlay
-// address of its.
-func (s *Service) AskDirect(ctx context.Context, peer netip.Addr, r direct.Request) (direct.Answer, error) {
+// AskDirect returns where peer, one of the plan's by an overlay address of its, may
+// be reached.
+func (s *Service) AskDirect(ctx context.Context, peer netip.Addr, r DirectRequest) (addrs []netip.AddrPort, err error) {
 	p := s.snapshot()
 	local, ok := sourceFor(p.Local, peer)
 	if !ok || !slices.ContainsFunc(p.Peers, func(x Peer) bool { return slices.Contains(x.Addrs, peer) }) {
-		return direct.Answer{}, errNoSource
+		return nil, errNoSource
 	}
-	var a direct.Answer
-	err := s.ask(ctx, p.Interface, local, netip.AddrPortFrom(peer, Port), encodeDirectRequest(r), 0,
+	err = s.ask(ctx, p.Interface, local, netip.AddrPortFrom(peer, Port), encodeDirectRequest(r), 0,
 		func(_ context.Context, conn net.Conn, _ func()) error {
 			if err := writeDirectAddrs(conn, nil, r.Addrs); err != nil {
 				return err
@@ -91,28 +93,29 @@ func (s *Service) AskDirect(ctx context.Context, peer netip.Addr, r direct.Reque
 			case st != statusOK:
 				return errDirectRefused
 			}
-			a.Addrs, err = readDirectAddrs(conn)
+			addrs, err = readDirectAddrs(conn)
 			return err
 		})
-	return a, err
+	return addrs, err
 }
 
-func (s *Service) serveDirect(ctx context.Context, c net.Conn, key string, r direct.Request) {
+func (s *Service) serveDirect(ctx context.Context, q *question, answer func(context.Context, netmap.NodeID, DirectRequest) ([]netip.AddrPort, error)) {
+	r := DirectRequest{Secret: [32]byte(q.head[4:36])}
 	var err error
-	if r.Addrs, err = readDirectAddrs(c); err != nil {
+	if r.Addrs, err = readDirectAddrs(q.conn); err != nil {
 		return
 	}
 	peers := s.snapshot().Peers
-	i := slices.IndexFunc(peers, func(p Peer) bool { return p.ID.String() == key })
-	if s.answerDirect == nil || i < 0 {
-		_, _ = c.Write([]byte{byte(statusNotHere)})
+	i := slices.IndexFunc(peers, func(p Peer) bool { return p.ID.String() == q.peer })
+	if i < 0 {
+		_, _ = q.conn.Write([]byte{byte(statusNotHere)})
 		return
 	}
-	a, err := s.answerDirect(ctx, peers[i].ID, r)
+	addrs, err := answer(ctx, peers[i].ID, r)
 	if err != nil {
-		s.log.Debug("no direct way for a peer", "peer", key, "err", err)
-		_, _ = c.Write([]byte{byte(statusNotHere)})
+		s.log.Debug("no direct way for a peer", "peer", q.peer, "err", err)
+		_, _ = q.conn.Write([]byte{byte(statusNotHere)})
 		return
 	}
-	_ = writeDirectAddrs(c, []byte{byte(statusOK)}, a.Addrs)
+	_ = writeDirectAddrs(q.conn, []byte{byte(statusOK)}, addrs)
 }
