@@ -22,8 +22,11 @@ Between two customers of one operator a p2p link opened at once and died after 1
 ## Won't handle
 - A link by the second-best way still dies when the NAT forgets the port, and is dialed again.
 
+- One answer from elsewhere and then none at all, or the first one in the last second of an attempt: no link, where there was one before. The next attempt comes a minute later.
+
 ## Done when
 In a simulated operator's network whose NAT turns packets around and forgets a port in 15 seconds, a link still carries packets after a minute; and the link between two real homes behind one operator holds.
 
 ## Log
 - 2026-12-27 found on the first p2p link between two real homes; a test with plain sockets showed the outside address silent after 14 s and the inside one open for all 40
+- 2026-12-27 reviewed by two, no defect found: a sentence of the design corrected, a check added to a test; the two orderings under "Won't handle" not worth their code. How long a Mac takes to allow an address is to be seen on the device: more than half a second would bring the second-best way back

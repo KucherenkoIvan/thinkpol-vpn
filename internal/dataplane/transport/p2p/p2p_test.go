@@ -196,7 +196,7 @@ func TestTheWayIsOneThatBothKeepOpen(t *testing.T) {
 	})
 	t.Run("the other one where that can't be reached", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			_, a, _, l := operator(t)
+			w, a, b, l := operator(t)
 			a.refused = netip.MustParseAddr("100.64.0.2")
 			la, err := a.dial(context.Background())
 			if err != nil {
@@ -204,6 +204,7 @@ func TestTheWayIsOneThatBothKeepOpen(t *testing.T) {
 			}
 			_ = carries(t, la, l, a.id).Close()
 			_ = la.Close()
+			w.nothingLeft(1, a, b)
 		})
 	})
 }
