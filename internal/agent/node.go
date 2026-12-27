@@ -924,8 +924,8 @@ func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpa
 		iface: n.cfg.Interface, linkOptions: n.cfg.LinkOptions, redialInterval: n.cfg.RedialInterval,
 		transportOptions: n.cfg.TransportOptions,
 		dns:              n.cfg.DNS, dnsUpstreams: n.cfg.DNSUpstreams, egressAllowed: n.cfg.EgressAllowed,
-		markDNS:    n.cfg.EgressInterface != "",
-		retryAfter: RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
+		exitInterface: n.cfg.EgressInterface != "",
+		retryAfter:    RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
 		seedDir: n.cfg.seedDir(), log: n.logs.Logger,
 		follow: mapFollower{
 			log: n.logs.Logger, keys: n.state.Keys, report: &n.report, cur: n.state.Map, section: n.state.Section,
@@ -971,7 +971,7 @@ type serverSpaces struct {
 	dns           bool
 	dnsUpstreams  []netip.AddrPort
 	egressAllowed []netip.Prefix
-	markDNS       bool // DataPlane.markDNS
+	exitInterface bool // DataPlane.exitInterface
 	// refusedLogged is the last set of upstreams the egress refused, so
 	// they are warned about once per change: apply reruns while
 	// listeners fail.
@@ -1009,7 +1009,7 @@ func (s *serverSpaces) apply() error {
 	config, err := WorkerConfig{
 		Keys: s.follow.keys, Trust: s.trust, Map: s.follow.cur.Bytes(), Allowed: s.follow.allowed, Interface: s.iface,
 		LinkOptions: s.linkOptions, RedialInterval: s.redialInterval, TransportOptions: s.transportOptions,
-		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e), MarkDNS: s.markDNS,
+		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e), ExitInterface: s.exitInterface,
 	}.Encode()
 	if err != nil {
 		return err
@@ -1024,8 +1024,8 @@ func (s *serverSpaces) apply() error {
 	allow := s.follow.section.Node.AllowEgress
 	space := supervisor.Space{
 		ID: id, Config: config, Inbound: inbound.Links, Seeds: seeds,
-		Egress: supervisor.EgressGrant{IPv4: allow, IPv6: allow}, Dials: dials(s.follow.section, s.reg),
 		Networks: []netip.Prefix{s.follow.section.Node.IPv4Network, s.follow.section.Node.IPv6Network},
+		Egress:   supervisor.EgressGrant{IPv4: allow, IPv6: allow}, Dials: dials(s.follow.section, s.reg, s.exitInterface),
 	}
 	if err := s.sup.SetSpaces([]supervisor.Space{space}); err != nil {
 		return fmt.Errorf("serving space %v: %w", id, err)
@@ -1058,15 +1058,15 @@ func (s *serverSpaces) egressAttrs(e supervisor.EgressInfo) []any {
 
 // dials are the endpoints the section's links dial: the worker reaches them out
 // of its namespace whatever the egress. A program dials its own.
-func dials(section netmap.Section, reg *transport.Registry) []supervisor.Dial {
+func dials(section netmap.Section, reg *transport.Registry, exitInterface bool) []supervisor.Dial {
 	var out []supervisor.Dial
 	for _, l := range section.Links {
 		for _, e := range l.Endpoints {
 			t, ok := reg.Get(e.Transport)
-			if !ok || isProgram(reg, e.Transport) || !e.Address.IsValid() || e.Address.Port() == 0 {
+			if !ok || isProgram(reg, e.Transport) || e.ByExitInterface && !exitInterface || !e.Address.IsValid() || e.Address.Port() == 0 {
 				continue
 			}
-			d := supervisor.Dial{Address: netip.AddrPortFrom(e.Address.Addr().Unmap(), e.Address.Port()), Network: t.Network()}
+			d := supervisor.Dial{Address: netip.AddrPortFrom(e.Address.Addr().Unmap(), e.Address.Port()), Network: t.Network(), ByExitInterface: e.ByExitInterface}
 			if !slices.Contains(out, d) {
 				out = append(out, d)
 			}

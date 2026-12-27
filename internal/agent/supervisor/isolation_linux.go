@@ -41,13 +41,14 @@ import (
 //	    per slot and learned address (grants): iifname tp-spaceN oifname <uplink> daddr A
 //	              meta l4proto udp th sport <the worker's> th dport P
 //	              ct original saddr <the slot's transit address> accept
+//	      and drop, whatever the interface
 //	    daddr in EgressAllowed goto space_accept
 //	    daddr in egressBlocked or a transit range drop
 //	    goto space_accept }
 //	  chain space_accept {
 //	    per slot and family with egress: iifname tp-spaceN oifname <exit> meta nfproto <family>
 //	              ct original saddr <the slot's transit address> accept
-//	    per slot and dial: iifname tp-spaceN oifname <uplink> daddr A meta l4proto <proto> th dport P
+//	    per slot and dial: iifname tp-spaceN oifname <uplink or exit> daddr A meta l4proto <proto> th dport P
 //	              ct original saddr <the slot's transit address> accept
 //	    drop }
 //	  chain input { hook input priority filter;
@@ -68,7 +69,8 @@ import (
 //	  chain input { hook input priority filter; iifname tp-space* drop }
 //	}
 //
-// <exit> is what the members leave by, <uplink> what the spaces' dials do: the same
+// <exit> is what the members leave by, and the dials that must
+// (Dial.ByExitInterface), <uplink> what the spaces' other dials do: the same
 // interface without Options.EgressInterface. With it, the routes that bring each
 // packet to its own are routeExit's, and these accepts hold whatever the routes say.
 // The maxseg rule keeps the segments a site sends within the exit's MTU, which is
@@ -309,12 +311,13 @@ func (r *rules) addSpaceOut(st tableState) {
 		}
 	}
 	for _, sr := range st.rules {
-		if st.uplink == "" {
-			break
-		}
 		for _, d := range sr.learned {
-			r.add(r.spaceOut, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, st.uplink),
-				dialMatch(d), ctOriginal(st.unbound, expr.CtKeySRC, sr.src[0]), accept())...)
+			if st.uplink != "" {
+				r.add(r.spaceOut, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, st.uplink),
+					dialMatch(d), ctOriginal(st.unbound, expr.CtKeySRC, sr.src[0]), accept())...)
+			}
+			// Nor by the egress interface, which space_accept has.
+			r.add(r.spaceOut, drop(all(linkExact(expr.MetaKeyIIFNAME, sr.link), dialMatch(d)))...)
 		}
 	}
 	addRefusals(r.add, r.spaceOut, r.spaceAccept, st.egressAllowed, slices.Concat(egressBlocked, []netip.Prefix{st.transit4, st.transit6}))
@@ -332,6 +335,14 @@ func addRefusals(add func(*nftables.Chain, ...expr.Any), out, accepting *nftable
 	add(out, jump(accepting)...)
 }
 
+// wayOut is the interface d leaves by, of the two waysOut has.
+func (d Dial) wayOut(uplink, exit string) string {
+	if d.ByExitInterface {
+		return exit
+	}
+	return uplink
+}
+
 func (r *rules) addSpaceAccept(st tableState) {
 	for _, sr := range st.rules {
 		for i, a := range sr.src {
@@ -340,15 +351,16 @@ func (r *rules) addSpaceAccept(st tableState) {
 					ctOriginal(st.unbound, expr.CtKeySRC, a), accept())...)
 			}
 		}
-		if st.uplink == "" {
-			continue
-		}
 		for _, d := range sr.dials {
+			out := d.wayOut(st.uplink, st.exit)
+			if out == "" {
+				continue
+			}
 			a := sr.src[0]
 			if !d.Address.Addr().Unmap().Is4() {
 				a = sr.src[1]
 			}
-			r.add(r.spaceAccept, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, st.uplink),
+			r.add(r.spaceAccept, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, out),
 				dialMatch(d), ctOriginal(st.unbound, expr.CtKeySRC, a), accept())...)
 		}
 	}

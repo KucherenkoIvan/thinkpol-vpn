@@ -54,7 +54,7 @@ func TestOverlayMTU(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pc, in := dataplane.PathConfigFrom(s, reg), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
+		pc, in := dataplane.PathConfigFrom(s, reg, false), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
 		return dataplane.OverlayMTU(&pc, &in, reg)
 	}
 	// udp's default network MTU, 1460 − 48 − 74 (udp) − 26 (path) − 32:
@@ -109,7 +109,7 @@ func TestOverlayMTU(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, s := range map[string]netmap.Section{"dialed": section(tiny, nil), "accepted": section(nil, tiny)} {
-		pc, in := dataplane.PathConfigFrom(s, reg), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
+		pc, in := dataplane.PathConfigFrom(s, reg, false), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
 		if got := dataplane.OverlayMTU(&pc, &in, reg); got != 1280 {
 			t.Fatalf("%s link too small: MTU %d, want the other link's 1280", name, got)
 		}
@@ -136,7 +136,7 @@ func TestOverlayMTUStartsFromTheFirstEndpoints(t *testing.T) {
 			{Transport: "udp", Address: netip.MustParseAddrPort("192.0.2.2:4500"), Credential: secret},
 		}}},
 	}
-	pc, in := dataplane.PathConfigFrom(s, reg), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
+	pc, in := dataplane.PathConfigFrom(s, reg, false), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
 	b := dataplane.LinkBudgetsOf(&pc, &in, reg)
 	// memory adds nothing: 1500 − 48 − 26 − 32.
 	if want := []int{1394, 1280}; b.Initial() != 1394 || !slices.Equal(b.Dialed[path.NodeID(nid(2))], want) {
@@ -165,7 +165,7 @@ func TestALinkOnProbationDoesNotLowerTheOverlayMTU(t *testing.T) {
 			{Peer: nid(3), Transport: memory.Name, Credential: []byte("m")},
 		},
 	}
-	pc, in := dataplane.PathConfigFrom(s, reg), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
+	pc, in := dataplane.PathConfigFrom(s, reg, false), dataplane.InboundFrom(s, reg, transport.SpaceID{9})
 	b := dataplane.LinkBudgetsOf(&pc, &in, reg)
 	neighbors := func(dialedActive, acceptedActive string) []path.NeighborStatus {
 		return []path.NeighborStatus{
@@ -476,7 +476,7 @@ func TestAcceptedInboundHonoursIngress(t *testing.T) {
 	if len(in.Skipped) != 2 || in.Skipped[0].Reason != dataplane.ReasonIngressOff || in.Skipped[1].Reason != dataplane.ReasonIngressOff {
 		t.Fatalf("skipped %v", in.Skipped)
 	}
-	if pc := dataplane.PathConfigFrom(s, reg); len(pc.Table.Routes) != 0 {
+	if pc := dataplane.PathConfigFrom(s, reg, false); len(pc.Table.Routes) != 0 {
 		t.Fatalf("routes through a refused device: %+v", pc.Table.Routes)
 	}
 
@@ -484,7 +484,7 @@ func TestAcceptedInboundHonoursIngress(t *testing.T) {
 	if got := accepted(); len(got) != 3 {
 		t.Fatalf("ingress on accepts %v, want all three", got)
 	}
-	if pc := dataplane.PathConfigFrom(s, reg); len(pc.Table.Routes) != 1 {
+	if pc := dataplane.PathConfigFrom(s, reg, false); len(pc.Table.Routes) != 1 {
 		t.Fatalf("routes %+v, want the one to the device", pc.Table.Routes)
 	}
 }

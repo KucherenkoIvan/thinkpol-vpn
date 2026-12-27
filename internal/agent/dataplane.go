@@ -75,9 +75,10 @@ type DataPlane struct {
 	// never falls back to those (docs/design/routing.md "Upstreams").
 	DNS          bool
 	DNSUpstreams []netip.AddrPort
-	// markDNS marks a worker's queries to its upstreams, for the supervisor's
-	// container table to tell them from its egress interface's own packets.
-	markDNS bool
+	// exitInterface: the server has an egress interface. A worker then dials the
+	// endpoints the map has go by it, and marks its queries to its upstreams, for
+	// the supervisor's container table to tell them from the interface's own packets.
+	exitInterface bool
 
 	// Namespace is what the data plane needs of its network namespace.
 	Namespace WorkerHost
@@ -412,6 +413,8 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		Forward:      r.dp.Forward,
 		Rules:        r.dp.Rules,
 		TableFault:   r.dp.tuning.tableFault,
+
+		ExitInterface: r.dp.exitInterface,
 	}
 	cfg.Path.Links, cfg.Path.RedialInterval = r.dp.LinkOptions, r.dp.RedialInterval
 	if p.ifc != nil {

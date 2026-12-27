@@ -31,18 +31,8 @@ func TestDirectWays(t *testing.T) {
 func testDirectWays(t *testing.T, mode supervisor.Isolation) {
 	inet, _ := labInternet(t)
 	at, otherPort := listenIn(t, inet, probePort+1), listenIn(t, inet, probePort)
-	opts := egressOptions(t)
-	opts.EgressInterface = exitName
+	opts := exitInterfaceOptions(t, mode)
 	opts.Backoff = supervisor.Backoff{Initial: time.Hour, Max: time.Hour, ResetAfter: time.Hour}
-	if mode == supervisor.IsolationContainer {
-		rootSysctls(t, "1", "net/ipv4/ip_forward", "net/ipv6/conf/all/forwarding")
-		rootSysctls(t, "2", "net/ipv4/conf/all/rp_filter")
-		defaultByUplink(t)
-		opts.Isolation = mode
-		opts, _ = supervisor.WithContainerSysctls(opts)
-	} else {
-		rootSysctls(t, "1", "net/ipv4/conf/all/rp_filter")
-	}
 	exit := &arrivals{}
 	exit.openExit(t)
 	s, err := supervisor.New(opts)
@@ -138,6 +128,45 @@ func testDirectWays(t *testing.T, mode supervisor.Isolation) {
 	}
 	if n := at.count(tagged("member")); n > 0 {
 		t.Errorf("%d of a member's packets left by the grant", n)
+	}
+
+	arrive := func(a *arrivals, what, tag string, n int) {
+		t.Helper()
+		before := a.count(tagged(tag))
+		supervisor.Await(t, 10*time.Second, what, func() error {
+			if got := a.count(tagged(tag)) - before; got < n {
+				return fmt.Errorf("%d so far", got)
+			}
+			return nil
+		})
+	}
+	// What a later map has a link dial by the exit interface goes by that alone, and
+	// isn't granted again, nor what is asked for with it.
+	granted := append([]string{"direct=" + learned.String()}, sends...)
+	configure(granted...)
+	arrive(at, "granted again", "direct", 1)
+	space.Dials = []supervisor.Dial{{Address: learned, Network: "udp", ByExitInterface: true}}
+	configure(granted...)
+	arrive(exit, "the dial by the interface", "direct", 1)
+	count = at.count(tagged("direct"))
+	arrive(exit, "the dial by the interface", "direct", 5)
+	if n := at.count(tagged("direct")); n != count {
+		t.Errorf("%d packets to a dial by the interface left by the uplink", n-count)
+	}
+	public := netip.AddrPortFrom(internet4, probePort+1).String()
+	configure("direct=" + public + "," + learned.String())
+	awaitLine(fmt.Sprintf("direct %s,%s granted=false", public, learned))
+	space.Dials = nil
+
+	if mode == supervisor.IsolationSupervisor { // in the container it has no route then
+		configure("direct="+public, public+"#public")
+		arrive(at, "the worker at a public address", "public", 1)
+		before = dropped(t, chain)
+		ip(t, "route", "del", internet4.String()+"/32")
+		awaitDrops(t, chain, before, 5)
+		if n := exit.count(tagged("public")); n > 0 {
+			t.Errorf("%d packets to a learned address left by the exit interface", n)
+		}
 	}
 
 	configure("direct=" + learned.String())

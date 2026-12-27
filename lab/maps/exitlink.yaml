@@ -1,0 +1,40 @@
+# The lab's map of a link by an exit interface (TP-379): as in exitinterface.yaml
+# device-a reaches the internet through server-1 and then server-2, which dials
+# server-1: reality by its egress interface, else udp by its own uplink. The
+# interface's MTU is 1280, and server-1's address IPv4.
+# Development tooling; the format is in `tpol-admin map spec`.
+
+nodes:
+  - name: server-2
+    kind: server
+    endpoints:
+      - udp://${SERVER_2_IPV4}:4500
+    link_mtu: 1300
+    egress: true
+  - name: server-1
+    kind: server
+    endpoints:
+      - udp://${SERVER_1_IPV4}:4500
+      - reality://${SERVER_1_IPV4}:443
+    reality:
+      target: ${CAMOUFLAGE_IPV4}:443
+      server_names: [camouflage.example.net]
+    ingress: true
+    relay: true
+  - name: device-a
+    kind: device
+
+paths:
+  - [device-a, server-1, server-2]
+
+links:
+  - between: [server-2, server-1]
+    transports: [reality, udp]
+    by_exit_interface: [reality]
+
+rules:
+  - default -> chain:out
+
+chains:
+  - name: out
+    exit: server-2

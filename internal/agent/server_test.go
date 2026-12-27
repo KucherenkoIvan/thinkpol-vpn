@@ -850,14 +850,16 @@ func TestOnlyTheOwnersWorkerOutputIsCopied(t *testing.T) {
 
 // A server allowing egress grants its space both families; the log says
 // what the node's uplink gives it. Its section's endpoints are dials either
-// way, in their transport's protocol, an unknown transport's left out.
+// way, in their transport's protocol, an unknown transport's left out, and one by the
+// exit interface where there is none.
 func TestServerEgressAndDials(t *testing.T) {
-	other := netip.MustParseAddrPort("198.51.100.7:4500")
+	other, byExit := netip.MustParseAddrPort("198.51.100.7:4500"), netip.MustParseAddrPort("198.51.100.9:4500")
 	withLinks := func(sec *netmap.Section) {
 		sec.Links = []netmap.Link{{Peer: netmap.NodeID{9}, Endpoints: []netmap.Endpoint{
 			{Transport: "memory", Address: other}, {Transport: "memory", Address: other},
 			{Transport: "memory", Address: netip.MustParseAddrPort("[2001:db8::7]:4500")},
 			{Transport: "carrier-pigeon", Address: netip.MustParseAddrPort("198.51.100.8:4500")},
+			{Transport: "memory", Address: byExit, ByExitInterface: true},
 		}}}
 	}
 	for _, tc := range []struct {
@@ -873,15 +875,21 @@ func TestServerEgressAndDials(t *testing.T) {
 			supervisor.EgressGrant{IPv4: true, IPv6: true}, "egress=on uplink=none"},
 		{"egress off", false, supervisor.EgressInfo{Uplink: "eth9", IPv4: true},
 			supervisor.EgressGrant{}, "egress=off blobs="},
+		{"an exit interface", true, supervisor.EgressInfo{Interface: "wg0", Uplink: "eth9", IPv4: true},
+			supervisor.EgressGrant{IPv4: true, IPv6: true}, "egress=on"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := newTestSpace(t)
 				sup := &fakeSupervisor{egress: tc.info}
-				r := runServerSpaces(t, s, sup, withLinks, func(sec *netmap.Section) { sec.Node.AllowEgress = tc.egress })
+				exitInterface := tc.info.Interface != ""
+				r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.exitInterface = exitInterface }, withLinks, func(sec *netmap.Section) { sec.Node.AllowEgress = tc.egress })
 				r.served(t, 1)
 				sp, _, _ := sup.last()
 				want := []supervisor.Dial{{Address: other, Network: "udp"}, {Address: netip.MustParseAddrPort("[2001:db8::7]:4500"), Network: "udp"}}
+				if exitInterface {
+					want = append(want, supervisor.Dial{Address: byExit, Network: "udp", ByExitInterface: true})
+				}
 				if len(sp) != 1 || sp[0].Egress != tc.want || !slices.Equal(sp[0].Dials, want) {
 					t.Fatalf("spaces %+v", sp)
 				}

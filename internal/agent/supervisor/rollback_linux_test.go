@@ -172,10 +172,9 @@ func sum(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
 // A table rebuild that fails for a running space leaves its egress to be
 // applied by the next SetSpaces that asks for it again: the space's own
-// namespace table follows then. The config pushed with the failed SetSpaces
-// stays the worker's: it isn't taken back (which would make it drop the
-// seeds only the new map names, never sent again), and nor are the space's
-// inbound credentials at the shared listeners.
+// namespace table follows then. So does the config: with the old rules it could
+// dial by the wrong interface. The space's inbound credentials at the shared
+// listeners aren't taken back.
 func TestEgressAppliedAfterAFailedTableRebuild(t *testing.T) {
 	if os.Getenv("THINKPOL_LAB") == "" {
 		t.Skip("needs the lab")
@@ -208,6 +207,14 @@ func TestEgressAppliedAfterAFailedTableRebuild(t *testing.T) {
 		t.Fatalf("SetSpaces with the rebuild failing: %v", err)
 	}
 	s.opts.failIsolation.disarm()
+	s.mu.Lock()
+	kept := s.workers[space]
+	s.mu.Unlock()
+	kept.mu.Lock()
+	if string(kept.config) != string(first) {
+		t.Errorf("the worker has the config %q without its rules", kept.config)
+	}
+	kept.mu.Unlock()
 	got := func(want ...[]byte) func() error {
 		return func() error {
 			var sums []string
@@ -220,10 +227,10 @@ func TestEgressAppliedAfterAFailedTableRebuild(t *testing.T) {
 			return nil
 		}
 	}
-	Await(t, 10*time.Second, "the second config", got(first, second))
 	if err := s.SetSpaces(want); err != nil {
 		t.Fatalf("SetSpaces again: %v", err)
 	}
+	Await(t, 10*time.Second, "the second config", got(first, second))
 	awaitSpaceTable(t, pid, true, 10*time.Second)
 
 	// Nothing else was sent before the third.

@@ -37,5 +37,6 @@
 // must be up, point-to-point or without ARP (a default route on it needs no
 // gateway), and have an address; its families are its addresses', private and
 // unique local ones included. The members' traffic then leaves by it, and the
-// space's own dials by the uplink above.
+// space's own dials by the uplink above, but for those the map sends by the
+// interface too.
 package egress

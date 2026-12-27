@@ -4,6 +4,7 @@ package supervisor
 
 import (
 	"errors"
+	"net/netip"
 	"slices"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
@@ -66,7 +67,11 @@ func (sn *session) grant(g *Grants, d ipc.Direct) error {
 		return err
 	}
 	sn.w.mu.Lock()
-	err = g.Take(sn.sup.opts.now(), d.ID, d.From, d.To, slices.Concat(own, sn.w.networks))
+	if slices.ContainsFunc(d.To, sn.w.dialsByExit) {
+		err = errors.New("the map has a link dial it by the exit interface")
+	} else {
+		err = g.Take(sn.sup.opts.now(), d.ID, d.From, d.To, slices.Concat(own, sn.w.networks))
+	}
 	sn.w.mu.Unlock()
 	if err != nil {
 		return err
@@ -99,10 +104,17 @@ func (w *worker) dropGrant(g *Grants, id uint64) bool {
 	return g.Drop(id)
 }
 
+// learned leaves out what a later map has a link dial by the exit interface.
 func (w *worker) learned() []Dial {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.grants.Dials()
+	return slices.DeleteFunc(w.grants.Dials(), func(d Dial) bool { return w.dialsByExit(d.Address) })
+}
+
+// dialsByExit: a direct way there would show the other end this machine's own address.
+// The caller holds w.mu.
+func (w *worker) dialsByExit(to netip.AddrPort) bool {
+	return slices.Contains(w.dials, Dial{Address: netip.AddrPortFrom(to.Addr().Unmap(), to.Port()), Network: "udp", ByExitInterface: true})
 }
 
 // followGrants brings the tables and routes in line with w's grants.

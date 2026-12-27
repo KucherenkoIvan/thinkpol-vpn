@@ -562,7 +562,7 @@ const (
 	ProblemWorkerRestarts Problem = "worker_restarted"
 	ProblemLinksRejected  Problem = "links_rejected" // a public listener refused peer links
 	// ProblemEgressInterface: config.json's egress interface is missing, down or
-	// not routed to, so the members have no internet.
+	// not routed to, so the members have no internet, and links by it are down.
 	ProblemEgressInterface Problem = "egress_interface_down"
 	// The map can't build the device's split tunnel, so it is enforced failing
 	// closed (no internet but the local ranges' direct routes).

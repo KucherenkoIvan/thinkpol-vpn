@@ -155,9 +155,10 @@ func (d *directWays) follow(space netmap.SpaceID, s netmap.Section, reg *transpo
 	d.cur = p
 }
 
-// observersOf are the servers' udp endpoints this node dials.
+// observersOf are the servers' udp endpoints this node dials, without those by the exit
+// interface: they'd see another address than the ways'.
 func observersOf(s netmap.Section, reg *transport.Registry) (out []direct.Observer) {
-	for _, l := range dataplane.PathConfigFrom(s, reg).Table.Links {
+	for _, l := range dataplane.PathConfigFrom(s, reg, false).Table.Links {
 		for _, e := range l.Endpoints {
 			if e.Transport == udp.Name {
 				out = append(out, direct.Observer{Address: e.Address, Config: e.Config})
