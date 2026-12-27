@@ -71,6 +71,29 @@ Mechanism: [`join`](../../join/doc.go), and [`netmap`](../../netmap/doc.go) for 
 
 A server joins the same way later. It also has to be told on the machine itself that it is a server, and the first server of a space can't join by a link.
 
+## A new space
+
+Approved by the owner on 2026-12-27; TP-408 builds it. A space begins in the admin app, not in a file written by hand.
+
+- The admin names the space, and the app makes its keys.
+- **The recovery key is shown once,** to save or to print, and the app doesn't keep it. There is no going on without one of the two: nobody comes back for it later.
+- **The computer the app runs on is the first node** and joins without a link: the admin sits at it, so there is nobody to compare a code with. The local API gets two calls for that, "make keys and tell me the public ones" and "this is your first map". Whoever may use them could join by a link before.
+
+## A machine set up over SSH
+
+Approved by the owner on 2026-12-27; TP-038 builds it.
+
+**In short:** the admin drags a machine onto the canvas and gives its SSH address. The app looks at it, asks which site it should look like, and sets it up as a node that lets others in. The next Publish sends its first map.
+
+- **Through the computer's own `ssh`,** with the admin's keys and settings. The app never sees a key or a password. A machine that only knows a password needs one command first, which the window shows.
+- **It looks before it changes anything:** the system, the rights, the clock, whether the port is free.
+- **The admin types the site,** and the machine checks from where it stands that the site fits. The app offers no list: the same few sites on many nodes would give them away (RR32).
+- **Set up** installs thinkpol as a system service, never in a container, has the machine make its own keys, keeps the system's journal in memory (RR40), and starts thinkpol with the system. The machine is the admin's, so its `config.json` allows ingress, relay and egress; in the map egress stays off until the admin turns it on.
+- **Every step can run again.** After a connection that broke half way `Go on` continues, and the same button repairs the node later. Keys that are there stay.
+- **The first map goes over SSH,** since the node is nobody's peer yet. The next ones come by themselves.
+- **Until thinkpol comes as a download** (TP-360) the app brings the Linux build along.
+- **Not in the first version:** updating thinkpol on a node, `sudo` with a password, moving a node to another machine with its keys, anything but Linux, a machine without a public address.
+
 ## Kernel usage
 
 `config`, `app`, `httpapi` and `sqlite` for the admin app. The node agent uses `config`, `app`, `grpckit`, `ddd` (the local API's refusals) and `observability`. There is no DDD in the packet path, which is plain ports and adapters: packets aren't domain events.
