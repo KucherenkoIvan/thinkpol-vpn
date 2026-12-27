@@ -614,12 +614,34 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 		"none answers":             {device(false, false, netmap.NodeID{}), &Reach{0, 2, ""}},
 		"none dialed out yet":      {Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{}}, &Reach{}},
 		"only the overlay routed":  {Status{Tunnel: TunnelRunning, RouteScope: routetable.RouteScopeOverlay, DataPlane: device(true, true, relay1).DataPlane}, &Reach{2, 2, ""}},
-		"stopped":                  {Status{Tunnel: TunnelStopped}, nil},
-		"a server's come and go":   {Status{Mode: ModeServer, DataPlane: device(true, true, relay1).DataPlane}, nil},
+		"another device in reach": {func() Status {
+			st := device(false, true, relay2)
+			st.DataPlane.Neighbors = append(st.DataPlane.Neighbors, path.NeighborStatus{Node: path.NodeID{9}, Up: true})
+			st.sleepers = []path.NodeID{{9}}
+			return st
+		}(), &Reach{1, 2, relay2.String()}},
+		"stopped":                {Status{Tunnel: TunnelStopped}, nil},
+		"a server's come and go": {Status{Mode: ModeServer, DataPlane: device(true, true, relay1).DataPlane}, nil},
 	} {
 		if got := tc.st.Reach(); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
 		}
+	}
+}
+
+func TestWhatSleepsIsNoRelayNorDown(t *testing.T) {
+	relay, phone := netmap.NodeID{1}, netmap.NodeID{2}
+	s := netmap.Section{Peers: []netmap.Peer{{ID: relay}, {ID: phone, Sleeps: true}}, Links: []netmap.Link{{Peer: phone}, {Peer: relay}}}
+	if got := relays(s, nil); len(got) != 1 || got[0].ID != relay {
+		t.Errorf("relays %+v", got)
+	}
+	down := []path.NeighborStatus{{Node: path.NodeID(phone)}, {Node: path.NodeID(relay)}}
+	if got := withoutAsleep(down, sleepers(s)); !reflect.DeepEqual(got, down[1:]) {
+		t.Errorf("neighbors %+v", got)
+	}
+	up := []path.NeighborStatus{{Node: path.NodeID(phone), Up: true}}
+	if got := withoutAsleep(up, sleepers(s)); !reflect.DeepEqual(got, up) {
+		t.Errorf("neighbors %+v with the link up", got)
 	}
 }
 

@@ -109,6 +109,7 @@ func deviceP2PLinks(own netmap.WireGuardPrivateKey, log *slog.Logger, askRouter 
 	var d *p2pLinks
 	d = newP2PLinks(own, physicalControl, p2p.Options{
 		Log: log, Memory: m,
+		Quiet:   true, // it may be a phone
 		Network: func() p2p.Network { return physicalNetwork(askRouter()) },
 		Router: upnp.New(func(ctx context.Context) (*net.UDPConn, error) { return listenUDP(ctx, physicalControl, 0) },
 			physicalControl, log),
@@ -168,7 +169,10 @@ func (d *p2pLinks) follow(space netmap.SpaceID, s netmap.Section, reg *transport
 	if _, ok := reg.Get(p2p.Name); ok && engine != nil && b != nil {
 		p = &p2pPlan{
 			space: transport.SpaceID(space), section: s, servers: serversOf(s, reg), outside: outsideOf(s),
-			tunnel: tunnel.Paths{Peers: s.Peers, LinkUp: engine.LinkUp, Ask: b.AskP2P},
+			tunnel: tunnel.Paths{Peers: s.Peers, LinkUp: engine.LinkUp, Ask: func(ctx context.Context, peer netip.Addr, r p2p.Request) (p2p.Answer, error) {
+				addrs, err := b.AskP2P(ctx, peer, blobs.P2PRequest(r))
+				return p2p.Answer{Addrs: addrs}, err
+			}},
 			handshakes: func() map[netmap.NodeID]time.Time {
 				last := map[netmap.NodeID]time.Time{}
 				for _, p := range engine.Status().Peers {
@@ -196,7 +200,7 @@ func serversOf(s netmap.Section, reg *transport.Registry) (out []path.Endpoint) 
 // link, and nobody at an address that a link dials by the exit interface, where all
 // packets go that way.
 func outsideOf(s netmap.Section) (o netmap.Outside) {
-	if !slices.ContainsFunc(s.Links, hasP2P) && !slices.ContainsFunc(s.Inbound, isP2PInbound) {
+	if !slices.ContainsFunc(s.Links, hasP2P) && !answersP2P(s) {
 		return o
 	}
 	byExit := func(a netip.AddrPort) bool {
@@ -244,8 +248,9 @@ func (d *p2pLinks) meetingPlan() meeting.Plan {
 	if p == nil {
 		return meeting.Plan{}
 	}
-	return meeting.Plan{Boards: d.boards(p.outside.NostrRelays), Peers: p.peers(func(id netmap.NodeID) bool {
-		return slices.ContainsFunc(p.section.Links, func(l netmap.Link) bool { return l.Peer == id && hasP2P(l) })
+	return meeting.Plan{Boards: d.boards(p.outside.NostrRelays), Peers: p.peers(func(x netmap.Peer) bool {
+		// One that may sleep doesn't listen there.
+		return !x.Sleeps && slices.ContainsFunc(p.section.Links, func(l netmap.Link) bool { return l.Peer == x.ID && hasP2P(l) })
 	})}
 }
 
@@ -256,9 +261,9 @@ func (d *p2pLinks) boards(relays []netmap.NostrRelay) (out []meeting.Board) {
 	return out
 }
 
-func (p *p2pPlan) peers(which func(netmap.NodeID) bool) (out []meeting.Peer) {
+func (p *p2pPlan) peers(which func(netmap.Peer) bool) (out []meeting.Peer) {
 	for _, x := range p.section.Peers {
-		if which(x.ID) {
+		if which(x) {
 			out = append(out, meeting.Peer{ID: x.ID, Key: x.WireGuardKey, Addresses: x.Addresses})
 		}
 	}
@@ -280,7 +285,7 @@ const (
 func (p *p2pPlan) missing(now time.Time) bool {
 	var last map[netmap.NodeID]time.Time
 	return slices.ContainsFunc(p.section.Peers, func(x netmap.Peer) bool {
-		if !p.links(x.ID) || p.tunnel.LinkUp(x.ID) {
+		if !p.links(x) || p.tunnel.LinkUp(x.ID) {
 			return false
 		}
 		if last == nil {
@@ -290,9 +295,9 @@ func (p *p2pPlan) missing(now time.Time) bool {
 	})
 }
 
-// links is whether id opens a p2p link to this node.
-func (p *p2pPlan) links(id netmap.NodeID) bool {
-	return slices.ContainsFunc(p.section.Inbound, func(in netmap.InboundLink) bool { return in.Peer == id && isP2PInbound(in) })
+// links is whether x opens a p2p link to this node.
+func (p *p2pPlan) links(x netmap.Peer) bool {
+	return slices.ContainsFunc(p.section.Inbound, func(in netmap.InboundLink) bool { return in.Peer == x.ID && isP2PInbound(in) })
 }
 
 // listenWhileMissing listens at the meeting place, until ctx ends, while a node with
@@ -348,6 +353,11 @@ func onlyP2P(l netmap.Link) bool {
 	return hasP2P(l) && !slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool { return !isP2P(e) })
 }
 
+// answersP2P: a neighbor dials this node over p2p.
+func answersP2P(s netmap.Section) bool {
+	return slices.ContainsFunc(s.Inbound, func(in netmap.InboundLink) bool { return in.Transport == p2p.Name })
+}
+
 func onlyP2PPeers(links []netmap.Link) (out []path.NodeID) {
 	for _, l := range links {
 		if onlyP2P(l) {
@@ -396,15 +406,21 @@ func (d *p2pLinks) own() ([]netip.Prefix, error) {
 	return own, err
 }
 
-// selfAndBroadcast takes each interface's address with its network.
+// selfAndBroadcast is a device's: two in one house meet in its network, so only the
+// device itself is refused there, and the addresses that are everybody's (some systems
+// take the first for one too). attached is each interface's address with its network.
 func selfAndBroadcast(attached []netip.Prefix) (out []netip.Prefix) {
 	for _, p := range attached {
 		if !p.Addr().Is4() {
 			continue
 		}
+		out = append(out, netip.PrefixFrom(p.Addr(), 32))
+		if p.Bits() > 30 {
+			continue
+		}
 		last := p.Addr().As4()
 		binary.BigEndian.PutUint32(last[:], binary.BigEndian.Uint32(last[:])|uint32(1<<(32-p.Bits())-1))
-		out = append(out, netip.PrefixFrom(p.Addr(), 32), netip.PrefixFrom(netip.AddrFrom4(last), 32))
+		out = append(out, netip.PrefixFrom(p.Masked().Addr(), 32), netip.PrefixFrom(netip.AddrFrom4(last), 32))
 	}
 	return out
 }
@@ -435,7 +451,7 @@ func (u usableOnly) Ask(ctx context.Context, peer netip.Addr, r p2p.Request) (p2
 	return a, err
 }
 
-// answer is blobs.Options' AnswerP2P.
+// answer is the tunnel's answer.
 func (d *p2pLinks) answer(ctx context.Context, from netmap.NodeID, r p2p.Request) (p2p.Answer, error) {
 	p := d.plan()
 	if p == nil {
@@ -446,6 +462,12 @@ func (d *p2pLinks) answer(ctx context.Context, from netmap.NodeID, r p2p.Request
 		return p2p.Answer{}, err
 	}
 	return d.transport.Answer(ctx, transport.Identity{Space: p.space, Node: transport.NodeID(from)}, r)
+}
+
+// answerAsked is for blobs.AnswerP2P.
+func (d *p2pLinks) answerAsked(ctx context.Context, from netmap.NodeID, r blobs.P2PRequest) ([]netip.AddrPort, error) {
+	a, err := d.answer(ctx, from, p2p.Request(r))
+	return a.Addrs, err
 }
 
 // answerNote is the meeting place's answer. A note may come minutes late, and must not
@@ -461,7 +483,7 @@ func (d *p2pLinks) answerNote(ctx context.Context, from netmap.NodeID, r p2p.Req
 // in the map says where: each link has a socket of its own.
 func (d *p2pLinks) listener(s netmap.Section, reg *transport.Registry) []Listener {
 	_, ok := reg.Get(p2p.Name)
-	if d == nil || !ok || !slices.ContainsFunc(s.Inbound, isP2PInbound) {
+	if d == nil || !ok || !answersP2P(s) {
 		return nil
 	}
 	return []Listener{{Key: p2p.Name, Transport: p2p.Name, Open: func(ctx context.Context, peers transport.Peers) (transport.Listener, error) {

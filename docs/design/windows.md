@@ -88,7 +88,7 @@ What Windows takes with thousands of direct routes [5] is measured in the ticket
 
 - Wintun's network is unidentified, so Windows gives it the Public profile. Defender's inbound blocks sit in their own sublayer and beat our soft permits [16], whatever the layout. So a flow the Mac starts (ping, ssh to Windows) is dropped; Windows → Mac works, as replies pass by state.
 - **Built (decision 21, TP-328):** [`tun`](../../internal/dataplane/tun/doc.go) sets the TUN network's category to Private at each create, as Tailscale does [47]. Windows' Private-profile rules then decide what other nodes reach, as on a home network: Windows 11 keeps the inbound echo rule off on Private unless sharing is on, and no sshd runs by default; the owner allows those.
-- **The first-run prompt.** The resolver listens on the TUN's addresses, so the first `up` from a terminal makes Defender ask about `thinkpol.exe`; the answer stays as a rule for that path. Answer Cancel: `thinkpol.exe` takes no connection from other machines (devices don't listen; the resolver serves this host), and the block it leaves covers only unsolicited inbound to it. B1 checks names still resolve after it; A0 records whether the service prompts at all.
+- **The first-run prompt.** The resolver listens on the TUN's addresses, so the first `up` from a terminal makes Defender ask about `thinkpol.exe`; the answer stays as a rule for that path. Answer Cancel, unless other devices open p2p links to this one: that question is the only connection `thinkpol.exe` takes from other machines (the resolver serves this host), and the block Cancel leaves covers only unsolicited inbound to it. With the block, a p2p link opens only if this machine is the end that dials, the one listed first in the spec; else allow it on private networks. Not yet tried on a real PC. B1 checks names still resolve after it; A0 records whether the service prompts at all.
 
 ## Firewall: two owners
 
@@ -166,7 +166,7 @@ TP-330 needs nothing before it; the rest go in this order. Each ticket files the
 
 ### The first reach
 
-W3's session B1, step by step in [TP-328's Notes](../../tickets/review/TP-328-windows-first-reach.md#notes): the Windows node joins the space's map with links over `reality` and `udp` to a Linux server with ingress on, which the Mac also links to (devices don't listen; macOS can't be a server); `thinkpol prepare <folder>` puts the binary, the node's key, `space.pub` and the map where `up` takes them; then ping and ssh to the Mac by address and by name, once per transport, and again with the other Wintun client's TUN on ([coexistence](#coexistence)).
+W3's session B1, step by step in [TP-328's Notes](../../tickets/review/TP-328-windows-first-reach.md#notes): the Windows node joins the space's map with links over `reality` and `udp` to a Linux server with ingress on, which the Mac also links to (there were no links between devices yet; macOS can't be a server); `thinkpol prepare <folder>` puts the binary, the node's key, `space.pub` and the map where `up` takes them; then ping and ssh to the Mac by address and by name, once per transport, and again with the other Wintun client's TUN on ([coexistence](#coexistence)).
 
 Windows → Mac works. Mac → Windows needs what the owner allows on Private (the echo rule, sshd).
 

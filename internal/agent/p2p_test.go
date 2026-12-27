@@ -17,6 +17,8 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/learned"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs/blobstest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
@@ -133,6 +135,43 @@ func TestAFarEndsAnswerIsChecked(t *testing.T) {
 	for _, c := range d.options.Others {
 		if _, ok := c.(usableOnly); !ok {
 			t.Errorf("%T's answers aren't checked", c)
+		}
+	}
+}
+
+// Nobody would come: a peer that may sleep listens at no meeting place.
+func TestASleepingPeerIsNotLookedForAtAMeetingPlace(t *testing.T) {
+	d, s := testWays(), p2pSection(true)
+	for _, sleeps := range []bool{false, true} {
+		s.Peers[0].Sleeps = sleeps
+		d.run(s, func(netmap.NodeID) bool { return false })
+		if ready := d.options.Others[0].Ready(s.Peers[0].Addresses[0]); ready == sleeps {
+			t.Errorf("sleeps %v: looked for %v", sleeps, ready)
+		}
+	}
+}
+
+// Without p2p in the member's order, or with the server off, nothing dials it over p2p,
+// which the last way needs, it isn't looked for at a meeting place, and nobody outside
+// the space is asked.
+func TestAP2PLinkTheMemberDoesntWantIsNotOpened(t *testing.T) {
+	d, s := testWays(), p2pSection(true)
+	b := s.Peers[0]
+	s.Links = append(s.Links, netmap.Link{Peer: netmap.NodeID{1}, Endpoints: []netmap.Endpoint{{Transport: udp.Name}}})
+	for _, c := range []struct {
+		choice TransportChoice
+		opens  bool
+	}{{TransportChoice{}, true}, {TransportChoice{Order: []string{p2p.Name}}, true}, {TransportChoice{Order: []string{udp.Name}}, false}, {TransportChoice{Off: true}, false}} {
+		dialed := transportChoices{b.ID: c.choice}.dialed(s)
+		p := d.run(dialed, func(netmap.NodeID) bool { return false })
+		if got := slices.ContainsFunc(dialed.Links, hasP2P); got != c.opens {
+			t.Errorf("%+v: dialed over p2p %v", c.choice, got)
+		}
+		if got := d.options.Others[0].Ready(b.Addresses[0]); got != c.opens {
+			t.Errorf("%+v: looked for at a meeting place %v", c.choice, got)
+		}
+		if got := len(p.outside.STUN)+len(p.outside.NostrRelays) > 0; got != c.opens {
+			t.Errorf("%+v: turns outside the space %v", c.choice, got)
 		}
 	}
 }
@@ -310,6 +349,37 @@ func TestTheP2PFileIsTheNodesAlone(t *testing.T) {
 	}
 }
 
+// A device answers on the overlay for as long as its map has another dial it over p2p.
+func TestADeviceListensOnlyForP2PLinks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		tn := blobstest.New()
+		b := newRunningNode()
+		dp := b.dataPlane(reg, s.b, s.verified(t, 1))
+		dp.Allowed.Transports = append(slices.Clone(dp.Allowed.Transports), p2p.Name)
+		dp.Blobs = blobService(tn, nil, dp.Log)
+		b.run(t, dp)
+		b.applied(t, 1)
+		b4, b6 := overlay(2)
+		for version, want := range [][]netip.AddrPort{1: {}, 2: {netip.AddrPortFrom(b4, blobs.Port), netip.AddrPortFrom(b6, blobs.Port)}, 3: {}} {
+			if version > 1 {
+				b.maps <- s.buildEditing(t, uint64(version), s.b, func(sec *netmap.Section) {
+					if version == 2 {
+						sec.Inbound = []netmap.InboundLink{{Peer: s.a.ID, PeerKind: netmap.NodeServer, Transport: p2p.Name, Credential: s.secret}}
+					}
+				})
+			}
+			bubble.Pass(time.Minute)
+			got := tn.Listening()
+			slices.SortFunc(got, netip.AddrPort.Compare)
+			if version > 0 && !slices.Equal(got, want) {
+				t.Errorf("map %d: listening on %v, want %v", version, got, want)
+			}
+		}
+	})
+}
+
 // Two devices behind one router meet in the house, where a server's way never leads.
 func TestADevicesP2PLinkMayStayInTheHouse(t *testing.T) {
 	attached, err := learned.Attached()
@@ -347,9 +417,9 @@ func TestADevicesP2PLinkMayStayInTheHouse(t *testing.T) {
 // Another VPN's interface may say that its network is all of 100.0.0.0/8, which has the
 // operators' inner networks, where a peer's way that stays open may be.
 func TestADeviceRefusesOnlyItselfInAnAttachedNetwork(t *testing.T) {
-	own := selfAndBroadcast([]netip.Prefix{netip.MustParsePrefix("100.106.1.2/8"), netip.MustParsePrefix("192.0.2.9/32"), netip.MustParsePrefix("2001:db8::1/64")})
-	got, err := learned.Usable(aps("100.95.1.2:5000", "100.106.1.2:5000", "100.255.255.255:5000", "192.0.2.9:5000"), own)
-	if err != nil || !slices.Equal(got, aps("100.95.1.2:5000")) {
+	own := selfAndBroadcast([]netip.Prefix{netip.MustParsePrefix("100.106.1.2/8"), netip.MustParsePrefix("192.0.2.8/31"), netip.MustParsePrefix("2001:db8::1/64")})
+	got, err := learned.Usable(aps("100.0.0.0:5000", "100.95.1.2:5000", "100.106.1.2:5000", "100.255.255.255:5000", "192.0.2.8:5000", "192.0.2.9:5000"), own)
+	if err != nil || !slices.Equal(got, aps("100.95.1.2:5000", "192.0.2.9:5000")) {
 		t.Errorf("uses %v (%v)", got, err)
 	}
 }

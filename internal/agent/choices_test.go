@@ -52,6 +52,7 @@ func startWithBoth(t *testing.T, s *testSpace, first transport.Transport, prepar
 	dp := a.dataPlane(reg, s.a, m)
 	dp.Allowed = both
 	a.run(t, dp)
+	synctest.Wait() // it listens
 	return a, startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
 		c.Allowed = both
 		writeFile(t, c.MapPath(), s.withSecond(t, 2, false), 0o600)
@@ -158,10 +159,13 @@ func TestOnlyThePickedTransportsAreTried(t *testing.T) {
 // gone is a relay of b's beside a that doesn't run.
 var gone = exitID("us")
 
-func (s *testSpace) withGone(t *testing.T, version uint64) []byte {
+func (s *testSpace) withGone(t *testing.T, version uint64, edits ...func(*netmap.Peer)) []byte {
 	return s.buildBoth(t, version, func(_, b *netmap.Section) {
 		v4, v6 := overlay(9)
 		b.Peers = append(b.Peers, netmap.Peer{ID: gone, WireGuardKey: netmap.GenerateWireGuardKey().Public(), Addresses: []netip.Addr{v4, v6}, Paths: []netmap.Path{{FirstHop: gone}}})
+		for _, edit := range edits {
+			edit(&b.Peers[len(b.Peers)-1])
+		}
 		b.Links = append(b.Links, netmap.Link{Peer: gone, Endpoints: []netmap.Endpoint{{Transport: memory.Name, Address: netip.MustParseAddrPort("192.0.2.9:443"), Credential: s.secret}}})
 	})
 }
@@ -270,6 +274,33 @@ func TestAnExitBehindARelayThatIsOffDoesntAnswer(t *testing.T) {
 		soon(t, func() bool { return len(neighborsOf(b.node.Status())) == 1 })
 		if h := b.node.Status().Health(); h.Level != HealthDown || !slices.Equal(h.Problems, []Problem{ProblemExitNoHandshake}) {
 			t.Errorf("health %+v", h)
+		}
+	})
+}
+
+// A link to another device isn't one to a server: it isn't picked for, and with it alone
+// the device is disconnected.
+func TestAnotherDeviceIsNoRelay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		b := startDevice(t, s, reg, true, deviceOpt{})
+		b.maps <- s.withGone(t, 2, func(p *netmap.Peer) { p.Sleeps = true })
+		b.applied(t, 2)
+		b.carries(t, memory.Name)
+		if got := b.node.Status().Relays; len(got) != 1 || got[0].ID != s.a.ID {
+			t.Errorf("relays %+v", got)
+		}
+		off := TransportChoice{Off: true}
+		if err := b.node.SetTransports(context.Background(), gone, off); !errors.Is(err, ErrUnknownNode) {
+			t.Errorf("a device turned off: %v", err)
+		}
+		if err := b.node.SetTransports(context.Background(), s.a.ID, off); err != nil {
+			t.Fatal(err)
+		}
+		if st := b.node.Status(); st.Tunnel != TunnelStopped || st.Relays[0].Choice.Off {
+			t.Errorf("without a relay the tunnel is %v, relays %+v", st.Tunnel, st.Relays)
 		}
 	})
 }

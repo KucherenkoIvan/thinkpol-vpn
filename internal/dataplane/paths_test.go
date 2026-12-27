@@ -2,6 +2,7 @@ package dataplane_test
 
 import (
 	"bytes"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -35,6 +36,26 @@ func TestTheDevicePicksTheFastestPath(t *testing.T) {
 		if len(c.Table.Routes) != 1 || !c.Table.Routes[0].Follow {
 			t.Errorf("%v: routes %+v, want one that follows", kind, c.Table.Routes)
 		}
+	}
+}
+
+func TestLinksToWhatSleepsAreOnDemand(t *testing.T) {
+	reg, err := transport.NewRegistry(udp.New(udp.Options{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eps := []netmap.Endpoint{{Transport: "udp", Address: netip.MustParseAddrPort("192.0.2.1:4500"), Credential: bytes.Repeat([]byte{7}, udp.MinSecretSize)}}
+	c := dataplane.PathConfigFrom(netmap.Section{
+		Node:  netmap.NodeSettings{ID: nid(1), Kind: netmap.NodeDevice},
+		Links: []netmap.Link{{Peer: nid(2), Endpoints: eps}, {Peer: nid(3), Endpoints: eps}, {Peer: nid(4), Endpoints: eps}},
+		Peers: []netmap.Peer{{ID: nid(2)}, {ID: nid(3), Sleeps: true}},
+	}, reg, false)
+	got := map[path.NodeID]bool{}
+	for _, l := range c.Table.Links {
+		got[l.Node] = l.OnDemand
+	}
+	if want := map[path.NodeID]bool{pid(2): false, pid(3): true, pid(4): false}; !maps.Equal(got, want) {
+		t.Errorf("on demand: %v, want %v", got, want)
 	}
 }
 

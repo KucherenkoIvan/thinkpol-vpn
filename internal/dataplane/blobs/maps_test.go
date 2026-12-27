@@ -93,7 +93,11 @@ func startMapNode(t *testing.T, tn *blobstest.Net, n byte, serves bool, m *netma
 	t.Helper()
 	mn := &mapNode{}
 	mn.node = node{addr: overlay(n), log: &logBuffer{}}
-	mn.Service = NewOnNet(Options{Limits: fast, Log: slog.New(slog.NewTextHandler(mn.log, &slog.HandlerOptions{Level: slog.LevelDebug})), TakeMap: func(envelope []byte) error {
+	var answers []Answer
+	if serves {
+		answers = serverAnswers
+	}
+	mn.Service = NewOnNet(Options{Limits: fast, Answers: answers, Log: slog.New(slog.NewTextHandler(mn.log, &slog.HandlerOptions{Level: slog.LevelDebug})), TakeMap: func(envelope []byte) error {
 		next, err := mn.plan.Map.Next(envelope)
 		if err != nil {
 			t.Errorf("node %d was handed a map that doesn't check: %v", n, err)
@@ -481,7 +485,7 @@ func TestAMapThatComesDuringAQuestionIsOffered(t *testing.T) {
 			if _, err := io.ReadFull(c, b[:]); err != nil {
 				return
 			}
-			q, _ := decodeMapRequest(b)
+			q := decodeMapRequest(b)
 			offered <- q.version
 			<-answer
 			_, _ = c.Write([]byte{byte(statusSame)})

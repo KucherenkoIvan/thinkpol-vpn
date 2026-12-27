@@ -322,6 +322,23 @@
 // not the order changes, but there the new loop takes over the link and tries
 // the earlier endpoints at once. A link whose endpoint is no longer listed closes.
 //
+// # Links on demand
+//
+// A link to a machine that may sleep ([Link.OnDemand]) is there only while there is
+// something to say. Its loop waits for traffic with the neighbor: a WireGuard message
+// with a packet in it, either way and through any first hop, or a handshake that no
+// first hop is there for. What
+// wakes the loop doesn't wait for it, but goes by the hops that work, and moves over
+// like to any earlier hop ("Paths"). So the far end's traffic opens the link as this
+// end's does, and nothing needs to be sent to ask for it. After 3 minutes without
+// traffic the loop closes the link with a notice. After a link that died or a dial
+// that failed the loop waits for new traffic: what came before may have been the
+// dial's own, since p2p asks the far end through the tunnel.
+//
+// Only the dialing end does this. The accepting end keeps the link until the notice,
+// or until liveness finds the link dead. While there is no link nothing is sent: no
+// probes, and no dials.
+//
 // # Paths
 //
 // A [Bind] serves one WireGuard device. Its endpoints are peers' node ids;

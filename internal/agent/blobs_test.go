@@ -22,8 +22,11 @@ import (
 var fastBlobs = blobs.Limits{RetryMin: 20 * time.Millisecond, RetryMax: 100 * time.Millisecond, ListenRetry: 20 * time.Millisecond,
 	DialTimeout: time.Second, IdleTimeout: 2 * time.Second}
 
-func blobService(tn *blobstest.Net, store blobs.Store, log *slog.Logger) *blobs.Service {
-	return blobs.NewOnNet(blobs.Options{Store: store, Log: log, Limits: fastBlobs}, blobs.Net{Listen: tn.Listen, Dial: tn.Dial})
+// serverAnswers are what a server answers besides p2p links.
+var serverAnswers = []blobs.Answer{blobs.AnswerBlobs, blobs.AnswerMaps, blobs.AnswerNews}
+
+func blobService(tn *blobstest.Net, store blobs.Store, log *slog.Logger, answers ...blobs.Answer) *blobs.Service {
+	return blobs.NewOnNet(blobs.Options{Store: store, Log: log, Limits: fastBlobs, Answers: answers}, blobs.Net{Listen: tn.Listen, Dial: tn.Dial})
 }
 
 // Server a holds the list from its seed; device b, whose section names it,
@@ -48,7 +51,7 @@ func TestTheDataPlaneFetchesAndKeepsBlobs(t *testing.T) {
 		seeds.Add(data)
 		a := newRunningNode()
 		dpA := a.dataPlane(reg, s.a, s.verified(t, 1))
-		dpA.Blobs, dpA.ServeBlobs = blobService(tn, seedStore{seeds}, dpA.Log), true
+		dpA.Blobs, dpA.ServeBlobs = blobService(tn, seedStore{seeds}, dpA.Log, serverAnswers...), true
 		a.run(t, dpA)
 
 		cacheB := located(s.nodeDir(t, s.b, 1)).blobDir()

@@ -36,6 +36,12 @@ func TestWhatIsDialedIsWhatTheMemberChose(t *testing.T) {
 	onlySecond.Links = section.Links[1:]
 	noEndpoint := section
 	noEndpoint.Links = []netmap.Link{{Peer: first}, section.Links[1]}
+	// Relay 2 alone, and device 5.
+	withDevice := section
+	withDevice.Links = []netmap.Link{section.Links[1], {Peer: netmap.NodeID{5}, Endpoints: []netmap.Endpoint{{Transport: "p2p"}, {Transport: "udp"}}}}
+	phone := peer(5, netmap.NodeID{5}, second)
+	phone.Sleeps = true
+	withDevice.Peers = []netmap.Peer{phone}
 	order := func(names ...string) TransportChoice { return TransportChoice{Order: names} }
 	off := TransportChoice{Off: true}
 	for _, c := range []struct {
@@ -54,6 +60,8 @@ func TestWhatIsDialedIsWhatTheMemberChose(t *testing.T) {
 		{"all off", section, transportChoices{first: off, second: off}, []string{allOfFirst, allOfSecond}, allPeers},
 		{"the only one the map has is off", onlySecond, transportChoices{first: order("udp"), second: off}, []string{allOfSecond}, allPeers},
 		{"off, and the other has nothing to dial", noEndpoint, transportChoices{second: off}, []string{"1:", allOfSecond}, allPeers},
+		{"off, and another device is no relay", withDevice, transportChoices{second: off}, []string{allOfSecond, "5: p2p0 udp0"}, "5<5,2"},
+		{"nor is it picked for", withDevice, transportChoices{{5}: order("udp"), first: off}, []string{allOfSecond, "5: p2p0 udp0"}, "5<5,2"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before := fmt.Sprint(c.section)

@@ -290,8 +290,8 @@ func (l *listener) punch(in *inbound, from transport.Identity, to []netip.AddrPo
 }
 
 // serve passes on the peer's links, one after the other, until the socket closes or a
-// day went by without one. In between it sends to where the last one came from, now
-// and then: so this end's router goes on letting it in.
+// day went by without one. In between, unless Options.Quiet, it sends to where the last one
+// came from, now and then: so this end's router goes on letting it in.
 func (l *listener) serve(in *inbound, from transport.Identity, link udpLink) {
 	for {
 		closed := make(chan struct{})
@@ -365,7 +365,9 @@ func (l *listener) awaitAgain(in *inbound, from transport.Identity, r remembered
 	if ok {
 		ctx, cancel := context.WithTimeout(in.s.ctx, min(rememberFor, rememberFor-time.Since(r.Gone)))
 		defer cancel()
-		go l.keepOpen(ctx, in, r.Far)
+		if !l.t.o.Quiet {
+			go l.keepOpen(ctx, in, r.Far)
+		}
 		if link, _, err := in.udp.Accept(ctx); err == nil {
 			return link.(udpLink), nil
 		}

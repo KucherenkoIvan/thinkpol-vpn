@@ -144,6 +144,8 @@ type node struct {
 
 func overlay(n byte) netip.Addr { return netip.AddrFrom4([4]byte{100, 64, 0, n}) }
 
+var serverAnswers = []Answer{AnswerBlobs, AnswerMaps, AnswerNews}
+
 func startNode(t *testing.T, tn *blobstest.Net, n byte, store Store, limits Limits, wrap ...func(slog.Handler) slog.Handler) node {
 	t.Helper()
 	logs := &logBuffer{}
@@ -151,7 +153,7 @@ func startNode(t *testing.T, tn *blobstest.Net, n byte, store Store, limits Limi
 	for _, w := range wrap {
 		h = w(h)
 	}
-	s := NewOnNet(Options{Store: store, Limits: limits, Log: slog.New(h)}, Net{Listen: tn.Listen, Dial: tn.Dial})
+	s := NewOnNet(Options{Store: store, Limits: limits, Log: slog.New(h), Answers: serverAnswers}, Net{Listen: tn.Listen, Dial: tn.Dial})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); s.Run(ctx) }()
@@ -505,10 +507,7 @@ func TestABrokenTransferResumes(t *testing.T) {
 			if _, err := io.ReadFull(c, b[:]); err != nil {
 				return
 			}
-			req, err := decodeRequest(b)
-			if err != nil {
-				return
-			}
+			req := decodeRequest(b)
 			mu.Lock()
 			offsets = append(offsets, req.offset)
 			first := len(offsets) == 1

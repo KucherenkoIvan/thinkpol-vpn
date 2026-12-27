@@ -269,9 +269,14 @@ message Peer {
   // Present, the device of the two ends puts the path with the shortest round
   // trip first, and the other end follows it.
   Fastest fastest = 6;
+  // Present, the peer may sleep, as a phone does: it is asked for no maps or
+  // lists, and a link to it is open only while there is traffic with it.
+  Sleeps sleeps = 7;
 }
 
 message Fastest {}
+
+message Sleeps {}
 
 // Path is a candidate way to reach a peer, named by its first hop: an
 // adjacent node, or the peer itself for a direct link. The rest of the way
