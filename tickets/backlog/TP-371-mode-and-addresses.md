@@ -1,0 +1,34 @@
+---
+id: TP-371
+title: "A member picks the mode and sends addresses their own way"
+milestone: M5
+area: agent
+stream: core
+repo: thinkpol-vpn
+size: L
+depends_on: []
+refs: [D2, D3, D4, docs/design/desktop-client.md#the-desktop-app]
+owner: ""
+branch: ""
+---
+
+## Goal
+A member switches between Tunnel and LAN, and says which addresses go direct, through the tunnel or nowhere, without root and without a restart. Today the mode is in root's `config.json`, read at start, and nothing sets a device's own rules.
+
+## Decisions
+- [The desktop app](../../docs/design/desktop-client.md#the-desktop-app). The calls are fixed in `localapi.proto`: `SetRouteScope`, `SetAddressRules`, `Status.space_name`, `Status.address_rules`, `JoinRequest.kill_switch`.
+- The member's choice goes over `config.json`'s, which stays the default. Both are in `preferences.pb`.
+- A connected device stays connected over a change of mode, with a short break. Nothing leaves around the tunnel in that break that wouldn't before and after it.
+- In LAN the kill switch is kept and not applied, without being a problem.
+- An address sent through the tunnel takes the exit in use. Where there is none it is blocked.
+- Joining sets the mode by its tunnel switch, and the kill switch as asked, whatever `config.json` says of either.
+- The command line gets the same: `tpol mode tunnel|lan`, `tpol address`.
+
+## Won't handle
+- Rules by site or by app: later.
+
+## Done when
+In the lab, a connected device goes from Tunnel to LAN and back, by the call alone: its internet traffic follows, its links to the other machines work throughout but for the break, and with the kill switch on nothing leaves in the clear while it goes back to Tunnel. An address set to direct, tunnel and block does each at once. All of it is still so after the service restarted.
+
+## Log
+- 2026-12-27 created in backlog

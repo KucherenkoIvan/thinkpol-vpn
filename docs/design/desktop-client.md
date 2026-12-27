@@ -10,6 +10,18 @@ A device can be enrolled in several spaces but runs **one at a time**: switching
 
 When the entry in use belongs to another space, the tray labels it **`owned by <space>`**: that space's node owner can see the member's IP and traffic volume (see Trust in the PRD).
 
+## The desktop app
+
+What a member sees and picks (owner, 2026-12-27). The Mac comes first (TP-049), then Windows, then Linux; each with its system's own controls.
+
+- **An eye in the menu bar:** open when connected, crossed out when not, red with an exclamation mark when no server answers, orange while the kill switch is off (red wins), a spinner for a pupil while connecting, an hourglass while an admin decides on a joining. It moves only when something changes.
+- **A menu and one window.** The window has the mode, the exit, the split tunnel, the connections with their transports, the kill switch, allow-LAN and connect-at-start. Kinds of split tunnel thinkpol can't do yet are shown and can't be used.
+- **Mode:** Tunnel or LAN. In LAN only the space's own machines go through thinkpol; the exit, the split tunnel and the kill switch don't apply.
+- **Exit:** a member picks among those the admin offers to that machine, and sees no other.
+- **Transport, per server:** the picked one goes first and the others still take over when it fails. The admin can mark one as a fallback only: the app shows it and doesn't let it be picked.
+- **Quit** ends the service too, until the app is opened again or the machine restarts. It turns the kill switch off, and the app says so before it does; the switch stays off until the member turns it on. The app starts a service that isn't running, which doesn't connect by itself then.
+- **Joining:** a click on a link opens the app's join window: the machine's name, the two switches (other machines, internet through the space) and the kill switch, on whenever internet is.
+
 ## The local API
 
 Status, connect and disconnect, spaces, the split tunnel, the in-memory log and `diag`'s snapshot, for the CLI and the tray. Connect and disconnect bring a device's data plane up and down while the service keeps following its space's maps; a server serves whenever it runs.

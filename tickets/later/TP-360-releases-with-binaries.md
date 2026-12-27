@@ -28,7 +28,7 @@ Installing thinkpol on a new machine takes one command and no build tools. Today
 - Intel Macs and Windows on ARM: they build, nobody has run them. Add a file when somebody needs one.
 - Homebrew, Linux package repositories, `.pkg` and `.msi`: this is for a few spaces, not for the public.
 - Updates that a machine fetches by itself: A9. `service update` with a downloaded file works.
-- Keys and the map, which an admin still makes and copies by hand: that is joining by a link (TP-039, TP-050).
+- Keys and the map, which an admin still makes and copies by hand: that is joining by a link (TP-362, TP-049).
 - The admin app's and the tray app's releases: their own repositories.
 
 ## Done when
