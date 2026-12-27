@@ -18,7 +18,7 @@ message Preferences {
   // config.json's.
   AddressRules address_rules = 8;
   // By the relay's node id in hex; none for automatic.
-  map<string, TransportChoice> transports = 9;
+  map<string, TransportChoice> transport_choices = 9;
 }
 
 message TransportChoice {

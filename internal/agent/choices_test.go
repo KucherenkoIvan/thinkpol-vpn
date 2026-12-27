@@ -78,7 +78,7 @@ func TestAStoredTransportCarriesTheFirstLink(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		_, b := startWithSecond(t, s, func(c *Config) {
-			writePreferences(t, *c, &preferencesv1.Preferences{Transports: map[string]*preferencesv1.TransportChoice{s.a.ID.String(): {Order: []string{"second"}}}})
+			writePreferences(t, *c, &preferencesv1.Preferences{TransportChoices: map[string]*preferencesv1.TransportChoice{s.a.ID.String(): {Order: []string{"second"}}}})
 		})
 		b.carries(t, "second")
 	})
@@ -238,7 +238,7 @@ func TestTurningOneOffLeavesTheOtherOn(t *testing.T) {
 		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
 			writeFile(t, c.MapPath(), s.withGone(t, 2), 0o600)
 			off := &preferencesv1.TransportChoice{Off: true}
-			writePreferences(t, *c, &preferencesv1.Preferences{Transports: map[string]*preferencesv1.TransportChoice{s.a.ID.String(): off, gone.String(): off}})
+			writePreferences(t, *c, &preferencesv1.Preferences{TransportChoices: map[string]*preferencesv1.TransportChoice{s.a.ID.String(): off, gone.String(): off}})
 		}})
 		b.carries(t, memory.Name)
 		if err := b.node.SetTransports(context.Background(), gone, TransportChoice{Off: true}); err != nil {

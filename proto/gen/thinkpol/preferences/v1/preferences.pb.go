@@ -193,9 +193,9 @@ type Preferences struct {
 	// config.json's.
 	AddressRules *AddressRules `protobuf:"bytes,8,opt,name=address_rules,json=addressRules,proto3" json:"address_rules,omitempty"`
 	// By the relay's node id in hex; none for automatic.
-	Transports    map[string]*TransportChoice `protobuf:"bytes,9,rep,name=transports,proto3" json:"transports,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	TransportChoices map[string]*TransportChoice `protobuf:"bytes,9,rep,name=transport_choices,json=transportChoices,proto3" json:"transport_choices,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Preferences) Reset() {
@@ -277,9 +277,9 @@ func (x *Preferences) GetAddressRules() *AddressRules {
 	return nil
 }
 
-func (x *Preferences) GetTransports() map[string]*TransportChoice {
+func (x *Preferences) GetTransportChoices() map[string]*TransportChoice {
 	if x != nil {
-		return x.Transports
+		return x.TransportChoices
 	}
 	return nil
 }
@@ -438,7 +438,7 @@ var File_thinkpol_preferences_v1_preferences_proto protoreflect.FileDescriptor
 
 const file_thinkpol_preferences_v1_preferences_proto_rawDesc = "" +
 	"\n" +
-	")thinkpol/preferences/v1/preferences.proto\x12\x17thinkpol.preferences.v1\"\xa1\x05\n" +
+	")thinkpol/preferences/v1/preferences.proto\x12\x17thinkpol.preferences.v1\"\xba\x05\n" +
 	"\vPreferences\x12+\n" +
 	"\x0fconnect_on_boot\x18\x01 \x01(\bH\x00R\rconnectOnBoot\x88\x01\x01\x12L\n" +
 	"\fsplit_tunnel\x18\x02 \x01(\x0e2$.thinkpol.preferences.v1.SplitTunnelH\x01R\vsplitTunnel\x88\x01\x01\x12$\n" +
@@ -448,11 +448,9 @@ const file_thinkpol_preferences_v1_preferences_proto_rawDesc = "" +
 	"\vroute_scope\x18\x05 \x01(\x0e2#.thinkpol.preferences.v1.RouteScopeH\x04R\n" +
 	"routeScope\x88\x01\x01\x12\x17\n" +
 	"\x04exit\x18\x06 \x01(\tH\x05R\x04exit\x88\x01\x01\x12J\n" +
-	"\raddress_rules\x18\b \x01(\v2%.thinkpol.preferences.v1.AddressRulesR\faddressRules\x12T\n" +
-	"\n" +
-	"transports\x18\t \x03(\v24.thinkpol.preferences.v1.Preferences.TransportsEntryR\n" +
-	"transports\x1ag\n" +
-	"\x0fTransportsEntry\x12\x10\n" +
+	"\raddress_rules\x18\b \x01(\v2%.thinkpol.preferences.v1.AddressRulesR\faddressRules\x12g\n" +
+	"\x11transport_choices\x18\t \x03(\v2:.thinkpol.preferences.v1.Preferences.TransportChoicesEntryR\x10transportChoices\x1am\n" +
+	"\x15TransportChoicesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12>\n" +
 	"\x05value\x18\x02 \x01(\v2(.thinkpol.preferences.v1.TransportChoiceR\x05value:\x028\x01B\x12\n" +
 	"\x10_connect_on_bootB\x0f\n" +
@@ -509,16 +507,16 @@ var file_thinkpol_preferences_v1_preferences_proto_goTypes = []any{
 	(*TransportChoice)(nil), // 4: thinkpol.preferences.v1.TransportChoice
 	(*AddressRules)(nil),    // 5: thinkpol.preferences.v1.AddressRules
 	(*AddressRule)(nil),     // 6: thinkpol.preferences.v1.AddressRule
-	nil,                     // 7: thinkpol.preferences.v1.Preferences.TransportsEntry
+	nil,                     // 7: thinkpol.preferences.v1.Preferences.TransportChoicesEntry
 }
 var file_thinkpol_preferences_v1_preferences_proto_depIdxs = []int32{
 	2, // 0: thinkpol.preferences.v1.Preferences.split_tunnel:type_name -> thinkpol.preferences.v1.SplitTunnel
 	0, // 1: thinkpol.preferences.v1.Preferences.route_scope:type_name -> thinkpol.preferences.v1.RouteScope
 	5, // 2: thinkpol.preferences.v1.Preferences.address_rules:type_name -> thinkpol.preferences.v1.AddressRules
-	7, // 3: thinkpol.preferences.v1.Preferences.transports:type_name -> thinkpol.preferences.v1.Preferences.TransportsEntry
+	7, // 3: thinkpol.preferences.v1.Preferences.transport_choices:type_name -> thinkpol.preferences.v1.Preferences.TransportChoicesEntry
 	6, // 4: thinkpol.preferences.v1.AddressRules.rules:type_name -> thinkpol.preferences.v1.AddressRule
 	1, // 5: thinkpol.preferences.v1.AddressRule.action:type_name -> thinkpol.preferences.v1.AddressAction
-	4, // 6: thinkpol.preferences.v1.Preferences.TransportsEntry.value:type_name -> thinkpol.preferences.v1.TransportChoice
+	4, // 6: thinkpol.preferences.v1.Preferences.TransportChoicesEntry.value:type_name -> thinkpol.preferences.v1.TransportChoice
 	7, // [7:7] is the sub-list for method output_type
 	7, // [7:7] is the sub-list for method input_type
 	7, // [7:7] is the sub-list for extension type_name

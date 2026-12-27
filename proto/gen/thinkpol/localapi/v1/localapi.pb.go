@@ -5083,7 +5083,7 @@ type Relay struct {
 	Transports []*RelayTransport `protobuf:"bytes,3,rep,name=transports,proto3" json:"transports,omitempty"`
 	// The member's, as far as the map allows it: one that would leave nothing to
 	// dial shows as automatic.
-	Choice        *TransportChoice `protobuf:"bytes,4,opt,name=choice,proto3" json:"choice,omitempty"`
+	Choice        *TransportChoice `protobuf:"bytes,5,opt,name=choice,proto3" json:"choice,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7003,14 +7003,14 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\raddress_rules\x18\x1c \x03(\v2!.thinkpol.localapi.v1.AddressRuleR\faddressRules\x123\n" +
 	"\x06relays\x18\x1d \x03(\v2\x1b.thinkpol.localapi.v1.RelayR\x06relays\"\x1a\n" +
 	"\x04Exit\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"\xb9\x01\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\"\xbf\x01\n" +
 	"\x05Relay\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12D\n" +
 	"\n" +
 	"transports\x18\x03 \x03(\v2$.thinkpol.localapi.v1.RelayTransportR\n" +
 	"transports\x12=\n" +
-	"\x06choice\x18\x04 \x01(\v2%.thinkpol.localapi.v1.TransportChoiceR\x06choice\"9\n" +
+	"\x06choice\x18\x05 \x01(\v2%.thinkpol.localapi.v1.TransportChoiceR\x06choiceJ\x04\b\x04\x10\x05\"9\n" +
 	"\x0fTransportChoice\x12\x10\n" +
 	"\x03off\x18\x01 \x01(\bR\x03off\x12\x14\n" +
 	"\x05order\x18\x02 \x03(\tR\x05order\"S\n" +

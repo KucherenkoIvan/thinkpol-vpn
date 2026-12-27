@@ -57,10 +57,13 @@ func (s DeviceSettings) with(p *preferencesv1.Preferences) DeviceSettings {
 			}
 		}
 	}
-	s.Rules.Exit, s.Transports = p.GetExit(), transportChoices{}
-	for relay, c := range p.GetTransports() {
-		if id, err := netmap.ParseNodeID(relay); err == nil {
-			s.Transports[id] = TransportChoice{Off: c.GetOff(), Order: c.GetOrder()}
+	s.Rules.Exit = p.GetExit()
+	if stored := p.GetTransportChoices(); len(stored) > 0 {
+		s.Transports = transportChoices{}
+		for relay, c := range stored {
+			if id, err := netmap.ParseNodeID(relay); err == nil {
+				s.Transports[id] = TransportChoice{Off: c.GetOff(), Order: c.GetOrder()}
+			}
 		}
 	}
 	if p.KillSwitch != nil {

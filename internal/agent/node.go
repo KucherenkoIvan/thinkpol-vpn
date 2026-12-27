@@ -339,17 +339,17 @@ func (n *Node) SetTransports(ctx context.Context, relay netmap.NodeID, choice Tr
 	}
 	return n.choose(ctx, relay, func(p *preferencesv1.Preferences) {
 		// An Off that isn't in force would be again with this choice.
-		maps.DeleteFunc(p.Transports, func(id string, c *preferencesv1.TransportChoice) bool {
+		maps.DeleteFunc(p.TransportChoices, func(id string, c *preferencesv1.TransportChoice) bool {
 			return c.GetOff() && slices.ContainsFunc(relays, func(r RelayStatus) bool { return r.ID.String() == id && !r.Choice.Off })
 		})
 		if !choice.Off && len(stored.Order) == 0 {
-			delete(p.Transports, relay.String())
+			delete(p.TransportChoices, relay.String())
 			return
 		}
-		if p.Transports == nil {
-			p.Transports = map[string]*preferencesv1.TransportChoice{}
+		if p.TransportChoices == nil {
+			p.TransportChoices = map[string]*preferencesv1.TransportChoice{}
 		}
-		p.Transports[relay.String()] = stored
+		p.TransportChoices[relay.String()] = stored
 	}, "relay", relay, "off", choice.Off, "transports", stored.Order)
 }
 
@@ -644,7 +644,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		p2p:                n.p2p,
 	}
 	chosen := n.settings()
-	dp.Rules, dp.Transports, dp.RouteScope = chosen.Rules, chosen.Transports, chosen.RouteScope
+	dp.Rules, dp.TransportChoices, dp.RouteScope = chosen.Rules, chosen.Transports, chosen.RouteScope
 	dp.tuning = n.tuning
 	return n.ended(RunDataPlane(ctx, dp))
 }

@@ -815,6 +815,7 @@ message Exit {
 
 // Relay is a node the device links to itself.
 message Relay {
+  reserved 4;
   string node_id = 1;
   // As in Reach.via.
   string name = 2;
@@ -822,7 +823,7 @@ message Relay {
   repeated RelayTransport transports = 3;
   // The member's, as far as the map allows it: one that would leave nothing to
   // dial shows as automatic.
-  TransportChoice choice = 4;
+  TransportChoice choice = 5;
 }
 
 // TransportChoice is what a member wants of the device's links to a relay.
