@@ -7,7 +7,7 @@ stream: transports
 repo: thinkpol-vpn
 size: M
 depends_on: []
-refs: [RR66, RR31, RR32]
+refs: [RR66, RR31]
 owner: ""
 branch: ""
 ---
